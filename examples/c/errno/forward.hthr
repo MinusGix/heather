@@ -1,0 +1,55 @@
+// Between the first getter and the callback, no promise is needed
+// about the value in the pointer register that carried the input.
+export import self::request;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::Rules;
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import std::core::bool;
+
+namespace C::Errno {
+    struct Found(c: Request, w: View) {
+        location: w.gpr.rax = c.initial,
+        read: error(w.mem, c.initial) = c.value,
+        target: c.form.handler(c.entry.rip, w) = c.handler,
+    }
+
+    struct First(c: Request, w: View) {
+        returned: c.Returned(c.run(), w),
+        found: Found(c, w),
+    }
+
+    namespace First({ c: Request }, { w: View }, h: First(c, w)) {
+        theorem held(i: Input(c)): Held(c.build(), c.entry, w) {
+            c.form.initial(c.entry).after(pc := c.entry.rip + bv(c.build().resume(), 64),
+                to := c.target(), i.caller.up, h.returned)
+        }
+
+        theorem rip: w.rip = c.entry.rip + bv(c.build().resume(), 64) {
+            c.form.staged(c.entry).resumes(_, c.target(), w, h.returned.back.returns).rip
+        }
+
+        theorem dispatch(i: Input(c)): Eventually(c.own, Relay::Reached(c.invoke(w)), w) {
+            have g: Given(c.form, c.own, c.entry.rip, w) := ⟨{ rw(h.found.location); i.read }, i.slot,
+                { rw(h.held(i).down); i.ready.link }, { rw(h.found.target); i.low }⟩;
+            c.form.dispatch(c.own, c.entry.rip, i.program, w, h.rip, g)
+        }
+
+        theorem argument: c.build().abi().first(c.invoke(w)) = c.build().abi().first(c.entry) {
+            have passed := c.build().pass(w, c.build().after(c.entry.rip), c.form.handler(c.entry.rip, w));
+            passed.trans(h.returned.back.argument.trans(c.form.copy(c.entry)))
+        }
+
+        theorem called(i: Input(c)): Called(c.own, c.invoke(w)) {
+            let k := c.build();
+            let pc := c.entry.rip;
+            have frame := h.held(i).ready;
+            k.protected(w).calls(own := c.own, k.after(pc), c.form.handler(pc, w),
+                { rw(frame.down); i.ready.link }, { rw(k.next(pc)); c.form.links(i.program).released },
+                frame.up.trans(i.caller.up))
+        }
+    }
+}

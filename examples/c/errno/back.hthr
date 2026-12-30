@@ -1,0 +1,71 @@
+// This is an actual return to the original caller. Its memory is
+// exactly the memory after the last external call with one dword
+// restored. No frame condition on allocator-owned memory is needed.
+export import self::restore;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::State::Regs;
+import std::core::bool;
+
+namespace C::Errno {
+    struct Restored(k: Build, v: View, result: u32, w, z: View) {
+        back: Back(k, v, z),
+        memory: z.mem = w.mem.write(4, k.destination(w), result),
+        read: error(z.mem, k.destination(w)) = result,
+    }
+
+    namespace Separate({ k: Build }, { v, w: View }, h: Separate(k, v, w)) {
+        theorem registers: k.leave(w).saved() = v.saved() {
+            rw(View::saved, h.regs);
+            have same := h.held.registers;
+            match k {
+                gcc => same,
+                clang => same,
+                gcc_win => same,
+                clang_win => same,
+            }
+        }
+
+        theorem windows(win: k.windows() = true): k.leave(w).gpr.rsi = v.gpr.rsi ∧ k.leave(w).gpr.rdi = v.gpr.rdi {
+            rw(h.regs);
+            match k generalizing (win) {
+                gcc => impossible_ft(win),
+                clang => impossible_ft(win),
+                gcc_win => ⟨Refl(), Refl()⟩,
+                clang_win => ⟨Refl(), Refl()⟩,
+            }
+        }
+
+        theorem back(z: View, done: Relay::Reached(k.leave(w), z), up: v.flags.df = false): Back(k, v, z) {
+            have sp: k.leave(w).gpr.rsp = v.gpr.rsp + bv(8, 64) := {
+                rw(h.regs, Build::reload);
+                match k {
+                    gcc => Refl(),
+                    clang => Refl(),
+                    gcc_win => Refl(),
+                    clang_win => Refl(),
+                }
+            };
+            ⟨⟨done.rip.trans(h.link), done.rsp.trans(sp), done.saved.trans(h.registers),
+                done.kept.trans(h.held.kept), done.up.trans(h.held.up.trans(up))⟩,
+                λ win => { rw(done.registers); h.windows(win).left },
+                λ win => { rw(done.registers); h.windows(win).right },
+                λ win i n => { rw(done.vectors); h.held.vectors(win, i, n) }⟩
+        }
+
+        theorem end(
+            z: View,
+            done: Relay::Reached(k.leave(w), z), up: v.flags.df = false,
+            value: u32,
+            held: k.value(w) = value,
+        ): Restored(k, v, value, w, z) {
+            have mem: z.mem = w.mem.write(4, k.destination(w), value) := { rw(-held); done.memory };
+            ⟨h.back(z, done, up), mem, {
+                rw(mem);
+                w.mem.word_written(32, 4, k.destination(w), value, Refl(), le_of_leb(Refl()))
+            }⟩
+        }
+    }
+}

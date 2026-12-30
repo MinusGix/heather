@@ -1,0 +1,47 @@
+// Carry an arbitrary property of the provider's result through to
+// the final store, whose footprint and value we know exactly.
+export import self::visits;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::Rules;
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import std::core::bool;
+
+namespace C::Errno {
+    struct Done(c: Request, Q: View → Sort, z: View) {
+        before: View,
+        holds: Q(before),
+        returns: Back(c.build(), c.entry, z),
+        memory: z.mem = before.mem.write(4, c.destination(), c.value),
+        read: error(z.mem, c.destination()) = c.value,
+    }
+
+    theorem Done::outside(
+        { c: Request }, { Q: View → Sort }, { z: View }, d: Done(c, Q, z), r: Range,
+        clear: Range::mk(c.destination(), 4).Apart(r),
+    ): z.mem.Agree(d.before.mem, r) {
+        rw(d.memory);
+        d.before.mem.write_elsewhere(4, c.destination(), c.value, r, clear)
+    }
+
+    namespace Last({ c: Request }, { u: View }, h: Last(c, u)) {
+        theorem separate(i: Input(c)): Separate(c.build(), c.entry, u) {
+            ⟨h.held, { rw(h.destination); i.apart }⟩
+        }
+
+        theorem finish(i: Input(c), Q: View → Sort, before: Q(u)): Eventually(c.own, Done(c, Q), u) {
+            let k := c.build();
+            have r := h.separate(i);
+            have ready := r.ready(i.ready, i.caller, { rw(h.destination); i.write });
+            have finish := c.form.finish(c.own, c.entry.rip, i.program, u, h.rip, ready);
+            Eventually::weaken(own := c.own, P := Relay::Reached(k.leave(u)), Q := Done(c, Q), v := u, finish,
+                λ z result => {
+                    have end := r.end(z, result, i.caller.up, c.value, h.value);
+                    ⟨u, before, end.back, { rw(-h.destination); end.memory }, { rw(-h.destination); end.read }⟩
+                })
+        }
+    }
+}

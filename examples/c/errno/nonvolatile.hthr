@@ -1,0 +1,60 @@
+// What each build puts in a nonvolatile register across a call.
+// These follow only from the return convention and may be applied
+// to an arbitrary implementation of a provider.
+export import self::back;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::State::Regs;
+import std::core::bool;
+
+namespace C::Errno {
+    fn Build::argument(k: Build, w: View) → Linear {
+        match k {
+            gcc => w.gpr.rbp,
+            clang_win => w.gpr.rsi,
+            _ => w.gpr.rbx,
+        }
+    }
+
+    namespace Back({ k: Build }, { v, w: View }, h: Back(k, v, w)) {
+        theorem argument: k.argument(w) = k.argument(v) {
+            match k generalizing (h) {
+                gcc => cong_fn(λ (s: Saved) => s.rbp, h.returns.saved),
+                clang => cong_fn(λ (s: Saved) => s.rbx, h.returns.saved),
+                gcc_win => cong_fn(λ (s: Saved) => s.rbx, h.returns.saved),
+                clang_win => h.si(Refl()),
+            }
+        }
+
+        theorem address(win: k.windows() = true): k.address(0, w) = k.address(0, v) {
+            match k generalizing (h, win) {
+                gcc => impossible_ft(win),
+                clang => impossible_ft(win),
+                gcc_win => h.si(win),
+                clang_win => h.di(win),
+            }
+        }
+
+        theorem value: k.value(w) = k.value(v) {
+            have preserved: k.saved_error(w.gpr) = k.saved_error(v.gpr) := match k generalizing (h) {
+                gcc => cong_fn(λ (s: Saved) => s.r12, h.returns.saved),
+                clang => cong_fn(λ (s: Saved) => s.rbp, h.returns.saved),
+                gcc_win => h.di(Refl()),
+                clang_win => cong_fn(λ (s: Saved) => s.rbx, h.returns.saved),
+            };
+            rw(Build::value, preserved);
+            Refl()
+        }
+
+        theorem destination(sys: k.windows() = false): k.destination(w) = k.destination(v) {
+            match k generalizing (h, sys) {
+                gcc => cong_fn(λ (s: Saved) => s.rbx, h.returns.saved),
+                clang => cong_fn(λ (s: Saved) => s.r14, h.returns.saved),
+                gcc_win => impossible_tf(sys),
+                clang_win => impossible_tf(sys),
+            }
+        }
+    }
+}

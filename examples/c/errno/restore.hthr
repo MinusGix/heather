@@ -1,0 +1,48 @@
+// A four-byte store into the error slot leaves the saved words
+// intact when the two ranges are separate.
+export import self::frame;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::State::Regs;
+
+namespace C::Errno {
+    struct Separate(k: Build, v, w: View) {
+        held: Held(k, v, w),
+        apart: Range::mk(k.destination(w), 4).Apart(frame(v.gpr.rsp)),
+    }
+
+    namespace Separate({ k: Build }, { v, w: View }, h: Separate(k, v, w)) {
+        theorem after: WordsAt(k, v, k.written(w)) {
+            h.held.words.keep(_, w.mem.write_elsewhere(4, k.destination(w), k.value(w),
+                frame(v.gpr.rsp), h.apart))
+        }
+
+        theorem x: k.base(w.gpr.rsp) = third(v.gpr.rsp) { rw(h.held.sp); Frame::base(v.gpr.rsp, k) }
+
+        theorem y: up(k.base(w.gpr.rsp)) = second(v.gpr.rsp) { rw(h.x); Bits::down_up(_) }
+
+        theorem z: up(up(k.base(w.gpr.rsp))) = first(v.gpr.rsp) { rw(h.y); Bits::down_up(_) }
+
+        theorem sp: up(up(up(k.base(w.gpr.rsp)))) = v.gpr.rsp { rw(h.z); Bits::down_up(_) }
+
+        theorem link: k.leave(w).rip = v.returnTo() { rw(Build::leave, h.sp); h.after.link }
+
+        theorem regs: k.leave(w).gpr =
+            k.reload(w.gpr, v.gpr.rbx, k.b(v.gpr), k.a(v.gpr), up(v.gpr.rsp))
+        {
+            rw(Build::leave, h.sp, h.z, h.y, h.x, h.after.a, h.after.b, h.after.c);
+            Refl()
+        }
+
+        theorem ready(
+            { f: Form }, { own: Rights },
+            r: Ready(f, own, v),
+            call: Called(own, v), access: own.Writes(Range::mk(k.destination(w), 4)),
+        ): Return(k, own, w) {
+            ⟨access, { rw(h.x); λ a g => Inr(r.c(a, g)) }, { rw(h.y); λ a g => Inr(r.b(a, g)) },
+                { rw(h.z); λ a g => Inr(r.a(a, g)) }, { rw(h.sp); call.readable }, { rw(h.link); call.lands }⟩
+        }
+    }
+}

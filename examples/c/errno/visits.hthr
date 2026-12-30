@@ -1,0 +1,49 @@
+// Observable entry conditions for independently proved providers.
+// Each visit starts at an actual call target with a return slot.
+export import self::choose;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::Rules;
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import std::core::bool;
+
+namespace C::Errno {
+    struct Visit(c: Request, expected: View, pc: Linear, u: View) {
+        state: Relay::Reached(expected, u),
+        target: u.rip = pc,
+        call: Called(c.own, u),
+    }
+
+    struct Callback(c: Request, w, u: View) {
+        visit: Visit(c, c.invoke(w), c.handler, u),
+        argument: c.build().abi().first(u) = c.build().abi().first(c.entry),
+    }
+
+    theorem Input::getter({ c: Request }, i: Input(c)): Eventually(c.own, Visit(c, c.run(), c.target()), c.entry) {
+        Eventually::weaken(own := c.own, P := Relay::Reached(c.run()), Q := Visit(c, c.run(), c.target()), v := c.entry,
+            i.start, λ _ h => ⟨h, h.rip, called(own := c.own, h, i.first)⟩)
+    }
+
+    theorem First::callback(
+        { c: Request }, { w: View },
+        first: First(c, w),
+        i: Input(c),
+    ): Eventually(c.own, Callback(c, w), w) {
+        Eventually::weaken(own := c.own, P := Relay::Reached(c.invoke(w)), Q := Callback(c, w), v := w,
+            first.dispatch(i), λ _ h => ⟨⟨h, h.rip.trans(first.found.target), Errno::called(own := c.own, h, first.called(i))⟩,
+                h.argument(c.build().abi()).trans(first.argument)⟩)
+    }
+
+    theorem Second::getter(
+        { c: Request }, { w, t: View },
+        second: Second(c, w, t),
+        i: Input(c), win: c.build().windows() = true,
+    ): Eventually(c.own, Visit(c, c.build().again(t), c.target()), t) {
+        Eventually::weaken(own := c.own, P := Relay::Reached(c.build().again(t)),
+            Q := Visit(c, c.build().again(t), c.target()), v := t, second.again(i, win),
+            λ _ h => ⟨h, h.rip.trans(second.target(win)), Errno::called(own := c.own, h, second.called(i, win))⟩)
+    }
+}

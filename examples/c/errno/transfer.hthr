@@ -1,0 +1,96 @@
+// Follow the argument, saved int and error address through the
+// instructions between calls. A volatile input can be destroyed
+// as soon as it has been copied to the right nonvolatile register.
+export import self::nonvolatile;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::State::Regs;
+import x86::Thread::Compare;
+import std::core::bool;
+
+namespace C::Errno {
+    namespace Form(f: Form) {
+        theorem copy(v: View): f.build.argument(f.enter(v)) = f.build.abi().first(v) {
+            rw(enter, staged);
+            match f.build {
+                gcc => Refl(),
+                clang => Refl(),
+                gcc_win => Refl(),
+                clang_win => Refl(),
+            }
+        }
+
+        theorem keep(v: View, win: f.build.windows() = true): f.build.address(0, f.enter(v)) = f.getter(v) {
+            rw(enter, staged);
+            match f.build generalizing (win) {
+                gcc => impossible_ft(win),
+                clang => impossible_ft(win),
+                gcc_win => Refl(),
+                clang_win => Refl(),
+            }
+        }
+    }
+
+    namespace Build(k: Build) {
+        theorem pass(w: View, pc, to: Linear): k.abi().first(k.protected(w).called(pc, to)) = k.argument(w) {
+            match k {
+                gcc => Refl(),
+                clang => Refl(),
+                gcc_win => Refl(),
+                clang_win => Refl(),
+            }
+        }
+
+        theorem save_error(w: View, pc, to: Linear): k.value(k.protected(w).called(pc, to)) = error(w.mem, w.gpr.rax) {
+            let low := Bits::low32(error(w.mem, w.gpr.rax));
+            match k {
+                gcc => low,
+                clang => low,
+                gcc_win => low,
+                clang_win => low,
+            }
+        }
+
+        theorem save_slot(w: View, pc, to: Linear, sys: k.windows() = false):
+            k.destination(k.protected(w).called(pc, to)) = w.gpr.rax
+        {
+            match k generalizing (sys) {
+                gcc => Refl(),
+                clang => Refl(),
+                gcc_win => impossible_tf(sys),
+                clang_win => impossible_tf(sys),
+            }
+        }
+
+        theorem keep_lookup(w: View, pc, to: Linear, win: k.windows() = true):
+            k.address(0, k.protected(w).called(pc, to)) = k.address(0, w)
+        {
+            match k generalizing (win) {
+                gcc => impossible_ft(win),
+                clang => impossible_ft(win),
+                gcc_win => Refl(),
+                clang_win => Refl(),
+            }
+        }
+
+        theorem still(t: View): k.value(k.again(t)) = k.value(t) {
+            match k {
+                gcc => Refl(),
+                clang => Refl(),
+                gcc_win => Refl(),
+                clang_win => Refl(),
+            }
+        }
+
+        theorem fresh(w: View, win: k.windows() = true): k.destination(w) = w.gpr.rax {
+            match k generalizing (win) {
+                gcc => impossible_ft(win),
+                clang => impossible_ft(win),
+                gcc_win => Refl(),
+                clang_win => Refl(),
+            }
+        }
+    }
+}

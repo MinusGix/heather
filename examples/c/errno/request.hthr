@@ -1,0 +1,61 @@
+// Keep the two addresses independent for now. The source-level
+// theorem can later require both lookups to identify the same int.
+export import self::links;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::Rules;
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import std::core::bool;
+
+namespace C::Errno {
+    struct Request {
+        form: Form,
+        own: Rights,
+        entry: View,
+        initial: Linear,
+        later: Linear,
+        value: u32,
+        handler: Linear,
+    }
+
+    namespace Request(c: Request) {
+        fn build → Build { c.form.build }
+
+        fn target → Linear { c.form.getter(c.entry) }
+
+        fn run → View { c.form.enter(c.entry) }
+
+        fn invoke(w: View) → View { c.form.invoke(c.entry.rip, w) }
+
+        fn destination → Linear { if c.build().windows() { c.later } else { c.initial } }
+
+        fn Returned(u, w: View) → Sort { Errno::Returned(c.build(), c.entry.gpr.rsp, u, w) }
+    }
+
+    struct Input(c: Request) {
+        program: Program(c.own, c.entry.rip, c.form.code()),
+        ready: Ready(c.form, c.own, c.entry),
+        caller: Called(c.own, c.entry),
+        slot: c.own.Reads(Relay::slot(c.form.slot(c.entry.rip))),
+        read: c.own.Reads(Range::mk(c.initial, 4)),
+        write: c.own.Writes(Range::mk(c.destination(), 4)),
+        apart: Range::mk(c.destination(), 4).Apart(frame(c.entry.gpr.rsp)),
+        low: c.handler.to_nat() < 2 ^ 47,
+    }
+
+    namespace Input({ c: Request }, i: Input(c)) {
+        theorem start: Eventually(c.own, Relay::Reached(c.run()), c.entry) {
+            c.form.start(c.own, c.entry, i.program, i.ready)
+        }
+
+        theorem first: Called(c.own, c.run()) {
+            let v := c.entry;
+            let f := c.form;
+            f.staged(v).calls(own := c.own, v.rip + bv(f.build.resume(), 64), c.target(),
+                { rw(f.down); i.ready.link }, f.links(i.program).resume, i.caller.up)
+        }
+    }
+}

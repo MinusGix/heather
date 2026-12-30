@@ -1,0 +1,76 @@
+// The provider obligations start at the callee and end on return.
+// In particular no obligation for free includes restoring errno.
+// A second lookup, when present, must preserve the chosen effect Q.
+export import self::outcome;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::Rules;
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import std::core::bool;
+
+namespace C::Errno {
+    struct Providers(c: Request, P, Q: View → Sort) {
+        lookup: (x: View) → Visit(c, c.run(), c.target(), x)
+            → Eventually(c.own, λ w => c.Returned(x, w) ∧ Found(c, w) ∧ P(w), x),
+        free: (w: View) → First(c, w) → P(w) → (y: View) → Callback(c, w, y)
+            → Eventually(c.own, λ t => c.Returned(y, t) ∧ Q(t), y),
+        repeat: c.build().windows() = true → (w, t: View) → Second(c, w, t)
+            → Q(t)
+            → (y: View) → Visit(c, c.build().again(t), c.target(), y)
+                → Eventually(c.own, λ u => c.Returned(y, u) ∧ u.gpr.rax = c.later ∧ Q(u), y),
+    }
+
+    namespace Providers({ c: Request }, { P, Q: View → Sort }, p: Providers(c, P, Q)) {
+        theorem first(i: Input(c)): Eventually(c.own, λ w => First(c, w) ∧ P(w), c.entry) {
+            Eventually::then(own := c.own, P := Visit(c, c.run(), c.target()), Q := λ w => First(c, w) ∧ P(w), v := c.entry,
+                i.getter, λ x call => Eventually::weaken(own := c.own, P := λ w => c.Returned(x, w) ∧ Found(c, w) ∧ P(w),
+                    Q := λ w => First(c, w) ∧ P(w), v := x, p.lookup(x, call),
+                    λ _ ret => ⟨⟨ret.left.from(call.state), ret.right.left⟩, ret.right.right⟩))
+        }
+
+        theorem second(i: Input(c), w: View, a: First(c, w), holds: P(w)):
+            Eventually(c.own, λ t => Second(c, w, t) ∧ Q(t), w)
+        {
+            let post := λ (t: View) => Second(c, w, t) ∧ Q(t);
+            Eventually::then(own := c.own, P := Callback(c, w), Q := post, v := w, a.callback(i),
+                λ y call => Eventually::weaken(own := c.own, P := λ t => c.Returned(y, t) ∧ Q(t),
+                    Q := post, v := y, p.free(w, a, holds, y, call),
+                    λ _ ret => ⟨⟨a, ret.left.from(call.visit.state)⟩, ret.right⟩))
+        }
+
+        theorem last(
+            i: Input(c),
+            w, t: View,
+            b: Second(c, w, t),
+            effect: Q(t),
+        ): Eventually(c.own, λ u => Last(c, u) ∧ Q(u), t) {
+            let post := λ (u: View) => Last(c, u) ∧ Q(u);
+            have cases: c.build().windows() = true ∨ c.build().windows() = false :=
+                match c.build().windows() {
+                    true => Inl(Refl()),
+                    false => Inr(Refl()),
+                };
+            match cases {
+                Inr(sys) => Eventually::now(t, ⟨b.cached(i, sys), effect⟩),
+                Inl(win) => Eventually::then(own := c.own,
+                    P := Visit(c, c.build().again(t), c.target()), Q := post, v := t, b.getter(i, win),
+                    λ y call => Eventually::weaken(own := c.own,
+                        P := λ u => c.Returned(y, u) ∧ u.gpr.rax = c.later ∧ Q(u), Q := post, v := y,
+                        p.repeat(win, w, t, b, effect, y, call),
+                        λ u ret => ⟨b.fresh(i, win, u, ret.left.from(call.state), ret.right.left), ret.right.right⟩)),
+            }
+        }
+
+        theorem run(i: Input(c)): Eventually(c.own, Done(c, Q), c.entry) {
+            let done := Done(c, Q);
+            Eventually::then(own := c.own, P := λ w => First(c, w) ∧ P(w), Q := done, v := c.entry, p.first(i), λ w a =>
+                Eventually::then(own := c.own, P := λ t => Second(c, w, t) ∧ Q(t), Q := done, v := w,
+                    p.second(i, w, a.left, a.right), λ t b =>
+                    Eventually::then(own := c.own, P := λ u => Last(c, u) ∧ Q(u), Q := done, v := t,
+                        p.last(i, w, t, b.left, b.right), λ _ end => end.left.finish(i, Q, end.right))))
+        }
+    }
+}

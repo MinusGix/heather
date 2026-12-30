@@ -1,0 +1,58 @@
+// A preservation condition only on the 32 caller-owned bytes.
+export import self::slots;
+import examples::c::caller::stack;
+import x86::Thread::View::{ View };
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Calls;
+
+namespace C::Errno {
+    struct WordsAt(k: Build, v: View, m: Bytewise) {
+        a: word(m, first(v.gpr.rsp)) = k.a(v.gpr),
+        b: word(m, second(v.gpr.rsp)) = k.b(v.gpr),
+        c: word(m, third(v.gpr.rsp)) = v.gpr.rbx,
+        link: word(m, v.gpr.rsp) = v.returnTo(),
+    }
+
+    namespace WordsAt({ k: Build }, { v: View }, { m: Bytewise }, s: WordsAt(k, v, m)) {
+        theorem keep(n: Bytewise, same: n.Agree(m, frame(v.gpr.rsp))): WordsAt(k, v, n) {
+            let sp := v.gpr.rsp;
+            have kept: (a: Linear) → Relay::slot(a).Inside(frame(sp)) → word(n, a) = word(m, a) :=
+                λ a in_ => Bytewise::same_word(n, m, 64, 8, a, λ i at => same(i, in_(i, at)));
+            ⟨kept(first(sp), Frame::z(sp)).trans(s.a), kept(second(sp), Frame::y(sp)).trans(s.b),
+                kept(third(sp), Frame::x(sp)).trans(s.c), kept(sp, Frame::link(sp)).trans(s.link)⟩
+        }
+
+        theorem push(a, pc: Linear, at: a = Relay::down(k.reserve(v.gpr.rsp))): WordsAt(k, v, m.write(8, a, pc)) {
+            rw(at);
+            s.keep(_, m.write_elsewhere(8, _, pc, frame(v.gpr.rsp), Frame::nested(v.gpr.rsp, k)))
+        }
+    }
+
+    theorem away(
+        m: Bytewise, p, value, a: Linear,
+        other: Relay::slot(p).Apart(Relay::slot(a)),
+    ): word(m.write(8, p, value), a) = word(m, a) {
+        Bytewise::same_word(_, m, 64, 8, a, m.write_elsewhere(8, p, value, Relay::slot(a), other))
+    }
+
+    theorem pushed(k: Build, v: View): WordsAt(k, v, k.saves(v)) {
+        let r := v.gpr;
+        let sp := r.rsp;
+        let x := first(sp);
+        let y := second(sp);
+        let z := third(sp);
+        let a := v.mem.write(8, x, k.a(r));
+        let b := a.write(8, y, k.b(r));
+        have lower := away(b, z, r.rbx);
+        have middle := away(a, y, k.b(r));
+        ⟨lower(x, Object::Caller::Stack::two(x)).trans(middle(x, Object::Caller::Stack::next(x))).trans(
+            Bytewise::word_kept(v.mem, x, k.a(r))
+        ),
+            lower(y, Object::Caller::Stack::next(y)).trans(Bytewise::word_kept(a, y, k.b(r))),
+            Bytewise::word_kept(b, z, r.rbx),
+            lower(sp, Object::Caller::Stack::three(sp)).trans(middle(sp, Object::Caller::Stack::two(sp))).trans(
+                away(v.mem, x, k.a(r), sp, Object::Caller::Stack::next(sp))
+            )⟩
+    }
+}

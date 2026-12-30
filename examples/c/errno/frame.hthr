@@ -1,0 +1,65 @@
+// At any nested call, the registers we didn't save still hold
+// their initial values and the stack accounts for the rest.
+export import self::abi;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::State::Regs;
+
+namespace C::Errno {
+    fn Build::recover(k: Build, v: View, r: Saved) → Saved {
+        let s := v.gpr;
+        match k {
+            gcc => r with { rbx = s.rbx, rbp = s.rbp, r12 = s.r12 },
+            clang => r with { rbx = s.rbx, rbp = s.rbp, r14 = s.r14 },
+            _ => r with { rbx = s.rbx },
+        }
+    }
+
+    struct Held(k: Build, v, w: View) {
+        sp: w.gpr.rsp = k.reserve(v.gpr.rsp),
+        words: WordsAt(k, v, w.mem),
+        registers: k.recover(v, w.saved()) = v.saved(),
+        kept: w.kept = v.kept,
+        vectors: Vectors(k, v, w),
+        up: w.flags.df = v.flags.df,
+    }
+
+    theorem Form::initial(f: Form, v: View): Held(f.build, v, f.staged(v)) {
+        rw(staged);
+        match f.build {
+            gcc => ⟨Refl(), pushed(_, v), Refl(), Refl(), λ _ _ _ => Refl(), Refl()⟩,
+            clang => ⟨Refl(), pushed(_, v), Refl(), Refl(), λ _ _ _ => Refl(), Refl()⟩,
+            gcc_win => ⟨Refl(), pushed(_, v), Refl(), Refl(), λ _ _ _ => Refl(), Refl()⟩,
+            clang_win => ⟨Refl(), pushed(_, v), Refl(), Refl(), λ _ _ _ => Refl(), Refl()⟩,
+        }
+    }
+
+    namespace Held({ k: Build }, { v, w: View }, h: Held(k, v, w)) {
+        theorem down: w.down() = Relay::down(k.reserve(v.gpr.rsp)) { rw(View::down, h.sp); Refl() }
+
+        theorem ready: Held(k, v, k.protected(w)) {
+            rw(Build::protected);
+            match k generalizing (h) {
+                gcc => ⟨h.sp, h.words, h.registers, h.kept, h.vectors, h.up⟩,
+                clang => ⟨h.sp, h.words, h.registers, h.kept, h.vectors, h.up⟩,
+                gcc_win => ⟨h.sp, h.words, h.registers, h.kept, h.vectors, h.up⟩,
+                clang_win => ⟨h.sp, h.words, h.registers, h.kept, h.vectors, h.up⟩,
+            }
+        }
+
+        theorem after(
+            { pc, to: Linear }, { u: View },
+            clear: v.flags.df = false,
+            ret: Returned(k, v.gpr.rsp, w.called(pc, to), u),
+        ): Held(k, v, u) {
+            let resume := w.resumes(pc, to, u, ret.back.returns);
+            let slots := h.words.push(w.down(), pc, h.down);
+            ⟨resume.rsp.trans(h.sp), slots.keep(u.mem, ret.stack),
+                { rw(resume.saved); h.registers }, resume.kept.trans(h.kept),
+                λ win i n => ret.back.vectors(win, i, n).trans(h.vectors(win, i, n)),
+                resume.up.trans(clear.symm)⟩
+        }
+    }
+}

@@ -1,0 +1,38 @@
+// Obligations of an external callee. The nonvolatile integer set
+// includes RSI and RDI only for Windows. The upper halves of YMM
+// registers may change. Do not constrain a volatile result register.
+export import self::saves;
+import x86::Thread::View::{ View };
+import x86::Thread::Vecs;
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import x86::State::Regs;
+
+namespace C::Errno {
+    fn Vectors(k: Build, v, w: View) → Sort {
+        k.windows() = true → (r: Xmm) → 6 <= r.number() → w.vec.get(r).low() = v.vec.get(r).low()
+    }
+
+    struct Back(k: Build, v, w: View) {
+        returns: HasReturned(v, w),
+        si: k.windows() = true → w.gpr.rsi = v.gpr.rsi,
+        di: k.windows() = true → w.gpr.rdi = v.gpr.rdi,
+        vectors: Vectors(k, v, w),
+    }
+
+    struct Returned(k: Build, sp: Linear, v, w: View) {
+        back: Back(k, v, w),
+        stack: w.mem.Agree(v.mem, frame(sp)),
+    }
+
+    namespace Returned({ k: Build }, { sp: Linear }, { v, w: View }, b: Returned(k, sp, v, w)) {
+        theorem from({ u: View }, h: Relay::Reached(u, v)): Returned(k, sp, u, w) {
+            let r := b.back.returns;
+            ⟨⟨⟨r.rip.trans(h.back), { rw(-h.rsp); r.rsp }, r.saved.trans(h.saved), r.kept.trans(h.kept), r.up⟩,
+                λ win => b.back.si(win).trans(cong_fn(λ (g: Gprs) => g.rsi, h.registers)),
+                λ win => b.back.di(win).trans(cong_fn(λ (g: Gprs) => g.rdi, h.registers)),
+                λ win i n => { rw(-h.vectors); b.back.vectors(win, i, n) }⟩,
+                { rw(-h.memory); b.stack }⟩
+        }
+    }
+}

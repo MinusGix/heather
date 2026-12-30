@@ -1,0 +1,68 @@
+// The caller owns the three words it saved plus its original
+// return word. Each nested callee can use its own frame, including
+// its home space. Those writes must leave this range alone.
+export import self::epilogue;
+import x86::Thread::View::{ View };
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Calls;
+import std::tactic::bv_decide;
+
+namespace C::Errno {
+    fn frame(sp: Linear) → Range { Range::mk(third(sp), 32) }
+
+    namespace Frame(sp: Linear) {
+        theorem x: Relay::slot(third(sp)).Inside(frame(sp)) {
+            let h := Range::part(third(sp), 32, 0, 8, le_of_leb(Refl()));
+            rw(Linear::plus_zero) in h;
+            h
+        }
+
+        theorem y: Relay::slot(second(sp)).Inside(frame(sp)) {
+            have h := Range::part(third(sp), 32, 8, 8, le_of_leb(Refl()));
+            have to: third(sp) + bv(8, 64) = second(sp) := Bits::down_up(_);
+            rw(to) in h;
+            h
+        }
+
+        theorem z: Relay::slot(first(sp)).Inside(frame(sp)) {
+            have h := Range::part(third(sp), 32, 16, 8, le_of_leb(Refl()));
+            have to: third(sp) + bv(16, 64) = first(sp) := by bv_decide;
+            rw(to) in h;
+            h
+        }
+
+        theorem link: Relay::slot(sp).Inside(frame(sp)) {
+            have h := Range::part(third(sp), 32, 24, 8, le_of_leb(Refl()));
+            have to: third(sp) + bv(24, 64) = sp := by bv_decide;
+            rw(to) in h;
+            h
+        }
+
+        theorem nested(k: Build): Relay::slot(Relay::down(k.reserve(sp))).Apart(frame(sp)) {
+            have lo: ble(8, Bits::toNat(third(sp) - Relay::down(k.reserve(sp)))) := {
+                rw(Build::reserve);
+                match k.windows() {
+                    true => by bv_decide,
+                    false => by bv_decide,
+                }
+            };
+            have hi: ble(32, Bits::toNat(Relay::down(k.reserve(sp)) - third(sp))) := {
+                rw(Build::reserve);
+                match k.windows() {
+                    true => by bv_decide,
+                    false => by bv_decide,
+                }
+            };
+            Range::apart(_, _, le_of_leb(lo), le_of_leb(hi))
+        }
+
+        theorem base(k: Build): k.base(k.reserve(sp)) = third(sp) {
+            rw(Build::base, Build::reserve);
+            match k.windows() {
+                true => by bv_decide,
+                false => Refl(),
+            }
+        }
+    }
+}

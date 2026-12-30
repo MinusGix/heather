@@ -1,0 +1,46 @@
+// The pushed links must be valid return addresses, even when the
+// provider is supplied separately. Each points into this program.
+export import self::transfer;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::Rules;
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import std::core::bool;
+
+namespace C::Errno {
+    struct Links(k: Build, pc: Linear) {
+        resume: (pc + bv(k.resume(), 64)).to_nat() < 2 ^ 47,
+        released: (pc + bv(k.released(), 64)).to_nat() < 2 ^ 47,
+        store: (pc + bv(k.store(), 64)).to_nat() < 2 ^ 47,
+    }
+
+    theorem Form::links(f: Form, { own: Rights }, { pc: Linear }, p: Program(own, pc, f.code())): Links(f.build, pc) {
+        match f generalizing (p) {
+            Form::mk(k, a, b) => match k generalizing (p) {
+                gcc => ⟨Program::lands(p, 12, ()), Program::lands(p, 27, ()), Program::lands(p, 27, ())⟩,
+                clang => ⟨Program::lands(p, 12, ()), Program::lands(p, 26, ()), Program::lands(p, 26, ())⟩,
+                gcc_win => ⟨Program::lands(p, 19, ()), Program::lands(p, 30, ()), Program::lands(p, 32, ())⟩,
+                clang_win => ⟨Program::lands(p, 19, ()), Program::lands(p, 30, ()), Program::lands(p, 32, ())⟩,
+            },
+        }
+    }
+
+    theorem Build::last(k: Build, pc: Linear, win: k.windows() = true):
+        k.after(pc) + bv(2, 64) = pc + bv(k.store(), 64)
+    {
+        rw(k.next(pc), Linear::plus_plus);
+        match k generalizing (win) {
+            gcc => impossible_ft(win),
+            clang => impossible_ft(win),
+            gcc_win => Refl(),
+            clang_win => Refl(),
+        }
+    }
+
+    theorem called({ own: Rights }, { v, w: View }, h: Relay::Reached(v, w), call: Called(own, v)): Called(own, w) {
+        ⟨{ rw(View::top, h.rsp); call.readable }, { rw(h.back); call.lands }, h.up.trans(call.up)⟩
+    }
+}

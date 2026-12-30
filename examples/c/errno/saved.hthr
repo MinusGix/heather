@@ -1,0 +1,49 @@
+// The callback can change the error slot, return arbitrary volatile
+// values, and use its home space. The saved int still survives.
+export import self::forward;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::Rules;
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import std::core::bool;
+
+namespace C::Errno {
+    struct Second(c: Request, w, t: View) {
+        first: First(c, w),
+        returned: c.Returned(c.invoke(w), t),
+    }
+
+    namespace Second({ c: Request }, { w, t: View }, h: Second(c, w, t)) {
+        theorem held(i: Input(c)): Held(c.build(), c.entry, t) {
+            h.first.held(i).ready.after(pc := c.build().after(c.entry.rip),
+                to := c.form.handler(c.entry.rip, w), i.caller.up, h.returned)
+        }
+
+        theorem rip: t.rip = c.build().after(c.entry.rip) {
+            c.build().protected(w).resumes(c.build().after(c.entry.rip), c.form.handler(c.entry.rip, w),
+                t, h.returned.back.returns).rip
+        }
+
+        theorem value: c.build().value(t) = c.value {
+            let k := c.build();
+            have saved := k.save_error(w, k.after(c.entry.rip), c.form.handler(c.entry.rip, w));
+            h.returned.back.value.trans(saved).trans({ rw(h.first.found.location); h.first.found.read })
+        }
+
+        theorem destination(sys: c.build().windows() = false): c.build().destination(t) = c.initial {
+            let k := c.build();
+            have saved := k.save_slot(w, k.after(c.entry.rip), c.form.handler(c.entry.rip, w), sys);
+            h.returned.back.destination(sys).trans(saved).trans(h.first.found.location)
+        }
+
+        theorem target(win: c.build().windows() = true): c.build().address(0, t) = c.target() {
+            let k := c.build();
+            have saved := k.keep_lookup(w, k.after(c.entry.rip), c.form.handler(c.entry.rip, w), win);
+            h.returned.back.address(win).trans(saved).trans(h.first.returned.back.address(win))
+                .trans(c.form.keep(c.entry, win))
+        }
+    }
+}

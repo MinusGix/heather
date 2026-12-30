@@ -1,0 +1,73 @@
+// The Unix code stores through the first result, and the Windows
+// code calls the same import again to get the address of the store.
+export import self::saved;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::Rules;
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import std::core::bool;
+
+namespace C::Errno {
+    struct Last(c: Request, u: View) {
+        held: Held(c.build(), c.entry, u),
+        rip: u.rip = c.entry.rip + bv(c.build().store(), 64),
+        destination: c.build().destination(u) = c.destination(),
+        value: c.build().value(u) = c.value,
+    }
+
+    theorem Form::again(
+        f: Form, { own: Rights }, pc: Linear,
+        p: Program(own, pc, f.code()),
+        t: View,
+        back: t.rip = f.build.after(pc),
+        win: f.build.windows() = true,
+        stack: own.Writes(Relay::slot(t.down())),
+        low: f.build.address(0, t).to_nat() < 2 ^ 47,
+    ): Eventually(own, Relay::Reached(f.build.again(t)), t) {
+        match f generalizing (p, back, win, low) {
+            Form::mk(k, a, b) => k.call_again(own := own, pc, a, b, p, t, back, win, stack, low),
+        }
+    }
+
+    namespace Second({ c: Request }, { w, t: View }, h: Second(c, w, t)) {
+        theorem cached(i: Input(c), sys: c.build().windows() = false): Last(c, t) {
+            ⟨h.held(i), { rw(Build::store, sys); h.rip.trans(c.build().next(c.entry.rip)) },
+                { rw(Request::destination, sys); h.destination(sys) }, h.value⟩
+        }
+
+        theorem again(i: Input(c), win: c.build().windows() = true):
+            Eventually(c.own, Relay::Reached(c.build().again(t)), t)
+        {
+            c.form.again(own := c.own, c.entry.rip, i.program, t, h.rip, win,
+                { rw(h.held(i).down); i.ready.link }, { rw(h.target(win)); i.ready.low })
+        }
+
+        theorem link(win: c.build().windows() = true): t.rip + bv(2, 64) = c.entry.rip + bv(c.build().store(), 64) {
+            rw(h.rip);
+            c.build().last(c.entry.rip, win)
+        }
+
+        theorem called(i: Input(c), win: c.build().windows() = true): Called(c.own, c.build().again(t)) {
+            have held := h.held(i);
+            t.calls(own := c.own, t.rip + bv(2, 64), c.build().address(0, t),
+                { rw(held.down); i.ready.link }, { rw(h.link(win)); c.form.links(i.program).store },
+                held.up.trans(i.caller.up))
+        }
+
+        theorem fresh(
+            i: Input(c), win: c.build().windows() = true,
+            u: View,
+            ret: c.Returned(c.build().again(t), u), address: u.gpr.rax = c.later,
+        ): Last(c, u) {
+            let pc := t.rip + bv(2, 64);
+            let to := c.build().address(0, t);
+            ⟨h.held(i).after(pc := pc, to := to, i.caller.up, ret),
+                t.resumes(pc, to, u, ret.back.returns).rip.trans(h.link(win)),
+                { rw(Request::destination, win); c.build().fresh(u, win).trans(address) },
+                ret.back.value.trans(c.build().still(t)).trans(h.value)⟩
+        }
+    }
+}
