@@ -200,7 +200,10 @@ impl Elab<'_, '_> {
         // What a rule leaves open would stand in the way of the next try.
         let result = if name == "rw" { self.tried(|el| el.tactic(name, goal, args, d))? } else { self.tactic(name, goal, args, d) };
         let failed = match result {
-            Ok(proof) => return self.a.proof(self.module, &proof, &mut Default::default(), d),
+            Ok(proof) => {
+                let _s = trace::span("tactic:import", None, String::new);
+                return self.a.proof(self.module, &proof, &mut Default::default(), d)
+            }
             Err(e) => e,
         };
         if name == "rw" && !failed.is_resource_error() && let Some(proof) = self.rw_similar(args, goal, failed.message == crate::solve::OPEN, d)? { return Ok(proof) }
@@ -1037,13 +1040,23 @@ impl Elab<'_, '_> {
         let domains = self.domains()?;
         let more = self.module.has_facts() || self.takes_apart(&domains);
         let bool_claim = !more && self.has_bool_claim(&domains, goal);
-        match self.omega_once(&domains, goal, &[], more, false) {
-            Err(_) if more || bool_claim => self.omega_facts(goal),
+        let first = {
+            let _s = trace::span("omega:once", None, String::new);
+            self.omega_once(&domains, goal, &[], more, false)
+        };
+        match first {
+            Err(_) if more || bool_claim => {
+                let _s = trace::span("omega:facts", None, String::new);
+                self.omega_facts(goal)
+            }
             // The numbers in the goal can still be too large to count up to, or
             // the counterexample can have a product that isn't one.
-            Err(first) if self.module.operations().is_some() => self.omega_facts(goal).map_err(|e| {
-                if first.resource || e.message.contains("can't work out") { e } else { first }
-            }),
+            Err(first) if self.module.operations().is_some() => {
+                let _s = trace::span("omega:facts", None, String::new);
+                self.omega_facts(goal).map_err(|e| {
+                    if first.resource || e.message.contains("can't work out") { e } else { first }
+                })
+            }
             done => done,
         }
     }
@@ -1428,11 +1441,15 @@ impl Elab<'_, '_> {
                 OmegaError::Kernel(k) => omega_kernel_error(k),
                 OmegaError::Unproved(None) => err("omega: unproved (possible integer gap)"),
                 OmegaError::Unproved(Some(xs)) => {
-                    let values = xs.into_iter().map(|(i, x)| format!("{} = {x}", shown(&Var(i).expr())))
-                        .collect::<Vec<_>>().join(", ");
-                    let goal = shown(goal);
-                    if values.is_empty() { err(format!("omega: counterexample to {goal}")) }
-                    else { err(format!("omega: counterexample to {goal} [{values}]")) }
+                    if plain && !large {
+                        err("omega: unproved")
+                    } else {
+                        let values = xs.into_iter().map(|(i, x)| format!("{} = {x}", shown(&Var(i).expr())))
+                            .collect::<Vec<_>>().join(", ");
+                        let goal = shown(goal);
+                        if values.is_empty() { err(format!("omega: counterexample to {goal}")) }
+                        else { err(format!("omega: counterexample to {goal} [{values}]")) }
+                    }
                 }
             })?;
             if large { return certificate_body(decl, domains_in.len()) }

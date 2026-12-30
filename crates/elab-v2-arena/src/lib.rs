@@ -250,7 +250,7 @@ struct Elab<'a, 'b> {
     /// An entry in scope that the tactics don't see then.
     unread: Option<usize>,
     /// What `omega` read there last.
-    read_before: std::cell::RefCell<Option<tactics::facts::Read>>,
+    read_before: std::cell::RefCell<tactics::facts::ReadCache>,
     notes: Vec<info::RawNote>,
     /// Binder source spans keyed by `ctx` depth (populated only when `record_info`).
     ctx_spans: Vec<(usize, SymId, s::Span)>,
@@ -750,7 +750,7 @@ impl<'a> Elab<'a, '_> {
             self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guessed.len(), self.starts.len(), self.splits.len(), self.notes.len(), self.equations.len(), self.arms.len(), self.passed.len(), self.facts.len(), self.kept_at.len(), self.after.len(),
             self.results.len(), self.points.len(), self.below.len(), self.symbols.len(), self.signs.len(), self.ctx_spans.len(), self.let_spans.len()];
         let (recursive_parent, deep) = (self.recursive_parent, self.deep);
-        let had_read = self.read_before.borrow().is_some();
+        let saved_reads = self.read_before.borrow().len();
         let written = self.module.written.borrow().as_ref().map_or(0, |w| w.len());
         let warnings = self.module.warnings.borrow().len();
         let remarks = self.module.remarks.borrow().len();
@@ -802,7 +802,7 @@ impl<'a> Elab<'a, '_> {
             self.ctx_spans.truncate(sizes[26]);
             self.let_spans.truncate(sizes[27]);
             (self.recursive_parent, self.deep) = (recursive_parent, deep);
-            if !had_read { *self.read_before.borrow_mut() = None; }
+            self.read_before.borrow_mut().truncate(saved_reads);
             self.a.rollback(mark);
         }
         if resource { return result.map(Ok) }
