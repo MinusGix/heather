@@ -18,10 +18,10 @@ namespace C::Search {
             have low: i.unsigned_lt_bit(n) = true := leb_true(inside);
             have byte: xs.get(i.to_nat()) = Some(xs[i]) := at_nth(xs, i.to_nat(), by omega);
             have promoted := BitVec::resize_eq_bit(8, 32, by omega, xs[i], c);
-            by ground(Function::Step, Function::next, at_pc, Imported::find_byte, Test::eval, Expr::eval, low, byte, promoted)
+            by ground(Function::Step, Function::next, at_pc, Imported::find_byte, Test::eval, Test::evaluate, Expr::eval, Expr::evaluate, Scope::fixed, low, byte, promoted)
         } else {
             have high: i.unsigned_lt_bit(n) = false := Decide::bit_of_not(Nat::le_decide, inside);
-            by ground(Function::Step, Function::next, at_pc, Imported::find_byte, Test::eval, high)
+            by ground(Function::Step, Function::next, at_pc, Imported::find_byte, Test::eval, Test::evaluate, high)
         }
     }
 

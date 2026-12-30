@@ -21,7 +21,7 @@ namespace C::Binary {
             at_pc(if xs[m].unsigned_lt_bit(c) { 5 } else { 6 }, lo, hi, Some(m)))
     {
         have value := at_nth(xs, m.to_nat(), inside);
-        by ground(Function::Step, Function::next, at_pc, Imported::lower_bound, Test::eval, Expr::eval, value)
+        by ground(Function::Step, Function::next, at_pc, Imported::lower_bound, Test::eval, Test::evaluate, Expr::eval, Expr::evaluate, Scope::fixed, value)
     }
 
     theorem agrees(xs: List<u32>, n: u64, c: u32, fits: n.to_nat() <= xs.len()):

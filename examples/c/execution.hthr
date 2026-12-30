@@ -1,0 +1,41 @@
+// Check finite prefixes of either C machine. Reaching a running state
+// after a fixed number of steps is no evidence of termination.
+export import std::core::relation::transition;
+import std::core::option;
+
+namespace C::Execution {
+    fn edge<A>(next: A → Option<A>, a, b: A) → Sort { next(a) = Some(b) }
+
+    fn run<A>(next: A → Option<A>, initial: A, steps: ℕ) → A {
+        match steps {
+            0 => initial,
+            _ + 1 with (ih) => next(ih).unwrap_or(ih),
+        }
+    }
+
+    theorem ran<A>(next: A → Option<A>, initial: A, n: ℕ): Star(edge(next), initial, run(next, initial, n)) {
+        match n {
+            0 => Star::refl(edge(next), initial),
+            k + 1 with (ih) => {
+                rw(run);
+                match step: next(run(next, initial, k)) {
+                    None => ih,
+                    Some(t) => Star::snoc(edge(next), initial, run(next, initial, k), t, ih, step),
+                }
+            },
+        }
+    }
+
+    theorem last<A>(
+        next: A → Option<A>, initial, a, b: A,
+        p: Star(edge(next), initial, a),
+        q: Star(edge(next), initial, b),
+        end_a: next(a) = None,
+        end_b: next(b) = None,
+    ): a = b {
+        have det: Deterministic(edge(next)) := λ _ _ _ x y => Option::some_inj(Eq::trans(Eq::symm(x), y));
+        Star::stuck_determined(edge(next), det, initial, a, b,
+            p, λ _ h => Option::none_ne_some(Eq::trans(Eq::symm(end_a), h)),
+            q, λ _ h => Option::none_ne_some(Eq::trans(Eq::symm(end_b), h)))
+    }
+}

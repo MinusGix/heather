@@ -85,7 +85,7 @@ namespace C {
                 Imported::checksum, (xs, n, ()), λ i t => (Some(t), Some(i), ()),
                 xs, n, count, 0, one_by_one::loop, Refl(),
                 Refl(), λ _ _ => Refl(), λ _ _ => Refl(), λ _ => Refl(),
-                λ i x t here => by ground(Function::Step, Function::next, Imported::checksum, Expr::eval, here),
+                λ i x t here => by ground(Function::Step, Function::next, Imported::checksum, Expr::eval, Expr::evaluate, Scope::fixed, here),
             )
         }
 
@@ -105,7 +105,7 @@ namespace C {
             Imported::sum, (xs, n, ()), λ i t => (Some(t), Some(i), ()),
             xs, n, count, 0, sum::loop, Refl(),
             Refl(), λ _ _ => Refl(), λ _ _ => Refl(), λ _ => Refl(),
-            λ i x t here => by ground(Function::Step, Function::next, Imported::sum, Expr::eval, here),
+            λ i x t here => by ground(Function::Step, Function::next, Imported::sum, Expr::eval, Expr::evaluate, Scope::fixed, here),
         )
     }
 
@@ -116,10 +116,10 @@ namespace C {
         let f := Imported::fnv1a;
         let args: Args(f.sig) := (xs, n, ());
         let env: Locals(f.sig) := (Some(t), Some(i), ());
-        have index: Expr::local(64, HList::In::of_get(1), s := f.sig).eval(args, env) = Ok(i) := Refl();
+        have index: Expr::local(64, HList::In::of_get(1), s := f.sig.scope()).eval(args, env) = Ok(i) := Refl();
         have byte := Expr::loaded(HList::In::of_get(0), index, here, w := 8);
-        have local: Expr::local(64, HList::In::of_get(0), s := f.sig).eval(args, env) = Ok(t) := Refl();
-        have prime: Expr::literal(64, 0x100000001b3, s := f.sig).eval(args, env) = Ok(0x100000001b3) := Refl();
+        have local: Expr::local(64, HList::In::of_get(0), s := f.sig.scope()).eval(args, env) = Ok(t) := Refl();
+        have prime: Expr::literal(64, 0x100000001b3, s := f.sig.scope()).eval(args, env) = Ok(0x100000001b3) := Refl();
         have xor := Expr::operation(Op::xor, local, Expr::converted(byte, 64), t ⊕ x.resize(64));
         have product := Expr::operation(Op::mul, xor, prime, mix(t, x));
         Function::set_step(f := f, 3, 4, HList::In::here(64, [64]), product)

@@ -15,7 +15,7 @@ namespace C::Dot {
         a: xs.get(i.to_nat()) = Some(x),
         b: ys.get(i.to_nat()) = Some(y),
     ): Imported::dot.Step((xs, ys, n, ()), at_pc(3, i, t), at_pc(4, i, t + x.resize(64) * y.resize(64))) {
-        by ground(Function::Step, Function::next, at_pc, Imported::dot, Expr::eval, a, b)
+        by ground(Function::Step, Function::next, at_pc, Imported::dot, Expr::eval, Expr::evaluate, Scope::fixed, a, b)
     }
 
     theorem guard(xs, ys: List<u32>, n, i, t: u64):

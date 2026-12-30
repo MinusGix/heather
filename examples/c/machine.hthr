@@ -3,7 +3,7 @@
 // error. An actual read beyond the supplied object is a step to a fault.
 export import std::word;
 export import std::data::list::hlist;
-import std::core::relation::transition;
+export import self::execution;
 import std::core::result;
 import std::tactic::ground;
 
@@ -26,6 +26,13 @@ namespace C {
         result: ℕ,
     }
 
+    // An expression needs its arguments and locals, independently
+    // of the result type and the other functions it can call.
+    struct Scope {
+        params: List<Param>,
+        locals: List<ℕ>,
+    }
+
     struct Signature {
         params: List<Param>,
         locals: List<ℕ>,
@@ -33,11 +40,17 @@ namespace C {
         imports: List<Prototype>,
     }
 
-    fn Args(s: Signature) → Sort { HList(Param::Value, s.params) }
+    fn Signature::scope(s: Signature) → Scope { Scope::mk(s.params, s.locals) }
+
+    fn Scope::Values(s: Scope) → Sort { HList(Param::Value, s.params) }
+
+    fn Args(s: Signature) → Sort { s.scope().Values() }
 
     fn Local(w: ℕ) → Sort { Option<BitVec(w)> }
 
-    fn Locals(s: Signature) → Sort { HList(Local, s.locals) }
+    fn Scope::Env(s: Scope) → Sort { HList(Local, s.locals) }
+
+    fn Locals(s: Signature) → Sort { s.scope().Env() }
 
     inductive Op {
         add,
@@ -47,7 +60,7 @@ namespace C {
         xor,
     }
 
-    inductive Expr(s: Signature): ℕ → Sort {
+    inductive Expr(s: Scope): ℕ → Sort {
         literal(w: ℕ, x: BitVec(w)): Expr(s, w),
         param(w: ℕ, p: HList::In(s.params, Param::word(w))): Expr(s, w),
         local(w: ℕ, p: HList::In(s.locals, w)): Expr(s, w),
@@ -57,7 +70,7 @@ namespace C {
         shift_right(w, k: ℕ, x: Expr(s, w), count: Expr(s, k)): Expr(s, w),
     }
 
-    inductive Test(s: Signature) {
+    inductive Test(s: Scope) {
         less(w: ℕ, a, b: Expr(s, w)),
         equal(w: ℕ, a, b: Expr(s, w)),
         neg(t: Test(s)),
@@ -68,7 +81,7 @@ namespace C {
     // A call forwards a read-only view or computes a word for each formal.
     fn Actual(s: Signature, p: Param) → Sort {
         match p {
-            word(w) => Expr(s, w),
+            word(w) => Expr(s.scope(), w),
             array(w) => HList::In(s.params, Param::array(w)),
         }
     }
@@ -81,10 +94,10 @@ namespace C {
     }
 
     inductive Instruction(s: Signature) {
-        set(w: ℕ, p: HList::In(s.locals, w), x: Expr(s, w), next: ℕ),
+        set(w: ℕ, p: HList::In(s.locals, w), x: Expr(s.scope(), w), next: ℕ),
         invoke(c: Site(s), next: ℕ),
-        branch(test: Test(s), yes, no: ℕ),
-        ret(x: Expr(s, s.result)),
+        branch(test: Test(s.scope()), yes, no: ℕ),
+        ret(x: Expr(s.scope(), s.result)),
     }
 
     // Code starts at instruction zero. The two arms and back edges are explicit.
@@ -95,6 +108,10 @@ namespace C {
 
     inductive Fault {
         outside(argument, index: ℕ),
+        null_pointer(argument: ℕ),
+        expired(argument: ℕ),
+        unreadable(argument, index: ℕ),
+        read_only(argument, index: ℕ),
         uninitialized(slot: ℕ),
         division_by_zero,
         bad_shift(width, count: ℕ),
@@ -111,21 +128,35 @@ namespace C {
         }
     }
 
-    fn Expr::eval({ s: Signature }, { w: ℕ }, x: Expr(s, w), args: Args(s), env: Locals(s)) → Result<BitVec(w), Fault> {
+    // A read-only call uses stable views. A procedure that writes
+    // memory supplies a fresh group of reads at each full expression.
+    struct Reads(s: Scope) {
+        word: (w: ℕ) → HList::In(s.params, Param::word(w)) → BitVec(w),
+        load: (w: ℕ) → HList::In(s.params, Param::array(w)) → ℕ → Result<BitVec(w), Fault>,
+    }
+
+    fn Scope::fixed(s: Scope, args: s.Values()) → Reads(s) {
+        Reads::mk(λ w p => HList::get(F := Param::Value, p, args),
+            λ w p i => {
+                let xs: List<BitVec(w)> := HList::get(F := Param::Value, p, args);
+                match xs.get(i) {
+                    None => Err(Fault::outside(p.index(), i)),
+                    Some(v) => Ok(v),
+                }
+            })
+    }
+
+    fn Expr::evaluate({ s: Scope }, { w: ℕ }, x: Expr(s, w), args: Reads(s), env: s.Env()) → Result<BitVec(w), Fault> {
         match x {
             literal(_, n) => Ok(n),
-            param(_, p) => Ok(HList::get(F := Param::Value, p, args)),
+            param(w, p) => Ok(args.word(w, p)),
             local(_, p) => match HList::get(F := Local, p, env) {
                 None => Err(Fault::uninitialized(p.index())),
                 Some(v) => Ok(v),
             },
             load(w, k, p, _) with (index_value) => {
                 let index: BitVec(k) <- index_value;
-                let xs: List<BitVec(w)> := HList::get(F := Param::Value, p, args);
-                match xs.get(index.to_nat()) {
-                    None => Err(Fault::outside(p.index(), index.to_nat())),
-                    Some(v) => Ok(v),
-                }
+                args.load(w, p, index.to_nat())
             },
             convert(_, to, _) with (value) => {
                 let v <- value;
@@ -145,31 +176,39 @@ namespace C {
         }
     }
 
-    fn Test::eval({ s: Signature }, t: Test(s), args: Args(s), env: Locals(s)) → Result<Bool, Fault> {
+    fn Test::evaluate({ s: Scope }, t: Test(s), args: Reads(s), env: s.Env()) → Result<Bool, Fault> {
         match t {
             less(_, a, b) => {
-                let x <- a.eval(args, env);
-                let y <- b.eval(args, env);
+                let x <- a.evaluate(args, env);
+                let y <- b.evaluate(args, env);
                 Ok(x.unsigned_lt_bit(y))
             },
             equal(_, a, b) => {
-                let x <- a.eval(args, env);
-                let y <- b.eval(args, env);
+                let x <- a.evaluate(args, env);
+                let y <- b.evaluate(args, env);
                 Ok(x.eq_bit(y))
             },
             neg(a) => {
-                let v <- eval(a, args, env);
+                let v <- evaluate(a, args, env);
                 Ok(! v)
             },
             both(a, b) => {
-                let v <- eval(a, args, env);
-                if v { eval(b, args, env) } else { Ok(false) }
+                let v <- evaluate(a, args, env);
+                if v { evaluate(b, args, env) } else { Ok(false) }
             },
             either(a, b) => {
-                let v <- eval(a, args, env);
-                if v { Ok(true) } else { eval(b, args, env) }
+                let v <- evaluate(a, args, env);
+                if v { Ok(true) } else { evaluate(b, args, env) }
             },
         }
+    }
+
+    fn Expr::eval({ s: Scope }, { w: ℕ }, x: Expr(s, w), args: s.Values(), env: s.Env()) → Result<BitVec(w), Fault> {
+        x.evaluate(s.fixed(args), env)
+    }
+
+    fn Test::eval({ s: Scope }, t: Test(s), args: s.Values(), env: s.Env()) → Result<Bool, Fault> {
+        t.evaluate(s.fixed(args), env)
     }
 
     fn arguments(
@@ -235,32 +274,14 @@ namespace C {
         fn Ends(out: Result<BitVec(f.sig.result), Fault>) → Sort { f.Reaches(args, State::stopped(out)) }
 
         theorem unique({ a, b: Result<BitVec(f.sig.result), Fault> }, p: f.Ends(args, a), q: f.Ends(args, b)): a = b {
-            have det: Deterministic(f.Step(args)) := λ _ _ _ x y => Option::some_inj(Eq::trans(Eq::symm(x), y));
-            have same: State::stopped(s := f.sig, a) = State::stopped(s := f.sig, b) :=
-                Star::stuck_determined(f.Step(args), det, start(f.sig), State::stopped(a), State::stopped(b), p, λ _ h => Option::none_ne_some(h), q, λ _ h => Option::none_ne_some(h));
+            have same := Execution::last(f.next(args), start(f.sig), State::stopped(a), State::stopped(b),
+                p, q, Refl(), Refl());
             by ground(same)
         }
 
-        // For examples only. A prefix that ends in a running state says nothing about termination.
-        fn run(steps: ℕ) → State(f.sig) {
-            match steps {
-                0 => start(f.sig),
-                _ + 1 with (ih) => f.next(args, ih).unwrap_or(ih),
-            }
-        }
+        fn run(steps: ℕ) → State(f.sig) { Execution::run(f.next(args), start(f.sig), steps) }
 
-        theorem ran(n: ℕ): f.Reaches(args, f.run(args, n)) {
-            match n {
-                0 => Star::refl(f.Step(args), start(f.sig)),
-                k + 1 with (ih) => {
-                    rw(run);
-                    match step: f.next(args, f.run(args, k)) {
-                        None => ih,
-                        Some(t) => Star::snoc(f.Step(args), start(f.sig), f.run(args, k), t, ih, step),
-                    }
-                },
-            }
-        }
+        theorem ran(n: ℕ): f.Reaches(args, f.run(args, n)) { Execution::ran(f.next(args), start(f.sig), n) }
 
         theorem by_execution(
             n: ℕ, { out: Result<BitVec(f.sig.result), Fault> },
@@ -287,36 +308,36 @@ theorem C::Function::Reaches::step(
 // Prove the value of a larger expression one subexpression at a time.
 namespace C {
     theorem Expr::loaded(
-        { s: Signature }, { w, k: ℕ }, { args: Args(s) }, { env: Locals(s) }, p: HList::In(s.params, Param::array(w)),
+        { s: Scope }, { w, k: ℕ }, { args: s.Values() }, { env: s.Env() }, p: HList::In(s.params, Param::array(w)),
         { x: Expr(s, k) }, { i: BitVec(k) }, { v: BitVec(w) },
         index: x.eval(args, env) = Ok(i),
         here: HList::get(F := Param::Value, p, args).get(i.to_nat()) = Some(v),
     ): Expr::load(w, k, p, x).eval(args, env) = Ok(v) {
-        by ground(Expr::eval, index, here)
+        by ground(Expr::eval, Expr::evaluate, Scope::fixed, index, here)
     }
 
     theorem Expr::converted(
-        { s: Signature }, { w: ℕ }, { args: Args(s) }, { env: Locals(s) }, { x: Expr(s, w) }, { v: BitVec(w) },
+        { s: Scope }, { w: ℕ }, { args: s.Values() }, { env: s.Env() }, { x: Expr(s, w) }, { v: BitVec(w) },
         value: x.eval(args, env) = Ok(v),
         k: ℕ,
     ): Expr::convert(w, k, x).eval(args, env) = Ok(v.resize(k)) {
-        by ground(Expr::eval, value)
+        by ground(Expr::eval, Expr::evaluate, Scope::fixed, value)
     }
 
     theorem Expr::operation(
-        { s: Signature }, { w: ℕ }, { args: Args(s) }, { env: Locals(s) }, op: Op, { a, b: Expr(s, w) },
+        { s: Scope }, { w: ℕ }, { args: s.Values() }, { env: s.Env() }, op: Op, { a, b: Expr(s, w) },
         { x, y: BitVec(w) },
         left: a.eval(args, env) = Ok(x),
         right: b.eval(args, env) = Ok(y),
         z: BitVec(w),
         result: op.apply(x, y) = Ok(z) := by compute,
     ): Expr::binary(w, op, a, b).eval(args, env) = Ok(z) {
-        by ground(Expr::eval, left, right, result)
+        by ground(Expr::eval, Expr::evaluate, Scope::fixed, left, right, result)
     }
 
     theorem Function::set_step(
         { f: Function }, { args: Args(f.sig) }, { w: ℕ }, { env: Locals(f.sig) }, pc, next: ℕ,
-        p: HList::In(f.sig.locals, w), { x: Expr(f.sig, w) }, { v: BitVec(w) },
+        p: HList::In(f.sig.locals, w), { x: Expr(f.sig.scope(), w) }, { v: BitVec(w) },
         value: x.eval(args, env) = Ok(v),
         instr: f.code.get(pc) = Some(Instruction::set(w, p, x, next)) := by compute,
     ): f.Step(args, State::running(pc, env), State::running(next, HList::set(F := Local, p, env, Some(v)))) {

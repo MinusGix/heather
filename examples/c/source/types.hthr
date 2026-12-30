@@ -5,7 +5,7 @@ export import self::bindings;
 import std::core::comp_eq;
 
 namespace C::Source {
-    inductive Part(s: Signature) {
+    inductive Part(s: Scope) {
         value(v: Value(s)),
         test(t: Test(s)),
     }
@@ -14,30 +14,30 @@ namespace C::Source {
         if op == b"+" { Some(Op::add) } else if op == b"-" { Some(Op::sub) } else if op == b"*" { Some(Op::mul) } else if op == b"/" { Some(Op::quot) } else if op == b"^" { Some(Op::xor) } else { None }
     }
 
-    fn Part::word({ s: Signature }, p: Part(s)) → Option<Value(s)> {
+    fn Part::word({ s: Scope }, p: Part(s)) → Option<Value(s)> {
         match p {
             value(v) => Some(v),
             test(_) => None,
         }
     }
 
-    fn Part::condition({ s: Signature }, p: Part(s)) → Option<Test(s)> {
+    fn Part::condition({ s: Scope }, p: Part(s)) → Option<Test(s)> {
         match p {
             value(_) => None,
             test(t) => Some(t),
         }
     }
 
-    fn Value::at_width({ s: Signature }, v: Value(s), w: ℕ) → Expr(s, w) {
+    fn Value::at_width({ s: Scope }, v: Value(s), w: ℕ) → Expr(s, w) {
         match CompEq::nat_eq_opt(v.w, w) {
             Some(eq) => J(λ k _ => Expr(s, k), v.term, eq),
             None => Expr::convert(v.w, w, v.term),
         }
     }
 
-    fn Value::unsigned_at({ s: Signature }, v: Value(s), w: ℕ) → Bool { ! v.signed && v.w == w }
+    fn Value::unsigned_at({ s: Scope }, v: Value(s), w: ℕ) → Bool { ! v.signed && v.w == w }
 
-    fn combine({ s: Signature }, op: Text, a, b: Part(s)) → Option<Part(s)> {
+    fn combine({ s: Scope }, op: Text, a, b: Part(s)) → Option<Part(s)> {
         if op == b"&&" || op == b"||" {
             let l <- a.condition();
             let r <- b.condition();
@@ -73,7 +73,7 @@ namespace C::Source {
         }
     }
 
-    fn Raw::resolve(x: Raw, d: Definition, scope: List<Text>) → Option<Part(d.signature())> {
+    fn Raw::resolve(x: Raw, d: Names, scope: List<Text>) → Option<Part(d.scope())> {
         match x {
             number(w, signed, n) => Some(Part::value(Value::mk(w, signed, Expr::literal(w, BitVec::of_nat(n))))),
             variable(id) => d.read_name(scope, id).map(Part::value),

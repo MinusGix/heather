@@ -18,7 +18,7 @@ namespace C::Source {
     fn actual(d: Definition, scope: List<Text>, x: Raw, p: Param) → Option<Actual(d.signature(), p)> {
         match p {
             word(w) => {
-                let v <- x.resolve(d, scope).bind(Part::word);
+                let v <- x.resolve(d.names(), scope).bind(Part::word);
                 Some(v.at_width(w))
             },
             array(w) => match x {
@@ -60,7 +60,7 @@ namespace C::Source {
     ) → Option<Statement(d.signature())> {
         match x {
             pure(expr) => {
-                let v <- expr.resolve(d, scope).bind(Part::word);
+                let v <- expr.resolve(d.names(), scope).bind(Part::word);
                 Some(Statement::set(i.kind, i.slot, v.at_width(i.kind)))
             },
             invoke(name, args) => {

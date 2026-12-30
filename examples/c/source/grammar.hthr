@@ -12,6 +12,7 @@ namespace C::Source {
     inductive Command {
         declare(w: ℕ, id: Text, init: Rhs),
         assign(id: Text, value: Rhs),
+        store(id: Text, index, value: Raw),
         increment(id: Text),
         ret(x: Raw),
         seq(a, b: Command),
@@ -53,11 +54,16 @@ namespace C::Source {
 
     fn update(env: Types) → Parser<Text, Command> {
         let id <- name(env);
+        let write: Parser<Text, Command> := {
+            let i <- symbol(b"[").then(expression(env)).before(symbol(b"]"));
+            let x <- symbol(b"=").then(expression(env));
+            Parser::pure(Command::store(id, i, x))
+        };
         let increment := symbol(b"++").map(λ _ => Command::increment(id));
         let plus := symbol(b"+=").then(expression(env)).map(λ x =>
             Command::assign(id, Rhs::pure(Raw::binary(b"+", Raw::variable(id), x))));
         let set := symbol(b"=").then(rhs(env)).map(Command::assign(id));
-        increment.or(plus).or(set)
+        write.or(increment).or(plus).or(set)
     }
 
     // The two arms of a conditional return are separate statements.

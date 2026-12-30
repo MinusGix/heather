@@ -8,6 +8,7 @@ namespace C::Source {
         match c {
             declare(w, id, _) => [(id, w)],
             assign(_, _) => [],
+            store(_, _, _) => [],
             increment(_) => [],
             ret(_) => [],
             seq(_, _) with (a, b) => a ++ b,
@@ -21,6 +22,7 @@ namespace C::Source {
         match c {
             declare(_, id, _) => [id],
             assign(_, _) => [],
+            store(_, _, _) => [],
             increment(_) => [],
             ret(_) => [],
             seq(_, _) with (a, b) => a ++ b,
@@ -72,31 +74,40 @@ namespace C::Source {
         Signature::mk(types(d.params), types(d.body.slots()), d.result, d.imports)
     }
 
-    fn Definition::local(d: Definition, scope: List<Text>, id: Text) → Option<Position(d.signature().locals)> {
-        if scope.any(λ x => x == id) { locate(d.body.slots(), id) } else { None }
+    struct Names {
+        params: List<Text × Param>,
+        locals: List<Text × ℕ>,
     }
 
-    struct Value(s: Signature) {
+    fn Names::scope(d: Names) → Scope { Scope::mk(types(d.params), types(d.locals)) }
+
+    fn Definition::names(d: Definition) → Names { Names::mk(d.params, d.body.slots()) }
+
+    fn Names::local(d: Names, scope: List<Text>, id: Text) → Option<Position(d.scope().locals)> {
+        if scope.any(λ x => x == id) { locate(d.locals, id) } else { None }
+    }
+
+    struct Value(s: Scope) {
         w: ℕ,
         signed: Bool,
         term: Expr(s, w),
     }
 
-    fn parameter_value({ s: Signature }, p: Param, i: HList::In(s.params, p)) → Option<Value(s)> {
+    fn parameter_value({ s: Scope }, p: Param, i: HList::In(s.params, p)) → Option<Value(s)> {
         match p {
             word(w) => Some(Value::mk(w, false, Expr::param(w, i))),
             array(_) => None,
         }
     }
 
-    fn parameter_load({ s: Signature }, p: Param, i: HList::In(s.params, p), x: Value(s)) → Option<Value(s)> {
+    fn parameter_load({ s: Scope }, p: Param, i: HList::In(s.params, p), x: Value(s)) → Option<Value(s)> {
         match p {
             array(w) => Some(Value::mk(w, false, Expr::load(w, x.w, i, x.term))),
             word(_) => None,
         }
     }
 
-    fn Definition::read_name(d: Definition, scope: List<Text>, id: Text) → Option<Value(d.signature())> {
+    fn Names::read_name(d: Names, scope: List<Text>, id: Text) → Option<Value(d.scope())> {
         match d.local(scope, id) {
             Some(i) => Some(Value::mk(i.kind, false, Expr::local(i.kind, i.slot))),
             None => {

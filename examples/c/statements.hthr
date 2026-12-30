@@ -6,13 +6,13 @@ import std::tactic::ground;
 
 namespace C {
     inductive Statement(s: Signature) {
-        set(w: ℕ, p: HList::In(s.locals, w), x: Expr(s, w)),
+        set(w: ℕ, p: HList::In(s.locals, w), x: Expr(s.scope(), w)),
         invoke(c: Site(s)),
-        ret(x: Expr(s, s.result)),
+        ret(x: Expr(s.scope(), s.result)),
         seq(first, second: Statement(s)),
-        when(test: Test(s), yes: Statement(s)),
-        choose(test: Test(s), yes, no: Statement(s)),
-        loop(test: Test(s), body: Statement(s)),
+        when(test: Test(s.scope()), yes: Statement(s)),
+        choose(test: Test(s.scope()), yes, no: Statement(s)),
+        loop(test: Test(s.scope()), body: Statement(s)),
     }
 
     namespace Statement({ s: Signature }) {
