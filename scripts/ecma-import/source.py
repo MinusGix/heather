@@ -10,7 +10,7 @@ from textwrap import dedent
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "d36be94f394cdbc18a72ea5eba8db47b28de2967befaa84d30879c5efced8520"
+SNAPSHOT_SHA256 = "666c37fca288a1831984e32cfdde531d0432622f52690502c618e289a7745f39"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -175,6 +175,13 @@ BIGINT_HEADERS = {
     TO_BIGINT: f"ToBigInt ( {ARGUMENT}{BIGINT_RESULT}",
     NUMBER_BIGINT: f"NumberToBigInt ( _number_: a Number, {BIGINT_RESULT}",
     BIGINT: "BigInt ( _value_ )",
+}
+MATH_ROUND = DIRECTORY / "math_round.hthr"
+MATH_BUILTINS = {f"sec-math.{name}": f"Math.{name} ( _x_ )" for name in ("floor", "ceil", "trunc", "round")}
+BYTE_CLAMP = "sec-touint8clamp"
+ROUNDING_HEADERS = {
+    BYTE_CLAMP: f"ToUint8Clamp ( {ARGUMENT}{OP_RESULT}an integral Number or a throw completion",
+    **MATH_BUILTINS,
 }
 NUMBER_WIDTH = DIRECTORY / "number_width.hthr"
 NUMBER_SIZES = {f"To{kind}{n}": f"to_{kind.lower()}{n}" for n in (32, 16, 8) for kind in ("Int", "Uint")}
@@ -386,6 +393,7 @@ HEADERS = {
     **CONSTRUCTOR_HEADERS,
     **BIGINT_HEADERS,
     **NUMBER_WIDTH_HEADERS,
+    **ROUNDING_HEADERS,
     **WIDTH_HEADERS,
     **ARITHMETIC_HEADERS,
     **PARTIAL_HEADERS,
@@ -752,6 +760,27 @@ def clauses(text, wanted=HEADERS | PRODUCTIONS | {PRIVATE_TABLE: None, CLASS_TAB
     return {k: body for k, body in found.items() if k in wanted}
 
 
+def rounding_definitions(text):
+    definitions = {
+        "clamping": ('<p>The phrase "the result of <dfn id="clamping">clamping</dfn> _x_ between _lower_ and _upper_" '
+                     '(where _x_ is an extended mathematical value and _lower_ and _upper_ are mathematical values such '
+                     'that _lower_ ≤ _upper_) produces _lower_ if _x_ &lt; _lower_, produces _upper_ if _x_ > _upper_, '
+                     'and otherwise produces _x_.</p>'),
+        "eqn-floor": ('<p>The mathematical function <emu-eqn id="eqn-floor" aoid="floor">floor(_x_)</emu-eqn> '
+                      'produces the largest integer (closest to +∞) that is not larger than _x_.</p>'),
+    }
+    found = []
+    for name, expected in definitions.items():
+        lines = [s for s in text.splitlines() if f'id="{name}"' in s]
+        curled = expected.replace('phrase "', 'phrase “').replace('_upper_"', '_upper_”')
+        if len(lines) > 1:
+            raise ValueError(f"duplicate definition of {name}")
+        if not lines or lines[0].strip() not in (expected, curled):
+            raise ValueError(f"expected one definition of {name} with the same bounds")
+        found.append(lines[0])
+    return "\n".join(found)
+
+
 def truncation(text):
     # The definition is an equation in prose, outside any algorithm.
     lines = [s for s in text.splitlines() if 'id="eqn-truncate"' in s]
@@ -789,6 +818,7 @@ def extract(full_source: bytes):
     nested = {child for children in CHILDREN.values() for child in children}
     excerpt = [v for k, v in parts.items() if k not in nested]
     excerpt.append(table(text, FUNCTION_TABLE))
+    excerpt.append(rounding_definitions(text))
     excerpt.append(truncation(text))
     excerpt.append(integral_number(text))
     return notice + "\n" + "\n\n".join(excerpt) + "\n"
@@ -818,9 +848,11 @@ def tally(bodies):
 
 
 def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
-    if NUMBER_BIGINT in headers or headers.keys() & PREDICATE_HEADERS.keys():
+    if headers.keys() & ROUNDING_HEADERS.keys():
+        rounding_definitions(snapshot)
+    if NUMBER_BIGINT in headers or headers.keys() & (PREDICATE_HEADERS | ROUNDING_HEADERS).keys():
         integral_number(snapshot)
-    if TO_INTEGER in headers:
+    if TO_INTEGER in headers or "sec-math.trunc" in headers:
         truncation(snapshot)
     wanted = headers | productions
     parts = clauses(snapshot, {c: None for root in wanted for c in subtree(root)})

@@ -1,0 +1,108 @@
+// Correctness of the integer result as a binary64 and composition laws.
+import self::rounding_range;
+import self::nearest_distance;
+
+namespace JSRound {
+    fn Rule(k: ℚ → ℤ) → Sort { ∀ q: ℚ, Close(q, k(q)) }
+
+    theorem floor_rule: Rule(floor) {
+        λ q => ⟨by linarith(interval(q).left), interval(q).right⟩
+    }
+
+    theorem ceil_rule: Rule(ceil) {
+        λ q => ⟨ceiling(q).left, by linarith(ceiling(q).right)⟩
+    }
+
+    theorem nearest_rule(even: Bool): Rule(λ q => nearest(q, even)) {
+        λ q => {
+            have h := near(q, even);
+            have close: Close(q, nearest(q, even)) :=
+                ⟨by linarith(h.left, twice), by linarith(h.right, twice)⟩;
+            close
+        }
+    }
+
+    theorem output(
+        f: Finite(binary64), z: ℤ,
+        h: Close(fval(binary64, f), z),
+    ): Number(signed(f, z)).integral_number() = Some(z) {
+        rw(signed);
+        if e: z = 0 {
+            rw(e);
+            JSNumber::integral_iff(Finite::zero(binary64, f.sign), 0).mpr(fzero_dyadic(binary64, f.sign))
+        } else {
+            IntegerRounding::exact_iff(z).mpr(representable(f, z, h))
+        }
+    }
+
+    theorem fixed(
+        n: JSNumber, z: ℤ,
+        h: Number(n).integral_number() = Some(z),
+        k: ℚ → ℤ,
+        rule: Rule(k),
+    ): apply(k, n) = n {
+        match n {
+            FFin(f) => {
+                have real := JSNumber::integral_iff(f, z).mp(h);
+                rw(apply, unchanged(_, _, z, rule(fval(binary64, f)), real));
+                keep(f, z, real).symm
+            },
+            _ => by ground(h),
+        }
+    }
+
+    theorem absorb(k, j: ℚ → ℤ, a: Rule(k), b: Rule(j), n: JSNumber): apply(k, apply(j, n)) = apply(j, n) {
+        match n {
+            FFin(f) => fixed(_, j(fval(binary64, f)), output(f, _, b(fval(binary64, f))), k, a),
+            _ => Refl(),
+        }
+    }
+
+    theorem composed(n: JSNumber):
+        n.math_round().math_floor() = n.math_round()
+            ∧ n.math_trunc().math_ceil() = n.math_trunc()
+            ∧ n.math_floor().math_round() = n.math_floor()
+            ∧ n.math_ceil().math_trunc() = n.math_ceil()
+    {
+        rw(math_floor(n.math_round()), math_round(n), math_ceil(n.math_trunc()), math_trunc(n),
+            math_round(n.math_floor()), math_floor(n), math_trunc(n.math_ceil()), math_ceil(n));
+        ⟨absorb(_, _, floor_rule, nearest_rule(false), n),
+            absorb(_, _, ceil_rule, truncate_close, n),
+            absorb(_, _, nearest_rule(false), floor_rule, n),
+            absorb(_, _, truncate_close, ceil_rule, n)⟩
+    }
+
+    theorem rounded(f: Finite(binary64)):
+        Number(JSNumber::math_round(FFin(f))).integral_number() = Some(nearest(fval(binary64, f), false))
+    {
+        rw(math_round);
+        output(f, _, nearest_rule(false)(fval(binary64, f)))
+    }
+
+    theorem round_correct(f: Finite(binary64), z: ℤ):
+        Number(JSNumber::math_round(FFin(f))).integral_number() = Some(z) ↔ Up(fval(binary64, f), z)
+    {
+        let q := fval(binary64, f);
+        rw(rounded);
+        ⟨
+            λ e => {
+                have same: nearest(q, false) = z := by ground(e);
+                rw(-same);
+                upward(q)
+            },
+            λ h => cong_fn(Some, up_unique(q, z, h)),
+        ⟩
+    }
+
+    theorem round_optimal(
+        f: Finite(binary64), z: ℤ,
+        result: Number(JSNumber::math_round(FFin(f))).integral_number() = Some(z),
+        m: ℤ,
+    ):
+        distance(fval(binary64, f), z) <= distance(fval(binary64, f), m)
+            ∧ (distance(fval(binary64, f), m) <= distance(fval(binary64, f), z) → m <= z)
+    {
+        have h := round_correct(f, z).mp(result);
+        ⟨closest(_, z, m, ⟨h.left, by linarith(h.right)⟩), prefer_high(_, z, m, h)⟩
+    }
+}

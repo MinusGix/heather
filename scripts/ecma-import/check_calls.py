@@ -11,11 +11,12 @@ import size_steps as size
 import partial_arithmetic as numeric
 import bitwise_model
 import number_width
+import rounding_model
 import predicate_model
 import unicode_steps as utf
 from call_sites import VAR, calls
 from contracts import TYPES
-from source import (ARRAY_AT, BIGINT, BITWISE_LOOP, WIDTH_HEADERS, NUMBER_WIDTH_HEADERS, PREDICATE_HEADERS, UNBOX_BUILTINS, CONSTRUCTOR_HEADERS, PRIMITIVES, COLLECTION_BUILTINS, INDEX_BUILTINS, STRING_BUILTINS, FUNCTION_METHODS,
+from source import (ARRAY_AT, BIGINT, BITWISE_LOOP, WIDTH_HEADERS, NUMBER_WIDTH_HEADERS, ROUNDING_HEADERS, MATH_BUILTINS, PREDICATE_HEADERS, UNBOX_BUILTINS, CONSTRUCTOR_HEADERS, PRIMITIVES, COLLECTION_BUILTINS, INDEX_BUILTINS, STRING_BUILTINS, FUNCTION_METHODS,
                     INTERNAL_RECEIVERS, numbered)
 
 # Proxy and callable are overlapping classes. Keep their intersection
@@ -206,7 +207,7 @@ def infer(expr, variables, catalog):
 def initial(rule, catalog):
     if rule.production:
         return {}
-    if rule.clause in (COLLECTION_BUILTINS | STRING_BUILTINS | INDEX_BUILTINS | PREDICATE_HEADERS | UNBOX_BUILTINS | CONSTRUCTOR_HEADERS) or rule.name in (
+    if rule.clause in (COLLECTION_BUILTINS | STRING_BUILTINS | INDEX_BUILTINS | PREDICATE_HEADERS | MATH_BUILTINS | UNBOX_BUILTINS | CONSTRUCTOR_HEADERS) or rule.name in (
             "Array.prototype.at", "BigInt", "BigInt.asIntN", "BigInt.asUintN", "Object.is", "Date.prototype[Symbol.toPrimitive]", "Object.isExtensible", "Reflect.isExtensible"):
         # The headings for these builtins give names but no parameter types.
         types = ["Value"] * len(rule.parameters)
@@ -656,6 +657,9 @@ def width_step(rule, flow, text, path, catalog):
 
 def check_rule(rule, catalog):
     """Visit both branches, including the effects of early return and throw."""
+    # The reader checks the full arithmetic tail in one pass. The only
+    # abstract call is the initial ToNumber, checked here as usual.
+    rounding = rounding_model.read(rule) if rule.clause in ROUNDING_HEADERS else None
     blocks = {}
     result = {}
     for path, raw in numbered(rule):
@@ -707,6 +711,12 @@ def check_rule(rule, catalog):
                 sites.append((site, data))
             result[path] = test, sites
             if rule.clause == BITWISE_LOOP and bitwise_model.update(flow.declared, path, text, catalog):
+                continue
+            if rounding and path != (1,):
+                if sites or flow.fact(rounding[0], catalog)[0] != "Number":
+                    raise ValueError("expected pure rounding on a Number")
+                if index + 1 == len(blocks[parent]):
+                    flow = None
                 continue
             if rule.clause in NUMBER_WIDTH_HEADERS and number_width.update(flow, text, path, catalog):
                 if text.startswith("Return "):

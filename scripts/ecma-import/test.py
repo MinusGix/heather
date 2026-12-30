@@ -24,6 +24,8 @@ import access_probes
 import integer_probes
 import bigentry_probes
 import number_word_probes
+import rounding_probes
+import rounding_tree
 import width_probes
 import division_probes
 import shift_probes
@@ -91,7 +93,7 @@ from object_tree import object_steps
 from reference_tree import reference_steps
 from review import (ANNEX, CALL_METHOD, EARLY_ERRORS, INSERTION, NOTE, OLD_SIMPLE, OLD_TARGETS, TYPE_ANNEX,
                     TYPE_INSERTION, TYPE_NOTE, WEB_SCOPE, agreement, web_replacement)
-from source import REALMS, REALM_HEADERS, CREATION, CREATION_HEADERS, CONSTRUCTORS, CONSTRUCTOR_HEADERS, BIGINT_CONVERSIONS, BIGINT_HEADERS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, WIDTH_HEADERS, NUMBER_WIDTH, NUMBER_WIDTH_HEADERS, UNBOX, UNBOX_HEADERS, PREDICATES, PREDICATE_HEADERS, LENGTHS, SIZE_HEADERS, CODE_POINTS, ENCODING, INDEX_HEADERS, INTEGER_RANGE, POSITION, STRING_ACCESS, UNICODE_HEADERS, WELL_FORMED
+from source import REALMS, REALM_HEADERS, CREATION, CREATION_HEADERS, CONSTRUCTORS, CONSTRUCTOR_HEADERS, BIGINT_CONVERSIONS, BIGINT_HEADERS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, WIDTH_HEADERS, NUMBER_WIDTH, NUMBER_WIDTH_HEADERS, MATH_ROUND, ROUNDING_HEADERS, UNBOX, UNBOX_HEADERS, PREDICATES, PREDICATE_HEADERS, LENGTHS, SIZE_HEADERS, CODE_POINTS, ENCODING, INDEX_HEADERS, INTEGER_RANGE, POSITION, STRING_ACCESS, UNICODE_HEADERS, WELL_FORMED
 from source import (ASSIGNMENT, BINDINGS, COLLECTIONS, VISITS, CONVERSIONS, CORRECTIONS, DATE, DIRECTORY, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER, ORDINARY, OUTPUT, PRIVATE_ELEMENTS,
                     EXTENSIBILITY, INSTANCES, PRIVATE_LOOKUP, PROPERTY_ACCESS, REFERENCES, ROOT, SUPER, SUPER_ACCESS,
                     TARGET, TRAVERSAL, Correction, Step, clauses, correct, extract, inventory, numbered, pinned_snapshot,
@@ -239,11 +241,11 @@ class Import(unittest.TestCase):
         self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
-                                        CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, UNBOX})
+                                        CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, UNBOX})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 199)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 204)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -295,8 +297,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (212, 1219))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (200, 1163, 50))
+        self.assertEqual((full["blocks"], full["steps"]), (217, 1248))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (205, 1192, 50))
 
     def test_proxy_validation_trap_and_consistency(self):
         rules = {a.name: a for a in read_algorithms(SNAPSHOT)}
@@ -1176,6 +1178,87 @@ class SourceMap(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unbound"):
             arithmetic_tree.term(x, {})
 
+    def test_rounding_guards_order_and_references(self):
+        verify({MATH_ROUND: self.generated[MATH_ROUND]})
+        for name, old, new in [
+            ("Math.ceil", "> *-1*", "≥ *-1*"),
+            ("Math.floor", "*+0*", "*-0*"),
+            ("Math.floor", "an integral Number", "a finite Number"),
+            ("Math.trunc", "_n_ > *-1*", "_x_ > *-1*"),
+            ("Math.round", "≥ *-0.5*", "> *-0.5*"),
+            ("Math.round", "closer to +∞", "closer to -∞"),
+            ("Math.round", "return *-0*", "return *+0*"),
+            ("ToUint8Clamp", "? ToNumber", "! ToNumber"),
+            ("ToUint8Clamp", "is *NaN*", "is *undefined*"),
+            ("ToUint8Clamp", "_clamped_ > _f_", "_mv_ > _f_"),
+            ("ToUint8Clamp", "floor(_clamped_)", "floor(_mv_)"),
+            ("ToUint8Clamp", "_f_ is even", "_f_ is odd"),
+            ("ToUint8Clamp", "0 and 255", "256 and 255"),
+            ("ToUint8Clamp", "0 and 255", "0 and 9007199254740993"),
+            ("ToUint8Clamp", "Let _clamped_", "Let _mv_"),
+            ("ToUint8Clamp", "_f_ + 0.5", "_f_ + 0.25"),
+        ]:
+            rule = self.named[name]
+            bad = replace(rule, steps=tuple(s.replace(old, new) for s in rule.steps))
+            with self.subTest(name=name, change=old):
+                self.assertNotEqual(bad.steps, rule.steps)
+                for action in (emit, lambda r: check_rule(r, self.interfaces)):
+                    with self.assertRaises(ValueError):
+                        action(bad)
+        for name in ("ToUint8Clamp", "Math.trunc", "Math.round"):
+            rule = self.named[name]
+            bad = replace(rule, steps=rule.steps[1:] + (rule.steps[0],))
+            with self.assertRaises(ValueError):
+                emit(bad)
+
+    def test_read_the_direction_zero_guards_and_clamp_endpoints(self):
+        rule = self.named["Math.ceil"]
+        replacement = replace(rule, steps=rule.steps[:-1] + self.named["Math.floor"].steps[-1:])
+        self.assertIn("JSRound::floor(q)", emit(replacement)[0])
+        original = self.named["ToUint8Clamp"]
+        changed = replace(original, steps=tuple(
+            line.replace("_f_", "_below_").replace("0 and 255", "-128 and 127") for line in original.steps))
+        code, _ = emit(changed)
+        self.assertIn("if s { -128 } else { 127 }", code)
+        self.assertIn("clamp(fval(binary64, f), -128, 127)", code)
+        self.assertEqual(len(check_rule(changed, self.interfaces)), 9)
+        for clause in ROUNDING_HEADERS:
+            rule = next(r for r in self.rules if r.clause == clause)
+            self.assertEqual(sum(len(calls) for _, calls in check_rule(rule, self.interfaces).values()), 1)
+
+    def test_rounding_dependencies_include_prose(self):
+        for old, new in [("produces _lower_ if", "produces _upper_ if"),
+                         ("the largest integer (closest to +∞)", "the smallest integer (closest to +∞)"),
+                         ("rounding towards zero", "rounding away from zero")]:
+            bad = SNAPSHOT.replace(old, new)
+            self.assertNotEqual(bad, SNAPSHOT)
+            with self.assertRaises(ValueError):
+                read_algorithms(bad, headers=ROUNDING_HEADERS, productions={})
+        line = next(s for s in SNAPSHOT.splitlines() if 'id="eqn-floor"' in s)
+        with self.assertRaisesRegex(ValueError, "eqn-floor"):
+            read_algorithms(SNAPSHOT + line, headers=ROUNDING_HEADERS, productions={})
+
+    def test_esmeta_rounding_interval_preserves_sign_and_openness(self):
+        def literal(value):
+            return {"NumberLiteral": {"double": value}}
+
+        def compare(name, op, x):
+            ref = {"ReferenceExpression": {"ref": {"Variable": {"name": name, "nt": None}}}}
+            return {"BinaryCondition": {"left": ref, "op": {op: {}}, "right": literal(x)}}
+
+        def step(name="n", a=-0., b=-0.5, result=-0., op="GreaterThanEqual"):
+            condition = {"CompoundCondition": {"op": {"And": {}}, "left": compare("n", "LessThan", a),
+                                                "right": compare(name, op, b)}}
+            return {"IfStep": {"cond": condition, "thenStep": {"ReturnStep": {"expr": literal(result)}},
+                               "elseStep": None}}
+
+        rounding_tree.interval(step(), "n", -1, True)
+        for bad in [step(name="x"), step(a=0.), step(b=0.5), step(result=0.), step(op="GreaterThan")]:
+            with self.assertRaises(ValueError):
+                rounding_tree.interval(bad, "n", -1, True)
+        with self.assertRaises(ValueError):
+            rounding_tree.prose({"YetStep": {"expr": {"YetExpression": {"block": {}, "str": "anything"}}}})
+
     def test_number_width_order_and_operands(self):
         for name, old, new in [
             ("ToUint32", '[id="step-touint32-return"] ', ""),
@@ -1515,8 +1598,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 199, "steps": 1163, "tests": 396, "assertions": 50, "calls": 455,
-            "propagate": 287, "normal": 13, "refinements": 112, "from_assertions": 8, "suppressed": 4,
+            "rules": 204, "steps": 1192, "tests": 412, "assertions": 50, "calls": 460,
+            "propagate": 292, "normal": 13, "refinements": 112, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -2891,6 +2974,47 @@ class DivisionProbeTests(unittest.TestCase):
             self.assertEqual(proof.returncode, 0, proof.stdout)
 
 
+class MathRoundingTests(unittest.TestCase):
+    def test_each_neighbor_has_a_distinct_representation(self):
+        rows = list(rounding_probes.cases())
+        self.assertEqual(len(rows), 1557)
+        self.assertEqual(len(set(c.term() for c in rows)), len(rows))
+        self.assertEqual(len(set(c.key() for c in rows)), len(rows))
+        for c in rows:
+            if c.kind == "half":
+                sign, i, e, side = c.input()[1:]
+                k = 53 - e
+                n = (2 * i + 1) * 2 ** k + side
+                self.assertLess(n, 2 ** 53)
+                self.assertEqual(c.value(), (-n if sign else n) / 2 ** (k + 1))
+        p = rounding_probes
+        different = [c for c in rows if len(set(p.expected(c)[-2:])) == 2]
+        self.assertEqual(different, [p.Case("half", False, i) for i in range(0, 255, 2)])
+
+    def test_value_just_above_half_is_not_a_tie(self):
+        p = rounding_probes
+        c = p.Case("half", False, 0, 1)
+        row = ["3fe0000000000001", "0", "1", "0", "1", "1", "1"]
+        self.assertEqual(p.observation(row), p.expected(c))
+        row[5] = "0"
+        self.assertNotEqual(p.statement(c, p.observation(row)), p.predict(c))
+
+    def test_rounding_signed_zero_and_input_bits(self):
+        p = rounding_probes
+        c = p.Case("half", True, 0)
+        row = ["bfe0000000000000", "-1", "-0", "-0", "-0", "0", "0"]
+        self.assertEqual(p.statement(c, p.observation(row)), p.predict(c))
+        for i in range(2, 7):
+            bad = row.copy()
+            bad[i] = "0" if i < 5 else "-0"
+            self.assertNotEqual(p.statement(c, p.observation(bad)), p.predict(c))
+        with self.assertRaisesRegex(ValueError, "wrong input"):
+            p.statement(c, p.observation([p.Case("half", True, 0, 1).key(), *row[1:]]))
+        for bad in [row[:-1], ["0" + row[0], *row[1:]], [*row[:3], True, *row[4:]], [*row[:-1], "00"]]:
+            with self.assertRaises(ValueError):
+                p.observation(bad)
+
+
 class NumberWordTests(unittest.TestCase):
     def test_every_byte_and_trailing_zero_count(self):
         p = number_word_probes
@@ -4140,6 +4264,13 @@ class Check(unittest.TestCase):
         self.reject_mutation(compiler, "left.bind(λ x => right.bind(alg.binary(op, x)))",
                              "right.bind(λ y => left.bind(λ x => alg.binary(op, x, y)))",
                              "bigint_rewrite.hthr")
+
+    def test_changed_rounding_policy_breaks_math_laws(self):
+        self.reject_mutation(MATH_ROUND, "-JSRound::half <= q", "-JSRound::half < q", "math_round_laws.hthr")
+        self.reject_mutation(MATH_ROUND, "nearest(q, false)", "nearest(q, true)", "math_round_laws.hthr")
+        self.reject_mutation(MATH_ROUND, "nearest(q, true)", "nearest(q, false)", "clamp_laws.hthr")
+        self.reject_mutation(MATH_ROUND, "clamp(fval(binary64, f), 0, 255)", "clamp(fval(binary64, f), 0, 254)",
+                             "clamp_laws.hthr")
 
     def test_number_width_changes_fail_the_checked_notes_and_draft(self):
         self.reject_mutation(NUMBER_WIDTH, "narrow(true, 32, n)", "narrow(true, 16, n)", "number_width_notes.hthr")

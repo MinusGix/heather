@@ -1,0 +1,95 @@
+// For integer endpoints, saturation commutes with either nearest-integer rule.
+import self::math_round_laws;
+
+namespace JSRound {
+    fn clip(n, l, u: ℤ) → ℤ { if n < l { l } else if u < n { u } else { n } }
+
+    theorem between(n, l, u: ℤ, lo: l <= n, hi: n <= u): clip(n, l, u) = n {
+        rw(clip);
+        if a: n < l {
+            false_elim(Int::not_lt_of_le_raw(l, n, lo, a))
+        } else if b: u < n {
+            false_elim(Int::not_lt_of_le_raw(n, u, hi, b))
+        } else {
+            Refl()
+        }
+    }
+
+    theorem bounds(n, l, u: ℤ, ok: l <= u): l <= clip(n, l, u) ∧ clip(n, l, u) <= u {
+        rw(clip);
+        if a: n < l {
+            ⟨by linarith, ok⟩
+        } else if b: u < n {
+            ⟨ok, by linarith⟩
+        } else {
+            ⟨Int::le_of_not_lt_raw(n, l, a), Int::le_of_not_lt_raw(u, n, b)⟩
+        }
+    }
+
+    theorem lower(n, l, u: ℤ, ok: l <= u, small: n <= l): clip(n, l, u) = l {
+        rw(clip);
+        if a: n < l {
+            Refl()
+        } else if b: u < n {
+            false_elim(Int::not_lt_of_le_raw(n, u, by linarith(small, ok), b))
+        } else {
+            Int::le_antisym_raw(n, l, small, Int::le_of_not_lt_raw(n, l, a))
+        }
+    }
+
+    theorem upper(n, l, u: ℤ, ok: l <= u, large: u <= n): clip(n, l, u) = u {
+        rw(clip);
+        if a: n < l {
+            false_elim(Int::not_lt_of_le_raw(l, n, by linarith(ok, large), a))
+        } else if b: u < n {
+            Refl()
+        } else {
+            Int::le_antisym_raw(n, u, Int::le_of_not_lt_raw(u, n, b), large)
+        }
+    }
+
+    theorem near_le(q: ℚ, n, u: ℤ, h: Near(q, n), hi: q <= Rat::of_int(u)): n <= u {
+        Int::le_of_not_lt_raw(u, n, λ lt =>
+            Rat::field.lt_irrefl(q, by linarith(gap(u, n, lt), h.left, hi, twice)))
+    }
+
+    theorem le_near(q: ℚ, n, l: ℤ, h: Near(q, n), lo: Rat::of_int(l) <= q): l <= n {
+        Int::le_of_not_lt_raw(n, l, λ lt =>
+            Rat::field.lt_irrefl(q, by linarith(gap(n, l, lt), h.right, lo, twice)))
+    }
+
+    theorem round_clamp(q: ℚ, l, u: ℤ, ok: l <= u, even: Bool):
+        nearest(clamp(q, Rat::of_int(l), Rat::of_int(u)), even) = clip(nearest(q, even), l, u)
+    {
+        let n := nearest(q, even);
+        have h := near(q, even);
+        rw(clamp);
+        if a: q < Rat::of_int(l) {
+            rw(lower(n, l, u, ok, near_le(q, n, l, h, by linarith(a))));
+            exact(_, l, Rat::field.refl(_), even)
+        } else if b: Rat::of_int(u) < q {
+            rw(upper(n, l, u, ok, le_near(q, n, u, h, by linarith(b))));
+            exact(_, u, Rat::field.refl(_), even)
+        } else {
+            between(n, l, u, le_near(q, n, l, h, Rat::field.le_of_not_lt(a)),
+                near_le(q, n, u, h, Rat::field.le_of_not_lt(b))).symm
+        }
+    }
+
+    fn byte(n: JSNumber) → ℤ {
+        match n {
+            NaN(_) => 0,
+            Inf(s, _) => if s { 0 } else { 255 },
+            FFin(f) => clip(nearest(fval(binary64, f), true), 0, 255),
+        }
+    }
+
+    fn saturate(n: JSNumber) → JSNumber { SafeInteger::from_integer(byte(n)) }
+
+    theorem to_uint8_clamp(n: JSNumber): n.to_uint8_clamp() = saturate(n) {
+        match n {
+            FFin(f) => cong_fn(SafeInteger::from_integer, round_clamp(fval(binary64, f), 0, 255, by decide, true)),
+            _ => Refl(),
+        }
+    }
+}

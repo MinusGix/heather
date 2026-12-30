@@ -1,0 +1,160 @@
+# When does rounding before a byte write change the answer?
+
+```js
+const byte = x => Uint8ClampedArray.of(x)[0]
+byte(2.5)              // 2
+byte(Math.round(2.5))  // 3
+byte(3.5)              // 4
+byte(Math.round(3.5))  // 4
+```
+
+There are **exactly 128 Numbers** for which these two paths differ.
+They are `2*i + 0.5` for integers `0 <= i < 128`. The direct write
+gives `2*i` and the extra rounding step gives `2*i + 1`.
+This is a statement about the two Number conversions. Both paths start
+with the same converted Number. Evaluating a JavaScript expression twice
+could in addition change its value or throw.
+
+[`JSRound::count`](../../examples/javascript/rounding_examples.hthr)
+has a constructive proof. `point(i, ok)` makes the binary64 input
+`(4*i + 1)/2` using an exact significand and exponent. `rank` reads
+the direct byte and divides by two. Each index gives a disagreement and
+comes back unchanged. Each disagreement gives an index in range and
+reconstructs the **same Number**, including its sign. This also rules
+out any extra inputs at zero or outside the byte interval.
+
+## Two paths from the source
+
+The [ecmarkup reader](../../scripts/ecma-import/rounding_model.py)
+binds each temporary where the algorithm introduces it. It reads
+the direction and guards in order, including the negative endpoint in
+[`Math.round`](https://tc39.es/ecma262/#sec-math.round).
+For [`ToUint8Clamp`](https://tc39.es/ecma262/#sec-touint8clamp)
+it reads the saturation endpoints and checks both midpoint tests
+and the parity test. The snapshot includes the prose definitions of
+clamping, floor, truncation and integral Numbers. The reader checks
+each definition and rejects ambiguous or duplicate inputs.
+
+[The generated functions](../../examples/javascript/math_round.hthr)
+first run `? ToNumber`. Their continuations operate on Numbers. The
+[second reader](../../scripts/ecma-import/rounding_tree.py) checks
+ESMeta's structured comparisons, including the signs of zero literals.
+It checks six prose fragments at their positions in the tree. Four
+name the final rounding directions, one takes the extended mathematical
+value and one tests parity. These fragments are a manual interpretation
+of the pinned text. A different direction or tie rule needs review.
+
+The witnesses compare the original calls at arbitrary input, heap and
+host with one `ToNumber` followed by a different computation. A
+throwing conversion propagates the exception and its effects. On success
+the [Math calculation](../../examples/javascript/math_round_laws.hthr)
+rounds the exact rational value and restores the input sign if the
+integer result is zero. [The byte calculation](../../examples/javascript/clamp_laws.hthr)
+rounds first and then clips the integer. `round_clamp` proves this change
+of order valid for any ordered integer endpoints and both tie policies.
+NaN and infinities have their own branches.
+
+The [edition comparison](../../scripts/ecma-import/review.py)
+also checks the single-step tie fallback in ES2025 and the later draft's
+shorter nonzero finite Number guard. Changing an inequality at `-0.5`
+or replacing either tie rule keeps the functions well typed and breaks
+the corresponding comparison proof.
+
+## Why the 128 inputs are the only ones
+
+For a finite `x`, use its exact rational value `q`. The following
+conditions characterize the mathematical integer `z` before restoring
+the sign of zero.
+
+| Operation | Condition |
+| --- | --- |
+| `Math.floor` | `z ≤ q < z + 1` |
+| `Math.ceil` | `z - 1 < q ≤ z` |
+| `Math.trunc` | Floor for nonnegative inputs, ceiling for negative inputs |
+| `Math.round` | `z - 1/2 ≤ q < z + 1/2` |
+| `ToUint8Clamp` before clipping | `z - 1/2 ≤ q ≤ z + 1/2`, with strict inequalities if `z` is odd |
+
+[Floor](../../examples/javascript/rational_floor.hthr) uses Euclidean
+division by a positive denominator. [Truncation](../../examples/javascript/rational_truncation.hthr)
+relates that computation to `ToIntegerOrInfinity`'s sign and magnitude
+calculation. The [nearest-integer rules](../../examples/javascript/nearest_integer.hthr)
+have unique answers. [The distance proof](../../examples/javascript/nearest_distance.hthr)
+compares each selected integer to every competitor, including the
+specified preference in the event of a tie.
+
+[Representability](../../examples/javascript/rounding_range.hthr)
+matters here. Each candidate is less than one unit away from the
+input. Inside the interval from −2⁵³ to 2⁵³ its magnitude is at most
+2⁵³, so it is representable. Outside this interval the binary64 spacing
+already makes the input an integer, hence the only candidate is the
+input itself. [Signed zero](../../examples/javascript/rounding_zero.hthr)
+distinguishes `Math.round(-0.5)` from `+0`. Clamping maps both zeros
+to `+0`.
+
+The [tie proof](../../examples/javascript/rounding_ties.hthr) shows
+that different answers force `q = t + 1/2` with `t` even. The lower
+candidate is `t` and the higher one is `t + 1`. Clipping preserves their
+difference exactly when `0 ≤ t < 255`. This leaves the 128 even integers
+from 0 through 254. In the opposite order, any of the four Math functions
+[preserves an already clamped byte](../../examples/javascript/clamped_math.hthr).
+[`absorb`](../../examples/javascript/rounding_success.hthr)
+also proves that a second Math rounding has no effect for any pair
+of the four directions, including when the input is nonfinite.
+
+## One observed difference
+
+The binary64 immediately above `0.5` has bits `3fe0000000000001`.
+Its mathematical value is `1/2 + 2⁻⁵³`. Its distance to 1 is strictly
+less than its distance to 0. [`MathTrial::just_above_half`](../../examples/javascript/rounding_special.hthr)
+proves that the byte must be 1, regardless of whether `Math.round`
+was applied first.
+
+```js
+const x = 0.5000000000000001
+const a = new Uint8ClampedArray(1)
+a[0] = x
+console.log([a[0], Uint8ClampedArray.of(x)[0], new Uint8ClampedArray([x])[0], Math.round(x)])
+```
+
+SpiderMonkey 128 produced `[0, 0, 0, 1]`. Node.js 24 and 26, QuickJS
+2025-04-26 and upstream QuickJS at `f0fd61a8` produced `[1, 1, 1, 1]`.
+The seven-build comparison uses `.of`. Those four builds, Chromium 156
+and Firefox 153 matched all 1,557 cases. SpiderMonkey 128 matched
+1,556. The comparison rejects the observed 0 even if a different
+set of engines is used. This is evidence about specific builds and
+storage paths. Only the Number conversions are formalized here.
+
+## Reproduce the checks
+
+```sh
+scripts/ecma-import/translate.py --check
+scripts/ecma-import/compare-rounding.py --engine node --replay
+scripts/ecma-import/shell_tests.py --group math-rounding --engine node /path/to/test262
+target/release/heather wire --only JSRound::count examples/javascript/rounding_examples.hthr -o target/count.k1
+target/release/heather replay target/count.k1
+```
+
+The [case generator](../../scripts/ecma-import/rounding_probes.py)
+selects `i + 0.5`, its predecessor and its successor for each byte
+`i`, then repeats for the negatives. It adds integers, zeros, infinities,
+NaN and both signed least subnormals. The [engine fixture](../../scripts/ecma-import/mathround-cases.js)
+builds exact dyadics and returns the input bits as two words.
+The driver cross-checks them using `nextafter` and predicts the outputs
+using fractions. Each row records floor, ceiling, truncation, rounding,
+the direct byte, and the byte after rounding.
+
+The [grid proof](../../examples/javascript/rounding_grid.hthr) works
+with the significand and exponent symbolically. The lower neighbor
+of `0.5` needs a smaller step than the upper neighbor. The
+[certificate](../../examples/javascript/rounding_samples.hthr)
+reduces a result to the position relative to the midpoint, the sign
+and the parity of the lower integer. [The observations](../../examples/javascript/rounding_probes.hthr)
+preserve negative zero. The checker requires a proof for every proposed
+answer and a proof of inequality for every distinct dissenting answer.
+Both Rust checkers and Lean accepted the 8,624 entries for all seven
+builds with no axioms or unfinished declarations.
+
+The [Test262 group](../../scripts/ecma-import/shell_tests.py) pins
+the 45 files for these four Math functions at
+[`3bdf15a6`](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7/test/built-ins/Math).
+All five shells passed the 90 strict and non-strict runs each.

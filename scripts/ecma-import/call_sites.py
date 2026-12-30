@@ -11,6 +11,7 @@ from source import PARAMETER
 from size_steps import mathematical_return
 from partial_arithmetic import mathematical_step
 from bitwise_model import math_step
+from rounding_model import math_step as rounding_step
 from shift_model import mathematical_shift
 from predicate_model import mathematical_guard
 from unicode_steps import math_only
@@ -65,7 +66,7 @@ def arguments(line, start):
 
 def calls(line):
     if "(" in line and (math_only(line) or mathematical_return(line) or mathematical_guard(line)
-                        or mathematical_step(line) or mathematical_shift(line) or math_step(line)):
+                        or mathematical_step(line) or mathematical_shift(line) or math_step(line) or rounding_step(line)):
         return []
     found = []
     openings = set()

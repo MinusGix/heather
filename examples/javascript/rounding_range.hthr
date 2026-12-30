@@ -1,0 +1,94 @@
+// A fractional binary64 cannot be so large that rounding to a nearby
+// integer loses precision. At larger magnitudes the input is already integral.
+import self::clamp_laws;
+import self::bigint_roundtrip;
+import self::binary_spacing;
+
+namespace JSRound {
+    theorem in_range(
+        q: ℚ, z, l, u: ℤ,
+        h: Close(q, z),
+        lo: Rat::of_int(l) <= q,
+        hi: q <= Rat::of_int(u),
+    ): l <= z ∧ z <= u {
+        ⟨Int::le_of_not_lt_raw(z, l, λ lt =>
+            Rat::field.lt_irrefl(q, by linarith(lo, gap(z, l, lt), h.right))),
+            Int::le_of_not_lt_raw(u, z, λ lt =>
+                Rat::field.lt_irrefl(q, by linarith(hi, gap(u, z, lt), h.left)))⟩
+    }
+
+    theorem unchanged(q: ℚ, z, n: ℤ, close: Close(q, z), real: q ≈ Rat::of_int(n)): z = n {
+        have h := in_range(q, z, n, n, close, by linarith(real), by linarith(real));
+        Int::le_antisym_raw(z, n, h.right, h.left)
+    }
+
+    theorem magnitude(z: ℤ, n: ℕ, lo: -OfNat(n) <= z, hi: z <= OfNat(n)): z.nat_abs() <= n {
+        match z {
+            OfNat(m) => hi,
+            NegSucc(m) => {
+                have e: NegSucc(m) ≈ -OfNat(Succ(m)) := Refl();
+                have small: OfNat(Succ(m)) <= OfNat(n) := by linarith(lo, e);
+                small
+            },
+        }
+    }
+
+    theorem bounded(
+        q: ℚ, z: ℤ, n: ℕ,
+        h: Close(q, z),
+        lo: -Rat::of_nat(n) <= q,
+        hi: q <= Rat::of_nat(n),
+    ): z.nat_abs() <= n {
+        have ⟨l, u⟩ := in_range(q, z, -OfNat(n), OfNat(n), h, lo, hi);
+        magnitude(z, n, l, u)
+    }
+
+    theorem outside(
+        f: Finite(binary64), threshold: ℕ,
+        exact: threshold = 2 ^ 53,
+        large: Rat::of_nat(threshold) <= fval(binary64, f) ∨ fval(binary64, f) <= -Rat::of_nat(threshold),
+    ): ∃ n: ℤ, fval(binary64, f) ≈ Rat::of_int(n) {
+        match large {
+            Inl(a) => {
+                rw(exact) in a;
+                have ⟨m, eq⟩ := SafeInteger::even_grid(f, a);
+                ⟨OfNat(m * 2), eq⟩
+            },
+            Inr(b) => {
+                have neg := fval_neg(binary64, f);
+                have a: Rat::of_nat(threshold) <= fval(binary64, Finite::neg(binary64, f)) := by linarith(neg, b);
+                rw(exact) in a;
+                have ⟨m, eq⟩ := SafeInteger::even_grid(Finite::neg(binary64, f), a);
+                have value: fval(binary64, f) ≈ -Rat::of_nat(m * 2) := by linarith(eq, neg);
+                ⟨-OfNat(m * 2), value⟩
+            },
+        }
+    }
+
+    priv theorem either(f: Finite(binary64), z: ℤ, n: ℕ, h: Close(fval(binary64, f), z)):
+        z.nat_abs() <= n ∨ (Rat::of_nat(n) <= fval(binary64, f) ∨ fval(binary64, f) <= -Rat::of_nat(n))
+    {
+        if a: Rat::of_nat(n) <= fval(binary64, f) {
+            Inr(Inl(a))
+        } else if b: fval(binary64, f) <= -Rat::of_nat(n) {
+            Inr(Inr(b))
+        } else {
+            Inl(bounded(fval(binary64, f), z, n, h, by linarith(Rat::lt_of_not_le(_, _, b)),
+                by linarith(Rat::lt_of_not_le(_, _, a))))
+        }
+    }
+
+    theorem representable(
+        f: Finite(binary64), z: ℤ,
+        close: Close(fval(binary64, f), z),
+    ): IntegerRounding::Representable(z) {
+        match either(f, z, 2 ^ 53, close) {
+            Inl(small) => SafeInteger::represent(z, small),
+            Inr(big) => {
+                have ⟨n, real⟩ := outside(f, 2 ^ 53, Refl(), big);
+                rw(unchanged(_, z, n, close, real));
+                ⟨f, real⟩
+            },
+        }
+    }
+}

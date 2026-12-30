@@ -1,0 +1,58 @@
+// ECMA-262 #eqn-floor. The positive denominator makes Euclidean
+// division the floor on both sides of zero.
+import std::number::integers;
+import std::num::rat;
+
+namespace JSRound {
+    fn floor(q: ℚ) → ℤ { q.num / q.den_int() }
+
+    fn ceil(q: ℚ) → ℤ { -floor(-q) }
+
+    fn InCell(q: ℚ, z: ℤ) → Sort { Rat::of_int(z) <= q ∧ q < Rat::of_int(z) + 1 }
+
+    theorem interval(q: ℚ): InCell(q, floor(q)) {
+        let d := q.den_int();
+        let n := q.num;
+        have sum := Int::div_add_mod(n, d);
+        have range := Int::mod_bounds(n, Rat::den_int_pos(q));
+        have eq: (n / d) * d + n % d ≈ n := by ring(sum);
+        have low: (n / d) * d <= n * 1 := by linarith(eq, range.left);
+        have upper: n * 1 < (n / d + 1) * d := {
+            have e: (n / d + 1) * d ≈ (n / d) * d + d := by ring;
+            by linarith(e, eq, range.right)
+        };
+        have up: q < Rat::of_int(floor(q) + 1) := upper;
+        ⟨low, by linarith(up, Rat::of_int_add(floor(q), 1))⟩
+    }
+
+    theorem gap(x, y: ℤ, h: x < y): Rat::of_int(x) + 1 <= Rat::of_int(y) {
+        have step := Rat::of_int_le(x + 1, y, Int::add_one_le(h));
+        by linarith(step, Rat::of_int_add(x, 1))
+    }
+
+    theorem greatest(q: ℚ, z: ℤ, below: Rat::of_int(z) <= q): z <= floor(q) {
+        if ok: z <= floor(q) {
+            ok
+        } else {
+            have next := gap(floor(q), z, Int::lt_of_not_le(_, _, ok));
+            false_elim(Rat::field.lt_irrefl(q, by linarith(below, next, interval(q).right)))
+        }
+    }
+
+    theorem floor_eq(q: ℚ, z: ℤ, cell: InCell(q, z)): floor(q) = z {
+        have ge := greatest(q, z, cell.left);
+        if up: z < floor(q) {
+            have next := gap(z, floor(q), up);
+            false_elim(Rat::field.lt_irrefl(q, by linarith(cell.right, next, interval(q).left)))
+        } else {
+            Int::le_antisym_raw(_, _, Int::le_of_not_lt_raw(z, floor(q), up), ge)
+        }
+    }
+
+    theorem ceiling(q: ℚ): Rat::of_int(ceil(q)) - 1 < q ∧ q <= Rat::of_int(ceil(q)) {
+        have ⟨a, b⟩ := interval(-q);
+        rw(ceil);
+        have e := Rat::of_int_neg(floor(-q));
+        ⟨by linarith(a, b, e), by linarith(a, e)⟩
+    }
+}

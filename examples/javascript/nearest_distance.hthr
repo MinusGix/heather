@@ -1,0 +1,50 @@
+// State "closest" directly against every competing integer. If distances
+// tie, round chooses the larger integer and clamp chooses the even one.
+import self::nearest_integer;
+
+namespace JSRound {
+    fn distance(q: ℚ, z: ℤ) → ℚ { (q - Rat::of_int(z)).abs() }
+
+    theorem within(q: ℚ, z: ℤ, h: Near(q, z)): distance(q, z) <= half {
+        Rat::abs_le(q - Rat::of_int(z), half, by linarith(h.left), by linarith(h.right))
+    }
+
+    theorem nearby(q: ℚ, z: ℤ, h: distance(q, z) <= half): Near(q, z) {
+        have le: (q - Rat::of_int(z)).abs() <= half := h;
+        ⟨by linarith(Rat::neg_le_abs(q - Rat::of_int(z)), le),
+            by linarith(Rat::le_abs(q - Rat::of_int(z)), le)⟩
+    }
+
+    theorem closest(q: ℚ, z, m: ℤ, h: Near(q, z)): distance(q, z) <= distance(q, m) {
+        have a: (q - Rat::of_int(z)).abs() <= half := within(q, z, h);
+        rw(distance);
+        if less: m < z {
+            by linarith(gap(m, z, less), a, twice, h.left, Rat::le_abs(q - Rat::of_int(m)))
+        } else if more: z < m {
+            by linarith(gap(z, m, more), a, twice, h.right, Rat::neg_le_abs(q - Rat::of_int(m)))
+        } else {
+            have e := Int::le_antisym_raw(z, m, Int::le_of_not_lt_raw(_, _, less), Int::le_of_not_lt_raw(_, _, more));
+            rw(e);
+            by linarith
+        }
+    }
+
+    theorem prefer_high(q: ℚ, z, m: ℤ, h: Up(q, z), rival: distance(q, m) <= distance(q, z)): m <= z {
+        have nm := nearby(q, m, Rat::field.le_trans(rival, within(q, z, ⟨h.left, by linarith(h.right)⟩)));
+        Int::le_of_not_lt_raw(z, m, λ lt =>
+            Rat::field.lt_irrefl(q, by linarith(gap(z, m, lt), twice, h.right, nm.left)))
+    }
+
+    theorem prefer_even(q: ℚ, z, m: ℤ, h: ToEven(q, z), rival: distance(q, m) <= distance(q, z)): z = m ∨ Even(z) {
+        have nm := nearby(q, m, Rat::field.le_trans(rival, within(q, z, h.left)));
+        if even: z % 2 = 0 {
+            Inr(even)
+        } else {
+            have s := h.right(even);
+            Inl(Int::le_antisym_raw(z, m,
+                Int::le_of_not_lt_raw(m, z, λ lt =>
+                    Rat::field.lt_irrefl(q, by linarith(gap(m, z, lt), twice, s.left, nm.right))),
+                prefer_high(q, z, m, ⟨h.left.left, s.right⟩, rival)))
+        }
+    }
+}

@@ -1,0 +1,69 @@
+// Bring the byte result back to the integers, including compositions with Math.
+import self::rounding_success;
+
+namespace JSRound {
+    theorem byte_range(n: JSNumber): 0 <= byte(n) ∧ byte(n) <= 255 {
+        match n {
+            FFin(f) => bounds(nearest(fval(binary64, f), true), 0, 255, by decide),
+            Inf(true, _) => by decide,
+            Inf(false, _) => by decide,
+            NaN(_) => by decide,
+        }
+    }
+
+    theorem byte_result(n: JSNumber): Number(n.to_uint8_clamp()).integral_number() = Some(byte(n)) {
+        rw(to_uint8_clamp);
+        have h := byte_range(n);
+        have low: -OfNat(255) <= byte(n) := by linarith(h.left);
+        have le := magnitude(byte(n), 255, low, h.right);
+        IntegerRounding::small_exact(byte(n), le_trans(le, by decide))
+    }
+
+    theorem byte_eq(n, m: JSNumber): n.to_uint8_clamp() = m.to_uint8_clamp() ↔ byte(n) = byte(m) {
+        ⟨
+            λ h => {
+                have a := byte_result(n);
+                rw(h, byte_result) in a;
+                by ground(a)
+            },
+            λ h => { rw(to_uint8_clamp(n), to_uint8_clamp(m)); cong_fn(SafeInteger::from_integer, h) },
+        ⟩
+    }
+
+    theorem byte_integral(n: JSNumber, z: ℤ, h: Number(n).integral_number() = Some(z)): byte(n) = clip(z, 0, 255) {
+        match n {
+            FFin(f) => {
+                have real := JSNumber::integral_iff(f, z).mp(h);
+                cong_fn(λ x => clip(x, 0, 255), exact(fval(binary64, f), z, real, true))
+            },
+            _ => by ground(h),
+        }
+    }
+
+    theorem stable(n: JSNumber): n.to_uint8_clamp().to_uint8_clamp() = n.to_uint8_clamp() {
+        have h := byte_range(n);
+        byte_eq(_, n).mpr(byte_integral(_, _, byte_result(n)).trans(between(byte(n), 0, 255, h.left, h.right)))
+    }
+
+    theorem rounds_first(f: Finite(binary64)):
+        byte(JSNumber::math_round(FFin(f))) = clip(nearest(fval(binary64, f), false), 0, 255)
+    {
+        byte_integral(_, _, rounded(f))
+    }
+
+    theorem clamp_then_round(n: JSNumber): n.to_uint8_clamp().math_round() = n.to_uint8_clamp() {
+        rw(math_round);
+        fixed(_, _, byte_result(n), _, nearest_rule(false))
+    }
+
+    theorem collapsed(n: JSNumber):
+        n.to_uint8_clamp().math_floor() = n.to_uint8_clamp()
+            ∧ n.to_uint8_clamp().math_ceil() = n.to_uint8_clamp()
+            ∧ n.to_uint8_clamp().math_trunc() = n.to_uint8_clamp()
+    {
+        rw(math_floor, math_ceil, math_trunc);
+        have h := byte_result(n);
+        ⟨fixed(_, _, h, floor, floor_rule), fixed(_, _, h, ceil, ceil_rule),
+            fixed(_, _, h, JSIndex::truncate, truncate_close)⟩
+    }
+}

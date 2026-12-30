@@ -1,0 +1,131 @@
+// Turning an integer back into a Number must retain the input sign at zero.
+import self::math_round;
+import self::number_identity;
+import self::total_integer;
+import self::rational_truncation;
+
+namespace JSRound {
+    fn signed(f: Finite(binary64), z: ℤ) → JSNumber {
+        if z = 0 { JSNumber::zero(f.sign) } else { SafeInteger::from_integer(z) }
+    }
+
+    theorem pos_sign(f: Finite(binary64), pos: 0 < fval(binary64, f)): f.sign = false {
+        if neg: f.sign = true {
+            have small: fsigned(binary64, f) <= 0 := {
+                rw(fsigned, neg);
+                have le := zero_le_of_nat(f.mag);
+                have goal: -OfNat(f.mag) <= 0 := by linarith(le);
+                goal
+            };
+            let e := fq(binary64, f);
+            have a: fval(binary64, f) <= Dyadic::mk(0, e).to_rat() :=
+                Dyadic::le_of_mant_le(_, _, e, small);
+            have b: Dyadic::mk(0, e).to_rat() ≈ 0 := Dyadic::zero_mant(e);
+            false_elim(Rat::field.lt_irrefl(0, by linarith(a, b, pos)))
+        } else {
+            by ground(neg)
+        }
+    }
+
+    theorem neg_sign(f: Finite(binary64), lt: fval(binary64, f) < 0): f.sign = true {
+        have n := fval_neg(binary64, f);
+        have yes: (! f.sign) = false := pos_sign(Finite::neg(binary64, f), by linarith(n, lt));
+        by ground(yes)
+    }
+
+    theorem zero(f: Finite(binary64), eq: fval(binary64, f) ≈ 0): f = Finite::zero(binary64, f.sign) {
+        have h: Finite::Same(binary64, f, Finite::zero(binary64, f.sign)) :=
+            Rat::field.trans(eq, Rat::field.symm(fzero_dyadic(binary64, f.sign)));
+        match Finite::identity(binary64, _, _, h) {
+            Inl(e) => e,
+            Inr(p) => p.left,
+        }
+    }
+
+    theorem keep(f: Finite(binary64), z: ℤ, eq: fval(binary64, f) ≈ Rat::of_int(z)): FFin(f) = signed(f, z) {
+        rw(signed);
+        if h: z = 0 {
+            rw(h) in eq;
+            cong_fn(λ a => (FFin(a): JSNumber), zero(f, eq))
+        } else {
+            have direct: SafeInteger::NumberFor(z, FFin(f)) :=
+                ⟨fval(binary64, f), eq, rounds_exact(binary64, NearestEven, f)⟩;
+            have same := SafeInteger::determinate(z, _, _, direct, SafeInteger::total(z));
+            match SafeInteger::from_integer(z) {
+                FFin(g) => match Finite::identity(binary64, f, g, same) {
+                    Inl(e) => cong_fn(λ a => (FFin(a): JSNumber), e),
+                    Inr(p) => {
+                        have real: fval(binary64, f) ≈ 0 := { rw(p.left); fzero_dyadic(binary64, f.sign) };
+                        have a: Rat::of_int(z) ≈ Rat::of_int(0) := Rat::field.trans(Rat::field.symm(eq), real);
+                        false_elim(h(Rat::of_int_inj(z, 0, a)))
+                    },
+                },
+                _ => false_elim(same),
+            }
+        }
+    }
+
+    theorem mag_zero(f: Finite(binary64), h: f.mag == 0): fval(binary64, f) ≈ 0 {
+        have eq: f.mag = 0 := by ground;
+        rw(Finite::zero_of_mag(binary64, f, eq));
+        fzero_dyadic(binary64, f.sign)
+    }
+
+    theorem mag_nonzero(f: Finite(binary64), h: ¬(f.mag == 0)): ¬(fval(binary64, f) ≈ 0) {
+        λ eq => {
+            have e: f.mag = 0 := { rw(zero(f, eq)); Refl() };
+            h(by ground(e))
+        }
+    }
+
+    theorem not_integral(f: Finite(binary64), h: ¬JSNumber::integral(f).is_some()): ¬(fval(binary64, f) ≈ 0) {
+        λ eq => {
+            have e := JSNumber::integral_iff(f, 0).mpr(eq);
+            h({ rw(e); Refl() })
+        }
+    }
+
+    theorem keep_some(
+        f: Finite(binary64), k: ℚ → ℤ,
+        exact: ∀ x: ℤ, fval(binary64, f) ≈ Rat::of_int(x) → k(fval(binary64, f)) = x,
+        h: JSNumber::integral(f).is_some(),
+    ): FFin(f) = signed(f, k(fval(binary64, f))) {
+        match eq: JSNumber::integral(f) {
+            None => by ground(h),
+            Some(z) => {
+                have real := JSNumber::integral_iff(f, z).mp(eq);
+                rw(exact(z, real));
+                keep(f, z, real)
+            },
+        }
+    }
+
+    theorem ordinary(
+        f: Finite(binary64), z: ℤ,
+        nz: ¬(fval(binary64, f) ≈ 0),
+        neg: z = 0 → fval(binary64, f) < 0 → Empty,
+    ): SafeInteger::from_integer(z) = signed(f, z) {
+        rw(signed);
+        if e: z = 0 {
+            have ge := Rat::field.le_of_not_lt(neg(e));
+            have pos: 0 < fval(binary64, f) := if p: 0 < fval(binary64, f) {
+                p
+            } else {
+                false_elim(nz(by linarith(ge, Rat::field.le_of_not_lt(p))))
+            };
+            rw(e, pos_sign(f, pos));
+            Refl()
+        } else {
+            Refl()
+        }
+    }
+
+    theorem signed_zero(
+        f: Finite(binary64), z: ℤ, s: Bool,
+        sign: f.sign = s,
+        eq: z = 0,
+    ): JSNumber::zero(s) = signed(f, z) {
+        rw(signed, eq, sign);
+        Refl()
+    }
+}

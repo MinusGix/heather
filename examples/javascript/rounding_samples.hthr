@@ -1,0 +1,106 @@
+// The large powers in the input are symbolic throughout the proof.
+// Engine rows only need to evaluate the small integer endpoint and its parity.
+import self::rounding_grid;
+
+namespace MathTrial {
+    fn choose(t: ℤ, side: Side, even: Bool) → ℤ {
+        match side {
+            BelowHalf => t,
+            AtHalf => if even { if t % 2 = 0 { t } else { t + 1 } } else { t + 1 },
+            AboveHalf => t + 1,
+        }
+    }
+
+    fn classified(s: Bool, t: ℤ, side: Side) → Answer {
+        let up := choose(t, side, false);
+        let even := choose(t, side, true);
+        Answer::mk(mark(s, t), mark(s, t + 1), mark(s, if s { t + 1 } else { t }), mark(s, up),
+            Whole(JSRound::clip(even, 0, 255)), Whole(JSRound::clip(up, 0, 255)))
+    }
+
+    theorem down(q: ℚ, t: ℤ, side: Side, h: Located(q, t, side)): JSRound::floor(q) = t {
+        JSRound::floor_eq(q, t, ⟨by linarith(h.left), h.right.left⟩)
+    }
+
+    theorem high(q: ℚ, t: ℤ, side: Side, h: Located(q, t, side)): JSRound::ceil(q) = t + 1 {
+        have inc := Rat::of_int_add(t, 1);
+        JSRound::ceil_eq(q, t + 1, by linarith(h.left, inc), by linarith(h.right.left, inc))
+    }
+
+    theorem nearest(
+        q: ℚ, t: ℤ, side: Side,
+        h: Located(q, t, side),
+        even: Bool,
+    ): JSRound::nearest(q, even) = choose(t, side, even) {
+        have test := h.right.right;
+        let mid := Rat::of_int(t) + JSRound::half;
+        rw(JSRound::nearest, down(q, t, side, h));
+        if a: q < mid {
+            match side {
+                BelowHalf => Refl(),
+                AtHalf => {
+                    have eq: q ≈ mid := test;
+                    false_elim(Rat::field.lt_irrefl(q, by linarith(a, eq)))
+                },
+                AboveHalf => {
+                    have lt: mid < q := test;
+                    false_elim(Rat::field.lt_irrefl(q, by linarith(a, lt)))
+                },
+            }
+        } else if b: mid < q {
+            match side {
+                BelowHalf => false_elim(a(test)),
+                AtHalf => {
+                    have eq: q ≈ mid := test;
+                    false_elim(Rat::field.lt_irrefl(q, by linarith(b, eq)))
+                },
+                AboveHalf => Refl(),
+            }
+        } else {
+            match side {
+                BelowHalf => false_elim(a(test)),
+                AtHalf => Refl(),
+                AboveHalf => false_elim(b(test)),
+            }
+        }
+    }
+
+    theorem toward(s: Bool, i: ℕ, q: ℚ, side: Side, h: Located(q, base(s, i), side)):
+        JSIndex::truncate(q) = (if s { base(s, i) + 1 } else { base(s, i) })
+    {
+        have low: 0 <= Rat::of_int(OfNat(i)) := Rat::of_int_le(_, _, zero_le_of_nat(i));
+        match s {
+            false => {
+                have pos: Rat::of_int(OfNat(i)) < q := h.left;
+                JSRound::truncate_nonneg(q, by linarith(low, pos)).trans(down(_, _, _, h))
+            },
+            true => {
+                have e: Rat::of_int(base(true, i)) ≈ -(1 + Rat::of_int(OfNat(i))) :=
+                    Rat::field.trans(Rat::of_int_neg(1 + OfNat(i)), by linarith(Rat::of_int_add(1, OfNat(i))));
+                JSRound::truncate_neg(q, by linarith(h.right.left, e, low)).trans(high(_, _, _, h))
+            },
+        }
+    }
+
+    theorem result(
+        s: Bool, i: ℕ, q: ℚ, side: Side,
+        h: Located(q, base(s, i), side),
+    ): answer(s, q) = classified(s, base(s, i), side) {
+        rw(answer, nearest(_, _, _, h, false), nearest(_, _, _, h, true),
+            down(_, _, _, h), high(_, _, _, h), toward(_, _, _, _, h));
+        Refl()
+    }
+
+    theorem exponent(e: ℕ): Succ(53 - e) <= 1021 { by omega }
+
+    fn probe(s: Bool, i, e: ℕ, side: Side, size: e <= 52, ok: fits(i, e, side)) → JSNumber {
+        input(s, mant(i, 53 - e, side), Succ(53 - e), narrow(i, e, side, size, ok), exponent(e))
+    }
+
+    theorem verify(s: Bool, i, e: ℕ, side: Side, size: e <= 52, ok: fits(i, e, side)):
+        observe(probe(s, i, e, side, size, ok)) = classified(s, base(s, i), relative(s, side))
+    {
+        have h := grid(s, i, 53 - e, side, by omega);
+        sample(s, _, _, narrow(i, e, side, size, ok), exponent(e)).trans(result(s, _, _, _, locate(_, _, _, _, h)))
+    }
+}

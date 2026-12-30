@@ -1,0 +1,189 @@
+// For every positive integer i or zero, sample i + 1/2 and both
+// neighbors. The denominator is 2^(54 - e) in binade e - 1.
+import self::rounding_probes;
+
+namespace MathTrial {
+    inductive Side {
+        BelowHalf,
+        AtHalf,
+        AboveHalf,
+    }
+
+    fn offset(side: Side) → ℤ {
+        match side {
+            BelowHalf => -1,
+            AtHalf => 0,
+            AboveHalf => 1,
+        }
+    }
+
+    fn mirror(side: Side) → Side {
+        match side {
+            BelowHalf => AboveHalf,
+            AtHalf => AtHalf,
+            AboveHalf => BelowHalf,
+        }
+    }
+
+    fn shift(side: Side, n: ℕ) → ℕ {
+        match side {
+            BelowHalf => n - 1,
+            AtHalf => n,
+            AboveHalf => n + 1,
+        }
+    }
+
+    fn fits(i, e: ℕ, side: Side) → Bool {
+        match side {
+            BelowHalf => Nat::le_bool(2 * i + 1, 2 ^ e),
+            _ => Nat::le_bool(2 * i + 2, 2 ^ e),
+        }
+    }
+
+    fn mant(i, k: ℕ, side: Side) → ℕ { shift(side, (2 * i + 1) * 2 ^ k) }
+
+    theorem twice(k: ℕ, pos: 0 < k): 2 <= 2 ^ k {
+        match k {
+            0 => false_elim(lt_irrefl(0, pos)),
+            d + 1 => {
+                rw(pow_two_succ_add);
+                have h := pow_two_pos(d);
+                by omega
+            },
+        }
+    }
+
+    priv theorem limited(
+        i, m, bound: ℕ, side: Side,
+        large: 2 <= m,
+        cap: match side {
+            BelowHalf => 2 * i + 1 <= bound,
+            _ => 2 * i + 2 <= bound,
+        },
+    ): shift(side, (2 * i + 1) * m) < bound * m {
+        match side {
+            BelowHalf => {
+                have h := mul_le_mono_r(m, 2 * i + 1, bound, cap);
+                have p := mul_pos(2 * i + 1, m, by omega, by omega);
+                rw(shift);
+                by omega
+            },
+            _ => {
+                have h := mul_le_mono_r(m, 2 * i + 2, bound, cap);
+                have e: (2 * i + 2) * m = (2 * i + 1) * m + m := by ring;
+                rw(shift);
+                by omega
+            },
+        }
+    }
+
+    theorem narrow(i, e: ℕ, side: Side, size: e <= 52, ok: fits(i, e, side)): mant(i, 53 - e, side) < 2 ^ 53 {
+        have h := limited(i, 2 ^ (53 - e), 2 ^ e, side, twice(53 - e, by omega),
+            match side {
+                BelowHalf => le_of_leb(ok),
+                _ => le_of_leb(ok),
+            });
+        have eq: e + (53 - e) = 53 := by omega;
+        rw(-pow_add(2, e, 53 - e), eq) in h;
+        h
+    }
+
+    fn base(s: Bool, i: ℕ) → ℤ { if s { NegSucc(i) } else { OfNat(i) } }
+
+    fn relative(s: Bool, side: Side) → Side { if s { mirror(side) } else { side } }
+
+    theorem shift_value(side: Side, n: ℕ, pos: 0 < n): OfNat(shift(side, n)) = OfNat(n) + offset(side) {
+        match side {
+            BelowHalf => {
+                have h: OfNat(n - 1) + 1 = OfNat(n) := cong_fn(OfNat, (by omega: n - 1 + 1 = n));
+                rw(shift, offset);
+                by ring(h)
+            },
+            _ => { rw(shift, offset); by ring },
+        }
+    }
+
+    theorem scaled(i, m: ℕ): OfNat((2 * i + 1) * m) = OfNat(i) * (OfNat(m) + OfNat(m)) + OfNat(m) {
+        have h: (2 * i + 1) * m = i * (m + m) + m := by ring;
+        cong_fn(OfNat, h)
+    }
+
+    theorem signed_grid(s: Bool, i, m: ℕ, side: Side, pos: 0 < m):
+        Int::of_sign(s, shift(side, (2 * i + 1) * m))
+        = base(s, i) * (OfNat(m) + OfNat(m)) + OfNat(m) + offset(relative(s, side))
+    {
+        have h := shift_value(side, _, mul_pos(2 * i + 1, m, by omega, pos));
+        rw(scaled(i, m)) in h;
+        match s {
+            false => h,
+            true => {
+                have sign: offset(mirror(side)) = -offset(side) := match side {
+                    _ => Refl(),
+                };
+                have start: base(true, i) = -(1 + OfNat(i)) := Refl();
+                have base_eq: base(true, i) = -OfNat(i) - 1 := by ring(start);
+                have goal: -OfNat(shift(side, (2 * i + 1) * m))
+                    = base(true, i) * (OfNat(m) + OfNat(m)) + OfNat(m) + offset(mirror(side)) :=
+                    by ring(h, sign, base_eq);
+                goal
+            },
+        }
+    }
+
+    fn Grid(q: ℚ, t, m: ℤ, side: Side) → Sort {
+        1 < m ∧ q.den_int() = m + m ∧ q.num = t * (m + m) + m + offset(side)
+    }
+
+    theorem grid(s: Bool, i, k: ℕ, side: Side, pos: 0 < k):
+        Grid(rational(s, mant(i, k, side), Succ(k)), base(s, i), OfNat(2 ^ k), relative(s, side))
+    {
+        have den: Succ((2 ^ Succ(k)).pred()) = 2 ^ k + 2 ^ k := power_den(Succ(k)).trans(pow_two_succ_add(k));
+        ⟨twice(k, pos), cong_fn(OfNat, den), signed_grid(s, i, _, side, pow_two_pos(k))⟩
+    }
+
+    fn Compared(q, pivot: ℚ, side: Side) → Sort {
+        match side {
+            BelowHalf => q < pivot,
+            AtHalf => q ≈ pivot,
+            AboveHalf => pivot < q,
+        }
+    }
+
+    fn Located(q: ℚ, t: ℤ, side: Side) → Sort {
+        Rat::of_int(t) < q ∧ q < Rat::of_int(t) + 1 ∧ Compared(q, Rat::of_int(t) + JSRound::half, side)
+    }
+
+    theorem locate(q: ℚ, t, m: ℤ, side: Side, h: Grid(q, t, m, side)): Located(q, t, side) {
+        have ⟨large, den, num⟩ := h;
+        have bounded: -1 <= offset(side) ∧ offset(side) <= 1 := match side {
+            _ => by decide,
+        };
+        have lo: t * q.den_int() < q.num * 1 := { rw(den, num); by linarith(large, bounded.left) };
+        have hi: q.num * 1 < (t + 1) * q.den_int() := {
+            rw(den, num);
+            have diff: (t + 1) * (m + m) ≈ t * (m + m) + m + m := by ring;
+            by linarith(large, bounded.right, diff)
+        };
+        have high: q < Rat::of_int(t + 1) := hi;
+        have pair: q.num * 2 ≈ (t * 2 + 1 * 1) * q.den_int() + 2 * offset(side) :=
+            { rw(num, den); by ring };
+        have location: Compared(q, Rat::of_int(t) + JSRound::half, side) := match side {
+            BelowHalf => {
+                rw(offset) in pair;
+                have goal: q.num * 2 < (t * 2 + 1 * 1) * q.den_int() := by linarith(pair);
+                goal
+            },
+            AtHalf => {
+                rw(offset) in pair;
+                have goal: q.num * 2 = (t * 2 + 1 * 1) * q.den_int() := by ring(pair);
+                goal
+            },
+            AboveHalf => {
+                rw(offset) in pair;
+                have goal: (t * 2 + 1 * 1) * q.den_int() < q.num * 2 := by linarith(pair);
+                goal
+            },
+        };
+        ⟨lo, by linarith(high, Rat::of_int_add(t, 1)), location⟩
+    }
+}

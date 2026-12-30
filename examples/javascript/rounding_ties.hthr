@@ -1,0 +1,76 @@
+// Compare the two tie policies without a bound on the denominator.
+import self::clamped_math;
+
+namespace JSRound {
+    fn Mid(q: ℚ, t: ℤ) → Sort { Even(t) ∧ q ≈ Rat::of_int(t) + half }
+
+    theorem midpoint(q: ℚ, t: ℤ, h: Mid(q, t)): nearest(q, true) = t ∧ nearest(q, false) = t + 1 {
+        have ⟨even, eq⟩ := h;
+        have add := Rat::of_int_add(t, 1);
+        ⟨even_unique(q, t, ⟨⟨by linarith(eq, twice), by linarith(eq)⟩,
+            λ odd => false_elim(odd(even))⟩),
+            up_unique(q, t + 1, ⟨by linarith(eq, twice, add), by linarith(eq, add)⟩)⟩
+    }
+
+    theorem tie(q: ℚ, diff: nearest(q, true) ≠ nearest(q, false)): Mid(q, nearest(q, true)) {
+        let t := nearest(q, true);
+        have a := even(q);
+        have upper: ¬(q < Rat::of_int(t) + half) := λ lt => diff(up_unique(q, t, ⟨a.left.left, lt⟩).symm);
+        have e: Even(t) := if e: t % 2 = 0 {
+            e
+        } else {
+            false_elim(upper(a.right(e).right))
+        };
+        ⟨e, by linarith(a.left.right, Rat::field.le_of_not_lt(upper))⟩
+    }
+
+    theorem adjacent(t, l, u: ℤ, lo: l <= t, hi: t < u): clip(t, l, u) = t ∧ clip(t + 1, l, u) = t + 1 {
+        ⟨between(t, l, u, lo, by linarith(hi)), between(t + 1, l, u, by linarith(lo), Int::add_one_le(hi))⟩
+    }
+
+    theorem visible(t, l, u: ℤ, ok: l <= u): clip(t, l, u) ≠ clip(t + 1, l, u) ↔ l <= t ∧ t < u {
+        ⟨
+            λ diff => {
+                have lo := Int::le_of_not_lt_raw(t, l, λ lt =>
+                    diff(lower(t, l, u, ok, by linarith(lt)).trans(lower(t + 1, l, u, ok, Int::add_one_le(lt)).symm)));
+                have hi := Int::lt_of_not_le(t, u, λ le =>
+                    diff(upper(t, l, u, ok, le).trans(upper(t + 1, l, u, ok, by linarith(le)).symm)));
+                ⟨lo, hi⟩
+            },
+            λ h e => {
+                have ⟨a, b⟩ := adjacent(t, l, u, h.left, h.right);
+                have impossible: t ≈ t + 1 := a.symm.trans(e.trans(b));
+                Int::lt_irrefl_raw(t, by linarith(impossible))
+            },
+        ⟩
+    }
+
+    theorem clipped(q: ℚ, l, u: ℤ, ok: l <= u):
+        clip(nearest(q, true), l, u) ≠ clip(nearest(q, false), l, u) ↔ ∃ t: ℤ, Mid(q, t) ∧ l <= t ∧ t < u
+    {
+        ⟨
+            λ h => {
+                have diff: nearest(q, true) ≠ nearest(q, false) := λ e => h(cong_fn(λ z => clip(z, l, u), e));
+                have mid := tie(q, diff);
+                rw(midpoint(q, _, mid).right) in h;
+                ⟨_, mid, visible(_, l, u, ok).mp(h)⟩
+            },
+            λ h => {
+                have ⟨t, mid, above, below⟩ := h;
+                have ⟨a, b⟩ := midpoint(q, t, mid);
+                rw(a, b);
+                visible(t, l, u, ok).mpr(⟨above, below⟩)
+            },
+        ⟩
+    }
+
+    fn Diff(n: JSNumber) → Sort { n.to_uint8_clamp() ≠ n.math_round().to_uint8_clamp() }
+
+    theorem finite_diff(f: Finite(binary64)): Diff(FFin(f)) ↔ ∃ t: ℤ, Mid(fval(binary64, f), t) ∧ 0 <= t ∧ t < 255 {
+        let q := fval(binary64, f);
+        have same := byte_eq(FFin(f), JSNumber::math_round(FFin(f)));
+        have h := clipped(q, 0, 255, by decide);
+        have e := rounds_first(f);
+        ⟨λ diff => h.mp(λ close => diff(same.mpr(close.trans(e.symm)))), λ mid eq => h.mpr(mid)(same.mp(eq).trans(e))⟩
+    }
+}

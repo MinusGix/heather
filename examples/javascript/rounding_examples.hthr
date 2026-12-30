@@ -1,0 +1,128 @@
+// Exactly 128 binary64 inputs distinguish round-then-clamp from clamp.
+import self::rounding_ties;
+import self::fraction_index;
+import std::num::rat::round;
+
+namespace JSRound {
+    priv theorem room(n: ℕ): JSNumber::shift(n) + 1 <= 1074 { rw(JSNumber::shift); by omega }
+
+    priv theorem small(i: ℕ, ok: i < 128): 4 * i + 1 < 2 ^ 53 {
+        have h: 512 < 2 ^ 53 := by decide;
+        by omega
+    }
+
+    fn point(i: ℕ, ok: i < 128) → JSNumber {
+        JSIndex::fraction(false, 4 * i + 1, 1, small(i, ok), room(4 * i + 1))
+    }
+
+    fn rank(n: JSNumber) → ℕ { byte(n).nat_abs() / 2 }
+
+    priv theorem twice_even(i: ℕ): Even(OfNat(2 * i)) {
+        have h: OfNat(2 * i) = 2 * OfNat(i) + 0 := by ring;
+        Int::div_mod_unique(h, by linarith, by linarith).right
+    }
+
+    priv theorem halves(i: ℕ): Rat::mk(OfNat(4 * i + 1), 1) ≈ Rat::of_int(OfNat(2 * i)) + half {
+        let q := Rat::mk(OfNat(4 * i + 1), 1);
+        have val: q * 2 ≈ Rat::of_int(OfNat(4 * i + 1)) := Rat::times_den(q);
+        have e: OfNat(4 * i + 1) = OfNat(2 * i) + OfNat(2 * i) + 1 :=
+            { have h: 4 * i + 1 = 2 * i + 2 * i + 1 := by omega; cong_fn(OfNat, h) };
+        have eq := Rat::of_int_respects(_, _, e);
+        have target: q ≈ Rat::of_int(OfNat(2 * i)) + half := by linarith(twice, val, eq,
+            Rat::of_int_add(OfNat(2 * i) + OfNat(2 * i), 1), Rat::of_int_add(OfNat(2 * i), OfNat(2 * i)));
+        target
+    }
+
+    theorem point_value(i: ℕ, ok: i < 128):
+        ∃ f: Finite(binary64), point(i, ok) = FFin(f) ∧ Mid(fval(binary64, f), OfNat(2 * i))
+    {
+        have h: JSIndex::Represents(point(i, ok), false, 4 * i + 1, 1) :=
+            JSIndex::exact_fraction(false, 4 * i + 1, 1, small(i, ok), room(4 * i + 1)).left;
+        match point(i, ok) {
+            FFin(f) => {
+                have e: fval(binary64, f) ≈ Rat::mk(OfNat(4 * i + 1), 1) := h.right;
+                ⟨f, Refl(), twice_even(i), Rat::field.trans(e, halves(i))⟩
+            },
+            _ => false_elim(h),
+        }
+    }
+
+    theorem outcomes(i: ℕ, ok: i < 128):
+        byte(point(i, ok)) = OfNat(2 * i) ∧ byte(point(i, ok).math_round()) = OfNat(2 * i + 1)
+    {
+        have ⟨f, e, mid⟩ := point_value(i, ok);
+        have ⟨a, b⟩ := midpoint(_, _, mid);
+        have top: 2 * i < 255 := by omega;
+        have bounds := adjacent(OfNat(2 * i), 0, 255, zero_le_of_nat(_), top);
+        rw(e, rounds_first, b);
+        have left: byte(FFin(f)) = OfNat(2 * i) := { rw(byte, a); bounds.left };
+        ⟨left, bounds.right⟩
+    }
+
+    theorem select(i: ℕ, ok: i < 128): Diff(point(i, ok)) ∧ rank(point(i, ok)) = i {
+        have ⟨even, odd⟩ := outcomes(i, ok);
+        have diff: Diff(point(i, ok)) := λ same => {
+            have bad := byte_eq(_, _).mp(same);
+            rw(even, odd) in bad;
+            have e := Int::of_nat_inj(_, _, bad);
+            by omega
+        };
+        rw(rank, even);
+        have h := div_mul_add_mod(2 * i, 2);
+        have p := mod_lt(2 * i, 2, by omega);
+        have goal: (2 * i) / 2 = i := by omega;
+        ⟨diff, goal⟩
+    }
+
+    priv theorem index(t: ℤ, lo: 0 <= t, hi: t < 255, even: Even(t)): ∃ i: ℕ, i < 128 ∧ t = OfNat(2 * i) {
+        match t {
+            NegSucc(n) => false_elim(Int::not_lt_of_le_raw(_, _, lo, negsucc_lt_ofnat(n, 0))),
+            OfNat(n) => {
+                have eq: n % 2 = 0 := Int::of_nat_inj(n % 2, 0, even);
+                have small: n < 255 := hi;
+                have h := div_mul_add_mod(n, 2);
+                ⟨n / 2, by omega, cong_fn(OfNat, (by omega: n = 2 * (n / 2)))⟩
+            },
+        }
+    }
+
+    priv theorem midpoint_unique(
+        f, g: Finite(binary64), t: ℤ,
+        lo: 0 <= t,
+        a: Mid(fval(binary64, f), t),
+        b: Mid(fval(binary64, g), t),
+    ): f = g {
+        have same := Rat::field.trans(a.right, Rat::field.symm(b.right));
+        match Finite::identity(binary64, f, g, same) {
+            Inl(e) => e,
+            Inr(p) => {
+                have z: fval(binary64, f) ≈ 0 := { rw(p.left); fzero_dyadic(binary64, f.sign) };
+                have h: 0 <= Rat::of_int(t) := Rat::of_int_le(0, t, lo);
+                false_elim(Rat::field.lt_irrefl(0, by linarith(z, twice, a.right, h)))
+            },
+        }
+    }
+
+    theorem locate(n: JSNumber, diff: Diff(n)): ∃ ok: rank(n) < 128, point(rank(n), ok) = n {
+        match n {
+            FFin(f) => {
+                have ⟨t, mid, low, high⟩ := finite_diff(f).mp(diff);
+                have ⟨i, ok, e⟩ := index(t, low, high, mid.left);
+                rw(e) in mid;
+                rw(e) in low;
+                have ⟨g, eq, value⟩ := point_value(i, ok);
+                have same: point(i, ok) = FFin(f) := { rw(eq, midpoint_unique(g, f, _, low, value, mid)); Refl() };
+                rw(-same, select(i, ok).right);
+                ⟨ok, Refl()⟩
+            },
+            _ => false_elim(diff(Refl())),
+        }
+    }
+
+    theorem count:
+        (∀ i: ℕ, ∀ ok: i < 128, Diff(point(i, ok)) ∧ rank(point(i, ok)) = i)
+            ∧ ∀ n: JSNumber, Diff(n) → ∃ ok: rank(n) < 128, point(rank(n), ok) = n
+    {
+        ⟨select, locate⟩
+    }
+}

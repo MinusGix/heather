@@ -1,0 +1,133 @@
+// A second description uses just the rational rounding direction and
+// the sign bit. No test for zero, integrality or a small input is needed.
+import self::rounding_zero;
+
+namespace JSRound {
+    fn apply(k: ℚ → ℤ, n: JSNumber) → JSNumber {
+        match n {
+            FFin(f) => signed(f, k(fval(binary64, f))),
+            _ => n,
+        }
+    }
+
+    fn up(n: JSNumber) → JSNumber { apply(λ q => nearest(q, false), n) }
+
+    fn truncate(n: JSNumber) → JSNumber { apply(JSIndex::truncate, n) }
+
+    theorem floor_exact(q: ℚ, z: ℤ, e: q ≈ Rat::of_int(z)): floor(q) = z {
+        floor_eq(q, z, ⟨by linarith(e), by linarith(e)⟩)
+    }
+
+    theorem ceil_exact(q: ℚ, z: ℤ, e: q ≈ Rat::of_int(z)): ceil(q) = z {
+        ceil_eq(q, z, by linarith(e), by linarith(e))
+    }
+
+    theorem math_floor(n: JSNumber): n.math_floor() = apply(floor, n) {
+        match n {
+            FFin(f) => {
+                rw(JSNumber::math_floor, apply);
+                let q := fval(binary64, f);
+                if h: f.mag == 0 {
+                    have e := mag_zero(f, h);
+                    rw(floor_exact(q, 0, e));
+                    keep(f, 0, e)
+                } else if small: q < 1 ∧ 0 < q {
+                    signed_zero(f, floor(q), false, pos_sign(f, small.right),
+                        floor_eq(q, 0, ⟨by linarith(small.right), by linarith(small.left)⟩))
+                } else if ok: JSNumber::integral(f).is_some() {
+                    keep_some(f, floor, floor_exact(q), ok)
+                } else {
+                    ordinary(f, floor(q), mag_nonzero(f, h), λ zero lt => {
+                        have a := interval(q).left;
+                        rw(zero) in a;
+                        Rat::field.lt_irrefl(q, by linarith(a, lt))
+                    })
+                }
+            },
+            _ => Refl(),
+        }
+    }
+
+    theorem math_ceil(n: JSNumber): n.math_ceil() = apply(ceil, n) {
+        match n {
+            FFin(f) => {
+                rw(JSNumber::math_ceil, apply);
+                let q := fval(binary64, f);
+                if h: f.mag == 0 {
+                    have e := mag_zero(f, h);
+                    rw(ceil_exact(q, 0, e));
+                    keep(f, 0, e)
+                } else if small: q < 0 ∧ -1 < q {
+                    signed_zero(f, ceil(q), true, neg_sign(f, small.left),
+                        ceil_eq(q, 0, by linarith(small.right), by linarith(small.left)))
+                } else if ok: JSNumber::integral(f).is_some() {
+                    keep_some(f, ceil, ceil_exact(q), ok)
+                } else {
+                    ordinary(f, ceil(q), mag_nonzero(f, h), λ zero lt => {
+                        have a := ceiling(q).left;
+                        rw(zero) in a;
+                        small(⟨lt, by linarith(a)⟩)
+                    })
+                }
+            },
+            _ => Refl(),
+        }
+    }
+
+    theorem math_trunc(n: JSNumber): n.math_trunc() = truncate(n) {
+        match n {
+            FFin(f) => {
+                rw(JSNumber::math_trunc, truncate, apply);
+                let q := fval(binary64, f);
+                if h: f.mag == 0 {
+                    have e := mag_zero(f, h);
+                    rw(JSIndex::exact(q, 0, e));
+                    keep(f, 0, e)
+                } else if pos: q < 1 ∧ 0 < q {
+                    signed_zero(f, JSIndex::truncate(q), false, pos_sign(f, pos.right),
+                        truncate_zero(q).mpr(⟨by linarith(pos.right), pos.left⟩))
+                } else if neg: q < 0 ∧ -1 < q {
+                    signed_zero(f, JSIndex::truncate(q), true, neg_sign(f, neg.left),
+                        truncate_zero(q).mpr(⟨neg.right, by linarith(neg.left)⟩))
+                } else {
+                    ordinary(f, JSIndex::truncate(q), mag_nonzero(f, h),
+                        λ e lt => neg(⟨lt, truncate_zero(q).mp(e).left⟩))
+                }
+            },
+            _ => Refl(),
+        }
+    }
+
+    theorem math_round(n: JSNumber): n.math_round() = up(n) {
+        match n {
+            FFin(f) => {
+                rw(JSNumber::math_round, up, apply);
+                let q := fval(binary64, f);
+                if h: JSNumber::integral(f).is_some() {
+                    keep_some(f, λ x => nearest(x, false), λ z e => exact(q, z, e, false), h)
+                } else if pos: q < half ∧ 0 < q {
+                    signed_zero(f, nearest(q, false), false, pos_sign(f, pos.right),
+                        up_unique(q, 0, ⟨by linarith(pos.right, twice), by linarith(pos.left)⟩))
+                } else if neg: q < 0 ∧ -half <= q {
+                    signed_zero(f, nearest(q, false), true, neg_sign(f, neg.left),
+                        up_unique(q, 0, ⟨by linarith(neg.right), by linarith(neg.left, twice)⟩))
+                } else {
+                    ordinary(f, nearest(q, false), not_integral(f, λ p => by ground(h, p)), λ e lt => {
+                        have a := upward(q).left;
+                        rw(e) in a;
+                        neg(⟨lt, by linarith(a)⟩)
+                    })
+                }
+            },
+            _ => Refl(),
+        }
+    }
+
+    theorem converted<S>(
+        vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, a: Value, s: S, f, g: JSNumber → JSNumber,
+        same: ∀ n: JSNumber, f(n) = g(n),
+    ): vm.to_number(symbol, p, a).map(f).run(s) = vm.to_number(symbol, p, a).map(g).run(s) {
+        vm.to_number(symbol, p, a).then_eq(λ n => Eval::pure(f(n)), λ n => Eval::pure(g(n)), s,
+            λ n t => cong_fn(λ x => (Ok(x), t), same(n)))
+    }
+}

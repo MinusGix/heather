@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 
 from references import COMPUTED, NAMED
 from source import (ASSIGNMENT, BINDING_HEADERS, COLLECTION_BUILTINS, DATE, DELETE, MAKE_SUPER, MEMBER, OBJECT_HEADERS, ORDER_OPERATORS, RELATIONAL,
-                    INDEX_BUILTINS, INTEGER_RANGE, NUMBER_WIDTH_HEADERS, POINT_HEADERS, STRING_BUILTINS, TO_INTEGER, SUPER, THIS_HEADERS, UTF16_HEADERS,
+                    INDEX_BUILTINS, INTEGER_RANGE, NUMBER_WIDTH_HEADERS, ROUNDING_HEADERS, POINT_HEADERS, STRING_BUILTINS, TO_INTEGER, SUPER, THIS_HEADERS, UTF16_HEADERS,
                     ARRAY_AT, ARRAY_LENGTH, SIZE_NUMBER, DIGIT_HEADERS, TO_INDEX, TO_LENGTH, UNBOX_BUILTINS)
 from structured import require, unwrap
 
@@ -254,7 +254,7 @@ def audit(algorithm, calls, arities):
         extra["HostEnsureCanAddPrivateElement"] = ("?", 1)
     if algorithm.name in ("PrivateGet", "PrivateSet"):
         extra["Call"] = ("?", 2 if algorithm.name == "PrivateGet" else 3)
-    if algorithm.clause == TO_INTEGER or algorithm.clause in NUMBER_WIDTH_HEADERS:
+    if algorithm.clause == TO_INTEGER or algorithm.clause in (NUMBER_WIDTH_HEADERS | ROUNDING_HEADERS):
         extra["ToNumber"] = ("?", 1)
     if algorithm.clause in INDEX_BUILTINS or algorithm.clause in (TO_INDEX, TO_LENGTH, ARRAY_AT):
         extra["ToIntegerOrInfinity"] = ("?", 1)

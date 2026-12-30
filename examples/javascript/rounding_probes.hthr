@@ -1,0 +1,145 @@
+// A shell observation records each integer exactly and distinguishes
+// the sign of zero. A fractional result or an exception is observable too.
+import self::rounding_success;
+import self::clamped_math;
+import self::fraction_index;
+
+namespace MathTrial {
+    inductive Reading {
+        Whole(z: ℤ),
+        NegativeZero,
+        Infinite(negative: Bool),
+        NotANumber,
+        Fractional,
+    }
+
+    generate decidable_eq(Reading);
+
+    struct Answer {
+        down: Reading,
+        high: Reading,
+        toward: Reading,
+        nearest: Reading,
+        byte: Reading,
+        after: Reading,
+    }
+
+    generate decidable_eq(Answer);
+
+    fn mark(s: Bool, z: ℤ) → Reading {
+        if z = 0 {
+            if s { NegativeZero } else { Whole(0) }
+        } else {
+            Whole(z)
+        }
+    }
+
+    fn read(n: JSNumber) → Reading {
+        match n {
+            NaN(_) => NotANumber,
+            Inf(s, _) => Infinite(s),
+            FFin(f) => match JSNumber::integral(f) {
+                Some(z) => mark(f.sign, z),
+                None => Fractional,
+            },
+        }
+    }
+
+    fn observe(n: JSNumber) → Answer {
+        Answer::mk(read(n.math_floor()), read(n.math_ceil()), read(n.math_trunc()), read(n.math_round()),
+            read(n.to_uint8_clamp()), read(n.math_round().to_uint8_clamp()))
+    }
+
+    theorem whole(n: JSNumber, z: ℤ, h: Number(n).integral_number() = Some(z), nz: z ≠ 0): read(n) = Whole(z) {
+        match n {
+            FFin(f) => {
+                have e: JSNumber::integral(f) = Some(z) := h;
+                rw(read, e);
+                have goal: mark(f.sign, z) = Whole(z) := if a: z = 0 { false_elim(nz(a)) } else { Refl() };
+                goal
+            },
+            _ => by ground(h),
+        }
+    }
+
+    theorem signed(
+        f: Finite(binary64), z: ℤ,
+        h: JSRound::Close(fval(binary64, f), z),
+    ): read(JSRound::signed(f, z)) = mark(f.sign, z) {
+        if e: z = 0 {
+            rw(JSNumber::zero, read);
+            rw(JSNumber::integral_iff(Finite::zero(binary64, f.sign), 0).mpr(fzero_dyadic(binary64, f.sign)));
+            Refl()
+        } else {
+            whole(_, z, JSRound::output(f, z, h), e)
+        }
+    }
+
+    theorem byte(n: JSNumber): read(n.to_uint8_clamp()) = Whole(JSRound::byte(n)) {
+        if eq: JSRound::byte(n) = 0 {
+            rw(JSRound::to_uint8_clamp, JSRound::saturate, eq);
+            have direct: SafeInteger::from_integer(0) = JSNumber::zero(false) := Refl();
+            rw(direct, JSNumber::zero, read,
+                JSNumber::integral_iff(Finite::zero(binary64, false), 0).mpr(fzero_dyadic(binary64, false)));
+            Refl()
+        } else {
+            whole(_, _, JSRound::byte_result(n), eq)
+        }
+    }
+
+    fn answer(s: Bool, q: ℚ) → Answer {
+        Answer::mk(mark(s, JSRound::floor(q)), mark(s, JSRound::ceil(q)), mark(s, JSIndex::truncate(q)),
+            mark(s, JSRound::nearest(q, false)), Whole(JSRound::clip(JSRound::nearest(q, true), 0, 255)),
+            Whole(JSRound::clip(JSRound::nearest(q, false), 0, 255)))
+    }
+
+    theorem finite(f: Finite(binary64)): observe(FFin(f)) = answer(f.sign, fval(binary64, f)) {
+        let q := fval(binary64, f);
+        rw(observe, byte(FFin(f)), byte(JSNumber::math_round(FFin(f))), JSRound::rounds_first);
+        rw(JSRound::math_floor, JSRound::math_ceil, JSRound::math_trunc, JSRound::math_round, JSRound::truncate, JSRound::up);
+        rw(JSRound::apply, signed(f, _, JSRound::floor_rule(q)), signed(f, _, JSRound::ceil_rule(q)),
+            signed(f, _, JSRound::truncate_close(q)), signed(f, _, JSRound::nearest_rule(false)(q)));
+        Refl()
+    }
+
+    theorem congr(s: Bool, q, r: ℚ, eq: q ≈ r): answer(s, q) = answer(s, r) {
+        rw(answer, JSRound::floor_congr(q, r, eq), JSRound::ceil_congr(q, r, eq),
+            JSRound::truncate_congr(q, r, eq), JSRound::nearest_congr(q, r, eq, false),
+            JSRound::nearest_congr(q, r, eq, true));
+        Refl()
+    }
+
+    fn rational(s: Bool, n, d: ℕ) → ℚ { Rat::mk(Int::of_sign(s, n), (2 ^ d).pred()) }
+
+    theorem ratio(q: ℚ, s: Bool, n, d: ℕ, h: JSIndex::Ratio(q, s, n, d)): q ≈ rational(s, n, d) {
+        have goal: q.num * OfNat(Succ((2 ^ d).pred())) = Int::of_sign(s, n) * OfNat(q.den()) :=
+            { rw(power_den(d)); h };
+        goal
+    }
+
+    theorem represented(
+        x: JSNumber, s: Bool, n, d: ℕ,
+        h: JSIndex::Represents(x, s, n, d),
+    ): observe(x) = answer(s, rational(s, n, d)) {
+        match x {
+            FFin(f) => {
+                have a := finite(f);
+                rw(h.left) in a;
+                a.trans(congr(s, _, _, ratio(_, s, n, d, h.right)))
+            },
+            _ => false_elim(h),
+        }
+    }
+
+    theorem room(n, d: ℕ, ok: d <= 1021): JSNumber::shift(n) + d <= 1074 { rw(JSNumber::shift); by omega }
+
+    fn input(s: Bool, n, d: ℕ, small: n < 2 ^ 53, ok: d <= 1021) → JSNumber {
+        JSIndex::fraction(s, n, d, small, room(n, d, ok))
+    }
+
+    theorem sample(s: Bool, n, d: ℕ, small: n < 2 ^ 53, ok: d <= 1021):
+        observe(input(s, n, d, small, ok)) = answer(s, rational(s, n, d))
+    {
+        represented(_, s, n, d, JSIndex::exact_fraction(s, n, d, small, room(n, d, ok)).left)
+    }
+}

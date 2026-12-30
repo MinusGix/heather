@@ -1,0 +1,111 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::rounding_data;
+
+// ECMA-262 #sec-touint8clamp
+fn JSNumber::to_uint8_clamp(n: JSNumber) → JSNumber {
+    match n {
+        NaN(_) => JSNumber::zero(false),
+        Inf(s, _) => SafeInteger::from_integer(if s { 0 } else { 255 }),
+        FFin(f) => {
+            let q := JSRound::clamp(fval(binary64, f), 0, 255);
+            SafeInteger::from_integer(JSRound::nearest(q, true))
+        },
+    }
+}
+
+fn Calls::to_uint8_clamp<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, argument: Value) → Eval<S, JSNumber> {
+    vm.to_number(symbol, policy, argument).map(JSNumber::to_uint8_clamp)
+}
+
+// ECMA-262 #sec-math.floor
+fn JSNumber::math_floor(n: JSNumber) → JSNumber {
+    match n {
+        FFin(f) => {
+            let q := fval(binary64, f);
+            if f.mag == 0 {
+                n
+            } else if q < 1 ∧ 0 < q {
+                JSNumber::zero(false)
+            } else if JSNumber::integral(f).is_some() {
+                n
+            } else {
+                SafeInteger::from_integer(JSRound::floor(q))
+            }
+        },
+        _ => n,
+    }
+}
+
+fn Calls::math_floor<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, argument: Value) → Eval<S, JSNumber> {
+    vm.to_number(symbol, policy, argument).map(JSNumber::math_floor)
+}
+
+// ECMA-262 #sec-math.ceil
+fn JSNumber::math_ceil(n: JSNumber) → JSNumber {
+    match n {
+        FFin(f) => {
+            let q := fval(binary64, f);
+            if f.mag == 0 {
+                n
+            } else if q < 0 ∧ -1 < q {
+                JSNumber::zero(true)
+            } else if JSNumber::integral(f).is_some() {
+                n
+            } else {
+                SafeInteger::from_integer(JSRound::ceil(q))
+            }
+        },
+        _ => n,
+    }
+}
+
+fn Calls::math_ceil<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, argument: Value) → Eval<S, JSNumber> {
+    vm.to_number(symbol, policy, argument).map(JSNumber::math_ceil)
+}
+
+// ECMA-262 #sec-math.trunc
+fn JSNumber::math_trunc(n: JSNumber) → JSNumber {
+    match n {
+        FFin(f) => {
+            let q := fval(binary64, f);
+            if f.mag == 0 {
+                n
+            } else if q < 1 ∧ 0 < q {
+                JSNumber::zero(false)
+            } else if q < 0 ∧ -1 < q {
+                JSNumber::zero(true)
+            } else {
+                SafeInteger::from_integer(JSIndex::truncate(q))
+            }
+        },
+        _ => n,
+    }
+}
+
+fn Calls::math_trunc<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, argument: Value) → Eval<S, JSNumber> {
+    vm.to_number(symbol, policy, argument).map(JSNumber::math_trunc)
+}
+
+// ECMA-262 #sec-math.round
+fn JSNumber::math_round(n: JSNumber) → JSNumber {
+    match n {
+        FFin(f) => {
+            let q := fval(binary64, f);
+            if JSNumber::integral(f).is_some() {
+                n
+            } else if q < JSRound::half ∧ 0 < q {
+                JSNumber::zero(false)
+            } else if q < 0 ∧ -JSRound::half <= q {
+                JSNumber::zero(true)
+            } else {
+                SafeInteger::from_integer(JSRound::nearest(q, false))
+            }
+        },
+        _ => n,
+    }
+}
+
+fn Calls::math_round<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, argument: Value) → Eval<S, JSNumber> {
+    vm.to_number(symbol, policy, argument).map(JSNumber::math_round)
+}

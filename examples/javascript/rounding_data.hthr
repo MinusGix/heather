@@ -1,0 +1,10 @@
+// ECMA-262 #clamping, #eqn-floor and #eqn-truncate.
+import self::integral_number;
+import self::integer_value;
+import self::nearest_integer;
+
+namespace JSRound {
+    fn clamp(q, lo, hi: ℚ) → ℚ {
+        if q < lo { lo } else if hi < q { hi } else { q }
+    }
+}

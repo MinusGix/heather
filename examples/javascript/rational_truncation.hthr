@@ -1,0 +1,94 @@
+// Recover the prose definition of truncate from the sign/magnitude implementation.
+import self::nearest_integer;
+import self::truncation;
+
+namespace JSRound {
+    theorem truncate_neg(q: ℚ, lt: q < 0): JSIndex::truncate(q) = ceil(q) {
+        have neg := Rat::num_neg(q, lt);
+        match q {
+            Rat::mk(OfNat(n), _) => false_elim(Int::not_lt_of_le_raw(_, _, zero_le_of_nat(n), neg)),
+            Rat::mk(NegSucc(n), _) => Refl(),
+        }
+    }
+
+    theorem truncate_nonneg(q: ℚ, le: 0 <= q): JSIndex::truncate(q) = floor(q) {
+        have h := Rat::num_nonneg(q, le);
+        match q {
+            Rat::mk(OfNat(n), _) => Refl(),
+            Rat::mk(NegSucc(n), _) => false_elim(Int::not_lt_of_le_raw(_, _, h, negsucc_lt_ofnat(n, 0))),
+        }
+    }
+
+    theorem ceil_eq(q: ℚ, z: ℤ, low: Rat::of_int(z) - 1 < q, high: q <= Rat::of_int(z)): ceil(q) = z {
+        have e := Rat::of_int_neg(z);
+        rw(ceil, floor_eq(-q, -z, ⟨by linarith(e, high), by linarith(e, low)⟩));
+        by ring
+    }
+
+    fn Close(q: ℚ, z: ℤ) → Sort { Rat::of_int(z) - 1 < q ∧ q < Rat::of_int(z) + 1 }
+
+    theorem truncate_close(q: ℚ): Close(q, JSIndex::truncate(q)) {
+        if lt: q < 0 {
+            rw(truncate_neg(q, lt));
+            ⟨ceiling(q).left, by linarith(ceiling(q).right)⟩
+        } else {
+            rw(truncate_nonneg(q, Rat::field.le_of_not_lt(lt)));
+            ⟨by linarith(interval(q).left), interval(q).right⟩
+        }
+    }
+
+    theorem truncate_zero(q: ℚ): JSIndex::truncate(q) = 0 ↔ -1 < q ∧ q < 1 {
+        ⟨
+            λ eq => {
+                have close := truncate_close(q);
+                rw(eq) in close;
+                ⟨by linarith(close.left), by linarith(close.right)⟩
+            },
+            λ h => {
+                if lt: q < 0 {
+                    truncate_neg(q, lt).trans(ceil_eq(q, 0, by linarith(h.left), by linarith(lt)))
+                } else {
+                    have le := Rat::field.le_of_not_lt(lt);
+                    truncate_nonneg(q, le).trans(floor_eq(q, 0, ⟨by linarith(le), by linarith(h.right)⟩))
+                }
+            },
+        ⟩
+    }
+
+    theorem floor_congr(q, r: ℚ, same: q ≈ r): floor(q) = floor(r) {
+        have h := interval(r);
+        floor_eq(q, floor(r), ⟨by linarith(same, h.left), by linarith(same, h.right)⟩)
+    }
+
+    theorem ceil_congr(q, r: ℚ, same: q ≈ r): ceil(q) = ceil(r) {
+        have h := ceiling(r);
+        ceil_eq(q, ceil(r), by linarith(same, h.left), by linarith(same, h.right))
+    }
+
+    theorem truncate_congr(q, r: ℚ, same: q ≈ r): JSIndex::truncate(q) = JSIndex::truncate(r) {
+        if h: q < 0 {
+            rw(truncate_neg(q, h), truncate_neg(r, by linarith(same, h)));
+            ceil_congr(q, r, same)
+        } else {
+            have ge := Rat::field.le_of_not_lt(h);
+            rw(truncate_nonneg(q, ge), truncate_nonneg(r, by linarith(same, ge)));
+            floor_congr(q, r, same)
+        }
+    }
+
+    theorem nearest_congr(q, r: ℚ, same: q ≈ r, parity: Bool): nearest(q, parity) = nearest(r, parity) {
+        match parity {
+            false => {
+                have h := upward(r);
+                up_unique(q, _, ⟨by linarith(same, h.left), by linarith(same, h.right)⟩)
+            },
+            true => {
+                have h := even(r);
+                even_unique(q, _, ⟨⟨by linarith(same, h.left.left), by linarith(same, h.left.right)⟩, λ odd => {
+                    have s := h.right(odd);
+                    ⟨by linarith(same, s.left), by linarith(same, s.right)⟩
+                }⟩)
+            },
+        }
+    }
+}

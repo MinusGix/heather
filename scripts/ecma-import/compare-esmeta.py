@@ -14,6 +14,7 @@ import format_tree
 import predicate_tree
 import receiver_tree
 import number_width_tree
+import rounding_tree
 import width_tree
 import arithmetic_tree
 import partial_tree
@@ -26,7 +27,7 @@ from dependencies import Call, audit, check_header, operation_name, plan, scan, 
 from delete_tree import delete_witness
 from loose_tree import loose_steps, loose_witness
 from order_tree import order_steps, order_witness
-from source import COLLECTION_HEADERS, ORDER_HEADERS, ORDER_OPERATORS, INDEX_HEADERS, SIZE_HEADERS, PREDICATE_HEADERS, UNBOX_HEADERS, REALM_HEADERS, CREATION_HEADERS, CONSTRUCTOR_HEADERS, BIGINT_HEADERS, NUMBER_WIDTH_HEADERS, WIDTH_HEADERS, ARITHMETIC_HEADERS, PARTIAL_HEADERS, SHIFT_HEADERS, BITWISE_HEADERS, BITWISE_LOOP, UNICODE_HEADERS
+from source import COLLECTION_HEADERS, ORDER_HEADERS, ORDER_OPERATORS, INDEX_HEADERS, SIZE_HEADERS, PREDICATE_HEADERS, UNBOX_HEADERS, REALM_HEADERS, CREATION_HEADERS, CONSTRUCTOR_HEADERS, BIGINT_HEADERS, NUMBER_WIDTH_HEADERS, ROUNDING_HEADERS, WIDTH_HEADERS, ARITHMETIC_HEADERS, PARTIAL_HEADERS, SHIFT_HEADERS, BITWISE_HEADERS, BITWISE_LOOP, UNICODE_HEADERS
 from unicode_tree import unicode_steps
 from object_tree import object_steps
 from property_tree import property_witness
@@ -84,6 +85,7 @@ def compare(directory, roots, *, strict=False):
     receivers = []
     widths = []
     numbers = []
+    rounding = []
     arithmetic = []
     for algorithm in algorithms:
         matches = receiver_tree.matches(algorithm, by_steps[raw(algorithm)])
@@ -153,6 +155,11 @@ def compare(directory, roots, *, strict=False):
                     reader = (partial_tree if algorithm.clause in PARTIAL_HEADERS else
                               shift_tree if algorithm.clause in SHIFT_HEADERS else arithmetic_tree)
                     arithmetic.append(reader.witness(algorithm, parsed["body"]))
+                    values += 1
+                    continue
+                if algorithm.clause in ROUNDING_HEADERS:
+                    rounding.append(rounding_tree.witness(algorithm, parsed["body"]))
+                    print(f"{name}: checked {len(calls.prose)} unparsed fragments against the source")
                     values += 1
                     continue
                 if algorithm.clause in NUMBER_WIDTH_HEADERS:
@@ -246,12 +253,13 @@ def compare(directory, roots, *, strict=False):
     path = TARGET / "ecma/esmeta.hthr"
     path.parent.mkdir(parents=True, exist_ok=True)
     imports = "import contexts;\nimport super_access;\nimport property_access;\nimport loose;\nimport order;\n\n"
-    imports += "import number_predicates;\nimport unbox;\nimport bigint_mod;\nimport bigint_arithmetic;\nimport bigint_partial;\nimport bigint_shifts;\nimport bigint_shift_floor;\nimport bigint_bitwise;\nimport number_width_laws;\n\n"
-    path.write_text(imports + "\n\n".join(proofs + predicates + receivers + widths + numbers + arithmetic) + "\n", encoding="utf-8")
+    imports += "import number_predicates;\nimport unbox;\nimport bigint_mod;\nimport bigint_arithmetic;\nimport bigint_partial;\nimport bigint_shifts;\nimport bigint_shift_floor;\nimport bigint_bitwise;\nimport number_width_laws;\nimport math_round_laws;\nimport clamp_laws;\n\n"
+    path.write_text(imports + "\n\n".join(proofs + predicates + receivers + widths + numbers + rounding + arithmetic) + "\n", encoding="utf-8")
     subprocess.run(["scripts/capped", TARGET / "release/heather", "check", "--root", DIRECTORY,
                     "--cache", TARGET / "k1-cache", path], cwd=ROOT, check=True)
     print(f"{len(proofs)} structured Evaluation bodies provably agree with the generated operators.")
     print(f"{len(arithmetic)} BigInt and digit methods agree with independent expression trees.")
+    print(f"{len(rounding)} rounding rules agree with signed integer results or saturation after rounding.")
     print(f"{len(numbers)} Number conversions agree with independent word reads.")
     print(f"{len(widths)} BigInt conversions agree with independent word reads.")
     print(f"{len(receivers)} primitive receiver operations agree with independent slot checks.")

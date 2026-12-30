@@ -1146,6 +1146,32 @@
       </emu-alg>
     </emu-clause>
 
+    <emu-clause id="sec-touint8clamp" type="abstract operation">
+      <h1>
+        ToUint8Clamp (
+          _argument_: an ECMAScript language value,
+        ): either a normal completion containing an integral Number or a throw completion
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It clamps and rounds _argument_ to one of 2<sup>8</sup> integral Number values in the inclusive interval from *+0*<sub>𝔽</sub> to *255*<sub>𝔽</sub>.</dd>
+      </dl>
+      <emu-alg>
+        1. Let _number_ be ? ToNumber(_argument_).
+        1. If _number_ is *NaN*, return *+0*<sub>𝔽</sub>.
+        1. Let _mv_ be the extended mathematical value of _number_.
+        1. Let _clamped_ be the result of clamping _mv_ between 0 and 255.
+        1. Let _f_ be floor(_clamped_).
+        1. If _clamped_ &lt; _f_ + 0.5, return 𝔽(_f_).
+        1. If _clamped_ > _f_ + 0.5, return 𝔽(_f_ + 1).
+        1. If _f_ is even, return 𝔽(_f_).
+        1. Return 𝔽(_f_ + 1).
+      </emu-alg>
+      <emu-note>
+        <p>Unlike most other ECMAScript integer conversion operations, ToUint8Clamp rounds rather than truncates non-integral values. It also uses “round half to even” tie-breaking, which differs from the “round half up” tie-breaking of <emu-xref href="#sec-math.round">`Math.round`</emu-xref>.</p>
+      </emu-note>
+    </emu-clause>
+
     <emu-clause id="sec-tobigint" type="abstract operation">
       <h1>
         ToBigInt (
@@ -3443,6 +3469,70 @@
         </emu-clause>
       </emu-clause>
 
+      <emu-clause id="sec-math.ceil" type="built-in function">
+        <h1>Math.ceil ( _x_ )</h1>
+        <p>This function returns the smallest (closest to -∞) integral Number value that is not less than _x_. If _x_ is already an integral Number, the result is _x_.</p>
+        <p>It performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _n_ be ? ToNumber(_x_).
+          1. If _n_ is not finite or _n_ is either *+0*<sub>𝔽</sub> or *-0*<sub>𝔽</sub>, return _n_.
+          1. If _n_ &lt; *-0*<sub>𝔽</sub> and _n_ > *-1*<sub>𝔽</sub>, return *-0*<sub>𝔽</sub>.
+          1. If _n_ is an integral Number, return _n_.
+          1. Return the smallest (closest to -∞) integral Number value that is not less than _n_.
+        </emu-alg>
+        <emu-note>
+          <p>The value of `Math.ceil(x)` is the same as the value of `-Math.floor(-x)`.</p>
+        </emu-note>
+      </emu-clause>
+
+      <emu-clause id="sec-math.floor" type="built-in function">
+        <h1>Math.floor ( _x_ )</h1>
+        <p>This function returns the greatest (closest to +∞) integral Number value that is not greater than _x_. If _x_ is already an integral Number, the result is _x_.</p>
+        <p>It performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _n_ be ? ToNumber(_x_).
+          1. If _n_ is not finite or _n_ is either *+0*<sub>𝔽</sub> or *-0*<sub>𝔽</sub>, return _n_.
+          1. If _n_ &lt; *1*<sub>𝔽</sub> and _n_ > *+0*<sub>𝔽</sub>, return *+0*<sub>𝔽</sub>.
+          1. If _n_ is an integral Number, return _n_.
+          1. Return the greatest (closest to +∞) integral Number value that is not greater than _n_.
+        </emu-alg>
+        <emu-note>
+          <p>The value of `Math.floor(x)` is the same as the value of `-Math.ceil(-x)`.</p>
+        </emu-note>
+      </emu-clause>
+
+      <emu-clause id="sec-math.round" type="built-in function">
+        <h1>Math.round ( _x_ )</h1>
+        <p>This function returns the Number value that is closest to _x_ and is integral. If two integral Numbers are equally close to _x_, then the result is the Number value that is closer to +∞. If _x_ is already integral, the result is _x_.</p>
+        <p>It performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _n_ be ? ToNumber(_x_).
+          1. If _n_ is not finite or _n_ is an integral Number, return _n_.
+          1. If _n_ &lt; *0.5*<sub>𝔽</sub> and _n_ > *+0*<sub>𝔽</sub>, return *+0*<sub>𝔽</sub>.
+          1. If _n_ &lt; *-0*<sub>𝔽</sub> and _n_ ≥ *-0.5*<sub>𝔽</sub>, return *-0*<sub>𝔽</sub>.
+          1. Return the integral Number closest to _n_, preferring the Number closer to +∞ in the case of a tie.
+        </emu-alg>
+        <emu-note>
+          <p>`Math.round(3.5)` returns 4, but `Math.round(-3.5)` returns -3.</p>
+        </emu-note>
+        <emu-note>
+          <p>The value of `Math.round(x)` is not always the same as the value of `Math.floor(x + 0.5)`. When `x` is *-0*<sub>𝔽</sub> or `x` is less than *-0*<sub>𝔽</sub> but greater than or equal to *-0.5*<sub>𝔽</sub>, `Math.round(x)` returns *-0*<sub>𝔽</sub>, but `Math.floor(x + 0.5)` returns *+0*<sub>𝔽</sub>. `Math.round(x)` may also differ from the value of `Math.floor(x + 0.5)`because of internal rounding when computing `x + 0.5`.</p>
+        </emu-note>
+      </emu-clause>
+
+      <emu-clause id="sec-math.trunc" type="built-in function">
+        <h1>Math.trunc ( _x_ )</h1>
+        <p>This function returns the integral part of the number _x_, removing any fractional digits. If _x_ is already integral, the result is _x_.</p>
+        <p>It performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _n_ be ? ToNumber(_x_).
+          1. If _n_ is not finite or _n_ is either *+0*<sub>𝔽</sub> or *-0*<sub>𝔽</sub>, return _n_.
+          1. If _n_ &lt; *1*<sub>𝔽</sub> and _n_ > *+0*<sub>𝔽</sub>, return *+0*<sub>𝔽</sub>.
+          1. If _n_ &lt; *-0*<sub>𝔽</sub> and _n_ > *-1*<sub>𝔽</sub>, return *-0*<sub>𝔽</sub>.
+          1. Return the integral Number nearest _n_ in the direction of *+0*<sub>𝔽</sub>.
+        </emu-alg>
+      </emu-clause>
+
       <emu-clause oldids="sec-date.prototype-@@toprimitive" id="sec-date.prototype-%symbol.toprimitive%" type="built-in function">
         <h1>Date.prototype [ %Symbol.toPrimitive% ] ( _hint_ )</h1>
         <p>This method is called by ECMAScript language operators to convert a Date to a primitive value. The allowed values for _hint_ are *"default"*, *"number"*, and *"string"*. Dates are unique among built-in ECMAScript object in that they treat *"default"* as being equivalent to *"string"*, All other built-in ECMAScript objects treat *"default"* as being equivalent to *"number"*.</p>
@@ -4140,6 +4230,9 @@
         </tr>
       </table>
     </emu-table>
+
+      <p>The phrase "the result of <dfn id="clamping">clamping</dfn> _x_ between _lower_ and _upper_" (where _x_ is an extended mathematical value and _lower_ and _upper_ are mathematical values such that _lower_ ≤ _upper_) produces _lower_ if _x_ &lt; _lower_, produces _upper_ if _x_ > _upper_, and otherwise produces _x_.</p>
+      <p>The mathematical function <emu-eqn id="eqn-floor" aoid="floor">floor(_x_)</emu-eqn> produces the largest integer (closest to +∞) that is not larger than _x_.</p>
 
       <p>The mathematical function <emu-eqn id="eqn-truncate" aoid="truncate">truncate(_x_)</emu-eqn> removes the fractional part of _x_ by rounding towards zero, producing <emu-eqn>-floor(-_x_)</emu-eqn> if _x_ &lt; 0 and otherwise producing <emu-eqn>floor(_x_)</emu-eqn>.</p>
 

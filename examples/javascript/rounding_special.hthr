@@ -1,0 +1,120 @@
+// Zeros, infinities, NaN, integers and the two least subnormals.
+import self::rounding_samples;
+
+namespace MathTrial {
+    fn retained(x, b: Reading) → Answer { Answer::mk(x, x, x, x, b, b) }
+
+    theorem nan: observe(JSNumber::nan) = retained(NotANumber, Whole(0)) {
+        rw(observe, byte(JSNumber::nan), byte(JSNumber::nan.math_round()));
+        Refl()
+    }
+
+    theorem infinity(s: Bool): observe(Inf(s, ())) = retained(Infinite(s), Whole(if s { 0 } else { 255 })) {
+        rw(observe, byte(Inf(s, ())), byte(JSNumber::math_round(Inf(s, ()))));
+        Refl()
+    }
+
+    theorem integral(n: JSNumber, z: ℤ, h: Number(n).integral_number() = Some(z)):
+        observe(n) = retained(read(n), Whole(JSRound::clip(z, 0, 255)))
+    {
+        have a: n.math_floor() = n := JSRound::math_floor(n).trans(JSRound::fixed(n, z, h, _, JSRound::floor_rule));
+        have b: n.math_ceil() = n := JSRound::math_ceil(n).trans(JSRound::fixed(n, z, h, _, JSRound::ceil_rule));
+        have c: n.math_trunc() = n := JSRound::math_trunc(n).trans(JSRound::fixed(n, z, h, _, JSRound::truncate_close));
+        have d: n.math_round() = n := JSRound::math_round(n).trans(
+            JSRound::fixed(n, z, h, _, JSRound::nearest_rule(false))
+        );
+        rw(observe, a, b, c, d, byte, JSRound::byte_integral(n, z, h));
+        Refl()
+    }
+
+    theorem zeros(s: Bool): observe(JSNumber::zero(s)) = retained(mark(s, 0), Whole(0)) {
+        have e := JSNumber::integral_iff(Finite::zero(binary64, s), 0).mpr(fzero_dyadic(binary64, s));
+        have h := integral(JSNumber::zero(s), 0, e);
+        rw(JSNumber::zero, read, e) in h;
+        h
+    }
+
+    theorem integer(s: Bool, i: ℕ, size: i <= 256):
+        observe(SafeInteger::from_integer(Int::of_sign(s, i)))
+        = retained(Whole(Int::of_sign(s, i)), Whole(JSRound::clip(Int::of_sign(s, i), 0, 255)))
+    {
+        let z := Int::of_sign(s, i);
+        have small: z.nat_abs() <= 2 ^ 53 := {
+            have top: 256 <= 2 ^ 53 := by decide;
+            have e: z.nat_abs() = i := nat_abs_of_sign(s, i);
+            rw(e);
+            le_trans(size, top)
+        };
+        have h := integral(_, z, IntegerRounding::small_exact(z, small));
+        have same: read(SafeInteger::from_integer(z)) = Whole(z) := if eq: z = 0 {
+            rw(eq);
+            have direct: SafeInteger::from_integer(0) = JSNumber::zero(false) := Refl();
+            rw(direct, JSNumber::zero, read,
+                JSNumber::integral_iff(Finite::zero(binary64, false), 0).mpr(fzero_dyadic(binary64, false)));
+            Refl()
+        } else {
+            whole(_, z, IntegerRounding::small_exact(z, small), eq)
+        };
+        rw(same) in h;
+        h
+    }
+
+    fn tiny(s: Bool) → JSNumber {
+        FFin(Finite::mk(s, 1, 0, canonical_low(binary64, 1, fhalf_pos(binary64))))
+    }
+
+    theorem least(s: Bool): JSIndex::Represents(tiny(s), s, 1, 1074) {
+        ⟨Refl(), JSIndex::shift_down(s, 1, 0, 1074, by omega).left⟩
+    }
+
+    priv theorem locate_small(s: Bool, d: ℕ, large: 2 < 2 ^ d):
+        Located(rational(s, 1, d), base(s, 0), relative(s, BelowHalf))
+    {
+        have den: rational(s, 1, d).den_int() = OfNat(2 ^ d) := cong_fn(OfNat, power_den(d));
+        have high: (2: ℤ) < rational(s, 1, d).den_int() := { rw(den); large };
+        match s {
+            false => {
+                let q := rational(false, 1, d);
+                have z: Rat::of_int(base(false, 0)) ≈ 0 := Refl();
+                have e: q.num = 1 := Refl();
+                have pos: 0 < q := { have h: 0 * q.den_int() < q.num * 1 := { rw(e); by linarith }; h };
+                have small: q < JSRound::half := {
+                    have h: q.num * 2 < 1 * q.den_int() := { rw(e); by linarith(high) };
+                    h
+                };
+                have a: q < Rat::of_int(base(false, 0)) + 1 := by linarith(small, z, JSRound::twice);
+                have b: q < Rat::of_int(base(false, 0)) + JSRound::half := by linarith(small, z);
+                ⟨pos, a, b⟩
+            },
+            true => {
+                let q := rational(true, 1, d);
+                have e: q.num = -1 := Refl();
+                have neg: q < 0 := { have h: q.num * 1 < 0 * q.den_int() := { rw(e); by linarith }; h };
+                have small: -JSRound::half < q := {
+                    have h: -1 * q.den_int() < q.num * 2 := { rw(e); by linarith(high) };
+                    h
+                };
+                have z: Rat::of_int(base(true, 0)) ≈ -1 := Refl();
+                have b: Rat::of_int(base(true, 0)) + JSRound::half < q := by linarith(z, small, JSRound::twice);
+                ⟨by linarith(z, small, JSRound::twice), by linarith(z, neg), b⟩
+            },
+        }
+    }
+
+    theorem least_answer(s: Bool): observe(tiny(s)) = classified(s, base(s, 0), relative(s, BelowHalf)) {
+        have high: 2 < 2 ^ 1074 := {
+            have a := twice(1073, by omega);
+            have e: 2 ^ 1074 = 2 ^ 1073 + 2 ^ 1073 := pow_two_succ_add(1073);
+            by omega
+        };
+        represented(tiny(s), s, 1, 1074, least(s)).trans(result(s, _, _, _, locate_small(s, 1074, high)))
+    }
+
+    // The least Number strictly above one half. A tie would give 0.
+    theorem just_above_half:
+        observe(probe(false, 0, 1, AboveHalf, le_of_leb(Refl()), Refl()))
+        = Answer::mk(Whole(0), Whole(1), Whole(0), Whole(1), Whole(1), Whole(1))
+    {
+        verify(false, 0, 1, AboveHalf, le_of_leb(Refl()), Refl())
+    }
+}

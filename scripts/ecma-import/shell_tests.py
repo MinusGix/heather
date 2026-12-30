@@ -88,6 +88,12 @@ REFLECT_EXT = "test/built-ins/Reflect/isExtensible"
 PROXY_EXT = "test/built-ins/Proxy/isExtensible"
 # BigInt cases in each binary or unary operator folder, including
 # observable conversions and the boundary with Number operands.
+MATH_ROUNDING = {
+    "test/built-ins/Math/ceil": "f25b423b2e5b8c5dadd9994b407b540d115f248c2f0238112e3b14c434e7aaa8",
+    "test/built-ins/Math/floor": "b879d415ea1af1da71a6818aec4fa7dfe2581cd9e3af6edd0c0c14587fd8c3ab",
+    "test/built-ins/Math/round": "4894cb32c2580f48289ed852323210b137bb66d5ea7cc85cc25069e4f1f56621",
+    "test/built-ins/Math/trunc": "ffb8be2d1b5a17c6de67a31fec062e1b1c7d0fbb04bc820828fad161bd44a277",
+}
 BIGINT_OPERATORS = {
     "test/language/expressions/" + op: digest for op, digest in (
         ("addition", "4c47ab6e51f096b4084974f057cec0b41a07022c98d827787e1023214eed4490"),
@@ -125,6 +131,7 @@ SELECT = {
 }
 DONE = "doneprintHandle.js"
 HELPERS = {
+    **{folder: ("isConstructor.js", "propertyHelper.js") for folder in MATH_ROUNDING},
     BIGINT_CALL: ("isConstructor.js", "propertyHelper.js"),
     AS_INT_N: ("isConstructor.js", "propertyHelper.js"),
     AS_UINT_N: ("isConstructor.js", "propertyHelper.js"),
@@ -175,6 +182,7 @@ HELPERS = {
     WITH: ("propertyHelper.js", "compareArray.js", "proxyTrapsHelper.js"),
 }
 PINS = {
+    **MATH_ROUNDING,
     **BIGINT_OPERATORS,
     BIGINT_CALL: "bb49529293b3701c396e082280ff6e978d887add36e4cf5b9e97dfbaff3dce1d",
     AS_INT_N: "ccba698b439e5c06c82c07768e0f9ae02762e82d8642172b63c5d9232ab526b6",
@@ -261,6 +269,7 @@ LABELS.update({folder: folder.removeprefix("test/built-ins/").replace("/", ".") 
                if folder.startswith(("test/built-ins/Map/", "test/built-ins/Set/", "test/built-ins/Number/",
                                      "test/built-ins/String/", "test/built-ins/StringIteratorPrototype/",
                                      "test/built-ins/BigInt/", "test/built-ins/Boolean/", "test/built-ins/Symbol/"))})
+LABELS.update({folder: "Math." + folder.rsplit("/", 1)[1] for folder in MATH_ROUNDING})
 LABELS.update({NUMBER_CALL: "Number", BOOLEAN_CALL: "Boolean", BIGINT_CALL: "BigInt"})
 LABELS.update({folder: "BigInt " + folder.rsplit("/", 1)[1] for folder in BIGINT_OPERATORS})
 LABELS[SYMBOL_PRIMITIVE] = "Symbol.prototype[Symbol.toPrimitive]"
@@ -272,6 +281,7 @@ GROUPS = {"collections": (MAP_GET, MAP_HAS, MAP_SET, MAP_DELETE, MAP_CLEAR, MAP_
           "primitive-receivers": (BOOLEAN_VALUE_OF, NUMBER_VALUE_OF, BIGINT_VALUE_OF, STRING_VALUE_OF, SYMBOL_VALUE_OF,
                                   BOOLEAN_TO_STRING, STRING_TO_STRING, SYMBOL_PRIMITIVE),
           "wrapper-constructors": (NUMBER_CALL, BOOLEAN_CALL),
+          "math-rounding": tuple(MATH_ROUNDING),
           "bigint-operators": tuple(BIGINT_OPERATORS),
           "bigint-conversions": (BIGINT_CALL, AS_INT_N, AS_UINT_N),
           "access": (STRING_AT, STRING_CHAR_AT, STRING_CHAR_CODE_AT, STRING_CODE_POINT_AT),
