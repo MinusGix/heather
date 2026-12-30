@@ -181,6 +181,35 @@ from that of computing with the parser or comparing the loop to the
 vector library. The earlier benchmark still tests those dependencies.
 No checker, proof budget or imported instruction changed for this result.
 
+## Which declarations run out?
+
+[Replaying ten inputs](../docs/surveys/c-source-survey.md#replay-measurements)
+with the library of `8282ae485` gave 89 limit hits and 53 dependent
+occurrences in seven of the inputs. The three smaller projects finished.
+[The list](../docs/surveys/c-reference.csv) includes every affected
+slot, including the declarations that finished but relied on a missing
+check. No unfinished, dependent or axiomatic entries in the arena runs.
+
+Recover the labels with `heather_k1_modules::build_files` and
+`Build::link` in the same order as [the CLI](../crates/k1-cli/src/check.rs).
+Use `heather_k1::nesting::deep` as in the CLI. Check that
+`wire::encode(&linked.decls)` is identical to the wire under test before
+reading `linked.symbols[slot]`. The small kernel reports the first slot
+of each declaration. Numbering starts at zero.
+
+- `C::Source::adjacent` in [the tokenizer](../examples/c/source/token.hthr)
+  reached the limit in all seven. It is an eleven-token example.
+  Its slot was 4,310 or 4,621 depending on the import order.
+- In `search` the generated header and parse of `locate` each reached
+  the limit. So did eleven library and example declarations, including
+  `C::Search::branch`. A problem in test execution alone cannot account
+  for all these limits.
+- In the two size cases, nine failures are shared with the earlier
+  substitution and reader test. Four are specific to the generated
+  header and parse of the two functions. All thirteen names agree
+  between the two targets. The two writer cases also have identical
+  lists of seven. These counts are per proof file.
+
 ## Done when
 
 Compare the conversion costs on the first unfinished goals. Determine how

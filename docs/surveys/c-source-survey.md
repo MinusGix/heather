@@ -2583,6 +2583,37 @@ node limit. This budget is separate from reduction fuel. The
 per-compiler split preserves all the checks and leaves the replay
 limits unchanged.
 
+A later comparison using the library at `8282ae485` made it possible
+to locate the costs. We read back the declarations by name, re-encoded
+the full linked list and required byte-for-byte equality with each
+replayed file before using its zero-based slot numbers.
+[The 142 unfinished or dependent entries](c-reference.csv) identify
+the declaration, owning module and wire digest. The same declaration
+can have different numbers in different projects.
+
+| Proof input | Entries in the complete arena replay | Reference unfinished | Reference dependent |
+| --- | ---: | ---: | ---: |
+| Benchmark and zlib graphs | 4,308 | 0 | 0 |
+| Statement correspondence | 4,332 | 0 | 0 |
+| Reordered loop test | 4,361 | 0 | 0 |
+| `source`, wrapper substitution and reader controls | 5,733 | 30 | 9 |
+| `search`, loaded `locate` | 6,330 | 13 | 8 |
+| `size-linux` and `size-windows`, each | 5,752 | 13 | 13 |
+| `write-linux` and `write-windows`, each | 5,957 | 7 | 4 |
+| `sqlite`, frame inputs | 5,927 | 6 | 2 |
+
+All ten arena replays used zero axioms. Three finished in the
+reference kernel at the default budget. In a separate run both
+kernels also finished the [first-match and invalid-read proofs](../../examples/c/first/wrong.hthr)
+in 4,459 entries. In all seven incomplete projects the small kernel
+ran out on [one short tokenization](../../examples/c/source/token.hthr).
+The name lists for each Linux and Windows pair agree, even though the
+proof inputs differ. An incomplete import includes expensive library
+proofs, test examples, and the actual proofs of parsing the concrete
+source. Making the tokenizer example faster alone would leave 82
+other unfinished occurrences in these runs. [Further analysis](../../issues/small-kernel-c-loops.md)
+should measure each contribution independently.
+
 The following measurements predate that integration.
 These are overlapping imports, **never additive**. Each row counts the
 linked entries including all imported libraries. The arena replay finished
