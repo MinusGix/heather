@@ -36,8 +36,23 @@ namespace C::Source {
         }
     }
 
+    // A plain preprocessor line marker following a newline. File names
+    // without escapes and optional numeric flags only. Consume no other
+    // directive or text on the same line.
+    fn line_marker → Parser<u8, u8> {
+        let line: Parser<u8, u8> := Parser::exact(10, "newline");
+        let gap: Parser<u8, u8> := Parser::exact(32, "space");
+        let quote: Parser<u8, u8> := Parser::exact(34, "quote");
+        let number := Parser::one_of(BitVec::is_digit, "digit").some();
+        let plain: Parser<u8, u8> := Parser::one_of(λ c => 32 <= c && c != 34 && c != 92, "file name");
+        let _ <- line.then(Parser::exact(35, "#")).then(gap);
+        let _ <- number.before(gap);
+        let _ <- quote.then(plain.many()).before(quote);
+        gap.then(number).many().then(line.lookahead())
+    }
+
     fn tokens → Parser<u8, List<Text>> {
-        let space := Parser::one_of(BitVec::is_space, "space").many().quiet();
+        let space := line_marker.attempt().or(Parser::one_of(BitVec::is_space, "space")).many().quiet();
         space.then(token.before(space).many())
     }
 

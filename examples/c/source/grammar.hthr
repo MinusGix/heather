@@ -4,9 +4,14 @@ export import self::expressions;
 export import examples::c::statements;
 
 namespace C::Source {
+    inductive Rhs {
+        pure(value: Raw),
+        invoke(callee: Text, args: List<Raw>),
+    }
+
     inductive Command {
-        declare(w: ℕ, id: Text, init: Raw),
-        assign(id: Text, value: Raw),
+        declare(w: ℕ, id: Text, init: Rhs),
+        assign(id: Text, value: Rhs),
         increment(id: Text),
         ret(x: Raw),
         seq(a, b: Command),
@@ -19,14 +24,26 @@ namespace C::Source {
         result: ℕ,
         id: Text,
         params: List<Text × Param>,
+        imports: List<Prototype>,
+        visibility: Option<Text>,
         body: Command,
     }
 
-    fn declaration → Parser<Text, Command> {
-        let w <- word_type;
+    // The call must be the entire right side. Each argument is pure.
+    fn rhs(env: Types) → Parser<Text, Rhs> {
+        let call: Parser<Text, Rhs> := {
+            let id <- name(env).before(symbol(b"("));
+            let args <- expression(env).separated(symbol(b",")).before(symbol(b")"));
+            Parser::pure(Rhs::invoke(id, args))
+        };
+        call.attempt().or(expression(env).map(Rhs::pure))
+    }
+
+    fn declaration(env: Types) → Parser<Text, Command> {
+        let w <- word_type(env);
         let item: Parser<Text, Command> := {
-            let id <- name.before(symbol(b"="));
-            let value <- expression;
+            let id <- name(env).before(symbol(b"="));
+            let value <- rhs(env);
             Parser::pure(Command::declare(w, id, value))
         };
         let first <- item;
@@ -34,79 +51,90 @@ namespace C::Source {
         Parser::pure(rest.foldl(Command::seq, first))
     }
 
-    fn update → Parser<Text, Command> {
-        let id <- name;
+    fn update(env: Types) → Parser<Text, Command> {
+        let id <- name(env);
         let increment := symbol(b"++").map(λ _ => Command::increment(id));
-        let plus := symbol(b"+=").then(expression).map(λ x =>
-            Command::assign(id, Raw::binary(b"+", Raw::variable(id), x)));
-        let set := symbol(b"=").then(expression).map(Command::assign(id));
+        let plus := symbol(b"+=").then(expression(env)).map(λ x =>
+            Command::assign(id, Rhs::pure(Raw::binary(b"+", Raw::variable(id), x))));
+        let set := symbol(b"=").then(rhs(env)).map(Command::assign(id));
         increment.or(plus).or(set)
     }
 
     // The two arms of a conditional return are separate statements.
-    fn returning → Parser<Text, Command> {
-        let x <- symbol(b"return").then(expression);
+    fn returning(env: Types) → Parser<Text, Command> {
+        let x <- symbol(b"return").then(expression(env));
         let conditional: Parser<Text, Command> := {
-            let yes <- symbol(b"?").then(expression);
-            let no <- symbol(b":").then(expression);
+            let yes <- symbol(b"?").then(expression(env));
+            let no <- symbol(b":").then(expression(env));
             Parser::pure(Command::choose(x, Command::ret(yes), Command::ret(no)))
         };
         conditional.or(Parser::pure(Command::ret(x))).before(symbol(b";"))
     }
 
-    fn branch(body: Parser<Text, Command>) → Parser<Text, Command> {
-        let x <- symbol(b"if").then(grouped(expression));
+    fn branch(env: Types, body: Parser<Text, Command>) → Parser<Text, Command> {
+        let x <- symbol(b"if").then(grouped(expression(env)));
         let yes <- body;
         let no <- symbol(b"else").then(body);
         Parser::pure(Command::choose(x, yes, no))
     }
 
-    fn while_loop(body: Parser<Text, Command>) → Parser<Text, Command> {
-        let x <- symbol(b"while").then(grouped(expression));
+    fn while_loop(env: Types, body: Parser<Text, Command>) → Parser<Text, Command> {
+        let x <- symbol(b"while").then(grouped(expression(env)));
         body.map(Command::loop(x))
     }
 
-    fn for_loop(body: Parser<Text, Command>) → Parser<Text, Command> {
-        let init <- symbol(b"for").then(symbol(b"(")).then(declaration);
-        let test <- expression.before(symbol(b";"));
-        let step <- update.before(symbol(b")"));
+    fn for_loop(env: Types, body: Parser<Text, Command>) → Parser<Text, Command> {
+        let init <- symbol(b"for").then(symbol(b"(")).then(declaration(env));
+        let test <- expression(env).before(symbol(b";"));
+        let step <- update(env).before(symbol(b")"));
         let action <- body;
         let loop := Command::loop(test, Command::seq(action, step));
         Parser::pure(Command::block(Command::seq(init, loop)))
     }
 
-    fn compound(body: Parser<Text, Command>) → Parser<Text, Command> {
-        let item := declaration.or(body);
+    fn compound(env: Types, body: Parser<Text, Command>) → Parser<Text, Command> {
+        let item := declaration(env).or(body);
         let first <- symbol(b"{").then(item);
         let rest <- item.many().before(symbol(b"}"));
         Parser::pure(Command::block(rest.foldl(Command::seq, first)))
     }
 
-    fn command → Parser<Text, Command> {
+    fn command(env: Types) → Parser<Text, Command> {
         Parser::recursive(λ sub =>
-            compound(sub).or(returning).or(branch(sub)).or(while_loop(sub)).or(for_loop(sub))
-            .or(update.before(symbol(b";"))))
+            compound(env, sub).or(returning(env)).or(branch(env, sub)).or(while_loop(env, sub)).or(for_loop(env, sub))
+            .or(update(env).before(symbol(b";"))))
     }
 
-    fn parameter → Parser<Text, Text × Param> {
-        let ptr := symbol(b"const").then(word_type).before(symbol(b"*")).map(Param::array);
-        let ty <- ptr.or(word_type.map(Param::word));
-        let id <- name;
+    fn parameter(env: Types) → Parser<Text, Text × Param> {
+        let ptr := symbol(b"const").then(word_type(env)).before(symbol(b"*")).map(Param::array);
+        let ty <- ptr.or(word_type(env).map(Param::word));
+        let id <- name(env);
         Parser::pure((id, ty))
     }
 
-    fn function → Parser<Text, Definition> {
-        let w <- word_type;
-        let id <- name;
-        let args <- grouped(parameter.separated(symbol(b",")));
-        let body <- compound(command);
-        Parser::pure(Definition::mk(w, id, args, body))
+    // A visibility attribute affects the symbol. Keep its value on the
+    // parsed declaration. Do not treat other attributes as whitespace.
+    fn visibility → Parser<Text, Text> {
+        let quote := symbol([34]);
+        let mode := symbol(b"hidden").or(symbol(b"default")).or(symbol(b"internal")).or(symbol(b"protected"));
+        let value := quote.then(mode).before(quote);
+        symbol(b"__attribute__").then(grouped(grouped(symbol(b"visibility").then(grouped(value)))))
     }
 
-    fn parse(input: Text) → Option<Definition> {
+    fn function(env: Types, imports: List<Prototype>) → Parser<Text, Definition> {
+        let w <- word_type(env);
+        let vis <- visibility.optional();
+        let id <- name(env);
+        let empty: Parser<Text, List<Text × Param>> := symbol(b"void").map(λ _ => []);
+        let args <- grouped(empty.or(parameter(env).separated(symbol(b","))));
+        let body <- compound(env, command(env));
+        Parser::pure(Definition::mk(w, id, args, imports, vis, body))
+    }
+
+    fn parse(env: Types, imports: List<Prototype>, input: Text) → Option<Definition> {
         match tokens.whole(input) {
             Err(_) => None,
-            Ok(words) => match function.whole(words) {
+            Ok(words) => match function(env, imports).whole(words) {
                 Err(_) => None,
                 Ok(d) => Some(d),
             },

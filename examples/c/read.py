@@ -357,11 +357,13 @@ class Reader:
             refuse(fn, "variadic function")
         self.result = self.width(fn, spelling(fn["type"]).split(" (", 1)[0])
         self.params = []
-        # A Windows export directive, possibly inherited from a header, affects
-        # linking. It does not change the computation in this function body.
+        # Visibility and DLL exports affect linking. Keep their spelling
+        # ranges for callers that need to check symbol resolution. Neither
+        # changes computation inside the selected definition.
         items = fn["inner"]
         export = self.target in ("mingw", "windows") and items[-1]["kind"] == "DLLExportAttr"
-        *decls, body = items[:-1] if export else items
+        visibility = self.target == "linux" and items[-1]["kind"] == "VisibilityAttr"
+        *decls, body = items[:-1] if export or visibility else items
         if body["kind"] != "CompoundStmt":
             refuse(body, "expected an unannotated function body")
         for i, p in enumerate(decls):
@@ -390,6 +392,7 @@ class Reader:
                             "imports": list(self.imports),
                             "result_bits": self.result, "symbol": fn.get("mangledName"),
                             "storage": fn.get("storageClass"),
+                            "visibility": span(items[-1]) if visibility else None,
                             "dllexport": span(items[-1]) if export else None})
         ident = alias or name
         body = f"    fn Imported::{ident} → Function {{\n        {term.render(8)}\n    }}"
@@ -497,14 +500,49 @@ def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def source_proof(name, data):
-    """Reparse the definition with Heather's own lexer, grammar and type rules."""
+def source_text(name, data):
     if not re.fullmatch(rb"[\x20-\x7e\r\n\t]+", data):
         raise Unsupported("the independent reader needs printable ASCII, tabs and line breaks")
     lines = " ++\n        ".join("b" + json.dumps(line.decode("ascii")) for line in data.splitlines(True))
-    return (f"    fn Expanded::{name} → Source::Text {{\n        {lines}\n    }}\n\n"
-            f'    theorem Parsed::{name}: Source::read(b"{name}", Expanded::{name}) = '
-            f'Some(Imported::{name}) {{ Refl() }}')
+    return f"    fn Expanded::{name} → Source::Text {{\n        {lines}\n    }}"
+
+
+def source_match(name, imports=(), types=(), alias=None):
+    """Derive each imported prototype from the definition checked for that symbol."""
+    ident = alias or name
+    args = f'b"{name}", Expanded::{name}'
+    if imports or types:
+        extra = "".join(f'(b"{t}", {bits}), ' for t, bits in types)
+        env = f"[{extra}..Source::standard]" if extra else "Source::standard"
+        ports = ", ".join(f'Imported::{key}.prototype(b"{key}")' for key in imports)
+        read = f"Source::read_in({env}, [{ports}], {args})"
+    else:
+        read = f"Source::read({args})"
+    return f"    theorem Parsed::{ident}: {read} = Some(Imported::{ident}) {{ Refl() }}"
+
+
+def source_proof(name, data, imports=(), types=()):
+    """Reparse the definition with Heather's own lexer, grammar and type rules."""
+    return source_text(name, data) + "\n\n" + source_match(name, imports, types)
+
+
+def assumptions(data, widths):
+    """Expose additional project typedefs. Keep the reader's standard names fixed."""
+    names = set(re.findall(rb"[A-Za-z_][A-Za-z0-9_]*", data))
+    fixed = {"uint8_t", "uint16_t", "uint32_t", "uint64_t", "size_t", "z_size_t"}
+    return {t: widths[t] for word in sorted(names) if (t := word.decode()) in widths and t not in fixed}
+
+
+def program_proofs(bodies, receipt, expanded, widths):
+    """Quote the definition of every callee before the caller."""
+    proofs = []
+    for key in bodies:
+        detail = receipt if key == receipt["function"] else receipt["dependencies"][key]
+        data = expanded[slice(*detail["definition"])]
+        detail["definition_sha256"] = sha256(data)
+        detail["typedefs"] = assumptions(data, widths)
+        proofs.append(source_proof(key, data, detail["imports"], detail["typedefs"].items()))
+    return proofs
 
 
 def module(functions, proofs=(), imported=None):
@@ -566,13 +604,7 @@ def main():
             print(sum("outside" not in row for row in rows), "candidates among", len(rows), "definitions")
         else:
             bodies = reader.program(args.function, receipt)
-            proofs = []
-            if args.source_proof:
-                if len(bodies) != 1:
-                    raise Unsupported("the independent reader accepts leaf functions only")
-                data = expanded[slice(*receipt["definition"])]
-                receipt["definition_sha256"] = sha256(data)
-                proofs.append(source_proof(args.function, data))
+            proofs = program_proofs(bodies, receipt, expanded, reader.widths) if args.source_proof else []
             graph = module(bodies.values(), proofs)
             if receipt is not None:
                 receipt["graph_sha256"] = sha256(graph.encode())

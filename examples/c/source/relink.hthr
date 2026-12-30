@@ -1,0 +1,40 @@
+// The same wrapper bytes under two header environments. In both
+// cases evaluate the original syntax with either callee installed.
+export import self::structured;
+export import self::caller;
+import examples::c::bound;
+import examples::c::wrapper;
+import examples::c::replacement;
+import examples::c::zlib_graph;
+import examples::c::zlib_llp64;
+import std::core::result;
+
+namespace C::Source {
+    fn Wrapper(w: ℕ, callee: Service(Bound::spec), n, y: BitVec(w)) → Sort {
+        let s := Signature::mk([Param::word(w)], [64], w, [Bound::spec]);
+        Reading::Evaluates([(b"uLong", w), ..standard], s.imports, b"compressBound", Expanded::compressBound,
+            s, (callee, ()), (n, ()), Ok(y))
+    }
+
+    theorem wide(n: u64):
+        Wrapper(64, Bound::bound_z, n, Bound::outcome(n)) ∧ Wrapper(64, Bound::replacement, n, Bound::outcome(n))
+    {
+        let f := Imported::LP64::compressBound;
+        let run := Reading::linked([(b"uLong", 64), ..standard], [Bound::spec], b"compressBound",
+            Expanded::compressBound, f);
+        let out: Result<u64, Fault> := Ok(Bound::outcome(n));
+        ⟨run((Bound::bound_z, ()), (n, ()), out, Parsed::LP64::compressBound, Bound::lp64(n)),
+            run((Bound::replacement, ()), (n, ()), out, Parsed::LP64::compressBound, Bound::replace_lp64(n))⟩
+    }
+
+    theorem narrow(n: u32):
+        Wrapper(32, Bound::bound_z, n, Bound::narrow(n)) ∧ Wrapper(32, Bound::replacement, n, Bound::narrow(n))
+    {
+        let f := Imported::LLP64::compressBound;
+        let run := Reading::linked([(b"uLong", 32), ..standard], [Bound::spec], b"compressBound",
+            Expanded::compressBound, f);
+        let out: Result<u32, Fault> := Ok(Bound::narrow(n));
+        ⟨run((Bound::bound_z, ()), (n, ()), out, Parsed::LLP64::compressBound, Bound::llp64(n)),
+            run((Bound::replacement, ()), (n, ()), out, Parsed::LLP64::compressBound, Bound::replace_llp64(n))⟩
+    }
+}

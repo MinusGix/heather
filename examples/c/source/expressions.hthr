@@ -1,16 +1,30 @@
 // Grammar for a deliberately small dialect of preprocessed C17.
-// Its type environment is fixed here, independently of the Clang AST.
-// Callers must check these typedefs against their headers and target.
+// Use explicit typedef assumptions, independently of the Clang AST.
+// Callers must check them against their headers and target.
 export import self::token;
 import std::data::list::mem;
 import std::text::decimal;
 
 namespace C::Source {
-    fn width(t: Text) → Option<ℕ> {
-        if t == b"uint8_t" { Some(8) } else if t == b"uint16_t" { Some(16) } else if t == b"uint32_t" { Some(32) } else if t == b"uint64_t" || t == b"size_t" || t == b"z_size_t" { Some(64) } else { None }
+    fn Types → Sort { List<Text × ℕ> }
+
+    fn standard → Types {
+        [(b"uint8_t", 8), (b"uint16_t", 16), (b"uint32_t", 32), (b"uint64_t", 64),
+            (b"size_t", 64), (b"z_size_t", 64)]
     }
 
-    fn word_type → Parser<Text, ℕ> { Parser::recognize(width, "an unsigned type") }
+    fn width(env: Types, t: Text) → Option<ℕ> {
+        if t == b"unsigned" {
+            Some(32)
+        } else {
+            match env {
+                [] => None,
+                [item, .._] with (rest) => if t == item.fst { Some(item.snd) } else { rest },
+            }
+        }
+    }
+
+    fn word_type(env: Types) → Parser<Text, ℕ> { Parser::recognize(width(env), "an unsigned type") }
 
     fn reserved → List<Text> {
         [b"return", b"for", b"while", b"if", b"else", b"const", b"auto", b"break", b"case", b"char",
@@ -21,8 +35,8 @@ namespace C::Source {
             b"_Thread_local"]
     }
 
-    fn name → Parser<Text, Text> {
-        Parser::one_of(λ s => identifier(s) && width(s).is_none() && ! reserved.any(λ t => s == t), "a name")
+    fn name(env: Types) → Parser<Text, Text> {
+        Parser::one_of(λ s => identifier(s) && width(env, s).is_none() && ! reserved.any(λ t => s == t), "a name")
     }
 
     inductive Raw {
@@ -63,8 +77,8 @@ namespace C::Source {
 
     fn grouped<A>(p: Parser<Text, A>) → Parser<Text, A> { symbol(b"(").then(p).before(symbol(b")")) }
 
-    fn reference(p: Parser<Text, Raw>) → Parser<Text, Raw> {
-        let id <- name;
+    fn reference(env: Types, p: Parser<Text, Raw>) → Parser<Text, Raw> {
+        let id <- name(env);
         let index <- symbol(b"[").then(p).before(symbol(b"]")).optional();
         Parser::pure(match index {
             None => Raw::variable(id),
@@ -72,9 +86,9 @@ namespace C::Source {
         })
     }
 
-    fn unary(p: Parser<Text, Raw>) → Parser<Text, Raw> {
-        let atom := grouped(p).or(reference(p)).or(Parser::recognize(integer, "an integer"));
-        let conversion <- grouped(word_type).attempt().optional();
+    fn unary(env: Types, p: Parser<Text, Raw>) → Parser<Text, Raw> {
+        let atom := grouped(p).or(reference(env, p)).or(Parser::recognize(integer, "an integer"));
+        let conversion <- grouped(word_type(env)).attempt().optional();
         match conversion {
             None => atom,
             Some(w) => {
@@ -100,9 +114,9 @@ namespace C::Source {
 
     // Each level associates to the left. The bracket and parenthesis
     // cases recurse at the loosest precedence.
-    fn expression → Parser<Text, Raw> {
+    fn expression(env: Types) → Parser<Text, Raw> {
         Parser::recursive(λ p => {
-            let mul := chain(unary(p), [b"*", b"/"]);
+            let mul := chain(unary(env, p), [b"*", b"/"]);
             let add := chain(mul, [b"+", b"-"]);
             let shift := chain(add, [b">>"]);
             let rel := chain(shift, [b"<"]);

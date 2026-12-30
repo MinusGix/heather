@@ -7,34 +7,46 @@ import std::core::option;
 import std::core::result;
 
 namespace C::Source {
-    fn FromText(id, input: Text, f: Function) → Sort {
-        ∃ stmt: Statement(f.sig), ∃ closed: stmt.closed() = true,
-            analyze(id, input) = Some(Body::mk(f.sig, stmt, closed)) ∧ stmt.emit(0, stmt.size()) = f.code
-    }
+    namespace Reading(env: Types, imports: List<Prototype>, id, input: Text) {
+        fn FromText(f: Function) → Sort {
+            ∃ stmt: Statement(f.sig), ∃ closed: stmt.closed() = true,
+                analyze_in(env, imports, id, input) = Some(Body::mk(f.sig, stmt, closed))
+                    ∧ stmt.emit(0, stmt.size()) = f.code
+        }
 
-    theorem origin(id, input: Text, f: Function, found: read(id, input) = Some(f)): FromText(id, input, f) {
-        have ⟨b, parsed, same⟩ := Option::map_split(analyze(id, input), Body::graph, f, found);
-        j(same, λ g _ => FromText(id, input, g), ⟨b.stmt, b.closed, parsed, Refl()⟩)
-    }
+        theorem origin(
+            f: Function,
+            found: read_in(env, imports, id, input) = Some(f),
+        ): FromText(env, imports, id, input, f) {
+            have ⟨b, parsed, same⟩ := Option::map_split(analyze_in(env, imports, id, input), Body::graph, f, found);
+            j(same, λ g _ => FromText(env, imports, id, input, g), ⟨b.stmt, b.closed, parsed, Refl()⟩)
+        }
 
-    fn Evaluates(id, input: Text, s: Signature, links: Links(s), args: Args(s), value: BitVec(s.result)) → Sort {
-        ∃ stmt: Statement(s), ∃ closed: stmt.closed() = true,
-            analyze(id, input) = Some(Body::mk(s, stmt, closed))
-                ∧ Flow::Runs(stmt, links, args, Ok(value))
+        fn Evaluates(s: Signature, links: Links(s), args: Args(s), out: Result<BitVec(s.result), Fault>) → Sort {
+            ∃ stmt: Statement(s), ∃ closed: stmt.closed() = true,
+                analyze_in(env, imports, id, input) = Some(Body::mk(s, stmt, closed))
+                    ∧ Flow::Runs(stmt, links, args, out)
+        }
+
+        theorem linked(
+            f: Function, links: Links(f.sig), args: Args(f.sig), out: Result<BitVec(f.sig.result), Fault>,
+            found: read_in(env, imports, id, input) = Some(f),
+            finished: f.Linked(links, args, out),
+        ): Evaluates(env, imports, id, input, f.sig, links, args, out) {
+            have ⟨stmt, closed, parsed, same⟩ := origin(env, imports, id, input, f, found);
+            have here: Function::of_body(f.sig, stmt, closed).Linked(links, args, out) :=
+                j(same.symm, λ cs _ => Function::mk(f.sig, cs).Linked(links, args, out), finished);
+            ⟨stmt, closed, parsed, Flow::agrees(stmt, closed, links, args, out).mpr(here)⟩
+        }
     }
 
     theorem structured(
         id, input: Text, s: Signature, links: Links(s), args: Args(s), value: BitVec(s.result),
         ran: Returns(id, input, s, args, value),
-    ): Evaluates(id, input, s, links, args, value) {
+    ): Reading::Evaluates(standard, [], id, input, s, links, args, Ok(value)) {
         have ⟨code, found, finished⟩ := ran;
-        have ⟨stmt, closed, parsed, same⟩ := origin(id, input, Function::mk(s, code), found);
-        have here: Function::of_body(s, stmt, closed).Ends(args, Ok(value)) := {
-            j(same.symm, λ cs _ => Function::mk(s, cs).Ends(args, Ok(value)), finished)
-        };
-        ⟨stmt, closed, parsed,
-            Flow::agrees(stmt, closed, links, args, Ok(value)).mpr(
-                Flow::link(Function::of_body(s, stmt, closed), links, args, Ok(value), here)
-            )⟩
+        let f := Function::mk(s, code);
+        Reading::linked(standard, [], id, input, f, links, args, Ok(value), found,
+            Flow::link(f, links, args, Ok(value), finished))
     }
 }

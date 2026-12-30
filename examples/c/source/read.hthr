@@ -1,20 +1,18 @@
 // Read the bytes of one expanded definition into the same representation
 // as the Clang importer. No declaration IDs, casts or proof terms from
 // that importer are inputs to this reader.
-export import self::types;
+export import self::invoke;
 
 namespace C::Source {
     fn Command::elaborate(c: Command, d: Definition) → List<Text> → Option<Statement(d.signature())> {
         match c {
             declare(w, id, x) => λ scope => {
                 let i <- locate(d.body.slots(), id);
-                let v <- x.resolve(d, scope).bind(Part::word);
-                Some(Statement::set(i.kind, i.slot, v.at_width(i.kind)))
+                x.store(d, scope, i)
             },
             assign(id, x) => λ scope => {
                 let i <- d.local(scope, id);
-                let v <- x.resolve(d, scope).bind(Part::word);
-                Some(Statement::set(i.kind, i.slot, v.at_width(i.kind)))
+                x.store(d, scope, i)
             },
             increment(id) => λ scope => {
                 let i <- d.local(scope, id);
@@ -59,7 +57,8 @@ namespace C::Source {
     fn Definition::elaborate(d: Definition) → Option<Body> {
         let args := d.params.map(λ p => p.fst);
         let locals := d.body.slots().map(λ p => p.fst);
-        if distinct(args ++ locals) {
+        let callees := d.imports.map(λ f => f.name);
+        if distinct(args ++ locals ++ callees) && distinct([d.id, ..callees]) {
             let stmt <- d.body.elaborate(d, []);
             if ok: stmt.closed() = true {
                 Some(Body::mk(d.signature(), stmt, ok))
@@ -71,10 +70,16 @@ namespace C::Source {
         }
     }
 
-    fn analyze(id, input: Text) → Option<Body> {
-        let d <- parse(input);
+    fn analyze_in(env: Types, imports: List<Prototype>, id, input: Text) → Option<Body> {
+        let d <- parse(env, imports, input);
         if d.id == id { d.elaborate() } else { None }
     }
 
-    fn read(id, input: Text) → Option<Function> { analyze(id, input).map(Body::graph) }
+    fn analyze(id, input: Text) → Option<Body> { analyze_in(standard, [], id, input) }
+
+    fn read_in(env: Types, imports: List<Prototype>, id, input: Text) → Option<Function> {
+        analyze_in(env, imports, id, input).map(Body::graph)
+    }
+
+    fn read(id, input: Text) → Option<Function> { read_in(standard, [], id, input) }
 }

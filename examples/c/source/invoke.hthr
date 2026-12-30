@@ -1,0 +1,75 @@
+// Resolve a direct call from the declared interfaces in the type
+// environment. Each argument is an expression at the expected width
+// or an existing pointer parameter whose element width must match.
+export import self::types;
+import std::core::comp_eq;
+
+namespace C::Source {
+    fn forward(ps: List<Param>, p: Param, slot: HList::In(ps, p), w: ℕ) → Option<HList::In(ps, Param::array(w))> {
+        match p generalizing (slot) {
+            word(_) => None,
+            array(k) => {
+                let same <- CompEq::nat_eq_opt(k, w);
+                Some(J(λ n _ => HList::In(ps, Param::array(n)), slot, same))
+            },
+        }
+    }
+
+    fn actual(d: Definition, scope: List<Text>, x: Raw, p: Param) → Option<Actual(d.signature(), p)> {
+        match p {
+            word(w) => {
+                let v <- x.resolve(d, scope).bind(Part::word);
+                Some(v.at_width(w))
+            },
+            array(w) => match x {
+                variable(id) => {
+                    let a <- locate(d.params, id);
+                    forward(types(d.params), a.kind, a.slot, w)
+                },
+                _ => None,
+            },
+        }
+    }
+
+    fn inputs(
+        d: Definition,
+        scope: List<Text>,
+        ps: List<Param>,
+    ) → List<Raw> → Option<HList(Actual(d.signature()), ps)> {
+        match ps {
+            [] => λ args => match args {
+                [] => Some(()),
+                _ => None,
+            },
+            [p, .._] with (rest) => λ args => match args {
+                [] => None,
+                [x, ..xs] => {
+                    let v <- actual(d, scope, x, p);
+                    let vs <- rest(xs);
+                    Some((v, vs))
+                },
+            },
+        }
+    }
+
+    fn Rhs::store(
+        x: Rhs,
+        d: Definition,
+        scope: List<Text>,
+        i: Position(d.signature().locals),
+    ) → Option<Statement(d.signature())> {
+        match x {
+            pure(expr) => {
+                let v <- expr.resolve(d, scope).bind(Part::word);
+                Some(Statement::set(i.kind, i.slot, v.at_width(i.kind)))
+            },
+            invoke(name, args) => {
+                let f <- callee(d.imports, name);
+                let values <- inputs(d, scope, f.kind.params, args);
+                let same <- CompEq::nat_eq_opt(i.kind, f.kind.result);
+                let dest := J(λ w _ => HList::In(d.signature().locals, w), i.slot, same);
+                Some(Statement::invoke(Site::mk(f.kind, f.slot, values, dest)))
+            },
+        }
+    }
+}

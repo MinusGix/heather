@@ -56,8 +56,20 @@ namespace C::Source {
         }
     }
 
+    fn callee(symbols: List<Prototype>, id: Text) → Option<Position(symbols)> {
+        match symbols {
+            [] => None,
+            [p, ..tail] with (rest) => if p.name == id {
+                Some(Position::mk(p, HList::In::here(p, tail)))
+            } else {
+                let found <- rest;
+                Some(Position::mk(found.kind, HList::In::there(p, found.kind, tail, found.slot)))
+            },
+        }
+    }
+
     fn Definition::signature(d: Definition) → Signature {
-        Signature::mk(types(d.params), types(d.body.slots()), d.result, [])
+        Signature::mk(types(d.params), types(d.body.slots()), d.result, d.imports)
     }
 
     fn Definition::local(d: Definition, scope: List<Text>, id: Text) → Option<Position(d.signature().locals)> {

@@ -22,4 +22,24 @@ namespace C::Source {
     theorem octal: read(b"f", b"size_t f(size_t n) { return 010; }") = None { Refl() }
 
     theorem open_body: read(b"f", b"size_t f(size_t n) { size_t i=0; }") = None { Refl() }
+
+    theorem missing: read(b"f", b"unsigned f(unsigned x) { unsigned y = g(x); return y; }") = None { Refl() }
+
+    theorem arity:
+        read_in(standard, [Prototype::mk(b"g", [Param::word(32)], 32)], b"f",
+            b"unsigned f(unsigned x) { unsigned y = g(x,x); return y; }") = None
+    {
+        Refl()
+    }
+
+    theorem array_width:
+        read_in(standard, [Prototype::mk(b"g", [Param::array(32)], 32)], b"f",
+            b"unsigned f(const uint8_t *p) { unsigned y = g(p); return y; }") = None
+    {
+        Refl()
+    }
+
+    theorem directive: read(b"f", b"unsigned f(void) {\n#define X 7\nreturn 2; }") = None { Refl() }
+
+    theorem attribute: read(b"f", b"unsigned __attribute__((noinline)) f(void) {return 1;}") = None { Refl() }
 }
