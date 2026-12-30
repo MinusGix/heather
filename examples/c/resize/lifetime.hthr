@@ -1,0 +1,96 @@
+// Advancing time cannot give an expired identity to a later object.
+// This also rules out resurrection after any number of subsequent calls.
+export import self::state;
+import std::core::option;
+import std::tactic::ground;
+import std::num::nat;
+
+namespace C::Store::Dynamic {
+    struct Advance(s, t: Pool) {
+        issued: s.next <= t.next,
+        dead: (id: ℕ) → id < s.next → s.space(id) = None → t.space(id) = None,
+    }
+
+    namespace Advance {
+        theorem refl(s: Pool): Advance(s, s) { ⟨le_refl(s.next), λ _ _ h => h⟩ }
+
+        theorem then({ s, t, u: Pool }, first: Advance(s, t), later: Advance(t, u)): Advance(s, u) {
+            ⟨le_trans(first.issued, later.issued),
+                λ id lt old => later.dead(id, lt_of_lt_of_le(lt, first.issued), first.dead(id, lt, old))⟩
+        }
+
+        theorem stale(
+            { s, t: Pool },
+            h: Advance(s, t),
+            id: ℕ,
+            old: id < s.next,
+            gone: s.space(id) = None,
+            offset: ℕ,
+        ): Pointers::valid(t.space, Some((id, offset))) = false {
+            Pointers::expired(t.space, (id, offset), h.dead(id, old, gone))
+        }
+    }
+
+    namespace Pool(s: Pool) {
+        theorem next_release(p: Pointer): s.release(p).next = s.next {
+            match p {
+                None => Refl(),
+                Some(_) => Refl(),
+            }
+        }
+
+        theorem retired(a: Address): s.release(Some(a)).space(a.fst) = None {
+            Condition::taken(Refl(a.fst))
+        }
+
+        theorem keeps_absent(p: Pointer, i: ℕ, gone: s.space(i) = None): s.release(p).space(i) = None {
+            match p {
+                None => gone,
+                Some(a) => if eq: i = a.fst {
+                    Condition::taken(eq)
+                } else {
+                    have same: s.release(Some(a)).space(i) = s.space(i) := Condition::skipped(eq);
+                    same.trans(gone)
+                },
+            }
+        }
+
+        theorem release_bounded(p: Pointer, bound: s.Bounded()): s.release(p).Bounded() {
+            λ id h => s.keeps_absent(p, id, bound(id, { rw(next_release) in h; h }))
+        }
+
+        theorem release_advance(p: Pointer): Advance(s, s.release(p)) {
+            ⟨{ rw(next_release); le_refl(s.next) }, λ i _ => s.keeps_absent(p, i)⟩
+        }
+
+        theorem allocate_bounded(n: u64, fill: ℕ → Pointers::Cell, bound: s.Bounded()): s.allocate(n, fill).Bounded() {
+            λ id h => {
+                have gt: Succ(s.next) <= id := h;
+                have other: id ≠ s.next := by omega;
+                have same: s.allocate(n, fill).space(id) = s.space(id) := Condition::skipped(other);
+                same.trans(bound(id, by omega))
+            }
+        }
+
+        theorem allocate_advance(n: u64, fill: ℕ → Pointers::Cell): Advance(s, s.allocate(n, fill)) {
+            ⟨le_succ_r(s.next, s.next, le_refl(s.next)), λ id h gone => {
+                have other: id ≠ s.next := by omega;
+                have same: s.allocate(n, fill).space(id) = s.space(id) := Condition::skipped(other);
+                same.trans(gone)
+            }⟩
+        }
+
+        theorem resized_bounded(p: Pointer, n: u64, bound: s.Bounded()): s.resized(p, n).Bounded() {
+            s.release(p).allocate_bounded(n, s.old(p), s.release_bounded(p, bound))
+        }
+
+        theorem resized_advance(p: Pointer, n: u64): Advance(s, s.resized(p, n)) {
+            s.release_advance(p).then(s.release(p).allocate_advance(n, s.old(p)))
+        }
+
+        theorem ended(a: Address, n: u64, issued: a.fst < s.next): s.resized(Some(a), n).space(a.fst) = None {
+            s.release(Some(a)).allocate_advance(n, s.old(Some(a))).dead(a.fst,
+                issued, s.retired(a))
+        }
+    }
+}

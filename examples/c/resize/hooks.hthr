@@ -1,0 +1,103 @@
+// An allocator contract for a single-threaded caller. Each positive
+// request can independently succeed or fail. Every callback can change
+// errno. Keep an exact log of callbacks, most recent first.
+export import self::buffer;
+import std::core::option;
+import std::tactic::ground;
+
+namespace C::Store::Dynamic {
+    inductive Event {
+        malloc(n: u64),
+        realloc(p: Pointer, n: u64),
+        free(p: Pointer),
+    }
+
+    struct Thread {
+        pool: Pool,
+        error: u32,
+        log: List<Event>,
+    }
+
+    struct Answer {
+        state: Thread,
+        value: Pointer,
+    }
+
+    // Choices may depend on the entire earlier history. Expose only
+    // caller-visible memory, allocation identity and thread-local errno.
+    struct Choice {
+        success: Bool,
+        error: u32,
+    }
+
+    struct Policy {
+        malloc: Thread → u64 → Choice,
+        realloc: Thread → Pointer → u64 → Choice,
+        free: Thread → Pointer → u32,
+    }
+
+    fn ask(s: Thread, p: Pointer, n: u64, event: Event, choice: Choice) → Answer {
+        let t := Thread::mk(s.pool, choice.error, [event, ..s.log]);
+        if choice.success {
+            Answer::mk(t with { pool = s.pool.resized(p, n) }, base(s.pool.next))
+        } else {
+            Answer::mk(t, None)
+        }
+    }
+
+    fn dispose(s: Thread, p: Pointer, error: u32) → Thread {
+        Thread::mk(s.pool.release(p), error, [Event::free(p), ..s.log])
+    }
+
+    fn Pool::eligible(s: Pool, p: Pointer) → Bool {
+        match p {
+            None => true,
+            Some(a) => match s.space(a.fst) {
+                None => false,
+                Some(block) => a.snd == 0 && s.managed(a.fst) && block.writable,
+            },
+        }
+    }
+
+    theorem eligible(s: Pool, p: Pointer, valid: s.Accepts(p)): s.eligible(p) = true {
+        match p generalizing (valid) {
+            None => Refl(),
+            Some(a) => {
+                have ⟨at, n, live, managed⟩ := valid;
+                by ground(Pool::eligible, live, at, managed)
+            },
+        }
+    }
+
+    theorem returned(s: Thread, p: Pointer, n: u64, event: Event, choice: Choice):
+        ask(s, p, n, event, choice).state.pool.Accepts(ask(s, p, n, event, choice).value)
+    {
+        rw(ask);
+        match choice.success {
+            false => (),
+            true => ⟨Refl(), n, s.pool.active(p, n)⟩,
+        }
+    }
+
+    // Hook dispatch has no defined result for a zero-sized allocation
+    // request or a pointer outside the allocator's ownership.
+    struct Hooks {
+        malloc: Thread → u64 → Option<Answer>,
+        realloc: Thread → Pointer → u64 → Option<Answer>,
+        free: Thread → Pointer → Option<Thread>,
+    }
+
+    fn positive(n: u64) → Bool { 0 < n.to_nat() }
+
+    fn Policy::hooks(a: Policy) → Hooks {
+        Hooks::mk(
+            λ s n => if positive(n) { Some(ask(s, None, n, Event::malloc(n), a.malloc(s, n))) } else { None },
+            λ s p n => if positive(n) && s.pool.eligible(p) {
+                Some(ask(s, p, n, Event::realloc(p, n), a.realloc(s, p, n)))
+            } else {
+                None
+            },
+            λ s p => if s.pool.eligible(p) { Some(dispose(s, p, a.free(s, p))) } else { None },
+        )
+    }
+}

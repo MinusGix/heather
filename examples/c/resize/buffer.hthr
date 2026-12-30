@@ -1,0 +1,95 @@
+// Consequences for overlapping old and new *indices*. The allocation
+// identities themselves always differ, even after an in-place resize.
+export import self::contents;
+export import examples::c::pointer::bytes;
+import std::tactic::ground;
+import std::num::nat;
+
+namespace C::Store::Dynamic {
+    namespace Pool(s: Pool) {
+        theorem readable(id: ℕ, n: u64, owns: s.Owns(id, n)): Region(s.space, (id, 0), n.to_nat(), false) {
+            ⟨
+                Block::mk(n, true),
+                owns.left,
+                {
+                    have eq := add_left_zero(n.to_nat());
+                    rw(eq);
+                    le_refl(_)
+                },
+                Refl(),
+            ⟩
+        }
+
+        theorem expired(id: ℕ, gone: s.space(id) = None, off, i: ℕ, write: Bool):
+            access(s.space, Some((id, off)), 0, i, write) = Err(Fault::expired(0))
+        {
+            by ground(access, gone)
+        }
+
+        theorem preserved_byte(
+            id: ℕ, n: u64,
+            owns: s.Owns(id, n),
+            i: ℕ,
+            inside: i < n.to_nat(),
+            byte: u8,
+            data: s.cells((id, i)) = Pointers::Cell::byte(byte),
+            encode: Pointer → u64,
+        ): load(s.space, Pointers::project(encode, s.cells), base(id), 0, i) = Ok(byte) {
+            read_byte(s.readable(id, n, owns), Pointers::project(encode, s.cells), 0, i, inside, byte, {
+                have at: offset((id, 0), i) = (id, i) := cong_fn(λ k => (id, k), add_left_zero(i));
+                rw(at, Pointers::project, data);
+                Refl()
+            })
+        }
+    }
+
+    namespace Buffer(s: Pool, id: ℕ, old, n: u64, owns: s.Owns(id, old)) {
+        theorem read(
+            i: ℕ,
+            before: i < old.to_nat(), inside: i < n.to_nat(),
+            b: u8,
+            data: s.cells((id, i)) = Pointers::Cell::byte(b),
+            encode: Pointer → u64,
+        ): load(s.resized(base(id), n).space,
+            Pointers::project(encode, s.resized(base(id), n).cells), base(s.next), 0, i) = Ok(b)
+        {
+            s.resized(base(id), n).preserved_byte(s.next, n, s.active(base(id), n), i, inside, b,
+                s.prefix(id, old, n, owns, i, before, inside).trans(data), encode)
+        }
+
+        theorem pointer(
+            off: ℕ,
+            existed: off + 8 <= old.to_nat(), fits: off + 8 <= n.to_nat(),
+            p: Pointer,
+            stored: Pointers::Holds(s.cells, (id, off), p),
+        ): Pointers::Holds(s.resized(base(id), n).cells, (s.next, off), p) {
+            λ i h => s.prefix(id, old, n, owns, off + i, by omega, by omega).trans(stored(i, h))
+        }
+
+        theorem obsolete(
+            bound: s.Bounded(),
+            after: Pool,
+            later: Advance(s.resized(base(id), n), after),
+            off: ℕ,
+        ): Pointers::valid(after.space, Some((id, off))) = false {
+            have lt := s.earlier(bound, id, old, owns);
+            have gone := s.ended((id, 0), n, lt);
+            later.stale(id, lt_of_lt_of_le(lt, s.resized_advance(base(id), n).issued), gone, off)
+        }
+
+        // The bytes of a self-pointer can survive. The allocation
+        // they referred to did not, even when the numeric address is reused.
+        theorem self_pointer(
+            bound: s.Bounded(),
+            off, target: ℕ,
+            existed: off + 8 <= old.to_nat(), fits: off + 8 <= n.to_nat(),
+            stored: Pointers::Holds(s.cells, (id, off), Some((id, target))),
+            q: Pointer,
+            received: Pointers::Holds(s.resized(base(id), n).cells, (s.next, off), q),
+        ): Pointers::valid(s.resized(base(id), n).space, q) = false {
+            have kept := Buffer::pointer(s, id, old, n, owns, off, existed, fits, Some((id, target)), stored);
+            rw(Pointers::unique(received, kept));
+            Buffer::obsolete(s, id, old, n, owns, bound, _, Advance::refl(_), target)
+        }
+    }
+}

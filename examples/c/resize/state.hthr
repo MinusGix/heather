@@ -1,0 +1,102 @@
+// A dynamic object is a live writable block with allocator ownership.
+// Static and automatic objects can be in the same space. Fresh identities
+// are above every previously issued identity, including expired ones.
+export import examples::c::pointer::heap;
+import std::core::option;
+import std::tactic::ground;
+
+namespace C::Store::Dynamic {
+    struct Pool {
+        space: Space,
+        managed: ℕ → Bool,
+        cells: Pointers::Heap,
+        next: ℕ,
+    }
+
+    fn base(id: ℕ) → Pointer { Some((id, 0)) }
+
+    namespace Pool(s: Pool) {
+        fn Bounded → Sort {
+            (i: ℕ) → s.next <= i → s.space(i) = None
+        }
+
+        fn Owns(id: ℕ, n: u64) → Sort {
+            s.space(id) = Some(Block::mk(n, true)) ∧ s.managed(id) = true
+        }
+
+        // All user-facing operations accept null. A non-null argument
+        // must point at the beginning of an allocator-owned block.
+        fn Accepts(p: Pointer) → Sort {
+            match p {
+                None => Unit,
+                Some(a) => a.snd = 0 ∧ ∃ n: u64, s.Owns(a.fst, n),
+            }
+        }
+
+        fn release(p: Pointer) → Pool {
+            match p {
+                None => s,
+                Some(a) => Pool::mk(
+                    λ i => if i = a.fst { None } else { s.space(i) },
+                    λ i => if i = a.fst { false } else { s.managed(i) },
+                    λ q => if q.fst = a.fst { Pointers::Cell::unknown } else { s.cells(q) },
+                    s.next,
+                ),
+            }
+        }
+
+        fn allocate(n: u64, content: ℕ → Pointers::Cell) → Pool {
+            Pool::mk(
+                λ i => if i = s.next { Some(Block::mk(n, true)) } else { s.space(i) },
+                λ i => if i = s.next { true } else { s.managed(i) },
+                λ q => if q.fst = s.next {
+                    if q.snd < n.to_nat() { content(q.snd) } else { Pointers::Cell::unknown }
+                } else {
+                    s.cells(q)
+                },
+                Succ(s.next),
+            )
+        }
+
+        // Read only from the old object. Unknown and pointer fragments
+        // pass through unchanged. A fresh tail has no initialized bytes.
+        fn old(p: Pointer, i: ℕ) → Pointers::Cell {
+            match p {
+                None => Pointers::Cell::unknown,
+                Some(a) => match s.space(a.fst) {
+                    None => Pointers::Cell::unknown,
+                    Some(b) => if i < b.size.to_nat() {
+                        s.cells((a.fst, i))
+                    } else {
+                        Pointers::Cell::unknown
+                    },
+                },
+            }
+        }
+
+        // The allocator's permitted successful effect for a positive
+        // size. Failure leaves s intact. Model the zero case in the client.
+        fn resized(p: Pointer, n: u64) → Pool {
+            s.release(p).allocate(n, s.old(p))
+        }
+
+        theorem accepted(p: Pointer, input: s.Accepts(p)): Pointers::valid(s.space, p) = true {
+            match p generalizing (input) {
+                None => Refl(),
+                Some(a) => {
+                    have ⟨zero, n, live, _⟩ := input;
+                    have fits: a.snd + 0 <= n.to_nat() := by omega;
+                    by ground(Pointers::valid, formed, live, fits)
+                },
+            }
+        }
+
+        theorem earlier(ok: s.Bounded(), id: ℕ, n: u64, owns: s.Owns(id, n)): id < s.next {
+            if h: s.next <= id {
+                false_elim(Option::none_ne_some(ok(id, h).symm.trans(owns.left)))
+            } else {
+                by omega
+            }
+        }
+    }
+}

@@ -1,0 +1,109 @@
+// The allocator changes only the argument's block and a new identity.
+// The rest of the heap includes bytes, unknown cells and pointer parts.
+export import self::lifetime;
+import std::tactic::ground;
+import std::num::nat;
+
+namespace C::Store::Dynamic {
+    struct Preserved(s, t: Pool, id: ℕ) {
+        space: t.space(id) = s.space(id),
+        managed: t.managed(id) = s.managed(id),
+        cells: (i: ℕ) → t.cells((id, i)) = s.cells((id, i)),
+    }
+
+    namespace Preserved {
+        theorem refl(s: Pool, id: ℕ): Preserved(s, s, id) { ⟨Refl(), Refl(), λ _ => Refl()⟩ }
+
+        theorem then(
+            { s, t, u: Pool }, { id: ℕ },
+            a: Preserved(s, t, id),
+            b: Preserved(t, u, id),
+        ): Preserved(s, u, id) {
+            ⟨b.space.trans(a.space), b.managed.trans(a.managed), λ i => b.cells(i).trans(a.cells(i))⟩
+        }
+    }
+
+    fn Other(p: Pointer, id: ℕ) → Sort {
+        match p {
+            None => Unit,
+            Some(a) => id ≠ a.fst,
+        }
+    }
+
+    namespace Pool(s: Pool) {
+        theorem released(p: Pointer, id: ℕ, other: Other(p, id)): Preserved(s, s.release(p), id) {
+            match p generalizing (other) {
+                None => Preserved::refl(s, id),
+                Some(a) => {
+                    have ne: id ≠ a.fst := other;
+                    ⟨Condition::skipped(ne), Condition::skipped(ne), λ _ => Condition::skipped(ne)⟩
+                },
+            }
+        }
+
+        theorem allocated(
+            n: u64, fill: ℕ → Pointers::Cell, id: ℕ,
+            old: id < s.next,
+        ): Preserved(s, s.allocate(n, fill), id) {
+            have ne: id ≠ s.next := ne_of_lt(id, s.next, old);
+            ⟨Condition::skipped(ne), Condition::skipped(ne), λ _ => Condition::skipped(ne)⟩
+        }
+
+        theorem frame(
+            p: Pointer, n: u64, id: ℕ,
+            old: id < s.next,
+            other: Other(p, id),
+        ): Preserved(s, s.resized(p, n), id) {
+            have lt: id < s.release(p).next := { rw(next_release); old };
+            s.released(p, id, other).then(s.release(p).allocated(n, s.old(p), id, lt))
+        }
+
+        theorem created(n: u64, fill: ℕ → Pointers::Cell): s.allocate(n, fill).Owns(s.next, n) {
+            ⟨Condition::taken(Refl(s.next)), Condition::taken(Refl(s.next))⟩
+        }
+
+        theorem active(p: Pointer, n: u64): s.resized(p, n).Owns(s.next, n) {
+            have live := s.release(p).created(n, s.old(p));
+            rw(next_release) in live;
+            live
+        }
+
+        theorem filled(
+            n: u64, fill: ℕ → Pointers::Cell, i: ℕ,
+            live: i < n.to_nat(),
+        ): s.allocate(n, fill).cells((s.next, i)) = fill(i) {
+            by ground(allocate, live)
+        }
+
+        theorem content(p: Pointer, n: u64, i: ℕ, live: i < n.to_nat()):
+            s.resized(p, n).cells((s.next, i)) = s.old(p, i)
+        {
+            have eq := s.release(p).filled(n, s.old(p), i, live);
+            rw(next_release) in eq;
+            eq
+        }
+
+        theorem prefix(
+            id: ℕ, before, n: u64,
+            owns: s.Owns(id, before),
+            i: ℕ,
+            was: i < before.to_nat(),
+            live: i < n.to_nat(),
+        ): s.resized(base(id), n).cells((s.next, i)) = s.cells((id, i)) {
+            rw(s.content(base(id), n, i, live));
+            by ground(old, base, owns.left, was)
+        }
+
+        theorem tail(
+            id: ℕ, before, n: u64,
+            owns: s.Owns(id, before),
+            i: ℕ,
+            extra: before.to_nat() <= i,
+            live: i < n.to_nat(),
+        ): s.resized(base(id), n).cells((s.next, i)) = Pointers::Cell::unknown {
+            rw(s.content(base(id), n, i, live));
+            have outside: ¬i < before.to_nat() := by omega;
+            by ground(old, base, owns.left, outside)
+        }
+    }
+}
