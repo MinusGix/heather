@@ -1,0 +1,31 @@
+// A different, validly encoded jump. Check its target positively and
+// refute a match with the original slot even under relocation.
+export import self::relocate;
+import x86::Thread::Pieces;
+import std::data::bitvec::nat;
+import std::data::bitvec::ring;
+
+namespace C::Resize::Machine {
+    fn adjacent(s: Site) → Site { Site::mk(s.entry, s.address + 8, s.bytes) }
+
+    struct Redirected(f: Form, s: Site) {
+        next: Matched(f, adjacent(s)),
+        different: Matched(f, s) → Empty,
+        displaced: (bias: Linear) → f.cell(bias + bv(s.entry, 64)) ≠ bias + bv(s.address, 64),
+    }
+
+    theorem reject(
+        f: Form, s: Site,
+        next: Matched(f, adjacent(s)),
+        ne: bv(s.address + 8, 64).eq_bit(bv(s.address, 64)) = false,
+    ): Redirected(f, s) {
+        have apart := BitVec::ne_of_eq_bit(64, bv(s.address + 8, 64), bv(s.address, 64), ne);
+        ⟨next, λ m => apart(next.points.symm.trans(m.points)), λ bias equal => {
+            have point: f.cell(bv(s.entry, 64)) = bv(s.address + 8, 64) := next.points;
+            rw(moved, point, BitVec::add_comm(bias), BitVec::add_comm(bias)) in equal;
+            have same := cong_fn(λ x => x - bias, equal);
+            rw(BitVec::add_sub_cancel, BitVec::add_sub_cancel) in same;
+            apart(same)
+        }⟩
+    }
+}

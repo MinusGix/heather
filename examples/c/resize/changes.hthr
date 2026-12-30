@@ -1,0 +1,64 @@
+// Read three *well-typed* edits as controls. Evaluate them, even though
+// none is the program of the original certificate. A null pointer and
+// zero size suffice to observe each difference without touching storage.
+export import self::verified;
+import std::core::option;
+
+namespace C::Resize::Library::Changes {
+    fn forget → Definition {
+        Definition::mk(false, [ptr], [(b"saved_errno", Type::integer)], [
+            Clause::mk([], Action::save(HList::In::of_get(1))),
+            Clause::mk([], Action::free(Dispatch::member, HList::In::of_get(0))),
+        ])
+    }
+
+    fn bypass → Definition {
+        Definition::mk(true, [ptr, size], [(b"newptr", Type::ptr)], [
+            Clause::mk([], Action::set(HList::In::of_get(2),
+                Expression::resize(Dispatch::member, HList::In::of_get(0), HList::In::of_get(1)))),
+            Clause::mk([Test::null(HList::In::of_get(2)), Test::positive(HList::In::of_get(1))],
+                Action::free(Dispatch::direct, HList::In::of_get(0))),
+            Clause::mk([], Action::ret(Expression::ref(HList::In::of_get(2)))),
+        ])
+    }
+
+    fn unguarded → Definition {
+        Definition::mk(true, [ptr, size], [(b"newptr", Type::ptr)], [
+            Clause::mk([], Action::set(HList::In::of_get(2),
+                Expression::resize(Dispatch::direct, HList::In::of_get(0), HList::In::of_get(1)))),
+            Clause::mk([Test::null(HList::In::of_get(2))],
+                Action::free(Dispatch::direct, HList::In::of_get(0))),
+            Clause::mk([], Action::ret(Expression::ref(HList::In::of_get(2)))),
+        ])
+    }
+
+    struct Read(q: Texts, a, b, c: Source::Text) {
+        forgot: Source::Allocator::read(names(q.getter), b"uv__free", a) = Some(forget),
+        bypassed: Source::Allocator::read(names(q.getter), b"uv__reallocf", b) = Some(bypass),
+        removed: Source::Allocator::read(names(q.getter), b"uv__reallocf", c) = Some(unguarded),
+    }
+
+    namespace Case(a: Store::Dynamic::Policy, s: Store::Dynamic::Thread) {
+        fn changed → Option<Store::Dynamic::Thread> {
+            Linked::leaves(a.hooks()).procedure(forget.body, s, (Some(None), None, ()))
+        }
+
+        fn outside → Option<Store::Dynamic::Answer> {
+            Linked::callers(a.hooks()).function(bypass.body, s, (Some(None), Some(0), None, ()))
+        }
+
+        fn twice → Option<Store::Dynamic::Answer> {
+            Linked::callers(a.hooks()).function(unguarded.body, s, (Some(None), Some(0), None, ()))
+        }
+
+        theorem clobber: changed(a, s) = Some(Store::Dynamic::dispose(s, None, a.free(s, None))) { Refl() }
+
+        theorem zero: outside(a, s) = None { Refl() }
+
+        theorem extra: twice(a, s) =
+            Some(Store::Dynamic::Answer::mk(Store::Dynamic::released(Store::Dynamic::released(s, None), None), None))
+        {
+            Refl()
+        }
+    }
+}

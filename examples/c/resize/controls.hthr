@@ -1,0 +1,46 @@
+// Each edit changes the answer, its effects, or the obligations of the
+// called function. The log records even a free of the null pointer.
+export import self::changes;
+import std::core::option;
+import std::num::nat;
+import std::data::list::list;
+
+namespace C::Resize::Library::Changes {
+    theorem more(n: ℕ, eq: Succ(Succ(n)) = Succ(n)): Empty { by omega }
+
+    struct Difference(a: Store::Dynamic::Policy, s: Store::Dynamic::Thread) {
+        error: a.free(s, None) ≠ s.error → Case::changed(a, s) ≠ Linked::release(a.hooks(), s, None),
+        hook: Case::outside(a, s) ≠ Linked::change_or_free(a.hooks(), s, None, 0),
+        trace: Case::twice(a, s) ≠ Linked::change_or_free(a.hooks(), s, None, 0),
+    }
+
+    theorem distinguish(a: Store::Dynamic::Policy, s: Store::Dynamic::Thread): Difference(a, s) {
+        have first := a.release(s, None, ());
+        have second := a.zero(s, None, 0, (), Refl()).cleanup;
+        ⟨
+            λ ne eq => {
+                have same := Option::some_inj(Case::clobber(a, s).symm.trans(eq).trans(first));
+                ne(cong_fn(λ t => t.error, same))
+            },
+            λ eq => Option::none_ne_some(Case::zero(a, s).symm.trans(eq).trans(second)),
+            λ eq => {
+                have same := Option::some_inj(Case::extra(a, s).symm.trans(eq).trans(second));
+                more(s.log.len(), cong_fn(λ t => t.state.log.len(), same))
+            },
+        ⟩
+    }
+
+    struct Checked(q: Texts, a, b, c: Source::Text) {
+        original: Store::Dynamic::Checked(q),
+        edited: Read(q, a, b, c),
+        differs: (policy: Store::Dynamic::Policy) → (s: Store::Dynamic::Thread) → Difference(policy, s),
+    }
+
+    theorem check(
+        q: Texts, a, b, c: Source::Text,
+        original: Store::Dynamic::Checked(q),
+        edited: Read(q, a, b, c),
+    ): Checked(q, a, b, c) {
+        ⟨original, edited, distinguish⟩
+    }
+}
