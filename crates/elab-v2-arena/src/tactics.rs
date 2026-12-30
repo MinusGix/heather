@@ -293,10 +293,10 @@ impl Elab<'_, '_> {
         })
     }
 
-    /// Whether the small kernel has what a tactic that asks it will need. The
-    /// declaration starts over once it does.
+    /// Whether tactic state is initialized. Since `Module` implements
+    /// `KernelEnv` directly over `Module::db`, no prefix copy is needed.
     fn synchronized(&self) -> Result<()> {
-        if !self.module.tactics.as_ref().is_some_and(|s| s.dispatching) { return Err(err(SYNC)) }
+        if self.module.tactics.is_none() { return Err(err(SYNC)) }
         // The declaration starts over with what it asked for, whatever this finds.
         self.module.settled()
     }
@@ -691,8 +691,9 @@ impl Elab<'_, '_> {
             body: bind(&ctx, term.clone(), true), reducible: false,
         };
         let k::Decl::Def { ty: stated, body, .. } = &candidate else { unreachable!() };
-        if self.state().env.infer(levels, body, heather_k1_tactics::CHECK).is_ok_and(|t| t == *stated) { return Ok((term, ty)) }
-        heather_k1_tactics::settled(self.state().env.check_decl(&candidate, heather_k1_tactics::CHECK))
+        use heather_k1_tactics::KernelEnv;
+        if self.module.infer(levels, body, heather_k1_tactics::CHECK).is_ok_and(|t| t == *stated) { return Ok((term, ty)) }
+        heather_k1_tactics::settled(self.module.check_decl(&candidate, heather_k1_tactics::CHECK))
             .map_err(|e| Box::<Error>::from(e).at(self.ast[i].span))?;
         Ok((term, ty))
     }
@@ -784,7 +785,7 @@ impl Elab<'_, '_> {
             if !args.is_empty() { return Err(err("decide takes no arguments")) }
             let goal = self.kernel_term(expected)?;
             let ctx = self.domains()?;
-            let simp = Simp::in_context(&self.state().env, self.a.levels.tactic_params(), &ctx);
+            let simp = Simp::in_context(self.module, self.a.levels.tactic_params(), &ctx);
             let found = simp.decide(&goal);
             if found.is_ok() || self.module.known("Decide").is_none() {
                 return found.map_err(|e| err(format!("decide failed: false or unsupported goal ({e:?})")))
@@ -802,6 +803,7 @@ impl Elab<'_, '_> {
         let mut folds = vec![];
         let args = match name {
             "expose"|"unfold_eq" => {
+                use heather_k1_tactics::KernelEnv;
                 let Some((first,rest)) = args.split_first() else { return Err(err("expected fold names")) };
                 let xs = match &self.ast[first.kind.value].kind {
                     X::Tuple(xs) if !xs.is_empty() => xs.as_slice(),
@@ -813,7 +815,7 @@ impl Elab<'_, '_> {
                         if self.is_own(p) { return Err(self.itself(&name, self.module.lookup(&name)).at(self.ast[x].span)) }
                         self.module.lookup(&name)
                     } else { None }
-                        .filter(|&id|matches!(self.state().env.decl(id).map(|d|&d.kind),Ok(Kind::Def(_))))
+                        .filter(|&id| self.module.decl(id).is_ok_and(|d| matches!(d.kind, Kind::Def(_))))
                         .ok_or_else(||err("expected reducible definition").at(self.ast[x].span))?;
                     folds.push(id);
                 }
@@ -861,7 +863,11 @@ impl Elab<'_, '_> {
         } else if matches!(name, "ring" | "abel") {
             let state = self.state();
             if let Some(laws) = state.ring.get() { laws.clone() } else {
-                let laws = ring_laws(state.omega.as_ref().ok_or_else(||err("missing Nat arithmetic"))?)?;
+                let Some(omega) = state.omega.as_ref() else {
+                    self.module.asked.set(true);
+                    return Err(err("missing Nat arithmetic"));
+                };
+                let laws = ring_laws(omega)?;
                 state.ring.get_or_init(|| laws).clone()
             }
         } else if name=="nat_ring" {
@@ -876,11 +882,12 @@ impl Elab<'_, '_> {
         // Match branches can leave the motive applied to a constructor.
         // Keep predicate applications intact for occurrence selection.
         let goal = if name!="frame" && !self.rat_goal(&goal) && !matches!(*goal,Id(..)) {
+                use heather_k1_tactics::KernelEnv;
                 let domains = self.domains()?;
-                self.state().env.whnf_in(self.a.levels.tactic_params(),&domains,&goal,GAS)?
+                self.module.whnf_in(self.a.levels.tactic_params(),&domains,&goal,GAS)?
             } else { goal };
         let (ctx,levels) = self.tactic_ctx(&goal,&proofs)?;
-        let mut simp = Simp::in_context(&self.state().env,levels,&ctx);
+        let mut simp = Simp::in_context(self.module,levels,&ctx);
         let mut steps = args;
         let result = match name {
             "chain_eq" => {
@@ -1012,7 +1019,7 @@ impl Elab<'_, '_> {
             let rules = proofs.iter().zip(&options).map(|(proof,&(reverse,occ))|
                 RwStep { proof:proof.clone(),reverse,occ }).collect::<Vec<_>>();
             let (ctx,levels) = self.tactic_ctx(&goal,&proofs)?;
-            let simp = Simp::in_context(&self.state().env,levels,&ctx);
+            let simp = Simp::in_context(self.module,levels,&ctx);
             return simp.rw(&goal,&rules).map_err(|_| error)
         }
         result.map_err(|e| {
@@ -1095,6 +1102,7 @@ impl Elab<'_, '_> {
     // Check even unused laws at their source spans. Operations are closed
     // constants, so their applications can be built directly under Nat binders.
     fn ring_arguments(&mut self, args:&[Node<Arg>], d: usize) -> Result<Vec<E>> {
+        use heather_k1_tactics::KernelEnv;
         if args.len()!=12 { return Err(err("expected nat_ring(add, mul, ten laws)")) }
         let mut terms = vec![];
         let binary = bind(&[Nat.expr(),Nat.expr()],Nat.expr(),false);
@@ -1103,7 +1111,7 @@ impl Elab<'_, '_> {
             if !matches!(&*op,Const(_,ls) if ls.is_empty()) {
                 return Err(err("expected monomorphic operation name").at(arg.span))
             }
-            if !self.state().env.def_eq(self.a.levels.tactic_params(),&ty,&binary,GAS)? { return Err(err("expected binary Nat operation").at(arg.span)) }
+            if !self.module.def_eq(self.a.levels.tactic_params(),&ty,&binary,GAS)? { return Err(err("expected binary Nat operation").at(arg.span)) }
             terms.push(op);
         }
         if terms[0]==terms[1] {
@@ -1251,8 +1259,12 @@ impl Elab<'_, '_> {
     /// If `plain`, give up on terms that aren't numbers.
     /// If `large`, constants can be of any size, and the proof isn't checked.
     fn omega_once(&self, domains_in: &[E], goal: &E, cuts: &[heather_k1_omega::cutsat::Cut], plain: bool, large: bool) -> Result<E> {
+        use heather_k1_tactics::KernelEnv;
         let shown = |t: &E| self.tactic_term(t);
-        let laws = self.state().omega.as_ref().ok_or_else(|| err("omega needs Nat arithmetic"))?;
+        let Some(laws) = self.state().omega.as_ref() else {
+            self.module.asked.set(true);
+            return Err(err("omega needs Nat arithmetic"));
+        };
         let budget = if plain && !large { facts::SHORT } else { GAS };
         let mut pred_kind = heather_k1::hash::HashMap::default();
         // Expose applied match motives and aliases without unfolding the
@@ -1260,7 +1272,7 @@ impl Elab<'_, '_> {
         let mut reduce = |t: &E, level: usize| -> Result<E> {
             let domains = &domains_in[..level];
             let t = self.beta_dag_budget(t, true, domains, budget)?;
-            let t = super::omega::predecessors_with(&t, &self.state().env, &mut k::Fuel::new(budget), &mut pred_kind)?;
+            let t = super::omega::predecessors_with(&t, self.module, &mut k::Fuel::new(budget), &mut pred_kind)?;
             // A computed successor can leave a suspended predecessor
             // recursor in a specialized equality.
             if let Id(a, x, y) = &*t && (matches!(**x, ElimNat(..)) || matches!(**y, ElimNat(..))) {
@@ -1336,12 +1348,12 @@ impl Elab<'_, '_> {
             let ctx = if cuts.is_empty() { context(goal, &hyps, &domains)? } else { domains.clone() };
             let mut proof = if large { heather_k1_omega::prove_large(laws, &ctx, goal, GAS) }
                 else if cuts.is_empty() { heather_k1_omega::prove(laws, &ctx, goal, GAS) }
-                else { heather_k1_omega::cutsat(laws, &self.state().env, &ctx, cuts, goal, GAS) };
+                else { heather_k1_omega::cutsat(laws, self.module, &ctx, cuts, goal, GAS) };
             // Read the other terms as unknown numbers, such as `len(xs)`.
             if matches!(proof, Err(OmegaError::Unsupported)) && cuts.is_empty() && !plain
                 && (matches!(&**goal, Id(a, ..) if matches!(**a, Nat)) || matches!(**goal, Empty(_) | Pi(..))
                     || constant(goal).is_some_and(|id| id == laws.lt || id == laws.le)) {
-                let mut atoms = super::omega::Atoms::new(&self.state().env, laws, self.a.levels.tactic_params(), domains_in);
+                let mut atoms = super::omega::Atoms::new(self.module, laws, self.a.levels.tactic_params(), domains_in);
                 let mut sfuel = k::Fuel::new(GAS);
                 let hyp_types = hyps.iter().map(|h| {
                     let Var(i) = **h else { unreachable!() };
@@ -1432,7 +1444,7 @@ impl Elab<'_, '_> {
                     univ_params: 0, ty: bind(&ctx, goal.clone(), false),
                     body: bind(&ctx, short.clone(), true), reducible: false,
                 };
-                if self.state().env.check_decl(&candidate, 10_000).is_ok() { return Ok(short) }
+                if self.module.check_decl(&candidate, 10_000).is_ok() { return Ok(short) }
             }
             self.recheck(&decl)?;
             return certificate_body(decl, ctx.len())
@@ -1443,12 +1455,13 @@ impl Elab<'_, '_> {
     /// The fast kernel checks each finished proof. Only if it refused one is
     /// it worth finding out here whether a certificate was at fault.
     fn recheck(&self, decl: &k::Decl) -> Result<()> {
+        use heather_k1_tactics::KernelEnv;
         if !self.module.explaining { return Ok(()) }
-        self.state().env.check_decl(decl, GAS).map(drop).map_err(omega_kernel_error)
+        self.module.check_decl(decl, GAS).map(drop).map_err(omega_kernel_error)
     }
 }
 
-fn checked_omega(env: &k::Draft, ctx: &[E], decl: k::Decl) -> Result<E> {
+fn checked_omega(env: &dyn heather_k1_tactics::KernelEnv, ctx: &[E], decl: k::Decl) -> Result<E> {
     env.check_decl(&decl, GAS).map_err(omega_kernel_error)?;
     certificate_body(decl, ctx.len())
 }

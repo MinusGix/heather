@@ -19,7 +19,7 @@ pub(in crate::arena) struct WordType {
     cons: u32,
     bit: u32,
     /// The conversion from numbers, for writing words down.
-    of_nat: Option<u32>,
+    pub(in crate::arena) of_nat: Option<u32>,
 }
 impl WordType {
     fn value(&self, bit: bool) -> Val { Val::Const(self.bit + 1 + u32::from(bit), 0) }

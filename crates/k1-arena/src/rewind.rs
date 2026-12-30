@@ -98,6 +98,116 @@ impl Arena {
         result
     }
 
+    fn rollback_batch(
+        &mut self,
+        cp: Checkpoint,
+        base_prefix: usize,
+        pre_batch_nodes: usize,
+        pre_batch_levels: usize,
+        saved_undo: Option<Vec<Probe>>,
+    ) {
+        let end_prefix = self.prefix.len();
+        for id in base_prefix..end_prefix {
+            let id = id as u32;
+            self.kinds.remove(&id);
+            self.fast.remove(&id);
+            self.words.remove(&id);
+        }
+        let base_u32 = base_prefix as u32;
+        for wt in self.words.values_mut() {
+            if wt.of_nat.is_some_and(|id| id >= base_u32) {
+                wt.of_nat = None;
+            }
+        }
+        self.prefix.truncate(base_prefix);
+        self.checkpoint = None;
+        self.undo = None;
+        if self.nodes.len() == pre_batch_nodes && self.levels.len() == pre_batch_levels {
+            if let Some(undo) = saved_undo {
+                self.remove_probes(undo);
+            }
+        } else {
+            if let Some(intern) = &mut self.intern {
+                intern.retain(|_, v| (v.0 as usize) < cp.nodes);
+            }
+            self.level_ids.retain(|_, v| (v.0 as usize) < cp.levels);
+        }
+        self.nodes.truncate(cp.nodes);
+        self.hashes.truncate(cp.nodes);
+        self.levels.truncate(cp.levels);
+        self.offsets = cp.offsets;
+        self.args.truncate(cp.args);
+    }
+
+    /// Atomically check and publish a sequence of declarations in order,
+    /// rewinding all entries and inputs back to `cp` if any item fails.
+    pub fn add_batch(
+        &mut self,
+        cp: Checkpoint,
+        items: &[check::BatchDecl<'_>],
+    ) -> std::result::Result<Vec<std::ops::Range<u32>>, (usize, Error)> {
+        self.validate_checkpoint(&cp).map_err(|e| (0, e))?;
+        let base_prefix = self.prefix.len();
+        let pre_batch_nodes = self.nodes.len();
+        let pre_batch_levels = self.levels.len();
+        let saved_undo = self.undo.take();
+        self.checkpoint = None;
+        let mut ranges = Vec::with_capacity(items.len());
+        for (idx, item) in items.iter().enumerate() {
+            let res = match *item {
+                check::BatchDecl::Term { params, decl, fuel } => {
+                    self.add(params, decl, fuel).map(|id| id..id + 1)
+                }
+                check::BatchDecl::Ind { block, fuel } => self.add_ind(block, fuel),
+                check::BatchDecl::Coind { block, fuel } => self.add_coind(block, fuel),
+            };
+            match res {
+                Ok(r) => ranges.push(r),
+                Err(e) => {
+                    self.rollback_batch(cp, base_prefix, pre_batch_nodes, pre_batch_levels, saved_undo);
+                    return Err((idx, e));
+                }
+            }
+        }
+        self.checkpoint = None;
+        self.undo = None;
+        Ok(ranges)
+    }
+
+    /// Check a sequence of declarations in order, always rewinding all entries
+    /// and inputs back to `cp` on both success and failure.
+    pub fn check_batch(
+        &mut self,
+        cp: Checkpoint,
+        items: &[check::BatchDecl<'_>],
+    ) -> std::result::Result<(), (usize, Error)> {
+        self.validate_checkpoint(&cp).map_err(|e| (0, e))?;
+        let base_prefix = self.prefix.len();
+        let pre_batch_nodes = self.nodes.len();
+        let pre_batch_levels = self.levels.len();
+        let saved_undo = self.undo.take();
+        self.checkpoint = None;
+        let mut err = None;
+        for (idx, item) in items.iter().enumerate() {
+            let res = match *item {
+                check::BatchDecl::Term { params, decl, fuel } => {
+                    self.add(params, decl, fuel).map(drop)
+                }
+                check::BatchDecl::Ind { block, fuel } => self.add_ind(block, fuel).map(drop),
+                check::BatchDecl::Coind { block, fuel } => self.add_coind(block, fuel).map(drop),
+            };
+            if let Err(e) = res {
+                err = Some((idx, e));
+                break;
+            }
+        }
+        self.rollback_batch(cp, base_prefix, pre_batch_nodes, pre_batch_levels, saved_undo);
+        match err {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
+    }
+
     pub(super) fn remove_probes(&mut self, undo: Vec<Probe>) {
         for probe in undo {
             match probe {

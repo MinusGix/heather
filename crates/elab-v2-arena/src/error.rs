@@ -140,9 +140,6 @@ pub(crate) fn natural(text: &str) -> Result<u64> {
 }
 
 pub(crate) const GAS: u64 = 10_000_000;
-/// For what the fast kernel has checked, in the tactics' own view of it. Nearly
-/// all definitions take a tenth of this. Tactics do without the body of others.
-pub(crate) const VIEW_GAS: u64 = 1_000_000;
 /// What a declaration may cost when it has a machine-made certificate. Saved
 /// modules are replayed with the same limit.
 pub(crate) const CERTIFICATE_GAS: u64 = 100_000_000;

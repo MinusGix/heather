@@ -80,7 +80,7 @@ impl Elab<'_, '_> {
             _ => None,
         };
         let ctx = self.domains()?;
-        let simp = Simp::in_context(&self.state().env, self.a.levels.tactic_params(), &ctx);
+        let simp = Simp::in_context(self.module, self.a.levels.tactic_params(), &ctx);
         let proof = simp.with_names(&goal, |s, g| match &along { Some(r) => s.abel_along(g, &laws, r), None => s.abel(g, &laws) });
         match proof {
             Ok(proof) => Ok(Some(proof)),

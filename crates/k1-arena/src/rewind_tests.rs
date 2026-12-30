@@ -181,6 +181,142 @@ fn check_only_leaves_no_trace_on_pass_and_fail() {
 }
 
 #[test]
+fn add_batch_and_check_batch_are_atomic_across_terms_and_blocks() {
+    for intern in [false, true] {
+        let mut db = Arena::new(intern);
+        let mut clean = Arena::new(intern);
+        let ty = commit(&mut db, 0);
+        assert_eq!(ty, commit(&mut clean, 0));
+
+        // Build an inductive block followed by a failing term in add_batch:
+        // everything (including promoted IndBlock types, kinds, and nodes) rolls back.
+        let cp = db.checkpoint();
+        let nat = db.make(Nat, &[]).unwrap();
+        let block = check::IndBlock {
+            eta: false,
+            univ_params: 0,
+            params: vec![],
+            members: vec![check::IndDecl {
+                indices: vec![],
+                sort: L::zero(),
+                ctors: vec![check::CtorDecl { fields: vec![check::FieldDecl::Plain(nat)], result_indices: vec![] }],
+            }],
+        };
+        let bad = invalid(&mut db, 11);
+        let items = [
+            BatchDecl::Ind { block: &block, fuel: GAS },
+            BatchDecl::Term { params: 1, decl: bad, fuel: GAS },
+        ];
+        assert_eq!(db.add_batch(cp, &items), Err((1, Error::Mismatch)));
+        assert_eq!(db.len(), 1);
+        assert!(db.kinds.is_empty());
+        same(&db, &clean, ty);
+
+        // check_batch with all valid items succeeds and leaves no trace.
+        let cp = db.checkpoint();
+        let nat = db.make(Nat, &[]).unwrap();
+        let val = db.literal(99).unwrap();
+        let block = check::IndBlock {
+            eta: false,
+            univ_params: 0,
+            params: vec![],
+            members: vec![check::IndDecl {
+                indices: vec![],
+                sort: L::zero(),
+                ctors: vec![check::CtorDecl { fields: vec![check::FieldDecl::Plain(nat)], result_indices: vec![] }],
+            }],
+        };
+        let items = [
+            BatchDecl::Ind { block: &block, fuel: GAS },
+            BatchDecl::Term { params: 0, decl: Decl::Def(nat, val), fuel: GAS },
+        ];
+        assert_eq!(db.check_batch(cp, &items), Ok(()));
+        assert_eq!(db.len(), 1);
+        assert!(db.kinds.is_empty());
+        same(&db, &clean, ty);
+
+        // add_batch with all valid items publishes every slot in order.
+        let cp = db.checkpoint();
+        let nat = db.make(Nat, &[]).unwrap();
+        let val = db.literal(99).unwrap();
+        let block = check::IndBlock {
+            eta: false,
+            univ_params: 0,
+            params: vec![],
+            members: vec![check::IndDecl {
+                indices: vec![],
+                sort: L::zero(),
+                ctors: vec![check::CtorDecl { fields: vec![check::FieldDecl::Plain(nat)], result_indices: vec![] }],
+            }],
+        };
+        let items = [
+            BatchDecl::Ind { block: &block, fuel: GAS },
+            BatchDecl::Term { params: 0, decl: Decl::Def(nat, val), fuel: GAS },
+        ];
+        let ranges = db.add_batch(cp, &items).unwrap();
+        assert_eq!(ranges, vec![1..4, 4..5]);
+        assert_eq!(db.len(), 5);
+        let entry_ind = db.export_entry(1).unwrap();
+        assert!(matches!(entry_ind.kind, k1::Kind::Ind));
+        let entry_def = db.export_entry(4).unwrap();
+        assert!(matches!(entry_def.kind, k1::Kind::Def(_)));
+        assert_eq!(entry_def.ty, k1::Node::Nat.expr());
+        let thm_id = db.add(0, Decl::Theorem(nat, val), GAS).unwrap();
+        assert!(matches!(db.export_entry(thm_id).unwrap().kind, k1::Kind::Opaque));
+        let ax_id = db.add(0, Decl::Axiom(nat), GAS).unwrap();
+        assert!(matches!(db.export_entry(ax_id).unwrap().kind, k1::Kind::Axiom));
+    }
+}
+
+#[test]
+fn infer_check_expr_decl_and_instantiate_const_levels_match_reference() {
+    let mut db = Arena::new(true);
+    let u0 = db.intern_level(&L::param(0)).unwrap();
+    let s0 = db.at_level(Sort, u0).unwrap();
+    let v0 = db.var(0).unwrap();
+    let v1 = db.var(1).unwrap();
+    let inner_pi = db.make(Pi, &[v0, v1]).unwrap();
+    let id_ty = db.make(Pi, &[s0, inner_pi]).unwrap();
+    let inner_lam = db.make(Lam, &[v0, v0]).unwrap();
+    let id_body = db.make(Lam, &[s0, inner_lam]).unwrap();
+    let id_slot = db.add(1, Decl::Def(id_ty, id_body), GAS).unwrap();
+    assert_eq!(id_slot, 0);
+
+    // infer_expr returns the declared type without unfolding.
+    let l2 = L::constant(2);
+    let c = k1::Node::Const(0, vec![l2.clone()]).expr();
+    let inferred = db.infer_expr(0, &c, GAS).unwrap();
+    let expected = k1::Fuel::new(GAS).levels(&db.export(id_ty).unwrap(), std::slice::from_ref(&l2)).unwrap();
+    assert_eq!(inferred, expected);
+
+    // instantiate_const_levels matches k1::Fuel::levels in-arena.
+    let l2_id = db.intern_level(&l2).unwrap();
+    let head = db.constant(0, &[l2_id]).unwrap();
+    let inst = db.instantiate_const_levels(id_ty, head, GAS).unwrap();
+    assert_eq!(db.export(inst).unwrap(), expected);
+    assert_eq!(db.const_levels(head).unwrap().cloned().collect::<Vec<_>>(), vec![l2]);
+    assert_eq!(db.level_at(s0), Some(&L::param(0)));
+
+    // check_expr_decl checks valid and rejects invalid without publishing.
+    let len_before = db.len();
+    let good_def = k1::Decl::Def {
+        univ_params: 0,
+        ty: k1::Node::Nat.expr(),
+        body: k1::Node::NatLit(7).expr(),
+        reducible: true,
+    };
+    assert_eq!(db.check_expr_decl(&good_def, GAS), Ok(()));
+    let bad_def = k1::Decl::Def {
+        univ_params: 0,
+        ty: k1::Node::Nat.expr(),
+        body: k1::Node::Sort(L::zero()).expr(),
+        reducible: true,
+    };
+    assert_eq!(db.check_expr_decl(&bad_def, GAS), Err(Error::Mismatch));
+    assert_eq!(db.len(), len_before);
+}
+
+#[test]
 #[ignore = "release microbenchmark, run with --nocapture --test-threads=1"]
 fn rewind_bench() {
     use std::time::{Duration, Instant};

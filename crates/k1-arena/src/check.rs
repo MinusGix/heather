@@ -41,6 +41,7 @@ pub enum Decl {
 #[derive(Clone)]
 pub(super) struct Entry {
     params: u16,
+    opaque: bool,
     ty: E,
     body: Option<E>,
     fact: Option<FactRef>,
@@ -81,6 +82,7 @@ impl Arena {
         }
         let start_fuel = fuel.remaining();
         let mut sort_steps = 0u64;
+        let opaque = matches!(decl, Decl::Theorem(..));
         let id = self.transaction_metered(params, fuel, |c| {
             assert!(c.open.is_none());
             let before_sort = c.f.remaining();
@@ -93,7 +95,7 @@ impl Arena {
                     body = Some(b)
                 }
             }
-            c.db.prefix.push(Entry { params, ty, body, fact: None, steps: 0 })?;
+            c.db.prefix.push(Entry { params, opaque, ty, body, fact: None, steps: 0 })?;
             Ok(id)
         })?;
         self.recognize(id);
@@ -171,6 +173,165 @@ impl Arena {
             c.same_closed(a, b)
         })
     }
+
+    /// Infer the type of `e` without unfolding head aliases, leaving no scratch behind.
+    pub fn infer_expr(&mut self, params: u16, e: &k1::Expr, fuel: u64) -> Result<k1::Expr> {
+        self.transaction(params, fuel, |c| {
+            let e = c.db.import(e)?;
+            let ty = c.infer_value(e)?;
+            let q = c.quote_delayed(ty)?;
+            c.db.export(q)
+        })
+    }
+
+    /// Check a `k1::Decl` against this prefix without publishing anything.
+    pub fn check_expr_decl(&mut self, d: &k1::Decl, fuel: u64) -> Result<()> {
+        match d {
+            k1::Decl::Axiom { univ_params, ty } => self.transaction(*univ_params, fuel, |c| {
+                let ty = c.db.import(ty)?;
+                c.sort_id(ty)?;
+                Ok(())
+            }),
+            k1::Decl::Def { univ_params, ty, body, .. } => self.transaction(*univ_params, fuel, |c| {
+                let ty = c.db.import(ty)?;
+                let body = c.db.import(body)?;
+                c.sort_id(ty)?;
+                c.check(body, ty)
+            }),
+            k1::Decl::IndBlock(b) => {
+                if self.checkpoint.is_none() {
+                    let cp = self.checkpoint();
+                    let block = match import_k1_ind(self, b) {
+                        Ok(block) => block,
+                        Err(e) => {
+                            let _ = self.rewind(cp);
+                            return Err(e);
+                        }
+                    };
+                    self.check_batch(cp, &[BatchDecl::Ind { block: &block, fuel }])
+                        .map_err(|(_, e)| e)
+                } else {
+                    let mut copy = self.copy();
+                    let block = import_k1_ind(&mut copy, b)?;
+                    copy.add_ind(&block, fuel).map(drop)
+                }
+            }
+            k1::Decl::CoInd(b) => {
+                if self.checkpoint.is_none() {
+                    let cp = self.checkpoint();
+                    let block = match import_k1_coind(self, b) {
+                        Ok(block) => block,
+                        Err(e) => {
+                            let _ = self.rewind(cp);
+                            return Err(e);
+                        }
+                    };
+                    self.check_batch(cp, &[BatchDecl::Coind { block: &block, fuel }])
+                        .map_err(|(_, e)| e)
+                } else {
+                    let mut copy = self.copy();
+                    let block = import_k1_coind(&mut copy, b)?;
+                    copy.add_coind(&block, fuel).map(drop)
+                }
+            }
+        }
+    }
+
+    /// Export a single committed slot directly into a `k1::Entry` without
+    /// rebuilding a reference `Draft` prefix.
+    pub fn export_entry(&self, id: u32) -> Result<k1::Entry> {
+        let entry = self.prefix.get(id as usize).ok_or(Error::Unknown(id))?;
+        let ty = self.export(entry.ty)?;
+        let export_field = |f: &FieldDecl| -> Result<k1::FieldDecl> {
+            Ok(match f {
+                FieldDecl::Plain(e) => k1::FieldDecl::Plain(self.export(*e)?),
+                FieldDecl::Rec { member, tele, indices } => k1::FieldDecl::Rec {
+                    member: *member,
+                    tele: tele.iter().map(|&e| self.export(e)).collect::<Result<_>>()?,
+                    indices: indices.iter().map(|&e| self.export(e)).collect::<Result<_>>()?,
+                },
+            })
+        };
+        let kind = match self.kinds.get(&id) {
+            None => match entry.body {
+                Some(b) => k1::Kind::Def(self.export(b)?),
+                None if entry.opaque => k1::Kind::Opaque,
+                None => k1::Kind::Axiom,
+            },
+            Some(Kind::Ind) => k1::Kind::Ind,
+            Some(&Kind::Struct { params, fields }) => k1::Kind::Struct { params, fields },
+            Some(&Kind::StructProj { ctor, params, field }) => {
+                k1::Kind::StructProj { ctor, params, field }
+            }
+            Some(Kind::CoInd) => k1::Kind::CoInd,
+            Some(Kind::Ctor { rec, minor, fields }) => k1::Kind::Ctor {
+                rec: *rec,
+                minor: *minor,
+                fields: fields.iter().map(export_field).collect::<Result<_>>()?,
+            },
+            Some(&Kind::Rec { first, params, prefix, indices }) => {
+                k1::Kind::Rec { first, params, prefix, indices }
+            }
+            Some(&Kind::Corec { params, fields }) => k1::Kind::Corec { params, fields },
+            Some(Kind::Proj { corec, target, field, shape }) => k1::Kind::Proj {
+                corec: *corec,
+                target: *target,
+                field: *field,
+                shape: export_field(shape)?,
+            },
+        };
+        Ok(k1::Entry { univ_params: entry.params, ty, kind })
+    }
+}
+
+/// One declaration in an atomic [`Arena::add_batch`] / [`Arena::check_batch`].
+#[derive(Clone, Copy, Debug)]
+pub enum BatchDecl<'a> {
+    Term { params: u16, decl: Decl, fuel: u64 },
+    Ind { block: &'a IndBlock, fuel: u64 },
+    Coind { block: &'a CoIndDecl, fuel: u64 },
+}
+
+fn import_k1_fields(db: &mut Arena, fs: &[k1::FieldDecl]) -> Result<Vec<FieldDecl>> {
+    fs.iter()
+        .map(|f| {
+            Ok(match f {
+                k1::FieldDecl::Plain(t) => FieldDecl::Plain(db.import(t)?),
+                k1::FieldDecl::Rec { member, tele, indices } => FieldDecl::Rec {
+                    member: *member,
+                    tele: tele.iter().map(|t| db.import(t)).collect::<Result<_>>()?,
+                    indices: indices.iter().map(|t| db.import(t)).collect::<Result<_>>()?,
+                },
+            })
+        })
+        .collect()
+}
+
+fn import_k1_ind(db: &mut Arena, b: &k1::IndBlock) -> Result<IndBlock> {
+    let params = b.params.iter().map(|t| db.import(t)).collect::<Result<_>>()?;
+    let mut members = Vec::with_capacity(b.members.len());
+    for m in &b.members {
+        let indices = m.indices.iter().map(|t| db.import(t)).collect::<Result<_>>()?;
+        let mut ctors = Vec::with_capacity(m.ctors.len());
+        for c in &m.ctors {
+            ctors.push(CtorDecl {
+                fields: import_k1_fields(db, &c.fields)?,
+                result_indices: c.result_indices.iter().map(|t| db.import(t)).collect::<Result<_>>()?,
+            });
+        }
+        members.push(IndDecl { indices, sort: m.sort.clone(), ctors });
+    }
+    Ok(IndBlock { eta: b.eta, univ_params: b.univ_params, params, members })
+}
+
+fn import_k1_coind(db: &mut Arena, b: &k1::CoIndDecl) -> Result<CoIndDecl> {
+    Ok(CoIndDecl {
+        univ_params: b.univ_params,
+        params: b.params.iter().map(|t| db.import(t)).collect::<Result<_>>()?,
+        indices: b.indices.iter().map(|t| db.import(t)).collect::<Result<_>>()?,
+        sort: b.sort.clone(),
+        fields: import_k1_fields(db, &b.fields)?,
+    })
 }
 
 struct Checker<'a> {

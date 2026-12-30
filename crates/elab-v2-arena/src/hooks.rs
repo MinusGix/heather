@@ -32,7 +32,7 @@ impl Elab<'_, '_> {
     pub(super) fn produce(&mut self, producer: &dyn TacticProducer, args: &[s::Node<s::Arg>],
         goal: E, d: usize) -> Result<E>
     {
-        if !self.module.tactics.as_ref().is_some_and(|s| s.dispatching) {
+        if self.module.tactics.is_none() {
             return Err(SYNC.into());
         }
         self.resolve()?;
@@ -62,7 +62,7 @@ impl Elab<'_, '_> {
     }
 }
 
-use heather_k1_tactics::live::{CompiledTacticLib, Host, TacRunner};
+use heather_k1_tactics::{KernelEnv, live::{Host, TacRunner}};
 
 impl Module {
     fn check_assumptions(&self, proof: &Expr) -> Result<()> {
@@ -77,7 +77,7 @@ impl Module {
         }
         for (slot, d) in new {
             deps.leave(*slot)?;
-            deps.extend(&state.env, vec![self.reference_input(d, self.arity(*slot))?])?;
+            deps.extend(self, vec![self.reference_input(d, self.arity(*slot))?])?;
         }
         ensure(!deps.uses(proof), "producer proof must be axiom-free")
     }
@@ -95,35 +95,18 @@ impl TacticProducer for TacRunner {
     }
 }
 
-// Module-local checked replica. Never lend producers the publication arena.
 struct Live<'a, 'b>(&'a mut TacHost<'b>, Option<u32>);
 impl Host for Live<'_, '_> {
     type Mark = Mark;
     fn global(&self, name: &str) -> Option<u32> {
         if name == "$entry" { self.1 } else { self.0.global(name) }
     }
-    fn context(&self) -> (&k::Draft, u16, &[Expr]) {
-        (&self.0.module.tactics.as_ref().unwrap().env, self.0.levels, self.0.domains())
+    fn context(&self) -> (&dyn KernelEnv, u16, &[Expr]) {
+        (self.0.module, self.0.levels, self.0.domains())
     }
     fn reduce(&mut self, term: &Expr, fuel: u64) -> k::Result<Expr> {
         self.0.request()?;
-        let m = self.0.module;
-        let state = m.tactics.as_ref().unwrap();
-        // Provisional arithmetic can roll back and reuse global IDs.
-        let mut temporary = None;
-        let mut cached = state.live.borrow_mut();
-        let slot = if state.pending.is_empty() { &mut *cached } else { &mut temporary };
-        let lib = slot.get_or_insert_with(|| CompiledTacticLib::new(k1_arena::Arena::new(true)));
-        let db = lib.sync(m.count, |db, id| m.mirror(db, id))?;
-        for d in &state.pending { omega::replay(db, d, CERTIFICATE_GAS)?; }
-        let cp = db.checkpoint();
-        let result = (|| {
-            let ctx = self.0.domains().iter().map(|d| db.import(d)).collect::<k::Result<Vec<_>>>()?;
-            let e = db.import(term)?;
-            db.whnf_in(self.0.levels, &ctx, e, fuel.min(GAS))
-        })();
-        db.rewind(cp)?;
-        result
+        self.0.module.whnf_in(self.0.levels, self.0.domains(), term, fuel.min(GAS))
     }
     fn mark(&self) -> Mark { self.0.mark() }
     fn restore(&mut self, m: Mark) { self.0.restore(m) }

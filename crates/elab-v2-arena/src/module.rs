@@ -885,7 +885,7 @@ impl Module {
             let mut before: Vec<Decl> = Vec::new();
             let mut lifted_meta: Vec<(u32, String)> = Vec::new();
             let mut loop_meta: Vec<(u32, usize)> = Vec::new();
-            let first = self.tactics.as_ref().filter(|s| !s.pending.is_empty()).map_or(self.count, |s| s.env.len()) as u32;
+            let first = self.staged_len() as u32;
             let mut lifter = if lift_enabled {
                 Some(lift::Lifter::new(self.db.get_mut(), first, univ_params)?)
             } else {
@@ -1005,9 +1005,7 @@ impl Module {
         if Self::is_test(ast, root) {
             let checking = trace::phase_of(trace::KERNEL, "declarations");
             let result = if !before.is_empty() || self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
-                let checked_res = self.check_with_pending(univ_params, &before, &checked, arena.fuel);
-                self.db.get_mut().rewind(cp).expect("unpublished inputs");
-                checked_res
+                self.check_with_pending(cp, univ_params, &before, &checked, arena.fuel)
             } else {
                 self.db.get_mut().check_only(cp, univ_params, decl, arena.fuel)
             };
@@ -1018,9 +1016,8 @@ impl Module {
         }
         let checking = trace::phase_of(trace::KERNEL, "declarations");
         let id = if !before.is_empty() || self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
-            self.publish(univ_params, &before, &checked, arena.fuel, accept)
+            self.publish(Some(cp), univ_params, &before, &checked, arena.fuel, accept)
                 .map(|range| range.start)
-                .inspect_err(|e| if self.db.get_mut().rewind(cp).is_err() { panic!("the copy had no error, but here part of the batch is in: {e:?}") })
         } else {
             self.db.get_mut().add_checked(cp, univ_params, decl, arena.fuel)
         };

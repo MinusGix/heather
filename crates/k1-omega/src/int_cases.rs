@@ -4,7 +4,7 @@
 use super::*;
 
 struct Cases<'a> {
-    env: &'a Draft,
+    env: &'a dyn k1_tactics::KernelEnv,
     laws: &'a NatPrelude,
     int: u32,
     le: u32,
@@ -19,14 +19,14 @@ struct Cases<'a> {
 /// by the module. Stuck mixed-sign operations return Unsupported.
 pub fn prove_i_le(
     laws: &NatPrelude,
-    env: &Draft,
+    env: &dyn k1_tactics::KernelEnv,
     int: u32,
     le: u32,
     ctx: &[Expr],
     goal: &Expr,
     fuel: u64,
 ) -> Result<Decl> {
-    laws.verify_draft(env)?;
+    laws.verify_with(|id| env.decl(id))?;
     if ctx.len() > 64 || int.checked_add(3).is_none() {
         return Err(Fuel);
     }

@@ -14,7 +14,7 @@ mod replay;
 mod wire;
 #[path = "wire_v2.rs"]
 mod wire_v2;
-pub use check::{CheckedBlock, CheckedEntry};
+pub use check::{BatchDecl, CheckedBlock, CheckedEntry};
 pub use replay::{Doubting, check_decls_doubting, replay, replay_doubting, replay_with_interning};
 pub use wire_v2::{WireDecl, WireV2Encoder, parse_axiom_wire_arity, remap_wire_v2_slots};
 
@@ -81,6 +81,9 @@ impl Node {
     /// The innermost variable that an open term mentions, or one farther in if
     /// it mentions any from 63 on.
     fn innermost(&self) -> u32 { self.free.trailing_zeros() }
+    /// Bitmask of free de Bruijn variables `0..62`, with bit 63 set if any variable `>= 63` occurs.
+    #[inline]
+    pub fn free_mask(&self) -> u64 { self.free }
     pub fn children(&self) -> impl Iterator<Item = ExprId> + '_ {
         self.operands[..self.tag.arity()]
             .iter()
@@ -225,6 +228,16 @@ impl Arena {
     }
     pub fn nodes(&self) -> &[Node] {
         &self.nodes
+    }
+    /// Number of slots in the visible checked prefix (including vacant slots).
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.prefix.len()
+    }
+    /// Whether the visible checked prefix has no slots.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.prefix.is_empty()
     }
     fn validate_ids(&self, ids: &[ExprId]) -> Result<()> {
         if ids.iter().any(|id| id.0 as usize >= self.nodes.len()) {

@@ -22,13 +22,13 @@ pub enum Cut {
 /// the final kernel check. The result is closed over ctx.
 pub fn cutsat(
     laws: &NatPrelude,
-    env: &Draft,
+    env: &dyn k1_tactics::KernelEnv,
     ctx: &[Expr],
     cuts: &[Cut],
     goal: &Expr,
     fuel: u64,
 ) -> Result<Decl> {
-    laws.verify_draft(env)?;
+    laws.verify_with(|id| env.decl(id))?;
     if cuts.len() > 32 || ctx.len() > 128 {
         return Err(Fuel);
     }

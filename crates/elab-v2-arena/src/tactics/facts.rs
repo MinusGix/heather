@@ -373,7 +373,7 @@ fn strip_proofs_dag(t: &E) -> E {
 /// caching the result in `pred_kind` and checking with DAG-safe `def_eq_dag`.
 pub(crate) fn classify_pred(
     pred_kind: &mut heather_k1::hash::HashMap<u32, u8>,
-    env: &k::Draft,
+    env: &dyn heather_k1_tactics::KernelEnv,
     f: &E,
 ) -> u8 {
     let Const(id, ls) = &**f else { return 0 };
@@ -402,7 +402,7 @@ pub(crate) fn classify_pred(
 }
 
 /// Whether `t` can reduce at weak-head position in `env`.
-fn can_whnf(env: &k::Draft, t: &E) -> bool {
+fn can_whnf(env: &dyn heather_k1_tactics::KernelEnv, t: &E) -> bool {
     let (head, args) = t.spine();
     match &**head {
         Lam(..) => !args.is_empty(),
@@ -495,12 +495,12 @@ pub(crate) fn beta_only_dag(e: &E, fuel: &mut k::Fuel) -> k::Result<E> {
 /// Avoids re-typechecking `domains` and `MkSquash` proofs on every reduction step,
 /// and guards against accidental unary `ElimNat` countdowns on large `NatLit`s.
 /// When `delta` is false, `Kind::Def` constants are left folded.
-pub(crate) fn whnf_dag(env: &k::Draft, e: &E, fuel: &mut k::Fuel, stop_ops: Option<&[u32; 4]>) -> k::Result<E> {
+pub(crate) fn whnf_dag(env: &dyn heather_k1_tactics::KernelEnv, e: &E, fuel: &mut k::Fuel, stop_ops: Option<&[u32; 4]>) -> k::Result<E> {
     let mut unary_left = UNARY_NAT_BUDGET;
     whnf_dag_mode(env, e, fuel, stop_ops, true, &mut unary_left)
 }
 
-fn whnf_core(env: &k::Draft, e: &E, fuel: &mut k::Fuel) -> k::Result<E> {
+fn whnf_core(env: &dyn heather_k1_tactics::KernelEnv, e: &E, fuel: &mut k::Fuel) -> k::Result<E> {
     let mut unary_left = UNARY_NAT_BUDGET;
     whnf_dag_mode(env, e, fuel, None, false, &mut unary_left)
 }
@@ -518,7 +518,7 @@ enum ElimNatStep {
 
 #[allow(clippy::too_many_arguments)]
 fn classify_elim_nat(
-    env: &k::Draft,
+    env: &dyn heather_k1_tactics::KernelEnv,
     m: &E,
     base: &E,
     step: &E,
@@ -592,7 +592,7 @@ fn classify_elim_nat(
 }
 
 fn whnf_dag_mode(
-    env: &k::Draft,
+    env: &dyn heather_k1_tactics::KernelEnv,
     e: &E,
     fuel: &mut k::Fuel,
     stop_ops: Option<&[u32; 4]>,
@@ -755,21 +755,21 @@ fn whnf_dag_mode(
     res
 }
 
-fn is_stuck_elim(env: &k::Draft, head: &E, argc: usize) -> bool {
+fn is_stuck_elim(env: &dyn heather_k1_tactics::KernelEnv, head: &E, argc: usize) -> bool {
     match &**head {
-        Const(id, _) => match env.decl(*id).map(|e| &e.kind) {
-            Ok(k::Kind::StructProj { params, .. }) => argc > *params,
-            Ok(k::Kind::Proj { target, .. }) => argc > *target,
-            Ok(k::Kind::Rec { prefix, indices, .. }) => argc > *prefix + *indices,
+        Const(id, _) => env.decl(*id).is_ok_and(|e| match e.kind {
+            k::Kind::StructProj { params, .. } => argc > params,
+            k::Kind::Proj { target, .. } => argc > target,
+            k::Kind::Rec { prefix, indices, .. } => argc > prefix + indices,
             _ => false,
-        },
+        }),
         Fst(_) | Snd(_) | ElimNat(..) | J(..) => true,
         _ => false,
     }
 }
 
 /// Unfold one `Kind::Def` head (peeling applied lambdas) and beta/iota-reduce without further delta.
-fn unfold_def_head(env: &k::Draft, e: &E, fuel: &mut k::Fuel) -> k::Result<E> {
+fn unfold_def_head(env: &dyn heather_k1_tactics::KernelEnv, e: &E, fuel: &mut k::Fuel) -> k::Result<E> {
     let mut head = e.clone();
     let mut args = Vec::new();
     while let App(f, x) = &*head {
@@ -777,7 +777,8 @@ fn unfold_def_head(env: &k::Draft, e: &E, fuel: &mut k::Fuel) -> k::Result<E> {
         head = f.clone();
     }
     let Const(id, ls) = &*head else { return Ok(e.clone()) };
-    let k::Kind::Def(body) = &env.decl(*id)?.kind else { return Ok(e.clone()) };
+    let entry = env.decl(*id)?;
+    let k::Kind::Def(body) = &entry.kind else { return Ok(e.clone()) };
     let mut inner = body;
     let mut batch = Vec::new();
     while let Lam(_, b) = &**inner && let Some(arg) = args.pop() {
@@ -791,7 +792,7 @@ fn unfold_def_head(env: &k::Draft, e: &E, fuel: &mut k::Fuel) -> k::Result<E> {
 }
 
 /// Try firing one stuck eliminator by reducing its scrutinee with delta, stopping before unfolding the result.
-fn step_elim(env: &k::Draft, e: &E, fuel: &mut k::Fuel) -> k::Result<Option<E>> {
+fn step_elim(env: &dyn heather_k1_tactics::KernelEnv, e: &E, fuel: &mut k::Fuel) -> k::Result<Option<E>> {
     let mut head = e.clone();
     let mut args = Vec::new();
     while let App(f, x) = &*head {
@@ -903,14 +904,14 @@ fn step_elim(env: &k::Draft, e: &E, fuel: &mut k::Fuel) -> k::Result<Option<E>> 
 /// Sets `saw_squash_mismatch` if a `MkSquash` meets a non-`MkSquash` (e.g. a variable of `Squash` type),
 /// so the caller can fall back to the kernel only on that rare case.
 pub(crate) fn def_eq_dag(
-    env: &k::Draft,
+    env: &dyn heather_k1_tactics::KernelEnv,
     a: &E,
     b: &E,
     fuel: &mut k::Fuel,
     saw_squash_mismatch: &mut bool,
 ) -> k::Result<bool> {
     fn go(
-        env: &k::Draft,
+        env: &dyn heather_k1_tactics::KernelEnv,
         a: &E,
         b: &E,
         fuel: &mut k::Fuel,
@@ -965,7 +966,7 @@ pub(crate) fn def_eq_dag(
                     continue;
                 }
                 let def_id = |h: &E| match &**h {
-                    Const(id, _) if matches!(env.decl(*id).map(|d| &d.kind), Ok(k::Kind::Def(_))) => Some(*id),
+                    Const(id, _) if env.decl(*id).is_ok_and(|d| matches!(d.kind, k::Kind::Def(_))) => Some(*id),
                     _ => None,
                 };
                 match (def_id(hra), def_id(hrb)) {
@@ -1376,7 +1377,7 @@ type Model = [(usize, i128)];
 
 struct Problem<'a> {
     laws: &'a NatPrelude,
-    env: &'a k::Draft,
+    env: &'a dyn heather_k1_tactics::KernelEnv,
     signature: Signature,
     rules: &'a [Rule],
     domains: &'a [E],
@@ -2445,6 +2446,7 @@ impl Elab<'_, '_> {
 
     /// Like `beta_dag`, with an explicit fuel budget for speculative reduction.
     pub(crate) fn beta_dag_budget(&self, t: &E, arithmetic: bool, _domains: &[E], budget: u64) -> Result<E> {
+        use heather_k1_tactics::KernelEnv;
         let state = self.state();
         let mut fuel = k::Fuel::new(budget);
         let mut args = vec![];
@@ -2464,7 +2466,8 @@ impl Elab<'_, '_> {
                 }
                 Const(id, ls) if arithmetic => {
                     if state.omega.as_ref().is_some_and(|o| o.ops().contains(id)) { break }
-                    let Kind::Def(body) = &state.env.decl(*id)?.kind else { break };
+                    let entry = self.module.decl(*id)?;
+                    let Kind::Def(body) = &entry.kind else { break };
                     let mut inner = body;
                     let mut batch = Vec::new();
                     while let Lam(_, b) = &**inner && let Some(arg) = args.pop() {
@@ -2482,7 +2485,7 @@ impl Elab<'_, '_> {
         let term = head.apps(args.into_iter().rev());
         if reduce {
             let ops = state.omega.as_ref().map(NatPrelude::ops);
-            whnf_dag(&state.env, &term, &mut fuel, ops.as_ref()).map_err(Into::into)
+            whnf_dag(self.module, &term, &mut fuel, ops.as_ref()).map_err(Into::into)
         } else { Ok(term) }
     }
 
@@ -2880,12 +2883,15 @@ impl Elab<'_, '_> {
         };
         let module = self.module;
         let state = module.tactics.as_ref().unwrap();
-        let laws = state.omega.as_ref().ok_or_else(|| err("omega needs Nat arithmetic"))?;
-        let env = &state.env;
+        let Some(laws) = state.omega.as_ref() else {
+            module.asked.set(true);
+            return Err(err("omega needs Nat arithmetic"));
+        };
+        let env: &dyn heather_k1_tactics::KernelEnv = module;
         let pending_empty = state.pending.is_empty();
         let fields = signature.and.map_or([None; 2], |id| [0, 1].map(|i| {
-            (0..).map_while(|n| env.decl(id + n).ok().map(|d| (id + n, &d.kind)))
-                .find(|(_, kind)| matches!(kind, k::Kind::StructProj { field, .. } if *field == i)).map(|(id, _)| id)
+            (0..).map_while(|n| env.decl(id + n).ok().map(|d| (id + n, d)))
+                .find(|(_, d)| matches!(d.kind, k::Kind::StructProj { field, .. } if field == i)).map(|(id, _)| id)
         }));
         let mut p = Problem {
             laws, env, signature, rules, domains, universes: self.a.levels.tactic_params(),

@@ -191,6 +191,7 @@ impl Checker<'_> {
         i.checked_add(1).ok_or(Error::Overflow)?;
         self.db.prefix.push(Entry {
             params: self.params,
+            opaque: false,
             ty,
             body: None,
             fact: None,

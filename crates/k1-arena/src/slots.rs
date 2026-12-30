@@ -25,7 +25,6 @@ impl Default for Prefix {
 
 impl Prefix {
     pub fn len(&self) -> usize { self.active }
-    #[cfg(test)]
     pub fn is_empty(&self) -> bool { self.active == 0 }
     pub fn get(&self, i: usize) -> Option<&check::Entry> {
         (i < self.active).then(|| self.slots.get(i)?.as_ref()).flatten()

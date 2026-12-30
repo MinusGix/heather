@@ -517,6 +517,18 @@ impl NatPrelude {
         Ok((Self::at_base(base)?, decls))
     }
 
+    /// Relocate the canonical `#nat/0` declarations to start at `base` without
+    /// populating a [`Draft`].
+    pub fn decls_at(base: u32) -> k1::Result<(Self, Vec<Decl>)> {
+        let (_, tpl_decls) = Self::base_template();
+        let mut memo = HashMap::default();
+        let mut decls = Vec::with_capacity(BLOCK_LEN);
+        for d in tpl_decls {
+            decls.push(shift_decl(d, base, &mut memo)?);
+        }
+        Ok((Self::at_base(base)?, decls))
+    }
+
     /// Verify that the installed block is intact in a checked [`Env`].
     pub fn verify(&self, env: &Env) -> k1::Result<()> {
         self.verify_with(|id| env.decl(id))
@@ -529,7 +541,10 @@ impl NatPrelude {
 
     // Addition is the first definition. Compare the entire block, including
     // dependencies. K1 erases opaque bodies but distinguishes them from axioms.
-    fn verify_with<'a>(&self, decl: impl Fn(u32) -> k1::Result<&'a Entry>) -> k1::Result<()> {
+    pub fn verify_with<E: std::ops::Deref<Target = Entry>>(
+        &self,
+        decl: impl Fn(u32) -> k1::Result<E>,
+    ) -> k1::Result<()> {
         let delta = self.add.checked_sub(self.block_base).ok_or(k1::Error::Mismatch)?;
         let mut memo = HashMap::default();
         for (offset, expected) in self.block.iter().enumerate() {

@@ -665,7 +665,8 @@ impl Arena {
                 (ty, None, FactRef { id: ax_id, offset: 0 })
             }
         };
-        self.prefix.push(check::Entry { params, ty, body, fact: Some(entry_fact), steps: hit.steps })?;
+        let opaque = matches!(decl, check::Decl::Theorem(..));
+        self.prefix.push(check::Entry { params, opaque, ty, body, fact: Some(entry_fact), steps: hit.steps })?;
         self.steps += hit.steps;
         self.checkpoint = None;
         self.undo = None;
@@ -918,6 +919,7 @@ impl Arena {
             let kind = instantiate_kind(start, &ce.kind, &scratch.node_map);
             self.prefix.push(check::Entry {
                 params: ce.params,
+                opaque: false,
                 ty,
                 body: None,
                 fact,
@@ -1058,6 +1060,7 @@ enum CanonBlockSource {
 enum CheckedPayload {
     Term {
         params: u16,
+        opaque: bool,
         ty: u32,
         body: Option<u32>,
         fact: FactRef,
@@ -1335,6 +1338,7 @@ impl Arena {
             args: cap.args.into_boxed_slice(),
             payload: CheckedPayload::Term {
                 params: entry.params,
+                opaque: entry.opaque,
                 ty,
                 body,
                 fact,
@@ -1457,7 +1461,7 @@ impl Arena {
         dep_slots: &[u32],
         fuel: u64,
     ) -> Result<Option<(u32, u16, check::Decl)>> {
-        let CheckedPayload::Term { params, ty, body, fact, op } = &entry.payload else {
+        let CheckedPayload::Term { params, opaque, ty, body, fact, op } = &entry.payload else {
             return Err(Error::InvalidBlock);
         };
         if !self.facts_allowed() {
@@ -1500,6 +1504,7 @@ impl Arena {
         self.fact_scratch = scratch;
         self.prefix.push(check::Entry {
             params: *params,
+            opaque: *opaque,
             ty: ty_id,
             body: body_id,
             fact: Some(*fact),
@@ -1623,6 +1628,7 @@ impl Arena {
             let kind = instantiate_kind(start, &ce.kind, &scratch.node_map);
             if let Err(e) = self.prefix.push(check::Entry {
                 params: ce.params,
+                opaque: false,
                 ty,
                 body: None,
                 fact: Some(*fact),
