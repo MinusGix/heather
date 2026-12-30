@@ -7,21 +7,12 @@ the optional proofs. Keep the compilation databases and caller inputs.
 
 import argparse
 import json
-import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 
+from compile_commands import program
 from k1 import HERE, ROOT
-
-
-def program(key, default):
-    value = os.environ.get(key, default)
-    path = shutil.which(value)
-    if not path:
-        raise ValueError(f"set {key} to an installed {default}")
-    return os.path.abspath(path)
 
 
 class Build:

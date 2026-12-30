@@ -26,6 +26,14 @@ class Unsupported(ValueError):
     """No interpretation in this fragment."""
 
 
+def program(key, default):
+    value = os.environ.get(key, default)
+    path = shutil.which(value)
+    if not path:
+        raise ValueError(f"set {key} to an installed {default}")
+    return os.path.abspath(path)
+
+
 def compiler(name, cwd, driver):
     # Use an explicitly configured tool. The path and driver name can both
     # affect the default mode, resource directory and include search paths.

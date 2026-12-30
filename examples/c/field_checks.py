@@ -16,7 +16,7 @@ from object_tables import elf
 import relay
 
 
-def refuses(path, text, goal, *evidence):
+def refuses(path, text, goal, *evidence, marker="Refl()"):
     """Require a failed proof at the intended declaration, not a failure to build the test."""
     path.write_text(text)
     begin = text.index("{", text.index(f"theorem {goal}:"))
@@ -26,7 +26,7 @@ def refuses(path, text, goal, *evidence):
                             env={**os.environ, "CPU_SECONDS": "600"}, capture_output=True, text=True)
     error = re.search(rf"{re.escape(path.name)}:(\d+):\d+: error:", result.stderr)
     require(result.returncode == 1 and error and first <= int(error[1]) <= last
-            and result.stderr.count(": error:") == 1 and "Refl()" in result.stderr
+            and result.stderr.count(": error:") == 1 and marker in result.stderr
             and "out of steps" not in result.stderr, result.stderr)
     for part in evidence:
         require(part in result.stderr, result.stderr)

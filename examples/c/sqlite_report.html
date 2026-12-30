@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Eight bytes in SQLite’s write-ahead log · Heather</title>
+<style>
+*{box-sizing:border-box}
+body{max-width:73rem;margin:auto;padding:2.4rem 4% 3rem;color:#192f3a;background:#f8faf9;font:16px/1.5 system-ui,sans-serif}
+header,.controls,.tags,.group{display:flex;gap:.8rem;align-items:center;justify-content:space-between;flex-wrap:wrap}
+header,.kicker{color:#246356;font-size:.8rem;letter-spacing:.09em;font-weight:750;text-transform:uppercase}
+h1{font-size:clamp(1.9rem,4vw,2.7rem);line-height:1.1;letter-spacing:-.03em;margin:.6rem 0 .8rem}
+h2{font-size:1.1rem;line-height:1.3;margin:0}
+p{margin:.45rem 0;max-width:85ch}
+code,pre,input,output{font: .92rem/1.48 ui-monospace,SFMono-Regular,monospace}
+code,pre{white-space:pre-wrap;overflow-wrap:anywhere}
+pre{margin:0}
+.group{gap:.55rem;justify-content:flex-start;min-width:0}
+.controls{margin:1.1rem 0}
+button,select,input{padding:.52rem .7rem;font-size:.93rem;border:1px solid #93aaad;color:inherit;background:white;border-radius:.35rem;min-width:0;max-width:100%}
+button,select,summary{cursor:pointer}
+button:hover{background:#e0f4ee;color:#14463c;border-color:#27766b}
+:focus-visible{outline:3px solid #cb7017;outline-offset:2px}
+section{padding:1rem 1.25rem;border-radius:.65rem;background:#132f40;color:#f7fbfa}
+.fields,.panes{display:grid;grid-template-columns:1fr 1fr;gap:1.1rem}
+.fields{margin:1rem 0 .6rem}
+label{font-size:.91rem;font-weight:600}
+input{width:100%;margin:.3rem 0 .75rem;color:#193341;font-size:1rem}
+input[aria-invalid=true]{outline:2px solid #e27046}
+.fields output{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.33rem}
+.fields span{text-align:center;font-size:clamp(1rem,3vw,1.4rem);padding:.36rem 0;border-radius:.3rem;font-weight:650}
+.page{background:#c4f1e0;color:#105444}
+.size{background:#ffe2af;color:#684100}
+section small{color:#c6e0e8}
+article{min-width:0;background:white;border:1px solid #cfdcde;border-radius:.55rem;padding:1rem}
+.panes{margin:1rem 0}
+small,.hint{color:#45606c;font-size:.86rem}
+article pre{padding:1rem 0}
+article .group{gap:.3rem}
+details{margin:.55rem 0}
+summary{font-weight:650;font-size:.92rem}
+.line{display:grid;grid-template-columns:2.6rem 1fr 4fr;gap:.4rem;padding:.24rem .3rem;border-bottom:1px solid #e5edee;font-size:.78rem;line-height:1.35}
+.line span:first-child{opacity:.82}
+.line span:last-child{padding-left:.17rem}
+.line span{min-width:0;overflow-wrap:anywhere}
+.line span:nth-child(2){white-space:normal}
+.note{border-top:1px solid #bdced3;padding-top:.8rem}
+#invalid{color:#ffd39d;font-weight:600}
+@media(max-width:850px){.panes{grid-template-columns:1fr}.line{grid-template-columns:2.8rem 1.2fr 3fr}}
+@media(max-width:520px){.fields{grid-template-columns:1fr;gap:.8rem}section,article{padding:.9rem}#pair{font-size:.78rem;line-height:1.6}.controls>.group{flex:1 0 100%}body{padding-top:1.25rem}.line{font-size:.73rem;grid-template-columns:2rem 4.2rem auto;gap:.12rem}}
+</style>
+<header><span>Heather / SQLite 3.55.0</span><span>x86-64 · GCC and Clang</span></header>
+<h1>How two C calls write eight bytes</h1>
+<p>SQLite starts each 24-byte frame header with two big-endian words. GCC wrote two swapped words. Clang wrote eight individual bytes. Both inlined the helper, and Clang also inlined the containing function.</p>
+<div class="controls">
+ <div class="group">
+  <span class="group"><label for="platform">Target</label>
+  <select id="platform"><option value="linux">Linux</option><option value="mingw">Windows · MinGW-w64</option></select></span>
+  <span class="group"><label for="config">Build</label>
+  <select id="config"><option value="default">SQLite defaults</option><option value="bundle">libsqlite3-sys flags</option></select></span>
+ </div>
+ <div class="group"><span class="hint">Try</span><button id="example">Distinct bytes</button><button id="first">WAL frame 1</button><button id="second">WAL frame 2</button></div>
+</div>
+<section>
+ <pre id="pair"></pre>
+ <div class="fields">
+  <div><label for="page">Page number · bytes 0–3</label><input id="page" value="0x01234567" maxlength="20" spellcheck="false"><output for="page" id="pbytes" aria-label="Page number bytes"></output></div>
+  <div><label for="size">Database size after commit · bytes 4–7</label><input id="size" value="0x89abcdef" maxlength="20" spellcheck="false"><output for="size" id="sbytes" aria-label="Size bytes"></output></div>
+ </div>
+ <div id="invalid" role="alert"></div>
+ <small>Use decimal or 0x hexadecimal, from 0 to 4,294,967,295. Size zero marks a frame that does not commit. All bit patterns illustrate the encoding. SQLite restricts which pages and sizes make sense.</small>
+</section>
+<div class="panes">
+ <article id="gcc"></article><article id="clang"></article>
+</div>
+<p class="note"><strong>What ran.</strong> Each client creates a database, enables WAL mode, creates a table, inserts and reads 42, then reads the file before closing. All eight produced the same three pairs of header words, (1, 0), (2, 2) and (2, 2). Windows clients ran under Wine.</p>
+<p><strong>What Heather proved.</strong> Starting at the chosen linked entry, the prefix writes these eight bytes for every pair of 32-bit words in the constructed calls. A separate theorem covers arbitrary states satisfying the memory and entry conditions. At each C call either definition or a Heather word store gives the same modeled memory.</p>
+<p><strong>Where it stops.</strong> The rest of each function, SQL operations and other frame fields are outside the proof. Build tools supply the source ranges, types, symbol addresses and linked bytes. The calculator above illustrates the result in JavaScript. It does not execute the proofs.</p>
+<script>
+const data=/*MEASUREMENTS*/[];
+const by=id=>document.getElementById(id);
+function node(tag,txt,cls=''){
+ const el=document.createElement(tag);el.className=cls;el.textContent=txt;return el
+}
+function bytes(){
+ let valid=true;
+ for(const [id,out] of [['page','pbytes'],['size','sbytes']]){
+  const v=by(id).value.trim(),n=Number(v);
+  const ok=/^(0x[0-9a-f]+|\d+)$/i.test(v)&&Number.isInteger(n)&&n<=0xffffffff;
+  valid=valid&&ok;
+  by(id).setAttribute('aria-invalid',String(!ok));
+  const digits=ok?n.toString(16).padStart(8,'0'):'????????';
+  by(out).replaceChildren(...digits.match(/../g).map(x=>node('span',x,id)))
+ }
+ by('invalid').textContent=valid?'':'Enter an unsigned 32-bit value for the highlighted field.'
+}
+function show(row){
+ const root=by(row.driver),gcc=row.driver==='gcc';
+ root.replaceChildren(node('div',(gcc?'GCC':'Clang')+' · '+row.length+' bytes · '+row.instructions.length+' instructions','kicker'),
+    node('h2',row.symbol+' at 0x'+row.address.toString(16)),node('small',row.compiler),
+    node('pre',row.body));
+ const writes=node('div',''),all=node('details','');
+ all.append(node('summary','All instructions from function entry'));
+ let i=0;
+ for(const step of row.instructions){
+  const store=/^mov (?:DWORD|BYTE) PTR \[.*\],/.test(step.instruction);
+  const line=node('code','','line'+(store?(i++<(gcc?1:4)?' page':' size'):''));
+  line.append(node('span','+'+step.offset),node('span',step.hex),node('span',step.instruction));
+  if(store)writes.append(line.cloneNode(true));
+  all.append(line)
+ }
+ const info=node('details','');
+ info.append(node('summary','Proof and executable'),node('p',row.theorem,'hint'),node('p',row.entries.toLocaleString('en-US')+' entries in the combined arena replay for this target. Zero axioms, unfinished or dependent entries.','hint'),node('p','Executable SHA-256','hint'),node('code',row.hash),node('p','The inventory lists '+row.definitions+' definitions. '+row.same_name+' have a text symbol of the same name. These counts measure visibility only.','hint'));
+ info.querySelector('p').style.overflowWrap='anywhere';
+ root.append(node('h2','Frame stores'),node('small','Offsets in bytes from entry'),writes,all,info)
+}
+function update(){
+ const rows=data.filter(x=>x.profile===by('platform').value&&x.mode===by('config').value);
+ by('pair').textContent=rows[0].pair;
+ rows.forEach(show);
+ bytes()
+}
+for(const id of ['page','size'])by(id).addEventListener('input',bytes);
+for(const id of ['platform','config'])by(id).addEventListener('change',update);
+for(const [id,frame] of [['example',['0x01234567','0x89abcdef']],['first',data[0].frames[0]],['second',data[0].frames[1]]]){
+ by(id).onclick=()=>{[by('page').value,by('size').value]=frame;bytes()}
+}
+update()
+</script>
+</html>
