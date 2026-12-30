@@ -27,6 +27,7 @@ def main():
     targets = {
         "Search": ROOT / "bench/programs/find_byte/find_byte.c",
         "Copy": ROOT / "bench/programs/copy_bytes/copy_bytes.c",
+        "Linked": HERE.parent / "copy_find.c",
     }
     if opt.zlib:
         targets["Bound"] = (opt.zlib / "compress.c").resolve()
@@ -45,10 +46,11 @@ def main():
             for file in (generated, proof + ".v"):
                 subprocess.run(["coqc", *load, file], check=True, cwd=tmp)
         proofs = list(targets)
-        if opt.zlib:
-            shutil.copyfile(HERE / "Wrapper.v", Path(tmp) / "Wrapper.v")
-            subprocess.run(["coqc", *load, "Wrapper.v"], check=True, cwd=tmp)
-            proofs.append("Wrapper")
+        for proof in ["ReadBack"] + (["Wrapper"] if opt.zlib else []):
+            file = proof + ".v"
+            shutil.copyfile(HERE / file, Path(tmp) / file)
+            subprocess.run(["coqc", *load, file], check=True, cwd=tmp)
+            proofs.append(proof)
         if opt.coqchk:
             subprocess.run(["coqchk", "-silent", *load, *proofs], check=True, cwd=tmp)
 
