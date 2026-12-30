@@ -737,6 +737,21 @@ impl Module {
             Item::Axiom(h, t) => (h, *t, None),
             _ => return Err("unsupported declaration".into()),
         };
+        let extern_fn = ast.extern_fn(root);
+        if let Some((abi, symbol)) = extern_fn {
+            if ast[abi.kind] != "C" {
+                return Err(Box::new(Error {
+                    shown: Some(format!(
+                        "unsupported extern ABI `{}`: only `extern C fn` is supported",
+                        ast[abi.kind]
+                    ).into()),
+                    .."unsupported extern ABI".into()
+                }).at(abi.span));
+            }
+            if let Some(sym) = symbol && let Err(why) = s::extern_symbol_str(ast[sym.kind]) {
+                return Err(Box::<Error>::from(why).at(sym.span));
+            }
+        }
         let anonymous = ast[root].kind.instance && ast[h.name.kind] == "instance"
             && ast.syntax.iter().any(|s| matches!(s, s::Surface::Instance(id) if *id == root));
         let name = if anonymous && let Some(target) = self.generating { format!("{}::show", self.global_name(target)).into() }
@@ -753,7 +768,7 @@ impl Module {
         let mut el = Elab::new(ast, self, arena, ctx, children);
         el.naming = (!anonymous).then_some((h.name.kind, "declaration"));
         let instance = ast[root].kind.instance;
-        let function = matches!(item, Item::Fn(..));
+        let function = matches!(item, Item::Fn(..)) || extern_fn.is_some();
         let module = el.module;
         let defaults = module.stating(|| el.header(h, function && !instance))?;
         let (ty, body, lends, key, mut found) = el.run_and_harvest(|el| {
