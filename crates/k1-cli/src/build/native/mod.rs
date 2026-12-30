@@ -46,6 +46,7 @@ const REPORT: &[&str] = &["native", "optimize", "report"];
 /// Optional modules loaded only when `--contract`, `--note`, `--archive`, or `--extern` is requested,
 /// keeping default builds byte-for-byte identical.
 const CONTRACT: &[&str] = &["native", "contract"];
+const OBJECT_CONTRACT: &[&str] = &["native", "contract", "object"];
 const NOTE: &[&str] = &["native", "elf", "note"];
 const ARCHIVE: [&[&str]; 2] = [&["native", "archive", "format"], &["native", "archive", "write"]];
 const COMPOSE: &[&str] = &["native", "object", "compose"];

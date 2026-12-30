@@ -1,0 +1,409 @@
+// The contract for a relocatable object needs its compiled routines,
+// relocations and exports. It has no standalone program or Linux entry point.
+export import self::common;
+import std::core;
+import std::core::bool;
+import std::core::logic;
+import std::core::option;
+import std::num::nat;
+import std::num::nat::{ same_self };
+import std::data::bitvec::core;
+import std::data::bitvec::nat;
+import std::data::bytes;
+import std::data::list::equal;
+import std::data::list::flatten;
+import std::data::list::list;
+import std::data::list::mem;
+import std::data::list::pointwise;
+import std::text::decimal;
+import std::tactic::ground;
+import native::answer;
+import native::machine::compiled;
+import native::machine::arrives;
+import native::object::format;
+import native::object::placed;
+import native::object::reloc;
+import native::object::guarded;
+import native::object::header;
+
+namespace Native::Contract {
+    // ## Relocatable `.o` object metrics, full contract, and compact `SHT_NOTE` payload
+
+    fn placed_code_len(ps: List<Placed>) → ℕ {
+        match ps {
+            [] => 0,
+            [p, ..rest] => p.unused + p.code.len() + placed_code_len(rest),
+        }
+    }
+
+    fn placed_relas_len(ps: List<Placed>) → ℕ {
+        match ps {
+            [] => 0,
+            [p, ..rest] => p.relas.len() + placed_relas_len(rest),
+        }
+    }
+
+    // Calls to other objects and references to our own constants can occur
+    // in the same .rela.text section. Classify the actual relocation entries.
+    fn object_relas_of_kind(all: Contents, kind: Elf::RelaKind) → ℕ {
+        all_relas(all).count_if(λ r => same_rela_kind(r.kind, kind))
+    }
+
+    theorem object_relas_of_kind_eq(all: Contents, kind: Elf::RelaKind):
+        object_relas_of_kind(all, kind) = all_relas(all).filter(λ r => same_rela_kind(r.kind, kind)).len()
+    {
+        count_eq_len_filter(all_relas(all), λ r => same_rela_kind(r.kind, kind))
+    }
+
+    fn max_placed_slots(ps: List<Placed>) → ℕ {
+        match ps {
+            [] => 0,
+            [p, ..rest] => Nat::max(p.facts.slots, max_placed_slots(rest)),
+        }
+    }
+
+    fn entries_stub_len(entries: List<Header::ExportEntry>) → ℕ {
+        match entries {
+            [] => 0,
+            [e, ..rest] => e.export.size() + entries_stub_len(rest),
+        }
+    }
+
+    // Exact `.text` section byte length for `Elf::object_extended(file_spec(all, es))` without
+    // concatenating the code buffers.
+    fn object_text_bytes(all: Contents, entries: List<Header::ExportEntry>) → ℕ {
+        all.front().len() + placed_code_len(all.placed) + entries_stub_len(entries)
+    }
+
+    // Per-export contract summary extracted from verified `ExportEntry` metadata.
+    struct ExportSummary {
+        name: List<u8>,
+        stack_bytes: Option<ℕ>,
+        changed: List<List<u8>>,
+        guarded: List<List<u8>>,
+        assumed: List<List<u8>>,
+    }
+
+    // Partition an exported function's stack bound, mutated buffers, runtime-guarded checks (`ud2`),
+    // and unguarded caller preconditions (`assumed`), matching `Header::emit_doc_comment_with`.
+    fn summarize_export(entry: Header::ExportEntry) → ExportSummary {
+        let e := entry.export;
+        let doc := entry.doc;
+        let empty_st := Header::ParamState::mk([], [], [], [], [], 0);
+        let st := Header::process_params(entry.facts.wrote, doc.params, 0, empty_st);
+        let (claim_tested, claim_assumed) := Header::collect_claims(doc.params, entry.tested, entry.open);
+        let aliases := Header::alias_notes(st.buffers, st.changed, []);
+        let (alias_tested, alias_assumed) := match e.separate {
+            Some(_) => (aliases, []),
+            None => ([], aliases),
+        };
+        let stack_b := match entry.stack {
+            Some(below) => Some(8 * (entry.facts.slots + below + 1)),
+            None => None,
+        };
+        ExportSummary::mk(
+            e.name,
+            stack_b,
+            st.changed,
+            claim_tested ++ alias_tested,
+            st.assumed ++ claim_assumed ++ alias_assumed,
+        )
+    }
+
+    fn export_clauses(sum: ExportSummary) → List<Clause> {
+        let stack_desc := match sum.stack_bytes {
+            Some(n) => b"stack " ++ n.decimal() ++ b" bytes",
+            None => b"no fixed stack bound proved",
+        };
+        let write_desc := match sum.changed {
+            [] => b"read-only buffers",
+            [_, .._] => b"mutates " ++ Header::join_bytes(sum.changed, b", "),
+        };
+        let guard_desc := match sum.guarded {
+            [] => b"no runtime guard stub",
+            [_, .._] => b"runtime-guarded (ud2 on failure): " ++ Header::join_bytes(sum.guarded, b"; "),
+        };
+        let checked_clause := Clause::mk(
+            Basis::checked,
+            b"export " ++ sum.name,
+            stack_desc ++ b"; " ++ write_desc ++ b"; " ++ guard_desc ++ b".",
+        );
+        match sum.assumed {
+            [] => [checked_clause],
+            [_, .._] => [
+                checked_clause,
+                Clause::mk(
+                    Basis::presumed,
+                    b"caller " ++ sum.name,
+                    Header::join_bytes(sum.assumed, b"; ") ++ b".",
+                ),
+            ],
+        }
+    }
+
+    // Complete human-readable System Contract for a relocatable `.o` object file.
+    fn object_contract(all: Contents, entries: List<Header::ExportEntry>) → Contract {
+        let summaries := entries.map(summarize_export);
+        let text_len := object_text_bytes(all, entries);
+        let ro_len := all.tables.len();
+        let pc := object_relas_of_kind(all, Elf::RelaKind::pc32);
+        let plt := object_relas_of_kind(all, Elf::RelaKind::plt32);
+        let kinds := if plt == 0 {
+            b"R_X86_64_PC32"
+        } else if pc == 0 {
+            b"R_X86_64_PLT32"
+        } else {
+            b"R_X86_64_PC32, R_X86_64_PLT32"
+        };
+        let calls := if plt == 0 { [] } else { b", " ++ plt.decimal() ++ b" R_X86_64_PLT32 reloc(s)" };
+        let max_frame := 8 * max_placed_slots(all.placed);
+        let export_names := join_nonempty(summaries.map(λ s => s.name), b", ", b"none");
+        let any_assumed := summaries.any(λ s => ! s.assumed.is_nil());
+        let unknown_stack := summaries.any(λ s => s.stack_bytes.is_none());
+        let probe_detail := if 4096 < max_frame {
+            b"active (largest routine frame "
+                ++ max_frame.decimal()
+                ++ b" bytes > 4096; page-by-page `or byte ptr [rsp], 0` probes emitted)"
+        } else {
+            b"routine frames > 4096 bytes emit page-by-page `or byte ptr [rsp], 0` probes (largest frame here: "
+                ++ max_frame.decimal()
+                ++ b" bytes)"
+        };
+        let caller_summary := if any_assumed || unknown_stack {
+            b"host caller obeys System V AMD64 calling convention, supplies sufficient call stack room, and upholds every unguarded precondition listed above."
+        } else {
+            b"host caller obeys System V AMD64 calling convention and supplies each export's documented call stack room."
+        };
+        let header_clauses := [
+            Clause::mk(
+                Basis::checked,
+                b"format",
+                b"ELF64 little-endian x86-64 ET_REL (System V AMD64 ABI); sections: .text (AX, align 64), .rodata (A, align 16), .data/.bss (WA, 0 bytes), .rela.text ("
+                    ++ kinds ++ b"), .symtab/.strtab, .note.GNU-stack (NX).",
+            ),
+            Clause::mk(
+                Basis::checked,
+                b"layout",
+                b".text "
+                    ++ text_len.decimal()
+                    ++ b" bytes, .rodata "
+                    ++ ro_len.decimal()
+                    ++ b" bytes, .rela.text "
+                    ++ pc.decimal()
+                    ++ b" R_X86_64_PC32 reloc(s)"
+                    ++ calls
+                    ++ b"; exports ("
+                    ++ entries.len().decimal()
+                    ++ b"): "
+                    ++ export_names
+                    ++ b".",
+            ),
+            Clause::mk(
+                Basis::checked,
+                b"syscalls",
+                b"none (pure library code; object routines cannot issue Linux syscalls).",
+            ),
+            Clause::mk(Basis::checked, b"stack-probing", probe_detail ++ b"."),
+        ];
+        let per_export := summaries.flat_map(export_clauses);
+        let imports := if plt == 0 {
+            []
+        } else {
+            [Clause::mk(
+                Basis::presumed,
+                b"imports",
+                b"each R_X86_64_PLT32 call resolves to code satisfying Heather's internal calling contract, including the actual entry stack alignment and permitted effects.",
+            )]
+        };
+        let tail_clauses := [
+            Clause::mk(
+                Basis::standard,
+                b"abi",
+                b"ELF64 relocatable object format (gABI) and System V AMD64 psABI calling convention (argument/return registers, callee-saved registers, 16-byte stack alignment).",
+            ),
+            Clause::mk(
+                Basis::presumed,
+                b"cpu",
+                b"x86-64-v1 instruction semantics (64-bit baseline + cmov, sse2) per AMD/Intel manuals.",
+            ),
+            Clause::mk(
+                Basis::presumed,
+                b"linker",
+                b"host linker (ld/lld/mold) applies " ++ kinds ++ b" relocations, honors section alignment and W^X permissions, and preserves .note.GNU-stack NX.",
+            ),
+            Clause::mk(Basis::presumed, b"caller", caller_summary),
+        ];
+        Contract::mk(b"ELF64 x86-64 relocatable object (ET_REL)", header_clauses ++ per_export ++ imports ++ tail_clauses)
+    }
+
+    fn render_object_contract(all: Contents, entries: List<Header::ExportEntry>) → List<u8> {
+        render_contract(object_contract(all, entries))
+    }
+
+    fn export_note_line(sum: ExportSummary) → List<u8> {
+        let stack_val := match sum.stack_bytes {
+            Some(n) => n.decimal(),
+            None => b"unknown",
+        };
+        b"export."
+            ++ sum.name
+            ++ b"=stack:"
+            ++ stack_val
+            ++ b",guarded:"
+            ++ sum.guarded.len().decimal()
+            ++ b",assumed:"
+            ++ sum.assumed.len().decimal()
+    }
+
+    // Compact key-value contract payload for `.o` `SHT_NOTE` (`NT_HEATHER_CONTRACT = 1`).
+    fn object_note_payload(all: Contents, entries: List<Header::ExportEntry>) → List<u8> {
+        let summaries := entries.map(summarize_export);
+        let plt := object_relas_of_kind(all, Elf::RelaKind::plt32);
+        let imports := if plt == 0 { [] } else { [b"rela_plt32=" ++ plt.decimal(), b"imports=heather-internal"] };
+        let lines := [
+            b"heather-contract-v1",
+            b"claim=unverified-without-certificate",
+            b"kind=object",
+            b"format=elf64-x86-64-rel",
+            b"arch=x86-64-v1",
+            b"features=cmov,sse2",
+            b"abi=sysv-amd64",
+            b"nx_stack=true",
+            b"syscalls=none",
+            b"stack_probe=gt4096",
+            b"text_bytes=" ++ object_text_bytes(all, entries).decimal(),
+            b"rodata_bytes=" ++ all.tables.len().decimal(),
+            b"rela_pc32=" ++ object_relas_of_kind(all, Elf::RelaKind::pc32).decimal(),
+        ] ++ imports ++ [
+            b"exports=" ++ join_nonempty(summaries.map(λ s => s.name), b",", b"none"),
+        ] ++ summaries.map(export_note_line);
+        lines.flat_map(λ l => l ++ b"\n")
+    }
+
+    // Convenience wrappers accepting unresolved `Header::ContentsEntry` lists (matching `Header::emit_contents_header`).
+    fn object_contents_contract(all: Contents, entries: List<Header::ContentsEntry>) → Contract {
+        object_contract(all, Header::resolve_entries(all, entries))
+    }
+
+    fn render_object_contents_contract(all: Contents, entries: List<Header::ContentsEntry>) → List<u8> {
+        render_object_contract(all, Header::resolve_entries(all, entries))
+    }
+
+    fn object_contents_note_payload(all: Contents, entries: List<Header::ContentsEntry>) → List<u8> {
+        object_note_payload(all, Header::resolve_entries(all, entries))
+    }
+
+    fn object_contract_outcome(all: Contents, entries: List<Header::ContentsEntry>) → ℕ {
+        answer(render_object_contents_contract(all, entries))
+    }
+
+    fn object_note_outcome(all: Contents, entries: List<Header::ContentsEntry>) → ℕ {
+        answer(object_contents_note_payload(all, entries))
+    }
+
+    fn is_object_contract(all: Contents, entries: List<Header::ContentsEntry>, bytes: List<u8>) → Bool {
+        Header::bytes_eq(render_object_contents_contract(all, entries), bytes)
+    }
+
+    fn is_object_note(all: Contents, entries: List<Header::ContentsEntry>, bytes: List<u8>) → Bool {
+        Header::bytes_eq(object_contents_note_payload(all, entries), bytes)
+    }
+
+    theorem object_contract_is(
+        all: Contents, entries: List<Header::ContentsEntry>, bytes: List<u8>,
+        h: is_object_contract(all, entries, bytes) = true,
+    ): render_object_contents_contract(all, entries) = bytes {
+        Header::bytes_dec_eq.yes(render_object_contents_contract(all, entries), bytes, h)
+    }
+
+    theorem object_note_is(
+        all: Contents, entries: List<Header::ContentsEntry>, bytes: List<u8>,
+        h: is_object_note(all, entries, bytes) = true,
+    ): object_contents_note_payload(all, entries) = bytes {
+        Header::bytes_dec_eq.yes(object_contents_note_payload(all, entries), bytes, h)
+    }
+
+    // Object section-metric exactness proofs.
+    priv theorem codes_len_eq(ps: List<Placed>): codes(ps).len() = placed_code_len(ps) {
+        match ps {
+            [] => Refl(),
+            [p, ..rest] with (ih) => {
+                have l1 := len_append(p.gap(), p.code ++ codes(rest));
+                have l2 := len_append(p.code, codes(rest));
+                have lg: p.gap().len() = p.unused := len_replicate(p.unused, (0xcc: u8));
+                rw(codes, placed_code_len, l1, l2, lg, ih);
+                by omega
+            },
+        }
+    }
+
+    priv theorem placed_relas_len_eq(ps: List<Placed>): all_relas_of(ps).len() = placed_relas_len(ps) {
+        match ps {
+            [] => Refl(),
+            [p, ..rest] with (ih) => {
+                have la := len_append(p.relas, all_relas_of(rest));
+                rw(all_relas_of, placed_relas_len, la, ih);
+                Refl()
+            },
+        }
+    }
+
+    // `placed_relas_len(all.placed)` equals `all_relas(all).len()` without concatenating lists.
+    theorem object_relas_count_eq(all: Contents): all_relas(all).len() = placed_relas_len(all.placed) {
+        placed_relas_len_eq(all.placed)
+    }
+
+    priv theorem lines_with_size(o: Layout, g: Option<Routine>, at_, next: ℕ):
+        code_size(lines_with(o, g, at_, next)) = size_with(g)
+    {
+        match g {
+            None => Refl(),
+            Some(_) => stub_sized(_, _),
+        }
+    }
+
+    priv theorem export_lines_len(e: Export, o: Layout, at_: ℕ): bytes_of_lines(e.lines(o, at_)).len() = e.size() {
+        have sb := len_bytes_of_lines(e.lines(o, at_));
+        have sa := size_append(
+            lines_with(o, separate_guard(e.f, e.separate), at_, e.then(o, at_)),
+            lines_with(o, asking_guard(e), at_ + size_with(separate_guard(e.f, e.separate)), o.start(e.f)),
+        );
+        have s1 := lines_with_size(o, separate_guard(e.f, e.separate), at_, e.then(o, at_));
+        have s2 := lines_with_size(o, asking_guard(e), at_ + size_with(separate_guard(e.f, e.separate)), o.start(e.f));
+        rw(sb, Export::lines, sa, s1, s2);
+        Refl()
+    }
+
+    priv theorem all_stubs_len(o: Layout, entries: List<Header::ExportEntry>):
+        (at_: ℕ) → all_stubs(o, entries.map(λ e => e.export))(at_).len() = entries_stub_len(entries)
+    {
+        match entries {
+            [] => λ _ => Refl(),
+            [e, ..rest] with (ih) => λ at_ => {
+                have la := len_append(
+                    bytes_of_lines(e.export.lines(o, at_)),
+                    all_stubs(o, rest.map(λ x => x.export))(at_ + e.export.size()),
+                );
+                have l1 := export_lines_len(e.export, o, at_);
+                have l2 := ih(at_ + e.export.size());
+                rw(List::map, all_stubs, entries_stub_len, la, l1, l2);
+                Refl()
+            },
+        }
+    }
+
+    // `object_text_bytes` computes the exact byte length of `file_code` without concatenating code buffers.
+    theorem object_text_bytes_eq_file_code(all: Contents, entries: List<Header::ExportEntry>):
+        file_code(all, entries.map(λ e => e.export)).len() = object_text_bytes(all, entries)
+    {
+        have l1 := len_append(
+            code_of(all),
+            all_stubs(file_layout(all), entries.map(λ e => e.export))(code_of(all).len()),
+        );
+        have l2 := len_append(all.front(), codes(all.placed));
+        have lc := codes_len_eq(all.placed);
+        have ls := all_stubs_len(file_layout(all), entries)(code_of(all).len());
+        rw(file_code, object_text_bytes, l1, ls, code_of, l2, lc);
+        by omega
+    }
+}

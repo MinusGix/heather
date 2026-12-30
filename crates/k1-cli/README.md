@@ -182,12 +182,20 @@ header to `target`. The first build or run checks `lib/native`, which takes abou
 - The output names the processors that the code is for: every 64-bit x86 processor, on Linux.
 - An exported function can call others, and itself. The others are written into it, but for those that call themselves. If all in one would be too much for a proof, `heather build` keeps some
   functions apart, and `--report` says which and why. `register native` keeps a function apart in any case, for example because others call it, too.
-- The header says how many bytes of stack a function uses, unless it calls itself, since then that depends on the arguments.
+- The header gives a stack bound in bytes when the build can prove one. Recursion and calls to other objects can leave the bound unknown.
 - A list is passed as a pointer and a number of items. `NULL` is fine for an empty one. A `Bool` argument is a `uint64_t` that is 0 or 1.
 - A result with several constructors is a struct. Its `way` says which one it is, with names such as `memchr_None` and `memchr_Some` from the header.
 - C can't pass proofs. So before anything else the code tests the preconditions that it can, the proofs inside of a struct such as `struct Digit { value: u64, small: value < 10 }`, and that a buffer that changes has no byte in common with another one. If a test fails, the program stops there with an illegal instruction (`SIGILL`).
   What can't be tested, such as whether a buffer is as long as the caller says, is assumed. The output and the header list both, and if a proof can't be tested, the output says which field or function is the reason.
 - `--rust <file>` emits proved Edition 2024 Rust bindings (`pub mod raw` + safe/unsafe wrappers), `--archive <file>` packages the object into a proved GNU/SysV `.a` static archive, `--extern <name>[=<sym>]` leaves Heather callees as `SHN_UNDEF` / `R_X86_64_PLT32` references for multi-`.o` compositional linking, `--contract <file>` writes the proved System Contract, and `--note` embeds `.note.heather` metadata.
+  The imported routine must meet Heather's internal calling contract. A C prototype alone cannot establish that.
+  For example, see the [stack alignment of a call into zlib](../../docs/surveys/c-zlib-migration.md#a-separate-check-through-the-heather-compiler).
+  The object contract distinguishes `R_X86_64_PC32` references to constants
+  from `R_X86_64_PLT32` calls. The note gives `rela_pc32` and, when there
+  are such calls, `rela_plt32` and `imports=heather-internal`. The
+  `abi=sysv-amd64` line describes the exported interface. A stack
+  bound can be a byte count or `unknown`. Older notes used `recursive`
+  even when the build simply lacked a bound for a linked routine.
 - `--proof <file>` keeps the proof. It is a Heather module, and `heather check --root lib <file>` checks it again.
 - `--report` also says how well the optimizer did: a line for each function with the operations in a round of its loop before and after, what saved most and what is left, and three facts that would help most.
   `--report=sum` says all about one function: each step with the theorem behind it and its place in your file, each test that is gone since it always holds, and each fact that would make the code better, such as `(x + y) <= 255` for `(x + y) & 255`. After an `if` that tests a fact, it is known.

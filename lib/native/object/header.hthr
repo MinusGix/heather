@@ -58,7 +58,7 @@ namespace Native::Header {
     struct ExportEntry {
         export: Export,
         facts: Facts,
-        // Extra stack words below `facts.slots` (from `export_stack`), or `None` if recursive.
+        // Extra stack words below `facts.slots`, or `None` when no fixed bound is available.
         stack: Option<ℕ>,
         // One bit per source parameter from `GuardCode.tested` (`[]` if no guard).
         tested: List<Bool>,
@@ -774,6 +774,14 @@ namespace Native::Header {
         decl_of_entry_with(entry, res, st.params)
     }
 
+    // An object with imports uses resolve_ext, even for a nonrecursive caller.
+    fn stack_note(entry: ExportEntry) → List<u8> {
+        match entry.stack {
+            Some(below) => b"Uses " ++ (8 * (entry.facts.slots + below + 1)).decimal() ++ b" bytes of stack.",
+            None => b"No fixed stack bound was proved. Stack use can depend on the arguments or on linked code.",
+        }
+    }
+
     fn emit_doc_comment_with(entry: ExportEntry, has_struct: Bool, st: ParamState) → List<u8> {
         let e := entry.export;
         let f := e.f;
@@ -805,11 +813,6 @@ namespace Native::Header {
         } else {
             []
         };
-        let stack_note := match entry.stack {
-            Some(below) => b"Uses " ++ (8 * (entry.facts.slots + below + 1)).decimal() ++ b" bytes of stack.",
-            None =>
-                b"It calls itself, or something that it calls does. So the stack that it uses depends on the arguments.",
-        };
         let libc_notes := if is_libc(e.name) {
             [b"The C library has another `" ++ e.name ++ b"`. In a program with this one, nothing can use that one, and\n * the program needs -fno-builtin."]
         } else {
@@ -826,7 +829,7 @@ namespace Native::Header {
                 [b"Assumed about the caller, who has no proof of it:", ..assumed.map(λ a => b"  - " ++ a)],
         };
         let notes :=
-            [doc.signature] ++ change_notes ++ ref_notes ++ way_notes ++ [stack_note] ++ libc_notes ++ tested_notes ++ assumed_notes;
+            [doc.signature] ++ change_notes ++ ref_notes ++ way_notes ++ [stack_note(entry)] ++ libc_notes ++ tested_notes ++ assumed_notes;
         let comment_body := notes.flat_map(λ n => b" * " ++ escape_comment(n) ++ b"\n");
         b"\n/*\n" ++ comment_body ++ b" */\n"
     }

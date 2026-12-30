@@ -196,7 +196,7 @@ impl Wishes<'_> {
     /// What to ask for an object file with these functions.
     pub(super) fn questions(self, roots: &files::Roots, exports: &[Export<'_>], choice: &Choice) -> Result<Questions, String> {
         let mut library: Vec<&[&str]> = OBJECT.to_vec();
-        if self.want_contract || self.want_note { library.push(CONTRACT); }
+        if self.want_contract || self.want_note { library.push(OBJECT_CONTRACT); }
         if self.want_note { library.push(NOTE); }
         if self.archive_member.is_some() { library.extend(ARCHIVE); }
         if !self.externs.is_empty() { library.push(COMPOSE); }

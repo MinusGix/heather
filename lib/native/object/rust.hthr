@@ -524,11 +524,6 @@ namespace Native::Rust {
             [_, .._] => [b"Changes " ++ Header::join_bytes(changed, b" and ") ++ b"."],
         };
         let ref_notes := Header::by_ref_notes(doc.params);
-        let stack_note := match entry.stack {
-            Some(below) => b"Uses " ++ (8 * (entry.facts.slots + below + 1)).decimal() ++ b" bytes of stack.",
-            None =>
-                b"It calls itself, or something that it calls does. So the stack that it uses depends on the arguments.",
-        };
         let tested_notes := match tested {
             [] => [],
             [_, .._] =>
@@ -544,7 +539,8 @@ namespace Native::Rust {
                 ..claim_assumed.map(λ a => b"- " ++ a)
             ],
         };
-        let notes := [doc.signature, b""] ++ change_notes ++ ref_notes ++ [stack_note] ++ tested_notes ++ safety_notes;
+        let notes :=
+            [doc.signature, b""] ++ change_notes ++ ref_notes ++ [Header::stack_note(entry)] ++ tested_notes ++ safety_notes;
         doc_lines(notes)
     }
 

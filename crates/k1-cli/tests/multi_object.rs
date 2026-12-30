@@ -394,7 +394,7 @@ fn extern_with_header_rust_contract_and_note() {
         "--obj", "callee.o",
     ]);
 
-    at.beside(&[
+    let said = at.beside(&[
         "build", "caller.hthr",
         "--export", "compute",
         "--extern", "add_scaled",
@@ -408,6 +408,14 @@ fn extern_with_header_rust_contract_and_note() {
         "--archive", "libcaller.a",
         "--proof", "caller_proof.hthr",
     ]);
+    assert!(said.contains("calls through --extern meet Heather's internal calling contract"), "{said}");
+
+    // The caller has no recursion. The stack depth of an import belongs to the other object.
+    for path in ["caller.h", "caller.rs"] {
+        let text = at.read(path);
+        assert!(text.contains("No fixed stack bound was proved"), "{path}:\n{text}");
+        assert!(!text.contains("calls itself"), "{path}:\n{text}");
+    }
 
     // Proof file checks cleanly with 0 axioms and pins every requested artifact.
     assert!(at.beside(&["check", "caller_proof.hthr"]).contains("caller_proof.hthr: checked "));
@@ -431,9 +439,24 @@ fn extern_with_header_rust_contract_and_note() {
     let notes_out = run_stdout(&at, "readelf", &["-n", "caller.o"]);
     assert!(notes_out.contains("HEATHER"), "missing HEATHER note in:\n{notes_out}");
 
-    // Contract mentions `compute`.
+    // This caller refers both to its own offsets table and to other objects.
+    // Compare both reports to the relocations in the resulting ELF, by kind.
     let contract = at.read("caller.contract");
-    assert!(contract.contains("compute"), "unexpected contract:\n{contract}");
+    assert!(contract.contains("export compute: no fixed stack bound proved"), "{contract}");
+    assert!(contract.contains("[presumed] imports:") && contract.contains("internal calling contract"), "{contract}");
+    let file = fs::read(at.0.join("caller.o")).unwrap();
+    let object = String::from_utf8_lossy(&file);
+    assert!(object.contains("\nexport.compute=stack:unknown,"), "missing stack status");
+    assert!(object.contains("\nimports=heather-internal\n"), "missing import convention");
+    let relocs = run_stdout(&at, "readelf", &["-rW", "caller.o"]);
+    for kind in ["PC32", "PLT32"] {
+        let tag = format!("R_X86_64_{kind}");
+        let n = relocs.split_whitespace().filter(|field| *field == tag).count();
+        assert!(n > 0, "expected {tag} in:\n{relocs}");
+        assert!(contract.contains(&format!(" {n} {tag} reloc(s)")), "{contract}\n{relocs}");
+        let key = format!("rela_{}={n}", kind.to_lowercase());
+        assert!(object.contains(&format!("\n{key}\n")), "missing {key} in contract note");
+    }
 
     // Compile and run a real Rust Edition 2024 driver linked against `caller.o` + `callee.o`.
     at.write(

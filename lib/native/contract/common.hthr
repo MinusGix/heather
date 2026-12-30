@@ -1,0 +1,307 @@
+// Rendering and note encoding shared by object files and executable programs.
+// Both expose the same Native::Contract names to importing proofs.
+import std::core;
+import std::core::bool;
+import std::core::logic;
+import std::core::option;
+import std::num::nat;
+import std::num::nat::{ same_self };
+import std::data::bitvec::core;
+import std::data::bitvec::nat;
+import std::data::bytes;
+import std::data::list::equal;
+import std::data::list::flatten;
+import std::data::list::list;
+import std::data::list::mem;
+import std::data::list::pointwise;
+import std::text::decimal;
+import std::tactic::ground;
+import native::elf::note;
+import native::executable::format;
+import native::object::header;
+
+namespace Native::Contract {
+    // ## Epistemic basis taxonomy and contract representation
+
+    // How a contract clause is established:
+    // - `checked`: proved by Heather's compilation, ELF layout, or runtime startup/guard code
+    // - `standard`: backed by an external written specification (ELF64 gABI, SysV AMD64 psABI, Linux)
+    // - `presumed`: an irreducible host assumption neither standardized away nor testable at runtime
+    inductive Basis {
+        checked,
+        standard,
+        presumed,
+    }
+
+    namespace Basis {
+        fn tag(b: Basis) → List<u8> {
+            match b {
+                checked => b"[checked] ",
+                standard => b"[standard] ",
+                presumed => b"[presumed] ",
+            }
+        }
+    }
+
+    // One classified guarantee or host assumption in a System Contract.
+    struct Clause {
+        basis: Basis,
+        topic: List<u8>,
+        statement: List<u8>,
+    }
+
+    // Complete System Contract for one compiled artifact (`Standalone` executable or `.o` object).
+    struct Contract {
+        target: List<u8>,
+        clauses: List<Clause>,
+    }
+
+    // ## Deterministic text and hex formatting helpers
+
+    fn hex_digit(d: ℕ) → u8 {
+        match d {
+            0 => b'0',
+            1 => b'1',
+            2 => b'2',
+            3 => b'3',
+            4 => b'4',
+            5 => b'5',
+            6 => b'6',
+            7 => b'7',
+            8 => b'8',
+            9 => b'9',
+            10 => b'a',
+            11 => b'b',
+            12 => b'c',
+            13 => b'd',
+            14 => b'e',
+            _ => b'f',
+        }
+    }
+
+    fn hex_digits(n: ℕ) → List<u8> { if n < 16 { [hex_digit(n)] } else { hex_digits(n / 16) ++ [hex_digit(n % 16)] } }
+
+    fn hex(n: ℕ) → List<u8> { b"0x" ++ hex_digits(n) }
+
+    fn opt_item(cond: Bool, item: List<u8>) → List<List<u8>> { if cond { [item] } else { [] } }
+
+    fn join_nonempty(xs: List<List<u8>>, sep, empty: List<u8>) → List<u8> {
+        match xs {
+            [] => empty,
+            [_, .._] => Header::join_bytes(xs, sep),
+        }
+    }
+
+    fn bool_word(b: Bool) → List<u8> { if b { b"true" } else { b"false" } }
+
+    // Render one contract clause on its own line.
+    fn render_clause(c: Clause) → List<u8> {
+        b"  " ++ c.basis.tag() ++ c.topic ++ b": " ++ c.statement ++ b"\n"
+    }
+
+    // Deterministic plain-ASCII/UTF-8 human-readable renderer for `heather build --contract`.
+    fn render_contract(c: Contract) → List<u8> {
+        b"Heather System Contract (" ++ c.target ++ b"):\n" ++ c.clauses.flat_map(render_clause)
+    }
+
+    // ## Canonical `Elf::Note` builders (`HEATHER\0`, `NT_HEATHER_CONTRACT`, `NT_HEATHER_PROOF`)
+
+    // Contract note (`owner = b"HEATHER\0"`, `type = NT_HEATHER_CONTRACT = 1`).
+    fn contract_note(payload: List<u8>) → Elf::Note {
+        Elf::Note::mk(Elf::Note::HEATHER_NOTE_NAME, Elf::Note::NT_HEATHER_CONTRACT, payload)
+    }
+
+    // Pre-emission proof-receipt digest note (`owner = b"HEATHER\0"`, `type = NT_HEATHER_PROOF = 2`).
+    // Cycle-free by construction: `digest` commits to source + spec inputs prior to binary emission
+    // and never hashes the generated `proof.hthr`.
+    fn proof_note(digest: List<u8>) → Elf::Note {
+        Elf::Note::mk(Elf::Note::HEATHER_NOTE_NAME, Elf::Note::NT_HEATHER_PROOF, digest)
+    }
+
+    // Assemble Heather's canonical note list (`[contract_note]` or `[contract_note, proof_note]`).
+    fn heather_notes(contract_payload: List<u8>, proof_digest: Option<List<u8>>) → List<Elf::Note> {
+        match proof_digest {
+            None => [contract_note(contract_payload)],
+            Some(digest) => [contract_note(contract_payload), proof_note(digest)],
+        }
+    }
+
+    // Length bound precondition for an optional proof digest (`< 2^32` when present).
+    fn digest_fits(proof_digest: Option<List<u8>>) → Sort {
+        match proof_digest {
+            None => Unit,
+            Some(digest) => digest.len() < 2 ^ 32,
+        }
+    }
+
+    // True iff `notes` (at 4-byte gABI alignment) fit after `header_bytes` inside page 0 (`0..4096`).
+    fn notes_fit_in_page0(header_bytes: ℕ, notes: List<Elf::Note>) → Bool {
+        Nat::le_bool(header_bytes + Elf::Note::notes_wire_len(4, notes), Elf::page)
+    }
+
+    // ## Proved note fit, wire-length bound, round-trip, and contract soundness theorems
+
+    priv theorem div_256_lt(x, b: ℕ, h: x < b * 256): x / 256 < b {
+        have dm := div_mul_add_mod(x, 256);
+        by omega
+    }
+
+    // Any natural number `< 2^32` fits in an unsigned 4-byte little-endian `Elf64_Nhdr` field.
+    theorem fits_4_of_lt(n: ℕ, h: n < 2 ^ 32): Bytes::fits(4)(n) = true {
+        have q1: n / 256 < 16777216 := div_256_lt(n, 16777216, by omega);
+        have q2: (n / 256) / 256 < 65536 := div_256_lt(n / 256, 65536, by omega);
+        have q3: ((n / 256) / 256) / 256 < 256 := div_256_lt((n / 256) / 256, 256, by omega);
+        have q4: (((n / 256) / 256) / 256) / 256 = 0 := div_of_lt(((n / 256) / 256) / 256, 256, q3);
+        have step: Bytes::fits(4)(n) = Nat::eq_bool((((n / 256) / 256) / 256) / 256, 0) := Refl();
+        rw(step, q4);
+        Refl()
+    }
+
+    // Every contract note whose payload is `< 2^32` bytes fits in `Elf64_Nhdr`.
+    theorem contract_note_fits(payload: List<u8>, h: payload.len() < 2 ^ 32):
+        Elf::Note::note_fits(contract_note(payload)) = true
+    {
+        have f_desc: Bytes::fits(4)(payload.len()) = true := fits_4_of_lt(payload.len(), h);
+        have step: Elf::Note::note_fits(contract_note(payload)) = (true && Bytes::fits(4)(payload.len()) && true) :=
+            Refl();
+        rw(step, f_desc);
+        Refl()
+    }
+
+    // Every proof-receipt note whose digest is `< 2^32` bytes fits in `Elf64_Nhdr`.
+    theorem proof_note_fits(digest: List<u8>, h: digest.len() < 2 ^ 32):
+        Elf::Note::note_fits(proof_note(digest)) = true
+    {
+        have f_desc: Bytes::fits(4)(digest.len()) = true := fits_4_of_lt(digest.len(), h);
+        have step: Elf::Note::note_fits(proof_note(digest)) = (true && Bytes::fits(4)(digest.len()) && true) := Refl();
+        rw(step, f_desc);
+        Refl()
+    }
+
+    theorem heather_notes_all_fit(
+        payload: List<u8>, digest: Option<List<u8>>,
+        hp: payload.len() < 2 ^ 32, hd: digest_fits(digest),
+    ): Elf::Note::all_fit(heather_notes(payload, digest)) = true {
+        have fc := contract_note_fits(payload, hp);
+        match digest generalizing (hd) {
+            None => { rw(heather_notes, Elf::Note::all_fit, fc); Refl() },
+            Some(d) => {
+                have fd := proof_note_fits(d, hd);
+                rw(heather_notes, Elf::Note::all_fit, fc, fd);
+                Refl()
+            },
+        }
+    }
+
+    // Complete wire round-trip under arbitrary gABI alignment (`raw_align = 4` or `8`).
+    theorem heather_notes_roundtrip_aligned(
+        raw_align: ℕ, payload: List<u8>, digest: Option<List<u8>>,
+        hp: payload.len() < 2 ^ 32, hd: digest_fits(digest),
+    ):
+        Elf::Note::read_notes(raw_align, Elf::Note::write_notes(raw_align, heather_notes(payload, digest)))
+        = Some(heather_notes(payload, digest))
+    {
+        Elf::Note::read_write_notes(
+            raw_align,
+            heather_notes(payload, digest),
+            heather_notes_all_fit(payload, digest, hp, hd),
+        )
+    }
+
+    // Canonical 4-byte-aligned `PT_NOTE` / `SHT_NOTE` round-trip for Heather contract (+ optional proof) notes.
+    theorem heather_notes_roundtrip(
+        payload: List<u8>, digest: Option<List<u8>>,
+        hp: payload.len() < 2 ^ 32, hd: digest_fits(digest),
+    ):
+        Elf::Note::read_notes(4, Elf::Note::write_notes(4, heather_notes(payload, digest)))
+        = Some(heather_notes(payload, digest))
+    {
+        heather_notes_roundtrip_aligned(4, payload, digest, hp, hd)
+    }
+
+    priv theorem pad_len_lt(n, a: ℕ, pos: 0 < a): Elf::Note::pad_len(n, a) < a {
+        rw(Elf::Note::pad_len);
+        match h: Nat::eq_bool(n % a, 0) {
+            true => by omega,
+            false => {
+                have ml := std::num::nat::mod_lt(n, a, pos);
+                have nz: ¬(n % a = 0) := λ z => { rw(z, same_self(0)) in h; impossible_tf(h) };
+                by omega
+            },
+        }
+    }
+
+    priv theorem align_up_4_le(n: ℕ): Elf::Note::align_up(n, 4) <= n + 3 {
+        have p := pad_len_lt(n, 4, by omega);
+        rw(Elf::Note::align_up);
+        by omega
+    }
+
+    // Wire-size upper bound for a 4-byte-aligned Heather note: 12-byte header + 8-byte `"HEATHER\0"`
+    // (`20` bytes, already 4-byte aligned) + descriptor + at most 3 bytes of trailing alignment pad.
+    theorem contract_note_wire_len_4(payload: List<u8>):
+        Elf::Note::write_note(4, contract_note(payload)).len() <= 23 + payload.len()
+    {
+        have wl := Elf::Note::write_note_len(4, contract_note(payload));
+        have step: Elf::Note::note_wire_len(4, contract_note(payload)) = Elf::Note::align_up(20 + payload.len(), 4) :=
+            Refl();
+        have bd := align_up_4_le(20 + payload.len());
+        rw(wl, step);
+        by omega
+    }
+
+    theorem proof_note_wire_len_4(digest: List<u8>):
+        Elf::Note::write_note(4, proof_note(digest)).len() <= 23 + digest.len()
+    {
+        have wl := Elf::Note::write_note_len(4, proof_note(digest));
+        have step: Elf::Note::note_wire_len(4, proof_note(digest)) = Elf::Note::align_up(20 + digest.len(), 4) :=
+            Refl();
+        have bd := align_up_4_le(20 + digest.len());
+        rw(wl, step);
+        by omega
+    }
+
+    // Combined 4-byte-aligned wire-size upper bound for `heather_notes(payload, digest)`.
+    theorem heather_notes_wire_len_4_bound(payload: List<u8>, digest: Option<List<u8>>):
+        Elf::Note::write_notes(4, heather_notes(payload, digest)).len()
+        <= 23 + payload.len() + match digest {
+            None => 0,
+            Some(d) => 23 + d.len(),
+        }
+    {
+        have bc := contract_note_wire_len_4(payload);
+        match digest {
+            None => {
+                have eq1: Elf::Note::write_notes(4, heather_notes(payload, None))
+                    = Elf::Note::write_note(4, contract_note(payload)) ++ []
+                    := Refl();
+                have an := append_nil(Elf::Note::write_note(4, contract_note(payload)));
+                rw(eq1, an);
+                by omega
+            },
+            Some(d) => {
+                have bd := proof_note_wire_len_4(d);
+                let nc := Elf::Note::write_note(4, contract_note(payload));
+                let nd := Elf::Note::write_note(4, proof_note(d));
+                have eq1: Elf::Note::write_notes(4, heather_notes(payload, Some(d))) = nc ++ (nd ++ []) := Refl();
+                have an := append_nil(nd);
+                have la := len_append(nc, nd);
+                rw(eq1, an, la);
+                by omega
+            },
+        }
+    }
+
+    // Page-0 placement bound: whenever `header_bytes` plus the linear note size bound is `<= 4096`,
+    // the encoded `PT_NOTE` payload fits inside page 0 with zero extra pages.
+    theorem heather_notes_fit_page0_of_bounds(
+        header_bytes: ℕ, payload: List<u8>, digest: Option<List<u8>>,
+        fits: header_bytes + 23 + payload.len() + match digest {
+            None => 0,
+            Some(d) => 23 + d.len(),
+        } <= Elf::page,
+    ): header_bytes + Elf::Note::write_notes(4, heather_notes(payload, digest)).len() <= Elf::page {
+        have bd := heather_notes_wire_len_4_bound(payload, digest);
+        by omega
+    }
+}

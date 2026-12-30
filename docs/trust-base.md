@@ -347,8 +347,17 @@ processor and the system, and on these:
   Nothing is assumed about a file that `Elf::read` refuses. That these assumptions *can* hold for every file that we
   write is proved (`can_be_linked`, `can_be_linked_extended`). Multi-`.o` builds (`--extern`) prove `Elf::ExportedWithExterns` and compose with proved callee objects via `Elf::compose_exported` ([`compose.hthr`](../lib/native/object/compose.hthr)) using zero axioms; static archives (`--archive`) prove `ArchiveSound` ([`archive/write.hthr`](../lib/native/archive/write.hthr)). That your linker meets them is not. Four of them were tried.
 - **The processor has `cmov` and `sse2`** ([`target.hthr`](../lib/native/machine/target.hthr)), which every 64-bit x86-64 processor has (x86-64-v1 baseline). The model names those features explicitly, so the theorem asks for them (`Loaded`). Standalone programs (`heather build` and `heather run`) also require `syscall` in long mode ([`Start.hthr`](../lib/x86/Thread/Start.hthr)).
-- **The caller follows the C convention of Linux**, leaves enough room on the stack (the header says how much, except for functions that call themselves; routine prologues with frames > 4096 bytes probe every 4 KiB page via `or byte ptr [rsp], 0`), and passes
+- **The caller follows the C convention of Linux**, leaves enough room on the stack and passes
   buffers that are as long as it says. The buffers can be read, and written if the function changes them, and don't contain the function's own part of the stack or its code.
+  The header reports the bound when known. Recursion or `--extern` can leave it unknown.
+  Routine prologues with frames larger than 4096 bytes probe every 4 KiB page via `or byte ptr [rsp], 0`.
+  A call to a symbol imported with `--extern` uses Heather's internal convention.
+  The [zlib example](surveys/c-zlib-migration.md#a-separate-check-through-the-heather-compiler)
+  checks the actual callee against that convention, including the stack it sees.
+  In a relocatable object's system contract the System V interface describes
+  calls *into* the exports. For calls *out* to other objects, the import
+  clause records the separate obligation. A proof that the contract renders
+  to particular bytes does not itself discharge that obligation.
 - **What the header lists as assumed holds.** Preconditions, and proofs inside of arguments, that code can decide are tested at each call, and so is that a buffer that changes has
   no byte in common with another one. The theorem covers these tests. [Who makes sure of a precondition](native/compiler-design.md#who-makes-sure-of-a-precondition) has an example of each kind.
 - **The C or Rust compiler follows the C99 / Rust `#[repr(C)]` and System V AMD64 ABI.** Heather itself writes both the C99 `.h` header ([`header.hthr`](../lib/native/object/header.hthr)) and Edition 2024 Rust bindings (`--rust`, [`rust.hthr`](../lib/native/object/rust.hthr)), pins their bytes in `--proof` (`header_right`, `rust_right`), and proves `header_abi_sound` ([`c_abi/sound.hthr`](../lib/native/c_abi/sound.hthr)) and `rust_abi_sound` ([`c_abi/rust.hthr`](../lib/native/c_abi/rust.hthr)) showing every emitted declaration lowers under ISO C99 / Rust `#[repr(C)]` layout and System V AMD64 psABI §3.2.3 rules to `Native::plain_convention` (and safe Rust wrappers are emitted only when no unguarded preconditions remain). Rust CLI code only supplies source names/signatures and constructor names in `header_entries`, and integration tests cross-check real `cc`/`c++`/`rustc` compilers (see [ELF object files and executables](native/elf-design.md)).

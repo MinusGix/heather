@@ -350,7 +350,13 @@ fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], ou
         if let Some(path) = path { staged.push(Stage::write(path, bytes)?) }
     }
     publish(staged)?;
-    if out.report != Reporting::Json { println!("{}\nwrote {} (export {})", native::report(&made, names.len()), written.join(", "), names.join(", ")) }
+    if out.report != Reporting::Json {
+        println!("{}", native::report(&made, names.len()));
+        if !out.externs.is_empty() {
+            println!("The proof assumes that calls through --extern meet Heather's internal calling contract. A C declaration alone cannot establish this.");
+        }
+        println!("wrote {} (export {})", written.join(", "), names.join(", "));
+    }
     let (reports, failed): (Vec<_>, Vec<_>) = made.reports.into_iter().partition(Result::is_ok);
     let reports: Vec<_> = reports.into_iter().flatten().collect();
     for why in failed.into_iter().filter_map(Result::err) { eprintln!("{why}") }
