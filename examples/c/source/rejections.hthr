@@ -48,4 +48,10 @@ namespace C::Source {
     theorem directive: read(b"f", b"unsigned f(void) {\n#define X 7\nreturn 2; }") = None { Refl() }
 
     theorem attribute: read(b"f", b"unsigned __attribute__((noinline)) f(void) {return 1;}") = None { Refl() }
+
+    theorem no_mixed_typedef: read(b"f", b"uint32_t int f(void) {return 1;}") = None { Refl() }
+
+    theorem no_repeated_int: read(b"f", b"unsigned int int f(void) {return 1;}") = None { Refl() }
+
+    theorem no_signed_add: read(b"f", b"unsigned f(void) {return (1 << 3) + 1;}") = None { Refl() }
 }

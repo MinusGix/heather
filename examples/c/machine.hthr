@@ -59,6 +59,7 @@ namespace C {
         mul,
         quot,
         xor,
+        bor,
     }
 
     inductive Expr(s: Scope): ℕ → Sort {
@@ -70,6 +71,7 @@ namespace C {
         popcountll(x: Expr(s, 64)): Expr(s, 32),
         binary(w: ℕ, op: Op, a, b: Expr(s, w)): Expr(s, w),
         shift_right(w, k: ℕ, x: Expr(s, w), count: Expr(s, k)): Expr(s, w),
+        shift_left(w, k: ℕ, signed: Bool, x: Expr(s, w), count: Expr(s, k)): Expr(s, w),
     }
 
     inductive Test(s: Scope) {
@@ -117,6 +119,7 @@ namespace C {
         uninitialized(slot: ℕ),
         division_by_zero,
         bad_shift(width, count: ℕ),
+        signed_shift(width, value, count: ℕ),
         bad_label(pc: ℕ),
     }
 
@@ -127,6 +130,7 @@ namespace C {
             mul => Ok(x * y),
             quot => if y = 0 { Err(Fault::division_by_zero) } else { Ok(x / y) },
             xor => Ok(x ⊕ y),
+            bor => Ok(x.bor(y)),
         }
     }
 
@@ -151,6 +155,21 @@ namespace C {
     // GNU / Clang __builtin_popcountll returns an int, including on zero.
     // The result is in [0,64], hence representable in signed int.
     fn population(x: u64) → u32 { BitVec::of_nat(x.count_ones()) }
+
+    // C17 6.5.7. Check the promoted left operand's type, even when
+    // the return type is unsigned. A negative left operand also fails
+    // the signed bound since its high bit is set.
+    fn left_shift({ w: ℕ }, x: BitVec(w), n: ℕ, signed: Bool) → Result<BitVec(w), Fault> {
+        if n < w {
+            if signed {
+                if 2 ^ n * x.to_nat() < 2 ^ (w - 1) { Ok(x.shift_left(n)) } else { Err(Fault::signed_shift(w, x.to_nat(), n)) }
+            } else {
+                Ok(x.shift_left(n))
+            }
+        } else {
+            Err(Fault::bad_shift(w, n))
+        }
+    }
 
     fn Expr::evaluate({ s: Scope }, { w: ℕ }, x: Expr(s, w), args: Reads(s), env: s.Env()) → Result<BitVec(w), Fault> {
         match x {
@@ -182,6 +201,11 @@ namespace C {
                 let count: BitVec(k) <- right;
                 let n := count.to_nat();
                 if n < w { Ok(x.shift_right(n)) } else { Err(Fault::bad_shift(w, n)) }
+            },
+            shift_left(w, k, signed, _, _) with (left, right) => {
+                let x: BitVec(w) <- left;
+                let count: BitVec(k) <- right;
+                left_shift(x, count.to_nat(), signed)
             },
         }
     }

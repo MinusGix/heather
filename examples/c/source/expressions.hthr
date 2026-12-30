@@ -24,7 +24,10 @@ namespace C::Source {
         }
     }
 
-    fn word_type(env: Types) → Parser<Text, ℕ> { Parser::recognize(width(env), "an unsigned type") }
+    fn word_type(env: Types) → Parser<Text, ℕ> {
+        let direct := symbol(b"unsigned").then(symbol(b"int").optional()).map(λ _ => 32);
+        direct.or(Parser::recognize(width(env), "an unsigned type"))
+    }
 
     fn reserved → List<Text> {
         [b"return", b"for", b"while", b"if", b"else", b"const", b"auto", b"break", b"case", b"char",
@@ -120,11 +123,12 @@ namespace C::Source {
         Parser::recursive(λ p => {
             let mul := chain(unary(env, p), [b"*", b"/"]);
             let add := chain(mul, [b"+", b"-"]);
-            let shift := chain(add, [b">>"]);
+            let shift := chain(add, [b">>", b"<<"]);
             let rel := chain(shift, [b"<"]);
             let eq := chain(rel, [b"==", b"!="]);
             let xor := chain(eq, [b"^"]);
-            let both := chain(xor, [b"&&"]);
+            let bor := chain(xor, [b"|"]);
+            let both := chain(bor, [b"&&"]);
             chain(both, [b"||"])
         })
     }

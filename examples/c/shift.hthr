@@ -1,0 +1,62 @@
+// ISO C17 6.5.7. These are the two defined cases of left shift,
+// after integer promotion. The count is checked before shifting.
+import self::machine;
+import std::data::bitvec::shift_nat;
+import std::core::result;
+import std::num::nat;
+
+namespace C {
+    theorem signed_left_shift({ w: ℕ }, x: BitVec(w), n: ℕ, count: n < w, fits: 2 ^ n * x.to_nat() < 2 ^ (w - 1)):
+        left_shift(x, n, true) = Ok(x.shift_left(n)) ∧ x.shift_left(n).to_nat() = 2 ^ n * x.to_nat()
+    {
+        let value := 2 ^ n * x.to_nat();
+        have run: left_shift(x, n, true) = (if Nat::le_bool(Succ(n), w) {
+            if Nat::le_bool(Succ(value), 2 ^ (w - 1)) { Ok(x.shift_left(n)) } else { Err(Fault::signed_shift(w, x.to_nat(), n)) }
+        } else {
+            Err(Fault::bad_shift(w, n))
+        }) := Refl();
+        rw(leb_true(count), leb_true(fits)) in run;
+        have room := pow_le_pow_r(2, w - 1, w, self_succ(1), sub_le(w, 1));
+        ⟨run, BitVec::to_nat_shift_left(w, x, n, lt_of_lt_of_le(fits, room))⟩
+    }
+
+    theorem unsigned_left_shift({ w: ℕ }, x: BitVec(w), n: ℕ, count: n < w):
+        left_shift(x, n, false) = Ok(x.shift_left(n)) ∧ x.shift_left(n).to_nat() = (2 ^ n * x.to_nat()) % 2 ^ w
+    {
+        have run: left_shift(x, n, false) = (if Nat::le_bool(Succ(n), w) { Ok(x.shift_left(n)) } else { Err(Fault::bad_shift(w, n)) }) :=
+            Refl();
+        rw(leb_true(count)) in run;
+        ⟨run, BitVec::to_nat_shift_left_mod(w, x, n)⟩
+    }
+
+    theorem signed_shift_overflow(
+        { w: ℕ }, x: BitVec(w), n: ℕ,
+        count: n < w,
+        large: 2 ^ (w - 1) <= 2 ^ n * x.to_nat(),
+    ): left_shift(x, n, true) = Err(Fault::signed_shift(w, x.to_nat(), n)) {
+        let value := 2 ^ n * x.to_nat();
+        have run: left_shift(x, n, true) = (if Nat::le_bool(Succ(n), w) {
+            if Nat::le_bool(Succ(value), 2 ^ (w - 1)) { Ok(x.shift_left(n)) } else { Err(Fault::signed_shift(w, x.to_nat(), n)) }
+        } else {
+            Err(Fault::bad_shift(w, n))
+        }) := Refl();
+        rw(leb_true(count), leb_false(nat_lift_le(_, _, large))) in run;
+        run
+    }
+
+    theorem shift_outside(
+        { w: ℕ }, x: BitVec(w), n: ℕ, signed: Bool,
+        large: w <= n,
+    ): left_shift(x, n, signed) = Err(Fault::bad_shift(w, n)) {
+        let branch: Bool → Result<BitVec(w), Fault> := λ (b: Bool) => if b {
+            if signed {
+                if 2 ^ n * x.to_nat() < 2 ^ (w - 1) { Ok(x.shift_left(n)) } else { Err(Fault::signed_shift(w, x.to_nat(), n)) }
+            } else {
+                Ok(x.shift_left(n))
+            }
+        } else {
+            Err(Fault::bad_shift(w, n))
+        };
+        cong_fn(branch, leb_false(nat_lift_le(_, _, large)))
+    }
+}

@@ -13,10 +13,11 @@ from dataclasses import dataclass
 
 from compile_commands import Compilation, DIALECTS, Unsupported, profile
 from contracts import CONTRACTS, environment, verification
+from shapes import features
 
 TARGETS = {"linux": "x86_64-pc-linux-gnu", "windows": "x86_64-pc-windows-msvc",
            "mingw": "x86_64-w64-windows-gnu"}
-OPS = {"+": "add", "-": "sub", "*": "mul", "/": "quot", "^": "xor"}
+OPS = {"+": "add", "-": "sub", "*": "mul", "/": "quot", "^": "xor", "|": "bor"}
 
 
 def span(node):
@@ -115,7 +116,9 @@ def literal(w, n):
     return Word(w, Call("Expr::literal", (w, n)))
 
 
-def binary(node, w, op, a, b):
+def binary(node, w, op, a, b, signed=False):
+    if op == "<<" and w == a.width:
+        return Word(w, Call("Expr::shift_left", (w, b.width, str(signed).lower(), a.term, b.term)))
     if op == ">>" and w == a.width:
         # C promotes each operand separately. There is no common width here.
         return Word(w, Call("Expr::shift_right", (w, b.width, a.term, b.term)))
@@ -224,7 +227,7 @@ class Reader:
                 return x
             if cast in ("IntegralCast", "NoOp"):
                 # Magnitudes of promoted bytes/shorts fit in signed int. We
-                # still refuse signed arithmetic and all other signed casts.
+                # still refuse all other signed casts.
                 if ty == "int" and x.width < 32:
                     return x.convert(32)
                 return x.convert(self.width(node))
@@ -252,7 +255,10 @@ class Reader:
             return Word(32, Call("Expr::popcountll", (x.term,)))
         if kind == "BinaryOperator":
             a, b = children(node, 2)
-            return binary(node, self.width(node), node["opcode"], self.expr(a), self.expr(b))
+            op = node["opcode"]
+            signed = op in ("<<", "|") and ty in self.signed
+            w = self.signed[ty] if signed else self.width(node)
+            return binary(node, w, op, self.expr(a), self.expr(b), signed)
         refuse(node, "expected a side-effect-free integer expression")
 
     def test(self, node):
@@ -518,11 +524,13 @@ class Reader:
         """List scalar graphs and, when bytes are available, memory candidates."""
         rows = []
         for d in self.decls:
-            if (d["kind"] != "FunctionDecl" or "includedFrom" in d.get("loc", {})
-                    or not any(n["kind"] == "CompoundStmt" for n in d.get("inner", []))):
+            if d["kind"] != "FunctionDecl" or "includedFrom" in d.get("loc", {}):
+                continue
+            body = next((n for n in d.get("inner", []) if n["kind"] == "CompoundStmt"), None)
+            if body is None:
                 continue
             name = d["name"]
-            row = {"function": name, "definition": span(d)}
+            row = {"function": name, "definition": span(d), "features": features(body)}
             try:
                 bodies = self.program(name)
                 row["dependencies"] = list(bodies)[:-1]
@@ -545,20 +553,23 @@ def clang_command(target, std):
     return [os.environ.get("CLANG", "clang"), "--target=" + TARGETS[target], "-std=" + std, *flags]
 
 
-def invoke(cmd, data=None, cwd=None):
+def invoke(cmd, data=None, cwd=None, *, diagnostics=None):
     p = subprocess.run(cmd, input=data, cwd=cwd, capture_output=True, timeout=90)
+    if diagnostics is not None:
+        diagnostics["parse_diagnostics"] = p.stderr.decode(errors="replace")
     if p.returncode:
         raise Unsupported(p.stderr.decode(errors="replace").strip() or f"{cmd[0]} exited {p.returncode}")
     return p.stdout
 
 
-def translation_unit(path, target="linux", std="c17", flags=(), receipt=None, save_input=None, build=None):
-    """Name the precise byte stream given to the parser, including real GCC .i files."""
+def preprocess(path, target, std, flags, receipt, build):
+    """Keep the precise input even when the host parser cannot read the whole file."""
     driver = clang_command(target, std)
     source = path.read_bytes()
     if build:
         cpp = build.cpp
         expanded = invoke(cpp, cwd=build.directory)
+        driver.extend(build.language_flags)
     elif path.suffix == ".i":
         if flags:
             raise Unsupported("the .i input has already been preprocessed")
@@ -567,19 +578,36 @@ def translation_unit(path, target="linux", std="c17", flags=(), receipt=None, sa
     else:
         cpp = [*driver, "-Werror", *flags, "-E", "-x", "c", "--", str(path.resolve())]
         expanded = invoke(cpp)
-    frontend = [*driver, "-Werror", "-Wuninitialized", "-Wvla", "-Xclang", "-ast-dump=json",
-                "-fsyntax-only", "-x", "cpp-output", "-"]
-    tree = json.loads(invoke(frontend, expanded))
     if receipt is not None:
         receipt.update({"source": str(path.resolve()), "source_sha256": sha256(source),
                         "target": TARGETS[target], "std": std, "directory": str(Path.cwd()),
-                        "preprocess": cpp, "input_sha256": sha256(expanded),
-                        "clang_version": invoke([driver[0], "--version"]).decode().splitlines()[0],
-                        "parse": frontend})
+                        "preprocess": cpp, "input_sha256": sha256(expanded)})
         if build:
             receipt["build"] = {"entry": build.entry, "directory": str(build.directory),
                                 "arguments": build.argv, "probe": build.probe,
                                 "version": invoke([cpp[0], "--version"]).decode().splitlines()[0]}
+    return driver, expanded
+
+
+def frontend_args(driver, *, dump=True, warnings=("-Werror", "-Wuninitialized", "-Wvla")):
+    extra = ["-Xclang", "-ast-dump=json"] if dump else []
+    return [*driver, *warnings, *extra, "-fsyntax-only", "-x", "cpp-output", "-"]
+
+
+def translation_unit(path, target="linux", std="c17", flags=(), receipt=None, save_input=None, build=None,
+                     *, build_warnings=False):
+    driver, expanded = preprocess(path, target, std, flags, receipt, build)
+    if build_warnings:
+        if build is None or receipt is None:
+            raise Unsupported("inventory with build warnings requires a compilation entry and a receipt")
+        warnings = [a for a in build.cpp if a.startswith(("-W", "-pedantic"))]
+        frontend = frontend_args(driver, warnings=warnings)
+    else:
+        frontend = frontend_args(driver)
+    if receipt is not None:
+        receipt.update({"clang_version": invoke([driver[0], "--version"]).decode().splitlines()[0],
+                        "parse": frontend})
+    tree = json.loads(invoke(frontend, expanded, diagnostics=receipt if build_warnings else None))
     if save_input:
         save_input.write_bytes(expanded)
     return tree, expanded

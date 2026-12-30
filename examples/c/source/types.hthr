@@ -1,6 +1,6 @@
-// The only signed data here are nonnegative literals, promoted bytes and
-// shorts, and population counts. All fit before the conversion. Reject an
-// operation whose result would need signed arithmetic.
+// Signed values start as nonnegative literals, promoted bytes and shorts,
+// or population counts. Bitwise OR keeps them nonnegative. Left shift
+// checks the signed result before any conversion to unsigned.
 export import self::bindings;
 import std::core::comp_eq;
 
@@ -45,10 +45,13 @@ namespace C::Source {
         } else {
             let l <- a.word();
             let r <- b.word();
-            if op == b">>" {
+            if op == b">>" || op == b"<<" {
                 let w := Nat::max(32, l.w);
                 let k := Nat::max(32, r.w);
-                if l.unsigned_at(w) {
+                if op == b"<<" {
+                    let signed := ! l.unsigned_at(w);
+                    Some(Part::value(Value::mk(w, signed, Expr::shift_left(w, k, signed, l.at_width(w), r.at_width(k)))))
+                } else if l.unsigned_at(w) {
                     Some(Part::value(Value::mk(w, false, Expr::shift_right(w, k, l.at_width(w), r.at_width(k)))))
                 } else {
                     None
@@ -63,6 +66,9 @@ namespace C::Source {
                     Some(Part::test(Test::equal(w, x, y)))
                 } else if op == b"!=" {
                     Some(Part::test(Test::neg(Test::equal(w, x, y))))
+                } else if op == b"|" {
+                    let signed := ! (l.unsigned_at(w) || r.unsigned_at(w));
+                    Some(Part::value(Value::mk(w, signed, Expr::binary(w, Op::bor, x, y))))
                 } else if l.unsigned_at(w) || r.unsigned_at(w) {
                     let kind <- operation(op);
                     Some(Part::value(Value::mk(w, false, Expr::binary(w, kind, x, y))))

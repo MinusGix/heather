@@ -14,6 +14,12 @@ import shutil
 
 
 DIALECTS = ("c99", "gnu99", "c11", "gnu11", "c17", "gnu17", "c23", "gnu23")
+TARGET_FLAGS = ("--target=x86_64-pc-linux-gnu", "--target=x86_64-w64-windows-gnu")
+# These options affect interpretation of the result of preprocessing.
+# Keep them on both invocations. The reader still models only its own
+# restricted arithmetic and memory accesses.
+LANGUAGE_FLAGS = ("-fvisibility=hidden", "-fvisibility=default", "-ffreestanding", "-fno-builtin",
+                  "-fno-strict-aliasing", "-fwrapv", "-fno-strict-overflow")
 
 
 class Unsupported(ValueError):
@@ -79,13 +85,14 @@ def preprocess(cwd, argv, source, driver):
                 cmd.extend([a, value])
         elif a.startswith("@"):
             cmd.extend(includes(cwd, a))
-        elif a.startswith("-std=") and a[5:] in DIALECTS:
+        elif (a.startswith("-std=") and a[5:] in DIALECTS) or a in TARGET_FLAGS or a.startswith("--sysroot="):
             mode.append(a)
             cmd.append(a)
-        elif (a.startswith(("-D", "-U", "-I", "--sysroot=")) or re.fullmatch(r"-O([0-3gsz]|fast)?", a)
+        elif (a.startswith(("-D", "-U", "-I")) or re.fullmatch(r"-O([0-3gsz]|fast)?", a)
+              or a in LANGUAGE_FLAGS
               or a in ("-g", "-Wall", "-Wextra", "-Werror", "-pedantic", "-pedantic-errors",
-                       "-fpic", "-fPIC", "-fpie", "-fPIE", "-pthread", "-fno-strict-aliasing",
-                       "-fwrapv", "-fno-strict-overflow", "-fsemantic-interposition", "-fno-builtin", "-ffreestanding")):
+                       "-Wstrict-prototypes", "-Wno-unused-parameter", "-Wno-error=incompatible-pointer-types",
+                       "-fpic", "-fPIC", "-fpie", "-fPIE", "-pthread", "-fsemantic-interposition")):
             cmd.append(a)
         elif not a.startswith("-") and (cwd / a).resolve() == source and a.endswith(".c"):
             inputs.append(a)
@@ -104,6 +111,10 @@ class Compilation:
     argv: list[str]
     cpp: list[str]
     probe: list[str]
+
+    @property
+    def language_flags(self):
+        return [flag for flag in self.cpp if flag in LANGUAGE_FLAGS]
 
     @staticmethod
     def source(i, row):
