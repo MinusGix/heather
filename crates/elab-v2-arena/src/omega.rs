@@ -167,30 +167,59 @@ impl Module {
         Ok(())
     }
 
-    /// Reconstruct one deterministic generated installation.
+    /// Reconstruct one deterministic generated installation directly into the
+    /// fast kernel arena, deferring reference-draft sync until a tactic runs.
     pub(super) fn load_support(&mut self, name: &str) -> Result<Vec<Checked>> {
         let mut state = self.tactics.take().unwrap_or_default();
-        self.sync_tactics_env(&mut state)?;
-        match name {
-            "#nat/0" if state.omega.is_none() => Self::stage(&mut state, true, false)?,
-            "#acc/0" if state.decreases.is_none() && state.omega.is_some() =>
-                Self::stage(&mut state, false, true)?,
-            _ => return Err("unexpected installation".into()),
-        }
+        let first = u32::try_from(self.count).map_err(|_| k::Error::Overflow)?;
         let mut batch = Vec::new();
-        let first = self.count as u32;
-        for d in state.pending.drain(..) {
-            if let k::Decl::IndBlock(b) = d {
-                let block = decreases::import_ind_block(self.db.get_mut(), &b)?;
-                self.count = self.db.get_mut().add_ind(&block, GAS)?.end as usize;
-                batch.push(Checked::Block(block));
-            } else {
-                let decl = term(self.db.get_mut(), &d)?;
-                let id = self.db.get_mut().add(0, decl, GAS)?;
-                self.count = id as usize + 1;
-                if let Decl::Def(_, body) = decl { self.unfolds(id, body); }
-                batch.push(Checked::Term(CheckedTerm { decl, univ_params: 0 }));
+        match name {
+            "#nat/0" if state.omega.is_none() => {
+                let laws = NatPrelude::at_base(first)?;
+                let mut map = |id: u32| first.checked_add(id).ok_or(k::Error::Overflow);
+                for d in NatPrelude::base_decls() {
+                    let Checked::Term(t) = input(self.db.get_mut(), d, &mut map)? else {
+                        return Err("unexpected nat prelude entry".into());
+                    };
+                    let id = self.db.get_mut().add(t.univ_params, t.decl, GAS)?;
+                    self.count = id as usize + 1;
+                    if let Decl::Def(_, body) = t.decl { self.unfolds(id, body); }
+                    batch.push(Checked::Term(t));
+                }
+                state.omega = Some(laws);
             }
+            "#acc/0" if state.decreases.is_none() && state.omega.is_some() => {
+                let nat_base = state.omega.as_ref().unwrap().add;
+                let nat_len = heather_k1_nat::BLOCK_LEN as u32;
+                let mut map = |id: u32| {
+                    if id < nat_len {
+                        nat_base.checked_add(id)
+                    } else {
+                        first.checked_add(id - nat_len)
+                    }.ok_or(k::Error::Overflow)
+                };
+                for d in decreases::support_base_decls() {
+                    match input(self.db.get_mut(), d, &mut map)? {
+                        Checked::Block(block) => {
+                            self.count = self.db.get_mut().add_ind(&block, GAS)?.end as usize;
+                            batch.push(Checked::Block(block));
+                        }
+                        Checked::Term(t) => {
+                            let id = self.db.get_mut().add(t.univ_params, t.decl, GAS)?;
+                            self.count = id as usize + 1;
+                            if let Decl::Def(_, body) = t.decl { self.unfolds(id, body); }
+                            batch.push(Checked::Term(t));
+                        }
+                        Checked::Coind(_) => return Err("unexpected decreases prelude entry".into()),
+                    }
+                }
+                state.decreases = Some(decreases::Support {
+                    acc: first,
+                    rec: first + 2,
+                    nat_lt_wf: first + 6,
+                });
+            }
+            _ => return Err("unexpected installation".into()),
         }
         self.derivations.append(first, &mut batch.clone());
         self.along_measures = state.decreases.map(|d| d.rec);
@@ -262,10 +291,18 @@ impl Module {
             let id = state.env.len() as u32;
             // Producers distinguish their sealed theorems from axioms
             // when rebuilding a discarded view after rollback.
-            if state.omega.as_ref().is_some_and(|o| o.add == id) {
-                NatPrelude::install_with_decls(&mut state.env)?;
+            if state.omega.as_ref().is_some_and(|o| o.add == id)
+                && id as usize + heather_k1_nat::BLOCK_LEN <= self.count
+            {
+                NatPrelude::assume_into_draft(&mut state.env, id)?;
             } else if state.decreases.as_ref().is_some_and(|d| d.acc == id) {
-                state.env.add(&decreases::acc_decl(), GAS)?;
+                if id as usize + decreases::SUPPORT_SLOTS <= self.count
+                    && let Some(o) = &state.omega
+                {
+                    decreases::assume_support_into_draft(&mut state.env, o.add, id)?;
+                } else {
+                    state.env.add(&decreases::acc_decl(), GAS)?;
+                }
             } else if self.is_vacant(id) {
                 state.env.leave(id as usize + 1);
             } else {

@@ -6,39 +6,73 @@
 //! nothing can refer to a slot while it is vacant.
 use super::*;
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(super) struct Prefix {
     slots: Vec<Option<check::Entry>>,
-    /// What comes after each open slot, innermost last. See [Arena::open].
-    later: Vec<Later>,
+    /// Visible prefix length (`active <= limit` and `active <= slots.len()`).
+    active: usize,
+    /// Exclusive upper bound of the current open gap, or `usize::MAX` when closed.
+    limit: usize,
+    /// Saved `(active, limit)` from enclosing [Arena::open] scopes, innermost last.
+    later: Vec<(usize, usize)>,
 }
-/// The slots from `end` on. Those before it, back to the open one, are vacant.
-#[derive(Clone)]
-struct Later { end: usize, slots: Vec<Option<check::Entry>> }
+
+impl Default for Prefix {
+    fn default() -> Self {
+        Self { slots: Vec::new(), active: 0, limit: usize::MAX, later: Vec::new() }
+    }
+}
 
 impl Prefix {
-    pub fn len(&self) -> usize { self.slots.len() }
+    pub fn len(&self) -> usize { self.active }
     #[cfg(test)]
-    pub fn is_empty(&self) -> bool { self.slots.is_empty() }
-    pub fn get(&self, i: usize) -> Option<&check::Entry> { self.slots.get(i)?.as_ref() }
-    pub fn get_mut(&mut self, i: usize) -> Option<&mut check::Entry> { self.slots.get_mut(i)?.as_mut() }
+    pub fn is_empty(&self) -> bool { self.active == 0 }
+    pub fn get(&self, i: usize) -> Option<&check::Entry> {
+        (i < self.active).then(|| self.slots.get(i)?.as_ref()).flatten()
+    }
+    pub fn get_mut(&mut self, i: usize) -> Option<&mut check::Entry> {
+        (i < self.active).then(|| self.slots.get_mut(i)?.as_mut()).flatten()
+    }
     /// Whether `count` new consecutive entries fit before the next later segment.
     pub fn fits(&self, count: usize) -> bool {
-        self.later.last().is_none_or(|l| self.len().checked_add(count).is_some_and(|end| end <= l.end))
+        self.active.checked_add(count).is_some_and(|end| end <= self.limit)
     }
     /// Fails if the next slot is taken by something published before.
     pub fn push(&mut self, entry: check::Entry) -> Result<()> {
-        if self.later.last().is_some_and(|l| self.len() >= l.end) { return Err(Error::InvalidBlock) }
-        self.slots.push(Some(entry));
+        if self.active >= self.limit { return Err(Error::InvalidBlock) }
+        if self.active < self.slots.len() {
+            debug_assert!(self.slots[self.active].is_none());
+            self.slots[self.active] = Some(entry);
+        } else {
+            self.slots.push(Some(entry));
+        }
+        self.active += 1;
         Ok(())
     }
-    pub fn truncate(&mut self, len: usize) { self.slots.truncate(len) }
-    pub fn since(&self, base: usize) -> impl Iterator<Item = &check::Entry> { self.slots[base..].iter().flatten() }
-    pub fn since_mut(&mut self, base: usize) -> impl Iterator<Item = &mut check::Entry> { self.slots[base..].iter_mut().flatten() }
+    pub fn truncate(&mut self, len: usize) {
+        if len >= self.active { return }
+        if self.later.is_empty() {
+            self.slots.truncate(len);
+        } else {
+            self.slots[len..self.active].fill(None);
+        }
+        self.active = len;
+    }
+    pub fn since(&self, base: usize) -> impl Iterator<Item = &check::Entry> {
+        self.slots[base..self.active].iter().flatten()
+    }
+    pub fn since_mut(&mut self, base: usize) -> impl Iterator<Item = &mut check::Entry> {
+        self.slots[base..self.active].iter_mut().flatten()
+    }
     /// Add vacant slots before `end`, up to the first that is taken.
     fn leave(&mut self, end: usize) {
-        let end = self.later.last().map_or(end, |l| end.min(l.end));
-        self.slots.resize_with(self.len().max(end), || None);
+        let end = end.min(self.limit);
+        if end > self.active {
+            if end > self.slots.len() {
+                self.slots.resize_with(end, || None);
+            }
+            self.active = end;
+        }
     }
 }
 
@@ -61,21 +95,21 @@ impl Arena {
     /// the vacant slots: later ones can refer to those that are taken.
     pub fn open(&mut self, id: u32) -> Result<()> {
         let from = id as usize;
-        if from >= self.prefix.len() || !self.is_vacant(id) { return Err(Error::InvalidBlock) }
+        if from >= self.prefix.active || !self.is_vacant(id) { return Err(Error::InvalidBlock) }
         self.checkpoint = None;
-        let gap = self.prefix.slots[from..].iter().take_while(|e| e.is_none()).count();
-        let slots = self.prefix.slots.split_off(from + gap);
-        self.prefix.slots.truncate(from);
-        self.prefix.later.push(Later { end: from + gap, slots });
+        let gap = self.prefix.slots[from..self.prefix.active].iter().take_while(|e| e.is_none()).count();
+        self.prefix.later.push((self.prefix.active, self.prefix.limit));
+        self.prefix.active = from;
+        self.prefix.limit = from + gap;
         Ok(())
     }
 
     /// Put the slots after the last one that was opened back.
     pub fn close(&mut self) -> Result<()> {
-        let Later { end, mut slots } = self.prefix.later.pop().ok_or(Error::InvalidBlock)?;
+        let (active, limit) = self.prefix.later.pop().ok_or(Error::InvalidBlock)?;
         self.checkpoint = None;
-        self.prefix.slots.resize_with(end, || None);
-        self.prefix.slots.append(&mut slots);
+        self.prefix.active = active;
+        self.prefix.limit = limit;
         Ok(())
     }
 }
@@ -149,5 +183,27 @@ mod tests {
         assert_eq!(db.add(0, Decl::Axiom(ty), 1000), Ok(3));
         db.close().unwrap();
         assert_eq!((0..5).map(|i| db.is_vacant(i)).collect::<Vec<_>>(), [true, false, false, false, false]);
+    }
+
+    #[test]
+    fn cursor_open_truncate_and_nested_gaps() {
+        let mut db = Arena::new(true);
+        let ty = nat(&mut db);
+        let zero = db.make(Zero, &[]).unwrap();
+        db.leave(4);
+        assert_eq!(db.add(0, Decl::Def(ty, zero), 1000), Ok(4));
+        // Open gap 0..4, leave 0..2 vacant, publish slot 2, then rewind via truncate.
+        db.open(0).unwrap();
+        db.leave(2);
+        assert_eq!(db.add(0, Decl::Axiom(ty), 1000), Ok(2));
+        db.prefix.truncate(1);
+        assert!(db.is_vacant(1) && db.is_vacant(2));
+        assert_eq!(db.add(0, Decl::Def(ty, zero), 1000), Ok(1));
+        db.close().unwrap();
+        // Slot 4 must still be intact and slot 2 must remain vacant after rollback inside gap.
+        assert!(db.is_vacant(0) && !db.is_vacant(1) && db.is_vacant(2) && db.is_vacant(3) && !db.is_vacant(4));
+        let c1 = db.constant(1, &[]).unwrap();
+        let c4 = db.constant(4, &[]).unwrap();
+        assert_eq!(db.def_eq(0, c1, c4, 1000), Ok(true));
     }
 }

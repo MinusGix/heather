@@ -187,7 +187,127 @@ pub(super) fn acc_decl() -> k::Decl {
     })
 }
 
+fn relocate_support_expr(
+    t: &KE,
+    nat_base: u32,
+    acc_base: u32,
+    memo: &mut HashMap<*const k::Node, KE>,
+) -> k::Result<KE> {
+    let nat_len = heather_k1_nat::BLOCK_LEN as u32;
+    if nat_base == 0 && acc_base == nat_len {
+        return Ok(t.clone());
+    }
+    let key = &**t as *const k::Node;
+    if let Some(hit) = memo.get(&key) {
+        return Ok(hit.clone());
+    }
+    let out = match &**t {
+        Const(i, ls) => {
+            let mapped = if *i < nat_len {
+                nat_base.checked_add(*i)
+            } else {
+                acc_base.checked_add(*i - nat_len)
+            }.ok_or(k::Error::Overflow)?;
+            Const(mapped, ls.clone()).expr()
+        }
+        _ => {
+            let mut changed = false;
+            let mapped = t.map(
+                &mut (&mut *memo, &mut changed),
+                |(memo, changed), e, _| {
+                    let r = relocate_support_expr(e, nat_base, acc_base, memo)?;
+                    if !std::ptr::eq(&*r, &**e) {
+                        **changed = true;
+                    }
+                    Ok(r)
+                },
+                |_, l| Ok(l.clone()),
+            )?;
+            if changed { mapped.expr() } else { t.clone() }
+        }
+    };
+    memo.insert(key, out.clone());
+    Ok(out)
+}
+
+fn relocate_support_decl(
+    d: &k::Decl,
+    nat_base: u32,
+    acc_base: u32,
+    memo: &mut HashMap<*const k::Node, KE>,
+) -> k::Result<k::Decl> {
+    match d {
+        k::Decl::IndBlock(_) => Ok(d.clone()),
+        k::Decl::Def { univ_params, ty, body, reducible } => Ok(k::Decl::Def {
+            univ_params: *univ_params,
+            ty: relocate_support_expr(ty, nat_base, acc_base, memo)?,
+            body: relocate_support_expr(body, nat_base, acc_base, memo)?,
+            reducible: *reducible,
+        }),
+        k::Decl::Axiom { univ_params, ty } => Ok(k::Decl::Axiom {
+            univ_params: *univ_params,
+            ty: relocate_support_expr(ty, nat_base, acc_base, memo)?,
+        }),
+        _ => Err(k::Error::InvalidBlock),
+    }
+}
+
+/// Canonical `#acc/0` support declarations (`Acc` IndBlock + 4 helper defs/theorems)
+/// built once per process with `NatPrelude` at `0..60` and `Acc` at `60..67`.
+pub(super) fn support_base_decls() -> &'static [k::Decl] {
+    static TEMPLATE: std::sync::OnceLock<Vec<k::Decl>> = std::sync::OnceLock::new();
+    TEMPLATE.get_or_init(|| {
+        let mut state = omega::State::default();
+        let (laws, _) = NatPrelude::install_with_decls(&mut state.env)
+            .expect("base NatPrelude for decreases support");
+        let sup = install_support_fresh(&mut state, &laws)
+            .expect("base decreases support template");
+        debug_assert_eq!(sup.acc, heather_k1_nat::BLOCK_LEN as u32);
+        debug_assert_eq!(sup.rec, sup.acc + 2);
+        debug_assert_eq!(sup.nat_lt_wf, sup.acc + 6);
+        debug_assert_eq!(state.pending.len(), 5);
+        state.pending
+    })
+}
+
+/// Total kernel slot count occupied by `#acc/0` (`Acc`, `Intro`, `rec`, plus 4 defs).
+pub(super) const SUPPORT_SLOTS: usize = 7;
+
+/// Install the 7 `#acc/0` slots into `env` starting at `acc_base` (`env.len() == acc_base`).
+pub(super) fn assume_support_into_draft(env: &mut k::Draft, nat_base: u32, acc_base: u32) -> Result<()> {
+    let base = support_base_decls();
+    let acc_range = env.add(&base[0], GAS)?;
+    if acc_range.start != acc_base || acc_range.len() != 3 {
+        return Err("unexpected Acc block layout".into());
+    }
+    let mut memo = HashMap::default();
+    for (i, d) in base[1..].iter().enumerate() {
+        let id = acc_base.checked_add(3 + i as u32).ok_or(k::Error::Overflow)?;
+        env.assume(id, relocate_support_decl(d, nat_base, acc_base, &mut memo)?)?;
+    }
+    Ok(())
+}
+
 pub(super) fn install_support(state: &mut omega::State, laws: &NatPrelude) -> Result<Support> {
+    let acc_base = u32::try_from(state.env.len()).map_err(|_| k::Error::Overflow)?;
+    let base = support_base_decls();
+    let acc_d = base[0].clone();
+    let acc_range = state.env.add(&acc_d, GAS)?;
+    if acc_range.start != acc_base || acc_range.len() != 3 {
+        return Err("unexpected Acc block layout".into());
+    }
+    state.pending.push(acc_d);
+    let mut memo = HashMap::default();
+    for (i, d) in base[1..].iter().enumerate() {
+        let relocated = relocate_support_decl(d, laws.add, acc_base, &mut memo)?;
+        let id = acc_base.checked_add(3 + i as u32).ok_or(k::Error::Overflow)?;
+        state.env.assume(id, relocated.clone())?;
+        state.pending.push(relocated);
+    }
+    Ok(Support { acc: acc_base, rec: acc_base + 2, nat_lt_wf: acc_base + 6 })
+}
+
+fn install_support_fresh(state: &mut omega::State, laws: &NatPrelude) -> Result<Support> {
     let acc_d = acc_decl();
     let acc_range = state.env.add(&acc_d, GAS)?;
     if acc_range.len() != 3 {
