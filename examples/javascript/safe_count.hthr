@@ -1,0 +1,109 @@
+// Number the exceptions from 0 through 2^52 - 1, positives first.
+import self::all_integers;
+
+namespace SafeInteger {
+    fn item(k: ℕ) → ℤ {
+        if k < 2 ^ 51 { OfNat(example(k)) } else { -OfNat(example(k - 2 ^ 51)) }
+    }
+
+    priv theorem positive(k: ℕ, bound: k < 2 ^ 51): item(k) = OfNat(example(k)) {
+        if h: k < 2 ^ 51 { Refl() } else { false_elim(h(bound)) }
+    }
+
+    priv theorem negative_at(k: ℕ, bound: ¬(k < 2 ^ 51)): item(k) = -OfNat(example(k - 2 ^ 51)) {
+        if h: k < 2 ^ 51 { false_elim(bound(h)) } else { Refl() }
+    }
+
+    priv theorem separate(a, b: ℕ): ¬(OfNat(a) = -OfNat(b + 2)) {
+        have e: b + 2 = Succ(Succ(b)) := by omega;
+        rw(e);
+        λ h => by ground(h)
+    }
+
+    priv theorem apart(i, j: ℕ, lt: i < 2 ^ 51, ge: ¬(j < 2 ^ 51)): ¬(item(i) = item(j)) {
+        λ h => { rw(positive(i, lt), negative_at(j, ge)) in h; separate(example(i), 2 ^ 53 + 4 * (j - 2 ^ 51), h) }
+    }
+
+    priv theorem both_negative(i, j: ℕ, h: -OfNat(example(i)) = -OfNat(example(j))): i = j {
+        have same: OfNat(example(i)) = OfNat(example(j)) :=
+            flip_int(_).symm.trans(cong_fn(λ x => -x, h)).trans(flip_int(_));
+        distinct(i, j, Int::of_nat_inj(_, _, same))
+    }
+
+    priv theorem undo(i, j, t: ℕ, a: ¬(i < t), b: ¬(j < t), h: i - t = j - t): i = j {
+        have x := sub_add_cancel(t, i, le_of_not_lt(i, t, a));
+        have y := sub_add_cancel(t, j, le_of_not_lt(j, t, b));
+        x.symm.trans(cong_fn(λ k => k + t, h)).trans(y)
+    }
+
+    theorem index_unique(i, j: ℕ, eq: item(i) = item(j)): i = j {
+        if a: i < 2 ^ 51 {
+            if b: j < 2 ^ 51 {
+                have same := positive(i, a).symm.trans(eq).trans(positive(j, b));
+                distinct(i, j, Int::of_nat_inj(_, _, same))
+            } else {
+                false_elim(apart(i, j, a, b, eq))
+            }
+        } else {
+            if b: j < 2 ^ 51 {
+                false_elim(apart(j, i, b, a, eq.symm))
+            } else {
+                have same := negative_at(i, a).symm.trans(eq).trans(negative_at(j, b));
+                undo(i, j, 2 ^ 51, a, b, both_negative(_, _, same))
+            }
+        }
+    }
+
+    priv theorem fit(k, t: ℕ, low: ¬(k < t), high: k < t * 2): k - t < t {
+        have h := le_of_not_lt(_, _, low);
+        by omega
+    }
+
+    theorem indexed(k: ℕ, bound: k < 2 ^ 52): Counterexample(item(k)) {
+        if h: k < 2 ^ 51 {
+            signed(k, h).left
+        } else {
+            rw(-shift(51)) in bound;
+            signed(k - 2 ^ 51, fit(k, 2 ^ 51, h, bound)).right
+        }
+    }
+
+    priv theorem both_fit(k, t: ℕ, h: k < t): (k < t * 2) ∧ (k + t < t * 2) ∧ ¬(k + t < t) {
+        ⟨by omega, by omega, λ bad => lt_irrefl(k + t, by omega)⟩
+    }
+
+    theorem covers(n: ℤ, h: Exception(n.nat_abs())): ∃ k: ℕ, k < 2 ^ 52 ∧ item(k) = n {
+        have ⟨i, bound, same⟩ := h;
+        have ⟨first, second, last⟩ := both_fit(i, 2 ^ 51, bound);
+        rw(shift(51)) in first;
+        rw(shift(51)) in second;
+        match n {
+            OfNat(m) => {
+                have eq: m = example(i) := same;
+                ⟨i, first, positive(i, bound).trans(cong_fn(OfNat, eq.symm))⟩
+            },
+            NegSucc(m) => {
+                have eq: Succ(m) = example(i) := same;
+                have value := negative_at(i + 2 ^ 51, last);
+                rw(add_sub_cancel(i, 2 ^ 51), -eq) in value;
+                ⟨i + 2 ^ 51, second, value⟩
+            },
+        }
+    }
+
+    fn Disagrees(n: ℤ) → Sort {
+        Number(from_integer(n)).is_safe_integer() = false ∧ shares(n) = false
+    }
+
+    // Each index below 2^52 supplies a witness. Every disagreement
+    // is at exactly one such index.
+    theorem count:
+        (∀ k: ℕ, k < 2 ^ 52 → Disagrees(item(k)))
+            ∧ ∀ n: ℤ, Disagrees(n) → ∃ k: ℕ, k < 2 ^ 52 ∧ item(k) = n ∧ ∀ j: ℕ, item(j) = n → j = k
+    {
+        ⟨λ k bound => disagreement(item(k)).mpr(complete(item(k)).mp(indexed(k, bound))), λ n h => {
+            have ⟨k, bound, value⟩ := covers(n, disagreement(n).mp(h));
+            ⟨k, bound, value, λ j same => index_unique(j, k, same.trans(value.symm))⟩
+        }⟩
+    }
+}

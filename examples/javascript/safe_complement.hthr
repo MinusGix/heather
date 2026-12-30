@@ -1,0 +1,129 @@
+// Recover the odd significand from uniqueness, including the two
+// boundaries where the exponent changes.
+import self::integer_collision;
+
+namespace SafeInteger {
+    priv theorem next_shared(n: ℕ, pair: Together(OfNat(n), OfNat(Succ(n)))): Shared(OfNat(n)) {
+        have ne: ¬(Succ(n) = n) := λ h => lt_irrefl(n, by omega);
+        ⟨OfNat(Succ(n)), ofnat_ne(Succ(n), n, ne), pair⟩
+    }
+
+    priv theorem half_even(F: Format, k: ℕ, exp: F.frac = Succ(k)): Nat::Even(fhalf(F)) {
+        rw(fhalf, exp);
+        even_pow_two(k)
+    }
+
+    priv theorem even_normal(
+        m, k: ℕ, lo: fhalf(binary64) <= m, hi: m <= max_mag(binary64), exp: k <= binary64.span,
+        even: Nat::Even(m),
+    ): Finite::Even(binary64, JSNumber::normal(binary64, false, m, k, lo, hi, exp)) {
+        even
+    }
+
+    priv theorem even_corner(
+        k: ℕ, fits: ∥1074 + k <= binary64.span∥ := by omega,
+    ): Finite::Even(binary64, corner(k, fits)) {
+        rw(corner);
+        even_normal(fhalf(binary64), 1074 + k, le_refl(fhalf(binary64)), max_mag_bounds(binary64).left, fits,
+            half_even(binary64, 51, Refl()))
+    }
+
+    theorem at_limit: Together(OfNat(2 ^ 53), OfNat(Succ(2 ^ 53))) {
+        have upper: 2 ^ 53 <= 2 ^ 54 := pow_le_pow_r(2, 53, 54, self_succ(1), self_succ(53));
+        next_together(corner(1), 2 ^ 53, le_refl(_), upper, even_corner(1), corner_value(1))
+    }
+
+    theorem outer: Shared(OfNat(2 ^ 54)) {
+        have lower: 2 ^ 53 <= 2 ^ 54 := pow_le_pow_r(2, 53, 54, self_succ(1), self_succ(53));
+        next_shared(_, next_together(corner(2), 2 ^ 54, lower, le_refl(_), even_corner(2), corner_value(2)))
+    }
+
+    theorem beyond(
+        f: Finite(binary64), n: ℕ,
+        high: 2 ^ 54 < n,
+        exact: fval(binary64, f) ≈ Rat::of_nat(n),
+    ): Shared(OfNat(n)) {
+        match n {
+            0 => false_elim(nat_succ_not_le_zero(_, high)),
+            k + 1 => {
+                have ne: ¬(k = Succ(k)) := λ h => lt_irrefl(k, by omega);
+                ⟨OfNat(k), ofnat_ne(k, Succ(k), ne), previous_together(f, k, high, exact)⟩
+            },
+        }
+    }
+
+    theorem upper(
+        f: Finite(binary64), n: ℕ,
+        exact: fval(binary64, f) ≈ Rat::of_nat(n),
+        only: Unique(OfNat(n)),
+    ): n < 2 ^ 54 {
+        have top := le_of_not_lt(2 ^ 54, n, λ h => exclusive(_, only, beyond(f, n, h, exact)));
+        lt_of_le_of_ne(_, _, top, λ eq => { rw(eq) in only; exclusive(_, only, outer) })
+    }
+
+    priv theorem halve(m, t: ℕ, low: t * 2 <= m * 2, high: m * 2 < t * 2 * 2): t <= m ∧ m < t * 2 {
+        ⟨by omega, by omega⟩
+    }
+
+    theorem odd_double(m: ℕ, low: 2 ^ 53 <= m * 2, high: m * 2 < 2 ^ 54, only: Unique(OfNat(m * 2))): Nat::Odd(m) {
+        match even_or_odd(m) {
+            Inl(even) => {
+                have bound := low;
+                have top := high;
+                rw(-shift(52)) in bound;
+                rw(-shift(53), -shift(52)) in top;
+                have ⟨large, small⟩ := halve(m, 2 ^ 52, bound, top);
+                rw(shift(52)) in small;
+                have shared := next_together(double(m, large, small), m * 2, low, le_of_lt(high),
+                    even, double_exact(m, large, small));
+                false_elim(exclusive(_, only, next_shared(_, shared)))
+            },
+            Inr(odd) => odd,
+        }
+    }
+
+    priv theorem position(
+        t, m, k: ℕ,
+        low: t * 2 * 2 <= m * 2,
+        high: m * 2 < t * 2 * 2 * 2,
+        odd: k * 2 + 1 = m,
+    ): k - t < t ∧ m * 2 = t * 2 * 2 + 4 * (k - t) + 2 {
+        ⟨by omega, by omega⟩
+    }
+
+    fn Exception(n: ℕ) → Sort { ∃ i: ℕ, i < 2 ^ 51 ∧ n = example(i) }
+
+    theorem exception(n: ℕ, low: 2 ^ 53 <= n, only: Unique(OfNat(n))): Exception(n) {
+        have ⟨m, eq, f, exact⟩ := unique_even(n, low, only);
+        have high := upper(f, n, exact, only);
+        rw(eq) in low;
+        rw(eq) in high;
+        rw(eq) in only;
+        have odd: m % 2 = 1 := odd_double(m, low, high, only);
+        have unpack := div_mul_add_mod(m, 2);
+        rw(odd) in unpack;
+        rw(-shift(52), -shift(51)) in low;
+        rw(-shift(53), -shift(52), -shift(51)) in high;
+        have ⟨small, same⟩ := position(2 ^ 51, m, m / 2, low, high, unpack);
+        rw(shift(51), shift(52)) in same;
+        ⟨m / 2 - 2 ^ 51, small, eq.trans(same)⟩
+    }
+
+    theorem natural(n: ℕ): Unique(OfNat(n)) ↔ n < 2 ^ 53 ∨ Exception(n) {
+        ⟨
+            λ only => if small: n < 2 ^ 53 {
+                Inl(small)
+            } else {
+                Inr(exception(n, le_of_not_lt(n, 2 ^ 53, small), only))
+            },
+            λ h => match h {
+                Inl(small) => unique_bounded(OfNat(n), small),
+                Inr(ex) => {
+                    have ⟨i, bound, eq⟩ := ex;
+                    rw(eq);
+                    family(i, bound).left
+                },
+            },
+        ⟩
+    }
+}

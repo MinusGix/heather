@@ -1,0 +1,194 @@
+// Collisions outside the safe range. Rounding to infinity also
+// identifies distinct integers, however far apart the scales.
+import self::binary_spacing;
+
+namespace SafeInteger {
+    fn Together(n, m: ℤ) → Sort { ∃ r: JSNumber, NumberFor(n, r) ∧ NumberFor(m, r) }
+
+    fn Shared(n: ℤ) → Sort { ∃ m: ℤ, ¬(m = n) ∧ Together(n, m) }
+
+    theorem exclusive(n: ℤ, h: Unique(n)): ¬Shared(n) {
+        λ shared => {
+            have ⟨m, ne, r, a, b⟩ := shared;
+            ne(h.right(r, a, m, b))
+        }
+    }
+
+    priv theorem overflow(
+        n: ℕ, q: Rat,
+        eq: q ≈ Rat::of_nat(n),
+        over: Over(binary64, true, q),
+    ): Over(binary64, true, Rat::of_nat(Succ(n))) {
+        have le := Rat::field.le_trans(over.left, Rat::field.le_of_same(eq));
+        have next := DecimalKey::nat_lt(n, Succ(n), le_refl(Succ(n)));
+        have high := Order::lt_of_le_of_lt::<Rat>(le, next);
+        ⟨Order::le_of_lt::<Rat>(high), λ _ => high⟩
+    }
+
+    priv theorem not_negative(q, t: Rat, hi: q <= -t, lo: 0 <= q, positive: 0 < t): Empty {
+        have bad: t <= 0 := by linarith(hi, lo);
+        Rat::field.not_lt_of_le(bad, positive)
+    }
+
+    priv theorem underflow(n: ℕ, q: Rat, eq: q ≈ Rat::of_nat(n), under: FloatUnder(binary64, true, q)): Empty {
+        have lo: 0 <= Rat::of_nat(n) := DecimalKey::nat_le(0, n, nonneg(n));
+        have pos: 0 <= q := Rat::field.le_trans(lo, Rat::field.le_of_same(Rat::field.symm(eq)));
+        not_negative(q, ovf(binary64), under.left, pos, ovf_pos(binary64))
+    }
+
+    theorem finite(n: ℕ, only: Unique(OfNat(n))): ∃ f: Finite(binary64), NumberFor(OfNat(n), FFin(f)) {
+        have ⟨r, value⟩ := only.left;
+        match r {
+            FFin(f) => ⟨f, value⟩,
+            Inf(false, p) => {
+                have ⟨q, eq, over⟩ := value;
+                have next: NumberFor(OfNat(Succ(n)), Inf(false, p)) :=
+                    ⟨Rat::of_nat(Succ(n)), Refl(), overflow(n, q, eq, over)⟩;
+                have clash := only.right(Inf(false, p), value, OfNat(Succ(n)), next);
+                have bad: Succ(n) = n := Int::of_nat_inj(Succ(n), n, clash);
+                false_elim(lt_irrefl(n, by omega))
+            },
+            Inf(true, _) => {
+                have ⟨q, eq, under⟩ := value;
+                false_elim(underflow(n, q, eq, under))
+            },
+            NaN(_) => { have ⟨q, eq, bad⟩ := value; false_elim(bad) },
+        }
+    }
+
+    priv theorem high(
+        f, g: Finite(binary64), n, bound, q: Rat,
+        edge: fval(binary64, g) ≈ bound,
+        le: bound <= n,
+        eq: q ≈ n,
+        rounded: RoundsTo(binary64, NearestEven, q, FFin(f)),
+    ): bound <= fval(binary64, f) {
+        have small: fval(binary64, g) <= q := by linarith(edge, le, eq);
+        have order: fval(binary64, g) <= fval(binary64, f) := match rounds_faithful(binary64, NearestEven, q, f, rounded) {
+            Inl(b) => b.right(g, small),
+            Inr(b) => Rat::field.le_trans(small, b.left),
+        };
+        by linarith(edge, order)
+    }
+
+    theorem unique_even(n: ℕ, large: 2 ^ 53 <= n, only: Unique(OfNat(n))):
+        ∃ m: ℕ, n = m * 2 ∧ ∃ f: Finite(binary64), fval(binary64, f) ≈ Rat::of_nat(n)
+    {
+        have ⟨f, value⟩ := finite(n, only);
+        have ⟨q, eq, rounded⟩ := value;
+        have above := high(f, corner(1), Rat::of_nat(n), Rat::of_nat(2 ^ 53), q, corner_value(1),
+            DecimalKey::nat_le(_, _, large), eq, rounded);
+        have ⟨m, result⟩ := even_grid(f, above);
+        have self: NumberFor(OfNat(m * 2), FFin(f)) :=
+            ⟨fval(binary64, f), result, rounds_exact(binary64, NearestEven, f)⟩;
+        have equal := only.right(FFin(f), value, _, self);
+        have same := Int::of_nat_inj(m * 2, n, equal);
+        rw(same) in result;
+        ⟨m, same.symm, f, result⟩
+    }
+
+    priv theorem fits(
+        q, bound: Rat,
+        lo: 0 <= q,
+        hi: q <= bound,
+        room: bound < ovf(binary64),
+    ): Round::Fits(binary64, true, q) {
+        λ _ => Inl(Order::lt_of_le_of_lt::<Rat>(Rat::field.le_trans(Rat::field.le_of_same(Rat::abs_of_nonneg(q, lo)), hi), room))
+    }
+
+    priv theorem above_even(
+        f: Finite(binary64), q: Rat,
+        start: Rat::of_nat(2 ^ 53) <= fval(binary64, f), even: Finite::Even(binary64, f),
+        more: q ≈ fval(binary64, f) + 1,
+        safe: Round::Fits(binary64, true, q),
+    ): RoundsTo(binary64, NearestEven, q, FFin(f)) {
+        have best: Round::Nearest(binary64, q, f) := λ g =>
+            if order: fval(binary64, f) < fval(binary64, g) {
+                have room := spacing_two(f, g, start, order);
+                left(fval(binary64, g), fval(binary64, f), q, by linarith(order), by linarith(room, more))
+            } else {
+                have back := Rat::field.le_of_not_lt(order);
+                right(fval(binary64, g), fval(binary64, f), q, back, by linarith(back, more))
+            };
+        ⟨⟨best, λ _ _ => Inr(even)⟩, safe⟩
+    }
+
+    priv theorem to_corner(n, k: ℕ, top: n <= 2 ^ k): Succ(n) <= 2 ^ Succ(k) {
+        have pos := pow_two_pos(k);
+        rw(pow_two_succ_add(k));
+        by omega
+    }
+
+    priv theorem bound_by(
+        n: ℕ, m: ℕ, f: Finite(binary64),
+        le: n <= m,
+        eq: fval(binary64, f) ≈ Rat::of_nat(m),
+    ): Round::Fits(binary64, true, Rat::of_nat(n)) {
+        have order := DecimalKey::nat_le(n, m, le);
+        fits(Rat::of_nat(n), fval(binary64, f), DecimalKey::nat_le(0, n, nonneg(n)), by linarith(order, eq), lt_ovf(binary64, f))
+    }
+
+    theorem next_together(
+        f: Finite(binary64), n: ℕ,
+        large: 2 ^ 53 <= n, top: n <= 2 ^ 54, even: Finite::Even(binary64, f),
+        exact: fval(binary64, f) ≈ Rat::of_nat(n),
+    ): Together(OfNat(n), OfNat(Succ(n))) {
+        have start :=
+            Rat::field.le_trans(DecimalKey::nat_le(_, _, large), Rat::field.le_of_same(Rat::field.symm(exact)));
+        have more: Rat::of_nat(Succ(n)) ≈ fval(binary64, f) + 1 := by linarith(exact, Rat::of_nat_succ(n));
+        have room := bound_by(Succ(n), 2 ^ 55, corner(3), to_corner(n, 54, top), corner_value(3));
+        have second := above_even(f, _, start, even, more, room);
+        ⟨FFin(f), ⟨fval(binary64, f), exact, rounds_exact(binary64, NearestEven, f)⟩,
+            ⟨Rat::of_nat(Succ(n)), Refl(), second⟩⟩
+    }
+
+    // Above 2^54 the previous integer is closer to f than to any
+    // distinct Number. This also works for the largest finite Number.
+    priv theorem below_nearest(
+        f: Finite(binary64), q: Rat,
+        start: Rat::of_nat(2 ^ 54) < fval(binary64, f),
+        more: fval(binary64, f) ≈ q + 1,
+    ): Round::Nearest(binary64, q, f) {
+        λ g => if order: fval(binary64, g) < fval(binary64, f) {
+            have room := spacing_four(g, f, start, order);
+            right(fval(binary64, g), fval(binary64, f), q, by linarith(order), by linarith(room, more))
+        } else {
+            have back := Rat::field.le_of_not_lt(order);
+            left(fval(binary64, g), fval(binary64, f), q, back, by linarith(back, more))
+        }
+    }
+
+    priv theorem only_nearest(
+        f, g: Finite(binary64), q: Rat,
+        start: Rat::of_nat(2 ^ 54) < fval(binary64, f),
+        more: fval(binary64, f) ≈ q + 1,
+        near: Round::Nearest(binary64, q, g),
+    ): Finite::Same(binary64, g, f) {
+        have best: (fval(binary64, g) - q).abs() <= fdist(binary64, f, q) := near(f);
+        have dist := dist_above(binary64, q, f, by linarith(more));
+        have le: fval(binary64, g) <= fval(binary64, f) :=
+            by linarith(best, dist, Rat::le_abs(fval(binary64, g) - q));
+        have ge: fval(binary64, f) <= fval(binary64, g) := Rat::field.le_of_not_lt(λ order => {
+            have room := spacing_four(g, f, start, order);
+            have bad: fval(binary64, f) < fval(binary64, f) :=
+                by linarith(best, dist, more, room, Rat::neg_le_abs(fval(binary64, g) - q));
+            Rat::field.lt_irrefl(_, bad)
+        });
+        Rat::field.le_antisymm(le, ge)
+    }
+
+    theorem previous_together(
+        f: Finite(binary64), n: ℕ,
+        high: 2 ^ 54 < Succ(n),
+        exact: fval(binary64, f) ≈ Rat::of_nat(Succ(n)),
+    ): Together(OfNat(Succ(n)), OfNat(n)) {
+        let q := Rat::of_nat(n);
+        have more: fval(binary64, f) ≈ q + 1 := Rat::field.trans(exact, Rat::of_nat_succ(n));
+        have above :=
+            Order::lt_of_lt_of_le::<Rat>(DecimalKey::nat_lt(_, _, high), Rat::field.le_of_same(Rat::field.symm(exact)));
+        have room := bound_by(n, Succ(n), f, self_succ(n), exact);
+        have prev: RoundsTo(binary64, NearestEven, q, FFin(f)) :=
+            ⟨⟨below_nearest(f, q, above, more), λ g h => Inl(only_nearest(f, g, q, above, more, h))⟩, room⟩;
+        ⟨FFin(f), ⟨fval(binary64, f), exact, rounds_exact(binary64, NearestEven, f)⟩, ⟨q, Refl(), prev⟩⟩
+    }
+}

@@ -1,0 +1,120 @@
+// The concrete dyadic rounder supplies a witness even when the
+// input is too large for a finite binary64 value.
+import self::safe_roundtrip;
+import std::float::round::real;
+
+namespace SafeInteger {
+    fn from_integer(z: ℤ) → JSNumber {
+        let d := Dyadic::of_int(z);
+        round_at(binary64, NearestEven, d.sign_or(false), d.mant.nat_abs(), d.exp, false)
+    }
+
+    theorem total(z: ℤ): NumberFor(z, from_integer(z)) {
+        let d := Dyadic::of_int(z);
+        have ev := Round::dyadic_of_at(binary64, Round::at_correct(binary64), NearestEven, d);
+        ⟨d.to_rat(), Dyadic::to_rat_int(z), ev.valid⟩
+    }
+
+    // Different rational representatives of the same integer cannot
+    // lead to distinguishable results, even at a tie.
+    theorem determinate(
+        z: ℤ, r, s: JSNumber,
+        left: NumberFor(z, r),
+        right: NumberFor(z, s),
+    ): Float::Same(binary64, r, s) {
+        have ⟨x, a, h⟩ := left;
+        have ⟨y, b, k⟩ := right;
+        float_le_antisymm(binary64, r, s,
+            rounds_le(binary64, NearestEven, x, y, by linarith(a, b), r, s, h, k),
+            rounds_le(binary64, NearestEven, y, x, by linarith(a, b), s, r, k, h))
+    }
+
+    theorem strict_iff(r, s: JSNumber): JSNumber::equal(r, s) ↔ Float::Same(binary64, r, s) {
+        match (r, s) {
+            (FFin(f), FFin(g)) => JSNumber::finite_equal(f, g),
+            (Inf(a, _), Inf(b, _)) => match (a, b) {
+                (false, false) => ⟨λ _ => Refl(), λ _ => Refl()⟩,
+                (true, true) => ⟨λ _ => Refl(), λ _ => Refl()⟩,
+                _ => ⟨λ h => by ground, λ h => by ground⟩,
+            },
+            _ => ⟨λ h => by ground(JSNumber::equal), λ h => false_elim(h)⟩,
+        }
+    }
+
+    theorem same(
+        n, m: ℤ, r, s: JSNumber,
+        a: NumberFor(n, r),
+        b: NumberFor(m, s),
+        h: Together(n, m),
+    ): JSNumber::equal(r, s) {
+        have ⟨t, left, right⟩ := h;
+        have rt := strict_iff(r, t).mpr(determinate(n, r, t, a, left));
+        have ts := strict_iff(t, s).mpr(determinate(m, t, s, right, b));
+        Value::strict_trans(Number(r), Number(t), Number(s), rt, ts)
+    }
+
+    theorem between(
+        a, b, c: ℤ, r, s: JSNumber,
+        lo: a <= b,
+        hi: b <= c,
+        x: NumberFor(a, r),
+        y: NumberFor(c, s),
+        eq: JSNumber::equal(r, s),
+    ): NumberFor(b, r) {
+        have ⟨p, first, start⟩ := x;
+        have ⟨q, last, stop⟩ := y;
+        have low: p <= Rat::of_int(b) := by linarith(first, Rat::of_int_le(a, b, lo));
+        have high: Rat::of_int(b) <= q := by linarith(last, Rat::of_int_le(b, c, hi));
+        ⟨Rat::of_int(b), Refl(), rounds_segment(binary64, NearestEven, p, Rat::of_int(b), q, low, high,
+            r, s, strict_iff(r, s).mp(eq), start, stop)⟩
+    }
+
+    theorem equal_iff(n, m: ℤ): JSNumber::equal(from_integer(n), from_integer(m)) ↔ Together(n, m) {
+        let r := from_integer(n);
+        let s := from_integer(m);
+        have a := total(n);
+        have b := total(m);
+        ⟨
+            λ h => if lt: n < m {
+                ⟨r, a, between(n, m, m, r, s, Int::le_of_lt_raw(_, _, lt), Int::le_refl_raw(m), a, b, h)⟩
+            } else {
+                have back: JSNumber::equal(s, r) := Value::strict_symm(Number(r), Number(s), h);
+                ⟨s, between(m, n, n, s, r, Int::le_of_not_lt_raw(_, _, lt), Int::le_refl_raw(n), b, a, back), b⟩
+            },
+            same(n, m, r, s, a, b),
+        ⟩
+    }
+
+    theorem safe_result(n: ℤ, r: JSNumber, input: NumberFor(n, r)): Number(r).is_safe_integer() ↔ n.nat_abs() < 2 ^ 53 {
+        ⟨
+            λ h => {
+                have ⟨m, integral, small⟩ := Value::safe_iff(Number(r)).mp(h);
+                have ⟨f, equal, exact⟩ := Value::integral_number_iff(Number(r), m).mp(integral);
+                have eq: r = FFin(f) := cong_fn(
+                    λ (v: Value) => match v {
+                        Number(x) => x,
+                        _ => r,
+                    },
+                    equal,
+                );
+                rw(eq) in input;
+                have itself: NumberFor(m, FFin(f)) :=
+                    ⟨fval(binary64, f), exact, rounds_exact(binary64, NearestEven, f)⟩;
+                have same := unique_bounded(m, small).right(FFin(f), itself, n, input);
+                rw(same);
+                small
+            },
+            λ small => {
+                have ⟨f, exact⟩ := represent(n, le_of_lt(small));
+                have direct: NumberFor(n, FFin(f)) :=
+                    ⟨fval(binary64, f), exact, rounds_exact(binary64, NearestEven, f)⟩;
+                have agree := determinate(n, r, FFin(f), input, direct);
+                match r {
+                    FFin(g) => Value::safe_at(g, n, Rat::field.trans(agree, exact)).mpr(small),
+                    Inf(_, _) => false_elim(agree),
+                    NaN(_) => false_elim(agree),
+                }
+            },
+        ⟩
+    }
+}

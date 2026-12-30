@@ -1,0 +1,85 @@
+// Rounding an integer and changing the sign commute, even when
+// the rounded result is infinite or zero.
+import self::safe_complement;
+
+namespace SafeInteger {
+    theorem flip_int(z: ℤ): -(-z) = z { Ring::neg_neg::<Int>(z) }
+
+    priv theorem flip_rat(q: Rat): -(-q) = q {
+        match q {
+            Rat::mk(n, d) => cong_fn(λ x => Rat::mk(x, d), flip_int(n)),
+        }
+    }
+
+    theorem negative(n: ℤ, r: JSNumber, h: NumberFor(n, r)): NumberFor(-n, Float::neg(binary64, r)) {
+        have ⟨q, eq, rounded⟩ := h;
+        have arg: -q ≈ Rat::of_int(-n) :=
+            Rat::field.trans(Ring::neg_congr::<Rat>(eq), Rat::field.symm(Rat::of_int_neg(n)));
+        have round: RoundsTo(binary64, NearestEven, -(-q), r) := { rw(flip_rat(q)); rounded };
+        ⟨-q, arg, rounds_neg(binary64, NearestEven, -q, r, round)⟩
+    }
+
+    theorem negate(n: ℤ, h: Unique(n)): Unique(-n) {
+        have ⟨r, value⟩ := h.left;
+        ⟨⟨Float::neg(binary64, r), negative(n, r, value)⟩, λ s a m b => {
+            have first := negative(-n, s, a);
+            rw(flip_int(n)) in first;
+            have same := h.right(Float::neg(binary64, s), first, -m, negative(m, s, b));
+            flip_int(m).symm.trans(cong_fn(λ z => -z, same))
+        }⟩
+    }
+
+    theorem sign(n: ℤ): Unique(-n) ↔ Unique(n) {
+        ⟨
+            λ h => {
+                have twice := negate(-n, h);
+                rw(flip_int(n)) in twice;
+                twice
+            },
+            negate(n),
+        ⟩
+    }
+
+    // Every integer with a singleton rounding preimage is either
+    // safe or has magnitude 2^53 + 4i + 2 in the next binade.
+    theorem classification(n: ℤ): Unique(n) ↔ n.nat_abs() < 2 ^ 53 ∨ Exception(n.nat_abs()) {
+        match n {
+            OfNat(k) => natural(k),
+            NegSucc(k) => {
+                have both := sign(OfNat(Succ(k)));
+                have abs := natural(Succ(k));
+                ⟨λ h => abs.mp(both.mp(h)), λ h => both.mpr(abs.mpr(h))⟩
+            },
+        }
+    }
+
+    theorem false_negative(n: ℤ, h: Counterexample(n)): Exception(n.nat_abs()) {
+        have ⟨only, f, value, integral, integer, rejected⟩ := h;
+        match classification(n).mp(only) {
+            Inl(small) => {
+                have yes := Value::safe_iff(Number(FFin(f))).mpr(⟨n, integral, small⟩);
+                rw(rejected) in yes;
+                false_elim(impossible_ft(yes))
+            },
+            Inr(ex) => ex,
+        }
+    }
+
+    theorem complete(n: ℤ): Counterexample(n) ↔ Exception(n.nat_abs()) {
+        ⟨false_negative(n), λ h => match n {
+            OfNat(k) => {
+                have ⟨i, bound, eq⟩ := h;
+                have same: k = example(i) := eq;
+                rw(same);
+                signed(i, bound).left
+            },
+            NegSucc(k) => {
+                have ⟨i, bound, eq⟩ := h;
+                have same: Succ(k) = example(i) := eq;
+                have result := signed(i, bound).right;
+                rw(-same) in result;
+                result
+            },
+        }⟩
+    }
+}

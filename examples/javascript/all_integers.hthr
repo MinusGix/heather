@@ -1,0 +1,139 @@
+// A two-neighbor decision procedure for the preimage of a Number.
+// Each argument is an integer before rounding. Incrementing the
+// rounded Number instead would ask a different question.
+import self::total_integer;
+
+namespace SafeInteger {
+    fn shares(n: ℤ) → Bool {
+        let x := from_integer(n);
+        JSNumber::equal(from_integer(n.pred()), x) || JSNumber::equal(x, from_integer(n.succ()))
+    }
+
+    priv theorem earlier(n: ℤ): n.pred() < n {
+        have h := Int::lt_succ_self(n.pred());
+        rw(Int::succ_pred(n)) in h;
+        h
+    }
+
+    priv theorem consecutive(n: ℤ, h: Shared(n)): Together(n.pred(), n) ∨ Together(n, n.succ()) {
+        have ⟨m, ne, r, nr, mr⟩ := h;
+        have self := strict_iff(r, r).mpr(determinate(n, r, r, nr, nr));
+        if lt: m < n {
+            have low := Int::le_pred_raw(m.succ(), n, lt);
+            rw(Int::pred_succ(m)) in low;
+            have high := Int::le_of_lt_raw(n.pred(), n, earlier(n));
+            Inl(⟨r, between(m, n.pred(), n, r, r, low, high, mr, nr, self), nr⟩)
+        } else {
+            have high := Int::lt_of_le_of_ne(n, m, Int::le_of_not_lt_raw(m, n, lt), λ h => ne(h.symm));
+            have low := Int::le_of_lt_raw(n, n.succ(), Int::lt_succ_self(n));
+            Inr(⟨r, nr, between(n, n.succ(), m, r, r, low, high, nr, mr, self)⟩)
+        }
+    }
+
+    priv theorem adjacent(n: ℤ): Together(n.pred(), n) ∨ Together(n, n.succ()) → Shared(n) {
+        λ h => match h {
+            Inl(pair) => {
+                have ⟨r, a, b⟩ := pair;
+                have different: ¬(n.pred() = n) := λ eq => {
+                    have lt := earlier(n);
+                    rw(eq) in lt;
+                    Int::lt_irrefl_raw(n, lt)
+                };
+                ⟨n.pred(), different, r, b, a⟩
+            },
+            Inr(pair) => {
+                have different: ¬(n.succ() = n) := λ eq => {
+                    have lt := Int::lt_succ_self(n);
+                    rw(eq) in lt;
+                    Int::lt_irrefl_raw(n, lt)
+                };
+                ⟨n.succ(), different, pair⟩
+            },
+        }
+    }
+
+    priv theorem either(a, b: Bool): (a || b) = true ↔ a = true ∨ b = true {
+        ⟨λ h => by ground, λ h => by ground⟩
+    }
+
+    theorem shares_iff(n: ℤ): shares(n) ↔ Shared(n) {
+        have lo := equal_iff(n.pred(), n);
+        have hi := equal_iff(n, n.succ());
+        have split := either(JSNumber::equal(from_integer(n.pred()), from_integer(n)),
+            JSNumber::equal(from_integer(n), from_integer(n.succ())));
+        ⟨
+            λ h => adjacent(n, match split.mp(h) {
+                Inl(left) => Inl(lo.mp(left)),
+                Inr(right) => Inr(hi.mp(right)),
+            }),
+            λ h => split.mpr(match consecutive(n, h) {
+                Inl(left) => Inl(lo.mpr(left)),
+                Inr(right) => Inr(hi.mpr(right)),
+            }),
+        ⟩
+    }
+
+    theorem unique_iff(n: ℤ): shares(n) = false ↔ Unique(n) {
+        ⟨
+            λ h => ⟨⟨from_integer(n), total(n)⟩, λ r x m y =>
+                if eq: m = n {
+                    eq
+                } else {
+                    have bad := shares_iff(n).mpr(⟨m, eq, r, x, y⟩);
+                    rw(h) in bad;
+                    false_elim(impossible_ft(bad))
+                }⟩,
+            λ h =>
+                if hit: shares(n) {
+                    false_elim(exclusive(n, h, shares_iff(n).mp(hit)))
+                } else {
+                    Refl()
+                },
+        ⟩
+    }
+
+    theorem collisions(n: ℤ): Shared(n) ↔ 2 ^ 53 <= n.nat_abs() ∧ ¬Exception(n.nat_abs()) {
+        ⟨
+            λ shared => {
+                have not_safe := λ (small: n.nat_abs() < 2 ^ 53) => exclusive(n, unique_bounded(n, small), shared);
+                ⟨le_of_not_lt(_, _, not_safe), λ ex => exclusive(n, classification(n).mpr(Inr(ex)), shared)⟩
+            },
+            λ h => if hit: shares(n) {
+                shares_iff(n).mp(hit)
+            } else {
+                match classification(n).mp(unique_iff(n).mp(hit)) {
+                    Inl(small) => false_elim(lt_irrefl(_, lt_of_lt_of_le(small, h.left))),
+                    Inr(ex) => false_elim(h.right(ex)),
+                }
+            },
+        ⟩
+    }
+
+    theorem disagreement(n: ℤ):
+        (Number(from_integer(n)).is_safe_integer() = false ∧ shares(n) = false) ↔ Exception(n.nat_abs())
+    {
+        have safe := safe_result(n, from_integer(n), total(n));
+        ⟨
+            λ h => match classification(n).mp(unique_iff(n).mp(h.right)) {
+                Inl(small) => {
+                    have bad := safe.mpr(small);
+                    rw(h.left) in bad;
+                    false_elim(impossible_ft(bad))
+                },
+                Inr(ex) => ex,
+            },
+            λ ex => {
+                have no: Number(from_integer(n)).is_safe_integer() = false :=
+                    if yes: Number(from_integer(n)).is_safe_integer() {
+                        have small := safe.mp(yes);
+                        have ⟨i, bound, eq⟩ := ex;
+                        rw(eq) in small;
+                        false_elim(lt_irrefl(_, lt_of_lt_of_le(small, outside(i))))
+                    } else {
+                        Refl()
+                    };
+                ⟨no, unique_iff(n).mpr(classification(n).mpr(Inr(ex)))⟩
+            },
+        ⟩
+    }
+}

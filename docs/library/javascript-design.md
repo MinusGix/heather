@@ -244,7 +244,7 @@ and produce a perfectly well-typed definition.
 | `ToBoolean`, `CanonicalizeKeyedCollectionKey`, `Object.is` | Truthiness for a given host, key normalization and the result of the built-in on two values |
 | `ToObject`, `GetV`, `GetMethod` and `Call` | Select a wrapper, preserve the original receiver, retrieve a method and call it with evidence of callability |
 | `OrdinaryToPrimitive`, `ToPrimitive`, `ToString`, `ToPropertyKey` | Convert through user-defined methods and specialize formatting to the non-Symbol primitive cases |
-| `Number.isFinite`, `Number.isNaN`, `Number.isInteger`, `Number.isSafeInteger` | [Non-coercing tests and a counterexample to the rounding notes](javascript-safe-integers.md) |
+| `Number.isFinite`, `Number.isNaN`, `Number.isInteger`, `Number.isSafeInteger` | [Non-coercing tests, all exceptions to the rounding notes and a two-neighbor test](javascript-safe-integers.md) |
 | `StringToNumber`, `StringToBigInt` and `ToNumber` | Check [the numeric string grammars](javascript-numbers.md), preserve signed zero and use the Number hint for objects |
 | `CodePointAt`, `StringToCodePoints`, `CodePointsToString`, both UTF-16 conversions, `IsStringWellFormedUnicode`, `RequireObjectCoercible`, `String.prototype.isWellFormed` and `toWellFormed` | [Scan, encode and repair strings](javascript-strings.md) and compare with Infra and Web IDL |
 | `Date.prototype[Symbol.toPrimitive]` | Check the receiver and hint before selecting the ordinary method order |

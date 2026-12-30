@@ -57,6 +57,71 @@ separately constructs the upper endpoint 2⁵⁴, where the exponent changes.
 `distinct` separates indices, and `outside` places every magnitude
 at or above 2⁵³. The two signs give 2⁵² distinct counterexamples.
 
+## Which integers are exceptions?
+
+**Exactly 2⁵² integers** fail the test after conversion yet share their
+Number with no other integer. Their magnitudes are 2⁵³ + 4i + 2 for 0 ≤ i < 2⁵¹. Both signs occur. For example,
+let B stand for 2⁵³. The first few inputs show why being even is not enough.
+
+| Integer input | Rounded value | Other integers with that result |
+|---|---|---|
+| B − 1 | B − 1 | None |
+| B | B | B + 1 |
+| B + 1 | B | B |
+| B + 2 | B + 2 | None |
+| B + 3 | B + 4 | B + 4, B + 5 |
+| B + 4 | B + 4 | B + 3, B + 5 |
+| B + 5 | B + 4 | B + 3, B + 4 |
+| B + 6 | B + 6 | None |
+
+The [spacing proof](../../examples/javascript/binary_spacing.hthr) works
+directly with binary64 exponents and significands. From B up to 2B the
+spacing is two. Only odd significands lose *both* midpoint ties. At 2B
+the upper neighbor is four away, and above 2B every gap is at least
+four. Each [exact value in this last region](../../examples/javascript/integer_collision.hthr)
+also receives the preceding integer, even at the largest finite value.
+
+A nonrepresentable integer in this range shares its result with the
+integer at the rounded value. A positive integer rounding to infinity
+shares its result with its successor. Negation carries the argument to
+negative inputs. This exhausts the cases, including both exponent
+boundaries. [`classification` and `complete`](../../examples/javascript/safe_roundtrip.hthr)
+prove the two equivalences for every mathematical integer.
+
+## A test using just the neighbors
+
+```js
+function shares(n) { // n is a BigInt
+  const x = Number(n);
+  return Number(n - 1n) === x || x === Number(n + 1n);
+}
+```
+
+If two integers round to the same Number, so does every integer between
+them. Any collision must therefore reach an immediate neighbor. The
+arithmetic has to happen **before** conversion. The expression
+`Number(n) + 1` can round differently from `Number(n + 1n)`. Take n = B + 1.
+The first expression gives B, while the second gives B + 2.
+
+* [`total` and `determinate`](../../examples/javascript/total_integer.hthr)
+  connect the concrete dyadic rounder to the mathematical relation.
+  `equal_iff` uses the translated `Number::equal` operation, including
+  the two zero encodings and infinities. `safe_result` characterizes
+  `Number.isSafeInteger(Number(n))` by the magnitude of the original integer.
+* [`shares_iff` and `unique_iff`](../../examples/javascript/all_integers.hthr)
+  prove that the two comparisons decide whether there is a collision.
+  `disagreement` characterizes exactly when both `shares` and
+  `Number.isSafeInteger` return false.
+* [`count`](../../examples/javascript/safe_count.hthr) gives an explicit
+  enumeration of these disagreements. The first 2⁵¹ indices give the
+  positive cases, then the next 2⁵¹ give the negative cases. Each
+  disagreement has exactly one index.
+
+Here `Number(n)` means the mathematical integer-to-Number conversion.
+The proof uses Heather's [binary64 rounding theorem](../../lib/std/float/round/real.hthr)
+for this step. It does not model the general `Number` constructor or the
+evaluation of JavaScript source.
+
 ## Two routes from the specification
 
 The [generated methods](../../examples/javascript/number_predicates.hthr)
@@ -81,4 +146,6 @@ scripts/ecma-import/translate.py --show Number.isSafeInteger
 target/release/heather check examples/javascript/safe_examples.hthr
 target/release/heather wire --only SafeInteger::first examples/javascript/safe_examples.hthr -o target/first.k1
 target/release/heather replay target/first.k1
+target/release/heather wire --only SafeInteger::count examples/javascript/safe_count.hthr -o target/count.k1
+target/release/heather replay target/count.k1
 ```

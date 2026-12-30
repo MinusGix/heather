@@ -28,7 +28,7 @@ namespace SafeInteger {
 
     // Prove these shifts once over an arbitrary exponent to keep
     // conversion from unfolding very large natural numbers.
-    priv theorem shift(n: ℕ): 2 ^ n * 2 = 2 ^ Succ(n) { Refl() }
+    theorem shift(n: ℕ): 2 ^ n * 2 = 2 ^ Succ(n) { Refl() }
 
     priv theorem twice(n: ℕ): (2 ^ n * 2 ^ 2) * 1 = (2 ^ Succ(n) * 2) * 1 {
         have pos: n + 2 = Succ(Succ(n)) := by omega;
