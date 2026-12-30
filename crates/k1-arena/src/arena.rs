@@ -14,6 +14,7 @@ mod replay;
 mod wire;
 #[path = "wire_v2.rs"]
 mod wire_v2;
+pub use check::{CheckedBlock, CheckedEntry};
 pub use replay::{Doubting, check_decls_doubting, replay, replay_doubting, replay_with_interning};
 pub use wire_v2::{WireDecl, WireV2Encoder, parse_axiom_wire_arity, remap_wire_v2_slots};
 

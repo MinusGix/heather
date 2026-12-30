@@ -41,6 +41,44 @@ impl State {
     }
 }
 
+struct CheckedSupport {
+    nat: Vec<(k1_arena::CheckedEntry, Vec<u32>)>,
+    acc_block: (k1_arena::CheckedEntry, Vec<u32>),
+    acc_defs: Vec<(k1_arena::CheckedEntry, Vec<u32>)>,
+}
+
+fn cached_support_checked() -> &'static CheckedSupport {
+    static CACHE: std::sync::OnceLock<CheckedSupport> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| {
+        let mut db = k1_arena::Arena::new(true);
+        let mut nat = Vec::with_capacity(heather_k1_nat::BLOCK_LEN);
+        for d in NatPrelude::base_decls() {
+            let Checked::Term(t) = input(&mut db, d, &mut Ok).expect("nat support term") else {
+                panic!("expected nat term");
+            };
+            let id = db.add(t.univ_params, t.decl, GAS).expect("check nat support");
+            nat.push(db.capture_checked_term(id).expect("capture nat support"));
+        }
+        let base_acc = decreases::support_base_decls();
+        let Checked::Block(acc_b) = input(&mut db, &base_acc[0], &mut Ok).expect("acc block") else {
+            panic!("expected acc block");
+        };
+        let acc_range = db.add_ind(&acc_b, GAS).expect("check acc block");
+        let acc_block = db
+            .capture_checked_block(acc_range, &k1_arena::CheckedBlock::Ind(acc_b))
+            .expect("capture acc block");
+        let mut acc_defs = Vec::with_capacity(base_acc.len() - 1);
+        for d in &base_acc[1..] {
+            let Checked::Term(t) = input(&mut db, d, &mut Ok).expect("acc def") else {
+                panic!("expected acc def");
+            };
+            let id = db.add(t.univ_params, t.decl, GAS).expect("check acc def");
+            acc_defs.push(db.capture_checked_term(id).expect("capture acc def"));
+        }
+        CheckedSupport { nat, acc_block, acc_defs }
+    })
+}
+
 impl Module {
     /// Give the tactics the declarations so far, which the first one to run
     /// would do otherwise.
@@ -92,6 +130,8 @@ impl Module {
             observations: self.observations.clone(),
             prop_projections: self.prop_projections.clone(),
             instances: self.instances.clone(),
+            imported_head_keys: Default::default(),
+            imported_parent_keys: Default::default(),
             delta: self.delta.clone(),
             reads: self.reads.clone(),
             head_names: self.head_names.clone(),
@@ -169,48 +209,114 @@ impl Module {
 
     /// Reconstruct one deterministic generated installation directly into the
     /// fast kernel arena, deferring reference-draft sync until a tactic runs.
-    pub(super) fn load_support(&mut self, name: &str) -> Result<Vec<Checked>> {
+    /// When `!live`, imports process-cached `CheckedEntry` snapshots directly
+    /// without walking `k1::Decl` or looking up `FactTable`.
+    pub(super) fn load_support(&mut self, name: &str, live: bool) -> Result<(Vec<Checked>, bool)> {
         let mut state = self.tactics.take().unwrap_or_default();
         let first = u32::try_from(self.count).map_err(|_| k::Error::Overflow)?;
         let mut batch = Vec::new();
+        let mut used_verified = false;
         match name {
             "#nat/0" if state.omega.is_none() => {
                 let laws = NatPrelude::at_base(first)?;
-                let mut map = |id: u32| first.checked_add(id).ok_or(k::Error::Overflow);
-                for d in NatPrelude::base_decls() {
-                    let Checked::Term(t) = input(self.db.get_mut(), d, &mut map)? else {
-                        return Err("unexpected nat prelude entry".into());
-                    };
-                    let id = self.db.get_mut().add(t.univ_params, t.decl, GAS)?;
-                    self.count = id as usize + 1;
-                    if let Decl::Def(_, body) = t.decl { self.unfolds(id, body); }
-                    batch.push(Checked::Term(t));
+                if !live {
+                    let cached = cached_support_checked();
+                    let mut dep_buf = Vec::new();
+                    let mut ok = true;
+                    for (entry, base_deps) in &cached.nat {
+                        dep_buf.clear();
+                        for &d in base_deps {
+                            dep_buf.push(first.checked_add(d).ok_or(k::Error::Overflow)?);
+                        }
+                        if let Some((id, univ_params, decl)) = self.db.get_mut().import_verified_term(entry, &dep_buf, GAS)? {
+                            self.count = id as usize + 1;
+                            if let Decl::Def(_, body) = decl { self.unfolds(id, body); }
+                            batch.push(Checked::Term(CheckedTerm { decl, univ_params }));
+                        } else {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    if ok {
+                        used_verified = true;
+                    } else if !batch.is_empty() {
+                        return Err("partial verified nat support import".into());
+                    }
+                }
+                if batch.is_empty() {
+                    let mut map = |id: u32| first.checked_add(id).ok_or(k::Error::Overflow);
+                    for d in NatPrelude::base_decls() {
+                        let Checked::Term(t) = input(self.db.get_mut(), d, &mut map)? else {
+                            return Err("unexpected nat prelude entry".into());
+                        };
+                        let id = self.db.get_mut().add(t.univ_params, t.decl, GAS)?;
+                        self.count = id as usize + 1;
+                        if let Decl::Def(_, body) = t.decl { self.unfolds(id, body); }
+                        batch.push(Checked::Term(t));
+                    }
                 }
                 state.omega = Some(laws);
             }
             "#acc/0" if state.decreases.is_none() && state.omega.is_some() => {
                 let nat_base = state.omega.as_ref().unwrap().add;
                 let nat_len = heather_k1_nat::BLOCK_LEN as u32;
-                let mut map = |id: u32| {
+                let map_id = |id: u32| -> k::Result<u32> {
                     if id < nat_len {
                         nat_base.checked_add(id)
                     } else {
                         first.checked_add(id - nat_len)
                     }.ok_or(k::Error::Overflow)
                 };
-                for d in decreases::support_base_decls() {
-                    match input(self.db.get_mut(), d, &mut map)? {
-                        Checked::Block(block) => {
-                            self.count = self.db.get_mut().add_ind(&block, GAS)?.end as usize;
+                if !live {
+                    let cached = cached_support_checked();
+                    let mut dep_buf = Vec::new();
+                    let mut ok = true;
+                    {
+                        let (entry, base_deps) = &cached.acc_block;
+                        for &d in base_deps { dep_buf.push(map_id(d)?); }
+                        if let Some((range, k1_arena::CheckedBlock::Ind(block))) = self.db.get_mut().import_verified_block(entry, &dep_buf, GAS)? {
+                            self.count = range.end as usize;
                             batch.push(Checked::Block(block));
+                        } else {
+                            ok = false;
                         }
-                        Checked::Term(t) => {
-                            let id = self.db.get_mut().add(t.univ_params, t.decl, GAS)?;
-                            self.count = id as usize + 1;
-                            if let Decl::Def(_, body) = t.decl { self.unfolds(id, body); }
-                            batch.push(Checked::Term(t));
+                    }
+                    if ok {
+                        for (entry, base_deps) in &cached.acc_defs {
+                            dep_buf.clear();
+                            for &d in base_deps { dep_buf.push(map_id(d)?); }
+                            if let Some((id, univ_params, decl)) = self.db.get_mut().import_verified_term(entry, &dep_buf, GAS)? {
+                                self.count = id as usize + 1;
+                                if let Decl::Def(_, body) = decl { self.unfolds(id, body); }
+                                batch.push(Checked::Term(CheckedTerm { decl, univ_params }));
+                            } else {
+                                ok = false;
+                                break;
+                            }
                         }
-                        Checked::Coind(_) => return Err("unexpected decreases prelude entry".into()),
+                    }
+                    if ok {
+                        used_verified = true;
+                    } else if !batch.is_empty() {
+                        return Err("partial verified acc support import".into());
+                    }
+                }
+                if batch.is_empty() {
+                    let mut map = map_id;
+                    for d in decreases::support_base_decls() {
+                        match input(self.db.get_mut(), d, &mut map)? {
+                            Checked::Block(block) => {
+                                self.count = self.db.get_mut().add_ind(&block, GAS)?.end as usize;
+                                batch.push(Checked::Block(block));
+                            }
+                            Checked::Term(t) => {
+                                let id = self.db.get_mut().add(t.univ_params, t.decl, GAS)?;
+                                self.count = id as usize + 1;
+                                if let Decl::Def(_, body) = t.decl { self.unfolds(id, body); }
+                                batch.push(Checked::Term(t));
+                            }
+                            Checked::Coind(_) => return Err("unexpected decreases prelude entry".into()),
+                        }
                     }
                 }
                 state.decreases = Some(decreases::Support {
@@ -224,7 +330,7 @@ impl Module {
         self.derivations.append(first, &mut batch.clone());
         self.along_measures = state.decreases.map(|d| d.rec);
         self.tactics = Some(state);
-        Ok(batch)
+        Ok((batch, used_verified))
     }
 
     /// A slot was filled after later ones. Copies of the prefix have to follow.

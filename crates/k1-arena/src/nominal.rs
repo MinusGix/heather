@@ -194,6 +194,7 @@ impl Checker<'_> {
             ty,
             body: None,
             fact: None,
+            steps: 0,
         })?;
         self.db.kinds.insert(i, kind);
         Ok(())

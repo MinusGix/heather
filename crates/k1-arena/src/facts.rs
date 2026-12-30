@@ -67,6 +67,9 @@ pub(in crate::arena) struct FactScratch {
     deps: Vec<FactRef>,
     listed: HashMap<u32, u32>,
     pending: Vec<E>,
+    lvl_map: Vec<LevelId>,
+    node_map: Vec<E>,
+    ls_buf: Vec<u32>,
 }
 
 struct StoredFact {
@@ -207,9 +210,19 @@ struct CanonEntry {
 
 struct BlockTemplate {
     levels: Vec<LevelExpr>,
+    total_offsets: u32,
     nodes: Vec<CanonNode>,
     args: Vec<u32>,
     entries: Vec<CanonEntry>,
+}
+
+fn sum_level_offsets(levels: &[LevelExpr]) -> Option<u32> {
+    let mut total = 0u32;
+    for l in levels {
+        let n = u32::try_from(l.offsets().len()).ok()?;
+        total = total.checked_add(n)?;
+    }
+    Some(total)
 }
 
 impl BlockTemplate {
@@ -581,8 +594,10 @@ impl<'a> BlockCapture<'a> {
             };
             entries.push(CanonEntry { params: entry.params, ty, kind });
         }
+        let total_offsets = sum_level_offsets(&cap.levels)?;
         Some(Arc::new(BlockTemplate {
             levels: cap.levels,
+            total_offsets,
             nodes: cap.nodes,
             args: cap.args,
             entries,
@@ -650,7 +665,7 @@ impl Arena {
                 (ty, None, FactRef { id: ax_id, offset: 0 })
             }
         };
-        self.prefix.push(check::Entry { params, ty, body, fact: Some(entry_fact) })?;
+        self.prefix.push(check::Entry { params, ty, body, fact: Some(entry_fact), steps: hit.steps })?;
         self.steps += hit.steps;
         self.checkpoint = None;
         self.undo = None;
@@ -694,8 +709,8 @@ impl Arena {
         sort_steps: u64,
         total_steps: u64,
     ) {
-        let fact_id = match decl {
-            check::Decl::Axiom(ty) => self.record_axiom_fact(id, params, ty, total_steps),
+        let (fact_id, entry_steps) = match decl {
+            check::Decl::Axiom(ty) => (self.record_axiom_fact(id, params, ty, total_steps), total_steps),
             check::Decl::Def(..) => {
                 let mut scratch = std::mem::take(&mut self.fact_scratch);
                 let ok = Encoder::start(self, &mut scratch, id, MAX_ENTRY_BYTES)
@@ -717,7 +732,7 @@ impl Arena {
                     fresh_id()
                 };
                 self.fact_scratch = scratch;
-                fid
+                (fid, total_steps)
             }
             check::Decl::Theorem(ty, _) => {
                 // Optionally cache small theorem proofs for live-tactic importers.
@@ -729,11 +744,12 @@ impl Arena {
                 }
                 self.fact_scratch = scratch;
                 // The published entry is opaque (`body: None`), identical to `Axiom(ty)`.
-                self.record_axiom_fact(id, params, ty, sort_steps)
+                (self.record_axiom_fact(id, params, ty, sort_steps), sort_steps)
             }
         };
         if let Some(entry) = self.prefix.get_mut(id as usize) {
             entry.fact = Some(FactRef { id: fact_id, offset: 0 });
+            entry.steps = entry_steps;
         }
     }
 
@@ -754,7 +770,7 @@ impl Arena {
             Some(LookupHit { id: fact_id, steps, block: Some(template), .. })
                 if fuel.remaining() >= steps =>
             {
-                self.instantiate_block(start, fact_id, steps, &template, &scratch.constants, fuel)
+                self.instantiate_block(start, fact_id, steps, &template, &mut scratch, fuel)
                     .map(Some)
             }
             _ => Ok(None),
@@ -779,7 +795,7 @@ impl Arena {
             Some(LookupHit { id: fact_id, steps, block: Some(template), .. })
                 if fuel.remaining() >= steps =>
             {
-                self.instantiate_block(start, fact_id, steps, &template, &scratch.constants, fuel)
+                self.instantiate_block(start, fact_id, steps, &template, &mut scratch, fuel)
                     .map(Some)
             }
             _ => Ok(None),
@@ -788,13 +804,83 @@ impl Arena {
         res
     }
 
+    fn check_canon_growth(
+        &self,
+        levels: usize,
+        total_offsets: u32,
+        nodes: usize,
+        args: usize,
+    ) -> Result<()> {
+        growth(self.levels.len(), levels)?;
+        self.offsets.checked_add(total_offsets).ok_or(Error::Overflow)?;
+        growth(self.nodes.len(), nodes)?;
+        growth(self.args.len(), args)?;
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn instantiate_canon_nodes_into(
+        &mut self,
+        start: u32,
+        levels: &[LevelExpr],
+        nodes: &[CanonNode],
+        args: &[u32],
+        constants: &[u32],
+        lvl_map: &mut Vec<LevelId>,
+        node_map: &mut Vec<E>,
+        ls_buf: &mut Vec<u32>,
+    ) -> Result<()> {
+        lvl_map.clear();
+        lvl_map.reserve(levels.len());
+        for l in levels {
+            lvl_map.push(self.intern_level(l)?);
+        }
+        node_map.clear();
+        node_map.reserve(nodes.len());
+        for cn in nodes {
+            let id = match cn.tag {
+                Var => self.push(Var, [cn.operands[0], 0, 0, 0], &[])?,
+                NatLit => self.push(NatLit, [cn.operands[0], cn.operands[1], 0, 0], &[])?,
+                NatBig => {
+                    let s = cn.arg_start as usize;
+                    let e = s + cn.arg_len as usize;
+                    self.push(NatBig, [0; 4], &args[s..e])?
+                }
+                Const => {
+                    let cid = if cn.is_inside {
+                        start + cn.operands[0]
+                    } else {
+                        constants[cn.operands[0] as usize]
+                    };
+                    let s = cn.arg_start as usize;
+                    let e = s + cn.arg_len as usize;
+                    ls_buf.clear();
+                    ls_buf.extend(args[s..e].iter().map(|&li| lvl_map[li as usize].0));
+                    self.push(Const, [cid, 0, 0, 0], ls_buf)?
+                }
+                Sort | Unit | Triv | Empty | SEmpty => {
+                    self.push(cn.tag, [lvl_map[cn.operands[0] as usize].0, 0, 0, 0], &[])?
+                }
+                _ => {
+                    let mut row = [0; 4];
+                    for (slot, &child) in row.iter_mut().zip(&cn.operands[..cn.tag.arity()]) {
+                        *slot = node_map[child as usize].0;
+                    }
+                    self.push(cn.tag, row, &[])?
+                }
+            };
+            node_map.push(id);
+        }
+        Ok(())
+    }
+
     fn instantiate_block(
         &mut self,
         start: u32,
         fact_id: u64,
         steps: u64,
         template: &BlockTemplate,
-        constants: &[u32],
+        scratch: &mut FactScratch,
         fuel: &mut Fuel,
     ) -> Result<std::ops::Range<u32>> {
         let width = template.entries.len();
@@ -805,108 +891,38 @@ impl Arena {
             return Err(Error::InvalidBlock);
         }
         let charge = usize::try_from(steps).map_err(|_| Error::Fuel)?;
-        // Snapshot node/level state so an allocation overflow leaves the arena untouched.
-        let saved_undo = self.undo.take();
-        let snap_nodes = self.nodes.len();
-        let snap_levels = self.levels.len();
-        let snap_offsets = self.offsets;
-        let snap_args = self.args.len();
-        self.undo = Some(Vec::new());
-        let built = (|| -> Result<Vec<(u16, E, check::Kind)>> {
-            let mut lvl_map = Vec::with_capacity(template.levels.len());
-            for l in &template.levels {
-                lvl_map.push(self.intern_level(l)?);
-            }
-            let mut node_map: Vec<E> = Vec::with_capacity(template.nodes.len());
-            let mut ls_buf = Vec::new();
-            for cn in &template.nodes {
-                let id = match cn.tag {
-                    Var => self.push(Var, [cn.operands[0], 0, 0, 0], &[])?,
-                    NatLit => self.push(NatLit, [cn.operands[0], cn.operands[1], 0, 0], &[])?,
-                    NatBig => {
-                        let s = cn.arg_start as usize;
-                        let e = s + cn.arg_len as usize;
-                        self.push(NatBig, [0; 4], &template.args[s..e])?
-                    }
-                    Const => {
-                        let cid = if cn.is_inside {
-                            start + cn.operands[0]
-                        } else {
-                            constants[cn.operands[0] as usize]
-                        };
-                        let s = cn.arg_start as usize;
-                        let e = s + cn.arg_len as usize;
-                        ls_buf.clear();
-                        ls_buf.extend(template.args[s..e].iter().map(|&li| lvl_map[li as usize].0));
-                        self.push(Const, [cid, 0, 0, 0], &ls_buf)?
-                    }
-                    Sort | Unit | Triv | Empty | SEmpty => {
-                        self.push(cn.tag, [lvl_map[cn.operands[0] as usize].0, 0, 0, 0], &[])?
-                    }
-                    _ => {
-                        let mut row = [0; 4];
-                        for (slot, &child) in row.iter_mut().zip(&cn.operands[..cn.tag.arity()]) {
-                            *slot = node_map[child as usize].0;
-                        }
-                        self.push(cn.tag, row, &[])?
-                    }
-                };
-                node_map.push(id);
-            }
-            let field = |cf: &CanonField| match cf {
-                CanonField::Plain(t) => check::FieldDecl::Plain(node_map[*t as usize]),
-                CanonField::Rec { member, tele, indices } => check::FieldDecl::Rec {
-                    member: *member,
-                    tele: tele.iter().map(|&t| node_map[t as usize]).collect(),
-                    indices: indices.iter().map(|&t| node_map[t as usize]).collect(),
-                },
-            };
-            let mut entries = Vec::with_capacity(width);
-            for ce in &template.entries {
-                let kind = match &ce.kind {
-                    CanonKind::Ind => check::Kind::Ind,
-                    &CanonKind::Struct { params, fields } => check::Kind::Struct { params, fields },
-                    &CanonKind::StructProj { ctor_off, params, field } => {
-                        check::Kind::StructProj { ctor: start + ctor_off, params, field }
-                    }
-                    CanonKind::CoInd => check::Kind::CoInd,
-                    CanonKind::Ctor { rec_off, minor, fields } => check::Kind::Ctor {
-                        rec: start + *rec_off,
-                        minor: *minor,
-                        fields: fields.iter().map(field).collect(),
-                    },
-                    &CanonKind::Rec { first_off, params, prefix, indices } => {
-                        check::Kind::Rec { first: start + first_off, params, prefix, indices }
-                    }
-                    &CanonKind::Corec { params, fields } => check::Kind::Corec { params, fields },
-                    CanonKind::Proj { corec_off, target, field: f, shape } => check::Kind::Proj {
-                        corec: start + *corec_off,
-                        target: *target,
-                        field: *f,
-                        shape: field(shape),
-                    },
-                };
-                entries.push((ce.params, node_map[ce.ty as usize], kind));
-            }
-            Ok(entries)
-        })();
-        let entries = match built {
-            Ok(entries) => entries,
-            Err(e) => {
-                let undo = self.undo.take().unwrap();
-                self.reset_scratch(snap_nodes, snap_levels, snap_offsets, snap_args, undo);
-                self.undo = saved_undo;
-                return Err(e);
-            }
-        };
+        self.check_canon_growth(
+            template.levels.len(),
+            template.total_offsets,
+            template.nodes.len(),
+            template.args.len(),
+        )?;
         fuel.charge(charge)?;
-        self.steps += steps;
         self.checkpoint = None;
         self.undo = None;
-        for (off, (params, ty, kind)) in entries.into_iter().enumerate() {
+        self.instantiate_canon_nodes_into(
+            start,
+            &template.levels,
+            &template.nodes,
+            &template.args,
+            &scratch.constants,
+            &mut scratch.lvl_map,
+            &mut scratch.node_map,
+            &mut scratch.ls_buf,
+        )?;
+        self.steps += steps;
+        for (off, ce) in template.entries.iter().enumerate() {
             let slot = start + off as u32;
             let fact = u16::try_from(off).ok().map(|offset| FactRef { id: fact_id, offset });
-            self.prefix.push(check::Entry { params, ty, body: None, fact })?;
+            let ty = scratch.node_map[ce.ty as usize];
+            let kind = instantiate_kind(start, &ce.kind, &scratch.node_map);
+            self.prefix.push(check::Entry {
+                params: ce.params,
+                ty,
+                body: None,
+                fact,
+                steps: if off == 0 { steps } else { 0 },
+            })?;
             self.kinds.insert(slot, kind);
         }
         Ok(start..end)
@@ -928,7 +944,7 @@ impl Arena {
             fresh_id()
         };
         self.fact_scratch = scratch;
-        self.stamp_block_facts(range, fact_id);
+        self.stamp_block_facts(range, fact_id, steps);
     }
 
     pub(super) fn record_coind(
@@ -947,15 +963,681 @@ impl Arena {
             fresh_id()
         };
         self.fact_scratch = scratch;
-        self.stamp_block_facts(range, fact_id);
+        self.stamp_block_facts(range, fact_id, steps);
     }
 
-    fn stamp_block_facts(&mut self, range: std::ops::Range<u32>, fact_id: u64) {
+    fn stamp_block_facts(&mut self, range: std::ops::Range<u32>, fact_id: u64, steps: u64) {
         for (off, slot) in range.enumerate() {
             if let Some(entry) = self.prefix.get_mut(slot as usize) {
                 entry.fact = u16::try_from(off).ok().map(|offset| FactRef { id: fact_id, offset });
+                entry.steps = if off == 0 { steps } else { 0 };
             }
         }
+    }
+}
+
+fn instantiate_field(cf: &CanonField, node_map: &[E]) -> check::FieldDecl {
+    match cf {
+        CanonField::Plain(t) => check::FieldDecl::Plain(node_map[*t as usize]),
+        CanonField::Rec { member, tele, indices } => check::FieldDecl::Rec {
+            member: *member,
+            tele: tele.iter().map(|&t| node_map[t as usize]).collect(),
+            indices: indices.iter().map(|&t| node_map[t as usize]).collect(),
+        },
+    }
+}
+
+fn instantiate_kind(start: u32, ck: &CanonKind, node_map: &[E]) -> check::Kind {
+    match ck {
+        CanonKind::Ind => check::Kind::Ind,
+        &CanonKind::Struct { params, fields } => check::Kind::Struct { params, fields },
+        &CanonKind::StructProj { ctor_off, params, field } => {
+            check::Kind::StructProj { ctor: start + ctor_off, params, field }
+        }
+        CanonKind::CoInd => check::Kind::CoInd,
+        CanonKind::Ctor { rec_off, minor, fields } => check::Kind::Ctor {
+            rec: start + *rec_off,
+            minor: *minor,
+            fields: fields.iter().map(|f| instantiate_field(f, node_map)).collect(),
+        },
+        &CanonKind::Rec { first_off, params, prefix, indices } => {
+            check::Kind::Rec { first: start + first_off, params, prefix, indices }
+        }
+        &CanonKind::Corec { params, fields } => check::Kind::Corec { params, fields },
+        CanonKind::Proj { corec_off, target, field: f, shape } => check::Kind::Proj {
+            corec: start + *corec_off,
+            target: *target,
+            field: *f,
+            shape: instantiate_field(shape, node_map),
+        },
+    }
+}
+
+/// Cap per-entry direct capture size so giant generated tables fall back to the
+/// regular wire/table path instead of holding large templates in memory.
+const MAX_CAPTURE_NODES: usize = 8192;
+
+/// Source-level nominal block reconstructed alongside [`Arena::import_verified_block`]
+/// so callers can register block metadata without walking `k1::Decl`.
+#[derive(Debug, Clone)]
+pub enum CheckedBlock {
+    Ind(check::IndBlock),
+    CoInd(Box<check::CoIndDecl>),
+}
+
+#[derive(Clone)]
+struct CanonCtorDecl {
+    fields: Box<[CanonField]>,
+    result_indices: Box<[u32]>,
+}
+
+#[derive(Clone)]
+struct CanonIndDecl {
+    indices: Box<[u32]>,
+    sort: LevelExpr,
+    ctors: Box<[CanonCtorDecl]>,
+}
+
+#[derive(Clone)]
+enum CanonBlockSource {
+    Ind {
+        eta: bool,
+        univ_params: u16,
+        params: Box<[u32]>,
+        members: Box<[CanonIndDecl]>,
+    },
+    CoInd {
+        univ_params: u16,
+        params: Box<[u32]>,
+        indices: Box<[u32]>,
+        sort: LevelExpr,
+        fields: Box<[CanonField]>,
+    },
+}
+
+enum CheckedPayload {
+    Term {
+        params: u16,
+        ty: u32,
+        body: Option<u32>,
+        fact: FactRef,
+        op: Option<CanonOp>,
+    },
+    Block {
+        source: CanonBlockSource,
+        entries: Box<[(CanonEntry, FactRef)]>,
+    },
+}
+
+/// Opaque, kernel-minted snapshot of a committed declaration or nominal block
+/// checked by an [`Arena`] in this process.
+///
+/// Only [`Arena::capture_checked_term`] and [`Arena::capture_checked_block`]
+/// can construct a `CheckedEntry`. Another [`Arena`] can import it directly via
+/// [`Arena::import_verified_term`] or [`Arena::import_verified_block`] without
+/// wire decoding or `FactTable` lookups, provided every dependency maps
+/// bijectively to a strictly preceding non-vacant slot carrying the exact same
+/// `FactRef`.
+pub struct CheckedEntry {
+    deps: Box<[FactRef]>,
+    levels: Box<[LevelExpr]>,
+    total_offsets: u32,
+    nodes: Box<[CanonNode]>,
+    args: Box<[u32]>,
+    payload: CheckedPayload,
+    steps: u64,
+}
+
+impl std::fmt::Debug for CheckedEntry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CheckedEntry")
+            .field("deps", &self.deps.len())
+            .field("nodes", &self.nodes.len())
+            .field("is_block", &self.is_block())
+            .field("steps", &self.steps)
+            .finish()
+    }
+}
+
+impl CheckedEntry {
+    pub fn is_block(&self) -> bool {
+        matches!(self.payload, CheckedPayload::Block { .. })
+    }
+
+    pub fn dep_count(&self) -> usize {
+        self.deps.len()
+    }
+}
+
+struct EntryCapture<'a> {
+    db: &'a Arena,
+    start: u32,
+    end: u32,
+    allow_inside: bool,
+    dep_map: HashMap<u32, u32>,
+    dep_slots: Vec<u32>,
+    dep_facts: Vec<FactRef>,
+    level_map: HashMap<u32, u32>,
+    node_map: HashMap<E, u32>,
+    levels: Vec<LevelExpr>,
+    nodes: Vec<CanonNode>,
+    args: Vec<u32>,
+}
+
+impl<'a> EntryCapture<'a> {
+    fn new(db: &'a Arena, start: u32, end: u32, allow_inside: bool) -> Self {
+        Self {
+            db,
+            start,
+            end,
+            allow_inside,
+            dep_map: HashMap::default(),
+            dep_slots: Vec::new(),
+            dep_facts: Vec::new(),
+            level_map: HashMap::default(),
+            node_map: HashMap::default(),
+            levels: Vec::new(),
+            nodes: Vec::new(),
+            args: Vec::new(),
+        }
+    }
+
+    fn level(&mut self, l: u32) -> Option<u32> {
+        if let Some(&i) = self.level_map.get(&l) {
+            return Some(i);
+        }
+        let expr = self.db.levels.get(l as usize)?.clone();
+        let i = self.levels.len() as u32;
+        self.levels.push(expr);
+        self.level_map.insert(l, i);
+        Some(i)
+    }
+
+    fn dep_place(&mut self, cid: u32) -> Option<u32> {
+        if let Some(&p) = self.dep_map.get(&cid) {
+            return Some(p);
+        }
+        if cid >= self.start {
+            return None;
+        }
+        let fact = self.db.prefix.get(cid as usize)?.fact?;
+        let p = self.dep_slots.len() as u32;
+        self.dep_map.insert(cid, p);
+        self.dep_slots.push(cid);
+        self.dep_facts.push(fact);
+        Some(p)
+    }
+
+    fn expr(&mut self, root: E) -> Option<u32> {
+        if let Some(&i) = self.node_map.get(&root) {
+            return Some(i);
+        }
+        let mut stack = vec![root];
+        while let Some(&e) = stack.last() {
+            if self.node_map.contains_key(&e) {
+                stack.pop();
+                continue;
+            }
+            if self.nodes.len() >= MAX_CAPTURE_NODES {
+                return None;
+            }
+            let node = self.db.node(e);
+            let before = stack.len();
+            for child in node.children() {
+                if !self.node_map.contains_key(&child) {
+                    stack.push(child);
+                }
+            }
+            if stack.len() != before {
+                continue;
+            }
+            stack.pop();
+            let mut operands = [0; 4];
+            let mut is_inside = false;
+            let arg_start = self.args.len() as u32;
+            let mut arg_len = 0u32;
+            match node.tag {
+                Var => operands[0] = node.operands[0],
+                NatLit => {
+                    operands[0] = node.operands[0];
+                    operands[1] = node.operands[1];
+                }
+                NatBig => {
+                    let words = self.db.arguments(node);
+                    self.args.extend_from_slice(words);
+                    arg_len = words.len() as u32;
+                }
+                Const => {
+                    let cid = node.operands[0];
+                    if self.allow_inside && cid >= self.start && cid < self.end {
+                        is_inside = true;
+                        operands[0] = cid - self.start;
+                    } else {
+                        operands[0] = self.dep_place(cid)?;
+                    }
+                    let ls = self.db.arguments(node);
+                    for &l in ls {
+                        let mapped = self.level(l)?;
+                        self.args.push(mapped);
+                    }
+                    arg_len = ls.len() as u32;
+                }
+                Sort | Unit | Triv | Empty | SEmpty => {
+                    operands[0] = self.level(node.operands[0])?;
+                }
+                _ => {
+                    for (slot, child) in operands.iter_mut().zip(node.children()) {
+                        *slot = self.node_map[&child];
+                    }
+                }
+            }
+            let idx = self.nodes.len() as u32;
+            self.nodes.push(CanonNode { tag: node.tag, operands, is_inside, arg_start, arg_len });
+            self.node_map.insert(e, idx);
+        }
+        self.node_map.get(&root).copied()
+    }
+
+    fn exprs(&mut self, xs: &[E]) -> Option<Box<[u32]>> {
+        xs.iter().map(|&x| self.expr(x)).collect()
+    }
+
+    fn field(&mut self, f: &check::FieldDecl) -> Option<CanonField> {
+        Some(match f {
+            check::FieldDecl::Plain(ty) => CanonField::Plain(self.expr(*ty)?),
+            check::FieldDecl::Rec { member, tele, indices } => CanonField::Rec {
+                member: *member,
+                tele: tele.iter().map(|&e| self.expr(e)).collect::<Option<_>>()?,
+                indices: indices.iter().map(|&e| self.expr(e)).collect::<Option<_>>()?,
+            },
+        })
+    }
+
+    fn fields(&mut self, fs: &[check::FieldDecl]) -> Option<Box<[CanonField]>> {
+        fs.iter().map(|f| self.field(f)).collect()
+    }
+}
+
+impl Arena {
+    fn verify_dep_slots(&self, limit: u32, expected: &[FactRef], dep_slots: &[u32]) -> bool {
+        if expected.len() != dep_slots.len() {
+            return false;
+        }
+        if dep_slots.len() <= 16 {
+            for (idx, (&fact, &dst)) in expected.iter().zip(dep_slots).enumerate() {
+                if dst >= limit {
+                    return false;
+                }
+                let Some(existing) = self.prefix.get(dst as usize) else {
+                    return false;
+                };
+                if existing.fact != Some(fact) {
+                    return false;
+                }
+                if dep_slots[..idx].contains(&dst) {
+                    return false;
+                }
+            }
+            true
+        } else {
+            let mut seen = HashSet::with_capacity_and_hasher(dep_slots.len(), Default::default());
+            for (&fact, &dst) in expected.iter().zip(dep_slots) {
+                if dst >= limit || !seen.insert(dst) {
+                    return false;
+                }
+                let Some(existing) = self.prefix.get(dst as usize) else {
+                    return false;
+                };
+                if existing.fact != Some(fact) {
+                    return false;
+                }
+            }
+            true
+        }
+    }
+
+    /// Mint an opaque [`CheckedEntry`] for a committed non-nominal declaration
+    /// at `id`, returning the entry together with the source arena's external
+    /// constant slot IDs in canonical dependency order.
+    pub fn capture_checked_term(&self, id: u32) -> Option<(CheckedEntry, Vec<u32>)> {
+        if !self.facts_allowed() || self.kinds.contains_key(&id) {
+            return None;
+        }
+        let entry = self.prefix.get(id as usize)?;
+        let fact = entry.fact?;
+        let mut cap = EntryCapture::new(self, id, id + 1, false);
+        let ty = cap.expr(entry.ty)?;
+        let body = match entry.body {
+            Some(b) => Some(cap.expr(b)?),
+            None => None,
+        };
+        let op = if entry.body.is_some() {
+            match self.fast.get(&id).copied() {
+                None => Some(CanonOp::None),
+                Some(check::fast::Op::Mul) => Some(CanonOp::Mul),
+                Some(check::fast::Op::Pow) => Some(CanonOp::Pow),
+                Some(check::fast::Op::DivMod) => Some(CanonOp::DivMod),
+                Some(check::fast::Op::Digit) => Some(CanonOp::Digit),
+                Some(check::fast::Op::Word(family, wop)) => cap
+                    .dep_map
+                    .get(&family)
+                    .map(|&family_place| CanonOp::Word { family_place, op: wop }),
+            }
+        } else {
+            None
+        };
+        let total_offsets = sum_level_offsets(&cap.levels)?;
+        let checked = CheckedEntry {
+            deps: cap.dep_facts.into_boxed_slice(),
+            levels: cap.levels.into_boxed_slice(),
+            total_offsets,
+            nodes: cap.nodes.into_boxed_slice(),
+            args: cap.args.into_boxed_slice(),
+            payload: CheckedPayload::Term {
+                params: entry.params,
+                ty,
+                body,
+                fact,
+                op,
+            },
+            steps: entry.steps,
+        };
+        Some((checked, cap.dep_slots))
+    }
+
+    /// Mint an opaque [`CheckedEntry`] for a committed nominal block spanning
+    /// `range`, capturing both the block AST `source` and all generated entries.
+    pub fn capture_checked_block(
+        &self,
+        range: std::ops::Range<u32>,
+        source: &CheckedBlock,
+    ) -> Option<(CheckedEntry, Vec<u32>)> {
+        if !self.facts_allowed() || range.is_empty() {
+            return None;
+        }
+        let steps = self.prefix.get(range.start as usize)?.steps;
+        let mut cap = EntryCapture::new(self, range.start, range.end, true);
+        let canon_source = match source {
+            CheckedBlock::Ind(b) => {
+                let params = cap.exprs(&b.params)?;
+                let mut members = Vec::with_capacity(b.members.len());
+                for m in &b.members {
+                    let indices = cap.exprs(&m.indices)?;
+                    let mut ctors = Vec::with_capacity(m.ctors.len());
+                    for c in &m.ctors {
+                        ctors.push(CanonCtorDecl {
+                            fields: cap.fields(&c.fields)?,
+                            result_indices: cap.exprs(&c.result_indices)?,
+                        });
+                    }
+                    members.push(CanonIndDecl {
+                        indices,
+                        sort: m.sort.clone(),
+                        ctors: ctors.into_boxed_slice(),
+                    });
+                }
+                CanonBlockSource::Ind {
+                    eta: b.eta,
+                    univ_params: b.univ_params,
+                    params,
+                    members: members.into_boxed_slice(),
+                }
+            }
+            CheckedBlock::CoInd(b) => CanonBlockSource::CoInd {
+                univ_params: b.univ_params,
+                params: cap.exprs(&b.params)?,
+                indices: cap.exprs(&b.indices)?,
+                sort: b.sort.clone(),
+                fields: cap.fields(&b.fields)?,
+            },
+        };
+        let mut entries = Vec::with_capacity((range.end - range.start) as usize);
+        for id in range.clone() {
+            let entry = self.prefix.get(id as usize)?;
+            if entry.body.is_some() {
+                return None;
+            }
+            let fact = entry.fact?;
+            let ty = cap.expr(entry.ty)?;
+            let kind = match self.kinds.get(&id)? {
+                check::Kind::Ind => CanonKind::Ind,
+                &check::Kind::Struct { params, fields } => CanonKind::Struct { params, fields },
+                &check::Kind::StructProj { ctor, params, field } => CanonKind::StructProj {
+                    ctor_off: ctor.checked_sub(range.start)?,
+                    params,
+                    field,
+                },
+                check::Kind::CoInd => CanonKind::CoInd,
+                check::Kind::Ctor { rec, minor, fields } => CanonKind::Ctor {
+                    rec_off: rec.checked_sub(range.start)?,
+                    minor: *minor,
+                    fields: fields.iter().map(|f| cap.field(f)).collect::<Option<_>>()?,
+                },
+                &check::Kind::Rec { first, params, prefix, indices } => CanonKind::Rec {
+                    first_off: first.checked_sub(range.start)?,
+                    params,
+                    prefix,
+                    indices,
+                },
+                &check::Kind::Corec { params, fields } => CanonKind::Corec { params, fields },
+                check::Kind::Proj { corec, target, field, shape } => CanonKind::Proj {
+                    corec_off: corec.checked_sub(range.start)?,
+                    target: *target,
+                    field: *field,
+                    shape: cap.field(shape)?,
+                },
+            };
+            entries.push((CanonEntry { params: entry.params, ty, kind }, fact));
+        }
+        let total_offsets = sum_level_offsets(&cap.levels)?;
+        let checked = CheckedEntry {
+            deps: cap.dep_facts.into_boxed_slice(),
+            levels: cap.levels.into_boxed_slice(),
+            total_offsets,
+            nodes: cap.nodes.into_boxed_slice(),
+            args: cap.args.into_boxed_slice(),
+            payload: CheckedPayload::Block {
+                source: canon_source,
+                entries: entries.into_boxed_slice(),
+            },
+            steps,
+        };
+        Some((checked, cap.dep_slots))
+    }
+
+    /// Directly accept a previously checked non-nominal declaration into the
+    /// next slot without wire decoding or `FactTable` lookup.
+    ///
+    /// Returns `Ok(None)` if verification preconditions do not hold (caller
+    /// should fall back to regular decode + `add_checked`), or `Err` on slot
+    /// gap overflow or payload kind mismatch.
+    pub fn import_verified_term(
+        &mut self,
+        entry: &CheckedEntry,
+        dep_slots: &[u32],
+        fuel: u64,
+    ) -> Result<Option<(u32, u16, check::Decl)>> {
+        let CheckedPayload::Term { params, ty, body, fact, op } = &entry.payload else {
+            return Err(Error::InvalidBlock);
+        };
+        if !self.facts_allowed() {
+            return Ok(None);
+        }
+        let id = u32::try_from(self.prefix.len()).map_err(|_| Error::Overflow)?;
+        id.checked_add(1).ok_or(Error::Overflow)?;
+        if fuel < entry.steps || !self.verify_dep_slots(id, &entry.deps, dep_slots) {
+            return Ok(None);
+        }
+        if !self.prefix.fits(1) {
+            return Err(Error::InvalidBlock);
+        }
+        self.check_canon_growth(
+            entry.levels.len(),
+            entry.total_offsets,
+            entry.nodes.len(),
+            entry.args.len(),
+        )?;
+        self.checkpoint = None;
+        self.undo = None;
+        let mut scratch = std::mem::take(&mut self.fact_scratch);
+        let res = self.instantiate_canon_nodes_into(
+            id,
+            &entry.levels,
+            &entry.nodes,
+            &entry.args,
+            dep_slots,
+            &mut scratch.lvl_map,
+            &mut scratch.node_map,
+            &mut scratch.ls_buf,
+        );
+        let (ty_id, body_id) = match res {
+            Ok(()) => (scratch.node_map[*ty as usize], body.map(|b| scratch.node_map[b as usize])),
+            Err(e) => {
+                self.fact_scratch = scratch;
+                return Err(e);
+            }
+        };
+        self.fact_scratch = scratch;
+        self.prefix.push(check::Entry {
+            params: *params,
+            ty: ty_id,
+            body: body_id,
+            fact: Some(*fact),
+            steps: entry.steps,
+        })?;
+        self.steps += entry.steps;
+        if body_id.is_some() {
+            match *op {
+                None => self.recognize(id),
+                Some(CanonOp::None) => {}
+                Some(CanonOp::Mul) => { self.fast.insert(id, check::fast::Op::Mul); }
+                Some(CanonOp::Pow) => { self.fast.insert(id, check::fast::Op::Pow); }
+                Some(CanonOp::DivMod) => { self.fast.insert(id, check::fast::Op::DivMod); }
+                Some(CanonOp::Digit) => { self.fast.insert(id, check::fast::Op::Digit); }
+                Some(CanonOp::Word { family_place, op: wop }) => {
+                    self.register_word_op(id, dep_slots[family_place as usize], wop);
+                }
+            }
+        }
+        let decl = match body_id {
+            Some(b) => check::Decl::Def(ty_id, b),
+            None => check::Decl::Axiom(ty_id),
+        };
+        Ok(Some((id, *params, decl)))
+    }
+
+    /// Directly accept a previously checked nominal block into the next slots
+    /// without walking `k1::Decl` or looking up `FactTable`.
+    pub fn import_verified_block(
+        &mut self,
+        entry: &CheckedEntry,
+        dep_slots: &[u32],
+        fuel: u64,
+    ) -> Result<Option<(std::ops::Range<u32>, CheckedBlock)>> {
+        let CheckedPayload::Block { source, entries } = &entry.payload else {
+            return Err(Error::InvalidBlock);
+        };
+        if !self.facts_allowed() {
+            return Ok(None);
+        }
+        let start = u32::try_from(self.prefix.len()).map_err(|_| Error::Overflow)?;
+        let width = entries.len();
+        let width_u32 = u32::try_from(width).map_err(|_| Error::Overflow)?;
+        let end = start.checked_add(width_u32).ok_or(Error::Overflow)?;
+        end.checked_add(1).ok_or(Error::Overflow)?;
+        if fuel < entry.steps || !self.verify_dep_slots(start, &entry.deps, dep_slots) {
+            return Ok(None);
+        }
+        if !self.prefix.fits(width) {
+            return Err(Error::InvalidBlock);
+        }
+        self.check_canon_growth(
+            entry.levels.len(),
+            entry.total_offsets,
+            entry.nodes.len(),
+            entry.args.len(),
+        )?;
+        self.checkpoint = None;
+        self.undo = None;
+        let mut scratch = std::mem::take(&mut self.fact_scratch);
+        let res = self.instantiate_canon_nodes_into(
+            start,
+            &entry.levels,
+            &entry.nodes,
+            &entry.args,
+            dep_slots,
+            &mut scratch.lvl_map,
+            &mut scratch.node_map,
+            &mut scratch.ls_buf,
+        );
+        if let Err(e) = res {
+            self.fact_scratch = scratch;
+            return Err(e);
+        }
+        let block = match source {
+            CanonBlockSource::Ind { eta, univ_params, params, members } => {
+                CheckedBlock::Ind(check::IndBlock {
+                    eta: *eta,
+                    univ_params: *univ_params,
+                    params: params.iter().map(|&p| scratch.node_map[p as usize]).collect(),
+                    members: members
+                        .iter()
+                        .map(|m| check::IndDecl {
+                            indices: m.indices.iter().map(|&x| scratch.node_map[x as usize]).collect(),
+                            sort: m.sort.clone(),
+                            ctors: m
+                                .ctors
+                                .iter()
+                                .map(|c| check::CtorDecl {
+                                    fields: c
+                                        .fields
+                                        .iter()
+                                        .map(|f| instantiate_field(f, &scratch.node_map))
+                                        .collect(),
+                                    result_indices: c
+                                        .result_indices
+                                        .iter()
+                                        .map(|&x| scratch.node_map[x as usize])
+                                        .collect(),
+                                })
+                                .collect(),
+                        })
+                        .collect(),
+                })
+            }
+            CanonBlockSource::CoInd { univ_params, params, indices, sort, fields } => {
+                CheckedBlock::CoInd(Box::new(check::CoIndDecl {
+                    univ_params: *univ_params,
+                    params: params.iter().map(|&p| scratch.node_map[p as usize]).collect(),
+                    indices: indices.iter().map(|&x| scratch.node_map[x as usize]).collect(),
+                    sort: sort.clone(),
+                    fields: fields.iter().map(|f| instantiate_field(f, &scratch.node_map)).collect(),
+                }))
+            }
+        };
+        self.steps += entry.steps;
+        let mut push_err = None;
+        for (off, (ce, fact)) in entries.iter().enumerate() {
+            let slot = start + off as u32;
+            let ty = scratch.node_map[ce.ty as usize];
+            let kind = instantiate_kind(start, &ce.kind, &scratch.node_map);
+            if let Err(e) = self.prefix.push(check::Entry {
+                params: ce.params,
+                ty,
+                body: None,
+                fact: Some(*fact),
+                steps: if off == 0 { entry.steps } else { 0 },
+            }) {
+                push_err = Some(e);
+                break;
+            }
+            self.kinds.insert(slot, kind);
+        }
+        self.fact_scratch = scratch;
+        if let Some(e) = push_err {
+            return Err(e);
+        }
+        Ok(Some((start..end, block)))
     }
 }
 
@@ -1188,6 +1870,188 @@ mod tests {
         let d2 = make_mul(&mut a2);
         let m2 = a2.add(0, d2, FUEL).unwrap();
         assert_eq!(m2, 1);
+        assert!(a2.shortcut(m2));
+        let f = a2.constant(m2, &[]).unwrap();
+        let n6 = a2.literal(6).unwrap();
+        let n7 = a2.literal(7).unwrap();
+        let n42 = a2.literal(42).unwrap();
+        let app = a2.make(App, &[f, n6]).unwrap();
+        let app = a2.make(App, &[app, n7]).unwrap();
+        assert_eq!(a2.def_eq(0, app, n42, FUEL), Ok(true));
+    }
+
+    #[test]
+    fn verified_import_rejects_aliased_axioms_and_inductives() {
+        // Arena 1 has two distinct `Axiom(Nat)`s `a` and `b` and `p : Id(Nat, a, b)`.
+        let mut a1 = Arena::new(true);
+        let nat = a1.make(Nat, &[]).unwrap();
+        let s0 = a1.add(0, Decl::Axiom(nat), FUEL).unwrap();
+        let s1 = a1.add(0, Decl::Axiom(nat), FUEL).unwrap();
+        let ca = a1.constant(s0, &[]).unwrap();
+        let cb = a1.constant(s1, &[]).unwrap();
+        let eq_ab = a1.make(Id, &[nat, ca, cb]).unwrap();
+        let p = a1.add(0, Decl::Axiom(eq_ab), FUEL).unwrap();
+        let (entry, deps) = a1.capture_checked_term(p).unwrap();
+        assert_eq!(deps, vec![s1, s0]);
+
+        // Arena 2 has one `Axiom(Nat)` `x` and attempts to alias both `a` and `b` to `x`.
+        let mut a2 = Arena::new(true);
+        let nat = a2.make(Nat, &[]).unwrap();
+        let x = a2.add(0, Decl::Axiom(nat), FUEL).unwrap();
+        assert!(a2.import_verified_term(&entry, &[x, x], FUEL).unwrap().is_none());
+        // Wrong arity of dep_slots is also refused.
+        assert!(a2.import_verified_term(&entry, &[x], FUEL).unwrap().is_none());
+
+        // With two distinct `Axiom(Nat)`s `x` and `y`, verified import succeeds.
+        let y = a2.add(0, Decl::Axiom(nat), FUEL).unwrap();
+        let (p2, arity, decl) = a2.import_verified_term(&entry, &[y, x], FUEL).unwrap().unwrap();
+        assert_eq!((p2, arity), (2, 0));
+        let Decl::Axiom(p2_ty) = decl else { panic!("expected axiom") };
+        let cx = a2.constant(x, &[]).unwrap();
+        let cy = a2.constant(y, &[]).unwrap();
+        let expected_ty = a2.make(Id, &[nat, cx, cy]).unwrap();
+        assert!(a2.equal(p2_ty, expected_ty));
+    }
+
+    #[test]
+    fn verified_import_rejects_forward_vacant_and_mismatched_fact_deps() {
+        let mut a1 = Arena::new(true);
+        let nat = a1.make(Nat, &[]).unwrap();
+        let zero = a1.make(Zero, &[]).unwrap();
+        let c = a1.add(0, Decl::Def(nat, zero), FUEL).unwrap();
+        let c_expr = a1.constant(c, &[]).unwrap();
+        let eq = a1.make(Id, &[nat, c_expr, zero]).unwrap();
+        let pf = a1.make(Refl, &[nat, zero]).unwrap();
+        let thm = a1.add(0, Decl::Theorem(eq, pf), FUEL).unwrap();
+        let (entry, deps) = a1.capture_checked_term(thm).unwrap();
+        assert_eq!(deps, vec![c]);
+
+        // 1. Mismatched FactRef: Arena 2 puts an opaque Axiom(Nat) where Def(Nat, 0) is expected.
+        let mut a2 = Arena::new(true);
+        let nat = a2.make(Nat, &[]).unwrap();
+        let ax = a2.add(0, Decl::Axiom(nat), FUEL).unwrap();
+        assert!(a2.import_verified_term(&entry, &[ax], FUEL).unwrap().is_none());
+
+        // 2. Vacant slot dependency is rejected.
+        let mut a3 = Arena::new(true);
+        a3.leave(1);
+        assert!(a3.import_verified_term(&entry, &[0], FUEL).unwrap().is_none());
+
+        // 3. Forward reference (slot 1 from open slot 0) is rejected.
+        let mut a4 = Arena::new(true);
+        let nat = a4.make(Nat, &[]).unwrap();
+        let zero = a4.make(Zero, &[]).unwrap();
+        a4.leave(1);
+        let c4 = a4.add(0, Decl::Def(nat, zero), FUEL).unwrap();
+        assert_eq!(c4, 1);
+        a4.open(0).unwrap();
+        assert!(a4.import_verified_term(&entry, &[c4], FUEL).unwrap().is_none());
+        a4.close().unwrap();
+    }
+
+    #[test]
+    fn verified_import_enforces_fuel_gap_kind_and_doubts() {
+        let mut a1 = Arena::new(true);
+        let nat = a1.make(Nat, &[]).unwrap();
+        let b1 = unit_ind();
+        let r1 = a1.add_ind(&b1, FUEL).unwrap();
+        assert_eq!(r1.len(), 3);
+        let (blk_entry, blk_deps) = a1.capture_checked_block(r1.clone(), &CheckedBlock::Ind(b1)).unwrap();
+        assert!(blk_deps.is_empty());
+
+        let ty = a1.make(Pi, &[nat, nat]).unwrap();
+        let v0 = a1.var(0).unwrap();
+        let body = a1.make(Lam, &[nat, v0]).unwrap();
+        let id1 = a1.add(0, Decl::Def(ty, body), FUEL).unwrap();
+        let (term_entry, term_deps) = a1.capture_checked_term(id1).unwrap();
+        assert!(term_deps.is_empty());
+
+        // Kind mismatch between term and block APIs returns Err(InvalidBlock).
+        let mut a2 = Arena::new(true);
+        assert_eq!(a2.import_verified_term(&blk_entry, &[], FUEL).err(), Some(Error::InvalidBlock));
+        assert_eq!(a2.import_verified_block(&term_entry, &[], FUEL).err(), Some(Error::InvalidBlock));
+
+        // Insufficient fuel returns Ok(None) without modifying the arena.
+        assert!(a2.import_verified_term(&term_entry, &[], 1).unwrap().is_none());
+        assert_eq!(a2.prefix.len(), 0);
+        assert!(a2.import_verified_block(&blk_entry, &[], 1).unwrap().is_none());
+        assert_eq!(a2.prefix.len(), 0);
+
+        // Disabled fact cache returns Ok(None).
+        let mut no_cache = Arena::new(true);
+        no_cache.no_fact_cache = true;
+        assert!(no_cache.import_verified_term(&term_entry, &[], FUEL).unwrap().is_none());
+        assert!(no_cache.import_verified_block(&blk_entry, &[], FUEL).unwrap().is_none());
+
+        // Gap smaller than block width returns Err(InvalidBlock).
+        let nat = a2.make(Nat, &[]).unwrap();
+        a2.leave(2);
+        a2.add(0, Decl::Axiom(nat), FUEL).unwrap();
+        a2.open(0).unwrap();
+        assert_eq!(a2.import_verified_block(&blk_entry, &[], FUEL).err(), Some(Error::InvalidBlock));
+        a2.close().unwrap();
+    }
+
+    #[test]
+    fn verified_import_roundtrips_def_block_coind_and_shortcuts() {
+        let mut a1 = Arena::new(true);
+        let nat = a1.make(Nat, &[]).unwrap();
+        let zero = a1.make(Zero, &[]).unwrap();
+        // 1. Inductive block
+        let ind = unit_ind();
+        let r_ind = a1.add_ind(&ind, FUEL).unwrap();
+        let (ind_entry, ind_deps) = a1.capture_checked_block(r_ind.clone(), &CheckedBlock::Ind(ind)).unwrap();
+        // 2. Coinductive block referencing the inductive family
+        let fam = a1.constant(r_ind.start, &[]).unwrap();
+        let coind = check::CoIndDecl {
+            univ_params: 0,
+            params: vec![],
+            indices: vec![],
+            sort: L::zero(),
+            fields: vec![FieldDecl::Plain(fam)],
+        };
+        let r_coind = a1.add_coind(&coind, FUEL).unwrap();
+        let (coind_entry, coind_deps) = a1
+            .capture_checked_block(r_coind.clone(), &CheckedBlock::CoInd(Box::new(coind)))
+            .unwrap();
+        assert_eq!(coind_deps, vec![r_ind.start]);
+        // 3. Reducible Def with Mul shortcut
+        let v0 = a1.var(0).unwrap();
+        let v1 = a1.var(1).unwrap();
+        let v2 = a1.var(2).unwrap();
+        let s0 = a1.make(Succ, &[v0]).unwrap();
+        let motive = a1.make(Lam, &[nat, nat]).unwrap();
+        let add_step = a1.make(Lam, &[nat, s0]).unwrap();
+        let add_step = a1.make(Lam, &[nat, add_step]).unwrap();
+        let add = a1.make(ElimNat, &[motive, v0, add_step, v2]).unwrap();
+        let mul_step = a1.make(Lam, &[nat, add]).unwrap();
+        let mul_step = a1.make(Lam, &[nat, mul_step]).unwrap();
+        let mul = a1.make(ElimNat, &[motive, zero, mul_step, v1]).unwrap();
+        let body = a1.make(Lam, &[nat, mul]).unwrap();
+        let body = a1.make(Lam, &[nat, body]).unwrap();
+        let ty = a1.make(Pi, &[nat, nat]).unwrap();
+        let ty = a1.make(Pi, &[nat, ty]).unwrap();
+        let m1 = a1.add(0, Decl::Def(ty, body), FUEL).unwrap();
+        assert!(a1.shortcut(m1));
+        let (mul_entry, mul_deps) = a1.capture_checked_term(m1).unwrap();
+        assert!(mul_deps.is_empty());
+
+        // Import all three into Arena 2 at shifted slot positions!
+        let mut a2 = Arena::new(true);
+        a2.leave(5);
+        let (r2_ind, blk_ind) = a2.import_verified_block(&ind_entry, &ind_deps, FUEL).unwrap().unwrap();
+        assert_eq!(r2_ind, 5..8);
+        assert!(matches!(blk_ind, CheckedBlock::Ind(_)));
+        a2.leave(10);
+        let (r2_coind, blk_coind) = a2
+            .import_verified_block(&coind_entry, &[r2_ind.start], FUEL)
+            .unwrap()
+            .unwrap();
+        assert_eq!(r2_coind, 10..13);
+        assert!(matches!(blk_coind, CheckedBlock::CoInd(_)));
+        let (m2, arity, decl) = a2.import_verified_term(&mul_entry, &[], FUEL).unwrap().unwrap();
+        assert_eq!((m2, arity), (13, 0));
+        assert!(matches!(decl, Decl::Def(..)));
         assert!(a2.shortcut(m2));
         let f = a2.constant(m2, &[]).unwrap();
         let n6 = a2.literal(6).unwrap();

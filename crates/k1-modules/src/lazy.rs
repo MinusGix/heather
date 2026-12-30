@@ -606,31 +606,150 @@ impl<'a> Index<'a> {
         schedule::map(&unread, |(seg, i)| seg.constants(*i, true).is_ok());
     }
 
+    fn content_hash(&self, slot_idx: usize) -> Hash {
+        let r = self.rows[slot_idx];
+        self.deps[r.part].segment.declarations()[r.local].content
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn import_one_term(
+        &self,
+        m: &mut Module,
+        seg: &Segment,
+        local: usize,
+        slot_idx: usize,
+        name: &str,
+        form: &Form,
+        learned: Option<&Learned>,
+        live: bool,
+        map: &[u32],
+        global: &mut impl FnMut(u32) -> k::Result<u32>,
+        compared: &mut [bool],
+        dep_buf: &mut Vec<u32>,
+    ) -> Result<()> {
+        let sig = &seg.declarations()[local];
+        let slot = slot_idx as u32;
+        if !(live && sig.proof.is_some()) && let Some(ver) = seg.verified(local).get() {
+            dep_buf.clear();
+            let mut mapped_ok = true;
+            let mut hashes_ok = true;
+            for &(seg_slot, expected_hash) in &ver.deps {
+                let Some(&dst) = map.get(seg_slot as usize).filter(|&&g| g != u32::MAX) else {
+                    mapped_ok = false;
+                    break;
+                };
+                if self.content_hash(dst as usize) != expected_hash {
+                    hashes_ok = false;
+                }
+                dep_buf.push(dst);
+            }
+            if mapped_ok {
+                let heads = ver.head_keys.as_ref().and_then(|h| {
+                    h.remap(&mut |s| map.get(s as usize).copied().filter(|&g| g != u32::MAX))
+                });
+                if m.import_verified_term(slot, name, form, learned, &ver.entry, dep_buf, heads.as_ref(), global)
+                    .map_err(invalid)?
+                {
+                    if hashes_ok
+                        && self.slots[slot_idx] == *seg.local_symbol(local)
+                        && self.content_hash(slot_idx) == sig.content
+                        && let Some(c) = compared.get_mut(slot_idx)
+                    {
+                        *c = true;
+                    }
+                    return Ok(());
+                }
+            }
+        }
+        let bytes = if sig.opens(live) { seg.body_bytes(local)? } else { seg.signature_bytes(local) };
+        m.import_term(slot, name, form, learned, bytes, global).map_err(invalid)
+    }
+
     /// Import the declaration that starts at a slot.
-    fn import(&self, m: &mut Module, i: usize, live: bool) -> Result<()> {
+    fn import(&self, m: &mut Module, i: usize, live: bool, compared: &mut [bool], dep_buf: &mut Vec<u32>) -> Result<()> {
         let r = self.rows[i];
         let dep = &self.deps[r.part];
         let seg = dep.segment;
         let slot = i as u32;
         let sig = &seg.declarations()[r.local];
-        if sig.name.starts_with('#') {
-            m.import_support(slot, &sig.name).map_err(invalid)?;
+        if self.slots[i].is_helper() {
+            let (_, used_verified) = m.import_support_verified(slot, &sig.name, live).map_err(invalid)?;
+            if used_verified && let Some(expected_nat) = seg.support_verified(r.local).get() {
+                let (count, nat_ok) = if sig.name == "#nat/0" {
+                    (60usize, expected_nat.is_empty())
+                } else if sig.name == "#acc/0" {
+                    let ok = expected_nat.len() == 60
+                        && m.operations().is_some_and(|ops| {
+                            let nb = ops[0] as usize;
+                            nb + 60 <= self.rows.len()
+                                && (0..60).all(|k| self.content_hash(nb + k) == expected_nat[k])
+                        });
+                    (7usize, ok)
+                } else {
+                    (0usize, false)
+                };
+                if nat_ok
+                    && count > 0
+                    && compared.len() >= i + count
+                    && seg.declarations().len() >= r.local + count
+                    && (0..count).all(|k| {
+                        self.slots[i + k] == *seg.local_symbol(r.local + k)
+                            && self.content_hash(i + k) == seg.declarations()[r.local + k].content
+                    })
+                {
+                    compared[i..i + count].fill(true);
+                }
+            }
             return Ok(())
         }
         let map = self.part_slots(r.part);
         let mut global = |id: u32| map.get(id as usize).copied().filter(|&g| g != u32::MAX).ok_or(k::Error::Unknown(id));
         match &dep.unit.forms[&r.root] {
             Shape::Block(form) => {
+                if let Some(ver) = seg.verified(r.local).get() {
+                    dep_buf.clear();
+                    let mut mapped_ok = true;
+                    let mut hashes_ok = true;
+                    for &(seg_slot, expected_hash) in &ver.deps {
+                        let Some(&dst) = map.get(seg_slot as usize).filter(|&&g| g != u32::MAX) else {
+                            mapped_ok = false;
+                            break;
+                        };
+                        if self.content_hash(dst as usize) != expected_hash {
+                            hashes_ok = false;
+                        }
+                        dep_buf.push(dst);
+                    }
+                    if mapped_ok {
+                        let parents = ver.parent_keys.as_ref().and_then(|p| {
+                            p.remap(&mut |s| map.get(s as usize).copied().filter(|&g| g != u32::MAX))
+                        });
+                        if m.import_verified_block(slot, form, &ver.entry, dep_buf, parents.as_ref(), |k| seg.learned.get(&(r.local + k)), &mut global)
+                            .map_err(invalid)?
+                        {
+                            let width = seg.width(r.local);
+                            if hashes_ok
+                                && compared.len() >= i + width
+                                && (0..width).all(|k| {
+                                    self.slots[i + k] == *seg.local_symbol(r.local + k)
+                                        && self.content_hash(i + k) == seg.declarations()[r.local + k].content
+                                })
+                            {
+                                compared[i..i + width].fill(true);
+                            }
+                            return Ok(());
+                        }
+                    }
+                }
                 let block = seg.blocks.get(&r.local).ok_or_else(|| invalid("missing block"))?;
                 m.import_block(slot, form, block, |i| seg.learned.get(&(r.local + i)), &mut global).map_err(invalid)
             }
             Shape::Terms(form, kind) => (r.local..r.local + r.width).enumerate().try_for_each(|(j, local)| {
                 let sig = &seg.declarations()[local];
-                let slot = slot + j as u32;
-                if is_lifted(&sig.name) {
+                let slot_idx = i + j;
+                if seg.local_symbol(local).is_lifted() {
                     let form = Form { private: true, ..Form::default() };
-                    let bytes = if sig.opens(live) { seg.body_bytes(local)? } else { seg.signature_bytes(local) };
-                    return m.import_term(slot, &sig.name, &form, None, bytes, &mut global).map_err(invalid);
+                    return self.import_one_term(m, seg, local, slot_idx, &sig.name, &form, None, live, map, &mut global, compared, dep_buf);
                 }
                 let learned = seg.learned.get(&local);
                 let left = r.width - j;
@@ -651,15 +770,14 @@ impl<'a> Index<'a> {
                     // Only a loop has parameters there.
                     Form { private: form.private, params: learned.map_or_else(Vec::new, |l| l.params.clone()), ..Form::default() }
                 };
-                let anonymous = sig.name.starts_with('$').then(|| format!("$instance{slot}"));
-                let bytes = if sig.opens(live) { seg.body_bytes(local)? } else { seg.signature_bytes(local) };
-                m.import_term(slot, anonymous.as_ref().unwrap_or(&sig.name), &form, learned, bytes, &mut global).map_err(invalid)
+                let anonymous = sig.name.starts_with('$').then(|| format!("$instance{}", slot_idx as u32));
+                self.import_one_term(m, seg, local, slot_idx, anonymous.as_ref().unwrap_or(&sig.name), &form, learned, live, map, &mut global, compared, dep_buf)
             }),
             Shape::Together(forms) => forms.iter().enumerate().try_for_each(|(j, form)| {
-                let sig = &seg.declarations()[r.local + j];
+                let local = r.local + j;
+                let sig = &seg.declarations()[local];
                 let form = if sig.reducible() { form.clone() } else { Form { equation: None, ..form.clone() } };
-                let bytes = if sig.opens(live) { seg.body_bytes(r.local + j)? } else { seg.signature_bytes(r.local + j) };
-                m.import_term(slot + j as u32, &sig.name, &form, None, bytes, &mut global).map_err(invalid)
+                self.import_one_term(m, seg, local, i + j, &sig.name, &form, None, live, map, &mut global, compared, dep_buf)
             }),
         }
     }
@@ -667,7 +785,7 @@ impl<'a> Index<'a> {
 
 impl<'i, 'a> Loaded<'i, 'a> {
     fn new(index: &'i Index<'a>, start: &Start) -> Self {
-        Self { index, slots: vec![false; index.slots.len()], compared: vec![], live: start.needs.live(), grind: start.needs.grind, facts: start.facts, restart: None }
+        Self { index, slots: vec![false; index.slots.len()], compared: vec![false; index.slots.len()], live: start.needs.live(), grind: start.needs.grind, facts: start.facts, restart: None }
     }
 
     /// Mark these slots and what they mention, with the bodies that can unfold.
@@ -746,8 +864,14 @@ impl<'i, 'a> Loaded<'i, 'a> {
         Ok(m)
     }
 
-    fn import(&self, m: &mut Module, slots: &[usize]) -> Result<()> {
-        slots.iter().filter(|&&i| i == self.index.rows[i].first).try_for_each(|&i| self.index.import(m, i, self.live))
+    fn import(&mut self, m: &mut Module, slots: &[usize]) -> Result<()> {
+        let mut dep_buf = Vec::new();
+        for &i in slots {
+            if i == self.index.rows[i].first {
+                self.index.import(m, i, self.live, &mut self.compared, &mut dep_buf)?;
+            }
+        }
+        Ok(())
     }
 
     fn link(&self, m: &mut Module, needs: &Needs) -> Result<()> {
@@ -1043,13 +1167,15 @@ impl Client<'_> {
                 loaded.import(&mut module, &new)?;
                 loaded.link(&mut module, &start.needs)?;
                 module.import_registrations(&RegistryView::merge(&[&self.index.registered(&start.needs)])).map_err(invalid)?;
-                return Kept::checked(&self.index, start, module, loaded.slots, &compared, begun)
+                let mut merged = compared;
+                for (dst, &src) in merged.iter_mut().zip(&loaded.compared) { *dst |= src; }
+                return Kept::checked(&self.index, start, module, loaded.slots, &merged, begun)
             }
         }
         let mut loaded = Loaded::new(&self.index, &start);
         let mut module = loaded.begin(&self.name, &start)?;
         module.warn_unary = self.warn_unary;
-        Kept::checked(&self.index, start, module, loaded.slots, &[], vec![])
+        Kept::checked(&self.index, start, module, loaded.slots, &loaded.compared, vec![])
     }
 }
 
@@ -1385,6 +1511,46 @@ mod tests {
             ids.set(&four, a);
             let error = find(&mixed, "import base; theorem wrong: four = 3 { small }").unwrap();
             assert!(error.contains("`small` is not what was checked in `base`"), "{error}");
+            Ok(())
+        }).unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Even when two dependencies share the exact same kernel `FactRef` (two
+    /// `axiom : Nat` declarations) and `VerifiedImport` is cached, swapping
+    /// them MUST still fail `Contents::check`.
+    #[test]
+    fn verified_import_rejects_swapped_identical_axioms() {
+        let dir = std::env::temp_dir().join(format!("k1-verified-axiom-swap-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let base = "axiom a: Nat;
+            axiom b: Nat;
+            theorem id_a: a = a { Refl() }";
+        let ok_src = "import base; theorem ok: a = a { id_a }";
+        let build = open(&dir, &[("base", base), ("client", ok_src)]).unwrap();
+        build.with_client("client", |client| {
+            let index = &client.index;
+            let find = |index: &Index<'_>, source| {
+                let crew = Crew::new(1);
+                let _busy = crew.at_work();
+                index.compile(&crew, "client", &Unit::parse_in(source, index.slots).unwrap(), true).err().map(|e| e.to_string())
+            };
+            // First check captures `VerifiedImport` for `base::id_a`.
+            assert_eq!(find(index, ok_src), None);
+            let base_seg = &build.modules["base"];
+            let id_a_local = base_seg.declarations().iter().position(|s| s.name == "id_a").unwrap();
+            assert!(base_seg.verified(id_a_local).get().is_some());
+
+            // Swapping `a` and `b` keeps identical kernel FactRefs (`Axiom(Nat)`),
+            // but content hashes differ, so `Contents::check` must still catch it.
+            let mut mixed = Index::new(index.deps, index.slots, Arc::new(Slots::of(index.slots)), None, index.view)?;
+            let ids = Arc::get_mut(&mut Arc::get_mut(&mut mixed.catalog).unwrap().ids).unwrap();
+            let [a_sym, b_sym] = ["a", "b"].map(|name| Symbol::new("base", name));
+            let (sa, sb) = (ids.get(&a_sym).unwrap(), ids.get(&b_sym).unwrap());
+            ids.set(&a_sym, sb);
+            ids.set(&b_sym, sa);
+            let error = find(&mixed, "import base; theorem wrong: b = b { id_a }").unwrap();
+            assert!(error.contains("`id_a` is not what was checked in `base`"), "{error}");
             Ok(())
         }).unwrap();
         fs::remove_dir_all(dir).unwrap();

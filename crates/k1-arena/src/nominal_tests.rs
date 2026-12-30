@@ -877,6 +877,7 @@ fn large_canonical_level_is_metered_and_round_trips() {
                 ty,
                 body: None,
                 fact: None,
+                steps: 0,
             })
         });
         assert_eq!(result, Err(Error::Fuel));

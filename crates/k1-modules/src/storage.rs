@@ -3,6 +3,18 @@ use heather_k1_store as store;
 use std::{fs::File, io::{Cursor, Read, Seek, Write}, path::PathBuf,
     sync::{Mutex, OnceLock, atomic::{AtomicU64, Ordering}}};
 
+/// Process-local verified import snapshot captured after `Contents::check`,
+/// allowing subsequent importers to bypass wire decoding, `FactTable` lookup,
+/// `head_keys` WHNF reduction, and `Speller::write`.
+#[derive(Debug)]
+pub(super) struct VerifiedImport {
+    pub entry: k1_arena::CheckedEntry,
+    /// `(segment_compacted_slot, verified_content_hash)` for each dependency in `entry`.
+    pub deps: Box<[(u32, Hash)]>,
+    pub head_keys: Option<heather_elab_v2_arena::CachedHeadKeys>,
+    pub parent_keys: Option<heather_elab_v2_arena::CachedParentKeys>,
+}
+
 #[derive(Debug)]
 struct Body {
     location: Option<store::BodyRef>,
@@ -14,6 +26,8 @@ struct Body {
     bytes: OnceLock<Vec<u8>>,
     constants: [OnceLock<Vec<Symbol>>; 2],
     written: OnceLock<Box<[u8]>>,
+    verified: OnceLock<VerifiedImport>,
+    support_verified: OnceLock<Box<[Hash]>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -71,6 +85,8 @@ pub struct Segment {
     /// The declarations that a number in here stands for: the imports that it
     /// loaded, and then its own. So nothing here changes if an import has one more.
     slots: Vec<Symbol>,
+    /// Lazy reverse map from `Symbol` to compacted index in `slots`.
+    slot_index: OnceLock<HashMap<Symbol, u32>>,
     /// All that it could use, in the order of this build, and then its own.
     pub(super) visible: Vec<Symbol>,
     pub(super) hidden: Symbols,
@@ -104,6 +120,16 @@ impl Segment {
     pub(super) fn own_symbols(&self) -> &[Symbol] {
         &self.slots[self.slots.len() - self.rows.len()..]
     }
+    pub(super) fn slot_of(&self, sym: &Symbol) -> Option<u32> {
+        let index = self.slot_index.get_or_init(|| {
+            let mut map = HashMap::with_capacity_and_hasher(self.slots.len(), Default::default());
+            for (i, &s) in self.slots.iter().enumerate() {
+                map.entry(s).or_insert(i as u32);
+            }
+            map
+        });
+        index.get(sym).copied()
+    }
     pub(super) fn raw_instance_binders(&self, inst_idx: usize) -> Option<&[RawInstBinder]> {
         self.meta.instance_binders[inst_idx]
             .get_or_init(|| registry_cache::extract_raw_inst_binders(self, inst_idx))
@@ -120,6 +146,10 @@ impl Segment {
     pub(super) fn width(&self, i: usize) -> usize { self.blocks.get(&i).and_then(nominal::layout).map_or(1, |(_, width)| width) }
     /// What an importer had for this row, once one was compared with its content.
     pub(super) fn written(&self, i: usize) -> &OnceLock<Box<[u8]>> { &self.bodies[i].written }
+    /// Process-local verified import snapshot, populated on first verified import.
+    pub(super) fn verified(&self, i: usize) -> &OnceLock<VerifiedImport> { &self.bodies[i].verified }
+    /// Verified `#nat/0` / `#acc/0` support run hashes, populated on first verified import.
+    pub(super) fn support_verified(&self, i: usize) -> &OnceLock<Box<[Hash]>> { &self.bodies[i].support_verified }
     /// One hash for the modules behind it, in whatever order.
     pub(super) fn rests(&self) -> Hash {
         *self.rests.get_or_init(|| {
@@ -1495,7 +1525,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
             let start = signatures.len();
             signatures.extend_from_slice(data);
             let signature = start..signatures.len();
-            bodies.push(Body { location, signature, ty: ty_cell, decoded: OnceLock::new(), bytes: OnceLock::new(), constants: Default::default(), written: OnceLock::new() });
+            bodies.push(Body { location, signature, ty: ty_cell, decoded: OnceLock::new(), bytes: OnceLock::new(), constants: Default::default(), written: OnceLock::new(), verified: OnceLock::new(), support_verified: OnceLock::new() });
         }
         // Check the sidecar against the actual target, even on a warm hit.
         // The module key also pins the complete source and import interfaces.
@@ -1511,7 +1541,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
             eligible, &selection_names,
         )?;
         Ok(Segment { name: name.into(), private: unit.private.clone(), hydrated: 0, restarts: 0, source: unit.source.into(), path: path.to_path_buf(), registry_hash, file: Mutex::new(file), dependencies: dependencies.clone().into(),
-            imports: unit.imports.clone(), hidden: Symbols::new(), scope: None, public: OnceLock::new(), rests: OnceLock::new(), numbers: OnceLock::new(), slots: numbered, visible: all, rows, blocks, learned, warnings, interface: exported.finish(), signatures,
+            imports: unit.imports.clone(), hidden: Symbols::new(), scope: None, public: OnceLock::new(), rests: OnceLock::new(), numbers: OnceLock::new(), slots: numbered, slot_index: OnceLock::new(), visible: all, rows, blocks, learned, warnings, interface: exported.finish(), signatures,
             bodies, meta, registry_delta: delta, registry_reads, registry_view: Arc::new(RegistryView::default()), own, skip })
     };
     let try_open = |p: &Path, k: Hash, has_test_reads: bool| {
@@ -1641,7 +1671,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
         // Retain reducible definition bytes in memory so downstream importers in the
         // same build skip disk seeks and body re-decoding; drop opaque proof bytes.
         let cached_bytes = if *tag == 1 { OnceLock::from(part.stored) } else { OnceLock::new() };
-        bodies.push(Body { location, signature, ty: OnceLock::new(), decoded: OnceLock::new(), bytes: cached_bytes, constants: Default::default(), written: OnceLock::new() });
+        bodies.push(Body { location, signature, ty: OnceLock::new(), decoded: OnceLock::new(), bytes: cached_bytes, constants: Default::default(), written: OnceLock::new(), verified: OnceLock::new(), support_verified: OnceLock::new() });
     }
     verify_derives(&rows, &compiled.delta, &numbered)?;
     let phase = import_phase;
@@ -1671,6 +1701,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
         rests: OnceLock::new(),
         numbers: OnceLock::from(names),
         slots: numbered,
+        slot_index: OnceLock::new(),
         visible: all,
         rows,
         blocks,

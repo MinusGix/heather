@@ -66,22 +66,103 @@ impl<'a> Contents<'a> {
     pub fn check(&self, m: &Module, compared: &[bool]) -> Result<()> {
         let _phase = trace::phase("compare imports");
         let arena = m.arena();
-        let mut speller = arena.speller();
+        let mut speller = None;
         let mut slot = 0;
+        // Track contiguous `#nat/0` (60 slots) / `#acc/0` (7 slots) verification
+        // so subsequent importers loading via `cached_support_checked` skip Speller.
+        let mut support_run: Option<(&Segment, usize, usize, usize, Option<usize>)> = None;
         while let Some(Row { segment, local }) = self.rows.get(slot) {
-            if arena.is_vacant(slot as u32) || compared.get(slot) == Some(&true) { slot += 1; continue }
+            if arena.is_vacant(slot as u32) || compared.get(slot) == Some(&true) {
+                support_run = None;
+                slot += 1;
+                continue
+            }
             let width = segment.width(*local);
-            write(&mut speller, slot..slot + width, false, self.names, |i| self.rows[i].hash())?;
+            let sp = speller.get_or_insert_with(|| arena.speller());
+            write(sp, slot..slot + width, false, self.names, |i| self.rows[i].hash())?;
             // Many modules import the same, and only the first one needs a hash.
             let known = segment.written(*local);
             let same = known.get().map_or_else(|| {
-                let same = hashes(&speller.bytes, width).eq((slot..slot + width).map(|i| self.rows[i].hash()));
-                if same { let _ = known.set(speller.bytes.as_slice().into()); }
+                let same = hashes(&sp.bytes, width).eq((slot..slot + width).map(|i| self.rows[i].hash()));
+                if same { let _ = known.set(sp.bytes.as_slice().into()); }
                 same
-            }, |known| **known == *speller.bytes);
+            }, |known| **known == *sp.bytes);
             if !same {
                 let name = self.names[slot];
                 return Err(invalid(format_args!("`{}` is not what was checked in `{}`. This is an error in Heather", name.name, name.module)))
+            }
+            let sym = self.names[slot];
+            if sym.is_helper() {
+                if sym.name == "#nat/0" && segment.support_verified(*local).get().is_none() {
+                    support_run = Some((segment, *local, *local, 60, None));
+                } else if sym.name == "#acc/0"
+                    && segment.support_verified(*local).get().is_none()
+                    && let Some(ops) = m.operations()
+                {
+                    support_run = Some((segment, *local, *local, 7, Some(ops[0] as usize)));
+                }
+                if let Some((s, sl, next_local, rem, nat_base)) = &mut support_run {
+                    if std::ptr::eq(*s, *segment) && *local == *next_local && *rem >= width {
+                        *next_local += width;
+                        *rem -= width;
+                        if *rem == 0 {
+                            let nat_hashes: Option<Box<[Hash]>> = match *nat_base {
+                                None => Some(Box::new([])),
+                                Some(nb) if nb + 60 <= self.rows.len() => Some(
+                                    (nb..nb + 60).map(|k| self.rows[k].hash()).collect(),
+                                ),
+                                Some(_) => None,
+                            };
+                            if let Some(hashes) = nat_hashes {
+                                let _ = s.support_verified(*sl).set(hashes);
+                            }
+                            support_run = None;
+                        }
+                    } else {
+                        support_run = None;
+                    }
+                }
+            } else {
+                support_run = None;
+                // Capture a process-local verified snapshot once on the first verified
+                // importer so all subsequent importers skip wire decode, FactTable
+                // lookup, head_keys WHNF, and Speller comparison.
+                if segment.verified(*local).get().is_none() {
+                    let map_dep = |cid: u32| -> Option<(u32, Hash)> {
+                        let sym = self.names.get(cid as usize)?;
+                        let seg_slot = segment.slot_of(sym)?;
+                        let hash = self.rows.get(cid as usize)?.hash();
+                        Some((seg_slot, hash))
+                    };
+                    if segment.blocks.contains_key(local) {
+                        if let Some((entry, raw_deps, raw_parents)) = m.capture_verified_block(slot as u32, width)
+                            && let Some(deps) = raw_deps.into_iter().map(map_dep).collect::<Option<Box<[_]>>>()
+                        {
+                            let parent_keys = raw_parents.and_then(|p| {
+                                p.remap(&mut |cid| self.names.get(cid as usize).and_then(|sym| segment.slot_of(sym)))
+                            });
+                            let _ = segment.verified(*local).set(storage::VerifiedImport {
+                                entry,
+                                deps,
+                                head_keys: None,
+                                parent_keys,
+                            });
+                        }
+                    } else if width == 1
+                        && let Some((entry, raw_deps, raw_heads)) = m.capture_verified_term(slot as u32)
+                        && let Some(deps) = raw_deps.into_iter().map(map_dep).collect::<Option<Box<[_]>>>()
+                    {
+                        let head_keys = raw_heads.and_then(|h| {
+                            h.remap(&mut |cid| self.names.get(cid as usize).and_then(|sym| segment.slot_of(sym)))
+                        });
+                        let _ = segment.verified(*local).set(storage::VerifiedImport {
+                            entry,
+                            deps,
+                            head_keys,
+                            parent_keys: None,
+                        });
+                    }
+                }
             }
             slot += width;
         }

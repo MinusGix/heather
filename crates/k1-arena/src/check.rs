@@ -29,6 +29,7 @@ mod words;
 #[path = "spell.rs"]
 mod spell;
 pub use spell::Speller;
+pub use facts::{CheckedBlock, CheckedEntry};
 pub(super) use {facts::{FactRef, FactScratch}, fast::Op, value::Rows, words::WordType};
 
 #[derive(Clone, Copy, Debug)]
@@ -43,6 +44,7 @@ pub(super) struct Entry {
     ty: E,
     body: Option<E>,
     fact: Option<FactRef>,
+    steps: u64,
 }
 
 impl Arena {
@@ -91,7 +93,7 @@ impl Arena {
                     body = Some(b)
                 }
             }
-            c.db.prefix.push(Entry { params, ty, body, fact: None })?;
+            c.db.prefix.push(Entry { params, ty, body, fact: None, steps: 0 })?;
             Ok(id)
         })?;
         self.recognize(id);

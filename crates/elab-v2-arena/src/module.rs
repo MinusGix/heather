@@ -50,6 +50,8 @@ pub struct Module {
     /// Record projections marked `prop` (relation fields whose applied values are propositions).
     pub(crate) prop_projections: heather_k1::hash::HashSet<u32>,
     pub(crate) instances: Trie,
+    pub(crate) imported_head_keys: HashMap<u32, CachedHeadKeys>,
+    pub(crate) imported_parent_keys: HashMap<u32, CachedParentKeys>,
     pub(crate) delta: RegistryDelta,
     pub(crate) reads: std::cell::RefCell<RegistryReads>,
     pub(crate) head_names: std::cell::RefCell<HashMap<u32, String>>,
@@ -166,6 +168,8 @@ impl Module {
             observations: HashMap::default(),
             prop_projections: Default::default(),
             instances: Trie::default(),
+            imported_head_keys: Default::default(),
+            imported_parent_keys: Default::default(),
             derivations: Default::default(),
             generating: None,
             delta: RegistryDelta::default(),
