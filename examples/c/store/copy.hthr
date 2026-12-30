@@ -1,0 +1,80 @@
+// An inductive proof on the count, with no bound on the number of steps
+// of the imported program. The destination need not be initialized.
+export import self::frame;
+export import self::steps;
+
+namespace C::Store {
+    theorem prefix(
+        n: u64, I: u64 → Sort,
+        start: I(0),
+        next: (i: u64) → i < n → I(i) → I(i + 1),
+        k: ℕ,
+    ): k <= n.to_nat() → ∃ i: u64, i.to_nat() = k ∧ I(i) {
+        match k {
+            0 => λ _ => ⟨0, Refl(), start⟩,
+            j + 1 with (ih) => λ fits => {
+                have ⟨i, index, at⟩ := ih(by omega);
+                have low: i < n := by omega;
+                ⟨i + 1, by omega, next(i, low, at)⟩
+            },
+        }
+    }
+
+    theorem count(n: u64, I: u64 → Sort, start: I(0), next: (i: u64) → i < n → I(i) → I(i + 1)): I(n) {
+        have ⟨i, index, at⟩ := prefix(n, I, start, next, n.to_nat(), le_refl(_));
+        j(BitVec::to_nat_inj(index), λ i _ => I(i), at)
+    }
+}
+
+namespace C::Store::Copy {
+    // Both restricted pointers may address the same allocation. It is
+    // the bytes actually accessed through them that must be disjoint.
+    struct Valid(space: Space, before: Cells, dst, src: Address, n: u64, xs: List<u8>) {
+        from: Region(space, src, n.to_nat(), false),
+        to: Region(space, dst, n.to_nat(), true),
+        apart: Apart(src, dst, n.to_nat()),
+        fits: n.to_nat() <= xs.len(),
+        values: Contains(before, src, xs, n.to_nat()),
+    }
+
+    namespace Valid({ space: Space }, { before: Cells }, { dst, src: Address }, { n: u64 },
+        { xs: List<u8> }, input: Valid(space, before, dst, src, n, xs))
+        {
+            fn Prefix(i: u64) → Sort {
+                ∃ mem: Cells, Call::At(space, Some(dst), Some(src), n, before, i, mem)
+                    ∧ Written(before, mem, dst, xs, i.to_nat())
+            }
+
+            theorem keeps(i: u64, low: i < n, at: input.Prefix(i)): input.Prefix(i + 1) {
+                have ⟨mem, ran, wrote⟩ := at;
+                have fits := input.fits;
+                have inside: i.to_nat() < n.to_nat() := low;
+                have byte: xs.get(i.to_nat()) = Some(xs[i]) := at_nth(xs, i.to_nat(), by omega);
+                have source := wrote.preserve(src, n.to_nat(), by omega, input.apart, input.values);
+                have read :=
+                    read_byte(input.from, mem, 1, i.to_nat(), inside, xs[i], source(i.to_nat(), inside).trans(byte));
+                have write := write_byte(input.to, mem, 0, i.to_nat(), inside, xs[i]);
+                let after := put(mem, offset(dst, i.to_nat()), xs[i]);
+                have run :=
+                    Call::iteration(space, Some(dst), Some(src), n, before, mem, i, ran, low, xs[i], read, after, write);
+                have next: (i + 1).to_nat() = i.to_nat() + 1 := by omega;
+                ⟨after, run, { rw(next); wrote.extend(xs[i], byte) }⟩
+            }
+
+            theorem copies:
+                ∃ after: Cells, Call::Ends(space, Some(dst), Some(src), n, before, after)
+                    ∧ Written(before, after, dst, xs, n.to_nat())
+                    ∧ Contains(after, src, xs, n.to_nat())
+            {
+                have init := Call::initial(space, Some(dst), Some(src), n, before);
+                have ⟨after, ran, wrote⟩ := count(n, input.Prefix, ⟨before, init, empty(before, dst, xs)⟩, input.keeps);
+                ⟨after, Call::finish(space, Some(dst), Some(src), n, before, after, ran), wrote,
+                    wrote.preserve(src, n.to_nat(), le_refl(_), input.apart, input.values)⟩
+            }
+        }
+
+    // At zero length the loop never evaluates either subscript.
+    theorem zero(space: Space, dst, src: Pointer, before: Cells): Call::Ends(space, dst, src, 0, before, before) {
+        Call::finish(space, dst, src, 0, before, before, Call::initial(space, dst, src, 0, before))
+    }
+}

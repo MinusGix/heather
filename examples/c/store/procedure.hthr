@@ -1,0 +1,169 @@
+// A void procedure can change the cells of the caller. Use the same
+// typed unsigned expressions as the read-only graph, reading through
+// each pointer in the memory at the start of the current statement.
+export import self::space;
+import std::tactic::ground;
+
+namespace C::Store {
+    // The store currently handles byte arrays only. A scalar has the
+    // width in its declaration, even when it is wider than a byte.
+    struct Reference(w: ℕ) {
+        base: Pointer,
+        byte: w = 8,
+    }
+
+    fn Passed(p: Param) → Sort {
+        match p {
+            word(w) => BitVec(w),
+            array(w) => Reference(w),
+        }
+    }
+
+    fn Arguments(s: Scope) → Sort { HList(Passed, s.params) }
+
+    fn snapshot(s: Scope, space: Space, mem: Cells, args: Arguments(s)) → Reads(s) {
+        Reads::mk(
+            λ w p => HList::get(F := Passed, p, args),
+            λ w p i => {
+                let r: Reference(w) := HList::get(F := Passed, p, args);
+                let x <- load(space, mem, r.base, p.index(), i);
+                Ok(x.resize(w))
+            },
+        )
+    }
+
+    inductive Action(s: Scope) {
+        set(w: ℕ, p: HList::In(s.locals, w), x: Expr(s, w)),
+        write(k: ℕ, p: HList::In(s.params, Param::array(8)), i: Expr(s, k), x: Expr(s, 8)),
+        seq(a, b: Action(s)),
+        choose(t: Test(s), yes, no: Action(s)),
+        loop(t: Test(s), body: Action(s)),
+    }
+
+    struct Running(s: Scope) {
+        todo: List<Action(s)>,
+        env: s.Env(),
+        mem: Cells,
+    }
+
+    inductive Cursor(s: Scope) {
+        active(r: Running(s)),
+        stopped(out: Result<Cells, Fault>),
+    }
+
+    // Keep the continuation of a symbolic execution while varying the locals.
+    fn Cursor::with_env({ s: Scope }, c: Cursor(s), env: s.Env()) → Cursor(s) {
+        match c {
+            active(r) => Cursor::active(Running::mk(r.todo, env, r.mem)),
+            stopped(x) => Cursor::stopped(x),
+        }
+    }
+
+    fn execute(
+        { s: Scope },
+        space: Space,
+        args: Arguments(s),
+        a: Action(s),
+        rest: List<Action(s)>,
+        env: s.Env(),
+        mem: Cells,
+    ) → Result<Running(s), Fault> {
+        let reads := snapshot(s, space, mem, args);
+        match a {
+            set(_, p, x) => {
+                let v <- x.evaluate(reads, env);
+                Ok(Running::mk(rest, HList::set(F := Local, p, env, Some(v)), mem))
+            },
+            write(_, p, i, x) => {
+                let r: Reference(8) := HList::get(F := Passed, p, args);
+                let j <- i.evaluate(reads, env);
+                let v <- x.evaluate(reads, env);
+                let after <- store(space, mem, r.base, p.index(), j.to_nat(), v);
+                Ok(Running::mk(rest, env, after))
+            },
+            seq(a, b) => Ok(Running::mk([a, b, ..rest], env, mem)),
+            choose(t, yes, no) => {
+                let take <- t.evaluate(reads, env);
+                Ok(Running::mk([if take { yes } else { no }, ..rest], env, mem))
+            },
+            loop(t, body) => {
+                let take <- t.evaluate(reads, env);
+                Ok(Running::mk(if take { [body, a, ..rest] } else { rest }, env, mem))
+            },
+        }
+    }
+
+    // No instruction follows a return or fault. Reaching the end of
+    // the procedure is a normal return carrying the current memory.
+    namespace Action {
+        fn start({ s: Scope }, code: Action(s), before: Cells) → Cursor(s) {
+            Cursor::active(Running::mk([code], HList::tabulate(F := Local, λ _ => None, s.locals), before))
+        }
+
+        fn next({ s: Scope }, space: Space, args: Arguments(s), c: Cursor(s)) → Option<Cursor(s)> {
+            match c {
+                stopped(_) => None,
+                active(r) => Some(match r.todo {
+                    [] => Cursor::stopped(Ok(r.mem)),
+                    [a, ..rest] => match execute(space, args, a, rest, r.env, r.mem) {
+                        Err(e) => Cursor::stopped(Err(e)),
+                        Ok(t) => Cursor::active(t),
+                    },
+                }),
+            }
+        }
+
+        fn Step({ s: Scope }, space: Space, args: Arguments(s), a, b: Cursor(s)) → Sort {
+            next(space, args, a) = Some(b)
+        }
+    }
+
+    namespace Action({ s: Scope }, code: Action(s), space: Space, args: Arguments(s), before: Cells) {
+        fn Reaches(c: Cursor(s)) → Sort { Star(Step(s := s, space, args), code.start(before), c) }
+
+        fn Ends(out: Result<Cells, Fault>) → Sort { code.Reaches(space, args, before, Cursor::stopped(out)) }
+
+        theorem unique(
+            { a, b: Result<Cells, Fault> },
+            p: code.Ends(space, args, before, a), q: code.Ends(space, args, before, b),
+        ): a = b {
+            have same := Execution::last(next(s := s, space, args), code.start(before),
+                Cursor::stopped(a), Cursor::stopped(b), p, q, Refl(), Refl());
+            by ground(same)
+        }
+
+        fn run(n: ℕ) → Cursor(s) {
+            Execution::run(next(s := s, space, args), code.start(before), n)
+        }
+
+        theorem ran(n: ℕ): code.Reaches(space, args, before, code.run(space, args, before, n)) {
+            Execution::ran(next(s := s, space, args), code.start(before), n)
+        }
+
+        theorem by_execution(
+            n: ℕ, { out: Result<Cells, Fault> },
+            done: code.run(space, args, before, n) = Cursor::stopped(out) := by compute,
+        ): code.Ends(space, args, before, out) {
+            have reached := code.ran(space, args, before, n);
+            rw(done) in reached;
+            reached
+        }
+    }
+
+    fn Cursor::advance({ s: Scope }, a: Cursor(s), space: Space, args: Arguments(s), n: ℕ) → Cursor(s) {
+        Execution::run(Action::next(s := s, space, args), a, n)
+    }
+
+    theorem Action::Reaches::more(
+        { s: Scope }, { code: Action(s) }, { space: Space }, { args: Arguments(s) }, { before: Cells },
+        { a: Cursor(s) },
+        ran: code.Reaches(space, args, before, a),
+        n: ℕ, b: Cursor(s),
+        move: a.advance(space, args, n) = b := by compute,
+    ): code.Reaches(space, args, before, b) {
+        have path: Star(Action::Step(s := s, space, args), a, a.advance(space, args, n)) :=
+            Execution::ran(Action::next(s := s, space, args), a, n);
+        rw(move) in path;
+        Star::trans(Action::Step(s := s, space, args), code.start(before), a, b, ran, path)
+    }
+}

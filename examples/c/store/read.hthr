@@ -1,0 +1,140 @@
+// Read void functions with byte pointers and unsigned scalars. The
+// parser and expression elaborator are shared with value-returning
+// functions. Qualifiers stay in the procedure's interface for callers.
+export import self::procedure;
+export import examples::c::source::invoke;
+import std::core::option;
+
+namespace C::Store {
+    inductive Formal {
+        word(width: ℕ),
+        pointer(read_only, restricted: Bool),
+    }
+
+    fn Formal::param(p: Formal) → Param {
+        match p {
+            word(w) => Param::word(w),
+            pointer(_, _) => Param::array(8),
+        }
+    }
+
+    fn Formal::writes(p: Formal) → Bool {
+        match p {
+            word(_) => false,
+            pointer(ro, _) => ! ro,
+        }
+    }
+
+    struct Header {
+        params: List<Source::Text × Formal>,
+        locals: List<Source::Text × ℕ>,
+    }
+
+    fn Header::names(h: Header) → Source::Names {
+        Source::Names::mk(h.params.map(λ p => (p.fst, p.snd.param())), h.locals)
+    }
+
+    fn Header::scope(h: Header) → Scope { h.names().scope() }
+
+    struct Procedure {
+        header: Header,
+        body: Action(header.scope()),
+    }
+}
+
+namespace C::Source {
+    fn formal(env: Types) → Parser<Text, Text × Store::Formal> {
+        let pointer: Parser<Text, Store::Formal> := {
+            let ro <- symbol(b"const").optional();
+            let _ <- Parser::one_of(λ t => width(env, t) == Some(8), "a byte type");
+            let _ <- symbol(b"*");
+            let restrict_ <- symbol(b"restrict").optional();
+            Parser::pure(Store::Formal::pointer(ro.is_some(), restrict_.is_some()))
+        };
+        let ty <- pointer.attempt().or(word_type(env).map(Store::Formal::word));
+        let id <- name(env);
+        Parser::pure((id, ty))
+    }
+
+    fn procedure(env: Types) → Parser<Text, Text × List<Text × Store::Formal> × Command> {
+        let id <- symbol(b"void").then(name(env));
+        let args <- grouped(formal(env).separated(symbol(b",")));
+        let body <- compound(env, command(env));
+        Parser::pure((id, args, body))
+    }
+
+    fn Command::action(c: Command, h: Store::Header) → List<Text> → Option<Store::Action(h.scope())> {
+        let d := h.names();
+        match c {
+            declare(_, id, x) => λ scope => {
+                let p <- locate(d.locals, id);
+                match x {
+                    pure(a) => {
+                        let v <- a.resolve(d, scope).bind(Part::word);
+                        Some(Store::Action::set(p.kind, p.slot, v.at_width(p.kind)))
+                    },
+                    invoke(_, _) => None,
+                }
+            },
+            assign(id, x) => λ scope => {
+                let p <- d.local(scope, id);
+                match x {
+                    pure(a) => {
+                        let v <- a.resolve(d, scope).bind(Part::word);
+                        Some(Store::Action::set(p.kind, p.slot, v.at_width(p.kind)))
+                    },
+                    invoke(_, _) => None,
+                }
+            },
+            store(id, index, value) => λ scope => {
+                let dest <- locate(h.params, id);
+                <- Option::guard(dest.kind.writes());
+                let p <- locate(d.params, id);
+                let target <- forward(d.scope().params, p.kind, p.slot, 8);
+                let i <- index.resolve(d, scope).bind(Part::word);
+                let x <- value.resolve(d, scope).bind(Part::word);
+                Some(Store::Action::write(i.w, target, i.term, x.at_width(8)))
+            },
+            increment(id) => λ scope => {
+                let p <- d.local(scope, id);
+                let x := Expr::local(p.kind, p.slot, s := d.scope());
+                Some(Store::Action::set(p.kind, p.slot, Expr::binary(p.kind, Op::add, x, Expr::literal(p.kind, 1))))
+            },
+            ret(_) => λ _ => None,
+            seq(a, _) with (first, second) => λ scope => {
+                let x <- first(scope);
+                let y <- second(a.exposed() ++ scope);
+                Some(Store::Action::seq(x, y))
+            },
+            block(_) with (body) => body,
+            choose(x, _, _) with (yes, no) => λ scope => {
+                let t <- x.resolve(d, scope).bind(Part::condition);
+                let a <- yes(scope);
+                let b <- no(scope);
+                Some(Store::Action::choose(t, a, b))
+            },
+            loop(x, _) with (body) => λ scope => {
+                let t <- x.resolve(d, scope).bind(Part::condition);
+                let b <- body(scope);
+                Some(Store::Action::loop(t, b))
+            },
+        }
+    }
+
+    fn read_procedure(env: Types, id, input: Text) → Option<Store::Procedure> {
+        match tokens.whole(input) {
+            Err(_) => None,
+            Ok(ts) => match procedure(env).whole(ts) {
+                Err(_) => None,
+                Ok(p) => {
+                    let (name_, params, body) := p;
+                    let h := Store::Header::mk(params, body.slots());
+                    let ids := params.map(λ p => p.fst) ++ h.locals.map(λ p => p.fst);
+                    <- Option::guard(name_ == id && distinct(ids));
+                    let code <- body.action(h, []);
+                    Some(Store::Procedure::mk(h, code))
+                },
+            },
+        }
+    }
+}

@@ -1,0 +1,82 @@
+// Which cells change, independently of how a procedure is run. A view
+// describes the prefix it needs. The rest of the block can be unknown.
+export import self::space;
+
+namespace C::Store {
+    fn Outside(p: Address, n: ℕ, q: Address) → Sort {
+        (i: ℕ) → i < n → q ≠ offset(p, i)
+    }
+
+    fn Apart(a, b: Address, n: ℕ) → Sort {
+        (i: ℕ) → i < n → Outside(b, n, offset(a, i))
+    }
+
+    theorem offset_inj(p: Address, i, j: ℕ, same: offset(p, i) = offset(p, j)): i = j {
+        have eq: p.snd + i = p.snd + j := cong_fn(λ (q: Address) => q.snd, same);
+        by omega
+    }
+
+    theorem disjoint(
+        a, b: Address, n: ℕ,
+        separate: a.fst ≠ b.fst ∨ a.snd + n <= b.snd ∨ b.snd + n <= a.snd,
+    ): Apart(a, b, n) {
+        λ i hi j hj same => {
+            have block: a.fst = b.fst := cong_fn(λ (q: Address) => q.fst, same);
+            have index: a.snd + i = b.snd + j := cong_fn(λ (q: Address) => q.snd, same);
+            match separate {
+                Inl(other) => other(block),
+                Inr(gap) => match gap {
+                    Inl(low) => by omega,
+                    Inr(high) => by omega,
+                },
+            }
+        }
+    }
+
+    fn Contains(mem: Cells, p: Address, xs: List<u8>, n: ℕ) → Sort {
+        (i: ℕ) → i < n → mem(offset(p, i)) = xs.get(i)
+    }
+
+    fn Framed(before, after: Cells, p: Address, n: ℕ) → Sort {
+        (q: Address) → Outside(p, n, q) → after(q) = before(q)
+    }
+
+    struct Written(before, after: Cells, p: Address, xs: List<u8>, n: ℕ) {
+        contents: Contains(after, p, xs, n),
+        frame: Framed(before, after, p, n),
+    }
+
+    theorem empty(mem: Cells, p: Address, xs: List<u8>): Written(mem, mem, p, xs, 0) {
+        ⟨λ i h => false_elim(below_zero(i, h)), λ _ _ => Refl()⟩
+    }
+
+    namespace Written({ before, after: Cells }, { p: Address }, { xs: List<u8> }, { n: ℕ },
+        wrote: Written(before, after, p, xs, n))
+        {
+            theorem extend(x: u8, item: xs.get(n) = Some(x)):
+                Written(before, put(after, offset(p, n), x), p, xs, n + 1)
+            {
+                ⟨
+                    λ k less => if here: k = n {
+                        rw(here);
+                        put_here(after, offset(p, n), x).trans(item.symm)
+                    } else {
+                        have other: offset(p, k) ≠ offset(p, n) := λ same => here(offset_inj(p, k, n, same));
+                        put_elsewhere(after, offset(p, n), x, offset(p, k), other).trans(wrote.contents(k, by omega))
+                    },
+                    λ q apart => put_elsewhere(after, offset(p, n), x, q, apart(n, by omega)).trans(
+                        wrote.frame(q, λ i h => apart(i, by omega))
+                    ),
+                ⟩
+            }
+
+            theorem preserve(
+                q: Address, size: ℕ,
+                bound: n <= size,
+                apart: Apart(q, p, size),
+                values: Contains(before, q, xs, size),
+            ): Contains(after, q, xs, size) {
+                λ i less => wrote.frame(offset(q, i), λ j h => apart(i, less, j, by omega)).trans(values(i, less))
+            }
+        }
+}

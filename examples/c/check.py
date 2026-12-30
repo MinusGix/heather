@@ -11,8 +11,8 @@ import subprocess
 import sys
 import tempfile
 
-from read import (Reader, Unsupported, module, parse, program_proofs, sha256, source_match, source_proof, source_text,
-                  translation_unit)
+from read import (Reader, Unsupported, module, parse, procedure_module, program_proofs, sha256,
+                  source_match, source_proof, source_text, translation_unit)
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -155,6 +155,28 @@ namespace C {
             zlib_fixture(tmp, bodies, target, update)
 
 
+def procedure_fixture(tmp, opt):
+    name = "copy_bytes"
+    path = source(name)
+
+    def load(unit, target):
+        tree, expanded = translation_unit(unit, target)
+        detail = {}
+        generated = procedure_module(Reader(tree, target), name, expanded, detail)
+        data = expanded[slice(*detail["definition"])]
+        require(data in path.read_bytes(), f"{name} changed in preprocessing")
+        return generated
+
+    expected = load(path, "linux")
+    require(load(path, "windows") == expected, f"{name} differs on the MSVC target")
+    if opt.drivers:
+        for cc, target in drivers():
+            expanded = tmp / "copy.i"
+            subprocess.run([cc, "-std=c17", "-E", path, "-o", expanded], check=True)
+            require(load(expanded, target) == expected, f"{cc} -E changed {name}")
+    fixture(tmp, "store/loaded.hthr", expected, opt.write)
+
+
 def fixtures(tmp, opt):
     graphs = {}
     hashes = []
@@ -181,11 +203,12 @@ def fixtures(tmp, opt):
     info = "// C17 source SHA-256 in bench/programs. Checked on x86-64 Linux and Windows.\n"
     fixture(tmp, "loaded.hthr", info + "\n".join(hashes) + "\n" + module(graphs.values()), opt.write)
     fixture(tmp, "source/bench.hthr", module([], proofs, "loaded"), opt.write)
+    procedure_fixture(tmp, opt)
     if opt.zlib:
         zlib_fixtures(tmp, opt.zlib / "compress.c", opt.write, opt.drivers)
     else:
         print("Using the committed zlib graph. Pass --zlib DIR to re-import it.")
-    print("Reproduced", len(graphs), "graphs and", len(ALIASES), "equivalent bodies", flush=True)
+    print("Reproduced", len(graphs), "graphs,", len(ALIASES), "equivalent bodies and one procedure", flush=True)
 
 
 def drivers():
@@ -600,6 +623,7 @@ def main():
         text = tmp / "definitions.hthr"
         text.write_text("import examples::c::source::relink;\nimport examples::c::source::rejections;\n")
         check(text, wire=tmp / "definitions.k1", seconds=600)
+        check(HERE / "store/controls.hthr", wire=tmp / "store.k1", seconds=600)
         verified = objects(tmp, opt.drivers) if opt.objects else {}
         if opt.wine:
             windows_caller(tmp)

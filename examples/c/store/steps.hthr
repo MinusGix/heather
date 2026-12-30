@@ -1,0 +1,58 @@
+// Reuse the continuation reached by the actual initialization. The two
+// equations below check an iteration and the exit of the imported loop.
+export import self::loaded;
+export import self::read;
+import std::tactic::ground;
+
+namespace C::Store::Copy {
+    fn code → Action(Imported::copy_bytes.header.scope()) { Imported::copy_bytes.body }
+
+    fn arguments(dst, src: Pointer, n: u64) → Arguments(Imported::copy_bytes.header.scope()) {
+        (Reference::mk(dst, Refl()), Reference::mk(src, Refl()), n, ())
+    }
+
+    namespace Call(space: Space, dst, src: Pointer, n: u64) {
+        fn head(i: u64, mem: Cells) → Cursor(Imported::copy_bytes.header.scope()) {
+            code.run(space, arguments(dst, src, n), mem, 2).with_env((Some(i), ()))
+        }
+
+        fn At(before: Cells, i: u64, mem: Cells) → Sort {
+            code.Reaches(space, arguments(dst, src, n), before, head(space, dst, src, n, i, mem))
+        }
+
+        fn Ends(before, after: Cells) → Sort { code.Ends(space, arguments(dst, src, n), before, Ok(after)) }
+
+        theorem initial(before: Cells): At(space, dst, src, n, before, 0, before) {
+            code.ran(space, arguments(dst, src, n), before, 2)
+        }
+
+        theorem finish(
+            before, mem: Cells,
+            ran: At(space, dst, src, n, before, n, mem),
+        ): Ends(space, dst, src, n, before, mem) {
+            have stop: n.unsigned_lt_bit(n) = false := leb_false(by omega);
+            have done: head(space, dst, src, n, n, mem).advance(space, arguments(dst, src, n), 2)
+                = Cursor::stopped(Ok(mem)) := by ground(head, code, Imported::copy_bytes, arguments,
+                    Cursor::advance, Cursor::with_env, Action::run, Execution::run, Action::start, Action::next,
+                    execute, Test::evaluate, Expr::evaluate, snapshot, stop);
+            Action::Reaches::more(ran, 2, _, done)
+        }
+
+        theorem iteration(
+            before, mem: Cells, i: u64,
+            ran: At(space, dst, src, n, before, i, mem),
+            low: i < n,
+            x: u8,
+            read: load(space, mem, src, 1, i.to_nat()) = Ok(x),
+            after: Cells,
+            wrote: store(space, mem, dst, 0, i.to_nat(), x) = Ok(after),
+        ): At(space, dst, src, n, before, i + 1, after) {
+            have go: i.unsigned_lt_bit(n) = true := leb_true(low);
+            have turn: head(space, dst, src, n, i, mem).advance(space, arguments(dst, src, n), 4)
+                = head(space, dst, src, n, i + 1, after) := by ground(head, code, Imported::copy_bytes, arguments,
+                    Cursor::advance, Cursor::with_env, Action::run, Execution::run, Action::start, Action::next,
+                    execute, Test::evaluate, Expr::evaluate, snapshot, go, read, BitVec::resize_self(8, x), wrote);
+            Action::Reaches::more(ran, 4, _, turn)
+        }
+    }
+}

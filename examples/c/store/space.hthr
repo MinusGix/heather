@@ -1,0 +1,108 @@
+// Addresses in byte arrays. Block numbers are allocation identities,
+// never recycled. During an ordinary call the set of live blocks and
+// their access permissions stay fixed. Stores change just the cells.
+export import examples::c::machine;
+export import std::core::result;
+import std::core::comp_eq;
+import std::tactic::ground;
+
+namespace C::Store {
+    struct Block {
+        size: u64,
+        writable: Bool,
+    }
+
+    fn Space → Sort { ℕ → Option<Block> }
+
+    fn Address → Sort { ℕ × ℕ }
+
+    fn Pointer → Sort { Option<Address> }
+
+    fn Cells → Sort { Address → Option<u8> }
+
+    // Mathematical address calculation, prior to the check on access.
+    fn offset(p: Address, i: ℕ) → Address { (p.fst, p.snd + i) }
+
+    // Forming one past the end is allowed. Reading or writing there isn't.
+    fn formed(space: Space, p: Address, i: ℕ) → Bool {
+        match space(p.fst) {
+            None => false,
+            Some(b) => p.snd + i <= b.size.to_nat(),
+        }
+    }
+
+    fn access(space: Space, p: Pointer, arg, i: ℕ, write: Bool) → Result<Address, Fault> {
+        match p {
+            None => Err(Fault::null_pointer(arg)),
+            Some(base) => match space(base.fst) {
+                None => Err(Fault::expired(arg)),
+                Some(b) => if base.snd + i < b.size.to_nat() {
+                    if write && ! b.writable { Err(Fault::read_only(arg, i)) } else { Ok(offset(base, i)) }
+                } else {
+                    Err(Fault::outside(arg, i))
+                },
+            },
+        }
+    }
+
+    fn load(space: Space, mem: Cells, p: Pointer, arg, i: ℕ) → Result<u8, Fault> {
+        let a <- access(space, p, arg, i, false);
+        match mem(a) {
+            None => Err(Fault::unreadable(arg, i)),
+            Some(x) => Ok(x),
+        }
+    }
+
+    fn put(mem: Cells, a: Address, x: u8) → Cells { λ b => if b = a { Some(x) } else { mem(b) } }
+
+    fn store(space: Space, mem: Cells, p: Pointer, arg, i: ℕ, x: u8) → Result<Cells, Fault> {
+        let a <- access(space, p, arg, i, true);
+        Ok(put(mem, a, x))
+    }
+
+    theorem put_here(mem: Cells, a: Address, x: u8): put(mem, a, x)(a) = Some(x) {
+        Condition::taken(Refl(a))
+    }
+
+    theorem put_elsewhere(mem: Cells, a: Address, x: u8, b: Address, other: b ≠ a): put(mem, a, x)(b) = mem(b) {
+        Condition::skipped(other)
+    }
+
+    struct Region(space: Space, p: Address, n: ℕ, write: Bool) {
+        block: Block,
+        live: space(p.fst) = Some(block),
+        fits: p.snd + n <= block.size.to_nat(),
+        permitted: (write && ! block.writable) = false,
+    }
+
+    theorem Region::at(
+        { space: Space }, { p: Address }, { n: ℕ }, { write: Bool },
+        r: Region(space, p, n, write),
+        arg, i: ℕ,
+        less: i < n,
+    ): access(space, Some(p), arg, i, write) = Ok(offset(p, i)) {
+        have room: p.snd + i < r.block.size.to_nat() := { have fits := r.fits; by omega };
+        by ground(access, r.live, room, r.permitted)
+    }
+
+    theorem read_byte(
+        { space: Space }, { p: Address }, { n: ℕ },
+        r: Region(space, p, n, false),
+        mem: Cells, arg, i: ℕ,
+        less: i < n,
+        x: u8,
+        present: mem(offset(p, i)) = Some(x),
+    ): load(space, mem, Some(p), arg, i) = Ok(x) {
+        by ground(load, r.at(arg, i, less), present)
+    }
+
+    theorem write_byte(
+        { space: Space }, { p: Address }, { n: ℕ },
+        r: Region(space, p, n, true),
+        mem: Cells, arg, i: ℕ,
+        less: i < n,
+        x: u8,
+    ): store(space, mem, Some(p), arg, i, x) = Ok(put(mem, offset(p, i), x)) {
+        by ground(store, r.at(arg, i, less))
+    }
+}

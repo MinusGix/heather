@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Import a read-only C integer function from Clang. See README.md for the trust boundary."""
+"""Import a C integer function or byte-writing procedure. See README.md for the trust boundary."""
 
 import argparse
 import hashlib
@@ -66,10 +66,6 @@ class Call:
         if self.head == "Statement::choose":
             return self.args[1].closed() and self.args[2].closed()
         return self.head == "Statement::ret"
-
-
-def sequence(a, b):
-    return Call("Statement::seq", (a, b))
 
 
 def slot(i):
@@ -151,6 +147,16 @@ class Reader:
             self.slots.append({"name": node["name"], "kind": kind, "index": i, "bits": w,
                                "declaration": span(node)})
 
+    def subscript(self, node):
+        ptr, index = children(node, 2)
+        if ptr.get("castKind") != "LValueToRValue":
+            refuse(ptr, "expected a pointer parameter")
+        source, w, i = self.reference(*children(ptr, 1))
+        ty = spelling(node["type"])
+        if source != "array" or self.width(node, ty.removeprefix("const ")) != w:
+            refuse(node, "inconsistent array element type")
+        return w, i, self.expr(index)
+
     def expr(self, node):
         kind = node["kind"]
         ty = spelling(node["type"])
@@ -193,13 +199,7 @@ class Reader:
                 refuse(node, "array pointer outside a subscript")
             return Word(w, Call("Expr::" + source, (w, slot(i))))
         if kind == "ArraySubscriptExpr":
-            ptr, index = children(node, 2)
-            if ptr.get("castKind") != "LValueToRValue":
-                refuse(ptr, "expected a pointer parameter")
-            source, w, i = self.reference(*children(ptr, 1))
-            if source != "array" or self.width(node, ty.removeprefix("const ")) != w:
-                refuse(node, "inconsistent array element type")
-            j = self.expr(index)
+            w, i, j = self.subscript(node)
             return Word(w, Call("Expr::load", (w, j.width, slot(i), j.term)))
         if kind == "BinaryOperator":
             a, b = children(node, 2)
@@ -297,6 +297,9 @@ class Reader:
 
     def statement(self, node):
         """Emit a tree, with no jump targets. Heather gives it control flow."""
+        def command(op, *args):
+            return Call(("Store::Action::" if self.void else "Statement::") + op, args)
+
         kind = node["kind"]
         if kind in ("CompoundStmt", "DeclStmt"):
             if not node.get("inner"):
@@ -304,19 +307,23 @@ class Reader:
             first, *rest = node["inner"]
             tree = self.statement(first)
             for stmt in rest:
-                tree = sequence(tree, self.statement(stmt))
+                tree = command("seq", tree, self.statement(stmt))
             return tree
         if kind == "ReturnStmt":
+            if self.void:
+                refuse(node, "expected fall-through from a procedure")
             return self.returning(*children(node, 1))
         if kind == "IfStmt":
             cond, yes, *other = children(node, 3 if node.get("hasElse") else 2)
             args = self.test(cond), self.statement(yes)
             if not other:
-                return Call("Statement::when", args)
-            return Call("Statement::choose", (*args, self.statement(other[0])))
+                if self.void:
+                    refuse(node, "expected both branches in a procedure")
+                return command("when", *args)
+            return command("choose", *args, self.statement(other[0]))
         if kind == "WhileStmt":
             cond, body = children(node, 2)
-            return Call("Statement::loop", (self.test(cond), self.statement(body)))
+            return command("loop", self.test(cond), self.statement(body))
         if kind == "ForStmt":
             init, var, cond, inc, body = children(node, 5)
             if var or not init or not cond or not inc:
@@ -324,17 +331,25 @@ class Reader:
             # Neither continue nor break is in the fragment.
             before = self.statement(init)
             test = self.test(cond)
-            turn = sequence(self.statement(body), self.statement(inc))
-            return sequence(before, Call("Statement::loop", (test, turn)))
+            turn = command("seq", self.statement(body), self.statement(inc))
+            return command("seq", before, command("loop", test, turn))
+        if self.void and kind == "BinaryOperator" and node.get("opcode") == "=":
+            dest, source = children(node, 2)
+            if dest["kind"] == "ArraySubscriptExpr":
+                w, i, j = self.subscript(dest)
+                value = self.expr(source)
+                if w != 8 or i not in self.writable or w != value.width:
+                    refuse(node, "expected a byte assignment through a writable pointer")
+                return command("write", j.width, slot(i), j.term, value.term)
         w, i, x = self.assignment(node)
         if w != x.width:
             refuse(node, "missing assignment conversion")
         if isinstance(x, Invocation):
             site = Call("Site::mk", (x.prototype, slot(x.index), x.inputs, slot(i)))
             return Call("Statement::invoke", (site,))
-        return Call("Statement::set", (w, slot(i), x.term))
+        return command("set", w, slot(i), x.term)
 
-    def function(self, name, receipt=None, resolve=None, alias=None):
+    def definition(self, name, receipt, resolve, void):
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
             raise Unsupported("expected an ASCII C function name")
         definitions = [d for d in self.decls if d["kind"] == "FunctionDecl" and d.get("name") == name
@@ -343,6 +358,7 @@ class Reader:
             raise Unsupported(f"expected one definition of {name}, found {len(definitions)}")
         fn, = definitions
         self.resolve = resolve
+        self.void = void
         self.imports = {}
         self.declarations = {fn["id"]}
         previous = fn.get("previousDecl")
@@ -355,8 +371,13 @@ class Reader:
         self.locals = []
         if fn.get("variadic"):
             refuse(fn, "variadic function")
-        self.result = self.width(fn, spelling(fn["type"]).split(" (", 1)[0])
+        result = spelling(fn["type"]).split(" (", 1)[0]
+        if void and result != "void":
+            refuse(fn, "expected a void procedure")
+        self.result = None if void else self.width(fn, result)
         self.params = []
+        self.writable = set()
+        self.formals = []
         # Visibility and DLL exports affect linking. Keep their spelling
         # ranges for callers that need to check symbol resolution. Neither
         # changes computation inside the selected definition.
@@ -375,18 +396,22 @@ class Reader:
             if loc.get("spellingLoc", loc)["offset"] != end.get("spellingLoc", end)["offset"]:
                 refuse(p, "expected the parameter name last (no array declarator)")
             ty = spelling(p["type"])
-            ptr = re.fullmatch(r"const (.+) \*", ty)
-            w = self.width(p, ptr[1] if ptr else ty)
+            ptr = re.fullmatch(r"(const )?(.+) \*(restrict)?", ty)
+            if ptr and not void and (not ptr[1] or ptr[3]):
+                refuse(p, f"expected an unsigned integer, found {ty!r}")
+            w = self.width(p, ptr[2] if ptr else ty)
+            if void:
+                if ptr:
+                    if w != 8:
+                        refuse(p, "expected a byte pointer")
+                    if not ptr[1]:
+                        self.writable.add(i)
+                    self.formals.append(f"pointer({str(bool(ptr[1])).lower()}, {str(bool(ptr[3])).lower()})")
+                else:
+                    self.formals.append(f"word({w})")
             self.params.append(("array" if ptr else "word", w))
             self.bind(p, "array" if ptr else "param", w, i)
         stmt = self.statement(body)
-        if not stmt.closed():
-            refuse(body, "control may fall through the end")
-        params = "[" + ", ".join(f"Param::{k}({w})" for k, w in self.params) + "]"
-        self.prototype = f'Prototype::mk(b"{name}", {params}, {self.result})'
-        imports = "[" + ", ".join(f.prototype for f in self.imports.values()) + "]"
-        sig = f"Signature::mk({params}, {self.locals}, {self.result}, {imports})"
-        term = Call("Function::of_body", (sig, stmt))
         if receipt is not None:
             receipt.update({"function": name, "definition": span(fn), "slots": self.slots,
                             "imports": list(self.imports),
@@ -394,6 +419,31 @@ class Reader:
                             "storage": fn.get("storageClass"),
                             "visibility": span(items[-1]) if visibility else None,
                             "dllexport": span(items[-1]) if export else None})
+        return body, stmt
+
+    def procedure(self, name, receipt):
+        body, stmt = self.definition(name, receipt, None, True)
+        slots = self.slots
+        if any(not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", s["name"]) for s in slots):
+            refuse(body, "expected ASCII variable names")
+        if len({s["name"] for s in slots}) != len(slots):
+            refuse(body, "shadowing is outside the procedure reader")
+        params = ", ".join(f'(b"{s["name"]}", Store::Formal::{f})'
+                           for s, f in zip(slots, self.formals))
+        locals_ = ", ".join(f'(b"{s["name"]}", {s["bits"]})' for s in slots if s["kind"] == "local")
+        header = f"Store::Header::mk([{params}], [{locals_}])"
+        proc = Call("Store::Procedure::mk", (header, stmt))
+        return f"    fn Imported::{name} → Store::Procedure {{\n        {proc.render(8)}\n    }}"
+
+    def function(self, name, receipt=None, resolve=None, alias=None):
+        body, stmt = self.definition(name, receipt, resolve, False)
+        if not stmt.closed():
+            refuse(body, "control may fall through the end")
+        params = "[" + ", ".join(f"Param::{k}({w})" for k, w in self.params) + "]"
+        self.prototype = f'Prototype::mk(b"{name}", {params}, {self.result})'
+        imports = "[" + ", ".join(f.prototype for f in self.imports.values()) + "]"
+        sig = f"Signature::mk({params}, {self.locals}, {self.result}, {imports})"
+        term = Call("Function::of_body", (sig, stmt))
         ident = alias or name
         body = f"    fn Imported::{ident} → Function {{\n        {term.render(8)}\n    }}"
         self.provider = f'Imported::{ident}.provide(b"{name}")'
@@ -545,6 +595,21 @@ def program_proofs(bodies, receipt, expanded, widths):
     return proofs
 
 
+def procedure_module(reader, name, expanded, receipt):
+    """Check the Clang header, qualifiers, loads and stores against the expanded definition."""
+    proc = reader.procedure(name, receipt)
+    data = expanded[slice(*receipt["definition"])]
+    receipt["definition_sha256"] = sha256(data)
+    receipt["typedefs"] = assumptions(data, reader.widths)
+    extra = "".join(f'(b"{t}", {bits}), ' for t, bits in receipt["typedefs"].items())
+    env = f"[{extra}..Source::standard]" if extra else "Source::standard"
+    read = f'Source::read_procedure({env}, b"{name}", Expanded::{name})'
+    equality = f"    theorem Parsed::{name}: {read} = Some(Imported::{name}) {{ Refl() }}"
+    return ("// Generated by examples/c/read.py --procedure. Check the input before relying on a proof.\n"
+            "import examples::c::store::read;\n\nnamespace C {\n"
+            + "\n\n".join([proc, source_text(name, data), equality]) + "\n}\n")
+
+
 def module(functions, proofs=(), imported=None):
     uses = "import examples::c::source::read;" if proofs else "import examples::c::statements;"
     if imported:
@@ -567,13 +632,15 @@ def main():
     cli.add_argument("--save-input", type=Path, help="save the exact preprocessed input as a .i file")
     cli.add_argument("--source-proof", action="store_true",
                      help="emit a theorem to check the definition bytes in Heather's smaller grammar")
+    cli.add_argument("--procedure", action="store_true",
+                     help="read a void procedure over byte arrays and check its definition bytes")
     cli.add_argument("-I", dest="includes", action="append", default=[])
     cli.add_argument("-D", dest="defines", action="append", default=[])
     args = cli.parse_args()
     if args.list == bool(args.function):
         cli.error("select one function or use --list")
-    if args.source_proof and args.list:
-        cli.error("--source-proof requires a function")
+    if (args.source_proof or args.procedure) and args.list:
+        cli.error("--source-proof and --procedure require a function")
     flags = ["-I" + x for x in args.includes] + ["-D" + x for x in args.defines]
     if args.sysroot:
         flags.append("--sysroot=" + str(args.sysroot))
@@ -590,7 +657,7 @@ def main():
             target, std = profile(invoke(build.probe, b"", build.directory))
         elif args.entry is not None:
             raise Unsupported("--entry requires --database")
-        receipt = {} if args.receipt or args.source_proof else None
+        receipt = {} if args.receipt or args.source_proof or args.procedure else None
         tree, expanded = translation_unit(args.source, target, std, flags, receipt, args.save_input, build)
         reader = Reader(tree, target)
         if args.list:
@@ -603,9 +670,12 @@ def main():
                 print(f'{row["definition"][0]:8}  {row["function"]:<24} {status}')
             print(sum("outside" not in row for row in rows), "candidates among", len(rows), "definitions")
         else:
-            bodies = reader.program(args.function, receipt)
-            proofs = program_proofs(bodies, receipt, expanded, reader.widths) if args.source_proof else []
-            graph = module(bodies.values(), proofs)
+            if args.procedure:
+                graph = procedure_module(reader, args.function, expanded, receipt)
+            else:
+                bodies = reader.program(args.function, receipt)
+                proofs = program_proofs(bodies, receipt, expanded, reader.widths) if args.source_proof else []
+                graph = module(bodies.values(), proofs)
             if receipt is not None:
                 receipt["graph_sha256"] = sha256(graph.encode())
             print(graph, end="")

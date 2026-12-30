@@ -1,0 +1,83 @@
+// Falsify the tempting model in which both parameters keep their
+// original contents throughout a procedure. Also exercise failed access.
+import self::copy;
+import examples::c::source::read;
+
+namespace C::Store::Controls {
+    fn ram → Space { λ block => if block == 0 { Some(Block::mk(4, true)) } else { None } }
+
+    fn data → Cells { λ a => ([1, 2, 3, 4]: List<u8>).get(a.snd) }
+
+    fn first → Pointer { Some((0, 0)) }
+
+    fn next → Pointer { Some((0, 1)) }
+
+    // Unlike copy_bytes, this function allows overlapping reads and writes.
+    fn plain → Procedure {
+        Procedure::mk(
+            Header::mk([(b"to", Formal::pointer(false, false)), (b"from", Formal::pointer(true, false)),
+                (b"n", Formal::word(64))], [(b"i", 64)]),
+            Copy::code,
+        )
+    }
+
+    theorem unrestricted: Source::read_procedure(Source::standard, b"forward",
+        b"void forward(uint8_t *to, const uint8_t *from, size_t n) { for(size_t i=0;i<n;i++) to[i]=from[i]; }")
+        = Some(plain)
+    {
+        Refl()
+    }
+
+    theorem overlap:
+        ∃ after: Cells, plain.body.Ends(ram, Copy::arguments(next, first, 3), data, Ok(after))
+            ∧ after((0, 1)) = Some(1)
+            ∧ after((0, 2)) = Some(1)
+            ∧ after((0, 3)) = Some(1)
+    {
+        let after := put(put(put(data, (0, 1), 1), (0, 2), 1), (0, 3), 1);
+        ⟨after, plain.body.by_execution(ram, Copy::arguments(next, first, 3), data, 16), Refl(), Refl(), Refl()⟩
+    }
+
+    theorem null: Copy::code.Ends(ram, Copy::arguments(first, None, 1), data, Err(Fault::null_pointer(1))) {
+        Copy::code.by_execution(ram, Copy::arguments(first, None, 1), data, 5)
+    }
+
+    theorem uninitialized:
+        Copy::code.Ends(ram, Copy::arguments(first, next, 1), λ _ => None, Err(Fault::unreadable(1, 0)))
+    {
+        Copy::code.by_execution(ram, Copy::arguments(first, next, 1), λ _ => None, 5)
+    }
+
+    theorem expired: Copy::code.Ends(ram, Copy::arguments(Some((1, 0)), first, 1), data, Err(Fault::expired(0))) {
+        Copy::code.by_execution(ram, Copy::arguments(Some((1, 0)), first, 1), data, 5)
+    }
+
+    theorem one_past:
+        formed(ram, (0, 0), 4) = true
+            ∧ Copy::code.Ends(ram, Copy::arguments(Some((0, 4)), first, 1), data, Err(Fault::outside(0, 0)))
+    {
+        ⟨Refl(), Copy::code.by_execution(ram, Copy::arguments(Some((0, 4)), first, 1), data, 5)⟩
+    }
+
+    fn rom → Space { λ _ => Some(Block::mk(4, false)) }
+
+    theorem read_only: Copy::code.Ends(rom, Copy::arguments(first, next, 1), data, Err(Fault::read_only(0, 0))) {
+        Copy::code.by_execution(rom, Copy::arguments(first, next, 1), data, 5)
+    }
+
+    theorem declared_const:
+        Source::read_procedure(Source::standard, b"f", b"void f(const uint8_t *a) { a[0]=3; }") = None
+    {
+        Refl()
+    }
+
+    theorem declared_word: Source::read_procedure(Source::standard, b"f", b"void f(uint32_t *a) { a[0]=3; }") = None {
+        Refl()
+    }
+
+    theorem mutating_value_function:
+        Source::read(b"f", b"uint8_t f(const uint8_t *a) { a[0]=3; return a[0]; }") = None
+    {
+        Refl()
+    }
+}
