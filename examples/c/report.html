@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>C function comparison</title>
+<style>
+* { box-sizing:border-box }
+body { margin:auto; max-width:76rem; padding:2.75rem 4%; font:16px/1.45 system-ui,sans-serif; color:#172d38; background:#fafbf9 }
+header { display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; gap:.5rem }
+header span { color:#146659; letter-spacing:.12em; font-weight:700; font-size:.8rem }
+h1 { margin:.35rem 0 .75rem; font-size:clamp(1.7rem,4vw,2.35rem); line-height:1.2 }
+p { margin:.35rem 0; max-width:78ch }
+small { font-size:.83rem; color:#46606a }
+button,input,select { font:inherit; color:inherit; background:white; border:1px solid #91a7a8; padding:.5rem .75rem; border-radius:.4rem; min-width:0 }
+button,select,summary { cursor:pointer }
+button:hover { color:white; background:#146659 }
+:focus-visible { outline:3px solid #c97528; outline-offset:2px }
+button:disabled { opacity:.4; pointer-events:none }
+form { margin:2rem 0 .8rem; display:grid; grid-template-columns:2fr 1fr 1.15fr 1.5fr auto; align-items:end; gap:.7rem }
+label { display:grid; gap:.28rem; font-size:.92rem; font-weight:550 }
+input,select { font-weight:400 }
+nav { display:flex; align-items:center; gap:.55rem; flex-wrap:wrap; margin:1rem 0 }
+output { margin-right:auto; font-weight:620 }
+.grid { overflow-x:auto; background:white; border:1px solid #c9d6d5; border-radius:.5rem }
+table { border-collapse:collapse; width:100%; font-size:.92rem; text-align:left }
+th { color:white; background:#1d404b; font-weight:550; white-space:nowrap }
+td,th { padding:.72rem 1rem }
+td { border-top:1px solid #dde6e4; vertical-align:top }
+td:nth-child(n+3) { white-space:nowrap }
+td:first-child { min-width:19rem }
+tr:hover { background:#f7faf8 }
+td button { padding:0; text-align:left; border:none; color:#0b5264; background:none; font:600 .95rem/1.42 ui-monospace,monospace; overflow-wrap:anywhere }
+td button:hover,td button[aria-expanded=true] { background:none; color:#974400; text-decoration:underline }
+td small { display:block; margin-top:.16rem }
+.checked { color:#0c6856; font-weight:650 }
+.detail { display:grid; gap:.75rem; grid-template-columns:1fr 1fr; padding:.5rem 0 }
+.detail div { border-left:3px solid #72b8a5; padding-left:1rem }
+.detail span,code { display:block; white-space:normal; overflow-wrap:anywhere }
+code { font-size:.87rem; margin-top:.45rem; color:#834313 }
+details { margin-top:1rem; padding:1rem; border-left:3px solid #81a79f; background:#eef4f2 }
+summary { font-weight:560 }
+details p { margin:.65rem 0 0 }
+@media(max-width:850px) { form { grid-template-columns:1fr 1fr } label:first-child { grid-column:span 2 } }
+@media(max-width:650px) {
+  body { padding:1.25rem .75rem }
+  nav button { padding:.32rem .55rem }
+  .detail { grid-template-columns:1fr }
+  form { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  label:nth-child(4),form button { grid-column:span 2 }
+  thead { display:none }
+  table,tbody { display:block }
+  tr:not([hidden]) { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); padding:.5rem; border-top:1px solid #c9d6d5 }
+  td { display:block; padding:.35rem; border:none }
+  td:first-child,td:nth-child(2),td:nth-child(5) { min-width:0; grid-column:span 2 }
+  td:nth-child(3):before { content:"GCC · " }
+  td:nth-child(4):before { content:"Clang · " }
+  td:nth-child(3):before,td:nth-child(4):before { font-weight:600 }
+}
+</style>
+<header><span>HEATHER &nbsp; / &nbsp; C AND X86-64</span><small>GCC and Clang &nbsp;·&nbsp; Unlinked objects</small></header>
+<h1 id="title">Function comparison</h1>
+<p id="summary"></p>
+<details>
+<summary>What counts as a proof?</summary>
+<p>Each checked body has a Heather certificate under its own source, ABI, memory and loading assumptions. The recorded arena replay completed with zero axioms. Layout probes, preprocessing and selection of source intervals remain external. String results also use the observed linked image.</p>
+<p>Equal bytes alone prove nothing about the two calls. Relocations can change their meaning. Different bytes can implement the same source behavior. Proofs on both sides do not by themselves prove the two source inputs identical.</p>
+<p>Sizes are in bytes. ELF uses the function symbol. On Windows a range comes from the unwind table, a checked leaf, or both. A range can cover part of a function. “No range” means a symbol exists but an extent is missing. “No symbol” means no text symbol with that name. Inlining, removal and renaming can all cause this.</p>
+<p>Expand a function for the certificate or the first obstacle in this reader. “GCC declaration only” means the inventory used the compiler’s declaration listing. An unproved function has no correctness verdict.</p>
+</details>
+<form id="filter">
+<label>Function or file<input type="search" id="query" placeholder="Try uv_fs_get_system_error" autocomplete="off"></label>
+<label>Target<select id="target"><option value="">All targets</option></select></label>
+<label>Proofs<select id="proof"><option value="">All rows</option><option value="2">Both checked</option><option value="1">One checked</option><option value="0">Neither checked</option></select></label>
+<label>Object comparison<select id="match"><option value="">All observations</option></select></label>
+<button type="reset">Clear</button>
+</form>
+<nav><output aria-live="polite" id="shown"></output><button id="prev">Previous</button><button id="next">Next</button></nav>
+<div class="grid">
+<table>
+<thead><tr><th>Function and file</th><th>Target</th><th>GCC bytes</th><th>Clang bytes</th><th>Raw bytes</th></tr></thead>
+<tbody id="cases"></tbody>
+</table>
+</div>
+<p><small>Checked functions appear first. Select a function name to inspect the evidence.</small></p>
+<script type="application/json" id="data"><!--INVENTORY--></script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const data = JSON.parse($("data").textContent);
+const labels = {
+  same:"Identical", different_size:"Different sizes", different_bytes:"Same size, differ",
+  left:"GCC symbol only", right:"Clang symbol only", neither:"Neither symbol",
+  no_left_range:"Missing GCC range", no_right_range:"Missing Clang range",
+  neither_range:"Neither range", absent:"One definition only"
+};
+const count = row => Number(!!row.gcc.theorem) + Number(!!row.clang.theorem);
+const rows = data.rows.sort((a,b) => count(b) - count(a) || a.function.localeCompare(b.function) || a.target.localeCompare(b.target));
+const targets = [...new Set(rows.map(row => row.target))].sort();
+const modes = new Set(rows.map(row => row.comparison));
+for (const t of targets) $("target").add(new Option(t,t));
+for (const [k,v] of Object.entries(labels)) if (modes.has(k)) $("match").add(new Option(v,k));
+document.title = $("title").textContent = data.title;
+const total = rows.reduce((n,r) => n+count(r),0);
+const present = rows.reduce((n,r) => n+2-(r.comparison==="absent"),0);
+$("summary").textContent = total.toLocaleString("en")+" of "+present.toLocaleString("en")+" compiled definitions have a checked body. Each row pairs a file and function on one target.";
+function add(node,tag,text) {
+  const result = document.createElement(tag);
+  if (text !== undefined) result.textContent = text;
+  node.append(result);
+  return result;
+}
+function inspect(div,label,v) {
+  const block=add(div,"div");
+  add(block,"strong",label+" · "+v.status);
+  if (v.basis) add(block,"span","Range from "+v.basis);
+  if (v.member) add(block,"span",v.member);
+  if (v.operation) add(block,"span",v.operation);
+  if (v.code) add(block,"code",v.code);
+  if (v.theorem) add(block,"code",v.theorem+" · "+v.entries.toLocaleString("en")+" arena entries");
+  if (v.reason) add(block,"span",v.reason);
+}
+function renderRow(r) {
+  const row = add($("cases"),"tr");
+  const name = add(row,"td");
+  const button = add(name,"button",r.function);
+  button.setAttribute("aria-expanded","false");
+  add(name,"small",r.source);
+  add(row,"td",r.target);
+  for (const side of [r.gcc,r.clang]) {
+    const cell = add(row,"td",side.range);
+    const mark = add(cell,"small",side.theorem ? "Checked" : "No proof");
+    if (side.theorem) mark.className="checked";
+  }
+  add(row,"td",labels[r.comparison]);
+  const info = add($("cases"),"tr");
+  info.hidden=true;
+  const cell = add(info,"td");
+  cell.colSpan=5;
+  button.onclick=() => {
+    if (!cell.firstChild) {
+      const div=add(cell,"div");
+      div.className="detail";
+      inspect(div,"GCC",r.gcc);
+      inspect(div,"Clang",r.clang);
+    }
+    info.hidden=!info.hidden;
+    button.setAttribute("aria-expanded",String(!info.hidden));
+  };
+}
+let start=0;
+const page=30;
+function update(pos=0) {
+  const q=$("query").value.toLowerCase().trim();
+  const subset=rows.filter(r => (r.function+" "+r.source).toLowerCase().includes(q)
+    && (!$("target").value || $("target").value===r.target)
+    && (!$("proof").value || $("proof").value===String(count(r)))
+    && (!$("match").value || $("match").value===r.comparison));
+  start=pos;
+  const end=Math.min(pos+page,subset.length);
+  $("prev").disabled=pos===0;
+  $("next").disabled=end>=subset.length;
+  $("shown").textContent=subset.length===1 ? "1 matching row" :
+    subset.length ? (pos+1)+"–"+end+" of "+subset.length.toLocaleString("en")+" rows" : "No matching rows";
+  $("cases").replaceChildren();
+  subset.slice(start,end).forEach(renderRow);
+}
+$("prev").onclick=()=>update(start-page);
+$("next").onclick=()=>update(start+page);
+$("filter").oninput=()=>update();
+$("filter").onsubmit=e=>e.preventDefault();
+$("filter").onreset=()=>queueMicrotask(()=>update());
+update();
+</script>
+</html>
