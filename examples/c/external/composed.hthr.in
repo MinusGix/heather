@@ -1,0 +1,65 @@
+// Read alongside the generated caller.hthr and provider.hthr.
+import self::caller::{
+    Proof::file, Proof::program, Proof::header,
+        Proof::checked_bound::native, Proof::checked_bound::exported,
+        Proof::extern_0::native, Proof::extern_0::runs, Proof::extern_0::all_open, Proof::extern_0::guard
+};
+import self::second;
+import examples::c::external::outcome;
+import examples::c::external::control;
+import native::object::compose;
+import x86::Thread::View::{ View };
+import x86::Thread::Encoded;
+import x86::Thread::Fetch;
+import x86::Thread::Shows;
+import std::core::loop::{ chain };
+import std::core::option;
+import std::data::list::list;
+
+namespace C::External {
+    fn wrapper_id → ℕ { Proof::checked_bound::native.routine.name }
+
+    fn callee_id → ℕ { Proof::extern_0::native.routine.name }
+
+    theorem assumes: Computes(Proof::program, callee_id, compressBound_z) {
+        λ n => Proof::extern_0::runs(n, ((), ()))
+    }
+
+    // No imported call is left to assume. The selected .o is put
+    // behind the symbol named by the wrapper's relocation.
+    theorem using_c(
+        file, bytes: List<u8>,
+        valid: Provider(file, bytes),
+        own: Rights, address: List<u8> → Linear, link: Elf::Linked(Proof::file, own, address),
+        cpu: ZObject::Supports(own), low: Native::Low(address(b"compressBound_z")),
+        loaded: own.Holds(address(b"compressBound_z"), bytes),
+        v: View,
+    ): Replaced(own, link.rodata(), address(b"checked_bound"), wrapper_id, v) {
+        have body := valid.runs(own, link.sound, cpu, address(b"compressBound_z"), loaded);
+        have ext := bind(own, address, Proof::program, [], b"compressBound_z", callee_id,
+            compressBound_z, low, assumes, body);
+        have calls := Proof::checked_bound::exported(own, address, link, [], (ext, ()));
+        have done := Elf::called_with_to_called((), calls);
+        same_client(own, link.rodata(), address(b"checked_bound"), wrapper_id,
+            λ n => done.serves(n, ((), ())), v)
+    }
+
+    // Now satisfy the same import with a second Heather object.
+    theorem using_heather(
+        own: Rights, address: List<u8> → Linear, link: Elf::Linked(Proof::file, own, address),
+        supplied: Elf::Linked(Second::file, own, address),
+        v: View,
+    ): Replaced(own, link.rodata(), address(b"checked_bound"), wrapper_id, v) {
+        let first := Proof::checked_bound::exported(own, address, link, []);
+        let rest := Elf::compose_exported(
+            first, Second::written, supplied,
+            Second::exported(own, address, supplied),
+            chain(Refl(), Refl()), Proof::extern_0::all_open,
+            Proof::extern_0::guard.any, Proof::extern_0::runs,
+            λ _ _ i lt => false_elim(by omega), Refl(), Refl(),
+        );
+        have done := Elf::called_with_to_called((), Elf::compose_exported_done(rest));
+        same_client(own, link.rodata(), address(b"checked_bound"), wrapper_id,
+            λ n => done.serves(n, ((), ())), v)
+    }
+}

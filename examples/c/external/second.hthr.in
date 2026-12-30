@@ -1,0 +1,24 @@
+// The provider can be checked before the wrapper is known.
+import self::provider;
+import examples::c::external::outcome;
+import native::object::exported;
+import native::object::write;
+import native::object::outcome;
+
+namespace C::External::Second {
+    fn file → List<u8> { Proof::file }
+
+    fn header → List<u8> { Proof::header }
+
+    fn all → Native::Contents { Proof::all }
+
+    fn exports → List<Native::Export> { Proof::exports }
+
+    fn native → Native::NativeCode(u64 → u64, compressBound_z) { Proof::compressBound_z::native }
+
+    theorem written: Native::FileMade(all, exports, file) { Proof::written }
+
+    theorem exported: Elf::Exported(file, [], b"compressBound_z", native, contract, [], Some(0)) {
+        Proof::compressBound_z::exported
+    }
+}

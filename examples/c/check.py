@@ -759,10 +759,10 @@ def literal(data):
     return 'b"' + ''.join(f'\\x{byte:02x}' for byte in data) + '"'
 
 
-def bytes_term(key, data):
+def bytes_term(key, data, *, element="Byte"):
     # Limit the nesting depth of individual list literals on large objects.
     value = " ++\n        ".join(literal(data[i:i + 512]) for i in range(0, len(data), 512))
-    return f"    fn {key} → List<Byte> {{\n        {value}\n    }}"
+    return f"    fn {key} → List<{element}> {{\n        {value}\n    }}"
 
 
 def targets(windows):
