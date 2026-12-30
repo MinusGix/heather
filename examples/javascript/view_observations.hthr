@@ -1,0 +1,88 @@
+// A JavaScript fixture creates a view, optionally changes its buffer,
+// and calls each intrinsic getter. Compare from those final slots.
+// Each getter is independent. The only allocated object can be its
+// exception, and only growable shared sizes require an event.
+import self::view_effects;
+import self::allocation_length;
+
+namespace ViewProbe {
+    fn Heap → Sort { ViewHeap<Option<Allocation>> }
+
+    fn Machine → Sort { Views<Option<Allocation>> }
+
+    fn agent → BufferAgent { BufferAgent::mk(0, true) }
+
+    // Length reads are eight bytes. All other locations are zeroed.
+    fn source(n: ℕ) → ReadSource {
+        λ e => if width: e.size == 8 {
+            Observation::mk(SharedAllocation::payload(agent, n), by rw(SharedAllocation::width, width))
+        } else {
+            Observation::mk(List::replicate(e.size, 0), len_replicate(e.size, (0: u8)))
+        }
+    }
+
+    fn machine(base: Machine, view: DataView, observed: ℕ) → Machine {
+        let ops := base.vm.ops with { allocate = λ kind s => (2, s with { other = Some(kind) }) };
+        Views::mk(base.vm with { ops = ops }, λ id => if id == 1 { Some(view) } else { None },
+            agent, source(observed))
+    }
+
+    struct Answer {
+        result: Result<Option<Value>, Value>,
+        allocated: Option<Allocation>,
+        reads: ℕ,
+    }
+
+    fn watch(h: Heap, e: Eval<Heap, Option<Value>>) → Answer {
+        let (r, after) := e.run(h);
+        Answer::mk(r, after.other, after.events.chosen.len())
+    }
+
+    fn value(v: Value, reads: ℕ) → Answer { Answer::mk(Ok(Some(v)), None, reads) }
+
+    fn error(reads: ℕ) → Answer { Answer::mk(Err(Object(2)), Some(TypeError), reads) }
+
+    struct Both {
+        buffer: Answer,
+        size: Answer,
+        offset: Answer,
+        draft_size: Answer,
+        draft_offset: Answer,
+    }
+
+    fn observe(base: Machine, v: DataView, b: ArrayBuffer, observed: ℕ, x: Value) → Both {
+        let m := machine(base, v, observed);
+        let h := ViewHeap::mk(λ _ => b, CandidateExecution::initial, None);
+        Both::mk(watch(h, m.buffer(x)), watch(h, m.byte_length(x)), watch(h, m.byte_offset(x)),
+            watch(h, m.draft_byte_length(x)), watch(h, m.draft_byte_offset(x)))
+    }
+
+    fn growing → ArrayBuffer { SharedBuffer(SharedBlock::mk(3, 8), Some(4)) }
+
+    // Keep the 64-bit conversion out of each probe proof. Reuse the
+    // inverse theorem for an actual length block read.
+    theorem grown(
+        base: Machine, v: DataView, n, k: ℕ,
+        cap: n <= 8,
+        fit: ViewWitness::mk(v, growing, Some(n)).out_of_bounds() = Some(false),
+        length: ViewWitness::mk(v, growing, Some(n)).byte_length() = Some(k),
+    ): observe(base, v, growing, n, Object(1)) =
+        Both::mk(value(Object(v.buffer), 0), value(Views::size(k), 1), value(Views::size(v.offset), 1),
+            value(Views::size(k), 1), value(Views::size(v.offset), 1))
+    {
+        let m := machine(base, v, n);
+        let h: Heap := ViewHeap::mk(λ _ => growing, CandidateExecution::initial, None);
+        let w := ViewWitness::mk(v, growing, Some(n));
+        let e := ArrayBuffer::length_event(4, SequentialRead, agent, CandidateExecution::initial);
+        let after := e.observe(CandidateExecution::initial, source(n));
+        have read: growing.byte_length(SequentialRead, m.agent, h.events, m.pick) = Some((n, after)) :=
+            SharedAllocation::initialized(agent, agent, n, SharedBlock::mk(3, 8), 4, SequentialRead,
+                CandidateExecution::initial, source(n), by omega, Refl(), Refl());
+        have taken: v.witness(growing, SequentialRead, m.agent, h.events, m.pick) = Some((w, after)) :=
+            by rw(DataView::witness, read);
+        have ok := m.usable(Object(1), h, v, w, after, k, Refl(), taken, fit, length);
+        have buf := m.identity(Object(1), h, v, Refl());
+        rw(observe, watch, buf, ok.left, ok.right.left, ok.right.right.left, ok.right.right.right);
+        Refl()
+    }
+}

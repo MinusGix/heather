@@ -7,7 +7,7 @@ from collections import Counter, deque
 from dataclasses import dataclass, field
 
 from references import COMPUTED, NAMED
-from source import (ASSIGNMENT, BINDING_HEADERS, COLLECTION_BUILTINS, DATE, DELETE, MAKE_SUPER, MEMBER, OBJECT_HEADERS, ORDER_OPERATORS, RELATIONAL,
+from source import (ASSIGNMENT, BINDING_HEADERS, COLLECTION_BUILTINS, VIEW_ACCESSORS, DATE, DELETE, MAKE_SUPER, MEMBER, OBJECT_HEADERS, ORDER_OPERATORS, RELATIONAL,
                     INDEX_BUILTINS, INTEGER_RANGE, NUMBER_WIDTH_HEADERS, ROUNDING_HEADERS, POINT_HEADERS, STRING_BUILTINS, TO_INTEGER, SUPER, THIS_HEADERS, UTF16_HEADERS,
                     ARRAY_AT, ARRAY_LENGTH, SIZE_NUMBER, DIGIT_HEADERS, TO_INDEX, TO_LENGTH, UNBOX_BUILTINS)
 from structured import require, unwrap, variable
@@ -154,6 +154,9 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
         name = operation_name(head)
     require(name and not op.get("isHostDefined"), "expected a defined operation")
     def parameter_type(p):
+        if name in ("MakeDataViewWithBufferWitnessRecord", "IsViewOutOfBounds", "GetViewByteLength"):
+            if p["ty"] in ("a Data View", "a Data View With Buffer Witness Record"):
+                return p["ty"].replace("Data View", "DataView")
         if name in ("TypedArrayElementType", "TypedArrayElementSize") and p["ty"] == "a Typed Array":
             return "a TypedArray"
         if name in ("IsDetachedBuffer", "IsFixedLengthArrayBuffer", "IsSharedArrayBuffer",
@@ -196,6 +199,8 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
     args = "".join(("optional " if i == optional else "") + f"_{p['name']}_: {parameter_type(p)}, "
                    for i, p in enumerate(params))
     result = op["retTy"]
+    if name == "MakeDataViewWithBufferWitnessRecord" and result == "a Data View With Buffer Witness Record":
+        result = "a DataView With Buffer Witness Record"
     if name in ("SetDataSize", "SetDataIndex"):
         suffix = " or ~not-found~" if name == "SetDataIndex" else ""
         require(result == "a math value" + suffix, "unexpected Set data result type")
@@ -216,7 +221,7 @@ def check_header(algorithm, header, *, strict=False):
     if header == algorithm.header:
         return None
     if (not strict and algorithm.name in ("ArrayBufferByteLength", "GetRawBytesFromSharedBlock",
-                                          "GetValueFromBuffer", "SetValueInBuffer")
+                                          "GetValueFromBuffer", "SetValueInBuffer", "GetViewByteLength")
             and header == algorithm.header.replace("a non-negative integer", "a math value")):
         return "ESMeta gives a math value for the byte length or index. Using a natural number."
     if (not strict and algorithm.name == "TypedArrayElementSize"
@@ -295,7 +300,7 @@ def audit(algorithm, calls, arities):
         extra.update({"ToObject": ("?", 1), "LengthOfArrayLike": ("?", 1), "ToString": ("!", 1)})
     if algorithm.clause in STRING_BUILTINS or algorithm.clause in INDEX_BUILTINS:
         extra.update({"RequireObjectCoercible": ("?", 1), "ToString": ("?", 1)})
-    if algorithm.clause in COLLECTION_BUILTINS:
+    if algorithm.clause in COLLECTION_BUILTINS | VIEW_ACCESSORS:
         extra["RequireInternalSlot"] = ("?", 2)
         if algorithm.name in ("Map.prototype.getOrInsertComputed", "Map.prototype.forEach", "Set.prototype.forEach"):
             extra["Call"] = ("?", 3)

@@ -16,6 +16,7 @@ from tempfile import TemporaryDirectory
 from source import TARGET
 
 REVISION = "3bdf15a6e251c469fea90cc613486b84272785a7"
+VIEW_GETTERS = tuple("test/built-ins/DataView/prototype/" + k for k in ("buffer", "byteLength", "byteOffset"))
 STRING_IS_WELL_FORMED = "test/built-ins/String/prototype/isWellFormed"
 STRING_TO_WELL_FORMED = "test/built-ins/String/prototype/toWellFormed"
 NUMBER_FINITE = "test/built-ins/Number/isFinite"
@@ -138,6 +139,7 @@ SELECT = {
 }
 DONE = "doneprintHandle.js"
 HELPERS = {
+    **dict.fromkeys(VIEW_GETTERS, ("propertyHelper.js", "detachArrayBuffer.js")),
     **{folder: ("isConstructor.js", "propertyHelper.js") for folder in MATH_ROUNDING},
     F16ROUND: ("isConstructor.js", "propertyHelper.js", "byteConversionValues.js"),
     FROUND: ("isConstructor.js", "propertyHelper.js"),
@@ -192,6 +194,9 @@ HELPERS = {
     WITH: ("propertyHelper.js", "compareArray.js", "proxyTrapsHelper.js"),
 }
 PINS = {
+    VIEW_GETTERS[0]: "7e36346bbfd609296c545168ce6c2688683263a275c6fe0a08b6c55397fdcce2",
+    VIEW_GETTERS[1]: "bd926eb1728c5e64d26469dd22c7afd384e013d2256c855a70183c7b83dd61ad",
+    VIEW_GETTERS[2]: "702c3c640f5b096df1e9c1555b99b1e2f74ca1c71471ebb54831019c05b2969c",
     **MATH_ROUNDING,
     **MATH_CASTS,
     **BIGINT_OPERATORS,
@@ -278,14 +283,15 @@ LABELS = {LT: "<", GT: ">", LE: "<=", GE: ">=",
           DELETE: "delete", WITH: "with", SUPER: "super property", IN: "in", ELEMENTS: "class elements",
           NONEXTENSIBLE: "Stage 3 nonextensible-applies-to-private"}
 LABELS.update({folder: folder.removeprefix("test/built-ins/").replace("/", ".") for folder in PINS
-               if folder.startswith(("test/built-ins/Map/", "test/built-ins/Set/", "test/built-ins/Number/",
+               if folder.startswith(("test/built-ins/DataView/", "test/built-ins/Map/", "test/built-ins/Set/", "test/built-ins/Number/",
                                      "test/built-ins/String/", "test/built-ins/StringIteratorPrototype/",
                                      "test/built-ins/BigInt/", "test/built-ins/Boolean/", "test/built-ins/Symbol/"))})
 LABELS.update({folder: "Math." + folder.rsplit("/", 1)[1] for folder in MATH_ROUNDING | MATH_CASTS})
 LABELS.update({NUMBER_CALL: "Number", BOOLEAN_CALL: "Boolean", BIGINT_CALL: "BigInt"})
 LABELS.update({folder: "BigInt " + folder.rsplit("/", 1)[1] for folder in BIGINT_OPERATORS})
 LABELS[SYMBOL_PRIMITIVE] = "Symbol.prototype[Symbol.toPrimitive]"
-GROUPS = {"collections": (MAP_GET, MAP_HAS, MAP_SET, MAP_DELETE, MAP_CLEAR, MAP_SIZE,
+GROUPS = {"views": VIEW_GETTERS,
+          "collections": (MAP_GET, MAP_HAS, MAP_SET, MAP_DELETE, MAP_CLEAR, MAP_SIZE,
                           SET_HAS, SET_ADD, SET_DELETE, SET_CLEAR, SET_SIZE),
           "forEach": (MAP_FOREACH, SET_FOREACH),
           "strings": (STRING_IS_WELL_FORMED, STRING_TO_WELL_FORMED),
@@ -314,6 +320,21 @@ WEB_FOLDERS = tuple(folder for group in ANNEX_GROUPS.values() for folder in grou
 # with a valueOf or toString method would not have the required behaviour.
 WEB = """var $262 = {IsHTMLDDA: createIsHTMLDDA()};"""
 
+
+# The Test262 host hook must really detach the same buffer. Never
+# substitute a fresh buffer or skip the postcondition.
+DETACH = """globalThis.$262 = {
+    detachArrayBuffer(buffer) {
+        if (typeof globalThis.detachArrayBuffer === "function") globalThis.detachArrayBuffer(buffer);
+        else if (typeof buffer.transfer === "function") buffer.transfer();
+        else if (typeof structuredClone === "function") structuredClone(buffer, { transfer: [buffer] });
+        else throw new Error("no host detach operation");
+        try { new DataView(buffer); }
+        catch (e) { if (e instanceof TypeError) return; throw e; }
+        throw new Error("the host did not detach the buffer");
+    }
+};
+"""
 
 def inputs(root, folder):
     tests = sorted({path for pattern in SELECT.get(folder, ("*.js",)) for path in (root / folder).glob(pattern)})
@@ -449,6 +470,30 @@ for (var key of ["Proxy", "TypeError", "String", "Boolean", "Number", "BigInt", 
     return prelude
 
 
+def view_capabilities(engine, directory):
+    probe = Path(directory) / "data-view-features.js"
+    probe.write_text("""
+const write = typeof print === "function" ? print : console.log;
+write(JSON.stringify({
+  detach: typeof detachArrayBuffer === "function" || typeof structuredClone === "function" ||
+          typeof ArrayBuffer.prototype.transfer === "function",
+  resize: typeof ArrayBuffer.prototype.resize === "function",
+  shared: typeof SharedArrayBuffer === "function",
+}));
+""", encoding="utf-8")
+    return json.loads(shell(engine, probe))
+
+
+def view_requirement(source):
+    if "detachArrayBuffer.js" in source:
+        return "detach"
+    if "features: [resizable-arraybuffer]" in source:
+        return "resize"
+    if "features: [SharedArrayBuffer]" in source:
+        return "shared"
+    return None
+
+
 def run_group(engine, folder, scripts, tests):
     harness = scripts["sta.js"] + scripts["assert.js"] + scripts.get("web", "")
     failed = defaultdict(list)
@@ -456,13 +501,21 @@ def run_group(engine, folder, scripts, tests):
     count = 0
     with TemporaryDirectory(dir=TARGET) as directory:
         node = script_mode(engine, directory)
+        features = view_capabilities(engine, directory) if folder in VIEW_GETTERS else {}
         for name, source in tests.items():
             extra = includes(source, scripts, folder)
             prelude = ""
+            if folder in VIEW_GETTERS and (need := view_requirement(source)) and not features[need]:
+                unsupported[name] = len(modes(source)), f"DataView fixture capability {need}"
+                continue
+            if "detachArrayBuffer.js" in source:
+                if folder not in VIEW_GETTERS or "$262.createRealm()" in source:
+                    raise ValueError("review the Test262 host hooks for this test")
+                extra = DETACH + extra
             if "$262.createRealm()" in source:
                 prelude = realm_prelude(engine, directory, node)
                 if prelude is None:
-                    unsupported[name] = len(modes(source))
+                    unsupported[name] = len(modes(source)), "a separate realm"
                     continue
                 if not node:
                     # The strict directive must still be the first statement.
@@ -485,11 +538,11 @@ def run_group(engine, folder, scripts, tests):
     label = LABELS[folder]
     files = len(tests) - len(unsupported)
     print(f"{engine} Test262 {label}: {count - failures}/{count} runs passed across {files} files", flush=True)
-    for name, n in unsupported.items():
-        print(f"  UNSUPPORTED {name}: {n} runs require a separate realm", flush=True)
+    for name, (n, feature) in unsupported.items():
+        print(f"  UNSUPPORTED {name}: {n} runs require {feature}", flush=True)
     for (name, message), variants in failed.items():
         print(f"  FAIL {name} ({', '.join(variants)}): {message}", flush=True)
-    return failures + sum(unsupported.values())
+    return failures + sum(n for n, _ in unsupported.values())
 
 
 def run_tests(engine, root, folders=(LOGICAL, SIMPLE)):

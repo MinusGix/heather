@@ -12,7 +12,7 @@ import element_table
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "1993cb7003f9db098d2d281e75d3b886413345ac14b47a6d93b690b9f5f740aa"
+SNAPSHOT_SHA256 = "1058219ce7b82f9dfb685bed8269037b1fde690bb20ec1bac89099d685010893"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -244,6 +244,27 @@ BUFFER_HEADERS = {
     BUFFER_SET: (f"SetValueInBuffer ( {BUFFER_ARG}{ACCESS}_value_: {NUMERIC_VALUE}, _isTypedArray_: a Boolean, "
                  f"{WRITE_ORDER}{OPTIONAL_ENDIAN}): ~unused~"),
 }
+VIEW_WITNESS = DIRECTORY / "view_witness.hthr"
+VIEW_GETTERS = DIRECTORY / "view_getters.hthr"
+VIEW_RECORD = "sec-makedataviewwithbufferwitnessrecord"
+VIEW_OUT = "sec-isviewoutofbounds"
+VIEW_LENGTH = "sec-getviewbytelength"
+VIEW_BUFFER = "sec-get-dataview.prototype.buffer"
+VIEW_SIZE = "sec-get-dataview.prototype.bytelength"
+VIEW_OFFSET = "sec-get-dataview.prototype.byteoffset"
+VIEW_RECORDS = {
+    VIEW_RECORD: ("MakeDataViewWithBufferWitnessRecord ( _obj_: a DataView, _order_: ~seq-cst~ or ~unordered~, "
+                  "): a DataView With Buffer Witness Record"),
+    VIEW_OUT: "IsViewOutOfBounds ( _viewRecord_: a DataView With Buffer Witness Record, ): a Boolean",
+    VIEW_LENGTH: "GetViewByteLength ( _viewRecord_: a DataView With Buffer Witness Record, ): a non-negative integer",
+}
+VIEW_ACCESSORS = {
+    VIEW_BUFFER: "get DataView.prototype.buffer",
+    VIEW_SIZE: "get DataView.prototype.byteLength",
+    VIEW_OFFSET: "get DataView.prototype.byteOffset",
+}
+VIEW_HEADERS = VIEW_RECORDS | VIEW_ACCESSORS
+
 BUFFER_TABLE = {k: BUFFER_HEADERS[k] for k in (SHARED_READ, BUFFER_GET, BUFFER_SET)}
 ELEMENT_TABLE_USERS = ELEMENT_HEADERS | RAW_HEADERS | BUFFER_TABLE
 
@@ -470,6 +491,7 @@ HEADERS = {
     **ELEMENT_HEADERS,
     **RAW_HEADERS,
     **BUFFER_HEADERS,
+    **VIEW_HEADERS,
     **FORMAT_HEADERS,
     **WIDTH_HEADERS,
     **ARITHMETIC_HEADERS,

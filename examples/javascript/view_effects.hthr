@@ -1,0 +1,103 @@
+// The release allocates a TypeError *after* reading the length.
+// Both draft getters retain the read and skip that allocation.
+import self::view_changes;
+
+namespace Views {
+    theorem licensed<S, A>(
+        m: Views<S>, x: Value, v: DataView,
+        brand: m.lookup(x) = Some(v),
+        next: DataView → Eval<ViewHeap<S>, Option<A>>,
+    ): m.branded(x, next) = next(v) {
+        by rw(dispatch, brand)
+    }
+
+    theorem seen<S, A>(
+        m: Views<S>, v: DataView, order: ReadOrder, state: ViewHeap<S>, w: ViewWitness, events: CandidateExecution,
+        next: ViewWitness → Eval<ViewHeap<S>, Option<A>>,
+        taken: v.witness(state.buffers(v.buffer), order, m.agent, state.events, m.pick) = Some((w, events)),
+    ): m.observe(v, order, next).run(state) = next(w).run(state with { events = events }) {
+        by rw(observe, taken)
+    }
+
+    theorem outside<S>(
+        m: Views<S>, x: Value, state: ViewHeap<S>, v: DataView, w: ViewWitness, events: CandidateExecution,
+        brand: m.lookup(x) = Some(v),
+        taken: v.witness(state.buffers(v.buffer), SequentialRead, m.agent, state.events, m.pick) = Some((w, events)),
+        bad: w.out_of_bounds() = Some(true),
+    ): m.changed(x, state) = true {
+        by rw(changed, brand, taken, bad)
+    }
+
+    theorem invalid_receiver<S>(m: Views<S>, x: Value, missing: m.lookup(x) = None):
+        m.buffer(x) = m.failure()
+            ∧ m.byte_length(x) = m.failure()
+            ∧ m.byte_offset(x) = m.failure()
+            ∧ m.draft_byte_length(x) = m.failure()
+            ∧ m.draft_byte_offset(x) = m.failure()
+    {
+        ⟨by rw(buffer, dispatch, missing),
+            by rw(byte_length, dispatch, missing), by rw(byte_offset, dispatch, missing),
+            by rw(draft_byte_length, dispatch, missing), by rw(draft_byte_offset, dispatch, missing)⟩
+    }
+
+    theorem expired<S>(
+        m: Views<S>, x: Value, state: ViewHeap<S>, v: DataView, w: ViewWitness, events: CandidateExecution,
+        brand: m.lookup(x) = Some(v),
+        taken: v.witness(state.buffers(v.buffer), SequentialRead, m.agent, state.events, m.pick) = Some((w, events)),
+        bad: w.out_of_bounds() = Some(true),
+    ):
+        m.byte_length(x).run(state) = m.failure().run(state with { events = events })
+            ∧ m.byte_offset(x).run(state) = m.failure().run(state with { events = events })
+            ∧ m.draft_byte_length(x).run(state) = (Ok(Some(Number(JSNumber::zero(false)))), state with { events = events })
+            ∧ m.draft_byte_offset(x).run(state) = (Ok(Some(Number(JSNumber::zero(false)))), state with { events = events })
+    {
+        ⟨by rw(byte_length, m.licensed(x, v, brand), observe, taken, bad),
+            by rw(byte_offset, m.licensed(x, v, brand), observe, taken, bad),
+            by rw(draft_byte_length, m.licensed(x, v, brand), observe, taken, bad),
+            by rw(draft_byte_offset, m.licensed(x, v, brand), observe, taken, bad)⟩
+    }
+
+    theorem usable<S>(
+        m: Views<S>, x: Value, state: ViewHeap<S>, v: DataView, w: ViewWitness, events: CandidateExecution, n: ℕ,
+        brand: m.lookup(x) = Some(v),
+        taken: v.witness(state.buffers(v.buffer), SequentialRead, m.agent, state.events, m.pick) = Some((w, events)),
+        good: w.out_of_bounds() = Some(false),
+        size: w.byte_length() = Some(n),
+    ):
+        m.byte_length(x).run(state) = (Ok(Some(Views::size(n))), state with { events = events })
+            ∧ m.byte_offset(x).run(state) = (Ok(Some(Views::size(v.offset))), state with { events = events })
+            ∧ m.draft_byte_length(x).run(state) = (Ok(Some(Views::size(n))), state with { events = events })
+            ∧ m.draft_byte_offset(x).run(state) = (Ok(Some(Views::size(v.offset))), state with { events = events })
+    {
+        ⟨by rw(byte_length, m.licensed(x, v, brand), observe, taken, good, size),
+            by rw(byte_offset, m.licensed(x, v, brand), observe, taken, good),
+            by rw(draft_byte_length, m.licensed(x, v, brand), observe, taken, good, size),
+            by rw(draft_byte_offset, m.licensed(x, v, brand), observe, taken, good)⟩
+    }
+
+    theorem detached<S>(
+        m: Views<S>, x: Value, state: ViewHeap<S>, v: DataView,
+        brand: m.lookup(x) = Some(v),
+        dead: state.buffers(v.buffer).is_detached() = true,
+    ): m.changed(x, state) = true {
+        let w := ViewWitness::mk(v, state.buffers(v.buffer), None);
+        m.outside(x, state, v, w, state.events, brand, by rw(DataView::witness, dead), w.detached(dead, Refl()))
+    }
+
+    // This includes the actual decoded length for a growable shared
+    // buffer. The data block's capacity does not determine the answer.
+    theorem attached<S>(
+        m: Views<S>, x: Value, state: ViewHeap<S>, v: DataView, n: ℕ, events: CandidateExecution,
+        brand: m.lookup(x) = Some(v),
+        live: state.buffers(v.buffer).is_detached() = false,
+        length: state.buffers(v.buffer).byte_length(SequentialRead, m.agent, state.events, m.pick) = Some((n, events)),
+    ): m.changed(x, state) = Nat::le_bool(Succ(n), v.required()) {
+        let w := ViewWitness::mk(v, state.buffers(v.buffer), Some(n));
+        have ok := w.attached(n, live, Refl());
+        rw(w.threshold(n)) in ok;
+        have taken: v.witness(state.buffers(v.buffer), SequentialRead, m.agent, state.events, m.pick) = Some((w, events))
+            := by rw(DataView::witness, live, length);
+        rw(changed, brand, taken, ok);
+        by ground
+    }
+}

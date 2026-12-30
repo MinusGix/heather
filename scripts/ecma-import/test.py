@@ -40,6 +40,9 @@ import rounding_probes
 import rounding_tree
 import element_tree
 import buffer_model
+import view_editions
+import view_model
+import view_probes
 import buffer_tree
 import raw_tree
 import element_model
@@ -49,6 +52,7 @@ import endian_examples
 import endian_probes
 import cast_examples
 import cast_probes
+from source import (VIEW_BUFFER, VIEW_GETTERS, VIEW_LENGTH, VIEW_OFFSET, VIEW_OUT, VIEW_RECORD, VIEW_SIZE, VIEW_WITNESS)
 from source import BUFFER, ELEMENT_HEADERS, TYPED_ARRAY, RAW_BYTES
 import width_probes
 import division_probes
@@ -408,11 +412,11 @@ class Import(unittest.TestCase):
         self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
-                                        CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, TYPED_ARRAY, RAW_BYTES, BUFFER, BIGINT_TEXT, UNBOX})
+                                        CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, TYPED_ARRAY, RAW_BYTES, BUFFER, VIEW_WITNESS, VIEW_GETTERS, BIGINT_TEXT, UNBOX})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 225)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 231)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -464,8 +468,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (238, 1374))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (226, 1318, 58))
+        self.assertEqual((full["blocks"], full["steps"]), (244, 1421))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (232, 1365, 66))
 
     def test_proxy_validation_trap_and_consistency(self):
         rules = {a.name: a for a in read_algorithms(SNAPSHOT)}
@@ -1071,6 +1075,46 @@ class SourceMap(unittest.TestCase):
         cls.interfaces = contracts.catalog(cls.declarations, cls.rules)
         cls.generated = generate(cls.rules)
         cls.index = source_map.build(SNAPSHOT, cls.declarations, cls.rules, CORRECTIONS, cls.generated, snippets)
+
+    def test_view_steps_pin_slot_refinement_and_snapshot(self):
+        verify({path: self.generated[path] for path in (VIEW_WITNESS, VIEW_GETTERS)})
+        by_key = {r.clause: r for r in self.rules}
+        for key, before, after in (
+            (VIEW_RECORD, "(_buffer_, _order_)", "(_obj_, _order_)"),
+            (VIEW_RECORD, "[[Object]]: _obj_", "[[Object]]: _buffer_"),
+            (VIEW_RECORD, "[[CachedBufferByteLength]]: _byteLength_", "[[CachedBufferByteLength]]: ~detached~"),
+            (VIEW_OUT, "is a non-negative integer", "is a math value"),
+            (VIEW_OUT, "_byteOffsetStart_ +", "_bufferByteLength_ +"),
+            (VIEW_OUT, "_byteOffsetEnd_ >", "_byteOffsetStart_ >"),
+            (VIEW_LENGTH, "is not ~auto~", "is ~auto~"),
+            (VIEW_LENGTH, " - _byteOffset_", " + _byteOffset_"),
+            (VIEW_BUFFER, "[[ViewedArrayBuffer]].", "[[ByteLength]]."),
+            (VIEW_SIZE, "Perform ?", "Perform !"),
+            (VIEW_SIZE, "GetViewByteLength(_viewRecord_)", "GetViewByteLength(_O_)"),
+            (VIEW_OFFSET, "[[DataView]]", "[[ByteLength]]"),
+            (VIEW_OFFSET, "[[ByteOffset]]", "[[ByteLength]]"),
+        ):
+            rule = by_key[key]
+            bad = replace(rule, steps=tuple(s.replace(before, after) for s in rule.steps))
+            with self.subTest(key=key, change=before):
+                self.assertNotEqual(rule.steps, bad.steps)
+                for action in (emit, lambda r: check_rule(r, self.interfaces)):
+                    with self.assertRaises(ValueError):
+                        action(bad)
+
+    def test_data_view_comparisons_and_errors_reach_the_model(self):
+        by_key = {r.clause: r for r in self.rules}
+        for key, before, after, output in (
+            (VIEW_OUT, "_byteOffsetStart_ >", "_byteOffsetStart_ ≥", "n <= start ||"),
+            (VIEW_OUT, " or ", " and ", "n < start && n < stop"),
+            (VIEW_OFFSET, "~seq-cst~", "~unordered~", "UnorderedRead"),
+            (VIEW_SIZE, "*TypeError*", "*RangeError*", "error(RangeError)"),
+        ):
+            rule = by_key[key]
+            changed = replace(rule, steps=tuple(s.replace(before, after) for s in rule.steps))
+            with self.subTest(key=key):
+                self.assertNotIn(output, view_model.operation(rule))
+                self.assertIn(output, view_model.operation(changed))
 
     def test_buffer_steps_pin_aliases_flags_and_event_links(self):
         verify({BUFFER: self.generated[BUFFER]})
@@ -2084,8 +2128,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 225, "steps": 1318, "tests": 457, "assertions": 58, "calls": 488,
-            "propagate": 296, "normal": 14, "refinements": 113, "from_assertions": 8, "suppressed": 4,
+            "rules": 231, "steps": 1365, "tests": 472, "assertions": 66, "calls": 501,
+            "propagate": 299, "normal": 14, "refinements": 113, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -3294,6 +3338,59 @@ class SharedAllocationTests(unittest.TestCase):
             shared_allocation.review(text, catalog=self.catalog)
         _, plan = self.read(LENGTH.compare(self.release).replace("~seq-cst~", "~unordered~"), True)
         self.assertIn("OrderUnordered, true, block, 0, 8", shared_allocation.emit_allocation(plan))
+
+
+class ViewTests(unittest.TestCase):
+    def test_views_include_recovery_fakes_and_feature_omissions(self):
+        cases = list(view_probes.cases())
+        self.assertEqual((len(cases), len({c.snapshot() for c in cases})), (205, 179))
+        old = [c.snapshot().expected()[0] for c in cases]
+        draft = [c.snapshot().expected()[1] for c in cases]
+        same = sum(a == b for a, b in zip(old, draft, strict=True))
+        self.assertEqual(view_probes.score(cases, old), (same, len(cases) - same, 0, {}))
+        self.assertEqual(view_probes.score(cases, draft), (same, 0, len(cases) - same, {}))
+        changed = next(i for i, c in enumerate(cases) if c.offset == 1 and c.length == 0 and c.edits == (0,))
+        self.assertEqual((old[changed], draft[changed]),
+                         (("same", "TypeError", "TypeError"), ("same", 0, 0)))
+        recovered = replace(cases[changed], edits=(0, 3))
+        self.assertIn(recovered, cases)
+        self.assertEqual(recovered.snapshot().expected(), (("same", 0, 1),) * 2)
+        wrong = draft.copy()
+        for bad in (("same", "-0", 0), ("same", 0, 1), old[changed], "no shared"):
+            wrong[changed] = bad
+            with self.assertRaises(ValueError):
+                view_probes.score(cases, wrong)
+        missing = [next(iter(c.features())) if c.features() else row for c, row in zip(cases, old, strict=True)]
+        self.assertGreater(sum(view_probes.score(cases, missing)[-1].values()), 0)
+        for bad in (["same", False, 0], ["other", 0, None], ["same", -1, 0], "unknown"):
+            with self.assertRaises(ValueError):
+                view_probes.answer(bad)
+
+    def test_all_pins_and_the_annex_are_checked(self):
+        view_editions.verify()
+        old, release, latest = (view_editions.snapshot(p) for p in view_editions.PINS)
+        for changed in (
+            latest.replace(view_editions.ANNEX, ""),
+            latest.replace("~seq-cst~", "~unordered~", 1),
+            latest.replace("return *+0*<sub>𝔽</sub>.", "throw a *TypeError* exception.", 1),
+            latest.replace("return *+0*<sub>𝔽</sub>.", "return *-0*<sub>𝔽</sub>.", 1),
+        ):
+            self.assertNotEqual(changed, latest)
+            with self.assertRaises(ValueError):
+                view_editions.checked((old, release, changed))
+        with self.assertRaises(ValueError):
+            view_editions.checked((old.replace(" > ", " ≥ ", 1), release, latest))
+
+    def test_a_single_draft_getter_is_reported_as_one_difference(self):
+        old = "If IsViewOutOfBounds(_viewRecord_) is *true*, throw a *TypeError* exception."
+        new = "If IsViewOutOfBounds(_viewRecord_) is *true*, return *+0*<sub>𝔽</sub>."
+        changes = []
+        edited = SNAPSHOT.replace(old, new, 1)
+        text = agreement(edited.encode(), changes=changes)
+        self.assertEqual(len(changes), 1)
+        self.assertIn(VIEW_SIZE, changes[0])
+        self.assertIn("Views::draft_byte_length(m, receiver)", text)
+        self.assertNotIn("Views::draft_byte_offset(m, receiver)", text)
 
 
 class MemoryTests(unittest.TestCase):
@@ -5297,6 +5394,20 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_view_bounds_require_the_end_and_the_strict_inequalities(self):
+        for before, after in (("n < start || n < stop", "n <= start || n < stop"),
+                              ("n < start || n < stop", "n < start && n < stop"),
+                              ("n - w.view.offset", "n + w.view.offset")):
+            with self.subTest(change=after):
+                self.reject_mutation(VIEW_WITNESS, before, after, "view_bounds.hthr")
+
+    def test_view_getter_proofs_catch_signs_slots_and_read_effects(self):
+        signed = "zero(false)))),\n        Some(false) => Eval::pure(Some(Views::size(view.offset)))"
+        self.reject_mutation(view_editions.OUTPUT, signed, signed.replace("false", "true", 1), "view_changes.hthr")
+        self.reject_mutation(VIEW_GETTERS, "Object(view.buffer)", "Object(view.offset)", "view_dispatch.hthr")
+        self.reject_mutation(DIRECTORY / "view_state.hthr", "events = pair.snd", "events = state.events",
+                             "view_changes.hthr")
 
     def test_two_buffer_proof_depends_on_the_control_read(self):
         self.reject_mutation(DIRECTORY / "two_control.hthr", "{ t.check_source }", "{ t.source }",

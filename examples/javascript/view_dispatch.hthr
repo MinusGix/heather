@@ -1,0 +1,42 @@
+// A getter can only observe a witnessed buffer after a successful
+// receiver check. These equations preserve the entire resulting state.
+import self::view_bounds;
+
+namespace Views {
+    fn lookup<S>(m: Views<S>, x: Value) → Option<DataView> {
+        match x {
+            Object(id) => m.table(id),
+            _ => None,
+        }
+    }
+
+    priv theorem returned<S, A, B>(a: A, f: A → Eval<S, B>): Eval::pure(a).bind(f) = f(a) { Refl() }
+
+    theorem dispatch<S, A>(m: Views<S>, x: Value, next: DataView → Eval<ViewHeap<S>, Option<A>>):
+        m.branded(x, next) = match m.lookup(x) {
+            None => m.vm.ops.error(TypeError),
+            Some(view) => next(view),
+        }
+    {
+        match x {
+            Object(id) => {
+                match entry: m.table(id) {
+                    None => by rw(branded, PropertyOps::checked_slot, lookup, entry),
+                    Some(view) => {
+                        have ok: m.vm.ops.checked_slot(Object(id), (), λ j _ => m.table(j).is_some()) = Eval::pure(id) :=
+                            by rw(PropertyOps::checked_slot, entry);
+                        by rw(branded, ok, returned, lookup, entry)
+                    },
+                }
+            },
+            _ => Refl(),
+        }
+    }
+
+    theorem identity<S>(
+        m: Views<S>, x: Value, state: ViewHeap<S>, view: DataView,
+        brand: m.lookup(x) = Some(view),
+    ): m.buffer(x).run(state) = (Ok(Some(Object(view.buffer))), state) {
+        by rw(buffer, dispatch, brand)
+    }
+}

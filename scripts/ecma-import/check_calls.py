@@ -15,16 +15,17 @@ import radix_model
 import rounding_model
 import raw_model
 import buffer_model
+import view_model
 import predicate_model
 import unicode_steps as utf
 from call_sites import VAR, calls
 from contracts import TYPES
-from source import (ARRAY_AT, BIGINT, BITWISE_LOOP, WIDTH_HEADERS, NUMBER_WIDTH_HEADERS, ROUNDING_HEADERS, RAW_HEADERS, BUFFER_HEADERS, MATH_BUILTINS, PREDICATE_HEADERS, UNBOX_BUILTINS, CONSTRUCTOR_HEADERS, PRIMITIVES, COLLECTION_BUILTINS, INDEX_BUILTINS, STRING_BUILTINS, FUNCTION_METHODS,
+from source import (ARRAY_AT, BIGINT, BITWISE_LOOP, WIDTH_HEADERS, NUMBER_WIDTH_HEADERS, ROUNDING_HEADERS, RAW_HEADERS, BUFFER_HEADERS, VIEW_HEADERS, VIEW_ACCESSORS, MATH_BUILTINS, PREDICATE_HEADERS, UNBOX_BUILTINS, CONSTRUCTOR_HEADERS, PRIMITIVES, COLLECTION_BUILTINS, INDEX_BUILTINS, STRING_BUILTINS, FUNCTION_METHODS,
                     FORMAT, FORMAT_METHOD, INTERNAL_RECEIVERS, numbered)
 
 # Proxy and callable are overlapping classes. Keep their intersection
 # when reasoning about the successful edge of either test.
-OBJECTS = {"PlainObject", "PlainFunction", "NonCallableProxy", "CallableProxy"}
+OBJECTS = {"PlainObject", "DataView", "PlainFunction", "NonCallableProxy", "CallableProxy"}
 LANGUAGE = {"Undefined", "Null", "Boolean", "String", "Symbol", "Number", "BigInt"} | OBJECTS
 NODES = {
     "AssignmentExpression", "Initializer", "Expression", "IdentifierName", "BitwiseORExpression",
@@ -47,6 +48,7 @@ MEMBERS = {
 PRIMITIVE_DATA = {kind + "Data": kind for kind in PRIMITIVES}
 DATA_SLOTS = {"MapData": "List<MapEntry>", "SetData": "List<SetCell>"}
 SLOTS = {
+    "ViewedArrayBuffer": ("DataView", "ArrayBuffer"),
     "LittleEndian": ("AgentRecord", "Boolean"),
     **{k: ("Object", v) for k, v in (DATA_SLOTS | PRIMITIVE_DATA).items()},
     "Base": ("Reference", "Value|Environment|Unresolvable"),
@@ -76,7 +78,7 @@ SLOTS = {
     "FunctionObject": ("FunctionEnvironment", "Function"),
     "HomeObject": ("Function", "Object|Undefined"),
 }
-SLOT_NAMES = set(DATA_SLOTS) | set(PRIMITIVE_DATA) | {"PrivateElements", "Extensible", "Prototype"}
+SLOT_NAMES = set(DATA_SLOTS) | set(PRIMITIVE_DATA) | {"PrivateElements", "Extensible", "Prototype", "DataView"}
 CONSTANTS = {
     "~biguint64~": "ArrayElement", "~seq-cst~": "SeqCst",
     **dict.fromkeys(bitwise_model.TOKENS, "BitwiseOperator"),
@@ -225,7 +227,7 @@ def infer(expr, variables, catalog):
 def initial(rule, catalog):
     if rule.production:
         return {}
-    if rule.clause in (COLLECTION_BUILTINS | STRING_BUILTINS | INDEX_BUILTINS | PREDICATE_HEADERS | MATH_BUILTINS | UNBOX_BUILTINS | CONSTRUCTOR_HEADERS) or rule.name in (
+    if rule.clause in (VIEW_ACCESSORS | COLLECTION_BUILTINS | STRING_BUILTINS | INDEX_BUILTINS | PREDICATE_HEADERS | MATH_BUILTINS | UNBOX_BUILTINS | CONSTRUCTOR_HEADERS) or rule.name in (
             "Array.prototype.at", "BigInt.prototype.toString", "BigInt", "BigInt.asIntN", "BigInt.asUintN", "Object.is", "Date.prototype[Symbol.toPrimitive]", "Object.isExtensible", "Reflect.isExtensible"):
         # The headings for these builtins give names but no parameter types.
         types = ["Value"] * len(rule.parameters)
@@ -678,6 +680,29 @@ def width_step(rule, flow, text, path, catalog):
     return True
 
 
+def check_view(rule, catalog):
+    # Only a successful check of [[DataView]] is evidence that the
+    # receiver has the immutable slots and refers to a buffer.
+    reader = view_model.read(rule)
+    variables = initial(rule, catalog) | reader.types
+    checked = {}
+    for i, (path, raw) in enumerate(numbered(rule), 1):
+        sites = []
+        for site in calls(raw):
+            data = check_site(rule, site, variables, catalog)
+            if any(arg["refine"] for arg in data["arguments"]):
+                raise ValueError(f"{rule.label}: unchecked argument of {site.name}")
+            sites.append((site, data))
+        if reader.refinement and reader.refinement[0] == i:
+            obj = reader.refinement[1]
+            require_slot = ("RequireInternalSlot", (obj, "[[DataView]]"))
+            if [(call.name, call.args) for call, _ in sites] != [require_slot]:
+                raise ValueError(f"{rule.label}: missing slot check")
+            variables[obj] = "DataView"
+        checked[path] = guard(raw.strip().removeprefix("1. ")), sites
+    return checked
+
+
 def check_buffer(rule, catalog):
     # The step reader checks the two reaching definitions of the read
     # bytes and the default for the omitted byte order. Its local types
@@ -738,6 +763,8 @@ def check_bytes(rule, catalog):
 
 def check_rule(rule, catalog):
     """Visit both branches, including the effects of early return and throw."""
+    if rule.clause in VIEW_HEADERS:
+        return check_view(rule, catalog)
     if rule.clause in BUFFER_HEADERS:
         return check_buffer(rule, catalog)
     if rule.clause in RAW_HEADERS:

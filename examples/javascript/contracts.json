@@ -209,6 +209,12 @@
     "sec-setvalueinbuffer": 45273,
     "sec-issharedarraybuffer": 45632,
     "sec-isgrowablesharedarraybuffer": 45648,
+    "sec-makedataviewwithbufferwitnessrecord": 45948,
+    "sec-getviewbytelength": 45967,
+    "sec-isviewoutofbounds": 45987,
+    "sec-get-dataview.prototype.buffer": 46147,
+    "sec-get-dataview.prototype.bytelength": 46159,
+    "sec-get-dataview.prototype.byteoffset": 46173,
     "sec-reflect.isextensible": 51467
   },
   "tables": {

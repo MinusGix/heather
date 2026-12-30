@@ -43,8 +43,9 @@ def expression(node):
     if kind == "FieldLiteral":
         return f"[[{data['name']}]]"
     if kind == "BinaryExpression":
-        require(data["op"] == {"Add": {}}, "expected addition")
-        return f"{expression(data['left'])} + {expression(data['right'])}"
+        require(data["op"] in ({"Add": {}}, {"Sub": {}}), "expected addition or subtraction")
+        token = "+" if "Add" in data["op"] else "-"
+        return f"{expression(data['left'])} {token} {expression(data['right'])}"
     if kind == "ConversionExpression" and data["op"] == {"ToNumber": {}}:
         require(data["form"] == {"SyntaxLiteral": {}}, "expected a Number conversion")
         return "𝔽(" + expression(data["expr"]) + ")"
@@ -122,7 +123,7 @@ def expression(node):
         return "« " + ", ".join(map(expression, items)) + " »"
     if kind == "RecordExpression":
         plain = ("PrivateElement", "ReadSharedMemory", "WriteSharedMemory", "Chosen Value Record")
-        require(data["tname"] in ("PropertyDescriptor", "Reference Record", "Record", *plain), "unknown record")
+        require(data["tname"] in ("PropertyDescriptor", "Reference Record", "Record", "DataView With Buffer Witness Record", *plain), "unknown record")
         prefix = None if data["tname"] in plain else "the"
         require(data["form"] == {"SyntaxLiteral": {"prefix": prefix}}, "expected a record literal")
         fields = [f"[[{unwrap(key, 'FieldLiteral')['name']}]]: {expression(value)}" for key, value in data["fields"]]
@@ -140,7 +141,7 @@ def condition(node):
         if "CompoundCondition" in left and "CompoundCondition" in right:
             require(all(c["CompoundCondition"]["op"] == {"And": {}} for c in (left, right)), "expected two pairs")
             return condition(left) + ", or if " + condition(right)
-        require(any(all(k in c for c in (left, right)) for k in ("PredicateCondition", "IsAreCondition")),
+        require(any(all(k in c for c in (left, right)) for k in ("PredicateCondition", "IsAreCondition", "BinaryCondition")),
                 "unexpected disjunction")
         return condition(left) + " or " + condition(right)
     if kind == "HasFieldCondition":

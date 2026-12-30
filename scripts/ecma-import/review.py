@@ -21,6 +21,9 @@ import index_model
 import index_format
 import element_model
 import buffer_model
+import view_editions
+import view_emit
+import view_model
 import raw_model
 from element_table import XREF
 from source import BUFFER_HEADERS, GROWABLE, ELEMENT_HEADERS, RAW_HEADERS, RAW_READ, RAW_WRITE
@@ -201,7 +204,7 @@ def pending(rules):
                  if by_key.get((fix.clause, fix.production), {}).get(fix.path) != fix.after)
 
 
-def agreement(candidate, corrections=None, *, show_links=False, restrictions=None, full=False):
+def agreement(candidate, corrections=None, *, show_links=False, restrictions=None, changes=None, full=False):
     """One obligation per definition, restricted to common inputs. Calls in both bodies refer to the released operations."""
     digest = hashlib.sha256(candidate).hexdigest()
     parts = [f"""// Candidate spec.html SHA-256 {digest} against tc39/ecma262@{REVISION}.
@@ -225,6 +228,7 @@ import math_round;
 import typed_array;
 import raw_bytes;
 import array_buffer;
+import view_versions;
 import bigint_text;
 import bigint_arithmetic;
 import bigint_partial;
@@ -276,6 +280,7 @@ import references;"""]
         pinned = bitwise_model.SNAPSHOT.read_text(encoding="utf-8")
         verify({bitwise_model.OUTPUT: bitwise_model.generate(pinned, draft.REVISION)})
         parts.append("// Compare both dispatches using DraftBits::agreement.\nimport draft_bitwise_laws;")
+    view_editions.verify()
     rules = read_algorithms(text, headers=headers)
     if corrections is None:
         corrections = pending(rules)
@@ -391,6 +396,17 @@ import references;"""]
         if rule.clause == DATE and helper:
             parts.append(draft.comparison(helper, rule))
             continue
+        if rule.clause in view_editions.HEADERS:
+            plan = view_model.read(rule, earlier=digest == ES2025).plan
+            target = ""
+            if rule.clause in view_editions.GETTERS and plan.error == "Zero":
+                note = f"{rule.label} returns +0 out of bounds instead of throwing TypeError (merged #3972)."
+                if changes is not None:
+                    changes.append(note)
+                parts.append("// Changed: " + note)
+                target = "draft_"
+            parts.append(view_emit.compare(rule, plan, target))
+            continue
         if rule.clause in BUFFER_HEADERS:
             parts.append(buffer_model.comparison(rule, earlier=digest == ES2025))
             continue
@@ -454,7 +470,8 @@ def review(candidate, diff):
             print(f"  {clause}")
 
     restrictions = []
-    text = agreement(candidate, show_links=diff, restrictions=restrictions, full=True)
+    changes = []
+    text = agreement(candidate, show_links=diff, restrictions=restrictions, changes=changes, full=True)
     print("Numeric grammar, whitespace, MV and StringNumericValue agree at the pinned Unicode tables.")
     for line in text.splitlines():
         if line.startswith(("// Correction: ", "// The three safe integer notes ", "// Race predicates ", "// Shared allocation ",
@@ -468,8 +485,12 @@ def review(candidate, diff):
                     "--cache", TARGET / "k1-cache", path], cwd=ROOT, check=True)
     for restriction in restrictions:
         print(restriction)
-    count = len(rules) - len(restrictions) - len(absent) - len(inlined)
+    for change in changes:
+        print(f"Changed: {change}")
+    count = len(rules) - len(changes) - len(restrictions) - len(absent) - len(inlined)
     scope = f" Restricted comparisons passed for {len(restrictions)} more." if restrictions else ""
+    if changes:
+        scope += f" {len(changes)} changed bodies match the draft."
     print(f"{count} translated bodies agree.{scope} Review the surrounding text separately.")
 
 

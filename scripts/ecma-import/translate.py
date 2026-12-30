@@ -22,6 +22,7 @@ import rounding_model
 import element_model
 import raw_model
 import buffer_model
+import view_model
 import width_notes
 import bitwise_model
 import constructor_model
@@ -53,6 +54,7 @@ from source import (ASSIGNMENT, BINDING_HEADERS, BINDINGS, CLASS_HEADERS, CONVER
                     FORMAT_HEADERS, BIGINT_TEXT,
                     BIGINT_HEADERS, BIGINT_CONVERSIONS, WIDTH_HEADERS, BIGINT_WIDTH, NUMBER_WIDTH_HEADERS, NUMBER_WIDTH, MATH_ROUND, ROUNDING_HEADERS,
                     TYPED_ARRAY, ELEMENT_HEADERS, RAW_BYTES, RAW_HEADERS, ELEMENT_TABLE_USERS, BUFFER, BUFFER_HEADERS,
+                    VIEW_RECORDS, VIEW_HEADERS, VIEW_WITNESS, VIEW_GETTERS,
                     ARITHMETIC_HEADERS, BIGINT_ARITHMETIC, PARTIAL_HEADERS, BIGINT_PARTIAL, SHIFT_HEADERS, BIGINT_SHIFTS,
                     BITWISE_HEADERS, BIGINT_BITWISE,
                     CONSTRUCTOR_HEADERS, CONSTRUCTORS,
@@ -412,6 +414,8 @@ def emit(algorithm):
             return arithmetic_model.operation(algorithm), None
         if algorithm.clause in FORMAT_HEADERS:
             return radix_model.operation(algorithm), None
+        if algorithm.clause in VIEW_HEADERS:
+            return view_model.operation(algorithm), None
         if algorithm.clause in BUFFER_HEADERS:
             return buffer_model.operation(algorithm), None
         if algorithm.clause in RAW_HEADERS:
@@ -493,6 +497,8 @@ def destination(algorithm):
         return BIGINT_ARITHMETIC
     if algorithm.clause in FORMAT_HEADERS:
         return BIGINT_TEXT
+    if algorithm.clause in VIEW_HEADERS:
+        return VIEW_WITNESS if algorithm.clause in VIEW_RECORDS else VIEW_GETTERS
     if algorithm.clause in BUFFER_HEADERS:
         return BUFFER
     if algorithm.clause in RAW_HEADERS:
@@ -574,6 +580,7 @@ def generate(algorithms, corrections=CORRECTIONS):
               (BIGINT_ARITHMETIC, "values"), (BIGINT_PARTIAL, "records"), (BIGINT_SHIFTS, "values"),
               (BIGINT_BITWISE, "bigint_bits_kernel"), (BIGINT_TEXT, "radix_data"),
               (TYPED_ARRAY, "element_data"), (RAW_BYTES, "raw_float"), (BUFFER, "buffer_data"),
+              (VIEW_WITNESS, "view_data"), (VIEW_GETTERS, "view_state"),
               (MATH_ROUND, "rounding_data"),
               (NUMBER_WIDTH, "number_bits"), (BIGINT_WIDTH, "bigint_bits"),
               (UNBOX, "primitive_slots"), (PREDICATES, "integral_number"),

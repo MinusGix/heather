@@ -1,0 +1,85 @@
+// The exact same criterion describes the two changes in #3972.
+// Compare completions and states, including errors, allocations and
+// the length read event when the backing buffer is shared and growable.
+import self::view_dispatch;
+
+namespace Views {
+    fn changed<S>(m: Views<S>, x: Value, state: ViewHeap<S>) → Bool {
+        match m.lookup(x) {
+            None => false,
+            Some(v) => {
+                let b := state.buffers(v.buffer);
+                match v.witness(b, SequentialRead, m.agent, state.events, m.pick) {
+                    None => false,
+                    Some(pair) => match pair.fst.out_of_bounds() {
+                        Some(true) => true,
+                        _ => false,
+                    },
+                }
+            },
+        }
+    }
+
+    fn failure<S>(m: Views<S>) → Eval<ViewHeap<S>, Option<Value>> { m.vm.ops.error(TypeError) }
+
+    fn zero<S>() → Eval<ViewHeap<S>, Option<Value>> { Eval::pure(Some(Number(JSNumber::zero(false)))) }
+
+    theorem different<S>(m: Views<S>, state: ViewHeap<S>): m.failure().run(state) ≠ zero().run(state) {
+        λ eq => {
+            have bad: Err(Object(m.vm.ops.allocate(TypeError, state).fst)) =
+                Ok(Some(Number(JSNumber::zero(false)))) := cong_fn(λ pair => pair.fst, eq);
+            by ground
+        }
+    }
+
+    theorem metric_after<S>(
+        m: Views<S>, v: DataView, state: ViewHeap<S>, read: DataView → ViewWitness → Option<Value>,
+    ): m.observe(v, SequentialRead, λ w => match w.out_of_bounds() {
+        None => Eval::pure(None),
+        Some(true) => m.failure(),
+        Some(false) => Eval::pure(read(v, w)),
+    }).run(state) =
+        m.observe(v, SequentialRead, λ w => match w.out_of_bounds() {
+            None => Eval::pure(None),
+            Some(true) => zero(),
+            Some(false) => Eval::pure(read(v, w)),
+        }).run(state)
+        ↔ (match v.witness(state.buffers(v.buffer), SequentialRead, m.agent, state.events, m.pick) {
+            None => false,
+            Some(pair) => match pair.fst.out_of_bounds() {
+                Some(true) => true,
+                _ => false,
+            },
+        }) = false
+    {
+        rw(observe);
+        match taken: v.witness(state.buffers(v.buffer), SequentialRead, m.agent, state.events, m.pick) {
+            None => ⟨λ _ => Refl(), λ _ => Refl()⟩,
+            Some(pair) => match bounds: pair.fst.out_of_bounds() {
+                Some(true) =>
+                    ⟨λ eq => false_elim(m.different(state with { events = pair.snd }, eq)), λ bad => by ground⟩,
+                _ => ⟨λ _ => Refl(), λ _ => Refl()⟩,
+            },
+        }
+    }
+
+    theorem length_change<S>(m: Views<S>, x: Value, state: ViewHeap<S>):
+        m.byte_length(x).run(state) = m.draft_byte_length(x).run(state) ↔ m.changed(x, state) = false
+    {
+        rw(byte_length, draft_byte_length, dispatch, dispatch, changed);
+        match brand: m.lookup(x) {
+            None => ⟨λ _ => Refl(), λ _ => Refl()⟩,
+            Some(v) => m.metric_after(v, state, λ _ w => w.byte_length().map(Views::size)),
+        }
+    }
+
+    theorem offset_change<S>(m: Views<S>, x: Value, state: ViewHeap<S>):
+        m.byte_offset(x).run(state) = m.draft_byte_offset(x).run(state) ↔ m.changed(x, state) = false
+    {
+        rw(byte_offset, draft_byte_offset, dispatch, dispatch, changed);
+        match brand: m.lookup(x) {
+            None => ⟨λ _ => Refl(), λ _ => Refl()⟩,
+            Some(v) => m.metric_after(v, state, λ v _ => Some(Views::size(v.offset))),
+        }
+    }
+}

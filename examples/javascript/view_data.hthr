@@ -1,0 +1,25 @@
+// [[ViewedArrayBuffer]] is an object identity. It may refer to
+// different bytes after a conversion runs user code. The offset
+// and optional explicit length are immutable slots of the view.
+import self::array_buffer;
+
+struct DataView {
+    buffer: ℕ,
+    offset: ℕ,
+    length: Option<ℕ>,
+}
+
+// The snapshot keeps the actual buffer used for this access.
+// In the cached field None represents the spec's detached token.
+struct ViewWitness {
+    view: DataView,
+    buffer: ArrayBuffer,
+    cached: Option<ℕ>,
+}
+
+namespace ViewWitness {
+    fn Consistent(w: ViewWitness) → Sort {
+        w.buffer.is_detached() = w.cached.is_none()
+            ∧ (w.view.length = None → w.buffer.is_fixed() = false)
+    }
+}

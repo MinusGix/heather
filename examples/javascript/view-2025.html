@@ -1,0 +1,104 @@
+<!-- Excerpts from tc39/ecma262@84b38ad852ff426795fa29cebc06949027336c64, spec.html. © Ecma International. See LICENSE-ECMA. -->
+
+      <emu-clause id="sec-makedataviewwithbufferwitnessrecord" type="abstract operation">
+        <h1>
+          MakeDataViewWithBufferWitnessRecord (
+            _obj_: a DataView,
+            _order_: ~seq-cst~ or ~unordered~,
+          ): a DataView With Buffer Witness Record
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. Let _buffer_ be _obj_.[[ViewedArrayBuffer]].
+          1. If IsDetachedBuffer(_buffer_) is *true*, then
+            1. Let _byteLength_ be ~detached~.
+          1. Else,
+            1. Let _byteLength_ be ArrayBufferByteLength(_buffer_, _order_).
+          1. Return the DataView With Buffer Witness Record { [[Object]]: _obj_, [[CachedBufferByteLength]]: _byteLength_ }.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-isviewoutofbounds" type="abstract operation">
+        <h1>
+          IsViewOutOfBounds (
+            _viewRecord_: a DataView With Buffer Witness Record,
+          ): a Boolean
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. Let _view_ be _viewRecord_.[[Object]].
+          1. Let _bufferByteLength_ be _viewRecord_.[[CachedBufferByteLength]].
+          1. Assert: IsDetachedBuffer(_view_.[[ViewedArrayBuffer]]) is *true* if and only if _bufferByteLength_ is ~detached~.
+          1. If _bufferByteLength_ is ~detached~, return *true*.
+          1. Let _byteOffsetStart_ be _view_.[[ByteOffset]].
+          1. If _view_.[[ByteLength]] is ~auto~, then
+            1. Let _byteOffsetEnd_ be _bufferByteLength_.
+          1. Else,
+            1. Let _byteOffsetEnd_ be _byteOffsetStart_ + _view_.[[ByteLength]].
+          1. If _byteOffsetStart_ > _bufferByteLength_ or _byteOffsetEnd_ > _bufferByteLength_, return *true*.
+          1. NOTE: 0-length DataViews are not considered out-of-bounds.
+          1. Return *false*.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-getviewbytelength" type="abstract operation">
+        <h1>
+          GetViewByteLength (
+            _viewRecord_: a DataView With Buffer Witness Record,
+          ): a non-negative integer
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. Assert: IsViewOutOfBounds(_viewRecord_) is *false*.
+          1. Let _view_ be _viewRecord_.[[Object]].
+          1. If _view_.[[ByteLength]] is not ~auto~, return _view_.[[ByteLength]].
+          1. Assert: IsFixedLengthArrayBuffer(_view_.[[ViewedArrayBuffer]]) is *false*.
+          1. Let _byteOffset_ be _view_.[[ByteOffset]].
+          1. Let _byteLength_ be _viewRecord_.[[CachedBufferByteLength]].
+          1. Assert: _byteLength_ is not ~detached~.
+          1. Return _byteLength_ - _byteOffset_.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-get-dataview.prototype.buffer">
+        <h1>get DataView.prototype.buffer</h1>
+        <p>`DataView.prototype.buffer` is an accessor property whose set accessor function is *undefined*. Its get accessor function performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _O_ be the *this* value.
+          1. Perform ? RequireInternalSlot(_O_, [[DataView]]).
+          1. Assert: _O_ has a [[ViewedArrayBuffer]] internal slot.
+          1. Let _buffer_ be _O_.[[ViewedArrayBuffer]].
+          1. Return _buffer_.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-get-dataview.prototype.bytelength">
+        <h1>get DataView.prototype.byteLength</h1>
+        <p>`DataView.prototype.byteLength` is an accessor property whose set accessor function is *undefined*. Its get accessor function performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _O_ be the *this* value.
+          1. Perform ? RequireInternalSlot(_O_, [[DataView]]).
+          1. Assert: _O_ has a [[ViewedArrayBuffer]] internal slot.
+          1. Let _viewRecord_ be MakeDataViewWithBufferWitnessRecord(_O_, ~seq-cst~).
+          1. If IsViewOutOfBounds(_viewRecord_) is *true*, throw a *TypeError* exception.
+          1. Let _size_ be GetViewByteLength(_viewRecord_).
+          1. Return 𝔽(_size_).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-get-dataview.prototype.byteoffset">
+        <h1>get DataView.prototype.byteOffset</h1>
+        <p>`DataView.prototype.byteOffset` is an accessor property whose set accessor function is *undefined*. Its get accessor function performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _O_ be the *this* value.
+          1. Perform ? RequireInternalSlot(_O_, [[DataView]]).
+          1. Assert: _O_ has a [[ViewedArrayBuffer]] internal slot.
+          1. Let _viewRecord_ be MakeDataViewWithBufferWitnessRecord(_O_, ~seq-cst~).
+          1. If IsViewOutOfBounds(_viewRecord_) is *true*, throw a *TypeError* exception.
+          1. Let _offset_ be _O_.[[ByteOffset]].
+          1. Return 𝔽(_offset_).
+        </emu-alg>
+      </emu-clause>

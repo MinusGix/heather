@@ -1,0 +1,26 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::view_state;
+
+// ECMA-262 #sec-get-dataview.prototype.buffer
+fn Views::buffer<S>(m: Views<S>, receiver: Value) → Eval<ViewHeap<S>, Option<Value>> {
+    m.branded(receiver, λ view => Eval::pure(Some(Object(view.buffer))))
+}
+
+// ECMA-262 #sec-get-dataview.prototype.bytelength
+fn Views::byte_length<S>(m: Views<S>, receiver: Value) → Eval<ViewHeap<S>, Option<Value>> {
+    m.branded(receiver, λ view => m.observe(view, SequentialRead, λ w => match w.out_of_bounds() {
+        None => Eval::pure(None),
+        Some(true) => m.vm.ops.error(TypeError),
+        Some(false) => Eval::pure(w.byte_length().map(Views::size)),
+    }))
+}
+
+// ECMA-262 #sec-get-dataview.prototype.byteoffset
+fn Views::byte_offset<S>(m: Views<S>, receiver: Value) → Eval<ViewHeap<S>, Option<Value>> {
+    m.branded(receiver, λ view => m.observe(view, SequentialRead, λ w => match w.out_of_bounds() {
+        None => Eval::pure(None),
+        Some(true) => m.vm.ops.error(TypeError),
+        Some(false) => Eval::pure(Some(Views::size(view.offset))),
+    }))
+}

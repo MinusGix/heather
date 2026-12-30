@@ -1,0 +1,59 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::view_data;
+
+// ECMA-262 #sec-makedataviewwithbufferwitnessrecord
+fn DataView::witness(
+    view: DataView,
+    buffer: ArrayBuffer,
+    order: ReadOrder,
+    agent: BufferAgent,
+    events: CandidateExecution,
+    pick: ReadSource,
+) → Option<ViewWitness × CandidateExecution> {
+    if buffer.is_detached() {
+        Some((ViewWitness::mk(view, buffer, None), events))
+    } else {
+        let result <- buffer.byte_length(order, agent, events, pick);
+        Some((ViewWitness::mk(view, buffer, Some(result.fst)), result.snd))
+    }
+}
+
+// ECMA-262 #sec-isviewoutofbounds
+fn ViewWitness::stop(w: ViewWitness, limit: ℕ) → ℕ {
+    match w.view.length {
+        None => limit,
+        Some(n) => w.view.offset + n,
+    }
+}
+
+fn ViewWitness::out_of_bounds(w: ViewWitness) → Option<Bool> {
+    if w.buffer.is_detached() {
+        if w.cached.is_none() { Some(true) } else { None }
+    } else {
+        let n <- w.cached;
+        let start := w.view.offset;
+        let stop := w.stop(n);
+        Some(n < start || n < stop)
+    }
+}
+
+// ECMA-262 #sec-getviewbytelength
+fn ViewWitness::byte_length(w: ViewWitness) → Option<ℕ> {
+    let outside <- w.out_of_bounds();
+    if outside {
+        None
+    } else {
+        match w.view.length {
+            Some(n) => Some(n),
+            None => {
+                if w.buffer.is_fixed() {
+                    None
+                } else {
+                    let n <- w.cached;
+                    Some(n - w.view.offset)
+                }
+            },
+        }
+    }
+}

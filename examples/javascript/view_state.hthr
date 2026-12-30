@@ -1,0 +1,52 @@
+// The view slots identify a buffer object. Coercion hooks can
+// resize or detach that buffer in the state before the access.
+import self::view_witness;
+import self::keyed;
+import self::lengths;
+import self::integer_value;
+
+struct ViewHeap<S> {
+    buffers: ℕ → ArrayBuffer,
+    events: CandidateExecution,
+    other: S,
+}
+
+struct Views<S> {
+    vm: Calls<ViewHeap<S>>,
+    table: ℕ → Option<DataView>,
+    agent: BufferAgent,
+    pick: ReadSource,
+}
+
+namespace Views {
+    // A missing internal result is distinct from a JS throw.
+    // Only a successful brand check can enter the continuation.
+    fn branded<S, A>(
+        m: Views<S>,
+        receiver: Value,
+        next: DataView → Eval<ViewHeap<S>, Option<A>>,
+    ) → Eval<ViewHeap<S>, Option<A>> {
+        let id <- m.vm.ops.checked_slot(receiver, (), λ i _ => m.table(i).is_some());
+        match m.table(id) {
+            None => Eval::pure(None),
+            Some(view) => next(view),
+        }
+    }
+
+    fn observe<S, A>(
+        m: Views<S>,
+        view: DataView,
+        order: ReadOrder,
+        next: ViewWitness → Eval<ViewHeap<S>, Option<A>>,
+    ) → Eval<ViewHeap<S>, Option<A>> {
+        Eval::mk(λ state => {
+            let b := state.buffers(view.buffer);
+            match view.witness(b, order, m.agent, state.events, m.pick) {
+                None => (Ok(None), state),
+                Some(pair) => next(pair.fst).run(state with { events = pair.snd }),
+            }
+        })
+    }
+
+    fn size(n: ℕ) → Value { Number(SafeInteger::from_integer(OfNat(n))) }
+}

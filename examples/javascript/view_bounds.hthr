@@ -1,0 +1,150 @@
+// The 2025 assertion relates two observations before consulting the
+// cached length. The 2026 test checks the same invariant in branches.
+import self::view_versions;
+
+namespace ViewWitness {
+    theorem bounds_unchanged(w: ViewWitness): w.early_out_of_bounds() = w.out_of_bounds() {
+        by ground(early_out_of_bounds, out_of_bounds, w.buffer.is_detached(), w.cached)
+    }
+
+    theorem attached(
+        w: ViewWitness, n: ℕ,
+        live: w.buffer.is_detached() = false,
+        size: w.cached = Some(n),
+    ): w.out_of_bounds() = Some(n < w.view.offset || n < w.stop(n)) {
+        rw(out_of_bounds, live, size);
+        Refl()
+    }
+}
+
+// The smallest size of an attached buffer for which the view fits.
+fn DataView::required(view: DataView) → ℕ {
+    match view.length {
+        Some(k) => view.offset + k,
+        None => view.offset,
+    }
+}
+
+namespace ViewWitness {
+    theorem threshold(w: ViewWitness, n: ℕ):
+        (n < w.view.offset || n < w.stop(n)) = Nat::le_bool(Succ(n), w.view.required())
+    {
+        match kind: w.view.length {
+            None => {
+                have no: Nat::le_bool(Succ(n), n) = false := by omega;
+                rw(no);
+                by ground
+            },
+            Some(k) => {
+                if h: n < w.view.offset {
+                    have b: Nat::le_bool(Succ(n), w.view.offset + k) = true := by omega;
+                    rw(b);
+                    Refl()
+                } else {
+                    Refl()
+                }
+            },
+        }
+    }
+
+    theorem fits(
+        w: ViewWitness, n: ℕ,
+        live: w.buffer.is_detached() = false,
+        size: w.cached = Some(n),
+        enough: w.view.required() <= n,
+    ): w.out_of_bounds() = Some(false) {
+        have no: Nat::le_bool(Succ(n), w.view.required()) = false := by omega;
+        rw(w.attached(n, live, size), w.threshold(n), no);
+        Refl()
+    }
+
+    theorem short(
+        w: ViewWitness, n: ℕ,
+        live: w.buffer.is_detached() = false,
+        size: w.cached = Some(n),
+        less: n < w.view.required(),
+    ): w.out_of_bounds() = Some(true) {
+        have yes: Nat::le_bool(Succ(n), w.view.required()) = true := by omega;
+        rw(w.attached(n, live, size), w.threshold(n), yes);
+        Refl()
+    }
+
+    theorem boundary(
+        w: ViewWitness, n: ℕ,
+        live: w.buffer.is_detached() = false,
+        size: w.cached = Some(n),
+    ): w.out_of_bounds() = Some(false) ↔ w.view.required() <= n {
+        ⟨
+            λ h => if ok: w.view.required() <= n {
+                ok
+            } else {
+                have bad := w.short(n, live, size, by omega);
+                false_elim(by ground)
+            },
+            λ enough => w.fits(n, live, size, enough),
+        ⟩
+    }
+}
+
+namespace ViewWitness {
+    // The cached value is an observation. In the growable shared case
+    // another agent may already have extended the buffer again.
+    theorem detached(
+        w: ViewWitness,
+        dead: w.buffer.is_detached() = true, missing: w.cached = None,
+    ): w.out_of_bounds() = Some(true) {
+        by rw(out_of_bounds, dead, missing)
+    }
+
+    theorem explicit(
+        w: ViewWitness, k: ℕ,
+        valid: w.out_of_bounds() = Some(false),
+        length: w.view.length = Some(k),
+    ): w.byte_length() = Some(k) {
+        by rw(byte_length, valid, length)
+    }
+
+    theorem tracking(
+        w: ViewWitness, n: ℕ,
+        valid: w.out_of_bounds() = Some(false), length: w.view.length = None, resizable: w.buffer.is_fixed() = false,
+        size: w.cached = Some(n),
+    ): w.byte_length() = Some(n - w.view.offset) {
+        by rw(byte_length, valid, length, resizable, size)
+    }
+
+    theorem available(
+        w: ViewWitness, n: ℕ,
+        ok: w.Consistent(),
+        size: w.cached = Some(n),
+        fit: w.view.required() <= n,
+    ): ∃ k: ℕ, w.byte_length() = Some(k) ∧ w.view.offset + k <= n {
+        have live: w.buffer.is_detached() = false := { rw(ok.left, size); Refl() };
+        have valid := w.fits(n, live, size, fit);
+        match kind: w.view.length {
+            Some(k) => {
+                have bound: w.view.offset + k <= n := { rw(DataView::required, kind) in fit; fit };
+                ⟨k, w.explicit(k, valid, kind), bound⟩
+            },
+            None => {
+                have bound: w.view.offset <= n := { rw(DataView::required, kind) in fit; fit };
+                ⟨n - w.view.offset, w.tracking(n, valid, kind, ok.right(kind), size), by omega⟩
+            },
+        }
+    }
+
+    theorem empty_at_end(
+        w: ViewWitness,
+        ok: w.Consistent(), end: w.cached = Some(w.view.offset), empty: w.view.length = None ∨ w.view.length = Some(0),
+    ): w.out_of_bounds() = Some(false) ∧ w.byte_length() = Some(0) {
+        have live: w.buffer.is_detached() = false := { rw(ok.left, end); Refl() };
+        have enough: w.view.required() <= w.view.offset := {
+            match empty {
+                Inl(auto) => { rw(DataView::required, auto); by omega },
+                Inr(zero) => { rw(DataView::required, zero); by omega },
+            }
+        };
+        have ⟨k, got, hi⟩ := w.available(w.view.offset, ok, end, enough);
+        have z: k = 0 := by omega;
+        ⟨w.fits(w.view.offset, live, end, enough), { rw(z) in got; got }⟩
+    }
+}

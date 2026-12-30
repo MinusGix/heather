@@ -17,7 +17,7 @@ The [buffer proof](../../examples/javascript/local_buffer.hthr) works
 at any offset, including unaligned ones. It applies at the point where
 the caller has converted the arguments and established the bounds.
 A JavaScript call also has to perform those conversions and check the
-view. For example, a user-defined `valueOf` can run arbitrary code
+[view bounds](javascript-views.md). For example, a user-defined `valueOf` can run arbitrary code
 before the write.
 
 ## From a specification step to a proof
