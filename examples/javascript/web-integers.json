@@ -1,0 +1,196 @@
+{
+  "webidl": {
+    "source": "https://github.com/whatwg/webidl/blob/fac975b6f6c86c94723696d68ab12e367d42091b/index.bs",
+    "sha256": "8674b86b9f0e04b8c374f9cba9cc7f109b1580aa82ef9cab6fbb634778ecb812",
+    "facts": {
+      "lines": [
+        7413,
+        7424
+      ],
+      "conventions": "Integer types Mathematical operations used in this section, including those defined in [[ecmascript#sec-algorithm-conventions]], are to be understood as computing exact mathematical results on mathematical real numbers. In effect, where x is a Number value, “operating on x” is shorthand for “operating on the mathematical real number that represents the same numeric value as x”.",
+      "attributes": {
+        "Clamp": {
+          "lines": [
+            9681,
+            9683
+          ],
+          "rule": "A type annotated with the [{{Clamp}}] extended attribute must not appear in a [=read only=] attribute. A type must not be [=extended attributes associated with|associated with=] both the [{{Clamp}}] and [{{EnforceRange}}] extended attributes."
+        },
+        "EnforceRange": {
+          "lines": [
+            9896,
+            9898
+          ],
+          "rule": "A type annotated with the [{{EnforceRange}}] extended attribute must not appear in a [=read only=] attribute. A type must not be [=extended attributes associated with|associated with=] both the [{{Clamp}}] and [{{EnforceRange}}] extended attributes."
+        }
+      },
+      "types": {
+        "byte": {
+          "lines": [
+            7426,
+            7434
+          ],
+          "steps": {
+            "1": "Let |x| be [=?=] ConvertToInt(|V|, 8, \"signed\").",
+            "2": "Return the IDL {{byte}} value that represents the same numeric value as |x|."
+          },
+          "resultLines": [
+            7436,
+            7443
+          ],
+          "result": "The result of [=converted to a JavaScript value|converting=] an IDL {{byte}} value to a JavaScript value is a Number that represents the same numeric value as the IDL {{byte}} value. The Number value will be an integer in the range [−128, 127]."
+        },
+        "octet": {
+          "lines": [
+            7448,
+            7456
+          ],
+          "steps": {
+            "1": "Let |x| be [=?=] ConvertToInt(|V|, 8, \"unsigned\").",
+            "2": "Return the IDL {{octet}} value that represents the same numeric value as |x|."
+          },
+          "resultLines": [
+            7458,
+            7466
+          ],
+          "result": "The result of [=convert to a JavaScript value|converting=] an IDL {{octet}} value to a JavaScript value is a Number that represents the same numeric value as the IDL {{octet}} value. The Number value will be an integer in the range [0, 255]."
+        },
+        "short": {
+          "lines": [
+            7471,
+            7480
+          ],
+          "steps": {
+            "1": "Let |x| be [=?=] ConvertToInt(|V|, 16, \"signed\").",
+            "2": "Return the IDL {{short}} value that represents the same numeric value as |x|."
+          },
+          "resultLines": [
+            7482,
+            7490
+          ],
+          "result": "The result of [=converted to a JavaScript value|converting=] an IDL {{short}} value to a JavaScript value is a Number that represents the same numeric value as the IDL {{short}} value. The Number value will be an integer in the range [−32768, 32767]."
+        },
+        "unsigned short": {
+          "lines": [
+            7495,
+            7503
+          ],
+          "steps": {
+            "1": "Let |x| be [=?=] ConvertToInt(|V|, 16, \"unsigned\").",
+            "2": "Return the IDL {{unsigned short}} value that represents the same numeric value as |x|."
+          },
+          "resultLines": [
+            7505,
+            7513
+          ],
+          "result": "The result of [=converted to a JavaScript value|converting=] an IDL {{unsigned short}} value to a JavaScript value is a Number that represents the same numeric value as the IDL {{unsigned short}} value. The Number value will be an integer in the range [0, 65535]."
+        },
+        "long": {
+          "lines": [
+            7518,
+            7526
+          ],
+          "steps": {
+            "1": "Let |x| be [=?=] ConvertToInt(|V|, 32, \"signed\").",
+            "2": "Return the IDL {{long}} value that represents the same numeric value as |x|."
+          },
+          "resultLines": [
+            7528,
+            7536
+          ],
+          "result": "The result of [=convert to a JavaScript value|converting=] an IDL {{long}} value to a JavaScript value is a Number that represents the same numeric value as the IDL {{long}} value. The Number value will be an integer in the range [−2147483648, 2147483647]."
+        },
+        "unsigned long": {
+          "lines": [
+            7541,
+            7549
+          ],
+          "steps": {
+            "1": "Let |x| be [=?=] ConvertToInt(|V|, 32, \"unsigned\").",
+            "2": "Return the IDL {{unsigned long}} value that represents the same numeric value as |x|."
+          },
+          "resultLines": [
+            7551,
+            7559
+          ],
+          "result": "The result of [=converted to a JavaScript value|converting=] an IDL {{unsigned long}} value to a JavaScript value is a Number that represents the same numeric value as the IDL {{unsigned long}} value. The Number value will be an integer in the range [0, 4294967295]."
+        },
+        "long long": {
+          "lines": [
+            7564,
+            7572
+          ],
+          "steps": {
+            "1": "Let |x| be [=?=] ConvertToInt(|V|, 64, \"signed\").",
+            "2": "Return the IDL {{long long}} value that represents the same numeric value as |x|."
+          },
+          "resultLines": [
+            7574,
+            7586
+          ],
+          "result": "The result of [=converted to a JavaScript value|converting=] an IDL {{long long}} value to a JavaScript value is a Number value that represents the closest numeric value to the {{long long}}, choosing the numeric value with an even significand if there are two [=equally close values=]. If the {{long long}} is in the range [−2^(53) + 1, 2^(53) − 1], then the Number will be able to represent exactly the same value as the {{long long}}."
+        },
+        "unsigned long long": {
+          "lines": [
+            7591,
+            7599
+          ],
+          "steps": {
+            "1": "Let |x| be [=?=] ConvertToInt(|V|, 64, \"unsigned\").",
+            "2": "Return the IDL {{unsigned long long}} value that represents the same numeric value as |x|."
+          },
+          "resultLines": [
+            7601,
+            7613
+          ],
+          "result": "The result of [=converted to a JavaScript value|converting=] an IDL {{unsigned long long}} value to a JavaScript value is a Number value that represents the closest numeric value to the {{unsigned long long}}, choosing the numeric value with an even significand if there are two [=equally close values=]. If the {{unsigned long long}} is less than or equal to 2^(53) − 1, then the Number will be able to represent exactly the same value as the {{unsigned long long}}."
+        }
+      },
+      "IntegerPart": {
+        "lines": [
+          7619,
+          7624
+        ],
+        "steps": {
+          "1": "Let |r| be floor(abs(|n|)).",
+          "2": "If |n| < 0, then return -1 × |r|.",
+          "3": "Otherwise, return |r|."
+        }
+      },
+      "ConvertToInt": {
+        "lines": [
+          7628,
+          7670
+        ],
+        "steps": {
+          "1": "If |bitLength| is 64, then:",
+          "1.1": "Let |upperBound| be 2^(53) − 1.",
+          "1.2": "If |signedness| is \"unsigned\", then let |lowerBound| be 0.",
+          "1.3": "Otherwise let |lowerBound| be −2^(53) + 1. Note: this ensures {{long long}} types [=extended attribute associated with|associated with=] [{{EnforceRange}}] or [{{Clamp}}] [=extended attributes=] are representable in JavaScript's [=Number type=] as unambiguous integers.",
+          "2": "Otherwise, if |signedness| is \"unsigned\", then:",
+          "2.1": "Let |lowerBound| be 0.",
+          "2.2": "Let |upperBound| be 2^(|bitLength|) − 1.",
+          "3": "Otherwise:",
+          "3.1": "Let |lowerBound| be -2^(|bitLength| − 1).",
+          "3.2": "Let |upperBound| be 2^(|bitLength| − 1) − 1.",
+          "4": "Let |x| be [=?=] ToNumber(|V|).",
+          "5": "If |x| is −0, then set |x| to +0.",
+          "6": "If the conversion is to an IDL type [=extended attribute associated with|associated with=] the [{{EnforceRange}}] [=extended attribute=], then:",
+          "6.1": "If |x| is NaN, +∞, or −∞, then [=JavaScript/throw=] a {{TypeError}}.",
+          "6.2": "Set |x| to IntegerPart(|x|).",
+          "6.3": "If |x| < |lowerBound| or |x| > |upperBound|, then [=JavaScript/throw=] a {{TypeError}}.",
+          "6.4": "Return |x|.",
+          "7": "If |x| is not NaN and the conversion is to an IDL type [=extended attribute associated with|associated with=] the [{{Clamp}}] [=extended attribute=], then:",
+          "7.1": "Set |x| to min(max(|x|, |lowerBound|), |upperBound|).",
+          "7.2": "Round |x| to the nearest integer, choosing the even integer if it lies halfway between two, and choosing +0 rather than −0.",
+          "7.3": "Return |x|.",
+          "8": "If |x| is NaN, +0, +∞, or −∞, then return +0.",
+          "9": "Set |x| to IntegerPart(|x|).",
+          "10": "Set |x| to |x| [=modulo=] 2^(|bitLength|).",
+          "11": "If |signedness| is \"signed\" and |x| ≥ 2^(|bitLength| − 1), then return |x| − 2^(|bitLength|).",
+          "12": "Otherwise, return |x|."
+        }
+      }
+    }
+  }
+}

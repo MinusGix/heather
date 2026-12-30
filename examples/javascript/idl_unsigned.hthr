@@ -1,0 +1,79 @@
+// The only source of a second change is a small negative input.
+// Larger magnitudes have too many trailing zeroes to reach the last half gap.
+import self::idl_reenter;
+
+namespace IDLUpper {
+    theorem read(r, k: ℕ, pos: 0 < r, sum: r + k = 2 ^ 64):
+        let first := IDLInteger::to_js(OfNat(r));
+        (k <= 1024 → first = IDLInteger::to_js(OfNat(2 ^ 64)))
+            ∧ (1024 < k → again(first) = first)
+    {
+        have low: r <= 2 ^ 64 := { rw(-sum); le_add_l(_, _) };
+        have n := SafeInteger::total(OfNat(r));
+        have ok := IntegerRounding::finite(OfNat(r), _, n).mpr(lt_of_le_lt(low, finite));
+        rw(IDLInteger::to_js);
+        match SafeInteger::from_integer(OfNat(r)) {
+            FFin(f) => classify(f, r, k, pos, sum, n),
+            _ => false_elim(impossible_ft(ok)),
+        }
+    }
+
+    priv theorem difference(m, n: ℕ, h: Succ(n) < m): 0 < m - 1 - n % m ∧ m - 1 - n % m + Succ(n) = m {
+        rw(mod_of_lt(n, m, by omega));
+        ⟨by omega, by omega⟩
+    }
+
+    theorem negative(n: ℕ, short: Succ(n) < 2 ^ 64):
+        let first := IDLInteger::to_js(BigN::unsigned(64, NegSucc(n)));
+        (Succ(n) <= 1024 → first = IDLInteger::to_js(OfNat(2 ^ 64)))
+            ∧ (1024 < Succ(n) → again(first) = first)
+    {
+        rw(BigN::unsigned_word, BigN::neg_bits);
+        have d := difference(_, n, short);
+        read(_, _, d.left, d.right)
+    }
+
+    fn small(z: ℤ) → Sort {
+        match z {
+            OfNat(_) => Empty,
+            NegSucc(n) => Succ(n) <= 1024,
+        }
+    }
+
+    priv theorem stable(
+        n: JSNumber, z: ℤ,
+        val: JSWord::integer(n) = z,
+        exact: IntegerRounding::Representable(BigN::unsigned(64, z)),
+    ): again(again(n)) = again(n) {
+        have h := IntegerRounding::exact_iff(_).mpr(exact);
+        rw(-val) in h;
+        cong_fn(IDLInteger::to_js, IDLInteger::unchanged(IDLUnsignedLongLong, n, h))
+    }
+
+    theorem result(n: JSNumber):
+        (small(JSWord::integer(n)) → again(n) = IDLInteger::to_js(OfNat(2 ^ 64)))
+            ∧ (¬small(JSWord::integer(n)) → again(again(n)) = again(n))
+    {
+        have exact := IDLInteger::truncation_exact(n);
+        match eq: JSWord::integer(n) {
+            OfNat(a) => ⟨λ bad => false_elim(bad), λ _ => stable(n, _, eq,
+                IDLInteger::unsigned_positive(64, a, exact))⟩,
+            NegSucc(a) => {
+                if short: Succ(a) < 2 ^ 64 {
+                    have first: again(n) = IDLInteger::to_js(BigN::unsigned(64, NegSucc(a))) := {
+                        rw(again, IDLInteger::reflect, IDLInteger::store, eq);
+                        Refl()
+                    };
+                    rw(first);
+                    have h := negative(a, short);
+                    ⟨h.left, λ far => h.right(lt_of_not_le(_, _, far))⟩
+                } else {
+                    have w: 64 < Succ(a).width() := lt_of_not_le(_, _, λ le => short(Nat::width_le.mp(le)));
+                    have high := IDLInteger::large_cast(false, 64, NegSucc(a), exact, le_of_lt(w));
+                    have bound: 1024 < 2 ^ 64 := Nat::pow_two_lt_mono(10, 64, by omega);
+                    ⟨λ h => false_elim(short(lt_of_le_lt(h, bound))), λ _ => stable(n, _, eq, high)⟩
+                }
+            },
+        }
+    }
+}

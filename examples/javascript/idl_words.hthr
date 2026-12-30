@@ -1,0 +1,70 @@
+// Independently compare Web IDL's half-modulus test with BigN's doubled residue.
+// This is a statement about all integers, before any conversion back to Number.
+import self::web_integers;
+import self::number_width_laws;
+import self::rational_truncation;
+
+namespace IDLInteger {
+    theorem truncate(q: ℚ): integer_part(q) = JSIndex::truncate(q) {
+        rw(integer_part);
+        if h: q < 0 {
+            JSRound::truncate_neg(q, h).symm
+        } else {
+            JSRound::truncate_nonneg(q, Rat::field.le_of_not_lt(h)).symm
+        }
+    }
+
+    theorem positive(t: IDLInteger): 0 < t.width() {
+        match t {
+            _ => by decide,
+        }
+    }
+
+    theorem modulus(w: ℕ, pos: 0 < w): OfNat(2 ^ w) = OfNat(2 ^ (w - 1)) + OfNat(2 ^ (w - 1)) {
+        match w {
+            Zero => false_elim(lt_irrefl(0, pos)),
+            Succ(k) => {
+                have back: Succ(k) - 1 = k := by omega;
+                rw(back);
+                cong_fn(OfNat, pow_two_succ_add(k))
+            },
+        }
+    }
+
+    priv theorem choose(s: Bool, r, h, m: ℤ, twice: m = h + h):
+        (if ∥s∥ ∧ h <= r { r - m } else { r }) =
+        (if s { if m <= r + r { r - m } else { r } } else { r })
+    {
+        match s {
+            false => by ground,
+            true => {
+                if left: ∥true∥ ∧ h <= r {
+                    have right: m <= r + r := { rw(twice); by linarith(left.right) };
+                    by ground(right)
+                } else {
+                    have low: r < h := Int::lt_of_not_le(_, _, λ le => left(⟨by decide, le⟩));
+                    have right: ¬(m <= r + r) :=
+                        λ le => Int::not_lt_of_le_raw(_, _, le, { rw(twice); by linarith(low) });
+                    by ground(right)
+                }
+            },
+        }
+    }
+
+    theorem cast(t: IDLInteger, z: ℤ): t.wrap(z) = BigN::cast(t.signed(), t.width(), z) {
+        choose(t.signed(), BigN::unsigned(t.width(), z), _, _, modulus(t.width(), t.positive))
+    }
+
+    theorem wrapping(t: IDLInteger, n: JSNumber):
+        t.convert(Wrap, n) = Some(BigN::cast(t.signed(), t.width(), JSWord::integer(n)))
+    {
+        have z := BigN::cast_zero(t.signed(), t.width());
+        match n {
+            FFin(f) => {
+                rw(convert, JSWord::integer, JSNumber::integer_or_infinity);
+                if h: f.mag == 0 { rw(z); Refl() } else { rw(finite, truncate, cast); Refl() }
+            },
+            _ => cong_fn(λ (x: ℤ) => Some(x), z.symm),
+        }
+    }
+}

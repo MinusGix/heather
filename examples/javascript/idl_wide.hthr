@@ -1,0 +1,83 @@
+// A signed conversion cannot create a new precision problem. Once the
+// magnitude needs at least w bits, at most 53 of the bits in the low
+// word can be significant. This argument also works for unsigned words.
+import self::idl_exact;
+import self::number_agreement;
+
+namespace IDLInteger {
+    theorem truncation_exact(n: JSNumber): IntegerRounding::Representable(JSWord::integer(n)) {
+        have zero := SafeInteger::represent(0, le_of_lt(pow_two_pos(53)));
+        match n {
+            FFin(f) => {
+                rw(JSWord::integer, JSNumber::integer_or_infinity);
+                if h: f.mag == 0 {
+                    zero
+                } else {
+                    JSRound::representable(f, _, JSRound::truncate_close(fval(binary64, f)))
+                }
+            },
+            _ => zero,
+        }
+    }
+
+    theorem keeps_zeros(
+        s: Bool, w: ℕ, z: ℤ, k: ℕ,
+        le: k <= w,
+        low: 2 ^ k ∣ z.nat_abs(),
+    ): 2 ^ k ∣ BigN::cast(s, w, z).nat_abs() {
+        have bits := BigN::narrow(k, w, le, BigN::cast(s, w, z)).symm.trans(
+            cong_fn(λ b => BitVec::resize(b, k), BigN::preserves(s, w, z))
+        ).trans(BigN::narrow(k, w, le, z));
+        JSWord::zero_iff(k, _).mp(bits.trans(JSWord::zero_iff(k, z).mpr(low)))
+    }
+
+    theorem large_cast(
+        s: Bool, w: ℕ, z: ℤ,
+        exact: IntegerRounding::Representable(z),
+        large: w <= z.nat_abs().width(),
+    ): IntegerRounding::Representable(BigN::cast(s, w, z)) {
+        let y := BigN::cast(s, w, z);
+        have size: y.nat_abs().width() <= w := Nat::width_le.mpr(JSWord::small(s, w, z));
+        have ⟨space, zeros⟩ := IntegerRounding::representable_iff(z).mp(exact);
+        let k := IntegerRounding::discarded(y.nat_abs());
+        have short: IntegerRounding::discarded(y.nat_abs()) <= w := { rw(IntegerRounding::discarded); by omega };
+        have le: IntegerRounding::discarded(y.nat_abs()) <= IntegerRounding::discarded(z.nat_abs()) :=
+            { rw(IntegerRounding::discarded); by omega };
+        have low := dvd_trans(2 ^ k, _, _, pow_two_pos(_), pow_dvd_pow_of_le(2, _, _, two_positive, le), zeros);
+        IntegerRounding::representable_iff(y).mpr(⟨by omega, keeps_zeros(s, w, z, k, short, low)⟩)
+    }
+
+    theorem signed_exact(k: ℕ, z: ℤ, exact: IntegerRounding::Representable(z)):
+        IntegerRounding::Representable(BigN::signed(Succ(k), z))
+    {
+        if short: z.nat_abs().width() <= k {
+            match z {
+                OfNat(n) => { rw(BigN::positive_fixed(k, n).mpr(short)); exact },
+                NegSucc(n) => {
+                    have le: Succ(n).width() <= k := short;
+                    have lt := Nat::width_le.mp(le);
+                    have bound: n < 2 ^ k := by omega;
+                    rw(BigN::negative_fixed(k, n).mpr(Nat::width_le.mpr(bound)));
+                    exact
+                },
+            }
+        } else {
+            large_cast(true, Succ(k), z, exact, lt_of_not_le(_, _, short))
+        }
+    }
+
+    theorem unsigned_positive(w, n: ℕ, exact: IntegerRounding::Representable(OfNat(n))):
+        IntegerRounding::Representable(BigN::unsigned(w, OfNat(n)))
+    {
+        if short: n.width() <= w {
+            rw(BigN::natural_fixed(w, n).mpr(short));
+            exact
+        } else {
+            large_cast(false, w, OfNat(n), exact, le_of_lt(lt_of_not_le(_, _, short)))
+        }
+    }
+
+    theorem long_long(n: JSNumber): Number(IDLLongLong.reflect(n)).integral_number() = Some(IDLLongLong.store(n)) {
+        IntegerRounding::exact_iff(_).mpr(signed_exact(63, JSWord::integer(n), truncation_exact(n)))
+    }
+}

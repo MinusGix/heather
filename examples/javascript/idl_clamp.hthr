@@ -1,0 +1,64 @@
+// Saturate after rounding. The octet case agrees even at ties and signed zero.
+import self::web_integers;
+import self::clamp_laws;
+
+namespace IDLInteger {
+    priv theorem negative(n: ℕ): -OfNat(n) <= 0 { by linarith(zero_le_of_nat(n)) }
+
+    theorem zero_in_range(t: IDLInteger): t.lower() <= 0 ∧ 0 <= t.upper() {
+        have lo: t.lower() <= 0 := {
+            rw(lower, lower_at);
+            if s: t.signed() {
+                if w: t.width() == 64 { negative(_) } else { negative(_) }
+            } else {
+                by decide
+            }
+        };
+        ⟨lo, zero_le_of_nat(_)⟩
+    }
+
+    theorem ordered(t: IDLInteger): t.lower() <= t.upper() {
+        have h := zero_in_range(t);
+        by linarith(h.left, h.right)
+    }
+
+    fn saturated(t: IDLInteger, n: JSNumber) → ℤ {
+        match n {
+            NaN(_) => 0,
+            Inf(s, _) => if s { t.lower() } else { t.upper() },
+            FFin(f) => JSRound::clip(JSRound::nearest(fval(binary64, f), true), t.lower(), t.upper()),
+        }
+    }
+
+    theorem clamping(t: IDLInteger, n: JSNumber): t.convert(Clamp, n) = Some(t.saturated(n)) {
+        match n {
+            FFin(f) => {
+                rw(convert, saturated);
+                let q := fval(binary64, f);
+                if z: f.mag == 0 {
+                    have h := zero_in_range(t);
+                    rw(JSRound::exact(q, 0, JSRound::mag_zero(f, z), true),
+                        JSRound::between(0, t.lower(), t.upper(), h.left, h.right));
+                    Refl()
+                } else {
+                    rw(finite, JSRound::round_clamp(q, t.lower(), t.upper(), ordered(t), true));
+                    Refl()
+                }
+            },
+            _ => Refl(),
+        }
+    }
+
+    theorem limits(t: IDLInteger, n: JSNumber): t.lower() <= t.saturated(n) ∧ t.saturated(n) <= t.upper() {
+        match n {
+            NaN(_) => zero_in_range(t),
+            Inf(true, _) => ⟨by linarith, ordered(t)⟩,
+            Inf(false, _) => ⟨ordered(t), by linarith⟩,
+            FFin(f) => JSRound::bounds(JSRound::nearest(fval(binary64, f), true), t.lower(), t.upper(), ordered(t)),
+        }
+    }
+
+    theorem octet(n: JSNumber): IDLOctet.convert(Clamp, n) = Some(JSRound::byte(n)) {
+        clamping(IDLOctet, n)
+    }
+}

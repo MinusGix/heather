@@ -1,0 +1,68 @@
+// Enumerate exactly the inputs with a different value on readback
+// after two ordinary unsigned long long conversions instead of one.
+import self::idl_points;
+
+namespace IDLSpan {
+    fn Changes(n: JSNumber) → Sort {
+        ¬(IDLUnsignedLongLong.reflect(IDLUnsignedLongLong.reflect(n)) = IDLUnsignedLongLong.reflect(n))
+    }
+
+    theorem criterion(n: JSNumber): Changes(n) ↔ IDLUpper::exceptional(n) {
+        have h := IDLInteger::exceptional(IDLUnsignedLongLong, n);
+        ⟨λ c => h.mp(c).right, λ e => h.mpr(⟨Refl(), e⟩)⟩
+    }
+
+    fn at(i: ℕ, ok: i < size) → Finite(binary64) {
+        Finite::neg(binary64, FloatIndex::point(binary64, 1022, i, Refl(), room(i, ok)))
+    }
+
+    fn point(i: ℕ, ok: i < size) → JSNumber { FFin(at(i, ok)) }
+
+    fn rank(n: JSNumber) → ℕ {
+        match n {
+            FFin(f) => FloatIndex::slot(binary64, f) - first,
+            _ => 0,
+        }
+    }
+
+    theorem index(i: ℕ, ok: i < size): FloatIndex::slot(binary64, at(i, ok)) = first + i {
+        FloatIndex::position(binary64, 1022, i, Refl(), room(i, ok))
+    }
+
+    priv theorem offset(a, i, bound: ℕ, ok: i < bound): (a <= a + i ∧ a + i < a + bound) ∧ a + i - a = i {
+        ⟨⟨by omega, by omega⟩, by omega⟩
+    }
+
+    theorem select(i: ℕ, ok: i < size): Changes(point(i, ok)) ∧ rank(point(i, ok)) = i {
+        have h := offset(first, i, size, ok);
+        have mid: inside(at(i, ok)) := { rw(inside, index); h.left };
+        have eq: FloatIndex::slot(binary64, at(i, ok)) - first = i := { rw(index); h.right };
+        ⟨criterion(_).mpr(within(_, Refl()).mpr(mid)), eq⟩
+    }
+
+    priv theorem remove(a, b, i: ℕ, h: a <= i ∧ i < a + b): i - a < b ∧ a + (i - a) = i {
+        ⟨by omega, by omega⟩
+    }
+
+    theorem locate(n: JSNumber, diff: Changes(n)): ∃ ok: rank(n) < size, point(rank(n), ok) = n {
+        have e := criterion(n).mp(diff);
+        match n {
+            FFin(f) => {
+                have neg := JSRound::neg_sign(f, by linarith(e.right));
+                have bounds := within(f, neg).mp(e);
+                have h := remove(first, size, FloatIndex::slot(binary64, f), bounds);
+                let i := rank(FFin(f));
+                have equal := FloatIndex::same(binary64, at(i, h.left), f, neg.symm, index(i, h.left).trans(h.right));
+                ⟨h.left, cong_fn(FFin, equal)⟩
+            },
+            _ => false_elim(e),
+        }
+    }
+
+    theorem count:
+        (∀ i: ℕ, ∀ ok: i < size, Changes(point(i, ok)) ∧ rank(point(i, ok)) = i)
+            ∧ ∀ n: JSNumber, Changes(n) → ∃ ok: rank(n) < size, point(rank(n), ok) = n
+    {
+        ⟨select, locate⟩
+    }
+}

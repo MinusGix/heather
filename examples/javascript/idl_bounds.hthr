@@ -1,0 +1,107 @@
+// A successful attributed conversion stays within the safe range even
+// for long long. Default conversion gets the full word instead.
+import self::idl_calls;
+import self::rounding_range;
+import self::number_residue;
+
+namespace IDLInteger {
+    theorem narrow(t: IDLInteger, small: ¬(t.width() == 64)): t.width() <= 32 {
+        match t {
+            _ => by ground(small),
+        }
+    }
+
+    priv theorem pred_order(a, b: ℕ, p: a <= b): a - 1 <= b - 1 { by omega }
+
+    priv theorem safe_limit(e, cap: ℕ, h: e <= cap): 2 ^ e - 1 <= 2 ^ cap - 1 {
+        pred_order(_, _, pow_le_pow_r(2, e, cap, two_positive, h))
+    }
+
+    theorem safe_top(t: IDLInteger, cap: ℕ, room: 32 <= cap): t.upper_at(cap) <= OfNat(2 ^ cap - 1) {
+        rw(upper_at);
+        if w: t.width() == 64 {
+            safe_limit(cap, cap, le_refl(cap))
+        } else {
+            have h := narrow(t, w);
+            if s: t.signed() {
+                safe_limit(t.width() - 1, cap, by omega)
+            } else {
+                safe_limit(t.width(), cap, by omega)
+            }
+        }
+    }
+
+    priv theorem negative_bound(a, b: ℕ, le: a <= b): -OfNat(b) <= -OfNat(a) {
+        by linarith(Int::of_nat_le(a, b, le))
+    }
+
+    priv theorem smaller(a, b: ℕ, lt: a < b): 2 ^ a <= 2 ^ b - 1 {
+        have p := Nat::pow_two_lt_mono(a, b, lt);
+        by omega
+    }
+
+    priv theorem nonnegative(a: ℕ): -OfNat(a) <= 0 { by linarith(zero_le_of_nat(a)) }
+
+    theorem safe_bottom(t: IDLInteger, cap: ℕ, room: 32 <= cap): -OfNat(2 ^ cap - 1) <= t.lower_at(cap) {
+        rw(lower_at);
+        if s: t.signed() {
+            if w: t.width() == 64 {
+                negative_bound(_, _, le_refl(_))
+            } else {
+                have h := narrow(t, w);
+                negative_bound(_, _, smaller(t.width() - 1, cap, by omega))
+            }
+        } else {
+            nonnegative(_)
+        }
+    }
+
+    priv theorem span(n: ℕ, l, u, z: ℤ, a: -OfNat(n) <= l, b: u <= OfNat(n), ok: l <= z ∧ z <= u): z.nat_abs() <= n {
+        JSRound::magnitude(z, n, by linarith(a, ok.left), by linarith(b, ok.right))
+    }
+
+    priv theorem below(a, b: ℕ, h: a <= b - 1, pos: 0 < b): a < b { by omega }
+
+    theorem guarded(
+        t: IDLInteger, cap: ℕ,
+        room: 32 <= cap,
+        z: ℤ,
+        ok: t.lower_at(cap) <= z ∧ z <= t.upper_at(cap),
+    ): z.nat_abs() < 2 ^ cap {
+        have small := span(_, _, _, z, safe_bottom(t, cap, room), safe_top(t, cap, room), ok);
+        below(_, _, small, pow_two_pos(cap))
+    }
+
+    theorem safe(t: IDLInteger, z: ℤ, ok: t.lower() <= z ∧ z <= t.upper()): z.nat_abs() < 2 ^ 53 {
+        guarded(t, 53, by decide, z, ok)
+    }
+
+    theorem bounded(
+        t: IDLInteger, m: IDLMode, n: JSNumber, z: ℤ,
+        ok: t.convert(m, n) = Some(z),
+        attr: ¬(m = Wrap),
+    ): t.lower() <= z ∧ z <= t.upper() {
+        match m {
+            Wrap => false_elim(attr(Refl())),
+            Clamp => {
+                rw(clamping) in ok;
+                have e: t.saturated(n) = z := Option::some_inj(ok);
+                rw(-e);
+                limits(t, n)
+            },
+            EnforceRange => match n {
+                FFin(f) => {
+                    rw(enforce) in ok;
+                    if h: t.window(fval(binary64, f)) {
+                        have e := Option::some_inj(ok);
+                        rw(-e);
+                        inside(t, _).mp(h)
+                    } else {
+                        false_elim(by ground(ok))
+                    }
+                },
+                _ => false_elim(by ground(ok, convert)),
+            },
+        }
+    }
+}

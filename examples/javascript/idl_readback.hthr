@@ -1,0 +1,94 @@
+// Compare one write/read with feeding its returned Number back in.
+// The first conversion may call user code or allocate a TypeError.
+// The second conversion on its own readback needs no additional effects.
+import self::idl_effects;
+import self::idl_count;
+
+namespace IDLInteger {
+    priv theorem retained_step<S>(
+        vm: Calls<S>, option: Option<ℤ>, next: ℤ → Eval<S, ℤ>, s: S,
+        keep: ∀ z: ℤ, option = Some(z) → next(z).run(s) = (Ok(z), s),
+    ): finish(vm, option).bind(next).run(s) = finish(vm, option).run(s) {
+        match option {
+            None => Refl(),
+            Some(z) => keep(z, Refl()),
+        }
+    }
+
+    priv theorem repeat_one<S>(
+        vm: Calls<S>, sym: ℕ, p: NumericText::Policy, t: IDLInteger, m: IDLMode, n: JSNumber, s: S,
+        attr: ¬(m = Wrap),
+    ):
+        finish(vm, t.convert(m, n)).bind(λ z => vm.web_integer(sym, p, t, m, Number(to_js(z)))).run(s) =
+        finish(vm, t.convert(m, n)).run(s)
+    {
+        retained_step(vm, t.convert(m, n), λ z => vm.web_integer(sym, p, t, m, Number(to_js(z))), s,
+            λ z ok => apply_number(vm, sym, p, t, m, to_js(z), s).trans(
+                cong_fn(λ (opt: Option<ℤ>) => finish(vm, opt).run(s), repeat(t, m, n, z, ok, attr))
+            ))
+    }
+
+    theorem attributed<S>(
+        vm: Calls<S>, sym: ℕ, p: NumericText::Policy, t: IDLInteger, m: IDLMode, x: Value, s: S,
+        attr: ¬(m = Wrap),
+    ):
+        vm.web_integer(sym, p, t, m, x).bind(λ z => vm.web_integer(sym, p, t, m, Number(to_js(z)))).run(s) =
+        vm.web_integer(sym, p, t, m, x).run(s)
+    {
+        let a := vm.to_number(sym, p, x);
+        let f: JSNumber → Eval<S, ℤ> := λ n => finish(vm, t.convert(m, n));
+        let g: ℤ → Eval<S, ℤ> := λ z => vm.web_integer(sym, p, t, m, Number(to_js(z)));
+        apply Eq::trans(Eval::sequence(a, f, g, s).symm);
+        Eval::then_eq(a, λ n => f(n).bind(g), f, s, λ n last => repeat_one(vm, sym, p, t, m, n, last, attr))
+    }
+
+    fn readback_call<S>(vm: Calls<S>, sym: ℕ, p: NumericText::Policy, t: IDLInteger, x: Value) → Eval<S, JSNumber> {
+        vm.web_integer(sym, p, t, Wrap, x).map(to_js)
+    }
+
+    theorem reflected<S>(vm: Calls<S>, sym: ℕ, p: NumericText::Policy, t: IDLInteger, x: Value, s: S):
+        readback_call(vm, sym, p, t, x).run(s) = vm.to_number(sym, p, x).map(λ n => t.reflect(n)).run(s)
+    {
+        readback(vm, sym, p, t, Wrap, x, s, λ n => t.store(n), λ n => t.reflect(n), λ n => wrapping(t, n), λ n => Refl())
+    }
+
+    fn detected(t: IDLInteger, r: Result<JSNumber, Value>) → Sort {
+        match r {
+            Err(_) => Empty,
+            Ok(n) => t = IDLUnsignedLongLong ∧ IDLUpper::exceptional(n),
+        }
+    }
+
+    priv theorem distinguish_result<S>(x, y: JSNumber, last: S, cond: Sort, c: ¬(x = y) ↔ cond):
+        ¬(((Ok(x): Result<JSNumber, Value>), last) = (Ok(y), last)) ↔ cond
+    {
+        ⟨λ h => c.mp(λ eq => h(cong_fn(λ z => (Ok(z), last), eq))),
+            λ h eq => c.mpr(h)(by ground(eq))⟩
+    }
+
+    priv theorem after_coercion<S>(a: Eval<S, JSNumber>, s: S, t: IDLInteger):
+        ¬(a.map(λ n => t.reflect(n)).map(λ n => t.reflect(n)).run(s) =
+            a.map(λ n => t.reflect(n)).run(s)) ↔ t.detected(a.run(s).fst)
+    {
+        rw(Eval::map_map, Eval::map, Eval::bind);
+        match a.run(s) {
+            (Err(e), _) => ⟨λ h => h(Refl()), λ h => false_elim(h)⟩,
+            (Ok(n), last) => distinguish_result(_, _, last, _, t.exceptional(n)),
+        }
+    }
+
+    theorem observed<S>(vm: Calls<S>, sym: ℕ, p: NumericText::Policy, t: IDLInteger, x: Value, s: S):
+        ¬(readback_call(vm, sym, p, t, x).bind(λ n => readback_call(vm, sym, p, t, Number(n))).run(s) =
+            readback_call(vm, sym, p, t, x).run(s))
+            ↔ t.detected(vm.to_number(sym, p, x).run(s).fst)
+    {
+        let a := readback_call(vm, sym, p, t, x);
+        let b := vm.to_number(sym, p, x).map(λ n => t.reflect(n));
+        let f: JSNumber → Eval<S, JSNumber> := λ n => readback_call(vm, sym, p, t, Number(n));
+        let g: JSNumber → Eval<S, JSNumber> := λ n => Eval::pure(t.reflect(n));
+        have first := reflected(vm, sym, p, t, x, s);
+        have second := Eval::bind_eq(a, b, f, g, s, first, λ n last => reflected(vm, sym, p, t, Number(n), last));
+        rw(second, first);
+        after_coercion(vm.to_number(sym, p, x), s, t)
+    }
+}

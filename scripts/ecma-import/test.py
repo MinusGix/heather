@@ -80,6 +80,8 @@ import encoding_probes
 import encoding_reader
 import text_encoder
 import web_steps
+import idl_reader
+import web_integers
 import form_probes
 import opaque_model
 import opaque_probes
@@ -139,6 +141,55 @@ EARLIER_BRANCH = SNAPSHOT.replace(
         1. Else,
           1. Return _lVal_.""",
 )
+
+
+class WebIntegers(unittest.TestCase):
+    def test_exact_regeneration(self):
+        text = web_integers.snapshot()
+        self.assertEqual(web_integers.generate(text), {web_integers.OUTPUT: web_integers.OUTPUT.read_text()})
+        with self.assertRaisesRegex(ValueError, "expected unmodified whatwg/webidl"):
+            idl_reader.extract({"webidl": b"changed"})
+        inputs = json.loads(text)["webidl"]["facts"]
+        types, wide, precision = idl_reader.checked(inputs)
+        self.assertEqual((wide, precision), (64, 53))
+        self.assertEqual(list(types.values()), list(product((8, 16, 32, 64), (True, False))))
+
+    def test_step_addresses_and_superscripts(self):
+        read = idl_reader.ordered
+        self.assertEqual(read("    1.  2<sup>53</sup>\n        1.  next\n            line\n    1.  end"),
+                         {"1": "2^(53)", "1.1": "next line", "2": "end"})
+        for case in ("        1.  skipped", "     1.  extra", "    1.  ok\n        2.  skipped",
+                     "    1.  ok\n    continued", "    1.  ok\n            1.  skipped"):
+            with self.subTest(case=case), self.assertRaises(ValueError):
+                read(case)
+
+    def test_review_conversion_changes(self):
+        for field, old, new in (
+            ("IntegerPart", "floor(abs", "ceil(abs"),
+            ("ConvertToInt", "IntegerPart(|x|)", "|x|"),
+            ("ConvertToInt", "2^(53)", "2^(52)"),
+            ("ConvertToInt", "choosing the even", "choosing the odd"),
+            ("ConvertToInt", "ToNumber", "ToNumeric"),
+            ("ConvertToInt", "≥", ">"),
+            ("attributes", "associated with=] both", "associated with=] either"),
+            ("types", "ConvertToInt(|V|, 16,", "ConvertToInt(|V|, 8,"),
+            ("types", "an even significand", "an odd significand"),
+        ):
+            with self.subTest(field=field, old=old):
+                data = json.loads(web_integers.snapshot())
+                facts = data["webidl"]["facts"]
+                before = json.dumps(facts[field], ensure_ascii=False)
+                self.assertIn(old, before)
+                facts[field] = json.loads(before.replace(old, new, 1))
+                with self.assertRaises(ValueError):
+                    web_integers.generate(json.dumps(data))
+
+    def test_reordered_steps(self):
+        data = json.loads(web_integers.snapshot())
+        items = data["webidl"]["facts"]["ConvertToInt"]["steps"]
+        items["4"] = items.pop("4")
+        with self.assertRaisesRegex(ValueError, "order or nesting"):
+            web_integers.generate(json.dumps(data))
 
 
 class Web(unittest.TestCase):
@@ -4407,6 +4458,16 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_web_integer_modes_and_readback_need_proofs(self):
+        for source, change, law in [
+            ("<= r { r -", "< r { r -", "idl_words.hthr"),
+            ("z < t.lower()", "z <= t.lower()", "idl_enforce.hthr"),
+            ("JSRound::nearest(x, true)", "JSRound::nearest(x, false)", "idl_clamp.hthr"),
+            ("None => vm.ops.error(TypeError)", "None => vm.ops.error(RangeError)", "idl_calls.hthr"),
+        ]:
+            with self.subTest(source=source):
+                self.reject_mutation(web_integers.OUTPUT, source, change, law)
 
     def test_decimal_readback_depends_on_roundmvresult(self):
         self.reject_mutation(DIRECTORY / "numeric_value.hthr", "Truncate => option1,",

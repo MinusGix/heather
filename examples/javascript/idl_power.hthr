@@ -1,0 +1,123 @@
+// The upper endpoint 2^64 is just outside unsigned long long.
+// Its binary64 predecessor is 2^64 - 2048. The power wins the tie.
+import self::idl_threshold;
+import self::number_last_residue;
+
+namespace IDLUpper {
+    fn top → Finite(binary64) {
+        JSNumber::normal(binary64, false, fhalf(binary64), 1074 + 12, le_refl(fhalf(binary64)),
+            max_mag_bounds(binary64).left, by omega)
+    }
+
+    theorem value: fval(binary64, top) ≈ Rat::of_nat(2 ^ 64) {
+        have eq: top.mag * 2 ^ 12 = 2 ^ 64 := pow_add(2, 52, 12).symm;
+        rw(-eq);
+        SafeInteger::shifted(top, 12, Refl(), Refl())
+    }
+
+    priv theorem aligned(m: ℕ, lo: fhalf(binary64) <= m, hi: m <= max_mag(binary64), ok: Nat::Even(m)):
+        Finite::Even(binary64, JSNumber::normal(binary64, false, m, 1074 + 12, lo, hi, by omega))
+    {
+        ok
+    }
+
+    theorem even: Finite::Even(binary64, top) {
+        aligned(2 ^ Succ(51), le_refl(fhalf(binary64)), max_mag_bounds(binary64).left, even_pow_two(51))
+    }
+
+    theorem finite: 2 ^ 64 < IntegerRounding::limit {
+        have r: IntegerRounding::Representable(OfNat(2 ^ 64)) := ⟨top, value⟩;
+        IntegerRounding::defined(OfNat(2 ^ 64)).mp(⟨_, IntegerRounding::exact_iff(_).mpr(r)⟩)
+    }
+
+    fn before → ℕ { JSWord::last(11, 11, 0) }
+
+    theorem range: 2 ^ 63 <= before ∧ before < 2 ^ 64 ∧ before + 2 ^ 11 = 2 ^ 64 {
+        have h := JSWord::last_range(11, 11, 0, by omega, pow_two_pos(11));
+        ⟨h.left, h.right.left, h.right.right.trans(plus_zero_right(_))⟩
+    }
+
+    theorem previous: IntegerRounding::Representable(OfNat(before)) {
+        JSWord::band_exact(11, before, range.right.left,
+            JSWord::last_mod(11, 11, 0, by omega, pow_two_pos(11)))
+    }
+
+    priv theorem step(
+        a, b: Finite(binary64), l, u, k: ℕ,
+        x: fval(binary64, a) ≈ Rat::of_nat(l),
+        y: fval(binary64, b) ≈ Rat::of_nat(u),
+        sum: l + 2 ^ k = u,
+        low: 2 ^ (52 + k) <= l,
+        fits: 1074 + k <= binary64.span,
+    ): IntegerRounding::Next(a, b) {
+        have add: Rat::of_nat(l + 2 ^ k) ≈ Rat::of_nat(l) + Rat::of_nat(2 ^ k) :=
+            Rat::of_int_add(OfNat(l), OfNat(2 ^ k));
+        rw(sum) in add;
+        IntegerRounding::adjacent(a, b, k, fits, by linarith(DecimalKey::nat_le(_, _, low), x),
+            by linarith(y, add, x))
+    }
+
+    theorem adjacent(a: Finite(binary64), x: fval(binary64, a) ≈ Rat::of_nat(before)): IntegerRounding::Next(a, top) {
+        step(a, top, before, _, 11, x, value, range.right.right, range.left, by decide)
+    }
+
+    priv theorem midpoint(r, l, high, k, gap: ℕ, below: r + k = high, width: l + gap = high):
+        Rat::of_nat(l) + Rat::of_nat(high) <= Rat::of_nat(r) + Rat::of_nat(r) ↔ k + k <= gap
+    {
+        have a: Rat::of_nat(l + high) ≈ Rat::of_nat(l) + Rat::of_nat(high) :=
+            Rat::of_int_add(OfNat(l), OfNat(high));
+        have b: Rat::of_nat(r + r) ≈ Rat::of_nat(r) + Rat::of_nat(r) :=
+            Rat::of_int_add(OfNat(r), OfNat(r));
+        ⟨
+            λ h => {
+                have le: l + high <= r + r := le_of_not_lt(_, _, λ lt =>
+                    Rat::field.not_lt_of_le((by linarith(a, h, b): Rat::of_nat(l + high) <= Rat::of_nat(r + r)),
+                        DecimalKey::nat_lt(_, _, lt)));
+                by omega
+            },
+            λ h => by linarith(a, b, DecimalKey::nat_le(l + high, r + r, by omega)),
+        ⟩
+    }
+
+    priv theorem boundary(
+        a, b, f: Finite(binary64), r, l, u, k, gap: ℕ,
+        first: fval(binary64, a) ≈ Rat::of_nat(l),
+        last: fval(binary64, b) ≈ Rat::of_nat(u),
+        order: l < u,
+        width: l + gap = u,
+        next: IntegerRounding::Next(a, b),
+        tie: Finite::Even(binary64, b),
+        sum: r + k = u,
+        rounded: SafeInteger::NumberFor(OfNat(r), FFin(f)),
+    ): fval(binary64, f) ≈ Rat::of_nat(u) ↔ k + k <= gap {
+        have ⟨q, x, rule⟩ := rounded;
+        have low: r <= u := { rw(-sum); le_add_l(_, _) };
+        have iff := IntegerRounding::at_upper(a, b, f, q, next,
+            by linarith(first, last, DecimalKey::nat_lt(_, _, order)), tie,
+            by linarith(last, x, DecimalKey::nat_le(_, _, low)), rule);
+        have mid := midpoint(r, l, u, k, gap, sum, width);
+        ⟨
+            λ hit => {
+                have test := iff.mp(by linarith(hit, last));
+                mid.mp(by linarith(first, last, x, test))
+            },
+            λ bound => {
+                have test := mid.mpr(bound);
+                have hit := iff.mpr(by linarith(first, last, x, test));
+                by linarith(hit, last)
+            },
+        ⟩
+    }
+
+    theorem threshold(
+        r, k: ℕ, f: Finite(binary64),
+        sum: r + k = 2 ^ 64,
+        rounded: SafeInteger::NumberFor(OfNat(r), FFin(f)),
+    ): fval(binary64, f) ≈ Rat::of_nat(2 ^ 64) ↔ k <= 1024 {
+        have ⟨a, first⟩ := previous;
+        have iff := boundary(a, top, f, r, before, _, k, _, first, value, range.right.left, range.right.right,
+            adjacent(a, first), even, sum, rounded);
+        have half: 2 ^ 11 = 1024 + 1024 := by decide;
+        ⟨λ hit => { have h := iff.mp(hit); by omega }, λ h => iff.mpr(by omega)⟩
+    }
+}

@@ -1,0 +1,89 @@
+// The low eleven bits decide whether writing back a negative value
+// loses information. One side of the wrap must lie in the binade
+// [2^63, 2^64) or above it, where the spacing is at least 2048.
+import self::idl_behavior;
+
+namespace IDLInteger {
+    priv theorem low(
+        z: ℤ,
+        exact: IntegerRounding::Representable(z), high: 64 <= z.nat_abs().width(),
+    ): 2 ^ 11 ∣ z.nat_abs() {
+        have le: 11 <= IntegerRounding::discarded(z.nat_abs()) := { rw(IntegerRounding::discarded); by omega };
+        dvd_trans(_, _, _, pow_two_pos(_), pow_dvd_pow_of_le(2, _, _, two_positive, le),
+            IntegerRounding::representable_iff(z).mp(exact).right)
+    }
+
+    priv theorem across(a, h: ℕ, p: Succ(a) < h): h <= h + h - 1 - a % (h + h) {
+        rw(mod_of_lt(a, h + h, by omega));
+        by omega
+    }
+
+    priv theorem other_side(a: ℕ, small: Succ(a) < 2 ^ 63): 64 <= BigN::unsigned(64, NegSucc(a)).nat_abs().width() {
+        rw(BigN::unsigned_word);
+        have high: 2 ^ 63 <= BigN::word(64, NegSucc(a)).to_nat() := {
+            rw(BigN::neg_bits, pow_two_succ_add(63));
+            across(a, _, small)
+        };
+        lt_of_not_le(63, _, λ le => lt_irrefl(_, lt_of_lt_of_le(Nat::width_le.mp(le), high)))
+    }
+
+    priv theorem back(z: ℤ, h: 2 ^ 11 ∣ BigN::unsigned(64, z).nat_abs()): 2 ^ 11 ∣ z.nat_abs() {
+        have eq := BigN::narrow(11, 64, by omega, BigN::cast(false, 64, z)).symm.trans(
+            cong_fn(λ b => BitVec::resize(b, 11), BigN::preserves(false, 64, z))
+        ).trans(BigN::narrow(11, 64, by omega, z));
+        JSWord::zero_iff(11, z).mp(eq.symm.trans(JSWord::zero_iff(11, BigN::unsigned(64, z)).mpr(h)))
+    }
+
+    theorem wrapped_negative(a: ℕ, exact: IntegerRounding::Representable(NegSucc(a))):
+        IntegerRounding::Representable(BigN::unsigned(64, NegSucc(a))) ↔ 2 ^ 11 ∣ Succ(a)
+    {
+        ⟨
+            λ h => if small: Succ(a) < 2 ^ 63 {
+                back(NegSucc(a), low(_, h, other_side(a, small)))
+            } else {
+                low(NegSucc(a), exact, lt_of_not_le(63, _, λ le => small(Nat::width_le.mp(le))))
+            },
+            λ zeros => {
+                let z := BigN::unsigned(64, NegSucc(a));
+                have short: z.nat_abs().width() <= 64 := Nat::width_le.mpr(JSWord::small(false, 64, NegSucc(a)));
+                have le: IntegerRounding::discarded(z.nat_abs()) <= 11 := { rw(IntegerRounding::discarded); by omega };
+                have keep := keeps_zeros(false, 64, NegSucc(a), 11, by omega, zeros);
+                IntegerRounding::representable_iff(z).mpr(⟨by omega,
+                    dvd_trans(_, _, _, pow_two_pos(_), pow_dvd_pow_of_le(2, _, _, two_positive, le), keep)⟩)
+            },
+        ⟩
+    }
+
+    fn loses(z: ℤ) → Sort {
+        match z {
+            OfNat(_) => Empty,
+            NegSucc(a) => ¬(2 ^ 11 ∣ Succ(a)),
+        }
+    }
+
+    priv theorem lost(z: ℤ, exact: IntegerRounding::Representable(z)):
+        ¬IntegerRounding::Representable(BigN::unsigned(64, z)) ↔ loses(z)
+    {
+        match z {
+            OfNat(a) => ⟨λ h => h(unsigned_positive(64, a, exact)), λ h => false_elim(h)⟩,
+            NegSucc(a) => {
+                have iff := wrapped_negative(a, exact);
+                ⟨λ h bits => h(iff.mpr(bits)), λ h repr => h(iff.mp(repr))⟩
+            },
+        }
+    }
+
+    theorem loss(t: IDLInteger, n: JSNumber):
+        ¬(t.store(t.reflect(n)) = t.store(n)) ↔ t = IDLUnsignedLongLong ∧ loses(JSWord::integer(n))
+    {
+        have h := lost(JSWord::integer(n), truncation_exact(n));
+        ⟨
+            λ diff => match t {
+                IDLUnsignedLongLong => ⟨Refl(), h.mp(λ exact => diff(retained(IDLUnsignedLongLong, n).mpr(exact)))⟩,
+                IDLLongLong => false_elim(diff(unchanged(IDLLongLong, n, long_long(n)))),
+                _ => false_elim(diff(unchanged(_, n, narrow_exact(_, n, by decide)))),
+            },
+            λ p eq => { rw(p.left) in eq; h.mpr(p.right)(retained(IDLUnsignedLongLong, n).mp(eq)) },
+        ⟩
+    }
+}

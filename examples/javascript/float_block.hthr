@@ -1,0 +1,42 @@
+// Decode an offset into consecutive normal exponent blocks. There is
+// no table of floats to trust, only quotient and remainder by 2^frac.
+import self::float_rank;
+import self::number_data;
+
+namespace FloatIndex {
+    fn Fits(F: Format, base, i: ℕ) → Sort { base + i / fhalf(F) <= F.span }
+
+    theorem limit(
+        F: Format, base, i, blocks: ℕ,
+        room: base + blocks <= F.span,
+        lt: i < blocks * fhalf(F),
+    ): Fits(F, base, i) {
+        rw(mul_comm) in lt;
+        have q := div_lt_of_lt_mul(i, fhalf(F), blocks, lt);
+        rw(Fits);
+        by omega
+    }
+
+    priv theorem below(F: Format, full: F.cut = 0, i: ℕ): fhalf(F) + i % fhalf(F) <= max_mag(F) {
+        have low := mod_lt(i, fhalf(F), fhalf_pos(F));
+        rw(max_mag, full, top_double);
+        by omega
+    }
+
+    fn point(F: Format, base, i: ℕ, full: F.cut = 0, room: Fits(F, base, i)) → Finite(F) {
+        let b := fhalf(F);
+        JSNumber::normal(F, false, b + i % b, base + i / b, le_add_l(_, _), below(F, full, i), room)
+    }
+
+    priv theorem offset(base, i, b: ℕ): (base + i / b) * b + (b + i % b) = base * b + b + i {
+        rw(add_mul_distr);
+        have eq := div_mul_add_mod(i, b);
+        by omega
+    }
+
+    theorem position(F: Format, base, i: ℕ, full: F.cut = 0, room: Fits(F, base, i)):
+        slot(F, point(F, base, i, full, room)) = base * fhalf(F) + fhalf(F) + i
+    {
+        offset(base, i, fhalf(F))
+    }
+}

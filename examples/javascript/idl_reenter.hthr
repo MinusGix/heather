@@ -1,0 +1,92 @@
+// A positive IDL value r one word minus k returns to the same Number
+// on a second trip, except when it rounds up to the end of the period.
+import self::idl_power;
+import self::idl_wide;
+
+namespace IDLUpper {
+    theorem period(w: ℕ): BigN::unsigned(w, OfNat(2 ^ w)) = 0 {
+        rw(BigN::unsigned_word, BigN::word, BitVec::to_nat_of_nat_mod, mod_self(_, pow_two_pos(w)));
+        Refl()
+    }
+
+    fn again(n: JSNumber) → JSNumber { IDLUnsignedLongLong.reflect(n) }
+
+    theorem hit: again(IDLInteger::to_js(OfNat(2 ^ 64))) = JSNumber::zero(false) {
+        have exact := IntegerRounding::exact_iff(OfNat(2 ^ 64)).mpr(⟨top, value⟩);
+        have e := JSWord::from_integral(_, _, exact);
+        have eq := cong_fn(λ z => BigN::unsigned(64, z), e);
+        cong_fn(IDLInteger::to_js, eq.trans(period(64))).trans(JSWord::positive_zero)
+    }
+
+    theorem distinct: ¬(IDLInteger::to_js(OfNat(2 ^ 64)) = JSNumber::zero(false)) {
+        λ bad => {
+            have exact := IntegerRounding::exact_iff(OfNat(2 ^ 64)).mpr(⟨top, value⟩);
+            have e := JSWord::from_integral(_, _, exact);
+            have eq: OfNat(2 ^ 64) = OfNat(0) := e.symm.trans(cong_fn(JSWord::integer, bad));
+            have zero := Int::of_nat_inj(_, _, eq);
+            have pos := pow_two_pos(64);
+            rw(zero) in pos;
+            lt_irrefl(0, pos)
+        }
+    }
+
+    priv theorem fixed(
+        f: Finite(binary64), m: ℤ,
+        positive: 0 < m,
+        real: fval(binary64, f) ≈ Rat::of_int(m),
+    ): FFin(f) = IDLInteger::to_js(m) {
+        have h := JSRound::keep(f, m, real);
+        rw(JSRound::signed) in h;
+        if zero: m = 0 {
+            rw(zero) in positive;
+            false_elim(Int::lt_irrefl_raw(0, positive))
+        } else {
+            h
+        }
+    }
+
+    priv theorem bounds(
+        f, b: Finite(binary64), r, u: ℕ, m: ℤ,
+        small: r <= u,
+        pos: 0 < r,
+        end: fval(binary64, b) ≈ Rat::of_nat(u),
+        rounded: SafeInteger::NumberFor(OfNat(r), FFin(f)),
+        real: fval(binary64, f) ≈ Rat::of_int(m),
+    ): 0 < m ∧ m <= OfNat(u) {
+        have ⟨q, x, rule⟩ := rounded;
+        have low := SafeInteger::rounded_above(f, JSNumber::unit, Rat::of_nat(r), Rat::of_nat(1), q,
+            JSNumber::unit_value, DecimalKey::nat_le(1, r, pos), x, rule);
+        have high := IntegerRounding::at_most(f, b, q, by linarith(x, end, DecimalKey::nat_le(r, u, small)), rule);
+        ⟨Rat::lt_of_of_int_lt(0, m, by linarith(real, low, DecimalKey::nat_lt(0, 1, by decide))),
+            Int::le_of_not_lt_raw(OfNat(u), m, λ gt =>
+                Rat::field.lt_irrefl(q, by linarith(Rat::of_int_lt(_, _, gt), real, end, high)))⟩
+    }
+
+    theorem classify(
+        f: Finite(binary64), r, k: ℕ,
+        pos: 0 < r,
+        sum: r + k = 2 ^ 64,
+        rounded: SafeInteger::NumberFor(OfNat(r), FFin(f)),
+    ): (k <= 1024 → FFin(f) = IDLInteger::to_js(OfNat(2 ^ 64))) ∧ (1024 < k → again(FFin(f)) = FFin(f)) {
+        have ⟨m, real⟩ := IntegerRounding::integral(OfNat(r), f, rounded);
+        have low: r <= 2 ^ 64 := { rw(-sum); le_add_l(_, _) };
+        have ⟨p, h⟩ := bounds(f, top, r, _, m, low, pos, value, rounded, real);
+        have keep := fixed(f, m, p, real);
+        have test := threshold(r, k, f, sum, rounded);
+        ⟨
+            λ near => keep.trans(cong_fn(IDLInteger::to_js,
+                Rat::of_int_inj(m, OfNat(2 ^ 64), Rat::field.trans(Rat::field.symm(real), test.mpr(near))))),
+            λ far => {
+                have strict: m < OfNat(2 ^ 64) := Int::lt_of_not_le(_, _, λ ge => {
+                    have e := Int::le_antisym_raw(_, _, h, ge);
+                    rw(e) in real;
+                    lt_irrefl(1024, le_trans(far, test.mp(real)))
+                });
+                have exact := JSNumber::integral_iff(f, m).mpr(real);
+                have eq := JSWord::from_integral(FFin(f), m, exact);
+                have ok := BigN::unsigned_range(64, m).mpr(⟨by linarith(p), strict⟩);
+                cong_fn(IDLInteger::to_js, cong_fn(λ z => BigN::unsigned(64, z), eq).trans(ok)).trans(keep.symm)
+            },
+        ⟩
+    }
+}

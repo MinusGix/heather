@@ -1,0 +1,74 @@
+// As a set of binary64 values the exceptional inputs form exactly
+// the interval (-1025, -1]. NaNs and infinities are fixed after one trip.
+import self::idl_stability;
+
+namespace IDLUpper {
+    theorem negative_band(z: ℤ): small(z) ↔ -OfNat(1024) <= z ∧ z < 0 {
+        match z {
+            OfNat(n) => ⟨λ h => false_elim(h), λ h => Int::not_lt_of_le_raw(0, _, zero_le_of_nat(n), h.right)⟩,
+            NegSucc(n) => ⟨λ h => ⟨Int::neg_of_nat_le_negsucc(1024, n, h), negsucc_lt_ofnat(n, 0)⟩,
+                λ h => bv_negative_bound(1024, n, h.left)⟩,
+        }
+    }
+
+    theorem band(q: ℚ, l: ℤ): l <= JSIndex::truncate(q) ∧ JSIndex::truncate(q) < 0 ↔ Rat::of_int(l) - 1 < q ∧ q <= -1 {
+        ⟨
+            λ ok => {
+                have gap := JSRound::gap(_, 0, ok.right);
+                have neg: q < 0 := by linarith(gap, JSRound::truncate_close(q).right);
+                have lo := Rat::of_int_le(l, _, ok.left);
+                rw(JSRound::truncate_neg(q, neg)) in gap;
+                ⟨by linarith(lo, JSRound::truncate_close(q).left),
+                    by linarith(gap, JSRound::ceiling(q).right)⟩
+            },
+            λ h => {
+                have neg: q < 0 := by linarith(h.right);
+                rw(JSRound::truncate_neg(q, neg));
+                have c := JSRound::ceiling(q);
+                ⟨Int::le_of_not_lt_raw(_, _, λ lt =>
+                    Rat::field.lt_irrefl(q, by linarith(h.left, c.right, JSRound::gap(_, l, lt)))),
+                    Rat::lt_of_of_int_lt(_, 0, by linarith(c.left, h.right))⟩
+            },
+        ⟩
+    }
+
+    theorem trunc(f: Finite(binary64)): JSWord::integer(FFin(f)) = JSIndex::truncate(fval(binary64, f)) {
+        rw(JSWord::integer, JSNumber::integer_or_infinity);
+        if z: f.mag == 0 { JSIndex::exact(_, 0, JSRound::mag_zero(f, z)).symm } else { Refl() }
+    }
+
+    fn exceptional(n: JSNumber) → Sort {
+        match n {
+            FFin(f) => -1025 < fval(binary64, f) ∧ fval(binary64, f) <= -1,
+            _ => Empty,
+        }
+    }
+
+    theorem interval(n: JSNumber): small(JSWord::integer(n)) ↔ exceptional(n) {
+        match n {
+            FFin(f) => {
+                rw(trunc);
+                have low: Rat::of_int(-OfNat(1024)) - 1 ≈ -1025 := by decide;
+                have both := band(fval(binary64, f), -OfNat(1024));
+                have neg := negative_band(JSIndex::truncate(fval(binary64, f)));
+                ⟨
+                    λ h => {
+                        have b := both.mp(neg.mp(h));
+                        ⟨by linarith(low, b.left), b.right⟩
+                    },
+                    λ b => neg.mpr(both.mpr(⟨by linarith(low, b.left), b.right⟩)),
+                ⟩
+            },
+            _ => ⟨λ h => h, λ h => h⟩,
+        }
+    }
+}
+
+theorem IDLInteger::exceptional(t: IDLInteger, n: JSNumber):
+    ¬(t.reflect(t.reflect(n)) = t.reflect(n)) ↔ t = IDLUnsignedLongLong ∧ IDLUpper::exceptional(n)
+{
+    have diff := IDLInteger::changes(t, n);
+    have iff := IDLUpper::interval(n);
+    ⟨λ h => { have q := diff.mp(h); ⟨q.left, iff.mp(q.right)⟩ },
+        λ h => diff.mpr(⟨h.left, iff.mpr(h.right)⟩)⟩
+}

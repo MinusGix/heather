@@ -1,0 +1,64 @@
+// From 1 inclusive to 1025 exclusive there are ten full exponent
+// blocks followed by the first 1/1024 of the next block.
+import self::float_block;
+import std::num::pow2;
+
+namespace IDLSpan {
+    fn size → ℕ { 10 * 2 ^ 52 + 2 ^ 42 }
+
+    fn first → ℕ { 1022 * fhalf(binary64) + fhalf(binary64) }
+
+    priv theorem short: 2 ^ 42 < fhalf(binary64) { Nat::pow_two_lt_mono(42, 52, by omega) }
+
+    priv theorem portion(h, slice: ℕ, small: slice < h): 10 * h + slice < 11 * h {
+        have eq: 11 * h = h + 10 * h := mul_succ_left(10, h);
+        by omega
+    }
+
+    theorem room(i: ℕ, lt: i < size): FloatIndex::Fits(binary64, 1022, i) {
+        FloatIndex::limit(binary64, 1022, i, 11, by decide, lt_trans(lt, portion(_, _, short)))
+    }
+
+    priv theorem fits(F: Format, full: F.cut = 0, n: ℕ, bound: n < fhalf(F)): fhalf(F) + n <= max_mag(F) {
+        rw(max_mag, full, top_double);
+        by omega
+    }
+
+    fn stop → Finite(binary64) {
+        JSNumber::normal(binary64, false, fhalf(binary64) + 2 ^ 42, 1032, le_add_l(_, _),
+            fits(binary64, Refl(), _, short), by decide)
+    }
+
+    priv theorem span(base, count, width, tail: ℕ):
+        (base + count) * width + (width + tail) = base * width + width + (count * width + tail)
+    {
+        rw(add_mul_distr);
+        by omega
+    }
+
+    theorem start: FloatIndex::slot(binary64, JSNumber::unit) = first { Refl() }
+
+    theorem finish: FloatIndex::slot(binary64, stop) = first + size {
+        span(1022, 10, fhalf(binary64), 2 ^ 42)
+    }
+
+    priv theorem ratio(m, n, k: ℕ, eq: m = n * 2 ^ Succ(k)):
+        Dyadic::mk(OfNat(m), NegSucc(k)).to_rat() ≈ Rat::of_nat(n)
+    {
+        have den := pred_recover(2 ^ Succ(k), pow_two_pos(Succ(k)));
+        have e: (m * 1) * 1 = n * Succ((2 ^ Succ(k)).pred()) := { rw(den, Int::times_one, Int::times_one); eq };
+        cong_fn(OfNat, e)
+    }
+
+    priv theorem shifted(k, e: ℕ): 2 ^ (k + e) + 2 ^ e = (2 ^ k + 1) * 2 ^ e {
+        rw(pow_add, add_mul_distr, mul_left_one);
+        Refl()
+    }
+
+    theorem end_value: fval(binary64, stop) ≈ Rat::of_nat(1025) {
+        have e: fdyadic(binary64, stop) = Dyadic::mk(OfNat(fhalf(binary64) + 2 ^ 42), NegSucc(41)) := Refl();
+        have base: 2 ^ 10 + 1 = 1025 := by decide;
+        rw(fval, e);
+        ratio(_, _, 41, shifted(10, 42).trans(cong_fn(λ n => n * 2 ^ 42, base)))
+    }
+}

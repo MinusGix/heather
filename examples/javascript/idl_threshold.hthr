@@ -1,0 +1,51 @@
+// The last gap below a power of two has an even upper endpoint.
+// Characterize ties there independently of the integer conversion code.
+import self::adjacent_rounding;
+
+namespace IntegerRounding {
+    theorem at_most(
+        f, b: Finite(binary64), q: Rat,
+        bound: q <= fval(binary64, b),
+        h: RoundsTo(binary64, NearestEven, q, FFin(f)),
+    ): fval(binary64, f) <= fval(binary64, b) {
+        rounds_le(binary64, NearestEven, q, fval(binary64, b), bound,
+            FFin(f), FFin(b), h, rounds_exact(binary64, NearestEven, b))
+    }
+
+    theorem at_upper(
+        a, b, f: Finite(binary64), q: Rat,
+        step: Next(a, b),
+        order: fval(binary64, a) < fval(binary64, b),
+        even: Finite::Even(binary64, b),
+        bound: q <= fval(binary64, b),
+        h: RoundsTo(binary64, NearestEven, q, FFin(f)),
+    ): fval(binary64, f) ≈ fval(binary64, b) ↔ fval(binary64, a) + fval(binary64, b) <= q + q {
+        ⟨
+            λ hit => {
+                have above: fval(binary64, a) <= q := Rat::field.le_of_not_lt(λ lt =>
+                    Rat::field.lt_irrefl(q, by linarith(hit, order,
+                        at_most(f, a, q, by linarith(lt), h), lt)));
+                have near := h.left.left(a);
+                have first := dist_below(binary64, q, a, above);
+                have last := dist_above(binary64, q, f, by linarith(bound, hit));
+                by linarith(near, first, last, hit)
+            },
+            λ mid => {
+                have best: Round::Nearest(binary64, q, b) := λ g =>
+                    if gt: fval(binary64, a) < fval(binary64, g) {
+                        have far := step(g, gt);
+                        SafeInteger::left(_, _, q, far, by linarith(bound, far))
+                    } else {
+                        have back := Rat::field.le_of_not_lt(gt);
+                        SafeInteger::right(_, _, q, by linarith(back, order), by linarith(back, mid))
+                    };
+                have other: RoundsTo(binary64, NearestEven, q, FFin(b)) :=
+                    ⟨⟨best, λ _ _ => Inr(even)⟩, h.right⟩;
+                have le: q <= q := Rat::field.le_of_same(Rat::field.refl(q));
+                float_le_antisymm(binary64, FFin(f), FFin(b),
+                    rounds_le(binary64, NearestEven, q, q, le, FFin(f), FFin(b), h, other),
+                    rounds_le(binary64, NearestEven, q, q, le, FFin(b), FFin(f), other, h))
+            },
+        ⟩
+    }
+}

@@ -1,0 +1,81 @@
+// Classify repeated conversion and readback. Compare the actual Number
+// values including zero signs. Every orbit is stationary by the second step.
+import self::idl_unsigned;
+
+namespace IDLInteger {
+    theorem other(
+        t: IDLInteger, n: JSNumber,
+        diff: ¬(t = IDLUnsignedLongLong),
+    ): t.reflect(t.reflect(n)) = t.reflect(n) {
+        have exact: Number(t.reflect(n)).integral_number() = Some(t.store(n)) :=
+            match t {
+                IDLLongLong => long_long(n),
+                IDLUnsignedLongLong => false_elim(diff(Refl())),
+                _ => narrow_exact(_, n, by decide),
+            };
+        cong_fn(to_js, unchanged(t, n, exact))
+    }
+
+    fn crosses(t: IDLInteger, n: JSNumber) → Sort {
+        t = IDLUnsignedLongLong ∧ IDLUpper::small(JSWord::integer(n))
+    }
+
+    theorem jump(t: IDLInteger, n: JSNumber, h: t.crosses(n)):
+        t.reflect(n) = to_js(OfNat(2 ^ 64)) ∧ t.reflect(t.reflect(n)) = JSNumber::zero(false)
+    {
+        rw(h.left);
+        have first := IDLUpper::result(n).left(h.right);
+        ⟨first, cong_fn(IDLUpper::again, first).trans(IDLUpper::hit)⟩
+    }
+
+    theorem stays(t: IDLInteger, n: JSNumber, h: ¬t.crosses(n)): t.reflect(t.reflect(n)) = t.reflect(n) {
+        match t {
+            IDLUnsignedLongLong => IDLUpper::result(n).right(λ small => h(⟨Refl(), small⟩)),
+            _ => other(_, n, by ground),
+        }
+    }
+
+    theorem changes(t: IDLInteger, n: JSNumber): ¬(t.reflect(t.reflect(n)) = t.reflect(n)) ↔ t.crosses(n) {
+        ⟨
+            λ diff => {
+                match t {
+                    IDLUnsignedLongLong => {
+                        have small: IDLUpper::small(JSWord::integer(n)) := {
+                            match eq: JSWord::integer(n) {
+                                OfNat(k) => false_elim(diff(IDLUpper::result(n).right(λ h => {
+                                    rw(eq) in h;
+                                    false_elim(h)
+                                }))),
+                                NegSucc(k) => if near: Succ(k) <= 1024 {
+                                    near
+                                } else {
+                                    false_elim(diff(IDLUpper::result(n).right(λ h => { rw(eq) in h; near(h) })))
+                                },
+                            }
+                        };
+                        ⟨Refl(), small⟩
+                    },
+                    _ => false_elim(diff(other(_, n, by ground))),
+                }
+            },
+            λ h eq => {
+                have pair := jump(t, n, h);
+                IDLUpper::distinct(pair.left.symm.trans(eq.symm).trans(pair.right))
+            },
+        ⟩
+    }
+
+    theorem zero(t: IDLInteger): t.reflect(JSNumber::zero(false)) = JSNumber::zero(false) {
+        cong_fn(to_js, BigN::cast_zero(t.signed(), t.width())).trans(JSWord::positive_zero)
+    }
+
+    theorem twice(t: IDLInteger, n: JSNumber): t.reflect(t.reflect(t.reflect(n))) = t.reflect(t.reflect(n)) {
+        if eq: t.reflect(t.reflect(n)) = t.reflect(n) {
+            cong_fn(λ v => t.reflect(v), eq)
+        } else {
+            have z := jump(t, n, changes(t, n).mp(eq)).right;
+            rw(z);
+            zero(t)
+        }
+    }
+}

@@ -43,6 +43,9 @@ The [URLSearchParams example](javascript-url.md) follows those values
 through Web IDL argument conversion, list updates and stable sorting.
 The [URL writers](javascript-url-encoding.md) explain why serializing the
 query preserves the list exactly and where opaque paths lose information.
+The [integer conversion example](javascript-web-integers.md) counts the
+binary64 inputs for which feeding a Web IDL getter's result back changes
+the Number. It also detects changes hidden by rounding.
 Web standards are counted separately from the ECMAScript algorithms.
 For nine read-only operators the importer also generates an expression
 tree, an interpreter and a proof that we can rewrite inside each operator. A small

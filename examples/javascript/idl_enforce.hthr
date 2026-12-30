@@ -1,0 +1,83 @@
+// EnforceRange truncates before checking, so the two endpoints are open
+// and lie one unit beyond the bounds. In particular, -0.9 is a valid octet.
+import self::idl_clamp;
+import self::idl_words;
+
+namespace IDLInteger {
+    fn window(t: IDLInteger, q: ℚ) → Sort {
+        Rat::of_int(t.lower()) - 1 < q ∧ q < Rat::of_int(t.upper()) + 1
+    }
+
+    theorem inside(t: IDLInteger, q: ℚ):
+        t.window(q) ↔ t.lower() <= JSIndex::truncate(q) ∧ JSIndex::truncate(q) <= t.upper()
+    {
+        let l := t.lower();
+        let u := t.upper();
+        have lo := Rat::of_int_le(l, 0, zero_in_range(t).left);
+        have hi := Rat::of_int_le(0, u, zero_in_range(t).right);
+        ⟨
+            λ h => {
+                if neg: q < 0 {
+                    rw(JSRound::truncate_neg(q, neg));
+                    have c := JSRound::ceiling(q);
+                    ⟨Int::le_of_not_lt_raw(_, _, λ lt =>
+                        Rat::field.lt_irrefl(q, by linarith(h.left, c.right, JSRound::gap(_, l, lt)))),
+                        Int::le_of_not_lt_raw(_, _, λ lt =>
+                            Rat::field.lt_irrefl(q, by linarith(neg, c.left, hi, JSRound::gap(u, _, lt))))⟩
+                } else {
+                    have nonneg := Rat::field.le_of_not_lt(neg);
+                    rw(JSRound::truncate_nonneg(q, nonneg));
+                    have c := JSRound::interval(q);
+                    ⟨Int::le_of_not_lt_raw(_, _, λ lt =>
+                        Rat::field.lt_irrefl(q, by linarith(nonneg, c.right, lo, JSRound::gap(_, l, lt)))),
+                        Int::le_of_not_lt_raw(_, _, λ lt =>
+                            Rat::field.lt_irrefl(q, by linarith(h.right, c.left, JSRound::gap(u, _, lt))))⟩
+                }
+            },
+            λ h => {
+                have c := JSRound::truncate_close(q);
+                ⟨by linarith(c.left, Rat::of_int_le(l, _, h.left)),
+                    by linarith(c.right, Rat::of_int_le(_, u, h.right))⟩
+            },
+        ⟩
+    }
+
+    theorem accepted(t: IDLInteger, q: ℚ):
+        t.finite(EnforceRange, q) = (if t.window(q) { Some(JSIndex::truncate(q)) } else { None })
+    {
+        let z := JSIndex::truncate(q);
+        rw(finite, truncate);
+        if outside: z < t.lower() ∨ t.upper() < z {
+            have no: ¬t.window(q) := λ h => {
+                have b := inside(t, q).mp(h);
+                by ground(outside, Int::not_lt_of_le_raw(_, _, b.left), Int::not_lt_of_le_raw(_, _, b.right))
+            };
+            if h: t.window(q) { false_elim(no(h)) } else { Refl() }
+        } else {
+            have yes := inside(t, q).mpr(⟨Int::le_of_not_lt_raw(_, _, by ground(outside)),
+                Int::le_of_not_lt_raw(_, _, by ground(outside))⟩);
+            if h: t.window(q) { Refl() } else { false_elim(h(yes)) }
+        }
+    }
+
+    theorem enforce(t: IDLInteger, f: Finite(binary64)):
+        t.convert(EnforceRange, FFin(f)) = (if t.window(fval(binary64, f)) {
+            Some(JSIndex::truncate(fval(binary64, f)))
+        } else {
+            None
+        })
+    {
+        let q := fval(binary64, f);
+        rw(convert);
+        if z: f.mag == 0 {
+            have e := JSIndex::exact(q, 0, JSRound::mag_zero(f, z));
+            have ok := inside(t, q);
+            rw(e) in ok;
+            have yes := ok.mpr(zero_in_range(t));
+            rw(e);
+            if h: t.window(q) { Refl() } else { false_elim(h(yes)) }
+        } else {
+            accepted(t, q)
+        }
+    }
+}

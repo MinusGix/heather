@@ -1,0 +1,61 @@
+// A change can be invisible from JavaScript. Ask separately whether
+// the very same IDL integer is stored after reading the Number back.
+import self::idl_stability;
+
+namespace IDLInteger {
+    priv theorem fixed(
+        s: Bool, w: ℕ, z: ℤ,
+        width: w <= 971,
+        in_range: BigN::cast(s, w, z) = z,
+        keep: BigN::cast(s, w, JSWord::rounded(z)) = z,
+    ): IntegerRounding::Representable(z) {
+        have bits := BigN::preserves(s, w, JSWord::rounded(z)).symm.trans(cong_fn(λ m => BigN::word(w, m), keep));
+        match JSWord::exact_or_zero(w, z, width).mp(bits) {
+            Inl(exact) => exact,
+            Inr(multiple) => {
+                have zero: z = 0 := {
+                    have low := JSWord::zero_iff(w, z).mpr(multiple);
+                    have eq: BigN::cast(s, w, z) = BigN::cast(s, w, 0) := {
+                        rw(BigN::view, low);
+                        BigN::view(s, w, 0).symm
+                    };
+                    in_range.symm.trans(eq).trans(BigN::cast_zero(s, w))
+                };
+                rw(zero);
+                SafeInteger::represent(0, le_of_lt(pow_two_pos(53)))
+            },
+        }
+    }
+
+    theorem retained(t: IDLInteger, n: JSNumber):
+        t.store(t.reflect(n)) = t.store(n) ↔ IntegerRounding::Representable(t.store(n))
+    {
+        have width: t.width() <= 971 := match t {
+            _ => by decide,
+        };
+        have stable :=
+            BigN::collapse(t.signed(), t.signed(), t.width(), t.width(), le_refl(t.width()), JSWord::integer(n));
+        ⟨λ h => fixed(t.signed(), t.width(), t.store(n), width, stable, h),
+            λ h => unchanged(t, n, IntegerRounding::exact_iff(_).mpr(h))⟩
+    }
+
+    theorem stored_twice(t: IDLInteger, n: JSNumber): t.store(t.reflect(t.reflect(n))) = t.store(t.reflect(n)) {
+        if eq: t.reflect(t.reflect(n)) = t.reflect(n) {
+            cong_fn(λ x => t.store(x), eq)
+        } else {
+            have cross := changes(t, n).mp(eq);
+            have h := jump(t, n, cross);
+            rw(h.right, h.left, cross.left);
+            have exact := IntegerRounding::exact_iff(OfNat(2 ^ 64)).mpr(⟨IDLUpper::top, IDLUpper::value⟩);
+            have e := JSWord::from_integral(_, _, exact);
+            have b := cong_fn(λ z => BigN::unsigned(64, z), e);
+            BigN::cast_zero(false, 64).trans(b.trans(IDLUpper::period(64)).symm)
+        }
+    }
+
+    theorem second_exact(t: IDLInteger, n: JSNumber):
+        Number(t.reflect(t.reflect(n))).integral_number() = Some(t.store(t.reflect(n)))
+    {
+        IntegerRounding::exact_iff(_).mpr(retained(t, t.reflect(n)).mp(stored_twice(t, n)))
+    }
+}

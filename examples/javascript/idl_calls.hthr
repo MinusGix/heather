@@ -1,0 +1,73 @@
+// Observable equivalences. Coercion may allocate, mutate state or throw.
+// These compare the entire run from an arbitrary initial state.
+import self::idl_enforce;
+
+namespace IDLInteger {
+    fn finish<S>(vm: Calls<S>, result: Option<ℤ>) → Eval<S, ℤ> {
+        match result {
+            Some(z) => Eval::pure(z),
+            None => vm.ops.error(TypeError),
+        }
+    }
+
+    theorem thrown<S>(
+        vm: Calls<S>, sym: ℕ, p: NumericText::Policy, t: IDLInteger, m: IDLMode, x, e: Value, s, last: S,
+        fail: vm.to_number(sym, p, x).run(s) = (Err(e), last),
+    ): vm.web_integer(sym, p, t, m, x).run(s) = (Err(e), last) {
+        rw(Calls::web_integer, Eval::bind, fail);
+        Refl()
+    }
+
+    theorem enforced<S>(
+        vm: Calls<S>, sym: ℕ, p: NumericText::Policy, t: IDLInteger, x: Value, s, last: S, f: Finite(binary64),
+        ok: vm.to_number(sym, p, x).run(s) = (Ok(FFin(f)), last),
+    ):
+        vm.web_integer(sym, p, t, EnforceRange, x).run(s) =
+        (if t.window(fval(binary64, f)) {
+            (Ok(JSIndex::truncate(fval(binary64, f))), last)
+        } else {
+            vm.ops.error(TypeError).run(last)
+        })
+    {
+        rw(Calls::web_integer, Eval::bind, ok, enforce(t, f));
+        if h: t.window(fval(binary64, f)) { Refl() } else { Refl() }
+    }
+
+    theorem total<S>(
+        vm: Calls<S>, sym: ℕ, p: NumericText::Policy, t: IDLInteger, m: IDLMode, x: Value, s: S, k: JSNumber → ℤ,
+        h: ∀ n: JSNumber, t.convert(m, n) = Some(k(n)),
+    ): vm.web_integer(sym, p, t, m, x).run(s) = vm.to_number(sym, p, x).map(k).run(s) {
+        Eval::then_eq(vm.to_number(sym, p, x), λ n => finish(vm, t.convert(m, n)), λ n => Eval::pure(k(n)), s,
+            λ n last => { rw(h(n)); Refl() })
+    }
+
+    theorem readback<S>(
+        vm: Calls<S>, sym: ℕ, p: NumericText::Policy, t: IDLInteger, m: IDLMode, x: Value, s: S, k: JSNumber → ℤ,
+        op: JSNumber → JSNumber,
+        h: ∀ n: JSNumber, t.convert(m, n) = Some(k(n)),
+        same: ∀ n: JSNumber, op(n) = to_js(k(n)),
+    ): vm.web_integer(sym, p, t, m, x).map(to_js).run(s) = vm.to_number(sym, p, x).map(op).run(s) {
+        let a := vm.to_number(sym, p, x);
+        have result := total(vm, sym, p, t, m, x, s, k, h);
+        apply Eq::trans(Eval::map_eq(vm.web_integer(sym, p, t, m, x), a.map(k), to_js, s, result));
+        apply Eq::trans(Eval::map_map(a, k, to_js, s));
+        Eval::then_eq(a, λ n => Eval::pure(to_js(k(n))), λ n => Eval::pure(op(n)), s,
+            λ n last => cong_fn(λ z => (Ok(z), last), same(n).symm))
+    }
+
+    theorem as_byte<S>(vm: Calls<S>, sym: ℕ, p: NumericText::Policy, x: Value, s: S):
+        vm.web_integer(sym, p, IDLOctet, Clamp, x).map(to_js).run(s) = vm.to_uint8_clamp(sym, p, x).run(s)
+    {
+        readback(vm, sym, p, IDLOctet, Clamp, x, s, JSRound::byte, JSNumber::to_uint8_clamp, octet, JSRound::to_uint8_clamp)
+    }
+
+    theorem as_word<S>(vm: Calls<S>, sym: ℕ, p: NumericText::Policy, t: IDLInteger, x: Value, s: S):
+        vm.web_integer(sym, p, t, Wrap, x).map(to_js).run(s) =
+        vm.to_number(sym, p, x).map(λ n => JSWord::narrow(t.signed(), t.width(), n)).run(s)
+    {
+        readback(vm, sym, p, t, Wrap, x, s,
+            λ n => BigN::cast(t.signed(), t.width(), JSWord::integer(n)),
+            λ n => JSWord::narrow(t.signed(), t.width(), n), λ n => wrapping(t, n),
+            λ n => JSWord::result(t.signed(), t.width(), n))
+    }
+}

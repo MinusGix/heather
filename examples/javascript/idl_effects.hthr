@@ -1,0 +1,60 @@
+// Refine six Web IDL call sites to their generated ECMA-262 counterparts.
+// The whole result matters, including an abrupt completion during ToNumber.
+import self::idl_exact;
+import self::number_width;
+
+namespace IDLInteger {
+    theorem byte_wrap<S>(vm: Calls<S>, sym: ℕ, p: NumericText::Policy, x: Value, s: S):
+        vm.web_integer(sym, p, IDLByte, Wrap, x).map(to_js).run(s) = vm.to_int8(sym, p, x).run(s)
+    {
+        as_word(vm, sym, p, IDLByte, x, s)
+    }
+
+    theorem octet_wrap<S>(vm: Calls<S>, sym: ℕ, p: NumericText::Policy, x: Value, s: S):
+        vm.web_integer(sym, p, IDLOctet, Wrap, x).map(to_js).run(s) = vm.to_uint8(sym, p, x).run(s)
+    {
+        as_word(vm, sym, p, IDLOctet, x, s)
+    }
+
+    theorem short_wrap<S>(vm: Calls<S>, sym: ℕ, p: NumericText::Policy, x: Value, s: S):
+        vm.web_integer(sym, p, IDLShort, Wrap, x).map(to_js).run(s) = vm.to_int16(sym, p, x).run(s)
+    {
+        as_word(vm, sym, p, IDLShort, x, s)
+    }
+
+    theorem unsigned_short_wrap<S>(vm: Calls<S>, sym: ℕ, p: NumericText::Policy, x: Value, s: S):
+        vm.web_integer(sym, p, IDLUnsignedShort, Wrap, x).map(to_js).run(s) = vm.to_uint16(sym, p, x).run(s)
+    {
+        as_word(vm, sym, p, IDLUnsignedShort, x, s)
+    }
+
+    theorem long_wrap<S>(vm: Calls<S>, sym: ℕ, p: NumericText::Policy, x: Value, s: S):
+        vm.web_integer(sym, p, IDLLong, Wrap, x).map(to_js).run(s) = vm.to_int32(sym, p, x).run(s)
+    {
+        as_word(vm, sym, p, IDLLong, x, s)
+    }
+
+    theorem unsigned_long_wrap<S>(vm: Calls<S>, sym: ℕ, p: NumericText::Policy, x: Value, s: S):
+        vm.web_integer(sym, p, IDLUnsignedLong, Wrap, x).map(to_js).run(s) = vm.to_uint32(sym, p, x).run(s)
+    {
+        as_word(vm, sym, p, IDLUnsignedLong, x, s)
+    }
+
+    theorem nonfinite<S>(
+        vm: Calls<S>, sym: ℕ, p: NumericText::Policy, t: IDLInteger, x: Value, s, last: S, n: JSNumber,
+        ok: vm.to_number(sym, p, x).run(s) = (Ok(n), last),
+        outside: ∀ f: Finite(binary64), ¬(n = FFin(f)),
+    ): vm.web_integer(sym, p, t, EnforceRange, x).run(s) = vm.ops.error(TypeError).run(last) {
+        rw(Calls::web_integer, Eval::bind, ok);
+        match n {
+            FFin(f) => false_elim(outside(f, Refl())),
+            _ => Refl(),
+        }
+    }
+
+    theorem apply_number<S>(
+        vm: Calls<S>, sym: ℕ, p: NumericText::Policy, t: IDLInteger, m: IDLMode, n: JSNumber, s: S,
+    ): vm.web_integer(sym, p, t, m, Number(n)).run(s) = finish(vm, t.convert(m, n)).run(s) {
+        Refl()
+    }
+}

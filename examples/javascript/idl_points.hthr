@@ -1,0 +1,54 @@
+// Relate the exception interval on rational values to consecutive
+// slots of the nonnegative half of binary64, after flipping the sign.
+import self::idl_span;
+import self::idl_exceptions;
+import self::rounding_zero;
+
+namespace FloatIndex {
+    theorem below_value(
+        F: Format, x, y: Finite(F),
+        sx: x.sign = false, sy: y.sign = false,
+    ): fval(F, x) < fval(F, y) ↔ slot(F, x) < slot(F, y) {
+        ⟨
+            λ lt => if h: slot(F, x) < slot(F, y) {
+                h
+            } else {
+                false_elim(Rat::field.not_lt_of_le(order(F, y, x, sy, sx).mpr(le_of_not_lt(_, _, h)), lt))
+            },
+            λ lt => increasing(F, x, y, sx, sy, lt),
+        ⟩
+    }
+}
+
+namespace IDLSpan {
+    fn inside(f: Finite(binary64)) → Sort {
+        first <= FloatIndex::slot(binary64, f) ∧ FloatIndex::slot(binary64, f) < first + size
+    }
+
+    priv theorem negate(
+        x, y, a, b: ℚ,
+        lo: a ≈ 1, hi: b ≈ Rat::of_nat(1025),
+        opp: y ≈ -x,
+    ): -1025 < x ∧ x <= -1 ↔ a <= y ∧ y < b {
+        have e: Rat::of_nat(1025) ≈ 1025 := by decide;
+        ⟨λ h => ⟨by linarith(h.right, lo, opp), by linarith(h.left, hi, opp, e)⟩,
+            λ h => ⟨by linarith(h.right, hi, opp, e), by linarith(h.left, lo, opp)⟩⟩
+    }
+
+    theorem within(f: Finite(binary64), sign: f.sign = true): IDLUpper::exceptional(FFin(f)) ↔ inside(f) {
+        let g := Finite::neg(binary64, f);
+        have pos: (! f.sign) = false := by ground(sign);
+        have lo := FloatIndex::order(binary64, JSNumber::unit, g, Refl(), pos);
+        have hi := FloatIndex::below_value(binary64, g, stop, pos, Refl());
+        have eq := negate(_, _, _, _, JSNumber::unit_value, end_value, fval_neg(binary64, f));
+        rw(start) in lo;
+        rw(finish) in hi;
+        ⟨
+            λ h => {
+                have a := eq.mp(h);
+                ⟨lo.mp(a.left), hi.mp(a.right)⟩
+            },
+            λ h => eq.mpr(⟨lo.mpr(h.left), hi.mpr(h.right)⟩),
+        ⟩
+    }
+}

@@ -1,0 +1,82 @@
+// Hidden changes. Two successive Numbers can compare equal even when
+// the two integers being stored differ. The first such example is -1025.
+import self::idl_loss;
+import self::idl_count;
+
+namespace IDLInteger {
+    fn Hidden(t: IDLInteger, n: JSNumber) → Sort {
+        ¬(t.store(t.reflect(n)) = t.store(n)) ∧ t.reflect(t.reflect(n)) = t.reflect(n)
+    }
+
+    fn behind(z: ℤ) → Sort {
+        match z {
+            OfNat(_) => Empty,
+            NegSucc(a) => 1024 < Succ(a) ∧ ¬(2 ^ 11 ∣ Succ(a)),
+        }
+    }
+
+    priv theorem distinguish(z: ℤ): behind(z) ↔ loses(z) ∧ ¬IDLUpper::small(z) {
+        match z {
+            OfNat(_) => ⟨λ h => false_elim(h), λ h => h.left⟩,
+            NegSucc(a) => ⟨λ h => ⟨h.right, λ le => lt_irrefl(1024, lt_of_lt_of_le(h.left, le))⟩,
+                λ h => ⟨lt_of_not_le(_, _, h.right), h.left⟩⟩,
+        }
+    }
+
+    theorem hidden(t: IDLInteger, n: JSNumber): t.Hidden(n) ↔ t = IDLUnsignedLongLong ∧ behind(JSWord::integer(n)) {
+        have loss := t.loss(n);
+        have d := distinguish(JSWord::integer(n));
+        ⟨
+            λ h => {
+                have r := loss.mp(h.left);
+                ⟨r.left, d.mpr(⟨r.right, λ small => t.changes(n).mpr(⟨r.left, small⟩)(h.right)⟩)⟩
+            },
+            λ h => {
+                have r := d.mp(h.right);
+                ⟨loss.mpr(⟨h.left, r.left⟩), t.stays(n, λ c => r.right(c.right))⟩
+            },
+        ⟩
+    }
+
+    priv theorem limit(z: ℤ, h: behind(z)): z < -OfNat(1024) {
+        match z {
+            OfNat(_) => false_elim(h),
+            NegSucc(a) =>
+                Int::lt_of_not_le(_, _, λ le => lt_irrefl(1024, lt_of_lt_of_le(h.left, bv_negative_bound(1024, a, le)))),
+        }
+    }
+
+    priv theorem cutoff(q: ℚ, l: ℤ, sign: Rat::of_int(l) <= 0, lt: JSIndex::truncate(q) < l): q <= Rat::of_int(l) - 1 {
+        have gap := JSRound::gap(_, _, lt);
+        have neg: q < 0 := by linarith(JSRound::truncate_close(q).right, gap, sign);
+        rw(JSRound::truncate_neg(q, neg)) in gap;
+        by linarith(JSRound::ceiling(q).right, gap)
+    }
+
+    theorem closest(t: IDLInteger, f: Finite(binary64), h: t.Hidden(FFin(f))): fval(binary64, f) <= -1025 {
+        have lt := limit(_, hidden(t, FFin(f)).mp(h).right);
+        rw(IDLUpper::trunc) in lt;
+        have b: Rat::of_int(-OfNat(1024)) - 1 ≈ -1025 := by decide;
+        Rat::field.le_trans(cutoff(_, _, by decide, lt), Rat::field.le_of_same(b))
+    }
+
+    priv theorem boundary(
+        f: Finite(binary64),
+        value: fval(binary64, f) ≈ Rat::of_nat(1025),
+    ): IDLUnsignedLongLong.Hidden(FFin(Finite::neg(binary64, f))) {
+        have e: fval(binary64, Finite::neg(binary64, f)) ≈ Rat::of_int(NegSucc(1024)) :=
+            Rat::field.trans(fval_neg(binary64, f),
+                Rat::field.trans(Ring::neg_congr::<Rat>(value), Rat::field.symm(Rat::of_int_neg(OfNat(1025)))));
+        have diff: ¬(2 ^ 11 ∣ 1025) := λ h => {
+            have bad: 1025 = 0 := mod_of_lt(1025, 2 ^ 11, by decide).symm.trans(h);
+            by omega
+        };
+        apply hidden(_, _).mpr;
+        rw(IDLUpper::trunc, JSIndex::exact(_, _, e));
+        ⟨Refl(), ⟨by omega, diff⟩⟩
+    }
+
+    theorem edge: IDLUnsignedLongLong.Hidden(FFin(Finite::neg(binary64, IDLSpan::stop))) {
+        boundary(IDLSpan::stop, IDLSpan::end_value)
+    }
+}

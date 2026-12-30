@@ -152,6 +152,8 @@ The four [indexed reads](../scripts/ecma-import/compare-access.py) have 586 chec
 
 [Constructor tests](../docs/library/javascript-design.md#can-reporting-a-typeerror-run-a-method) compare 470 inputs on six engines and eight extra browser cases. Both Rust kernels verify the six extra SpiderMonkey 128 diagnostic traces as differences. The other five engines match the model on all shared inputs. All four shells pass 290 Test262 runs each.
 
+[Web IDL integers](../docs/library/javascript-web-integers.md) adds eight integer types in both directions, `IntegerPart` and `ConvertToInt`. `IDLSpan::count` enumerates the 10 × 2⁵² + 2⁴² binary64 values where an ordinary unsigned long long changes its returned Number on a second trip. `IDLInteger::loss` characterizes changes to the integer itself. All six narrow conversions and clamped octets agree with the generated ECMA-262 operations through coercion and abrupt completion. The first run after updating master exposed [[partial-check-receipt]], fixed in `c3066e601`.
+
 ## Remaining
 The caller supplies decimal formatting outside the index specialization, function bodies, the private environment chain, non-object environments, and allocation outside the ordinary creation path. There is no JavaScript source parser. Iteration can diverge through repeated calls. Divergence inside any one call is still out of scope. Account for any prose left unresolved by a source parser.
 

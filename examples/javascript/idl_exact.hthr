@@ -1,0 +1,75 @@
+// Reading a successfully converted value back as a Number and converting
+// again preserves the IDL integer under either extended attribute.
+import self::idl_bounds;
+import self::bigint_fast;
+
+namespace IDLInteger {
+    theorem attribute_exact(
+        t: IDLInteger, m: IDLMode, n: JSNumber, z: ℤ,
+        ok: t.convert(m, n) = Some(z),
+        attr: ¬(m = Wrap),
+    ): Number(to_js(z)).integral_number() = Some(z) {
+        IntegerRounding::small_exact(z, le_of_lt(safe(t, z, bounded(t, m, n, z, ok, attr))))
+    }
+
+    theorem integer_input(
+        t: IDLInteger, m: IDLMode, n: JSNumber, z: ℤ,
+        exact: Number(n).integral_number() = Some(z),
+        h: t.lower() <= z ∧ z <= t.upper(),
+        attr: ¬(m = Wrap),
+    ): t.convert(m, n) = Some(z) {
+        match n {
+            FFin(f) => {
+                let q := fval(binary64, f);
+                have val := JSNumber::integral_iff(f, z).mp(exact);
+                match m {
+                    Wrap => false_elim(attr(Refl())),
+                    Clamp => {
+                        rw(clamping, saturated, JSRound::exact(q, z, val, true),
+                            JSRound::between(z, t.lower(), t.upper(), h.left, h.right));
+                        Refl()
+                    },
+                    EnforceRange => {
+                        have e := JSIndex::exact(q, z, val);
+                        have iff := inside(t, q);
+                        rw(e) in iff;
+                        rw(enforce, e);
+                        if yes: t.window(q) { Refl() } else { false_elim(yes(iff.mpr(h))) }
+                    },
+                }
+            },
+            _ => false_elim(by ground(exact, Value::integral_number)),
+        }
+    }
+
+    theorem repeat(
+        t: IDLInteger, m: IDLMode, n: JSNumber, z: ℤ,
+        ok: t.convert(m, n) = Some(z),
+        attr: ¬(m = Wrap),
+    ): t.convert(m, to_js(z)) = Some(z) {
+        integer_input(t, m, _, z, attribute_exact(t, m, n, z, ok, attr), bounded(t, m, n, z, ok, attr), attr)
+    }
+
+    fn store(t: IDLInteger, n: JSNumber) → ℤ { BigN::cast(t.signed(), t.width(), JSWord::integer(n)) }
+
+    fn reflect(t: IDLInteger, n: JSNumber) → JSNumber { to_js(t.store(n)) }
+
+    theorem narrow_exact(t: IDLInteger, n: JSNumber, small: ¬(t.width() == 64)):
+        Number(t.reflect(n)).integral_number() = Some(t.store(n))
+    {
+        have room := narrow(t, small);
+        have fits: t.width() <= 53 := by omega;
+        have ok := JSWord::exact(t.signed(), t.width(), n, fits);
+        rw(JSWord::result) in ok;
+        ok
+    }
+
+    theorem unchanged(
+        t: IDLInteger, n: JSNumber,
+        exact: Number(t.reflect(n)).integral_number() = Some(t.store(n)),
+    ): t.store(t.reflect(n)) = t.store(n) {
+        have same := JSWord::from_integral(_, _, exact);
+        rw(store, same);
+        BigN::collapse(t.signed(), t.signed(), t.width(), t.width(), le_refl(t.width()), JSWord::integer(n))
+    }
+}

@@ -1,0 +1,77 @@
+// A consecutive numbering of a format's nonnegative finite values.
+// The lowest exponent also contains the subnormals. All later blocks
+// have exactly fhalf(F) possible significands except for a cut at the top.
+import std::float::eft;
+
+namespace FloatIndex {
+    fn slot(F: Format, x: Finite(F)) → ℕ { x.bexp * fhalf(F) + x.mag }
+
+    priv theorem next(a, b, m, n, h: ℕ, bigger: a < b, high: m < h + h, low: h <= n): a * h + m < b * h + n {
+        have edge := mul_le_mono_r(h, Succ(a), b, bigger);
+        rw(mul_succ_left) in edge;
+        by omega
+    }
+
+    theorem block(F: Format, x, y: Finite(F), lt: x.bexp < y.bexp): slot(F, x) < slot(F, y) {
+        have high := canonical_elim(F, x.mag, x.bexp, x.ok).left;
+        rw(top_double) in high;
+        next(_, _, _, _, _, lt, high,
+            Eft::normal_mag(x.bexp, y.bexp, _, _, lt, canonical_elim(F, y.mag, y.bexp, y.ok).right.right.left))
+    }
+
+    theorem same(F: Format, x, y: Finite(F), sign: x.sign = y.sign, eq: slot(F, x) = slot(F, y)): x = y {
+        match lt_trichotomy(x.bexp, y.bexp) {
+            Inl(a) => {
+                have bad := block(F, x, y, a);
+                rw(eq) in bad;
+                false_elim(lt_irrefl(_, bad))
+            },
+            Inr(Inr(b)) => {
+                have bad := block(F, y, x, b);
+                rw(eq) in bad;
+                false_elim(lt_irrefl(_, bad))
+            },
+            Inr(Inl(e)) => { rw(slot, e) in eq; finite_ext(F, x, y, sign, add_left_cancel(eq), e) },
+        }
+    }
+
+    priv theorem scaled(a, b, m: ℕ, pos: 0 < m, h: a < b): a * m * 2 < b * m * 2 {
+        have lt := mul_lt_mono_l(m, a, b, pos, h);
+        rw(mul_comm(m, a), mul_comm(m, b)) in lt;
+        by omega
+    }
+
+    theorem increasing(
+        F: Format, x, y: Finite(F),
+        sx: x.sign = false, sy: y.sign = false,
+        h: slot(F, x) < slot(F, y),
+    ): fval(F, x) < fval(F, y) {
+        apply lt_of_H_lt(F, x, y);
+        rw(Finite::half_grid, sx, sy);
+        match lt_trichotomy(x.bexp, y.bexp) {
+            Inl(a) => Eft::mag_lt(F, x, y, a),
+            Inr(Inr(b)) => false_elim(lt_irrefl(_, lt_trans(h, block(F, y, x, b)))),
+            Inr(Inl(e)) => {
+                rw(slot, e) in h;
+                have lt: x.mag < y.mag := by omega;
+                rw(finite_units, e);
+                scaled(x.mag, y.mag, _, pow_two_pos(y.bexp), lt)
+            },
+        }
+    }
+
+    theorem order(
+        F: Format, x, y: Finite(F),
+        sx: x.sign = false, sy: y.sign = false,
+    ): fval(F, x) <= fval(F, y) ↔ slot(F, x) <= slot(F, y) {
+        ⟨λ le => le_of_not_lt(_, _, λ gt =>
+            Rat::field.not_lt_of_le(le, increasing(F, y, x, sy, sx, gt))),
+            λ le => if lt: slot(F, x) < slot(F, y) {
+                by linarith(increasing(F, x, y, sx, sy, lt))
+            } else {
+                have eq := same(F, x, y, sx.trans(sy.symm), le_antisym(le, le_of_not_lt(_, _, lt)));
+                rw(eq);
+                Rat::field.le_of_same(Rat::field.refl(_))
+            }⟩
+    }
+}
