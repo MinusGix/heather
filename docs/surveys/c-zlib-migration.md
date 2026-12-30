@@ -56,6 +56,47 @@ equates the two for all `2^64` inputs. The first input reaching the cap is
 `18441115742217722098`. Windows x64 has a different `uLong` and a
 [different wrapper proof](../../examples/c/source/relink.hthr).
 
+## Can both declarations have the right width and still conflict?
+
+Yes. This client includes `zlib.h` and Heather's generated `bound.h`.
+The compiler sees these declarations of the same function.
+
+```c
+extern z_size_t compressBound_z(z_size_t sourceLen);
+uint64_t compressBound_z(uint64_t n);
+```
+
+The names of the arguments can differ. The result and parameter types
+must be compatible. In the original Linux client `z_size_t` goes through
+`size_t` to `long unsigned int`. The other spelling goes through
+`__uint64_t` to `unsigned long int`. Those two orders name the same
+type. This matters even on a machine that passes both values in RDI.
+
+In a separate copy of each client expansion we changed one typedef.
+
+```diff
+-typedef __uint64_t uint64_t;
++typedef unsigned long long uint64_t;
+```
+
+Every width in the two environments is still the same. The prototypes
+now name different integer types. GCC 14, 15, 16 and Clang 22 accepted
+the original file and diagnosed conflicting types for `compressBound_z`
+in the changed one. The [independent check](../../examples/c/external/headers.hthr)
+proves both equality of the widths and impossibility of a common
+signature in this fragment. See [WG14 N1570](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf)
+sections 6.2.5, 6.2.7 and 6.7.6.3 paragraph 15. The edited inputs are
+syntax checks only. The sixteen links use the originals.
+
+The [typedef parser](../../examples/c/source/typedef.hthr) starts from
+an empty scope in each file. The [prototype parser](../../examples/c/source/prototype.hthr)
+checks the selected declarations in both translation units, plus the two
+definitions and the declarations cut from the generated headers. Only the
+size header was included in the client. We check the wrapper header in
+the same type environment. The accepted interfaces here have one named
+unsigned argument and an unsigned result. The definition and statement
+readers then use the widths from those checked environments.
+
 ## Four links of one object
 
 Both C functions are in `compress.c.o`. Pulling `compressBound_z` from
@@ -183,8 +224,8 @@ A C import facility would need to model the entry stack, scratch and
 preserved registers, effects and function-specific assumptions.
 
 This is evidence about selected code under the modeled x86 semantics.
-The project revision, preprocessing, selected source ranges and type
-environment, archive membership and actual tool invocations still come
+The project revision, preprocessing, selected source ranges, completeness
+of the declarations, archive membership and actual tool invocations still come
 from outside the kernel. So do the OS loader and runtime setup. The
 machine proof covers neither `scanf` nor the loop and print logic.
 The ELF checks select file ranges and validate the relevant relocations.

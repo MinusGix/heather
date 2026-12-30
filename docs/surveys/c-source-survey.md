@@ -36,6 +36,9 @@ replaced its callee. We checked the same two C declarations through
 the linked code and both returns for every input. **All four controls
 gave the right answers while bypassing the replacement.** In one
 GCC build the difference is a single byte in the client's first CALL.
+In [a separate type check](c-zlib-migration.md#can-both-declarations-have-the-right-width-and-still-conflict)
+we kept every width and changed one typedef. All four compilers rejected
+the new declarations. Heather shows why the types now conflict.
 
 The [libuv experiment](#where-a-complete-translation-unit-gets-in-the-way)
 discovers short functions by shape, reads their expanded C in Heather
@@ -1940,8 +1943,8 @@ a modeled fault too. The copy and its caller have
 The [word writer](../../examples/c/contract/network.hthr) checks the
 four byte assignments. The Clang expansion of [SQLite](c-sqlite-frames.md)
 loaded unchanged from Linux and MinGW-w64 databases. That requires
-recognizing `static` and `unsigned char` and recording the surrounding
-`u8` and `u32` typedefs. A separate load checks the GCC expansion.
+recognizing `static` and `unsigned char` and checking the surrounding
+`u8` and `u32` typedefs. A separate reader checks the GCC expansion.
 
 We loaded `find_in_lanes` as `find_byte`, and a definition named
 `locate` in Clang's freestanding Windows mode. The latter changed the
@@ -1955,12 +1958,30 @@ also be an equivalent program requiring another proof.
 ### Checking the actual text in Heather
 
 `read.py --source-proof` adds a second way to reach a proof. Give the
-independent reader **the name, expanded definition bytes, typedef widths and
-callee interfaces**. The generated module states that reading them succeeds
-and produces the
-Clang import. The proof is `Refl()`. It works only if both sides compute
+independent reader **the name, expanded definition bytes, selected typedef
+declarations, data model and callee interfaces**. The generated module
+states that reading them succeeds and produces the Clang import.
+The proof is `Refl()`. It works only if both sides compute
 to the same typed program, including the widths, argument and local slots,
 load indices, tests, jump destinations and return expressions.
+
+[The importer](../../examples/c/typedefs.py) follows the compiler's
+references to earlier unsigned typedefs. It quotes the declarations
+including their semicolons. [Heather](../../examples/c/source/typedef.hthr)
+starts from an empty scope, checks the specifiers in any valid order,
+and resolves each alias by name. It checks the proposed underlying type,
+then derives the widths used in the graph. For example, `size_t` and
+`z_size_t` are `unsigned long` on this Linux build and `unsigned long long`
+on MinGW. They stay 64 bits. The `uLong` declaration means `unsigned long`
+in both builds, so its width changes. The [data model](../../examples/c/source/model.hthr)
+also determines the size of `long` in the zlib record reader.
+
+Keeping only the widths would lose a necessary check. The new
+[prototype comparison](../../examples/c/source/prototype.hthr) keeps
+the actual C types through the interface check in the
+[linked zlib client](c-zlib-migration.md#can-both-declarations-have-the-right-width-and-still-conflict).
+It only covers functions with an unsigned result and one named unsigned
+scalar parameter. The expression reader still works at the width level.
 
 1. The [scanner](../../examples/c/source/token.hthr) and
    [grammar](../../examples/c/source/grammar.hthr) use ordinary
@@ -2020,11 +2041,15 @@ makes the checker reject the respective proofs. A fourth test defines
 changed type in the graph. The independent reader rejects the equality.
 
 This establishes a claim about a small **specified reader**. It still
-assumes that the selected interval, lexical environment and typedefs
-correspond to the intended translation unit. In particular `size_t` and
+assumes that the selected intervals, lexical environment and target
+correspond to the intended translation unit. In this dialect `size_t` and
 zlib's `z_size_t` denote unsigned 64-bit words, and the four `uintN_t`
-names denote the indicated unsigned widths. Additional project typedefs
-are assumptions supplied by the importer and recorded in the receipt.
+names denote the indicated unsigned widths. The simple CLI loader checks
+these requirements against the selected declarations. In the standalone
+benchmark fixtures and specialized readers the stated environments
+remain inputs. The [typedef tests](../../examples/c/source/typedef_tests.hthr)
+include an alias without its base, a forward reference and a Linux
+declaration of `size_t` interpreted under the Windows model.
 The checker requires plain ASCII identifiers, disallows shadowing, uses
 a fixed set of operators and expects valid preprocessed definitions.
 It does not implement C's preprocessing tokens, validate an entire
@@ -2032,8 +2057,9 @@ translation unit or prove its grammar and rules adequate for ISO C.
 See the [negative checks](../../examples/c/source/rejections.hthr).
 
 For broader coverage, check derivations from an industrial front end
-and keep the supported derivations explicit. First include the
-declarations that justify the typedef environment. A more ambitious target
+and keep the supported derivations explicit. Extend scope checking to
+the surrounding translation unit, including pragmas, conflicting and
+repeated declarations and local typedefs. A more ambitious target
 would be a grammar with a theorem about [its language](../../examples/compiler-sketch/parse_numbers.hthr)
 and a simulation from the resulting structured tree into a published C
 semantics. A pretty-printer round trip alone would leave the connection
@@ -2124,7 +2150,7 @@ time. A useful review starts with the following evidence.
 | Stage | Checked evidence | What the user still has to establish |
 | --- | --- | --- |
 | Select a build | Command, working directory, driver, target, hashes, declaration intervals and expanded input in the [receipt](../../examples/c/read.py) | The intended build, configuration, generated headers, macro definitions and source. The tools can misreport that connection. |
-| Import a body | Typed graph. For the narrower reader, parsing the literal expanded bytes yields the same graph, tree or procedure. The record examples also compare all measured offsets. | Adequacy of this fragment for the selected C dialect, typedef environment and external declarations. The compiler and host tools still choose the bytes and supply the layout observations. |
+| Import a body | Typed graph. For the narrower reader, parsing the literal expanded bytes yields the same graph, tree or procedure. `--load` also checks unsigned typedef chains. The record examples compare all measured offsets. | Adequacy of this fragment for the selected C dialect, scope, completeness of declarations and external bindings. The compiler and host tools still choose the bytes and supply the layout observations. |
 | Prove a call | Explicit execution and return values, with hypotheses on inputs, access to memory, other calls and machine state. For writes, an account of the modified region and the frame. | The caller establishes these hypotheses. The example does not derive full C provenance, lifetime, ownership or initialization from arbitrary source. |
 | Identify code | Complete object literals, symbol and relocation conditions, instruction decoding and execution in Heather. For the readback libraries this includes the linked executable segments. For strings, the handle caller, enum comparisons, SQLite frame prefixes and the allocator experiment we check selected slices, trusting the external section map and symbol selection. | Identity with the installed artifact, correctness of the processor and ABI models and their applicability to the run. Dynamic loading, CPU features and lack of contradictory interference are hypotheses. |
 | Recheck | A replay file for each main group of claims. The harness demands zero axioms and no unfinished or dependent entries in the arena. | The [trusted base](../trust-base.md) of the checker used. The independent reference checker cannot finish all the same proofs today. |

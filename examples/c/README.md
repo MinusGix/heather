@@ -42,7 +42,8 @@ python3 examples/c/read.py bench/programs/find_byte/find_byte.c find_byte --load
 
 This checks the definition against the expanded C, then replays the proof
 in the arena kernel. Open `loaded.hthr` to see `C::Imported::find_byte`
-and `C::Parsed::find_byte`. Beside it `expanded.i` contains the input
+and `C::Parsed::find_byte`. The latter reads the function with the types
+in `C::Header::find_byte`. Beside it `expanded.i` contains the input
 to Clang's parser, `loaded.k1` is the replay file and `receipt.json` records
 the build and the result. A failed check leaves the receipt marked
 `unchecked`. Success establishes the import. Use the graph in a separate
@@ -111,10 +112,20 @@ This adds each expanded definition and a proof by computation. Heather's
 [small parser](source/read.hthr) must produce the same typed graph. Compare
 the [seven benchmark definitions](source/bench.hthr), [zlib leaf](source/zlib.hthr)
 and [caller](source/caller.hthr) with the [results](source/results.hthr).
-The grammar assumes fixed meanings for `uintN_t`, `size_t` and `z_size_t`.
-Additional unsigned typedefs appear explicitly in the theorem and receipt.
-Review those assumptions with the headers. The check covers the selected
-bytes. Preprocessing and the surrounding translation unit remain trusted.
+The [typedef reader](source/typedef.hthr) starts with an empty scope.
+For example, glibc spells `uint8_t` using `__uint8_t`. Both declarations
+have to be present in the proof. For each function, `type_source` in
+the receipt gives the data model, declaration text, byte ranges,
+digests, underlying C types and widths. The declared types must also
+meet this dialect's width rules for `uintN_t`, `size_t` and `z_size_t`.
+
+This works for a single named unsigned integer per typedef, with
+ordinary specifiers or a previous alias. Multiple declarators, implicit
+types without a source declaration and ambiguous definitions can stop
+the import. Use `--list` to see potential graphs. The declaration check
+happens on `--load` and when emitting a source proof, procedure or driver.
+Preprocessing, selecting those ranges, the target data model and
+completeness of the surrounding scope still require review.
 
 ## Reuse a proof on the definition you just loaded
 
@@ -171,6 +182,9 @@ python3 examples/c/read.py "$ZLIB/compress.c" compressBound \
 ```
 
 The receipt should say `Contract::LLP64` and give `uLong` width 32.
+In `Header::compressBound` look for the upstream declaration of `size_t`
+followed by `typedef size_t z_size_t;`. On both targets `z_size_t` has
+64 bits. The separate `uLong` declaration gives it the target's `long` width.
 Omit `--target` and `--sysroot` on x86-64 Linux with a fresh directory
 to check `Contract::LP64` instead. For actual MinGW preprocessing
 use `x86_64-w64-mingw32-gcc -std=c17 -E "$ZLIB/compress.c" -o target/size.i`
@@ -319,11 +333,16 @@ needs a proof. The command will stop if the proposed proof does not fit.
    call both functions. The C object for `main` is the same across
    all four links per compiler.
 2. Look at `gcc_link.hthr` or `clang_link.hthr` in the output. Search for
-   `theorem migration` and `theorem bypassed`. The [first](external/migrate.hthr)
-   covers both calls through three links, starting with C and ending
+   `theorem migration` and `theorem bypassed`. The first checks the
+   [C interfaces](external/headers.hthr) and [both calls through three links](external/migrate.hthr),
+   starting with C and ending
    with two Heather objects. The [second](external/control.hthr)
    shows what happens when the alias is present but the reference
    has not been redirected. Even this fourth program passes every test.
+   Search for `conflicting_types` for the other control. Changing one
+   typedef to another type of the same width breaks a declaration
+   in the generated header. The [driver](migration_types.py) also requires
+   the original compiler to diagnose the conflict.
 3. For a proof without the rest of the C toolchain, keep the selected
    `*_link.hthr` and the three files `caller.hthr`, `provider.hthr`
    and `second.hthr` beside each other in this checkout. The generated
