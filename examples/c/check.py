@@ -833,6 +833,97 @@ void direct(unsigned char *p, Word v) {
           flush=True)
 
 
+def execute_edits(tmp, wrong, windows):
+    """One caller object per target, three separately compiled providers."""
+    caller = tmp / "ask.c"
+    caller.write_text("""#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+size_t find_byte(const uint8_t *, size_t, uint8_t);
+int main(void) {
+    uint8_t byte = 65;
+    printf("%zu\\n", find_byte(&byte, 1, 65));
+    return 0;
+}
+""")
+    for name, abi, cc, flags in targets(windows):
+        linker = drivers()[1][0] if abi == "windows" else cc
+        prefix = name + "_" + abi
+        main = tmp / (prefix + "_main.o")
+        base = ["-O2", "-std=c17", "-Wall", "-Wextra", "-Werror"]
+        subprocess.run([linker, *base, "-c", caller, "-o", main], check=True)
+        results = []
+        for tag, unit in [("original", source("find_byte")), ("early", HERE / "early.c"), ("changed", wrong)]:
+            stem = tmp / (prefix + "_" + tag)
+            obj = stem.with_suffix(".o")
+            exe = stem.with_suffix(".exe" if abi == "windows" else ".out")
+            subprocess.run([cc, *flags, *base, "-c", unit, "-o", obj], check=True)
+            subprocess.run([linker, main, obj, "-o", exe], check=True)
+            driver = [os.environ.get("WINE", "wine")] if abi == "windows" else []
+            results.append(subprocess.check_output([*driver, exe], text=True, timeout=120).strip())
+        require(results == ["0", "0", "1"], (name, abi, results))
+        print(name, abi, "original, early return, changed return", *results, flush=True)
+
+
+def compare_imports(tmp, opt):
+    """A changed graph may be equivalent, inconclusive, or demonstrably different."""
+    read = [sys.executable, HERE / "read.py"]
+    load = tmp / "early"
+    subprocess.run([*read, HERE / "early.c", "find_byte", "--load", load], check=True)
+    # Changing only the return at a match leaves all reads in bounds.
+    wrong = tmp / "changed.c"
+    wrong.write_text((HERE / "early.c").read_text().replace("return i;", "return n;", 1))
+    changed = tmp / "changed"
+    subprocess.run([*read, wrong, "find_byte", "--load", changed], check=True)
+    old = tmp / "proof_find_byte"
+
+    def trial(tag, left, right, *option, failure=None):
+        folder = tmp / ("compare_" + tag)
+        cmd = [sys.executable, HERE / "compare.py", left, right, *option, "--out", folder]
+        run = subprocess.run(cmd, capture_output=True, text=True)
+        if failure:
+            require(run.returncode == 1 and failure in run.stderr, (run.stdout, run.stderr))
+        else:
+            require(run.returncode == 0, (run.stdout, run.stderr))
+            print(run.stdout.strip(), flush=True)
+        record = json.loads((folder / "receipt.json").read_text())
+        require(record["proof_sha256"] == sha256((folder / "comparison.hthr").read_bytes()), record)
+        if failure:
+            require(record["status"] == "unchecked" and "checked" not in record, record)
+        else:
+            require(record["status"] == "checked" and record["checked"]["arena"]["entries"] > 0, record)
+            require(record["wire_sha256"] == sha256((folder / "comparison.k1").read_bytes()), record)
+
+    trial("renamed", old, tmp / "proof_find_in_lanes")
+    trial("different_graph", old, load, failure="Could not establish same-graph")
+    trial("early", old, load, "--rule", "split-guard", "--prove-as", "find_byte")
+    trial("changed", old, changed, "--rule", "split-guard", failure="theorem right:")
+    trial("witness", old, changed, "--witness", "[[65],1,65]", "0", "1")
+    trial("wrong_answer", old, changed, "--witness", "[[65],1,65]", "0", "2", failure="Could not establish witness")
+    # A move from 65 to 321 would disappear if a byte silently wrapped.
+    trial("truncated", old, changed, "--witness", "[[65],1,321]", "0", "1", failure="Could not establish witness")
+    broken = tmp / "altered"
+    broken.mkdir()
+    (broken / "receipt.json").write_bytes((old / "receipt.json").read_bytes())
+    (broken / "expanded.i").write_bytes((old / "expanded.i").read_bytes() + b"\n")
+    fresh = tmp / "stale"
+    refused = subprocess.run([sys.executable, HERE / "compare.py", broken, load, "--out", fresh],
+                             capture_output=True, text=True)
+    require(refused.returncode == 1 and "differs from the recorded input" in refused.stderr
+            and not fresh.exists(), refused)
+    if opt.drivers:
+        trial("gcc", tmp / "gcc_linux/proof_find_byte", load, "--rule", "split-guard", "--prove-as", "find_byte")
+        bytewise = tmp / "bytewise.c"
+        body = (tmp / "stores.c").read_text().split("void direct", 1)[1]
+        bytewise.write_text("typedef unsigned int Word;\nvoid pack" + body)
+        subprocess.run([*read, bytewise, "pack", "--load", tmp / "bytewise"], check=True)
+        trial("stores", tmp / "bytewise", tmp / "proof_pack", "--rule", "write-be32")
+        trial("short_copy", tmp / "bytewise", tmp / "shorter/read", "--rule", "write-be32",
+              failure="Could not establish write-be32")
+    if opt.native:
+        execute_edits(tmp, wrong, opt.wine)
+
+
 def contracts(tmp, opt):
     for name in (*NAMES, *ALIASES, "copy_bytes"):
         prove(tmp, source(name), name, ALIASES.get(name, name))
@@ -1487,6 +1578,7 @@ def main():
             contracts(tmp, opt)
             if opt.drivers:
                 gcc_contracts(tmp, opt.zlib)
+            compare_imports(tmp, opt)
         memory_controls(tmp)
         controls(tmp, opt.cerberus)
         if opt.cerberus and opt.zlib:

@@ -1,0 +1,95 @@
+// Limit the length of the given run only. The matching run can take
+// more steps or fewer. Use this asymmetry twice for equivalence.
+export import self::context;
+import std::core::relation::transition;
+import std::core::result;
+import std::tactic::ground;
+
+namespace C::Flow::Follow({ s: Signature }, links: Links(s), args: Args(s), out: Result<BitVec(s.result), Fault>) {
+    fn Finishes(a: Cursor(s)) → Sort { Star(Step(links, args), a, Cursor::stopped(out)) }
+
+    fn Path(n: ℕ, a: Cursor(s)) → Sort { StarN(Step(links, args), n, a, Cursor::stopped(out)) }
+
+    fn To(n: ℕ, a, b: Cursor(s)) → Sort {
+        (k: ℕ) → k <= n → Path(links, args, out, k, a) → Finishes(links, args, out, b)
+    }
+
+    fn Tails(n: ℕ, x, y: Tail(s)) → Sort {
+        (env: Locals(s)) → To(links, args, out, n, Cursor::ready(x, env), Cursor::ready(y, env))
+    }
+
+    theorem same(n: ℕ, a: Cursor(s)): To(links, args, out, n, a, a) { λ k _ run => ⟨k, run⟩ }
+
+    theorem fewer(
+        n, m: ℕ, a, b: Cursor(s),
+        le: m <= n,
+        h: To(links, args, out, n, a, b),
+    ): To(links, args, out, m, a, b) {
+        λ k small run => h(k, by omega, run)
+    }
+
+    // Pick a matching step while the common prefix has not finished.
+    // At fallthrough, use the supplied implication on the two tails.
+    theorem prefix(k: ℕ, x, y: Tail(s)):
+        (a: Cursor(s))
+            → Tails(links, args, out, k, x, y)
+            → Path(links, args, out, k, Context::append(a, x))
+            → Finishes(links, args, out, Context::append(a, y))
+    {
+        match k {
+            0 => λ a _ run => match a {
+                stopped(_) => ⟨0, run⟩,
+                ready(_, _) => by ground(run, Path, StarN, Context::append),
+                waiting(_, _, _, _) => by ground(run, Path, StarN, Context::append),
+            },
+            i + 1 with (ih) => λ a ends run => {
+                have ⟨after, first, rest⟩ := run;
+                match Context::shared(links, args, x, y, a, after, first) {
+                    Inl(fall) => {
+                        have ⟨env, empty⟩ := fall;
+                        rw(empty) in run;
+                        rw(empty);
+                        ends(env, Succ(i), by omega, run)
+                    },
+                    Inr(moving) => {
+                        have ⟨b, at_b, step⟩ := moving;
+                        have more := ih(b, λ env j small => ends(env, j, by omega),
+                            j(at_b.symm, λ z _ => Path(links, args, out, i, z), rest));
+                        Star::cons(Step(links, args), Context::append(a, y), Context::append(b, y),
+                            Cursor::stopped(out), step, more)
+                    },
+                }
+            },
+        }
+    }
+
+    theorem before(
+        n: ℕ, stmt: Statement(s), x, y: Tail(s),
+        ends: Tails(links, args, out, n, x, y),
+    ): Tails(links, args, out, n, [stmt, ..x], [stmt, ..y]) {
+        λ env k small run => prefix(links, args, out, k, x, y, Cursor::ready([stmt], env),
+            λ e i bound => ends(e, i, by omega), run)
+    }
+
+    theorem left(
+        n: ℕ, a: Statement(s), x: Tail(s), env: Locals(s), b: Cursor(s),
+        h: To(links, args, out, n, execute(focus(a, x), args, env), b),
+    ): To(links, args, out, n + 1, Cursor::ready([a, ..x], env), b) {
+        λ k small run => match k {
+            0 => by ground(run, Path, StarN),
+            i + 1 => {
+                have ⟨c, step, rest⟩ := run;
+                have eq: execute(focus(a, x), args, env) = c := step;
+                h(i, by omega, j(eq.symm, λ z _ => Path(links, args, out, i, z), rest))
+            },
+        }
+    }
+
+    theorem right(
+        n: ℕ, a: Cursor(s), b: Statement(s), y: Tail(s), env: Locals(s),
+        h: To(links, args, out, n, a, execute(focus(b, y), args, env)),
+    ): To(links, args, out, n, a, Cursor::ready([b, ..y], env)) {
+        λ k small run => Star::cons(Step(links, args), Cursor::ready([b, ..y], env),
+            execute(focus(b, y), args, env), Cursor::stopped(out), Refl(), h(k, small, run))
+    }
+}

@@ -15,6 +15,11 @@ bytes and searches the destination. [After relinking](../examples/c/caller/compa
 with the generated search it still returns the same value and leaves
 the same live memory. This includes disjoint ranges of one allocation.
 
+The [source comparison](../examples/c/README.md#compare-two-versions)
+also carries the first-match guarantee across an early return. A
+slightly different edit loses that property. Both a proof and a
+compiled caller distinguish the resulting answers on a one-byte array.
+
 We checked [84 of 1,910 definitions across twelve zlib builds](../docs/surveys/c-zlib-functions.md),
 including the actual bytes of a setter and two observers. Replacing a
 size calculation worked at a call site. Another build had inlined it.

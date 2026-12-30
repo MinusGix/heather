@@ -1,0 +1,150 @@
+// Move the second half of a short-circuit test into a loop.
+//    while (a && b) work; return v;
+//    while (a) { if (b) work; else return v; } return v;
+// A fault in b must still be unreachable whenever a is false.
+export import self::correspondence;
+import std::core::result;
+import std::core::relation::transition;
+import std::tactic::ground;
+
+namespace C::Flow {
+    struct Guard(s: Signature) {
+        init: Statement(s),
+        first: Test(s.scope()),
+        second: Test(s.scope()),
+        work: Statement(s),
+        value: Expr(s.scope(), s.result),
+    }
+
+    namespace Guard({ s: Signature }, g: Guard(s)) {
+        fn last → Statement(s) { Statement::ret(g.value) }
+
+        fn together → Statement(s) { Statement::loop(Test::both(g.first, g.second), g.work) }
+
+        fn check → Statement(s) { Statement::choose(g.second, g.work, g.last()) }
+
+        fn separate → Statement(s) { Statement::loop(g.first, g.check()) }
+
+        fn original → Statement(s) { Statement::seq(Statement::seq(g.init, g.together()), g.last()) }
+
+        fn changed → Statement(s) { Statement::seq(Statement::seq(g.init, g.separate()), g.last()) }
+
+        fn x → Tail(s) { [g.together(), g.last()] }
+
+        fn y → Tail(s) { [g.separate(), g.last()] }
+    }
+
+    namespace Guard {
+        fn choose({ s: Signature }, test: Result<Bool, Fault>, yes, no: Tail(s), env: Locals(s)) → Cursor(s) {
+            match test {
+                Err(e) => Cursor::stopped(Err(e)),
+                Ok(taken) => Cursor::ready(if taken { yes } else { no }, env),
+            }
+        }
+
+        fn both(a, b: Result<Bool, Fault>) → Result<Bool, Fault> {
+            let v <- a;
+            if v { b } else { Ok(false) }
+        }
+
+        // Sequencing has no transition of its own. Both entry stacks
+        // put the same action in focus on the first step.
+        theorem enter(
+            { s: Signature }, init, loop, last: Statement(s), links: Links(s), args: Args(s),
+            out: Result<BitVec(s.result), Fault>,
+        ): Runs(Statement::seq(Statement::seq(init, loop), last), links, args, out)
+            ↔ Follow::Finishes(links, args, out, Cursor::ready([init, loop, last],
+                HList::tabulate(F := Local, λ w => None, s.locals)))
+        {
+            let a := initial(Statement::seq(Statement::seq(init, loop), last));
+            let b := Cursor::ready([init, loop, last], HList::tabulate(F := Local, λ w => None, s.locals));
+            let step := Step(s := s, links, args);
+            let end := Cursor::stopped(s := s, out);
+            ⟨
+                λ path => match Star::cases(step, a, end, path) {
+                    Inl(eq) => by ground(eq, initial),
+                    Inr(more) => {
+                        have ⟨c, head, rest⟩ := more;
+                        Star::cons(step, b, c, end, head, rest)
+                    },
+                },
+                λ path => match Star::cases(step, b, end, path) {
+                    Inl(eq) => by ground(eq),
+                    Inr(more) => {
+                        have ⟨c, head, rest⟩ := more;
+                        Star::cons(step, a, c, end, head, rest)
+                    },
+                },
+            ⟩
+        }
+    }
+
+    namespace Guard({ s: Signature }, g: Guard(s), links: Links(s), args: Args(s), out: Result<BitVec(s.result), Fault>) {
+        fn Alike(n: ℕ) → Sort {
+            (env: Locals(s)) → Follow::Both(links, args, out, n, Cursor::ready(g.x(), env), Cursor::ready(g.y(), env))
+        }
+
+        theorem inside(n: ℕ, later: g.Alike(links, args, out, n), env: Locals(s), test: Result<Bool, Fault>):
+            Follow::Both(links, args, out, n, choose(test, [g.work, ..g.x()], [g.last()], env),
+                choose(test, [g.work, ..g.y()], [g.last(), ..g.y()], env))
+        {
+            match test {
+                Err(e) => Follow::refl(links, args, out, n, Cursor::stopped(Err(e))),
+                Ok(b) => match b {
+                    true => Follow::prepend(links, args, out, n, g.work, g.x(), g.y(), later, env),
+                    false => Follow::returning(links, args, out, n, g.value, [], g.y(), env),
+                },
+            }
+        }
+
+        theorem iteration(n: ℕ, later: g.Alike(links, args, out, n), env: Locals(s), test: Result<Bool, Fault>):
+            Follow::Both(links, args, out, n,
+                choose(both(test, g.second.eval(args, env)), [g.work, ..g.x()], [g.last()], env),
+                choose(test, [g.check(), ..g.y()], [g.last()], env))
+        {
+            match test {
+                Err(e) => Follow::refl(links, args, out, n, Cursor::stopped(Err(e))),
+                Ok(b) => match b {
+                    false => Follow::refl(links, args, out, n, Cursor::ready([g.last()], env)),
+                    true => {
+                        let k := g.second.eval(args, env);
+                        Follow::extra(links, args, out, n, choose(k, [g.work, ..g.x()], [g.last()], env),
+                            g.check(), g.y(), env, g.inside(links, args, out, n, later, env, k))
+                    },
+                },
+            }
+        }
+
+        theorem loops(n: ℕ): g.Alike(links, args, out, n) {
+            match n {
+                0 => Follow::start(links, args, out, g.x(), g.y()),
+                k + 1 with (ih) => λ env => {
+                    have match_tests := g.iteration(links, args, out, k, ih, env, g.first.eval(args, env));
+                    have h :=
+                        Follow::pair(links, args, out, k, g.together(), g.separate(), [g.last()], [g.last()], env, match_tests);
+                    have eq: k + 1 = Succ(k) := by omega;
+                    rw(eq) in h;
+                    h
+                },
+            }
+        }
+
+        theorem agrees: Runs(g.original(), links, args, out) ↔ Runs(g.changed(), links, args, out) {
+            let env := HList::tabulate(F := Local, λ w => None, s.locals);
+            let src := enter(g.init, g.together(), g.last(), links, args, out);
+            let dst := enter(g.init, g.separate(), g.last(), links, args, out);
+            let same := λ (n: ℕ) => Follow::prepend(links, args, out, n, g.init, g.x(), g.y(),
+                g.loops(links, args, out, n), env);
+            ⟨
+                λ run => {
+                    have ⟨n, path⟩ := src.mp(run);
+                    dst.mpr(same(n).left(n, by omega, path))
+                },
+                λ run => {
+                    have ⟨n, path⟩ := dst.mp(run);
+                    src.mpr(same(n).right(n, by omega, path))
+                },
+            ⟩
+        }
+    }
+}

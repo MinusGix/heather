@@ -1,0 +1,98 @@
+// Compare the statement semantics of two inputs. Each side must
+// actually parse, with the same parameters, local types and imports.
+// All finite results agree, including modeled faults, for all callers.
+export import self::result;
+export import examples::c::flow::guard;
+import std::core::option;
+import std::core::result;
+
+namespace C::Contract {
+    fn Input::Analyzes(q: Input, s: Signature, stmt: Statement(s), closed: stmt.closed() = true) → Sort {
+        Source::analyze_in(q.types, s.imports, q.name, q.bytes) = Some(Source::Body::mk(s, stmt, closed))
+    }
+
+    // Equality of syntax does not require two proofs of closedness to
+    // be identical. Recover each original proof from the parser.
+    struct Tree {
+        sig: Signature,
+        stmt: Statement(sig),
+    }
+
+    fn Tree::of_body(b: Source::Body) → Tree { Tree::mk(b.sig, b.stmt) }
+
+    fn Input::TreeAt(q: Input, s: Signature, stmt: Statement(s)) → Sort {
+        Source::analyze_in(q.types, s.imports, q.name, q.bytes).map(Tree::of_body) = Some(Tree::mk(s, stmt))
+    }
+
+    theorem Input::checked(
+        q: Input, s: Signature, stmt: Statement(s),
+        got: q.TreeAt(s, stmt),
+    ): ∃ closed: stmt.closed() = true, q.Analyzes(s, stmt, closed) {
+        let result := Source::analyze_in(q.types, s.imports, q.name, q.bytes);
+        have ⟨body, parsed, same⟩ := Option::map_split(result, Tree::of_body, Tree::mk(s, stmt), got);
+        j(same, λ tree _ => ∃ closed: tree.stmt.closed() = true,
+            result = Some(Source::Body::mk(tree.sig, tree.stmt, closed)), ⟨body.closed, parsed⟩)
+    }
+
+    struct Equivalent(a, b: Input, s: Signature) {
+        first: Statement(s),
+        second: Statement(s),
+        left: first.closed() = true,
+        right: second.closed() = true,
+        src: a.Analyzes(s, first, left),
+        dst: b.Analyzes(s, second, right),
+        same: (links: Links(s)) → (args: Args(s)) → (out: Result<BitVec(s.result), Fault>)
+            → (Flow::Runs(first, links, args, out) ↔ Flow::Runs(second, links, args, out)),
+    }
+
+    theorem run_as(
+        f: Function, stmt: Statement(f.sig),
+        closed: stmt.closed() = true,
+        code: stmt.emit(0, stmt.size()) = f.code,
+        links: Links(f.sig), args: Args(f.sig), out: Result<BitVec(f.sig.result), Fault>,
+    ): Flow::Runs(stmt, links, args, out) ↔ f.Linked(links, args, out) {
+        j(code, λ cs _ => Flow::Runs(stmt, links, args, out) ↔ Function::mk(f.sig, cs).Linked(links, args, out),
+            Flow::agrees(stmt, closed, links, args, out))
+    }
+
+    theorem common(a, b: Input, f: Function, x: a.Reads(f), y: b.Reads(f)): Equivalent(a, b, f.sig) {
+        have ⟨first, left, src, one⟩ := Source::Reading::origin(a.types, f.sig.imports, a.name, a.bytes, f, x);
+        have ⟨second, right, dst, two⟩ := Source::Reading::origin(b.types, f.sig.imports, b.name, b.bytes, f, y);
+        Equivalent::mk(first, second, left, right, src, dst, λ links args out => {
+            have p := run_as(f, first, left, one, links, args, out);
+            have q := run_as(f, second, right, two, links, args, out);
+            ⟨λ run => q.mpr(p.mp(run)), λ run => p.mpr(q.mp(run))⟩
+        })
+    }
+
+    // This is just a proposal. The two equations in split_guard must
+    // independently check both complete trees against their source.
+    fn guard({ s: Signature }, stmt: Statement(s)) → Option<Flow::Guard(s)> {
+        match stmt {
+            seq(head, last) => match head {
+                seq(init, repeated) => match repeated {
+                    loop(test, work) => match test {
+                        both(a, b) => match last {
+                            ret(v) => Some(Flow::Guard::mk(init, a, b, work, v)),
+                            _ => None,
+                        },
+                        _ => None,
+                    },
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    theorem split_guard(
+        a, b: Input, { s: Signature }, g: Flow::Guard(s),
+        x: a.TreeAt(s, g.original()),
+        y: b.TreeAt(s, g.changed()),
+    ): Equivalent(a, b, s) {
+        have ⟨left, src⟩ := a.checked(s, g.original(), x);
+        have ⟨right, dst⟩ := b.checked(s, g.changed(), y);
+        Equivalent::mk(g.original(), g.changed(), left, right, src, dst, g.agrees)
+    }
+}

@@ -1,0 +1,25 @@
+// Turn a result proof for an old graph into one for a new source.
+// Only the original statements need to emit the old instructions.
+export import self::compare;
+import std::core::option;
+import std::core::result;
+
+namespace C::Contract {
+    theorem transfer(
+        q: Input, f: Function, first, second: Statement(f.sig),
+        closed: first.closed() = true,
+        code: first.emit(0, first.size()) = f.code,
+        parsed: q.TreeAt(f.sig, second),
+        links: Links(f.sig), args: Args(f.sig), value: BitVec(f.sig.result),
+        preserves: Flow::Runs(first, links, args, Ok(value)) → Flow::Runs(second, links, args, Ok(value)),
+        ran: f.Linked(links, args, Ok(value)),
+    ): q.Only(f.sig, links, args, value) {
+        have before := run_as(f, first, closed, code, links, args, Ok(value)).mpr(ran);
+        have after := preserves(before);
+        have ⟨ends, found⟩ := q.checked(f.sig, second, parsed);
+        let updated := Function::of_body(f.sig, second, ends);
+        have got: q.Reads(updated) := cong_fn(λ (v: Option<Source::Body>) => v.map(Source::Body::graph), found);
+        have done := Flow::agrees(second, ends, links, args, Ok(value)).mp(after);
+        q.linked(updated, got, links, args, value, done)
+    }
+}

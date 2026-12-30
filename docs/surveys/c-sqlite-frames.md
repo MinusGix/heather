@@ -224,6 +224,14 @@ entries each. This is a proof about the expanded definition. The
 instruction prefixes in the enclosing functions require the
 separate checks above.
 
+[Comparing the two saved imports](../../examples/c/compare.py) in a
+single proof produced 5,962 entries per target. The result checks
+that the name and storage class match. It derives the type environments
+from the selected typedefs again, checks the two different C programs
+and uses [`Network`](../../examples/c/contract/network.hthr) to
+compare memory at every address after either one. No C compiler runs
+in this last step.
+
 As a control we used a smaller file and changed only a build flag,
 from `-DCOUNT=4` to `-DCOUNT=3`. [The test](../../examples/c/check.py)
 accepts the modified procedure as input and refuses the four-byte
@@ -262,6 +270,8 @@ python3 examples/c/read.py "$DB_SOURCE/sqlite3.c" sqlite3Put4byte \
 python3 examples/c/read.py "$DB_SOURCE/sqlite3.c" sqlite3Put4byte \
   --database target/c-frames-linux/default/gcc/compile_commands.json \
   --gcc-info --load target/c-frames-gcc-linux --prove-as write_be32
+python3 examples/c/compare.py target/c-frames-read-linux target/c-frames-gcc-linux \
+  --rule write-be32 --out target/c-frames-pair-linux
 python3 examples/c/sqlite_checks.py target/c-frames-linux --out target/c-frames-controls
 ```
 
@@ -279,6 +289,8 @@ python3 examples/c/read.py "$DB_SOURCE/sqlite3.c" sqlite3Put4byte \
 python3 examples/c/read.py "$DB_SOURCE/sqlite3.c" sqlite3Put4byte \
   --database target/c-frames-windows/default/gcc/compile_commands.json \
   --gcc-info --load target/c-frames-gcc-windows --prove-as write_be32
+python3 examples/c/compare.py target/c-frames-read-windows target/c-frames-gcc-windows \
+  --rule write-be32 --out target/c-frames-pair-windows
 python3 examples/c/sqlite_report.py target/c-frames-linux target/c-frames-windows \
   --out target/c-frames-report
 ```

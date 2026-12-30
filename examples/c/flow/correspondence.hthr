@@ -1,0 +1,71 @@
+// Matching one source step with one or two steps of another program.
+export import self::follow;
+import std::core::result;
+import std::tactic::ground;
+
+namespace C::Flow::Follow({ s: Signature }, links: Links(s), args: Args(s), out: Result<BitVec(s.result), Fault>) {
+    fn Both(n: ℕ, a, b: Cursor(s)) → Sort {
+        To(links, args, out, n, a, b) ∧ To(links, args, out, n, b, a)
+    }
+
+    theorem refl(n: ℕ, a: Cursor(s)): Both(links, args, out, n, a, a) {
+        have h := same(links, args, out, n, a);
+        ⟨h, h⟩
+    }
+
+    theorem start(x, y: Tail(s), env: Locals(s)):
+        Both(links, args, out, 0, Cursor::ready(x, env), Cursor::ready(y, env))
+    {
+        have none: (todo: Tail(s)) → (k: ℕ) → k <= 0
+            → Path(links, args, out, k, Cursor::ready(todo, env))
+            → Empty :=
+            λ todo k small run => {
+                have zero: k = 0 := by omega;
+                rw(zero) in run;
+                by ground(run, Path, StarN)
+            };
+        ⟨λ k small run => false_elim(none(x, k, small, run)), λ k small run => false_elim(none(y, k, small, run))⟩
+    }
+
+    // An extra branch on the right need not decrease both budgets.
+    theorem extra(
+        n: ℕ, a: Cursor(s), b: Statement(s), y: Tail(s), env: Locals(s),
+        h: Both(links, args, out, n, a, execute(focus(b, y), args, env)),
+    ): Both(links, args, out, n, a, Cursor::ready([b, ..y], env)) {
+        ⟨right(links, args, out, n, a, b, y, env, h.left),
+            fewer(links, args, out, n + 1, n, Cursor::ready([b, ..y], env), a, by omega,
+                left(links, args, out, n, b, y, env, a, h.right))⟩
+    }
+
+    theorem pair(
+        n: ℕ, a, b: Statement(s), x, y: Tail(s), env: Locals(s),
+        h: Both(links, args, out, n, execute(focus(a, x), args, env), execute(focus(b, y), args, env)),
+    ): Both(links, args, out, n + 1, Cursor::ready([a, ..x], env), Cursor::ready([b, ..y], env)) {
+        ⟨left(links, args, out, n, a, x, env, Cursor::ready([b, ..y], env),
+            right(links, args, out, n, execute(focus(a, x), args, env), b, y, env, h.left)),
+            left(links, args, out, n, b, y, env, Cursor::ready([a, ..x], env),
+                right(links, args, out, n, execute(focus(b, y), args, env), a, x, env, h.right))⟩
+    }
+
+    theorem prepend(
+        n: ℕ, stmt: Statement(s), x, y: Tail(s),
+        h: (e: Locals(s)) → Both(links, args, out, n, Cursor::ready(x, e), Cursor::ready(y, e)),
+        env: Locals(s),
+    ): Both(links, args, out, n, Cursor::ready([stmt, ..x], env), Cursor::ready([stmt, ..y], env)) {
+        ⟨before(links, args, out, n, stmt, x, y, λ e => h(e).left, env),
+            before(links, args, out, n, stmt, y, x, λ e => h(e).right, env)⟩
+    }
+
+    theorem returning(n: ℕ, v: Expr(s.scope(), s.result), x, y: Tail(s), env: Locals(s)):
+        Both(links, args, out, n, Cursor::ready([Statement::ret(v), ..x], env),
+            Cursor::ready([Statement::ret(v), ..y], env))
+    {
+        let ret := Statement::ret(s := s, v);
+        let end := Cursor::stopped(s := s, v.eval(args, env));
+        have h := pair(links, args, out, n, ret, ret, x, y, env, refl(links, args, out, n, end));
+        let a := Cursor::ready([ret, ..x], env);
+        let b := Cursor::ready([ret, ..y], env);
+        ⟨fewer(links, args, out, n + 1, n, a, b, by omega, h.left),
+            fewer(links, args, out, n + 1, n, b, a, by omega, h.right)⟩
+    }
+}

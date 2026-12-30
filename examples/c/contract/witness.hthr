@@ -1,0 +1,58 @@
+// A failed equivalence check says nothing by itself. A witness names
+// the exact input and proves a different, defined value on each side.
+export import self::result;
+import std::core::result;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Contract {
+    inductive Argument {
+        number(n: ℕ),
+        array(xs: List<ℕ>),
+    }
+
+    // Recover the numbers as seen by the two programs. This rules out
+    // a discrepancy explained by truncating the proposed input or answer.
+    fn describe(p: Param) → Param::Value(p) → Argument {
+        match p {
+            word(_) => λ v => Argument::number(v.to_nat()),
+            array(_) => λ xs => Argument::array(xs.map(λ v => v.to_nat())),
+        }
+    }
+
+    fn inputs(ps: List<Param>) → HList(Param::Value, ps) → List<Argument> {
+        match ps {
+            [] => λ _ => [],
+            [p, .._] with (rest) => λ args => [describe(p, args.fst), ..rest(args.snd)],
+        }
+    }
+
+    struct Observation(q: Input, given: List<Argument>, n: ℕ) {
+        sig: Signature,
+        links: Links(sig),
+        args: Args(sig),
+        exact: inputs(sig.params, args) = given,
+        value: BitVec(sig.result),
+        answer: value.to_nat() = n,
+        only: q.Only(sig, links, args, value),
+    }
+
+    theorem observe(
+        q: Input, given: List<Argument>, n: ℕ, f: Function,
+        links: Links(f.sig),
+        args: Args(f.sig), value: BitVec(f.sig.result), steps: ℕ,
+        read: q.Reads(f),
+        exact: inputs(f.sig.params, args) = given,
+        answer: value.to_nat() = n,
+        end: f.run(args, steps) = State::stopped(Ok(value)),
+    ): Observation(q, given, n) {
+        Observation::mk(f.sig, links, args, exact, value, answer,
+            q.leaf(f, read, links, args, value, f.by_execution(args, steps, end)))
+    }
+
+    struct Different(a, b: Input, given: List<Argument>, x, y: ℕ) {
+        first: Observation(a, given, x),
+        second: Observation(b, given, y),
+        differ: Nat::eq_bool(x, y) = false,
+    }
+}

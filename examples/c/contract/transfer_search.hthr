@@ -1,0 +1,26 @@
+// Apply the general transfer to the existing search, including the
+// case of no match and the connection to the 64-byte implementation.
+export import self::transfer;
+export import self::search;
+import examples::c::loaded;
+import examples::c::search;
+import bench::programs::find_in_lanes::find_in_lanes;
+
+namespace C::Contract {
+    theorem still_first(
+        b: Input, g: Flow::Guard(Imported::find_byte.sig),
+        read: b.TreeAt(Imported::find_byte.sig, g.changed()),
+        code: g.original().emit(0, g.original().size()) = Imported::find_byte.code,
+    ): First(b) {
+        λ xs n c fits => {
+            let f := Imported::find_byte;
+            let k := find_in_lanes(xs, n, c, fits);
+            let args: Args(f.sig) := (xs, n, c, ());
+            have ran := Search::vectorized(xs, n, c, fits);
+            have linked := Flow::link(f, (), args, Ok(k), ran);
+            have keeps := g.agrees((), args, Ok(k));
+            ⟨transfer(b, f, g.original(), g.changed(), Refl(), code, read, (), args, k, keeps.mp, linked),
+                Search::first(xs, n, c, fits, k, ran)⟩
+        }
+    }
+}

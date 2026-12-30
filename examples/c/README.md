@@ -251,6 +251,72 @@ use `x86_64-w64-mingw32-gcc -std=c17 -E "$ZLIB/compress.c" -o target/size.i`
 and pass that `.i` to the same command with `--target mingw` alone as
 the target setting.
 
+## Compare two versions
+
+The [original search](../../bench/programs/find_byte/find_byte.c) and
+[edited search](early.c) have different graphs. The edited one moves
+half of the loop condition into the body. It returns early on a match.
+From the repository root, use fresh output directories.
+
+```sh
+python3 examples/c/read.py bench/programs/find_byte/find_byte.c find_byte \
+  --load target/before --prove-as find_byte
+python3 examples/c/read.py examples/c/early.c find_byte --load target/after
+python3 examples/c/compare.py target/before target/after \
+  --rule split-guard --prove-as find_byte --out target/compare
+```
+
+Open `C::Change::same` in `target/compare/comparison.hthr`.
+The [comparison](contract/compare.hthr) proves that for all arguments
+the two statement trees have the same finite answers and modeled faults.
+[The loop rule](flow/guard.hthr) checks short-circuit evaluation and the
+early return. The proof works for any number of iterations. The two
+runs can take different numbers of steps.
+
+Open `C::Change::kept` to see the [first-match theorem](contract/transfer_search.hthr)
+applied to the edited program. [The transfer](contract/transfer.hthr)
+checks that the original loop emitted the instructions in the original
+proof. It then uses the relation between the two executions to prove
+the result on the new statements. Omit `--prove-as` to use the general
+rule on another pair of loops.
+
+[`compare.py`](compare.py) checks the input hashes and byte intervals in
+each `receipt.json`. It quotes both inputs in one proof. It re-reads the
+unsigned types and statements without executing `loaded.hthr` or trusting
+either earlier proof. It uses the saved `expanded.i`, even if the checkout
+has changed. Check the selection, build and scope assumptions in **both**
+receipts. This compares computations in the fragment. ABI compatibility,
+binary dispatch and interactions with other translation units need
+separate checks.
+
+| Option | What the proof needs |
+| --- | --- |
+| `--rule same-graph` (default) | The same typed instructions after parsing both inputs. Try the two searches in `find_byte.c` and `find_in_lanes.c`. |
+| `--rule split-guard` | The loop patterns above, with identical initialization, tests in the same order, body and result expression. |
+| `--rule write-be32` | [One four-byte writer and one byte swap followed by a copy](#check-two-inlined-calls-in-sqlite), in that order, with the same name and storage class. This compares the affected region and all other live bytes. |
+
+The first two options and the concrete example below accept value
+functions without local calls. A rejected comparison is inconclusive.
+To check a **difference**, supply the exact arguments as a JSON array
+and both expected answers. This time the edited search returns the
+length when it finds a match.
+
+```sh
+sed '0,/return i;/s//return n;/' examples/c/early.c > target/changed.c
+python3 examples/c/read.py target/changed.c find_byte --load target/changed
+python3 examples/c/compare.py target/before target/changed \
+  --witness '[[65],1,65]' 0 1 --out target/difference
+```
+
+[`Different`](contract/witness.hthr) proves both programs can finish,
+each answer is unique and the answers differ. Each argument is an
+unsigned number or an array of them. The proof recovers the exact
+numbers from their machine widths. Changing the requested byte to
+`321` cannot stand in for `65`. Use `--steps N` for longer examples.
+This budget of graph steps (default 16) only applies to `--witness`.
+It bounds the search for two executions. Their uniqueness follows from
+the statement semantics independently of that budget.
+
 ## Load a procedure and its caller
 
 ```sh
@@ -291,7 +357,8 @@ The [SQLite experiment](../../docs/surveys/c-sqlite-frames.md) uses the
 unchanged amalgamation from `libsqlite3-sys 0.41.0`. Set `DB_SOURCE` to
 the directory containing `sqlite3.c` and `sqlite3.h`. The first command
 checks the real instruction prefixes and two C expansions. The next
-two load the Clang and GCC definitions independently.
+two load the Clang and GCC definitions independently. The last one
+checks them together, using only the saved imports.
 
 ```sh
 python3 examples/c/sqlite.py "$DB_SOURCE" --out target/c-frames-linux --prove
@@ -301,6 +368,8 @@ python3 examples/c/read.py "$DB_SOURCE/sqlite3.c" sqlite3Put4byte \
 python3 examples/c/read.py "$DB_SOURCE/sqlite3.c" sqlite3Put4byte \
   --database target/c-frames-linux/default/gcc/compile_commands.json \
   --gcc-info --load target/c-frames-gcc-linux --prove-as write_be32
+python3 examples/c/compare.py target/c-frames-read-linux target/c-frames-gcc-linux \
+  --rule write-be32 --out target/c-frames-pair-linux
 ```
 
 The Clang expansion uses four byte assignments. For the GCC expansion

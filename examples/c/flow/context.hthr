@@ -1,0 +1,103 @@
+// A finite run can escape a subprogram by return, fault or fallthrough.
+// Only fallthrough inspects the following statements. Carry a change of
+// continuation through a common prefix, including waits at external calls.
+export import self::structured;
+import std::core::relation::transition;
+import std::core::result;
+import std::data::list::list;
+import std::tactic::ground;
+
+namespace C::Flow::Context({ s: Signature }) {
+    fn append(a: Cursor(s), t: Tail(s)) → Cursor(s) {
+        match a {
+            ready(todo, env) => Cursor::ready(todo ++ t, env),
+            waiting(c, values, rest, env) => Cursor::waiting(c, values, rest ++ t, env),
+            stopped(out) => Cursor::stopped(out),
+        }
+    }
+
+    fn extend(a: Focus(s), t: Tail(s)) → Focus(s) {
+        match a {
+            set(w, p, x, rest) => Focus::set(w, p, x, rest ++ t),
+            invoke(c, rest) => Focus::invoke(c, rest ++ t),
+            ret(x) => Focus::ret(x),
+            branch(test, yes, no) => Focus::branch(test, yes ++ t, no ++ t),
+        }
+    }
+
+    theorem placed(stmt: Statement(s), rest, t: Tail(s)): focus(stmt, rest ++ t) = extend(focus(stmt, rest), t) {
+        match stmt generalizing (rest) {
+            seq(_, b) with (first, _) => first([b, ..rest]),
+            _ => Refl(),
+        }
+    }
+
+    theorem action(a: Focus(s), t: Tail(s), args: Args(s), env: Locals(s)):
+        execute(extend(a, t), args, env) = append(execute(a, args, env), t)
+    {
+        match a {
+            set(_, _, x, _) => {
+                rw(extend, execute);
+                match value: x.eval(args, env) {
+                    Err(_) => Refl(),
+                    Ok(_) => Refl(),
+                }
+            },
+            invoke(c, _) => {
+                rw(extend, execute);
+                match vs: arguments(s := s, args, env, c.target.params, c.inputs) {
+                    Err(_) => Refl(),
+                    Ok(_) => Refl(),
+                }
+            },
+            ret(_) => Refl(),
+            branch(test, _, _) => {
+                rw(extend, execute);
+                match v: test.eval(args, env) {
+                    Err(_) => Refl(),
+                    Ok(b) => match b {
+                        true => Refl(),
+                        false => Refl(),
+                    },
+                }
+            },
+        }
+    }
+
+    theorem resumed(c: Site(s), rest, t: Tail(s), env: Locals(s), out: Answer(c.target)):
+        resume(c, rest ++ t, env, out) = append(resume(c, rest, env, out), t)
+    {
+        match out {
+            Ok(_) => Refl(),
+            Err(_) => Refl(),
+        }
+    }
+
+    theorem next(stmt: Statement(s), rest, t: Tail(s), args: Args(s), env: Locals(s)):
+        execute(focus(stmt, rest ++ t), args, env) = append(execute(focus(stmt, rest), args, env), t)
+    {
+        by rw(placed, action)
+    }
+
+    theorem shared(
+        links: Links(s), args: Args(s), x, y: Tail(s), a, after: Cursor(s),
+        step: Step(links, args, append(a, x), after),
+    ):
+        (∃ env: Locals(s), a = Cursor::ready([], env))
+            ∨ ∃ b: Cursor(s), append(b, x) = after ∧ Step(links, args, append(a, y), append(b, y))
+    {
+        match a {
+            stopped(_) => false_elim(step),
+            waiting(c, values, rest, env) => {
+                have ⟨out, called, frozen⟩ := step;
+                Inr(⟨resume(c, rest, env, out), resumed(c, rest, x, env, out).symm.trans(frozen),
+                    out, called, resumed(c, rest, y, env, out)⟩)
+            },
+            ready(todo, env) => match todo {
+                [] => Inl(⟨env, Refl()⟩),
+                [stmt, ..rest] => Inr(⟨execute(focus(stmt, rest), args, env),
+                    next(stmt, rest, x, args, env).symm.trans(step), next(stmt, rest, y, args, env)⟩),
+            },
+        }
+    }
+}

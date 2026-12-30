@@ -8,7 +8,7 @@ is runnable. The [proposal](../../work/design-c.md) leaves the priority of
 | --- | --- |
 | Pick a language version | [Profiles](#which-c-to-target) and [compiler acceptance](#what-worked-on-unchanged-sources) |
 | Use an existing semantics | [CompCert and Rocq](#what-to-reuse), [Cerberus and CN](#an-executable-comparison-for-the-difficult-cases) and [other systems](#other-targets-worth-borrowing-from) |
-| Import or replace a function | [The short example](../../examples/c/README.md#load-a-function), [the build](#getting-from-a-checkout-to-a-theorem) and [the replacement rule](#what-a-replacement-theorem-should-mean) |
+| Import or replace a function | [The short example](../../examples/c/README.md#load-a-function), [carry a proof through a source edit](#a-different-loop-and-a-real-counterexample), [the build](#getting-from-a-checkout-to-a-theorem) and [the replacement rule](#what-a-replacement-theorem-should-mean) |
 | Compare the emitted code | [zlib](c-zlib-functions.md), [the linked client](c-zlib-migration.md), [libuv on Windows](#can-a-correct-getter-give-a-different-answer), [SQLite](c-sqlite-frames.md) and [libuv through glibc](c-libuv-errno.md) |
 | Decide what to implement | [Wishlist and tests](#where-heather-needs-work), [trusted inputs](#what-was-checked-and-what-is-still-trusted) and [replay costs](#replay-measurements) |
 
@@ -1109,6 +1109,15 @@ in Heather would propose a relation at loop heads, then emit obligations
 for entry, every path back to a head, progress and exits. The checker
 could reject bad proposals without trusting the search.
 
+Three other experiments in the literature help separate the stages.
+We reviewed the following work without running those tools.
+
+| Comparison | What to borrow | What would still be missing here |
+| --- | --- | --- |
+| [Counter](https://sorav.compiler.ai/pubs/counter.pdf) and [Rose and Bansal on local allocations](https://sorav.compiler.ai/pubs/oopsla24.pdf#page=26) | Search for relations between different program points. Relate the lifetime of a local variable to intervals of stack addresses. The latter paper reports refinement for 45 of 54 procedure pairs with the full-interval encoding. It tested 32-bit x86 at `-O3` with Clang 12, GCC 8.4 and ICC 2021.8 and disabled interprocedural analysis. | The starting point is unoptimized IR. The translation of C expressions, a 64-bit ABI and linking still need justification. The procedure pairs were a selected suite. The fraction says little about zlib coverage. |
+| [ARM-TV](https://web.ist.utl.pt/nuno.lopes/pubs/armtv-oopsla25.pdf#page=9) | Compare LLVM IR with AArch64 code lifted back into IR. The authors adapt Alive2 to assembly memory and check stack alignment, callee saves and unspecified register contents. Include the equivalent obligations in each Heather call proof. Our [alignment experiment](c-zlib-migration.md#what-if-the-callee-needs-stack-alignment) shows why checking return values alone falls short. | The AArch64 rules cannot determine the required x86 stack residue. An IR input also leaves the translation from expanded C outside the check. |
+| [Trivet](https://arxiv.org/abs/2609.19583), a 2026 preprint | Divide each LLVM transformation into routine obligations and proof search. Check both refinement and counterexample claims in Lean. This suggests a way to propose invariants without trusting the proposer. | Its [stated scope](https://arxiv.org/pdf/2609.19583#page=8) is integer instructions, single-block changes and restricted loops. The SQLite writes would require memory. Lean proofs do not transfer directly into K1. |
+
 ### From an actual object to the search result
 
 The [object experiment](../../examples/c/object) runs on four fresh builds
@@ -2002,6 +2011,71 @@ macro. Both proved first match. Keeping the expected name and changing
 These [controls](../../examples/c/check.py) separate recognizing the
 language from reusing a behavioral proof. A graph difference could
 also be an equivalent program requiring another proof.
+
+### A different loop and a real counterexample
+
+Take [`find_byte`](../../bench/programs/find_byte/find_byte.c).
+We moved the second comparison into the loop and added an early
+return. These are the two loops, with the same initialization.
+
+```c
+while (i < n && xs[i] != c) i++;
+return i;
+```
+
+```c
+while (i < n) {
+    if (xs[i] != c)
+        i++;
+    else
+        return i;
+}
+return i;
+```
+
+We [loaded both files](../../examples/c/README.md#compare-two-versions).
+The original came from GCC 14 and the edit from Clang 22. The
+graphs differ. [The new rule](../../examples/c/flow/guard.hthr)
+checks the split of `a && b` for arbitrary typed tests, loop body,
+initialization and result expression. An error in `b` must stay
+unreachable if `a` was false. In the search this is precisely the
+step that prevents a read of `xs[n]` on loop exit.
+
+For a terminating execution on either side, use induction on
+its length. The other side may need a different number of steps.
+After a successful test both programs run the same body in front
+of different continuations. [A separate lemma](../../examples/c/flow/context.hthr)
+shows how to follow the shared part even when it returns, faults
+or waits for another function. Only a fallthrough uses the
+correspondence for the next iteration. A return discards the
+outstanding loop whatever the remaining statements are.
+
+The [comparison](../../examples/c/contract/compare.hthr) requires
+both complete trees to come from the two sets of literal bytes.
+It obtains both proofs of closedness from the parser. The proofs
+themselves need not compare equal. For each input, the trees agree
+on every finite result, including a modeled fault. If neither ever
+finishes, this agreement alone says nothing about safety or progress.
+The [application to search](../../examples/c/contract/transfer_search.hthr)
+additionally transfers termination and first match on every readable
+prefix from the old proof. The edited graph never has to equal the
+old one. The CLI uses this rule on functions without callees.
+
+Now change just the early return to `return n;`. The import still
+succeeds. Failure to apply the split rule is inconclusive. For
+the input `[65]`, length `1`, byte `65`, a [second check](../../examples/c/contract/witness.hthr)
+proves the original returns **0** and the changed function returns
+**1**. It checks both executions, uniqueness of the answers and
+the exact numeric inputs after conversion. An attempt to supply
+`321` instead of `65` as a byte must fail.
+
+We also compiled the three versions at `-O2 -std=c17` against a
+single caller object per toolchain. GCC 14 and Clang 22 on Linux,
+MinGW GCC 14 and freestanding Clang 22 targeting the Microsoft
+x64 ABI all printed `0`, `0` and `1` on this one input. The Windows
+links used a MinGW caller and CRT under Wine. These twelve executions
+check the concrete observation. The [separate machine proofs](#from-an-actual-object-to-the-search-result)
+for the original search do not cover the new binaries.
 
 ### Checking the actual text in Heather
 
