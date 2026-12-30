@@ -19,10 +19,13 @@ impl Arena {
             if !left && !right { continue }
             // One hole can be filled by a term with others, so look at the
             // parts too, as they were before this one gets a new name.
-            let (l, r) = (self.get(self.solved(x)), self.get(self.solved(y)));
+            // Unwrap solved metavariables at the head without descending through
+            // their context argument spines and abstracted binder domains.
+            let (fx, fy) = (self.filled_head_shallow(x)?, self.filled_head_shallow(y)?);
+            let (l, r) = (self.get(fx), self.get(fy));
             // Mostly a hole was just filled with the other side. If the two are
             // written the same, there is nothing to choose, nor in their parts.
-            let same = same || self.alike(x, y)?;
+            let same = same || fx == fy || self.alike(fx, fy)?;
             if std::mem::discriminant(&l) == std::mem::discriminant(&r) {
                 todo.extend(l.children().zip(r.children()).map(|(l, r)| (l, r, same)));
             }

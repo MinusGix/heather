@@ -648,6 +648,44 @@ pub const SCALE_CASES: &[ScaleCase] = &[
             )
         },
     },
+    ScaleCase {
+        name: "elab/deep ctx bind_some",
+        bucket: "elab",
+        unit: "bind",
+        imports: &["std::core::option", "std::data::list::list"],
+        sizes: &[16, 32, 64, 128],
+        expected_max_slope: 1.5,
+        budget_us_per_unit: 500.0,
+        budget_bytes_per_unit: None,
+        source: |n| {
+            // Mirrors `native::elf::bridge::read_pie_program_with_notes_for_implies_raw_deep`:
+            // chaining `bind_some(...).trans(bind_some(...))` against `map_opt(f, [x, ..xs])`
+            // inside a deep local context of `n` hypotheses (testing `plainer::settle_names`
+            // and solved-meta instantiation against O(D^2) App/Lam context-spine walks).
+            let mut body = String::new();
+            for i in 0..n {
+                writeln!(body, "    have k{i}: x{i} = x{i} := Refl();").unwrap();
+            }
+            let xs = join(n, ", ", |i| format!("x{i}"));
+            format!(
+                "fn map_opt<A, B>(f: A → Option<B>, xs: List<A>) → Option<List<B>> {{\n\
+                 \x20   match xs {{\n\
+                 \x20       [] => Some([]),\n\
+                 \x20       [a, .._] with (more) => Option::bind(f(a), λ b => Option::bind(more, λ bs => Some([b, ..bs]))),\n\
+                 \x20   }}\n\
+                 }}\n\
+                 theorem bind_some<A, B>({{ o: Option<A> }}, {{ next: A → Option<B> }}, {{ a: A }}, h: o = Some(a)): Option::bind(o, next) = next(a) {{ by rw(h) }}\n\
+                 theorem t(\n\
+                 \x20   f: ℕ → Option<ℕ>, a: ℕ, rest: List<ℕ>, b: ℕ, bs: List<ℕ>,\n\
+                 \x20   {xs}: ℕ,\n\
+                 \x20   h1: f(a) = Some(b), h2: map_opt(f, rest) = Some(bs),\n\
+                 ): map_opt(f, [a, ..rest]) = Some([b, ..bs]) {{\n\
+                 {body}\
+                 \x20   bind_some(h1).trans(bind_some(h2))\n\
+                 }}\n"
+            )
+        },
+    },
     // --- Bucket D: Kernel evaluation & reduction ---
     ScaleCase {
         name: "kernel/closed bitvec loop",

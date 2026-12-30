@@ -133,7 +133,7 @@ impl Arena {
                         args.push(self.walk(arg, 0, d + 1, Op::Zonk)?);
                         (id, body) = (next, rest);
                     }
-                    let r = self.rewrite(body, d + 1, Op::Apply(&args))?;
+                    let r = self.instantiate(body, &args)?;
                     self.walk(r, 0, d + 1, Op::Zonk)?
                 } else if f == y && a == arg {
                     id
@@ -225,7 +225,15 @@ impl Arena {
     }
     /// The body of a function of several arguments, with those put in. Other
     /// variables move down.
-    pub(crate) fn instantiate(&mut self, body: ExprId, args: &[ExprId]) -> Result<ExprId> { self.rewrite(body, 0, Op::Apply(args)) }
+    pub(crate) fn instantiate(&mut self, body: ExprId, args: &[ExprId]) -> Result<ExprId> {
+        let k = args.len() as u32;
+        if self.about[body.index()].loose <= k
+            && args.iter().enumerate().all(|(j, &a)| self.get(a) == Var(k - 1 - j as u32))
+        {
+            return Ok(body);
+        }
+        self.rewrite(body, 0, Op::Apply(args))
+    }
 
     pub fn sub(&mut self, x: ExprId, a: ExprId) -> Result<ExprId> {
         match self.get(x) {
