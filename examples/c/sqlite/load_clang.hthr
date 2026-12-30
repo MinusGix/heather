@@ -1,0 +1,61 @@
+// From the enclosing function's entry, including the Win64 copy of R8D
+// into EAX and the load of the page number through the original page.
+export import self::entry;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+
+namespace C::SQLite {
+    theorem read_bytes(
+        { own: Rights }, v: View,
+        program: Program(own, v.rip, C::SQLite::Form::bytes.prefix()),
+        slots: C::SQLite::Form::bytes.Pushes(own, v),
+        fields: Fields(C::SQLite::Form::bytes, own, v, v.gpr.rdi, v.gpr.rsi),
+    ): Eventually(own, Entered(C::SQLite::Form::bytes, v), v) {
+        let f := C::SQLite::Form::bytes;
+        let r := v.gpr;
+        let a := pgno(r.rsi);
+        let x := f.saved(v).word(32, 4, a);
+        have got: low(Bits::zext(64, x)) = v.mem.word(32, 4, a) :=
+            Bits::low32(x).trans(f.unaltered(v, a, 32, 4, fields.number.free));
+        have job := cong_args(λ dst value => Job::mk(dst, value, low(r.rdx)), sysv_frame(v), got);
+        have can: (i: ℕ) → i < 6 → Need::Met(own, Need::writes(slot_at(r.rsp, i), 8)) :=
+            f.push_at(own := own, v, slots);
+        have part := Rights::reading(own := own, data(r.rsi), 8, fields.data);
+        have wal := Rights::reading(own := own, r.rdi, 8, fields.wal);
+        have page := Rights::reading(own := own, a, 4, fields.number.reads);
+        Program::run(own := own, base := v.rip, lines := f.prefix(), program, [], Entered(f, v), 0, v,
+            Linear::plus_zero(v.rip).symm, λ us =>
+            (can(0, by omega), (can(1, by omega), (can(2, by omega),
+                (can(3, by omega), (can(4, by omega), (can(5, by omega),
+                    (part, (wal, (page,
+                        Entered::mk(Refl(), Refl(), Refl(), Refl(), job, ())))))))))))
+    }
+
+    theorem read_bytes_win(
+        { own: Rights }, v: View,
+        program: Program(own, v.rip, C::SQLite::Form::bytes_win.prefix()),
+        slots: C::SQLite::Form::bytes_win.Pushes(own, v),
+        fields: Fields(C::SQLite::Form::bytes_win, own, v, v.gpr.rcx, v.gpr.rdx),
+    ): Eventually(own, Entered(C::SQLite::Form::bytes_win, v), v) {
+        let f := C::SQLite::Form::bytes_win;
+        let r := v.gpr;
+        let a := pgno(r.rdx);
+        let x := f.saved(v).word(32, 4, a);
+        have got: low(Bits::zext(64, x)) = v.mem.word(32, 4, a) :=
+            Bits::low32(x).trans(f.unaltered(v, a, 32, 4, fields.number.free));
+        have job := cong_args(λ dst value => Job::mk(dst, value, low(r.r8)), win_frame(v), got);
+        have can: (i: ℕ) → i < 8 → Need::Met(own, Need::writes(slot_at(r.rsp, i), 8)) :=
+            f.push_at(own := own, v, slots);
+        have part := Rights::reading(own := own, data(r.rdx), 8, fields.data);
+        have wal := Rights::reading(own := own, r.rcx, 8, fields.wal);
+        have page := Rights::reading(own := own, a, 4, fields.number.reads);
+        Program::run(own := own, base := v.rip, lines := f.prefix(), program, [], Entered(f, v), 0, v,
+            Linear::plus_zero(v.rip).symm, λ us =>
+            (can(0, by omega), (can(1, by omega), (can(2, by omega),
+                (can(3, by omega), (can(4, by omega), (can(5, by omega),
+                    (can(6, by omega), (can(7, by omega), (part,
+                        (wal, (page, Entered::mk(Refl(), Refl(), Refl(), Refl(), job, Bits::low32(low(r.r8)))))))))))))))
+    }
+}

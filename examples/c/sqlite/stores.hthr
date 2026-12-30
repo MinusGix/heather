@@ -1,0 +1,73 @@
+// Turn a physical update into a simulation step on the caller's
+// current C store. Offset arithmetic is in the caller's allocation.
+export import self::effect;
+import x86::Thread::Pieces;
+import std::core::option;
+
+namespace C::SQLite {
+    theorem Written::matches(
+        { m, m2: Bytewise }, { a: Linear }, { x: u32 },
+        hit: Written(m, m2, a, x, 4),
+        { space: Store::Space }, { before, after: Store::Cells }, { p: Store::Address },
+        layout: Object::Transfer::Layout(space),
+        entry: layout.Represents(before, m),
+        room: Store::Region(space, p, 4, true),
+        start_at: layout.at(p) = a,
+        wrote: Store::Written(before, after, p, Store::BE32::bytes(x), 4),
+    ): layout.Represents(after, m2) {
+        λ q live y value => {
+            let i := Bits::toNat(layout.at(q) - a);
+            if low: i < 4 {
+                have loc: layout.at(Store::offset(p, i)) = layout.at(q) := {
+                    rw(layout.index(p, i), start_at);
+                    Linear::reach(a, layout.at(q))
+                };
+                have here :=
+                    layout.distinct(Store::offset(p, i), q, Object::Transfer::live_at(room, i, low), live, loc);
+                have got := wrote.contents(i, low).trans(Store::BE32::at(x, i, low));
+                rw(here) in got;
+                have at := hit.bytes(i, low);
+                rw(Linear::reach) in at;
+                at.trans(Option::some_inj(got.symm.trans(value)))
+            } else {
+                have off: (j: ℕ) → j < 4 → layout.at(q) ≠ a + bv(j, 64) := λ j less same => {
+                    have equal: i = j := cong_fn(λ (b: Linear) => Bits::toNat(b - a), same)
+                        .trans(Linear::between(a, j, by omega));
+                    low({ rw(equal); less })
+                };
+                have outside: Store::Outside(p, 4, q) := λ j less same => off(j, less,
+                    cong_fn(layout.at, same).trans(layout.index(p, j)).trans(cong_fn(λ b => b + bv(j, 64), start_at)));
+                hit.frame(layout.at(q), off).trans(entry(q, live, y, wrote.frame(q, outside).symm.trans(value)))
+            }
+        }
+    }
+
+    struct Pair(m, m2: Bytewise, a: Linear, x, y: u32) {
+        mid: Bytewise,
+        first: Written(m, mid, a, x, 4),
+        second: Written(mid, m2, a + bv(4, 64), y, 4),
+    }
+
+    namespace Pair({ m, m2: Bytewise }, { a: Linear }, { x, y: u32 }, both: Pair(m, m2, a, x, y)) {
+        theorem earlier(i: ℕ, h: i < 4): m2(a + bv(i, 64)) = byte(x, i) {
+            have away: (j: ℕ) → j < 4 → a + bv(i, 64) ≠ (a + bv(4, 64)) + bv(j, 64) := λ j lt same => {
+                have eq := Linear::between(a, i, by omega);
+                rw(same, Linear::plus_plus) in eq;
+                have later := Linear::between(a, 4 + j, by omega);
+                by omega
+            };
+            both.second.frame(_, away).trans(both.first.bytes(i, h))
+        }
+
+        theorem later(i: ℕ, h: i < 4): m2(a + bv(4 + i, 64)) = byte(y, i) {
+            have wrote := both.second.bytes(i, h);
+            rw(Linear::plus_plus) in wrote;
+            wrote
+        }
+
+        theorem outside(b: Linear, other: (j: ℕ) → j < 8 → b ≠ a + bv(j, 64)): m2(b) = m(b) {
+            have away := both.second.frame(b, λ i h => { rw(Linear::plus_plus); other(4 + i, by omega) });
+            away.trans(both.first.frame(b, λ i h => other(i, by omega)))
+        }
+    }
+}

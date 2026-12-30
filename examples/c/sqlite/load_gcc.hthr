@@ -1,0 +1,36 @@
+// Enter both copies of the out-of-line GCC function. The destination
+// register on Win64 comes from above the callee's stack frame.
+export import self::entry;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+
+namespace C::SQLite {
+    theorem direct(v: View, own: Rights): Eventually(own, Entered(Form::swaps, v), v) {
+        Eventually::now(v, Entered::mk(Linear::plus_zero(v.rip).symm, Refl(), Refl(), Refl(), Refl(), ()))
+    }
+
+    theorem pushed(
+        { own: Rights }, v: View,
+        program: Program(own, v.rip, Form::swaps_win.prefix()),
+        slots: Form::swaps_win.Pushes(own, v),
+        argument: Read(Form::swaps_win, own, v, fifth(v.gpr.rsp), 8),
+    ): Eventually(own, Entered(Form::swaps_win, v), v) {
+        let f := Form::swaps_win;
+        let a := fifth(v.gpr.rsp);
+        let b := f.frame(v) + bv(128, 64);
+        have eq: f.saved(v).word(64, 8, b) = v.mem.word(64, 8, a) := {
+            rw(home_slot(v));
+            f.unaltered(v, a, 64, 8, argument.free)
+        };
+        have job := cong_fn(λ dst => Job::mk(dst, low(v.gpr.rdx), low(v.gpr.r8)), eq);
+        have can: (i: ℕ) → i < 5 → Need::Met(own, Need::writes(slot_at(v.gpr.rsp, i), 8)) :=
+            f.push_at(own := own, v, slots);
+        have take: Need::Met(own, Need::reads(b, 8)) := { rw(home_slot(v)); Rights::reading(a, 8, argument.reads) };
+        Program::run(own := own, base := v.rip, lines := f.prefix(), program, [], Entered(f, v), 0, v,
+            Linear::plus_zero(v.rip).symm, λ us =>
+            (can(0, by omega), (can(1, by omega), (can(2, by omega), (can(3, by omega),
+                (can(4, by omega), (take, Entered::mk(Refl(), Refl(), Refl(), Refl(), job, ()))))))))
+    }
+}

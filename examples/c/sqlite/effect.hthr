@@ -1,0 +1,66 @@
+// A word stored as four high-to-low bytes. Describe the whole footprint
+// at a machine address, including bytes outside the modeled C objects.
+export import self::inputs;
+export import examples::c::transfer::assign;
+import x86::Thread::Copy;
+import x86::Thread::LaneBits;
+import x86::Thread::Pieces;
+import x86::Arith::Lanes;
+import std::core::option;
+
+namespace C::SQLite {
+    fn byte(x: u32, i: ℕ) → Byte { Store::digit(x.to_nat(), 3 - i) }
+
+    struct Written(before, after: Bytewise, a: Linear, x: u32, n: ℕ) {
+        bytes: (i: ℕ) → i < n → after(a + bv(i, 64)) = byte(x, i),
+        frame: (b: Linear) → ((i: ℕ) → i < n → b ≠ a + bv(i, 64)) → after(b) = before(b),
+    }
+
+    theorem start(m: Bytewise, a: Linear, x: u32): Written(m, m, a, x, 0) {
+        ⟨λ i h => false_elim(below_zero(i, h)), λ _ _ => Refl()⟩
+    }
+
+    theorem Written::next(
+        { before, after: Bytewise }, { a: Linear }, { x: u32 }, { n: ℕ },
+        wrote: Written(before, after, a, x, n),
+        inside: n < 4,
+        at: Linear,
+        pos: at = a + bv(n, 64),
+        val: Byte,
+        value: val = byte(x, n),
+    ): Written(before, after.write(1, at, val), a, x, Succ(n)) {
+        ⟨
+            λ i less => if last: i = n {
+                rw(last, pos.symm);
+                Bytewise::write_here(after, at, val).trans(value)
+            } else {
+                have other: a + bv(i, 64) ≠ at := λ eq => {
+                    have lhs := Linear::between(a, i, by omega);
+                    have rhs := Linear::between(a, n, by omega);
+                    rw(eq, pos) in lhs;
+                    last(lhs.symm.trans(rhs))
+                };
+                Bytewise::write_there(after, at, val, a + bv(i, 64), other).trans(wrote.bytes(i, by omega))
+            },
+            λ b outside => {
+                have other: b ≠ at := { rw(pos); outside(n, by omega) };
+                Bytewise::write_there(after, at, val, b, other).trans(wrote.frame(b, λ i h => outside(i, by omega)))
+            },
+        ⟩
+    }
+
+    theorem swapped(m: Bytewise, a: Linear, x: u32): Written(m, m.write(4, a, Lanes::reverseLanes(8, x)), a, x, 4) {
+        let r := Lanes::reverseLanes(8, x);
+        ⟨
+            λ i h => {
+                have lane: r.lane(8, i) = Bits::lane(x, 8, 3 - i) :=
+                    Lanes::of(32, 8, λ j => Bits::lane(x, 8, 3 - j), i, h);
+                Bytewise::write_in(m, 4, a, r, i, h, by omega).trans(lane).trans(Object::Transfer::lane(x, 3 - i))
+            },
+            λ b outside => {
+                have far: ¬(Bits::toNat(b - a) < 4) := λ h => outside(_, h, Linear::reach(a, b).symm);
+                Bytewise::write_out(m, 4, a, r, b, Decide::bit_of_not(Nat::le_decide, far))
+            },
+        ⟩
+    }
+}

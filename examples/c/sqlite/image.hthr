@@ -1,0 +1,74 @@
+// Install the observed code at its linked address. Only this region
+// runs. The stack has space below the entry for register saves and a
+// local frame, and above for the arguments and the caller's objects.
+export import self::agreement;
+export import examples::c::field::local;
+import x86::Thread::Image;
+import x86::Thread::Start::{ Stack::has };
+import x86::Thread::Fetch;
+import x86::Thread::Shows;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+import std::core::option;
+
+namespace C::SQLite::Example {
+    fn stack → Stack { Stack::mk(0x700000000000, 4104, 4088) }
+
+    fn sp → Linear { bv(stack.top(), 64) }
+
+    theorem low_stack: stack.end() <= 2 ^ 47 { le_of_leb(Refl()) }
+
+    struct Window {
+        address: ℕ,
+        code: List<Byte>,
+    }
+
+    namespace Window(w: Window) {
+        fn text → Part { Part::mk(w.address, Use::run, w.code) }
+
+        fn image → Image { Image::mk(w.address, [w.text()]) }
+
+        fn own → Rights { w.image().rights(stack, []) }
+
+        fn start → Linear { bv(w.address, 64) }
+
+        fn map(m: Bytewise) → Bytewise {
+            λ a => match w.image().at(a) {
+                Some((_, x)) => x,
+                None => m(a),
+            }
+        }
+
+        theorem writes(
+            base, n: ℕ,
+            lo: stack.low <= base,
+            hi: base + n <= stack.end(),
+        ): w.own().Writes(Range::mk(bv(base, 64), n)) {
+            λ a h => w.image().stack_writes(stack, [], a, stack.has(low_stack, base, n, lo, hi, a, h))
+        }
+
+        theorem reads(
+            base, n: ℕ,
+            lo: stack.low <= base,
+            hi: base + n <= stack.end(),
+        ): w.own().Reads(Range::mk(bv(base, 64), n)) {
+            λ a h => Inr(w.writes(base, n, lo, hi, a, h))
+        }
+    }
+
+    struct Placed(w: Window) {
+        ordered: w.image().ordered(),
+        below: w.image().ends_by(stack.low),
+    }
+
+    namespace Placed({ w: Window }, pos: Placed(w)) {
+        theorem sound: Rights::Sound(w.own()) {
+            w.image().sound(stack, [], pos.ordered, low_stack)
+        }
+
+        theorem runs: w.own().Holds(w.start(), w.code) {
+            have clear := w.image().apart(stack, pos.below);
+            w.image().runs(stack, [], pos.ordered, clear, w.text(), Inl(Refl()), Refl())
+        }
+    }
+}

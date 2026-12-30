@@ -1,0 +1,65 @@
+// Two shifts of a copied 32-bit register, then the high and low
+// bytes of a register with the same low 32 bits.
+export import self::region;
+import x86::Thread::Bytes;
+import x86::Thread::Pieces;
+import std::data::bitvec::resize;
+
+namespace C::SQLite {
+    fn shifted(x: Bits(32), k: ℕ) → Byte {
+        Bits::zext(8, Bits::zext(64, (low(Bits::zext(64, x)) >> k)))
+    }
+
+    theorem shr_byte(x: Bits(32), k: ℕ): shifted(x, k) = (x >> k).resize(8) {
+        rw(shifted, low, Bits::low32);
+        BitVec::resize_narrowed(8, 64, by omega, x >> k)
+    }
+
+    theorem third(z: Bits(64)): z.slice(8, 8) = byte(low(z), 2) {
+        have eq: z.slice(8, 8) = low(z).lane(8, 1) := BitVec::ext_bit_at(λ i less => {
+            have high := Bits::lane_bit(z, 1, i, less);
+            have small := Bits::lane_bit(low(z), 1, i, less);
+            high.trans(small.trans(Bits::zext_bit(32, z, 8 * 1 + i, by omega)).symm)
+        });
+        eq.trans(Object::Transfer::lane(low(z), 1))
+    }
+
+    theorem fourth(z: Bits(64)): Bits::zext(8, z) = byte(low(z), 3) {
+        BitVec::resize_narrowed(8, 32, by omega, z).symm.trans(Store::BE32::last(low(z)))
+    }
+
+    fn scatter(m: Bytewise, sp: Linear, n: ℕ, x: Bits(32), z: Bits(64)) → Bytewise {
+        let a := m.write(1, sp + bv(n, 64), shifted(x, 24));
+        let b := a.write(1, sp + bv(n + 1, 64), shifted(x, 16));
+        let c := b.write(1, sp + bv(n + 2, 64), z.slice(8, 8));
+        c.write(1, sp + bv(n + 3, 64), Bits::zext(8, z))
+    }
+
+    theorem scattered(
+        m: Bytewise, sp: Linear, n: ℕ, x: Bits(32), z: Bits(64),
+        equal: low(z) = x,
+    ): Written(m, scatter(m, sp, n, x, z), sp + bv(n, 64), x, 4) {
+        have a: shifted(x, 24) = byte(x, 0) := shr_byte(x, 24).trans(Store::BE32::extract(x, 3));
+        have b: shifted(x, 16) = byte(x, 1) := shr_byte(x, 16).trans(Store::BE32::extract(x, 2));
+        have c := third(z);
+        have d := fourth(z);
+        rw(equal) in c;
+        rw(equal) in d;
+        let to := sp + bv(n, 64);
+        start(m, to, x)
+            .next(by omega, to, Linear::plus_zero(to).symm, shifted(x, 24), a)
+            .next(by omega, _, Linear::plus_plus(sp, n, 1).symm, shifted(x, 16), b)
+            .next(by omega, _, Linear::plus_plus(sp, n, 2).symm, z.slice(8, 8), c)
+            .next(by omega, _, Linear::plus_plus(sp, n, 3).symm, Bits::zext(8, z), d)
+    }
+
+    theorem scattered_pair(m: Bytewise, sp: Linear, n: ℕ, x: Bits(64), y: Bits(32), z: Bits(64), equal: low(z) = y):
+        Pair(m, scatter(scatter(m, sp, n, low(x), x), sp, n + 4, y, z), sp + bv(n, 64), low(x), y)
+    {
+        let mid := scatter(m, sp, n, low(x), x);
+        have first := scattered(m, sp, n, low(x), x, Refl());
+        have second := scattered(mid, sp, n + 4, y, z, equal);
+        rw(Linear::plus_plus(sp, n, 4).symm) in second;
+        ⟨mid, first, second⟩
+    }
+}

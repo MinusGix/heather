@@ -1,0 +1,91 @@
+// Two adjacent writes in a larger byte array, each with its own
+// service. Keep an intermediate store even if the second write only
+// changes cells that the first one never accessed.
+export import self::sites;
+import std::tactic::ground;
+import std::core::option;
+
+namespace C::Store::BE32 {
+    struct Segment {
+        callee: Source::Text,
+        dst: Source::Text,
+        first: Source::Text,
+        second: Source::Text,
+        text: Source::Text,
+    }
+
+    namespace Segment(s: Segment) {
+        fn scope → Header {
+            Header::mk([(s.dst, Formal::pointer(false, false)), (s.first, Formal::word(32)),
+                (s.second, Formal::word(32))], [])
+        }
+
+        fn calls → List<Site(s.scope())> {
+            [Site::mk(HList::In::of_get(0), 0, HList::In::of_get(1)),
+                Site::mk(HList::In::of_get(0), 4, HList::In::of_get(2))]
+        }
+
+        fn parsed → Sort { Source::Sites::read([], s.callee, s.text, s.scope()) = Some(s.calls()) }
+
+        fn inputs(p: Address, x, y: u32) → Arguments(s.scope().scope()) {
+            (Reference::mk(Some(p), Refl()), x, y, ())
+        }
+
+        fn Runs(a, b: Service(port), space: Space, p: Address, x, y: u32, before, after: Cells) → Sort {
+            ∃ steps: List<Site(s.scope())>, Source::Sites::read([], s.callee, s.text, s.scope()) = Some(steps)
+                ∧ Through(steps, [a, b], space, s.inputs(p, x, y), before, after)
+        }
+    }
+
+    struct Both(before, after: Cells, p: Address, x, y: u32) {
+        mid: Cells,
+        first: Written(before, mid, p, bytes(x), 4),
+        second: Written(mid, after, offset(p, 4), bytes(y), 4),
+    }
+
+    theorem Both::same(
+        { before, after, other: Cells }, { p: Address }, { x, y: u32 },
+        a: Both(before, after, p, x, y),
+        b: Both(before, other, p, x, y),
+    ): Same(after, other) {
+        have mid := b.first.unique(a.first);
+        have common: Written(a.mid, other, offset(p, 4), bytes(y), 4) :=
+            ⟨b.second.contents, λ q h => b.second.frame(q, h).trans(mid(q))⟩;
+        a.second.unique(common)
+    }
+
+    theorem starts(
+        { space: Space }, { p: Address },
+        valid: Region(space, p, 8, true),
+        i: ℕ,
+        enough: i <= 8,
+    ): formed(space, p, i) = true {
+        have fits := valid.fits;
+        have room: p.snd + i <= valid.block.size.to_nat() := by omega;
+        by ground(formed, valid.live, room)
+    }
+
+    namespace Segment(s: Segment, checked: s.parsed(), { a, b: Service(port) }, { space: Space },
+        left: Correct(a, space), right: Correct(b, space),
+        p: Address, valid: Region(space, p, 8, true), x, y: u32, before: Cells) {
+        theorem possible: ∃ after: Cells, s.Runs(a, b, space, p, x, y, before, after) {
+            have ⟨mid, first⟩ := left.possible(offset(p, 0), valid.part(0, 4, by omega), x, before);
+            have ⟨after, second⟩ := right.possible(offset(p, 4), valid.part(4, 4, by omega), y, mid);
+            ⟨after, s.calls(), checked, mid, ⟨starts(valid, 0, by omega), first⟩, after,
+                ⟨starts(valid, 4, by omega), second⟩, Refl()⟩
+        }
+
+        theorem effect(after: Cells, run: s.Runs(a, b, space, p, x, y, before, after)): Both(before, after, p, x, y) {
+            have ⟨steps, got, trace⟩ := run;
+            have equal := Option::some_inj(got.symm.trans(checked));
+            rw(equal) in trace;
+            have ⟨mid, first, end, second, done⟩ := trace;
+            have one := left.effect(offset(p, 0), valid.part(0, 4, by omega), x, before, mid, first.right);
+            have two := right.effect(offset(p, 4), valid.part(4, 4, by omega), y, mid, end, second.right);
+            have same: end = after := done;
+            rw(same) in two;
+            rw(zero_offset) in one;
+            ⟨mid, one, two⟩
+        }
+    }
+}

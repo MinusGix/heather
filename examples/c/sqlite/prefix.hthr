@@ -1,0 +1,74 @@
+// Extend each region back to the entry of the enclosing symbol.
+// The fifth argument of walEncodeFrame is on the stack on Win64.
+// For Clang, the enclosing symbol is one more caller up the stack.
+export import self::region;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+import x86::Thread::Asm;
+import x86::Thread::Encoded;
+import x86::Thread::Image;
+
+namespace C::SQLite {
+    fn push(g: Gpr) → Instr {
+        Instr::stack(StackInstr::push(Size16Up::b64, RegMemImm::reg(Reg::low(Size::b64, g))))
+    }
+
+    fn Form::prefix(f: Form) → Code {
+        match f {
+            swaps => [],
+            swaps_win => [
+                asm([0x41, 0x54], push(Gpr::r12)),
+                asm([0x55], push(Gpr::rbp)),
+                asm([0x57], push(Gpr::rdi)),
+                asm([0x56], push(Gpr::rsi)),
+                asm([0x53], push(Gpr::rbx)),
+                asm([0x48, 0x83, 0xec, 0x30], Asm::aluImm(AluOp::sub, Size::b64, Gpr::rsp, 48)),
+                asm([0x48, 0x8b, 0xb4, 0x24, 0x80, 0x00, 0x00, 0x00], Asm::load(Size::b64, Gpr::rsi, stack(128))),
+            ],
+            bytes => [
+                asm([0x55], push(Gpr::rbp)),
+                asm([0x41, 0x57], push(Gpr::r15)),
+                asm([0x41, 0x56], push(Gpr::r14)),
+                asm([0x41, 0x55], push(Gpr::r13)),
+                asm([0x41, 0x54], push(Gpr::r12)),
+                asm([0x53], push(Gpr::rbx)),
+                asm([0x48, 0x83, 0xec, 0x28], Asm::aluImm(AluOp::sub, Size::b64, Gpr::rsp, 40)),
+                asm([0x49, 0x89, 0xce], Asm::mov(Size::b64, Gpr::r14, Gpr::rcx)),
+                asm([0x48, 0x89, 0xfb], Asm::mov(Size::b64, Gpr::rbx, Gpr::rdi)),
+                asm([0x4c, 0x8b, 0x66, 0x08], Asm::load(Size::b64, Gpr::r12, Asm::after(Gpr::rsi, 8))),
+                asm([0x4c, 0x8b, 0x3f], Asm::load(Size::b64, Gpr::r15, Asm::at(Gpr::rdi))),
+                asm([0x8b, 0x46, 0x30], Asm::load(Size::b32, Gpr::rax, Asm::after(Gpr::rsi, 48))),
+            ],
+            bytes_win => [
+                asm([0x41, 0x57], push(Gpr::r15)),
+                asm([0x41, 0x56], push(Gpr::r14)),
+                asm([0x41, 0x55], push(Gpr::r13)),
+                asm([0x41, 0x54], push(Gpr::r12)),
+                asm([0x56], push(Gpr::rsi)),
+                asm([0x57], push(Gpr::rdi)),
+                asm([0x55], push(Gpr::rbp)),
+                asm([0x53], push(Gpr::rbx)),
+                asm([0x48, 0x83, 0xec, 0x48], Asm::aluImm(AluOp::sub, Size::b64, Gpr::rsp, 72)),
+                asm([0x4c, 0x89, 0xcf], Asm::mov(Size::b64, Gpr::rdi, Gpr::r9)),
+                asm([0x44, 0x89, 0xc0], Asm::mov(Size::b32, Gpr::rax, Gpr::r8)),
+                asm([0x48, 0x89, 0xce], Asm::mov(Size::b64, Gpr::rsi, Gpr::rcx)),
+                asm([0x48, 0x8b, 0x5a, 0x08], Asm::load(Size::b64, Gpr::rbx, Asm::after(Gpr::rdx, 8))),
+                asm([0x4c, 0x8b, 0x31], Asm::load(Size::b64, Gpr::r14, Asm::at(Gpr::rcx))),
+                asm([0x8b, 0x4a, 0x30], Asm::load(Size::b32, Gpr::rcx, Asm::after(Gpr::rdx, 48))),
+            ],
+        }
+    }
+
+    theorem Form::prepared(f: Form): Code::RightWith([], f.prefix()) {
+        match f {
+            swaps => Code::encoded([], C::SQLite::Form::swaps.prefix(), Refl()),
+            swaps_win => Code::encoded([], C::SQLite::Form::swaps_win.prefix(), Refl()),
+            bytes => Code::encoded([], C::SQLite::Form::bytes.prefix(), Refl()),
+            bytes_win => Code::encoded([], C::SQLite::Form::bytes_win.prefix(), Refl()),
+        }
+    }
+
+    fn Form::instructions(f: Form) → List<Byte> { f.prefix().bytes() ++ f.code().bytes() }
+}

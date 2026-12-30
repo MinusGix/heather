@@ -1,0 +1,98 @@
+// A service for writing a network-order word. A caller may choose
+// different implementations at different sites. The two laws require
+// progress as well as the effect of every possible result.
+export import self::link;
+import std::tactic::ground;
+import std::core::option;
+export import examples::c::contract::network;
+
+namespace C::Store::BE32 {
+    fn port → Port { Port::mk([Formal::pointer(false, false), Formal::word(32)], None) }
+
+    fn send(p: Address, x: u32) → Inputs(port) { (Reference::mk(Some(p), Refl()), x, ()) }
+
+    fn Call(s: Service(port), space: Space, p: Address, x: u32, before, after: Cells) → Sort {
+        s.returns(space, send(p, x), before, after, ())
+    }
+
+    struct Correct(s: Service(port), space: Space) {
+        possible: (p: Address) → Region(space, p, 4, true) → (x: u32) → (before: Cells) →
+            ∃ after: Cells, Call(s, space, p, x, before, after),
+        effect: (p: Address) → Region(space, p, 4, true) → (x: u32) → (before, after: Cells)
+            → Call(s, space, p, x, before, after) → Written(before, after, p, bytes(x), 4),
+    }
+
+    fn stores → Service(port) {
+        Service::mk(λ space input before after _ =>
+            code.Ends(space, args(input.fst.base, input.snd.fst), before, Ok(after)))
+    }
+
+    // An alternative that directly places a standard-library word.
+    // It has neither the four C statements nor a temporary allocation.
+    fn place → Service(port) {
+        Service::mk(λ space input before after _ => ∃ p: Address,
+            input.fst.base = Some(p)
+                ∧ Region(space, p, 4, true)
+                ∧ after = assign(before, p, 4, BitVec::byte_swap(4, input.snd.fst)))
+    }
+
+    theorem by_word(space: Space): Correct(place, space) {
+        Correct::mk(λ p valid x before =>
+            ⟨assign(before, p, 4, BitVec::byte_swap(4, x)), p, Refl(), valid, Refl()⟩,
+            λ p valid x before after ran => {
+                have ⟨q, base, _, result⟩ := ran;
+                have eq: p = q := Option::some_inj(base);
+                rw(eq, result);
+                let word := BitVec::byte_swap(4, x);
+                ⟨λ i h => placed(before, q, 4, word, i, h)
+                    .trans(cong_fn(Some, swapped(x, i, h))).trans(at(x, i, h).symm),
+                    untouched(before, q, 4, word)⟩
+            })
+    }
+
+    fn copy(q: Contract::Input, id: ℕ) → Service(port) {
+        Service::mk(λ space input before after _ => ∃ p: Address,
+            input.fst.base = Some(p) ∧ q.CopyRun(space, id, p, input.snd.fst, before, after))
+    }
+
+    theorem by_stores(space: Space): Correct(stores, space) {
+        Correct::mk(
+            λ p valid x before => {
+                have ⟨after, post⟩ := writes(space, before, p, x, valid);
+                ⟨after, post.ends(Ok(after)).mpr(Refl())⟩
+            },
+            λ p valid x before after ran => {
+                have ⟨out, post⟩ := writes(space, before, p, x, valid);
+                have same := post.ends(Ok(after)).mp(ran);
+                have eq: after = out := by ground(same);
+                rw(eq);
+                post.written
+            },
+        )
+    }
+
+    theorem by_copy(
+        { a, b: Contract::Input },
+        sources: Contract::Network(a, b),
+        space: Space, id: ℕ,
+        fresh: space(id) = None,
+    ): Correct(copy(b, id), space) {
+        Correct::mk(
+            λ p valid x before => {
+                have ⟨after, both⟩ := sources.both(space, id, fresh, p, valid, x, before);
+                have ⟨result, ran⟩ := both.possible;
+                ⟨result, p, Refl(), ran⟩
+            },
+            λ p valid x before after call => {
+                have ⟨q, base, ran⟩ := call;
+                have eq: p = q := Option::some_inj(base);
+                rw(eq.symm) in ran;
+                have ⟨out, both⟩ := sources.both(space, id, fresh, p, valid, x, before);
+                have same := both.agrees(after, ran).left;
+                have wrote := both.from_bytes.written;
+                ⟨λ i h => same(offset(p, i)).symm.trans(wrote.contents(i, h)),
+                    λ a h => same(a).symm.trans(wrote.frame(a, h))⟩
+            },
+        )
+    }
+}

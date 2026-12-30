@@ -1,0 +1,82 @@
+// Construct arguments for all four entry points. The fifth Win64
+// parameter comes from the stack. Clang reads the page number through
+// the second argument after inlining walEncodeFrame.
+export import self::image;
+import x86::Thread::View::{ View };
+import x86::Thread::Image;
+import x86::Thread::Compare;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::State::Control;
+
+namespace C::SQLite::Example {
+    fn base(f: Form) → ℕ {
+        match f {
+            swaps => 0x700000001080,
+            swaps_win => 0x700000001080,
+            bytes => 0x700000000fc0,
+            bytes_win => 0x700000000fb0,
+        }
+    }
+
+    fn output(f: Form) → Linear { bv(base(f), 64) }
+
+    fn writer → Linear { bv(0x700000001200, 64) }
+
+    fn page → Linear { bv(0x700000001100, 64) }
+
+    fn args(f: Form, r: Gprs, x, y: u32) → Gprs {
+        let a := Bits::zext(64, x);
+        let b := Bits::zext(64, y);
+        match f {
+            swaps => r with { rsi = a, rdx = b, r8 = output(f) },
+            swaps_win => r with { rdx = a, r8 = b },
+            bytes => r with { rdi = writer, rsi = page, rdx = b },
+            bytes_win => r with { rcx = writer, rdx = page, r8 = b },
+        }
+    }
+
+    fn fill(f: Form, m: Bytewise, x: u32) → Bytewise {
+        match f {
+            swaps => m,
+            swaps_win => m.write(8, fifth(sp), output(f)),
+            _ => m.write(4, pgno(page), x),
+        }
+    }
+
+    fn initial(f: Form, w: Window, seed: View, x, y: u32) → View {
+        seed with {
+            rip = w.start(),
+            gpr = args(f, seed.gpr, x, y) with { rsp = sp },
+            flags = seed.flags with { df = false },
+            mem = fill(f, w.map(seed.mem), x)
+        }
+    }
+
+    theorem job_eq(
+        { dst, p: Linear }, { a, b, x, y: u32 },
+        ptr: p = dst,
+        first: a = x,
+        next: b = y,
+    ): Job::mk(p, a, b) = Job::mk(dst, x, y) {
+        rw(ptr, first, next);
+        Refl()
+    }
+
+    theorem inputs(f: Form, w: Window, seed: View, x, y: u32):
+        f.input(initial(f, w, seed, x, y)) = Job::mk(output(f), x, y)
+    {
+        let m := w.map(seed.mem);
+        have num := m.word_written(32, 4, pgno(page), x, Refl(), le_of_leb(Refl()));
+        have last := Bits::low32(y);
+        match f {
+            swaps => job_eq(Refl(), Bits::low32(x), last),
+            swaps_win => {
+                have pointer := m.word_written(64, 8, fifth(sp), output(Form::swaps_win), Refl(), le_of_leb(Refl()));
+                job_eq(pointer, Bits::low32(x), last)
+            },
+            bytes => job_eq(Refl(), num, last),
+            bytes_win => job_eq(Refl(), num, last),
+        }
+    }
+}

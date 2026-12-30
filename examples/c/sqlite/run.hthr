@@ -1,0 +1,84 @@
+// Link the entry sequence to the stores. Execute just this prefix,
+// stopping before the branch that handles the rest of the header.
+export import self::load_gcc;
+export import self::load_clang;
+export import self::gcc;
+export import self::clang;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+import x86::Thread::Image;
+import x86::Thread::Fetch;
+import x86::Thread::Shows;
+import x86::Thread::Pieces;
+
+namespace C::SQLite {
+    struct Loaded(f: Form, own: Rights, v: View) {
+        code: own.Holds(v.rip, f.instructions()),
+        saves: f.Pushes(own, v),
+        reads: f.Reads(own, v),
+        writable: own.Writes(Range::mk(f.input(v).dst, 8)),
+    }
+
+    struct Completed(f: Form, v, z: View) {
+        next: z.rip = f.site(v) + bv(f.code().bytes().len(), 64),
+        stack: z.gpr.rsp = f.frame(v),
+        direction: z.flags.df = v.flags.df,
+        effect: Pair(f.saved(v), z.mem, f.input(v).dst, f.input(v).page, f.input(v).size),
+    }
+
+    namespace Form(f: Form) {
+        theorem enter(
+            { own: Rights }, v: View,
+            program: Program(own, v.rip, f.prefix()),
+            slots: f.Pushes(own, v),
+            fields: f.Reads(own, v),
+        ): Eventually(own, Entered(f, v), v) {
+            match f {
+                swaps => direct(v, own),
+                swaps_win => pushed(v, program, slots, fields),
+                bytes => read_bytes(v, program, slots, fields),
+                bytes_win => read_bytes_win(v, program, slots, fields),
+            }
+        }
+
+        theorem execute(
+            { own: Rights }, w: View,
+            program: Program(own, w.rip, f.code()),
+            ready: f.Ready(w),
+            area: own.Writes(Range::mk(f.job(w).dst, 8)),
+        ): Eventually(own, Done(f, w), w) {
+            match f {
+                swaps => swaps_run(w, program, area),
+                swaps_win => swaps_win_run(w, program, area),
+                bytes => bytes_run(w, program, area),
+                bytes_win => bytes_win_run(w, program, area, ready),
+            }
+        }
+
+        theorem combine(v, w, z: View, entry: Entered(f, v, w), done: Done(f, w, z)): Completed(f, v, z) {
+            have pc := done.next;
+            rw(Form::end, entry.next) in pc;
+            have effect := done.memory;
+            rw(entry.memory, entry.job) in effect;
+            ⟨pc, done.stack.trans(entry.stack), done.direction.trans(entry.direction), effect⟩
+        }
+
+        theorem run(
+            own: Rights,
+            sound: Rights::Sound(own),
+            v: View,
+            given: Loaded(f, own, v),
+        ): Eventually(own, Completed(f, v), v) {
+            have parts := Rights::holds_both(own, v.rip, f.prefix().bytes(), f.code().bytes(), given.code);
+            have first := CPU::basic(own, sound, v.rip, f.prefix(), f.prepared, parts.fst);
+            have enter := f.enter(v, first, given.saves, given.reads);
+            Eventually::then(own := own, P := Entered(f, v), Q := Completed(f, v), v := v, enter, λ w e => {
+                have held: own.Holds(w.rip, f.code().bytes()) := { rw(e.next); parts.snd };
+                have can: own.Writes(Range::mk(f.job(w).dst, 8)) := { rw(e.job); given.writable };
+                have body := CPU::basic(own, sound, w.rip, f.code(), f.right, held);
+                Eventually::weaken(own := own, P := Done(f, w), Q := Completed(f, v), v := w,
+                    f.execute(w, body, e.ready, can), λ z ran => f.combine(v, w, z, e, ran))
+            })
+        }
+    }
+}

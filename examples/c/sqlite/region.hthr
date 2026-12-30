@@ -1,0 +1,58 @@
+// A region between two program counters, not an ABI boundary. Inputs
+// are the live values at the first instruction. On Win64 Clang keeps
+// a second copy of nTruncate for the last two byte stores.
+export import self::code;
+export import self::stores;
+import x86::Thread::Image;
+import x86::Thread::View::{ View };
+import x86::Thread::Ranges;
+
+namespace C::SQLite {
+    struct Job {
+        dst: Linear,
+        page: Bits(32),
+        size: Bits(32),
+    }
+
+    fn low(x: Bits(64)) → Bits(32) { Bits::zext(32, x) }
+
+    namespace Form(f: Form) {
+        fn job(v: View) → Job {
+            let r := v.gpr;
+            match f {
+                swaps => Job::mk(r.r8, low(r.rsi), low(r.rdx)),
+                swaps_win => Job::mk(r.rsi, low(r.rdx), low(r.r8)),
+                bytes => Job::mk(r.rsp + bv(16, 64), low(r.rax), low(r.rdx)),
+                bytes_win => Job::mk(r.rsp + bv(48, 64), low(r.rcx), low(r.r8)),
+            }
+        }
+
+        fn Ready(v: View) → Sort {
+            match f {
+                bytes_win => low(v.gpr.rax) = low(v.gpr.r8),
+                _ => Unit,
+            }
+        }
+
+        fn end(v: View) → Linear { v.rip + bv(f.code().bytes().len(), 64) }
+    }
+
+    struct Done(f: Form, v, w: View) {
+        next: w.rip = f.end(v),
+        stack: w.gpr.rsp = v.gpr.rsp,
+        direction: w.flags.df = v.flags.df,
+        memory: Pair(v.mem, w.mem, f.job(v).dst, f.job(v).page, f.job(v).size),
+    }
+
+    theorem permit(
+        { own: Rights }, { dst: Linear },
+        area: own.Writes(Range::mk(dst, 8)),
+        i, n: ℕ,
+        fits: i + n <= 8,
+        a: Linear,
+        address: dst + bv(i, 64) = a,
+    ): Need::Met(own, Need::writes(a, n)) {
+        rw(address.symm);
+        Rights::writing(dst + bv(i, 64), n, λ addr h => area(addr, Range::part(dst, 8, i, n, fits, addr, h)))
+    }
+}

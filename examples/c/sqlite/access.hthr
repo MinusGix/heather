@@ -1,0 +1,49 @@
+// All argument loads and the 24-byte WAL frame header fit in the
+// writable area. The caller's arguments are above every saved register.
+export import self::stack;
+export import self::prepare;
+import x86::Thread::View::{ View };
+import x86::Thread::Image;
+import x86::Thread::Ranges;
+import std::num::nat;
+
+namespace C::SQLite::Example {
+    namespace At(f: Form, v: View, placed: v.gpr.rsp = sp) {
+        theorem read(
+            w: Window, a, n: ℕ,
+            after: stack.top() <= a,
+            fits: a + n <= stack.end(),
+        ): Read(f, w.own(), v, bv(a, 64), n) {
+            have first: stack.low <= stack.top() := le_of_leb(Refl());
+            ⟨w.reads(a, n, le_trans(first, after), fits), λ q h => {
+                have here := Range::place(low_stack, a, n, fits, q, h);
+                At::free(f, v, placed, q, Inr(le_trans(after, here.left)))
+            }⟩
+        }
+
+        theorem fields(w: Window): Fields(f, w.own(), v, writer, page) {
+            ⟨w.reads(0x700000001108, 8, le_of_leb(Refl()), le_of_leb(Refl())),
+                w.reads(0x700000001200, 8, le_of_leb(Refl()), le_of_leb(Refl())),
+                At::read(f, v, placed, w, 0x700000001130, 4, le_of_leb(Refl()), le_of_leb(Refl()))⟩
+        }
+    }
+
+    theorem access(f: Form, w: Window, seed: View, x, y: u32): f.Reads(w.own(), initial(f, w, seed, x, y)) {
+        match f {
+            swaps => (),
+            swaps_win => At::read(Form::swaps_win, initial(Form::swaps_win, w, seed, x, y), Refl(), w,
+                0x700000001030, 8, le_of_leb(Refl()), le_of_leb(Refl())),
+            bytes => At::fields(C::SQLite::Form::bytes, initial(C::SQLite::Form::bytes, w, seed, x, y), Refl(), w),
+            bytes_win => At::fields(Form::bytes_win, initial(Form::bytes_win, w, seed, x, y), Refl(), w),
+        }
+    }
+
+    theorem available(f: Form, w: Window): w.own().Writes(Range::mk(output(f), 8)) {
+        match f {
+            swaps => w.writes(0x700000001080, 8, le_of_leb(Refl()), le_of_leb(Refl())),
+            swaps_win => w.writes(0x700000001080, 8, le_of_leb(Refl()), le_of_leb(Refl())),
+            bytes => w.writes(0x700000000fc0, 8, le_of_leb(Refl()), le_of_leb(Refl())),
+            bytes_win => w.writes(0x700000000fb0, 8, le_of_leb(Refl()), le_of_leb(Refl())),
+        }
+    }
+}

@@ -1,0 +1,92 @@
+// The real entry sequence saves a different set of registers in
+// each build. Keep the memory of each push when the body starts.
+export import self::prefix;
+import x86::Thread::View::{ View };
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+
+namespace C::SQLite {
+    fn down(sp: Linear) → Linear { sp + bv(8, 64).neg() }
+
+    fn slot_at(sp: Linear, i: ℕ) → Linear {
+        match i generalizing (sp) {
+            0 => down(sp),
+            _ + 1 with (ih) => ih(down(sp)),
+        }
+    }
+
+    fn save(m: Bytewise, sp: Linear, xs: List<u64>) → Bytewise {
+        match xs generalizing (m, sp) {
+            [] => m,
+            [x, .._] with (ih) => ih(m.write(8, down(sp), x), down(sp)),
+        }
+    }
+
+    fn Outside(sp: Linear, n: ℕ, a: Linear) → Sort {
+        (i: ℕ) → i < n → ¬Range::mk(slot_at(sp, i), 8).Has(a)
+    }
+
+    theorem kept(
+        m: Bytewise, sp: Linear, xs: List<u64>, a: Linear,
+        free: Outside(sp, xs.len(), a),
+    ): save(m, sp, xs)(a) = m(a) {
+        match xs generalizing (m, sp, free) {
+            [] => Refl(),
+            [x, ..rest] with (ih) => {
+                have length: [x, ..rest].len() = Succ(rest.len()) := Refl();
+                rw(length) in free;
+                have away := free(0, by omega);
+                have old := Bytewise::write_out(m, 8, down(sp), x, a, Decide::bit_of_not(Nat::le_decide, away));
+                have next: Outside(down(sp), rest.len(), a) := λ i low => free(Succ(i), by omega);
+                ih(m.write(8, down(sp), x), down(sp), next).trans(old)
+            },
+        }
+    }
+
+    namespace Form(f: Form) {
+        fn registers(v: View) → List<u64> {
+            let r := v.gpr;
+            match f {
+                swaps => [],
+                swaps_win => [r.r12, r.rbp, r.rdi, r.rsi, r.rbx],
+                bytes => [r.rbp, r.r15, r.r14, r.r13, r.r12, r.rbx],
+                bytes_win => [r.r15, r.r14, r.r13, r.r12, r.rsi, r.rdi, r.rbp, r.rbx],
+            }
+        }
+
+        fn frame(v: View) → Linear {
+            let sp := v.gpr.rsp;
+            match f {
+                swaps => sp,
+                swaps_win => slot_at(sp, 4) - bv(48, 64),
+                bytes => slot_at(sp, 5) - bv(40, 64),
+                bytes_win => slot_at(sp, 7) - bv(72, 64),
+            }
+        }
+
+        fn saved(v: View) → Bytewise { save(v.mem, v.gpr.rsp, f.registers(v)) }
+
+        fn Free(v: View, a: Linear) → Sort { Outside(v.gpr.rsp, f.registers(v).len(), a) }
+
+        fn Pushes(own: Rights, v: View) → Sort {
+            (i: ℕ) → i < f.registers(v).len() → own.Writes(Range::mk(slot_at(v.gpr.rsp, i), 8))
+        }
+
+        theorem push_at(
+            { own: Rights }, v: View,
+            can: f.Pushes(own, v),
+            i: ℕ,
+            low: i < f.registers(v).len(),
+        ): Need::Met(own, Need::writes(slot_at(v.gpr.rsp, i), 8)) {
+            Rights::writing(slot_at(v.gpr.rsp, i), 8, can(i, low))
+        }
+
+        theorem unaltered(
+            v: View, a: Linear, w, n: ℕ,
+            free: (q: Linear) → Range::mk(a, n).Has(q) → f.Free(v, q),
+        ): f.saved(v).word(w, n, a) = v.mem.word(w, n, a) {
+            Bytewise::same_word(f.saved(v), v.mem, w, n, a,
+                λ q h => kept(v.mem, v.gpr.rsp, f.registers(v), q, free(q, h)))
+        }
+    }
+}

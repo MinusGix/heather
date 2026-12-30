@@ -1,0 +1,121 @@
+// Straight-line regions that write the first two words of a WAL frame.
+// GCC retains walEncodeFrame. Clang inlines it into walWriteOneFrame.
+// The code begins with both input words live in registers.
+export import examples::c::object::features;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Base::Address;
+import x86::State::Regs;
+import x86::Thread::Asm;
+import x86::Thread::Encoded;
+import x86::Thread::Image;
+
+namespace C::SQLite {
+    inductive Form {
+        swaps,
+        swaps_win,
+        bytes,
+        bytes_win,
+    }
+
+    fn swap(g: Gpr) → Instr { Instr::move(Move::bswap(Size16Up::b32, g)) }
+
+    fn shr(g: Gpr, k: ℕ) → Instr {
+        Instr::shift(Shift::shift(ShiftOp::shr, Size::b32, Ndd::inPlace(RegMem::reg(Reg::low(Size::b32, g))),
+            ShiftCount::imm(bv(k, 8)), FlagEffect::set))
+    }
+
+    fn stack(k: ℕ) → Address { Asm::after(Gpr::rsp, k) with { seg = Seg::ss } }
+
+    fn high(k: ℕ, g: HighByte) → Instr {
+        Instr::move(Move::mov(Size::b8, TwoOperands::mem(stack(k), RegImm::reg(Reg::high(g)))))
+    }
+
+    fn words(t: Object::Target) → Code {
+        match t {
+            sysv => [
+                asm([0x0f, 0xce], swap(Gpr::rsi)),
+                asm([0x0f, 0xca], swap(Gpr::rdx)),
+                asm([0x41, 0x89, 0x30], Asm::store(Size::b32, Asm::at(Gpr::r8), Gpr::rsi)),
+                asm([0x4d, 0x89, 0xc3], Asm::mov(Size::b64, Gpr::r11, Gpr::r8)),
+                asm([0x41, 0x89, 0x50, 0x04], Asm::store(Size::b32, Asm::after(Gpr::r8, 4), Gpr::rdx)),
+            ],
+            windows => [
+                asm([0x0f, 0xca], swap(Gpr::rdx)),
+                asm([0x41, 0x0f, 0xc8], swap(Gpr::r8)),
+                asm([0x89, 0x16], Asm::store(Size::b32, Asm::at(Gpr::rsi), Gpr::rdx)),
+                asm([0x48, 0x89, 0xcb], Asm::mov(Size::b64, Gpr::rbx, Gpr::rcx)),
+                asm([0x44, 0x89, 0x46, 0x04], Asm::store(Size::b32, Asm::after(Gpr::rsi, 4), Gpr::r8)),
+            ],
+        }
+    }
+
+    fn page(t: Object::Target) → Code {
+        match t {
+            sysv => [
+                asm([0x89, 0xc1], Asm::mov(Size::b32, Gpr::rcx, Gpr::rax)),
+                asm([0xc1, 0xe9, 0x18], shr(Gpr::rcx, 24)),
+                asm([0x88, 0x4c, 0x24, 0x10], Asm::store(Size::b8, stack(16), Gpr::rcx)),
+                asm([0x89, 0xc1], Asm::mov(Size::b32, Gpr::rcx, Gpr::rax)),
+                asm([0xc1, 0xe9, 0x10], shr(Gpr::rcx, 16)),
+                asm([0x88, 0x4c, 0x24, 0x11], Asm::store(Size::b8, stack(17), Gpr::rcx)),
+                asm([0x88, 0x64, 0x24, 0x12], high(18, HighByte::ah)),
+                asm([0x88, 0x44, 0x24, 0x13], Asm::store(Size::b8, stack(19), Gpr::rax)),
+            ],
+            windows => [
+                asm([0x89, 0xca], Asm::mov(Size::b32, Gpr::rdx, Gpr::rcx)),
+                asm([0xc1, 0xea, 0x18], shr(Gpr::rdx, 24)),
+                asm([0x88, 0x54, 0x24, 0x30], Asm::store(Size::b8, stack(48), Gpr::rdx)),
+                asm([0x89, 0xca], Asm::mov(Size::b32, Gpr::rdx, Gpr::rcx)),
+                asm([0xc1, 0xea, 0x10], shr(Gpr::rdx, 16)),
+                asm([0x88, 0x54, 0x24, 0x31], Asm::store(Size::b8, stack(49), Gpr::rdx)),
+                asm([0x88, 0x6c, 0x24, 0x32], high(50, HighByte::ch)),
+                asm([0x88, 0x4c, 0x24, 0x33], Asm::store(Size::b8, stack(51), Gpr::rcx)),
+            ],
+        }
+    }
+
+    fn count(t: Object::Target) → Code {
+        match t {
+            sysv => [
+                asm([0x89, 0xd0], Asm::mov(Size::b32, Gpr::rax, Gpr::rdx)),
+                asm([0xc1, 0xe8, 0x18], shr(Gpr::rax, 24)),
+                asm([0x88, 0x44, 0x24, 0x14], Asm::store(Size::b8, stack(20), Gpr::rax)),
+                asm([0x89, 0xd0], Asm::mov(Size::b32, Gpr::rax, Gpr::rdx)),
+                asm([0xc1, 0xe8, 0x10], shr(Gpr::rax, 16)),
+                asm([0x88, 0x44, 0x24, 0x15], Asm::store(Size::b8, stack(21), Gpr::rax)),
+                asm([0x88, 0x74, 0x24, 0x16], high(22, HighByte::dh)),
+                asm([0x88, 0x54, 0x24, 0x17], Asm::store(Size::b8, stack(23), Gpr::rdx)),
+            ],
+            windows => [
+                asm([0x44, 0x89, 0xc1], Asm::mov(Size::b32, Gpr::rcx, Gpr::r8)),
+                asm([0xc1, 0xe9, 0x18], shr(Gpr::rcx, 24)),
+                asm([0x88, 0x4c, 0x24, 0x34], Asm::store(Size::b8, stack(52), Gpr::rcx)),
+                asm([0x44, 0x89, 0xc1], Asm::mov(Size::b32, Gpr::rcx, Gpr::r8)),
+                asm([0xc1, 0xe9, 0x10], shr(Gpr::rcx, 16)),
+                asm([0x88, 0x4c, 0x24, 0x35], Asm::store(Size::b8, stack(53), Gpr::rcx)),
+                asm([0x88, 0x64, 0x24, 0x36], high(54, HighByte::ah)),
+                asm([0x88, 0x44, 0x24, 0x37], Asm::store(Size::b8, stack(55), Gpr::rax)),
+            ],
+        }
+    }
+
+    fn Form::code(f: Form) → Code {
+        match f {
+            swaps => words(Object::Target::sysv),
+            swaps_win => words(Object::Target::windows),
+            bytes => page(Object::Target::sysv) ++ count(Object::Target::sysv),
+            bytes_win => page(Object::Target::windows) ++ count(Object::Target::windows),
+        }
+    }
+
+    theorem Form::right(f: Form): Code::RightWith([], f.code()) {
+        match f {
+            swaps => Code::encoded([], Form::swaps.code(), Refl()),
+            swaps_win => Code::encoded([], Form::swaps_win.code(), Refl()),
+            bytes => Code::encoded([], C::SQLite::Form::bytes.code(), Refl()),
+            bytes_win => Code::encoded([], Form::bytes_win.code(), Refl()),
+        }
+    }
+}

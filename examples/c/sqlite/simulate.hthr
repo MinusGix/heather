@@ -1,0 +1,61 @@
+// At the selected addresses, a C store and the physical memory need
+// agree only on live, initialized cells. Saving registers must avoid
+// those objects. The fresh identities are for two successive temporaries.
+export import self::calls;
+export import self::run;
+import x86::Thread::View::{ View };
+import x86::Thread::Pieces;
+import std::core::option;
+
+namespace C::SQLite {
+    struct Caller(f: Form, v: View) {
+        space: Store::Space,
+        before: Store::Cells,
+        dst: Store::Address,
+        room: Store::Region(space, dst, 8, true),
+        layout: Object::Transfer::Layout(space),
+        initial: layout.Represents(before, v.mem),
+        apart: (p: Store::Address) → Object::Transfer::Live(space, p) → f.Free(v, layout.at(p)),
+        start: layout.at(dst) = f.input(v).dst,
+        first: ℕ,
+        second: ℕ,
+        separate: first ≠ second,
+        fresh: space(first) = None,
+        again: space(second) = None,
+    }
+
+    fn Form::original(f: Form) → Store::BE32::Writer {
+        match f {
+            swaps => Store::BE32::Writer::temporary,
+            swaps_win => Store::BE32::Writer::temporary,
+            _ => Store::BE32::Writer::assignments,
+        }
+    }
+
+    namespace Caller({ f: Form }, { v: View }, c: Caller(f, v)) {
+        fn Run(a, b: Contract::Input, text: Source::Text, l, r: Store::BE32::Writer, after: Store::Cells) → Sort {
+            let q := f.input(v);
+            pair(a.name, text).Runs(l.service(b, c.first), r.service(b, c.second), c.space,
+                c.dst, q.page, q.size, c.before, after)
+        }
+
+        theorem saved: c.layout.Represents(c.before, f.saved(v)) {
+            λ p live x value => kept(v.mem, v.gpr.rsp, f.registers(v), c.layout.at(p), c.apart(p, live))
+                .trans(c.initial(p, live, x, value))
+        }
+
+        theorem simulate(
+            z: View,
+            machine: Completed(f, v, z),
+            after: Store::Cells,
+            wrote: Store::BE32::Both(c.before, after, c.dst, f.input(v).page, f.input(v).size),
+        ): c.layout.Represents(after, z.mem) {
+            have r := c.room.part(0, 4, by omega);
+            rw(Store::zero_offset) in r;
+            have mid := machine.effect.first.matches(c.layout, c.saved, r, c.start, wrote.first);
+            have next := c.layout.index(c.dst, 4);
+            rw(c.start) in next;
+            machine.effect.second.matches(c.layout, mid, c.room.part(4, 4, by omega), next, wrote.second)
+        }
+    }
+}

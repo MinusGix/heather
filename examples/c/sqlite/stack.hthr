@@ -1,0 +1,110 @@
+// Compute the range of register saves relative to the original RSP.
+export import self::image;
+import x86::Thread::Image;
+import x86::Thread::View::{ View };
+import x86::Thread::Ranges;
+import std::data::bitvec::ring;
+import std::num::nat;
+import std::core::logic;
+
+namespace C::SQLite::Example {
+    theorem minus(k: ℕ, fits: 8 <= k): down(bv(k, 64)) = bv(k - 8, 64) {
+        have eq: k - 8 + 8 = k := by omega;
+        have add: bv(k - 8, 64) + bv(8, 64) = bv(k, 64) :=
+            BitVec::of_nat_add(64, k - 8, 8).symm.trans(cong_fn(λ n => bv(n, 64), eq));
+        rw(down, -BitVec::sub_eq_add_neg, -add);
+        BitVec::add_sub_cancel(bv(k - 8, 64), bv(8, 64))
+    }
+
+    theorem slot(k, i: ℕ, fits: 8 * Succ(i) <= k): slot_at(bv(k, 64), i) = bv(k - 8 * Succ(i), 64) {
+        match i generalizing (k, fits) {
+            0 => minus(k, fits),
+            j + 1 with (ih) => {
+                have step: slot_at(bv(k, 64), Succ(j)) = slot_at(down(bv(k, 64)), j) := Refl();
+                rw(step, minus(k, by omega));
+                have eq: k - 8 - 8 * Succ(j) = k - 8 * Succ(Succ(j)) := by omega;
+                ih(k - 8, by omega).trans(cong_fn(λ n => bv(n, 64), eq))
+            },
+        }
+    }
+
+    fn depth(f: Form) → ℕ {
+        match f {
+            swaps => 0,
+            swaps_win => 5,
+            bytes => 6,
+            bytes_win => 8,
+        }
+    }
+
+    fn bottom(f: Form) → ℕ { stack.top() - 8 * depth(f) }
+
+    theorem slots(f: Form, v: View): f.registers(v).len() = depth(f) {
+        match f {
+            swaps => Refl(),
+            swaps_win => Refl(),
+            bytes => Refl(),
+            bytes_win => Refl(),
+        }
+    }
+
+    theorem room(f: Form): stack.low <= bottom(f) {
+        match f {
+            swaps => le_of_leb(Refl()),
+            swaps_win => le_of_leb(Refl()),
+            bytes => le_of_leb(Refl()),
+            bytes_win => le_of_leb(Refl()),
+        }
+    }
+
+    theorem enough(f: Form): 8 * depth(f) <= stack.top() {
+        match f {
+            swaps => le_of_leb(Refl()),
+            swaps_win => le_of_leb(Refl()),
+            bytes => le_of_leb(Refl()),
+            bytes_win => le_of_leb(Refl()),
+        }
+    }
+
+    theorem position(top, n, i: ℕ, inside: i < n, fits: 8 * n <= top):
+        8 * Succ(i) <= top ∧ (top - 8 * n <= top - 8 * Succ(i) ∧ top - 8 * Succ(i) + 8 <= top)
+    {
+        ⟨by omega, by omega, by omega⟩
+    }
+
+    theorem no_slot(
+        a, lo, hi, addr: ℕ,
+        far: (a < lo) ∨ (hi <= a),
+        start: lo <= addr,
+        bounds: addr <= a ∧ a < hi,
+    ): Empty {
+        have first := bounds.left;
+        have last := bounds.right;
+        or_elim(far, λ low => by omega, λ high => by omega)
+    }
+
+    namespace At(f: Form, v: View, placed: v.gpr.rsp = sp) {
+        theorem pushes(w: Window): f.Pushes(w.own(), v) {
+            λ i h => {
+                have top: stack.top() <= stack.end() := le_of_leb(Refl());
+                rw(slots) in h;
+                have pos := position(stack.top(), depth(f), i, h, enough(f));
+                rw(placed, sp, slot(stack.top(), i, pos.left));
+                w.writes(stack.top() - 8 * Succ(i), 8, le_trans(room(f), pos.right.left),
+                    le_trans(pos.right.right, top))
+            }
+        }
+
+        theorem free(a: Linear, outside: a.to_nat() < bottom(f) ∨ stack.top() <= a.to_nat()): f.Free(v, a) {
+            λ i h hit => {
+                have top: stack.top() <= 2 ^ 47 := le_of_leb(Refl());
+                rw(slots) in h;
+                have pos := position(stack.top(), depth(f), i, h, enough(f));
+                rw(placed, sp, slot(stack.top(), i, pos.left)) in hit;
+                have bounds := Range::place(top, stack.top() - 8 * Succ(i), 8, pos.right.right, a, hit);
+                no_slot(a.to_nat(), bottom(f), stack.top(), stack.top() - 8 * Succ(i), outside,
+                    pos.right.left, bounds)
+            }
+        }
+    }
+}

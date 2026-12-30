@@ -1,0 +1,44 @@
+// Every pair of words occurs at each entry point. This result has no
+// layout, heap, register or stack preconditions left for its caller.
+// It stops at the instruction following the two stores of C words.
+export import self::caller;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Image;
+
+namespace C::SQLite::Example {
+    struct Observed(
+        a, b: Contract::Input, text: Source::Text, f: Form, w: Window,
+        seed: View, x, y: u32, z: View,
+    ) {
+        entry: f.input(initial(f, w, seed, x, y)) = Job::mk(output(f), x, y),
+        done: Completed(f, initial(f, w, seed, x, y), z),
+        bytes: Pair(f.saved(initial(f, w, seed, x, y)), z.mem, output(f), x, y),
+        source: ∃ after: Store::Cells, Agreement(a, b, text, f, initial(f, w, seed, x, y),
+            z, caller(f, w, seed, x, y), after),
+    }
+
+    fn Test(a, b: Contract::Input, text: Source::Text, f: Form, w: Window) → Sort(1) {
+        (seed: View) → (x, y: u32) →
+            Eventually(w.own(), Observed(a, b, text, f, w, seed, x, y), initial(f, w, seed, x, y))
+    }
+
+    theorem exercise(
+        a, b: Contract::Input, text: Source::Text, f: Form, w: Window,
+        proof: Evidence(a, b, text, f, w.code),
+        placed: Placed(w),
+    ): Test(a, b, text, f, w) {
+        λ seed x y => {
+            let v := initial(f, w, seed, x, y);
+            have entry := inputs(f, w, seed, x, y);
+            have run := proof.run(w.own(), placed.sound, v, placed.runs, At::pushes(f, v, Refl(), w),
+                access(f, w, seed, x, y), { rw(entry); available(f, w) });
+            Eventually::weaken(own := w.own(), P := Checked(a, b, text, f, v),
+                Q := Observed(a, b, text, f, w, seed, x, y), v := v, run, λ z h => {
+                    have writes := h.ran.effect;
+                    rw(entry) in writes;
+                    ⟨entry, h.ran, writes, h.agrees(caller(f, w, seed, x, y))⟩
+                })
+        }
+    }
+}

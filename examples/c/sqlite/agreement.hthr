@@ -1,0 +1,72 @@
+// A prefix proof from the entry of the enclosing symbol. Quantify over
+// both choices of C expansion and a replacement independently at each
+// call. The following branch and the rest of SQLite are outside the claim.
+export import self::simulate;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Shows;
+import x86::Thread::Fetch;
+
+namespace C::SQLite {
+    struct Agreement(
+        a, b: Contract::Input, text: Source::Text, f: Form, v, z: View,
+        c: Caller(f, v), after: Store::Cells,
+    ) {
+        original: c.Run(a, b, text, f.original(), f.original(), after),
+        represents: c.layout.Represents(after, z.mem),
+        possible: (l, r: Store::BE32::Writer) → ∃ other: Store::Cells, c.Run(a, b, text, l, r, other),
+        any: (l, r: Store::BE32::Writer) → (other: Store::Cells) → c.Run(a, b, text, l, r, other)
+            → Store::Same(after, other) ∧ c.layout.Represents(other, z.mem),
+    }
+
+    struct Checked(a, b: Contract::Input, text: Source::Text, f: Form, v, z: View) {
+        ran: Completed(f, v, z),
+        agrees: (c: Caller(f, v)) → ∃ after: Store::Cells, Agreement(a, b, text, f, v, z, c, after),
+    }
+
+    namespace Sources({ a, b: Contract::Input }, { text: Source::Text }, selected: Sources(a, b, text)) {
+        theorem compare({ f: Form }, { v: View }, z: View, ran: Completed(f, v, z)): Checked(a, b, text, f, v, z) {
+            let q := f.input(v);
+            let s := pair(a.name, text);
+            Checked::mk(ran, λ c => {
+                have left := λ (l: Store::BE32::Writer) =>
+                    l.correct(selected.definitions, c.space, c.first, c.fresh);
+                have right := λ (r: Store::BE32::Writer) =>
+                    r.correct(selected.definitions, c.space, c.second, c.again);
+                have possible: (l, r: Store::BE32::Writer) → ∃ other: Store::Cells, c.Run(a, b, text, l, r, other) :=
+                    λ l r => s.possible(selected.parsed, left(l), right(r), c.dst, c.room, q.page, q.size, c.before);
+                have result: (l, r: Store::BE32::Writer) → (other: Store::Cells) → c.Run(a, b, text, l, r, other)
+                    → Store::BE32::Both(c.before, other, c.dst, q.page, q.size) :=
+                    λ l r => s.effect(selected.parsed, left(l), right(r), c.dst, c.room, q.page, q.size, c.before);
+                have ⟨after, orig⟩ := possible(f.original(), f.original());
+                have wrote := result(f.original(), f.original(), after, orig);
+                ⟨after, Agreement::mk(orig, c.simulate(z, ran, after, wrote), possible, λ l r other run => {
+                    have effect := result(l, r, other, run);
+                    ⟨wrote.same(effect), c.simulate(z, ran, other, effect)⟩
+                })⟩
+            })
+        }
+    }
+
+    struct Evidence(a, b: Contract::Input, text: Source::Text, f: Form, bytes: List<Byte>) {
+        sources: Sources(a, b, text),
+        selected: bytes = f.instructions(),
+        run: (own: Rights) → Rights::Sound(own) → (v: View) → own.Holds(v.rip, bytes)
+            → f.Pushes(own, v)
+            → f.Reads(own, v)
+            → own.Writes(Range::mk(f.input(v).dst, 8))
+            → Eventually(own, Checked(a, b, text, f, v), v),
+    }
+
+    theorem issue(
+        a, b: Contract::Input, text: Source::Text, f: Form, bytes: List<Byte>,
+        sources: Sources(a, b, text),
+        same: bytes = f.instructions(),
+    ): Evidence(a, b, text, f, bytes) {
+        Evidence::mk(sources, same, λ own sound v holds pushes reads writable => {
+            have loaded: Loaded(f, own, v) := ⟨{ rw(same) in holds; holds }, pushes, reads, writable⟩;
+            Eventually::weaken(own := own, P := Completed(f, v), Q := Checked(a, b, text, f, v), v := v,
+                f.run(own, sound, v, loaded), λ z h => sources.compare(z, h))
+        })
+    }
+}

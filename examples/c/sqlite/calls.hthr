@@ -1,0 +1,87 @@
+// These are the consecutive statements at the start of the frame
+// initialization in walEncodeFrame, lines 69240 and 69241. Keep the
+// names of the parameters in their surrounding C scope.
+export import self::inputs;
+export import examples::c::store::twice;
+import std::core::option;
+
+namespace C::Store::BE32 {
+    inductive Writer {
+        assignments,
+        temporary,
+        standard,
+    }
+
+    namespace Writer(w: Writer) {
+        fn service(q: Contract::Input, id: ℕ) → Service(port) {
+            match w {
+                assignments => stores,
+                temporary => copy(q, id),
+                standard => place,
+            }
+        }
+
+        theorem correct(
+            { a, b: Contract::Input },
+            sources: Contract::Network(a, b),
+            space: Space, id: ℕ,
+            fresh: space(id) = None,
+        ): Correct(w.service(b, id), space) {
+            match w {
+                assignments => by_stores(space),
+                temporary => by_copy(sources, space, id, fresh),
+                standard => by_word(space),
+            }
+        }
+    }
+}
+
+namespace C::SQLite {
+    fn calls → Source::Text {
+        b"sqlite3Put4byte(&aFrame[0], iPage);\n" ++
+            b"  sqlite3Put4byte(&aFrame[4], nTruncate);"
+    }
+
+    fn pair(id, text: Source::Text) → Store::BE32::Segment {
+        Store::BE32::Segment::mk(id, b"aFrame", b"iPage", b"nTruncate", text)
+    }
+
+    struct Sources(a, b: Contract::Input, text: Source::Text) {
+        definitions: Contract::Network(a, b),
+        parsed: pair(a.name, text).parsed(),
+    }
+
+    theorem selected: Sources(clang, gcc, calls) { ⟨source, Refl()⟩ }
+
+    // A well-typed call of the same function can be wrong. Both changes
+    // still parse, but give a distinct typed sequence.
+    theorem moved:
+        Source::Sites::read([], clang.name,
+            b"sqlite3Put4byte(&aFrame[0], iPage); sqlite3Put4byte(&aFrame[3], nTruncate);",
+            pair(clang.name, calls).scope())
+        ≠ Some(pair(clang.name, calls).calls())
+    {
+        let s := pair(clang.name, calls);
+        let index := λ (steps: Option<List<Store::BE32::Site(s.scope())>>) =>
+            match steps {
+                Some([_, second]) => second.index,
+                _ => 0,
+            };
+        λ h => { have eq: 3 = 4 := cong_fn(index, h); by omega }
+    }
+
+    theorem reversed:
+        Source::Sites::read([], clang.name,
+            b"sqlite3Put4byte(&aFrame[0], nTruncate); sqlite3Put4byte(&aFrame[4], iPage);",
+            pair(clang.name, calls).scope())
+        ≠ Some(pair(clang.name, calls).calls())
+    {
+        let s := pair(clang.name, calls);
+        let argument := λ (steps: Option<List<Store::BE32::Site(s.scope())>>) =>
+            match steps {
+                Some([first, _]) => first.input.index(),
+                _ => 0,
+            };
+        λ h => { have eq: 2 = 1 := cong_fn(argument, h); by omega }
+    }
+}

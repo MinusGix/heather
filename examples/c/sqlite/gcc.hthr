@@ -1,0 +1,54 @@
+// Both GCC variants swap the two words before the first write.
+// A register move unrelated to the stores stays inside each region.
+export import self::region;
+import x86::Arith::Lanes;
+import x86::Thread::Pieces;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+import x86::Thread::Shows;
+
+namespace C::SQLite {
+    fn reversed(x: Bits(32)) → Bits(32) { low(Bits::zext(64, Lanes::reverseLanes(8, x))) }
+
+    theorem swap_store(m: Bytewise, a: Linear, x: Bits(32)): Written(m, m.write(4, a, reversed(x)), a, x, 4) {
+        have same: reversed(x) = Lanes::reverseLanes(8, x) := Bits::low32(Lanes::reverseLanes(8, x));
+        rw(same);
+        swapped(m, a, x)
+    }
+
+    theorem swapped_pair(m: Bytewise, q: Job):
+        Pair(m, m.write(4, q.dst, reversed(q.page)).write(4, q.dst + bv(4, 64), reversed(q.size)),
+            q.dst, q.page, q.size)
+    {
+        let mid := m.write(4, q.dst, reversed(q.page));
+        ⟨mid, swap_store(m, q.dst, q.page), swap_store(mid, q.dst + bv(4, 64), q.size)⟩
+    }
+
+    theorem swaps_run(
+        { own: Rights }, v: View,
+        program: Program(own, v.rip, Form::swaps.code()),
+        area: own.Writes(Range::mk(Form::swaps.job(v).dst, 8)),
+    ): Eventually(own, Done(Form::swaps, v), v) {
+        let f := Form::swaps;
+        let q := f.job(v);
+        have first := permit(area, 0, 4, by omega, q.dst, Linear::plus_zero(q.dst));
+        have second := permit(area, 4, 4, by omega, q.dst + bv(4, 64), Refl());
+        Program::run(own := own, base := v.rip, lines := f.code(), program, [], Done(f, v), 0, v,
+            Linear::plus_zero(v.rip).symm, λ us =>
+            (first, (second, Done::mk(Refl(), Refl(), Refl(), swapped_pair(v.mem, q)))))
+    }
+
+    theorem swaps_win_run(
+        { own: Rights }, v: View,
+        program: Program(own, v.rip, Form::swaps_win.code()),
+        area: own.Writes(Range::mk(Form::swaps_win.job(v).dst, 8)),
+    ): Eventually(own, Done(Form::swaps_win, v), v) {
+        let f := Form::swaps_win;
+        let q := f.job(v);
+        have first := permit(area, 0, 4, by omega, q.dst, Linear::plus_zero(q.dst));
+        have second := permit(area, 4, 4, by omega, q.dst + bv(4, 64), Refl());
+        Program::run(own := own, base := v.rip, lines := f.code(), program, [], Done(f, v), 0, v,
+            Linear::plus_zero(v.rip).symm, λ us =>
+            (first, (second, Done::mk(Refl(), Refl(), Refl(), swapped_pair(v.mem, q)))))
+    }
+}

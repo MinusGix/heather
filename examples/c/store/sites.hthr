@@ -1,0 +1,89 @@
+// Calls through a writable byte pointer at a constant subscript.
+// Read complete statements and resolve the names in a supplied scope.
+// Indexing uses the designated allocation, including at offset zero.
+export import self::writer;
+export import self::driver;
+import std::core::option;
+
+namespace C::Store::BE32 {
+    struct Site(h: Header) {
+        base: Select(h, Param::array(8)),
+        index: ℕ,
+        input: Select(h, Param::word(32)),
+    }
+
+    fn Site::Runs(
+        { h: Header },
+        site: Site(h),
+        service: Service(port),
+        space: Space,
+        args: Arguments(h.scope()),
+        before, after: Cells,
+    ) → Sort {
+        let r: Reference(8) := HList::get(F := Passed, site.base, args);
+        let x: u32 := HList::get(F := Passed, site.input, args);
+        match r.base {
+            None => Empty,
+            Some(p) => formed(space, p, site.index) = true
+                ∧ Call(service, space, offset(p, site.index), x, before, after),
+        }
+    }
+
+    fn Through(
+        { h: Header },
+        sites: List<Site(h)>,
+        services: List<Service(port)>,
+        space: Space,
+        args: Arguments(h.scope()),
+    ) → Cells → Cells → Sort {
+        match sites generalizing (services) {
+            [] => match services {
+                [] => λ before after => before = after,
+                _ => λ _ _ => Empty,
+            },
+            [site, .._] with (rest) => match services {
+                [] => λ _ _ => Empty,
+                [s, ..others] => λ before after => ∃ mid: Cells,
+                    site.Runs(s, space, args, before, mid) ∧ rest(others, mid, after),
+            },
+        }
+    }
+}
+
+namespace C::Source::Sites {
+    fn statement(env: Types, id: Text) → Parser<Text, Text × ℕ × Text> {
+        let _ <- symbol(id).then(symbol(b"(")).then(symbol(b"&"));
+        let base <- name(env).before(symbol(b"["));
+        let k <- Parser::recognize(integer, "a nonnegative integer");
+        let _ <- symbol(b"]").then(symbol(b","));
+        let x <- name(env).before(symbol(b")")).before(symbol(b";"));
+        match k {
+            number(_, _, n) => Parser::pure((base, n, x)),
+            _ => Parser::fail("a constant subscript"),
+        }
+    }
+
+    fn resolve(h: Store::Header, sites: List<Text × ℕ × Text>) → Option<List<Store::BE32::Site(h)>> {
+        match sites {
+            [] => Some([]),
+            [site, .._] with (rest) => {
+                let (base, n, x) := site;
+                let p <- pass(h, Store::Formal::pointer(false, false), base);
+                let v <- pass(h, Store::Formal::word(32), x);
+                let tail <- rest;
+                Some([Store::BE32::Site::mk(p, n, v), ..tail])
+            },
+        }
+    }
+
+    fn read(env: Types, id, input: Text, h: Store::Header) → Option<List<Store::BE32::Site(h)>> {
+        <- Option::guard(identifier(id) && h.locals.len() == 0 && distinct([id, ..h.params.map(λ p => p.fst)]));
+        match tokens.whole(input) {
+            Err(_) => None,
+            Ok(ts) => match statement(env, id).some().whole(ts) {
+                Err(_) => None,
+                Ok(sites) => resolve(h, sites),
+            },
+        }
+    }
+}

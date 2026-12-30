@@ -1,0 +1,51 @@
+// Run both Clang regions, including the four writes through high
+// and low byte registers. Undefined arithmetic flags are unconstrained.
+export import self::bytes;
+import x86::Thread::Pieces;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+import x86::Thread::Shows;
+
+namespace C::SQLite {
+    theorem slot(
+        { own: Rights }, { sp: Linear }, { n: ℕ },
+        area: own.Writes(Range::mk(sp + bv(n, 64), 8)),
+        i: ℕ,
+        fits: i < 8,
+    ): Need::Met(own, Need::writes(sp + bv(n + i, 64), 1)) {
+        permit(area, i, 1, by omega, _, Linear::plus_plus(sp, n, i))
+    }
+
+    theorem bytes_run(
+        { own: Rights }, v: View,
+        program: Program(own, v.rip, C::SQLite::Form::bytes.code()),
+        area: own.Writes(Range::mk(C::SQLite::Form::bytes.job(v).dst, 8)),
+    ): Eventually(own, Done(C::SQLite::Form::bytes, v), v) {
+        let f := C::SQLite::Form::bytes;
+        let r := v.gpr;
+        have allow := slot(own := own, sp := r.rsp, n := 16, area);
+        have stores := scattered_pair(v.mem, r.rsp, 16, r.rax, low(r.rdx), r.rdx, Refl());
+        Program::run(own := own, base := v.rip, lines := f.code(), program, [], Done(f, v), 0, v,
+            Linear::plus_zero(v.rip).symm, λ us =>
+            (allow(0, by omega), (allow(1, by omega), (allow(2, by omega), (allow(3, by omega),
+                (allow(4, by omega), (allow(5, by omega), (allow(6, by omega), (allow(7, by omega),
+                    Done::mk(Refl(), Refl(), Refl(), stores))))))))))
+    }
+
+    theorem bytes_win_run(
+        { own: Rights }, v: View,
+        program: Program(own, v.rip, C::SQLite::Form::bytes_win.code()),
+        area: own.Writes(Range::mk(C::SQLite::Form::bytes_win.job(v).dst, 8)),
+        equal: low(v.gpr.rax) = low(v.gpr.r8),
+    ): Eventually(own, Done(C::SQLite::Form::bytes_win, v), v) {
+        let f := C::SQLite::Form::bytes_win;
+        let r := v.gpr;
+        have allow := slot(own := own, sp := r.rsp, n := 48, area);
+        have stores := scattered_pair(v.mem, r.rsp, 48, r.rcx, low(r.r8), r.rax, equal);
+        Program::run(own := own, base := v.rip, lines := f.code(), program, [], Done(f, v), 0, v,
+            Linear::plus_zero(v.rip).symm, λ us =>
+            (allow(0, by omega), (allow(1, by omega), (allow(2, by omega), (allow(3, by omega),
+                (allow(4, by omega), (allow(5, by omega), (allow(6, by omega), (allow(7, by omega),
+                    Done::mk(Refl(), Refl(), Refl(), stores))))))))))
+    }
+}

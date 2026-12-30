@@ -1,0 +1,66 @@
+// register and memory inputs on entry to the enclosing symbol.
+// PgHdr.pgno is an ordinary 32-bit field at offset 48 in these builds.
+export import self::save;
+import x86::Thread::View::{ View };
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import x86::Thread::Image;
+import std::tactic::bv_decide;
+
+namespace C::SQLite {
+    fn pgno(p: Linear) → Linear { p + bv(48, 64) }
+
+    fn data(p: Linear) → Linear { p + bv(8, 64) }
+
+    fn fifth(sp: Linear) → Linear { sp + bv(40, 64) }
+
+    struct Read(f: Form, own: Rights, v: View, a: Linear, n: ℕ) {
+        reads: own.Reads(Range::mk(a, n)),
+        free: (q: Linear) → Range::mk(a, n).Has(q) → f.Free(v, q),
+    }
+
+    struct Fields(f: Form, own: Rights, v: View, writer, page: Linear) {
+        data: own.Reads(Range::mk(data(page), 8)),
+        wal: own.Reads(Range::mk(writer, 8)),
+        number: Read(f, own, v, pgno(page), 4),
+    }
+
+    namespace Form(f: Form) {
+        fn Reads(own: Rights, v: View) → Sort {
+            let r := v.gpr;
+            match f {
+                swaps => Unit,
+                swaps_win => Read(f, own, v, fifth(r.rsp), 8),
+                bytes => Fields(f, own, v, r.rdi, r.rsi),
+                bytes_win => Fields(f, own, v, r.rcx, r.rdx),
+            }
+        }
+
+        fn input(v: View) → Job {
+            let r := v.gpr;
+            match f {
+                swaps => Job::mk(r.r8, low(r.rsi), low(r.rdx)),
+                swaps_win => Job::mk(v.mem.word(64, 8, fifth(r.rsp)), low(r.rdx), low(r.r8)),
+                bytes => Job::mk(r.rsp - bv(72, 64), v.mem.word(32, 4, pgno(r.rsi)), low(r.rdx)),
+                bytes_win => Job::mk(r.rsp - bv(88, 64), v.mem.word(32, 4, pgno(r.rdx)), low(r.r8)),
+            }
+        }
+
+        fn site(v: View) → Linear { v.rip + bv(f.prefix().bytes().len(), 64) }
+    }
+
+    struct Entered(f: Form, v, w: View) {
+        next: w.rip = f.site(v),
+        stack: w.gpr.rsp = f.frame(v),
+        memory: w.mem = f.saved(v),
+        direction: w.flags.df = v.flags.df,
+        job: f.job(w) = f.input(v),
+        ready: f.Ready(w),
+    }
+
+    theorem home_slot(v: View): Form::swaps_win.frame(v) + bv(128, 64) = fifth(v.gpr.rsp) { by bv_decide }
+
+    theorem sysv_frame(v: View): C::SQLite::Form::bytes.frame(v) + bv(16, 64) = v.gpr.rsp - bv(72, 64) { by bv_decide }
+
+    theorem win_frame(v: View): Form::bytes_win.frame(v) + bv(48, 64) = v.gpr.rsp - bv(88, 64) { by bv_decide }
+}

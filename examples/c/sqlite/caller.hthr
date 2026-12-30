@@ -1,0 +1,61 @@
+// Allocate a fresh C frame header, uninitialized as in the inlined
+// caller. Its last 16 bytes are live too. Register saves cannot
+// interfere with any byte of this object.
+export import self::access;
+import x86::Thread::View::{ View };
+import x86::Thread::Pieces;
+import std::data::bitvec::ring;
+import std::core::option;
+import std::core::logic;
+import std::num::nat;
+
+namespace C::SQLite::Example {
+    theorem fits(f: Form): base(f) + (24: u64).to_nat() <= 2 ^ 64 {
+        match f {
+            swaps => le_of_leb(Refl()),
+            swaps_win => le_of_leb(Refl()),
+            bytes => le_of_leb(Refl()),
+            bytes_win => le_of_leb(Refl()),
+        }
+    }
+
+    fn header(f: Form) → Field::Local::Allocation {
+        Field::Local::Allocation::mk(24, base(f), fits(f))
+    }
+
+    theorem placement(f: Form): base(f) + 24 <= bottom(f) ∨ stack.top() <= base(f) {
+        match f {
+            swaps => Inr(le_of_leb(Refl())),
+            swaps_win => Inr(le_of_leb(Refl())),
+            bytes => Inl(le_of_leb(Refl())),
+            bytes_win => Inl(le_of_leb(Refl())),
+        }
+    }
+
+    theorem clear(a, i, lo, hi: ℕ, ok: a + 24 <= lo ∨ hi <= a, live: i < 24): a + i < lo ∨ hi <= a + i {
+        or_elim(ok, λ before => Inl(by omega), λ after => Inr(by omega))
+    }
+
+    theorem safe(
+        f: Form, v: View,
+        placed: v.gpr.rsp = sp,
+        p: Store::Address,
+        live: Object::Transfer::Live(Field::Local::space(24), p),
+    ): f.Free(v, header(f).layout().at(p)) {
+        have index: header(f).layout().at(p).to_nat() = base(f) + p.snd := header(f).index(p, live);
+        At::free(f, v, placed, header(f).layout().at(p), {
+            rw(index);
+            clear(base(f), p.snd, bottom(f), stack.top(), placement(f), Field::Local::live(24, p, live).right)
+        })
+    }
+
+    fn caller(f: Form, w: Window, seed: View, x, y: u32) → Caller(f, initial(f, w, seed, x, y)) {
+        let o := header(f);
+        Caller::mk(Field::Local::space(24), Field::Local::uninitialized, Field::Local::zero,
+            o.region(8, le_of_leb(Refl()), true), o.layout(),
+            λ _ _ _ bad => false_elim(Option::none_ne_some(bad)),
+            safe(f, initial(f, w, seed, x, y), Refl()),
+            { rw(inputs(f, w, seed, x, y)); BitVec::add_zero(output(f)) },
+            1, 2, by omega, Refl(), Refl())
+    }
+}
