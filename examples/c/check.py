@@ -426,6 +426,26 @@ def objects(tmp, windows):
     return native_objects
 
 
+def run_windows(exe, data=None):
+    # Use a configured Wine installation on this Linux host. The executable
+    # is a normal PE file, linked with MinGW's startup code and CRT.
+    run = subprocess.run([os.environ.get("WINE", "wine"), exe], input=data, text=True,
+                         stdout=subprocess.PIPE, check=True, timeout=120)
+    expected = "33669 calls passed" if data is None else f"{len(data.splitlines())} pairs passed"
+    require(run.stdout.strip() == expected, (exe, run.stdout[-300:]))
+    print(exe.name, run.stdout.strip(), flush=True)
+
+
+def windows_caller(tmp):
+    cc = drivers()[1][0]
+    for name in ("gcc", "clang"):
+        exe = tmp / (name + "_windows.exe")
+        subprocess.run([cc, "-std=c17", "-O2", "-Wall", "-Wextra", "-Werror",
+                        HERE / "caller.c", source("checksum"), tmp / (name + "_windows.o"),
+                        "-o", exe], check=True)
+        run_windows(exe)
+
+
 def direct(tmp, originals):
     """Specialize the compiler proof to the three arguments of the existing C function."""
     heather("build", HERE / "direct/search.hthr", "--root", ".", "--export", "find_byte", "--cache", CACHE,
@@ -496,7 +516,10 @@ def main():
     cli.add_argument("--cerberus", action="store_true", help="also run three examples with Cerberus")
     cli.add_argument("--objects", action="store_true", help="prove the -Os search objects, including COFF with --drivers")
     cli.add_argument("--native", action="store_true", help="build and link on Linux x86-64")
+    cli.add_argument("--wine", action="store_true", help="run the two checked COFF files under Wine (implies --drivers --objects)")
     opt = cli.parse_args()
+    if opt.wine:
+        opt.drivers = opt.objects = True
     require(Path.cwd() == ROOT, "run from the repository root")
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as scratch:
@@ -513,6 +536,8 @@ def main():
         text.write_text("import examples::c::source::results;\nimport examples::c::source::rejections;\n")
         check(text, wire=tmp / "definitions.k1", seconds=600)
         verified = objects(tmp, opt.drivers) if opt.objects else {}
+        if opt.wine:
+            windows_caller(tmp)
         if opt.native:
             native(tmp, verified)
 

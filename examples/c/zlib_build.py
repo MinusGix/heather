@@ -10,33 +10,36 @@ import shutil
 import subprocess
 import tempfile
 
-from check import (HERE, ROOT, CACHE, ZLIB_SOURCE, check, compilers, drivers, heather, require,
+from check import (HERE, ROOT, CACHE, ZLIB_SOURCE, check, compilers, drivers, heather, require, run_windows,
                    zlib_bodies, zlib_fixture)
 from compile_commands import Compilation, profile
 from read import invoke, parse, sha256
 
 
-def cases():
-    """Calculate the reference with unbounded integers, including the first saturation."""
+def cases(long_bits=64):
+    """The public wrapper takes and returns uLong. The other call uses size_t."""
     limit = (1 << 64) - 1
+    cap = (1 << long_bits) - 1
 
-    def answer(n):
-        return min(limit, n + n // 4096 + n // 16384 + n // 33554432 + 13)
+    def answer(n, bound):
+        return min(bound, n + n // 4096 + n // 16384 + n // 33554432 + 13)
 
-    lo, hi = 0, limit
-    while lo < hi:
-        m = (lo + hi) // 2
-        if answer(m) < limit:
-            lo = m + 1
-        else:
-            hi = m
-    require(answer(lo - 1) < limit == answer(lo), "bad saturation threshold")
-    print("First saturated input", lo, flush=True)
-    points = {0, lo, limit, *(1 << i for i in range(64))}
+    points = {0, limit, *(1 << i for i in range(64))}
+    for bound in sorted({cap, limit}):
+        lo, hi = 0, bound
+        while lo < hi:
+            m = (lo + hi) // 2
+            if answer(m, bound) < bound:
+                lo = m + 1
+            else:
+                hi = m
+        require(answer(lo - 1, bound) < bound == answer(lo, bound), "bad saturation threshold")
+        print("First input saturating at", bound, "is", lo, flush=True)
+        points.add(lo)
     values = {p + d for p in points for d in range(-16, 17) if 0 <= p + d <= limit}
     rng = random.Random(123)
     values.update(rng.getrandbits(64) for _ in range(32768))
-    return "".join(f"{n} {answer(n)}\n" for n in sorted(values))
+    return "".join(f"{n} {answer(n, limit)} {answer(n & cap, cap)}\n" for n in sorted(values))
 
 
 def audit(tmp, source, build, expected, callee):
@@ -74,6 +77,7 @@ def link(tmp, source, build, cc, data):
         env.pop("LD_DEBUG_OUTPUT", None)
         run = subprocess.run([exe], env=env, capture_output=True, input=data, text=True, timeout=60)
         require(run.returncode == 0, run.stderr[-2000:])
+        require(run.stdout.strip() == f"{len(data.splitlines())} pairs passed", run.stdout[-300:])
         bindings = [line for line in run.stderr.splitlines() if "binding file " in line]
         library = str(so) + ".1"
         require(any(f"binding file {exe} " in row and f"to {library} " in row
@@ -98,7 +102,15 @@ def build_library(source, dest, cc, flags, windows):
         require(log.returncode == 0, log.stdout[-3000:])
 
 
-def experiment(tmp, path, cross):
+def windows_library(tmp, source, build, cc):
+    exe = tmp / "zlib_windows.exe"
+    subprocess.run([cc, "-std=c17", "-O2", "-Wall", "-Wextra", "-Werror",
+                    "-I", build, "-I", source, HERE / "zlib_caller.c", build / "libzs.a",
+                    "-o", exe], check=True)
+    run_windows(exe, cases(32))
+
+
+def experiment(tmp, path, cross, wine):
     source = tmp / "src"
     # CMake can rename zconf.h during configuration. Use a private copy.
     shutil.copytree(path, source, ignore=shutil.ignore_patterns(".git", "build"))
@@ -119,18 +131,22 @@ def experiment(tmp, path, cross):
                 break
         else:
             raise RuntimeError(f"{cc}: the library did not bind to the replacement even with interposition")
-    if cross:
+    if cross or wine:
         build = tmp / "mingw"
-        build_library(source, build, drivers()[1][0], "", True)
+        cc = drivers()[1][0]
+        build_library(source, build, cc, "", True)
         audit(tmp, source, build, "mingw", callee)
+        if wine:
+            windows_library(tmp, source, build, cc)
 
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("source", type=Path)
     cli.add_argument("--mingw", action="store_true", help="also re-import the two cross-build commands")
+    cli.add_argument("--wine", action="store_true", help="also call the MinGW static build under Wine")
     args = cli.parse_args()
     require(Path.cwd() == ROOT, "run from the repository root")
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as scratch:
-        experiment(Path(scratch), args.source, args.mingw)
+        experiment(Path(scratch), args.source, args.mingw, args.wine)
