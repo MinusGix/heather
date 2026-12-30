@@ -1,0 +1,75 @@
+// Use the existing ELF decoder. Only the file length and access
+// to the start of each table change. Prove the result is identical
+// to parsing the entire concatenation with Elf::Raw::parse_elf.
+export import self::pages;
+import native::elf::parse;
+import std::word;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::window;
+
+namespace C::External::Pages {
+    fn programs_at(h: Elf::Raw::Header, length_: ℕ, start: List<u8>) → Option<List<Elf::Raw::Phdr>> {
+        match h.e_phnum {
+            0 => Some([]),
+            _ + 1 => {
+                <- Option::guard(Nat::le_bool(Elf::Raw::PHDR_SIZE, h.e_phentsize)
+                    && Nat::le_bool(h.e_phoff + h.e_phnum * h.e_phentsize, length_));
+                let rows <- Elf::Raw::read_strided_rows(Elf::Raw::phdr_widths,
+                    h.e_phentsize - Elf::Raw::PHDR_SIZE, h.e_phnum)(start);
+                let entries := rows.map(Elf::Raw::phdr_of_row);
+                <- Option::guard(entries.all(Elf::Raw::phdr_valid(length_)));
+                Some(entries)
+            },
+        }
+    }
+
+    fn sections_at(h: Elf::Raw::Header, length_: ℕ, start: List<u8>) → Option<List<Elf::Raw::Shdr>> {
+        match h.e_shnum {
+            0 => Some([]),
+            _ + 1 => {
+                <- Option::guard(Nat::le_bool(Elf::Raw::SHDR_SIZE, h.e_shentsize)
+                    && Nat::le_bool(h.e_shoff + h.e_shnum * h.e_shentsize, length_));
+                let rows <- Elf::Raw::read_strided_rows(Elf::Raw::shdr_widths,
+                    h.e_shentsize - Elf::Raw::SHDR_SIZE, h.e_shnum)(start);
+                let entries := rows.map(Elf::Raw::shdr_of_row);
+                <- Option::guard(entries.all(Elf::Raw::shdr_valid(length_))
+                    && Elf::Raw::shstr_xindex_ok(h.e_shstrndx, h.e_shnum, entries));
+                Some(entries)
+            },
+        }
+    }
+}
+
+namespace C::External::Pages(ps: List<Page>) {
+    theorem programs_ok(h: Elf::Raw::Header):
+        Elf::Raw::parse_phdrs(bytes(ps), h) = programs_at(h, size(ps), suffix(ps, h.e_phoff))
+    {
+        have eq: Elf::Raw::parse_phdrs(bytes(ps), h) = programs_at(h, bytes(ps).len(), bytes(ps).drop(h.e_phoff)) :=
+            Refl();
+        rw(eq, length(ps), after(ps, h.e_phoff));
+        Refl()
+    }
+
+    theorem sections_ok(h: Elf::Raw::Header):
+        Elf::Raw::parse_shdrs(bytes(ps), h) = sections_at(h, size(ps), suffix(ps, h.e_shoff))
+    {
+        have eq: Elf::Raw::parse_shdrs(bytes(ps), h) = sections_at(h, bytes(ps).len(), bytes(ps).drop(h.e_shoff)) :=
+            Refl();
+        rw(eq, length(ps), after(ps, h.e_shoff));
+        Refl()
+    }
+
+    fn parse → Option<Elf::Raw::RawElf> {
+        let h <- Elf::Raw::parse_header(bytes(ps));
+        let p <- programs_at(h, size(ps), suffix(ps, h.e_phoff));
+        let s <- sections_at(h, size(ps), suffix(ps, h.e_shoff));
+        Some(Elf::Raw::RawElf::mk(h, p, s))
+    }
+
+    theorem correct: Elf::Raw::parse_elf(bytes(ps)) = parse(ps) {
+        rw(Elf::Raw::parse_elf);
+        apply Option::bind_ext;
+        ?same := λ h => { rw(programs_ok(ps, h), sections_ok(ps, h)); Refl() };
+    }
+}

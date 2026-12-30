@@ -1,0 +1,78 @@
+// Keep a full executable, but skip an entire page at a time when the
+// desired table is near the end. Sizes are checked independently when
+// constructing each Page. Reads agree with the ordinary flat file.
+import std::word;
+import std::num::nat;
+import std::core::option;
+import std::core::bool;
+import std::data::list::list;
+import std::data::list::window;
+
+namespace C::External::Pages {
+    struct Page {
+        items: List<u8>,
+        width: ℕ,
+        exact: items.len() = width,
+    }
+
+    fn bytes(ps: List<Page>) → List<u8> {
+        match ps {
+            [] => [],
+            [p, .._] with (tail) => p.items ++ tail,
+        }
+    }
+
+    fn size(ps: List<Page>) → ℕ {
+        match ps {
+            [] => 0,
+            [p, .._] with (more) => p.width + more,
+        }
+    }
+
+    fn suffix(ps: List<Page>, n: ℕ) → List<u8> {
+        match ps generalizing (n) {
+            [] => [],
+            [p, ..rest] with (later) =>
+                if Nat::le_bool(p.width, n) { later(n - p.width) } else { (p.items ++ bytes(rest)).drop(n) },
+        }
+    }
+
+    theorem length(ps: List<Page>): bytes(ps).len() = size(ps) {
+        match ps {
+            [] => Refl(),
+            [p, ..rest] with (more) => {
+                have eq := len_append(p.items, bytes(rest));
+                rw(p.exact, more) in eq;
+                eq
+            },
+        }
+    }
+
+    theorem after(ps: List<Page>, n: ℕ): bytes(ps).drop(n) = suffix(ps, n) {
+        match ps generalizing (n) {
+            [] => Refl(),
+            [p, ..rest] with (later) => {
+                if h: Nat::le_bool(p.width, n) = true {
+                    have fits: p.items.len() <= n := { rw(p.exact); le_of_leb(h) };
+                    have eq := drop_both(p.items, bytes(rest), n);
+                    rw(drop_whole(p.items, n, fits), p.exact, later(n - p.width)) in eq;
+                    rw(suffix, h);
+                    eq
+                } else {
+                    rw(suffix, Bool::eq_false_of_not_true(h));
+                    Refl()
+                }
+            },
+        }
+    }
+
+    fn slice(ps: List<Page>, start, n: ℕ) → Option<List<u8>> {
+        <- Option::guard(Nat::le_bool(start + n, size(ps)));
+        Some(suffix(ps, start).take(n))
+    }
+
+    theorem same(ps: List<Page>, start, n: ℕ): bytes(ps).slice(start, n) = slice(ps, start, n) {
+        rw(List::slice, length(ps), after(ps, start));
+        Refl()
+    }
+}
