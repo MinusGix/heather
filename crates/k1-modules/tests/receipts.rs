@@ -32,6 +32,42 @@ impl Drop for Project {
 
 fn names<'a>(names: impl IntoIterator<Item = &'a String>) -> Vec<&'a str> { names.into_iter().map(String::as_str).collect() }
 
+/// A partial check advances only some receipts. A later check must account
+/// for changes since *each importer* was checked, even in a different run.
+fn check_since_last_import(name: &str, middle: bool, edit_again: bool) {
+    let p = Project::new(name);
+    p.write("base", "fn f(x: Nat) → Nat { x }\n");
+    p.write("middle", "import base;\nfn g(x: Nat) → Nat { f(x) }\n");
+    let import = if middle { "middle" } else { "base" };
+    p.write("top", &format!("import {import};\ntheorem t(x: Nat): f(x) == x {{ Refl() }}\n"));
+    p.check("top");
+    p.write("base", "fn f(x: Nat) → Nat { Succ(x) }\n");
+    p.check("base");
+    if edit_again {
+        // The most recent edit is harmless. The one before it matters.
+        p.write("base", "fn f(x: Nat) → Nat { Succ(x) }\nfn fresh → Nat { 2 }\n");
+    }
+    let cold = p.run(|dir, files| check_files(dir, files), "empty", "top").unwrap_err();
+    assert!(cold.contains("top.hthr:2:") && cold.contains("Refl()"), "{cold}");
+    for _ in 0..2 {
+        let warm = p.run(|dir, files| check_files(dir, files), "cache", "top").unwrap_err();
+        assert_eq!(warm, cold);
+    }
+    p.write("base", "fn f(x: Nat) → Nat { x }\n");
+    p.check("top");
+    assert!(p.check("top").modules.is_empty());
+}
+
+#[test]
+fn a_delta_is_relative_to_the_importers_last_check() {
+    check_since_last_import("local-delta", false, true)
+}
+
+#[test]
+fn a_reopened_module_propagates_changes_from_a_partial_check() {
+    check_since_last_import("transitive-delta", true, false)
+}
+
 #[test]
 fn only_what_changed_is_opened() {
     let p = Project::new("opened");

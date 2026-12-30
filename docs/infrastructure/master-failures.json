@@ -70,5 +70,11 @@
     "date": "2026-12-30T11:48:05Z",
     "failed": 1,
     "summary": "One standalone check on clean master. A two-state match returning Some(Edge::mk(A, Refl())) from its A arm was rejected by K1 with result type Option<Edge(q)>. The branch fix 72c8b75da specializes the return type inside the arm. See advance in crates/k1-cli/tests/leave.hthr on that branch."
+  },
+  {
+    "commit": "5fcd8dd7a60c21f2f86a976e6cc8071cbf961326",
+    "date": "2026-12-30T12:22:53Z",
+    "failed": 2,
+    "summary": "Two standalone cached checks on clean master accepted a stale proof of f(x) == x after changing f(x) to Succ(x) and checking base alone. One added an unrelated definition next. The other imported base through an unchanged middle module. Both fresh checks rejected the proof. The same issue accounts for the BigInt signed threshold mutation test on the JavaScript branch. See partial-check-receipt."
   }
 ]

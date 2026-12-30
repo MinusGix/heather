@@ -117,6 +117,8 @@ struct Graph<'p> {
     behind: Vec<usize>,
     receipts: Vec<(Hash, Option<Receipt>)>,
     previous: Vec<Option<Receipt>>,
+    /// Offers at the start of this check, before even a skipped receipt is updated.
+    initial_offers: Vec<Option<Offer>>,
     deltas: Vec<Option<Arc<Delta>>>,
     case_b_skipped: Vec<bool>,
     /// How many imports have not yet said what they offer.
@@ -178,6 +180,8 @@ impl<'p> Graph<'p> {
         }
         Self {
             unsettled: imports.iter().map(Vec::len).collect(),
+            initial_offers: receipts.iter().zip(&previous)
+                .map(|((_, valid), old)| valid.as_ref().or(old.as_ref()).map(|r| r.offer)).collect(),
             order, place, all, all_imports, imports, users, behind, receipts, previous,
             deltas: vec![None; n],
             case_b_skipped: vec![false; n],
@@ -191,6 +195,28 @@ impl<'p> Graph<'p> {
             Dep::Local(idx) => (self.order[idx], self.offers[idx].expect("settled first")),
             Dep::Base(name, offer) => (name, offer),
         }).collect()
+    }
+
+    /// Deltas describe edits since each import's last check. An importer
+    /// can be older: checking just one dependency advances its receipt
+    /// without advancing its users. Verify the starting stamp before using
+    /// these deltas to skip a module or to describe it to its own users.
+    fn same_start(&self, i: usize, old: &Receipt) -> bool {
+        let mut imports = Vec::with_capacity(self.all_imports[i].len());
+        for dep in &self.all_imports[i] {
+            let (name, prior) = match *dep {
+                Dep::Local(j) => (self.order[j], self.initial_offers[j]),
+                Dep::Base(name, offer) => (name, Some(offer)),
+            };
+            // A new import cannot have contributed to the old stamp. An
+            // ambiguous or missing import will fail the stamp comparison.
+            if old.text != self.receipts[i].0 && old.own().is_some_and(|o| !o.dependencies.iter().any(|d| d == name)) {
+                continue
+            }
+            let Some(offer) = prior else { return false };
+            imports.push((name, offer));
+        }
+        old.matches(receipt::stamp(self.order[i], old.text, &imports))
     }
 
     fn merge_import_deltas(&self, i: usize) -> Option<Arc<Delta>> {
@@ -247,9 +273,9 @@ impl<'p> Graph<'p> {
                 next.extend(self.settle(i, offer));
                 continue
             }
-            if !self.all && self.receipts[i].1.is_some()
+            if !self.all && let Some(old) = &self.receipts[i].1
                 && let Some(delta) = self.merge_import_deltas(i)
-                && self.receipts[i].1.as_ref().unwrap().can_skip(&delta, &offered)
+                && old.can_skip(&delta, &offered) && self.same_start(i, old)
             {
                 let deps_changed = !delta.new_dep_modules.is_empty() || !delta.removed_dep_modules.is_empty();
                 let updated_deps = if deps_changed {
@@ -466,6 +492,7 @@ impl<'p> Graph<'p> {
             if !self.all {
                 self.deltas[i] = match &self.previous[i] {
                     Some(old) if old.offer == offer => None,
+                    Some(old) if !self.same_start(i, old) => Some(Arc::new(Delta::unknown())),
                     Some(old) => match (old.own(), receipt.own()) {
                         (Some(old_own), Some(new_own)) => {
                             let diff = self.diff_opened(i, old_own, new_own, seg, done);
