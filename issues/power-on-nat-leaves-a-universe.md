@@ -1,11 +1,11 @@
 ---
 title: `^` on Nat leaves a universe open next to the ring classes
-status: open
+status: closed
 labels: [elaborator,modules]
 area: language
 milestone: [none]
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-30
 ---
 
 Found while writing [lib/std/number](../lib/std/number.hthr).
@@ -48,3 +48,10 @@ The printed text of such a statement can't be read back either. `native_reads_ba
 - `double` checks.
 - A theorem with an open universe is refused where it is stated, or can't arise.
 - Checking `b` shows the hole.
+
+## What was done
+
+- `Arena` now tracks `stated_levels` at `finish_statement` (in both `module.rs` and `decreases.rs`), and `settle_proof` calls `Levels::settle_from(self.stated_levels)` instead of settling statement-level open universes.
+- `Elab::class_function` in `notation.rs` now treats non-resource sort mismatches as non-matching candidates so rejected candidates roll back cleanly.
+- Removed the `std::algebra::ring::naturals` workaround imports from `lib/std/analysis/functions/approx.hthr` and `lib/std/analysis/functions/approx/log.hthr` (verified with `std_reads_back`), and added regression tests in `crates/elab-v2-arena/tests/universe_poly.rs` and `crates/k1-cli/tests/notation.rs`.
+

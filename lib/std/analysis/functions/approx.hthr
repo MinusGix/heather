@@ -4,8 +4,6 @@
 export import self::rational_points;
 export import self::sqrt;
 import std::num::rat::round;
-// workaround: [[power-on-nat-leaves-a-universe]]. `2 ^ n` on ℕ needs the instance.
-import std::algebra::ring::naturals;
 import self::rounded_series;
 import self::rounded_numbers;
 

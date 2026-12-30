@@ -258,4 +258,37 @@ fn polymorphic_recursive_call_with_compound_type() {
     assert_eq!(univ_params(&m, &decls, "doubled"), 1);
 }
 
+#[test]
+fn statement_open_universe_is_refused_in_theorems() {
+    let prelude = "fn discard<A>(x: Nat) -> Nat { x }";
+    for bad in [
+        "theorem bad_param(h: discard<Sort(_)>(0) == 0): 0 == 0 { Refl() }",
+        "theorem bad_claim: discard<Sort(_)>(0) == 0 { Refl() }",
+    ] {
+        let mut m = Module::default();
+        let err = m.extend(&parse_file(&format!("{prelude}\n{bad}"))).unwrap_err();
+        assert_eq!(err.message, "unsolved universe", "{bad}: {err:?}");
+    }
+
+    // A proof-only open universe (not in the statement) is still settled.
+    let (_m, _decls) = replay(&format!("{prelude}
+        theorem ok: 0 == 0 {{
+            have ignored: Nat := discard<Sort(_)>(0);
+            Refl()
+        }}
+    "));
+}
+
+#[test]
+fn by_rw_inside_generic_fn_links_universes() {
+    let (_m, _decls) = replay("
+        axiom g<A>(x: A): Nat;
+        struct Boxed<A> { val: A, count: Nat, right: count == g(val) }
+        fn same_count<A>(m, n: Boxed<A>, same: m.val == n.val) -> m.count == n.count {
+            have h: m.count == n.count := by rw(m.right, n.right, same);
+            h
+        }
+    ");
+}
+
 

@@ -71,3 +71,31 @@ const REFUSED: &[(&str, &str)] = &[
 
 #[test]
 fn what_has_no_meaning_is_refused() { wrong_refusals("no-meaning", IMPORTS, REFUSED) }
+
+#[test]
+fn power_on_nat_leaves_no_open_universe() {
+    let a = "\
+        import std::algebra::ring;\n\
+        import std::num::nat;\n\
+        fn double(k: Nat) → Nat { 2 ^ k }\n\
+        theorem even(k: Nat): 2 ^ k = 2 ^ k { Refl() }\n";
+    let b = "\
+        import self::a;\n\
+        theorem wrong: 0 = 1 { ?g }\n";
+    let (ok, text) = check("power-nat-double", &[a.to_owned()]).remove(0);
+    assert!(ok, "{text}");
+    let dir = std::env::temp_dir().join(format!("heather-power-nat-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.hthr"), a).unwrap();
+    std::fs::write(dir.join("b.hthr"), b).unwrap();
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_heather"))
+        .args(["check", "--root"]).arg(&dir)
+        .arg("--cache").arg(format!("{root}/target/k1-cache"))
+        .env("HEATHER_LIB_DIR", format!("{root}/lib"))
+        .arg(dir.join("b.hthr")).output().unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    let text = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
+    assert!(!out.status.success() && text.contains("goal: 0 == 1") && !text.contains("unsolved universe"), "{text}");
+}
+

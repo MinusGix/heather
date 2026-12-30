@@ -374,9 +374,10 @@ impl Levels {
         for p in self.open_in(a)? { self.assign(p, L::zero()); }
         Ok(())
     }
-    /// Take the lowest value for every universe that is still open.
-    pub fn settle_all(&mut self) -> Result<()> {
-        for p in self.rigid..self.slots.len() {
+    pub fn slot_count(&self) -> usize { self.slots.len() }
+    /// Take the lowest value for every open universe from `start` on.
+    pub fn settle_from(&mut self, start: usize) -> Result<()> {
+        for p in start.max(self.rigid)..self.slots.len() {
             if self.slots[p].value.is_some() { continue }
             let open = self.put(L::param(p as u16))?;
             self.unify(open, 0)?;

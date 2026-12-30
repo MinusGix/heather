@@ -711,7 +711,10 @@ impl<'a> Elab<'a, '_> {
             })).transpose()?;
             self.resolve()?;
             self.all_filled()?;
-            if theorem { self.link_universes()?; }
+            if theorem {
+                self.a.finish_statement(module)?;
+                self.link_universes()?;
+            }
             let measure = match measure { Some((x, Some(by))) => Some((x, Some(self.closed_order(by)?))), measure => measure };
             Ok((ret, measure, lends))
         })
