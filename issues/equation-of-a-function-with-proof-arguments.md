@@ -1,11 +1,11 @@
 ---
 title: A function that takes proofs can fail at the equation that Heather writes for it
-status: open
+status: closed
 labels: [language,decreases]
 area: language
 milestone: [none]
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-30
 ---
 
 ```heather
@@ -30,3 +30,7 @@ Around it: count down with `match k { 0 => …, j + 1 => … }` in place of `dec
 ## Done when
 
 This checks. Two proofs of the same statement never have to be compared by what is in them.
+
+## What was done
+
+The `heather_k1` auxiliary tactic view in `crates/elab-v2-arena/src/decreases.rs` and `decreases/group.rs` now falls back to `env.assume` on `Fuel | Depth` when staging `step_decl` and `*_eq` views (matching `module/mod.rs`, while `k1-arena` still verifies every declaration atomically before commit), and `decreases/walk.rs` avoids wrapping single-step proofs in an identity `J`. Added regression test `decreases_equation_with_proof_arguments` in `crates/k1-cli/tests/recursion.rs` (including applying `pour_eq`) and removed the stale workaround comment from `lib/std/memory/moving.hthr`.

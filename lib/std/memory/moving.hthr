@@ -142,8 +142,6 @@ namespace Table<K: Hash + Compare, V, homes: Nat, room: Nat> {
     }
 
     // Moves what is in the first `k` slots into this table, the last one first.
-    // workaround: [[equation-of-a-function-with-proof-arguments]]. Counting up with
-    // `decreases` would do as well.
     fn pour<n: ℕ>(
         t: Table<K, V, homes, room>,
         slots: Marked<(ℕ × K) × V, n>,

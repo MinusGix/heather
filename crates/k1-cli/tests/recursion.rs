@@ -207,3 +207,47 @@ fn others_use_functions_that_call_each_other() {
     let (ok, text) = check_files("together-hidden", &hidden);
     assert!(!ok && text.contains("name `odd` is private or not exported"), "{text}");
 }
+
+#[test]
+fn decreases_equation_with_proof_arguments() {
+    let src = "\
+        import std::memory::moving;\n\
+        axiom slot_fits<K: Hash + Compare, V, homes: Nat, room: Nat, n: Nat>(\n\
+            t: Table<K, V, homes, room>, slots: Marked<Pair<Pair<Nat, K>, V>, n>, i: Nat,\n\
+            fits: t.count + List::used(List::drop(slots.list(), i)) <= room,\n\
+        ): t.count + List::used([(Marked::take(slots, i)).fst]) <= room;\n\
+        axiom rest_fits<K: Hash + Compare, V, homes: Nat, room: Nat, n: Nat>(\n\
+            t: Table<K, V, homes, room>, slots: Marked<Pair<Pair<Nat, K>, V>, n>, i: Nat,\n\
+            fits: t.count + List::used(List::drop(slots.list(), i)) <= room,\n\
+        ): (t.with_slot((Marked::take(slots, i)).fst, slot_fits(t, slots, i, fits))).count + List::used(List::drop((Marked::take(slots, i)).snd.list(), i + 1)) <= room;\n\
+        fn pour<K: Hash + Compare, V, homes: Nat, room: Nat, n: Nat>(\n\
+            t: Table<K, V, homes, room>, slots: Marked<Pair<Pair<Nat, K>, V>, n>, i: Nat,\n\
+            fits: t.count + List::used(List::drop(slots.list(), i)) <= room,\n\
+        ) → Table<K, V, homes, room> decreases n - i {\n\
+            if i < n {\n\
+                pour(t.with_slot((Marked::take(slots, i)).fst, slot_fits(t, slots, i, fits)), (Marked::take(slots, i)).snd, i + 1, rest_fits(t, slots, i, fits))\n\
+            } else {\n\
+                t\n\
+            }\n\
+        }\n\
+        theorem pour_done<K: Hash + Compare, V, homes: Nat, room: Nat>(\n\
+            t: Table<K, V, homes, room>, slots: Marked<Pair<Pair<Nat, K>, V>, 0>,\n\
+            fits: t.count + List::used(List::drop(slots.list(), 0)) <= room,\n\
+        ): pour(t, slots, 0, fits) = t {\n\
+            rw(pour_eq(t, slots, 0, fits));\n\
+            Refl()\n\
+        }\n";
+    let dir = std::env::temp_dir().join(format!("heather-decreases-proof-args-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("pour.hthr");
+    std::fs::write(&file, src).unwrap();
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_heather"))
+        .args(["check", "--allow-axioms", "--root"]).arg(format!("{root}/lib"))
+        .arg("--cache").arg(format!("{root}/target/k1-cache"))
+        .arg(&file).output().unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    let text = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
+    assert!(out.status.success(), "{text}");
+}
+

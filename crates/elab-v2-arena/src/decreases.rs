@@ -378,10 +378,17 @@ impl Definition<'_> {
         // The arena checks the step before anything is published. Tactics can
         // work without its body if their kernel can't compute that far.
         let step_id = match env.add(&step_decl, crate::VIEW_GAS) {
-            Err(k::Error::Fuel | k::Error::Depth) if let k::Decl::Def { ty, .. } = &step_decl =>
-                env.add(&k::Decl::Axiom { univ_params: universes, ty: ty.clone() }, GAS),
-            added => added,
-        }.map_err(|e| Error::kernel(e, "K1 rejected decreases step definition").at(at))?.start;
+            Err(k::Error::Fuel | k::Error::Depth) if let k::Decl::Def { ty, .. } = &step_decl => {
+                let id = env.len() as u32;
+                let view = k::Decl::Axiom { univ_params: universes, ty: ty.clone() };
+                match env.add(&view, crate::VIEW_GAS) {
+                    Ok(added) => Ok(added.start),
+                    Err(k::Error::Fuel | k::Error::Depth) => env.assume(id, view).map(|()| id),
+                    Err(e) => Err(e),
+                }
+            }
+            added => added.map(|a| a.start),
+        }.map_err(|e| Error::kernel(e, "K1 rejected decreases step definition").at(at))?;
 
         let (body, run) = wrapper(order, whole.clone(), doms, ret, measure, own(step_id, universes))?;
         let decl = k::Decl::Def { univ_params: universes, ty, body: kbind(doms, body, true), reducible: true };
@@ -394,7 +401,12 @@ impl Definition<'_> {
             // The arena checks the proofs before anything is published.
             for eq in &equations {
                 let k::Decl::Def { univ_params, ty, .. } = eq else { unreachable!() };
-                env.add(&k::Decl::Axiom { univ_params: *univ_params, ty: ty.clone() }, GAS)?;
+                let view = k::Decl::Axiom { univ_params: *univ_params, ty: ty.clone() };
+                match env.add(&view, crate::VIEW_GAS) {
+                    Ok(_) => {}
+                    Err(k::Error::Fuel | k::Error::Depth) => env.assume(env.len() as u32, view)?,
+                    Err(e) => return Err(e.into()),
+                }
             }
             Ok(equations)
         })().map_err(|mut e| {
