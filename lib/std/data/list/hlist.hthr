@@ -32,6 +32,31 @@ namespace HList {
             }
         }
 
+        // Carry the position with the evidence for its index. The transport at
+        // the head computes on Refl, including when the list has repeated types.
+        priv fn position<A>({ ts: List<A> }, { t: A }, i: ℕ, h: ts.get(i) = Some(t)) → ∃ p: In(ts, t), p.index() = i {
+            match ts generalizing (i) {
+                [] => Option::none_ne_some(h),
+                [x, ..xs] with (ih) => match i {
+                    0 =>
+                        J(λ o _ => ∃ p: In([x, ..xs], Option::unwrap_or(o, x)), p.index() = 0, ⟨In::here(x, xs), Refl()⟩, h),
+                    k + 1 => {
+                        let ⟨p, at_k⟩ := ih(k, h);
+                        ⟨In::there(x, t, xs, p), cong_fn(λ j => Succ(j), at_k)⟩
+                    },
+                },
+            }
+        }
+
+        // A slot by number. The expected type says what has to be there.
+        fn of_get<A>({ ts: List<A> }, { t: A }, i: ℕ, h: ts.get(i) = Some(t) := by compute) → In(ts, t) {
+            position(i, h).witness
+        }
+
+        theorem index_of_get<A>({ ts: List<A> }, { t: A }, i: ℕ, h: ts.get(i) = Some(t)): of_get(i, h).index() = i {
+            position(i, h).proof
+        }
+
         // Embed a position in `xs` into `xs ++ ys`.
         fn left<A>({ xs: List<A> }, { t: A }, i: In(xs, t), ys: List<A>) → In(xs ++ ys, t) {
             match i {
@@ -709,7 +734,9 @@ namespace HList {
             },
             [true, false, true],
         ) := (7, (true, (42, ())));
-        let idx := In::there(true, false, [false, true], In::here(false, [true]));
+        let idx: In([true, false, true], false) := In::of_get(1);
+        let last: In([true, false, true], true) := In::of_get(2);
+        have reads_last: get(last, xs0) = 42 := Refl();
         have check_concrete: get(idx, set(idx, xs0, false)) = false := Refl();
         Refl()
     }
