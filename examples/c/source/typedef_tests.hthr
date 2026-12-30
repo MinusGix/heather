@@ -1,0 +1,53 @@
+import self::typedef;
+
+namespace C::Source::Typedef {
+    fn lengths → List<Text> {
+        [b"typedef unsigned long uLong;", b"typedef long long unsigned int size_t;", b"typedef size_t z_size_t;"]
+    }
+
+    theorem wide: read(DataModel::lp64, lengths) =
+        Some([(b"z_size_t", 64), (b"size_t", 64), (b"uLong", 64)])
+    {
+        Refl()
+    }
+
+    theorem narrow: read(DataModel::llp64, lengths) =
+        Some([(b"z_size_t", 64), (b"size_t", 64), (b"uLong", 32)])
+    {
+        Refl()
+    }
+
+    theorem linux_size: read(DataModel::lp64, [b"typedef long unsigned int size_t;"]) =
+        Some([(b"size_t", 64)])
+    {
+        Refl()
+    }
+
+    theorem windows_size: read(DataModel::llp64, [b"typedef long unsigned int size_t;"]) = None {
+        Refl()
+    }
+
+    theorem indirect: read(DataModel::lp64, [b"typedef unsigned char __uint8_t;", b"typedef __uint8_t uint8_t;"]) =
+        Some([(b"uint8_t", 8), (b"__uint8_t", 8)])
+    {
+        Refl()
+    }
+
+    theorem not_implicit: read(DataModel::lp64, [b"typedef size_t z_size_t;"]) = None { Refl() }
+
+    theorem forward: read(DataModel::lp64, [b"typedef Y X;", b"typedef unsigned Y;"]) = None { Refl() }
+
+    theorem duplicate: read(DataModel::lp64, [b"typedef unsigned X;", b"typedef unsigned long X;"]) = None {
+        Refl()
+    }
+
+    theorem signed: read(DataModel::lp64, [b"typedef signed int W;"]) = None { Refl() }
+
+    theorem invalid: read(DataModel::lp64, [b"typedef unsigned int char W;"]) = None { Refl() }
+
+    theorem repeated: read(DataModel::lp64, [b"typedef long unsigned long long W;"]) = None { Refl() }
+
+    theorem incomplete: read(DataModel::lp64, [b"typedef long unsigned W"]) = None { Refl() }
+
+    theorem extra: read(DataModel::lp64, [b"typedef unsigned W; int x;"]) = None { Refl() }
+}

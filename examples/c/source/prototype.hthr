@@ -1,0 +1,33 @@
+// Compare unary, nonvariadic function types with named, unqualified
+// scalar parameters. Parameter names need not agree across files.
+// The exact integer types must agree even when the widths coincide.
+export import self::typedef;
+export import self::grammar;
+
+namespace C::Source::Typedef {
+    struct Interface {
+        name: Text,
+        result: Kind,
+        argument: Kind,
+    }
+
+    fn heading(m: DataModel, scope: Aliases) → Parser<Text, Option<Interface>> {
+        let id := Source::name(widths(m, scope));
+        let r <- integer(scope);
+        let symbol <- id;
+        let a <- grouped(integer(scope).before(id));
+        Parser::pure(r.bind(λ result => a.map(λ arg => Interface::mk(symbol, result, arg))))
+    }
+
+    fn prototype(m: DataModel, scope: Aliases, input: Text) → Option<Interface> {
+        let head := symbol(b"extern").optional().then(heading(m, scope));
+        let result <- whole_text(head.before(symbol(b";")), input);
+        result
+    }
+
+    fn definition(m: DataModel, scope: Aliases, input: Text) → Option<Interface> {
+        let types := widths(m, scope);
+        let result <- whole_text(heading(m, scope).before(compound(types, command(types))), input);
+        result
+    }
+}

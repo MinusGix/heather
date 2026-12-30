@@ -1,0 +1,106 @@
+// Read complete, simple unsigned typedef declarations in source order.
+// No supplied list of widths enters the calculation. An alias must name
+// an earlier declaration in this input, even for size_t or uint8_t.
+export import self::model;
+export import self::expressions;
+import std::core::option;
+
+namespace C::Source::Typedef {
+    // Preserve C type identity. In LP64 both ulong and ullong have 64
+    // bits, but the function types obtained by using them can conflict.
+    inductive Kind {
+        uchar,
+        ushort,
+        uint,
+        ulong,
+        ullong,
+    }
+
+    fn Kind::bits(k: Kind, m: DataModel) → ℕ {
+        match k {
+            uchar => 8,
+            ushort => 16,
+            uint => 32,
+            ulong => 8 * m.long_bytes(),
+            ullong => 64,
+        }
+    }
+
+    fn Aliases → Sort { List<Text × Kind> }
+
+    fn widths(m: DataModel, scope: Aliases) → Types {
+        scope.map(λ p => (p.fst, p.snd.bits(m)))
+    }
+
+    fn lookup(scope: Aliases, id: Text) → Option<Kind> {
+        match scope {
+            [] => None,
+            [x, .._] with (rest) => if x.fst == id { Some(x.snd) } else { rest },
+        }
+    }
+
+    fn specifier(x: Text) → Bool {
+        x == b"unsigned" || x == b"char" || x == b"short" || x == b"int" || x == b"long"
+    }
+
+    // The order of the integer specifiers need not be canonical.
+    // For example both "long unsigned int" and "unsigned long" occur
+    // in the headers of one translation unit.
+    fn unsigned(words: List<Text>) → Option<Kind> {
+        let count: Text → ℕ := λ t => words.filter(λ s => s == t).len();
+        <- Option::guard(count(b"unsigned") == 1 && count(b"int") <= 1);
+        let chars := count(b"char");
+        let shorts := count(b"short");
+        let longs := count(b"long");
+        if chars == 1 && words.len() == 2 {
+            Some(Kind::uchar)
+        } else if chars == 0 && shorts == 1 && longs == 0 {
+            Some(Kind::ushort)
+        } else if chars == 0 && shorts == 0 && longs <= 2 {
+            Some(if longs == 0 { Kind::uint } else if longs == 1 { Kind::ulong } else { Kind::ullong })
+        } else {
+            None
+        }
+    }
+
+    fn integer(scope: Aliases) → Parser<Text, Option<Kind>> {
+        let specs := Parser::one_of(specifier, "an integer specifier").some().map(unsigned);
+        let alias := Parser::recognize(lookup(scope), "an earlier typedef").map(λ k => Some(k));
+        specs.or(alias)
+    }
+
+    fn declaration(m: DataModel, scope: Aliases) → Parser<Text, Text × Option<Kind>> {
+        let k <- symbol(b"typedef").then(integer(scope));
+        let id <- name(widths(m, scope)).before(symbol(b";"));
+        Parser::pure((id, k))
+    }
+
+    fn extend(m: DataModel, scope: Aliases, input: Text) → Option<Aliases> {
+        let pair <- whole_text(declaration(m, scope), input);
+        let k <- pair.snd;
+        // Retain the assumptions of this dialect about the fixed names.
+        <- Option::guard(match width(standard, pair.fst) {
+            None => true,
+            Some(expected) => k.bits(m) == expected,
+        });
+        Some([(pair.fst, k), ..scope])
+    }
+
+    fn resolve(m: DataModel, lines: List<Text>) → Option<Aliases> {
+        lines.foldl(λ scope line => scope.bind(λ known => extend(m, known, line)), Some([]))
+    }
+
+    fn read(m: DataModel, lines: List<Text>) → Option<Types> {
+        resolve(m, lines).map(widths(m))
+    }
+
+    struct Header(m: DataModel, lines: List<Text>) {
+        scope: Aliases,
+        parsed: resolve(m, lines) = Some(scope),
+    }
+
+    // Both the function reader and its contract use the same projection.
+    fn Header::types({ m: DataModel }, { lines: List<Text> }, h: Header(m, lines)) → Types {
+        widths(m, h.scope)
+    }
+}

@@ -1,0 +1,15 @@
+// The x86-64 integer data models in the selected builds. Both have
+// eight-bit bytes, 32-bit int, 64-bit long long and 64-bit pointers.
+namespace C {
+    inductive DataModel {
+        lp64,
+        llp64,
+    }
+
+    fn DataModel::long_bytes(m: DataModel) → ℕ {
+        match m {
+            lp64 => 8,
+            llp64 => 4,
+        }
+    }
+}
