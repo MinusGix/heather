@@ -1,0 +1,20 @@
+---
+title: Use a deterministic map for C import wrapper addresses
+status: open
+labels: [native,k1]
+area: heather-in-heather
+milestone: [hih-foreign-code]
+created: 2026-12-30
+updated: 2026-12-30
+---
+
+The corpus test `no_randomly_seeded_tables` fails on
+`ed0f35c885552dd9f7a4975a6ac0986183bea81e`. In addition to the
+two omega tables seen on `5fcd8dd7a60c21f2f86a976e6cc8071cbf961326`
+it reports `wrap_start` at
+[compile.rs](../crates/k1-cli/src/build/native/compile.rs).
+The map locates guards on C returns. Omega uses the project
+map since `994853506`. Use it for these addresses too.
+
+**Done when** the corpus test passes and the C import link tests
+still find their post-call guards.
