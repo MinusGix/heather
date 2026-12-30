@@ -120,10 +120,26 @@ def commands(scratch, part=None):
     return jobs
 
 
+def process_ids(group=Path("/sys/fs/cgroup")):
+    """Candidates for the trees of the binaries we started."""
+    # A worker with a long-lived init can have thousands of zombies in
+    # /proc. Reading every stat file can take seconds, even during stop().
+    # cgroup v2 lists live processes only. Use it when this is our own
+    # group and there are no child groups whose members it would omit.
+    try:
+        if "nr_descendants 0" in (group / "cgroup.stat").read_text().splitlines():
+            pids = set((group / "cgroup.procs").read_text().split())
+            if str(os.getpid()) in pids:
+                return pids
+    except OSError:
+        pass
+    return filter(str.isdigit, os.listdir("/proc"))
+
+
 def processes():
     """Each process's children, and its resident bytes."""
     children, resident = {}, {}
-    for pid in filter(str.isdigit, os.listdir("/proc")):
+    for pid in process_ids():
         try:
             stat = Path("/proc", pid, "stat").read_text()
         except OSError:
@@ -153,6 +169,8 @@ def fits(job, running):
 
 
 def stop(running):
+    if not running:
+        return
     children, _ = processes()
     for job in running:
         for pid in tree(job["process"].pid, children):

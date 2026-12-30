@@ -58,5 +58,11 @@
     "date": "2026-12-30T07:00:28Z",
     "failed": 1,
     "summary": "Standalone reference replay of lib/std/number/divides.hthr on clean master at default fuel stopped at seven_divides alone. This proof was already listed in unfinished/std.txt. The factor proof costs 11,237 steps. See divisibility-example-replay."
+  },
+  {
+    "commit": "89a28c84b94662509efc8ab8b4d810ef774fde97",
+    "date": "2026-12-30T10:49:43Z",
+    "failed": 1,
+    "summary": "On clean master, python3 scripts/test-run-test-binaries.py -v failed test_interrupt_stops_what_is_running alone among seven tests during a concurrent workspace build. A process scan with about 4,750 zombies can outlast the child. See test-monitor-live-pids."
   }
 ]

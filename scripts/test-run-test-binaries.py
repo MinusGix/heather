@@ -45,6 +45,23 @@ def run(scripts, width=2, times=None):
 
 
 class Runner(unittest.TestCase):
+    def test_live_pids_only_in_our_own_leaf_group(self):
+        here = str(os.getpid())
+        other = str(os.getpid() + 1)
+        with tempfile.TemporaryDirectory() as d, patch.object(os, "listdir", return_value=["self", "1", "2"]):
+            group = Path(d)
+            self.assertEqual(set(runner.process_ids(group)), {"1", "2"})
+            stat = group / "cgroup.stat"
+            members = group / "cgroup.procs"
+            stat.write_text("nr_descendants 0\n")
+            members.write_text(f"{other}\n")
+            self.assertEqual(set(runner.process_ids(group)), {"1", "2"})
+            # A migrating task can occur twice. Do not count its RSS twice.
+            members.write_text(f"{here}\n{other}\n{other}\n")
+            self.assertCountEqual(runner.process_ids(group), [here, other])
+            stat.write_text("nr_descendants 1\n")
+            self.assertEqual(set(runner.process_ids(group)), {"1", "2"})
+
     def test_exit_status(self):
         self.assertEqual(run(dict(a=PASS, b=PASS))[:2], (dict(a="PASS", b="PASS"), 0))
         states, code, out = run({"a": PASS, "doc tests": FAIL})
