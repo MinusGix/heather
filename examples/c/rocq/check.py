@@ -14,7 +14,7 @@ ROOT = HERE.parents[2]
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("compcert", type=Path, help="configured and built with -clightgen")
-    cli.add_argument("--zlib", type=Path, help="also check compressBound_z in zlib 1.3.2")
+    cli.add_argument("--zlib", type=Path, help="also check compressBound_z and its caller in zlib 1.3.2")
     cli.add_argument("--coqchk", action="store_true", help="recheck the .vo files and their dependencies")
     opt = cli.parse_args()
     cc = opt.compcert.resolve()
@@ -37,8 +37,13 @@ def main():
             shutil.copyfile(HERE / (proof + ".v"), Path(tmp) / (proof + ".v"))
             for file in (generated, proof + ".v"):
                 subprocess.run(["coqc", *load, file], check=True, cwd=tmp)
+        proofs = list(targets)
+        if opt.zlib:
+            shutil.copyfile(HERE / "Wrapper.v", Path(tmp) / "Wrapper.v")
+            subprocess.run(["coqc", *load, "Wrapper.v"], check=True, cwd=tmp)
+            proofs.append("Wrapper")
         if opt.coqchk:
-            subprocess.run(["coqchk", "-silent", *load, *targets], check=True, cwd=tmp)
+            subprocess.run(["coqchk", "-silent", *load, *proofs], check=True, cwd=tmp)
 
 
 if __name__ == "__main__":
