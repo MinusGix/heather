@@ -9,6 +9,7 @@ import sys
 
 from audit import symbols
 from check import bytes_term
+from coff_ranges import packaged
 from compare import subject
 from compile_commands import Unsupported
 from k1 import ROOT, check, heather
@@ -67,22 +68,30 @@ def proposal(folder, path, *, known=False):
 
     # Only a hint for the proof. Look up the symbol again in the literal
     # object in Heather and reject any relocation changing these bytes.
-    item = symbols(path.resolve()).get(name)
-    if item is None or item["binding"] != "T":
-        raise Unsupported(f"no global text symbol {name!r} in {path}")
-    start = item["offset"]
+    part = packaged(data, name) if abi == "windows" else None
+    if part:
+        if known:
+            raise Unsupported("a packaged COFF function needs the generated path proof. Omit --known-layout")
+        start, size = 0, part.length
+    else:
+        item = symbols(path.resolve()).get(name)
+        if item is None or item["binding"] != "T":
+            raise Unsupported(f"no global text symbol {name!r} in {path}")
+        start, size = item["offset"], item["size"]
     if known:
         proof = claim(terms, name, platform, abi, data, start)
         mode = "known layout"
     else:
-        code = search_paths.disassemble(path, start, item["size"])
-        proof = search_paths.certificate(terms, name, platform, abi, data, start, code, SOURCE)
+        code = search_paths.disassemble(path, start, size, symbol=name if part else None)
+        proof = search_paths.certificate(terms, name, platform, abi, data, start, code, SOURCE, part=part)
         mode = "generated paths"
     receipt = dict(status="unchecked", source=info, object_sha256=sha256(data), abi=abi,
                    symbol=name, offset=start, method=mode)
     if not known:
         receipt["instructions"] = len(code)
         receipt["text"] = b"".join(i.data for i in code.values()).hex()
+    if part:
+        receipt.update(section=part.section, file_offset=part.offset, selection="NODUPLICATES")
     return proof, receipt
 
 
@@ -102,7 +111,8 @@ def validate(folder, path, out, *, known=False):
         raise Unsupported(f"no verdict for {path}. Inspect the source and instruction checks in {src}") from None
     receipt.update(status="checked", checked=passed, wire_sha256=sha256(wire.read_bytes()))
     record.write_text(json.dumps(receipt, indent=2) + "\n")
-    print(f"Checked {receipt['symbol']} at .text+{receipt['offset']:#x} for {receipt['abi']}. See {src}.")
+    where = f"section {receipt['section']}, " if "section" in receipt else ""
+    print(f"Checked {receipt['symbol']} at {where}.text+{receipt['offset']:#x} for {receipt['abi']}. See {src}.")
     return receipt
 
 

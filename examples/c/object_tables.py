@@ -100,3 +100,16 @@ def leaf(name, start, code, *, split_coff=None):
     theorem present: Object::Leaf(abi, object, b"{name}", instructions) {{
         Object::Leaf::mk(tables, {start}, index, named, position, relocations, contents)
     }}"""
+
+
+def packaged(name, part, code):
+    return f"""    fn instructions → List<Byte> {{ {code} }}
+
+    theorem position: Object::Coff::packaged(object, b"{name}", instructions.len())
+        = Some(({part.section}, {part.offset})) {{ Refl() }}
+
+    theorem contents: object.slice({part.offset}, instructions.len()) = Some(instructions) {{ Refl() }}
+
+    theorem present: Object::Packaged(object, b"{name}", instructions) {{
+        Object::Packaged::mk({part.section}, {part.offset}, position, contents)
+    }}"""

@@ -92,9 +92,10 @@ def instruction(base, pc, raw, text):
     return Instruction(pc, data, op, f"Asm::{op}({both})", (dst, src))
 
 
-def disassemble(path, start, size):
+def disassemble(path, start, size, *, symbol=None):
     """For COFF, follow the reachable edges. A neighboring symbol need not give the end."""
-    text = invoke(["objdump", "-dw", "-j", ".text", path.resolve()]).decode("ascii")
+    select = ["--disassemble=" + symbol] if symbol else []
+    text = invoke(["objdump", "-dw", "-j", ".text", *select, path.resolve()]).decode("ascii")
     rows = {int(pc, 16) - start: (data, desc) for pc, data, desc in
             re.findall(r"^\s*([0-9a-f]+):\t([0-9a-f ]+)\t(.+)$", text, re.M)}
     pending, seen = [0], {}
@@ -360,17 +361,19 @@ def shape(abi, code):
 {loop_terms(abi, code)}"""
 
 
-def conclude(loop, paths):
+def conclude(loop, paths, *, packaged=False):
+    origin = "Location::packaged(Refl(), present)" if packaged else "Location::plain(present)"
     return f"""    theorem accepted: Checked(input, object, {loop}) {{
-        Checked::mk(source, present, {paths})
+        Checked::mk(source, {origin}, {paths})
     }}"""
 
 
-def certificate(terms, name, platform, abi, data, start, code, source):
+def certificate(terms, name, platform, abi, data, start, code, source, *, part=None):
     from check import bytes_term
     import object_tables
 
+    evidence = ([object_tables.packaged(name, part, "code.bytes()")] if part else
+                [object_tables.directory(platform, data), object_tables.leaf(name, start, "code.bytes()")])
     return "\n\n".join([IMPORTS, "namespace C::Object::Walk::ImportedSearch {",
                          *terms, source, shape(abi, code), bytes_term("object", data),
-                         object_tables.directory(platform, data), object_tables.leaf(name, start, "code.bytes()"),
-                         conclude("loop", "paths"), "}\n"])
+                         *evidence, conclude("loop", "paths", packaged=part is not None), "}\n"])

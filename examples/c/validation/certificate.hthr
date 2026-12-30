@@ -3,7 +3,7 @@
 // printed by the host tools are not hypotheses of these theorems.
 export import self::run;
 export import examples::c::edits::source;
-export import examples::c::object::leaf;
+export import examples::c::object::packaged;
 import examples::c::edits::result;
 import std::core::result;
 import std::data::list::list;
@@ -17,7 +17,7 @@ import x86::Thread::View::{ View };
 namespace C::Object::Walk {
     struct Checked(src: Contract::Input, file: List<Byte>, l: Loop) {
         source: Edit::Source(true, src),
-        object: Leaf(l.t, file, src.name, l.code.bytes()),
+        object: Location(l.t, file, src.name, l.code.bytes()),
         paths: Paths(l),
     }
 
@@ -29,7 +29,7 @@ namespace C::Object::Walk {
 
     namespace Checked({ src: Contract::Input }, { file: List<Byte> }, { l: Loop }, cert: Checked(src, file, l)) {
         fn Loaded(own: Rights, base: Linear) → Sort {
-            let k := cert.object.tables.text + cert.object.start;
+            let k := cert.object.offset();
             own.Holds(base, file.drop(k).take(l.code.bytes().len()))
         }
 
