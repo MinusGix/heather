@@ -1,0 +1,39 @@
+// One compiler's object may implement another compilation's source.
+// Use the source proof of the first case and the object proof of the
+// second. Their instruction sequences and statement trees can differ.
+export import self::machine;
+export import self::difference;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Fast::Case {
+    fn using(a, b: Case) → Case {
+        Case::mk(a.src, b.file, b.plan, a.target)
+    }
+
+    theorem replace(
+        a, b: Case,
+        left: a.Checked(), right: b.Checked(),
+        abi: a.target = b.target,
+        same: a.plan.searches() = b.plan.searches(),
+    ): using(a, b).Checked() {
+        have source: Requirement(b.plan.searches(), a.src) := { rw(-same); left.source };
+        have object: a.target.text(b.file) = Some(b.plan.lines(a.target).bytes() ++ right.padding) := {
+            rw(abi);
+            right.object
+        };
+        Checked::mk(left.name, source, right.padding, object)
+    }
+
+    // Compare the observations even for two different ABIs, provided
+    // both register assignments describe the same logical arguments.
+    theorem same_value(
+        a, b: Case,
+        same: a.plan.searches() = b.plan.searches(),
+        q: Query, fits: q.Fits(), v, w, x, y: View,
+        left: a.Agrees(v, q, fits, w),
+        right: b.Agrees(x, q, fits, y),
+    ): w.gpr.rax = y.gpr.rax {
+        have eq := cong_fn(λ c => expected(c, q, fits), same);
+        left.machine.value_ok.trans(eq).trans(right.machine.value_ok.symm)
+    }
+}

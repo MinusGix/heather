@@ -86,6 +86,11 @@ one on Windows. Both compilers did this. We proved both paths, including
 the Linux PLT jump and glibc's read at `FS:0`. The difference matters
 to the proof even when the runtime result stays the same.
 
+For a [smaller example with all three sources](#did-the-compiler-preserve-the-edit),
+both compilers optimized a mistaken edit down to two instructions. All
+24 objects we compared implement their own definitions. Eight violate
+the original requirement, on exactly the inputs that contain a match.
+
 Three different questions warrant different tools.
 
 | Question | First choice | Where the proof starts |
@@ -2074,8 +2079,96 @@ single caller object per toolchain. GCC 14 and Clang 22 on Linux,
 MinGW GCC 14 and freestanding Clang 22 targeting the Microsoft
 x64 ABI all printed `0`, `0` and `1` on this one input. The Windows
 links used a MinGW caller and CRT under Wine. These twelve executions
-check the concrete observation. The [separate machine proofs](#from-an-actual-object-to-the-search-result)
-for the original search do not cover the new binaries.
+check the concrete observation. The [original machine proofs](#from-an-actual-object-to-the-search-result)
+only cover the unedited search at `-Os`. We extended them as follows.
+
+### Did the compiler preserve the edit?
+
+An incorrect edit can be compiled correctly. Consider the three
+searches above. We checked the returned value for each against
+**its own source**, then asked which answers still meet the original
+contract. The [driver](../../examples/c/edits.py) uses the GCC
+catalogue or Clang's tree to select the definition. In each build
+it saves the expansion, feeds **that file** to the code generator
+and quotes its selected definition and relevant typedefs for Heather.
+It also builds directly from C. The two routes gave identical
+`.text` in all 24 cases. The direct comparison is a separate test.
+
+| Compiler and ABI | Option | Original | Early return | Changed return |
+| --- | --- | ---: | ---: | ---: |
+| GCC 14, System V | `-Os` | 18 | same | 4 |
+| GCC 14, System V | `-O2` | 34 | 41 | 4 |
+| Clang 22, System V | `-Os` | 24 | same | 4 |
+| Clang 22, System V | `-O2` | 33 | same | 4 |
+| MinGW GCC 14, Windows x64 | `-Os` | 19 | same | 4 |
+| MinGW GCC 14, Windows x64 | `-O2` | 35 | 35, different | 4 |
+| Clang 22, Windows x64 MSVC target | `-Os` | 25 | same | 4 |
+| Clang 22, Windows x64 MSVC target | `-O2` | 34 | same | 4 |
+
+Sizes are bytes of code, including internal alignment. “Same” means
+the entire text sections match within that row. The MinGW files
+also have 13 trailing NOP bytes on the searches, 12 on the changed
+return. The proofs check those bytes separately. For example, both
+MinGW `-O2` searches have 48-byte text sections. One clears `R9D`
+on entry and branches on a nonzero length. The other checks for
+zero first. Their common first load is at byte 25. On Linux the
+GCC edit adds another RET and intervening alignment.
+
+The [entry](../../examples/c/edits/entry.hthr) and
+[iteration](../../examples/c/edits/step.hthr) proofs handle those
+differences. The nonempty GCC `-O2` loops have the length ready in `RAX`
+and the index in `RCX` or `R9`. Clang has the index in `RAX`.
+A miss either consumes the last byte or leaves a smaller number of
+bytes and a valid next read. A hit can return immediately. Each
+path has to restore control and preserve the memory, vectors and
+registers specified by the [call contract](../../examples/c/edits/loop.hthr).
+
+All eight configurations used just two instructions
+for the bad edit. On Linux `48 89 f0 c3` moves `RSI` to `RAX` and
+returns. On Windows `48 89 d0 c3` moves `RDX` to `RAX` and returns.
+Both copy `n`. In the C, a successful test returns `n` explicitly.
+The only other way to return is to advance `i` to `n`. The
+[source proof](../../examples/c/edits/source.hthr) follows the
+imported graph, including its loads and promotions, to establish this
+for every readable prefix. The [machine proof](../../examples/c/edits/execute.hthr)
+needs no readable input array on this path. Dropping the read is
+legal here. It would be wrong to infer that the C accepts a short
+buffer. The graph on an empty array and `n = 1` reaches a modeled
+bounds fault. Ordinary nonvolatile loads on readable, stable memory
+have no other observable effect in this fragment.
+
+For each literal ELF or COFF object, [`Case::Checked`](../../examples/c/edits/file.hthr)
+requires the name, a source theorem and the actual text section.
+[`on_machine`](../../examples/c/edits/machine.hthr) takes that evidence,
+a loaded section, a well-formed call, the input correspondence and
+the usual undisturbed-machine hypotheses. It reaches a return
+whose `RAX` is the unique successful answer of the parsed statements.
+This proves a property of the inputs presented to Heather. The
+compiler commands, selection of source spans and installation of
+bytes in memory remain external facts.
+
+We also [combined](../../examples/c/edits/cross.hthr) the edited
+source proof from one compiler with the original object from the
+other, changing `-Os` to `-O2` or vice versa on the same ABI.
+All eight pairings worked. This is a substitution result. It gives
+no evidence that the compiler actually generated the old object
+from the edited source. In a control, putting the original GCC
+object into the edited `-O2` proof without changing the expected
+layout failed at the object check.
+
+Finally, [the difference theorem](../../examples/c/edits/difference.hthr)
+characterizes *every* disagreement with the changed return. It is
+exactly the presence of a match in the prefix. For a separate
+execution check, one [caller object](../../examples/c/edits/ask.c)
+per ABI ran against each provider. It compared `find_byte` with
+`memchr` on all 364 strings of length 0 through 5 over `00 41 ff`
+and all 256 needles, also placing a needle just beyond each prefix.
+Only three needles can occur. For each of those, there are
+`3^n − 2^n` matching strings of length `n`. That gives **903 hits
+in 93,184 calls per object**. The two correct versions had no
+disagreements. Each changed return disagreed precisely 903 times,
+7,224 in 2,236,416 calls overall. These are expected discrepancies
+against the *old requirement*. No compiler error was observed.
 
 ### Checking the actual text in Heather
 

@@ -1,0 +1,64 @@
+// A certificate binds the graph and the code to selected source bytes
+// and a named symbol in a literal object. Nothing in it trusts a compiler.
+export import self::result;
+import examples::c::loaded;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::Shows;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Fast {
+    struct Case {
+        src: Contract::Input,
+        file: List<Byte>,
+        plan: Plan,
+        target: Target,
+    }
+
+    namespace Case {
+        struct Checked(c: Case) {
+            name: c.src.name = b"find_byte",
+            source: c.plan.Source(c.src),
+            padding: List<Byte>,
+            object: c.target.text(c.file) = Some(c.plan.lines(c.target).bytes() ++ padding),
+        }
+
+        // The object returns to its caller. Its answer is the unique
+        // successful outcome of the actual parsed statement tree.
+        struct Agrees(c: Case, v: View, q: Query, fits: q.Fits(), w: View) {
+            machine: Returns(c.target, v, c.plan.answer(q, fits), w),
+            source: c.src.Only(Imported::find_byte.sig, (), (q.xs, q.n, q.c, ()), w.gpr.rax),
+        }
+    }
+
+    namespace Case(c: Case) {
+        theorem place(
+            checked: c.Checked(),
+            { own: Rights }, { base: Linear },
+            sound: Rights::Sound(own),
+            loaded: Loaded(own, base, c.target, c.file),
+        ): Program(own, base, c.plan.lines(c.target)) {
+            let code := c.plan.lines(c.target);
+            have ⟨section, found, held⟩ := loaded;
+            have same: section = code.bytes() ++ checked.padding := Option::some_inj(found.symm.trans(checked.object));
+            rw(same) in held;
+            Program::mk(sound, Code::right_with(own.features, code, c.plan.right(c.target)),
+                Code::placed_in(own, base, code, checked.padding, held))
+        }
+
+        theorem implements(
+            checked: c.Checked(),
+            { own: Rights }, v: View, xs: List<Byte>,
+            sound: Rights::Sound(own),
+            loaded: Loaded(own, v.rip, c.target, c.file),
+            g: Given(own, v, c.target.pointer(v), c.target.query(v, xs)),
+        ): Eventually(own, c.Agrees(v, c.target.query(v, xs), g.fits), v) {
+            let q := c.target.query(v, xs);
+            have pg := c.place(checked, sound, loaded);
+            have ran := run(c.plan, c.target, v, xs, pg, g);
+            Eventually::weaken(own := own, P := Returns(c.target, v, c.plan.answer(q, g.fits)), Q := c.Agrees(v, q, g.fits),
+                v := v, ran, λ w r => Agrees::mk(r, { rw(r.value_ok); c.plan.allows(c.src, checked.source, q, g.fits) }))
+        }
+    }
+}

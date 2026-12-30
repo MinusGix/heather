@@ -1,0 +1,114 @@
+// First connect each layout to a mathematical result. Keep the statement
+// about the actual source bytes separate, so it cannot be inferred from
+// the object, its name or the name of a compiler.
+export import self::execute;
+export import self::source;
+import examples::c::object::gcc;
+import examples::c::object::clang;
+import examples::c::loaded;
+import bench::programs::find_in_lanes::find_in_lanes;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Fast {
+    inductive Plan {
+        small(compiler: Build),
+        fast(layout: Layout),
+        copy,
+    }
+
+    fn Plan::searches(p: Plan) → Bool {
+        match p {
+            copy => false,
+            _ => true,
+        }
+    }
+
+    fn Requirement(scans: Bool, src: Contract::Input) → Sort {
+        match scans {
+            true => Contract::First(src),
+            false => WrongExit::Length(src),
+        }
+    }
+
+    fn expected(scans: Bool, q: Query, fits: q.Fits()) → u64 {
+        match scans {
+            true => find_in_lanes(q.xs, q.n, q.c, fits),
+            false => q.n,
+        }
+    }
+
+    namespace Plan(p: Plan) {
+        fn lines(t: Target) → Code {
+            match p {
+                small(b) => b.lines(t),
+                fast(l) => l.code(t),
+                copy => length(t),
+            }
+        }
+
+        theorem right(t: Target): Code::AllRight(p.lines(t)) {
+            match p {
+                small(b) => b.right(t),
+                fast(l) => l.right(t),
+                copy => length_right(t),
+            }
+        }
+
+        fn answer(q: Query, fits: q.Fits()) → u64 { expected(p.searches(), q, fits) }
+
+        fn Source(src: Contract::Input) → Sort { Requirement(p.searches(), src) }
+
+        theorem allows(src: Contract::Input, claim: p.Source(src), q: Query, fits: q.Fits()):
+            src.Only(Imported::find_byte.sig, (), (q.xs, q.n, q.c, ()), p.answer(q, fits))
+        {
+            match p {
+                copy => claim(q.xs, q.n, q.c, fits),
+                small(_) => claim(q.xs, q.n, q.c, fits).left,
+                fast(_) => claim(q.xs, q.n, q.c, fits).left,
+            }
+        }
+    }
+
+    theorem smaller(
+        { own: Rights }, b: Build, t: Target, v: View, xs: List<Byte>,
+        pg: Program(own, v.rip, b.lines(t)),
+        g: Given(own, v, t.pointer(v), t.query(v, xs)),
+    ): Eventually(own, Searched(t, v, t.query(v, xs)), v) {
+        let q := t.query(v, xs);
+        have proof: Eventually(own, Done(v, q), v) := match b {
+            gcc => Gcc::works(t, pg, v, xs, g, Refl()),
+            clang => Clang::works(t, pg, v, xs, g, Refl()),
+        };
+        Eventually::weaken(own := own, P := Done(v, q), Q := Searched(t, v, q), v := v, proof,
+            λ w d => Searched::mk(Frame::mk(d.returned, d.memory, d.vectors, kept(t, v, w, d.registers)), d.answer))
+    }
+
+    struct Returns(t: Target, v: View, value: u64, w: View) {
+        frame: Frame(t, v, w),
+        value_ok: w.gpr.rax = value,
+    }
+
+    theorem searched(
+        { own: Rights }, t: Target, v: View, q: Query, fits: q.Fits(),
+        ran: Eventually(own, Searched(t, v, q), v),
+    ): Eventually(own, Returns(t, v, find_in_lanes(q.xs, q.n, q.c, fits)), v) {
+        let post := Returns(t, v, find_in_lanes(q.xs, q.n, q.c, fits));
+        Eventually::weaken(own := own, P := Searched(t, v, q), Q := post, v := v, ran,
+            λ w h => Returns::mk(h.frame, q.matches(w.gpr.rax, fits, h.answer)))
+    }
+
+    theorem run(
+        { own: Rights }, p: Plan, t: Target, v: View, xs: List<Byte>,
+        pg: Program(own, v.rip, p.lines(t)),
+        g: Given(own, v, t.pointer(v), t.query(v, xs)),
+    ): Eventually(own, Returns(t, v, p.answer(t.query(v, xs), g.fits)), v) {
+        let q := t.query(v, xs);
+        match p {
+            small(b) => searched(t, v, q, g.fits, smaller(b, t, v, xs, pg, g)),
+            fast(l) => searched(t, v, q, g.fits, works(l, t, v, xs, pg, g)),
+            copy => Eventually::weaken(own := own, P := Copied(t, v, q.n), Q := Returns(t, v, q.n), v := v,
+                copies(t, v, xs, pg, g.call), λ w h => Returns::mk(h.frame, h.answer)),
+        }
+    }
+}

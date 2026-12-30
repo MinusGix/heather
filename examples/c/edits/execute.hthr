@@ -1,0 +1,69 @@
+// Compose entry with a decreasing number of iterations. Separately,
+// the optimized wrong edit needs only a valid return address and call.
+export import self::entry;
+import self::step;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Fast {
+    theorem location(l: Layout, t: Target, v: View, i: ℕ, f: Flags):
+        l.point(t, v, v.rip, bv(i, 64), f).rip = v.rip + bv(l.load(), 64)
+    {
+        match l {
+            clang => Refl(),
+            gcc(_) => Refl(),
+        }
+    }
+
+    theorem turn(
+        { own: Rights }, l: Layout, t: Target, v: View, xs: List<Byte>,
+        p: Program(own, v.rip, l.code(t)),
+        g: Given(own, v, t.pointer(v), t.query(v, xs)),
+        k: ℕ, w: View,
+        h: Before(l, t, v, v.rip, t.query(v, xs), k, w),
+    ): Eventually(own, Again(l, t, v, v.rip, t.query(v, xs), k), w) {
+        let post := Again(l, t, v, v.rip, t.query(v, xs), k);
+        have path := step(l, t, v, xs, g, k, h.i, h.flags, h.up, h.left, h.inside, h.source);
+        have ran := Program::run(own := own, base := v.rip, lines := l.code(t), p, [l.load()], post,
+            l.load(), l.point(t, v, v.rip, bv(h.i, 64), h.flags), location(l, t, v, h.i, h.flags), path);
+        Eventually::along(own := own, Q := post, h.position.symm, ran)
+    }
+
+    theorem works(
+        { own: Rights }, l: Layout, t: Target, v: View, xs: List<Byte>,
+        p: Program(own, v.rip, l.code(t)),
+        g: Given(own, v, t.pointer(v), t.query(v, xs)),
+    ): Eventually(own, Searched(t, v, t.query(v, xs)), v) {
+        let q := t.query(v, xs);
+        let inv := Before(l, t, v, v.rip, q);
+        let exit := Searched(t, v, q);
+        let begun := Started(l, t, v, v.rip, q);
+        have first := Program::run(own := own, base := v.rip, lines := l.code(t), p, [l.load()], begun,
+            0, v, Linear::plus_zero(v.rip).symm, enter(l, t, v, xs, g));
+        Eventually::then(own := own, P := begun, Q := exit, v := v, first, λ w initial => match initial {
+            Inl(done) => Eventually::now(w, done),
+            Inr(h) => Eventually::loop(own := own, inv, Q := exit,
+                λ k z before => turn(l, t, v, xs, p, g, k, z, before), q.n.to_nat(), w, h),
+        })
+    }
+
+    struct Copied(t: Target, v: View, n: Bits(64), w: View) {
+        frame: Frame(t, v, w),
+        answer: w.gpr.rax = n,
+    }
+
+    theorem copies(
+        { own: Rights }, t: Target, v: View, xs: List<Byte>,
+        p: Program(own, v.rip, length(t)),
+        call: Called(own, v),
+    ): Eventually(own, Copied(t, v, t.query(v, xs).n), v) {
+        let post := Copied(t, v, t.query(v, xs).n);
+        have path: Program::Leads(own, v.rip, length(t), [], Copied(t, v, t.query(v, xs).n), 0, v) := match t {
+            sysv => λ us => (Rights::reading(v.gpr.rsp, 8, call.readable), (call.lands,
+                Copied::mk(Frame::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), call.up), Refl(), Refl(), Refl()), Refl()))),
+            windows => λ us => (Rights::reading(v.gpr.rsp, 8, call.readable), (call.lands,
+                Copied::mk(Frame::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), call.up), Refl(), Refl(), Refl()), Refl()))),
+        };
+        Program::run(own := own, base := v.rip, lines := length(t), p, [], post, 0, v, Linear::plus_zero(v.rip).symm, path)
+    }
+}

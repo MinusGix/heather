@@ -1,0 +1,136 @@
+// The three -O2 layouts put the comparison at a different offset from
+// -Os. GCC saves n in RAX. Clang keeps the index there and aligns the load.
+// The fourth layout consists solely of the last two Clang instructions.
+export import examples::c::object::link;
+import std::data::list::list;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+import x86::Thread::Asm;
+import x86::Thread::Decoded;
+
+namespace C::Object::Fast {
+    fn move_length(t: Target) → AsmLine {
+        match t {
+            sysv => asm([0x48, 0x89, 0xf0], Asm::mov(Size::b64, Gpr::rax, Gpr::rsi)),
+            windows => asm([0x48, 0x89, 0xd0], Asm::mov(Size::b64, Gpr::rax, Gpr::rdx)),
+        }
+    }
+
+    fn ret → AsmLine { asm([0xc3], Asm::ret) }
+
+    fn length(t: Target) → Code { [move_length(t), ret] }
+
+    theorem length_right(t: Target): Code::AllRight(length(t)) {
+        match t {
+            sysv => Code::decoded(length(Target::sysv), Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+            windows => Code::decoded(length(Target::windows), Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+        }
+    }
+
+    fn test(t: Target) → AsmLine {
+        match t {
+            sysv => asm([0x48, 0x85, 0xf6], Asm::test(Size::b64, Gpr::rsi, Gpr::rsi)),
+            windows => asm([0x48, 0x85, 0xd2], Asm::test(Size::b64, Gpr::rdx, Gpr::rdx)),
+        }
+    }
+
+    fn equal(d: ℕ) → AsmLine { asm([0x74, d], Asm::jcc(Cond::equal, bv(d, 64))) }
+
+    fn llvm(t: Target) → Code {
+        let exit := match t {
+            sysv => 25,
+            windows => 26,
+        };
+        [
+            asm([0x31, 0xc0], Asm::alu(AluOp::xor, Size::b32, Gpr::rax, Gpr::rax)),
+            test(t),
+            equal(exit),
+            asm([0x66, 0x0f, 0x1f, 0x84, 0, 0, 0, 0, 0], Instr::move(Move::nop)),
+        ] ++ Clang::code(t).drop(3)
+    }
+
+    fn start(t: Target, split: Bool) → Code {
+        let save := move_length(t);
+        let bound := test(t);
+        match t {
+            sysv => {
+                let clear := asm([0x31, 0xc9], Asm::alu(AluOp::xor, Size::b32, Gpr::rcx, Gpr::rcx));
+                if split {
+                    [save, bound, equal(25), clear, asm([0xeb, 13], Asm::jmp(bv(13, 64))),
+                        asm([0x0f, 0x1f, 0x40, 0], Instr::move(Move::nop))]
+                } else {
+                    [save, clear, bound, asm([0x75, 15], Asm::jcc(Cond::notEqual, bv(15, 64))), ret,
+                        asm([0x0f, 0x1f, 0x44, 0, 0], Instr::move(Move::nop))]
+                }
+            },
+            windows => {
+                let clear := asm([0x45, 0x31, 0xc9], Asm::alu(AluOp::xor, Size::b32, Gpr::r9, Gpr::r9));
+                let pad := asm([0x0f, 0x1f, 0], Instr::move(Move::nop));
+                if split {
+                    [save, bound, equal(26), clear, asm([0xeb, 12], Asm::jmp(bv(12, 64))), pad]
+                } else {
+                    [clear, save, bound, asm([0x75, 14], Asm::jcc(Cond::notEqual, bv(14, 64))),
+                        asm([0xeb, 21], Asm::jmp(bv(21, 64))), pad]
+                }
+            },
+        }
+    }
+
+    // In the split SysV build a miss at the last byte exits through a
+    // second RET. The NOP between the two returns is still decoded.
+    fn gnu(t: Target, split: Bool) → Code {
+        start(t, split) ++ match t {
+            sysv => [
+                asm([0x48, 0x83, 0xc1, 1], Asm::aluImm(AluOp::add, Size::b64, Gpr::rcx, 1)),
+                asm([0x48, 0x39, 0xc8], Asm::cmp(Size::b64, Gpr::rax, Gpr::rcx)),
+                equal(if split { 15 } else { 8 }),
+                asm([0x38, 0x14, 0x0f], Asm::cmpMem(Size::b8, Asm::index(Gpr::rdi, Gpr::rcx, Scale::x1), Gpr::rdx)),
+                asm([0x75, 0xf2], Asm::jcc(Cond::notEqual, Asm::back(14))),
+                asm([0x48, 0x89, 0xc8], Asm::mov(Size::b64, Gpr::rax, Gpr::rcx)),
+                ret,
+            ] ++ if split { [asm([0x66, 0x0f, 0x1f, 0x44, 0, 0], Instr::move(Move::nop)), ret] } else { [] },
+            windows => [
+                asm([0x49, 0x83, 0xc1, 1], Asm::aluImm(AluOp::add, Size::b64, Gpr::r9, 1)),
+                asm([0x4c, 0x39, 0xc8], Asm::cmp(Size::b64, Gpr::rax, Gpr::r9)),
+                equal(9),
+                asm([0x46, 0x38, 4, 9], Asm::cmpMem(Size::b8, Asm::index(Gpr::rcx, Gpr::r9, Scale::x1), Gpr::r8)),
+                asm([0x75, 0xf1], Asm::jcc(Cond::notEqual, Asm::back(15))),
+                asm([0x4c, 0x89, 0xc8], Asm::mov(Size::b64, Gpr::rax, Gpr::r9)),
+                ret,
+            ],
+        }
+    }
+
+    inductive Layout {
+        clang,
+        gcc(split: Bool),
+    }
+
+    fn Layout::code(l: Layout, t: Target) → Code {
+        match l {
+            clang => llvm(t),
+            gcc(split) => gnu(t, split),
+        }
+    }
+
+    theorem Layout::right(l: Layout, t: Target): Code::AllRight(l.code(t)) {
+        match l {
+            clang => match t {
+                sysv => Code::decoded(llvm(Target::sysv), Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+                windows => Code::decoded(llvm(Target::windows), Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+            },
+            gcc(split) => match t {
+                sysv => match split {
+                    true => Code::decoded(gnu(Target::sysv, true), Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+                    false => Code::decoded(gnu(Target::sysv, false), Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+                },
+                windows => match split {
+                    true => Code::decoded(gnu(Target::windows, true), Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+                    false => Code::decoded(gnu(Target::windows, false), Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+                },
+            },
+        }
+    }
+}

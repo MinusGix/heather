@@ -19,6 +19,11 @@ The [source comparison](../examples/c/README.md#compare-two-versions)
 also carries the first-match guarantee across an early return. A
 slightly different edit loses that property. Both a proof and a
 compiled caller distinguish the resulting answers on a one-byte array.
+The [object comparison](../docs/surveys/c-source-survey.md#did-the-compiler-preserve-the-edit)
+establishes precisely when the answers differ. GCC and Clang both
+eliminated the loop in the incorrect edit. This preserves that edit
+on readable prefixes. Each correct edit can also use the other
+compiler's original object on the same ABI.
 
 We checked [84 of 1,910 definitions across twelve zlib builds](../docs/surveys/c-zlib-functions.md),
 including the actual bytes of a setter and two observers. Replacing a

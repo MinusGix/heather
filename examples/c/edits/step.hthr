@@ -1,0 +1,184 @@
+// In both compilers a miss leads to an increment and a comparison with
+// n. They branch on opposite conditions, in opposite orders. At the next
+// load we must still have a byte to read and a strictly smaller variant.
+export import self::loop;
+import examples::c::object::clang;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Fast {
+    theorem flipped(b, c: Bool, same: b = c): b.not() = c.not() { by rw(same) }
+
+    theorem clang_step(
+        { own: Rights }, t: Target, v: View, xs: List<Byte>,
+        g: Given(own, v, t.pointer(v), t.query(v, xs)),
+        k, i: ℕ, f: Flags,
+        up: f.df = false,
+        left: i + k = t.query(v, xs).n.to_nat(),
+        inside: i < t.query(v, xs).n.to_nat(),
+        at: t.query(v, xs).At(bv(i, 64)),
+    ): Program::Leads(own, v.rip, llvm(t), [16], Again(Layout::clang, t, v, v.rip, t.query(v, xs), k), 16,
+        Layout::clang.point(t, v, v.rip, bv(i, 64), f))
+    {
+        match t {
+            sysv => {
+                let l := Layout::clang;
+                let q := Target::sysv.query(v, xs);
+                let p := v.gpr.rdi;
+                let here := p + bv(i, 64);
+                let byte := v.mem.word(8, 1, here);
+                λ us => (
+                    Rights::reading(here, 1, λ a h => g.reads(a, Range::byte(p, q.n.to_nat(), i, inside, a, h))),
+                    (
+                        λ found => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(Searched::mk(
+                            Frame::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), up), Refl(), Refl(), Refl()),
+                            g.hit(i, at, inside, Compare::equal(byte, q.c, found)),
+                        )))),
+                        λ miss => {
+                            have next := g.miss(i, at, inside, Compare::unequal(byte, q.c, miss));
+                            have rest := turn_kept(i, k, q.n.to_nat(), left, inside);
+                            (
+                                λ more => Eventually::Around::turned(k - 1, turn_down(i, k, q.n.to_nat(), left, inside),
+                                    Before::mk(Succ(i), _, rest, Clang::keep_going(i, k - 1, q.n, rest, more),
+                                        l.at(Target::sysv, v, v.rip, Bits::count_up(i)), up, next)),
+                                λ end => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(Searched::mk(
+                                    Frame::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), up), Refl(), Refl(), Refl()),
+                                    Clang::ran_out(q, i, next, end),
+                                )))),
+                            )
+                        },
+                    ),
+                )
+            },
+            windows => {
+                let l := Layout::clang;
+                let q := Target::windows.query(v, xs);
+                let p := v.gpr.rcx;
+                let here := p + bv(i, 64);
+                let byte := v.mem.word(8, 1, here);
+                λ us => (
+                    Rights::reading(here, 1, λ a h => g.reads(a, Range::byte(p, q.n.to_nat(), i, inside, a, h))),
+                    (
+                        λ found => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(Searched::mk(
+                            Frame::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), up), Refl(), Refl(), Refl()),
+                            g.hit(i, at, inside, Compare::equal(byte, q.c, found)),
+                        )))),
+                        λ miss => {
+                            have next := g.miss(i, at, inside, Compare::unequal(byte, q.c, miss));
+                            have rest := turn_kept(i, k, q.n.to_nat(), left, inside);
+                            (
+                                λ more => Eventually::Around::turned(k - 1, turn_down(i, k, q.n.to_nat(), left, inside),
+                                    Before::mk(Succ(i), _, rest, Clang::keep_going(i, k - 1, q.n, rest, more),
+                                        l.at(Target::windows, v, v.rip, Bits::count_up(i)), up, next)),
+                                λ end => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(Searched::mk(
+                                    Frame::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), up), Refl(), Refl(), Refl()),
+                                    Clang::ran_out(q, i, next, end),
+                                )))),
+                            )
+                        },
+                    ),
+                )
+            },
+        }
+    }
+
+    // Both GCC builds have the same obligations at byte 25. No flags
+    // left unspecified by the prologue are read on this path.
+    theorem gcc_step(
+        { own: Rights }, split: Bool, t: Target, v: View, xs: List<Byte>,
+        g: Given(own, v, t.pointer(v), t.query(v, xs)),
+        k, i: ℕ, f: Flags,
+        up: f.df = false,
+        left: i + k = t.query(v, xs).n.to_nat(),
+        inside: i < t.query(v, xs).n.to_nat(),
+        at: t.query(v, xs).At(bv(i, 64)),
+    ): Program::Leads(own, v.rip, gnu(t, false), [25], Again(Layout::gcc(split), t, v, v.rip, t.query(v, xs), k), 25,
+        Layout::gcc(split).point(t, v, v.rip, bv(i, 64), f))
+    {
+        match t {
+            sysv => {
+                let l := Layout::gcc(split);
+                let q := Target::sysv.query(v, xs);
+                let p := v.gpr.rdi;
+                let here := p + bv(i, 64);
+                let byte := v.mem.word(8, 1, here);
+                λ us => (
+                    Rights::reading(here, 1, λ a h => g.reads(a, Range::byte(p, q.n.to_nat(), i, inside, a, h))),
+                    (
+                        λ miss => {
+                            have next :=
+                                g.miss(i, at, inside, Compare::unequal(byte, q.c, Compare::negated(_, true, miss)));
+                            have rest := turn_kept(i, k, q.n.to_nat(), left, inside);
+                            (
+                                λ end => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(Searched::mk(
+                                    Frame::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), up), Refl(), Refl(), Refl()),
+                                    Clang::ran_out(q, i, next, flipped(_, true, end)),
+                                )))),
+                                λ more => Eventually::Around::turned(k - 1, turn_down(i, k, q.n.to_nat(), left, inside),
+                                    Before::mk(Succ(i), _, rest, Clang::keep_going(i, k - 1, q.n, rest, flipped(_, false, more)),
+                                        l.at(Target::sysv, v, v.rip, Bits::count_up(i)), up, next)),
+                            )
+                        },
+                        λ found => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(Searched::mk(
+                            Frame::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), up), Refl(), Refl(), Refl()),
+                            g.hit(i, at, inside, Compare::equal(byte, q.c, Compare::negated(_, false, found))),
+                        )))),
+                    ),
+                )
+            },
+            windows => {
+                let l := Layout::gcc(split);
+                let q := Target::windows.query(v, xs);
+                let p := v.gpr.rcx;
+                let here := p + bv(i, 64);
+                let byte := v.mem.word(8, 1, here);
+                λ us => (
+                    Rights::reading(here, 1, λ a h => g.reads(a, Range::byte(p, q.n.to_nat(), i, inside, a, h))),
+                    (
+                        λ miss => {
+                            have next :=
+                                g.miss(i, at, inside, Compare::unequal(byte, q.c, Compare::negated(_, true, miss)));
+                            have rest := turn_kept(i, k, q.n.to_nat(), left, inside);
+                            (
+                                λ end => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(Searched::mk(
+                                    Frame::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), up), Refl(), Refl(), Refl()),
+                                    Clang::ran_out(q, i, next, flipped(_, true, end)),
+                                )))),
+                                λ more => Eventually::Around::turned(k - 1, turn_down(i, k, q.n.to_nat(), left, inside),
+                                    Before::mk(Succ(i), _, rest, Clang::keep_going(i, k - 1, q.n, rest, flipped(_, false, more)),
+                                        l.at(Target::windows, v, v.rip, Bits::count_up(i)), up, next)),
+                            )
+                        },
+                        λ found => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(Searched::mk(
+                            Frame::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), up), Refl(), Refl(), Refl()),
+                            g.hit(i, at, inside, Compare::equal(byte, q.c, Compare::negated(_, false, found))),
+                        )))),
+                    ),
+                )
+            },
+        }
+    }
+
+    theorem step(
+        { own: Rights }, l: Layout, t: Target, v: View, xs: List<Byte>,
+        g: Given(own, v, t.pointer(v), t.query(v, xs)),
+        k, i: ℕ, f: Flags,
+        up: f.df = false,
+        left: i + k = t.query(v, xs).n.to_nat(),
+        inside: i < t.query(v, xs).n.to_nat(),
+        at: t.query(v, xs).At(bv(i, 64)),
+    ): Program::Leads(own, v.rip, l.code(t), [l.load()], Again(l, t, v, v.rip, t.query(v, xs), k), l.load(),
+        l.point(t, v, v.rip, bv(i, 64), f))
+    {
+        match l {
+            clang => clang_step(t, v, xs, g, k, i, f, up, left, inside, at),
+            gcc(split) => match split {
+                false => gcc_step(false, t, v, xs, g, k, i, f, up, left, inside, at),
+                true => match t {
+                    sysv => gcc_step(true, Target::sysv, v, xs, g, k, i, f, up, left, inside, at),
+                    windows => gcc_step(true, Target::windows, v, xs, g, k, i, f, up, left, inside, at),
+                },
+            },
+        }
+    }
+}

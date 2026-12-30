@@ -1,0 +1,97 @@
+// A zero bound returns before the first read. The GCC builds disagree
+// about when to clear the scratch register, and even the sense of Jcc.
+export import self::loop;
+import examples::c::object::clang;
+import std::data::bitvec::bits;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Fast {
+    theorem empty(q: Query, h: beq(q.n & q.n, bv(0, 64))): q.Answer(q.n) {
+        have equal: (q.n & q.n) = bv(0, 64) := BitVec::to_nat_inj(same_sound(h));
+        have zero: q.n = bv(0, 64) := BitVec::band_self(64, q.n).symm.trans(equal);
+        have initial: q.At(q.n) := { rw(zero); q.initial };
+        q.last(q.n, initial, Refl())
+    }
+
+    theorem enter(
+        { own: Rights }, l: Layout, t: Target, v: View, xs: List<Byte>,
+        g: Given(own, v, t.pointer(v), t.query(v, xs)),
+    ): Program::Leads(own, v.rip, l.code(t), [l.load()], Started(l, t, v, v.rip, t.query(v, xs)), 0, v) {
+        match l {
+            clang => match t {
+                sysv => {
+                    let q := Target::sysv.query(v, xs);
+                    λ us => (
+                        λ end => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Inl(Searched::mk(
+                            Frame::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.call.up), Refl(), Refl(), Refl()),
+                            Clang::zero(q, v.gpr.rax, end),
+                        )))),
+                        λ more => Inr(Before::mk(0, _, Refl(), Clang::positive(q.n, more),
+                            Layout::clang.at(Target::sysv, v, v.rip, Bits::cleared(v.gpr.rax)), g.call.up, q.initial)),
+                    )
+                },
+                windows => {
+                    let q := Target::windows.query(v, xs);
+                    λ us => (
+                        λ end => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Inl(Searched::mk(
+                            Frame::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.call.up), Refl(), Refl(), Refl()),
+                            Clang::zero(q, v.gpr.rax, end),
+                        )))),
+                        λ more => Inr(Before::mk(0, _, Refl(), Clang::positive(q.n, more),
+                            Layout::clang.at(Target::windows, v, v.rip, Bits::cleared(v.gpr.rax)), g.call.up, q.initial)),
+                    )
+                },
+            },
+            gcc(split) => match t {
+                sysv => match split {
+                    false => {
+                        let q := Target::sysv.query(v, xs);
+                        λ us => (
+                            λ more => Inr(Before::mk(0, _, Refl(), Clang::positive(q.n, Compare::negated(_, true, more)),
+                                Layout::gcc(false).at(Target::sysv, v, v.rip, Bits::cleared(v.gpr.rcx)), g.call.up, q.initial)),
+                            λ end => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Inl(Searched::mk(
+                                Frame::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.call.up), Refl(), Refl(), Refl()),
+                                empty(q, Compare::negated(_, false, end)),
+                            )))),
+                        )
+                    },
+                    true => {
+                        let q := Target::sysv.query(v, xs);
+                        λ us => (
+                            λ end => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Inl(Searched::mk(
+                                Frame::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.call.up), Refl(), Refl(), Refl()),
+                                empty(q, end),
+                            )))),
+                            λ more => Inr(Before::mk(0, _, Refl(), Clang::positive(q.n, more),
+                                Layout::gcc(true).at(Target::sysv, v, v.rip, Bits::cleared(v.gpr.rcx)), g.call.up, q.initial)),
+                        )
+                    },
+                },
+                windows => match split {
+                    false => {
+                        let q := Target::windows.query(v, xs);
+                        λ us => (
+                            λ more => Inr(Before::mk(0, _, Refl(), Clang::positive(q.n, Compare::negated(_, true, more)),
+                                Layout::gcc(false).at(Target::windows, v, v.rip, Bits::cleared(v.gpr.r9)), g.call.up, q.initial)),
+                            λ end => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Inl(Searched::mk(
+                                Frame::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.call.up), Refl(), Refl(), Refl()),
+                                empty(q, Compare::negated(_, false, end)),
+                            )))),
+                        )
+                    },
+                    true => {
+                        let q := Target::windows.query(v, xs);
+                        λ us => (
+                            λ end => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Inl(Searched::mk(
+                                Frame::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.call.up), Refl(), Refl(), Refl()),
+                                empty(q, end),
+                            )))),
+                            λ more => Inr(Before::mk(0, _, Refl(), Clang::positive(q.n, more),
+                                Layout::gcc(true).at(Target::windows, v, v.rip, Bits::cleared(v.gpr.r9)), g.call.up, q.initial)),
+                        )
+                    },
+                },
+            },
+        }
+    }
+}

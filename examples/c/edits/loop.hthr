@@ -1,0 +1,80 @@
+// What changes at a call, and what is known at the first load in
+// each iteration. The index lives in RAX, RCX or R9 depending on the
+// compiler and ABI. The source invariant is independent of all three.
+export import self::program;
+import std::tactic::ground;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Fast {
+    fn Kept(t: Target, v, w: View) → Sort {
+        match t {
+            sysv => w.gpr = v.gpr with { rax = w.gpr.rax, rsp = w.gpr.rsp, rcx = w.gpr.rcx },
+            windows => w.gpr = v.gpr with { rax = w.gpr.rax, rsp = w.gpr.rsp, r9 = w.gpr.r9 },
+        }
+    }
+
+    struct Frame(t: Target, v, w: View) {
+        back: HasReturned(v, w),
+        memory: w.mem = v.mem,
+        vectors: w.vec = v.vec,
+        registers: Kept(t, v, w),
+    }
+
+    theorem kept(t: Target, v, w: View, regs: w.gpr = v.gpr with { rax = w.gpr.rax, rsp = w.gpr.rsp }): Kept(t, v, w) {
+        match t {
+            sysv => by ground(Kept, regs),
+            windows => by ground(Kept, regs),
+        }
+    }
+
+    struct Searched(t: Target, v: View, q: Query, w: View) {
+        frame: Frame(t, v, w),
+        answer: q.Answer(w.gpr.rax),
+    }
+
+    fn Layout::load(l: Layout) → ℕ {
+        match l {
+            clang => 16,
+            gcc(_) => 25,
+        }
+    }
+
+    fn Layout::point(l: Layout, t: Target, v: View, base: Linear, i: Bits(64), f: Flags) → View {
+        match l {
+            clang => head(v, base, 16, i, f),
+            gcc(_) => {
+                let regs := match t {
+                    sysv => v.gpr with { rax = v.gpr.rsi, rcx = i },
+                    windows => v.gpr with { rax = v.gpr.rdx, r9 = i },
+                };
+                v with { gpr = regs, rip = base + bv(25, 64), flags = f }
+            },
+        }
+    }
+
+    theorem Layout::at(
+        l: Layout, t: Target, v: View, base: Linear, { i, j: Bits(64) }, { f: Flags },
+        same: i = j,
+    ): l.point(t, v, base, i, f) = l.point(t, v, base, j, f) {
+        cong_fn(λ x => l.point(t, v, base, x, f), same)
+    }
+
+    struct Before(l: Layout, t: Target, v: View, base: Linear, q: Query, k: ℕ, w: View) {
+        i: ℕ,
+        flags: Flags,
+        left: i + k = q.n.to_nat(),
+        inside: i < q.n.to_nat(),
+        position: w = l.point(t, v, base, bv(i, 64), flags),
+        up: flags.df = false,
+        source: q.At(bv(i, 64)),
+    }
+
+    fn Started(l: Layout, t: Target, v: View, base: Linear, q: Query, w: View) → Sort {
+        Searched(t, v, q, w) ∨ Before(l, t, v, base, q, q.n.to_nat(), w)
+    }
+
+    fn Again(l: Layout, t: Target, v: View, base: Linear, q: Query, k: ℕ) → Views {
+        Eventually::Around(Before(l, t, v, base, q), Searched(t, v, q), k)
+    }
+}

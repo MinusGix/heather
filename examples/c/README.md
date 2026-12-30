@@ -317,6 +317,40 @@ This budget of graph steps (default 16) only applies to `--witness`.
 It bounds the search for two executions. Their uniqueness follows from
 the statement semantics independently of that budget.
 
+### Check the machine code for each version
+
+With GCC, Clang and a fresh output directory, run
+
+```sh
+python3 examples/c/edits.py --out target/search-edits --controls
+```
+
+Add `--windows` to include MinGW GCC and Clang targeting Windows
+x64. Use `--wine` to include those files **and** run the clients under
+Wine. Set `GCC`, `CLANG`, `MINGW_CC` or `WINE` for versioned tools.
+This experiment recognizes particular instruction sequences from
+GCC 14 and Clang 22. Other output needs a new proof.
+
+The driver prepares three versions of `find_byte` at `-Os` and
+`-O2`. For each it saves the expanded C used for compilation, import
+receipt and object. Open `cases.json` for the text bytes, digests
+and counts. Each build's `receipt.json` includes the actual commands.
+The caller is built once per ABI. Its counts compare the return to
+`memchr` and to the length. See the [results and conditions](../../docs/surveys/c-source-survey.md#did-the-compiler-preserve-the-edit).
+
+In `edits.hthr`, follow one `new_checked` proof from the selected
+C to the entire object file. [`Case::implements`](edits/file.hthr)
+connects a return in the x86 model to the unique result of those
+parsed statements on a readable prefix. [`Case::on_machine`](edits/machine.hthr)
+states the loading and execution requirements. The `for_…` theorems
+pair an edited definition with **the other compiler's original object**
+on the same ABI. The wrong edit has its own proof that it always
+returns the length. [`differs`](edits/difference.hthr) says precisely
+when this loses the original guarantee.
+
+`--controls` also tries a different source, object, predicted layout
+and ABI, one at a time. Each has to fail in the intended declaration.
+
 ## Load a procedure and its caller
 
 ```sh
