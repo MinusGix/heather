@@ -8,7 +8,7 @@ impl Checker<'_> {
         let l = self.db.intern_level(l)?;
         self.vm.done(Val::Atom(Sort, l))
     }
-    fn nat(&mut self) -> Result<T> {
+    pub(super) fn nat(&mut self) -> Result<T> {
         let nat = self.db.make(Nat, &[])?;
         self.delay(nat, self.vm.root(0))
     }
@@ -249,12 +249,12 @@ impl Checker<'_> {
             }
         })
     }
-    fn at_zero(&mut self, m: T) -> Result<T> {
+    pub(super) fn at_zero(&mut self, m: T) -> Result<T> {
         let zero = self.vm.done(Val::Atom(Zero, LevelId(0)))?;
         self.vm.apply(m, zero)
     }
     // Π (n : Nat). m n → m (Succ n), over m.
-    fn step_ty(&mut self, m: T) -> Result<T> {
+    pub(super) fn step_ty(&mut self, m: T) -> Result<T> {
         let (v0, v1, v2) = (self.db.var(0)?, self.db.var(1)?, self.db.var(2)?);
         let ih = self.db.make(App, &[v1, v0])?;
         let next = self.db.make(Succ, &[v1])?;
