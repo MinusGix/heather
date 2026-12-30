@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>One byte changes a C comparison · Heather and libuv</title>
+<style>
+* { box-sizing:border-box }
+body { margin:auto; max-width:69rem; padding:2.2rem 4% 4rem; font:16px/1.48 system-ui,sans-serif; color:#17323c; background:#fbfcfa }
+header,.row { display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; gap:.25rem .6rem }
+header span,.overline { color:#126757; font-weight:700; font-size:.8rem; letter-spacing:.1em; text-transform:uppercase }
+h1 { margin:.4rem 0 .6rem; font-size:clamp(1.9rem,4vw,2.65rem); line-height:1.12; letter-spacing:-.035em }
+h2 { font-size:1.18rem; margin:0 }
+p { margin:.45rem 0; max-width:80ch }
+small { color:#44616a; font-size:.87rem }
+code,pre,.expr,output { font: .96em/1.48 ui-monospace,monospace; overflow-wrap:anywhere; white-space:pre-wrap }
+.source { background:#173440; color:#edf6f4; padding:1.1rem 1.2rem; border-radius:.5rem; margin:1.1rem 0 1.3rem }
+.source label { border-top:1px solid #48616b; font-size:.94rem; padding-top:.65rem; margin-top:.7rem; display:flex; cursor:pointer; align-items:center; gap:.4rem }
+#cast-text { color:#f6ce93 }
+input,select,button { font:inherit; background:white; color:inherit; border:1px solid #9bb6b8; border-radius:.4rem; padding:.55rem .7rem; min-width:0; max-width:100% }
+select,button,summary { cursor:pointer }
+input[type=checkbox] { width:1rem; height:1rem; accent-color:#177263 }
+button:hover { border-color:#177263; background:#e2f2eb }
+:focus-visible { outline:3px solid #c97a28; outline-offset:3px }
+button { padding:.38rem .6rem; font-size:.91rem }
+.controls { display:grid; grid-template-columns:1.1fr .9fr 1.25fr; gap:.7rem; align-items:end }
+.controls label { display:grid; gap:.28rem; font-size:.95rem; font-weight:600 }
+.controls input,.controls select { font-weight:400; width:100% }
+.presets { padding-bottom:.22rem; display:flex; gap:.33rem; flex-wrap:wrap }
+#invalid { color:#962c17 }
+.panels { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem; margin:1.3rem 0 .9rem }
+article { display:flex; flex-direction:column; padding:1.12rem; border-radius:.5rem; border:1px solid #c8d8d7; background:#fff; border-top:4px solid #166d60 }
+article:first-child { border-top-color:#9c4c12 }
+article strong { font-size:1.05rem; color:#106653 }
+article:first-child strong { color:#944213 }
+.expr,output { font-size:clamp(1.12rem,2.3vw,1.5rem); font-weight:550 }
+.calc { margin:.9rem 0 .35rem; padding-bottom:.75rem; border-bottom:1px solid #d7e2de }
+.asm { margin-top:auto; padding-top:.5rem; font-size:1.06rem }
+mark { background:#ffdfaa; border-radius:.15rem; padding:0 .12rem }
+.summary { padding:.9rem 1.1rem; border-left:3px solid #398778; background:#edf5f2; margin-bottom:1.5rem }
+.summary p { margin:.23rem 0 }
+details { margin:.8rem 0; border-top:1px solid #c8d8d7; padding:.75rem 0 }
+summary { font-weight:650 }
+pre { background:#eaf2f1; padding:1rem; border-radius:.4rem; font-size:.9rem }
+.table { max-width:100%; overflow-x:auto; margin:1rem 0 }
+table { border-collapse:collapse; width:100%; text-align:left; font-size:.9rem; background:white }
+th,td { padding:.55rem .7rem; white-space:nowrap; border-bottom:1px solid #d4e1e0 }
+th { background:#1c414b; color:white; font-weight:600 }
+td:nth-last-child(-n+3) { text-align:right; font-variant-numeric:tabular-nums }
+tr:hover { background:#eaf2ef }
+@media(max-width:800px) { .controls { grid-template-columns:1.1fr .9fr } .presets { grid-column:1/-1 } }
+@media(max-width:660px) { body { padding-top:1.2rem } .controls,.panels { grid-template-columns:minmax(0,1fr) } .panels { gap:.7rem; margin-top:.7rem } .source,article { display:flex; flex-direction:column; padding:.85rem } }
+</style>
+<header><span>Heather / C experiment</span><small>libuv · x86-64 · Windows</small></header>
+<h1>One byte changes a C comparison</h1>
+<p>Two Clang targets read the same handle type from the same libuv getter. The caller decides how to compare it with an <code>int</code>. Try a negative limit, then add a cast.</p>
+<div class="source"><code>int <span id="fn">above</span>(const uv_handle_t* handle, int limit) {
+  return <span id="cast-text"></span>uv_handle_get_type(handle) &gt; limit;
+}</code>
+<label><input id="cast" type="checkbox"> Cast the getter result to <code>int</code></label></div>
+<div class="controls">
+<label>Value of handle-&gt;type<select id="tag"></select></label>
+<label>Signed 32-bit limit<input id="limit" type="text" inputmode="text" value="-1" spellcheck="false" aria-describedby="invalid"></label>
+<div class="presets" aria-label="Example limits">
+<button data-n="-2147483648">Min</button><button data-n="-1">−1</button><button data-n="0">0</button><button data-n="tag">Equal</button><button data-n="2147483647">Max</button>
+</div></div>
+<p id="invalid" role="alert"></p>
+<div class="panels">
+<article id="gnu">
+<div class="row"><h2>Clang · Windows GNU</h2><strong>unsigned int</strong></div>
+<small>x86_64-w64-windows-gnu</small>
+<div class="row calc"><span class="expr"></span><output></output></div>
+<p class="conversion"></p>
+<div class="asm"><code></code></div></article>
+<article id="msvc">
+<div class="row"><h2>Clang · Windows MSVC</h2><strong>int</strong></div>
+<small>x86_64-pc-windows-msvc</small>
+<div class="row calc"><span class="expr"></span><output></output></div>
+<p class="conversion"></p>
+<div class="asm"><code></code></div></article>
+</div>
+<div class="summary" aria-live="polite"><b id="verdict"></b><p id="why"></p><p id="constant"></p></div>
+<details open><summary>Where is the different byte?</summary>
+<p id="bytes-note"></p>
+<pre id="machine"></pre>
+<p>The getter reads four bytes at offset 16 and returns them in <code>EAX</code>. The caller compares <code>EAX</code> with the limit in <code>ESI</code>. After <code>cmp eax, esi</code>, <code>seta</code> tests unsigned “above” and <code>setg</code> tests signed “greater”.</p>
+<p><small id="getter"></small></p></details>
+<details><summary>Which C text went into Clang?</summary>
+<p>Both Clang invocations compiled these five ranges from the same preprocessed input with <code>-std=gnu11 -O3 -fno-strict-aliasing</code>. Only the target triple and output filename changed. The opaque handle declaration suffices for these callers. Both use the same real MinGW GCC getter and the same test driver.</p>
+<pre id="selection"></pre>
+<small>SHA-256 of selection.i</small><br><code id="digest"></code>
+<p>The handle enum and declarations come from libuv. We added the two callers for this experiment. The checkbox switches between them. We ran the Windows executables under Wine. The MSVC target uses Clang. This experiment did not use Microsoft’s compiler or SDK.</p>
+</details>
+<details id="all"><summary>All 27 linked builds</summary>
+<p id="counts"></p>
+<p>The last column counts disagreements between the two compiled callers over the fixed test set. The two result columns recalculate the answer for your current input using the measured types. A one-byte unsigned enum promotes to <code>int</code> here.</p>
+<div class="table" tabindex="0" role="region" aria-label="Compiled comparisons">
+<table><thead><tr><th>OS</th><th>Caller</th><th>Getter</th><th>Enum type</th><th>Plain</th><th>Cast</th><th>Differences</th></tr></thead><tbody></tbody></table></div>
+<p><small>“Selected” means the five ranges above. CL mode uses Clang’s CL driver with C17. The remaining Windows builds use MinGW-w64. One-byte builds use <code>-fshort-enums</code> on both sides. Mixing compilers here tests a specific binary interface.</small></p>
+</details>
+<details><summary>What did Heather prove?</summary>
+<p>For both callers in every build, Heather checks the selected declarations, the getter object, the linked code slices, the resolved call, and execution through return. With the same input and getter, the answers differ exactly when the effective comparison signedness differs and the signed limit is negative. This covers every 32-bit limit and every admitted nonnegative tag, including all 18 values shown.</p>
+<p>It assumes a valid live object and field, the indicated calling convention, stack space, memory permissions and code placement. The build tools supply preprocessing, source and linked range selection, compatible types and record layouts. The comparison is consistent with C allowing implementations to choose different enum types.</p>
+<p id="replay"></p>
+<p><small>This page evaluates the proved rule locally. No compiler or proof checker runs in the browser.</small></p>
+</details>
+<noscript>Enable JavaScript to recalculate results and show linked bytes.</noscript>
+<script type="application/json" id="data"><!--DATA--></script>
+<script>
+"use strict";
+const byId = id => document.getElementById(id);
+const data = JSON.parse(byId("data").textContent);
+const format = n => Number(n).toLocaleString("en-US");
+const sum = key => format(data.rows.reduce((s,row) => s + Number(row[key]), 0));
+const label = {gcc:"GCC",clang:"Clang",ccomp:"CompCert",clang_gnu:"GNU · selected",clang_msvc:"MSVC · selected",clang_cl:"CL mode · selected"};
+const kind = {signed_int:"int",unsigned_int:"unsigned int",unsigned_char:"unsigned char"};
+const tag = byId("tag"), limit = byId("limit");
+data.tags.forEach((name,i) => tag.add(new Option(name+" ("+i+")",i)));
+tag.value = "13";
+for (const key of ["selection","digest"]) byId(key).textContent = data[key];
+byId("getter").textContent = "Getter at "+data.pair[0].getter_address+"   ·   "+bytes(data.pair[0].getter_code).join(" ")+"   ·   mov eax, [rcx + 16]   ·   ret";
+byId("counts").textContent = sum("cases")+" input pairs across "+data.rows.length+" executables. "+sum("different")+" differed from the explicit cast. Each binary ran 18 tags × 4,103 limits including boundaries and a deterministic sample. Some inputs repeat.";
+byId("replay").textContent = "Heather arena replay completed "+format(data.elf)+" entries for Linux and "+format(data.pe)+" for Windows with zero axioms, unfinished entries or dependent entries. See C::EnumTest::Evidence::run and C::EnumTest::same_register.";
+const table = document.querySelector("tbody");
+for (const row of data.rows) {
+  const tr = table.insertRow();
+  for (const text of [row.platform==="linux"?"Linux":"Win",label[row.caller],label[row.getter],kind[row.compatible],"","",format(row.different)]) {
+    tr.insertCell().textContent = text;
+  }
+}
+function bytes(str) { return str.match(/../g); }
+function machine(cast) {
+  const box = byId("machine");
+  box.replaceChildren();
+  const name = cast ? "above_as_int" : "above";
+  byId("bytes-note").textContent = cast
+    ? "With the cast, all 27 bytes of above_as_int match. Both callers use setg."
+    : "The only difference in the 27 bytes of above is at offset 17 (0x11). Both calls reach the same getter address.";
+  data.pair.forEach((row,i) => {
+    const code = bytes(cast ? row.cast_code : row.above_code);
+    const mark = document.createElement("mark");
+    mark.textContent = code[17];
+    box.append((i?"MSVC":"GNU ")+"   "+name+(cast?"":" @ "+row.above_address)+"\n",code.slice(0,17).join(" ")+" ",mark," "+code.slice(18).join(" ")+(i?"":"\n\n"));
+    document.querySelector((i?"#msvc":"#gnu")+" .asm code").textContent =
+      code.slice(16,19).join(" ")+"    "+(code[17]==="97"?"seta":"setg")+" cl";
+  });
+}
+function update() {
+  const x = Number(tag.value), n = Number(limit.value), cast = byId("cast").checked;
+  const valid = /^[+-]?\d+$/.test(limit.value.trim()) && Number.isInteger(n) && n >= -2147483648 && n <= 2147483647;
+  byId("invalid").textContent = valid ? "" : "Enter an integer from −2147483648 to 2147483647.";
+  limit.setAttribute("aria-invalid", String(!valid));
+  byId("fn").textContent = cast ? "above_as_int" : "above";
+  byId("cast-text").textContent = cast ? "(int)" : "";
+  machine(cast);
+  data.pair.forEach((row,i) => {
+    const pane = byId(i?"msvc":"gnu"), unsigned = !cast && row.profile==="unsigned";
+    const rhs = unsigned ? n >>> 0 : n;
+    pane.querySelector("strong").textContent = unsigned ? "unsigned int" : "int";
+    pane.querySelector(".expr").textContent = valid ? x+" > "+rhs+"  →" : "—";
+    pane.querySelector("output").textContent = valid ? (x > rhs ? "1 · true" : "0 · false") : "";
+    pane.querySelector(".conversion").textContent = !valid ? "" : cast
+      ? "The cast makes both operands int." : unsigned
+      ? "The enum uses unsigned int. The limit converts to "+rhs+"."
+      : "The enum uses int. The signed limit stays "+n+".";
+  });
+  const different = !cast && n < 0;
+  byId("verdict").textContent = valid ? different ? "The callers disagree." : "The callers agree." : "Waiting for a valid limit.";
+  byId("why").textContent = !valid ? "" : cast
+    ? "All the listed tags fit in int, so this cast preserves the value."
+    : different ? "The negative limit becomes larger than every handle tag in the unsigned comparison."
+    : "Both operands are nonnegative and fit in int, so either comparison gives the same result.";
+  byId("constant").textContent = valid ? "The enumerator itself has type int here. Written directly, "+data.tags[x]+" > "+n+" gives "+Number(x>n)+" on both targets." : "";
+  data.rows.forEach((row,i) => {
+    const c = table.rows[i].cells;
+    c[4].textContent = valid ? Number(x > (row.profile==="unsigned" ? n >>> 0 : n)) : "—";
+    c[5].textContent = valid ? Number(x > n) : "—";
+  });
+}
+document.querySelectorAll("[data-n]").forEach(b => b.onclick = () => {
+  limit.value = b.dataset.n==="tag" ? tag.value : b.dataset.n;
+  update();
+});
+for (const input of [tag,limit,byId("cast")]) input.addEventListener("input",update);
+update();
+</script>
+</html>
