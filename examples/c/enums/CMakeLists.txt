@@ -7,7 +7,7 @@ if(NOT EXISTS "${LIBUV_SOURCE}/include/uv.h")
 endif()
 
 # Use the project's actual target, private definitions and platform libraries.
-set(LIBUV_BUILD_SHARED OFF)
+set(LIBUV_BUILD_SHARED OFF CACHE BOOL "Build libuv's shared library")
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 add_subdirectory("${LIBUV_SOURCE}" uv EXCLUDE_FROM_ALL)
 
