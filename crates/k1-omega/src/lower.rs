@@ -213,7 +213,7 @@ impl Work<'_> {
         let mut rest = self.under(ne)?;
         let shifted = dag::shift(&mut self.f, d, 1, 0)?;
         for h in bounds.iter_mut().chain(&mut rest) {
-            let mut memo = HashMap::new();
+            let mut memo = HashMap::default();
             h.a = self.abstract_diff(&h.a, &shifted, &mut memo)?;
             h.b = self.abstract_diff(&h.b, &shifted, &mut memo)?;
         }

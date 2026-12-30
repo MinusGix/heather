@@ -283,7 +283,7 @@ impl Work<'_> {
             (self.add(&extra, &b.b), l.aux(Aux::Pad)?.apps([b.a.clone(), b.b, extra, b.p]))
         };
         let s_rhs = s(rhs.clone());
-        let mut norm_memo = HashMap::new();
+        let mut norm_memo = HashMap::default();
         let left = self.normalize(&b.a, 0, &mut norm_memo)?;
         let right = self.normalize(&s_rhs, 0, &mut norm_memo)?;
 

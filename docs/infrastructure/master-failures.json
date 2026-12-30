@@ -100,5 +100,11 @@
     "date": "2026-12-30T15:17:43Z",
     "failed": 1,
     "summary": "One interrupted cold library check on clean master. scripts/test --library stopped with SIGKILL at the combined library check, with 0 assertion failures. The same check with the resulting cache passed all 58492 declarations and 70 tests. The branch showed the same cold and warm outcomes. See combined-library-cold-run."
+  },
+  {
+    "commit": "5fcd8dd7a60c21f2f86a976e6cc8071cbf961326",
+    "date": "2026-12-30T16:00:19Z",
+    "failed": 1,
+    "summary": "The corpus test damage::no_randomly_seeded_tables fails on both checkouts. The omega prover imports randomly seeded hash tables in src/dag.rs and src/lib.rs. Reproduced with scripts/test --isolate heather-k1-corpus damage no_randomly_seeded_tables on clean master."
   }
 ]

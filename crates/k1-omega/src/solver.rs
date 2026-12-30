@@ -150,7 +150,7 @@ impl Work<'_> {
         let mut vars = BTreeSet::new();
         let mut inputs = bs.to_vec();
         let mut rows = Vec::new();
-        let mut extract_memo = HashMap::new();
+        let mut extract_memo = HashMap::default();
         for b in bs {
             let low = self.extract(&b.a, &mut vars, 0, &mut extract_memo)?;
             let high = self.extract(&b.b, &mut vars, 0, &mut extract_memo)?;

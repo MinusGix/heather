@@ -1,7 +1,7 @@
 //! DAG-memoized term traversals over `k1::Expr` so shared let/proof DAGs stay
 //! linear in distinct nodes instead of blowing up exponentially.
 use k1::{Expr, Node, Node::*};
-use std::collections::{HashMap, HashSet};
+use k1::hash::{HashMap, HashSet};
 
 #[inline]
 pub(crate) fn ptr(e: &Expr) -> usize {
@@ -96,7 +96,7 @@ pub(crate) fn mentions(t: &Expr, depth: u32, found: &mut [bool]) {
         }
         for_children(t, |child, d| go(child, depth + d, found, seen));
     }
-    go(t, depth, found, &mut HashSet::new());
+    go(t, depth, found, &mut HashSet::default());
 }
 
 /// Structural equality memoized on `(ptr(a), ptr(b))` so equal non-pointer-identical
@@ -160,7 +160,7 @@ pub(crate) fn expr_eq(a: &Expr, b: &Expr) -> bool {
     if a.structural_hash() != b.structural_hash() {
         return false;
     }
-    go(a, b, &mut HashSet::new())
+    go(a, b, &mut HashSet::default())
 }
 
 pub(crate) fn shift(f: &mut k1::Fuel, e: &Expr, n: usize, cut: usize) -> k1::Result<Expr> {
@@ -186,8 +186,8 @@ pub(crate) fn replace(
     if e.loose_bvars() <= cut as u64 {
         return Ok(e.clone());
     }
-    let mut memo: HashMap<(usize, usize), Expr> = HashMap::new();
-    let mut arg_shifts: HashMap<(usize, usize), Expr> = HashMap::new();
+    let mut memo: HashMap<(usize, usize), Expr> = HashMap::default();
+    let mut arg_shifts: HashMap<(usize, usize), Expr> = HashMap::default();
     fn go(
         f: &mut k1::Fuel,
         e: &Expr,

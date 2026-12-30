@@ -44,7 +44,8 @@ use OmegaError::*;
 pub use cutsat::cutsat;
 pub use int_cases::prove_i_le;
 pub use k1_nat::{NatArithIds, NatPrelude, nat_sub};
-use std::collections::{BTreeMap, HashMap};
+use k1::hash::HashMap;
+use std::collections::BTreeMap;
 
 // k1 computes closed Nat operations by successor reduction.
 const COUNTED: u64 = 1_000_000;
@@ -366,7 +367,7 @@ fn prove_with_limit(
     // Carry over what the proof uses, so that it mentions nothing else.
     let mut used = vec![false; n];
     dag::mentions(&body, 0, &mut used);
-    let mut seal_memo = HashMap::new();
+    let mut seal_memo = HashMap::default();
     let mul_in = c(within.mul);
     let mut sealed_ctx: Vec<Option<Expr>> = vec![None; n];
     let mut over = Vec::new();
@@ -421,7 +422,7 @@ fn prove_within(
         diffs: vec![],
         local_nats: vec![],
         variables: BTreeMap::new(),
-        lowered: HashMap::new(),
+        lowered: HashMap::default(),
         f: k1::Fuel::new(fuel.min(10_000_000)),
     };
     if ctx.len() > if largest == COUNTED { 128 } else { 512 } {
