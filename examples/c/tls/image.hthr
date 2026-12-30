@@ -1,0 +1,86 @@
+// Give the client and library separate low address ranges and
+// populate four words as a loader and thread would. Use an actual
+// observed TLS displacement and choose an illustrative load bias.
+export import self::certificate;
+export import examples::c::errno::exercise;
+import x86::Thread::Image;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Shows;
+import x86::Thread::Start::{ Stack::has };
+import std::core::option;
+import std::data::bitvec::ring;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Low;
+import x86::State::Control;
+import x86::State::Regs;
+import std::core::bool;
+
+namespace C::TLS::Example {
+    fn library → ℕ { 0x1000000000 }
+
+    fn bias → Linear { bv(library, 64) }
+
+    fn stack → Stack { Errno::Example::stack }
+
+    fn sp → Linear { Errno::Example::sp }
+
+    fn error → Linear { Errno::Example::address }
+
+    fn cell → Range { Errno::Example::cell }
+
+    fn back → Linear { Errno::Example::back }
+
+    fn data(at: ℕ, x: Linear) → Part { Part::mk(at, Use::read, Bits::toBytes(x)) }
+
+    struct Mapping {
+        load: Errno::Example::Load,
+        plt: PLT,
+        libc: Routine,
+        offset: Linear,
+    }
+
+    namespace Mapping(p: Mapping) {
+        fn fs → Linear { error - p.offset }
+
+        fn getter → Linear { bias + bv(p.libc.entry, 64) }
+
+        fn got → Linear { bv(p.plt.got, 64) }
+
+        fn tls → Linear { bias + bv(p.libc.cell, 64) }
+
+        fn stub → Part { Part::mk(p.plt.entry, Use::run, p.plt.bytes) }
+
+        fn routine → Part { Part::mk(library + p.libc.entry, Use::run, p.libc.bytes) }
+
+        fn resolved → Part { data(p.plt.got, p.getter()) }
+
+        fn slot → Part { data(p.load.site.table + 24, p.load.release) }
+
+        fn displacement → Part { data(library + p.libc.cell, p.offset) }
+
+        fn thread → Part { data(p.fs().to_nat(), p.fs()) }
+
+        fn image → Image {
+            Image::mk(p.load.site.entry, [p.stub(), p.load.text(), p.resolved(), p.slot(),
+                p.routine(), p.displacement(), Errno::Example::data, p.thread()])
+        }
+
+        fn own → Rights { p.image().rights(stack, []) }
+
+        fn bytes → Bytewise {
+            λ a => match p.image().at(a) {
+                Some((_, x)) => x,
+                None => 0,
+            }
+        }
+
+        fn memory(e: u32) → Bytewise { p.bytes().write(4, error, e).write(8, sp, back) }
+
+        theorem sum: p.offset + p.fs() = error {
+            BitVec::add_comm(p.offset, p.fs()).trans(BitVec::sub_add_cancel(error, p.offset))
+        }
+    }
+}

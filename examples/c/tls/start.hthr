@@ -1,0 +1,86 @@
+// A caller may supply any pointer bits and saved error value.
+// The actual thread block word is read at the chosen FS base.
+export import self::rights;
+import x86::Thread::Image;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Shows;
+import x86::Thread::Start::{ Stack::has };
+import std::core::option;
+import std::data::bitvec::ring;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Low;
+import x86::State::Control;
+import x86::State::Regs;
+import std::core::bool;
+
+namespace C::TLS::Example {
+    namespace Mapping(p: Mapping) {
+        theorem room(i: ℕ, from: stack.low <= i, to: i + 8 <= stack.end()): p.own().Writes(Relay::slot(bv(i, 64))) {
+            λ a h => p.image().stack_writes(stack, [], a,
+                stack.has(Resize::Machine::Example::low_stack, i, 8, from, to, a, h))
+        }
+
+        theorem link(linux: p.load.form.build.windows() = false):
+            p.own().Writes(Relay::slot(Relay::down(p.load.form.build.reserve(sp))))
+        {
+            rw(Errno::Build::reserve, linux);
+            p.room(stack.top() - 32, le_of_leb(Refl()), le_of_leb(Refl()))
+        }
+    }
+
+    struct Input {
+        map: Mapping,
+        seed: View,
+        arg: Linear,
+        value: u32,
+    }
+
+    namespace Input(x: Input) {
+        fn start → View {
+            let p := x.map;
+            x.seed with {
+                rip = bv(p.load.site.entry, 64),
+                gpr = x.seed.gpr with { rdi = x.arg, rsp = sp },
+                flags = x.seed.flags with { df = false },
+                kept = x.seed.kept with { fsBase = p.fs() },
+                mem = p.memory(x.value)
+            }
+        }
+
+        fn request → Errno::Request {
+            let p := x.map;
+            Errno::Request::mk(p.load.form, p.own(), x.start(), error, error, x.value, p.load.release)
+        }
+
+        theorem convention(h: Placed(x.map)): x.request().build().abi().first(x.start()) = x.arg {
+            have sys: x.request().build().windows() = false := h.linux;
+            rw(Errno::Build::abi, sys);
+            Refl()
+        }
+
+        theorem call: Called(x.map.own(), x.start()) {
+            have link: x.start().returnTo() = back := x.map.return_word(x.value);
+            have room := x.map.room(stack.top(), le_of_leb(Refl()), le_of_leb(Refl()));
+            ⟨λ a h => Inr(room(a, h)), { rw(link); le_of_leb(Refl()) }, Refl()⟩
+        }
+
+        theorem destination: x.request().destination() = error {
+            rw(Errno::Request::destination);
+            match x.request().build().windows() {
+                true => Refl(),
+                false => Refl(),
+            }
+        }
+
+        theorem address(h: Placed(x.map)): pointer(x.start(), bias, x.map.libc) = error {
+            let p := x.map;
+            have got: Errno::word(x.start().mem, bias + bv(x.map.libc.cell, 64)) = p.offset := h.tls.holds(x.value);
+            have self: Errno::word(x.start().mem, x.start().kept.fsBase) = p.fs() := h.self.holds(x.value);
+            rw(pointer, got, self);
+            p.sum
+        }
+    }
+}

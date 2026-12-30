@@ -1,0 +1,55 @@
+// The wrapper through the PLT and getter to the actual callback
+// address, for every pointer bit pattern and initial error. The
+// source free contract is only needed beyond that boundary.
+export import self::entry;
+import x86::Thread::Image;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Shows;
+import x86::Thread::Start::{ Stack::has };
+import std::core::option;
+import std::data::bitvec::ring;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Low;
+import x86::State::Control;
+import x86::State::Regs;
+import std::core::bool;
+import x86::Thread::Rules;
+
+namespace C::TLS::Example {
+    struct Arrived(x: Input, y: View) {
+        reached: AtFree(x.request(), y),
+        pc: y.rip = x.map.load.release,
+        input: y.gpr.rdi = x.arg,
+        value: x.map.load.form.build.value(y) = x.value,
+        location: x.map.load.form.build.destination(y) = error,
+    }
+
+    theorem Input::arrived(x: Input, h: Placed(x.map), y: View, a: AtFree(x.request(), y)): Arrived(x, y) {
+        have sys: x.request().build().windows() = false := h.linux;
+        have input: x.request().build().abi().first(y) = x.arg := a.call.argument.trans(x.convention(h));
+        rw(Errno::Build::abi, sys) in input;
+        ⟨a, a.call.visit.target, input, a.value, a.destination⟩
+    }
+
+    fn Test(p: Mapping) → Sort(1) {
+        (seed: View) → (arg: Linear) → (e: u32) → Eventually(p.own(),
+            Arrived(Input::mk(p, seed, arg, e)), Input::mk(p, seed, arg, e).start())
+    }
+
+    theorem exercise(
+        q: Resize::Library::Texts, p: Mapping,
+        cert: Certificate(q, p.load.form, p.load.site, p.plt, p.libc),
+        h: Placed(p),
+    ): Test(p) {
+        λ seed arg e => {
+            let x := Input::mk(p, seed, arg, e);
+            have executed := cert.prefix(x.request(), Refl(), 0, bias, x.entry(h, cert.link),
+                x.runtime(h, cert.link), h.sound);
+            Eventually::weaken(own := p.own(), v := x.start(), P := AtFree(x.request()), Q := Arrived(x),
+                executed, x.arrived(h))
+        }
+    }
+}

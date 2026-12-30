@@ -1,0 +1,82 @@
+// The file image has three executable ranges, four readable
+// words, a writable int and a stack. Only the later free callback
+// needs an extension of this small program.
+export import self::words;
+import x86::Thread::Image;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Shows;
+import x86::Thread::Start::{ Stack::has };
+import std::core::option;
+import std::data::bitvec::ring;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Low;
+import x86::State::Control;
+import x86::State::Regs;
+import std::core::bool;
+
+namespace C::TLS::Example::Placed({ p: Mapping }, h: Placed(p)) {
+    theorem sound: Rights::Sound(p.own()) {
+        p.image().sound(stack, [], h.ordered, Resize::Machine::Example::low_stack)
+    }
+
+    theorem stub: p.own().Holds(bv(p.plt.entry, 64), p.plt.bytes) {
+        p.image().runs(stack, [], h.ordered, p.image().apart(stack, h.below), p.stub(), Inl(Refl()), Refl())
+    }
+
+    theorem wrapper: p.own().Holds(bv(p.load.site.entry, 64), p.load.site.bytes) {
+        p.image().runs(stack, [], h.ordered, p.image().apart(stack, h.below), p.load.text(), Inr(Inl(Refl())), Refl())
+    }
+
+    theorem routine: p.own().Holds(p.getter(), p.libc.bytes) {
+        rw(-p.pc);
+        p.image().runs(stack, [], h.ordered, p.image().apart(stack, h.below), p.routine(), Inr(Inr(Inr(Inr(Inl(Refl()))))), Refl())
+    }
+
+    theorem word(
+        addr: ℕ, x: Linear,
+        member: Mem(data(addr, x), p.image().parts),
+    ): p.own().Reads(Relay::slot(bv(addr, 64))) {
+        λ a inside => {
+            let part := data(addr, x);
+            let i := Bits::toNat(a - bv(addr, 64));
+            have ⟨b, at⟩ := Resize::Machine::Example::cell(part.bytes, i, inside);
+            have here := p.image().byte_at(h.ordered, part, member, i, b, at);
+            have eq: p.image().at(a) = Some((Use::read, b)) := { rw(-Linear::reach(bv(addr, 64), a)); here };
+            p.image().reads(stack, [], a, (Use::read, b), eq)
+        }
+    }
+
+    theorem load_got: p.own().Reads(Relay::slot(p.got())) {
+        h.word(p.plt.got, p.getter(), Inr(Inr(Inl(Refl()))))
+    }
+
+    theorem handler: p.own().Reads(Relay::slot(p.load.free())) {
+        h.word(p.load.site.table + 24, p.load.release, Inr(Inr(Inr(Inl(Refl())))))
+    }
+
+    theorem load_tls: p.own().Reads(Relay::slot(p.tls())) {
+        rw(-p.offset_at);
+        h.word(library + p.libc.cell, p.offset, Inr(Inr(Inr(Inr(Inr(Inl(Refl())))))))
+    }
+
+    theorem thread: p.own().Reads(Relay::slot(p.fs())) {
+        have inside := h.word(p.fs().to_nat(), p.fs(), Inr(Inr(Inr(Inr(Inr(Inr(Inr(Inl(Refl())))))))));
+        have same: bv(p.fs().to_nat(), 64) = p.fs() := p.self_at;
+        rw(same) in inside;
+        inside
+    }
+
+    theorem errno: p.own().Writes(cell) {
+        λ a inside => {
+            let part := Errno::Example::data;
+            let i := Bits::toNat(a - error);
+            have ⟨b, at⟩ := Resize::Machine::Example::cell(part.bytes, i, inside);
+            have here := p.image().byte_at(h.ordered, part, Inr(Inr(Inr(Inr(Inr(Inr(Inl(Refl()))))))), i, b, at);
+            have eq: p.image().at(a) = Some((Use::write, b)) := { rw(-Linear::reach(error, a)); here };
+            p.image().writes(stack, [], a, b, eq)
+        }
+    }
+}

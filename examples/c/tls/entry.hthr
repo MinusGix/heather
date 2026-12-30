@@ -1,0 +1,50 @@
+// Satisfy the wrapper, loader and thread premises jointly. The
+// memory used by the library is the same one the wrapper modifies.
+export import self::start;
+import x86::Thread::Image;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Shows;
+import x86::Thread::Start::{ Stack::has };
+import std::core::option;
+import std::data::bitvec::ring;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Low;
+import x86::State::Control;
+import x86::State::Regs;
+import std::core::bool;
+
+namespace C::TLS::Example::Input(x: Input) {
+    theorem entry(
+        h: Placed(x.map), link: x.map.load.site.getter = x.map.plt.entry,
+    ): Errno::Entry(x.request(), x.map.load.site, 0) {
+        let p := x.map;
+        have sys: x.request().build().windows() = false := h.linux;
+        have place := Errno::Example::area(p.load.form.build);
+        have target: x.map.load.site.target(0, x.request()).to_nat() < 2 ^ 47 := {
+            rw(Errno::Site::target, sys, Errno::Site::symbol, link, BitVec::zero_add);
+            h.plt
+        };
+        ⟨BitVec::zero_add(bv(p.load.site.entry, 64)).symm, h.wrapper, x.call,
+            p.room(stack.top() - 8, le_of_leb(Refl()), le_of_leb(Refl())),
+            p.room(stack.top() - 16, le_of_leb(Refl()), le_of_leb(Refl())),
+            p.room(stack.top() - 24, le_of_leb(Refl()), le_of_leb(Refl())), p.link(h.linux),
+            λ win => impossible_tf(win.symm.trans(sys)), λ win => impossible_tf(win.symm.trans(sys)), target,
+            { rw(Errno::Site::slot, BitVec::zero_add); h.handler },
+            { rw(Errno::Site::slot, BitVec::zero_add); h.free.clear },
+            { rw(Errno::Site::slot, BitVec::zero_add); h.free.holds(x.value) }, h.low,
+            λ a in_ => Inr(h.errno(a, in_)), place, p.saved(x.value),
+            { rw(x.destination); h.errno }, { rw(x.destination); Range::swap(_, _, place.saved) }⟩
+    }
+
+    theorem runtime(h: Placed(x.map), link: x.map.load.site.getter = x.map.plt.entry):
+        Runtime(x.request(), x.map.load.site, x.map.plt, x.map.libc, 0, bias)
+    {
+        ⟨h.linux, link, { rw(BitVec::zero_add); h.stub }, { rw(BitVec::zero_add); h.load_got },
+            { rw(BitVec::zero_add); h.got.holds(x.value) }, h.getter, h.routine,
+            h.load_tls, h.base, h.thread, x.address(h), { rw(BitVec::zero_add); h.got.clear },
+            h.tls.clear, h.self.clear⟩
+    }
+}

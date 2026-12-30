@@ -1,0 +1,70 @@
+// Check the memory contents byte by byte at the concrete
+// addresses, then vary the input error without redoing the reads.
+export import self::image;
+import x86::Thread::Image;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Shows;
+import x86::Thread::Start::{ Stack::has };
+import std::core::option;
+import std::data::bitvec::ring;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Low;
+import x86::State::Control;
+import x86::State::Regs;
+import std::core::bool;
+
+namespace C::TLS::Example {
+    struct Known(p: Mapping, at, x: Linear) {
+        clear: Errno::Clear(p.load.form.build, sp, Relay::slot(at)),
+        apart: cell.Apart(Relay::slot(at)),
+        read: Errno::word(p.bytes(), at) = x,
+    }
+
+    theorem Known::holds(
+        { p: Mapping }, { at, x: Linear },
+        k: Known(p, at, x),
+        e: u32,
+    ): Errno::word(p.memory(e), at) = x {
+        Errno::Example::preserved(p.bytes(), e, at, k.apart, k.clear.saved).trans(k.read)
+    }
+
+    struct Placed(p: Mapping) {
+        linux: p.load.form.build.windows() = false,
+        ordered: p.image().ordered(),
+        below: p.image().ends_by(stack.low),
+        low: p.load.release.to_nat() < 2 ^ 47,
+        plt: bv(p.plt.entry, 64).to_nat() < 2 ^ 47,
+        getter: p.getter().to_nat() < 2 ^ 47,
+        base: Low(p.fs()),
+        free: Known(p, p.load.free(), p.load.release),
+        got: Known(p, p.got(), p.getter()),
+        tls: Known(p, p.tls(), p.offset),
+        self: Known(p, p.fs(), p.fs()),
+    }
+
+    namespace Mapping(p: Mapping) {
+        theorem pc: bv(p.routine().start, 64) = p.getter() {
+            BitVec::of_nat_add(64, library, p.libc.entry)
+        }
+
+        theorem offset_at: bv(p.displacement().start, 64) = p.tls() {
+            BitVec::of_nat_add(64, library, p.libc.cell)
+        }
+
+        theorem self_at: bv(p.thread().start, 64) = p.fs() { BitVec::of_nat_to_nat(p.fs()) }
+
+        theorem return_word(e: u32): Errno::word(p.memory(e), sp) = back {
+            Bytewise::word_kept(p.bytes().write(4, error, e), sp, back)
+        }
+
+        theorem saved(e: u32): Errno::error(p.memory(e), error) = e {
+            have outside := Errno::Example::area(p.load.form.build).away(sp, Errno::Frame::link(sp));
+            have same := p.bytes().write(4, error, e).write_elsewhere(8, sp, back, cell, outside);
+            Bytewise::same_word(_, _, 32, 4, error, same).trans(p.bytes().word_written(32, 4, error, e,
+                Refl(), le_of_leb(Refl())))
+        }
+    }
+}
