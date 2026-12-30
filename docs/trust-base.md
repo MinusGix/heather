@@ -143,9 +143,18 @@ you meant. Two things can go wrong:
   statement. They're much larger than the kernel, and `heather` has no
   command that prints the kernel's version back for you to compare.
 
-### 4. Axioms
+### 4. Axioms and external boundaries
 
-An axiom is accepted without proof. The standard library has none.
+Not every unproved assumption carries the same risk. Heather distinguishes four kinds of trust boundary so that operational assumptions about compiled binaries cannot silently corrupt pure mathematics:
+
+| Kind | Where it lives | Can it prove `Empty` in pure math? | How Heather reports it |
+| --- | --- | --- | --- |
+| **Logical / mathematical axiom** (`axiom`) | Kernel `Decl::Axiom` | **Yes** — an inconsistent axiom breaks consistency everywhere and blocks computation | Listed by `heather check` / `heather replay`, **refused by default** (`--allow-axioms` required) |
+| **Standard platform & spec hypothesis** (CPU, Linux, ELF loader, C99/Rust ABI) | Explicit theorem hypothesis (`Elf::Linked`, `Elf::Started`, `Linux::Begins`, `Undisturbed`, `Heeds`), **0 kernel axioms** | **No** — a wrong model invalidates applicability to the real machine (or makes the binary theorem vacuous, guarded by `can_be_linked` / `can_be_started`), never proves `1 = 0` | Classified as `[standard]` in `--contract` / `--note` |
+| **Foreign code boundary** (`extern fn` for C / Rust / C++, planned) | User-declared symbol assumption (ABI, framing, termination, behavior) | **No, if propositions are disallowed** (see rule below); **Yes** if allowed to assert arbitrary `Prop` return types as a global `Decl::Axiom` | Classified as `[presumed]` in `--contract` / `--note`, tracked separately from `[standard]` platform assumptions; upgraded to `[checked]` if the foreign object is verified |
+| **External prover boundary** (future, e.g. `extern Lean` / Coq) | Translated theorem checked by another prover | **Only if the external prover, its axioms, or the translator is unsound** | Must be surfaced as its own audited external-verifier dependency (naming the prover, its axioms, and translator) |
+
+**How logical axioms are checked today.** The standard library has none.
 
 - `heather check` reports named axioms from the source and verifies the kernel
   `Decl::Axiom` counts stored in each compiled `.k1s` segment (persisted in `.k1t`
@@ -156,6 +165,14 @@ An axiom is accepted without proof. The standard library has none.
   small kernel or `--arena`). By default it fails non-zero if any axiom is present;
   with `--allow-axioms`, `heather replay` prints the count and exits 0. It is still
   the stronger check because it does not rely on cached segments or receipts.
+
+**Why platform hypotheses and `extern fn` are kept distinct from logical axioms:**
+
+- **Linux / hardware (`[standard]`):** Proving relative to `Linux::Heeds` and Rattle's x86 model means the *theorem* is valid if the model matches the target machine. Running the binary on an adversarial or non-Linux loader violates the hypothesis, not the logic; conversely, a bug in our Linux model means we proved a theorem about the wrong machine, which is why the model is shared, audited, and cross-tested against real processors and linkers.
+- **Foreign `extern fn` (`[presumed]`):** Unlike Linux, a user-declared C function is much easier to mis-specify or break across an FFI boundary (memory corruption, ABI mismatch, hidden global state, bugs in the C implementation). It bundles multiple operational assumptions — calling convention, termination, memory framing, and functional behavior — and may require extra contract assumptions to trust the boundary.
+  - **Proposition rule:** Ordinary foreign `extern fn` declarations (C, Rust, C++, assembly) must **not** be allowed to return arbitrary propositions (or dependent refinement proofs) without being treated as a full logical `axiom` (`Decl::Axiom`). Keeping plain `extern fn` restricted to machine/data boundaries — or scoped to operational hypotheses like [`Elf::ExportedWithExterns`](../lib/native/object/compose.hthr) rather than global logical axioms — guarantees that a wrong C specification can break a binary's contract without making `1 = 0` provable in pure mathematics.
+  - **Upgrading `[presumed]` to `[checked]`:** Compositional linking ([`Elf::compose_exported`](../lib/native/object/compose.hthr)) already discharges Heather-to-Heather `--extern` hypotheses with zero axioms; proving properties directly on a foreign object's machine code ([`foreign-code-checked-properties.md`](../issues/foreign-code-checked-properties.md)) discharges a C `extern fn` in the same way.
+- **External provers (future `extern Lean`, etc.):** Importing a proposition proved in Lean or Coq is fundamentally different from calling C: it can legitimately supply a proposition *because* an external kernel checked it across a translation boundary. Even with a verified translator, however, it still trusts the external prover's kernel, any axioms used there (such as classical choice or quotients), and the translation boundary itself (for example, impredicative `Prop` entering predicative K1), so it must always remain explicitly reported in the trust boundary rather than silently merged with axiom-free Heather proofs.
 
 ### 5. What modules take from each other
 
