@@ -41,6 +41,12 @@ We also checked [94 of 2,794 definitions in libuv](../docs/surveys/c-libuv-funct
 In a client of one getter, [changing Clang's Windows target](../docs/surveys/c-source-survey.md#can-a-correct-getter-give-a-different-answer)
 changed one byte and the answer for every negative limit.
 
+[Two Windows DLLs](../docs/surveys/c-windows-identity.md) make a
+separate obligation visible. Changing an LLD flag left both functions
+correct for every call but made their pointers compare equal in a
+helper. Any replacement whose address can escape must preserve the
+identity observations of its callers as well.
+
 The [SQLite frame writer](../docs/surveys/c-sqlite-frames.md) shows
 how to check an inlined function and substitute two calls independently.
 The [libuv allocator](../docs/surveys/c-libuv-resize.md) shows which

@@ -155,6 +155,35 @@ happens on `--load` and when emitting a source proof, procedure or driver.
 Preprocessing, selecting those ranges, the target data model and
 completeness of the surrounding scope still require review.
 
+### Load with clang-cl
+
+On a Linux host, set `CLANG_CL` to the exact `clang-cl` program
+in a trusted compilation database. Keep `CL` and `_CL_` unset.
+Each entry must use an `arguments` array. The reader supports
+`.c`, `/TC`, `/std:c11` or `/std:c17`, `/I`, `/D`, `/U` and
+[a selection of build options](compile_commands.py). Give the
+output as `/Foname.obj` in one argument. It refuses Windows shell
+quoting, response files, C++ inputs and unknown switches. It also
+refuses a second object output. The two passes run in the recorded
+directory, first `/E` and then `/Zs` with the expanded input in
+`cpp-output` mode. The same driver supplies both passes and the
+target macros. Set `--build-warnings` to retain the build's warning
+policy and save diagnostics.
+
+The [DLL example](#compare-function-addresses-in-a-windows-dll)
+makes a small database you can try without a Windows SDK. After the
+build, pick one of the two definitions and its object.
+
+```sh
+d=target/c-identity
+python3 examples/c/read.py "$d/pair.c" find_in_lanes \
+  --database "$d/compile_commands.json" --load target/cl-loop --prove-as find_byte
+python3 examples/c/validate.py target/cl-loop "$d/pair.obj" --out target/cl-object
+```
+
+`clang-cl` uses Clang's implementation of the MSVC driver interface.
+Microsoft's `cl.exe`, SDK headers and runtime would need separate tests.
+
 ### Load with GCC alone
 
 When the selected build uses GCC, add `--gcc-info` to a database load.
@@ -212,6 +241,12 @@ unrolling the loop to a fixed bound.
 | [`compressBound_z`, `compressBound`, `gz_intmax`](contract/zlib.hthr) | Saturating size, the wrapper with either callee on LP64 or LLP64, or the constant 2147483647. The wrapper needs `compressBound_z` in the same translation unit. |
 | [`write_be32`](contract/network.hthr) | Write a 32-bit word most significant byte first to an unaligned four-byte destination. Used on SQLite's four assignments. |
 | [`copy_bytes`, `copy_find`](contract/memory.hthr) | Copy a disjoint range preserving its neighbors, or search that copy with either implementation of the search. With initialized destination bytes the caller also allows replacing the copy. |
+
+The `find_byte` contract also applies to the [early return](early.c).
+In that case [the proof](contract/early.hthr) checks the new statement
+tree and transfers the result through the [change to the loop](#compare-two-versions).
+It checks both returns. In particular, changing just the inner return
+to `return n;` fails even though the definition still imports.
 
 For a value-returning function the [general rule](contract/result.hthr)
 requires a matching typed graph. It then proves that the **statements
@@ -427,6 +462,39 @@ it refuses the stack frames we saw with `-O0`. The optional
 of hand-proved instruction sequences. Both methods still check
 the source and the symbol. A refusal by one says nothing about
 the other's ability to prove the same pair.
+
+### Compare function addresses in a Windows DLL
+
+Use a Linux host with `clang-cl`, `lld-link` and GNU objdump with
+x64 COFF support. I tested LLVM 22.1.8. Set `CLANG_CL` and `LLD_LINK`
+if necessary. The DLLs have no runtime dependencies.
+
+```sh
+python3 examples/c/identity.py --out target/c-identity --controls
+```
+
+Add `--wine` to the same command to exercise all the exports with
+a MinGW client under Wine. The optional drivers use `MINGW_CC`
+and `WINE`. The [report](../../docs/surveys/c-windows-identity.md)
+explains the difference between `/opt:icf`, `/opt:noicf` and
+`/opt:safeicf`. The first merges both functions here. The search
+answers survive but passing the two functions to [a separate
+comparison](identity/equal.c) changes its result.
+
+Open `identity.hthr` and look at `icf::comparisons` and
+`noicf::comparisons` in `C::Dll::Windows`. The last argument to
+[`Trial`](identity/linked.hthr) is the answer returned by the
+linked `separate`. The C result and the inlined comparison stay
+false. Each namespace also has proofs for the two searches.
+The [object reader](object/packaged.hthr) follows the external
+key to the correct COMDAT section. Both sections are called
+`.text` and both function offsets within them are zero. The
+[image reader](identity/exports.hthr) resolves the exports
+again in the final DLL. [`Exported::agrees`](identity/search.hthr)
+takes a checked image slice to the search result. The loader still
+has to put those bytes in executable memory at the given bias.
+`report.json` records commands, source intervals, digests and
+replay counts.
 
 ### Try the same source at different optimization levels
 

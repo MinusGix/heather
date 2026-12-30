@@ -1,0 +1,51 @@
+// Follow each symbol from its expanded C definition through a separate
+// COFF section to whichever RVA the DLL uses for that name. Both names
+// can be served by the same code without preserving their identity.
+export import self::linked;
+export import examples::c::validation::machine;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import std::word;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::window;
+
+namespace C::Object::Walk {
+    struct Exported(
+        file: List<u8>, im: Dll::Image, rva: ℕ, name: List<u8>,
+        src: Contract::Input, obj: List<u8>, l: Loop
+    ) {
+        checked: Checked(src, obj, l),
+        named: src.name = name,
+        target: l.t = Target::windows,
+        same: im.text.view(file, rva, l.code.bytes().len()) = Some(l.code.bytes()),
+    }
+
+    namespace Exported(
+        { file: List<u8> }, { im: Dll::Image }, { rva: ℕ }, { name: List<u8> },
+        { src: Contract::Input }, { obj: List<u8> }, { l: Loop }, x: Exported(file, im, rva, name, src, obj, l)
+    ) {
+        theorem present(
+            { own: Rights }, { bias: Linear },
+            loaded: Dll::Loaded(file, im, own, bias),
+            pc: Linear,
+            at: pc = bias + bv(rva, 64),
+        ): x.checked.Loaded(own, pc) {
+            have held: own.Holds(pc, l.code.bytes()) := { rw(at); loaded(rva, l.code.bytes(), x.same) };
+            rw(x.checked.object.bytes.right) in held;
+            held
+        }
+
+        theorem agrees(
+            { own: Rights }, { bias: Linear },
+            sound: Rights::Sound(own),
+            loaded: Dll::Loaded(file, im, own, bias),
+            v: View,
+            at: v.rip = bias + bv(rva, 64),
+            xs: List<Byte>,
+            g: Prefix(own, v, l.t.pointer(v), l.t.query(v, xs)),
+        ): Eventually(own, Agrees(src, l.t, v, l.t.query(v, xs)), v) {
+            x.checked.follows(v, xs, sound, x.present(loaded, v.rip, at), g)
+        }
+    }
+}

@@ -1,0 +1,110 @@
+// A narrow source rule for comparing function pointers in two ways.
+// Both declarations have the signature of the checked search definitions.
+// Distinct definitions under different external names have distinct
+// identities in this C environment, whatever their entry addresses.
+export import examples::c::source::expressions;
+import std::data::list::mem;
+
+namespace C::Source::Identity {
+    struct Pair {
+        left: Text,
+        right: Text,
+    }
+
+    struct Comparator {
+        inputs: Pair,
+        test: Pair,
+    }
+
+    struct Program {
+        signature: Text,
+        one: Text,
+        other: Text,
+        comparison: Text,
+        direct: Text,
+        separate: Text,
+        equal: Text,
+    }
+
+    fn parameters → Parser<Text, Text> {
+        grouped(symbol(b"const").then(symbol(b"uint8_t")).then(symbol(b"*"))
+            .then(symbol(b",")).then(symbol(b"size_t")).then(symbol(b",")).then(symbol(b"uint8_t")))
+    }
+
+    fn signature → Parser<Text, Text> {
+        let id <- symbol(b"typedef").then(symbol(b"size_t")).then(grouped(symbol(b"*").then(name(standard))));
+        let _ <- parameters.before(symbol(b";"));
+        Parser::pure(id)
+    }
+
+    fn declaration → Parser<Text, Text> {
+        symbol(b"size_t").then(name(standard)).before(parameters).before(symbol(b";"))
+    }
+
+    fn inputs(ty: Text) → Parser<Text, Pair> {
+        let formal := symbol(ty).then(name(standard));
+        let a <- formal.before(symbol(b","));
+        let b <- formal;
+        Parser::pure(Pair::mk(a, b))
+    }
+
+    fn prototype(ty: Text) → Parser<Text, Text> {
+        symbol(b"int").then(name(standard)).before(grouped(inputs(ty))).before(symbol(b";"))
+    }
+
+    fn pair(sep: Text) → Parser<Text, Pair> {
+        let a <- name(standard).before(symbol(sep));
+        let b <- name(standard);
+        Parser::pure(Pair::mk(a, b))
+    }
+
+    fn body(expr: Parser<Text, Pair>) → Parser<Text, Pair> {
+        symbol(b"{").then(symbol(b"return")).then(expr).before(symbol(b";")).before(symbol(b"}"))
+    }
+
+    fn comparator(ty, callee: Text) → Parser<Text, Comparator> {
+        let xs <- symbol(b"int").then(symbol(callee)).then(grouped(inputs(ty)));
+        let test <- body(pair(b"=="));
+        Parser::pure(Comparator::mk(xs, test))
+    }
+
+    fn question(id: Text, expr: Parser<Text, Pair>) → Parser<Text, Pair> {
+        symbol(b"int").then(symbol(id)).then(grouped(symbol(b"void"))).then(body(expr))
+    }
+
+    // Values are the identities of function definitions. A designator
+    // in these expressions converts to a pointer to that definition.
+    fn resolve(id: Text, bindings: Pair, values: Pair) → Option<Text> {
+        if id = bindings.left {
+            Some(values.left)
+        } else {
+            if id = bindings.right { Some(values.right) } else { None }
+        }
+    }
+
+    fn evaluate(args, bindings, values: Pair) → Option<Pair> {
+        let l <- resolve(args.left, bindings, values);
+        let r <- resolve(args.right, bindings, values);
+        Some(Pair::mk(l, r))
+    }
+
+    fn same(ids: Pair) → Bool { ids.left == ids.right }
+
+    fn answers(p: Program, first, second: Text) → Option<Bool × Bool> {
+        let ty <- whole_text(signature, p.signature);
+        let a <- whole_text(declaration, p.one);
+        let b <- whole_text(declaration, p.other);
+        let callee <- whole_text(prototype(ty), p.comparison);
+        <- Option::guard((a == first) && (b == second) && (a != b) && (callee != a) && (callee != b));
+        let direct <- whole_text(question(b"direct", pair(b"==")), p.direct);
+        let call := symbol(callee).then(grouped(pair(b",")));
+        let actuals <- whole_text(question(b"separate", call), p.separate);
+        let op <- whole_text(comparator(ty, callee), p.equal);
+        <- Option::guard(op.inputs.left != op.inputs.right);
+        let globals := Pair::mk(a, b);
+        let x <- evaluate(direct, globals, globals);
+        let args <- evaluate(actuals, globals, globals);
+        let y <- evaluate(op.test, op.inputs, args);
+        Some((same(x), same(y)))
+    }
+}

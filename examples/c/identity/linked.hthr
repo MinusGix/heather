@@ -1,0 +1,84 @@
+// Loading is a premise. The loader must provide executable bytes
+// at this bias for slices of the text section of the supplied DLL.
+// The addresses, slices, decodes and destinations are checked here.
+export import self::calls;
+export import self::comparison;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::Shows;
+import std::word;
+import std::data::list::list;
+import std::core::option;
+
+namespace C::Dll {
+    fn Loaded(file: List<u8>, im: Image, own: Rights, bias: Linear) → Sort {
+        (rva: ℕ) → (bytes: List<u8>) →
+            im.text.view(file, rva, bytes.len()) = Some(bytes)
+                → own.Holds(bias + bv(rva, 64), bytes)
+    }
+
+    struct Block(file: List<u8>, im: Image, rva: ℕ, code: Code) {
+        contents: im.text.view(file, rva, code.bytes().len()) = Some(code.bytes()),
+        right: Code::AllRight(code),
+    }
+
+    theorem Block::placed(
+        { file: List<u8> }, { im: Image }, { rva: ℕ }, { code: Code },
+        b: Block(file, im, rva, code),
+        { own: Rights }, { bias: Linear },
+        sound: Rights::Sound(own),
+        loaded: Loaded(file, im, own, bias),
+        pc: Linear,
+        at: pc = bias + bv(rva, 64),
+    ): Program(own, pc, code) {
+        CPU::basic(own, sound, pc, code, Code::right_with([], code, b.right),
+            { rw(at); loaded(rva, code.bytes(), b.contents) })
+    }
+
+    // At source both comparisons are false. At run time the
+    // separate call returns the comparison of the exported RVAs.
+    struct Trial(p: Source::Identity::Program, file: List<u8>, im: Image, a: Addresses, d: Deltas, actual: Bool) {
+        source: Source::Identity::answers(p, b"find_byte", b"find_in_lanes") = Some((false, false)),
+        directory: Directory(file, im, a),
+        inline_call: Block(file, im, a.direct, direct),
+        caller: Block(file, im, a.separate, separate(d)),
+        callee: Block(file, im, a.separate + 32, helper),
+        addresses: Resolved(a, d),
+        value: a.test() = actual,
+    }
+
+    namespace Trial(
+        { p: Source::Identity::Program }, { file: List<u8> }, { im: Image },
+        { a: Addresses }, { d: Deltas }, { actual: Bool }, trial: Trial(p, file, im, a, d, actual)
+    ) {
+        theorem inlined(
+            { own: Rights }, { bias: Linear },
+            sound: Rights::Sound(own),
+            loaded: Loaded(file, im, own, bias),
+            v: View,
+            at: v.rip = bias + bv(a.direct, 64),
+            g: Called(own, v),
+        ): Eventually(own, ZObject::Returned(v, result(false)), v) {
+            direct_returns(v, g, trial.inline_call.placed(sound, loaded, v.rip, at))
+        }
+
+        theorem compared(
+            { own: Rights }, { bias: Linear },
+            sound: Rights::Sound(own),
+            loaded: Loaded(file, im, own, bias),
+            v: View,
+            at: v.rip = bias + bv(a.separate, 64),
+            g: Called(own, v),
+        ): Eventually(own, ZObject::Returned(v, result(actual)), v) {
+            have to: v.rip + bv(32, 64) = bias + bv(a.separate + 32, 64) := {
+                rw(at, Linear::plus_plus(bias, a.separate, 32))
+            };
+            have start := trial.caller.placed(sound, loaded, v.rip, at);
+            have tail := trial.callee.placed(sound, loaded, v.rip + bv(32, 64), to);
+            rw(-trial.value);
+            separate_returns(v, g, a, d, trial.addresses, bias, at, start, tail)
+        }
+    }
+}
