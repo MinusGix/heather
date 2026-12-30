@@ -719,10 +719,11 @@ namespace HList {
 
     // # Computational check
 
-    priv theorem sample_types:
-        let ts: HList(λ _ => Sort, [true, false]) := (ℕ, (Bool, ()));
+    priv fn sample_table(A, B: Sort) → HList(λ _ => Sort, [true, false]) { (A, (B, ())) }
+
+    priv theorem sample_types(A, B: Sort):
         let i: In([true, false], false) := In::of_get(1);
-        get(i, ts) = Bool
+        get(i, sample_table(A, B)) = B
     {
         Refl()
     }
