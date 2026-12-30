@@ -759,12 +759,12 @@ fn def_eq_dag(
         a: &E,
         b: &E,
         fuel: &mut k::Fuel,
-        seen: &mut heather_k1::hash::HashMap<(*const k::Node, *const k::Node), bool>,
+        seen: &mut heather_k1::hash::HashMap<(*const k::Node, *const k::Node), (E, E, bool)>,
         saw_squash_mismatch: &mut bool,
     ) -> k::Result<bool> {
         let (pa, pb) = (std::ptr::from_ref(&**a), std::ptr::from_ref(&**b));
         if pa == pb { return Ok(true) }
-        if let Some(&ans) = seen.get(&(pa, pb)) { return Ok(ans) }
+        if let Some(&(_, _, ans)) = seen.get(&(pa, pb)) { return Ok(ans) }
         fuel.enter()?;
         let res = (|| -> k::Result<bool> {
             fuel.tick()?;
@@ -896,7 +896,7 @@ fn def_eq_dag(
         })();
         fuel.leave();
         let ans = res?;
-        seen.insert((pa, pb), ans);
+        seen.insert((pa, pb), (a.clone(), b.clone(), ans));
         Ok(ans)
     }
     go(env, a, b, fuel, &mut Default::default(), saw_squash_mismatch)
