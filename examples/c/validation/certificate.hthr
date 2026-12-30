@@ -1,0 +1,68 @@
+// Bind independently proposed paths to the original definition and to
+// the code at that symbol in the entire file. The symbols and flags
+// printed by the host tools are not hypotheses of these theorems.
+export import self::run;
+export import examples::c::edits::source;
+export import examples::c::object::leaf;
+import examples::c::edits::result;
+import std::core::result;
+import std::data::list::list;
+import std::data::list::window;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::Shows;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Walk {
+    struct Checked(src: Contract::Input, file: List<Byte>, l: Loop) {
+        source: Edit::Source(true, src),
+        object: Leaf(l.t, file, src.name, l.code.bytes()),
+        paths: Paths(l),
+    }
+
+    struct Agrees(src: Contract::Input, t: Target, v: View, q: Query, w: View) {
+        returned: Returned(t, v, q, w),
+        first: First::At(q.n, First::Match(q.xs, q.c), w.gpr.rax),
+        parsed: Edit::Says(src, q.xs, q.n, q.c, Ok(w.gpr.rax)),
+    }
+
+    namespace Checked({ src: Contract::Input }, { file: List<Byte> }, { l: Loop }, cert: Checked(src, file, l)) {
+        fn Loaded(own: Rights, base: Linear) → Sort {
+            let k := cert.object.tables.text + cert.object.start;
+            own.Holds(base, file.drop(k).take(l.code.bytes().len()))
+        }
+
+        theorem program(
+            { own: Rights }, { base: Linear },
+            sound: Rights::Sound(own),
+            loaded: cert.Loaded(own, base),
+        ): Program(own, base, l.code) {
+            have held: own.Holds(base, l.code.bytes()) := { rw(cert.object.bytes.right); loaded };
+            have ready: own.Holds(base, l.code.bytes() ++ []) := { rw(append_nil); held };
+            Program::mk(sound, Code::right_with(own.features, l.code, cert.paths.decodes),
+                Code::placed_in(own, base, l.code, [], ready))
+        }
+
+        theorem follows(
+            { own: Rights }, v: View, xs: List<Byte>,
+            sound: Rights::Sound(own),
+            loaded: cert.Loaded(own, v.rip),
+            g: Prefix(own, v, l.t.pointer(v), l.t.query(v, xs)),
+        ): Eventually(own, Agrees(src, l.t, v, l.t.query(v, xs)), v) {
+            let q := l.t.query(v, xs);
+            have runs := cert.paths.run(v, xs, cert.program(sound, loaded), g);
+            Eventually::weaken(own := own, P := Returned(l.t, v, q), Q := Agrees(src, l.t, v, q), v := v, runs, λ w r => {
+                have at: First::At(q.n, First::Match(q.xs, q.c), w.gpr.rax) := match First::original(q.xs, q.n, q.c).classify {
+                    Inl(good) => {
+                        have ⟨i, first, _, ran⟩ := good.right;
+                        rw(q.same(r.answer, ran));
+                        first
+                    },
+                    Inr(bad) => false_elim(bad.left(g.safe)),
+                };
+                Agrees::mk(r, at, cert.source(q.xs, q.n, q.c, Ok(w.gpr.rax), r.answer))
+            })
+        }
+    }
+}

@@ -23,7 +23,9 @@ The [object comparison](../docs/surveys/c-source-survey.md#did-the-compiler-pres
 establishes precisely when the answers differ. GCC and Clang both
 eliminated the loop in the incorrect edit. This preserves that edit
 on readable prefixes. Each correct edit can also use the other
-compiler's original object on the same ABI. [Both kernels](../examples/c/first/domain.hthr)
+compiler's original object on the same ABI. [The validator](../examples/c/README.md#check-an-object-you-already-have)
+can generate the decoder, entry and iteration proofs for a new
+register assignment directly from an existing object. [Both kernels](../examples/c/first/domain.hthr)
 check the exact source domain from typed programs. The machine
 proof requires readable input through the first match or up to the
 bound. It handles a three-byte array with a match and `n = SIZE_MAX`.
@@ -76,6 +78,9 @@ available for unsupported sources.
 ## Handoff
 `examples/c/read.py --list` reports the first obstacle in each definition.
 `--database` selects a build and `--load DIR` saves a checked import.
+[`validate.py`](../examples/c/validate.py) checks a saved search
+against an existing object. [The comparison across optimization levels](../examples/c/README.md#try-the-same-source-at-different-optimization-levels)
+exercises eight compiler and target combinations.
 Add [`--gcc-info`](../examples/c/README.md#load-with-gcc-alone) for
 GCC builds, including the SQLite writer on Linux and Windows.
 `--prove-as find_byte` also requires the first-match theorem for that input.

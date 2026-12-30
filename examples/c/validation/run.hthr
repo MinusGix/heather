@@ -1,0 +1,40 @@
+// Cut the instruction paths at the load. The possible number of
+// iterations is unbounded at proof construction time. Each miss
+// accounts for one byte of the original source bound.
+export import self::paths;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Walk::Paths({ l: Loop }, h: Paths(l)) {
+    theorem next(
+        { own: Rights }, v: View, xs: List<Byte>,
+        p: Program(own, v.rip, l.code),
+        g: Prefix(own, v, l.t.pointer(v), l.t.query(v, xs)),
+        k: ℕ, w: View,
+        b: Before(l, v, l.t.query(v, xs), k, w),
+    ): Eventually(own, l.Again(v, l.t.query(v, xs), k), w) {
+        let post := l.Again(v, l.t.query(v, xs), k);
+        have path := h.step(own, v, xs, g, k, b.i, b.flags, b.up, b.left, b.inside, b.source);
+        have ran := Program::run(own := own, base := v.rip, lines := l.code, p, [l.load], post,
+            l.load, l.point(v, bv(b.i, 64), b.flags), h.location(v, b.i, b.flags), path);
+        Eventually::along(own := own, Q := post, b.position.symm, ran)
+    }
+
+    theorem run(
+        { own: Rights }, v: View, xs: List<Byte>,
+        p: Program(own, v.rip, l.code),
+        g: Prefix(own, v, l.t.pointer(v), l.t.query(v, xs)),
+    ): Eventually(own, Returned(l.t, v, l.t.query(v, xs)), v) {
+        let q := l.t.query(v, xs);
+        let inv := Before(l, v, q);
+        let exit := Returned(l.t, v, q);
+        let start := l.Start(v, q);
+        have first := Program::run(own := own, base := v.rip, lines := l.code, p, [l.load], start,
+            0, v, Linear::plus_zero(v.rip).symm, h.entry(own, v, xs, g));
+        Eventually::then(own := own, P := start, Q := exit, v := v, first, λ w initial => match initial {
+            Inl(done) => Eventually::now(w, done),
+            Inr(b) => Eventually::loop(own := own, inv, Q := exit,
+                λ k z before => h.next(v, xs, p, g, k, z, before), q.n.to_nat(), w, b),
+        })
+    }
+}

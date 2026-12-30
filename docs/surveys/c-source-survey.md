@@ -91,6 +91,13 @@ both compilers optimized a mistaken edit down to two instructions. All
 24 objects we compared implement their own definitions. Eight violate
 the original requirement, on exactly the inputs that contain a match.
 
+For the two correct searches we [generated a path proof from the
+disassembly](#can-the-checker-handle-other-compiler-versions) for
+**96 of 112** function builds. Changing GCC versions changed where
+the loop keeps the index, the bound and the byte to find. The same
+C requirement covered all 96. The other 16 use stack locals the
+generator cannot handle.
+
 Three different questions warrant different tools.
 
 | Question | First choice | Where the proof starts |
@@ -2241,6 +2248,94 @@ the third function's relocation into `find_byte` while leaving the
 code bytes alone failed the relocation proof. This illustrates why
 a search for an instruction sequence is insufficient evidence of
 what a linker will use.
+
+### Can the checker handle other compiler versions?
+
+The [first validator](../../examples/c/edits/select.hthr) can try
+five proved instruction layouts per ABI. On a wider set of builds,
+only 64 of 112 functions had one of those layouts. In particular,
+GCC 15 and 16 both missed at `-O2`. Here is what happened to
+`find_in_lanes` on Linux.
+
+| Driver at `-O2` | Index | Needle | What happens to the length |
+| --- | --- | --- | --- |
+| GCC 14 | RCX | DL | Move RSI into RAX before the loop. Keep it there on exhaustion. |
+| GCC 15 | RDX | CL | Copy EDX to ECX before using RDX as a counter. RAX still starts with the length. |
+| GCC 16 | RAX | DL | Read RSI in the loop. A separate exit moves it into RAX. |
+| Clang 19 and 22 | RAX | DL | Compare with RSI after the increment. Fall through to a copy of RSI on exhaustion. |
+
+GCC 14 and 15 both used 34 bytes. Decoding just the loop while
+assuming the incoming register assignment there would miss the
+extra move in GCC 15. Clang's Windows `-Oz` uses RDX for a counter,
+too, but here RDX initially holds the *bound*. The proof recovers
+the bound in RAX.
+
+We [built one translation unit](../../examples/c/search_builds.py)
+from the two search definitions and a third function with an external
+call. We used C17, seven optimization settings and eight combinations
+of driver and target. Each job supplied both its compiler's expansion
+and the object made from those bytes. A second build starting at the
+`.c` file had to have identical `.text`. None of the 56 jobs
+failed that comparison.
+
+| Platform | Drivers | `-O0` | `-Og` | `-O1` | `-O2` | `-O3` | `-Os` | `-Oz` |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Linux x86-64 | GCC 14.2, 15.3 and 16.2, Clang 19.1 and 22.1 | 0/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 |
+| Windows x64 | MinGW GCC 14.2 and freestanding Clang 19.1 and 22.1 with MSVC target | 0/6 | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 |
+
+The [path generator](../../examples/c/search_paths.py) handles
+**96 of 112** function builds. These are two functions, many
+times over. All 16 unoptimized cases have **no verdict**. Twelve
+start with `push %rbp` and four with `sub $0x28,%rsp`. The new
+rule has no account of stack locals. It stops there.
+
+#### From disassembly to a path proof
+
+1. Read the symbol position and a disassembly. Follow both
+   successors of every conditional branch. For COFF use the end
+   of the reachable instructions as a proposed extent. For ELF
+   check against the symbol size. Keep the raw bytes of intervening
+   alignment instructions.
+2. Find the byte comparison. Propagate register contents from the
+   ABI entry up to this point. [The invariant](../../examples/c/validation/paths.hthr)
+   has one variable index, a decreasing number of bytes left and a
+   history of earlier misses. The generator also proposes which
+   registers now hold the length and the low eight bits of the
+   needle. A different assignment changes the invariant.
+3. Generate a proof of the path from entry to the first comparison
+   or a return, then another from the comparison to its next visit
+   or a return. Heather checks instruction decoding and symbolically
+   executes the paths. A proof term for the wrong branch, a missing
+   instruction or a wrong register need not type-check. The
+   [branch lemmas](../../examples/c/validation/tests.hthr) handle
+   operand order, zero tests, equality and unsigned comparisons.
+4. [Compose the two paths](../../examples/c/validation/run.hthr)
+   by induction. The program can only return or revisit the
+   comparison with a strictly smaller count. The [certificate](../../examples/c/validation/certificate.hthr)
+   connects the named object and source to a return with unchanged
+   memory and vector registers, the stated register frame, the
+   first-match property and the unique result of the parsed C.
+   [The machine theorem](../../examples/c/validation/machine.hthr)
+   retains the loading, permissions and undisturbed execution
+   premises.
+
+The 96 successful checks needed **25** distinct path proofs. Identical
+code under the same ABI can reuse those proofs. Each use must still
+pass the independent source, symbol, relocation and byte checks. The
+whole group replayed in the arena with 26,570 entries and
+no axioms, unfinished entries or dependent entries.
+
+A control changed `38 14 07` to `38 0c 07` in both the object
+and the quoted code. Leaving DL in the proposed disassembly failed
+the decoding proof. Changing the disassembly to CL made decoding
+pass. The iteration proof then failed because nothing established
+that CL held the requested byte. Neither control involved a real
+compiler error.
+
+This generator handles a scalar loop with a single comparison
+against memory, a unit stride and no stack locals or internal
+calls. A different C algorithm or vectorized implementation can
+meet the very same requirement and need a different proof.
 
 ### Checking the actual text in Heather
 

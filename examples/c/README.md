@@ -410,6 +410,52 @@ sequence without a proof. This is a check of the supplied pair.
 It does not prove which source was used to compile the file or which
 address a later client calls.
 
+By default the validator [generates two path proofs](search_paths.py)
+from disassembly hints. Inspect `point` in `validated.hthr`. It
+proposes which registers hold the index, bound and needle at the
+byte comparison. `decoded` has to prove the instruction list
+decodes from the quoted bytes. `entry` and `step` must then account
+for all branches. [`Checked::on_machine`](validation/machine.hthr)
+takes the resulting `accepted` certificate back to the x86 model.
+It assumes the checked bytes at the entry address and the stated
+execution, memory and call conditions.
+
+The rule covers scalar loops with one byte comparison against
+memory, unit increments, register locals and no calls. In particular
+it refuses the stack frames we saw with `-O0`. The optional
+`--known-layout` mode uses [a smaller collection](edits/select.hthr)
+of hand-proved instruction sequences. Both methods still check
+the source and the symbol. A refusal by one says nothing about
+the other's ability to prove the same pair.
+
+### Try the same source at different optimization levels
+
+From the root of the checkout, with GCC and Clang, try
+
+```sh
+python3 examples/c/search_builds.py --out target/search-builds --controls
+```
+
+Use `--windows` to add MinGW and Clang with the Microsoft target.
+Add `--extra-gcc gcc-15 --extra-gcc gcc-16 --extra-clang clang-19`
+to include those executables. This experiment compiles each of the
+seven options from `-O0` to `-Oz` separately. It needs toolchains
+that accept those options. The default driver names can be set with
+`GCC`, `CLANG` and `MINGW_CC`.
+
+Read `results.json` with `builds.hthr`. A `refusal` records where
+the generator stopped on that function. A `theorem` is only a
+proposal until the group replays and the report changes to
+`checked`. Find the function's namespace and open its `accepted`
+theorem. It mentions both the source and the instructions in this
+object. Follow the referenced `shape` for a proof that can be
+shared by multiple compilers or builds.
+
+`--controls` changes one byte in a Linux GCC 14 `-Os` object.
+The original disassembly must fail. Correcting the disassembly
+must expose the wrong register in the proof of an iteration.
+See [the results and limits](../../docs/surveys/c-source-survey.md#can-the-checker-handle-other-compiler-versions).
+
 ## Load a procedure and its caller
 
 ```sh

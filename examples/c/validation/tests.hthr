@@ -1,0 +1,71 @@
+// Comparisons at the end of an iteration can use either operand
+// order. The count has never passed the bound, so both an equality
+// test and an unsigned comparison suffice.
+export import self::paths;
+import std::data::bitvec::bits;
+import std::tactic::ground;
+import std::tactic::bv_decide;
+
+namespace C::Object::Walk {
+    theorem moved(a: Bits(64)): Bits::zext(8, Bits::zext(64, Bits::zext(32, a))) = Bits::zext(8, a) { by bv_decide }
+
+    theorem zero(n: Bits(64), h: beq(n & n, bv(0, 64))): bv(0, 64) = n {
+        have eq: (n & n) = bv(0, 64) := BitVec::to_nat_inj(same_sound(h));
+        eq.symm.trans(BitVec::band_self(64, n))
+    }
+
+    theorem below(
+        i, k: ℕ, n, x: Bits(64),
+        left: i + k = n.to_nat(),
+        fit: x = bv(i, 64),
+        more: ¬(x = n),
+    ): i < n.to_nat() {
+        turns_left(i, k, n.to_nat(), left, λ e => more(
+            fit.trans(cong_fn(λ j => bv(j, 64), e)).trans(BitVec::of_nat_to_nat(n))
+        ))
+    }
+
+    theorem under(
+        i, k: ℕ, n, x: Bits(64),
+        left: i + k = n.to_nat(),
+        fit: x = bv(i, 64),
+        more: (! Compare::borrow(x, n)) = false,
+    ): i < n.to_nat() {
+        have rep: x.to_nat() = i := { rw(fit); Bits::small(i, n, by omega) };
+        rw(Compare::below64(x, n), rep) in more;
+        by ground(more)
+    }
+
+    theorem reached(
+        i, k: ℕ, n, x: Bits(64),
+        left: i + k = n.to_nat(),
+        fit: x = bv(i, 64),
+        end: (! Compare::borrow(x, n)) = true,
+    ): x = n {
+        have rep: x.to_nat() = i := { rw(fit); Bits::small(i, n, by omega) };
+        rw(Compare::below64(x, n), rep) in end;
+        have high: n.to_nat() <= i := by ground(end);
+        BitVec::to_nat_inj(by omega)
+    }
+
+    theorem index(
+        q: Query, i: ℕ, x: Bits(64),
+        fit: x = bv(i, 64),
+        at: History(q, bv(i, 64)),
+        done: x = q.n,
+    ): q.Answer(x) {
+        have pos: q.At(x) := { rw(fit); at.reached };
+        q.last(x, pos, done)
+    }
+
+    theorem limit(
+        q: Query, i: ℕ, x: Bits(64),
+        fit: x = bv(i, 64),
+        at: History(q, bv(i, 64)),
+        done: x = q.n,
+    ): q.Answer(q.n) {
+        have answer := index(q, i, x, fit, at, done);
+        rw(done) in answer;
+        answer
+    }
+}

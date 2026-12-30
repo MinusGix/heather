@@ -44,25 +44,31 @@ def units(folder):
     return {"old": source(NAME), "new": early, "wrong": wrong}
 
 
-def compile_one(folder, unit, side, compiler, abi, cc, flags, opt):
-    """Select the actual definition. Compile precisely the bytes given to the reader."""
-    folder.mkdir()
+def expansion(unit, name, compiler, abi, cc, flags, opt):
+    """Select the definition from the driver used for this build."""
     receipt = {}
     std = "c17"
     if compiler == "gcc":
         argv = [cc, *flags, "-std=" + std, opt, "-c", str(unit)]
         row = {"directory": str(ROOT), "file": str(unit), "arguments": argv}
-        job = Compilation.from_row(0, row)
+        job = Compilation.from_row(0, row, driver=cc)
         target, language = profile(read.invoke(job.probe, b"", job.directory))
         require((target, language) == ({"sysv": "linux", "windows": "mingw"}[abi], std), (target, language))
-        _, data = gcc_load.load(unit, job, target, std, NAME, "function", None, receipt)
+        _, data = gcc_load.load(unit, job, target, std, name, "function", None, receipt)
         args = [job.cpp[0], "-std=" + std, opt]
     else:
         target = "windows" if abi == "windows" else "linux"
         tree, data = read.translation_unit(unit, target, std, [opt], receipt)
-        _, detail = read.load(tree, target, NAME, data, "function")
+        _, detail = read.load(tree, target, name, data, "function")
         receipt.update(detail)
         args = [*read.clang_command(target, std), opt]
+    return receipt, data, args
+
+
+def compile_one(folder, unit, side, compiler, abi, cc, flags, opt):
+    """Compile precisely the bytes given to the reader."""
+    folder.mkdir()
+    receipt, data, args = expansion(unit, NAME, compiler, abi, cc, flags, opt)
     expanded = folder / "expanded.i"
     expanded.write_bytes(data)
     obj = folder / "find.o"
@@ -186,6 +192,11 @@ def across(groups):
     return "\n\n".join(proofs) + "\n}", pairs
 
 
+def neighbor_unit(unit):
+    unit.write_bytes(source("find_in_lanes").read_bytes() + (HERE / "early.c").read_bytes()
+                     + b"\nextern size_t observe(size_t n);\nsize_t report(size_t n) { return observe(n); }\n")
+
+
 def neighbors(out, imported, compiler):
     """Even a byte-identical neighbor is the wrong location for this symbol."""
     import struct
@@ -194,8 +205,7 @@ def neighbors(out, imported, compiler):
     from validate import claim, validate
 
     unit = out / "neighbors.c"
-    unit.write_bytes(source("find_in_lanes").read_bytes() + (HERE / "early.c").read_bytes()
-                     + b"\nextern size_t observe(size_t n);\nsize_t report(size_t n) { return observe(n); }\n")
+    neighbor_unit(unit)
     path = out / "neighbors.o"
     subprocess.run([compiler, "-std=c17", "-Os", "-c", unit, "-o", path], check=True)
     data = path.read_bytes()
@@ -204,11 +214,11 @@ def neighbors(out, imported, compiler):
     left, right = functions["find_in_lanes"], functions[NAME]
     a, b = left["offset"], right["offset"]
     n = left["size"]
-    require(n and n == right["size"] and a != b and data[text+a:text+a+n] == data[text+b:text+b+n],
+    require(n and n == right["size"] and a != b and data[text + a:text + a + n] == data[text + b:text + b + n],
             "the two searches need distinct symbols with identical instructions for this control")
     require(count == 1, "expected one relocation in the third function")
 
-    validate(imported, path, out / "positive")
+    validate(imported, path, out / "positive", known=True)
     terms, info = subject(imported, "input", "function")
     require(info["function"] == NAME, info)
     refuses(out / "neighbor.hthr", claim(terms, NAME, "linux", "sysv", data, a), "position")
@@ -239,7 +249,7 @@ def main():
     cli.add_argument("--out", type=Path, required=True, help="new output directory")
     cli.add_argument("--windows", action="store_true", help="also check MinGW and Clang COFF objects")
     cli.add_argument("--wine", action="store_true", help="also check and run Windows objects via Wine")
-    cli.add_argument("--controls", action="store_true", help="check refusals for mismatched source, object, layout and ABI")
+    cli.add_argument("--controls", action="store_true", help="also test mismatches in source, object, layout, ABI, symbol location and relocation")
     args = cli.parse_args()
     if Path.cwd() != ROOT:
         cli.error("run from the Heather root")

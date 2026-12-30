@@ -1,0 +1,79 @@
+// A proof interface for a loop with one byte comparison per iteration.
+// The producer chooses the offset, register assignment and instructions.
+// None of these choices can replace a proof of either path.
+export import examples::c::object::prefix;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Walk {
+    // In addition to RAX these programs can use two caller-saved
+    // registers. RDX holds the original length on Win64 and the needle
+    // on System V. Some builds overwrite it with the loop index.
+    fn Kept(t: Target, v, w: View) → Sort {
+        match t {
+            sysv => w.gpr = v.gpr with { rax = w.gpr.rax, rsp = w.gpr.rsp, rcx = w.gpr.rcx, rdx = w.gpr.rdx },
+            windows => w.gpr = v.gpr with { rax = w.gpr.rax, rsp = w.gpr.rsp, r9 = w.gpr.r9, rdx = w.gpr.rdx },
+        }
+    }
+
+    struct Returned(t: Target, v: View, q: Query, w: View) {
+        back: HasReturned(v, w),
+        memory: w.mem = v.mem,
+        vectors: w.vec = v.vec,
+        registers: Kept(t, v, w),
+        answer: q.Answer(w.gpr.rax),
+    }
+
+    struct Loop {
+        t: Target,
+        code: Code,
+        load: ℕ,
+        point: View → Bits(64) → Flags → View,
+    }
+
+    struct Before(l: Loop, v: View, q: Query, k: ℕ, w: View) {
+        i: ℕ,
+        flags: Flags,
+        left: i + k = q.n.to_nat(),
+        inside: i < q.n.to_nat(),
+        position: w = l.point(v, bv(i, 64), flags),
+        up: flags.df = false,
+        source: History(q, bv(i, 64)),
+    }
+
+    namespace Loop(l: Loop) {
+        theorem at(v: View, { i, j: Bits(64) }, { f: Flags }, same: i = j): l.point(v, i, f) = l.point(v, j, f) {
+            cong_fn(λ x => l.point(v, x, f), same)
+        }
+
+        fn Start(v: View, q: Query, w: View) → Sort {
+            Returned(l.t, v, q, w) ∨ Before(l, v, q, q.n.to_nat(), w)
+        }
+
+        fn Again(v: View, q: Query, k: ℕ) → Views {
+            Eventually::Around(Before(l, v, q), Returned(l.t, v, q), k)
+        }
+
+        fn Entry → Sort {
+            (own: Rights) → (v: View) → (xs: List<Byte>) → Prefix(own, v, l.t.pointer(v), l.t.query(v, xs))
+                → Program::Leads(own, v.rip, l.code, [l.load], l.Start(v, l.t.query(v, xs)), 0, v)
+        }
+
+        fn Step → Sort {
+            (own: Rights) → (v: View) → (xs: List<Byte>) → Prefix(own, v, l.t.pointer(v), l.t.query(v, xs))
+                → (k: ℕ) → (i: ℕ) → (f: Flags) → f.df = false
+                    → i + k = l.t.query(v, xs).n.to_nat()
+                    → i < l.t.query(v, xs).n.to_nat()
+                    → History(l.t.query(v, xs), bv(i, 64))
+                    → Program::Leads(own, v.rip, l.code, [l.load], l.Again(v, l.t.query(v, xs), k), l.load,
+                        l.point(v, bv(i, 64), f))
+        }
+    }
+
+    struct Paths(l: Loop) {
+        decodes: Code::AllRight(l.code),
+        location: (v: View) → (i: ℕ) → (f: Flags) → l.point(v, bv(i, 64), f).rip = v.rip + bv(l.load, 64),
+        entry: l.Entry(),
+        step: l.Step(),
+    }
+}
