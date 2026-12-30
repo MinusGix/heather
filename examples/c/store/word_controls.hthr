@@ -1,0 +1,27 @@
+// Distinguish two valid procedures from the network-order store.
+// A different input or a shadowed library name is outside this reader.
+import self::word_copy;
+import std::core::option;
+
+namespace C::Store::WordCopy::Controls {
+    fn read(body: Source::Text) → Option<Plan> {
+        Source::WordCopy::read(Source::standard, b"f",
+            b"void f(unsigned char *a, unsigned y) { " ++ body ++ b" }")
+    }
+
+    theorem simple: read(b"unsigned int b = y; memcpy(a,&b,4);") = Some(Plan::mk(false, Init::plain, 4)) {
+        Refl()
+    }
+
+    theorem short_copy:
+        read(b"unsigned b = __builtin_bswap32(y); memcpy(a,&b,3);") = Some(Plan::mk(false, Init::swap, 3))
+    {
+        Refl()
+    }
+
+    theorem different: read(b"unsigned b = __builtin_bswap32(y); memcpy(a,&y,4);") = None { Refl() }
+
+    theorem shadow: read(b"unsigned memcpy = __builtin_bswap32(y); memcpy(a,&memcpy,4);") = None { Refl() }
+
+    theorem extra: read(b"unsigned b = __builtin_bswap32(y); memcpy(a,&b,4); a[1]=0;") = None { Refl() }
+}

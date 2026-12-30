@@ -1,0 +1,85 @@
+// A big-endian integer in a byte array. Read the last byte as the
+// least significant one. The definition makes no alignment assumption.
+export import self::assign;
+import std::data::bitvec::shift_nat;
+import std::core::option;
+
+namespace C::Store {
+    fn big(mem: Cells, p: Address, n: ℕ) → Option<ℕ> {
+        match n {
+            0 => Some(0),
+            k + 1 => {
+                let x <- mem(offset(p, k));
+                big(mem, p, k).map(λ hi => x.to_nat() + 256 * hi)
+            },
+        }
+    }
+
+    fn BigDigits(mem: Cells, p: Address, n, v: ℕ) → Sort {
+        (i: ℕ) → i < n → mem(offset(p, i)) = Some(digit(v, n - 1 - i))
+    }
+
+    theorem read_big(
+        mem: Cells, p: Address, n, v: ℕ,
+        fits: v < 2 ^ (8 * n),
+        h: BigDigits(mem, p, n, v),
+    ): big(mem, p, n) = Some(v) {
+        match n generalizing (v, fits, h) {
+            0 => { have eq: 0 = v := by omega; cong_fn(Some, eq) },
+            k + 1 with (ih) => {
+                have prefix: BigDigits(mem, p, k, v / 256) := λ i lt => {
+                    have at := h(i, by omega);
+                    have remaining: Succ(k) - 1 - i = Succ(k - 1 - i) := by omega;
+                    rw(remaining, next_digit) in at;
+                    at
+                };
+                rw(power) in fits;
+                have high := ih(v / 256, div_lt_of_lt_mul(v, 256, 2 ^ (8 * k), fits), prefix);
+                have last := h(k, by omega);
+                have remaining: Succ(k) - 1 - k = 0 := by omega;
+                rw(remaining) in last;
+                have step: big(mem, p, Succ(k)) =
+                    mem(offset(p, k)).bind(λ x => big(mem, p, k).map(λ hi => x.to_nat() + 256 * hi)) := Refl();
+                rw(step, last, high);
+                cong_fn(Some, low(v))
+            },
+        }
+    }
+
+    namespace BE32 {
+        fn bytes(x: u32) → List<u8> {
+            [digit(x.to_nat(), 3), digit(x.to_nat(), 2), digit(x.to_nat(), 1), digit(x.to_nat(), 0)]
+        }
+
+        theorem at(x: u32, i: ℕ, h: i < 4): bytes(x).get(i) = Some(digit(x.to_nat(), 3 - i)) {
+            if a: i = 0 {
+                rw(a);
+                Refl()
+            } else if b: i = 1 {
+                rw(b);
+                Refl()
+            } else if c: i = 2 {
+                rw(c);
+                Refl()
+            } else {
+                have d: i = 3 := by omega;
+                rw(d);
+                Refl()
+            }
+        }
+
+        theorem recover(
+            { before, after: Cells }, { p: Address }, { x: u32 },
+            h: Written(before, after, p, bytes(x), 4),
+        ): big(after, p, 4) = Some(x.to_nat()) {
+            read_big(after, p, 4, x.to_nat(), BitVec::to_nat_lt_pow(x),
+                λ i less => h.contents(i, less).trans(at(x, i, less)))
+        }
+
+        theorem extract(x: u32, i: ℕ): x.shift_right(8 * i).resize(8) = digit(x.to_nat(), i) {
+            cong_fn(λ n => BitVec::of_nat(n, n := 8), BitVec::to_nat_shift_right(32, x, 8 * i))
+        }
+
+        theorem last(x: u32): x.resize(8) = digit(x.to_nat(), 0) { rw(digit, div_one); Refl() }
+    }
+}

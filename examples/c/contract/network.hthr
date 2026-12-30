@@ -1,0 +1,84 @@
+// Relate two expanded definitions. A program using the local-copy
+// form may call any memcpy with the stated effects. Running the
+// imported copy loop witnesses that at least one result is possible.
+export import self::result;
+export import examples::c::store::put32;
+export import examples::c::store::pack;
+import std::core::option;
+
+namespace C::Contract {
+    struct Put32(q: Input) {
+        proc: Store::Procedure,
+        parsed: Source::read_procedure(q.types, q.name, q.bytes) = Some(proc),
+        same: Store::implementation(proc) = Store::implementation(Imported::sqlite3Put4byte),
+        writes: (space: Store::Space) → (before: Store::Cells) → (p: Store::Address) → (x: u32)
+            → Store::Region(space, p, 4, true) → ∃ after: Store::Cells,
+            Store::BE32::ResultAt(space, before, after, p, x),
+    }
+
+    fn put32(
+        q: Input,
+        proc: Store::Procedure,
+        got: Source::read_procedure(q.types, q.name, q.bytes) = Some(proc),
+        same: Store::implementation(proc) = Store::implementation(Imported::sqlite3Put4byte),
+    ) → Put32(q) {
+        ⟨proc, got, same, Store::BE32::writes⟩
+    }
+
+    fn Input::CopyRun(
+        q: Input,
+        space: Store::Space,
+        id: ℕ,
+        p: Store::Address,
+        x: u32,
+        before, after: Store::Cells,
+    ) → Sort {
+        ∃ plan: Store::WordCopy::Plan, Source::WordCopy::read(q.types, q.name, q.bytes) = Some(plan)
+            ∧ plan.Run(space, id, p, x, before, after)
+    }
+
+    // The bytewise program terminates with a unique store. Every
+    // permitted outcome of the other program agrees at every address,
+    // including cells that were not initialized on entry.
+    struct Together(b: Input, space: Store::Space, id: ℕ, p: Store::Address, x: u32,
+        before, after: Store::Cells) {
+        from_bytes: Store::BE32::ResultAt(space, before, after, p, x),
+        possible: ∃ result: Store::Cells, b.CopyRun(space, id, p, x, before, result),
+        agrees: (result: Store::Cells) → b.CopyRun(space, id, p, x, before, result)
+            → Store::Same(after, result) ∧ Store::big(result, p, 4) = Some(x.to_nat()),
+    }
+
+    struct Network(a, b: Input) {
+        stores: Put32(a),
+        symbol: a.name = b.name,
+        copy: Source::WordCopy::read(b.types, b.name, b.bytes)
+            = Some(Store::WordCopy::network(stores.proc.explicit_static)),
+        both: (space: Store::Space) → (id: ℕ) → space(id) = None
+            → (p: Store::Address) → Store::Region(space, p, 4, true)
+                → (x: u32) → (before: Store::Cells) → ∃ after: Store::Cells,
+            Together(b, space, id, p, x, before, after),
+    }
+
+    theorem network(
+        a, b: Input, first: Put32(a),
+        symbol: a.name = b.name,
+        copy: Source::WordCopy::read(b.types, b.name, b.bytes)
+            = Some(Store::WordCopy::network(first.proc.explicit_static)),
+    ): Network(a, b) {
+        Network::mk(first, symbol, copy, λ space id fresh p room x before => {
+            let storage := first.proc.explicit_static;
+            let plan := Store::WordCopy::network(storage);
+            have ⟨after, wrote⟩ := first.writes(space, before, p, x, room);
+            have ⟨mem, _, ran⟩ := Store::WordCopy::Call::possible(space, id, p, x, before, storage, fresh, room);
+            ⟨after, Together::mk(wrote,
+                ⟨Store::Automatic::leave(before, id, mem), plan, copy, ran⟩,
+                λ result trace => {
+                    have ⟨actual, parsed, run⟩ := trace;
+                    have equal := Option::some_inj(parsed.symm.trans(copy));
+                    rw(equal) in run;
+                    have effect := Store::WordCopy::Call::effect(space, id, p, x, before, storage, room, result, run);
+                    ⟨wrote.written.unique(effect), Store::BE32::recover(effect)⟩
+                })⟩
+        })
+    }
+}

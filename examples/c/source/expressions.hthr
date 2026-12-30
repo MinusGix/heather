@@ -25,7 +25,8 @@ namespace C::Source {
     }
 
     fn word_type(env: Types) → Parser<Text, ℕ> {
-        let direct := symbol(b"unsigned").then(symbol(b"int").optional()).map(λ _ => 32);
+        let byte := symbol(b"char").map(λ _ => 8);
+        let direct := symbol(b"unsigned").then(byte.or(symbol(b"int").optional().map(λ _ => 32)));
         direct.or(Parser::recognize(width(env), "an unsigned type"))
     }
 

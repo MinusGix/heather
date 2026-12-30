@@ -6,16 +6,6 @@ import examples::c::store::replace;
 import bench::programs::find_in_lanes::find_in_lanes;
 
 namespace C::Store {
-    struct Implementation {
-        formals: List<Formal>,
-        scope: Scope,
-        body: Action(scope),
-    }
-
-    fn implementation(p: Procedure) → Implementation {
-        Implementation::mk(Source::types(p.header.params), p.header.scope(), p.body)
-    }
-
     fn Copies → Sort {
         (space: Space) → (before: Cells) → (dst, src: Address) → (n: u64) → (xs: List<u8>) →
             Copy::Valid(space, before, dst, src, n, xs) → ∃ after: Cells,

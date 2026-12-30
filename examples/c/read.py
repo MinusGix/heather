@@ -562,7 +562,8 @@ class Body:
                            for s, f in zip(slots, self.formals))
         locals_ = ", ".join(f'(b"{s["name"]}", {s["bits"]})' for s in slots if s["kind"] == "local")
         header = f"Store::Header::mk([{params}], [{locals_}])"
-        proc = Call("Store::Procedure::mk", (header, stmt))
+        static = "true" if receipt["storage"] == "static" else "false"
+        proc = Call("Store::Procedure::mk", (static, header, stmt))
         return f"    fn Imported::{name} → Store::Procedure {{\n        {proc.render(8)}\n    }}"
 
     def function(self, name, receipt=None, resolve=None, alias=None):

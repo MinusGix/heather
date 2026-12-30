@@ -1,0 +1,56 @@
+// Run the four stores imported from SQLite. Any writable four-byte
+// subrange suffices. It need not be aligned, initialized or at offset 0.
+export import self::network;
+export import self::read;
+export import self::put;
+import std::tactic::ground;
+
+namespace C::Store::BE32 {
+    fn code → Action(Imported::sqlite3Put4byte.header.scope()) { Imported::sqlite3Put4byte.body }
+
+    fn args(dst: Pointer, x: u32) → Arguments(Imported::sqlite3Put4byte.header.scope()) {
+        (Reference::mk(dst, Refl()), x, ())
+    }
+
+    theorem four(
+        space: Space, dst: Pointer, x: u32, before, a, b, c, after: Cells,
+        w0: store(space, before, dst, 0, 0, digit(x.to_nat(), 3)) = Ok(a),
+        w1: store(space, a, dst, 0, 1, digit(x.to_nat(), 2)) = Ok(b),
+        w2: store(space, b, dst, 0, 2, digit(x.to_nat(), 1)) = Ok(c),
+        w3: store(space, c, dst, 0, 3, digit(x.to_nat(), 0)) = Ok(after),
+    ): code.Ends(space, args(dst, x), before, Ok(after)) {
+        have high: x.shift_right(24).resize(8) = digit(x.to_nat(), 3) := extract(x, 3);
+        have mid: x.shift_right(16).resize(8) = digit(x.to_nat(), 2) := extract(x, 2);
+        have low: x.shift_right(8).resize(8) = digit(x.to_nat(), 1) := extract(x, 1);
+        have done: code.run(space, args(dst, x), before, 8) = Cursor::stopped(Ok(after)) :=
+            by ground(code, Imported::sqlite3Put4byte, args, Action::run, Execution::run, Action::start,
+                Action::next, execute, Expr::evaluate, snapshot, high, mid, low, last(x), w0, w1, w2, w3);
+        code.by_execution(space, args(dst, x), before, 8, done)
+    }
+
+    struct ResultAt(space: Space, before, after: Cells, p: Address, x: u32) {
+        ends: (out: Result<Cells, Fault>) → (code.Ends(space, args(Some(p), x), before, out) ↔ out = Ok(after)),
+        written: Written(before, after, p, bytes(x), 4),
+        value: big(after, p, 4) = Some(x.to_nat()),
+    }
+
+    theorem writes(
+        space: Space, before: Cells, p: Address, x: u32,
+        room: Region(space, p, 4, true),
+    ): ∃ after: Cells, ResultAt(space, before, after, p, x) {
+        let v := x.to_nat();
+        let a := put(before, offset(p, 0), digit(v, 3));
+        let b := put(a, offset(p, 1), digit(v, 2));
+        let c := put(b, offset(p, 2), digit(v, 1));
+        let d := put(c, offset(p, 3), digit(v, 0));
+        have ran := four(space, Some(p), x, before, a, b, c, d,
+            write_byte(room, before, 0, 0, by omega, digit(v, 3)),
+            write_byte(room, a, 0, 1, by omega, digit(v, 2)),
+            write_byte(room, b, 0, 2, by omega, digit(v, 1)),
+            write_byte(room, c, 0, 3, by omega, digit(v, 0)));
+        have wrote := empty(before, p, bytes(x)).extend(digit(v, 3), Refl()).extend(digit(v, 2), Refl())
+            .extend(digit(v, 1), Refl()).extend(digit(v, 0), Refl());
+        ⟨d, ResultAt::mk(λ out => ⟨λ other => code.unique(space, args(Some(p), x), before, other, ran),
+            λ same => { rw(same); ran }⟩, wrote, recover(wrote))⟩
+    }
+}

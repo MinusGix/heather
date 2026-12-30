@@ -1,0 +1,68 @@
+// Convert between the standard library's byte swap and the byte-addressed
+// C store. This fact uses no processor or compiler model.
+export import self::network;
+export import std::data::bitvec::bytes;
+import std::data::bitvec::concat;
+import std::data::bitvec::resize;
+import std::core::option;
+
+namespace C::Store::BE32 {
+    theorem higher(n: ℕ, x: BitVec(8 + n)): BitVec::drop_low(8, n, x).to_nat() = x.to_nat() / 256 {
+        let y := x.to_nat();
+        have fits: y < 2 ^ (8 + n) := BitVec::to_nat_lt_pow(x);
+        rw(pow_add) in fits;
+        have rest: y / 256 < 2 ^ n := div_lt_of_lt_mul(y, 256, 2 ^ n, fits);
+        have eq := BitVec::drop_low_byte_of_nat(n, x.to_nat());
+        rw(BitVec::of_nat_to_nat, shr_eq_div) in eq;
+        rw(eq);
+        BitVec::to_nat_of_nat(n, y / 256, rest)
+    }
+
+    theorem little_digit(n: ℕ, x: BitVec(n * 8), i: ℕ, less: i < n):
+        BitVec::bytes_le(n, x).value.get(i) = Some(digit(x.to_nat(), i))
+    {
+        match n generalizing (x, i, less) {
+            0 => false_elim(below_zero(i, less)),
+            k + 1 with (ih) => match i generalizing (less) {
+                0 => {
+                    have lo := BitVec::resize_truncate(8, k * 8, x);
+                    have same: x.resize(8) = digit(x.to_nat(), 0) := { rw(digit, div_one); Refl() };
+                    cong_fn(Some, lo.symm.trans(same))
+                },
+                j + 1 => {
+                    have eq := ih(BitVec::drop_low(8, k * 8, x), j, by omega);
+                    rw(higher) in eq;
+                    rw(next_digit);
+                    eq
+                },
+            },
+        }
+    }
+
+    theorem reversed(x: u32, i: ℕ, h: i < 4):
+        BitVec::bytes_be(4, x).value.get(i) = BitVec::bytes_le(4, x).value.get(3 - i)
+    {
+        if a: i = 0 {
+            rw(a);
+            Refl()
+        } else if b: i = 1 {
+            rw(b);
+            Refl()
+        } else if c: i = 2 {
+            rw(c);
+            Refl()
+        } else {
+            have d: i = 3 := by omega;
+            rw(d);
+            Refl()
+        }
+    }
+
+    theorem swapped(x: u32, i: ℕ, h: i < 4): digit(BitVec::byte_swap(4, x).to_nat(), i) = digit(x.to_nat(), 3 - i) {
+        have eq := little_digit(4, BitVec::byte_swap(4, x), i, h);
+        have swap: BitVec::bytes_le(4, BitVec::byte_swap(4, x)) = BitVec::bytes_be(4, x) :=
+            BitVec::bytes_le_of_bytes_le(4, BitVec::bytes_be(4, x));
+        rw(swap, reversed(x, i, h)) in eq;
+        Option::some_inj(eq.symm.trans(little_digit(4, x, 3 - i, by omega)))
+    }
+}

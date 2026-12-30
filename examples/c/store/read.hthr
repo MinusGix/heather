@@ -37,8 +37,21 @@ namespace C::Store {
     fn Header::scope(h: Header) → Scope { h.names().scope() }
 
     struct Procedure {
+        explicit_static: Bool,
         header: Header,
         body: Action(header.scope()),
+    }
+
+    // The execution of a selected procedure depends on its qualifiers,
+    // typed scope and action. Linkage and local names stay in Procedure.
+    struct Implementation {
+        formals: List<Formal>,
+        scope: Scope,
+        body: Action(scope),
+    }
+
+    fn implementation(p: Procedure) → Implementation {
+        Implementation::mk(Source::types(p.header.params), p.header.scope(), p.body)
     }
 }
 
@@ -46,7 +59,8 @@ namespace C::Source {
     fn formal(env: Types) → Parser<Text, Text × Store::Formal> {
         let pointer: Parser<Text, Store::Formal> := {
             let ro <- symbol(b"const").optional();
-            let _ <- Parser::one_of(λ t => width(env, t) == Some(8), "a byte type");
+            let w <- word_type(env);
+            let _ <- if w == 8 { Parser::pure(()) } else { Parser::fail("a byte type") };
             let _ <- symbol(b"*");
             let restrict_ <- symbol(b"restrict").optional();
             Parser::pure(Store::Formal::pointer(ro.is_some(), restrict_.is_some()))
@@ -56,11 +70,12 @@ namespace C::Source {
         Parser::pure((id, ty))
     }
 
-    fn procedure(env: Types) → Parser<Text, Text × List<Text × Store::Formal> × Command> {
+    fn procedure(env: Types) → Parser<Text, Bool × Text × List<Text × Store::Formal> × Command> {
+        let storage <- symbol(b"static").optional();
         let id <- symbol(b"void").then(name(env));
         let args <- grouped(formal(env).separated(symbol(b",")));
         let body <- compound(env, command(env));
-        Parser::pure((id, args, body))
+        Parser::pure((storage.is_some(), id, args, body))
     }
 
     fn Command::action(c: Command, h: Store::Header) → List<Text> → Option<Store::Action(h.scope())> {
@@ -127,12 +142,12 @@ namespace C::Source {
             Ok(ts) => match procedure(env).whole(ts) {
                 Err(_) => None,
                 Ok(p) => {
-                    let (name_, params, body) := p;
+                    let (explicit_static, name_, params, body) := p;
                     let h := Store::Header::mk(params, body.slots());
                     let ids := params.map(λ p => p.fst) ++ h.locals.map(λ p => p.fst);
                     <- Option::guard(name_ == id && distinct(ids));
                     let code <- body.action(h, []);
-                    Some(Store::Procedure::mk(h, code))
+                    Some(Store::Procedure::mk(explicit_static, h, code))
                 },
             },
         }

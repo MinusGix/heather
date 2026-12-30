@@ -633,6 +633,33 @@ length locate(const octet *start, length end, octet key) {
     require(good["status"] == "import checked" and bad["status"] == "unchecked" and "checked" not in bad, bad)
     print("Renamed search proved. Opposite comparison imported but failed the behavior check.", flush=True)
 
+    # Check a real source load and prove the imported body, independently
+    # of our SQLite checkout. Both last-store choices are well typed.
+    emit = tmp / "packet.c"
+    packet = """typedef unsigned char octet;
+typedef unsigned int word;
+static void encode(unsigned char *out, word number) {
+    out[0] = (octet)(number >> 24);
+    out[1] = (octet)(number >> 16);
+    out[2] = (octet)(number >> 8);
+    out[3] = (octet)number;
+}
+"""
+    emit.write_text(packet)
+    data = prove(tmp, emit, "encode", "write_be32")
+    require(data["typedefs"] == {"word": 32, "octet": 8}, data)
+    emit.write_text(packet.replace("out[3]", "out[2]"))
+    cmd = [sys.executable, HERE / "read.py", emit, "encode", "--load"]
+    imported, refused = tmp / "repeat", tmp / "repeat_proof"
+    subprocess.run([*cmd, imported], check=True)
+    run = subprocess.run([*cmd, refused, "--prove-as", "write_be32"], text=True, capture_output=True)
+    require(run.returncode == 1 and "Contract::put32(" in run.stderr and
+            "Could not prove write_be32" in run.stderr, run.stderr)
+    good, bad = [json.loads((folder / "receipt.json").read_text()) for folder in (imported, refused)]
+    require(good["definition_sha256"] == bad["definition_sha256"], bad)
+    require(good["status"] == "import checked" and bad["status"] == "unchecked" and "checked" not in bad, bad)
+    print("Renamed word writer proved. Repeated index imported but failed the behavior check.", flush=True)
+
 
 def contracts(tmp, opt):
     for name in (*NAMES, *ALIASES, "copy_bytes"):

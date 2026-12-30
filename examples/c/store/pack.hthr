@@ -1,0 +1,78 @@
+// Semantics of one local word followed by memcpy. The targets in
+// this experiment give uint32_t four little-endian, padding-free bytes.
+// The local allocation is distinct even when p is unaligned.
+export import self::word_copy;
+export import self::automatic;
+export import self::swap;
+import std::core::option;
+
+namespace C::Store::WordCopy {
+    fn Init::apply(op: Init, x: u32) → u32 {
+        match op {
+            plain => x,
+            swap => BitVec::byte_swap(4, x),
+        }
+    }
+
+    fn local(id: ℕ, before: Cells, val: u32) → Cells {
+        assign(before, Automatic::base(id), 4, val)
+    }
+
+    namespace Plan(plan: Plan) {
+        fn Run(space: Space, id: ℕ, p: Address, x: u32, before, after: Cells) → Sort {
+            space(id) = None
+                ∧ 0 < plan.count
+                ∧ plan.count <= 4
+                ∧ (∃ final: Cells, Copy::Copies(Automatic::enter(space, id, 4), local(id, before, plan.init.apply(x)),
+                    final, p, Automatic::base(id), BitVec::of_nat(plan.count))
+                    ∧ after = Automatic::leave(before, id, final))
+        }
+    }
+
+    fn network(storage: Bool) → Plan { Plan::mk(storage, Init::swap, 4) }
+
+    fn start(id: ℕ, before: Cells, x: u32) → Cells { local(id, before, BitVec::byte_swap(4, x)) }
+
+    theorem initialized(id: ℕ, before: Cells, x: u32):
+        Contains(start(id, before, x), Automatic::base(id), BE32::bytes(x), 4)
+    {
+        λ i h => {
+            have cell := placed(before, Automatic::base(id), 4, BitVec::byte_swap(4, x), i, h);
+            cell.trans(cong_fn(Some, BE32::swapped(x, i, h))).trans(BE32::at(x, i, h).symm)
+        }
+    }
+
+    namespace Call(space: Space, id: ℕ, p: Address, x: u32, before: Cells) {
+        theorem valid(fresh: space(id) = None, room: Region(space, p, 4, true)):
+            Copy::Valid(Automatic::enter(space, id, 4), start(id, before, x), p, Automatic::base(id), 4, BE32::bytes(x))
+        {
+            Automatic::valid(n := 4, room, fresh, le_refl(4), initialized(id, before, x))
+        }
+
+        // The previously imported copy loop is one possible implementation
+        // of these effects. An arbitrary conforming memcpy is covered below.
+        theorem possible(storage: Bool, fresh: space(id) = None, room: Region(space, p, 4, true)): ∃ mem: Cells,
+            Copy::Call::Ends(Automatic::enter(space, id, 4), Some(p), Some(Automatic::base(id)), 4,
+                start(id, before, x), mem)
+                ∧ network(storage).Run(space, id, p, x, before, Automatic::leave(before, id, mem))
+        {
+            have input := valid(space, id, p, x, before, fresh, room);
+            have ⟨mem, ran, wrote, kept⟩ := input.copies;
+            ⟨mem, ran, fresh, by omega, by omega, mem, ⟨BE32::bytes(x), input, wrote⟩, Refl()⟩
+        }
+
+        theorem effect(
+            storage: Bool,
+            room: Region(space, p, 4, true),
+            after: Cells,
+            ran: network(storage).Run(space, id, p, x, before, after),
+        ): Written(before, after, p, BE32::bytes(x), 4) {
+            have ⟨fresh, _, _, mem, copy, result⟩ := ran;
+            have input := valid(space, id, p, x, before, fresh, room);
+            have wrote := Copy::effects(input, copy);
+            rw(result);
+            Automatic::returned(Automatic::separate(room, fresh),
+                untouched(before, Automatic::base(id), 4, BitVec::byte_swap(4, x)), wrote)
+        }
+    }
+}

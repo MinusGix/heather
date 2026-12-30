@@ -1,0 +1,103 @@
+// A second procedure form, common in unaligned stores. Read a
+// declaration of an automatic uint32, then a copy from its address.
+// Keep the initializer and count. Removing bswap or copying only a
+// prefix must change the program returned by this reader.
+export import self::read;
+import std::core::option;
+import std::core::result;
+
+namespace C::Store::WordCopy {
+    inductive Init {
+        plain,
+        swap,
+    }
+
+    struct Plan {
+        explicit_static: Bool,
+        init: Init,
+        count: ℕ,
+    }
+}
+
+namespace C::Source::WordCopy {
+    fn init(v: Text, expr: Rhs) → Option<Store::WordCopy::Init> {
+        match expr {
+            pure(raw) => match raw {
+                variable(id) => if v == id { Some(Store::WordCopy::Init::plain) } else { None },
+                _ => None,
+            },
+            invoke(builtin, args) => {
+                <- Option::guard(builtin == b"__builtin_bswap32");
+                match args {
+                    [arg] => match arg {
+                        variable(id) => if v == id { Some(Store::WordCopy::Init::swap) } else { None },
+                        _ => None,
+                    },
+                    _ => None,
+                }
+            },
+        }
+    }
+
+    fn analyze(
+        expected, id: Text,
+        args: List<Text × Store::Formal>,
+        declared: Command,
+        to, from: Text,
+        length: Raw,
+        storage: Bool,
+    ) → Option<Store::WordCopy::Plan> {
+        <- Option::guard(expected == id);
+        match args {
+            [dest, input] => {
+                let (p, ptr) := dest;
+                let (v, kind) := input;
+                let output: Bool := match ptr {
+                    pointer(ro, restricted) => ! ro && ! restricted,
+                    _ => false,
+                };
+                let input32: Bool := match kind {
+                    word(w) => w == 32,
+                    _ => false,
+                };
+                <- Option::guard((p == to) && output && input32);
+                match declared {
+                    declare(w, x, expr) => {
+                        <- Option::guard((w == 32) && (x == from)
+                            && distinct([id, p, v, x, b"memcpy", b"__builtin_bswap32"]));
+                        let op <- init(v, expr);
+                        match length {
+                            number(_, _, count) => Some(Store::WordCopy::Plan::mk(storage, op, count)),
+                            _ => None,
+                        }
+                    },
+                    _ => None,
+                }
+            },
+            _ => None,
+        }
+    }
+
+    fn parser(env: Types, expected: Text) → Parser<Text, Option<Store::WordCopy::Plan>> {
+        let storage <- symbol(b"static").optional();
+        let id <- symbol(b"void").then(name(env));
+        let args <- grouped(formal(env).separated(symbol(b",")));
+        let local <- symbol(b"{").then(declaration(env));
+        let _ <- symbol(b"memcpy").then(symbol(b"("));
+        let to <- name(env).before(symbol(b","));
+        let from <- symbol(b"&").then(name(env)).before(symbol(b","));
+        let n <- Parser::recognize(integer, "a nonnegative integer");
+        let _ <- symbol(b")").then(symbol(b";")).then(symbol(b"}"));
+        Parser::pure(analyze(expected, id, args, local, to, from, n, storage.is_some()))
+    }
+
+    fn read(env: Types, id, input: Text) → Option<Store::WordCopy::Plan> {
+        match tokens.whole(input) {
+            Err(_) => None,
+            Ok(ts) => match parser(env, id).whole(ts) {
+                Err(_) => None,
+                Ok(plan) => plan,
+            },
+        }
+    }
+}

@@ -4,6 +4,7 @@ import examples::c::store::read;
 namespace C {
     fn Imported::copy_bytes → Store::Procedure {
         Store::Procedure::mk(
+            false,
             Store::Header::mk([(b"to", Store::Formal::pointer(false, true)), (b"from", Store::Formal::pointer(true, true)), (b"n", Store::Formal::word(64))], [(b"i", 64)]),
             Store::Action::seq(
                 Store::Action::set(64, HList::In::of_get(0), Expr::convert(32, 64, Expr::literal(32, 0))),

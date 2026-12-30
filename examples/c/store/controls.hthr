@@ -15,6 +15,7 @@ namespace C::Store::Controls {
     // Unlike copy_bytes, this function allows overlapping reads and writes.
     fn plain → Procedure {
         Procedure::mk(
+            false,
             Header::mk([(b"to", Formal::pointer(false, false)), (b"from", Formal::pointer(true, false)),
                 (b"n", Formal::word(64))], [(b"i", 64)]),
             Copy::code,

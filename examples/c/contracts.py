@@ -29,6 +29,7 @@ CONTRACTS = {
     "compressBound_z": Contract("zlib", "Saturates", "saturates"),
     "compressBound": Contract("zlib", "LP64", "wide"),
     "copy_bytes": Contract("memory", "Copy", "copy", "procedure"),
+    "write_be32": Contract("network", "Put32", "put32", "procedure"),
     "copy_find": Contract("memory", "ReadBack", "read_back", "driver"),
 }
 
@@ -60,7 +61,7 @@ def verification(key, target, detail):
         hypotheses += ", Parsed::compressBound_z, Refl()"
         if target in ("windows", "mingw"):
             rule = Contract("zlib", "LLP64", "narrow")
-    elif key == "copy_bytes":
+    elif key in ("copy_bytes", "write_be32"):
         hypotheses = f"Imported::{name}, Parsed::{name}, Refl()"
     statement = f"Contract::{rule.statement}({inputs})"
     detail["contract"] = {"name": key, "statement": statement,

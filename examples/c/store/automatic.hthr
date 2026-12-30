@@ -1,0 +1,91 @@
+// An automatic scalar has its own allocation identity. Its bytes are
+// visible to the copy, but not to the caller on return. No other
+// allocation changes size or permissions in this scope.
+export import self::copy;
+export import self::assign;
+import std::core::option;
+import std::tactic::ground;
+
+namespace C::Store {
+    namespace Copy {
+        // Only the effects on a nonempty, initialized, disjoint byte
+        // range are modeled. The caller ignores memcpy's result.
+        fn Copies(space: Space, before, after: Cells, dst, src: Address, n: u64) → Sort {
+            ∃ xs: List<u8>, Valid(space, before, dst, src, n, xs)
+                ∧ Written(before, after, dst, xs, n.to_nat())
+        }
+
+        theorem effects(
+            { space: Space }, { before, after: Cells }, { dst, src: Address }, { n: u64 }, { xs: List<u8> },
+            input: Valid(space, before, dst, src, n, xs),
+            call: Copies(space, before, after, dst, src, n),
+        ): Written(before, after, dst, xs, n.to_nat()) {
+            have ⟨ys, other, wrote⟩ := call;
+            ⟨λ i hi => wrote.contents(i, hi).trans(other.values(i, hi).symm).trans(input.values(i, hi)),
+                wrote.frame⟩
+        }
+    }
+
+    namespace Automatic {
+        fn base(id: ℕ) → Address { (id, 0) }
+
+        fn enter(space: Space, id: ℕ, n: u64) → Space {
+            λ k => if k = id { Some(Block::mk(n, true)) } else { space(k) }
+        }
+
+        fn leave(before: Cells, id: ℕ, final: Cells) → Cells {
+            λ q => if q.fst = id { before(q) } else { final(q) }
+        }
+
+        theorem separate(
+            { space: Space }, { p: Address }, { n: ℕ }, { id: ℕ },
+            to: Region(space, p, n, true),
+            fresh: space(id) = None,
+        ): p.fst ≠ id {
+            λ same => {
+                have live := to.live;
+                rw(same, fresh) in live;
+                by ground(live)
+            }
+        }
+
+        theorem valid(
+            { space: Space }, { before: Cells }, { p: Address }, { n: u64 }, { id: ℕ }, { xs: List<u8> },
+            to: Region(space, p, n.to_nat(), true),
+            fresh: space(id) = None,
+            fits: n.to_nat() <= xs.len(),
+            values: Contains(before, base(id), xs, n.to_nat()),
+        ): Copy::Valid(enter(space, id, n), before, p, base(id), n, xs) {
+            have apart := separate(to, fresh);
+            have src: Region(enter(space, id, n), base(id), n.to_nat(), false) :=
+                ⟨Block::mk(n, true), Condition::taken(Refl(id)), by omega, Refl()⟩;
+            have dst: Region(enter(space, id, n), p, n.to_nat(), true) :=
+                ⟨to.block, Eq::trans(Condition::skipped(apart), to.live), to.fits, to.permitted⟩;
+            ⟨src, dst, disjoint(base(id), p, n.to_nat(), Inl(λ eq => apart(eq.symm))), fits, values⟩
+        }
+
+        theorem returned(
+            { before, init, final: Cells }, { p: Address }, { n, id: ℕ }, { xs: List<u8> },
+            apart: p.fst ≠ id,
+            local: Framed(before, init, base(id), n),
+            wrote: Written(init, final, p, xs, n),
+        ): Written(before, leave(before, id, final), p, xs, n) {
+            ⟨
+                λ i less => {
+                    have other: offset(p, i).fst ≠ id := apart;
+                    have kept: leave(before, id, final)(offset(p, i)) = final(offset(p, i)) :=
+                        Condition::skipped(other);
+                    kept.trans(wrote.contents(i, less))
+                },
+                λ q away => if same: q.fst = id {
+                    have gone: leave(before, id, final)(q) = before(q) := Condition::taken(same);
+                    gone
+                } else {
+                    have kept: leave(before, id, final)(q) = final(q) := Condition::skipped(same);
+                    have other: Outside(base(id), n, q) := λ i _ eq => same(cong_fn(λ (r: Address) => r.fst, eq));
+                    kept.trans(wrote.frame(q, away)).trans(local(q, other))
+                },
+            ⟩
+        }
+    }
+}
