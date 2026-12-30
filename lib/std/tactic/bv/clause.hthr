@@ -81,7 +81,7 @@ namespace BvDecide {
     theorem power_word_next(m, v: ℕ): PowerWord(Succ(m), Succ(v)) = BCons(m, false, PowerWord(m, v)) {
         let d := doubled_digits(2 ^ v);
         let e := pow_two_succ_add(v);
-        cong_fn(λ (x: ℕ) => BitVec::of_nat(x, n := Succ(m)), e).trans(cong_args(BCons(m), d.left, cong_fn(λ (x: ℕ) => BitVec::of_nat(x, n := m), d.right)))
+        cong_fn(λ (x: ℕ) => BitVec::of_nat(x, n := Succ(m)), e).trans(BitVec::of_nat_cons(m, 2 ^ v + 2 ^ v).trans(cong_args(BCons(m), d.left, cong_fn(λ (x: ℕ) => BitVec::of_nat(x, n := m), d.right))))
     }
 
     theorem power_word_has(v: ℕ): (m: ℕ) → v < m → PowerWord(m, v).bit_at(v) {

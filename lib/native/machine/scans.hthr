@@ -209,7 +209,7 @@ namespace Native {
         { n: ℕ }, b: Bool, x: BitVec(n), r: ℕ,
         h: Highest(x.to_nat(), r),
     ): Highest(BCons(n, b, x).to_nat(), Succ(r)) {
-        (doubled_low(_, _, _, _, h.fst, pow_two_succ_add(r)), doubled_high(_, _, _, _, of_bit_le_one(b), h.snd, pow_two_succ_add(Succ(r))))
+        eq_subst_r(λ (v: ℕ) => Highest(v, Succ(r)), BitVec::to_nat_cons(b, x), (doubled_low(_, _, _, _, h.fst, pow_two_succ_add(r)), doubled_high(_, _, _, _, of_bit_le_one(b), h.snd, pow_two_succ_add(Succ(r)))))
     }
 
     theorem lowest_digit(
@@ -219,7 +219,7 @@ namespace Native {
     ): Highest(BCons(n, b, x).to_nat(), r) {
         match b {
             true =>
-                eq_subst_l(λ (r: ℕ) => Highest((x.to_nat() + x.to_nat()) + 1, r), succ_inj(_, _, h), eq_subst_l(λ (k: ℕ) => Highest((k + k) + 1, 0), empty, (le_refl(1), le_refl(2)))),
+                eq_subst_r(λ (v: ℕ) => Highest(v, r), BitVec::to_nat_cons(true, x), eq_subst_l(λ (r: ℕ) => Highest((x.to_nat() + x.to_nat()) + 1, r), succ_inj(_, _, h), eq_subst_l(λ (k: ℕ) => Highest((k + k) + 1, 0), empty, (le_refl(1), le_refl(2))))),
             false => false_elim(succ_ne_zero(r, h)),
         }
     }

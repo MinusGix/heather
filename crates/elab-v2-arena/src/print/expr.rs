@@ -881,11 +881,12 @@ impl<'a> Printer<'a> {
     }
 
     /// Whether this is a call of something without a name, as the lemmas of
-    /// `omega` are.
+    /// `omega` and lifted `#proof/` theorems are.
     pub(crate) fn is_nameless(&mut self, mut t: E) -> bool {
         while let Lam(_, body) | MkSquash(_, body) = self.a.get(t) { t = body; }
         match self.a.head_of(t) {
-            Global(id, _) => self.name(id).is_none() && self.m.arith_op(id).is_none() && self.m.projection(id).is_none(),
+            Global(id, _) => self.m.lifted_name(id).is_some()
+                || (self.name(id).is_none() && self.m.arith_op(id).is_none() && self.m.projection(id).is_none()),
             Meta(_) => true,
             _ => false,
         }

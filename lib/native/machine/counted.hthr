@@ -106,7 +106,7 @@ namespace Native {
 
     // ## Zeros below the lowest one
 
-    theorem some_half(t: ℕ, h: 1 <= (t + t) + 0): 1 <= t { by omega }
+    theorem some_half(t: ℕ, h: 1 <= t * 2): 1 <= t { by omega }
 
     theorem trailing_longer({ n: ℕ }, x: BitVec(n), m: ℕ, y: BitVec(m)):
         1 <= x.to_nat() → x.concat(y).trailing_zeros() = x.trailing_zeros()

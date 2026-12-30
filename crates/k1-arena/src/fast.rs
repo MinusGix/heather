@@ -115,6 +115,14 @@ impl Arena {
     }
 }
 
+/// How a fast operation packs its answers: a pair constructor with two parity
+/// tags (or a remainder), or two tagged constructors taking the quotient alone.
+#[derive(Clone, Copy)]
+pub(super) enum Parts {
+    Pair(V, [T; 2]),
+    Tagged([V; 2]),
+}
+
 impl Checker<'_> {
     pub(super) fn call(&mut self, f: E, xs: &[E]) -> Result<E> {
         xs.iter().try_fold(f, |f, &x| self.db.make(App, &[f, x]))
@@ -174,26 +182,46 @@ impl Checker<'_> {
             }
             return Err(Error::Mismatch);
         }
-        let (pack, bits) = self.parts(id, op)?;
-        let made = self.head_of(pack);
-        let pack = self.quote(pack)?;
+        let parts = self.parts(id, op)?;
         if op == Op::Digit {
-            // digit 0 = (0, no), and digit (Succ n) = s (digit n), where
-            // s (q, no) = (q, yes) and s (q, yes) = (Succ q, no).
+            // digit 0 = even 0, and digit (Succ n) = s (digit n), where
+            // s (even q) = odd q and s (odd q) = even (Succ q).
             let ([n, q], [sn, sq]) = ([v[0], v[1]], [next[0], next[1]]);
-            let [no, yes] = [self.quote_delayed(bits[0])?, self.quote_delayed(bits[1])?];
-            let (l, r) = (self.call(f, &[zero])?, self.call(pack, &[zero, no])?);
-            self.agree(l, r)?;
+            let (base, even, odd, next_even) = match parts {
+                Parts::Pair(pack, bits) => {
+                    let pack = self.quote(pack)?;
+                    let [no, yes] = [self.quote_delayed(bits[0])?, self.quote_delayed(bits[1])?];
+                    (
+                        self.call(pack, &[zero, no])?,
+                        self.call(pack, &[q, no])?,
+                        self.call(pack, &[q, yes])?,
+                        self.call(pack, &[sq, no])?,
+                    )
+                }
+                Parts::Tagged([e, o]) => {
+                    let (e, o) = (self.quote(e)?, self.quote(o)?);
+                    (
+                        self.call(e, &[zero])?,
+                        self.call(e, &[q])?,
+                        self.call(o, &[q])?,
+                        self.call(e, &[sq])?,
+                    )
+                }
+            };
+            let l = self.call(f, &[zero])?;
+            self.agree(l, base)?;
             let last = self.call(f, &[n])?;
             let s = self.step_of(last, n)?;
             let (l, r) = (self.call(f, &[sn])?, self.call(s, &[last])?);
             self.agree(l, r)?;
-            let (even, odd) = (self.call(pack, &[q, no])?, self.call(pack, &[q, yes])?);
             let l = self.call(s, &[even])?;
             self.agree(l, odd)?;
-            let (l, r) = (self.call(s, &[odd])?, self.call(pack, &[sq, no])?);
-            return self.agree(l, r);
+            let l = self.call(s, &[odd])?;
+            return self.agree(l, next_even);
         }
+        let Parts::Pair(pack, _) = parts else { return Err(Error::Mismatch) };
+        let made = self.head_of(pack);
+        let pack = self.quote(pack)?;
         // divmod 0 d = (0, 0), and divmod (Succ n) 0 = (0, Succ n).
         let ([n, p, q, r], [sn, sp, sq, sr]) = ([v[0], v[1], v[2], v[3]], [next[0], next[1], next[2], next[3]]);
         let (l, e) = (self.call(f, &[zero, p])?, self.call(pack, &[zero, zero])?);
@@ -247,7 +275,7 @@ impl Checker<'_> {
     }
     /// What answers are packed with, and the two parities for `digit`: read
     /// off the definition at 0 and 1, without the shortcut.
-    pub(super) fn parts(&mut self, id: u32, op: Op) -> Result<(V, [T; 2])> {
+    pub(super) fn parts(&mut self, id: u32, op: Op) -> Result<Parts> {
         if let Some(&parts) = self.vm.parts.get(&id) { return Ok(parts); }
         if self.vm.chain == CHAIN { return Err(Error::Depth); }
         self.vm.chain += 1;
@@ -257,7 +285,7 @@ impl Checker<'_> {
         self.vm.parts.insert(id, parts);
         Ok(parts)
     }
-    fn read_parts(&mut self, id: u32, op: Op) -> Result<(V, [T; 2])> {
+    fn read_parts(&mut self, id: u32, op: Op) -> Result<Parts> {
         let body = self.db.prefix[id as usize].body.ok_or(Error::InvalidBlock)?;
         let mut found = vec![];
         for n in 0..2 {
@@ -266,10 +294,13 @@ impl Checker<'_> {
             for x in [n, n].into_iter().take(op.arity()) { t = self.vm.apply(t, x)?; }
             let v = self.force(t)?;
             let Val::App { f, x, .. } = self.vm.val(v) else { return Err(Error::Mismatch) };
-            let Val::App { f: pack, .. } = self.vm.val(f) else { return Err(Error::Mismatch) };
-            found.push((pack, x));
+            found.push((f, x));
         }
-        Ok((found[0].0, [found[0].1, found[1].1]))
+        if op == Op::Digit && self.head_of(found[0].0) != self.head_of(found[1].0) {
+            return Ok(Parts::Tagged([found[0].0, found[1].0]));
+        }
+        let Val::App { f: pack, .. } = self.vm.val(found[0].0) else { return Err(Error::Mismatch) };
+        Ok(Parts::Pair(pack, [found[0].1, found[1].1]))
     }
 
     /// `a` to the power `n`, which isn't 0, by squaring.
@@ -291,15 +322,24 @@ impl Checker<'_> {
             let n = if op == Op::Mul { self.times(a, b)? } else { self.power(a, b)? };
             return Ok(State::Return(self.vm.value(Val::Lit(n))?));
         }
-        let (pack, bits) = self.parts(id, op)?;
+        let parts = self.parts(id, op)?;
         let (q, r) = self.divide(a, if op == Op::Digit { Num::Small(2) } else { b })?;
         let q = self.vm.done(Val::Lit(q))?;
-        let r = match op {
-            Op::Digit => bits[usize::from(r != ZERO)],
-            _ => self.vm.done(Val::Lit(r))?,
-        };
-        stack.push(Frame::Arg(r));
-        stack.push(Frame::Arg(q));
-        Ok(State::Return(pack))
+        match parts {
+            Parts::Tagged(tags) if op == Op::Digit => {
+                stack.push(Frame::Arg(q));
+                Ok(State::Return(tags[usize::from(r != ZERO)]))
+            }
+            Parts::Pair(pack, bits) => {
+                let r = match op {
+                    Op::Digit => bits[usize::from(r != ZERO)],
+                    _ => self.vm.done(Val::Lit(r))?,
+                };
+                stack.push(Frame::Arg(r));
+                stack.push(Frame::Arg(q));
+                Ok(State::Return(pack))
+            }
+            Parts::Tagged(_) => Err(Error::InvalidBlock),
+        }
     }
 }

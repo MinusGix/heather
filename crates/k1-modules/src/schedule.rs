@@ -212,8 +212,9 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>, folders: &Fol
                         .unwrap_or_else(|_| Err(invalid((name, "worker panic"))));
                     let outcome = outcome.map_err(|e| {
                         let _phase = trace::phase("find every error");
+                        let storage = e.get_ref().is_some_and(|e| e.downcast_ref::<Refusal>().is_some_and(|r| r.storage));
                         let found = || editor::every_error(name, project, done, project.0[name].entry).ok();
-                        let found = if every { panic::catch_unwind(panic::AssertUnwindSafe(found)).ok().flatten() } else { None };
+                        let found = if every && !storage { panic::catch_unwind(panic::AssertUnwindSafe(found)).ok().flatten() } else { None };
                         (e, found)
                     });
                     drop((job, busy));
@@ -246,8 +247,8 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>, folders: &Fol
             match failed.remove(&i) {
                 Some((_, Some(found))) if !found.errors.is_empty() => all.add(&file.label, file.source, &found),
                 Some((e, found)) => {
-                    // That search goes over the module on one thread.
-                    let alone = found.is_some() && e.get_ref().is_some_and(|e| e.is::<Refusal>());
+                    // That search goes over the module on one thread, and does not encode segments for storage.
+                    let alone = found.is_some() && e.get_ref().is_some_and(|e| e.downcast_ref::<Refusal>().is_some_and(|r| !r.storage));
                     all.join(Failures::one(&file.label, render(name, e, project).to_string(), alone))
                 }
                 None if graph.offers[i].is_none() => all.wait(&file.label),
