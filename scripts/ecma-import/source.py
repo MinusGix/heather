@@ -12,7 +12,7 @@ import element_table
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "e594a9d767099df835855fea3d62ce18632be80376940fe532d00d175c8e8406"
+SNAPSHOT_SHA256 = "a780dc86bec9001031214bbb85f091523a8bf0cf22286385ca45f0d08e8ec990"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -286,6 +286,41 @@ for verb in ("get", "set"):
         VIEW_METHODS["sec-" + name.lower()] = f"{name} ( {args} )"
 VIEW_HEADERS = VIEW_RECORDS | VIEW_ACCESSORS | VIEW_VALUES | VIEW_METHODS
 
+TYPED_WITNESS = DIRECTORY / "typed_witness.hthr"
+TYPED_GETTERS = DIRECTORY / "typed_getters.hthr"
+TYPED_RECORD = "sec-maketypedarraywithbufferwitnessrecord"
+TYPED_OUT = "sec-istypedarrayoutofbounds"
+TYPED_LENGTH = "sec-typedarraylength"
+TYPED_BYTES = "sec-typedarraybytelength"
+ANY_VIEW_OUT = "sec-isarraybufferviewoutofbounds"
+TYPED_OFFSET = "sec-get-%typedarray%.prototype.byteoffset"
+TYPED_SIZE = "sec-get-%typedarray%.prototype.bytelength"
+TYPED_COUNT = "sec-get-%typedarray%.prototype.length"
+TYPED_BUFFER = "sec-get-%typedarray%.prototype.buffer"
+LOCAL_SIZE = "sec-get-arraybuffer.prototype.bytelength"
+SHARED_SIZE = "sec-get-sharedarraybuffer.prototype.bytelength"
+IS_VIEW = "sec-arraybuffer.isview"
+WITNESS_ARG = "( _taRecord_: a TypedArray With Buffer Witness Record, )"
+TYPED_RECORDS = {
+    TYPED_RECORD: ("MakeTypedArrayWithBufferWitnessRecord ( _obj_: a TypedArray, _order_: ~seq-cst~ or ~unordered~, "
+                   "): a TypedArray With Buffer Witness Record"),
+    TYPED_OUT: f"IsTypedArrayOutOfBounds {WITNESS_ARG}: a Boolean",
+    TYPED_LENGTH: f"TypedArrayLength {WITNESS_ARG}: a non-negative integer",
+    TYPED_BYTES: f"TypedArrayByteLength {WITNESS_ARG}: a non-negative integer",
+}
+TYPED_ACCESSORS = {
+    TYPED_OFFSET: "get %TypedArray%.prototype.byteOffset",
+    TYPED_SIZE: "get %TypedArray%.prototype.byteLength",
+    TYPED_COUNT: "get %TypedArray%.prototype.length",
+    TYPED_BUFFER: "get %TypedArray%.prototype.buffer",
+    LOCAL_SIZE: "get ArrayBuffer.prototype.byteLength",
+    SHARED_SIZE: "get SharedArrayBuffer.prototype.byteLength",
+}
+TYPED_VIEWS = TYPED_RECORDS | TYPED_ACCESSORS | {
+    ANY_VIEW_OUT: "IsArrayBufferViewOutOfBounds ( _O_: a TypedArray or a DataView, ): a Boolean",
+    IS_VIEW: "ArrayBuffer.isView ( _arg_ )",
+}
+
 BUFFER_TABLE = {k: BUFFER_HEADERS[k] for k in (SHARED_READ, BUFFER_GET, BUFFER_SET)}
 ELEMENT_TABLE_USERS = ELEMENT_HEADERS | RAW_HEADERS | BUFFER_TABLE | VIEW_VALUES | VIEW_METHODS
 
@@ -513,6 +548,7 @@ HEADERS = {
     **RAW_HEADERS,
     **BUFFER_HEADERS,
     **VIEW_HEADERS,
+    **TYPED_VIEWS,
     **FORMAT_HEADERS,
     **WIDTH_HEADERS,
     **ARITHMETIC_HEADERS,

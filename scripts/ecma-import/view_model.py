@@ -12,12 +12,17 @@ NAME = "(" + PARAMETER.pattern + ")"
 
 
 class ViewReader(Reader):
+    kind = "DataView"
+    length_slot = "ByteLength"
+    record_parameter = "viewRecord"
+
     def __init__(self, rule, earlier):
         super().__init__(rule)
         self.rule = rule
         self.earlier = earlier
         self.types = {}
         self.refinement = self.converted = None
+        self.arm_types = {}
 
     def param(self, name):
         return self.names[f"_{name}_"]
@@ -34,12 +39,15 @@ class ViewReader(Reader):
         length = self.bind("~detached~", 1)
         self.expect("Else,")
         self.expect(f"Let {length} be ArrayBufferByteLength({buffer}, {order}).", 1)
-        self.expect("Return the DataView With Buffer Witness Record "
+        self.expect(f"Return the {self.kind} With Buffer Witness Record "
                     f"{{ [[Object]]: {view}, [[CachedBufferByteLength]]: {length} }}.")
 
+    def explicit_end(self, view, start, end):
+        self.expect(f"Let {end} be {start} + {view}.[[ByteLength]].", 1)
+
     def bounds(self):
-        record = self.param("viewRecord")
-        view = self.typed(f"{record}.[[Object]]", "DataView")
+        record = self.param(self.record_parameter)
+        view = self.typed(f"{record}.[[Object]]", self.kind)
         size = self.bind(f"{record}.[[CachedBufferByteLength]]")
         detached = f"IsDetachedBuffer({view}.[[ViewedArrayBuffer]])"
         if self.earlier:
@@ -51,15 +59,15 @@ class ViewReader(Reader):
             self.expect("Return *true*.", 1)
             self.expect(f"Assert: {size} is a non-negative integer.")
         start = self.bind(f"{view}.[[ByteOffset]]")
-        self.expect(f"If {view}.[[ByteLength]] is ~auto~, then")
+        self.expect(f"If {view}.[[{self.length_slot}]] is ~auto~, then")
         end = self.bind(size, 1)
         self.expect("Else,")
-        self.expect(f"Let {end} be {start} + {view}.[[ByteLength]].", 1)
+        self.explicit_end(view, start, end)
         if not self.earlier:
-            self.expect(f"NOTE: A 0-length DataView whose [[ByteOffset]] is {size} is not considered out-of-bounds.")
+            self.expect(f"NOTE: A 0-length {self.kind} whose [[ByteOffset]] is {size} is not considered out-of-bounds.")
         a, join, b = self.match(rf"If {start} (>|≥) {size} (or|and) {end} (>|≥) {size}, return \*true\*\.")
         if self.earlier:
-            self.expect("NOTE: 0-length DataViews are not considered out-of-bounds.")
+            self.expect(f"NOTE: 0-length {self.kind}s are not considered out-of-bounds.")
         self.expect("Return *false*.")
         return view_emit.Bounds(a, join, b, self.earlier)
 
@@ -74,9 +82,12 @@ class ViewReader(Reader):
         self.expect(f"Assert: {size} is not ~detached~.")
         self.expect(f"Return {size} - {offset}.")
 
+    def slot(self, obj, slot, ty):
+        self.expect(f"Perform ? RequireInternalSlot({obj}, [[{slot}]]).")
+        self.refinement = self.index, obj, slot, ty
+
     def brand(self, view):
-        self.expect(f"Perform ? RequireInternalSlot({view}, [[DataView]]).")
-        self.refinement = self.index, view
+        self.slot(view, "DataView", self.kind)
         self.expect(f"Assert: {view} has a [[ViewedArrayBuffer]] internal slot.")
 
     def guard(self, view, *, getter=False, access=False):

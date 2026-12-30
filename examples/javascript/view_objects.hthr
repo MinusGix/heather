@@ -1,0 +1,99 @@
+// A single table supplies the three disjoint brands. ArrayBuffer and
+// SharedArrayBuffer differ in the contents of the selected buffer slot.
+import self::typed_witness;
+
+inductive ViewEntry {
+    NoBufferSlot,
+    BufferSlot,
+    ViewSlot(item: ArrayBufferView),
+}
+
+namespace ViewEntry {
+    fn view(entry: ViewEntry) → Option<ArrayBufferView> {
+        match entry {
+            ViewSlot(item) => Some(item),
+            _ => None,
+        }
+    }
+
+    fn data(entry: ViewEntry) → Option<DataView> {
+        match entry {
+            ViewSlot(WithData(view)) => Some(view),
+            _ => None,
+        }
+    }
+
+    fn typed(entry: ViewEntry) → Option<TypedView> {
+        match entry {
+            ViewSlot(WithElements(view)) => Some(view),
+            _ => None,
+        }
+    }
+
+    fn is_buffer(entry: ViewEntry) → Bool {
+        match entry {
+            BufferSlot => true,
+            _ => false,
+        }
+    }
+}
+
+struct ViewObjects<S> {
+    vm: Calls<ViewHeap<S>>,
+    table: ℕ → ViewEntry,
+    agent: BufferAgent,
+    pick: ReadSource,
+}
+
+namespace ViewObjects {
+    fn views<S>(m: ViewObjects<S>) → Views<S> {
+        Views::mk(m.vm, λ i => m.table(i).data(), m.agent, m.pick)
+    }
+
+    fn on_typed<S, A>(
+        m: ViewObjects<S>,
+        receiver: Value,
+        next: TypedView → Eval<ViewHeap<S>, Option<A>>,
+    ) → Eval<ViewHeap<S>, Option<A>> {
+        let id <- m.vm.ops.checked_slot(receiver, (), λ i _ => m.table(i).typed().is_some());
+        match m.table(id).typed() {
+            None => Eval::pure(None),
+            Some(view) => next(view),
+        }
+    }
+
+    fn on_buffer<S, A>(
+        m: ViewObjects<S>,
+        receiver: Value,
+        next: ArrayBuffer → Eval<ViewHeap<S>, Option<A>>,
+    ) → Eval<ViewHeap<S>, Option<A>> {
+        let id <- m.vm.ops.checked_slot(receiver, (), λ i _ => m.table(i).is_buffer());
+        Eval::mk(λ state => next(state.buffers(id)).run(state))
+    }
+
+    // The witness records a single read. Every helper in the continuation
+    // uses its cached length, even when the buffer is shared.
+    fn observe<S, A>(
+        m: ViewObjects<S>,
+        view: TypedView,
+        order: ReadOrder,
+        next: TypedWitness → Option<A>,
+    ) → Eval<ViewHeap<S>, Option<A>> {
+        Eval::mk(λ state => {
+            let b := state.buffers(view.buffer);
+            match view.witness(b, order, m.agent, state.events, m.pick) {
+                None => (Ok(None), state),
+                Some(pair) => (Ok(next(pair.fst)), state with { events = pair.snd }),
+            }
+        })
+    }
+
+    fn read_size<S>(m: ViewObjects<S>, buffer: ArrayBuffer, order: ReadOrder) → Eval<ViewHeap<S>, Option<Value>> {
+        Eval::mk(λ state => {
+            match buffer.byte_length(order, m.agent, state.events, m.pick) {
+                None => (Ok(None), state),
+                Some(pair) => (Ok(Some(Views::size(pair.fst))), state with { events = pair.snd }),
+            }
+        })
+    }
+}

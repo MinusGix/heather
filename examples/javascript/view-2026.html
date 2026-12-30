@@ -381,6 +381,204 @@
         </emu-alg>
       </emu-clause>
 
+      <emu-clause id="sec-maketypedarraywithbufferwitnessrecord" oldids="sec-makeintegerindexedobjectwithbufferwitnessrecord" type="abstract operation">
+        <h1>
+          MakeTypedArrayWithBufferWitnessRecord (
+            _obj_: a TypedArray,
+            _order_: ~seq-cst~ or ~unordered~,
+          ): a TypedArray With Buffer Witness Record
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. Let _buffer_ be _obj_.[[ViewedArrayBuffer]].
+          1. If IsDetachedBuffer(_buffer_) is *true*, then
+            1. Let _byteLength_ be ~detached~.
+          1. Else,
+            1. Let _byteLength_ be ArrayBufferByteLength(_buffer_, _order_).
+          1. Return the TypedArray With Buffer Witness Record { [[Object]]: _obj_, [[CachedBufferByteLength]]: _byteLength_ }.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-istypedarrayoutofbounds" oldids="sec-isintegerindexedobjectoutofbounds" type="abstract operation">
+        <h1>
+          IsTypedArrayOutOfBounds (
+            _taRecord_: a TypedArray With Buffer Witness Record,
+          ): a Boolean
+        </h1>
+        <dl class="header">
+          <dt>description</dt>
+          <dd>It checks if any of the object's numeric properties reference a value at an index not contained within the underlying buffer's bounds.</dd>
+        </dl>
+        <emu-alg>
+          1. Let _O_ be _taRecord_.[[Object]].
+          1. Let _bufferByteLength_ be _taRecord_.[[CachedBufferByteLength]].
+          1. If IsDetachedBuffer(_O_.[[ViewedArrayBuffer]]) is *true*, then
+            1. Assert: _bufferByteLength_ is ~detached~.
+            1. Return *true*.
+          1. Assert: _bufferByteLength_ is a non-negative integer.
+          1. Let _byteOffsetStart_ be _O_.[[ByteOffset]].
+          1. If _O_.[[ArrayLength]] is ~auto~, then
+            1. Let _byteOffsetEnd_ be _bufferByteLength_.
+          1. Else,
+            1. Let _elementSize_ be TypedArrayElementSize(_O_).
+            1. Let _arrayByteLength_ be _O_.[[ArrayLength]] × _elementSize_.
+            1. Let _byteOffsetEnd_ be _byteOffsetStart_ + _arrayByteLength_.
+          1. NOTE: A 0-length TypedArray whose [[ByteOffset]] is _bufferByteLength_ is not considered out-of-bounds.
+          1. If _byteOffsetStart_ > _bufferByteLength_ or _byteOffsetEnd_ > _bufferByteLength_, return *true*.
+          1. Return *false*.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-typedarraylength" oldids="sec-integerindexedobjectlength" type="abstract operation">
+        <h1>
+          TypedArrayLength (
+            _taRecord_: a TypedArray With Buffer Witness Record,
+          ): a non-negative integer
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. Assert: IsTypedArrayOutOfBounds(_taRecord_) is *false*.
+          1. Let _O_ be _taRecord_.[[Object]].
+          1. If _O_.[[ArrayLength]] is not ~auto~, return _O_.[[ArrayLength]].
+          1. Assert: IsFixedLengthArrayBuffer(_O_.[[ViewedArrayBuffer]]) is *false*.
+          1. Let _byteOffset_ be _O_.[[ByteOffset]].
+          1. Let _elementSize_ be TypedArrayElementSize(_O_).
+          1. Let _byteLength_ be _taRecord_.[[CachedBufferByteLength]].
+          1. Assert: _byteLength_ is not ~detached~.
+          1. Return floor((_byteLength_ - _byteOffset_) / _elementSize_).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-typedarraybytelength" oldids="sec-integerindexedobjectbytelength" type="abstract operation">
+        <h1>
+          TypedArrayByteLength (
+            _taRecord_: a TypedArray With Buffer Witness Record,
+          ): a non-negative integer
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. Assert: IsTypedArrayOutOfBounds(_taRecord_) is *false*.
+          1. Let _O_ be _taRecord_.[[Object]].
+          1. If _O_.[[ByteLength]] is not ~auto~, return _O_.[[ByteLength]].
+          1. Let _length_ be TypedArrayLength(_taRecord_).
+          1. Let _elementSize_ be TypedArrayElementSize(_O_).
+          1. NOTE: The returned byte length is always an integer multiple of _elementSize_, even when the underlying buffer has been resized to a non-integer multiple.
+          1. Return _length_ × _elementSize_.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-get-%typedarray%.prototype.byteoffset" type="built-in function">
+        <h1>get %TypedArray%.prototype.byteOffset</h1>
+        <p>%TypedArray%`.prototype.byteOffset` is an accessor property whose set accessor function is *undefined*. Its get accessor function performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _O_ be the *this* value.
+          1. Perform ? RequireInternalSlot(_O_, [[TypedArrayName]]).
+          1. Assert: _O_ has a [[ViewedArrayBuffer]] internal slot.
+          1. Let _taRecord_ be MakeTypedArrayWithBufferWitnessRecord(_O_, ~seq-cst~).
+          1. If IsTypedArrayOutOfBounds(_taRecord_) is *true*, return *+0*<sub>𝔽</sub>.
+          1. Let _offset_ be _O_.[[ByteOffset]].
+          1. Return 𝔽(_offset_).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-get-%typedarray%.prototype.bytelength" type="built-in function">
+        <h1>get %TypedArray%.prototype.byteLength</h1>
+        <p>%TypedArray%`.prototype.byteLength` is an accessor property whose set accessor function is *undefined*. Its get accessor function performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _O_ be the *this* value.
+          1. Perform ? RequireInternalSlot(_O_, [[TypedArrayName]]).
+          1. Assert: _O_ has a [[ViewedArrayBuffer]] internal slot.
+          1. Let _taRecord_ be MakeTypedArrayWithBufferWitnessRecord(_O_, ~seq-cst~).
+          1. If IsTypedArrayOutOfBounds(_taRecord_) is *true*, return *+0*<sub>𝔽</sub>.
+          1. Let _size_ be TypedArrayByteLength(_taRecord_).
+          1. Return 𝔽(_size_).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-get-%typedarray%.prototype.length" type="built-in function">
+        <h1>get %TypedArray%.prototype.length</h1>
+        <p>%TypedArray%`.prototype.length` is an accessor property whose set accessor function is *undefined*. Its get accessor function performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _O_ be the *this* value.
+          1. Perform ? RequireInternalSlot(_O_, [[TypedArrayName]]).
+          1. Assert: _O_ has [[ViewedArrayBuffer]] and [[ArrayLength]] internal slots.
+          1. Let _taRecord_ be MakeTypedArrayWithBufferWitnessRecord(_O_, ~seq-cst~).
+          1. If IsTypedArrayOutOfBounds(_taRecord_) is *true*, return *+0*<sub>𝔽</sub>.
+          1. Let _length_ be TypedArrayLength(_taRecord_).
+          1. Return 𝔽(_length_).
+        </emu-alg>
+        <p>This function is not generic. The *this* value must be an object with a [[TypedArrayName]] internal slot.</p>
+      </emu-clause>
+
+      <emu-clause id="sec-get-%typedarray%.prototype.buffer" type="built-in function">
+        <h1>get %TypedArray%.prototype.buffer</h1>
+        <p>%TypedArray%`.prototype.buffer` is an accessor property whose set accessor function is *undefined*. Its get accessor function performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _O_ be the *this* value.
+          1. Perform ? RequireInternalSlot(_O_, [[TypedArrayName]]).
+          1. Assert: _O_ has a [[ViewedArrayBuffer]] internal slot.
+          1. Let _buffer_ be _O_.[[ViewedArrayBuffer]].
+          1. Return _buffer_.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-get-arraybuffer.prototype.bytelength" type="built-in function">
+        <h1>get ArrayBuffer.prototype.byteLength</h1>
+        <p>`ArrayBuffer.prototype.byteLength` is an accessor property whose set accessor function is *undefined*. Its get accessor function performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _O_ be the *this* value.
+          1. Perform ? RequireInternalSlot(_O_, [[ArrayBufferData]]).
+          1. If IsSharedArrayBuffer(_O_) is *true*, throw a *TypeError* exception.
+          1. If IsDetachedBuffer(_O_) is *true*, return *+0*<sub>𝔽</sub>.
+          1. Let _length_ be _O_.[[ArrayBufferByteLength]].
+          1. Return 𝔽(_length_).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-get-sharedarraybuffer.prototype.bytelength" type="built-in function">
+        <h1>get SharedArrayBuffer.prototype.byteLength</h1>
+        <p>`SharedArrayBuffer.prototype.byteLength` is an accessor property whose set accessor function is *undefined*. Its get accessor function performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _O_ be the *this* value.
+          1. Perform ? RequireInternalSlot(_O_, [[ArrayBufferData]]).
+          1. If IsSharedArrayBuffer(_O_) is *false*, throw a *TypeError* exception.
+          1. Let _length_ be ArrayBufferByteLength(_O_, ~seq-cst~).
+          1. Return 𝔽(_length_).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-isarraybufferviewoutofbounds" type="abstract operation">
+        <h1>
+          IsArrayBufferViewOutOfBounds (
+            _O_: a TypedArray or a DataView,
+          ): a Boolean
+        </h1>
+        <dl class="header">
+          <dt>description</dt>
+          <dd>It checks if either any of a TypedArray's numeric properties or a DataView object's methods can reference a value at an index not contained within the underlying data block's bounds. This abstract operation exists as a convenience for upstream specifications.</dd>
+        </dl>
+        <emu-alg>
+          1. If _O_ has a [[DataView]] internal slot, then
+            1. Let _viewRecord_ be MakeDataViewWithBufferWitnessRecord(_O_, ~seq-cst~).
+            1. Return IsViewOutOfBounds(_viewRecord_).
+          1. Let _taRecord_ be MakeTypedArrayWithBufferWitnessRecord(_O_, ~seq-cst~).
+          1. Return IsTypedArrayOutOfBounds(_taRecord_).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-arraybuffer.isview" type="built-in function">
+        <h1>ArrayBuffer.isView ( _arg_ )</h1>
+        <p>This function performs the following steps when called:</p>
+        <emu-alg>
+          1. If _arg_ is not an Object, return *false*.
+          1. If _arg_ has a [[ViewedArrayBuffer]] internal slot, return *true*.
+          1. Return *false*.
+        </emu-alg>
+      </emu-clause>
+
     <emu-table id="table-the-typedarray-constructors" caption="The TypedArray Constructors" oldids="table-49">
       <table>
         <thead>

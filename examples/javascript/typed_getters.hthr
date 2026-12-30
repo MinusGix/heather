@@ -1,0 +1,108 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::view_objects;
+
+// ECMA-262 #sec-get-%typedarray%.prototype.byteoffset
+fn TypedWitness::get_byte_offset(w: TypedWitness) → Option<ℕ> {
+    match w.out_of_bounds() {
+        None => None,
+        Some(true) => Some(0),
+        Some(false) => Some(w.view.offset),
+    }
+}
+
+fn ViewObjects::byte_offset<S>(m: ViewObjects<S>, receiver: Value) → Eval<ViewHeap<S>, Option<Value>> {
+    m.on_typed(receiver, λ view => m.observe(view, SequentialRead, λ w =>
+        w.get_byte_offset().map(Views::size)))
+}
+
+// ECMA-262 #sec-get-%typedarray%.prototype.bytelength
+fn TypedWitness::get_byte_length(w: TypedWitness) → Option<ℕ> {
+    match w.out_of_bounds() {
+        None => None,
+        Some(true) => Some(0),
+        Some(false) => w.byte_length(),
+    }
+}
+
+fn ViewObjects::byte_length<S>(m: ViewObjects<S>, receiver: Value) → Eval<ViewHeap<S>, Option<Value>> {
+    m.on_typed(receiver, λ view => m.observe(view, SequentialRead, λ w =>
+        w.get_byte_length().map(Views::size)))
+}
+
+// ECMA-262 #sec-get-%typedarray%.prototype.length
+fn TypedWitness::get_length(w: TypedWitness) → Option<ℕ> {
+    match w.out_of_bounds() {
+        None => None,
+        Some(true) => Some(0),
+        Some(false) => w.length(),
+    }
+}
+
+fn ViewObjects::length<S>(m: ViewObjects<S>, receiver: Value) → Eval<ViewHeap<S>, Option<Value>> {
+    m.on_typed(receiver, λ view => m.observe(view, SequentialRead, λ w =>
+        w.get_length().map(Views::size)))
+}
+
+// ECMA-262 #sec-get-%typedarray%.prototype.buffer
+fn ViewObjects::buffer<S>(m: ViewObjects<S>, receiver: Value) → Eval<ViewHeap<S>, Option<Value>> {
+    m.on_typed(receiver, λ view => Eval::pure(Some(Object(view.buffer))))
+}
+
+// ECMA-262 #sec-get-arraybuffer.prototype.bytelength
+fn ViewObjects::read_local_length<S>(m: ViewObjects<S>, buffer: ArrayBuffer) → Eval<ViewHeap<S>, Option<Value>> {
+    if buffer.is_shared() {
+        m.vm.ops.error(TypeError)
+    } else if buffer.is_detached() {
+        Eval::pure(Some(Number(JSNumber::zero(false))))
+    } else {
+        Eval::pure(Some(Views::size(buffer.capacity())))
+    }
+}
+
+fn ViewObjects::local_length<S>(m: ViewObjects<S>, receiver: Value) → Eval<ViewHeap<S>, Option<Value>> {
+    m.on_buffer(receiver, λ b => m.read_local_length(b))
+}
+
+// ECMA-262 #sec-get-sharedarraybuffer.prototype.bytelength
+fn ViewObjects::read_shared_length<S>(m: ViewObjects<S>, buffer: ArrayBuffer) → Eval<ViewHeap<S>, Option<Value>> {
+    if buffer.is_shared() {
+        m.read_size(buffer, SequentialRead)
+    } else {
+        m.vm.ops.error(TypeError)
+    }
+}
+
+fn ViewObjects::shared_length<S>(m: ViewObjects<S>, receiver: Value) → Eval<ViewHeap<S>, Option<Value>> {
+    m.on_buffer(receiver, λ b => m.read_shared_length(b))
+}
+
+// ECMA-262 #sec-isarraybufferviewoutofbounds
+fn ArrayBufferView::out_of_bounds(
+    item: ArrayBufferView,
+    buffer: ArrayBuffer,
+    agent: BufferAgent,
+    events: CandidateExecution,
+    pick: ReadSource,
+) → Option<Bool × CandidateExecution> {
+    match item {
+        WithData(view) => {
+            let pair <- view.witness(buffer, SequentialRead, agent, events, pick);
+            let out <- pair.fst.out_of_bounds();
+            Some((out, pair.snd))
+        },
+        WithElements(view) => {
+            let pair <- view.witness(buffer, SequentialRead, agent, events, pick);
+            let out <- pair.fst.out_of_bounds();
+            Some((out, pair.snd))
+        },
+    }
+}
+
+// ECMA-262 #sec-arraybuffer.isview
+fn ViewObjects::is_view<S>(m: ViewObjects<S>, arg: Value) → Bool {
+    match arg {
+        Object(id) => m.table(id).view().is_some(),
+        _ => false,
+    }
+}

@@ -22,6 +22,9 @@ import index_format
 import element_model
 import buffer_model
 import view_editions
+import typed_emit
+import typed_views
+from source import TYPED_BYTES, TYPED_SIZE, TYPED_VIEWS
 import view_emit
 import view_model
 import raw_model
@@ -230,6 +233,7 @@ import raw_bytes;
 import array_buffer;
 import view_versions;
 import view_setters;
+import typed_dispatch;
 import bigint_text;
 import bigint_arithmetic;
 import bigint_partial;
@@ -400,6 +404,17 @@ import references;"""]
             rule = resolved
         if rule.clause == DATE and helper:
             parts.append(draft.comparison(helper, rule))
+            continue
+        if rule.clause in TYPED_VIEWS:
+            plan = typed_views.read(rule, earlier=digest == ES2025).plan
+            if digest == ES2025 and rule.clause in (TYPED_BYTES, TYPED_SIZE):
+                note = ("TypedArrayByteLength agrees for coherent slots and an in-bounds witness."
+                        if rule.clause == TYPED_BYTES else
+                        "The TypedArray byteLength getter agrees on coherent views, including out of bounds.")
+                if restrictions is not None:
+                    restrictions.append(note)
+                parts.append("// " + note)
+            parts.append(typed_emit.compare(rule, plan))
             continue
         if rule.clause in view_editions.HEADERS:
             plan = view_plans[rule.clause]

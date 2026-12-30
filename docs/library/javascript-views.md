@@ -151,6 +151,127 @@ tracking cases for both numeric getters in both modes. QuickJS
 passed all 60 supported runs and lacked the facilities for 14.
 Both failed and unsupported runs give a nonzero exit status.
 
+## How many whole elements fit?
+
+A length-tracking `Uint32Array` at byte 4 reports two elements. What
+does that tell us about its buffer? The buffer had at least **12 bytes**
+and at most **15 bytes** when the getter read its length. Three trailing
+bytes cannot form another element.
+
+```js
+const buffer = new ArrayBuffer(12, { maxByteLength: 20 })
+const tracking = new Uint32Array(buffer, 4)
+const fixed = new Uint32Array(buffer, 4, 2)
+
+for (const n of [3, 4, 7, 8, 11, 12, 15, 16]) {
+  buffer.resize(n)
+  console.log(n, tracking.length, tracking.byteLength,
+              tracking.byteOffset, fixed.length)
+}
+```
+
+| Buffer bytes | Tracking length | Tracking bytes | Tracking offset | Fixed length |
+|---:|---:|---:|---:|---:|
+| 3 | 0 | 0 | 0 | 0 |
+| 4 | 0 | 0 | 4 | 0 |
+| 7 | 0 | 0 | 4 | 0 |
+| 8 | 1 | 4 | 4 | 0 |
+| 11 | 1 | 4 | 4 | 0 |
+| 12 | 2 | 8 | 4 | 2 |
+| 15 | 2 | 8 | 4 | 2 |
+| 16 | 3 | 12 | 4 | 2 |
+
+The zero rows differ. Below the offset, the view is out of bounds.
+From byte 4 through byte 7 the view is usable and empty. An explicitly
+sized view recovers its original length as soon as its entire span fits.
+
+[`TypedWitness::range`](../../examples/javascript/typed_tracking.hthr)
+proves the inverse calculation for all 12 element types. Let `n` be
+the byte count read from an attached, variable-length buffer, `a` the
+offset, and `s` the element width. For a tracking view, the natural
+number returned before conversion to a JavaScript Number is exactly `k`
+if and only if
+
+- `n < a + (k + 1) * s` and
+- either `k = 0` or `a + k * s <= n`.
+
+This explains why the zero interval includes arbitrarily short buffers.
+[`TypedWitness::same_bounds`](../../examples/javascript/typed_bounds.hthr)
+also proves that both kinds of view agree about bounds when they cover
+the same byte span. It derives the span from the number of elements.
+The separate byte-length slot plays no role in that decision.
+
+### Why the byte-length slot matters
+
+In 2025 `TypedArrayByteLength` checks the bounds and returns zero for
+an empty array. In 2026 the caller handles bounds and the helper may
+return the byte-length slot immediately. Can a caller see the change?
+
+[`TypedView::Coherent`](../../examples/javascript/typed_view.hthr)
+says both length slots are automatic together, or the byte count is
+the element count times the width. Under that condition,
+[`TypedWitness::preserved`](../../examples/javascript/typed_size.hthr)
+proves that moving the check preserves the result.
+[`ViewObjects::editions`](../../examples/javascript/typed_dispatch.hthr)
+lifts it to the public getter with the same receiver, result, heap and
+event log. Only a receiver with a TypedArray slot needs the premise.
+
+Without the premise, `TypedWitness::incoherent` gives an explicit
+counterexample. A record claiming zero elements and one byte returns
+zero under the older rule and one under the newer rule. The example separates
+the two formulas on inconsistent internal slots.
+
+### Check the observations
+
+```sh
+scripts/ecma-import/translate.py --show TypedArrayByteLength
+scripts/ecma-import/view_editions.py
+target/release/heather check examples/javascript/typed_tracking.hthr
+scripts/ecma-import/compare-typedviews.py --engine node --replay
+python3 scripts/ecma-import/shell_tests.py /path/to/test262 --engine node --group typed-views
+```
+
+The [reader](../../scripts/ecma-import/typed_views.py) follows the
+element and byte counts separately. The [tree comparison](../../scripts/ecma-import/typed_tree.py)
+checks the bounds, brands, getter read orders and positive zero results
+independently against ESMeta. The [object table](../../examples/javascript/view_objects.hthr)
+distinguishes buffers, TypedArrays, DataViews and objects without any of
+these slots. Inheriting the prototype or wrapping a view in a proxy does
+not grant the slot. A detached view retains its brand and buffer identity.
+
+The [560 fixtures](../../scripts/ecma-import/typed_view_probes.py)
+start with valid views. Engines perform the edits. The formal comparison
+starts from the resulting slots and the chosen length for a growable
+shared buffer. The engine supplies `ArrayBuffer.isView`, buffer identity,
+element count, byte length and offset, plus the buffer getter applied
+both to the buffer and to the test receiver. The [proofs](../../examples/javascript/typed_observations.hthr)
+also check allocations and count the chosen reads for each separate
+call. Each size getter on a growable shared buffer makes one sequentially
+consistent read. Getting the buffer identity makes none. Two successive
+calls can see different lengths if another agent grows the buffer.
+
+All 560 answers were available from at least one engine. Both Rust
+kernels replayed the combined equations with zero axioms.
+
+| Engine | Matched | Missing feature |
+|---|---:|---:|
+| Node 24.22.3 and 26.15.1, each | 560 | 0 |
+| Chromium 156 and Firefox 153.5.1, each | 560 | 0 |
+| SpiderMonkey 128.14 | 512 | 48 |
+| QuickJS 2025-04-26 | 76 | 484 |
+
+The two older shells lack `Float16Array`. The QuickJS build also
+lacks the resize, grow and detach operations used here. The runner
+rejects omissions that conflict with a successful use of a feature
+in another fixture.
+
+The [pinned Test262 group](../../scripts/ecma-import/shell_tests.py)
+uses 100 files at [3bdf15a6](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7/test/built-ins),
+including the four BigInt subdirectories. The two Node versions and
+SpiderMonkey passed all 200 strict and non-strict runs each. QuickJS
+passed 144 and lacked features for 56. These are engine tests. They
+do not execute the Heather definitions.
+
 ## Writing through a second view
 
 A setter can finish successfully even when its index callback has just

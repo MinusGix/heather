@@ -74,13 +74,22 @@ class Method:
     discard: bool
 
 
-def signature(key):
-    owner, name, params, ty = SIGNATURES[key]
+def signature(key, signatures=SIGNATURES):
+    owner, name, params, ty = signatures[key]
     names = [arg.partition(": ")[0] for arg in params.split(", ")]
     generic = "<S>" if "<S>" in params else ""
     if len(params) > 65 or key in VIEW_METHODS and "_value_" in VIEW_METHODS[key]:
         params = "\n    " + ",\n    ".join(params.split(", ")) + ",\n"
     return owner, name, generic, params, ty, ", ".join(names)
+
+
+def record(witness):
+    return f"""if buffer.is_detached() {{
+        Some(({witness}::mk(view, buffer, None), events))
+    }} else {{
+        let result <- buffer.byte_length(order, agent, events, pick);
+        Some(({witness}::mk(view, buffer, Some(result.fst)), result.snd))
+    }}"""
 
 
 def bounds(plan, prefix):
@@ -218,12 +227,7 @@ def body(key, plan, prefix=""):
     if key in VIEW_METHODS:
         return method(plan, prefix)
     if key == VIEW_RECORD:
-        return """if buffer.is_detached() {
-        Some((ViewWitness::mk(view, buffer, None), events))
-    } else {
-        let result <- buffer.byte_length(order, agent, events, pick);
-        Some((ViewWitness::mk(view, buffer, Some(result.fst)), result.snd))
-    }"""
+        return record("ViewWitness")
     if key == VIEW_OUT:
         return bounds(plan, prefix)
     if key == VIEW_LENGTH:

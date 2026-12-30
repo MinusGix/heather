@@ -1,7 +1,7 @@
 """Check DataView step trees before projecting the observable branches."""
 from creation_tree import steps
 from element_table import TAGS, XREF
-from source import VIEW_METHODS, VIEW_VALUES, VIEW_WRITE
+from source import TYPED_OUT, VIEW_METHODS, VIEW_VALUES, VIEW_WRITE
 from source import VIEW_BUFFER, VIEW_LENGTH, VIEW_OFFSET, VIEW_OUT, VIEW_RECORD, VIEW_SIZE
 from structured import block, checked, operation, require, unwrap
 from view_emit import ORDERS, signature
@@ -15,11 +15,11 @@ def check(rule, body, prose):
     else:
         require(not prose, f"{rule.name}: unexpected unparsed fragment")
     for i, (actual, expected) in enumerate(zip(steps(body, prose), rule.steps, strict=True), 1):
-        if rule.clause == VIEW_OUT and i == 6:
+        if rule.clause in (VIEW_OUT, TYPED_OUT) and i == 6:
             require(actual == "1. Assert: _bufferByteLength_ is a math value." and
                     expected == "1. Assert: _bufferByteLength_ is a non-negative integer.",
                     "unexpected cached length assertion")
-            print("IsViewOutOfBounds: ESMeta also widens the cached length assertion to a math value.")
+            print(f"{rule.name}: ESMeta also widens the cached length assertion to a math value.")
         else:
             require(actual == expected, f"{rule.name} step {i}: got {actual!r}, expected {expected!r}")
 

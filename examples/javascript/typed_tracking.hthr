@@ -1,0 +1,103 @@
+// On an attached growable or resizable buffer, a tracking view
+// truncates to whole elements. Natural subtraction also accounts for
+// the branch that returns zero when the offset is past the new end.
+import self::typed_size;
+
+namespace TypedArrayName {
+    theorem positive(name: TypedArrayName): 0 < name.element_size() {
+        match name {
+            _ => by decide,
+        }
+    }
+}
+
+namespace TypedWitness {
+    fn Tracks(w: TypedWitness, n: ℕ) → Sort {
+        w.buffer.is_detached() = false
+            ∧ w.cached = Some(n)
+            ∧ w.view.length = None
+            ∧ w.buffer.is_fixed() = false
+    }
+
+    theorem auto_bounds(w: TypedWitness, n: ℕ, h: w.Tracks(n)): w.out_of_bounds() = Some(n < w.view.offset) {
+        have no: Nat::le_bool(Succ(n), n) = false := by omega;
+        have attached: w.out_of_bounds() = Some(n < w.view.offset || n < w.stop(n)) :=
+            by rw(out_of_bounds, h.left, h.right.left);
+        rw(attached, stop, h.right.right.left, no);
+        by ground
+    }
+
+    theorem offset(w: TypedWitness, n: ℕ, h: w.Tracks(n)):
+        w.get_byte_offset() = Some(if n < w.view.offset { 0 } else { w.view.offset })
+    {
+        rw(get_byte_offset, w.auto_bounds(n, h));
+        by ground
+    }
+
+    theorem count(w: TypedWitness, n: ℕ, h: w.Tracks(n)):
+        w.get_length() = Some((n - w.view.offset) / w.view.name.element_size())
+    {
+        have bad := w.auto_bounds(n, h);
+        rw(get_length, bad);
+        if small: n < w.view.offset {
+            have z: n - w.view.offset = 0 := by omega;
+            have q := div_of_lt(0, w.view.name.element_size(), w.view.name.positive);
+            rw(z, q);
+            by ground
+        } else {
+            have ok: w.out_of_bounds() = Some(false) := { rw(bad); by ground };
+            have read := w.tracking(n, ok, h.right.right.left, h.right.right.right, h.right.left);
+            by ground
+        }
+    }
+}
+
+namespace TypedWitness {
+    theorem complete_bytes(w: TypedWitness, n: ℕ, h: w.Tracks(n), slots: w.view.Coherent()):
+        w.get_byte_length() =
+        Some(((n - w.view.offset) / w.view.name.element_size()) * w.view.name.element_size())
+    {
+        by rw(w.whole_elements(slots), w.count(n, h))
+    }
+
+    priv theorem quotient(n, start, width, k: ℕ, pos: 0 < width):
+        (n - start) / width = k ↔ n < start + k * width + width ∧ (k = 0 ∨ start + k * width <= n)
+    {
+        ⟨
+            λ eq => {
+                have parts := div_mul_add_mod(n - start, width);
+                have rem := mod_lt(n - start, width, pos);
+                rw(eq) in parts;
+                have edge: n < start + k * width + width := by omega;
+                if left: n < start {
+                    have empty := sub_zero_of_le(n, start, le_of_lt(left));
+                    rw(empty, div_of_lt(0, width, pos)) in eq;
+                    ⟨edge, Inl(eq.symm)⟩
+                } else {
+                    ⟨edge, Inr(by omega)⟩
+                }
+            },
+            λ range => {
+                have lo: k * width <= n - start := match range.right {
+                    Inl(zero) => { rw(zero, mul_left_zero); by omega },
+                    Inr(bound) => le_sub_of_add_le(k * width, start, n, bound),
+                };
+                have hi := range.left;
+                have parts := le_add(k * width, n - start, lo);
+                div_mod_unique(width, k, (n - start) - k * width, parts, by omega).left
+            },
+        ⟩
+    }
+
+    // The zero interval extends all the way down to an empty buffer.
+    // Every positive count describes exactly one element-width of sizes.
+    theorem range(w: TypedWitness, n, k: ℕ, h: w.Tracks(n)):
+        w.get_length() = Some(k)
+            ↔ n < w.view.offset + k * w.view.name.element_size() + w.view.name.element_size()
+                ∧ (k = 0 ∨ w.view.offset + k * w.view.name.element_size() <= n)
+    {
+        have iff := quotient(n, w.view.offset, w.view.name.element_size(), k, w.view.name.positive);
+        rw(w.count(n, h));
+        ⟨λ read => iff.mp(Option::some_inj(read)), λ bounds => { rw(iff.mpr(bounds)); Refl() }⟩
+    }
+}

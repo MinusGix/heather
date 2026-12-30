@@ -42,6 +42,9 @@ maximum-length slot, including after detachment. For a growable shared
 buffer the data block has the maximum capacity. The length block has
 its own identity. Passing the allocation bound alone does **not**
 establish that an index lies inside a view's current extent.
+[TypedArray lengths](javascript-views.md#how-many-whole-elements-fit)
+count only whole elements after the offset. Two buffers of different
+lengths can therefore give the same element count.
 
 The code uses `None` for failed premises such as a detached buffer, an
 insufficient range or a Number in a BigInt lane. These low-level

@@ -1,0 +1,74 @@
+// The element count, byte count and offset each query their own
+// witness. Starting a call from the same state selects the same read.
+import self::typed_dispatch;
+
+namespace ViewObjects {
+    theorem licensed<S, A>(
+        m: ViewObjects<S>, x: Value, v: TypedView,
+        brand: m.lookup(x) = Some(v),
+        next: TypedView → Eval<ViewHeap<S>, Option<A>>,
+    ): m.on_typed(x, next) = next(v) {
+        by rw(dispatch, brand)
+    }
+
+    theorem seen<S>(
+        m: ViewObjects<S>, x: Value, v: TypedView, state: ViewHeap<S>, w: TypedWitness, after: CandidateExecution,
+        brand: m.lookup(x) = Some(v),
+        taken: v.witness(state.buffers(v.buffer), SequentialRead, m.agent, state.events, m.pick) = Some((w, after)),
+    ):
+        m.length(x).run(state) = (Ok(w.get_length().map(Views::size)), state with { events = after })
+            ∧ m.byte_length(x).run(state) = (Ok(w.get_byte_length().map(Views::size)), state with { events = after })
+            ∧ m.byte_offset(x).run(state) = (Ok(w.get_byte_offset().map(Views::size)), state with { events = after })
+    {
+        ⟨by rw(length, m.licensed(x, v, brand), observe, taken),
+            by rw(byte_length, m.licensed(x, v, brand), observe, taken),
+            by rw(byte_offset, m.licensed(x, v, brand), observe, taken)⟩
+    }
+
+    theorem unbranded<S>(m: ViewObjects<S>, x: Value, missing: m.lookup(x) = None):
+        m.buffer(x) = m.vm.ops.error(TypeError)
+            ∧ m.length(x) = m.vm.ops.error(TypeError)
+            ∧ m.byte_length(x) = m.vm.ops.error(TypeError)
+            ∧ m.byte_offset(x) = m.vm.ops.error(TypeError)
+    {
+        ⟨by rw(buffer, dispatch, missing), by rw(length, dispatch, missing),
+            by rw(byte_length, dispatch, missing), by rw(byte_offset, dispatch, missing)⟩
+    }
+
+    theorem selected<S, A>(
+        m: ViewObjects<S>, state: ViewHeap<S>, id: ℕ,
+        kind: m.table(id) = BufferSlot,
+        next: ArrayBuffer → Eval<ViewHeap<S>, Option<A>>,
+    ): m.on_buffer(Object(id), next).run(state) = next(state.buffers(id)).run(state) {
+        have ok: m.vm.ops.checked_slot(Object(id), (), λ j _ => m.table(j).is_buffer()) = Eval::pure(id) :=
+            by rw(PropertyOps::checked_slot, kind);
+        by rw(on_buffer, ok)
+    }
+
+    theorem shared_read<S>(
+        m: ViewObjects<S>, state: ViewHeap<S>, id, n: ℕ, after: CandidateExecution,
+        kind: m.table(id) = BufferSlot,
+        is_shared: state.buffers(id).is_shared() = true,
+        read: state.buffers(id).byte_length(SequentialRead, m.agent, state.events, m.pick) = Some((n, after)),
+    ): m.shared_length(Object(id)).run(state) = (Ok(Some(Views::size(n))), state with { events = after }) {
+        have take := m.selected(state, id, kind, λ b => m.read_shared_length(b));
+        have step: m.read_shared_length(state.buffers(id)) = m.read_size(state.buffers(id), SequentialRead) :=
+            by rw(read_shared_length, is_shared);
+        rw(step) in take;
+        have size: m.read_size(state.buffers(id), SequentialRead).run(state) =
+            (Ok(Some(Views::size(n))), state with { events = after }) := by rw(read_size, read);
+        take.trans(size)
+    }
+
+    theorem wrong_brand<S>(
+        m: ViewObjects<S>, state: ViewHeap<S>, id: ℕ,
+        kind: m.table(id) = BufferSlot,
+        is_shared: state.buffers(id).is_shared() = true,
+    ): m.local_length(Object(id)).run(state) = m.vm.ops.error(TypeError).run(state) {
+        have take := m.selected(state, id, kind, λ b => m.read_local_length(b));
+        have step: m.read_local_length(state.buffers(id)) = m.vm.ops.error(TypeError) :=
+            by rw(read_local_length, is_shared);
+        rw(step) in take;
+        take
+    }
+}

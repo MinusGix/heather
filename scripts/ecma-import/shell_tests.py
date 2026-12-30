@@ -41,7 +41,20 @@ VIEW_METHODS = {
     "test/built-ins/DataView/prototype/setUint32": "380beb48870f2290171eecdbc906039381b886b784f355a6f558776c7c01fa8c",
     "test/built-ins/DataView/prototype/setUint8": "f01cc27b01e6fbb88b5715ff0b6d64e57ed54f0323211b82c3e0ea386fcf3fc7",
 }
-VIEWS = (*VIEW_GETTERS, *VIEW_METHODS)
+TYPED_GETTERS = {
+    "test/built-ins/TypedArray/prototype/length": "169f507ab84de7b5c8259e44c15510fe310c5d842e088a6785297013783d57ad",
+    "test/built-ins/TypedArray/prototype/byteLength": "5f29d9a1e364ee0638e1905c16dd407586f99e2b3efacadfb1e52aea08ce6cb0",
+    "test/built-ins/TypedArray/prototype/byteOffset": "813cfe6c34a2c8be4dcb56d18d1ef83f733946018a11077e4e51fe7278ce6adc",
+    "test/built-ins/TypedArray/prototype/buffer": "e3d08e8644250ab78961eae1454206406737cf8662feb027d51878ac046b7267",
+    "test/built-ins/ArrayBuffer/isView": "9bc39061ff19bb73d1c921a419bc2595e1597c7c6f16e48b3463992bc7001435",
+    "test/built-ins/ArrayBuffer/prototype/byteLength": "b0a27b1758ae8fcce4eb891efb582d09e35bb3787d187623a54fbd52eaa0752b",
+    "test/built-ins/SharedArrayBuffer/prototype/byteLength": "f3e14d84ecd089053ca7b0e7b1095104f87bfe5e4868eef6eafca8d2f6367e04",
+    "test/built-ins/TypedArray/prototype/length/BigInt": "073d702a1f8a846e122bdc8f0d42282b4384f2baa449e755627d8b36187ae38d",
+    "test/built-ins/TypedArray/prototype/byteLength/BigInt": "3d23149b33f3865686b55e813d735ec21ac3399f1af82f001ea05037da81d383",
+    "test/built-ins/TypedArray/prototype/byteOffset/BigInt": "5e189e0fe69d04251b0c090012c76993269bd2f6c1cac3733f90f92e4410ec65",
+    "test/built-ins/TypedArray/prototype/buffer/BigInt": "06cabceae92ab20150e542998f4f410a159821f0020aead8df7a0e428f60a780",
+}
+VIEWS = (*VIEW_GETTERS, *VIEW_METHODS, *TYPED_GETTERS)
 STRING_IS_WELL_FORMED = "test/built-ins/String/prototype/isWellFormed"
 STRING_TO_WELL_FORMED = "test/built-ins/String/prototype/toWellFormed"
 NUMBER_FINITE = "test/built-ins/Number/isFinite"
@@ -163,7 +176,15 @@ SELECT = {
     ),
 }
 DONE = "doneprintHandle.js"
+TYPED_HELPERS = ("detachArrayBuffer.js", "propertyHelper.js", "testTypedArray.js")
 HELPERS = {
+    **{p: ("detachArrayBuffer.js", "testTypedArray.js") for p in TYPED_GETTERS if p.endswith("/BigInt")},
+    **{"test/built-ins/TypedArray/prototype/" + k: tuple(sorted((*TYPED_HELPERS, "compareArray.js", "resizableArrayBufferUtils.js")))
+       for k in ("length", "byteOffset", "byteLength")},
+    "test/built-ins/TypedArray/prototype/buffer": TYPED_HELPERS,
+    "test/built-ins/ArrayBuffer/isView": ("isConstructor.js", "propertyHelper.js", "testTypedArray.js"),
+    "test/built-ins/ArrayBuffer/prototype/byteLength": ("detachArrayBuffer.js", "propertyHelper.js"),
+    "test/built-ins/SharedArrayBuffer/prototype/byteLength": ("propertyHelper.js",),
     **dict.fromkeys(VIEW_METHODS, ("byteConversionValues.js", "compareArray.js", "detachArrayBuffer.js",
                                   "isConstructor.js", "propertyHelper.js")),
     **dict.fromkeys(VIEW_GETTERS, ("propertyHelper.js", "detachArrayBuffer.js")),
@@ -221,6 +242,7 @@ HELPERS = {
     WITH: ("propertyHelper.js", "compareArray.js", "proxyTrapsHelper.js"),
 }
 PINS = {
+    **TYPED_GETTERS,
     **VIEW_METHODS,
     VIEW_GETTERS[0]: "7e36346bbfd609296c545168ce6c2688683263a275c6fe0a08b6c55397fdcce2",
     VIEW_GETTERS[1]: "bd926eb1728c5e64d26469dd22c7afd384e013d2256c855a70183c7b83dd61ad",
@@ -311,14 +333,14 @@ LABELS = {LT: "<", GT: ">", LE: "<=", GE: ">=",
           DELETE: "delete", WITH: "with", SUPER: "super property", IN: "in", ELEMENTS: "class elements",
           NONEXTENSIBLE: "Stage 3 nonextensible-applies-to-private"}
 LABELS.update({folder: folder.removeprefix("test/built-ins/").replace("/", ".") for folder in PINS
-               if folder.startswith(("test/built-ins/DataView/", "test/built-ins/Map/", "test/built-ins/Set/", "test/built-ins/Number/",
+               if folder in VIEWS or folder.startswith(("test/built-ins/Map/", "test/built-ins/Set/", "test/built-ins/Number/",
                                      "test/built-ins/String/", "test/built-ins/StringIteratorPrototype/",
                                      "test/built-ins/BigInt/", "test/built-ins/Boolean/", "test/built-ins/Symbol/"))})
 LABELS.update({folder: "Math." + folder.rsplit("/", 1)[1] for folder in MATH_ROUNDING | MATH_CASTS})
 LABELS.update({NUMBER_CALL: "Number", BOOLEAN_CALL: "Boolean", BIGINT_CALL: "BigInt"})
 LABELS.update({folder: "BigInt " + folder.rsplit("/", 1)[1] for folder in BIGINT_OPERATORS})
 LABELS[SYMBOL_PRIMITIVE] = "Symbol.prototype[Symbol.toPrimitive]"
-GROUPS = {"views": VIEW_GETTERS, "view-access": tuple(VIEW_METHODS),
+GROUPS = {"typed-views": tuple(TYPED_GETTERS), "views": VIEW_GETTERS, "view-access": tuple(VIEW_METHODS),
           "collections": (MAP_GET, MAP_HAS, MAP_SET, MAP_DELETE, MAP_CLEAR, MAP_SIZE,
                           SET_HAS, SET_ADD, SET_DELETE, SET_CLEAR, SET_SIZE),
           "forEach": (MAP_FOREACH, SET_FOREACH),
@@ -364,6 +386,15 @@ DETACH = """globalThis.$262 = {
 };
 """
 
+def helper_script(name, code):
+    # The resize helper exports const bindings, including ctors. An eval
+    # would hide them. Include it in the Script after any strict directive.
+    # Other harness code runs in global scope outside the strict test body.
+    if name == "resizableArrayBufferUtils.js":
+        return code + "\n"
+    return "(0, eval)(" + json.dumps(code) + ");\n"
+
+
 def inputs(root, folder):
     tests = sorted({path for pattern in SELECT.get(folder, ("*.js",)) for path in (root / folder).glob(pattern)})
     helpers = ["sta.js", "assert.js", *HELPERS.get(folder, ())]
@@ -379,8 +410,7 @@ def inputs(root, folder):
     for source in data[len(helpers):]:
         if ("nonextensible-applies-to-private" in source) != (folder == NONEXTENSIBLE):
             raise ValueError("keep the proposal tests separate from released language features")
-    # Keep the harness in global scope and outside a strict test body.
-    scripts = {name: "(0, eval)(" + json.dumps(code) + ");\n" for name, code in zip(helpers, data)}
+    scripts = {name: helper_script(name, code) for name, code in zip(helpers, data)}
     if folder in WEB_FOLDERS:
         scripts["web"] = "(0, eval)(" + json.dumps(WEB) + ");\n"
     return scripts, dict(zip((p.name for p in tests), data[len(helpers):], strict=True))
@@ -542,7 +572,7 @@ def run_group(engine, folder, scripts, tests):
             needs = view_requirements(folder, source) if folder in VIEWS else ()
             missing = ", ".join(key for key in needs if not features[key])
             if missing:
-                unsupported[name] = len(modes(source)), f"DataView fixture capability {missing}"
+                unsupported[name] = len(modes(source)), f"buffer or view capability {missing}"
                 continue
             if "detachArrayBuffer.js" in source:
                 if folder not in VIEWS or "$262.createRealm()" in source:

@@ -1,0 +1,91 @@
+// Byte lengths of coherent TypedArrays count whole elements.
+// This relation also explains the extra zero-length check in 2025.
+import self::typed_bounds;
+
+namespace TypedWitness {
+    theorem fixed_bytes(
+        w: TypedWitness, k: ℕ,
+        slots: w.view.Coherent(),
+        fixed: w.view.length = Some(k),
+    ): w.view.bytes = Some(k * w.view.name.element_size()) {
+        rw(slots, TypedView::span, fixed);
+        Refl()
+    }
+
+    theorem auto_bytes(w: TypedWitness, slots: w.view.Coherent(), auto: w.view.length = None): w.view.bytes = None {
+        rw(slots, TypedView::span, auto);
+        Refl()
+    }
+
+    theorem measured(
+        w: TypedWitness,
+        ok: w.out_of_bounds() = Some(false), slots: w.view.Coherent(),
+    ): w.byte_length() = w.length().map(λ k => k * w.view.name.element_size()) {
+        match kind: w.view.length {
+            None => by rw(byte_length, ok, w.auto_bytes(slots, kind)),
+            Some(k) => by rw(byte_length, ok, w.fixed_bytes(k, slots, kind), w.fixed(k, ok, kind)),
+        }
+    }
+
+    theorem whole_elements(w: TypedWitness, slots: w.view.Coherent()):
+        w.get_byte_length() = w.get_length().map(λ k => k * w.view.name.element_size())
+    {
+        rw(get_byte_length, get_length);
+        match ok: w.out_of_bounds() {
+            None => Refl(),
+            Some(true) => Refl(),
+            Some(false) => w.measured(ok, slots),
+        }
+    }
+}
+
+namespace TypedWitness {
+    priv theorem early_inside(
+        w: TypedWitness,
+        ok: w.out_of_bounds() = Some(false), slots: w.view.Coherent(),
+    ): w.early_byte_length() = w.length().map(λ k => k * w.view.name.element_size()) {
+        rw(early_byte_length, ok);
+        match kind: w.view.length {
+            None => {
+                rw(w.auto_bytes(slots, kind));
+                match w.length() {
+                    None => Refl(),
+                    Some(0) => Refl(),
+                    Some(Succ(k)) => Refl(),
+                }
+            },
+            Some(k) => {
+                rw(w.fixed_bytes(k, slots, kind), w.fixed(k, ok, kind));
+                match k {
+                    0 => Refl(),
+                    Succ(_) => Refl(),
+                }
+            },
+        }
+    }
+
+    theorem preserved(w: TypedWitness, slots: w.view.Coherent()): w.early_get_byte_length() = w.get_byte_length() {
+        rw(early_get_byte_length, get_byte_length, early_byte_length);
+        match ok: w.out_of_bounds() {
+            None => Refl(),
+            Some(true) => Refl(),
+            Some(false) => {
+                have old := w.early_inside(ok, slots);
+                rw(early_byte_length, ok) in old;
+                old.trans(w.measured(ok, slots).symm)
+            },
+        }
+    }
+
+    // An empty fixed view with a stale byte count separates the two
+    // formulas. This record cannot be produced by a correct constructor.
+    theorem incoherent:
+        {
+            let v := TypedView::mk(0, Uint8Array, 0, Some(0), Some(1));
+            let w := TypedWitness::mk(v, LocalBuffer([], None), Some(0));
+            (w.early_get_byte_length(), w.get_byte_length())
+        } = (Some(0), Some(1))
+    {
+        Refl()
+    }
+}

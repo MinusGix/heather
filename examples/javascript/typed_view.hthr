@@ -1,0 +1,35 @@
+// The two length slots are different observations. Bounds use an
+// element count. The public byte length can read its own slot directly.
+import self::view_state;
+
+struct TypedView {
+    buffer: ℕ,
+    name: TypedArrayName,
+    offset: ℕ,
+    length: Option<ℕ>,
+    bytes: Option<ℕ>,
+}
+
+namespace TypedView {
+    // The span used for bounds does not consult [[ByteLength]].
+    fn span(view: TypedView) → DataView {
+        DataView::mk(view.buffer, view.offset, view.length.map(λ k => k * view.name.element_size()))
+    }
+
+    fn Coherent(view: TypedView) → Sort { view.bytes = view.span().length }
+}
+
+struct TypedWitness {
+    view: TypedView,
+    buffer: ArrayBuffer,
+    cached: Option<ℕ>,
+}
+
+fn TypedWitness::span(w: TypedWitness) → ViewWitness {
+    ViewWitness::mk(w.view.span(), w.buffer, w.cached)
+}
+
+inductive ArrayBufferView {
+    WithData(view: DataView),
+    WithElements(view: TypedView),
+}

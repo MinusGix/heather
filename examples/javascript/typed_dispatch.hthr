@@ -1,0 +1,112 @@
+// The table, including the DataView projection, determines the brand.
+// The byte-length comparison below observes the whole event log.
+import self::typed_size;
+import self::view_dispatch;
+
+namespace ViewObjects {
+    fn lookup<S>(m: ViewObjects<S>, x: Value) → Option<TypedView> {
+        match x {
+            Object(id) => m.table(id).typed(),
+            _ => None,
+        }
+    }
+
+    theorem recognizes<S>(m: ViewObjects<S>, x: Value):
+        m.is_view(x) = (m.lookup(x).is_some() || m.views().lookup(x).is_some())
+    {
+        match x {
+            Object(id) => {
+                rw(is_view, lookup, Views::lookup, views);
+                match m.table(id) {
+                    NoBufferSlot => Refl(),
+                    BufferSlot => Refl(),
+                    ViewSlot(WithElements(_)) => Refl(),
+                    ViewSlot(WithData(_)) => Refl(),
+                }
+            },
+            _ => Refl(),
+        }
+    }
+
+    priv theorem returned<S, A, B>(a: A, f: A → Eval<S, B>): Eval::pure(a).bind(f) = f(a) { Refl() }
+
+    theorem dispatch<S, A>(m: ViewObjects<S>, x: Value, next: TypedView → Eval<ViewHeap<S>, Option<A>>):
+        m.on_typed(x, next) = match m.lookup(x) {
+            None => m.vm.ops.error(TypeError),
+            Some(view) => next(view),
+        }
+    {
+        match x {
+            Object(id) => {
+                match entry: m.table(id).typed() {
+                    None => by rw(on_typed, PropertyOps::checked_slot, lookup, entry),
+                    Some(view) => {
+                        have ok: m.vm.ops.checked_slot(Object(id), (), λ j _ => m.table(j).typed().is_some()) = Eval::pure(id) :=
+                            by rw(PropertyOps::checked_slot, entry);
+                        by rw(on_typed, ok, returned, lookup, entry)
+                    },
+                }
+            },
+            _ => Refl(),
+        }
+    }
+
+    theorem identity<S>(
+        m: ViewObjects<S>, x: Value, state: ViewHeap<S>, view: TypedView,
+        brand: m.lookup(x) = Some(view),
+    ): m.buffer(x).run(state) = (Ok(Some(Object(view.buffer))), state) {
+        by rw(buffer, dispatch, brand)
+    }
+}
+
+namespace TypedView {
+    theorem owner(
+        v: TypedView, b: ArrayBuffer, order: ReadOrder, a: BufferAgent, ex: CandidateExecution, pick: ReadSource,
+        pair: TypedWitness × CandidateExecution,
+        taken: v.witness(b, order, a, ex, pick) = Some(pair),
+    ): pair.fst.view = v {
+        rw(witness) in taken;
+        if h: b.is_detached() {
+            rw(h) in taken;
+            rw(-Option::some_inj(taken));
+            Refl()
+        } else {
+            rw(h) in taken;
+            match size: b.byte_length(order, a, ex, pick) {
+                None => by ground,
+                Some(seen) => { rw(-Option::some_inj(taken)); Refl() },
+            }
+        }
+    }
+}
+
+namespace ViewObjects {
+    priv theorem measured<S>(
+        m: ViewObjects<S>, state: ViewHeap<S>, v: TypedView,
+        slots: v.Coherent(),
+    ): m.observe(v, SequentialRead, λ w => w.early_get_byte_length().map(Views::size)).run(state)
+        = m.observe(v, SequentialRead, λ w => w.get_byte_length().map(Views::size)).run(state)
+    {
+        match taken: v.witness(state.buffers(v.buffer), SequentialRead, m.agent, state.events, m.pick) {
+            None => by rw(observe, taken),
+            Some(pair) => {
+                have owner :=
+                    v.owner(state.buffers(v.buffer), SequentialRead, m.agent, state.events, m.pick, pair, taken);
+                have ok: pair.fst.view.Coherent() := { rw(owner); slots };
+                by rw(observe, taken, pair.fst.preserved(ok))
+            },
+        }
+    }
+
+    // No requirement on the receiver when the brand check fails.
+    theorem editions<S>(
+        m: ViewObjects<S>, x: Value, state: ViewHeap<S>,
+        slots: ∀ v: TypedView, m.lookup(x) = Some(v) → v.Coherent(),
+    ): m.early_byte_length(x).run(state) = m.byte_length(x).run(state) {
+        rw(early_byte_length, byte_length, dispatch, dispatch);
+        match brand: m.lookup(x) {
+            None => Refl(),
+            Some(v) => m.measured(state, v, slots(v, brand)),
+        }
+    }
+}

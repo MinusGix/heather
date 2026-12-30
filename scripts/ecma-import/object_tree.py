@@ -42,9 +42,17 @@ def expression(node):
         return "the number of elements in " + expression(data["expr"])
     if kind == "FieldLiteral":
         return f"[[{data['name']}]]"
+    if kind == "MathFuncExpression" and data["op"] == {"Floor": {}}:
+        quotient, = data["args"]
+        division = unwrap(quotient, "BinaryExpression")
+        difference = unwrap(division["left"], "BinaryExpression")
+        require(division["op"] == {"Div": {}} and difference["op"] == {"Sub": {}},
+                "expected a difference divided by the element size")
+        return f"floor(({expression(division['left'])}) / {expression(division['right'])})"
     if kind == "BinaryExpression":
-        require(data["op"] in ({"Add": {}}, {"Sub": {}}), "expected addition or subtraction")
-        token = "+" if "Add" in data["op"] else "-"
+        op, = data["op"]
+        require(data["op"][op] == {} and op in ("Add", "Sub", "Mul"), "unknown arithmetic operator")
+        token = {"Add": "+", "Sub": "-", "Mul": "×"}[op]
         return f"{expression(data['left'])} {token} {expression(data['right'])}"
     if kind == "ConversionExpression" and data["op"] == {"ToNumber": {}}:
         require(data["form"] == {"SyntaxLiteral": {}}, "expected a Number conversion")
@@ -123,7 +131,8 @@ def expression(node):
         return "« " + ", ".join(map(expression, items)) + " »"
     if kind == "RecordExpression":
         plain = ("PrivateElement", "ReadSharedMemory", "WriteSharedMemory", "Chosen Value Record")
-        require(data["tname"] in ("PropertyDescriptor", "Reference Record", "Record", "DataView With Buffer Witness Record", *plain), "unknown record")
+        require(data["tname"] in ("PropertyDescriptor", "Reference Record", "Record", "DataView With Buffer Witness Record",
+                                  "TypedArray With Buffer Witness Record", *plain), "unknown record")
         prefix = None if data["tname"] in plain else "the"
         require(data["form"] == {"SyntaxLiteral": {"prefix": prefix}}, "expected a record literal")
         fields = [f"[[{unwrap(key, 'FieldLiteral')['name']}]]: {expression(value)}" for key, value in data["fields"]]
@@ -147,6 +156,9 @@ def condition(node):
     if kind == "HasFieldCondition":
         require(type(data["negation"]) is bool and data["form"] == {"InternalSlot": {}} and data["tyOpt"] is None,
                 "expected an internal slot check")
+        if len(data["field"]) == 2 and not data["negation"]:
+            a, b = map(expression, data["field"])
+            return f"_{variable(data['ref'])}_ has {a} and {b} internal slots"
         field, = data["field"]
         article = "an" if expression(field).startswith("[[ArrayBuffer") else "a"
         verb = "does not have an" if data["negation"] else "has " + article

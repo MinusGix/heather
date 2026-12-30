@@ -7,6 +7,7 @@ from collections import Counter, deque
 from dataclasses import dataclass, field
 
 from references import COMPUTED, NAMED
+from source import TYPED_ACCESSORS
 from source import (ASSIGNMENT, BINDING_HEADERS, COLLECTION_BUILTINS, VIEW_ACCESSORS, VIEW_METHODS, VIEW_VALUES, VIEW_WRITE, DATE, DELETE, MAKE_SUPER, MEMBER, OBJECT_HEADERS, ORDER_OPERATORS, RELATIONAL,
                     INDEX_BUILTINS, INTEGER_RANGE, NUMBER_WIDTH_HEADERS, ROUNDING_HEADERS, POINT_HEADERS, STRING_BUILTINS, TO_INTEGER, SUPER, THIS_HEADERS, UTF16_HEADERS,
                     ARRAY_AT, ARRAY_LENGTH, SIZE_NUMBER, DIGIT_HEADERS, TO_INDEX, TO_LENGTH, UNBOX_BUILTINS)
@@ -135,7 +136,10 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
                 "unexpected explicit type in built-in")
         if "Getter" in op["path"]:
             require(not params, "unexpected getter parameters")
-            return "get " + builtin_path(unwrap(op["path"], "Getter")["base"])
+            base = builtin_path(unwrap(op["path"], "Getter")["base"])
+            if base.startswith("TypedArray.prototype."):
+                base = "%TypedArray%." + base.removeprefix("TypedArray.")
+            return "get " + base
         name = builtin_path(op["path"])
         if not params:
             return name + " ( )"
@@ -164,8 +168,12 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
         if name in ("MakeDataViewWithBufferWitnessRecord", "IsViewOutOfBounds", "GetViewByteLength"):
             if p["ty"] in ("a Data View", "a Data View With Buffer Witness Record"):
                 return p["ty"].replace("Data View", "DataView")
-        if name in ("TypedArrayElementType", "TypedArrayElementSize") and p["ty"] == "a Typed Array":
-            return "a TypedArray"
+        if name in ("TypedArrayElementType", "TypedArrayElementSize", "MakeTypedArrayWithBufferWitnessRecord",
+                    "IsTypedArrayOutOfBounds", "TypedArrayLength", "TypedArrayByteLength"):
+            if p["ty"] in ("a Typed Array", "a Typed Array With Buffer Witness Record"):
+                return p["ty"].replace("Typed Array", "TypedArray")
+        if name == "IsArrayBufferViewOutOfBounds" and p["ty"] == "a Data View or a Typed Array":
+            return "a TypedArray or a DataView"
         if name in ("IsDetachedBuffer", "IsFixedLengthArrayBuffer", "IsSharedArrayBuffer",
                     "IsGrowableSharedArrayBuffer", "ArrayBufferByteLength", "GetValueFromBuffer",
                     "SetValueInBuffer") and p["ty"] == "a Shared Array Buffer or an Array Buffer":
@@ -208,6 +216,8 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
     result = op["retTy"]
     if name == "MakeDataViewWithBufferWitnessRecord" and result == "a Data View With Buffer Witness Record":
         result = "a DataView With Buffer Witness Record"
+    if name == "MakeTypedArrayWithBufferWitnessRecord" and result == "a Typed Array With Buffer Witness Record":
+        result = "a TypedArray With Buffer Witness Record"
     if name in ("SetDataSize", "SetDataIndex"):
         suffix = " or ~not-found~" if name == "SetDataIndex" else ""
         require(result == "a math value" + suffix, "unexpected Set data result type")
@@ -228,9 +238,10 @@ def check_header(algorithm, header, *, strict=False):
     if header == algorithm.header:
         return None
     if (not strict and algorithm.name in ("ArrayBufferByteLength", "GetRawBytesFromSharedBlock",
-                                          "GetValueFromBuffer", "SetValueInBuffer", "GetViewByteLength")
+                                          "GetValueFromBuffer", "SetValueInBuffer", "GetViewByteLength",
+                                          "TypedArrayLength", "TypedArrayByteLength")
             and header == algorithm.header.replace("a non-negative integer", "a math value")):
-        return "ESMeta gives a math value for the byte length or index. Using a natural number."
+        return "ESMeta gives a math value for the length or index. Using a natural number."
     if (not strict and algorithm.name == "TypedArrayElementSize"
             and header == algorithm.header.replace("a non-negative integer", "a math value")):
         return "ESMeta gives a math value for the size. Checking the byte count in every row."
@@ -316,7 +327,7 @@ def audit(algorithm, calls, arities):
         extra.update({"RequireInternalSlot": ("?", 2), "ToIndex": ("?", 1)})
         if algorithm.clause == VIEW_WRITE:
             extra.update({"ToBigInt": ("?", 1), "ToNumber": ("?", 1)})
-    if algorithm.clause in COLLECTION_BUILTINS | VIEW_ACCESSORS:
+    if algorithm.clause in COLLECTION_BUILTINS | VIEW_ACCESSORS | TYPED_ACCESSORS:
         extra["RequireInternalSlot"] = ("?", 2)
         if algorithm.name in ("Map.prototype.getOrInsertComputed", "Map.prototype.forEach", "Set.prototype.forEach"):
             extra["Call"] = ("?", 3)

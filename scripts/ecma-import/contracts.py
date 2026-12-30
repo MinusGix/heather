@@ -13,7 +13,7 @@ from call_sites import calls
 from source import DIRECTORY, RAW_WRITE, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses, table as source_table
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "bdd78672c010a515b98efaea2228ecada689e35a3d12516fc40ec77af367a14a"
+PIN = "70518d4ea33dd67678366312cde7a2d2a004ab55e15c5b12f04c08cf321074e8"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -95,6 +95,7 @@ def pinned(path=PATH):
 TYPES = {
     "a List of byte values": "List<u8>", "a Number or a BigInt": "Number|BigInt",
     "a DataView": "DataView", "a DataView With Buffer Witness Record": "ViewWitness",
+    "a TypedArray With Buffer Witness Record": "TypedWitness", "a TypedArray or a DataView": "TypedArray|DataView",
     "a TypedArray": "TypedArray", "a TypedArray element type": "ArrayElement",
     "an ArrayBuffer or SharedArrayBuffer": "ArrayBuffer",
     "an ArrayBuffer or a SharedArrayBuffer": "ArrayBuffer",

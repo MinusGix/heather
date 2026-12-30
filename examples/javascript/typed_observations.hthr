@@ -1,0 +1,123 @@
+// Compare one engine snapshot with independent calls to the intrinsics.
+// The table distinguishes the buffer, this array and a DataView. Proxies
+// and objects inheriting the prototype have no corresponding slot.
+import self::typed_effects;
+import self::typed_tracking;
+import self::view_observations;
+
+namespace TypedProbe {
+    fn machine(base: ViewProbe::Machine, v: TypedView, n: ℕ) → ViewObjects<Option<Allocation>> {
+        let data := ViewProbe::machine(base, v.span(), n);
+        let table: ℕ → ViewEntry := λ id => if id == 0 {
+            BufferSlot
+        } else if id == 1 {
+            ViewSlot(WithElements(v))
+        } else if id == 3 {
+            ViewSlot(WithData(v.span()))
+        } else {
+            NoBufferSlot
+        };
+        ViewObjects::mk(data.vm, table, data.agent, data.pick)
+    }
+
+    struct Snapshot {
+        view: Bool,
+        buffer: ViewProbe::Answer,
+        length: ViewProbe::Answer,
+        bytes: ViewProbe::Answer,
+        offset: ViewProbe::Answer,
+        storage: ViewProbe::Answer,
+        applied: ViewProbe::Answer,
+    }
+
+    fn observe(base: ViewProbe::Machine, v: TypedView, b: ArrayBuffer, n: ℕ, x: Value, shared: Bool) → Snapshot {
+        let m := machine(base, v, n);
+        let h: ViewProbe::Heap := ViewHeap::mk(λ _ => b, CandidateExecution::initial, None);
+        let size: Value → Eval<ViewProbe::Heap, Option<Value>> :=
+            λ y => if shared { m.shared_length(y) } else { m.local_length(y) };
+        Snapshot::mk(m.is_view(x), ViewProbe::watch(h, m.buffer(x)), ViewProbe::watch(h, m.length(x)),
+            ViewProbe::watch(h, m.byte_length(x)), ViewProbe::watch(h, m.byte_offset(x)),
+            ViewProbe::watch(h, size(Object(0))), ViewProbe::watch(h, size(x)))
+    }
+
+    // A tracking count from the engine must fit, while one more must
+    // not. Use the proved interval instead of reducing natural division.
+    theorem window(
+        w: TypedWitness, n, k: ℕ,
+        live: w.Tracks(n),
+        slots: w.view.Coherent(),
+        fits: w.view.offset + k * w.view.name.element_size() <= n,
+        short: n < w.view.offset + k * w.view.name.element_size() + w.view.name.element_size(),
+    ): w.get_length() = Some(k) ∧ w.get_byte_length() = Some(k * w.view.name.element_size()) {
+        have count := w.range(n, k, live).mpr(⟨short, Inr(fits)⟩);
+        ⟨count, by rw(w.whole_elements(slots), count)⟩
+    }
+
+    fn read_storage(base: ViewProbe::Machine, v: TypedView, b: ArrayBuffer, n: ℕ, shared: Bool) → ViewProbe::Answer {
+        let m := machine(base, v, n);
+        let h: ViewProbe::Heap := ViewHeap::mk(λ _ => b, CandidateExecution::initial, None);
+        ViewProbe::watch(h, if shared { m.shared_length(Object(0)) } else { m.local_length(Object(0)) })
+    }
+
+    // A non-growing buffer contributes no read events. Keep natural
+    // division in the small witness checks, before embedding a count
+    // as a JavaScript Number.
+    theorem quiet(
+        base: ViewProbe::Machine, v: TypedView, b: ArrayBuffer, n: ℕ, shared: Bool, cached: Option<ℕ>,
+        k, bytes, offset: ℕ,
+        taken: v.witness(b, SequentialRead, ViewProbe::agent, CandidateExecution::initial, ViewProbe::source(n)) =
+            Some((TypedWitness::mk(v, b, cached), CandidateExecution::initial)),
+        length: TypedWitness::mk(v, b, cached).get_length() = Some(k),
+        size: TypedWitness::mk(v, b, cached).get_byte_length() = Some(bytes),
+        start: TypedWitness::mk(v, b, cached).get_byte_offset() = Some(offset),
+    ): observe(base, v, b, n, Object(1), shared) =
+        Snapshot::mk(true, ViewProbe::value(Object(v.buffer), 0), ViewProbe::value(Views::size(k), 0),
+            ViewProbe::value(Views::size(bytes), 0), ViewProbe::value(Views::size(offset), 0),
+            read_storage(base, v, b, n, shared), ViewProbe::error(0))
+    {
+        let m := machine(base, v, n);
+        let h: ViewProbe::Heap := ViewHeap::mk(λ _ => b, CandidateExecution::initial, None);
+        let w := TypedWitness::mk(v, b, cached);
+        have ok := m.seen(Object(1), v, h, w, CandidateExecution::initial, Refl(), taken);
+        have buf := m.identity(Object(1), h, v, Refl());
+        rw(length, size, start) in ok;
+        rw(observe, ViewProbe::watch, buf, ok.left, ok.right.left, ok.right.right);
+        match shared {
+            true => Refl(),
+            false => Refl(),
+        }
+    }
+
+    fn growing → ArrayBuffer { SharedBuffer(SharedBlock::mk(3, 64), Some(4)) }
+
+    // Decode the shared length block once in this proof. Each getter
+    // that reads it runs in its own copy of the initial state.
+    theorem grown(
+        base: ViewProbe::Machine, v: TypedView, n, k, bytes, offset: ℕ,
+        cap: n <= 64,
+        length: TypedWitness::mk(v, growing, Some(n)).get_length() = Some(k),
+        size: TypedWitness::mk(v, growing, Some(n)).get_byte_length() = Some(bytes),
+        start: TypedWitness::mk(v, growing, Some(n)).get_byte_offset() = Some(offset),
+    ): observe(base, v, growing, n, Object(1), true) =
+        Snapshot::mk(true, ViewProbe::value(Object(v.buffer), 0), ViewProbe::value(Views::size(k), 1),
+            ViewProbe::value(Views::size(bytes), 1), ViewProbe::value(Views::size(offset), 1),
+            ViewProbe::value(Views::size(n), 1), ViewProbe::error(0))
+    {
+        let m := machine(base, v, n);
+        let h: ViewProbe::Heap := ViewHeap::mk(λ _ => growing, CandidateExecution::initial, None);
+        let w := TypedWitness::mk(v, growing, Some(n));
+        let e := ArrayBuffer::length_event(4, SequentialRead, ViewProbe::agent, CandidateExecution::initial);
+        let after := e.observe(CandidateExecution::initial, ViewProbe::source(n));
+        have read: growing.byte_length(SequentialRead, m.agent, h.events, m.pick) = Some((n, after)) :=
+            SharedAllocation::initialized(ViewProbe::agent, ViewProbe::agent, n, SharedBlock::mk(3, 64),
+                4, SequentialRead, CandidateExecution::initial, ViewProbe::source(n), by omega, Refl(), Refl());
+        have taken: v.witness(growing, SequentialRead, m.agent, h.events, m.pick) = Some((w, after)) :=
+            by rw(TypedView::witness, read);
+        have ok := m.seen(Object(1), v, h, w, after, Refl(), taken);
+        have buf := m.identity(Object(1), h, v, Refl());
+        have store := m.shared_read(h, 0, n, after, Refl(), Refl(), read);
+        rw(length, size, start) in ok;
+        rw(observe, ViewProbe::watch, buf, ok.left, ok.right.left, ok.right.right, store);
+        Refl()
+    }
+}

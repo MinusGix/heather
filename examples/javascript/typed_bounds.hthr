@@ -1,0 +1,50 @@
+// Forget the element type only after computing the extent in bytes.
+// Out-of-bounds tests agree even for inconsistent length slots.
+import self::typed_versions;
+import self::view_bounds;
+
+namespace TypedWitness {
+    theorem bounds_unchanged(w: TypedWitness): w.early_out_of_bounds() = w.out_of_bounds() {
+        by ground(early_out_of_bounds, out_of_bounds, w.buffer.is_detached(), w.cached)
+    }
+
+    theorem end_of_span(w: TypedWitness, n: ℕ): w.stop(n) = w.span().stop(n) {
+        by ground(stop, span, TypedView::span, ViewWitness::stop, w.view.length)
+    }
+
+    theorem same_bounds(w: TypedWitness): w.out_of_bounds() = w.span().out_of_bounds() {
+        match size: w.cached {
+            None => by rw(out_of_bounds, ViewWitness::out_of_bounds, span, size),
+            Some(n) => {
+                have same := w.end_of_span(n);
+                rw(out_of_bounds, ViewWitness::out_of_bounds, span, size);
+                by ground(same, w.buffer.is_detached())
+            },
+        }
+    }
+
+    theorem boundary(
+        w: TypedWitness, n: ℕ,
+        live: w.buffer.is_detached() = false,
+        size: w.cached = Some(n),
+    ): w.out_of_bounds() = Some(false) ↔ w.view.span().required() <= n {
+        rw(same_bounds);
+        w.span().boundary(n, live, size)
+    }
+
+    theorem fixed(
+        w: TypedWitness, k: ℕ,
+        ok: w.out_of_bounds() = Some(false),
+        slots: w.view.length = Some(k),
+    ): w.length() = Some(k) {
+        by rw(length, ok, slots)
+    }
+
+    theorem tracking(
+        w: TypedWitness, n: ℕ,
+        ok: w.out_of_bounds() = Some(false), auto: w.view.length = None, grows: w.buffer.is_fixed() = false,
+        size: w.cached = Some(n),
+    ): w.length() = Some((n - w.view.offset) / w.view.name.element_size()) {
+        by rw(length, ok, auto, grows, size)
+    }
+}

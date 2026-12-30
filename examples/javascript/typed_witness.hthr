@@ -1,0 +1,75 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::typed_view;
+
+// ECMA-262 #sec-maketypedarraywithbufferwitnessrecord
+fn TypedView::witness(
+    view: TypedView,
+    buffer: ArrayBuffer,
+    order: ReadOrder,
+    agent: BufferAgent,
+    events: CandidateExecution,
+    pick: ReadSource,
+) → Option<TypedWitness × CandidateExecution> {
+    if buffer.is_detached() {
+        Some((TypedWitness::mk(view, buffer, None), events))
+    } else {
+        let result <- buffer.byte_length(order, agent, events, pick);
+        Some((TypedWitness::mk(view, buffer, Some(result.fst)), result.snd))
+    }
+}
+
+// ECMA-262 #sec-istypedarrayoutofbounds
+fn TypedWitness::stop(w: TypedWitness, limit: ℕ) → ℕ {
+    match w.view.length {
+        None => limit,
+        Some(n) => w.view.offset + n * w.view.name.element_size(),
+    }
+}
+
+fn TypedWitness::out_of_bounds(w: TypedWitness) → Option<Bool> {
+    if w.buffer.is_detached() {
+        if w.cached.is_none() { Some(true) } else { None }
+    } else {
+        let n <- w.cached;
+        let start := w.view.offset;
+        let stop := w.stop(n);
+        Some(n < start || n < stop)
+    }
+}
+
+// ECMA-262 #sec-typedarraylength
+fn TypedWitness::length(w: TypedWitness) → Option<ℕ> {
+    let outside <- w.out_of_bounds();
+    if outside {
+        None
+    } else {
+        match w.view.length {
+            Some(k) => Some(k),
+            None => {
+                if w.buffer.is_fixed() {
+                    None
+                } else {
+                    let n <- w.cached;
+                    Some((n - w.view.offset) / w.view.name.element_size())
+                }
+            },
+        }
+    }
+}
+
+// ECMA-262 #sec-typedarraybytelength
+fn TypedWitness::byte_length(w: TypedWitness) → Option<ℕ> {
+    let outside <- w.out_of_bounds();
+    if outside {
+        None
+    } else {
+        match w.view.bytes {
+            Some(n) => Some(n),
+            None => {
+                let count <- w.length();
+                Some(count * w.view.name.element_size())
+            },
+        }
+    }
+}
