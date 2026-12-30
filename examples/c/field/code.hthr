@@ -16,6 +16,7 @@ import std::word;
 
 namespace C::Field {
     inductive Op {
+        uchar,
         dword,
         qword,
         address,
@@ -23,6 +24,7 @@ namespace C::Field {
 
     fn Kind::op(k: Kind) → Op {
         match k {
+            uchar => Op::uchar,
             word32(_) => Op::dword,
             address => Op::address,
             _ => Op::qword,
@@ -53,6 +55,9 @@ namespace C::Field {
         let src := Asm::after(base, n);
         let args := operand(t, n);
         let line := match op {
+            uchar => asm([0x0f, 0xb6, ..args],
+                Instr::move(Move::extend(x86::Syntax::General::Sign::unsigned, Size16Up::b32, Gpr::rax,
+                    Size32Down::b8, RegMem::mem(src)))),
             dword => asm([0x8b, ..args], Asm::load(Size::b32, Gpr::rax, src)),
             qword => asm([0x48, 0x8b, ..args], Asm::load(Size::b64, Gpr::rax, src)),
             address => asm([0x48, 0x8d, ..args], Instr::move(Move::lea(Size16Up::b64, Gpr::rax, src))),
@@ -62,6 +67,7 @@ namespace C::Field {
 
     fn Op::effect(op: Op, v: View, field: Linear) → Linear {
         match op {
+            uchar => Bits::zext(64, Bits::zext(32, v.mem.word(8, 1, field))),
             dword => Bits::zext(64, v.mem.word(32, 4, field)),
             qword => v.mem.word(64, 8, field),
             address => field,
@@ -70,6 +76,7 @@ namespace C::Field {
 
     fn Op::Allows(op: Op, own: Rights, field: Linear) → Sort {
         match op {
+            uchar => own.Reads(Range::mk(field, 1)),
             dword => own.Reads(Range::mk(field, 4)),
             qword => own.Reads(Range::mk(field, 8)),
             address => Unit,
@@ -87,6 +94,20 @@ namespace C::Field {
         rw(sum);
         let stack := Rights::reading(v.gpr.rsp, 8, g.readable);
         match op generalizing (prog, access) {
+            uchar => match t generalizing (prog, access) {
+                sysv => Program::run(own := own, base := v.rip, lines := code(Op::uchar, Object::Target::sysv, n),
+                    prog, [], ZObject::Returned(v, Op::uchar.effect(v, Act::moved(v.gpr.rdi, bv(n, 64)))),
+                    0, v, Linear::plus_zero(v.rip).symm,
+                    λ us => (Rights::reading(Act::moved(v.gpr.rdi, bv(n, 64)), 1, access), (stack, (g.lands, ZObject::Returned::mk(
+                        HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.up), Refl(), Refl(), Refl(), Refl(),
+                    ))))),
+                windows => Program::run(own := own, base := v.rip, lines := code(Op::uchar, Object::Target::windows, n),
+                    prog, [], ZObject::Returned(v, Op::uchar.effect(v, Act::moved(v.gpr.rcx, bv(n, 64)))),
+                    0, v, Linear::plus_zero(v.rip).symm,
+                    λ us => (Rights::reading(Act::moved(v.gpr.rcx, bv(n, 64)), 1, access), (stack, (g.lands, ZObject::Returned::mk(
+                        HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.up), Refl(), Refl(), Refl(), Refl(),
+                    ))))),
+            },
             dword => match t generalizing (prog, access) {
                 sysv => Program::run(own := own, base := v.rip, lines := code(Op::dword, Object::Target::sysv, n),
                     prog, [], ZObject::Returned(v, Op::dword.effect(v, Act::moved(v.gpr.rdi, bv(n, 64)))),

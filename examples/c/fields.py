@@ -71,7 +71,7 @@ def query(info):
         compatible = f"__builtin_types_compatible_p(__typeof__(&{member}), {ty} *)"
         kind = "3" if info["pointer"] else (
             f"_Generic({expression}, int: 1, unsigned: 2, long: 1, unsigned long: 2,"
-            " long long: 1, unsigned long long: 2, default: 0)")
+            " long long: 1, unsigned long long: 2, unsigned char: 2, default: 0)")
     function = f"__builtin_types_compatible_p(__typeof__(&{name}), {ty} (*)({source} *))"
     return f"""
     sizeof({rec}), _Alignof({rec}), __builtin_offsetof({rec}, {field}),
@@ -101,9 +101,18 @@ def operation(info, values):
         raise Unsupported("expected a full, naturally aligned member of the result type")
     if info["pointer"] and tag == 3 and width == 8:
         return "pointer"
+    if tag == 2 and width == 1 and not info["pointer"]:
+        return "uchar"
     if tag in (1, 2) and width in (4, 8) and not info["pointer"]:
         return f"word{8 * width}({str(tag == 1).lower()})"
     raise Unsupported("expected compatible member and return types")
+
+
+def code_length(values):
+    # ModRM and RET add one byte each. A dword uses 8b, a byte 0f b6,
+    # and a qword or address uses a REX prefix followed by 8b or 8d.
+    _, _, off, _, _, _, width = values
+    return 3 + int(width != 4) + (0 if off == 0 else 1 if off < 128 else 4)
 
 
 def item(i, fn, info, expanded, namespace="MemberProof"):
@@ -134,6 +143,8 @@ namespace C::{namespace}::item{i} {{
     }}
 
 {leaf(info['name'], fn["symbol"]["offset"], "Field::code(spec.kind.op(), abi, selected.offset).bytes()")}
+
+    theorem length_checked: instructions.len() = {code_length(values)} {{ Refl() }}
 
     theorem checked: Field::Certificate(object, abi, input, spec, selected, {values}) {{
         Field::Certificate::mk(Refl(), Refl(), present,
@@ -191,11 +202,8 @@ def certify(dest, target, file, group):
     for i, fn, _ in group:
         detail = fn["attempt"]
         detail["proof"] = str(source)
-        # Opcode, ModRM, optional REX prefix, displacement and ret.
-        _, _, off, _, _, _, width = detail["values"]
-        length = 3 + int(width == 8) + (0 if off == 0 else 1 if off < 128 else 4)
         fn["certificate"] = {"kind": "field body", "theorem": f"C::MemberProof::item{i}::checked",
-                             "contract": "C::Field::Certificate::get", "code_bytes": length,
+                             "contract": "C::Field::Certificate::get", "code_bytes": code_length(detail["values"]),
                              "verification": report, "wire_sha256": digest}
 
 

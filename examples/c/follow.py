@@ -29,6 +29,8 @@ def load(path, name, namespace):
     pos = fields.WIDTH * detail["probe_row"]
     if probe["values"][pos:pos + fields.WIDTH] != detail["values"]:
         raise Unsupported("the selection disagrees with its measurement")
+    if fn["certificate"]["code_bytes"] != fields.code_length(detail["values"]):
+        raise Unsupported("the recorded instruction length disagrees with its operation")
     info = detail["selection"]
     if info["name"] != name or sha256(data[slice(*detail["definition"])]) != detail["definition_sha256"]:
         raise Unsupported("wrong field definition")

@@ -49,6 +49,32 @@ namespace C::Field {
                 (q.Returns(d, s, space, mem, a, y, after) ↔ (y = x ∧ after = mem)))
     }
 
+    // A prologue may set up its own scratch state before the member
+    // read. The heap has to be represented in that state too.
+    theorem returned(
+        { own: Rights }, q: Input, d: Definition, s: Selection(d.kind),
+        parsed: q.reads(d) = true,
+        space: Store::Space, mem: Store::Pointers::Heap, a: Store::Address, x: Value,
+        layout: Object::Transfer::Layout(space), start, v: View, { pointer: Linear },
+        at: At(d.kind, s, space, mem, a, layout, v, pointer),
+        field: d.kind.Result(space, mem, Store::offset(a, s.offset), x),
+        ran: Eventually(own, ZObject::Returned(v, d.kind.op().effect(v, layout.at(Store::offset(a, s.offset)))), start),
+    ): Eventually(own, Answer(q, d, s, space, mem, a, layout, x, v), start) {
+        let op := d.kind.op();
+        let pos := Store::offset(a, s.offset);
+        have room: s.offset + d.kind.needed() <= s.size := {
+            have fits := s.fits;
+            have enough := s.enough;
+            by omega
+        };
+        have match_value := interpret(d.kind, layout, mem, v, pos, x, at.memory,
+            at.region.part(s.offset, d.kind.needed(), room), field);
+        have source: q.Returns(d, s, space, mem, a, x, mem) := ⟨parsed, at.region, field, Refl()⟩;
+        Eventually::weaken(own := own, P := ZObject::Returned(v, op.effect(v, layout.at(pos))),
+            Q := Answer(q, d, s, space, mem, a, layout, x, v), v := start, ran, λ w h =>
+            ⟨h, { rw(h.result); match_value }, q.only(d, s, space, mem, a, x, source)⟩)
+    }
+
     theorem Certificate::get(
         { file: List<Byte> }, { t: Object::Target }, { q: Input }, { d: Definition }, { s: Selection(d.kind) },
         { values: List<ℕ> },
@@ -73,16 +99,6 @@ namespace C::Field {
             rw(addr);
             execute(own := own, v := v, op, t, s.offset, program, call, access)
         };
-        have room: s.offset + d.kind.needed() <= s.size := {
-            have fits := s.fits;
-            have enough := s.enough;
-            by omega
-        };
-        have match_value := interpret(d.kind, layout, mem, v, pos, x, at.memory,
-            at.region.part(s.offset, d.kind.needed(), room), field);
-        have source: q.Returns(d, s, space, mem, a, x, mem) := ⟨checked.parsed, at.region, field, Refl()⟩;
-        Eventually::weaken(own := own, P := ZObject::Returned(v, op.effect(v, layout.at(pos))),
-            Q := Answer(q, d, s, space, mem, a, layout, x, v), v := v, ran, λ w h =>
-            ⟨h, { rw(h.result); match_value }, q.only(d, s, space, mem, a, x, source)⟩)
+        returned(own := own, q, d, s, checked.parsed, space, mem, a, x, layout, v, v, at, field, ran)
     }
 }

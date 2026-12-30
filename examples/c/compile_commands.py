@@ -19,7 +19,7 @@ TARGET_FLAGS = ("--target=x86_64-pc-linux-gnu", "--target=x86_64-w64-windows-gnu
 # Keep them on both invocations. The reader still models only its own
 # restricted arithmetic and memory accesses.
 LANGUAGE_FLAGS = ("-fvisibility=hidden", "-fvisibility=default", "-ffreestanding", "-fno-builtin",
-                  "-fno-strict-aliasing", "-fwrapv", "-fno-strict-overflow")
+                  "-fno-strict-aliasing", "-fshort-enums", "-fwrapv", "-fno-strict-overflow")
 
 
 class Unsupported(ValueError):

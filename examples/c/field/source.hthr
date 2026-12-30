@@ -7,6 +7,7 @@ import std::data::list::equal;
 
 namespace C::Field {
     inductive Kind {
+        uchar,
         word32(signed: Bool),
         word64(signed: Bool),
         pointer,
@@ -15,6 +16,7 @@ namespace C::Field {
 
     fn Kind::number(k: Kind) → ℕ {
         match k {
+            uchar => 2,
             word32(s) => if s { 1 } else { 2 },
             word64(s) => if s { 1 } else { 2 },
             pointer => 3,
@@ -24,6 +26,7 @@ namespace C::Field {
 
     fn Kind::bytes(k: Kind) → ℕ {
         match k {
+            uchar => 1,
             word32(_) => 4,
             _ => 8,
         }

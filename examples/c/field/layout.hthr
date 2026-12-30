@@ -7,6 +7,7 @@ import x86::Thread::View::{ View };
 import x86::Thread::Compare;
 import std::core::option;
 import std::tactic::ground;
+import std::tactic::bv_decide;
 
 namespace C::Field {
     fn Kind::Matches(
@@ -17,6 +18,7 @@ namespace C::Field {
         reg: u64,
     ) → Sort {
         match k {
+            uchar => answer = Value::unsigned(Bits::zext(8, reg).to_nat()),
             word32(s) => answer = scalar(s, Bits::zext(32, reg)),
             word64(s) => answer = scalar(s, reg),
             _ => ∃ p: Store::Pointer, answer = Value::pointer(p) ∧ reg = layout.encode(p),
@@ -52,6 +54,8 @@ namespace C::Field {
         cong_fn(λ i => BitVec::of_nat(i, n := 8 * n), same).trans(eq)
     }
 
+    theorem low_byte(x: u8): Bits::zext(8, Bits::zext(64, Bits::zext(32, x))) = x { by bv_decide }
+
     theorem interpret(
         k: Kind, { space: Store::Space }, layout: Object::Transfer::Layout(space), mem: Store::Pointers::Heap, v: View,
         a: Store::Address, x: Value,
@@ -60,6 +64,12 @@ namespace C::Field {
         got: k.Result(space, mem, a, x),
     ): k.Matches(layout, x, k.op().effect(v, layout.at(a))) {
         match k generalizing (room, got) {
+            uchar => {
+                have ⟨b, read, value⟩ := got;
+                have word := raw(layout, mem, v.mem, repr, a, 1, room, b, read);
+                have back := low_byte(v.mem.word(8, 1, layout.at(a))).trans(word);
+                value.trans(cong_fn(λ (y: u8) => Value::unsigned(y.to_nat()), back.symm))
+            },
             word32(s) => {
                 have ⟨b, read, value⟩ := got;
                 have word := raw(layout, mem, v.mem, repr, a, 4, room, b, read);

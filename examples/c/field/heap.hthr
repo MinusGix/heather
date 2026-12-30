@@ -30,6 +30,7 @@ namespace C::Field {
         value: Value,
     ) → Sort {
         match k {
+            uchar => ∃ x: u8, Store::integer(plain(mem), field, 1) = Some(x) ∧ value = Value::unsigned(x.to_nat()),
             word32(s) => ∃ x: u32, Store::integer(plain(mem), field, 4) = Some(x) ∧ value = scalar(s, x),
             word64(s) => ∃ x: u64, Store::integer(plain(mem), field, 8) = Some(x) ∧ value = scalar(s, x),
             pointer => ∃ p: Store::Pointer, Store::Pointers::Holds(mem, field, p)
@@ -45,6 +46,11 @@ namespace C::Field {
         other: k.Result(space, mem, a, y),
     ): y = x {
         match k generalizing (got, other) {
+            uchar => {
+                have ⟨v, r, eq⟩ := got;
+                have ⟨w, l, ans⟩ := other;
+                ans.trans(cong_fn(λ (z: u8) => Value::unsigned(z.to_nat()), Option::some_inj(l.symm.trans(r)))).trans(eq.symm)
+            },
             word32(s) => {
                 have ⟨v, r, eq⟩ := got;
                 have ⟨w, l, ans⟩ := other;
