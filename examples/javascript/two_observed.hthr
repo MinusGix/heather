@@ -1,0 +1,66 @@
+// The control read uses a new event ordinal. Its chosen value
+// is independent of the bytes proposed for the first read.
+import self::two_verdicts;
+
+namespace TwoBlocks {
+    fn back → SharedAccess { byte(4, OrderUnordered, b) }
+
+    fn sample(x: u8, w, v: ℕ, first, second: ReadSource) → Trial {
+        Trial::mk(x, w, first(request).bytes, v, second(back).bytes)
+    }
+
+    fn log(x: u8, little: Bool, first, second: ReadSource) → CandidateExecution {
+        back.observe(listed(x, little, first), second)
+    }
+
+    theorem matches(x: u8, w, v: ℕ, little: Bool, first, second: ReadSource, i: ℕ):
+        log(x, little, first, second).events(i) = Memory::execution(checked(sample(x, w, v, first, second))).events(i)
+    {
+        if here: i = 0 {
+            rw(here);
+            Refl()
+        } else {
+            let t := sample(x, w, v, first, second);
+            have old := absent(x, little, first, i, here);
+            have none := back.observed(listed(x, little, first), second).left.right(i, here);
+            have no := Reflects::eq_false(Nat::eq_bool(i, 0), same_reflects(i, 0), here);
+            have empty: (if i == 0 { Memory::event_list(checked(t)) } else { [] }) = [] := { rw(no); Refl() };
+            none.trans(old).trans(empty.symm)
+        }
+    }
+
+    theorem values(x: u8, w, v: ℕ, little: Bool, first, second: ReadSource):
+        log(x, little, first, second).chosen = Memory::execution(checked(sample(x, w, v, first, second))).chosen
+    {
+        Refl()
+    }
+
+    theorem checked_get(
+        x: u8, w, v: ℕ, little: Bool, first, second: ReadSource, p: Memory::Policy,
+        valid: Memory::Valid(checked(sample(x, w, v, first, second)), p),
+    ):
+        SharedBuffer(a, None).get_value(0, EUint8, true, UnorderedRead, None, agent(little), stored(x, little), first)
+        = Some((numeric(selected(x, w)), listed(x, little, first)))
+            ∧ SharedBuffer(b, None).get_value(0, EUint8, true, UnorderedRead, None, agent(little),
+                listed(x, little, first), second)
+        = Some((numeric(x), log(x, little, first, second)))
+    {
+        have facts := control(sample(x, w, v, first, second), p).mp(valid);
+        have before := get(x, w, little, first, p, facts.left);
+        have after := ArrayBuffer::read_shared(b, None, 0, EUint8, true, UnorderedRead, None, agent(little),
+            listed(x, little, first), second, le_refl(1));
+        have bytes: second(back).bytes = [x] := facts.right.right;
+        have step: SharedBuffer(b, None).get_value(0, EUint8, true, UnorderedRead, None, agent(little),
+            listed(x, little, first), second)
+            = Some((EUint8.from_raw_bytes(second(back).bytes, little), log(x, little, first, second))) := after;
+        rw(bytes, decoded) in step;
+        ⟨before, step⟩
+    }
+
+    theorem control_witness(x: u8, w: ℕ, p: Memory::Policy, allowed: Permitted(p, w)):
+        Memory::Valid(checked(sample(x, w, 2, choose(selected(x, w)), choose(x))), p)
+    {
+        let t := sample(x, w, 2, choose(selected(x, w)), choose(x));
+        control(t, p).mpr(⟨realize(x, w, p, allowed), Refl(), Refl()⟩)
+    }
+}

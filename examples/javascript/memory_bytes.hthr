@@ -1,0 +1,108 @@
+// A successful composition reads exactly one byte from each source
+// in order. No alignment or byte-order assumption is needed here.
+import self::read_relation;
+import self::allocation_events;
+
+namespace Memory {
+    priv fn cons(x: Option<u8>, rest: Option<List<u8>>) → Option<List<u8>> {
+        let b <- x;
+        let bs <- rest;
+        Some([b, ..bs])
+    }
+
+    priv theorem split(x: Option<u8>, rest: Option<List<u8>>, bs: List<u8>):
+        cons(x, rest) = Some(bs) → ∃ b: u8, ∃ tail: List<u8>, x = Some(b) ∧ rest = Some(tail) ∧ bs = [b, ..tail]
+    {
+        match x {
+            None => λ impossible => by ground,
+            Some(b) => match rest {
+                None => λ impossible => by ground,
+                Some(tail) => λ yes => ⟨b, tail, Refl(), Refl(), Option::some_inj(yes.symm)⟩,
+            },
+        }
+    }
+
+    theorem composition(t: Line, writes: List<ℕ>):
+        ∀ first: ℕ, ∀ bs: List<u8>, compose(t, first, writes) = Some(bs)
+            → bs.len() = writes.len() ∧ ∀ j, w: ℕ, writes.get(j) = Some(w) → bs.get(j) = byte_from(t, w, first + j)
+    {
+        match writes {
+            [] => λ first bs yes => {
+                have eq: bs = [] := Option::some_inj(yes.symm);
+                rw(eq);
+                ⟨Refl(), λ j w miss => by ground⟩
+            },
+            [head, ..xs] with (ih) => λ first bs yes => {
+                have ⟨b, tail, one, more, eq⟩ := split(byte_from(t, head, first), compose(t, first + 1, xs), bs, yes);
+                have done := ih(first + 1, tail, more);
+                rw(eq);
+                ⟨cong_fn(λ (n: ℕ) => Succ(n), done.left), λ j => match j {
+                    0 => λ w found => {
+                        have id: head = w := Option::some_inj(found);
+                        rw(-id, plus_zero_right, one);
+                        Refl()
+                    },
+                    k + 1 => λ w found => {
+                        have pos: first + Succ(k) = first + 1 + k := by omega;
+                        rw(pos);
+                        done.right(k, w, found)
+                    },
+                }⟩
+            },
+        }
+    }
+
+    theorem source_at(
+        t: Line, r, j: ℕ,
+        read: Read(t, r),
+        lt: j < at(t, r).size,
+    ): sources(t, r).get(j) = Some(t.source(r, j)) {
+        rw(sources, read.right);
+        nth_map_some(t.source(r), SharedAllocation::range_position(at(t, r).size, j, lt))
+    }
+
+    theorem chosen_width(t: Line, h: ValidChosen(t), r: ℕ, read: Read(t, r)): t.chosen(r).len() = at(t, r).size {
+        have good := composition(t, sources(t, r), at(t, r).index, t.chosen(r), h(r, read)).left;
+        rw(good, sources, read.right, len_map, len_range);
+        Refl()
+    }
+
+    theorem chosen_byte(
+        t: Line,
+        h: ValidChosen(t),
+        r, j: ℕ,
+        read: Read(t, r),
+        lt: j < at(t, r).size,
+    ): t.chosen(r).get(j) = byte_from(t, t.source(r, j), address(t, r, j)) {
+        have good := composition(t, sources(t, r), at(t, r).index, t.chosen(r), h(r, read));
+        good.right(j, t.source(r, j), source_at(t, r, j, read, lt))
+    }
+
+    theorem sources_width(t: Line, r: ℕ, h: Read(t, r)): sources(t, r).len() = at(t, r).size {
+        rw(sources, h.right, len_map, len_range);
+        Refl()
+    }
+
+    theorem from_list(t: Line, r, w: ℕ): From(t, r, w) ↔ Read(t, r) ∧ ∃ j: ℕ, sources(t, r).get(j) = Some(w) {
+        ⟨
+            λ h => {
+                have ⟨read, j, hi, eq⟩ := h;
+                have entry := source_at(t, r, j, read, hi);
+                rw(eq) in entry;
+                ⟨read, j, entry⟩
+            },
+            λ h => {
+                have ⟨read, j, yes⟩ := h;
+                have bound: j < sources(t, r).len() := nth_some_below(yes);
+                rw(sources_width(t, r, read)) in bound;
+                have entry := source_at(t, r, j, read, bound);
+                ⟨read, j, bound, Option::some_inj(entry.symm.trans(yes))⟩
+            },
+        ⟩
+    }
+
+    theorem recognized(t: Line, i: ℕ, hi: i < t.count): execution(t).events(t.who).get(i) = Some(t.event(i)) {
+        rw(execution, same_self);
+        nth_map_some(t.event, SharedAllocation::range_position(t.count, i, hi))
+    }
+}

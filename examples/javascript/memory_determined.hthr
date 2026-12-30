@@ -1,0 +1,54 @@
+// With either consistent interpretation, agreement on events up
+// to a read forces agreement on its source for each byte, hence
+// on its whole value. No assumptions on the suffix or read width.
+import self::memory_prefix;
+
+namespace Memory {
+    theorem determined_source(
+        t, u: Line, r: ℕ,
+        same: Through(t, u, r),
+        loc: Location,
+        a: Valid(t, Policy::mk(loc, loc)),
+        b: Valid(u, Policy::mk(loc, loc)),
+        hit: Read(t, r),
+        j: ℕ,
+        bound: j < at(t, r).size,
+    ): t.source(r, j) = u.source(r, j) {
+        let p := Policy::mk(loc, loc);
+        have other := through_read(t, u, r, same, hit);
+        have head := through_access(t, u, r, same, r, le_refl(r));
+        have small: j < at(u, r).size := { rw(-head); bound };
+        have last := source(t, p, a, r, j, hit, bound);
+        have next := through_latest(t, u, r, same, p, j, t.source(r, j), last);
+        forced_source(u, loc, b, r, j, t.source(r, j), other, small, next).symm
+    }
+
+    theorem determined(
+        t, u: Line, r: ℕ,
+        same: Through(t, u, r),
+        loc: Location,
+        a: Valid(t, Policy::mk(loc, loc)),
+        b: Valid(u, Policy::mk(loc, loc)),
+        hit: Read(t, r),
+    ): t.chosen(r) = u.chosen(r) {
+        have other := through_read(t, u, r, same, hit);
+        have head := through_access(t, u, r, same, r, le_refl(r));
+        have width := chosen_width(t, a.chosen, r, hit);
+        have equal: t.chosen(r).len() = u.chosen(r).len() := {
+            rw(width, chosen_width(u, b.chosen, r, other), head);
+            Refl()
+        };
+        ext_nth(t.chosen(r), u.chosen(r), equal, λ j bound => {
+            have small: j < at(t, r).size := { rw(-width); bound };
+            have hi: j < at(u, r).size := { rw(-head); small };
+            let w := t.source(r, j);
+            have order: w < r := source(t, _, a, r, j, hit, small).left.right.right;
+            have one := chosen_byte(t, a.chosen, r, j, hit, small);
+            have two := chosen_byte(u, b.chosen, r, j, other, hi);
+            have src := determined_source(t, u, r, same, loc, a, b, hit, j, small);
+            have pos: address(t, r, j) = address(u, r, j) := { rw(address, head); Refl() };
+            rw(-src, -pos) in two;
+            one.trans(through_payload(t, u, r, same, w, address(t, r, j), by omega)).trans(two.symm)
+        })
+    }
+}

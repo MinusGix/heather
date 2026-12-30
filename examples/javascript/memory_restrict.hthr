@@ -1,0 +1,65 @@
+// Prefix closure includes the ordering and tear rules. The host
+// and explicit synchronization relations are empty throughout.
+import self::memory_row;
+
+namespace Memory {
+    fn prefix(t: Line, n: ℕ) → Line { Line::mk(t.who, n, t.event, t.source, t.chosen) }
+
+    theorem prefix_formed(t: Line, n: ℕ, length: n <= t.count, h: WellFormed(t)): WellFormed(prefix(t, n)) {
+        λ i hi => h(i, le_trans(hi, length))
+    }
+
+    theorem earlier_read(t: Line, n: ℕ, length: n <= t.count, r: ℕ, h: Read(prefix(t, n), r)): Read(t, r) {
+        ⟨le_trans(h.left, length), h.right⟩
+    }
+
+    theorem earlier_from(t: Line, n: ℕ, length: n <= t.count, r, w: ℕ, h: From(prefix(t, n), r, w)): From(t, r, w) {
+        ⟨earlier_read(t, n, length, r, h.left), h.right⟩
+    }
+
+    theorem earlier_sync(t: Line, n: ℕ, length: n <= t.count, w, r: ℕ, h: Sync(prefix(t, n), w, r)): Sync(t, w, r) {
+        ⟨earlier_from(t, n, length, r, w, h.left), h.right⟩
+    }
+
+    theorem earlier_order(t: Line, n: ℕ, length: n <= t.count, h: Ordered(t)): Ordered(prefix(t, n)) {
+        λ i x j y edge => h(i, le_trans(x, length), j, le_trans(y, length), match edge {
+            Inl(lt) => Inl(lt),
+            Inr(Inl(sync)) => Inr(Inl(earlier_sync(t, n, length, i, j, sync))),
+            Inr(Inr(init)) => Inr(Inr(init)),
+        })
+    }
+
+    theorem earlier_tear(t: Line, n: ℕ, length: n <= t.count, h: TearFree(t)): TearFree(prefix(t, n)) {
+        λ r rd no => {
+            have rule := h(r, earlier_read(t, n, length, r, rd), no);
+            ⟨rule.left, λ w seen a b bad => {
+                have ⟨v, eq, bit, ne, other⟩ := bad;
+                rule.right(w, earlier_from(t, n, length, r, w, seen), a, b,
+                    ⟨v, eq, bit, ne, earlier_from(t, n, length, r, v, other)⟩)
+            }⟩
+        }
+    }
+
+    theorem earlier_sc(t: Line, n: ℕ, length: n <= t.count, h: Sequential(t)): Sequential(prefix(t, n)) {
+        λ r w seen bad => {
+            have ⟨v, write, sc, lt, hi, rest⟩ := bad;
+            h(r, w, earlier_from(t, n, length, r, w, seen),
+                ⟨v, ⟨le_trans(write.left, length), write.right⟩, sc, lt, hi, match rest {
+                    Inl(first) => Inl(⟨earlier_sync(t, n, length, w, r, first.left), first.right⟩),
+                    Inr(more) => Inr(more),
+                }⟩)
+        }
+    }
+
+    theorem prefix_valid(t: Line, n: ℕ, length: n <= t.count, p: Policy, valid: Valid(t, p)): Valid(prefix(t, n), p) {
+        let u := prefix(t, n);
+        have good: ∀ r: ℕ, Read(u, r) → Justified(u, p, r) := λ r hit => {
+            have read := earlier_read(t, n, length, r, hit);
+            have same: Through(t, u, r) := Through::mk(read.left, hit.left, λ _ _ => Refl());
+            same_row(t, u, r, same, p, Refl(), Refl(), read, row(t, p, valid, r, read))
+        };
+        have rules := latest(u, p).mpr(λ r hit => good(r, hit).right);
+        Valid::mk(rules.left, earlier_order(t, n, length, valid.order), λ r hit => good(r, hit).left,
+            rules.right, earlier_tear(t, n, length, valid.tear_free), earlier_sc(t, n, length, valid.sequential))
+    }
+}

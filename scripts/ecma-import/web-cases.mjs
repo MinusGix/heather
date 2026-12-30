@@ -124,14 +124,38 @@ const [engine, executable] = process.argv.slice(2);
 const browser = await puppeteer.launch({ browser: engine, executablePath: resolve(executable), headless: true });
 try {
   const page = await browser.newPage();
-  await page.setOfflineMode(true);
-  await page.setContent("<!DOCTYPE html><title>Heather web comparison</title><body></body>");
   let batch = "";
   for await (const chunk of process.stdin.setEncoding("utf8")) batch += chunk;
   const inputs = JSON.parse(batch);
+  const html = "<!DOCTYPE html><title>Heather web comparison</title><body></body>";
+  if (inputs.fixture === "memory") {
+    // A secure, isolated context for SharedArrayBuffer, still offline.
+    // Fulfil the single document request here. No web server is needed.
+    const url = "https://heather.invalid/";
+    await page.setRequestInterception(true);
+    page.on("request", request => request.url() === url && request.isNavigationRequest()
+      ? request.respond({
+        status: 200, contentType: "text/html", body: html,
+        headers: {
+          "Cross-Origin-Opener-Policy": "same-origin",
+          "Cross-Origin-Embedder-Policy": "require-corp",
+        },
+      })
+      : request.abort());
+    // Firefox reports NS_ERROR_OFFLINE before even intercepting a
+    // navigation. Enter offline mode once the response is installed.
+    await page.goto(url);
+    await page.setOfflineMode(true);
+    if (!await page.evaluate(() => globalThis.crossOriginIsolated)) {
+      throw new Error("SharedArrayBuffer requires a cross-origin isolated context");
+    }
+  } else {
+    await page.setOfflineMode(true);
+    await page.setContent(html);
+  }
   if (inputs.cases) {
     const name = inputs.fixture;
-    if (!["private", "stage", "numeric", "round", "webint", "key", "collection", "unicode", "access", "integer", "bigwidth", "bigentry", "bigdivision", "bigshift", "biglogic", "numberword", "mathround", "radix", "decgap", "wrapper", "encoding", "opaque", "form", "element", "cast", "castsearch", "endian", "wideorder"].includes(name)) throw new Error("Unknown fixture");
+    if (!["private", "stage", "numeric", "round", "webint", "key", "collection", "unicode", "access", "integer", "bigwidth", "bigentry", "bigdivision", "bigshift", "biglogic", "numberword", "mathround", "radix", "decgap", "wrapper", "encoding", "opaque", "form", "element", "cast", "castsearch", "endian", "wideorder", "memory"].includes(name)) throw new Error("Unknown fixture");
     inputs.source = readFileSync(new URL(name + "-cases.js", import.meta.url), "utf8") + "\nreturn " + name + "Case;";
   }
   const observations = await page.evaluate(run, inputs);

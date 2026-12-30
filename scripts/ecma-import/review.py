@@ -26,6 +26,7 @@ from element_table import XREF
 from source import BUFFER_HEADERS, GROWABLE, ELEMENT_HEADERS, RAW_HEADERS, RAW_READ, RAW_WRITE
 import radix_draft
 from source import FORMAT_METHOD
+import memory_model
 import race_model
 import shared_allocation
 import safe_notes
@@ -248,6 +249,9 @@ import references;"""]
     if shared_allocation.review(text, full=full):
         parts.append(f"// Shared allocation matches. Published diagnostic: {shared_allocation.PUBLISHED}. "
                      "The caller proof is for unmerged #4023.\nimport allocation_laws;")
+    if status := memory_model.review(text, full=full):
+        parts.append(f"// Memory rules match for plain accesses by one agent with empty host order ({status}).\n"
+                     "import read_latest;\nimport two_observed;\nimport memory_determined;\nimport memory_restrict;")
     edition = safe_notes.compare_candidate(text, full=full)
     if edition:
         old = safe_notes.read(safe_notes.snapshot(safe_notes.RELEASE))
@@ -453,7 +457,8 @@ def review(candidate, diff):
     text = agreement(candidate, show_links=diff, restrictions=restrictions, full=True)
     print("Numeric grammar, whitespace, MV and StringNumericValue agree at the pinned Unicode tables.")
     for line in text.splitlines():
-        if line.startswith(("// Correction: ", "// The three safe integer notes ", "// Race predicates ", "// Shared allocation ")):
+        if line.startswith(("// Correction: ", "// The three safe integer notes ", "// Race predicates ", "// Shared allocation ",
+                            "// Memory rules ")):
             print(line[3:])
     path = TARGET / "ecma/review.hthr"
     path.parent.mkdir(parents=True, exist_ok=True)

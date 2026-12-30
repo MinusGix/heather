@@ -1,0 +1,62 @@
+// The rules local to a single read are preserved by shortening
+// the log or extending it, as long as that row stays unchanged.
+import self::memory_prefix;
+
+namespace Memory {
+    fn Bounded(writes: List<ℕ>, r: ℕ) → Sort {
+        ∀ j, w: ℕ, writes.get(j) = Some(w) → w < r
+    }
+
+    theorem same_composition(t, u: Line, r: ℕ, same: Through(t, u, r), writes: List<ℕ>):
+        Bounded(writes, r) → ∀ first: ℕ, compose(t, first, writes) = compose(u, first, writes)
+    {
+        match writes {
+            [] => λ _ _ => Refl(),
+            [w, ..tail] with (ih) => λ bound first => {
+                have hi := bound(0, w, Refl());
+                have cell := through_payload(t, u, r, same, w, first, by omega);
+                have rest := ih(λ j v yes => bound(Succ(j), v, yes), first + 1);
+                rw(compose, cell, rest);
+                Refl()
+            },
+        }
+    }
+
+    fn Justified(t: Line, p: Policy, r: ℕ) → Sort {
+        value(t, r) = Some(t.chosen(r)) ∧ ∀ j < at(t, r).size, Latest(t, p, r, j, t.source(r, j))
+    }
+
+    theorem row(t: Line, p: Policy, valid: Valid(t, p), r: ℕ, read: Read(t, r)): Justified(t, p, r) {
+        ⟨valid.chosen(r, read), λ j bound => source(t, p, valid, r, j, read, bound)⟩
+    }
+
+    theorem bounded(t: Line, r: ℕ, p: Policy, read: Read(t, r), law: Justified(t, p, r)): Bounded(sources(t, r), r) {
+        λ j w yes => {
+            have bound: j < sources(t, r).len() := nth_some_below(yes);
+            rw(sources_width(t, r, read)) in bound;
+            have eq := Option::some_inj(source_at(t, r, j, read, bound).symm.trans(yes));
+            rw(-eq);
+            law.right(j, bound).left.right.right
+        }
+    }
+
+    theorem same_row(
+        t, u: Line, r: ℕ,
+        same: Through(t, u, r),
+        p: Policy,
+        choices: t.source(r) = u.source(r),
+        bytes: t.chosen(r) = u.chosen(r),
+        read: Read(t, r),
+        law: Justified(t, p, r),
+    ): Justified(u, p, r) {
+        have head := through_access(t, u, r, same, r, le_refl(r));
+        have list: sources(t, r) = sources(u, r) := { rw(sources, head, same.events(r, le_refl(r)), choices); Refl() };
+        have eq := same_composition(t, u, r, same, sources(t, r), bounded(t, r, p, read, law), at(t, r).index);
+        have agrees: value(t, r) = value(u, r) := { rw(value, -head, -list); eq };
+        ⟨agrees.symm.trans(law.left).trans(cong_fn(λ bs => Some(bs), bytes)), λ j hi => {
+            rw(-head) in hi;
+            rw(-choices);
+            through_latest(t, u, r, same, p, j, t.source(r, j), law.right(j, hi))
+        }⟩
+    }
+}

@@ -1,0 +1,94 @@
+// A one-byte allocation A, a one-byte allocation B, a store of x
+// in B, then a load from A. The variable w is a proposed source
+// event for the load. The observation is an arbitrary list of bytes.
+import self::memory_single;
+
+namespace TwoBlocks {
+    fn a → SharedBlock { SharedBlock::mk(0, 1) }
+
+    fn b → SharedBlock { SharedBlock::mk(1, 1) }
+
+    fn byte(k: ℕ, order: MemoryOrder, block: SharedBlock) → SharedAccess {
+        SharedAccess::mk(0, k, order, true, block, 0, 1)
+    }
+
+    fn event(x: u8, i: ℕ) → MemoryEvent {
+        if i == 0 { WriteSharedMemory(byte(0, OrderInit, a), [0]) } else if i == 1 { WriteSharedMemory(byte(1, OrderInit, b), [0]) } else if i == 2 { WriteSharedMemory(byte(2, OrderUnordered, b), [x]) } else { ReadSharedMemory(byte(3, OrderUnordered, a)) }
+    }
+
+    fn run(x: u8, w: ℕ, seen: List<u8>) → Memory::Line {
+        Memory::Line::mk(0, 4, event(x), λ _ _ => w, λ _ => seen)
+    }
+
+    theorem four(P: ℕ → Sort, zero: P(0), one: P(1), two: P(2), three: P(3)): ∀ i < 4, P(i) {
+        λ i bound => {
+            if z: i = 0 {
+                rw(z);
+                zero
+            } else if o: i = 1 {
+                rw(o);
+                one
+            } else if t: i = 2 {
+                rw(t);
+                two
+            } else {
+                have e: i = 3 := by omega;
+                rw(e);
+                three
+            }
+        }
+    }
+
+    theorem simple(x: u8, w: ℕ, seen: List<u8>): Memory::Simple(run(x, w, seen)) {
+        let t := run(x, w, seen);
+        four(λ i => Memory::at(t, i).index = 0 ∧ Memory::at(t, i).size = 1 ∧ Memory::at(t, i).order ≠ SeqCst,
+            ⟨Refl(), Refl(), by ground⟩, ⟨Refl(), Refl(), by ground⟩,
+            ⟨Refl(), Refl(), by ground⟩, ⟨Refl(), Refl(), by ground⟩)
+    }
+
+    theorem formed(x: u8, w: ℕ, seen: List<u8>): Memory::WellFormed(run(x, w, seen)) {
+        let t := run(x, w, seen);
+        four(λ i => Memory::at(t, i).agent = t.who
+            ∧ Memory::at(t, i).ordinal = i
+            ∧ Memory::Width(Memory::at(t, i).size)
+            ∧ Memory::at(t, i).index + Memory::at(t, i).size <= Memory::at(t, i).block.capacity
+            ∧ t.event(i).shaped(),
+            ⟨Refl(), Refl(), Inl(Refl()), le_refl(1), Refl()⟩,
+            ⟨Refl(), Refl(), Inl(Refl()), le_refl(1), Refl()⟩,
+            ⟨Refl(), Refl(), Inl(Refl()), le_refl(1), Refl()⟩,
+            ⟨Refl(), Refl(), Inl(Refl()), le_refl(1), by ground⟩)
+    }
+
+    theorem read(x: u8, w: ℕ, seen: List<u8>): Memory::Read(run(x, w, seen), 3) {
+        ⟨le_refl(4), Refl()⟩
+    }
+
+    theorem only(x: u8, w: ℕ, seen: List<u8>, i: ℕ, h: Memory::Read(run(x, w, seen), i)): i = 3 {
+        have only := four(λ k => event(x, k).writing() = false → k = 3,
+            λ bad => by ground, λ bad => by ground, λ bad => by ground, λ _ => Refl());
+        only(i, h.left, h.right)
+    }
+
+    fn Allowed(x: u8, w: ℕ, seen: List<u8>, p: Memory::Policy) → Sort {
+        Memory::Valid(run(x, w, seen), p)
+    }
+
+    theorem criteria(x: u8, w: ℕ, seen: List<u8>, p: Memory::Policy):
+        Allowed(x, w, seen, p)
+            ↔ Memory::value(run(x, w, seen), 3) = Some(seen) ∧ Memory::Latest(run(x, w, seen), p, 3, 0, w)
+    {
+        let t := run(x, w, seen);
+        have basic := Memory::simple_valid(t, simple(x, w, seen), p);
+        have hit := read(x, w, seen);
+        ⟨
+            λ valid => {
+                have h := basic.mp(valid);
+                ⟨h.left(3, hit), h.right(3, hit)⟩
+            },
+            λ h => basic.mpr(⟨
+                λ i r => { rw(only(x, w, seen, i, r)); h.left },
+                λ i r => { rw(only(x, w, seen, i, r)); h.right },
+            ⟩),
+        ⟩
+    }
+}

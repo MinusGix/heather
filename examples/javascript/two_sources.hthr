@@ -1,0 +1,104 @@
+// At offset zero, write 0 targets the same block as the read.
+// Writes 1 and 2 target the other block. The later one is write 2.
+import self::two_blocks;
+
+namespace TwoBlocks {
+    theorem three(P: ℕ → Sort, zero: P(0), one: P(1), two: P(2)): ∀ i < 3, P(i) {
+        λ i bound => {
+            if z: i = 0 {
+                rw(z);
+                zero
+            } else if o: i = 1 {
+                rw(o);
+                one
+            } else {
+                have e: i = 2 := by omega;
+                rw(e);
+                two
+            }
+        }
+    }
+
+    theorem candidate(x: u8, w: ℕ, seen: List<u8>, v: ℕ, hi: v < 3):
+        Memory::Write(run(x, w, seen), v) ∧ (Memory::at(run(x, w, seen), v).block.id = 0 ↔ v = 0)
+    {
+        let t := run(x, w, seen);
+        three(λ i => Memory::Write(t, i) ∧ (Memory::at(t, i).block.id = 0 ↔ i = 0),
+            ⟨⟨by decide, Refl()⟩, ⟨λ _ => Refl(), λ _ => Refl()⟩⟩,
+            ⟨⟨by decide, Refl()⟩, ⟨λ h => by ground, λ h => by ground⟩⟩,
+            ⟨⟨by decide, Refl()⟩, ⟨λ h => by ground, λ h => by ground⟩⟩, v, hi)
+    }
+
+    theorem eligible(x: u8, w: ℕ, seen: List<u8>, loc: Memory::Location, v: ℕ):
+        Memory::Eligible(run(x, w, seen), loc, 3, 0, v) ↔ v < 3 ∧ (loc = Offset ∨ v = 0)
+    {
+        let t := run(x, w, seen);
+        ⟨
+            λ h => {
+                have ⟨_, inside, before⟩ := h;
+                have same := candidate(x, w, seen, v, before).right;
+                ⟨before, match inside.right {
+                    Inl(by_index) => Inl(by_index),
+                    Inr(block) => Inr(same.mp(block)),
+                }⟩
+            },
+            λ h => {
+                have ⟨before, why⟩ := h;
+                have ⟨write, same⟩ := candidate(x, w, seen, v, before);
+                have ⟨start, width, _⟩ := simple(x, w, seen, v, write.left);
+                have here: RaceCheck::Here(Memory::at(t, v), 0) := {
+                    rw(RaceCheck::Here, start, width);
+                    ⟨le_refl(0), le_refl(1)⟩
+                };
+                ⟨
+                    write,
+                    ⟨here, match why {
+                        Inl(by_index) => Inl(by_index),
+                        Inr(eq) => Inr(same.mpr(eq)),
+                    }⟩,
+                    before,
+                ⟩
+            },
+        ⟩
+    }
+
+    fn Permitted(p: Memory::Policy, w: ℕ) → Sort {
+        w < 3 ∧ (p.source = Offset ∨ w = 0) ∧ (p.intervening = InBlock ∨ w = 2)
+    }
+
+    theorem selection(x: u8, w: ℕ, seen: List<u8>, p: Memory::Policy):
+        Memory::Latest(run(x, w, seen), p, 3, 0, w) ↔ Permitted(p, w)
+    {
+        let source := eligible(x, w, seen, p.source, w);
+        let later := eligible(x, w, seen, p.intervening);
+        ⟨
+            λ h => {
+                have allowed := source.mp(h.left);
+                have hi := allowed.left;
+                have force: p.intervening = Offset → w = 2 := λ by_index => {
+                    have lo := h.right(2, later(2).mpr(⟨le_refl(3), Inl(by_index)⟩));
+                    by omega
+                };
+                have decide: ∀ loc: Memory::Location, (loc = Offset → w = 2) → loc = InBlock ∨ w = 2 :=
+                    λ loc => match loc {
+                        Offset => λ f => Inr(f(Refl())),
+                        InBlock => λ _ => Inl(Refl()),
+                    };
+                ⟨hi, allowed.right, decide(p.intervening, force)⟩
+            },
+            λ h => {
+                have ⟨hi, admit, clear⟩ := h;
+                ⟨source.mpr(⟨hi, admit⟩), λ v candidate => {
+                    have ⟨limit, why⟩ := later(v).mp(candidate);
+                    match clear {
+                        Inl(block) => match why {
+                            Inl(offset) => by ground,
+                            Inr(first) => by omega,
+                        },
+                        Inr(last) => by omega,
+                    }
+                }⟩
+            },
+        ⟩
+    }
+}

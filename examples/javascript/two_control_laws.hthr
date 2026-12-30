@@ -1,0 +1,82 @@
+// Checking the stored byte in the second buffer is conservative.
+// No source of the first read is added or lost by the control.
+import self::two_control;
+
+namespace TwoBlocks {
+    theorem complete_read(
+        t: Trial, p: Memory::Policy, i: ℕ,
+        rd: Memory::Read(checked(t), i),
+        yes: Memory::value(checked(t), i) = Some(checked(t).chosen(i)),
+        last_write: Memory::Latest(checked(t), p, i, 0, checked(t).source(i, 0)),
+    ): Memory::Justified(checked(t), p, i) {
+        have size := ordinary(t, i, rd.left).right.left;
+        ⟨yes, λ j hi => {
+            have eq: j = 0 := by omega;
+            rw(eq);
+            last_write
+        }⟩
+    }
+
+    theorem initial(t: Trial, p: Memory::Policy):
+        Memory::Justified(checked(t), p, 3) ↔ Allowed(t.x, t.source, t.seen, p)
+    {
+        have rd: Memory::Read(checked(t), 3) := ⟨by decide, Refl()⟩;
+        have old := read(t.x, t.source, t.seen);
+        ⟨
+            λ law => {
+                have back := Memory::reverse(short(t), checked(t), 3, retained(t));
+                have one := Memory::same_row(checked(t), short(t), 3, back, p, Refl(), Refl(), rd, law);
+                criteria(t.x, t.source, t.seen, p).mpr(⟨one.left, one.right(0, le_refl(1))⟩)
+            },
+            λ valid => Memory::same_row(short(t), checked(t), 3, retained(t), p, Refl(), Refl(), old,
+                Memory::row(short(t), p, valid, 3, old)),
+        ⟩
+    }
+
+    theorem final_bytes(t: Trial, eq: t.check_source = 2): Memory::value(checked(t), 4) = Some([t.x]) {
+        have got: Memory::compose(checked(t), 0, [t.check_source]) = Some([t.x]) := { rw(eq); Refl() };
+        got
+    }
+
+    theorem final_read(t: Trial, p: Memory::Policy):
+        Memory::Justified(checked(t), p, 4) ↔ t.check_source = 2 ∧ t.control = [t.x]
+    {
+        ⟨
+            λ row => {
+                have eq := last(t, p).mp(row.right(0, le_refl(1)));
+                ⟨eq, Option::some_inj(row.left.symm.trans(final_bytes(t, eq)))⟩
+            },
+            λ pair => {
+                have ⟨eq, bytes⟩ := pair;
+                have val := final_bytes(t, eq);
+                rw(-bytes) in val;
+                complete_read(t, p, 4, ⟨by decide, Refl()⟩, val, last(t, p).mpr(eq))
+            },
+        ⟩
+    }
+
+    theorem control(t: Trial, p: Memory::Policy):
+        Memory::Valid(checked(t), p) ↔ Allowed(t.x, t.source, t.seen, p) ∧ t.check_source = 2 ∧ t.control = [t.x]
+    {
+        let u := checked(t);
+        ⟨
+            λ valid => {
+                have a := Memory::row(u, p, valid, 3, ⟨by decide, Refl()⟩);
+                have b := Memory::row(u, p, valid, 4, ⟨by decide, Refl()⟩);
+                ⟨initial(t, p).mp(a), final_read(t, p).mp(b)⟩
+            },
+            λ facts => {
+                have first := initial(t, p).mpr(facts.left);
+                have check := final_read(t, p).mpr(facts.right);
+                have rows: ∀ i: ℕ, Memory::Read(u, i) → Memory::Justified(u, p, i) := λ i rd => match reads(t, i, rd) {
+                    Inl(eq) => { rw(eq); first },
+                    Inr(eq) => { rw(eq); check },
+                };
+                Memory::simple_valid(u, ordinary(t), p).mpr(⟨λ i rd => rows(i, rd).left, λ i rd => {
+                    have size := ordinary(t, i, rd.left).right.left;
+                    rows(i, rd).right(0, by omega)
+                }⟩)
+            },
+        ⟩
+    }
+}

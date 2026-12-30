@@ -1,0 +1,103 @@
+// On the events of one agent every position is comparable. If all
+// extra order edges agree with that list, it is already the least
+// transitive relation closed under the happens-before clauses.
+import self::memory_valid;
+
+namespace Memory {
+    fn listed(i, j: ℕ) → Bool { Nat::le_bool(Succ(i), j) }
+
+    fn Subset(t: Line, f, g: ℕ → ℕ → Bool) → Sort {
+        ∀ i < t.count, ∀ j < t.count, f(i, j) = true → g(i, j) = true
+    }
+
+    fn Extends(t: Line, f: ℕ → ℕ → Bool) → Sort {
+        ∀ i < t.count, ∀ j < t.count, Edge(t, i, j) → f(i, j) = true
+    }
+
+    fn Transitive(t: Line, f: ℕ → ℕ → Bool) → Sort {
+        ∀ i < t.count, ∀ j < t.count, ∀ k < t.count,
+            f(i, j) = true → f(j, k) = true → f(i, k) = true
+    }
+
+    fn Irreflexive(t: Line, f: ℕ → ℕ → Bool) → Sort {
+        ∀ i < t.count, f(i, i) = false
+    }
+
+    fn StrictTotal(t: Line, f: ℕ → ℕ → Bool) → Sort {
+        Irreflexive(t, f)
+            ∧ Transitive(t, f)
+            ∧ ∀ i < t.count, ∀ j < t.count, i ≠ j → f(i, j) = true ∨ f(j, i) = true
+    }
+
+    fn Least(t: Line, f: ℕ → ℕ → Bool) → Sort {
+        Extends(t, f)
+            ∧ Transitive(t, f)
+            ∧ ∀ g: ℕ → ℕ → Bool, Extends(t, g) → Transitive(t, g) → Subset(t, f, g)
+    }
+
+    theorem total(t: Line): StrictTotal(t, listed) {
+        ⟨
+            λ i _ => leb_false((by omega: i < Succ(i))),
+            λ i _ j _ k _ ij jk => {
+                have one: i < j := le_of_leb(ij);
+                have two: j < k := le_of_leb(jk);
+                leb_true((by omega: i < k))
+            },
+            λ i _ j _ ne => {
+                if lt: i < j { Inl(leb_true(lt)) } else { Inr(leb_true((by omega: j < i))) }
+            },
+        ⟩
+    }
+
+    theorem contains_list(t: Line, f: ℕ → ℕ → Bool, h: Extends(t, f)): Subset(t, listed, f) {
+        λ i a j b lt => h(i, a, j, b, Inl(le_of_leb(lt)))
+    }
+
+    theorem least(t: Line, order: Ordered(t)): Least(t, listed) {
+        ⟨λ i a j b edge => leb_true(order(i, a, j, b, edge)), total(t).right.left,
+            λ g extends _ => contains_list(t, g, extends)⟩
+    }
+
+    // No strict partial order containing agent order can add an edge.
+    theorem forced(
+        t: Line, f: ℕ → ℕ → Bool,
+        includes: Subset(t, listed, f),
+        strict: Irreflexive(t, f),
+        transitive: Transitive(t, f),
+    ): ∀ i < t.count, ∀ j < t.count, f(i, j) = true → i < j {
+        λ i a j b edge => {
+            if lt: i < j {
+                lt
+            } else {
+                have loop: f(i, i) = true := {
+                    if eq: i = j {
+                        rw(-eq) in edge;
+                        edge
+                    } else {
+                        have back := includes(j, b, i, a, leb_true((by omega: j < i)));
+                        transitive(i, a, j, b, i, a, edge, back)
+                    }
+                };
+                have bad := strict(i, a);
+                by ground
+            }
+        }
+    }
+
+    theorem necessary(
+        t: Line, f: ℕ → ℕ → Bool,
+        h: Extends(t, f),
+        strict: Irreflexive(t, f),
+        transitive: Transitive(t, f),
+    ): Ordered(t) {
+        have only := forced(t, f, contains_list(t, f, h), strict, transitive);
+        λ i a j b edge => only(i, a, j, b, h(i, a, j, b, edge))
+    }
+
+    theorem characterization(t: Line): Ordered(t) ↔ ∃ hb: ℕ → ℕ → Bool, Least(t, hb) ∧ Irreflexive(t, hb) {
+        ⟨λ h => ⟨listed, least(t, h), total(t).left⟩, λ witness => {
+            have ⟨hb, closure, strict⟩ := witness;
+            necessary(t, hb, closure.left, strict, closure.right.left)
+        }⟩
+    }
+}

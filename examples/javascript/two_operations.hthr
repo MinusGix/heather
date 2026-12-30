@@ -1,0 +1,63 @@
+// The four events used by the comparison, obtained from the
+// generated block creator and the existing buffer operations.
+import self::two_reads;
+import self::shared_creation;
+import self::shared_buffer;
+import self::raw_restore;
+
+namespace TwoBlocks {
+    fn numeric(x: u8) → Numeric {
+        AsNumber(SafeInteger::from_integer(OfNat(x.to_nat())))
+    }
+
+    theorem decoded(x: u8, little: Bool): EUint8.from_raw_bytes([x], little) = numeric(x) {
+        have same: RawBytes::order(little, [x]) = [x] := match little {
+            _ => Refl(),
+        };
+        have low: RawBytes::value([x]) = x.to_nat() := RawBytes::low(x, []);
+        have word: RawBytes::unpack(1, RawBytes::order(little, [x])) = x := {
+            rw(same, RawBytes::unpack, low, BitVec::of_nat_to_nat);
+            Refl()
+        };
+        rw(ArrayElement::from_raw_bytes, RawBytes::to_integer, word);
+        Refl()
+    }
+
+    theorem encoded(x: u8, little: Bool, nan: Interchange::Choices):
+        EUint8.to_raw_bytes(numeric(x), little, nan) = Some([x])
+    {
+        rw(-decoded(x, little));
+        RawBytes::restore_integer(1, true, false, UseUint8,
+            RawBytes::restore_word(1, true, UseUint8, by decide, λ _ => Refl()), [x], little, Refl())
+    }
+
+    fn agent(little: Bool) → BufferAgent { BufferAgent::mk(0, little) }
+
+    fn initial(little: Bool) → CandidateExecution {
+        let walk := SharedAllocation::forward(1);
+        let first := SharedAllocation::initialize(a, agent(little), CandidateExecution::initial, walk);
+        SharedAllocation::initialize(b, agent(little), first, walk)
+    }
+
+    fn stored(x: u8, little: Bool) → CandidateExecution {
+        byte(2, OrderUnordered, b).store(initial(little), [x])
+    }
+
+    fn request → SharedAccess { byte(3, OrderUnordered, a) }
+
+    theorem store(x: u8, little: Bool, nan: Interchange::Choices):
+        SharedBuffer(b, None).set_value(0, EUint8, numeric(x), true, OrderUnordered, None,
+            agent(little), initial(little), nan) = Some((SharedBuffer(b, None), stored(x, little)))
+    {
+        ArrayBuffer::write_shared(b, None, 0, EUint8, numeric(x), true, OrderUnordered, None,
+            agent(little), initial(little), nan, [x], le_refl(1), Refl(), encoded(x, little, nan))
+    }
+
+    theorem load(x: u8, little: Bool, pick: ReadSource):
+        SharedBuffer(a, None).get_value(0, EUint8, true, UnorderedRead, None, agent(little), stored(x, little), pick)
+        = Some((EUint8.from_raw_bytes(pick(request).bytes, little), request.observe(stored(x, little), pick)))
+    {
+        ArrayBuffer::read_shared(a, None, 0, EUint8, true, UnorderedRead, None, agent(little),
+            stored(x, little), pick, le_refl(1))
+    }
+}

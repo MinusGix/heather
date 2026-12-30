@@ -1,0 +1,79 @@
+// Arbitrarily many one-byte accesses at offset zero in any number
+// of blocks, with initialization and unordered events only.
+import self::memory_latest;
+import self::memory_order;
+
+namespace Memory {
+    fn Simple(t: Line) → Sort {
+        ∀ i < t.count, at(t, i).index = 0 ∧ at(t, i).size = 1 ∧ at(t, i).order ≠ SeqCst
+    }
+
+    theorem no_overlap(
+        t: Line,
+        h: Simple(t),
+        i, j: ℕ,
+        x: i < t.count,
+        y: j < t.count,
+    ): RaceCheck::overlap(at(t, i), at(t, j)) = true → Empty {
+        λ hit => {
+            have ⟨same, diff, _⟩ := RaceCheck::overlapping(at(t, i), at(t, j)).mp(hit);
+            have ⟨p, a, _⟩ := h(i, x);
+            have ⟨q, b, _⟩ := h(j, y);
+            have yes := RaceCheck::equal_fields(at(t, i), at(t, j)).mpr(⟨same, p.trans(q.symm), a.trans(b.symm)⟩);
+            by ground
+        }
+    }
+
+    theorem simple_order(t: Line, h: Simple(t)): Ordered(t) {
+        λ i x j y edge => match edge {
+            Inl(lt) => lt,
+            Inr(Inl(sync)) => false_elim(h(j, y).right.right(sync.right.left)),
+            Inr(Inr(init)) => false_elim(no_overlap(t, h, i, j, x, y, init.right)),
+        }
+    }
+
+    theorem simple_sc(t: Line, h: Simple(t)): Sequential(t) {
+        λ r w _ witness => {
+            have ⟨v, write, sc, _⟩ := witness;
+            h(v, write.left).right.right(sc)
+        }
+    }
+
+    theorem sole(t: Line, h: Simple(t), r, w: ℕ, hit: From(t, r, w)): t.source(r, 0) = w {
+        have ⟨read, j, small, id⟩ := hit;
+        have size := h(r, read.left).right.left;
+        have first: j = 0 := by omega;
+        rw(first) in id;
+        id
+    }
+
+    theorem simple_tears(t: Line, h: Simple(t)): TearFree(t) {
+        λ r read _ => {
+            have ⟨zero, one, _⟩ := h(r, read.left);
+            ⟨{ rw(zero, one); Refl() }, λ w seen _ _ witness => {
+                have ⟨v, _, _, diff, hit⟩ := witness;
+                diff(sole(t, h, r, w, seen).symm.trans(sole(t, h, r, v, hit)))
+            }⟩
+        }
+    }
+
+    theorem simple_valid(t: Line, h: Simple(t), p: Policy):
+        Valid(t, p) ↔ (ValidChosen(t) ∧ ∀ r: ℕ, Read(t, r) → Latest(t, p, r, 0, t.source(r, 0)))
+    {
+        ⟨
+            λ valid => ⟨valid.chosen, λ r read => {
+                have size := h(r, read.left).right.left;
+                source(t, p, valid, r, 0, read, by omega)
+            }⟩,
+            λ proof => {
+                have data := latest(t, p).mpr(λ r read j bound => {
+                    have size := h(r, read.left).right.left;
+                    have zero: j = 0 := by omega;
+                    rw(zero);
+                    proof.right(r, read)
+                });
+                Valid::mk(data.left, simple_order(t, h), proof.left, data.right, simple_tears(t, h), simple_sc(t, h))
+            },
+        ⟩
+    }
+}

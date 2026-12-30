@@ -1,0 +1,82 @@
+// Two distinct tests of a byte position decide the result. One
+// admits a source. The other excludes intervening writes. Keeping
+// the two tests separate also describes changing only one of them.
+import self::memory_valid;
+
+namespace Memory {
+    fn Eligible(t: Line, p: Location, r, j, w: ℕ) → Sort {
+        Write(t, w) ∧ CoversByte(p, t, r, j, w) ∧ w < r
+    }
+
+    fn Latest(t: Line, p: Policy, r, j, w: ℕ) → Sort {
+        Eligible(t, p.source, r, j, w)
+            ∧ ∀ v: ℕ, Eligible(t, p.intervening, r, j, v) → v <= w
+    }
+
+    theorem latest(t: Line, p: Policy):
+        (Sources(t, p.source) ∧ Coherent(t, p.intervening))
+            ↔ ∀ r: ℕ, Read(t, r) → ∀ j < at(t, r).size, Latest(t, p, r, j, t.source(r, j))
+    {
+        ⟨
+            λ requirements r read j bound => {
+                have ⟨write, cell, ne⟩ := requirements.left(r, read, j, bound);
+                have ⟨order, clear⟩ := requirements.right(r, read, j, bound);
+                have before: t.source(r, j) < r := by omega;
+                ⟨⟨write, cell, before⟩, λ v h => {
+                    have ⟨other, touches, prior⟩ := h;
+                    if le: v <= t.source(r, j) {
+                        le
+                    } else {
+                        false_elim(clear(⟨v, other, touches, by omega, prior⟩))
+                    }
+                }⟩
+            },
+            λ all => ⟨
+                λ r read j bound => {
+                    have ⟨write, cell, before⟩ := all(r, read, j, bound).left;
+                    ⟨write, cell, by omega⟩
+                },
+                λ r read j bound => {
+                    have row := all(r, read, j, bound);
+                    have before := row.left.right.right;
+                    ⟨by omega, λ between => {
+                        have ⟨v, write, cell, after, prior⟩ := between;
+                        have le := row.right(v, ⟨write, cell, prior⟩);
+                        by omega
+                    }⟩
+                },
+            ⟩,
+        ⟩
+    }
+
+    theorem source(
+        t: Line, p: Policy,
+        valid: Valid(t, p),
+        r, j: ℕ,
+        read: Read(t, r),
+        bound: j < at(t, r).size,
+    ): Latest(t, p, r, j, t.source(r, j)) {
+        latest(t, p).mp(⟨valid.sources, valid.coherent⟩)(r, read, j, bound)
+    }
+
+    theorem unique(
+        t: Line, loc: Location, r, j, w, v: ℕ,
+        left: Latest(t, Policy::mk(loc, loc), r, j, w),
+        right: Latest(t, Policy::mk(loc, loc), r, j, v),
+    ): w = v {
+        have one := left.right(v, right.left);
+        have two := right.right(w, left.left);
+        by omega
+    }
+
+    theorem forced_source(
+        t: Line, loc: Location,
+        valid: Valid(t, Policy::mk(loc, loc)),
+        r, j, w: ℕ,
+        read: Read(t, r),
+        bound: j < at(t, r).size,
+        last: Latest(t, Policy::mk(loc, loc), r, j, w),
+    ): t.source(r, j) = w {
+        unique(t, loc, r, j, t.source(r, j), w, source(t, _, valid, r, j, read, bound), last)
+    }
+}

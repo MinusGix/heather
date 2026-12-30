@@ -56,6 +56,9 @@ look alike depends on the memory order. A second [experiment with one
 string](javascript-elements.md#one-string-twelve-readings) distinguishes
 all twelve element readings. Heather proves both the shortest input length
 and the smallest possible integer magnitude.
+The [two-buffer example](javascript-memory.md) shows why a write to
+one buffer could appear to affect the other under a literal reading
+of two clauses. The importer tracks both conditions separately.
 For nine read-only operators the importer also generates an expression
 tree, an interpreter and a proof that we can rewrite inside each operator. A small
 simplifier returns a proof with each replacement. The leaves stand for
@@ -1546,6 +1549,13 @@ step 9.3. It rechecks the caller after applying the unmerged
 [#4023](https://github.com/tc39/ecma262/pull/4023) patch in memory.
 The proof includes the state presented to the error allocator when
 only the data block could be created.
+
+The [single-agent model](javascript-memory.md) checks five more operations
+and three validity tests separately. Given a fixed interpretation of a
+byte location, any two valid histories with the same events through a
+read agree on every source byte. Another proof shows that all prefixes
+stay valid. The host supplies an empty order, using the relation named
+by merged [#3806](https://github.com/tc39/ecma262/pull/3806).
 
 ## How far can the automation go?
 

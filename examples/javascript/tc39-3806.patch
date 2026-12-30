@@ -1,0 +1,9 @@
+@@ -52164,7 +52164,7 @@ <h1>synchronizes-with</h1>
+             <li>For events _eventA_ and _eventB_, _eventA_ synchronizes-with _eventB_ in _execution_ if _eventsRecord_.[[AgentSynchronizesWith]] contains (_eventA_, _eventB_).</li>
+           </ul>
+         </li>
+-        <li>For events _eventA_ and _eventB_, _eventA_ synchronizes-with _eventB_ in _execution_ if _execution_.[[HostSynchronizesWith]] contains (_eventA_, _eventB_).</li>
++        <li>For events _eventA_ and _eventB_, _eventA_ synchronizes-with _eventB_ in _execution_ if _eventA_ host-synchronizes-with _eventB_ in _execution_.</li>
+       </ul>
+ 
+       <emu-note>

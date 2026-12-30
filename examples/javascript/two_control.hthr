@@ -1,0 +1,100 @@
+// Read B after reading A, without changing it. Give this extra
+// observation an arbitrary source and byte list of its own.
+import self::memory_row;
+import self::two_cases;
+
+namespace TwoBlocks {
+    struct Trial {
+        x: u8,
+        source: ℕ,
+        seen: List<u8>,
+        check_source: ℕ,
+        control: List<u8>,
+    }
+
+    fn short(t: Trial) → Memory::Line { run(t.x, t.source, t.seen) }
+
+    fn checked(t: Trial) → Memory::Line {
+        Memory::Line::mk(0, 5,
+            λ i => if i == 4 { ReadSharedMemory(byte(4, OrderUnordered, b)) } else { event(t.x, i) },
+            λ i _ => if i == 4 { t.check_source } else { t.source },
+            λ i => if i == 4 { t.control } else { t.seen })
+    }
+
+    theorem retained(t: Trial): Memory::Through(short(t), checked(t), 3) {
+        Memory::Through::mk(le_refl(4), by decide, λ k hi => four(λ i => short(t).event(i) = checked(t).event(i),
+            Refl(), Refl(), Refl(), Refl(), k, by omega))
+    }
+
+    theorem shape(t: Trial): Memory::WellFormed(checked(t)) {
+        λ i small => {
+            have hi: i < 5 := small;
+            if old: i <= 3 {
+                have eq := retained(t).events(i, old);
+                rw(Memory::at, -eq);
+                formed(t.x, t.source, t.seen, i, (by omega: i < 4))
+            } else {
+                have e: i = 4 := by omega;
+                rw(e);
+                ⟨Refl(), Refl(), Inl(Refl()), le_refl(1), by ground⟩
+            }
+        }
+    }
+
+    theorem ordinary(t: Trial): Memory::Simple(checked(t)) {
+        λ i small => {
+            have hi: i < 5 := small;
+            if old: i <= 3 {
+                rw(-Memory::through_access(short(t), checked(t), 3, retained(t), i, old));
+                simple(t.x, t.source, t.seen, i, (by omega: i < 4))
+            } else {
+                have e: i = 4 := by omega;
+                rw(e);
+                ⟨Refl(), Refl(), by ground⟩
+            }
+        }
+    }
+
+    theorem reads(t: Trial, i: ℕ, yes: Memory::Read(checked(t), i)): i = 3 ∨ i = 4 {
+        have hi: i < 5 := yes.left;
+        if old: i <= 3 {
+            have e := retained(t).events(i, old);
+            Inl(only(t.x, t.source, t.seen, i, ⟨(by omega: i < 4), {
+                have same := yes.right;
+                rw(-e) in same;
+                same
+            }⟩))
+        } else {
+            Inr(by omega)
+        }
+    }
+
+    theorem can_use(t: Trial, loc: Memory::Location): Memory::Eligible(checked(t), loc, 4, 0, 2) {
+        ⟨⟨by decide, Refl()⟩, ⟨⟨le_refl(0), le_refl(1)⟩, Inr(Refl())⟩, by decide⟩
+    }
+
+    theorem prior(t: Trial, loc: Memory::Location, v: ℕ, e: Memory::Eligible(checked(t), loc, 4, 0, v)): v <= 2 {
+        have hi := e.right.right;
+        have yes := e.left.right;
+        if third: v = 3 {
+            rw(third) in yes;
+            have no: checked(t).event(3).writing() = false := Refl();
+            by ground
+        } else {
+            by omega
+        }
+    }
+
+    theorem last(t: Trial, p: Memory::Policy):
+        Memory::Latest(checked(t), p, 4, 0, t.check_source) ↔ t.check_source = 2
+    {
+        ⟨
+            λ h => {
+                have lo := h.right(2, can_use(t, p.intervening));
+                have hi := prior(t, p.source, t.check_source, h.left);
+                by omega
+            },
+            λ eq => { rw(eq); ⟨can_use(t, p.source), prior(t, p.intervening)⟩ },
+        ⟩
+    }
+}

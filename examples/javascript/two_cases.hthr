@@ -1,0 +1,42 @@
+// Score an actual byte by existence of a valid choice of source.
+// The engine need not expose internal event identities.
+import self::two_bridge;
+
+namespace TwoBlocks {
+    fn Possible(x, y: u8, p: Memory::Policy) → Sort { ∃ w: ℕ, Allowed(x, w, [y], p) }
+
+    fn verdict(x, y: u8) → Bool × Bool { (y.eq_bit(x), y.eq_bit(0)) }
+
+    theorem exact(
+        x, y, answer: u8, p: Memory::Policy, index: ℕ,
+        iff: ∀ w: ℕ, Allowed(x, w, [y], p) ↔ w = index ∧ [y] = [answer],
+    ): y.eq_bit(answer) = true ↔ Possible(x, y, p) {
+        ⟨
+            λ test => {
+                have value := BitVec::eq_of_eq_bit(8, y, answer, test);
+                ⟨index, iff(index).mpr(⟨Refl(), cong_fn(λ (z: u8) => [z], value)⟩)⟩
+            },
+            λ ok => {
+                have ⟨w, legal⟩ := ok;
+                have same := iff(w).mp(legal).right;
+                have head: Some(y) = Some(answer) := cong_fn(λ (bs: List<u8>) => bs.get(0), same);
+                have eq := Option::some_inj(head);
+                if bit: y.eq_bit(answer) {
+                    bit
+                } else {
+                    match BitVec::ne_of_eq_bit(8, y, answer, bit)(eq) {}
+                }
+            },
+        ⟩
+    }
+
+    theorem decisions(x, y: u8):
+        (verdict(x, y).fst = true ↔ Possible(x, y, Memory::literal))
+            ∧ (verdict(x, y).snd = true ↔ Possible(x, y, Memory::local))
+    {
+        ⟨
+            exact(x, y, x, Memory::literal, 2, λ w => offsets(x, w, [y])),
+            exact(x, y, 0, Memory::local, 0, λ w => blocks(x, w, [y])),
+        ⟩
+    }
+}

@@ -1,0 +1,50 @@
+// Repeat the experiment with a read-back control. Each flag
+// asserts existence of a valid witness for both measured bytes.
+import self::two_control_laws;
+
+namespace TwoBlocks {
+    fn BothReads(x, y, z: u8, p: Memory::Policy) → Sort {
+        ∃ w: ℕ, ∃ v: ℕ, Memory::Valid(checked(Trial::mk(x, w, [y], v, [z])), p)
+    }
+
+    theorem both(x, y, z: u8, p: Memory::Policy): BothReads(x, y, z, p) ↔ Possible(x, y, p) ∧ z = x {
+        ⟨
+            λ h => {
+                have ⟨w, v, valid⟩ := h;
+                have data := control(Trial::mk(x, w, [y], v, [z]), p).mp(valid);
+                have ev: [z] = [x] := data.right.right;
+                have same: Some(z) = Some(x) := cong_fn(λ (bs: List<u8>) => bs.get(0), ev);
+                ⟨⟨w, data.left⟩, Option::some_inj(same)⟩
+            },
+            λ h => {
+                have ⟨w, ok⟩ := h.left;
+                have eq := h.right;
+                rw(eq);
+                ⟨w, 2, control(Trial::mk(x, w, [y], 2, [x]), p).mpr(⟨ok, Refl(), Refl()⟩)⟩
+            },
+        ⟩
+    }
+
+    fn compare(x, y, z: u8) → Bool × Bool {
+        if z.eq_bit(x) { verdict(x, y) } else { (false, false) }
+    }
+
+    theorem reflects(x, y, z: u8):
+        (compare(x, y, z).fst = true ↔ BothReads(x, y, z, Memory::literal))
+            ∧ (compare(x, y, z).snd = true ↔ BothReads(x, y, z, Memory::local))
+    {
+        have a := both(x, y, z, Memory::literal);
+        have b := both(x, y, z, Memory::local);
+        rw(compare);
+        if correct: z.eq_bit(x) {
+            have same := BitVec::eq_of_eq_bit(8, z, x, correct);
+            have ⟨left, right⟩ := decisions(x, y);
+            ⟨⟨λ h => a.mpr(⟨left.mp(h), same⟩), λ h => left.mpr(a.mp(h).left)⟩,
+                ⟨λ h => b.mpr(⟨right.mp(h), same⟩), λ h => right.mpr(b.mp(h).left)⟩⟩
+        } else {
+            have diff := BitVec::ne_of_eq_bit(8, z, x, correct);
+            ⟨⟨λ h => by ground, λ h => false_elim(diff(a.mp(h).right))⟩,
+                ⟨λ h => by ground, λ h => false_elim(diff(b.mp(h).right))⟩⟩
+        }
+    }
+}

@@ -138,6 +138,11 @@ candidate is valid. The [validity conditions](https://tc39.es/ecma262/#sec-valid
 also involve which writes a read sees, synchronization, coherence,
 tear freedom and a memory order.
 
+The [memory model](javascript-memory.md) discharges that hypothesis
+when both accesses are adjacent events in one agent's valid history.
+It also explains why two separate one-byte buffers test two different
+uses of the phrase *in its memory range*.
+
 ## Reproduce the checks
 
 From the repository root, with the release binary built, run

@@ -1,0 +1,99 @@
+// Both rules use the same phrase. Test each possible reading of
+// that phrase independently, including mixed choices.
+import self::two_sources;
+
+namespace TwoBlocks {
+    fn result(x: u8, w: ℕ) → List<u8> { if w == 2 { [x] } else { [0] } }
+
+    theorem compose(x: u8, w: ℕ, seen: List<u8>, hi: w < 3): Memory::value(run(x, w, seen), 3) = Some(result(x, w)) {
+        three(λ i => Memory::value(run(x, i, seen), 3) = Some(result(x, i)), Refl(), Refl(), Refl(), w, hi)
+    }
+
+    theorem classification(x: u8, w: ℕ, seen: List<u8>, p: Memory::Policy):
+        Allowed(x, w, seen, p) ↔ Permitted(p, w) ∧ seen = result(x, w)
+    {
+        have rule := criteria(x, w, seen, p);
+        have source := selection(x, w, seen, p);
+        ⟨
+            λ allowed => {
+                have ⟨chosen, last⟩ := rule.mp(allowed);
+                have admit := source.mp(last);
+                have eq := chosen.symm.trans(compose(x, w, seen, admit.left));
+                ⟨admit, Option::some_inj(eq)⟩
+            },
+            λ h => {
+                have ⟨admit, eq⟩ := h;
+                have chosen := compose(x, w, seen, admit.left);
+                rule.mpr(⟨chosen.trans(cong_fn(λ bs => Some(bs), eq.symm)), source.mpr(admit)⟩)
+            },
+        ⟩
+    }
+
+    theorem offsets(x: u8, w: ℕ, seen: List<u8>): Allowed(x, w, seen, Memory::literal) ↔ w = 2 ∧ seen = [x] {
+        have law := classification(x, w, seen, Memory::literal);
+        ⟨
+            λ allowed => {
+                have ⟨admit, eq⟩ := law.mp(allowed);
+                have last: w = 2 := match admit.right.right {
+                    Inl(block) => by ground,
+                    Inr(hit) => hit,
+                };
+                rw(last) in eq;
+                ⟨last, eq⟩
+            },
+            λ h => {
+                have ⟨last, observed⟩ := h;
+                apply law.mpr;
+                rw(last);
+                ⟨⟨le_refl(3), Inl(Refl()), Inr(Refl())⟩, observed⟩
+            },
+        ⟩
+    }
+
+    theorem blocks(x: u8, w: ℕ, seen: List<u8>): Allowed(x, w, seen, Memory::local) ↔ w = 0 ∧ seen = [0] {
+        have law := classification(x, w, seen, Memory::local);
+        ⟨
+            λ allowed => {
+                have ⟨admit, eq⟩ := law.mp(allowed);
+                have first: w = 0 := match admit.right.left {
+                    Inl(offset) => by ground,
+                    Inr(hit) => hit,
+                };
+                rw(first) in eq;
+                ⟨first, eq⟩
+            },
+            λ h => {
+                have ⟨first, observed⟩ := h;
+                apply law.mpr;
+                rw(first);
+                ⟨⟨by decide, Inr(Refl()), Inl(Refl())⟩, observed⟩
+            },
+        ⟩
+    }
+
+    theorem only_source(x: u8, w: ℕ, seen: List<u8>): ¬Allowed(x, w, seen, Memory::Policy::mk(InBlock, Offset)) {
+        λ allowed => {
+            have admit := classification(x, w, seen, Memory::Policy::mk(InBlock, Offset)).mp(allowed).left;
+            match admit.right.left {
+                Inl(off) => by ground,
+                Inr(first) => match admit.right.right {
+                    Inl(block) => by ground,
+                    Inr(last) => by omega,
+                },
+            }
+        }
+    }
+
+    theorem only_intervening(x: u8, w: ℕ, seen: List<u8>):
+        Allowed(x, w, seen, Memory::Policy::mk(Offset, InBlock)) ↔ w < 3 ∧ seen = result(x, w)
+    {
+        have law := classification(x, w, seen, Memory::Policy::mk(Offset, InBlock));
+        ⟨
+            λ allowed => {
+                have h := law.mp(allowed);
+                ⟨h.left.left, h.right⟩
+            },
+            λ h => law.mpr(⟨⟨h.left, Inl(Refl()), Inl(Refl())⟩, h.right⟩),
+        ⟩
+    }
+}

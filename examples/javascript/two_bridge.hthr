@@ -1,0 +1,107 @@
+// The chosen-value record and every agent's list must match the
+// model being classified, including the position of the read.
+import self::two_operations;
+import self::allocation_events;
+
+namespace TwoBlocks {
+    fn listed(x: u8, little: Bool, pick: ReadSource) → CandidateExecution {
+        request.observe(stored(x, little), pick)
+    }
+
+    fn model(x: u8, w: ℕ, pick: ReadSource) → CandidateExecution {
+        Memory::execution(run(x, w, pick(request).bytes))
+    }
+
+    theorem records(x: u8, w: ℕ, little: Bool, pick: ReadSource):
+        listed(x, little, pick).chosen = model(x, w, pick).chosen
+    {
+        Refl()
+    }
+
+    theorem at_agent(x: u8, w: ℕ, little: Bool, pick: ReadSource):
+        listed(x, little, pick).events(0) = model(x, w, pick).events(0)
+    {
+        Refl()
+    }
+
+    theorem absent(x: u8, little: Bool, pick: ReadSource, i: ℕ, other: i ≠ 0): listed(x, little, pick).events(i) = [] {
+        let start := initial(little);
+        let mid := stored(x, little);
+        let store := byte(2, OrderUnordered, b);
+        have second := request.observed(mid, pick).left.right(i, other);
+        have first := store.stored(start, [x]).left.right(i, other);
+        let init := CandidateExecution::initial;
+        let walk := SharedAllocation::forward(1);
+        let after_a := SharedAllocation::initialize(a, agent(little), init, walk);
+        have left := SharedAllocation::counts(a, agent(little), init, walk).right.right(i, other);
+        have right := SharedAllocation::counts(b, agent(little), after_a, walk).right.right(i, other);
+        second.trans(first).trans(right).trans(left)
+    }
+
+    theorem agents(x: u8, w: ℕ, little: Bool, pick: ReadSource, i: ℕ):
+        listed(x, little, pick).events(i) = model(x, w, pick).events(i)
+    {
+        if here: i = 0 {
+            rw(here);
+            at_agent(x, w, little, pick)
+        } else {
+            have no := Reflects::eq_false(Nat::eq_bool(i, 0), same_reflects(i, 0), here);
+            have none: (if i == 0 { Memory::event_list(run(x, w, pick(request).bytes)) } else { [] }) = [] := {
+                rw(no);
+                Refl()
+            };
+            absent(x, little, pick, i, here).trans(none.symm)
+        }
+    }
+
+    fn selected(x: u8, w: ℕ) → u8 { if w == 2 { x } else { 0 } }
+
+    theorem byte_result(x: u8, w: ℕ): result(x, w) = [selected(x, w)] {
+        rw(result, selected);
+        if h: w == 2 { by ground } else { by ground }
+    }
+
+    theorem get(
+        x: u8, w: ℕ, little: Bool, pick: ReadSource, p: Memory::Policy,
+        valid: Allowed(x, w, pick(request).bytes, p),
+    ):
+        SharedBuffer(a, None).get_value(0, EUint8, true, UnorderedRead, None, agent(little), stored(x, little), pick)
+        = Some((numeric(selected(x, w)), listed(x, little, pick)))
+    {
+        have data := classification(x, w, pick(request).bytes, p).mp(valid).right.trans(byte_result(x, w));
+        rw(load, data, decoded);
+        Refl()
+    }
+
+    // A full observation function witnessing every permitted choice.
+    // Its only use is the one-byte read at ordinal 3.
+    fn choose(y: u8) → ReadSource {
+        λ ev => Observation::mk(List::replicate(ev.size, y), len_replicate(ev.size, y))
+    }
+
+    theorem realize(x: u8, w: ℕ, p: Memory::Policy, ok: Permitted(p, w)):
+        Allowed(x, w, choose(selected(x, w))(request).bytes, p)
+    {
+        classification(x, w, [selected(x, w)], p).mpr(⟨ok, byte_result(x, w).symm⟩)
+    }
+
+    // Sharing the same numeric answer can conceal a different write
+    // identity only when the byte stored in the second block is zero.
+    theorem faithful(x, y: u8): numeric(x) = numeric(y) ↔ x = y {
+        ⟨
+            λ eq => {
+                let nan := Interchange::canonical_nan;
+                have left := encoded(x, true, nan);
+                rw(eq, encoded) in left;
+                have same: [y] = [x] := Option::some_inj(left);
+                have head: Some(x) = Some(y) := cong_fn(λ (bs: List<u8>) => bs.get(0), same.symm);
+                Option::some_inj(head)
+            },
+            λ eq => cong_fn(numeric, eq),
+        ⟩
+    }
+
+    theorem agree(x: u8): numeric(selected(x, 2)) = numeric(selected(x, 0)) ↔ x = 0 {
+        faithful(x, 0)
+    }
+}

@@ -1,0 +1,64 @@
+// Realize the two observed events at their ordinals in a single
+// agent. The witness relates the read source to the chosen record,
+// without assuming any equality of that record and the payload.
+import self::shared_roundtrip;
+import self::memory_observations;
+
+namespace Memory {
+    fn Contains(line: Line, store: SharedAccess, bytes: List<u8>, load: SharedAccess, pick: ReadSource) → Sort {
+        store.ordinal < line.count
+            ∧ line.event(store.ordinal) = WriteSharedMemory(store, bytes)
+            ∧ load.ordinal < line.count
+            ∧ line.event(load.ordinal) = ReadSharedMemory(load)
+            ∧ line.chosen(load.ordinal) = pick(load).bytes
+    }
+
+    theorem adjacent(
+        line: Line, loc: Location,
+        valid: Valid(line, Policy::mk(loc, loc)),
+        store: SharedAccess, bytes: List<u8>, load: SharedAccess, pick: ReadSource,
+        log: Contains(line, store, bytes, load, pick),
+        width: bytes.len() = store.size,
+        next: load.ordinal = store.ordinal + 1,
+        equal: RaceCheck::equal(load, store) = true,
+    ): pick(load).bytes = bytes {
+        have ⟨_, stored, hi, read, same⟩ := log;
+        have hit: Read(line, load.ordinal) := ⟨hi, { rw(read); Refl() }⟩;
+        have eq: RaceCheck::equal(at(line, load.ordinal), store) = true := { rw(at, read); equal };
+        have clean: Clean(line, loc, store.ordinal, load.ordinal) :=
+            λ v _ left right _ _ _ => by omega;
+        same.symm.trans(payload(line, loc, valid, store.ordinal, load.ordinal, store, bytes,
+            hit, by omega, stored, width, eq, clean))
+    }
+}
+
+namespace ArrayBuffer {
+    // No alignment assumption, and no assumption that the stored
+    // mathematical input survives the element conversion unchanged.
+    theorem last_write(
+        block: SharedBlock, id: Option<ℕ>, i: ℕ, t: ArrayElement, n: JSNumber, z: ℤ, typed: Bool, order: MemoryOrder,
+        endian: Option<Bool>, agent: BufferAgent, ex: CandidateExecution, nan: Interchange::Choices,
+        fit: i + t.row().size <= block.capacity,
+    ): ∃ bs: List<u8>, ∃ out: CandidateExecution,
+        SharedBuffer(block, id).set_value(i, t, t.numeric(n, z), typed, order, endian, agent, ex, nan)
+        = Some((SharedBuffer(block, id), out))
+            ∧ ∃ v: Numeric, v.as_value() = t.project(n, z)
+                ∧ ∀ flag: Bool, ∀ o: ReadOrder, ∀ pick: ReadSource, ∀ line: Memory::Line, ∀ loc: Memory::Location,
+        Memory::Valid(line, Memory::Policy::mk(loc, loc))
+            → Memory::Contains(line, SharedAccess::at_byte(block, i, t, typed, order, agent, ex), bs,
+                block.read_at(i, t, flag, o, agent, out), pick)
+            → SharedBuffer(block, id).get_value(i, t, flag, o, endian, agent, out, pick)
+        = Some((v, block.read_at(i, t, flag, o, agent, out).observe(out, pick)))
+    {
+        have ⟨bs, width, out, added, _, set, v, value, round⟩ :=
+            observed_write(block, id, i, t, n, z, typed, order, endian, agent, ex, nan, fit);
+        let store := SharedAccess::at_byte(block, i, t, typed, order, agent, ex);
+        have next := ex.ordinal(out, agent.id, WriteSharedMemory(store, bs), added).left;
+        ⟨bs, out, set, v, value, λ flag o pick line loc valid log => {
+            let load := block.read_at(i, t, flag, o, agent, out);
+            have equal := RaceCheck::equal_fields(load, store).mpr(⟨Refl(), Refl(), Refl()⟩);
+            have hit := Memory::adjacent(line, loc, valid, store, bs, load, pick, log, width, next, equal);
+            round(flag, o, endian, agent, pick, Refl(), hit)
+        }⟩
+    }
+}

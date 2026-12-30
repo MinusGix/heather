@@ -1,0 +1,89 @@
+// Single-agent projection of tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/memory_model.py --write.
+import self::memory_trace;
+
+namespace Memory {
+    // Reading the two membership tests as membership in the set
+    // of integer offsets, without adding a test of block identity.
+    fn literal → Policy { Policy::mk(Offset, Offset) }
+
+    // sec-reads-bytes-from. Each read has one source per byte.
+    fn sources(t: Line, r: ℕ) → List<ℕ> {
+        if t.event(r).writing() { [] } else { at(t, r).size.range().map(t.source(r)) }
+    }
+
+    fn Sources(t: Line, p: Location) → Sort {
+        ∀ r: ℕ, Read(t, r) → ∀ j < at(t, r).size,
+            Write(t, t.source(r, j)) ∧ CoversByte(p, t, r, j, t.source(r, j)) ∧ r ≠ t.source(r, j)
+    }
+
+    // sec-reads-from. Membership is an occurrence in the source list.
+    fn From(t: Line, r, w: ℕ) → Sort {
+        Read(t, r) ∧ ∃ j: ℕ, j < at(t, r).size ∧ t.source(r, j) = w
+    }
+
+    // sec-composewriteeventbytes. Only the WriteSharedMemory arm is
+    // reachable in a line of ordinary reads and writes. A read event
+    // used as a source is invalid. Check each payload index.
+    fn byte_from(t: Line, w, address: ℕ) → Option<u8> {
+        if Nat::le_bool(t.count, w) {
+            None
+        } else {
+            match t.event(w) {
+                ReadSharedMemory(_) => None,
+                WriteSharedMemory(a, bytes) =>
+                    if Nat::le_bool(a.index, address) && Nat::le_bool(Succ(address), a.index + a.size) {
+                        bytes.get(address - a.index)
+                    } else {
+                        None
+                    },
+            }
+        }
+    }
+
+    fn compose(t: Line, first: ℕ, writes: List<ℕ>) → Option<List<u8>> {
+        match writes generalizing (first) {
+            [] => Some([]),
+            [w, ..rest] with (ih) => {
+                let b <- byte_from(t, w, first);
+                let bs <- ih(first + 1);
+                Some([b, ..bs])
+            },
+        }
+    }
+
+    // sec-valueofreadevent
+    fn value(t: Line, r: ℕ) → Option<List<u8>> {
+        compose(t, at(t, r).index, sources(t, r))
+    }
+
+    // sec-valid-chosen-reads. List equality checks length and contents.
+    fn ValidChosen(t: Line) → Sort {
+        ∀ r: ℕ, Read(t, r) → value(t, r) = Some(t.chosen(r))
+    }
+
+    // sec-coherent-reads. Positions are happens-before ranks in a
+    // single agent. A write in the open interval blocks the source.
+    fn Coherent(t: Line, p: Location) → Sort {
+        ∀ r: ℕ, Read(t, r) → ∀ j < at(t, r).size,
+            ¬(r < t.source(r, j))
+                ∧ ¬(∃ v: ℕ, Write(t, v)
+                    ∧ CoversByte(p, t, r, j, v)
+                    ∧ t.source(r, j) < v
+                    ∧ v < r)
+    }
+
+    // sec-tear-free-aligned-reads
+    fn TearFree(t: Line) → Sort {
+        ∀ r: ℕ, Read(t, r)
+            → at(t, r).no_tear = true
+            → at(t, r).index % at(t, r).size = 0
+                ∧ ∀ w: ℕ, From(t, r, w)
+                    → at(t, w).no_tear = true
+                    → RaceCheck::equal(at(t, r), at(t, w)) = true
+                    → ¬(∃ v: ℕ, RaceCheck::equal(at(t, v), at(t, w)) = true
+                        ∧ at(t, v).no_tear = true
+                        ∧ w ≠ v
+                        ∧ From(t, r, v))
+    }
+}

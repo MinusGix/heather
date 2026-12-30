@@ -1,0 +1,63 @@
+// A common event history through a read, inclusive. The source
+// choices, chosen values and all later events can differ.
+import self::memory_observations;
+
+namespace Memory {
+    struct Through(t, u: Line, r: ℕ) {
+        left: r < t.count,
+        right: r < u.count,
+        events: ∀ i <= r, t.event(i) = u.event(i),
+    }
+
+    theorem reverse(t, u: Line, r: ℕ, same: Through(t, u, r)): Through(u, t, r) {
+        Through::mk(same.right, same.left, λ i hi => same.events(i, hi).symm)
+    }
+
+    theorem through_read(t, u: Line, r: ℕ, same: Through(t, u, r), read: Read(t, r)): Read(u, r) {
+        ⟨same.right, { rw(-same.events(r, le_refl(r))); read.right }⟩
+    }
+
+    theorem through_access(t, u: Line, r: ℕ, same: Through(t, u, r), i: ℕ, hi: i <= r): at(t, i) = at(u, i) {
+        cong_fn(MemoryEvent::access, same.events(i, hi))
+    }
+
+    theorem through_candidate(
+        t, u: Line, r: ℕ,
+        same: Through(t, u, r),
+        loc: Location, j, w: ℕ,
+        ok: Eligible(t, loc, r, j, w),
+    ): Eligible(u, loc, r, j, w) {
+        have ⟨write, cover, earlier⟩ := ok;
+        have hi: w <= r := by omega;
+        have small := same.right;
+        have left := through_access(t, u, r, same, r, le_refl(r));
+        have right := through_access(t, u, r, same, w, hi);
+        have writing: u.event(w).writing() = true := { rw(-same.events(w, hi)); write.right };
+        have cell: CoversByte(loc, u, r, j, w) := { rw(CoversByte, address, -left, -right); cover };
+        ⟨⟨by omega, writing⟩, cell, earlier⟩
+    }
+
+    theorem through_latest(
+        t, u: Line, r: ℕ,
+        same: Through(t, u, r),
+        p: Policy, j, w: ℕ,
+        ok: Latest(t, p, r, j, w),
+    ): Latest(u, p, r, j, w) {
+        ⟨through_candidate(t, u, r, same, p.source, j, w, ok.left),
+            λ v newer => ok.right(v, through_candidate(u, t, r, reverse(t, u, r, same), p.intervening, j, v, newer))⟩
+    }
+
+    theorem through_payload(
+        t, u: Line, r: ℕ,
+        same: Through(t, u, r),
+        w, i: ℕ,
+        hi: w <= r,
+    ): byte_from(t, w, i) = byte_from(u, w, i) {
+        have lt := same.left;
+        have rt := same.right;
+        have l: Nat::le_bool(t.count, w) = false := by omega;
+        have h: Nat::le_bool(u.count, w) = false := by omega;
+        rw(byte_from, l, h, same.events(w, hi));
+        Refl()
+    }
+}

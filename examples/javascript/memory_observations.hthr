@@ -1,0 +1,85 @@
+// Recover read bytes from the latest eligible source, before any
+// element interpretation. Even a floating point read uses this rule.
+import self::memory_bytes;
+import self::memory_latest;
+
+namespace Memory {
+    theorem read_byte(
+        t: Line, loc: Location,
+        valid: Valid(t, Policy::mk(loc, loc)),
+        r, j, w: ℕ,
+        read: Read(t, r),
+        bound: j < at(t, r).size,
+        last: Latest(t, Policy::mk(loc, loc), r, j, w),
+    ): t.chosen(r).get(j) = byte_from(t, w, address(t, r, j)) {
+        rw(chosen_byte(t, valid.chosen, r, j, read, bound), forced_source(t, loc, valid, r, j, w, read, bound, last));
+        Refl()
+    }
+
+    fn Clean(t: Line, loc: Location, w, r: ℕ) → Sort {
+        ∀ v: ℕ, Write(t, v) → w < v → v < r → ∀ j < at(t, r).size, ¬CoversByte(loc, t, r, j, v)
+    }
+
+    theorem recent(
+        t: Line, loc: Location, w, r, j: ℕ,
+        write: Write(t, w),
+        earlier: w < r,
+        same: RaceCheck::equal(at(t, r), at(t, w)) = true,
+        clean: Clean(t, loc, w, r),
+        limit: j < at(t, r).size,
+    ): Latest(t, Policy::mk(loc, loc), r, j, w) {
+        have ⟨id, offset, size⟩ := RaceCheck::equal_fields(at(t, r), at(t, w)).mp(same);
+        have inside: RaceCheck::Here(at(t, w), address(t, r, j)) := {
+            rw(RaceCheck::Here, address);
+            ⟨by omega, by omega⟩
+        };
+        ⟨⟨write, ⟨inside, Inr(id.symm)⟩, earlier⟩, λ v h => {
+            have ⟨other, cell, lt⟩ := h;
+            if before: v <= w {
+                before
+            } else {
+                false_elim(clean(v, other, by omega, lt, j, limit, cell))
+            }
+        }⟩
+    }
+
+    theorem payload_index(
+        t: Line, w, i, j: ℕ, a: SharedAccess, bs: List<u8>,
+        inside: w < t.count,
+        stored: t.event(w) = WriteSharedMemory(a, bs),
+        eq: i = a.index,
+        lt: j < a.size,
+    ): byte_from(t, w, i + j) = bs.get(j) {
+        have lo: a.index <= i + j := by omega;
+        have hi: i + j < a.index + a.size := by omega;
+        have back: i + j - a.index = j := by omega;
+        rw(byte_from, leb_false(inside), stored, leb_true(lo), leb_true(hi), back);
+        Refl()
+    }
+
+    theorem payload(
+        t: Line, loc: Location,
+        valid: Valid(t, Policy::mk(loc, loc)),
+        w, r: ℕ, a: SharedAccess, bs: List<u8>,
+        read: Read(t, r),
+        earlier: w < r,
+        stored: t.event(w) = WriteSharedMemory(a, bs),
+        width: bs.len() = a.size,
+        eq: RaceCheck::equal(at(t, r), a) = true,
+        clean: Clean(t, loc, w, r),
+    ): t.chosen(r) = bs {
+        have inside: w < t.count := { have lt := read.left; by omega };
+        have write: Write(t, w) := ⟨inside, { rw(stored); Refl() }⟩;
+        have same: RaceCheck::equal(at(t, r), at(t, w)) = true := { rw(at, stored); eq };
+        have fields := RaceCheck::equal_fields(at(t, r), a).mp(eq);
+        have length := chosen_width(t, valid.chosen, r, read);
+        have size := fields.right.right;
+        have good: t.chosen(r).len() = bs.len() := length.trans(size).trans(width.symm);
+        ext_nth(t.chosen(r), bs, good, λ j bound => {
+            have hi: j < at(t, r).size := { rw(-length); bound };
+            have last := recent(t, loc, w, r, j, write, earlier, same, clean, hi);
+            have seen := read_byte(t, loc, valid, r, j, w, read, hi, last);
+            seen.trans(payload_index(t, w, at(t, r).index, j, a, bs, inside, stored, fields.right.left, by omega))
+        })
+    }
+}

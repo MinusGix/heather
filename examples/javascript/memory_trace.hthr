@@ -1,0 +1,101 @@
+// A finite list of the existing ReadSharedMemory and WriteSharedMemory
+// events of one agent. Positions name events. No read-modify-write,
+// host, or explicit synchronization event is in this fragment.
+import self::race_ranges;
+
+namespace MemoryEvent {
+    fn access(e: MemoryEvent) → SharedAccess {
+        match e {
+            ReadSharedMemory(a) => a,
+            WriteSharedMemory(a, _) => a,
+        }
+    }
+
+    fn writing(e: MemoryEvent) → Bool {
+        match e {
+            ReadSharedMemory(_) => false,
+            WriteSharedMemory(_, _) => true,
+        }
+    }
+
+    fn shaped(e: MemoryEvent) → Sort {
+        match e {
+            ReadSharedMemory(a) => a.order ≠ OrderInit,
+            WriteSharedMemory(a, bytes) => bytes.len() = a.size,
+        }
+    }
+}
+
+namespace Memory {
+    // The source of byte j of read r is the event at source(r,j).
+    // No entry of that function is consulted for a plain write. This
+    // chooses the empty list on inputs outside the two read kinds.
+    struct Line {
+        who: ℕ,
+        count: ℕ,
+        event: ℕ → MemoryEvent,
+        source: ℕ → ℕ → ℕ,
+        chosen: ℕ → List<u8>,
+    }
+
+    fn at(t: Line, i: ℕ) → SharedAccess { t.event(i).access() }
+
+    fn Read(t: Line, i: ℕ) → Sort { i < t.count ∧ t.event(i).writing() = false }
+
+    fn Write(t: Line, i: ℕ) → Sort { i < t.count ∧ t.event(i).writing() = true }
+
+    fn address(t: Line, r, j: ℕ) → ℕ { at(t, r).index + j }
+
+    fn Width(n: ℕ) → Sort { n = 1 ∨ n = 2 ∨ n = 4 ∨ n = 8 }
+
+    fn WellFormed(t: Line) → Sort {
+        ∀ i < t.count, at(t, i).agent = t.who
+            ∧ at(t, i).ordinal = i
+            ∧ Width(at(t, i).size)
+            ∧ at(t, i).index + at(t, i).size <= at(t, i).block.capacity
+            ∧ t.event(i).shaped()
+    }
+
+    // The offset alone and the offset paired with a block identity.
+    // The second is an explicit reading of the byte location.
+    inductive Location {
+        Offset,
+        InBlock,
+    }
+
+    struct Policy {
+        source: Location,
+        intervening: Location,
+    }
+
+    fn local → Policy { Policy::mk(InBlock, InBlock) }
+
+    fn Covers(p: Location, read, write: SharedAccess, i: ℕ) → Sort {
+        RaceCheck::Here(write, i) ∧ (p = Offset ∨ write.block.id = read.block.id)
+    }
+
+    fn CoversByte(p: Location, t: Line, r, j, w: ℕ) → Sort {
+        Covers(p, at(t, r), at(t, w), address(t, r, j))
+    }
+
+    fn event_list(t: Line) → List<MemoryEvent> { t.count.range().map(t.event) }
+
+    fn chosen_value(t: Line, i: ℕ) → List<ChosenValue> {
+        match t.event(i) {
+            ReadSharedMemory(a) => [ChosenValue::mk(a, t.chosen(i))],
+            WriteSharedMemory(_, _) => [],
+        }
+    }
+
+    fn chosen_list(t: Line, is: List<ℕ>) → List<ChosenValue> {
+        match is {
+            [] => [],
+            [i, ..rest] with (ih) => chosen_value(t, i) ++ ih,
+        }
+    }
+
+    fn execution(t: Line) → CandidateExecution {
+        CandidateExecution::mk(λ id => if id == t.who { event_list(t) } else { [] },
+            chosen_list(t, t.count.range()))
+    }
+}

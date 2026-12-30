@@ -1,6 +1,6 @@
-"""Check a single contextual hunk from an unmerged ecma262 proposal.
+"""Check a single contextual hunk from an ecma262 proposal.
 
-Each .patch is the spec.html hunk returned by GitHub, with a final LF.
+Each .patch contains the relevant spec.html hunk returned by GitHub, with a final LF.
 Before pinning, compare both sides with the indicated lines of spec.html
 on the base and head commits. Context lines must also match the local
 copy exactly. Only the comparison path gets the proposed text.
@@ -51,6 +51,11 @@ RACES = Proposal(4021, "fd13c6a9ab8c472e498c2d016acdfa3515367cff",
 LENGTH = Proposal(4023, "faeb26871b246d811ef995109cc22ef51dad8911",
                   "9744f37a32ba7bf510ee3159310bf35b5436ea910fdc329d1ab3d72a815c3bae")
 
+
+# Merged correction against c0a2b1aac2b8e3c7bedb67df4620cde27cf6501d.
+# Only the first hunk affects the memory rules. The other deletes an index entry.
+HOST = Proposal(3806, "8ef83c78d10f4fe3eb201d5c31dbbf3f5bbde0d3",
+                "e699854ac480893a152497ff7b228a671e956b6d9924c77571d78af410f9e7a6")
 
 
 def pins(name, earlier, release, latest):

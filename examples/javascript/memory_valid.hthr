@@ -1,0 +1,55 @@
+// Single-agent projection of tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/memory_model.py --write.
+import self::read_relation;
+
+namespace Memory {
+    // sec-synchronizes-with. There are no agent- or host-added
+    // synchronization edges in this fragment. Only the first rule acts.
+    fn Sync(t: Line, w, r: ℕ) → Sort {
+        From(t, r, w)
+            ∧ at(t, r).order = SeqCst
+            ∧ at(t, w).order = SeqCst
+            ∧ RaceCheck::equal(at(t, r), at(t, w)) = true
+    }
+
+    fn InitEdge(t: Line, i, j: ℕ) → Sort {
+        at(t, i).order = OrderInit ∧ RaceCheck::overlap(at(t, i), at(t, j)) = true
+    }
+
+    // sec-happens-before. The transitive closure is characterized
+    // in memory_order.hthr for a single agent.
+    fn Edge(t: Line, i, j: ℕ) → Sort {
+        i < j ∨ Sync(t, i, j) ∨ InitEdge(t, i, j)
+    }
+
+    fn Ordered(t: Line) → Sort {
+        ∀ i < t.count, ∀ j < t.count, Edge(t, i, j) → i < j
+    }
+
+    fn Equal(t: Line, i, j: ℕ) → Sort { RaceCheck::equal(at(t, i), at(t, j)) = true }
+
+    // sec-memory-order. The line is finite, so no write can be
+    // preceded by infinitely many reads. Its order extends agent order.
+    fn Forbidden(t: Line, r, w, v: ℕ) → Sort {
+        Write(t, v) ∧ at(t, v).order = SeqCst ∧ w < v ∧ v < r ∧ (
+            (Sync(t, w, r) ∧ Equal(t, v, r))
+                ∨ (w < r ∧ v < r ∧ at(t, w).order = SeqCst ∧ Equal(t, w, v))
+                ∨ (w < r ∧ w < v ∧ at(t, r).order = SeqCst ∧ Equal(t, v, r))
+        )
+    }
+
+    fn Sequential(t: Line) → Sort {
+        ∀ r, w: ℕ, From(t, r, w) → ¬(∃ v: ℕ, Forbidden(t, r, w, v))
+    }
+
+    // sec-valid-executions, relative to a well-formed candidate
+    // and the host supplying the empty order on an empty host set.
+    struct Valid(t: Line, p: Policy) {
+        sources: Sources(t, p.source),
+        order: Ordered(t),
+        chosen: ValidChosen(t),
+        coherent: Coherent(t, p.intervening),
+        tear_free: TearFree(t),
+        sequential: Sequential(t),
+    }
+}

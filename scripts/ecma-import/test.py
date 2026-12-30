@@ -14,10 +14,13 @@ import collection_probes
 import unicode_model
 import unicode_tree
 import index_format
+import memory_model
+import memory_probes
+import memory_tree
 import race_model
 import shared_allocation
 import safe_notes
-from tc39_proposal import LENGTH, RACES
+from tc39_proposal import HOST, LENGTH, RACES
 import predicate_model
 import predicate_tree
 import receiver_tree
@@ -3293,6 +3296,133 @@ class SharedAllocationTests(unittest.TestCase):
         self.assertIn("OrderUnordered, true, block, 0, 8", shared_allocation.emit_allocation(plan))
 
 
+class MemoryTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.texts = [memory_model.snapshot(p) for p in memory_model.PINS]
+        cls.early, cls.release, cls.draft = cls.texts
+
+    def test_reading_all_three_editions(self):
+        for path, text in memory_model.checked(self.texts).items():
+            self.assertEqual(path.read_bytes(), text.encode())
+        for text in self.texts:
+            rules, diagnostic = memory_model.read(text)
+            self.assertEqual((rules.source, rules.intervening), ("Offset", "Offset"))
+            self.assertEqual(diagnostic, None if text == self.draft else memory_model.HOST_FIELD)
+            self.assertEqual(memory_model.review(text), diagnostic or "the host relation follows merged #3806")
+        self.assertFalse(memory_model.review(""))
+        with self.assertRaises(ValueError):
+            memory_model.review("", full=True)
+
+    def test_event_set_has_a_parsed_operation_inside_an_unparsed_loop(self):
+        header = "For each Memory event _E_ of _aer_.[[EventList]], do"
+        binding = {"Variable": {"name": "E", "nt": None}}
+        target = {"Variable": {"name": "events", "nt": None}}
+        add = {"AddStep": {"elem": {"ReferenceExpression": {"ref": binding}}, "ref": target}}
+        block = {"StepBlock": {"steps": [{"SubStep": {"step": add, "directive": None}}]}}
+        expr = {"YetExpression": {"str": header, "block": block}}
+        body = {"YetStep": {"expr": expr}}
+        self.assertEqual(memory_tree.steps(body), (("1. " + header, "  1. Add _E_ to _events_."), (0,)))
+        expr["YetExpression"]["block"] = None
+        with self.assertRaisesRegex(ValueError, "missing loop body"):
+            memory_tree.steps(body)
+
+    def test_probe_checks_both_observations(self):
+        for row in [False, [0], [0, None], [False, 0], [-1, 0], [256, 0], [0, 1.0], [1, 0, 0]]:
+            with self.assertRaises(ValueError):
+                memory_probes.answer(row)
+        self.assertEqual(memory_probes.answer([0, 255]), (0, 255))
+        for x, y, z, expected in [
+            (0, 0, 0, "(true, true)"),
+            (7, 0, 7, "(false, true)"),
+            (7, 7, 7, "(true, false)"),
+            (7, 0, 0, "(false, false)"),
+            (7, 3, 7, "(false, false)"),
+        ]:
+            row = memory_probes.Observation(x, y, z)
+            self.assertEqual(row.proposal(), expected)
+            self.assertEqual(row.term(), f"TwoBlocks::compare({x}, {y}, {z})")
+        with self.assertRaisesRegex(ValueError, "256"):
+            memory_probes.check([memory_probes.Store(0)], {"test": [(0, 0)]}, False)
+
+    def test_host_correction_is_confined_to_one_rule(self):
+        with self.assertRaisesRegex(ValueError, "changed tc39-3806"):
+            HOST.sides(HOST.path.read_bytes().replace(b"host-synchronizes-with", b"reads-from"))
+        with self.assertRaisesRegex(ValueError, "expected #3806"):
+            memory_model.checked([self.release] * 3)
+        with self.assertRaisesRegex(ValueError, "#3806"):
+            memory_model.host_correction(self.draft.replace("_eventsRecord_.[[AgentSynchronizesWith]]",
+                                                            "_eventsRecord_.[[EventList]]"))
+        with self.assertRaisesRegex(ValueError, "candidate-executions"):
+            memory_model.read(self.release.replace("[[ChosenValues]]", "[[HostSynchronizesWith]]"))
+
+    def test_membership_is_translated_independently_at_both_sites(self):
+        suffix = " and has the same [[Block]] as _R_"
+        for source, intervening in [(True, True), (True, False), (False, True)]:
+            text = self.release
+            if source:
+                text = text.replace(" + _i_ in its memory range.", " + _i_ in its memory range" + suffix + ".")
+            if intervening:
+                text = text.replace("memory range such that _W_", "memory range" + suffix + " such that _W_")
+            rules, _ = memory_model.read(text)
+            a = "InBlock" if source else "Offset"
+            b = "InBlock" if intervening else "Offset"
+            self.assertIn(f"Policy::mk({a}, {b})", memory_model.generate(rules)[memory_model.OUTPUT])
+            with self.assertRaisesRegex(ValueError, "candidate memory rules differ"):
+                memory_model.review(text)
+
+    def test_renaming_bound_variables_preserves_meaning(self):
+        # Rename only in the reviewed binding scopes. Reusing one
+        # spelling for two different binders must not pass.
+        parts = memory_model.clauses(self.release, memory_model.SECTIONS)
+        renamed = self.release
+        for k in (*memory_model.HEADERS, memory_model.BYTES, memory_model.FROM, memory_model.SYNC,
+                  memory_model.CHOSEN, memory_model.COHERENT, memory_model.TEAR, memory_model.SC):
+            moved = memory_model.PARAMETER.sub(lambda m: "_fresh" + m[0][1:], parts[k])
+            renamed = renamed.replace(parts[k], moved)
+        self.assertEqual(memory_model.read(renamed), memory_model.read(self.release))
+        with self.assertRaises(ValueError):
+            memory_model.read(self.release.replace("_byteLocation_", "_byteIndex_"))
+
+    def test_order_tests_and_equal_ranges_have_operands(self):
+        text = self.release.replace("_V_ happens-before _R_ in _execution_, then",
+                                    "_R_ happens-before _V_ in _execution_, then")
+        rules, _ = memory_model.read(text)
+        self.assertIn("∧ r < v)", memory_model.generate(rules)[memory_model.OUTPUT])
+        text = self.release.replace("_W_ and _V_ have equal memory ranges.", "_W_ and _R_ have equal memory ranges.")
+        rules, _ = memory_model.read(text)
+        self.assertIn("at(t, w).order = SeqCst ∧ Equal(t, w, r)", memory_model.generate(rules)[memory_model.CHECKS])
+        with self.assertRaisesRegex(ValueError, "disagree"):
+            memory_model.checked([self.early, text, self.draft])
+
+    def test_read_and_write_roles_prose_and_control_flow(self):
+        for old, new in [
+            ("_R_ is not in _Ws_", "_result_ is not in _Ws_"),
+            ("_R_.[[ByteIndex]] + _i_", "_W_.[[ByteIndex]] + _i_"),
+            (" + _i_ in its memory range.", " + _i_ in its memory range and has the same [[Block]] as _W_."),
+            ("_byteLocation_ - _W_.[[ByteIndex]]", "_W_.[[ByteIndex]] - _byteLocation_"),
+            ("_W_.[[Payload]][_payloadIndex_]", "_W_.[[Payload]][_byteLocation_]"),
+            ("ModifyOp]](_bytes_,", "ModifyOp]](_payload_,"),
+            ("ComposeWriteEventBytes(_execution_, _R_.[[ByteIndex]]", "ComposeWriteEventBytes(_execution_, 0"),
+            ("_R_ reads-from _W_ in _execution_ if", "_W_ reads-from _R_ in _execution_ if"),
+            ("_chosenLen_ ≠ _readLen_", "_chosenLen_ = _readLen_"),
+            ("_chosenValue_[_i_] ≠ _readValue_[_i_]", "_chosenValue_[_i_] ≠ _readValue_[_j_]"),
+            ("_R_ happens-before _W_ in _execution_, then", "_W_ happens-before _R_ in _execution_, then"),
+            ("_byteLocation_ + 1.", "_byteLocation_ + 2."),
+            ("_W_ and _V_ are not the same", "_W_ and _V_ are the same"),
+            ("_V_.[[NoTear]] is *true*", "_V_.[[NoTear]] is *false*"),
+            ("strict total order of all Memory events", "partial order of all Memory events"),
+            ("_W_ is-memory-order-before _V_", "_V_ is-memory-order-before _W_"),
+            ("all elements of EventSet(_execution_) that are not", "all elements of EventSet(_execution_) that are"),
+            ("Add _E_ to _events_.", "Add _events_ to _E_."),
+            ("[[HostSynchronizesWith]] contains (_E_, _D_)", "[[HostSynchronizesWith]] contains (_D_, _E_)"),
+        ]:
+            with self.subTest(old=old):
+                self.assertIn(old, self.release)
+                with self.assertRaises(ValueError):
+                    memory_model.read(self.release.replace(old, new))
+
+
 class RaceTests(unittest.TestCase):
     def setUp(self):
         self.texts = [race_model.snapshot(path) for path in race_model.PINS]
@@ -5167,6 +5297,23 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_two_buffer_proof_depends_on_the_control_read(self):
+        self.reject_mutation(DIRECTORY / "two_control.hthr", "{ t.check_source }", "{ t.source }",
+                             "two_control_laws.hthr")
+
+    def test_read_proofs_need_both_locations_and_correct_payload_indices(self):
+        self.reject_mutation(memory_model.OUTPUT, "Policy::mk(Offset, Offset)",
+                             "Policy::mk(InBlock, Offset)", "two_reads.hthr")
+        self.reject_mutation(memory_model.OUTPUT, "Policy::mk(Offset, Offset)",
+                             "Policy::mk(Offset, InBlock)", "two_reads.hthr")
+        self.reject_mutation(memory_model.OUTPUT, "bytes.get(address - a.index)",
+                             "bytes.get(address)", "memory_observations.hthr")
+
+    def test_read_proofs_need_order_and_later_write_exclusion(self):
+        self.reject_mutation(memory_model.OUTPUT, "t.source(r, j) < v", "v < t.source(r, j)", "memory_latest.hthr")
+        self.reject_mutation(memory_model.CHECKS, "Edge(t, i, j) → i < j",
+                             "Edge(t, i, j) → j < i", "memory_order.hthr")
 
     def test_allocation_proofs_need_size_and_both_event_kinds(self):
         self.reject_mutation(shared_allocation.BLOCK, "OrderInit, true", "OrderInit, false", "allocation_events.hthr")
