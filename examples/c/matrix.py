@@ -41,9 +41,15 @@ def measure(unit, *, coff=False):
         symbol = fn["symbol"]
         if symbol is None:
             continue
+        if fn["function"] not in functions:
+            # A text symbol without a matching FUNC range supplies a
+            # name, not an extent. Never borrow the next symbol's start.
+            continue
         index, start, size = functions[fn["function"]]
         name, offset, length = sections[index]
-        if ((start, size) != (symbol["offset"], symbol["size"]) or size <= 0
+        if size == 0 and not symbol["size"]:
+            continue
+        if ((start, size) != (symbol["offset"], symbol["size"])
                 or start + size > length or offset + length > len(data)):
             raise ValueError(f"unexpected symbol range for {fn['function']} in {path}")
         pos = offset + start
@@ -231,6 +237,8 @@ def indexed(units, group=None):
         if key in result:
             raise ValueError(f"multiple commands for {key} in the same build group")
         measure(u, coff=True)
+        if sha256(Path(key).read_bytes()) != u["source_sha256"]:
+            raise ValueError(f"source changed since inventory: {key}")
         definitions = {fn["function"]: fn for fn in u["definitions"]}
         if len(definitions) != len(u["definitions"]):
             raise ValueError(f"duplicate function in {key}")

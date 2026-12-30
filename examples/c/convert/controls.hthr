@@ -1,0 +1,68 @@
+// A processor overflow flag, an out-of-range conversion and an
+// overflowing C expression are three different things.
+import self::source;
+import std::tactic::ground;
+import std::core::option;
+
+namespace C::Convert::Controls {
+    fn x → u64 { 0x80000000 }
+
+    fn y → u64 { 0xffffffff80000000 }
+
+    fn minimum → u64 { 0x8000000000000000 }
+
+    theorem defined: Expr::negative64.Safe(Profile::in_range, x) {
+        have wide: fits_signed(-2147483648, 63) := by decide;
+        have small: fits_signed(-2147483648, 31) := by decide;
+        ⟨wide, small⟩
+    }
+
+    theorem exact_result: Expr::negative64.value(x) = -2147483648 { Refl() }
+
+    theorem other_value: Expr::negative64.value(y) = 2147483648 { Refl() }
+
+    theorem different(p: Expr::negative64.Safe(Profile::in_range, y)): False {
+        have upper: (2147483648: Int) < OfNat(2 ^ 31) := p.right.right;
+        lt_irrefl(2 ^ 31, upper)
+    }
+
+    theorem equal_low_bits:
+        Profile::low_bits.result(Expr::negative64.value(y)) = -2147483648 ∧ x.resize(32) = y.resize(32)
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    theorem unsigned: Profile::low_bits.result(Expr::unsigned32.value(4294967295)) = -1 { Refl() }
+
+    theorem overflow(p: Profile, h: Expr::negative64.Safe(p, minimum)): False {
+        have upper: (9223372036854775808: Int) < OfNat(2 ^ 63) := h.left.right;
+        lt_irrefl(2 ^ 63, upper)
+    }
+
+    fn d → Body { Body::mk(b"result", b"Item", b"error", true, Expr::negative64) }
+
+    fn input → Field::Input {
+        Field::Input::mk(b"typedef struct entry Item;", b"int result(const Item *i) { return -i->error; }")
+    }
+
+    theorem parsed: d.reads(input) = true { Refl() }
+
+    theorem other_expression: (d with { expr = Expr::unsigned32 }).reads(input) = false { Refl() }
+
+    theorem wrong_type: d.reads(input with { body = b"long result(const Item *i) { return -i->error; }" }) = false {
+        Refl()
+    }
+
+    // Four initialized bytes, then four unknown bytes. Reading only
+    // the low word succeeds, but the complete source read cannot.
+    fn partial → Store::Pointers::Heap {
+        λ a => if a.snd < 4 { Store::Pointers::Cell::byte(1) } else { Store::Pointers::Cell::unknown }
+    }
+
+    theorem insufficient:
+        Store::integer(Field::plain(partial), (0, 0), 4) = Some(0x01010101)
+            ∧ Store::integer(Field::plain(partial), (0, 0), 8) = None
+    {
+        ⟨Refl(), Refl()⟩
+    }
+}

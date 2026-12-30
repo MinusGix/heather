@@ -1,0 +1,57 @@
+// Execute the actual instructions. The access requirement is for
+// the machine read, which can be shorter than the source field.
+export import self::code;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Operands;
+
+namespace C::Convert {
+    theorem execute(
+        { own: Rights }, { v: View }, f: Form, t: Object::Target, n: ℕ,
+        prog: Program(own, v.rip, f.code(t, n)),
+        call: Called(own, v),
+        access: own.Reads(Range::mk(t.pointer(v) + bv(n, 64), f.read_bytes())),
+    ): Eventually(own, ZObject::Returned(v, f.effect(v, t.pointer(v) + bv(n, 64))), v) {
+        have sum := Follows::moved_sum(t.pointer(v), bv(n, 64));
+        rw(sum) in access;
+        rw(sum);
+        let stack := Rights::reading(v.gpr.rsp, 8, call.readable);
+        let diff := λ (addr: Linear) =>
+            cong_fn(λ (y: Bits(32)) => Bits::zext(64, y), difference(Act::low(Size::b32, v.gpr.rax), v.mem.word(32, 4, addr)));
+        match f generalizing (prog, access) {
+            load_negate => match t generalizing (prog, access) {
+                sysv => Program::run(own := own, base := v.rip, lines := Form::load_negate.code(Object::Target::sysv, n),
+                    prog, [], ZObject::Returned(v, Form::load_negate.effect(v, Act::moved(v.gpr.rdi, bv(n, 64)))),
+                    0, v, Linear::plus_zero(v.rip).symm,
+                    λ us => (Rights::reading(Act::moved(v.gpr.rdi, bv(n, 64)), 8, access), (stack, (call.lands, ZObject::Returned::mk(
+                        HasReturned::mk(Refl(), Refl(), Refl(), Refl(), call.up), Refl(), Refl(), Refl(), Refl(),
+                    ))))),
+                windows => Program::run(own := own, base := v.rip, lines := Form::load_negate.code(Object::Target::windows, n),
+                    prog, [], ZObject::Returned(v, Form::load_negate.effect(v, Act::moved(v.gpr.rcx, bv(n, 64)))),
+                    0, v, Linear::plus_zero(v.rip).symm,
+                    λ us => (Rights::reading(Act::moved(v.gpr.rcx, bv(n, 64)), 8, access), (stack, (call.lands, ZObject::Returned::mk(
+                        HasReturned::mk(Refl(), Refl(), Refl(), Refl(), call.up), Refl(), Refl(), Refl(), Refl(),
+                    ))))),
+            },
+            subtract_low => match t generalizing (prog, access) {
+                sysv => Program::run(own := own, base := v.rip, lines := Form::subtract_low.code(Object::Target::sysv, n),
+                    prog, [], ZObject::Returned(v, Form::subtract_low.effect(v, Act::moved(v.gpr.rdi, bv(n, 64)))),
+                    0, v, Linear::plus_zero(v.rip).symm,
+                    λ us => (Rights::reading(Act::moved(v.gpr.rdi, bv(n, 64)), 4, access), (stack, (call.lands, ZObject::Returned::mk(
+                        HasReturned::mk(Refl(), Refl(), Refl(), Refl(), call.up), diff(Act::moved(v.gpr.rdi, bv(n, 64))), Refl(), Refl(), Refl(),
+                    ))))),
+                windows => Program::run(own := own, base := v.rip, lines := Form::subtract_low.code(Object::Target::windows, n),
+                    prog, [], ZObject::Returned(v, Form::subtract_low.effect(v, Act::moved(v.gpr.rcx, bv(n, 64)))),
+                    0, v, Linear::plus_zero(v.rip).symm,
+                    λ us => (Rights::reading(Act::moved(v.gpr.rcx, bv(n, 64)), 4, access), (stack, (call.lands, ZObject::Returned::mk(
+                        HasReturned::mk(Refl(), Refl(), Refl(), Refl(), call.up), diff(Act::moved(v.gpr.rcx, bv(n, 64))), Refl(), Refl(), Refl(),
+                    ))))),
+            },
+            load => {
+                rw(-sum) in access;
+                rw(-sum);
+                Field::execute(own := own, v := v, Field::Op::dword, t, n, prog, call, access)
+            },
+        }
+    }
+}

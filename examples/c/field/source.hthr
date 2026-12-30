@@ -63,13 +63,14 @@ namespace C::Field {
         if enabled { Source::symbol(t) } else { Parser::pure([]) }
     }
 
-    fn Definition::grammar(f: Definition) → Parser<Source::Text, Source::Text> {
+    fn Definition::grammar(f: Definition, negate: Bool) → Parser<Source::Text, Source::Text> {
         let _ <- when_present(b"const", f.constant).then(Source::symbol(f.result));
         let _ <- when_present(b"*", f.kind.star());
         let name <- Source::name([]).before(Source::symbol(b"("));
         let _ <- when_present(b"const", f.readonly).then(Source::symbol(f.record)).then(Source::symbol(b"*"));
         let arg <- Source::name([]).before(Source::symbol(b")"));
         let _ <- Source::symbol(b"{").then(Source::symbol(b"return"));
+        let _ <- when_present(b"-", negate);
         let _ <- when_present(b"&", match f.kind {
             address => true,
             _ => false,
@@ -87,7 +88,7 @@ namespace C::Field {
         match Record::read(Accessor::typedef_name, q.declaration) {
             None => false,
             Some(alias) => alias.snd == f.record && Source::identifier(f.result)
-                && match Record::read(f.grammar(), q.body) {
+                && match Record::read(f.grammar(false), q.body) {
                     None => false,
                     Some(id) => id == f.name,
                 },

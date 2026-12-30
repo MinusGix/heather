@@ -13,16 +13,54 @@ import fields
 import follow
 from k1 import CACHE, HEATHER, check, require
 from object_tables import elf
+import relay
 
 
 def refuses(path, text, goal):
     """Require a failed proof at the intended declaration, not a failure to build the test."""
     path.write_text(text)
-    line = next(i for i, s in enumerate(text.splitlines(), 1) if f"theorem {goal}:" in s)
+    begin = text.index("{", text.index(f"theorem {goal}:"))
+    first = text.count("\n", 0, begin) + 1
+    last = text.count("\n", 0, text.index("}", begin)) + 1
     result = subprocess.run(["scripts/capped", HEATHER, "check", "--root", ".", "--cache", CACHE, path],
                             env={**os.environ, "CPU_SECONDS": "600"}, capture_output=True, text=True)
-    require(result.returncode == 1 and re.search(rf"{path.name}:{line}:\d+: error:", result.stderr)
-            and result.stderr.count(": error:") == 1 and "out of steps" not in result.stderr, result.stderr)
+    error = re.search(rf"{re.escape(path.name)}:(\d+):\d+: error:", result.stderr)
+    require(result.returncode == 1 and error and first <= int(error[1]) <= last
+            and result.stderr.count(": error:") == 1 and "Refl()" in result.stderr
+            and "out of steps" not in result.stderr, result.stderr)
+    if goal == "linked":
+        require("plan.jump" in result.stderr and "link.outer.address" in result.stderr, result.stderr)
+
+
+def linked(root, left, right):
+    """Break just the last displacement. Leave both callees, caller source and symbol map alone."""
+    src, expanded, exe = root / "caller.c", root / "caller.i", root / "caller"
+    src.write_text("""typedef struct link Link;
+typedef struct item Item;
+extern Item *next(const Link *);
+extern int count(const Item *);
+int invoke(const Link *p) { return count(next(p)); }
+int elsewhere(void) { return 0; }
+int main(void) { return 0; }
+""")
+    cc = [os.environ.get("CLANG", "clang"), "-std=c17", "-O2"]
+    subprocess.run([*cc, "-E", src, "-o", expanded], check=True)
+    subprocess.run([*cc, expanded, root / "unit.o", "-o", exe], check=True)
+    proof = follow.connect(left, right)
+    source, receipt = relay.attach(proof, expanded, "invoke", exe, left[3], right[3])
+    path = root / "linked.hthr"
+    path.write_text(source)
+    check(path, wire=root / "linked.k1", seconds=1200, arena_fuel=3_000_000_000)
+    observed = receipt["link"]["start"]
+    pos = observed["offset"] + len(bytes.fromhex(observed["bytes"])) - 4
+    changed = bytearray(exe.read_bytes())
+    changed[pos] ^= 1
+    bad = root / "changed"
+    bad.write_bytes(changed)
+    altered, comparison = relay.attach(proof, expanded, "invoke", bad, left[3], right[3])
+    require(receipt["link"]["jump"] ^ comparison["link"]["jump"] == 1, "wrong displacement control")
+    refuses(root / "retargeted.hthr", altered, "linked")
+    print("Linked the two getters and rejected a change to just the tail jump.", flush=True)
 
 
 def exercise(tmp):
@@ -82,3 +120,52 @@ int caller(void) { return elsewhere(); }
     patch = one.replace(bytes_term("object", data), bytes_term("object", edited))
     refuses(root / "overlap.hthr", patch, "relocations")
     print("Field checks passed. Refused volatile, a wrong displacement and an overlapping relocation.", flush=True)
+    linked(root, left, right)
+
+
+def conversions(tmp):
+    """Add a proof after the inventory, and make sure it still requires the same build."""
+    from conversions import extend, reopen
+
+    root = tmp / "convert"
+    root.mkdir()
+    db, src, obj = root / "compile_commands.json", root / "returns.c", root / "returns.o"
+    src.write_text("""typedef struct item Item;
+struct item { int tag; long value; unsigned code; volatile unsigned status; };
+int neg(const Item *p) { return -p->value; }
+int narrow(const Item *p) { return p->code; }
+int other(const Item *p) { return p->status; }
+""")
+    args = [os.environ.get("CLANG", "clang"), "-std=c17", "-O2", "-c", src.name, "-o", obj.name]
+    subprocess.run(args, cwd=root, check=True)
+    db.write_text(json.dumps([{"directory": str(root), "file": src.name, "arguments": args}]))
+    unit, = audit.inventory(db, "returns")
+    inventory = root / "inventory.json"
+    inventory.write_text(json.dumps([unit]))
+    extend(inventory, "neg", root / "signed")
+    extend(root / "signed/inventory.json", "narrow", root / "unsigned")
+    final, = json.loads((root / "unsigned/inventory.json").read_bytes())
+    neg, narrow, volatile = final["definitions"]
+    require([audit.status(f) for f in (neg, narrow)] == ["converted body"] * 2, final)
+    require("certificate" not in volatile, volatile)
+    try:
+        extend(inventory, "other", root / "volatile")
+    except ValueError as exc:
+        require("unsigned 32-bit read" in str(exc), exc)
+    else:
+        raise AssertionError("treated a volatile read as an ordinary load")
+    text = Path(neg["attempt"]["proof"]).read_text()
+    require(text.count("return -p->value") == 1, "expected the original negation")
+    refuses(root / "missing-minus.hthr", text.replace("return -p->value", "return p->value"), "checked")
+    for path, message in [(src, "source_sha256"), (obj, "target or object")]:
+        original = path.read_bytes()
+        try:
+            path.write_bytes(original + b"\n")
+            reopen(unit, unit["definitions"][0])
+        except ValueError as exc:
+            require(message in str(exc), exc)
+        else:
+            raise AssertionError(f"failed to detect a change in {path}")
+        finally:
+            path.write_bytes(original)
+    print("Checked two return conversions. Rejected a volatile read, lost negation and stale files.", flush=True)

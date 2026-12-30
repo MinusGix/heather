@@ -1,0 +1,24 @@
+// On little-endian x86 the low half of an eight-byte load consists
+// precisely of the four bytes read by the shorter instruction.
+export import examples::c::field::code;
+import x86::Thread::Words;
+import std::tactic::bv_decide;
+
+namespace C::Convert {
+    theorem four(
+        x: Bits(64), y: Bits(32),
+        a: x.lane(8, 0) = y.lane(8, 0),
+        b: x.lane(8, 1) = y.lane(8, 1),
+        c: x.lane(8, 2) = y.lane(8, 2),
+        d: x.lane(8, 3) = y.lane(8, 3),
+    ): Bits::zext(32, x) = y {
+        by bv_decide
+    }
+
+    theorem prefix(mem: Bytewise, addr: Linear): Bits::zext(32, mem.word(64, 8, addr)) = mem.word(32, 4, addr) {
+        have byte: (i: ℕ) → i < 4 → mem.word(64, 8, addr).lane(8, i) = mem.word(32, 4, addr).lane(8, i) :=
+            λ i at => Bytewise::word_lane(mem, 64, 8, addr, Refl(), i, by omega)
+            .trans(Bytewise::word_lane(mem, 32, 4, addr, Refl(), i, at).symm);
+        four(_, _, byte(0, by omega), byte(1, by omega), byte(2, by omega), byte(3, by omega))
+    }
+}

@@ -294,6 +294,12 @@ def database(tmp):
     # The inventory can mirror warnings allowed by the build. This must
     # leave the default importer's diagnostics unchanged.
     path.write_text("extern void put(void *);\nvoid f(const char *s) { put(s); }\n")
+    try:
+        matrix.indexed([measured])
+    except ValueError as error:
+        require("source changed since inventory" in str(error), error)
+    else:
+        raise AssertionError("accepted an edit to the main file since the recorded build")
     subprocess.run(build, cwd=tmp, check=True, capture_output=True)
     warnings, = audit.inventory(db, "warnings", build_warnings=True)
     strict, = audit.inventory(db, "strict")
@@ -1259,12 +1265,16 @@ def main():
         members = tmp / "members.hthr"
         members.write_text("import examples::c::field::controls;\nimport examples::c::object::names;\n")
         check(members, wire=tmp / "members.k1", seconds=600)
+        conversions = tmp / "conversions.hthr"
+        conversions.write_text("import examples::c::convert::controls;\n")
+        check(conversions, wire=tmp / "conversions.k1", seconds=600)
         if opt.objects:
             import field_checks
             constant_rule(tmp)
             literal_controls(tmp, opt.drivers)
             pointer_rule(tmp)
             field_checks.exercise(tmp)
+            field_checks.conversions(tmp)
         verified = objects(tmp, opt.drivers) if opt.objects else {}
         copies = copy_objects(tmp, opt.drivers) if opt.objects else {}
         libraries = hosted_objects(tmp) if opt.objects else {}

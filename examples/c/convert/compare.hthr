@@ -1,0 +1,60 @@
+// Two implementations can read different numbers of machine bytes
+// and reside at unrelated addresses. They share the parsed C input,
+// measured selection, source heap and argument. Supply no return values.
+export import self::file;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Convert {
+    struct Pair(
+        t: Object::Target, left, right: List<Byte>, q: Field::Input, d: Body,
+        s: Field::Selection(d.expr.kind()), probe: List<ℕ>, f, g: Form,
+    ) {
+        first: Certificate(left, t, q, d, s, probe, f),
+        second: Certificate(right, t, q, d, s, probe, g),
+    }
+
+    struct Entry(
+        t: Object::Target, d: Body, s: Field::Selection(d.expr.kind()), f: Form,
+        space: Store::Space, mem: Store::Pointers::Heap, a: Store::Address, own: Rights, v: View,
+    ) {
+        layout: Object::Transfer::Layout(space),
+        sound: Rights::Sound(own),
+        call: Called(own, v),
+        loaded: own.Holds(v.rip, f.code(t, s.offset).bytes()),
+        at: Field::At(d.expr.kind(), s, space, mem, a, layout, v, t.pointer(v)),
+        access: own.Reads(Range::mk(layout.at(Store::offset(a, s.offset)), f.read_bytes())),
+    }
+
+    struct Agreement(
+        p: Profile, q: Field::Input, d: Body, s: Field::Selection(d.expr.kind()),
+        space: Store::Space, mem: Store::Pointers::Heap, a: Store::Address, x: d.expr.Word(),
+        own, other: Rights, v, w: View,
+    ) {
+        first: Eventually(own, Answer(p, q, d, s, space, mem, a, x, v), v),
+        second: Eventually(other, Answer(p, q, d, s, space, mem, a, x, w), w),
+        equal: (u: View) → (z: View) → Answer(p, q, d, s, space, mem, a, x, v, u)
+            → Answer(p, q, d, s, space, mem, a, x, w, z)
+            → u.gpr.rax = z.gpr.rax,
+    }
+
+    theorem Pair::compare(
+        { t: Object::Target }, { left, right: List<Byte> }, { q: Field::Input }, { d: Body },
+        { s: Field::Selection(d.expr.kind()) }, { probe: List<ℕ> }, { f, g: Form },
+        pair: Pair(t, left, right, q, d, s, probe, f, g),
+        p: Profile, space: Store::Space, mem: Store::Pointers::Heap, a: Store::Address, x: d.expr.Word(),
+        read: d.load(s, mem, a) = Some(x),
+        safe: d.expr.Safe(p, x),
+        own, other: Rights, v, w: View,
+        h: Entry(t, d, s, f, space, mem, a, own, v),
+        j: Entry(t, d, s, g, space, mem, a, other, w),
+    ): Agreement(p, q, d, s, space, mem, a, x, own, other, v, w) {
+        ⟨pair.first.get(p, space, mem, a, x, h.layout, own, h.sound, v,
+            h.call, h.loaded, h.at, read, safe, h.access),
+            pair.second.get(p, space, mem, a, x, j.layout, other, j.sound, w,
+                j.call, j.loaded, j.at, read, safe, j.access),
+            λ u z done ran => done.back.result.trans(ran.back.result.symm)⟩
+    }
+}

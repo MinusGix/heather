@@ -174,10 +174,14 @@ def report(out, units):
         certified = sum("certificate" in f for f in attempts)
         unchecked = sum("unchecked" in f["attempt"] for f in attempts)
         lines.extend(["", f"Of {len(attempts)} candidate definitions, {certified} passed, "
-                      f"{len(attempts) - certified - unchecked} were outside the rule and {unchecked} failed checking.",
+                      f"{len(attempts) - certified - unchecked} fell outside the rules and {unchecked} failed checking.",
                       "Each proof reads selected definitions. Pointer pairs also check a typedef,",
                       "the struct prefix through its first member and the reported layout.",
+                      "Other field rules check a record typedef and use the compiler's type and layout measurements.",
                       "The build, preprocessing and choice of input interval remain external."])
+        if any("previous_inventory" in f["attempt"] for f in attempts):
+            lines.extend(["", "This report adds one conversion proof. Other results come from the earlier inventory.",
+                          "See `previous_inventory` and `previous_sha256` in the corresponding attempt."])
     lines.extend([
         "", "Definitions count once per build entry. Unparsed units have unknown coverage.",
         "Same name counts a text symbol in the corresponding object. An absent name",

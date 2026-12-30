@@ -1,0 +1,58 @@
+// Return a mathematical integer as a 32-bit int. One profile proves
+// only values in range. The other defines conversion by the low bits.
+// Neither profile licenses signed overflow in the expression itself.
+export import std::data::bitvec::bounds;
+import std::data::bitvec::sresize;
+import std::data::bitvec::resize;
+import std::data::bitvec::signed;
+import std::data::bitvec::ring;
+
+namespace C::Convert {
+    inductive Profile {
+        in_range,
+        low_bits,
+    }
+
+    fn Profile::Allows(p: Profile, z: Int) → Sort {
+        match p {
+            in_range => fits_signed(z, 31),
+            low_bits => Unit,
+        }
+    }
+
+    fn Profile::result(p: Profile, z: Int) → Int {
+        match p {
+            in_range => z,
+            low_bits => BitVec::of_int(z, n := 32).to_int(),
+        }
+    }
+
+    theorem exact(p: Profile, z: Int, allowed: p.Allows(z)): BitVec::of_int(z, n := 32).to_int() = p.result(z) {
+        match p {
+            in_range => BitVec::to_int_of_int_of_fits(31, z, allowed),
+            low_bits => Refl(),
+        }
+    }
+
+    theorem narrow(n, m: ℕ, fits: n <= m, z: Int): BitVec::of_int(z, n := m).resize(n) = BitVec::of_int(z, n := n) {
+        match z {
+            OfNat(i) => BitVec::of_nat_narrowed(n, m, fits, i),
+            NegSucc(i) => BitVec::resize_neg(n, m, fits, BitVec::of_nat(Succ(i)))
+                .trans(cong_fn(λ (v: BitVec(n)) => v.neg(), BitVec::of_nat_narrowed(n, m, fits, Succ(i)))),
+        }
+    }
+
+    theorem minus(x: u64): x.resize(32).neg() = BitVec::of_int(-x.to_int(), n := 32) {
+        have low: x.resize(32) = BitVec::of_int(x.to_int(), n := 32) := {
+            have e := narrow(32, 64, by omega, x.to_int());
+            rw(BitVec::of_int_to_int) in e;
+            e
+        };
+        rw(BitVec::of_int_neg, low);
+        Refl()
+    }
+
+    theorem positive(x: u32): x = BitVec::of_int(OfNat(x.to_nat()), n := 32) {
+        BitVec::of_nat_to_nat(x).symm
+    }
+}

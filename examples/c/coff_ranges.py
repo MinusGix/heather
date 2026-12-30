@@ -118,7 +118,7 @@ def measure(unit, data):
         basis = ".pdata"
         certificate = fn.get("certificate", {})
         leaf = LEAVES.get(certificate.get("kind"))
-        if certificate.get("kind") == "field body":
+        if certificate.get("kind") in ("field body", "converted body"):
             leaf = certificate["code_bytes"]
         if leaf:
             if length is not None and length != leaf:

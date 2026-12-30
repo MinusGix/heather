@@ -1,0 +1,36 @@
+// A large COFF file can exhaust a single conversion while reading
+// its tables and looking up the symbol. Check the concrete rows and
+// string pool first. This theorem recovers the original lookup.
+export import self::leaf;
+import std::word;
+import std::core::option;
+import std::data::bytes;
+import std::data::list::list;
+import std::data::list::window;
+
+namespace C::Object {
+    theorem Tables::located(
+        d: Tables, file, name: List<u8>, length, start: ℕ, pool: List<u8>, rows: List<Bytes::Row(Coff::symbol)>,
+        names: file.slice(d.names, d.limit) = Some(pool),
+        symbols: Bytes::read_rows(Coff::symbol, d.count)(file.drop(d.syms)) = Some(rows),
+        found: Coff::external(rows, pool, name, 0) = Some([Coff::Entry::mk(d.index, start)]),
+        valid: (0 < name.len() && 0 < length) = true,
+        room: Nat::le_bool(start + length, d.size) = true,
+    ): d.find(Target::windows, file, name, length) = Some(start) {
+        rw(Tables::find, valid, names, symbols);
+        have enough: Option::guard(start + length <= d.size).bind(λ _ => Some(start)) = Some(start) := {
+            rw(room);
+            Refl()
+        };
+        have correct: Option::guard(d.index == d.index).bind(λ _ => Some(start)).bind(
+            λ n => Option::guard(n + length <= d.size).bind(λ _ => Some(n))
+        ) = Some(start) := { rw(same_self(d.index)); enough };
+        have lookup: Coff::external(rows, pool, name, 0).bind(λ all =>
+            Coff::unique(all).bind(λ entry => Option::guard(entry.index == d.index).bind(λ _ => Some(entry.start))))
+            .bind(λ n => Option::guard(n + length <= d.size).bind(λ _ => Some(n))) = Some(start) := {
+                rw(found);
+                correct
+            };
+        lookup
+    }
+}

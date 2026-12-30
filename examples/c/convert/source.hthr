@@ -1,0 +1,119 @@
+// Returning an integer can involve two types. Negation takes place
+// at the member's promoted type before the conversion to int.
+export import self::arithmetic;
+export import examples::c::field::heap;
+import std::core::option;
+import std::data::list::equal;
+
+namespace C::Convert {
+    inductive Expr {
+        negative64,
+        unsigned32,
+    }
+
+    namespace Expr(e: Expr) {
+        fn negative → Bool {
+            match e {
+                negative64 => true,
+                unsigned32 => false,
+            }
+        }
+
+        fn kind → Field::Kind {
+            match e {
+                negative64 => Field::Kind::word64(true),
+                unsigned32 => Field::Kind::word32(false),
+            }
+        }
+
+        fn bytes → ℕ { e.kind().bytes() }
+
+        fn Word → Sort { BitVec(8 * e.bytes()) }
+
+        fn value(x: e.Word()) → Int {
+            match e generalizing (x) {
+                negative64 => -x.to_int(),
+                unsigned32 => OfNat(x.to_nat()),
+            }
+        }
+
+        fn Defined(x: e.Word()) → Sort {
+            match e generalizing (x) {
+                negative64 => fits_signed(-x.to_int(), 63),
+                unsigned32 => Unit,
+            }
+        }
+
+        fn Safe(p: Profile, x: e.Word()) → Sort { e.Defined(x) ∧ p.Allows(e.value(x)) }
+    }
+
+    struct Body {
+        name: Source::Text,
+        record: Source::Text,
+        member: Source::Text,
+        readonly: Bool,
+        expr: Expr,
+    }
+
+    namespace Body(d: Body) {
+        fn header → Field::Definition {
+            Field::Definition::mk(d.name, d.record, d.member, b"int", false, d.readonly, d.expr.kind())
+        }
+
+        fn reads(q: Field::Input) → Bool {
+            match Record::read(Accessor::typedef_name, q.declaration) {
+                None => false,
+                Some(alias) => alias.snd == d.record && match Record::read(d.header().grammar(d.expr.negative()), q.body) {
+                    None => false,
+                    Some(id) => id == d.name,
+                },
+            }
+        }
+
+        fn load(
+            s: Field::Selection(d.expr.kind()),
+            mem: Store::Pointers::Heap,
+            a: Store::Address,
+        ) → Option<d.expr.Word()> {
+            Store::integer(Field::plain(mem), Store::offset(a, s.offset), d.expr.bytes())
+        }
+
+        fn Returns(
+            p: Profile,
+            q: Field::Input,
+            s: Field::Selection(d.expr.kind()),
+            space: Store::Space,
+            mem: Store::Pointers::Heap,
+            a: Store::Address,
+            result: Int,
+            after: Store::Pointers::Heap,
+        ) → Sort {
+            d.reads(q) = true
+                ∧ Store::Region(space, a, s.size, false)
+                ∧ ∃ x: d.expr.Word(), d.load(s, mem, a) = Some(x)
+                    ∧ d.expr.Safe(p, x)
+                    ∧ result = p.result(d.expr.value(x))
+                    ∧ after = mem
+        }
+
+        theorem only(
+            p: Profile, q: Field::Input, s: Field::Selection(d.expr.kind()), space: Store::Space,
+            mem: Store::Pointers::Heap, a: Store::Address, x: d.expr.Word(),
+            parsed: d.reads(q) = true,
+            at: Store::Region(space, a, s.size, false),
+            read: d.load(s, mem, a) = Some(x),
+            safe: d.expr.Safe(p, x),
+            result: Int, after: Store::Pointers::Heap,
+        ): d.Returns(p, q, s, space, mem, a, result, after) ↔ (result = p.result(d.expr.value(x)) ∧ after = mem) {
+            ⟨
+                λ ran => {
+                    have ⟨_, _, y, load, _, got, unchanged⟩ := ran;
+                    have same: y = x := Option::some_inj(load.symm.trans(read));
+                    rw(same) in got;
+                    ⟨got, unchanged⟩
+                },
+                λ done => ⟨parsed, at, x, read, safe, done.left, done.right⟩,
+            ⟩
+        }
+    }
+}

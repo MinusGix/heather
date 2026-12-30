@@ -1,0 +1,91 @@
+// Relate the checked int return to the full source member. The
+// requirements on reading C storage are independent of the instruction
+// width and of the implementation's choice for converting the result.
+export import self::execute;
+export import examples::c::field::file;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::Shows;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import std::data::bitvec::resize;
+import std::data::list::list;
+
+namespace C::Convert {
+    struct Certificate(
+        file: List<Byte>, t: Object::Target, q: Field::Input, d: Body,
+        s: Field::Selection(d.expr.kind()), probe: List<ℕ>, f: Form,
+    ) {
+        parsed: d.reads(q) = true,
+        measured: s.matches(probe) = true,
+        expression: f.expression() = d.expr,
+        body: Object::Leaf(t, file, d.name, f.code(t, s.offset).bytes()),
+        decoded: Code::RightWith([], f.code(t, s.offset)),
+    }
+
+    fn extend(z: Int) → u64 { BitVec::of_int(z, n := 32).resize(64) }
+
+    theorem returned(p: Profile, z: Int, h: p.Allows(z)): extend(z).resize(32).to_int() = p.result(z) {
+        rw(extend, BitVec::resize_round_trip(32, 64, by omega, BitVec::of_int(z)));
+        exact(p, z, h)
+    }
+
+    struct Answer(
+        p: Profile, q: Field::Input, d: Body, s: Field::Selection(d.expr.kind()), space: Store::Space,
+        mem: Store::Pointers::Heap, a: Store::Address, x: d.expr.Word(), v, w: View,
+    ) {
+        back: ZObject::Returned(v, extend(d.expr.value(x)), w),
+        conversion: w.gpr.rax.resize(32).to_int() = p.result(d.expr.value(x)),
+        source: (result: Int) → (after: Store::Pointers::Heap) →
+            (d.Returns(p, q, s, space, mem, a, result, after) ↔ (result = w.gpr.rax.resize(32).to_int() ∧ after = mem)),
+    }
+
+    theorem room({ e: Expr }, s: Field::Selection(e.kind())): s.offset + e.bytes() <= s.size {
+        have fits := s.fits;
+        have enough: e.bytes() <= s.extent := match e generalizing (s) {
+            negative64 => s.enough,
+            unsigned32 => s.enough,
+        };
+        by omega
+    }
+
+    theorem Certificate::get(
+        { file: List<Byte> }, { t: Object::Target }, { q: Field::Input }, { d: Body },
+        { s: Field::Selection(d.expr.kind()) }, { probe: List<ℕ> }, { f: Form },
+        proof: Certificate(file, t, q, d, s, probe, f),
+        p: Profile, space: Store::Space, mem: Store::Pointers::Heap, a: Store::Address, x: d.expr.Word(),
+        layout: Object::Transfer::Layout(space), own: Rights,
+        sound: Rights::Sound(own),
+        v: View,
+        call: Called(own, v),
+        loaded: own.Holds(v.rip, f.code(t, s.offset).bytes()),
+        at: Field::At(d.expr.kind(), s, space, mem, a, layout, v, t.pointer(v)),
+        read: d.load(s, mem, a) = Some(x),
+        safe: d.expr.Safe(p, x),
+        access: own.Reads(Range::mk(layout.at(Store::offset(a, s.offset)), f.read_bytes())),
+    ): Eventually(own, Answer(p, q, d, s, space, mem, a, x, v), v) {
+        let pos := Store::offset(a, s.offset);
+        have addr := layout.index(a, s.offset);
+        rw(at.here) in addr;
+        have prog := CPU::basic(own, sound, v.rip, f.code(t, s.offset), proof.decoded, loaded);
+        have full := Field::raw(layout, mem, v.mem, at.memory, pos, d.expr.bytes(),
+            at.region.part(s.offset, d.expr.bytes(), room(e := d.expr, s)), x, read);
+        have bits := f.represents(e := d.expr, proof.expression, v.mem, layout.at(pos), x, full);
+        let result := extend(d.expr.value(x));
+        have ran: Eventually(own, ZObject::Returned(v, result), v) := {
+            have eq: f.effect(v, layout.at(pos)) = result := cong_fn(λ (w: u32) => w.resize(64), bits);
+            rw(-eq, addr);
+            rw(addr) in access;
+            execute(own := own, v := v, f, t, s.offset, prog, call, access)
+        };
+        Eventually::weaken(own := own, P := ZObject::Returned(v, result),
+            Q := Answer(p, q, d, s, space, mem, a, x, v), v := v, ran, λ w done => {
+                have value: w.gpr.rax.resize(32).to_int() = p.result(d.expr.value(x)) :=
+                    { rw(done.result); returned(p, d.expr.value(x), safe.right) };
+                ⟨done, value, λ y after => {
+                    rw(value);
+                    d.only(p, q, s, space, mem, a, x, proof.parsed, at.region, read, safe, y, after)
+                }⟩
+            })
+    }
+}

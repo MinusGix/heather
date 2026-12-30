@@ -1,0 +1,101 @@
+// The wide load and the low-word subtraction are alternative code
+// sequences for one expression. A direct dword load is enough for
+// converting an unsigned 32-bit member under the low-bits profile.
+export import self::source;
+export import self::low;
+import x86::Thread::Asm;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+import x86::Thread::View::{ View };
+import std::tactic::bv_decide;
+
+namespace C::Convert {
+    inductive Form {
+        load_negate,
+        subtract_low,
+        load,
+    }
+
+    namespace Form(f: Form) {
+        fn expression → Expr {
+            match f {
+                load => Expr::unsigned32,
+                _ => Expr::negative64,
+            }
+        }
+
+        fn code(t: Object::Target, n: ℕ) → Code {
+            let base := match t {
+                sysv => Gpr::rdi,
+                windows => Gpr::rcx,
+            };
+            let src := Asm::after(base, n);
+            let args := Field::operand(t, n);
+            let ret := asm([0xc3], Asm::ret);
+            match f {
+                load_negate => [
+                    asm([0x48, 0x8b, ..args], Asm::load(Size::b64, Gpr::rax, src)),
+                    asm([0xf7, 0xd8], Instr::arithmetic(Arithmetic::unary(UnaryOp::neg, Size::b32,
+                        Ndd::inPlace(RmwDest::reg(Reg::low(Size::b32, Gpr::rax))), FlagEffect::set))),
+                    ret,
+                ],
+                subtract_low => [
+                    asm([0x31, 0xc0], Asm::alu(AluOp::xor, Size::b32, Gpr::rax, Gpr::rax)),
+                    asm([0x2b, ..args], Asm::aluLoad(AluOp::sub, Size::b32, Gpr::rax, src)),
+                    ret,
+                ],
+                load => Field::code(Field::Op::dword, t, n),
+            }
+        }
+
+        fn read_bytes → ℕ {
+            match f {
+                load_negate => 8,
+                _ => 4,
+            }
+        }
+
+        fn bits(m: Bytewise, addr: Linear) → u32 {
+            match f {
+                load_negate => m.word(64, 8, addr).resize(32).neg(),
+                subtract_low => m.word(32, 4, addr).neg(),
+                load => m.word(32, 4, addr),
+            }
+        }
+
+        fn effect(v: View, addr: Linear) → Linear { Bits::zext(64, f.bits(v.mem, addr)) }
+
+        theorem represents({ e: Expr }, same: f.expression() = e, m: Bytewise, addr: Linear):
+            (x: e.Word())
+                → m.word(8 * e.bytes(), e.bytes(), addr) = x
+                → f.bits(m, addr) = BitVec::of_int(e.value(x), n := 32)
+        {
+            rw(-same);
+            match f {
+                load_negate => λ x read => {
+                    have got: m.word(64, 8, addr) = x := read;
+                    rw(bits, got);
+                    minus(x)
+                },
+                subtract_low => λ x read => {
+                    have got: m.word(64, 8, addr) = x := read;
+                    have low := prefix(m, addr);
+                    rw(got) in low;
+                    rw(bits, -low);
+                    minus(x)
+                },
+                load => λ x read => {
+                    have got: m.word(32, 4, addr) = x := read;
+                    rw(bits, got);
+                    positive(x)
+                },
+            }
+        }
+    }
+
+    theorem difference(x, y: Bits(32)): Act::low(Size::b32, Bits::zext(64, x ⊕ x)) - y = y.neg() {
+        by bv_decide
+    }
+}
