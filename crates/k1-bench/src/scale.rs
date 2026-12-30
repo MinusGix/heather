@@ -436,6 +436,78 @@ pub const SCALE_CASES: &[ScaleCase] = &[
         },
     },
     ScaleCase {
+        name: "omega/distinct bitvec atoms",
+        bucket: "omega",
+        unit: "atom",
+        imports: &["std::word"],
+        sizes: &[2, 4, 8, 12],
+        expected_max_slope: 1.5,
+        budget_us_per_unit: 2000.0,
+        budget_bytes_per_unit: None,
+        source: |n| {
+            // Mirrors `native::elf::sound_deep::check_sym_names_u64_iff`: `n` distinct
+            // `read_u64(xs, off + k).to_nat() = v_i` hypotheses sharing head `BitVec::to_nat`,
+            // followed by repeated `by omega` checks in the same rich context.
+            let vs = join(n, ", ", |i| format!("v{i}"));
+            let hyps = join(n, ", ", |i| {
+                format!("h{i}: read_word(xs, off + {}).to_nat() = v{i}", i * 8)
+            });
+            let mut body = String::new();
+            for i in 0..n {
+                writeln!(
+                    body,
+                    "    have c{i}: v{i} <= read_word(xs, off + {}).to_nat() := by omega;",
+                    i * 8
+                )
+                .unwrap();
+            }
+            format!(
+                "fn read_word(xs: List<u8>, off: u64) → u64 {{\n\
+                 \x20   match xs.drop(off.to_nat()) {{\n\
+                 \x20       [] => 0,\n\
+                 \x20       [b, ..rest] => b.resize(64) + off,\n\
+                 \x20   }}\n\
+                 }}\n\
+                 theorem t(xs: List<u8>, off: u64, {vs}: ℕ, {hyps}, h_lim: v0 < 10): v0 < 11 {{\n\
+                 {body}\
+                 \x20   by omega\n\
+                 }}\n"
+            )
+        },
+    },
+    ScaleCase {
+        name: "ground/small fn bitvec eq",
+        bucket: "tactics",
+        unit: "field",
+        imports: &["std::word", "std::tactic::ground"],
+        sizes: &[2, 4, 6, 8],
+        expected_max_slope: 1.5,
+        budget_us_per_unit: 1000.0,
+        budget_bytes_per_unit: None,
+        source: |n| {
+            // Mirrors `x86::Thread::SysCallRuns::SysCall::no_trap_flag`: a small
+            // struct-to-bitvec packer where explicit hypotheses already equate
+            // `pack(a).bit_at(8) = false` and `pack(b).bit_at(8) = false`, so the goal
+            // `(pack(a).bit_at(8) || pack(b).bit_at(8)) = false` should never unfold `pack`.
+            let fields = join(n, ", ", |i| format!("b{i}: Bool"));
+            let mut expr = String::from("BitVec::of_nat(0, n := 64)");
+            for i in 0..n {
+                expr = format!(
+                    "BitVec::bor({expr}, if f.b{i} {{ BitVec::of_nat({}, n := 64) }} else {{ BitVec::of_nat(0, n := 64) }})",
+                    1u64 << i
+                );
+            }
+            format!(
+                "struct Flags {{ {fields} }}\n\
+                 fn pack(f: Flags) → u64 {{ {expr} }}\n\
+                 theorem t(a, b: Flags, h1: pack(a).bit_at(8) = false, h2: pack(b).bit_at(8) = false):\n\
+                 \x20   (pack(a).bit_at(8) || pack(b).bit_at(8)) = false {{\n\
+                 \x20   by ground(h1, h2)\n\
+                 }}\n"
+            )
+        },
+    },
+    ScaleCase {
         name: "tactics/positivity quotients",
         bucket: "tactics",
         unit: "div",
@@ -548,6 +620,31 @@ pub const SCALE_CASES: &[ScaleCase] = &[
                 join(n, "\n", |i| format!(
                     "inductive T{i} {{ K{i} }}\ninst fn at{i} → Pick<T{i}> {{ Pick {{ pick: λ x y => x }} }}"
                 ))
+            )
+        },
+    },
+    ScaleCase {
+        name: "elab/conversion unary elimnat",
+        bucket: "elab",
+        unit: "bit",
+        imports: &["std::word"],
+        sizes: &[4, 8, 12, 16, 20, 24],
+        expected_max_slope: 1.25,
+        budget_us_per_unit: 500.0,
+        budget_bytes_per_unit: None,
+        source: |n| {
+            // Mirrors `conversion.rs::reduce_head` receiving a large `Nat` literal on an
+            // `ElimNat` whose head differs from the expected side: `k1-arena` checks
+            // `repeat_add(2^n, x) = 2 * 2^n + x` in O(1) via `add_step`, whereas
+            // `conversion.rs` peels `Lit(2^n)` down by 1 in unary.
+            let v: u64 = 1u64 << n;
+            format!(
+                "fn repeat_add(k, x: ℕ) → ℕ {{ match k {{ 0 => x, _ + 1 with (ih) => 2 + ih }} }}\n\
+                 theorem swap(a, b: ℕ, h: a = b): b = a {{ h.symm }}\n\
+                 theorem t(x: ℕ, h: repeat_add({v}, x) = {two_v} + x): {two_v} + x = {two_v} + x {{\n\
+                 \x20   swap(_, _, h)\n\
+                 }}\n",
+                two_v = 2 * v,
             )
         },
     },

@@ -594,12 +594,36 @@ impl Module {
         let started = if let Err(e) = self.fresh_parts(ast, root) { Err(e) } else if self.begins_with_tactics(ast, root) { Err(hooks::SYNC.into()) } else { self.item(ast, root, accept, scratch) };
         let result = started
             .or_else(|e| self.retry_tactics(ast, root, accept, scratch, e))
-            .or_else(|e| if self.cant_read(&e) { Err(e) } else { self.retry_forward(ast, root, accept, scratch, e) })
-            .or_else(|e| if self.cant_read(&e) { Err(e) } else { self.retry_certain(ast, root, accept, scratch, e) })
+            .or_else(|e| {
+                if self.cant_read(&e) { return Err(e) }
+                let hit_fuel = e.message == "fuel";
+                let res = self.retry_forward(ast, root, accept, scratch, e);
+                if hit_fuel && res.is_ok() { self.note_fuel_retry(ast, root, "forward"); }
+                res
+            })
+            .or_else(|e| {
+                if self.cant_read(&e) { return Err(e) }
+                let hit_fuel = e.message == "fuel";
+                let res = self.retry_certain(ast, root, accept, scratch, e);
+                if hit_fuel && res.is_ok() { self.note_fuel_retry(ast, root, "certain"); }
+                res
+            })
             .or_else(|e| if self.cant_read(&e) { Err(e) } else { self.retry_kept(ast, root, accept, scratch, e) })
             .or_else(|e| self.explain(ast, root, accept, scratch, e));
         self.forget_kept();
         result
+    }
+
+    #[cold]
+    fn note_fuel_retry(&self, ast: &s::Ast<'_>, root: s::DeclId, via: &str) {
+        static WARN_BURN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let title = self.title(ast, root);
+        let _phase = trace::phase_of("elab fuel retry", &title);
+        if *WARN_BURN.get_or_init(|| {
+            std::env::var("HEATHER_WARN_BURN").ok().is_some_and(|s| matches!(s.as_str(), "1" | "true" | "yes"))
+        }) {
+            eprintln!("warning: silent elaborator fuel burn in `{title}` (first pass hit `fuel`, succeeded via retry_{via})");
+        }
     }
 
     /// What `read` says about the loops that it could have made better code for, and why it didn't.
