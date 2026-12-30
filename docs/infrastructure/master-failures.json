@@ -82,5 +82,11 @@
     "date": "2026-12-30T13:24:08Z",
     "failed": 1,
     "summary": "One incomplete binary on clean master. With a cold library cache, scripts/test -p heather-k1-modules --test remembered ended in SIGKILL during the native case with 0 completed and 0 assertion failures. In the JavaScript branch workspace run the same binary stopped later, after native and std. The x86 and K1 case passed in isolation."
+  },
+  {
+    "commit": "5fcd8dd7a60c21f2f86a976e6cc8071cbf961326",
+    "date": "2026-12-30T14:26:12Z",
+    "failed": 1,
+    "summary": "One incomplete read_back binary with a cold library cache. On clean master, scripts/test -p heather-k1-modules --test read_back passed k1, native and other_forms, then stopped with SIGKILL during std_reads_back with 0 assertion failures. The JavaScript branch stopped at the same case. Both the branch and master passed all five on warm reruns."
   }
 ]
