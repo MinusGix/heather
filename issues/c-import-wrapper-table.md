@@ -1,6 +1,6 @@
 ---
 title: Use a deterministic map for C import wrapper addresses
-status: open
+status: closed
 labels: [native,k1]
 area: heather-in-heather
 milestone: [hih-foreign-code]
@@ -18,3 +18,12 @@ map since `994853506`. Use it for these addresses too.
 
 **Done when** the corpus test passes and the C import link tests
 still find their post-call guards.
+
+## Verification
+
+At `3303b7c11` the wrapper table switched to the same deterministic
+map used for other K1 addresses. With this change the focused corpus
+check passed. All nine `extern_c` and three `multi_object` tests passed
+on the integration with `99090f71e715fc7d8db78a3b6ccf29738470d160`.
+These include typed C return checks, mixed imports, relocation counts
+and a two-object proof.
