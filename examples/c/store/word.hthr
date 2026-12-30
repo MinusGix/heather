@@ -26,29 +26,29 @@ namespace C::Store {
         ⟨r.block, r.live, enough, r.permitted⟩
     }
 
-    fn int32(mem: Cells, p: Address) → Option<u32> {
-        little(mem, p, 4).map(λ k => BitVec::of_nat(k))
+    fn integer(mem: Cells, p: Address, bytes: ℕ) → Option<BitVec(8 * bytes)> {
+        little(mem, p, bytes).map(λ k => BitVec::of_nat(k))
     }
 
-    // View of signed int fields of a complete object. The layout
+    // View of integer fields of a complete object. The layout
     // determines which offsets denote fields with that type.
-    fn fields(mem: Cells, p: Address, size, off: ℕ) → Option<u32> {
-        if off + 4 <= size { int32(mem, offset(p, off)) } else { None }
+    fn fields(mem: Cells, p: Address, size, bytes, off: ℕ) → Option<BitVec(8 * bytes)> {
+        if off + bytes <= size { integer(mem, offset(p, off), bytes) } else { None }
     }
 
     theorem part_of(
-        mem: Cells, p: Address, size, off: ℕ, value: u32,
-        got: fields(mem, p, size, off) = Some(value),
-    ): off + 4 <= size ∧ int32(mem, offset(p, off)) = Some(value) {
+        mem: Cells, p: Address, size, bytes, off: ℕ, value: BitVec(8 * bytes),
+        got: fields(mem, p, size, bytes, off) = Some(value),
+    ): off + bytes <= size ∧ integer(mem, offset(p, off), bytes) = Some(value) {
         rw(fields) in got;
-        if fits: off + 4 <= size {
+        if fits: off + bytes <= size {
             ⟨fits, by ground(fits, got)⟩
         } else {
             by ground(fits, got)
         }
     }
 
-    theorem order: int32(λ a => Some(BitVec::of_nat(a.snd + 1)), (0, 0)) = Some(0x04030201) { Refl() }
+    theorem order: integer(λ a => Some(BitVec::of_nat(a.snd + 1)), (0, 0), 4) = Some(0x04030201) { Refl() }
 
-    theorem missing_byte: int32(λ a => if a.snd == 2 { None } else { Some(1) }, (0, 0)) = None { Refl() }
+    theorem missing_byte: integer(λ a => if a.snd == 2 { None } else { Some(1) }, (0, 0), 4) = None { Refl() }
 }

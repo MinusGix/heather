@@ -20,15 +20,19 @@ class Unsupported(ValueError):
     """No interpretation in this fragment."""
 
 
-def compiler(name, cwd):
+def compiler(name, cwd, driver):
     # Use an explicitly configured tool. The path and driver name can both
     # affect the default mode, resource directory and include search paths.
     found = shutil.which(name) if "/" not in name else str(cwd / name)
     if found and Path(found).is_absolute():
-        for var, default in [("CLANG", "clang"), ("GCC", "gcc"), ("MINGW_CC", "x86_64-w64-mingw32-gcc")]:
-            choice = shutil.which(os.environ.get(var, default))
+        choices = [driver] if driver else [os.environ.get("CLANG", "clang"), os.environ.get("GCC", "gcc"),
+                                           os.environ.get("MINGW_CC", "x86_64-w64-mingw32-gcc")]
+        for configured in choices:
+            choice = shutil.which(configured)
             if choice and os.path.abspath(choice) == os.path.normpath(found):
                 return os.path.abspath(choice)
+    if driver:
+        raise Unsupported(f"expected the configured driver {driver!r}, found {name!r}")
     raise Unsupported(f"set CLANG, GCC or MINGW_CC to select the recorded driver {name!r}, or supply a .i")
 
 
@@ -58,9 +62,9 @@ def includes(cwd, option):
     return items
 
 
-def preprocess(cwd, argv, source):
+def preprocess(cwd, argv, source, driver):
     """Keep option order and source spelling. Strip object and dependency outputs."""
-    cmd = [compiler(argv[0], cwd), "-E"]
+    cmd = [compiler(argv[0], cwd, driver), "-E"]
     mode = []
     inputs = []
     args = iter(argv[1:])
@@ -111,11 +115,11 @@ class Compilation:
         return (cwd / row["file"]).resolve()
 
     @classmethod
-    def from_row(cls, i, row):
+    def from_row(cls, i, row, *, driver=None):
         source = cls.source(i, row)
         cwd = Path(row["directory"])
         args = arguments(row)
-        return cls(cwd, i, args, *preprocess(cwd, args, source))
+        return cls(cwd, i, args, *preprocess(cwd, args, source, driver))
 
     @classmethod
     def select(cls, database, path, entry=None):

@@ -16,9 +16,8 @@ import x86::Thread::Steps::{ Eventually };
 
 namespace C::Gzip {
     theorem on_machine(
-        { file: List<Byte> }, { cc: ZObject::Compiler }, { d: Declarations }, { probe: List<ℕ> },
-        { text: Source::Text }, proof: Certificate(file, cc, d, probe, text), { n: ℕ }, { cfg: Config(n) },
-        { own, all: Rights },
+        { file: List<Byte> }, { cc: Variant }, { d: Declarations }, { probe: List<ℕ> }, { text: Source::Text },
+        proof: Certificate(file, cc, d, probe, text), { n: ℕ }, { cfg: Config(n) }, { own, all: Rights },
         sub: Rights::Within(own, all),
         sound: Rights::Sound(own),
         { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) },

@@ -233,6 +233,7 @@ def database(tmp):
     # An object with a matching text symbol, a missing object and an
     # unparsed command are three different outcomes. None is a proof.
     import audit
+    import matrix
     subprocess.run(args, cwd=tmp, check=True)
     db.write_text(json.dumps([{**base, "arguments": args},
                               {**base, "arguments": [("b.o" if a == "a.o" else a) for a in args]},
@@ -242,6 +243,14 @@ def database(tmp):
     require(present["definitions"][0].get("symbol", {}).get("size"), present)
     require("unavailable" in absent and "unparsed" in refused, units)
     require(audit.status(present["definitions"][0]) == "graph only", present)
+    selected, *_ = audit.inventory(db, "selected", driver=clang)
+    matrix.measure(selected)
+    symbol = selected["definitions"][0]["symbol"]
+    start = symbol["file_offset"]
+    raw = (tmp / "a.o").read_bytes()[start:start + symbol["size"]]
+    require(raw and sha256(raw) == symbol["raw_sha256"], symbol)
+    wrong = next(audit.inventory(db, "different", driver=sys.executable))
+    require("expected the configured driver" in wrong["unparsed"], wrong)
     for bad, reason in [(["-m32"], "unknown build argument"), (["-c"], "exactly once"),
                         (["-include"], "plain argument"), (["@missing.rsp"], "response file")]:
         db.write_text(json.dumps([{**base, "arguments": [clang, *bad]}]))

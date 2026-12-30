@@ -13,17 +13,24 @@ namespace C::ZObject {
     }
 
     theorem by_gcc(
-        { own: Rights }, { base: Linear },
-        p: Program(own, base, gcc),
+        order: Base, { own: Rights }, { base: Linear },
+        p: Program(own, base, gcc(order)),
         v: View,
         g: Called(own, v),
         start: v.rip = base,
     ): Eventually(own, Returned(v, Bound::outcome(v.gpr.rdi)), v) {
-        Program::run(own := own, base := base, lines := gcc, p, [], Returned(v, Bound::outcome(v.gpr.rdi)),
-            0, v, start.trans(Linear::plus_zero(base).symm), λ us =>
-            (Rights::reading(v.gpr.rsp, 8, g.readable), (g.lands, Returned::mk(
-                HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.up), gcc_value(v.gpr.rdi), Refl(), Refl(), Refl(),
-            ))))
+        match order {
+            argument => Program::run(own := own, base := base, lines := gcc(Base::argument), p, [], Returned(v, Bound::outcome(v.gpr.rdi)),
+                0, v, start.trans(Linear::plus_zero(base).symm), λ us =>
+                (Rights::reading(v.gpr.rsp, 8, g.readable), (g.lands, Returned::mk(
+                    HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.up), gcc_value(v.gpr.rdi), Refl(), Refl(), Refl(),
+                )))),
+            shifted => Program::run(own := own, base := base, lines := gcc(Base::shifted), p, [], Returned(v, Bound::outcome(v.gpr.rdi)),
+                0, v, start.trans(Linear::plus_zero(base).symm), λ us =>
+                (Rights::reading(v.gpr.rsp, 8, g.readable), (g.lands, Returned::mk(
+                    HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.up), shifted_value(v.gpr.rdi), Refl(), Refl(), Refl(),
+                )))),
+        }
     }
 
     theorem by_clang(

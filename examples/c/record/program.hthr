@@ -2,6 +2,7 @@
 // the load. Both compilers omit the test for write mode.
 export import examples::c::zobject::platform;
 export import self::source;
+import std::data::list::list;
 import x86::Syntax::General;
 import x86::Syntax::Instr;
 import x86::Syntax::Operand;
@@ -10,7 +11,22 @@ import x86::Thread::Asm;
 import x86::Thread::Decoded;
 
 namespace C::Gzip {
-    fn model(cc: ZObject::Compiler) → Model {
+    // GCC 16 moved the zeroing of EAX behind the two tests.
+    inductive Variant {
+        gnu,
+        late,
+        llvm,
+        mingw,
+    }
+
+    fn Variant::target(cc: Variant) → Object::Target {
+        match cc {
+            mingw => Object::Target::windows,
+            _ => Object::Target::sysv,
+        }
+    }
+
+    fn model(cc: Variant) → Model {
         match cc {
             mingw => Model::llp64,
             _ => Model::lp64,
@@ -21,7 +37,7 @@ namespace C::Gzip {
         Instr::arithmetic(Arithmetic::cmp(Size::b32, TwoOperands::mem(Asm::after(r, 24), RegImm::imm(bv(7247, 32)))))
     }
 
-    fn code(cc: ZObject::Compiler) → Code {
+    fn code(cc: Variant) → Code {
         let clear := asm([0x31, 0xc0], Asm::alu(AluOp::xor, Size::b32, Gpr::rax, Gpr::rax));
         let test := asm([0x48, 0x85, 0xff], Asm::test(Size::b64, Gpr::rdi, Gpr::rdi));
         let empty := asm([0x74, 0x09], Asm::jcc(Cond::equal, bv(9, 64)));
@@ -32,6 +48,8 @@ namespace C::Gzip {
         let load := asm([0x8b, 0x47, 0x5c], Asm::load(Size::b32, Gpr::rax, Asm::after(Gpr::rdi, 92)));
         match cc {
             gnu => [clear, test, empty, cmp, read, ret, pad, load, ret],
+            late => [test, empty, cmp, asm([0x74, 0x0a], Asm::jcc(Cond::equal, bv(10, 64))),
+                clear, ret, pad, load, ret],
             llvm => [clear, test,
                 asm([0x74, 0x0c], Asm::jcc(Cond::equal, bv(12, 64))),
                 cmp, asm([0x75, 0x03], Asm::jcc(Cond::notEqual, bv(3, 64))), load, ret],
@@ -41,11 +59,16 @@ namespace C::Gzip {
         }
     }
 
-    theorem right(cc: ZObject::Compiler): Code::AllRight(code(cc)) {
+    fn gnu(file: List<Byte>) → Variant {
+        if ZObject::matches(file, b"gzeof", code(Variant::late).bytes()) { Variant::late } else { Variant::gnu }
+    }
+
+    theorem right(cc: Variant): Code::AllRight(code(cc)) {
         match cc {
-            gnu => Code::decoded(code(ZObject::Compiler::gnu), Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
-            llvm => Code::decoded(code(ZObject::Compiler::llvm), Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
-            mingw => Code::decoded(code(ZObject::Compiler::mingw), Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+            gnu => Code::decoded(code(Variant::gnu), Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+            late => Code::decoded(code(Variant::late), Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+            llvm => Code::decoded(code(Variant::llvm), Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+            mingw => Code::decoded(code(Variant::mingw), Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
         }
     }
 }

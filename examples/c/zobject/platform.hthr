@@ -3,15 +3,31 @@ export import examples::c::object::program;
 export import examples::c::object::symbol;
 import examples::c::object::files;
 import std::data::list::list;
+import std::data::list::equal;
+import std::core::option;
 
 namespace C::ZObject {
-    inductive Compiler {
-        gnu,
+    // This only proposes which proof to try. Each certificate still
+    // requires the exact object predicate below, even on a miss.
+    fn matches(file, name, proposed: List<Byte>) → Bool {
+        match Object::Symbol::extract(file, name) {
+            Some(plain(bytes)) => bytes == proposed,
+            _ => false,
+        }
+    }
+
+    inductive Base {
+        argument,
+        shifted,
+    }
+
+    inductive Variant {
+        gnu(base: Base),
         llvm,
         mingw,
     }
 
-    fn Compiler::target(cc: Compiler) → Object::Target {
+    fn Variant::target(cc: Variant) → Object::Target {
         match cc {
             mingw => Object::Target::windows,
             _ => Object::Target::sysv,

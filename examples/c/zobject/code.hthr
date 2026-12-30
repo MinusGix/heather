@@ -2,6 +2,7 @@
 // Each instruction is paired with the bytes it occupies in the original
 // object. Check those bytes against the proved portable x86 encodings.
 export import examples::c::object::features;
+export import self::platform;
 import x86::Syntax::General;
 import x86::Syntax::Instr;
 import x86::Syntax::Operand;
@@ -32,13 +33,17 @@ namespace C::ZObject {
 
     // GCC folds the constant into LEA. Also used to check a deliberately
     // changed object in which the displacement differs by one.
-    fn gcc_with(k: ℕ) → Code {
+    fn gcc_with(base: Base, k: ℕ) → Code {
+        let lea := match base {
+            argument => asm([0x48, 0x8d, 0x44, 0x07, k], plus(Gpr::rax, Gpr::rdi, Gpr::rax, k)),
+            shifted => asm([0x48, 0x8d, 0x44, 0x38, k], plus(Gpr::rax, Gpr::rax, Gpr::rdi, k)),
+        };
         [
             asm([0x48, 0x89, 0xf8], Asm::mov(Size::b64, Gpr::rax, Gpr::rdi)),
             asm([0x48, 0x89, 0xfa], Asm::mov(Size::b64, Gpr::rdx, Gpr::rdi)),
             asm([0x48, 0xc1, 0xe8, 0x0c], shr(Gpr::rax, 12)),
             asm([0x48, 0xc1, 0xea, 0x0e], shr(Gpr::rdx, 14)),
-            asm([0x48, 0x8d, 0x44, 0x07, k], plus(Gpr::rax, Gpr::rdi, Gpr::rax, k)),
+            lea,
             asm([0x48, 0x01, 0xd0], add(Gpr::rax, Gpr::rdx)),
             asm([0x48, 0x89, 0xfa], Asm::mov(Size::b64, Gpr::rdx, Gpr::rdi)),
             asm([0x48, 0xc1, 0xea, 0x19], shr(Gpr::rdx, 25)),
@@ -50,7 +55,13 @@ namespace C::ZObject {
         ]
     }
 
-    fn gcc → Code { gcc_with(13) }
+    fn gcc(base: Base) → Code { gcc_with(base, 13) }
+
+    fn base_of(file, name: List<Byte>, k: ℕ) → Base {
+        if matches(file, name, gcc_with(Base::shifted, k).bytes()) { Base::shifted } else { Base::argument }
+    }
+
+    fn identify_gnu(file, name: List<Byte>) → Variant { Variant::gnu(base_of(file, name, 13)) }
 
     // Clang adds 13 last and selects the sum on *no* overflow.
     fn clang → Code {
@@ -72,7 +83,12 @@ namespace C::ZObject {
         ]
     }
 
-    theorem gcc_right: Code::RightWith(features, gcc) { Code::encoded(features, gcc, Refl()) }
+    theorem gcc_right(base: Base): Code::RightWith(features, gcc(base)) {
+        match base {
+            argument => Code::encoded(features, gcc(Base::argument), Refl()),
+            shifted => Code::encoded(features, gcc(Base::shifted), Refl()),
+        }
+    }
 
     theorem clang_right: Code::RightWith(features, clang) { Code::encoded(features, clang, Refl()) }
 }

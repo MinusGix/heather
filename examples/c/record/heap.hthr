@@ -8,14 +8,14 @@ import x86::Thread::Steps::{ Eventually };
 
 namespace C::Gzip {
     fn image(mem: Store::Cells, a: Store::Address, l: Layouts) → Record::Image {
-        Some(Store::fields(mem, a, l.state.shape.size))
+        Some(Store::fields(mem, a, l.state.shape.size, 4))
     }
 
     struct State(space: Store::Space, mem: Store::Cells, a: Store::Address, l: Layouts) {
         storage: Store::Region(space, a, l.state.shape.size, false),
         mode: u32,
-        initialized: Store::fields(mem, a, l.state.shape.size, 24) = Some(mode),
-        past: mode = 7247 → ∃ y: u32, Store::fields(mem, a, l.state.shape.size, 92) = Some(y),
+        initialized: Store::fields(mem, a, l.state.shape.size, 4, 24) = Some(mode),
+        past: mode = 7247 → ∃ y: u32, Store::fields(mem, a, l.state.shape.size, 4, 92) = Some(y),
     }
 
     // The representation assumption relates only single bytes. Word
@@ -41,12 +41,12 @@ namespace C::Gzip {
     ): Mapped(own, v, p, image(mem, a, l)) {
         let s := at.state;
         let n := l.state.shape.size;
-        have field: (off: ℕ) → (x: u32) → Store::fields(mem, a, n, off) = Some(x) → word(v, p, off) = x :=
+        have field: (off: ℕ) → (x: u32) → Store::fields(mem, a, n, 4, off) = Some(x) → word(v, p, off) = x :=
             λ off x h => cong_fn(λ q => word(v, q, off), at.handle.symm).trans(
-                at.layout.int32(mem, v.mem, at.bytes, a, n, off, s.storage, x, h)
+                at.layout.field(mem, v.mem, at.bytes, a, n, 4, off, s.storage, x, h)
             );
         have mode := field(24, s.mode, s.initialized);
-        ⟨Store::fields(mem, a, n), Refl(), ⟨at.mode, by rw(mode, s.initialized)⟩, λ read => {
+        ⟨Store::fields(mem, a, n, 4), Refl(), ⟨at.mode, by rw(mode, s.initialized)⟩, λ read => {
             have eq := mode.symm.trans(read);
             have ⟨y, initialized⟩ := s.past(eq);
             have loaded := field(92, y, initialized);
@@ -55,7 +55,7 @@ namespace C::Gzip {
     }
 
     namespace Certificate(
-        { file: List<Byte> }, { cc: ZObject::Compiler }, { d: Declarations },
+        { file: List<Byte> }, { cc: Variant }, { d: Declarations },
         { probe: List<ℕ> }, { text: Source::Text }, proof: Certificate(file, cc, d, probe, text),
     ) {
         theorem from_heap(

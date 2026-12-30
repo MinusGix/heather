@@ -22,7 +22,7 @@ namespace C::Gzip {
         Returned(v, arg, w) ∧ defn.Reads(arg, Bits::zext(32, w.gpr.rax))
     }
 
-    struct Certificate(file: List<Byte>, cc: ZObject::Compiler, d: Declarations, probe: List<ℕ>, text: Source::Text) {
+    struct Certificate(file: List<Byte>, cc: Variant, d: Declarations, probe: List<ℕ>, text: Source::Text) {
         defn: Definition(model(cc), d, probe, text),
         present: ZObject::Contains(cc.target(), file, b"gzeof", code(cc).bytes()),
         correct: (own: Rights) → Rights::Sound(own) → (v: View) → own.Holds(v.rip, code(cc).bytes())
@@ -31,7 +31,7 @@ namespace C::Gzip {
     }
 
     theorem certify(
-        file: List<Byte>, cc: ZObject::Compiler, d: Declarations, probe: List<ℕ>, text: Source::Text,
+        file: List<Byte>, cc: Variant, d: Declarations, probe: List<ℕ>, text: Source::Text,
         defn: Definition(model(cc), d, probe, text),
         found: ZObject::Contains(cc.target(), file, b"gzeof", code(cc).bytes()),
     ): Certificate(file, cc, d, probe, text) {

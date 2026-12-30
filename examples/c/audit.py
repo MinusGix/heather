@@ -41,7 +41,7 @@ def symbols(path):
     return found
 
 
-def inventory(database, label, on_unit=None):
+def inventory(database, label, on_unit=None, *, driver=None):
     """Retain every entry, including unparsed translation units and missing objects."""
     database = database.resolve()
     rows = json.loads(database.read_bytes())
@@ -52,7 +52,7 @@ def inventory(database, label, on_unit=None):
         try:
             path = Compilation.source(i, row)
             unit["source"] = str(path)
-            job = Compilation.from_row(i, row)
+            job = Compilation.from_row(i, row, driver=driver)
             target, std = profile(invoke(job.probe, b"", job.directory))
             unit["profile"] = target
             tree, expanded = translation_unit(path, target, std, receipt=unit, build=job)

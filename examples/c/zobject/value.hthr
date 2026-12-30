@@ -1,4 +1,4 @@
-// Two instruction orderings, one return contract. First account for
+// Three instruction orderings, one return contract. First account for
 // reassociation modulo 2^64, then use the source loop-free calculation
 // to justify the choice the x86 carry flag makes.
 export import self::code;
@@ -62,6 +62,11 @@ namespace C::ZObject {
 
     theorem gcc_value(n: u64): by_carry(n, gcc_sum(n)) = Bound::outcome(n) {
         cong_fn(by_carry(n), gcc_order(n)).trans(selects(n))
+    }
+
+    theorem shifted_value(n: u64): by_carry(n, (n >> 12) + n + 13 + (n >> 14) + (n >> 25)) = Bound::outcome(n) {
+        rw(BitVec::add_comm(n >> 12, n));
+        gcc_value(n)
     }
 
     theorem clang_value(n: u64): by_no_carry(n, clang_sum(n)) = Bound::outcome(n) {

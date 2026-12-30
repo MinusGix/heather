@@ -10,7 +10,7 @@ import tempfile
 
 from audit import inventory, report
 import gz_records
-from matrix import compare
+from matrix import compare, measure
 from check import (HERE, ROOT, CACHE, GZLIB_SOURCE, ZLIB_SOURCE, bytes_term, check, compilers, drivers, fixture, heather, limit_fixture,
                    literal, require, wrapper_fixture, zlib_bodies, zlib_fixture)
 from read import Reader, invoke, module, sha256, source_proof
@@ -98,7 +98,9 @@ def control(out, unit):
     rest[rest.index(str(source))] = str(changed)
     subprocess.run([compiler, "-c", *rest, "-o", obj], check=True, cwd=unit["build"]["directory"])
     return [bytes_term("changed", obj.read_bytes()),
-            "    theorem control: Control::Mismatch(changed) { Control::mismatch(changed, Refl()) }"]
+            '    theorem control: Control::Mismatch(changed) {',
+            '        Control::mismatch(changed, base_of(changed, b"compressBound_z", 12), Refl())',
+            '    }']
 
 
 def claims(terms, unit, compiler, label):
@@ -139,8 +141,11 @@ def claims(terms, unit, compiler, label):
                 else:
                     text = "Expanded::" + name
                     parsed = "Parsed::" + (layout + "::" if role == "wrapper" else "") + name
+                variant = "Variant::" + compiler
+                if compiler == "gnu":
+                    variant = "Variant::gnu(Base::argument)" if role == "int_limit" else f'identify_gnu({key}, b"{name}")'
                 terms.append(f"    theorem {title}: Certificate({key}, Role::{role}, {target}, {text}) {{\n"
-                             f"        certify({key}, Role::{role}, Compiler::{compiler}, {text}, {parsed}, Refl())\n"
+                             f"        certify({key}, Role::{role}, {variant}, {text}, {parsed}, Refl())\n"
                              "    }")
                 kind = "body"
             yield fn, {"kind": kind, "theorem": "C::ZObject::" + title}
@@ -160,9 +165,9 @@ def verify(out, databases):
         def inspect(unit, tree, expanded):
             selected(Path(tmp), unit, tree, expanded)
 
-        for label, compiler, db in databases:
+        for label, compiler, cc, db in databases:
             print("Reading", db, flush=True)
-            current = list(inventory(db, label, inspect))
+            current = list(inventory(db, label, inspect, driver=cc))
             units.extend(current)
             for u in current:
                 if "object" not in u:
@@ -174,6 +179,8 @@ def verify(out, databases):
                     pending.extend(claims(terms, u, compiler, label))
     report(out, units)
     require(all("unparsed" not in u and "unavailable" not in u for u in units), "incomplete build inventory")
+    for u in units:
+        measure(u)
     require(len(pending) == 8 * len(databases), "expected four proofs per build variant")
     for name in ("compressBound_z", "gz_intmax"):
         graphs = {fn["graph_sha256"] for fn, _ in pending if fn["function"] == name}
@@ -237,16 +244,16 @@ def redirect(out, units):
     return observations
 
 
-def exercise(out, observations, wine):
+def exercise(out, observations, wine, drivers_by_label):
     """Call the very same libraries and replacement for the concrete Linux and Wine tests."""
     if observations:
         data = cases()
         for label, expected in observations.items():
-            cc = dict(compilers())[label.split("_")[0]]
+            cc = drivers_by_label[label]
             bound = link(out, out / "source", out / label, cc, data)
             require(expected == bound, f"{label} unexpected dynamic binding")
     if wine:
-        windows_library(out, out / "source", out / "mingw", drivers()[1][0])
+        windows_library(out, out / "source", out / "mingw", drivers_by_label["mingw"])
 
 
 def main():
@@ -254,6 +261,8 @@ def main():
     cli.add_argument("source", type=Path, help="zlib 1.3.2 source tree")
     cli.add_argument("--out", type=Path, required=True, help="new directory for builds and proof evidence")
     cli.add_argument("--interposition", action="store_true", help="repeat Clang with -fsemantic-interposition")
+    cli.add_argument("--extra-gcc", action="append", default=[], metavar="CC",
+                     help="also build with another GCC major version, e.g. gcc-15 (repeatable)")
     cli.add_argument("--mingw", action="store_true", help="include the MinGW-w64 DLL and static build")
     cli.add_argument("--replacement", action="store_true", help="prove and run a Linux callee replacement")
     cli.add_argument("--wine", action="store_true", help="build and run the MinGW-w64 DLL and static build")
@@ -266,7 +275,20 @@ def main():
     private = out / "source"
     shutil.copytree(opt.source, private, ignore=shutil.ignore_patterns(".git", "build"))
     gcc, clang = compilers()
-    runs = [("gcc", "gnu", gcc[1], ""), ("clang", "llvm", clang[1], "")]
+    runs = [("gcc", "gnu", gcc[1], "")]
+    if opt.extra_gcc:
+        def major(driver):
+            value = invoke([driver, "-dumpversion"]).split(b".")[0].strip()
+            require(value.isdigit(), f"expected a GCC version from {driver}")
+            return int(value)
+
+        versions = {major(gcc[1])}
+        for cc in opt.extra_gcc:
+            version = major(cc)
+            require(version not in versions, f"duplicate GCC major version {version}")
+            versions.add(version)
+            runs.append((f"gcc{version}", "gnu", cc, ""))
+    runs.append(("clang", "llvm", clang[1], ""))
     if opt.interposition:
         runs.append(("clang_interposition", "llvm", clang[1], "-fsemantic-interposition"))
     if opt.mingw or opt.wine:
@@ -276,9 +298,10 @@ def main():
         build = out / label
         print("Building", cc, flags, flush=True)
         build_library(private, build, cc, flags, compiler == "mingw", both=True)
-        databases.append((label, compiler, build / "compile_commands.json"))
+        databases.append((label, compiler, cc, build / "compile_commands.json"))
     units = verify(out, databases)
-    exercise(out, redirect(out, units) if opt.replacement else {}, opt.wine)
+    exercise(out, redirect(out, units) if opt.replacement else {}, opt.wine,
+             {label: cc for label, _, cc, _ in runs})
     for label, compiler, cc, _ in runs:
         gz_records.exercise(out, private, out / label, cc, compiler == "mingw", opt.wine)
 

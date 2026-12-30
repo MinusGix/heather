@@ -103,7 +103,7 @@ def claim(terms, fn, compiler, obj):
         parts.append(key + "_" + name)
         terms.append(bytes_term(parts[-1], d["text"].encode("ascii")))
     terms.append(bytes_term(key + "_text", fn["expanded_definition"].encode("ascii")))
-    cc = "Compiler::" + compiler
+    cc = f"Gzip::gnu({obj})" if compiler == "gnu" else "Gzip::Variant::" + compiler
     args = f"{obj}, {cc}, {key}_decls, {key}_probe, {key}_text"
     terms.extend([
         f"    fn {key}_decls → Gzip::Declarations {{ Gzip::Declarations::mk({', '.join(parts)}) }}",

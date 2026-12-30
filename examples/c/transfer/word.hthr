@@ -33,21 +33,21 @@ namespace C::Object::Transfer::Layout({ space: Store::Space }, layout: Layout(sp
         }
     }
 
-    theorem int32(
+    theorem field(
         mem: Store::Cells, m: Bytewise,
         repr: layout.Represents(mem, m),
-        p: Store::Address, n, off: ℕ,
+        p: Store::Address, n, bytes, off: ℕ,
         r: Store::Region(space, p, n, false),
-        x: u32,
-        read: Store::fields(mem, p, n, off) = Some(x),
-    ): m.word(32, 4, layout.at(p) + bv(off, 64)) = x {
-        have ⟨fits, got⟩ := Store::part_of(mem, p, n, off, x, read);
+        x: BitVec(8 * bytes),
+        read: Store::fields(mem, p, n, bytes, off) = Some(x),
+    ): m.word(8 * bytes, bytes, layout.at(p) + bv(off, 64)) = x {
+        have ⟨fits, got⟩ := Store::part_of(mem, p, n, bytes, off, x, read);
         let q := Store::offset(p, off);
-        have ⟨v, bytes, equal⟩ := Option::map_split(Store::little(mem, q, 4),
+        have ⟨v, raw, equal⟩ := Option::map_split(Store::little(mem, q, bytes),
             λ a => BitVec::of_nat(a), x, got);
-        have same := layout.little(mem, m, repr, q, 4, v, r.part(off, 4, fits), bytes);
+        have same := layout.little(mem, m, repr, q, bytes, v, r.part(off, bytes, fits), raw);
         have address: layout.at(q) = layout.at(p) + bv(off, 64) := layout.index(p, off);
         rw(address) in same;
-        cong_fn(λ a => BitVec::of_nat(a, n := 32), same).trans(equal)
+        cong_fn(λ a => BitVec::of_nat(a, n := 8 * bytes), same).trans(equal)
     }
 }

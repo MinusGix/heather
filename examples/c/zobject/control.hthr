@@ -13,9 +13,14 @@ import x86::Thread::Shows;
 import x86::Thread::Encoded;
 
 namespace C::ZObject::Control {
-    fn code → Code { gcc_with(12) }
+    fn code(order: Base) → Code { gcc_with(order, 12) }
 
-    theorem right: Code::RightWith(features, code) { Code::encoded(features, code, Refl()) }
+    theorem right(order: Base): Code::RightWith(features, code(order)) {
+        match order {
+            argument => Code::encoded(features, code(Base::argument), Refl()),
+            shifted => Code::encoded(features, code(Base::shifted), Refl()),
+        }
+    }
 
     fn Agrees(y: u64) → Sort { Interface::size.Agrees(Expanded::compressBound_z, 0, y) }
 
@@ -30,32 +35,47 @@ namespace C::ZObject::Control {
 
     theorem zero(n: u64, h: n = 0): by_carry(n, n + (n >> 12) + 12 + (n >> 14) + (n >> 25)) = 12 { rw(h); Refl() }
 
+    theorem shifted_zero(n: u64, h: n = 0): by_carry(n, (n >> 12) + n + 12 + (n >> 14) + (n >> 25)) = 12 {
+        rw(h);
+        Refl()
+    }
+
     struct Mismatch(file: List<Byte>) {
+        order: Base,
         source: Agrees(13),
         excludes: Agrees(12) → Empty,
-        present: Object::Symbol::extract(file, b"compressBound_z") = Some(Object::Symbol::Selection::plain(code.bytes())),
+        present: Object::Symbol::extract(file, b"compressBound_z") = Some(Object::Symbol::Selection::plain(code(order).bytes())),
         runs: (own: Rights) → Rights::Sound(own)
             → Supports(own)
-            → (v: View) → own.Holds(v.rip, code.bytes())
+            → (v: View) → own.Holds(v.rip, code(order).bytes())
                 → Called(own, v)
                 → v.gpr.rdi = 0
                 → Eventually(own, Returned(v, 12), v),
     }
 
     theorem mismatch(
-        file: List<Byte>,
-        found: Object::Symbol::extract(file, b"compressBound_z") = Some(Object::Symbol::Selection::plain(code.bytes())),
+        file: List<Byte>, order: Base,
+        found: Object::Symbol::extract(file, b"compressBound_z") = Some(Object::Symbol::Selection::plain(code(order).bytes())),
     ): Mismatch(file) {
-        Mismatch::mk(original, different, found, λ own sound cpu v loaded g first => {
-            have valid: Code::RightWith(own.features, code) := CPU::also_right(features, own, cpu, code, right);
-            have held: own.Holds(v.rip, code.bytes() ++ []) := { rw(append_nil); loaded };
-            have p := Program::mk(sound, valid, Code::placed_in(own, v.rip, code, [], held));
-            Program::run(own := own, base := v.rip, lines := code, p, [], Returned(v, 12),
-                0, v, Linear::plus_zero(v.rip).symm, λ us =>
-                (Rights::reading(v.gpr.rsp, 8, g.readable), (g.lands, Returned::mk(
-                    HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.up),
-                    zero(v.gpr.rdi, first), Refl(), Refl(), Refl(),
-                ))))
+        Mismatch::mk(order, original, different, found, λ own sound cpu v loaded g first => {
+            have valid: Code::RightWith(own.features, code(order)) :=
+                CPU::also_right(features, own, cpu, code(order), right(order));
+            have held: own.Holds(v.rip, code(order).bytes() ++ []) := { rw(append_nil); loaded };
+            have p := Program::mk(sound, valid, Code::placed_in(own, v.rip, code(order), [], held));
+            match order {
+                argument => Program::run(own := own, base := v.rip, lines := code(Base::argument), p, [], Returned(v, 12),
+                    0, v, Linear::plus_zero(v.rip).symm, λ us =>
+                    (Rights::reading(v.gpr.rsp, 8, g.readable), (g.lands, Returned::mk(
+                        HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.up),
+                        zero(v.gpr.rdi, first), Refl(), Refl(), Refl(),
+                    )))),
+                shifted => Program::run(own := own, base := v.rip, lines := code(Base::shifted), p, [], Returned(v, 12),
+                    0, v, Linear::plus_zero(v.rip).symm, λ us =>
+                    (Rights::reading(v.gpr.rsp, 8, g.readable), (g.lands, Returned::mk(
+                        HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.up),
+                        shifted_zero(v.gpr.rdi, first), Refl(), Refl(), Refl(),
+                    )))),
+            }
         })
     }
 }

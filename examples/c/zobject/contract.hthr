@@ -59,11 +59,11 @@ namespace C::ZObject {
             }
         }
 
-        fn code(cc: Compiler) → Code {
+        fn code(cc: Variant) → Code {
             match cc {
-                gnu => match role {
+                gnu(order) => match role {
                     int_limit => limit,
-                    _ => gcc,
+                    _ => gcc(order),
                 },
                 llvm => match role {
                     int_limit => limit,
@@ -77,11 +77,11 @@ namespace C::ZObject {
             }
         }
 
-        theorem right(cc: Compiler): Code::RightWith(features, role.code(cc)) {
+        theorem right(cc: Variant): Code::RightWith(features, role.code(cc)) {
             match cc {
-                gnu => match role {
+                gnu(order) => match role {
                     int_limit => limit_right,
-                    _ => gcc_right,
+                    _ => gcc_right(order),
                 },
                 llvm => match role {
                     int_limit => limit_right,
@@ -96,16 +96,16 @@ namespace C::ZObject {
         }
 
         theorem machine(
-            cc: Compiler, { own: Rights }, { base: Linear },
+            cc: Variant, { own: Rights }, { base: Linear },
             p: Program(own, base, role.code(cc)),
             v: View,
             g: Called(own, v),
             start: v.rip = base,
         ): Eventually(own, Returned(v, role.meaning(cc.target()).result(cc.target().first(v))), v) {
             match cc {
-                gnu => match role {
+                gnu(order) => match role {
                     int_limit => by_constant(p, v, g, start),
-                    _ => by_gcc(p, v, g, start),
+                    _ => by_gcc(order, p, v, g, start),
                 },
                 llvm => match role {
                     int_limit => by_constant(p, v, g, start),
@@ -134,7 +134,7 @@ namespace C::ZObject {
     }
 
     theorem certify(
-        file: List<Byte>, role: Role, cc: Compiler, input: Source::Text,
+        file: List<Byte>, role: Role, cc: Variant, input: Source::Text,
         parsed: role.meaning(cc.target()).Parsed(input),
         found: Contains(cc.target(), file, role.meaning(cc.target()).name(), role.code(cc).bytes()),
     ): Certificate(file, role, cc.target(), input) {

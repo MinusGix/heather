@@ -27,7 +27,7 @@ namespace C::Gzip {
     }
 
     theorem execute(
-        { own: Rights }, cc: ZObject::Compiler, v: View, arg: Record::Image,
+        { own: Rights }, cc: Variant, v: View, arg: Record::Image,
         p: Program(own, v.rip, code(cc)),
         g: Input(own, v, cc.target().pointer(v), arg),
     ): Eventually(own, Returned(v, arg), v) {
@@ -35,7 +35,7 @@ namespace C::Gzip {
         let start := Linear::plus_zero(v.rip).symm;
         let stack := Rights::reading(v.gpr.rsp, 8, g.call.readable);
         match cc {
-            gnu => Program::run(own := own, base := v.rip, lines := code(ZObject::Compiler::gnu),
+            gnu => Program::run(own := own, base := v.rip, lines := code(Variant::gnu),
                 p, [], post, 0, v, start, λ us => (
                     λ null => (stack, (g.call.lands, finish(v, arg, _, _, g.call.up, g.absent(null)))),
                     λ ptr => {
@@ -47,7 +47,19 @@ namespace C::Gzip {
                         ))
                     },
                 )),
-            llvm => Program::run(own := own, base := v.rip, lines := code(ZObject::Compiler::llvm),
+            late => Program::run(own := own, base := v.rip, lines := code(Variant::late),
+                p, [], post, 0, v, start, λ us => (
+                    λ null => (stack, (g.call.lands, finish(v, arg, _, _, g.call.up, g.absent(null)))),
+                    λ ptr => {
+                        have s := g.live(ptr);
+                        (Rights::reading(v.gpr.rdi + bv(24, 64), 4, s.mode.reads), (
+                            λ read => (Rights::reading(v.gpr.rdi + bv(92, 64), 4, s.read(read).reads),
+                                (stack, (g.call.lands, finish(v, arg, _, _, g.call.up, s.data(read))))),
+                            λ other => (stack, (g.call.lands, finish(v, arg, _, _, g.call.up, s.other(other)))),
+                        ))
+                    },
+                )),
+            llvm => Program::run(own := own, base := v.rip, lines := code(Variant::llvm),
                 p, [], post, 0, v, start, λ us => (
                     λ null => (stack, (g.call.lands, finish(v, arg, _, _, g.call.up, g.absent(null)))),
                     λ ptr => {
@@ -59,7 +71,7 @@ namespace C::Gzip {
                         ))
                     },
                 )),
-            mingw => Program::run(own := own, base := v.rip, lines := code(ZObject::Compiler::mingw),
+            mingw => Program::run(own := own, base := v.rip, lines := code(Variant::mingw),
                 p, [], post, 0, v, start, λ us => (
                     λ null => (stack, (g.call.lands, finish(v, arg, _, _, g.call.up, g.absent(null)))),
                     λ ptr => {
