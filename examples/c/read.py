@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from clang_index import Index
 from compile_commands import Compilation, DIALECTS, Unsupported, profile
 from contracts import CONTRACTS, environment, types_for, verification
+from obstacles import Attempts, Obstacle, explain, refuse
 from shapes import features
 from typedefs import Declarations
 
@@ -27,13 +28,6 @@ def span(node):
     """Half-open byte interval in the exact input to the parser."""
     r = node["range"]
     return [r["begin"]["offset"], r["end"]["offset"] + r["end"]["tokLen"]]
-
-
-def refuse(node, reason):
-    pos = node.get("loc") or node.get("range", {}).get("begin", {})
-    pos = pos.get("expansionLoc", pos)
-    where = f"byte {pos['offset']}" if "offset" in pos else "translation unit"
-    raise Unsupported(f"{where} ({node.get('kind', 'missing node')}): {reason}")
 
 
 def children(node, count):
@@ -270,8 +264,8 @@ class Reader:
                 request = (contract, self.target, detail) if contract else None
                 return generate(self, name, expanded, detail, request), detail
             except Unsupported as e:
-                refusals.append(f"{kind}: {e}")
-        raise Unsupported("\n".join(refusals))
+                refusals.append((kind, Obstacle.snapshot(e)))
+        raise Attempts(refusals)
 
 
 class Body:
@@ -398,7 +392,10 @@ class Body:
         if ref["kind"] != "DeclRefExpr" or decl.get("kind") != "FunctionDecl":
             refuse(fn, "indirect call")
         name = decl["name"]
-        callee = self.resolve(name)
+        try:
+            callee = self.resolve(name)
+        except Unsupported as error:
+            raise Obstacle.through(ref, name, error) from None
         if decl["id"] not in callee.declarations or len(actuals) != len(callee.params):
             refuse(node, f"unresolved declaration or argument count for {name}")
         inputs = []
@@ -873,8 +870,8 @@ def load(tree, target, name, expanded, mode, contract=None):
             raise
         try:
             return reader.memory(name, expanded)
-        except Unsupported as other:
-            raise Unsupported(f"function: {refused}\n{other}") from None
+        except Attempts as other:
+            raise Attempts([("function", Obstacle.snapshot(refused)), *other.errors]) from None
 
 
 def save_checked(directory, graph, expanded, receipt):
@@ -1008,6 +1005,8 @@ def main():
             print(graph, end="")
         if args.receipt:
             args.receipt.write_text(json.dumps(receipt, indent=2) + "\n")
+    except (Attempts, Obstacle) as e:
+        sys.exit(f"{args.source}: {explain(e, args.function, expanded)}")
     except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as e:
         sys.exit(f"{args.source}: {e}")
 

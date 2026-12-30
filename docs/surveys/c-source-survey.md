@@ -1931,6 +1931,16 @@ is good for interactive selection and editing. [pycparser](https://github.com/el
 is convenient for preprocessed portable examples. Neither supplies the
 target compiler's conversions, SDK contracts or an execution semantics.
 
+For a refusal in a nested call, the [diagnostic](../../examples/c/obstacles.py)
+shows the dependency path, the exact position in the expanded bytes and
+a bounded excerpt. This makes two very different numbers comparable.
+In our Clang builds the first obstacle to importing `sqlite3_open` was
+its signed `int` result at byte 2,866,182 on Linux and 6,727,426 on
+Windows. Those are expanded lines 122,813 and 206,416. Both GNU line
+markers led back to `sqlite3.c` line 196,368, the actual definition.
+A marker is a navigation aid. Only the expanded input is used for the
+proof, and in this case the function still has no proof.
+
 ### What can survive a source edit?
 
 [`--prove-as`](../../examples/c/README.md#reuse-a-proof-on-the-definition-you-just-loaded)

@@ -74,8 +74,24 @@ when names repeat. The expanded file can contain private headers.
 To explore a translation unit, pass `--list` in place of the function name.
 Each row gives a candidate and its dependencies or the first obstacle.
 It labels procedure and driver candidates. Check them with `--load` before
-relying on them. For
-an existing build, add `--database build/compile_commands.json`. If the
+relying on them.
+
+For a rejected definition, [the diagnostic](obstacles.py) quotes
+a short excerpt of the expanded line. Try
+
+```sh
+python3 examples/c/read.py bench/programs/parse_decimal/parse_decimal.c parse_decimal --source-proof
+```
+
+Here the general reader stops at the `_Bool` result. In the expanded
+input the offset starts at zero, and the line and byte column start
+at one. A nearby GNU line marker can point back to the original file
+and line. This is only a hint, especially with macros. If a helper
+prevented the import, follow the printed call path. For an unresolved
+external function, the excerpt shows the reference that required it.
+Nothing was checked if selection failed before Heather ran.
+
+For an existing build, add `--database build/compile_commands.json`. If the
 source was compiled more than once, pass `--entry N` for the chosen zero-based
 index in that file. Use a trusted database. [The selector](compile_commands.py)
 works with a subset of POSIX compilation commands. It invokes the compiler

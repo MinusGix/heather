@@ -455,6 +455,50 @@ def selection_controls():
         raise RuntimeError("accepted malformed or incomplete Clang dump")
 
 
+def import_obstacles(tmp):
+    """Distinguish an unsupported body in a header from a missing callee."""
+    from obstacles import excerpt
+
+    include = tmp / "clip limit.h"
+    include.write_text("#define LIMIT 3\nstatic inline unsigned clip(unsigned x) {\n"
+                       "    return x > LIMIT ? LIMIT : x;\n}\n")
+    unit = tmp / "blocked.c"
+    unit.write_text('#include "clip limit.h"\n'
+                    'unsigned step(unsigned w) { unsigned t=clip(w); return t; }\n'
+                    'unsigned job(unsigned k) { unsigned t=step(k); return t; }\n'
+                    'extern unsigned absent(unsigned);\n'
+                    'unsigned blocked(unsigned i) { unsigned t=absent(i); return t; }\n'
+                    'unsigned cycle(unsigned w) { unsigned x=cycle(w); return x; }\n')
+
+    def message(name):
+        dest = tmp / ("failed_" + name)
+        run = subprocess.run([sys.executable, HERE / "read.py", unit, name, "--load", dest],
+                             text=True, capture_output=True, timeout=60)
+        require(run.returncode == 1 and not dest.exists(), run.stderr)
+        return run.stderr
+
+    nested = message("job")
+    require("call path job -> step -> clip" in nested and "clip limit.h', line 3)" in nested and
+            "return x > 3 ? 3 : x;" in nested and "byte column 12" in nested and
+            "procedure:" in nested and "driver:" in nested, nested)
+    missing = message("blocked")
+    require("call path blocked -> absent" in missing and "found 0" in missing and
+            "blocked.c', line 5)" in missing, missing)
+    cycle = message("cycle")
+    require("call path cycle -> cycle" in cycle and "recursive call to cycle" in cycle, cycle)
+
+    unit.write_text("int signed_result(void) { return 1; }\n")
+    same = message("signed_result")
+    require(same.count("expanded line") == 1 and "function:" in same and "driver:" in same, same)
+
+    data = '# 41 "unit.c" 1 3\r\nα\r\nλx'.encode()
+    require(excerpt(data, data.index(b"x")) ==
+            "expanded line 3, byte column 3 (line marker 'unit.c', line 42)\n    'λx'", data)
+    data = b"A" * 1000 + b"x" + b"B" * 2000
+    sample = excerpt(data, 1000)
+    require("byte column 1001" in sample and "AxB" in sample and len(sample) < 200, sample)
+
+
 def shared_declarations(tmp):
     """One index, separate bindings and calls per definition and import attempt."""
     path = tmp / "redeclared.c"
@@ -485,6 +529,7 @@ unsigned late(unsigned x) { unsigned y = bump(x); return y; }
 
 def controls(tmp, cerberus):
     selection_controls()
+    import_obstacles(tmp)
     shared_declarations(tmp)
     test = tmp / "input.c"
     for what, code in REFUSALS.items():
