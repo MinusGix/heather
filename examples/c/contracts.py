@@ -57,16 +57,22 @@ def verification(key, target, detail):
     rule = CONTRACTS[key]
     name = detail["function"]
     inputs = f"Subject::{name}"
-    hypotheses = f"Parsed::{name}"
+    # With GCC there is no independent Clang graph. Check the literal
+    # source against the rule directly. Unfolding .get on the computed
+    # graph again here would repeat a full parse during conversion.
+    hypotheses = "Refl()" if "gcc" in detail else f"Parsed::{name}"
     subjects = [subject(detail)]
     if key == "compressBound":
         if detail["imports"] != ["compressBound_z"]:
             raise Unsupported("the compressBound proof requires the local definition of compressBound_z")
         subjects.append(subject(detail["dependencies"]["compressBound_z"]))
         inputs += ", Subject::compressBound_z"
-        hypotheses += ", Parsed::compressBound_z, Refl()"
+        hypotheses += ", Refl(), Refl()" if "gcc" in detail else ", Parsed::compressBound_z, Refl()"
         if target in ("windows", "mingw"):
             rule = Contract("zlib", "LLP64", "narrow")
+    elif key == "write_be32" and detail["mode"] == "word_copy":
+        rule = Contract("network", "ViaCopy", "via_copy")
+        inputs += f", Imported::{name}.explicit_static"
     elif key in ("copy_bytes", "write_be32"):
         hypotheses = f"Imported::{name}, Parsed::{name}, Refl()"
     statement = f"Contract::{rule.statement}({inputs})"

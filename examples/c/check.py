@@ -758,6 +758,81 @@ static void encode(unsigned char *out, word number) {
     print("Renamed word writer proved. Repeated index imported but failed the behavior check.", flush=True)
 
 
+def gcc_contracts(tmp, zlib):
+    """Check a real loop, both store forms and a valid C change with different semantics."""
+    from gcc_load import declarations, extent
+
+    def database_here(folder, cc, path, flags=()):
+        db = folder / (path.stem + ".json")
+        cmd = [cc, "-std=gnu17", "-O2", *flags, "-c", str(path), "-o", path.stem + ".o"]
+        subprocess.run(cmd, cwd=folder, check=True)
+        db.write_text(json.dumps([{"directory": str(folder), "file": str(path), "arguments": cmd}]))
+        return ["--database", db, "--gcc-info"]
+
+    duplicate = b"typedef unsigned long Size;\ntypedef unsigned long Size;\n"
+    partial = b"__attribute__((noinline))\n"
+    scoped = (b'# 1 "types.h"\nconst char *x = "{";\nvoid g(void) {\n'
+              b"typedef unsigned long Size;\n}\ntypedef unsigned int Size;\n")
+    aliases = declarations(scoped, len(scoped), b"Size f(void)")
+    require([d["text"] for d in aliases] == ["typedef unsigned int Size;"], aliases)
+    for action in (lambda: declarations(duplicate, len(duplicate), b"Size f(void)"),
+                   lambda: declarations(partial, len(partial), b"Size f(void)"),
+                   lambda: extent(b"if (x) { y++; }", 0),
+                   lambda: extent(b'const char *p = "}"; }', 0)):
+        try:
+            action()
+        except Unsupported:
+            continue
+        raise RuntimeError("ambiguous or incomplete GCC selection accepted")
+    for cc, target in drivers():
+        folder = tmp / ("gcc_" + target)
+        folder.mkdir()
+        path = source("find_byte")
+        data = prove(folder, path, "find_byte", "find_byte", *database_here(folder, cc, path))
+        require(data["gcc"]["line"] == 4 and data["selection"]["main_definitions"] == 1, data)
+        require("parse" not in data and "clang_version" not in data, data)
+        if zlib:
+            path = (zlib / "compress.c").resolve()
+            data = prove(folder, path, "compressBound", "compressBound", *database_here(folder, cc, path))
+            require(data["imports"] == ["compressBound_z"], data)
+            rule = "LP64" if target == "linux" else "LLP64"
+            require(data["contract"]["statement"].startswith("Contract::" + rule + "("), data)
+    path = tmp / "stores.c"
+    path.write_text("""#include <string.h>
+typedef unsigned int Word;
+typedef Word Field;
+void pack(unsigned char *dst, Field data) {
+    Word tmp = __builtin_bswap32(data);
+    memcpy(dst, &tmp, COUNT);
+}
+void direct(unsigned char *p, Word v) {
+    p[0] = (unsigned char)(v >> 24);
+    p[1] = (unsigned char)(v >> 16);
+    p[2] = (unsigned char)(v >> 8);
+    p[3] = (unsigned char)v;
+}
+""")
+    cc, _ = drivers()[0]
+    flags = database_here(tmp, cc, path, ["-DCOUNT=4"])
+    for name, claim in [("direct", "Put32"), ("pack", "ViaCopy")]:
+        data = prove(tmp, path, name, "write_be32", *flags)
+        require(data["contract"]["statement"].startswith("Contract::" + claim + "("), data)
+    changed = tmp / "shorter"
+    changed.mkdir()
+    cmd = [sys.executable, HERE / "read.py", path, "pack",
+           *database_here(changed, cc, path, ["-DCOUNT=3"]), "--load"]
+    subprocess.run([*cmd, changed / "read"], check=True)
+    run = subprocess.run([*cmd, changed / "proof", "--prove-as", "write_be32"], capture_output=True, text=True)
+    require(run.returncode == 1 and "Contract::via_copy(" in run.stderr and "Could not prove write_be32" in run.stderr
+            and f"{path}:4 pack uses expanded.i bytes" in run.stderr,
+            run.stderr)
+    good, bad = [json.loads((changed / key / "receipt.json").read_text()) for key in ("read", "proof")]
+    require(good["definition_sha256"] == bad["definition_sha256"] != data["definition_sha256"], bad)
+    require(good["status"] == "import checked" and bad["status"] == "unchecked" and "checked" not in bad, bad)
+    print("GCC selected the loop and both writers. A three-byte copy imported but lost its four-byte proof.",
+          flush=True)
+
+
 def contracts(tmp, opt):
     for name in (*NAMES, *ALIASES, "copy_bytes"):
         prove(tmp, source(name), name, ALIASES.get(name, name))
@@ -1410,6 +1485,8 @@ def main():
         proof_controls(tmp)
         if opt.contracts:
             contracts(tmp, opt)
+            if opt.drivers:
+                gcc_contracts(tmp, opt.zlib)
         memory_controls(tmp)
         controls(tmp, opt.cerberus)
         if opt.cerberus and opt.zlib:

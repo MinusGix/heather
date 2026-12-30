@@ -27,6 +27,16 @@ namespace C::Source::Typedef {
         Refl()
     }
 
+    theorem mingw_size: read(DataModel::llp64, [b"__extension__ typedef unsigned long long size_t;"]) =
+        Some([(b"size_t", 64)])
+    {
+        Refl()
+    }
+
+    theorem still_too_small: read(DataModel::llp64, [b"__extension__ typedef unsigned long size_t;"]) = None {
+        Refl()
+    }
+
     theorem indirect: read(DataModel::lp64, [b"typedef unsigned char __uint8_t;", b"typedef __uint8_t uint8_t;"]) =
         Some([(b"uint8_t", 8), (b"__uint8_t", 8)])
     {

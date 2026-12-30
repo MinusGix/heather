@@ -96,7 +96,7 @@ source was compiled more than once, pass `--entry N` for the chosen zero-based
 index in that file. Use a trusted database. [The selector](compile_commands.py)
 works with a subset of POSIX compilation commands. It invokes the compiler
 as an argument vector in the recorded directory and refuses unknown flags.
-It keeps the preprocessor of the selected build. Clang still parses the result.
+It keeps the preprocessor of the selected build. By default Clang parses the result.
 By default the reader makes a conservative warning check. For a database
 entry whose real build allows warnings, `--build-warnings` follows the
 build flags and records the diagnostics. Use it with `--load` or `--receipt`.
@@ -154,6 +154,38 @@ the import. Use `--list` to see potential graphs. The declaration check
 happens on `--load` and when emitting a source proof, procedure or driver.
 Preprocessing, selecting those ranges, the target data model and
 completeness of the surrounding scope still require review.
+
+### Load with GCC alone
+
+When the selected build uses GCC, add `--gcc-info` to a database load.
+For example, in a zlib build with a compilation database you can run
+
+```sh
+python3 examples/c/read.py "$ZLIB/compress.c" compressBound \
+  --database "$BUILD/compile_commands.json" --entry "$INDEX" \
+  --gcc-info --load target/gcc-size --prove-as compressBound
+```
+
+Set `GCC` or `MINGW_CC` to the driver used to build that entry. Choose
+the index of the compile job for `compress.c`. GCC checks the expanded
+file with the build's warnings and emits its `-aux-info` catalogue.
+[The selector](gcc_load.py) uses the function's name and source line,
+GNU line markers and file-scope declaration boundaries. Heather
+[reads the typedefs](source/typedef.hthr) and constructs the program
+from the quoted C. No Clang installation or JSON tree is needed.
+
+Inspect `C::Candidate::Reading`, `Imported` and `Parsed` in `loaded.hthr`.
+`receipt.json` records the compiler's prototype, definition spans,
+typedef bytes and catalogue digest. The widths on this route are
+computed in Heather. Only `--prove-as` adds a behavioral claim.
+
+This route takes a main-file definition with a simple declarator,
+no quoted literals in the body and one unsigned name per typedef line.
+It can read `__extension__ typedef` from the MinGW headers. It checks
+local calls for the `compressBound` proof by also selecting
+`compressBound_z`. It does not collect a general call graph or a
+driver's external declarations. Check the surrounding declarations,
+linkage and target before applying a result to a real program.
 
 ## Reuse a proof on the definition you just loaded
 
@@ -258,18 +290,23 @@ allocation, provenance or `restrict` rules.
 The [SQLite experiment](../../docs/surveys/c-sqlite-frames.md) uses the
 unchanged amalgamation from `libsqlite3-sys 0.41.0`. Set `DB_SOURCE` to
 the directory containing `sqlite3.c` and `sqlite3.h`. The first command
-checks the real instruction prefixes and two C expansions. The second
-loads the Clang procedure alone and proves the existing write contract.
+checks the real instruction prefixes and two C expansions. The next
+two load the Clang and GCC definitions independently.
 
 ```sh
 python3 examples/c/sqlite.py "$DB_SOURCE" --out target/c-frames-linux --prove
 python3 examples/c/read.py "$DB_SOURCE/sqlite3.c" sqlite3Put4byte \
   --database target/c-frames-linux/default/clang/compile_commands.json \
   --build-warnings --load target/c-frames-read-linux --prove-as write_be32
+python3 examples/c/read.py "$DB_SOURCE/sqlite3.c" sqlite3Put4byte \
+  --database target/c-frames-linux/default/gcc/compile_commands.json \
+  --gcc-info --load target/c-frames-gcc-linux --prove-as write_be32
 ```
 
-The general loader accepts the four byte assignments. The GCC version
-needs a separate [reader for a local word and a copy](store/word_copy.hthr).
+The Clang expansion uses four byte assignments. For the GCC expansion
+`--gcc-info` selects the [reader for a local word and a copy](store/word_copy.hthr).
+The [copy theorem](contract/network.hthr) exhibits one permitted run and
+proves the final bytes for every copy with the stated effects.
 Inspect `frames.hthr` for the [proof from entry](sqlite/exercise.hthr)
 and `receipt.json` for the source and linked byte ranges. The survey
 gives Windows commands, four negative tests and the offline comparison.

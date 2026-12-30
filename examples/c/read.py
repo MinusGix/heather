@@ -677,16 +677,19 @@ def source_text(name, data):
     return f"    fn Expanded::{name} → Source::Text {{\n        {lines}\n    }}"
 
 
-def source_match(name, imports=(), types=(), alias=None, *, header=None):
+def source_read(name, imports=(), types=(), *, header=None):
     """Derive each imported prototype from the definition checked for that symbol."""
-    ident = alias or name
     args = f'b"{name}", Expanded::{name}'
     if imports or types or header:
         env = header or environment(types)
         ports = ", ".join(f'Imported::{key}.prototype(b"{key}")' for key in imports)
-        read = f"Source::read_in({env}, [{ports}], {args})"
-    else:
-        read = f"Source::read({args})"
+        return f"Source::read_in({env}, [{ports}], {args})"
+    return f"Source::read({args})"
+
+
+def source_match(name, imports=(), types=(), alias=None, *, header=None):
+    ident = alias or name
+    read = source_read(name, imports, types, header=header)
     return f"    theorem Parsed::{ident}: {read} = Some(Imported::{ident}) {{ Refl() }}"
 
 
@@ -717,8 +720,7 @@ def program_proofs(bodies, receipt, expanded, widths, headers=None):
     return proofs
 
 
-def render(heading, uses, pieces, request=None):
-    namespace = "C"
+def render(heading, uses, pieces, request=None, *, namespace="C"):
     if request:
         use, proofs = verification(*request)
         uses += "\n" + use
@@ -891,6 +893,11 @@ def save_checked(directory, graph, expanded, receipt):
     except subprocess.CalledProcessError as e:
         if e.stdout:
             print(e.stdout, file=sys.stderr)
+        if "gcc" in receipt:
+            for item in [receipt, *receipt.get("dependencies", {}).values()]:
+                start, end = item["definition"]
+                print(f"{receipt['source']}:{item['gcc']['line']} {item['function']} "
+                      f"uses expanded.i bytes [{start}, {end})", file=sys.stderr)
         if "contract" in receipt:
             name = receipt["contract"]["name"]
             raise Unsupported(f"Could not prove {name}. Inspect {directory} or try --load alone in a new directory.") from None
@@ -898,7 +905,8 @@ def save_checked(directory, graph, expanded, receipt):
     status = "contract checked" if "contract" in receipt else "import checked"
     receipt.update({"status": status, "checked": checked, "wire_sha256": sha256(wire.read_bytes())})
     metadata.write_text(json.dumps(receipt, indent=2) + "\n")
-    print(f"Checked {receipt['mode']} {receipt['function']} against the expanded C. See {path}.")
+    label = receipt["mode"].replace("_", " ")
+    print(f"Checked {label} {receipt['function']} against the expanded C. See {path}.")
     if "contract" in receipt:
         claim = receipt["contract"]
         print(f"Proved {claim['statement']}. See {claim['rule']} for the call assumptions.")
@@ -918,6 +926,8 @@ def main():
     cli.add_argument("--target", choices=TARGETS, help="default: linux")
     cli.add_argument("--std", choices=DIALECTS, help="default: c17")
     cli.add_argument("--database", type=Path, help="select flags from compile_commands.json")
+    cli.add_argument("--gcc-info", action="store_true",
+                     help="with --database and --load, use GCC's catalogue and Heather's parser without Clang")
     cli.add_argument("--build-warnings", action="store_true",
                      help="with --database, use the build's warning flags and retain diagnostics in the receipt")
     cli.add_argument("--entry", type=int, help="zero-based database index for a particular build")
@@ -942,6 +952,11 @@ def main():
         cli.error("--load takes a function and already saves its receipt and expanded input")
     if args.prove_as and not args.load:
         cli.error("--prove-as requires --load DIR")
+    if args.gcc_info:
+        if not args.load or not args.database:
+            cli.error("--gcc-info requires --database and --load DIR")
+        if args.driver or args.prove_as == "copy_find":
+            cli.error("the GCC catalogue reader does not select a driver's external prototypes")
     if args.build_warnings and not (args.database and (args.receipt or args.load)):
         cli.error("--build-warnings requires --database and either --receipt or --load")
     if args.load:
@@ -967,14 +982,21 @@ def main():
         elif args.entry is not None:
             raise Unsupported("--entry requires --database")
         receipt = {} if args.receipt or args.source_proof or args.procedure or args.driver or args.load else None
+        mode = ("procedure" if args.procedure else "driver" if args.driver else
+                "function" if args.source_proof else None)
+        if args.gcc_info:
+            import gcc_load
+            graph, expanded = gcc_load.load(args.source, build, target, std, args.function, mode, args.prove_as, receipt)
+            if receipt.get("parse_diagnostics"):
+                print(receipt["parse_diagnostics"], file=sys.stderr)
+            save_checked(args.load, graph, expanded, receipt)
+            return
         with tempfile.TemporaryFile() as dump:
             tree, expanded = translation_unit(args.source, target, std, flags, receipt, args.save_input, build,
                                               build_warnings=args.build_warnings, dump=dump)
             if args.build_warnings and receipt.get("parse_diagnostics"):
                 print(receipt["parse_diagnostics"], file=sys.stderr)
             if args.load or args.source_proof or args.driver or args.procedure:
-                mode = ("procedure" if args.procedure else "driver" if args.driver else
-                        "function" if args.source_proof else None)
                 graph, detail = load(tree, target, args.function, expanded, mode, args.prove_as)
                 receipt.update(detail)
             elif args.list:

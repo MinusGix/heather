@@ -200,6 +200,35 @@ speedup. For the Linux target the whole-tree run used 10.5 seconds of
 Python CPU time and the indexed run 16.0. For the Windows target they
 used 20.9 and 12.9 seconds respectively. Each is a single run.
 
+### Loading the GCC version
+
+Clang did not accept the complete GCC expansions on these builds.
+The [GCC route](../../examples/c/gcc_load.py) used the very same
+3,521,712 bytes on Linux and 7,395,024 on Windows as the earlier
+experiment, checked by file comparison. No Clang command ran.
+GCC listed 2,685 and 2,688 main-file definitions respectively.
+In each, `-aux-info` located `sqlite3Put4byte` at line 39,819.
+
+| Input | Half-open byte range in the expansion | Typedef selected before the function |
+| --- | --- | --- |
+| Linux | [580290, 580418) | `typedef unsigned int u32;` |
+| Windows GNU | [4518105, 4518233) | `typedef unsigned int u32;` |
+
+Heather parses the typedef and the entire 128-byte definition.
+[`ViaCopy`](../../examples/c/contract/network.hthr) checks both
+existence of an execution and the effect of every permitted copy.
+This needs four writable bytes, a fresh identity for the local,
+the little-endian word model, the meaning of `__builtin_bswap32`
+and the copy contract. The two standalone checks replayed 5,973
+entries each. This is a proof about the expanded definition. The
+instruction prefixes in the enclosing functions require the
+separate checks above.
+
+As a control we used a smaller file and changed only a build flag,
+from `-DCOUNT=4` to `-DCOUNT=3`. [The test](../../examples/c/check.py)
+accepts the modified procedure as input and refuses the four-byte
+postcondition. A successful import alone would miss this change.
+
 ## Repeat it
 
 Build the checker as in the [example guide](../../examples/c/README.md).
@@ -230,6 +259,9 @@ python3 examples/c/sqlite.py "$DB_SOURCE" --out target/c-frames-linux --prove
 python3 examples/c/read.py "$DB_SOURCE/sqlite3.c" sqlite3Put4byte \
   --database target/c-frames-linux/default/clang/compile_commands.json \
   --build-warnings --load target/c-frames-read-linux --prove-as write_be32
+python3 examples/c/read.py "$DB_SOURCE/sqlite3.c" sqlite3Put4byte \
+  --database target/c-frames-linux/default/gcc/compile_commands.json \
+  --gcc-info --load target/c-frames-gcc-linux --prove-as write_be32
 python3 examples/c/sqlite_checks.py target/c-frames-linux --out target/c-frames-controls
 ```
 
@@ -244,6 +276,9 @@ python3 examples/c/sqlite.py "$DB_SOURCE" --out target/c-frames-windows --prove 
 python3 examples/c/read.py "$DB_SOURCE/sqlite3.c" sqlite3Put4byte \
   --database target/c-frames-windows/default/clang/compile_commands.json \
   --build-warnings --load target/c-frames-read-windows --prove-as write_be32
+python3 examples/c/read.py "$DB_SOURCE/sqlite3.c" sqlite3Put4byte \
+  --database target/c-frames-windows/default/gcc/compile_commands.json \
+  --gcc-info --load target/c-frames-gcc-windows --prove-as write_be32
 python3 examples/c/sqlite_report.py target/c-frames-linux target/c-frames-windows \
   --out target/c-frames-report
 ```

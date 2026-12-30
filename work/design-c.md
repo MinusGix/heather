@@ -62,6 +62,8 @@ available for unsupported sources.
 ## Handoff
 `examples/c/read.py --list` reports the first obstacle in each definition.
 `--database` selects a build and `--load DIR` saves a checked import.
+Add [`--gcc-info`](../examples/c/README.md#load-with-gcc-alone) for
+GCC builds, including the SQLite writer on Linux and Windows.
 `--prove-as find_byte` also requires the first-match theorem for that input.
 [The library audit](../examples/c/README.md#audit-an-existing-build-with-gcc-and-clang)
 compares source ranges, objects and proofs. The

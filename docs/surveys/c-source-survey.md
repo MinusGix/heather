@@ -1926,6 +1926,28 @@ the writer needed two more reads on each target. This costs temporary
 space for the whole JSON file. The declaration index alone does not
 justify a single typing or name resolution decision.
 
+For a GCC compilation there is also a [direct load](../../examples/c/README.md#load-with-gcc-alone).
+GCC checks its own expansion, keeping the build's language flags and
+warnings. Its catalogue identifies a definition. [Heather reads](../../examples/c/source/read.hthr)
+the program from bytes, starting the typedef resolver with an empty
+scope. We tried this with `CLANG` set to a nonexistent command.
+The eleven read-only benchmark definitions and `copy_bytes` passed
+their contracts with GCC 14 at `-std=gnu17 -O2`. This includes four
+repeated bodies. GCC 14, 15 and 16 on Linux yielded identical proof
+files for the two zlib size functions in the CMake static build.
+MinGW GCC 14 selected the other data model. The `__extension__`
+prefix on its `size_t` typedef suppresses a diagnostic and leaves
+the type computation unchanged.
+
+The [SQLite example](c-sqlite-frames.md#loading-the-gcc-version)
+uses this route on inputs Clang refused. It does not depend on
+replacing the headers or inventing declarations in their place.
+The selector still proposes the ranges. It skips quoted literals
+in earlier declarations, tracks syntactic nesting, checks for a
+file-scope boundary and refuses ambiguous typedefs. This is a narrow
+selector for simple declarations, with no theorem that all relevant
+parts of the translation unit have been selected.
+
 The prototype uses Clang JSON because we can inspect it and build the reader
 with the Python standard library. LLVM [explicitly disclaims](https://github.com/llvm/llvm-project/blob/main/clang/include/clang/AST/JSONNodeDumper.h#L112-L116)
 stability and completeness. Use a versioned exporter based on

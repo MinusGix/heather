@@ -78,15 +78,15 @@ def definitions(data, source, cwd):
                                          "prototype": decl.decode()}}
 
 
-def catalogue(path, job, target, std, receipt, check_clang):
+def catalogue(path, job, target, std, receipt, check_clang, *, diagnostics=None):
     """Ask the recorded driver for the declarations. Optionally compare Clang on exactly those bytes."""
     driver, expanded = preprocess(path, target, std, (), receipt, job)
     with tempfile.TemporaryDirectory() as scratch:
         out = Path(scratch) / "functions.aux"
-        diagnostics = [a for a in job.cpp if a.startswith(("-W", "-pedantic"))]
-        command = [job.cpp[0], "-std=" + std, *job.language_flags, *diagnostics,
+        warnings = [a for a in job.cpp if a.startswith(("-W", "-pedantic"))]
+        command = [job.cpp[0], "-std=" + std, *job.language_flags, *warnings,
                    "-fsyntax-only", "-aux-info", str(out), "-x", "cpp-output", "-"]
-        invoke(command, expanded, cwd=job.directory)
+        invoke(command, expanded, cwd=job.directory, diagnostics=diagnostics)
         data = out.read_bytes()
     receipt["gcc_info"] = {"command": command, "sha256": sha256(data)}
     receipt["definitions"] = list(definitions(data, path, job.directory))

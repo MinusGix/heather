@@ -37,6 +37,37 @@ namespace C::Contract {
             ∧ plan.Run(space, id, p, x, before, after)
     }
 
+    // One definition can be checked without the bytewise alternative.
+    // Exhibit a copy and account for every outcome of a permitted copy.
+    struct ViaCopy(b: Input, storage: Bool) {
+        parsed: Source::WordCopy::read(b.types, b.name, b.bytes) = Some(Store::WordCopy::network(storage)),
+        writes: (space: Store::Space) → (id: ℕ) → space(id) = None
+            → (p: Store::Address) → Store::Region(space, p, 4, true)
+                → (x: u32) → (before: Store::Cells) →
+            (∃ after: Store::Cells, b.CopyRun(space, id, p, x, before, after))
+                ∧ ((after: Store::Cells) → b.CopyRun(space, id, p, x, before, after)
+                    → Store::Written(before, after, p, Store::BE32::bytes(x), 4)
+                        ∧ Store::big(after, p, 4) = Some(x.to_nat())),
+    }
+
+    theorem via_copy(
+        b: Input, storage: Bool,
+        copy: Source::WordCopy::read(b.types, b.name, b.bytes) = Some(Store::WordCopy::network(storage)),
+    ): ViaCopy(b, storage) {
+        ViaCopy::mk(copy, λ space id fresh p room x before => {
+            let plan := Store::WordCopy::network(storage);
+            have ⟨mem, _, ran⟩ := Store::WordCopy::Call::possible(space, id, p, x, before, storage, fresh, room);
+            ⟨⟨Store::Automatic::leave(before, id, mem), plan, copy, ran⟩,
+                λ after trace => {
+                    have ⟨actual, parsed, run⟩ := trace;
+                    have equal := Option::some_inj(parsed.symm.trans(copy));
+                    rw(equal) in run;
+                    have effect := Store::WordCopy::Call::effect(space, id, p, x, before, storage, room, after, run);
+                    ⟨effect, Store::BE32::recover(effect)⟩
+                }⟩
+        })
+    }
+
     // The bytewise program terminates with a unique store. Every
     // permitted outcome of the other program agrees at every address,
     // including cells that were not initialized on entry.
@@ -66,19 +97,13 @@ namespace C::Contract {
             = Some(Store::WordCopy::network(first.proc.explicit_static)),
     ): Network(a, b) {
         Network::mk(first, symbol, copy, λ space id fresh p room x before => {
-            let storage := first.proc.explicit_static;
-            let plan := Store::WordCopy::network(storage);
             have ⟨after, wrote⟩ := first.writes(space, before, p, x, room);
-            have ⟨mem, _, ran⟩ := Store::WordCopy::Call::possible(space, id, p, x, before, storage, fresh, room);
-            ⟨after, Together::mk(wrote,
-                ⟨Store::Automatic::leave(before, id, mem), plan, copy, ran⟩,
-                λ result trace => {
-                    have ⟨actual, parsed, run⟩ := trace;
-                    have equal := Option::some_inj(parsed.symm.trans(copy));
-                    rw(equal) in run;
-                    have effect := Store::WordCopy::Call::effect(space, id, p, x, before, storage, room, result, run);
-                    ⟨wrote.written.unique(effect), Store::BE32::recover(effect)⟩
-                })⟩
+            have second := via_copy(b, first.proc.explicit_static, copy);
+            have ⟨possible, all⟩ := second.writes(space, id, fresh, p, room, x, before);
+            ⟨after, Together::mk(wrote, possible, λ result trace => {
+                have ⟨effect, value⟩ := all(result, trace);
+                ⟨wrote.written.unique(effect), value⟩
+            })⟩
         })
     }
 }

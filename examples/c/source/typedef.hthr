@@ -70,6 +70,9 @@ namespace C::Source::Typedef {
     }
 
     fn declaration(m: DataModel, scope: Aliases) → Parser<Text, Text × Option<Kind>> {
+        // GCC's MinGW headers can ask to suppress pedantic diagnostics
+        // for this declaration. The same type rules still apply.
+        let _ <- symbol(b"__extension__").optional();
         let k <- symbol(b"typedef").then(integer(scope));
         let id <- name(widths(m, scope)).before(symbol(b";"));
         Parser::pure((id, k))
