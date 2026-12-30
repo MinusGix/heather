@@ -201,3 +201,19 @@ header to `target`. The first build or run checks `lib/native`, which takes abou
   another name there.
 - If one function can't be compiled, nothing is written, and the message names it and says why. A function on `Nat` is refused, since a `Nat` can be larger than any register: use `u64`. Not yet: changing a
   table of constants, a buffer as it was before it changed, results that C can't receive in two registers, and very long functions.
+
+## Inspecting binaries and auditing foreign code
+
+`heather inspect <file>` validates ELF64 executables, static PIEs, relocatable `.o` objects, and GNU/SysV `.a` archives against Heather's proved Layer-2 specification (error codes `0..=25`), reports W^X / NX-stack / RELRO / static-PIE security posture and symbols, and displays embedded `HEATHER` / `GNU` ELF notes (explicitly marked `UNVERIFIED CLAIM` unless backed by `--proof`).
+
+```sh
+heather inspect hello --notes --strict
+heather inspect hello --proof hello.proof.hthr --replay
+heather inspect foreign.o --audit --emit-proof foreign_audit.hthr
+heather inspect foreign.o --proof foreign_audit.hthr --replay
+```
+
+- `--json` outputs a machine-readable report; `--notes` prints full decoded note payloads; `--strict` additionally requires W^X-clean segments/sections, NX stack, sound archive symbol tables, and zero refused functions under `--audit`.
+- `--proof <file.hthr>` checks a certificate in Heather's kernel (refusing axioms unless `--allow-axioms` is passed; `--replay` runs standalone kernel wire replay) and proves byte-for-byte identity against `<file>` on disk.
+- `--audit` (or `--audit-fn <sym>`) decodes relocation-free x86-64 `STT_FUNC` symbols in a foreign `.o` file inside Heather's kernel and automatically proves dual Intel+AMD decoding, memory safety, System V ABI / callee-saved / `DF=0` preservation, stack/buffer write-frame containment, termination (or unbounded partial safety `∀ k`), and multicore `X86Machine` soundness with zero axioms. `--emit-proof <file.hthr>` writes a standalone certificate whose symbol slices are kernel-bound to `ForeignAudit::object_bytes` via `Elf::Raw::func_bytes` and verifiable with `heather inspect <obj.o> --proof <file.hthr> [--replay]`.
+

@@ -163,6 +163,36 @@ yet, nothing is written, and the message says why. A Nat can be larger than any
 register, so a function on Nat is refused: use a word.",
     },
     Page {
+        name: "inspect",
+        summary: "Inspect ELF64 binaries, notes, archives, and verify proofs",
+        text: "heather inspect <file> [options]
+
+Validates an ELF64 executable, static PIE, relocatable `.o`, or GNU/SysV `.a`
+archive against Heather's proved ELF64 Layer-2 specification (error codes 0..25),
+reports W^X / NX-stack / RELRO / PIE posture, symbols, and embedded `HEATHER` /
+`GNU` ELF notes, and optionally verifies a certificate or audits foreign x86-64
+functions.
+
+Embedded ELF notes are labeled as unverified claims until checked with `--proof`.
+
+  --json               Emit the full inspection report as JSON
+  --notes              Print decoded ELF note payloads in full
+  --strict             Exit non-zero on deep ELF errors, W^X violations, or
+                       missing NX-stack metadata
+  --proof <file.hthr>  Verify `<file>` byte-for-byte against a Heather proof
+                       certificate checked by the kernel
+  --replay             Also replay `--proof` through the standalone kernel checker
+  --allow-axioms       Allow `--proof` certificates that import `extern C fn`
+                       axioms (still listed)
+  --audit              Audit every x86-64 function in an `.o` object via `lib/x86`
+                       and check generated zero-axiom proofs in the kernel
+  --audit-fn <sym>     Audit one specific x86-64 function symbol in an `.o` object
+  --emit-proof <file>  Write the kernel-checked foreign audit certificate to `<file>`
+                       (verifiable later with `heather inspect <obj.o> --proof <file>`)
+  --root <dir>         Import root for `--proof` (default: as for `heather check`)
+  --cache <dir>        Cache directory for `--proof` and `--audit`",
+    },
+    Page {
         name: "processor",
         summary: "Measure what this processor takes for each thing",
         text: "heather processor [--out <file>] [--from <profile>] [--quick]
