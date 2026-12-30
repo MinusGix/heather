@@ -1,0 +1,40 @@
+// Exact bit code in any complete binary64 binade of large integers.
+// The most significant half of an unsigned 64-bit word has k = 11.
+import self::integer_window;
+
+namespace IntegerGrid {
+    fn encode(k, n: ℕ) → ℕ { key(k, nearest(k, n / 2 ^ k, n % 2 ^ k)) }
+
+    theorem binade(
+        k, n: ℕ,
+        room: 1074 + Succ(k) <= binary64.span,
+        lo: 2 ^ (52 + k) <= n,
+        hi: n < 2 ^ (53 + k),
+    ): NumberBits::code(SafeInteger::from_integer(OfNat(n))) = Some(encode(k, n)) {
+        have p := pow_two_pos(k);
+        rw(pow_add, mul_comm) in lo;
+        rw(pow_add, mul_comm) in hi;
+        have left := le_div_of_mul_le(n, 2 ^ k, 2 ^ 52, p, lo);
+        have right := div_lt_of_lt_mul(n, 2 ^ k, 2 ^ 53, hi);
+        have eq := rounded(k, _, _, room, left, right, le_of_lt(mod_lt(n, 2 ^ k, p)));
+        rw(div_mul_add_mod) in eq;
+        eq
+    }
+
+    theorem top_half(n: ℕ, lo: 2 ^ 63 <= n, hi: n < 2 ^ 64):
+        NumberBits::code(SafeInteger::from_integer(OfNat(n))) = Some(encode(11, n))
+    {
+        binade(11, n, by decide, lo, hi)
+    }
+
+    theorem certify(
+        k, n, m, r: ℕ,
+        room: 1074 + Succ(k) <= binary64.span, lo: 2 ^ 52 <= m, hi: m < 2 ^ 53,
+        sum: m * 2 ^ k + r = n,
+        end: r <= 2 ^ k,
+    ): NumberBits::code(SafeInteger::from_integer(OfNat(n))) = Some(key(k, nearest(k, m, r))) {
+        have h := rounded(k, m, r, room, lo, hi, end);
+        rw(sum) in h;
+        h
+    }
+}

@@ -1,0 +1,49 @@
+// Decode a significand with a nonpositive binary exponent and truncate
+// toward zero. Only its unsigned quotient needs to be computed by a trial.
+import self::integer_endpoints;
+import self::fraction_index;
+import self::number_width_laws;
+
+namespace IntegerGrid {
+    fn field(m, d: ℕ) → ℕ { (1074 - d) * fhalf(binary64) + m }
+
+    priv theorem quotient(s: Bool, m, d: ℕ, pos: 0 < m):
+        JSIndex::truncate(Dyadic::mk(Int::of_sign(s, m), -OfNat(d)).to_rat()) = Int::of_sign(s, m / 2 ^ d)
+    {
+        have out := JSIndex::shift_down(s, m, 0, d, pos).right;
+        have e: 2 ^ 0 * m = m := mul_left_one(m);
+        rw(e) in out;
+        out
+    }
+
+    priv theorem fraction(
+        f: Finite(binary64), d: ℕ,
+        pos: 0 < f.mag,
+        place: f.bexp = 1074 - d,
+        room: d <= 1074,
+    ): JSWord::integer(FFin(f)) = Int::of_sign(f.sign, f.mag / 2 ^ d) {
+        have e: fq(binary64, f) = -OfNat(d) := { rw(fq, place); JSNumber::exponent(1074, d, room) };
+        rw(JSWord::integer, JSNumber::finite_index, fval, fdyadic, e);
+        quotient(f.sign, f.mag, d, pos)
+    }
+
+    theorem short(s: Bool, m, d: ℕ, lo: 2 ^ 52 <= m, hi: m < 2 ^ 53, room: d <= 1074):
+        JSWord::integer(NumberBits::number(s, field(m, d))) = Int::of_sign(s, m / 2 ^ d)
+    {
+        have small: 1074 - d <= binary64.span := le_trans(sub_le(1074, d), by decide);
+        let f := JSNumber::normal(binary64, s, m, 1074 - d, lo, enough(binary64, m, Refl(), hi), small);
+        have back: NumberBits::number(s, field(m, d)) = FFin(f) := NumberBits::restore(FFin(f));
+        rw(back);
+        fraction(f, d, lt_of_lt_of_le(pow_two_pos(52), lo), Refl(), room)
+    }
+
+    theorem divided(
+        s: Bool, m, d, q, r: ℕ,
+        lo: 2 ^ 52 <= m, hi: m < 2 ^ 53, room: d <= 1074,
+        eq: q * 2 ^ d + r = m,
+        rem: r < 2 ^ d,
+    ): JSWord::integer(NumberBits::number(s, field(m, d))) = Int::of_sign(s, q) {
+        rw(short(s, m, d, lo, hi, room), div_mod_unique(2 ^ d, q, r, eq, rem).left);
+        Refl()
+    }
+}

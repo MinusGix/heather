@@ -1,0 +1,104 @@
+// The IDL declaration lists oldVersion before newVersion. Conversion
+// sorts each dictionary separately and completes each value before
+// fetching the next one. Keep the states where a getter can observe this.
+import self::web_versions;
+
+namespace VersionEvent {
+    theorem flag_value(host: Host, v: Value): flag(host, v) = host.to_boolean(v) {
+        match v {
+            _ => Refl(),
+        }
+    }
+
+    theorem inherited<S>(
+        host: Host, read: VersionField → Eval<S, Value>, s, a, b, c: S, x, y, z: Value,
+        first: read(GetBubbles).run(s) = (Ok(x), a),
+        second: read(GetCancelable).run(a) = (Ok(y), b),
+        third: read(GetComposed).run(b) = (Ok(z), c),
+    ): event_flags(host, read).run(s) =
+        (Ok(EventFlags::mk(host.to_boolean(x), host.to_boolean(y), host.to_boolean(z))), c)
+    {
+        let result: Value → Value → Value → Eval<S, EventFlags> :=
+            λ u v w => Eval::pure(EventFlags::mk(flag(host, u), flag(host, v), flag(host, w)));
+        let pair: Value → Value → Eval<S, EventFlags> := λ u v => read(GetComposed).bind(result(u, v));
+        have q := Eval::bind_ok(first, λ u => read(GetCancelable).bind(pair(u)));
+        have r := Eval::bind_ok(second, pair(x));
+        have p := Eval::bind_ok(third, result(x, y));
+        apply Eq::trans(q.trans(r).trans(p));
+        rw(-flag_value(host, x), -flag_value(host, y), -flag_value(host, z));
+        Refl()
+    }
+
+    fn version_tail<S>(
+        vm: Calls<S>,
+        sym: ℕ,
+        p: NumericText::Policy,
+        read: VersionField → Eval<S, Value>,
+        flags: EventFlags,
+        n: Option<ℤ>,
+    ) → Eval<S, VersionEvent> {
+        read(GetOldVersion).bind(λ v =>
+            old_version_input(vm, sym, p, v).bind(λ old => Eval::pure(VersionEvent::mk(flags, n, old))))
+    }
+
+    fn both_versions<S>(
+        vm: Calls<S>,
+        sym: ℕ,
+        p: NumericText::Policy,
+        read: VersionField → Eval<S, Value>,
+        flags: EventFlags,
+    ) → Eval<S, VersionEvent> {
+        read(GetNewVersion).bind(λ v => new_version_input(vm, sym, p, v).bind(λ n => version_tail(vm, sym, p, read, flags, n)))
+    }
+
+    theorem after_flags<S>(
+        vm: Calls<S>, host: Host, sym: ℕ, p: NumericText::Policy, read: VersionField → Eval<S, Value>, s, a: S,
+        f: EventFlags,
+        base: event_flags(host, read).run(s) = (Ok(f), a),
+    ): from_object(vm, host, sym, p, read).run(s) = both_versions(vm, sym, p, read, f).run(a) {
+        rw(from_object, Eval::bind, base);
+        Refl()
+    }
+
+    theorem after_new<S>(
+        vm: Calls<S>, sym: ℕ, p: NumericText::Policy, read: VersionField → Eval<S, Value>, a, b: S, f: EventFlags,
+        x: Value,
+        get: read(GetNewVersion).run(a) = (Ok(x), b),
+    ): both_versions(vm, sym, p, read, f).run(a) =
+        new_version_input(vm, sym, p, x).bind(λ n => version_tail(vm, sym, p, read, f, n)).run(b)
+    {
+        rw(both_versions, Eval::bind, get);
+        Refl()
+    }
+
+    theorem before_old<S>(
+        vm: Calls<S>, host: Host, sym: ℕ, p: NumericText::Policy, read: VersionField → Eval<S, Value>, s, a, b, c: S,
+        f: EventFlags, v, e: Value,
+        base: event_flags(host, read).run(s) = (Ok(f), a),
+        first: read(GetNewVersion).run(a) = (Ok(v), b),
+        fail: new_version_input(vm, sym, p, v).run(b) = (Err(e), c),
+    ): from_object(vm, host, sym, p, read).run(s) = (Err(e), c) {
+        rw(after_flags(vm, host, sym, p, read, s, a, f, base), after_new(vm, sym, p, read, a, b, f, v, first),
+            Eval::bind, fail);
+        Refl()
+    }
+
+    theorem converted<S>(
+        vm: Calls<S>, host: Host, sym: ℕ, p: NumericText::Policy, read: VersionField → Eval<S, Value>,
+        s, a, b, c, d, last: S, f: EventFlags, x, y: Value, newer: Option<ℤ>, older: ℤ,
+        base: event_flags(host, read).run(s) = (Ok(f), a),
+        first: read(GetNewVersion).run(a) = (Ok(x), b),
+        coerce: new_version_input(vm, sym, p, x).run(b) = (Ok(newer), c),
+        second: read(GetOldVersion).run(c) = (Ok(y), d),
+        old: old_version_input(vm, sym, p, y).run(d) = (Ok(older), last),
+    ): from_object(vm, host, sym, p, read).run(s) = (Ok(VersionEvent::mk(f, newer, older)), last) {
+        rw(after_flags(vm, host, sym, p, read, s, a, f, base), after_new(vm, sym, p, read, a, b, f, x, first),
+            Eval::bind, coerce);
+        have r: version_tail(vm, sym, p, read, f, newer).run(c) =
+            old_version_input(vm, sym, p, y).bind(λ z => Eval::pure(VersionEvent::mk(f, newer, z))).run(d) := {
+                rw(version_tail, Eval::bind, second);
+                Refl()
+            };
+        r.trans(Eval::bind_ok(old, λ z => Eval::pure(VersionEvent::mk(f, newer, z))))
+    }
+}

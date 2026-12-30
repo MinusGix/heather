@@ -1,0 +1,59 @@
+// Rather than expanding 64-bit arithmetic, count steps from 2^64.
+// The exact distance is the input magnitude rounded to a multiple of
+// 2048. This includes either parity of tie, even at the binade boundary.
+import self::idl_upper_half;
+import self::integer_band;
+
+namespace VersionEvent {
+    fn from_top(d: ℕ) → ℕ { IntegerGrid::key(11, 2 ^ 53) - d }
+
+    priv theorem cells(j, h, p: ℕ, twice: h + h = p, small: j < h):
+        h <= p - Succ(j) ∧ p - Succ(j) < p ∧ p - Succ(j) + Succ(j) = p
+    {
+        ⟨by omega, by omega, by omega⟩
+    }
+
+    priv theorem entire(
+        m, j, t, r, k, p, gap: ℕ,
+        sum: m + Succ(j) = p,
+        rev: t + r = gap,
+        split: j * gap + r = k,
+    ): m * gap + t + k = p * gap {
+        rw(-sum, add_mul_distr, mul_succ_left);
+        by omega
+    }
+
+    priv theorem offset(a, x, y, p: ℕ, sum: x + y = p): a + x = a + p - y { by omega }
+
+    priv theorem complement(m, j, t, r: ℕ, sum: m + Succ(j) = 2 ^ 53, rev: t + r = 2 ^ 11):
+        IntegerGrid::key(11, IntegerGrid::nearest(11, m, t)) = from_top(IntegerGrid::nearest(11, j, r))
+    {
+        have e: Nat::Even(m + Succ(j)) := { rw(sum); even_pow_two(52) };
+        have eq := IntegerGrid::mirror(11, m, j, t, r, e, rev);
+        offset(_, _, _, _, eq.trans(sum))
+    }
+
+    theorem distance(
+        x: JSNumber, i, j, r: ℕ,
+        trunc: JSWord::integer(x) = NegSucc(i),
+        small: j < 2 ^ 52,
+        split: j * 2 ^ 11 + r = Succ(i),
+        last: r <= 2 ^ 11,
+    ):
+        let a := from_top(IntegerGrid::nearest(11, j, r));
+        reread(x) = result(a, after(a, Succ(i)))
+    {
+        let m := 2 ^ 53 - Succ(j);
+        let t := 2 ^ 11 - r;
+        have bounds := cells(j, 2 ^ 52, 2 ^ 53, pow_two_succ_add(52).symm, small);
+        have rev := sub_add_cancel(r, 2 ^ 11, last);
+        have sum := bounds.right.right;
+        have total := entire(m, j, t, r, _, _, _, sum, rev, split).trans(pow_add(2, 53, 11).symm);
+        have p := mul_pos(m, 2 ^ 11, lt_of_lt_of_le(pow_two_pos(52), bounds.left), pow_two_pos(11));
+        have first := negative(x, i, _, trunc, lt_of_lt_of_le(p, le_add_l(_, _)), total);
+        apply again(x, i, _, trunc);
+        rw(first, IntegerGrid::rounded(11, m, t, by decide, bounds.left, bounds.right.left, sub_le(_, _)),
+            complement(m, j, t, r, sum, rev));
+        Refl()
+    }
+}

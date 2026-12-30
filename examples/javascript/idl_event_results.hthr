@@ -1,0 +1,55 @@
+// Read the two attributes, then construct a second event from the first
+// oldVersion. The sign of zero matters and null differs from numeric NaN.
+import self::idl_event_versions;
+import self::binary64_total;
+
+namespace VersionEvent {
+    struct Pair {
+        older: Option<ℕ>,
+        newer: Option<Option<ℕ>>,
+    }
+
+    generate decidable_eq(Pair);
+
+    fn read_new(v: Value) → Option<Option<ℕ>> {
+        match v {
+            Number(n) => Some(NumberBits::code(n)),
+            _ => None,
+        }
+    }
+
+    fn read_pair(n: JSNumber) → Pair {
+        let e := record(n, Some(n));
+        Pair::mk(NumberBits::code(e.old_version_value()), read_new(e.new_version_value()))
+    }
+
+    fn pair(key: Option<ℕ>) → Pair { Pair::mk(key, Some(key)) }
+
+    theorem paired(n: JSNumber): read_pair(n) = pair(NumberBits::code(old(n))) { rw(read_pair, both); Refl() }
+
+    fn reread(n: JSNumber) → Pair × Pair {
+        (read_pair(n), read_pair(record(n, Some(n)).old_version_value()))
+    }
+
+    fn sample(s: Bool, m: ℕ) → Pair × Pair { reread(NumberBits::number(s, m)) }
+
+    fn result(a, b: ℕ) → Pair × Pair { (pair(Some(a)), pair(Some(b))) }
+
+    theorem output(
+        n: JSNumber, a, b: ℕ,
+        first: NumberBits::code(old(n)) = Some(a),
+        second: NumberBits::code(old(old(n))) = Some(b),
+    ): reread(n) = result(a, b) {
+        have eq: record(n, Some(n)).old_version_value() = old(n) := Refl();
+        rw(reread, eq, paired(n), paired(old(n)), first, second);
+        Refl()
+    }
+
+    theorem repeat(
+        n: JSNumber, a: ℕ,
+        first: NumberBits::code(old(n)) = Some(a),
+        stable: old(old(n)) = old(n),
+    ): reread(n) = result(a, a) {
+        output(n, a, a, first, { rw(stable); first })
+    }
+}

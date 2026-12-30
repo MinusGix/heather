@@ -1,0 +1,137 @@
+// Getter and @@toPrimitive hooks for a version-event constructor.
+// Read of oldVersion observes a mutation made by the newVersion hook.
+// If it still sees the original Symbol, ToNumber throws instead.
+import self::web_versions;
+
+namespace VersionTrial {
+    inductive Case {
+        Update,
+        Missing,
+        NullNew,
+        StopGet,
+        StopConvert,
+        NewBigInt,
+        NewSymbol,
+        StopOld,
+        OldBigInt,
+    }
+
+    inductive Step {
+        Bubbles,
+        Cancelable,
+        Composed,
+        GetNew,
+        ConvertNew,
+        GetOld,
+        ConvertOld,
+        InvalidStep,
+    }
+
+    struct State {
+        steps: List<Step>,
+        current: Value,
+        last: Option<Allocation>,
+    }
+
+    fn start → State { State::mk([], Symbol(1), None) }
+
+    fn log(s: State, step: Step) → State { s with { steps = s.steps ++ [step] } }
+
+    fn say(step: Step, answer: Result<Value, Value>) → Eval<State, Value> {
+        Eval::mk(λ s => (answer, log(s, step)))
+    }
+
+    fn read(c: Case, field: VersionField) → Eval<State, Value> {
+        match field {
+            GetBubbles => say(Bubbles, Ok(Boolean(true))),
+            GetCancelable => say(Cancelable, Ok(Boolean(false))),
+            GetComposed => say(Composed, Ok(Boolean(true))),
+            GetNewVersion => say(GetNew, match c {
+                Missing => Ok(Undefined),
+                NullNew => Ok(Null),
+                StopGet => Err(Object(4)),
+                _ => Ok(Object(0)),
+            }),
+            GetOldVersion => say(GetOld, match c {
+                Missing => Ok(Undefined),
+                StopOld => Err(Object(4)),
+                _ => Ok(Object(1)),
+            }),
+        }
+    }
+
+    fn invalid → Eval<State, Value> { say(InvalidStep, Err(Undefined)) }
+
+    // The two argument objects are 0 and 1, their functions are 2 and 3.
+    fn method(id: ℕ, k: PropertyKey, receiver: Value) → Eval<State, Value> {
+        if k ≠ SymbolKey(0) {
+            return invalid;
+        }
+        if receiver ≠ Object(id) {
+            return invalid;
+        }
+        if id < 2 { Eval::pure(Object(2 + id)) } else { invalid }
+    }
+
+    fn invoke(c: Case, id: ℕ, receiver: Value, args: List<Value>) → Eval<State, Value> {
+        if args ≠ [Str(JSString::ascii("number"))] {
+            return invalid;
+        }
+        if id == 2 {
+            if receiver ≠ Object(0) {
+                return invalid;
+            }
+            let value := Number(JSNumber::zero(false));
+            let answer := match c {
+                StopConvert => Err(Object(4)),
+                NewBigInt => Ok(BigInt(1)),
+                NewSymbol => Ok(Symbol(2)),
+                _ => Ok(value),
+            };
+            return Eval::mk(λ (s: State) => (answer, log(s with { current = value }, ConvertNew)));
+        }
+        if receiver ≠ Object(1) {
+            return invalid;
+        }
+        Eval::mk(λ s => (
+            Ok(match c {
+                OldBigInt => BigInt(1),
+                _ => s.current,
+            }),
+            log(s, ConvertOld),
+        ))
+    }
+
+    fn runtime(base: PropertyOps<State>, c: Case) → Calls<State> {
+        let ops := base with {
+            allocate = λ kind s => (5, s with { last = Some(kind) }),
+            get = method,
+        };
+        Calls::mk(ops, λ i => i == 2 || i == 3, λ i _ => invoke(c, i))
+    }
+
+    inductive End {
+        Returned,
+        Stopped,
+        Raised(kind: Allocation),
+        Invalid,
+    }
+
+    fn result(answer: Result<VersionEvent, Value>, last: Option<Allocation>) → End {
+        match answer {
+            Ok(_) => Returned,
+            Err(Object(4)) => Stopped,
+            Err(Object(5)) => match last {
+                Some(k) => Raised(k),
+                _ => Invalid,
+            },
+            _ => Invalid,
+        }
+    }
+
+    fn observe(base: PropertyOps<State>, p: NumericText::Policy, c: Case) → End × List<Step> {
+        let vm := runtime(base, c);
+        let (answer, state) := VersionEvent::from_object(vm, Standard, 0, p, read(c)).run(start);
+        (result(answer, state.last), state.steps)
+    }
+}

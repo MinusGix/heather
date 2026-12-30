@@ -1,0 +1,211 @@
+{
+  "webidl": {
+    "source": "https://github.com/whatwg/webidl/blob/fac975b6f6c86c94723696d68ab12e367d42091b/index.bs",
+    "sha256": "8674b86b9f0e04b8c374f9cba9cc7f109b1580aa82ef9cab6fbb634778ecb812",
+    "facts": {
+      "js-to-dictionary": {
+        "lines": [
+          8022,
+          8050
+        ],
+        "steps": {
+          "1": "If |jsDict| [=is not an Object=] and |jsDict| is neither undefined nor null, then [=JavaScript/throw=] a {{TypeError}}.",
+          "2": "Let |idlDict| be an empty [=ordered map=], representing a dictionary of type |D|.",
+          "3": "Let |dictionaries| be a list consisting of |D| and all of |D|'s [=inherited dictionaries=], in order from least to most derived.",
+          "4": "For each dictionary |dictionary| in |dictionaries|, in order:",
+          "4.1": "For each dictionary member |member| declared on |dictionary|, in lexicographical order:",
+          "4.1.1": "Let |key| be the [=identifier=] of |member|.",
+          "4.1.2": "If |jsDict| is either undefined or null, then:",
+          "4.1.2.1": "Let |jsMemberValue| be undefined.",
+          "4.1.3": "Otherwise,",
+          "4.1.3.1": "Let |jsMemberValue| be [=?=] Get(|jsDict|, |key|).",
+          "4.1.4": "If |jsMemberValue| is not undefined, then:",
+          "4.1.4.1": "Let |idlMemberValue| be the result of [=converted to an IDL value|converting=] |jsMemberValue| to an IDL value whose type is the type |member| is declared to be of.",
+          "4.1.4.2": "[=map/Set=] |idlDict|[|key|] to |idlMemberValue|.",
+          "4.1.5": "Otherwise, if |jsMemberValue| is undefined but |member| has a [=dictionary member/default value=], then:",
+          "4.1.5.1": "Let |idlMemberValue| be |member|'s default value.",
+          "4.1.5.2": "[=map/Set=] |idlDict|[|key|] to |idlMemberValue|.",
+          "4.1.6": "Otherwise, if |jsMemberValue| is undefined and |member| is [=dictionary member/required=], then throw a {{TypeError}}.",
+          "5": "Return |idlDict|."
+        }
+      },
+      "js-to-boolean": {
+        "lines": [
+          7392,
+          7402
+        ],
+        "steps": {
+          "1": "Let |x| be the result of computing ToBoolean(|V|).",
+          "2": "Return the IDL {{boolean}} value that is the one that represents the same truth value as the JavaScript Boolean value |x|."
+        }
+      },
+      "js-to-nullable": {
+        "lines": [
+          8146,
+          8171
+        ],
+        "steps": {
+          "1": "If |V| [=is not an Object=], and the conversion to an IDL value is being performed due to |V| being assigned to an [=attribute=] whose type is a [=nullable type|nullable=] [=callback function=] that is annotated with [{{LegacyTreatNonObjectAsNull}}], then return the IDL [=nullable type=] |T|? value null.",
+          "2": "Otherwise, if |V| is undefined, and |T| [=includes undefined=], return the unique {{undefined}} value.",
+          "3": "Otherwise, if |V| is null or undefined, then return the IDL [=nullable type=] |T|? value null.",
+          "4": "Otherwise, return the result of [=converted to an IDL value|converting=] |V| using the rules for the [=nullable types/inner type|inner IDL type=] T."
+        }
+      },
+      "nullable-to-js": {
+        "lines": [
+          8173,
+          8186
+        ],
+        "steps": {
+          "1": "If the IDL [=nullable type=] |T|? value is null, then the JavaScript value is null.",
+          "2": "Otherwise, the JavaScript value is the result of [=converted to a JavaScript value|converting=] the IDL [=nullable type=] value to the [=nullable types/inner type|inner IDL type=] |T|."
+        }
+      }
+    }
+  },
+  "dom": {
+    "source": "https://github.com/whatwg/dom/blob/b86566b9cb3a6bd21feaf0ebc9e8c61a78f68111/dom.bs",
+    "sha256": "127067654c309425812725476232d14aeb7686304aacd13210fd6f5708a584bb",
+    "facts": {
+      "event": {
+        "lines": [
+          432,
+          462
+        ],
+        "booleans": [
+          "bubbles",
+          "cancelable",
+          "defaultPrevented",
+          "composed"
+        ],
+        "getterLines": [
+          755,
+          757
+        ],
+        "getters": "bubbles and cancelable attributes must return the values they were initialized to."
+      },
+      "EventInit": {
+        "lines": [
+          465,
+          468
+        ],
+        "members": [
+          {
+            "type": "boolean",
+            "name": "bubbles",
+            "default": "false"
+          },
+          {
+            "type": "boolean",
+            "name": "cancelable",
+            "default": "false"
+          },
+          {
+            "type": "boolean",
+            "name": "composed",
+            "default": "false"
+          }
+        ]
+      },
+      "scope": {
+        "lines": [
+          919,
+          923
+        ],
+        "text": "When a constructor of the {{Event}} interface, or of an interface that inherits from the {{Event}} interface, is invoked, these steps must be run, given the arguments type and eventInitDict:"
+      },
+      "extensions": {
+        "lines": [
+          910,
+          913
+        ],
+        "text": "Specifications may define event constructing steps for all or some events. The algorithm is passed event (an event) and eventInitDict (an {{EventInit}}) as indicated in the inner event creation steps."
+      },
+      "construct": {
+        "lines": [
+          919,
+          931
+        ],
+        "steps": {
+          "1": "Let event be the result of running the inner event creation steps with this interface, null, now, and eventInitDict.",
+          "2": "Initialize event's {{Event/type}} attribute to type.",
+          "3": "Return event."
+        }
+      },
+      "initialize": {
+        "lines": [
+          971,
+          997
+        ],
+        "steps": {
+          "1": "Let event be the result of creating a new object using eventInterface. If realm is non-null, then use that realm; otherwise, use the default behavior defined in Web IDL. As of the time of this writing Web IDL does not yet define any default behavior; see whatwg/webidl#135.",
+          "2": "Set event's initialized flag.",
+          "3": "Initialize event's {{Event/timeStamp}} attribute to the relative high resolution coarse time given time and event's relevant global object.",
+          "4": "For each member → value of dictionary: if event has an attribute whose identifier is member, then initialize that attribute to value.",
+          "5": "Run the event constructing steps with event and dictionary.",
+          "6": "Return event."
+        }
+      }
+    }
+  },
+  "indexeddb": {
+    "source": "https://github.com/w3c/IndexedDB/blob/f9f83f196f8501429282ff1747ebcbe35d41381a/index.bs",
+    "sha256": "98ca68a462e3ae8b0eab7355e8286cfbf56ed55598adf33619caf5e29b270547",
+    "facts": {
+      "fire": {
+        "lines": [
+          2153,
+          2166
+        ],
+        "step": 3,
+        "bubbles": false,
+        "cancelable": false
+      },
+      "lines": [
+        2132,
+        2142
+      ],
+      "attributes": [
+        {
+          "type": "unsigned long long",
+          "name": "oldVersion"
+        },
+        {
+          "type": "unsigned long long?",
+          "name": "newVersion"
+        }
+      ],
+      "members": [
+        {
+          "type": "unsigned long long",
+          "name": "oldVersion",
+          "default": "0"
+        },
+        {
+          "type": "unsigned long long?",
+          "name": "newVersion",
+          "default": "null"
+        }
+      ],
+      "getters": {
+        "oldVersion": {
+          "lines": [
+            2144,
+            2144
+          ],
+          "returns": "oldVersion"
+        },
+        "newVersion": {
+          "lines": [
+            2147,
+            2147
+          ],
+          "returns": "newVersion"
+        }
+      },
+      "constructingSteps": [],
+      "constructor": "DOM#constructing-events",
+      "constructorLine": 2149
+    }
+  }
+}

@@ -1,0 +1,79 @@
+// Connect the five-field interface to Web IDL's Get calls. All reads
+// have the same receiver. These equalities also hold for throwing getters.
+import self::idl_indexeddb;
+
+namespace VersionEvent {
+    priv fn flags<S>(host: Host, b, c, z: Eval<S, Value>) → Eval<S, EventFlags> {
+        let bubbles := flag(host, (<- b));
+        let cancelable := flag(host, (<- c));
+        let composed := flag(host, (<- z));
+        Eval::pure(EventFlags::mk(bubbles, cancelable, composed))
+    }
+
+    priv fn evaluate<S>(
+        vm: Calls<S>,
+        sym: ℕ,
+        p: NumericText::Policy,
+        fs: Eval<S, EventFlags>,
+        n, o: Eval<S, Value>,
+    ) → Eval<S, VersionEvent> {
+        let base <- fs;
+        let newer <- new_version_input(vm, sym, p, (<- n));
+        let older <- old_version_input(vm, sym, p, (<- o));
+        Eval::pure(VersionEvent::mk(base, newer, older))
+    }
+
+    priv theorem projected<S>(
+        vm: Calls<S>, host: Host, sym: ℕ, p: NumericText::Policy, read: VersionField → Eval<S, Value>,
+    ):
+        from_object(vm, host, sym, p, read) =
+        evaluate(vm, sym, p, flags(host, read(GetBubbles), read(GetCancelable), read(GetComposed)),
+            read(GetNewVersion), read(GetOldVersion))
+    {
+        Refl()
+    }
+
+    fn name_bubbles → JSString { JSString::ascii("bubbles") }
+
+    fn name_cancelable → JSString { JSString::ascii("cancelable") }
+
+    fn name_composed → JSString { JSString::ascii("composed") }
+
+    fn name_new_version → JSString { JSString::ascii("newVersion") }
+
+    fn name_old_version → JSString { JSString::ascii("oldVersion") }
+
+    fn get<S>(vm: Calls<S>, id: ℕ, name: JSString) → Eval<S, Value> {
+        vm.ops.get(id, StringKey(name), Object(id))
+    }
+
+    theorem same_input<S>(
+        vm: Calls<S>, host: Host, sym: ℕ, p: NumericText::Policy, a, d: VersionField → Eval<S, Value>,
+        b: a(GetBubbles) = d(GetBubbles),
+        c: a(GetCancelable) = d(GetCancelable),
+        z: a(GetComposed) = d(GetComposed),
+        n: a(GetNewVersion) = d(GetNewVersion),
+        o: a(GetOldVersion) = d(GetOldVersion),
+    ): from_object(vm, host, sym, p, a) = from_object(vm, host, sym, p, d) {
+        rw(projected(vm, host, sym, p, a), b, c, z, n, o);
+        projected(vm, host, sym, p, d).symm
+    }
+
+    theorem via_get<S>(
+        vm: Calls<S>, host: Host, sym: ℕ, p: NumericText::Policy, id: ℕ, read: VersionField → Eval<S, Value>,
+        b: get(vm, id, name_bubbles) = read(GetBubbles),
+        c: get(vm, id, name_cancelable) = read(GetCancelable),
+        z: get(vm, id, name_composed) = read(GetComposed),
+        n: get(vm, id, name_new_version) = read(GetNewVersion),
+        o: get(vm, id, name_old_version) = read(GetOldVersion),
+    ): dictionary(vm, host, sym, p, Object(id)) = from_object(vm, host, sym, p, read) {
+        same_input(vm, host, sym, p, λ k => vm.ops.get_object(id, k.key()), read, b, c, z, n, o)
+    }
+
+    theorem empty<S>(vm: Calls<S>, host: Host, sym: ℕ, p: NumericText::Policy):
+        dictionary(vm, host, sym, p, Undefined) = Eval::pure(defaults)
+            ∧ dictionary(vm, host, sym, p, Null) = Eval::pure(defaults)
+    {
+        ⟨Refl(), Refl()⟩
+    }
+}

@@ -154,6 +154,8 @@ The four [indexed reads](../scripts/ecma-import/compare-access.py) have 586 chec
 
 [Web IDL integers](../docs/library/javascript-web-integers.md) adds eight integer types in both directions, `IntegerPart` and `ConvertToInt`. `IDLSpan::count` enumerates the 10 × 2⁵² + 2⁴² binary64 values where an ordinary unsigned long long changes its returned Number on a second trip. `IDLInteger::loss` characterizes changes to the integer itself. All six narrow conversions and clamped octets agree with the generated ECMA-262 operations through coercion and abrupt completion. The first run after updating master exposed [[partial-check-receipt]], fixed in `c3066e601`.
 
+[The version change constructor](../docs/library/javascript-web-integers.md#which-version-is-read-first) follows the inherited dictionary through Web IDL, DOM and IndexedDB. `VersionEvent::distance` predicts both version getters on both trips. Chromium 156 and Firefox 153 matched all 72 numeric probes and nine conversion traces. Both returned false for `bubbles` and `cancelable` on all eight constructor inputs, differing from `flag_readback` on six. Each passed the separate WPT for events from database operations.
+
 ## Remaining
 The caller supplies decimal formatting outside the index specialization, function bodies, the private environment chain, non-object environments, and allocation outside the ordinary creation path. There is no JavaScript source parser. Iteration can diverge through repeated calls. Divergence inside any one call is still out of scope. Account for any prose left unresolved by a source parser.
 

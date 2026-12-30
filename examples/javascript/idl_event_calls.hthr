@@ -1,0 +1,65 @@
+// Relate the two Web IDL members to the actual ToNumber runs, retaining
+// a possible throw and the state produced by an object conversion.
+import self::idl_indexeddb;
+import self::idl_readback;
+
+namespace VersionEvent {
+    theorem store_ok<S>(
+        vm: Calls<S>, sym: ℕ, p: NumericText::Policy, x: Value, s, t: S, n: JSNumber,
+        done: vm.to_number(sym, p, x).run(s) = (Ok(n), t),
+    ): vm.web_integer(sym, p, IDLUnsignedLongLong, Wrap, x).run(s) =
+        (Ok(IDLUnsignedLongLong.store(n)), t)
+    {
+        rw(Calls::web_integer, Eval::bind, done, IDLInteger::wrapping);
+        Refl()
+    }
+
+    theorem newer<S>(
+        vm: Calls<S>, sym: ℕ, p: NumericText::Policy, x: Value, s, t: S, n: JSNumber,
+        defined: ¬(x = Undefined), present: ¬(x = Null),
+        done: vm.to_number(sym, p, x).run(s) = (Ok(n), t),
+    ): new_version_input(vm, sym, p, x).run(s) = (Ok(Some(IDLUnsignedLongLong.store(n))), t) {
+        have eq: new_version_input(vm, sym, p, x) =
+            vm.web_integer(sym, p, IDLUnsignedLongLong, Wrap, x).map(λ z => Some(z)) := match x {
+                Undefined => false_elim(defined(Refl())),
+                Null => false_elim(present(Refl())),
+                _ => Refl(),
+            };
+        rw(eq, Eval::map, Eval::bind, store_ok(vm, sym, p, x, s, t, n, done));
+        Refl()
+    }
+
+    theorem older<S>(
+        vm: Calls<S>, sym: ℕ, p: NumericText::Policy, x: Value, s, t: S, n: JSNumber,
+        defined: ¬(x = Undefined),
+        done: vm.to_number(sym, p, x).run(s) = (Ok(n), t),
+    ): old_version_input(vm, sym, p, x).run(s) = (Ok(IDLUnsignedLongLong.store(n)), t) {
+        have eq: old_version_input(vm, sym, p, x) = vm.web_integer(sym, p, IDLUnsignedLongLong, Wrap, x) :=
+            match x {
+                Undefined => false_elim(defined(Refl())),
+                _ => Refl(),
+            };
+        rw(eq);
+        store_ok(vm, sym, p, x, s, t, n, done)
+    }
+
+    theorem throwing<S>(
+        vm: Calls<S>, host: Host, sym: ℕ, p: NumericText::Policy, read: VersionField → Eval<S, Value>, s, a, b, c: S,
+        f: EventFlags, v, e: Value,
+        base: event_flags(host, read).run(s) = (Ok(f), a),
+        first: read(GetNewVersion).run(a) = (Ok(v), b),
+        fail: vm.to_number(sym, p, v).run(b) = (Err(e), c),
+    ): from_object(vm, host, sym, p, read).run(s) = (Err(e), c) {
+        apply before_old(vm, host, sym, p, read, s, a, b, c, f, v, e, base, first);
+        have boom := IDLInteger::thrown(vm, sym, p, IDLUnsignedLongLong, Wrap, v, e, b, c, fail);
+        have bad: vm.web_integer(sym, p, IDLUnsignedLongLong, Wrap, v).map(λ z => Some(z)).run(b) = (Err(e), c) := {
+            rw(Eval::map, Eval::bind, boom);
+            Refl()
+        };
+        match v {
+            Undefined => false_elim(by ground(fail, Calls::to_number, Eval::pure)),
+            Null => false_elim(by ground(fail, Calls::to_number, Eval::pure)),
+            _ => bad,
+        }
+    }
+}

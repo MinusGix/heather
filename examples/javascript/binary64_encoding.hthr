@@ -1,0 +1,84 @@
+// JS identifies all NaN signs and payloads. For every other binary64
+// pattern keep the sign bit and the remaining 63 bits exactly.
+import self::float_encoding;
+
+namespace NumberBits {
+    fn edge → ℕ { FloatIndex::end(binary64) }
+
+    fn parts(n: JSNumber) → Option<Bool × ℕ> {
+        match n {
+            NaN(_) => None,
+            Inf(s, _) => Some((s, edge)),
+            FFin(f) => Some((f.sign, FloatIndex::slot(binary64, f))),
+        }
+    }
+
+    fn number(s: Bool, m: ℕ) → JSNumber {
+        if h: m < edge {
+            FFin(FloatIndex::decode(binary64, s, m, Refl(), h))
+        } else {
+            if m = edge { Inf(s, ()) } else { JSNumber::nan }
+        }
+    }
+
+    theorem normal_or_subnormal(s: Bool, m: ℕ, h: m < edge):
+        number(s, m) = FFin(FloatIndex::decode(binary64, s, m, Refl(), h))
+    {
+        rw(number);
+        if b: m < edge {
+            cong_fn(λ v => FFin(FloatIndex::decode(binary64, s, m, Refl(), v)), le_unique(_, _, b, h))
+        } else {
+            false_elim(b(h))
+        }
+    }
+
+    theorem finite(s: Bool, m: ℕ, h: m < edge): parts(number(s, m)) = Some((s, m)) {
+        have v := FloatIndex::fields(binary64, s, m, Refl(), h);
+        rw(normal_or_subnormal(s, m, h), parts, v.left, v.right);
+        Refl()
+    }
+
+    priv theorem special(s: Bool, m: ℕ, h: m = edge): number(s, m) = Inf(s, ()) {
+        rw(number);
+        if b: m < edge {
+            false_elim(lt_irrefl(_, { rw(h) in b; b }))
+        } else {
+            if e: m = edge { Refl() } else { false_elim(e(h)) }
+        }
+    }
+
+    theorem infinity(s: Bool): number(s, edge) = Inf(s, ()) { special(s, _, Refl()) }
+
+    theorem payload(s: Bool, m: ℕ, h: edge < m): number(s, m) = JSNumber::nan {
+        have low: ¬(m < edge) := λ l => lt_irrefl(_, lt_trans(h, l));
+        have diff: ¬(m = edge) := λ eq => { rw(eq) in h; lt_irrefl(_, h) };
+        rw(number);
+        if b: m < edge {
+            false_elim(low(b))
+        } else {
+            if e: m = edge { false_elim(diff(e)) } else { Refl() }
+        }
+    }
+
+    fn from_parts(p: Option<Bool × ℕ>) → JSNumber {
+        match p {
+            None => JSNumber::nan,
+            Some(a) => number(a.fst, a.snd),
+        }
+    }
+
+    theorem restore(n: JSNumber): from_parts(parts(n)) = n {
+        match n {
+            NaN(()) => Refl(),
+            Inf(s, ()) => infinity(s),
+            FFin(f) => {
+                rw(parts, from_parts, normal_or_subnormal(_, _, FloatIndex::bounded(binary64, f)));
+                cong_fn(FFin, FloatIndex::inverse(binary64, f, Refl()))
+            },
+        }
+    }
+
+    theorem equal(x, y: JSNumber): parts(x) = parts(y) ↔ x = y {
+        ⟨λ h => restore(x).symm.trans(cong_fn(from_parts, h)).trans(restore(y)), λ e => cong_fn(parts, e)⟩
+    }
+}

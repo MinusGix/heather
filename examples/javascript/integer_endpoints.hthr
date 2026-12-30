@@ -1,0 +1,56 @@
+// At exponent k the exact multiples m * 2^k are indexed by m.
+// Include m = 2^53, whose significand wraps at the next exponent.
+// This makes the bit index linear through the upper endpoint.
+import self::binary64_total;
+import self::binary_spacing;
+import std::num::pow2;
+
+namespace IntegerGrid {
+    fn key(k, m: ℕ) → ℕ { (1074 + k) * fhalf(binary64) + m }
+
+    struct Point(k, m: ℕ) {
+        f: Finite(binary64),
+        value: fval(binary64, f) ≈ Rat::of_nat(m * 2 ^ k),
+        even: Nat::Even(m) → Finite::Even(binary64, f),
+        code: NumberBits::code(FFin(f)) = Some(key(k, m)),
+    }
+
+    theorem enough(F: Format, m: ℕ, full: F.cut = 0, h: m < ftop(F)): m <= max_mag(F) { rw(max_mag, full); by omega }
+
+    fn normal(k, m: ℕ, room: 1074 + k <= binary64.span, lo: 2 ^ 52 <= m, hi: m < 2 ^ 53) → Point(k, m) {
+        let f := JSNumber::normal(binary64, false, m, 1074 + k, lo, enough(binary64, m, Refl(), hi), room);
+        Point::mk(f, SafeInteger::shifted(f, k, Refl(), Refl()), λ ok => ok, Refl())
+    }
+
+    priv theorem twice(k: ℕ): 2 ^ 52 * 2 ^ Succ(k) = 2 ^ 53 * 2 ^ k {
+        have eq: 52 + Succ(k) = 53 + k := by omega;
+        rw(-pow_add, eq, pow_add);
+        Refl()
+    }
+
+    priv theorem advance(e, h: ℕ): Succ(e) * h + h = e * h + (h + h) { rw(mul_succ_left); by omega }
+
+    priv theorem boundary(k: ℕ): key(Succ(k), 2 ^ 52) = key(k, 2 ^ 53) {
+        have e: 1074 + Succ(k) = Succ(1074 + k) := by omega;
+        have t: 2 ^ 53 = 2 ^ 52 + 2 ^ 52 := pow_two_succ_add(52);
+        rw(key, e, t);
+        advance(_, _)
+    }
+
+    fn upper(k: ℕ, room: 1074 + Succ(k) <= binary64.span) → Point(k, 2 ^ 53) {
+        let w := normal(Succ(k), 2 ^ 52, room, le_refl(_), Nat::pow_two_lt_mono(52, 53, by omega));
+        have val := w.value;
+        rw(twice) in val;
+        Point::mk(w.f, val, λ _ => w.even(even_pow_two(51)), w.code.trans(cong_fn(Some, boundary(k))))
+    }
+
+    fn endpoint(k, m: ℕ, room: 1074 + Succ(k) <= binary64.span, lo: 2 ^ 52 <= m, hi: m <= 2 ^ 53) → Point(k, m) {
+        if lt: m < 2 ^ 53 {
+            normal(k, m, by omega, lo, lt)
+        } else {
+            have eq := le_antisym(hi, le_of_not_lt(_, _, lt));
+            rw(eq);
+            upper(k, room)
+        }
+    }
+}

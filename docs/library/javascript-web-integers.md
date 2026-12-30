@@ -134,3 +134,114 @@ offline. The second also checks the bytes of the full source. Add
 change the sign boundary, reject a valid endpoint, round a tie the
 other way and allocate the wrong error. Each edit is well typed and
 breaks a corresponding proof.
+
+## Which version is read first?
+
+`IDBVersionChangeEventInit` declares `oldVersion` before `newVersion`.
+Try swapping them in this example. What matters is the order in which
+Web IDL visits the members.
+
+```js
+let current = Symbol()
+let init = {
+    get oldVersion() { return current },
+    newVersion: { valueOf() { current = 42; return 43 } }
+}
+let event = new IDBVersionChangeEvent("x", init)
+event.oldVersion  // 42
+event.newVersion  // 43
+```
+
+Web IDL visits inherited dictionaries first. At each level it sorts the
+member names, **converting each value before getting the next one**.
+The [generated program](../../examples/javascript/web_versions.hthr)
+therefore reads `bubbles`, `cancelable`, `composed`, `newVersion`, then
+`oldVersion`. Collecting all the values first would try to convert the
+Symbol and throw. A null `newVersion` skips its numeric conversion. This
+also leaves the Symbol in place.
+
+[`VersionEvent::via_get`](../../examples/javascript/idl_binding.hthr)
+connects these reads to `Get` on the original object with the actual
+string keys. [`throwing`](../../examples/javascript/idl_event_calls.hthr)
+shows that if converting `newVersion` throws, its state changes survive
+and `oldVersion` goes unread. [`getter` and `both`](../../examples/javascript/idl_event_versions.hthr)
+relate successful conversions to the two version getters. The scope is
+the initialization dictionary and the resulting attributes for an
+already converted event type. It leaves out allocation of the event,
+realms, timestamps, dispatch and the database itself.
+
+### Predicting the bytes
+
+For a Number that truncates to −k with 1 ≤ k ≤ 2⁶³, round k / 2048
+to the nearest integer d, breaking ties toward even. The first getter
+returns **2⁶⁴ − 2048d**. Its binary64 word is **1087 × 2⁵² − d**.
+Giving this Number to the constructor again returns the same Number
+unless d is zero, in which case the second getter returns +0.
+[`distance`](../../examples/javascript/idl_event_trials.hthr) proves the
+word formula for both attributes on both trips. For example, −3072
+and −5120 are ties on opposite sides of the same even d = 2.
+
+[`IntegerGrid::binade`](../../examples/javascript/integer_word64.hthr)
+computes the word for rounding an integer in a whole exponent block
+using just a quotient and a remainder. It allows the rounding to carry
+into the next block. [`mirror`](../../examples/javascript/integer_band.hthr)
+proves that counting down from the even endpoint preserves the tie rule.
+[`NumberBits::inverse`](../../examples/javascript/binary64_total.hthr)
+recovers every JavaScript Number from its code. Both zeros and both
+infinities have their own codes. NaN has one code, independent of payload.
+
+The [probes](../../scripts/ecma-import/version_probes.py) use 24
+magnitudes n. Each supplies −n, the next Number toward −∞ and the last
+Number before −n − 1 in that direction. A [Heather certificate](../../examples/javascript/idl_event_cases.hthr)
+checks the input bits and the four getter results for each of the 72
+cases. Chromium 156.0.8078.79 and Firefox 153.5.1 agreed with all 72
+and with all nine [conversion traces](../../examples/javascript/idl_event_order.hthr).
+
+### Constructing an event and firing one
+
+```js
+let flags = { bubbles: true, cancelable: true }
+new Event("x", flags).bubbles                  // true in both browsers
+new IDBVersionChangeEvent("x", flags).bubbles  // false in both browsers
+```
+
+[IndexedDB](https://github.com/w3c/IndexedDB/blob/f9f83f196f8501429282ff1747ebcbe35d41381a/index.bs#L2132)
+refers constructors to [DOM](https://github.com/whatwg/dom/blob/b86566b9cb3a6bd21feaf0ebc9e8c61a78f68111/dom.bs#L920).
+DOM initializes matching attributes from the dictionary. Its getters
+for `bubbles` and `cancelable` return those initial values. We assume
+no extra event constructing steps for this interface. IndexedDB
+separately specifies that when **firing** a version change event, both
+attributes are set to false. [`like_firing`](../../examples/javascript/idl_event_flags.hthr)
+shows exactly when the two initializations agree.
+
+For all eight Boolean dictionaries both browsers returned false for
+both attributes on the specialized constructor. That disagrees with
+the model in six cases per browser. The ordinary `Event` control passed
+all eight. `composed` participates in conversion but its getter uses an
+internal flag and is outside the comparison.
+
+Both browsers passed the [pinned IndexedDB Web Platform Test](https://github.com/web-platform-tests/wpt/blob/268d47fe0e5c674060fc32e088cf956d754715b0/IndexedDB/idbversionchangeevent.any.js)
+in Window. It checks event types and versions during database operations.
+It never gives the constructor custom flags.
+
+### Reproducing the comparison
+
+```sh
+scripts/ecma-import/web_versions.py
+scripts/ecma-import/web_versions.py --webidl path/to/webidl/index.bs --dom path/to/dom/dom.bs --indexeddb path/to/IndexedDB/index.bs
+python3 scripts/ecma-import/test.py WebVersions Check.test_version_dictionary_and_getters_need_proofs
+
+npm install --prefix target/ecma/browser --ignore-scripts --save-exact puppeteer-core@26.3.0
+scripts/ecma-import/compare-versions.py --chromium /path/to/chromium --firefox /path/to/firefox --replay
+node scripts/ecma-import/wpt.mjs --indexeddb /path/to/wpt --verify
+node scripts/ecma-import/wpt.mjs --indexeddb /path/to/wpt chrome /path/to/chromium
+node scripts/ecma-import/wpt.mjs --indexeddb /path/to/wpt firefox /path/to/firefox
+```
+
+The [reader](../../scripts/ecma-import/version_reader.py) pins the
+three source files and checks the rules used by the [generator](../../scripts/ecma-import/web_versions.py).
+The first command uses only the [offline projection](../../examples/javascript/web-versions.json).
+The browser comparison uses detached events and exits nonzero on any
+disagreement, including the six above. The WPT runner uses a temporary
+profile and a fresh loopback origin so IndexedDB is available. It closes
+the listener before running the pinned scripts offline.

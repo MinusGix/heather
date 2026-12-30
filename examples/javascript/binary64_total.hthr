@@ -1,0 +1,87 @@
+// Unsigned 64-bit words in network order. Only NaN payloads disappear.
+// A decoder is total on natural numbers so proofs need no range arguments
+// at a call site. Its byte-level clients supply words below 2^64.
+import self::binary64_encoding;
+
+namespace NumberBits {
+    fn sign → ℕ { 2 ^ 63 }
+
+    fn pack(s: Bool, m: ℕ) → ℕ { if s { sign + m } else { m } }
+
+    fn read(w: ℕ) → JSNumber {
+        if w < sign { number(false, w) } else { number(true, w - sign) }
+    }
+
+    fn word(p: Option<Bool × ℕ>) → Option<ℕ> {
+        match p {
+            None => None,
+            Some(a) => Some(pack(a.fst, a.snd)),
+        }
+    }
+
+    fn code(n: JSNumber) → Option<ℕ> { word(parts(n)) }
+
+    theorem room: edge < sign {
+        have lo: 2047 < 2 ^ 11 := by decide;
+        have h := mul_lt_mono_l(fhalf(binary64), 2047, 2 ^ 11, fhalf_pos(binary64), lo);
+        have e: fhalf(binary64) * 2 ^ 11 = sign := pow_add(2, 52, 11).symm;
+        rw(e) in h;
+        have z: edge = fhalf(binary64) * 2047 := mul_comm(_, _);
+        rw(z);
+        h
+    }
+
+    priv theorem split(s: Bool, m, p: ℕ, low: m < p):
+        (if (if s { p + m } else { m }) < p {
+            number(false, if s { p + m } else { m })
+        } else {
+            number(true, (if s { p + m } else { m }) - p)
+        }) = number(s, m)
+    {
+        match s {
+            true => {
+                if bad: p + m < p {
+                    false_elim(lt_irrefl(_, le_trans(bad, le_add_l(p, m))))
+                } else {
+                    cong_fn(λ i => number(true, i), (by omega: p + m - p = m))
+                }
+            },
+            false => if h: m < p { Refl() } else { false_elim(h(low)) },
+        }
+    }
+
+    theorem unpack(s: Bool, m: ℕ, low: m < sign): read(pack(s, m)) = number(s, m) {
+        split(s, m, sign, low)
+    }
+
+    theorem write(s: Bool, m: ℕ, fits: m <= edge): code(number(s, m)) = Some(pack(s, m)) {
+        match lt_trichotomy(m, edge) {
+            Inl(h) => cong_fn(word, finite(s, m, h)),
+            Inr(Inl(e)) => { rw(e, infinity); Refl() },
+            Inr(Inr(gt)) => false_elim(lt_irrefl(_, le_trans(gt, fits))),
+        }
+    }
+
+    fn decode(c: Option<ℕ>) → JSNumber {
+        match c {
+            None => JSNumber::nan,
+            Some(w) => read(w),
+        }
+    }
+
+    theorem inverse(n: JSNumber): decode(code(n)) = n {
+        match n {
+            NaN(()) => Refl(),
+            Inf(s, ()) => unpack(s, edge, room).trans(infinity(s)),
+            FFin(f) => {
+                have h := FloatIndex::bounded(binary64, f);
+                have eq := unpack(f.sign, _, lt_trans(h, room));
+                eq.trans(restore(FFin(f)))
+            },
+        }
+    }
+
+    theorem same(x, y: JSNumber): code(x) = code(y) ↔ x = y {
+        ⟨λ h => inverse(x).symm.trans(cong_fn(decode, h)).trans(inverse(y)), λ e => cong_fn(code, e)⟩
+    }
+}

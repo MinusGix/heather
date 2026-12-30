@@ -45,7 +45,10 @@ The [URL writers](javascript-url-encoding.md) explain why serializing the
 query preserves the list exactly and where opaque paths lose information.
 The [integer conversion example](javascript-web-integers.md) counts the
 binary64 inputs for which feeding a Web IDL getter's result back changes
-the Number. It also detects changes hidden by rounding.
+the Number. It also detects changes hidden by rounding. The
+[IndexedDB constructor](javascript-web-integers.md#which-version-is-read-first)
+connects this conversion to property reads, including a case where
+reading the versions in declaration order would throw.
 Web standards are counted separately from the ECMAScript algorithms.
 For nine read-only operators the importer also generates an expression
 tree, an interpreter and a proof that we can rewrite inside each operator. A small

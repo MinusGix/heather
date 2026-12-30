@@ -1,6 +1,5 @@
-// A binary64 rounding interval with an even left endpoint. The
-// midpoint belongs to that endpoint. Strictly to its right the
-// next value wins, regardless of the parity of its significand.
+// A binary64 rounding interval. In its interior each strict half
+// chooses its nearer endpoint. Only the midpoint needs parity.
 import self::overflow_limit;
 
 namespace IntegerRounding {
@@ -27,12 +26,30 @@ namespace IntegerRounding {
         λ _ => Inl(Order::lt_of_le_of_lt::<Rat>(Rat::field.le_trans(Rat::field.le_of_same(zero), le), room))
     }
 
-    theorem before(
+    priv theorem unique_low(
+        a, b, g: Finite(binary64), q: Rat,
+        step: Next(a, b),
+        l: fval(binary64, a) <= q,
+        mid: q + q < fval(binary64, a) + fval(binary64, b),
+        near: Round::Nearest(binary64, q, g),
+    ): Finite::Same(binary64, g, a) {
+        have best: (fval(binary64, g) - q).abs() <= fdist(binary64, a, q) := near(a);
+        have dist := dist_below(binary64, q, a, l);
+        have above: fval(binary64, a) <= fval(binary64, g) :=
+            by linarith(best, dist, Rat::neg_le_abs(fval(binary64, g) - q));
+        have below: fval(binary64, g) < fval(binary64, b) :=
+            by linarith(best, dist, mid, Rat::le_abs(fval(binary64, g) - q));
+        Rat::field.le_antisymm(Rat::field.le_of_not_lt(λ gt =>
+            Rat::field.not_lt_of_le(step(g, gt), below)), above)
+    }
+
+    theorem lower(
         a, b: Finite(binary64), q: Rat,
         step: Next(a, b),
-        even: Finite::Even(binary64, a), p: 0 <= fval(binary64, a),
+        p: 0 <= fval(binary64, a),
         l: fval(binary64, a) <= q,
         mid: q + q <= fval(binary64, a) + fval(binary64, b),
+        tie: q + q < fval(binary64, a) + fval(binary64, b) ∨ Finite::Even(binary64, a),
     ): RoundsTo(binary64, NearestEven, q, FFin(a)) {
         have best: Round::Nearest(binary64, q, a) := λ g =>
             if order: fval(binary64, a) < fval(binary64, g) {
@@ -42,7 +59,23 @@ namespace IntegerRounding {
                 have back := Rat::field.le_of_not_lt(order);
                 SafeInteger::right(_, _, q, back, by linarith(back, l))
             };
-        ⟨⟨best, λ _ _ => Inr(even)⟩, within(q, b, by linarith(p, l), by linarith(mid, l))⟩
+        ⟨
+            ⟨best, λ g h => match tie {
+                Inl(lt) => Inl(unique_low(a, b, g, q, step, l, lt, h)),
+                Inr(even) => Inr(even),
+            }⟩,
+            within(q, b, by linarith(p, l), by linarith(mid, l)),
+        ⟩
+    }
+
+    theorem before(
+        a, b: Finite(binary64), q: Rat,
+        step: Next(a, b),
+        even: Finite::Even(binary64, a), p: 0 <= fval(binary64, a),
+        l: fval(binary64, a) <= q,
+        mid: q + q <= fval(binary64, a) + fval(binary64, b),
+    ): RoundsTo(binary64, NearestEven, q, FFin(a)) {
+        lower(a, b, q, step, p, l, mid, Inr(even))
     }
 
     priv theorem unique_high(
@@ -61,12 +94,13 @@ namespace IntegerRounding {
         Rat::field.le_antisymm(below, step(g, above))
     }
 
-    theorem after(
+    theorem higher(
         a, b: Finite(binary64), q: Rat,
         step: Next(a, b),
         p: 0 <= fval(binary64, a),
         r: q <= fval(binary64, b),
-        mid: fval(binary64, a) + fval(binary64, b) < q + q,
+        mid: fval(binary64, a) + fval(binary64, b) <= q + q,
+        tie: fval(binary64, a) + fval(binary64, b) < q + q ∨ Finite::Even(binary64, b),
     ): RoundsTo(binary64, NearestEven, q, FFin(b)) {
         have best: Round::Nearest(binary64, q, b) := λ g =>
             if order: fval(binary64, a) < fval(binary64, g) {
@@ -76,7 +110,23 @@ namespace IntegerRounding {
                 have back := Rat::field.le_of_not_lt(order);
                 SafeInteger::right(_, _, q, by linarith(back, mid, r), by linarith(back, mid))
             };
-        ⟨⟨best, λ g h => Inl(unique_high(a, b, g, q, step, r, mid, h))⟩, within(q, b, by linarith(p, mid, r), r)⟩
+        ⟨
+            ⟨best, λ g h => match tie {
+                Inl(lt) => Inl(unique_high(a, b, g, q, step, r, lt, h)),
+                Inr(even) => Inr(even),
+            }⟩,
+            within(q, b, by linarith(p, mid, r), r),
+        ⟩
+    }
+
+    theorem after(
+        a, b: Finite(binary64), q: Rat,
+        step: Next(a, b),
+        p: 0 <= fval(binary64, a),
+        r: q <= fval(binary64, b),
+        mid: fval(binary64, a) + fval(binary64, b) < q + q,
+    ): RoundsTo(binary64, NearestEven, q, FFin(b)) {
+        higher(a, b, q, step, p, r, by linarith(mid), Inl(mid))
     }
 }
 

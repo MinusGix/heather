@@ -1,0 +1,64 @@
+// Nearest-even is symmetric about an even grid point. Reflect the
+// input within one cell, then measure the result from the far end.
+import self::integer_window;
+
+namespace IntegerGrid {
+    priv theorem down_when(k, m, r: ℕ, lt: r + r < 2 ^ k): nearest(k, m, r) = m {
+        rw(nearest);
+        if h: r + r < 2 ^ k { Refl() } else { false_elim(h(lt)) }
+    }
+
+    priv theorem up_when(k, m, r: ℕ, gt: 2 ^ k < r + r): nearest(k, m, r) = Succ(m) {
+        rw(nearest);
+        if h: r + r < 2 ^ k {
+            false_elim(lt_irrefl(_, lt_trans(h, gt)))
+        } else {
+            if p: 2 ^ k < r + r { Refl() } else { false_elim(p(gt)) }
+        }
+    }
+
+    priv theorem tie(k, m, r: ℕ, equal: r + r = 2 ^ k): nearest(k, m, r) = if Nat::Even(m) { m } else { Succ(m) } {
+        rw(nearest);
+        if h: r + r < 2 ^ k {
+            false_elim(lt_irrefl(r + r, by omega))
+        } else {
+            if p: 2 ^ k < r + r { false_elim(lt_irrefl(r + r, by omega)) } else { Refl() }
+        }
+    }
+
+    priv theorem parity(m, j: ℕ, e: Nat::Even(m + Succ(j))):
+        (if Nat::Even(m) { m } else { Succ(m) }) + (if Nat::Even(j) { j } else { Succ(j) }) = m + Succ(j)
+    {
+        if a: Nat::Even(m) {
+            if b: Nat::Even(j) {
+                have both := even_add_even(j, m, b).left(a);
+                have h: m + Succ(j) = Succ(m + j) := by omega;
+                rw(h) in e;
+                false_elim(not_even_succ_of_even(_, both, e))
+            } else {
+                Refl()
+            }
+        } else {
+            have right := even_succ_of_not_even(m, a);
+            have h: m + Succ(j) = j + Succ(m) := by omega;
+            rw(h) in e;
+            if b: Nat::Even(j) {
+                by omega
+            } else {
+                false_elim(even_add_even(_, _, right).right(b, e))
+            }
+        }
+    }
+
+    theorem mirror(
+        k, m, j, t, r: ℕ,
+        e: Nat::Even(m + Succ(j)),
+        rev: t + r = 2 ^ k,
+    ): nearest(k, m, t) + nearest(k, j, r) = m + Succ(j) {
+        match lt_trichotomy(t + t, 2 ^ k) {
+            Inl(low) => { rw(down_when(k, m, t, low), up_when(k, j, r, by omega)); Refl() },
+            Inr(Inr(high)) => { rw(up_when(k, m, t, high), down_when(k, j, r, by omega)); by omega },
+            Inr(Inl(eq)) => { rw(tie(k, m, t, eq), tie(k, j, r, by omega)); parity(m, j, e) },
+        }
+    }
+}

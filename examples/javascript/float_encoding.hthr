@@ -1,0 +1,64 @@
+// In a full binary format, the sign and the unsigned exponent/fraction
+// field identify each finite number uniquely, including both zeros.
+// The first block contains the subnormals. Every later block has a hidden bit.
+import self::float_block;
+
+namespace FloatIndex {
+    fn end(F: Format) → ℕ { (F.span + 2) * fhalf(F) }
+
+    priv theorem last(e, m, span, h: ℕ, fits: e <= span, mag: m < h + h): e * h + m < (span + 2) * h {
+        have ge := mul_le_mono_r(h, e, span, fits);
+        rw(add_mul_distr, mul_succ_left(1, h), mul_left_one);
+        by omega
+    }
+
+    theorem bounded(F: Format, f: Finite(F)): slot(F, f) < end(F) {
+        have ok := canonical_elim(F, f.mag, f.bexp, f.ok);
+        have mag := ok.left;
+        rw(top_double) in mag;
+        last(_, _, _, _, ok.right.left, mag)
+    }
+
+    priv theorem less(n, span, h: ℕ, p: 0 < h, bound: n < (span + 2) * h): n - h < Succ(span) * h {
+        have e: span + 2 = Succ(Succ(span)) := by omega;
+        rw(e, mul_succ_left) in bound;
+        have pos := mul_pos(Succ(span), h, by omega, p);
+        by omega
+    }
+
+    priv theorem valid(F: Format, n: ℕ, bound: n < end(F)): Fits(F, 0, n - fhalf(F)) {
+        have small := less(n, F.span, _, fhalf_pos(F), bound);
+        rw(mul_comm) in small;
+        have q := div_lt_of_lt_mul(_, _, _, small);
+        rw(Fits);
+        by omega
+    }
+
+    fn decode(F: Format, s: Bool, n: ℕ, full: F.cut = 0, bound: n < end(F)) → Finite(F) {
+        if h: n <= fhalf(F) {
+            Finite::mk(s, n, 0, canonical_low(F, n, h))
+        } else {
+            let f := point(F, 0, n - fhalf(F), full, valid(F, n, bound));
+            Finite::mk(s, f.mag, f.bexp, f.ok)
+        }
+    }
+
+    theorem fields(F: Format, s: Bool, n: ℕ, full: F.cut = 0, bound: n < end(F)):
+        let f := decode(F, s, n, full, bound);
+        f.sign = s ∧ slot(F, f) = n
+    {
+        rw(decode);
+        if h: n <= fhalf(F) {
+            ⟨Refl(), Refl()⟩
+        } else {
+            have eq := position(F, 0, n - fhalf(F), full, valid(F, n, bound));
+            have back: fhalf(F) + (n - fhalf(F)) = n := by omega;
+            ⟨Refl(), eq.trans(back)⟩
+        }
+    }
+
+    theorem inverse(F: Format, f: Finite(F), full: F.cut = 0): decode(F, f.sign, slot(F, f), full, bounded(F, f)) = f {
+        have h := fields(F, f.sign, slot(F, f), full, bounded(F, f));
+        same(F, _, _, h.left, h.right)
+    }
+}

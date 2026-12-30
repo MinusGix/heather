@@ -1,0 +1,100 @@
+// A normal input between two consecutive integers. Include exact
+// integers, the first float above each and the last below its successor.
+import self::idl_event_trials;
+import self::integer_sampling;
+
+namespace VersionEvent {
+    inductive Side {
+        Exact,
+        Next,
+        Last,
+    }
+
+    fn delta(s: Side, d: ℕ) → ℕ {
+        match s {
+            Exact => 0,
+            Next => 1,
+            Last => 2 ^ d - 1,
+        }
+    }
+
+    fn argument(e, n: ℕ, s: Side) → ℕ {
+        let d := 52 - e;
+        IntegerGrid::field(n * 2 ^ d + delta(s, d), d)
+    }
+
+    priv theorem small(s: Side, d: ℕ, pos: 0 < d): delta(s, d) < 2 ^ d {
+        match s {
+            Exact => pow_two_pos(d),
+            Next => Nat::pow_two_lt_mono(0, d, pos),
+            Last => {
+                have p := pow_two_pos(d);
+                rw(delta);
+                by omega
+            },
+        }
+    }
+
+    priv theorem limits(
+        n, e, d, r: ℕ,
+        shift: e + d = 52,
+        lo: 2 ^ e <= n,
+        hi: n < 2 ^ Succ(e),
+        small: r < 2 ^ d,
+    ): 2 ^ 52 <= n * 2 ^ d + r ∧ n * 2 ^ d + r < 2 ^ 53 {
+        have a := mul_le_mono_r(2 ^ d, _, _, lo);
+        have b := mul_le_mono_r(2 ^ d, _, _, hi);
+        have next: Succ(e) + d = 53 := by omega;
+        rw(-pow_add, shift) in a;
+        rw(mul_succ_left(n, 2 ^ d), -pow_add, next) in b;
+        ⟨le_trans(a, le_add_l(_, _)), by omega⟩
+    }
+
+    theorem truncated(e, n: ℕ, s: Side, room: e < 52, lo: 2 ^ e <= n, hi: n < 2 ^ Succ(e)):
+        JSWord::integer(NumberBits::number(true, argument(e, n, s))) = Int::of_sign(true, n)
+    {
+        let d := 52 - e;
+        have rem := small(s, d, by omega);
+        have b := limits(n, e, d, _, by omega, lo, hi, rem);
+        IntegerGrid::divided(true, _, d, n, _, b.left, b.right, by omega, Refl(), rem)
+    }
+
+    theorem trial(
+        e, i, j, r: ℕ, s: Side,
+        room: e < 52,
+        lo: 2 ^ e <= Succ(i),
+        hi: Succ(i) < 2 ^ Succ(e),
+        split: j * 2 ^ 11 + r = Succ(i),
+        last: r <= 2 ^ 11,
+    ):
+        let a := from_top(IntegerGrid::nearest(11, j, r));
+        sample(true, argument(e, Succ(i), s)) = result(a, after(a, Succ(i)))
+    {
+        have bound := pow_le_pow_r(2, Succ(e), 52, two_positive, room);
+        have low: j <= Succ(i) := {
+            have le := mul_le_mono_l(j, 1, 2 ^ 11, pow_two_pos(11));
+            rw(Int::times_one) in le;
+            rw(-split);
+            le_trans(le, le_add_l(_, _))
+        };
+        have ok := lt_of_le_lt(low, lt_of_lt_of_le(hi, bound));
+        distance(NumberBits::number(true, argument(e, Succ(i), s)), i, j, r,
+            truncated(e, Succ(i), s, room, lo, hi), ok, split, last)
+    }
+
+    // Compare the small remainders before putting the endpoints into
+    // a 64-bit field. This keeps each concrete proof inexpensive.
+    theorem certify(
+        e, i, j, r, off: ℕ, s: Side, hit: Bool,
+        room: e < 52,
+        lo: 2 ^ e <= Succ(i),
+        hi: Succ(i) < 2 ^ Succ(e),
+        split: j * 2 ^ 11 + r = Succ(i),
+        last: r <= 2 ^ 11,
+        rounded: IntegerGrid::nearest(11, j, r) = off,
+        second: ∀ a: ℕ, after(a, Succ(i)) = if hit { 0 } else { a },
+    ): sample(true, argument(e, Succ(i), s)) = result(from_top(off), if hit { 0 } else { from_top(off) }) {
+        rw(trial(e, i, j, r, s, room, lo, hi, split, last), rounded, second);
+        Refl()
+    }
+}

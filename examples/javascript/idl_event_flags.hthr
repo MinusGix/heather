@@ -1,0 +1,63 @@
+// The two getters that DOM says return their initial values. The
+// composed getter refers to an internal flag and is outside this claim.
+import self::web_versions;
+import self::idl_calls;
+
+namespace VersionEvent {
+    fn flag_input(b, c, z: Bool, field: VersionField) → Value {
+        match field {
+            GetBubbles => Boolean(b),
+            GetCancelable => Boolean(c),
+            GetComposed => Boolean(z),
+            _ => Undefined,
+        }
+    }
+
+    fn literal(b, c, z: Bool) → VersionEvent { VersionEvent::mk(EventFlags::mk(b, c, z), None, 0) }
+
+    theorem flag_dictionary<S>(vm: Calls<S>, host: Host, sym: ℕ, p: NumericText::Policy, s: S, b, c, z: Bool):
+        from_object(vm, host, sym, p, λ k => Eval::pure(flag_input(b, c, z, k))).run(s) = (Ok(literal(b, c, z)), s)
+    {
+        Refl()
+    }
+
+    theorem flag_readback<S>(
+        vm: Calls<S>, host: Host, sym: ℕ, p: NumericText::Policy, s: S, b, c, z: Bool,
+    ): from_object(vm, host, sym, p, λ k => Eval::pure(flag_input(b, c, z, k))).map(inherited_values).run(s) =
+        (Ok((b, c)), s)
+    {
+        Refl()
+    }
+
+    theorem like_firing(b, c, z: Bool): literal(b, c, z).inherited_values() = fired_values ↔ b = false ∧ c = false {
+        by ground(literal, fired_values, inherited_values)
+    }
+
+    theorem absent:
+        defaults.inherited_values() = (false, false)
+            ∧ defaults.new_version_value() = Null
+            ∧ defaults.old_version_value() = JSNumber::zero(false)
+    {
+        ⟨Refl(), Refl(), JSWord::positive_zero⟩
+    }
+
+    fn flag_result<S>(
+        vm: Calls<S>,
+        host: Host,
+        sym: ℕ,
+        p: NumericText::Policy,
+        s: S,
+        b, c, z: Bool,
+    ) → Option<Bool × Bool> {
+        match from_object(vm, host, sym, p, λ k => Eval::pure(flag_input(b, c, z, k))).run(s).fst {
+            Err(_) => None,
+            Ok(e) => Some(e.inherited_values()),
+        }
+    }
+
+    theorem flags<S>(
+        vm: Calls<S>, host: Host, sym: ℕ, p: NumericText::Policy, s: S, b, c, z: Bool,
+    ): flag_result(vm, host, sym, p, s, b, c, z) = Some((b, c)) {
+        Refl()
+    }
+}

@@ -1,0 +1,119 @@
+// A fresh version-change event with a supplied oldVersion and either a
+// numeric or a null newVersion. Read both attributes without opening a DB.
+import self::idl_event_calls;
+import self::idl_hidden;
+
+namespace VersionEvent {
+    fn optional(n: Option<JSNumber>) → Value {
+        match n {
+            None => Null,
+            Some(v) => Number(v),
+        }
+    }
+
+    fn fields<S>(x: JSNumber, y: Option<JSNumber>, k: VersionField) → Eval<S, Value> {
+        Eval::pure(match k {
+            GetOldVersion => Number(x),
+            GetNewVersion => optional(y),
+            _ => Undefined,
+        })
+    }
+
+    fn stored(n: Option<JSNumber>) → Option<ℤ> {
+        match n {
+            None => None,
+            Some(v) => Some(IDLUnsignedLongLong.store(v)),
+        }
+    }
+
+    fn record(x: JSNumber, y: Option<JSNumber>) → VersionEvent {
+        VersionEvent::mk(defaults.flags, stored(y), IDLUnsignedLongLong.store(x))
+    }
+
+    priv theorem none_set<S>(host: Host, s: S, x: JSNumber, y: Option<JSNumber>):
+        event_flags(host, λ k => fields(x, y, k)).run(s) = (Ok(defaults.flags), s)
+    {
+        Refl()
+    }
+
+    priv theorem numeric<S>(
+        vm: Calls<S>, sym: ℕ, p: NumericText::Policy, s: S, n: JSNumber,
+    ): vm.to_number(sym, p, Number(n)).run(s) = (Ok(n), s) {
+        Refl()
+    }
+
+    priv fn is_number(v: Value) → Sort {
+        match v {
+            Number(_) => Unit,
+            _ => Empty,
+        }
+    }
+
+    priv theorem present(n: JSNumber): ¬(Number(n) = Undefined) ∧ ¬(Number(n) = Null) {
+        have yes: is_number(Number(n)) := ();
+        ⟨λ h => { rw(h) in yes; yes }, λ h => { rw(h) in yes; yes }⟩
+    }
+
+    priv theorem supplied<S>(
+        vm: Calls<S>, sym: ℕ, p: NumericText::Policy, s: S, y: Option<JSNumber>,
+    ): new_version_input(vm, sym, p, optional(y)).run(s) = (Ok(stored(y)), s) {
+        match y {
+            None => Refl(),
+            Some(v) => {
+                rw(optional, stored);
+                newer(vm, sym, p, Number(v), s, s, v, present(v).left, present(v).right, numeric(vm, sym, p, s, v))
+            },
+        }
+    }
+
+    priv theorem previous<S>(vm: Calls<S>, sym: ℕ, p: NumericText::Policy, s: S, x: JSNumber):
+        old_version_input(vm, sym, p, Number(x)).run(s) = (Ok(IDLUnsignedLongLong.store(x)), s)
+    {
+        older(vm, sym, p, Number(x), s, s, x, present(x).left, numeric(vm, sym, p, s, x))
+    }
+
+    theorem versions<S>(
+        vm: Calls<S>, host: Host, sym: ℕ, p: NumericText::Policy, s: S, x: JSNumber, y: Option<JSNumber>,
+    ): from_object(vm, host, sym, p, λ k => fields(x, y, k)).run(s) = (Ok(record(x, y)), s) {
+        rw(record);
+        converted(vm, host, sym, p, λ k => fields(x, y, k), s, s, s, s, s, s, defaults.flags,
+            optional(y), Number(x), stored(y), IDLUnsignedLongLong.store(x),
+            none_set(host, s, x, y), Refl(), supplied(vm, sym, p, s, y), Refl(), previous(vm, sym, p, s, x))
+    }
+
+    fn old(n: JSNumber) → JSNumber { record(n, None).old_version_value() }
+
+    priv theorem selected(x: JSNumber, y: Option<JSNumber>): record(x, y).old_version_value() = old(x) {
+        rw(old_version_value, record, old, old_version_value, record);
+        Refl()
+    }
+
+    priv theorem observed<S>(
+        ev: Eval<S, VersionEvent>, s: S, x: JSNumber, y: Option<JSNumber>,
+        made: ev.run(s) = (Ok(record(x, y)), s),
+    ): ev.map(old_version_value).run(s) = (Ok(old(x)), s) {
+        rw(Eval::map, Eval::bind, made, selected);
+        Refl()
+    }
+
+    theorem getter<S>(vm: Calls<S>, host: Host, sym: ℕ, p: NumericText::Policy, s: S, x: JSNumber, y: Option<JSNumber>):
+        from_object(vm, host, sym, p, λ k => fields(x, y, k)).map(old_version_value).run(s) = (Ok(old(x)), s)
+    {
+        observed(from_object(vm, host, sym, p, λ k => fields(x, y, k)), s, x, y,
+            versions(vm, host, sym, p, s, x, y))
+    }
+
+    theorem version_change(n: JSNumber): ¬(old(old(n)) = old(n)) ↔ IDLUpper::exceptional(n) {
+        IDLSpan::criterion(n)
+    }
+
+    theorem both(n: JSNumber): record(n, Some(n)).new_version_value() = Number(old(n)) {
+        Refl()
+    }
+
+    theorem jump(n: JSNumber, changes: IDLUpper::exceptional(n)):
+        old(n) = IDLInteger::to_js(OfNat(2 ^ 64)) ∧ old(old(n)) = JSNumber::zero(false)
+    {
+        IDLInteger::jump(IDLUnsignedLongLong, n, ⟨Refl(), IDLUpper::interval(n).mpr(changes)⟩)
+    }
+}

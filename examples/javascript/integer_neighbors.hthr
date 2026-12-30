@@ -1,0 +1,61 @@
+// Connect the integer grid to rounding and then to the observable bits.
+// The proof also applies to the upper boundary of a binade.
+import self::integer_endpoints;
+import self::adjacent_rounding;
+import self::number_identity;
+import self::total_integer;
+
+namespace IntegerGrid {
+    theorem spacing({ k, m: ℕ }, a: Point(k, m), b: Point(k, Succ(m))):
+        fval(binary64, b.f) ≈ fval(binary64, a.f) + Rat::of_nat(2 ^ k)
+    {
+        let n := m * 2 ^ k;
+        have add: Rat::of_nat(2 ^ k + n) ≈ Rat::of_nat(2 ^ k) + Rat::of_nat(n) :=
+            Rat::of_int_add(OfNat(2 ^ k), OfNat(n));
+        have r := b.value;
+        rw(mul_succ_left) in r;
+        by linarith(r, add, a.value)
+    }
+
+    theorem adjacent(
+        { k, m: ℕ }, a: Point(k, m), b: Point(k, Succ(m)),
+        lo: 2 ^ 52 <= m, fits: 1074 + k <= binary64.span,
+    ): IntegerRounding::Next(a.f, b.f) {
+        have le := mul_le_mono_r(2 ^ k, 2 ^ 52, m, lo);
+        rw(-pow_add) in le;
+        have high := DecimalKey::nat_le(_, _, le);
+        IntegerRounding::adjacent(a.f, b.f, k, fits, by linarith(high, a.value), spacing(a, b))
+    }
+
+    theorem positive({ k, m: ℕ }, a: Point(k, m), p: 0 < m): 0 < fval(binary64, a.f) {
+        have n := mul_pos(m, 2 ^ k, p, pow_two_pos(k));
+        by linarith(a.value, DecimalKey::nat_lt(0, _, n))
+    }
+
+    theorem output(
+        z: ℤ, f: Finite(binary64),
+        pos: 0 < fval(binary64, f),
+        h: SafeInteger::NumberFor(z, FFin(f)),
+    ): SafeInteger::from_integer(z) = FFin(f) {
+        have same := SafeInteger::determinate(z, _, _, SafeInteger::total(z), h);
+        match SafeInteger::from_integer(z) {
+            FFin(g) => match Finite::identity(binary64, g, f, same) {
+                Inl(eq) => cong_fn(FFin, eq),
+                Inr(pair) => {
+                    have zero: fval(binary64, f) ≈ 0 := { rw(pair.right); fzero_dyadic(binary64, f.sign) };
+                    false_elim(Rat::field.not_lt_of_le(Rat::field.le_of_same(zero), pos))
+                },
+            },
+            _ => false_elim(same),
+        }
+    }
+
+    theorem bits(
+        { k, m: ℕ }, a: Point(k, m), n: ℕ,
+        p: 0 < m,
+        rounded: RoundsTo(binary64, NearestEven, Rat::of_nat(n), FFin(a.f)),
+    ): NumberBits::code(SafeInteger::from_integer(OfNat(n))) = Some(key(k, m)) {
+        have eq := output(OfNat(n), a.f, positive(a, p), ⟨_, Refl(), rounded⟩);
+        cong_fn(NumberBits::code, eq).trans(a.code)
+    }
+}

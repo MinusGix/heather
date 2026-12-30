@@ -82,6 +82,9 @@ import text_encoder
 import web_steps
 import idl_reader
 import web_integers
+import version_probes
+import version_reader
+import web_versions
 import form_probes
 import opaque_model
 import opaque_probes
@@ -190,6 +193,95 @@ class WebIntegers(unittest.TestCase):
         items["4"] = items.pop("4")
         with self.assertRaisesRegex(ValueError, "order or nesting"):
             web_integers.generate(json.dumps(data))
+
+
+class WebVersions(unittest.TestCase):
+    def test_regeneration_and_read_order(self):
+        text = web_versions.snapshot()
+        self.assertEqual(web_versions.generate(text), {web_versions.OUTPUT: web_versions.OUTPUT.read_text()})
+        with self.assertRaisesRegex(ValueError, "expected unmodified whatwg/webidl"):
+            version_reader.extract({"webidl": b"changed"})
+        data = json.loads(text)
+        db = data["indexeddb"]["facts"]
+        self.assertEqual([m["name"] for m in db["members"]], ["oldVersion", "newVersion"])
+        members = version_reader.layout({k: v["facts"] for k, v in data.items()})
+        self.assertEqual([m["name"] for m in members],
+                         ["bubbles", "cancelable", "composed", "newVersion", "oldVersion"])
+        # Declaration order has no effect on dictionary conversion order.
+        db["members"].reverse()
+        data["dom"]["facts"]["EventInit"]["members"].reverse()
+        self.assertEqual(web_versions.generate(json.dumps(data)), web_versions.generate(text))
+
+    def test_review_constructor_and_conversion_changes(self):
+        for origin, old, new in (
+            ("webidl", "lexicographical order", "declaration order"),
+            ("webidl", "least to most derived", "most to least derived"),
+            ("webidl", "[=?=] Get(", "[=!=] Get("),
+            ("webidl", "is null or undefined", "is undefined"),
+            ("dom", "inherits from", "implements"),
+            ("dom", "initialize that attribute", "ignore that attribute"),
+            ("dom", "values they were initialized to", "default values"),
+            ("indexeddb", '"default": "null"', '"default": "0"'),
+            ("indexeddb", "unsigned long long?", "unsigned long long"),
+            ("indexeddb", '"returns": "oldVersion"', '"returns": "newVersion"'),
+            ("indexeddb", '"bubbles": false', '"bubbles": true'),
+            ("indexeddb", '"constructingSteps": []', '"constructingSteps": ["reset"]'),
+        ):
+            with self.subTest(old=old):
+                data = json.loads(web_versions.snapshot())
+                before = json.dumps(data[origin]["facts"], ensure_ascii=False)
+                self.assertIn(old, before)
+                data[origin]["facts"] = json.loads(before.replace(old, new, 1))
+                with self.assertRaises(ValueError):
+                    web_versions.generate(json.dumps(data))
+        for invalid in ("[Clamp] unsigned long long oldVersion = 0;", "boolean x;", "required long y;"):
+            with self.subTest(declaration=invalid), self.assertRaises(ValueError):
+                version_reader.members(invalid)
+
+    def test_detached_event_traces(self):
+        v = version_probes
+        keys = ["bubbles", "cancelable", "composed", "newVersion", "new:number"]
+        self.assertEqual(v.predict_trace(v.Hook("both")),
+                         v.trace_output([keys + ["oldVersion", "old:number"], "returned"]))
+        self.assertEqual(v.predict_trace(v.Hook("new-bigint")), v.trace_output([keys, "TypeError"]))
+        self.assertEqual(v.predict_trace(v.Hook("stop-get")), v.trace_output([keys[:-1], "stop"]))
+        flags = [v.Flags(i).values() for i in range(8)]
+        self.assertEqual(sum(v.pair(f) != v.pair(flags[0]) for f in flags), 6)
+        self.assertEqual(v.pair(flags[6]), v.pair(flags[7]))
+        for bad in ([[0, True, False], flags[0]], [flags[0]], [flags[3], [False, False]]):
+            with self.subTest(row=bad), self.assertRaises(ValueError):
+                v.flags_output(bad)
+        for bad in ([[1], "returned"], [keys, "RangeError"], [["new:string"], "returned"]):
+            with self.subTest(row=bad), self.assertRaises(ValueError):
+                v.trace_output(bad)
+
+    def test_both_version_getters_and_exact_input_bits(self):
+        import math
+        import struct
+
+        v = version_probes
+        cases = list(v.versions())
+        self.assertEqual(len({tuple(c.input()) for c in cases}), len(cases))
+        for c in cases:
+            with self.subTest(case=c):
+                n = -float(c.magnitude)
+                expected = {"Exact": n, "Next": math.nextafter(n, -math.inf),
+                            "Last": math.nextafter(n - 1, math.inf)}[c.side]
+                self.assertEqual(c.input()[1:], list(struct.unpack(">II", struct.pack(">d", expected))))
+                # Independent comparison with conversion of the mathematical integer.
+                first = float((1 << 64) - c.magnitude)
+                second = float(int(first) % (1 << 64))
+                a, b = (list(struct.unpack(">II", struct.pack(">d", x))) for x in (first, second))
+                self.assertEqual(v.numeric_output(c, [c.input()[1:], a, a, b, b]), v.predict_numeric(c))
+        c = v.Version(1025, "Exact")
+        self.assertEqual(v.predict_numeric(c), "result(from_top(1), from_top(1))")
+        self.assertEqual(v.predict_numeric(v.Version(1024, "Last")), "result(from_top(0), 0)")
+        self.assertEqual(v.predict_numeric(v.Version(3072, "Exact")), "result(from_top(2), from_top(2))")
+        row = [c.input()[1:], [0, 0], None, [0, 0], [0, 0]]
+        self.assertIn("None", v.numeric_output(c, row))
+        for bad in ([[0, 0], *row[1:]], [row[0], [0, True], *row[2:]], row[:-1], row[:-1] + [[2**32, 0]]):
+            with self.subTest(row=bad), self.assertRaises(ValueError):
+                v.numeric_output(c, bad)
 
 
 class Web(unittest.TestCase):
@@ -4458,6 +4550,17 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_version_dictionary_and_getters_need_proofs(self):
+        for source, change, law in (
+            ('ascii("oldVersion")', 'ascii("newVersion")', "idl_binding.hthr"),
+            ("<- read(GetNewVersion)", "<- read(GetOldVersion)", "idl_indexeddb.hthr"),
+            ("Null => Eval::pure(None)", "Null => Eval::pure(Some(0))", "idl_event_versions.hthr"),
+            ("e.flags.bubbles, e.flags.cancelable", "false, false", "idl_event_flags.hthr"),
+            ("IDLInteger::to_js(e.old_version)", "IDLInteger::to_js(0)", "idl_event_versions.hthr"),
+        ):
+            with self.subTest(source=source):
+                self.reject_mutation(web_versions.OUTPUT, source, change, law)
 
     def test_web_integer_modes_and_readback_need_proofs(self):
         for source, change, law in [

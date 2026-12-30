@@ -1,0 +1,91 @@
+// Check binary64 rounding by comparing twice the discarded part with
+// one unit in the last place. The parity test is needed only at equality.
+import self::integer_neighbors;
+
+namespace IntegerGrid {
+    fn nearest(k, m, r: ℕ) → ℕ {
+        if r + r < 2 ^ k {
+            m
+        } else if 2 ^ k < r + r {
+            Succ(m)
+        } else if Nat::Even(m) {
+            m
+        } else {
+            Succ(m)
+        }
+    }
+
+    priv theorem offset({ k, m: ℕ }, a: Point(k, m), i: ℕ):
+        Rat::of_nat(m * 2 ^ k + i) ≈ fval(binary64, a.f) + Rat::of_nat(i)
+    {
+        have sum: Rat::of_nat(m * 2 ^ k + i) ≈ Rat::of_nat(m * 2 ^ k) + Rat::of_nat(i) :=
+            Rat::of_int_add(OfNat(m * 2 ^ k), OfNat(i));
+        by linarith(sum, a.value)
+    }
+
+    priv theorem twice(i: ℕ): Rat::of_nat(i + i) ≈ Rat::of_nat(i) + Rat::of_nat(i) {
+        Rat::of_int_add(OfNat(i), OfNat(i))
+    }
+
+    priv theorem down(
+        { k, m: ℕ }, a: Point(k, m), b: Point(k, Succ(m)), i: ℕ,
+        step: IntegerRounding::Next(a.f, b.f),
+        p: 0 < m,
+        mid: i + i <= 2 ^ k,
+        tie: i + i < 2 ^ k ∨ Nat::Even(m),
+    ): NumberBits::code(SafeInteger::from_integer(OfNat(m * 2 ^ k + i))) = Some(key(k, m)) {
+        have extra := offset(a, i);
+        have span := spacing(a, b);
+        have sum := twice(i);
+        apply bits(a, _, p);
+        apply IntegerRounding::lower(a.f, b.f, _, step, by linarith(positive(a, p)),
+            by linarith(extra, DecimalKey::nat_le(0, i, nonneg(i))),
+            by linarith(extra, span, sum, DecimalKey::nat_le(_, _, mid)));
+        match tie {
+            Inl(lt) => Inl(by linarith(extra, span, sum, DecimalKey::nat_lt(_, _, lt))),
+            Inr(e) => Inr(a.even(e)),
+        }
+    }
+
+    priv theorem up(
+        { k, m: ℕ }, a: Point(k, m), b: Point(k, Succ(m)), i: ℕ,
+        step: IntegerRounding::Next(a.f, b.f),
+        p: 0 < m,
+        end: i <= 2 ^ k,
+        mid: 2 ^ k <= i + i,
+        tie: 2 ^ k < i + i ∨ Nat::Even(Succ(m)),
+    ): NumberBits::code(SafeInteger::from_integer(OfNat(m * 2 ^ k + i))) = Some(key(k, Succ(m))) {
+        have extra := offset(a, i);
+        have span := spacing(a, b);
+        have sum := twice(i);
+        apply bits(b, _, by omega);
+        apply IntegerRounding::higher(a.f, b.f, _, step, by linarith(positive(a, p)),
+            by linarith(extra, span, DecimalKey::nat_le(_, _, end)),
+            by linarith(extra, span, sum, DecimalKey::nat_le(_, _, mid)));
+        match tie {
+            Inl(lt) => Inl(by linarith(extra, span, sum, DecimalKey::nat_lt(_, _, lt))),
+            Inr(e) => Inr(b.even(e)),
+        }
+    }
+
+    theorem rounded(
+        k, m, r: ℕ,
+        room: 1074 + Succ(k) <= binary64.span, lo: 2 ^ 52 <= m, hi: m < 2 ^ 53,
+        end: r <= 2 ^ k,
+    ): NumberBits::code(SafeInteger::from_integer(OfNat(m * 2 ^ k + r))) = Some(key(k, nearest(k, m, r))) {
+        let a := normal(k, m, by omega, lo, hi);
+        let b := endpoint(k, Succ(m), room, le_succ_r(_, _, lo), hi);
+        have step := adjacent(a, b, lo, by omega);
+        have p := lt_of_lt_of_le(pow_two_pos(52), lo);
+        rw(nearest);
+        if low: r + r < 2 ^ k {
+            down(a, b, r, step, p, le_of_lt(low), Inl(low))
+        } else if high: 2 ^ k < r + r {
+            up(a, b, r, step, p, end, le_of_lt(high), Inl(high))
+        } else if even: Nat::Even(m) {
+            down(a, b, r, step, p, le_of_not_lt(_, _, high), Inr(even))
+        } else {
+            up(a, b, r, step, p, end, le_of_not_lt(_, _, low), Inr(even_succ_of_not_even(m, even)))
+        }
+    }
+}

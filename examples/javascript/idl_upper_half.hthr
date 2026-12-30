@@ -1,0 +1,66 @@
+// Read the full 64-bit pattern of a version, including hidden changes.
+// Truncating to -k selects the word 2^64 - k. In the upper half this
+// is rounded on a grid of 2048, with a carry into 2^64 at the top.
+import self::idl_event_results;
+import self::integer_word64;
+
+namespace VersionEvent {
+    priv theorem minus(w, i, n: ℕ, positive: 0 < n, sum: n + Succ(i) = w): w - 1 - i % w = n {
+        rw(mod_of_lt(i, w, by omega));
+        by omega
+    }
+
+    theorem negative(
+        x: JSNumber, i, n: ℕ,
+        trunc: JSWord::integer(x) = NegSucc(i),
+        positive: 0 < n,
+        sum: n + Succ(i) = 2 ^ 64,
+    ): old(x) = SafeInteger::from_integer(OfNat(n)) {
+        have bits: BigN::unsigned(64, NegSucc(i)) = OfNat(n) := {
+            rw(BigN::unsigned_word, BigN::neg_bits, minus(_, _, _, positive, sum));
+            Refl()
+        };
+        have base: old(x) = SafeInteger::from_integer(BigN::unsigned(64, JSWord::integer(x))) := Refl();
+        rw(base, trunc, bits);
+        Refl()
+    }
+
+    fn after(a, k: ℕ) → ℕ { if k <= 1024 { 0 } else { a } }
+
+    theorem again(
+        x: JSNumber, i, a: ℕ,
+        trunc: JSWord::integer(x) = NegSucc(i),
+        first: NumberBits::code(old(x)) = Some(a),
+    ): reread(x) = result(a, after(a, Succ(i))) {
+        rw(after);
+        if near: Succ(i) <= 1024 {
+            have step: IDLUnsignedLongLong.crosses(x) := ⟨Refl(), { rw(trunc); near }⟩;
+            have end: old(old(x)) = JSNumber::zero(false) := IDLInteger::jump(_, _, step).right;
+            output(x, a, 0, first, { rw(end); Refl() })
+        } else {
+            have far: ¬IDLUpper::small(JSWord::integer(x)) := { rw(trunc); near };
+            repeat(x, a, first, IDLInteger::stays(IDLUnsignedLongLong, x, λ cross => far(cross.right)))
+        }
+    }
+
+    priv theorem half(i, n, h: ℕ, low: Succ(i) <= h, sum: n + Succ(i) = h + h): h <= n ∧ n < h + h {
+        ⟨by omega, by omega⟩
+    }
+
+    theorem upper_half(
+        x: JSNumber, i, n: ℕ,
+        trunc: JSWord::integer(x) = NegSucc(i),
+        low: Succ(i) <= 2 ^ 63,
+        sum: n + Succ(i) = 2 ^ 64,
+    ):
+        let a := IntegerGrid::encode(11, n);
+        reread(x) = result(a, after(a, Succ(i)))
+    {
+        have bounds := half(i, n, _, low, sum.trans(pow_two_succ_add(63)));
+        have high: n < 2 ^ 64 := { rw(pow_two_succ_add); bounds.right };
+        have step := negative(x, i, n, trunc, lt_of_lt_of_le(pow_two_pos(63), bounds.left), sum);
+        apply again(x, i, _, trunc);
+        rw(step);
+        IntegerGrid::top_half(n, bounds.left, high)
+    }
+}
