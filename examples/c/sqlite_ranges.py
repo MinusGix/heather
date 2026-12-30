@@ -5,7 +5,7 @@ import re
 
 from k1 import require
 from leaves import definition, offsets
-from linked_image import Image
+from linked_image import Image, listing
 from read import invoke, sha256
 
 
@@ -72,25 +72,6 @@ def object_bytes(path, symbol, name, length):
     at = offset + pos
     require(at + length <= len(data), "short object file")
     return at, data[at:at + length]
-
-
-def listing(exe, addr, data):
-    # Only presentation and a check that the boundary is between instructions.
-    cmd = ["objdump", "-d", "-w", "-M", "intel", "--start-address=" + hex(addr),
-           "--stop-address=" + hex(addr + len(data) + 15), exe]
-    lines = invoke(cmd).decode().splitlines()
-    rows, offset = [], 0
-    for line in lines:
-        match = re.fullmatch(r"\s*([0-9a-f]+):\t([ 0-9a-f]+)\t(.+)", line)
-        if match:
-            raw = bytes.fromhex(match[2])
-            require(int(match[1], 16) == addr + offset, "unexpected disassembly address")
-            if offset == len(data):
-                return rows
-            require(raw and data[offset:offset + len(raw)] == raw, "cut falls inside instruction or bytes differ")
-            rows.append({"offset": offset, "hex": raw.hex(" "), "instruction": " ".join(match[3].split())})
-            offset += len(raw)
-    raise ValueError("missing end of prefix")
 
 
 def measure(build, unit, expanded, report):

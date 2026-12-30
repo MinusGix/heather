@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Which allocator gets the call? · Heather and libuv</title>
+<style>
+:root{--ink:#172c37;--muted:#4b636d;--accent:#006757;--border:#c9d6d6;--paper:#f4f5f0;--light:#d7f1e8;--tan:#ffedcf;--amber:#824507;--mono:ui-monospace,Consolas,"Liberation Mono",monospace}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);font:16px/1.5 system-ui,sans-serif;background:var(--paper)}
+main{max-width:1160px;margin:auto;padding:35px 28px 50px}
+.kicker{font-size:12px;text-transform:uppercase;letter-spacing:.15em;color:var(--accent);font-weight:750}
+h1,h2,h3,p,pre,fieldset{margin:0}
+h1{font:600 clamp(29px,4.5vw,52px)/1.12 Georgia,serif;margin:9px 0 14px;letter-spacing:-.032em}
+h2{font:600 25px/1.22 Georgia,serif}
+h3{font-size:17px;margin-bottom:6px}
+header p{max-width:800px}
+header{padding-bottom:22px}
+nav,.row,.choices{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+nav{justify-content:space-between;border-block:1px solid var(--border);padding:15px 0;margin-bottom:20px}
+fieldset{min-width:0;padding:0;border:0}
+button,input,select{font:inherit;color:inherit}
+button,select,input[type=text]{border:1px solid #91a8af;background:#fff;padding:8px 13px;border-radius:6px}
+button,select,label,summary{cursor:pointer}
+button{font-size:15px;font-weight:620}
+button[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
+button:hover{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+input[type=checkbox]{width:18px;height:18px;vertical-align:-3px;accent-color:var(--accent)}
+input[type=text]{font-size:15px;font-family:var(--mono);width:min(21ch + 30px,100%)}
+:focus-visible{outline:3px solid #06847c;outline-offset:3px}
+.choices{gap:6px}
+.setting,.summary,.route,details,.contrast{border:1px solid var(--border);background:white;border-radius:10px;padding:19px 21px;min-width:0}
+.setting,.summary,.route{margin-bottom:16px}
+.settings{display:grid;grid-template-columns:1.2fr 1fr;gap:20px}
+legend,.key{font-weight:670;margin-bottom:7px}
+label{font-weight:550}
+.mini,small,footer,.meta{color:var(--muted);font-size:14px}
+small{display:block;margin-top:8px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+code,pre,.mono{font:0.93em var(--mono);overflow-wrap:anywhere}
+pre{line-height:1.55;font-size:13px;overflow:auto}
+.summary{background:var(--light);border-color:transparent}
+.summary.no{background:var(--tan)}
+.summary.no strong{color:var(--amber)}
+.summary strong{display:block;color:var(--accent);font-size:19px}
+.summary p{margin-top:4px}
+.route{border-top:4px solid var(--accent)}
+.route p,.contrast p{margin:8px 0 0}
+.route .flow{font:600 14px/1.55 var(--mono);border-block:1px solid var(--border);padding:12px 0;margin:12px 0;overflow-wrap:anywhere}
+details{font-size:15px;padding:13px;margin-top:10px}
+details[open] summary{margin-bottom:9px}
+summary{font-weight:650}
+.listing{max-width:100%;overflow:auto;padding:8px 0}
+.line{display:flex;min-width:max-content;white-space:pre;font:13px/1.8 var(--mono);color:#5c7077;padding:0 6px}
+.line b{display:inline-block;width:2ch}
+.line.on{background:#e1f5ee;color:#0c483e}
+.line span{display:inline-block;min-width:6ch}
+.line .hex{width:23ch}
+.listing h3{font:600 14px var(--mono);margin-top:10px}
+.meta{font-family:var(--mono);overflow-wrap:anywhere;margin:8px 0 0}
+.contrast{margin-bottom:16px}
+.tint{color:var(--amber)}
+#problem{font-weight:620;color:#963017}
+#pair{margin:15px 0}
+#pair .route{margin:0}
+footer{padding:20px 0 0;max-width:930px}
+footer p+p{margin-top:8px}
+[hidden]{display:none!important}
+@media(max-width:850px){.grid,.settings{grid-template-columns:1fr}.grid{gap:0}main{padding:22px 15px}.setting,.summary,.contrast,.route{padding:16px}nav{gap:14px}.settings{gap:14px}#pair{gap:14px}}
+@media(max-width:440px){.choices{gap:5px}button{padding:8px 10px;font-size:14px}.row{gap:8px}details{padding:10px}.listing{max-width:100%}}
+</style>
+<main>
+<header>
+<div class="kicker">Heather &nbsp; / &nbsp; libuv 1.52.1 &nbsp; / &nbsp; x86-64</div>
+<h1>Which allocator gets the call?</h1>
+<p>Follow a callback change through the actual code linked by GCC and Clang. Then compare two resize functions that can return the same value while leaving the caller with different ownership.</p>
+</header>
+<nav aria-label="Comparison">
+<div class="choices">
+<button type="button" id="showSwitch" aria-pressed="true">Switch callbacks</button>
+<button type="button" id="showResize" aria-pressed="false">Resize memory</button>
+</div>
+<div class="row"><label for="target">Build</label>
+<select id="target"><option value="linux">Linux · System V</option><option value="mingw">Windows · MinGW-w64</option></select></div>
+</nav>
+<section id="switch">
+<div class="setting settings">
+<fieldset><legend>Callbacks supplied to <code>uv_replace_allocator</code></legend>
+<div class="row" id="flags">
+<label><input type="checkbox" checked> malloc</label>
+<label><input type="checkbox" checked> realloc</label>
+<label><input type="checkbox" checked> calloc</label>
+<label><input type="checkbox" checked> free</label>
+</div>
+<small>Clear any box to pass a null pointer. Try clearing only free.</small>
+</fieldset>
+<div>
+<label for="n" class="key">Next call to <code>uv__malloc</code> in bytes</label>
+<div class="choices"><input id="n" type="text" inputmode="numeric" maxlength="20" value="17" spellcheck="false">
+<button id="zero" type="button">0</button><button id="max" type="button">Max</button>
+<button id="live" type="button">Live trial</button></div>
+<small id="problem" role="alert" hidden>Enter a decimal integer from 0 to 18446744073709551615.</small>
+<small>Changing the callbacks selects the measured size. You can try any 64-bit size.</small>
+</div>
+</div>
+<div class="summary" id="verdict" aria-live="polite"></div>
+<div class="grid" id="builds"></div>
+<div class="contrast"><h3>A one-byte control in Clang’s null test</h3>
+<p>Change the <code>SHUFPS</code> control byte at offset <code>+47</code> from <code>dd</code> to <code>88</code>. Both shuffles now select the low halves. For the four non-null labels <code>0x100000000, 0x2000, 0x3000, 0x4000</code>, the first low half is zero. The edited function returns <code>UV_EINVAL</code> and leaves the table untouched. The source accepts the change.</p>
+<p class="mini">Heather checked the edited instruction stream separately on each target. This deliberately altered case is a test of the comparison. The original compiler output passes.</p></div>
+</section>
+<section id="resize" hidden>
+<div class="setting row">
+<label for="old">Starting buffer</label><select id="old"><option value="old">8 live bytes</option><option value="null">Null</option></select>
+<label for="scenario">Resize request</label><select id="scenario">
+<option value="16/failure">16 bytes · forced failure</option>
+<option value="0/zero">0 bytes</option>
+<option value="3/success">3 bytes · success</option>
+<option value="8/success">8 bytes · success</option>
+<option value="16/success">16 bytes · success</option>
+</select>
+</div>
+<div class="summary" id="outcome" aria-live="polite"></div>
+<div class="grid" id="pair"></div>
+<div class="contrast"><h3>What counts as the same allocation?</h3>
+<p>On success the new object has a fresh identity, even when the address stays the same. Each initialized byte in the retained prefix keeps its value. An old pointer into the buffer stays stale, including a copy stored inside the buffer. Growing the object does not initialize the extra bytes.</p>
+<p class="mini">The resize result comes from the imported C definitions and explicit callback contracts. Both executables also ran the selected trial. The compiled resize bodies are outside this machine proof.</p></div>
+</section>
+<footer>
+<h3>How to read the evidence</h3>
+<p>These are recorded results from two Linux and two MinGW-w64 executables. Windows runs used Wine. The library was compiled at <code>-O3</code> and the client at <code>-O2</code>. The names and addresses come from the linked files. Displayed assembly uses GNU objdump. Heather checks the bytes in its x86 model.</p>
+<p>The switch proof joins two call entries through their shared memory. It covers the setter, the allocation wrapper, and the new callback up to the address read from the import table. It does not execute the surrounding <code>main</code>, the old callback or the runtime allocator. Source selection, target measurements and loading are assumptions. The runtime must not change the table concurrently.</p>
+<p>Each view compares two builds. The live trials checked 16 callback combinations and 20 resize cases in each executable. The proofs range over all modeled inputs and are replayed with Heather’s arena kernel. This page displays the results offline and performs no compilation.</p>
+</footer>
+</main>
+<script>
+"use strict";
+const data=/*CASES*/[];
+const $=id=>document.getElementById(id);
+const node=(kind,text="",cls="")=>{
+  const el=document.createElement(kind);
+  el.className=cls;
+  el.textContent=text;
+  return el;
+};
+const hex=n=>"0x"+n.toString(16);
+const flags=[...document.querySelectorAll("#flags input")];
+const mask=()=>flags.reduce((n,f,i)=>n+(f.checked?0:2**i),0);
+const selection=()=>data.filter(row=>row.target===$("target").value);
+const name=r=>r.driver==="gcc"?"GCC":"Clang";
+const slots=["malloc","realloc","calloc","free"];
+const live=()=>selection()[0].switches[mask()][1];
+function details(title, id, keep){
+  const d=node("details");
+  d.id=id; d.open=keep.has(id); d.append(node("summary",title));
+  return d;
+}
+// Highlight the selected path for these four exact templates. The
+// explanation depends on the checked branch shapes and byte offsets.
+function selected(row,index,step,missing,n){
+  const j=step.offset;
+  if(index===0){
+    if(row.driver==="clang")return j<69 || (missing ? j===69 : j>=70);
+    if(j<20)return !missing || (missing & ((1<<Math.floor(j/5))-1))===0;
+    return missing ? j>=56 : j<51;
+  }
+  if(index===1){
+    if(j<5)return true;
+    return n ? j===5 : /^(xor|ret)/.test(step.instruction);
+  }
+  return !missing && n>0n;
+}
+function listing(row,missing,n,keep){
+  const d=details("Inspect the linked instructions",row.driver+"-asm",keep);
+  d.append(node("p","Marked lines illustrate the path for the chosen input. Offsets are in bytes from each entry. This is a reading guide, not a runtime trace.","mini"));
+  const list=node("div","","listing");list.tabIndex=0;
+  row.code.forEach((block,k)=>{
+    list.append(node("h3",block.name+"  ·  "+hex(block.address)));
+    for(const step of block.listing){
+      const hit=selected(row,k,step,missing,n);
+      const line=node("div","","line"+(hit?" on":""));
+      const asm=step.instruction.split(" #")[0];
+      line.append(node("b",hit?"›":""),node("span","+"+step.offset),node("span",step.hex,"hex"),node("code",asm));
+      list.append(line);
+    }
+  });
+  d.append(list);
+  return d;
+}
+function route(row,missing,n,keep){
+  const box=node("article","","route");
+  const scalar=row.driver==="gcc";
+  const set=row.code[0],malloc=row.code[1];
+  const bytes=set.listing.reduce((s,l)=>s+l.hex.split(" ").length,0);
+  const first=flags.findIndex(f=>!f.checked);
+  box.append(node("h2",name(row)+" · "+bytes+" bytes in the setter"));
+  const check=scalar ? (missing?"Stops at the first null argument, "+slots[first]+".":"Checks four arguments in order. None is null.") :
+    "Tests both halves of all four pointers with SSE2. The four-bit mask is "+missing.toString(2).padStart(4,"0")+" (malloc on the right).";
+  box.append(node("p",check));
+  const fn=missing?"allocate":"zeroed",pc=missing?row.before:row.after;
+  const flow=node("div","","flow");
+  flow.append(node("div","uv__malloc("+n+") · "+hex(malloc.address)));
+  if(n===0n)flow.append(node("div","↳ return NULL"));
+  else {
+    flow.append(node("div","↳ ["+hex(row.slot)+"] → "+fn+" · "+hex(pc)));
+    if(!missing)flow.append(node("div","↳ "+row.code[3].name+" · "+hex(row.code[3].address)),
+      node("div","↳ ["+hex(row.binding)+"] → calloc(1, "+n+")"));
+  }
+  box.append(flow);
+  const trial=row.switches[missing];
+  box.append(node("p","Recorded trial · "+trial[1]+" bytes. "+(trial[2]==="M"?
+    "The old callback logged M and returned null with ENOMEM.":"The client read 17 zero bytes. The old callback did not run."),"mini measured"));
+  box.append(listing(row,missing,n,keep));
+  const about=details("View source and proof record",row.driver+"-proof",keep);
+  about.append(node("p","Expanded C, with file markers omitted for display.","mini"),node("pre",row.setter+"\n\n"+row.client),
+    node("p",row.theorem,"meta"),node("p","Registration proof · "+row.entries.toLocaleString("en-US")+" arena entries for the two builds on this target. No axioms or incomplete entries.","mini"),
+    node("p","Allocator symbols · "+row.symbols.join(", "),"meta"),node("p","Executable SHA-256 · "+row.digest,"meta"));
+  box.append(about);
+  return box;
+}
+function change(){
+  const input=$("n"),text=input.value.trim();
+  const valid=/^\d{1,20}$/.test(text) && BigInt(text)<(1n<<64n);
+  $("problem").hidden=valid;input.setAttribute("aria-invalid",String(!valid));
+  const summary=$("verdict"),panes=$("builds");
+  summary.hidden=panes.hidden=!valid;
+  if(!valid)return;
+  const n=BigInt(text),missing=mask();
+  const rows=selection();
+  const status=rows[0].switches[missing][0];
+  const match=n===BigInt(live());
+  summary.classList.toggle("no",!!missing);
+  const verdict=missing?"Rejected · UV_EINVAL ("+status+") · all four slots preserved":"Accepted · 0 · all four slots updated";
+  const interpretation=n===0n?"The wrapper returns null without reading the callback slot.":
+    missing?"The original allocator receives "+n+" bytes. The proof stops at its entry.":
+    "The replacement forwards (1, "+n+") to the address in the calloc import slot.";
+  summary.replaceChildren(node("strong",verdict),node("p",interpretation),
+    node("p",match?"This input has both a proof and a live trial.":"The proof covers this size. The recorded trial used "+live()+" bytes.","mini"));
+  const keep=new Set([...panes.querySelectorAll("details[open]")].map(d=>d.id));
+  panes.replaceChildren(...rows.map(r=>route(r,missing,n,keep)));
+}
+function resize(){
+  const rows=selection(),arg=$("old").value,scenario=$("scenario").value;
+  const [size,event]=scenario.split("/");
+  const failed=event==="failure",old=arg==="old",zero=event==="zero";
+  const verdict=$("outcome");
+  verdict.classList.toggle("no",old&&failed);
+  const lead=zero?"One release each, even with a null pointer":failed?
+    (old?"Same NULL, same ENOMEM, different ownership":"Both return NULL with ENOMEM, only reallocf calls free"):
+    "Both return a new allocation of "+size+" bytes";
+  const meaning=zero?"Neither wrapper calls the resize callback. The caller’s EINVAL survives the callback that writes EDOM.":failed?
+    (old?"Only uv__realloc leaves the old buffer readable. The client checked all eight bytes before freeing it.":"There is no old buffer to lose. The callback trace still distinguishes the wrappers."):
+    (old?"The client verified the first "+Math.min(Number(size),8)+" bytes before overwriting the result.":"The client had no prior allocation and wrote the full result.");
+  verdict.replaceChildren(node("strong",lead),node("p",meaning));
+  const articles=["realloc","reallocf"].map(op=>{
+    const article=node("article","","route");
+    const key=[op,arg,scenario].join("/");
+    article.append(node("h2","uv__"+op));
+    rows.forEach(row=>{
+      const [events,active]=row.sizes[key];
+      const what={R:"resize",RF:"resize → release",F:"release"}[events];
+      const state=active?(failed?"old buffer live":"new buffer live"):"no buffer live";
+      const flow=node("div","","flow");
+      flow.append(node("div",name(row)+" · "+what),node("div","↳ "+state));
+      article.append(flow);
+    });
+    const out=failed||zero?"NULL":"new pointer";
+    article.append(node("p","Return · "+out+"    /    errno · "+(zero?"EINVAL":failed?"ENOMEM":"ERANGE"),"mini"));
+    return article;
+  });
+  $("pair").replaceChildren(...articles);
+}
+function view(mode){
+  for(const [id,tab] of [["switch","showSwitch"],["resize","showResize"]]){
+    $(id).hidden=id!==mode;
+    $(tab).setAttribute("aria-pressed",String(id===mode));
+  }
+  change();resize();
+}
+$("showSwitch").onclick=()=>view("switch");
+$("showResize").onclick=()=>view("resize");
+$("target").onchange=()=>{change();resize()};
+$("n").oninput=change;
+const set=n=>{$("n").value=String(n);change()};
+$("live").onclick=()=>set(live());
+$("zero").onclick=()=>set(0);
+$("max").onclick=()=>set((1n<<64n)-1n);
+flags.forEach(f=>f.onchange=()=>set(live()));
+$("old").onchange=resize;
+$("scenario").onchange=resize;
+view("switch");
+</script>
+</html>
