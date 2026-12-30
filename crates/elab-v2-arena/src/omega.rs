@@ -106,6 +106,7 @@ impl Module {
             interface_defs: self.interface_defs.clone(),
             sealed_mode: self.sealed_mode.clone(),
             explaining: self.explaining,
+            warn_unary: self.warn_unary,
             format_on_demand: self.format_on_demand,
             told_less: Default::default(),
             missing: self.missing.clone(),
@@ -516,6 +517,8 @@ pub(super) struct Atoms<'a> {
     universes: u16,
     ctx: &'a [k::Expr],
     fuel: k::Fuel,
+    /// Cached classification for `pred` (1) and `sub` (2) constants.
+    pred_kind: heather_k1::hash::HashMap<u32, u8>,
     /// Each reduced term, and how it was first written.
     found: Vec<(k::Expr, k::Expr)>,
 }
@@ -526,11 +529,22 @@ pub(super) const NAMES: usize = 8;
 /// What a definition says for these arguments, or the arm of a match on a
 /// constructor. That is one step, so a sum or product in it can be seen.
 pub(super) fn unfolded(env: &k::Draft, t: &k::Expr) -> k::Result<Option<k::Expr>> {
+    use super::tactics::facts::{levels_dag, replace_dag};
     let (head, args) = t.spine();
     let k::Node::Const(id, ls) = &**head else { return Ok(None) };
     let mut fuel = k::Fuel::new(GAS);
     match &env.decl(*id)?.kind {
-        k::Kind::Def(body) => { let f = fuel.levels(body, ls)?; Ok(Some(applied(&mut fuel, f, &args)?)) }
+        k::Kind::Def(body) => {
+            let mut inner = body;
+            let mut count = 0;
+            while count < args.len() && let k::Node::Lam(_, b) = &**inner {
+                inner = b;
+                count += 1;
+            }
+            let inst = levels_dag(&mut fuel, inner, ls)?;
+            let out = if count == 0 { inst } else { replace_dag(&mut fuel, &inst, &args[..count], 0, 0)? };
+            Ok(Some(if count < args.len() { out.apps(args[count..].iter().cloned()) } else { out }))
+        }
         &k::Kind::Rec { first, params, prefix, indices: 0 } if let Some(value) = args.get(prefix) => {
             let (ctor, values) = value.spine();
             let k::Node::Const(ctor, _) = **ctor else { return Ok(None) };
@@ -570,12 +584,15 @@ pub(super) fn known_field(env: &k::Draft, t: &k::Expr) -> k::Result<Option<k::Ex
 }
 
 /// `f` with arguments, each put in its place if `f` is a function that says where.
-fn applied(fuel: &mut k::Fuel, mut f: k::Expr, args: &[k::Expr]) -> k::Result<k::Expr> {
-    for (i, x) in args.iter().enumerate() {
-        let k::Node::Lam(_, b) = &*f else { return Ok(f.apps(args[i..].iter().cloned())) };
-        f = fuel.sub(b, x)?;
+fn applied(fuel: &mut k::Fuel, f: k::Expr, args: &[k::Expr]) -> k::Result<k::Expr> {
+    let mut inner = &f;
+    let mut count = 0;
+    while count < args.len() && let k::Node::Lam(_, b) = &**inner {
+        inner = b;
+        count += 1;
     }
-    Ok(f)
+    let out = if count == 0 { f } else { super::tactics::facts::replace_dag(fuel, inner, &args[..count], 0, 0)? };
+    Ok(if count < args.len() { out.apps(args[count..].iter().cloned()) } else { out })
 }
 
 /// Unknown `i` is `Const(FIRST - i)` until their number is known.
@@ -583,7 +600,7 @@ const FIRST: u32 = u32::MAX;
 
 impl<'a> Atoms<'a> {
     pub fn new(env: &'a k::Draft, laws: &'a NatPrelude, universes: u16, ctx: &'a [k::Expr]) -> Self {
-        Self { env, laws, universes, ctx, fuel: k::Fuel::new(GAS), found: vec![] }
+        Self { env, laws, universes, ctx, fuel: k::Fuel::new(GAS), pred_kind: Default::default(), found: vec![] }
     }
 
     pub fn relation(&mut self, t: &k::Expr) -> k::Result<k::Expr> {
@@ -599,20 +616,32 @@ impl<'a> Atoms<'a> {
     }
 
     fn number(&mut self, t: &k::Expr) -> k::Result<k::Expr> {
+        use super::tactics::facts::{SHORT, expr_eq_dag, whnf_dag};
         self.fuel.enter()?;
         let known = match self.linear(t)? {
             Some(x) => x,
             None if let Some(x) = self.by_name(t)? => x,
             None => {
-                let reduced = self.env.whnf_in(self.universes, self.ctx, t, GAS)?;
-                let reduced = predecessors(&reduced, self.env, &mut self.fuel)?;
-                match if reduced == *t { None } else { self.linear(&reduced)? } {
+                let ops = self.laws.ops();
+                let mut wfuel = k::Fuel::new(SHORT);
+                let reduced = match whnf_dag(self.env, t, &mut wfuel, Some(&ops)) {
+                    Ok(x) => x,
+                    Err(k::Error::Fuel | k::Error::Depth) => t.clone(),
+                    Err(e) => {
+                        self.fuel.leave();
+                        return Err(e)
+                    }
+                };
+                let reduced = predecessors_with(&reduced, self.env, &mut self.fuel, &mut self.pred_kind)?;
+                match if expr_eq_dag(&reduced, t) { None } else { self.linear(&reduced)? } {
                     Some(x) => x,
                     None => {
-                        let i = self.found.iter().position(|(r, _)| *r == reduced).or_else(|| self.convertible(&reduced)).unwrap_or_else(|| {
-                            self.found.push((reduced, t.clone()));
-                            self.found.len() - 1
-                        });
+                        let i = self.found.iter().position(|(r, _)| expr_eq_dag(r, &reduced))
+                            .or_else(|| self.convertible(&reduced))
+                            .unwrap_or_else(|| {
+                                self.found.push((reduced, t.clone()));
+                                self.found.len() - 1
+                            });
                         k::Node::Const(FIRST - i as u32, vec![]).expr()
                     }
                 }
@@ -636,10 +665,22 @@ impl<'a> Atoms<'a> {
 
     /// A known term with equal arguments. Give up on a hard comparison.
     fn convertible(&self, t: &k::Expr) -> Option<usize> {
-        let head = t.spine().0.clone();
-        let close = |t: &k::Expr| self.ctx.iter().rev().fold(t.clone(), |b, a| k::Node::Lam(a.clone(), b).expr());
-        self.found.iter().position(|(r, _)| *r.spine().0 == head
-            && self.env.def_eq(self.universes, &close(r), &close(t), 100_000) == Ok(true))
+        use super::tactics::facts::{SHORT, def_eq_dag, expr_eq_dag};
+        let head = t.spine().0;
+        self.found.iter().position(|(r, _)| {
+            if !expr_eq_dag(r.spine().0, head) { return false }
+            let mut fuel = k::Fuel::new(SHORT);
+            let mut saw_squash = false;
+            match def_eq_dag(self.env, r, t, &mut fuel, &mut saw_squash) {
+                Ok(true) => return true,
+                Ok(false) if !saw_squash => return false,
+                Err(k::Error::Fuel | k::Error::Depth) if !saw_squash => return false,
+                _ => {}
+            }
+            let scope = super::tactics::needed_scope(self.ctx, &[r, t]);
+            let close = |x: &k::Expr| scope.iter().rev().fold(x.clone(), |b, a| k::Node::Lam(a.clone(), b).expr());
+            self.env.def_eq(self.universes, &close(r), &close(t), 100_000) == Ok(true)
+        })
     }
 
     fn linear(&mut self, t: &k::Expr) -> k::Result<Option<k::Expr>> {
@@ -654,7 +695,7 @@ impl<'a> Atoms<'a> {
             Succ(x) => Succ(self.number(x)?).expr(),
             App(f, b) if let App(f, a) = &**f && matches!(**f, Const(i, _) if i == self.laws.add
                 || i == self.laws.mul && (constant(a) || constant(b))) => f.apps([self.number(a)?, self.number(b)?]),
-            App(f, a) if let ElimNat(_, _, _, b) = &**f && heather_k1_omega::nat_sub(a.clone(), b.clone()) == *t =>
+            App(f, a) if let ElimNat(_, _, _, b) = &**f && super::tactics::facts::expr_eq_dag(&heather_k1_omega::nat_sub(a.clone(), b.clone()), t) =>
                 heather_k1_omega::nat_sub(self.number(a)?, self.number(b)?),
             // An addition that reduction unfolded, and that is stuck on `n`.
             ElimNat(_, base, step, n) if matches!(&**step, Lam(_, x) if matches!(&**x, Lam(_, x)
@@ -666,56 +707,100 @@ impl<'a> Atoms<'a> {
 
     /// The unknowns, the telescope of them and the hypotheses, and the goal.
     pub fn telescope(self, hyps: Vec<k::Expr>, goal: k::Expr) -> k::Result<(Vec<k::Expr>, Vec<k::Expr>, k::Expr)> {
-        fn bind(t: &k::Expr, n: usize, depth: usize) -> k::Result<k::Expr> {
+        fn bind(
+            t: &k::Expr,
+            n: usize,
+            depth: usize,
+            memo: &mut heather_k1::hash::HashMap<(*const k::Node, usize), k::Expr>,
+        ) -> k::Result<k::Expr> {
             if let k::Node::Const(id, _) = **t && let i = (FIRST - id) as usize && i < n {
                 return Ok(k::Node::Var((depth + n - 1 - i) as u32).expr());
             }
-            Ok(t.map(&mut (), |_, x, d| bind(x, n, depth + d as usize), |_, l| Ok(l.clone()))?.expr())
+            let key = (std::ptr::from_ref(&**t), depth);
+            if let Some(hit) = memo.get(&key) {
+                return Ok(hit.clone());
+            }
+            let out = t.map(memo, |m, x, d| bind(x, n, depth + d as usize, m), |_, l| Ok(l.clone()))?.expr();
+            memo.insert(key, out.clone());
+            Ok(out)
         }
         let n = self.found.len();
         let mut telescope = vec![k::Node::Nat.expr(); n];
-        for (i, h) in hyps.iter().enumerate() { telescope.push(bind(h, n, i)?); }
-        let goal = bind(&goal, n, hyps.len())?;
+        let mut memo: heather_k1::hash::HashMap<(*const k::Node, usize), k::Expr> = Default::default();
+        for (i, h) in hyps.iter().enumerate() {
+            memo.clear();
+            telescope.push(bind(h, n, i, &mut memo)?);
+        }
+        memo.clear();
+        let goal = bind(&goal, n, hyps.len(), &mut memo)?;
         Ok((self.found.into_iter().map(|(_, t)| t).collect(), telescope, goal))
     }
 }
 
 // Translate the predecessor and truncated subtraction by what they compute.
 // A declaration's name supplies no evidence of that.
-pub(super) fn predecessors(t: &k::Expr, env: &k::Draft, fuel: &mut k::Fuel) -> k::Result<k::Expr> {
+pub(super) fn predecessors_with(
+    t: &k::Expr,
+    env: &k::Draft,
+    fuel: &mut k::Fuel,
+    pred_kind: &mut heather_k1::hash::HashMap<u32, u8>,
+) -> k::Result<k::Expr> {
     use k::Node::*;
-    let is_pred = |f: &k::Expr| {
-        let Const(id, ls) = &**f else { return false };
-        let Ok(entry) = env.decl(*id) else { return false };
-        if !ls.is_empty() || !matches!(&entry.kind, k::Kind::Def(body)
-            if matches!(&**body, Lam(_, b) if matches!(**b, ElimNat(..)))) { return false }
-        let sub = heather_k1_omega::nat_sub(Var(0).expr(), NatLit(1).expr());
-        env.def_eq(0, f, &Lam(Nat.expr(), sub).expr(), 10_000).unwrap_or(false)
-    };
-    let is_sub = |f: &k::Expr| {
-        let Const(id, ls) = &**f else { return false };
-        let Ok(entry) = env.decl(*id) else { return false };
-        if !ls.is_empty() || !matches!(&entry.kind, k::Kind::Def(body)
-            if matches!(&**body, Lam(_, b) if matches!(&**b, Lam(_, b)
-                if matches!(&**b, App(f, _) if matches!(**f, ElimNat(..)))))) { return false }
-        let sub = heather_k1_omega::nat_sub(Var(1).expr(), Var(0).expr());
-        env.def_eq(0, f, &Lam(Nat.expr(), Lam(Nat.expr(), sub).expr()).expr(), 10_000).unwrap_or(false)
-    };
-    fuel.tick()?;
-    fuel.enter()?;
-    let t = match &**t {
-        App(f, y) if let App(f, x) = &**f && is_sub(f) =>
-            heather_k1_omega::nat_sub(predecessors(x, env, fuel)?, predecessors(y, env, fuel)?),
-        App(f, x) if is_pred(f) =>
-            heather_k1_omega::nat_sub(predecessors(x, env, fuel)?, NatLit(1).expr()),
-        // `x - 1`, as the elaborator writes it.
-        ElimNat(_, base, step, x) if matches!(**base, Zero | NatLit(0))
-            && matches!(&**step, Lam(_, b) if matches!(&**b, Lam(_, b) if matches!(**b, Var(1)))) =>
-            heather_k1_omega::nat_sub(predecessors(x, env, fuel)?, NatLit(1).expr()),
-        App(..) | Id(..) | Succ(_) | Pi(..) =>
-            t.map(fuel, |f, x, _| predecessors(x, env, f), |_, l| Ok(l.clone()))?.expr(),
-        _ => t.clone(),
-    };
-    fuel.leave();
-    Ok(t)
+    use super::tactics::facts::classify_pred;
+    fn go(
+        t: &k::Expr,
+        env: &k::Draft,
+        fuel: &mut k::Fuel,
+        pred_kind: &mut heather_k1::hash::HashMap<u32, u8>,
+        memo: &mut heather_k1::hash::HashMap<*const k::Node, k::Expr>,
+    ) -> k::Result<k::Expr> {
+        let ptr = std::ptr::from_ref(&**t);
+        if let Some(hit) = memo.get(&ptr) {
+            return Ok(hit.clone());
+        }
+        fuel.tick()?;
+        fuel.enter()?;
+        let res = (|| -> k::Result<k::Expr> {
+            Ok(match &**t {
+                App(f, y) if let App(f, x) = &**f && classify_pred(pred_kind, env, f) == 2 =>
+                    heather_k1_omega::nat_sub(go(x, env, fuel, pred_kind, memo)?, go(y, env, fuel, pred_kind, memo)?),
+                App(f, x) if classify_pred(pred_kind, env, f) == 1 =>
+                    heather_k1_omega::nat_sub(go(x, env, fuel, pred_kind, memo)?, NatLit(1).expr()),
+                // `x - 1`, as the elaborator writes it.
+                ElimNat(_, base, step, x) if matches!(**base, Zero | NatLit(0))
+                    && matches!(&**step, Lam(_, b) if matches!(&**b, Lam(_, b) if matches!(**b, Var(1)))) =>
+                    heather_k1_omega::nat_sub(go(x, env, fuel, pred_kind, memo)?, NatLit(1).expr()),
+                App(f, x) => {
+                    let f2 = go(f, env, fuel, pred_kind, memo)?;
+                    let x2 = go(x, env, fuel, pred_kind, memo)?;
+                    if std::ptr::eq(&*f2, &**f) && std::ptr::eq(&*x2, &**x) { t.clone() } else { App(f2, x2).expr() }
+                }
+                Id(a, x, y) => {
+                    let a2 = go(a, env, fuel, pred_kind, memo)?;
+                    let x2 = go(x, env, fuel, pred_kind, memo)?;
+                    let y2 = go(y, env, fuel, pred_kind, memo)?;
+                    if std::ptr::eq(&*a2, &**a) && std::ptr::eq(&*x2, &**x) && std::ptr::eq(&*y2, &**y) {
+                        t.clone()
+                    } else {
+                        Id(a2, x2, y2).expr()
+                    }
+                }
+                Succ(x) => {
+                    let x2 = go(x, env, fuel, pred_kind, memo)?;
+                    if std::ptr::eq(&*x2, &**x) { t.clone() } else { Succ(x2).expr() }
+                }
+                Pi(a, b) => {
+                    let a2 = go(a, env, fuel, pred_kind, memo)?;
+                    let b2 = go(b, env, fuel, pred_kind, memo)?;
+                    if std::ptr::eq(&*a2, &**a) && std::ptr::eq(&*b2, &**b) { t.clone() } else { Pi(a2, b2).expr() }
+                }
+                _ => t.clone(),
+            })
+        })();
+        fuel.leave();
+        let out = res?;
+        memo.insert(ptr, out.clone());
+        Ok(out)
+    }
+    go(t, env, fuel, pred_kind, &mut Default::default())
 }

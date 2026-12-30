@@ -71,6 +71,8 @@ pub struct Module {
     pub(crate) sealed_mode: std::cell::Cell<bool>,
     // Compare types the kernel would otherwise compare, to locate a rejection.
     pub(crate) explaining: bool,
+    /// Emit stderr warnings when declarations exceed the unary-Nat reduction budget.
+    pub warn_unary: bool,
     // Format type mismatches and kernel rejections even with imports on demand.
     pub(crate) format_on_demand: bool,
     /// Whether an error left that out. See [Self::told_less].
@@ -180,6 +182,7 @@ impl Module {
             interface_defs: vec![],
             sealed_mode: std::cell::Cell::new(false),
             explaining: false,
+            warn_unary: true,
             format_on_demand: false,
             told_less: Default::default(),
             missing: Default::default(),
@@ -541,6 +544,9 @@ impl Module {
             let outer = trace::watched();
             let mut timed = trace::declaration(|| self.title(ast, root));
             let steps = (scratch.arena.levels.steps(), self.db.get_mut().steps);
+            let before_unary = self.db.get_mut().unary_nat_steps;
+            self.db.get_mut().unary_nat_max_lit = 0;
+            let _ = tactics::facts::take_tactic_unary_trips();
             let watched = !outer && trace::watched();
             if watched { k1_arena::tally::start() }
             let result = if Self::is_test(ast, root)
@@ -557,9 +563,17 @@ impl Module {
                 }
                 self.sealed_mode.set(false);
             }
-            timed.steps(scratch.arena.levels.steps() - steps.0, self.db.get_mut().steps.saturating_sub(steps.1));
+            let db_mut = self.db.get_mut();
+            let unary_steps = db_mut.unary_nat_steps.saturating_sub(before_unary);
+            let unary_max = db_mut.unary_nat_max_lit;
+            let tactic_trips = tactics::facts::take_tactic_unary_trips();
+            timed.steps(scratch.arena.levels.steps() - steps.0, db_mut.steps.saturating_sub(steps.1));
             if Self::modifier(ast, root) == Some("priv") { self.private.extend(first..self.count as u32); }
             let result = result
+                .and_then(|()| {
+                    let title = self.title(ast, root);
+                    tactics::facts::check_unary_nat_budget(&title, unary_steps, unary_max, tactic_trips, self.warn_unary)
+                })
                 .and_then(|()| self.mark_spec(ast, root))
                 .and_then(|()| self.check_sealed(ast, root, first))
                 .and_then(|()| self.check_private_in_public(ast, root, first));

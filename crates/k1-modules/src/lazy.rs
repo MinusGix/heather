@@ -355,13 +355,14 @@ impl<'a> Index<'a> {
     fn class_of(&self, row: &DesignationRow) -> Result<usize> { class_of(self.deps, self.slots, row, &self.named(&row.class_sym)) }
 
     pub(super) fn compile(&self, crew: &Crew, name: &str, unit: &Unit<'_>, check_tests: bool) -> Result<(Compiled, Module)> {
-        let found = self.on_all(crew, name, unit, 0, check_tests, &|fork, run| self.within(name, unit, check_tests, fork, run))?;
+        let found = self.on_all(crew, name, unit, 0, check_tests, check_tests, &|fork, run| self.within(name, unit, check_tests, fork, run))?;
         Ok((assemble(unit, found.value, &found.module, found.touched, found.restarts)?, found.module))
     }
 
     /// Go over a module on as many threads as there is work for. `begin` lets one go, from a
     /// fork or from declaration `start`.
-    fn on_all(&self, crew: &Crew, name: &str, unit: &Unit<'_>, start: usize, check_tests: bool, begin: &Begin<'_>) -> Result<Found<Pass>> {
+    #[allow(clippy::too_many_arguments)]
+    fn on_all(&self, crew: &Crew, name: &str, unit: &Unit<'_>, start: usize, check_tests: bool, warn_unary: bool, begin: &Begin<'_>) -> Result<Found<Pass>> {
         let ast = unit.ast();
         let skip_spans = if check_tests { &[][..] } else { &unit.test_spans[..] };
         // A tactic written in Heather looks at the proofs of what it uses, and
@@ -386,13 +387,13 @@ impl<'a> Index<'a> {
                     && (check_tests || !ast.is_test(id))
             }).collect();
         let (mut passes, owners) = together::run(crew, name, &theorems, |walker, fork|
-            begin(fork, &|first, m, load| pass(unit, first, m, load, Some(walker), check_tests)))?;
+            begin(fork, &|first, m, load| pass(unit, first, m, load, Some(walker), check_tests, warn_unary)))?;
         let others = passes.split_off(1);
         let mut first = passes.pop().unwrap();
         let agreed = others.iter().all(|o| o.value.prints.iter().zip(&first.value.prints[o.value.first - first.value.first..]).all(|(a, b)| a == b));
         if !agreed {
             let _again = trace::phase_of("check again on one core", name);
-            first = begin(None, &|first, m, load| pass::<()>(unit, first, m, load, None, check_tests))?;
+            first = begin(None, &|first, m, load| pass::<()>(unit, first, m, load, None, check_tests, warn_unary))?;
             first.restarts += 1;
         }
         let mut touched: BTreeSet<_> = std::mem::take(&mut first.touched).into_iter().collect();
@@ -691,6 +692,7 @@ impl Load for Loaded<'_, '_> {
 /// Changing the import list or an export facade requires a new snapshot.
 pub struct Client<'a> {
     name: String,
+    warn_unary: bool,
     index: Index<'a>,
     original: &'a Unit<'a>,
     /// What the sources so far have loaded.
@@ -748,7 +750,7 @@ impl Opened<'_> {
         let (slots, deps) = import_plan(&seg.dependencies, &self.project, &self.modules)?;
         if slots != seg.imported() { return Err(invalid("stale import plan")) }
         let index = Index::new(&deps, &slots, seg.scope.as_ref(), &seg.registry_view)?;
-        run(&Client { name: name.to_owned(), index, original, kept: Default::default(), answers: self.build._folders.as_ref().map(folder::Folders::answers) })
+        run(&Client { name: name.to_owned(), warn_unary: self.project.entry(name), index, original, kept: Default::default(), answers: self.build._folders.as_ref().map(folder::Folders::answers) })
     }
 }
 
@@ -763,7 +765,7 @@ impl Extended<'_, '_, '_> {
         let (slots, deps) = import_plan(&seg.dependencies, &projects, &modules)?;
         if slots != seg.imported() { return Err(invalid("stale import plan")) }
         let index = Index::new(&deps, &slots, seg.scope.as_ref(), &seg.registry_view)?;
-        run(&Client { name: name.to_owned(), index, original, kept: Default::default(), answers: self.build._folders.as_ref().map(folder::Folders::answers) })
+        run(&Client { name: name.to_owned(), warn_unary: projects.entry(name), index, original, kept: Default::default(), answers: self.build._folders.as_ref().map(folder::Folders::answers) })
     }
 }
 
@@ -921,7 +923,7 @@ impl Client<'_> {
         let copy = Mutex::new(Some(Fork { module: all.module.copy(), slots: all.slots.clone(), compared: all.compared.clone(), next: first }));
         let all = kept.insert(all);
         let (index, name, start) = (&self.index, &*self.name, &all.start);
-        let mut found = index.on_all(&Crew::new(schedule::width()), name, unit, first, true, &|fork, run| {
+        let mut found = index.on_all(&Crew::new(schedule::width()), name, unit, first, true, self.warn_unary, &|fork, run| {
             let fork = fork.or_else(|| copy.lock().unwrap_or_else(PoisonError::into_inner).take());
             index.within_start(name, start.clone(), fork, run)
         })?;
@@ -951,7 +953,8 @@ impl Client<'_> {
             }
         }
         let mut loaded = Loaded::new(&self.index, &start);
-        let module = loaded.begin(&self.name, &start)?;
+        let mut module = loaded.begin(&self.name, &start)?;
+        module.warn_unary = self.warn_unary;
         Kept::checked(&self.index, start, module, loaded.slots, &[], vec![])
     }
 }

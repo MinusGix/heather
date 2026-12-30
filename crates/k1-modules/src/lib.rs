@@ -904,7 +904,8 @@ fn attempt<T>(m: &mut Module, load: &mut dyn Load, mut step: impl FnMut(&mut Mod
 }
 
 /// Go over the declarations of a module from one on, perhaps with others.
-fn pass<T: Send>(unit: &Unit<'_>, first: usize, m: &mut Module, load: &mut dyn Load, walker: Option<&Walker<'_, '_, Fork, T>>, check_tests: bool) -> Result<Pass> {
+fn pass<T: Send>(unit: &Unit<'_>, first: usize, m: &mut Module, load: &mut dyn Load, walker: Option<&Walker<'_, '_, Fork, T>>, check_tests: bool, warn_unary: bool) -> Result<Pass> {
+    m.warn_unary = warn_unary;
     let mut ast = unit.ast();
     let tactics = ast.roots.iter().any(|&r| {
         let id = leaf(&ast, r).1;
