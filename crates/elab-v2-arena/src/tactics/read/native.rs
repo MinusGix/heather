@@ -43,8 +43,8 @@ impl Reader<'_, '_, '_> {
         let module = &self.t.el.module;
         let name = module.global_name(id);
         let find = |end: &str| match module.origin(id) {
-            Some(home) => module.lookup(&format!("{home}::{name}{end}")).or_else(|| module.lookup(&format!("{name}{end}"))).filter(|&i| module.origin(i) == Some(home)),
-            None => module.lookup(&format!("{name}{end}")),
+            Some(home) => module.lookup_unscoped(&format!("{home}::{name}{end}")).or_else(|| module.lookup_unscoped(&format!("{name}{end}"))).filter(|&i| module.origin(i) == Some(home)),
+            None => module.lookup_unscoped(&format!("{name}{end}")),
         };
         Some([find("#step")?, find("_eq")?, find("#agrees")?])
     }

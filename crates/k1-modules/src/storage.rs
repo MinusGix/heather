@@ -604,24 +604,18 @@ fn encode_from_arena(
                                     let reducible = is_def && *tag != MODULE_OPAQUE;
                                     let may_be_class_alias = *tag == 1
                                         && imports.is_some_and(|imp| imp.may_return_class_arena(&arena, ty, body));
-                                    let stored = enc.encode(
-                                        &arena,
-                                        &[k1_arena::WireDecl::Def { univ_params, ty, body, reducible }],
-                                        true,
-                                        place,
-                                    ).map_err(|e| match e {
-                                        k::Error::Wire | k::Error::Depth => too_deep(unit, rows, i),
-                                        e => invalid(e),
-                                    })?;
-                                    let value = value_hash(&stored, names);
                                     let mut interface = Vec::with_capacity(128);
                                     interface.extend(facts);
                                     interface.extend(content);
-                                    interface.extend(value);
+                                    let value_offset = interface.len();
+                                    interface.extend([0u8; 32]);
                                     let sig_offset = interface.len();
-                                    enc.encode_into(
+                                    let stored = enc.encode_def_and_sig(
                                         &arena,
-                                        &[k1_arena::WireDecl::Axiom { univ_params, ty }],
+                                        univ_params,
+                                        ty,
+                                        body,
+                                        reducible,
                                         true,
                                         place,
                                         &mut interface,
@@ -629,6 +623,8 @@ fn encode_from_arena(
                                         k::Error::Wire | k::Error::Depth => too_deep(unit, rows, i),
                                         e => invalid(e),
                                     })?;
+                                    let value = value_hash(&stored, names);
+                                    interface[value_offset..sig_offset].copy_from_slice(&value);
                                     parts.push(EncodedPart {
                                         kind: u16::from(*tag), interface, sig_offset, stored,
                                         univ_params, value, block: None, may_be_class_alias,
@@ -938,7 +934,7 @@ fn reads_header<'a>(
     reads: &RegistryReads,
     loaded: &[u32],
     local_hyps: Option<&[String]>,
-) -> AgePairList<'a> {
+) -> (Vec<u8>, AgePairList<'a>) {
     for keys in [&reads.classes, &reads.tables] {
         header.extend((keys.len() as u32).to_le_bytes());
         for key in keys { field(header, key.as_bytes()) }
@@ -951,9 +947,9 @@ fn reads_header<'a>(
             for h in hyps { field(header, h.as_bytes()) }
         }
     }
-    let (stamped, age_pairs, brings_dst) = imports.stamp_with_brings(reads, loaded, local_hyps);
+    let (stamped, reads_stamp, age_pairs, brings_dst) = imports.stamp_with_brings(reads, loaded, local_hyps);
     header.extend(digest(&stamped));
-    (age_pairs, brings_dst)
+    (reads_stamp, (age_pairs, brings_dst))
 }
 
 #[allow(clippy::type_complexity)]
@@ -961,7 +957,7 @@ fn read_reads<'a>(
     data: &mut &[u8],
     imports: &registry_cache::Imports<'a>,
     loaded: &[u32],
-) -> Result<(RegistryReads, Option<Vec<String>>, AgePairList<'a>)> {
+) -> Result<(RegistryReads, Option<Vec<String>>, Vec<u8>, AgePairList<'a>)> {
     let mut reads = RegistryReads::default();
     for keys in [&mut reads.classes, &mut reads.tables] {
         for _ in 0..number(data)? { keys.insert(string(data)?); }
@@ -976,11 +972,11 @@ fn read_reads<'a>(
         }
         _ => return Err(invalid("local hyps flag")),
     };
-    let (stamped, age_pairs, brings_dst) = imports.stamp_with_brings(&reads, loaded, local_hyps.as_deref());
+    let (stamped, reads_stamp, age_pairs, brings_dst) = imports.stamp_with_brings(&reads, loaded, local_hyps.as_deref());
     if digest(&stamped) != hash(data)? {
         return Err(invalid("registry dependency changed"))
     }
-    Ok((reads, local_hyps, (age_pairs, brings_dst)))
+    Ok((reads, local_hyps, reads_stamp, (age_pairs, brings_dst)))
 }
 
 fn load_delta_checked(path: &Path, expected: Hash) -> Result<RegistryDelta> {
@@ -993,7 +989,7 @@ fn load_delta_checked(path: &Path, expected: Hash) -> Result<RegistryDelta> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn build_receipt_meta<'a>(
+fn build_receipt_meta<'a, 'b>(
     name: &str,
     unit: &Unit<'_>,
     phase: u8,
@@ -1005,12 +1001,13 @@ fn build_receipt_meta<'a>(
     registry_hash: Hash,
     delta: &RegistryDelta,
     registry_reads: &RegistryReads,
+    reads_stamp: &[u8],
     test_reads: Option<&RegistryReads>,
     reads_age: AgePairList<'a>,
     test_age: Option<AgePairList<'a>>,
     imports: &registry_cache::Imports<'a>,
     targets: &BTreeMap<String, Hash>,
-    asked: Vec<String>,
+    asked: impl Iterator<Item = &'b str>,
     eligible: bool,
     selection_names: &[String],
 ) -> Result<(receipt::OwnSurface, Option<receipt::SkipInfo>)> {
@@ -1110,7 +1107,7 @@ fn build_receipt_meta<'a>(
     outline_bytes.extend(registry_hash);
     outline_bytes.push(phase);
     outline_bytes.extend(runs_hash);
-    outline_bytes.extend(digest(&imports.stamp(registry_reads)));
+    outline_bytes.extend(digest(reads_stamp));
     outline_bytes.extend((targets.len() as u32).to_le_bytes());
     for (k, h) in targets {
         field(&mut outline_bytes, k.as_bytes());
@@ -1156,8 +1153,12 @@ fn build_receipt_meta<'a>(
                 .filter(|s| s.module != "#tactics")
                 .map(|s| (s.module.as_str(), s.name.as_str())),
         );
-        let asked_has_member = asked.iter().any(|s| s.starts_with(heather_elab_v2_arena::MEMBER));
-        let asked_bloom = receipt::bloom_build(asked.iter().map(String::as_str));
+        let mut asked_has_member = false;
+        let asked_bloom = receipt::bloom_build(asked.inspect(|s| {
+            if s.starts_with(heather_elab_v2_arena::MEMBER) {
+                asked_has_member = true;
+            }
+        }));
         let mut reads_classes: BTreeSet<String> = registry_reads.classes.iter().cloned().collect();
         let mut reads_tables: BTreeSet<String> = registry_reads.tables.iter().cloned().collect();
         if let Some(tr) = test_reads {
@@ -1454,9 +1455,9 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
         let registry_hash = hash(&mut data)?;
         let record = seen::Record::read(&mut data)?;
         let loaded = seen.again(&record)?;
-        let (registry_reads, _local_hyps, reads_age) = read_reads(&mut data, &imports, &loaded)?;
+        let (registry_reads, _local_hyps, reads_stamp, reads_age) = read_reads(&mut data, &imports, &loaded)?;
         let (test_reads, test_age) = if has_test_reads {
-            let (tr, _, ta) = read_reads(&mut data, &imports, &loaded)?;
+            let (tr, _, _, ta) = read_reads(&mut data, &imports, &loaded)?;
             (Some(tr), Some(ta))
         } else {
             (None, None)
@@ -1470,7 +1471,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
         numbered.extend_from_slice(&all[slots.len()..]);
         if db.len() != schema.len() + 1 { return Err(invalid("row count")) }
         let mut exported = visible.clone();
-        exported.update(&imports.stamp(&registry_reads));
+        exported.update(&reads_stamp);
         let instance_ids: BTreeSet<_> = delta.instances.iter().map(|r| r.decl_id as usize).collect();
         let mut rows = Vec::with_capacity(schema.len());
         let mut signatures = Vec::new();
@@ -1513,7 +1514,11 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
                 (k1_arena::parse_axiom_wire_arity(data).map_err(invalid)?, OnceLock::new())
             };
             let learned_by = learned.get(&i).map(|l| learned_hash(l, &numbered, univ_params)).transpose()?;
-            let interface = digest(&[&facts[..], &content, learned_by.as_ref().map_or(&[], |l| &l[..])].concat());
+            let mut iface_hash = Sha256::new();
+            iface_hash.update(&facts[..]);
+            iface_hash.update(&content);
+            if let Some(l) = &learned_by { iface_hash.update(l); }
+            let interface = iface_hash.finish();
             if !instance_ids.contains(&(loaded.len() + i)) {
                 exported.update(&(name.len() as u64).to_le_bytes());
                 exported.update(name.as_bytes());
@@ -1536,8 +1541,8 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
         let eligible = !whole && (!has_test_reads || !whole_with_tests);
         let (own, skip) = build_receipt_meta(
             name, unit, phase, &dependencies, &rows, &numbered, &all, scope,
-            registry_hash, &delta, &registry_reads, test_reads.as_ref(), reads_age, test_age,
-            &imports, &targets, if eligible { record.asked_names() } else { Vec::new() },
+            registry_hash, &delta, &registry_reads, &reads_stamp, test_reads.as_ref(), reads_age, test_age,
+            &imports, &targets, record.asked_strs(),
             eligible, &selection_names,
         )?;
         Ok(Segment { name: name.into(), private: unit.private.clone(), hydrated: 0, restarts: 0, source: unit.source.into(), path: path.to_path_buf(), registry_hash, file: Mutex::new(file), dependencies: dependencies.clone().into(),
@@ -1615,8 +1620,8 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
         // next time, and `scripts/test` looks for this name in the profile.
         let _refused = trace::phase_of("not kept", name);
     }
-    let reads_age = reads_header(&mut header, &imports, &compiled.reads, &loaded, Some(&local_hyps));
-    let test_age = has_test_reads.then(|| reads_header(&mut header, &imports, &compiled.test_reads, &loaded, None));
+    let (reads_stamp, reads_age) = reads_header(&mut header, &imports, &compiled.reads, &loaded, Some(&local_hyps));
+    let test_age = has_test_reads.then(|| reads_header(&mut header, &imports, &compiled.test_reads, &loaded, None).1);
     header.extend(learned_bytes);
     header.extend(compiled.layout);
     let (bytes, refs) = join_with_refs(&header, &parts, &schema)?;
@@ -1632,7 +1637,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
     // Construct the fresh Segment directly from the already-validated in-memory data,
     // avoiding re-reading the segment/sidecar from disk and re-decoding every signature.
     let mut exported = visible;
-    exported.update(&imports.stamp(&compiled.reads));
+    exported.update(&reads_stamp);
     let instance_ids: BTreeSet<_> = compiled.delta.instances.iter().map(|r| r.decl_id as usize).collect();
     let mut rows = Vec::with_capacity(schema.len());
     let mut signatures = Vec::new();
@@ -1648,7 +1653,11 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
             blocks.insert(i, block);
         }
         let learned_by = compiled.learned.get(&i).map(|l| learned_hash(l, &numbered, part.univ_params)).transpose()?;
-        let interface = digest(&[&facts[..], &content, learned_by.as_ref().map_or(&[], |l| &l[..])].concat());
+        let mut iface_hash = Sha256::new();
+        iface_hash.update(&facts[..]);
+        iface_hash.update(&content);
+        if let Some(l) = &learned_by { iface_hash.update(l); }
+        let interface = iface_hash.finish();
         if !instance_ids.contains(&(loaded.len() + i)) {
             exported.update(&(row_name.len() as u64).to_le_bytes());
             exported.update(row_name.as_bytes());
@@ -1677,12 +1686,12 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
     let phase = import_phase;
     let meta = build_segment_meta(unit, &rows, &numbered[loaded.len()..], &blocks, phase, instance_binders);
     let eligible = !whole && (!has_test_reads || !whole_with_tests);
-    let asked = if eligible { compiled.asked.iter().map(|s| s.to_string()).collect() } else { Vec::new() };
     let (own, skip) = build_receipt_meta(
         name, unit, phase, &dependencies, &rows, &numbered, &all, scope,
-        registry_hash, &compiled.delta, &compiled.reads,
+        registry_hash, &compiled.delta, &compiled.reads, &reads_stamp,
         has_test_reads.then_some(&compiled.test_reads), reads_age, test_age,
-        &imports, &targets, asked, eligible, &selection_names,
+        &imports, &targets, compiled.asked.iter().map(Arc::as_ref),
+        eligible, &selection_names,
     )?;
     let segment = Segment {
         name: name.into(),

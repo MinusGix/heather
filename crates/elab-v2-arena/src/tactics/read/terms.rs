@@ -175,9 +175,9 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
         let mut missing = None;
         for &(module, names) in places {
             for &name in names {
-                let found = self.el.module.lookup(&full(module, name)).or_else(|| {
+                let found = self.el.module.lookup_unscoped(&full(module, name)).or_else(|| {
                     let (owner, part) = name.rsplit_once("::")?;
-                    let owner = self.el.module.lookup(&full(module, owner))?;
+                    let owner = self.el.module.lookup_unscoped(&full(module, owner))?;
                     let family = self.el.module.families.get(&owner)?;
                     family.named_constructor(part)
                         .or_else(|| family.projections.iter().position(|p| p.rsplit("::").next() == Some(part)).map(|i| owner + 2 + i as u32))

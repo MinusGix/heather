@@ -290,13 +290,18 @@ impl Module {
     // Search enclosing namespaces from the inside out. An ambiguous inner
     // name must not fall through to an unrelated outer declaration.
     fn search(&self, name: &str) -> (Found, Cow<'_, str>) {
-        let mut scope = self.scope.as_str();
-        while let Some(parent) = scope.strip_suffix("::") {
-            let key = format!("{scope}{name}");
-            let found = self.find(&key);
-            if self.left_out(&key) { return (Found::Absent, key.into()) }
-            if !matches!(found, Found::Absent) { return (found, key.into()) }
-            scope = parent.rfind("::").map_or("", |i| &parent[..i + 2]);
+        // ASCII operator symbols (e.g. `&`, `<<`, `:`) cannot be declared as
+        // namespace-qualified identifiers; avoid polluting `asked` with `Scope::&`.
+        let can_scope = name.bytes().next().is_some_and(|b| b.is_ascii_alphabetic() || b == b'_' || b >= 0x80);
+        if can_scope {
+            let mut scope = self.scope.as_str();
+            while let Some(parent) = scope.strip_suffix("::") {
+                let key = format!("{scope}{name}");
+                let found = self.find(&key);
+                if self.left_out(&key) { return (Found::Absent, key.into()) }
+                if !matches!(found, Found::Absent) { return (found, key.into()) }
+                scope = parent.rfind("::").map_or("", |i| &parent[..i + 2]);
+            }
         }
         (if self.left_out(name) { Found::Absent } else { self.find(name) }, Cow::Owned(name.to_owned()))
     }
@@ -330,6 +335,18 @@ impl Module {
         }
     }
 
+    /// Look up an already-canonical or module-qualified name without prepending
+    /// enclosing `namespace` scopes.
+    pub(super) fn lookup_unscoped(&self, name: &str) -> Option<u32> {
+        if let Some(target) = self.generating && let Some(id) = self.means_here(target, name) { return Some(id) }
+        if self.left_out(name) { return None }
+        match self.find(name) {
+            Found::One(id) => Some(id),
+            Found::Many => None,
+            Found::Absent => self.names.qualified(name).or_else(|| self.type_with_sign(name)),
+        }
+    }
+
     /// Explain why a name with visible candidates did not resolve. An owner
     /// can be ambiguous too, as in `Word::zero`.
     pub(super) fn ambiguity(&self, path: &str) -> Option<Box<Error>> {
@@ -354,7 +371,7 @@ impl Module {
     /// Tactics recognize the library's own carriers and lemmas. Prefer the
     /// earliest declaration, so a client's `Int` or `add` cannot displace it.
     pub(super) fn known(&self, name: &str) -> Option<u32> {
-        let found = self.lookup(name);
+        let found = self.lookup_unscoped(name);
         if self.names.clashes.is_empty() && self.names.hidden.is_empty() { return found }
         self.names.clash(name).iter().copied()
             .chain(self.names.hidden.get(name).into_iter().flatten()

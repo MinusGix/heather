@@ -850,23 +850,20 @@ fn encode_remote_root(m: &Module, enc: &mut k1_arena::WireV2Encoder, root: RootR
                 expr_roots.push(ty);
                 if let Some(b) = body_opt { expr_roots.push(b); }
                 let mut too_deep = false;
-                let sig_bytes = match enc.encode(&arena, &[k1_arena::WireDecl::Axiom { univ_params, ty }], true, &mut Ok) {
-                    Ok(b) => b,
-                    Err(k::Error::Wire | k::Error::Depth) => { too_deep = true; Vec::new() }
-                    Err(e) => return Err(invalid(e)),
-                };
-                let body_bytes = if let Some(body) = body_opt {
-                    if too_deep {
-                        Some(Vec::new())
-                    } else {
-                        match enc.encode(&arena, &[k1_arena::WireDecl::Def { univ_params, ty, body, reducible }], true, &mut Ok) {
-                            Ok(b) => Some(b),
-                            Err(k::Error::Wire | k::Error::Depth) => { too_deep = true; Some(Vec::new()) }
-                            Err(e) => return Err(invalid(e)),
-                        }
+                let (sig_bytes, body_bytes) = if let Some(body) = body_opt {
+                    let mut sig = Vec::new();
+                    match enc.encode_def_and_sig(&arena, univ_params, ty, body, reducible, true, &mut Ok, &mut sig) {
+                        Ok(stored) => (sig, Some(stored)),
+                        Err(k::Error::Wire | k::Error::Depth) => { too_deep = true; (Vec::new(), Some(Vec::new())) }
+                        Err(e) => return Err(invalid(e)),
                     }
                 } else {
-                    None
+                    let sig = match enc.encode(&arena, &[k1_arena::WireDecl::Axiom { univ_params, ty }], true, &mut Ok) {
+                        Ok(b) => b,
+                        Err(k::Error::Wire | k::Error::Depth) => { too_deep = true; Vec::new() }
+                        Err(e) => return Err(invalid(e)),
+                    };
+                    (sig, None)
                 };
                 rows.push(RemoteRow { tag, univ_params, sig_bytes, body_bytes, lifted_name, learned, too_deep });
                 id += 1;
@@ -878,7 +875,7 @@ fn encode_remote_root(m: &Module, enc: &mut k1_arena::WireV2Encoder, root: RootR
     }
     let mut binder_doms = Vec::new();
     if !expr_roots.is_empty() {
-        let mut visited = vec![false; arena.nodes().len()];
+        let mut visited = vec![0u8; arena.nodes().len()];
         registry_cache::collect_arena_binder_doms(&arena, &expr_roots, &mut visited, &mut binder_doms);
     }
     Ok(RootRows::Remote { rows, binder_doms })

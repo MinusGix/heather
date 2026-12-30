@@ -42,11 +42,8 @@ impl<'d> Record<'d> {
         Ok(Self { loaded, interfaces, asked })
     }
 
-    pub fn asked_names(&self) -> Vec<String> {
-        let mut names: Vec<String> = self.asked.iter().map(|(name, _)| (*name).to_owned()).collect();
-        names.sort_unstable();
-        names.dedup();
-        names
+    pub fn asked_strs(&self) -> impl Iterator<Item = &'d str> + '_ {
+        self.asked.iter().map(|&(name, _)| name)
     }
 }
 

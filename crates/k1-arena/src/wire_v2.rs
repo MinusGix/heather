@@ -384,6 +384,54 @@ impl WireV2Encoder {
         self.encode_into(db, decls, injective, slot, &mut out)?;
         Ok(out)
     }
+
+    /// Encode a single `Def` (or `Theorem`) and its `Axiom` signature in one
+    /// pass without re-walking `ty`. Appends the `Axiom` wire bytes to `sig_out`
+    /// and returns the `Def` wire bytes.
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode_def_and_sig(
+        &mut self,
+        db: &Arena,
+        univ_params: u16,
+        ty: ExprId,
+        body: ExprId,
+        reducible: bool,
+        injective: bool,
+        slot: &mut dyn FnMut(u32) -> Result<u32>,
+        sig_out: &mut Vec<u8>,
+    ) -> Result<Vec<u8>> {
+        let dedup = db.intern.is_none() || !injective;
+        self.reset(db.nodes.len(), dedup);
+        let tid = self.emit_expr(db, ty, dedup, slot)?;
+        let sig_start = sig_out.len();
+        sig_out.reserve(MAGIC.len() + 4 + self.nodes.len() + 11);
+        sig_out.extend_from_slice(MAGIC);
+        sig_out.extend_from_slice(&self.count.to_le_bytes());
+        sig_out.extend_from_slice(&self.nodes);
+        sig_out.extend_from_slice(&1u32.to_le_bytes());
+        sig_out.push(0);
+        sig_out.extend_from_slice(&univ_params.to_le_bytes());
+        sig_out.extend_from_slice(&tid.to_le_bytes());
+
+        let bid = match self.emit_expr(db, body, dedup, slot) {
+            Ok(id) => id,
+            Err(e) => {
+                sig_out.truncate(sig_start);
+                return Err(e);
+            }
+        };
+        let mut stored = Vec::with_capacity(MAGIC.len() + 4 + self.nodes.len() + 16);
+        stored.extend_from_slice(MAGIC);
+        stored.extend_from_slice(&self.count.to_le_bytes());
+        stored.extend_from_slice(&self.nodes);
+        stored.extend_from_slice(&1u32.to_le_bytes());
+        stored.push(1);
+        stored.extend_from_slice(&univ_params.to_le_bytes());
+        stored.extend_from_slice(&tid.to_le_bytes());
+        stored.extend_from_slice(&bid.to_le_bytes());
+        stored.push(u8::from(reducible));
+        Ok(stored)
+    }
 }
 
 /// Patch every `Node::Const` slot ID inside an already-encoded K1 v2 wire buffer
@@ -734,5 +782,49 @@ mod tests {
             enc.encode(&db, &[WireDecl::Axiom { univ_params: 0, ty: deep }], true, &mut Ok),
             Err(Error::Depth)
         );
+    }
+
+    #[test]
+    fn encode_def_and_sig_matches_separate_encodings() {
+        let mut db = Arena::new(true);
+        let u0 = db.intern_level(&k1::LevelExpr::param(0)).unwrap();
+        let sort0 = db.at_level(Sort, u0).unwrap();
+        let nat = db.make(Nat, &[]).unwrap();
+        let c0 = db.constant(0, &[u0]).unwrap();
+        let ty = db.make(Pi, &[sort0, nat]).unwrap();
+        let v0 = db.var(0).unwrap();
+        let app = db.make(App, &[c0, v0]).unwrap();
+        let body = db.make(Lam, &[sort0, app]).unwrap();
+
+        let mut enc = WireV2Encoder::new();
+        for reducible in [true, false] {
+            let expected_sig = enc
+                .encode(&db, &[WireDecl::Axiom { univ_params: 1, ty }], true, &mut |id| Ok(id + 5))
+                .unwrap();
+            let expected_def = enc
+                .encode(
+                    &db,
+                    &[WireDecl::Def { univ_params: 1, ty, body, reducible }],
+                    true,
+                    &mut |id| Ok(id + 5),
+                )
+                .unwrap();
+            let mut combined_sig = vec![0xAA; 12];
+            let combined_def = enc
+                .encode_def_and_sig(
+                    &db,
+                    1,
+                    ty,
+                    body,
+                    reducible,
+                    true,
+                    &mut |id| Ok(id + 5),
+                    &mut combined_sig,
+                )
+                .unwrap();
+            assert_eq!(&combined_sig[..12], &[0xAA; 12]);
+            assert_eq!(&combined_sig[12..], expected_sig.as_slice());
+            assert_eq!(combined_def, expected_def);
+        }
     }
 }

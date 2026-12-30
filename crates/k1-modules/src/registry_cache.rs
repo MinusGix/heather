@@ -93,7 +93,7 @@ pub(super) enum RawHypDom {
 pub(super) fn collect_arena_binder_doms(
     arena: &k1_arena::Arena,
     roots: &[k1_arena::ExprId],
-    visited: &mut [bool],
+    visited: &mut [u8],
     out: &mut Vec<RawHypDom>,
 ) {
     use k1_arena::{ExprId, Tag};
@@ -157,14 +157,22 @@ pub(super) fn collect_arena_binder_doms(
     let mut stack: Vec<ExprId> = roots.to_vec();
     while let Some(e) = stack.pop() {
         let idx = e.index();
-        if idx >= visited.len() || visited[idx] { continue }
-        visited[idx] = true;
+        if idx >= visited.len() || (visited[idx] & 1) != 0 { continue }
+        visited[idx] |= 1;
         let Some(n) = arena.view(e) else { continue };
         if matches!(n.tag, Tag::Pi | Tag::Lam | Tag::Sigma) {
             let mut kids = n.children();
             let dom = kids.next().unwrap();
             let cod = kids.next().unwrap();
-            record_dom(dom);
+            let didx = dom.index();
+            if didx < visited.len() {
+                if (visited[didx] & 2) == 0 {
+                    visited[didx] |= 2;
+                    record_dom(dom);
+                }
+            } else {
+                record_dom(dom);
+            }
             stack.push(dom);
             stack.push(cod);
         } else {
@@ -495,7 +503,7 @@ impl<'a> Imports<'a> {
         let mut out: BTreeSet<String> = BTreeSet::new();
         let mut doms = Vec::new();
         if !local_roots.is_empty() {
-            let mut visited = vec![false; arena.nodes().len()];
+            let mut visited = vec![0u8; arena.nodes().len()];
             collect_arena_binder_doms(arena, local_roots, &mut visited, &mut doms);
         }
         for dom in doms.iter().chain(remote_doms) {
@@ -782,7 +790,7 @@ impl<'a> Imports<'a> {
         loaded: &[u32],
         local_hyps: Option<&[String]>,
     ) -> (Vec<(&'a str, &'a str)>, Vec<&'a str>) {
-        let mut class_mods: BTreeSet<&'a str> = BTreeSet::new();
+        let mut class_mods: Vec<&'a str> = Vec::new();
         let mut class_instances: HashMap<&str, Vec<InstInfo<'a>>> =
             HashMap::with_capacity_and_hasher(reads.classes.len(), Default::default());
         let mut rigid_in_reads: Vec<&str> = Vec::new();
@@ -791,7 +799,7 @@ impl<'a> Imports<'a> {
             for class in &reads.classes {
                 if let Some(list) = self.inst_by_class.get(class.as_str()) {
                     for &(seg, _) in list {
-                        class_mods.insert(seg.name.as_str());
+                        class_mods.push(seg.name.as_str());
                     }
                     let insts = self.build_class_instances(list);
                     for inst in &insts {
@@ -807,13 +815,40 @@ impl<'a> Imports<'a> {
                 }
             }
         }
-        let mut brings_dst = class_mods.clone();
-        let mut pairs: BTreeSet<(&'a str, &'a str)> = BTreeSet::new();
-        let mut add_pair = |x: &'a str, y: &'a str| {
-            if x != y {
-                pairs.insert(if x < y { (x, y) } else { (y, x) });
+        class_mods.sort_unstable();
+        class_mods.dedup();
+
+        // Collect loaded notations early so all participating modules are indexed densely.
+        let mut mod_names: Vec<&'a str> = class_mods.clone();
+        let mut op_groups: BTreeMap<&str, Vec<&'a str>> = BTreeMap::new();
+        for &slot in loaded {
+            let sym = &self.slots[slot as usize];
+            if sym.module == "#tactics" { continue }
+            if let Some(ops) = self.notations.get(sym) {
+                mod_names.push(sym.module.as_str());
+                for &op in ops {
+                    op_groups.entry(op).or_default().push(sym.module.as_str());
+                }
             }
-        };
+        }
+        mod_names.sort_unstable();
+        mod_names.dedup();
+        let num_mods = mod_names.len();
+        if num_mods == 0 {
+            return (Vec::new(), Vec::new());
+        }
+        let words = num_mods.div_ceil(64);
+        let mut mod_id: HashMap<&'a str, usize> =
+            HashMap::with_capacity_and_hasher(num_mods, Default::default());
+        for (i, &m) in mod_names.iter().enumerate() {
+            mod_id.insert(m, i);
+        }
+        let mut all_class_bits = vec![0u64; words];
+        for &m in &class_mods {
+            let id = mod_id[m];
+            all_class_bits[id / 64] |= 1u64 << (id % 64);
+        }
+        let mut pair_bits = vec![0u64; num_mods * words];
 
         // Collect all competing `(c1, i, c2, j, target)` instance pairs.
         // When both instances have wildcard/non-rigid heads, partition the goal's head
@@ -912,26 +947,15 @@ impl<'a> Imports<'a> {
         }
 
         // 3. Loaded notations (`two_types.rs`, `notation.rs`, `declared.rs`).
-        // Notation-vs-notation pairs compete directly; notation-vs-class pairs compete
-        // against reachable modules of classes linked to the same operator (class-vs-class
-        // competition is already handled with head/target precision in sections 1–2).
-        let mut op_groups: BTreeMap<&str, BTreeSet<&'a str>> = BTreeMap::new();
-        for &slot in loaded {
-            let sym = &self.slots[slot as usize];
-            if sym.module == "#tactics" { continue }
-            if let Some(ops) = self.notations.get(sym) {
-                brings_dst.insert(sym.module.as_str());
-                for &op in ops {
-                    op_groups.entry(op).or_default().insert(sym.module.as_str());
-                }
-            }
-        }
-        let mut notation_vs_class: Vec<(Vec<&'a str>, &str)> = Vec::new();
-        for (op, not_mods) in op_groups {
-            let not_list: Vec<&'a str> = not_mods.into_iter().collect();
-            for i in 0..not_list.len() {
-                for j in i + 1..not_list.len() {
-                    add_pair(not_list[i], not_list[j]);
+        let mut notation_vs_class: Vec<(Vec<usize>, &str)> = Vec::new();
+        for (op, mut not_mods) in op_groups {
+            not_mods.sort_unstable();
+            not_mods.dedup();
+            let not_ids: Vec<usize> = not_mods.iter().map(|&m| mod_id[m]).collect();
+            for i in 0..not_ids.len() {
+                let a = not_ids[i];
+                for &b in &not_ids[i + 1..] {
+                    pair_bits[a * words + b / 64] |= 1u64 << (b % 64);
                 }
             }
             let mut op_cls: Vec<&str> = Vec::new();
@@ -950,11 +974,12 @@ impl<'a> Imports<'a> {
                 }
             }
             for c in op_cls {
-                notation_vs_class.push((not_list.clone(), c));
+                notation_vs_class.push((not_ids.clone(), c));
             }
         }
 
-        // Solve least fixed point for per-(class, target) liveness and reachable modules.
+        // Solve least fixed point for per-(class, target) liveness and reachable modules
+        // over dense query IDs and flat `u64` bitsets.
         if !competing.is_empty() || !notation_vs_class.is_empty() {
             let mut hyp_any = local_hyps.is_none();
             let mut hyp_by_class: HashMap<&str, Vec<&str>> = HashMap::default();
@@ -994,22 +1019,27 @@ impl<'a> Imports<'a> {
             };
 
             let mut queries: Vec<(&str, Target<'_>)> = Vec::new();
-            let mut seen_q: HashSet<(&str, Target<'_>)> = HashSet::default();
+            let mut q_index: HashMap<(&str, Target<'_>), usize> = HashMap::default();
             let mut stack: Vec<(&str, Target<'_>)> = Vec::new();
-            for &(c1, _, c2, _, t) in &competing {
-                for q in [(c1, t), (c2, t)] {
-                    if seen_q.insert(q) {
-                        queries.push(q);
-                        stack.push(q);
-                    }
-                }
-            }
-            for &(_, c) in &notation_vs_class {
-                let q = (c, Target::Any);
-                if seen_q.insert(q) {
+            fn add_query<'q>(
+                q: (&'q str, Target<'q>),
+                queries: &mut Vec<(&'q str, Target<'q>)>,
+                q_index: &mut HashMap<(&'q str, Target<'q>), usize>,
+                stack: &mut Vec<(&'q str, Target<'q>)>,
+            ) {
+                let id = queries.len();
+                if let std::collections::hash_map::Entry::Vacant(e) = q_index.entry(q) {
+                    e.insert(id);
                     queries.push(q);
                     stack.push(q);
                 }
+            }
+            for &(c1, _, c2, _, t) in &competing {
+                add_query((c1, t), &mut queries, &mut q_index, &mut stack);
+                add_query((c2, t), &mut queries, &mut q_index, &mut stack);
+            }
+            for &(_, c) in &notation_vs_class {
+                add_query((c, Target::Any), &mut queries, &mut q_index, &mut stack);
             }
             while let Some((c, t)) = stack.pop() {
                 let Some(insts) = class_instances.get(c) else { continue };
@@ -1017,101 +1047,253 @@ impl<'a> Imports<'a> {
                     if !self.matches_target(inst, t) { continue }
                     for &(dep, same) in inst.must_prereqs.iter().chain(&inst.may_prereqs) {
                         let sub = if same { t } else { Target::Any };
-                        let q = (dep, sub);
-                        if seen_q.insert(q) {
-                            queries.push(q);
-                            stack.push(q);
-                        }
+                        add_query((dep, sub), &mut queries, &mut q_index, &mut stack);
                     }
                 }
             }
 
-            let mut state: HashMap<(&str, Target<'_>), Option<BTreeSet<&'a str>>> =
-                HashMap::with_capacity_and_hasher(queries.len(), Default::default());
-            for &(c, t) in &queries {
-                let local_ok = reads.classes.contains(c) && has_local_hyp(c, t);
-                state.insert((c, t), local_ok.then(BTreeSet::new));
+            let num_q = queries.len();
+            let mut q_alive: Vec<bool> = queries
+                .iter()
+                .map(|&(c, t)| reads.classes.contains(c) && has_local_hyp(c, t))
+                .collect();
+            let mut q_bits = vec![0u64; num_q * words];
+
+            struct Rule {
+                qid: usize,
+                owner_word: usize,
+                owner_bit: u64,
+                may_any: bool,
+                must_start: usize,
+                must_len: usize,
+                may_start: usize,
+                may_len: usize,
+            }
+            let mut rules: Vec<Rule> = Vec::new();
+            let mut must_pool: Vec<usize> = Vec::new();
+            let mut may_pool: Vec<usize> = Vec::new();
+            for (qid, &(c, t)) in queries.iter().enumerate() {
+                let Some(insts) = class_instances.get(c) else { continue };
+                for inst in insts {
+                    if !self.matches_target(inst, t) { continue }
+                    let owner_id = mod_id[inst.owner];
+                    let must_start = must_pool.len();
+                    for &(dep, same) in &inst.must_prereqs {
+                        let sub = if same { t } else { Target::Any };
+                        must_pool.push(q_index[&(dep, sub)]);
+                    }
+                    let must_len = must_pool.len() - must_start;
+                    let may_start = may_pool.len();
+                    for &(dep, same) in &inst.may_prereqs {
+                        let sub = if same { t } else { Target::Any };
+                        may_pool.push(q_index[&(dep, sub)]);
+                    }
+                    let may_len = may_pool.len() - may_start;
+                    rules.push(Rule {
+                        qid,
+                        owner_word: owner_id / 64,
+                        owner_bit: 1u64 << (owner_id % 64),
+                        may_any: inst.may_any,
+                        must_start,
+                        must_len,
+                        may_start,
+                        may_len,
+                    });
+                }
             }
 
             loop {
                 let mut changed = false;
-                for &(c, t) in &queries {
-                    let Some(insts) = class_instances.get(c) else { continue };
-                    for inst in insts {
-                        if !self.matches_target(inst, t) { continue }
-                        let alive = inst.must_prereqs.iter().all(|&(dep, same)| {
-                            let sub = if same { t } else { Target::Any };
-                            state.get(&(dep, sub)).is_some_and(Option::is_some)
-                        });
-                        if !alive { continue }
-                        let mut add: Vec<&'a str> = vec![inst.owner];
-                        for &(dep, same) in &inst.may_prereqs {
-                            let sub = if same { t } else { Target::Any };
-                            if let Some(Some(mods)) = state.get(&(dep, sub)) {
-                                add.extend(mods.iter().copied());
+                for r in &rules {
+                    let alive = must_pool[r.must_start..r.must_start + r.must_len]
+                        .iter()
+                        .all(|&dq| q_alive[dq]);
+                    if !alive { continue }
+                    if !q_alive[r.qid] {
+                        q_alive[r.qid] = true;
+                        changed = true;
+                    }
+                    let base = r.qid * words;
+                    let prev = q_bits[base + r.owner_word];
+                    if (prev & r.owner_bit) == 0 {
+                        q_bits[base + r.owner_word] = prev | r.owner_bit;
+                        changed = true;
+                    }
+                    for &dq in &may_pool[r.may_start..r.may_start + r.may_len] {
+                        if q_alive[dq] {
+                            let dbase = dq * words;
+                            for w in 0..words {
+                                let v = q_bits[dbase + w];
+                                let cur = q_bits[base + w];
+                                if (cur | v) != cur {
+                                    q_bits[base + w] = cur | v;
+                                    changed = true;
+                                }
                             }
                         }
-                        if inst.may_any {
-                            add.extend(class_mods.iter().copied());
-                        }
-                        let slot = state.get_mut(&(c, t)).unwrap();
-                        if slot.is_none() {
-                            *slot = Some(BTreeSet::new());
-                            changed = true;
-                        }
-                        let set = slot.as_mut().unwrap();
-                        for m in add {
-                            if set.insert(m) { changed = true; }
+                    }
+                    if r.may_any {
+                        for w in 0..words {
+                            let v = all_class_bits[w];
+                            let cur = q_bits[base + w];
+                            if (cur | v) != cur {
+                                q_bits[base + w] = cur | v;
+                                changed = true;
+                            }
                         }
                     }
                 }
                 if !changed { break }
             }
 
-            let inst_reach = |inst: &InstInfo<'a>, t: Target<'_>| -> Option<BTreeSet<&'a str>> {
-                let alive = inst.must_prereqs.iter().all(|&(dep, same)| {
-                    let sub = if same { t } else { Target::Any };
-                    state.get(&(dep, sub)).is_some_and(Option::is_some)
-                });
-                if !alive { return None }
-                let mut mods = BTreeSet::new();
-                mods.insert(inst.owner);
-                for &(dep, same) in &inst.may_prereqs {
-                    let sub = if same { t } else { Target::Any };
-                    if let Some(Some(sub_mods)) = state.get(&(dep, sub)) {
-                        mods.extend(sub_mods.iter().copied());
+            // Cache reachability bitsets per `(class, inst_idx, target)` and union
+            // competing partners per left-hand instance so `m1 × (∪ m2)` runs once.
+            struct ReachState<'q, 'm, 'a> {
+                cache: HashMap<(&'q str, usize, Target<'q>), Option<usize>>,
+                pool: Vec<u64>,
+                num_alive: usize,
+                words: usize,
+                class_instances: &'m HashMap<&'q str, Vec<InstInfo<'a>>>,
+                q_index: &'m HashMap<(&'q str, Target<'q>), usize>,
+                q_alive: &'m [bool],
+                q_bits: &'m [u64],
+                mod_id: &'m HashMap<&'a str, usize>,
+                all_class_bits: &'m [u64],
+            }
+            impl<'q, 'a: 'q> ReachState<'q, '_, 'a> {
+                fn get(&mut self, c: &'q str, i: usize, t: Target<'q>) -> Option<usize> {
+                    if let Some(&cached) = self.cache.get(&(c, i, t)) {
+                        return cached;
                     }
+                    let inst = &self.class_instances[c][i];
+                    let alive = inst.must_prereqs.iter().all(|&(dep, same)| {
+                        let sub = if same { t } else { Target::Any };
+                        self.q_index.get(&(dep, sub)).is_some_and(|&dq| self.q_alive[dq])
+                    });
+                    let res = if !alive {
+                        None
+                    } else {
+                        let slot = self.num_alive;
+                        self.num_alive += 1;
+                        let base = self.pool.len();
+                        self.pool.resize(base + self.words, 0);
+                        let owner_id = self.mod_id[inst.owner];
+                        self.pool[base + owner_id / 64] |= 1u64 << (owner_id % 64);
+                        for &(dep, same) in &inst.may_prereqs {
+                            let sub = if same { t } else { Target::Any };
+                            if let Some(&dq) = self.q_index.get(&(dep, sub)) && self.q_alive[dq] {
+                                let dbase = dq * self.words;
+                                for w in 0..self.words {
+                                    self.pool[base + w] |= self.q_bits[dbase + w];
+                                }
+                            }
+                        }
+                        if inst.may_any {
+                            for w in 0..self.words {
+                                self.pool[base + w] |= self.all_class_bits[w];
+                            }
+                        }
+                        Some(slot)
+                    };
+                    self.cache.insert((c, i, t), res);
+                    res
                 }
-                if inst.may_any {
-                    mods.extend(class_mods.iter().copied());
-                }
-                Some(mods)
+            }
+            let mut reach = ReachState {
+                cache: HashMap::default(),
+                pool: Vec::new(),
+                num_alive: 0,
+                words,
+                class_instances: &class_instances,
+                q_index: &q_index,
+                q_alive: &q_alive,
+                q_bits: &q_bits,
+                mod_id: &mod_id,
+                all_class_bits: &all_class_bits,
             };
 
-            // `max(A) < max(B)` depends ONLY on cross-comparisons `(a, b) ∈ A × B`.
+            let mut alive_pairs: Vec<(usize, usize)> = Vec::with_capacity(competing.len());
             for &(c1, i1, c2, i2, t) in &competing {
-                let inst1 = &class_instances[c1][i1];
-                let inst2 = &class_instances[c2][i2];
-                if let (Some(m1), Some(m2)) = (inst_reach(inst1, t), inst_reach(inst2, t)) {
-                    for &a in &m1 {
-                        for &b in &m2 {
-                            add_pair(a, b);
+                if let (Some(k1), Some(k2)) = (reach.get(c1, i1, t), reach.get(c2, i2, t)) {
+                    alive_pairs.push((k1, k2));
+                }
+            }
+            let num_alive = reach.num_alive;
+            let reach_pool = reach.pool;
+            if !alive_pairs.is_empty() {
+                let mut partner_bits = vec![0u64; num_alive * words];
+                for &(k1, k2) in &alive_pairs {
+                    let pbase = k1 * words;
+                    let rbase = k2 * words;
+                    for w in 0..words {
+                        partner_bits[pbase + w] |= reach_pool[rbase + w];
+                    }
+                }
+                for k1 in 0..num_alive {
+                    let pbase = k1 * words;
+                    if partner_bits[pbase..pbase + words].iter().all(|&w| w == 0) {
+                        continue;
+                    }
+                    let rbase = k1 * words;
+                    for w1 in 0..words {
+                        let mut bits = reach_pool[rbase + w1];
+                        while bits != 0 {
+                            let a = w1 * 64 + bits.trailing_zeros() as usize;
+                            bits &= bits - 1;
+                            let row = a * words;
+                            for w2 in 0..words {
+                                pair_bits[row + w2] |= partner_bits[pbase + w2];
+                            }
                         }
                     }
                 }
             }
-            for (not_mods, c) in &notation_vs_class {
-                if let Some(Some(cls_mods)) = state.get(&(*c, Target::Any)) {
-                    for &nm in not_mods {
-                        for &cm in cls_mods {
-                            add_pair(nm, cm);
+
+            for (not_ids, c) in &notation_vs_class {
+                if let Some(&qid) = q_index.get(&(*c, Target::Any)) && q_alive[qid] {
+                    let cbase = qid * words;
+                    for &a in not_ids {
+                        let row = a * words;
+                        for w in 0..words {
+                            pair_bits[row + w] |= q_bits[cbase + w];
                         }
                     }
                 }
             }
         }
 
-        (pairs.into_iter().collect(), brings_dst.into_iter().collect())
+        // Symmetrize `(a, b)` into `(min, max)` and emit in sorted lexicographical order.
+        for a in 0..num_mods {
+            for w in 0..words {
+                let mut bits = pair_bits[a * words + w];
+                while bits != 0 {
+                    let b = w * 64 + bits.trailing_zeros() as usize;
+                    bits &= bits - 1;
+                    if b < a {
+                        pair_bits[b * words + a / 64] |= 1u64 << (a % 64);
+                    }
+                }
+            }
+        }
+        let mut pairs = Vec::new();
+        for a in 0..num_mods {
+            let start_w = (a + 1) / 64;
+            for w in start_w..words {
+                let mut bits = pair_bits[a * words + w];
+                if w == start_w {
+                    let shift = (a + 1) % 64;
+                    if shift > 0 {
+                        bits &= !((1u64 << shift) - 1);
+                    }
+                }
+                while bits != 0 {
+                    let b = w * 64 + bits.trailing_zeros() as usize;
+                    bits &= bits - 1;
+                    pairs.push((mod_names[a], mod_names[b]));
+                }
+            }
+        }
+        (pairs, mod_names)
     }
 
     /// Compact age-pair and `brings` metadata for receipt-level skipping from
@@ -1152,15 +1334,16 @@ impl<'a> Imports<'a> {
     }
 
     /// Stamp registry reads together with precomputed `(age_pairs, brings_dst)`
-    /// for loaded modules and searched classes.
-    pub fn stamp_with_pairs(
+    /// for loaded modules and searched classes, starting from precomputed `reads_stamp`.
+    fn stamp_with_pairs_from(
         &self,
-        reads: &RegistryReads,
+        reads_stamp: &[u8],
         loaded: &[u32],
         age_pairs: &[(&'a str, &'a str)],
         brings_dst: &[&'a str],
     ) -> Vec<u8> {
-        let mut bytes = self.stamp(reads);
+        let mut bytes = Vec::with_capacity(reads_stamp.len() + 64 + age_pairs.len() * 24);
+        bytes.extend_from_slice(reads_stamp);
         bytes.extend((age_pairs.len() as u32).to_le_bytes());
         for &(a, b) in age_pairs {
             field(&mut bytes, a.as_bytes());
@@ -1203,16 +1386,18 @@ impl<'a> Imports<'a> {
 
     /// Stamp registry reads together with the exact relative age bit for each competing
     /// instance/notation module pair and the `names.brings(src, dst)` reachability matrix,
-    /// returning the stamped bytes alongside `(age_pairs, brings_dst)` for reuse.
+    /// returning `(full_stamp, reads_stamp, age_pairs, brings_dst)` for reuse.
+    #[allow(clippy::type_complexity)]
     pub fn stamp_with_brings(
         &self,
         reads: &RegistryReads,
         loaded: &[u32],
         local_hyps: Option<&[String]>,
-    ) -> (Vec<u8>, Vec<(&'a str, &'a str)>, Vec<&'a str>) {
+    ) -> (Vec<u8>, Vec<u8>, Vec<(&'a str, &'a str)>, Vec<&'a str>) {
         let (age_pairs, brings_dst) = self.age_pairs_and_brings(reads, loaded, local_hyps);
-        let bytes = self.stamp_with_pairs(reads, loaded, &age_pairs, &brings_dst);
-        (bytes, age_pairs, brings_dst)
+        let reads_stamp = self.stamp(reads);
+        let bytes = self.stamp_with_pairs_from(&reads_stamp, loaded, &age_pairs, &brings_dst);
+        (bytes, reads_stamp, age_pairs, brings_dst)
     }
 }
 

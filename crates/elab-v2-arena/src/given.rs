@@ -75,8 +75,8 @@ impl Module {
     /// `register native` awareness, and standalone-callability checks.
     pub fn reachable_calls(&self, f: &Expr, program: &dyn Fn(&str) -> bool) -> Vec<ReachableCall> {
         let regs = self.native_regs();
-        let loop_run = self.lookup("std::core::loop::Loop::run").or_else(|| self.lookup("Loop::run"));
-        let loop_mk = self.lookup("std::core::loop::Loop::mk").or_else(|| self.lookup("Loop::mk"));
+        let loop_run = self.lookup_unscoped("std::core::loop::Loop::run").or_else(|| self.lookup_unscoped("Loop::run"));
+        let loop_mk = self.lookup_unscoped("std::core::loop::Loop::mk").or_else(|| self.lookup_unscoped("Loop::mk"));
         let mut calls: BTreeMap<String, ReachableCall> = BTreeMap::new();
         // Unwrap top-level `f = f` probe equations or `Native(f)` wrappers so `f` itself is walked.
         let root_expr = match &**f {
@@ -371,8 +371,8 @@ impl Module {
     fn steps_of(&self, id: u32) -> Option<[u32; 3]> {
         let name = self.global_name(id);
         let find = |end: &str| match self.origin(id) {
-            Some(home) => self.lookup(&format!("{home}::{name}{end}")).or_else(|| self.lookup(&format!("{name}{end}"))).filter(|&i| self.origin(i) == Some(home)),
-            None => self.lookup(&format!("{name}{end}")),
+            Some(home) => self.lookup_unscoped(&format!("{home}::{name}{end}")).or_else(|| self.lookup_unscoped(&format!("{name}{end}"))).filter(|&i| self.origin(i) == Some(home)),
+            None => self.lookup_unscoped(&format!("{name}{end}")),
         };
         Some([find("#step")?, find("_eq")?, find("#agrees")?])
     }
