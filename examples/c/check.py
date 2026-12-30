@@ -469,14 +469,34 @@ def objects(tmp, windows):
     return native_objects
 
 
-def run_windows(exe, data=None):
+def run_windows(exe, data=None, expected=None):
     # Use a configured Wine installation on this Linux host. The executable
     # is a normal PE file, linked with MinGW's startup code and CRT.
     run = subprocess.run([os.environ.get("WINE", "wine"), exe], input=data, text=True,
                          stdout=subprocess.PIPE, check=True, timeout=120)
-    expected = "33669 calls passed" if data is None else f"{len(data.splitlines())} pairs passed"
+    if expected is None:
+        expected = "33669 calls passed" if data is None else f"{len(data.splitlines())} pairs passed"
     require(run.stdout.strip() == expected, (exe, run.stdout[-300:]))
     print(exe.name, run.stdout.strip(), flush=True)
+
+
+def readback(tmp, cc, searches, windows=False):
+    """Exercise the same three translation units as the Clight linking proof."""
+    expected = "33666 copy and search calls passed"
+    common = [cc, "-std=c17", "-Wall", "-Wextra", "-Werror", "-pedantic-errors"]
+    for build in ["-Os", "-O3"]:
+        copy = tmp / "copy_bytes.o"
+        subprocess.run([*common, build, "-c", source("copy_bytes"), "-o", copy], check=True)
+        for search in searches:
+            exe = tmp / ("readback.exe" if windows else "readback")
+            subprocess.run([*common, "-O2", HERE / "readback.c", HERE / "copy_find.c",
+                            copy, search, "-o", exe], check=True)
+            if windows:
+                run_windows(exe, expected=expected)
+            else:
+                out = subprocess.check_output([exe], text=True, timeout=30)
+                require(out.strip() == expected, (exe, out))
+                print(cc, build, Path(search).name, out.strip(), flush=True)
 
 
 def windows_caller(tmp):
@@ -487,6 +507,7 @@ def windows_caller(tmp):
                         HERE / "caller.c", source("checksum"), tmp / (name + "_windows.o"),
                         "-o", exe], check=True)
         run_windows(exe)
+        readback(tmp, cc, [tmp / (name + "_windows.o")], windows=True)
 
 
 def direct(tmp, originals):
@@ -542,6 +563,7 @@ def native(tmp, verified):
             subprocess.run([cc, "-std=c17", "-O2", "-Wall", "-Wextra", "-Werror", "-pedantic-errors",
                             *headers, "-c", path, "-o", tmp / (name + ".o")], check=True)
         original = verified[compiler].name if compiler in verified else "c_find.o"
+        readback(tmp, cc, [tmp / original, tmp / "find_byte.o"])
         for search in (original, "find_byte.o"):
             for total in ("c_sum.o", "checksum.o"):
                 objs = ["caller.o", search, total]
