@@ -218,32 +218,30 @@ namespace Native {
 
     theorem fibonacci_compiles: compile_native(Target::usual, usual_rules, fibonacci_only).ok { Refl() }
 
-    theorem three_more(d: ℕ): 3 + 3 * d = 3 * Succ(d) { by omega }
-
-    // A routine with two slots that calls itself in one place, and calls nothing else.
+    // A routine that calls itself in one place and calls nothing else.
     theorem once_itself(
         calls: Routine → List<Routine>, slots: Routine → ℕ, f: Routine,
         once: calls(f) = [f],
-        two: slots(f) = 2,
         depth: ℕ,
-    ): room_below(calls, slots, depth)(f) = 3 * depth {
+    ): room_below(calls, slots, depth)(f) = Succ(slots(f)) * depth {
         match depth {
-            0 => Refl(),
+            0 => mul_zero(Succ(slots(f))).symm,
             depth + 1 with (ih) => {
                 let each := λ (g: Routine) => Succ(slots(g)) + room_below(calls, slots, depth)(g);
-                have here: each(f) = 3 + 3 * depth :=
-                    cong_fn(λ (n: ℕ) => Succ(n) + room_below(calls, slots, depth)(f), two).trans(cong_fn(λ (n: ℕ) => 3 + n, ih));
-                cong_fn(λ (gs: List<Routine>) => most(gs, each), once).trans(here.trans(three_more(depth)))
+                have here: each(f) = Succ(slots(f)) + Succ(slots(f)) * depth :=
+                    cong_fn(λ (n: ℕ) => Succ(slots(f)) + n, ih);
+                cong_fn(λ (gs: List<Routine>) => most(gs, each), once)
+                    .trans(here.trans(mul_succ(Succ(slots(f)), depth).symm))
             },
         }
     }
 
     // `fibonacci(n - 1) + fibonacci(n - 2)` has one call, and the other one is the next round of a loop.
-    // Each level takes three words: two slots, and the address to return to.
+    // Each level takes four words including the alignment slot and the return address.
     theorem fibonacci_room(depth: ℕ):
-        room(compile_native(Target::usual, usual_rules, fibonacci_only), depth)((fibonacci::native).routine) = 3 * depth
+        room(compile_native(Target::usual, usual_rules, fibonacci_only), depth)((fibonacci::native).routine) = 4 * depth
     {
-        once_itself(compile_native(Target::usual, usual_rules, fibonacci_only).calls, compile_native(Target::usual, usual_rules, fibonacci_only).layout.slots, (fibonacci::native).routine, Refl(), Refl(), depth)
+        once_itself(compile_native(Target::usual, usual_rules, fibonacci_only).calls, compile_native(Target::usual, usual_rules, fibonacci_only).layout.slots, (fibonacci::native).routine, Refl(), depth)
     }
 }
 

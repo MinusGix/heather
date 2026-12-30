@@ -117,13 +117,14 @@ namespace Native::Bytes {
             assign(all_slots(plan.own, v), conv, picked.code)(plan.moves, known_last(u, x, ways), known_first(u, x));
         let up := flow_over(conv, picked.code);
         let n := words_of(x, ways, picked.code);
-        let more := up + (n + flow_more(picked.code));
+        let more := frame_words(picked.code, up + (n + flow_more(picked.code)));
+        have room := le_trans(frame_enough(picked.code, up + (n + flow_more(picked.code))), room_for(more, v.over));
         let u' := from_inside(more, v);
         let safe := unplanned(up, conv, u', x, ways, picked.code);
         have each: ((c: Bool) → done.ok = c → FlowThere(all_slots(way(c, plan.own, more), v), top, way(c, done.code, safe))) := λ c => match c {
             true => λ yes => assigned_there(_, top, conv, picked.code, words, _, _, _, yes),
             false =>
-                λ no => unplanned_there(up, _, top, _, conv, u', params, ways, picked.code, words, room_for(more, v.over), cong_fn(λ (c: Bool) => c || unplanned_ok(up, n, all_slots(more, v), conv, u', picked.code), no).symm.trans(b.snd)),
+                λ no => unplanned_there(up, _, top, _, conv, u', params, ways, picked.code, words, room, cong_fn(λ (c: Bool) => c || unplanned_ok(up, n, all_slots(more, v), conv, u', picked.code), no).symm.trans(b.snd)),
         };
         each(done.ok, Refl())
     }
