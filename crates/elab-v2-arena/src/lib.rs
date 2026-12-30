@@ -385,6 +385,7 @@ impl<'a> Elab<'a, '_> {
         };
         // A term checked against this type must see which instances it uses.
         if !self.pending.is_empty() { self.resolve_known()?; }
+        let x = self.a.zonk(x)?;
         Ok((x, l))
     }
     fn check(&mut self, i: Index, t: E, d: usize) -> Result<E> {

@@ -297,16 +297,7 @@ impl Elab<'_, '_> {
 
     /// Export a closed, ground, level-closed term for declaration-local operator caching.
     pub(super) fn closed_term(&mut self, x: E) -> Result<Option<k::Expr>> {
-        let x = self.a.zonk(x)?;
-        if let Global(id, 0) = self.a.get(x) { return Ok(Some(k::Node::Const(id, vec![]).expr())) }
-        if !self.a.is_closed(x) || !self.a.is_ground(x) { return Ok(None) }
-        if !self.a.knows_levels(x)? { return Ok(None) }
-        if self.a.parts(x, 256)?.is_none() { return Ok(None) }
-        match self.a.kernel_expr(x, &mut HashMap::default(), 0) {
-            Ok(expr) => Ok(Some(expr)),
-            Err(e) if e.is_resource_error() => Err(e),
-            Err(_) => Ok(None),
-        }
+        self.a.closed_kernel_expr(x)
     }
 
     fn cache_meaning(&mut self, m: &Meaning) -> Result<Option<CachedMeaning>> {

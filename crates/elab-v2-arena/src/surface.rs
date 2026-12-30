@@ -601,17 +601,20 @@ impl Elab<'_, '_> {
             let mut inputs = args.iter();
             let mut modes = modes;
             let mut failed = None;
-            // For (implicit A : Sort, x : A), a synthesizing argument
-            // supplies A directly. K1 still checks the universe of A.
+            // For `(implicit A : Sort, x : A)` and `(implicit A : Sort, inst d : C<A>, x : A)`,
+            // a synthesizing argument supplies `A` directly before instantiating `C<A>`.
+            let can_infer_first = |el: &Self, first: Index| {
+                matches!(el.ast[first].kind, X::Path(_) | X::Nat(_) | X::Call(..))
+                    && !matches!(&el.ast[first].kind, X::Call(h, xs) if xs.is_empty() && el.unbound(*h, "Refl"))
+                    && !(el.only_numbers(first) && el.module.library(operators::HOME, "Operator::Literal").is_some())
+            };
             if modes.len() >= 2 && modes[0].mode == Mode::Implicit && modes[1].mode == Mode::Explicit
                 && let Some(first) = args.first()
-                && matches!(self.ast[first.kind.value].kind, X::Path(_) | X::Nat(_) | X::Call(..))
+                && can_infer_first(self, first.kind.value)
                 && let Pi(sort, body) = self.a.get(t)
                 && let Sort(level) = self.a.get(sort)
-                && let Pi(dom, _) = self.a.get(body)
+                && let Pi(dom, cod_raw) = self.a.get(body)
                 && self.a.get(dom) == Var(0)
-                && !matches!(&self.ast[first.kind.value].kind, X::Call(h, xs) if xs.is_empty() && self.unbound(*h, "Refl"))
-                && !(self.only_numbers(first.kind.value) && self.module.library(operators::HOME, "Operator::Literal").is_some())
             {
                 match self.tried(|el| el.infer(first.kind.value, d))? {
                     Ok((v, ty)) => {
@@ -619,15 +622,54 @@ impl Elab<'_, '_> {
                             let actual = self.carrier_level(ty, d)?;
                             self.a.levels.unify(actual, level)?;
                         }
-                        // Later arguments may call this type something else.
-                        let hole = self.a.fresh(self.ctx, sort)?;
-                        self.a.attempt(self.module, hole, ty, false)?;
-                        x = self.a.apply(x, &[hole, v])?;
-                        let tail = self.a.sub(body, hole)?;
+                        // Later arguments may call this type something else if `cod_raw` mentions `A`.
+                        let a_arg = if self.a.is_ground(ty) && !self.a.depends_on(cod_raw, 1, d)? {
+                            ty
+                        } else {
+                            let hole = self.a.fresh(self.ctx, sort)?;
+                            self.a.attempt(self.module, hole, ty, false)?;
+                            hole
+                        };
+                        x = self.a.apply(x, &[a_arg, v])?;
+                        let tail = self.a.sub(body, a_arg)?;
                         let Pi(_, cod) = self.a.get(tail) else { return Err("expected function".into()) };
                         t = self.a.supply(self.module, cod, v)?;
                         inputs.next();
                         modes = &modes[2..];
+                    }
+                    Err(e) => failed = Some(e),
+                }
+            } else if modes.len() >= 3 && modes[0].mode == Mode::Implicit && modes[1].mode == Mode::Inst && modes[2].mode == Mode::Explicit
+                && let Some(first) = args.first()
+                && can_infer_first(self, first.kind.value)
+                && let Pi(sort, body1) = self.a.get(t)
+                && let Sort(level) = self.a.get(sort)
+                && let Pi(_, body2) = self.a.get(body1)
+                && let Pi(dom, cod_raw) = self.a.get(body2)
+                && self.a.get(dom) == Var(1)
+            {
+                match self.tried(|el| el.infer(first.kind.value, d))? {
+                    Ok((v, ty)) => {
+                        if level != 0 || self.a.levels.any() {
+                            let actual = self.carrier_level(ty, d)?;
+                            self.a.levels.unify(actual, level)?;
+                        }
+                        let a_arg = if self.a.is_ground(ty) && !self.a.depends_on(cod_raw, 2, d)? {
+                            ty
+                        } else {
+                            let hole = self.a.fresh(self.ctx, sort)?;
+                            self.a.attempt(self.module, hole, ty, false)?;
+                            hole
+                        };
+                        let tail1 = self.a.sub(body1, a_arg)?;
+                        let Pi(inst_ty, body2) = self.a.get(tail1) else { return Err("expected function".into()) };
+                        let inst_arg = self.defer_for(inst_ty, h, args)?;
+                        let tail2 = self.a.sub(body2, inst_arg)?;
+                        let Pi(_, cod) = self.a.get(tail2) else { return Err("expected function".into()) };
+                        x = self.a.apply(x, &[a_arg, inst_arg, v])?;
+                        t = self.a.supply(self.module, cod, v)?;
+                        inputs.next();
+                        modes = &modes[3..];
                     }
                     Err(e) => failed = Some(e),
                 }

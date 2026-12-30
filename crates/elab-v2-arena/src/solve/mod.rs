@@ -105,24 +105,16 @@ macro_rules! nodes {
                 Ok(x)
             }
             pub fn is_ground(&self, root: ExprId) -> bool {
-                if self.about[root.index()].holes { return false; }
-                let mut todo = vec![root];
-                let mut seen = HashSet::default();
-                while let Some(x) = todo.pop() {
-                    if !seen.insert(x) { continue; }
-                    if seen.len() > 4096 { return false; }
-                    match self.get(x) {
-                        Meta(_) => return false,
-                        Var(_) | Lit(_) | Big(_) | Global(..) | Rec(..) $(| $atom)* $(| $level(_))* => {}
-                        $($tag($($x),+) => { $(todo.push($x);)+ })*
-                    }
-                }
-                true
+                !self.about[root.index()].holes
             }
             /// How many unsolved variables a term has left.
-            pub fn unsolved(&mut self, root: ExprId) -> Result<usize> { Ok(self.open_holes(root)?.len()) }
+            pub fn unsolved(&mut self, root: ExprId) -> Result<usize> {
+                if !self.about[root.index()].holes { return Ok(0); }
+                Ok(self.open_holes(root)?.len())
+            }
             /// The holes that nothing filled.
             pub fn open_holes(&mut self, root: ExprId) -> Result<Vec<MetaId>> {
+                if !self.about[root.index()].holes { return Ok(vec![]); }
                 // A solution can mention more than the term it stands for.
                 let mut todo = vec![self.zonk(root)?];
                 let mut seen = std::mem::take(&mut self.seen);
@@ -138,6 +130,21 @@ macro_rules! nodes {
                 }
                 self.seen = seen;
                 Ok(found)
+            }
+            /// Export a closed, hole-free, level-resolved small term as a kernel `Expr` cache key/value.
+            pub(super) fn closed_kernel_expr(&mut self, x: ExprId) -> Result<Option<heather_k1::Expr>> {
+                let x = self.zonk(x)?;
+                if let Global(id, 0) = self.get(x) {
+                    return Ok(Some(heather_k1::Node::Const(id, vec![]).expr()));
+                }
+                if !self.is_closed(x) || !self.is_ground(x) { return Ok(None); }
+                if !self.knows_levels(x)? { return Ok(None); }
+                if self.parts(x, 256)?.is_none() { return Ok(None); }
+                match self.kernel_expr(x, &mut HashMap::default(), 0) {
+                    Ok(expr) => Ok(Some(expr)),
+                    Err(e) if e.is_resource_error() => Err(e),
+                    Err(_) => Ok(None),
+                }
             }
             /// A key for a zonked term, with every child node and the resolved
             /// universe levels. Unsolved metas and levels are numbered in order, so
