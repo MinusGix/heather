@@ -92,12 +92,7 @@ namespace C::Source::WordCopy {
     }
 
     fn read(env: Types, id, input: Text) → Option<Store::WordCopy::Plan> {
-        match tokens.whole(input) {
-            Err(_) => None,
-            Ok(ts) => match parser(env, id).whole(ts) {
-                Err(_) => None,
-                Ok(plan) => plan,
-            },
-        }
+        let plan <- whole_text(parser(env, id), input);
+        plan
     }
 }

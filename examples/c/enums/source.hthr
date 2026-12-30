@@ -73,7 +73,7 @@ namespace C::EnumTest {
 
     namespace Client(c: Client, f: Field::Getter) {
         fn reads → Bool {
-            match Record::read(grammar(f.defn, c.cast), c.source) {
+            match Source::whole_text(grammar(f.defn, c.cast), c.source) {
                 Some(id) => id == c.name,
                 None => false,
             }

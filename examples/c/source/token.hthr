@@ -57,6 +57,17 @@ namespace C::Source {
         space.then(token.before(space).many())
     }
 
+    // Both the scanner and the grammar must consume the entire interval.
+    fn whole_text<A>(p: Parser<Text, A>, input: Text) → Option<A> {
+        match tokens.whole(input) {
+            Err(_) => None,
+            Ok(words) => match p.whole(words) {
+                Err(_) => None,
+                Ok(value) => Some(value),
+            },
+        }
+    }
+
     fn symbol(s: Text) → Parser<Text, Text> { Parser::exact(s, "a punctuation mark or keyword") }
 
     fn identifier(s: Text) → Bool {

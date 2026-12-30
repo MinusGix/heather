@@ -18,16 +18,6 @@ namespace C::Record {
         }
     }
 
-    fn read<A>(p: Parser<Source::Text, A>, input: Source::Text) → Option<A> {
-        match Source::tokens.whole(input) {
-            Err(_) => None,
-            Ok(words) => match p.whole(words) {
-                Err(_) => None,
-                Ok(value) => Some(value),
-            },
-        }
-    }
-
     fn field_type(c: Context) → Parser<Source::Text, Option<Kind>> {
         let tag := Source::symbol(b"struct").then(Source::name([])).map(λ id =>
             lookup(c.tags, id).map(Kind::embedded(id)));
@@ -70,7 +60,7 @@ namespace C::Record {
     }
 
     fn parse(c: Context, tag: Option<Source::Text>, text: Source::Text) → Option<Layout> {
-        let fs <- read(declaration(c, tag), text).bind(members);
+        let fs <- Source::whole_text(declaration(c, tag), text).bind(members);
         <- Option::guard(Source::distinct(fs.map(λ f => f.fst)));
         Some(layout(fs))
     }

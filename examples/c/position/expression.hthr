@@ -127,7 +127,7 @@ namespace C::Position {
         name, text: Source::Text,
     ) → Option<Expression> {
         <- Option::guard(i.layout.starts_with(i.tag, header.shape));
-        let q <- Record::read(Record::observer(i, name, ty, returning(i.tag, header), Expression::choose), text);
+        let q <- Source::whole_text(Record::observer(i, name, ty, returning(i.tag, header), Expression::choose), text);
         q
     }
 }

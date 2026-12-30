@@ -62,12 +62,6 @@ namespace C::Source::Registration {
     }
 
     fn read(input: Text) → Option<Install::Body> {
-        match tokens.whole(input) {
-            Err(_) => None,
-            Ok(ts) => match definition.whole(ts) {
-                Err(_) => None,
-                Ok(program) => Some(program),
-            },
-        }
+        whole_text(definition, input)
     }
 }

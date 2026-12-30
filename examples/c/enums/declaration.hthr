@@ -47,10 +47,10 @@ namespace C::EnumTest {
 
     namespace Header(h: Header, g: Field::Getter, t: Compatible) {
         fn read → Option<List<Source::Text>> {
-            let names <- Record::read(enumeration(g.defn.result), h.enumeration);
-            let alias <- Record::read(Accessor::typedef_name, h.record);
-            let original <- Record::read(Accessor::typedef_name, g.text.declaration);
-            let _ <- Record::read(prototype(g.defn), h.prototype);
+            let names <- Source::whole_text(enumeration(g.defn.result), h.enumeration);
+            let alias <- Source::whole_text(Accessor::typedef_name, h.record);
+            let original <- Source::whole_text(Accessor::typedef_name, g.text.declaration);
+            let _ <- Source::whole_text(prototype(g.defn), h.prototype);
             let bound := if t.small() { 256 } else { 2147483648 };
             <- Option::guard(names.len() <= bound && alias.fst == original.fst && alias.snd == g.defn.record
                 && original.snd == alias.snd && distinct([g.defn.record, g.defn.name, g.defn.result, ..names]));

@@ -119,18 +119,11 @@ namespace C::Source {
     }
 
     fn read_driver(env: Types, id, input: Text) → Option<Dispatcher> {
-        match tokens.whole(input) {
-            Err(_) => None,
-            Ok(ts) => match dispatcher(env).whole(ts) {
-                Err(_) => None,
-                Ok(d) => {
-                    let ids := d.ports.map(λ p => p.fst) ++ d.h.params.map(λ p => p.fst);
-                    <- Option::guard(id == d.id && distinct([id, ..ids]));
-                    let steps <- calls(d.h, d.ports, d.calls);
-                    let end <- resolve_call(d.h, d.ports, Some(d.width), d.ret);
-                    Some(Dispatcher::mk(d.ports, d.h, d.width, Store::Driver::mk(steps, end)))
-                },
-            },
-        }
+        let d <- whole_text(dispatcher(env), input);
+        let ids := d.ports.map(λ p => p.fst) ++ d.h.params.map(λ p => p.fst);
+        <- Option::guard(id == d.id && distinct([id, ..ids]));
+        let steps <- calls(d.h, d.ports, d.calls);
+        let end <- resolve_call(d.h, d.ports, Some(d.width), d.ret);
+        Some(Dispatcher::mk(d.ports, d.h, d.width, Store::Driver::mk(steps, end)))
     }
 }

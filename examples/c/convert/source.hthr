@@ -61,9 +61,9 @@ namespace C::Convert {
         }
 
         fn reads(q: Field::Input) → Bool {
-            match Record::read(Accessor::typedef_name, q.declaration) {
+            match Source::whole_text(Accessor::typedef_name, q.declaration) {
                 None => false,
-                Some(alias) => alias.snd == d.record && match Record::read(d.header().grammar(d.expr.negative()), q.body) {
+                Some(alias) => alias.snd == d.record && match Source::whole_text(d.header().grammar(d.expr.negative()), q.body) {
                     None => false,
                     Some(id) => id == d.name,
                 },

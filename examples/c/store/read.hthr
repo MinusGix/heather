@@ -137,19 +137,12 @@ namespace C::Source {
     }
 
     fn read_procedure(env: Types, id, input: Text) → Option<Store::Procedure> {
-        match tokens.whole(input) {
-            Err(_) => None,
-            Ok(ts) => match procedure(env).whole(ts) {
-                Err(_) => None,
-                Ok(p) => {
-                    let (explicit_static, name_, params, body) := p;
-                    let h := Store::Header::mk(params, body.slots());
-                    let ids := params.map(λ p => p.fst) ++ h.locals.map(λ p => p.fst);
-                    <- Option::guard(name_ == id && distinct(ids));
-                    let code <- body.action(h, []);
-                    Some(Store::Procedure::mk(explicit_static, h, code))
-                },
-            },
-        }
+        let p <- whole_text(procedure(env), input);
+        let (explicit_static, name_, params, body) := p;
+        let h := Store::Header::mk(params, body.slots());
+        let ids := params.map(λ p => p.fst) ++ h.locals.map(λ p => p.fst);
+        <- Option::guard(name_ == id && distinct(ids));
+        let code <- body.action(h, []);
+        Some(Store::Procedure::mk(explicit_static, h, code))
     }
 }

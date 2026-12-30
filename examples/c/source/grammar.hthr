@@ -138,12 +138,6 @@ namespace C::Source {
     }
 
     fn parse(env: Types, imports: List<Prototype>, input: Text) → Option<Definition> {
-        match tokens.whole(input) {
-            Err(_) => None,
-            Ok(words) => match function(env, imports).whole(words) {
-                Err(_) => None,
-                Ok(d) => Some(d),
-            },
-        }
+        whole_text(function(env, imports), input)
     }
 }

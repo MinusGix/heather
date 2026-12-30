@@ -26,16 +26,9 @@ namespace C::Source {
         imports: List<Prototype>,
         input: Text,
     ) → Option<Open> {
-        match tokens.whole(input) {
-            Err(_) => None,
-            Ok(words) => match declarations(env).whole(words) {
-                Err(_) => None,
-                Ok(group) => {
-                    let d := Definition::mk(result, owner, inputs, imports, None, group);
-                    let stmt <- d.statements();
-                    Some(Open::mk(d.signature(), group.slots(), stmt))
-                },
-            },
-        }
+        let group <- whole_text(declarations(env), input);
+        let d := Definition::mk(result, owner, inputs, imports, None, group);
+        let stmt <- d.statements();
+        Some(Open::mk(d.signature(), group.slots(), stmt))
     }
 }

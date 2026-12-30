@@ -42,7 +42,7 @@ namespace C::Record {
 
     fn Interface::load(i: Interface, name, text: Source::Text) → Option<Query> {
         <- Option::guard(i.layout.starts_with(i.tag, i.header));
-        let q <- read(observer(i, name, Source::symbol(b"int"), returning, Query::choose), text);
+        let q <- Source::whole_text(observer(i, name, Source::symbol(b"int"), returning, Query::choose), text);
         q
     }
 

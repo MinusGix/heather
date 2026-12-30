@@ -78,12 +78,7 @@ namespace C::Source::Sites {
 
     fn read(env: Types, id, input: Text, h: Store::Header) → Option<List<Store::BE32::Site(h)>> {
         <- Option::guard(identifier(id) && h.locals.len() == 0 && distinct([id, ..h.params.map(λ p => p.fst)]));
-        match tokens.whole(input) {
-            Err(_) => None,
-            Ok(ts) => match statement(env, id).some().whole(ts) {
-                Err(_) => None,
-                Ok(sites) => resolve(h, sites),
-            },
-        }
+        let sites <- whole_text(statement(env, id).some(), input);
+        resolve(h, sites)
     }
 }

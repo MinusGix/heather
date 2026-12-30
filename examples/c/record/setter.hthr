@@ -102,7 +102,7 @@ namespace C::Update {
 
     fn parse(i: Record::Interface, name, text: Source::Text) → Option<Action> {
         <- Option::guard(i.layout.starts_with(i.tag, i.header));
-        let a <- Record::read(setter(i, name), text);
+        let a <- Source::whole_text(setter(i, name), text);
         a
     }
 }

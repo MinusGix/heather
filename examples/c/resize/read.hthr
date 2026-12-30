@@ -78,12 +78,6 @@ namespace C::Source::Allocator {
     }
 
     fn read(g: Resize::Symbols, id, input: Text) → Option<Resize::Definition> {
-        match tokens.whole(input) {
-            Err(_) => None,
-            Ok(ts) => match definition(g, id).whole(ts) {
-                Err(_) => None,
-                Ok(program) => Some(program),
-            },
-        }
+        whole_text(definition(g, id), input)
     }
 }

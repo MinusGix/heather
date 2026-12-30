@@ -60,10 +60,10 @@ namespace C::Accessor {
     }
 
     fn Input::read(q: Input) → Option<Pair> {
-        let ty <- Record::read(typedef_name, q.declaration);
-        let m <- Record::read(first(ty.fst), q.prefix);
-        let get <- Record::read(getter(ty.snd, m), q.getter);
-        let set <- Record::read(setter(ty.snd, m), q.setter);
+        let ty <- Source::whole_text(typedef_name, q.declaration);
+        let m <- Source::whole_text(first(ty.fst), q.prefix);
+        let get <- Source::whole_text(getter(ty.snd, m), q.getter);
+        let set <- Source::whole_text(setter(ty.snd, m), q.setter);
         if get == set || get == ty.snd || set == ty.snd {
             None
         } else {

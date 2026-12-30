@@ -88,10 +88,10 @@ namespace C::Field {
     }
 
     fn Input::reads(q: Input, f: Definition) → Bool {
-        match Record::read(Accessor::typedef_name, q.declaration) {
+        match Source::whole_text(Accessor::typedef_name, q.declaration) {
             None => false,
             Some(alias) => alias.snd == f.record && Source::identifier(f.result)
-                && match Record::read(f.grammar(false), q.body) {
+                && match Source::whole_text(f.grammar(false), q.body) {
                     None => false,
                     Some(id) => id == f.name,
                 },
