@@ -203,7 +203,7 @@ theorem Bool::yes_unique({ b: Bool }, p, q: b = true): p = q {
 namespace Condition {
     // Where both hold, `a && b` holds.
     theorem also_yes_at(
-        b: Bool, then: b = true → Bool, x: Bool, e: b = x, h: b = true,
+        { b: Bool }, then: b = true → Bool, { x: Bool }, e: b = x, h: b = true,
         holds: then(h),
     ): also_at(b, then, x, e) {
         match x {
@@ -212,7 +212,7 @@ namespace Condition {
         }
     }
 
-    theorem also_yes(b: Bool, then: b = true → Bool, h: b = true, holds: then(h)): also(b, then) {
-        also_yes_at(b, then, b, Refl(), h, holds)
+    theorem also_yes({ b: Bool }, then: b = true → Bool, h: b = true, holds: then(h)): also(b, then) {
+        also_yes_at(then, Refl(), h, holds)
     }
 }

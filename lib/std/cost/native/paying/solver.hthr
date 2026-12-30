@@ -270,7 +270,7 @@ namespace Native {
         }
     }
 
-    theorem plainly_low(a, b, p, m: ℕ, f: a = 0, g: b = 0, h: p <= m): a + p <= b + m { by omega }
+    theorem plainly_low({ a, b: ℕ }, p, m: ℕ, f: a = 0, g: b = 0, h: p <= m): a + p <= b + m { by omega }
 
     theorem same_number(a, b: ℕ, h: a <= b, g: b <= a): a = b { by omega }
 
@@ -306,14 +306,14 @@ namespace Native {
             [] => λ _ p _ => {
                 let ⟨parts, plus, minus⟩ := p;
                 match parts {
-                    [] => λ h => plainly_low(_, _, _, _, Refl(), Refl(), le_of_leb(h)),
+                    [] => λ h => plainly_low(_, _, Refl(), Refl(), le_of_leb(h)),
                     [_, .._] => λ no => impossible_ft(no),
                 }
             },
             [page, ..rest] with (ih) => λ far p all => {
                 let ⟨parts, plus, minus⟩ := p;
                 match parts {
-                    [] => λ h => plainly_low(_, _, _, _, Refl(), Refl(), le_of_leb(h)),
+                    [] => λ h => plainly_low(_, _, Refl(), Refl(), le_of_leb(h)),
                     [x, ..others] =>
                         λ h => on_page_right(env, page, x, Balance { parts: others, plus: plus, minus: minus }, is_low(rest), far, _, λ far q => ih(far, q, all.right.right), all.left, all.right.left, λ low => taken_in(_, _, _, _, _, _, low), h),
                 }

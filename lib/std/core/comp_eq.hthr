@@ -87,7 +87,7 @@ namespace CompEq {
 
     // Equal values always produce a `Some` witness.
     theorem is_some_of_eq<A: CompEq>({ a, b: A }, h: a = b): Option::IsSome(A.eq_opt(a, b)) {
-        J(λ (x: A, _: a = x) => Option::IsSome(A.eq_opt(a, x)), Option::is_some_of_eq_some(A.eq_opt(a, a), Refl(), A.eq_opt_refl(a)), h)
+        J(λ (x: A, _: a = x) => Option::IsSome(A.eq_opt(a, x)), Option::is_some_of_eq_some(A.eq_opt_refl(a)), h)
     }
 
     fn extract_some<A>(o: Option<A>) → Squash(Option::IsSome(o)) → A {
@@ -294,8 +294,8 @@ theorem transport2_opt_elim.[u]<A, B>(
         λ x' y' op oq => (z: F(x', y')) → transport2_opt(F, op, oq, x) = Some(z) → P(x', y', z),
         p,
         q,
-        λ z h => ElimEmpty(λ _ => P(a', b', z), Option::is_some_of_eq_some(None, z, h)),
-        λ _ z h => ElimEmpty(λ _ => P(a', b', z), Option::is_some_of_eq_some(None, z, h)),
+        λ z h => ElimEmpty(λ _ => P(a', b', z), Option::is_some_of_eq_some(h)),
+        λ _ z h => ElimEmpty(λ _ => P(a', b', z), Option::is_some_of_eq_some(h)),
         λ z h => J(λ (w: F(a, b), _: x = w) => P(a, b, w), base, Option::some_inj(h)),
     )(y, h)
 }

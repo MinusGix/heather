@@ -94,7 +94,9 @@ theorem When::of_cases.[v]<P, T>(
 
 theorem When::val_irrel<T, P>(w: When<T, P>, h1, h2: Squash(P)): w.val(h1) = w.val(h2) { Refl() }
 
-theorem When::val_congr<T, P>(w1, w2: When<T, P>, eq: w1 = w2, h1, h2: Squash(P)): w1.val(h1) = w2.val(h2) { by rw(eq) }
+theorem When::val_congr<T, P>({ w1, w2: When<T, P> }, eq: w1 = w2, h1, h2: Squash(P)): w1.val(h1) = w2.val(h2) {
+    by rw(eq)
+}
 
 theorem When::val_present<T, P>(value: T, holds: P, h: Squash(P)): Present<T, P>(value, holds).val(h) = value {
     Refl(value)
@@ -196,7 +198,7 @@ fn When::from_option<T>(o: Option<T>) → When<T, o.IsSome()> {
 }
 
 theorem When::from_option_val_some<T>(
-    o: Option<T>, v: T,
+    { o: Option<T> }, { v: T },
     eq: o = Some(v),
     h: Squash(o.IsSome()),
 ): When::from_option(o).val(h) = v {
@@ -204,7 +206,7 @@ theorem When::from_option_val_some<T>(
 }
 
 theorem When::from_option_val_eq<T>(
-    a, b: Option<T>,
+    { a, b: Option<T> },
     eq: a = b,
     ha: Squash(a.IsSome()), hb: Squash(b.IsSome()),
 ): When::from_option(a).val(ha) = When::from_option(b).val(hb) {

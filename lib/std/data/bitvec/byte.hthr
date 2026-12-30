@@ -34,7 +34,7 @@ namespace BitVec {
     theorem byte_value(x: ℕ, h: x < 2 ^ 8): of_nat(x, n := 8).to_nat() = x { to_nat_of_nat(8, x, h) }
 
     theorem byte_range_value(
-        b, lo, hi: BitVec(8), x, l, u: ℕ,
+        b, lo, hi: BitVec(8), { x, l, u: ℕ },
         p: b.to_nat() = x,
         q: lo.to_nat() = l,
         r: hi.to_nat() = u,
@@ -45,7 +45,7 @@ namespace BitVec {
     theorem byte_range_of_nat(x, l, u: ℕ, p: x < 2 ^ 8, q: l < 2 ^ 8, r: u < 2 ^ 8):
         in_range(of_nat(x), of_nat(l), of_nat(u)) = (! Nat::le_bool(Succ(x), l) && ! Nat::le_bool(Succ(u), x))
     {
-        byte_range_value(of_nat(x), of_nat(l), of_nat(u), x, l, u, byte_value(x, p), byte_value(l, q), byte_value(u, r))
+        byte_range_value(of_nat(x), of_nat(l), of_nat(u), byte_value(x, p), byte_value(l, q), byte_value(u, r))
     }
 
     theorem is_digit_iff({ c: BitVec(8) }): c.is_digit() ↔ 48 <= c.to_nat() ∧ c.to_nat() <= 57 {

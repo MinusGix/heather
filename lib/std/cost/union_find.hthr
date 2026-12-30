@@ -110,10 +110,10 @@ namespace UnionFind {
         enough: walk_steps(k, parents, i) <= j,
     ): UnionFind::walk(j, parents, i) = UnionFind::walk(k, parents, i) {
         match k generalizing (j, i, root, enough) {
-            0 => UnionFind::walk_fixed(j, parents, i, root),
+            0 => UnionFind::walk_fixed(j, parents, root),
             m + 1 with (ih) => match eq_dec(i, UnionFind::read(parents, i)) {
                 Inl(stays) => {
-                    rw(UnionFind::walk_fixed(j, parents, i, stays), UnionFind::walk_fixed(Succ(m), parents, i, stays));
+                    rw(UnionFind::walk_fixed(j, parents, stays), UnionFind::walk_fixed(Succ(m), parents, stays));
                     Refl()
                 },
                 Inr(moves) => {
@@ -281,7 +281,7 @@ namespace UnionFind {
                 let edge := ranked.fst(i, inside);
                 match edge.snd {
                     Inl(stays) => {
-                        rw(steps_at_root(k := Succ(m), stays), UnionFind::walk_fixed(Succ(m), s.parent, i, stays));
+                        rw(steps_at_root(k := Succ(m), stays), UnionFind::walk_fixed(Succ(m), s.parent, stays));
                         le_refl(UnionFind::read(s.rank, i))
                     },
                     Inr(rises) => {
@@ -556,13 +556,13 @@ namespace UnionFind {
         UnionFind::read(s.push().fst.parent, i) = if i < s.n { UnionFind::read(s.parent, i) } else if i = s.n { s.n } else { 0 }
     {
         if inside: i < s.n {
-            UnionFind::snoc_old(s.parent, s.n, s.n, i, parents, inside)
+            UnionFind::snoc_old(s.parent, s.n, i, parents, inside)
         } else if new: i = s.n {
             rw(new);
-            UnionFind::snoc_new(s.parent, s.n, s.n, parents)
+            UnionFind::snoc_new(s.parent, s.n, parents)
         } else {
             cong_fn(λ o => Option::unwrap_or(o, 0), nth_past_end(_, _, {
-                rw(UnionFind::snoc_len(s.parent, s.n, s.n, parents));
+                rw(UnionFind::snoc_len(s.parent, s.n, parents));
                 by omega
             }))
         }
@@ -579,8 +579,8 @@ namespace UnionFind {
         have ranked: UFRanked(s.push().fst) := (counted.push_edge(valid), counted.push_rank(valid));
         Forest {
             ranked: ranked,
-            parents: UnionFind::snoc_len(s.parent, s.n, s.n, forest.parents),
-            ranks: UnionFind::snoc_len(s.rank, 0, s.n, forest.ranks),
+            parents: UnionFind::snoc_len(s.parent, s.n, forest.parents),
+            ranks: UnionFind::snoc_len(s.rank, 0, forest.ranks),
             up: λ i => {
                 rw(push_parent(forest.parents, i));
                 if inside: i < s.n {
@@ -611,13 +611,13 @@ namespace UnionFind {
                 if inside: i < s.n {
                     let size := forest.large(i, ⟨inside, by ground(here, inside)⟩);
                     have rank: UnionFind::read(s.push().fst.rank, i) = UnionFind::read(s.rank, i) :=
-                        UnionFind::snoc_old(s.rank, 0, s.n, i, forest.ranks, inside);
+                        UnionFind::snoc_old(s.rank, 0, i, forest.ranks, inside);
                     have apart: ¬(grown(root, s.n, s.n) = i) := λ e => { rw(grown_new(root, s.n)) in e; by omega };
                     rw(rank, members_other(grown(root, s.n), apart), members_agree(i, s.n, λ j low => grown_old(root, low)));
                     size
                 } else {
                     have new: i = s.n := by omega;
-                    rw(new, UnionFind::snoc_new(s.rank, 0, s.n, forest.ranks));
+                    rw(new, UnionFind::snoc_new(s.rank, 0, forest.ranks));
                     members_pos(grown(root, s.n), le_refl(Succ(s.n)), grown_new(root, s.n))
                 }
             },

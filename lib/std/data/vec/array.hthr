@@ -147,7 +147,7 @@ namespace Array<A, n: ℕ> {
         }))
     }
 
-    theorem at_put_same(v: [A; n], i, j: ℕ, x: A, h: j < n, e: j = i): v.put(i, x)[j] = x {
+    theorem at_put_same(v: [A; n], { i, j: ℕ }, x: A, h: j < n, e: j = i): v.put(i, x)[j] = x {
         rw(-e);
         at_update_same(v.value, j, λ _ => x, v.put(j, x).inside(h), v.inside(h))
     }
@@ -197,7 +197,7 @@ namespace Array<A, n: ℕ> {
     }
 
     theorem get_or_put_same(v: [A; n], i: ℕ, x, other: A, h: i < n): v.put(i, x).get_or(i, other) = x {
-        v.put(i, x).get_or_at(i, other, h).trans(v.at_put_same(i, i, x, h, Refl()))
+        v.put(i, x).get_or_at(i, other, h).trans(v.at_put_same(x, h, Refl()))
     }
 
     theorem get_or_put_other(

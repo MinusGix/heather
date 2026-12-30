@@ -306,7 +306,7 @@ namespace UnionFind {
     theorem roots({ n: ℕ }, { s: UnionFind }, made: Made(n, s)): Roots(n, s.find()) {
         λ i inside => {
             let ⟨size, ⟨_, forest⟩⟩ := made_forest(made);
-            ⟨find_inside(made, inside), UnionFind::walk_fixed(s.n, s.parent, s.find(i), s.find_is_root(i, forest.ranked, {
+            ⟨find_inside(made, inside), UnionFind::walk_fixed(s.n, s.parent, s.find_is_root(i, forest.ranked, {
                 rw(size);
                 inside
             }).snd)⟩
@@ -334,7 +334,7 @@ namespace UnionFind {
         let ⟨size_t, ⟨root_t, forest_t⟩⟩ := made_forest(Union(n, s, made, a, b));
         have was: s.find(w) = w := {
             have top: UFRoot(after, w) := after.find_is_root(a, forest_t.ranked, { rw(size_t); in_a });
-            UnionFind::walk_fixed(s.n, s.parent, w, union_top(forest, a, b, _, top).snd)
+            UnionFind::walk_fixed(s.n, s.parent, union_top(forest, a, b, _, top).snd)
         };
         have with_a: Together(s.find(), a, b, w, a) := union_joins(made, in_a, in_b, in_w, in_a).mp(top_w);
         have one_of: (w = s.find(a) ∨ w = s.find(b)) := by ground(Together, with_a, was);

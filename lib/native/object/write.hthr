@@ -24,7 +24,7 @@ namespace Elf {
     theorem passed<B>(ok: Bool, next: Unit → Option<B>, h: ok = true):
         Option::bind(Option::guard(ok), next) = next(Triv)
     {
-        Option::bind_guard(ok, next, h)
+        Option::bind_guard(h)
     }
 
     theorem both(a, b: Bool, h: (a && b) = true): (a = true) × (b = true) { by ground(h) }

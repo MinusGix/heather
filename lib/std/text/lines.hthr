@@ -232,7 +232,7 @@ priv theorem window_middle<A>(before, line, rest: List<A>):
 
 // Three parts of a window are windows too.
 theorem List::window_parts<A>(
-    xs: List<A>, from, n: ℕ, before, line, rest: List<A>,
+    xs: List<A>, from: ℕ, { n: ℕ }, before, line, rest: List<A>,
     whole: xs.window(from, n) = before ++ (line ++ rest),
     all: from + before.len() + line.len() + rest.len() = n,
 ):
@@ -455,7 +455,7 @@ namespace Line {
             ends,
         );
         have ⟨the_line, the_rest⟩ :=
-            List::window_parts(xs, from.to_nat(), n.to_nat(), before, line, rest, whole, by omega);
+            List::window_parts(xs, from.to_nat(), before, line, rest, whole, by omega);
         have the_first: xs.window(from.to_nat(), from.to_nat() + before.len()) = before := {
             have part := window_window(xs, from.to_nat(), n.to_nat(), 0, before.len(), by omega);
             have begin: from.to_nat() + 0 = from.to_nat() := by omega;

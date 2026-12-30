@@ -92,7 +92,7 @@ fn finite_all() → Bool { all(finite_bool(), λ (b: Bool) => Bool::or(b, Bool::
 fn combined_card() → Bool { Nat::eq_bool(card(finite_pair(finite_fin(3), finite_or(finite_bool(), finite_unit()))), 9) }
 
 theorem true_equal({ a, b: ℕ }, e: Nat::eq_bool(a, b) = false, h: a = b): Empty {
-    conflict(Nat::eq_bool(a, b), e, J(λ (x: ℕ, q: a = x) => Nat::eq_bool(a, x), same_self(a), h))
+    conflict(e, J(λ (x: ℕ, q: a = x) => Nat::eq_bool(a, x), same_self(a), h))
 }
 
 fn agreement() → Bool {

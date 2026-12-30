@@ -65,7 +65,7 @@ fn long_run → Vector<ℚ, 2> { [5 / 6, 1 / 6] }
 
 theorem stays: weather * long_run ≈ long_run { by decide }
 
-theorem always(k: ℕ): weather ^ k * long_run ≈ long_run { Matrix::pow_fixed(weather, long_run, stays, k) }
+theorem always(k: ℕ): weather ^ k * long_run ≈ long_run { Matrix::pow_fixed(weather, stays, k) }
 
 // # Fibonacci's numbers
 

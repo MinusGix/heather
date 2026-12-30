@@ -206,7 +206,7 @@ fn Part::element<A>(s: Stored<A>, n, i: ℕ, inside: i < n) → Part<[A; n], A>(
                 },
                 Inr(rest) => match rest {
                     Inl(eq) =>
-                        Eq::trans(read, Eq::trans(cong_fn(λ (m: ℕ) => s.get(changed, at + m * stride), eq), old.at_put_same(i, j, new, here, eq))),
+                        Eq::trans(read, Eq::trans(cong_fn(λ (m: ℕ) => s.get(changed, at + m * stride), eq), old.at_put_same(new, here, eq))),
                     Inr(above) => {
                         let apart := Layout::array_elements_apart(s.layout, i, j, above);
                         let same :=

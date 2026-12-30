@@ -187,7 +187,7 @@ namespace SortedMap<K: Compare, V> {
     }
 
     theorem lookup_entries_eq(
-        l: K, v: V, rest: List<K × V>, k: K,
+        { l: K }, v: V, rest: List<K × V>, { k: K },
         eq: k = l,
     ): lookup_entries([(l, v), ..rest], k) = Some(v) {
         have not_lt: ¬(k < l) := λ h => { rw(eq) in h; K.lt_irrefl(l, h) };
@@ -301,16 +301,16 @@ namespace SortedMap<K: Compare, V> {
         lookup_entries(insert_entries(join, k, v, xs), k) = combine_option(join, Some(v), lookup_entries(xs, k))
     {
         match xs {
-            [] => lookup_entries_eq(k, v, [], k, Refl()),
+            [] => lookup_entries_eq(v, [], Refl()),
             [(l, w), ..rest] => match K.compare(k, l) {
                 Inl(lt) => {
                     rw(insert_entries, Condition::taken(lt), lookup_entries_lt(l, w, rest, k, lt));
-                    lookup_entries_eq(k, v, [(l, w), ..rest], k, Refl())
+                    lookup_entries_eq(v, [(l, w), ..rest], Refl())
                 },
                 Inr(Inl(eq)) => {
                     have not_lt: ¬(k < l) := λ h => { rw(eq) in h; K.lt_irrefl(l, h) };
-                    rw(insert_entries, Condition::skipped(not_lt), Condition::taken(eq), lookup_entries_eq(l, w, rest, k, eq));
-                    lookup_entries_eq(k, join(v, w), rest, k, Refl())
+                    rw(insert_entries, Condition::skipped(not_lt), Condition::taken(eq), lookup_entries_eq(w, rest, eq));
+                    lookup_entries_eq(join(v, w), rest, Refl())
                 },
                 Inr(Inr(gt)) => {
                     have not_lt: ¬(k < l) := λ h => K.lt_irrefl(l, K.lt_trans(gt, h));
@@ -376,7 +376,7 @@ namespace SortedMap<K: Compare, V> {
                             Refl()
                         },
                         Inr(Inl(aeq)) => {
-                            rw(lookup_entries_eq(l, w, insert_entries(join, k, v, rest), a, aeq), lookup_entries_eq(l, w, rest, a, aeq));
+                            rw(lookup_entries_eq(w, insert_entries(join, k, v, rest), aeq), lookup_entries_eq(w, rest, aeq));
                             Refl()
                         },
                         Inr(Inr(agt)) => {
@@ -482,7 +482,7 @@ namespace SortedMap<K: Compare, V> {
                             Refl()
                         },
                         Inr(Inl(aeq)) => {
-                            rw(lookup_entries_eq(l, w, remove_entries(k, rest), a, aeq), lookup_entries_eq(l, w, rest, a, aeq));
+                            rw(lookup_entries_eq(w, remove_entries(k, rest), aeq), lookup_entries_eq(w, rest, aeq));
                             Refl()
                         },
                         Inr(Inr(agt)) => {
@@ -743,7 +743,7 @@ namespace SortedMap<K: Compare, V> {
                     Refl()
                 },
                 Inr(Inl(eq)) => {
-                    rw(lookup_entries_eq(k, v, more([]), a, eq), lookup_entries_eq(k, v, xs_tail, a, eq));
+                    rw(lookup_entries_eq(v, more([]), eq), lookup_entries_eq(v, xs_tail, eq));
                     Refl()
                 },
                 Inr(Inr(gt)) => {
@@ -770,8 +770,8 @@ namespace SortedMap<K: Compare, V> {
                         Inr(Inl(aeq)) => {
                             have alt: a < l := { rw(aeq); lt };
                             rw(
-                                lookup_entries_eq(k, v, more([(l, w), ..rest]), a, aeq),
-                                lookup_entries_eq(k, v, xs_tail, a, aeq),
+                                lookup_entries_eq(v, more([(l, w), ..rest]), aeq),
+                                lookup_entries_eq(v, xs_tail, aeq),
                                 lookup_entries_lt(l, w, rest, a, alt),
                             );
                             Refl()
@@ -802,9 +802,9 @@ namespace SortedMap<K: Compare, V> {
                         Inr(Inl(aeq)) => {
                             have aeq2: a = l := aeq.trans(eq);
                             rw(
-                                lookup_entries_eq(k, join(v, w), more(rest), a, aeq),
-                                lookup_entries_eq(k, v, xs_tail, a, aeq),
-                                lookup_entries_eq(l, w, rest, a, aeq2),
+                                lookup_entries_eq(join(v, w), more(rest), aeq),
+                                lookup_entries_eq(v, xs_tail, aeq),
+                                lookup_entries_eq(w, rest, aeq2),
                             );
                             Refl()
                         },
@@ -836,9 +836,9 @@ namespace SortedMap<K: Compare, V> {
                         Inr(Inl(aeq)) => {
                             have alt: a < k := { rw(aeq); gt };
                             rw(
-                                lookup_entries_eq(l, w, merge_step(join, k, v, more, rest), a, aeq),
+                                lookup_entries_eq(w, merge_step(join, k, v, more, rest), aeq),
                                 lookup_entries_lt(k, v, xs_tail, a, alt),
-                                lookup_entries_eq(l, w, rest, a, aeq),
+                                lookup_entries_eq(w, rest, aeq),
                             );
                             Refl()
                         },
@@ -951,7 +951,7 @@ namespace SortedMap<K: Compare, V> {
     theorem lookup_singleton(k: K, v: V, a: K): singleton(k, v).lookup(a) = (if a = k { Some(v) } else { None }) {
         match K.compare(a, k) {
             Inl(lt) => { rw(lookup_singleton_lt(k, v, a, lt), Condition::skipped(K.ne_of_lt(lt))); Refl() },
-            Inr(Inl(eq)) => { rw(lookup, singleton, lookup_entries_eq(k, v, [], a, eq), Condition::taken(eq)); Refl() },
+            Inr(Inl(eq)) => { rw(lookup, singleton, lookup_entries_eq(v, [], eq), Condition::taken(eq)); Refl() },
             Inr(Inr(gt)) => {
                 have ne: ¬(a = k) := λ e => K.ne_of_lt(gt, e.symm);
                 rw(lookup, singleton, lookup_entries_gt(k, v, [], a, gt), Condition::skipped(ne));
@@ -961,7 +961,7 @@ namespace SortedMap<K: Compare, V> {
     }
 
     theorem lookup_singleton_same(k: K, v: V): singleton(k, v).lookup(k) = Some(v) {
-        lookup_entries_eq(k, v, [], k, Refl())
+        lookup_entries_eq(v, [], Refl())
     }
 
     theorem lookup_singleton_other(k: K, v: V, a: K, ne: ¬(a = k)): singleton(k, v).lookup(a) = None {
@@ -1091,10 +1091,7 @@ namespace SortedMap<K: Compare, V> {
                     rw(List::lookup, Condition::skipped(ne));
                     lookup_entries_eq_list(rest, ok.snd, a).symm.trans(lookup_entries_below(rest, a, λ z m => K.lt_trans(lt, ok.fst(z, m)))).symm
                 },
-                Inr(Inl(eq)) => {
-                    rw(lookup_entries_eq(l, v, rest, a, eq), List::lookup, Condition::taken(eq));
-                    Refl()
-                },
+                Inr(Inl(eq)) => { rw(lookup_entries_eq(v, rest, eq), List::lookup, Condition::taken(eq)); Refl() },
                 Inr(Inr(gt)) => {
                     have ne: ¬(a = l) := λ e => K.ne_of_lt(gt, e.symm);
                     rw(lookup_entries_gt(l, v, rest, a, gt), List::lookup, Condition::skipped(ne));
@@ -1211,11 +1208,11 @@ namespace SortedMap<K: Compare, V> {
                     )
                 },
                 Inr(Inl(eq)) => {
-                    rw(lookup_entries_eq(l, v, rest, a, eq), eq);
+                    rw(lookup_entries_eq(v, rest, eq), eq);
                     match h: p(l, v) {
                         true => {
                             rw(List::filter, h);
-                            lookup_entries_eq(l, v, rest.filter(λ e => p(e.fst, e.snd)), l, Refl())
+                            lookup_entries_eq(v, rest.filter(λ e => p(e.fst, e.snd)), Refl())
                         },
                         false => {
                             rw(List::filter, h);

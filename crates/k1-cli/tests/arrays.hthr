@@ -49,7 +49,7 @@ fn swap<A, n: ℕ>(v: [A; n], i, j: ℕ, h: i < n := by omega, g: j < n := by om
 }
 
 theorem swap_swap<A, n: ℕ>(v: [A; n], i, j: ℕ, h: i < n, g: j < n): swap(v, i, j)[j] = v[i] {
-    v.put(i, v[j]).at_put_same(j, j, v[i], g, Refl())
+    v.put(i, v[j]).at_put_same(v[i], g, Refl())
 }
 
 // Where nothing says how long it is, the list does.

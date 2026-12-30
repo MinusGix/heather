@@ -42,7 +42,7 @@ namespace ClassValues<R, V> {
         ClassValues {
             classes: s.classes.push(),
             values: s.values ++ [v],
-            sized: { rw(len_append(s.values, [v]), s.sized); UnionFind::snoc_inc(s.size(), s.size(), Refl()) },
+            sized: { rw(len_append(s.values, [v]), s.sized); UnionFind::snoc_inc(Refl()) },
         }
     }
 

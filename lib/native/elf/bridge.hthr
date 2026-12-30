@@ -810,7 +810,7 @@ namespace Elf {
         h2: Elf::Raw::parse_phdrs(file, hdr) = Some(phdrs),
         h3: Elf::Raw::parse_shdrs(file, hdr) = Some(shdrs),
     ): Elf::Raw::parse_elf(file) = Some(Elf::Raw::RawElf::mk(hdr, phdrs, shdrs)) {
-        Bytes::bind_some(_, _, _, h1).trans(Bytes::bind_some(_, _, _, h2).trans(Bytes::bind_some(_, _, _, h3)))
+        Bytes::bind_some(h1).trans(Bytes::bind_some(h2).trans(Bytes::bind_some(h3)))
     }
 
     theorem parse_elf_none_phdrs(
@@ -819,7 +819,7 @@ namespace Elf {
         h2: Elf::Raw::parse_phdrs(file, hdr) = None,
     ): Elf::Raw::parse_elf(file) = None {
         have s: Elf::Raw::parse_elf(file) = Elf::Raw::parse_phdrs(file, hdr).bind(λ phdrs => Elf::Raw::parse_shdrs(file, hdr).bind(λ shdrs => Some(Elf::Raw::RawElf::mk(hdr, phdrs, shdrs)))) :=
-            Bytes::bind_some(_, _, _, h1);
+            Bytes::bind_some(h1);
         rw(s, h2);
         Refl()
     }
@@ -831,7 +831,7 @@ namespace Elf {
         h3: Elf::Raw::parse_shdrs(file, hdr) = None,
     ): Elf::Raw::parse_elf(file) = None {
         have s: Elf::Raw::parse_elf(file) = Elf::Raw::parse_shdrs(file, hdr).bind(λ shdrs => Some(Elf::Raw::RawElf::mk(hdr, phdrs, shdrs))) :=
-            Bytes::bind_some(_, _, _, h1).trans(Bytes::bind_some(_, _, _, h2));
+            Bytes::bind_some(h1).trans(Bytes::bind_some(h2));
         rw(s, h3);
         Refl()
     }
@@ -948,7 +948,7 @@ namespace Elf {
                     Bool::and_true_of(_, _, Bool::and_true_of(_, _, Bool::and_true_of(_, _, magic_ok, ident_ok), size_ok), str_ok);
                 have raw_some: Elf::Raw::header_of_row(row) = Some(Elf::Raw::Header::mk(osabi, abiver, et, em, entry, phoff, shoff, flags, ehsize, phent, phnum, shent, shnum, shstr)) := {
                     rw(Elf::Raw::header_of_row);
-                    Option::bind_guard(_, _, all_ok)
+                    Option::bind_guard(all_ok)
                 };
                 Option::none_ne_some(h_none.symm.trans(raw_some))
             },
@@ -981,7 +981,7 @@ namespace Elf {
                 have read_at_hdr:
                     read(file)
                     = header_of(collapse_header_row(row)).bind(λ eh => Option::guard(Nat::le_bool(eh.sections + eh.count * SHDR_SIZE, file.len())).bind(λ _ => Bytes::read_rows(section_widths, eh.count)(file.drop(eh.sections)).bind(λ rows => Bytes::after_zero(section_widths, rows).bind(λ rows' => read_parts(file, eh.sections, eh.count * SHDR_SIZE, rows')(EHDR_SIZE).bind(read_object(eh.names))))))
-                    := Bytes::bind_some(_, _, _, h_col);
+                    := Bytes::bind_some(h_col);
                 match h_hdr: Elf::Raw::header_of_row(row) {
                     None => {
                         have h_ph: Elf::Raw::parse_header(file) = None := { rw(Elf::Raw::parse_header, h_row); h_hdr };
@@ -1009,7 +1009,7 @@ namespace Elf {
                                             },
                                             Some(shdrs) => {
                                                 have s: Elf::Raw::parse_elf(file).bind(Linkable::object(file)) = Linkable::object(file, Elf::Raw::RawElf::mk(hdr, phdrs, shdrs)) :=
-                                                    Bytes::bind_some(_, _, _, parse_elf_some(file, hdr, phdrs, shdrs, h_ph, hp, hs));
+                                                    Bytes::bind_some(parse_elf_some(file, hdr, phdrs, shdrs, h_ph, hp, hs));
                                                 rw(s, Linkable::object, h_lh);
                                                 Refl()
                                             },
@@ -1029,7 +1029,7 @@ namespace Elf {
                                     read(file)
                                     = Option::guard(Nat::le_bool(hdr.e_shoff + hdr.e_shnum * SHDR_SIZE, file.len())).bind(λ _ => Bytes::read_rows(section_widths, hdr.e_shnum)(file.drop(hdr.e_shoff)).bind(λ rows => Bytes::after_zero(section_widths, rows).bind(λ rows' => read_parts(file, hdr.e_shoff, hdr.e_shnum * SHDR_SIZE, rows')(EHDR_SIZE).bind(read_object(hdr.e_shstrndx)))))
                                     := {
-                                        have step := read_at_hdr.trans(Bytes::bind_some(_, _, _, h_heq.trans(h_lh)));
+                                        have step := read_at_hdr.trans(Bytes::bind_some(h_heq.trans(h_lh)));
                                         rw(eh_eq) in step;
                                         step
                                     };
@@ -1042,7 +1042,7 @@ namespace Elf {
                                         have rhs: Elf::Raw::parse_elf(file).bind(Linkable::object(file)) = None := {
                                             have pe := parse_elf_some(file, hdr, [], [], h_ph, h_phdrs, h_shdrs);
                                             have s: Elf::Raw::parse_elf(file).bind(Linkable::object(file)) = Linkable::object(file, Elf::Raw::RawElf::mk(hdr, [], [])) :=
-                                                Bytes::bind_some(_, _, _, pe);
+                                                Bytes::bind_some(pe);
                                             rw(s, Linkable::object, h_lh);
                                             Refl()
                                         };
@@ -1105,7 +1105,7 @@ namespace Elf {
                                                                     parse_elf_some(file, hdr, [], rows.map(Elf::Raw::shdr_of_row), h_ph, h_phdrs, h_shdrs);
                                                                 have rhs: Elf::Raw::parse_elf(file).bind(Linkable::object(file)) = Option::bind(Bytes::after_zero(section_widths, rows), λ rows' => Option::bind(read_parts(file, hdr.e_shoff, Succ(k) * SHDR_SIZE, rows')(EHDR_SIZE), λ parts => read_object(hdr.e_shstrndx, parts))) := {
                                                                     have s0: Elf::Raw::parse_elf(file).bind(Linkable::object(file)) = Linkable::object(file, Elf::Raw::RawElf::mk(hdr, [], rows.map(Elf::Raw::shdr_of_row))) :=
-                                                                        Bytes::bind_some(_, _, _, pe);
+                                                                        Bytes::bind_some(pe);
                                                                     rw(s0, Linkable::object, h_lh, eh_eq, map_shdr_roundtrip(rows));
                                                                     Refl()
                                                                 };
@@ -1366,7 +1366,7 @@ namespace Elf {
                     Bool::and_true_of(_, _, Bool::and_true_of(_, _, Bool::and_true_of(_, _, magic_ok, ident_ok), size_ok), str_ok);
                 have raw_some: Elf::Raw::header_of_row(row) = Some(Elf::Raw::Header::mk(osabi, abiver, et, em, entry, phoff, shoff, flags, ehsize, phent, phnum, shent, shnum, shstr)) := {
                     rw(Elf::Raw::header_of_row);
-                    Option::bind_guard(_, _, all_ok)
+                    Option::bind_guard(all_ok)
                 };
                 Option::none_ne_some(h_none.symm.trans(raw_some))
             },
@@ -1400,7 +1400,7 @@ namespace Elf {
                 have rp_at_hdr:
                     read_program(file)
                     = program_header(collapse_header_row(row)).bind(λ hdr => Bytes::read_rows(segment_widths, hdr.snd)(rest).bind(λ rows => after_stack(rows).bind(λ rows' => read_segments(file, rows')(0).bind(λ segs => Option::guard(entry_in_segments(hdr.fst, segs)).bind(λ _ => Some(Program::mk(hdr.fst, segs)))))))
-                    := Bytes::bind_some(_, _, _, h_col);
+                    := Bytes::bind_some(h_col);
                 have h_rest: rest = file.drop(EHDR_SIZE) :=
                     read_row_rest(Elf::Raw::header_widths)(file, row, rest, h_row);
                 have h_flen: file.len() = EHDR_SIZE + rest.len() :=
@@ -1433,7 +1433,7 @@ namespace Elf {
                                             },
                                             Some(shdrs) => {
                                                 have s: Elf::Raw::parse_elf(file).bind(Startable::program(file)) = Startable::program(file, Elf::Raw::RawElf::mk(hdr, phdrs, shdrs)) :=
-                                                    Bytes::bind_some(_, _, _, parse_elf_some(file, hdr, phdrs, shdrs, h_ph, hp, hs));
+                                                    Bytes::bind_some(parse_elf_some(file, hdr, phdrs, shdrs, h_ph, hp, hs));
                                                 rw(s, Startable::program, h_sh);
                                                 Refl()
                                             },
@@ -1454,7 +1454,7 @@ namespace Elf {
                                     read_program(file)
                                     = Bytes::read_rows(segment_widths, hdr.e_phnum)(file.drop(EHDR_SIZE)).bind(λ rows => after_stack(rows).bind(λ rows' => read_segments(file, rows')(0).bind(λ segs => Option::guard(entry_in_segments(hdr.e_entry, segs)).bind(λ _ => Some(Program::mk(hdr.e_entry, segs))))))
                                     := {
-                                        have step := rp_at_hdr.trans(Bytes::bind_some(_, _, _, h_peq.trans(h_sh)));
+                                        have step := rp_at_hdr.trans(Bytes::bind_some(h_peq.trans(h_sh)));
                                         rw(out_eq, h_rest) in step;
                                         step
                                     };
@@ -1467,7 +1467,7 @@ namespace Elf {
                                         have pe := parse_elf_some(file, hdr, [], [], h_ph, h_phdrs, h_shdrs);
                                         have rhs: Elf::Raw::parse_elf(file).bind(Startable::program(file)) = None := {
                                             have s: Elf::Raw::parse_elf(file).bind(Startable::program(file)) = Startable::program(file, Elf::Raw::RawElf::mk(hdr, [], [])) :=
-                                                Bytes::bind_some(_, _, _, pe);
+                                                Bytes::bind_some(pe);
                                             rw(s, Startable::program, h_sh);
                                             Refl()
                                         };
@@ -1535,7 +1535,7 @@ namespace Elf {
                                                                     parse_elf_some(file, hdr, rows.map(Elf::Raw::phdr_of_row), [], h_ph, h_phdrs, h_shdrs);
                                                                 have rhs: Elf::Raw::parse_elf(file).bind(Startable::program(file)) = Option::bind(after_stack(rows), λ rows' => Option::bind(read_segments(file, rows')(0), λ segs => Option::bind(Option::guard(entry_in_segments(hdr.e_entry, segs)), λ _ => Some(Program::mk(hdr.e_entry, segs))))) := {
                                                                     have s0: Elf::Raw::parse_elf(file).bind(Startable::program(file)) = Startable::program(file, Elf::Raw::RawElf::mk(hdr, rows.map(Elf::Raw::phdr_of_row), [])) :=
-                                                                        Bytes::bind_some(_, _, _, pe);
+                                                                        Bytes::bind_some(pe);
                                                                     rw(s0, Startable::program, h_sh, out_eq, map_phdr_roundtrip(rows));
                                                                     Refl()
                                                                 };
@@ -1932,7 +1932,7 @@ namespace Elf {
                     Bool::and_true_of(_, _, Bool::and_true_of(_, _, Bool::and_true_of(_, _, magic_ok, ident_ok), size_ok), str_ok);
                 have raw_some: Elf::Raw::header_of_row(row) = Some(Elf::Raw::Header::mk(osabi, abiver, et, em, entry, phoff, shoff, flags, ehsize, phent, phnum, shent, shnum, shstr)) := {
                     rw(Elf::Raw::header_of_row);
-                    Option::bind_guard(_, _, all_ok)
+                    Option::bind_guard(all_ok)
                 };
                 Option::none_ne_some(h_none.symm.trans(raw_some))
             },
@@ -1966,7 +1966,7 @@ namespace Elf {
                 have rp_at_hdr:
                     read_pie_program(file)
                     = pie_program_header(collapse_header_row(row)).bind(λ hdr => Bytes::read_rows(segment_widths, hdr.snd)(rest).bind(λ rows => after_stack(rows).bind(λ rows' => split_dynamic(rows').bind(λ sp => read_pie_segments(file, sp.snd)(0).bind(λ segs => read_dynamic(file, sp.fst, sp.snd, segs).bind(λ dyn => Option::guard(entry_in_segments(hdr.fst, segs)).bind(λ _ => Some(PieProgram::mk(hdr.fst, segs, dyn)))))))))
-                    := Bytes::bind_some(_, _, _, h_col);
+                    := Bytes::bind_some(h_col);
                 have h_rest: rest = file.drop(EHDR_SIZE) :=
                     read_row_rest(Elf::Raw::header_widths)(file, row, rest, h_row);
                 have h_flen: file.len() = EHDR_SIZE + rest.len() :=
@@ -1999,7 +1999,7 @@ namespace Elf {
                                             },
                                             Some(shdrs) => {
                                                 have s: Elf::Raw::parse_elf(file).bind(PieStartable::program(file)) = PieStartable::program(file, Elf::Raw::RawElf::mk(hdr, phdrs, shdrs)) :=
-                                                    Bytes::bind_some(_, _, _, parse_elf_some(file, hdr, phdrs, shdrs, h_ph, hp, hs));
+                                                    Bytes::bind_some(parse_elf_some(file, hdr, phdrs, shdrs, h_ph, hp, hs));
                                                 rw(s, PieStartable::program, h_sh);
                                                 Refl()
                                             },
@@ -2020,7 +2020,7 @@ namespace Elf {
                                     read_pie_program(file)
                                     = Bytes::read_rows(segment_widths, hdr.e_phnum)(file.drop(EHDR_SIZE)).bind(λ rows => after_stack(rows).bind(λ rows' => split_dynamic(rows').bind(λ sp => read_pie_segments(file, sp.snd)(0).bind(λ segs => read_dynamic(file, sp.fst, sp.snd, segs).bind(λ dyn => Option::guard(entry_in_segments(hdr.e_entry, segs)).bind(λ _ => Some(PieProgram::mk(hdr.e_entry, segs, dyn))))))))
                                     := {
-                                        have step := rp_at_hdr.trans(Bytes::bind_some(_, _, _, h_peq.trans(h_sh)));
+                                        have step := rp_at_hdr.trans(Bytes::bind_some(h_peq.trans(h_sh)));
                                         rw(out_eq, h_rest) in step;
                                         step
                                     };
@@ -2033,7 +2033,7 @@ namespace Elf {
                                         have pe := parse_elf_some(file, hdr, [], [], h_ph, h_phdrs, h_shdrs);
                                         have rhs: Elf::Raw::parse_elf(file).bind(PieStartable::program(file)) = None := {
                                             have s: Elf::Raw::parse_elf(file).bind(PieStartable::program(file)) = PieStartable::program(file, Elf::Raw::RawElf::mk(hdr, [], [])) :=
-                                                Bytes::bind_some(_, _, _, pe);
+                                                Bytes::bind_some(pe);
                                             rw(s, PieStartable::program, h_sh);
                                             Refl()
                                         };
@@ -2101,7 +2101,7 @@ namespace Elf {
                                                                     parse_elf_some(file, hdr, rows.map(Elf::Raw::phdr_of_row), [], h_ph, h_phdrs, h_shdrs);
                                                                 have rhs: Elf::Raw::parse_elf(file).bind(PieStartable::program(file)) = Option::bind(after_stack(rows), λ rows' => Option::bind(split_dynamic(rows'), λ sp => Option::bind(read_pie_segments(file, sp.snd)(0), λ segs => Option::bind(read_dynamic(file, sp.fst, sp.snd, segs), λ dyn => Option::bind(Option::guard(entry_in_segments(hdr.e_entry, segs)), λ _ => Some(PieProgram::mk(hdr.e_entry, segs, dyn))))))) := {
                                                                     have s0: Elf::Raw::parse_elf(file).bind(PieStartable::program(file)) = PieStartable::program(file, Elf::Raw::RawElf::mk(hdr, rows.map(Elf::Raw::phdr_of_row), [])) :=
-                                                                        Bytes::bind_some(_, _, _, pe);
+                                                                        Bytes::bind_some(pe);
                                                                     rw(s0, PieStartable::program, h_sh, out_eq, map_phdr_roundtrip(rows));
                                                                     Refl()
                                                                 };

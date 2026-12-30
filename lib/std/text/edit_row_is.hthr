@@ -83,7 +83,8 @@ namespace EditRow {
     }
 
     theorem next_between(
-        done: List<u8>, x: u8, ys: List<u8>, r, t: Buffer(u32, Succ(ys.len())), corner, left, above, next: u32, j, p: ℕ,
+        done: List<u8>, x: u8, ys: List<u8>, r, t: Buffer(u32, Succ(ys.len())), corner, left, above, next: u32, j: ℕ,
+        { p: ℕ },
         so_far: Between(done, x, ys, r, corner, left, j),
         at: p = j + 1,
         in_p: p <= ys.len(),
@@ -133,7 +134,7 @@ namespace EditRow {
             next_entry(done, x, ys, s.r, s.corner, s.left, j.to_nat(), short, short_y, inside, so_far, t.corner, above_here, _, read_index(ys, j.to_nat(), _).found)
         };
         have now: Between(done, x, ys, t.r, t.corner, t.left, (j + 1).to_nat()) :=
-            next_between(done, x, ys, s.r, t.r, s.corner, s.left, t.corner, t.left, j.to_nat(), (j + 1).to_nat(), so_far, at, by omega, put, is_above, value);
+            next_between(done, x, ys, s.r, t.r, s.corner, s.left, t.corner, t.left, j.to_nat(), so_far, at, by omega, put, is_above, value);
         rw(-place) in now;
         now
     }

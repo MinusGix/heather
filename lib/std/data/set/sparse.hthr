@@ -158,7 +158,7 @@ namespace SparseSet {
                 have ne_x: (read(s.dense, i) = x) → Empty := λ hdx => {
                     have mem := dense_member(s, v, i, ilt);
                     rw(hdx) in mem;
-                    conflict(s.has(x), absent, mem)
+                    conflict(absent, mem)
                 };
                 rw(d_eq, read_write_miss(s.sparse, x, s.n, read(s.dense, i), ne_x));
                 v.inverse(i, ilt)

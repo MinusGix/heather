@@ -239,7 +239,7 @@ namespace Native {
         4 * (n - i) + 196 * (line(from, n) + far(last, line(from, i)) - line(from, i))
     }
 
-    theorem same_or_next(x, y: ℕ, h: y = x + 4): x / 64 <= y / 64 ∧ y / 64 <= x / 64 + 1 { ⟨by omega, by omega⟩ }
+    theorem same_or_next(x: ℕ, { y: ℕ }, h: y = x + 4): x / 64 <= y / 64 ∧ y / 64 <= x / 64 + 1 { ⟨by omega, by omega⟩ }
 
     theorem line_below(x, y: ℕ, h: x <= y): x / 64 <= y / 64 { by omega }
 
@@ -262,13 +262,13 @@ namespace Native {
     }
 
     theorem read_one(
-        from, n: ℕ, last: Option<ℕ>, i, j, k, total: ℕ,
+        from, n: ℕ, last: Option<ℕ>, i: ℕ, { j: ℕ }, k, total: ℕ,
         below: i < n,
         up: j = i + 1,
         h: k + to_read(from, n, last, i) <= total,
     ): k + (4 + 196 * far(last, line(from, i))) + to_read(from, n, Some(line(from, i)), j) <= total {
         rw(up);
-        let on := same_or_next(from + 4 * i, from + 4 * (i + 1), by omega);
+        let on := same_or_next(from + 4 * i, (by omega: from + 4 * (i + 1) = from + 4 * i + 4));
         one_less(n, i, k, total, _, _, _, _, _, below, on.left, line_below(_, _, (by omega: from + 4 * (i + 1) <= from + 4 * n)), far_once(_, _, on.left), h)
     }
 
@@ -295,7 +295,7 @@ namespace Native {
     theorem add_up_near: add_up::native.cost_le(memory, λ xs n _ => 4 * n.to_nat() + 196 * (n.to_nat() / 16 + 2)) {
         add_up::native.cost_by(
             λ xs _ n _ fits D calls clock under from s =>
-                ⟨λ _ last i sum => to_read(from(0), n.to_nat(), last, i.to_nat()), λ _ last k i sum so => ⟨λ go => read_one(from(0), n.to_nat(), last, i.to_nat(), (i + 1).to_nat(), k, to_read(from(0), n.to_nat(), s, 0), is_below(go), next_number(i, n, go), so), λ stop => at_most_all(so, few_lines(from(0), n.to_nat(), s))⟩⟩
+                ⟨λ _ last i sum => to_read(from(0), n.to_nat(), last, i.to_nat()), λ _ last k i sum so => ⟨λ go => read_one(from(0), n.to_nat(), last, i.to_nat(), k, to_read(from(0), n.to_nat(), s, 0), is_below(go), next_number(i, n, go), so), λ stop => at_most_all(so, few_lines(from(0), n.to_nat(), s))⟩⟩
         )
     }
 }

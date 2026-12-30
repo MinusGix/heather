@@ -7,7 +7,7 @@ import std::core;
 
 // What one step doesn't change, no number of steps does.
 theorem Matrix::pow_fixed<K: Semiring>(
-    { n: ℕ }, A: Matrix<K, n, n>, x: Vector<K, n>,
+    { n: ℕ }, A: Matrix<K, n, n>, { x: Vector<K, n> },
     stays: A * x ≈ x,
     k: ℕ,
 ): A ^ k * x ≈ x {

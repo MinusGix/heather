@@ -177,7 +177,7 @@ namespace Sha256 {
     ): hashed(m, la, n, spec.start()) = spec.hash(message) {
         have length: BigEndian::bytes(m, la, 64 * n).len() = 64 * n := BigEndian::len_bytes(m, la, 64 * n);
         have count: BigEndian::bytes(m, la, 64 * n).len() / 64 = n :=
-            Sha2::whole_count(_, 64, n, length, by omega);
+            Sha2::whole_count(64, n, length, by omega);
         have whole: hashed(m, la, n, spec.start()) = spec.hash_padded(BigEndian::bytes(m, la, 64 * n)) :=
             hashed_is(m, la, n, spec.start()).trans(cong_fn(λ k => List::pieces(16, k, spec.words(BigEndian::bytes(m, la, 64 * n))).foldl(spec.compress(), spec.start()), count.symm));
         whole.trans(cong_fn(spec.hash_padded(), padded).trans(Sha2::hash_is_padded(spec, message)))

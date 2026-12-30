@@ -908,32 +908,32 @@ fn Bool::branch<A>(b: Bool, yes: (b == true) → A, no: (b == false) → A, c: B
 }
 
 theorem Bool::taken_true<A>(
-    b: Bool, yes: (b == true) → A, no: (b == false) → A, e: b == true,
+    { b: Bool }, yes: (b == true) → A, no: (b == false) → A, e: b == true,
 ): Bool::branch(b, yes, no, b, Refl()) == yes(e) {
     J(λ (w: Bool, q: b == w) => Bool::branch(b, yes, no, b, Refl()) == Bool::branch(b, yes, no, w, q), Refl(), e)
 }
 
 theorem Bool::convoy_true<A>(
-    b: Bool, yes: (b == true) → A, no: (b == false) → A, e: b == true,
+    { b: Bool }, yes: (b == true) → A, no: (b == false) → A, e: b == true,
 ): Bool::branch(b, yes, no, b, Refl()) == yes(e) {
-    Bool::taken_true(b, yes, no, e)
+    Bool::taken_true(yes, no, e)
 }
 
-theorem Bool::picked_true<A>(b: Bool, yes, no: A, e: b == true): Bool::select(b, yes, no) == yes { by rw(e) }
+theorem Bool::picked_true<A>({ b: Bool }, yes, no: A, e: b == true): Bool::select(b, yes, no) == yes { by rw(e) }
 
 theorem Bool::taken_false<A>(
-    b: Bool, yes: (b == true) → A, no: (b == false) → A, e: b == false,
+    { b: Bool }, yes: (b == true) → A, no: (b == false) → A, e: b == false,
 ): Bool::branch(b, yes, no, b, Refl()) == no(e) {
     J(λ (w: Bool, q: b == w) => Bool::branch(b, yes, no, b, Refl()) == Bool::branch(b, yes, no, w, q), Refl(), e)
 }
 
 theorem Bool::convoy_false<A>(
-    b: Bool, yes: (b == true) → A, no: (b == false) → A, e: b == false,
+    { b: Bool }, yes: (b == true) → A, no: (b == false) → A, e: b == false,
 ): Bool::branch(b, yes, no, b, Refl()) == no(e) {
-    Bool::taken_false(b, yes, no, e)
+    Bool::taken_false(yes, no, e)
 }
 
-theorem Bool::picked_false<A>(b: Bool, yes, no: A, e: b == false): Bool::select(b, yes, no) == no { by rw(e) }
+theorem Bool::picked_false<A>({ b: Bool }, yes, no: A, e: b == false): Bool::select(b, yes, no) == no { by rw(e) }
 
 inst fn Decide::unit_dec → Decide<Unit> { Decide::mk(Inl(Triv), true, Bool::is_true_reflects(true)) }
 

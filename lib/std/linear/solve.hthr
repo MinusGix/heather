@@ -23,7 +23,7 @@ inductive Solved<K: CommRing, m: ℕ, n: ℕ>(A: Matrix<K, m, n>, b: Vector<K, m
 
 // If there is a `y` like this, a solution would make 0 and 1 the same: `(A * x).dot(y)` is 1, and `x.dot(Aᵀ * y)` is 0.
 theorem Solved::none_is_right<K: CommRing>(
-    { m, n: ℕ }, A: Matrix<K, m, n>, b, y: Vector<K, m>,
+    { m, n: ℕ }, A: Matrix<K, m, n>, { b: Vector<K, m> }, y: Vector<K, m>,
     gone: Aᵀ * y ≈ 0,
     one: b.dot(y) ≈ 1,
     x: Vector<K, n>,

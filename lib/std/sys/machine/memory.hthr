@@ -480,7 +480,7 @@ namespace Perm {
     fn below(cap: ℕ) → ℕ → MemPerm { λ (i: ℕ) => Nat::le_bool(Succ(i), cap).select(data(), none()) }
 
     theorem below_data(cap, i: ℕ, inside: i < cap): below(cap, i) = data() {
-        Bool::picked_true(Nat::le_bool(Succ(i), cap), data(), none(), leb_true(inside))
+        Bool::picked_true(data(), none(), leb_true(inside))
     }
 }
 
@@ -509,11 +509,11 @@ namespace Memory {
     }
 
     theorem read_allowed<A, C>(m: Memory<A, C>, a: A, h: m.perms(a).read): m.read(a) = Ok(m.get(a)) {
-        Bool::picked_true(m.perms(a).read, Ok<C, Fault<A>>(m.get(a)), Err<C, Fault<A>>(ReadFault(a)), h)
+        Bool::picked_true(Ok<C, Fault<A>>(m.get(a)), Err<C, Fault<A>>(ReadFault(a)), h)
     }
 
     theorem read_refused<A, C>(m: Memory<A, C>, a: A, h: m.perms(a).read = false): m.read(a) = Err(ReadFault(a)) {
-        Bool::picked_false(m.perms(a).read, Ok<C, Fault<A>>(m.get(a)), Err<C, Fault<A>>(ReadFault(a)), h)
+        Bool::picked_false(Ok<C, Fault<A>>(m.get(a)), Err<C, Fault<A>>(ReadFault(a)), h)
     }
 
     fn fetch<A, C>(m: Memory<A, C>, a: A) → Result<C, Fault<A>> {
@@ -521,14 +521,14 @@ namespace Memory {
     }
 
     theorem fetch_allowed<A, C>(m: Memory<A, C>, a: A, h: m.perms(a).execute): m.fetch(a) = Ok(m.get(a)) {
-        Bool::picked_true(m.perms(a).execute, Ok<C, Fault<A>>(m.get(a)), Err<C, Fault<A>>(ExecuteFault(a)), h)
+        Bool::picked_true(Ok<C, Fault<A>>(m.get(a)), Err<C, Fault<A>>(ExecuteFault(a)), h)
     }
 
     theorem fetch_refused<A, C>(
         m: Memory<A, C>, a: A,
         h: m.perms(a).execute = false,
     ): m.fetch(a) = Err(ExecuteFault(a)) {
-        Bool::picked_false(m.perms(a).execute, Ok<C, Fault<A>>(m.get(a)), Err<C, Fault<A>>(ExecuteFault(a)), h)
+        Bool::picked_false(Ok<C, Fault<A>>(m.get(a)), Err<C, Fault<A>>(ExecuteFault(a)), h)
     }
 
     fn write<A, C>(m: Memory<A, C>, a: A, c: C) → Result<Memory<A, C>, Fault<A>> {
@@ -536,14 +536,14 @@ namespace Memory {
     }
 
     theorem write_allowed<A, C>(m: Memory<A, C>, a: A, c: C, h: m.perms(a).write): m.write(a, c) = Ok(m.set(a, c)) {
-        Bool::picked_true(m.perms(a).write, Ok<Memory<A, C>, Fault<A>>(m.set(a, c)), Err<Memory<A, C>, Fault<A>>(WriteFault(a)), h)
+        Bool::picked_true(Ok<Memory<A, C>, Fault<A>>(m.set(a, c)), Err<Memory<A, C>, Fault<A>>(WriteFault(a)), h)
     }
 
     theorem write_refused<A, C>(
         m: Memory<A, C>, a: A, c: C,
         h: m.perms(a).write = false,
     ): m.write(a, c) = Err(WriteFault(a)) {
-        Bool::picked_false(m.perms(a).write, Ok<Memory<A, C>, Fault<A>>(m.set(a, c)), Err<Memory<A, C>, Fault<A>>(WriteFault(a)), h)
+        Bool::picked_false(Ok<Memory<A, C>, Fault<A>>(m.set(a, c)), Err<Memory<A, C>, Fault<A>>(WriteFault(a)), h)
     }
 
     fn refused_from<A, C>(m: Memory<A, C>, allowed: MemPerm → Bool, a: A, i, k: ℕ) → Option<A> {
@@ -564,7 +564,7 @@ namespace Memory {
         match k generalizing (i, all) {
             0 => Refl(),
             j + 1 with (ih) =>
-                Bool::picked_true(allowed(m.perms(m.space.offset(a, i))), m.refused_from(allowed, a, Succ(i), j), Some(m.space.offset(a, i)), all(i, le_refl(i), Bounds::first(i, j))).trans(ih(Succ(i), λ (p: ℕ, lo: Succ(i) <= p, hi: p < j + Succ(i)) => all(p, Bounds::weaken(i, p, lo), Bounds::shift(i, j, p, hi)))),
+                Bool::picked_true(m.refused_from(allowed, a, Succ(i), j), Some(m.space.offset(a, i)), all(i, le_refl(i), Bounds::first(i, j))).trans(ih(Succ(i), λ (p: ℕ, lo: Succ(i) <= p, hi: p < j + Succ(i)) => all(p, Bounds::weaken(i, p, lo), Bounds::shift(i, j, p, hi)))),
         }
     }
 
@@ -649,14 +649,14 @@ namespace Memory {
                 Bool::branch<FirstRefused<A, C>(m, allowed, a, i, Succ(j), x)>(
                     b,
                     λ (yes: b = true) => {
-                        let later := ih(Succ(i), Eq::trans(Bool::picked_true(b, r, Some(y), yes), found));
+                        let later := ih(Succ(i), Eq::trans(Bool::picked_true(r, Some(y), yes), found));
                         FirstRefused::mk(later.index, Bounds::weaken(i, later.index, later.low), Bounds::shift(i, j, later.index, later.high), later.at, later.clear, λ (q: ℕ, lo: i <= q, hi: q < later.index) => match eq_dec(q, i) {
                             Inl(h) => cong_fn(λ (p: ℕ) => allowed(m.perms(m.space.offset(a, p))), h).trans(yes),
                             Inr(h) => later.before(q, Bounds::first_or_later(i, q, lo, h), hi),
                         })
                     },
                     λ (no: b = false) => {
-                        let e := Option::some_inj(Bool::picked_false(b, r, Some(y), no).symm.trans(found));
+                        let e := Option::some_inj(Bool::picked_false(r, Some(y), no).symm.trans(found));
                         FirstRefused::mk(i, le_refl(i), Bounds::first(i, j), e, cong_fn(λ (z: A) => allowed(m.perms(z)), e.symm).trans(no), λ (q: ℕ, lo: i <= q, hi: q < i) => false_elim(Bounds::impossible(i, q, lo, hi)))
                     },
                     b,

@@ -24,11 +24,11 @@ theorem List::prefix_pack<A>(
     e: xs.take(n) = v.value,
 ): xs.prefix(n) = Some(v) {
     let p := leb_true(h);
-    Bool::taken_true(Nat::le_bool(n, xs.len()), xs.prefix_yes(n), λ (q: Nat::le_bool(n, xs.len()) = false) => None, p).trans(cong_fn(Some<[A; n]>, Array::value_inj(Array::of(xs.take(n), len_take(xs, n, le_of_leb(p))), v, e)))
+    Bool::taken_true(xs.prefix_yes(n), λ (q: Nat::le_bool(n, xs.len()) = false) => None, p).trans(cong_fn(Some<[A; n]>, Array::value_inj(Array::of(xs.take(n), len_take(xs, n, le_of_leb(p))), v, e)))
 }
 
 theorem List::prefix_past<A>(xs: List<A>, n: ℕ, h: xs.len() < n): xs.prefix(n) = None<[A; n]> {
-    Bool::taken_false(Nat::le_bool(n, xs.len()), xs.prefix_yes(n), λ (q: Nat::le_bool(n, xs.len()) = false) => None, leb_false(h))
+    Bool::taken_false(xs.prefix_yes(n), λ (q: Nat::le_bool(n, xs.len()) = false) => None, leb_false(h))
 }
 
 theorem List::prefix_below<A>(n: ℕ, xs: List<A>, v: [A; n], h: xs.prefix(n) = Some(v)): n <= xs.len() {
@@ -248,19 +248,19 @@ theorem List::put_run_fits<A>(
     xs: List<A>, lo, n: ℕ, v: [A; n],
     fits: lo + n <= xs.len(),
 ): xs.put_run(lo, n, v) = xs.put_window(lo, v.value) {
-    Bool::picked_true(Nat::le_bool(lo + n, xs.len()), xs.put_window(lo, v.value), xs, leb_true(fits))
+    Bool::picked_true(xs.put_window(lo, v.value), xs, leb_true(fits))
 }
 
 theorem List::put_run_past<A>(xs: List<A>, lo, n: ℕ, v: [A; n], past: xs.len() < lo + n): xs.put_run(lo, n, v) = xs {
-    Bool::picked_false(Nat::le_bool(lo + n, xs.len()), xs.put_window(lo, v.value), xs, leb_false(past))
+    Bool::picked_false(xs.put_window(lo, v.value), xs, leb_false(past))
 }
 
 theorem List::run_fits<A>(xs: List<A>, lo, n: ℕ, fits: lo + n <= xs.len()): xs.run(lo, n) = xs.drop(lo).prefix(n) {
-    Bool::picked_true(Nat::le_bool(lo + n, xs.len()), xs.drop(lo).prefix(n), None, leb_true(fits))
+    Bool::picked_true(xs.drop(lo).prefix(n), None, leb_true(fits))
 }
 
 theorem List::run_past<A>(xs: List<A>, lo, n: ℕ, past: xs.len() < lo + n): xs.run(lo, n) = None<[A; n]> {
-    Bool::picked_false(Nat::le_bool(lo + n, xs.len()), xs.drop(lo).prefix(n), None, leb_false(past))
+    Bool::picked_false(xs.drop(lo).prefix(n), None, leb_false(past))
 }
 
 theorem Path::window_valid_fits<A>(lo, n: ℕ, xs: List<A>, valid: Path::window<A>(lo, n).Valid(xs)): lo + n <= xs.len() {

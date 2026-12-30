@@ -139,7 +139,7 @@ theorem perm_merge<A, K: Compare>(key: A → K, xs, ys: List<A>): Perm(A, xs ++ 
     rw(merge);
     match (xs, ys) {
         ([], _) => Perm::refl(ys),
-        ([x, ..more], []) => Perm::of_eq(_, _, append_nil([x, ..more])),
+        ([x, ..more], []) => Perm::of_eq(append_nil([x, ..more])),
         ([x, ..more], [y, ..rest]) => if first: key(x) <= key(y) {
             Perm::cons(x, _, _, perm_merge(key, more, [y, ..rest]))
         } else {
@@ -154,7 +154,7 @@ theorem perm_merge_sort<A, K: Compare>(key: A → K, xs: List<A>): Perm(A, xs, m
         Perm::refl(xs)
     } else {
         let half := xs.len() / 2;
-        have halves := Perm::of_eq(_, _, take_append_drop(xs, half).symm);
+        have halves := Perm::of_eq(take_append_drop(xs, half).symm);
         have sorted :=
             Perm::append(_, _, _, _, perm_merge_sort(key, xs.take(half)), perm_merge_sort(key, xs.drop(half)));
         Perm::trans(_, _, _, halves, Perm::trans(_, _, _, sorted, perm_merge(key, _, _)))

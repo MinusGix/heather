@@ -31,11 +31,11 @@ priv theorem seven_bit_factor: 2 ^ 7 = 128 {
 
 theorem byte_factor: 2 ^ 8 = 256 { factor_step(7, 128, 8, 256, seven_bit_factor, Refl(), byte_double) }
 
-theorem doubled_factor(n, v, x: ℕ, h: 2 ^ n = v): doubled(x, n) = v * x {
+theorem doubled_factor(n: ℕ, { v: ℕ }, x: ℕ, h: 2 ^ n = v): doubled(x, n) = v * x {
     cong_fn(λ (u: ℕ) => u * x, h)
 }
 
-theorem concat_step(a, b, c, d: ℕ, h: a = b + c): (a + a) + d = ((b + b) + d) + (c + c) { by omega }
+theorem concat_step({ a: ℕ }, b, c, d: ℕ, h: a = b + c): (a + a) + d = ((b + b) + d) + (c + c) { by omega }
 
 namespace BitVec {
     theorem to_nat_concat(n, m: ℕ, lo: BitVec(n), hi: BitVec(m)):
@@ -44,7 +44,7 @@ namespace BitVec {
         match lo {
             BNil => mul_left_one(hi.to_nat()).symm,
             BCons(k, b, t) with (ih) =>
-                to_nat_cons(b, t.concat(hi)).trans(concat_step(t.concat(hi).to_nat(), t.to_nat(), doubled(hi.to_nat(), k), Nat::of_bit(b), ih).trans(cong_args(λ (u, v: ℕ) => u + v, to_nat_cons(b, t).symm, doubled_succ(hi.to_nat(), k).symm))),
+                to_nat_cons(b, t.concat(hi)).trans(concat_step(t.to_nat(), doubled(hi.to_nat(), k), Nat::of_bit(b), ih).trans(cong_args(λ (u, v: ℕ) => u + v, to_nat_cons(b, t).symm, doubled_succ(hi.to_nat(), k).symm))),
         }
     }
 

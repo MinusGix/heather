@@ -158,7 +158,7 @@ namespace BitVec {
 
 namespace BitVec {
     theorem cons_back(
-        n: ℕ, x: BitVec(Succ(n)), rest: BitVec(n),
+        n: ℕ, x: BitVec(Succ(n)), { rest: BitVec(n) },
         same: rest = x.tail_bits(),
     ): BCons(n, x.head_bit(), rest) = x {
         cong_fn(BCons(n, x.head_bit()), same).trans(cons_head_tail(x))

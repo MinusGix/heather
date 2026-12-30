@@ -93,7 +93,7 @@ theorem UnionFind::new_size(n: ℕ): UnionFind::new(n).parent.len() = n { len_co
 
 theorem UnionFind::join_pair: UnionFind::new(2).union(0, 1).connected(0, 1) { Refl() }
 
-theorem UnionFind::walk_step(stop: Bool, ps: List<ℕ>, i, next: ℕ, q: List<ℕ> × ℕ, h: q.snd = next): (match stop {
+theorem UnionFind::walk_step(stop: Bool, ps: List<ℕ>, i: ℕ, { next: ℕ }, q: List<ℕ> × ℕ, h: q.snd = next): (match stop {
     true => (ps, i),
     false => (UnionFind::set(q.fst, i, q.snd), q.snd),
 }).snd = (match stop {
@@ -331,7 +331,7 @@ theorem UnionFind::compress_ranked(s: UnionFind, i: ℕ, h: UFRanked(s)): UFRank
 }
 
 theorem UnionFind::walk_fixed(
-    fuel: ℕ, ps: List<ℕ>, i: ℕ,
+    fuel: ℕ, ps: List<ℕ>, { i: ℕ },
     e: i = UnionFind::read(ps, i),
 ): UnionFind::walk(fuel, ps, i) = i {
     match fuel {
@@ -380,7 +380,7 @@ theorem UnionFind::find_is_root(s: UnionFind, i: ℕ, h: UFRanked(s), u: i < s.n
 }
 
 theorem UnionFind::find_idempotent(s: UnionFind, i: ℕ, h: UFRanked(s), u: i < s.n): s.find(s.find(i)) = s.find(i) {
-    UnionFind::walk_fixed(s.n, s.parent, s.find(i), s.find_is_root(i, h, u).snd)
+    UnionFind::walk_fixed(s.n, s.parent, s.find_is_root(i, h, u).snd)
 }
 
 // Exact component accounting counts fixed points in a prefix.
@@ -463,7 +463,7 @@ theorem UnionFind::new_valid(n: ℕ): UFValid(UnionFind::new(n)) {
 }
 
 theorem UnionFind::new_find(n, i: ℕ, h: i < n): UnionFind::new(n).find(i) = i {
-    UnionFind::walk_fixed(n, UnionFind::new(n).parent, i, UnionFind::new_root(n, i, h))
+    UnionFind::walk_fixed(n, UnionFind::new(n).parent, UnionFind::new_root(n, i, h))
 }
 
 // The length is unchanged even on malformed forests. With positive fuel
@@ -527,32 +527,34 @@ theorem UnionFind::find_compress_direct(s: UnionFind, i: ℕ, h: UFValid(s), u: 
 }
 
 // Pushing a singleton preserves every old edge and adds exactly one root.
-theorem UnionFind::snoc_old(xs: List<ℕ>, x, n, i: ℕ, e: xs.len() = n, u: i < n):
-    UnionFind::read(xs ++ [x], i) = UnionFind::read(xs, i)
-{
+theorem UnionFind::snoc_old(
+    xs: List<ℕ>, x: ℕ, { n: ℕ }, i: ℕ,
+    e: xs.len() = n,
+    u: i < n,
+): UnionFind::read(xs ++ [x], i) = UnionFind::read(xs, i) {
     have lt: i < xs.len() := { rw(e); u };
     by rw(nth_append_lt(xs, [x], i, lt))
 }
 
-theorem UnionFind::snoc_new(xs: List<ℕ>, x, n: ℕ, e: xs.len() = n): UnionFind::read(xs ++ [x], n) = x {
+theorem UnionFind::snoc_new(xs: List<ℕ>, x: ℕ, { n: ℕ }, e: xs.len() = n): UnionFind::read(xs ++ [x], n) = x {
     rw(-e);
     by rw(List::nth_snoc_here(xs, x))
 }
 
-theorem UnionFind::snoc_inc(m, n: ℕ, e: m = n): m + 1 = 1 + n { by omega }
+theorem UnionFind::snoc_inc({ m, n: ℕ }, e: m = n): m + 1 = 1 + n { by omega }
 
-theorem UnionFind::snoc_len(xs: List<ℕ>, x, n: ℕ, e: xs.len() = n): (xs ++ [x]).len() = 1 + n {
+theorem UnionFind::snoc_len(xs: List<ℕ>, x: ℕ, { n: ℕ }, e: xs.len() = n): (xs ++ [x]).len() = 1 + n {
     have app := len_append(xs, [x]);
     by omega
 }
 
-theorem UnionFind::count_snoc_prefix(xs: List<ℕ>, n, k: ℕ, e: xs.len() = n):
+theorem UnionFind::count_snoc_prefix(xs: List<ℕ>, { n: ℕ }, k: ℕ, e: xs.len() = n):
     k <= n → UnionFind::count_roots(xs ++ [n], k) = UnionFind::count_roots(xs, k)
 {
     match k {
         0 => λ _ => Refl(),
         j + 1 with (ih) => λ u => {
-            rw(UnionFind::count_roots, UnionFind::snoc_old(xs, n, n, j, e, by omega), ih(by omega));
+            rw(UnionFind::count_roots, UnionFind::snoc_old(xs, n, j, e, by omega), ih(by omega));
             Refl()
         },
     }
@@ -562,19 +564,19 @@ theorem UnionFind::push_count(s: UnionFind, h: UFValid(s)):
     UnionFind::count_roots(s.push().fst.parent, 1 + s.n) = 1 + s.comps
 {
     have at_end: s.n = UnionFind::read(s.push().fst.parent, s.n) :=
-        UnionFind::snoc_new(s.parent, s.n, s.n, h.snd.fst).symm;
+        UnionFind::snoc_new(s.parent, s.n, h.snd.fst).symm;
     have step: UnionFind::count_roots(s.push().fst.parent, 1 + s.n) = 1 + UnionFind::count_roots(s.push().fst.parent, s.n) :=
         Condition::taken(at_end);
     have prev: UnionFind::count_roots(s.push().fst.parent, s.n) = s.comps :=
-        UnionFind::count_snoc_prefix(s.parent, s.n, s.n, h.snd.fst, by omega).trans(h.snd.snd.snd);
+        UnionFind::count_snoc_prefix(s.parent, s.n, h.snd.fst, by omega).trans(h.snd.snd.snd);
     by rw(step, prev)
 }
 
 theorem UnionFind::push_find_fresh(s: UnionFind, h: UFValid(s)): s.push().fst.find(s.n) = s.n {
-    UnionFind::walk_fixed(1 + s.n, s.push().fst.parent, s.n, UnionFind::snoc_new(s.parent, s.n, s.n, h.snd.fst).symm)
+    UnionFind::walk_fixed(1 + s.n, s.push().fst.parent, UnionFind::snoc_new(s.parent, s.n, h.snd.fst).symm)
 }
 
-theorem UnionFind::move_lt(a, b, c, d: ℕ, h: a < b, u: c = a, v: d = b): c < d { by omega }
+theorem UnionFind::move_lt({ a, b, c, d: ℕ }, h: a < b, u: c = a, v: d = b): c < d { by omega }
 
 theorem UnionFind::push_rises(
     s: UnionFind,
@@ -587,7 +589,7 @@ theorem UnionFind::push_rises(
     match p {
         Inl(e) => Inl(e),
         Inr(l) => Inr({
-            rw(UnionFind::snoc_old(s.rank, 0, s.n, i, h.snd.snd.fst, u), UnionFind::snoc_old(s.rank, 0, s.n, j, h.snd.snd.fst, v));
+            rw(UnionFind::snoc_old(s.rank, 0, i, h.snd.snd.fst, u), UnionFind::snoc_old(s.rank, 0, j, h.snd.snd.fst, v));
             l
         }),
     }
@@ -600,11 +602,11 @@ theorem UnionFind::push_edge(s: UnionFind, h: UFValid(s), i: ℕ, u: i < 1 + s.n
         let j := UnionFind::read(s.parent, i);
         let q := h.fst.fst(i, v);
         have q_lt := q.fst;
-        rw(UnionFind::snoc_old(s.parent, s.n, s.n, i, h.snd.fst, v));
+        rw(UnionFind::snoc_old(s.parent, s.n, i, h.snd.fst, v));
         (by omega, s.push_rises(h, i, j, v, q.fst, q.snd))
     } else {
         have eq: i = s.n := by omega;
-        rw(eq, UnionFind::snoc_new(s.parent, s.n, s.n, h.snd.fst));
+        rw(eq, UnionFind::snoc_new(s.parent, s.n, h.snd.fst));
         (by omega, Inl(Refl()))
     }
 }
@@ -616,18 +618,18 @@ theorem UnionFind::push_rank(
     u: i < 1 + s.n,
 ): UnionFind::read(s.push().fst.rank, i) <= 1 + s.n {
     if v: i < s.n {
-        rw(UnionFind::snoc_old(s.rank, 0, s.n, i, h.snd.snd.fst, v));
+        rw(UnionFind::snoc_old(s.rank, 0, i, h.snd.snd.fst, v));
         have old := h.fst.snd(i, v);
         by omega
     } else {
         have eq: i = s.n := by omega;
-        rw(eq, UnionFind::snoc_new(s.rank, 0, s.n, h.snd.snd.fst));
+        rw(eq, UnionFind::snoc_new(s.rank, 0, h.snd.snd.fst));
         by omega
     }
 }
 
 theorem UnionFind::push_valid(s: UnionFind, h: UFValid(s)): UFValid(s.push().fst) {
-    ((s.push_edge(h), s.push_rank(h)), (UnionFind::snoc_len(s.parent, s.n, s.n, h.snd.fst), (UnionFind::snoc_len(s.rank, 0, s.n, h.snd.snd.fst), s.push_count(h))))
+    ((s.push_edge(h), s.push_rank(h)), (UnionFind::snoc_len(s.parent, s.n, h.snd.fst), (UnionFind::snoc_len(s.rank, 0, h.snd.snd.fst), s.push_count(h))))
 }
 
 // Rewiring a non-root cannot create a root. The very first edge
@@ -646,7 +648,7 @@ theorem UnionFind::rise_le(rs: List<ℕ>, a, b: ℕ, h: UFRises(rs, a, b)):
 }
 
 theorem UnionFind::shortcut_ne(
-    rs: List<ℕ>, a, b, c: ℕ,
+    rs: List<ℕ>, { a, b, c: ℕ },
     p: UFRises(rs, a, b),
     q: UFRises(rs, b, c),
     f: ((a == b): Bool) = false,
@@ -701,7 +703,7 @@ theorem UnionFind::roots_step(
         false => λ f => {
             let edge := h.fst.fst(i, u);
             have in_q: i < q.fst.len() := { rw(sz, h.snd.fst); u };
-            UnionFind::write_roots(s.parent, q.fst, s.n, i, q.snd, prev, in_q, f, UnionFind::shortcut_ne(s.rank, i, UnionFind::read(s.parent, i), q.snd, edge.snd, path(edge.fst).snd, f))
+            UnionFind::write_roots(s.parent, q.fst, s.n, i, q.snd, prev, in_q, f, UnionFind::shortcut_ne(s.rank, edge.snd, path(edge.fst).snd, f))
         },
     }
 }
@@ -722,7 +724,7 @@ theorem UnionFind::compress_roots(k: ℕ, s: UnionFind, h: UFValid(s), i: ℕ):
                     UnionFind::compress_edges(m, s.parent, j, UFStep(s.n, s.rank), h.fst.fst, UnionFind::step_refl(s.n, s.rank), UnionFind::step_trans(s.n, s.rank)).snd;
                 have in_q: i < q.fst.len() := { rw(UnionFind::compress_len(m, s.parent, j), h.snd.fst); u };
                 have f: UFRootBit(s.parent, i) = false := Decide::bit_of_not(Nat::eq_decide, eq);
-                UnionFind::write_roots(s.parent, q.fst, s.n, i, q.snd, ih(j, edge.fst), in_q, f, UnionFind::shortcut_ne(s.rank, i, j, q.snd, edge.snd, path(edge.fst).snd, f))
+                UnionFind::write_roots(s.parent, q.fst, s.n, i, q.snd, ih(j, edge.fst), in_q, f, UnionFind::shortcut_ne(s.rank, edge.snd, path(edge.fst).snd, f))
             }
         },
     }

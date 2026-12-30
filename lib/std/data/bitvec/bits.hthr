@@ -680,7 +680,7 @@ namespace BitVec {
         let j := (i - k);
         let e := le_add(k, i, p);
         let q := lt_congr_iff(k + j, i, n, n, e, Refl()).mpr(h);
-        bit_at_cong(n, x.shift_left(k), i, k + j, (e).symm).trans(bit_at_shift_left_add(n, x, k, j, q))
+        bit_at_cong(n, x.shift_left(k), (e).symm).trans(bit_at_shift_left_add(n, x, k, j, q))
     }
 
     theorem shift_right_shift_left(n, k: ℕ, x: BitVec(n)):
@@ -704,7 +704,7 @@ namespace BitVec {
                     let d := leb_false(nat_lift_le(k, i, p));
                     let e := bit_at_shift_left_ge(n, y, k, i, h, p);
                     let f := bit_at_shift_right(n, x, k, (i - k));
-                    let g := bit_at_cong(n, x, k + (i - k), i, le_add(k, i, p));
+                    let g := bit_at_cong(n, x, le_add(k, i, p));
                     have u: ! false = true := Refl();
                     let j := Bool::and_true_r(x.bit_at(i));
                     by rw(a, b, c, d, e, f, g, u, j)

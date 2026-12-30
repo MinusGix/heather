@@ -23,11 +23,11 @@ theorem looks_at_each_byte_twice(k: ℕ): find_in_lanes::native.cost_le(Native::
         ⟨λ _ _ i => Native::to_come(k, i.to_nat()), λ _ _ spent i so => ⟨
             λ fits => {
                 have so_far := le_trans(Native::round_leaves(k, i.to_nat(), 64, so), once);
-                ⟨λ none => Native::round_goes_on(k, i.to_nat(), (i + 64).to_nat(), 64, Native::up_block(i, 64, n, fits), so), λ found => ⟨
+                ⟨λ none => Native::round_goes_on(k, i.to_nat(), 64, Native::up_block(i, 64, n, fits), so), λ found => ⟨
                     λ again => Native::once_more(k, i.to_nat(), 64, so_far),
                     λ rest => ⟨λ _ _ j => Native::to_come(k, j.to_nat()), λ _ _ spent j so => ⟨
                         λ inside => ⟨
-                            λ other => Native::round_goes_on(k, j.to_nat(), (j + 1).to_nat(), 1, Native::up_one(j, n, Native::is_below(inside)), so),
+                            λ other => Native::round_goes_on(k, j.to_nat(), 1, Native::up_one(j, n, Native::is_below(inside)), so),
                             λ found => le_trans(Native::round_leaves(k, j.to_nat(), 1, so), two(_, i, so_far)),
                         ⟩,
                         λ over => ⟨λ no => impossible_ft(no), λ _ => Native::at_most_all(so, two(_, i, so_far))⟩,
@@ -41,7 +41,7 @@ theorem looks_at_each_byte_twice(k: ℕ): find_in_lanes::native.cost_le(Native::
                     // The last bytes, one by one.
                     λ rest => ⟨λ _ _ j => Native::to_come(k, j.to_nat()), λ _ _ spent j so => ⟨
                         λ inside => ⟨
-                            λ other => Native::round_goes_on(k, j.to_nat(), (j + 1).to_nat(), 1, Native::up_one(j, n, Native::is_below(inside)), so),
+                            λ other => Native::round_goes_on(k, j.to_nat(), 1, Native::up_one(j, n, Native::is_below(inside)), so),
                             λ found => le_trans(Native::round_leaves(k, j.to_nat(), 1, so), two(_, i, so_far)),
                         ⟩,
                         λ over => ⟨λ no => impossible_ft(no), λ _ => Native::at_most_all(so, two(_, i, so_far))⟩,

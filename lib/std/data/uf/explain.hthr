@@ -495,7 +495,7 @@ namespace UfImage<R> {
             λ i in_i => ne_of_lt(_, _, UnionFind::find_inside(right.made, in_i));
         Right {
             made: UnionFind::Push(n, v.forest, right.made),
-            trees: { rw(len_append(v.trees, [UfLeaf(v.forest.n)]), right.trees); UnionFind::snoc_inc(n, n, Refl()) },
+            trees: { rw(len_append(v.trees, [UfLeaf(v.forest.n)]), right.trees); UnionFind::snoc_inc(Refl()) },
             bridged: λ i in_i => match cases(i, in_i) {
                 Inl(low) => { rw(proof_push_old(right, low)); right.bridged(i, low) },
                 Inr(new) => { rw(new, proof_push_new(right)); Triv },
