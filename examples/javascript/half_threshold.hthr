@@ -1,0 +1,61 @@
+// The widened direct and indirect routes are compared at the same
+// binary16 gap. Each parity needs only one binary32 boundary.
+import self::half_prev;
+
+namespace HalfTrial {
+    theorem link({ P, Q, R: Sort }, a: P ↔ Q, b: Q ↔ R): P ↔ R {
+        ⟨λ x => b.mp(a.mp(x)), λ x => a.mpr(b.mpr(x))⟩
+    }
+
+    priv theorem strict({ a, b, m: ℕ }, e: Nat::Even(m)): FloatCast::Past(a, b, Nat::Odd(m)) ↔ a < b {
+        ⟨
+            λ p => match p {
+                Inl(h) => h,
+                Inr(pair) => false_elim(not_even_and_odd(m, ⟨e, pair.right⟩)),
+            },
+            λ h => Inl(h),
+        ⟩
+    }
+
+    priv theorem closed({ a, b, m: ℕ }, o: Nat::Odd(m)): FloatCast::Past(a, b, Nat::Odd(m)) ↔ a <= b {
+        ⟨
+            λ p => match p {
+                Inl(h) => le_of_lt(h),
+                Inr(pair) => { rw(pair.left); le_refl(_) },
+            },
+            λ le => {
+                if eq: a = b { Inr(⟨eq, o⟩) } else { Inl(lt_of_le_of_ne(_, _, le, eq)) }
+            },
+        ⟩
+    }
+
+    theorem single_test(n: JSNumber, p: Finite(binary32)):
+        FloatIndex::slot(binary32, p) < FloatCast::rank(binary32, single(n))
+            ↔ FloatCast::Past(edge(p), code(n), Nat::Odd(p.mag))
+    {
+        FloatCast::boundary_all(binary32, p, FloatCast::single, binary64, n, FloatCast::single_to_double, by decide)
+    }
+
+    theorem even_test(n: JSNumber, g: Finite(binary16), e: Nat::Even(g.mag)):
+        (gap(g) < direct(n) ↔ pivot(g) < code(n)) ∧ (gap(g) < twice(n) ↔ pivot(g) + radius < code(n))
+    {
+        have first := link(twice_test(n, g), strict(e));
+        have second := link(single_test(n, mid32(g)), strict(even(g)));
+        rw(upper) in second;
+        ⟨link(direct_test(n, g), strict(e)), link(first, second)⟩
+    }
+
+    priv theorem shift(a, b, x, r: ℕ, e: a + r = b): a <= x ↔ b <= x + r {
+        ⟨λ h => by omega, λ h => by omega⟩
+    }
+
+    theorem odd_test(n: JSNumber, g: Finite(binary16), o: Nat::Odd(g.mag)):
+        (gap(g) < direct(n) ↔ pivot(g) <= code(n)) ∧ (gap(g) < twice(n) ↔ pivot(g) <= code(n) + radius)
+    {
+        have first := link(twice_test(n, g), closed(o));
+        have second := link(single_test(n, prev(g, o)), closed(prev_odd(g, o)));
+        rw(-prev_rank(g, o)) in first;
+        have both := link(first, second);
+        ⟨link(direct_test(n, g), closed(o)), link(both, shift(_, _, code(n), radius, lower(g, o)))⟩
+    }
+}

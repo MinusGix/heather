@@ -1,0 +1,52 @@
+// Crossing two consecutive gaps would force their indices to
+// have the same parity. This also rules out skipping a finite
+// magnitude when the other result is infinity.
+import self::half_window;
+
+namespace HalfTrial {
+    theorem bit(g: Finite(binary16)): Nat::low_bit(gap(g)) = Nat::low_bit(g.mag) {
+        rw(gap, FloatIndex::slot, add_comm);
+        even_shift(g.mag, g.bexp * fhalf(binary16), even_times(g.bexp, 10, by decide))
+    }
+
+    fn count_gaps → ℕ { FloatIndex::end(binary16) }
+
+    theorem limits(n: JSNumber): direct(n) <= count_gaps ∧ twice(n) <= count_gaps {
+        ⟨FloatCast::bound(binary16, FloatCast::cast(binary64, n, binary16, FloatCast::half)),
+            FloatCast::bound(binary16, FloatCast::cast(binary32, single(n), binary16, FloatCast::half))⟩
+    }
+
+    theorem pick(k: ℕ, h: k < count_gaps): ∃ g: Finite(binary16), gap(g) = k {
+        ⟨FloatIndex::decode(binary16, false, k, Refl(), h), FloatIndex::fields(binary16, false, k, Refl(), h).right⟩
+    }
+
+    theorem to_even(n: JSNumber, k: ℕ, a: Down(direct(n), twice(n), k)): Nat::Even(k) {
+        have ⟨g, e⟩ := pick(k, lt_of_lt_of_le(a.left, limits(n).left));
+        rw(-e) in a;
+        have b := directions(n, g).left.mp(a).left;
+        rw(-e, bit);
+        b
+    }
+
+    theorem to_odd(n: JSNumber, k: ℕ, a: Down(twice(n), direct(n), k)): Nat::Odd(k) {
+        have ⟨g, e⟩ := pick(k, lt_of_lt_of_le(a.left, limits(n).right));
+        rw(-e) in a;
+        have b := directions(n, g).right.mp(a).left;
+        rw(-e, bit);
+        b
+    }
+
+    priv theorem next_even(d, t: ℕ, h: ∀ k: ℕ, Down(d, t, k) → Nat::Even(k)): d <= Succ(t) {
+        le_of_not_lt(_, _, λ far => not_even_succ_of_even(t,
+            h(t, ⟨by omega, le_refl(t)⟩), h(Succ(t), ⟨far, self_succ(t)⟩)))
+    }
+
+    priv theorem next_odd(d, t: ℕ, h: ∀ k: ℕ, Down(t, d, k) → Nat::Odd(k)): t <= Succ(d) {
+        le_of_not_lt(_, _, λ far => not_even_and_odd(Succ(d),
+            ⟨even_succ_of_odd(d, h(d, ⟨by omega, le_refl(d)⟩)), h(Succ(d), ⟨far, self_succ(d)⟩)⟩))
+    }
+
+    theorem adjacent(n: JSNumber): direct(n) <= Succ(twice(n)) ∧ twice(n) <= Succ(direct(n)) {
+        ⟨next_even(_, _, to_even(n)), next_odd(_, _, to_odd(n))⟩
+    }
+}

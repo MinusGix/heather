@@ -1,0 +1,73 @@
+// Every binary16 midpoint has many trailing zeros in binary32.
+// The midpoint at zero is a power of two. It is the only midpoint
+// without a predecessor in the same binary32 binade.
+import self::half_routes;
+
+namespace HalfTrial {
+    theorem even_times(x, d: ℕ, p: 0 < d): Nat::Even(x * 2 ^ d) {
+        match d {
+            0 => false_elim(lt_irrefl(_, p)),
+            k + 1 => { rw(pow_two_succ_add, mul_add_distr); even_double(_) },
+        }
+    }
+
+    priv theorem odd_coeff(m: ℕ): Nat::Odd(FloatCast::twice_plus(m)) {
+        have e: FloatCast::twice_plus(m) = Succ(m + m) := { rw(FloatCast::twice_plus); by omega };
+        rw(e);
+        match even_or_odd(Succ(m + m)) {
+            Inr(ok) => ok,
+            Inl(no) => false_elim(not_even_succ_of_even(_, even_double(m), no)),
+        }
+    }
+
+    priv theorem not_power(a, d, k: ℕ, odd: Nat::Odd(a), thin: d < k, bad: a * 2 ^ d = 2 ^ k): Empty {
+        let r := k - d;
+        have part: k = r + d := by omega;
+        rw(part, pow_add) in bad;
+        have eq := mul_cancel_r(
+            a,
+            2 ^ r,
+            2 ^ d,
+            λ zero => {
+                have pos := pow_two_pos(d);
+                by omega
+            },
+            bad,
+        );
+        have even: Nat::Even(2 ^ r) := match r {
+            0 => false_elim(by omega),
+            _ + 1 => even_pow_two(_),
+        };
+        rw(eq) in odd;
+        not_even_and_odd(_, ⟨even, odd⟩)
+    }
+
+    theorem normal(g: Finite(binary16)): 0 < mid32(g).bexp {
+        FloatCast::midpoint(binary16, g, binary32, FloatCast::half_to_single, by decide).normal
+    }
+
+    theorem even(g: Finite(binary16)): Nat::Even(mid32(g).mag) {
+        have small: FloatCast::twice_plus(g.mag).width() <= 12 := FloatCast::edge_width(binary16, g);
+        have pos: 0 < 24 - FloatCast::twice_plus(g.mag).width() := by omega;
+        have eq: mid32(g).mag = FloatCast::twice_plus(g.mag) * 2 ^ (24 - FloatCast::twice_plus(g.mag).width()) :=
+            FloatCast::center_mag(binary16, g, binary32, FloatCast::half_to_single);
+        rw(eq);
+        even_times(FloatCast::twice_plus(g.mag), 24 - FloatCast::twice_plus(g.mag).width(), pos)
+    }
+
+    theorem above(g: Finite(binary16), odd: Nat::Odd(g.mag)): fhalf(binary32) < mid32(g).mag {
+        have low := FloatCast::normal(binary32, mid32(g), normal(g));
+        have pos: 0 < g.mag := lt_of_not_le(_, _, λ h => {
+            have z: g.mag = 0 := by omega;
+            rw(z) in odd;
+            not_even_and_odd(0, ⟨Refl(), odd⟩)
+        });
+        let a := FloatCast::twice_plus(g.mag);
+        have two: 2 <= a := { rw(FloatCast::twice_plus); by omega };
+        have len := FloatCast::lower_width(a, 1, two);
+        lt_of_le_of_ne(_, _, low, λ bad => {
+            have eq: a * 2 ^ (24 - a.width()) = 2 ^ 23 := bad.symm;
+            not_power(a, 24 - a.width(), 23, odd_coeff(g.mag), by omega, eq)
+        })
+    }
+}

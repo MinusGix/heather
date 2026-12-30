@@ -1,0 +1,56 @@
+// Adjacent binary32 values here are 2^29 binary64 ranks apart.
+// The shared boundary lies 2^28 ranks from each.
+import self::half_parity;
+
+namespace HalfTrial {
+    fn edge(p: Finite(binary32)) → ℕ {
+        FloatIndex::slot(binary64, FloatCast::center(binary32, p, binary64, FloatCast::single_to_double))
+    }
+
+    fn base(b: ℕ) → ℕ { (b + 24 + 872) * fhalf(binary64) }
+
+    fn place(p: Finite(binary32)) → ℕ { base(p.bexp) + p.mag * 2 ^ 29 }
+
+    theorem step_size: 2 ^ 29 = radius + radius { pow_two_succ_add(28) }
+
+    priv theorem coeff(m, k: ℕ): FloatCast::twice_plus(m) * 2 ^ k = m * 2 ^ Succ(k) + 2 ^ k {
+        rw(FloatCast::twice_plus, add_mul_distr, mul_left_one, add_mul_distr, pow_two_succ_add, mul_add_distr);
+        Refl()
+    }
+
+    theorem moved(p: Finite(binary32), pos: 0 < p.bexp):
+        FloatIndex::slot(binary64, FloatCast::expand(binary32, p, binary64, FloatCast::single_to_double)) = place(p)
+    {
+        have nz := lt_of_lt_of_le(fhalf_pos(binary32), FloatCast::normal(binary32, p, pos));
+        have ⟨m, b⟩ := FloatCast::expand_fields(binary32, p, binary64, FloatCast::single_to_double, nz);
+        rw(FloatIndex::slot, m, b, FloatCast::filled(binary32, p, pos));
+        Refl()
+    }
+
+    theorem middle(g: Finite(binary16)): pivot(g) = place(mid32(g)) {
+        have eq := FloatCast::lift_center(binary16, g, binary32, binary64,
+            FloatCast::half_to_single, FloatCast::half_to_double, FloatCast::single_to_double, by decide);
+        rw(pivot, mid64, -eq);
+        moved(mid32(g), normal(g))
+    }
+
+    priv theorem position(b: ℕ): b + 25 + 872 - 1 = b + 24 + 872 { by omega }
+
+    theorem extra(p: Finite(binary32), pos: 0 < p.bexp): edge(p) = place(p) + radius {
+        have full := FloatCast::edge_full(binary32, p, pos);
+        have loc: FloatCast::center(binary32, p, binary64, FloatCast::single_to_double).bexp =
+            p.bexp + 24 + 872 := {
+                rw(FloatCast::center_exp(binary32, p, binary64, FloatCast::single_to_double), full);
+                position(p.bexp)
+            };
+        have sig: FloatCast::center(binary32, p, binary64, FloatCast::single_to_double).mag =
+            p.mag * 2 ^ 29 + radius := {
+                rw(FloatCast::center_mag(binary32, p, binary64, FloatCast::single_to_double), full);
+                coeff(p.mag, 28)
+            };
+        rw(edge, FloatIndex::slot, loc, sig, place, -add_assoc);
+        Refl()
+    }
+
+    theorem upper(g: Finite(binary16)): edge(mid32(g)) = pivot(g) + radius { rw(middle); extra(mid32(g), normal(g)) }
+}

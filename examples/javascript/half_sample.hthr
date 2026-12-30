@@ -1,0 +1,66 @@
+// The sign, gap and offset determine one Number. Read those three
+// coordinates back from any Number on which the two calls disagree.
+import self::half_distance;
+
+namespace HalfTrial {
+    fn sign(n: JSNumber) → Bool {
+        match n {
+            FFin(x) => x.sign,
+            Inf(s, _) => s,
+            NaN(_) => false,
+        }
+    }
+
+    fn sample(g: Finite(binary16), i: ℕ, ok: i < radius) → JSNumber {
+        FFin(FloatIndex::decode(binary64, g.sign, move(g.mag, pivot(g), i), Refl(), fits(g, i, ok).left))
+    }
+
+    theorem properties(g: Finite(binary16), i: ℕ, ok: i < radius):
+        let n := sample(g, i, ok);
+        sign(n) = g.sign ∧ code(n) = move(g.mag, pivot(g), i)
+    {
+        FloatIndex::fields(binary64, g.sign, move(g.mag, pivot(g), i), Refl(), fits(g, i, ok).left)
+    }
+
+    fn which(n: JSNumber, h: Diff(n)) → Finite(binary16) {
+        FloatIndex::decode(binary16, sign(n), first(n), Refl(), below(n, h))
+    }
+
+    theorem fields(n: JSNumber, h: Diff(n)): which(n, h).sign = sign(n) ∧ gap(which(n, h)) = first(n) {
+        FloatIndex::fields(binary16, sign(n), first(n), Refl(), below(n, h))
+    }
+
+    fn index(n: JSNumber, h: Diff(n)) → ℕ { offset(pivot(which(n, h)), code(n)) }
+
+    theorem select(g: Finite(binary16), i: ℕ, ok: i < radius):
+        let n := sample(g, i, ok);
+        ∃ h: Diff(n), which(n, h) = g ∧ index(n, h) = i
+    {
+        let n := sample(g, i, ok);
+        have ⟨sg, at⟩ := properties(g, i, ok);
+        have ⟨win, ix⟩ := fits(g, i, ok).right;
+        rw(-at) in win;
+        have ⟨h, key⟩ := locate(n, g).mp(win);
+        have args := fields(n, h);
+        have same := FloatIndex::same(binary16, which(n, h), g, args.left.trans(sg), args.right.trans(key));
+        have hit: index(n, h) = i := { rw(index, same, at); ix };
+        ⟨h, same, hit⟩
+    }
+
+    theorem restore(n: JSNumber, h: Diff(n)): ∃ ok: index(n, h) < radius, sample(which(n, h), index(n, h), ok) = n {
+        match n {
+            FFin(f) => {
+                let g := which(FFin(f), h);
+                have ⟨sg, pos⟩ := fields(FFin(f), h);
+                have win := locate(FFin(f), g).mpr(⟨h, pos.symm⟩);
+                have ⟨sm, eq⟩ := back(g.mag, pivot(g), code(FFin(f)), radius, win);
+                let i := index(FFin(f), h);
+                let k := move(g.mag, pivot(g), i);
+                let x := FloatIndex::decode(binary64, g.sign, k, Refl(), fits(g, i, sm).left);
+                have anc := FloatIndex::fields(binary64, g.sign, k, Refl(), fits(g, i, sm).left);
+                ⟨sm, cong_fn(FFin, FloatIndex::same(binary64, x, f, anc.left.trans(sg), anc.right.trans(eq)))⟩
+            },
+            _ => false_elim(h(Refl())),
+        }
+    }
+}

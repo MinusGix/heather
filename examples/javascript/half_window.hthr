@@ -1,0 +1,88 @@
+// Locate the entire disagreement interval at one gap. At an even
+// endpoint it lies just above the midpoint. At an odd endpoint it
+// lies just below. In both cases its outer endpoint is included.
+import self::half_threshold;
+
+namespace HalfTrial {
+    fn Down(d, t, k: ℕ) → Sort { k < d ∧ t <= k }
+
+    fn Hit(d, t, k: ℕ) → Sort { Down(d, t, k) ∨ Down(t, d, k) }
+
+    fn Window(m, p, x, r: ℕ) → Sort {
+        (Nat::Even(m) ∧ p < x ∧ x <= p + r) ∨ (Nat::Odd(m) ∧ x < p ∧ p <= x + r)
+    }
+
+    priv theorem outside({ k, a, b, x: ℕ }, eq: k < a ↔ b < x): a <= k ↔ x <= b {
+        ⟨λ le => le_of_not_lt(_, _, λ gt => { have no := eq.mpr(gt); by omega }),
+            λ le => le_of_not_lt(_, _, λ gt => { have no := eq.mp(gt); by omega })⟩
+    }
+
+    priv theorem inside({ k, a, b, x: ℕ }, eq: k < a ↔ b <= x): a <= k ↔ x < b {
+        ⟨λ le => lt_of_not_le(_, _, λ gt => { have no := eq.mpr(gt); by omega }),
+            λ lt => le_of_not_lt(_, _, λ gt => { have no := eq.mp(gt); by omega })⟩
+    }
+
+    priv theorem even_case(d, t, k, m, p, x, r: ℕ, e: Nat::Even(m), a: k < d ↔ p < x, b: k < t ↔ p + r < x):
+        (Down(d, t, k) ↔ Nat::Even(m) ∧ p < x ∧ x <= p + r) ∧ (Down(t, d, k) ↔ Nat::Odd(m) ∧ x < p ∧ p <= x + r)
+    {
+        ⟨⟨λ h => ⟨e, a.mp(h.left), outside(b).mp(h.right)⟩,
+            λ h => ⟨a.mpr(h.right.left), outside(b).mpr(h.right.right)⟩⟩,
+            ⟨
+                λ h => {
+                    have lt := b.mp(h.left);
+                    have le := outside(a).mp(h.right);
+                    false_elim(by omega)
+                },
+                λ h => false_elim(not_even_and_odd(m, ⟨e, h.left⟩)),
+            ⟩⟩
+    }
+
+    priv theorem odd_case(d, t, k, m, p, x, r: ℕ, o: Nat::Odd(m), a: k < d ↔ p <= x, b: k < t ↔ p <= x + r):
+        (Down(d, t, k) ↔ Nat::Even(m) ∧ p < x ∧ x <= p + r) ∧ (Down(t, d, k) ↔ Nat::Odd(m) ∧ x < p ∧ p <= x + r)
+    {
+        ⟨
+            ⟨
+                λ h => {
+                    have le := a.mp(h.left);
+                    have lt := inside(b).mp(h.right);
+                    false_elim(by omega)
+                },
+                λ h => false_elim(not_even_and_odd(m, ⟨h.left, o⟩)),
+            ⟩,
+            ⟨λ h => ⟨o, inside(a).mp(h.right), b.mp(h.left)⟩,
+                λ h => ⟨b.mpr(h.right.right), inside(a).mpr(h.right.left)⟩⟩,
+        ⟩
+    }
+
+    theorem directions(n: JSNumber, g: Finite(binary16)):
+        (Down(direct(n), twice(n), gap(g)) ↔ Nat::Even(g.mag) ∧ pivot(g) < code(n) ∧ code(n) <= pivot(g) + radius)
+            ∧ (Down(twice(n), direct(n), gap(g)) ↔ Nat::Odd(g.mag) ∧ code(n) < pivot(g) ∧ pivot(g) <= code(n) + radius)
+    {
+        match even_or_odd(g.mag) {
+            Inl(e) => {
+                have ⟨a, b⟩ := even_test(n, g, e);
+                even_case(_, _, _, _, _, _, _, e, a, b)
+            },
+            Inr(o) => {
+                have ⟨a, b⟩ := odd_test(n, g, o);
+                odd_case(_, _, _, _, _, _, _, o, a, b)
+            },
+        }
+    }
+
+    theorem window(n: JSNumber, g: Finite(binary16)):
+        Hit(direct(n), twice(n), gap(g)) ↔ Window(g.mag, pivot(g), code(n), radius)
+    {
+        have ⟨a, b⟩ := directions(n, g);
+        ⟨
+            λ h => match h {
+                Inl(x) => Inl(a.mp(x)),
+                Inr(y) => Inr(b.mp(y)),
+            },
+            λ h => match h {
+                Inl(x) => Inl(a.mpr(x)),
+                Inr(y) => Inr(b.mpr(y)),
+            },
+        ⟩
+    }
+}

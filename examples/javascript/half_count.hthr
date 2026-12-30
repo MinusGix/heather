@@ -1,0 +1,94 @@
+// Exactly 17,042,430,230,528 Numbers distinguish direct rounding
+// to binary16 from rounding via binary32. Integer division recovers
+// the signed endpoint and remainder recovers the position in the gap.
+import self::half_row;
+
+namespace HalfTrial {
+    fn total → ℕ { rows * radius }
+
+    // Keep powers in the proof term. Expanding 2^39 as successors
+    // is unnecessary for both the factorization and the bijection.
+    theorem per_sign: count_gaps = 31 * 2 ^ 10 { Refl() }
+
+    theorem cardinality: total = 31 * 2 ^ 39 {
+        have doubled: rows = 31 * 2 ^ 11 := { rw(rows, per_sign, pow_two_succ_add(10), mul_add_distr); Refl() };
+        have powers: 2 ^ 11 * 2 ^ 28 = 2 ^ 39 := pow_add(2, 11, 28).symm;
+        rw(total, doubled, radius, mul_assoc, powers);
+        Refl()
+    }
+
+    priv theorem valid_row(i: ℕ, ok: i < total): i / radius < rows {
+        have bound: i < radius * rows := { rw(mul_comm); ok };
+        div_lt_of_lt_mul(i, radius, rows, bound)
+    }
+
+    priv theorem valid_offset(i: ℕ): i % radius < radius { mod_lt(i, radius, pow_two_pos(28)) }
+
+    fn point(i: ℕ, ok: i < total) → JSNumber {
+        sample(endpoint(i / radius, valid_row(i, ok)), i % radius, valid_offset(i))
+    }
+
+    fn rank(n: JSNumber, h: Diff(n)) → ℕ { row(which(n, h)) * radius + index(n, h) }
+
+    theorem unrank(i: ℕ, ok: i < total): ∃ h: Diff(point(i, ok)), rank(point(i, ok), h) = i {
+        have ⟨h, left, right⟩ :=
+            select(endpoint(i / radius, valid_row(i, ok)), i % radius, valid_offset(i));
+        have key: rank(point(i, ok), h) = i := { rw(rank, left, right, row_endpoint); div_mul_add_mod(i, radius) };
+        ⟨h, key⟩
+    }
+
+    priv theorem range(j, i, n, r: ℕ, inside: j < n, small: i < r): j * r + i < n * r {
+        have hi := mul_le_mono_r(r, Succ(j), n, inside);
+        rw(mul_succ_left) in hi;
+        by omega
+    }
+
+    priv theorem same_sample(
+        g, u: Finite(binary16), i, j: ℕ, ok: i < radius,
+        left: g = u,
+        right: i = j,
+    ): ∀ sm: j < radius, sample(g, i, ok) = sample(u, j, sm) {
+        rw(-left, -right);
+        λ sm => cong_fn(λ p => sample(g, i, p), le_unique(_, _, ok, sm))
+    }
+
+    theorem inverse(n: JSNumber, h: Diff(n)): ∃ ok: rank(n, h) < total, point(rank(n, h), ok) = n {
+        let g := which(n, h);
+        let i := index(n, h);
+        have ⟨sm, back⟩ := restore(n, h);
+        have ok: rank(n, h) < total := range(row(g), i, rows, radius, small_row(g), sm);
+        have ⟨q, r⟩ := div_mod_unique(radius, row(g), i, Refl(rank(n, h)), sm);
+        let j := valid_row(rank(n, h), ok);
+        have eq := row_unique(rank(n, h) / radius, j, g, q);
+        have hit := same_sample(_, g, _, i, valid_offset(rank(n, h)), eq, r, sm);
+        ⟨ok, hit.trans(back)⟩
+    }
+
+    theorem stable(n: JSNumber, h, k: Diff(n)): rank(n, h) = rank(n, k) {
+        have left := fields(n, h);
+        have right := fields(n, k);
+        have e := FloatIndex::same(binary16, which(n, h), which(n, k),
+            left.left.trans(right.left.symm), left.right.trans(right.right.symm));
+        rw(rank, index, e);
+        Refl()
+    }
+
+    theorem unique(i, j: ℕ, a: i < total, b: j < total, eq: point(i, a) = point(j, b)): i = j {
+        have ⟨h, one⟩ := unrank(i, a);
+        have other: ∀ k: Diff(point(j, b)), rank(point(j, b), k) = i := {
+            rw(-eq);
+            λ k => stable(point(i, a), k, h).trans(one)
+        };
+        have ⟨k, two⟩ := unrank(j, b);
+        other(k).symm.trans(two)
+    }
+
+    theorem count:
+        total = 31 * 2 ^ 39
+            ∧ (∀ i: ℕ, ∀ ok: i < total, ∃ h: Diff(point(i, ok)), rank(point(i, ok), h) = i)
+            ∧ (∀ i, j: ℕ, ∀ a: i < total, ∀ b: j < total, point(i, a) = point(j, b) → i = j)
+            ∧ ∀ n: JSNumber, ∀ h: Diff(n), ∃ ok: rank(n, h) < total, point(rank(n, h), ok) = n
+    {
+        ⟨cardinality, unrank, unique, inverse⟩
+    }
+}

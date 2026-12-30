@@ -1,0 +1,81 @@
+// Offset zero selects the first representable value on the
+// disagreeing side. Offset radius - 1 selects the included endpoint.
+import self::half_locate;
+
+namespace HalfTrial {
+    fn offset(p, x: ℕ) → ℕ { ((p - x) + (x - p)) - 1 }
+
+    fn move(m, p, i: ℕ) → ℕ {
+        if Nat::low_bit(m) == 0 { p + Succ(i) } else { p - Succ(i) }
+    }
+
+    priv theorem rise(p, i: ℕ): offset(p, p + Succ(i)) = i {
+        rw(offset, sub_zero_of_le(p, _, le_add_l(p, Succ(i))), add_comm(p, Succ(i)), add_sub_cancel);
+        Refl()
+    }
+
+    priv theorem fall(p, i: ℕ, h: i < p): offset(p, p - Succ(i)) = i {
+        rw(offset, sub_zero_of_le(_, p, sub_le(p, Succ(i))), plus_zero_right, sub_sub_self(p, Succ(i), h));
+        Refl()
+    }
+
+    priv theorem distance(p, x, r: ℕ, low: p < x, high: x <= p + r): ∃ i: ℕ, i < r ∧ p + Succ(i) = x ∧ x - Succ(i) = p {
+        have parts := le_add(p, x, le_of_lt(low));
+        have pos: 0 < x - p := by omega;
+        have eq: Succ((x - p) - 1) = x - p := by omega;
+        have small: Succ((x - p) - 1) <= r := { rw(eq); by omega };
+        ⟨(x - p) - 1, small, { rw(eq); parts }, { rw(eq); sub_sub_self(x, p, le_of_lt(low)) }⟩
+    }
+
+    theorem land(m, p, r, top, i: ℕ, room: p + r < top, floor: Nat::Odd(m) → r <= p, small: i < r):
+        move(m, p, i) < top ∧ Window(m, p, move(m, p, i), r) ∧ offset(p, move(m, p, i)) = i
+    {
+        rw(move);
+        if e: Nat::low_bit(m) = 0 {
+            ⟨by omega, Inl(⟨e, by omega, by omega⟩), rise(p, i)⟩
+        } else {
+            have odd: Nat::Odd(m) := match even_or_odd(m) {
+                Inl(bad) => false_elim(e(bad)),
+                Inr(h) => h,
+            };
+            have enough := floor(odd);
+            ⟨by omega, Inr(⟨odd, by omega, by omega⟩), fall(p, i, lt_of_lt_of_le(small, enough))⟩
+        }
+    }
+
+    theorem back(m, p, x, r: ℕ, loc: Window(m, p, x, r)): offset(p, x) < r ∧ move(m, p, offset(p, x)) = x {
+        rw(move);
+        if e: Nat::low_bit(m) = 0 {
+            match loc {
+                Inl(good) => {
+                    have ⟨i, small, up, _⟩ := distance(p, x, r, good.right.left, good.right.right);
+                    rw(-up, rise);
+                    ⟨small, Refl()⟩
+                },
+                Inr(bad) => false_elim(not_even_and_odd(m, ⟨e, bad.left⟩)),
+            }
+        } else {
+            match loc {
+                Inl(bad) => false_elim(e(bad.left)),
+                Inr(good) => {
+                    have ⟨i, small, up, down⟩ := distance(x, p, r, good.right.left, good.right.right);
+                    have ok: i < p := by omega;
+                    rw(-down, fall(p, i, ok));
+                    ⟨small, Refl()⟩
+                },
+            }
+        }
+    }
+
+    theorem fits(g: Finite(binary16), i: ℕ, sm: i < radius):
+        let x := move(g.mag, pivot(g), i);
+        x < FloatIndex::end(binary64) ∧ Window(g.mag, pivot(g), x, radius) ∧ offset(pivot(g), x) = i
+    {
+        have room: pivot(g) + radius < FloatIndex::end(binary64) := {
+            rw(-upper);
+            FloatIndex::bounded(binary64, FloatCast::center(binary32, mid32(g), binary64, FloatCast::single_to_double))
+        };
+        have enough: Nat::Odd(g.mag) → radius <= pivot(g) := λ o => { rw(-lower(g, o)); le_add_r(_, _) };
+        land(_, _, _, _, _, room, enough, sm)
+    }
+}

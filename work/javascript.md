@@ -166,6 +166,8 @@ The four [indexed reads](../scripts/ecma-import/compare-access.py) have 586 chec
 
 [Shortening rounding chains](../docs/library/javascript-rounding.md#how-much-of-a-chain-can-we-erase) uses the exact boundary above every finite floating representation. Heather proves exact widening, including subnormals, and identifies the two routes from binary32 to binary16. The optimizer keeps at most two calls and preserves conversion effects, exceptions and signed zero. Every such chain on Numbers is idempotent.
 
+[Counting two-step rounding errors](../docs/library/javascript-rounding.md#how-often-do-the-routes-disagree) gives a constructive bijection between indices below `31 × 2^39` and Numbers on which `Math.fround` changes a subsequent `Math.f16round`. The lookup tool covers either direction. Five implementations agreed on all 126,976 crossing positions per implementation.
+
 ## Remaining
 The caller supplies decimal formatting outside the index specialization, function bodies, the private environment chain, non-object environments, and allocation outside the ordinary creation path. There is no JavaScript source parser. Iteration can diverge through repeated calls. Divergence inside any one call is still out of scope. Account for any prose left unresolved by a source parser.
 

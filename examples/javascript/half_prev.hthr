@@ -1,0 +1,57 @@
+// Below an odd endpoint's midpoint the binary32 spacing is uniform.
+// The one asymmetric power-of-two midpoint belongs to an even endpoint.
+import self::half_spacing;
+
+namespace HalfTrial {
+    priv theorem prev_ok(p: Finite(binary32), above: fhalf(binary32) < p.mag):
+        Bool::IsTrue(canonical(binary32, p.mag - 1, p.bexp))
+    {
+        have hi := canonical_elim(binary32, p.mag, p.bexp, p.ok).left;
+        have span := canonical_elim(binary32, p.mag, p.bexp, p.ok).right.left;
+        FloatCast::fits(binary32, _, _, Refl(), by omega, span, Inr(by omega))
+    }
+
+    fn prev(g: Finite(binary16), odd: Nat::Odd(g.mag)) → Finite(binary32) {
+        let p := mid32(g);
+        Finite::mk(false, p.mag - 1, p.bexp, prev_ok(p, above(g, odd)))
+    }
+
+    theorem prev_mag(g: Finite(binary16), odd: Nat::Odd(g.mag)): Succ(prev(g, odd).mag) = mid32(g).mag {
+        let p := mid32(g);
+        have gt := above(g, odd);
+        have eq: Succ(p.mag - 1) = p.mag := by omega;
+        eq
+    }
+
+    theorem prev_odd(g: Finite(binary16), odd: Nat::Odd(g.mag)): Nat::Odd(prev(g, odd).mag) {
+        have eq := prev_mag(g, odd);
+        have first := even(g);
+        rw(-eq) in first;
+        match even_or_odd(prev(g, odd).mag) {
+            Inl(no) => false_elim(not_even_succ_of_even(_, no, first)),
+            Inr(ok) => ok,
+        }
+    }
+
+    priv theorem next(base, m, n: ℕ, eq: Succ(m) = n): Succ(base + m) = base + n { by omega }
+
+    theorem prev_rank(g: Finite(binary16), odd: Nat::Odd(g.mag)):
+        Succ(FloatIndex::slot(binary32, prev(g, odd))) = FloatIndex::slot(binary32, mid32(g))
+    {
+        next(mid32(g).bexp * fhalf(binary32), _, _, prev_mag(g, odd))
+    }
+
+    priv theorem next_place(
+        base, m, n, d, r: ℕ,
+        eq: Succ(m) = n,
+        span: d = r + r,
+    ): base + m * d + r + r = base + n * d {
+        rw(-eq, mul_succ_left);
+        by omega
+    }
+
+    theorem lower(g: Finite(binary16), odd: Nat::Odd(g.mag)): edge(prev(g, odd)) + radius = pivot(g) {
+        rw(extra(prev(g, odd), normal(g)), middle);
+        next_place(base(mid32(g).bexp), _, _, _, _, prev_mag(g, odd), step_size)
+    }
+}

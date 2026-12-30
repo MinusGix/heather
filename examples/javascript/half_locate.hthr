@@ -1,0 +1,67 @@
+// The lower of the two observed ranks is an inverse for the gap
+// index. There is no search over format encodings.
+import self::half_direction;
+
+namespace HalfTrial {
+    fn first(n: JSNumber) → ℕ { Nat::min(direct(n), twice(n)) }
+
+    priv theorem saw(d, t, k: ℕ, h: d <= Succ(t) ∧ t <= Succ(d)): Hit(d, t, k) ↔ ¬(d = t) ∧ Nat::min(d, t) = k {
+        have ⟨a, b⟩ := h;
+        ⟨
+            λ hit => match hit {
+                Inl(u) => {
+                    have ⟨gt, le⟩ := u;
+                    rw(min_eq_r(d, t, by omega));
+                    ⟨λ eq => by omega, by omega⟩
+                },
+                Inr(u) => {
+                    have ⟨gt, le⟩ := u;
+                    rw(min_eq_l(d, t, by omega));
+                    ⟨λ eq => by omega, by omega⟩
+                },
+            },
+            λ pair => {
+                have ⟨ne, eq⟩ := pair;
+                match lt_trichotomy(d, t) {
+                    Inl(lo) => { rw(min_eq_l(d, t, le_of_lt(lo))) in eq; Inr(⟨by omega, by omega⟩) },
+                    Inr(Inl(e)) => false_elim(ne(e)),
+                    Inr(Inr(hi)) => { rw(min_eq_r(d, t, le_of_lt(hi))) in eq; Inl(⟨by omega, by omega⟩) },
+                }
+            },
+        ⟩
+    }
+
+    theorem locate(n: JSNumber, g: Finite(binary16)):
+        Window(g.mag, pivot(g), code(n), radius) ↔ Diff(n) ∧ first(n) = gap(g)
+    {
+        have test := window(n, g);
+        have rank := saw(_, _, gap(g), adjacent(n));
+        have eq := equivalent(n);
+        ⟨
+            λ win => {
+                have ⟨ne, at⟩ := rank.mp(test.mpr(win));
+                ⟨λ h => ne(eq.mp(h)), at⟩
+            },
+            λ pair => test.mp(rank.mpr(⟨λ e => pair.left(eq.mpr(e)), pair.right⟩)),
+        ⟩
+    }
+
+    priv theorem low_rank(d, t, top: ℕ, le: d <= top ∧ t <= top, ne: ¬(d = t)): Nat::min(d, t) < top {
+        have ⟨a, b⟩ := le;
+        have u := min_le_l(d, t);
+        have v := min_le_r(d, t);
+        lt_of_not_le(_, _, λ high => ne(by omega))
+    }
+
+    theorem below(n: JSNumber, h: Diff(n)): first(n) < count_gaps {
+        low_rank(_, _, _, limits(n), λ e => h(equivalent(n).mpr(e)))
+    }
+
+    theorem disjoint(
+        n: JSNumber, g, h: Finite(binary16),
+        a: Window(g.mag, pivot(g), code(n), radius),
+        b: Window(h.mag, pivot(h), code(n), radius),
+    ): gap(g) = gap(h) {
+        locate(n, g).mp(a).right.symm.trans(locate(n, h).mp(b).right)
+    }
+}

@@ -37,6 +37,7 @@ import raw_tree
 import element_model
 import element_table
 import element_probes
+import cast_examples
 import cast_probes
 from source import ELEMENT_HEADERS, TYPED_ARRAY, RAW_BYTES
 import width_probes
@@ -3698,6 +3699,45 @@ class FloatProbeTests(unittest.TestCase):
                     actual = (1 + (single > mid) - (single < mid), direct, twice)
                     self.assertEqual(actual, cast_probes.expected(k, d))
 
+    def test_indexed_rounding_disagreements(self):
+        p = cast_examples
+        self.assertEqual(p.TOTAL, 17_042_430_230_528)
+        # Every signed window, both included endpoints.
+        for start in range(0, p.TOTAL, p.EDGE):
+            for i in (start, start + p.EDGE - 1):
+                self.assertEqual(p.rank(p.point(i)), i)
+        self.assertEqual(p.point(0), 2 ** -25 + 2 ** -77)
+        self.assertEqual(p.point(p.EDGE - 1), 2 ** -25 + 2 ** -49)
+        self.assertEqual(p.point(p.TOTAL - 1), -65519.998046875)
+        self.assertEqual(p.decisions(p.point(p.TOTAL - 1)), (-65504, float("-inf")))
+        self.assertEqual(p.word(p.decisions(p.point(p.TOTAL // 2))[1]), 1 << 63)
+        for invalid in (-1, True, 0.5, p.TOTAL):
+            with self.assertRaises(ValueError):
+                p.point(invalid)
+        for x in (0.0, -0.0, float("nan"), float("inf"), -1e300, -65520.0,
+                  2 ** -25, 2 ** -25 + 2 ** -49 + 2 ** -77, 65536.0):
+            self.assertIsNone(p.rank(x))
+
+    def test_search_checks_locations_even_when_counts_agree(self):
+        p = cast_examples
+        block = cast_probes.Block(30, -1)
+        rows = []
+        for k in range(p.GAPS - 1024, p.GAPS):
+            i = (k + p.GAPS) * p.EDGE
+            a, b = p.word(abs(p.point(i))), p.word(abs(p.point(i + p.EDGE - 1)))
+            first, second = (a + 1, b) if k % 2 else (a, b + 1)
+            rows.append([f"{first:016x}", f"{second:016x}"])
+        data = p.observation(rows)
+        self.assertEqual(p.check_search([block], [data], True), (0, p.EDGE * 1024, []))
+        data[1] = tuple(x + 1 for x in data[1])
+        self.assertEqual(p.check_search([block], [data], True)[:2], (1, p.EDGE * 1024))
+        self.assertEqual(p.check_search([block], [None], False), (0, 0, []))
+        with self.assertRaises(ValueError):
+            p.check_search([block], [None], True)
+        for bad in ([], rows[:-1], [[1, 2]] * 1024, [["8000000000000000", "0" * 16]] * 1024):
+            with self.assertRaises(ValueError):
+                p.observation(bad)
+
     def test_missing_or_invalid_lanes(self):
         block = cast_probes.Block(0, 1)
         p = cast_probes
@@ -4808,6 +4848,10 @@ class Check(unittest.TestCase):
         failed = self.check(path.name)
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(path.name + ":", failed.stdout)
+
+    def test_exact_count_of_rounding_disagreements(self):
+        result = self.check("half_count.hthr")
+        self.assertEqual(result.returncode, 0, result.stdout)
 
     def test_rounding_chains_must_preserve_input_conversion(self):
         result = self.check("cast_effects.hthr")

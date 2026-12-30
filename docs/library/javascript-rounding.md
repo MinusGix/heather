@@ -286,3 +286,62 @@ binary32.
 target/release/heather check examples/javascript/cast_effects.hthr
 python3 scripts/ecma-import/test.py -k rounding_chains
 ```
+
+### How often do the routes disagree?
+
+[HalfTrial::count](../../examples/javascript/half_count.hthr) gives
+**17,042,430,230,528** distinct JavaScript Numbers. Given any index
+from zero through 17,042,430,230,527, `point` constructs the Number
+and a theorem proves the results differ. Given any such Number,
+`rank` finds its unique index. Both directions are proved in Heather.
+NaN, the two zeros and both infinities as inputs all give agreement.
+
+For a fixed sign, take the nonnegative binary16 pattern `k` below a
+boundary. Let `A` be the unsigned binary64 encoding of the midpoint
+magnitude and let `R = 2^28`. Increase the input magnitude one
+binary64 step at a time. The two routes first cross the boundary at
+the following encodings.
+
+| Lower pattern | Direct | Via binary32 | Encodings where they differ |
+|---|---:|---:|---|
+| Even | A + 1 | A + R + 1 | A + 1 through A + R |
+| Odd | A | A − R | A − R through A − 1 |
+
+The midpoint is exactly representable in binary32, with an even last
+bit. A [half step in that format](../../examples/javascript/half_spacing.hthr)
+spans `2^(53 − 24 − 1)` binary64 steps on the relevant side.
+[The lower side](../../examples/javascript/half_prev.hthr) needs a
+separate argument. At a power of two the spacing below is smaller.
+Among these midpoints only the one above zero is a power of two,
+and its pattern is even so the interval lies above it.
+
+[Two successive boundaries](../../examples/javascript/half_direction.hthr)
+have opposite parity. Crossing both in the same direction would
+require the two lower patterns to have the same parity. Thus the
+outputs are adjacent whenever they differ. The smaller output
+magnitude identifies the [unique boundary](../../examples/javascript/half_locate.hthr).
+There are `31 × 1024` boundaries per sign, including overflow,
+each with exactly `2^28` inputs. Multiplying by two gives `31 × 2^39`.
+
+[The lookup tool](../../scripts/ecma-import/cast_examples.py) uses that
+numbering, starting with the positive sign and following each interval
+outward from its midpoint. It computes both conversions using Python's
+IEEE binary codecs. The final index maps to `-65519.998046875`.
+Its direct result is `-65504` and the two-step result is `-Infinity`.
+
+```sh
+target/release/heather check examples/javascript/half_count.hthr
+python3 scripts/ecma-import/cast_examples.py --index 17042430230527
+python3 scripts/ecma-import/cast_examples.py --number 0x1.000001p-25
+python3 scripts/ecma-import/compare-casts.py --engine node --search
+```
+
+[The engine search](../../scripts/ecma-import/castsearch-cases.js) starts
+at the two endpoints and uses binary search on binary64 encodings.
+It receives neither the predicted midpoint nor the width. On each of
+the five implementations with `Math.f16round` above, all 126,976
+crossing positions matched. Their distances summed to the proved
+count on each implementation. Interpreting those observations as a
+count for an engine assumes monotone rounding between the tested
+points. The Heather proof establishes the result for the model
+independently of any engine observations.

@@ -1,0 +1,85 @@
+// Enumerate the finite binary16 encodings. Each sign gets one
+// consecutive block. No infinity or NaN serves as a lower endpoint.
+import self::half_sample;
+
+namespace HalfTrial {
+    fn row_of(s: Bool, k, n: ℕ) → ℕ { if s { n + k } else { k } }
+
+    fn parts(j, n: ℕ) → Bool × ℕ { if j < n { (false, j) } else { (true, j - n) } }
+
+    priv theorem low(j, n: ℕ, h: j < n + n): parts(j, n).snd < n {
+        rw(parts);
+        if p: j < n { p } else { have bound: j - n < n := by omega; bound }
+    }
+
+    priv theorem joined(j, n: ℕ): row_of(parts(j, n).fst, parts(j, n).snd, n) = j {
+        rw(parts);
+        if p: j < n { Refl() } else { le_add(n, j, by omega) }
+    }
+
+    priv theorem split(s: Bool, k, n: ℕ, h: k < n): parts(row_of(s, k, n), n) = (s, k) {
+        match s {
+            false => {
+                have e: parts(k, n) = (false, k) := { rw(parts); if p: k < n { Refl() } else { false_elim(p(h)) } };
+                e
+            },
+            true => {
+                have e: parts(n + k, n) = (true, k) := {
+                    rw(parts);
+                    if p: n + k < n {
+                        false_elim(by omega)
+                    } else {
+                        have eq: (n + k) - n = k := by omega;
+                        rw(eq);
+                        Refl()
+                    }
+                };
+                e
+            },
+        }
+    }
+
+    priv theorem fits_row(s: Bool, k, n: ℕ, h: k < n): row_of(s, k, n) < n + n {
+        match s {
+            false => { have eq: k < n + n := by omega; eq },
+            true => { have eq: n + k < n + n := by omega; eq },
+        }
+    }
+
+    fn rows → ℕ { count_gaps + count_gaps }
+
+    fn row(g: Finite(binary16)) → ℕ { row_of(g.sign, gap(g), count_gaps) }
+
+    theorem small_row(g: Finite(binary16)): row(g) < rows {
+        fits_row(g.sign, gap(g), count_gaps, FloatIndex::bounded(binary16, g))
+    }
+
+    fn endpoint(j: ℕ, h: j < rows) → Finite(binary16) {
+        let pair := parts(j, count_gaps);
+        FloatIndex::decode(binary16, pair.fst, pair.snd, Refl(), low(j, count_gaps, h))
+    }
+
+    priv theorem unpack_row(j: ℕ, h: j < rows):
+        endpoint(j, h).sign = parts(j, count_gaps).fst ∧ gap(endpoint(j, h)) = parts(j, count_gaps).snd
+    {
+        let pair := parts(j, count_gaps);
+        FloatIndex::fields(binary16, pair.fst, pair.snd, Refl(), low(j, count_gaps, h))
+    }
+
+    theorem row_endpoint(j: ℕ, h: j < rows): row(endpoint(j, h)) = j {
+        have ⟨sg, key⟩ := unpack_row(j, h);
+        rw(row, sg, key);
+        joined(j, count_gaps)
+    }
+
+    theorem row_unique(j: ℕ, h: j < rows, g: Finite(binary16), eq: j = row(g)): endpoint(j, h) = g {
+        have fields: parts(j, count_gaps) = (g.sign, gap(g)) := {
+            rw(eq);
+            split(g.sign, gap(g), count_gaps, FloatIndex::bounded(binary16, g))
+        };
+        have ⟨sg, key⟩ := unpack_row(j, h);
+        rw(fields) in sg;
+        rw(fields) in key;
+        FloatIndex::same(binary16, endpoint(j, h), g, sg, key)
+    }
+}
