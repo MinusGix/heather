@@ -30,7 +30,7 @@ impl Work<'_> {
             return Ok(hit.clone());
         }
         self.f.tick()?;
-        if depth > 64 {
+        if depth > 512 {
             return Err(Fuel);
         }
         let next = depth + 1;
@@ -51,7 +51,15 @@ impl Work<'_> {
                         return Ok(out);
                     }
                     Succ(p) => p.clone(),
-                    NatLit(i) => NatLit(i - 1).expr(),
+                    NatLit(i) if *i <= 64 => NatLit(i - 1).expr(),
+                    // Fast O(1) predecessor (`λ p _ => p`) without unary unfolding.
+                    NatLit(i) if matches!(&**step, Lam(_, b) if matches!(&**b, Lam(_, b) if matches!(**b, Var(1)))) => {
+                        let out = NatLit(i - 1).expr();
+                        self.lowered.insert(key, (t.clone(), out.clone()));
+                        return Ok(out);
+                    }
+                    // Refuse to peel large Nat literals one-by-one in unary.
+                    NatLit(_) | NatBig(_) => return Err(Unsupported),
                     _ => return Err(Unsupported),
                 };
                 let ih = ElimNat(m.clone(), base.clone(), step.clone(), pred.clone()).expr();

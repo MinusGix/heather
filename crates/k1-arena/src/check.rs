@@ -157,6 +157,10 @@ impl Arena {
     pub fn evaluate(&mut self, params: u16, ctx: &[k1::Expr], e: &k1::Expr, fuel: &mut Fuel) -> Result<k1::Expr> {
         self.transaction_metered(params, fuel, |c| { c.enter(ctx)?; let e = c.db.import(e)?; c.head(e) })
     }
+    /// Like `evaluate`, collapsing chained `Val::Plus` / `Succ` layers into a single `Nat` literal.
+    pub fn evaluate_nat(&mut self, params: u16, ctx: &[k1::Expr], e: &k1::Expr, fuel: &mut Fuel) -> Result<k1::Expr> {
+        self.transaction_metered(params, fuel, |c| { c.enter(ctx)?; let e = c.db.import(e)?; c.head_nat(e) })
+    }
     /// Whether two terms have the same type and are equal.
     pub fn agree(&mut self, params: u16, ctx: &[k1::Expr], a: &k1::Expr, b: &k1::Expr, fuel: &mut Fuel) -> Result<bool> {
         self.transaction_metered(params, fuel, |c| {
@@ -201,6 +205,14 @@ impl Checker<'_> {
         self.infer_value(e)?;
         let e = self.delay(e, self.vm.env())?;
         let head = self.force(e)?;
+        let head = self.quote(head)?;
+        self.db.export(head)
+    }
+    fn head_nat(&mut self, e: E) -> Result<k1::Expr> {
+        self.sync()?;
+        self.infer_value(e)?;
+        let e = self.delay(e, self.vm.env())?;
+        let head = self.force_nat(e)?;
         let head = self.quote(head)?;
         self.db.export(head)
     }

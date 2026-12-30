@@ -185,7 +185,7 @@ impl Work<'_> {
             return Ok(path.clone());
         }
         self.f.charge(REWRITE_COST)?;
-        if d > 80 {
+        if d > 512 {
             return Err(Fuel);
         }
         let l = self.l;

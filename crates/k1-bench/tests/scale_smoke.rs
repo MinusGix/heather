@@ -18,7 +18,14 @@ fn micro_suite_runs_and_passes_smoke() {
                 series.points.len(),
                 series.stopped
             );
-            if let Some((n, why)) = &series.stopped {
+            if series.name == "micro/k1-omega shared DAG" {
+                assert!(
+                    series.stopped.is_none(),
+                    "{} regressed into a cliff: {:?}",
+                    series.name,
+                    series.stopped
+                );
+            } else if let Some((n, why)) = &series.stopped {
                 assert_eq!(
                     why, "Fuel",
                     "{} failed unexpectedly at n={n}: {why}",

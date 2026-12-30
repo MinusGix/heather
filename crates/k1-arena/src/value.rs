@@ -499,6 +499,11 @@ impl Checker<'_> {
         }
     }
 
+    /// Force a term and sum any chained `Val::Plus` / `Succ` layers into a single literal.
+    pub(super) fn force_nat(&mut self, t: T) -> Result<V> {
+        self.run(Force(t), vec![Frame::Total(t, ZERO, t)])
+    }
+
     /// Whether a delayed term is written as a hole or a call of one.
     pub(super) fn written_hole(&mut self, t: T) -> Result<bool> {
         let mut at = t;
@@ -884,6 +889,17 @@ impl Checker<'_> {
                             return self.eliminate(tag, [xs[0], xs[1], xs[2], x], stack);
                         }
                     }
+                }
+                match n {
+                    Num::Small(k) if k >= 64 => {
+                        self.db.unary_nat_steps += 1;
+                        self.db.unary_nat_max_lit = self.db.unary_nat_max_lit.max(k);
+                    }
+                    Num::Big(_) => {
+                        self.db.unary_nat_steps += 1;
+                        self.db.unary_nat_max_lit = u64::MAX;
+                    }
+                    _ => {}
                 }
                 let n = self.minus(n, ONE)?;
                 self.vm.joined(n, rest)?

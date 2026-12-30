@@ -140,6 +140,10 @@ pub struct Arena {
     kinds: HashMap<u32, check::Kind>,
     /// Steps taken since the arena was made. They don't depend on the machine.
     pub steps: u64,
+    /// Fallback unary `ElimNat` steps peeling a `NatLit(>= 64)` or `NatBig` one-by-one.
+    pub unary_nat_steps: u64,
+    /// Largest `NatLit` (or `u64::MAX` for `NatBig`) peeled in unary since last reset.
+    pub unary_nat_max_lit: u64,
     /// For tests: work out again what is remembered, and count it. See `recheck.rs`.
     pub doubts: Option<Doubts>,
     // Definitions whose equations were checked. See `fast.rs`.
@@ -187,6 +191,8 @@ impl Arena {
             rows: Default::default(),
             kinds: self.kinds.clone(),
             steps: self.steps,
+            unary_nat_steps: self.unary_nat_steps,
+            unary_nat_max_lit: self.unary_nat_max_lit,
             doubts: self.doubts,
             fast: self.fast.clone(),
             words: self.words.clone(),
