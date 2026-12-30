@@ -1,0 +1,81 @@
+// A segment base may be nonzero. Require the base, offset range
+// and resulting linear range to be low, so both address widths
+// and either order of the model's segment checks are covered.
+import x86::Base::Address;
+import x86::Base::Prelude;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Thread::Pieces;
+import x86::Thread::Low;
+import x86::Thread::Memory;
+import x86::Thread::View;
+import x86::Thread::Act;
+import x86::Thread::Follows;
+import x86::State::Regs;
+import x86::State::Control;
+import x86::Sem::Sem;
+import x86::Sem::Access;
+import x86::Sem::Fault;
+import x86::Sem::Segmentation;
+import x86::Machine::Prog;
+import x86::Syntax::Operand;
+import std::data::bitvec::ring;
+
+namespace C::TLS {
+    fn base(kept: Kept, seg: Seg) → Linear {
+        match seg {
+            fs => kept.fsBase,
+            gs => kept.gsBase,
+            _ => 0,
+        }
+    }
+
+    theorem segment(q: Regs, seg: Seg): Segmentation::longModeBase(Regs::asUser(q), seg) = base(q.kept(), seg) {
+        match seg {
+            fs => Refl(),
+            gs => Refl(),
+            _ => Refl(),
+        }
+    }
+
+    theorem start(
+        q: Regs, seg: Seg, off, addr: Linear,
+        at: base(q.kept(), seg) + off = addr,
+    ): Segmentation::start(Regs::asUser(q), seg, off) = addr {
+        let b := Segmentation::longModeBase(Regs::asUser(q), seg);
+        Linear::wrap(b + off).trans(cong_fn(λ x => x + off, segment(q, seg))).trans(at)
+    }
+
+    theorem linear(
+        q: Regs, seg: Seg, off, addr: Linear, n: ℕ, kind: AccessKind,
+        at: base(q.kept(), seg) + off = addr,
+        low: InHalf(addr, n),
+    ): Segmentation::linear(Regs::asUser(q), seg, off, n, kind) = Prog::ret(addr) {
+        let r := Regs::asUser(q);
+        let la := Segmentation::start(r, seg, off);
+        cong_fn(λ (b: Bool) => if b { Segmentation::checked(r, seg, la, n) } else { Segmentation::checkedData(r, seg, la, n) }, or_true(_))
+            .trans(cong_fn(λ (a: Linear) => Segmentation::checked(r, seg, a, n), start(q, seg, off, addr, at)))
+            .trans(InHalf::checked(q, seg, addr, n, low))
+    }
+
+    theorem rest(
+        env: Env, q: Regs, seg: Seg, off, addr: Linear, n: ℕ, kind: AccessKind,
+        origin: Low(base(q.kept(), seg)),
+        offset: InHalf(off, n),
+        low: InHalf(addr, n),
+    ):
+        InHalf::rest(Regs::asUser(q), seg, off, n, kind, addr)(env, Regs::asUser(q)) =
+        Prog::ret((addr, Regs::asUser(q)))
+    {
+        have valid: Segmentation::canonicalBase(Regs::asUser(q), Segmentation::longModeBase(Regs::asUser(q), seg)) := {
+            rw(segment);
+            Low::canonical(Regs::asUser(q).cr4, _, origin)
+        };
+        rw(InHalf::rest, InHalf::range(q, off, n, offset), valid, Low::positive(addr, low.first));
+        let b := beq(seg, Seg::fs) || beq(seg, Seg::gs);
+        let origin_ := Segmentation::longModeBase(Regs::asUser(q), seg);
+        have no: (b && (! true)) = false := and_false(b);
+        rw(no, and_false(b && Segmentation::wrapsUp(origin_, off, n)));
+        InHalf::unchecked(env, q, seg, addr, n, kind, low, bne(kind, AccessKind::execute))
+    }
+}

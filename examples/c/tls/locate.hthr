@@ -1,0 +1,52 @@
+// Transport the established page-walk result to a based operand.
+// Permission to read all the bytes implies a low linear range.
+// The base comes from the actual registers of this thread.
+export import self::translate;
+import x86::Base::Address;
+import x86::Base::Prelude;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Thread::Pieces;
+import x86::Thread::Low;
+import x86::Thread::Memory;
+import x86::Thread::View;
+import x86::Thread::Act;
+import x86::Thread::Follows;
+import x86::State::Regs;
+import x86::State::Control;
+import x86::Sem::Sem;
+import x86::Sem::Access;
+import x86::Sem::Fault;
+import x86::Sem::Segmentation;
+import x86::Machine::Prog;
+import x86::Syntax::Operand;
+import x86::Thread::View::{ View };
+import x86::Thread::Instruction;
+import x86::Thread::Tree;
+import x86::Thread::Locate;
+import x86::Thread::LoadStore;
+import x86::Thread::Operands;
+import x86::Insn::ReadWrite;
+
+namespace Follows {
+    theorem based(
+        cx: Running, v: View, seg: Seg, off, addr: Linear, n: ℕ, kind: AccessKind,
+        at: C::TLS::base(v.kept, seg) + off = addr,
+        origin: Low(C::TLS::base(v.kept, seg)),
+        offset: InHalf(off, n),
+        some: 0 < n, wide: n <= 4096,
+    ): From(cx, false, false, v, Access::locate(seg, off, n, kind), λ _ => Act::find(cx.frames, kind, addr, n)) {
+        let action := λ (_: Undefined) => Act::find(cx.frames, kind, addr, n);
+        at_user_from(cx := cx, a := false, b := false, v, Access::locate(seg, off, n, kind), action,
+            λ q s m w same clean met => {
+                have low :=
+                    in_half(cx, kind, addr, n, some, allowed(cx, kind, addr, n, some, wide, v, met(Undefined::some)));
+                have kept: q.kept() = v.kept := w.regs.kept;
+                have equal := C::TLS::translate(cx.env, q, seg, off, addr, n, kind,
+                    { rw(kept); at }, { rw(kept); origin }, offset, low);
+                have flat :=
+                    located(cx, Seg::ds, Refl(), addr, n, kind, some, wide)(v, Regs::asUser(q), s, m, w, same, clean);
+                eq_subst_r(λ (t: Prog<Loc × Regs>) => Attains(cx, false, v, action, t, s, m), equal.symm, flat, met)
+            })
+    }
+}

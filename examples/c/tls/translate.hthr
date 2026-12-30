@@ -1,0 +1,78 @@
+// Only after all segment and alignment checks do we reduce
+// translation to the existing page walk for a flat address.
+export import self::linear;
+import x86::Base::Address;
+import x86::Base::Prelude;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Thread::Pieces;
+import x86::Thread::Low;
+import x86::Thread::Memory;
+import x86::Thread::View;
+import x86::Thread::Act;
+import x86::Thread::Follows;
+import x86::State::Regs;
+import x86::State::Control;
+import x86::Sem::Sem;
+import x86::Sem::Access;
+import x86::Sem::Fault;
+import x86::Sem::Segmentation;
+import x86::Machine::Prog;
+import x86::Syntax::Operand;
+import std::data::bitvec::ring;
+import x86::Config::Choice::{ Choice };
+import x86::Machine::Memory;
+
+namespace C::TLS {
+    theorem address(
+        env: Env, q: Regs, seg: Seg, off, addr: Linear, n: ℕ, kind: AccessKind,
+        at: base(q.kept(), seg) + off = addr,
+        origin: Low(base(q.kept(), seg)),
+        offset: InHalf(off, n),
+        low: InHalf(addr, n),
+    ): Access::linearAddress(seg, off, n, kind)(env, Regs::asUser(q)) = Prog::ret((addr, Regs::asUser(q))) {
+        let r := Regs::asUser(q);
+        cong_fn(λ (t: Prog<Linear>) => t.bind(λ a => Prog::ret((a, r)))
+            .bind(λ x => InHalf::rest(r, seg, off, n, kind, x.fst)(env, x.snd)),
+            linear(q, seg, off, addr, n, kind, at, low))
+            .trans(rest(env, q, seg, off, addr, n, kind, origin, offset, low))
+    }
+
+    theorem aligned(
+        env: Env, q: Regs, seg: Seg, off, addr: Linear, n: ℕ, kind: AccessKind,
+        at: base(q.kept(), seg) + off = addr,
+        origin: Low(base(q.kept(), seg)),
+        offset: InHalf(off, n),
+        low: InHalf(addr, n),
+    ): Access::linearAligned(seg, off, n, kind)(env, Regs::asUser(q)) = Prog::ret((addr, Regs::asUser(q))) {
+        let odd := bne(addr.to_nat() % n, 0);
+        let doubt := if ble(n, 8) {
+            Fault::alignmentFault
+        } else {
+            Sem::whenShown(if beq(addr.to_nat() % 16, 0) { Choice::wideAlignmentChecked } else { Choice::vectorAlignmentChecked }, Fault::alignmentFault)
+        };
+        let r := Regs::asUser(q);
+        have ok: InHalf::answered(seg, off, n, kind, Sum::inr(addr))(env, r) = Prog::ret((addr, r)) :=
+            cong_fn(λ (b: Bool) => Sem::when(b && true && odd, doubt).bind(λ _ => Sem::pure(addr))(env, r),
+                and_false(q.cr0.am));
+        cong_fn(λ (t: Prog<Linear × Regs>) => Sem::attempt(λ _ _ => t)
+            .bind(InHalf::answered(seg, off, n, kind))(env, r),
+            address(env, q, seg, off, addr, n, kind, at, origin, offset, low)).trans(ok)
+    }
+
+    theorem translate(
+        env: Env, q: Regs, seg: Seg, off, addr: Linear, n: ℕ, kind: AccessKind,
+        at: base(q.kept(), seg) + off = addr,
+        origin: Low(base(q.kept(), seg)),
+        offset: InHalf(off, n),
+        low: InHalf(addr, n),
+    ):
+        Access::locate(seg, off, n, kind)(env, Regs::asUser(q)) =
+        Access::locate(Seg::ds, addr, n, kind)(env, Regs::asUser(q))
+    {
+        have first := aligned(env, q, seg, off, addr, n, kind, at, origin, offset, low);
+        have second := InHalf::aligned(env, q, Seg::ds, Refl(), addr, n, kind, low);
+        cong_fn(λ (t: Prog<Linear × Regs>) => t.bind(λ x => Access::locatePages(x.fst, n, kind)(env, x.snd)),
+            first.trans(second.symm))
+    }
+}

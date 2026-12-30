@@ -1,0 +1,83 @@
+// Arithmetic with a memory source and a register destination.
+// Preserve the instruction's ordinary operation and flags. Only
+// the proof for evaluating the address has changed.
+export import self::read;
+export import self::step;
+import x86::Base::Address;
+import x86::Base::Prelude;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Thread::Pieces;
+import x86::Thread::Low;
+import x86::Thread::Memory;
+import x86::Thread::View;
+import x86::Thread::Act;
+import x86::Thread::Follows;
+import x86::State::Regs;
+import x86::State::Control;
+import x86::Sem::Sem;
+import x86::Sem::Access;
+import x86::Sem::Fault;
+import x86::Sem::Segmentation;
+import x86::Machine::Prog;
+import x86::Syntax::Operand;
+import x86::Thread::View::{ View };
+import x86::Thread::Instruction;
+import x86::Thread::Tree;
+import x86::Thread::Locate;
+import x86::Thread::LoadStore;
+import x86::Thread::Operands;
+import x86::Insn::ReadWrite;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Thread::Asm;
+import x86::Thread::Modify;
+import x86::Thread::Flags;
+import x86::Thread::Insn::Arithmetic;
+import x86::Insn::General::Arithmetic;
+import x86::Insn::General::FlagChange;
+import x86::Insn::Instr;
+
+namespace C::TLS {
+    fn update(op: AluOp, sz: Size, dst: Gpr, b: Bits(sz.bits()), u: Undefined) → Act(Unit) {
+        let t := RegMem::reg(Reg::low(sz, dst));
+        let f := λ (a: Bits(sz.bits())) => AluOp::apply(a, b, op);
+        Act::update(t, f).bind(λ a => Act::effect(u.flags, AluOp::flags(a, b, f(a), op), FlagEffect::set))
+    }
+
+    fn target(op: AluOp, sz: Size, dst: Gpr, b: Bits(sz.bits())) → Sem(Unit) {
+        let t := RegMem::reg(Reg::low(sz, dst));
+        Ndd::modifyWithFlags(Ndd::inPlace(RegMem::rmwDest(Lock::unlocked, t)),
+            λ a => AluOp::apply(a, b, op), λ a x => FlagEffect::write(AluOp::flags(a, b, x, op), FlagEffect::set))
+    }
+
+    theorem register(cx: Running, op: AluOp, sz: Size, dst: Gpr, b: Bits(sz.bits())):
+        Follows(cx, false, true, target(op, sz, dst, b), update(op, sz, dst, b))
+    {
+        let t := RegMem::reg(Reg::low(sz, dst));
+        let f := λ (a: Bits(sz.bits())) => AluOp::apply(a, b, op);
+        let flags := λ (a: Bits(sz.bits())) => AluOp::flags(a, b, f(a), op);
+        Follows::then(cx := cx, a := false, b := true, c := true,
+            RegMem::rmwDest(Lock::unlocked, t).modify(f), λ a => FlagEffect::write(flags(a), FlagEffect::set),
+            Act::update(t, f), λ a u => Act::effect(u.flags, flags(a), FlagEffect::set), Follows::modify(cx, t, f),
+            λ a => Follows::effect(cx := cx, b := true, flags(a), FlagEffect::set))
+    }
+
+    fn action(op: AluOp, sz: Size, dst: Gpr, a: Address, addr: Linear, u: Undefined) → Act(Unit) {
+        let read := Act::offset(a).bind(λ _ => Act::load(sz, addr));
+        read.bind(λ b => update(op, sz, dst, b, u))
+    }
+
+    theorem arithmetic(
+        cx: Running, v: View, op: AluOp, sz: Size, dst: Gpr, a: Address, addr: Linear,
+        at: base(Act::offset(a)(v).view.kept, a.seg) + Act::offset(a)(v).value = addr,
+        low: Low(base(Act::offset(a)(v).view.kept, a.seg)),
+        valid: InHalf(Act::offset(a)(v).value, sz.bytes()),
+    ): From(cx, false, true, v, Asm::aluLoad(op, sz, dst, a).dispatch(), action(op, sz, dst, a, addr)) {
+        let read := Act::offset(a).bind(λ _ => Act::load(sz, addr));
+        Follows::step(cx := cx, a := false, b := false, c := true, ReadWrite::readMem(sz, a),
+            target(op, sz, dst), read, update(op, sz, dst), v,
+            Follows::based_read(cx, v, a, sz, addr, at, low, valid),
+            register(cx, op, sz, dst, read(v).value)(read(v).view))
+    }
+}

@@ -1,0 +1,64 @@
+// A general scalar read. Evaluate the actual addressing expression
+// first, then add the segment base and require access to the sum.
+export import self::locate;
+import x86::Base::Address;
+import x86::Base::Prelude;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Thread::Pieces;
+import x86::Thread::Low;
+import x86::Thread::Memory;
+import x86::Thread::View;
+import x86::Thread::Act;
+import x86::Thread::Follows;
+import x86::State::Regs;
+import x86::State::Control;
+import x86::Sem::Sem;
+import x86::Sem::Access;
+import x86::Sem::Fault;
+import x86::Sem::Segmentation;
+import x86::Machine::Prog;
+import x86::Syntax::Operand;
+import x86::Thread::View::{ View };
+import x86::Thread::Instruction;
+import x86::Thread::Tree;
+import x86::Thread::Locate;
+import x86::Thread::LoadStore;
+import x86::Thread::Operands;
+import x86::Insn::ReadWrite;
+
+namespace Follows {
+    theorem based_load(
+        cx: Running, v: View, seg: Seg, off, addr: Linear, sz: Size,
+        at: C::TLS::base(v.kept, seg) + off = addr,
+        origin: Low(C::TLS::base(v.kept, seg)),
+        offset: InHalf(off, sz.bytes()),
+    ):
+        From(cx, false, false, v, Access::locate(seg, off, sz.bytes(), AccessKind::read)
+            .bind(λ l => Access::load(sz.bits(), l)), λ _ => Act::load(sz, addr))
+    {
+        let locate := Access::locate(seg, off, sz.bytes(), AccessKind::read);
+        let first := Act::find(cx.frames, AccessKind::read, addr, sz.bytes());
+        let load := λ (l: Loc) => Access::load(sz.bits(), l);
+        let long := first.bind(λ _ => Act::load(sz, addr));
+        have find := based(cx, v, seg, off, addr, sz.bytes(), AccessKind::read, at, origin, offset,
+            some_bytes(sz), few_bytes(sz));
+        have read := step(cx := cx, a := false, b := false, c := false, locate, load, first,
+            λ _ _ => Act::load(sz, addr), v, find, loaded(cx, sz, addr)(v));
+        covered_from(cx := cx, a := false, b := false, v, locate.bind(load), λ _ => long,
+            λ _ => Act::load(sz, addr), λ _ => covers(long(v), Act::load(sz, addr)(v), Refl(), Refl(),
+                λ met => (met.fst, met)), read)
+    }
+
+    theorem based_read(
+        cx: Running, v: View, a: Address, sz: Size, addr: Linear,
+        at: C::TLS::base(Act::offset(a)(v).view.kept, a.seg) + Act::offset(a)(v).value = addr,
+        low: Low(C::TLS::base(Act::offset(a)(v).view.kept, a.seg)),
+        valid: InHalf(Act::offset(a)(v).value, sz.bytes()),
+    ): From(cx, false, false, v, ReadWrite::readMem(sz, a), λ _ => Act::offset(a).bind(λ _ => Act::load(sz, addr))) {
+        step(cx := cx, a := false, b := false, c := false, ReadWrite::effectiveAddress(a),
+            λ off => Access::locate(a.seg, off, sz.bytes(), AccessKind::read).bind(λ l => Access::load(sz.bits(), l)),
+            Act::offset(a), λ _ _ => Act::load(sz, addr), v, offset(cx := cx, b := false, a)(v),
+            based_load(cx, Act::offset(a)(v).view, a.seg, Act::offset(a)(v).value, addr, sz, at, low, valid))
+    }
+}

@@ -1,0 +1,60 @@
+// A proof about an instruction body can use a different action
+// from Act::run. Retain the full endbranch, breakpoint and trap
+// semantics. This is the first step of a rule for proving such
+// instructions without changing the default evaluator.
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::State::Regs;
+import x86::Sem::Sem;
+import x86::Thread::Act;
+import x86::Thread::Follows;
+import x86::Thread::View;
+import x86::Syntax::Instr;
+import x86::Thread::Instruction;
+import x86::Thread::Next;
+import x86::Cycle;
+import x86::Insn::Instr;
+import x86::Sem::ControlFlow;
+import x86::Sem::Breakpoint;
+import x86::Thread::Pieces;
+
+namespace Follows {
+    theorem dispatch_as(
+        cx: Running,
+        user: InUser(cx.env.start),
+        i: Instr, v: View, action: Undefined → Act(Unit),
+        body: From(cx, false, true, v, i.dispatch(), action),
+    ): From(cx, false, true, v, i.run(), action) {
+        let rest := λ (r: Regs) => Sem::when(! Instr::isBranchTarget(r, i), ControlFlow::checkEndbranch)
+            .bind(λ _ => i.dispatch());
+        let long := λ (u: Undefined) => Act::pure(()).bind(λ _ => action(u));
+        have each: (r: Regs) → From(cx, false, true, v, rest(r), action) := λ r =>
+            covered_from(cx := cx, a := false, b := true, v, rest(r), long, action,
+                λ u => covers(long(u)(v), action(u)(v), Refl(), Refl(), λ met => met),
+                step(cx := cx, a := false, b := false, c := true,
+                    Sem::when(! Instr::isBranchTarget(r, i), ControlFlow::checkEndbranch), λ _ => i.dispatch(),
+                    Act::pure(()), λ _ u => action(u), v, no_endbranch(cx, user, ! Instr::isBranchTarget(r, i))(v), body));
+        λ p s m w same clean => each(p)(p, s, m, w, same, clean)
+    }
+
+    theorem traps_as(
+        cx: Running,
+        user: InUser(cx.env.start),
+        i: Instr, q: Regs, v: View, action: Undefined → Act(Unit),
+        body: From(cx, false, true, v, i.dispatch(), action),
+    ): From(cx, false, true, v, Instr::runWithTraps(Regs::asUser(q), i), action) {
+        let code := Instr::runWithTraps(Regs::asUser(q), i);
+        let watch := Breakpoint::watchingAccesses(i.trapChoice(), i.run());
+        let tail := λ (u: Undefined) => action(u).bind(λ _ => Act::pure(()));
+        let long := λ (u: Undefined) => Act::pure(()).bind(λ _ => tail(u));
+        have work := dispatch_as(cx, user, i, v, action, body);
+        have seen := unwatched(cx, a := false, b := true, i.trapChoice(), i.run(), v, action, work);
+        have end := known_from(cx, watch, Cycle::singleStep(i, Regs::asUser(q)), action, v, seen,
+            no_step(cx, b := true, i, q));
+        covered_from(cx := cx, a := false, b := true, v, code, long, action, λ u =>
+            covers(long(u)(v), action(u)(v), Refl(), Refl(), λ met => each_nil(action(u)(v).needs, met)),
+            step(cx := cx, a := false, b := false, c := true, Sem::modifyRegs(begin),
+                λ _ => watch.bind(λ _ => Cycle::singleStep(i, Regs::asUser(q))), Act::pure(()),
+                λ _ u => tail(u), v, begins(cx)(v), end))
+    }
+}

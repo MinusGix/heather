@@ -1,0 +1,74 @@
+// Bind the supplied dispatch proof to an actual instruction
+// fetch, including processor-dependent decoding and the RIP step.
+export import self::dispatch;
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::State::Regs;
+import x86::Sem::Sem;
+import x86::Thread::Act;
+import x86::Thread::Follows;
+import x86::Thread::View;
+import x86::Syntax::Instr;
+import x86::Thread::Instruction;
+import x86::Thread::Next;
+import x86::Cycle;
+import x86::Insn::Instr;
+import x86::Base::Prelude;
+import x86::Decode::Decoder;
+import x86::Thread::Fetch;
+import x86::Thread::Single;
+import x86::Fetch;
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::State::Control;
+import std::core::option;
+
+namespace Follows {
+    fn advanced(v: View, n: ℕ) → View { v with { rip = v.rip + bv(n, 64) } }
+
+    fn following(body: Undefined → Act(Unit), n: ℕ, u: Undefined) → Act(Unit) {
+        λ v => body(u)(advanced(v, n))
+    }
+
+    theorem fetched_as(
+        cx: Running,
+        user: InUser(cx.env.start),
+        q: Regs, v: View, i: Instr, bytes: List<Byte>,
+        decodes: DecodesWith(cx.own.features, bytes, i),
+        here: cx.own.Holds(v.rip, bytes),
+        action: Undefined → Act(Unit),
+        body: From(cx, false, true, advanced(v, bytes.length()), i.dispatch(), action),
+    ): From(cx, false, true, v, cycleFrom(Regs::asUser(q)), following(action, bytes.length())) {
+        let start := Regs::asUser(q);
+        let n := bytes.length();
+        let d := dialect(cx, q);
+        let fetches := λ (u: Undefined) => fetched(i, n).bind(λ _ => action(u));
+        let long := λ (u: Undefined) => Act::pure(()).bind(λ _ => Act::pure(d).bind(λ _ => fetches(u)));
+        have runs := traps_as(cx, user, i, q, advanced(v, n), action, body);
+        have gets := fetch_all(cx, i, bytes, Decoder::decode(d),
+            decodes(cx.env.cpu, q.cr4.osxsave && q.xcr0.apx, cx.offers.has), v, here, [], [], ());
+        have rest := step(cx := cx, a := false, b := false, c := true, fetchFrom(start, d), Cycle::runFetched(start),
+            fetched(i, n), λ _ u => action(u), v, gets, runs);
+        have after := step(cx := cx, a := false, b := false, c := true, Fetch::dialectOf(start),
+            λ d => fetchFrom(start, d).bind(Cycle::runFetched(start)), Act::pure(d),
+            λ _ u => fetches(u), v, dialect_of(cx, q)(v), rest);
+        covered_from(cx := cx, a := false, b := true, v, cycleFrom(start), long, following(action, n),
+            λ u => covers(long(u)(v), following(action, n, u)(v), Refl(), Refl(), λ met => met),
+            step(cx := cx, a := false, b := false, c := true, Cycle::beforeFetch(start),
+                λ _ => Fetch::dialectOf(start).bind(λ d => fetchFrom(start, d).bind(Cycle::runFetched(start))),
+                Act::pure(()), λ _ u => Act::pure(d).bind(λ _ => fetches(u)), v, before_fetch(cx, q)(v), after))
+    }
+
+    theorem cycle_as(
+        cx: Running,
+        user: InUser(cx.env.start),
+        v: View, i: Instr, bytes: List<Byte>,
+        decodes: DecodesWith(cx.own.features, bytes, i),
+        here: cx.own.Holds(v.rip, bytes),
+        action: Undefined → Act(Unit),
+        body: From(cx, false, true, advanced(v, bytes.length()), i.dispatch(), action),
+    ): From(cx, false, true, v, Cycle::cycleWithin(every), following(action, bytes.length())) {
+        for_each(cx, v, Cycle::cycleWithin(every), cycleFrom, following(action, bytes.length()), cycle_tree,
+            λ q => fetched_as(cx, user, q, v, i, bytes, decodes, here, action, body))
+    }
+}

@@ -1,0 +1,108 @@
+// A rule for instructions that can be retried in the original
+// view. Faults must be justified by the dispatch proof. Successful
+// steps must establish the chosen predicate for every outcome.
+export import self::cycle;
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::State::Regs;
+import x86::Sem::Sem;
+import x86::Thread::Act;
+import x86::Thread::Follows;
+import x86::Thread::View;
+import x86::Syntax::Instr;
+import x86::Thread::Instruction;
+import x86::Thread::Next;
+import x86::Cycle;
+import x86::Insn::Instr;
+import x86::Base::Prelude;
+import x86::Decode::Decoder;
+import x86::Thread::Fetch;
+import x86::Thread::Single;
+import x86::Fetch;
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::State::Control;
+import std::core::option;
+import x86::Thread::Steps::{ Steps, Eventually };
+import x86::Thread::Tree;
+import x86::Thread::Ends;
+import x86::Machine::Prog;
+import x86::Machine::Processor;
+import x86::Isa;
+import x86::Sem::Fault;
+import x86::Thread::Locate;
+import x86::Thread::LoadStore;
+
+namespace Follows {
+    fn Same(v, w: View) → Sort { w = v }
+
+    fn Body(v: View, i: Instr, bytes: List<Byte>, action: Undefined → Act(Unit)) → Sort(1) {
+        (cx: Running) → From(cx, false, true, advanced(v, bytes.length()), i.dispatch(), action)
+    }
+
+    theorem one(
+        own: Rights,
+        sound: Rights::Sound(own),
+        v: View, i: Instr, bytes: List<Byte>,
+        decodes: DecodesWith(own.features, bytes, i),
+        here: own.Holds(v.rip, bytes),
+        action: Undefined → Act(Unit),
+        body: Body(v, i, bytes, action),
+        met: (u: Undefined) → Meets(own, action(u)(advanced(v, bytes.length())).needs),
+        post: Views,
+        result: (u: Undefined) → post(action(u)(advanced(v, bytes.length())).view),
+    ): Steps(own, v, Same(v), post) {
+        λ cpu f r regs offers _ => {
+            let cx := View::running(own, sound, cpu, r, f, Same(v), offers);
+            let bad := λ (e: Exception, s: Regs, m: Bytewise) => Refused(own, Same(v), r, e, s, m);
+            let done := λ (s: Regs, _: Regs, m: Bytewise) => Stops(Same(v), post, r, s, m);
+            let first := Follows::ends_at(Same(v), r, r, v.mem, v, Refl(), regs, λ _ => Refl(), Refl());
+            have run := cycle_as(cx, regs.user, v, i, bytes, decodes, here, action, body(cx));
+            let code := Cycle::cycleWithin(every)(cx.env, r);
+            have success: Prog::Runs(own, f.place(), done, bad, Cycle::cycleWithin(every).run(cpu, r), r, v.mem) :=
+                Prog::runs_bind(λ (x: Unit × Regs) => Prog::ret(x.snd), code, r, v.mem,
+                    Prog::runs_mono(
+                        own := own,
+                        λ x s m h => {
+                            let g := h.snd;
+                            let z := action(h.fst)(advanced(v, bytes.length())).view;
+                            Stops::ends(ends_at(post, r, x.snd, m, z, g.regs.switches, g.regs.regs, g.mem, result(h.fst)))
+                        },
+                        λ _ _ _ h => h,
+                        code,
+                        r,
+                        v.mem,
+                        run(r, r, v.mem, working_at(v, r, Refl(), regs), λ _ => Refl(), λ _ => first, met),
+                    ));
+            eq_subst_r(λ (t: Prog<Regs>) => Prog::Runs(own, f.place(), done, bad, t, r, v.mem),
+                InstrAt::plain_isa(cpu, r, regs.user), success)
+        }
+    }
+
+    theorem execute(
+        own: Rights,
+        sound: Rights::Sound(own),
+        v: View, i: Instr, bytes: List<Byte>,
+        decodes: DecodesWith(own.features, bytes, i),
+        here: own.Holds(v.rip, bytes),
+        action: Undefined → Act(Unit),
+        body: Body(v, i, bytes, action),
+        met: (u: Undefined) → Meets(own, action(u)(advanced(v, bytes.length())).needs),
+        post: Views,
+        result: (u: Undefined) → post(action(u)(advanced(v, bytes.length())).view),
+    ): Eventually(own, post, v) {
+        have first := one(own, sound, v, i, bytes, decodes, here, action, body, met, post, result);
+        Eventually::step(
+            v,
+            Same(v),
+            post,
+            Refl(),
+            λ w eq => {
+                rw(Same) in eq;
+                rw(eq);
+                first
+            },
+            λ w holds => Eventually::now(w, holds),
+        )
+    }
+}
