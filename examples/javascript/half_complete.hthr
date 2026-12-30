@@ -1,0 +1,129 @@
+// A single Number suffices to decide whether any two chains of
+// the specified built-ins are equivalent on every input and state.
+import self::half_example;
+import self::cast_effects;
+
+namespace FloatCast {
+    priv fn select(m, t: ℕ) → Plan {
+        if m == t { Just32 } else { AsIs }
+    }
+
+    priv fn classify(e, m, t, j: ℕ) → Plan {
+        if e == 0 { First32Then16 } else if e == j { Just16 } else { select(m, t) }
+    }
+
+    priv theorem at_center(e, m, t: ℕ, pos: 0 < e): classify(e, m, t, Succ(e)) = select(m, t) {
+        rw(classify);
+        if h: e = 0 {
+            false_elim(by omega)
+        } else {
+            if k: e = Succ(e) { false_elim(by omega) } else { Refl() }
+        }
+    }
+
+    priv theorem at_least(e, m, t: ℕ, pos: 0 < e): classify(e, m, t, e) = Just16 {
+        rw(classify);
+        if h: e = 0 {
+            false_elim(by omega)
+        } else {
+            if k: e = e { Refl() } else { false_elim(k(Refl())) }
+        }
+    }
+
+    priv theorem equal(m: ℕ): select(m, m) = Just32 {
+        rw(select);
+        if h: m = m { Refl() } else { false_elim(h(Refl())) }
+    }
+
+    priv theorem unequal(m, r: ℕ, pos: 0 < r): select(m + r, m) = AsIs {
+        rw(select);
+        if h: m + r = m { false_elim(by omega) } else { Refl() }
+    }
+
+    fn identify(n: JSNumber) → Plan {
+        match n {
+            FFin(v) => classify(v.bexp, v.mag, 2 ^ 52, 998),
+            _ => AsIs,
+        }
+    }
+
+    theorem separate(p: Plan): identify(apply_all(code(p), HalfExample::input)) = p {
+        let n := HalfExample::input;
+        match p {
+            AsIs => at_center(997, 2 ^ 52 + 2 ^ 28, 2 ^ 52, by decide).trans(
+                unequal(2 ^ 52, 2 ^ 28, pow_two_pos(28))
+            ),
+            Just16 => {
+                have eq: identify(n.math_f16round()) = Just16 := {
+                    rw(HalfExample::result16, identify, HalfExample::least_exp);
+                    at_least(998, HalfExample::least.mag, 2 ^ 52, by decide)
+                };
+                eq
+            },
+            Just32 => {
+                have eq: identify(n.math_fround()) = Just32 := {
+                    rw(HalfExample::result32, identify, HalfExample::center_exp, HalfExample::center_mag);
+                    at_center(997, 2 ^ 52, 2 ^ 52, by decide).trans(equal(2 ^ 52))
+                };
+                eq
+            },
+            First32Then16 => {
+                have eq: identify(n.math_fround().math_f16round()) = First32Then16 := {
+                    rw(HalfExample::result_both);
+                    Refl()
+                };
+                eq
+            },
+        }
+    }
+
+    theorem recognize(steps: List<Stage>): identify(apply_all(steps, HalfExample::input)) = plan(steps) {
+        rw(normalize);
+        separate(plan(steps))
+    }
+
+    theorem complete(a, b: List<Stage>): (∀ n: JSNumber, apply_all(a, n) = apply_all(b, n)) ↔ plan(a) = plan(b) {
+        ⟨λ agree => recognize(a).symm.trans(cong_fn(identify, agree(HalfExample::input))).trans(recognize(b)),
+            λ eq n => { rw(normalize(a, n), normalize(b, n), eq); Refl() }⟩
+    }
+
+    priv fn read_number<S>(r: Result<Value, Value> × S, fallback: JSNumber) → JSNumber {
+        match r.fst {
+            Ok(Number(n)) => n,
+            _ => fallback,
+        }
+    }
+
+    theorem one_input<S>(vm: Calls<S>, sym: ℕ, p: NumericText::Policy, a, b: List<Stage>, st: S):
+        run(vm, sym, p, a, Number(HalfExample::input)).run(st) = run(vm, sym, p, b, Number(HalfExample::input)).run(st)
+            ↔ plan(a) = plan(b)
+    {
+        let n := HalfExample::input;
+        rw(on_number(vm, sym, p, a, HalfExample::input, st), on_number(vm, sym, p, b, HalfExample::input, st));
+        ⟨
+            λ eq => {
+                have same: apply_all(a, n) = apply_all(b, n) := cong_fn(λ r => read_number(r, n), eq);
+                recognize(a).symm.trans(cong_fn(identify, same)).trans(recognize(b))
+            },
+            λ eq => {
+                have h := complete(a, b).mpr(eq)(n);
+                rw(h);
+                Refl()
+            },
+        ⟩
+    }
+
+    theorem equivalent_calls<S>(vm: Calls<S>, sym: ℕ, p: NumericText::Policy, a, b: List<Stage>, st: S):
+        run(vm, sym, p, a, Number(HalfExample::input)).run(st) = run(vm, sym, p, b, Number(HalfExample::input)).run(st)
+            ↔ ∀ x: Value, ∀ s: S, run(vm, sym, p, a, x).run(s) = run(vm, sym, p, b, x).run(s)
+    {
+        ⟨
+            λ eq x s => {
+                have same := one_input(vm, sym, p, a, b, st).mp(eq);
+                rw(optimize(vm, sym, p, a, x, s), optimize(vm, sym, p, b, x, s), same);
+                Refl()
+            },
+            λ eq => eq(Number(HalfExample::input), st),
+        ⟩
+    }
+}

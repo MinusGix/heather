@@ -168,6 +168,8 @@ The four [indexed reads](../scripts/ecma-import/compare-access.py) have 586 chec
 
 [Counting two-step rounding errors](../docs/library/javascript-rounding.md#how-often-do-the-routes-disagree) gives a constructive bijection between indices below `31 × 2^39` and Numbers on which `Math.fround` changes a subsequent `Math.f16round`. The lookup tool covers either direction. Five implementations agreed on all 126,976 crossing positions per implementation.
 
+[One Number](../docs/library/javascript-rounding.md#can-one-input-distinguish-all-four-forms) distinguishes the four normal forms of any finite chain of the rounding built-ins. Agreement on this input decides equivalence on every input and initial state, including exceptions and observable conversions.
+
 ## Remaining
 The caller supplies decimal formatting outside the index specialization, function bodies, the private environment chain, non-object environments, and allocation outside the ordinary creation path. There is no JavaScript source parser. Iteration can diverge through repeated calls. Divergence inside any one call is still out of scope. Account for any prose left unresolved by a source parser.
 

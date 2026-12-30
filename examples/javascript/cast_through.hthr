@@ -13,6 +13,28 @@ namespace FloatCast {
         }
     }
 
+    priv theorem advance(k, a, b: ℕ, p: Sort, le: a <= b, h: Past(k, a, p)): Past(k, b, p) {
+        match h {
+            Inl(lt) => Inl(lt_of_lt_of_le(lt, le)),
+            Inr(pair) => {
+                have eq := pair.left;
+                if e: k = b { Inr(⟨e, pair.right⟩) } else { Inl(lt_of_le_of_ne(_, _, by omega, e)) }
+            },
+        }
+    }
+
+    // Compare the magnitudes after a narrowing using all the cuts.
+    theorem monotone(
+        F: Format, x, y: Float(F), G: Format, h: Regular(G), w: Wide(G, F),
+        start: 0 < w.extra,
+        le: rank(F, x) <= rank(F, y),
+    ): rank(G, cast(F, x, G, h)) <= rank(G, cast(F, y, G, h)) {
+        at_most(G, _, _, λ g crossed => {
+            have left := boundary_all(G, g, h, F, x, w, start).mp(crossed);
+            boundary_all(G, g, h, F, y, w, start).mpr(advance(_, _, _, _, le, left))
+        })
+    }
+
     theorem cuts(G: Format, x, y: Float(G)):
         rank(G, x) = rank(G, y)
             ↔ ∀ g: Finite(G), FloatIndex::slot(G, g) < rank(G, x) ↔ FloatIndex::slot(G, g) < rank(G, y)

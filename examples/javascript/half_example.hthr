@@ -1,0 +1,107 @@
+// One input separates all four rounding plans, including the
+// empty plan. The double is 2^-25 + 2^-49. It lies exactly on
+// the outer edge of the first interval above positive zero.
+import self::half_midpoint;
+
+namespace HalfExample {
+    fn g → Finite(binary16) { Finite::zero(binary16, false) }
+
+    priv theorem room(m, r: ℕ, sm: r < m): m + r < m + m { by omega }
+
+    priv theorem success: 2 ^ 52 + 2 ^ 28 < ftop(binary64) {
+        rw(top_double);
+        room(2 ^ 52, 2 ^ 28, Nat::pow_two_lt_mono(28, 52, by decide))
+    }
+
+    fn x → Finite(binary64) {
+        Finite::mk(false, 2 ^ 52 + 2 ^ 28, 997,
+            FloatCast::fits(binary64, _, _, Refl(), success, by decide, Inr(le_add_l(2 ^ 52, 2 ^ 28))))
+    }
+
+    fn input → JSNumber { FFin(x) }
+
+    fn center → Finite(binary64) { HalfTrial::mid64(g) }
+
+    theorem center_mag: center.mag = 2 ^ 52 {
+        FloatCast::center_mag(binary16, g, binary64, FloatCast::half_to_double).trans(mul_left_one(2 ^ 52))
+    }
+
+    theorem center_exp: center.bexp = 997 {
+        FloatCast::center_exp(binary16, g, binary64, FloatCast::half_to_double)
+    }
+
+    theorem position: HalfTrial::code(input) = HalfTrial::pivot(g) + HalfTrial::radius {
+        have key: FloatIndex::slot(binary64, x) = FloatIndex::slot(binary64, center) + 2 ^ 28 := {
+            rw(FloatIndex::slot, center_mag, center_exp, add_assoc);
+            Refl()
+        };
+        key
+    }
+
+    priv theorem upper(p, x, r: ℕ, pos: 0 < r, eq: x = p + r): p < x ∧ x <= p + r {
+        ⟨by omega, by omega⟩
+    }
+
+    theorem inside: HalfTrial::Window(g.mag, HalfTrial::pivot(g), HalfTrial::code(input), HalfTrial::radius) {
+        Inl(⟨by decide, upper(_, _, _, pow_two_pos(28), position)⟩)
+    }
+
+    theorem first: HalfTrial::direct(input) = 1 ∧ HalfTrial::twice(input) = 0 {
+        match HalfTrial::endpoints(input, g, inside) {
+            Inl(e) => e.right,
+            Inr(o) => false_elim(not_even_and_odd(g.mag, ⟨by decide, o.left⟩)),
+        }
+    }
+
+    theorem single: HalfTrial::single(input) = FFin(HalfTrial::mid32(g)) {
+        FloatCast::injective(binary32, _, _, false, FloatCast::sign(binary64, x, binary32), Refl(),
+            HalfTrial::midpoint(input, g, inside))
+    }
+
+    theorem rounds_up: FloatCast::cast(binary64, input, binary16, FloatCast::half) = FFin(min_subnormal(binary16)) {
+        FloatCast::injective(binary16, _, _, false, FloatCast::sign(binary64, x, binary16), Refl(), first.left)
+    }
+
+    theorem rounds_down: FloatCast::cast(binary32, HalfTrial::single(input), binary16, FloatCast::half) = FFin(g) {
+        have signed := FloatCast::signed_cast(binary32, HalfTrial::single(input), binary16, FloatCast::half,
+            false, FloatCast::sign(binary64, x, binary32));
+        FloatCast::injective(binary16, _, _, false, signed, Refl(), first.right)
+    }
+
+    fn least → Finite(binary64) {
+        FloatCast::expand(binary16, min_subnormal(binary16), binary64, FloatCast::half_to_double)
+    }
+
+    theorem least_mag: least.mag = 2 ^ 52 {
+        FloatCast::expand_fields(binary16, min_subnormal(binary16), binary64, FloatCast::half_to_double,
+            by decide).left.trans(mul_left_one(2 ^ 52))
+    }
+
+    theorem least_exp: least.bexp = 998 {
+        FloatCast::expand_fields(binary16, min_subnormal(binary16), binary64,
+            FloatCast::half_to_double, by decide).right
+    }
+
+    theorem result16: input.math_f16round() = FFin(least) {
+        rw(FloatCast::half_number(input), rounds_up);
+        FloatCast::cast_expand(binary16, min_subnormal(binary16), binary64, FloatCast::half_to_double)
+    }
+
+    theorem result32: input.math_fround() = FFin(center) {
+        have same := FloatCast::lift_center(binary16, g, binary32, binary64, FloatCast::half_to_single,
+            FloatCast::half_to_double, FloatCast::single_to_double, by decide);
+        have start: FloatCast::cast(binary64, input, binary32, FloatCast::single) =
+            FFin(HalfTrial::mid32(g)) := single;
+        rw(FloatCast::single_number(input), start);
+        FloatCast::cast_expand(binary32, HalfTrial::mid32(g), binary64, FloatCast::single_to_double)
+            .trans(cong_fn(FFin, same))
+    }
+
+    theorem result_both: input.math_fround().math_f16round() = JSNumber::zero(false) {
+        have end: FloatCast::cast(binary32, FloatCast::cast(binary64, input, binary32, FloatCast::single),
+            binary16, FloatCast::half) = FFin(g) := rounds_down;
+        rw(FloatCast::via, end);
+        FloatCast::cast_expand(binary16, g, binary64, FloatCast::half_to_double)
+            .trans(cong_fn(FFin, FloatCast::expand_zero(binary16, g, binary64, FloatCast::half_to_double, Refl())))
+    }
+}

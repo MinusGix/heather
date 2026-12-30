@@ -345,3 +345,43 @@ count on each implementation. Interpreting those observations as a
 count for an engine assumes monotone rounding between the tested
 points. The Heather proof establishes the result for the model
 independently of any engine observations.
+
+### Can one input distinguish all four forms?
+
+Yes. Take the last input of the very first interval. As a binary64
+it has significand `2^52 + 2^28` and exponent field 998. The
+[concrete proof](../../examples/javascript/half_example.hthr) uses
+Heather's internal exponent 997, which counts the first normal
+binade from zero. It establishes all four results.
+
+| Form | Result on `x = 2 ** -25 + 2 ** -49` |
+|---|---|
+| `AsIs` | `2 ** -25 + 2 ** -49` |
+| `Just32` | `2 ** -25` |
+| `Just16` | `2 ** -24` |
+| `First32Then16` | `+0` |
+
+In fact, [every disagreement](../../examples/javascript/half_midpoint.hthr)
+puts the intermediate binary32 value exactly at the binary16
+midpoint. Its two final answers are the adjacent values on either
+side. That explains why the first interval gives such a small test.
+
+[FloatCast::recognize](../../examples/javascript/half_complete.hthr)
+recovers a chain's form from its output on `x`.
+`FloatCast::equivalent_calls` proves a stronger test. For the same
+built-in operations and conversion policy, two chains agree on
+that one Number in one initial state **if and only if** they agree on
+every JavaScript value in every initial state. Agreement includes
+exceptions and the state following conversion. The probe itself
+requires no object callbacks. The proof uses the earlier optimization
+theorem to extend its conclusion to arguments that can run user code.
+
+These claims concern the specified built-ins with a single input
+value already evaluated. Replacing a property on `Math`, side effects
+of looking up the function or re-evaluating an argument expression
+would require separate reasoning.
+
+```sh
+target/release/heather check examples/javascript/half_complete.hthr
+python3 scripts/ecma-import/test.py -k rounding_chains
+```

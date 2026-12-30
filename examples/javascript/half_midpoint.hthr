@@ -1,0 +1,98 @@
+// On every disagreement the first rounding must hit the binary16
+// midpoint itself. The roundoff error has erased the side of the tie.
+import self::half_count;
+
+namespace HalfTrial {
+    theorem recovered(g: Finite(binary16)): single(FFin(mid64(g))) = FFin(mid32(g)) {
+        have eq: FloatCast::cast(binary32, FFin(mid32(g)), binary64, FloatCast::double) = FFin(mid64(g)) := {
+            have step := FloatCast::expanded(binary32, mid32(g), binary64, FloatCast::single_to_double);
+            have same := FloatCast::lift_center(binary16, g, binary32, binary64, FloatCast::half_to_single,
+                FloatCast::half_to_double, FloatCast::single_to_double, by decide);
+            step.trans(cong_fn(FFin, same))
+        };
+        rw(-eq, single);
+        FloatCast::single_back(FFin(mid32(g)))
+    }
+
+    priv theorem order(n, m: JSNumber, h: code(n) <= code(m)):
+        FloatCast::rank(binary32, single(n)) <= FloatCast::rank(binary32, single(m))
+    {
+        FloatCast::monotone(binary64, n, m, binary32, FloatCast::single, FloatCast::single_to_double, by decide, h)
+    }
+
+    priv theorem centered(
+        k, p, x, t, a, b, m, r: ℕ,
+        win: Window(m, p, x, r),
+        jump: k < t ↔ FloatCast::Past(a, b, Nat::Odd(m)),
+        down: Nat::Even(m) ∧ p < x ∧ x <= p + r → t <= k,
+        up: Nat::Odd(m) ∧ x < p ∧ p <= x + r → k < t,
+        le: p <= x → a <= b,
+        ge: x <= p → b <= a,
+    ): b = a {
+        match win {
+            Inl(e) => {
+                have low := le(le_of_lt(e.right.left));
+                have high := down(e);
+                have h: b <= a := le_of_not_lt(_, _, λ no => {
+                    have bad := jump.mpr(Inl(no));
+                    by omega
+                });
+                by omega
+            },
+            Inr(o) => {
+                have high := ge(le_of_lt(o.right.left));
+                match jump.mp(up(o)) {
+                    Inl(no) => false_elim(by omega),
+                    Inr(pair) => pair.left.symm,
+                }
+            },
+        }
+    }
+
+    theorem midpoint(
+        n: JSNumber, g: Finite(binary16),
+        win: Window(g.mag, pivot(g), code(n), radius),
+    ): FloatCast::rank(binary32, single(n)) = FloatIndex::slot(binary32, mid32(g)) {
+        have ⟨left, right⟩ := directions(n, g);
+        centered(
+            gap(g),
+            pivot(g),
+            code(n),
+            twice(n),
+            _,
+            _,
+            g.mag,
+            radius,
+            win,
+            twice_test(n, g),
+            λ h => left.mpr(h).right,
+            λ h => right.mpr(h).left,
+            λ h => {
+                have low := order(FFin(mid64(g)), n, h);
+                rw(recovered) in low;
+                low
+            },
+            λ h => {
+                have high := order(n, FFin(mid64(g)), h);
+                rw(recovered) in high;
+                high
+            },
+        )
+    }
+
+    priv theorem neighbors(a, b, k: ℕ, down: Down(a, b, k), close: a <= Succ(b)): a = Succ(k) ∧ b = k {
+        have high := down.left;
+        have low := down.right;
+        ⟨by omega, by omega⟩
+    }
+
+    theorem endpoints(n: JSNumber, g: Finite(binary16), win: Window(g.mag, pivot(g), code(n), radius)):
+        (Nat::Even(g.mag) ∧ direct(n) = Succ(gap(g)) ∧ twice(n) = gap(g))
+            ∨ (Nat::Odd(g.mag) ∧ twice(n) = Succ(gap(g)) ∧ direct(n) = gap(g))
+    {
+        match win {
+            Inl(e) => Inl(⟨e.left, neighbors(_, _, _, directions(n, g).left.mpr(e), adjacent(n).left)⟩),
+            Inr(o) => Inr(⟨o.left, neighbors(_, _, _, directions(n, g).right.mpr(o), adjacent(n).right)⟩),
+        }
+    }
+}

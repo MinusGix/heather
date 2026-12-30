@@ -4853,6 +4853,10 @@ class Check(unittest.TestCase):
         result = self.check("half_count.hthr")
         self.assertEqual(result.returncode, 0, result.stdout)
 
+    def test_one_number_distinguishes_all_rounding_chains(self):
+        result = self.check("half_complete.hthr")
+        self.assertEqual(result.returncode, 0, result.stdout)
+
     def test_rounding_chains_must_preserve_input_conversion(self):
         result = self.check("cast_effects.hthr")
         self.assertEqual(result.returncode, 0, result.stdout)
