@@ -1,0 +1,28 @@
+// The ELF and COFF paths shared by the zlib checks.
+export import examples::c::object::program;
+export import examples::c::object::symbol;
+import examples::c::object::files;
+import std::data::list::list;
+
+namespace C::ZObject {
+    inductive Compiler {
+        gnu,
+        llvm,
+        mingw,
+    }
+
+    fn Compiler::target(cc: Compiler) → Object::Target {
+        match cc {
+            mingw => Object::Target::windows,
+            _ => Object::Target::sysv,
+        }
+    }
+
+    // COFF supplies an entry offset. ELF also states a symbol size.
+    fn Contains(t: Object::Target, file, name, bytes: List<Byte>) → Sort {
+        match t {
+            sysv => Object::Symbol::extract(file, name) = Some(Object::Symbol::Selection::plain(bytes)),
+            windows => Object::Coff::body(file, name, bytes.len()) = Some(bytes),
+        }
+    }
+}

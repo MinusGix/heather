@@ -1,0 +1,138 @@
+// A finite decision tree over one nullable handle and signed int fields.
+// This models ordinary, non-volatile objects whose lifetime and values
+// are stable during the call. Null and absent contents are distinct.
+export import self::declaration;
+import std::core::option;
+
+namespace C::Record {
+    fn Image → Sort { Option<ℕ → Option<u32>> }
+
+    inductive Operand {
+        literal(value: u32),
+        load(offset: ℕ),
+    }
+
+    inductive Test {
+        null,
+        equal(left, right: Operand),
+        neg(test: Test),
+        both(first, second: Test),
+    }
+
+    inductive Query {
+        result(value: Operand),
+        choose(test: Test, yes, no: Query),
+    }
+
+    fn Operand::value(x: Operand, arg: Image) → Option<u32> {
+        match x {
+            literal(v) => Some(v),
+            load(offset) => arg.bind(λ bytes => bytes(offset)),
+        }
+    }
+
+    fn Test::eval(t: Test, arg: Image) → Option<Bool> {
+        match t {
+            null => Some(arg.is_none()),
+            equal(a, b) => {
+                let left <- a.value(arg);
+                let right <- b.value(arg);
+                Some(left == right)
+            },
+            neg(_) with (p) => p.map(λ b => ! b),
+            both(_, _) with (first, second) => first.bind(λ b => if b { second } else { Some(false) }),
+        }
+    }
+
+    fn Query::run(q: Query, arg: Image) → Option<u32> {
+        match q {
+            result(v) => v.value(arg),
+            choose(test, _, _) with (yes, no) => test.eval(arg).bind(λ b => if b { yes } else { no }),
+        }
+    }
+
+    // The caller provides the typedef environment and a view of a live
+    // enclosing object through its initial public member. No permission
+    // to downcast a standalone object of the public type follows.
+    struct Interface {
+        handle: Source::Text,
+        private: Source::Text,
+        tag: Source::Text,
+        header: Shape,
+        layout: Layout,
+    }
+
+    struct Scope {
+        handle: Source::Text,
+        local: Source::Text,
+        fields: Option<Layout>,
+    }
+
+    fn signed_number(s: Source::Text) → Option<Operand> {
+        let n <- Source::integer(s);
+        match n {
+            number(w, signed, k) => if signed && w == 32 { Some(Operand::literal(BitVec::of_nat(k))) } else { None },
+            _ => None,
+        }
+    }
+
+    fn operand(env: Scope) → Parser<Source::Text, Operand> {
+        let number := Parser::recognize(signed_number, "a signed int");
+        match env.fields {
+            None => number,
+            Some(l) => {
+                let field := Source::symbol(env.local).then(Source::symbol(b"->"))
+                    .then(Parser::recognize(l.int_offset, "a signed int member")).map(Operand::load);
+                number.or(field)
+            },
+        }
+    }
+
+    fn comparison(env: Scope) → Parser<Source::Text, Test> {
+        let op := Source::symbol(b"==").or(Source::symbol(b"!="));
+        let null := Source::grouped(Source::grouped(Source::symbol(b"void").then(Source::symbol(b"*")))
+            .then(Source::symbol(b"0")));
+        let check: Parser<Source::Text, Test> := {
+            let rel <- Source::symbol(env.handle).then(op).before(null);
+            Parser::pure(if rel == b"==" { Test::null } else { Test::neg(Test::null) })
+        };
+        let compare: Parser<Source::Text, Test> := {
+            let a <- operand(env);
+            let rel <- op;
+            let b <- operand(env);
+            let eq := Test::equal(a, b);
+            Parser::pure(if rel == b"==" { eq } else { Test::neg(eq) })
+        };
+        check.or(compare)
+    }
+
+    fn condition(env: Scope) → Parser<Source::Text, Test> {
+        let first <- comparison(env);
+        let more <- Source::symbol(b"&&").then(comparison(env)).many();
+        Parser::pure(more.foldl(Test::both, first))
+    }
+
+    fn returning(env: Scope) → Parser<Source::Text, Query> {
+        let value := operand(env).map(Query::result);
+        let conditional: Parser<Source::Text, Query> := {
+            let t <- condition(env).before(Source::symbol(b"?"));
+            let yes <- value.before(Source::symbol(b":"));
+            let no <- value;
+            Parser::pure(Query::choose(t, yes, no))
+        };
+        Source::symbol(b"return").then(conditional.attempt().or(value)).before(Source::symbol(b";"))
+    }
+
+    fn guard(env: Scope) → Parser<Source::Text, Test × Query> {
+        let test <- Source::symbol(b"if").then(Source::grouped(condition(env)));
+        let body <- returning(env);
+        Parser::pure((test, body))
+    }
+
+    fn cascade(gs: List<Test × Query>, last: Query) → Query {
+        match gs {
+            [] => last,
+            [g, .._] with (tail) => Query::choose(g.fst, g.snd, tail),
+        }
+    }
+}

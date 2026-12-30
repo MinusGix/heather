@@ -3,7 +3,7 @@
 export import self::win64;
 export import self::interface;
 import examples::c::object::files;
-export import examples::c::object::symbol;
+export import self::platform;
 import examples::c::calls;
 import std::core::result;
 import std::data::list::list;
@@ -39,27 +39,6 @@ namespace C::ZObject {
             (Rights::reading(v.gpr.rsp, 8, g.readable), (g.lands, Returned::mk(
                 HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.up), Refl(), Refl(), Refl(), Refl(),
             ))))
-    }
-
-    inductive Compiler {
-        gnu,
-        llvm,
-        mingw,
-    }
-
-    fn Compiler::target(cc: Compiler) → Object::Target {
-        match cc {
-            mingw => Object::Target::windows,
-            _ => Object::Target::sysv,
-        }
-    }
-
-    // COFF supplies an entry offset. ELF also states a symbol size.
-    fn Contains(t: Object::Target, file, name, bytes: List<Byte>) → Sort {
-        match t {
-            sysv => Object::Symbol::extract(file, name) = Some(Object::Symbol::Selection::plain(bytes)),
-            windows => Object::Coff::body(file, name, bytes.len()) = Some(bytes),
-        }
     }
 
     inductive Role {

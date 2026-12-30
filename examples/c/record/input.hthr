@@ -1,0 +1,76 @@
+// The argument is null or points at the initial public member of a
+// live enclosing state. Only the words demanded by this call have to
+// be initialized. The bytes of the rest of the state are arbitrary.
+export import self::program;
+import x86::Thread::View::{ View };
+import std::data::bitvec::bits;
+import std::core::bool;
+import std::tactic::ground;
+
+namespace C::Gzip {
+    fn word(v: View, p: Linear, off: ℕ) → u32 { v.mem.word(32, 4, p + bv(off, 64)) }
+
+    fn zero(p: Linear) → Bool { beq(p & p, bv(0, 64)) }
+
+    fn equal(v: View, p: Linear) → Bool { beq(word(v, p, 24) - bv(7247, 32), bv(0, 32)) }
+
+    struct Loaded(own: Rights, v: View, p: Linear, fields: ℕ → Option<u32>, off: ℕ) {
+        reads: own.Reads(Range::mk(p + bv(off, 64), 4)),
+        here: fields(off) = Some(word(v, p, off)),
+    }
+
+    struct Mapped(own: Rights, v: View, p: Linear, arg: Record::Image) {
+        fields: ℕ → Option<u32>,
+        present: arg = Some(fields),
+        mode: Loaded(own, v, p, fields, 24),
+        past: word(v, p, 24) = 7247 → Loaded(own, v, p, fields, 92),
+    }
+
+    struct Input(own: Rights, v: View, p: Linear, arg: Record::Image) {
+        call: Called(own, v),
+        null: p = 0 → arg = None,
+        state: (p = 0 → False) → Mapped(own, v, p, arg),
+    }
+
+    fn cleared(v: View) → u32 {
+        Bits::zext(32, Bits::zext(64, Bits::zext(32, v.gpr.rax) ⊕ Bits::zext(32, v.gpr.rax)))
+    }
+
+    theorem clear(v: View): Some(cleared(v)) = Some(0) { rw(cleared, Bits::cleared(v.gpr.rax)); Refl() }
+
+    namespace Input({ own: Rights }, { v: View }, { p: Linear }, { arg: Record::Image }, g: Input(own, v, p, arg)) {
+        theorem absent(h: zero(p) = true): expected(arg) = Some(cleared(v)) {
+            have e: p = 0 := BitVec::band_self(64, p).symm.trans(BitVec::to_nat_inj(same_sound(h)));
+            rw(g.null(e));
+            clear(v).symm
+        }
+
+        theorem live(h: zero(p) = false): Mapped(own, v, p, arg) {
+            g.state(λ e => {
+                have eq: (p & p) = bv(0, 64) := BitVec::band_self(64, p).trans(e);
+                rw(zero, eq, Compare::same_zero(64)) in h;
+                impossible_tf(h)
+            })
+        }
+    }
+
+    namespace Mapped({ own: Rights }, { v: View }, { p: Linear }, { arg: Record::Image }, s: Mapped(own, v, p, arg)) {
+        theorem other(h: equal(v, p) = false): expected(arg) = Some(cleared(v)) {
+            have ne := Compare::unequal(word(v, p, 24), bv(7247, 32), h);
+            have skip: word(v, p, 24).eq_bit(7247) = false := Decide::bit_of_not(BitVec::eq_decide, ne);
+            rw(clear(v), s.present);
+            by ground(expected, s.mode.here, skip)
+        }
+
+        theorem read(h: equal(v, p) = true): Loaded(own, v, p, s.fields, 92) {
+            s.past(Compare::equal(word(v, p, 24), bv(7247, 32), h))
+        }
+
+        theorem data(h: equal(v, p) = true): expected(arg) = Some(Bits::zext(32, Bits::zext(64, word(v, p, 92)))) {
+            have same := Compare::equal(word(v, p, 24), bv(7247, 32), h);
+            rw(s.present, Bits::low32(word(v, p, 92)));
+            have loaded := s.read(h);
+            by ground(expected, s.mode.here, same, loaded.here)
+        }
+    }
+}

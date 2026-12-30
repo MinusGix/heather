@@ -1,0 +1,72 @@
+// Keep the write mode test in the syntax. Its redundancy follows from
+// short circuiting and the repeated test of the same unmodified field.
+export import self::zlib_layout;
+export import self::observer;
+import self::ordered;
+import std::core::option;
+import std::core::bool;
+import std::tactic::ground;
+
+namespace C::Gzip {
+    fn interface(l: Layouts) → Record::Interface {
+        Record::Interface::mk(b"gzFile", b"gz_statep", b"gzFile_s", l.public.shape, l.state)
+    }
+
+    fn mode_is(x: u32) → Record::Test {
+        Record::Test::equal(Record::Operand::load(24), Record::Operand::literal(x))
+    }
+
+    fn tree → Record::Query {
+        let zero := Record::Query::result(Record::Operand::literal(0));
+        let other := Record::Test::both(Record::Test::neg(mode_is(7247)), Record::Test::neg(mode_is(31153)));
+        let past := Record::Query::result(Record::Operand::load(92));
+        Record::Query::choose(Record::Test::null, zero,
+            Record::Query::choose(other, zero, Record::Query::choose(mode_is(7247), past, zero)))
+    }
+
+    fn expected(arg: Record::Image) → Option<u32> {
+        match arg {
+            None => Some(0),
+            Some(fields) => {
+                let mode <- fields(24);
+                if mode == 7247 { fields(92) } else { Some(0) }
+            },
+        }
+    }
+
+    theorem simplify(arg: Record::Image): tree.run(arg) = expected(arg) {
+        match arg {
+            None => Refl(),
+            Some(fields) => match m: fields(24) {
+                None =>
+                    by ground(tree, mode_is, Record::Query::run, Record::Operand::value, Record::Test::eval, expected, m),
+                Some(x) => match r: x.eq_bit(7247) {
+                    true =>
+                        by ground(tree, mode_is, Record::Query::run, Record::Operand::value, Record::Test::eval, expected, m, r),
+                    false => match w: x.eq_bit(31153) {
+                        true =>
+                            by ground(tree, mode_is, Record::Query::run, Record::Operand::value, Record::Test::eval, expected, m, r, w),
+                        false =>
+                            by ground(tree, mode_is, Record::Query::run, Record::Operand::value, Record::Test::eval, expected, m, r, w),
+                    },
+                },
+            },
+        }
+    }
+
+    struct Definition(m: Model, d: Declarations, probe: List<ℕ>, text: Source::Text) {
+        records: Checked(m, d, probe),
+        body: interface(records.layouts).load(b"gzeof", text) = Some(tree),
+    }
+
+    namespace Definition({ m: Model }, { d: Declarations }, { probe: List<ℕ> }, { text: Source::Text }, defn: Definition(m, d, probe, text)) {
+        fn Reads(arg: Record::Image, x: u32) → Sort {
+            interface(defn.records.layouts).evaluate(b"gzeof", text, arg) = Some(x)
+        }
+
+        theorem reads(arg: Record::Image, x: u32, h: expected(arg) = Some(x)): defn.Reads(arg, x) {
+            rw(Reads, Record::Interface::evaluate, defn.body);
+            simplify(arg).trans(h)
+        }
+    }
+}

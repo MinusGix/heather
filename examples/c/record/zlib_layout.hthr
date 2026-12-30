@@ -1,0 +1,78 @@
+// Check the public header, stream and private state declarations in
+// dependency order. Offsets are never taken from the Clang AST.
+export import self::declaration;
+import std::core::option_result;
+
+namespace C::Gzip {
+    inductive Model {
+        lp64,
+        llp64,
+    }
+
+    // Target assumptions. The Windows header instead spells z_off64_t
+    // as long long. A separate compiler probe checks the resulting layout.
+    fn types(m: Model) → Record::Fields {
+        let wide := match m {
+            lp64 => 8,
+            llp64 => 4,
+        };
+        [(b"Bytef", Record::Kind::integer(1, false)), (b"uInt", Record::Kind::integer(4, false)),
+            (b"uLong", Record::Kind::integer(wide, false)), (b"voidpf", Record::Kind::pointer),
+            (b"alloc_func", Record::Kind::pointer), (b"free_func", Record::Kind::pointer),
+            (b"off64_t", Record::Kind::integer(8, true))]
+    }
+
+    struct Declarations {
+        public: Source::Text,
+        stream: Source::Text,
+        state: Source::Text,
+    }
+
+    struct Layouts {
+        public: Record::Layout,
+        stream: Record::Layout,
+        state: Record::Layout,
+    }
+
+    fn Declarations::compute(d: Declarations, m: Model) → Option<Layouts> {
+        let c := Record::Context::mk(types(m), []);
+        let exposed <- Record::parse(c, Some(b"gzFile_s"), d.public);
+        let stream <- Record::parse(c, Some(b"z_stream_s"), d.stream);
+        let nested := Record::Kind::embedded(b"z_stream_s", stream.shape);
+        let header := Record::Context::mk([(b"z_stream", nested), ..types(m)], [(b"gzFile_s", exposed.shape)]);
+        let state <- Record::parse(header, None, d.state);
+        Some(Layouts::mk(exposed, stream, state))
+    }
+
+    fn measure(l: Record::Layout) → List<ℕ> { [l.shape.size, l.shape.align, ..Record::offsets(l)] }
+
+    fn Layouts::measures(l: Layouts) → List<ℕ> {
+        measure(l.public) ++ (measure(l.stream) ++ measure(l.state))
+    }
+
+    // The handle points at the first member of a live state. This
+    // layout fact alone does not assert that a given pointer is valid.
+    struct Fields(l: Layouts) {
+        first: l.state.starts_with(b"gzFile_s", l.public.shape) = true,
+        mode: l.state.int_offset(b"mode") = Some(24),
+        past: l.state.int_offset(b"past") = Some(92),
+    }
+
+    struct Checked(m: Model, d: Declarations, probe: List<ℕ>) {
+        layouts: Layouts,
+        parsed: d.compute(m) = Some(layouts),
+        agrees: layouts.measures() = probe,
+        offsets: Fields(layouts),
+    }
+
+    fn check(
+        m: Model,
+        d: Declarations,
+        probe: List<ℕ>,
+        parsed: d.compute(m).is_some() = true,
+        agrees: d.compute(m).unwrap(parsed).measures() = probe,
+        offsets: Fields(d.compute(m).unwrap(parsed)),
+    ) → Checked(m, d, probe) {
+        ⟨_, Option::unwrap_is(d.compute(m), parsed), agrees, offsets⟩
+    }
+}

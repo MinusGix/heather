@@ -1,0 +1,85 @@
+// Natural alignment for unpacked structs. A nested struct keeps both
+// its identity and the size of its tail padding. An int and a pointer
+// are different even on targets where they have the same representation.
+export import examples::c::source::expressions;
+import native::c_abi::layout;
+import std::num::nat;
+import std::core::option;
+
+namespace C::Record {
+    struct Shape {
+        size: ℕ,
+        align: ℕ,
+    }
+
+    inductive Kind {
+        integer(bytes: ℕ, signed: Bool),
+        pointer,
+        embedded(name: Source::Text, layout: Shape),
+    }
+
+    fn Kind::shape(k: Kind) → Shape {
+        match k {
+            integer(n, _) => Shape::mk(n, n),
+            pointer => Shape::mk(8, 8),
+            embedded(_, layout) => layout,
+        }
+    }
+
+    struct Member {
+        name: Source::Text,
+        kind: Kind,
+        offset: ℕ,
+    }
+
+    fn Fields → Sort { List<Source::Text × Kind> }
+
+    struct Layout {
+        shape: Shape,
+        members: List<Member>,
+    }
+
+    fn place(fs: Fields, cursor, alignment: ℕ) → Layout {
+        match fs {
+            [] => Layout::mk(Shape::mk(Native::CAbi::align_up(cursor, alignment), alignment), []),
+            [f, ..rest] => {
+                let shape := f.snd.shape();
+                let at := Native::CAbi::align_up(cursor, shape.align);
+                let tail := place(rest, at + shape.size, Nat::max(alignment, shape.align));
+                Layout::mk(tail.shape, [Member::mk(f.fst, f.snd, at), ..tail.members])
+            },
+        }
+    }
+
+    fn layout(fs: Fields) → Layout { place(fs, 0, 1) }
+
+    fn field(ms: List<Member>, name: Source::Text) → Option<Member> {
+        match ms {
+            [] => None,
+            [m, .._] with (rest) => if name == m.name { Some(m) } else { rest },
+        }
+    }
+
+    // Operators in the query language below read signed 32-bit fields.
+    // Distinguish their type from an equal-sized unsigned or nested field.
+    fn Layout::int_offset(l: Layout, id: Source::Text) → Option<ℕ> {
+        let f <- field(l.members, id);
+        match f.kind {
+            integer(n, sign) => if n == 4 && sign { Some(f.offset) } else { None },
+            _ => None,
+        }
+    }
+
+    fn Layout::starts_with(l: Layout, public: Source::Text, s: Shape) → Bool {
+        match l.members {
+            [] => false,
+            [f, .._] => match f.kind {
+                embedded(tag, shape) =>
+                    tag == public && f.offset == 0 && shape.size == s.size && shape.align == s.align,
+                _ => false,
+            },
+        }
+    }
+
+    fn offsets(l: Layout) → List<ℕ> { l.members.map(λ m => m.offset) }
+}

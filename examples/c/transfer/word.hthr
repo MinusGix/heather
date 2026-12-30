@@ -1,0 +1,53 @@
+// Lifting the byte relation to little-endian words of any length.
+// Use only the bytes in the requested interval, even inside a larger
+// record with padding and uninitialized members.
+export import self::layout;
+export import examples::c::store::word;
+import x86::Thread::Bytes;
+import x86::Thread::Pieces;
+import std::core::option;
+
+namespace C::Object::Transfer::Layout({ space: Store::Space }, layout: Layout(space)) {
+    theorem little(
+        mem: Store::Cells, m: Bytewise,
+        repr: layout.Represents(mem, m),
+        p: Store::Address, n, value: ℕ,
+        r: Store::Region(space, p, n, false),
+        read: Store::little(mem, p, n) = Some(value),
+    ): Bits::number(List::map(layout.at(p).span(n), m)) = value {
+        match n generalizing (p, value, r, read) {
+            0 => Option::some_inj(read),
+            k + 1 with (ih) => {
+                let q := Store::offset(p, 1);
+                have ⟨x, head, rest⟩ := Option::bind_split(mem(p),
+                    λ x => Store::little(mem, q, k).map(λ tail => x.to_nat() + 256 * tail), value, read);
+                have ⟨hi, tail, sum⟩ := Option::map_split(Store::little(mem, q, k),
+                    λ tail => x.to_nat() + 256 * tail, value, rest);
+                have live: Live(space, p) := ⟨r.block, r.live, { have room := r.fits; by omega }⟩;
+                have first := repr(p, live, x, head);
+                have later := ih(q, hi, r.part(1, k, by omega), tail);
+                have next: layout.at(q) = layout.at(p) + bv(1, 64) := layout.index(p, 1);
+                rw(next) in later;
+                cong_args(λ (b: Byte) (v: ℕ) => b.to_nat() + 256 * v, first, later).trans(sum)
+            },
+        }
+    }
+
+    theorem int32(
+        mem: Store::Cells, m: Bytewise,
+        repr: layout.Represents(mem, m),
+        p: Store::Address, n, off: ℕ,
+        r: Store::Region(space, p, n, false),
+        x: u32,
+        read: Store::fields(mem, p, n, off) = Some(x),
+    ): m.word(32, 4, layout.at(p) + bv(off, 64)) = x {
+        have ⟨fits, got⟩ := Store::part_of(mem, p, n, off, x, read);
+        let q := Store::offset(p, off);
+        have ⟨v, bytes, equal⟩ := Option::map_split(Store::little(mem, q, 4),
+            λ a => BitVec::of_nat(a), x, got);
+        have same := layout.little(mem, m, repr, q, 4, v, r.part(off, 4, fits), bytes);
+        have address: layout.at(q) = layout.at(p) + bv(off, 64) := layout.index(p, off);
+        rw(address) in same;
+        cong_fn(λ a => BitVec::of_nat(a, n := 32), same).trans(equal)
+    }
+}

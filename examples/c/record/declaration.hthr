@@ -1,0 +1,77 @@
+// Read the complete declaration, including fields that are never loaded.
+// The caller supplies in-scope tags and typedefs. No packed records,
+// bit-fields, anonymous fields or compiler attributes are accepted.
+export import self::layout;
+import examples::c::source::bindings;
+import std::core::option;
+
+namespace C::Record {
+    struct Context {
+        typedefs: Fields,
+        tags: List<Source::Text × Shape>,
+    }
+
+    fn lookup<A>(xs: List<Source::Text × A>, key: Source::Text) → Option<A> {
+        match xs {
+            [] => None,
+            [x, .._] with (rest) => if x.fst == key { Some(x.snd) } else { rest },
+        }
+    }
+
+    fn read<A>(p: Parser<Source::Text, A>, input: Source::Text) → Option<A> {
+        match Source::tokens.whole(input) {
+            Err(_) => None,
+            Ok(words) => match p.whole(words) {
+                Err(_) => None,
+                Ok(value) => Some(value),
+            },
+        }
+    }
+
+    fn field_type(c: Context) → Parser<Source::Text, Option<Kind>> {
+        let tag := Source::symbol(b"struct").then(Source::name([])).map(λ id =>
+            lookup(c.tags, id).map(Kind::embedded(id)));
+        let i64 := Source::symbol(b"long").then(Source::symbol(b"long")).map(λ _ => Kind::integer(8, true));
+        let i32 := Source::symbol(b"int").map(λ _ => Kind::integer(4, true));
+        let i8 := Source::symbol(b"char").map(λ _ => Kind::integer(1, true));
+        let unsigned := Source::symbol(b"unsigned").then(Source::symbol(b"char").optional()).map(λ byte =>
+            Kind::integer(if byte.is_some() { 1 } else { 4 }, false));
+        let alias := Parser::recognize(lookup(c.typedefs), "a typedef");
+        // An incomplete tag is allowed behind a pointer.
+        let kind <- tag.or(i64.or(i32).or(i8).or(unsigned).or(alias).map(Some));
+        let pointer <- Source::symbol(b"*").optional();
+        Parser::pure(if pointer.is_some() { Some(Kind::pointer) } else { kind })
+    }
+
+    fn member(c: Context) → Parser<Source::Text, Option<Source::Text × Kind>> {
+        let k <- field_type(c);
+        let id <- Source::name([]).before(Source::symbol(b";"));
+        Parser::pure(k.map(λ t => (id, t)))
+    }
+
+    fn members(fs: List<Option<Source::Text × Kind>>) → Option<Fields> {
+        match fs {
+            [] => Some([]),
+            [a, .._] with (tail) => {
+                let head <- a;
+                let rest <- tail;
+                Some([head, ..rest])
+            },
+        }
+    }
+
+    fn declaration(c: Context, tag: Option<Source::Text>) → Parser<Source::Text, List<Option<Source::Text × Kind>>> {
+        let _ <- Source::symbol(b"struct");
+        let spelling: Parser<Source::Text, Source::Text> := match tag {
+            None => Parser::pure(([]: Source::Text)),
+            Some(id) => Source::symbol(id),
+        };
+        spelling.then(Source::symbol(b"{")).then(member(c).some()).before(Source::symbol(b"}"))
+    }
+
+    fn parse(c: Context, tag: Option<Source::Text>, text: Source::Text) → Option<Layout> {
+        let fs <- read(declaration(c, tag), text).bind(members);
+        <- Option::guard(Source::distinct(fs.map(λ f => f.fst)));
+        Some(layout(fs))
+    }
+}

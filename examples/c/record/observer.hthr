@@ -1,0 +1,33 @@
+// A declaration of the private pointer, early returns, initialization
+// by a cast of the handle, then guarded returns. All identifiers are
+// checked, including those on paths that never execute.
+export import self::query;
+import examples::c::source::bindings;
+import std::core::option;
+
+namespace C::Record {
+    fn observer(i: Interface, name: Source::Text) → Parser<Source::Text, Option<Query>> {
+        let _ <- Source::symbol(b"int").then(Source::symbol(name));
+        let arg <- Source::grouped(Source::symbol(i.handle).then(Source::name([])));
+        let _ <- Source::symbol(b"{");
+        let local <- Source::symbol(i.private).then(Source::name([])).before(Source::symbol(b";"));
+        let early <- guard(Scope::mk(arg, local, None)).many();
+        let _ <- Source::symbol(local).then(Source::symbol(b"="));
+        let _ <- Source::grouped(Source::symbol(i.private)).then(Source::symbol(arg)).before(Source::symbol(b";"));
+        let env := Scope::mk(arg, local, Some(i.layout));
+        let more <- guard(env).many();
+        let end <- returning(env).before(Source::symbol(b"}"));
+        let names := [i.handle, i.private, name, arg, local];
+        Parser::pure(if Source::distinct(names) { Some(cascade(early, cascade(more, end))) } else { None })
+    }
+
+    fn Interface::load(i: Interface, name, text: Source::Text) → Option<Query> {
+        <- Option::guard(i.layout.starts_with(i.tag, i.header));
+        let q <- read(observer(i, name), text);
+        q
+    }
+
+    fn Interface::evaluate(i: Interface, name, text: Source::Text, arg: Image) → Option<u32> {
+        i.load(name, text).bind(λ q => q.run(arg))
+    }
+}

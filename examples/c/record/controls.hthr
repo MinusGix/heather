@@ -1,0 +1,75 @@
+// Exercise the record grammar outside zlib. A valid type with the
+// same size as int is insufficient. Unused branches are checked too.
+import self::observer;
+import std::core::option;
+
+namespace C::Record::Control {
+    fn header → Shape { Shape::mk(8, 8) }
+
+    fn example → Fields {
+        [(b"x", Kind::embedded(b"head", header)), (b"a", Kind::integer(4, true)),
+            (b"b", Kind::integer(4, false))]
+    }
+
+    fn view(fs: Fields) → Interface { Interface::mk(b"Handle", b"State", b"head", header, layout(fs)) }
+
+    fn sample → Source::Text {
+        b"int get(Handle p){ State s; if(p==((void*)0)) return 1; s=(State)p; return s->a; }"
+    }
+
+    theorem null: view(example).evaluate(b"get", sample, None) = Some(1) { Refl() }
+
+    theorem signed: view(example).evaluate(b"get", sample, Some(λ k => if k == 8 { Some(4294967295) } else { None })) =
+        Some(4294967295)
+    {
+        Refl()
+    }
+
+    theorem uninitialized: view(example).evaluate(b"get", sample, Some(λ _ => None)) = None { Refl() }
+
+    theorem wrong_prefix:
+        view([(b"a", Kind::integer(4, true)), (b"x", Kind::embedded(b"head", header))]).load(b"get", sample) = None
+    {
+        Refl()
+    }
+
+    theorem unsigned: view(example).load(b"get",
+        b"int get(Handle p){ State s; s=(State)p; return s->b; }") = None
+    {
+        Refl()
+    }
+
+    theorem missing: view(example).load(b"get",
+        b"int get(Handle p){ State s; s=(State)p; return 1==1 ? 1 : s->c; }") = None
+    {
+        Refl()
+    }
+
+    theorem premature: view(example).load(b"get",
+        b"int get(Handle p){ State s; if(s->a==0) return 1; s=(State)p; return 0; }") = None
+    {
+        Refl()
+    }
+
+    theorem other_pointer: view(example).load(b"get",
+        b"int get(Handle p){ State s; s=(State)q; return s->a; }") = None
+    {
+        Refl()
+    }
+
+    theorem alias: view(example).load(b"get",
+        b"int get(Handle p){ State s; s=(Other)p; return s->a; }") = None
+    {
+        Refl()
+    }
+
+    theorem too_wide: view(example).load(b"get",
+        b"int get(Handle p){ State s; s=(State)p; return s->a == 2147483648 ? 0 : 1; }") = None
+    {
+        Refl()
+    }
+
+    theorem packed: parse(Context::mk([], []), None, b"struct { int a; } __attribute__((packed))") = None { Refl() }
+
+    theorem duplicate: parse(Context::mk([], []), None, b"struct { int a; int a; }") = None { Refl() }
+}

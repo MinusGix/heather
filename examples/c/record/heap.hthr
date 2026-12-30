@@ -1,0 +1,85 @@
+// Derive the field view from the same byte heap used for mutable
+// programs. A caller supplies a live state, with a pointer to its first
+// member. An independent public header does not have enough extent.
+export import self::file;
+export import examples::c::transfer::word;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Gzip {
+    fn image(mem: Store::Cells, a: Store::Address, l: Layouts) → Record::Image {
+        Some(Store::fields(mem, a, l.state.shape.size))
+    }
+
+    struct State(space: Store::Space, mem: Store::Cells, a: Store::Address, l: Layouts) {
+        storage: Store::Region(space, a, l.state.shape.size, false),
+        mode: u32,
+        initialized: Store::fields(mem, a, l.state.shape.size, 24) = Some(mode),
+        past: mode = 7247 → ∃ y: u32, Store::fields(mem, a, l.state.shape.size, 92) = Some(y),
+    }
+
+    // The representation assumption relates only single bytes. Word
+    // equality, and the condition for demanding a second word, follow.
+    struct At(
+        space: Store::Space, mem: Store::Cells, a: Store::Address, l: Layouts, own: Rights, v: View, p: Linear,
+    ) {
+        state: State(space, mem, a, l),
+        layout: Object::Transfer::Layout(space),
+        bytes: layout.Represents(mem, v.mem),
+        handle: layout.at(a) = p,
+        nonnull: p ≠ 0,
+        aligned: p.to_nat() % l.state.shape.align = 0,
+        extent: p.to_nat() + l.state.shape.size <= 2 ^ 64,
+        mode: own.Reads(Range::mk(p + bv(24, 64), 4)),
+        past: state.mode = 7247 → own.Reads(Range::mk(p + bv(92, 64), 4)),
+    }
+
+    theorem mapped(
+        { space: Store::Space }, { mem: Store::Cells }, { a: Store::Address }, { l: Layouts }, { own: Rights },
+        { v: View }, { p: Linear },
+        at: At(space, mem, a, l, own, v, p),
+    ): Mapped(own, v, p, image(mem, a, l)) {
+        let s := at.state;
+        let n := l.state.shape.size;
+        have field: (off: ℕ) → (x: u32) → Store::fields(mem, a, n, off) = Some(x) → word(v, p, off) = x :=
+            λ off x h => cong_fn(λ q => word(v, q, off), at.handle.symm).trans(
+                at.layout.int32(mem, v.mem, at.bytes, a, n, off, s.storage, x, h)
+            );
+        have mode := field(24, s.mode, s.initialized);
+        ⟨Store::fields(mem, a, n), Refl(), ⟨at.mode, by rw(mode, s.initialized)⟩, λ read => {
+            have eq := mode.symm.trans(read);
+            have ⟨y, initialized⟩ := s.past(eq);
+            have loaded := field(92, y, initialized);
+            ⟨at.past(eq), by rw(loaded, initialized)⟩
+        }⟩
+    }
+
+    namespace Certificate(
+        { file: List<Byte> }, { cc: ZObject::Compiler }, { d: Declarations },
+        { probe: List<ℕ> }, { text: Source::Text }, proof: Certificate(file, cc, d, probe, text),
+    ) {
+        theorem from_heap(
+            own: Rights,
+            sound: Rights::Sound(own),
+            v: View,
+            loaded: own.Holds(v.rip, code(cc).bytes()),
+            call: Called(own, v),
+            space: Store::Space, mem: Store::Cells, a: Store::Address,
+            at: At(space, mem, a, proof.defn.records.layouts, own, v, cc.target().pointer(v)),
+        ): Eventually(own, ResultOfCall(proof.defn, v, image(mem, a, proof.defn.records.layouts)), v) {
+            proof.correct(own, sound, v, loaded, _, ⟨call,
+                λ eq => false_elim(at.nonnull(eq)), λ _ => mapped(at)⟩)
+        }
+
+        theorem null(
+            own: Rights,
+            sound: Rights::Sound(own),
+            v: View,
+            loaded: own.Holds(v.rip, code(cc).bytes()),
+            call: Called(own, v),
+            empty: cc.target().pointer(v) = 0,
+        ): Eventually(own, ResultOfCall(proof.defn, v, None), v) {
+            proof.correct(own, sound, v, loaded, None, ⟨call, λ _ => Refl(), λ nn => false_elim(nn(empty))⟩)
+        }
+    }
+}

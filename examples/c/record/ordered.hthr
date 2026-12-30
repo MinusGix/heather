@@ -1,0 +1,49 @@
+// Every computed interval starts beyond the preceding interval, fits
+// inside the result and has the alignment of its type. The record can
+// itself be used as the element of an array, including its tail padding.
+export import self::layout;
+import native::c_abi::layout;
+import std::num::nat;
+
+namespace C::Record {
+    fn Ordered(ms: List<Member>, total: ℕ) → ℕ → Sort {
+        match ms {
+            [] => λ lo => lo <= total,
+            [m, .._] with (tail) => λ lo =>
+                lo <= m.offset
+                    ∧ (0 < m.kind.shape().align → m.offset % m.kind.shape().align = 0)
+                    ∧ m.offset + m.kind.shape().size <= total
+                    ∧ tail(m.offset + m.kind.shape().size),
+        }
+    }
+
+    struct Fits(l: Layout, lo, alignment: ℕ) {
+        inside: lo <= l.shape.size,
+        order: Ordered(l.members, l.shape.size, lo),
+        covers: alignment <= l.shape.align,
+        stride: l.shape.size % l.shape.align = 0,
+    }
+
+    theorem placed(fs: Fields, lo, a: ℕ, positive: 0 < a): Fits(place(fs, lo, a), lo, a) {
+        match fs generalizing (lo, a, positive) {
+            [] => {
+                have le := Native::CAbi::align_up_ge(lo, a);
+                ⟨le, le, le_refl(a), Native::CAbi::align_up_multiple(lo, a, positive)⟩
+            },
+            [f, ..rest] with (ih) => {
+                let s := f.snd.shape();
+                let at := Native::CAbi::align_up(lo, s.align);
+                let next := Nat::max(a, s.align);
+                have inc: a <= next := le_max_l(a, s.align);
+                have later := ih(at + s.size, next, by omega);
+                have begin := Native::CAbi::align_up_ge(lo, s.align);
+                have stop: lo <= at + s.size := le_trans(begin, by omega);
+                ⟨le_trans(stop, later.inside),
+                    ⟨begin, Native::CAbi::align_up_multiple(lo, s.align), later.inside, later.order⟩,
+                    le_trans(inc, later.covers), later.stride⟩
+            },
+        }
+    }
+
+    theorem ordered(fs: Fields): Fits(layout(fs), 0, 1) { placed(fs, 0, 1, by omega) }
+}

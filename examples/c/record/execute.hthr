@@ -1,0 +1,76 @@
+// At a null argument no object permission is consumed. At a non-null
+// argument the first branch demands a mode word. Only its equal arm
+// demands a past word. Return the low 32 bits, as required by both ABIs.
+export import self::input;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Gzip {
+    struct Returned(v: View, arg: Record::Image, w: View) {
+        back: HasReturned(v, w),
+        result: expected(arg) = Some(Bits::zext(32, w.gpr.rax)),
+        memory: w.mem = v.mem,
+        vectors: w.vec = v.vec,
+        registers: w.gpr = v.gpr with { rax = w.gpr.rax, rsp = w.gpr.rsp },
+    }
+
+    fn exit(v: View, a: u64, f: Flags) → View {
+        v with { rip = v.returnTo(), flags = f, gpr = v.gpr with { rax = a, rsp = v.gpr.rsp + bv(8, 64) } }
+    }
+
+    theorem finish(
+        v: View, arg: Record::Image, a: u64, f: Flags,
+        up: f.df = false,
+        h: expected(arg) = Some(Bits::zext(32, a)),
+    ): Returned(v, arg, exit(v, a, f)) {
+        ⟨HasReturned::mk(Refl(), Refl(), Refl(), Refl(), up), h, Refl(), Refl(), Refl()⟩
+    }
+
+    theorem execute(
+        { own: Rights }, cc: ZObject::Compiler, v: View, arg: Record::Image,
+        p: Program(own, v.rip, code(cc)),
+        g: Input(own, v, cc.target().pointer(v), arg),
+    ): Eventually(own, Returned(v, arg), v) {
+        let post := Returned(v, arg);
+        let start := Linear::plus_zero(v.rip).symm;
+        let stack := Rights::reading(v.gpr.rsp, 8, g.call.readable);
+        match cc {
+            gnu => Program::run(own := own, base := v.rip, lines := code(ZObject::Compiler::gnu),
+                p, [], post, 0, v, start, λ us => (
+                    λ null => (stack, (g.call.lands, finish(v, arg, _, _, g.call.up, g.absent(null)))),
+                    λ ptr => {
+                        have s := g.live(ptr);
+                        (Rights::reading(v.gpr.rdi + bv(24, 64), 4, s.mode.reads), (
+                            λ read => (Rights::reading(v.gpr.rdi + bv(92, 64), 4, s.read(read).reads),
+                                (stack, (g.call.lands, finish(v, arg, _, _, g.call.up, s.data(read))))),
+                            λ other => (stack, (g.call.lands, finish(v, arg, _, _, g.call.up, s.other(other)))),
+                        ))
+                    },
+                )),
+            llvm => Program::run(own := own, base := v.rip, lines := code(ZObject::Compiler::llvm),
+                p, [], post, 0, v, start, λ us => (
+                    λ null => (stack, (g.call.lands, finish(v, arg, _, _, g.call.up, g.absent(null)))),
+                    λ ptr => {
+                        have s := g.live(ptr);
+                        (Rights::reading(v.gpr.rdi + bv(24, 64), 4, s.mode.reads), (
+                            λ other => (stack, (g.call.lands, finish(v, arg, _, _, g.call.up, s.other(Compare::negated(_, true, other))))),
+                            λ read => (Rights::reading(v.gpr.rdi + bv(92, 64), 4, s.read(Compare::negated(_, false, read)).reads),
+                                (stack, (g.call.lands, finish(v, arg, _, _, g.call.up, s.data(Compare::negated(_, false, read)))))),
+                        ))
+                    },
+                )),
+            mingw => Program::run(own := own, base := v.rip, lines := code(ZObject::Compiler::mingw),
+                p, [], post, 0, v, start, λ us => (
+                    λ null => (stack, (g.call.lands, finish(v, arg, _, _, g.call.up, g.absent(null)))),
+                    λ ptr => {
+                        have s := g.live(ptr);
+                        (Rights::reading(v.gpr.rcx + bv(24, 64), 4, s.mode.reads), (
+                            λ read => (Rights::reading(v.gpr.rcx + bv(92, 64), 4, s.read(read).reads),
+                                (stack, (g.call.lands, finish(v, arg, _, _, g.call.up, s.data(read))))),
+                            λ other => (stack, (g.call.lands, finish(v, arg, _, _, g.call.up, s.other(other)))),
+                        ))
+                    },
+                )),
+        }
+    }
+}
