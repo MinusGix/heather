@@ -1,0 +1,98 @@
+// Retain the sign through a narrowing or widening, and reflect tests
+// of rank through a widening. An infinity is past every finite code.
+import self::cast_order;
+
+namespace FloatCast {
+    fn cast(G: Format, x: Float(G), F: Format, h: Regular(F)) → Float(F) {
+        Float::convert(G, x, F, NearestEven, nan_of_inf(F.specials, h.inf))
+    }
+
+    theorem cast_inf(
+        G: Format, s: Bool, h: Bool::IsTrue(has_inf(G.specials)), F: Format, ok: Regular(F),
+    ): cast(G, Inf(s, h), F, ok) = Inf(s, ok.inf) {
+        rw(cast, Float::convert, div_by_zero);
+        match ftruth_dec(has_inf(F.specials)) {
+            Inl(p) => { rw(ftruth_unique(_, p, ok.inf)); Refl() },
+            Inr(no) => false_elim(no(ok.inf)),
+        }
+    }
+
+    theorem signed_cast(
+        G: Format, x: Float(G), F: Format, h: Regular(F), s: Bool,
+        sg: SignIs(G, x, s),
+    ): SignIs(F, cast(G, x, F, h), s) {
+        match x {
+            NaN(_) => false_elim(sg),
+            Inf(b, yes) => { rw(cast_inf); sg },
+            FFin(g) => {
+                have eq: g.sign = s := sg;
+                rw(-eq);
+                sign(G, g, F)
+            },
+        }
+    }
+
+    theorem cast_expand(G: Format, g: Finite(G), F: Format, w: Wide(G, F)):
+        cast(G, FFin(g), F, w.regular) = FFin(expand(G, g, F, w))
+    {
+        expanded(G, g, F, w)
+    }
+
+    theorem lift_test(G: Format, g: Finite(G), y: Float(G), F: Format, w: Wide(G, F), p: Sort):
+        Past(FloatIndex::slot(G, g), rank(G, y), p)
+            ↔ Past(FloatIndex::slot(F, expand(G, g, F, w)), rank(F, cast(G, y, F, w.regular)), p)
+    {
+        match y {
+            FFin(a) => { rw(cast_expand); wide_test(G, g, a, F, w, p) },
+            Inf(s, ok) => {
+                rw(cast_inf);
+                ⟨λ _ => Inl(FloatIndex::bounded(F, _)), λ _ => Inl(FloatIndex::bounded(G, _))⟩
+            },
+            NaN(_) => ⟨λ _ => Inl(FloatIndex::bounded(F, _)), λ _ => Inl(FloatIndex::bounded(G, _))⟩,
+        }
+    }
+
+    theorem lift_strict(
+        G: Format, x, y: Float(G), F: Format, w: Wide(G, F),
+        lt: rank(G, x) < rank(G, y),
+    ): rank(F, cast(G, x, F, w.regular)) < rank(F, cast(G, y, F, w.regular)) {
+        match x {
+            FFin(g) => {
+                have hit := lift_test(G, g, y, F, w, Empty).mp(Inl(lt));
+                rw(cast_expand);
+                match hit {
+                    Inl(good) => good,
+                    Inr(no) => false_elim(no.right),
+                }
+            },
+            _ => {
+                have high: FloatIndex::end(G) < rank(G, y) := lt;
+                have ybound := bound(G, y);
+                false_elim(by omega)
+            },
+        }
+    }
+
+    theorem reflect(
+        G: Format, x, y: Float(G), F: Format, w: Wide(G, F), s: Bool,
+        a: SignIs(G, x, s),
+        b: SignIs(G, y, s),
+    ): cast(G, x, F, w.regular) = cast(G, y, F, w.regular) ↔ rank(G, x) = rank(G, y) {
+        ⟨
+            λ eq => match lt_trichotomy(rank(G, x), rank(G, y)) {
+                Inl(lt) => {
+                    have h := lift_strict(G, x, y, F, w, lt);
+                    rw(eq) in h;
+                    false_elim(lt_irrefl(_, h))
+                },
+                Inr(Inl(e)) => e,
+                Inr(Inr(lt)) => {
+                    have h := lift_strict(G, y, x, F, w, lt);
+                    rw(eq) in h;
+                    false_elim(lt_irrefl(_, h))
+                },
+            },
+            λ eq => { rw(injective(G, x, y, s, a, b, eq)); Refl() },
+        ⟩
+    }
+}

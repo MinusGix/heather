@@ -1,0 +1,94 @@
+// Order the magnitudes including infinity. The sign premise rules out
+// NaN and distinguishes the two zero inputs at rank zero.
+import self::float_zero;
+import self::float_encoding;
+
+namespace FloatCast {
+    fn rank(F: Format, x: Float(F)) → ℕ {
+        match x {
+            FFin(a) => FloatIndex::slot(F, a),
+            _ => FloatIndex::end(F),
+        }
+    }
+
+    theorem bound(F: Format, x: Float(F)): rank(F, x) <= FloatIndex::end(F) {
+        match x {
+            FFin(a) => { have h := FloatIndex::bounded(F, a); by omega },
+            _ => le_refl(_),
+        }
+    }
+
+    priv theorem signs(a, b, s: Bool, x: a = s, y: b = s): a = b { x.trans(y.symm) }
+
+    theorem injective(
+        F: Format, x, y: Float(F), s: Bool,
+        sx: SignIs(F, x, s),
+        sy: SignIs(F, y, s),
+        equal: rank(F, x) = rank(F, y),
+    ): x = y {
+        match (x, y) {
+            (FFin(a), FFin(b)) => cong_fn(FFin, FloatIndex::same(F, a, b, signs(a.sign, b.sign, s, sx, sy), equal)),
+            (Inf(p, h), Inf(q, k)) => {
+                have e: p = q := signs(p, q, s, sx, sy);
+                rw(e, ftruth_unique(_, h, k));
+                Refl()
+            },
+            (FFin(a), Inf(_, _)) => {
+                have b := FloatIndex::bounded(F, a);
+                have bad: FloatIndex::slot(F, a) = FloatIndex::end(F) := equal;
+                rw(bad) in b;
+                false_elim(lt_irrefl(_, b))
+            },
+            (Inf(_, _), FFin(a)) => {
+                have b := FloatIndex::bounded(F, a);
+                have bad: FloatIndex::slot(F, a) = FloatIndex::end(F) := equal.symm;
+                rw(bad) in b;
+                false_elim(lt_irrefl(_, b))
+            },
+            (NaN(_), _) => false_elim(sx),
+            (_, NaN(_)) => false_elim(sy),
+        }
+    }
+
+    theorem neg(F: Format, x: Float(F)): rank(F, Float::neg(F, x)) = rank(F, x) {
+        match x {
+            _ => Refl(),
+        }
+    }
+
+    priv theorem signed(G: Format, s: Bool, m: ℕ, e: ℤ):
+        Round::exact(G, NearestEven, Dyadic::mk(Int::of_sign(s, m), e), s) =
+        round_at(G, NearestEven, s, m, e, false)
+    {
+        match (s, m) {
+            _ => Refl(),
+        }
+    }
+
+    theorem at(F: Format, f: Finite(F), G: Format):
+        Finite::convert(F, f, G, NearestEven) = round_at(G, NearestEven, f.sign, f.mag, fq(F, f), false)
+    {
+        signed(G, f.sign, f.mag, fq(F, f))
+    }
+
+    theorem sign(F: Format, f: Finite(F), G: Format): SignIs(G, Finite::convert(F, f, G, NearestEven), f.sign) {
+        rw(at);
+        Round::at_sign(G, NearestEven, _, _, _, false)
+    }
+
+    priv theorem magnitude(F: Format, s: Bool, m: ℕ, e: ℤ):
+        rank(F, round_at(F, NearestEven, s, m, e, false)) = rank(F, round_mag(F, NearestEven, m, e, false))
+    {
+        match s {
+            false => Refl(),
+            true => neg(F, _),
+        }
+    }
+
+    theorem index(F: Format, f: Finite(F), G: Format):
+        rank(G, Finite::convert(F, f, G, NearestEven)) = rank(G, round_mag(G, NearestEven, f.mag, fq(F, f), false))
+    {
+        rw(at);
+        magnitude(G, _, _, _)
+    }
+}

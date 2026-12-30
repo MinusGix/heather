@@ -1,0 +1,29 @@
+// Binary16 and binary32 gaps, including each overflow gap, have
+// exact midpoint representations in each wider IEEE format below.
+import self::cast_padding;
+
+namespace FloatCast {
+    fn half → Regular(binary16) { Regular::mk(Refl(), (), by omega) }
+
+    fn single → Regular(binary32) { Regular::mk(Refl(), (), by omega) }
+
+    fn double → Regular(binary64) { Regular::mk(Refl(), (), by omega) }
+
+    fn half_to_single → Wide(binary16, binary32) { Wide::mk(101, by omega, Refl(), by omega, single) }
+
+    fn half_to_double → Wide(binary16, binary64) { Wide::mk(997, by omega, Refl(), by omega, double) }
+
+    fn single_to_double → Wide(binary32, binary64) { Wide::mk(872, by omega, Refl(), by omega, double) }
+
+    theorem boundary(
+        G: Format, g: Finite(G),
+        h: Regular(G),
+        F: Format, x: Finite(F), w: Wide(G, F),
+        positive: 0 < w.extra,
+    ):
+        FloatIndex::slot(G, g) < rank(G, Finite::convert(F, x, G, NearestEven))
+            ↔ Past(FloatIndex::slot(F, center(G, g, F, w)), FloatIndex::slot(F, x), Nat::Odd(g.mag))
+    {
+        cross(F, x, _, G, g, _, h, midpoint(G, g, F, w, positive))
+    }
+}

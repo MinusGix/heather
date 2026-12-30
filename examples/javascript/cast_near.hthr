@@ -1,0 +1,73 @@
+// The final rounding decision adds at most one rank. Only a tie
+// with an odd lower significand is rounded up in the absence of a tail.
+import self::cast_step;
+
+namespace FloatCast {
+    fn bump(k, bit: ℕ, st: Bool) → ℕ {
+        match bit {
+            0 => 0,
+            _ + 1 => match st {
+                true => 1,
+                false => if Nat::low_bit(k) == 0 { 0 } else { 1 },
+            },
+        }
+    }
+
+    theorem one(k, bit: ℕ, st: Bool): bump(k, bit, st) <= 1 {
+        match (bit, st) {
+            (0, _) => fzero_le(_),
+            (_ + 1, true) => le_refl(_),
+            (_ + 1, false) => { rw(bump); if h: Nat::low_bit(k) = 0 { fzero_le(_) } else { le_refl(_) } },
+        }
+    }
+
+    priv theorem parity(F: Format, f: Finite(F), prec: 0 < F.frac): lsb(F, f.mag, f.bexp) = f.mag {
+        match lsb_cases(F.frac, f.mag, f.bexp) {
+            Inl(z) => { have eq := z.left; false_elim(by omega) },
+            Inr(h) => h.right,
+        }
+    }
+
+    priv theorem add_step(F: Format, f: Finite(F), full: F.cut = 0, inf: Bool::IsTrue(has_inf(F.specials))):
+        rank(F, step_up(F, f, float_after(F, f.mag, f.bexp))) = FloatIndex::slot(F, f) + 1
+    {
+        rw(step(F, f, full, inf));
+        by omega
+    }
+
+    theorem near(
+        F: Format, f: Finite(F), bit: ℕ, st: Bool,
+        full: F.cut = 0, inf: Bool::IsTrue(has_inf(F.specials)), prec: 0 < F.frac,
+    ): rank(F, near_cell(F, f, float_after(F, f.mag, f.bexp), bit, st, true)) =
+        FloatIndex::slot(F, f) + bump(f.mag, bit, st)
+    {
+        match (bit, st) {
+            (0, _) => { rw(bump, plus_zero_right); Refl() },
+            (_ + 1, true) => add_step(F, f, full, inf),
+            (_ + 1, false) => {
+                rw(near_cell, tie_cell, parity(F, f, prec), bump);
+                if h: Nat::low_bit(f.mag) = 0 { rw(plus_zero_right); Refl() } else { add_step(F, f, full, inf) }
+            },
+        }
+    }
+
+    theorem cell(
+        F: Format, b, n: ℕ, st: Bool,
+        full: F.cut = 0, inf: Bool::IsTrue(has_inf(F.specials)), prec: 0 < F.frac,
+        ok: Bool::IsTrue(canonical(F, n.half(), b)),
+    ): rank(F, round_cell(F, NearestEven, b, n, st)) =
+        b * fhalf(F) + n.half() + bump(n.half(), Nat::low_bit(n), st)
+    {
+        rw(round_cell, float_at, checked(F, _, _, ok));
+        near(F, Finite::mk(false, n.half(), b, ok), _, st, full, inf, prec)
+    }
+
+    theorem past(
+        F: Format, b, n: ℕ, st: Bool,
+        inf: Bool::IsTrue(has_inf(F.specials)),
+        high: F.span < b,
+    ): rank(F, round_cell(F, NearestEven, b, n, st)) = FloatIndex::end(F) {
+        rw(round_cell, float_at, outside(F, _, _, high));
+        overflow(F, _, inf)
+    }
+}

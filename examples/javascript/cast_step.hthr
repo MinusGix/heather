@@ -1,0 +1,94 @@
+// In a full format, a carry advances one rank even at a change
+// of binade and at the last finite value.
+import self::cast_index;
+
+namespace FloatCast {
+    theorem fits(
+        F: Format, k, b: ℕ,
+        full: F.cut = 0,
+        high: k < ftop(F),
+        room: b <= F.span,
+        low: b = 0 ∨ fhalf(F) <= k,
+    ): Bool::IsTrue(canonical(F, k, b)) {
+        have ok: Bool::IsTrue(Nat::eq_bool(b, 0) || Nat::le_bool(fhalf(F), k)) := match low {
+            Inl(zero) => { rw(zero); Triv },
+            Inr(enough) => for_r(_, _, Bool::is_true_of_eq(_, leb_true(enough))),
+        };
+        have below: k <= max_mag(F) := { rw(max_mag, full); by omega };
+        canonical_intro(F, k, b, high, room, ok, below)
+    }
+
+    theorem checked(F: Format, k, b: ℕ, ok: Bool::IsTrue(canonical(F, k, b))):
+        finite_checked(F, false, k, b) = Some(Finite::mk(false, k, b, ok))
+    {
+        rw(finite_checked);
+        match ftruth_dec(canonical(F, k, b)) {
+            Inl(p) => cong_fn(Some, finite_ext(F, Finite::mk(false, k, b, p),
+                Finite::mk(false, k, b, ok), Refl(), Refl(), Refl())),
+            Inr(no) => false_elim(no(ok)),
+        }
+    }
+
+    theorem outside(F: Format, k, b: ℕ, past: F.span < b): finite_checked(F, false, k, b) = None {
+        rw(finite_checked);
+        match ftruth_dec(canonical(F, k, b)) {
+            Inl(p) => { have ok := canonical_elim(F, k, b, p).right.left; false_elim(by omega) },
+            Inr(_) => Refl(),
+        }
+    }
+
+    theorem overflow(
+        F: Format, f: Finite(F),
+        inf: Bool::IsTrue(has_inf(F.specials)),
+    ): rank(F, overflow_up(F, f)) = FloatIndex::end(F) {
+        rw(overflow_up);
+        match ftruth_dec(has_inf(F.specials)) {
+            Inl(_) => Refl(),
+            Inr(no) => false_elim(no(inf)),
+        }
+    }
+
+    priv theorem carry(
+        F: Format, f: Finite(F),
+        full: F.cut = 0, inf: Bool::IsTrue(has_inf(F.specials)),
+        top: Succ(f.mag) = ftop(F),
+    ): rank(F, step_up(F, f, finite_checked(F, false, fhalf(F), Succ(f.bexp)))) = Succ(FloatIndex::slot(F, f)) {
+        have double := top_double(F);
+        have positive := fhalf_pos(F);
+        have ok := canonical_elim(F, f.mag, f.bexp, f.ok).right.left;
+        if h: Succ(f.bexp) <= F.span {
+            have c := fits(F, fhalf(F), Succ(f.bexp), full, by omega, h, Inr(le_refl(_)));
+            rw(checked(F, _, _, c));
+            have goal: Succ(f.bexp) * fhalf(F) + fhalf(F) = Succ(f.bexp * fhalf(F) + f.mag) := {
+                rw(mul_succ_left);
+                by omega
+            };
+            goal
+        } else {
+            have past: F.span < Succ(f.bexp) := by omega;
+            have eq: F.span = f.bexp := by omega;
+            rw(outside(F, _, _, past), step_up, overflow(F, f, inf), FloatIndex::end, FloatIndex::slot, eq,
+                add_mul_distr, mul_succ_left(1, _), mul_left_one);
+            by omega
+        }
+    }
+
+    theorem step(F: Format, f: Finite(F), full: F.cut = 0, inf: Bool::IsTrue(has_inf(F.specials))):
+        rank(F, step_up(F, f, float_after(F, f.mag, f.bexp))) = Succ(FloatIndex::slot(F, f))
+    {
+        rw(float_after);
+        if h: Succ(f.mag) = ftop(F) {
+            carry(F, f, full, inf, h)
+        } else {
+            have ⟨high, room, low, _⟩ := canonical_elim(F, f.mag, f.bexp, f.ok);
+            have next: f.bexp = 0 ∨ fhalf(F) <= Succ(f.mag) := match low {
+                Inl(z) => Inl(z),
+                Inr(m) => Inr(le_succ_r(_, _, m)),
+            };
+            have c := fits(F, Succ(f.mag), f.bexp, full, by omega, room, next);
+            rw(checked(F, _, _, c), FloatIndex::slot);
+            have goal: f.bexp * fhalf(F) + Succ(f.mag) = Succ(f.bexp * fhalf(F) + f.mag) := by omega;
+            goal
+        }
+    }
+}

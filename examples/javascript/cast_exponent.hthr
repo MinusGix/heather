@@ -1,0 +1,85 @@
+// The clipped binade calculation is monotone at a normalized midpoint.
+// When the lower endpoint is subnormal the lower inequality is automatic.
+import self::cast_width;
+
+namespace FloatCast {
+    theorem clip(s: ℤ, b: ℕ, h: s <= OfNat(b)): s.pos_part() <= b {
+        match pos_part_spec(s) {
+            Inl(hit) => {
+                have goal: OfNat(s.pos_part()) <= OfNat(b) := { rw(hit.left); h };
+                goal
+            },
+            Inr(z) => { rw(z.left); fzero_le(b) },
+        }
+    }
+
+    priv theorem upper(
+        G: Format, x: ℕ, e: ℤ, b: ℕ,
+        h: e + OfNat(x.width()) <= (qmin(G) + OfNat(b)) + OfNat(fprec(G)),
+    ): fbinade_of(G, x, e) <= b {
+        match x {
+            0 => fzero_le(b),
+            k + 1 => clip(_, b, by linarith),
+        }
+    }
+
+    priv theorem lower(
+        G: Format, x: ℕ, e: ℤ, b: ℕ,
+        pos: 0 < x,
+        h: (qmin(G) + OfNat(b)) + OfNat(fprec(G)) <= e + OfNat(x.width()),
+    ): b <= fbinade_of(G, x, e) {
+        match x {
+            0 => false_elim(lt_irrefl(_, pos)),
+            k + 1 => {
+                let r := ((e + OfNat(Succ(k).width())) - OfNat(fprec(G))) - qmin(G);
+                have clipped := GridCell::pos_le(r);
+                have goal: OfNat(b) <= OfNat(r.pos_part()) := by linarith;
+                goal
+            },
+        }
+    }
+
+    theorem q_le(F: Format, x, t: Finite(F), h: x.bexp <= t.bexp): fq(F, x) <= fq(F, t) {
+        have a: OfNat(x.bexp) <= OfNat(t.bexp) := h;
+        rw(fq);
+        by linarith
+    }
+
+    theorem upper_binade(
+        F: Format, x, t: Finite(F), G: Format, g: Finite(G), d: ℕ,
+        c: Middle(F, t, G, g, d),
+        le: x.bexp <= t.bexp,
+    ): fbinade_of(G, x.mag, fq(F, x)) <= g.bexp {
+        have h1 := q_le(F, x, t, le);
+        have h2: OfNat(x.mag.width()) <= OfNat(fprec(F)) := width(F, x);
+        have more := edge_width(G, g);
+        have total := c.amount;
+        have room: fprec(F) <= 1 + fprec(G) + d := by omega;
+        have h3: OfNat(fprec(F)) <= OfNat(1) + OfNat(fprec(G)) + OfNat(d) := room;
+        have h4: fq(F, t) + OfNat(d) ≈ qmin(G) + OfNat(g.bexp) - OfNat(1) := c.align;
+        upper(G, x.mag, fq(F, x), g.bexp, by linarith(h1, h2, h3, h4))
+    }
+
+    theorem lower_binade(
+        F: Format, x, t: Finite(F), G: Format, g: Finite(G), d: ℕ,
+        c: Middle(F, t, G, g, d),
+        le: t.bexp <= x.bexp,
+    ): g.bexp <= fbinade_of(G, x.mag, fq(F, x)) {
+        if z: g.bexp = 0 {
+            rw(z);
+            fzero_le(_)
+        } else {
+            have h1 := q_le(F, t, x, le);
+            have ge := c.normal;
+            have pos: 0 < x.bexp := by omega;
+            have xp := lt_of_lt_of_le(fhalf_pos(F), normal(F, x, pos));
+            have complete := filled(F, x, pos);
+            have more := edge_full(G, g, by omega);
+            have total := c.amount;
+            have wide: x.mag.width() = 1 + fprec(G) + d := by omega;
+            have h3: OfNat(x.mag.width()) ≈ OfNat(1) + OfNat(fprec(G)) + OfNat(d) := cong_fn(OfNat, wide);
+            have h4: fq(F, t) + OfNat(d) ≈ qmin(G) + OfNat(g.bexp) - OfNat(1) := c.align;
+            lower(G, x.mag, fq(F, x), g.bexp, xp, by linarith(h1, h3, h4))
+        }
+    }
+}

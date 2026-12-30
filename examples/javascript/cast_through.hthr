@@ -1,0 +1,54 @@
+// Exact widening before a narrowing can be erased. This holds for
+// every source value even though narrowing before narrowing cannot.
+import self::cast_chain;
+
+namespace FloatCast {
+    priv theorem at_most(
+        G: Format, x, y: Float(G),
+        all: ∀ g: Finite(G), FloatIndex::slot(G, g) < rank(G, x) → FloatIndex::slot(G, g) < rank(G, y),
+    ): rank(G, x) <= rank(G, y) {
+        match y {
+            FFin(g) => le_of_not_lt(_, _, λ bad => lt_irrefl(_, all(g, bad))),
+            _ => bound(G, x),
+        }
+    }
+
+    theorem cuts(G: Format, x, y: Float(G)):
+        rank(G, x) = rank(G, y)
+            ↔ ∀ g: Finite(G), FloatIndex::slot(G, g) < rank(G, x) ↔ FloatIndex::slot(G, g) < rank(G, y)
+    {
+        ⟨λ e g => { rw(e); ⟨λ h => h, λ h => h⟩ }, λ all => {
+            have a := at_most(G, x, y, λ g => all(g).mp);
+            have b := at_most(G, y, x, λ g => all(g).mpr);
+            by omega
+        }⟩
+    }
+
+    theorem through(
+        G: Format, h: Regular(G), H, F: Format, y: Float(H), a: Wide(G, H),
+        b: Wide(G, F),
+        c: Wide(H, F),
+        start: 0 < a.extra,
+    ): cast(F, cast(H, y, F, c.regular), G, h) = cast(H, y, G, h) {
+        have eq := cuts(G, cast(F, cast(H, y, F, c.regular), G, h), cast(H, y, G, h)).mpr(λ g => {
+            have left := nested(G, g, h, H, F, y, a, b, c, start);
+            have right := boundary_all(G, g, h, H, y, a, start);
+            ⟨λ p => right.mpr(left.mp(p)), λ p => left.mpr(right.mp(p))⟩
+        });
+        match y {
+            NaN(_) => Refl(),
+            Inf(_, _) => { rw(cast_inf, cast_inf, cast_inf); Refl() },
+            FFin(f) => {
+                have signed := sign(H, f, F);
+                have two := signed_cast(F, cast(H, FFin(f), F, c.regular), G, h, f.sign, signed);
+                injective(G, _, _, f.sign, two, sign(H, f, G), eq)
+            },
+        }
+    }
+
+    theorem via_double(y: Float(binary32)):
+        cast(binary64, cast(binary32, y, binary64, double), binary16, half) = cast(binary32, y, binary16, half)
+    {
+        through(binary16, half, binary32, binary64, y, half_to_single, half_to_double, single_to_double, by decide)
+    }
+}

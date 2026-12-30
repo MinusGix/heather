@@ -1,0 +1,88 @@
+// A binary16 midpoint lives at the same place whether embedded
+// directly in binary64 or first in binary32 and then widened.
+import self::cast_lift;
+
+namespace FloatCast {
+    theorem joined(
+        G, H, F: Format, a: Wide(G, H), b: Wide(G, F), c: Wide(H, F),
+    ): b.extra = a.extra + fprec(H) + c.extra {
+        Int::of_nat_inj(_, _, by ring(a.bias, b.bias, c.bias))
+    }
+
+    theorem center_exp(G: Format, g: Finite(G), F: Format, w: Wide(G, F)):
+        center(G, g, F, w).bexp = g.bexp + twice_plus(g.mag).width() + w.extra - 1
+    {
+        Refl()
+    }
+
+    theorem center_mag(G: Format, g: Finite(G), F: Format, w: Wide(G, F)):
+        center(G, g, F, w).mag = twice_plus(g.mag) * 2 ^ (fprec(F) - twice_plus(g.mag).width())
+    {
+        Refl()
+    }
+
+    theorem padding(j, k, l: ℕ, thin: j <= k, wide: k < l): l - j = (k - j) + (l - k) {
+        have large := le_of_lt(wide);
+        have h: j + (l - j) = j + ((k - j) + (l - k)) := {
+            rw(le_add(j, l, le_trans(thin, large)), -add_assoc, le_add(j, k, thin), le_add(k, l, large));
+            Refl()
+        };
+        add_left_cancel(h)
+    }
+
+    theorem lift_center(
+        G: Format, g: Finite(G), H, F: Format, a: Wide(G, H), b: Wide(G, F), c: Wide(H, F),
+        start: 0 < a.extra,
+    ): expand(H, center(G, g, H, a), F, c) = center(G, g, F, b) {
+        let t := center(G, g, H, a);
+        have separated := midpoint(G, g, H, a, start).normal;
+        have nz := lt_of_lt_of_le(fhalf_pos(H), normal(H, t, separated));
+        have bits := filled(H, t, separated);
+        have ⟨mag, exp⟩ := expand_fields(H, t, F, c, nz);
+        have field: expand(H, t, F, c).bexp = center(G, g, F, b).bexp := {
+            have offset := joined(G, H, F, a, b, c);
+            rw(exp, bits, center_exp);
+            by omega
+        };
+        have coeff: expand(H, t, F, c).mag = center(G, g, F, b).mag := {
+            let j := twice_plus(g.mag).width();
+            have small := edge_width(G, g);
+            have ab := a.precision;
+            have bc := c.precision;
+            have delta := padding(j, fprec(H), fprec(F), le_trans(small, ab), bc);
+            rw(mag, bits, center_mag(G, g, F, b), delta, two_shifts);
+            Refl()
+        };
+        finite_ext(F, _, _, expand_sign(H, t, F, c), coeff, field)
+    }
+
+    theorem boundary_all(
+        G: Format, g: Finite(G), h: Regular(G), F: Format, x: Float(F), w: Wide(G, F),
+        positive: 0 < w.extra,
+    ):
+        FloatIndex::slot(G, g) < rank(G, cast(F, x, G, h))
+            ↔ Past(FloatIndex::slot(F, center(G, g, F, w)), rank(F, x), Nat::Odd(g.mag))
+    {
+        match x {
+            FFin(f) => boundary(G, g, h, F, f, w, positive),
+            Inf(_, _) => { rw(cast_inf); ⟨λ _ => Inl(FloatIndex::bounded(F, _)), λ _ => FloatIndex::bounded(G, g)⟩ },
+            NaN(_) => ⟨λ _ => Inl(FloatIndex::bounded(F, _)), λ _ => FloatIndex::bounded(G, g)⟩,
+        }
+    }
+
+    theorem nested(
+        G: Format, g: Finite(G), h: Regular(G), H, F: Format, y: Float(H), a: Wide(G, H),
+        b: Wide(G, F),
+        c: Wide(H, F),
+        start: 0 < a.extra,
+    ):
+        FloatIndex::slot(G, g) < rank(G, cast(F, cast(H, y, F, c.regular), G, h))
+            ↔ Past(FloatIndex::slot(H, center(G, g, H, a)), rank(H, y), Nat::Odd(g.mag))
+    {
+        have offset := joined(G, H, F, a, b, c);
+        have first := boundary_all(G, g, h, F, cast(H, y, F, c.regular), b, by omega);
+        have second := lift_test(H, center(G, g, H, a), y, F, c, Nat::Odd(g.mag));
+        rw(lift_center(G, g, H, F, a, b, c, start)) in second;
+        ⟨λ p => second.mpr(first.mp(p)), λ p => first.mpr(second.mp(p))⟩
+    }
+}

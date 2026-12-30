@@ -1,0 +1,57 @@
+// Widening in two steps yields precisely the same representation.
+import self::cast_back;
+
+namespace FloatCast {
+    priv theorem on_chain(
+        G: Format, g: Finite(G), H, F: Format, a: Wide(G, H), b: Wide(G, F), c: Wide(H, F),
+        pos: 0 < g.mag,
+    ): expand(H, expand(G, g, H, a), F, c) = expand(G, g, F, b) {
+        let t := expand(G, g, H, a);
+        have ⟨m, e⟩ := expand_fields(G, g, H, a, pos);
+        have ⟨direct, where_⟩ := expand_fields(G, g, F, b, pos);
+        have high: 0 < t.bexp := {
+            rw(e);
+            have nz := pos_width(g.mag, pos);
+            by omega
+        };
+        have bits := filled(H, t, high);
+        have nz := lt_of_lt_of_le(fhalf_pos(H), normal(H, t, high));
+        have ⟨m2, e2⟩ := expand_fields(H, t, F, c, nz);
+        have ex: expand(H, t, F, c).bexp = expand(G, g, F, b).bexp := {
+            rw(e2, where_, e, bits, joined(G, H, F, a, b, c));
+            by omega
+        };
+        have mag: expand(H, t, F, c).mag = expand(G, g, F, b).mag := {
+            have delta := padding(g.mag.width(), fprec(H), fprec(F),
+                le_trans(width(G, g), le_of_lt(a.precision)), c.precision);
+            rw(m2, direct, bits, m, delta, two_shifts);
+            Refl()
+        };
+        have sg: expand(H, t, F, c).sign = expand(G, g, F, b).sign := {
+            rw(expand_sign(H, t, F, c), expand_sign(G, g, H, a), expand_sign(G, g, F, b));
+            Refl()
+        };
+        finite_ext(F, _, _, sg, mag, ex)
+    }
+
+    theorem twice_wide(
+        G: Format, x: Float(G), H, F: Format, a: Wide(G, H), b: Wide(G, F), c: Wide(H, F),
+    ): cast(H, cast(G, x, H, a.regular), F, c.regular) = cast(G, x, F, b.regular) {
+        match x {
+            NaN(_) => cong_fn(NaN, ftruth_unique(_, _, _)),
+            Inf(_, _) => { rw(cast_inf, cast_inf, cast_inf, ftruth_unique(_, c.regular.inf, b.regular.inf)); Refl() },
+            FFin(g) => {
+                rw(cast_expand, cast_expand, cast_expand);
+                match lt_or_ge(0, g.mag) {
+                    Inl(p) => cong_fn(FFin, on_chain(G, g, H, F, a, b, c, p)),
+                    Inr(le) => {
+                        have z: g.mag = 0 := by omega;
+                        rw(expand_zero(G, g, F, b, z), expand_zero(G, g, H, a, z),
+                            expand_zero(H, Finite::zero(H, g.sign), F, c, Refl()));
+                        Refl()
+                    },
+                }
+            },
+        }
+    }
+}

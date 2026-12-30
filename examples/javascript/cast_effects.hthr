@@ -1,0 +1,82 @@
+// Execute the actual generated calls. A nonempty chain does exactly
+// one observable conversion. Compiling the chain preserves its final
+// value, a possible throw and all state changes made before the throw.
+import self::cast_plan;
+
+namespace FloatCast {
+    fn invoke<S>(vm: Calls<S>, sym: ℕ, p: NumericText::Policy, s: Stage, x: Value) → Eval<S, JSNumber> {
+        match s {
+            Cast16 => vm.math_f16round(sym, p, x),
+            Cast32 => vm.math_fround(sym, p, x),
+        }
+    }
+
+    fn run<S>(vm: Calls<S>, sym: ℕ, p: NumericText::Policy, steps: List<Stage>) → Value → Eval<S, Value> {
+        match steps {
+            [] => Eval::pure,
+            [op, .._] with (rest) => λ x => invoke(vm, sym, p, op, x).bind(λ n => rest(Number(n))),
+        }
+    }
+
+    theorem on_number<S>(vm: Calls<S>, sym: ℕ, p: NumericText::Policy, steps: List<Stage>):
+        ∀ n: JSNumber, ∀ st: S, run(vm, sym, p, steps, Number(n)).run(st) = (Ok(Number(apply_all(steps, n))), st)
+    {
+        match steps {
+            [] => λ _ _ => Refl(),
+            [op, .._] with (ih) => λ n st => match op {
+                Cast16 => ih(n.math_f16round(), st),
+                Cast32 => ih(n.math_fround(), st),
+            },
+        }
+    }
+
+    theorem once<S>(
+        vm: Calls<S>, sym: ℕ, p: NumericText::Policy, op: Stage, tail: List<Stage>, input: Value, st: S,
+    ): run(vm, sym, p, [op, ..tail], input).run(st) =
+        vm.to_number(sym, p, input).map(λ n => Number(apply_all([op, ..tail], n))).run(st)
+    {
+        let first := invoke(vm, sym, p, op, input);
+        let f := λ (n: JSNumber) => Number(apply_all(tail, n));
+        let get := vm.to_number(sym, p, input);
+        have eq: first = get.map(apply_one(op)) := match op {
+            _ => Refl(),
+        };
+        have right := first.then_eq(λ n => run(vm, sym, p, tail, Number(n)),
+            λ n => Eval::pure(f(n)), st, on_number(vm, sym, p, tail));
+        have same: first.map(f).run(st) = get.map(λ n => f(apply_one(op, n))).run(st) := {
+            rw(eq);
+            Eval::map_map(get, apply_one(op), f, st)
+        };
+        right.trans(same)
+    }
+
+    priv theorem compiled<S>(
+        vm: Calls<S>, sym: ℕ, p: NumericText::Policy, op: Stage, t: Plan, input: Value, st: S,
+    ): run(vm, sym, p, code(prefix(op, t)), input).run(st) =
+        vm.to_number(sym, p, input).map(λ n => Number(apply_all(code(prefix(op, t)), n))).run(st)
+    {
+        match (op, t) {
+            (Cast16, _) => once(vm, sym, p, Cast16, [], input, st),
+            (Cast32, AsIs) => once(vm, sym, p, Cast32, [], input, st),
+            (Cast32, Just32) => once(vm, sym, p, Cast32, [], input, st),
+            (Cast32, _) => once(vm, sym, p, Cast32, [Cast16], input, st),
+        }
+    }
+
+    theorem optimize<S>(vm: Calls<S>, sym: ℕ, p: NumericText::Policy, steps: List<Stage>, input: Value, st: S):
+        run(vm, sym, p, steps, input).run(st) = run(vm, sym, p, code(plan(steps)), input).run(st)
+    {
+        match steps {
+            [] => Refl(),
+            [op, ..ss] => {
+                let ops := [op, ..ss];
+                have eq := vm.to_number(sym, p, input).then_eq(
+                    λ n => Eval::pure(Number(apply_all(ops, n))),
+                    λ n => Eval::pure(Number(apply_all(code(plan(ops)), n))), st,
+                    λ n after => cong_fn(λ z => (Ok(Number(z)), after), normalize(ops, n)),
+                );
+                once(vm, sym, p, op, ss, input, st).trans(eq).trans(compiled(vm, sym, p, op, plan(ss), input, st).symm)
+            },
+        }
+    }
+}

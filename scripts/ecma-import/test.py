@@ -4809,6 +4809,19 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(path.name + ":", failed.stdout)
 
+    def test_rounding_chains_must_preserve_input_conversion(self):
+        result = self.check("cast_effects.hthr")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        # A second evaluation on Number input is invisible. An arbitrary
+        # object can observe it, even when both numeric results agree.
+        call = "vm.to_number(symbol, policy, argument)"
+        self.reject_mutation(MATH_ROUND, call + ".map(JSNumber::math_f16round)",
+                             f"{call}.bind(λ _ => {call}.map(JSNumber::math_f16round))", "cast_effects.hthr")
+
+    def test_twelve_readings_survive_byte_round_trips(self):
+        result = self.check("array_raw.hthr")
+        self.assertEqual(result.returncode, 0, result.stdout)
+
     def test_both_byte_operations_must_match_the_readings(self):
         for old, wrong in (
             ("order(little, raw)", "order(! little, raw)"),

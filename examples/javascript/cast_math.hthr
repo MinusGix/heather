@@ -1,0 +1,55 @@
+// Apply the format laws to the translated ECMAScript functions.
+// Equality here includes NaN and keeps +0 and -0 distinct.
+import self::cast_compose;
+import self::math_float_laws;
+
+namespace FloatCast {
+    theorem half_back(x: Float(binary16)): cast(binary64, cast(binary16, x, binary64, double), binary16, half) = x {
+        back(binary16, x, half, binary64, half_to_double)
+    }
+
+    theorem single_back(x: Float(binary32)): cast(binary64, cast(binary32, x, binary64, double), binary32, single) = x {
+        back(binary32, x, single, binary64, single_to_double)
+    }
+
+    theorem via_single(x: Float(binary16)):
+        cast(binary32, cast(binary16, x, binary32, single), binary64, double) = cast(binary16, x, binary64, double)
+    {
+        twice_wide(binary16, x, binary32, binary64, half_to_single, half_to_double, single_to_double)
+    }
+
+    theorem half_number(n: JSNumber):
+        n.math_f16round() = cast(binary16, cast(binary64, n, binary16, half), binary64, double)
+    {
+        JSRound::math_f16round(n)
+    }
+
+    theorem single_number(n: JSNumber):
+        n.math_fround() = cast(binary32, cast(binary64, n, binary32, single), binary64, double)
+    {
+        JSRound::math_fround(n)
+    }
+
+    theorem direct(n: JSNumber): n.math_f16round().math_f16round() = n.math_f16round() {
+        rw(half_number(n), half_number, half_back);
+        Refl()
+    }
+
+    theorem repeated(n: JSNumber): n.math_fround().math_fround() = n.math_fround() {
+        rw(single_number(n), single_number, single_back);
+        Refl()
+    }
+
+    theorem after_half(n: JSNumber): n.math_f16round().math_fround() = n.math_f16round() {
+        rw(half_number, single_number, -via_single, single_back);
+        Refl()
+    }
+
+    theorem via(n: JSNumber):
+        n.math_fround().math_f16round() =
+        cast(binary16, cast(binary32, cast(binary64, n, binary32, single), binary16, half), binary64, double)
+    {
+        rw(single_number, half_number, via_double);
+        Refl()
+    }
+}

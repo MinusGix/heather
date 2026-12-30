@@ -1,0 +1,58 @@
+// A midpoint in the source format, obtained by appending one bit
+// to the lower destination significand and padding with zeros.
+import self::cast_binade;
+import std::num::pow2;
+import std::cost::log2;
+
+namespace FloatCast {
+    fn twice_plus(m: ℕ) → ℕ { m + m + 1 }
+
+    struct Middle(F: Format, t: Finite(F), G: Format, g: Finite(G), d: ℕ) {
+        normal: 0 < t.bexp,
+        coeff: t.mag = twice_plus(g.mag) * 2 ^ d,
+        amount: twice_plus(g.mag).width() + d = fprec(F),
+        align: fq(F, t) + OfNat(d) = fq(G, g) - OfNat(1),
+    }
+
+    theorem lower_width(x, k: ℕ, h: 2 ^ k <= x): Succ(k) <= x.width() {
+        Nat::pow_two_lt_cancel(k, x.width(), lt_of_le_lt(h, lt_pow_width(x)))
+    }
+
+    theorem width(F: Format, x: Finite(F)): x.mag.width() <= fprec(F) {
+        Nat::width_le.mpr(canonical_elim(F, x.mag, x.bexp, x.ok).left)
+    }
+
+    theorem normal(F: Format, x: Finite(F), pos: 0 < x.bexp): fhalf(F) <= x.mag {
+        match canonical_elim(F, x.mag, x.bexp, x.ok).right.right.left {
+            Inl(z) => false_elim(by omega),
+            Inr(m) => m,
+        }
+    }
+
+    theorem filled(F: Format, x: Finite(F), pos: 0 < x.bexp): x.mag.width() = fprec(F) {
+        have low: fprec(F) <= x.mag.width() := lower_width(x.mag, F.frac, normal(F, x, pos));
+        have high := width(F, x);
+        by omega
+    }
+
+    theorem edge_width(G: Format, g: Finite(G)): twice_plus(g.mag).width() <= Succ(fprec(G)) {
+        have hi: g.mag < 2 ^ fprec(G) := canonical_elim(G, g.mag, g.bexp, g.ok).left;
+        Nat::width_le.mpr({ rw(twice_plus, pow_two_succ_add); by omega })
+    }
+
+    theorem edge_full(G: Format, g: Finite(G), pos: 0 < g.bexp): twice_plus(g.mag).width() = Succ(fprec(G)) {
+        have full: 2 ^ fprec(G) <= twice_plus(g.mag) := {
+            have ge: fhalf(G) <= g.mag := normal(G, g, pos);
+            have eq: 2 ^ fprec(G) = fhalf(G) + fhalf(G) := top_double(G);
+            rw(twice_plus);
+            by omega
+        };
+        have low := lower_width(_, _, full);
+        have high := edge_width(G, g);
+        by omega
+    }
+
+    theorem pos_width(m: ℕ, pos: 0 < m): 0 < m.width() {
+        lower_width(m, 0, pos)
+    }
+}

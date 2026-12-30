@@ -1,0 +1,49 @@
+// A conversion out to a wider format and back is the identity.
+// Both signed zeros, both infinities and the unique NaN are included.
+import self::cast_restore;
+
+namespace FloatCast {
+    priv theorem return_positive(
+        G: Format, g: Finite(G),
+        h: Regular(G),
+        F: Format, w: Wide(G, F),
+        pos: 0 < g.mag,
+    ): Finite::convert(F, expand(G, g, F, w), G, NearestEven) = FFin(g) {
+        let f := expand(G, g, F, w);
+        let d := fprec(F) - g.mag.width() - 1;
+        have more := w.precision;
+        have small := width(G, g);
+        have succ: fprec(F) - g.mag.width() = Succ(d) := by omega;
+        have exact: g.mag.width() + Succ(d) = fprec(F) := { rw(-succ); le_add(_, _, by omega) };
+        have ⟨m, b⟩ := expand_fields(G, g, F, w, pos);
+        have wide: 0 < f.bexp := {
+            have ok := pos_width(g.mag, pos);
+            rw(b);
+            by omega
+        };
+        have full := filled(F, f, wide);
+        have eq: fq(F, f) + OfNat(Succ(d)) = fq(G, g) := { rw(fq, b); by ring(w.bias, cong_fn(OfNat, exact)) };
+        rw(succ) in m;
+        strip(F, f, G, g, h, d, lt_of_lt_of_le(fhalf_pos(F), normal(F, f, wide)), m,
+            full.trans(exact.symm), eq, expand_sign(G, g, F, w))
+    }
+
+    theorem back(
+        G: Format, x: Float(G), h: Regular(G), F: Format, w: Wide(G, F),
+    ): cast(F, cast(G, x, F, w.regular), G, h) = x {
+        match x {
+            NaN(nan) => cong_fn(NaN, ftruth_unique(_, nan_of_inf(G.specials, h.inf), nan)),
+            Inf(s, inf) => { rw(cast_inf, cast_inf, ftruth_unique(_, h.inf, inf)); Refl() },
+            FFin(g) => {
+                rw(cast_expand);
+                if z: g.mag = 0 {
+                    have eq: cast(F, FFin(Finite::zero(F, g.sign)), G, h) = FFin(Finite::zero(G, g.sign)) :=
+                        zero(F, G, g.sign, nan_of_inf(_, h.inf));
+                    eq.trans(cong_fn(FFin, empty(G, g, z).symm))
+                } else {
+                    return_positive(G, g, h, F, w, by omega)
+                }
+            },
+        }
+    }
+}

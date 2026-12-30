@@ -1,0 +1,104 @@
+// Read a chain of Math calls from the inside out. Its normal form
+// has at most two operations, in a particular order.
+import self::cast_math;
+
+namespace FloatCast {
+    inductive Stage {
+        Cast16,
+        Cast32,
+    }
+
+    inductive Plan {
+        AsIs,
+        Just16,
+        Just32,
+        First32Then16,
+    }
+
+    fn apply_one(step: Stage, n: JSNumber) → JSNumber {
+        match step {
+            Cast16 => n.math_f16round(),
+            Cast32 => n.math_fround(),
+        }
+    }
+
+    fn apply_all(steps: List<Stage>) → JSNumber → JSNumber {
+        match steps {
+            [] => λ n => n,
+            [s, .._] with (rest) => λ n => rest(apply_one(s, n)),
+        }
+    }
+
+    fn code(p: Plan) → List<Stage> {
+        match p {
+            AsIs => [],
+            Just16 => [Cast16],
+            Just32 => [Cast32],
+            First32Then16 => [Cast32, Cast16],
+        }
+    }
+
+    fn prefix(step: Stage, tail: Plan) → Plan {
+        match (step, tail) {
+            (Cast16, _) => Just16,
+            (Cast32, AsIs) => Just32,
+            (Cast32, Just32) => Just32,
+            (Cast32, _) => First32Then16,
+        }
+    }
+
+    fn plan(steps: List<Stage>) → Plan {
+        match steps {
+            [] => AsIs,
+            [s, .._] with (rest) => prefix(s, rest),
+        }
+    }
+
+    theorem size(p: Plan): code(p).len() <= 2 {
+        match p {
+            _ => by decide,
+        }
+    }
+
+    theorem normal_form(p: Plan): plan(code(p)) = p {
+        match p {
+            _ => Refl(),
+        }
+    }
+
+    priv theorem first(step: Stage, tail: Plan, n: JSNumber):
+        apply_all(code(tail), apply_one(step, n)) = apply_all(code(prefix(step, tail)), n)
+    {
+        match (step, tail) {
+            (Cast16, Just16) => direct(n),
+            (Cast16, Just32) => after_half(n),
+            (Cast16, First32Then16) =>
+                cong_fn(JSNumber::math_f16round, after_half(n)).trans(direct(n)),
+            (Cast32, Just32) => repeated(n),
+            (Cast32, First32Then16) => cong_fn(JSNumber::math_f16round, repeated(n)),
+            _ => Refl(),
+        }
+    }
+
+    theorem normalize(steps: List<Stage>): ∀ n: JSNumber, apply_all(steps, n) = apply_all(code(plan(steps)), n) {
+        match steps {
+            [] => λ _ => Refl(),
+            [s, ..ss] with (ih) => λ n => ih(apply_one(s, n)).trans(first(s, plan(ss), n)),
+        }
+    }
+
+    priv theorem fixed(p: Plan, n: JSNumber): apply_all(code(p), apply_all(code(p), n)) = apply_all(code(p), n) {
+        match p {
+            AsIs => Refl(),
+            Just16 => direct(n),
+            Just32 => repeated(n),
+            First32Then16 =>
+                cong_fn(JSNumber::math_f16round, after_half(n.math_fround())).trans(direct(n.math_fround())),
+        }
+    }
+
+    theorem idempotent(steps: List<Stage>, n: JSNumber): apply_all(steps, apply_all(steps, n)) = apply_all(steps, n) {
+        rw(normalize(steps, n), normalize);
+        fixed(plan(steps), n)
+    }
+}

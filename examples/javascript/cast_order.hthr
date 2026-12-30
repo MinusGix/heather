@@ -1,0 +1,100 @@
+// A wider format preserves the order of magnitudes, even when
+// several subnormals of the old format move to different binades.
+import self::cast_expand;
+
+namespace FloatCast {
+    priv theorem sizes(G: Format, x, y: Finite(G), lt: FloatIndex::slot(G, x) < FloatIndex::slot(G, y)):
+        x.bexp + x.mag.width() < y.bexp + y.mag.width()
+            ∨ x.bexp = y.bexp ∧ x.mag.width() = y.mag.width() ∧ x.mag < y.mag
+    {
+        match lt_trichotomy(x.bexp, y.bexp) {
+            Inl(less) => {
+                have lo := width(G, x);
+                have hi := filled(G, y, by omega);
+                Inl(by omega)
+            },
+            Inr(Inr(greater)) => {
+                have bad := FloatIndex::block(G, y, x, greater);
+                false_elim(by omega)
+            },
+            Inr(Inl(same)) => {
+                rw(FloatIndex::slot, same) in lt;
+                have low: x.mag < y.mag := by omega;
+                have le: x.mag.width() <= y.mag.width() :=
+                    Nat::width_le.mpr(lt_trans(low, lt_pow_width(y.mag)));
+                if e: x.mag.width() = y.mag.width() {
+                    Inr(⟨same, e, low⟩)
+                } else {
+                    Inl(by omega)
+                }
+            },
+        }
+    }
+
+    priv theorem order_nonzero(
+        G: Format, x, y: Finite(G), F: Format, w: Wide(G, F),
+        px: 0 < x.mag, py: 0 < y.mag,
+        lt: FloatIndex::slot(G, x) < FloatIndex::slot(G, y),
+    ): FloatIndex::slot(F, expand(G, x, F, w)) < FloatIndex::slot(F, expand(G, y, F, w)) {
+        have ⟨mx, ex⟩ := expand_fields(G, x, F, w, px);
+        have ⟨my, ey⟩ := expand_fields(G, y, F, w, py);
+        match sizes(G, x, y, lt) {
+            Inl(h) => FloatIndex::block(F, _, _, { rw(ex, ey); by omega }),
+            Inr(pair) => {
+                have ⟨e, wid, mag⟩ := pair;
+                have a := times(x.mag, y.mag, _, mag, pow_two_pos(fprec(F) - y.mag.width()));
+                rw(FloatIndex::slot, ex, ey, mx, my, wid, e);
+                by omega
+            },
+        }
+    }
+
+    theorem grows(
+        G: Format, x, y: Finite(G), F: Format, w: Wide(G, F),
+        lt: FloatIndex::slot(G, x) < FloatIndex::slot(G, y),
+    ): FloatIndex::slot(F, expand(G, x, F, w)) < FloatIndex::slot(F, expand(G, y, F, w)) {
+        have pos: 0 < y.mag := lt_of_not_le(_, _, λ small => {
+            have zero := empty(G, y, by omega);
+            have low: FloatIndex::slot(G, y) = 0 := { rw(zero); Refl() };
+            by omega
+        });
+        if z: x.mag = 0 {
+            have loc := expand_fields(G, y, F, w, pos).right;
+            have nz := pos_width(y.mag, pos);
+            have h: 0 < expand(G, y, F, w).bexp := by omega;
+            FloatIndex::block(F, Finite::zero(F, x.sign), _, h)
+        } else {
+            order_nonzero(G, x, y, F, w, by omega, pos, lt)
+        }
+    }
+
+    theorem stays(
+        G: Format, x, y: Finite(G), F: Format, w: Wide(G, F),
+        eq: FloatIndex::slot(G, x) = FloatIndex::slot(G, y),
+    ): FloatIndex::slot(F, expand(G, x, F, w)) = FloatIndex::slot(F, expand(G, y, F, w)) {
+        let a := Finite::mk(y.sign, x.mag, x.bexp, x.ok);
+        have same := FloatIndex::same(G, a, y, Refl(), eq);
+        have e: x.bexp = y.bexp := cong_fn(λ (b: Finite(G)) => b.bexp, same);
+        have m: x.mag = y.mag := cong_fn(λ (b: Finite(G)) => b.mag, same);
+        match lt_or_ge(0, x.mag) {
+            Inr(small) => {
+                have z: x.mag = 0 := by omega;
+                rw(expand_zero(G, x, F, w, z), expand_zero(G, y, F, w, m.symm.trans(z)));
+                Refl()
+            },
+            Inl(pos) => {
+                have u := expand_fields(G, x, F, w, pos);
+                have v := expand_fields(G, y, F, w, by omega);
+                rw(FloatIndex::slot, u.left, u.right, v.left, v.right, e, m);
+                Refl()
+            },
+        }
+    }
+
+    theorem wide_test(G: Format, x, y: Finite(G), F: Format, w: Wide(G, F), p: Sort):
+        Past(FloatIndex::slot(G, x), FloatIndex::slot(G, y), p)
+            ↔ Past(FloatIndex::slot(F, expand(G, x, F, w)), FloatIndex::slot(F, expand(G, y, F, w)), p)
+    {
+        same_test(_, _, _, _, p, grows(G, x, y, F, w), stays(G, x, y, F, w), grows(G, y, x, F, w))
+    }
+}

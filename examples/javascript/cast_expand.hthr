@@ -1,0 +1,76 @@
+// Give the actual fields of every widened value. Source subnormals
+// shift to a lower binade according to the width of their significand.
+import self::cast_exact;
+
+namespace FloatCast {
+    theorem empty(G: Format, g: Finite(G), eq: g.mag = 0): g = Finite::zero(G, g.sign) {
+        have z: g.bexp = 0 := match canonical_elim(G, g.mag, g.bexp, g.ok).right.right.left {
+            Inl(zero) => zero,
+            Inr(pos) => { have p := fhalf_pos(G); false_elim(by omega) },
+        };
+        finite_ext(G, _, _, Refl(), eq, z)
+    }
+
+    priv theorem space(G: Format, g: Finite(G), F: Format, w: Wide(G, F)):
+        g.mag.width() + (fprec(F) - g.mag.width()) = fprec(F) ∧ g.bexp + g.mag.width() + w.extra <= F.span
+    {
+        have wa := width(G, g);
+        have prec := w.precision;
+        have at := canonical_elim(G, g.mag, g.bexp, g.ok).right.left;
+        have bound := w.room;
+        ⟨by omega, by omega⟩
+    }
+
+    priv theorem nonzero_mag(m: ℕ, nz: m = 0 → Empty): 0 < m { by omega }
+
+    fn expand(G: Format, g: Finite(G), F: Format, w: Wide(G, F)) → Finite(F) {
+        if z: g.mag = 0 {
+            Finite::zero(F, g.sign)
+        } else {
+            let a := g.mag.width();
+            let fit := space(G, g, F, w);
+            pad(F, g.sign, g.mag, g.bexp + a + w.extra, fprec(F) - a, w.regular.full, nonzero_mag(g.mag, z),
+                fit.left, fit.right)
+        }
+    }
+
+    theorem expand_sign(G: Format, g: Finite(G), F: Format, w: Wide(G, F)): expand(G, g, F, w).sign = g.sign {
+        rw(expand);
+        if z: g.mag = 0 { Refl() } else { Refl() }
+    }
+
+    theorem expand_zero(
+        G: Format, g: Finite(G), F: Format, w: Wide(G, F),
+        h: g.mag = 0,
+    ): expand(G, g, F, w) = Finite::zero(F, g.sign) {
+        rw(expand);
+        if z: g.mag = 0 { Refl() } else { false_elim(z(h)) }
+    }
+
+    theorem expand_fields(G: Format, g: Finite(G), F: Format, w: Wide(G, F), pos: 0 < g.mag):
+        let f := expand(G, g, F, w);
+        f.mag = g.mag * 2 ^ (fprec(F) - g.mag.width()) ∧ f.bexp = g.bexp + g.mag.width() + w.extra
+    {
+        rw(expand);
+        if z: g.mag = 0 { false_elim(by omega) } else { ⟨Refl(), Refl()⟩ }
+    }
+
+    theorem expanded(G: Format, g: Finite(G), F: Format, w: Wide(G, F)):
+        Finite::convert(G, g, F, NearestEven) = FFin(expand(G, g, F, w))
+    {
+        if z: g.mag = 0 {
+            have source := empty(G, g, z);
+            have eq: Finite::convert(G, Finite::zero(G, g.sign), F, NearestEven) = FFin(Finite::zero(F, g.sign)) :=
+                zero(G, F, g.sign, nan_of_inf(_, w.regular.inf));
+            cong_fn(λ a => Finite::convert(G, a, F, NearestEven), source).trans(eq)
+        } else {
+            let f := expand(G, g, F, w);
+            let d := fprec(F) - g.mag.width();
+            have pos: 0 < g.mag := by omega;
+            have full: g.mag.width() + d = fprec(F) := space(G, g, F, w).left;
+            have ⟨coeff, field⟩ := expand_fields(G, g, F, w, pos);
+            have eq: fq(F, f) + OfNat(d) = fq(G, g) := { rw(fq, field); by ring(w.bias, cong_fn(OfNat, full)) };
+            padded_exact(G, g, F, f, w.regular, d, pos, coeff, full, eq, expand_sign(G, g, F, w))
+        }
+    }
+}

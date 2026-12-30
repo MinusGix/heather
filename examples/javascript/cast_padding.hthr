@@ -1,0 +1,75 @@
+// Widening and embedding a midpoint both left-justify a nonzero
+// significand in a larger format.
+import self::cast_cross;
+
+namespace FloatCast {
+    struct Wide(G, F: Format) {
+        extra: ℕ,
+        precision: fprec(G) < fprec(F),
+        bias: qmin(G) = qmin(F) + OfNat(fprec(F)) + OfNat(extra),
+        room: G.span + fprec(G) + extra <= F.span,
+        regular: Regular(F),
+    }
+
+    theorem padded(
+        F: Format, a, d: ℕ,
+        pos: 0 < a,
+        exact: a.width() + d = fprec(F),
+    ): fhalf(F) <= a * 2 ^ d ∧ a * 2 ^ d < ftop(F) {
+        have low := mul_le_mono_r(2 ^ d, _, _, pow_width_le(a, pos));
+        have high := times(a, 2 ^ a.width(), 2 ^ d, lt_pow_width(a), pow_two_pos(d));
+        have size: 2 ^ a.width() * 2 ^ d = ftop(F) := { rw(-pow_add, exact); Refl() };
+        rw(size, top_double, add_mul_distr) in low;
+        rw(size) in high;
+        ⟨by omega, high⟩
+    }
+
+    fn pad(
+        F: Format,
+        s: Bool,
+        a, b, d: ℕ,
+        full: F.cut = 0,
+        pos: 0 < a,
+        exact: a.width() + d = fprec(F),
+        room: b <= F.span,
+    ) → Finite(F) {
+        have range := padded(F, a, d, pos, exact);
+        Finite::mk(s, a * 2 ^ d, b, fits(F, _, b, full, range.right, room, Inr(range.left)))
+    }
+
+    theorem positive_edge(m: ℕ): 0 < twice_plus(m) { rw(twice_plus); by omega }
+
+    priv theorem gap_room(G: Format, g: Finite(G), F: Format, w: Wide(G, F)):
+        let j := twice_plus(g.mag).width();
+        j + (fprec(F) - j) = fprec(F) ∧ g.bexp + j + w.extra - 1 <= F.span
+    {
+        have hi := edge_width(G, g);
+        have more := w.precision;
+        have at := canonical_elim(G, g.mag, g.bexp, g.ok).right.left;
+        have bound := w.room;
+        ⟨by omega, by omega⟩
+    }
+
+    fn center(G: Format, g: Finite(G), F: Format, w: Wide(G, F)) → Finite(F) {
+        let a := twice_plus(g.mag);
+        let d := fprec(F) - a.width();
+        let b := g.bexp + a.width() + w.extra - 1;
+        let ok := gap_room(G, g, F, w);
+        pad(F, false, a, b, d, w.regular.full, positive_edge(g.mag), ok.left, ok.right)
+    }
+
+    theorem midpoint(G: Format, g: Finite(G), F: Format, w: Wide(G, F), pos: 0 < w.extra):
+        Middle(F, center(G, g, F, w), G, g, fprec(F) - twice_plus(g.mag).width())
+    {
+        let a := twice_plus(g.mag);
+        let d := fprec(F) - a.width();
+        let b := g.bexp + a.width() + w.extra - 1;
+        have exact: a.width() + d = fprec(F) := gap_room(G, g, F, w).left;
+        have nonzero := pos_width(a, positive_edge(g.mag));
+        have large: 0 < b := by omega;
+        have off: b + 1 = g.bexp + a.width() + w.extra := by omega;
+        have eq: qmin(F) + OfNat(b) + OfNat(d) = qmin(G) + OfNat(g.bexp) - OfNat(1) :=
+            by ring(w.bias, cong_fn(OfNat, exact), cong_fn(OfNat, off));
+        Middle::mk(large, Refl(), exact, eq)
+    }
+}

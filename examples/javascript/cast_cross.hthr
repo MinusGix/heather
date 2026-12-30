@@ -1,0 +1,58 @@
+// The rounding boundary above an arbitrary finite destination code.
+// A tie crosses the boundary exactly when the lower significand is odd.
+// The upper endpoint may be infinity.
+import self::cast_exponent;
+import self::cast_scaled;
+
+namespace FloatCast {
+    priv theorem shifts(
+        F: Format, x, t: Finite(F), G: Format, g: Finite(G), d: ℕ,
+        c: Middle(F, t, G, g, d),
+        eq: fbinade_of(G, x.mag, fq(F, x)) = g.bexp,
+    ): let s := shift_of(G, x.mag, fq(F, x));
+        t.bexp + d + s.pos_part() = x.bexp + s.neg_part()
+    {
+        let s := shift_of(G, x.mag, fq(F, x));
+        have defn: s = qmin(F) + OfNat(x.bexp) - ((qmin(G) - OfNat(1)) + OfNat(g.bexp)) := {
+            rw(shift_of, eq);
+            Refl()
+        };
+        have center: qmin(F) + OfNat(t.bexp) + OfNat(d) = (qmin(G) + OfNat(g.bexp)) - OfNat(1) := c.align;
+        Int::of_nat_inj(t.bexp + d + s.pos_part(), x.bexp + s.neg_part(),
+            by ring(Dyadic::parts(s), defn, center))
+    }
+
+    theorem cross(F: Format, x, t: Finite(F), G: Format, g: Finite(G), d: ℕ, h: Regular(G), c: Middle(F, t, G, g, d)):
+        FloatIndex::slot(G, g) < rank(G, Finite::convert(F, x, G, NearestEven))
+            ↔ Past(FloatIndex::slot(F, t), FloatIndex::slot(F, x), Nat::Odd(g.mag))
+    {
+        rw(index);
+        let b := fbinade_of(G, x.mag, fq(F, x));
+        match lt_trichotomy(b, g.bexp) {
+            Inl(lt) => {
+                have low := earlier(G, g, x.mag, fq(F, x), h, lt);
+                have prev: x.bexp < t.bexp := lt_of_not_le(_, _, λ ge => {
+                    have no := lower_binade(F, x, t, G, g, d, c, ge);
+                    by omega
+                });
+                have smaller := FloatIndex::block(F, x, t, prev);
+                ⟨λ yes => false_elim(by omega), λ yes => false_elim(below(_, _, _, smaller, yes))⟩
+            },
+            Inr(Inr(lt)) => {
+                have high := later(G, g, x.mag, fq(F, x), h, lt);
+                have next: t.bexp < x.bexp := lt_of_not_le(_, _, λ le => {
+                    have no := upper_binade(F, x, t, G, g, d, c, le);
+                    by omega
+                });
+                ⟨λ _ => Inl(FloatIndex::block(F, t, x, next)), λ _ => high⟩
+            },
+            Inr(Inl(eq)) => {
+                let s := shift_of(G, x.mag, fq(F, x));
+                have a := level(G, g, x.mag, fq(F, x), h, eq);
+                have b := scaled(F, x, t, twice_plus(g.mag), d, s.pos_part(), s.neg_part(), Nat::Odd(g.mag),
+                    c.normal, c.coeff, shifts(F, x, t, G, g, d, c, eq));
+                ⟨λ yes => b.mpr(a.mp(yes)), λ yes => a.mpr(b.mp(yes))⟩
+            },
+        }
+    }
+}

@@ -1,0 +1,65 @@
+// Widening a nonzero value merely pads the old significand. In
+// particular it cannot move a tie to either side of a narrow boundary.
+import self::cast_formats;
+
+namespace FloatCast {
+    priv theorem positive(
+        m: ℕ,
+        h: 0 < m,
+        e: ℤ, F: Format, b: ℕ,
+        eq: ((e + OfNat(m.width())) - OfNat(fprec(F))) - qmin(F) = OfNat(b),
+    ): fbinade_of(F, m, e) = b {
+        match m {
+            0 => false_elim(lt_irrefl(_, h)),
+            _ + 1 => { rw(fbinade_of, eq); Refl() },
+        }
+    }
+
+    priv theorem twice(
+        F: Format, x: ℕ, e: ℤ, d: ℕ,
+        shift: shift_of(F, x, e) = OfNat(Succ(d)),
+    ): count_of(F, x, e) = x * 2 ^ d + x * 2 ^ d {
+        rw(count_of, shift);
+        have step: x * Nat::pow_sq(2, Succ(d)) = x * 2 ^ d + x * 2 ^ d := {
+            rw(pow_sq_eq, pow_two_succ_add, mul_add_distr);
+            Refl()
+        };
+        step
+    }
+
+    theorem untouched(F: Format, f: Finite(F), h: Regular(F), st: Bool):
+        rank(F, round_cell(F, NearestEven, f.bexp, f.mag + f.mag, st)) = FloatIndex::slot(F, f)
+    {
+        have ok: Bool::IsTrue(canonical(F, (f.mag + f.mag).half(), f.bexp)) := { rw(half_double); f.ok };
+        have bit: Nat::low_bit(f.mag + f.mag) = 0 := even_double(f.mag);
+        rw(cell(F, _, _, _, h.full, h.inf, h.prec, ok), half_double, bit, bump, plus_zero_right);
+        Refl()
+    }
+
+    theorem padded_exact(
+        G: Format, g: Finite(G), F: Format, f: Finite(F),
+        h: Regular(F),
+        d: ℕ,
+        pos: 0 < g.mag,
+        coeff: f.mag = g.mag * 2 ^ d,
+        wide: g.mag.width() + d = fprec(F),
+        eq: fq(F, f) + OfNat(d) = fq(G, g),
+        same: f.sign = g.sign,
+    ): Finite::convert(G, g, F, NearestEven) = FFin(f) {
+        let e := fq(G, g);
+        have base: qmin(F) + OfNat(f.bexp) + OfNat(d) = e := eq;
+        have bin := positive(g.mag, pos, e, F, f.bexp, by ring(base, cong_fn(OfNat, wide)));
+        have shift: shift_of(F, g.mag, e) = OfNat(Succ(d)) := {
+            have up: OfNat(Succ(d)) = OfNat(1) + OfNat(d) := Refl();
+            rw(shift_of, bin, up);
+            by ring(base)
+        };
+        have digits := twice(F, g.mag, e, d, shift);
+        rw(-coeff) in digits;
+        have hit: rank(F, round_mag(F, NearestEven, g.mag, e, false)) = FloatIndex::slot(F, f) := {
+            rw(round_mag, bin, digits);
+            untouched(F, f, h, _)
+        };
+        injective(F, _, FFin(f), g.sign, sign(G, g, F), same, index(G, g, F).trans(hit))
+    }
+}

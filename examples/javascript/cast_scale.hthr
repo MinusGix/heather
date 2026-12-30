@@ -1,0 +1,65 @@
+// Recover the exact comparison before the right shift. The sticky
+// bit is set exactly when the lower endpoint is a strict lower bound.
+import self::cast_tie;
+
+namespace FloatCast {
+    theorem times(a, b, k: ℕ, lt: a < b, pos: 0 < k): a * k < b * k {
+        rw(mul_comm(a, k), mul_comm(b, k));
+        mul_lt_mono_l(k, a, b, pos, lt)
+    }
+
+    priv theorem sticky(a, b: ℕ, st: Bool, p: Sort, lost: ScaleLost(a, b, st)): (st = true ∨ p) ↔ Past(a, b, p) {
+        match st {
+            true => ⟨λ _ => Inl(lost.right(Refl())), λ _ => Inl(Refl())⟩,
+            false => {
+                have same := lost.left(Refl());
+                rw(same);
+                ⟨
+                    λ h => match h {
+                        Inl(no) => false_elim(impossible_ft(no)),
+                        Inr(ok) => on(b, p).mpr(ok),
+                    },
+                    λ h => Inr(on(b, p).mp(h)),
+                ⟩
+            },
+        }
+    }
+
+    priv theorem interval(
+        a, n, k, v: ℕ, st: Bool, p: Sort,
+        pos: 0 < k,
+        lo: n * k <= v,
+        hi: v < Succ(n) * k,
+        lost: ScaleLost(n * k, v, st),
+    ): Past(a, n, (st = true) ∨ p) ↔ Past(a * k, v, p) {
+        match lt_trichotomy(a, n) {
+            Inl(h) => {
+                have below := times(a, n, k, h, pos);
+                ⟨λ _ => Inl(by omega), λ _ => Inl(h)⟩
+            },
+            Inr(Inl(e)) => {
+                rw(e);
+                have a1 := on(n, (st = true) ∨ p);
+                have a2 := sticky(n * k, v, st, p, lost);
+                ⟨λ hit => a2.mp(a1.mp(hit)), λ hit => a1.mpr(a2.mpr(hit))⟩
+            },
+            Inr(Inr(h)) => {
+                have top := mul_le_mono_r(k, Succ(n), a, h);
+                have small: v < a * k := by omega;
+                ⟨λ hit => false_elim(below(a, n, _, h, hit)),
+                    λ hit => false_elim(below(a * k, v, _, small, hit))⟩
+            },
+        }
+    }
+
+    theorem scale(m, x, u, d: ℕ):
+        let n := scale2(x, u, d);
+        m < n.half() + bump(n.half(), Nat::low_bit(n), scale2_lost(x, u, d))
+            ↔ Past((m + m + 1) * 2 ^ d, x * 2 ^ u, Nat::Odd(m))
+    {
+        have ⟨lo, hi, tail⟩ := scale2_spec(x, u, d);
+        have a := decide_at(m, scale2(x, u, d), scale2_lost(x, u, d));
+        have b := interval(m + m + 1, _, _, _, scale2_lost(x, u, d), Nat::Odd(m), pow_two_pos(d), lo, hi, tail);
+        ⟨λ h => b.mp(a.mp(h)), λ h => a.mpr(b.mpr(h))⟩
+    }
+}

@@ -215,3 +215,74 @@ python3 scripts/ecma-import/compare-casts.py --engine node
 python3 scripts/ecma-import/shell_tests.py --group math-fround --engine node /path/to/test262
 python3 scripts/ecma-import/shell_tests.py --group math-f16round --engine node /path/to/test262
 ```
+
+### How much of a chain can we erase?
+
+Read from the inside out. After the first `Math.f16round` every later
+call is redundant. Two consecutive `Math.fround` calls have the same
+effect as one. These rules leave four possibilities.
+
+| Calls on a Number `x` | Result |
+|---|---|
+| None | `x` |
+| Only `fround` | `Math.fround(x)` |
+| The first call is `f16round` | `Math.f16round(x)` |
+| At least one `fround` before the first `f16round` | `Math.f16round(Math.fround(x))` |
+
+[The optimizer](../../examples/javascript/cast_plan.hthr) emits at
+most two calls, preserves the result and reaches a fixed point.
+There is a second idempotence result. On any Number input, running
+the whole chain again on its own result leaves that result unchanged.
+
+For example, given `x` with a stateful `valueOf`, the expression
+
+```js
+Math.fround(Math.f16round(Math.fround(Math.fround(x))))
+```
+
+can be shortened to `Math.f16round(Math.fround(x))`.
+[FloatCast::optimize](../../examples/javascript/cast_effects.hthr)
+proves equality of the result or throw **and the resulting state**.
+An empty chain leaves its argument alone. A nonempty one makes one
+potentially observable conversion. Every subsequent call receives
+a Number. The proof starts at the built-in operations given their
+argument. It assumes the program already resolved the functions.
+It gives no permission to skip a property lookup that might run a
+getter or find a replacement for a built-in.
+
+### Why widening is exact
+
+[FloatCast::back](../../examples/javascript/cast_back.hthr) proves
+that converting to a sufficiently wide format and back preserves the
+original value, including the sign of zero. A nonzero significand
+moves to a normal binade of the wider format. The number of appended
+zero bits depends on its actual bit length, so the proof includes
+source subnormals. [Two widenings](../../examples/javascript/cast_compose.hthr)
+compose to one. The [Math laws](../../examples/javascript/cast_math.hthr)
+apply these facts to the two generated operations.
+
+To analyze a narrowing we use [a single comparison](../../examples/javascript/cast_cross.hthr).
+Write the lower endpoint of a gap as `m × 2^q`. Its midpoint is
+`(2m + 1) × 2^(q − 1)`. In each of the three
+[format pairs](../../examples/javascript/cast_formats.hthr) the wider
+format represents that midpoint exactly. The magnitude rounds past
+the lower endpoint if it exceeds the midpoint, or equals it and
+`m` is odd. Rank zero is zero magnitude. Infinity comes immediately
+after the last finite magnitude. This convention lets the same proof
+cover both the underflow and overflow boundaries.
+
+The proof follows the executable [rounding code](../../lib/std/float/round/core.hthr).
+The [carry lemma](../../examples/javascript/cast_step.hthr) includes
+both a change of exponent and the transition to infinity.
+The [sticky bit](../../examples/javascript/cast_scale.hthr) distinguishes
+a tie from a strictly larger input with the same retained bits.
+[FloatCast::via_double](../../examples/javascript/cast_through.hthr)
+then shows that widening a binary32 value to binary64 before rounding
+to binary16 gives exactly the direct binary32 to binary16 result.
+The counterexample above starts with an additional narrowing into
+binary32.
+
+```sh
+target/release/heather check examples/javascript/cast_effects.hthr
+python3 scripts/ecma-import/test.py -k rounding_chains
+```

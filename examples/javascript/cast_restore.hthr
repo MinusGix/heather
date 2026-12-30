@@ -1,0 +1,75 @@
+// Remove the exact zero padding on a conversion back to the original
+// format, including the subnormal region where the binade is clipped.
+import self::cast_through;
+
+namespace FloatCast {
+    priv theorem old_binade(
+        G: Format, g: Finite(G), x: ℕ, e: ℤ,
+        pos: 0 < x,
+        same: e + OfNat(x.width()) = fq(G, g) + OfNat(g.mag.width()),
+    ): fbinade_of(G, x, e) = g.bexp {
+        match x {
+            0 => false_elim(lt_irrefl(_, pos)),
+            n + 1 => {
+                let r := ((e + OfNat(Succ(n).width())) - OfNat(fprec(G))) - qmin(G);
+                have eq: r = (OfNat(g.bexp) + OfNat(g.mag.width())) - OfNat(fprec(G)) := {
+                    rw(fq) in same;
+                    by ring(same)
+                };
+                have ge: OfNat(g.mag.width()) <= OfNat(fprec(G)) := width(G, g);
+                have high := clip(r, g.bexp, { rw(eq); by linarith });
+                have low: g.bexp <= r.pos_part() := {
+                    if z: g.bexp = 0 {
+                        rw(z);
+                        fzero_le(_)
+                    } else {
+                        have full := filled(G, g, by omega);
+                        have exact: r = OfNat(g.bexp) := { rw(eq, full); by ring };
+                        rw(exact);
+                        le_refl(_)
+                    }
+                };
+                have result: r.pos_part() = g.bexp := by omega;
+                result
+            },
+        }
+    }
+
+    priv theorem unpad(m, d: ℕ): scale2(m * 2 ^ Succ(d), 0, d) = m + m {
+        have exact: (m + m) * 2 ^ d + 0 = m * 2 ^ Succ(d) := {
+            rw(plus_zero_right, add_mul_distr, pow_two_succ_add, mul_add_distr);
+            Refl()
+        };
+        have one: (m * 2 ^ Succ(d)) * Nat::pow_sq(2, 0) = m * 2 ^ Succ(d) := unit_product(_);
+        rw(scale2, one, shr_eq_div);
+        div_mod_unique(2 ^ d, m + m, 0, exact, pow_two_pos(d)).left
+    }
+
+    theorem strip(
+        F: Format, f: Finite(F), G: Format, g: Finite(G),
+        h: Regular(G),
+        d: ℕ,
+        pos: 0 < f.mag,
+        coeff: f.mag = g.mag * 2 ^ Succ(d),
+        width_eq: f.mag.width() = g.mag.width() + Succ(d),
+        weight: fq(F, f) + OfNat(Succ(d)) = fq(G, g),
+        sg: f.sign = g.sign,
+    ): Finite::convert(F, f, G, NearestEven) = FFin(g) {
+        have plus: OfNat(Succ(d)) = OfNat(1) + OfNat(d) := Refl();
+        have base: fq(F, f) + OfNat(Succ(d)) = qmin(G) + OfNat(g.bexp) := weight;
+        have b := old_binade(G, g, f.mag, fq(F, f), pos, by ring(weight, cong_fn(OfNat, width_eq)));
+        have shift: shift_of(G, f.mag, fq(F, f)) = -OfNat(d) := { rw(shift_of, b); by ring(base, plus) };
+        have digits: count_of(G, f.mag, fq(F, f)) = g.mag + g.mag := {
+            rw(count_of, shift, coeff);
+            match d {
+                0 => unpad(g.mag, 0),
+                j + 1 => unpad(g.mag, Succ(j)),
+            }
+        };
+        have hit: rank(G, round_mag(G, NearestEven, f.mag, fq(F, f), false)) = FloatIndex::slot(G, g) := {
+            rw(round_mag, b, digits);
+            untouched(G, g, h, _)
+        };
+        injective(G, _, FFin(g), f.sign, sign(F, f, G), sg.symm, index(F, f, G).trans(hit))
+    }
+}

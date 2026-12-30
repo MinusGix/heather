@@ -1,0 +1,91 @@
+// Test a rounded position against the lower endpoint of a gap.
+// Coordinates here count half-steps. The midpoint is 2*m + 1.
+import self::cast_near;
+
+namespace FloatCast {
+    fn Past(left, right: ℕ, include: Sort) → Sort {
+        left < right ∨ left = right ∧ include
+    }
+
+    theorem below(a, b: ℕ, p: Sort, lt: b < a, hit: Past(a, b, p)): Empty {
+        match hit {
+            Inl(h) => by omega,
+            Inr(pair) => { have h := pair.left; by omega },
+        }
+    }
+
+    theorem on(a: ℕ, p: Sort): Past(a, a, p) ↔ p {
+        ⟨
+            λ hit => match hit {
+                Inl(h) => false_elim(lt_irrefl(a, h)),
+                Inr(pair) => pair.right,
+            },
+            λ h => Inr(⟨Refl(), h⟩),
+        ⟩
+    }
+
+    theorem same_test(
+        a, b, c, d: ℕ, p: Sort,
+        lt: a < b → c < d,
+        eq: a = b → c = d,
+        gt: b < a → d < c,
+    ): Past(a, b, p) ↔ Past(c, d, p) {
+        match lt_trichotomy(a, b) {
+            Inl(h) => ⟨λ _ => Inl(lt(h)), λ _ => Inl(h)⟩,
+            Inr(Inl(e)) => {
+                have q := eq(e);
+                rw(e, q);
+                ⟨λ hit => on(d, p).mpr(on(b, p).mp(hit)), λ hit => on(b, p).mpr(on(d, p).mp(hit))⟩
+            },
+            Inr(Inr(h)) =>
+                ⟨λ u => false_elim(below(a, b, p, h, u)), λ u => false_elim(below(c, d, p, gt(h), u))⟩,
+        }
+    }
+
+    priv theorem tie(m: ℕ, st: Bool): 0 < bump(m, 1, st) ↔ st = true ∨ Nat::Odd(m) {
+        match st {
+            true => ⟨λ _ => Inl(Refl()), λ _ => le_refl(1)⟩,
+            false => {
+                rw(bump, Nat::Odd);
+                if h: Nat::low_bit(m) = 0 {
+                    ⟨λ x => false_elim(lt_irrefl(0, x)), λ t => match t {
+                        Inl(no) => false_elim(impossible_ft(no)),
+                        Inr(odd) => by omega,
+                    }⟩
+                } else {
+                    have limit := low_bound(m);
+                    ⟨λ _ => Inr(by omega), λ _ => le_refl(1)⟩
+                }
+            },
+        }
+    }
+
+    priv theorem lower(m, n: ℕ, st: Bool, lt: n < m + m + 1): n.half() + bump(n.half(), Nat::low_bit(n), st) <= m {
+        have parts := half_parts(n);
+        have bound := one(n.half(), Nat::low_bit(n), st);
+        if h: Nat::low_bit(n) = 0 { rw(h, bump); by omega } else { by omega }
+    }
+
+    theorem decide_at(m, n: ℕ, st: Bool):
+        m < n.half() + bump(n.half(), Nat::low_bit(n), st) ↔ Past(m + m + 1, n, (st = true) ∨ Nat::Odd(m))
+    {
+        have parts := half_parts(n);
+        have limit := low_bound(n);
+        match lt_trichotomy(m + m + 1, n) {
+            Inl(h) => ⟨λ _ => Inl(h), λ _ => by omega⟩,
+            Inr(Inr(h)) => {
+                have small := lower(m, n, st, h);
+                ⟨λ x => false_elim(by omega), λ hit => false_elim(below(_, _, _, h, hit))⟩
+            },
+            Inr(Inl(e)) => {
+                have k: n.half() = m := by omega;
+                have bit: Nat::low_bit(n) = 1 := by omega;
+                rw(k, bit, e);
+                ⟨λ h => on(n, _).mpr(tie(m, st).mp(by omega)), λ h => {
+                    have pos := tie(m, st).mpr(on(n, _).mp(h));
+                    by omega
+                }⟩
+            },
+        }
+    }
+}

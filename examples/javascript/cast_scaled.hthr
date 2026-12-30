@@ -1,0 +1,64 @@
+// Compare after a common binary scaling. If the exponents differ,
+// one factor of two separates the two significands.
+import self::cast_width;
+
+namespace FloatCast {
+    theorem multiple(a, b, k: ℕ, p: Sort, pos: 0 < k): Past(a, b, p) ↔ Past(a * k, b * k, p) {
+        same_test(a, b, a * k, b * k, p, λ h => times(a, b, k, h, pos),
+            λ e => { rw(e); Refl() }, λ h => times(b, a, k, h, pos))
+    }
+
+    theorem two_shifts(a, i, j: ℕ): a * 2 ^ (i + j) = a * 2 ^ i * 2 ^ j { rw(pow_add, mul_assoc); Refl() }
+
+    priv theorem larger(a, i, j: ℕ, lt: i < j): a * 2 ^ i + a * 2 ^ i <= a * 2 ^ j {
+        have h := mul_le_mono_l(a, 2 ^ Succ(i), 2 ^ j, Nat::pow_two_mono(_, _, lt));
+        rw(pow_two_succ_add, mul_add_distr) in h;
+        h
+    }
+
+    priv theorem smaller(
+        F: Format, x, t: Finite(F),
+        pos: 0 < t.bexp,
+        u: ℕ,
+    ): x.mag * 2 ^ u < t.mag * 2 ^ u + t.mag * 2 ^ u {
+        have hi := canonical_elim(F, x.mag, x.bexp, x.ok).left;
+        rw(top_double) in hi;
+        have lo := normal(F, t, pos);
+        have h := times(x.mag, t.mag + t.mag, 2 ^ u, by omega, pow_two_pos(u));
+        rw(add_mul_distr) in h;
+        h
+    }
+
+    theorem scaled(
+        F: Format, x, t: Finite(F), a, d, u, v: ℕ, p: Sort,
+        pos: 0 < t.bexp,
+        coeff: t.mag = a * 2 ^ d,
+        eq: t.bexp + d + u = x.bexp + v,
+    ): Past(FloatIndex::slot(F, t), FloatIndex::slot(F, x), p) ↔ Past(a * 2 ^ v, x.mag * 2 ^ u, p) {
+        have both: a * 2 ^ (d + u) = t.mag * 2 ^ u := { rw(two_shifts, coeff); Refl() };
+        match lt_trichotomy(x.bexp, t.bexp) {
+            Inl(h) => {
+                have low := FloatIndex::block(F, x, t, h);
+                have hi := larger(a, d + u, v, by omega);
+                rw(both) in hi;
+                have small := lt_of_lt_of_le(smaller(F, x, t, pos, u), hi);
+                ⟨λ y => false_elim(below(_, _, p, low, y)), λ y => false_elim(below(_, _, p, small, y))⟩
+            },
+            Inr(Inr(h)) => {
+                have high := FloatIndex::block(F, t, x, h);
+                have lo := larger(a, v, d + u, by omega);
+                rw(both) in lo;
+                have big := smaller(F, t, x, by omega, u);
+                ⟨λ _ => Inl(by omega), λ _ => Inl(high)⟩
+            },
+            Inr(Inl(e)) => {
+                have v_eq: v = d + u := by omega;
+                rw(v_eq, both, FloatIndex::slot, e);
+                have one := same_test(t.bexp * fhalf(F) + t.mag, t.bexp * fhalf(F) + x.mag,
+                    t.mag, x.mag, p, λ _ => by omega, λ _ => by omega, λ _ => by omega);
+                have more := multiple(t.mag, x.mag, 2 ^ u, p, pow_two_pos(u));
+                ⟨λ y => more.mp(one.mp(y)), λ y => one.mpr(more.mpr(y))⟩
+            },
+        }
+    }
+}

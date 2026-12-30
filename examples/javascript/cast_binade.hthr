@@ -1,0 +1,79 @@
+// Compare with a finite endpoint. Only the binade containing the
+// endpoint needs an exact comparison of significands.
+import self::cast_scale;
+
+namespace FloatCast {
+    struct Regular(F: Format) {
+        full: F.cut = 0,
+        inf: Bool::IsTrue(has_inf(F.specials)),
+        prec: 0 < F.frac,
+    }
+
+    priv theorem inside(
+        F: Format, x: ℕ, e: ℤ,
+        full: F.cut = 0,
+        room: fbinade_of(F, x, e) <= F.span,
+    ): Bool::IsTrue(canonical(F, count_of(F, x, e).half(), fbinade_of(F, x, e))) {
+        have bound := Round::count_fits(F, x, e);
+        rw(pow_two_succ_add) in bound;
+        fits(F, _, _, full, half_lt_of_lt_double(_, ftop(F), bound), room, Round::mag_binade(F, x, e))
+    }
+
+    priv theorem align(F: Format, x: ℕ, e: ℤ, h: Regular(F), room: fbinade_of(F, x, e) <= F.span):
+        let n := count_of(F, x, e);
+        rank(F, round_mag(F, NearestEven, x, e, false)) =
+        fbinade_of(F, x, e) * fhalf(F) + n.half() + bump(n.half(), Nat::low_bit(n), lost_of(F, x, e))
+    {
+        cell(F, _, _, lost_of(F, x, e), h.full, h.inf, h.prec, inside(F, x, e, h.full, room))
+    }
+
+    theorem earlier(
+        F: Format, g: Finite(F), x: ℕ, e: ℤ,
+        h: Regular(F),
+        lt: fbinade_of(F, x, e) < g.bexp,
+    ): rank(F, round_mag(F, NearestEven, x, e, false)) <= FloatIndex::slot(F, g) {
+        have limit := canonical_elim(F, g.mag, g.bexp, g.ok).right.left;
+        have room: fbinade_of(F, x, e) <= F.span := by omega;
+        let n := count_of(F, x, e);
+        let d := Finite::mk(false, n.half(), fbinade_of(F, x, e), inside(F, x, e, h.full, room));
+        have sep: fbinade_of(F, x, e) * fhalf(F) + n.half() < FloatIndex::slot(F, g) :=
+            FloatIndex::block(F, d, g, lt);
+        have inc := one(n.half(), Nat::low_bit(n), lost_of(F, x, e));
+        rw(align(F, x, e, h, room));
+        by omega
+    }
+
+    theorem later(
+        F: Format, g: Finite(F), x: ℕ, e: ℤ,
+        h: Regular(F),
+        lt: g.bexp < fbinade_of(F, x, e),
+    ): FloatIndex::slot(F, g) < rank(F, round_mag(F, NearestEven, x, e, false)) {
+        if room: fbinade_of(F, x, e) <= F.span {
+            let n := count_of(F, x, e);
+            let d := Finite::mk(false, n.half(), fbinade_of(F, x, e), inside(F, x, e, h.full, room));
+            have sep: FloatIndex::slot(F, g) < fbinade_of(F, x, e) * fhalf(F) + n.half() :=
+                FloatIndex::block(F, g, d, lt);
+            rw(align(F, x, e, h, room));
+            by omega
+        } else {
+            have high: F.span < fbinade_of(F, x, e) := by omega;
+            rw(round_mag, past(F, _, _, _, h.inf, high));
+            FloatIndex::bounded(F, g)
+        }
+    }
+
+    theorem level(F: Format, g: Finite(F), x: ℕ, e: ℤ, h: Regular(F), eq: fbinade_of(F, x, e) = g.bexp):
+        let s := shift_of(F, x, e);
+        FloatIndex::slot(F, g) < rank(F, round_mag(F, NearestEven, x, e, false))
+            ↔ Past((g.mag + g.mag + 1) * 2 ^ s.neg_part(), x * 2 ^ s.pos_part(), Nat::Odd(g.mag))
+    {
+        have room: fbinade_of(F, x, e) <= F.span := { rw(eq); canonical_elim(F, g.mag, g.bexp, g.ok).right.left };
+        let s := shift_of(F, x, e);
+        let n := count_of(F, x, e);
+        have cmp: g.mag < n.half() + bump(n.half(), Nat::low_bit(n), lost_of(F, x, e))
+            ↔ Past((g.mag + g.mag + 1) * 2 ^ s.neg_part(), x * 2 ^ s.pos_part(), Nat::Odd(g.mag)) :=
+            scale(g.mag, x, s.pos_part(), s.neg_part());
+        rw(FloatIndex::slot, align(F, x, e, h, room), eq);
+        ⟨λ ok => cmp.mp(by omega), λ ok => { have crossed := cmp.mpr(ok); by omega }⟩
+    }
+}
