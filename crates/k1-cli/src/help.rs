@@ -125,6 +125,10 @@ functions that heather.toml lists to target/<name>.o, with a C header:
                      `DF_1_PIE`, no dynamic interpreter), proved for any valid
                      ASLR load bias
   --export <fn>      Function to export to C. Repeat for several
+  --extern <fn>[=<sym>]
+                     Call `<fn>` as an external `SHN_UNDEF` symbol (`R_X86_64_PLT32`)
+                     provided by another `.o`/`.a` instead of compiling its body into
+                     this object file (optional `=<sym>` sets the ELF symbol name)
   --obj <file>       Object file to write, for Linux on x86-64
   --header <file>    Also write a C header
   --rust <file>      Also write Rust Edition 2024 FFI bindings

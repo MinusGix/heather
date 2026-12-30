@@ -49,14 +49,46 @@ impl Code {
             let to = place(far.wrapping_add(ALONE + next as u32))?;
             field.copy_from_slice(&(to as u32).wrapping_sub((start + next) as u32).to_le_bytes());
         }
-        let relas: Vec<(usize, u64)> = r.relas.iter().map(|&(off, addend)| {
-            let i_own = addend.wrapping_add(4) as usize;
-            let i_global = moved.iter().find(|m| m.0 == i_own)?.1;
-            Some((start + off, (i_global as u64).wrapping_sub(4)))
+        let relas: Vec<RelaEntry> = r.relas.iter().map(|entry| match entry.kind {
+            RelaKind::Pc32 => {
+                let i_own = entry.addend.wrapping_add(4) as usize;
+                let i_global = moved.iter().find(|m| m.0 == i_own)?.1;
+                Some(RelaEntry {
+                    offset: start + entry.offset,
+                    kind: RelaKind::Pc32,
+                    symbol: 2,
+                    addend: (i_global as u64).wrapping_sub(4),
+                })
+            }
+            RelaKind::Plt32 => Some(RelaEntry {
+                offset: start + entry.offset,
+                kind: RelaKind::Plt32,
+                symbol: entry.symbol,
+                addend: entry.addend,
+            }),
         }).collect::<Option<_>>()?;
         let r = &mut self.routines[k];
         (r.unused, r.start, r.code, r.relas) = (unused, start, code, relas);
         Some(true)
+    }
+    /// Shift 0-based external symbol indices on `R_X86_64_PLT32` relocations by
+    /// `Native::extern_sym_base(all, exports)` once all routines and guards are placed.
+    pub(super) fn stamp_extern_relas(&mut self, functions: &[Compiled<'_>]) {
+        if self.externs.is_empty() { return }
+        let unguarded_starts: HashSet<usize> = functions
+            .iter()
+            .filter(|f| f.separate.is_none() && f.guard.is_none())
+            .filter_map(|f| self.routine(f).map(|r| r.start))
+            .collect();
+        let local_routines = self.routines.iter().filter(|r| !unguarded_starts.contains(&r.start)).count();
+        let sym_base = (5 + self.given.len() + local_routines + usize::from(!self.tables.is_empty()) + functions.len()) as u32;
+        for r in &mut self.routines {
+            for rela in &mut r.relas {
+                if rela.kind == RelaKind::Plt32 {
+                    rela.symbol += sym_base;
+                }
+            }
+        }
     }
     pub(super) fn front(&self) -> String {
         let tables = if self.tables.is_empty() { "Nil".into() } else { literal(&self.tables) };
@@ -74,9 +106,11 @@ impl Code {
     pub(super) fn native(&self, f: &Compiled<'_>) -> &str { self.registered(f).map_or("by read", |c| &self.called[c].name) }
 
     /// Add native code that a function calls, each after that which it calls itself.
+    /// External routines imported with `--extern` are skipped so their bodies stay in the callee `.o`.
     pub(super) fn add_called(&self, all: &mut Vec<Routine>, calls: &[usize], of: usize, trouble: &'static str) {
         for &c in calls {
             let Called { name, of: function, number, calls, .. } = &self.called[c];
+            if self.is_extern_number(*number) { continue }
             let part = self.called[c].part();
             if find(all, &part, *number).is_some() { continue }
             self.add_called(all, calls, of, if trouble.is_empty() { CALLS } else { trouble });
@@ -160,6 +194,10 @@ pub(super) fn make_with<'a>(workspace: &Workspace, exports: &[Export<'a>], wishe
             let term = asked(&path, &signature);
             decls += &format!("    fn probe_{i} → {term} = {term} {{ Refl() }}\n");
         }
+        for (j, ext) in questions.externs.iter().enumerate() {
+            let term = if ext.called { format!("{}()", ext.path) } else { ext.path.clone() };
+            decls += &format!("    fn probe_ext_{j} → {term} = {term} {{ Refl() }}\n");
+        }
         (!decls.is_empty()).then_some(decls)
     };
     routines::choosing(workspace, questions, probe, |questions, client| {
@@ -172,21 +210,58 @@ pub(super) fn make_with<'a>(workspace: &Workspace, exports: &[Export<'a>], wishe
         // First let the kernel work out what the bytes are.
         let mut code = Code::default();
         let mut functions = exports.iter().zip(&questions.modules).map(|(export, module)| questions.read(client, export, module, &mut code)).collect::<io::Result<Vec<_>>>()?;
+        questions.read_externs(client, &mut code)?;
         // `heather run` calls the only one.
         let given = call.map(|call| call(&functions[0])).transpose().map_err(io::Error::other)?;
-        questions.begin(client, functions.iter().map(|f| natives(f, &code)).collect())?;
+        let mut natives_src: String = functions.iter().map(|f| natives(f, &code)).collect();
+        for ext in &code.externs { natives_src += &ext.native_decls(); }
+        questions.begin(client, natives_src)?;
+        questions.read_extern_facts(client, &mut code)?;
         questions.compile_all(client, exports, &functions, &mut code)?;
         questions.separate(client, exports, &mut functions, &mut code)?;
+        code.stamp_extern_relas(&functions);
+        let has_externs = !code.externs.is_empty();
         let reports = if wishes.report { questions.reports(client, &functions, &code) } else { vec![] };
         let mut definitions = definitions(&functions, &code);
-        let mut outcomes = String::from("    fn exports_outcome → Nat { Native::exports_outcome(all, exports) }\n");
-        let receipt = (given.is_none() && wishes.want_note).then(|| questions.source_receipt(exports, &format!("object {:?}", wishes.without)));
+        if has_externs {
+            definitions += &code.externs_def();
+        }
+        let mut outcomes = if has_externs {
+            String::new()
+        } else {
+            String::from("    fn exports_outcome → Nat { Native::exports_outcome(all, exports) }\n")
+        };
+        let externs_spec: Vec<_> = wishes.externs.iter().map(|e| (e.name, e.symbol)).collect();
+        let receipt = (given.is_none() && wishes.want_note).then(|| {
+            if externs_spec.is_empty() {
+                questions.source_receipt(exports, &format!("object {:?}", wishes.without))
+            } else {
+                questions.source_receipt(exports, &format!("object {:?} externs {:?}", wishes.without, externs_spec))
+            }
+        });
         if let Some(given) = &given {
             let f = &functions[0];
             let types: Vec<_> = f.params.iter().flat_map(|p| &p.passed).map(|t| t.written()).collect();
             definitions += &format!("    // The arguments, the function, and what its callers know of it.\n    fn given → Native::Vals([{}]) {{ {}(){} }}\n\n", types.join(", "), given.iter().map(|v| format!("({}, ", v.written())).collect::<String>(), ")".repeat(given.len()));
             definitions += &format!("    fn export → Native::Export {{ {} }}\n\n    fn facts → Native::Facts {{ {} }}\n\n", f.exported(), code.routine(f).expect("compiled").facts());
             outcomes += "    fn file_outcome → Nat { Native::file_outcome(all, exports) }\n    fn program_outcome → Nat { Elf::program_outcome(all, export, facts, given) }\n";
+        } else if has_externs {
+            definitions += &header_entries(&functions);
+            if let Some(receipt) = &receipt {
+                outcomes += &format!(
+                    "    fn note_payload_val → List<u8> {{ Native::Contract::object_note_payload(all, Native::Header::resolve_entries_ext(all, header_entries)) }}\n    fn note_payload_outcome → Nat {{ Native::answer(note_payload_val) }}\n    fn file_outcome → Nat {{ Native::file_outcome_ext_with_extras(all, exports, externs, Native::note_extras(Native::Contract::heather_notes(note_payload_val, Some({})))) }}\n",
+                    text_literal(receipt),
+                );
+            } else {
+                outcomes += "    fn file_outcome → Nat { Native::file_outcome_ext(all, exports, externs) }\n";
+            }
+            outcomes += "    fn header_outcome → Nat { Native::header_outcome_ext(all, header_entries) }\n";
+            if wishes.want_rust {
+                outcomes += "    fn rust_outcome → Nat { Native::rust_outcome_ext(all, header_entries) }\n";
+            }
+            if wishes.want_contract {
+                outcomes += "    fn contract_outcome → Nat { Native::answer(Native::Contract::render_object_contract(all, Native::Header::resolve_entries_ext(all, header_entries))) }\n";
+            }
         } else {
             definitions += &header_entries(&functions);
             if let Some(receipt) = &receipt {
@@ -211,7 +286,8 @@ pub(super) fn make_with<'a>(workspace: &Workspace, exports: &[Export<'a>], wishe
             text(&mut trial, idx).map_err(io::Error::other)
         };
         let last_name = if given.is_some() { "Proof::program_outcome" } else { "Proof::header_outcome" };
-        let (stacks, object, last_outcome) = (outcome("Proof::exports_outcome")?, outcome("Proof::file_outcome")?, outcome(last_name)?);
+        let stacks = if has_externs { vec![] } else { outcome("Proof::exports_outcome")? };
+        let (object, last_outcome) = (outcome("Proof::file_outcome")?, outcome(last_name)?);
         if object.is_empty() { return Err(io::Error::other("an object file can't hold these functions: their names or sizes don't fit")) }
         let (program, header, rust, contract, note_payload) = if given.is_some() {
             if last_outcome.is_empty() { return Err(io::Error::other("a program can't hold this function and its arguments: they are too large")) }
@@ -242,8 +318,10 @@ pub(super) fn make_with<'a>(workspace: &Workspace, exports: &[Export<'a>], wishe
         } else {
             None
         };
-        let mut stacks = &stacks[..];
-        for f in &mut functions { f.answer.read(&mut stacks).ok_or_else(|| io::Error::other("the compiler gave no answer"))? }
+        if !has_externs {
+            let mut stacks = &stacks[..];
+            for f in &mut functions { f.answer.read(&mut stacks).ok_or_else(|| io::Error::other("the compiler gave no answer"))? }
+        }
 
         // Then have it check that they are, and what follows from that.
         let proof = proof(
@@ -346,10 +424,18 @@ pub(crate) struct Made<'a> {
 /// The object file, the header, optional Rust bindings, contract, archive, and the proof.
 pub(in crate::build) fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], wishes: Wishes<'_>) -> Result<Output, String> {
     if wishes.report { return build_anew(workspace, exports, wishes, &|choice| wishes.questions(roots, exports, choice)) }
-    let wanted = format!(
-        "object {} {} {} {} {:?} {:?}",
-        wishes.keep_proof, wishes.want_rust, wishes.want_contract, wishes.want_note, wishes.archive_member, wishes.without,
-    );
+    let wanted = if wishes.externs.is_empty() {
+        format!(
+            "object {} {} {} {} {:?} {:?}",
+            wishes.keep_proof, wishes.want_rust, wishes.want_contract, wishes.want_note, wishes.archive_member, wishes.without,
+        )
+    } else {
+        let exts: Vec<_> = wishes.externs.iter().map(|e| (e.name, e.symbol)).collect();
+        format!(
+            "object {} {} {} {} {:?} {:?} externs {:?}",
+            wishes.keep_proof, wishes.want_rust, wishes.want_contract, wishes.want_note, wishes.archive_member, wishes.without, exts,
+        )
+    };
     let mut kept = once(workspace, exports, &wanted, |choice| wishes.questions(roots, exports, choice), |questions| {
         let made = build_anew(workspace, exports, wishes, questions)?;
         Ok([made.object, made.archive, made.header.into(), made.rust.into(), made.contract.into(), made.proof.into(), made.tested.into(), made.assumed.into()])
@@ -679,6 +765,13 @@ pub(super) fn made(code: &Code, asks: bool) -> (String, String) {
     (each, format!("{}(){}", (0..count).map(|k| format!("(made_{k}, ")).collect::<String>(), ")".repeat(count)))
 }
 
+/// Same as [`made`] for an object file importing external routines (`Native::made_ext`).
+fn made_ext(code: &Code) -> (String, String) {
+    let count = code.routines.len();
+    let each = (0..count).map(|k| format!("    theorem made_{k}: Native::made_ext(Native::Optimize::in_program(rules, Native::routines(all)), others, all, externs, Native::extern_sym_base(all, exports), routine_{k}) = true {{ chain(Refl(), Refl()) }}\n\n")).collect();
+    (each, format!("{}(){}", (0..count).map(|k| format!("(made_{k}, ")).collect::<String>(), ")".repeat(count)))
+}
+
 /// That the program has all code of some functions, as `link` takes it.
 pub(super) fn linked(calls: &[usize]) -> String { format!("{}(){}", calls.iter().map(|c| format!("(called_{c}, ")).collect::<String>(), ")".repeat(calls.len())) }
 
@@ -702,6 +795,9 @@ pub(super) struct Artifacts<'a> {
 }
 
 pub(super) fn proof(questions: &Questions, definitions: &str, functions: &[Compiled<'_>], code: &Code, artifacts: Artifacts<'_>) -> String {
+    if !code.externs.is_empty() {
+        return proof_with_externs(questions, definitions, functions, code, artifacts);
+    }
     let mut out = format!("// `heather build` wrote this together with an object file. It says what that file is, and\n// `heather check` proves it again.\n{}\nnamespace Proof {{\n{}{}\n{definitions}    // The compiler makes this code.\n", questions.head, questions.natives.borrow(), questions.rules);
     let (each, made) = made(code, false);
     out += &each;
@@ -750,6 +846,80 @@ pub(super) fn proof(questions: &Questions, definitions: &str, functions: &[Compi
             out += &format!("\n    // Whoever starts a program that calls `{name}` gets what `{}` returns.\n    theorem started: Elf::Runs(Native::file_code(all, exports), tables, Native::all_relas(all), (Elf::name_of(all, export)).start, facts, _, _, {name}::native, {tested}, {stack}) {{ Elf::file_runs(written, {name}::native, {name}::exported) }}\n", f.path);
             out += &format!("\n    // This is the program for these arguments.\n    fn program_file → List<u8> {{ {} }}\n\n    theorem program_right: Elf::is_program(Elf::program_for(all, export, facts, given), program_file) = true {{ chain(Refl(), Refl()) }}\n\n    theorem program_written: Elf::program_for(all, export, facts, given) = Some(program_file) {{ Elf::program_is(Elf::program_for(all, export, facts, given), program_file, program_right) }}\n", literal(program));
         }
+    }
+    out + "}\n"
+}
+
+fn proof_with_externs(questions: &Questions, definitions: &str, functions: &[Compiled<'_>], code: &Code, artifacts: Artifacts<'_>) -> String {
+    let mut out = format!("// `heather build --extern` wrote this together with an object file importing external symbols.\n// It establishes `Elf::ExportedWithExterns` so downstream proofs can compose `.o` files with zero axioms.\n{}\nnamespace Proof {{\n{}{}\n{definitions}    // The compiler makes this code (with `R_X86_64_PLT32` relocations for `externs`).\n", questions.head, questions.natives.borrow(), questions.rules);
+    let (each, made) = made_ext(code);
+    out += &each;
+    out += "    fn resolved_entries → List<Native::Header::ExportEntry> { Native::Header::resolve_entries_ext(all, header_entries) }\n\n";
+    if let Some((note_payload, receipt)) = artifacts.note {
+        out += &format!(
+            "    // The compact ELF note contract payload and pre-emission source receipt embedded in `.note.heather`.\n    fn note_payload → List<u8> {{ {} }}\n\n    theorem note_payload_right: Native::Header::bytes_eq(Native::Contract::object_note_payload(all, resolved_entries), note_payload) = true {{ chain(Refl(), Refl()) }}\n\n    theorem note_payload_is: Native::Contract::object_note_payload(all, resolved_entries) = note_payload {{ Native::Header::bytes_dec_eq.yes(Native::Contract::object_note_payload(all, resolved_entries), note_payload, note_payload_right) }}\n\n    fn notes → List<Elf::Note> {{ Native::Contract::heather_notes(note_payload, Some({})) }}\n\n    // The object file (carrying `SHN_UNDEF` externs, `R_X86_64_PLT32` relocations, and `.note.heather`).\n    fn file → List<u8> {{ {} }}\n\n    theorem file_right: Native::file_ok_ext_with_extras(all, exports, externs, Native::note_extras(notes), file) = true {{ chain(Refl(), Refl()) }}\n\n    theorem written: Native::FileMadeExtWithExtras(all, exports, externs, Native::note_extras(notes), file) {{ Native::file_made_ext_with_extras(rules, all, exports, externs, Native::note_extras(notes), file, {made}, file_right) }}\n\n    theorem notes_read: Native::FileNotesRead(notes, file) {{ Native::file_ext_notes_read(written, chain(Refl(), Refl())) }}\n\n",
+            literal(note_payload), text_literal(receipt), literal(artifacts.object),
+        );
+    } else {
+        out += &format!("    // The object file (carrying `SHN_UNDEF` externs and `R_X86_64_PLT32` relocations).\n    fn file → List<u8> {{ {} }}\n\n    theorem file_right: Native::file_ok_ext(all, exports, externs, file) = true {{ chain(Refl(), Refl()) }}\n\n    theorem written: Native::FileMadeExt(all, exports, externs, file) {{ Native::file_made_ext(rules, all, exports, externs, file, {made}, file_right) }}\n\n", literal(artifacts.object));
+    }
+    if let Some(header) = artifacts.header {
+        out += &format!("    // The C99 header, emitted and proved against Heather's C99/SysV ABI model.\n    fn header → List<u8> {{ {} }}\n\n    theorem header_right: Native::Header::ok_bytes(Native::Header::emit_header(resolved_entries), header) = true {{ chain(Refl(), Refl()) }}\n\n    theorem header_valid: Native::Header::HeaderValid(resolved_entries) {{ Native::Header::header_ok_valid(resolved_entries, header, Native::Header::ok_bytes_eq(Native::Header::emit_header(resolved_entries), header, header_right)) }}\n\n    theorem header_abi_sound: Native::CAbi::HeaderAbiSound(resolved_entries) {{ Native::CAbi::header_abi_sound(resolved_entries, header_valid) }}\n\n", literal(header));
+    }
+    if let Some(rust) = artifacts.rust {
+        out += &format!("    // The Rust Edition 2024 bindings, emitted and proved against Heather's Rust #[repr(C)] / SysV ABI model.\n    fn rust_bindings → List<u8> {{ {} }}\n\n    theorem rust_right: Native::Header::ok_bytes(Native::Rust::emit_rust(resolved_entries), rust_bindings) = true {{ chain(Refl(), Refl()) }}\n\n    theorem rust_abi_sound: Native::Rust::RustAbiSound(resolved_entries) {{ Native::Rust::emit_rust_abi_sound(resolved_entries, rust_bindings, Native::Header::ok_bytes_eq(Native::Rust::emit_rust(resolved_entries), rust_bindings, rust_right)) }}\n\n", literal(rust));
+    }
+    if let Some(contract) = artifacts.contract {
+        out += &format!("    // The system contract, rendered from `all` and `resolved_entries`.\n    fn contract → List<u8> {{ {} }}\n\n    theorem contract_right: Native::Header::bytes_eq(Native::Contract::render_object_contract(all, resolved_entries), contract) = true {{ chain(Refl(), Refl()) }}\n\n    theorem contract_is: Native::Contract::render_object_contract(all, resolved_entries) = contract {{ Native::Header::bytes_dec_eq.yes(Native::Contract::render_object_contract(all, resolved_entries), contract, contract_right) }}\n\n", literal(contract));
+    }
+    if let Some((member, archive)) = artifacts.archive {
+        let member_lit = short_literal(member);
+        out += &format!("    // The static archive, packing `file` with a proved `\"/\"` symbol table.\n    fn archive → List<u8> {{ {} }}\n\n    theorem archive_right: Native::is_archive({member_lit}, file, archive) = true {{ chain(Refl(), Refl()) }}\n\n    theorem archive_symtab_sound: Native::ArchiveSound({member_lit}, file, archive) {{ Native::archive_symtab_sound({member_lit}, file, archive, archive_right) }}\n\n", literal(archive));
+    }
+    // Collect external parts and any transitive helper parts not compiled into `all`.
+    let mut ext_parts: Vec<String> = Vec::new();
+    let mut ext_nums: Vec<u64> = Vec::new();
+    for c in &code.called {
+        if find(&code.routines, &c.part(), c.number).is_some() { continue }
+        if c.number.is_some_and(|n| ext_nums.contains(&n)) { continue }
+        if let Some(n) = c.number { ext_nums.push(n); }
+        ext_parts.push(c.part());
+    }
+    for ext in &code.externs {
+        if find(&code.routines, &ext.part(), ext.number).is_some() { continue }
+        if ext.number.is_some_and(|n| ext_nums.contains(&n)) { continue }
+        if let Some(n) = ext.number { ext_nums.push(n); }
+        ext_parts.push(ext.part());
+    }
+    out += &format!("    fn extern_parts → List<Native::Part> {{ [{}] }}\n\n", ext_parts.join(", "));
+    out += "    fn program → Native::Program { Native::program_of(Native::routines(all) ++ extern_parts) }\n";
+    out += &links(code);
+    for ext in &code.externs {
+        let i = ext.index;
+        let linked_term = if let Some(k) = code.called.iter().position(|c| ext.number.is_some() && c.number == ext.number) {
+            format!("called_{k}")
+        } else {
+            format!("Native::link(extern_{i}::native, program, Refl(), {})", linked(&ext.calls))
+        };
+        out += &format!("\n    theorem extern_{i}::runs: Native::Runs(extern_{i}::native, program) {{ Native::runs(extern_{i}::native, program, {linked_term}) }}\n");
+    }
+    let (exported_fn, exported_tested_fn) = if artifacts.note.is_some() {
+        ("exported_with_externs_extras", "exported_tested_with_externs_extras")
+    } else {
+        ("exported_with_externs", "exported_tested_with_externs")
+    };
+    for (i, f) in functions.iter().enumerate() {
+        let name = f.name;
+        let facts = code.routine(f).expect("compiled").facts();
+        let right = format!("Elf::RightExt::mk({i}, Refl(), Refl(), Refl(), chain(Refl(), Refl()))");
+        let clean = "(Refl(): Native::extern_parts_clean(extern_parts) = true)";
+        let needs = linked(code.registered(f).map_or(&f.calls, |c| &code.called[c].calls));
+        let (note, tested, by) = match &f.guard {
+            None => ("", "Nil".into(), format!("{exported_fn}({clean}, written, {name}::native, {right}, Refl(), {needs})")),
+            Some(guard) => ("    // If a precondition that is tested doesn't hold, the call stops the program. The list says which are.\n",
+                format!("{:?}", guard.tested), format!("{exported_tested_fn}({clean}, written, {name}::native, {name}::tests, {right}, Refl(), {needs}, Refl(), {})", linked(&guard.calls))),
+        };
+        out += &format!("\n    // Whoever links this file with objects satisfying `externs` and calls `{name}` gets what `{}` returns.\n{note}    theorem {name}::exported: Elf::ExportedWithExterns(file, tables, b\"{name}\", program, externs, {name}::native, {facts}, {tested}, None) {{ Elf::{by} }}\n", f.path);
     }
     out + "}\n"
 }

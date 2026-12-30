@@ -23,7 +23,7 @@ use std::{cell::{Cell, RefCell}, collections::BTreeSet};
 pub(crate) use types::{Argument, Call, Compiled, Param, Proofs, Type, Wishes};
 pub(crate) use compile::make;
 pub(super) use compile::{build, report, short};
-pub(super) use types::bad_name;
+pub(super) use types::{bad_name, valid};
 use types::*;
 use questions::*;
 use compile::*;
@@ -43,8 +43,9 @@ const OBJECT: [&[&str]; 11] = [&["native", "guard"], &["native", "object", "form
 /// What tells what the optimizer did, and which facts would have helped it.
 const REPORT: &[&str] = &["native", "optimize", "report"];
 
-/// Optional modules loaded only when `--contract`, `--note`, or `--archive` is requested,
+/// Optional modules loaded only when `--contract`, `--note`, `--archive`, or `--extern` is requested,
 /// keeping default builds byte-for-byte identical.
 const CONTRACT: &[&str] = &["native", "contract"];
 const NOTE: &[&str] = &["native", "elf", "note"];
 const ARCHIVE: [&[&str]; 2] = [&["native", "archive", "format"], &["native", "archive", "write"]];
+const COMPOSE: &[&str] = &["native", "object", "compose"];

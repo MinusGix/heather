@@ -301,26 +301,54 @@ namespace Native {
     fn call_line(by_: Bits(64)) → AsmLine { AsmLine::mk([BitVec::of_nat(232), ..distance(by_)], Asm::call(by_)) }
 
     // Where a routine lies in its program: `here` bytes from the start of the code, `to` says
-    // where each routine that it calls starts, and `const_disp(k, i)` is the 64-bit signed
-    // displacement from `rip` after a 7-byte `lea` at offset `k` to constant byte `i`.
+    // where each routine that it calls starts, `const_disp(k, i)` is the 64-bit signed
+    // displacement from `rip` after a 7-byte `lea` at offset `k` to constant byte `i`, and
+    // `call_disp(k, f)` is the 64-bit signed displacement from `rip` after a 5-byte `call rel32`
+    // at offset `k` to routine `f`.
     struct Site {
         here: ℕ,
         to: Routine → ℕ,
         const_disp: ℕ → ℕ → Bits(64),
+        call_disp: ℕ → Routine → Bits(64),
     }
+
+    // Default internal call displacement (`call rel32` to `to(f)` in the same `.text` section).
+    fn internal_call_disp(here: ℕ, to: Routine → ℕ, k: ℕ, f: Routine) → Bits(64) { from_to(here + k, 5, to(f)) }
 
     // Constants lie at the start of the same section as the code.
-    fn Site::inline(here: ℕ, to: Routine → ℕ) → Site { Site::mk(here, to, λ k i => from_to(here + k, 7, i)) }
-
-    // Unrelocated object code: `lea` displacement slots hold zero until linked.
-    fn Site::raw(here: ℕ, to: Routine → ℕ) → Site { Site::mk(here, to, λ _ _ => BitVec::of_nat(0)) }
-
-    // Linked code at `text_base` with constants in `.rodata` at `home`.
-    fn Site::linked(text_base, home: Linear, here: ℕ, to: Routine → ℕ) → Site {
-        Site::mk(here, to, λ k i => constant_at(home, i) - after_bytes(after_bytes(text_base, here + k), 7))
+    fn Site::inline(here: ℕ, to: Routine → ℕ) → Site {
+        Site::mk(here, to, λ k i => from_to(here + k, 7, i), internal_call_disp(here, to))
     }
 
-    fn call_from(at_: Site, k: ℕ, c: Call) → List<AsmLine> { [call_line(from_to(at_.here + k, 5, at_.to(c.f)))] }
+    // Unrelocated object code: `lea` displacement slots hold zero until linked; all calls are internal.
+    fn Site::raw(here: ℕ, to: Routine → ℕ) → Site {
+        Site::mk(here, to, λ _ _ => BitVec::of_nat(0), internal_call_disp(here, to))
+    }
+
+    // Linked code at `text_base` with constants in `.rodata` at `home`; all calls are internal.
+    fn Site::linked(text_base, home: Linear, here: ℕ, to: Routine → ℕ) → Site {
+        Site::mk(here, to, λ k i => constant_at(home, i) - after_bytes(after_bytes(text_base, here + k), 7), internal_call_disp(here, to))
+    }
+
+    // Unrelocated object code with external calls: `lea` slots and external `call` slots hold zero.
+    fn Site::raw_ext(here: ℕ, to: Routine → ℕ, is_ext: Routine → Bool) → Site {
+        Site::mk(here, to, λ _ _ => BitVec::of_nat(0), λ k f => if is_ext(f) { BitVec::of_nat(0) } else { from_to(here + k, 5, to(f)) })
+    }
+
+    // Linked code at `text_base` with `.rodata` at `home` and external call targets `ext_addr`.
+    fn Site::linked_ext(text_base, home: Linear, here: ℕ, to: Routine → ℕ, ext_addr: Routine → Option<Linear>) → Site {
+        Site::mk(
+            here,
+            to,
+            λ k i => constant_at(home, i) - after_bytes(after_bytes(text_base, here + k), 7),
+            λ k f => match ext_addr(f) {
+                None => from_to(here + k, 5, to(f)),
+                Some(target) => target - after_bytes(after_bytes(text_base, here + k), 5),
+            },
+        )
+    }
+
+    fn call_from(at_: Site, k: ℕ, c: Call) → List<AsmLine> { [call_line(at_.call_disp(k, c.f))] }
 
     // ## The address of a constant
 
@@ -348,6 +376,18 @@ namespace Native {
         after_bytes(after_bytes(after_bytes(text_base, here), k), 7) + (constant_at(home, i) - after_bytes(after_bytes(text_base, here + k), 7)) = constant_at(home, i)
     {
         cong_fn(λ (a: Linear) => after_bytes(a, 7) + (constant_at(home, i) - after_bytes(after_bytes(text_base, here + k), 7)), after_two(text_base, here, k)).trans(add_sub_cancel_left(after_bytes(after_bytes(text_base, here + k), 7), constant_at(home, i)))
+    }
+
+    theorem internal_call_goes(base: Linear, here, k, to: ℕ):
+        after_bytes(after_bytes(after_bytes(base, here), k), 5) + from_to(here + k, 5, to) = after_bytes(base, to)
+    {
+        cong_fn(λ (a: Linear) => after_bytes(a, 5) + from_to(here + k, 5, to), after_two(base, here, k)).trans(jump_there(base, here + k, 5, to))
+    }
+
+    theorem linked_call_goes(text_base, target: Linear, here, k: ℕ):
+        after_bytes(after_bytes(after_bytes(text_base, here), k), 5) + (target - after_bytes(after_bytes(text_base, here + k), 5)) = target
+    {
+        cong_fn(λ (a: Linear) => after_bytes(a, 5) + (target - after_bytes(after_bytes(text_base, here + k), 5)), after_two(text_base, here, k)).trans(add_sub_cancel_left(after_bytes(after_bytes(text_base, here + k), 5), target))
     }
 
     theorem address_does(
@@ -457,7 +497,7 @@ namespace Native {
     ): GoesPast(f, Stopped, Q, past_lines(after_bytes(base, k), code_of_step(at_, k, i)), s, v) {
         match i {
             simple(i) =>
-                Walk::by_itself(s.mem.world, v, λ w => Holds(own, f, ins_after(i, s), w) × (w.rip = past_lines(after_bytes(base, k), lines_of(ins_code(i)))), gets_some(frame_shown(f), ins_after(i, s), v, _), ins_runs_may(f, i, _, s, v, can.fst, h, here, there), λ w g => Walk::along(same_world(i, s), Arrives::now(ins_after(i, s), w, (can.snd, g)))),
+                Walk::by_itself(s.mem.world, v, λ w => Holds(own, f, ins_after(i, s), w) × (w.rip = past_lines(after_bytes(base, k), lines_of(ins_code(i)))), ins_runs_may(f, i, _, s, v, can.fst, h, here, there), λ w g => Walk::along(same_world(i, s), Arrives::now(ins_after(i, s), w, (can.snd, g)))),
             call(c) => program.calls(c, k, s, v, Q, can, h, here, there, low),
             address(d, i) => address_runs(f, conv, K, base, at_, program, d, i, k, s, v, Q, can, h, here, there),
         }

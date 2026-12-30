@@ -1116,13 +1116,59 @@ namespace Elf {
         l.place(3)
     }
 
+    // 1-based ELF `.symtab` index of the `i`-th external symbol in `spec.externs`:
+    // 4 section symbols + `spec.inside` + `spec.rodata_inside` + `spec.fs` + `i` (0-based) + 1.
+    fn extern_sym_index(spec: ExtendedSpec, i: ℕ) → ℕ {
+        5 + spec.inside.len() + spec.rodata_inside.len() + spec.fs.len() + i
+    }
+
+    theorem get_append_right<A>(xs, ys: List<A>, i: ℕ): (xs ++ ys).get(xs.len() + i) = ys.get(i) {
+        match xs {
+            [] => cong_fn(ys.get, (by omega: 0 + i = i)),
+            [x, ..rest] with (ih) =>
+                cong_fn(([x, ..rest ++ ys]).get, (by omega: Succ(rest.len()) + i = Succ(rest.len() + i))).trans(ih),
+        }
+    }
+
+    theorem sym_addr_extern(
+        spec: ExtendedSpec, sections: List<Section>, place: ℕ → Linear, address: List<u8> → Linear, i: ℕ,
+        name: List<u8>,
+        h: spec.externs.get(i) = Some(name),
+    ):
+        sym_addr(Object::mk(sections, extended_local_symbols(spec), extended_global_symbols(spec), [RelaSection::mk(2, spec.relas)]), place, address, extern_sym_index(spec, i)) = Some(address(name))
+    {
+        let loc := extended_local_symbols(spec);
+        let glob := extended_global_symbols(spec);
+        have loc_len: loc.len() = 4 + spec.inside.len() + spec.rodata_inside.len() := {
+            have l1: (section_symbols ++ symbols_of(spec.inside)).len() = 4 + spec.inside.len() :=
+                len_append(section_symbols, symbols_of(spec.inside)).trans(cong_fn(λ (n: ℕ) => 4 + n, len_map(spec.inside, _)));
+            have l2: symbols_of_in(3, spec.rodata_inside).len() = spec.rodata_inside.len() :=
+                len_map(spec.rodata_inside, _);
+            have assoc: loc = (section_symbols ++ symbols_of(spec.inside)) ++ symbols_of_in(3, spec.rodata_inside) :=
+                append_assoc(section_symbols, symbols_of(spec.inside), symbols_of_in(3, spec.rodata_inside)).symm;
+            cong_fn(List::len, assoc).trans(len_append(_, _).trans(cong_args(λ (a, b: ℕ) => a + b, l1, l2)))
+        };
+        have fs_len: symbols_of(spec.fs).len() = spec.fs.len() := len_map(spec.fs, _);
+        have idx_eq: extern_sym_index(spec, i) = Succ(loc.len() + (symbols_of(spec.fs).len() + i)) := by omega;
+        have ext_get: extern_symbols(spec.externs).get(i) = Some(extern_symbol_of(name)) :=
+            nth_map(spec.externs, extern_symbol_of, i).trans(cong_fn(λ (o: Option<List<u8>>) => o.map(extern_symbol_of), h));
+        have glob_get: glob.get(symbols_of(spec.fs).len() + i) = Some(extern_symbol_of(name)) :=
+            get_append_right(symbols_of(spec.fs), extern_symbols(spec.externs), i).trans(ext_get);
+        have num_eq: numbered(loc ++ glob, extern_sym_index(spec, i)) = Some(extern_symbol_of(name)) :=
+            cong_fn(numbered(loc ++ glob), idx_eq).trans(get_append_right(loc, glob, symbols_of(spec.fs).len() + i).trans(glob_get));
+        rw(sym_addr, num_eq);
+        Refl()
+    }
+
     // The code and `.rodata` of an extended file are in memory: `live` is `spec.code` patched by
-    // `spec.relas` with section symbol 2 (`.rodata`) resolving to `rodata`, `.rodata` is read-only
-    // and disjoint from `.text`, and each exported function sits at `base + f.start`.
+    // `spec.relas` with section symbol 2 (`.rodata`) resolving to `rodata` and each `SHN_UNDEF`
+    // extern resolving to `address(name)`, `.rodata` is read-only and disjoint from `.text`, and
+    // each exported function sits at `base + f.start`.
     struct CodeThereExtended(own: Rights, address: List<u8> → Linear, base, rodata: Linear, spec: ExtendedSpec) {
         live: List<u8>,
         resolve: ℕ → Option<Linear>,
         rodata_sym: resolve(2) = Some(rodata),
+        extern_sym: (i: ℕ) → (name: List<u8>) → spec.externs.get(i) = Some(name) → resolve(extern_sym_index(spec, i)) = Some(address(name)),
         patched: Patched(spec.code, live, base, spec.relas, resolve),
         there: Loaded(own, base, live),
         rodata_sec: ReadOnlySection(own, rodata, spec.rodata.len()),
@@ -1151,7 +1197,7 @@ namespace Elf {
             l.apart(2, 3, Section::mk(text_name, Use::code, 64, spec.code, 0), Section::mk(rodata_name, Use::rodata, 16, spec.rodata, 0), λ eq => by omega, cong_fn(λ (o: Object) => numbered(o.sections, 2), is_), cong_fn(λ (o: Object) => numbered(o.sections, 3), is_), Refl(), Refl());
         have ap: Range::mk(l.place(2), spec.code.len()).Apart(Range::mk(l.place(3), spec.rodata.len())) :=
             eq_subst_r(λ (n: ℕ) => Range::mk(l.place(2), spec.code.len()).Apart(Range::mk(l.place(3), n)), add_zero_nat(spec.rodata.len()), eq_subst_r(λ (n: ℕ) => Range::mk(l.place(2), n).Apart(Range::mk(l.place(3), spec.rodata.len() + 0)), add_zero_nat(spec.code.len()), ap0));
-        CodeThereExtended::mk(live, sym_addr(extended_object_of(spec), l.place, address), ro_sym, patched, loaded, ro, ap, λ f in_ => l.symbols(symbol_of(f), eq_subst_l(λ (o: Object) => Mem(symbol_of(f), o.symbols), is_, Mem::append.mpr(Inl(mem_map(f, spec.fs, symbol_of, in_))))))
+        CodeThereExtended::mk(live, sym_addr(extended_object_of(spec), l.place, address), ro_sym, λ i name h => sym_addr_extern(spec, extended_sections_of(spec), l.place, address, i, name, h), patched, loaded, ro, ap, λ f in_ => l.symbols(symbol_of(f), eq_subst_l(λ (o: Object) => Mem(symbol_of(f), o.symbols), is_, Mem::append.mpr(Inl(mem_map(f, spec.fs, symbol_of, in_))))))
     }
 
     // Multi-section objects with passthrough extra sections (`.note.heather`, `.eh_frame`, ...)
@@ -1181,7 +1227,7 @@ namespace Elf {
                     l.apart(2, 3, Section::mk(text_name, Use::code, 64, spec.code, 0), Section::mk(rodata_name, Use::rodata, 16, spec.rodata, 0), λ eq => by omega, cong_fn(λ (o: Object) => numbered(o.sections, 2), is_), cong_fn(λ (o: Object) => numbered(o.sections, 3), is_), Refl(), Refl());
                 have ap: Range::mk(l.place(2), spec.code.len()).Apart(Range::mk(l.place(3), spec.rodata.len())) :=
                     eq_subst_r(λ (n: ℕ) => Range::mk(l.place(2), spec.code.len()).Apart(Range::mk(l.place(3), n)), add_zero_nat(spec.rodata.len()), eq_subst_r(λ (n: ℕ) => Range::mk(l.place(2), n).Apart(Range::mk(l.place(3), spec.rodata.len() + 0)), add_zero_nat(spec.code.len()), ap0));
-                CodeThereExtended::mk(live, sym_addr(extended_object_with_extras(spec, [e0, ..es]), l.place, address), ro_sym, patched, loaded, ro, ap, λ f in_ => l.symbols(symbol_of(f), eq_subst_l(λ (o: Object) => Mem(symbol_of(f), o.symbols), is_, Mem::append.mpr(Inl(mem_map(f, spec.fs, symbol_of, in_))))))
+                CodeThereExtended::mk(live, sym_addr(extended_object_with_extras(spec, [e0, ..es]), l.place, address), ro_sym, λ i name h => sym_addr_extern(spec, extended_sections_with_extras(spec, [e0, ..es]), l.place, address, i, name, h), patched, loaded, ro, ap, λ f in_ => l.symbols(symbol_of(f), eq_subst_l(λ (o: Object) => Mem(symbol_of(f), o.symbols), is_, Mem::append.mpr(Inl(mem_map(f, spec.fs, symbol_of, in_))))))
             },
         }
     }

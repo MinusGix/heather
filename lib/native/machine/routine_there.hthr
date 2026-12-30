@@ -313,11 +313,11 @@ namespace Native::Bytes {
 
     // ## The lines of a routine
 
-    // Every constant-address step in the routine has a displacement fitting in signed 32 bits.
+    // Every constant-address and call step in the routine has a displacement fitting in signed 32 bits.
     fn ConstNear(at_: Site, k: ℕ, i: PlaceStep) → Sort {
         match i {
             simple(_) => Unit,
-            call(_) => Unit,
+            call(c) => Near(at_.call_disp(k, c.f)),
             address(_, idx) => Near(at_.const_disp(k, idx)),
         }
     }
@@ -362,8 +362,7 @@ namespace Native::Bytes {
     ): LinesGood(code_of_step(at_, k, i)) {
         match i {
             simple(i) => all_good(ins_code(i), ins_there(n, i, h, room)),
-            call(c) =>
-                hand_good(_, Refl(), call_there(_, from_to_near(at_.here + k, 5, _, place_near(at_.here, k, 5, size, near_.here, ends), near_.to(c.f)))),
+            call(c) => hand_good(_, Refl(), call_there(_, q)),
             address(d, idx) =>
                 hand_good(_, Refl(), address_line_there(d, at_.const_disp(k, idx), h.fst, q)),
         }
@@ -386,7 +385,8 @@ namespace Native::Bytes {
                     eq_subst_r(λ (n: ℕ) => n <= size, add_assoc_r(k, step_size(i), piece_size(step_sizing(), is', e, next)), ends);
                 have first: ConstNear(Site::inline(here, to), k, i) := match i generalizing (all, rest) {
                     simple(_) => (),
-                    call(_) => (),
+                    call(c) =>
+                        from_to_near(here + k, 5, to(c.f), place_near(here, k, 5, size, near_.here, past_start(_, _, _, rest)), near_.to(c.f)),
                     address(_, idx) =>
                         from_to_near(here + k, 7, idx, place_near(here, k, 7, size, near_.here, past_start(_, _, _, rest)), le_trans(nat_lift_le(_, _, all.fst.snd), near_.constants)),
                 };

@@ -37,6 +37,52 @@ impl<'a> Export<'a> {
     }
 }
 
+/// An external function imported from another `.o`/`.a` via `--extern <fn>[=<sym>]`.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ExternSpec<'a> {
+    /// Function name or qualified path written on the CLI (e.g. `add_scaled` or `callee::add_scaled`).
+    pub name: &'a str,
+    /// External ELF symbol name (`SHN_UNDEF` `STB_GLOBAL`).
+    pub symbol: &'a str,
+}
+
+fn parse_externs<'a>(raw: &[&'a str], exports: &[Export<'_>]) -> Result<Vec<ExternSpec<'a>>, String> {
+    let mut specs = Vec::with_capacity(raw.len());
+    let mut seen_names = HashSet::default();
+    let mut seen_symbols = HashSet::default();
+    for &entry in raw {
+        let (name, symbol) = match entry.split_once('=') {
+            Some((lhs, rhs)) => {
+                if lhs.is_empty() || rhs.is_empty() || rhs.contains('=') {
+                    return Err(format!("invalid --extern `{entry}`: expected `<fn>` or `<fn>=<symbol>`"));
+                }
+                (lhs, rhs)
+            }
+            None => (entry, native::short(entry)),
+        };
+        if name.is_empty() || !name.split("::").all(native::valid) {
+            return Err(format!("invalid --extern function name `{name}`"));
+        }
+        if !native::valid(symbol) {
+            return Err(format!("invalid --extern symbol name `{symbol}`: ELF symbol names have only letters, digits and `_`"));
+        }
+        if !seen_names.insert(name) {
+            return Err(format!("duplicate --extern `{name}`"));
+        }
+        if !seen_symbols.insert(symbol) {
+            return Err(format!("two --extern declarations use the symbol `{symbol}`"));
+        }
+        if exports.iter().any(|e| e.name == name || format!("{}{}", e.prefix, e.name) == name) {
+            return Err(format!("`{name}` cannot be both --export and --extern"));
+        }
+        if exports.iter().any(|e| native::short(e.name) == symbol) {
+            return Err(format!("--extern symbol `{symbol}` collides with exported function `{symbol}`"));
+        }
+        specs.push(ExternSpec { name, symbol });
+    }
+    Ok(specs)
+}
+
 pub fn run(flags: &[&str]) -> Result<(), String> {
     // `--report=NAME` is about one function.
     let named = flags.iter().find_map(|f| f.strip_prefix("--report="));
@@ -45,7 +91,7 @@ pub fn run(flags: &[&str]) -> Result<(), String> {
         &flags,
         &["--report", "--json", "--timings", "--pie", "--note"],
         &[
-            "--export", "--obj", "--header", "--rust", "--contract", "--archive", "--out", "--stack", "--proof", "--root", "--cache", "--without", "--profile", "--processor",
+            "--export", "--extern", "--obj", "--header", "--rust", "--contract", "--archive", "--out", "--stack", "--proof", "--root", "--cache", "--without", "--profile", "--processor",
         ],
     )
     .map_err(|e| help::hint("build", &e))?;
@@ -91,7 +137,13 @@ fn all(args: &Args, named: Option<&str>) -> Result<(), String> {
         Some(option) => Err(format!("{option} is for {needs}")),
         None => Ok(()),
     };
-    let object = || only(&["--obj", "--header", "--rust", "--archive", "--report", "--json"], "an object file, and no function is exported. Name one with --export");
+    let object = || -> Result<(), String> {
+        only(&["--obj", "--header", "--rust", "--archive", "--report", "--json"], "an object file, and no function is exported. Name one with --export")?;
+        if !args.externs.is_empty() {
+            return Err("--extern is for an object file, and no function is exported. Name one with --export".into());
+        }
+        Ok(())
+    };
     let program = || only(&["--out", "--stack", "--pie"], "a program, which `fn main` becomes if nothing is exported");
     // Without a file, build what the project has.
     if args.paths.is_empty() && args.get("--root").is_none() {
@@ -125,6 +177,7 @@ To call functions from C, name them in {}:\n\n[build]\nexports = [\"main::sum\"]
         fs::create_dir_all(&target).map_err(|e| format!("{}: {e}", files::label(&target)))?;
         let workspace = Workspace::new(args.get("--cache").map(Path::new), Some(target.join("cache")))?;
         if !exports.is_empty() {
+            let externs = parse_externs(&args.externs, &exports)?;
             let made = |ending| files::label(&target.join(format!("{}.{ending}", project.name)));
             let (obj, header) = (made("o"), made("h"));
             let obj_path = args.get("--obj").unwrap_or(&obj);
@@ -139,6 +192,7 @@ To call functions from C, name them in {}:\n\n[build]\nexports = [\"main::sum\"]
                 archive_member: archive_member.as_deref(),
                 note: args.has("--note"),
                 proof: args.get("--proof"),
+                externs: &externs,
                 report,
                 without: args.get("--without"),
                 processor: &processor,
@@ -192,6 +246,7 @@ To call functions from C, name them in {}:\n\n[build]\nexports = [\"main::sum\"]
     let archive_member = archive.map(|_| archive_member_name(obj, &stem));
     let exports: Vec<_> = args.exports.iter()
         .map(|&name| Export { entry: path.into(), name, prefix: "", refuse: Box::new(move |message: &str| format!("{path}: {message}")) }).collect();
+    let externs = parse_externs(&args.externs, &exports)?;
     let out = Output {
         obj,
         header: args.get("--header"),
@@ -201,6 +256,7 @@ To call functions from C, name them in {}:\n\n[build]\nexports = [\"main::sum\"]
         archive_member: archive_member.as_deref(),
         note: args.has("--note"),
         proof: args.get("--proof"),
+        externs: &externs,
         report,
         without: args.get("--without"),
         processor: &processor,
@@ -249,6 +305,7 @@ struct Output<'a> {
     archive_member: Option<&'a str>,
     note: bool,
     proof: Option<&'a str>,
+    externs: &'a [ExternSpec<'a>],
     report: Reporting<'a>,
     without: Option<&'a str>,
     processor: &'a str,
@@ -277,6 +334,7 @@ fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], ou
         want_contract: out.contract.is_some(),
         want_note: out.note,
         archive_member: out.archive_member,
+        externs: out.externs,
         report: out.report != Reporting::Nothing,
         without: out.without,
     })?;

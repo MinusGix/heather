@@ -758,8 +758,6 @@ namespace Native {
             cong_fn(Elf::unshift_relas(o.start(f)), relas_eq).trans(routine_relas_unshift(o.start(f), m.done));
         have p_raw: Elf::Patched(bytes_of_lines(raw_lines), h.live, after_bytes(base, o.start(f)), routine_relas(0, m.done), resolve) :=
             eq_subst_r(λ (rs: List<Elf::Rela>) => Elf::Patched(bytes_of_lines(raw_lines), h.live, after_bytes(base, o.start(f)), rs, resolve), unshifted, eq_subst_l(λ (bs: List<u8>) => Elf::Patched(bs, h.live, after_bytes(base, o.start(f)), Elf::unshift_relas(o.start(f), x.relas), resolve), bytes_raw, h.patched));
-        let pr :=
-            patched_routine_lines(base, home, o.start(f), o.start, m.done, f.ways, h.live, resolve, ro_sym, p_raw);
         have size_raw: x.code.len() = built_size(m) :=
             cong_fn(λ (xs: List<u8>) => xs.len(), bytes_raw.symm).trans(len_bytes_of_lines(raw_lines).trans(routine_sized(raw_site, m.done, f.ways)));
         have size_live: h.live.len() = built_size(m) := h.patched.same_len.trans(size_raw);
@@ -767,6 +765,8 @@ namespace Native {
             Eq::trans(after_two(base, _, _), cong_fn(after_bytes(after_bytes(base, o.start(f))), size_live.symm));
         have here: o.start(f) + built_size(m) < 2147483648 :=
             eq_subst_l(λ (n: ℕ) => o.start(f) + n < 2147483648, size_raw, le_of_leb(c.fst));
+        let pr :=
+            patched_routine_lines(base, home, o.start(f), o.start, m.done, f.ways, h.live, resolve, ro_sym, here, to, p_raw);
         have good: well_encoded(Target::usual, lnk_lines) :=
             Bytes::build_good_at(o.conv, o.sums, o.constants, choose_plan(o.conv), Optimize::improved_part(i, x.part), a.fst, lnk_site, Bytes::SiteAt::mk(here, to), pr.snd);
         RoutineThere::mk(a.fst, fits.fst, same_sound(b.fst), RoutineAt::mk(lnk_site.const_disp, linked_const_goes(base, home, o.start(f)), code_there(own, Target::usual, h.there.offers, _, lnk_lines, encoded_routine(lnk_site, m.done, f.ways), good, eq_subst_r(λ (xs: List<u8>) => own.Holds(after_bytes(base, o.start(f)), xs), pr.fst, h.there.there)), low_at(_, _, end, low_end(_, _, h.there.low))))

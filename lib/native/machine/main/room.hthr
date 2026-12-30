@@ -367,6 +367,7 @@ namespace Native {
             h.constants.few,
             Refl(),
             fixed,
+            [],
         )
     }
 
@@ -816,15 +817,18 @@ namespace Native {
             rw(-down) in in_;
             fr.writes(a, slot_inside(fr, n, le_refl(_), a, in_))
         };
-        have stocked: Stocked(A, x.mem) := λ i small => {
-            have away: Range::mk(v.down(), 8).Has(constant_at(home, i)) → False :=
-                λ bad => h.constants.fixed(constant_at(home, i), Range::at(home, o.constants.len(), i, small), push(_, bad));
-            have eq: v.mem.write(8, v.down(), back)(constant_at(home, i)) = word_at(o.constants, i) := {
-                rw(Bytewise::write_out(v.mem, 8, v.down(), back, constant_at(home, i), leb_false(not_has(_, 8, away))), text_is(v.mem, o.constants)(home, h.constants.text, i, small));
-                Refl()
-            };
-            eq
-        };
+        have stocked: Stocked(A, x.mem) := (
+            λ i small => {
+                have away: Range::mk(v.down(), 8).Has(constant_at(home, i)) → False :=
+                    λ bad => h.constants.fixed(constant_at(home, i), Range::at(home, o.constants.len(), i, small), push(_, bad));
+                have eq: v.mem.write(8, v.down(), back)(constant_at(home, i)) = word_at(o.constants, i) := {
+                    rw(Bytewise::write_out(v.mem, 8, v.down(), back, constant_at(home, i), leb_false(not_has(_, 8, away))), text_is(v.mem, o.constants)(home, h.constants.text, i, small));
+                    Refl()
+                };
+                eq
+            },
+            (),
+        );
         let words_ := with_row(reg_words(x.gpr), x);
         have low: (∀ l < 15, words_(l) = reg_words(x.gpr)(l)) := λ l small => below_row(reg_words(x.gpr), x, l, small);
         have arrived: Arrived(own, fr, n, may, A, to, back, words_, x) := Arrived::mk(

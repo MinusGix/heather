@@ -333,6 +333,7 @@ namespace Native {
             A.few,
             A.full,
             A.fixed,
+            A.extra,
         )
     }
 
@@ -479,9 +480,9 @@ namespace Native {
                     let arr := exact_arrived(call, apart);
                     have yes: pairs_apart(words, mixable(o, g)) :=
                         pairs_needed(words, spans(g.params)(0))(changes(o, g), apart);
-                    ComesBack::mk(A, exact_has(call, apart), λ i => Refl(), after_yes(own, o, below, base, g, raw(n), p, name, more, e, h, home, f, slots, enough, A, exact_has(call, apart), to, regs, x, arr, vs, exact_given(call, apart), r, then, guard_answers(own, o, below, base, g, raw(n), p, name, more, e, h, f, slots, enough, A, home, exact_has(call, apart), to, regs, x, arr, given_words(n)(words), raw_given(A, o, g, n, regs, x.mem), true, told(yes, tells(words)))))
+                    ComesBack::mk(A, exact_has(call, apart), λ i => Refl(), after_yes(own, o, below, base, g, raw(n), p, name, more, e, h, home, f, slots, enough, A, exact_has(call, apart), to, regs, x, arr, vs, exact_given(call, apart), r, serves_alone_to_for(own, o, below, home, e.next, A.extra, g, vs, r, then), guard_answers(own, o, below, base, g, raw(n), p, name, more, e, h, f, slots, enough, A, home, exact_has(call, apart), to, regs, x, arr, given_words(n)(words), raw_given(A, o, g, n, regs, x.mem), true, serves_alone_to_for(own, p, more, home, e.guard, A.extra, guard_of(name, raw(n)), _, _, told(yes, tells(words))))))
                 },
-                λ mixed => refused(own, o, g, base, e, h.stub, f, slots, regs, x, guard_answers(own, o, below, base, g, raw(n), p, name, more, e, h, f, slots, enough, call.areas, home, call.has, to, regs, x, call.arrived, given_words(n)(words), raw_given(call.areas, o, g, n, regs, x.mem), false, told(found_mixed(f, o, g, regs, x.mem, mixed), tells(words)))),
+                λ mixed => refused(own, o, g, base, e, h.stub, f, slots, regs, x, guard_answers(own, o, below, base, g, raw(n), p, name, more, e, h, f, slots, enough, call.areas, home, call.has, to, regs, x, call.arrived, given_words(n)(words), raw_given(call.areas, o, g, n, regs, x.mem), false, serves_alone_to_for(own, p, more, home, e.guard, call.areas.extra, guard_of(name, raw(n)), _, _, told(found_mixed(f, o, g, regs, x.mem, mixed), tells(words))))),
             )
         }
     }
@@ -496,11 +497,126 @@ namespace Native {
         λ f slots enough to regs x call => {
             let words := passed(f, o, g, regs, x.mem);
             let ask :=
-                λ (b: Bool) (is_: pairs_apart(words, mixable(o, g)) = b) => guard_answers(own, o, below, base, g, raw(n), p, name, more, e, h, f, slots, enough, call.areas, home, call.has, to, regs, x, call.arrived, given_words(n)(words), raw_given(call.areas, o, g, n, regs, x.mem), b, told(is_, tells(words)));
+                λ (b: Bool) (is_: pairs_apart(words, mixable(o, g)) = b) => guard_answers(own, o, below, base, g, raw(n), p, name, more, e, h, f, slots, enough, call.areas, home, call.has, to, regs, x, call.arrived, given_words(n)(words), raw_given(call.areas, o, g, n, regs, x.mem), b, serves_alone_to_for(own, p, more, home, e.guard, call.areas.extra, guard_of(name, raw(n)), _, _, told(is_, tells(words))));
             match bool_dec(pairs_apart(words, mixable(o, g))) {
                 Inl(yes) => {
                     let apart := found_separate(f, o, g, regs, x.mem, yes);
-                    stops_after(own, o, below, base, g, raw(n), p, name, more, e, h, home, f, slots, enough, exact_areas(call, apart), exact_has(call, apart), to, regs, x, exact_arrived(call, apart), vs, exact_given(call, apart), then, ask(true, yes))
+                    stops_after(own, o, below, base, g, raw(n), p, name, more, e, h, home, f, slots, enough, exact_areas(call, apart), exact_has(call, apart), to, regs, x, exact_arrived(call, apart), vs, exact_given(call, apart), stops_to_for(own, o, below, home, e.next, call.areas.extra, g, vs, then), ask(true, yes))
+                },
+                Inr(no) => refused(own, o, g, base, e, h.stub, f, slots, regs, x, ask(false, no)),
+            }
+        }
+    }
+
+    // ## Calls carrying extra read-only sections (for multi-object linking)
+
+    fn HandlesFor(
+        own: Rights,
+        o: Layout,
+        below: ℕ,
+        home, at_: Linear,
+        extra: List<Rodata(own)>,
+        g: Routine,
+        vs: Vals(g.params),
+        r: Left(g.ways),
+    ) → Sort(1) {
+        (f: Frame(own)) → f.slots = all_slots(o.slots(g), o.conv(g)) → below <= f.under → (to: Linear) → (regs: ℕ → Bits(64)) → (x: View) → (call: HandedOver(own, f, o, g, home, at_, vs, to, regs, x)) → call.areas.extra = extra → Handled(own, f, o, g, home, r, to, regs, x)
+    }
+
+    fn RefusesFor(
+        own: Rights,
+        o: Layout,
+        below: ℕ,
+        home, at_: Linear,
+        extra: List<Rodata(own)>,
+        g: Routine,
+        vs: Vals(g.params),
+    ) → Sort(1) {
+        (f: Frame(own)) → f.slots = all_slots(o.slots(g), o.conv(g)) → below <= f.under → (to: Linear) → (regs: ℕ → Bits(64)) → (x: View) → (call: HandedOver(own, f, o, g, home, at_, vs, to, regs, x)) → call.areas.extra = extra → Eventually(own, Stopped(own, f, x), x)
+    }
+
+    fn TellsFor(
+        own: Rights,
+        o: Layout,
+        g: Routine,
+        n: ℕ,
+        p: Layout,
+        name, more: ℕ,
+        home, at_: Linear,
+        extra: List<Rodata(own)>,
+    ) → Sort(1) {
+        (at': ℕ → Bits(64)) → ServesAloneFor(own, p, more, home, at_, extra, guard_of(name, raw(n)), given_words(n)(at'), answered(pairs_apart(at', mixable(o, g))))
+    }
+
+    theorem told_for(
+        { own: Rights }, { p: Layout }, { more: ℕ }, { home, at_: Linear }, { extra: List<Rodata(own)> }, { name: ℕ },
+        { q: Routine }, { ws: Vals(q.params) }, { a, b: Bool },
+        is_: a = b,
+        h: ServesAloneFor(own, p, more, home, at_, extra, guard_of(name, q), ws, answered(a)),
+    ): ServesAloneFor(own, p, more, home, at_, extra, guard_of(name, q), ws, answered(b)) {
+        J(λ (b: Bool) (_: a = b) => ServesAloneFor(own, p, more, home, at_, extra, guard_of(name, q), ws, answered(b)), h, is_)
+    }
+
+    theorem handles_plainly_for(
+        own: Rights, o: Layout, below: ℕ, home, base: Linear, extra: List<Rodata(own)>, g: Routine,
+        none: mixable(o, g) = [],
+        vs: Vals(g.params), r: Left(g.ways),
+        h: ServesAloneFor(own, o, below, home, base, extra, g, vs, r),
+    ): HandlesFor(own, o, below, home, base, extra, g, vs, r) {
+        λ f slots enough to regs x call ex => Handled::mk(λ apart => ComesBack::mk(exact_areas(call, apart), exact_has(call, apart), λ i => Refl(), h(f, slots, enough, _, ex, exact_has(call, apart), to, regs, x, exact_arrived(call, apart), exact_given(call, apart))), λ no => false_elim(no(never_mixed(f, o, g, none, regs, x.mem))))
+    }
+
+    theorem refuses_plainly_for(
+        own: Rights, o: Layout, below: ℕ, home, base: Linear, extra: List<Rodata(own)>, g: Routine,
+        none: mixable(o, g) = [],
+        vs: Vals(g.params),
+        h: StopsFor(own, o, below, home, base, extra, g, vs),
+    ): RefusesFor(own, o, below, home, base, extra, g, vs) {
+        λ f slots enough to regs x call ex => {
+            let apart := never_mixed(f, o, g, none, regs, x.mem);
+            h(f, slots, enough, _, ex, exact_has(call, apart), to, regs, x, exact_arrived(call, apart), exact_given(call, apart))
+        }
+    }
+
+    theorem handles_tested_for(
+        own: Rights, o: Layout, below: ℕ, home, base: Linear, extra: List<Rodata(own)>, g: Routine, n: ℕ, p: Layout,
+        name, more: ℕ, e: Stub,
+        h: Guarded(own, o, below, base, g, raw(n), p, name, more, e),
+        tells: TellsFor(own, o, g, n, p, name, more, home, e.guard, extra),
+        vs: Vals(g.params), r: Left(g.ways),
+        then: ServesAloneFor(own, o, below, home, e.next, extra, g, vs, r),
+    ): HandlesFor(own, o, below, home, base, extra, g, vs, r) {
+        λ f slots enough to regs x call ex => {
+            let words := passed(f, o, g, regs, x.mem);
+            Handled::mk(
+                λ apart => {
+                    let A := exact_areas(call, apart);
+                    let arr := exact_arrived(call, apart);
+                    have yes: pairs_apart(words, mixable(o, g)) :=
+                        pairs_needed(words, spans(g.params)(0))(changes(o, g), apart);
+                    ComesBack::mk(A, exact_has(call, apart), λ i => Refl(), after_yes(own, o, below, base, g, raw(n), p, name, more, e, h, home, f, slots, enough, A, exact_has(call, apart), to, regs, x, arr, vs, exact_given(call, apart), r, eq_subst_l(λ (es: List<Rodata(own)>) => ServesAloneFor(own, o, below, home, e.next, es, g, vs, r), ex, then), guard_answers(own, o, below, base, g, raw(n), p, name, more, e, h, f, slots, enough, A, home, exact_has(call, apart), to, regs, x, arr, given_words(n)(words), raw_given(A, o, g, n, regs, x.mem), true, eq_subst_l(λ (es: List<Rodata(own)>) => ServesAloneFor(own, p, more, home, e.guard, es, guard_of(name, raw(n)), given_words(n)(words), answered(true)), ex, told_for(yes, tells(words))))))
+                },
+                λ mixed => refused(own, o, g, base, e, h.stub, f, slots, regs, x, guard_answers(own, o, below, base, g, raw(n), p, name, more, e, h, f, slots, enough, call.areas, home, call.has, to, regs, x, call.arrived, given_words(n)(words), raw_given(call.areas, o, g, n, regs, x.mem), false, eq_subst_l(λ (es: List<Rodata(own)>) => ServesAloneFor(own, p, more, home, e.guard, es, guard_of(name, raw(n)), given_words(n)(words), answered(false)), ex, told_for(found_mixed(f, o, g, regs, x.mem, mixed), tells(words))))),
+            )
+        }
+    }
+
+    theorem refuses_tested_for(
+        own: Rights, o: Layout, below: ℕ, home, base: Linear, extra: List<Rodata(own)>, g: Routine, n: ℕ, p: Layout,
+        name, more: ℕ, e: Stub,
+        h: Guarded(own, o, below, base, g, raw(n), p, name, more, e),
+        tells: TellsFor(own, o, g, n, p, name, more, home, e.guard, extra),
+        vs: Vals(g.params),
+        then: StopsFor(own, o, below, home, e.next, extra, g, vs),
+    ): RefusesFor(own, o, below, home, base, extra, g, vs) {
+        λ f slots enough to regs x call ex => {
+            let words := passed(f, o, g, regs, x.mem);
+            let ask :=
+                λ (b: Bool) (is_: pairs_apart(words, mixable(o, g)) = b) => guard_answers(own, o, below, base, g, raw(n), p, name, more, e, h, f, slots, enough, call.areas, home, call.has, to, regs, x, call.arrived, given_words(n)(words), raw_given(call.areas, o, g, n, regs, x.mem), b, eq_subst_l(λ (es: List<Rodata(own)>) => ServesAloneFor(own, p, more, home, e.guard, es, guard_of(name, raw(n)), given_words(n)(words), answered(b)), ex, told_for(is_, tells(words))));
+            match bool_dec(pairs_apart(words, mixable(o, g))) {
+                Inl(yes) => {
+                    let apart := found_separate(f, o, g, regs, x.mem, yes);
+                    stops_after(own, o, below, base, g, raw(n), p, name, more, e, h, home, f, slots, enough, exact_areas(call, apart), exact_has(call, apart), to, regs, x, exact_arrived(call, apart), vs, exact_given(call, apart), eq_subst_l(λ (es: List<Rodata(own)>) => StopsFor(own, o, below, home, e.next, es, g, vs), ex, then), ask(true, yes))
                 },
                 Inr(no) => refused(own, o, g, base, e, h.stub, f, slots, regs, x, ask(false, no)),
             }

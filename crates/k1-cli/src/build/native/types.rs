@@ -107,7 +107,7 @@ pub(super) struct Answer {
 
 const RESERVED: &str = "auto break case char const continue default do double else enum extern float for goto if inline int long register restrict return short signed sizeof static struct switch typedef union unsigned void volatile while bool true false alignas alignof asm and or not xor bitand bitor catch class compl constexpr delete explicit export final friend mutable namespace new noexcept nullptr operator private protected public template this throw try typename using virtual main";
 
-pub(super) fn valid(name: &str) -> bool {
+pub(in crate::build) fn valid(name: &str) -> bool {
     name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
 }
 
@@ -178,8 +178,8 @@ impl Compiled<'_> {
 }
 
 /// What a build should do besides code: keep the proof, emit Rust bindings, emit the system
-/// contract or embedded ELF notes, pack a `.a` archive, say what the optimizer did, and leave
-/// out the rule of a name, to see what it brings.
+/// contract or embedded ELF notes, pack a `.a` archive, import external symbols via `--extern`,
+/// say what the optimizer did, and leave out the rule of a name, to see what it brings.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Wishes<'a> {
     pub keep_proof: bool,
@@ -187,6 +187,7 @@ pub(crate) struct Wishes<'a> {
     pub want_contract: bool,
     pub want_note: bool,
     pub archive_member: Option<&'a str>,
+    pub externs: &'a [ExternSpec<'a>],
     pub report: bool,
     pub without: Option<&'a str>,
 }
@@ -198,8 +199,9 @@ impl Wishes<'_> {
         if self.want_contract || self.want_note { library.push(CONTRACT); }
         if self.want_note { library.push(NOTE); }
         if self.archive_member.is_some() { library.extend(ARCHIVE); }
+        if !self.externs.is_empty() { library.push(COMPOSE); }
         if self.report { library.push(REPORT); }
-        Questions::new(roots, exports, self.keep_proof, &library, self.without, choice)
+        Questions::new(roots, exports, self.externs, self.keep_proof, &library, self.without, choice)
     }
 }
 
@@ -240,6 +242,73 @@ impl Called {
 /// from the source.
 pub(super) struct About<'a> { pub(super) path: &'a str, pub(super) part: &'a str, pub(super) names: &'a str, pub(super) params: &'a [&'a str] }
 
+/// Relocation kind emitted into `.rela.text`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum RelaKind { Pc32, Plt32 }
+
+/// One `.rela.text` relocation entry belonging to a [`Routine`].
+#[derive(Clone, Copy)]
+pub(super) struct RelaEntry {
+    pub(super) offset: usize,
+    pub(super) kind: RelaKind,
+    pub(super) symbol: u32,
+    pub(super) addend: u64,
+}
+
+/// A resolved `--extern <fn>[=<sym>]` declaration discovered from the loaded modules.
+#[derive(Clone, Debug)]
+pub(super) struct ResolvedExtern {
+    /// Canonical Heather path, e.g. `callee::add_scaled`.
+    pub(super) path: String,
+    /// Defining module name, e.g. `callee`.
+    pub(super) module: String,
+    /// Whether declared as `fn f() → T` (takes unit brackets).
+    pub(super) called: bool,
+    /// External ELF `SHN_UNDEF` `STB_GLOBAL` symbol name.
+    pub(super) symbol: String,
+    /// Original CLI spelling (for diagnostics).
+    pub(super) requested: String,
+}
+
+/// A validated external routine imported by an object file built with `--extern`.
+pub(super) struct ExternInfo {
+    pub(super) index: usize,
+    pub(super) symbol: String,
+    pub(super) path: String,
+    /// Expression passed to `Native(...)` (with `()` if `called`).
+    pub(super) term: String,
+    /// Expression defining `extern_i::native` (registered constant name or `"by read"`).
+    pub(super) native_expr: String,
+    pub(super) number: Option<u64>,
+    pub(super) calls: Vec<usize>,
+    pub(super) open_len: usize,
+    pub(super) wrote: Vec<u8>,
+    pub(super) back: Vec<Option<Vec<Maybe>>>,
+}
+
+impl ExternInfo {
+    pub(super) fn part(&self) -> String { format!("Native::part(extern_{}::native)", self.index) }
+
+    pub(super) fn all_open_proof(&self) -> String {
+        format!("{}(){}", "(Refl(), λ _ => ".repeat(self.open_len), ")".repeat(self.open_len))
+    }
+
+    pub(super) fn written(&self) -> String {
+        let one = |b: &Maybe| format!("Native::Maybe::mk({:?}, {:?})", b.near, b.twins);
+        let back: Vec<_> = self.back.iter().map(|way| way.as_ref().map_or("None".into(), |all| format!("Some([{}])", all.iter().map(one).collect::<Vec<_>>().join(", ")))).collect();
+        format!("Native::Extern::mk({}, extern_{}::native.routine, {:?}, [{}])", short_literal(&self.symbol), self.index, self.wrote, back.join(", "))
+    }
+
+    /// Declarations placed in `Proof` for this external routine.
+    pub(super) fn native_decls(&self) -> String {
+        let i = self.index;
+        format!(
+            "    // External routine `{}` (ELF symbol `{}`).\n    fn extern_{i}::native → Native({}) {{ {} }}\n\n    fn extern_{i}::guard → Guard(extern_{i}::native) {{ by read }}\n\n    theorem extern_{i}::all_open: Native::AllOpen(extern_{i}::native.how)(extern_{i}::guard.open) {{ {} }}\n\n",
+            self.path, self.symbol, self.term, self.native_expr, self.all_open_proof(),
+        )
+    }
+}
+
 /// A routine, with its code as soon as the compiler has made it.
 #[derive(Default)]
 pub(super) struct Routine {
@@ -278,8 +347,8 @@ pub(super) struct Routine {
     pub(super) leaves: Vec<u8>,
     pub(super) tables: Vec<Vec<u8>>,
     pub(super) references: Vec<usize>,
-    /// `.rodata` relocations (`(offset, addend)` for `R_X86_64_PC32` against section symbol 2).
-    pub(super) relas: Vec<(usize, u64)>,
+    /// `.rela.text` relocations (`R_X86_64_PC32` for `.rodata` and `R_X86_64_PLT32` for externs).
+    pub(super) relas: Vec<RelaEntry>,
     pub(super) code: Vec<u8>,
     /// Whether the compiler is done with it.
     pub(super) made: bool,
@@ -301,6 +370,8 @@ pub(super) const CALLS: &str = "it calls a function without machine code: ";
 #[derive(Default)]
 pub(super) struct Code {
     pub(super) called: Vec<Called>,
+    /// External routines imported via `--extern` (emitted as `SHN_UNDEF` symbols, not compiled into `.text`).
+    pub(super) externs: Vec<ExternInfo>,
     /// The tables of constants that they use (in `.rodata`, referenced via `R_X86_64_PC32` relocations).
     pub(super) tables: Vec<u8>,
     /// At the start of `.text`: the routines whose code the compiler doesn't make, such as `copy`, by
@@ -312,6 +383,16 @@ pub(super) struct Code {
     pub(super) routines: Vec<Routine>,
 }
 
+impl Code {
+    pub(super) fn is_extern_number(&self, number: Option<u64>) -> bool {
+        number.is_some() && self.externs.iter().any(|e| e.number == number)
+    }
+
+    pub(super) fn externs_def(&self) -> String {
+        let items: Vec<_> = self.externs.iter().map(ExternInfo::written).collect();
+        format!("    // External routines imported via `SHN_UNDEF` + `R_X86_64_PLT32`.\n    fn externs → List<Native::Extern> {{ [{}] }}\n\n", items.join(", "))
+    }
+}
 
 pub(super) fn refusal(export: &Export<'_>, why: &str) -> io::Error { io::Error::other((export.refuse)(&format!("cannot compile {}: {why}", export.name))) }
 
@@ -346,7 +427,13 @@ impl Routine {
         let relas = if code == "Nil" || self.relas.is_empty() {
             "Nil".into()
         } else {
-            format!("[{}]", self.relas.iter().map(|(off, add)| format!("Elf::Rela::mk({off}, 2, Elf::RelaKind::pc32, {add})")).collect::<Vec<_>>().join(", "))
+            format!("[{}]", self.relas.iter().map(|r| {
+                let kind = match r.kind {
+                    RelaKind::Pc32 => "Elf::RelaKind::pc32",
+                    RelaKind::Plt32 => "Elf::RelaKind::plt32",
+                };
+                format!("Elf::Rela::mk({}, {}, {kind}, {})", r.offset, r.symbol, r.addend)
+            }).collect::<Vec<_>>().join(", "))
         };
         format!("Native::Placed::mk({}, {}, {}, {unused}, {start}, {}, {code}, {relas})", short_literal(&self.name), self.part, self.guard, self.facts())
     }
@@ -364,7 +451,41 @@ impl Routine {
         self.leaves = listed(&mut bytes)?;
         self.tables = (0..four_in(&mut bytes)?).map(|_| { let n = four_in(&mut bytes)?; Some(bytes.split_off(..n)?.to_vec()) }).collect::<Option<_>>()?;
         self.references = (0..four_in(&mut bytes)?).map(|_| four_in(&mut bytes)).collect::<Option<_>>()?;
-        self.relas = (0..four_in(&mut bytes)?).map(|_| Some((four_in(&mut bytes)?, number_in(&mut bytes)?))).collect::<Option<_>>()?;
+        self.relas = (0..four_in(&mut bytes)?).map(|_| Some(RelaEntry {
+            offset: four_in(&mut bytes)?,
+            kind: RelaKind::Pc32,
+            symbol: 2,
+            addend: number_in(&mut bytes)?,
+        })).collect::<Option<_>>()?;
+        self.code = bytes.to_vec();
+        self.made = true;
+        Some(())
+    }
+
+    /// Take apart what `Native::outcome_ext` says after the first byte.
+    pub(super) fn fill_ext(&mut self, mut bytes: &[u8]) -> Option<()> {
+        self.wrote = listed(&mut bytes)?;
+        self.back = (0..byte(&mut bytes)?).map(|_| {
+            if byte(&mut bytes)? == 0 { return Some(None) }
+            (0..byte(&mut bytes)?).map(|_| Some(Maybe { near: listed(&mut bytes)?, twins: listed(&mut bytes)? })).collect::<Option<_>>().map(Some)
+        }).collect::<Option<_>>()?;
+        self.pairs = listed(&mut bytes)?;
+        self.slots = number_in(&mut bytes)?;
+        self.good_starts = listed(&mut bytes)?;
+        self.leaves = listed(&mut bytes)?;
+        self.tables = (0..four_in(&mut bytes)?).map(|_| { let n = four_in(&mut bytes)?; Some(bytes.split_off(..n)?.to_vec()) }).collect::<Option<_>>()?;
+        self.references = (0..four_in(&mut bytes)?).map(|_| four_in(&mut bytes)).collect::<Option<_>>()?;
+        self.relas = (0..four_in(&mut bytes)?).map(|_| {
+            let offset = four_in(&mut bytes)?;
+            let kind = match byte(&mut bytes)? {
+                0 => RelaKind::Pc32,
+                1 => RelaKind::Plt32,
+                _ => return None,
+            };
+            let symbol = four_in(&mut bytes)? as u32;
+            let addend = number_in(&mut bytes)?;
+            Some(RelaEntry { offset, kind, symbol, addend })
+        }).collect::<Option<_>>()?;
         self.code = bytes.to_vec();
         self.made = true;
         Some(())
