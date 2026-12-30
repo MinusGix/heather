@@ -1,0 +1,59 @@
+// Signed zero, infinity and NaN take early exits in both Math rules.
+// Uniform IEEE conversion gives the same result on every Number.
+import self::rounding_zero;
+import self::element_convert;
+import self::float_zero;
+
+namespace JSRound {
+    priv theorem zero_half(s: Bool): JSNumber::zero(s) = JSNumber::zero(s).half() {
+        rw(JSNumber::half, JSNumber::zero, FloatCast::zero, FloatCast::zero);
+        Refl()
+    }
+
+    theorem math_f16round(n: JSNumber): n.math_f16round() = n.half() {
+        match n {
+            NaN(()) => Refl(),
+            Inf(s, ()) => Refl(),
+            FFin(f) => {
+                rw(JSNumber::math_f16round);
+                if h: f.mag == 0 {
+                    have eq := Finite::zero_of_mag(binary64, f, h);
+                    rw(eq);
+                    zero_half(f.sign)
+                } else {
+                    Refl()
+                }
+            },
+        }
+    }
+
+    theorem half_read(n: JSNumber, z: ℤ): Number(n.math_f16round()) = EFloat16.project(n, z) {
+        cong_fn(Number, math_f16round(n))
+    }
+
+    priv theorem zero_single(s: Bool): JSNumber::zero(s) = JSNumber::zero(s).single() {
+        rw(JSNumber::single, JSNumber::zero, FloatCast::zero, FloatCast::zero);
+        Refl()
+    }
+
+    theorem math_fround(n: JSNumber): n.math_fround() = n.single() {
+        match n {
+            NaN(()) => Refl(),
+            Inf(s, ()) => Refl(),
+            FFin(f) => {
+                rw(JSNumber::math_fround);
+                if h: f.mag == 0 {
+                    have eq := Finite::zero_of_mag(binary64, f, h);
+                    rw(eq);
+                    zero_single(f.sign)
+                } else {
+                    Refl()
+                }
+            },
+        }
+    }
+
+    theorem single_read(n: JSNumber, z: ℤ): Number(n.math_fround()) = EFloat32.project(n, z) {
+        cong_fn(Number, math_fround(n))
+    }
+}

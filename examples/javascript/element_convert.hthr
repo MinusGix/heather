@@ -5,7 +5,6 @@ import self::typed_array;
 import self::math_round;
 import self::number_width;
 import self::bigint_width;
-import std::float::arith;
 
 namespace ElementConversion {
     fn project(op: ElementConversion, n: JSNumber, z: ℤ) → Value {
@@ -20,18 +19,6 @@ namespace ElementConversion {
             UseBigInt64 => BigInt(BigN::signed(64, z)),
             UseBigUint64 => BigInt(BigN::unsigned(64, z)),
         }
-    }
-}
-
-namespace JSNumber {
-    fn half(n: JSNumber) → JSNumber {
-        Float::convert(binary16, Float::convert(binary64, n, binary16, NearestEven, by decide),
-            binary64, NearestEven, by decide)
-    }
-
-    fn single(n: JSNumber) → JSNumber {
-        Float::convert(binary32, Float::convert(binary64, n, binary32, NearestEven, by decide),
-            binary64, NearestEven, by decide)
     }
 }
 

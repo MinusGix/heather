@@ -2,7 +2,7 @@
 import re
 
 from number_width_tree import returned, zero
-from source import BYTE_CLAMP
+from source import BYTE_CLAMP, FLOAT_ROUNDING
 from structured import block, require, unwrap, reference, variable
 from width_tree import binary, call, conversion, number
 
@@ -111,12 +111,38 @@ def direction(steps, n):
     return operation
 
 
+def float_conversion(steps, argument, n):
+    test, result = branch(steps[1])
+    require(equality(test, n) == ["NaN"] and unwrap(result, "NumberLiteral")["double"] == "NaN",
+            "wrong NaN result")
+    test, result = branch(steps[2])
+    values = equality(test, n)
+    require(len(values) == 4 and values[2:] == ["Infinity", "-Infinity"]
+            and reference(result) == n, "expected both infinities and zeros")
+    terms = unwrap(test, "IsAreCondition")["right"]
+    zero(terms[0], 1)
+    zero(terms[1], -1)
+    var = r"_([A-Za-z][A-Za-z0-9]*)_"
+    narrow = re.fullmatch(rf"Let {var} be the result of converting _{n}_ to IEEE 754-2019 "
+                          r"binary(16|32) format using roundTiesToEven mode\.", prose(steps[3]))
+    require(narrow and narrow[1] not in (argument, n), "expected a fresh narrowed result")
+    wide = re.fullmatch(rf"Let {var} be the result of converting _{narrow[1]}_ to IEEE 754-2019 "
+                        r"binary64 format\.", prose(steps[4]))
+    require(wide and wide[1] not in (argument, n, narrow[1]), "expected exact widening of this result")
+    require(prose(steps[5]) == f"Return the ECMAScript Number value corresponding to _{wide[1]}_.",
+            "expected the widened Number")
+    return {"16": "half", "32": "single"}[narrow[2]]
+
+
 def reading(rule, body):
     steps = block(body)
-    require(len(steps) == (9 if rule.clause == BYTE_CLAMP else 5), "unexpected rounding steps")
+    size = 6 if rule.clause in FLOAT_ROUNDING else (9 if rule.clause == BYTE_CLAMP else 5)
+    require(len(steps) == size, "unexpected rounding steps")
     param = rule.parameters[0][0].strip("_")
     n = call(steps[0], "ToNumber", param, False)
     require(n != param, "reused argument")
+    if rule.clause in FLOAT_ROUNDING:
+        return float_conversion(steps, param, n)
     return clamp(steps, param, n) if rule.clause == BYTE_CLAMP else direction(steps, n)
 
 
@@ -124,6 +150,8 @@ def witness(rule, body):
     policy = reading(rule, body)
     name = "to_uint8_clamp" if rule.clause == BYTE_CLAMP else rule.name.replace(".", "_").lower()
     target = "JSRound::" + policy
+    if policy in ("half", "single"):
+        target = f"JSNumber::{policy}"
     if policy in ("floor", "ceil"):
         target = f"JSRound::apply({target})"
     return f"""theorem ESMeta::{name}_agrees<S>(vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, a: Value, s: S):

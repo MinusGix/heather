@@ -158,3 +158,60 @@ The [Test262 group](../../scripts/ecma-import/shell_tests.py) pins
 the 45 files for these four Math functions at
 [`3bdf15a6`](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7/test/built-ins/Math).
 All five shells passed the 90 strict and non-strict runs each.
+
+## Rounding twice
+
+ECMA-262 specifies [Math.f16round](https://tc39.es/ecma262/#sec-math.f16round)
+as a direct conversion to binary16. Inserting
+[Math.fround](https://tc39.es/ecma262/#sec-math.fround) first can change
+the result even when neither operation overflows.
+
+```js
+const x = 2 ** -25 + 2 ** -49
+Math.f16round(x)               // 2 ** -24
+Math.f16round(Math.fround(x))  // +0
+```
+
+The midpoint between zero and the smallest positive binary16 number
+is `2 ** -25`. The extra term is half a binary32 step just above that
+midpoint. The direct conversion rounds up. Binary32 rounds to the
+midpoint, and binary16 then breaks the tie toward zero.
+
+[The reader](../../scripts/ecma-import/rounding_model.py) checks the
+argument conversion, the exits for NaN, signed zeros and infinities,
+the target format, ties to even, and the use of the narrowed result
+when widening back to binary64. [ESMeta](../../scripts/ecma-import/rounding_tree.py)
+represents the last three instructions as prose. Its reader checks
+the local bindings and reads the precision from the first conversion.
+[The two proofs](../../examples/javascript/math_float_laws.hthr)
+identify the Math result on **every Number** with the corresponding
+Float16Array or Float32Array projection. The comparison also applies
+through `ToNumber`, including exceptions and changes to the state.
+
+### Exercising each midpoint
+
+The [probe](../../scripts/ecma-import/cast-cases.js) starts with the
+31,744 nonnegative finite binary16 patterns. For each one, it uses the
+boundary with the next value, taking 65,520 as the overflow boundary.
+It tests both signs, the midpoint and its two binary64 neighbours,
+and both edges of the binary32 rounding interval with the next
+binary64 value outside each edge. Spacing differs on the two sides
+of the very first midpoint, a power of two. All comparisons preserve
+the sign of zero.
+
+[The driver](../../scripts/ecma-import/cast_probes.py) predicts which
+endpoint each route selects using the parity of the lower endpoint.
+These 444,416 observations per engine are a sample. They include
+126,976 changes in each of Node 24, Node 26, Chromium 156, Firefox 153
+and QuickJS at `f0fd61a8`. Both SpiderMonkey 128 and QuickJS 2025-04-26
+lacked `Math.f16round`. Their binary32 observations all agreed.
+Across the five command-line shells the two pinned Test262 groups
+passed 90 runs for `fround` and 30 for `f16round` on the three shells
+that provided it.
+
+```sh
+target/release/heather check examples/javascript/math_float_laws.hthr
+python3 scripts/ecma-import/compare-casts.py --engine node
+python3 scripts/ecma-import/shell_tests.py --group math-fround --engine node /path/to/test262
+python3 scripts/ecma-import/shell_tests.py --group math-f16round --engine node /path/to/test262
+```

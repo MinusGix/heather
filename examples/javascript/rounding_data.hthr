@@ -2,6 +2,7 @@
 import self::integral_number;
 import self::integer_value;
 import self::nearest_integer;
+import self::float_value;
 
 namespace JSRound {
     fn clamp(q, lo, hi: ℚ) → ℚ {

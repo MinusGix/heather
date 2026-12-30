@@ -272,7 +272,7 @@ def compare(directory, roots, *, strict=False):
     path = TARGET / "ecma/esmeta.hthr"
     path.parent.mkdir(parents=True, exist_ok=True)
     imports = "import contexts;\nimport super_access;\nimport property_access;\nimport loose;\nimport order;\n\n"
-    imports += "import number_predicates;\nimport unbox;\nimport bigint_mod;\nimport bigint_arithmetic;\nimport bigint_partial;\nimport bigint_shifts;\nimport bigint_shift_floor;\nimport bigint_bitwise;\nimport number_width_laws;\nimport math_round_laws;\nimport clamp_laws;\nimport radix_method;\nimport typed_array;\n\n"
+    imports += "import number_predicates;\nimport unbox;\nimport bigint_mod;\nimport bigint_arithmetic;\nimport bigint_partial;\nimport bigint_shifts;\nimport bigint_shift_floor;\nimport bigint_bitwise;\nimport number_width_laws;\nimport math_round_laws;\nimport math_float_laws;\nimport clamp_laws;\nimport radix_method;\nimport typed_array;\n\n"
     path.write_text(imports + "\n\n".join(proofs + predicates + receivers + widths + numbers + rounding + radix + arithmetic + elements) + "\n", encoding="utf-8")
     subprocess.run(["scripts/capped", TARGET / "release/heather", "check", "--root", DIRECTORY,
                     "--cache", TARGET / "k1-cache", path], cwd=ROOT, check=True)
@@ -280,7 +280,7 @@ def compare(directory, roots, *, strict=False):
     print(f"{len(arithmetic)} BigInt and digit methods agree with independent expression trees.")
     print(f"{len(radix)} BigInt formatting rules checked, including one unparsed representation step.")
     print(f"{len(elements)} element operations agree, including two table lookups checked as prose.")
-    print(f"{len(rounding)} rounding rules agree with signed integer results or saturation after rounding.")
+    print(f"{len(rounding)} rounding rules agree with integer, saturation or IEEE projections.")
     print(f"{len(numbers)} Number conversions agree with independent word reads.")
     print(f"{len(widths)} BigInt conversions agree with independent word reads.")
     print(f"{len(receivers)} primitive receiver operations agree with independent slot checks.")

@@ -1,0 +1,16 @@
+// The two IEEE projections shared by Math and the floating point
+// typed arrays. Each first rounds directly from the input Number.
+import self::number_data;
+import std::float::arith;
+
+namespace JSNumber {
+    fn half(n: JSNumber) → JSNumber {
+        Float::convert(binary16, Float::convert(binary64, n, binary16, NearestEven, by decide),
+            binary64, NearestEven, by decide)
+    }
+
+    fn single(n: JSNumber) → JSNumber {
+        Float::convert(binary32, Float::convert(binary64, n, binary32, NearestEven, by decide),
+            binary64, NearestEven, by decide)
+    }
+}

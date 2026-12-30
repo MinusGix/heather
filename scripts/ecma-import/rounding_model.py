@@ -2,7 +2,7 @@
 import re
 
 from references import Reader
-from source import BYTE_CLAMP, PARAMETER
+from source import BYTE_CLAMP, FLOAT_ROUNDING, PARAMETER
 from structured import require
 
 
@@ -89,7 +89,26 @@ def math(r):
     }}"""
 
 
+def narrow(r, width):
+    n = r.bind(f"? ToNumber({r.names['_x_']})")
+    r.expect(f"If {n} is *NaN*, return *NaN*.")
+    p, m, inf, neg = map(literal, ("+0", "-0", "+∞", "-∞"))
+    r.expect(f"If {n} is one of {p}, {m}, {inf}, or {neg}, return {n}.")
+    k = r.bind(f"the result of converting {n} to IEEE 754-2019 binary{width} format using roundTiesToEven mode")
+    wide = r.bind(f"the result of converting {k} to IEEE 754-2019 binary64 format")
+    r.expect(f"Return the ECMAScript Number value corresponding to {wide}.")
+    r.finish()
+    fn = {16: "half", 32: "single"}[width]
+    return n, f"""match n {{
+        NaN(_) => JSNumber::nan,
+        Inf(_, _) => n,
+        FFin(f) => if f.mag == 0 {{ n }} else {{ n.{fn}() }},
+    }}"""
+
+
 def read(rule):
+    if rule.clause in FLOAT_ROUNDING:
+        return narrow(Reader(rule), FLOAT_ROUNDING[rule.clause])
     return (clamp if rule.clause == BYTE_CLAMP else math)(Reader(rule))
 
 

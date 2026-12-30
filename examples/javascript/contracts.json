@@ -158,6 +158,8 @@
     "sec-thisbigintvalue": 32636,
     "sec-math.ceil": 32899,
     "sec-math.floor": 32982,
+    "sec-math.fround": 32998,
+    "sec-math.f16round": 33011,
     "sec-math.round": 33179,
     "sec-math.trunc": 33322,
     "sec-date.prototype-%symbol.toprimitive%": 35346,

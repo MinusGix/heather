@@ -12,7 +12,7 @@ import element_table
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "009d6a9a64fda2c884e5ed5ee47c8c2bfa0e95a2c04d7a3742c1c25684efe1c4"
+SNAPSHOT_SHA256 = "265182226aeb98f224ad158bdfbd09ab85913d82a4dad96ce814624c53fffce4"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -204,7 +204,9 @@ ELEMENT_HEADERS = {
     NO_TEAR: f"IsNoTearConfiguration ( _type_: {ELEMENT}, _order_: ~seq-cst~, ~unordered~, or ~init~, ): a Boolean",
 }
 MATH_ROUND = DIRECTORY / "math_round.hthr"
-MATH_BUILTINS = {f"sec-math.{name}": f"Math.{name} ( _x_ )" for name in ("floor", "ceil", "trunc", "round")}
+FLOAT_ROUNDING = {"sec-math.f16round": 16, "sec-math.fround": 32}
+MATH_BUILTINS = {f"sec-math.{name}": f"Math.{name} ( _x_ )"
+                 for name in ("floor", "ceil", "trunc", "round", "f16round", "fround")}
 BYTE_CLAMP = "sec-touint8clamp"
 ROUNDING_HEADERS = {
     BYTE_CLAMP: f"ToUint8Clamp ( {ARGUMENT}{OP_RESULT}an integral Number or a throw completion",

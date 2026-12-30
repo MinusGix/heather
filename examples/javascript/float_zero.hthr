@@ -1,0 +1,36 @@
+// Do not expand the powers of two for a zero significand.
+// This also covers narrowing and widening a negative zero.
+import self::float_value;
+import std::float::round::at;
+
+namespace FloatCast {
+    theorem zero_count(F: Format, e: ℤ): count_of(F, 0, e) = 0 {
+        let shift := shift_of(F, 0, e);
+        have bound: count_of(F, 0, e) < 1 := GridCell::zero_scale(shift.pos_part(), shift.neg_part(), 0);
+        by omega
+    }
+
+    theorem zero_cell(F: Format, st: Bool): round_cell(F, NearestEven, 0, 0, st) = FFin(Finite::zero(F, false)) {
+        have eq: Nat::half(0) = 0 := Refl();
+        rw(round_cell, eq, float_at, finite_checked);
+        match ftruth_dec(canonical(F, 0, 0)) {
+            Inl(ok) =>
+                cong_fn(FFin, finite_ext(F, Finite::mk(false, 0, 0, ok), Finite::zero(F, false), Refl(), Refl(), Refl())),
+            Inr(no) => false_elim(no(Finite::zero(F, false).ok)),
+        }
+    }
+
+    theorem zero_mag(F: Format, e: ℤ): round_mag(F, NearestEven, 0, e, false) = FFin(Finite::zero(F, false)) {
+        rw(round_mag, zero_count, fbinade_of);
+        zero_cell(F, _)
+    }
+
+    theorem zero(F, G: Format, s: Bool, nan: Bool::IsTrue(has_nan(G.specials))):
+        Float::convert(F, FFin(Finite::zero(F, s)), G, NearestEven, nan) = FFin(Finite::zero(G, s))
+    {
+        match s {
+            false => zero_mag(G, fq(F, Finite::zero(F, false))),
+            true => cong_fn(λ f => Float::neg(G, f), zero_mag(G, fq(F, Finite::zero(F, true)))),
+        }
+    }
+}

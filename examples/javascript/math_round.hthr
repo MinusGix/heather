@@ -109,3 +109,29 @@ fn JSNumber::math_round(n: JSNumber) → JSNumber {
 fn Calls::math_round<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, argument: Value) → Eval<S, JSNumber> {
     vm.to_number(symbol, policy, argument).map(JSNumber::math_round)
 }
+
+// ECMA-262 #sec-math.f16round
+fn JSNumber::math_f16round(n: JSNumber) → JSNumber {
+    match n {
+        NaN(_) => JSNumber::nan,
+        Inf(_, _) => n,
+        FFin(f) => if f.mag == 0 { n } else { n.half() },
+    }
+}
+
+fn Calls::math_f16round<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, argument: Value) → Eval<S, JSNumber> {
+    vm.to_number(symbol, policy, argument).map(JSNumber::math_f16round)
+}
+
+// ECMA-262 #sec-math.fround
+fn JSNumber::math_fround(n: JSNumber) → JSNumber {
+    match n {
+        NaN(_) => JSNumber::nan,
+        Inf(_, _) => n,
+        FFin(f) => if f.mag == 0 { n } else { n.single() },
+    }
+}
+
+fn Calls::math_fround<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, argument: Value) → Eval<S, JSNumber> {
+    vm.to_number(symbol, policy, argument).map(JSNumber::math_fround)
+}

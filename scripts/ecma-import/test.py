@@ -36,6 +36,7 @@ import element_tree
 import element_model
 import element_table
 import element_probes
+import cast_probes
 from source import ELEMENT_HEADERS, TYPED_ARRAY
 import width_probes
 import division_probes
@@ -399,7 +400,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 212)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 214)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -451,8 +452,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (225, 1266))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (213, 1210, 50))
+        self.assertEqual((full["blocks"], full["steps"]), (227, 1278))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (215, 1222, 50))
 
     def test_proxy_validation_trap_and_consistency(self):
         rules = {a.name: a for a in read_algorithms(SNAPSHOT)}
@@ -1476,6 +1477,15 @@ class SourceMap(unittest.TestCase):
     def test_rounding_guards_order_and_references(self):
         verify({MATH_ROUND: self.generated[MATH_ROUND]})
         for name, old, new in [
+            ("Math.f16round", "? ToNumber", "! ToNumber"),
+            ("Math.f16round", "return *NaN*", "return *+0*"),
+            ("Math.f16round", "*-0*", "*+0*"),
+            ("Math.f16round", "binary16", "binary32"),
+            ("Math.f16round", "converting _n16_", "converting _n_"),
+            ("Math.fround", "binary32", "binary16"),
+            ("Math.fround", "binary64", "binary32"),
+            ("Math.fround", "roundTiesToEven", "roundTiesToAway"),
+            ("Math.fround", "to _n64_.", "to _n32_."),
             ("Math.ceil", "> *-1*", "≥ *-1*"),
             ("Math.floor", "*+0*", "*-0*"),
             ("Math.floor", "an integral Number", "a finite Number"),
@@ -1893,8 +1903,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 212, "steps": 1210, "tests": 420, "assertions": 50, "calls": 466,
-            "propagate": 294, "normal": 13, "refinements": 113, "from_assertions": 8, "suppressed": 4,
+            "rules": 214, "steps": 1222, "tests": 424, "assertions": 50, "calls": 468,
+            "propagate": 296, "normal": 13, "refinements": 113, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -3582,6 +3592,47 @@ class WrapperProbeTests(unittest.TestCase):
                 self.assertIn("extra.hthr:", failed.stdout)
 
 
+class FloatProbeTests(unittest.TestCase):
+    def test_midpoint_predictions_against_ieee_pack(self):
+        import math
+        import struct
+
+        def cast(value, kind):
+            try:
+                return struct.unpack(kind, struct.pack(kind, value))[0]
+            except OverflowError:
+                return math.copysign(math.inf, value)
+
+        self.assertEqual(len(cast_probes.blocks()), 62)
+        for k in (0, 1, 2, 511, 512, 1023, 1024, 1025, 2047, 31742, 31743):
+            low, = struct.unpack(">e", k.to_bytes(2, "big"))
+            high, = struct.unpack(">e", (k + 1).to_bytes(2, "big"))
+            mid = (low + min(high, 65536)) / 2
+            for d in cast_probes.OFFSETS:
+                unit = math.ulp(math.nextafter(mid, 0) if d < 0 else mid)
+                x = mid + d * unit
+                single = cast(x, ">f")
+                for sign in (-1, 1):
+                    bits = [struct.pack(">d", sign * y) for y in (low, high)]
+                    direct = bits.index(struct.pack(">d", cast(sign * x, ">e")))
+                    twice = bits.index(struct.pack(">d", cast(sign * single, ">e")))
+                    actual = (1 + (single > mid) - (single < mid), direct, twice)
+                    self.assertEqual(actual, cast_probes.expected(k, d))
+
+    def test_missing_or_invalid_lanes(self):
+        block = cast_probes.Block(0, 1)
+        p = cast_probes
+        for bad in ([True, True, [[0, 0, 0]] * 1023], [False, False, [[0, 1, 0]] * 1024],
+                    [True, True, [[0, True, 0]] * 1024], [False, True, [[4 ** 7]] * 1024]):
+            with self.assertRaises(ValueError):
+                p.observation(bad)
+        no_half = p.observation([False, False, [[0]] * 1024])
+        failures, changes, _ = p.check([block], [no_half])
+        self.assertEqual((failures, changes), (6 * 1024, 0))
+        with self.assertRaisesRegex(ValueError, "changing capabilities"):
+            p.check([block, block], [no_half, p.observation([True, True, [[0, 0, 0]] * 1024])])
+
+
 class ElementProbeTests(unittest.TestCase):
     def sample(self, text, half=True):
         return element_probes.predict(element_probes.Case(text), half)
@@ -4800,6 +4851,12 @@ class Check(unittest.TestCase):
                              "radix_method.hthr")
         self.reject_mutation(radix_draft.OUTPUT, "arg, Truncate, Some(2)", "arg, Reject, Some(2)",
                              "draft_radix_laws.hthr")
+
+    def test_early_float_returns_and_format_are_proved(self):
+        self.reject_mutation(MATH_ROUND, "n.half()", "n.single()", "math_float_laws.hthr")
+        self.reject_mutation(MATH_ROUND, "n.single()", "n.half()", "math_float_laws.hthr")
+        self.reject_mutation(MATH_ROUND, "n } else { n.half()", "JSNumber::zero(false) } else { n.half()",
+                             "math_float_laws.hthr")
 
     def test_changed_rounding_policy_breaks_math_laws(self):
         self.reject_mutation(MATH_ROUND, "-JSRound::half <= q", "-JSRound::half < q", "math_round_laws.hthr")
