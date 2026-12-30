@@ -91,18 +91,18 @@ fn finite_all() → Bool { all(finite_bool(), λ (b: Bool) => Bool::or(b, Bool::
 
 fn combined_card() → Bool { Nat::eq_bool(card(finite_pair(finite_fin(3), finite_or(finite_bool(), finite_unit()))), 9) }
 
-theorem true_equal(a, b: ℕ, e: Nat::eq_bool(a, b) = false, h: a = b): Empty {
+theorem true_equal({ a, b: ℕ }, e: Nat::eq_bool(a, b) = false, h: a = b): Empty {
     conflict(Nat::eq_bool(a, b), e, J(λ (x: ℕ, q: a = x) => Nat::eq_bool(a, x), same_self(a), h))
 }
 
 fn agreement() → Bool {
-    agree(finite_bool(), DecEq::of_bit(Nat::eq_bool, @same_sound, true_equal), λ (b: Bool) => Bool::select(b, 1, 0), λ (b: Bool) => Bool::select(Bool::not(b), 0, 1))
+    agree(finite_bool(), DecEq::of_bit(Nat::eq_bool, @same_sound, @true_equal), λ (b: Bool) => Bool::select(b, 1, 0), λ (b: Bool) => Bool::select(Bool::not(b), 0, 1))
 }
 
 fn list_reverse() → Bool { Nat::eq_bool(rev_fast([1, 2]).head_or(0), 2) }
 
 fn duplicate_image() → Bool {
-    present(finite_collision(finite_bool(), DecEq::of_bit(Nat::eq_bool, @same_sound, true_equal), λ (b: Bool) => 1))
+    present(finite_collision(finite_bool(), DecEq::of_bit(Nat::eq_bool, @same_sound, @true_equal), λ (b: Bool) => 1))
 }
 
 fn bit_count() → Bool { Nat::eq_bool(count_lt(BitSet::empty().insert(2).insert(4).remove(2), 6), 1) }
@@ -127,7 +127,7 @@ fn list_prefix_zip() → Bool { Nat::eq_bool(numbers().take(3).zip(numbers().dro
 
 fn list_equal_roundtrip() → Bool {
     let xs := [1, 2, 3];
-    List::eq_bit_by(DecEq::of_bit(Nat::eq_bool, @same_sound, true_equal), xs, xs.take(1) ++ xs.drop(1))
+    List::eq_bit_by(DecEq::of_bit(Nat::eq_bool, @same_sound, @true_equal), xs, xs.take(1) ++ xs.drop(1))
 }
 
 fn packed_boundary() → Bool { Nat::eq_bool(position(64).block, 1) }

@@ -16,7 +16,7 @@ fn CoTree::of_tree<R>(E: Events, t: ITree<R>(E)) → CoTree<R>(E) {
 }
 
 theorem CoTree::converges_nil<R>(
-    E: Events, u: CoTree<R>(E), tr: Trace<R>(E),
+    E: Events, u: CoTree<R>(E), { tr: Trace<R>(E) },
     e: tr = TEnd,
 ): Program::Produces(E, CoTree::program(E, u), tr) {
     @Converges::mk(R, E, CoTree::program(E, u).at, tr, 0, @Ended(R, E, tr, e))
@@ -41,7 +41,7 @@ theorem CoTree::of_tree_traces<R>(E: Events, n: ℕ, t: ITree<R>(E), tr: Trace<R
 {
     match n generalizing (t, tr) {
         0 =>
-            λ (it: CutTrace<R>(E, tr)) => tree_subst(tree_sym<Trace<R>(E)>(tr, TEnd, CutTrace::ended(E, tr, it)), λ y q => IsTrace(E, t, y), IsTrace::nil(E, t)),
+            λ (it: CutTrace<R>(E, tr)) => tree_subst(tree_sym<Trace<R>(E)>(CutTrace::ended(E, tr, it)), λ y q => IsTrace(E, t, y), IsTrace::nil(E, t)),
         m + 1 with (ih) => match t {
             Ret(_) => λ it => it,
             Tau(s) => λ it => ih(s, tr, it),
@@ -63,7 +63,7 @@ theorem CoTree::of_tree_converges<R>(E: Events, t: ITree<R>(E), tr: Trace<R>(E))
             Converges::mk(Succ(c.n), c.h)
         },
         Vis(c, k) with (ih) => λ (it: VisTrace<R>(E, c, tr, λ a rest => IsTrace(E, k(a), rest))) => match it {
-            Prefix(at) => CoTree::converges_nil(E, CoTree::of_tree(E, Vis(c, k)), tr, at),
+            Prefix(at) => CoTree::converges_nil(E, CoTree::of_tree(E, Vis(c, k)), at),
             TracePending(at) =>
                 Converges::mk(1, @TracePending(R, E, c, tr, λ a rest => IsTrace(E, CoTree::approx(E, 0, CoTree::of_tree(E, k(a))), rest), at)),
             Answered(a, rest, at, sub) => {
@@ -73,7 +73,7 @@ theorem CoTree::of_tree_converges<R>(E: Events, t: ITree<R>(E), tr: Trace<R>(E))
             },
         },
         Cut =>
-            λ (it: CutTrace<R>(E, tr)) => CoTree::converges_nil(E, CoTree::of_tree<R>(E, Cut), tr, CutTrace::ended(E, tr, it)),
+            λ (it: CutTrace<R>(E, tr)) => CoTree::converges_nil(E, CoTree::of_tree<R>(E, Cut), CutTrace::ended(E, tr, it)),
     }
 }
 
@@ -209,7 +209,7 @@ theorem ITree::into_tau<R>(
 }
 
 theorem ITree::into_cut<R>(E: Events, c: CoTree<R>(E)): ITree::Into(E, Cut, c) {
-    λ tr (it: CutTrace<R>(E, tr)) => CoTree::converges_nil(E, c, tr, CutTrace::ended(E, tr, it))
+    λ tr (it: CutTrace<R>(E, tr)) => CoTree::converges_nil(E, c, CutTrace::ended(E, tr, it))
 }
 
 // Into a tree equivalent up to taus.
@@ -301,7 +301,7 @@ theorem ITree::into_vis<R>(
     h: (a: E.Resp(c)) → ITree::Into(E, k(a), kc(a)),
 ): ITree::Into(E, Vis(c, k), CVis(E, c, kc)) {
     λ tr (it: VisTrace<R>(E, c, tr, λ a rest => IsTrace(E, k(a), rest))) => match it {
-        Prefix(at) => CoTree::converges_nil(E, CVis(E, c, kc), tr, at),
+        Prefix(at) => CoTree::converges_nil(E, CVis(E, c, kc), at),
         TracePending(at) => CoTree::vis_converges(E, 0, c, kc, tr, TracePending(at)),
         Answered(a, rest, at, sub) => {
             let d: Converges<R>(E, CoTree::program(E, kc(a)).at, rest) := h(a, rest, sub);

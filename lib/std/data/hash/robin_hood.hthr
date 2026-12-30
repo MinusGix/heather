@@ -290,7 +290,7 @@ theorem RobinHoodMap::hit_guard<V>(
 }
 
 theorem RobinHoodMap::probe_some<V>(
-    m: RobinHoodMap<V>, k, i: ℕ, slot: Option<ℕ × V>, rest: Option<ℕ>,
+    m: RobinHoodMap<V>, k, i: ℕ, { slot: Option<ℕ × V> }, rest: Option<ℕ>,
     bound: i < m.cap(),
     eq: m.slot_at(i) = slot,
     later: m.Hit(k, rest),
@@ -312,7 +312,7 @@ theorem RobinHoodMap::find_loop_some<V>(
     match fuel generalizing (i, bound) {
         0 => Triv,
         n + 1 with (ih) =>
-            m.probe_some(k, i, m.slot_at(i), m.search(k, RobinHoodMap::next(m.cap(), i), n), bound, Refl(), ih(RobinHoodMap::next(m.cap(), i), mod_lt(Succ(i), m.cap(), pos))),
+            m.probe_some(k, i, m.search(k, RobinHoodMap::next(m.cap(), i), n), bound, Refl(), ih(RobinHoodMap::next(m.cap(), i), mod_lt(Succ(i), m.cap(), pos))),
     }
 }
 
@@ -406,7 +406,7 @@ theorem RobinHoodMap::get_of_stored<V>(
 
 theorem RobinHoodMap::succ_pos(n: ℕ): 0 < Succ(n) { by omega }
 
-theorem RobinHoodMap::search_from_home<V>(m: RobinHoodMap<V>, k, cap: ℕ, eq: cap = m.cap()):
+theorem RobinHoodMap::search_from_home<V>(m: RobinHoodMap<V>, k: ℕ, { cap: ℕ }, eq: cap = m.cap()):
     m.Hit(k, m.search(k, RobinHoodMap::home(m.cap(), k), cap))
 {
     match cap {
@@ -436,7 +436,7 @@ theorem RobinHoodMap::get_some_iff<V>(
     m: RobinHoodMap<V>, k: ℕ, v: V,
     inv: m.Invariant(),
 ): m.get(k) = Some(v) ↔ m.Stored(k, v) {
-    ⟨λ (h: m.get(k) = Some(v)) => m.stored_of_hit(k, v, m.find(k), m.search_from_home(k, m.cap(), Refl()), h), λ (h: m.Stored(k, v)) => m.get_of_stored(k, v, inv, h)⟩
+    ⟨λ (h: m.get(k) = Some(v)) => m.stored_of_hit(k, v, m.find(k), m.search_from_home(k, Refl()), h), λ (h: m.Stored(k, v)) => m.get_of_stored(k, v, inv, h)⟩
 }
 
 theorem RobinHoodMap::get_insert_empty<V>(n, k: ℕ, v: V):

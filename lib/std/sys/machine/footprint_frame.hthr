@@ -69,7 +69,7 @@ namespace Footprint {
     }
 
     theorem store_outside<A, C>(
-        space: Space<A>, top: ℕ, nb: Numbering<A>(space, top), m: Memory<A, C>,
+        { space: Space<A> }, top: ℕ, nb: Numbering<A>(space, top), m: Memory<A, C>,
         sp: m.space = space,
         a: A, { k: ℕ }, cs: [C; k],
         fits: nb.number(a) + k <= top,
@@ -81,19 +81,19 @@ namespace Footprint {
     }
 
     theorem store_agrees<A, C>(
-        space: Space<A>, top: ℕ, nb: Numbering<A>(space, top), m: Memory<A, C>,
+        { space: Space<A> }, top: ℕ, nb: Numbering<A>(space, top), m: Memory<A, C>,
         sp: m.space = space,
         a: A, { k: ℕ }, cs: [C; k],
         fits: nb.number(a) + k <= top,
         s: SpanSet,
         apart: (y: ℕ) → Span::mk(nb.number(a), k).has(y) → s.has(y) → Empty,
     ): AgreesOn<A, C>(space, top, nb, s, m, m.set_span(a, cs)) {
-        AgreesOn::mk(Refl(), Refl(), λ x hx => store_outside(space, top, nb, m, sp, a, cs, fits, x, λ hin => apart(nb.number(x), hin, hx)))
+        AgreesOn::mk(Refl(), Refl(), λ x hx => store_outside(top, nb, m, sp, a, cs, fits, x, λ hin => apart(nb.number(x), hin, hx)))
     }
 
     // A predicate local to the frame survives any store within the owned set.
     theorem store_keeps<A, C>(
-        space: Space<A>, top: ℕ, nb: Numbering<A>(space, top), m: Memory<A, C>,
+        { space: Space<A> }, top: ℕ, nb: Numbering<A>(space, top), m: Memory<A, C>,
         sp: m.space = space,
         a: A, { k: ℕ }, cs: [C; k],
         fits: nb.number(a) + k <= top,
@@ -105,11 +105,11 @@ namespace Footprint {
         local: Local(space, top, nb, g.spans, Q),
         holds: Q(m),
     ): Q(m.set_span(a, cs)) {
-        local(m, m.set_span(a, cs), store_agrees(space, top, nb, m, sp, a, cs, fits, g.spans, λ y hin hg => apart_of_valid(own(t), g, composed, y, inside(y, hin), hg)), holds)
+        local(m, m.set_span(a, cs), store_agrees(top, nb, m, sp, a, cs, fits, g.spans, λ y hin hg => apart_of_valid(own(t), g, composed, y, inside(y, hin), hg)), holds)
     }
 
     theorem store_keeps_sep<A, C>(
-        space: Space<A>, top: ℕ, nb: Numbering<A>(space, top), m: Memory<A, C>,
+        { space: Space<A> }, top: ℕ, nb: Numbering<A>(space, top), m: Memory<A, C>,
         sp: m.space = space,
         a: A, { k: ℕ }, cs: [C; k],
         fits: nb.number(a) + k <= top,
@@ -121,6 +121,6 @@ namespace Footprint {
         local: Local(space, top, nb, h.right.spans, Q),
         holds: Q(m),
     ): Q(m.set_span(a, cs)) {
-        store_keeps(space, top, nb, m, sp, a, cs, fits, t, inside, h.right, frame_valid(t, P, r, ok, h), Q, local, holds)
+        store_keeps(top, nb, m, sp, a, cs, fits, t, inside, h.right, frame_valid(t, P, r, ok, h), Q, local, holds)
     }
 }

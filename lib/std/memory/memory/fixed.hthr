@@ -157,7 +157,7 @@ instance({ count: u64 }) Remembers<Fixed(count)> {
         have long: ys.len() = ws.len() := length_replace;
         have pages: t.now.store(b.to_nat(), ys).room.pages = Pages::set_word(h.room.pages, b, i, x) :=
             State::set_word_is(t.now, b, i, ws, here, low, x).trans(cong_fn(λ (r: Room<Alone(count), count>) => Pages::set_word(r.pages, b, i, x), t.same));
-        t.changed(t.now.store(b.to_nat(), ys), b.to_nat(), Some(ys), Room::alone(_, _, h.room.mover, pages), Heard::wrote(_, _, _, _, _, t.heard, here, long), State::store_right(t.now, b.to_nat(), ws, ys, here, long))
+        t.changed(t.now.store(b.to_nat(), ys), b.to_nat(), Some(ys), Room::alone(_, h.room.mover, pages), Heard::wrote(_, _, _, _, _, t.heard, here, long), State::store_right(t.now, b.to_nat(), ws, ys, here, long))
     },
     seen := λ s log h bs t b n ws had less R f => {
         let l := State::lying(t.now, b.to_nat(), ws, t.had(had));

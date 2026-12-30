@@ -31,7 +31,7 @@ theorem Exp::term_nonneg(a: Rat, h: 0 <= a, n: ℕ): 0 <= exp_series(a).term(n) 
     }
 }
 
-theorem Exp::term_respects(a, b: Rat, h: a ≈ b, n: ℕ): exp_series(a).term(n) ≈ exp_series(b).term(n) {
+theorem Exp::term_respects({ a, b: Rat }, h: a ≈ b, n: ℕ): exp_series(a).term(n) ≈ exp_series(b).term(n) {
     match n {
         0 => Rat::field.refl(1),
         i + 1 with (ih) => by ring(ih, h),
@@ -107,8 +107,8 @@ theorem Series::sum_le_real(s: Series, h: (i: ℕ) → 0 <= s.term(i), k: ℕ): 
     Series::eventual_le(CReal::of_rat(s.sum(k)), s.real(), k, λ (i: ℕ, g: k <= i) => Series::sum_bound(s, h, k, s.index(i), Series::index_le(s, k, i, g)))
 }
 
-theorem Exp::rat_respects(a, b: Rat, h: a ≈ b): exp_rat(a) ≈ exp_rat(b) {
-    CReal::same_of_near(exp_rat(a), exp_rat(b), Series::same_samples(exp_series(a), exp_series(b), Exp::term_respects(a, b, h)))
+theorem Exp::rat_respects({ a, b: Rat }, h: a ≈ b): exp_rat(a) ≈ exp_rat(b) {
+    CReal::same_of_near(exp_rat(a), exp_rat(b), Series::same_samples(exp_series(a), exp_series(b), Exp::term_respects(h)))
 }
 
 theorem Exp::term_mono(a, b: Rat, ha: 0 <= a, h: a <= b, n: ℕ): exp_series(a).term(n) <= exp_series(b).term(n) {

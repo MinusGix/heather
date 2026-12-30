@@ -148,7 +148,7 @@ theorem scale_zero_lost(m, u: ℕ): ScaleLost(0, m * pow(2, u), Nat::le_bool(1, 
     }
 }
 
-theorem scale_compare(a, b, c, d: ℕ, p: a = c, q: b = d, lo: a <= b): ScaleLost(a, b, ! Nat::le_bool(d, c)) {
+theorem scale_compare({ a, b, c, d: ℕ }, p: a = c, q: b = d, lo: a <= b): ScaleLost(a, b, ! Nat::le_bool(d, c)) {
     ⟨λ (h: ! Nat::le_bool(d, c) = false) => le_antisym(lo, le_cast(d, b, c, a, q, p, le_of_leb(Bool::not_false_split(h)))), λ (h: ! Nat::le_bool(d, c) = true) => lt_of_not_le(a, b, λ (r: b <= a) => not_le_of_leb(Bool::not_true_split(h), le_cast(b, d, a, c, q, p, r)))⟩
 }
 
@@ -161,8 +161,7 @@ theorem scale2_lost_at_spec(m, u, dn, n: ℕ):
 {
     match n {
         0 => λ (h: 0 <= m * pow(2, u)) => scale_zero_lost(m, u),
-        j + 1 =>
-            scale_compare(Succ(j) * pow(2, dn), m * pow(2, u), Succ(j) * Nat::pow_sq(2, dn), m * Nat::pow_sq(2, u), scale_pow(Succ(j), dn), scale_pow(m, u)),
+        j + 1 => scale_compare(scale_pow(Succ(j), dn), scale_pow(m, u)),
     }
 }
 
@@ -232,8 +231,10 @@ fn scaled_at(a, k: ℕ, c: Int) → Rat { Dyadic::mk(OfNat(a * pow(2, k)), c).to
 
 fn GridCell::end(F: Format, b, n: ℕ) → Rat { fgrid(F, OfNat(n * pow(2, b))) }
 
-theorem rescale_to(a, k: ℕ, c, e: Int, h: c + OfNat(k) = e): scaled_at(a, k, c) ≈ Dyadic::mk(OfNat(a), e).to_rat() {
-    Dyadic::align_at(OfNat(a), c, k, e, h)
+theorem rescale_to(a, k: ℕ, c: Int, { e: Int }, h: c + OfNat(k) = e):
+    scaled_at(a, k, c) ≈ Dyadic::mk(OfNat(a), e).to_rat()
+{
+    Dyadic::align_at(OfNat(a), c, k, h)
 }
 
 theorem GridCell::end_scale(
@@ -241,11 +242,11 @@ theorem GridCell::end_scale(
     h: c + OfNat(dn) = (qmin(F) - OfNat(1)) + OfNat(b),
 ): scaled_at(n, dn, c) ≈ GridCell::end(F, b, n) {
     let e := qmin(F) - OfNat(1);
-    Rat::field.trans(rescale_to(n, dn, c, e + OfNat(b), h), Dyadic::shift_split(Dyadic::mk(OfNat(n), e), b))
+    Rat::field.trans(rescale_to(n, dn, c, h), Dyadic::shift_split(Dyadic::mk(OfNat(n), e), b))
 }
 
 theorem GridCell::exact(
-    F: Format, b, n, lo, mid, hi: ℕ, c: Int, x: Rat,
+    F: Format, b, n, lo, mid, hi: ℕ, c: Int, { x: Rat },
     lower: Dyadic::mk(OfNat(lo), c).to_rat() ≈ GridCell::end(F, b, n),
     value: Dyadic::mk(OfNat(mid), c).to_rat() ≈ x,
     upper: Dyadic::mk(OfNat(hi), c).to_rat() ≈ GridCell::end(F, b, Succ(n)),
@@ -260,14 +261,14 @@ theorem GridCell::exact(
     }
 }
 
-theorem GridCell::step(m, u, h: ℕ, z: u = 0, p: m * pow(2, u) < h): Succ(m) * pow(2, u) <= h {
+theorem GridCell::step(m: ℕ, { u: ℕ }, h: ℕ, z: u = 0, p: m * pow(2, u) < h): Succ(m) * pow(2, u) <= h {
     let q := cong_fn(pow(2), z);
     let a := m * pow(2, u);
     le_cast(Succ(a), Succ(m) * pow(2, u), h, h, cong_fn(λ (k: ℕ) => k + a, q), Refl(), p)
 }
 
 theorem GridCell::of_brackets(
-    F: Format, x: Rat, b, m, u, dn: ℕ, c, e: Int,
+    F: Format, x: Rat, b, m, u, dn: ℕ, c: Int, { e: Int },
     hm: c + OfNat(u) = e,
     hg: c + OfNat(dn) = (qmin(F) - OfNat(1)) + OfNat(b),
     sticky: Bool,
@@ -284,13 +285,13 @@ theorem GridCell::of_brackets(
     let l := GridCell::end_scale(F, b, n, dn, c, hg);
     let r := GridCell::end_scale(F, b, Succ(n), dn, c, hg);
     let a := Dyadic::mk(OfNat(m), e).to_rat();
-    let v := rescale_to(m, u, c, e, hm);
+    let v := rescale_to(m, u, c, hm);
     match sticky {
         false =>
-            λ (ex: x ≈ a, wide: false = true → u = 0) => GridCell::exact(F, b, n, lo, mid, hi, c, x, l, Rat::field.trans(v, Rat::field.symm(ex)), r, sc.right.left, scale2_lost(m, u, dn), sc.right.right),
+            λ (ex: x ≈ a, wide: false = true → u = 0) => GridCell::exact(F, b, n, lo, mid, hi, c, l, Rat::field.trans(v, Rat::field.symm(ex)), r, sc.right.left, scale2_lost(m, u, dn), sc.right.right),
         true => λ (br: Brackets(x, m, e, true), wide: true = true → u = 0) => {
             let top := Succ(m) * pow(2, u);
-            ⟨by linarith(l, v, (Dyadic::le_of_mant_le(OfNat(lo), OfNat(mid), c, sc.left): scaled_at(n, dn, c) <= scaled_at(m, u, c)), br.left), by linarith(br.right, rescale_to(Succ(m), u, c, e, hm), r, (Dyadic::le_of_mant_le(OfNat(top), OfNat(hi), c, GridCell::step(m, u, hi, wide(Refl()), sc.right.left)): scaled_at(Succ(m), u, c) <= scaled_at(Succ(n), dn, c)))⟩
+            ⟨by linarith(l, v, (Dyadic::le_of_mant_le(OfNat(lo), OfNat(mid), c, sc.left): scaled_at(n, dn, c) <= scaled_at(m, u, c)), br.left), by linarith(br.right, rescale_to(Succ(m), u, c, hm), r, (Dyadic::le_of_mant_le(OfNat(top), OfNat(hi), c, GridCell::step(m, hi, wide(Refl()), sc.right.left)): scaled_at(Succ(m), u, c) <= scaled_at(Succ(n), dn, c)))⟩
         },
     }
 }
@@ -545,7 +546,9 @@ theorem dmul_den(k, d: ℕ, c, g: Int): dnat_at(k, c) * dnat_at(d, g) ≈ dnat_a
     Rat::field.symm(Dyadic::to_rat_mul(Dyadic::mk(OfNat(k), c), Dyadic::mk(OfNat(d), g)))
 }
 
-theorem quotient_gap(a, b, n, r: ℕ, h: a + Succ(r) = n, g: Succ(r) < b): a < n ∧ n < b + a { ⟨by omega, by omega⟩ }
+theorem quotient_gap(a, b: ℕ, { n: ℕ }, r: ℕ, h: a + Succ(r) = n, g: Succ(r) < b): a < n ∧ n < b + a {
+    ⟨by omega, by omega⟩
+}
 
 theorem Quot::brackets(
     y: Rat, n, d, q, r: ℕ, c, g: Int,
@@ -566,7 +569,7 @@ theorem Quot::brackets(
             rmul_cancel_same(y, a, z, p, Rat::field.trans(hy, Rat::field.symm(v)))
         },
         j + 1 => λ (h: q * d + Succ(j) = n, lt: Succ(j) < d) => {
-            let gap := quotient_gap(q * d, d, n, j, h, lt);
+            let gap := quotient_gap(q * d, d, j, h, lt);
             let lo := dnat_at(q * d, e);
             let hi := dnat_at(Succ(q) * d, e);
             ⟨rmul_cancel_lt(a, y, z, p, by linarith(l, hy, (Dyadic::lt_of_mant_lt(OfNat(q * d), OfNat(n), e, gap.left): lo < t))), rmul_cancel_lt(y, b, z, p, by linarith(hy, dmul_den(Succ(q), d, c, g), (Dyadic::lt_of_mant_lt(OfNat(n), OfNat(Succ(q) * d), e, gap.right): t < hi)))⟩
@@ -578,13 +581,13 @@ theorem Quot::den_pos(d: ℕ, s: Int, h: 0 < d): 0 < Quot::den(d, s) {
     eq_subst_r(λ (n: ℕ) => 0 < n, scale_pow(d, s.neg_part()), mul_pos(d, pow(2, s.neg_part()), h, pow_two_pos(s.neg_part())))
 }
 
-theorem quotient_exponent(c, g, s, e: Int, at: c + s = e):
+theorem quotient_exponent(c, g, s: Int, { e: Int }, at: c + s = e):
     (c + (g - OfNat(s.neg_part()))) + OfNat(s.pos_part()) = e + g
 {
     by ring(at, pos_sub_neg(s))
 }
 
-theorem Quot::scale(y: Rat, n, d: ℕ, e, g, s, c: Int, at: c + s = e, h: IsQuot(y, n, d, e, g)):
+theorem Quot::scale(y: Rat, n, d: ℕ, { e: Int }, g, s, c: Int, at: c + s = e, h: IsQuot(y, n, d, e, g)):
     IsQuot(y, n * pow(2, s.pos_part()), d * pow(2, s.neg_part()), c, g - OfNat(s.neg_part()))
 {
     let u := s.pos_part();
@@ -595,27 +598,27 @@ theorem Quot::scale(y: Rat, n, d: ℕ, e, g, s, c: Int, at: c + s = e, h: IsQuot
     let num := scaled_at(n, u, c + b);
     let t := dnat_at(n, e + g);
     have eb: b + OfNat(v) = g := by ring;
-    have h1 := rescale_to(d, v, b, g, eb);
-    have h2 := rescale_to(n, u, c + b, e + g, quotient_exponent(c, g, s, e, at));
+    have h1 := rescale_to(d, v, b, eb);
+    have h2 := rescale_to(n, u, c + b, quotient_exponent(c, g, s, at));
     (by ring(h1, (h: y * old ≈ t), h2): y * den ≈ num)
 }
 
 theorem Quot::scaled(
-    y: Rat, n, d: ℕ, e, g, s, c: Int,
+    y: Rat, n, d: ℕ, { e: Int }, g, s, c: Int,
     at: c + s = e,
     h: IsQuot(y, n, d, e, g),
 ): IsQuot(y, Quot::num(n, s), Quot::den(d, s), c, g - OfNat(s.neg_part())) {
     let b := g - OfNat(s.neg_part());
     let a := n * pow(2, s.pos_part());
-    eq_subst_r(λ (k: ℕ) => IsQuot(y, k, Quot::den(d, s), c, b), scale_pow(n, s.pos_part()), eq_subst_r(λ (k: ℕ) => IsQuot(y, a, k, c, b), scale_pow(d, s.neg_part()), Quot::scale(y, n, d, e, g, s, c, at, h)))
+    eq_subst_r(λ (k: ℕ) => IsQuot(y, k, Quot::den(d, s), c, b), scale_pow(n, s.pos_part()), eq_subst_r(λ (k: ℕ) => IsQuot(y, a, k, c, b), scale_pow(d, s.neg_part()), Quot::scale(y, n, d, g, s, c, at, h)))
 }
 
-theorem signed_quot_scaled(x: Rat, neg: Bool, n, d: ℕ, e, g, s, c: Int, at: c + s = e):
+theorem signed_quot_scaled(x: Rat, neg: Bool, n, d: ℕ, { e: Int }, g, s, c: Int, at: c + s = e):
     SignedQuot(x, neg, n, d, e, g) → SignedQuot(x, neg, Quot::num(n, s), Quot::den(d, s), c, g - OfNat(s.neg_part()))
 {
     match neg {
-        false => Quot::scaled(x, n, d, e, g, s, c, at),
-        true => Quot::scaled(-x, n, d, e, g, s, c, at),
+        false => Quot::scaled(x, n, d, g, s, c, at),
+        true => Quot::scaled(-x, n, d, g, s, c, at),
     }
 }
 
@@ -631,7 +634,7 @@ theorem Round::mag_cell(
     let g := (qmin(F) - OfNat(1)) + OfNat(b);
     let u := shift_of(F, m, e).pos_part();
     let d := shift_of(F, m, e).neg_part();
-    GridCell::of_brackets(F, x, b, m, u, d, g - OfNat(d), e, grid_align_exp(e, g), by ring, st, h, fine)
+    GridCell::of_brackets(F, x, b, m, u, d, g - OfNat(d), grid_align_exp(e, g), by ring, st, h, fine)
 }
 
 theorem Round::exact_cell(F: Format, m: ℕ, e: Int):
@@ -665,7 +668,7 @@ theorem Quot::grid_brackets(x: Rat, neg: Bool, n, d: ℕ, e, g, c: Int, dp: 0 < 
     let s := e - c;
     let a := Quot::num(n, s);
     let b := Quot::den(d, s);
-    signed_quot_brackets(x, neg, a, b, c, g - OfNat(s.neg_part()), Quot::den_pos(d, s, dp), Nat::ldiv(a, b), ldiv_spec(a, b), signed_quot_scaled(x, neg, n, d, e, g, s, c, by ring, h))
+    signed_quot_brackets(x, neg, a, b, c, g - OfNat(s.neg_part()), Quot::den_pos(d, s, dp), Nat::ldiv(a, b), ldiv_spec(a, b), signed_quot_scaled(x, neg, n, d, g, s, c, by ring, h))
 }
 
 theorem Quot::fast_brackets(
@@ -682,7 +685,7 @@ theorem Quot::fast_brackets(
     let c := e - s;
     let hi := lt_of_not_le(a, b * Nat::pow_sq(2, k), not_le_of_leb(fits));
     let bound := lt_cast(a, a, b * Nat::pow_sq(2, k), b * pow(2, k), Refl(), scale_pow(b, k).symm, hi);
-    signed_quot_brackets(x, neg, a, b, c, g - OfNat(s.neg_part()), Quot::den_pos(d, s, dp), Nat::ldiv_fuel(a, b, k), ldiv_fuel_bounded(k, a, b, bound), signed_quot_scaled(x, neg, n, d, e, g, s, c, by ring, h))
+    signed_quot_brackets(x, neg, a, b, c, g - OfNat(s.neg_part()), Quot::den_pos(d, s, dp), Nat::ldiv_fuel(a, b, k), ldiv_fuel_bounded(k, a, b, bound), signed_quot_scaled(x, neg, n, d, g, s, c, by ring, h))
 }
 
 fn RoundAtCorrect(F: Format) → Sort {
@@ -703,7 +706,7 @@ theorem GridCell::split_width(s: Int, w, p: ℕ, h: s + OfNat(w) = OfNat(p)): w 
     Int::of_nat_inj(w + s.pos_part(), p + s.neg_part(), by ring(Dyadic::parts(s), h))
 }
 
-theorem GridCell::half_low(n, h, t, k: ℕ, dbl: t = h + h, lo: t <= n, hi: n <= k + k + 1): h <= k { by omega }
+theorem GridCell::half_low(n, h: ℕ, { t: ℕ }, k: ℕ, dbl: t = h + h, lo: t <= n, hi: n <= k + k + 1): h <= k { by omega }
 
 theorem GridCell::binade(
     F: Format, m: ℕ, e: Int,
@@ -719,7 +722,7 @@ theorem GridCell::binade(
     match a {
         Inr(z) => Inl(z.left),
         Inl(v) =>
-            Inr(GridCell::half_low(n, fhalf(F), ftop(F), n.half(), top_double(F), scale2_normal(m, s.pos_part(), s.neg_part(), fprec(F), pos, GridCell::split_width(s, m.width(), Succ(fprec(F)), GridCell::shift_width(e, qmin(F), m.width(), fprec(F), b, v.left))), le_succ_half_add(n))),
+            Inr(GridCell::half_low(n, fhalf(F), n.half(), top_double(F), scale2_normal(m, s.pos_part(), s.neg_part(), fprec(F), pos, GridCell::split_width(s, m.width(), Succ(fprec(F)), GridCell::shift_width(e, qmin(F), m.width(), fprec(F), b, v.left))), le_succ_half_add(n))),
     }
 }
 
@@ -836,7 +839,9 @@ theorem Round::at_evidence(
     RoundAtEvidence::mk(ok(m, x, n, h, e, st, a, fine))
 }
 
-theorem Round::signed_fine(F: Format, h: ℕ, st: Bool, p: st = true): shift_of(F, h, qmin(F) - OfNat(1)).pos_part() = 0 {
+theorem Round::signed_fine(F: Format, h: ℕ, { st: Bool }, p: st = true):
+    shift_of(F, h, qmin(F) - OfNat(1)).pos_part() = 0
+{
     Round::grid_shift(qmin(F) - OfNat(1), fbinade_of(F, h, qmin(F) - OfNat(1)))
 }
 
@@ -846,7 +851,7 @@ theorem Round::signed_of_at(
     m: Mode, x: Rat, n: Bool, h: ℕ, st: Bool,
     a: SignedApprox(F, x, n, h, st),
 ): RoundAtEvidence(F, m, x, n, h, qmin(F) - OfNat(1), st) {
-    Round::at_evidence(F, ok, m, x, n, h, qmin(F) - OfNat(1), st, grid_signed_bracket(F, x, n, h, st, a), Round::signed_fine(F, h, st))
+    Round::at_evidence(F, ok, m, x, n, h, qmin(F) - OfNat(1), st, grid_signed_bracket(F, x, n, h, st, a), Round::signed_fine(F, h))
 }
 
 theorem dy_exact_brackets(v, e: Int):

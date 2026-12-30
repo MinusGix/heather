@@ -72,10 +72,10 @@ namespace Pages({ count: u64 }) {
         have at := s.away_place(p, low);
         if k: p < count {
             AwayBit {
-                here: Pages::away_bit(_, p.to_nat(), s.region.in_rows(p.to_nat(), low)).trans(Pages::put_same(s, _, p, on, _, _, _, at, Refl())),
+                here: Pages::away_bit(_, p.to_nat(), s.region.in_rows(p.to_nat(), low)).trans(Pages::put_same(s, _, p, on, _, at, Refl())),
                 others: λ q not => by rw(Pages::away, Pages::put_other(s, _, p, on, _, _, _, split_64(q).right, λ same => not(same_number(q, p.to_nat(), same_place(same.left.trans(at)), same.right)))),
                 front: λ i k under => bit_put_other(s.words, _, _, s.in_words(_), i, k, λ same => past_end(under, same.trans(at))),
-                kept: Pages::put_kept(s, _, p, on, _, _, _, Refl(), s.region.away_before(p >> 6, s.region.row_of(p, low)))
+                kept: Pages::put_kept(s, _, p, on, _, _, Refl(), s.region.away_before(p >> 6, s.region.row_of(p, low)))
             }
         } else {
             match k(low) {}
@@ -90,11 +90,11 @@ namespace Pages({ count: u64 }) {
         s: Pages(count), r: u64, low: r < rows(count), p: ℕ,
         at: p / 64 = r.to_nat(),
     ): s.away_word(r, low).bit_at(p % 64) = s.away(p) {
-        s.has_word(away_at(count, r), _, table_end(count.to_nat()) + p / 64, p % 64, by rw(s.region.away_is(r, le_of_lt(low)), at)).trans(s.away_bit(p, word_below(p, r.to_nat(), rows(count).to_nat(), at, low)).symm)
+        s.has_word(away_at(count, r), _, p % 64, by rw(s.region.away_is(r, le_of_lt(low)), -at)).trans(s.away_bit(p, word_below(p, rows(count).to_nat(), at, low)).symm)
     }
 
     theorem some_away_is(s: Pages(count)): OneYes(64 * rows(count).to_nat(), s.away, s.some_away()) {
-        first_set_is(rows(count), _, s.region.rows_fit, Refl(), _, s.away, λ r low p at => s.word_away(r, low, p, at))
+        first_set_is(rows(count), s.region.rows_fit, Refl(), _, s.away, λ r low p at => s.word_away(r, low, p, at))
     }
 
     theorem count_away_is(s: Pages(count)): s.count_away().to_nat() = how_many(64 * rows(count).to_nat(), s.away) {

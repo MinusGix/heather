@@ -572,22 +572,22 @@ theorem project_unsigned_nonneg(F: Format, mode: Mode, sat: Saturation, x: Rat):
 }
 
 // Among the M random samples 0,...,M-1 exactly k cross the threshold.
-theorem sr_count_on(n, t, a, b: ℕ, x: a + t = n, y: b + t = Succ(n)): a + 1 = b { by omega }
+theorem sr_count_on({ n: ℕ }, t, a, b: ℕ, x: a + t = n, y: b + t = Succ(n)): a + 1 = b { by omega }
 
-theorem sr_count_off(n, a, b: ℕ, x: a = 0, y: b = 0): a + 0 = b { by omega }
+theorem sr_count_off(n: ℕ, { a, b: ℕ }, x: a = 0, y: b = 0): a + 0 = b { by omega }
 
-theorem sr_count_ge(k, M, t, n: ℕ, h: t + k = M, p: M <= k + n): t <= n { by omega }
+theorem sr_count_ge(k: ℕ, { M: ℕ }, t, n: ℕ, h: t + k = M, p: M <= k + n): t <= n { by omega }
 
-theorem sr_count_lt(k, M, t, n: ℕ, h: t + k = M, p: k + n < M): Succ(n) <= t { by omega }
+theorem sr_count_lt(k: ℕ, { M: ℕ }, t, n: ℕ, h: t + k = M, p: k + n < M): Succ(n) <= t { by omega }
 
-theorem sr_count_step(k, M, n, t: ℕ, h: t + k = M, bit: Bool):
+theorem sr_count_step(k: ℕ, { M: ℕ }, n, t: ℕ, h: t + k = M, bit: Bool):
     Reflects(M <= k + n, bit) → sub(n, t) + Nat::of_bit(bit) = sub(Succ(n), t)
 {
     match bit {
         true =>
-            λ (r: Reflects(M <= k + n, true)) => sr_count_on(n, t, sub(n, t), sub(Succ(n), t), sub_add_cancel(t, n, sr_count_ge(k, M, t, n, h, r.left(Refl()))), sub_add_cancel(t, Succ(n), le_succ_r(t, n, sr_count_ge(k, M, t, n, h, r.left(Refl()))))),
+            λ (r: Reflects(M <= k + n, true)) => sr_count_on(t, sub(n, t), sub(Succ(n), t), sub_add_cancel(t, n, sr_count_ge(k, t, n, h, r.left(Refl()))), sub_add_cancel(t, Succ(n), le_succ_r(t, n, sr_count_ge(k, t, n, h, r.left(Refl()))))),
         false =>
-            λ (r: Reflects(M <= k + n, false)) => sr_count_off(n, sub(n, t), sub(Succ(n), t), sub_zero_of_le(n, t, le_of_lt(sr_count_lt(k, M, t, n, h, lt_of_not_le(k + n, M, r.right(Refl()))))), sub_zero_of_le(Succ(n), t, sr_count_lt(k, M, t, n, h, lt_of_not_le(k + n, M, r.right(Refl()))))),
+            λ (r: Reflects(M <= k + n, false)) => sr_count_off(n, sub_zero_of_le(n, t, le_of_lt(sr_count_lt(k, t, n, h, lt_of_not_le(k + n, M, r.right(Refl()))))), sub_zero_of_le(Succ(n), t, sr_count_lt(k, t, n, h, lt_of_not_le(k + n, M, r.right(Refl()))))),
     }
 }
 
@@ -595,7 +595,7 @@ theorem count_away_eq(k, M: ℕ, km: k <= M, n: ℕ): count_away(k, M, n) = sub(
     match n {
         0 => sub_zero_of_le(0, sub(M, k), fzero_le(sub(M, k))).symm,
         j + 1 with (ih) =>
-            cong_fn(λ (v: ℕ) => v + Nat::of_bit(Nat::le_bool(M, k + j)), ih).trans(sr_count_step(k, M, j, sub(M, k), sub_add_cancel(k, M, km), Nat::le_bool(M, k + j), leb_reflects(M, k + j))),
+            cong_fn(λ (v: ℕ) => v + Nat::of_bit(Nat::le_bool(M, k + j)), ih).trans(sr_count_step(k, j, sub(M, k), sub_add_cancel(k, M, km), Nat::le_bool(M, k + j), leb_reflects(M, k + j))),
     }
 }
 
@@ -604,7 +604,7 @@ theorem count_away_all(k, M: ℕ, km: k <= M): count_away(k, M, M) = k {
 }
 
 theorem fproject_keep(
-    F: Format, sat: Saturation, hi, lo: Bool, r: Float(F),
+    F: Format, sat: Saturation, { hi, lo: Bool }, r: Float(F),
     p: hi = false, q: lo = false,
 ): fproject_at(F, sat, hi, lo, r) = r {
     by rw(p, q)
@@ -616,12 +616,14 @@ theorem fproject_in_range(
     hi: x <= max_val(F),
 ): fproject_at(F, sat, over_up_bit(F, mode, x), over_down_bit(F, mode, x), r) = r {
     let h := fin_range(F, mode, x, lo, hi);
-    fproject_keep(F, sat, over_up_bit(F, mode, x), over_down_bit(F, mode, x), r, reflects_false_iff(over_up_bit(F, mode, x), over_up_reflects(F, mode, x)).mpr(h.left), reflects_false_iff(over_down_bit(F, mode, x), over_down_reflects(F, mode, x)).mpr(h.right))
+    fproject_keep(F, sat, r, reflects_false_iff(over_up_bit(F, mode, x), over_up_reflects(F, mode, x)).mpr(h.left), reflects_false_iff(over_down_bit(F, mode, x), over_down_reflects(F, mode, x)).mpr(h.right))
 }
 
-theorem fin_or_at(F: Format, r: Float(F), f, d: Finite(F), h: r = FFin(f)): fin_or(F, r, d) = f { by rw(h) }
+theorem fin_or_at(F: Format, { r: Float(F) }, f, d: Finite(F), h: r = FFin(f)): fin_or(F, r, d) = f { by rw(h) }
 
-theorem fin_or_cong(F: Format, r, s: Float(F), h: r = s, d: Finite(F)): fin_or(F, r, d) = fin_or(F, s, d) { by rw(h) }
+theorem fin_or_cong(F: Format, { r, s: Float(F) }, h: r = s, d: Finite(F)): fin_or(F, r, d) = fin_or(F, s, d) {
+    by rw(h)
+}
 
 theorem sat_none_fin(
     F: Format, di: Bool::IsTrue(has_inf(F.specials)) ∨ (Bool::IsTrue(has_inf(F.specials)) → Empty),
@@ -660,8 +662,12 @@ theorem sat_down_fin(F: Format, sat: Saturation):
     fin_or_negative(F, sat_up(F, sat), max_finite(F)).trans(eq_subst_r(λ (v: Finite(F)) => Finite::neg(F, fin_or(F, sat_up(F, sat), max_finite(F))) = Finite::neg(F, v), sat_up_fin(F, sat), Refl()))
 }
 
-theorem sat_fin_eq(F: Format, f, d: Finite(F), r: Float(F), h: FFin(f) = r, p: fin_or(F, r, d) = d): f = d {
-    fin_or_cong(F, FFin(f), r, h, d).trans(p)
+theorem sat_fin_eq(
+    F: Format, f: Finite(F), { d: Finite(F) }, { r: Float(F) },
+    h: FFin(f) = r,
+    p: fin_or(F, r, d) = d,
+): f = d {
+    fin_or_cong(F, h, d).trans(p)
 }
 
 theorem project_faithful(
@@ -670,10 +676,10 @@ theorem project_faithful(
 ): Round::Below(F, x, f) ∨ Round::Above(F, x, f) {
     match h {
         Inl(u) =>
-            Inl(eq_subst_r(Round::Below(F, x), sat_fin_eq(F, f, max_finite(F), sat_up(F, sat), u.right, sat_up_fin(F, sat)), max_below_of_over(F, mode, x, u.left))),
+            Inl(eq_subst_r(Round::Below(F, x), sat_fin_eq(F, f, u.right, sat_up_fin(F, sat)), max_below_of_over(F, mode, x, u.left))),
         Inr(r) => match r {
             Inl(d) =>
-                Inr(eq_subst_r(Round::Above(F, x), sat_fin_eq(F, f, Finite::neg(F, max_finite(F)), sat_down(F, sat), d.right, sat_down_fin(F, sat)), min_above_of_over(F, mode, x, d.left))),
+                Inr(eq_subst_r(Round::Above(F, x), sat_fin_eq(F, f, d.right, sat_down_fin(F, sat)), min_above_of_over(F, mode, x, d.left))),
             Inr(p) => rounds_faithful(F, mode, x, f, p.right.right),
         },
     }

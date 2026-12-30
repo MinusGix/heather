@@ -303,7 +303,7 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
             room.pages.take_run_right(w.tidy.fits.right, p, whole_pages(n), { rw(size); e })
         };
         have free: (∀ i < k, L(b + 512 * i) = None) :=
-            λ i low => kind_none(L, p.to_nat() + i, e(i, low).right.right, _, page_at(p.to_nat(), i));
+            λ i low => kind_none(L, e(i, low).right.right, _, page_at(p.to_nat(), i));
         have some: 0 < k := whole_some(n.to_nat(), large);
         have ⟨inside, _, _⟩ := e(0, some);
         have low: p.to_nat() < count.to_nat() := by omega;
@@ -800,7 +800,7 @@ theorem below_page(
 namespace Pages({ count: u64 }) {
     theorem draw_kept(s: Pages(count), c: u64, h: c.to_nat() < 17): s.KeptBehind(Pages::draw(s, c, h)) {
         have ⟨some, low⟩ := size_word_low(c, h);
-        Loop::repeat_rule(Pages::draw::loop(s, c, h), Refl(), λ p => s.KeptBehind(p.fst), λ p => s.KeptBehind(p.fst), λ p on so_far => Pages::kept_both(so_far, Pages::put_kept(p.fst, _, p.snd, true, _, _, _, p.fst.pattern_word(c, p.snd, h, below_page(p.snd, size_word(c), low, on, some)), starts_in(count.to_nat(), c.to_nat(), p.snd.to_nat(), h, below_page(p.snd, size_word(c), low, on, some)))), λ _ _ so_far => so_far, (s, 0), s.kept_none(_))
+        Loop::repeat_rule(Pages::draw::loop(s, c, h), Refl(), λ p => s.KeptBehind(p.fst), λ p => s.KeptBehind(p.fst), λ p on so_far => Pages::kept_both(so_far, Pages::put_kept(p.fst, _, p.snd, true, _, _, p.fst.pattern_word(c, p.snd, h, below_page(p.snd, size_word(c), low, on, some)), starts_in(count.to_nat(), c.to_nat(), p.snd.to_nat(), h, below_page(p.snd, size_word(c), low, on, some)))), λ _ _ so_far => so_far, (s, 0), s.kept_none(_))
     }
 
     // Nothing is elsewhere.
@@ -814,7 +814,7 @@ namespace Pages({ count: u64 }) {
             Loop::words_rule(Pages::new::loop, Refl(), λ _ s => blank.KeptBehind(s), λ c s low so_far => Pages::kept_both(so_far, s.draw_kept(c, _)), blank, blank.kept_none(_));
         have two: drawn.KeptBehind(Pages::new(words, room, region)) :=
             Loop::words_rule(Pages::new::loop2, Refl(), λ _ s => drawn.KeptBehind(s), λ p s low so_far => Pages::kept_both(so_far, s.put_page_kept(0, p, _, _, _)), drawn, drawn.kept_none(_));
-        Pages::away_kept(Pages::kept_both(one, two), p).trans(blank.away_bit(p, low).trans(Pages::mk(words, room, region).all_clear(region.words_in, _, _, away_in_table(p, _, count.to_nat(), region.rows_is, low))))
+        Pages::away_kept(Pages::kept_both(one, two), p).trans(blank.away_bit(p, low).trans(Pages::mk(words, room, region).all_clear(region.words_in, _, _, away_in_table(p, count.to_nat(), region.rows_is, low))))
     }
 }
 

@@ -26,7 +26,7 @@ namespace Rows({ n: u64 }, { homes: u64 }, { room: Nat }) {
     theorem same_move(
         r: Rows(n), t: Table<u64, u64, homes.to_nat(), room>,
         same: r.Shows(t),
-        { m: u64 }, from: Rows(m), i: u64, low: i < m, slot: Option<(ℕ × u64) × u64>,
+        { m: u64 }, from: Rows(m), i: u64, low: i < m, { slot: Option<(ℕ × u64) × u64> },
         is: slot = entry(from.home(i, low), from.key(i, low), from.value(i, low)),
     ): ∀ fits: t.count + [slot].used() <= room, Rows::move_one(r, homes, from, i, low).Shows(t.with_slot(slot, fits)) {
         match zero_or_not(from.home(i, low)) {
@@ -89,7 +89,7 @@ namespace Rows({ n: u64 }, { homes: u64 }, { room: Nat }) {
             rw(List::contents_first(slots, i.to_nat()), List::plain_append(slots.take(i.to_nat()).contents(), [slot].contents()));
             List::lookup_append(_, _, a)
         };
-        Pouring::mk(p.table.with_slot(slot, fits), r.same_move(p.table, p.shows, from, i, low, slot, from.slot_at(i, low, low, low), fits), fits_more(parts, p.fits, p.table.count_with_slot(slot, fits)), λ a => {
+        Pouring::mk(p.table.with_slot(slot, fits), r.same_move(p.table, p.shows, from, i, low, from.slot_at(i, low, low, low), fits), fits_more(parts, p.fits, p.table.count_with_slot(slot, fits)), λ a => {
             have whole := p.all(a);
             rw(lookups(a), Option::or_assoc(_, _, _), -p.table.map_with_slot(slot, fits, a)) in whole;
             whole
@@ -161,7 +161,7 @@ namespace Holds({ n, homes: u64 }, { room: Nat }, { r: Rows(n) }) {
 // # Clearing
 
 theorem slots_empty<A>(
-    xs: List<Option<A>>, n: ℕ,
+    xs: List<Option<A>>, { n: ℕ },
     size: xs.len() = n,
     empty: ∀ i < n, xs.slot(i) = None,
 ): xs = List::replicate(n, None<A>) {
@@ -208,7 +208,7 @@ namespace Rows({ n: u64 }) {
         size: n.to_nat() = homes.to_nat() + room,
     ): Holds(n, homes, room, Rows::clear(r), FinMap::empty) {
         have empty: Rows::clear(r).slots() = List::replicate(homes.to_nat() + room, None) :=
-            slots_empty(_, _, Rows::clear(r).has_slots.trans(size), λ j low => r.cleared(j, by omega));
+            slots_empty(_, Rows::clear(r).has_slots.trans(size), λ j low => r.cleared(j, by omega));
         Holds::mk(Table::new(some), empty, Table::map_new(some))
     }
 }

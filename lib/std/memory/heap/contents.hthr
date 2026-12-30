@@ -158,7 +158,7 @@ namespace Pages({ count: u64 }) {
     }
 
     theorem put_kept(
-        s: Pages(count), i, b: u64, on: Bool, h: i.to_nat() < 512 * count.to_nat(), at, end: ℕ,
+        s: Pages(count), i, b: u64, on: Bool, h: i.to_nat() < 512 * count.to_nat(), { at: ℕ }, end: ℕ,
         is: i.to_nat() = at,
         low: at < end,
     ): Kept(count, end, s, Pages::put(s, i, b, on, h)) {
@@ -166,7 +166,7 @@ namespace Pages({ count: u64 }) {
     }
 
     theorem set_kept(
-        s: Pages(count), i, x: u64, h: i.to_nat() < 512 * count.to_nat(), at, end: ℕ,
+        s: Pages(count), i, x: u64, h: i.to_nat() < 512 * count.to_nat(), { at: ℕ }, end: ℕ,
         is: i.to_nat() = at,
         low: at < end,
     ): Kept(count, end, s, Pages::set(s, i, x, h)) {
@@ -177,12 +177,12 @@ namespace Pages({ count: u64 }) {
         s: Pages(count), set, p, now: u64, h: set.to_nat() < 18, k: p < count,
     ): s.KeptBehind(Pages::put_row(s, set, p, now, h, k)) {
         have row: s.KeptBehind(s.with_row(set, p, now, h, k)) :=
-            s.set_kept(_, now, _, _, _, s.page_row(set, p, h, k), set_in(count.to_nat(), _, p.to_nat(), set.to_nat(), s.region.rows_is, s.region.in_rows(p.to_nat(), k), h));
+            s.set_kept(_, now, _, _, s.page_row(set, p, h, k), set_in(count.to_nat(), p.to_nat(), set.to_nat(), s.region.rows_is, s.region.in_rows(p.to_nat(), k), h));
         have r_low: p.to_nat() / 64 < 64 * (((count.to_nat() + 63) / 64 + 63) / 64) := {
             rw(-s.region.tops_is);
             s.region.top_covers(p.to_nat(), s.region.in_rows(p.to_nat(), k))
         };
-        kept_both(row, Pages::put_kept(_, _, p >> 6, now != 0, _, _, _, s.page_top(set, p, h, k), top_set_in(count.to_nat(), p.to_nat() / 64, set.to_nat(), r_low, h)))
+        kept_both(row, Pages::put_kept(_, _, p >> 6, now != 0, _, _, s.page_top(set, p, h, k), top_set_in(count.to_nat(), p.to_nat() / 64, set.to_nat(), r_low, h)))
     }
 
     theorem put_page_kept(
@@ -194,7 +194,7 @@ namespace Pages({ count: u64 }) {
     theorem put_used_kept(
         s: Pages(count), b: u64, on: Bool, k: b.to_nat() < 512 * count.to_nat(),
     ): s.KeptBehind(Pages::put_used(s, b, on, k)) {
-        s.put_kept(_, b, on, _, _, _, used_at(b), used_in(count.to_nat(), b.to_nat(), k))
+        s.put_kept(_, b, on, _, _, used_at(b), used_in(count.to_nat(), b.to_nat(), k))
     }
 
     theorem settle_kept(
@@ -235,7 +235,7 @@ theorem Right::stays(
     same: ∀ i, k: ℕ, i < table_end(count.to_nat()) → after.has(i, k) = s.has(i, k),
 ): Right(count, after, first, live) {
     have sets: (∀ set, p: ℕ, set < 18 → p < 64 * rows(count).to_nat() → after.in_set(set, p) = s.in_set(set, p)) :=
-        λ set p small low => same(_, _, set_in(count.to_nat(), _, p, set, s.region.rows_is, low, small));
+        λ set p small low => same(_, _, set_in(count.to_nat(), p, set, s.region.rows_is, low, small));
     Right {
         used: λ x low => same(_, _, used_in(count.to_nat(), x, low)).trans(r.used(x, low)),
         free: λ p low => sets(0, p, by omega, s.region.in_rows(p, low)).trans(r.free(p, low)),

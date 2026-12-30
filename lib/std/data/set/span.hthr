@@ -381,7 +381,7 @@ theorem Span::dist_r(a, b, c: Bool): Bool::or(Bool::and(a, c), Bool::and(b, c)) 
 }
 
 theorem Span::map_step(
-    a, b, c, h, t, l: Bool,
+    a, b, c: Bool, { h, t, l: Bool },
     p: h = Bool::and(a, b),
     q: t = Bool::and(a, c),
     e: l = Bool::or(b, c),
@@ -390,7 +390,7 @@ theorem Span::map_step(
 }
 
 theorem Span::fold_step(
-    a, b, c, h, t, l: Bool,
+    a, b, c: Bool, { h, t, l: Bool },
     p: h = Bool::and(a, c),
     q: t = Bool::and(b, c),
     e: l = Bool::or(a, b),
@@ -407,9 +407,7 @@ theorem Span::any_meets(s: Span, ts: List<Span>, x: ℕ):
             let a := s.has(x);
             let b := t.has(x);
             let c := Span::any(r, x);
-            let head := s.meet(t).has(x);
-            let tail := Span::any(r.map(s.meet()), x);
-            s.meet(t).any_cons(r.map(s.meet()), x).trans(Span::map_step(a, b, c, head, tail, Span::any([t, ..r], x), s.meet_has(t, x), ih, t.any_cons(r, x)))
+            s.meet(t).any_cons(r.map(s.meet()), x).trans(Span::map_step(a, b, c, s.meet_has(t, x), ih, t.any_cons(r, x)))
         },
     }
 }
@@ -422,7 +420,7 @@ theorem Span::any_inter(ss, ts: List<Span>, x: ℕ):
         [s, ..r] with (ih) => {
             let u := ts.map(s.meet());
             let v := Span::inter_spans(r, ts);
-            List::any_append(u, v, λ (t: Span) => t.has(x)).trans(Span::fold_step(s.has(x), Span::any(r, x), Span::any(ts, x), Span::any(u, x), Span::any(v, x), Span::any([s, ..r], x), s.any_meets(ts, x), ih, s.any_cons(r, x)))
+            List::any_append(u, v, λ (t: Span) => t.has(x)).trans(Span::fold_step(s.has(x), Span::any(r, x), Span::any(ts, x), s.any_meets(ts, x), ih, s.any_cons(r, x)))
         },
     }
 }
@@ -491,7 +489,7 @@ theorem Span::any_cut_all(ss: List<Span>, t: Span, x: ℕ):
         [s, ..r] with (ih) => {
             let u := s.cut(t);
             let v := Span::cut_all(r, t);
-            List::any_append(u, v, λ (a: Span) => a.has(x)).trans(Span::fold_step(s.has(x), Span::any(r, x), Bool::not(t.has(x)), Span::any(u, x), Span::any(v, x), Span::any([s, ..r], x), s.cut_has(t, x), ih, s.any_cons(r, x)))
+            List::any_append(u, v, λ (a: Span) => a.has(x)).trans(Span::fold_step(s.has(x), Span::any(r, x), Bool::not(t.has(x)), s.cut_has(t, x), ih, s.any_cons(r, x)))
         },
     }
 }
@@ -516,7 +514,7 @@ theorem Span::and_one(a: Bool): a = Bool::and(a, true) {
 }
 
 theorem Span::minus_fold(
-    a, b, c, h, t: Bool,
+    a, b, c: Bool, { h, t: Bool },
     p: h = Bool::and(a, Bool::not(b)),
     q: t = Bool::or(b, c),
 ): Bool::and(h, Bool::not(c)) = Bool::and(a, Bool::not(t)) {
@@ -533,7 +531,7 @@ theorem Span::any_minus(ss, ts: List<Span>, x: ℕ):
             let b := t.has(x);
             let c := Span::any(r, x);
             let u := Span::cut_all(ss, t);
-            ih(u).trans(Span::minus_fold(a, b, c, Span::any(u, x), Span::any([t, ..r], x), Span::any_cut_all(ss, t, x), t.any_cons(r, x)))
+            ih(u).trans(Span::minus_fold(a, b, c, Span::any_cut_all(ss, t, x), t.any_cons(r, x)))
         },
     }
 }
@@ -717,7 +715,7 @@ fn Span::pack(base: ℕ, sizes: List<ℕ>) → List<Span> {
 
 fn Span::packed(base: ℕ, sizes: List<ℕ>, i, n: ℕ) → Span { Span::mk(base + Span::total(sizes.take(i)), n) }
 
-theorem Span::first_fits(n, m, t: ℕ, e: n = m): 0 + m <= n + t { by omega }
+theorem Span::first_fits({ n, m: ℕ }, t: ℕ, e: n = m): 0 + m <= n + t { by omega }
 
 theorem Span::next_fits(n, p, m, t: ℕ, h: p + m <= t): (n + p) + m <= n + t { by omega }
 
@@ -727,7 +725,7 @@ theorem Span::total_take_nth(sizes: List<ℕ>, i, m: ℕ):
     match sizes generalizing (i) {
         [] => λ (h: None<ℕ> = Some(m)) => Option::none_ne_some(h),
         [n, ..r] with (ih) => match i {
-            0 => λ (h: Some(n) = Some(m)) => Span::first_fits(n, m, Span::total(r), Option::some_inj(h)),
+            0 => λ (h: Some(n) = Some(m)) => Span::first_fits(Span::total(r), Option::some_inj(h)),
             k + 1 =>
                 λ (h: r.get(k) = Some(m)) => Span::next_fits(n, Span::total(r.take(k)), m, Span::total(r), ih(k, h)),
         },
@@ -743,7 +741,7 @@ theorem Span::total_take_apart(sizes: List<ℕ>, i, m, j: ℕ):
             0 => λ (h: Cons(n, r).get(i) = Some(m), p: i < 0) => false_elim(nat_succ_not_le_zero(i, p)),
             l + 1 => match i {
                 0 =>
-                    λ (h: Some(n) = Some(m), p: 0 < Succ(l)) => Span::first_fits(n, m, Span::total(r.take(l)), Option::some_inj(h)),
+                    λ (h: Some(n) = Some(m), p: 0 < Succ(l)) => Span::first_fits(Span::total(r.take(l)), Option::some_inj(h)),
                 k + 1 =>
                     λ (h: r.get(k) = Some(m), p: Succ(k) < Succ(l)) => Span::next_fits(n, Span::total(r.take(k)), m, Span::total(r.take(l)), ih(k, l, h, by omega)),
             },

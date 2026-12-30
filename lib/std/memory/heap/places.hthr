@@ -344,7 +344,7 @@ namespace Spot {
 
     fn at(n, last, x: ℕ) → Option<Spot> { pick(Succ(last), λ j => pick_row(n, x, j)) }
 
-    theorem if_here_eq(n, x: ℕ, s: Spot, is: x = s.word(n)): if_here(n, x, s) = Some(s) {
+    theorem if_here_eq(n: ℕ, { x: ℕ }, s: Spot, is: x = s.word(n)): if_here(n, x, s) = Some(s) {
         rw(if_here);
         if h: x = s.word(n) { Refl() } else { false_elim(h(is)) }
     }
@@ -378,7 +378,7 @@ namespace Spot {
             s.same_word(Spot::mk(j, i), there, ⟨by omega, number⟩, word)
         };
         have ⟨size, number⟩ := there;
-        have row: pick_row(n, x, s.size) = Some(s) := pick_is(λ i => if_here(n, x, Spot::mk(s.size, i)), s, s.number, if_here_eq(n, x, s, Refl()), _, number, λ i t low here => {
+        have row: pick_row(n, x, s.size) = Some(s) := pick_is(λ i => if_here(n, x, Spot::mk(s.size, i)), s, s.number, if_here_eq(n, s, Refl()), _, number, λ i t low here => {
             have ⟨is, word⟩ := if_here_some(n, x, _, t, here);
             rw(-is);
             s.same_word(Spot::mk(s.size, i), there, ⟨size, low⟩, word)

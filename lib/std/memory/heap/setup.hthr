@@ -59,7 +59,7 @@ namespace Pages({ count: u64 }) {
             λ i k low => all(i, k, lt_of_lt_of_le(low, end_before(count.to_nat())));
         Drawn {
             used: λ x low => zero(_, _, used_in(count.to_nat(), x, low)),
-            sets: λ set p small low => zero(_, _, set_in(count.to_nat(), _, p, set, s.region.rows_is, low, small)),
+            sets: λ set p small low => zero(_, _, set_in(count.to_nat(), p, set, s.region.rows_is, low, small)),
             tops: λ set r small low => zero(_, _, top_set_in(count.to_nat(), r, set, { rw(-s.region.tops_is); low }, small)),
             done: λ k j no => match nat_succ_not_le_zero(_, no) {},
             rest: λ k j _ low small => zero(_, _, starts_in(count.to_nat(), k, j, low, small))
@@ -93,7 +93,7 @@ namespace Pages({ count: u64 }) {
         s: Pages(count), c, j: u64, { k: pattern_at(count, c, j >> 6).to_nat() < 512 * count.to_nat() },
         h: c.to_nat() < 17, low: j.to_nat() < 512,
     ): Pages::put(s, pattern_at(count, c, j >> 6), j, true, k).starts(c.to_nat(), j.to_nat()) {
-        Pages::put_same(s, _, j, true, _, _, _, s.pattern_word(c, j, h, low), Refl())
+        Pages::put_same(s, _, j, true, _, s.pattern_word(c, j, h, low), Refl())
     }
 
     theorem draw_other(
@@ -310,7 +310,7 @@ theorem same_leb({ a, b, c, d: ℕ }, left: a = c, right: b = d): Nat::le_bool(a
 
 namespace Pages({ count: u64 }) {
     theorem free_step(
-        s: Pages(count), p: u64, on: Bool, { zero: (0: u64).to_nat() < 18 }, { k: p < count },
+        s: Pages(count), p: u64, { on: Bool }, { zero: (0: u64).to_nat() < 18 }, { k: p < count },
         low: p < count,
         f: Freed(count, s, p.to_nat()),
         is: on = Nat::le_bool(table_size(count.to_nat()), 512 * p.to_nat()),
@@ -378,7 +378,7 @@ namespace Pages({ count: u64 }) {
         have start: Freed(count, ready, 0) :=
             Freed::mk(drawn.used, λ c j low small => drawn.done(c, j, low, low, small), λ c p low small => drawn.sets(c + 1, p, by omega, small), λ p no => match nat_succ_not_le_zero(_, no) {}, λ p _ small => drawn.sets(0, p, by omega, small), Topped::nothing(drawn.sets, drawn.tops));
         have freed: Freed(count, Loop::run(Pages::new::loop2, (0, ready)), count.to_nat()) :=
-            Loop::words_rule(Pages::new::loop2, Refl(), λ n s => Freed(count, s, n), λ p s low f => s.free_step(p, _, low, f, same_leb(region.words_is, page_start(count, p, region.fits, low))), ready, start);
+            Loop::words_rule(Pages::new::loop2, Refl(), λ n s => Freed(count, s, n), λ p s low f => s.free_step(p, low, f, same_leb(region.words_is, page_start(count, p, region.fits, low))), ready, start);
         freed.right
     }
 }

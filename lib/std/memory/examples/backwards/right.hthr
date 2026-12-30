@@ -18,7 +18,7 @@ import std::memory::examples::primes;
 import super::backwards;
 import super::backwards::{ numbers };
 
-theorem read_line(r: LinesRead, b: u8, line: b = 10): read_byte(r, b) = LinesRead::mk(r.numbers ++ [r.now], 0) {
+theorem read_line(r: LinesRead, { b: u8 }, line: b = 10): read_byte(r, b) = LinesRead::mk(r.numbers ++ [r.now], 0) {
     rw(read_byte);
     if is_: b = 10 { Refl() } else { false_elim(is_(line)) }
 }
@@ -97,12 +97,12 @@ theorem Keeping::byte<M: Remembers>(
                 match did: VecAt::push(all, h, n).fst {
                     true => {
                         have now: read_all(text ++ [b]) = LinesRead::mk(numbers(text) ++ [n], 0) :=
-                            more.trans(read_line(_, b, line)).trans(cong_fn(λ (n: u64) => LinesRead::mk(numbers(text) ++ [n], 0), k.now.symm));
+                            more.trans(read_line(_, line)).trans(cong_fn(λ (n: u64) => LinesRead::mk(numbers(text) ++ [n], 0), k.now.symm));
                         Kept::with_numbers(text ++ [b], _, _, now, pushed)
                     },
                     false => {
                         have now: numbers(text ++ [b]) = numbers(text) ++ [n] :=
-                            cong_fn(λ (r: LinesRead) => r.numbers, more.trans(read_line(_, b, line)).trans(cong_fn(λ (n: u64) => LinesRead::mk(numbers(text) ++ [n], 0), k.now.symm)));
+                            cong_fn(λ (r: LinesRead) => r.numbers, more.trans(read_line(_, line)).trans(cong_fn(λ (n: u64) => LinesRead::mk(numbers(text) ++ [n], 0), k.now.symm)));
                         have count_up: numbers(text ++ [b]).len() = numbers(text).len() + 1 :=
                             cong_fn(λ (xs: List<u64>) => xs.len(), now).trans(len_one_more(numbers(text), n));
                         have full := pushed.full;

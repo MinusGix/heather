@@ -120,7 +120,7 @@ namespace State<M: Moves, count: u64> {
     }
 
     theorem block_near(
-        s: State<M, count>, b: ℕ, o: Option<u64>,
+        s: State<M, count>, b: ℕ, { o: Option<u64> },
         none: s.far(b) = None,
         here: s.mine(b) = o,
     ): s.block(b) = o.map(λ n => s.room.pages.words.part(b, n.to_nat())) {
@@ -172,7 +172,7 @@ namespace State<M: Moves, count: u64> {
             Inl(far) => ⟨now.block_far(b, n, far.left), len_take(_, _, far.right)⟩,
             Inr(near) => {
                 have ⟨_, high⟩ := now.near_inside(b, n, near.right);
-                ⟨now.block_near(b, Some(n), near.left, near.right), List::len_part(after.pages.words, b, _, le_trans(high, after.pages.room))⟩
+                ⟨now.block_near(b, near.left, near.right), List::len_part(after.pages.words, b, _, le_trans(high, after.pages.room))⟩
             },
         }
     }
@@ -197,7 +197,7 @@ namespace State<M: Moves, count: u64> {
                     s.found(t),
                     now,
                     size.trans(is),
-                    s.block_near(b.to_nat(), None, t.was.left, t.was.right),
+                    s.block_near(b.to_nat(), t.was.left, t.was.right),
                     λ c => if same: c = b.to_nat() {
                         by rw(same, here)
                     } else {
@@ -333,7 +333,7 @@ namespace State<M: Moves, count: u64> {
                 rw(is);
                 have step: (∀ st: State<M, count>, st.block(as_word(b).to_nat()) = None → st.block(b) = None) :=
                     λ st h => by rw(-place, h);
-                step(after, after.block_near(as_word(b).to_nat(), None, t.now.left, t.now.right))
+                step(after, after.block_near(as_word(b).to_nat(), t.now.left, t.now.right))
             } else {
                 s.step_others(t.step, c, λ eq => is(eq.trans(place)))
             }
@@ -505,7 +505,7 @@ namespace State<M: Moves, count: u64> {
                 have room := s.write_room(b, m, here.right, xs, long);
                 if is: c = b {
                     have h: after.block(b) = Some(s.room.pages.words.put_window(b, xs).part(b, m.to_nat())) :=
-                        after.block_near(b, Some(m), here.left, here.right);
+                        after.block_near(b, here.left, here.right);
                     by rw(is, State::written, h, -long, List::written_here(s.room.pages.words, xs, b, room))
                 } else {
                     s.others_stay(b, m, here.right, xs, long, c, is)
