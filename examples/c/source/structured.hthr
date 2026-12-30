@@ -1,6 +1,5 @@
 // Connect a successful check on the graph to the structured statement
 // semantics of the very tree produced by reading these bytes.
-export import self::results;
 export import self::read;
 export import examples::c::flow::agreement;
 import std::core::option;

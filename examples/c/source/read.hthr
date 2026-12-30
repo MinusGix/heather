@@ -83,4 +83,9 @@ namespace C::Source {
     }
 
     fn read(id, input: Text) → Option<Function> { read_in(standard, [], id, input) }
+
+    fn Returns(id, input: Text, s: Signature, args: Args(s), result: BitVec(s.result)) → Sort {
+        ∃ code: List<Instruction(s)>,
+            read(id, input) = Some(Function::mk(s, code)) ∧ Function::mk(s, code).Ends(args, Ok(result))
+    }
 }

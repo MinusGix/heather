@@ -1,6 +1,6 @@
 // Statements about source text. The witness is a single instruction list
 // produced by reading all of this definition, with this calling signature.
-import self::read;
+export import self::read;
 import self::bench;
 import self::zlib;
 import examples::c::loaded;
@@ -10,11 +10,6 @@ import examples::c::bound;
 import bench::programs::find_in_lanes::find_in_lanes;
 
 namespace C::Source {
-    fn Returns(id, input: Text, s: Signature, args: Args(s), result: BitVec(s.result)) → Sort {
-        ∃ code: List<Instruction(s)>,
-            read(id, input) = Some(Function::mk(s, code)) ∧ Function::mk(s, code).Ends(args, Ok(result))
-    }
-
     theorem search(xs: List<u8>, n: u64, c: u8, fits: n.to_nat() <= xs.len()):
         Returns(
             b"find_byte", Expanded::find_byte,

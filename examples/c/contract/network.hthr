@@ -1,7 +1,7 @@
 // Relate two expanded definitions. A program using the local-copy
 // form may call any memcpy with the stated effects. Running the
 // imported copy loop witnesses that at least one result is possible.
-export import self::result;
+export import self::input;
 export import examples::c::store::put32;
 export import examples::c::store::pack;
 import std::core::option;

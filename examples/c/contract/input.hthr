@@ -1,0 +1,10 @@
+// A particular expanded definition in its surrounding type environment.
+export import examples::c::source::expressions;
+
+namespace C::Contract {
+    struct Input {
+        types: Source::Types,
+        name: Source::Text,
+        bytes: Source::Text,
+    }
+}
