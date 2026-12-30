@@ -12,6 +12,7 @@ import index_model
 import size_model
 import predicate_model
 import receiver_model
+import bigint_model
 import constructor_model
 import creation_model
 import realm_model
@@ -38,6 +39,7 @@ from source import (ASSIGNMENT, BINDING_HEADERS, BINDINGS, CLASS_HEADERS, CONVER
                     LOOSE, LOOSE_OPERATIONS, LOOSE_UNFOLD, OBJECT_HEADERS, ORDINARY, OUTPUT,
                     INDEX_HEADERS, POSITION, STRING_ACCESS, TO_INTEGER, SIZE_HEADERS, LENGTHS, PREDICATE_HEADERS, PREDICATES,
                     UNBOX_HEADERS, UNBOX,
+                    BIGINT_HEADERS, BIGINT_CONVERSIONS,
                     CONSTRUCTOR_HEADERS, CONSTRUCTORS,
                     CREATION_HEADERS, CREATION,
                     REALM_HEADERS, REALMS,
@@ -385,6 +387,8 @@ def emit(algorithm):
             return creation_model.operation(algorithm), None
         if algorithm.clause in CONSTRUCTOR_HEADERS:
             return constructor_model.operation(algorithm), None
+        if algorithm.clause in BIGINT_HEADERS:
+            return bigint_model.operation(algorithm), None
         if algorithm.clause in UNBOX_HEADERS:
             return receiver_model.operation(algorithm), None
         if algorithm.clause in PREDICATE_HEADERS:
@@ -442,6 +446,8 @@ def emit(algorithm):
 
 
 def destination(algorithm):
+    if algorithm.clause in BIGINT_HEADERS:
+        return BIGINT_CONVERSIONS
     if algorithm.clause in CONSTRUCTOR_HEADERS:
         return CONSTRUCTORS
     if algorithm.clause in CREATION_HEADERS:
@@ -505,12 +511,13 @@ def generate(algorithms, corrections=CORRECTIONS):
              ((OUTPUT, "references"), (ORDINARY, "descriptors"), (REFERENCES, "records"),
               (BINDINGS, "algorithms"), (CONVERSIONS, "coercion"), (NUMBER_OPERATIONS, "number_data"),
               (SUPER_ACCESS, "super_scope"), (LOOSE_OPERATIONS, "loose_data"), (LOOSE_UNFOLD, "loose_spec"),
-              (REALMS, "realm_data"), (CREATION, "creation_data"), (CONSTRUCTORS, "constructor_data"), (UNBOX, "primitive_slots"), (PREDICATES, "integral_number"),
+              (REALMS, "realm_data"), (CREATION, "creation_data"), (CONSTRUCTORS, "constructor_data"), (BIGINT_CONVERSIONS, "order"), (UNBOX, "primitive_slots"), (PREDICATES, "integral_number"),
                (POSITION, "truncation"), (STRING_ACCESS, "string_offsets"), (LENGTHS, "size_data"),
               (ENCODING, "unicode_data"), (CODE_POINTS, "encoding"), (WELL_FORMED, "conversions"),
               (ORDER, "numbers"), (COLLECTIONS, "collection_data"), (VISITS, "traversal_data"),
               (PRIVATE_ELEMENTS, "private_data"), (PRIVATE_LOOKUP, "private_data"),
               (PROPERTY_ACCESS, "private_scope"), (INSTANCES, "class_data"), (EXTENSIBILITY, "proxy_data"))}
+    files[BIGINT_CONVERSIONS][0] += "\nimport self::integral_number;"
     files[WELL_FORMED][0] += "\nimport self::repair_laws;"
     parts = files[OUTPUT]
     dispatch = False
@@ -579,10 +586,16 @@ def explain(name, algorithms, corrections, generated):
     if original.receiver:
         contract.append(f"for {RECEIVERS[original.clause]} {original.receiver}")
     lines = [f"#{original.clause}", *contract, "", SNAPSHOT.name]
-    for i, (before, after) in enumerate(zip(original.steps, updated.steps), original.first_line):
-        lines.append(f"{i:3} | {before}")
+    for i, (before, after) in enumerate(zip(original.steps, updated.steps)):
+        if original.conversion and i == original.conversion.steps_before:
+            for row in original.conversion.rows:
+                body = "see algorithm below" if row.name == "String" else row.result
+                lines.append(f"{row.type_line:3} | {row.name} → {body}")
+                if fix := sites.get((original.key, row.name)):
+                    lines.extend([f"    + {fix.after}", f"      {fix.reason}"])
+        lines.append(f"{original.line(i):3} | {before}")
         if before != after:
-            reason = sites[original.key, i - original.first_line].reason
+            reason = sites[original.key, i].reason
             lines.extend([f"    + {after}", f"      {reason}"])
     for path, code in snippets(updated, original):
         number = generated[path].count("\n", 0, generated[path].index(code)) + 1
@@ -638,7 +651,7 @@ def main():
     if report:
         print(report)
     if args.inventory:
-        selected = tally(["\n".join(a.steps) for a in algorithms])
+        selected = tally(["\n".join(b) for a in algorithms for b in a.bodies()])
         total = inventory(raw.decode("utf-8") if args.source else snapshot)
         label = "full source" if args.source else "excerpt"
         print(f"{'source form':<16} {'selected':>8} {label:>12}")

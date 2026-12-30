@@ -317,6 +317,10 @@ def audit(algorithm, calls, arities):
             extra["ToNumeric"] = ("?", 1)
     if algorithm.name == "OrdinaryCreateFromConstructor":
         extra["GetPrototypeFromConstructor"] = ("?", 2)
+    if algorithm.name in ("ToBigInt", "BigInt"):
+        extra["ToPrimitive"] = ("?", 2)
+    if algorithm.name == "BigInt":
+        extra.update({"ToBigInt": ("?", 1), "NumberToBigInt": ("?", 1)})
     if algorithm.name == "GetFunctionRealm":
         extra.update({"GetFunctionRealm": ("?", 1), "ValidateNonRevokedProxy": ("?", 1)})
     if algorithm.name == "GetPrototypeFromConstructor":
@@ -354,7 +358,7 @@ def audit(algorithm, calls, arities):
             "unexpected ! assertion of normal completion")
 
 
-def plan(root, operations, modeled):
+def plan(root, operations, modeled, table_calls=None):
     """Breadth first, one line per reachable name, including recursive callers once."""
     require(root in operations, f"no abstract operation or method named {root!r}")
     pending = deque([root])
@@ -370,14 +374,17 @@ def plan(root, operations, modeled):
             lines.append(f"  {name}: no named body")
             continue
         calls = scan(operations[name])
+        nested = (table_calls or {}).get(name, ())
         named = set()
-        for call in calls.named:
+        for call in [*calls.named, *nested]:
             named.add(call.marker + call.name)
             if call.name in modeled and call.name != root:
                 reuse.add(call.name)
             else:
                 pending.append(call.name)
         notes = [f"{n} × {kind}" for kind, n in sorted(calls.other.items())]
+        if nested:
+            notes.append(f"{len(nested)} from ecmarkup table")
         if calls.prose:
             notes.append(f"{len(calls.prose)} unparsed")
         if calls.assertions:

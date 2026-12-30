@@ -1,0 +1,45 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::order;
+import self::integral_number;
+
+// ECMA-262 #sec-tobigint
+fn Primitive::as_bigint<S>(p: Primitive, ops: PropertyOps<S>) → Eval<S, ℤ> {
+    match p {
+        Plain(PUndef) => ops.error(TypeError),
+        Plain(PNull) => ops.error(TypeError),
+        Plain(PBool(b)) => Eval::pure(if b { 1 } else { 0 }),
+        Plain(PBigInt(z)) => Eval::pure(z),
+        Plain(PNumber(_)) => ops.error(TypeError),
+        Plain(PString(s)) => match s.to_bigint() {
+            Some(z) => Eval::pure(z),
+            None => ops.error(SyntaxError),
+        },
+        SymbolId(_) => ops.error(TypeError),
+    }
+}
+
+fn Calls::to_bigint<S>(vm: Calls<S>, symbol: ℕ, argument: Value) → Eval<S, ℤ> {
+    let prim <- vm.to_primitive(symbol, argument, Some(NumberHint));
+    prim.as_bigint(vm.ops)
+}
+
+// ECMA-262 #sec-numbertobigint
+fn PropertyOps::number_to_bigint<S>(ops: PropertyOps<S>, number: JSNumber) → Eval<S, ℤ> {
+    match Number(number).integral_number() {
+        None => ops.error(RangeError),
+        Some(z) => Eval::pure(z),
+    }
+}
+
+// ECMA-262 #sec-bigint-constructor-number-value
+fn Calls::bigint_constructor<S>(vm: Calls<S>, new_target: Option<ℕ>, symbol: ℕ, value: Value) → Eval<S, ℤ> {
+    if let Some(_) := new_target {
+        return vm.ops.error(TypeError);
+    }
+    let prim <- vm.to_primitive(symbol, value, Some(NumberHint));
+    match prim {
+        Plain(PNumber(n)) => vm.ops.number_to_bigint(n),
+        _ => vm.to_bigint(symbol, prim.value()),
+    }
+}

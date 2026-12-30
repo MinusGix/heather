@@ -2,6 +2,7 @@
 """Audit ESMeta extract -extract:log for the pinned source, before any corrections."""
 import argparse
 from collections import Counter, defaultdict
+import dataclasses
 import json
 from pathlib import Path
 import re
@@ -14,12 +15,12 @@ import predicate_tree
 import receiver_tree
 import creation_tree
 from assignment_tree import assignment_witness
-from call_sites import compare_calls
-from dependencies import audit, check_header, operation_name, plan, scan, signature
+from call_sites import calls as source_calls, compare_calls
+from dependencies import Call, audit, check_header, operation_name, plan, scan, signature
 from delete_tree import delete_witness
 from loose_tree import loose_steps, loose_witness
 from order_tree import order_steps, order_witness
-from source import COLLECTION_HEADERS, ORDER_HEADERS, ORDER_OPERATORS, INDEX_HEADERS, SIZE_HEADERS, PREDICATE_HEADERS, UNBOX_HEADERS, REALM_HEADERS, CREATION_HEADERS, CONSTRUCTOR_HEADERS, UNICODE_HEADERS
+from source import COLLECTION_HEADERS, ORDER_HEADERS, ORDER_OPERATORS, INDEX_HEADERS, SIZE_HEADERS, PREDICATE_HEADERS, UNBOX_HEADERS, REALM_HEADERS, CREATION_HEADERS, CONSTRUCTOR_HEADERS, BIGINT_HEADERS, UNICODE_HEADERS
 from unicode_tree import unicode_steps
 from object_tree import object_steps
 from property_tree import property_witness
@@ -48,7 +49,7 @@ def compare(directory, roots, *, strict=False):
     # The extraction decodes the mathematical less-than sign in code.
     # Keep the escaped text for source offsets and tree reconstruction.
     def raw(a):
-        return tuple(s.replace(" &lt; ", " < ") for s in a.steps)
+        return tuple(s.replace(" &lt; ", " < ") for s in a.bodies()[0])
 
     selected = {raw(a) for a in algorithms}
     formatting = None
@@ -71,6 +72,7 @@ def compare(directory, roots, *, strict=False):
     grammar = (directory / "grammar").read_text(encoding="utf-8")
     values = gaps = 0
     sites = Counter()
+    table_calls = {}
     proofs = []
     predicates = []
     receivers = []
@@ -82,7 +84,16 @@ def compare(directory, roots, *, strict=False):
         try:
             structured = []
             calls = scan(parsed["body"], sites=structured)
-            compare_calls(algorithm, structured)
+            primary, *cells = algorithm.bodies()
+            compare_calls(dataclasses.replace(algorithm, steps=primary), structured)
+            if cells:
+                # ESMeta leaves the reference as prose. Its JSON does
+                # not include calls from the referenced result cells.
+                extra = [Call(s.name, len(s.args), s.marker) for cell in cells for line in cell for s in source_calls(line)]
+                require(name == "ToBigInt" and extra == [Call("StringToBigInt", 1, "")],
+                        "unexpected dependency in conversion table")
+                table_calls[name] = extra
+                print(f"{name}: StringToBigInt checked from the ecmarkup table only")
             audit(algorithm, calls, arities)
             sites.update(site.marker + site.name for site in calls.named)
             sites.update(calls.other)
@@ -108,12 +119,12 @@ def compare(directory, roots, *, strict=False):
                 if gap := check_header(algorithm, header, strict=strict):
                     print(f"{name}: {gap}")
                     gaps += 1
-                if algorithm.clause in (CREATION_HEADERS | CONSTRUCTOR_HEADERS):
+                if algorithm.clause in (CREATION_HEADERS | CONSTRUCTOR_HEADERS | BIGINT_HEADERS):
                     actual = creation_tree.steps(parsed["body"], calls.prose)
-                    for i, (a, b) in enumerate(zip(actual, algorithm.steps, strict=True), 1):
+                    for i, (a, b) in enumerate(zip(actual, primary, strict=True), 1):
                         require(a == b, f"step {i}: JSON produced {a!r}, expected {b!r}")
                     if calls.prose:
-                        print(f"{name}: checked {len(calls.prose)} unparsed creation fragments against the source")
+                        print(f"{name}: checked {len(calls.prose)} unparsed fragments against the source")
                     values += 1
                     continue
                 if algorithm.clause in UNBOX_HEADERS:
@@ -191,7 +202,7 @@ def compare(directory, roots, *, strict=False):
     print(f"{len(proofs)} Evaluation targets matched their grammar productions.")
     print(f"{sites.total()} calls audited: " + ", ".join(f"{k} × {n}" for k, n in sorted(sites.items())))
     for name in roots:
-        print(plan(name, operations, arities))
+        print(plan(name, operations, arities, table_calls))
 
     # Independently check the trees translated from JSON, on arbitrary operands.
     path = TARGET / "ecma/esmeta.hthr"

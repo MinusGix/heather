@@ -57,7 +57,7 @@ def build(snapshot, declarations, algorithms, corrections, generated, snippets):
         asserts = {p for p, (test, _) in checked.items() if test and test[0] == "assertion"}
         steps = []
         for i, (path, effective) in enumerate(numbered(rule)):
-            n = original.first_line + i
+            n = original.line(i)
             raw = original.steps[i]
             line = lines[n - 1]
             if not line.endswith(raw):
@@ -86,6 +86,19 @@ def build(snapshot, declarations, algorithms, corrections, generated, snippets):
                  "header": rule.header, "generated": locations, "steps": steps}
         if rule.receiver:
             entry.update(implements=rule.header.partition(" (")[0], receiver=RECEIVERS[rule.clause])
+        if original.conversion:
+            table = original.conversion
+            rows = []
+            for ordinal, row in enumerate(table.rows, 1):
+                data = {"path": (table.steps_before, ordinal), "text": row.name, "line": row.type_line,
+                        "upstream": row.type_line + offsets[rule.clause]}
+                if ordinal != table.row:
+                    data["result"] = {"text": row.result, "line": row.result_line,
+                                      "upstream": row.result_line + offsets[rule.clause]}
+                    if fix := edits.get((rule.key, row.name)):
+                        data["result"].update(corrected=fix.after, reason=fix.reason)
+                rows.append(data)
+            entry["table"] = rows
         rules.append(entry)
     return {"revision": REVISION, "source": SNAPSHOT.name, "stats": stats(rules),
             "interfaces": {k: asdict(v) for k, v in sorted(interfaces.items())}, "rules": rules}
@@ -95,6 +108,11 @@ def verify_upstream(index, source):
     """Check source links against the complete unedited release, not the excerpt."""
     lines = source.splitlines()
     for rule in index["rules"]:
+        for row in rule.get("table", ()):
+            for field in [row, *([row["result"]] if "result" in row else [])]:
+                n = field["upstream"]
+                if not 1 <= n <= len(lines) or lines[n - 1].strip() != field["text"]:
+                    raise ValueError(f"{rule['name']} row {address(row['path'])}: wrong upstream line {n}")
         for step in rule["steps"]:
             n = step["upstream"]
             if not 1 <= n <= len(lines) or not lines[n - 1].endswith(step["text"]):

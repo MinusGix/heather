@@ -106,6 +106,7 @@ inductive Allocation {
     TypeError,
     ReferenceError,
     RangeError,
+    SyntaxError,
     WrapBoolean(value: Bool),
     WrapNumber(value: JSNumber),
     WrapString(value: JSString),

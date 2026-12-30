@@ -175,6 +175,73 @@ engine harness are tested separately from the theorem about the model.
 The four shells each passed 68 runs from 34 pinned Test262 files,
 including tests with non-numeric inputs.
 
+## Which integers survive a round trip?
+
+`BigInt(Number(n))` on a BigInt has three possible outcomes. It
+returns n exactly, it returns another integer, or it throws a
+`RangeError` because the conversion overflowed. A successful result
+always survives another round trip.
+
+```js
+const f = n => BigInt(Number(n));
+const x = 2n ** 53n + 1n;
+f(x) === x;                       // false
+f(f(x)) === f(x);                 // true
+f(2n ** 1000n) === 2n ** 1000n;   // true
+Object.is(Number(BigInt(-0)), -0); // false
+```
+
+For a nonzero input, let w be the bit length of its magnitude. Give
+zero width 0. The [bit criterion](../../examples/javascript/bigint_grid.hthr)
+says exactly when the result equals the input.
+
+1. The width is at most 1,024.
+2. All bits below the leading 53 are zero. Equivalently the magnitude
+   is divisible by 2^max(w − 53, 0).
+
+The first condition bounds the exponent. The second says when a binary64
+significand can carry the integer exactly. For example, 2¹⁰⁰⁰ has a
+single set bit. It survives, even though adjacent integers round to it.
+The [round-trip proofs](../../examples/javascript/bigint_roundtrip.hthr)
+derive the test from the rounding relation and the two translated calls.
+In the other direction, every integral Number comes back strictly equal,
+including −0, which returns as +0.
+
+**Exactly 8,764,004,874,862,985,215 BigInts survive.** This count
+includes zero once. For nonnegative inputs, shifts of zero cover the
+2⁵³ integers from 0 through 2⁵³ − 1. Each shift from 1 through 971
+adds 2⁵² significands with the leading bit set. That gives 973 × 2⁵²
+magnitudes. Adding a negative copy of each nonzero magnitude gives
+973 × 2⁵³ − 1.
+
+[`IntegerRounding::count`](../../examples/javascript/bigint_count.hthr)
+checks the arithmetic by giving two inverse maps. For magnitude m, write
+k = max(width(m) − 53, 0). Its index is k × 2⁵² + ⌊m / 2ᵏ⌋. The
+decoder recovers k from the index i as max(⌊i / 2⁵²⌋ − 1, 0).
+Negative values occupy the second part of the range. The theorem
+connects both inverses to the success result and unchanged heap of
+the translated program for every host.
+
+### Why does `BigInt(1)` work?
+
+The [built-in](../../examples/javascript/bigint_conversions.hthr)
+rejects a new target before touching the argument. As a function, it
+first obtains a primitive using the Number hint. For Number values
+it calls `NumberToBigInt`, which accepts integral Numbers and throws
+`RangeError` otherwise. The abstract operation `ToBigInt` throws
+`TypeError` on **all** Numbers. The two routes agree after obtaining
+any other primitive. In particular, an invalid integer string throws
+`SyntaxError`. The [conversion laws](../../examples/javascript/bigint_laws.hthr)
+account for an effectful first conversion, including abrupt completion,
+and rule out a second call to user code.
+
+```sh
+scripts/ecma-import/translate.py --show ToBigInt
+target/release/heather check examples/javascript/bigint_count.hthr
+target/release/heather wire --only IntegerRounding::count examples/javascript/bigint_count.hthr -o target/bigint.k1
+target/release/heather replay target/bigint.k1
+```
+
 ## Checking the notes as claims
 
 [`safe_notes.py`](../../scripts/ecma-import/safe_notes.py) reads the

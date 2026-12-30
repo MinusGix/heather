@@ -12,7 +12,7 @@ import predicate_model
 import unicode_steps as utf
 from call_sites import VAR, calls
 from contracts import TYPES
-from source import (ARRAY_AT, PREDICATE_HEADERS, UNBOX_BUILTINS, CONSTRUCTOR_HEADERS, PRIMITIVES, COLLECTION_BUILTINS, INDEX_BUILTINS, STRING_BUILTINS, FUNCTION_METHODS,
+from source import (ARRAY_AT, BIGINT, PREDICATE_HEADERS, UNBOX_BUILTINS, CONSTRUCTOR_HEADERS, PRIMITIVES, COLLECTION_BUILTINS, INDEX_BUILTINS, STRING_BUILTINS, FUNCTION_METHODS,
                     INTERNAL_RECEIVERS, numbered)
 
 # Proxy and callable are overlapping classes. Keep their intersection
@@ -196,13 +196,13 @@ def initial(rule, catalog):
     if rule.production:
         return {}
     if rule.clause in (COLLECTION_BUILTINS | STRING_BUILTINS | INDEX_BUILTINS | PREDICATE_HEADERS | UNBOX_BUILTINS | CONSTRUCTOR_HEADERS) or rule.name in (
-            "Array.prototype.at", "Object.is", "Date.prototype[Symbol.toPrimitive]", "Object.isExtensible", "Reflect.isExtensible"):
+            "Array.prototype.at", "BigInt", "Object.is", "Date.prototype[Symbol.toPrimitive]", "Object.isExtensible", "Reflect.isExtensible"):
         # The headings for these builtins give names but no parameter types.
         types = ["Value"] * len(rule.parameters)
     else:
         types = catalog[rule.name].inputs
     bindings = {name: ty for (name, _), ty in zip(rule.parameters, types, strict=True)}
-    if rule.clause in CONSTRUCTOR_HEADERS:
+    if rule.clause == BIGINT or rule.clause in CONSTRUCTOR_HEADERS:
         bindings["NewTarget"] = "Function|Undefined"
     if rule.clause in INTERNAL_RECEIVERS:
         bindings[rule.receiver] = TYPES[INTERNAL_RECEIVERS[rule.clause]]
@@ -441,13 +441,14 @@ class Flow:
         self.facts[name] = ty, why | {path}
 
     def check_suppressed(self, site, data, catalog):
-        if site.name not in ("ToNumeric", "ToNumber") or site.marker != "?":
+        if site.name not in ("ToNumeric", "ToNumber", "ToBigInt") or site.marker != "?":
             raise ValueError("unsupported suppression of user-code effects")
         ty, why = self.fact(site.args[0], catalog)
         if not members(ty) <= members("Primitive"):
             raise ValueError(f"{site.name} can run user code on {site.args[0]} of type {ty}")
         data["no_user_code"] = {"ToNumber": "number_laws.hthr / Calls::primitive_number",
-                                "ToNumeric": "order_laws.hthr / Calls::primitive_numeric"}[site.name]
+                                "ToNumeric": "order_laws.hthr / Calls::primitive_numeric",
+                                "ToBigInt": "bigint_laws.hthr / Calls::primitive_bigint"}[site.name]
         data["primitive_from"] = sorted(why)
 
     def check_normal(self, site, data, catalog):
@@ -504,17 +505,18 @@ class Flow:
                     after |= members("Object")
                 self.facts[other] = describe(members(ty) & after), why | reason | {linked, path}
 
-        if condition == "NewTarget is *undefined*":
-            narrow("NewTarget", "Undefined", truth)
+        if condition in ("NewTarget is *undefined*", "NewTarget is not *undefined*"):
+            narrow("NewTarget", "Undefined", truth != ("not " in condition))
         if truth and (m := re.fullmatch(rf"({VAR}) is a bound function exotic object", condition)):
             narrow(m[1], "PlainFunction", True)
             self.facts[m[1] + ".[[BoundTargetFunction]]"] = "Function", frozenset((path,))
         if truth and (m := re.fullmatch(rf"({VAR}) has a \[\[Realm\]\] internal slot", condition)):
             self.facts[m[1] + ".[[Realm]]"] = "Realm", frozenset((path,))
 
-        if truth and (m := re.fullmatch(rf"({VAR}) is an integral Number", condition)):
-            narrow(m[1], "Number", True)
-            self.facts[condition] = "Number", frozenset((path,))
+        if m := re.fullmatch(rf"({VAR}) is (not )?an integral Number", condition):
+            if truth != bool(m[2]):
+                narrow(m[1], "Number", True)
+                self.facts[f"{m[1]} is an integral Number"] = "Number", frozenset((path,))
         if m := predicate_model.BOUND.fullmatch(condition):
             if f"{m[1]} is an integral Number" not in self.facts:
                 raise ValueError("expected an integral Number before testing its magnitude")
@@ -627,6 +629,8 @@ def check_rule(rule, catalog):
                     if site.start == raw.index(condition) + m.end() - len("SameValue("):
                         active = flow.copy()
                         active.assume(m[1], True, path, catalog)
+                if rule.name == "BigInt" and site.name == "ToPrimitive" and active.fact("NewTarget", catalog)[0] != "Undefined":
+                    raise ValueError("BigInt must exclude construction before converting its argument")
                 data = check_site(rule, site, active.declared, catalog)
                 if site.name == "CodePointAt" and site.args[0] not in active.bounds.get(site.args[1], ()):
                     raise ValueError(f"missing bound on {site.args[1]} for {site.args[0]}")
@@ -726,7 +730,22 @@ def check_rule(rule, catalog):
                 flow.assign(m[1], m[2], catalog, path, new=False)
             elif text.startswith("Return "):
                 expr = text[len("Return "):-1]
-                if m := size.REAL.fullmatch(expr):
+                if rule.conversion and path == (rule.conversion.steps_before,):
+                    m = re.fullmatch(rf'the value that ({VAR}) corresponds to in <emu-xref href="#table-tobigint"></emu-xref>', expr)
+                    if not m or flow.fact(m[1], catalog)[0] != "Primitive":
+                        raise ValueError("expected primitive dispatch to the BigInt conversion table")
+                    cell = rule.conversion.path
+                    branch = flow.copy()
+                    branch.assume(f"{m[1]} is a String", True, cell, catalog)
+                    if block(cell, branch) is not None:
+                        raise ValueError("unterminated conversion table algorithm")
+                elif rule.conversion and parent == rule.conversion.path:
+                    if flow.fact(expr, catalog)[0] != "BigInt":
+                        raise ValueError("expected a successful StringToBigInt result")
+                elif m := re.fullmatch(rf"ℤ\(ℝ\(({VAR})\)\)", expr):
+                    if f"{m[1]} is an integral Number" not in flow.facts:
+                        raise ValueError("expected an integral Number before converting to BigInt")
+                elif m := size.REAL.fullmatch(expr):
                     if flow.fact(m[1], catalog)[0] != "SizeNumber":
                         raise ValueError("expected a non-negative integral Number")
                 elif m := size.LIMIT.fullmatch(expr):

@@ -10,7 +10,7 @@ from textwrap import dedent
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "ebbf93c189a0acc77dc04ed065bbe8d24e099a401671840244e87343bbb7375d"
+SNAPSHOT_SHA256 = "05ff61fc142a9c9dc6863a95dd62b082343e522bf61b24445348ed164047e7b9"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -166,6 +166,16 @@ SIZE_HEADERS = {
     ARRAY_LENGTH: f"LengthOfArrayLike ( _obj_: an Object, {SIZE_RESULT}",
     ARRAY_AT: "Array.prototype.at ( _index_ )",
 }
+BIGINT_CONVERSIONS = DIRECTORY / "bigint_conversions.hthr"
+BIGINT = "sec-bigint-constructor-number-value"
+TO_BIGINT = "sec-tobigint"
+NUMBER_BIGINT = "sec-numbertobigint"
+BIGINT_RESULT = OP_RESULT + "a BigInt or a throw completion"
+BIGINT_HEADERS = {
+    TO_BIGINT: f"ToBigInt ( {ARGUMENT}{BIGINT_RESULT}",
+    NUMBER_BIGINT: f"NumberToBigInt ( _number_: a Number, {BIGINT_RESULT}",
+    BIGINT: "BigInt ( _value_ )",
+}
 CONSTRUCTORS = DIRECTORY / "constructors.hthr"
 CONSTRUCTOR_HEADERS = {
     "sec-number-constructor-number-value": "Number ( _value_ )",
@@ -233,6 +243,7 @@ ORDER_HEADERS = {
 STRING_GRAMMAR = "sec-tonumber-applied-to-the-string-type"
 INTEGER_MV = "sec-runtime-semantics-mv-for-stringintegerliteral"
 CHILDREN = {
+    BIGINT: (NUMBER_BIGINT,),
     **{f"sec-{kind.lower()}.prototype.valueof": (f"sec-this{kind.lower()}value",) for kind in PRIMITIVES},
     "sec-toprimitive": ("sec-ordinarytoprimitive",),
     ORDINARY_EXT: ("sec-ordinaryisextensible",),
@@ -327,6 +338,7 @@ HEADERS = {
     **REALM_HEADERS,
     **CREATION_HEADERS,
     **CONSTRUCTOR_HEADERS,
+    **BIGINT_HEADERS,
     **REFERENCE_HEADERS,
     **BINDING_HEADERS,
     **THIS_HEADERS,
@@ -390,6 +402,65 @@ PRODUCTIONS = {
 
 
 @dataclass(frozen=True)
+class ConversionRow:
+    name: str
+    type_line: int
+    result: str
+    result_line: int
+
+
+@dataclass(frozen=True)
+class ConversionTable:
+    rows: tuple[ConversionRow, ...]
+    # The String case contains its own numbered algorithm. Give it
+    # a path under the referring step and its one-based row number.
+    steps_before: int
+    row: int
+    first_line: int
+
+    @property
+    def path(self):
+        return self.steps_before, self.row
+
+
+def read_conversion_table(text, blocks, origin):
+    """Read both columns and account for the one nested numbered body."""
+    body = table(text, "table-tobigint")
+    start = text.index(body)
+    header = r'<emu-table id="table-tobigint" caption="BigInt Conversions">\s*<table>\s*<thead>\s*'
+    header += r'<tr>\s*<th>\s*Argument Type\s*</th>\s*<th>\s*Result\s*</th>\s*</tr>\s*</thead>\s*'
+    head = re.match(r"\s*" + header, body)
+    if not head or len(blocks) != 2 or blocks[0].end() > start:
+        raise ValueError("expected the ToBigInt algorithm and conversion table")
+    pos = head.end()
+    cases = []
+    program = None
+
+    def line(offset):
+        return origin + text.count("\n", 0, start + offset)
+
+    pattern = re.compile(r"<tr>\s*<td>\s*(\w+)\s*</td>\s*<td>\s*(.*?)\s*</td>\s*</tr>\s*", re.S)
+    while cell := pattern.match(body, pos):
+        name, result = cell.groups()
+        cases.append(ConversionRow(name, line(cell.start(1)), result, line(cell.start(2))))
+        if name == "String":
+            if start + cell.start(2) != blocks[1].start() or result != blocks[1][0]:
+                raise ValueError("expected the String conversion algorithm inside its result cell")
+            program = len(cases)
+        elif "\n" in result or "<" in result:
+            raise ValueError(f"unexpected markup in {name} conversion")
+        pos = cell.end()
+    expected = {"Undefined", "Null", "Boolean", "BigInt", "Number", "String", "Symbol"}
+    if (not re.fullmatch(r"</table>\s*</emu-table>", body[pos:]) or len(cases) != len(expected)
+            or {c.name for c in cases} != expected):
+        raise ValueError("expected one conversion for each primitive type")
+    main, nested = (dedent(b[2]).strip("\n").splitlines() for b in blocks)
+    first = blocks[1].start(2) + len(blocks[1][2]) - len(blocks[1][2].lstrip())
+    conversion = ConversionTable(tuple(cases), len(main), program, origin + text.count("\n", 0, first))
+    return conversion, tuple(nested)
+
+
+@dataclass(frozen=True)
 class Algorithm:
     clause: str
     production: str
@@ -399,6 +470,18 @@ class Algorithm:
     parameters: tuple[tuple[str, str], ...] = ()
     receiver: str = ""
     accessor_field: str = ""
+    conversion: ConversionTable | None = None
+
+    def line(self, index):
+        if self.conversion and index >= self.conversion.steps_before:
+            return self.conversion.first_line + index - self.conversion.steps_before
+        return self.first_line + index
+
+    def bodies(self):
+        if self.conversion:
+            cut = self.conversion.steps_before
+            return self.steps[:cut], self.steps[cut:]
+        return (self.steps,)
 
     @property
     def key(self):
@@ -443,6 +526,9 @@ class Correction:
     after: str
     reason: str
     path: tuple[int, ...] | None = None
+    # A single-line result cell is keyed by the row's type name. The
+    # String cell's numbered body uses the ordinary step path instead.
+    row: str | None = None
 
 
 def numbered(rule):
@@ -451,14 +537,16 @@ def numbered(rule):
     The numbers are one-based sibling ordinals at each indentation level.
     They belong to the input and therefore survive normalization by a reader.
     """
-    path = []
+    path, prefix = [], ()
     for i, line in enumerate(rule.steps):
+        if rule.conversion and i == rule.conversion.steps_before:
+            path, prefix = [], rule.conversion.path
         match = re.fullmatch(r"((?:  )*)1\. (.+)", line)
         if not match or len(match[1]) // 2 > len(path):
             raise ValueError(f"{rule.label} step {i + 1}: expected a numbered source step")
         depth = len(match[1]) // 2
         path[depth:] = [1 if depth == len(path) else path[depth] + 1]
-        yield tuple(path), line
+        yield prefix + tuple(path), line
 
 
 # Reviewed differences from this edition. A correction edits exactly one
@@ -485,16 +573,24 @@ def locate_edits(algorithms, corrections):
         if fix.path is not None and (not isinstance(fix.path, tuple) or not fix.path
                                      or any(type(i) is not int or i <= 0 for i in fix.path)):
             raise ValueError(f"{key}: expected a nonempty path of positive step numbers")
-        candidates = [] if not rule else [
-            i for i, (path, line) in enumerate(numbered(rule))
-            if line == fix.before and (fix.path is None or fix.path == path)
-        ]
+        if fix.row is None:
+            candidates = [] if not rule else [
+                i for i, (path, line) in enumerate(numbered(rule))
+                if line == fix.before and (fix.path is None or fix.path == path)
+            ]
+        else:
+            table = rule.conversion if rule else None
+            candidates = [] if not table else [
+                row.name for i, row in enumerate(table.rows, 1)
+                if row.name == fix.row and i != table.row and row.result == fix.before
+                and (fix.path is None or fix.path == (table.steps_before, i))
+            ]
         if len(candidates) != 1:
             raise ValueError(f"{key}: stale or ambiguous correction at {fix.path}: {fix.before}")
         indent = fix.before[:len(fix.before) - len(fix.before.lstrip(" "))]
         if (not fix.reason.strip() or fix.reason.splitlines() != [fix.reason]
                 or fix.after.splitlines() != [fix.after] or fix.before == fix.after
-                or not fix.after.startswith(indent + "1. ")):
+                or not fix.after.strip() or (fix.row is None and not fix.after.startswith(indent + "1. "))):
             raise ValueError(f"{rule.label}: need a reason and a single changed step")
         site = key, candidates[0]
         if site in edits:
@@ -505,8 +601,17 @@ def locate_edits(algorithms, corrections):
 
 def correct(algorithms, corrections):
     edits = locate_edits(algorithms, corrections)
-    return [replace(a, steps=tuple(edits[a.key, i].after if (a.key, i) in edits else line
-                                   for i, line in enumerate(a.steps))) for a in algorithms]
+    result = []
+    for rule in algorithms:
+        steps = tuple(fix.after if (fix := edits.get((rule.key, i))) else line
+                      for i, line in enumerate(rule.steps))
+        table = rule.conversion
+        if table:
+            rows = tuple(replace(row, result=fix.after) if (fix := edits.get((rule.key, row.name))) else row
+                         for row in table.rows)
+            table = replace(table, rows=rows)
+        result.append(replace(rule, steps=steps, conversion=table))
+    return result
 
 
 PRIVATE_TABLE = "sec-privateelement-specification-type"
@@ -661,7 +766,7 @@ def tally(bodies):
 
 
 def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
-    if headers.keys() & PREDICATE_HEADERS.keys():
+    if NUMBER_BIGINT in headers or headers.keys() & PREDICATE_HEADERS.keys():
         integral_number(snapshot)
     if TO_INTEGER in headers:
         truncation(snapshot)
@@ -704,6 +809,10 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
         blocks = list(re.finditer(r"<emu-(grammar|alg)>(.*?)</emu-\1>", text, re.DOTALL))
         if len(blocks) != len(re.findall(r"<emu-(?:grammar|alg)\b", text)):
             raise ValueError(f"{clause}: unsupported grammar or algorithm markup")
+        conversion, nested = None, ()
+        if clause == TO_BIGINT:
+            conversion, nested = read_conversion_table(text, blocks, 1 + snapshot.count("\n", 0, start))
+            blocks = blocks[:1]
         production = ""
         for block in blocks:
             kind, body = block.groups()
@@ -716,8 +825,8 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
                 raise ValueError(f"{clause}: unexpected or duplicate production {production!r}")
             first = start + block.start(2) + len(body) - len(body.lstrip())
             steps = tuple(dedent(body).strip("\n").splitlines())
-            seen[production] = Algorithm(clause, production, steps, 1 + snapshot.count("\n", 0, first),
-                                         production or actual, params, receiver)
+            seen[production] = Algorithm(clause, production, steps + nested, 1 + snapshot.count("\n", 0, first),
+                                         production or actual, params, receiver, conversion=conversion)
             production = ""
         if production or seen.keys() != expected.keys():
             raise ValueError(f"{clause}: missing algorithm for {production or expected.keys() - seen.keys()}")

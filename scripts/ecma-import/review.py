@@ -185,6 +185,7 @@ import conversions;
 import numbers;
 import number_predicates;
 import unbox;
+import bigint_conversions;
 import constructors;
 import creation;
 import realms;

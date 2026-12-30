@@ -74,7 +74,7 @@ from object_tree import object_steps
 from reference_tree import reference_steps
 from review import (ANNEX, CALL_METHOD, EARLY_ERRORS, INSERTION, NOTE, OLD_SIMPLE, OLD_TARGETS, TYPE_ANNEX,
                     TYPE_INSERTION, TYPE_NOTE, WEB_SCOPE, agreement, web_replacement)
-from source import REALMS, REALM_HEADERS, CREATION, CREATION_HEADERS, CONSTRUCTORS, CONSTRUCTOR_HEADERS, UNBOX, UNBOX_HEADERS, PREDICATES, PREDICATE_HEADERS, LENGTHS, SIZE_HEADERS, CODE_POINTS, ENCODING, INDEX_HEADERS, INTEGER_RANGE, POSITION, STRING_ACCESS, UNICODE_HEADERS, WELL_FORMED
+from source import REALMS, REALM_HEADERS, CREATION, CREATION_HEADERS, CONSTRUCTORS, CONSTRUCTOR_HEADERS, BIGINT_CONVERSIONS, BIGINT_HEADERS, UNBOX, UNBOX_HEADERS, PREDICATES, PREDICATE_HEADERS, LENGTHS, SIZE_HEADERS, CODE_POINTS, ENCODING, INDEX_HEADERS, INTEGER_RANGE, POSITION, STRING_ACCESS, UNICODE_HEADERS, WELL_FORMED
 from source import (ASSIGNMENT, BINDINGS, COLLECTIONS, VISITS, CONVERSIONS, CORRECTIONS, DATE, DIRECTORY, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER, ORDINARY, OUTPUT, PRIVATE_ELEMENTS,
                     EXTENSIBILITY, INSTANCES, PRIVATE_LOOKUP, PROPERTY_ACCESS, REFERENCES, ROOT, SUPER, SUPER_ACCESS,
                     TARGET, TRAVERSAL, Correction, Step, clauses, correct, extract, inventory, numbered, pinned_snapshot,
@@ -97,7 +97,7 @@ FIX = Correction(
 def change_step(rule, number, text, snapshot=SNAPSHOT):
     """Mutate the intended production, even in the presence of identical siblings."""
     lines = snapshot.splitlines(keepends=True)
-    line = rule.first_line + number - 2
+    line = rule.line(number - 1) - 1
     original = rule.steps[number - 1]
     assert lines[line].endswith(original + "\n")
     lines[line] = lines[line].replace(original, text)
@@ -222,11 +222,11 @@ class Import(unittest.TestCase):
         self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
-                                        CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, UNBOX})
+                                        CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, UNBOX})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 168)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 171)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -240,7 +240,8 @@ class Import(unittest.TestCase):
             with self.subTest(rule=algorithm.name):
                 view = explain(algorithm.name, algorithms, CORRECTIONS, code)
                 self.assertIn(algorithm.clause, view)
-                for number, step in enumerate(algorithm.steps, algorithm.first_line):
+                for i, step in enumerate(algorithm.steps):
+                    number = algorithm.line(i)
                     self.assertTrue(SNAPSHOT.splitlines()[number - 1].endswith(step))
                     self.assertIn(f"{number:3} | {step}", view)
                 output = destination(algorithm)
@@ -276,9 +277,9 @@ class Import(unittest.TestCase):
 
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
-        selected = tally(["\n".join(a.steps) for a in read_algorithms(SNAPSHOT)])
-        self.assertEqual((full["blocks"], full["steps"]), (180, 1100))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (168, 1044, 48))
+        selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
+        self.assertEqual((full["blocks"], full["steps"]), (184, 1111))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (172, 1055, 48))
 
     def test_proxy_validation_trap_and_consistency(self):
         rules = {a.name: a for a in read_algorithms(SNAPSHOT)}
@@ -938,6 +939,108 @@ class SourceMap(unittest.TestCase):
             with self.subTest(rule=rule.name, old=old), self.assertRaises(ValueError):
                 emit(replace(rule, steps=changed))
 
+    def test_bigint_table_steps_and_evidence(self):
+        rule = next(r for r in self.index["rules"] if r["name"] == "ToBigInt")
+        table = rule["table"]
+        self.assertEqual([row["text"] for row in table],
+                         ["Undefined", "Null", "Boolean", "BigInt", "Number", "String", "Symbol"])
+        self.assertEqual(table[4]["result"]["text"], "Throw a *TypeError* exception.")
+        self.assertEqual(table[5]["path"], (2, 6))
+        string = rule["steps"][2]
+        self.assertEqual((string["path"], string["line"], string["upstream"]), ((2, 6, 1), 764, 5549))
+        call, = string["calls"]
+        self.assertEqual((call["name"], call["result"]), ("StringToBigInt", "BigInt|Undefined"))
+        arg, = call["arguments"]
+        self.assertEqual((arg["refined"], arg["evidence"]), ("String", [(1,), (2, 6)]))
+        fn = next(r for r in self.index["rules"] if r["name"] == "BigInt")
+        inner, = fn["steps"][-1]["calls"]
+        self.assertIn("Calls::primitive_bigint", inner["no_user_code"])
+
+    def test_bigint_rows_are_keyed_by_type(self):
+        rule = self.named["ToBigInt"]
+        text = clauses(SNAPSHOT)[rule.clause]
+        rows = re.findall(r"<tr>.*?</tr>", text, re.S)
+        self.assertEqual(len(rows), 8)
+
+        def edited(old, new):
+            source = SNAPSHOT.replace(text, text.replace(old, new))
+            return next(r for r in read_algorithms(source) if r.name == rule.name)
+
+        pair = text[text.index(rows[6]):text.index(rows[7]) + len(rows[7])]
+        moved = edited(pair, rows[7] + "\n" + rows[6])
+        self.assertEqual(emit(rule), emit(moved))
+        self.assertEqual(moved.conversion.path, (2, 7))
+        _, ((_, call),) = check_rule(moved, self.interfaces)[2, 7, 1]
+        self.assertEqual(call["arguments"][0]["evidence"], [(1,), (2, 7)])
+        for changed in ("", rows[6], rows[7] + rows[7], rows[7].replace("Symbol", "Null"),
+                        rows[7].replace("Symbol", "Object"), rows[7].replace("</tr>", "<td>extra</td></tr>")):
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                edited(rows[7], changed)
+        new = edited(rows[7], rows[7].replace("TypeError", "RangeError"))
+        self.assertIn("SymbolId(_) => ops.error(RangeError)", emit(new)[0])
+        with self.assertRaises(ValueError):
+            emit(edited(rows[3], rows[3].replace("1n", "2n")))
+
+    def test_correction_in_bigint_string_row(self):
+        rule = self.named["ToBigInt"]
+        normal = rule.steps[-2]
+        error = normal.replace("SyntaxError", "RangeError")
+        broken = replace(rule, steps=(*rule.steps[:-2], error, rule.steps[-1]))
+        self.assertIn("None => ops.error(RangeError)", emit(broken)[0])
+        fix = Correction(*rule.key, error, normal, "Invalid text is a SyntaxError.", (2, 6, 2))
+        repaired, = correct([broken], [fix])
+        self.assertEqual(emit(rule), emit(repaired))
+        with self.assertRaises(ValueError):
+            correct([broken], [replace(fix, path=(2, 5, 2))])
+
+    def test_prose_correction_is_scoped_by_primitive_type(self):
+        rule = self.named["ToBigInt"]
+        before = "Throw a *TypeError* exception."
+        after = "Throw a *RangeError* exception."
+        fix = Correction(*rule.key, before, after, "Exercise the Symbol result only.", row="Symbol")
+        changed, = correct([rule], [fix])
+        self.assertEqual(changed.steps, rule.steps)
+        self.assertEqual(changed.conversion.rows[:-1], rule.conversion.rows[:-1])
+        self.assertEqual(changed.conversion.rows[-1].result, after)
+        self.assertIn("SymbolId(_) => ops.error(RangeError)", emit(changed)[0])
+        for other in (replace(fix, row=None), replace(fix, row="String"), replace(fix, path=(2, 5)),
+                      replace(fix, after=after + "\n" + before), replace(fix, before=after)):
+            with self.subTest(other=other), self.assertRaises(ValueError):
+                correct([rule], [other])
+        with self.assertRaises(ValueError):
+            correct([rule], [fix, replace(fix, path=(2, 7))])
+        fixes = [*CORRECTIONS, fix]
+        code = generate(self.rules, fixes)
+        trace = explain(rule.name, self.rules, fixes, code)
+        self.assertIn(f"Symbol → {before}\n    + {after}\n      {fix.reason}", trace)
+        index = source_map.build(SNAPSHOT, self.declarations, self.rules, fixes, code, snippets)
+        table = next(a["table"] for a in index["rules"] if a["name"] == rule.name)
+        cell = table[-1]["result"]
+        self.assertEqual((cell["text"], cell["corrected"], cell["reason"]), (before, after, fix.reason))
+        self.assertNotIn("corrected", table[4]["result"])
+
+    def test_bigint_return_and_effect_guards(self):
+        for name, old, new in [
+            ("ToBigInt", "_n_ is *undefined*", "_n_ is *null*"),
+            ("ToBigInt", "Return _n_.", "Return _prim_."),
+            ("ToBigInt", "_prim_ corresponds", "_argument_ corresponds"),
+            ("BigInt", "ToBigInt(_prim_)", "ToBigInt(_value_)"),
+            ("BigInt", "? ToPrimitive", "! ToPrimitive"),
+            ("BigInt", "? NumberToBigInt", "! NumberToBigInt"),
+            ("NumberToBigInt", "not an integral Number", "an integral Number"),
+        ]:
+            rule = self.named[name]
+            steps = tuple(s.replace(old, new) for s in rule.steps)
+            self.assertNotEqual(steps, rule.steps)
+            changed = replace(rule, steps=steps)
+            with self.subTest(name=name, old=old), self.assertRaises(ValueError):
+                check_rule(changed, self.interfaces)
+            with self.subTest(name=name, old=old), self.assertRaises(ValueError):
+                emit(changed)
+        fn = self.named["BigInt"]
+        with self.assertRaises(ValueError):
+            emit(replace(fn, steps=(fn.steps[1], fn.steps[0], *fn.steps[2:])))
+
     def test_constructor_slot_and_new_target_are_checked_along_both_paths(self):
         for name, path in [("Number", 4), ("Boolean", 3)]:
             rule = self.named[name]
@@ -1017,8 +1120,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 168, "steps": 1044, "tests": 362, "assertions": 48, "calls": 428,
-            "propagate": 271, "normal": 13, "refinements": 110, "from_assertions": 8, "suppressed": 3,
+            "rules": 171, "steps": 1055, "tests": 366, "assertions": 48, "calls": 433,
+            "propagate": 275, "normal": 13, "refinements": 112, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -3289,6 +3392,14 @@ class Check(unittest.TestCase):
                              "ExtensibleName, Data(Boolean(false))", "creation_laws.hthr")
         self.reject_mutation(CREATION, "PrivateElementsName, Privates([])",
                              "PrivateElementsName, Data(Undefined)", "creation_laws.hthr")
+
+    def test_bigint_table_and_number_errors_have_distinct_laws(self):
+        for old, wrong in [("PNull) => ops.error(TypeError)", "PNull) => ops.error(SyntaxError)"),
+                           ("None => ops.error(SyntaxError)", "None => ops.error(TypeError)"),
+                           ("None => ops.error(RangeError)", "None => ops.error(SyntaxError)"),
+                           ("if b { 1 } else { 0 }", "if b { 0 } else { 1 }")]:
+            with self.subTest(old=old):
+                self.reject_mutation(BIGINT_CONVERSIONS, old, wrong, "bigint_laws.hthr")
 
     def test_constructor_proofs_check_sign_and_prototype_selection(self):
         self.reject_mutation(CONSTRUCTORS, "JSNumber::zero(false)", "JSNumber::zero(true)", "constructor_laws.hthr")

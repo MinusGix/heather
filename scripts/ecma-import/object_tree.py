@@ -93,7 +93,7 @@ def expression(node):
         return f'<emu-meta effects="user-code">{access(data["access"])}({args})</emu-meta>'
     if kind == "InvokeAbstractOperationExpression":
         if data["tag"] == {"AfterCall": {"c": "suppress-effects"}}:
-            require(data["name"] in ("ToNumber", "ToNumeric"), "unexpected suppressed effect")
+            require(data["name"] in ("ToNumber", "ToNumeric", "ToBigInt"), "unexpected suppressed effect")
             arg, = data["args"]
             return f'<emu-meta suppress-effects="user-code">{data["name"]}({expression(arg)})</emu-meta>'
         name, args = operation(node)

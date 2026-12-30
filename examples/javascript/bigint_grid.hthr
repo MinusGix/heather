@@ -1,0 +1,142 @@
+// An integer is preserved precisely when it fits the exponent range
+// and dropping all but its leading 53 bits would drop only zeroes.
+import self::bigint_roundtrip;
+
+namespace IntegerRounding {
+    fn discarded(n: ℕ) → ℕ { n.width() - 53 }
+
+    fn Fits(n: ℕ) → Sort { n.width() <= 1024 ∧ (2 ^ discarded(n)) ∣ n }
+
+    priv theorem alignment(n: ℕ, h: 53 < n.width()): 2 ^ 52 * 2 ^ discarded(n) <= n ∧ n < 2 ^ 53 * 2 ^ discarded(n) {
+        have top: 53 + discarded(n) = n.width() := { rw(discarded); by omega };
+        have prev: 52 + discarded(n) < n.width() := by omega;
+        rw(-pow_add, -pow_add(2, 53, discarded(n)), top);
+        ⟨le_of_not_lt(n, 2 ^ (52 + discarded(n)), λ small => lt_irrefl(_, le_trans(prev, Nat::width_le.mpr(small)))), lt_pow_width(n)⟩
+    }
+
+    priv theorem room(n: ℕ, fits: n.width() <= 1024): 1074 + discarded(n) <= binary64.span {
+        have size: binary64.span = 2045 := Refl();
+        rw(size, discarded);
+        by omega
+    }
+
+    priv theorem nat_equal(n, m: ℕ, same: Rat::of_nat(n) ≈ Rat::of_nat(m)): n = m {
+        Int::of_nat_inj(n, m, Rat::of_int_inj(OfNat(n), OfNat(m), same))
+    }
+
+    theorem necessity(n: ℕ, exact: Representable(OfNat(n))): Fits(n) {
+        have lt: n < limit := defined(OfNat(n)).mp(⟨_, exact_iff(OfNat(n)).mpr(exact)⟩);
+        have bound: limit <= 2 ^ 1024 := sub_le(2 ^ 1024, 2 ^ 970);
+        have small: n.width() <= 1024 := Nat::width_le.mpr(lt_of_lt_of_le(lt, bound));
+        ⟨small, if wide: 53 < n.width() {
+            have ⟨f, value⟩ := exact;
+            have lower := alignment(n, wide).left;
+            rw(-pow_add) in lower;
+            have order := DecimalKey::nat_le(_, _, lower);
+            have val: fval(binary64, f) ≈ Rat::of_nat(n) := value;
+            have ⟨m, grid⟩ := SafeInteger::power_grid(discarded(n), f, by linarith(order, val), room(n, small));
+            have eq := nat_equal(n, m * 2 ^ discarded(n), Rat::field.trans(Rat::field.symm(val), grid));
+            let unit := 2 ^ discarded(n);
+            have back: unit ∣ m * unit := dvd_mul_left(unit, m, pow_two_pos(_));
+            rw(-eq) in back;
+            back
+        } else {
+            have narrow: discarded(n) = 0 := { rw(discarded); by omega };
+            rw(narrow);
+            mod_one(n)
+        }⟩
+    }
+
+    priv theorem cancel_le(k, a, b: ℕ, pos: 0 < k, order: a * k <= b * k): a <= b {
+        le_of_not_lt(b, a, λ lt => {
+            have strict := mul_lt_mono_l(k, b, a, pos, lt);
+            rw(mul_comm(k, b), mul_comm(k, a)) in strict;
+            lt_irrefl(_, le_trans(strict, order))
+        })
+    }
+
+    priv theorem full_mag(F: Format, full: F.cut = 0, m: ℕ, top: m < ftop(F)): m <= max_mag(F) {
+        rw(max_mag, full);
+        le_sub_of_add_le(m, 1, ftop(F), by omega)
+    }
+
+    // Normalize into a significand and a shift. Only the shift-zero
+    // band may omit the leading one.
+    fn Band(k, m: ℕ) → Sort { k <= 971 ∧ m < 2 ^ 53 ∧ (k = 0 ∨ 2 ^ 52 <= m) }
+
+    fn mantissa(n: ℕ) → ℕ { n / 2 ^ discarded(n) }
+
+    theorem parts(n: ℕ, h: Fits(n)): Band(discarded(n), mantissa(n)) ∧ mantissa(n) * 2 ^ discarded(n) = n {
+        have ⟨fits, divides⟩ := h;
+        let k := discarded(n);
+        let m := mantissa(n);
+        have same: m * 2 ^ k = n := div_mul_of_dvd(n, _, divides);
+        have range: discarded(n) <= 971 := { rw(discarded); by omega };
+        if wide: 53 < n.width() {
+            have ⟨lo, hi⟩ := alignment(n, wide);
+            have low: 2 ^ 52 <= m := cancel_le(2 ^ k, 2 ^ 52, m, pow_two_pos(k), { rw(same); lo });
+            have top: m < 2 ^ 53 := lt_of_mul_lt_mul_r(m, 2 ^ 53, 2 ^ k, { rw(same); hi });
+            ⟨⟨range, top, Inr(low)⟩, same⟩
+        } else {
+            have zero: discarded(n) = 0 := { rw(discarded); by omega };
+            have small: n < 2 ^ 53 := Nat::width_le.mp(by omega);
+            have top: mantissa(n) < 2 ^ 53 := { rw(mantissa, zero, div_one); small };
+            ⟨⟨range, top, Inl(zero)⟩, same⟩
+        }
+    }
+
+    theorem sufficiency(n: ℕ, h: Fits(n)): Representable(OfNat(n)) {
+        have ⟨⟨_, top, first⟩, same⟩ := parts(n, h);
+        match first {
+            Inl(zero) => {
+                have eq: mantissa(n) = n := { rw(mantissa, zero, div_one); Refl() };
+                rw(eq) in top;
+                DecimalKey::represent(n, le_of_lt(top))
+            },
+            Inr(low) => {
+                let k := discarded(n);
+                let m := mantissa(n);
+                let f := JSNumber::normal(binary64, false, m, 1074 + k, low,
+                    full_mag(binary64, Refl(), m, top), room(n, h.left));
+                have value: fval(binary64, f) ≈ Rat::of_nat(m * 2 ^ k) := SafeInteger::shifted(f, k, Refl(), Refl());
+                rw(same) in value;
+                ⟨f, value⟩
+            },
+        }
+    }
+
+    theorem negated(z: ℤ, h: Representable(z)): Representable(-z) {
+        have ⟨f, eq⟩ := h;
+        have neg := fval_neg(binary64, f);
+        have cast := Rat::of_int_neg(z);
+        ⟨Finite::neg(binary64, f), by linarith(neg, eq, cast)⟩
+    }
+
+    theorem representable_iff(z: ℤ): Representable(z) ↔ Fits(z.nat_abs()) {
+        match z {
+            OfNat(n) => ⟨necessity(n), sufficiency(n)⟩,
+            NegSucc(k) => ⟨
+                λ h => necessity(Succ(k), negated(NegSucc(k), h)),
+                λ h => negated(OfNat(Succ(k)), sufficiency(Succ(k), h)),
+            ⟩,
+        }
+    }
+
+    theorem exact_bits(z: ℤ): returns(z) = Some(z) ↔ Fits(z.nat_abs()) {
+        have a := exact_iff(z);
+        have b := representable_iff(z);
+        ⟨λ h => b.mp(a.mp(h)), λ h => a.mpr(b.mpr(h))⟩
+    }
+
+    theorem bit_criterion<X>(
+        vm: Calls<CreationHeap<X>>, realms: Realms<CreationHeap<X>>, symbol: ℕ, p: NumericText::Policy, z: ℤ,
+        s: CreationHeap<X>,
+    ):
+        round_trip(vm, realms, symbol, p, z).run(s) = (Ok(z), s)
+            ↔ z.nat_abs().width() <= 1024 ∧ (2 ^ (z.nat_abs().width() - 53)) ∣ z.nat_abs()
+    {
+        have a := lossless(vm, realms, symbol, p, z, s);
+        have b := representable_iff(z);
+        ⟨λ h => b.mp(a.mp(h)), λ h => a.mpr(b.mpr(h))⟩
+    }
+}

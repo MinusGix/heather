@@ -1,0 +1,146 @@
+// BigInt(v) and ToBigInt(v) share one conversion to a primitive.
+// Only the built-in also accepts an integral Number.
+import self::bigint_conversions;
+import self::key_laws;
+import self::predicate_laws;
+
+namespace Calls {
+    // Discharge the suppression of user-code effects in BigInt. This
+    // does not suppress a TypeError or SyntaxError from the table.
+    theorem primitive_bigint<S>(vm: Calls<S>, symbol: ℕ, p: Primitive, s: S):
+        vm.to_bigint(symbol, p.value()).run(s) = p.as_bigint(vm.ops).run(s)
+    {
+        rw(to_bigint, vm.already_primitive(symbol, p, Some(NumberHint)));
+        Refl()
+    }
+
+    theorem bigint_target<S>(vm: Calls<S>, target, symbol: ℕ, v: Value):
+        vm.bigint_constructor(Some(target), symbol, v) = vm.ops.error(TypeError)
+    {
+        Refl()
+    }
+
+    theorem bigint_abrupt<S>(
+        vm: Calls<S>, symbol: ℕ, v, error: Value, s, t: S,
+        failed: vm.to_primitive(symbol, v, Some(NumberHint)).run(s) = (Err(error), t),
+    ):
+        vm.bigint_constructor(None, symbol, v).run(s) = (Err(error), t)
+            ∧ vm.to_bigint(symbol, v).run(s) = (Err(error), t)
+    {
+        rw(bigint_constructor, to_bigint, Eval::bind, failed);
+        ⟨Refl(), Refl()⟩
+    }
+
+    theorem bigint_number<S>(
+        vm: Calls<S>, symbol: ℕ, v: Value, n: JSNumber, s, t: S,
+        done: vm.to_primitive(symbol, v, Some(NumberHint)).run(s) = (Ok(Plain(PNumber(n))), t),
+    ):
+        vm.bigint_constructor(None, symbol, v).run(s) = vm.ops.number_to_bigint(n).run(t)
+            ∧ vm.to_bigint(symbol, v).run(s) = vm.ops.error(TypeError).run(t)
+    {
+        rw(bigint_constructor, to_bigint, Eval::bind, done);
+        ⟨Refl(), Refl()⟩
+    }
+
+    theorem bigint_other<S>(
+        vm: Calls<S>, symbol: ℕ, v: Value, p: Primitive, s, t: S,
+        done: vm.to_primitive(symbol, v, Some(NumberHint)).run(s) = (Ok(p), t),
+        other: ∀ n: JSNumber, p ≠ Plain(PNumber(n)),
+    ): vm.bigint_constructor(None, symbol, v).run(s) = vm.to_bigint(symbol, v).run(s) {
+        rw(bigint_constructor, to_bigint, Eval::bind, done);
+        match p {
+            Plain(a) => match a {
+                PNumber(n) => false_elim(other(n, Refl())),
+                _ => Refl(),
+            },
+            _ => Refl(),
+        }
+    }
+
+    theorem to_bigint_number<S>(vm: Calls<S>, symbol: ℕ, n: JSNumber, s: S):
+        vm.to_bigint(symbol, Number(n)).run(s) = vm.ops.error(TypeError).run(s)
+    {
+        Refl()
+    }
+
+    theorem bigint_invalid<S>(vm: Calls<S>, symbol, key: ℕ, s: S):
+        vm.bigint_constructor(None, symbol, Undefined).run(s) = vm.ops.error(TypeError).run(s)
+            ∧ vm.bigint_constructor(None, symbol, Null).run(s) = vm.ops.error(TypeError).run(s)
+            ∧ vm.bigint_constructor(None, symbol, Symbol(key)).run(s) = vm.ops.error(TypeError).run(s)
+    {
+        ⟨Refl(), Refl(), Refl()⟩
+    }
+
+    theorem bigint_boolean<S>(vm: Calls<S>, symbol: ℕ, b: Bool, s: S):
+        vm.bigint_constructor(None, symbol, Boolean(b)).run(s) = (Ok(if b { 1 } else { 0 }), s)
+    {
+        Refl()
+    }
+
+    theorem bigint_identity<S>(vm: Calls<S>, symbol: ℕ, z: ℤ, s: S):
+        vm.bigint_constructor(None, symbol, BigInt(z)).run(s) = (Ok(z), s)
+    {
+        Refl()
+    }
+
+    priv theorem string_result<S>(ops: PropertyOps<S>, r: Option<ℤ>, s: S):
+        (match r {
+            None => PropertyOps::error<S, ℤ>(ops, SyntaxError),
+            Some(z) => Eval::pure(z),
+        }).run(s) = match r {
+            None => ops.error(SyntaxError).run(s),
+            Some(z) => (Ok(z), s),
+        }
+    {
+        match r {
+            _ => Refl(),
+        }
+    }
+
+    theorem bigint_string<S>(vm: Calls<S>, symbol: ℕ, text: JSString, s: S):
+        vm.bigint_constructor(None, symbol, Str(text)).run(s) =
+        match text.to_bigint() {
+            None => vm.ops.error(SyntaxError).run(s),
+            Some(z) => (Ok(z), s),
+        }
+    {
+        string_result(vm.ops, text.to_bigint(), s)
+    }
+
+    theorem bigint_integral<S>(
+        vm: Calls<S>, symbol: ℕ, n: JSNumber, z: ℤ, s: S,
+        exact: Number(n).integral_number() = Some(z),
+    ): vm.bigint_constructor(None, symbol, Number(n)).run(s) = (Ok(z), s) {
+        have step: vm.bigint_constructor(None, symbol, Number(n)) = vm.ops.number_to_bigint(n) := Refl();
+        rw(step, PropertyOps::number_to_bigint, exact);
+        Refl()
+    }
+
+    theorem bigint_inexact<S>(vm: Calls<S>, symbol: ℕ, n: JSNumber, s: S, none: Number(n).integral_number() = None):
+        vm.bigint_constructor(None, symbol, Number(n)).run(s) = vm.ops.error(RangeError).run(s)
+    {
+        have step: vm.bigint_constructor(None, symbol, Number(n)) = vm.ops.number_to_bigint(n) := Refl();
+        rw(step, PropertyOps::number_to_bigint, none);
+        Refl()
+    }
+}
+
+namespace PropertyOps {
+    priv theorem converted<S>(ops: PropertyOps<S>, input: Option<ℤ>, z: ℤ, s: S):
+        (match input {
+            None => PropertyOps::error<S, ℤ>(ops, RangeError),
+            Some(n) => Eval::pure(n),
+        }).run(s) = (Ok(z), s) ↔ input = Some(z)
+    {
+        match input {
+            Some(n) => by ground(Eval::pure),
+            None => by ground(error),
+        }
+    }
+
+    theorem number_converted<S>(ops: PropertyOps<S>, n: JSNumber, z: ℤ, s: S):
+        ops.number_to_bigint(n).run(s) = (Ok(z), s) ↔ Number(n).integral_number() = Some(z)
+    {
+        converted(ops, Number(n).integral_number(), z, s)
+    }
+}

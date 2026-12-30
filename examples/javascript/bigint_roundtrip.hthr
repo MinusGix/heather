@@ -1,0 +1,150 @@
+// Number then BigInt. The first conversion is always defined.
+// The second succeeds precisely below the binary64 overflow threshold.
+import self::constructor_laws;
+import self::bigint_laws;
+import self::bigint_round;
+
+namespace IntegerRounding {
+    fn Representable(z: ℤ) → Sort { ∃ f: Finite(binary64), fval(binary64, f) ≈ Rat::of_int(z) }
+
+    fn returns(z: ℤ) → Option<ℤ> { Number(SafeInteger::from_integer(z)).integral_number() }
+
+    theorem exact_iff(z: ℤ): returns(z) = Some(z) ↔ Representable(z) {
+        let v := Number(SafeInteger::from_integer(z));
+        ⟨
+            λ ok => {
+                have ⟨f, _, exact⟩ := v.integral_number_iff(z).mp(ok);
+                ⟨f, exact⟩
+            },
+            λ h => {
+                have ⟨f, exact⟩ := h;
+                have direct: SafeInteger::NumberFor(z, FFin(f)) :=
+                    ⟨fval(binary64, f), exact, rounds_exact(binary64, NearestEven, f)⟩;
+                have same := SafeInteger::determinate(z, _, _, SafeInteger::total(z), direct);
+                rw(returns);
+                match SafeInteger::from_integer(z) {
+                    FFin(g) => {
+                        have val: fval(binary64, g) ≈ Rat::of_int(z) := Rat::field.trans(same, exact);
+                        JSNumber::integral_iff(g, z).mpr(val)
+                    },
+                    _ => false_elim(same),
+                }
+            },
+        ⟩
+    }
+
+    theorem defined(z: ℤ): (∃ n: ℤ, returns(z) = Some(n)) ↔ z.nat_abs() < limit {
+        let v := Number(SafeInteger::from_integer(z));
+        have bound := integer(z, _, SafeInteger::total(z));
+        ⟨λ h => bound.mp(v.integer_iff.mpr(h)), λ h => v.integer_iff.mp(bound.mpr(h))⟩
+    }
+
+    theorem stable(z, n: ℤ, result: returns(z) = Some(n)): returns(n) = Some(n) {
+        have ⟨f, _, exact⟩ := Value::integral_number_iff(Number(SafeInteger::from_integer(z)), n).mp(result);
+        exact_iff(n).mpr(⟨f, exact⟩)
+    }
+
+    fn round_trip<X>(
+        vm: Calls<CreationHeap<X>>,
+        realms: Realms<CreationHeap<X>>,
+        symbol: ℕ,
+        p: NumericText::Policy,
+        z: ℤ,
+    ) → Eval<CreationHeap<X>, ℤ> {
+        let v <- vm.number_constructor(realms, None, symbol, p, Some(BigInt(z)));
+        vm.bigint_constructor(None, symbol, v)
+    }
+
+    theorem through_number<X>(
+        vm: Calls<CreationHeap<X>>, realms: Realms<CreationHeap<X>>, symbol: ℕ, p: NumericText::Policy, z: ℤ,
+        s: CreationHeap<X>,
+    ): round_trip(vm, realms, symbol, p, z).run(s) = vm.ops.number_to_bigint(SafeInteger::from_integer(z)).run(s) {
+        Refl()
+    }
+
+    theorem success<X>(
+        vm: Calls<CreationHeap<X>>, realms: Realms<CreationHeap<X>>, symbol: ℕ, p: NumericText::Policy, z, n: ℤ,
+        s: CreationHeap<X>,
+    ): round_trip(vm, realms, symbol, p, z).run(s) = (Ok(n), s) ↔ returns(z) = Some(n) {
+        vm.ops.number_converted(SafeInteger::from_integer(z), n, s)
+    }
+
+    theorem lossless<X>(
+        vm: Calls<CreationHeap<X>>, realms: Realms<CreationHeap<X>>, symbol: ℕ, p: NumericText::Policy, z: ℤ,
+        s: CreationHeap<X>,
+    ): round_trip(vm, realms, symbol, p, z).run(s) = (Ok(z), s) ↔ Representable(z) {
+        have eq := success(vm, realms, symbol, p, z, z, s);
+        ⟨λ h => exact_iff(z).mp(eq.mp(h)), λ h => eq.mpr(exact_iff(z).mpr(h))⟩
+    }
+
+    theorem idempotent<X>(
+        vm: Calls<CreationHeap<X>>, realms: Realms<CreationHeap<X>>, symbol: ℕ, p: NumericText::Policy, z, n: ℤ,
+        s: CreationHeap<X>,
+        h: round_trip(vm, realms, symbol, p, z).run(s) = (Ok(n), s),
+    ): round_trip(vm, realms, symbol, p, n).run(s) = (Ok(n), s) {
+        have first := success(vm, realms, symbol, p, z, n, s).mp(h);
+        success(vm, realms, symbol, p, n, n, s).mpr(stable(z, n, first))
+    }
+
+    theorem overflow_error<X>(
+        vm: Calls<CreationHeap<X>>, realms: Realms<CreationHeap<X>>, symbol: ℕ, p: NumericText::Policy, z: ℤ,
+        s: CreationHeap<X>,
+        high: limit <= z.nat_abs(),
+    ): round_trip(vm, realms, symbol, p, z).run(s) = vm.ops.error(RangeError).run(s) {
+        have none: returns(z) = None := match h: returns(z) {
+            None => Refl(),
+            Some(n) => {
+                have low := defined(z).mp(⟨n, h⟩);
+                false_elim(lt_irrefl(z.nat_abs(), le_trans(low, high)))
+            },
+        };
+        vm.bigint_inexact(symbol, SafeInteger::from_integer(z), s, none)
+    }
+
+    // Include both endpoints. Safety additionally asks whether a
+    // different input can round to the very same Number.
+    theorem small_exact(z: ℤ, bound: z.nat_abs() <= 2 ^ 53): returns(z) = Some(z) {
+        exact_iff(z).mpr(SafeInteger::represent(z, bound))
+    }
+
+    fn back<X>(
+        vm: Calls<CreationHeap<X>>,
+        realms: Realms<CreationHeap<X>>,
+        symbol: ℕ,
+        p: NumericText::Policy,
+        n: JSNumber,
+    ) → Eval<CreationHeap<X>, Value> {
+        let z <- vm.bigint_constructor(None, symbol, Number(n));
+        vm.number_constructor(realms, None, symbol, p, Some(BigInt(z)))
+    }
+
+    theorem reverse<X>(
+        vm: Calls<CreationHeap<X>>, realms: Realms<CreationHeap<X>>, symbol: ℕ, p: NumericText::Policy, n: JSNumber,
+        z: ℤ, s: CreationHeap<X>,
+        integral: Number(n).integral_number() = Some(z),
+    ):
+        back(vm, realms, symbol, p, n).run(s) = (Ok(Number(SafeInteger::from_integer(z))), s)
+            ∧ Number(SafeInteger::from_integer(z)).is_strictly_equal(Number(n))
+    {
+        have first := vm.bigint_integral(symbol, n, z, s, integral);
+        have ⟨f, value, exact⟩ := Value::integral_number_iff(Number(n), z).mp(integral);
+        have direct: SafeInteger::NumberFor(z, FFin(f)) :=
+            ⟨fval(binary64, f), exact, rounds_exact(binary64, NearestEven, f)⟩;
+        have same := SafeInteger::determinate(z, _, _, SafeInteger::total(z), direct);
+        ⟨{ rw(back, Eval::bind, first); vm.on_bigint(realms, symbol, p, s, z) }, {
+            rw(value);
+            SafeInteger::strict_iff(_, _).mpr(same)
+        }⟩
+    }
+
+    // Strict equality survives but SameValue can distinguish the result.
+    theorem signed_zero<X>(
+        vm: Calls<CreationHeap<X>>, realms: Realms<CreationHeap<X>>, symbol: ℕ, p: NumericText::Policy, sign: Bool,
+        s: CreationHeap<X>,
+    ): back(vm, realms, symbol, p, JSNumber::zero(sign)).run(s) = (Ok(Number(JSNumber::zero(false))), s) {
+        have exact: fval(binary64, Finite::zero(binary64, sign)) ≈ Rat::of_int(0) := fzero_dyadic(binary64, sign);
+        have integral: Number(JSNumber::zero(sign)).integral_number() = Some(0) :=
+            JSNumber::integral_iff(_, 0).mpr(exact);
+        reverse(vm, realms, symbol, p, _, 0, s, integral).left
+    }
+}

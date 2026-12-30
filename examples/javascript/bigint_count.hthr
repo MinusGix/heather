@@ -1,0 +1,236 @@
+// Count exact BigInt → Number → BigInt round trips. Start with
+// magnitudes, including zero. At shift zero there are 2^53 choices.
+// Each positive shift adds 2^52 choices, with the leading bit set.
+import self::bigint_grid;
+
+namespace IntegerRounding {
+    fn magnitudes → ℕ { 973 * 2 ^ 52 }
+
+    fn rank(n: ℕ) → ℕ { discarded(n) * 2 ^ 52 + mantissa(n) }
+
+    fn band_index(i: ℕ) → ℕ { i / 2 ^ 52 - 1 }
+
+    fn digits(i: ℕ) → ℕ { i - band_index(i) * 2 ^ 52 }
+
+    fn expand(i: ℕ) → ℕ { digits(i) * 2 ^ band_index(i) }
+
+    priv theorem twice: 2 ^ 53 = 2 ^ 52 + 2 ^ 52 { pow_two_succ_add(52) }
+
+    priv theorem shift(k, m: ℕ, h: Band(k, m)): discarded(m * 2 ^ k) = k ∧ (m * 2 ^ k).width() <= 1024 {
+        have ⟨range, top, first⟩ := h;
+        let n := m * 2 ^ k;
+        have small := mul_lt_mono_l(2 ^ k, m, 2 ^ 53, pow_two_pos(k), top);
+        rw(mul_comm(2 ^ k, m), mul_comm(2 ^ k, 2 ^ 53), -pow_add) in small;
+        have width: n.width() <= 53 + k := Nat::width_le.mpr(small);
+        have bound: n.width() <= 1024 := by omega;
+        have eq: discarded(n) = k := match first {
+            Inl(zero) => { rw(discarded); by omega },
+            Inr(low) => {
+                have large := mul_le_mono_r(2 ^ k, 2 ^ 52, m, low);
+                rw(-pow_add) in large;
+                have need: 52 + k < n.width() := lt_of_not_le(_, _, λ short => {
+                    have bad: n < 2 ^ (52 + k) := Nat::width_le.mp(short);
+                    lt_irrefl(n, le_trans(bad, large))
+                });
+                rw(discarded);
+                by omega
+            },
+        };
+        ⟨eq, bound⟩
+    }
+
+    theorem encode_band(k, m: ℕ, h: Band(k, m)): Fits(m * 2 ^ k) ∧ rank(m * 2 ^ k) = k * 2 ^ 52 + m {
+        have ⟨step, bound⟩ := shift(k, m, h);
+        have dvd := dvd_mul_left(2 ^ k, m, pow_two_pos(k));
+        have quotient := div_mod_unique(m * 2 ^ k, 2 ^ k, m, 0, by omega, pow_two_pos(k)).left;
+        ⟨⟨bound, { rw(step); dvd }⟩, by rw(rank, mantissa, step, quotient)⟩
+    }
+
+    priv theorem under(b, k, m: ℕ, end: k <= 971, hi: m < b + b): k * b + m < 973 * b {
+        have ord := mul_le_mono_r(b, k, 971, end);
+        have top: 973 * b = b + (b + 971 * b) := Refl();
+        by omega
+    }
+
+    priv theorem which(b, k, m: ℕ, top: m < b + b, band: k = 0 ∨ b <= m): (k * b + m) / b - 1 = k {
+        match band {
+            Inl(zero) => {
+                have hi: k * b + m < b * 2 := { rw(zero, mul_comm(b, 2), mul_succ_left, mul_left_one); by omega };
+                have q := div_lt_of_lt_mul(k * b + m, b, 2, hi);
+                by omega
+            },
+            Inr(low) => {
+                have eq: Succ(k) * b + (m - b) = k * b + m := { rw(mul_succ_left); by omega };
+                have q := div_mod_unique(k * b + m, b, Succ(k), m - b, eq, by omega).left;
+                rw(q);
+                by omega
+            },
+        }
+    }
+
+    theorem decode_band(k, m: ℕ, h: Band(k, m)): k * 2 ^ 52 + m < magnitudes ∧ expand(k * 2 ^ 52 + m) = m * 2 ^ k {
+        have ⟨end, hi, band⟩ := h;
+        rw(twice) in hi;
+        have same: band_index(k * 2 ^ 52 + m) = k := which(2 ^ 52, k, m, hi, band);
+        have left: digits(k * 2 ^ 52 + m) = m :=
+            { rw(digits, same, add_comm(k * 2 ^ 52, m)); add_sub_cancel(m, k * 2 ^ 52) };
+        ⟨under(2 ^ 52, k, m, end, hi), by rw(expand, left, same)⟩
+    }
+
+    theorem magnitude_index(n: ℕ, h: Fits(n)): rank(n) < magnitudes ∧ expand(rank(n)) = n {
+        have ⟨band, eq⟩ := parts(n, h);
+        have ⟨low, same⟩ := decode_band(_, _, band);
+        ⟨low, same.trans(eq)⟩
+    }
+
+    priv theorem split_index(b, q, r, i: ℕ, hi: q < 973, small: r < b, parts: q * b + r = i):
+        q - 1 <= 971
+            ∧ i - (q - 1) * b < b + b
+            ∧ (q - 1 = 0 ∨ b <= i - (q - 1) * b)
+            ∧ (q - 1) * b + (i - (q - 1) * b) = i
+    {
+        if zero: q = 0 {
+            rw(zero) in parts;
+            rw(zero);
+            ⟨by omega, by omega, Inl(Refl()), by omega⟩
+        } else {
+            have eq: Succ(q - 1) = q := by omega;
+            have hit := mul_succ_left(q - 1, b);
+            rw(eq) in hit;
+            ⟨by omega, by omega, Inr(by omega), by omega⟩
+        }
+    }
+
+    theorem indexed_magnitude(i: ℕ, h: i < magnitudes): Fits(expand(i)) ∧ rank(expand(i)) = i {
+        let b := 2 ^ 52;
+        have lt := div_lt_of_lt_mul(i, b, 973, { rw(mul_comm(b, 973)); h });
+        have ⟨bound, hi, low, same⟩ := split_index(b, i / b, i % b, i, lt,
+            mod_lt(i, b, pow_two_pos(52)), div_mul_add_mod(i, b));
+        have ok: Band(band_index(i), digits(i)) := ⟨bound, { rw(twice); hi }, low⟩;
+        have ⟨valid, eq⟩ := encode_band(_, _, ok);
+        ⟨valid, eq.trans(same)⟩
+    }
+
+    priv theorem origin: rank(0) = 0 ∧ expand(0) = 0 ∧ 0 < magnitudes {
+        have band: Band(0, 0) := ⟨by omega, pow_two_pos(53), Inl(Refl())⟩;
+        have pair := decode_band(0, 0, band);
+        ⟨encode_band(0, 0, band).right, pair.right, pair.left⟩
+    }
+
+    fn signed_count(n: ℕ) → ℕ { n + n - 1 }
+
+    fn signed_size(bands: ℕ) → ℕ { bands * 2 ^ 53 - 1 }
+
+    priv theorem signed_formula(m, n: ℕ, eq: m = n * 2 ^ 52): signed_count(m) = signed_size(n) {
+        have both := mul_add_distr(n, 2 ^ 52, 2 ^ 52);
+        rw(eq);
+        cong_fn(λ a => a - 1, both.symm.trans(cong_fn(λ b => n * b, twice.symm)))
+    }
+
+    theorem total_size: signed_count(magnitudes) = signed_size(973) {
+        signed_formula(magnitudes, 973, Refl())
+    }
+
+    fn encode(z: ℤ) → ℕ {
+        match z {
+            OfNat(n) => rank(n),
+            NegSucc(k) => rank(Succ(k)) - 1 + magnitudes,
+        }
+    }
+
+    fn decode(i: ℕ) → ℤ {
+        if i < magnitudes { OfNat(expand(i)) } else { -OfNat(expand(Succ(i - magnitudes))) }
+    }
+
+    priv theorem first(i: ℕ, h: i < magnitudes): decode(i) = OfNat(expand(i)) {
+        if t: i < magnitudes { Refl() } else { false_elim(t(h)) }
+    }
+
+    priv theorem last(i: ℕ, h: ¬(i < magnitudes)): decode(i) = -OfNat(expand(Succ(i - magnitudes))) {
+        if t: i < magnitudes { false_elim(h(t)) } else { Refl() }
+    }
+
+    priv theorem place(m, a: ℕ, pos: 0 < a, bound: a < m):
+        (a - 1 + m < signed_count(m)) ∧ ¬(a - 1 + m < m) ∧ Succ(a - 1 + m - m) = a
+    {
+        rw(signed_count);
+        ⟨by omega, λ bad => lt_irrefl(m, by omega), by omega⟩
+    }
+
+    priv theorem slot(m, i: ℕ, lo: ¬(i < m), hi: i < signed_count(m)): Succ(i - m) < m ∧ i - m + m = i {
+        rw(signed_count) in hi;
+        ⟨by omega, by omega⟩
+    }
+
+    priv theorem index_in_range(m, i: ℕ, pos: 0 < m, h: i < m): i < signed_count(m) { rw(signed_count); by omega }
+
+    priv theorem bound_zero(i: ℕ, h: i <= 0): i = 0 { by omega }
+
+    priv theorem previous(i, q: ℕ, h: i = Succ(q)): i - 1 = q { by omega }
+
+    theorem recover(z: ℤ, h: Fits(z.nat_abs())): encode(z) < signed_count(magnitudes) ∧ decode(encode(z)) = z {
+        match z {
+            OfNat(n) => {
+                have ⟨lt, eq⟩ := magnitude_index(n, h);
+                ⟨index_in_range(magnitudes, rank(n), origin.right.right, lt),
+                    first(rank(n), lt).trans(cong_fn(OfNat, eq))⟩
+            },
+            NegSucc(k) => {
+                have ⟨lt, eq⟩ := magnitude_index(Succ(k), h);
+                have pos: 0 < rank(Succ(k)) := lt_of_not_le(0, _, λ le => {
+                    have z := bound_zero(rank(Succ(k)), le);
+                    rw(z, origin.right.left) in eq;
+                    zero_ne_succ(k, eq)
+                });
+                have ⟨bound, end, step⟩ := place(magnitudes, rank(Succ(k)), pos, lt);
+                have value := cong_fn(λ n => -OfNat(n), cong_fn(expand, step).trans(eq));
+                ⟨bound, last(rank(Succ(k)) - 1 + magnitudes, end).trans(value)⟩
+            },
+        }
+    }
+
+    priv theorem negative_item(n, q: ℕ, h: Fits(n), ord: rank(n) = Succ(q)):
+        Fits((-OfNat(n)).nat_abs()) ∧ encode(-OfNat(n)) = q + magnitudes
+    {
+        match n {
+            Zero => false_elim(zero_ne_succ(q, origin.left.symm.trans(ord))),
+            Succ(k) => {
+                have back := previous(rank(Succ(k)), q, ord);
+                have eq := cong_fn(λ a => a + magnitudes, back);
+                ⟨h, eq⟩
+            },
+        }
+    }
+
+    theorem select_index(i: ℕ, h: i < signed_count(magnitudes)): Fits(decode(i).nat_abs()) ∧ encode(decode(i)) = i {
+        if lt: i < magnitudes {
+            indexed_magnitude(i, lt)
+        } else {
+            have ⟨bound, eq⟩ := slot(magnitudes, i, lt, h);
+            have ⟨fits, ord⟩ := indexed_magnitude(_, bound);
+            have ⟨ok, index⟩ := negative_item(_, _, fits, ord);
+            ⟨ok, index.trans(eq)⟩
+        }
+    }
+
+    // For every state and host, the indices below 973 * 2^53 - 1 enumerate
+    // exactly the BigInts that round-trip unchanged, each once.
+    theorem count<X>(
+        vm: Calls<CreationHeap<X>>, realms: Realms<CreationHeap<X>>, symbol: ℕ, p: NumericText::Policy,
+        s: CreationHeap<X>,
+    ):
+        (∀ i: ℕ, i < signed_size(973)
+            → round_trip(vm, realms, symbol, p, decode(i)).run(s) = (Ok(decode(i)), s) ∧ encode(decode(i)) = i)
+            ∧ ∀ z: ℤ, round_trip(vm, realms, symbol, p, z).run(s) = (Ok(z), s)
+                → encode(z) < signed_size(973) ∧ decode(encode(z)) = z
+    {
+        rw(-total_size);
+        ⟨
+            λ i h => {
+                have ⟨fit, eq⟩ := select_index(i, h);
+                ⟨bit_criterion(vm, realms, symbol, p, decode(i), s).mpr(fit), eq⟩
+            },
+            λ z h => recover(z, bit_criterion(vm, realms, symbol, p, z, s).mp(h)),
+        ⟩
+    }
+}

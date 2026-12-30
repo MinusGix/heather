@@ -1,4 +1,4 @@
-"""Reconstruct new-object steps from ESMeta, including inline branch joins."""
+"""Reconstruct constructor steps from ESMeta, including inline branch joins."""
 from object_tree import access, condition, expression
 from structured import block, require, unwrap, variable
 
@@ -12,6 +12,8 @@ def simple(node):
         ref = data["ref"]
         target = access(ref) if "Access" in ref else f"_{variable(ref)}_"
         return f"Set {target} to {expression(data['expr'])}."
+    if kind == "ThrowStep":
+        return f"Throw a *{data['name']}* exception."
     if kind == "ReturnStep":
         return f"Return {expression(data['expr'])}."
     raise ValueError(f"unsupported constructor statement {kind}")
