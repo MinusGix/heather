@@ -16,6 +16,7 @@ def main():
     cli.add_argument("compcert", type=Path, help="configured and built with -clightgen")
     cli.add_argument("--zlib", type=Path, help="also check compressBound_z and its caller in zlib 1.3.2")
     cli.add_argument("--coqchk", action="store_true", help="recheck the .vo files and their dependencies")
+    cli.add_argument("--cn", action="store_true", help="also verify copy_bytes with CN and compare the two exports")
     opt = cli.parse_args()
     cc = opt.compcert.resolve()
     load = []
@@ -32,6 +33,9 @@ def main():
 
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
+        if opt.cn:
+            from cn_copy import verify
+            targets["Unchanged"] = verify(targets["Copy"], tmp)
         for proof, source in targets.items():
             print(proof, source, flush=True)
             generated = source.with_suffix(".v").name
