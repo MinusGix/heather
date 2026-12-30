@@ -22,7 +22,7 @@ def decoded(units):
 
 
 def literal(units):
-    return "[" + ", ".join(f"literal({hex(n)})" for n in units) + "]"
+    return "[" + ", ".join(map(utf16.unit, units)) + "]"
 
 
 @dataclass(frozen=True)

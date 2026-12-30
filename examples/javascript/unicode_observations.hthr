@@ -66,6 +66,12 @@ namespace UnicodeTrace {
 
     fn literal(n: ℕ, fits: ∥n < 65536∥ := by omega) → CodeUnit { CodeUnit::literal(n, fits) }
 
+    // Small literals occur many times in generated traces. Reduce a
+    // comparison on the small operand instead of constructing 65535 - n.
+    fn bounded(n: ℕ, test: Nat::le_bool(Succ(n), 65536) = true) → CodeUnit {
+        CodeUnit::literal(n, le_of_leb(test))
+    }
+
     theorem before(
         x: CodeUnit,
         small: x.value < 0xd800,

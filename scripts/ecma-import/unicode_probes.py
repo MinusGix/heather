@@ -9,6 +9,11 @@ def numbers(values):
     return "[" + ", ".join(map(hex, values)) + "]"
 
 
+def unit(n):
+    # Comparing upwards from zero is cheaper for small code units.
+    return f"bounded({hex(n)}, Refl())" if n < 0x8000 else f"literal({hex(n)})"
+
+
 def observation(row):
     if type(row) is not list or len(row) != 3:
         raise ValueError("expected well, code points, repaired units")
@@ -28,7 +33,7 @@ class Case:
         return {"units": self.units, "web": self.web}
 
     def term(self):
-        data = ", ".join(f"literal({hex(u)})" for u in self.units)
+        data = ", ".join(map(unit, self.units))
         return ("web" if self.web else "observe") + f"([{data}])"
 
 
@@ -103,8 +108,10 @@ def certificate(case):
     for tag, x, y, cp in steps(case.units):
         if tag == "pair":
             args = f"block_{x:x}, literal({hex(y)}), {hex(y - 0xdc00)}, {hex(cp)}, by omega, Refl(), by omega"
+        elif x < 0x8000:
+            args = f"{unit(x)}, le_of_leb(Refl())"
         else:
-            args = f"literal({hex(x)}), by omega" + (", by omega" if tag in ("high", "low") else "")
+            args = f"{unit(x)}, by omega" + (", by omega" if tag in ("high", "low") else "")
         yield f"{indent}{tag}({args},"
         depth += 1
         indent += "    "
