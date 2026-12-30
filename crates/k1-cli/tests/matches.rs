@@ -82,3 +82,22 @@ fn a_long_proof_can_have_any_number_of_names() {
     let (ok, text) = check("many_names", &[source]).remove(0);
     assert!(ok, "{text}");
 }
+
+#[test]
+fn match_keeps_setoid_relation_intact() {
+    // [[match-computes-the-goal-too-far]]: `match k` keeps `≈` intact instead of unfolding Matrix/Rat setoid.
+    let goals = "import std::linear;\n\
+        theorem by_match<K: Semiring>(A: Matrix<K, 2, 2>, k: ℕ): A ^ k ≈ A ^ k {\n\
+            match k { 0 => ?a, j + 1 => ?b }\n\
+        }\n".to_owned();
+    let (ok, text) = check("match_setoid_goal", &[goals]).remove(0);
+    assert!(!ok && text.contains("goal: A ^ 0 ≈ A ^ 0") && text.contains("≈ A ^"), "{text}");
+
+    let rat = "import std::num::rat;\n\
+        theorem rat_pow(x: Rat, k: ℕ): x ^ k ≈ x ^ k {\n\
+            match k { 0 => ?a, j + 1 => ?b }\n\
+        }\n".to_owned();
+    let (ok, text) = check("match_rat_goal", &[rat]).remove(0);
+    assert!(!ok && text.contains("goal: x ^ 0 ≈ x ^ 0") && !text.contains("cross("), "{text}");
+}
+

@@ -86,10 +86,19 @@ impl Elab<'_, '_> {
         if !self.has_ring() { return Ok(None) }
         // In the arm of a match, the goal is still to be read at the pattern.
         let expected = self.a.beta(expected)?;
-        let Some((relation, left, right)) = self.sides(expected)? else { return Ok(None) };
         // Another argument or the goal may still fill in the rest.
         if self.a.unsolved(expected)? > 0 { return Err(err(crate::solve::OPEN)) }
-        let Some(mut r) = self.reader(relation)? else { return Ok(None) };
+        let mut goal = expected;
+        let (mut r, left, right) = loop {
+            if let Some((relation, left, right)) = self.sides(goal)?
+                && let Some(r) = self.reader(relation)?
+            {
+                break (r, left, right);
+            }
+            let next = self.a.whnf(self.module, goal, d)?;
+            if next == goal { return Ok(None) }
+            goal = next;
+        };
         let failed = match self.ring_proof(&mut r, left, right, args, d)? {
             Ok(proof) => return Ok(Some(proof)),
             Err(e) => e,

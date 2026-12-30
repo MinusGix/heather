@@ -13,11 +13,7 @@ theorem Matrix::pow_fixed<K: Semiring>(
 ): A ^ k * x ≈ x {
     match k {
         0 => Matrix::identity_apply(x),
-        k + 1 with (before) => {
-            // workaround: [[match-computes-the-goal-too-far]]. It should be the two lines inside.
-            have next: A ^ k * A * x ≈ x := { rw(Matrix::apply_apply(A ^ k, A, x), stays); before };
-            next
-        },
+        k + 1 with (before) => { rw(Matrix::apply_apply(A ^ k, A, x), stays); before },
     }
 }
 

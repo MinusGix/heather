@@ -968,22 +968,29 @@ impl<'a> Elab<'a, '_> {
                     let x = self.a.shorter(x, y)?;
                     return self.a.put(Refl(a, x));
                 }
-                if !open && !self.arms.is_empty() && self.tried(|el| el.equate(x, y))?.is_err() {
-                    let (next, steps) = self.arm_steps(t, d)?;
-                    if !steps.is_empty() && let Id(a, x, y) = self.a.get(next) && self.tried(|el| el.equate(x, y))?.is_ok() {
-                        let same = self.a.put(Refl(a, x))?;
-                        return self.step_back(same, &steps)
+                let finish_refl = |el: &mut Self, scope: Vec<E>| -> Result<E> {
+                    let open = el.a.unsolved(x)? + el.a.unsolved(y)? != 0;
+                    if !open && !el.arms.is_empty() && el.tried(|el| el.equate(x, y))?.is_err() {
+                        let (next, steps) = el.arm_steps(t, d)?;
+                        if !steps.is_empty() && let Id(a, x, y) = el.a.get(next) && el.tried(|el| el.equate(x, y))?.is_ok() {
+                            let same = el.a.put(Refl(a, x))?;
+                            return el.step_back(same, &steps)
+                        }
                     }
+                    let compared = if open { el.match_sides(scope, x, y) } else if el.module.explaining { el.equate(x, y) } else { Ok(()) };
+                    if compared.is_err_and(|e| e.message == "type mismatch") {
+                        return Err(el.unequal("Refl()", t, x, y, d));
+                    }
+                    // K1 decides endpoint conversion, including transparent global unfolding.
+                    // Either end will do. The other may be a long computation, which K1
+                    // would then have to compare with itself.
+                    let x = el.a.shorter(x, y)?;
+                    el.a.put(Refl(a, x))
+                };
+                if open && !self.unfilled.is_empty() {
+                    return self.with_filled(&[x, y], |el| finish_refl(el, scope));
                 }
-                let compared = if open { self.match_sides(scope, x, y) } else if self.module.explaining { self.equate(x, y) } else { Ok(()) };
-                if compared.is_err_and(|e| e.message == "type mismatch") {
-                    return Err(self.unequal("Refl()", t, x, y, d));
-                }
-                // K1 decides endpoint conversion, including transparent global unfolding.
-                // Either end will do. The other may be a long computation, which K1
-                // would then have to compare with itself.
-                let x = self.a.shorter(x, y)?;
-                return self.a.put(Refl(a, x));
+                return finish_refl(self, scope);
             }
             X::Call(h, args) if let [x] = &args[..] && self.packs(*h) => {
                 let goal = self.a.whnf(self.module, t, d)?;

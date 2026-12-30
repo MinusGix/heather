@@ -327,19 +327,12 @@ impl Elab<'_, '_> {
             if selected[0].columns.first().is_some_and(|c| c.0 == pos) { break }
         }
         let first = &selected[0];
-        // Keep arithmetic heads intact for the tactic's own reducer.
-        let goal = if matches!(self.ast[matrix.arms[first.arm].kind.body].kind, X::By(_)) {
-            goal
-        } else {
-            // A name for a `∀` or a `∧`, as `Deriv(d, f, p)`, says more than what it stands for.
-            let written = self.a.beta(goal)?;
-            let shape = self.a.whnf(self.module, goal, d)?;
-            // Also `(out: A, errors: B)` more than `A × B`.
-            let named = self.a.part_names(self.module, written)?.is_some()
-                || matches!(self.a.get(shape), Pi(..) | Sigma(..)) && matches!(self.a.head_of(written), Global(id, _) if self.module.names_type(id));
-            // And `a <= b` more than a field of what `<=` is defined by.
-            if named || matches!(self.a.head_of(shape), Fst(_) | Snd(_)) { written } else { shape }
-        };
+        // Reduce only beta and head eliminators from splitting, without
+        // unfolding named definitions or class observations such as `≈` / `<=`.
+        let mut goal = self.a.beta(goal)?;
+        while let Some(next) = self.a.plain_step(self.module, goal, d)? {
+            goal = self.a.beta(next)?;
+        }
         // Test only what the first surviving row needs. Rows without
         // a test at this position fall through into every child, in order.
         if let Some(&(pos, _)) = first.columns.first() {
