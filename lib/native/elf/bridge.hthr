@@ -25,6 +25,7 @@ import native::object::format;
 import native::object::format::{ Elf::read };
 import native::object::write;
 import native::executable::format;
+import native::elf::note;
 import native::elf::parse;
 
 namespace Elf {
@@ -599,11 +600,29 @@ namespace Elf {
                             have eq: kind_of(n) = Some(Kind::rela) := { rw(kind_of, h1, h2, h3, h4); Refl() };
                             false_elim(impossible_ft(cong_fn(kind_is_nobits, Option::some_inj(eq.symm.trans(h)))))
                         },
-                        false => match h5: Nat::eq_bool(n, SHT_NOBITS) {
-                            true => same_sound(h5),
-                            false => {
-                                have eq: kind_of(n) = None := { rw(kind_of, h1, h2, h3, h4, h5); Refl() };
-                                Option::none_ne_some(eq.symm.trans(h))
+                        false => match h5: Nat::eq_bool(n, SHT_NOTE) {
+                            true => {
+                                have eq: kind_of(n) = Some(Kind::note) := { rw(kind_of, h1, h2, h3, h4, h5); Refl() };
+                                false_elim(impossible_ft(cong_fn(kind_is_nobits, Option::some_inj(eq.symm.trans(h)))))
+                            },
+                            false => match h6: Nat::eq_bool(n, SHT_NOBITS) {
+                                true => same_sound(h6),
+                                false => match h7: Nat::eq_bool(n, SHT_X86_64_UNWIND) {
+                                    true => {
+                                        have eq: kind_of(n) = Some(Kind::unwind) := {
+                                            rw(kind_of, h1, h2, h3, h4, h5, h6, h7);
+                                            Refl()
+                                        };
+                                        false_elim(impossible_ft(cong_fn(kind_is_nobits, Option::some_inj(eq.symm.trans(h)))))
+                                    },
+                                    false => {
+                                        have eq: kind_of(n) = None := {
+                                            rw(kind_of, h1, h2, h3, h4, h5, h6, h7);
+                                            Refl()
+                                        };
+                                        Option::none_ne_some(eq.symm.trans(h))
+                                    },
+                                },
                             },
                         },
                     },
@@ -643,6 +662,14 @@ namespace Elf {
                     or_true_r(_, _, leb_true(List::slice_some(file, sh_offset, sh_size, content, hs).left))
                 },
                 rela => {
+                    let ⟨content, hs, _⟩ := Option::bind_split(_, _, _, g.right);
+                    or_true_r(_, _, leb_true(List::slice_some(file, sh_offset, sh_size, content, hs).left))
+                },
+                note => {
+                    let ⟨content, hs, _⟩ := Option::bind_split(_, _, _, g.right);
+                    or_true_r(_, _, leb_true(List::slice_some(file, sh_offset, sh_size, content, hs).left))
+                },
+                unwind => {
                     let ⟨content, hs, _⟩ := Option::bind_split(_, _, _, g.right);
                     or_true_r(_, _, leb_true(List::slice_some(file, sh_offset, sh_size, content, hs).left))
                 },
@@ -2288,5 +2315,1056 @@ namespace Elf {
         ∃ raw: Elf::Raw::RawElf, Elf::Raw::parse_elf(file) = Some(raw) ∧ PieStartable::program(file, raw) = Some(w.pie_program(relas)) ∧ raw.is_shared_or_pie() = true ∧ raw.has_nx_stack() = true ∧ raw.wx_clean() = true
     {
         read_pie_program_implies_raw(file, w.pie_program(relas), pie_reads(w, relas, file, h))
+    }
+
+    // ## Part 5: Passthrough extra sections & page-0 `PT_NOTE` (`parse_elf` & `parse_elf_deep`)
+
+    namespace NotedStartable {
+        fn program(file: List<u8>, raw: Elf::Raw::RawElf) → Option<Elf::NotedProgram> {
+            let hdr <- Startable::header(file, raw.header);
+            let rows := raw.phdrs.map(Elf::Raw::phdr_row);
+            let rows <- after_stack(rows);
+            let split <- split_optional_note(rows);
+            let segments <- read_segments(file, split.snd)(0);
+            let notes <- read_optional_notes(file, split.fst, split.snd);
+            <- Option::guard(entry_in_segments(hdr.fst, segments));
+            Some(NotedProgram::mk(Program::mk(hdr.fst, segments), notes))
+        }
+    }
+
+    namespace NotedPieStartable {
+        fn program(file: List<u8>, raw: Elf::Raw::RawElf) → Option<Elf::NotedPieProgram> {
+            let hdr <- PieStartable::header(file, raw.header);
+            let rows := raw.phdrs.map(Elf::Raw::phdr_row);
+            let rows <- after_stack(rows);
+            let dyn_split <- split_dynamic(rows);
+            let note_split <- split_optional_note(dyn_split.snd);
+            let segments <- read_pie_segments(file, note_split.snd)(0);
+            let dynamic <- read_dynamic(file, dyn_split.fst, note_split.snd, segments);
+            let notes <- read_optional_notes(file, note_split.fst, note_split.snd);
+            <- Option::guard(entry_in_segments(hdr.fst, segments));
+            Some(NotedPieProgram::mk(PieProgram::mk(hdr.fst, segments, dynamic), notes))
+        }
+    }
+
+    theorem mem_drop<A>(xs: List<A>): (n: ℕ) → (x: A) → x ∈ xs.drop(n) → x ∈ xs {
+        match xs {
+            [] => λ n x h => match n generalizing (h) {
+                0 => h,
+                _ + 1 => h,
+            },
+            [a, ..as_] with (ih) => λ n x h => match n generalizing (h) {
+                0 => h,
+                k + 1 => Inr(ih(k, x, h)),
+            },
+        }
+    }
+
+    theorem read_extra_section_fields(
+        file, shstrtab: List<u8>, row: Bytes::Row(section_widths), e: ExtraSection,
+        h: read_extra_section(file, shstrtab, row) = Some(e),
+    ):
+        let s := Elf::Raw::shdr_of_row(row);
+        s.sh_type = e.kind
+            ∧ s.sh_flags = e.flags
+            ∧ s.sh_addralign = e.align
+            ∧ s.sh_entsize = e.entsize
+            ∧ file.slice(s.sh_offset, s.sh_size) = Some(e.bytes)
+    {
+        let (name_off, kind, flags, addr, at_, size, link, info, align, entsize, _) := row;
+        let g1 := Option::bind_guard_some(_, _, e, h);
+        let ⟨name, _, h2⟩ := Option::bind_split(_, _, _, g1.right);
+        let g2 := Option::bind_guard_some(_, _, e, h2);
+        let ⟨bytes, h_sl, h_eq⟩ := Option::bind_split(_, _, _, g2.right);
+        have eq_e: ExtraSection::mk(name, kind, flags, align, entsize, bytes) = e := Option::some_inj(h_eq);
+        rw(-eq_e, Elf::Raw::shdr_of_row);
+        ⟨Refl(), Refl(), Refl(), Refl(), h_sl⟩
+    }
+
+    theorem read_extra_section_rows_mem(file, shstrtab: List<u8>, rows: List<Bytes::Row(section_widths)>):
+        (es: List<ExtraSection>)
+            → read_extra_section_rows(file, shstrtab, rows) = Some(es)
+            → ∀ e ∈ es, ∃ row ∈ rows, read_extra_section(file, shstrtab, row) = Some(e)
+    {
+        match rows {
+            [] => λ es h e mem => {
+                have eq: [] = es := Option::some_inj(h);
+                rw(-eq) in mem;
+                match mem {}
+            },
+            [row, ..rest] with (ih) => λ es h e mem => {
+                let ⟨e0, he0, h1⟩ := Option::bind_split(_, _, _, h);
+                let ⟨es', hes', h_eq⟩ := Option::bind_split(_, _, _, h1);
+                have eq: [e0, ..es'] = es := Option::some_inj(h_eq);
+                rw(-eq) in mem;
+                match mem {
+                    Inl(eq0) => ⟨row, Inl(Refl()), { rw(eq0); he0 }⟩,
+                    Inr(later) => {
+                        let ⟨r, hr, h_read⟩ := ih(es', hes', e, later);
+                        ⟨r, Inr(hr), h_read⟩
+                    },
+                }
+            },
+        }
+    }
+
+    theorem read_extra_sections_shdr_mem(
+        file: List<u8>, raw: Elf::Raw::RawElf, obj: Elf::Object, extras: List<ExtraSection>,
+        h_raw: Elf::Raw::parse_elf(file) = Some(raw),
+        h_obj: Linkable::object(file, raw) = Some(obj),
+        h_ex: read_extra_sections(file) = Some(extras),
+    ):
+        ∀ e ∈ extras,
+        ∃ s ∈ raw.shdrs,
+        s.sh_type = e.kind
+            ∧ s.sh_flags = e.flags
+            ∧ s.sh_addralign = e.align
+            ∧ s.sh_entsize = e.entsize
+            ∧ file.slice(s.sh_offset, s.sh_size) = Some(e.bytes)
+    {
+        let ⟨hdr, h_ph, h_after_ph⟩ := Option::bind_split(Elf::Raw::parse_header(file), _, _, h_raw);
+        let ⟨phdrs, _, h_after_phd⟩ := Option::bind_split(Elf::Raw::parse_phdrs(file, hdr), _, _, h_after_ph);
+        let ⟨shdrs, h_shdrs, h_raw_eq⟩ := Option::bind_split(Elf::Raw::parse_shdrs(file, hdr), _, _, h_after_phd);
+        have raw_eq: Elf::Raw::RawElf::mk(hdr, phdrs, shdrs) = raw := Option::some_inj(h_raw_eq);
+        rw(-raw_eq) in h_obj;
+        let ⟨eh, h_lh, _⟩ := Option::bind_split(Linkable::header(file, hdr), _, _, h_obj);
+        have lf := linkable_header_fields(file, hdr, eh, h_lh);
+        have h_shent64: hdr.e_shentsize = SHDR_SIZE :=
+            lf.right.right.right.right.right.right.right.right.right.right.left;
+        have eh_eq: eh = Header::mk(hdr.e_shoff, hdr.e_shnum, hdr.e_shstrndx) :=
+            lf.right.right.right.right.right.right.right.right.right.right.right;
+        let ⟨p, h_row, h_hor⟩ := Option::bind_split(Bytes::read_row(Elf::Raw::header_widths)(file), _, _, h_ph);
+        have h_col: Bytes::read_row(header_widths)(file) = Some((collapse_header_row(p.fst), p.snd)) := {
+            rw(read_header_row_eq(file), h_row);
+            Refl()
+        };
+        have h_pad := read_raw_header_pad(file, p.fst, p.snd, h_row);
+        have h_heq: header_of(collapse_header_row(p.fst)) = Some(Header::mk(hdr.e_shoff, hdr.e_shnum, hdr.e_shstrndx)) :=
+            header_of_eq_linkable_when_raw(file, p.fst, hdr, h_hor, h_pad).trans(h_lh).trans(cong_fn(Some<Header>, eh_eq));
+        have ex1 := Bytes::bind_some(_, _, _, h_col).symm.trans(h_ex);
+        have ex2 := Bytes::bind_some(_, _, _, h_heq).symm.trans(ex1);
+        let g_room := Option::bind_guard_some(_, _, extras, ex2);
+        let ⟨all_rows, h_all, h_after_all⟩ := Option::bind_split(_, _, _, g_room.right);
+        let ⟨rows, h_az, h_after_az⟩ := Option::bind_split(_, _, _, h_after_all);
+        let ⟨parts, _, h_after_parts⟩ := Option::bind_split(_, _, _, h_after_az);
+        let ⟨names, _, h_after_names⟩ := Option::bind_split(_, _, _, h_after_parts);
+        let g_ge8 := Option::bind_guard_some(_, _, extras, h_after_names);
+        have h_erows: read_extra_section_rows(file, names, rows.drop(8)) = Some(extras) := g_ge8.right;
+        have shdrs_eq: shdrs = all_rows.map(Elf::Raw::shdr_of_row) := match h_shnum: hdr.e_shnum {
+            0 => {
+                have h_s0 := parse_shdrs_zero(file, hdr, h_shnum);
+                have s_nil: [] = shdrs := Option::some_inj(h_s0.symm.trans(h_shdrs));
+                have a_nil: [] = all_rows := Option::some_inj(h_all);
+                rw(-s_nil, -a_nil);
+                Refl()
+            },
+            k + 1 => {
+                have h_sk := parse_shdrs_succ(file, hdr, k, h_shnum);
+                rw(h_sk) in h_shdrs;
+                let gs1 := Option::bind_guard_some(_, _, shdrs, h_shdrs);
+                let ⟨srows, h_srows, h_after_sr⟩ := Option::bind_split(_, _, _, gs1.right);
+                let gs2 := Option::bind_guard_some(_, _, shdrs, h_after_sr);
+                have s_map: srows.map(Elf::Raw::shdr_of_row) = shdrs := Option::some_inj(gs2.right);
+                rw(h_shent64) in h_srows;
+                rw(read_strided_rows_zero(section_widths, Succ(k))(file.drop(hdr.e_shoff))) in h_srows;
+                have rows_same: srows = all_rows := Option::some_inj(h_srows.symm.trans(h_all));
+                s_map.symm.trans(cong_fn(λ (rs: List<Bytes::Row(section_widths)>) => rs.map(Elf::Raw::shdr_of_row), rows_same))
+            },
+        };
+        have rows_sub: ∀ r ∈ rows, r ∈ all_rows := match h_al: all_rows {
+            [] => { rw(h_al) in h_az; Option::none_ne_some(h_az) },
+            [r0, ..more] => {
+                rw(h_al) in h_az;
+                let gz := Option::bind_guard_some(_, _, rows, h_az);
+                have eq_m: more = rows := Option::some_inj(gz.right);
+                λ r mem => { rw(-eq_m) in mem; Inr(mem) }
+            },
+        };
+        λ e mem_e => {
+            let ⟨row, h_drop, h_read⟩ := read_extra_section_rows_mem(file, names, rows.drop(8))(extras, h_erows, e, mem_e);
+            have mem_rows: row ∈ rows := mem_drop(rows)(8, row, h_drop);
+            have mem_all: row ∈ all_rows := rows_sub(row, mem_rows);
+            have mem_shdrs: Elf::Raw::shdr_of_row(row) ∈ raw.shdrs := {
+                rw(-raw_eq, shdrs_eq);
+                Mem::map.mpr(⟨row, mem_all, Refl()⟩)
+            };
+            ⟨Elf::Raw::shdr_of_row(row), mem_shdrs, read_extra_section_fields(file, names, row, e, h_read)⟩
+        }
+    }
+
+    // Any `SHT_NOTE` section header whose file slice carries `Elf::Note::write_notes(4, ns)`
+    // parses cleanly through `Elf::Raw::parse_note_section` to exact `ns`.
+    theorem extra_note_section_parse_note_section(
+        file: List<u8>, s: Elf::Raw::Shdr, ns: List<Note>,
+        h_ty: s.sh_type = SHT_NOTE, h_al: s.sh_addralign = 4,
+        h_sl: file.slice(s.sh_offset, s.sh_size) = Some(Elf::Note::write_notes(4, ns)),
+        h_fit: Elf::Note::all_fit(ns) = true,
+    ): Elf::Raw::parse_note_section(file, s) = Some(ns) {
+        rw(Elf::Raw::parse_note_section, Elf::Raw::parse_note_region, h_ty, h_al, h_sl);
+        Elf::Note::read_write_notes(4, ns, h_fit)
+    }
+
+    // Every multi-section object with passthrough extra sections emitted by
+    // `Elf::write_object_with_extras` parses cleanly through `Elf::Raw::parse_elf`, satisfies
+    // `Linkable::object`, is relocatable, and exposes every extra section in `raw.shdrs`.
+    theorem object_with_extras_parse_elf(
+        spec: ExtendedSpec, extras: List<ExtraSection>, file: List<u8>,
+        h: Elf::write_object_with_extras(spec, extras) = Some(file),
+    ):
+        ∃ raw: Elf::Raw::RawElf,
+        Elf::Raw::parse_elf(file) = Some(raw)
+            ∧ Linkable::object(file, raw) = Some(extended_object_with_extras(spec, extras))
+            ∧ raw.is_relocatable() = true
+            ∧ (∀ e ∈ extras,
+                ∃ s ∈ raw.shdrs,
+                s.sh_type = e.kind
+                    ∧ s.sh_flags = e.flags
+                    ∧ s.sh_addralign = e.align
+                    ∧ s.sh_entsize = e.entsize
+                    ∧ file.slice(s.sh_offset, s.sh_size) = Some(e.bytes))
+    {
+        have both_r := object_with_extras_reads(spec, extras, file, h);
+        let ⟨raw, h_raw, h_obj, is_rel⟩ := read_implies_raw(file, extended_object_with_extras(spec, extras), both_r.left);
+        ⟨raw, h_raw, h_obj, is_rel, read_extra_sections_shdr_mem(file, raw, extended_object_with_extras(spec, extras), extras, h_raw, h_obj, both_r.right)⟩
+    }
+
+    // ### `Bytes::read_rows` prefix extension & Layer 2 deep segment lemmas
+
+    theorem read_le_append(w: ℕ):
+        (bs, extra: List<u8>)
+            → (v: ℕ)
+            → (rest: List<u8>)
+            → Bytes::read_le(w)(bs) = Some((v, rest))
+            → Bytes::read_le(w)(bs ++ extra) = Some((v, rest ++ extra))
+    {
+        match w {
+            0 => λ bs extra v rest h => {
+                have eq: (0, bs) = (v, rest) := Option::some_inj(h);
+                have ev: 0 = v := cong_fn(λ (p: ℕ × List<u8>) => p.fst, eq);
+                have er: bs = rest := cong_fn(λ (p: ℕ × List<u8>) => p.snd, eq);
+                rw(-ev, -er);
+                Refl()
+            },
+            k + 1 with (ih) => λ bs extra v rest h => match bs generalizing (h) {
+                [] => Option::none_ne_some(h),
+                [b, ..tail] => {
+                    let ⟨x, h_tail, h_some⟩ := Option::bind_split(_, _, _, h);
+                    have eq: (x.fst * 256 + b.to_nat(), x.snd) = (v, rest) := Option::some_inj(h_some);
+                    have ev: x.fst * 256 + b.to_nat() = v := cong_fn(λ (p: ℕ × List<u8>) => p.fst, eq);
+                    have er: x.snd = rest := cong_fn(λ (p: ℕ × List<u8>) => p.snd, eq);
+                    have step := ih(tail, extra, x.fst, x.snd, match x {
+                        (_, _) => h_tail,
+                    });
+                    have bind_step: Option::bind(Bytes::read_le(k)(tail ++ extra), λ p => Some((p.fst * 256 + b.to_nat(), p.snd))) = Some((x.fst * 256 + b.to_nat(), x.snd ++ extra)) :=
+                        Bytes::bind_some(_, _, _, step);
+                    rw(ev, er) in bind_step;
+                    bind_step
+                },
+            },
+        }
+    }
+
+    theorem read_row_append(widths: List<ℕ>):
+        (bs, extra: List<u8>)
+            → (row: Bytes::Row(widths))
+            → (rest: List<u8>)
+            → Bytes::read_row(widths)(bs) = Some((row, rest))
+            → Bytes::read_row(widths)(bs ++ extra) = Some((row, rest ++ extra))
+    {
+        match widths {
+            [] => λ bs extra row rest h => {
+                have eq: ((), bs) = (row, rest) := Option::some_inj(h);
+                have erow: () = row := cong_fn(λ (p: Unit × List<u8>) => p.fst, eq);
+                have er: bs = rest := cong_fn(λ (p: Unit × List<u8>) => p.snd, eq);
+                rw(-erow, -er);
+                Refl()
+            },
+            [w, ..ws] with (ih) => λ bs extra row rest h => {
+                let ⟨a, ha, k1⟩ := Option::bind_split(_, _, _, h);
+                let ⟨b, hb, k2⟩ := Option::bind_split(_, _, _, k1);
+                have eq: ((a.fst, b.fst), b.snd) = (row, rest) := Option::some_inj(k2);
+                have erow: (a.fst, b.fst) = row := cong_fn(λ (p: Bytes::Row([w, ..ws]) × List<u8>) => p.fst, eq);
+                have er: b.snd = rest := cong_fn(λ (p: Bytes::Row([w, ..ws]) × List<u8>) => p.snd, eq);
+                have ha' := read_le_append(w)(bs, extra, a.fst, a.snd, match a {
+                    (_, _) => ha,
+                });
+                have hb' := ih(a.snd, extra, b.fst, b.snd, match b {
+                    (_, _) => hb,
+                });
+                have step: Bytes::read_row([w, ..ws])(bs ++ extra) = Some(((a.fst, b.fst), b.snd ++ extra)) :=
+                    Bytes::bind_some(_, _, _, ha').trans(Bytes::bind_some(_, _, _, hb'));
+                rw(erow, er) in step;
+                step
+            },
+        }
+    }
+
+    theorem read_rows_append(widths: List<ℕ>, count: ℕ):
+        (bs, extra: List<u8>)
+            → (rows: List<Bytes::Row(widths)>)
+            → Bytes::read_rows(widths, count)(bs) = Some(rows)
+            → Bytes::read_rows(widths, count)(bs ++ extra) = Some(rows)
+    {
+        match count {
+            0 => λ _ _ _ h => h,
+            k + 1 with (ih) => λ bs extra rows h => {
+                let ⟨x, hx, k1⟩ := Option::bind_split(_, _, _, h);
+                let ⟨rest, hrest, k2⟩ := Option::bind_split(_, _, _, k1);
+                have eq: [x.fst, ..rest] = rows := Option::some_inj(k2);
+                have hx' := read_row_append(widths)(bs, extra, x.fst, x.snd, match x {
+                    (_, _) => hx,
+                });
+                have hrest' := ih(x.snd, extra, rest, hrest);
+                have step: Bytes::read_rows(widths, Succ(k))(bs ++ extra) = Some([x.fst, ..rest]) :=
+                    Bytes::bind_some(_, _, _, hx').trans(Bytes::bind_some(_, _, _, hrest'));
+                rw(eq) in step;
+                step
+            },
+        }
+    }
+
+    theorem read_rows_from_slice(
+        widths: List<ℕ>, count: ℕ, file, bs: List<u8>, off, sz: ℕ, rows: List<Bytes::Row(widths)>,
+        h_sl: file.slice(off, sz) = Some(bs),
+        h_rows: Bytes::read_rows(widths, count)(bs) = Some(rows),
+    ): Bytes::read_rows(widths, count)(file.drop(off)) = Some(rows) {
+        have sl := List::slice_some(file, off, sz, bs, h_sl);
+        have split: bs ++ file.drop(off).drop(sz) = file.drop(off) := {
+            rw(sl.right);
+            take_append_drop(file.drop(off), sz)
+        };
+        eq_subst_r(λ (xs: List<u8>) => Bytes::read_rows(widths, count)(xs) = Some(rows), split, read_rows_append(widths, count)(bs, file.drop(off).drop(sz), rows, h_rows))
+    }
+
+    theorem pt_note_ne_load: Nat::eq_bool(PT_NOTE, PT_LOAD) = false { Refl() }
+
+    theorem pt_note_ne_null: Nat::eq_bool(PT_NOTE, Elf::Raw::PT_NULL) = false { Refl() }
+
+    theorem pt_note_ne_dynamic: Nat::eq_bool(PT_NOTE, Elf::Raw::PT_DYNAMIC) = false { Refl() }
+
+    theorem pt_gnu_stack_ne_dynamic: Nat::eq_bool(PT_GNU_STACK, Elf::Raw::PT_DYNAMIC) = false { Refl() }
+
+    theorem pt_gnu_stack_ne_note: Nat::eq_bool(PT_GNU_STACK, Elf::Raw::PT_NOTE) = false { Refl() }
+
+    theorem note_row_phdr_valid(
+        file: List<u8>, row: Bytes::Row(segment_widths), load_rows: List<Bytes::Row(segment_widths)>, notes: List<Note>,
+        h_type: Nat::eq_bool(row.fst, PT_NOTE) = true,
+        h_notes: read_optional_notes(file, Some(row), load_rows) = Some(notes),
+    ): Elf::Raw::phdr_valid(file.len(), Elf::Raw::phdr_of_row(row)) = true {
+        let (p_type, _, p_offset, _, _, p_filesz, _, _, _) := row;
+        let ⟨_, _, h1⟩ := Option::bind_split(_, _, _, h_notes);
+        let g := Option::bind_guard_some(_, _, notes, h1);
+        let ⟨note_bytes, h_slice, _⟩ := Option::bind_split(_, _, _, g.right);
+        have ty_eq: p_type = PT_NOTE := same_sound(h_type);
+        have fit_ok: Nat::le_bool(p_offset + p_filesz, file.len()) = true :=
+            leb_true(List::slice_some(file, p_offset, p_filesz, note_bytes, h_slice).left);
+        rw(Elf::Raw::phdr_valid, Elf::Raw::phdr_of_row, ty_eq, pt_note_ne_load, pt_note_ne_null);
+        or_true_r(_, _, fit_ok)
+    }
+
+    theorem parse_deep_segments_loads(file: List<u8>, phdrs: List<Elf::Raw::Phdr>):
+        (end: ℕ)
+            → (segs: List<Segment>)
+            → read_segments(file, phdrs.map(Elf::Raw::phdr_row))(end) = Some(segs)
+            → ∃ ds: List<Elf::Raw::DeepSegment>, Elf::Raw::map_opt(Elf::Raw::parse_deep_segment(file), phdrs) = Some(ds)
+    {
+        match phdrs {
+            [] => λ _ _ _ => ⟨[], Refl()⟩,
+            [p, ..ps] with (ih) => λ end segs h => {
+                let ⟨seg, h_seg, h_after⟩ := Option::bind_split(_, _, _, h);
+                let ⟨more, h_more, _⟩ := Option::bind_split(_, _, _, h_after);
+                let g1 := Option::bind_guard_some(_, _, seg, h_seg);
+                have b1 := Bool::and_true_split(g1.left);
+                have b0 := Bool::and_true_split(b1.left);
+                have p_ty: p.p_type = PT_LOAD := same_sound(b0.left);
+                have head_deep: Elf::Raw::parse_deep_segment(file, p) = Some(Elf::Raw::DeepSegment::Other) := {
+                    rw(Elf::Raw::parse_deep_segment, p_ty);
+                    Refl()
+                };
+                let ⟨ds, h_ds⟩ := ih(seg.address + seg.content.len(), more, h_more);
+                ⟨[Elf::Raw::DeepSegment::Other, ..ds], Bytes::bind_some(_, _, _, head_deep).trans(Bytes::bind_some(_, _, _, h_ds))⟩
+            },
+        }
+    }
+
+    theorem parse_deep_segments_pie_loads(file: List<u8>, phdrs: List<Elf::Raw::Phdr>):
+        (end: ℕ)
+            → (segs: List<Segment>)
+            → read_pie_segments(file, phdrs.map(Elf::Raw::phdr_row))(end) = Some(segs)
+            → ∃ ds: List<Elf::Raw::DeepSegment>, Elf::Raw::map_opt(Elf::Raw::parse_deep_segment(file), phdrs) = Some(ds)
+    {
+        match phdrs {
+            [] => λ _ _ _ => ⟨[], Refl()⟩,
+            [p, ..ps] with (ih) => λ end segs h => {
+                let ⟨seg, h_seg, h_after⟩ := Option::bind_split(_, _, _, h);
+                let ⟨more, h_more, _⟩ := Option::bind_split(_, _, _, h_after);
+                let g1 := Option::bind_guard_some(_, _, seg, h_seg);
+                have b1 := Bool::and_true_split(g1.left);
+                have b0 := Bool::and_true_split(b1.left);
+                have p_ty: p.p_type = PT_LOAD := same_sound(b0.left);
+                have head_deep: Elf::Raw::parse_deep_segment(file, p) = Some(Elf::Raw::DeepSegment::Other) := {
+                    rw(Elf::Raw::parse_deep_segment, p_ty);
+                    Refl()
+                };
+                let ⟨ds, h_ds⟩ := ih(seg.address + seg.content.len(), more, h_more);
+                ⟨[Elf::Raw::DeepSegment::Other, ..ds], Bytes::bind_some(_, _, _, head_deep).trans(Bytes::bind_some(_, _, _, h_ds))⟩
+            },
+        }
+    }
+
+    theorem parse_deep_segment_stack(file: List<u8>, p: Elf::Raw::Phdr, h_ty: p.p_type = PT_GNU_STACK):
+        Elf::Raw::parse_deep_segment(file, p) = Some(Elf::Raw::DeepSegment::Other)
+    {
+        rw(Elf::Raw::parse_deep_segment, h_ty, pt_gnu_stack_ne_dynamic, pt_gnu_stack_ne_note);
+        Refl()
+    }
+
+    theorem parse_deep_segment_note(
+        file: List<u8>, p: Elf::Raw::Phdr, load_rows: List<Bytes::Row(segment_widths)>, notes: List<Note>,
+        h_ty: p.p_type = PT_NOTE, h_al: p.p_align = 4,
+        h_rd: read_optional_notes(file, Some(Elf::Raw::phdr_row(p)), load_rows) = Some(notes),
+    ): Elf::Raw::parse_deep_segment(file, p) = Some(Elf::Raw::DeepSegment::Notes(notes)) {
+        let ⟨_, _, h1⟩ := Option::bind_split(_, _, _, h_rd);
+        let g := Option::bind_guard_some(_, _, notes, h1);
+        let ⟨note_bytes, h_sl, h_rn⟩ := Option::bind_split(_, _, _, g.right);
+        have reg: Elf::Raw::parse_note_region(4, file, p.p_offset, p.p_filesz) = Some(notes) :=
+            Bytes::bind_some(_, _, _, h_sl).trans(h_rn);
+        have seg: Elf::Raw::parse_note_segment(file, p) = Some(notes) := {
+            rw(Elf::Raw::parse_note_segment, h_ty, h_al, reg);
+            Refl()
+        };
+        rw(Elf::Raw::parse_deep_segment, h_ty, pt_note_ne_dynamic);
+        Bytes::bind_some(_, _, _, seg)
+    }
+
+    theorem parse_deep_segment_dynamic(
+        file: List<u8>, p: Elf::Raw::Phdr, load_rows: List<Bytes::Row(segment_widths)>, segs: List<Segment>,
+        dyn_info: DynInfo,
+        h_ty: p.p_type = PT_DYNAMIC, h_mod: Nat::eq_bool(p.p_filesz % DYN_SIZE, 0) = true,
+        h_dy: read_dynamic(file, Elf::Raw::phdr_row(p), load_rows, segs) = Some(dyn_info),
+    ): ∃ ds: List<Elf::Raw::Dyn>, Elf::Raw::parse_deep_segment(file, p) = Some(Elf::Raw::DeepSegment::Dynamic(ds)) {
+        let ⟨_, _, h1⟩ := Option::bind_split(_, _, _, h_dy);
+        let g := Option::bind_guard_some(_, _, dyn_info, h1);
+        let ⟨dyn_bytes, h_sl, h2⟩ := Option::bind_split(_, _, _, g.right);
+        let ⟨dyn_rows, h_rows, _⟩ := Option::bind_split(_, _, _, h2);
+        have fit_ok: Nat::le_bool(p.p_offset + p.p_filesz, file.len()) = true :=
+            leb_true(List::slice_some(file, p.p_offset, p.p_filesz, dyn_bytes, h_sl).left);
+        have rows_drop :=
+            read_rows_from_slice(dyn_widths, p.p_filesz / DYN_SIZE, file, dyn_bytes, p.p_offset, p.p_filesz, dyn_rows, h_sl, h_rows);
+        have strided :=
+            read_strided_rows_zero(dyn_widths, p.p_filesz / DYN_SIZE)(file.drop(p.p_offset)).trans(rows_drop);
+        have p_dyn: Elf::Raw::parse_dynamic_segment(file, p) = Some(dyn_rows.map(Elf::Raw::dyn_of_row)) := {
+            have gd: (Nat::eq_bool(p.p_type, Elf::Raw::PT_DYNAMIC) && Nat::eq_bool(p.p_filesz % Elf::Raw::DYN_SIZE, 0) && Nat::le_bool(p.p_offset + p.p_filesz, file.len())) = true := {
+                rw(h_ty, h_mod, fit_ok);
+                Refl()
+            };
+            rw(Elf::Raw::parse_dynamic_segment);
+            Option::bind_guard(_, _, gd).trans(Bytes::bind_some(_, _, _, strided))
+        };
+        ⟨dyn_rows.map(Elf::Raw::dyn_of_row), { rw(Elf::Raw::parse_deep_segment, h_ty); Bytes::bind_some(_, _, _, p_dyn) }⟩
+    }
+
+    theorem exec_noted_tail_props(
+        file: List<u8>, more: List<Bytes::Row(segment_widths)>,
+        sp: Option<Bytes::Row(segment_widths)> × List<Bytes::Row(segment_widths)>, segs: List<Segment>,
+        notes: List<Note>,
+        h_sp: split_optional_note(more) = Some(sp),
+        h_rs: read_segments(file, sp.snd)(0) = Some(segs),
+        h_ns: read_optional_notes(file, sp.fst, sp.snd) = Some(notes),
+    ):
+        more.map(Elf::Raw::phdr_of_row).all(Elf::Raw::phdr_valid(file.len())) = true
+            ∧ more.map(Elf::Raw::phdr_of_row).all(λ p => ! (Nat::eq_bool(p.p_type, Elf::Raw::PT_LOAD) && Nat::eq_bool(p.p_flags % 4, Elf::Raw::PF_W + Elf::Raw::PF_X))) = true
+            ∧ (∃ ds: List<Elf::Raw::DeepSegment>, Elf::Raw::map_opt(Elf::Raw::parse_deep_segment(file), more.map(Elf::Raw::phdr_of_row)) = Some(ds) ∧ (notes = [] ∨ Elf::Raw::DeepSegment::Notes(notes) ∈ ds))
+    {
+        match h_m: more {
+            [] => {
+                have sp_eq: (None, []) = sp := Option::some_inj(h_sp);
+                rw(-sp_eq) in h_ns;
+                have n_nil: [] = notes := Option::some_inj(h_ns);
+                ⟨Refl(), Refl(), ⟨[], Refl(), Inl(n_nil.symm)⟩⟩
+            },
+            [r1, ..rest1] => match h_nt: Nat::eq_bool(r1.fst, PT_NOTE) {
+                false => {
+                    rw(split_optional_note, h_nt) in h_sp;
+                    have sp_eq: (None, [r1, ..rest1]) = sp := Option::some_inj(h_sp);
+                    have snd_eq: [r1, ..rest1] = sp.snd :=
+                        cong_fn(λ (x: Option<Bytes::Row(segment_widths)> × List<Bytes::Row(segment_widths)>) => x.snd, sp_eq);
+                    have fst_eq: None = sp.fst :=
+                        cong_fn(λ (x: Option<Bytes::Row(segment_widths)> × List<Bytes::Row(segment_widths)>) => x.fst, sp_eq);
+                    rw(-snd_eq) in h_rs;
+                    rw(-fst_eq) in h_ns;
+                    have n_nil: [] = notes := Option::some_inj(h_ns);
+                    have m_val := read_segments_implies_phdrs_valid(file, [r1, ..rest1])(0, segs, h_rs);
+                    have h_rs_map: read_segments(file, [r1, ..rest1].map(Elf::Raw::phdr_of_row).map(Elf::Raw::phdr_row))(0) = Some(segs) := {
+                        rw(map_phdr_roundtrip([r1, ..rest1]));
+                        h_rs
+                    };
+                    have m_wx :=
+                        read_segments_wx_clean(file, [r1, ..rest1].map(Elf::Raw::phdr_of_row))(0, segs, h_rs_map);
+                    let ⟨ds, h_ds⟩ := parse_deep_segments_loads(file, [r1, ..rest1].map(Elf::Raw::phdr_of_row))(0, segs, h_rs_map);
+                    ⟨m_val, m_wx, ⟨ds, h_ds, Inl(n_nil.symm)⟩⟩
+                },
+                true => {
+                    rw(split_optional_note, h_nt) in h_sp;
+                    let gn := Option::bind_guard_some(_, _, sp, h_sp);
+                    have sp_eq: (Some(r1), rest1) = sp := Option::some_inj(gn.right);
+                    have fst_eq: Some(r1) = sp.fst :=
+                        cong_fn(λ (x: Option<Bytes::Row(segment_widths)> × List<Bytes::Row(segment_widths)>) => x.fst, sp_eq);
+                    have snd_eq: rest1 = sp.snd :=
+                        cong_fn(λ (x: Option<Bytes::Row(segment_widths)> × List<Bytes::Row(segment_widths)>) => x.snd, sp_eq);
+                    rw(-snd_eq) in h_rs;
+                    rw(-fst_eq, -snd_eq) in h_ns;
+                    have gn5 := Bool::and_true_split(gn.left);
+                    have gn4 := Bool::and_true_split(gn5.left);
+                    have gn3 := Bool::and_true_split(gn4.left);
+                    have gn2 := Bool::and_true_split(gn3.left);
+                    let p1 := Elf::Raw::phdr_of_row(r1);
+                    have p1_ty: p1.p_type = PT_NOTE := same_sound(h_nt);
+                    have p1_al: p1.p_align = 4 := same_sound(gn2.right);
+                    have p1_val := note_row_phdr_valid(file, r1, rest1, notes, h_nt, h_ns);
+                    have rest1_val := read_segments_implies_phdrs_valid(file, rest1)(0, segs, h_rs);
+                    have h_rs_map: read_segments(file, rest1.map(Elf::Raw::phdr_of_row).map(Elf::Raw::phdr_row))(0) = Some(segs) := {
+                        rw(map_phdr_roundtrip(rest1));
+                        h_rs
+                    };
+                    have p1_wx: (! (Nat::eq_bool(p1.p_type, Elf::Raw::PT_LOAD) && Nat::eq_bool(p1.p_flags % 4, Elf::Raw::PF_W + Elf::Raw::PF_X))) = true := {
+                        rw(p1_ty, pt_note_ne_load);
+                        Refl()
+                    };
+                    have rest1_wx := read_segments_wx_clean(file, rest1.map(Elf::Raw::phdr_of_row))(0, segs, h_rs_map);
+                    have h_ns_p1: read_optional_notes(file, Some(Elf::Raw::phdr_row(p1)), rest1) = Some(notes) := {
+                        rw(Elf::Raw::phdr_row_of_row(r1));
+                        h_ns
+                    };
+                    have p1_deep := parse_deep_segment_note(file, p1, rest1, notes, p1_ty, p1_al, h_ns_p1);
+                    let ⟨ds1, h_ds1⟩ := parse_deep_segments_loads(file, rest1.map(Elf::Raw::phdr_of_row))(0, segs, h_rs_map);
+                    have ds_ok: Elf::Raw::map_opt(Elf::Raw::parse_deep_segment(file), [p1, ..rest1.map(Elf::Raw::phdr_of_row)]) = Some([Elf::Raw::DeepSegment::Notes(notes), ..ds1]) :=
+                        Bytes::bind_some(_, _, _, p1_deep).trans(Bytes::bind_some(_, _, _, h_ds1));
+                    ⟨Bool::and_true_of(_, _, p1_val, rest1_val), Bool::and_true_of(_, _, p1_wx, rest1_wx), ⟨[Elf::Raw::DeepSegment::Notes(notes), ..ds1], ds_ok, Inr(Inl(Refl()))⟩⟩
+                },
+            },
+        }
+    }
+
+    theorem pie_noted_tail_props(
+        file: List<u8>, more1: List<Bytes::Row(segment_widths)>,
+        note_sp: Option<Bytes::Row(segment_widths)> × List<Bytes::Row(segment_widths)>, segs: List<Segment>,
+        notes: List<Note>,
+        h_sn: split_optional_note(more1) = Some(note_sp),
+        h_rs: read_pie_segments(file, note_sp.snd)(0) = Some(segs),
+        h_ns: read_optional_notes(file, note_sp.fst, note_sp.snd) = Some(notes),
+    ):
+        more1.map(Elf::Raw::phdr_of_row).all(Elf::Raw::phdr_valid(file.len())) = true
+            ∧ more1.map(Elf::Raw::phdr_of_row).all(λ p => ! (Nat::eq_bool(p.p_type, Elf::Raw::PT_LOAD) && Nat::eq_bool(p.p_flags % 4, Elf::Raw::PF_W + Elf::Raw::PF_X))) = true
+            ∧ (∃ ds: List<Elf::Raw::DeepSegment>, Elf::Raw::map_opt(Elf::Raw::parse_deep_segment(file), more1.map(Elf::Raw::phdr_of_row)) = Some(ds) ∧ (notes = [] ∨ Elf::Raw::DeepSegment::Notes(notes) ∈ ds))
+    {
+        match h_m1: more1 {
+            [] => {
+                have sp_eq: (None, []) = note_sp := Option::some_inj(h_sn);
+                rw(-sp_eq) in h_ns;
+                have n_nil: [] = notes := Option::some_inj(h_ns);
+                ⟨Refl(), Refl(), ⟨[], Refl(), Inl(n_nil.symm)⟩⟩
+            },
+            [r2, ..rest2] => match h_nt: Nat::eq_bool(r2.fst, PT_NOTE) {
+                false => {
+                    rw(split_optional_note, h_nt) in h_sn;
+                    have sp_eq: (None, [r2, ..rest2]) = note_sp := Option::some_inj(h_sn);
+                    have snd_eq: [r2, ..rest2] = note_sp.snd :=
+                        cong_fn(λ (x: Option<Bytes::Row(segment_widths)> × List<Bytes::Row(segment_widths)>) => x.snd, sp_eq);
+                    have fst_eq: None = note_sp.fst :=
+                        cong_fn(λ (x: Option<Bytes::Row(segment_widths)> × List<Bytes::Row(segment_widths)>) => x.fst, sp_eq);
+                    rw(-snd_eq) in h_rs;
+                    rw(-fst_eq) in h_ns;
+                    have n_nil: [] = notes := Option::some_inj(h_ns);
+                    have m_val := read_pie_segments_implies_phdrs_valid(file, [r2, ..rest2])(0, segs, h_rs);
+                    have h_rs_map: read_pie_segments(file, [r2, ..rest2].map(Elf::Raw::phdr_of_row).map(Elf::Raw::phdr_row))(0) = Some(segs) := {
+                        rw(map_phdr_roundtrip([r2, ..rest2]));
+                        h_rs
+                    };
+                    have m_wx :=
+                        read_pie_segments_wx_clean(file, [r2, ..rest2].map(Elf::Raw::phdr_of_row))(0, segs, h_rs_map);
+                    let ⟨ds, h_ds⟩ := parse_deep_segments_pie_loads(file, [r2, ..rest2].map(Elf::Raw::phdr_of_row))(0, segs, h_rs_map);
+                    ⟨m_val, m_wx, ⟨ds, h_ds, Inl(n_nil.symm)⟩⟩
+                },
+                true => {
+                    rw(split_optional_note, h_nt) in h_sn;
+                    let gn := Option::bind_guard_some(_, _, note_sp, h_sn);
+                    have sp_eq: (Some(r2), rest2) = note_sp := Option::some_inj(gn.right);
+                    have fst_eq: Some(r2) = note_sp.fst :=
+                        cong_fn(λ (x: Option<Bytes::Row(segment_widths)> × List<Bytes::Row(segment_widths)>) => x.fst, sp_eq);
+                    have snd_eq: rest2 = note_sp.snd :=
+                        cong_fn(λ (x: Option<Bytes::Row(segment_widths)> × List<Bytes::Row(segment_widths)>) => x.snd, sp_eq);
+                    rw(-snd_eq) in h_rs;
+                    rw(-fst_eq, -snd_eq) in h_ns;
+                    have gn5 := Bool::and_true_split(gn.left);
+                    have gn4 := Bool::and_true_split(gn5.left);
+                    have gn3 := Bool::and_true_split(gn4.left);
+                    have gn2 := Bool::and_true_split(gn3.left);
+                    let p2 := Elf::Raw::phdr_of_row(r2);
+                    have p2_ty: p2.p_type = PT_NOTE := same_sound(h_nt);
+                    have p2_al: p2.p_align = 4 := same_sound(gn2.right);
+                    have p2_val := note_row_phdr_valid(file, r2, rest2, notes, h_nt, h_ns);
+                    have rest2_val := read_pie_segments_implies_phdrs_valid(file, rest2)(0, segs, h_rs);
+                    have h_rs_map: read_pie_segments(file, rest2.map(Elf::Raw::phdr_of_row).map(Elf::Raw::phdr_row))(0) = Some(segs) := {
+                        rw(map_phdr_roundtrip(rest2));
+                        h_rs
+                    };
+                    have p2_wx: (! (Nat::eq_bool(p2.p_type, Elf::Raw::PT_LOAD) && Nat::eq_bool(p2.p_flags % 4, Elf::Raw::PF_W + Elf::Raw::PF_X))) = true := {
+                        rw(p2_ty, pt_note_ne_load);
+                        Refl()
+                    };
+                    have rest2_wx :=
+                        read_pie_segments_wx_clean(file, rest2.map(Elf::Raw::phdr_of_row))(0, segs, h_rs_map);
+                    have h_ns_p2: read_optional_notes(file, Some(Elf::Raw::phdr_row(p2)), rest2) = Some(notes) := {
+                        rw(Elf::Raw::phdr_row_of_row(r2));
+                        h_ns
+                    };
+                    have p2_deep := parse_deep_segment_note(file, p2, rest2, notes, p2_ty, p2_al, h_ns_p2);
+                    let ⟨ds2, h_ds2⟩ := parse_deep_segments_pie_loads(file, rest2.map(Elf::Raw::phdr_of_row))(0, segs, h_rs_map);
+                    have ds_ok: Elf::Raw::map_opt(Elf::Raw::parse_deep_segment(file), [p2, ..rest2.map(Elf::Raw::phdr_of_row)]) = Some([Elf::Raw::DeepSegment::Notes(notes), ..ds2]) :=
+                        Bytes::bind_some(_, _, _, p2_deep).trans(Bytes::bind_some(_, _, _, h_ds2));
+                    ⟨Bool::and_true_of(_, _, p2_val, rest2_val), Bool::and_true_of(_, _, p2_wx, rest2_wx), ⟨[Elf::Raw::DeepSegment::Notes(notes), ..ds2], ds_ok, Inr(Inl(Refl()))⟩⟩
+                },
+            },
+        }
+    }
+
+    // Any `ET_EXEC` program accepted by `Elf::read_program_with_notes` parses cleanly through both
+    // `Elf::Raw::parse_elf` and `Elf::Raw::parse_elf_deep`, satisfies `NotedStartable::program`,
+    // `is_executable`, `has_nx_stack`, `wx_clean`, and exposes non-empty notes as
+    // `DeepSegment::Notes(np.notes)`.
+    theorem read_program_with_notes_implies_raw_deep(
+        file: List<u8>, np: Elf::NotedProgram,
+        h: Elf::read_program_with_notes(file) = Some(np),
+    ):
+        ∃ raw: Elf::Raw::RawElf, ∃ deep: Elf::Raw::DeepElf,
+        Elf::Raw::parse_elf(file) = Some(raw)
+            ∧ Elf::Raw::parse_elf_deep(file) = Some(deep)
+            ∧ deep.raw = raw
+            ∧ NotedStartable::program(file, raw) = Some(np)
+            ∧ raw.is_executable() = true
+            ∧ raw.has_nx_stack() = true
+            ∧ raw.wx_clean() = true
+            ∧ (np.notes = [] ∨ Elf::Raw::DeepSegment::Notes(np.notes) ∈ deep.segments)
+    {
+        match h_row: Bytes::read_row(Elf::Raw::header_widths)(file) {
+            None => {
+                have h_col: Bytes::read_row(header_widths)(file) = None := {
+                    rw(read_header_row_eq(file), h_row);
+                    Refl()
+                };
+                rw(read_program_with_notes, h_col) in h;
+                Option::none_ne_some(h)
+            },
+            Some((row, rest)) => {
+                have h_col: Bytes::read_row(header_widths)(file) = Some((collapse_header_row(row), rest)) := {
+                    rw(read_header_row_eq(file), h_row);
+                    Refl()
+                };
+                have h1 := Bytes::bind_some(_, _, _, h_col).symm.trans(h);
+                have h_rest: rest = file.drop(EHDR_SIZE) :=
+                    read_row_rest(Elf::Raw::header_widths)(file, row, rest, h_row);
+                have h_flen: file.len() = EHDR_SIZE + rest.len() :=
+                    Elf::Raw::read_row_len(Elf::Raw::header_widths)(file, row, rest, h_row);
+                match h_hdr: Elf::Raw::header_of_row(row) {
+                    None => {
+                        have h_ph_none := program_header_none_when_raw_header_none(row, h_hdr);
+                        rw(h_ph_none) in h1;
+                        Option::none_ne_some(h1)
+                    },
+                    Some(hdr) => {
+                        have h_ph: Elf::Raw::parse_header(file) = Some(hdr) := {
+                            rw(Elf::Raw::parse_header, h_row);
+                            h_hdr
+                        };
+                        have h_pad := read_raw_header_pad(file, row, rest, h_row);
+                        have h_peq := program_header_eq_startable_when_raw(file, row, hdr, h_hdr, h_pad);
+                        rw(h_peq) in h1;
+                        let ⟨out, h_sh, h2⟩ := Option::bind_split(Startable::header(file, hdr), _, _, h1);
+                        have sf := startable_header_fields(file, hdr, out, h_sh);
+                        have h_et: hdr.e_type = Elf::Raw::ET_EXEC := sf.right.right.left;
+                        have h_phoff64: hdr.e_phoff = EHDR_SIZE := sf.right.right.right.right.left;
+                        have h_phent56: hdr.e_phentsize = PHDR_SIZE :=
+                            sf.right.right.right.right.right.right.right.right.left;
+                        have h_shnum0: hdr.e_shnum = 0 :=
+                            sf.right.right.right.right.right.right.right.right.right.right.left;
+                        have out_eq: out = (hdr.e_entry, hdr.e_phnum) :=
+                            sf.right.right.right.right.right.right.right.right.right.right.right.right;
+                        rw(out_eq) in h2;
+                        let ⟨rows, h_rows, h3⟩ := Option::bind_split(Bytes::read_rows(segment_widths, hdr.e_phnum)(rest), _, _, h2);
+                        let ⟨after_s, h_as, h4⟩ := Option::bind_split(after_stack(rows), _, _, h3);
+                        let ⟨sp, h_sp, h5⟩ := Option::bind_split(split_optional_note(after_s), _, _, h4);
+                        let ⟨segs, h_rs, h6⟩ := Option::bind_split(read_segments(file, sp.snd)(0), _, _, h5);
+                        let ⟨notes, h_ns, h7⟩ := Option::bind_split(read_optional_notes(file, sp.fst, sp.snd), _, _, h6);
+                        let g_ent := Option::bind_guard_some(_, _, np, h7);
+                        have np_eq: NotedProgram::mk(Program::mk(hdr.e_entry, segs), notes) = np :=
+                            Option::some_inj(g_ent.right);
+                        have h_shdrs: Elf::Raw::parse_shdrs(file, hdr) = Some([]) :=
+                            parse_shdrs_zero(file, hdr, h_shnum0);
+                        match h_phnum: hdr.e_phnum {
+                            0 => {
+                                have r_nil: [] = rows := Option::some_inj(h_rows);
+                                rw(-r_nil) in h_as;
+                                Option::none_ne_some(h_as)
+                            },
+                            k + 1 => {
+                                have rb := read_rows_bounds(segment_widths, Succ(k))(rest, rows, h_rows);
+                                have fit_ok: Nat::le_bool(EHDR_SIZE + Succ(k) * PHDR_SIZE, file.len()) = true :=
+                                    leb_true(by omega);
+                                match h_rcons: rows {
+                                    [] => Option::none_ne_some(h_as),
+                                    [r0, ..more] => {
+                                        let g0 := Option::bind_guard_some(_, _, after_s, h_as);
+                                        have b1 := Bool::and_true_split(g0.left);
+                                        have b0 := Bool::and_true_split(b1.left);
+                                        have more_eq: more = after_s := Option::some_inj(g0.right);
+                                        have h_sp_more: split_optional_note(more) = Some(sp) := {
+                                            rw(more_eq);
+                                            h_sp
+                                        };
+                                        have p0_valid := stack_row_phdr_valid(file.len(), r0, b0.left, b1.right);
+                                        let p0 := Elf::Raw::phdr_of_row(r0);
+                                        have p0_ty: p0.p_type = PT_GNU_STACK := same_sound(b0.left);
+                                        have p0_fl: p0.p_flags = PF_R + PF_W := same_sound(b0.right);
+                                        have p0_wx: (! (Nat::eq_bool(p0.p_type, Elf::Raw::PT_LOAD) && Nat::eq_bool(p0.p_flags % 4, Elf::Raw::PF_W + Elf::Raw::PF_X))) = true := {
+                                            rw(p0_ty, pt_gnu_stack_ne_load);
+                                            Refl()
+                                        };
+                                        have p0_deep := parse_deep_segment_stack(file, p0, p0_ty);
+                                        have tail_props :=
+                                            exec_noted_tail_props(file, more, sp, segs, notes, h_sp_more, h_rs, h_ns);
+                                        let phdrs := [r0, ..more].map(Elf::Raw::phdr_of_row);
+                                        have all_val: phdrs.all(Elf::Raw::phdr_valid(file.len())) = true :=
+                                            Bool::and_true_of(_, _, p0_valid, tail_props.left);
+                                        have h_phdrs: Elf::Raw::parse_phdrs(file, hdr) = Some(phdrs) := {
+                                            have phent_ge: Nat::le_bool(Elf::Raw::PHDR_SIZE, hdr.e_phentsize) = true := {
+                                                rw(h_phent56);
+                                                Refl()
+                                            };
+                                            have g_true: (Nat::le_bool(Elf::Raw::PHDR_SIZE, hdr.e_phentsize) && Nat::le_bool(hdr.e_phoff + Succ(k) * hdr.e_phentsize, file.len())) = true := {
+                                                rw(phent_ge, h_phoff64, h_phent56, fit_ok);
+                                                Refl()
+                                            };
+                                            have strided_eq: Elf::Raw::read_strided_rows(Elf::Raw::phdr_widths, hdr.e_phentsize - Elf::Raw::PHDR_SIZE, Succ(k))(file.drop(hdr.e_phoff)) = Some([r0, ..more]) := {
+                                                rw(h_phent56, h_phoff64, -h_rest);
+                                                read_strided_rows_zero(segment_widths, Succ(k))(rest).trans(h_rows)
+                                            };
+                                            rw(parse_phdrs_succ(file, hdr, k, h_phnum), g_true, guard_true_bind, strided_eq);
+                                            Option::bind_guard(_, _, all_val)
+                                        };
+                                        let raw := Elf::Raw::RawElf::mk(hdr, phdrs, []);
+                                        have h_raw := parse_elf_some(file, hdr, phdrs, [], h_ph, h_phdrs, h_shdrs);
+                                        let ⟨ds_tail, h_ds_tail, h_notes_mem⟩ := tail_props.right.right;
+                                        let ds_all := [Elf::Raw::DeepSegment::Other, ..ds_tail];
+                                        have h_ds_all: Elf::Raw::map_opt(Elf::Raw::parse_deep_segment(file), phdrs) = Some(ds_all) :=
+                                            Bytes::bind_some(_, _, _, p0_deep).trans(Bytes::bind_some(_, _, _, h_ds_tail));
+                                        let deep := Elf::Raw::DeepElf::mk(raw, [], ds_all);
+                                        have h_deep: Elf::Raw::parse_elf_deep(file) = Some(deep) :=
+                                            Bytes::bind_some(_, _, _, h_raw).trans(Bytes::bind_some(_, _, _, (Refl(): Elf::Raw::map_opt(Elf::Raw::parse_deep_section(file, raw), []) = Some([]))).trans(Bytes::bind_some(_, _, _, h_ds_all)));
+                                        have h_prog: NotedStartable::program(file, raw) = Some(np) := {
+                                            rw(NotedStartable::program, h_sh, out_eq, Option::bind, map_phdr_roundtrip([r0, ..more]), h_as, Option::bind, h_sp, Option::bind, h_rs, Option::bind, h_ns, Option::bind);
+                                            h7
+                                        };
+                                        have is_exec: raw.is_executable() = true := {
+                                            rw(Elf::Raw::RawElf::is_executable, h_et);
+                                            Refl()
+                                        };
+                                        have nx: raw.has_nx_stack() = true := {
+                                            have h_p0: (Nat::eq_bool(p0.p_type, Elf::Raw::PT_GNU_STACK) && Nat::eq_bool(p0.p_flags % 2, 0)) = true := {
+                                                have pt_eq: Elf::Raw::PT_GNU_STACK = PT_GNU_STACK := Refl();
+                                                rw(pt_eq, p0_ty, p0_fl, same_self(PT_GNU_STACK));
+                                                Refl()
+                                            };
+                                            rw(Elf::Raw::RawElf::has_nx_stack, List::map, List::any, h_p0);
+                                            Refl()
+                                        };
+                                        have wx: raw.wx_clean() = true := {
+                                            rw(Elf::Raw::RawElf::wx_clean, List::map, List::all);
+                                            Bool::and_true_of(_, _, p0_wx, tail_props.right.left)
+                                        };
+                                        have notes_prop: np.notes = [] ∨ Elf::Raw::DeepSegment::Notes(np.notes) ∈ deep.segments := {
+                                            rw(-np_eq);
+                                            match h_notes_mem {
+                                                Inl(z) => Inl(z),
+                                                Inr(m) => Inr(Inr(m)),
+                                            }
+                                        };
+                                        ⟨raw, deep, h_raw, h_deep, Refl(), h_prog, is_exec, nx, wx, notes_prop⟩
+                                    },
+                                }
+                            },
+                        }
+                    },
+                }
+            },
+        }
+    }
+
+    // Every page-separated `ET_EXEC` with page-0 `PT_NOTE` emitted by
+    // `Elf::separated_file_with_notes` parses cleanly through `Elf::Raw::parse_elf` and
+    // `Elf::Raw::parse_elf_deep`, with `is_executable`, `has_nx_stack`, `wx_clean`, and
+    // `DeepSegment::Notes(notes)` when `notes` is non-empty.
+    theorem separated_file_with_notes_parse_elf(
+        w: Written, notes: List<Note>, file: List<u8>,
+        h: Elf::separated_file_with_notes(w, notes) = Some(file),
+    ):
+        ∃ raw: Elf::Raw::RawElf, ∃ deep: Elf::Raw::DeepElf,
+        Elf::Raw::parse_elf(file) = Some(raw)
+            ∧ Elf::Raw::parse_elf_deep(file) = Some(deep)
+            ∧ deep.raw = raw
+            ∧ NotedStartable::program(file, raw) = Some(w.separated_noted_program(notes))
+            ∧ raw.is_executable() = true
+            ∧ raw.has_nx_stack() = true
+            ∧ raw.wx_clean() = true
+            ∧ (notes = [] ∨ Elf::Raw::DeepSegment::Notes(notes) ∈ deep.segments)
+    {
+        have eq_notes: w.separated_noted_program(notes).notes = notes := match notes {
+            [] => Refl(),
+            [_, .._] => Refl(),
+        };
+        let ⟨raw, deep, h_raw, h_deep, h_dr, h_prog, h_ex, h_nx, h_wx, h_ns⟩ :=
+            read_program_with_notes_implies_raw_deep(file, w.separated_noted_program(notes), separated_with_notes_reads(w, notes, file, h));
+        rw(eq_notes) in h_ns;
+        ⟨raw, deep, h_raw, h_deep, h_dr, h_prog, h_ex, h_nx, h_wx, h_ns⟩
+    }
+
+    // Any static PIE executable accepted by `Elf::read_pie_program_with_notes` parses cleanly
+    // through both `Elf::Raw::parse_elf` and `Elf::Raw::parse_elf_deep`, satisfies
+    // `NotedPieStartable::program`, `is_shared_or_pie`, `has_nx_stack`, `wx_clean`, and exposes
+    // non-empty notes as `DeepSegment::Notes(np.notes)`.
+    theorem read_pie_program_with_notes_implies_raw_deep(
+        file: List<u8>, np: Elf::NotedPieProgram,
+        h: Elf::read_pie_program_with_notes(file) = Some(np),
+    ):
+        ∃ raw: Elf::Raw::RawElf, ∃ deep: Elf::Raw::DeepElf,
+        Elf::Raw::parse_elf(file) = Some(raw)
+            ∧ Elf::Raw::parse_elf_deep(file) = Some(deep)
+            ∧ deep.raw = raw
+            ∧ NotedPieStartable::program(file, raw) = Some(np)
+            ∧ raw.is_shared_or_pie() = true
+            ∧ raw.has_nx_stack() = true
+            ∧ raw.wx_clean() = true
+            ∧ (np.notes = [] ∨ Elf::Raw::DeepSegment::Notes(np.notes) ∈ deep.segments)
+    {
+        match h_row: Bytes::read_row(Elf::Raw::header_widths)(file) {
+            None => {
+                have h_col: Bytes::read_row(header_widths)(file) = None := {
+                    rw(read_header_row_eq(file), h_row);
+                    Refl()
+                };
+                rw(read_pie_program_with_notes, h_col) in h;
+                Option::none_ne_some(h)
+            },
+            Some((row, rest)) => {
+                have h_col: Bytes::read_row(header_widths)(file) = Some((collapse_header_row(row), rest)) := {
+                    rw(read_header_row_eq(file), h_row);
+                    Refl()
+                };
+                have h1 := Bytes::bind_some(_, _, _, h_col).symm.trans(h);
+                have h_rest: rest = file.drop(EHDR_SIZE) :=
+                    read_row_rest(Elf::Raw::header_widths)(file, row, rest, h_row);
+                have h_flen: file.len() = EHDR_SIZE + rest.len() :=
+                    Elf::Raw::read_row_len(Elf::Raw::header_widths)(file, row, rest, h_row);
+                match h_hdr: Elf::Raw::header_of_row(row) {
+                    None => {
+                        have h_ph_none := pie_program_header_none_when_raw_header_none(row, h_hdr);
+                        rw(h_ph_none) in h1;
+                        Option::none_ne_some(h1)
+                    },
+                    Some(hdr) => {
+                        have h_ph: Elf::Raw::parse_header(file) = Some(hdr) := {
+                            rw(Elf::Raw::parse_header, h_row);
+                            h_hdr
+                        };
+                        have h_pad := read_raw_header_pad(file, row, rest, h_row);
+                        have h_peq := pie_program_header_eq_pie_startable_when_raw(file, row, hdr, h_hdr, h_pad);
+                        rw(h_peq) in h1;
+                        let ⟨out, h_sh, h2⟩ := Option::bind_split(PieStartable::header(file, hdr), _, _, h1);
+                        have sf := pie_startable_header_fields(file, hdr, out, h_sh);
+                        have h_et: hdr.e_type = Elf::Raw::ET_DYN := sf.right.right.left;
+                        have h_phoff64: hdr.e_phoff = EHDR_SIZE := sf.right.right.right.right.left;
+                        have h_phent56: hdr.e_phentsize = PHDR_SIZE :=
+                            sf.right.right.right.right.right.right.right.right.left;
+                        have h_shnum0: hdr.e_shnum = 0 :=
+                            sf.right.right.right.right.right.right.right.right.right.right.left;
+                        have out_eq: out = (hdr.e_entry, hdr.e_phnum) :=
+                            sf.right.right.right.right.right.right.right.right.right.right.right.right;
+                        rw(out_eq) in h2;
+                        let ⟨rows, h_rows, h3⟩ := Option::bind_split(Bytes::read_rows(segment_widths, hdr.e_phnum)(rest), _, _, h2);
+                        let ⟨after_s, h_as, h4⟩ := Option::bind_split(after_stack(rows), _, _, h3);
+                        let ⟨dyn_sp, h_sd, h5⟩ := Option::bind_split(split_dynamic(after_s), _, _, h4);
+                        let ⟨note_sp, h_sn, h6⟩ := Option::bind_split(split_optional_note(dyn_sp.snd), _, _, h5);
+                        let ⟨segs, h_rs, h7⟩ := Option::bind_split(read_pie_segments(file, note_sp.snd)(0), _, _, h6);
+                        let ⟨dyn_info, h_dy, h8⟩ := Option::bind_split(read_dynamic(file, dyn_sp.fst, note_sp.snd, segs), _, _, h7);
+                        let ⟨notes, h_ns, h9⟩ := Option::bind_split(read_optional_notes(file, note_sp.fst, note_sp.snd), _, _, h8);
+                        let g_ent := Option::bind_guard_some(_, _, np, h9);
+                        have np_eq: NotedPieProgram::mk(PieProgram::mk(hdr.e_entry, segs, dyn_info), notes) = np :=
+                            Option::some_inj(g_ent.right);
+                        have h_shdrs: Elf::Raw::parse_shdrs(file, hdr) = Some([]) :=
+                            parse_shdrs_zero(file, hdr, h_shnum0);
+                        match h_phnum: hdr.e_phnum {
+                            0 => {
+                                have r_nil: [] = rows := Option::some_inj(h_rows);
+                                rw(-r_nil) in h_as;
+                                Option::none_ne_some(h_as)
+                            },
+                            k + 1 => {
+                                have rb := read_rows_bounds(segment_widths, Succ(k))(rest, rows, h_rows);
+                                have fit_ok: Nat::le_bool(EHDR_SIZE + Succ(k) * PHDR_SIZE, file.len()) = true :=
+                                    leb_true(by omega);
+                                match h_rcons: rows {
+                                    [] => Option::none_ne_some(h_as),
+                                    [r0, ..more0] => {
+                                        let g0 := Option::bind_guard_some(_, _, after_s, h_as);
+                                        have b1 := Bool::and_true_split(g0.left);
+                                        have b0 := Bool::and_true_split(b1.left);
+                                        have more0_eq: more0 = after_s := Option::some_inj(g0.right);
+                                        have h_sd0: split_dynamic(more0) = Some(dyn_sp) := { rw(more0_eq); h_sd };
+                                        match h_m0: more0 {
+                                            [] => Option::none_ne_some(h_sd0),
+                                            [r1, ..more1] => {
+                                                let g1 := Option::bind_guard_some(_, _, dyn_sp, h_sd0);
+                                                have d4 := Bool::and_true_split(g1.left);
+                                                have d3 := Bool::and_true_split(d4.left);
+                                                have d2 := Bool::and_true_split(d3.left);
+                                                have d1 := Bool::and_true_split(d2.left);
+                                                have dsp_eq: (r1, more1) = dyn_sp := Option::some_inj(g1.right);
+                                                have r1_eq: r1 = dyn_sp.fst :=
+                                                    cong_fn(λ (x: Bytes::Row(segment_widths) × List<Bytes::Row(segment_widths)>) => x.fst, dsp_eq);
+                                                have m1_eq: more1 = dyn_sp.snd :=
+                                                    cong_fn(λ (x: Bytes::Row(segment_widths) × List<Bytes::Row(segment_widths)>) => x.snd, dsp_eq);
+                                                have h_sn1: split_optional_note(more1) = Some(note_sp) := {
+                                                    rw(m1_eq);
+                                                    h_sn
+                                                };
+                                                have h_dy1: read_dynamic(file, r1, note_sp.snd, segs) = Some(dyn_info) := {
+                                                    rw(r1_eq);
+                                                    h_dy
+                                                };
+                                                let p0 := Elf::Raw::phdr_of_row(r0);
+                                                let p1 := Elf::Raw::phdr_of_row(r1);
+                                                have p0_valid :=
+                                                    stack_row_phdr_valid(file.len(), r0, b0.left, b1.right);
+                                                have p1_valid :=
+                                                    dynamic_row_phdr_valid(file, r1, note_sp.snd, segs, dyn_info, d1.left, h_dy1);
+                                                have p0_ty: p0.p_type = PT_GNU_STACK := same_sound(b0.left);
+                                                have p0_fl: p0.p_flags = PF_R + PF_W := same_sound(b0.right);
+                                                have p1_ty: p1.p_type = PT_DYNAMIC := same_sound(d1.left);
+                                                have p0_wx: (! (Nat::eq_bool(p0.p_type, Elf::Raw::PT_LOAD) && Nat::eq_bool(p0.p_flags % 4, Elf::Raw::PF_W + Elf::Raw::PF_X))) = true := {
+                                                    rw(p0_ty, pt_gnu_stack_ne_load);
+                                                    Refl()
+                                                };
+                                                have p1_wx: (! (Nat::eq_bool(p1.p_type, Elf::Raw::PT_LOAD) && Nat::eq_bool(p1.p_flags % 4, Elf::Raw::PF_W + Elf::Raw::PF_X))) = true := {
+                                                    rw(p1_ty, pt_dynamic_ne_load);
+                                                    Refl()
+                                                };
+                                                have p0_deep := parse_deep_segment_stack(file, p0, p0_ty);
+                                                have h_dy_p1: read_dynamic(file, Elf::Raw::phdr_row(p1), note_sp.snd, segs) = Some(dyn_info) := {
+                                                    rw(Elf::Raw::phdr_row_of_row(r1));
+                                                    h_dy1
+                                                };
+                                                let ⟨dyn_entries, p1_deep⟩ :=
+                                                    parse_deep_segment_dynamic(file, p1, note_sp.snd, segs, dyn_info, p1_ty, d3.right, h_dy_p1);
+                                                have tail_props :=
+                                                    pie_noted_tail_props(file, more1, note_sp, segs, notes, h_sn1, h_rs, h_ns);
+                                                let phdrs := [r0, r1, ..more1].map(Elf::Raw::phdr_of_row);
+                                                have all_val: phdrs.all(Elf::Raw::phdr_valid(file.len())) = true :=
+                                                    Bool::and_true_of(_, _, p0_valid, Bool::and_true_of(_, _, p1_valid, tail_props.left));
+                                                have h_phdrs: Elf::Raw::parse_phdrs(file, hdr) = Some(phdrs) := {
+                                                    have phent_ge: Nat::le_bool(Elf::Raw::PHDR_SIZE, hdr.e_phentsize) = true := {
+                                                        rw(h_phent56);
+                                                        Refl()
+                                                    };
+                                                    have g_true: (Nat::le_bool(Elf::Raw::PHDR_SIZE, hdr.e_phentsize) && Nat::le_bool(hdr.e_phoff + Succ(k) * hdr.e_phentsize, file.len())) = true := {
+                                                        rw(phent_ge, h_phoff64, h_phent56, fit_ok);
+                                                        Refl()
+                                                    };
+                                                    have strided_eq: Elf::Raw::read_strided_rows(Elf::Raw::phdr_widths, hdr.e_phentsize - Elf::Raw::PHDR_SIZE, Succ(k))(file.drop(hdr.e_phoff)) = Some([r0, r1, ..more1]) := {
+                                                        rw(h_phent56, h_phoff64, -h_rest);
+                                                        read_strided_rows_zero(segment_widths, Succ(k))(rest).trans(h_rows)
+                                                    };
+                                                    rw(parse_phdrs_succ(file, hdr, k, h_phnum), g_true, guard_true_bind, strided_eq);
+                                                    Option::bind_guard(_, _, all_val)
+                                                };
+                                                let raw := Elf::Raw::RawElf::mk(hdr, phdrs, []);
+                                                have h_raw :=
+                                                    parse_elf_some(file, hdr, phdrs, [], h_ph, h_phdrs, h_shdrs);
+                                                let ⟨ds_tail, h_ds_tail, h_notes_mem⟩ := tail_props.right.right;
+                                                let ds_all :=
+                                                    [Elf::Raw::DeepSegment::Other, Elf::Raw::DeepSegment::Dynamic(dyn_entries), ..ds_tail];
+                                                have h_ds1: Elf::Raw::map_opt(Elf::Raw::parse_deep_segment(file), [p1, ..more1.map(Elf::Raw::phdr_of_row)]) = Some([Elf::Raw::DeepSegment::Dynamic(dyn_entries), ..ds_tail]) :=
+                                                    Bytes::bind_some(_, _, _, p1_deep).trans(Bytes::bind_some(_, _, _, h_ds_tail));
+                                                have h_ds_all: Elf::Raw::map_opt(Elf::Raw::parse_deep_segment(file), phdrs) = Some(ds_all) :=
+                                                    Bytes::bind_some(_, _, _, p0_deep).trans(Bytes::bind_some(_, _, _, h_ds1));
+                                                let deep := Elf::Raw::DeepElf::mk(raw, [], ds_all);
+                                                have h_deep: Elf::Raw::parse_elf_deep(file) = Some(deep) :=
+                                                    Bytes::bind_some(_, _, _, h_raw).trans(Bytes::bind_some(_, _, _, (Refl(): Elf::Raw::map_opt(Elf::Raw::parse_deep_section(file, raw), []) = Some([]))).trans(Bytes::bind_some(_, _, _, h_ds_all)));
+                                                have h_prog: NotedPieStartable::program(file, raw) = Some(np) := {
+                                                    rw(NotedPieStartable::program, h_sh, out_eq, Option::bind, map_phdr_roundtrip([r0, r1, ..more1]), h_as, Option::bind, h_sd, Option::bind, h_sn, Option::bind, h_rs, Option::bind, h_dy, Option::bind, h_ns, Option::bind);
+                                                    h9
+                                                };
+                                                have is_pie: raw.is_shared_or_pie() = true := {
+                                                    rw(Elf::Raw::RawElf::is_shared_or_pie, h_et);
+                                                    Refl()
+                                                };
+                                                have nx: raw.has_nx_stack() = true := {
+                                                    have h_p0: (Nat::eq_bool(p0.p_type, Elf::Raw::PT_GNU_STACK) && Nat::eq_bool(p0.p_flags % 2, 0)) = true := {
+                                                        have pt_eq: Elf::Raw::PT_GNU_STACK = PT_GNU_STACK := Refl();
+                                                        rw(pt_eq, p0_ty, p0_fl, same_self(PT_GNU_STACK));
+                                                        Refl()
+                                                    };
+                                                    rw(Elf::Raw::RawElf::has_nx_stack, List::map, List::any, h_p0);
+                                                    Refl()
+                                                };
+                                                have wx: raw.wx_clean() = true := {
+                                                    rw(Elf::Raw::RawElf::wx_clean, List::map, List::all);
+                                                    Bool::and_true_of(_, _, p0_wx, Bool::and_true_of(_, _, p1_wx, tail_props.right.left))
+                                                };
+                                                have notes_prop: np.notes = [] ∨ Elf::Raw::DeepSegment::Notes(np.notes) ∈ deep.segments := {
+                                                    rw(-np_eq);
+                                                    match h_notes_mem {
+                                                        Inl(z) => Inl(z),
+                                                        Inr(m) => Inr(Inr(Inr(m))),
+                                                    }
+                                                };
+                                                ⟨raw, deep, h_raw, h_deep, Refl(), h_prog, is_pie, nx, wx, notes_prop⟩
+                                            },
+                                        }
+                                    },
+                                }
+                            },
+                        }
+                    },
+                }
+            },
+        }
+    }
+
+    // Every static PIE executable with page-0 `PT_NOTE` emitted by `Elf::pie_file_with_notes`
+    // parses cleanly through `Elf::Raw::parse_elf` and `Elf::Raw::parse_elf_deep`, with
+    // `is_shared_or_pie`, `has_nx_stack`, `wx_clean`, and `DeepSegment::Notes(notes)` when
+    // `notes` is non-empty.
+    theorem pie_file_with_notes_parse_elf(
+        w: Written, relas: List<RelativeReloc>, notes: List<Note>, file: List<u8>,
+        h: Elf::pie_file_with_notes(w, relas, notes) = Some(file),
+    ):
+        ∃ raw: Elf::Raw::RawElf, ∃ deep: Elf::Raw::DeepElf,
+        Elf::Raw::parse_elf(file) = Some(raw)
+            ∧ Elf::Raw::parse_elf_deep(file) = Some(deep)
+            ∧ deep.raw = raw
+            ∧ NotedPieStartable::program(file, raw) = Some(w.pie_noted_program(relas, notes))
+            ∧ raw.is_shared_or_pie() = true
+            ∧ raw.has_nx_stack() = true
+            ∧ raw.wx_clean() = true
+            ∧ (notes = [] ∨ Elf::Raw::DeepSegment::Notes(notes) ∈ deep.segments)
+    {
+        have eq_notes: w.pie_noted_program(relas, notes).notes = notes := match notes {
+            [] => Refl(),
+            [_, .._] => Refl(),
+        };
+        let ⟨raw, deep, h_raw, h_deep, h_dr, h_prog, h_pie, h_nx, h_wx, h_ns⟩ :=
+            read_pie_program_with_notes_implies_raw_deep(file, w.pie_noted_program(relas, notes), pie_with_notes_reads(w, relas, notes, file, h));
+        rw(eq_notes) in h_ns;
+        ⟨raw, deep, h_raw, h_deep, h_dr, h_prog, h_pie, h_nx, h_wx, h_ns⟩
     }
 }

@@ -22,6 +22,7 @@ import std::data::list::list;
 import std::data::list::mem;
 import std::data::list::window;
 export import self::constants;
+import native::elf::note;
 
 namespace Elf {
     // What differs between two object files for x86-64.
@@ -54,8 +55,12 @@ namespace Elf {
         names,
         // Relocation entries with explicit addends (`SHT_RELA`).
         rela,
+        // Structured ELF64 notes (`SHT_NOTE`, e.g. `.note.heather`, `.note.gnu.build-id`).
+        note,
         // Zero-initialized memory occupying no bytes in the file (`SHT_NOBITS`, e.g. `.bss`).
         nobits,
+        // x86-64 unwind tables (`SHT_X86_64_UNWIND`, `.eh_frame`).
+        unwind,
     }
 
     fn kind_of(n: ℕ) → Option<Kind> {
@@ -67,8 +72,12 @@ namespace Elf {
             Some(Kind::names)
         } else if Nat::eq_bool(n, SHT_RELA) {
             Some(Kind::rela)
+        } else if Nat::eq_bool(n, SHT_NOTE) {
+            Some(Kind::note)
         } else if Nat::eq_bool(n, SHT_NOBITS) {
             Some(Kind::nobits)
+        } else if Nat::eq_bool(n, SHT_X86_64_UNWIND) {
+            Some(Kind::unwind)
         } else {
             None
         }
@@ -133,6 +142,18 @@ namespace Elf {
         }
     }
 
+    // Map `(kind, sh_flags)` to loaded memory rights. Passthrough metadata sections
+    // (`SHT_NOTE`, `SHT_X86_64_UNWIND`, and non-alloc `SHF_MERGE | SHF_STRINGS` `.comment`)
+    // always map to `Use::none` so `Elf::Linked` never expands its trust base for them.
+    fn use_of_kind(kind: Kind, flags: ℕ) → Option<Use> {
+        match kind {
+            note => if Nat::eq_bool(flags, 0) || Nat::eq_bool(flags, SHF_ALLOC) { Some(Use::none) } else { None },
+            unwind => if Nat::eq_bool(flags, 0) || Nat::eq_bool(flags, SHF_ALLOC) { Some(Use::none) } else { None },
+            bytes => if Nat::eq_bool(flags, SHF_MERGE + SHF_STRINGS) { Some(Use::none) } else { use_of(flags) },
+            _ => use_of(flags),
+        }
+    }
+
     fn valid_align(a: ℕ) → Bool { Nat::eq_bool(a, 0) || a.is_pow2() }
 
     fn valid_meta(kind: Kind, link, info, row: ℕ) → Bool {
@@ -143,9 +164,26 @@ namespace Elf {
         }
     }
 
+    // Like `valid_meta`, permitting non-zero `sh_entsize` on `SHT_PROGBITS` sections marked
+    // `SHF_MERGE | SHF_STRINGS` (such as `.comment` with `sh_entsize = 1`).
+    fn valid_meta_flags(kind: Kind, flags, link, info, row: ℕ) → Bool {
+        match kind {
+            symbols => true,
+            rela => true,
+            bytes => if Nat::eq_bool(flags, SHF_MERGE + SHF_STRINGS) {
+                Nat::eq_bool(link, 0) && Nat::eq_bool(info, 0)
+            } else {
+                Nat::eq_bool(link, 0) && Nat::eq_bool(info, 0) && Nat::eq_bool(row, 0)
+            },
+            _ => Nat::eq_bool(link, 0) && Nat::eq_bool(info, 0) && Nat::eq_bool(row, 0),
+        }
+    }
+
     fn valid_payload(kind: Kind, use_: Use, content: List<u8>, zeros: ℕ) → Bool {
         match kind {
             nobits => use_is_data(use_) && Nat::eq_bool(content.len(), 0),
+            note => use_is_none(use_) && Nat::eq_bool(zeros, 0),
+            unwind => use_is_none(use_) && Nat::eq_bool(zeros, 0),
             _ => Nat::eq_bool(zeros, 0),
         }
     }
@@ -192,8 +230,8 @@ namespace Elf {
     fn read_part(file: List<u8>, row: Bytes::Row(section_widths)) → Option<Part> {
         let (name, kind, flags, address, at_, size, link, info, align, row, _) := row;
         let kind <- kind_of(kind);
-        let use_ <- use_of(flags);
-        <- Option::guard(Nat::eq_bool(address, 0) && valid_align(align) && valid_meta(kind, link, info, row));
+        let use_ <- use_of_kind(kind, flags);
+        <- Option::guard(Nat::eq_bool(address, 0) && valid_align(align) && valid_meta_flags(kind, flags, link, info, row));
         read_part_payload(file, name, kind, use_, at_, size, link, info, align, row)
     }
 
@@ -602,5 +640,121 @@ namespace Elf {
         let rows <- Bytes::after_zero(section_widths, rows);
         let parts <- read_parts(file, header.sections, sh_size, rows)(EHDR_SIZE);
         read_object(header.names, parts)
+    }
+
+    // ## Passthrough metadata / debug / unwind / note sections (indices `9..`)
+
+    // One passthrough section appended after the 8 standard multi-section object sections
+    // (`.symtab`, `.text`, `.rodata`, `.data`, `.bss`, `.rela.text`, `.strtab`, `.note.GNU-stack`).
+    // Always treated as `Use::none` by `Elf::read` so `Elf::Linked` assumes nothing about it.
+    struct ExtraSection {
+        name: List<u8>,
+        kind: ℕ,
+        flags: ℕ,
+        align: ℕ,
+        entsize: ℕ,
+        bytes: List<u8>,
+    }
+
+    // Non-allocatable `SHT_NOTE` section (`align = 4`, payload encoded via `Elf::Note::write_notes`).
+    fn ExtraSection::note(name: List<u8>, notes: List<Note>) → ExtraSection {
+        ExtraSection::mk(name, SHT_NOTE, 0, 4, 0, Elf::Note::write_notes(4, notes))
+    }
+
+    // Allocatable `SHT_NOTE` section (`SHF_ALLOC`, `align = 4`, e.g. `.note.heather`).
+    fn ExtraSection::alloc_note(name: List<u8>, notes: List<Note>) → ExtraSection {
+        ExtraSection::mk(name, SHT_NOTE, SHF_ALLOC, 4, 0, Elf::Note::write_notes(4, notes))
+    }
+
+    // Standard x86-64 `.eh_frame` unwind section (`SHT_X86_64_UNWIND`, `SHF_ALLOC`, `align = 8`).
+    fn ExtraSection::eh_frame(bytes: List<u8>) → ExtraSection {
+        ExtraSection::mk(b".eh_frame", SHT_X86_64_UNWIND, SHF_ALLOC, 8, 0, bytes)
+    }
+
+    // Standard `.comment` producer metadata section (`SHT_PROGBITS`, `SHF_MERGE | SHF_STRINGS`, `align = 1`, `entsize = 1`).
+    fn ExtraSection::comment(bytes: List<u8>) → ExtraSection {
+        ExtraSection::mk(b".comment", SHT_PROGBITS, SHF_MERGE + SHF_STRINGS, 1, 1, bytes)
+    }
+
+    // Non-`SHF_ALLOC` DWARF debug section (e.g. `.debug_info`, `.debug_line`, `.debug_abbrev`, `.debug_str`).
+    fn ExtraSection::debug(name, bytes: List<u8>) → ExtraSection {
+        ExtraSection::mk(name, SHT_PROGBITS, 0, 1, 0, bytes)
+    }
+
+    // Accepted `(sh_type, sh_flags, sh_entsize)` shapes for passthrough extra sections.
+    fn valid_extra_header(kind, flags, entsize: ℕ) → Bool {
+        if Nat::eq_bool(kind, SHT_PROGBITS) {
+            (Nat::eq_bool(flags, 0) && Nat::eq_bool(entsize, 0)) || Nat::eq_bool(flags, SHF_MERGE + SHF_STRINGS)
+        } else if Nat::eq_bool(kind, SHT_NOTE) {
+            (Nat::eq_bool(flags, 0) || Nat::eq_bool(flags, SHF_ALLOC)) && Nat::eq_bool(entsize, 0)
+        } else if Nat::eq_bool(kind, SHT_X86_64_UNWIND) {
+            (Nat::eq_bool(flags, 0) || Nat::eq_bool(flags, SHF_ALLOC)) && Nat::eq_bool(entsize, 0)
+        } else {
+            false
+        }
+    }
+
+    fn ExtraSection::valid(e: ExtraSection) → Bool {
+        Bytes::is_cstr(e.name) && non_empty(e.name) && valid_align(e.align) && valid_extra_header(e.kind, e.flags, e.entsize)
+    }
+
+    // Semantic `Elf::Section` projection of a passthrough section (always `Use::none`).
+    fn ExtraSection::as_section(e: ExtraSection) → Section { Section::mk(e.name, Use::none, e.align, e.bytes, 0) }
+
+    fn extra_kind_of(kind: ℕ) → Kind {
+        if Nat::eq_bool(kind, SHT_NOTE) {
+            Kind::note
+        } else if Nat::eq_bool(kind, SHT_X86_64_UNWIND) {
+            Kind::unwind
+        } else {
+            Kind::bytes
+        }
+    }
+
+    fn extra_part_of(e: ExtraSection, name_off: ℕ) → Part {
+        Part::mk(name_off, extra_kind_of(e.kind), Use::none, 0, 0, e.align, e.entsize, e.bytes, 0)
+    }
+
+    fn read_extra_section(file, shstrtab: List<u8>, row: Bytes::Row(section_widths)) → Option<ExtraSection> {
+        let (name_off, kind, flags, addr, at_, size, link, info, align, entsize, _) := row;
+        <- Option::guard(
+            Nat::eq_bool(addr, 0)
+                            && Nat::eq_bool(link, 0)
+                        && Nat::eq_bool(info, 0)
+                    && valid_align(align)
+                && valid_extra_header(kind, flags, entsize),
+        );
+        let name <- Bytes::read_cstr(shstrtab.drop(name_off));
+        <- Option::guard(non_empty(name));
+        let bytes <- file.slice(at_, size);
+        Some(ExtraSection::mk(name, kind, flags, align, entsize, bytes))
+    }
+
+    fn read_extra_section_rows(
+        file, shstrtab: List<u8>,
+        rows: List<Bytes::Row(section_widths)>,
+    ) → Option<List<ExtraSection>> {
+        match rows {
+            [] => Some([]),
+            [row, .._] with (more) => {
+                let sec <- read_extra_section(file, shstrtab, row);
+                let rest <- more;
+                Some([sec, ..rest])
+            },
+        }
+    }
+
+    // Read all passthrough extra sections at section indices `9..` of a multi-section ELF64 object.
+    fn read_extra_sections(file: List<u8>) → Option<List<ExtraSection>> {
+        let first <- Bytes::read_row(header_widths)(file);
+        let header <- header_of(first.fst);
+        let sh_size := header.count * SHDR_SIZE;
+        <- Option::guard(Nat::le_bool(header.sections + sh_size, file.len()));
+        let rows <- Bytes::read_rows(section_widths, header.count)(file.drop(header.sections));
+        let rows <- Bytes::after_zero(section_widths, rows);
+        let parts <- read_parts(file, header.sections, sh_size, rows)(EHDR_SIZE);
+        let names <- names_in(parts, header.names);
+        <- Option::guard(Nat::le_bool(8, rows.len()));
+        read_extra_section_rows(file, names, rows.drop(8))
     }
 }

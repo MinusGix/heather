@@ -252,7 +252,7 @@ fn shifts_in_the_small_kernel() {
     assert!(unfinished.is_empty(), "{unfinished:?} of the theorems from {first} on");
 }
 
-/// The ELF64 object/executable specifications, writer-round-trip proofs, and
+/// The ELF64 object/executable/archive specifications, writer-round-trip proofs, and
 /// C99/System V AMD64 ABI layout and classification proofs, checked in the small
 /// kernel with zero unfinished declarations.
 #[test]
@@ -266,6 +266,8 @@ fn elf_format_in_the_small_kernel() {
             "native/object/format",
             "native/object/write",
             "native/executable/format",
+            "native/archive/format",
+            "native/archive/write",
             "native/c_abi/types",
             "native/c_abi/layout",
             "native/c_abi/sysv",
@@ -275,9 +277,10 @@ fn elf_format_in_the_small_kernel() {
         for (area, names) in [
             ("native::elf::note", "Elf::Note::write_note_len Elf::Note::write_notes_len Elf::Note::read_write_note Elf::Note::read_write_notes"),
             ("native::elf::parse", "Elf::Raw::parse_elf_phdr_count Elf::Raw::parse_elf_shdr_count Elf::Raw::parse_elf_phdrs_valid Elf::Raw::parse_elf_shdrs_valid Elf::Raw::parse_write_header Elf::Raw::parse_write_sym Elf::Raw::parse_write_rela Elf::Raw::parse_write_dyn Elf::Raw::parse_symtab_len Elf::Raw::parse_rela_len Elf::Raw::parse_dynamic_section_len Elf::Raw::parse_dynamic_segment_len Elf::Raw::parse_symtab_shndx_len Elf::Raw::parse_section_group_len"),
-            ("native::elf::bridge", "Elf::read_eq_parse_elf_linkable Elf::read_program_eq_parse_elf_startable Elf::read_pie_program_eq_parse_elf_pie_startable Elf::object_extended_parse_elf Elf::separated_file_parse_elf Elf::pie_file_parse_elf"),
-            ("native::object::write", "Elf::object_reads Elf::object_extended_reads"),
-            ("native::executable::format", "Elf::written_reads Elf::program_reads Elf::separated_reads Elf::separated_program_reads Elf::pie_reads"),
+            ("native::elf::bridge", "Elf::read_eq_parse_elf_linkable Elf::read_program_eq_parse_elf_startable Elf::read_pie_program_eq_parse_elf_pie_startable Elf::object_extended_parse_elf Elf::object_with_extras_parse_elf Elf::separated_file_parse_elf Elf::separated_file_with_notes_parse_elf Elf::pie_file_parse_elf Elf::pie_file_with_notes_parse_elf"),
+            ("native::object::write", "Elf::object_reads Elf::object_extended_reads Elf::object_with_extras_reads"),
+            ("native::executable::format", "Elf::written_reads Elf::program_reads Elf::separated_reads Elf::separated_program_reads Elf::pie_reads Elf::separated_with_notes_reads Elf::pie_with_notes_reads"),
+            ("native::archive::write", "Native::Archive::archive_reads Native::Archive::elf_archive_symtab_sound"),
             ("native::c_abi::layout", "Native::CAbi::padded_pair_layout Native::CAbi::buffer_result_layout Native::CAbi::tagged_union_layout"),
             ("native::c_abi::sysv", "Native::CAbi::padded_pair_sysv_return Native::CAbi::lower_params_eq_system_v_prefix"),
             ("native::c_abi::rust", "Native::CAbi::Rust::rust_link_symbol_eq_c Native::CAbi::Rust::rust_layout_eq_c Native::CAbi::Rust::rust_sysv_eq_c Native::CAbi::Rust::rust_enum_tag_eq_c Native::CAbi::Rust::rust_decl_of_c_sound"),

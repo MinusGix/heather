@@ -21,6 +21,7 @@ import std::data::list::window;
 import native::object::constants;
 import native::object::format;
 import native::object::write;
+import native::elf::note;
 
 namespace Elf {
     // What the program may do with a segment. It may read all of them.
@@ -1775,5 +1776,1118 @@ namespace Elf {
     ): read_pie_program(file) = Some(w.pie_program(relas)) {
         let made := when_written(_, _, _, written);
         Eq::trans(cong_fn(read_pie_program, made.snd), pie_there(w, relas, can_store_pie_parts(w, relas, made.fst)))
+    }
+
+    // ## Page-0 embedded `PT_NOTE` (`ET_EXEC` and static PIE, zero extra pages)
+
+    // An `ET_EXEC` program paired with any ELF64 notes carried in a page-0 `PT_NOTE` segment.
+    struct NotedProgram {
+        program: Program,
+        notes: List<Note>,
+    }
+
+    // A static PIE program paired with any ELF64 notes carried in a page-0 `PT_NOTE` segment.
+    struct NotedPieProgram {
+        program: PieProgram,
+        notes: List<Note>,
+    }
+
+    // ### Reading optional page-0 `PT_NOTE`
+
+    // Split off an optional `PT_NOTE` program header right before the `PT_LOAD` segments.
+    // Enforces 4-byte gABI alignment, `p_flags = PF_R`, `p_vaddr = p_paddr`, `p_filesz = p_memsz`,
+    // and page-0 placement (`p_offset + p_filesz <= page`, zero extra pages).
+    fn split_optional_note(
+        rows: List<Bytes::Row(segment_widths)>,
+    ) → Option<Option<Bytes::Row(segment_widths)> × List<Bytes::Row(segment_widths)>> {
+        match rows {
+            [] => Some((None, [])),
+            [row, ..more] => {
+                let (kind, flags, p_offset, p_vaddr, p_paddr, filesz, memsz, align, _) := row;
+                if Nat::eq_bool(kind, PT_NOTE) {
+                    <- Option::guard(
+                        Nat::eq_bool(flags, PF_R)
+                                            && Nat::eq_bool(filesz, memsz)
+                                        && Nat::eq_bool(align, 4)
+                                    && Nat::eq_bool(p_vaddr, p_paddr)
+                                && Nat::eq_bool(p_offset % 4, 0)
+                            && Nat::le_bool(p_offset + filesz, page),
+                    );
+                    Some((Some(row), more))
+                } else {
+                    Some((None, [row, ..more]))
+                }
+            },
+        }
+    }
+
+    // Decode the notes of an optional `PT_NOTE` header, verifying that the note bytes lie inside
+    // a mapped `PT_LOAD` segment at exact `(p_vaddr, p_offset)`.
+    fn read_optional_notes(
+        file: List<u8>,
+        note_row: Option<Bytes::Row(segment_widths)>,
+        load_rows: List<Bytes::Row(segment_widths)>,
+    ) → Option<List<Note>> {
+        match note_row {
+            None => Some([]),
+            Some(row) => {
+                let (_, _, note_off, note_vaddr, _, note_sz, _, _, _) := row;
+                let mapped_off <- vaddr_to_file_offset(load_rows, note_vaddr, note_sz);
+                <- Option::guard(Nat::eq_bool(mapped_off, note_off));
+                let note_bytes <- file.slice(note_off, note_sz);
+                Elf::Note::read_notes(4, note_bytes)
+            },
+        }
+    }
+
+    // What an `ET_EXEC` program file (with or without a page-0 `PT_NOTE`) says.
+    fn read_program_with_notes(file: List<u8>) → Option<NotedProgram> {
+        let first <- Bytes::read_row(header_widths)(file);
+        let header <- program_header(first.fst);
+        let rows <- Bytes::read_rows(segment_widths, header.snd)(first.snd);
+        let rows <- after_stack(rows);
+        let split <- split_optional_note(rows);
+        let segments <- read_segments(file, split.snd)(0);
+        let notes <- read_optional_notes(file, split.fst, split.snd);
+        <- Option::guard(entry_in_segments(header.fst, segments));
+        Some(NotedProgram::mk(Program::mk(header.fst, segments), notes))
+    }
+
+    // What a static PIE program file (with or without a page-0 `PT_NOTE`) says.
+    fn read_pie_program_with_notes(file: List<u8>) → Option<NotedPieProgram> {
+        let first <- Bytes::read_row(header_widths)(file);
+        let header <- pie_program_header(first.fst);
+        let rows <- Bytes::read_rows(segment_widths, header.snd)(first.snd);
+        let rows <- after_stack(rows);
+        let dyn_split <- split_dynamic(rows);
+        let note_split <- split_optional_note(dyn_split.snd);
+        let segments <- read_pie_segments(file, note_split.snd)(0);
+        let dynamic <- read_dynamic(file, dyn_split.fst, note_split.snd, segments);
+        let notes <- read_optional_notes(file, note_split.fst, note_split.snd);
+        <- Option::guard(entry_in_segments(header.fst, segments));
+        Some(NotedPieProgram::mk(PieProgram::mk(header.fst, segments, dynamic), notes))
+    }
+
+    // ### Writing `ET_EXEC` with page-0 `PT_NOTE`
+
+    // File offset of the note payload right after `Elf64_Ehdr` and `3 + count` program headers
+    // (`PT_GNU_STACK`, `PT_NOTE`, `PF_R` header `PT_LOAD`, and `count` user `PT_LOAD`s).
+    fn separated_note_offset(count: ℕ) → ℕ { EHDR_SIZE + Succ(Succ(Succ(count))) * PHDR_SIZE }
+
+    fn separated_noted_header_size(count: ℕ, notes: List<Note>) → ℕ {
+        separated_note_offset(count) + Elf::Note::notes_wire_len(4, notes)
+    }
+
+    fn separated_note_row(count: ℕ, notes: List<Note>) → Bytes::Row(segment_widths) {
+        let off := separated_note_offset(count);
+        let sz := Elf::Note::notes_wire_len(4, notes);
+        (PT_NOTE, (PF_R, (off, (header_at + off, (header_at + off, (sz, (sz, (4, ()))))))))
+    }
+
+    fn separated_noted_header_segment_row(count: ℕ, notes: List<Note>) → Bytes::Row(segment_widths) {
+        let size := separated_noted_header_size(count, notes);
+        (PT_LOAD, (may_number(May::read), (0, (header_at, (header_at, (size, (size, (page, ()))))))))
+    }
+
+    fn separated_noted_table_of(ss: List<Stored>, notes: List<Note>) → List<Bytes::Row(segment_widths)> {
+        let n := ss.len();
+        [
+            stack_row,
+            separated_note_row(n, notes),
+            separated_noted_header_segment_row(n, notes),
+            ..separated_segment_rows(ss)(separated_noted_header_size(n, notes))
+        ]
+    }
+
+    fn separated_noted_header(w: Written, notes: List<Note>) → List<u8> {
+        let n := w.parts.len();
+        Bytes::write_row(header_widths)(program_header_row(w.entry, Succ(Succ(Succ(n))))) ++ Bytes::write_rows(segment_widths, separated_noted_table_of(w.parts, notes)) ++ Elf::Note::write_notes(4, notes)
+    }
+
+    fn separated_noted_bytes(w: Written, notes: List<Note>) → List<u8> {
+        separated_noted_header(w, notes) ++ separated_segment_bytes(w.parts)(separated_noted_header_size(w.parts.len(), notes))
+    }
+
+    fn can_store_separated_noted(w: Written, notes: List<Note>) → Bool {
+        let n := w.parts.len();
+        let hlen := separated_noted_header_size(n, notes);
+        Nat::le_bool(n, 997) && Nat::le_bool(hlen, page) && Elf::Note::all_fit(notes) && entry_in_stored(w.entry, w.parts) && well_placed(0, header_at, hlen, 0) && separated_all_placed(w.parts)(hlen, header_at + hlen) && Bytes::rows_fit(segment_widths, separated_noted_table_of(w.parts, notes)) && Bytes::row_fits(header_widths)(program_header_row(w.entry, Succ(Succ(Succ(n)))))
+    }
+
+    // Page-separated `ET_EXEC` file embedding `notes` in page 0 (0 extra pages).
+    // When `notes = []`, definitionally identical to `separated_file(w)`.
+    fn separated_file_with_notes(w: Written, notes: List<Note>) → Option<List<u8>> {
+        match notes {
+            [] => separated_file(w),
+            [_, .._] => if can_store_separated_noted(w, notes) { Some(separated_noted_bytes(w, notes)) } else { None },
+        }
+    }
+
+    fn Written::separated_noted_program(w: Written, notes: List<Note>) → NotedProgram {
+        match notes {
+            [] => NotedProgram::mk(w.separated_program(), []),
+            [_, .._] => NotedProgram::mk(
+                Program::mk(w.entry, [Segment::mk(header_at, May::read, separated_noted_header(w, notes)), ..w.parts.map(Stored::segment)]),
+                notes,
+            ),
+        }
+    }
+
+    theorem separated_file_with_notes_nil(w: Written): separated_file_with_notes(w, []) = separated_file(w) { Refl() }
+
+    // ### Writing static PIE (`ET_DYN` + `PT_DYNAMIC`) with page-0 `PT_NOTE`
+
+    // File offset of `Elf64_Dyn` right after `Elf64_Ehdr` and `4 + count` program headers
+    // (`PT_GNU_STACK`, `PT_DYNAMIC`, `PT_NOTE`, `PF_R` header `PT_LOAD`, and `count` user `PT_LOAD`s).
+    fn pie_noted_dyn_offset(count: ℕ) → ℕ { EHDR_SIZE + Succ(Succ(Succ(Succ(count)))) * PHDR_SIZE }
+
+    fn pie_noted_rela_offset(count: ℕ, relas: List<RelativeReloc>) → ℕ {
+        pie_noted_dyn_offset(count) + pie_dyn_size(relas)
+    }
+
+    fn pie_noted_note_offset(count: ℕ, relas: List<RelativeReloc>) → ℕ {
+        pie_noted_rela_offset(count, relas) + relas.len() * RELA_SIZE
+    }
+
+    fn pie_noted_header_size(count: ℕ, relas: List<RelativeReloc>, notes: List<Note>) → ℕ {
+        pie_noted_note_offset(count, relas) + Elf::Note::notes_wire_len(4, notes)
+    }
+
+    fn pie_noted_dyn_rows(count: ℕ, relas: List<RelativeReloc>) → List<Bytes::Row(dyn_widths)> {
+        match relas {
+            [] => [(DT_FLAGS_1, (DF_1_PIE, ())), (DT_NULL, (0, ()))],
+            [_, .._] => {
+                let rela_off := pie_noted_dyn_offset(count) + 5 * DYN_SIZE;
+                [
+                    (DT_FLAGS_1, (DF_1_PIE, ())),
+                    (DT_RELA, (rela_off, ())),
+                    (DT_RELASZ, (relas.len() * RELA_SIZE, ())),
+                    (DT_RELAENT, (RELA_SIZE, ())),
+                    (DT_NULL, (0, ())),
+                ]
+            },
+        }
+    }
+
+    fn pie_noted_dynamic_row(count: ℕ, relas: List<RelativeReloc>) → Bytes::Row(segment_widths) {
+        let off := pie_noted_dyn_offset(count);
+        let sz := pie_dyn_size(relas);
+        (PT_DYNAMIC, (PF_R, (off, (off, (off, (sz, (sz, (8, ()))))))))
+    }
+
+    fn pie_noted_note_row(count: ℕ, relas: List<RelativeReloc>, notes: List<Note>) → Bytes::Row(segment_widths) {
+        let off := pie_noted_note_offset(count, relas);
+        let sz := Elf::Note::notes_wire_len(4, notes);
+        (PT_NOTE, (PF_R, (off, (off, (off, (sz, (sz, (4, ()))))))))
+    }
+
+    fn pie_noted_header_segment_row(
+        count: ℕ,
+        relas: List<RelativeReloc>,
+        notes: List<Note>,
+    ) → Bytes::Row(segment_widths) {
+        let size := pie_noted_header_size(count, relas, notes);
+        (PT_LOAD, (may_number(May::read), (0, (0, (0, (size, (size, (page, ()))))))))
+    }
+
+    fn pie_noted_table_of(
+        ss: List<Stored>,
+        relas: List<RelativeReloc>,
+        notes: List<Note>,
+    ) → List<Bytes::Row(segment_widths)> {
+        let n := ss.len();
+        [
+            stack_row,
+            pie_noted_dynamic_row(n, relas),
+            pie_noted_note_row(n, relas, notes),
+            pie_noted_header_segment_row(n, relas, notes),
+            ..separated_segment_rows(ss)(pie_noted_header_size(n, relas, notes))
+        ]
+    }
+
+    fn pie_noted_header(w: Written, relas: List<RelativeReloc>, notes: List<Note>) → List<u8> {
+        let n := w.parts.len();
+        Bytes::write_row(header_widths)(pie_header_row(w.entry, Succ(Succ(Succ(Succ(n)))))) ++ Bytes::write_rows(segment_widths, pie_noted_table_of(w.parts, relas, notes)) ++ Bytes::write_rows(dyn_widths, pie_noted_dyn_rows(n, relas)) ++ Bytes::write_rows(rela_widths, pie_rela_rows(relas)) ++ Elf::Note::write_notes(4, notes)
+    }
+
+    fn pie_noted_bytes(w: Written, relas: List<RelativeReloc>, notes: List<Note>) → List<u8> {
+        pie_noted_header(w, relas, notes) ++ separated_segment_bytes(w.parts)(pie_noted_header_size(w.parts.len(), relas, notes))
+    }
+
+    fn can_store_pie_noted(w: Written, relas: List<RelativeReloc>, notes: List<Note>) → Bool {
+        let n := w.parts.len();
+        let hlen := pie_noted_header_size(n, relas, notes);
+        Nat::le_bool(n, 996) && Nat::le_bool(hlen, page) && Elf::Note::all_fit(notes) && entry_in_stored(w.entry, w.parts) && well_placed_pie(0, 0, hlen, 0) && pie_all_placed(w.parts)(hlen, hlen) && all_relocs_in_writable_stored(relas, w.parts) && relative_relas_disjoint(relas) && Bytes::rows_fit(rela_widths, pie_rela_rows(relas)) && Bytes::rows_fit(dyn_widths, pie_noted_dyn_rows(n, relas)) && Bytes::rows_fit(segment_widths, pie_noted_table_of(w.parts, relas, notes)) && Bytes::row_fits(header_widths)(pie_header_row(w.entry, Succ(Succ(Succ(Succ(n))))))
+    }
+
+    // Static PIE (`ET_DYN` + `PT_DYNAMIC`) file embedding `notes` in page 0 (0 extra pages).
+    // When `notes = []`, definitionally identical to `pie_file(w, relas)`.
+    fn pie_file_with_notes(w: Written, relas: List<RelativeReloc>, notes: List<Note>) → Option<List<u8>> {
+        match notes {
+            [] => pie_file(w, relas),
+            [_, .._] =>
+                if can_store_pie_noted(w, relas, notes) { Some(pie_noted_bytes(w, relas, notes)) } else { None },
+        }
+    }
+
+    fn Written::pie_noted_program(w: Written, relas: List<RelativeReloc>, notes: List<Note>) → NotedPieProgram {
+        match notes {
+            [] => NotedPieProgram::mk(w.pie_program(relas), []),
+            [_, .._] => NotedPieProgram::mk(
+                PieProgram::mk(w.entry, [Segment::mk(0, May::read, pie_noted_header(w, relas, notes)), ..w.parts.map(Stored::segment)], DynInfo::mk(true, relas)),
+                notes,
+            ),
+        }
+    }
+
+    theorem pie_file_with_notes_nil(w: Written, relas: List<RelativeReloc>):
+        pie_file_with_notes(w, relas, []) = pie_file(w, relas)
+    {
+        Refl()
+    }
+
+    // ### Round-trip proofs for `separated_file_with_notes` and `pie_file_with_notes` (`k1` replayable)
+
+    theorem vaddr_to_file_offset_base_head(
+        base, size, off, len: ℕ, more: List<Bytes::Row(segment_widths)>,
+        fits: off + len <= size,
+    ):
+        vaddr_to_file_offset([(PT_LOAD, (may_number(May::read), (0, (base, (base, (size, (size, (page, ())))))))), ..more], base + off, len) = Some(off)
+    {
+        have h1: Nat::le_bool(base, base + off) = true := leb_true(by omega);
+        have h2: Nat::le_bool((base + off) + len, base + size) = true := leb_true(by omega);
+        have sub_eq: (base + off) - base = off := by omega;
+        rw(vaddr_to_file_offset, h1, h2, sub_eq);
+        Refl()
+    }
+
+    theorem split_optional_note_some_at(
+        off, vaddr, sz: ℕ, more: List<Bytes::Row(segment_widths)>,
+        h_mod: off % 4 = 0,
+        h_page: Nat::le_bool(off + sz, page) = true,
+    ):
+        split_optional_note([(PT_NOTE, (PF_R, (off, (vaddr, (vaddr, (sz, (sz, (4, ())))))))), ..more])
+        = Some((Some((PT_NOTE, (PF_R, (off, (vaddr, (vaddr, (sz, (sz, (4, ()))))))))), more))
+    {
+        have eq_sz: Nat::eq_bool(sz, sz) = true := same_self(sz);
+        have eq_va: Nat::eq_bool(vaddr, vaddr) = true := same_self(vaddr);
+        have eq_mod: Nat::eq_bool(off % 4, 0) = true := by rw(h_mod);
+        have ok: (Nat::eq_bool(PF_R, PF_R) && Nat::eq_bool(sz, sz) && Nat::eq_bool(4, 4) && Nat::eq_bool(vaddr, vaddr) && Nat::eq_bool(off % 4, 0) && Nat::le_bool(off + sz, page)) = true :=
+            by rw(eq_sz, eq_va, eq_mod, h_page);
+        passed(_, _, ok)
+    }
+
+    theorem read_optional_notes_some_steps(
+        file, note_bytes: List<u8>,
+        kind, flags, note_off, note_vaddr, note_paddr, note_sz, note_memsz, note_align, mapped_off: ℕ,
+        load_rows: List<Bytes::Row(segment_widths)>, notes: List<Note>,
+        h_off: vaddr_to_file_offset(load_rows, note_vaddr, note_sz) = Some(mapped_off),
+        h_eq: Nat::eq_bool(mapped_off, note_off) = true,
+        h_sl: file.slice(note_off, note_sz) = Some(note_bytes),
+        h_rd: Elf::Note::read_notes(4, note_bytes) = Some(notes),
+    ):
+        read_optional_notes(file, Some((kind, (flags, (note_off, (note_vaddr, (note_paddr, (note_sz, (note_memsz, (note_align, ()))))))))), load_rows) = Some(notes)
+    {
+        found(_, _, _, h_off).trans(passed(_, _, h_eq).trans(found(_, _, _, h_sl).trans(h_rd)))
+    }
+
+    theorem noted_program_steps(
+        file, rest: List<u8>, row: Bytes::Row(header_widths), entry, count: ℕ,
+        all, after_s: List<Bytes::Row(segment_widths)>, note_row: Option<Bytes::Row(segment_widths)>,
+        load_rows: List<Bytes::Row(segment_widths)>, segments: List<Segment>, notes: List<Note>,
+        h: Bytes::read_row(header_widths)(file) = Some((row, rest)),
+        h': program_header(row) = Some((entry, count)),
+        g: Bytes::read_rows(segment_widths, count)(rest) = Some(all),
+        g': after_stack(all) = Some(after_s),
+        sp: split_optional_note(after_s) = Some((note_row, load_rows)),
+        k: read_segments(file, load_rows)(0) = Some(segments),
+        ns: read_optional_notes(file, note_row, load_rows) = Some(notes),
+        e: entry_in_segments(entry, segments) = true,
+    ): read_program_with_notes(file) = Some(NotedProgram::mk(Program::mk(entry, segments), notes)) {
+        found(_, _, _, h).trans(found(_, _, _, h').trans(found(_, _, _, g).trans(found(_, _, _, g').trans(found(_, _, _, sp).trans(found(_, _, _, k).trans(found(_, _, _, ns).trans(passed(_, _, e))))))))
+    }
+
+    theorem noted_pie_program_steps(
+        file, rest: List<u8>, row: Bytes::Row(header_widths), entry, count: ℕ,
+        all, after_s: List<Bytes::Row(segment_widths)>, dyn_row: Bytes::Row(segment_widths),
+        after_d: List<Bytes::Row(segment_widths)>, note_row: Option<Bytes::Row(segment_widths)>,
+        load_rows: List<Bytes::Row(segment_widths)>, segments: List<Segment>, dynamic: DynInfo, notes: List<Note>,
+        h: Bytes::read_row(header_widths)(file) = Some((row, rest)),
+        h': pie_program_header(row) = Some((entry, count)),
+        g: Bytes::read_rows(segment_widths, count)(rest) = Some(all),
+        g': after_stack(all) = Some(after_s),
+        d: split_dynamic(after_s) = Some((dyn_row, after_d)),
+        sp: split_optional_note(after_d) = Some((note_row, load_rows)),
+        k: read_pie_segments(file, load_rows)(0) = Some(segments),
+        dy: read_dynamic(file, dyn_row, load_rows, segments) = Some(dynamic),
+        ns: read_optional_notes(file, note_row, load_rows) = Some(notes),
+        e: entry_in_segments(entry, segments) = true,
+    ): read_pie_program_with_notes(file) = Some(NotedPieProgram::mk(PieProgram::mk(entry, segments, dynamic), notes)) {
+        found(_, _, _, h).trans(found(_, _, _, h').trans(found(_, _, _, g).trans(found(_, _, _, g').trans(found(_, _, _, d).trans(found(_, _, _, sp).trans(found(_, _, _, k).trans(found(_, _, _, dy).trans(found(_, _, _, ns).trans(passed(_, _, e))))))))))
+    }
+
+    theorem separated_note_offset_mod4(count: ℕ): separated_note_offset(count) % 4 = 0 {
+        have eq: separated_note_offset(count) = (16 + Succ(Succ(Succ(count))) * 14) * 4 := {
+            rw(separated_note_offset, EHDR_SIZE, PHDR_SIZE);
+            by ring
+        };
+        rw(eq);
+        mul_mod_self(16 + Succ(Succ(Succ(count))) * 14, 4, by omega)
+    }
+
+    theorem separated_noted_table_count(ss: List<Stored>, notes: List<Note>):
+        separated_noted_table_of(ss, notes).len() = Succ(Succ(Succ(ss.len())))
+    {
+        cong_fn(λ (k: ℕ) => Succ(Succ(Succ(k))), separated_segment_rows_count(ss)(_))
+    }
+
+    theorem separated_noted_table_size(ss: List<Stored>, notes: List<Note>):
+        Bytes::write_rows(segment_widths, separated_noted_table_of(ss, notes)).len() = Succ(Succ(Succ(ss.len()))) * PHDR_SIZE
+    {
+        Bytes::rows_len(segment_widths, separated_noted_table_of(ss, notes)).trans(cong_fn(λ (k: ℕ) => k * PHDR_SIZE, separated_noted_table_count(ss, notes)))
+    }
+
+    theorem separated_noted_ehdr_table_len(w: Written, notes: List<Note>):
+        (Bytes::write_row(header_widths)(program_header_row(w.entry, Succ(Succ(Succ(w.parts.len()))))) ++ Bytes::write_rows(segment_widths, separated_noted_table_of(w.parts, notes))).len() = separated_note_offset(w.parts.len())
+    {
+        table_end(_, _, _, _, Bytes::row_len(header_widths)(_), separated_noted_table_size(w.parts, notes))
+    }
+
+    theorem separated_noted_header_len(w: Written, notes: List<Note>):
+        separated_noted_header(w, notes).len() = separated_noted_header_size(w.parts.len(), notes)
+    {
+        let n := w.parts.len();
+        let ehdr := Bytes::write_row(header_widths)(program_header_row(w.entry, Succ(Succ(Succ(n)))));
+        let phdrs := Bytes::write_rows(segment_widths, separated_noted_table_of(w.parts, notes));
+        let nbs := Elf::Note::write_notes(4, notes);
+        have l1: (phdrs ++ nbs).len() = Succ(Succ(Succ(n))) * PHDR_SIZE + Elf::Note::notes_wire_len(4, notes) :=
+            table_end(phdrs, nbs, _, _, separated_noted_table_size(w.parts, notes), Elf::Note::write_notes_len(4, notes));
+        have l2: separated_noted_header(w, notes).len() = EHDR_SIZE + (Succ(Succ(Succ(n))) * PHDR_SIZE + Elf::Note::notes_wire_len(4, notes)) :=
+            table_end(ehdr, phdrs ++ nbs, _, _, Bytes::row_len(header_widths)(_), l1);
+        l2.trans(add_assoc(EHDR_SIZE, Succ(Succ(Succ(n))) * PHDR_SIZE, Elf::Note::notes_wire_len(4, notes)).symm)
+    }
+
+    theorem separated_noted_ehdr(
+        w: Written, notes: List<Note>,
+        fits: Bytes::row_fits(header_widths)(program_header_row(w.entry, Succ(Succ(Succ(w.parts.len()))))) = true,
+    ):
+        Bytes::read_row(header_widths)(separated_noted_bytes(w, notes))
+        = Some((program_header_row(w.entry, Succ(Succ(Succ(w.parts.len())))), Bytes::write_rows(segment_widths, separated_noted_table_of(w.parts, notes)) ++ (Elf::Note::write_notes(4, notes) ++ separated_segment_bytes(w.parts)(separated_noted_header_size(w.parts.len(), notes)))))
+    {
+        let n := w.parts.len();
+        let row := program_header_row(w.entry, Succ(Succ(Succ(n))));
+        let ehdr := Bytes::write_row(header_widths)(row);
+        let phdrs := Bytes::write_rows(segment_widths, separated_noted_table_of(w.parts, notes));
+        let nbs := Elf::Note::write_notes(4, notes);
+        let segs := separated_segment_bytes(w.parts)(separated_noted_header_size(n, notes));
+        have s1: separated_noted_bytes(w, notes) = ehdr ++ ((phdrs ++ nbs) ++ segs) :=
+            append_assoc(ehdr, phdrs ++ nbs, segs);
+        have s2: (phdrs ++ nbs) ++ segs = phdrs ++ (nbs ++ segs) := append_assoc(phdrs, nbs, segs);
+        have split: separated_noted_bytes(w, notes) = ehdr ++ (phdrs ++ (nbs ++ segs)) :=
+            s1.trans(cong_fn(λ (xs: List<u8>) => ehdr ++ xs, s2));
+        cong_fn(Bytes::read_row(header_widths), split).trans(Bytes::row_read(header_widths)(row, phdrs ++ (nbs ++ segs), fits))
+    }
+
+    theorem separated_noted_table_there(
+        ss: List<Stored>, notes: List<Note>, rest: List<u8>,
+        fits: Bytes::rows_fit(segment_widths, separated_noted_table_of(ss, notes)),
+    ):
+        Bytes::read_rows(segment_widths, Succ(Succ(Succ(ss.len()))))(Bytes::write_rows(segment_widths, separated_noted_table_of(ss, notes)) ++ rest) = Some(separated_noted_table_of(ss, notes))
+    {
+        eq_subst_r(λ (k: ℕ) => Bytes::read_rows(segment_widths, k)(Bytes::write_rows(segment_widths, separated_noted_table_of(ss, notes)) ++ rest) = Some(separated_noted_table_of(ss, notes)), separated_noted_table_count(ss, notes), Bytes::rows_read(segment_widths, separated_noted_table_of(ss, notes), rest)(fits))
+    }
+
+    theorem separated_noted_stack_first(ss: List<Stored>, notes: List<Note>):
+        after_stack(separated_noted_table_of(ss, notes))
+        = Some([separated_note_row(ss.len(), notes), separated_noted_header_segment_row(ss.len(), notes), ..separated_segment_rows(ss)(separated_noted_header_size(ss.len(), notes))])
+    {
+        have def_eq: separated_noted_table_of(ss, notes) = [(PT_GNU_STACK, (PF_R + PF_W, (0, (0, (0, (0, (0, (0, ())))))))), separated_note_row(ss.len(), notes), separated_noted_header_segment_row(ss.len(), notes), ..separated_segment_rows(ss)(separated_noted_header_size(ss.len(), notes))] :=
+            Refl();
+        cong_fn(after_stack, def_eq).trans(after_stack_ok(PT_GNU_STACK, _, same_self(PT_GNU_STACK)))
+    }
+
+    theorem separated_noted_note_slice(w: Written, notes: List<Note>):
+        separated_noted_bytes(w, notes).slice(separated_note_offset(w.parts.len()), Elf::Note::notes_wire_len(4, notes))
+        = Some(Elf::Note::write_notes(4, notes))
+    {
+        let n := w.parts.len();
+        let ehdr := Bytes::write_row(header_widths)(program_header_row(w.entry, Succ(Succ(Succ(n)))));
+        let phdrs := Bytes::write_rows(segment_widths, separated_noted_table_of(w.parts, notes));
+        let nbs := Elf::Note::write_notes(4, notes);
+        let segs := separated_segment_bytes(w.parts)(separated_noted_header_size(n, notes));
+        have sp: separated_noted_bytes(w, notes) = (ehdr ++ phdrs) ++ nbs ++ segs :=
+            append_assoc(ehdr, phdrs ++ nbs, segs).trans(cong_fn(ehdr.append(), append_assoc(phdrs, nbs, segs))).trans(append_assoc(ehdr, phdrs, nbs ++ segs).symm);
+        have sm := List::slice_middle(ehdr ++ phdrs, nbs, segs);
+        have lp := separated_noted_ehdr_table_len(w, notes);
+        have ln := Elf::Note::write_notes_len(4, notes);
+        rw(-sp, lp, ln) in sm;
+        sm
+    }
+
+    theorem separated_noted_all_segments_at(
+        w: Written, notes: List<Note>, addr: ℕ,
+        first: read_segment(separated_noted_header(w, notes) ++ separated_segment_bytes(w.parts)(separated_noted_header_size(w.parts.len(), notes)), 0, separated_noted_header_segment_row(w.parts.len(), notes)) = Some(Segment::mk(addr, May::read, separated_noted_header(w, notes))),
+        placed: separated_all_placed(w.parts)(separated_noted_header_size(w.parts.len(), notes), addr + separated_noted_header_size(w.parts.len(), notes)) = true,
+    ):
+        read_segments(separated_noted_header(w, notes) ++ separated_segment_bytes(w.parts)(separated_noted_header_size(w.parts.len(), notes)), [separated_noted_header_segment_row(w.parts.len(), notes), ..separated_segment_rows(w.parts)(separated_noted_header_size(w.parts.len(), notes))])(0)
+        = Some([Segment::mk(addr, May::read, separated_noted_header(w, notes)), ..w.parts.map(Stored::segment)])
+    {
+        let hlen := separated_noted_header_len(w, notes);
+        let hsz := separated_noted_header_size(w.parts.len(), notes);
+        let file := separated_noted_header(w, notes) ++ separated_segment_bytes(w.parts)(hsz);
+        have others0 :=
+            separated_segments_read(w.parts)(separated_noted_header(w, notes), hsz, addr + hsz, hlen, placed);
+        have others: read_segments(file, separated_segment_rows(w.parts)(hsz))(addr + separated_noted_header(w, notes).len()) = Some(w.parts.map(Stored::segment)) :=
+            eq_subst_l(λ (k: ℕ) => read_segments(file, separated_segment_rows(w.parts)(hsz))(addr + k) = Some(w.parts.map(Stored::segment)), hlen, others0);
+        read_segments_cons(file, separated_noted_header_segment_row(w.parts.len(), notes), separated_segment_rows(w.parts)(hsz), 0, Segment::mk(addr, May::read, separated_noted_header(w, notes)), w.parts.map(Stored::segment), first, others)
+    }
+
+    struct CanStoreSeparatedNoted(w: Written, notes: List<Note>) {
+        few: Nat::le_bool(w.parts.len(), 997),
+        fits_page: Nat::le_bool(separated_noted_header_size(w.parts.len(), notes), page),
+        notes_fit: Elf::Note::all_fit(notes) = true,
+        entry: entry_in_stored(w.entry, w.parts) = true,
+        header_placed: well_placed(0, header_at, separated_noted_header_size(w.parts.len(), notes), 0) = true,
+        placed: separated_all_placed(w.parts)(separated_noted_header_size(w.parts.len(), notes), header_at + separated_noted_header_size(w.parts.len(), notes)) = true,
+        table: Bytes::rows_fit(segment_widths, separated_noted_table_of(w.parts, notes)),
+        header: Bytes::row_fits(header_widths)(program_header_row(w.entry, Succ(Succ(Succ(w.parts.len()))))) = true,
+    }
+
+    theorem can_store_separated_noted_parts(
+        w: Written, notes: List<Note>,
+        h: can_store_separated_noted(w, notes),
+    ): CanStoreSeparatedNoted(w, notes) {
+        let a1 := both(_, _, h);
+        let a2 := both(_, _, a1.fst);
+        let a3 := both(_, _, a2.fst);
+        let a4 := both(_, _, a3.fst);
+        let a5 := both(_, _, a4.fst);
+        let a6 := both(_, _, a5.fst);
+        let a7 := both(_, _, a6.fst);
+        CanStoreSeparatedNoted::mk(a7.fst, a7.snd, a6.snd, a5.snd, a4.snd, a3.snd, a2.snd, a1.snd)
+    }
+
+    theorem separated_there_with_notes_nil(w: Written, ok: CanStoreSeparated(w)):
+        read_program_with_notes(separated_bytes(w)) = Some(NotedProgram::mk(w.separated_program(), []))
+    {
+        let n := w.parts.len();
+        let row := program_header_row(w.entry, Succ(Succ(n)));
+        let table := Bytes::write_rows(segment_widths, separated_table_of(w.parts));
+        let rest := separated_segment_bytes(w.parts)(separated_header_size(n));
+        let load_rows := [header_segment_row(n), ..separated_segment_rows(w.parts)(separated_header_size(n))];
+        noted_program_steps(
+            separated_bytes(w),
+            table ++ rest,
+            row,
+            w.entry,
+            Succ(Succ(n)),
+            separated_table_of(w.parts),
+            load_rows,
+            None,
+            load_rows,
+            [Segment::mk(header_at, May::read, separated_header(w)), ..w.parts.map(Stored::segment)],
+            [],
+            separated_ehdr(w, ok.header),
+            header_starts(w.entry, Succ(n), ok.few),
+            separated_table_there(w.parts, rest, ok.table),
+            separated_stack_first(w.parts),
+            Refl(),
+            separated_all_segments(w, ok.header_placed, ok.placed),
+            Refl(),
+            entry_in_map(w.entry, w.parts).trans(ok.entry),
+        )
+    }
+
+    theorem separated_noted_there(w: Written, n0: Note, ns: List<Note>, ok: CanStoreSeparatedNoted(w, [n0, ..ns])):
+        read_program_with_notes(separated_noted_bytes(w, [n0, ..ns])) = Some(w.separated_noted_program([n0, ..ns]))
+    {
+        let notes := [n0, ..ns];
+        let n := w.parts.len();
+        let row := program_header_row(w.entry, Succ(Succ(Succ(n))));
+        let table := Bytes::write_rows(segment_widths, separated_noted_table_of(w.parts, notes));
+        let after_phdrs :=
+            Elf::Note::write_notes(4, notes) ++ separated_segment_bytes(w.parts)(separated_noted_header_size(n, notes));
+        let load_rows :=
+            [separated_noted_header_segment_row(n, notes), ..separated_segment_rows(w.parts)(separated_noted_header_size(n, notes))];
+        let segs :=
+            [Segment::mk(header_at, May::read, separated_noted_header(w, notes)), ..w.parts.map(Stored::segment)];
+        have sp_ok: split_optional_note([separated_note_row(n, notes), ..load_rows]) = Some((Some(separated_note_row(n, notes)), load_rows)) :=
+            split_optional_note_some_at(separated_note_offset(n), header_at + separated_note_offset(n), Elf::Note::notes_wire_len(4, notes), load_rows, separated_note_offset_mod4(n), ok.fits_page);
+        have hdr_seg_ok: read_segment(separated_noted_header(w, notes) ++ separated_segment_bytes(w.parts)(separated_noted_header_size(n, notes)), 0, separated_noted_header_segment_row(n, notes)) = Some(Segment::mk(header_at, May::read, separated_noted_header(w, notes))) :=
+            header_segment_read_at(separated_noted_header(w, notes), separated_segment_bytes(w.parts)(separated_noted_header_size(n, notes)), 0, 0, header_at, separated_noted_header_size(n, notes), page, Refl(), separated_noted_header_len(w, notes), same_self(page), ok.header_placed);
+        have segs_ok := separated_noted_all_segments_at(w, notes, header_at, hdr_seg_ok, ok.placed);
+        have v_ok: vaddr_to_file_offset(load_rows, header_at + separated_note_offset(n), Elf::Note::notes_wire_len(4, notes)) = Some(separated_note_offset(n)) :=
+            vaddr_to_file_offset_base_head(header_at, separated_noted_header_size(n, notes), separated_note_offset(n), Elf::Note::notes_wire_len(4, notes), _, le_refl(separated_noted_header_size(n, notes)));
+        have notes_ok: read_optional_notes(separated_noted_bytes(w, notes), Some(separated_note_row(n, notes)), load_rows) = Some(notes) :=
+            read_optional_notes_some_steps(
+                separated_noted_bytes(w, notes),
+                Elf::Note::write_notes(4, notes),
+                PT_NOTE,
+                PF_R,
+                separated_note_offset(n),
+                header_at + separated_note_offset(n),
+                header_at + separated_note_offset(n),
+                Elf::Note::notes_wire_len(4, notes),
+                Elf::Note::notes_wire_len(4, notes),
+                4,
+                separated_note_offset(n),
+                load_rows,
+                notes,
+                v_ok,
+                same_self(separated_note_offset(n)),
+                separated_noted_note_slice(w, notes),
+                Elf::Note::read_write_notes(4, notes, ok.notes_fit),
+            );
+        noted_program_steps(
+            separated_noted_bytes(w, notes),
+            table ++ after_phdrs,
+            row,
+            w.entry,
+            Succ(Succ(Succ(n))),
+            separated_noted_table_of(w.parts, notes),
+            [separated_note_row(n, notes), ..load_rows],
+            Some(separated_note_row(n, notes)),
+            load_rows,
+            segs,
+            notes,
+            separated_noted_ehdr(w, notes, ok.header),
+            header_starts(w.entry, Succ(Succ(n)), ok.few),
+            separated_noted_table_there(w.parts, notes, after_phdrs, ok.table),
+            separated_noted_stack_first(w.parts, notes),
+            sp_ok,
+            segs_ok,
+            notes_ok,
+            entry_in_map(w.entry, w.parts).trans(ok.entry),
+        )
+    }
+
+    // **Round-trip theorem for page-separated `ET_EXEC` with page-0 `PT_NOTE`:**
+    // recovers both the exact `Program` (`PT_LOAD` segments) and the exact `notes` list.
+    theorem separated_with_notes_reads(
+        w: Written, notes: List<Note>, file: List<u8>,
+        written: separated_file_with_notes(w, notes) = Some(file),
+    ): read_program_with_notes(file) = Some(w.separated_noted_program(notes)) {
+        match notes generalizing (written) {
+            [] => {
+                let made := when_written(_, _, _, written);
+                Eq::trans(cong_fn(read_program_with_notes, made.snd), separated_there_with_notes_nil(w, can_store_separated_parts(w, made.fst)))
+            },
+            [n0, ..ns] => {
+                let made := when_written(_, _, _, written);
+                Eq::trans(cong_fn(read_program_with_notes, made.snd), separated_noted_there(w, n0, ns, can_store_separated_noted_parts(w, [n0, ..ns], made.fst)))
+            },
+        }
+    }
+
+    // ### Round-trip proofs for `pie_file_with_notes` (`k1` replayable)
+
+    theorem pie_noted_note_offset_mod4(count: ℕ, relas: List<RelativeReloc>):
+        pie_noted_note_offset(count, relas) % 4 = 0
+    {
+        match relas {
+            [] => {
+                have eq: pie_noted_note_offset(count, []) = (16 + Succ(Succ(Succ(Succ(count)))) * 14 + 8) * 4 := {
+                    rw(pie_noted_note_offset, pie_noted_rela_offset, pie_noted_dyn_offset, pie_dyn_size, EHDR_SIZE, PHDR_SIZE, DYN_SIZE, RELA_SIZE);
+                    by ring
+                };
+                rw(eq);
+                mul_mod_self(16 + Succ(Succ(Succ(Succ(count)))) * 14 + 8, 4, by omega)
+            },
+            [r, ..rs] => {
+                have eq: pie_noted_note_offset(count, [r, ..rs]) = (16 + Succ(Succ(Succ(Succ(count)))) * 14 + 20 + Succ(rs.len()) * 6) * 4 := {
+                    rw(pie_noted_note_offset, pie_noted_rela_offset, pie_noted_dyn_offset, pie_dyn_size, EHDR_SIZE, PHDR_SIZE, DYN_SIZE, RELA_SIZE);
+                    by ring
+                };
+                rw(eq);
+                mul_mod_self(16 + Succ(Succ(Succ(Succ(count)))) * 14 + 20 + Succ(rs.len()) * 6, 4, by omega)
+            },
+        }
+    }
+
+    theorem pie_noted_table_count(ss: List<Stored>, relas: List<RelativeReloc>, notes: List<Note>):
+        pie_noted_table_of(ss, relas, notes).len() = Succ(Succ(Succ(Succ(ss.len()))))
+    {
+        cong_fn(λ (k: ℕ) => Succ(Succ(Succ(Succ(k)))), separated_segment_rows_count(ss)(_))
+    }
+
+    theorem pie_noted_table_size(ss: List<Stored>, relas: List<RelativeReloc>, notes: List<Note>):
+        Bytes::write_rows(segment_widths, pie_noted_table_of(ss, relas, notes)).len() = Succ(Succ(Succ(Succ(ss.len())))) * PHDR_SIZE
+    {
+        Bytes::rows_len(segment_widths, pie_noted_table_of(ss, relas, notes)).trans(cong_fn(λ (k: ℕ) => k * PHDR_SIZE, pie_noted_table_count(ss, relas, notes)))
+    }
+
+    theorem pie_noted_dyn_bytes_len(count: ℕ, relas: List<RelativeReloc>):
+        Bytes::write_rows(dyn_widths, pie_noted_dyn_rows(count, relas)).len() = pie_dyn_size(relas)
+    {
+        match relas {
+            [] => Bytes::rows_len(dyn_widths, pie_noted_dyn_rows(count, [])),
+            [r, ..rs] => Bytes::rows_len(dyn_widths, pie_noted_dyn_rows(count, [r, ..rs])),
+        }
+    }
+
+    theorem pie_noted_ehdr_table_len(w: Written, relas: List<RelativeReloc>, notes: List<Note>):
+        (Bytes::write_row(header_widths)(pie_header_row(w.entry, Succ(Succ(Succ(Succ(w.parts.len())))))) ++ Bytes::write_rows(segment_widths, pie_noted_table_of(w.parts, relas, notes))).len() = pie_noted_dyn_offset(w.parts.len())
+    {
+        table_end(_, _, _, _, Bytes::row_len(header_widths)(_), pie_noted_table_size(w.parts, relas, notes))
+    }
+
+    theorem pie_noted_prefix_before_rela_len(w: Written, relas: List<RelativeReloc>, notes: List<Note>):
+        ((Bytes::write_row(header_widths)(pie_header_row(w.entry, Succ(Succ(Succ(Succ(w.parts.len())))))) ++ Bytes::write_rows(segment_widths, pie_noted_table_of(w.parts, relas, notes))) ++ Bytes::write_rows(dyn_widths, pie_noted_dyn_rows(w.parts.len(), relas))).len() = pie_noted_rela_offset(w.parts.len(), relas)
+    {
+        table_end(_, _, _, _, pie_noted_ehdr_table_len(w, relas, notes), pie_noted_dyn_bytes_len(w.parts.len(), relas))
+    }
+
+    theorem pie_noted_prefix_before_notes_len(w: Written, relas: List<RelativeReloc>, notes: List<Note>):
+        (((Bytes::write_row(header_widths)(pie_header_row(w.entry, Succ(Succ(Succ(Succ(w.parts.len())))))) ++ Bytes::write_rows(segment_widths, pie_noted_table_of(w.parts, relas, notes))) ++ Bytes::write_rows(dyn_widths, pie_noted_dyn_rows(w.parts.len(), relas))) ++ Bytes::write_rows(rela_widths, pie_rela_rows(relas))).len() = pie_noted_note_offset(w.parts.len(), relas)
+    {
+        table_end(_, _, _, _, pie_noted_prefix_before_rela_len(w, relas, notes), pie_rela_bytes_len(relas))
+    }
+
+    theorem pie_noted_header_len(w: Written, relas: List<RelativeReloc>, notes: List<Note>):
+        pie_noted_header(w, relas, notes).len() = pie_noted_header_size(w.parts.len(), relas, notes)
+    {
+        let n := w.parts.len();
+        let ehdr := Bytes::write_row(header_widths)(pie_header_row(w.entry, Succ(Succ(Succ(Succ(n))))));
+        let phdrs := Bytes::write_rows(segment_widths, pie_noted_table_of(w.parts, relas, notes));
+        let dyns := Bytes::write_rows(dyn_widths, pie_noted_dyn_rows(n, relas));
+        let relab := Bytes::write_rows(rela_widths, pie_rela_rows(relas));
+        let nbs := Elf::Note::write_notes(4, notes);
+        have l0: (relab ++ nbs).len() = relas.len() * RELA_SIZE + Elf::Note::notes_wire_len(4, notes) :=
+            table_end(relab, nbs, _, _, pie_rela_bytes_len(relas), Elf::Note::write_notes_len(4, notes));
+        have l1: (dyns ++ (relab ++ nbs)).len() = pie_dyn_size(relas) + (relas.len() * RELA_SIZE + Elf::Note::notes_wire_len(4, notes)) :=
+            table_end(dyns, relab ++ nbs, _, _, pie_noted_dyn_bytes_len(n, relas), l0);
+        have l2: (phdrs ++ (dyns ++ (relab ++ nbs))).len() = Succ(Succ(Succ(Succ(n)))) * PHDR_SIZE + (pie_dyn_size(relas) + (relas.len() * RELA_SIZE + Elf::Note::notes_wire_len(4, notes))) :=
+            table_end(phdrs, dyns ++ (relab ++ nbs), _, _, pie_noted_table_size(w.parts, relas, notes), l1);
+        have l3: pie_noted_header(w, relas, notes).len() = EHDR_SIZE + (Succ(Succ(Succ(Succ(n)))) * PHDR_SIZE + (pie_dyn_size(relas) + (relas.len() * RELA_SIZE + Elf::Note::notes_wire_len(4, notes)))) :=
+            table_end(ehdr, phdrs ++ (dyns ++ (relab ++ nbs)), _, _, Bytes::row_len(header_widths)(_), l2);
+        have assoc: EHDR_SIZE + (Succ(Succ(Succ(Succ(n)))) * PHDR_SIZE + (pie_dyn_size(relas) + (relas.len() * RELA_SIZE + Elf::Note::notes_wire_len(4, notes)))) = pie_noted_header_size(n, relas, notes) := {
+            rw(pie_noted_header_size, pie_noted_note_offset, pie_noted_rela_offset, pie_noted_dyn_offset);
+            by ring
+        };
+        l3.trans(assoc)
+    }
+
+    theorem pie_noted_bytes_split_dyn(w: Written, relas: List<RelativeReloc>, notes: List<Note>):
+        pie_noted_bytes(w, relas, notes)
+        = (Bytes::write_row(header_widths)(pie_header_row(w.entry, Succ(Succ(Succ(Succ(w.parts.len())))))) ++ Bytes::write_rows(segment_widths, pie_noted_table_of(w.parts, relas, notes))) ++ Bytes::write_rows(dyn_widths, pie_noted_dyn_rows(w.parts.len(), relas)) ++ (Bytes::write_rows(rela_widths, pie_rela_rows(relas)) ++ (Elf::Note::write_notes(4, notes) ++ separated_segment_bytes(w.parts)(pie_noted_header_size(w.parts.len(), relas, notes))))
+    {
+        let n := w.parts.len();
+        let ehdr := Bytes::write_row(header_widths)(pie_header_row(w.entry, Succ(Succ(Succ(Succ(n))))));
+        let phdrs := Bytes::write_rows(segment_widths, pie_noted_table_of(w.parts, relas, notes));
+        let dyns := Bytes::write_rows(dyn_widths, pie_noted_dyn_rows(n, relas));
+        let relab := Bytes::write_rows(rela_widths, pie_rela_rows(relas));
+        let nbs := Elf::Note::write_notes(4, notes);
+        let segs := separated_segment_bytes(w.parts)(pie_noted_header_size(n, relas, notes));
+        have s1: (ehdr ++ (phdrs ++ (dyns ++ (relab ++ nbs)))) ++ segs = ehdr ++ ((phdrs ++ (dyns ++ (relab ++ nbs))) ++ segs) :=
+            append_assoc(ehdr, phdrs ++ (dyns ++ (relab ++ nbs)), segs);
+        have s2: (phdrs ++ (dyns ++ (relab ++ nbs))) ++ segs = phdrs ++ ((dyns ++ (relab ++ nbs)) ++ segs) :=
+            append_assoc(phdrs, dyns ++ (relab ++ nbs), segs);
+        have s3: (dyns ++ (relab ++ nbs)) ++ segs = dyns ++ ((relab ++ nbs) ++ segs) :=
+            append_assoc(dyns, relab ++ nbs, segs);
+        have s4: (relab ++ nbs) ++ segs = relab ++ (nbs ++ segs) := append_assoc(relab, nbs, segs);
+        have s5: ehdr ++ (phdrs ++ (dyns ++ (relab ++ (nbs ++ segs)))) = (ehdr ++ phdrs) ++ (dyns ++ (relab ++ (nbs ++ segs))) :=
+            append_assoc(ehdr, phdrs, dyns ++ (relab ++ (nbs ++ segs))).symm;
+        s1.trans(cong_fn(ehdr.append(), s2.trans(cong_fn(phdrs.append(), s3.trans(cong_fn(dyns.append(), s4)))))).trans(s5)
+    }
+
+    theorem pie_noted_bytes_split_rela(w: Written, relas: List<RelativeReloc>, notes: List<Note>):
+        pie_noted_bytes(w, relas, notes)
+        = ((Bytes::write_row(header_widths)(pie_header_row(w.entry, Succ(Succ(Succ(Succ(w.parts.len())))))) ++ Bytes::write_rows(segment_widths, pie_noted_table_of(w.parts, relas, notes))) ++ Bytes::write_rows(dyn_widths, pie_noted_dyn_rows(w.parts.len(), relas))) ++ Bytes::write_rows(rela_widths, pie_rela_rows(relas)) ++ (Elf::Note::write_notes(4, notes) ++ separated_segment_bytes(w.parts)(pie_noted_header_size(w.parts.len(), relas, notes)))
+    {
+        let n := w.parts.len();
+        let ehdr := Bytes::write_row(header_widths)(pie_header_row(w.entry, Succ(Succ(Succ(Succ(n))))));
+        let phdrs := Bytes::write_rows(segment_widths, pie_noted_table_of(w.parts, relas, notes));
+        let dyns := Bytes::write_rows(dyn_widths, pie_noted_dyn_rows(n, relas));
+        let relab := Bytes::write_rows(rela_widths, pie_rela_rows(relas));
+        let tail :=
+            Elf::Note::write_notes(4, notes) ++ separated_segment_bytes(w.parts)(pie_noted_header_size(n, relas, notes));
+        pie_noted_bytes_split_dyn(w, relas, notes).trans(append_assoc(ehdr ++ phdrs, dyns, relab ++ tail).symm)
+    }
+
+    theorem pie_noted_bytes_split_notes(w: Written, relas: List<RelativeReloc>, notes: List<Note>):
+        pie_noted_bytes(w, relas, notes)
+        = (((Bytes::write_row(header_widths)(pie_header_row(w.entry, Succ(Succ(Succ(Succ(w.parts.len())))))) ++ Bytes::write_rows(segment_widths, pie_noted_table_of(w.parts, relas, notes))) ++ Bytes::write_rows(dyn_widths, pie_noted_dyn_rows(w.parts.len(), relas))) ++ Bytes::write_rows(rela_widths, pie_rela_rows(relas))) ++ Elf::Note::write_notes(4, notes) ++ separated_segment_bytes(w.parts)(pie_noted_header_size(w.parts.len(), relas, notes))
+    {
+        let n := w.parts.len();
+        let ehdr := Bytes::write_row(header_widths)(pie_header_row(w.entry, Succ(Succ(Succ(Succ(n))))));
+        let phdrs := Bytes::write_rows(segment_widths, pie_noted_table_of(w.parts, relas, notes));
+        let dyns := Bytes::write_rows(dyn_widths, pie_noted_dyn_rows(n, relas));
+        let relab := Bytes::write_rows(rela_widths, pie_rela_rows(relas));
+        let nbs := Elf::Note::write_notes(4, notes);
+        let segs := separated_segment_bytes(w.parts)(pie_noted_header_size(n, relas, notes));
+        pie_noted_bytes_split_rela(w, relas, notes).trans(append_assoc((ehdr ++ phdrs) ++ dyns, relab, nbs ++ segs).symm)
+    }
+
+    theorem pie_noted_dyn_slice(w: Written, relas: List<RelativeReloc>, notes: List<Note>):
+        pie_noted_bytes(w, relas, notes).slice(pie_noted_dyn_offset(w.parts.len()), pie_dyn_size(relas))
+        = Some(Bytes::write_rows(dyn_widths, pie_noted_dyn_rows(w.parts.len(), relas)))
+    {
+        let n := w.parts.len();
+        let pre :=
+            Bytes::write_row(header_widths)(pie_header_row(w.entry, Succ(Succ(Succ(Succ(n)))))) ++ Bytes::write_rows(segment_widths, pie_noted_table_of(w.parts, relas, notes));
+        let dyns := Bytes::write_rows(dyn_widths, pie_noted_dyn_rows(n, relas));
+        let post :=
+            Bytes::write_rows(rela_widths, pie_rela_rows(relas)) ++ (Elf::Note::write_notes(4, notes) ++ separated_segment_bytes(w.parts)(pie_noted_header_size(n, relas, notes)));
+        have sm := List::slice_middle(pre, dyns, post);
+        have lp := pie_noted_ehdr_table_len(w, relas, notes);
+        have ld := pie_noted_dyn_bytes_len(n, relas);
+        have sp := pie_noted_bytes_split_dyn(w, relas, notes);
+        rw(-sp, lp, ld) in sm;
+        sm
+    }
+
+    theorem pie_noted_rela_slice(w: Written, relas: List<RelativeReloc>, notes: List<Note>):
+        pie_noted_bytes(w, relas, notes).slice(pie_noted_rela_offset(w.parts.len(), relas), relas.len() * RELA_SIZE)
+        = Some(Bytes::write_rows(rela_widths, pie_rela_rows(relas)))
+    {
+        let n := w.parts.len();
+        let pre :=
+            (Bytes::write_row(header_widths)(pie_header_row(w.entry, Succ(Succ(Succ(Succ(n)))))) ++ Bytes::write_rows(segment_widths, pie_noted_table_of(w.parts, relas, notes))) ++ Bytes::write_rows(dyn_widths, pie_noted_dyn_rows(n, relas));
+        let relab := Bytes::write_rows(rela_widths, pie_rela_rows(relas));
+        let post :=
+            Elf::Note::write_notes(4, notes) ++ separated_segment_bytes(w.parts)(pie_noted_header_size(n, relas, notes));
+        have sm := List::slice_middle(pre, relab, post);
+        have lp := pie_noted_prefix_before_rela_len(w, relas, notes);
+        have lr := pie_rela_bytes_len(relas);
+        have sp := pie_noted_bytes_split_rela(w, relas, notes);
+        rw(-sp, lp, lr) in sm;
+        sm
+    }
+
+    theorem pie_noted_note_slice(w: Written, relas: List<RelativeReloc>, notes: List<Note>):
+        pie_noted_bytes(w, relas, notes).slice(pie_noted_note_offset(w.parts.len(), relas), Elf::Note::notes_wire_len(4, notes))
+        = Some(Elf::Note::write_notes(4, notes))
+    {
+        let n := w.parts.len();
+        let pre :=
+            ((Bytes::write_row(header_widths)(pie_header_row(w.entry, Succ(Succ(Succ(Succ(n)))))) ++ Bytes::write_rows(segment_widths, pie_noted_table_of(w.parts, relas, notes))) ++ Bytes::write_rows(dyn_widths, pie_noted_dyn_rows(n, relas))) ++ Bytes::write_rows(rela_widths, pie_rela_rows(relas));
+        let nbs := Elf::Note::write_notes(4, notes);
+        let post := separated_segment_bytes(w.parts)(pie_noted_header_size(n, relas, notes));
+        have sm := List::slice_middle(pre, nbs, post);
+        have lp := pie_noted_prefix_before_notes_len(w, relas, notes);
+        have ln := Elf::Note::write_notes_len(4, notes);
+        have sp := pie_noted_bytes_split_notes(w, relas, notes);
+        rw(-sp, lp, ln) in sm;
+        sm
+    }
+
+    fn pie_noted_dyn_scan(count: ℕ, relas: List<RelativeReloc>) → DynScan {
+        match relas {
+            [] => DynScan::mk(true, None, None, None),
+            [_, .._] =>
+                DynScan::mk(true, Some(pie_noted_dyn_offset(count) + 5 * DYN_SIZE), Some(relas.len() * RELA_SIZE), Some(RELA_SIZE)),
+        }
+    }
+
+    theorem scan_pie_noted_dynamic(count: ℕ, relas: List<RelativeReloc>):
+        scan_dynamic(pie_noted_dyn_rows(count, relas), empty_dyn_scan) = Some(pie_noted_dyn_scan(count, relas))
+    {
+        match relas {
+            [] =>
+                scan_dynamic_flags1_step(DT_FLAGS_1, DF_1_PIE, [(DT_NULL, (0, ()))], dt_flags_1_ne_null, dt_flags_1_ne_rela, dt_flags_1_ne_relasz, dt_flags_1_ne_relaent, same_self(DT_FLAGS_1), same_self(DF_1_PIE)),
+            [r, ..rs] =>
+                scan_dynamic_flags1_step(DT_FLAGS_1, DF_1_PIE, [(DT_RELA, (pie_noted_dyn_offset(count) + 5 * DYN_SIZE, ())), (DT_RELASZ, (Succ(rs.len()) * RELA_SIZE, ())), (DT_RELAENT, (RELA_SIZE, ())), (DT_NULL, (0, ()))], dt_flags_1_ne_null, dt_flags_1_ne_rela, dt_flags_1_ne_relasz, dt_flags_1_ne_relaent, same_self(DT_FLAGS_1), same_self(DF_1_PIE)),
+        }
+    }
+
+    theorem pie_noted_dyn_rows_read(
+        count: ℕ, relas: List<RelativeReloc>,
+        fits: Bytes::rows_fit(dyn_widths, pie_noted_dyn_rows(count, relas)),
+    ):
+        Bytes::read_rows(dyn_widths, pie_dyn_size(relas) / DYN_SIZE)(Bytes::write_rows(dyn_widths, pie_noted_dyn_rows(count, relas))) = Some(pie_noted_dyn_rows(count, relas))
+    {
+        match relas generalizing (fits) {
+            [] =>
+                rows_read_all(dyn_widths, pie_noted_dyn_rows(count, []), 2 * DYN_SIZE / DYN_SIZE, fits, whole_dyn_rows(2, 2 * DYN_SIZE, Refl()).fst),
+            [r, ..rs] =>
+                rows_read_all(dyn_widths, pie_noted_dyn_rows(count, [r, ..rs]), 5 * DYN_SIZE / DYN_SIZE, fits, whole_dyn_rows(5, 5 * DYN_SIZE, Refl()).fst),
+        }
+    }
+
+    theorem pie_noted_split_dynamic_ok(count: ℕ, relas: List<RelativeReloc>, more: List<Bytes::Row(segment_widths)>):
+        split_dynamic([pie_noted_dynamic_row(count, relas), ..more]) = Some((pie_noted_dynamic_row(count, relas), more))
+    {
+        match relas {
+            [] =>
+                pie_split_dynamic_at(pie_noted_dyn_offset(count), 2 * DYN_SIZE, more, whole_dyn_rows(2, 2 * DYN_SIZE, Refl()).snd),
+            [_, .._] =>
+                pie_split_dynamic_at(pie_noted_dyn_offset(count), 5 * DYN_SIZE, more, whole_dyn_rows(5, 5 * DYN_SIZE, Refl()).snd),
+        }
+    }
+
+    theorem pie_noted_all_segments(
+        w: Written, relas: List<RelativeReloc>, notes: List<Note>,
+        header_placed: well_placed_pie(0, 0, pie_noted_header_size(w.parts.len(), relas, notes), 0) = true,
+        placed: pie_all_placed(w.parts)(pie_noted_header_size(w.parts.len(), relas, notes), pie_noted_header_size(w.parts.len(), relas, notes)) = true,
+    ):
+        read_pie_segments(pie_noted_bytes(w, relas, notes), [pie_noted_header_segment_row(w.parts.len(), relas, notes), ..separated_segment_rows(w.parts)(pie_noted_header_size(w.parts.len(), relas, notes))])(0)
+        = Some([Segment::mk(0, May::read, pie_noted_header(w, relas, notes)), ..w.parts.map(Stored::segment)])
+    {
+        let n := w.parts.len();
+        let hlen := pie_noted_header_size(n, relas, notes);
+        let rest := separated_segment_bytes(w.parts)(hlen);
+        let file := pie_noted_header(w, relas, notes) ++ rest;
+        have h_len := pie_noted_header_len(w, relas, notes);
+        have first :=
+            pie_header_segment_read_at(pie_noted_header(w, relas, notes), rest, 0, 0, 0, hlen, page, Refl(), h_len, same_self(page), header_placed);
+        have others0: read_pie_segments(file, separated_segment_rows(w.parts)(hlen))(hlen) = Some(w.parts.map(Stored::segment)) :=
+            pie_segments_read(w.parts)(pie_noted_header(w, relas, notes), hlen, hlen, h_len, placed);
+        have others: read_pie_segments(file, separated_segment_rows(w.parts)(hlen))(0 + pie_noted_header(w, relas, notes).len()) = Some(w.parts.map(Stored::segment)) :=
+            eq_subst_l(λ (k: ℕ) => read_pie_segments(file, separated_segment_rows(w.parts)(hlen))(k) = Some(w.parts.map(Stored::segment)), h_len, others0);
+        read_pie_segments_cons(file, pie_noted_header_segment_row(n, relas, notes), separated_segment_rows(w.parts)(hlen), 0, Segment::mk(0, May::read, pie_noted_header(w, relas, notes)), w.parts.map(Stored::segment), first, others)
+    }
+
+    theorem pie_noted_dynamic_read(
+        w: Written, relas: List<RelativeReloc>, notes: List<Note>,
+        relocs_ok: all_relocs_in_writable_stored(relas, w.parts) = true,
+        disjoint: relative_relas_disjoint(relas) = true,
+        rela_fits: Bytes::rows_fit(rela_widths, pie_rela_rows(relas)) = true,
+        dyn_fits: Bytes::rows_fit(dyn_widths, pie_noted_dyn_rows(w.parts.len(), relas)) = true,
+    ):
+        read_dynamic(pie_noted_bytes(w, relas, notes), pie_noted_dynamic_row(w.parts.len(), relas), [pie_noted_header_segment_row(w.parts.len(), relas, notes), ..separated_segment_rows(w.parts)(pie_noted_header_size(w.parts.len(), relas, notes))], [Segment::mk(0, May::read, pie_noted_header(w, relas, notes)), ..w.parts.map(Stored::segment)]) = Some(DynInfo::mk(true, relas))
+    {
+        let n := w.parts.len();
+        let file := pie_noted_bytes(w, relas, notes);
+        let load_rows :=
+            [pie_noted_header_segment_row(n, relas, notes), ..separated_segment_rows(w.parts)(pie_noted_header_size(n, relas, notes))];
+        let segs := [Segment::mk(0, May::read, pie_noted_header(w, relas, notes)), ..w.parts.map(Stored::segment)];
+        have dyn_le: pie_noted_dyn_offset(n) + pie_dyn_size(relas) <= pie_noted_header_size(n, relas, notes) := {
+            rw(pie_noted_header_size, pie_noted_note_offset, pie_noted_rela_offset);
+            by omega
+        };
+        have off_ok: vaddr_to_file_offset(load_rows, pie_noted_dyn_offset(n), pie_dyn_size(relas)) = Some(pie_noted_dyn_offset(n)) :=
+            vaddr_to_file_offset_zero_head(pie_noted_header_size(n, relas, notes), pie_noted_dyn_offset(n), pie_dyn_size(relas), _, dyn_le);
+        have eq_off: Nat::eq_bool(pie_noted_dyn_offset(n), pie_noted_dyn_offset(n)) = true :=
+            same_self(pie_noted_dyn_offset(n));
+        have step2: read_dynamic_relas(file, load_rows, segs, pie_noted_dyn_scan(n, relas)) = Some(DynInfo::mk(true, relas)) :=
+            match relas generalizing (relocs_ok, disjoint, rela_fits, dyn_fits) {
+                [] => Refl(),
+                [r, ..rs] => {
+                    let rs1 := [r, ..rs];
+                    let rela_off := pie_noted_dyn_offset(n) + 5 * DYN_SIZE;
+                    let rela_sz := rs1.len() * RELA_SIZE;
+                    let whole := whole_rela_rows(rs1.len(), rela_sz, Refl());
+                    have sz_pos: Nat::le_bool(1, rela_sz) = true := Refl();
+                    have g1: (Nat::eq_bool(RELA_SIZE, RELA_SIZE) && Nat::le_bool(1, rela_sz) && Nat::eq_bool(rela_sz % RELA_SIZE, 0)) = true :=
+                        by rw(sz_pos, whole.snd);
+                    have rela_le: rela_off + rela_sz <= pie_noted_header_size(n, rs1, notes) :=
+                        enough_room(pie_noted_note_offset(n, rs1), Elf::Note::notes_wire_len(4, notes));
+                    have v_ok: vaddr_to_file_offset([pie_noted_header_segment_row(n, rs1, notes), ..separated_segment_rows(w.parts)(pie_noted_header_size(n, rs1, notes))], rela_off, rela_sz) = Some(rela_off) :=
+                        vaddr_to_file_offset_zero_head(pie_noted_header_size(n, rs1, notes), rela_off, rela_sz, _, rela_le);
+                    have sl_ok: pie_noted_bytes(w, rs1, notes).slice(rela_off, rela_sz) = Some(Bytes::write_rows(rela_widths, pie_rela_rows(rs1))) :=
+                        pie_noted_rela_slice(w, rs1, notes);
+                    have rows_ok: Bytes::read_rows(rela_widths, rela_sz / RELA_SIZE)(Bytes::write_rows(rela_widths, pie_rela_rows(rs1))) = Some(pie_rela_rows(rs1)) :=
+                        rows_read_all(rela_widths, pie_rela_rows(rs1), rela_sz / RELA_SIZE, rela_fits, whole.fst.trans(len_map(rs1, pie_rela_row).symm));
+                    have rels_ok :=
+                        read_relative_relas_ok(rs1, Segment::mk(0, May::read, pie_noted_header(w, rs1, notes)), w.parts, Refl(), relocs_ok);
+                    passed(_, _, g1).trans(found(_, _, _, v_ok).trans(found(_, _, _, sl_ok).trans(found(_, _, _, rows_ok).trans(found(_, _, _, rels_ok).trans(passed(_, _, disjoint))))))
+                },
+            };
+        have row_eq: pie_noted_dynamic_row(n, relas) = (PT_DYNAMIC, (PF_R, (pie_noted_dyn_offset(n), (pie_noted_dyn_offset(n), (pie_noted_dyn_offset(n), (pie_dyn_size(relas), (pie_dyn_size(relas), (8, ())))))))) :=
+            Refl();
+        cong_fn(λ (r: Bytes::Row(segment_widths)) => read_dynamic(file, r, load_rows, segs), row_eq).trans(read_dynamic_steps(file, Bytes::write_rows(dyn_widths, pie_noted_dyn_rows(n, relas)), PT_DYNAMIC, PF_R, pie_noted_dyn_offset(n), pie_noted_dyn_offset(n), pie_noted_dyn_offset(n), pie_dyn_size(relas), pie_dyn_size(relas), 8, pie_noted_dyn_offset(n), load_rows, segs, pie_noted_dyn_rows(n, relas), pie_noted_dyn_scan(n, relas), DynInfo::mk(true, relas), off_ok, eq_off, pie_noted_dyn_slice(w, relas, notes), pie_noted_dyn_rows_read(n, relas, dyn_fits), scan_pie_noted_dynamic(n, relas), step2))
+    }
+
+    theorem pie_noted_ehdr(
+        w: Written, relas: List<RelativeReloc>, notes: List<Note>,
+        fits: Bytes::row_fits(header_widths)(pie_header_row(w.entry, Succ(Succ(Succ(Succ(w.parts.len())))))) = true,
+    ):
+        Bytes::read_row(header_widths)(pie_noted_bytes(w, relas, notes))
+        = Some((pie_header_row(w.entry, Succ(Succ(Succ(Succ(w.parts.len()))))), Bytes::write_rows(segment_widths, pie_noted_table_of(w.parts, relas, notes)) ++ (Bytes::write_rows(dyn_widths, pie_noted_dyn_rows(w.parts.len(), relas)) ++ (Bytes::write_rows(rela_widths, pie_rela_rows(relas)) ++ (Elf::Note::write_notes(4, notes) ++ separated_segment_bytes(w.parts)(pie_noted_header_size(w.parts.len(), relas, notes)))))))
+    {
+        let n := w.parts.len();
+        let row := pie_header_row(w.entry, Succ(Succ(Succ(Succ(n)))));
+        let ehdr := Bytes::write_row(header_widths)(row);
+        let phdrs := Bytes::write_rows(segment_widths, pie_noted_table_of(w.parts, relas, notes));
+        let dyns := Bytes::write_rows(dyn_widths, pie_noted_dyn_rows(n, relas));
+        let relab := Bytes::write_rows(rela_widths, pie_rela_rows(relas));
+        let nbs := Elf::Note::write_notes(4, notes);
+        let segs := separated_segment_bytes(w.parts)(pie_noted_header_size(n, relas, notes));
+        have s1: pie_noted_bytes(w, relas, notes) = ehdr ++ ((phdrs ++ (dyns ++ (relab ++ nbs))) ++ segs) :=
+            append_assoc(ehdr, phdrs ++ (dyns ++ (relab ++ nbs)), segs);
+        have s2: (phdrs ++ (dyns ++ (relab ++ nbs))) ++ segs = phdrs ++ ((dyns ++ (relab ++ nbs)) ++ segs) :=
+            append_assoc(phdrs, dyns ++ (relab ++ nbs), segs);
+        have s3: (dyns ++ (relab ++ nbs)) ++ segs = dyns ++ ((relab ++ nbs) ++ segs) :=
+            append_assoc(dyns, relab ++ nbs, segs);
+        have s4: (relab ++ nbs) ++ segs = relab ++ (nbs ++ segs) := append_assoc(relab, nbs, segs);
+        have split: pie_noted_bytes(w, relas, notes) = ehdr ++ (phdrs ++ (dyns ++ (relab ++ (nbs ++ segs)))) :=
+            s1.trans(cong_fn(ehdr.append(), s2.trans(cong_fn(phdrs.append(), s3.trans(cong_fn(dyns.append(), s4))))));
+        cong_fn(Bytes::read_row(header_widths), split).trans(Bytes::row_read(header_widths)(row, phdrs ++ (dyns ++ (relab ++ (nbs ++ segs))), fits))
+    }
+
+    theorem pie_noted_table_there(
+        ss: List<Stored>, relas: List<RelativeReloc>, notes: List<Note>, rest: List<u8>,
+        fits: Bytes::rows_fit(segment_widths, pie_noted_table_of(ss, relas, notes)),
+    ):
+        Bytes::read_rows(segment_widths, Succ(Succ(Succ(Succ(ss.len())))))(Bytes::write_rows(segment_widths, pie_noted_table_of(ss, relas, notes)) ++ rest) = Some(pie_noted_table_of(ss, relas, notes))
+    {
+        eq_subst_r(λ (k: ℕ) => Bytes::read_rows(segment_widths, k)(Bytes::write_rows(segment_widths, pie_noted_table_of(ss, relas, notes)) ++ rest) = Some(pie_noted_table_of(ss, relas, notes)), pie_noted_table_count(ss, relas, notes), Bytes::rows_read(segment_widths, pie_noted_table_of(ss, relas, notes), rest)(fits))
+    }
+
+    theorem pie_noted_stack_first(ss: List<Stored>, relas: List<RelativeReloc>, notes: List<Note>):
+        after_stack(pie_noted_table_of(ss, relas, notes))
+        = Some([pie_noted_dynamic_row(ss.len(), relas), pie_noted_note_row(ss.len(), relas, notes), pie_noted_header_segment_row(ss.len(), relas, notes), ..separated_segment_rows(ss)(pie_noted_header_size(ss.len(), relas, notes))])
+    {
+        have def_eq: pie_noted_table_of(ss, relas, notes) = [(PT_GNU_STACK, (PF_R + PF_W, (0, (0, (0, (0, (0, (0, ())))))))), pie_noted_dynamic_row(ss.len(), relas), pie_noted_note_row(ss.len(), relas, notes), pie_noted_header_segment_row(ss.len(), relas, notes), ..separated_segment_rows(ss)(pie_noted_header_size(ss.len(), relas, notes))] :=
+            Refl();
+        cong_fn(after_stack, def_eq).trans(after_stack_ok(PT_GNU_STACK, _, same_self(PT_GNU_STACK)))
+    }
+
+    struct CanStorePieNoted(w: Written, relas: List<RelativeReloc>, notes: List<Note>) {
+        few: Nat::le_bool(w.parts.len(), 996),
+        fits_page: Nat::le_bool(pie_noted_header_size(w.parts.len(), relas, notes), page),
+        notes_fit: Elf::Note::all_fit(notes) = true,
+        entry: entry_in_stored(w.entry, w.parts) = true,
+        header_placed: well_placed_pie(0, 0, pie_noted_header_size(w.parts.len(), relas, notes), 0) = true,
+        placed: pie_all_placed(w.parts)(pie_noted_header_size(w.parts.len(), relas, notes), pie_noted_header_size(w.parts.len(), relas, notes)) = true,
+        relocs: all_relocs_in_writable_stored(relas, w.parts) = true,
+        disjoint: relative_relas_disjoint(relas) = true,
+        rela_rows: Bytes::rows_fit(rela_widths, pie_rela_rows(relas)),
+        dyn_rows: Bytes::rows_fit(dyn_widths, pie_noted_dyn_rows(w.parts.len(), relas)),
+        table: Bytes::rows_fit(segment_widths, pie_noted_table_of(w.parts, relas, notes)),
+        header: Bytes::row_fits(header_widths)(pie_header_row(w.entry, Succ(Succ(Succ(Succ(w.parts.len())))))) = true,
+    }
+
+    theorem can_store_pie_noted_parts(
+        w: Written, relas: List<RelativeReloc>, notes: List<Note>,
+        h: can_store_pie_noted(w, relas, notes),
+    ): CanStorePieNoted(w, relas, notes) {
+        let a1 := both(_, _, h);
+        let a2 := both(_, _, a1.fst);
+        let a3 := both(_, _, a2.fst);
+        let a4 := both(_, _, a3.fst);
+        let a5 := both(_, _, a4.fst);
+        let a6 := both(_, _, a5.fst);
+        let a7 := both(_, _, a6.fst);
+        let a8 := both(_, _, a7.fst);
+        let a9 := both(_, _, a8.fst);
+        let a10 := both(_, _, a9.fst);
+        let a11 := both(_, _, a10.fst);
+        CanStorePieNoted::mk(a11.fst, a11.snd, a10.snd, a9.snd, a8.snd, a7.snd, a6.snd, a5.snd, a4.snd, a3.snd, a2.snd, a1.snd)
+    }
+
+    theorem pie_there_with_notes_nil(w: Written, relas: List<RelativeReloc>, ok: CanStorePie(w, relas)):
+        read_pie_program_with_notes(pie_bytes(w, relas)) = Some(NotedPieProgram::mk(w.pie_program(relas), []))
+    {
+        let n := w.parts.len();
+        let row := pie_header_row(w.entry, Succ(Succ(Succ(n))));
+        let table := Bytes::write_rows(segment_widths, pie_table_of(w.parts, relas));
+        let after_phdrs :=
+            Bytes::write_rows(dyn_widths, pie_dyn_rows(n, relas)) ++ Bytes::write_rows(rela_widths, pie_rela_rows(relas)) ++ separated_segment_bytes(w.parts)(pie_header_size(n, relas));
+        let load_rows :=
+            [pie_header_segment_row(n, relas), ..separated_segment_rows(w.parts)(pie_header_size(n, relas))];
+        let segs := [Segment::mk(0, May::read, pie_header(w, relas)), ..w.parts.map(Stored::segment)];
+        noted_pie_program_steps(
+            pie_bytes(w, relas),
+            table ++ after_phdrs,
+            row,
+            w.entry,
+            Succ(Succ(Succ(n))),
+            pie_table_of(w.parts, relas),
+            [pie_dynamic_row(n, relas), ..load_rows],
+            pie_dynamic_row(n, relas),
+            load_rows,
+            None,
+            load_rows,
+            segs,
+            DynInfo::mk(true, relas),
+            [],
+            pie_ehdr(w, relas, ok.header),
+            pie_header_starts(w.entry, n, ok.few),
+            pie_table_there(w.parts, relas, after_phdrs, ok.table),
+            pie_stack_first(w.parts, relas),
+            pie_split_dynamic_ok(n, relas, load_rows),
+            Refl(),
+            pie_all_segments(w, relas, ok.header_placed, ok.placed),
+            pie_dynamic_read(w, relas, ok.relocs, ok.disjoint, ok.rela_rows, ok.dyn_rows),
+            Refl(),
+            entry_in_map(w.entry, w.parts).trans(ok.entry),
+        )
+    }
+
+    theorem pie_noted_there(
+        w: Written, relas: List<RelativeReloc>, n0: Note, ns: List<Note>,
+        ok: CanStorePieNoted(w, relas, [n0, ..ns]),
+    ):
+        read_pie_program_with_notes(pie_noted_bytes(w, relas, [n0, ..ns])) = Some(w.pie_noted_program(relas, [n0, ..ns]))
+    {
+        let notes := [n0, ..ns];
+        let n := w.parts.len();
+        let row := pie_header_row(w.entry, Succ(Succ(Succ(Succ(n)))));
+        let table := Bytes::write_rows(segment_widths, pie_noted_table_of(w.parts, relas, notes));
+        let after_phdrs :=
+            Bytes::write_rows(dyn_widths, pie_noted_dyn_rows(n, relas)) ++ (Bytes::write_rows(rela_widths, pie_rela_rows(relas)) ++ (Elf::Note::write_notes(4, notes) ++ separated_segment_bytes(w.parts)(pie_noted_header_size(n, relas, notes))));
+        let load_rows :=
+            [pie_noted_header_segment_row(n, relas, notes), ..separated_segment_rows(w.parts)(pie_noted_header_size(n, relas, notes))];
+        let segs := [Segment::mk(0, May::read, pie_noted_header(w, relas, notes)), ..w.parts.map(Stored::segment)];
+        have sp_ok: split_optional_note([pie_noted_note_row(n, relas, notes), ..load_rows]) = Some((Some(pie_noted_note_row(n, relas, notes)), load_rows)) :=
+            split_optional_note_some_at(pie_noted_note_offset(n, relas), pie_noted_note_offset(n, relas), Elf::Note::notes_wire_len(4, notes), load_rows, pie_noted_note_offset_mod4(n, relas), ok.fits_page);
+        have v_ok: vaddr_to_file_offset(load_rows, pie_noted_note_offset(n, relas), Elf::Note::notes_wire_len(4, notes)) = Some(pie_noted_note_offset(n, relas)) :=
+            vaddr_to_file_offset_zero_head(pie_noted_header_size(n, relas, notes), pie_noted_note_offset(n, relas), Elf::Note::notes_wire_len(4, notes), _, le_refl(pie_noted_header_size(n, relas, notes)));
+        have notes_ok: read_optional_notes(pie_noted_bytes(w, relas, notes), Some(pie_noted_note_row(n, relas, notes)), load_rows) = Some(notes) :=
+            read_optional_notes_some_steps(
+                pie_noted_bytes(w, relas, notes),
+                Elf::Note::write_notes(4, notes),
+                PT_NOTE,
+                PF_R,
+                pie_noted_note_offset(n, relas),
+                pie_noted_note_offset(n, relas),
+                pie_noted_note_offset(n, relas),
+                Elf::Note::notes_wire_len(4, notes),
+                Elf::Note::notes_wire_len(4, notes),
+                4,
+                pie_noted_note_offset(n, relas),
+                load_rows,
+                notes,
+                v_ok,
+                same_self(pie_noted_note_offset(n, relas)),
+                pie_noted_note_slice(w, relas, notes),
+                Elf::Note::read_write_notes(4, notes, ok.notes_fit),
+            );
+        noted_pie_program_steps(
+            pie_noted_bytes(w, relas, notes),
+            table ++ after_phdrs,
+            row,
+            w.entry,
+            Succ(Succ(Succ(Succ(n)))),
+            pie_noted_table_of(w.parts, relas, notes),
+            [pie_noted_dynamic_row(n, relas), pie_noted_note_row(n, relas, notes), ..load_rows],
+            pie_noted_dynamic_row(n, relas),
+            [pie_noted_note_row(n, relas, notes), ..load_rows],
+            Some(pie_noted_note_row(n, relas, notes)),
+            load_rows,
+            segs,
+            DynInfo::mk(true, relas),
+            notes,
+            pie_noted_ehdr(w, relas, notes, ok.header),
+            pie_header_starts(w.entry, Succ(n), ok.few),
+            pie_noted_table_there(w.parts, relas, notes, after_phdrs, ok.table),
+            pie_noted_stack_first(w.parts, relas, notes),
+            pie_noted_split_dynamic_ok(n, relas, [pie_noted_note_row(n, relas, notes), ..load_rows]),
+            sp_ok,
+            pie_noted_all_segments(w, relas, notes, ok.header_placed, ok.placed),
+            pie_noted_dynamic_read(w, relas, notes, ok.relocs, ok.disjoint, ok.rela_rows, ok.dyn_rows),
+            notes_ok,
+            entry_in_map(w.entry, w.parts).trans(ok.entry),
+        )
+    }
+
+    // **Round-trip theorem for static PIE with page-0 `PT_NOTE`:**
+    // recovers the exact `PieProgram` (`PT_LOAD` segments + `DF_1_PIE` + `R_X86_64_RELATIVE`
+    // relocations) AND the exact `notes` list.
+    theorem pie_with_notes_reads(
+        w: Written, relas: List<RelativeReloc>, notes: List<Note>, file: List<u8>,
+        written: pie_file_with_notes(w, relas, notes) = Some(file),
+    ): read_pie_program_with_notes(file) = Some(w.pie_noted_program(relas, notes)) {
+        match notes generalizing (written) {
+            [] => {
+                let made := when_written(_, _, _, written);
+                Eq::trans(cong_fn(read_pie_program_with_notes, made.snd), pie_there_with_notes_nil(w, relas, can_store_pie_parts(w, relas, made.fst)))
+            },
+            [n0, ..ns] => {
+                let made := when_written(_, _, _, written);
+                Eq::trans(cong_fn(read_pie_program_with_notes, made.snd), pie_noted_there(w, relas, n0, ns, can_store_pie_noted_parts(w, relas, [n0, ..ns], made.fst)))
+            },
+        }
     }
 }

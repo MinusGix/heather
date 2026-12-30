@@ -58,13 +58,21 @@ namespace Elf {
 
     fn SHT_RELA → ℕ { 4 }
 
+    fn SHT_NOTE → ℕ { 7 }
+
     fn SHT_NOBITS → ℕ { 8 }
+
+    fn SHT_X86_64_UNWIND → ℕ { 0x7000_0001 }
 
     fn SHF_WRITE → ℕ { 1 }
 
     fn SHF_ALLOC → ℕ { 2 }
 
     fn SHF_EXECINSTR → ℕ { 4 }
+
+    fn SHF_MERGE → ℕ { 0x10 }
+
+    fn SHF_STRINGS → ℕ { 0x20 }
 
     // ## Symbol binding, type, visibility, and special indices (`st_info`, `st_other`, `st_shndx`)
 
@@ -96,11 +104,15 @@ namespace Elf {
 
     fn R_X86_64_RELATIVE → ℕ { 8 }
 
+    fn R_X86_64_32 → ℕ { 10 }
+
     // ## Program header types (`p_type`), flags (`p_flags`), and loader bounds
 
     fn PT_LOAD → ℕ { 1 }
 
     fn PT_DYNAMIC → ℕ { 2 }
+
+    fn PT_NOTE → ℕ { 4 }
 
     fn PT_PHDR → ℕ { 6 }
 
