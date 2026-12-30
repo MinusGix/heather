@@ -1,0 +1,48 @@
+// The processor model enumerates the positions of all set bits. The
+// language library counts by recursion on the binary digits.
+import std::data::bitvec::count;
+import std::num;
+import x86::Base::Bits;
+import x86::Std::BitVec;
+import x86::Std::List;
+
+namespace C::Object::Count {
+    fn amount(p: ℕ → Bool, k, n: ℕ) → ℕ { List::filter(List::range'(k, n), p).length() }
+
+    theorem first(p: ℕ → Bool, k, n: ℕ, b: Bool, at: p(k) = b):
+        amount(p, k, Succ(n)) = Nat::of_bit(b) + amount(p, Succ(k), n)
+    {
+        let rest := List::filter(List::range'(Succ(k), n), p);
+        have split: amount(p, k, Succ(n)) = List::length(if b { [k, ..rest] } else { rest }) :=
+            cong_fn(λ (bit: Bool) => List::length(if bit { [k, ..rest] } else { rest }), at);
+        rw(split);
+        match b {
+            true => Refl(),
+            false => Refl(),
+        }
+    }
+
+    theorem positions_from({ n: ℕ }, x: BitVec(n)):
+        (p: ℕ → Bool, k: ℕ) → ((i: ℕ) → p(k + i) = x.bit_at(i)) → amount(p, k, n) = x.count_ones()
+    {
+        match x {
+            BNil => λ _ _ _ => Refl(),
+            BCons(m, b, tail) with (ih) => λ p k h => {
+                have same: k = k + 0 := by omega;
+                have skip: (i: ℕ) → Succ(k) + i = k + Succ(i) := λ i => by omega;
+                have here: p(k) = b := Eq::trans(cong_fn(p, same), h(0));
+                have later: (i: ℕ) → p(Succ(k) + i) = tail.bit_at(i) :=
+                    λ i => cong_fn(p, skip(i)).trans(h(Succ(i)));
+                first(p, k, m, b, here).trans(cong_fn(λ j => Nat::of_bit(b) + j, ih(p, Succ(k), later)))
+            },
+        }
+    }
+
+    theorem positions({ n: ℕ }, x: Bits(n)): x.onePositions().length() = x.count_ones() {
+        positions_from(x)(x.bit(), 0, λ _ => Refl())
+    }
+
+    theorem hardware(x: Bits(64)): Bits::ofNat(64, x.onePositions().length()) = x.popcount() {
+        cong_fn(Bits::ofNat(64), positions(x))
+    }
+}

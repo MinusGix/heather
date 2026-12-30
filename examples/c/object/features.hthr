@@ -1,0 +1,32 @@
+// A program's decode proof is still valid with other features enabled.
+export import self::program;
+import x86::Syntax::Instr;
+import x86::Thread::Fetch;
+export import x86::Thread::Features;
+
+namespace C::CPU(features: List<Feature>) {
+    fn Supports(own: Rights) → Sort { (f: Feature) → features.contains(f) → own.features.contains(f) }
+
+    theorem also_decodes(
+        own: Rights,
+        supports: Supports(features, own),
+        bytes: List<Byte>, i: Instr,
+        d: DecodesWith(features, bytes, i),
+    ): DecodesWith(own.features, bytes, i) {
+        λ cpu apx has => d(cpu, apx, λ f needed => has(f, supports(f, needed)))
+    }
+
+    theorem also_right(
+        own: Rights,
+        supports: Supports(features, own),
+        lines: Code,
+        h: Code::RightWith(features, lines),
+    ): Code::RightWith(own.features, lines) {
+        match lines {
+            [] => (),
+            [l, ..rest] => (AsmLine::RightWith(some = h.fst.some,
+                decodes = also_decodes(features, own, supports, l.bytes, l.instr, h.fst.decodes)),
+                also_right(features, own, supports, rest, h.snd)),
+        }
+    }
+}

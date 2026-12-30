@@ -1,0 +1,67 @@
+// Read the array as little-endian 64-bit words at eight-byte intervals.
+// Even in the empty case the return address must be readable.
+export import self::program;
+export import self::source;
+import self::positions;
+import x86::Thread::Programs::Sum;
+import x86::Syntax::Operand;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Count {
+    fn input(t: Target, v: View, xs: List<u64>) → Input {
+        Input::mk(xs, match t {
+            sysv => v.gpr.rsi,
+            windows => v.gpr.rdx,
+        })
+    }
+
+    struct Given(own: Rights, v: View, p: Linear, q: Input) {
+        call: Called(own, v),
+        reads: own.Reads(Range::mk(p, 8 * q.n.to_nat())),
+        count: q.n.to_nat() = q.xs.len(),
+        contents: (i: ℕ) → i < q.n.to_nat() → q.xs.get(i) = Some(v.mem.word(64, 8, p + bv(8 * i, 64))),
+    }
+
+    struct Done(v: View, q: Input, w: View) {
+        returned: HasReturned(v, w),
+        memory: w.mem = v.mem,
+        vectors: w.vec = v.vec,
+        rsi: w.gpr.rsi = v.gpr.rsi,
+        rdi: w.gpr.rdi = v.gpr.rdi,
+        answer: q.Answer(w.gpr.rax),
+    }
+
+    fn address(p: Linear, i: ℕ) → Linear { p + Act::scaled(bv(i, 64), Scale::x8) }
+
+    fn instruction(v: View, p: Linear, i: ℕ) → u64 {
+        Bits::ofNat(64, v.mem.word(64, 8, address(p, i)).onePositions().length())
+    }
+
+    namespace Given({ own: Rights }, { v: View }, { p: Linear }, { q: Input }, g: Given(own, v, p, q)) {
+        theorem readable(i: ℕ, low: i < q.n.to_nat()): own.Reads(Range::mk(address(p, i), 8)) {
+            have here: address(p, i) = p + bv(8 * i, 64) := Sum::place(p, i);
+            rw(here);
+            λ a at => g.reads(a, Range::part(p, 8 * q.n.to_nat(), 8 * i, 8, eight_parts(i, q.n.to_nat(), low), a, at))
+        }
+
+        theorem next(
+            i: ℕ, total: u64,
+            at: q.At(bv(i, 64), total),
+            low: i < q.n.to_nat(),
+        ): q.At(bv(Succ(i), 64), total + instruction(v, p, i)) {
+            let x := v.mem.word(64, 8, address(p, i));
+            have here: q.xs.get(bv(i, 64).to_nat()) = Some(x) := {
+                have fit: bv(i, 64).to_nat() = i := Bits::small(i, q.n, by omega);
+                have place: address(p, i) = p + bv(8 * i, 64) := Sum::place(p, i);
+                have same: x = v.mem.word(64, 8, p + bv(8 * i, 64)) := cong_fn(v.mem.word(64, 8), place);
+                rw(fit, same);
+                g.contents(i, low)
+            };
+            have fit: bv(i, 64).to_nat() = i := Bits::small(i, q.n, by omega);
+            have more := q.more(bv(i, 64), total, x, at, by omega, here);
+            have same: instruction(v, p, i) = x.popcount() := hardware(x);
+            rw(-Bits::count_up(i), same);
+            more
+        }
+    }
+}

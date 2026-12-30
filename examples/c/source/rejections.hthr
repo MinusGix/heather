@@ -19,6 +19,12 @@ namespace C::Source {
 
     theorem promotion: read(b"f", b"uint32_t f(uint16_t n) { return n * n; }") = None { Refl() }
 
+    theorem other_builtin: read(b"f", b"unsigned f(unsigned n) { return __builtin_clzll(n); }") = None { Refl() }
+
+    theorem signed_count: read(b"f", b"unsigned f(unsigned n) { return __builtin_popcountll(n) - 1; }") = None {
+        Refl()
+    }
+
     theorem octal: read(b"f", b"size_t f(size_t n) { return 010; }") = None { Refl() }
 
     theorem open_body: read(b"f", b"size_t f(size_t n) { size_t i=0; }") = None { Refl() }

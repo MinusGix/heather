@@ -1,0 +1,104 @@
+// GCC uses RAX as the array index and copies the accumulator to RAX
+// when the comparison succeeds.
+import self::loop;
+import examples::c::object::gcc;
+import std::core::bool::{ impossible_ft };
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Count::Before {
+    theorem start(
+        { own: Rights }, { base: Linear }, t: Target,
+        program: Program(own, base, gcc(t)),
+        v: View, xs: List<u64>,
+        entry: v.rip = base,
+        up: v.flags.df = false,
+    ): Eventually(own, Started(Build::gcc, t, v, base, input(t, v, xs)), v) {
+        let place := entry.trans(Linear::plus_zero(base).symm);
+        match t {
+            sysv => {
+                let q := input(Target::sysv, v, xs);
+                Program::run(own := own, base := base, lines := gcc(Target::sysv), program, [4],
+                    Started(Build::gcc, Target::sysv, v, base, q), 0, v, place,
+                    λ us => Inr(LoopAt::mk(0, 0, _, _, Refl(), λ no => impossible_ft(no), q.initial,
+                        head_at(Build::gcc, Target::sysv, v, base, Bits::cleared(v.gpr.rax), Bits::cleared(v.gpr.rdx)), up)))
+            },
+            windows => {
+                let q := input(Target::windows, v, xs);
+                Program::run(own := own, base := base, lines := gcc(Target::windows), program, [5],
+                    Started(Build::gcc, Target::windows, v, base, q), 0, v, place,
+                    λ us => Inr(LoopAt::mk(0, 0, _, _, Refl(), λ no => impossible_ft(no), q.initial,
+                        head_at(Build::gcc, Target::windows, v, base, Bits::cleared(v.gpr.rax), Bits::cleared(v.gpr.r8)), up)))
+            },
+        }
+    }
+
+    theorem turn(
+        { own: Rights }, { base: Linear }, t: Target,
+        program: Program(own, base, gcc(t)),
+        v: View, xs: List<u64>,
+        g: Given(own, v, t.pointer(v), input(t, v, xs)),
+        k, i: ℕ, total, temp: u64, f: Flags,
+        up: f.df = false,
+        left: i + k = input(t, v, xs).n.to_nat(),
+        at: input(t, v, xs).At(bv(i, 64), total),
+    ): Eventually(own, Eventually::Around(LoopAt(Build::gcc, t, v, base, input(t, v, xs)), Done(v, input(t, v, xs)), k),
+        head(Build::gcc, t, v, base, bv(i, 64), total, temp, f))
+    {
+        match t {
+            sysv => {
+                let q := input(Target::sysv, v, xs);
+                let p := Target::sysv.pointer(v);
+                let n := q.n.to_nat();
+                let again := Eventually::Around(LoopAt(Build::gcc, Target::sysv, v, base, q), Done(v, q), k);
+                Program::run(own := own, base := base, lines := gcc(Target::sysv), program, [4], again, 4,
+                    head(Build::gcc, Target::sysv, v, base, bv(i, 64), total, temp, f), Refl(), λ us => (
+                        λ end => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(
+                            Done::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), up), Refl(), Refl(), Refl(), Refl(),
+                                q.finish(bv(i, 64), total, at, Compare::equal(bv(i, 64), q.n, end)))
+                        ))),
+                        λ more => {
+                            have low := Gcc::next_byte(i, k, q.n, left, more);
+                            (Rights::reading(address(p, i), 8, g.readable(i, low)), Eventually::Around::turned(k - 1,
+                                turn_down(i, k, n, left, low),
+                                LoopAt::mk(Succ(i), total + instruction(v, p, i), _, _, turn_kept(i, k, n, left, low),
+                                    λ no => impossible_ft(no), g.next(i, total, at, low),
+                                    head_at(Build::gcc, Target::sysv, v, base, Bits::count_up(i), Refl()), up)))
+                        },
+                    ))
+            },
+            windows => {
+                let q := input(Target::windows, v, xs);
+                let p := Target::windows.pointer(v);
+                let n := q.n.to_nat();
+                let again := Eventually::Around(LoopAt(Build::gcc, Target::windows, v, base, q), Done(v, q), k);
+                Program::run(own := own, base := base, lines := gcc(Target::windows), program, [5], again, 5,
+                    head(Build::gcc, Target::windows, v, base, bv(i, 64), total, temp, f), Refl(), λ us => (
+                        λ end => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(
+                            Done::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), up), Refl(), Refl(), Refl(), Refl(),
+                                q.finish(bv(i, 64), total, at, Compare::equal(bv(i, 64), q.n, end)))
+                        ))),
+                        λ more => {
+                            have low := Gcc::next_byte(i, k, q.n, left, more);
+                            (Rights::reading(address(p, i), 8, g.readable(i, low)), Eventually::Around::turned(k - 1,
+                                turn_down(i, k, n, left, low),
+                                LoopAt::mk(Succ(i), total + instruction(v, p, i), _, _, turn_kept(i, k, n, left, low),
+                                    λ no => impossible_ft(no), g.next(i, total, at, low),
+                                    head_at(Build::gcc, Target::windows, v, base, Bits::count_up(i), Refl()), up)))
+                        },
+                    ))
+            },
+        }
+    }
+
+    theorem works(
+        { own: Rights }, { base: Linear }, t: Target,
+        program: Program(own, base, gcc(t)),
+        v: View, xs: List<u64>,
+        g: Given(own, v, t.pointer(v), input(t, v, xs)),
+        entry: v.rip = base,
+    ): Eventually(own, Done(v, input(t, v, xs)), v) {
+        run(own := own, base := base, Build::gcc, t, v, input(t, v, xs), start(t, program, v, xs, entry, g.call.up),
+            λ k i total temp f up left _ at => turn(t, program, v, xs, g, k, i, total, temp, f, up, left, at))
+    }
+}

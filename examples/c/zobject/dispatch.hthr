@@ -58,9 +58,9 @@ namespace C::ZObject {
         next: Eventually(own, post, v.at(d.destination(v))),
     ): Eventually(own, post, v) {
         have jump: DecodesWith(own.features, d.entry, Asm::jmp(d.rel)) :=
-            also_decodes(own, cpu, d.entry, Asm::jmp(d.rel), d.jump);
+            CPU::also_decodes(features, own, cpu, d.entry, Asm::jmp(d.rel), d.jump);
         have read: DecodesWith(own.features, d.plt, indirect(d.offset)) :=
-            also_decodes(own, cpu, d.plt, indirect(d.offset), d.read);
+            CPU::also_decodes(features, own, cpu, d.plt, indirect(d.offset), d.read);
         have via: Eventually(own, post, v.at(d.stub(v))) :=
             Eventually::whole_instr(own := own, Q := post, sound, v.at(d.stub(v)), d.plt, indirect(d.offset),
                 Refl(), read, loaded.plt, λ _ => (Rights::reading(d.slot(v), 8, loaded.can_read), (loaded.lands, ())),

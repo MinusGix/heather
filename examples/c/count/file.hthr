@@ -1,0 +1,70 @@
+// Use complete single-function objects. The result states a property
+// of the C text, the Heather loop, and the number of bits in the array.
+export import self::loop;
+import self::gcc;
+import self::clang;
+import x86::Thread::Image;
+import x86::Thread::Fetch;
+import x86::Thread::Shows;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Count {
+    fn text(t: Target, file: List<Byte>) → Option<List<Byte>> {
+        match t {
+            sysv => elf(file, b"count_bits"),
+            windows => Coff::text(file, b"count_bits"),
+        }
+    }
+
+    fn Recognized(b: Build, t: Target, file, padding: List<Byte>) → Sort {
+        text(t, file) = Some(code(b, t).bytes() ++ padding)
+    }
+
+    fn Loaded(own: Rights, base: Linear, t: Target, file: List<Byte>) → Sort {
+        ∃ section: List<Byte>, text(t, file) = Some(section) ∧ own.Holds(base, section)
+    }
+
+    struct ResultOfCall(v: View, q: Input, w: View) {
+        done: Done(v, q, w),
+        source: q.FromText(w.gpr.rax),
+        replacement: w.gpr.rax = count_bits(q.xs),
+        count: w.gpr.rax.to_nat() = total_ones(q.xs) % 2 ^ 64,
+    }
+
+    struct Certificate(t: Target, file: List<Byte>) {
+        compiler: Build,
+        padding: List<Byte>,
+        checked: Recognized(compiler, t, file, padding),
+        executes: (own: Rights) → (v: View) → (xs: List<u64>) →
+            Rights::Sound(own)
+                → CPU::Supports(features, own)
+                → Loaded(own, v.rip, t, file)
+                → Given(own, v, t.pointer(v), input(t, v, xs))
+                → Eventually(own, ResultOfCall(v, input(t, v, xs)), v),
+    }
+
+    theorem certify(
+        b: Build, t: Target, file, padding: List<Byte>,
+        checked: Recognized(b, t, file, padding),
+    ): Certificate(t, file) {
+        ⟨b, padding, checked, λ own v xs sound cpu loaded g => {
+            have ⟨section, found, held⟩ := loaded;
+            have same: section = code(b, t).bytes() ++ padding := Option::some_inj(found.symm.trans(checked));
+            rw(same) in held;
+            let q := input(t, v, xs);
+            have p: Program(own, v.rip, code(b, t)) :=
+                Program::mk(sound, CPU::also_right(features, own, cpu, code(b, t), right(b, t)),
+                    Code::placed_in(own, v.rip, code(b, t), padding, held));
+            have runs: Eventually(own, Done(v, q), v) := match b {
+                gcc => Before::works(t, p, v, xs, g, Refl()),
+                clang => After::works(t, p, v, xs, g, Refl()),
+            };
+            Eventually::weaken(own := own, P := Done(v, q), Q := ResultOfCall(v, q), v := v, runs, λ w done => {
+                have equal := q.result(w.gpr.rax, g.count, done.answer);
+                ResultOfCall::mk(done, q.structured(w.gpr.rax, done.answer), equal,
+                    cong_fn(BitVec::to_nat, equal).trans(modular(q.xs)))
+            })
+        }⟩
+    }
+}

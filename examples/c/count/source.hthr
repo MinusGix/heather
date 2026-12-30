@@ -1,0 +1,93 @@
+// Synchronize the machine loop at each visit to the test in C.
+// The result is modular even if the mathematical count exceeds UINT64_MAX.
+export import examples::c::machine;
+export import examples::c::source::structured;
+import examples::c::source::bench;
+import examples::c::loaded;
+import examples::c::reductions;
+export import bench::programs::count_bits::count_bits;
+export import std::data::bitvec::count;
+import std::tactic::ground;
+import std::data::list::sum;
+import std::data::bitvec::ring;
+
+namespace C::Object::Count {
+    fn total_ones(xs: List<u64>) → ℕ { xs.sum(BitVec::count_ones) }
+
+    theorem modular(xs: List<u64>): count_bits(xs).to_nat() = total_ones(xs) % 2 ^ 64 {
+        let all := BitVec::of_nat(total_ones(xs), n := 64);
+        have done: count_bits(xs) + BitVec::of_nat(0) = all := Loop::each_rule(
+            count_bits::loop,
+            Refl(),
+            λ rest total => total + BitVec::of_nat(total_ones(rest)) = all,
+            λ x rest total before => {
+                have step: total + BitVec::of_nat(x.count_ones() + total_ones(rest)) = all := before;
+                BitVec::add_assoc(total, x.popcount(), BitVec::of_nat(total_ones(rest))).trans(
+                    cong_fn(λ y => total + y, BitVec::of_nat_add(64, x.count_ones(), total_ones(rest)).symm)
+                ).trans(step)
+            },
+            xs,
+            0,
+            BitVec::zero_add(all),
+        );
+        cong_fn(BitVec::to_nat, BitVec::add_zero(count_bits(xs)).symm.trans(done)).trans(
+            BitVec::to_nat_of_nat_mod(64, total_ones(xs))
+        )
+    }
+
+    struct Input {
+        xs: List<u64>,
+        n: u64,
+    }
+
+    fn test(pc: ℕ, i, total: u64) → State(Imported::count_bits.sig) {
+        State::running(pc, (Some(total), Some(i), ()))
+    }
+
+    namespace Input(q: Input) {
+        fn At(i, total: u64) → Sort { Imported::count_bits.Reaches((q.xs, q.n, ()), test(2, i, total)) }
+
+        fn Answer(y: u64) → Sort { Imported::count_bits.Ends((q.xs, q.n, ()), Ok(y)) }
+
+        fn FromText(y: u64) → Sort {
+            Source::Reading::Evaluates(Source::standard, [], b"count_bits", Expanded::count_bits,
+                Imported::count_bits.sig, (), (q.xs, q.n, ()), Ok(y))
+        }
+
+        theorem initial: q.At(0, 0) { Imported::count_bits.ran((q.xs, q.n, ()), 2) }
+
+        theorem finish(i, total: u64, at: q.At(i, total), done: i = q.n): q.Answer(total) {
+            have end: i.unsigned_lt_bit(q.n) = false := leb_false(by omega);
+            have leave: Imported::count_bits.Step((q.xs, q.n, ()), test(2, i, total), test(5, i, total)) :=
+                by ground(Function::Step, Function::next, test, Imported::count_bits, Test::eval, end);
+            Function::Reaches::step(at, _, leave).step(State::stopped(Ok(total)))
+        }
+
+        theorem more(
+            i, total, x: u64,
+            at: q.At(i, total),
+            inside: i < q.n,
+            here: q.xs.get(i.to_nat()) = Some(x),
+        ): q.At(i + 1, total + x.popcount()) {
+            let f := Imported::count_bits;
+            let args: Args(f.sig) := (q.xs, q.n, ());
+            have low: i.unsigned_lt_bit(q.n) = true := leb_true(inside);
+            have enter: f.Step(args, test(2, i, total), test(3, i, total)) :=
+                by ground(Function::Step, Function::next, test, Imported::count_bits, Test::eval, low);
+            have add: f.Step(args, test(3, i, total), test(4, i, total + x.popcount())) :=
+                by ground(Function::Step, Function::next, test, Imported::count_bits,
+                    Expr::eval, Expr::evaluate, Scope::fixed, here, widened_count(x));
+            Function::Reaches::step(at, _, enter).step(_, add).step(test(2, i + 1, total + x.popcount()))
+        }
+
+        theorem structured(y: u64, end: q.Answer(y)): q.FromText(y) {
+            Source::structured(b"count_bits", Expanded::count_bits, Imported::count_bits.sig, (), (q.xs, q.n, ()), y,
+                ⟨Imported::count_bits.code, Parsed::count_bits, end⟩)
+        }
+
+        theorem result(y: u64, count: q.n.to_nat() = q.xs.len(), end: q.Answer(y)): y = count_bits(q.xs) {
+            have equal := Imported::count_bits.unique((q.xs, q.n, ()), end, counted(q.xs, q.n, count));
+            by ground(equal)
+        }
+    }
+}

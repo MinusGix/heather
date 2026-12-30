@@ -1,0 +1,133 @@
+// Clang checks the zero case before the loop. At a taken back edge
+// we must already know the next load is within the array.
+import self::loop;
+import examples::c::object::clang;
+import std::data::bitvec::bits;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Count::After {
+    theorem zero(q: Input, a: u64, h: beq(q.n & q.n, bv(0, 64))):
+        q.Answer(Bits::zext(64, Bits::zext(32, a) ⊕ Bits::zext(32, a)))
+    {
+        have equal: (q.n & q.n) = bv(0, 64) := BitVec::to_nat_inj(same_sound(h));
+        have empty: q.n = bv(0, 64) := BitVec::band_self(64, q.n).symm.trans(equal);
+        rw(Bits::cleared(a));
+        q.finish(0, 0, q.initial, empty.symm)
+    }
+
+    theorem all(
+        q: Input, i: ℕ, total: u64,
+        at: q.At(bv(Succ(i), 64), total),
+        end: beq(q.n - (bv(i, 64) + bv(1, 64)), bv(0, 64)).not() = false,
+    ): q.Answer(total) {
+        have equal := Compare::equal(q.n, bv(i, 64) + bv(1, 64), Compare::negated(_, false, end));
+        q.finish(bv(Succ(i), 64), total, at, equal.trans(Bits::count_up(i)).symm)
+    }
+
+    theorem start(
+        { own: Rights }, { base: Linear }, t: Target,
+        program: Program(own, base, clang(t)),
+        v: View, xs: List<u64>,
+        g: Given(own, v, t.pointer(v), input(t, v, xs)),
+        entry: v.rip = base,
+    ): Eventually(own, Started(Build::clang, t, v, base, input(t, v, xs)), v) {
+        let place := entry.trans(Linear::plus_zero(base).symm);
+        match t {
+            sysv => {
+                let q := input(Target::sysv, v, xs);
+                Program::run(own := own, base := base, lines := clang(Target::sysv), program, [9],
+                    Started(Build::clang, Target::sysv, v, base, q), 0, v, place, λ us => (
+                        λ end => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Inl(
+                            Done::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.call.up), Refl(), Refl(), Refl(), Refl(),
+                                zero(q, v.gpr.rax, end))
+                        ))),
+                        λ more => Inr(LoopAt::mk(0, 0, _, _, Refl(), λ _ => Clang::positive(q.n, more), q.initial,
+                            head_at(Build::clang, Target::sysv, v, base, Bits::cleared(v.gpr.rcx), Bits::cleared(v.gpr.rax)), g.call.up)),
+                    ))
+            },
+            windows => {
+                let q := input(Target::windows, v, xs);
+                Program::run(own := own, base := base, lines := clang(Target::windows), program, [10],
+                    Started(Build::clang, Target::windows, v, base, q), 0, v, place, λ us => (
+                        λ end => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Inl(
+                            Done::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.call.up), Refl(), Refl(), Refl(), Refl(),
+                                zero(q, v.gpr.rax, end))
+                        ))),
+                        λ more => Inr(LoopAt::mk(0, 0, _, _, Refl(), λ _ => Clang::positive(q.n, more), q.initial,
+                            head_at(Build::clang, Target::windows, v, base, Bits::cleared(v.gpr.r8), Bits::cleared(v.gpr.rax)), g.call.up)),
+                    ))
+            },
+        }
+    }
+
+    theorem turn(
+        { own: Rights }, { base: Linear }, t: Target,
+        program: Program(own, base, clang(t)),
+        v: View, xs: List<u64>,
+        g: Given(own, v, t.pointer(v), input(t, v, xs)),
+        k, i: ℕ, total, temp: u64, f: Flags,
+        up: f.df = false,
+        left: i + k = input(t, v, xs).n.to_nat(),
+        low: i < input(t, v, xs).n.to_nat(),
+        at: input(t, v, xs).At(bv(i, 64), total),
+    ): Eventually(own, Eventually::Around(LoopAt(Build::clang, t, v, base, input(t, v, xs)), Done(v, input(t, v, xs)), k),
+        head(Build::clang, t, v, base, bv(i, 64), total, temp, f))
+    {
+        match t {
+            sysv => {
+                let q := input(Target::sysv, v, xs);
+                let p := Target::sysv.pointer(v);
+                let n := q.n.to_nat();
+                let sum := total + instruction(v, p, i);
+                let again := Eventually::Around(LoopAt(Build::clang, Target::sysv, v, base, q), Done(v, q), k);
+                have rest := turn_kept(i, k, n, left, low);
+                have next := g.next(i, total, at, low);
+                Program::run(own := own, base := base, lines := clang(Target::sysv), program, [9], again, 9,
+                    head(Build::clang, Target::sysv, v, base, bv(i, 64), total, temp, f), Refl(), λ us => (
+                        Rights::reading(address(p, i), 8, g.readable(i, low)), (
+                            λ more => Eventually::Around::turned(k - 1, turn_down(i, k, n, left, low),
+                                LoopAt::mk(Succ(i), sum, _, _, rest, λ _ => Clang::keep_going(i, k - 1, q.n, rest, more),
+                                    next, head_at(Build::clang, Target::sysv, v, base, Bits::count_up(i), Refl()), up)),
+                            λ end => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(
+                                Done::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), up), Refl(), Refl(), Refl(), Refl(),
+                                    all(q, i, sum, next, end))
+                            ))),
+                        ),
+                    ))
+            },
+            windows => {
+                let q := input(Target::windows, v, xs);
+                let p := Target::windows.pointer(v);
+                let n := q.n.to_nat();
+                let sum := total + instruction(v, p, i);
+                let again := Eventually::Around(LoopAt(Build::clang, Target::windows, v, base, q), Done(v, q), k);
+                have rest := turn_kept(i, k, n, left, low);
+                have next := g.next(i, total, at, low);
+                Program::run(own := own, base := base, lines := clang(Target::windows), program, [10], again, 10,
+                    head(Build::clang, Target::windows, v, base, bv(i, 64), total, temp, f), Refl(), λ us => (
+                        Rights::reading(address(p, i), 8, g.readable(i, low)), (
+                            λ more => Eventually::Around::turned(k - 1, turn_down(i, k, n, left, low),
+                                LoopAt::mk(Succ(i), sum, _, _, rest, λ _ => Clang::keep_going(i, k - 1, q.n, rest, more),
+                                    next, head_at(Build::clang, Target::windows, v, base, Bits::count_up(i), Refl()), up)),
+                            λ end => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(
+                                Done::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), up), Refl(), Refl(), Refl(), Refl(),
+                                    all(q, i, sum, next, end))
+                            ))),
+                        ),
+                    ))
+            },
+        }
+    }
+
+    theorem works(
+        { own: Rights }, { base: Linear }, t: Target,
+        program: Program(own, base, clang(t)),
+        v: View, xs: List<u64>,
+        g: Given(own, v, t.pointer(v), input(t, v, xs)),
+        entry: v.rip = base,
+    ): Eventually(own, Done(v, input(t, v, xs)), v) {
+        run(own := own, base := base, Build::clang, t, v, input(t, v, xs), start(t, program, v, xs, g, entry),
+            λ k i total temp f up left ready at => turn(t, program, v, xs, g, k, i, total, temp, f, up, left, ready(Refl()), at))
+    }
+}

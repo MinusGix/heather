@@ -20,7 +20,7 @@ ROOT = HERE.parents[1]
 BENCH = ROOT / "bench/programs"
 HEATHER = os.environ.get("HEATHER", "target/release/heather")
 CACHE = "target/k1-cache"
-NAMES = ("find_byte", "checksum", "sum", "dot", "lower_bound", "fnv1a")
+NAMES = ("find_byte", "checksum", "sum", "dot", "lower_bound", "fnv1a", "count_bits")
 ALIASES = {"find_in_lanes": "find_byte", "checksum_by_hand": "checksum",
            "sum_in_lanes": "sum", "dot_in_lanes": "dot"}
 ZLIB_SOURCE = "41f1c7ad886012571cd481a2b1b6a83812e5125e90d995e298fde34d6c015614"
@@ -290,6 +290,11 @@ REFUSALS = {
     "static local": "unsigned f(void) { static unsigned x=0; return x; }",
     "uninitialized": "unsigned f(void) { unsigned x; return x; }",
     "hidden effect": "unsigned f(void) { unsigned x=0; return x++; }",
+    "builtin effect": "unsigned f(unsigned x) { return __builtin_popcountll(x++); }",
+    "different builtin": "unsigned f(unsigned x) { return __builtin_clzll(x); }",
+    "signed builtin arithmetic": "unsigned f(unsigned x) { return __builtin_popcountll(x) - 1; }",
+    "ordinary prototype": ("int popcountll(unsigned long long); "
+                           "unsigned f(unsigned x) { return popcountll(x); }"),
     "unmodeled call": "unsigned g(void); unsigned f(void) { return g(); }",
     "missing definition": "unsigned g(void); unsigned f(void) { unsigned x=g(); return x; }",
     "recursive call": "unsigned f(unsigned n) { unsigned x=f(n); return x; }",
@@ -325,10 +330,12 @@ unsigned trim(unsigned n) { return (unsigned char)n; }
 unsigned either(unsigned n) { if (n == 0 || 2u / n < 3u) return 4; return 5; }
 unsigned shadow(unsigned v) { unsigned x=v; { unsigned x=0; x++; } return x; }
 unsigned choose(unsigned v) { return v == 0 ? 7u : 1u / v; }
+unsigned pop(unsigned char x) { return __builtin_popcountll(x); }
+unsigned many(void) { return __builtin_popcountll(0xffffffffffffffff); }
 """)
     reader = Reader(parse(test), "linux")
     graphs = [wide, narrow, *(reader.function(name) for name in
-              ("divide", "shift", "trim", "either", "shadow", "choose"))]
+              ("divide", "shift", "trim", "either", "shadow", "choose", "pop", "many"))]
     original = source("find_byte").read_text()
     swapped = original.replace("i < n && xs[i] != c", "xs[i] != c && i < n")
     inverted = original.replace("!= c", "== c")
@@ -364,6 +371,8 @@ unsigned forward(const unsigned *p) {
         ("either", "(0, ())", "Ok(4)", 2),
         ("shadow", "(9, ())", "Ok(9)", 4),
         ("choose", "(0, ())", "Ok(7)", 2),
+        ("pop", "(0, ())", "Ok(0)", 1),
+        ("many", "()", "Ok(64)", 1),
         ("swapped", "([], 0, 255, ())", "Err(Fault::outside(0, 0))", 2),
         ("inverted", "([255], 1, 255, ())", "Ok(1)", 5),
     ]
@@ -528,6 +537,55 @@ def objects(tmp, windows):
     # Arena replay charges the whole file, including the x86 model, against one budget.
     check(path, wire=tmp / "objects.k1", seconds=1200, arena_fuel=1_000_000_000)
     return native_objects
+
+
+def count_objects(tmp, windows, native, wine):
+    """Prove exactly these POPCNT implementations and exercise the same files."""
+    claims = ["import examples::c::count::machine;", "import std::data::list::equal;",
+              "namespace C::Object::Count {"]
+    run = []
+    for name, target, cc, flags in targets(windows):
+        label = "bits_" + name + "_" + target
+        path = tmp / (label + ".o")
+        cmd = [cc, *flags, "-std=c17", "-Os", "-mpopcnt", "-c"]
+        subprocess.run([*cmd, source("count_bits"), "-o", path], check=True)
+        data = path.read_bytes()
+        print(" ".join(cmd), path.name, len(data), "bytes", sha256(data), flush=True)
+        pad = literal(b"\x90" * (4 if (name, target) == ("gcc", "windows") else 0))
+        claims.extend([
+            bytes_term(label, data),
+            f"    theorem {label}_checked: Certificate(Target::{target}, {label}) {{",
+            f"        certify(Build::{name}, Target::{target}, {label}, {pad}, Refl())",
+            "    }",
+        ])
+        if (name, target) == ("gcc", "sysv"):
+            # Change the scale in the memory operand from eight to four.
+            word = bytes.fromhex("f3 48 0f b8 0c c7")
+            require(data.count(word) == 1, "no unique POPCNT")
+            claims.extend([
+                bytes_term("stride", data.replace(word, word[:-1] + b"\x87")),
+                "    theorem readable: text(Target::sysv, stride).is_some() = true { Refl() }",
+                "    fn same → Bool { text(Target::sysv, stride).unwrap_or([]) == gcc(Target::sysv).bytes() }",
+                "    theorem different: same = false { Refl() }",
+            ])
+        if (target == "sysv" and native) or (target == "windows" and wine):
+            run.append((path, target == "windows", cc))
+    path = tmp / "counts.hthr"
+    path.write_text("\n".join([*claims, "}", ""]))
+    check(path, wire=tmp / "counts.k1", seconds=1200, arena_fuel=1_000_000_000)
+    for obj, windows, cc in run:
+        exe = obj.with_suffix(".exe" if windows else "")
+        linker = drivers()[1][0] if windows else cc
+        subprocess.run([linker, "-std=c17", "-Wall", "-Wextra", "-Werror", "-O2",
+                        HERE / "count/caller.c", obj, "-o", exe], check=True)
+        cmd = [os.environ.get("WINE", "wine"), exe] if windows else [exe]
+        done = subprocess.run(cmd, text=True, stdout=subprocess.PIPE, timeout=120)
+        if done.returncode == 77 and done.stdout.strip() == "POPCNT unavailable":
+            print("Skipped execution of", obj.name, "on CPU without POPCNT", flush=True)
+            continue
+        done.check_returncode()
+        require(done.stdout.strip() == "24770 population counts passed", (exe, done.stdout))
+        print(exe.name, done.stdout.strip(), flush=True)
 
 
 def copy_objects(tmp, windows):
@@ -832,6 +890,7 @@ def main():
         copies = copy_objects(tmp, opt.drivers) if opt.objects else {}
         libraries = hosted_objects(tmp) if opt.objects else {}
         if opt.objects:
+            count_objects(tmp, opt.drivers, opt.native, opt.wine)
             linked_callers(tmp, verified, copies)
         if opt.wine:
             windows_caller(tmp, copies)

@@ -1,44 +1,18 @@
 // Straight-line paths from the optimized zlib 1.3.2 CMake build.
 // Each instruction is paired with the bytes it occupies in the original
 // object. Check those bytes against the proved portable x86 encodings.
-export import examples::c::object::program;
+export import examples::c::object::features;
 import x86::Syntax::General;
 import x86::Syntax::Instr;
 import x86::Syntax::Operand;
 import x86::State::Regs;
 import x86::Thread::Asm;
-import x86::Thread::Fetch;
 import x86::Thread::Encoded;
-export import x86::Thread::Features;
 
 namespace C::ZObject {
     fn features → List<Feature> { [Feature::cmov] }
 
-    // Other objects in a process may require additional features.
-    fn Supports(own: Rights) → Sort { (f: Feature) → features.contains(f) → own.features.contains(f) }
-
-    theorem also_decodes(
-        own: Rights,
-        supports: Supports(own),
-        bytes: List<Byte>, i: Instr,
-        d: DecodesWith(features, bytes, i),
-    ): DecodesWith(own.features, bytes, i) {
-        λ cpu apx has => d(cpu, apx, λ f needed => has(f, supports(f, needed)))
-    }
-
-    theorem also_right(
-        own: Rights,
-        supports: Supports(own),
-        lines: Code,
-        h: Code::RightWith(features, lines),
-    ): Code::RightWith(own.features, lines) {
-        match lines {
-            [] => (),
-            [l, ..rest] => (AsmLine::RightWith(some = h.fst.some,
-                decodes = also_decodes(own, supports, l.bytes, l.instr, h.fst.decodes)),
-                also_right(own, supports, rest, h.snd)),
-        }
-    }
+    fn Supports(own: Rights) → Sort { CPU::Supports(features, own) }
 
     fn shr(dst: Gpr, k: ℕ) → Instr {
         Instr::shift(Shift::shift(ShiftOp::shr, Size::b64, Ndd::inPlace(RegMem::reg(Reg::low(Size::b64, dst))),

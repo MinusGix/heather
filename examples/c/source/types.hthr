@@ -1,5 +1,5 @@
-// The only signed data in this dialect are nonnegative integer literals
-// and promoted bytes and shorts. All fit before the conversion. Reject an
+// The only signed data here are nonnegative literals, promoted bytes and
+// shorts, and population counts. All fit before the conversion. Reject an
 // operation whose result would need signed arithmetic.
 export import self::bindings;
 import std::core::comp_eq;
@@ -85,6 +85,10 @@ namespace C::Source {
             cast(w, _) with (arg) => {
                 let v <- arg.bind(Part::word);
                 Some(Part::value(Value::mk(w, false, v.at_width(w))))
+            },
+            popcountll(_) with (arg) => {
+                let v <- arg.bind(Part::word);
+                Some(Part::value(Value::mk(32, true, Expr::popcountll(v.at_width(64)))))
             },
             binary(op, _, _) with (a, b) => {
                 let l <- a;

@@ -67,4 +67,16 @@ namespace C {
     }
 
     theorem Parsed::fnv1a: Source::read(b"fnv1a", Expanded::fnv1a) = Some(Imported::fnv1a) { Refl() }
+
+    fn Expanded::count_bits → Source::Text {
+        b"uint64_t count_bits(const uint64_t *xs, size_t n) {\n" ++
+            b"    uint64_t total = 0;\n" ++
+            b"    for (size_t i = 0; i < n; i++) total += (uint64_t)__builtin_popcountll(xs[i]);\n" ++
+            b"    return total;\n" ++
+            b"}"
+    }
+
+    theorem Parsed::count_bits: Source::read(b"count_bits", Expanded::count_bits) = Some(Imported::count_bits) {
+        Refl()
+    }
 }

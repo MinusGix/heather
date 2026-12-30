@@ -3,6 +3,8 @@
 import self::machine;
 import self::loaded;
 import bench::programs::checksum::checksum;
+import bench::programs::count_bits::count_bits;
+import std::data::bitvec::count;
 import bench::programs::sum::sum;
 import bench::programs::fnv1a::fnv1a;
 import std::tactic::ground;
@@ -106,6 +108,29 @@ namespace C {
             xs, n, count, 0, sum::loop, Refl(),
             Refl(), λ _ _ => Refl(), λ _ _ => Refl(), λ _ => Refl(),
             λ i x t here => by ground(Function::Step, Function::next, Imported::sum, Expr::eval, Expr::evaluate, Scope::fixed, here),
+        )
+    }
+
+    theorem population_fits(x: u64): population(x).to_nat() = x.count_ones() ∧ population(x).to_nat() < 2 ^ 31 {
+        have bits := BitVec::count_ones_le(64, x);
+        have value: population(x).to_nat() = x.count_ones() := BitVec::to_nat_of_nat(32, x.count_ones(), by omega);
+        ⟨value, by omega⟩
+    }
+
+    theorem widened_count(x: u64): population(x).resize(64) = x.popcount() {
+        have ⟨value, _⟩ := population_fits(x);
+        BitVec::to_nat_inj(BitVec::resize_to_nat(32, 64, by omega, population(x)).trans(value).trans(BitVec::popcount_to_nat(x).symm))
+    }
+
+    theorem counted(xs: List<u64>, n: u64, count: n.to_nat() = xs.len()):
+        Imported::count_bits.Ends((xs, n, ()), Ok(count_bits(xs)))
+    {
+        reduce(
+            Imported::count_bits, (xs, n, ()), λ i t => (Some(t), Some(i), ()),
+            xs, n, count, 0, count_bits::loop, Refl(),
+            Refl(), λ _ _ => Refl(), λ _ _ => Refl(), λ _ => Refl(),
+            λ i x t here => by ground(Function::Step, Function::next, Imported::count_bits,
+                Expr::eval, Expr::evaluate, Scope::fixed, here, widened_count(x)),
         )
     }
 

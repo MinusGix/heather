@@ -47,7 +47,7 @@ namespace C::ZObject::Control {
         found: Object::Symbol::extract(file, b"compressBound_z") = Some(Object::Symbol::Selection::plain(code.bytes())),
     ): Mismatch(file) {
         Mismatch::mk(original, different, found, λ own sound cpu v loaded g first => {
-            have valid: Code::RightWith(own.features, code) := also_right(own, cpu, code, right);
+            have valid: Code::RightWith(own.features, code) := CPU::also_right(features, own, cpu, code, right);
             have held: own.Holds(v.rip, code.bytes() ++ []) := { rw(append_nil); loaded };
             have p := Program::mk(sound, valid, Code::placed_in(own, v.rip, code, [], held));
             Program::run(own := own, base := v.rip, lines := code, p, [], Returned(v, 12),

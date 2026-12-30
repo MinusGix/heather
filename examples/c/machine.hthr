@@ -2,6 +2,7 @@
 // Every local, argument and array access has a width. A wrong width is a type
 // error. An actual read beyond the supplied object is a step to a fault.
 export import std::word;
+import std::data::bitvec::count;
 export import std::data::list::hlist;
 export import self::execution;
 import std::core::result;
@@ -66,6 +67,7 @@ namespace C {
         local(w: ℕ, p: HList::In(s.locals, w)): Expr(s, w),
         load(w, k: ℕ, p: HList::In(s.params, Param::array(w)), i: Expr(s, k)): Expr(s, w),
         convert(from, to: ℕ, x: Expr(s, from)): Expr(s, to),
+        popcountll(x: Expr(s, 64)): Expr(s, 32),
         binary(w: ℕ, op: Op, a, b: Expr(s, w)): Expr(s, w),
         shift_right(w, k: ℕ, x: Expr(s, w), count: Expr(s, k)): Expr(s, w),
     }
@@ -146,6 +148,10 @@ namespace C {
             })
     }
 
+    // GNU / Clang __builtin_popcountll returns an int, including on zero.
+    // The result is in [0,64], hence representable in signed int.
+    fn population(x: u64) → u32 { BitVec::of_nat(x.count_ones()) }
+
     fn Expr::evaluate({ s: Scope }, { w: ℕ }, x: Expr(s, w), args: Reads(s), env: s.Env()) → Result<BitVec(w), Fault> {
         match x {
             literal(_, n) => Ok(n),
@@ -161,6 +167,10 @@ namespace C {
             convert(_, to, _) with (value) => {
                 let v <- value;
                 Ok(v.resize(to))
+            },
+            popcountll(_) with (value) => {
+                let v <- value;
+                Ok(population(v))
             },
             binary(w, op, _, _) with (left, right) => {
                 let x: BitVec(w) <- left;

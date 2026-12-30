@@ -134,6 +134,11 @@ class Reader:
                        "unsigned long": long, "unsigned long long": 64}
         self.signed = {"int": 32, "long": long, "long long": 64}
         self.decls = tree["inner"]
+        self.popcount = {d["id"] for d in self.decls
+                         if d["kind"] == "FunctionDecl" and d.get("isImplicit")
+                         and d.get("name") == "__builtin_popcountll"
+                         and spelling(d["type"]) == "int (unsigned long long)"
+                         and any(a["kind"] == "BuiltinAttr" for a in d.get("inner", []))}
         # Clang prints the function result and pointer pointee as text, sometimes
         # retaining typedefs. Use only names resolved to known unsigned types.
         for d in self.decls:
@@ -231,6 +236,18 @@ class Reader:
         if kind == "ArraySubscriptExpr":
             w, i, j = self.subscript(node)
             return Word(w, Call("Expr::load", (w, j.width, slot(i), j.term)))
+        if kind == "CallExpr":
+            fn, arg = children(node, 2)
+            if (fn.get("castKind") != "BuiltinFnToFnPtr" or ty != "int"
+                    or spelling(arg["type"]) != "unsigned long long"):
+                refuse(node, "unsupported call in expression")
+            ref, = children(fn, 1)
+            if ref["kind"] != "DeclRefExpr" or ref["referencedDecl"]["id"] not in self.popcount:
+                refuse(node, "expected the compiler's __builtin_popcountll")
+            x = self.expr(arg)
+            if x.width != 64:
+                refuse(arg, "missing argument conversion for __builtin_popcountll")
+            return Word(32, Call("Expr::popcountll", (x.term,)))
         if kind == "BinaryOperator":
             a, b = children(node, 2)
             return binary(node, self.width(node), node["opcode"], self.expr(a), self.expr(b))
@@ -255,7 +272,7 @@ class Reader:
 
     def rhs(self, node):
         """Keep calls as separate steps. No hidden calls in the argument expressions."""
-        if node["kind"] != "CallExpr":
+        if node["kind"] != "CallExpr" or node["inner"][0].get("castKind") == "BuiltinFnToFnPtr":
             return self.expr(node)
         fn, *actuals = node["inner"]
         if self.resolve is None or fn.get("castKind") != "FunctionToPointerDecay":

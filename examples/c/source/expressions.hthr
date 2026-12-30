@@ -32,7 +32,7 @@ namespace C::Source {
             b"int", b"long", b"register", b"restrict", b"short", b"signed", b"sizeof", b"static", b"struct",
             b"switch", b"typedef", b"union", b"unsigned", b"void", b"volatile", b"_Alignas", b"_Alignof",
             b"_Atomic", b"_Bool", b"_Complex", b"_Generic", b"_Imaginary", b"_Noreturn", b"_Static_assert",
-            b"_Thread_local"]
+            b"_Thread_local", b"__builtin_popcountll"]
     }
 
     fn name(env: Types) → Parser<Text, Text> {
@@ -44,6 +44,7 @@ namespace C::Source {
         variable(id: Text),
         load(id: Text, index: Raw),
         cast(w: ℕ, x: Raw),
+        popcountll(x: Raw),
         binary(op: Text, a, b: Raw),
     }
 
@@ -87,7 +88,8 @@ namespace C::Source {
     }
 
     fn unary(env: Types, p: Parser<Text, Raw>) → Parser<Text, Raw> {
-        let atom := grouped(p).or(reference(env, p)).or(Parser::recognize(integer, "an integer"));
+        let builtin := symbol(b"__builtin_popcountll").then(grouped(p)).map(Raw::popcountll);
+        let atom := grouped(p).or(builtin).or(reference(env, p)).or(Parser::recognize(integer, "an integer"));
         let conversion <- grouped(word_type(env)).attempt().optional();
         match conversion {
             None => atom,

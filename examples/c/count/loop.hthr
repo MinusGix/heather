@@ -1,0 +1,87 @@
+// Loop invariant at GCC's compare or Clang's load. Both correspond
+// to a visit to the condition in the same C execution.
+export import self::contract;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Count {
+    fn pc(b: Build, t: Target) → ℕ {
+        let offset := match b {
+            gcc => 4,
+            clang => 9,
+        };
+        match t {
+            sysv => offset,
+            windows => Succ(offset),
+        }
+    }
+
+    fn loads_first(b: Build) → Bool {
+        match b {
+            gcc => false,
+            clang => true,
+        }
+    }
+
+    fn head(b: Build, t: Target, v: View, base: Linear, i, total, temp: u64, f: Flags) → View {
+        let regs := match b {
+            gcc => match t {
+                sysv => v.gpr with { rax = i, rdx = total, rcx = temp },
+                windows => v.gpr with { rax = i, r8 = total, r9 = temp },
+            },
+            clang => match t {
+                sysv => v.gpr with { rax = total, rcx = i, rdx = temp },
+                windows => v.gpr with { rax = total, r8 = i, r9 = temp },
+            },
+        };
+        v with { gpr = regs, flags = f, rip = base + bv(pc(b, t), 64) }
+    }
+
+    theorem head_at(
+        b: Build, t: Target, v: View, base: Linear, { i, j, s, a, temp: u64 }, { f: Flags },
+        index: i = j,
+        total: s = a,
+    ): head(b, t, v, base, i, s, temp, f) = head(b, t, v, base, j, a, temp, f) {
+        rw(index, total);
+        Refl()
+    }
+
+    struct LoopAt(b: Build, t: Target, v: View, base: Linear, q: Input, k: ℕ, w: View) {
+        i: ℕ,
+        total: u64,
+        temp: u64,
+        flags: Flags,
+        left: i + k = q.n.to_nat(),
+        ready: loads_first(b) = true → i < q.n.to_nat(),
+        at: q.At(bv(i, 64), total),
+        position: w = head(b, t, v, base, bv(i, 64), total, temp, flags),
+        up: flags.df = false,
+    }
+
+    fn Started(b: Build, t: Target, v: View, base: Linear, q: Input, w: View) → Sort {
+        Done(v, q, w) ∨ LoopAt(b, t, v, base, q, q.n.to_nat(), w)
+    }
+
+    theorem run(
+        { own: Rights }, { base: Linear }, b: Build, t: Target, v: View, q: Input,
+        start: Eventually(own, Started(b, t, v, base, q), v),
+        turn: (k, i: ℕ) → (total, temp: u64) → (f: Flags) →
+            f.df = false
+                → i + k = q.n.to_nat()
+                → (loads_first(b) = true → i < q.n.to_nat())
+                → q.At(bv(i, 64), total)
+                → Eventually(own, Eventually::Around(LoopAt(b, t, v, base, q), Done(v, q), k),
+                    head(b, t, v, base, bv(i, 64), total, temp, f)),
+    ): Eventually(own, Done(v, q), v) {
+        let inv := LoopAt(b, t, v, base, q);
+        let exit := Done(v, q);
+        Eventually::then(own := own, P := Started(b, t, v, base, q), Q := exit, v := v,
+            start, λ w first => match first {
+                Inl(done) => Eventually::now(w, done),
+                Inr(at) => Eventually::loop(own := own, inv, Q := exit,
+                    λ k z step => Eventually::along(own := own, Q := Eventually::Around(inv, exit, k),
+                        step.position.symm, turn(k, step.i, step.total, step.temp, step.flags, step.up, step.left,
+                            step.ready, step.at)),
+                    q.n.to_nat(), w, at),
+            })
+    }
+}

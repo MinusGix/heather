@@ -1,0 +1,101 @@
+// count_bits.c at -Os -mpopcnt, x86-64. All four loops have a
+// memory-operand POPCNT. Only GCC tests before the load on every pass.
+export import examples::c::object::features;
+export import examples::c::object::link;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+import x86::Thread::Asm;
+import x86::Thread::Encoded;
+
+namespace C::Object::Count {
+    fn features → List<Feature> { [Feature::popcnt] }
+
+    fn clear(dst: Gpr) → Instr { Asm::alu(AluOp::xor, Size::b32, dst, dst) }
+
+    fn load(dst, p, i: Gpr) → Instr {
+        Instr::bitOps(BitOps::popcnt(Size16Up::b64, dst,
+            RegMem::mem(Asm::index(p, i, Scale::x8)), FlagEffect::set))
+    }
+
+    fn add(dst, src: Gpr) → Instr { Asm::alu(AluOp::add, Size::b64, dst, src) }
+
+    fn gcc(t: Target) → Code {
+        match t {
+            sysv => [
+                asm([0x31, 0xc0], clear(Gpr::rax)),
+                asm([0x31, 0xd2], clear(Gpr::rdx)),
+                asm([0x48, 0x39, 0xf0], Asm::cmp(Size::b64, Gpr::rax, Gpr::rsi)),
+                asm([0x74, 0x0e], Asm::jcc(Cond::equal, bv(14, 64))),
+                asm([0xf3, 0x48, 0x0f, 0xb8, 0x0c, 0xc7], load(Gpr::rcx, Gpr::rdi, Gpr::rax)),
+                asm([0x48, 0xff, 0xc0], Asm::inc(Size::b64, Gpr::rax)),
+                asm([0x48, 0x01, 0xca], add(Gpr::rdx, Gpr::rcx)),
+                asm([0xeb, 0xed], Asm::jmp(Asm::back(19))),
+                asm([0x48, 0x89, 0xd0], Asm::mov(Size::b64, Gpr::rax, Gpr::rdx)),
+                asm([0xc3], Asm::ret),
+            ],
+            windows => [
+                asm([0x31, 0xc0], clear(Gpr::rax)),
+                asm([0x45, 0x31, 0xc0], clear(Gpr::r8)),
+                asm([0x48, 0x39, 0xd0], Asm::cmp(Size::b64, Gpr::rax, Gpr::rdx)),
+                asm([0x74, 0x0e], Asm::jcc(Cond::equal, bv(14, 64))),
+                asm([0xf3, 0x4c, 0x0f, 0xb8, 0x0c, 0xc1], load(Gpr::r9, Gpr::rcx, Gpr::rax)),
+                asm([0x48, 0xff, 0xc0], Asm::inc(Size::b64, Gpr::rax)),
+                asm([0x4d, 0x01, 0xc8], add(Gpr::r8, Gpr::r9)),
+                asm([0xeb, 0xed], Asm::jmp(Asm::back(19))),
+                asm([0x4c, 0x89, 0xc0], Asm::mov(Size::b64, Gpr::rax, Gpr::r8)),
+                asm([0xc3], Asm::ret),
+            ],
+        }
+    }
+
+    fn clang(t: Target) → Code {
+        match t {
+            sysv => [
+                asm([0x31, 0xc0], clear(Gpr::rax)),
+                asm([0x48, 0x85, 0xf6], Asm::test(Size::b64, Gpr::rsi, Gpr::rsi)),
+                asm([0x74, 0x13], Asm::jcc(Cond::equal, bv(19, 64))),
+                asm([0x31, 0xc9], clear(Gpr::rcx)),
+                asm([0xf3, 0x48, 0x0f, 0xb8, 0x14, 0xcf], load(Gpr::rdx, Gpr::rdi, Gpr::rcx)),
+                asm([0x48, 0x01, 0xd0], add(Gpr::rax, Gpr::rdx)),
+                asm([0x48, 0xff, 0xc1], Asm::inc(Size::b64, Gpr::rcx)),
+                asm([0x48, 0x39, 0xce], Asm::cmp(Size::b64, Gpr::rsi, Gpr::rcx)),
+                asm([0x75, 0xef], Asm::jcc(Cond::notEqual, Asm::back(17))),
+                asm([0xc3], Asm::ret),
+            ],
+            windows => [
+                asm([0x31, 0xc0], clear(Gpr::rax)),
+                asm([0x48, 0x85, 0xd2], Asm::test(Size::b64, Gpr::rdx, Gpr::rdx)),
+                asm([0x74, 0x14], Asm::jcc(Cond::equal, bv(20, 64))),
+                asm([0x45, 0x31, 0xc0], clear(Gpr::r8)),
+                asm([0xf3, 0x4e, 0x0f, 0xb8, 0x0c, 0xc1], load(Gpr::r9, Gpr::rcx, Gpr::r8)),
+                asm([0x4c, 0x01, 0xc8], add(Gpr::rax, Gpr::r9)),
+                asm([0x49, 0xff, 0xc0], Asm::inc(Size::b64, Gpr::r8)),
+                asm([0x4c, 0x39, 0xc2], Asm::cmp(Size::b64, Gpr::rdx, Gpr::r8)),
+                asm([0x75, 0xef], Asm::jcc(Cond::notEqual, Asm::back(17))),
+                asm([0xc3], Asm::ret),
+            ],
+        }
+    }
+
+    fn code(b: Build, t: Target) → Code {
+        match b {
+            gcc => gcc(t),
+            clang => clang(t),
+        }
+    }
+
+    theorem right(b: Build, t: Target): Code::RightWith(features, code(b, t)) {
+        match b {
+            gcc => match t {
+                sysv => Code::encoded(features, gcc(Target::sysv), Refl()),
+                windows => Code::encoded(features, gcc(Target::windows), Refl()),
+            },
+            clang => match t {
+                sysv => Code::encoded(features, clang(Target::sysv), Refl()),
+                windows => Code::encoded(features, clang(Target::windows), Refl()),
+            },
+        }
+    }
+}

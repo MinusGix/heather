@@ -162,7 +162,8 @@ namespace C::ZObject {
         let t := cc.target();
         let lines := role.code(cc);
         Certificate::mk(parsed, lines.bytes(), found, λ own sound cpu v loaded call => {
-            have right: Code::RightWith(own.features, lines) := also_right(own, cpu, lines, role.right(cc));
+            have right: Code::RightWith(own.features, lines) :=
+                CPU::also_right(features, own, cpu, lines, role.right(cc));
             have held: own.Holds(v.rip, lines.bytes() ++ []) := { rw(append_nil); loaded };
             have p := Program::mk(sound, right, Code::placed_in(own, v.rip, lines, [], held));
             have done := role.machine(cc, p, v, call, Refl());
