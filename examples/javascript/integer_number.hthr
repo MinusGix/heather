@@ -50,7 +50,7 @@ namespace JSNumber {
 
     fn of_index(n: ℕ, small: n < 2 ^ 53) → JSNumber { FFin(whole(n, small)) }
 
-    priv theorem exponent(b, k: ℕ, bound: k <= b): -OfNat(b) + OfNat(b - k) = -OfNat(k) {
+    theorem exponent(b, k: ℕ, bound: k <= b): -OfNat(b) + OfNat(b - k) = -OfNat(k) {
         have restore: OfNat(b - k) + OfNat(k) = OfNat(b) :=
             cong_fn(λ (n: ℕ) => OfNat(n), sub_add_cancel(k, b, bound));
         have h := Int::add_neg_cancel_r(-OfNat(b) + OfNat(b - k), OfNat(k)).symm;

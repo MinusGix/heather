@@ -1,0 +1,107 @@
+// Compare all four exact language values. The observation type keeps
+// NaN, undefined, an empty string and a string containing NUL distinct.
+import self::access_effects;
+import self::fraction_index;
+import self::unicode_observations;
+
+namespace UnicodeTrace {
+    struct Access {
+        relative: Value,
+        text: Value,
+        unit_value: Value,
+        code: Value,
+    }
+
+    generate decidable_eq(Access);
+
+    fn indexed(s: JSString, p: IntegerOrInfinity) → Access {
+        Access::mk(s.string_at(p), s.char_at(p), s.char_code_at(p), s.code_point_at(p))
+    }
+
+    fn access(s: JSString, n: JSNumber) → Access { indexed(s, n.integer_or_infinity()) }
+
+    fn field(row: Access, method: JSIndex::Method) → Value {
+        match method {
+            Relative => row.relative,
+            Character => row.text,
+            UnitNumber => row.unit_value,
+            PointNumber => row.code,
+        }
+    }
+
+    theorem actual<S>(
+        method: JSIndex::Method, vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, policy: NumericText::Policy,
+        s: JSString, n: JSNumber, st: S,
+    ):
+        JSIndex::invoke(method, vm, symbol, digits, policy, Str(s), Number(n)).run(st) =
+        (Ok(field(access(s, n), method)), st)
+    {
+        match method {
+            Relative => Refl(),
+            Character => Refl(),
+            UnitNumber => Refl(),
+            PointNumber => Refl(),
+        }
+    }
+
+    theorem safe_fraction(n, d: ℕ, ok: d <= 1021): JSNumber::shift(n) + d <= 1074 { rw(JSNumber::shift); by omega }
+
+    fn dyadic(sign: Bool, n, d: ℕ, ok: n < 0x110000, small: d <= 1021) → JSNumber {
+        JSIndex::fraction(sign, n, d, JSIndex::small(n, ok), safe_fraction(n, d, small))
+    }
+
+    theorem dyadic_position(sign: Bool, n, d: ℕ, ok: n < 0x110000, small: d <= 1021):
+        dyadic(sign, n, d, ok, small).integer_or_infinity() = Integral(Int::of_sign(sign, n / 2 ^ d))
+    {
+        JSIndex::fraction_value(sign, n, d, JSIndex::small(n, ok), safe_fraction(n, d, small))
+    }
+
+    theorem first_record(s: JSString, i: ℕ, h: i < s.value.len()):
+        observe(s.value.drop(i)).points.head() = Some(UTF16::at_index(s, i, h).code.value)
+    {
+        have step := UTF16::next(s, i, h);
+        rw(UTF16::suffix) in step;
+        rw(observe, step);
+        Refl()
+    }
+
+    theorem first_value(
+        s: JSString, i: ℕ, h: i < s.value.len(), c: JSCodePoint, { out: Reading },
+        checked: observe(s.value.drop(i)) = out,
+        seen: out.points.head() = Some(c.value),
+    ): UTF16::at_index(s, i, h).code = c {
+        have at_index := first_record(s, i, h);
+        rw(checked, seen) in at_index;
+        project_inj(_, _, _, Option::some_inj(at_index.symm))
+    }
+
+    fn one_unit(x: CodeUnit) → Value { Str(JSString::singleton(x)) }
+
+    fn answer(x: CodeUnit, c: JSCodePoint) → Access {
+        Access::mk(one_unit(x), one_unit(x), Number(JSIndex::point(UTF16::point(x))), Number(JSIndex::point(c)))
+    }
+
+    theorem result_at(
+        s: JSString, i: ℕ, h: i < s.value.len(), x: CodeUnit,
+        eq: at(s.value, i, h) = x,
+        c: JSCodePoint, { out: Reading },
+        checked: observe(s.value.drop(i)) = out,
+        seen: out.points.head() = Some(c.value),
+    ): indexed(s, JSIndex::index(i)) = answer(x, c) {
+        have main: s.code_point_at(JSIndex::index(i)) = Number(JSIndex::point(c)) := {
+            rw(JSIndex::hit(s, i, h), first_value(s, i, h, c, checked, seen));
+            Refl()
+        };
+        have stable: JSIndex::index(i).relative(s.value.len()) = JSIndex::index(i) := Refl();
+        have a: s.string_at(JSIndex::index(i)) = one_unit(x) := {
+            rw(JSString::string_at, stable, JSIndex::inside(s, i, h), -eq);
+            Refl()
+        };
+        have b: s.char_at(JSIndex::index(i)) = one_unit(x) := {
+            rw(JSString::char_at, JSIndex::inside(s, i, h), -eq);
+            Refl()
+        };
+        rw(indexed, a, b, JSIndex::char_hit(s, i, h), eq, JSIndex::same_unit, main);
+        Refl()
+    }
+}

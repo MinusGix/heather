@@ -20,7 +20,7 @@ import self::visit_repeat;
 import self::visit_steps;
 import self::cursor;
 import self::access_learn;
-import self::access_effects;
+import self::access_observations;
 import self::draft_index_laws;
 import self::replacement;
 import self::unicode_observations;

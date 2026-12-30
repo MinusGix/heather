@@ -104,6 +104,8 @@ The [URL encoding proof](../docs/library/javascript-url-encoding.md) now connect
 
 [String indexing](../docs/library/javascript-indices.md) adds `ToIntegerOrInfinity` and four methods. `JSIndex::identify` shows that a string with k code points can be identified with k + 1 calls to `codePointAt`, even in the presence of unpaired surrogates. `JSIndex::optimal` proves this count is minimal except at length 2⁵³ − 1, when k calls suffice and are necessary. `StringReader::optimal` meets the bound with only earlier answers to guide the next call. `Draft::at_agrees` checks the extraction of `ToAbsoluteIndex` for arbitrary conversion hooks and state.
 
+The four [indexed reads](../scripts/ecma-import/compare-access.py) have 586 checked equations, including fractional arguments constructed with `JSIndex::exact_fraction`. All six engines agreed with the results. Each of the four shells also passed 164 pinned Test262 runs. The two Rust checkers and Lean replayed all 6,902 entries with the adaptive reader and the draft comparison.
+
 ## Remaining
 The caller supplies decimal formatting for numeric keys, function bodies, the private environment chain, non-object environments, and allocation. There is no JavaScript source parser. Iteration can diverge through repeated calls. Divergence inside any one call is still out of scope. Account for any prose left unresolved by a source parser.
 

@@ -18,6 +18,9 @@ from source import TARGET
 REVISION = "3bdf15a6e251c469fea90cc613486b84272785a7"
 STRING_IS_WELL_FORMED = "test/built-ins/String/prototype/isWellFormed"
 STRING_TO_WELL_FORMED = "test/built-ins/String/prototype/toWellFormed"
+STRING_AT = "test/built-ins/String/prototype/at"
+STRING_CHAR_AT = "test/built-ins/String/prototype/charAt"
+STRING_CHAR_CODE_AT = "test/built-ins/String/prototype/charCodeAt"
 STRING_CODE_POINT_AT = "test/built-ins/String/prototype/codePointAt"
 STRING_FROM_CODE_POINT = "test/built-ins/String/fromCodePoint"
 STRING_ITERATOR = "test/built-ins/String/prototype/Symbol.iterator"
@@ -86,6 +89,9 @@ DONE = "doneprintHandle.js"
 HELPERS = {
     STRING_IS_WELL_FORMED: ("isConstructor.js", "propertyHelper.js"),
     STRING_TO_WELL_FORMED: ("isConstructor.js", "propertyHelper.js"),
+    STRING_AT: ("propertyHelper.js",),
+    STRING_CHAR_AT: ("isConstructor.js", "propertyHelper.js"),
+    STRING_CHAR_CODE_AT: ("isConstructor.js", "propertyHelper.js"),
     STRING_CODE_POINT_AT: ("isConstructor.js", "propertyHelper.js"),
     STRING_FROM_CODE_POINT: ("isConstructor.js", "propertyHelper.js"),
     STRING_ITERATOR: ("isConstructor.js", "propertyHelper.js"),
@@ -116,6 +122,9 @@ HELPERS = {
 PINS = {
     STRING_IS_WELL_FORMED: "da72c9b48d2162a023019b03cb9958560a074d4ded7f4587d1a1ae64c437d784",
     STRING_TO_WELL_FORMED: "bd0fd44a0de9da340f2d011f174957028163258520063601ba300995d00982ce",
+    STRING_AT: "35f1dcc521e4dfd10ba35219289d448f64bbc0514b1d1b337cfa838a2b114234",
+    STRING_CHAR_AT: "a9c7885692328a90dc4aa767c8a23779544d25949c256af4d71eec5eb79883a4",
+    STRING_CHAR_CODE_AT: "74ffa8efedd7220bd7dc59080b830f686baece963a488a3c4b1e41d7ea658acb",
     STRING_CODE_POINT_AT: "32a84ab8c975a43577b705821640ee963c659f562d0741312441e857433de1d0",
     STRING_FROM_CODE_POINT: "66d585acbdf12a3731cd2349400fd712f3b7738efba18533766a37b144ab8a3a",
     STRING_ITERATOR: "2b67bb2e7ba958ed487c71dfda1855a60b2afdeee3a4cb84b140a0be3344d06e",
@@ -182,6 +191,7 @@ GROUPS = {"collections": (MAP_GET, MAP_HAS, MAP_SET, MAP_DELETE, MAP_CLEAR, MAP_
                           SET_HAS, SET_ADD, SET_DELETE, SET_CLEAR, SET_SIZE),
           "forEach": (MAP_FOREACH, SET_FOREACH),
           "strings": (STRING_IS_WELL_FORMED, STRING_TO_WELL_FORMED),
+          "access": (STRING_AT, STRING_CHAR_AT, STRING_CHAR_CODE_AT, STRING_CODE_POINT_AT),
           "codePoints": (STRING_CODE_POINT_AT, STRING_FROM_CODE_POINT, STRING_ITERATOR, STRING_NEXT),
           "upsert": (MAP_GET_OR_INSERT, MAP_GET_OR_INSERT_COMPUTED),
           "order": (LT, GT, LE, GE, REL),

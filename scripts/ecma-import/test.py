@@ -14,6 +14,7 @@ import unicode_model
 import unicode_tree
 import visit_model
 import unicode_probes
+import access_probes
 import visit_probes
 import contracts
 import delete_probes
@@ -1937,6 +1938,55 @@ class Dependencies(unittest.TestCase):
         args[1]["Param"]["kind"] = {"Optional": {}}
         with self.assertRaisesRegex(ValueError, "parameter kind"):
             signature(head)
+
+
+class AccessTests(unittest.TestCase):
+    def test_positions_and_result_tags(self):
+        p = access_probes
+        cases = list(p.cases())
+        self.assertEqual(len(cases), 586)
+        self.assertEqual(len(set(cases)), len(cases))
+        self.assertEqual(len({case.term() for case in cases}), len(cases))
+        self.assertEqual(len({json.dumps(c.input()) for c in cases}), len(cases))
+        special = ["NaN", "undefined", "-0", 0, {"text": ""}, {"text": "\0"}, {"text": "\ud800"}, {"text": "\ufffd"}]
+        self.assertEqual(len(set(map(p.value, special))), len(special))
+        self.assertEqual(p.value({"text": "🚀"}), p.value({"text": "\ud83d\ude80"}))
+        for bad in (True, 0.0, -1, 0x110000, None, {}, [], [0], {"text": 0}, {"text": "", "value": 1}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                p.value(bad)
+        for bad in ("1/2", "1.1", "01", "0x1", "+1", "1e1", "2**3", "1114112"):
+            with self.assertRaises(ValueError):
+                p.fraction(bad)
+        with self.assertRaises(ValueError):
+            p.observation([0, 0, 0])
+
+    def test_high_low_and_negative_fraction(self):
+        p = access_probes
+        high, low = 0xd83d, 0xde80
+        pair = (high, low)
+        left, right = {"text": chr(high)}, {"text": chr(low)}
+        self.assertEqual(p.predict(p.Case(pair, "-0.5")), p.observation([left, left, high, 0x1f680]))
+        self.assertEqual(p.predict(p.Case(pair, "1")), p.observation([right, right, low, low]))
+        self.assertEqual(p.predict(p.Case(pair, "-1.5")),
+                         p.observation([right, {"text": ""}, "NaN", "undefined"]))
+        self.assertEqual(p.predict(p.Case(pair, "-Infinity")),
+                         p.observation(["undefined", {"text": ""}, "NaN", "undefined"]))
+
+    def test_certificates_check_engine_proposals(self):
+        p = access_probes
+        cases = [p.Case((0xd800, 0xdc00), text) for text in ("-0", "-0.5", "-1.5", "1", "NaN", "Infinity")]
+        rows = [(x, p.predict(x)) for x in cases]
+        wrong = p.observation([{"text": "\ud800"}, {"text": "\ud800"}, 0xd800, 0xd800])
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            path = Path(tmp) / "indices.hthr"
+            probe_results.equations(p.ACCESS, path, rows, [(cases[0], wrong)])
+            checked = probe_results.check(path)
+            self.assertEqual(checked.returncode, 0, checked.stdout)
+            for proposals, differences in (([(cases[0], wrong)], []), (rows, [rows[0]])):
+                probe_results.equations(p.ACCESS, path, proposals, differences)
+                failed = probe_results.check(path)
+                self.assertNotEqual(failed.returncode, 0, failed.stdout)
+                self.assertIn("indices.hthr:", failed.stdout)
 
 
 class UnicodeTests(unittest.TestCase):

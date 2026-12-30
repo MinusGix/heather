@@ -1,0 +1,114 @@
+// Exact binary64 test arguments ±n/2^d. The scale cancels before
+// truncation. Both results below are independent of the chosen form.
+import self::position_laws;
+
+namespace JSIndex {
+    theorem unscale(m, n, d: ℕ, pos: 0 < m, den: 0 < d): (m * n) / (m * d) = n / d {
+        have small := mul_lt_mono_l(m, _, _, pos, mod_lt(n, d, den));
+        have step: n / d * (m * d) = m * (n / d * d) := { rw(-mul_assoc, mul_comm(n / d, m), mul_assoc); Refl() };
+        have whole: n / d * (m * d) + m * (n % d) = m * n := { rw(step, -mul_add_distr, div_mul_add_mod); Refl() };
+        div_mod_unique(_, _, _, _, whole, small).left
+    }
+
+    theorem sign(negative: Bool, magnitude, output: ℕ, pos: 0 < magnitude):
+        signed(Int::of_sign(negative, magnitude), output) = Int::of_sign(negative, output)
+    {
+        match negative {
+            false => Refl(),
+            true => match magnitude {
+                Zero => false_elim(by omega),
+                Succ(_) => Refl(),
+            },
+        }
+    }
+
+    // A sign and an exact rational equation, independent of truncation.
+    fn Ratio(q: ℚ, neg: Bool, n, d: ℕ) → Sort {
+        q.num * OfNat(2 ^ d) = Int::of_sign(neg, n) * OfNat(q.den())
+    }
+
+    priv theorem multiply(neg: Bool, x, m: ℕ): Int::of_sign(neg, x) * OfNat(m) = Int::of_sign(neg, x * m) {
+        match neg {
+            false => Refl(),
+            true => Int::mul_neg_l(OfNat(x), OfNat(m)),
+        }
+    }
+
+    theorem shift_down(neg: Bool, n, k, d: ℕ, pos: 0 < n):
+        Ratio(Dyadic::mk(Int::of_sign(neg, 2 ^ k * n), -OfNat(k + d)).to_rat(), neg, n, d)
+            ∧ truncate(Dyadic::mk(Int::of_sign(neg, 2 ^ k * n), -OfNat(k + d)).to_rat()) =
+        Int::of_sign(neg, n / 2 ^ d)
+    {
+        let q := Dyadic::mk(Int::of_sign(neg, 2 ^ k * n), -OfNat(k + d)).to_rat();
+        have hi: (-OfNat(k + d)).pos_part() = 0 := match k + d {
+            0 => Refl(),
+            Succ(_) => Refl(),
+        };
+        have lo: (-OfNat(k + d)).neg_part() = k + d := match k + d {
+            0 => Refl(),
+            Succ(_) => Refl(),
+        };
+        have numerator: q.num = Int::of_sign(neg, 2 ^ k * n) := {
+            have raw: q.num = Int::of_sign(neg, 2 ^ k * n) * OfNat(2 ^ (-OfNat(k + d)).pos_part()) := Refl();
+            rw(hi) in raw;
+            raw.trans(Int::mul_one(_))
+        };
+        have denominator: q.den() = 2 ^ k * 2 ^ d := {
+            have raw: q.den() = Succ((2 ^ (-OfNat(k + d)).neg_part()).pred()) := Refl();
+            rw(lo, pred_recover(_, pow_two_pos(k + d)), pow_add) in raw;
+            raw
+        };
+        ⟨{ rw(Ratio, numerator, denominator, multiply, multiply, mul_comm(2 ^ k, n), mul_assoc); Refl() }, {
+            rw(truncate, magnitude, numerator, denominator, nat_abs_of_sign, unscale(_, _, _, pow_two_pos(k), pow_two_pos(d)));
+            sign(neg, _, _, mul_pos(_, _, pow_two_pos(k), pos))
+        }⟩
+    }
+
+    fn fraction(neg: Bool, n, d: ℕ, small: n < 2 ^ 53, room: JSNumber::shift(n) + d <= 1074) → JSNumber {
+        if pos: 0 < n {
+            let k := JSNumber::shift(n) + d;
+            FFin(JSNumber::normal(binary64, neg, JSNumber::scaled(n), 1074 - k,
+                JSNumber::leading(n, pos, small), JSNumber::trailing(n, small), JSNumber::place(k)))
+        } else {
+            JSNumber::zero(neg)
+        }
+    }
+
+    fn Represents(x: JSNumber, neg: Bool, n, d: ℕ) → Sort {
+        match x {
+            FFin(f) => f.sign = neg ∧ Ratio(fval(binary64, f), neg, n, d),
+            _ => Empty,
+        }
+    }
+
+    theorem exact_fraction(neg: Bool, n, d: ℕ, small: n < 2 ^ 53, room: JSNumber::shift(n) + d <= 1074):
+        Represents(fraction(neg, n, d, small, room), neg, n, d)
+            ∧ fraction(neg, n, d, small, room).integer_or_infinity() = Integral(Int::of_sign(neg, n / 2 ^ d))
+    {
+        rw(fraction);
+        if pos: 0 < n {
+            let k := JSNumber::shift(n);
+            let f := JSNumber::normal(binary64, neg, JSNumber::scaled(n), 1074 - (k + d),
+                JSNumber::leading(n, pos, small), JSNumber::trailing(n, small), JSNumber::place(k + d));
+            have e: qmin(binary64) + OfNat(1074 - (k + d)) = -OfNat(k + d) := JSNumber::exponent(1074, k + d, room);
+            have val: fdyadic(binary64, f) =
+                Dyadic::mk(Int::of_sign(neg, 2 ^ k * n), qmin(binary64) + OfNat(1074 - (k + d))) := Refl();
+            have exact := shift_down(neg, n, k, d, pos);
+            have meaning: Ratio(fval(binary64, f), neg, n, d) := { rw(fval, val, e); exact.left };
+            ⟨⟨Refl(), meaning⟩, { rw(JSNumber::finite_index(f), fval, val, e, exact.right); Refl() }⟩
+        } else {
+            have z: n = 0 := by omega;
+            rw(JSNumber::zero_index, z, div_of_lt(0, 2 ^ d, pow_two_pos(d)));
+            match neg {
+                true => ⟨⟨Refl(), Refl()⟩, Refl()⟩,
+                false => ⟨⟨Refl(), Refl()⟩, Refl()⟩,
+            }
+        }
+    }
+
+    theorem fraction_value(neg: Bool, n, d: ℕ, small: n < 2 ^ 53, room: JSNumber::shift(n) + d <= 1074):
+        fraction(neg, n, d, small, room).integer_or_infinity() = Integral(Int::of_sign(neg, n / 2 ^ d))
+    {
+        exact_fraction(neg, n, d, small, room).right
+    }
+}

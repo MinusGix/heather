@@ -205,3 +205,41 @@ wrong miss value still type-check in isolation but break client proofs.
 Neither the reader nor the Python emitter is verified. These tests and
 the independent parse check the translation boundary. The kernel proves
 the laws about the generated programs.
+
+## Compare the four reads in a JavaScript engine
+
+```sh
+scripts/ecma-import/compare-access.py --engine node --replay
+scripts/ecma-import/compare-access.py --engine node --test262 target/ecma/test262
+```
+
+The [probe](../../scripts/ecma-import/access-cases.js) reads each string
+at the same Number position four ways. A returned string travels inside
+an object, so the string `"undefined"` cannot be mistaken for a missing
+value. The bridge also keeps `NaN` and negative zero distinct and
+preserves unmatched surrogates. The 586 cases cover positions from −1
+through the length of 114 short strings, then add fractional positions,
+negative zero, infinity, `NaN` and further out-of-range reads.
+
+For example, `"A😀".at(-1.5)` reads the trailing surrogate. Truncation
+towards zero gives −1, which `at` interprets relative to the end.
+`charAt` uses −1 as is and returns the empty string.
+[`exact_fraction`](../../examples/javascript/fraction_index.hthr)
+constructs a finite binary64 value for ±n/2ᵈ and proves both its
+rational value and its truncation under explicit bounds on n and d.
+The [input reader](../../scripts/ecma-import/access_probes.py) admits
+only exact dyadic fractions within those bounds, plus the three
+non-finite cases. No decimal rounding is assumed.
+
+[`UnicodeTrace::actual`](../../examples/javascript/access_observations.hthr)
+links the four fields of a checked observation to the imported method
+bodies, for any initial state and any choices of the hooks. Its inputs
+are a primitive String and a primitive Number. The comparison checks
+the proposed outputs in Heather. Engine execution and transport are
+empirical checks. Test262 runs in the script shells separately and
+includes object conversions.
+
+QuickJS, SpiderMonkey, Node 24 and 26, Chromium and Firefox agreed on
+all 586 rows each. The four shells each passed 164 runs from 82 pinned
+Test262 files, including the `codePointAt` files from the earlier
+Unicode checks.
