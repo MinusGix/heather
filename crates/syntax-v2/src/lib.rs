@@ -157,6 +157,27 @@ impl<'s> Ast<'s> {
     pub fn is_test(&self, id: DeclId) -> bool {
         self.modifier(id) == Some("test")
     }
+
+    /// If `id` is an `extern <abi> fn` declaration, returns `(abi, optional_quoted_symbol)`.
+    pub fn extern_fn(&self, id: DeclId) -> Option<(Name, Option<Name>)> {
+        self.syntax.iter().find_map(|item| match *item {
+            Surface::ExternFn(root, abi, symbol) if root == id => Some((abi, symbol)),
+            _ => None,
+        })
+    }
+}
+
+/// Unquote a double-quoted string literal (`"..."`) used as an `extern` link symbol name.
+pub fn extern_symbol_str(raw: &str) -> Result<&str, &'static str> {
+    let inner = raw.strip_prefix('"').and_then(|s| s.strip_suffix('"'))
+        .ok_or("expected a double-quoted string literal symbol name, e.g. `as \"c_name\"`")?;
+    if inner.is_empty() {
+        return Err("an `extern` symbol name cannot be empty");
+    }
+    if inner.contains('\\') || !inner.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err("an `extern` symbol name must contain only printable ASCII characters without spaces or escapes");
+    }
+    Ok(inner)
 }
 
 /// `?name: T := value;`
@@ -226,6 +247,8 @@ pub enum Surface {
     PropField(Name),
     /// `opaque fn`.
     OpaqueFn(DeclId),
+    /// `extern <abi> fn <name> [as "<sym>"](...) [-> Ret];`.
+    ExternFn(DeclId, Name, Option<Name>),
     Instance(DeclId),
     Section(DeclId, Vec<Node<Param>>),
     Definition(DeclId),

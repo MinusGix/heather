@@ -59,242 +59,155 @@ namespace Native::Standalone {
         ∃ r: self.Back(), promise(words, World::start(About::together, answers), r) ∧ World::Within(self.plan_of(r), answers, asked)
     }
 
-    theorem works_so(
-        self: Standalone,
-        right: self.Right(),
-        promise: self.Promise(),
-        keeps: self.Keeps(promise),
-        ok: self.ok(),
-        command: Command,
-    ):
-        self.file().Works(command, About::together, λ answers o => self.StoppedSo(promise, command.words(), answers, o.all_asked()))
-    {
-        let t := all_of_it(_, _, _, _, ok);
-        let c := right(t.fst);
-        let after :=
-            λ (o: World) (m: Filled(self.room, command.words())) => keeps.returns(o, command.words(), m).witness;
-        main_works_so(
-            self.code,
-            self.below(),
-            self.name,
-            self.room,
-            self.lent,
-            self.status,
-            self.stack,
-            t.snd.snd.fst,
-            t.snd.snd.snd,
-            command,
-            λ answers o => self.StoppedSo(promise, command.words(), answers, o.all_asked()),
-            λ answers o1 o2 same s => {
-                have ⟨r, kept, w⟩ := s;
-                ⟨r, kept, within_same_asked(self.plan_of(r), answers, o1, o2, same, w)⟩
-            },
-            after,
-            λ o m => c.answers(self.routine(), keeps.there, t.snd.fst, _, _, keeps.returns(o, command.words(), m).proof.left),
-            λ answers o_start if_res if_no others m => {
-                let o := World::start(About::together, answers);
-                let r := after(o, m);
-                have kept: promise(command.words(), o, r) := keeps.returns(o, command.words(), m).proof.right;
-                let fits :=
-                    fits_main_after(self.lent, self.status, λ _ => r, _, t.snd.snd.snd, answers, o_start, if_res, if_no, others);
-                native::machine::main::room::Native::Fits::mk(λ o2 p before ended => ⟨r, kept, fits.waits(o2, p, before, ended)⟩, λ p ended => ⟨r, kept, fits.ends(p, ended)⟩)
-            },
-            λ on answers m asked wait_eq o' ask_eq other_empty => {
-                let o := World::start(About::together, answers);
-                let r := after(o, m);
-                have kept: promise(command.words(), o, r) := keeps.returns(o, command.words(), m).proof.right;
-                ⟨r, kept, startup_wait_within(self.lent, self.status, λ _ => r, on, answers, asked, wait_eq, o', ask_eq, other_empty)⟩
-            },
-            λ on answers m asked fail_eq o' fw => {
-                let o := World::start(About::together, answers);
-                let r := after(o, m);
-                have kept: promise(command.words(), o, r) := keeps.returns(o, command.words(), m).proof.right;
-                ⟨r, kept, startup_fail_within(self.lent, self.status, λ _ => r, on, answers, asked, fail_eq, o', fw)⟩
-            },
-        )
+    // For a recursive `Standalone` on `StackMode::system`, `avail` bytes of OS stack suffice on
+    // `words` when every Linux reply schedule has a call-stack word bound `b` fitting in both
+    // `avail` and `2^31` such that every initial memory layout `m` has an outcome `r` keeping
+    // `promise` within call depth `d` needing at most `b` words.
+    fn StackFitsSo(self: Standalone, promise: self.Promise(), words: List<Text>, avail: ℕ) → Sort {
+        (answers: About → List<Linux::Reply>) → ∃ b: ℕ, (8 * main_words(self.code, b, self.routine()) <= avail) × (8 * main_words(self.code, b, self.routine()) < 2 ^ 31) × ((m: Filled(self.room, words)) → ∃ r: self.Back(), promise(words, World::start(About::together, answers), r) × ∃ d: ℕ, (room(self.code, d)(self.routine()) <= b) × RunsTo(program_of(self.parts), Succ(d))(self.routine(), main_given(self.room, self.lent, m, World::start(About::together, answers)), Inl(r)))
     }
 
-    theorem works_so_with_notes(
-        self: Standalone,
-        right: self.Right(),
-        promise: self.Promise(),
-        keeps: self.Keeps(promise),
-        notes: List<Elf::Note>,
-        ok: self.ok(),
-        fits: self.notes_fit_exec(notes) = true,
-        command: Command,
+    priv theorem proceeds_so_by_nr(
+        parts: List<Part>, code: Compiled, name: ℕ, r: Room, lent: List<Lent>, status: Bool, stack_mode: StackMode,
+        nr: Bool,
+        eq_nr: no_recursion(code, parts, main_routine(name, r, lent, status)) = nr,
+        pie: Bool, bias: ℕ,
+        no_bias: pie = false → bias = 0,
+        hdr: x86::Thread::Image::Part,
+        comp: Compiles(code, parts),
+        promise: List<Text> → World → Vals(back_types(status, lent)) → Sort,
+        keeps: Standalone::mk(parts, code, name, r, lent, status, stack_mode).Keeps(promise),
+        ok_s: (nr || match stack_mode {
+            system => true,
+            segment => false,
+        }) = true,
+        ok_m: main_ok(pie, code, if nr { room(code, levels(parts))(main_routine(name, r, lent, status)) } else { 0 }, r, reserves_fds(lent), main_routine(name, r, lent, status), status, stack_mode),
+        ok_k: keeps_rest(lent, changing(code.layout.sums(main_routine(name, r, lent, status)).wrote)),
+        ordered: main_program_with(pie, hdr, code, if nr { room(code, levels(parts))(main_routine(name, r, lent, status)) } else { 0 }, r, reserves_fds(lent), main_routine(name, r, lent, status), status, stack_mode).at(bias).image.ordered(),
+        command: Command, init: InitialFds, stack: Stack, v: x86::Thread::View::View,
+        begins: Linux::Begins(main_program_with(pie, hdr, code, if nr { room(code, levels(parts))(main_routine(name, r, lent, status)) } else { 0 }, r, reserves_fds(lent), main_routine(name, r, lent, status), status, stack_mode).at(bias), command, stack, v),
     ):
-        self.file_with_notes(notes).Works(command, About::together, λ answers o => self.StoppedSo(promise, command.words(), answers, o.all_asked()))
-    {
-        let t := all_of_it(_, _, _, _, ok);
-        let c := right(t.fst);
-        let after :=
-            λ (o: World) (m: Filled(self.room, command.words())) => keeps.returns(o, command.words(), m).witness;
-        main_works_so_with(
-            header_part_with_notes(false, self.code, self.below(), self.room, self.reserves(), self.routine(), self.status, self.stack, notes),
-            self.code,
-            self.below(),
-            self.name,
-            self.room,
-            self.lent,
-            self.status,
-            self.stack,
-            t.snd.snd.fst,
-            t.snd.snd.snd,
-            self.notes_before_main_exec(notes, fits),
-            command,
-            λ answers o => self.StoppedSo(promise, command.words(), answers, o.all_asked()),
-            λ answers o1 o2 same s => {
-                have ⟨r, kept, w⟩ := s;
-                ⟨r, kept, within_same_asked(self.plan_of(r), answers, o1, o2, same, w)⟩
-            },
-            after,
-            λ o m => c.answers(self.routine(), keeps.there, t.snd.fst, _, _, keeps.returns(o, command.words(), m).proof.left),
-            λ answers o_start if_res if_no others m => {
-                let o := World::start(About::together, answers);
-                let r := after(o, m);
-                have kept: promise(command.words(), o, r) := keeps.returns(o, command.words(), m).proof.right;
-                let fits :=
-                    fits_main_after(self.lent, self.status, λ _ => r, _, t.snd.snd.snd, answers, o_start, if_res, if_no, others);
-                native::machine::main::room::Native::Fits::mk(λ o2 p before ended => ⟨r, kept, fits.waits(o2, p, before, ended)⟩, λ p ended => ⟨r, kept, fits.ends(p, ended)⟩)
-            },
-            λ on answers m asked wait_eq o' ask_eq other_empty => {
-                let o := World::start(About::together, answers);
-                let r := after(o, m);
-                have kept: promise(command.words(), o, r) := keeps.returns(o, command.words(), m).proof.right;
-                ⟨r, kept, startup_wait_within(self.lent, self.status, λ _ => r, on, answers, asked, wait_eq, o', ask_eq, other_empty)⟩
-            },
-            λ on answers m asked fail_eq o' fw => {
-                let o := World::start(About::together, answers);
-                let r := after(o, m);
-                have kept: promise(command.words(), o, r) := keeps.returns(o, command.words(), m).proof.right;
-                ⟨r, kept, startup_fail_within(self.lent, self.status, λ _ => r, on, answers, asked, fail_eq, o', fw)⟩
-            },
+        runs_with_bool1(
+            nr,
+            Standalone::mk(parts, code, name, r, lent, status, stack_mode).StackFitsSo(promise, command.words(), stack.below),
+            (answers: About → List<Linux::Reply>) → Proceeds(main_program_with(pie, hdr, code, if nr { room(code, levels(parts))(main_routine(name, r, lent, status)) } else { 0 }, r, reserves_fds(lent), main_routine(name, r, lent, status), status, stack_mode).at(bias).rights(stack), λ _ _ => Empty, λ o => Standalone::mk(parts, code, name, r, lent, status, stack_mode).StoppedSo(promise, command.words(), answers, o.all_asked()), World::start_with(init, About::together, answers), v),
         )
-    }
-
-    theorem pie_works_so(
-        self: Standalone,
-        right: self.Right(),
-        promise: self.Promise(),
-        keeps: self.Keeps(promise),
-        ok: self.pie_ok(),
-        bias: ℕ,
-        ordered: self.pie_file().image.shifted(bias).ordered(),
-        command: Command,
-    ):
-        self.pie_file().at(bias).Works(command, About::together, λ answers o => self.StoppedSo(promise, command.words(), answers, o.all_asked()))
     {
-        let t := all_of_it(_, _, _, _, ok);
-        let c := right(t.fst);
-        let after :=
-            λ (o: World) (m: Filled(self.room, command.words())) => keeps.returns(o, command.words(), m).witness;
-        main_works_at(
-            true,
-            bias,
-            λ bad => by ground(bad),
-            self.code,
-            self.below(),
-            self.name,
-            self.room,
-            self.lent,
-            self.status,
-            self.stack,
-            t.snd.snd.fst,
-            t.snd.snd.snd,
-            ordered,
-            command,
-            λ answers o => self.StoppedSo(promise, command.words(), answers, o.all_asked()),
-            λ answers o1 o2 same s => {
-                have ⟨r, kept, w⟩ := s;
-                ⟨r, kept, within_same_asked(self.plan_of(r), answers, o1, o2, same, w)⟩
+        match nr generalizing (eq_nr, ok_s, ok_m, ordered, begins) {
+            true => {
+                let s := Standalone::mk(parts, code, name, r, lent, status, stack_mode);
+                let after :=
+                    λ (o: World) (m: Filled(r, command.words())) => keeps.returns(o, command.words(), m).witness;
+                main_works_at_with(
+                    pie,
+                    bias,
+                    no_bias,
+                    hdr,
+                    code,
+                    room(code, levels(parts))(main_routine(name, r, lent, status)),
+                    name,
+                    r,
+                    lent,
+                    status,
+                    stack_mode,
+                    ok_m,
+                    ok_k,
+                    ordered,
+                    command,
+                    λ answers o => s.StoppedSo(promise, command.words(), answers, o.all_asked()),
+                    λ answers o1 o2 same st => {
+                        have ⟨x, kept, w⟩ := st;
+                        ⟨x, kept, within_same_asked(s.plan_of(x), answers, o1, o2, same, w)⟩
+                    },
+                    after,
+                    λ o m => comp.answers(main_routine(name, r, lent, status), keeps.there, eq_nr, _, _, keeps.returns(o, command.words(), m).proof.left),
+                    λ answers o_start if_res if_no others m => {
+                        let o := World::start(About::together, answers);
+                        let x := after(o, m);
+                        have kept: promise(command.words(), o, x) := keeps.returns(o, command.words(), m).proof.right;
+                        let fits :=
+                            fits_main_after(lent, status, λ _ => x, _, ok_k, answers, o_start, if_res, if_no, others);
+                        native::machine::main::room::Native::Fits::mk(λ o2 p before ended => ⟨x, kept, fits.waits(o2, p, before, ended)⟩, λ p ended => ⟨x, kept, fits.ends(p, ended)⟩)
+                    },
+                    λ on answers m asked wait_eq o' ask_eq other_empty => {
+                        let o := World::start(About::together, answers);
+                        let x := after(o, m);
+                        have kept: promise(command.words(), o, x) := keeps.returns(o, command.words(), m).proof.right;
+                        ⟨x, kept, startup_wait_within(lent, status, λ _ => x, on, answers, asked, wait_eq, o', ask_eq, other_empty)⟩
+                    },
+                    λ on answers m asked fail_eq o' fw => {
+                        let o := World::start(About::together, answers);
+                        let x := after(o, m);
+                        have kept: promise(command.words(), o, x) := keeps.returns(o, command.words(), m).proof.right;
+                        ⟨x, kept, startup_fail_within(lent, status, λ _ => x, on, answers, asked, fail_eq, o', fw)⟩
+                    },
+                    init,
+                    stack,
+                    v,
+                    begins,
+                )
             },
-            after,
-            λ o m => c.answers(self.routine(), keeps.there, t.snd.fst, _, _, keeps.returns(o, command.words(), m).proof.left),
-            λ answers o_start if_res if_no others m => {
-                let o := World::start(About::together, answers);
-                let r := after(o, m);
-                have kept: promise(command.words(), o, r) := keeps.returns(o, command.words(), m).proof.right;
-                let fits :=
-                    fits_main_after(self.lent, self.status, λ _ => r, _, t.snd.snd.snd, answers, o_start, if_res, if_no, others);
-                native::machine::main::room::Native::Fits::mk(λ o2 p before ended => ⟨r, kept, fits.waits(o2, p, before, ended)⟩, λ p ended => ⟨r, kept, fits.ends(p, ended)⟩)
+            false => match stack_mode generalizing (keeps, ok_s, ok_m, ordered, begins) {
+                segment => match (by ground(ok_s): False) {},
+                system => λ fits_stack answers => {
+                    let s := Standalone::mk(parts, code, name, r, lent, status, StackMode::system);
+                    let f := main_routine(name, r, lent, status);
+                    let ⟨b, ⟨enough, small, has⟩⟩ := fits_stack(answers);
+                    let after := λ (m: Filled(r, command.words())) => has(m).witness;
+                    main_works_step_system_with(
+                        pie,
+                        bias,
+                        no_bias,
+                        hdr,
+                        code,
+                        name,
+                        r,
+                        lent,
+                        status,
+                        ok_m,
+                        ok_k,
+                        ordered,
+                        command,
+                        λ o => s.StoppedSo(promise, command.words(), answers, o.all_asked()),
+                        λ o1 o2 same st => {
+                            have ⟨x, kept, w⟩ := st;
+                            ⟨x, kept, within_same_asked(s.plan_of(x), answers, o1, o2, same, w)⟩
+                        },
+                        init,
+                        stack,
+                        v,
+                        begins,
+                        answers,
+                        b,
+                        enough,
+                        small,
+                        after,
+                        λ m => {
+                            let ⟨d, ⟨le_b, rto⟩⟩ := has(m).proof.snd;
+                            λ own base home live resolve sound ro_sym patched loaded =>
+                                serves_more(own, code.layout, _, _, _, _, f, _, _, le_b, comp.answers_to(d, f, keeps.there, _, _, rto, own, base, home, live, resolve, sound, ro_sym, patched, loaded))
+                        },
+                        λ o_start if_res if_no others m => {
+                            let x := after(m);
+                            have kept := has(m).proof.fst;
+                            let fits :=
+                                fits_main_after(lent, status, λ _ => x, _, ok_k, answers, o_start, if_res, if_no, others);
+                            native::machine::main::room::Native::Fits::mk(λ o2 p before ended => ⟨x, kept, fits.waits(o2, p, before, ended)⟩, λ p ended => ⟨x, kept, fits.ends(p, ended)⟩)
+                        },
+                        λ on m asked wait_eq o' ask_eq other_empty => {
+                            let x := after(m);
+                            have kept := has(m).proof.fst;
+                            ⟨x, kept, startup_wait_within(lent, status, λ _ => x, on, answers, asked, wait_eq, o', ask_eq, other_empty)⟩
+                        },
+                        λ on m asked fail_eq o' fw => {
+                            let x := after(m);
+                            have kept := has(m).proof.fst;
+                            ⟨x, kept, startup_fail_within(lent, status, λ _ => x, on, answers, asked, fail_eq, o', fw)⟩
+                        },
+                    )
+                },
             },
-            λ on answers m asked wait_eq o' ask_eq other_empty => {
-                let o := World::start(About::together, answers);
-                let r := after(o, m);
-                have kept: promise(command.words(), o, r) := keeps.returns(o, command.words(), m).proof.right;
-                ⟨r, kept, startup_wait_within(self.lent, self.status, λ _ => r, on, answers, asked, wait_eq, o', ask_eq, other_empty)⟩
-            },
-            λ on answers m asked fail_eq o' fw => {
-                let o := World::start(About::together, answers);
-                let r := after(o, m);
-                have kept: promise(command.words(), o, r) := keeps.returns(o, command.words(), m).proof.right;
-                ⟨r, kept, startup_fail_within(self.lent, self.status, λ _ => r, on, answers, asked, fail_eq, o', fw)⟩
-            },
-        )
-    }
-
-    theorem pie_works_so_with_notes(
-        self: Standalone,
-        right: self.Right(),
-        promise: self.Promise(),
-        keeps: self.Keeps(promise),
-        notes: List<Elf::Note>,
-        ok: self.pie_ok(),
-        bias: ℕ,
-        ordered: self.pie_file_with_notes(notes).image.shifted(bias).ordered(),
-        command: Command,
-    ):
-        self.pie_file_with_notes(notes).at(bias).Works(command, About::together, λ answers o => self.StoppedSo(promise, command.words(), answers, o.all_asked()))
-    {
-        let t := all_of_it(_, _, _, _, ok);
-        let c := right(t.fst);
-        let after :=
-            λ (o: World) (m: Filled(self.room, command.words())) => keeps.returns(o, command.words(), m).witness;
-        main_works_at_with(
-            true,
-            bias,
-            λ bad => by ground(bad),
-            header_part_with_notes(true, self.code, self.below(), self.room, self.reserves(), self.routine(), self.status, self.stack, notes),
-            self.code,
-            self.below(),
-            self.name,
-            self.room,
-            self.lent,
-            self.status,
-            self.stack,
-            t.snd.snd.fst,
-            t.snd.snd.snd,
-            ordered,
-            command,
-            λ answers o => self.StoppedSo(promise, command.words(), answers, o.all_asked()),
-            λ answers o1 o2 same s => {
-                have ⟨r, kept, w⟩ := s;
-                ⟨r, kept, within_same_asked(self.plan_of(r), answers, o1, o2, same, w)⟩
-            },
-            after,
-            λ o m => c.answers(self.routine(), keeps.there, t.snd.fst, _, _, keeps.returns(o, command.words(), m).proof.left),
-            λ answers o_start if_res if_no others m => {
-                let o := World::start(About::together, answers);
-                let r := after(o, m);
-                have kept: promise(command.words(), o, r) := keeps.returns(o, command.words(), m).proof.right;
-                let fits :=
-                    fits_main_after(self.lent, self.status, λ _ => r, _, t.snd.snd.snd, answers, o_start, if_res, if_no, others);
-                native::machine::main::room::Native::Fits::mk(λ o2 p before ended => ⟨r, kept, fits.waits(o2, p, before, ended)⟩, λ p ended => ⟨r, kept, fits.ends(p, ended)⟩)
-            },
-            λ on answers m asked wait_eq o' ask_eq other_empty => {
-                let o := World::start(About::together, answers);
-                let r := after(o, m);
-                have kept: promise(command.words(), o, r) := keeps.returns(o, command.words(), m).proof.right;
-                ⟨r, kept, startup_wait_within(self.lent, self.status, λ _ => r, on, answers, asked, wait_eq, o', ask_eq, other_empty)⟩
-            },
-            λ on answers m asked fail_eq o' fw => {
-                let o := World::start(About::together, answers);
-                let r := after(o, m);
-                have kept: promise(command.words(), o, r) := keeps.returns(o, command.words(), m).proof.right;
-                ⟨r, kept, startup_fail_within(self.lent, self.status, λ _ => r, on, answers, asked, fail_eq, o', fw)⟩
-            },
-        )
+        }
     }
 
     // The same about the calls of a run up to `s`. `more` is what Linux will answer to others.
@@ -324,8 +237,76 @@ namespace Native::Standalone {
         }
     }
 
+    priv theorem on_machine_so_at_with(
+        self: Standalone, pie: Bool, bias: ℕ,
+        no_bias: pie = false → bias = 0,
+        hdr: x86::Thread::Image::Part,
+        right: self.Right(),
+        promise: self.Promise(),
+        keeps: self.Keeps(promise),
+        ok_c: self.code.ok, ok_s: self.stack_ok(),
+        ok_m: main_ok(pie, self.code, self.below(), self.room, self.reserves(), self.routine(), self.status, self.stack),
+        ok_k: keeps_rest(self.lent, changing(self.code.layout.sums(self.routine()).wrote)),
+        ordered: main_program_with(pie, hdr, self.code, self.below(), self.room, self.reserves(), self.routine(), self.status, self.stack).at(bias).image.ordered(),
+        { n: ℕ }, { cfg: Config(n) }, { command: Command },
+        started: Process(n, cfg, main_program_with(pie, hdr, self.code, self.below(), self.room, self.reserves(), self.routine(), self.status, self.stack).at(bias), command),
+    ):
+        self.RunsWith(self.StackFitsSo(promise, command.words(), started.stack.below), (calls: History) → (u: ℕ) → started.Did(calls, u) → started.Next(self.Promised(promise, command.words()), calls, u))
+    {
+        match self generalizing (right, promise, keeps, ok_c, ok_s, ok_m, ok_k, ordered, started) {
+            Standalone::mk(parts, code, name, r, lent, status, stack_mode) => {
+                let s := Standalone::mk(parts, code, name, r, lent, status, stack_mode);
+                let prog :=
+                    main_program_with(pie, hdr, code, s.below(), r, reserves_fds(lent), main_routine(name, r, lent, status), status, stack_mode).at(bias);
+                have go :=
+                    proceeds_so_by_nr(parts, code, name, r, lent, status, stack_mode, no_recursion(code, parts, main_routine(name, r, lent, status)), Refl(), pie, bias, no_bias, hdr, right(ok_c), promise, keeps, ok_s, ok_m, ok_k, ordered, command, started.open_at_start, started.stack, started.view, started.begins);
+                s.runs_with_map1(
+                    λ run calls u did => AsksNext::allow(s.promised(started.open_at_start, promise, command.words(), calls, started.numbers(calls, u, did)), calls_of_a_program_from(cfg, prog.rights(started.stack), started.run, started.calm, started.time, started.linux, Refl(), started.open_at_start, About::together, λ answers o => s.StoppedSo(promise, command.words(), answers, o.all_asked()), started.view, started.stands, run, calls, started.numbers(calls, u, did), u, did)),
+                    go,
+                )
+            },
+        }
+    }
+
+    priv theorem on_machine_so_exec_with(
+        self: Standalone, hdr: x86::Thread::Image::Part,
+        right: self.Right(),
+        promise: self.Promise(),
+        keeps: self.Keeps(promise),
+        ok: self.ok(),
+        hdr_before: hdr.start + hdr.bytes.length() <= main_part(false, self.code, self.below(), self.room, self.reserves(), self.routine(), self.status, self.stack).start,
+        { n: ℕ }, { cfg: Config(n) }, { command: Command },
+        started: Process(n, cfg, main_program_with(false, hdr, self.code, self.below(), self.room, self.reserves(), self.routine(), self.status, self.stack), command),
+    ):
+        self.RunsWith(self.StackFitsSo(promise, command.words(), started.stack.below), (calls: History) → (u: ℕ) → started.Did(calls, u) → started.Next(self.Promised(promise, command.words()), calls, u))
+    {
+        let t := all_of_it(_, _, _, _, ok);
+        let prog :=
+            main_program_with(false, hdr, self.code, self.below(), self.room, self.reserves(), self.routine(), self.status, self.stack);
+        have ord :=
+            main_ordered_exec_with(hdr, self.code, self.below(), self.room, self.reserves(), self.routine(), self.status, self.stack, main_fine(false, self.code, self.below(), self.room, self.reserves(), self.routine(), self.status, self.stack, t.snd.snd.fst), hdr_before);
+        J(
+            λ (p: Executable) _ => (st: Process(n, cfg, p, command)) → self.RunsWith(self.StackFitsSo(promise, command.words(), st.stack.below), (calls: History) → (u: ℕ) → st.Did(calls, u) → st.Next(self.Promised(promise, command.words()), calls, u)),
+            λ st => self.on_machine_so_at_with(false, 0, λ _ => Refl(), hdr, right, promise, keeps, t.fst, t.snd.fst, t.snd.snd.fst, t.snd.snd.snd, ord, st),
+            prog.at_zero,
+        )(started)
+    }
+
     // **On the full machine.** Linux started the file. Then its calls are as something says that keeps the promise, and it gets to each
     // of them.
+    theorem on_machine_so_runs(
+        self: Standalone,
+        right: self.Right(),
+        promise: self.Promise(),
+        keeps: self.Keeps(promise),
+        ok: self.ok(),
+        { n: ℕ }, { cfg: Config(n) }, { command: Command }, started: Process(n, cfg, self.file(), command),
+    ):
+        self.RunsWith(self.StackFitsSo(promise, command.words(), started.stack.below), (calls: History) → (u: ℕ) → started.Did(calls, u) → started.Next(self.Promised(promise, command.words()), calls, u))
+    {
+        self.on_machine_so_exec_with(header_part(false, self.code, self.below(), self.room, self.reserves(), self.routine(), self.status, self.stack), right, promise, keeps, ok, header_before_main(false, self.code, self.below(), self.room, self.reserves(), self.routine(), self.status, self.stack), started)
+    }
+
     theorem on_machine_so(
         self: Standalone,
         right: self.Right(),
@@ -335,8 +316,26 @@ namespace Native::Standalone {
         { n: ℕ }, { cfg: Config(n) }, { command: Command }, started: Process(n, cfg, self.file(), command),
         { calls: History }, { u: ℕ },
         did: started.Did(calls, u),
-    ): started.Next(self.Promised(promise, command.words()), calls, u) {
-        AsksNext::allow(self.promised(started.open_at_start, promise, command.words(), calls, started.numbers(calls, u, did)), started.follows(Refl(), self.works_so(right, promise, keeps, ok, command), did))
+    ):
+        self.RunsWith(self.StackFitsSo(promise, command.words(), started.stack.below), started.Next(self.Promised(promise, command.words()), calls, u))
+    {
+        self.runs_with_map(λ go => go(calls, u, did), self.on_machine_so_runs(right, promise, keeps, ok, started))
+    }
+
+    theorem on_machine_so_with_notes_runs(
+        self: Standalone,
+        right: self.Right(),
+        promise: self.Promise(),
+        keeps: self.Keeps(promise),
+        notes: List<Elf::Note>,
+        ok: self.ok(),
+        fits: self.notes_fit_exec(notes) = true,
+        { n: ℕ }, { cfg: Config(n) }, { command: Command },
+        started: Process(n, cfg, self.file_with_notes(notes), command),
+    ):
+        self.RunsWith(self.StackFitsSo(promise, command.words(), started.stack.below), (calls: History) → (u: ℕ) → started.Did(calls, u) → started.Next(self.Promised(promise, command.words()), calls, u))
+    {
+        self.on_machine_so_exec_with(header_part_with_notes(false, self.code, self.below(), self.room, self.reserves(), self.routine(), self.status, self.stack, notes), right, promise, keeps, ok, self.notes_before_main_exec(notes, fits), started)
     }
 
     theorem on_machine_so_with_notes(
@@ -350,8 +349,26 @@ namespace Native::Standalone {
         { n: ℕ }, { cfg: Config(n) }, { command: Command },
         started: Process(n, cfg, self.file_with_notes(notes), command), { calls: History }, { u: ℕ },
         did: started.Did(calls, u),
-    ): started.Next(self.Promised(promise, command.words()), calls, u) {
-        AsksNext::allow(self.promised(started.open_at_start, promise, command.words(), calls, started.numbers(calls, u, did)), started.follows(Refl(), self.works_so_with_notes(right, promise, keeps, notes, ok, fits, command), did))
+    ):
+        self.RunsWith(self.StackFitsSo(promise, command.words(), started.stack.below), started.Next(self.Promised(promise, command.words()), calls, u))
+    {
+        self.runs_with_map(λ go => go(calls, u, did), self.on_machine_so_with_notes_runs(right, promise, keeps, notes, ok, fits, started))
+    }
+
+    theorem on_machine_pie_so_runs(
+        self: Standalone,
+        right: self.Right(),
+        promise: self.Promise(),
+        keeps: self.Keeps(promise),
+        ok: self.pie_ok(),
+        bias: ℕ,
+        ordered: self.pie_file().image.shifted(bias).ordered(),
+        { n: ℕ }, { cfg: Config(n) }, { command: Command }, started: Process(n, cfg, self.pie_file().at(bias), command),
+    ):
+        self.RunsWith(self.StackFitsSo(promise, command.words(), started.stack.below), (calls: History) → (u: ℕ) → started.Did(calls, u) → started.Next(self.Promised(promise, command.words()), calls, u))
+    {
+        let t := all_of_it(_, _, _, _, ok);
+        self.on_machine_so_at_with(true, bias, λ bad => by ground(bad), header_part(true, self.code, self.below(), self.room, self.reserves(), self.routine(), self.status, self.stack), right, promise, keeps, t.fst, t.snd.fst, t.snd.snd.fst, t.snd.snd.snd, ordered, started)
     }
 
     theorem on_machine_pie_so(
@@ -365,8 +382,28 @@ namespace Native::Standalone {
         { n: ℕ }, { cfg: Config(n) }, { command: Command }, started: Process(n, cfg, self.pie_file().at(bias), command),
         { calls: History }, { u: ℕ },
         did: started.Did(calls, u),
-    ): started.Next(self.Promised(promise, command.words()), calls, u) {
-        AsksNext::allow(self.promised(started.open_at_start, promise, command.words(), calls, started.numbers(calls, u, did)), started.follows(Refl(), self.pie_works_so(right, promise, keeps, ok, bias, ordered, command), did))
+    ):
+        self.RunsWith(self.StackFitsSo(promise, command.words(), started.stack.below), started.Next(self.Promised(promise, command.words()), calls, u))
+    {
+        self.runs_with_map(λ go => go(calls, u, did), self.on_machine_pie_so_runs(right, promise, keeps, ok, bias, ordered, started))
+    }
+
+    theorem on_machine_pie_so_with_notes_runs(
+        self: Standalone,
+        right: self.Right(),
+        promise: self.Promise(),
+        keeps: self.Keeps(promise),
+        notes: List<Elf::Note>,
+        ok: self.pie_ok(),
+        bias: ℕ,
+        ordered: self.pie_file_with_notes(notes).image.shifted(bias).ordered(),
+        { n: ℕ }, { cfg: Config(n) }, { command: Command },
+        started: Process(n, cfg, self.pie_file_with_notes(notes).at(bias), command),
+    ):
+        self.RunsWith(self.StackFitsSo(promise, command.words(), started.stack.below), (calls: History) → (u: ℕ) → started.Did(calls, u) → started.Next(self.Promised(promise, command.words()), calls, u))
+    {
+        let t := all_of_it(_, _, _, _, ok);
+        self.on_machine_so_at_with(true, bias, λ bad => by ground(bad), header_part_with_notes(true, self.code, self.below(), self.room, self.reserves(), self.routine(), self.status, self.stack, notes), right, promise, keeps, t.fst, t.snd.fst, t.snd.snd.fst, t.snd.snd.snd, ordered, started)
     }
 
     theorem on_machine_pie_so_with_notes(
@@ -381,8 +418,10 @@ namespace Native::Standalone {
         { n: ℕ }, { cfg: Config(n) }, { command: Command },
         started: Process(n, cfg, self.pie_file_with_notes(notes).at(bias), command), { calls: History }, { u: ℕ },
         did: started.Did(calls, u),
-    ): started.Next(self.Promised(promise, command.words()), calls, u) {
-        AsksNext::allow(self.promised(started.open_at_start, promise, command.words(), calls, started.numbers(calls, u, did)), started.follows(Refl(), self.pie_works_so_with_notes(right, promise, keeps, notes, ok, bias, ordered, command), did))
+    ):
+        self.RunsWith(self.StackFitsSo(promise, command.words(), started.stack.below), started.Next(self.Promised(promise, command.words()), calls, u))
+    {
+        self.runs_with_map(λ go => go(calls, u, did), self.on_machine_pie_so_with_notes_runs(right, promise, keeps, notes, ok, bias, ordered, started))
     }
 
     // ## For whoever starts the file
@@ -390,26 +429,26 @@ namespace Native::Standalone {
     // It is this program, and on each machine where Linux started it, it does something that keeps the promise.
     struct MadeSo(self: Standalone, promise: self.Promise(), bytes: List<u8>) {
         is_: Elf::Is(bytes, self.file().image),
-        runs: ∀ n: ℕ, ∀ cfg: Config(n), ∀ command: Command, ∀ started: Process(n, cfg, self.file(), command), ∀ calls: History, ∀ u: ℕ, started.Did(calls, u) → started.Next(self.Promised(promise, command.words()), calls, u),
+        runs: ∀ n: ℕ, ∀ cfg: Config(n), ∀ command: Command, ∀ started: Process(n, cfg, self.file(), command), self.RunsWith(self.StackFitsSo(promise, command.words(), started.stack.below), ∀ calls: History, ∀ u: ℕ, started.Did(calls, u) → started.Next(self.Promised(promise, command.words()), calls, u)),
     }
 
     // It is this static PIE program, and on each machine where Linux loaded it at any valid
     // page-aligned ASLR bias `bias`, it does something that keeps the promise.
     struct MadePieSo(self: Standalone, promise: self.Promise(), bytes: List<u8>) {
         is_file: Elf::IsPie(bytes, self.pie_file().image),
-        runs: ∀ bias: ℕ, ∀ n: ℕ, ∀ cfg: Config(n), ∀ command: Command, bias % 4096 = 0 → self.pie_file().image.shifted(bias).ordered() → ∀ started: Process(n, cfg, self.pie_file().at(bias), command), ∀ calls: History, ∀ u: ℕ, started.Did(calls, u) → started.Next(self.Promised(promise, command.words()), calls, u),
+        runs: ∀ bias: ℕ, ∀ n: ℕ, ∀ cfg: Config(n), ∀ command: Command, bias % 4096 = 0 → self.pie_file().image.shifted(bias).ordered() → ∀ started: Process(n, cfg, self.pie_file().at(bias), command), self.RunsWith(self.StackFitsSo(promise, command.words(), started.stack.below), ∀ calls: History, ∀ u: ℕ, started.Did(calls, u) → started.Next(self.Promised(promise, command.words()), calls, u)),
     }
 
     // Note-carrying `ET_EXEC` program keeping a promise.
     struct MadeSoWithNotes(self: Standalone, promise: self.Promise(), notes: List<Elf::Note>, bytes: List<u8>) {
         is_: Elf::IsWithNotes(bytes, self.file_with_notes(notes).image, notes),
-        runs: ∀ n: ℕ, ∀ cfg: Config(n), ∀ command: Command, ∀ started: Process(n, cfg, self.file_with_notes(notes), command), ∀ calls: History, ∀ u: ℕ, started.Did(calls, u) → started.Next(self.Promised(promise, command.words()), calls, u),
+        runs: ∀ n: ℕ, ∀ cfg: Config(n), ∀ command: Command, ∀ started: Process(n, cfg, self.file_with_notes(notes), command), self.RunsWith(self.StackFitsSo(promise, command.words(), started.stack.below), ∀ calls: History, ∀ u: ℕ, started.Did(calls, u) → started.Next(self.Promised(promise, command.words()), calls, u)),
     }
 
     // Note-carrying static PIE program keeping a promise at any valid page-aligned ASLR load bias.
     struct MadePieSoWithNotes(self: Standalone, promise: self.Promise(), notes: List<Elf::Note>, bytes: List<u8>) {
         is_file: Elf::IsPieWithNotes(bytes, self.pie_file_with_notes(notes).image, notes),
-        runs: ∀ bias: ℕ, ∀ n: ℕ, ∀ cfg: Config(n), ∀ command: Command, bias % 4096 = 0 → self.pie_file_with_notes(notes).image.shifted(bias).ordered() → ∀ started: Process(n, cfg, self.pie_file_with_notes(notes).at(bias), command), ∀ calls: History, ∀ u: ℕ, started.Did(calls, u) → started.Next(self.Promised(promise, command.words()), calls, u),
+        runs: ∀ bias: ℕ, ∀ n: ℕ, ∀ cfg: Config(n), ∀ command: Command, bias % 4096 = 0 → self.pie_file_with_notes(notes).image.shifted(bias).ordered() → ∀ started: Process(n, cfg, self.pie_file_with_notes(notes).at(bias), command), self.RunsWith(self.StackFitsSo(promise, command.words(), started.stack.below), ∀ calls: History, ∀ u: ℕ, started.Did(calls, u) → started.Next(self.Promised(promise, command.words()), calls, u)),
     }
 
     theorem made_so(
@@ -421,7 +460,7 @@ namespace Native::Standalone {
         passes: self.passes(bytes),
     ): self.MadeSo(promise, bytes) {
         let t := both(_, _, passes);
-        MadeSo::mk(self.is_file(bytes, Elf::program_is(_, _, t.snd)), λ _ _ _ started _ _ did => self.on_machine_so(right, promise, keeps, t.fst, started, did))
+        MadeSo::mk(self.is_file(bytes, Elf::program_is(_, _, t.snd)), λ _ _ _ started => self.on_machine_so_runs(right, promise, keeps, t.fst, started))
     }
 
     theorem made_pie_so(
@@ -433,7 +472,7 @@ namespace Native::Standalone {
         passes: self.pie_passes(bytes),
     ): self.MadePieSo(promise, bytes) {
         let t := both(_, _, passes);
-        MadePieSo::mk(self.is_pie_file(bytes, Elf::program_is(_, _, t.snd)), λ bias _ _ _ _ ordered started _ _ did => self.on_machine_pie_so(right, promise, keeps, t.fst, bias, ordered, started, did))
+        MadePieSo::mk(self.is_pie_file(bytes, Elf::program_is(_, _, t.snd)), λ bias _ _ _ _ ordered started => self.on_machine_pie_so_runs(right, promise, keeps, t.fst, bias, ordered, started))
     }
 
     theorem made_so_with_notes(
@@ -446,7 +485,7 @@ namespace Native::Standalone {
     ): self.MadeSoWithNotes(promise, notes, bytes) {
         let t := both(_, _, passes);
         have written := Elf::program_is(_, _, t.snd);
-        MadeSoWithNotes::mk(self.is_file_with_notes(notes, bytes, written), λ _ _ _ started _ _ did => self.on_machine_so_with_notes(right, promise, keeps, notes, t.fst, self.notes_fit_exec_of_written(notes, bytes, written), started, did))
+        MadeSoWithNotes::mk(self.is_file_with_notes(notes, bytes, written), λ _ _ _ started => self.on_machine_so_with_notes_runs(right, promise, keeps, notes, t.fst, self.notes_fit_exec_of_written(notes, bytes, written), started))
     }
 
     theorem made_pie_so_with_notes(
@@ -458,7 +497,7 @@ namespace Native::Standalone {
         passes: self.pie_passes_with_notes(notes, bytes),
     ): self.MadePieSoWithNotes(promise, notes, bytes) {
         let t := both(_, _, passes);
-        MadePieSoWithNotes::mk(self.is_pie_file_with_notes(notes, bytes, Elf::program_is(_, _, t.snd)), λ bias _ _ _ _ ordered started _ _ did => self.on_machine_pie_so_with_notes(right, promise, keeps, notes, t.fst, bias, ordered, started, did))
+        MadePieSoWithNotes::mk(self.is_pie_file_with_notes(notes, bytes, Elf::program_is(_, _, t.snd)), λ bias _ _ _ _ ordered started => self.on_machine_pie_so_with_notes_runs(right, promise, keeps, notes, t.fst, bias, ordered, started))
     }
 
     // # A program that says what it does

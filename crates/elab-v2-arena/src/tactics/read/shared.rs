@@ -95,7 +95,7 @@ impl Reader<'_, '_, '_> {
         let (p, ts, env, out) = (self.program()?, line.scope.ts, self.t.at(line.scope.env)?, self.t.at(dest.out)?);
         let (h, g, none) = (self.t.at(first.proof)?, self.t.at(then.proof)?, self.t.tys(&[])?);
         let code = self.t.call("Code::block", &[dest.ways, ts, none, first.code, then.code])?;
-        let proof = self.t.call("read_shared", &[ty, p, dest.ways, ts, first.code, then.code, env, out, x, n, h, g])?;
+        let proof = self.call_read("read_shared", &[ty], &[p, dest.ways, ts, first.code, then.code, env, out, x, n, h, g])?;
         let value = self.t.call("or_shared", &[ty, x, n])?;
         self.done(code, proof, value, dest)
     }
@@ -210,7 +210,7 @@ impl Reader<'_, '_, '_> {
                 true
             }
             N::Fst(y) | N::Snd(y) => args.is_empty() && self.is_handed_over(y)?,
-            _ => self.t.el.a.is_closed(x),
+            _ => self.t.el.a.is_closed(x) && !self.uses_extern_c(x),
         })
     }
 

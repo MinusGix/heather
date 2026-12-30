@@ -1,5 +1,6 @@
 // The loop theorem, and programs: routines that call each other and themselves.
 import std::core;
+import std::core::comp_eq;
 import std::core::loop;
 import std::num::nat;
 import self::table;
@@ -357,5 +358,356 @@ namespace Native {
         v: V,
     ): Returns(p)(f, put(v), want(v)) {
         by_measure(m, λ v => Returns(p)(f, put(v), want(v)), λ v smaller => returns_right(p, f, c, found, put(v), want(v), step(v, smaller)), Succ(m(v)))(v, below_next(m(v)))
+    }
+
+    // ## Foreign routines (external C functions)
+
+    //
+    // Semantics supplied outside the IR program (e.g. `extern C fn` declarations, which are axioms
+    // in Heather and linked from external C object files via `SHN_UNDEF` + `R_X86_64_PLT32`).
+    // `Foreign::empty` reduces definitionally to `RunsOnce` / `RunsTo` / `Returns`.
+    fn Foreign → Sort { (f: Routine) → Option<Vals(f.params) → Option<Left(f.ways)>> }
+
+    namespace Foreign {
+        fn empty → Foreign { λ _ => None }
+
+        fn moved_does(
+            a, b: List<Ty>,
+            u, w: Ways,
+            p: Option<(a = b)>,
+            q: Option<(u = w)>,
+            d: Vals(a) → Option<Left(u)>,
+        ) → Option<Vals(b) → Option<Left(w)>> {
+            transport2_opt(λ ts ways => Vals(ts) → Option<Left(ways)>, p, q, d)
+        }
+
+        fn with (fe: Foreign, r: Routine, d: Vals(r.params) → Option<Left(r.ways)>) → Foreign {
+            λ f => match Nat::eq_bool(r.name, f.name) {
+                false => fe(f),
+                true => match moved_does(r.params, f.params, r.ways, f.ways, same_all(same_ty, r.params)(f.params), same_all(same_all(same_ty), r.ways)(f.ways), d) {
+                    None => fe(f),
+                    Some(d) => Some(d),
+                },
+            }
+        }
+    }
+
+    fn RunsForeign(
+        D: Does,
+        f: Routine,
+        o: Option<Vals(f.params) → Option<Left(f.ways)>>,
+        v: Vals(f.params),
+        x: Left(f.ways),
+    ) → Sort {
+        match o {
+            None => Gives(f, given(f), v, x) ∨ (given(f) = None) × Opens(D, f, v, x),
+            Some(d) =>
+                Gives(f, given(f), v, x) ∨ (given(f) = None) × (Opens(D, f, v, x) ∨ (entrance_of(f) = None) × (d(v) = Some(x))),
+        }
+    }
+
+    fn RunsOnceOn(
+        fe: Foreign,
+        D: Does,
+        f: Routine,
+        body: Option<Code(f.ways, Table::of_list(f.params))>,
+        v: Vals(f.params),
+        x: Left(f.ways),
+    ) → Sort {
+        match body {
+            None => RunsForeign(D, f, fe(f), v, x),
+            Some(c) => Goes(D, f.ways, Table::of_list(f.params), c)(start(f.params, v), x),
+        }
+    }
+
+    fn RunsToOn(fe: Foreign, p: Program, depth: ℕ) → Does {
+        match depth {
+            0 => λ f v x => Empty,
+            _ + 1 with (ih) => λ f v x => RunsOnceOn(fe, ih, f, p(f), v, x),
+        }
+    }
+
+    fn ReturnsOn(fe: Foreign, p: Program) → Does { λ f v x => ∃ n: ℕ, RunsToOn(fe, p, n)(f, v, x) }
+
+    theorem opens_none(
+        D: Does, f: Routine, v: Vals(f.params), x: Left(f.ways),
+        none: entrance_of(f) = None,
+        h: Opens(D, f, v, x),
+    ): Empty {
+        along(λ o => opens_as(D, o, f)(v)(x), none, h)
+    }
+
+    priv theorem foreign_within(
+        D, E: Does,
+        w: Within(D, E),
+        f: Routine, o: Option<Vals(f.params) → Option<Left(f.ways)>>, v: Vals(f.params), x: Left(f.ways),
+    ): RunsForeign(D, f, o, v, x) → RunsForeign(E, f, o, v, x) {
+        match o {
+            None => λ h => match h {
+                Inl(gives) => Inl(gives),
+                Inr(opens) => Inr((opens.fst, opens_within(D, E, w, f, v, x)(opens.snd))),
+            },
+            Some(_) => λ h => match h {
+                Inl(gives) => Inl(gives),
+                Inr(rest) => Inr((rest.fst, match rest.snd {
+                    Inl(opens) => Inl(opens_within(D, E, w, f, v, x)(opens)),
+                    Inr(ext) => Inr(ext),
+                })),
+            },
+        }
+    }
+
+    theorem once_on_within(
+        fe: Foreign, D, E: Does,
+        w: Within(D, E),
+        f: Routine, body: Option<Code(f.ways, Table::of_list(f.params))>, v: Vals(f.params), x: Left(f.ways),
+    ): RunsOnceOn(fe, D, f, body, v, x) → RunsOnceOn(fe, E, f, body, v, x) {
+        match body {
+            None => foreign_within(D, E, w, f, fe(f), v, x),
+            Some(c) => goes_within(D, E, w, f.ways, Table::of_list(f.params), c)(start(f.params, v), x),
+        }
+    }
+
+    theorem runs_on_next(fe: Foreign, p: Program, n: ℕ): Within(RunsToOn(fe, p, n), RunsToOn(fe, p, Succ(n))) {
+        match n {
+            0 => λ f v x h => false_elim(h),
+            k + 1 with (ih) =>
+                λ f v x => once_on_within(fe, RunsToOn(fe, p, k), RunsToOn(fe, p, Succ(k)), ih, f, p(f), v, x),
+        }
+    }
+
+    theorem runs_on_more(fe: Foreign, p: Program, n, k: ℕ): Within(RunsToOn(fe, p, n), RunsToOn(fe, p, k + n)) {
+        match k {
+            0 => λ f v x h => h,
+            k + 1 with (ih) => λ f v x h => runs_on_next(fe, p, k + n)(f, v, x, ih(f, v, x, h)),
+        }
+    }
+
+    theorem runs_on_up_to(fe: Foreign, p: Program, n, m: ℕ, le: n <= m):
+        Within(RunsToOn(fe, p, n), RunsToOn(fe, p, m))
+    {
+        carry(λ (k: ℕ) => Within(RunsToOn(fe, p, n), RunsToOn(fe, p, k)), m - n + n, m, sub_add_cancel(n, m, le), runs_on_more(fe, p, n, m - n))
+    }
+
+    priv theorem foreign_one_way(
+        D: Does,
+        one: OneWay(D),
+        f: Routine, o: Option<Vals(f.params) → Option<Left(f.ways)>>, v: Vals(f.params), x, y: Left(f.ways),
+    ): RunsForeign(D, f, o, v, x) → RunsForeign(D, f, o, v, y) → x = y {
+        match o {
+            None => λ h g => match h {
+                Inl(h) => match g {
+                    Inl(g) => gives_one_way(f, given(f), v, x, y)(h, g),
+                    Inr(g) => false_elim(gives_none(f, _, v, x, g.fst, h)),
+                },
+                Inr(h) => match g {
+                    Inl(g) => false_elim(gives_none(f, _, v, y, h.fst, g)),
+                    Inr(g) => opens_one_way(D, one, f, v, x, y)(h.snd, g.snd),
+                },
+            },
+            Some(_) => λ h g => match h {
+                Inl(h) => match g {
+                    Inl(g) => gives_one_way(f, given(f), v, x, y)(h, g),
+                    Inr(g) => false_elim(gives_none(f, _, v, x, g.fst, h)),
+                },
+                Inr(h) => match g {
+                    Inl(g) => false_elim(gives_none(f, _, v, y, h.fst, g)),
+                    Inr(g) => match h.snd {
+                        Inl(ho) => match g.snd {
+                            Inl(go) => opens_one_way(D, one, f, v, x, y)(ho, go),
+                            Inr(ge) => false_elim(opens_none(D, f, v, x, ge.fst, ho)),
+                        },
+                        Inr(he) => match g.snd {
+                            Inl(go) => false_elim(opens_none(D, f, v, y, he.fst, go)),
+                            Inr(ge) => Option::some_inj(he.snd.symm.trans(ge.snd)),
+                        },
+                    },
+                },
+            },
+        }
+    }
+
+    theorem once_on_one_way(
+        fe: Foreign, D: Does,
+        one: OneWay(D),
+        f: Routine, body: Option<Code(f.ways, Table::of_list(f.params))>, v: Vals(f.params), x, y: Left(f.ways),
+    ): RunsOnceOn(fe, D, f, body, v, x) → RunsOnceOn(fe, D, f, body, v, y) → x = y {
+        match body {
+            None => foreign_one_way(D, one, f, fe(f), v, x, y),
+            Some(c) => one_way(D, one, f.ways, Table::of_list(f.params), c)(start(f.params, v), x, y),
+        }
+    }
+
+    theorem runs_on_one_way(fe: Foreign, p: Program, n: ℕ): OneWay(RunsToOn(fe, p, n)) {
+        match n {
+            0 => λ f v x y h _ => false_elim(h),
+            k + 1 with (ih) => λ f v x y => once_on_one_way(fe, RunsToOn(fe, p, k), ih, f, p(f), v, x, y),
+        }
+    }
+
+    theorem returns_on_one_way(fe: Foreign, p: Program): OneWay(ReturnsOn(fe, p)) {
+        λ f v x y h g => {
+            let deep := g.witness + h.witness;
+            runs_on_one_way(fe, p, deep)(f, v, x, y, runs_on_more(fe, p, h.witness, g.witness)(f, v, x, h.proof), runs_on_up_to(fe, p, g.witness, deep, first_le(g.witness, h.witness))(f, v, y, g.proof))
+        }
+    }
+
+    priv theorem pure_in_foreign(
+        D, E: Does,
+        w: Within(D, E),
+        f: Routine, o: Option<Vals(f.params) → Option<Left(f.ways)>>, v: Vals(f.params), x: Left(f.ways),
+    ): (Gives(f, given(f), v, x) ∨ (given(f) = None) × Opens(D, f, v, x)) → RunsForeign(E, f, o, v, x) {
+        match o {
+            None => λ h => match h {
+                Inl(gives) => Inl(gives),
+                Inr(opens) => Inr((opens.fst, opens_within(D, E, w, f, v, x)(opens.snd))),
+            },
+            Some(_) => λ h => match h {
+                Inl(gives) => Inl(gives),
+                Inr(opens) => Inr((opens.fst, Inl(opens_within(D, E, w, f, v, x)(opens.snd)))),
+            },
+        }
+    }
+
+    // Pure `Returns(p)` embeds unconditionally into `ReturnsOn(fe, p)` for every `fe: Foreign`.
+    theorem once_in_foreign(
+        fe: Foreign, D, E: Does,
+        w: Within(D, E),
+        f: Routine, body: Option<Code(f.ways, Table::of_list(f.params))>, v: Vals(f.params), x: Left(f.ways),
+    ): RunsOnce(D, f, body, v, x) → RunsOnceOn(fe, E, f, body, v, x) {
+        match body {
+            None => pure_in_foreign(D, E, w, f, fe(f), v, x),
+            Some(c) => goes_within(D, E, w, f.ways, Table::of_list(f.params), c)(start(f.params, v), x),
+        }
+    }
+
+    theorem runs_in_foreign(fe: Foreign, p: Program, n: ℕ): Within(RunsTo(p, n), RunsToOn(fe, p, n)) {
+        match n {
+            0 => λ f v x h => false_elim(h),
+            k + 1 with (ih) => λ f v x => once_in_foreign(fe, RunsTo(p, k), RunsToOn(fe, p, k), ih, f, p(f), v, x),
+        }
+    }
+
+    theorem returns_in_foreign(fe: Foreign, p: Program): Within(Returns(p), ReturnsOn(fe, p)) {
+        λ f v x r => ⟨r.witness, runs_in_foreign(fe, p, r.witness)(f, v, x, r.proof)⟩
+    }
+
+    fn Within_depth_on(
+        fe: Foreign,
+        p: Program,
+        outs: Ways,
+        ts: Scope,
+        c: Code(outs, ts),
+        e: Env(ts),
+        r: Left(outs),
+    ) → Sort {
+        ∃ n: ℕ, Goes(RunsToOn(fe, p, n), outs, ts, c)(e, r)
+    }
+
+    theorem deeper_on(
+        fe: Foreign, p: Program, n, m: ℕ,
+        le: n <= m,
+        outs: Ways, ts: Scope, c: Code(outs, ts), e: Env(ts), r: Left(outs),
+        h: Goes(RunsToOn(fe, p, n), outs, ts, c)(e, r),
+    ): Goes(RunsToOn(fe, p, m), outs, ts, c)(e, r) {
+        goes_within(RunsToOn(fe, p, n), RunsToOn(fe, p, m), runs_on_up_to(fe, p, n, m, le), outs, ts, c)(e, r, h)
+    }
+
+    theorem after_depth_on(
+        fe: Foreign, p: Program, V: Sort, outs: Ways, ts: Scope, c: Code(outs, ts), at_: V → Env(ts), r: Left(outs),
+        D: Does,
+        ih: (v: V) → Goes(D, outs, ts, c)(at_(v), r) → Within_depth_on(fe, p, outs, ts, c, at_(v), r),
+        x: V ∨ Left(outs),
+    ):
+        After(x, λ v => Goes(D, outs, ts, c)(at_(v), r), r)
+            → ∃ n: ℕ, After(x, λ v => Goes(RunsToOn(fe, p, n), outs, ts, c)(at_(v), r), r)
+    {
+        match x {
+            Inl(v) => λ h => ⟨ih(v, h).witness, ih(v, h).proof⟩,
+            Inr(_) => λ h => ⟨0, h⟩,
+        }
+    }
+
+    theorem after_deeper_on(
+        fe: Foreign, p: Program, V: Sort, n, m: ℕ,
+        le: n <= m,
+        outs: Ways, ts: Scope, c: Code(outs, ts), at_: V → Env(ts), r: Left(outs), x: V ∨ Left(outs),
+    ):
+        After(x, λ v => Goes(RunsToOn(fe, p, n), outs, ts, c)(at_(v), r), r)
+            → After(x, λ v => Goes(RunsToOn(fe, p, m), outs, ts, c)(at_(v), r), r)
+    {
+        match x {
+            Inl(v) => deeper_on(fe, p, n, m, le, outs, ts, c, at_(v), r),
+            Inr(_) => λ h => h,
+        }
+    }
+
+    theorem goes_depth_on(fe: Foreign, p: Program, outs: Ways, ts: Scope, c: Code(outs, ts)):
+        (e: Env(ts))
+            → (r: Left(outs))
+            → Goes(ReturnsOn(fe, p), outs, ts, c)(e, r)
+            → Within_depth_on(fe, p, outs, ts, c, e, r)
+    {
+        match c {
+            jump(_, _, _, _, _) => λ e r h => ⟨0, h⟩,
+            set(outs, ts, o, xs, _) with (rest) => λ e r h => {
+                let more := rest(_, r, h.snd);
+                ⟨more.witness, (h.fst, more.proof)⟩
+            },
+            branch(outs, ts, c, a, b) with (yes, no) =>
+                λ e r => taken_depth(λ n => Goes(RunsToOn(fe, p, n), outs, ts, a)(e, r), λ n => Goes(RunsToOn(fe, p, n), outs, ts, b)(e, r), look(e, c), _, _, yes(e, r), no(e, r)),
+            block(outs, ts, us, a, b) with (first, then) => λ e r h => {
+                let one := first(e, h.witness, h.proof.fst);
+                let two :=
+                    after_depth_on(fe, p, Vals(us), outs, Table::push_all(us)(ts), b, push_vals(us)(ts, e), r, ReturnsOn(fe, p), λ v => then(push_vals(us)(ts, e, v), r), h.witness)(h.proof.snd);
+                let deep := one.witness + two.witness;
+                ⟨deep, h.witness, (deeper_on(fe, p, one.witness, deep, first_le(_, _), [us, ..outs], ts, a, e, h.witness, one.proof), after_deeper_on(fe, p, Vals(us), two.witness, deep, last_le(_, _), outs, Table::push_all(us)(ts), b, push_vals(us)(ts, e), r, h.witness)(two.proof))⟩
+            },
+            repeat(outs, ts, us, begin_, b) with (body) =>
+                λ e r h => rounds_depth(_, λ n s x => Goes(RunsToOn(fe, p, n), [us, ..outs], Table::push_all(us)(ts), b)(push_vals(us)(ts, e, s), x), λ n m le s x => deeper_on(fe, p, n, m, le, [us, ..outs], Table::push_all(us)(ts), b, push_vals(us)(ts, e, s), x), λ s x => body(push_vals(us)(ts, e, s), x), _, r, h),
+            call(outs, ts, f, xs, ls) => λ e r h => ⟨h.proof.fst.witness, h.witness, (h.proof.fst.proof, h.proof.snd)⟩,
+        }
+    }
+
+    theorem once_on_at(
+        fe: Foreign, D: Does, f: Routine, body: Option<Code(f.ways, Table::of_list(f.params))>,
+        c: Code(f.ways, Table::of_list(f.params)),
+        found: body = Some(c),
+        v: Vals(f.params), x: Left(f.ways),
+        h: Goes(D, f.ways, Table::of_list(f.params), c)(start(f.params, v), x),
+    ): RunsOnceOn(fe, D, f, body, v, x) {
+        along(λ b => RunsOnceOn(fe, D, f, b, v, x), found.symm, h)
+    }
+
+    theorem returns_on_right(
+        fe: Foreign, p: Program, f: Routine, c: Code(f.ways, Table::of_list(f.params)),
+        found: p(f) = Some(c),
+        v: Vals(f.params), x: Left(f.ways),
+        h: Goes(ReturnsOn(fe, p), f.ways, Table::of_list(f.params), c)(start(f.params, v), x),
+    ): ReturnsOn(fe, p)(f, v, x) {
+        let run := goes_depth_on(fe, p, f.ways, Table::of_list(f.params), c)(start(f.params, v), x, h);
+        ⟨Succ(run.witness), once_on_at(fe, RunsToOn(fe, p, run.witness), f, p(f), c, found, v, x, run.proof)⟩
+    }
+
+    theorem returns_on_foreign(
+        fe: Foreign, p: Program, f: Routine, d: Vals(f.params) → Option<Left(f.ways)>,
+        left: p(f) = None,
+        no_given: given(f) = None, no_door: entrance_of(f) = None,
+        bound: fe(f) = Some(d),
+        v: Vals(f.params), x: Left(f.ways),
+        does: d(v) = Some(x),
+    ): ReturnsOn(fe, p)(f, v, x) {
+        let D := RunsToOn(fe, p, 0);
+        have at_none: RunsOnceOn(fe, D, f, None, v, x) :=
+            along(
+                λ (o: Option<Vals(f.params) → Option<Left(f.ways)>>) => match o {
+                    None => Gives(f, given(f), v, x) ∨ (given(f) = None) × Opens(D, f, v, x),
+                    Some(d) =>
+                        Gives(f, given(f), v, x) ∨ (given(f) = None) × (Opens(D, f, v, x) ∨ (entrance_of(f) = None) × (d(v) = Some(x))),
+                },
+                bound.symm,
+                Inr((no_given, Inr((no_door, does)))),
+            );
+        ⟨1, along(λ body => RunsOnceOn(fe, D, f, body, v, x), left.symm, at_none)⟩
     }
 }

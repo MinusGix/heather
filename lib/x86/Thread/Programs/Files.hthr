@@ -1,11 +1,8 @@
 // These programs as files that Linux can start, and what a file has to do with the start of a program.
 //
-// `Elf::read_program` says what a file puts in memory. If Linux gives a program of such a file what
-// `Linux::Begins` says, then it does what `Elf::Started` says of the file too. So there is one assumption
-// about the start of a program, whether its proof goes by views or by system calls. This file is ours.
+// `Elf::read_program` says what a file puts in memory. This file connects ELF files to `Image` and `Linux::Begins`.
 // docs/native/elf-design.md explains the ELF64 design and roadmap.
 import native::executable::format;
-import native::executable::started;
 import native::object::constants;
 import native::object::format;
 import native::object::linked;
@@ -223,118 +220,6 @@ namespace Elf {
                 i + 1 => ih(i, below_down(h)),
             },
         }
-    }
-
-    // What the image has at an address in a segment.
-    record Here(image: Image, s: Segment, a: Linear) {
-        byte: u8,
-        is: s.content.get(BitVec::to_nat(a - s.start())) = Some(byte),
-        there: image.at(a) = Some((Use::of(s.may), byte)),
-    }
-
-    theorem here(
-        program: Program,
-        ordered: Image::of(program).ordered(),
-        s: Segment,
-        one: Mem(s, program.segments),
-        a: Linear,
-        inside: s.range().Has(a),
-    ): Here(Image::of(program), s, a) {
-        let i := BitVec::to_nat(a - s.start());
-        let (b, is) := has_nth(s.content, i, inside);
-        have there :=
-            Image::of(program).byte_at(ordered, Part::of(s), mem_map(s, program.segments, Part::of, one), i, b, same_nth(s.content, i).trans(is));
-        Here(byte = b, is = is, there = eq_subst_r(λ (a: Linear) => Image::of(program).at(a) = Some((Use::of(s.may), b)), Linear::reach(s.start(), a), there))
-    }
-
-    theorem mapped(
-        program: Program,
-        ordered: Image::of(program).ordered(),
-        features: List<Feature>,
-        offers: Native::Target::usual.Offered(features),
-        stack: Stack,
-        apart: Image::of(program).Apart(stack),
-        m: Bytewise,
-        there: (la: Linear) → (use: x86::Thread::Image::Use) → (b: Byte) → Image::of(program).at(la) = Some((use, b)) → m(la) = b,
-        s: Segment,
-        one: Mem(s, program.segments),
-        low: s.address + s.content.len() + 4096 <= 2 ^ 47,
-    ): Mapped(Image::of(program).rights(stack, features), m, s) {
-        let image := Image::of(program);
-        let own := image.rights(stack, features);
-        let part := Part::of(s);
-        have one' := mem_map(s, program.segments, Part::of, one);
-        have number: BitVec::to_nat(s.start()) = s.address := small_address(address_low(_, _, _, low));
-        Mapped::mk(
-            λ a inside => image.reads(stack, features, a, _, here(program, ordered, s, one, a, inside).there),
-            λ i before => {
-                let (b, is) := has_nth(s.content, i, before);
-                Eq::trans(is, cong_fn(λ (b: Byte) => Some(b), there(_, _, b, image.byte_at(ordered, part, one', i, b, same_nth(s.content, i).trans(is)))))
-            },
-            λ run => Loaded::mk(offers, image.runs(stack, features, ordered, apart, part, one', cong_fn(Use::of, run)), eq_subst_l(λ (n: ℕ) => n + s.content.len() < 2 ^ 47, number, page_below(_, _, _, low))),
-            λ write => λ a inside => {
-                let h := here(program, ordered, s, one, a, inside);
-                image.writes(stack, features, a, h.byte, h.there.trans(cong_fn(λ (m: May) => Some((Use::of(m), h.byte)), write)))
-            },
-            λ no a inside writes => {
-                let h := here(program, ordered, s, one, a, inside);
-                have there := h.there;
-                rw(Image::rights) in writes;
-                match on: stack.covers(a) {
-                    true => none_some(Eq::trans(apart(a, on), there)),
-                    false => {
-                        rw(there) in writes;
-                        match kind: s.may {
-                            read => impossible_ft(writes),
-                            run => impossible_ft(writes),
-                            write => no(kind),
-                        }
-                    },
-                }
-            },
-            λ no a inside => {
-                let h := here(program, ordered, s, one, a, inside);
-                have there := h.there;
-                rw(Image::rights);
-                match on: stack.covers(a) {
-                    true => Refl(),
-                    false => {
-                        rw(there);
-                        match kind: s.may {
-                            read => Refl(),
-                            write => Refl(),
-                            run => false_elim(no(kind)),
-                        }
-                    },
-                }
-            },
-        )
-    }
-
-    // **What Linux gives a new program is what `Started` says of its file.** The program asked for `room` words of
-    // stack. `offers` says that the processor has what the compiler's code uses.
-    theorem Started::of(
-        { file: List<u8> }, { program: Program },
-        says: read_program(file) = Some(program),
-        features: List<Feature>,
-        offers: Native::Target::usual.Offered(features),
-        room: ℕ, command: Command, stack: Stack, v: View,
-        begins: Linux::Begins(Executable { image: Image::of(program), features: features, room: 8 * room }, command, stack, v),
-    ): Started(file, room, Image::of(program).rights(stack, features), v) {
-        let image := Image::of(program);
-        have ordered := program_ordered(file, program, says);
-        let low := v.gpr.rsp + Asm::back(8 * room);
-        Started::mk(
-            program,
-            says,
-            image.sound(stack, features, ordered, begins.ends),
-            begins.entry,
-            λ s one => mapped(program, ordered, features, offers, stack, begins.apart, v.mem, begins.parts, s, one, program_low(file, program, says, s, one)),
-            low,
-            cong_fn(λ (a: Linear) => a.add(bv(8 * room, 64)), BitVec::sub_eq_add_neg(v.gpr.rsp, bv(8 * room, 64)).symm).trans(BitVec::sub_add_cancel(v.gpr.rsp, bv(8 * room, 64))),
-            begins.room(8 * room, le_refl(_)),
-            λ s one a below inside => none_some(Eq::trans(begins.apart(a, stack.under(a, begins.below(8 * room, le_refl(_), a, below))), here(program, ordered, s, one, a, inside).there)),
-        )
     }
 }
 

@@ -505,4 +505,35 @@ namespace Native::Optimize {
             },
         }
     }
+
+    theorem bodies_right_on(
+        fe: Foreign, b, p, q: Program,
+        ours: Ours(b, p),
+        depth: ℕ,
+        w: Native::Within(RunsToOn(fe, p, depth), RunsToOn(fe, q, depth)),
+    ): BodiesRight(RunsToOn(fe, p, depth), RunsToOn(fe, q, depth), b) {
+        λ f c found v x => match depth {
+            0 => λ no => false_elim(no),
+            depth + 1 =>
+                λ did => goes_within(RunsToOn(fe, p, depth), RunsToOn(fe, q, Succ(depth)), λ g u y h => w(g, u, y, runs_on_next(fe, p, depth)(g, u, y, h)), f.ways, Table::of_list(f.params), c)(start(f.params, v), x, along(λ (o: Option<Code(f.ways, Table::of_list(f.params))>) => RunsOnceOn(fe, RunsToOn(fe, p, depth), f, o, v, x), ours(f, c, found), did)),
+        }
+    }
+
+    theorem placed_by_cost_runs_on(fe: Foreign, b, p: Program, ours: Ours(b, p), depth: ℕ):
+        Native::Within(RunsToOn(fe, p, depth), RunsToOn(fe, placed_by_cost_all(b, p), depth))
+    {
+        match depth {
+            0 => λ _ _ _ h => h,
+            depth + 1 with (ih) => λ f v x => {
+                let D := RunsToOn(fe, p, depth);
+                let E := RunsToOn(fe, placed_by_cost_all(b, p), depth);
+                let go: (o: Option<Code(f.ways, Table::of_list(f.params))>) → RunsOnceOn(fe, D, f, o, v, x) → RunsOnceOn(fe, E, f, o.map(placed_by_cost(b, f.ways, Table::of_list(f.params))), v, x) := λ o => match o {
+                    None => once_on_within(fe, D, E, ih, f, None, v, x),
+                    Some(c) =>
+                        placed_in_at_goes(D, E, ih, b, bodies_right_on(fe, b, p, placed_by_cost_all(b, p), ours, depth, ih), should_inline(f.ways, Table::of_list(f.params), c), f.ways, Table::of_list(f.params), c)(0, start(f.params, v), x),
+                };
+                go(_)
+            },
+        }
+    }
 }

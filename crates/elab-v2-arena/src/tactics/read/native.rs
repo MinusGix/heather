@@ -5,8 +5,16 @@ use super::*;
 /// the result over all of them, and how the function is called.
 pub(super) struct Shape { pub params: Vec<Local>, pub uses: Vec<Vec<Ty>>, result: Local, ways: Vec<Vec<Ty>>, pub us: Vec<Ty>, choice: bool }
 
-/// The fields of a `NativeCode`.
-pub(super) struct Made { pub name: Local, routine: Local, how: Local, pub code: Local, pub needs: Local, pub right: Local }
+/// The fields of a `NativeCode` or `NativeCodeOn`.
+pub(super) struct Made { pub name: Local, routine: Local, how: Local, pub code: Local, foreigns: Local, pub needs: Local, pub right: Local }
+
+/// An entry in `Reader::called`: a pure `Native` callee, a `NativeOn` callee, or an `extern C fn`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum CalledEntry {
+    Native(u32),
+    NativeOn(u32),
+    ExternC(u32),
+}
 
 /// A registered native specialization: `λ (x_0: T_0) … (x_{binders-1}: T_{binders-1}) => head(given…)`.
 #[derive(Clone)]
@@ -27,19 +35,20 @@ struct Unfolding { f: Local, step: u32, same: u32, agrees: u32, ty: Local, says:
 /// `step(xs, callback)` for some arguments, and what is in it.
 struct Unfolded { right: Local, callback: Local, measure: Local, less: Local }
 
-/// How many entries of the context come before the parameters.
-const ALONE: usize = 2;
-const AGAIN: usize = 4;
-/// Where `k` and what holds below it are.
-const BOUND: usize = 2;
-const SMALLER: usize = 3;
-
 impl Reader<'_, '_, '_> {
+    /// How many entries of the context come before the parameters (without recursion).
+    fn alone_slots(&self) -> usize { if self.foreign_mode { 3 } else { 2 } }
+    /// How many entries of the context come before the parameters (with recursion).
+    fn again_slots(&self) -> usize { self.alone_slots() + 2 }
+    /// Where `k` and what holds below it are.
+    fn bound_slot(&self) -> usize { self.alone_slots() }
+    fn smaller_slot(&self) -> usize { self.alone_slots() + 1 }
+
     /// Whether a function is made of a step, since it calls itself.
     pub(super) fn has_step(&self, id: u32) -> bool { self.steps_of(id).is_some() }
 
     /// What `decreases` made for a function: its step, the equation, and what that leaves out.
-    fn steps_of(&self, id: u32) -> Option<[u32; 3]> {
+    pub(super) fn steps_of(&self, id: u32) -> Option<[u32; 3]> {
         let module = &self.t.el.module;
         let name = module.global_name(id);
         let find = |end: &str| match module.origin(id) {
@@ -78,7 +87,7 @@ impl Reader<'_, '_, '_> {
         Ok(Some(Unfolding { f, step, same, agrees, ty, says }))
     }
 
-    fn type_of(&mut self, id: u32) -> Result<Local> {
+    pub(super) fn type_of(&mut self, id: u32) -> Result<Local> {
         let ls = self.t.el.a.levels.list(vec![0; self.t.el.module.arity(id).into()])?;
         let ty = self.t.el.module.db.borrow().decl_type(id).map_err(|_| "`read`: a declaration without a type")?;
         let ty = self.t.el.a.import(self.t.el.module, ty, ls, 0)?;
@@ -157,7 +166,7 @@ impl Reader<'_, '_, '_> {
         self.dest_of(shape.ways.clone(), To::Each((0..ctors.len()).collect::<Vec<_>>().into()), out)
     }
 
-    /// Native code for `f`, as a term of type `Native(f)`.
+    /// Native code for `f`, as a term of type `Native(f)` or `NativeOn(f)`.
     pub(super) fn native(&mut self, a: Local, f: Local) -> Result<Local> {
         let Some((doms, id, _, given)) = self.split_native(f) else { return self.refuse(f, "it has no name. Define the function first") };
         let binders = doms.len();
@@ -186,8 +195,12 @@ impl Reader<'_, '_, '_> {
         }
         self.t.ctx.clear();
         let name = self.named(id, &what)?;
-        let Made { routine, how, code, needs, right, .. } = self.function(a, f, name)?;
-        self.t.call("NativeCode::mk", &[a, f, routine, how, code, needs, right])
+        let Made { routine, how, code, foreigns, needs, right, .. } = self.function(a, f, name)?;
+        if self.foreign_mode {
+            self.t.call("NativeCodeOn::mk", &[a, f, routine, how, code, foreigns, needs, right])
+        } else {
+            self.t.call("NativeCode::mk", &[a, f, routine, how, code, needs, right])
+        }
     }
 
     /// The code of the closed function `f`, whose routine gets this name.
@@ -197,12 +210,14 @@ impl Reader<'_, '_, '_> {
             let f = self.t.show(f);
             return Err(err(format!("`read` can't make code for `{f}`: it takes or gives types, and there are none at run time. If it works for any type, say which one you want, as in `Native(twice<Output>)`")))
         }
-        // The context of all that follows: a program, what the calls need of
-        // it, for a recursion what holds of smaller calls, and the parameters.
+        // The context of all that follows: `[env: ForeignEnv]?`, `p: Program`, `needs`,
+        // for a recursion `k` and `smaller`, and the parameters.
+        let foreign_env = if self.foreign_mode { Some(self.t.global("ForeignEnv")?) } else { None };
         let program = self.t.global("Program")?;
+        if let Some(env_ty) = foreign_env { self.t.ctx.push(env_ty); }
         self.t.ctx.push(program);
-        let needs = self.needs()?;
-        self.t.ctx.push(needs);
+        let (needs_in_ctx, needs_closed) = self.build_needs(program)?;
+        self.t.ctx.push(needs_in_ctx);
         let equation = self.unfolding(f)?;
         let mut smaller = None;
         if let Some(of) = equation {
@@ -249,7 +264,7 @@ impl Reader<'_, '_, '_> {
             Some(of) => {
                 let Unfolded { right, callback, measure, less } = self.unfolded(f, of, count)?;
                 self.recursion = Some(Recursion { f, ty: a, count, callback: self.t.name(callback)?, routine, measure: self.t.name(measure)? });
-                let bound = self.entry(BOUND)?;
+                let bound = self.entry(self.bound_slot())?;
                 let bound = self.t.put(N::Succ(bound))?;
                 let below = self.t.apply(less, &[measure, bound])?;
                 self.t.ctx.push(below);
@@ -263,7 +278,7 @@ impl Reader<'_, '_, '_> {
                 let e = self.t.exp(y);
                 let rest = self.tail(e, ty, scope.clone(), &dest)?;
                 let (p, env, out, h, y) = (self.program()?, self.t.at(scope.env)?, self.t.at(dest.out)?, self.t.at(rest.proof)?, self.t.at(rest.value)?);
-                let proof = self.t.call("read_same", &[ty, p, dest.ways, scope.ts, rest.code, env, out, x, y, same, h])?;
+                let proof = self.call_read("read_same", &[ty], &[p, dest.ways, scope.ts, rest.code, env, out, x, y, same, h])?;
                 self.done(rest.code, proof, x, &dest)?
             }
         };
@@ -280,19 +295,28 @@ impl Reader<'_, '_, '_> {
         let code_ty = self.t.el.module.built_by(self.t.id("Code::jump")).unwrap();
         let code_ty = self.t.global_id(code_ty)?;
         let code_ty = self.t.apply(code_ty, &[dest.ways, start])?;
-        let found = self.found(routine, code_ty, read.code, 0)?;
-        // λ p found needs …
-        self.t.ctx = vec![program, found];
-        let shifted = self.over(needs, &[0])?;
-        self.t.ctx.push(shifted);
+        // `λ [env] p found needs …`
+        let mut vars = if let Some(env_ty) = foreign_env {
+            self.t.ctx = vec![env_ty, program];
+            let found = self.found(routine, code_ty, read.code, 0)?;
+            self.t.ctx.push(found);
+            let shifted = self.over(needs_in_ctx, &[0, 1])?;
+            self.t.ctx.push(shifted);
+            vec![0, 1, 3]
+        } else {
+            self.t.ctx = vec![program];
+            let found = self.found(routine, code_ty, read.code, 0)?;
+            self.t.ctx.push(found);
+            let shifted = self.over(needs_in_ctx, &[0])?;
+            self.t.ctx.push(shifted);
+            vec![0, 2]
+        };
         let mut every = None;
         if let Some(smaller) = smaller {
             every = Some(self.every(smaller, &shape, routine, &values, &read)?);
         }
-        // … x1 s1 …
-        let mut vars = vec![0, 2];
         // No parameter or result mentions what a recursion has in between.
-        if every.is_some() { vars.extend([0; AGAIN - ALONE]); }
+        if every.is_some() { vars.extend([0; 2]); }
         let mut smalls = vec![];
         for i in 0..count {
             let ty = self.over(shape.params[i], &vars)?;
@@ -316,7 +340,7 @@ impl Reader<'_, '_, '_> {
         let mut right = match every {
             None => self.right(&shape, routine, &read, &given, small, &vars)?,
             Some(every) => {
-                let args = vars[AGAIN..].iter().map(|&j| self.entry(j)).collect::<Result<Vec<_>>>()?;
+                let args = vars[self.again_slots()..].iter().map(|&j| self.entry(j)).collect::<Result<Vec<_>>>()?;
                 let m = self.unfolded_at(f, equation.unwrap(), &args)?.measure;
                 let (every, next) = (self.t.at(every)?, self.t.put(N::Succ(m))?);
                 let x = self.t.apply(every, &[next])?;
@@ -326,9 +350,20 @@ impl Reader<'_, '_, '_> {
             }
         };
         while self.t.level() > 0 { right = self.t.leave(right)?; }
-        let needs = self.t.lam(program, needs)?;
+        let foreigns = if self.foreign_mode {
+            let mut specs = Vec::new();
+            for entry in self.called.clone() {
+                if let CalledEntry::ExternC(id) = entry {
+                    specs.push(self.foreign_spec(id)?.1);
+                }
+            }
+            let fs_ty = self.t.global("ForeignSpec")?;
+            self.t.list_of(fs_ty, &specs)?
+        } else {
+            Local::NAT
+        };
         let how = self.passing(a, &shape, &dest)?;
-        Ok(Made { name, routine, how, code: read.code, needs, right })
+        Ok(Made { name, routine, how, code: read.code, foreigns, needs: needs_closed, right })
     }
 
     /// The name of a routine for a function. It only has to differ from those of others.
@@ -367,11 +402,16 @@ impl Reader<'_, '_, '_> {
     /// Entry `i` of the context.
     fn entry(&mut self, i: usize) -> Result<Local> { self.t.var(self.t.level() - 1 - i) }
 
-    /// `Returns(p)(routine, given, left)`, in a context `[p, found, …]`.
+    /// `Returns(p)(routine, given, left)` or `ReturnsOn(env.fe, p)(routine, given, left)`.
     fn right(&mut self, shape: &Shape, routine: Local, read: &Read, given: &[Local], small: Local, vars: &[usize]) -> Result<Local> {
-        let (p, found) = (self.program()?, self.entry(1)?);
         let (v, x, h) = (self.t.tuple(&shape.us, given)?, self.along(read.left, vars)?, self.along(read.proof, vars)?);
-        self.t.call("native_right", &[p, routine, read.code, found, v, x, small, h])
+        if self.foreign_mode {
+            let (env, p, found) = (self.entry(0)?, self.entry(1)?, self.entry(2)?);
+            self.t.call("native_on_right", &[env, p, routine, read.code, found, v, x, small, h])
+        } else {
+            let (p, found) = (self.entry(0)?, self.entry(1)?);
+            self.t.call("native_right", &[p, routine, read.code, found, v, x, small, h])
+        }
     }
 
     // Recursion.
@@ -429,7 +469,7 @@ impl Reader<'_, '_, '_> {
         self.t.call("step_same", &[ty, x, right, simple, same, agrees])
     }
 
-    /// In `[p, needs, k]`: the routine returns what the function gives whenever
+    /// In `[(env,) p, needs, k]`: the routine returns what the function gives whenever
     /// the measure of the arguments is below `k`.
     fn smaller(&mut self, a: Local, f: Local, name: Local, of: Unfolding) -> Result<Local> {
         let shape = self.shape(a)?;
@@ -444,11 +484,16 @@ impl Reader<'_, '_, '_> {
             whole = self.t.apply(whole, &[x])?;
         }
         let Unfolded { measure, less, .. } = self.unfolded(f, of, count)?;
-        let bound = self.entry(BOUND)?;
+        let bound = self.entry(self.bound_slot())?;
         let below = self.t.apply(less, &[measure, bound])?;
         let small = self.small_all(&shape.us, &values)?;
         let (p, v, x) = (self.program()?, self.t.tuple(&shape.us, &values)?, self.out(&dest, whole)?);
-        let returns = self.t.call("Returns", &[p, routine, v, x])?;
+        let returns = if self.foreign_mode {
+            let fe = self.foreign()?;
+            self.t.call("ReturnsOn", &[fe, p, routine, v, x])?
+        } else {
+            self.t.call("Returns", &[p, routine, v, x])?
+        };
         let mut out = self.t.shift(returns, 2)?;
         let small = self.t.shift(small, 1)?;
         out = self.t.put(N::Pi(small, out))?;
@@ -457,13 +502,16 @@ impl Reader<'_, '_, '_> {
         Ok(out)
     }
 
-    /// In `[p, found, needs]`: a function of `k` that proves `smaller`, by
+    /// In `[(env,) p, found, needs]`: a function of `k` that proves `smaller`, by
     /// induction on `k`.
     fn every(&mut self, smaller: Local, shape: &Shape, routine: Local, values: &[Local], read: &Read) -> Result<Fun> {
-        let (p, needs, count) = (0, 2, shape.params.len());
+        let count = shape.params.len();
+        let prefix: &[usize] = if self.foreign_mode { &[0, 1, 3] } else { &[0, 2] };
         let level = self.t.level();
         self.t.ctx.push(Local::NAT);
-        let body = self.over(smaller, &[p, needs, level])?;
+        let mut motive_vars = prefix.to_vec();
+        motive_vars.push(level);
+        let body = self.over(smaller, &motive_vars)?;
         let motive = self.t.leave(body)?;
         let of = |me: &mut Self, k: Local| -> Result<Local> {
             let motive = me.t.shift(motive, me.t.level() - level)?;
@@ -496,8 +544,8 @@ impl Reader<'_, '_, '_> {
         let N::Pi(small, _) = self.t.el.a.get(rest) else { unreachable!() };
         self.t.ctx.push(small);
         let s = self.t.var(0)?;
-        let vars: Vec<_> = [p, needs].into_iter().chain(level..=level + 2 + count).collect();
-        let given = values.iter().map(|&x| self.over_from(x, AGAIN + count, &vars)).collect::<Result<Vec<_>>>()?;
+        let vars: Vec<_> = prefix.iter().copied().chain(level..=level + 2 + count).collect();
+        let given = values.iter().map(|&x| self.over_from(x, self.again_slots() + count, &vars)).collect::<Result<Vec<_>>>()?;
         let mut next = self.right(shape, routine, read, &given, s, &vars)?;
         while self.t.level() > level { next = self.t.leave(next)?; }
 
@@ -567,7 +615,7 @@ impl Reader<'_, '_, '_> {
         let level = shape.params.len();
         let out = {
             // `dest.out` is over what comes before the parameters as well.
-            let before = if self.recursion.is_some() { AGAIN } else { ALONE };
+            let before = if self.recursion.is_some() { self.again_slots() } else { self.alone_slots() };
             let mut x = dest.out.f;
             for i in 0..dest.out.level {
                 let y = if i < before { Local::NAT } else { self.t.var(level + before - 1 - i)? };
@@ -594,45 +642,282 @@ impl Reader<'_, '_, '_> {
 
     // Calls.
 
-    /// What a program has to have for the functions that are called.
-    fn needs(&mut self) -> Result<Local> {
+    /// Build both the `needs` proposition in the current context (`[p]` or `[env, p]`) and the
+    /// closed `needs` function (`Program → Sort` or `Foreign → Program → Sort`) for the struct field.
+    fn build_needs(&mut self, program: Local) -> Result<(Local, Local)> {
+        if !self.foreign_mode {
+            let p = self.t.var(0)?;
+            let body = self.needs_at(None, p)?;
+            let closed = self.t.lam(program, body)?;
+            return Ok((body, closed))
+        }
+        let fe = self.foreign()?;
+        let p = self.program()?;
+        let body_in_ctx = self.needs_at(Some(fe), p)?;
+        let foreign_ty = self.t.global("Foreign")?;
+        let saved = std::mem::replace(&mut self.t.ctx, vec![foreign_ty, program]);
+        let closed = (|| {
+            let (fe2, p2) = (self.t.var(1)?, self.t.var(0)?);
+            let body2 = self.needs_at(Some(fe2), p2)?;
+            let inner = self.t.lam(program, body2)?;
+            self.t.lam(foreign_ty, inner)
+        })();
+        self.t.ctx = saved;
+        Ok((body_in_ctx, closed?))
+    }
+
+    fn needs_at(&mut self, fe: Option<Local>, p: Local) -> Result<Local> {
+        self.needs_after_at(0, fe, p)
+    }
+
+    fn needs_after_at(&mut self, from: usize, fe: Option<Local>, p: Local) -> Result<Local> {
         let mut out = self.t.put(N::Unit(0))?;
-        for id in self.called.clone().into_iter().rev() {
-            let one = self.need(id, 0)?;
+        for i in (from..self.called.len()).rev() {
+            let one = self.need(self.called[i], fe, p)?;
             out = self.t.call("Pair", &[one, out])?;
         }
         Ok(out)
     }
 
-    /// The function that a native declaration is for, and its type.
-    pub(super) fn native_of(&mut self, id: u32) -> Result<(Local, Local, Local)> {
+    /// The function that a native declaration is for, its type, and whether it is `NativeCodeOn`.
+    pub(super) fn native_of(&mut self, id: u32) -> Result<(Local, Local, Local, bool)> {
         let (n, ty) = {
             let ty = self.t.el.module.db.borrow().decl_type(id).map_err(|_| "invalid native")?;
             (self.t.global_id(id)?, self.t.el.a.import(self.t.el.module, ty, 0, 0)?)
         };
         let ty = self.t.copy(ty)?;
         let ty = self.t.whnf(ty)?;
-        let (_, args) = self.t.el.a.head_args(ty);
-        Ok((n, args[0], args[1]))
+        let (head, args) = self.t.el.a.head_args(ty);
+        let is_on = matches!(head, N::Global(g, _) if g == self.t.id("NativeCodeOn"));
+        Ok((n, args[0], args[1], is_on))
     }
 
     fn part(&mut self, id: u32, k: u32) -> Result<Local> {
-        let (n, a, f) = self.native_of(id)?;
-        let proj = self.t.global_id(self.t.id("NativeCode") + 2 + k)?;
+        let (n, a, f, is_on) = self.native_of(id)?;
+        let base = self.t.id(if is_on { "NativeCodeOn" } else { "NativeCode" });
+        let proj = self.t.global_id(base + 2 + k)?;
         self.t.apply(proj, &[a, f, n])
     }
 
-    /// That the program, `by` entries out, has a native function.
-    fn need(&mut self, id: u32, by: usize) -> Result<Local> {
-        let (n, a, f) = self.native_of(id)?;
-        let p = self.t.var(by)?;
-        self.t.call("LinkedCode", &[a, f, n, p])
+    /// One conjunct in `needs`, given `fe` (when in `foreign_mode`) and `p`.
+    fn need(&mut self, entry: CalledEntry, fe: Option<Local>, p: Local) -> Result<Local> {
+        match entry {
+            CalledEntry::Native(id) => {
+                let (n, a, f, _) = self.native_of(id)?;
+                self.t.call("LinkedCode", &[a, f, n, p])
+            }
+            CalledEntry::NativeOn(id) => {
+                let (n, a, f, _) = self.native_of(id)?;
+                self.t.call("LinkedCodeOn", &[a, f, n, fe.unwrap(), p])
+            }
+            CalledEntry::ExternC(id) => {
+                let (_, spec) = self.foreign_spec(id)?;
+                self.t.call("HasForeign", &[spec, fe.unwrap(), p])
+            }
+        }
+    }
+
+    /// Synthesize and cache `(routine, ForeignSpec)` for an `extern C fn` declaration.
+    fn foreign_spec(&mut self, id: u32) -> Result<(Local, Local)> {
+        if let Some(&cached) = self.foreign_specs.get(&id) { return Ok(cached) }
+        let saved = std::mem::take(&mut self.t.ctx);
+        let res = self.foreign_spec_inner(id);
+        self.t.ctx = saved;
+        let pair = res?;
+        self.foreign_specs.insert(id, pair);
+        Ok(pair)
+    }
+
+    fn foreign_spec_inner(&mut self, id: u32) -> Result<(Local, Local)> {
+        let f = self.t.global_id(id)?;
+        let a = self.type_of(id)?;
+        if self.t.el.carrier_level(a, 0)? != 0 {
+            return self.refuse(f, "an `extern C fn` cannot be generic or take/return types");
+        }
+        let shape = self.shape(a)?;
+        self.nothing_lost(&shape)?;
+        let lends = self.t.el.module.lends.get(&id).cloned();
+        let lent_indices: Vec<usize> = match &lends {
+            Some(l) => (0..shape.params.len()).filter(|&i| l.lent(i)).collect(),
+            None => vec![],
+        };
+        let mut_count = lent_indices.len();
+        for &u in &shape.us {
+            if !matches!(u, Ty::Word(_) | Ty::Bit | Ty::Buffer(_)) {
+                return self.refuse(f, "an `extern C fn` parameter must be a C ABI scalar (`u8`/`u16`/`u32`/`u64`/`Bool`), `List<uN>` (read-only or `&mut`), `Unit`, or plain struct of those");
+            }
+        }
+        if shape.ways.is_empty() {
+            return self.refuse(f, "an `extern C fn` cannot have an uninhabited return type");
+        }
+        let c_ret_count = if mut_count == 0 {
+            for way in &shape.ways {
+                for &u in way {
+                    if !matches!(u, Ty::Word(_) | Ty::Bit) {
+                        return self.refuse(f, "an `extern C fn` return type must consist of C ABI scalars (`u8`/`u16`/`u32`/`u64`/`Bool`), `Unit`, or plain structs/enums of those (no returned `List<uN>`)");
+                    }
+                }
+            }
+            let ret_words = if shape.ways.len() == 1 {
+                shape.ways[0].len()
+            } else {
+                1 + shape.ways.iter().map(|w| w.len()).max().unwrap_or(0)
+            };
+            if ret_words > 2 {
+                return self.refuse(f, "an `extern C fn` can return at most 2 machine words in registers under the SysV AMD64 C ABI");
+            }
+            0
+        } else {
+            if shape.ways.len() != 1 || shape.ways[0].len() < mut_count {
+                return self.refuse(f, "an `extern C fn` with `&mut` parameters must have a single-way C ABI return type (scalars, `Bool`, `Unit`, or plain structs of those)");
+            }
+            let c_ret_count = shape.ways[0].len() - mut_count;
+            let (c_ret_tys, trail_tys) = shape.ways[0].split_at(c_ret_count);
+            for &u in c_ret_tys {
+                if !matches!(u, Ty::Word(_) | Ty::Bit) {
+                    return self.refuse(f, "an `extern C fn` return type must consist of C ABI scalars (`u8`/`u16`/`u32`/`u64`/`Bool`), `Unit`, or plain structs of those (no returned `List<uN>`)");
+                }
+            }
+            if c_ret_tys.len() > 2 {
+                return self.refuse(f, "an `extern C fn` can return at most 2 machine words in registers under the SysV AMD64 C ABI");
+            }
+            if c_ret_tys.len() + 2 * mut_count > 9 {
+                return self.refuse(f, "an `extern C fn` with `&mut List<uN>` parameters exceeds Heather's 9-register return limit");
+            }
+            for (r, &param_idx) in lent_indices.iter().enumerate() {
+                let param_ok = matches!(shape.uses[param_idx].as_slice(), [Ty::Buffer(w)] if trail_tys[r] == Ty::Buffer(*w));
+                if !param_ok {
+                    return self.refuse(f, "an `extern C fn` `&mut` parameter must be `&mut List<u8>`, `&mut List<u16>`, `&mut List<u32>`, or `&mut List<u64>`");
+                }
+            }
+            c_ret_count
+        };
+
+        // Reconstruct the Heather arguments from `v: Vals(shape.us)` so `does(v) = Some(out(f(args...)))`.
+        self.t.ctx.clear();
+        let vals_ty = self.t.vals(&shape.us)?;
+        self.t.ctx.push(vals_ty);
+        let v = self.t.var(0)?;
+        let mut parts = self.unpaired(&shape.us, v)?.into_iter().map(|x| self.t.name(x)).collect::<Result<Vec<_>>>()?.into_iter();
+        let mut terms = Vec::with_capacity(shape.params.len());
+        for (i, &param) in shape.params.iter().enumerate() {
+            let ty = self.over_terms(param, &terms)?;
+            let mut mine = parts.by_ref().take(shape.uses[i].len()).collect::<Vec<_>>().into_iter();
+            let made = self.built(ty, None, &mut mine, &mut |me, ty, _| {
+                let ty_w = me.t.whnf(ty)?;
+                if matches!(me.t.el.a.get(ty_w), N::Unit(0)) {
+                    return me.t.put(N::Triv(0));
+                }
+                Err(err("`read`: `extern C fn` parameters cannot contain proofs or erased non-Unit fields"))
+            })?;
+            let Some(built_arg) = made else {
+                return self.refuse(f, "an `extern C fn` parameter type cannot be reconstructed from C ABI values (only scalars, `Bool`, `List<uN>`, `Unit`, and plain structs of those are supported)");
+            };
+            terms.push(self.t.at(built_arg)?);
+        }
+        let call_val = self.t.apply(f, &terms)?;
+        let result_ty = self.over_terms(shape.result, &terms)?;
+        let there = Shape { result: result_ty, params: vec![], uses: vec![], ways: shape.ways.clone(), us: vec![], choice: shape.choice };
+        let dest = self.results(&there)?;
+        let left_val = self.out(&dest, call_val)?;
+
+        // `keeps: (v: Vals(params)) → small_all(params)(v) → small_left(ways)(left_val)`
+        let us_list = self.t.tys(&shape.us)?;
+        let small_ty = self.t.call("small_all", &[us_list, v])?;
+        self.t.ctx.push(small_ty);
+        let keeps_body = if mut_count == 0 {
+            let left_val1 = self.t.shift(left_val, 1)?;
+            let bool_ty = self.t.global_id(self.boolean)?;
+            let yes = self.bit(true)?;
+            let plain_refl = self.t.refl(bool_ty, yes)?;
+            self.t.call("small_left_of_plain", &[dest.ways, plain_refl, left_val1])?
+        } else {
+            let v1 = self.t.var(1)?;
+            let h = self.t.var(0)?;
+            let in_parts = self.unpaired(&shape.us, v1)?;
+            let terms1: Vec<Local> = terms.iter().map(|&t| self.t.shift(t, 1)).collect::<Result<Vec<_>>>()?;
+            let call_val1 = self.t.shift(call_val, 1)?;
+            let result_ty1 = self.t.shift(result_ty, 1)?;
+            let out_parts: Vec<Local> = self.parts(result_ty1, call_val1)?.into_iter().map(|p| p.0).collect();
+            let way = &shape.ways[0];
+            let f_len = self.t.global_id(id + 1)?;
+            let len_proof = self.t.apply(f_len, &terms1)?;
+            let eqs: Vec<Local> = if mut_count == 1 {
+                vec![len_proof]
+            } else {
+                let list_len_id = self.t.known("List::len")?;
+                let list_len = self.t.global_id(list_len_id)?;
+                let mut eq_tys = Vec::with_capacity(mut_count);
+                for (r, &param_idx) in lent_indices.iter().enumerate() {
+                    let Ty::Buffer(w) = way[c_ret_count + r] else { unreachable!() };
+                    let elem_ty = self.t.word_type(w)?;
+                    let out_len = self.t.apply(list_len, &[elem_ty, out_parts[c_ret_count + r]])?;
+                    let in_len = self.t.apply(list_len, &[elem_ty, terms1[param_idx]])?;
+                    eq_tys.push(self.t.put(N::Id(Local::NAT, out_len, in_len))?);
+                }
+                let mut tails = vec![eq_tys[mut_count - 1]; mut_count];
+                for r in (0..mut_count - 1).rev() {
+                    tails[r] = self.t.call("Pair", &[eq_tys[r], tails[r + 1]])?;
+                }
+                let mut cur = len_proof;
+                let mut out_eqs = Vec::with_capacity(mut_count);
+                for r in 0..mut_count {
+                    if r + 1 < mut_count {
+                        out_eqs.push(self.t.call("Pair::fst", &[eq_tys[r], tails[r + 1], cur])?);
+                        cur = self.t.call("Pair::snd", &[eq_tys[r], tails[r + 1], cur])?;
+                    } else {
+                        out_eqs.push(cur);
+                    }
+                }
+                out_eqs
+            };
+            let mut proofs = Vec::with_capacity(way.len());
+            for _ in 0..c_ret_count {
+                proofs.push(self.t.put(N::Triv(0))?);
+            }
+            for (r, &param_idx) in lent_indices.iter().enumerate() {
+                let in_flat: usize = shape.uses[..param_idx].iter().map(|u| u.len()).sum();
+                let mut in_small = h;
+                for j in 0..=in_flat {
+                    let (a, b) = (self.small(shape.us[j], in_parts[j])?, self.small_all(&shape.us[j + 1..], &in_parts[j + 1..])?);
+                    in_small = self.t.call(if j == in_flat { "Pair::fst" } else { "Pair::snd" }, &[a, b, in_small])?;
+                }
+                let Ty::Buffer(w) = way[c_ret_count + r] else { unreachable!() };
+                let w_term = self.t.global(w.name())?;
+                proofs.push(self.t.call("small_of_len_eq", &[w_term, out_parts[c_ret_count + r], in_parts[in_flat], eqs[r], in_small])?);
+            }
+            let mut packed = self.t.put(N::Triv(0))?;
+            for i in (0..way.len()).rev() {
+                let a = self.small(way[i], out_parts[i])?;
+                let b = self.small_all(&way[i + 1..], &out_parts[i + 1..])?;
+                packed = self.t.call("Pair::mk", &[a, b, proofs[i], packed])?;
+            }
+            packed
+        };
+        let keeps = self.t.leave(keeps_body)?;
+
+        // `does: (v: Vals(params)) → Option<Left(ways)>`
+        let left_ty = self.t.left(dest.ways)?;
+        let some = self.t.known("Some")?;
+        let some = self.t.global_id(some)?;
+        let does_body = self.t.apply(some, &[left_ty, left_val])?;
+        let does = self.t.lam(vals_ty, does_body)?;
+        let keeps = self.t.leave(keeps)?;
+
+        let name = self.named(id, "")?;
+        let routine = self.routine(name, &shape, &dest)?;
+        let spec = self.t.call("ForeignSpec::mk", &[routine, does, keeps])?;
+        Ok((routine, spec))
     }
 
     /// Which of its inputs a function that is called changes or hands on, by their number. Its code says it.
     fn uses_up(&mut self, by: &Callee, shape: &Shape) -> Result<Rc<Vec<usize>>> {
         if !shape.us.iter().any(|t| t.is_block()) { return Ok(Rc::default()) }
-        let Callee::Native(id) = *by else { return Ok(self.own_uses.clone()) };
+        let id = match *by {
+            Callee::Native(id) => id,
+            Callee::ExternC(_) => return Ok(Rc::default()),
+            Callee::Itself(_) => return Ok(self.own_uses.clone()),
+        };
         if let Some(uses) = self.uses.get(&id) { return Ok(uses.clone()) }
         let code = self.part(id, 2)?;
         let mut uses: Rc<Vec<usize>> = Rc::default();
@@ -664,8 +949,9 @@ impl Reader<'_, '_, '_> {
             } else if is("Code::repeat") { todo.push(args[4]); self.blocks_in(args[3])? }
             else if is("Code::call") {
                 let routine = self.t.id("NativeCode") + 2;
+                let routine_on = self.t.id("NativeCodeOn") + 2;
                 let theirs = match self.t.el.a.head_args(args[2]) {
-                    (N::Global(id, _), of) if id == routine && let N::Global(id, _) = self.t.el.a.get(of[2]) => {
+                    (N::Global(id, _), of) if (id == routine || id == routine_on) && let N::Global(id, _) = self.t.el.a.get(of[2]) => {
                         let ty = self.native_of(id)?.1;
                         let ctx = std::mem::take(&mut self.t.ctx);
                         let shape = self.shape(ty)?;
@@ -695,13 +981,27 @@ impl Reader<'_, '_, '_> {
         }
     }
 
-    /// Call a function that has native code. All that the proof uses of it is
+    /// Call a function that has native code or is an `extern C fn`. All that the proof uses of it is
     /// what it returns.
     pub(super) fn call(&mut self, f: Local, by: Callee, args: Vec<Src>, line: &mut Line, dest: &Dest) -> Result<Read> {
         let a = match by {
             Callee::Native(id) => {
-                if !self.called.contains(&id) { self.called.push(id); }
-                self.native_of(id)?.1
+                let (_, ty, _, is_on) = self.native_of(id)?;
+                if is_on && !self.foreign_mode {
+                    return self.refuse(f, "this function calls an `extern C fn`, so its callers must be read as `NativeOn`");
+                }
+                let entry = if is_on { CalledEntry::NativeOn(id) } else { CalledEntry::Native(id) };
+                if !self.called.contains(&entry) { self.called.push(entry); }
+                ty
+            }
+            Callee::ExternC(id) => {
+                if !self.foreign_mode {
+                    return self.refuse(f, "it is an `extern C fn`, which requires `NativeOn` rather than `Native`");
+                }
+                self.foreign_spec(id)?;
+                let entry = CalledEntry::ExternC(id);
+                if !self.called.contains(&entry) { self.called.push(entry); }
+                self.type_of(id)?
             }
             Callee::Itself(_) => self.recursion.as_ref().unwrap().ty,
         };
@@ -729,7 +1029,11 @@ impl Reader<'_, '_, '_> {
             for (j, x) in at.iter_mut().enumerate() { if uses.contains(&j) == good { *x = self.block_at(*x, good, line)?; } }
         }
         let (p, ts, env) = (self.program()?, line.scope.ts, self.t.at(line.scope.env)?);
-        let routine = match by { Callee::Native(id) => self.part(id, 0)?, Callee::Itself(_) => self.recursion.as_ref().unwrap().routine };
+        let routine = match by {
+            Callee::Native(id) => self.part(id, 0)?,
+            Callee::ExternC(id) => self.foreign_spec(id)?.0,
+            Callee::Itself(_) => self.recursion.as_ref().unwrap().routine,
+        };
         let labels = match &dest.to { To::Label(k) => vec![*k], To::Each(ks) => ks.to_vec(), To::Turn { .. } | To::Or { .. } => unreachable!() };
         let routes = self.t.routes(&dest.outs, &labels, &shape.ways)?;
         let places = self.t.places(ts, &at)?;
@@ -770,40 +1074,58 @@ impl Reader<'_, '_, '_> {
         let small = self.small_all(&shape.us, &values)?;
         self.t.ctx.push(small);
         let does = match by {
-            Callee::Native(id) => self.does(id, &shape, &terms, &values)?,
+            Callee::Native(id) => self.does_native(id, &shape, &terms, &values, given, x)?,
+            Callee::ExternC(id) => self.does_extern_c(id, returns.ways, given, x)?,
             Callee::Itself(less) => self.does_again(&less, &terms)?,
         };
         let does = self.t.leave(does)?;
         let is = self.t.has_all(ts, env, &at, &values)?;
         let code = self.t.call("Code::call", &[dest.ways, ts, routine, places, routes])?;
-        let proof = self.t.call("read_call", &[p, dest.ways, ts, routine, places, routes, env, given, x, r, is, does, to])?;
+        let proof = self.call_read("read_call", &[], &[p, dest.ways, ts, routine, places, routes, env, given, x, r, is, does, to])?;
         self.done(code, proof, value, dest)
+    }
+
+    /// Project the conjunct for `target` out of `needs` in the current context.
+    fn extract_need(&mut self, target: CalledEntry) -> Result<Local> {
+        let mut needs = self.entry(self.alone_slots() - 1)?;
+        let p = self.program()?;
+        let fe = if self.foreign_mode { Some(self.foreign()?) } else { None };
+        let index = self.called.iter().position(|&e| e == target).unwrap();
+        for i in 0..=index {
+            let one = self.need(self.called[i], fe, p)?;
+            let later = self.needs_after_at(i + 1, fe, p)?;
+            let part = if i == index { "Pair::fst" } else { "Pair::snd" };
+            needs = self.t.call(part, &[one, later, needs])?;
+        }
+        Ok(needs)
     }
 
     /// What a function with native code returns, in a context that ends with
     /// what `small_all` says of the arguments.
-    fn does(&mut self, native: u32, shape: &Shape, terms: &[Local], values: &[Local]) -> Result<Local> {
-        let level = self.t.level();
-        let mut needs = self.t.var(level - 2)?;
-        let index = self.called.iter().position(|&i| i == native).unwrap();
-        for i in 0..=index {
-            let one = self.need(self.called[i], level - 1)?;
-            let later = self.needs_after(i + 1, level - 1)?;
-            let part = if i == index { "Pair::fst" } else { "Pair::snd" };
-            needs = self.t.call(part, &[one, later, needs])?;
-        }
-        let (n, a, f) = self.native_of(native)?;
-        let p = self.t.var(level - 1)?;
-        let has = self.t.call("LinkedCode::found", &[a, f, n, p, needs])?;
-        let more = self.t.call("LinkedCode::needs", &[a, f, n, p, needs])?;
-        let right = self.part(native, 4)?;
-        let mut does = self.t.apply(right, &[p, has, more])?;
+    fn does_native(&mut self, native: u32, shape: &Shape, terms: &[Local], values: &[Local], given: Local, x: Local) -> Result<Local> {
+        let (n, a, f, is_on) = self.native_of(native)?;
+        let entry = if is_on { CalledEntry::NativeOn(native) } else { CalledEntry::Native(native) };
+        let need_val = self.extract_need(entry)?;
+        let p = self.program()?;
+        let mut does = if is_on {
+            let env = self.foreign_env()?;
+            let fe = self.foreign()?;
+            let has = self.t.call("LinkedCodeOn::found", &[a, f, n, fe, p, need_val])?;
+            let more = self.t.call("LinkedCodeOn::needs", &[a, f, n, fe, p, need_val])?;
+            let right = self.part(native, 5)?;
+            self.t.apply(right, &[env, p, has, more])?
+        } else {
+            let has = self.t.call("LinkedCode::found", &[a, f, n, p, need_val])?;
+            let more = self.t.call("LinkedCode::needs", &[a, f, n, p, need_val])?;
+            let right = self.part(native, 4)?;
+            self.t.apply(right, &[p, has, more])?
+        };
         let s = self.t.var(0)?;
-        let values1 = values.iter().map(|&x| self.t.shift(x, 1)).collect::<Result<Vec<_>>>()?;
+        let values1 = values.iter().map(|&v| self.t.shift(v, 1)).collect::<Result<Vec<_>>>()?;
         let mut from = 0;
-        for (i, &x) in terms.iter().enumerate() {
-            let x = self.t.shift(x, 1)?;
-            does = self.t.apply(does, &[x])?;
+        for (i, &arg) in terms.iter().enumerate() {
+            let arg = self.t.shift(arg, 1)?;
+            does = self.t.apply(does, &[arg])?;
             let n = shape.uses[i].len();
             if n == 0 { continue }
             let parts: Vec<_> = (0..n).map(|k| (s, from + k, shape.us.len())).collect();
@@ -811,32 +1133,50 @@ impl Reader<'_, '_, '_> {
             does = self.t.apply(does, &[fits])?;
             from += n;
         }
+        if !is_on && self.foreign_mode {
+            let fe = self.foreign()?;
+            let routine = self.part(native, 0)?;
+            let given1 = self.t.shift(given, 1)?;
+            let x1 = self.t.shift(x, 1)?;
+            does = self.t.call("returns_in_foreign", &[fe, p, routine, given1, x1, does])?;
+        }
         Ok(does)
+    }
+
+    /// What an `extern C fn` returns under `fe`, using `HasForeign` from `needs`.
+    fn does_extern_c(&mut self, id: u32, ways: Local, given: Local, x: Local) -> Result<Local> {
+        let need_val = self.extract_need(CalledEntry::ExternC(id))?;
+        let (_, spec) = self.foreign_spec(id)?;
+        let fe = self.foreign()?;
+        let p = self.program()?;
+        let given1 = self.t.shift(given, 1)?;
+        let x1 = self.t.shift(x, 1)?;
+        let left_ty = self.t.left(ways)?;
+        let opt = self.t.known("Option")?;
+        let opt = self.t.global_id(opt)?;
+        let some = self.t.known("Some")?;
+        let some = self.t.global_id(some)?;
+        let opt_left = self.t.apply(opt, &[left_ty])?;
+        let some_x = self.t.apply(some, &[left_ty, x1])?;
+        let is_ = self.t.refl(opt_left, some_x)?;
+        self.t.call("has_foreign_returns", &[spec, fe, p, need_val, given1, x1, is_])
     }
 
     /// The same for the function that is being read.
     fn does_again(&mut self, less: &Src, terms: &[Local]) -> Result<Local> {
         let own = self.recursion.clone().unwrap();
+        let again = self.again_slots();
         let args = terms.iter().map(|&x| self.t.shift(x, 1)).collect::<Result<Vec<_>>>()?;
         let mut m = own.measure.f;
-        for i in 0..own.measure.level { let y = if i < AGAIN { Local::NAT } else { args[i - AGAIN] }; m = self.t.apply(m, &[y])?; }
+        for i in 0..own.measure.level { let y = if i < again { Local::NAT } else { args[i - again] }; m = self.t.apply(m, &[y])?; }
         let m = self.t.el.a.beta(m)?;
         let m = self.t.copy(m)?;
-        let (mine, k) = (self.t.at(own.measure)?, self.entry(BOUND)?);
-        let (less, now) = (self.t.term(less)?, self.entry(AGAIN + own.count)?);
+        let (mine, k) = (self.t.at(own.measure)?, self.entry(self.bound_slot())?);
+        let (less, now) = (self.t.term(less)?, self.entry(again + own.count)?);
         let below = self.t.call("descend", &[m, mine, k, less, now])?;
-        let (smaller, s) = (self.entry(SMALLER)?, self.t.var(0)?);
+        let (smaller, s) = (self.entry(self.smaller_slot())?, self.t.var(0)?);
         let does = self.t.apply(smaller, &args)?;
         self.t.apply(does, &[below, s])
-    }
-
-    fn needs_after(&mut self, from: usize, by: usize) -> Result<Local> {
-        let mut out = self.t.put(N::Unit(0))?;
-        for i in (from..self.called.len()).rev() {
-            let one = self.need(self.called[i], by)?;
-            out = self.t.call("Pair", &[one, out])?;
-        }
-        Ok(out)
     }
 
     /// `small_all` for some of the values, out of that for all of them.

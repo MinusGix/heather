@@ -51,6 +51,17 @@ pub use storage::{Linked, Segment, prune_registry_sidecars};
 pub type Hash = [u8; 32];
 type Modules = BTreeMap<String, Segment>;
 
+/// An external function axiom declared with `extern <abi> fn <name> [as "<symbol>"]`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExternFnDecl {
+    /// Module-relative qualified Heather name (e.g. `c_add` or `Foo::c_add`).
+    pub name: String,
+    /// ABI identifier written after `extern` (e.g. `"C"`).
+    pub abi: String,
+    /// Linker symbol name (unquoted `as "..."`, or the bare Heather name by default).
+    pub symbol: String,
+}
+
 /// What the source of a module declares, without what is generated from it.
 #[derive(Clone, Debug, Default)]
 pub struct Declared {
@@ -58,8 +69,39 @@ pub struct Declared {
     /// Ephemeral `test theorem` declarations in this module.
     pub tests: usize,
     pub axioms: Vec<String>,
+    /// External function declarations (`extern C fn ...`), which are also recorded in `axioms`.
+    pub extern_fns: Vec<ExternFnDecl>,
     /// Number of kernel `Decl::Axiom` entries verified in the compiled segment.
     pub kernel_axioms: usize,
+}
+
+fn collect_extern_fns(ast: &s::Ast<'_>, ids: &[s::DeclId], scope: &str, out: &mut Vec<ExternFnDecl>) {
+    for &id in ids {
+        match &ast[id].kind.item {
+            Item::Namespace(n, inner) => {
+                let next = if ast[n.kind] == "section" {
+                    scope.to_owned()
+                } else {
+                    format!("{scope}{}::", ast[n.kind])
+                };
+                collect_extern_fns(ast, inner, &next, out);
+            }
+            Item::Mutual(inner) => collect_extern_fns(ast, inner, scope, out),
+            Item::Axiom(h, _) => {
+                if let Some((abi, sym)) = ast.extern_fn(id) {
+                    let qualifier: String = Module::qualifier(ast, id).iter().map(|n| format!("{}::", ast[n.kind])).collect();
+                    let bare = ast[h.name.kind];
+                    let symbol = sym.and_then(|s| s::extern_symbol_str(ast[s.kind]).ok()).unwrap_or(bare);
+                    out.push(ExternFnDecl {
+                        name: format!("{scope}{qualifier}{bare}"),
+                        abi: ast[abi.kind].to_owned(),
+                        symbol: symbol.to_owned(),
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 impl Declared {
@@ -82,6 +124,7 @@ impl Declared {
             }
             found.count += 1;
         }
+        collect_extern_fns(ast, &ast.roots, "", &mut found.extern_fns);
         found
     }
 }
@@ -226,7 +269,7 @@ impl Filter {
 
 /// Shape of a non-block, non-mutual declaration's emitted rows.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum TermsKind { Plain, Opaque, Measured }
+enum TermsKind { Plain, Opaque, Measured, ExternLen }
 
 /// How to import a root from its checked declarations.
 enum Shape {
@@ -394,7 +437,7 @@ impl<'a> Unit<'a> {
         let defaults: HashMap<_, _> = ast.defaults.iter().copied().collect();
         // What callers see of a header besides the type, as in the name and the
         // default of a parameter.
-        let headed = |tag: u8, public: bool, instance: bool, hidden: bool, opaque: bool, h: &s::Header, lends: Option<&Lends>| {
+        let headed = |tag: u8, public: bool, instance: bool, hidden: bool, opaque: bool, h: &s::Header, lends: Option<&Lends>, extern_fn: Option<(s::Name, Option<s::Name>)>| {
             let mut facts = vec![tag, public as u8, instance as u8, hidden as u8, opaque as u8];
             // Defaults refer to universes by name, callers supply them by position.
             facts.extend((h.universes.len() as u64).to_le_bytes());
@@ -413,6 +456,11 @@ impl<'a> Unit<'a> {
                 } else { facts.push(0); }
             }
             if let Some(lends) = lends { field(&mut facts, &lends.facts()); }
+            if let Some((abi, sym)) = extern_fn {
+                facts.push(1);
+                field(&mut facts, ast[abi.kind].as_bytes());
+                field(&mut facts, sym.map_or(b"".as_slice(), |s| ast[s.kind].as_bytes()));
+            } else { facts.push(0); }
             // Whether callers are warned about `f` or about `f()`.
             facts.push((tag != 2 && Called::of(&ast, h) == Called::Bare) as u8);
             digest(&facts)
@@ -487,7 +535,7 @@ impl<'a> Unit<'a> {
                             Item::Theorem(h, ..) => (h, 2, None),
                             _ => return Err(refuse(decl.span, "unsupported declaration")),
                         };
-                        let facts = headed(tag, decl.kind.public, false, hidden, false, h, lends.as_ref());
+                        let facts = headed(tag, decl.kind.public, false, hidden, false, h, lends.as_ref(), None);
                         let tactics: Vec<_> = given(h).into_iter().filter_map(|x| Some(default_tactic(&ast, x)?.to_owned())).collect();
                         if !tactics.is_empty() { runs.push((ast[h.name.kind], tactics)); }
                         let own: String = Module::qualifier(&ast, id).iter().map(|n| format!("{}::", ast[n.kind])).collect();
@@ -568,8 +616,11 @@ impl<'a> Unit<'a> {
                 }
                 _ => return Err(refuse(decl.span, "unsupported declaration")),
             };
+            let extern_fn = ast.extern_fn(id);
+            let is_fn = matches!(decl.kind.item, Item::Fn(..)) || extern_fn.is_some();
             let lends = match &decl.kind.item {
                 Item::Fn(h, result, _) if !decl.kind.instance => Lends::of(&ast, &h.params, *result),
+                Item::Axiom(h, result) if extern_fn.is_some() => Lends::of(&ast, &h.params, *result),
                 _ => None,
             };
             let name = if decl.kind.instance && ast[h.name.kind] == "instance"
@@ -583,7 +634,7 @@ impl<'a> Unit<'a> {
                 return Err(refuse(decl.span, "`opaque fn` cannot have `decreases`"));
             }
             if hidden { private.insert(name.clone()); }
-            let facts = headed(tag, decl.kind.public, decl.kind.instance, hidden, opaque, h, lends.as_ref());
+            let facts = headed(tag, decl.kind.public, decl.kind.instance, hidden, opaque, h, lends.as_ref(), extern_fn);
             // The loops in a function are declarations of their own.
             let before = rows.len();
             if let Item::Fn(_, _, body) = &decl.kind.item && !decl.kind.instance {
@@ -596,8 +647,12 @@ impl<'a> Unit<'a> {
             let loops = rows.len() - before;
             let tactics: Vec<_> = given(h).into_iter().filter_map(|x| Some(default_tactic(&ast, x)?.to_owned())).collect();
             if !tactics.is_empty() { runs.push((ast[h.name.kind], tactics)); }
-            let kind = if measured { TermsKind::Measured } else if opaque { TermsKind::Opaque } else { TermsKind::Plain };
-            forms.insert(widths.len(), Shape::Terms(form_of(h, matches!(decl.kind.item, Item::Fn(..)), lends, decl.kind.instance, hidden, opaque), kind));
+            let extern_len = extern_fn.is_some() && lends.is_some();
+            let kind = if measured { TermsKind::Measured }
+                else if opaque { TermsKind::Opaque }
+                else if extern_len { TermsKind::ExternLen }
+                else { TermsKind::Plain };
+            forms.insert(widths.len(), Shape::Terms(form_of(h, is_fn, lends, decl.kind.instance, hidden, opaque || extern_len), kind));
             if measured {
                 if hidden || tag == MODULE_OPAQUE {
                     private.insert(format!("{name}#step"));
@@ -617,6 +672,13 @@ impl<'a> Unit<'a> {
                 rows.push((format!("{name}#def"), 2, facts));
                 rows.push((name.clone(), tag, facts));
                 rows.push((format!("{name}_eq"), 2, facts));
+            } else if extern_len {
+                private.insert(format!("{name}#raw"));
+                if hidden { private.insert(format!("{name}_len")); }
+                widths.push(loops + 3);
+                rows.push((format!("{name}#raw"), 0, facts));
+                rows.push((name.clone(), 1, facts));
+                rows.push((format!("{name}_len"), 2, facts));
             } else {
                 widths.push(loops + 1);
                 rows.push((name, tag, facts));

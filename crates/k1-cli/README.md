@@ -151,9 +151,9 @@ In a project, `heather run` starts `main` of `src/main.hthr`, and `heather build
 - `out.write(f"{name}: {n} lines\n")` writes a text with values in it: texts, errors and numbers of the type `u64`. It needs no memory for that, since the parts go out one after the other. The same for `errors`.
 - The proof (`--proof <file>` keeps it) covers the whole file: when Linux starts it, the program asks for exactly what `main` asks for and then for its end, whatever Linux answers.
   `--pie` emits a position-independent static PIE executable (`ET_DYN` + `PT_DYNAMIC` `DF_1_PIE`), `--stack segment` puts the call stack in its own BSS segment so the binary does not depend on `RLIMIT_STACK`, `--contract <file>` writes the proved System Contract (`[checked]`/`[standard]`/`[presumed]`), and `--note` embeds the contract and a cycle-free source receipt inside page 0 (`PT_NOTE`, zero extra pages).
-  [What it rests on](../../docs/trust-base.md#programs-that-heather-run-starts) is what is written down about Linux and the processor; [ELF object files and executables](../../docs/native/elf-design.md) covers the ELF64 format and roadmap.
+  [What it rests on](../../docs/trust-base.md#programs-that-heather-run-and-heather-build-start) is what is written down about Linux and the processor; [ELF object files and executables](../../docs/native/elf-design.md) covers the ELF64 format and roadmap.
 - `args: List<Text>` has the arguments of the command line, without the name of the program. `match args { [word, name] => …, _ => … }` takes them apart. *Example:* `fn main(args: List<Text>, out: &mut impl Write) → Result<Unit, Error> { for a in args { out.write(f"{a}\n")?; } Ok(()) }`.
-- Not there yet: files to write to, and numbers in ℕ. A long loop with [a number in the source](../../issues/constant-in-main-is-computed-by-the-kernel.md) can be refused. A function that calls itself is refused, since no number says how much stack it needs.
+- Not there yet: files to write to, and numbers in ℕ. A long loop with [a number in the source](../../issues/constant-in-main-is-computed-by-the-kernel.md) can be refused. Recursive functions work under the default `--stack system` (and are refused under `--stack segment`, since no fixed number bounds their stack).
 
 ## Building a C-callable object
 
@@ -187,16 +187,16 @@ header to `target`. The first build or run checks `lib/native`, which takes abou
 - A result with several constructors is a struct. Its `way` says which one it is, with names such as `memchr_None` and `memchr_Some` from the header.
 - C can't pass proofs. So before anything else the code tests the preconditions that it can, the proofs inside of a struct such as `struct Digit { value: u64, small: value < 10 }`, and that a buffer that changes has no byte in common with another one. If a test fails, the program stops there with an illegal instruction (`SIGILL`).
   What can't be tested, such as whether a buffer is as long as the caller says, is assumed. The output and the header list both, and if a proof can't be tested, the output says which field or function is the reason.
-- `--rust <file>` emits proved Edition 2024 Rust bindings (`pub mod raw` + safe/unsafe wrappers), `--archive <file>` packages the object into a proved GNU/SysV `.a` static archive, `--extern <name>[=<sym>]` leaves Heather callees as `SHN_UNDEF` / `R_X86_64_PLT32` references for multi-`.o` compositional linking, `--contract <file>` writes the proved System Contract, and `--note` embeds `.note.heather` metadata.
-  The imported routine must meet Heather's internal calling contract. A C prototype alone cannot establish that.
-  For example, see the [stack alignment of a call into zlib](../../docs/surveys/c-zlib-migration.md#a-separate-check-through-the-heather-compiler).
-  The object contract distinguishes `R_X86_64_PC32` references to constants
-  from `R_X86_64_PLT32` calls. The note gives `rela_pc32` and, when there
-  are such calls, `rela_plt32` and `imports=heather-internal`. The
-  `abi=sysv-amd64` line describes the exported interface. A stack
-  bound can be a byte count or `unknown`. Older notes used `recursive`
-  even when the build simply lacked a bound for a linked routine.
-- `--proof <file>` keeps the proof. It is a Heather module, and `heather check --root lib <file>` checks it again.
+- **Calling external C functions (`extern C fn`):** declare `extern C fn name [as "c_sym"](...) → R;` for external C symbols taking C ABI scalars (`u8`/`u16`/`u32`/`u64`/`Bool`), read-only or `&mut List<uN>` buffers, `Unit`, or plain structs of those (and returning up to 2 scalar words, structs, or enums; `&mut List<uN>` also synthesizes `<name>_len` proving length preservation). External C functions are kernel axioms — `heather check` / `wire` / `replay` refuse them unless `--allow-axioms` is passed, and standalone executables / `heather run` refuse them. In `heather build`, calls emit `SHN_UNDEF` / `R_X86_64_PLT32` references, with local `.text` wrapper stubs automatically checking `Bool` returns, enum discriminants, and decidable return refinements (`SIGILL` on violation) and preserving `&mut List<uN>` buffers (with caller `separate` anti-aliasing guards). Every imported C symbol, post-call check, and assumption is surfaced in CLI stdout, `.h` comments, `.rs` (forcing `pub unsafe fn` + `/// # Safety`), `--contract`, `--note`, and `--proof` (`heather check --allow-axioms` checks the generated `ExportedWithExternsOn[W]` proof).
+- `--rust <file>` emits proved Edition 2024 Rust bindings (`pub mod raw` + safe/unsafe wrappers), `--archive <file>` packages the object into a proved GNU/SysV `.a` static archive, `--extern <name>[=<sym>]` leaves Heather callees as `SHN_UNDEF` / `R_X86_64_PLT32` references for zero-axiom multi-`.o` compositional linking, `--contract <file>` writes the proved System Contract, and `--note` embeds `.note.heather` metadata.
+  The `--extern` option uses Heather’s internal calling contract. A C declaration alone cannot establish it.
+  See the [zlib example](../../docs/surveys/c-zlib-migration.md#a-separate-check-through-the-heather-compiler).
+  In an object with `--extern` imports and no C axioms, the note records
+  `rela_pc32` for constants and `rela_plt32` for calls, with `imports=heather-internal`.
+  The `abi=sysv-amd64` line describes calls to the exports. A stack
+  bound can be a byte count or `unknown`. Older notes said `recursive`
+  even when there was no known bound for a linked routine.
+- `--proof <file>` keeps the proof. It is a Heather module, and `heather check --root lib <file>` checks it again (add `--allow-axioms` when the build imports `extern C fn` symbols).
 - `--report` also says how well the optimizer did: a line for each function with the operations in a round of its loop before and after, what saved most and what is left, and three facts that would help most.
   `--report=sum` says all about one function: each step with the theorem behind it and its place in your file, each test that is gone since it always holds, and each fact that would make the code better, such as `(x + y) <= 255` for `(x + y) & 255`. After an `if` that tests a fact, it is known.
   With `import native::vectors;` in the file, plain loops can get the vector registers. The part "stays one by one" says which loop didn't, and why.

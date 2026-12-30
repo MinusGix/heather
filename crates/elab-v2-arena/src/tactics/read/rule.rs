@@ -157,7 +157,7 @@ impl Elab<'_, '_> {
         // The name of variable `k`, for a message.
         let widths = names.len().saturating_sub(claim.params.len());
         let variables: Vec<_> = claim.params.iter().enumerate().filter(|(_, p)| matches!(p.1, Part::Variable)).map(|(i, _)| names.get(widths + i).map_or("_", |n| n)).collect();
-        let mut reader = Reader::new(self, d)?;
+        let mut reader = Reader::new(self, d, false)?;
         if let Some(name) = reader.t.also(PLACES) { return Err(err(format!("`rule` needs `import native::optimize::rules;` (there is no `{name}`)"))) }
         let rule = reader.stated(&claim, &variables)?;
         out.push(rule);
@@ -307,7 +307,8 @@ impl Reader<'_, '_, '_> {
         let Some(t) = self.machine(ty)? else { return self.refuse(ty, "a rule gives a word or a bit") };
         let [l, r] = sides;
         let (left, right) = (self.one_way(l?, ty, &scope)?, self.one_way(r?, ty, &scope)?);
-        if let Some(&id) = self.called.first() {
+        if let Some(&entry) = self.called.first() {
+            let id = match entry { native::CalledEntry::Native(id) | native::CalledEntry::NativeOn(id) | native::CalledEntry::ExternC(id) => id };
             let name = self.t.el.module.display_name(id).unwrap_or_default();
             return Err(err(format!("a rule can't call `{name}`. It replaces one operation, and what a call does isn't known there")))
         }

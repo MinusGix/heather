@@ -149,12 +149,15 @@ fn dispatch(command: &str, rest: &[&str]) -> Result<(), String> {
             while let Some(option) = rest.get(at).filter(|a| a.starts_with('-')) { at += if *option == "--profile" { 2 } else { 1 } }
             let (options, call) = rest.split_at(at.min(rest.len()));
             let options = Args::parse(options, &["--timings"], &["--profile"]).map_err(usage)?;
-            check::measured(&options, || match call {
-                [] => run::program(None),
-                [file] if file.ends_with(".hthr") => run::program(Some(file)),
-                [file, ..] if file.ends_with(".hthr") => Err("a program can't read its arguments yet".into()),
+            let code = check::measured(&options, || match call {
+                [] => run::program(None, &[]),
+                [file, args @ ..] if file.ends_with(".hthr") => run::program(Some(file), args),
                 [function, args @ ..] => run::run(function, args),
-            })
+            })?;
+            if code != 0 {
+                std::process::exit(code);
+            }
+            Ok(())
         }
         "watch" => {
             let args = Args::parse(rest, CHECK.0, CHECK.1).map_err(usage)?;

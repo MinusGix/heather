@@ -1,0 +1,1954 @@
+// Generic proved `Standalone` CLI runner for `heather run <fn> <args...>`.
+//
+// `runner_part` builds a `Native::Standalone` entry routine that parses `argv[1..]` on Linux's
+// stack, checks `f`'s guard if present, calls `f`, formats its result to stdout via `Paged<Output>`,
+// and reports count/parse/guard/flush failures to stderr with exit code 1.
+//
+// `runner_keeps` proves `whole.Keeps(runner_promise)` once in the library, so each `heather run`
+// instantiates it directly to obtain an end-to-end `Standalone::MadeSo` certificate.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop;
+import std::core::option;
+import std::data::bitvec::core;
+import std::data::bitvec::nat;
+import std::data::list::buffer;
+import std::data::list::hlist;
+import std::data::list::list;
+import std::num;
+import std::num::nat;
+import std::word;
+import std::world::output;
+import std::world::text;
+import std::world::thing;
+import x86::Thread::Outside;
+import native::arguments;
+import native::cli;
+import native::code;
+import native::code::{ Native::Taken };
+import native::guard;
+import native::machine::main;
+import native::machine::parts;
+import native::machine::room;
+import native::native;
+import native::op;
+import native::outside;
+import native::paged;
+import native::program;
+import native::promised;
+import native::read;
+import native::read::{ Native::Small };
+import native::scope;
+import native::scope::{ Native::older, Native::over };
+import native::table;
+import native::value;
+import native::whole;
+import self::format;
+
+namespace Native::Cli {
+    // ## Guard + target call
+
+    fn GuardOutcome(
+        { A: Sort },
+        { f: A },
+        n: NativeCode(A, f),
+        g: GuardCode(A, f, n),
+        spec: RunnerSpec,
+        vs: Vals(n.routine.params),
+        out: Output,
+        page: Text,
+        errs: Errors,
+        r: Vals(runner_back),
+    ) → Sort {
+        if g.asks(vs) {
+            ∃ res: Left(n.routine.ways), AnswersFor(n.how)(f, vs, res) ∧ r = back_of(format_left(spec.ways, n.routine.ways)(res, out, page, errs))
+        } else {
+            r = (1, (out.thing, (write_err(errs, spec.guard_msg).thing, ())))
+        }
+    }
+
+    fn emit_guard_and_call(
+        outs: Ways,
+        ret: In<List<Ty>>(outs, runner_back),
+        ts: Scope,
+        behind: Place(ts, Ty::buffer(Width::w8)),
+        out: Place(ts, Ty::thing(Lent::output)),
+        errs: Place(ts, Ty::thing(Lent::errors)),
+        target: Routine,
+        guard_name: Option<ℕ>,
+        spec: RunnerSpec,
+        xs: Places(ts, target.params),
+    ) → Code(outs, ts) {
+        match guard_name {
+            None => emit_call_and_format(outs, ret, ts, behind, out, errs, target, xs, spec.ways),
+            Some(gn) => {
+                let ts1 := ts.push(Ty::bit);
+                let xs1 := HList::map(λ _ x => older(x), ts = target.params)(xs);
+                let yes_branch :=
+                    emit_call_and_format(outs, ret, ts1, older(behind), older(out), older(errs), target, xs1, spec.ways);
+                let no_branch := exit_err(outs, ret, ts1, older(out), older(errs), spec.guard_msg);
+                call1(outs, ts, [Ty::bit], guard_of(gn, target), Refl(), xs, Code::branch(outs, ts1, newest, yes_branch, no_branch))
+            },
+        }
+    }
+
+    theorem goes_guard_and_call(
+        p: Program, outs: Ways, ret: In<List<Ty>>(outs, runner_back), ts: Scope,
+        behind: Place(ts, Ty::buffer(Width::w8)), out: Place(ts, Ty::thing(Lent::output)),
+        errs: Place(ts, Ty::thing(Lent::errors)), { A: Sort }, { f: A }, n: NativeCode(A, f), g: GuardCode(A, f, n),
+        guard_name: Option<ℕ>, spec: RunnerSpec, xs: Places(ts, n.routine.params), e: Env(ts), bv: Text, ov, ev: Thing,
+        vs: Vals(n.routine.params),
+        sm_e: Small(e),
+        wok: ways_spec_ok(spec.ways, n.routine.ways) = true,
+        gmsg_sm: spec.guard_msg.len() < 2 ^ 64,
+        hb: look(e, behind) = bv,
+        ho: look(e, out) = ov,
+        he: look(e, errs) = ev,
+        hxs: read(n.routine.params, e)(xs) = vs,
+        ln: Linked(n, p),
+        lg: GuardLink(g, guard_name, p),
+        checked: AllChecked(n.how)(g.tested, g.open),
+        lerr: IfLink(guard_name.is_some(), write_err::native, p),
+        fl: FormatLinks(n.routine.ways, spec.ways, p),
+    ):
+        ∃ r: Vals(runner_back),
+        Goes(Returns(p), outs, ts, emit_guard_and_call(outs, ret, ts, behind, out, errs, n.routine, guard_name, spec, xs))(e, leave(outs, runner_back, ret)(r))
+            ∧ GuardOutcome(n, g, spec, vs, Output::mk(ov), out_init(bv), Errors::mk(ev), r)
+    {
+        have sm_vs: small_all(n.routine.params)(vs) :=
+            eq_subst_r(small_all(n.routine.params), hxs, small_read(n.routine.params, e, sm_e)(xs));
+        have both_impl: Implements(n.how)(f, λ v res => Returns(p)(n.routine, v, res) ∧ AnswersFor(n.how)(f, v, res)) :=
+            implements_two(n.how)(f, λ v res => Returns(p)(n.routine, v, res), AnswersFor(n.how)(f), λ v res => Returns(p)(n.routine, v, res) ∧ AnswersFor(n.how)(f, v, res), λ _ _ _ a b => ⟨a, b⟩, Native::runs(n, p, ln), implements_answers_for(n.how, f));
+        match guard_name generalizing (lg, lerr) {
+            None => {
+                have yes: g.asks(vs) = true := lg(vs);
+                let ⟨res, ⟨ret_f, ans_f⟩⟩ := g.calls(checked, both_impl, vs, sm_vs, yes);
+                let r :=
+                    back_of(format_left(spec.ways, n.routine.ways)(res, Output::mk(ov), out_init(bv), Errors::mk(ev)));
+                have go :=
+                    goes_call_and_format(p, outs, ret, ts, behind, out, errs, n.routine, xs, spec.ways, e, bv, ov, ev, vs, res, sm_e, wok, hb, ho, he, hxs, fl, ret_f);
+                ⟨r, go, eq_subst_l(λ (b: Bool) => if b { ∃ res: Left(n.routine.ways), AnswersFor(n.how)(f, vs, res) ∧ r = back_of(format_left(spec.ways, n.routine.ways)(res, Output::mk(ov), out_init(bv), Errors::mk(ev))) } else { r = (1, (ov, (write_err(Errors::mk(ev), spec.guard_msg).thing, ()))) }, yes, ⟨res, ans_f, Refl()⟩)⟩
+            },
+            Some(gn) => {
+                let (eq_gn, (found_g, needs_g)) := lg;
+                have gret0: Returns(p)(guard_of(g.name, n.routine), vs, answered(g.asks(vs))) :=
+                    g.right(p, found_g, needs_g, vs, sm_vs);
+                have gret1: Returns(p)(guard_of(gn, n.routine), vs, Inl((g.asks(vs), ()))) :=
+                    eq_subst_l(λ (m: ℕ) => Returns(p)(guard_of(m, n.routine), vs, Inl((g.asks(vs), ()))), eq_gn, gret0);
+                have gret: Returns(p)(guard_of(gn, n.routine), read(n.routine.params, e)(xs), Inl((g.asks(vs), ()))) :=
+                    eq_subst_l(λ args => Returns(p)(guard_of(gn, n.routine), args, Inl((g.asks(vs), ()))), hxs, gret1);
+                let ts1 := ts.push(Ty::bit);
+                let xs1 := HList::map(λ _ x => older(x), ts = n.routine.params)(xs);
+                let yes_branch :=
+                    emit_call_and_format(outs, ret, ts1, older(behind), older(out), older(errs), n.routine, xs1, spec.ways);
+                let no_branch := exit_err(outs, ret, ts1, older(out), older(errs), spec.guard_msg);
+                match ask_b: g.asks(vs) generalizing (gret) {
+                    true => {
+                        let e1 := push(e, true);
+                        have sm1: Small(e1) := small_push(e, true, sm_e, ());
+                        have hb1: look(e1, older(behind)) = bv := look_older(e, true, behind).trans(hb);
+                        have ho1: look(e1, older(out)) = ov := look_older(e, true, out).trans(ho);
+                        have he1: look(e1, older(errs)) = ev := look_older(e, true, errs).trans(he);
+                        have hxs1: read(n.routine.params, e1)(xs1) = vs :=
+                            read_map_lift(λ _ x => older(x), e, e1, λ _ x => look_older(e, true, x), n.routine.params)(xs).trans(hxs);
+                        let ⟨res, ⟨ret_f, ans_f⟩⟩ := g.calls(checked, both_impl, vs, sm_vs, ask_b);
+                        let r :=
+                            back_of(format_left(spec.ways, n.routine.ways)(res, Output::mk(ov), out_init(bv), Errors::mk(ev)));
+                        have yes_go :=
+                            goes_call_and_format(p, outs, ret, ts1, older(behind), older(out), older(errs), n.routine, xs1, spec.ways, e1, bv, ov, ev, vs, res, sm1, wok, hb1, ho1, he1, hxs1, fl, ret_f);
+                        have br_go: Goes(Returns(p), outs, ts1, Code::branch(outs, ts1, newest, yes_branch, no_branch))(e1, leave(outs, runner_back, ret)(r)) :=
+                            eq_subst_l(λ (b: Bool) => Taken(b, Goes(Returns(p), outs, ts1, yes_branch)(e1, leave(outs, runner_back, ret)(r)), Goes(Returns(p), outs, ts1, no_branch)(e1, leave(outs, runner_back, ret)(r))), look_newest(e, true), yes_go);
+                        ⟨r, goes_call1(p, outs, ts, [Ty::bit], guard_of(gn, n.routine), Refl(), xs, Code::branch(outs, ts1, newest, yes_branch, no_branch), e, (true, ()), _, gret, br_go), eq_subst_l(λ (b: Bool) => if b { ∃ res: Left(n.routine.ways), AnswersFor(n.how)(f, vs, res) ∧ r = back_of(format_left(spec.ways, n.routine.ways)(res, Output::mk(ov), out_init(bv), Errors::mk(ev))) } else { r = (1, (ov, (write_err(Errors::mk(ev), spec.guard_msg).thing, ()))) }, ask_b, ⟨res, ans_f, Refl()⟩)⟩
+                    },
+                    false => {
+                        let e1 := push(e, false);
+                        have ho1: look(e1, older(out)) = ov := look_older(e, false, out).trans(ho);
+                        have he1: look(e1, older(errs)) = ev := look_older(e, false, errs).trans(he);
+                        let r: Vals(runner_back) := (1, (ov, (write_err(Errors::mk(ev), spec.guard_msg).thing, ())));
+                        have no_go :=
+                            goes_exit_err(p, outs, ret, ts1, older(out), older(errs), spec.guard_msg, gmsg_sm, e1, ov, ev, ho1, he1, lerr);
+                        have br_go: Goes(Returns(p), outs, ts1, Code::branch(outs, ts1, newest, yes_branch, no_branch))(e1, leave(outs, runner_back, ret)(r)) :=
+                            eq_subst_l(λ (b: Bool) => Taken(b, Goes(Returns(p), outs, ts1, yes_branch)(e1, leave(outs, runner_back, ret)(r)), Goes(Returns(p), outs, ts1, no_branch)(e1, leave(outs, runner_back, ret)(r))), look_newest(e, false), no_go);
+                        ⟨r, goes_call1(p, outs, ts, [Ty::bit], guard_of(gn, n.routine), Refl(), xs, Code::branch(outs, ts1, newest, yes_branch, no_branch), e, (false, ()), _, gret, br_go), eq_subst_l(λ (b: Bool) => if b { ∃ res: Left(n.routine.ways), AnswersFor(n.how)(f, vs, res) ∧ r = back_of(format_left(spec.ways, n.routine.ways)(res, Output::mk(ov), out_init(bv), Errors::mk(ev))) } else { r = (1, (ov, (write_err(Errors::mk(ev), spec.guard_msg).thing, ()))) }, ask_b, Refl())⟩
+                    },
+                }
+            },
+        }
+    }
+
+    // ## Parsed argument representations and buffer slice materialization
+
+    fn ParsedArg(ts: Scope, t: Ty) → Sort {
+        match t {
+            bit => Place(ts, Ty::bit),
+            word(w) => Place(ts, Ty::word(w)),
+            buffer(_) => Place(ts, Ty::word(Width::w64)) × Place(ts, Ty::word(Width::w64)),
+            _ => Unit,
+        }
+    }
+
+    fn RawParsed(t: Ty) → Sort {
+        match t {
+            bit => Bool,
+            word(w) => BitVec(bits(w)),
+            buffer(_) => u64 × u64,
+            _ => Unit,
+        }
+    }
+
+    fn ParsedArgs(ts: Scope, ps: List<Ty>) → Sort { HList(ParsedArg(ts), ps) }
+
+    fn RawArgs(ps: List<Ty>) → Sort { HList(RawParsed, ps) }
+
+    fn lift_parsed_arg(
+        { ts, ts': Scope },
+        lift: (u: Ty) → Place(ts, u) → Place(ts', u),
+        t: Ty,
+    ) → ParsedArg(ts, t) → ParsedArg(ts', t) {
+        match t {
+            bit => λ x => lift(Ty::bit, x),
+            word(w) => λ x => lift(Ty::word(w), x),
+            buffer(_) => λ sc => (lift(Ty::word(Width::w64), sc.fst), lift(Ty::word(Width::w64), sc.snd)),
+            _ => λ _ => (),
+        }
+    }
+
+    fn lift_parsed_args(
+        { ts, ts': Scope },
+        lift: (u: Ty) → Place(ts, u) → Place(ts', u),
+        ps: List<Ty>,
+    ) → ParsedArgs(ts, ps) → ParsedArgs(ts', ps) {
+        HList::map(lift_parsed_arg(lift), ts = ps)
+    }
+
+    fn read_parsed_arg({ ts: Scope }, e: Env(ts), t: Ty) → ParsedArg(ts, t) → RawParsed(t) {
+        match t {
+            bit => λ x => look(e, x),
+            word(w) => λ x => look(e, x),
+            buffer(_) => λ sc => (look(e, sc.fst), look(e, sc.snd)),
+            _ => λ _ => (),
+        }
+    }
+
+    fn read_parsed_args({ ts: Scope }, e: Env(ts), ps: List<Ty>) → ParsedArgs(ts, ps) → RawArgs(ps) {
+        HList::map(read_parsed_arg(e), ts = ps)
+    }
+
+    theorem read_lift_parsed_arg(
+        { ts, ts': Scope }, lift: (u: Ty) → Place(ts, u) → Place(ts', u), e: Env(ts), e': Env(ts'),
+        same: (u: Ty) → (x: Place(ts, u)) → look(e', lift(u, x)) = look(e, x),
+        t: Ty,
+    ): (x: ParsedArg(ts, t)) → read_parsed_arg(e', t)(lift_parsed_arg(lift, t)(x)) = read_parsed_arg(e, t)(x) {
+        match t {
+            bit => λ x => same(Ty::bit, x),
+            word(w) => λ x => same(Ty::word(w), x),
+            buffer(_) =>
+                λ sc => pair_is(_, _, _)(same(Ty::word(Width::w64), sc.fst), same(Ty::word(Width::w64), sc.snd)),
+            _ => λ _ => Refl(),
+        }
+    }
+
+    theorem read_lift_parsed_args(
+        { ts, ts': Scope }, lift: (u: Ty) → Place(ts, u) → Place(ts', u), e: Env(ts), e': Env(ts'),
+        same: (u: Ty) → (x: Place(ts, u)) → look(e', lift(u, x)) = look(e, x),
+        ps: List<Ty>,
+    ):
+        (xs: ParsedArgs(ts, ps))
+            → read_parsed_args(e', ps)(lift_parsed_args(lift, ps)(xs)) = read_parsed_args(e, ps)(xs)
+    {
+        HList::map_comp_ext(lift_parsed_arg(lift), read_parsed_arg(e'), read_parsed_arg(e), read_lift_parsed_arg(lift, e, e', same))
+    }
+
+    fn SliceFit(ws_len: ℕ, t: Ty) → RawParsed(t) → Sort {
+        match t {
+            buffer(w) => λ sc => sc.fst.to_nat() + sc.snd.to_nat() <= items_in(w, ws_len),
+            _ => λ _ => Unit,
+        }
+    }
+
+    fn SlicesFit(ws_len: ℕ, ps: List<Ty>) → RawArgs(ps) → Sort {
+        match ps {
+            [] => λ _ => Unit,
+            [t, .._] with (ih) => λ raw => SliceFit(ws_len, t)(raw.fst) × ih(raw.snd),
+        }
+    }
+
+    fn eval_materialize(ws: List<u64>, ps: List<Ty>) → is_cli_tys(ps) = true → RawArgs(ps) → Vals(ps) {
+        match ps {
+            [] => λ _ _ => (),
+            [t, .._] with (ih) => λ ok raw => {
+                let head: Val(t) := match t generalizing (ok, raw) {
+                    bit => raw.fst,
+                    word(_) => raw.fst,
+                    buffer(w) => items_of(w, ws, raw.fst.fst.to_nat(), raw.fst.snd.to_nat()),
+                    _ => false_elim(impossible_ft(Bool::and_true_split(ok).left)),
+                };
+                (head, ih(Bool::and_true_split(ok).right, raw.snd))
+            },
+        }
+    }
+
+    fn emit_materialize(
+        ps: List<Ty>,
+    ) → is_cli_tys(ps) = true → (outs: Ways) → (ts: Scope) → Ctx(ts) → ParsedArgs(ts, ps) → ((ts': Scope) → Ctx(ts') → Places(ts', ps) → ((u: Ty) → Place(ts, u) → Place(ts', u)) → Code(outs, ts')) → Code(outs, ts) {
+        match ps {
+            [] => λ _ _ ts ctx _ cont => cont(ts, ctx, (), λ _ p => p),
+            [t, ..rest] with (ih) => λ ok outs ts ctx args cont => match t generalizing (ok, args) {
+                bit =>
+                    ih(Bool::and_true_split(ok).right, outs, ts, ctx, args.snd, λ ts' ctx' rest_ps lift => cont(ts', ctx', (lift(Ty::bit, args.fst), rest_ps), lift)),
+                word(w) =>
+                    ih(Bool::and_true_split(ok).right, outs, ts, ctx, args.snd, λ ts' ctx' rest_ps lift => cont(ts', ctx', (lift(Ty::word(w), args.fst), rest_ps), lift)),
+                buffer(w) => {
+                    let ts1 := ts.push(Ty::buffer(w));
+                    let ctx1 := ctx.push_one();
+                    let rest1 := lift_parsed_args(λ _ p => older(p), rest)(args.snd);
+                    Code::set(
+                        outs,
+                        ts,
+                        Op::run_of(w),
+                        (ctx.ws, (args.fst.fst, (args.fst.snd, ()))),
+                        ih(Bool::and_true_split(ok).right, outs, ts1, ctx1, rest1, λ ts' ctx' rest_ps lift => cont(ts', ctx', (lift(Ty::buffer(w), newest), rest_ps), λ u p => lift(u, older(p)))),
+                    )
+                },
+                _ => false_elim(impossible_ft(Bool::and_true_split(ok).left)),
+            },
+        }
+    }
+
+    theorem goes_materialize(p: Program, ps: List<Ty>):
+        (ok: is_cli_tys(ps) = true)
+            → (outs: Ways)
+            → (ret: In<List<Ty>>(outs, runner_back))
+            → (ts: Scope)
+            → (ctx: Ctx(ts))
+            → (args: ParsedArgs(ts, ps))
+            → (cont: (ts': Scope) → Ctx(ts') → Places(ts', ps) → ((u: Ty) → Place(ts, u) → Place(ts', u)) → Code(outs, ts'))
+            → (e: Env(ts))
+            → (ws: List<u64>)
+            → (behind, stack: Text)
+            → (out, errs: Thing)
+            → (from, cursor: u64)
+            → (raw: RawArgs(ps))
+            → (Q: Vals(runner_back) → Sort)
+            → CtxVal(ts, ctx, e, ws, behind, stack, out, errs, from, cursor)
+            → read_parsed_args(e, ps)(args) = raw
+            → SlicesFit(ws.len(), ps)(raw)
+            → ((ts': Scope) → (ctx': Ctx(ts')) → (xs: Places(ts', ps)) → (lift: (u: Ty) → Place(ts, u) → Place(ts', u)) → (e': Env(ts')) → CtxVal(ts', ctx', e', ws, behind, stack, out, errs, from, cursor) → read(ps, e')(xs) = eval_materialize(ws, ps)(ok, raw) → ((u: Ty) → (y: Place(ts, u)) → look(e', lift(u, y)) = look(e, y)) → ∃ r: Vals(runner_back), Goes(Returns(p), outs, ts', cont(ts', ctx', xs, lift))(e', leave(outs, runner_back, ret)(r)) ∧ Q(r))
+            → ∃ r: Vals(runner_back), Goes(Returns(p), outs, ts, emit_materialize(ps)(ok, outs, ts, ctx, args, cont))(e, leave(outs, runner_back, ret)(r)) ∧ Q(r)
+    {
+        match ps {
+            [] => λ _ _ _ ts ctx _ cont e _ _ _ _ _ _ _ _ _ cv _ _ next =>
+                next(ts, ctx, (), λ _ y => y, e, cv, Refl(), λ _ _ => Refl()),
+            [t, ..rest] with (ih) => λ ok outs ret ts ctx args cont e ws behind stack out errs from cursor raw Q cv hraw fits next => {
+                have h_fst: read_parsed_arg(e, t)(args.fst) = raw.fst :=
+                    cong_fn(λ (pr: RawParsed(t) × RawArgs(rest)) => pr.fst, hraw);
+                have h_snd: read_parsed_args(e, rest)(args.snd) = raw.snd :=
+                    cong_fn(λ (pr: RawParsed(t) × RawArgs(rest)) => pr.snd, hraw);
+                match t generalizing (ok, args, raw, hraw, h_fst, h_snd, fits, cont, next) {
+                    bit =>
+                        ih(Bool::and_true_split(ok).right, outs, ret, ts, ctx, args.snd, _, e, ws, behind, stack, out, errs, from, cursor, raw.snd, Q, cv, h_snd, fits.snd, λ ts' ctx' rest_ps lift e' cv' hr hl =>
+                            next(ts', ctx', (lift(Ty::bit, args.fst), rest_ps), lift, e', cv', pair_is(_, _, _)(hl(Ty::bit, args.fst).trans(h_fst), hr), hl)),
+                    word(w) =>
+                        ih(Bool::and_true_split(ok).right, outs, ret, ts, ctx, args.snd, _, e, ws, behind, stack, out, errs, from, cursor, raw.snd, Q, cv, h_snd, fits.snd, λ ts' ctx' rest_ps lift e' cv' hr hl =>
+                            next(ts', ctx', (lift(Ty::word(w), args.fst), rest_ps), lift, e', cv', pair_is(_, _, _)(hl(Ty::word(w), args.fst).trans(h_fst), hr), hl)),
+                    buffer(w) => {
+                        have hs: look(e, args.fst.fst) = raw.fst.fst := cong_fn(λ (pr: u64 × u64) => pr.fst, h_fst);
+                        have hc: look(e, args.fst.snd) = raw.fst.snd := cong_fn(λ (pr: u64 × u64) => pr.snd, h_fst);
+                        have fine0: raw.fst.fst.to_nat() + raw.fst.snd.to_nat() <= items_in(w, look(e, ctx.ws).len()) :=
+                            eq_subst_l(λ (b: List<u64>) => raw.fst.fst.to_nat() + raw.fst.snd.to_nat() <= items_in(w, b.len()), cv.v_ws, fits.fst);
+                        have fine1: raw.fst.fst.to_nat() + look(e, args.fst.snd).to_nat() <= items_in(w, look(e, ctx.ws).len()) :=
+                            eq_subst_l(λ (c: u64) => raw.fst.fst.to_nat() + c.to_nat() <= items_in(w, look(e, ctx.ws).len()), hc, fine0);
+                        have fine: look(e, args.fst.fst).to_nat() + look(e, args.fst.snd).to_nat() <= items_in(w, look(e, ctx.ws).len()) :=
+                            eq_subst_l(λ (s: u64) => s.to_nat() + look(e, args.fst.snd).to_nat() <= items_in(w, look(e, ctx.ws).len()), hs, fine1);
+                        let slice :=
+                            items_of(w, look(e, ctx.ws), look(e, args.fst.fst).to_nat(), look(e, args.fst.snd).to_nat());
+                        have eq_slice0: items_of(w, look(e, ctx.ws), look(e, args.fst.fst).to_nat(), look(e, args.fst.snd).to_nat()) = items_of(w, ws, look(e, args.fst.fst).to_nat(), look(e, args.fst.snd).to_nat()) :=
+                            cong_fn(λ (b: List<u64>) => items_of(w, b, look(e, args.fst.fst).to_nat(), look(e, args.fst.snd).to_nat()), cv.v_ws);
+                        have eq_slice: slice = items_of(w, ws, raw.fst.fst.to_nat(), raw.fst.snd.to_nat()) :=
+                            eq_slice0.trans(cong_args(λ (s, c: u64) => items_of(w, ws, s.to_nat(), c.to_nat()), hs, hc));
+                        have sm_slice: slice.len() < 2 ^ 64 :=
+                            eq_subst_l(λ (n: ℕ) => n < 2 ^ 64, items_long(w, look(e, ctx.ws), _, _), by omega);
+                        let ts1 := ts.push(Ty::buffer(w));
+                        let e1 := push(e, slice);
+                        have cv1 := cv.step(slice, sm_slice);
+                        have h_rest1 :=
+                            read_lift_parsed_args(λ _ y => older(y), e, e1, λ _ y => look_older(e, slice, y), rest)(args.snd).trans(h_snd);
+                        let ⟨r, ⟨go1, q⟩⟩ := ih(Bool::and_true_split(ok).right, outs, ret, ts1, ctx.push_one(), lift_parsed_args(λ _ y => older(y), rest)(args.snd), _, e1, ws, behind, stack, out, errs, from, cursor, raw.snd, Q, cv1, h_rest1, fits.snd, λ ts' ctx' rest_ps lift e' cv' hr hl =>
+                            next(ts', ctx', (lift(Ty::buffer(w), newest), rest_ps), λ u y => lift(u, older(y)), e', cv', pair_is(_, _, _)(hl(Ty::buffer(w), newest).trans(look_newest(e, slice).trans(eq_slice)), hr), λ u y => hl(u, older(y)).trans(look_older(e, slice, y))));
+                        ⟨r, (fine, go1), q⟩
+                    },
+                    _ => false_elim(impossible_ft(Bool::and_true_split(ok).left)),
+                }
+            },
+        }
+    }
+
+    // ## CLI argument parsing
+
+    fn parse_word_routine(w: Width) → Routine {
+        match w {
+            w8 => parse_u8::native.routine,
+            w16 => parse_u16::native.routine,
+            w32 => parse_u32::native.routine,
+            w64 => parse_u64::native.routine,
+        }
+    }
+
+    fn parse_word_params(w: Width) → parse_word_routine(w).params = [Ty::buffer(Width::w8)] {
+        match w {
+            w8 => Refl(),
+            w16 => Refl(),
+            w32 => Refl(),
+            w64 => Refl(),
+        }
+    }
+
+    fn parse_word_ways(w: Width) → parse_word_routine(w).ways = [[], [Ty::word(w)]] {
+        match w {
+            w8 => Refl(),
+            w16 => Refl(),
+            w32 => Refl(),
+            w64 => Refl(),
+        }
+    }
+
+    fn parse_list_routine(w: Width) → Routine {
+        match w {
+            w8 => parse_list_u8::native.routine,
+            w16 => parse_list_u16::native.routine,
+            w32 => parse_list_u32::native.routine,
+            w64 => parse_list_u64::native.routine,
+        }
+    }
+
+    fn parsed_list_tys → List<Ty> {
+        [Ty::word(Width::w8), Ty::buffer(Width::w64), Ty::word(Width::w64), Ty::word(Width::w64), Ty::word(Width::w64)]
+    }
+
+    fn parse_list_params(
+        w: Width,
+    ) → parse_list_routine(w).params = [Ty::buffer(Width::w8), Ty::buffer(Width::w64), Ty::word(Width::w64)] {
+        match w {
+            w8 => Refl(),
+            w16 => Refl(),
+            w32 => Refl(),
+            w64 => Refl(),
+        }
+    }
+
+    fn parse_list_ways(w: Width) → parse_list_routine(w).ways = [parsed_list_tys] {
+        match w {
+            w8 => Refl(),
+            w16 => Refl(),
+            w32 => Refl(),
+            w64 => Refl(),
+        }
+    }
+
+    // Pure reference result of parsing `args[i..]` against `ps`.
+    inductive RawParse(ps: List<Ty>) {
+        raw_bad(arg: Text, suffix: Text),
+        raw_full,
+        raw_ok(ws_final: List<u64>, raw: RawArgs(ps)),
+    }
+
+    fn arg_at(args: List<Text>, i: ℕ) → Text {
+        match args.get(i) {
+            None => b"",
+            Some(t) => t,
+        }
+    }
+
+    fn eval_parse_from(
+        ps: List<Ty>,
+    ) → is_cli_tys(ps) = true → List<Text> → ℕ → List<Text> → List<u64> → u64 → RawParse(ps) {
+        match ps {
+            [] => λ _ _ _ _ ws _ => RawParse::raw_ok(ws, ()),
+            [t, .._] with (ih) => λ ok args i suffixes ws cursor => {
+                let arg := arg_at(args, i);
+                let suffix := match suffixes {
+                    [] => b"",
+                    [s, .._] => s,
+                };
+                let suf_rest := match suffixes {
+                    [] => [],
+                    [_, ..r] => r,
+                };
+                match t generalizing (ok) {
+                    bit => match parse_bool(arg) {
+                        None => RawParse::raw_bad(arg, suffix),
+                        Some(b) => match ih(Bool::and_true_split(ok).right, args, Succ(i), suf_rest, ws, cursor) {
+                            raw_bad(a, s) => RawParse::raw_bad(a, s),
+                            raw_full => RawParse::raw_full,
+                            raw_ok(ws_f, r) => RawParse::raw_ok(ws_f, (b, r)),
+                        },
+                    },
+                    word(w) => match parse_word(w, arg) {
+                        None => RawParse::raw_bad(arg, suffix),
+                        Some(v) => match ih(Bool::and_true_split(ok).right, args, Succ(i), suf_rest, ws, cursor) {
+                            raw_bad(a, s) => RawParse::raw_bad(a, s),
+                            raw_full => RawParse::raw_full,
+                            raw_ok(ws_f, r) => RawParse::raw_ok(ws_f, (v, r)),
+                        },
+                    },
+                    buffer(w) => {
+                        let pl := parse_list(w, arg, ws, cursor);
+                        if pl.status = 0 {
+                            match ih(Bool::and_true_split(ok).right, args, Succ(i), suf_rest, pl.ws, pl.next) {
+                                raw_bad(a, s) => RawParse::raw_bad(a, s),
+                                raw_full => RawParse::raw_full,
+                                raw_ok(ws_f, r) => RawParse::raw_ok(ws_f, ((pl.start, pl.count), r)),
+                            }
+                        } else if pl.status = 1 {
+                            RawParse::raw_bad(arg, suffix)
+                        } else {
+                            RawParse::raw_full
+                        }
+                    },
+                    _ => false_elim(impossible_ft(Bool::and_true_split(ok).left)),
+                }
+            },
+        }
+    }
+
+    inductive ParseOutcome(ps: List<Ty>) {
+        bad_arg(arg: Text, suffix: Text),
+        buf_full,
+        parsed(vs: Vals(ps)),
+    }
+
+    fn eval_parse(ps: List<Ty>, ok: is_cli_tys(ps) = true, args: List<Text>, suffixes: List<Text>) → ParseOutcome(ps) {
+        match eval_parse_from(ps)(ok, args, 0, suffixes, List::replicate(524_288, 0), 0) {
+            raw_bad(a, s) => ParseOutcome::bad_arg(a, s),
+            raw_full => ParseOutcome::buf_full,
+            raw_ok(ws_f, raw) => ParseOutcome::parsed(eval_materialize(ws_f, ps)(ok, raw)),
+        }
+    }
+
+    theorem u8_eq_bit_iff(a, b: u8): (a.eq_bit(b) = true → a = b) ∧ (a = b → a.eq_bit(b) = true) { by bv_decide }
+
+    theorem u64_eq_bit_iff(a, b: u64): (a.eq_bit(b) = true → a = b) ∧ (a = b → a.eq_bit(b) = true) { by bv_decide }
+
+    theorem lt_two_pow_64_of_le_65536(n: ℕ, h: n <= 65_536): n < 2 ^ 64 { by omega }
+
+    theorem lt_two_pow_64_of_add_le(a, b: ℕ, h: a + b <= 65_536): a < 2 ^ 64 { by omega }
+
+    theorem lt_of_add_succ_le(a, b, c: ℕ, h: a + Succ(b) <= c): a < c { by omega }
+
+    theorem add_succ_shift(a, b, c: ℕ, h: a + Succ(b) <= c): Succ(a) + b <= c { by omega }
+
+    theorem succ_eq_cancel(a, b: ℕ, h: Succ(a) = Succ(b)): a = b { by omega }
+
+    theorem arg_at_eq(
+        from: u64, stack: Text, i: ℕ,
+        small_i: i < 2 ^ 64,
+        h: i < arguments(from, stack).len(),
+    ): arg_get(from, stack, BitVec::of_nat(i)) = arg_at(arguments(from, stack), i) {
+        have eq_at := Arguments::each(from, stack, BitVec::of_nat(i), i, h, BitVec::to_nat_of_nat(64, i, small_i));
+        have found := read_index(arguments(from, stack), i, h).found;
+        rw(arg_get, arg_at, found);
+        eq_at.symm.trans(at_of_nth(found))
+    }
+
+    fn emit_parse_bit(
+        rest: List<Ty>,
+        outs: Ways,
+        ret: In<List<Ty>>(outs, runner_back),
+        ts: Scope,
+        ctx: Ctx(ts),
+        suffix: Text,
+        on1: Code([[], ..outs], ts.push(Ty::word(Width::w64)).push(Ty::buffer(Width::w8)).push(Ty::bit)),
+    ) → Code(outs, ts.push(Ty::word(Width::w64)).push(Ty::buffer(Width::w8))) {
+        let ts2 := ts.push(Ty::word(Width::w64)).push(Ty::buffer(Width::w8));
+        let ctx2 := ctx.push_one().push_one();
+        let on0 := exit_wrong_arg(outs, ret, ts2, ctx2.out, ctx2.errs, newest, suffix);
+        call2(outs, ts2, [], [Ty::bit], parse_bool::native.routine, Refl(), (newest, ()), on0, on1)
+    }
+
+    fn emit_parse_word(
+        w: Width,
+        outs: Ways,
+        ret: In<List<Ty>>(outs, runner_back),
+        ts: Scope,
+        ctx: Ctx(ts),
+        suffix: Text,
+        on1: Code([[], ..outs], ts.push(Ty::word(Width::w64)).push(Ty::buffer(Width::w8)).push(Ty::word(w))),
+    ) → Code(outs, ts.push(Ty::word(Width::w64)).push(Ty::buffer(Width::w8))) {
+        let ts2 := ts.push(Ty::word(Width::w64)).push(Ty::buffer(Width::w8));
+        let ctx2 := ctx.push_one().push_one();
+        let on0 := exit_wrong_arg(outs, ret, ts2, ctx2.out, ctx2.errs, newest, suffix);
+        let args_w: Places(ts2, parse_word_routine(w).params) :=
+            cast_l(Places(ts2), parse_word_params(w), (newest, ()));
+        call2(outs, ts2, [], [Ty::word(w)], parse_word_routine(w), parse_word_ways(w), args_w, on0, on1)
+    }
+
+    fn emit_parse_buf_fail(
+        outs: Ways,
+        ret: In<List<Ty>>(outs, runner_back),
+        ts2: Scope,
+        ctx2: Ctx(ts2),
+        arg_p: Place(ts2, Ty::buffer(Width::w8)),
+        suffix, full_msg: Text,
+    ) → Code(outs, Table::push_all(parsed_list_tys)(ts2).push(Ty::word(Width::w8)).push(Ty::bit)) {
+        let ts3 := Table::push_all(parsed_list_tys)(ts2);
+        let ctx3 := ctx2.push_many(parsed_list_tys);
+        let status3: Place(ts3, Ty::word(Width::w8)) := older(older(older(older(newest))));
+        let arg3: Place(ts3, Ty::buffer(Width::w8)) := over(parsed_list_tys)(ts2, _, arg_p);
+        let ts5 := ts3.push(Ty::word(Width::w8)).push(Ty::bit);
+        let ts6 := ts5.push(Ty::word(Width::w8));
+        let ts7 := ts6.push(Ty::bit);
+        Code::set(
+            outs,
+            ts5,
+            Op::word(Width::w8, 1),
+            (),
+            Code::set(
+                outs,
+                ts6,
+                Op::compare(Native::Compare::equal, Width::w8),
+                (older(older(older(status3))), (newest, ())),
+                Code::branch(
+                    outs,
+                    ts7,
+                    newest,
+                    exit_wrong_arg(outs, ret, ts7, older(older(older(older(ctx3.out)))), older(older(older(older(ctx3.errs)))), older(older(older(older(arg3)))), suffix),
+                    exit_err(outs, ret, ts7, older(older(older(older(ctx3.out)))), older(older(older(older(ctx3.errs)))), full_msg),
+                ),
+            ),
+        )
+    }
+
+    fn emit_parse_buffer(
+        w: Width,
+        outs: Ways,
+        ret: In<List<Ty>>(outs, runner_back),
+        ts: Scope,
+        ctx: Ctx(ts),
+        suffix, full_msg: Text,
+        ok_branch: Code(outs, Table::push_all(parsed_list_tys)(ts.push(Ty::word(Width::w64)).push(Ty::buffer(Width::w8))).push(Ty::word(Width::w8)).push(Ty::bit)),
+    ) → Code(outs, ts.push(Ty::word(Width::w64)).push(Ty::buffer(Width::w8))) {
+        let ts2 := ts.push(Ty::word(Width::w64)).push(Ty::buffer(Width::w8));
+        let ctx2 := ctx.push_one().push_one();
+        let arg_p: Place(ts2, Ty::buffer(Width::w8)) := newest;
+        let ts3 := Table::push_all(parsed_list_tys)(ts2);
+        let status3: Place(ts3, Ty::word(Width::w8)) := older(older(older(older(newest))));
+        let ts4 := ts3.push(Ty::word(Width::w8));
+        let ts5 := ts4.push(Ty::bit);
+        let fail_branch := emit_parse_buf_fail(outs, ret, ts2, ctx2, arg_p, suffix, full_msg);
+        let args_l: Places(ts2, parse_list_routine(w).params) :=
+            cast_l(Places(ts2), parse_list_params(w), (arg_p, (ctx2.ws, (ctx2.cursor, ()))));
+        call1(
+            outs,
+            ts2,
+            parsed_list_tys,
+            parse_list_routine(w),
+            parse_list_ways(w),
+            args_l,
+            Code::set(
+                outs,
+                ts3,
+                Op::word(Width::w8, 0),
+                (),
+                Code::set(
+                    outs,
+                    ts4,
+                    Op::compare(Native::Compare::equal, Width::w8),
+                    (older(status3), (newest, ())),
+                    Code::branch(outs, ts5, newest, ok_branch, fail_branch),
+                ),
+            ),
+        )
+    }
+
+    fn ctx5_ok_of(
+        ts2: Scope,
+        ctx2: Ctx(ts2),
+    ) → Ctx(Table::push_all(parsed_list_tys)(ts2).push(Ty::word(Width::w8)).push(Ty::bit)) {
+        let ts3 := Table::push_all(parsed_list_tys)(ts2);
+        let ctx3 := ctx2.push_many(parsed_list_tys);
+        let ws3: Place(ts3, Ty::buffer(Width::w64)) := older(older(older(newest)));
+        let next3: Place(ts3, Ty::word(Width::w64)) := older(older(newest));
+        Ctx::mk(older(older(ws3)), older(older(ctx3.behind)), older(older(ctx3.stack)), older(older(ctx3.out)), older(older(ctx3.errs)), older(older(ctx3.from)), older(older(next3)))
+    }
+
+    fn emit_parse_args(
+        ps: List<Ty>,
+    ) → is_cli_tys(ps) = true → (outs: Ways) → In<List<Ty>>(outs, runner_back) → (ts: Scope) → Ctx(ts) → ℕ → List<Text> → Text → ((outs': Ways) → In<List<Ty>>(outs', runner_back) → (ts': Scope) → Ctx(ts') → ParsedArgs(ts', ps) → ((u: Ty) → Place(ts, u) → Place(ts', u)) → Code(outs', ts')) → Code(outs, ts) {
+        match ps {
+            [] => λ _ outs ret ts ctx _ _ _ cont => cont(outs, ret, ts, ctx, (), λ _ y => y),
+            [t, ..rest] with (ih) => λ ok outs ret ts ctx i suffixes full_msg cont => {
+                let suffix := match suffixes {
+                    [] => b"",
+                    [s, .._] => s,
+                };
+                let suf_rest := match suffixes {
+                    [] => [],
+                    [_, ..r] => r,
+                };
+                let ts1 := ts.push(Ty::word(Width::w64));
+                let ctx1 := ctx.push_one();
+                let ts2 := ts1.push(Ty::buffer(Width::w8));
+                let ctx2 := ctx1.push_one();
+                let after_arg: Code(outs, ts2) := match t generalizing (ok) {
+                    bit => {
+                        let ts3 := ts2.push(Ty::bit);
+                        let ctx3 := ctx2.push_one();
+                        let outs1 := [[], ..outs];
+                        let ret1 := In::there(outs, runner_back, [], ret);
+                        let on1 :=
+                            ih(Bool::and_true_split(ok).right, outs1, ret1, ts3, ctx3, Succ(i), suf_rest, full_msg, λ outs' ret' ts' ctx' rest_args lift =>
+                                cont(outs', ret', ts', ctx', (lift(Ty::bit, newest), rest_args), λ u y => lift(u, older(older(older(y))))));
+                        emit_parse_bit(rest, outs, ret, ts, ctx, suffix, on1)
+                    },
+                    word(w) => {
+                        let ts3 := ts2.push(Ty::word(w));
+                        let ctx3 := ctx2.push_one();
+                        let outs1 := [[], ..outs];
+                        let ret1 := In::there(outs, runner_back, [], ret);
+                        let on1 :=
+                            ih(Bool::and_true_split(ok).right, outs1, ret1, ts3, ctx3, Succ(i), suf_rest, full_msg, λ outs' ret' ts' ctx' rest_args lift =>
+                                cont(outs', ret', ts', ctx', (lift(Ty::word(w), newest), rest_args), λ u y => lift(u, older(older(older(y))))));
+                        emit_parse_word(w, outs, ret, ts, ctx, suffix, on1)
+                    },
+                    buffer(w) => {
+                        let ts3 := Table::push_all(parsed_list_tys)(ts2);
+                        let start3: Place(ts3, Ty::word(Width::w64)) := older(newest);
+                        let count3: Place(ts3, Ty::word(Width::w64)) := newest;
+                        let ts5 := ts3.push(Ty::word(Width::w8)).push(Ty::bit);
+                        let ctx5_ok := ctx5_ok_of(ts2, ctx2);
+                        let start5: Place(ts5, Ty::word(Width::w64)) := older(older(start3));
+                        let count5: Place(ts5, Ty::word(Width::w64)) := older(older(count3));
+                        let ok_branch :=
+                            ih(Bool::and_true_split(ok).right, outs, ret, ts5, ctx5_ok, Succ(i), suf_rest, full_msg, λ outs' ret' ts' ctx' rest_args lift =>
+                                cont(outs', ret', ts', ctx', ((lift(Ty::word(Width::w64), start5), lift(Ty::word(Width::w64), count5)), rest_args), λ u y => lift(u, older(older(over(parsed_list_tys)(ts2, u, older(older(y))))))));
+                        emit_parse_buffer(w, outs, ret, ts, ctx, suffix, full_msg, ok_branch)
+                    },
+                    _ => false_elim(impossible_ft(Bool::and_true_split(ok).left)),
+                };
+                Code::set(
+                    outs,
+                    ts,
+                    Op::word(Width::w64, BitVec::of_nat(i)),
+                    (),
+                    call1(outs, ts1, [Ty::buffer(Width::w8)], arg_get::native.routine, Refl(), (ctx1.from, (ctx1.stack, (newest, ()))), after_arg),
+                )
+            },
+        }
+    }
+
+    theorem read_cast_l(
+        ts: Scope, ps1, ps2: List<Ty>, q: ps1 = ps2, e: Env(ts), xs: Places(ts, ps2), vs: Vals(ps2),
+        h: read(ps2, e)(xs) = vs,
+    ): read(ps1, e)(cast_l(Places(ts), q, xs)) = cast_l(Vals, q, vs) {
+        J(
+            λ (ps: List<Ty>, q: ps1 = ps) => (xs: Places(ts, ps)) → (vs: Vals(ps)) → read(ps, e)(xs) = vs → read(ps1, e)(cast_l(Places(ts), q, xs)) = cast_l(Vals, q, vs),
+            λ _ _ eq => eq,
+            q,
+        )(xs, vs, h)
+    }
+
+    theorem small_returns_cast(
+        p: Program, f: Routine, ps: List<Ty>, ws: Ways, qp: f.params = ps, qw: f.ways = ws, vs: Vals(ps), res: Left(ws),
+        sm: small_all(ps)(vs),
+        ret: Returns(p)(f, cast_l(Vals, qp, vs), cast_l(Left, qw, res)),
+    ): small_left(ws)(res) {
+        J(
+            λ (ps_: List<Ty>, qp: f.params = ps_) => (vs: Vals(ps_)) → small_all(ps_)(vs) → Returns(p)(f, cast_l(Vals, qp, vs), cast_l(Left, qw, res)) → small_left(ws)(res),
+            λ vs sm ret => J(
+                λ (ws_: Ways, qw: f.ways = ws_) => (res: Left(ws_)) → Returns(p)(f, vs, cast_l(Left, qw, res)) → small_left(ws_)(res),
+                λ res ret => small_returns(p)(f, vs, res, sm, ret),
+                qw,
+            )(res, ret),
+            qp,
+        )(vs, sm, ret)
+    }
+
+    // Helper for calling `parse_word_routine(w)` across all four widths.
+    theorem runs_parse_word(
+        p: Program, w: Width, arg: Text,
+        sm_arg: arg.len() < 2 ^ 64,
+        lu8: IfLink(width_eq(Width::w8, w), parse_u8::native, p),
+        lu16: IfLink(width_eq(Width::w16, w), parse_u16::native, p),
+        lu32: IfLink(width_eq(Width::w32, w), parse_u32::native, p),
+        lu64: IfLink(width_eq(Width::w64, w), parse_u64::native, p),
+    ):
+        Returns(p)(
+            parse_word_routine(w),
+            cast_l(Vals, parse_word_params(w), (arg, ())),
+            cast_l(
+                Left,
+                parse_word_ways(w),
+                match parse_word(w, arg) {
+                    None => Inl(()),
+                    Some(v) => Inr(Inl((v, ()))),
+                },
+            ),
+        )
+    {
+        match w generalizing (lu8, lu16, lu32, lu64) {
+            w8 => Native::runs(parse_u8::native, p, lu8)(arg, (sm_arg, ())),
+            w16 => Native::runs(parse_u16::native, p, lu16)(arg, (sm_arg, ())),
+            w32 => Native::runs(parse_u32::native, p, lu32)(arg, (sm_arg, ())),
+            w64 => Native::runs(parse_u64::native, p, lu64)(arg, (sm_arg, ())),
+        }
+    }
+
+    // Helper for calling `parse_list_routine(w)` across all four widths.
+    theorem runs_parse_list(
+        p: Program, w: Width, arg: Text, ws: List<u64>, cursor: u64,
+        sm_arg: arg.len() < 2 ^ 64, sm_ws: ws.len() < 2 ^ 64,
+        l8: IfLink(width_eq(Width::w8, w), parse_list_u8::native, p),
+        l16: IfLink(width_eq(Width::w16, w), parse_list_u16::native, p),
+        l32: IfLink(width_eq(Width::w32, w), parse_list_u32::native, p),
+        l64: IfLink(width_eq(Width::w64, w), parse_list_u64::native, p),
+    ):
+        {
+            let pl := parse_list(w, arg, ws, cursor);
+            Returns(p)(
+                parse_list_routine(w),
+                cast_l(Vals, parse_list_params(w), (arg, (ws, (cursor, ())))),
+                cast_l(Left, parse_list_ways(w), Inl((pl.status, (pl.ws, (pl.next, (pl.start, (pl.count, ()))))))),
+            )
+        }
+    {
+        match w generalizing (l8, l16, l32, l64) {
+            w8 => Native::runs(parse_list_u8::native, p, l8)(arg, (sm_arg, ()), ws, (sm_ws, ()), cursor, ((), ())),
+            w16 => Native::runs(parse_list_u16::native, p, l16)(arg, (sm_arg, ()), ws, (sm_ws, ()), cursor, ((), ())),
+            w32 => Native::runs(parse_list_u32::native, p, l32)(arg, (sm_arg, ()), ws, (sm_ws, ()), cursor, ((), ())),
+            w64 => Native::runs(parse_list_u64::native, p, l64)(arg, (sm_arg, ()), ws, (sm_ws, ()), cursor, ((), ())),
+        }
+    }
+
+    theorem or_false_eq(b: Bool): (b || false) = b {
+        match b {
+            true => Refl(),
+            false => Refl(),
+        }
+    }
+
+    fn RawOutcome(
+        ps: List<Ty>,
+        full_msg: Text,
+        out, errs: Thing,
+        on_ok: List<u64> → RawArgs(ps) → Vals(runner_back) → Sort,
+        r: Vals(runner_back),
+        po: RawParse(ps),
+    ) → Sort {
+        match po {
+            raw_bad(a, s) => r = (1, (out, (write_wrong_arg(Errors::mk(errs), a, s).thing, ()))),
+            raw_full => r = (1, (out, (write_err(Errors::mk(errs), full_msg).thing, ()))),
+            raw_ok(ws_f, raw) => on_ok(ws_f, raw, r),
+        }
+    }
+
+    theorem raw_outcome_cons(
+        t: Ty, rest: List<Ty>, v: RawParsed(t), full_msg: Text, out, errs: Thing,
+        on_ok: List<u64> → RawArgs([t, ..rest]) → Vals(runner_back) → Sort, r: Vals(runner_back), po: RawParse(rest),
+        h: RawOutcome(rest, full_msg, out, errs, λ ws_f rr r0 => on_ok(ws_f, (v, rr), r0), r, po),
+    ): RawOutcome([t, ..rest], full_msg, out, errs, on_ok, r, match po {
+        raw_bad(a, s) => RawParse::raw_bad(a, s),
+        raw_full => RawParse::raw_full,
+        raw_ok(ws_f, rr) => RawParse::raw_ok(ws_f, (v, rr)),
+    }) {
+        match po generalizing (h) {
+            raw_bad(_, _) => h,
+            raw_full => h,
+            raw_ok(_, _) => h,
+        }
+    }
+
+    // What `goes_parse_args` proves: either a parse failure returns `(1, out, errs')`, or parsing
+    // succeeds with `raw_ok(ws_f, raw)` (preserving `ws.len()` and `SlicesFit`) and invokes `cont`.
+    fn ParseStepOutcome(
+        ps: List<Ty>,
+        ok: is_cli_tys(ps) = true,
+        args: List<Text>,
+        i: ℕ,
+        suffixes: List<Text>,
+        full_msg: Text,
+        ws: List<u64>,
+        cursor: u64,
+        out: Thing,
+        errs: Thing,
+        on_ok: List<u64> → RawArgs(ps) → Vals(runner_back) → Sort,
+        r: Vals(runner_back),
+    ) → Sort {
+        RawOutcome(ps, full_msg, out, errs, on_ok, r, eval_parse_from(ps)(ok, args, i, suffixes, ws, cursor))
+    }
+
+    theorem goes_parse_bit(
+        p: Program, rest: List<Ty>, ok: is_cli_tys([Ty::bit, ..rest]) = true, outs: Ways,
+        ret: In<List<Ty>>(outs, runner_back), ts: Scope, ctx: Ctx(ts), i: ℕ, suffix: Text, suf_rest: List<Text>,
+        full_msg: Text,
+        on1: Code([[], ..outs], ts.push(Ty::word(Width::w64)).push(Ty::buffer(Width::w8)).push(Ty::bit)),
+        e2: Env(ts.push(Ty::word(Width::w64)).push(Ty::buffer(Width::w8))), ws: List<u64>, behind, stack: Text,
+        out, errs: Thing, from, cursor: u64, arg: Text,
+        on_ok: List<u64> → RawArgs([Ty::bit, ..rest]) → Vals(runner_back) → Sort,
+        cv2: CtxVal(ts.push(Ty::word(Width::w64)).push(Ty::buffer(Width::w8)), ctx.push_one().push_one(), e2, ws, behind, stack, out, errs, from, cursor),
+        h_arg: look(e2, newest) = arg,
+        arg_eq: arg = arg_at(arguments(from, stack), i),
+        sm_arg: arg.len() < 2 ^ 64, sm_suf: suffix.len() < 2 ^ 64, l_wrong: Linked(write_wrong_arg::native, p),
+        l_bit: Linked(parse_bool::native, p),
+        on_some: (b: Bool) → ∃ r: Vals(runner_back),
+        Goes(Returns(p), [[], ..outs], ts.push(Ty::word(Width::w64)).push(Ty::buffer(Width::w8)).push(Ty::bit), on1)(push(e2, b), leave([[], ..outs], runner_back, In::there(outs, runner_back, [], ret))(r))
+            ∧ ParseStepOutcome(rest, Bool::and_true_split(ok).right, arguments(from, stack), Succ(i), suf_rest, full_msg, ws, cursor, out, errs, λ ws_f rr r0 => on_ok(ws_f, (b, rr), r0), r),
+    ):
+        ∃ r: Vals(runner_back),
+        Goes(Returns(p), outs, ts.push(Ty::word(Width::w64)).push(Ty::buffer(Width::w8)), emit_parse_bit(rest, outs, ret, ts, ctx, suffix, on1))(e2, leave(outs, runner_back, ret)(r))
+            ∧ ParseStepOutcome([Ty::bit, ..rest], ok, arguments(from, stack), i, [suffix, ..suf_rest], full_msg, ws, cursor, out, errs, on_ok, r)
+    {
+        let ts2 := ts.push(Ty::word(Width::w64)).push(Ty::buffer(Width::w8));
+        let ctx2 := ctx.push_one().push_one();
+        let on0 := exit_wrong_arg(outs, ret, ts2, ctx2.out, ctx2.errs, newest, suffix);
+        have pb0 := Native::runs(parse_bool::native, p, l_bit)(arg, (sm_arg, ()));
+        have pb_ret := eq_subst_l(
+            λ a => Returns(p)(parse_bool::native.routine, a, match parse_bool(arg) {
+                None => Inl(()),
+                Some(b) => Inr(Inl((b, ()))),
+            }),
+            cong_fn(λ (s: Text) => (s, ()), h_arg),
+            pb0,
+        );
+        match pb: parse_bool(arg) generalizing (pb_ret) {
+            None => {
+                let r: Vals(runner_back) := (1, (out, (write_wrong_arg(Errors::mk(errs), arg, suffix).thing, ())));
+                have g0 :=
+                    goes_exit_wrong_arg(p, outs, ret, ts2, ctx2.out, ctx2.errs, newest, suffix, sm_suf, e2, out, errs, arg, cv2.small, cv2.v_out, cv2.v_errs, h_arg, l_wrong);
+                have gcall :=
+                    goes_call2_0(p, outs, ts2, [], [Ty::bit], parse_bool::native.routine, Refl(), (newest, ()), on0, on1, e2, (), leave(outs, runner_back, ret)(r), pb_ret, g0);
+                have out_eq: eval_parse_from([Ty::bit, ..rest])(ok, arguments(from, stack), i, [suffix, ..suf_rest], ws, cursor) = RawParse::raw_bad(arg, suffix) := {
+                    rw(eval_parse_from, -arg_eq, pb);
+                    Refl()
+                };
+                ⟨r, gcall, eq_subst_l(RawOutcome([Ty::bit, ..rest], full_msg, out, errs, on_ok, r), out_eq, Refl())⟩
+            },
+            Some(b) => {
+                let ⟨r, ⟨g1, po1⟩⟩ := on_some(b);
+                have gcall :=
+                    goes_call2_1(p, outs, ts2, [], [Ty::bit], parse_bool::native.routine, Refl(), (newest, ()), on0, on1, e2, (b, ()), leave(outs, runner_back, ret)(r), pb_ret, g1);
+                have out_eq: eval_parse_from([Ty::bit, ..rest])(ok, arguments(from, stack), i, [suffix, ..suf_rest], ws, cursor) = match eval_parse_from(rest)(Bool::and_true_split(ok).right, arguments(from, stack), Succ(i), suf_rest, ws, cursor) {
+                    raw_bad(a, s) => RawParse::raw_bad(a, s),
+                    raw_full => RawParse::raw_full,
+                    raw_ok(ws_f, rr) => RawParse::raw_ok(ws_f, (b, rr)),
+                } := { rw(eval_parse_from, -arg_eq, pb); Refl() };
+                have po_final: ParseStepOutcome([Ty::bit, ..rest], ok, arguments(from, stack), i, [suffix, ..suf_rest], full_msg, ws, cursor, out, errs, on_ok, r) :=
+                    eq_subst_l(RawOutcome([Ty::bit, ..rest], full_msg, out, errs, on_ok, r), out_eq, raw_outcome_cons(Ty::bit, rest, b, full_msg, out, errs, on_ok, r, eval_parse_from(rest)(Bool::and_true_split(ok).right, arguments(from, stack), Succ(i), suf_rest, ws, cursor), po1));
+                ⟨r, gcall, po_final⟩
+            },
+        }
+    }
+
+    theorem goes_parse_word(
+        p: Program, w: Width, rest: List<Ty>, ok: is_cli_tys([Ty::word(w), ..rest]) = true, outs: Ways,
+        ret: In<List<Ty>>(outs, runner_back), ts: Scope, ctx: Ctx(ts), i: ℕ, suffix: Text, suf_rest: List<Text>,
+        full_msg: Text,
+        on1: Code([[], ..outs], ts.push(Ty::word(Width::w64)).push(Ty::buffer(Width::w8)).push(Ty::word(w))),
+        e2: Env(ts.push(Ty::word(Width::w64)).push(Ty::buffer(Width::w8))), ws: List<u64>, behind, stack: Text,
+        out, errs: Thing, from, cursor: u64, arg: Text,
+        on_ok: List<u64> → RawArgs([Ty::word(w), ..rest]) → Vals(runner_back) → Sort,
+        cv2: CtxVal(ts.push(Ty::word(Width::w64)).push(Ty::buffer(Width::w8)), ctx.push_one().push_one(), e2, ws, behind, stack, out, errs, from, cursor),
+        h_arg: look(e2, newest) = arg,
+        arg_eq: arg = arg_at(arguments(from, stack), i),
+        sm_arg: arg.len() < 2 ^ 64, sm_suf: suffix.len() < 2 ^ 64, l_wrong: Linked(write_wrong_arg::native, p),
+        l8: IfLink(width_eq(Width::w8, w), parse_u8::native, p),
+        l16: IfLink(width_eq(Width::w16, w), parse_u16::native, p),
+        l32: IfLink(width_eq(Width::w32, w), parse_u32::native, p),
+        l64: IfLink(width_eq(Width::w64, w), parse_u64::native, p),
+        on_some: (v: BitVec(bits(w))) → ∃ r: Vals(runner_back),
+        Goes(Returns(p), [[], ..outs], ts.push(Ty::word(Width::w64)).push(Ty::buffer(Width::w8)).push(Ty::word(w)), on1)(push(e2, v), leave([[], ..outs], runner_back, In::there(outs, runner_back, [], ret))(r))
+            ∧ ParseStepOutcome(rest, Bool::and_true_split(ok).right, arguments(from, stack), Succ(i), suf_rest, full_msg, ws, cursor, out, errs, λ ws_f rr r0 => on_ok(ws_f, (v, rr), r0), r),
+    ):
+        ∃ r: Vals(runner_back),
+        Goes(Returns(p), outs, ts.push(Ty::word(Width::w64)).push(Ty::buffer(Width::w8)), emit_parse_word(w, outs, ret, ts, ctx, suffix, on1))(e2, leave(outs, runner_back, ret)(r))
+            ∧ ParseStepOutcome([Ty::word(w), ..rest], ok, arguments(from, stack), i, [suffix, ..suf_rest], full_msg, ws, cursor, out, errs, on_ok, r)
+    {
+        let ts2 := ts.push(Ty::word(Width::w64)).push(Ty::buffer(Width::w8));
+        let ctx2 := ctx.push_one().push_one();
+        let on0 := exit_wrong_arg(outs, ret, ts2, ctx2.out, ctx2.errs, newest, suffix);
+        have pw0 := runs_parse_word(p, w, arg, sm_arg, l8, l16, l32, l64);
+        let args_w: Places(ts2, parse_word_routine(w).params) :=
+            cast_l(Places(ts2), parse_word_params(w), (newest, ()));
+        have eq_rw: read(parse_word_routine(w).params, e2)(args_w) = cast_l(Vals, parse_word_params(w), (arg, ())) :=
+            read_cast_l(ts2, parse_word_routine(w).params, [Ty::buffer(Width::w8)], parse_word_params(w), e2, (newest, ()), (arg, ()), cong_fn(λ (s: Text) => (s, ()), h_arg));
+        have pw_ret := eq_subst_l(
+            λ a => Returns(p)(parse_word_routine(w), a, cast_l(Left, parse_word_ways(w), match parse_word(w, arg) {
+                None => Inl(()),
+                Some(v) => Inr(Inl((v, ()))),
+            })),
+            eq_rw,
+            pw0,
+        );
+        match pw: parse_word(w, arg) generalizing (pw_ret) {
+            None => {
+                let r: Vals(runner_back) := (1, (out, (write_wrong_arg(Errors::mk(errs), arg, suffix).thing, ())));
+                have g0 :=
+                    goes_exit_wrong_arg(p, outs, ret, ts2, ctx2.out, ctx2.errs, newest, suffix, sm_suf, e2, out, errs, arg, cv2.small, cv2.v_out, cv2.v_errs, h_arg, l_wrong);
+                have gcall :=
+                    goes_call2_0(p, outs, ts2, [], [Ty::word(w)], parse_word_routine(w), parse_word_ways(w), args_w, on0, on1, e2, (), leave(outs, runner_back, ret)(r), pw_ret, g0);
+                have out_eq: eval_parse_from([Ty::word(w), ..rest])(ok, arguments(from, stack), i, [suffix, ..suf_rest], ws, cursor) = RawParse::raw_bad(arg, suffix) := {
+                    rw(eval_parse_from, -arg_eq, pw);
+                    Refl()
+                };
+                ⟨r, gcall, eq_subst_l(RawOutcome([Ty::word(w), ..rest], full_msg, out, errs, on_ok, r), out_eq, Refl())⟩
+            },
+            Some(v) => {
+                let ⟨r, ⟨g1, po1⟩⟩ := on_some(v);
+                have gcall :=
+                    goes_call2_1(p, outs, ts2, [], [Ty::word(w)], parse_word_routine(w), parse_word_ways(w), args_w, on0, on1, e2, (v, ()), leave(outs, runner_back, ret)(r), pw_ret, g1);
+                have out_eq: eval_parse_from([Ty::word(w), ..rest])(ok, arguments(from, stack), i, [suffix, ..suf_rest], ws, cursor) = match eval_parse_from(rest)(Bool::and_true_split(ok).right, arguments(from, stack), Succ(i), suf_rest, ws, cursor) {
+                    raw_bad(a, s) => RawParse::raw_bad(a, s),
+                    raw_full => RawParse::raw_full,
+                    raw_ok(ws_f, rr) => RawParse::raw_ok(ws_f, (v, rr)),
+                } := { rw(eval_parse_from, -arg_eq, pw); Refl() };
+                have po_final: ParseStepOutcome([Ty::word(w), ..rest], ok, arguments(from, stack), i, [suffix, ..suf_rest], full_msg, ws, cursor, out, errs, on_ok, r) :=
+                    eq_subst_l(RawOutcome([Ty::word(w), ..rest], full_msg, out, errs, on_ok, r), out_eq, raw_outcome_cons(Ty::word(w), rest, v, full_msg, out, errs, on_ok, r, eval_parse_from(rest)(Bool::and_true_split(ok).right, arguments(from, stack), Succ(i), suf_rest, ws, cursor), po1));
+                ⟨r, gcall, po_final⟩
+            },
+        }
+    }
+
+    theorem goes_parse_buf_fail(
+        p: Program, w: Width, rest: List<Ty>, ok: is_cli_tys([Ty::buffer(w), ..rest]) = true, outs: Ways,
+        ret: In<List<Ty>>(outs, runner_back), ts2: Scope, ctx2: Ctx(ts2), arg_p: Place(ts2, Ty::buffer(Width::w8)),
+        i: ℕ, suffix: Text, suf_rest: List<Text>, full_msg: Text, e3: Env(Table::push_all(parsed_list_tys)(ts2)),
+        ws: List<u64>, behind, stack: Text, out, errs: Thing, from, cursor: u64, arg: Text,
+        on_ok: List<u64> → RawArgs([Ty::buffer(w), ..rest]) → Vals(runner_back) → Sort,
+        cv3: CtxVal(Table::push_all(parsed_list_tys)(ts2), ctx2.push_many(parsed_list_tys), e3, ws, behind, stack, out, errs, from, cursor),
+        h_st3: look(e3, older(older(older(older(newest))))) = parse_list(w, arg, ws, cursor).status,
+        h_arg3: look(e3, over(parsed_list_tys)(ts2, _, arg_p)) = arg,
+        arg_eq: arg = arg_at(arguments(from, stack), i),
+        st_nz: parse_list(w, arg, ws, cursor).status = 0 → False,
+        sm_suf: suffix.len() < 2 ^ 64, full_sm: full_msg.len() < 2 ^ 64, l_wrong: Linked(write_wrong_arg::native, p),
+        l_err: Linked(write_err::native, p),
+    ):
+        ∃ r: Vals(runner_back),
+        Goes(Returns(p), outs, Table::push_all(parsed_list_tys)(ts2).push(Ty::word(Width::w8)).push(Ty::bit), emit_parse_buf_fail(outs, ret, ts2, ctx2, arg_p, suffix, full_msg))(push(push(e3, (0: u8)), false), leave(outs, runner_back, ret)(r))
+            ∧ ParseStepOutcome([Ty::buffer(w), ..rest], ok, arguments(from, stack), i, [suffix, ..suf_rest], full_msg, ws, cursor, out, errs, on_ok, r)
+    {
+        let pl := parse_list(w, arg, ws, cursor);
+        let ts3 := Table::push_all(parsed_list_tys)(ts2);
+        let ctx3 := ctx2.push_many(parsed_list_tys);
+        let status3: Place(ts3, Ty::word(Width::w8)) := older(older(older(older(newest))));
+        let arg3: Place(ts3, Ty::buffer(Width::w8)) := over(parsed_list_tys)(ts2, _, arg_p);
+        let ts5 := ts3.push(Ty::word(Width::w8)).push(Ty::bit);
+        let ts6 := ts5.push(Ty::word(Width::w8));
+        let ts7 := ts6.push(Ty::bit);
+        let e4 := push(e3, (0: u8));
+        let e5 := push(e4, false);
+        have sm5: Small(e5) := small_push(e4, false, small_push(e3, (0: u8), cv3.small, ()), ());
+        let e6 := push(e5, (1: u8));
+        let is_one: Bool := pl.status.eq_bit(1);
+        let bad_c :=
+            exit_wrong_arg(outs, ret, ts7, older(older(older(older(ctx3.out)))), older(older(older(older(ctx3.errs)))), older(older(older(older(arg3)))), suffix);
+        let full_c :=
+            exit_err(outs, ret, ts7, older(older(older(older(ctx3.out)))), older(older(older(older(ctx3.errs)))), full_msg);
+        let br1 := Code::branch(outs, ts7, newest, bad_c, full_c);
+        have cmp1_eq: compare_of(Native::Compare::equal, look(e6, older(older(older(status3)))), look(e6, newest)) = is_one :=
+            cong_args(λ (a, b: u8) => a.eq_bit(b), look_older(e5, (1: u8), older(older(status3))).trans(look_older(e4, false, older(status3)).trans(look_older(e3, (0: u8), status3).trans(h_st3))), look_newest(e5, (1: u8)));
+        match b1: is_one generalizing (cmp1_eq) {
+            true => {
+                let e7 := push(e6, true);
+                have sm7: Small(e7) := small_push(e6, true, small_push(e5, (1: u8), sm5, ()), ());
+                have ho7: look(e7, older(older(older(older(ctx3.out))))) = out :=
+                    look_older(e6, true, _).trans(look_older(e5, (1: u8), _).trans(look_older(e4, false, _).trans(look_older(e3, (0: u8), _).trans(cv3.v_out))));
+                have he7: look(e7, older(older(older(older(ctx3.errs))))) = errs :=
+                    look_older(e6, true, _).trans(look_older(e5, (1: u8), _).trans(look_older(e4, false, _).trans(look_older(e3, (0: u8), _).trans(cv3.v_errs))));
+                have ha7: look(e7, older(older(older(older(arg3))))) = arg :=
+                    look_older(e6, true, _).trans(look_older(e5, (1: u8), _).trans(look_older(e4, false, _).trans(look_older(e3, (0: u8), _).trans(h_arg3))));
+                have st_one: pl.status = 1 := u8_eq_bit_iff(pl.status, 1).left(b1);
+                let r: Vals(runner_back) := (1, (out, (write_wrong_arg(Errors::mk(errs), arg, suffix).thing, ())));
+                have g_bad :=
+                    goes_exit_wrong_arg(p, outs, ret, ts7, older(older(older(older(ctx3.out)))), older(older(older(older(ctx3.errs)))), older(older(older(older(arg3)))), suffix, sm_suf, e7, out, errs, arg, sm7, ho7, he7, ha7, l_wrong);
+                have g_br: Goes(Returns(p), outs, ts7, br1)(e7, leave(outs, runner_back, ret)(r)) :=
+                    eq_subst_l(λ (b: Bool) => Taken(b, Goes(Returns(p), outs, ts7, bad_c)(e7, leave(outs, runner_back, ret)(r)), Goes(Returns(p), outs, ts7, full_c)(e7, leave(outs, runner_back, ret)(r))), look_newest(e6, true), g_bad);
+                have g_fail: Goes(Returns(p), outs, ts5, emit_parse_buf_fail(outs, ret, ts2, ctx2, arg_p, suffix, full_msg))(e5, leave(outs, runner_back, ret)(r)) :=
+                    ((), ((), eq_subst_l(λ (b: Bool) => Goes(Returns(p), outs, ts7, br1)(push(e6, b), leave(outs, runner_back, ret)(r)), cmp1_eq, g_br)));
+                have out_eq: eval_parse_from([Ty::buffer(w), ..rest])(ok, arguments(from, stack), i, [suffix, ..suf_rest], ws, cursor) = RawParse::raw_bad(arg, suffix) := {
+                    rw(eval_parse_from, -arg_eq);
+                    if z: pl.status = 0 { false_elim(st_nz(z)) } else if o: pl.status = 1 { Refl() } else { false_elim(o(st_one)) }
+                };
+                ⟨r, g_fail, eq_subst_l(RawOutcome([Ty::buffer(w), ..rest], full_msg, out, errs, on_ok, r), out_eq, Refl())⟩
+            },
+            false => {
+                let e7 := push(e6, false);
+                have ho7: look(e7, older(older(older(older(ctx3.out))))) = out :=
+                    look_older(e6, false, _).trans(look_older(e5, (1: u8), _).trans(look_older(e4, false, _).trans(look_older(e3, (0: u8), _).trans(cv3.v_out))));
+                have he7: look(e7, older(older(older(older(ctx3.errs))))) = errs :=
+                    look_older(e6, false, _).trans(look_older(e5, (1: u8), _).trans(look_older(e4, false, _).trans(look_older(e3, (0: u8), _).trans(cv3.v_errs))));
+                have st_n1: pl.status = 1 → False :=
+                    λ o => impossible_ft(b1.symm.trans(u8_eq_bit_iff(pl.status, 1).right(o)));
+                let r: Vals(runner_back) := (1, (out, (write_err(Errors::mk(errs), full_msg).thing, ())));
+                have g_full :=
+                    goes_exit_err(p, outs, ret, ts7, older(older(older(older(ctx3.out)))), older(older(older(older(ctx3.errs)))), full_msg, full_sm, e7, out, errs, ho7, he7, l_err);
+                have g_br: Goes(Returns(p), outs, ts7, br1)(e7, leave(outs, runner_back, ret)(r)) :=
+                    eq_subst_l(λ (b: Bool) => Taken(b, Goes(Returns(p), outs, ts7, bad_c)(e7, leave(outs, runner_back, ret)(r)), Goes(Returns(p), outs, ts7, full_c)(e7, leave(outs, runner_back, ret)(r))), look_newest(e6, false), g_full);
+                have g_fail: Goes(Returns(p), outs, ts5, emit_parse_buf_fail(outs, ret, ts2, ctx2, arg_p, suffix, full_msg))(e5, leave(outs, runner_back, ret)(r)) :=
+                    ((), ((), eq_subst_l(λ (b: Bool) => Goes(Returns(p), outs, ts7, br1)(push(e6, b), leave(outs, runner_back, ret)(r)), cmp1_eq, g_br)));
+                have out_eq: eval_parse_from([Ty::buffer(w), ..rest])(ok, arguments(from, stack), i, [suffix, ..suf_rest], ws, cursor) = RawParse::raw_full := {
+                    rw(eval_parse_from, -arg_eq);
+                    if z: pl.status = 0 { false_elim(st_nz(z)) } else if o: pl.status = 1 { false_elim(st_n1(o)) } else { Refl() }
+                };
+                ⟨r, g_fail, eq_subst_l(RawOutcome([Ty::buffer(w), ..rest], full_msg, out, errs, on_ok, r), out_eq, Refl())⟩
+            },
+        }
+    }
+
+    theorem goes_parse_buffer(
+        p: Program, w: Width, rest: List<Ty>, ok: is_cli_tys([Ty::buffer(w), ..rest]) = true, outs: Ways,
+        ret: In<List<Ty>>(outs, runner_back), ts: Scope, ctx: Ctx(ts), i: ℕ, suffix: Text, suf_rest: List<Text>,
+        full_msg: Text,
+        ok_branch: Code(outs, Table::push_all(parsed_list_tys)(ts.push(Ty::word(Width::w64)).push(Ty::buffer(Width::w8))).push(Ty::word(Width::w8)).push(Ty::bit)),
+        e2: Env(ts.push(Ty::word(Width::w64)).push(Ty::buffer(Width::w8))), ws: List<u64>, behind, stack: Text,
+        out, errs: Thing, from, cursor: u64, arg: Text,
+        on_ok: List<u64> → RawArgs([Ty::buffer(w), ..rest]) → Vals(runner_back) → Sort,
+        cv2: CtxVal(ts.push(Ty::word(Width::w64)).push(Ty::buffer(Width::w8)), ctx.push_one().push_one(), e2, ws, behind, stack, out, errs, from, cursor),
+        h_arg: look(e2, newest) = arg,
+        arg_eq: arg = arg_at(arguments(from, stack), i),
+        sm_arg: arg.len() < 2 ^ 64, sm_ws: ws.len() < 2 ^ 64, sm_suf: suffix.len() < 2 ^ 64,
+        full_sm: full_msg.len() < 2 ^ 64, l_wrong: Linked(write_wrong_arg::native, p),
+        l_err: Linked(write_err::native, p),
+        l8: IfLink(width_eq(Width::w8, w), parse_list_u8::native, p),
+        l16: IfLink(width_eq(Width::w16, w), parse_list_u16::native, p),
+        l32: IfLink(width_eq(Width::w32, w), parse_list_u32::native, p),
+        l64: IfLink(width_eq(Width::w64, w), parse_list_u64::native, p),
+        on_zero: {
+            let pl := parse_list(w, arg, ws, cursor);
+            let ts2 := ts.push(Ty::word(Width::w64)).push(Ty::buffer(Width::w8));
+            let pl_vals: Vals(parsed_list_tys) := (pl.status, (pl.ws, (pl.next, (pl.start, (pl.count, ())))));
+            let e3 := push_vals(parsed_list_tys)(ts2, e2, pl_vals);
+            let e5 := push(push(e3, (0: u8)), true);
+            pl.status = 0 → small_all(parsed_list_tys)(pl_vals) → ∃ r: Vals(runner_back),
+                Goes(Returns(p), outs, Table::push_all(parsed_list_tys)(ts2).push(Ty::word(Width::w8)).push(Ty::bit), ok_branch)(e5, leave(outs, runner_back, ret)(r))
+                    ∧ ParseStepOutcome(rest, Bool::and_true_split(ok).right, arguments(from, stack), Succ(i), suf_rest, full_msg, pl.ws, pl.next, out, errs, λ ws_f rr r0 => on_ok(ws_f, ((pl.start, pl.count), rr), r0), r)
+        },
+    ):
+        ∃ r: Vals(runner_back),
+        Goes(Returns(p), outs, ts.push(Ty::word(Width::w64)).push(Ty::buffer(Width::w8)), emit_parse_buffer(w, outs, ret, ts, ctx, suffix, full_msg, ok_branch))(e2, leave(outs, runner_back, ret)(r))
+            ∧ ParseStepOutcome([Ty::buffer(w), ..rest], ok, arguments(from, stack), i, [suffix, ..suf_rest], full_msg, ws, cursor, out, errs, on_ok, r)
+    {
+        let ts2 := ts.push(Ty::word(Width::w64)).push(Ty::buffer(Width::w8));
+        let ctx2 := ctx.push_one().push_one();
+        let pl := parse_list(w, arg, ws, cursor);
+        let pl_vals: Vals(parsed_list_tys) := (pl.status, (pl.ws, (pl.next, (pl.start, (pl.count, ())))));
+        have pl0 := runs_parse_list(p, w, arg, ws, cursor, sm_arg, sm_ws, l8, l16, l32, l64);
+        let args_l: Places(ts2, parse_list_routine(w).params) :=
+            cast_l(Places(ts2), parse_list_params(w), (newest, (ctx2.ws, (ctx2.cursor, ()))));
+        have eq_rl: read(parse_list_routine(w).params, e2)(args_l) = cast_l(Vals, parse_list_params(w), (arg, (ws, (cursor, ())))) :=
+            read_cast_l(ts2, parse_list_routine(w).params, [Ty::buffer(Width::w8), Ty::buffer(Width::w64), Ty::word(Width::w64)], parse_list_params(w), e2, (newest, (ctx2.ws, (ctx2.cursor, ()))), (arg, (ws, (cursor, ()))), pair3_eq(h_arg, cv2.v_ws, cv2.v_cursor));
+        have pl_ret :=
+            eq_subst_l(λ a => Returns(p)(parse_list_routine(w), a, cast_l(Left, parse_list_ways(w), Inl(pl_vals))), eq_rl, pl0);
+        have sm_pl: small_all(parsed_list_tys)(pl_vals) :=
+            small_returns_cast(p, parse_list_routine(w), [Ty::buffer(Width::w8), Ty::buffer(Width::w64), Ty::word(Width::w64)], [parsed_list_tys], parse_list_params(w), parse_list_ways(w), (arg, (ws, (cursor, ()))), Inl(pl_vals), (sm_arg, (sm_ws, ((), ()))), pl0);
+        let ts3 := Table::push_all(parsed_list_tys)(ts2);
+        let ts4 := ts3.push(Ty::word(Width::w8));
+        let ts5 := ts4.push(Ty::bit);
+        let e3 := push_vals(parsed_list_tys)(ts2, e2, pl_vals);
+        have cv3 := cv2.steps(parsed_list_tys, pl_vals, sm_pl);
+        let e4 := push(e3, (0: u8));
+        let is_zero: Bool := pl.status.eq_bit(0);
+        let fail_branch := emit_parse_buf_fail(outs, ret, ts2, ctx2, newest, suffix, full_msg);
+        let br0 := Code::branch(outs, ts5, newest, ok_branch, fail_branch);
+        let after_pl :=
+            Code::set(
+                outs,
+                ts3,
+                Op::word(Width::w8, 0),
+                (),
+                Code::set(outs, ts4, Op::compare(Native::Compare::equal, Width::w8), (older(older(older(older(older(newest))))), (newest, ())), br0),
+            );
+        have h_st3: look(e3, older(older(older(older(newest))))) = pl.status :=
+            look_older(_, pl.count, _).trans(look_older(_, pl.start, _).trans(look_older(_, pl.next, _).trans(look_older(_, pl.ws, _).trans(look_newest(e2, pl.status)))));
+        have h_arg3: look(e3, over(parsed_list_tys)(ts2, _, newest)) = arg :=
+            look_over(parsed_list_tys)(ts2, _, newest, e2, pl_vals).trans(h_arg);
+        have cmp0_eq: compare_of(Native::Compare::equal, look(e4, older(older(older(older(older(newest)))))), look(e4, newest)) = is_zero :=
+            cong_args(λ (a, b: u8) => a.eq_bit(b), look_older(e3, (0: u8), _).trans(h_st3), look_newest(e3, (0: u8)));
+        match b0: is_zero generalizing (cmp0_eq) {
+            true => {
+                let e5 := push(e4, true);
+                have st_zero: pl.status = 0 := u8_eq_bit_iff(pl.status, 0).left(b0);
+                let ⟨r, ⟨g1, po1⟩⟩ := on_zero(st_zero, sm_pl);
+                have br_go: Goes(Returns(p), outs, ts5, br0)(e5, leave(outs, runner_back, ret)(r)) :=
+                    eq_subst_l(λ (b: Bool) => Taken(b, Goes(Returns(p), outs, ts5, ok_branch)(e5, leave(outs, runner_back, ret)(r)), Goes(Returns(p), outs, ts5, fail_branch)(e5, leave(outs, runner_back, ret)(r))), look_newest(e4, true), g1);
+                have g_set: Goes(Returns(p), outs, ts3, after_pl)(e3, leave(outs, runner_back, ret)(r)) :=
+                    ((), ((), eq_subst_l(λ (b: Bool) => Goes(Returns(p), outs, ts5, br0)(push(e4, b), leave(outs, runner_back, ret)(r)), cmp0_eq, br_go)));
+                have gcall :=
+                    goes_call1(p, outs, ts2, parsed_list_tys, parse_list_routine(w), parse_list_ways(w), args_l, after_pl, e2, pl_vals, leave(outs, runner_back, ret)(r), pl_ret, g_set);
+                have out_eq: eval_parse_from([Ty::buffer(w), ..rest])(ok, arguments(from, stack), i, [suffix, ..suf_rest], ws, cursor) = match eval_parse_from(rest)(Bool::and_true_split(ok).right, arguments(from, stack), Succ(i), suf_rest, pl.ws, pl.next) {
+                    raw_bad(a, s) => RawParse::raw_bad(a, s),
+                    raw_full => RawParse::raw_full,
+                    raw_ok(ws_f, rr) => RawParse::raw_ok(ws_f, ((pl.start, pl.count), rr)),
+                } := {
+                    rw(eval_parse_from, -arg_eq);
+                    if z: pl.status = 0 { Refl() } else { false_elim(z(st_zero)) }
+                };
+                have po_final: ParseStepOutcome([Ty::buffer(w), ..rest], ok, arguments(from, stack), i, [suffix, ..suf_rest], full_msg, ws, cursor, out, errs, on_ok, r) :=
+                    eq_subst_l(RawOutcome([Ty::buffer(w), ..rest], full_msg, out, errs, on_ok, r), out_eq, raw_outcome_cons(Ty::buffer(w), rest, (pl.start, pl.count), full_msg, out, errs, on_ok, r, eval_parse_from(rest)(Bool::and_true_split(ok).right, arguments(from, stack), Succ(i), suf_rest, pl.ws, pl.next), po1));
+                ⟨r, gcall, po_final⟩
+            },
+            false => {
+                let e5 := push(e4, false);
+                have st_nz: pl.status = 0 → False :=
+                    λ z => impossible_ft(b0.symm.trans(u8_eq_bit_iff(pl.status, 0).right(z)));
+                let ⟨r, ⟨g_fail, po_fail⟩⟩ :=
+                    goes_parse_buf_fail(p, w, rest, ok, outs, ret, ts2, ctx2, newest, i, suffix, suf_rest, full_msg, e3, ws, behind, stack, out, errs, from, cursor, arg, on_ok, cv3, h_st3, h_arg3, arg_eq, st_nz, sm_suf, full_sm, l_wrong, l_err);
+                have br_go: Goes(Returns(p), outs, ts5, br0)(e5, leave(outs, runner_back, ret)(r)) :=
+                    eq_subst_l(λ (b: Bool) => Taken(b, Goes(Returns(p), outs, ts5, ok_branch)(e5, leave(outs, runner_back, ret)(r)), Goes(Returns(p), outs, ts5, fail_branch)(e5, leave(outs, runner_back, ret)(r))), look_newest(e4, false), g_fail);
+                have g_set: Goes(Returns(p), outs, ts3, after_pl)(e3, leave(outs, runner_back, ret)(r)) :=
+                    ((), ((), eq_subst_l(λ (b: Bool) => Goes(Returns(p), outs, ts5, br0)(push(e4, b), leave(outs, runner_back, ret)(r)), cmp0_eq, br_go)));
+                have gcall :=
+                    goes_call1(p, outs, ts2, parsed_list_tys, parse_list_routine(w), parse_list_ways(w), args_l, after_pl, e2, pl_vals, leave(outs, runner_back, ret)(r), pl_ret, g_set);
+                ⟨r, gcall, po_fail⟩
+            },
+        }
+    }
+
+    theorem parse_links_tail(
+        t: Ty, rest: List<Ty>, p: Program,
+        plinks: ParseLinks([t, ..rest], false, p),
+    ): ParseLinks(rest, false, p) {
+        ParseLinks::mk(
+            match rest {
+                [] => (),
+                [_, .._] => plinks.arg_get,
+            },
+            match rest {
+                [] => (),
+                [_, .._] => plinks.wrong_arg,
+            },
+            match t generalizing (plinks) {
+                buffer(_) => match has_any_buffer(rest) || false {
+                    true => plinks.err,
+                    false => (),
+                },
+                _ => plinks.err,
+            },
+            match t generalizing (plinks) {
+                bit => match has_bit(rest) {
+                    true => plinks.bit,
+                    false => (),
+                },
+                _ => plinks.bit,
+            },
+            match t generalizing (plinks) {
+                word(v) =>
+                    if_link_or_r(width_eq(Width::w8, v), has_word(Width::w8, rest), parse_u8::native, p, plinks.u8),
+                _ => plinks.u8,
+            },
+            match t generalizing (plinks) {
+                word(v) =>
+                    if_link_or_r(width_eq(Width::w16, v), has_word(Width::w16, rest), parse_u16::native, p, plinks.u16),
+                _ => plinks.u16,
+            },
+            match t generalizing (plinks) {
+                word(v) =>
+                    if_link_or_r(width_eq(Width::w32, v), has_word(Width::w32, rest), parse_u32::native, p, plinks.u32),
+                _ => plinks.u32,
+            },
+            match t generalizing (plinks) {
+                word(v) =>
+                    if_link_or_r(width_eq(Width::w64, v), has_word(Width::w64, rest), parse_u64::native, p, plinks.u64),
+                _ => plinks.u64,
+            },
+            match t generalizing (plinks) {
+                buffer(v) =>
+                    if_link_or_r(width_eq(Width::w8, v), has_buffer(Width::w8, rest), parse_list_u8::native, p, plinks.list8),
+                _ => plinks.list8,
+            },
+            match t generalizing (plinks) {
+                buffer(v) =>
+                    if_link_or_r(width_eq(Width::w16, v), has_buffer(Width::w16, rest), parse_list_u16::native, p, plinks.list16),
+                _ => plinks.list16,
+            },
+            match t generalizing (plinks) {
+                buffer(v) =>
+                    if_link_or_r(width_eq(Width::w32, v), has_buffer(Width::w32, rest), parse_list_u32::native, p, plinks.list32),
+                _ => plinks.list32,
+            },
+            match t generalizing (plinks) {
+                buffer(v) =>
+                    if_link_or_r(width_eq(Width::w64, v), has_buffer(Width::w64, rest), parse_list_u64::native, p, plinks.list64),
+                _ => plinks.list64,
+            },
+        )
+    }
+
+    theorem ctx_val_buf_ok(
+        ts2: Scope, ctx2: Ctx(ts2), e2: Env(ts2), ws: List<u64>, behind, stack: Text, out, errs: Thing,
+        from, cursor: u64, pl: ParsedList,
+        cv2: CtxVal(ts2, ctx2, e2, ws, behind, stack, out, errs, from, cursor),
+        sm_pl: small_all(parsed_list_tys)((pl.status, (pl.ws, (pl.next, (pl.start, (pl.count, ())))))),
+    ):
+        CtxVal(
+            Table::push_all(parsed_list_tys)(ts2).push(Ty::word(Width::w8)).push(Ty::bit),
+            ctx5_ok_of(ts2, ctx2),
+            push(push(push_vals(parsed_list_tys)(ts2, e2, (pl.status, (pl.ws, (pl.next, (pl.start, (pl.count, ())))))), (0: u8)), true),
+            pl.ws, behind, stack, out, errs, from, pl.next,
+        )
+    {
+        let pl_vals: Vals(parsed_list_tys) := (pl.status, (pl.ws, (pl.next, (pl.start, (pl.count, ())))));
+        let e3 := push_vals(parsed_list_tys)(ts2, e2, pl_vals);
+        let e4 := push(e3, (0: u8));
+        have cv3 := cv2.steps(parsed_list_tys, pl_vals, sm_pl);
+        have sm5: Small(push(e4, true)) := small_push(e4, true, small_push(e3, (0: u8), cv3.small, ()), ());
+        have h_ws3: look(e3, older(older(older(newest)))) = pl.ws :=
+            look_older(_, pl.count, _).trans(look_older(_, pl.start, _).trans(look_older(_, pl.next, _).trans(look_newest(_, pl.ws))));
+        have h_nx3: look(e3, older(older(newest))) = pl.next :=
+            look_older(_, pl.count, _).trans(look_older(_, pl.start, _).trans(look_newest(_, pl.next)));
+        CtxVal::mk(sm5, look_older(e4, true, _).trans(look_older(e3, (0: u8), _).trans(h_ws3)), look_older(e4, true, _).trans(look_older(e3, (0: u8), _).trans(cv3.v_behind)), look_older(e4, true, _).trans(look_older(e3, (0: u8), _).trans(cv3.v_stack)), look_older(e4, true, _).trans(look_older(e3, (0: u8), _).trans(cv3.v_out)), look_older(e4, true, _).trans(look_older(e3, (0: u8), _).trans(cv3.v_errs)), look_older(e4, true, _).trans(look_older(e3, (0: u8), _).trans(cv3.v_from)), look_older(e4, true, _).trans(look_older(e3, (0: u8), _).trans(h_nx3)))
+    }
+
+    fn ParseSpec(p: Program, ps: List<Ty>) → Sort(1) {
+        (ok: is_cli_tys(ps) = true)
+            → (outs: Ways) → (ret: In<List<Ty>>(outs, runner_back)) → (ts: Scope) → (ctx: Ctx(ts))
+            → (i: ℕ) → (suffixes: List<Text>) → (full_msg: Text)
+            → (cont: (outs': Ways) → In<List<Ty>>(outs', runner_back) → (ts': Scope) → Ctx(ts') → ParsedArgs(ts', ps) → ((u: Ty) → Place(ts, u) → Place(ts', u)) → Code(outs', ts'))
+            → (e: Env(ts))
+            → (ws: List<u64>) → (behind, stack: Text) → (out, errs: Thing) → (from, cursor: u64)
+            → (on_ok: List<u64> → RawArgs(ps) → Vals(runner_back) → Sort)
+            → CtxVal(ts, ctx, e, ws, behind, stack, out, errs, from, cursor)
+                → i + ps.len() <= arguments(from, stack).len()
+                → i + ps.len() <= 65_536
+                → suffixes.len() = ps.len()
+                → short_texts(suffixes) = true
+                → full_msg.len() < 2 ^ 64
+                → ParseLinks(ps, false, p)
+                → ((outs': Ways) → (ret': In<List<Ty>>(outs', runner_back)) → (ts': Scope) → (ctx': Ctx(ts')) → (pargs: ParsedArgs(ts', ps)) → (lift: (u: Ty) → Place(ts, u) → Place(ts', u)) → (e': Env(ts')) → (ws_f: List<u64>) → (cur_f: u64) → (raw: RawArgs(ps)) → CtxVal(ts', ctx', e', ws_f, behind, stack, out, errs, from, cur_f) → ws_f.len() = ws.len() → read_parsed_args(e', ps)(pargs) = raw → SlicesFit(ws_f.len(), ps)(raw) → ((u: Ty) → (y: Place(ts, u)) → look(e', lift(u, y)) = look(e, y)) → ∃ r: Vals(runner_back), Goes(Returns(p), outs', ts', cont(outs', ret', ts', ctx', pargs, lift))(e', leave(outs', runner_back, ret')(r)) ∧ on_ok(ws_f, raw, r))
+                → ∃ r: Vals(runner_back),
+            Goes(Returns(p), outs, ts, emit_parse_args(ps)(ok, outs, ret, ts, ctx, i, suffixes, full_msg, cont))(e, leave(outs, runner_back, ret)(r))
+                ∧ ParseStepOutcome(ps, ok, arguments(from, stack), i, suffixes, full_msg, ws, cursor, out, errs, on_ok, r)
+    }
+
+    theorem goes_parse_step_bit(
+        p: Program, rest: List<Ty>,
+        ih: ParseSpec(p, rest),
+        ok: is_cli_tys([Ty::bit, ..rest]) = true, outs: Ways, ret: In<List<Ty>>(outs, runner_back), ts: Scope,
+        ctx: Ctx(ts), i: ℕ, suffix: Text, suf_rest: List<Text>, full_msg: Text,
+        cont: (outs': Ways) → In<List<Ty>>(outs', runner_back) → (ts': Scope) → Ctx(ts') → ParsedArgs(ts', [Ty::bit, ..rest]) → ((u: Ty) → Place(ts, u) → Place(ts', u)) → Code(outs', ts'),
+        e: Env(ts), ws: List<u64>, behind, stack: Text, out, errs: Thing, from, cursor: u64,
+        on_ok: List<u64> → RawArgs([Ty::bit, ..rest]) → Vals(runner_back) → Sort, arg: Text,
+        cv2: CtxVal(ts.push(Ty::word(Width::w64)).push(Ty::buffer(Width::w8)), ctx.push_one().push_one(), push(push(e, BitVec::of_nat(i)), arg), ws, behind, stack, out, errs, from, cursor),
+        arg_eq: arg = arg_at(arguments(from, stack), i),
+        sm_arg: arg.len() < 2 ^ 64,
+        in_args: i + [Ty::bit, ..rest].len() <= arguments(from, stack).len(),
+        low_i: i + [Ty::bit, ..rest].len() <= 65_536,
+        suf_len: [suffix, ..suf_rest].len() = [Ty::bit, ..rest].len(),
+        sm_suf: suffix.len() < 2 ^ 64, suf_r_sm: short_texts(suf_rest) = true, full_sm: full_msg.len() < 2 ^ 64,
+        l_wrong: Linked(write_wrong_arg::native, p), l_bit: Linked(parse_bool::native, p),
+        plinks_rest: ParseLinks(rest, false, p),
+        next: (outs': Ways) → (ret': In<List<Ty>>(outs', runner_back)) → (ts': Scope) → (ctx': Ctx(ts')) → (pargs: ParsedArgs(ts', [Ty::bit, ..rest])) → (lift: (u: Ty) → Place(ts, u) → Place(ts', u)) → (e': Env(ts')) → (ws_f: List<u64>) → (cur_f: u64) → (raw: RawArgs([Ty::bit, ..rest])) → CtxVal(ts', ctx', e', ws_f, behind, stack, out, errs, from, cur_f) → ws_f.len() = ws.len() → read_parsed_args(e', [Ty::bit, ..rest])(pargs) = raw → SlicesFit(ws_f.len(), [Ty::bit, ..rest])(raw) → ((u: Ty) → (y: Place(ts, u)) → look(e', lift(u, y)) = look(e, y)) → ∃ r: Vals(runner_back), Goes(Returns(p), outs', ts', cont(outs', ret', ts', ctx', pargs, lift))(e', leave(outs', runner_back, ret')(r)) ∧ on_ok(ws_f, raw, r),
+    ):
+        ∃ r: Vals(runner_back),
+        Goes(Returns(p), outs, ts.push(Ty::word(Width::w64)).push(Ty::buffer(Width::w8)), emit_parse_bit(rest, outs, ret, ts, ctx, suffix, emit_parse_args(rest)(Bool::and_true_split(ok).right, [[], ..outs], In::there(outs, runner_back, [], ret), ts.push(Ty::word(Width::w64)).push(Ty::buffer(Width::w8)).push(Ty::bit), ctx.push_one().push_one().push_one(), Succ(i), suf_rest, full_msg, λ outs' ret' ts' ctx' rest_args lift => cont(outs', ret', ts', ctx', (lift(Ty::bit, newest), rest_args), λ u y => lift(u, older(older(older(y))))))))(push(push(e, BitVec::of_nat(i)), arg), leave(outs, runner_back, ret)(r))
+            ∧ ParseStepOutcome([Ty::bit, ..rest], ok, arguments(from, stack), i, [suffix, ..suf_rest], full_msg, ws, cursor, out, errs, on_ok, r)
+    {
+        let idx: u64 := BitVec::of_nat(i);
+        let ts1 := ts.push(Ty::word(Width::w64));
+        let ts2 := ts1.push(Ty::buffer(Width::w8));
+        let ts3 := ts2.push(Ty::bit);
+        let e1 := push(e, idx);
+        let e2 := push(e1, arg);
+        let outs1 := [[], ..outs];
+        let ret1 := In::there(outs, runner_back, [], ret);
+        let on1 :=
+            emit_parse_args(rest)(Bool::and_true_split(ok).right, outs1, ret1, ts3, ctx.push_one().push_one().push_one(), Succ(i), suf_rest, full_msg, λ outs' ret' ts' ctx' rest_args lift =>
+                cont(outs', ret', ts', ctx', (lift(Ty::bit, newest), rest_args), λ u y => lift(u, older(older(older(y))))));
+        goes_parse_bit(
+            p, rest, ok, outs, ret, ts, ctx, i, suffix, suf_rest, full_msg, on1, e2, ws, behind, stack, out, errs, from, cursor, arg, on_ok, cv2, look_newest(e1, arg), arg_eq, sm_arg, sm_suf, l_wrong, l_bit,
+            λ b => ih(
+                Bool::and_true_split(ok).right, outs1, ret1, ts3, ctx.push_one().push_one().push_one(), Succ(i), suf_rest, full_msg, _, push(e2, b), ws, behind, stack, out, errs, from, cursor,
+                λ ws_f rr r0 => on_ok(ws_f, (b, rr), r0),
+                cv2.step(b, ()),
+                add_succ_shift(i, rest.len(), arguments(from, stack).len(), in_args),
+                add_succ_shift(i, rest.len(), 65_536, low_i),
+                succ_eq_cancel(suf_rest.len(), rest.len(), suf_len),
+                suf_r_sm, full_sm, plinks_rest,
+                λ outs' ret' ts' ctx' rest_args lift e' ws_f cur_f rr cv' len_eq hrr fits_r hl =>
+                    next(outs', ret', ts', ctx', (lift(Ty::bit, newest), rest_args), λ u y => lift(u, older(older(older(y)))), e', ws_f, cur_f, (b, rr), cv', len_eq, pair_is(_, _, _)(hl(Ty::bit, newest).trans(look_newest(e2, b)), hrr), ((), fits_r), λ u y => hl(u, older(older(older(y)))).trans(look_older(e2, b, older(older(y))).trans(look_older(e1, arg, older(y)).trans(look_older(e, idx, y))))),
+            ),
+        )
+    }
+
+    theorem goes_parse_step_word(
+        p: Program, w: Width, rest: List<Ty>,
+        ih: ParseSpec(p, rest),
+        ok: is_cli_tys([Ty::word(w), ..rest]) = true, outs: Ways, ret: In<List<Ty>>(outs, runner_back), ts: Scope,
+        ctx: Ctx(ts), i: ℕ, suffix: Text, suf_rest: List<Text>, full_msg: Text,
+        cont: (outs': Ways) → In<List<Ty>>(outs', runner_back) → (ts': Scope) → Ctx(ts') → ParsedArgs(ts', [Ty::word(w), ..rest]) → ((u: Ty) → Place(ts, u) → Place(ts', u)) → Code(outs', ts'),
+        e: Env(ts), ws: List<u64>, behind, stack: Text, out, errs: Thing, from, cursor: u64,
+        on_ok: List<u64> → RawArgs([Ty::word(w), ..rest]) → Vals(runner_back) → Sort, arg: Text,
+        cv2: CtxVal(ts.push(Ty::word(Width::w64)).push(Ty::buffer(Width::w8)), ctx.push_one().push_one(), push(push(e, BitVec::of_nat(i)), arg), ws, behind, stack, out, errs, from, cursor),
+        arg_eq: arg = arg_at(arguments(from, stack), i),
+        sm_arg: arg.len() < 2 ^ 64,
+        in_args: i + [Ty::word(w), ..rest].len() <= arguments(from, stack).len(),
+        low_i: i + [Ty::word(w), ..rest].len() <= 65_536,
+        suf_len: [suffix, ..suf_rest].len() = [Ty::word(w), ..rest].len(),
+        sm_suf: suffix.len() < 2 ^ 64, suf_r_sm: short_texts(suf_rest) = true, full_sm: full_msg.len() < 2 ^ 64,
+        l_wrong: Linked(write_wrong_arg::native, p),
+        l8: IfLink(width_eq(Width::w8, w), parse_u8::native, p),
+        l16: IfLink(width_eq(Width::w16, w), parse_u16::native, p),
+        l32: IfLink(width_eq(Width::w32, w), parse_u32::native, p),
+        l64: IfLink(width_eq(Width::w64, w), parse_u64::native, p),
+        plinks_rest: ParseLinks(rest, false, p),
+        next: (outs': Ways) → (ret': In<List<Ty>>(outs', runner_back)) → (ts': Scope) → (ctx': Ctx(ts')) → (pargs: ParsedArgs(ts', [Ty::word(w), ..rest])) → (lift: (u: Ty) → Place(ts, u) → Place(ts', u)) → (e': Env(ts')) → (ws_f: List<u64>) → (cur_f: u64) → (raw: RawArgs([Ty::word(w), ..rest])) → CtxVal(ts', ctx', e', ws_f, behind, stack, out, errs, from, cur_f) → ws_f.len() = ws.len() → read_parsed_args(e', [Ty::word(w), ..rest])(pargs) = raw → SlicesFit(ws_f.len(), [Ty::word(w), ..rest])(raw) → ((u: Ty) → (y: Place(ts, u)) → look(e', lift(u, y)) = look(e, y)) → ∃ r: Vals(runner_back), Goes(Returns(p), outs', ts', cont(outs', ret', ts', ctx', pargs, lift))(e', leave(outs', runner_back, ret')(r)) ∧ on_ok(ws_f, raw, r),
+    ):
+        ∃ r: Vals(runner_back),
+        Goes(Returns(p), outs, ts.push(Ty::word(Width::w64)).push(Ty::buffer(Width::w8)), emit_parse_word(w, outs, ret, ts, ctx, suffix, emit_parse_args(rest)(Bool::and_true_split(ok).right, [[], ..outs], In::there(outs, runner_back, [], ret), ts.push(Ty::word(Width::w64)).push(Ty::buffer(Width::w8)).push(Ty::word(w)), ctx.push_one().push_one().push_one(), Succ(i), suf_rest, full_msg, λ outs' ret' ts' ctx' rest_args lift => cont(outs', ret', ts', ctx', (lift(Ty::word(w), newest), rest_args), λ u y => lift(u, older(older(older(y))))))))(push(push(e, BitVec::of_nat(i)), arg), leave(outs, runner_back, ret)(r))
+            ∧ ParseStepOutcome([Ty::word(w), ..rest], ok, arguments(from, stack), i, [suffix, ..suf_rest], full_msg, ws, cursor, out, errs, on_ok, r)
+    {
+        let idx: u64 := BitVec::of_nat(i);
+        let ts1 := ts.push(Ty::word(Width::w64));
+        let ts2 := ts1.push(Ty::buffer(Width::w8));
+        let ts3 := ts2.push(Ty::word(w));
+        let e1 := push(e, idx);
+        let e2 := push(e1, arg);
+        let outs1 := [[], ..outs];
+        let ret1 := In::there(outs, runner_back, [], ret);
+        let on1 :=
+            emit_parse_args(rest)(Bool::and_true_split(ok).right, outs1, ret1, ts3, ctx.push_one().push_one().push_one(), Succ(i), suf_rest, full_msg, λ outs' ret' ts' ctx' rest_args lift =>
+                cont(outs', ret', ts', ctx', (lift(Ty::word(w), newest), rest_args), λ u y => lift(u, older(older(older(y))))));
+        goes_parse_word(
+            p, w, rest, ok, outs, ret, ts, ctx, i, suffix, suf_rest, full_msg, on1, e2, ws, behind, stack, out, errs, from, cursor, arg, on_ok, cv2, look_newest(e1, arg), arg_eq, sm_arg, sm_suf, l_wrong, l8, l16, l32, l64,
+            λ v => ih(
+                Bool::and_true_split(ok).right, outs1, ret1, ts3, ctx.push_one().push_one().push_one(), Succ(i), suf_rest, full_msg, _, push(e2, v), ws, behind, stack, out, errs, from, cursor,
+                λ ws_f rr r0 => on_ok(ws_f, (v, rr), r0),
+                cv2.step(v, ()),
+                add_succ_shift(i, rest.len(), arguments(from, stack).len(), in_args),
+                add_succ_shift(i, rest.len(), 65_536, low_i),
+                succ_eq_cancel(suf_rest.len(), rest.len(), suf_len),
+                suf_r_sm, full_sm, plinks_rest,
+                λ outs' ret' ts' ctx' rest_args lift e' ws_f cur_f rr cv' len_eq hrr fits_r hl =>
+                    next(outs', ret', ts', ctx', (lift(Ty::word(w), newest), rest_args), λ u y => lift(u, older(older(older(y)))), e', ws_f, cur_f, (v, rr), cv', len_eq, pair_is(_, _, _)(hl(Ty::word(w), newest).trans(look_newest(e2, v)), hrr), ((), fits_r), λ u y => hl(u, older(older(older(y)))).trans(look_older(e2, v, older(older(y))).trans(look_older(e1, arg, older(y)).trans(look_older(e, idx, y))))),
+            ),
+        )
+    }
+
+    theorem goes_parse_step_buffer(
+        p: Program, w: Width, rest: List<Ty>,
+        ih: ParseSpec(p, rest),
+        ok: is_cli_tys([Ty::buffer(w), ..rest]) = true, outs: Ways, ret: In<List<Ty>>(outs, runner_back), ts: Scope,
+        ctx: Ctx(ts), i: ℕ, suffix: Text, suf_rest: List<Text>, full_msg: Text,
+        cont: (outs': Ways) → In<List<Ty>>(outs', runner_back) → (ts': Scope) → Ctx(ts') → ParsedArgs(ts', [Ty::buffer(w), ..rest]) → ((u: Ty) → Place(ts, u) → Place(ts', u)) → Code(outs', ts'),
+        e: Env(ts), ws: List<u64>, behind, stack: Text, out, errs: Thing, from, cursor: u64,
+        on_ok: List<u64> → RawArgs([Ty::buffer(w), ..rest]) → Vals(runner_back) → Sort, arg: Text,
+        cv2: CtxVal(ts.push(Ty::word(Width::w64)).push(Ty::buffer(Width::w8)), ctx.push_one().push_one(), push(push(e, BitVec::of_nat(i)), arg), ws, behind, stack, out, errs, from, cursor),
+        arg_eq: arg = arg_at(arguments(from, stack), i),
+        sm_arg: arg.len() < 2 ^ 64, sm_ws: ws.len() < 2 ^ 64,
+        in_args: i + [Ty::buffer(w), ..rest].len() <= arguments(from, stack).len(),
+        low_i: i + [Ty::buffer(w), ..rest].len() <= 65_536,
+        suf_len: [suffix, ..suf_rest].len() = [Ty::buffer(w), ..rest].len(),
+        sm_suf: suffix.len() < 2 ^ 64, suf_r_sm: short_texts(suf_rest) = true, full_sm: full_msg.len() < 2 ^ 64,
+        l_wrong: Linked(write_wrong_arg::native, p), l_err: Linked(write_err::native, p),
+        l8: IfLink(width_eq(Width::w8, w), parse_list_u8::native, p),
+        l16: IfLink(width_eq(Width::w16, w), parse_list_u16::native, p),
+        l32: IfLink(width_eq(Width::w32, w), parse_list_u32::native, p),
+        l64: IfLink(width_eq(Width::w64, w), parse_list_u64::native, p),
+        plinks_rest: ParseLinks(rest, false, p),
+        next: (outs': Ways) → (ret': In<List<Ty>>(outs', runner_back)) → (ts': Scope) → (ctx': Ctx(ts')) → (pargs: ParsedArgs(ts', [Ty::buffer(w), ..rest])) → (lift: (u: Ty) → Place(ts, u) → Place(ts', u)) → (e': Env(ts')) → (ws_f: List<u64>) → (cur_f: u64) → (raw: RawArgs([Ty::buffer(w), ..rest])) → CtxVal(ts', ctx', e', ws_f, behind, stack, out, errs, from, cur_f) → ws_f.len() = ws.len() → read_parsed_args(e', [Ty::buffer(w), ..rest])(pargs) = raw → SlicesFit(ws_f.len(), [Ty::buffer(w), ..rest])(raw) → ((u: Ty) → (y: Place(ts, u)) → look(e', lift(u, y)) = look(e, y)) → ∃ r: Vals(runner_back), Goes(Returns(p), outs', ts', cont(outs', ret', ts', ctx', pargs, lift))(e', leave(outs', runner_back, ret')(r)) ∧ on_ok(ws_f, raw, r),
+    ):
+        {
+            let ts2 := ts.push(Ty::word(Width::w64)).push(Ty::buffer(Width::w8));
+            let ts3 := Table::push_all(parsed_list_tys)(ts2);
+            let ts5 := ts3.push(Ty::word(Width::w8)).push(Ty::bit);
+            let start5: Place(ts5, Ty::word(Width::w64)) := older(older(older(newest)));
+            let count5: Place(ts5, Ty::word(Width::w64)) := older(older(newest));
+            let ok_branch :=
+                emit_parse_args(rest)(Bool::and_true_split(ok).right, outs, ret, ts5, ctx5_ok_of(ts2, ctx.push_one().push_one()), Succ(i), suf_rest, full_msg, λ outs' ret' ts' ctx' rest_args lift =>
+                    cont(outs', ret', ts', ctx', ((lift(Ty::word(Width::w64), start5), lift(Ty::word(Width::w64), count5)), rest_args), λ u y => lift(u, older(older(over(parsed_list_tys)(ts2, u, older(older(y))))))));
+            ∃ r: Vals(runner_back),
+                Goes(Returns(p), outs, ts2, emit_parse_buffer(w, outs, ret, ts, ctx, suffix, full_msg, ok_branch))(push(push(e, BitVec::of_nat(i)), arg), leave(outs, runner_back, ret)(r))
+                    ∧ ParseStepOutcome([Ty::buffer(w), ..rest], ok, arguments(from, stack), i, [suffix, ..suf_rest], full_msg, ws, cursor, out, errs, on_ok, r)
+        }
+    {
+        let idx: u64 := BitVec::of_nat(i);
+        let ts1 := ts.push(Ty::word(Width::w64));
+        let ts2 := ts1.push(Ty::buffer(Width::w8));
+        let ts3 := Table::push_all(parsed_list_tys)(ts2);
+        let ts5 := ts3.push(Ty::word(Width::w8)).push(Ty::bit);
+        let start5: Place(ts5, Ty::word(Width::w64)) := older(older(older(newest)));
+        let count5: Place(ts5, Ty::word(Width::w64)) := older(older(newest));
+        let ok_branch :=
+            emit_parse_args(rest)(Bool::and_true_split(ok).right, outs, ret, ts5, ctx5_ok_of(ts2, ctx.push_one().push_one()), Succ(i), suf_rest, full_msg, λ outs' ret' ts' ctx' rest_args lift =>
+                cont(outs', ret', ts', ctx', ((lift(Ty::word(Width::w64), start5), lift(Ty::word(Width::w64), count5)), rest_args), λ u y => lift(u, older(older(over(parsed_list_tys)(ts2, u, older(older(y))))))));
+        let e1 := push(e, idx);
+        let e2 := push(e1, arg);
+        let pl := parse_list(w, arg, ws, cursor);
+        let pl_vals: Vals(parsed_list_tys) := (pl.status, (pl.ws, (pl.next, (pl.start, (pl.count, ())))));
+        let e3 := push_vals(parsed_list_tys)(ts2, e2, pl_vals);
+        let e4 := push(e3, (0: u8));
+        let e5 := push(e4, true);
+        goes_parse_buffer(
+            p, w, rest, ok, outs, ret, ts, ctx, i, suffix, suf_rest, full_msg, ok_branch, e2, ws, behind, stack, out, errs, from, cursor, arg, on_ok, cv2, look_newest(e1, arg), arg_eq, sm_arg, sm_ws, sm_suf, full_sm, l_wrong, l_err, l8, l16, l32, l64,
+            λ st_zero sm_pl => {
+                have pl_ok := parse_list_ok(w, arg, ws, cursor, sm_ws)(sm_pl.snd.fst, st_zero);
+                have h_sa3: look(e3, older(newest)) = pl.start :=
+                    look_older(_, pl.count, _).trans(look_newest(_, pl.start));
+                have h_ct3: look(e3, newest) = pl.count := look_newest(_, pl.count);
+                ih(
+                    Bool::and_true_split(ok).right, outs, ret, ts5, ctx5_ok_of(ts2, ctx.push_one().push_one()), Succ(i), suf_rest, full_msg, _, e5, pl.ws, behind, stack, out, errs, from, pl.next,
+                    λ ws_f rr r0 => on_ok(ws_f, ((pl.start, pl.count), rr), r0),
+                    ctx_val_buf_ok(ts2, ctx.push_one().push_one(), e2, ws, behind, stack, out, errs, from, cursor, pl, cv2, sm_pl),
+                    add_succ_shift(i, rest.len(), arguments(from, stack).len(), in_args),
+                    add_succ_shift(i, rest.len(), 65_536, low_i),
+                    succ_eq_cancel(suf_rest.len(), rest.len(), suf_len),
+                    suf_r_sm, full_sm, plinks_rest,
+                    λ outs' ret' ts' ctx' rest_args lift e' ws_f cur_f rr cv' len_eq hrr fits_r hl => {
+                        have fit_me: pl.start.to_nat() + pl.count.to_nat() <= items_in(w, ws_f.len()) :=
+                            eq_subst_l(λ (n: ℕ) => pl.start.to_nat() + pl.count.to_nat() <= items_in(w, n), len_eq, pl_ok.right.left);
+                        have h_sa': look(e', lift(Ty::word(Width::w64), start5)) = pl.start :=
+                            hl(Ty::word(Width::w64), start5).trans(look_older(e4, true, older(older(newest))).trans(look_older(e3, (0: u8), older(newest)).trans(h_sa3)));
+                        have h_ct': look(e', lift(Ty::word(Width::w64), count5)) = pl.count :=
+                            hl(Ty::word(Width::w64), count5).trans(look_older(e4, true, older(newest)).trans(look_older(e3, (0: u8), newest).trans(h_ct3)));
+                        next(outs', ret', ts', ctx', ((lift(Ty::word(Width::w64), start5), lift(Ty::word(Width::w64), count5)), rest_args), λ u y => lift(u, older(older(over(parsed_list_tys)(ts2, u, older(older(y)))))), e', ws_f, cur_f, ((pl.start, pl.count), rr), cv', len_eq.trans(pl_ok.left), pair_is(_, _, _)(pair_is(_, _, _)(h_sa', h_ct'), hrr), (fit_me, fits_r), λ u y => hl(u, older(older(over(parsed_list_tys)(ts2, u, older(older(y)))))).trans(look_older(e4, true, older(over(parsed_list_tys)(ts2, u, older(older(y))))).trans(look_older(e3, (0: u8), over(parsed_list_tys)(ts2, u, older(older(y)))).trans(look_over(parsed_list_tys)(ts2, u, older(older(y)), e2, pl_vals).trans(look_older(e1, arg, older(y)).trans(look_older(e, idx, y)))))))
+                    },
+                )
+            },
+        )
+    }
+
+    theorem goes_parse_args(p: Program, ps: List<Ty>): ParseSpec(p, ps) {
+        match ps {
+            [] => λ _ outs ret ts ctx _ _ _ cont e ws _ _ _ _ _ cursor _ cv _ _ _ _ _ _ next =>
+                next(outs, ret, ts, ctx, (), λ _ y => y, e, ws, cursor, (), cv, Refl(), Refl(), (), λ _ _ => Refl()),
+            [t, ..rest] with (ih) => λ ok outs ret ts ctx i suffixes full_msg cont e ws behind stack out errs from cursor on_ok cv in_args low_i suf_len suf_sm full_sm plinks next => {
+                match suffixes generalizing (suf_len, suf_sm) {
+                    [] => match (by omega: False) {},
+                    [suffix, ..suf_rest] => {
+                        have suf_sp := Bool::and_true_split(suf_sm);
+                        have sm_suf: suffix.len() < 2 ^ 64 := short_text_small(suffix, suf_sp.left);
+                        have sm_stack: stack.len() < 2 ^ 64 :=
+                            eq_subst_r(λ (s: Text) => s.len() < 2 ^ 64, cv.v_stack, small_look(e, cv.small, ctx.stack));
+                        have sm_ws: ws.len() < 2 ^ 64 :=
+                            eq_subst_r(λ (s: List<u64>) => s.len() < 2 ^ 64, cv.v_ws, small_look(e, cv.small, ctx.ws));
+                        let idx: u64 := BitVec::of_nat(i);
+                        let ts1 := ts.push(Ty::word(Width::w64));
+                        let e1 := push(e, idx);
+                        have cv1 := cv.step(idx, ());
+                        let arg := arg_get(from, stack, idx);
+                        have arg_eq: arg = arg_at(arguments(from, stack), i) :=
+                            arg_at_eq(from, stack, i, lt_two_pow_64_of_add_le(i, [t, ..rest].len(), low_i), lt_of_add_succ_le(i, rest.len(), arguments(from, stack).len(), in_args));
+                        have get_ret0: Returns(p)(arg_get::native.routine, (from, (stack, (idx, ()))), Inl((arg, ()))) :=
+                            Native::runs(arg_get::native, p, plinks.arg_get)(from, ((), ()), stack, (sm_stack, ()), idx, ((), ()));
+                        have eq_get: read(arg_get::native.routine.params, e1)((ctx.push_one().from, (ctx.push_one().stack, (newest, ())))) = (from, (stack, (idx, ()))) :=
+                            pair3_eq(cv1.v_from, cv1.v_stack, look_newest(e, idx));
+                        have get_ret: Returns(p)(arg_get::native.routine, read(arg_get::native.routine.params, e1)((ctx.push_one().from, (ctx.push_one().stack, (newest, ())))), Inl((arg, ()))) :=
+                            eq_subst_l(λ args => Returns(p)(arg_get::native.routine, args, Inl((arg, ()))), eq_get, get_ret0);
+                        have sm_arg: arg.len() < 2 ^ 64 :=
+                            small_returns(p)(arg_get::native.routine, _, Inl((arg, ())), ((), (sm_stack, ((), ()))), get_ret0).fst;
+                        let ts2 := ts1.push(Ty::buffer(Width::w8));
+                        let e2 := push(e1, arg);
+                        have cv2: CtxVal(ts2, ctx.push_one().push_one(), e2, ws, behind, stack, out, errs, from, cursor) :=
+                            cv1.step(arg, sm_arg);
+                        have plinks_rest: ParseLinks(rest, false, p) := parse_links_tail(t, rest, p, plinks);
+                        let wrap := λ (code2: Code(outs, ts2)) (r: Vals(runner_back)) (go2: Goes(Returns(p), outs, ts2, code2)(e2, leave(outs, runner_back, ret)(r))) =>
+                            ((), goes_call1(p, outs, ts1, [Ty::buffer(Width::w8)], arg_get::native.routine, Refl(), (ctx.push_one().from, (ctx.push_one().stack, (newest, ()))), code2, e1, (arg, ()), leave(outs, runner_back, ret)(r), get_ret, go2));
+                        match t generalizing (ok, cont, on_ok, plinks, plinks_rest, next, in_args, low_i, suf_len) {
+                            bit => {
+                                let ⟨r, ⟨g2, po⟩⟩ :=
+                                    goes_parse_step_bit(p, rest, ih, ok, outs, ret, ts, ctx, i, suffix, suf_rest, full_msg, cont, e, ws, behind, stack, out, errs, from, cursor, on_ok, arg, cv2, arg_eq, sm_arg, in_args, low_i, suf_len, sm_suf, suf_sp.right, full_sm, plinks.wrong_arg, plinks.bit, plinks_rest, next);
+                                ⟨r, wrap(_, r, g2), po⟩
+                            },
+                            word(w) => {
+                                let ⟨r, ⟨g2, po⟩⟩ :=
+                                    goes_parse_step_word(p, w, rest, ih, ok, outs, ret, ts, ctx, i, suffix, suf_rest, full_msg, cont, e, ws, behind, stack, out, errs, from, cursor, on_ok, arg, cv2, arg_eq, sm_arg, in_args, low_i, suf_len, sm_suf, suf_sp.right, full_sm, plinks.wrong_arg, if_link_or_l(width_eq(Width::w8, w), has_word(Width::w8, rest), parse_u8::native, p, plinks.u8), if_link_or_l(width_eq(Width::w16, w), has_word(Width::w16, rest), parse_u16::native, p, plinks.u16), if_link_or_l(width_eq(Width::w32, w), has_word(Width::w32, rest), parse_u32::native, p, plinks.u32), if_link_or_l(width_eq(Width::w64, w), has_word(Width::w64, rest), parse_u64::native, p, plinks.u64), plinks_rest, next);
+                                ⟨r, wrap(_, r, g2), po⟩
+                            },
+                            buffer(w) => {
+                                let ⟨r, ⟨g2, po⟩⟩ :=
+                                    goes_parse_step_buffer(p, w, rest, ih, ok, outs, ret, ts, ctx, i, suffix, suf_rest, full_msg, cont, e, ws, behind, stack, out, errs, from, cursor, on_ok, arg, cv2, arg_eq, sm_arg, sm_ws, in_args, low_i, suf_len, sm_suf, suf_sp.right, full_sm, plinks.wrong_arg, plinks.err, if_link_or_l(width_eq(Width::w8, w), has_buffer(Width::w8, rest), parse_list_u8::native, p, plinks.list8), if_link_or_l(width_eq(Width::w16, w), has_buffer(Width::w16, rest), parse_list_u16::native, p, plinks.list16), if_link_or_l(width_eq(Width::w32, w), has_buffer(Width::w32, rest), parse_list_u32::native, p, plinks.list32), if_link_or_l(width_eq(Width::w64, w), has_buffer(Width::w64, rest), parse_list_u64::native, p, plinks.list64), plinks_rest, next);
+                                ⟨r, wrap(_, r, g2), po⟩
+                            },
+                            _ => false_elim(impossible_ft(Bool::and_true_split(ok).left)),
+                        }
+                    },
+                }
+            },
+        }
+    }
+
+    // ## Top-level runner routine, specification, and end-to-end `Standalone::Keeps` proof
+
+    fn cli_ps_of(
+        params: List<Ty>,
+        ways: Ways,
+        spec: RunnerSpec,
+        ok: spec_ok(params, ways, spec) = true,
+    ) → is_cli_tys(params) = true {
+        Bool::and_true_split(Bool::and_true_split(Bool::and_true_split(Bool::and_true_split(Bool::and_true_split(Bool::and_true_split(Bool::and_true_split(ok).left).left).left).left).left).left).left
+    }
+
+    fn runner_ts4 → Scope {
+        Table::of_list(runner_params).push(Ty::word(Width::w64)).push(Ty::word(Width::w64)).push(Ty::word(Width::w64)).push(Ty::bit)
+    }
+
+    fn runner_ok_branch(
+        target: Routine,
+        guard_name: Option<ℕ>,
+        spec: RunnerSpec,
+        ok: spec_ok(target.params, target.ways, spec) = true,
+    ) → Code(runner_outs, runner_ts4) {
+        let cli_ps := cli_ps_of(target.params, target.ways, spec, ok);
+        let ts0 := Table::of_list(runner_params);
+        let ws0: Place(ts0, Ty::buffer(Width::w64)) := older(older(older(older(newest))));
+        let beh0: Place(ts0, Ty::buffer(Width::w8)) := older(older(older(newest)));
+        let stk0: Place(ts0, Ty::buffer(Width::w8)) := older(older(newest));
+        let out0: Place(ts0, Ty::thing(Lent::output)) := older(newest);
+        let err0: Place(ts0, Ty::thing(Lent::errors)) := newest;
+        let ret0: In<List<Ty>>(runner_outs, runner_back) := In::here([], runner_back);
+        let ts_ok := runner_ts4.push(Ty::word(Width::w64));
+        let ctx_ok :=
+            Ctx::mk(older(older(older(older(older(ws0))))), older(older(older(older(older(beh0))))), older(older(older(older(older(stk0))))), older(older(older(older(older(out0))))), older(older(older(older(older(err0))))), older(older(older(older(newest)))), newest);
+        Code::set(
+            runner_outs,
+            runner_ts4,
+            Op::word(Width::w64, 0),
+            (),
+            emit_parse_args(target.params)(
+                cli_ps,
+                runner_outs,
+                ret0,
+                ts_ok,
+                ctx_ok,
+                0,
+                spec.arg_suffixes,
+                spec.buf_full_msg,
+                λ outs' ret' ts' ctx' pargs _ =>
+                    emit_materialize(target.params)(
+                        cli_ps,
+                        outs',
+                        ts',
+                        ctx',
+                        pargs,
+                        λ ts'' ctx'' xs _ =>
+                            emit_guard_and_call(outs', ret', ts'', ctx''.behind, ctx''.out, ctx''.errs, target, guard_name, spec, xs),
+                    ),
+            ),
+        )
+    }
+
+    fn runner_bad_branch(spec: RunnerSpec) → Code(runner_outs, runner_ts4) {
+        let ts0 := Table::of_list(runner_params);
+        let stk0: Place(ts0, Ty::buffer(Width::w8)) := older(older(newest));
+        let out0: Place(ts0, Ty::thing(Lent::output)) := older(newest);
+        let err0: Place(ts0, Ty::thing(Lent::errors)) := newest;
+        let ret0: In<List<Ty>>(runner_outs, runner_back) := In::here([], runner_back);
+        let ts_bad := runner_ts4.push(Ty::buffer(Width::w8));
+        Code::set(
+            runner_outs,
+            runner_ts4,
+            Op::data(Width::w8, spec.count_prefix),
+            (),
+            call1(
+                runner_outs,
+                ts_bad,
+                [Ty::thing(Lent::errors)],
+                write_wrong_count::native.routine,
+                Refl(),
+                (older(older(older(older(newest)))), (older(older(older(older(older(stk0))))), (older(older(older(older(older(err0))))), (newest, ())))),
+                exit_with(runner_outs, ret0, ts_bad.push(Ty::thing(Lent::errors)), 1, older(older(older(older(older(older(out0)))))), newest),
+            ),
+        )
+    }
+
+    fn runner_code(
+        target: Routine,
+        guard_name: Option<ℕ>,
+        spec: RunnerSpec,
+        ok: spec_ok(target.params, target.ways, spec) = true,
+    ) → Code(runner_outs, Table::of_list(runner_params)) {
+        let ts0 := Table::of_list(runner_params);
+        let beh0: Place(ts0, Ty::buffer(Width::w8)) := older(older(older(newest)));
+        let stk0: Place(ts0, Ty::buffer(Width::w8)) := older(older(newest));
+        let ts1 := ts0.push(Ty::word(Width::w64));
+        let ts2 := ts1.push(Ty::word(Width::w64));
+        let ts3 := ts2.push(Ty::word(Width::w64));
+        call1(
+            runner_outs,
+            ts0,
+            [Ty::word(Width::w64)],
+            Native::stack_from::native.routine,
+            Refl(),
+            (beh0, ()),
+            call1(
+                runner_outs,
+                ts1,
+                [Ty::word(Width::w64)],
+                arg_count::native.routine,
+                Refl(),
+                (older(stk0), ()),
+                Code::set(
+                    runner_outs,
+                    ts2,
+                    Op::word(Width::w64, BitVec::of_nat(target.params.len())),
+                    (),
+                    Code::set(
+                        runner_outs,
+                        ts3,
+                        Op::compare(Native::Compare::equal, Width::w64),
+                        (older(newest), (newest, ())),
+                        Code::branch(runner_outs, runner_ts4, newest, runner_ok_branch(target, guard_name, spec, ok), runner_bad_branch(spec)),
+                    ),
+                ),
+            ),
+        )
+    }
+
+    fn runner_part(
+        name: ℕ,
+        target: Routine,
+        guard_name: Option<ℕ>,
+        spec: RunnerSpec,
+        ok: spec_ok(target.params, target.ways, spec) = true,
+    ) → Part {
+        Part::mk(runner_routine(name), runner_code(target, guard_name, spec, ok))
+    }
+
+    // End-to-end behavioral promise for `heather run <fn> <args...>`.
+    fn runner_promise(
+        { A: Sort },
+        { f: A },
+        n: NativeCode(A, f),
+        g: GuardCode(A, f, n),
+        spec: RunnerSpec,
+        ok: spec_ok(n.routine.params, n.routine.ways, spec) = true,
+        words: List<Text>,
+        o: World,
+        r: Vals(runner_back),
+    ) → Sort {
+        let cli_ps := cli_ps_of(n.routine.params, n.routine.ways, spec, ok);
+        let args := Arguments::rest(words);
+        let out := Output::mk(o.thing(About::output));
+        let errs := Errors::mk(o.thing(About::errors));
+        if args.len() = n.routine.params.len() {
+            match eval_parse(n.routine.params, cli_ps, args, spec.arg_suffixes) {
+                bad_arg(a, s) => r = (1, (out.thing, (write_wrong_arg(errs, a, s).thing, ()))),
+                buf_full => r = (1, (out.thing, (write_err(errs, spec.buf_full_msg).thing, ()))),
+                parsed(vs) => GuardOutcome(n, g, spec, vs, out, Native::zero_room, errs, r),
+            }
+        } else {
+            ∃ from: u64, ∃ stack: Text, Arguments::words(from, stack) = words ∧ r = (1, (out.thing, (write_wrong_count(from, stack, errs, spec.count_prefix).thing, ())))
+        }
+    }
+
+    theorem runner_keeps(
+        { A: Sort }, { f: A }, n: NativeCode(A, f), g: GuardCode(A, f, n), parts: List<Part>, code: Compiled, name: ℕ,
+        stack_mode: StackMode, guard_name: Option<ℕ>, spec: RunnerSpec,
+        ok: spec_ok(n.routine.params, n.routine.ways, spec) = true,
+        found: program_of(parts)(runner_routine(name)) = Some(runner_code(n.routine, guard_name, spec, ok)),
+        there: IsPart(parts, runner_routine(name)),
+        links: RunnerLinks(A, f, n, g, guard_name, spec, program_of(parts)),
+    ):
+        Standalone::mk(parts, code, name, runner_room, runner_lent, true, stack_mode).Keeps(runner_promise(n, g, spec, ok))
+    {
+        let p := program_of(parts);
+        let cli_ps := cli_ps_of(n.routine.params, n.routine.ways, spec, ok);
+        have s7 := Bool::and_true_split(ok);
+        have s6 := Bool::and_true_split(s7.left);
+        have s5 := Bool::and_true_split(s6.left);
+        have s4 := Bool::and_true_split(s5.left);
+        have s3 := Bool::and_true_split(s4.left);
+        have s2 := Bool::and_true_split(s3.left);
+        have s1 := Bool::and_true_split(s2.left);
+        have suf_len: spec.arg_suffixes.len() = n.routine.params.len() := same_sound(s1.right);
+        have low_ps: n.routine.params.len() <= 65_536 := le_of_leb(s2.right);
+        have sm_pref: spec.count_prefix.len() < 2 ^ 64 := short_text_small(spec.count_prefix, s3.right);
+        have sm_full: spec.buf_full_msg.len() < 2 ^ 64 := short_text_small(spec.buf_full_msg, s5.right);
+        have sm_gmsg: spec.guard_msg.len() < 2 ^ 64 := short_text_small(spec.guard_msg, s6.right);
+        have wok: ways_spec_ok(spec.ways, n.routine.ways) = true := s7.right;
+        Standalone::Keeps::mk(there, λ o words m => {
+            let ov := o.thing(About::output);
+            let ev := o.thing(About::errors);
+            let given: Vals(runner_params) := main_given(runner_room, runner_lent, m, o);
+            let e0 := start(runner_params, given);
+            have sm_xs: m.xs.len() < 2 ^ 64 := eq_subst_l(λ (k: ℕ) => k < 2 ^ 64, m.long, by omega);
+            have sm_sec: m.second.len() < 2 ^ 64 := Native::second_small(m.second, m.second_long);
+            have sm_given: small_all(runner_params)(given) := (sm_xs, (sm_sec, (m.few, ((), ((), ())))));
+            have sm0: Small(e0) := small_start(runner_params, given, sm_given);
+            have h_ws0: look(e0, older(older(older(older(newest))))) = m.xs :=
+                look_older(_, ev, _).trans(look_older(_, ov, _).trans(look_older(_, m.stack, _).trans(look_older(_, m.second, _).trans(look_newest(no_values, m.xs)))));
+            have h_beh0: look(e0, older(older(older(newest)))) = m.second :=
+                look_older(_, ev, _).trans(look_older(_, ov, _).trans(look_older(_, m.stack, _).trans(look_newest(_, m.second))));
+            have h_stk0: look(e0, older(older(newest))) = m.stack :=
+                look_older(_, ev, _).trans(look_older(_, ov, _).trans(look_newest(_, m.stack)));
+            have h_out0: look(e0, older(newest)) = ov := look_older(_, ev, _).trans(look_newest(_, ov));
+            have h_err0: look(e0, newest) = ev := look_newest(_, ev);
+            have from_eq: Native::stack_from(m.second) = m.from := m.kept(Refl());
+            have page_eq: out_init(m.second) = Native::zero_room :=
+                Native::out_page_is(m.second, m.second_long, m.blank);
+            have args_eq: arguments(m.from, m.stack) = Arguments::rest(words) :=
+                Arguments::rest_words(m.from, m.stack).symm.trans(cong_fn(Arguments::rest, m.has));
+            let sf_val := Native::stack_from(m.second);
+            have sf_ret0 := Native::runs(Native::stack_from::native, p, links.stack_from)(m.second, (sm_sec, ()));
+            have sf_ret :=
+                eq_subst_l(λ a => Returns(p)(Native::stack_from::native.routine, a, Inl((sf_val, ()))), cong_fn(λ (s: Text) => (s, ()), h_beh0), sf_ret0);
+            let ts1 := Table::of_list(runner_params).push(Ty::word(Width::w64));
+            let e1 := push(e0, sf_val);
+            have sm1: Small(e1) := small_push(e0, sf_val, sm0, ());
+            let cnt := arg_count(m.stack);
+            have cnt_ret0 := Native::runs(arg_count::native, p, links.arg_count)(m.stack, (m.few, ()));
+            have cnt_ret :=
+                eq_subst_l(λ a => Returns(p)(arg_count::native.routine, a, Inl((cnt, ()))), cong_fn(λ (s: Text) => (s, ()), look_older(e0, sf_val, _).trans(h_stk0)), cnt_ret0);
+            let ts2 := ts1.push(Ty::word(Width::w64));
+            let e2 := push(e1, cnt);
+            let exp: u64 := BitVec::of_nat(n.routine.params.len());
+            let ts3 := ts2.push(Ty::word(Width::w64));
+            let e3 := push(e2, exp);
+            let eq_cnt: Bool := cnt.eq_bit(exp);
+            let ts4 := ts3.push(Ty::bit);
+            have cmp_eq: compare_of(Native::Compare::equal, look(e3, older(newest)), look(e3, newest)) = eq_cnt :=
+                cong_args(λ (a, b: u64) => a.eq_bit(b), look_older(e2, exp, newest).trans(look_newest(e1, cnt)), look_newest(e2, exp));
+            have cnt_nat: cnt.to_nat() = Arguments::rest(words).len() :=
+                Arguments::counted(m.from, m.stack).trans(cong_fn(List::len, args_eq));
+            have sm_plen: n.routine.params.len() < 2 ^ 64 := lt_two_pow_64_of_le_65536(n.routine.params.len(), low_ps);
+            have exp_nat: exp.to_nat() = n.routine.params.len() :=
+                BitVec::to_nat_of_nat(64, n.routine.params.len(), sm_plen);
+            let ok_branch := runner_ok_branch(n.routine, guard_name, spec, ok);
+            let bad_branch := runner_bad_branch(spec);
+            let entry_branch := Code::branch(runner_outs, runner_ts4, newest, ok_branch, bad_branch);
+            let finish_entry := λ (b: Bool) (cmp_b: compare_of(Native::Compare::equal, look(e3, older(newest)), look(e3, newest)) = b) (r: Vals(runner_back)) (go4: Goes(Returns(p), runner_outs, runner_ts4, entry_branch)(push(e3, b), Inl(r))) =>
+                returns_right(
+                    p,
+                    runner_routine(name),
+                    runner_code(n.routine, guard_name, spec, ok),
+                    found,
+                    given,
+                    Inl(r),
+                    goes_call1(p, runner_outs, Table::of_list(runner_params), [Ty::word(Width::w64)], Native::stack_from::native.routine, Refl(), _, _, e0, (sf_val, ()), Inl(r), sf_ret, goes_call1(p, runner_outs, ts1, [Ty::word(Width::w64)], arg_count::native.routine, Refl(), _, _, e1, (cnt, ()), Inl(r), cnt_ret, ((), ((), eq_subst_l(λ (b_: Bool) => Goes(Returns(p), runner_outs, runner_ts4, entry_branch)(push(e3, b_), Inl(r)), cmp_b, go4))))),
+                );
+            match bc: eq_cnt generalizing (cmp_eq) {
+                true => {
+                    let e4 := push(e3, true);
+                    have sm4: Small(e4) :=
+                        small_push(e3, true, small_push(e2, exp, small_push(e1, cnt, sm1, ()), ()), ());
+                    have len_eq: Arguments::rest(words).len() = n.routine.params.len() := {
+                        have bv_eq := u64_eq_bit_iff(cnt, exp).left(bc);
+                        have n_eq := cong_fn(λ (x: u64) => x.to_nat(), bv_eq);
+                        cnt_nat.symm.trans(n_eq.trans(exp_nat))
+                    };
+                    have len_args: arguments(m.from, m.stack).len() = n.routine.params.len() :=
+                        cong_fn(List::len, args_eq).trans(len_eq);
+                    let ts_ok := ts4.push(Ty::word(Width::w64));
+                    let e_ok := push(e4, (0: u64));
+                    have sm_ok: Small(e_ok) := small_push(e4, (0: u64), sm4, ());
+                    have cv_ok: CtxVal(ts_ok, _, e_ok, m.xs, m.second, m.stack, ov, ev, m.from, 0) :=
+                        CtxVal::mk(
+                            sm_ok,
+                            look_older(e4, (0: u64), _).trans(look_older(e3, true, _).trans(look_older(e2, exp, _).trans(look_older(e1, cnt, _).trans(look_older(e0, sf_val, _).trans(h_ws0))))),
+                            look_older(e4, (0: u64), _).trans(look_older(e3, true, _).trans(look_older(e2, exp, _).trans(look_older(e1, cnt, _).trans(look_older(e0, sf_val, _).trans(h_beh0))))),
+                            look_older(e4, (0: u64), _).trans(look_older(e3, true, _).trans(look_older(e2, exp, _).trans(look_older(e1, cnt, _).trans(look_older(e0, sf_val, _).trans(h_stk0))))),
+                            look_older(e4, (0: u64), _).trans(look_older(e3, true, _).trans(look_older(e2, exp, _).trans(look_older(e1, cnt, _).trans(look_older(e0, sf_val, _).trans(h_out0))))),
+                            look_older(e4, (0: u64), _).trans(look_older(e3, true, _).trans(look_older(e2, exp, _).trans(look_older(e1, cnt, _).trans(look_older(e0, sf_val, _).trans(h_err0))))),
+                            look_older(e4, (0: u64), _).trans(look_older(e3, true, _).trans(look_older(e2, exp, _).trans(look_older(e1, cnt, _).trans(look_newest(e0, sf_val).trans(from_eq))))),
+                            look_newest(e4, (0: u64)),
+                        );
+                    have pl_no_err: ParseLinks(n.routine.params, false, p) :=
+                        ParseLinks::mk(links.parse.arg_get, links.parse.wrong_arg, eq_subst_l(λ (b: Bool) => IfLink(b, write_err::native, p), or_false_eq(has_any_buffer(n.routine.params)), if_link_or_l(has_any_buffer(n.routine.params), guard_name.is_some(), write_err::native, p, links.parse.err)), links.parse.bit, links.parse.u8, links.parse.u16, links.parse.u32, links.parse.u64, links.parse.list8, links.parse.list16, links.parse.list32, links.parse.list64);
+                    have lerr_g: IfLink(guard_name.is_some(), write_err::native, p) :=
+                        if_link_or_r(has_any_buffer(n.routine.params), guard_name.is_some(), write_err::native, p, links.parse.err);
+                    let ⟨r, ⟨g_parse, po⟩⟩ := goes_parse_args(p, n.routine.params)(
+                        cli_ps,
+                        runner_outs,
+                        In::here([], runner_back),
+                        ts_ok,
+                        _,
+                        0,
+                        spec.arg_suffixes,
+                        spec.buf_full_msg,
+                        _,
+                        e_ok,
+                        m.xs,
+                        m.second,
+                        m.stack,
+                        ov,
+                        ev,
+                        m.from,
+                        0,
+                        λ ws_f raw r0 => GuardOutcome(n, g, spec, eval_materialize(ws_f, n.routine.params)(cli_ps, raw), Output::mk(ov), Native::zero_room, Errors::mk(ev), r0),
+                        cv_ok,
+                        by omega,
+                        by omega,
+                        suf_len,
+                        s4.right,
+                        sm_full,
+                        pl_no_err,
+                        λ outs' ret' ts' ctx' pargs _ e' ws_f cur_f raw cv' _ hraw fits _ => {
+                            let vs := eval_materialize(ws_f, n.routine.params)(cli_ps, raw);
+                            goes_materialize(p, n.routine.params)(
+                                cli_ps,
+                                outs',
+                                ret',
+                                ts',
+                                ctx',
+                                pargs,
+                                _,
+                                e',
+                                ws_f,
+                                m.second,
+                                m.stack,
+                                ov,
+                                ev,
+                                m.from,
+                                cur_f,
+                                raw,
+                                λ r0 => GuardOutcome(n, g, spec, vs, Output::mk(ov), Native::zero_room, Errors::mk(ev), r0),
+                                cv',
+                                hraw,
+                                fits,
+                                λ ts'' ctx'' xs _ e'' cv'' hxs _ => {
+                                    let ⟨r0, ⟨go_g, go_out⟩⟩ :=
+                                        goes_guard_and_call(p, outs', ret', ts'', ctx''.behind, ctx''.out, ctx''.errs, n, g, guard_name, spec, xs, e'', m.second, ov, ev, vs, cv''.small, wok, sm_gmsg, cv''.v_behind, cv''.v_out, cv''.v_errs, hxs, links.target, links.guard, links.checked, lerr_g, links.format);
+                                    ⟨r0, go_g, eq_subst_r(λ pg => GuardOutcome(n, g, spec, vs, Output::mk(ov), pg, Errors::mk(ev), r0), page_eq, go_out)⟩
+                                },
+                            )
+                        },
+                    );
+                    have br_go: Goes(Returns(p), runner_outs, runner_ts4, entry_branch)(e4, Inl(r)) :=
+                        eq_subst_l(λ (b: Bool) => Taken(b, Goes(Returns(p), runner_outs, runner_ts4, ok_branch)(e4, Inl(r)), Goes(Returns(p), runner_outs, runner_ts4, bad_branch)(e4, Inl(r))), look_newest(e3, true), ((), g_parse));
+                    have prom: runner_promise(n, g, spec, ok, words, o, r) := {
+                        rw(runner_promise);
+                        if eq_: Arguments::rest(words).len() = n.routine.params.len() {
+                            rw(eval_parse, -args_eq, -m.zeros);
+                            match eval_parse_from(n.routine.params)(cli_ps, arguments(m.from, m.stack), 0, spec.arg_suffixes, m.xs, 0) generalizing (po) {
+                                raw_bad(_, _) => po,
+                                raw_full => po,
+                                raw_ok(_, _) => po,
+                            }
+                        } else {
+                            false_elim(eq_(len_eq))
+                        }
+                    };
+                    ⟨r, finish_entry(true, cmp_eq, r, br_go), prom⟩
+                },
+                false => {
+                    let e4 := push(e3, false);
+                    have len_ne: Arguments::rest(words).len() = n.routine.params.len() → False := λ eq_l => {
+                        have bv_eq: cnt = exp := BitVec::to_nat_inj(cnt_nat.trans(eq_l).trans(exp_nat.symm));
+                        impossible_ft(bc.symm.trans(u64_eq_bit_iff(cnt, exp).right(bv_eq)))
+                    };
+                    let er' := write_wrong_count(m.from, m.stack, Errors::mk(ev), spec.count_prefix);
+                    let r: Vals(runner_back) := (1, (ov, (er'.thing, ())));
+                    let ts_bad := ts4.push(Ty::buffer(Width::w8));
+                    let e_bad := push(e4, spec.count_prefix);
+                    have wc_ret0 :=
+                        Native::runs(write_wrong_count::native, p, links.wrong_count)(m.from, ((), ()), m.stack, (m.few, ()), Errors::mk(ev), ((), ()), spec.count_prefix, (sm_pref, ()));
+                    have eq_wc: read(write_wrong_count::native.routine.params, e_bad)((older(older(older(older(newest)))), (older(older(older(older(older(older(older(newest))))))), (older(older(older(older(older(newest))))), (newest, ()))))) = (m.from, (m.stack, (ev, (spec.count_prefix, ())))) :=
+                        pair4_eq(look_older(e4, spec.count_prefix, _).trans(look_older(e3, false, _).trans(look_older(e2, exp, _).trans(look_older(e1, cnt, _).trans(look_newest(e0, sf_val).trans(from_eq))))), look_older(e4, spec.count_prefix, _).trans(look_older(e3, false, _).trans(look_older(e2, exp, _).trans(look_older(e1, cnt, _).trans(look_older(e0, sf_val, _).trans(h_stk0))))), look_older(e4, spec.count_prefix, _).trans(look_older(e3, false, _).trans(look_older(e2, exp, _).trans(look_older(e1, cnt, _).trans(look_older(e0, sf_val, _).trans(h_err0))))), look_newest(e4, spec.count_prefix));
+                    have wc_ret :=
+                        eq_subst_l(λ a => Returns(p)(write_wrong_count::native.routine, a, Inl((er'.thing, ()))), eq_wc, wc_ret0);
+                    have bad_go :=
+                        (sm_pref, goes_call1(p, runner_outs, ts_bad, [Ty::thing(Lent::errors)], write_wrong_count::native.routine, Refl(), _, _, e_bad, (er'.thing, ()), Inl(r), wc_ret, goes_exit_with(p, runner_outs, In::here([], runner_back), _, 1, _, newest, push(e_bad, er'.thing), ov, er'.thing, look_older(e_bad, er'.thing, _).trans(look_older(e4, spec.count_prefix, _).trans(look_older(e3, false, _).trans(look_older(e2, exp, _).trans(look_older(e1, cnt, _).trans(look_older(e0, sf_val, _).trans(h_out0)))))), look_newest(e_bad, er'.thing))));
+                    have br_go: Goes(Returns(p), runner_outs, runner_ts4, entry_branch)(e4, Inl(r)) :=
+                        eq_subst_l(λ (b: Bool) => Taken(b, Goes(Returns(p), runner_outs, runner_ts4, ok_branch)(e4, Inl(r)), Goes(Returns(p), runner_outs, runner_ts4, bad_branch)(e4, Inl(r))), look_newest(e3, false), bad_go);
+                    have prom: runner_promise(n, g, spec, ok, words, o, r) := {
+                        rw(runner_promise);
+                        if eq_: Arguments::rest(words).len() = n.routine.params.len() {
+                            false_elim(len_ne(eq_))
+                        } else {
+                            ⟨m.from, ⟨m.stack, m.has, Refl()⟩⟩
+                        }
+                    };
+                    ⟨r, finish_entry(false, cmp_eq, r, br_go), prom⟩
+                },
+            }
+        })
+    }
+}

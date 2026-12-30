@@ -243,7 +243,7 @@ pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_
         .chain(options.note.then_some(NOTE))
         .collect();
     let wanted = format!("program {keep_proof} {:?} {} {} {}", options.stack, options.pie, options.note, options.want_contract);
-    let [file, contract, proof] = once(workspace, exports, &wanted, |choice| Questions::new(roots, exports, &[], keep_proof, &modules, None, choice),
+    let [file, contract, proof] = once(workspace, exports, &wanted, |choice| Questions::new(roots, exports, &[], keep_proof, &modules, None, choice, false),
         |questions| anew(workspace, main, questions, blocks, options).map(|made| [made.file, made.contract.into(), made.proof.into()]))?;
     let odd = |_| "what the cache has of this program isn't text".to_owned();
     Ok(Program { file, contract: String::from_utf8(contract).map_err(odd)?, proof: String::from_utf8(proof).map_err(odd)? })
@@ -452,7 +452,7 @@ impl Questions {
         self.learn(&trial, last);
         let calls = code.callees(&mut trial, last, NEEDS).ok_or_else(|| refuse("the reader's answer isn't code"))?;
         let number = trial.body(last).and_then(number);
-        let main = Compiled { name: "main", before, after: String::new(), path, signature, params: vec![], ways: vec![], number, remarks: vec![], calls, guard: None, separate: None, answer: Answer::default() };
+        let main = Compiled { name: "main", before, after: String::new(), path, signature, params: vec![], ways: vec![], number, remarks: vec![], is_on: false, calls, direct_needs: vec![], guard: None, separate: None, answer: Answer::default() };
         Ok((main, shape))
     }
 }

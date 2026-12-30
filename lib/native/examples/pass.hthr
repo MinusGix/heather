@@ -73,6 +73,10 @@ namespace Native {
     // and it may take a tenth of the steps.
     theorem pass_ok: pass_program.ok() { Eq::trans(Refl(), Refl()) }
 
+    theorem pass_no_rec: no_recursion(pass_program.code, pass_program.parts, pass_program.routine()) {
+        Eq::trans(Refl(), Refl())
+    }
+
     fn input_of(o: World) → Unread { Unread { thing: o.thing(About::input) } }
 
     fn output_of(o: World) → Output { Output { thing: o.thing(About::output) } }
@@ -105,6 +109,6 @@ namespace Native {
         { calls: History }, { u: ℕ },
         did: started.Did(calls, u),
     ): started.Next(World::Planned(pass_program.plan(pass_main, command.words())), calls, u) {
-        pass_program.on_machine(Standalone::in_one_right(_, _, _, _, _, _, _), pass_main, pass_right, pass_ok, started, did)
+        pass_program.runs_with_true(pass_no_rec, pass_program.on_machine(Standalone::in_one_right(_, _, _, _, _, _, _), pass_main, pass_right, pass_ok, started, did))
     }
 }

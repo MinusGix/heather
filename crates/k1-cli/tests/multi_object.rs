@@ -453,7 +453,8 @@ fn extern_with_header_rust_contract_and_note() {
         let tag = format!("R_X86_64_{kind}");
         let n = relocs.split_whitespace().filter(|field| *field == tag).count();
         assert!(n > 0, "expected {tag} in:\n{relocs}");
-        assert!(contract.contains(&format!(" {n} {tag} reloc(s)")), "{contract}\n{relocs}");
+        let suffix = if kind == "PC32" { "," } else { " reloc(s)" };
+        assert!(contract.contains(&format!(" {n} {tag}{suffix}")), "{contract}\n{relocs}");
         let key = format!("rela_{}={n}", kind.to_lowercase());
         assert!(object.contains(&format!("\n{key}\n")), "missing {key} in contract note");
     }

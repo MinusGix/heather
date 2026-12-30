@@ -76,6 +76,10 @@ namespace Native {
         Part::mk(guard_of(g.name, n.routine), g.code)
     }
 
+    fn guard_part_on({ A: Sort }, { f: A }, { n: NativeCodeOn(A, f) }, g: GuardCodeOn(A, f, n)) → Part {
+        Part::mk(guard_of(g.name, n.routine), g.code)
+    }
+
     // ## The stubs
 
     // A stub at `at_` for a guard, if there is one, and then what is at `next`.

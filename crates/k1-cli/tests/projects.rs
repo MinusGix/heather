@@ -282,7 +282,8 @@ fn a_program_can_take_nothing() {
 #[test]
 fn run_calls_the_compiled_function() {
     let home = Home::hello("run");
-    home.write("hello/src/more.hthr", "import std::word;
+    home.write("hello/src/more.hthr", "import std::num::nat;
+import std::word;
 fn is_digit(c: u8) → Bool { c - b'0' < 10 }
 fn product(x, y: u32) → u32 { x * y }
 fn both(x, y: u64) → Pair<u64, u64> { (x + y, x - y) }
@@ -295,6 +296,7 @@ fn eight → u64 { 8 }
 fn second(xs: List<u8>, ys: List<u64>) → List<u64> { ys }
 fn primes() → List<u8> { [2, 3, 5] }
 fn many(xs, ys, zs: List<u8>, n: u64) → u64 { n }
+fn fact(n: u64) → u64 decreases n.to_nat() { if n = 0 { 1 } else { n * fact(n - 1) } }
 struct Digit { value: u64, small: value < 10 }
 fn next_digit(d: Digit) → u64 { d.value + 1 }
 struct Known { xs: List<u64>, one: xs == [1] }
@@ -320,6 +322,11 @@ fn of_known(k: Known) → u64 { 1 }
         (&["more::second", "1,2,3", "7,18446744073709551615"], "[7, 18446744073709551615]\n"),
         // This list is in the program, not among the arguments.
         (&["more::primes"], "[2, 3, 5]\n"),
+        // More than 6 register arguments work through the proved Standalone CLI runner.
+        (&["more::many", "1", "2", "3", "4"], "4\n"),
+        // Recursion works in `heather run` through Standalone's system stack.
+        (&["more::fact", "0"], "1\n"),
+        (&["more::fact", "5"], "120\n"),
         (&["more::at", "1,2", "1"], "2\n"),
         (&["more::next_digit", "9"], "10\n"),
     ] {
@@ -331,7 +338,6 @@ fn of_known(k: Known) → u64 { 1 }
         (&["main::sum"][..], "main::sum takes a list such as 10,20,12. You gave nothing."),
         (&["main::sum", "ten"], "`ten` is not a list such as 10,20,12"),
         (&["more::product", "1", "4294967296"], "`4294967296` is not a number up to 4294967295, which more::product takes as argument 2."),
-        (&["more::many", "1", "2", "3", "4"], "cannot run more::many: its arguments take 7 registers, and there are 6"),
         (&["main::smu", "1"], "Did you mean `main::sum`?"),
         (&["main::total", "1"], "Use a loop"),
         (&["more::at", "1,2", "2"], "more::at stopped, because `h: i.to_nat() < xs.len()` does not hold for these arguments."),
@@ -341,6 +347,22 @@ fn of_known(k: Known) → u64 { 1 }
     ] {
         home.refuses("hello", &[&["run"], args].concat(), &[says]);
     }
+
+    // `heather run file.hthr args...` passes trailing arguments to `fn main(args: List<Text>, ...)`.
+    home.write("echo.hthr", "import std::std;
+import std::world::error;
+import std::world::output;
+import std::world::text;
+fn main(args: List<Text>, out: &mut Output) → Result<Unit, Error> {
+    for a in args {
+        out.write(a)?;
+        out.write(b\"\\n\")?;
+    }
+    Ok(())
+}
+");
+    let out = home.heather(".").env("PATH", "").args(["run", "echo.hthr", "alpha", "beta"]).output().unwrap();
+    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(0), &b"alpha\nbeta\n"[..], &b""[..]));
 
     // A project can have a program and functions for C.
     home.refuses("hello", &["run"], &["src/main.hthr: this file has no `fn main`"]);
@@ -359,14 +381,14 @@ fn of_known(k: Known) → u64 { 1 }
     assert_eq!(Command::new(home.0.join("hello/target/hello")).output().unwrap().stdout, b"three\n");
 }
 
-/// A run asks the compiler seven questions: what routines it calls, what the function takes, once more to keep it for all later ones,
-/// what comes before the code, the code, the file, and the proof. Each starts from what the ones before it have
-/// loaded. If this fails, a question loads again what is there, or a definition that the
-/// compiler computes with brings more along, such as a proof: see
-/// `issues/proof-loads-what-it-mentions.md`. A run's time goes to this more than to all else.
+/// A run builds a standalone CLI runner for a function once (independent of CLI arguments) and caches it.
+/// Each question in a cold build starts from what the ones before it have loaded. If this fails, a question
+/// loads again what is there, or a definition brings more along: see `issues/proof-loads-what-it-mentions.md`.
+/// An untestable precondition is refused immediately after reading the function, before loading CLI helpers or x86.
 #[test]
 fn run_loads_an_import_once() {
     let home = Home::hello("loads");
+    home.write("hello/src/more.hthr", "import std::word;\nfn known(xs: List<u64>, h: xs == [1]) → u64 { 1 }\n");
     let run = |args: &[&str]| -> (bool, u64, u64) {
         let (ok, _) = home.output("hello", &[&["run", "--profile", "run.json"], args].concat());
         let profile: serde_json::Value = serde_json::from_str(&home.read("hello/run.json")).unwrap();
@@ -376,13 +398,17 @@ fn run_loads_an_import_once() {
         (ok, count("load imports", ""), count("kernel", "imports"))
     };
     let (ok, questions, all) = run(&["main::sum", "10,20,12"]);
-    assert!(ok && questions == 7, "{questions} questions");
-    assert!(all < 12_000, "{all} imports for the kernel");
-    // It is refused after the first two questions (routine discovery and reading the function), before x86. The second
-    // imports the module `runs`, and that should load no constructor called `runs`.
-    let (ok, questions, some) = run(&["main::sum", "ten"]);
-    assert!(!ok && questions == 2, "{questions} questions");
-    assert!(some < 2_000, "{some} imports for the kernel");
+    assert!(ok && questions <= 20, "{questions} questions");
+    assert!(all < 25_000, "{all} imports for the kernel");
+    // An untestable precondition is refused after routine discovery, reading the function, and checking its guard — before CLI helpers or x86.
+    let (ok, questions, some) = run(&["more::known", "1,2"]);
+    assert!(!ok && questions == 3, "{questions} questions");
+    assert!(some < 10_000 && some < all, "{some} imports for the kernel (full build: {all})");
+    // Without `--profile`, the compiled runner is cached per function across different valid and invalid arguments.
+    assert_eq!(home.ok("hello", &["run", "main::sum", "10,20,12"]), "42\n");
+    assert_eq!(home.ok("hello", &["run", "main::sum", "[1, 2]"]), "3\n");
+    home.refuses("hello", &["run", "main::sum", "ten"], &["`ten` is not a list such as 10,20,12"]);
+    home.refuses("hello", &["run", "main::sum"], &["main::sum takes a list such as 10,20,12. You gave nothing."]);
 }
 
 #[test]

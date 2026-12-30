@@ -149,8 +149,14 @@ struct Reader<'e, 'a, 'b> {
     rules: HashMap<u32, Vec<Rc<Rule>>>,
     /// The functions with native code, and the declaration that has it.
     natives: HashMap<u32, Vec<native::Registered>>,
-    /// The native functions that were called.
-    called: Vec<u32>,
+    /// Whether this reading targets `NativeCodeOn` (allows `extern C fn` and `NativeOn` callees).
+    foreign_mode: bool,
+    /// The native functions and `extern C fn` axioms that were called.
+    called: Vec<native::CalledEntry>,
+    /// Synthesized `(routine, ForeignSpec)` pairs for `extern C fn` callees in this reading.
+    foreign_specs: HashMap<u32, (Local, Local)>,
+    /// Cache of whether a declaration transitively references an `extern C fn` axiom.
+    extern_c_decls: HashMap<u32, bool>,
     /// Tests that are known to come out this way, with the proof.
     facts: Vec<(Fun, bool, Fun)>,
     /// The instances that weren't there, for messages.
@@ -210,18 +216,18 @@ impl Elab<'_, '_> {
         // A `main` is read with all that it calls, in one piece. `cat` takes 10 million steps.
         self.a.levels.raise(2 * crate::GAS as usize);
         let goal = self.a.zonk(goal)?;
-        let (native, guard, args) = {
+        let (native, native_on, guard, guard_on, args) = {
             let mut t = Terms::new(self, d)?;
             let goal = t.whnf(goal)?;
             let (head, args) = t.el.a.head_args(goal);
             let is = |id: Option<u32>| matches!(head, N::Global(g, _) if Some(g) == id);
-            (is(Some(t.id("NativeCode"))), is(t.optional("GuardCode")), args)
+            (is(Some(t.id("NativeCode"))), is(Some(t.id("NativeCodeOn"))), is(t.optional("GuardCode")), is(t.optional("GuardCodeOn")), args)
         };
-        ensure(native || guard, "`read` proves `Native(f)` for a function `f`, or `Guard(n)` for its native code")?;
+        ensure(native || native_on || guard || guard_on, "`read` proves `Native(f)` for a function `f`, or `NativeOn(f)` / `Guard(n)` / `GuardOn(n)`")?;
         ensure(args.iter().all(|&x| self.a.is_closed(x)), "`read` needs a function that doesn't depend on anything local")?;
-        if guard { return self.guard([args[0], args[1], args[2]], wanted, &names, d) }
+        if guard || guard_on { return self.guard([args[0], args[1], args[2]], guard_on, wanted, &names, d) }
         ensure(wanted.is_none(), "`read` takes the number of a precondition only for `Guard(n)`")?;
-        self.reading(d, |reader| {
+        self.reading(d, native_on, |reader| {
             let (a, f) = (reader.t.copy(args[0])?, reader.t.copy(args[1])?);
             reader.native(a, f)
         })
@@ -229,10 +235,10 @@ impl Elab<'_, '_> {
 
     /// Read something, with what its calls need in the context. That has to be
     /// known before anything is read. And so has what it does to its own blocks, if it calls itself.
-    fn reading<T>(&mut self, d: usize, run: impl Fn(&mut Reader) -> Result<T>) -> Result<T> {
+    fn reading<T>(&mut self, d: usize, foreign_mode: bool, run: impl Fn(&mut Reader) -> Result<T>) -> Result<T> {
         let (mut called, mut uses): (_, Rc<Vec<usize>>) = (vec![], Rc::default());
         loop {
-            let mut reader = Reader::new(self, d)?;
+            let mut reader = Reader::new(self, d, foreign_mode)?;
             reader.called.clone_from(&called);
             reader.own_uses.clone_from(&uses);
             let out = run(&mut reader)?;
@@ -243,7 +249,7 @@ impl Elab<'_, '_> {
 }
 
 impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
-    fn new(el: &'e mut Elab<'a, 'b>, d: usize) -> Result<Self> {
+    fn new(el: &'e mut Elab<'a, 'b>, d: usize, foreign_mode: bool) -> Result<Self> {
         let mut t = Terms::new(el, d)?;
         let (boolean, list, option, word, to_nat) = (t.known("Bool")?, t.known("List")?, t.known("Option")?, t.known("BitVec")?, t.known("BitVec::to_nat")?);
         let (no_case, lanes) = (t.known("false_elim")?, t.id("Lanes"));
@@ -252,7 +258,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             .map(|(home, name, k)| (t.el.module.library(home, name), k));
         let (thing, space) = (t.el.module.library("std::world::thing", "Thing"), t.el.module.library("std::memory::space", "Space"));
         let mut reader = Self { t, known: HashMap::default(), log: vec![], gone: HashSet::default(), asked: HashMap::default(), apart: HashSet::default(), used: vec![], blocks: false, wanted: None, early: HashMap::default(), too_late: HashSet::default(), again: false, outside: 0, uses: HashMap::default(), own_uses: Rc::default(), placed: vec![], rules: HashMap::default(), natives: HashMap::default(),
-            called: vec![], facts: vec![], missing: vec![], passed: vec![], barred: HashSet::default(), chosen: None, for_speed: false, in_vain: vec![], asking: Asking::No, recursion: None, choices_kept: HashMap::default(), lane_functions: None, root: None, spot: None, deep: 0, boolean, list, option, word, lanes, to_nat, lent, space, thing, no_case };
+            foreign_mode, called: vec![], foreign_specs: HashMap::default(), extern_c_decls: HashMap::default(), facts: vec![], missing: vec![], passed: vec![], barred: HashSet::default(), chosen: None, for_speed: false, in_vain: vec![], asking: Asking::No, recursion: None, choices_kept: HashMap::default(), lane_functions: None, root: None, spot: None, deep: 0, boolean, list, option, word, lanes, to_nat, lent, space, thing, no_case };
         reader.load()?;
         reader.blocks = reader.t.el.module.known("native::slots::Native::Form::new_block").is_some();
         Ok(reader)
@@ -776,6 +782,57 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         for i in from..self.used.len() { if self.used[i] < scope.size { self.is_gone(self.used[i]); } }
     }
 
+    /// Whether `x` mentions (directly or transitively through definitions) an `extern C fn` axiom,
+    /// which cannot be reduced to a compile-time constant and must be evaluated at runtime.
+    pub(super) fn uses_extern_c(&mut self, x: Local) -> bool {
+        if self.t.el.module.registrations.extern_c.is_empty() { return false }
+        let mut stack = vec![x];
+        let mut seen = HashSet::default();
+        while let Some(cur) = stack.pop() {
+            if !seen.insert(cur) { continue }
+            if let N::Global(id, _) = self.t.el.a.get(cur) && self.decl_uses_extern_c(id) {
+                return true;
+            }
+            let _ = self.t.el.a.get(cur).map(|y, _| { stack.push(y); Ok(y) });
+        }
+        false
+    }
+
+    fn decl_uses_extern_c(&mut self, id: u32) -> bool {
+        if let Some(&yes) = self.extern_c_decls.get(&id) { return yes }
+        if self.t.el.module.registrations.extern_c.contains_key(&id) {
+            self.extern_c_decls.insert(id, true);
+            return true;
+        }
+        self.extern_c_decls.insert(id, false);
+        let mut found = false;
+        if let Some([step_id, _, _]) = self.steps_of(id) && self.decl_uses_extern_c(step_id) {
+            found = true;
+        }
+        if !found && let Some(&Some(body)) = self.t.el.module.definitions.get(id as usize) {
+            let referenced: Vec<u32> = {
+                let db = self.t.el.module.db.borrow();
+                let mut stack = vec![body];
+                let mut seen = HashSet::default();
+                let mut refs = vec![];
+                while let Some(cur) = stack.pop() {
+                    if !seen.insert(cur) { continue }
+                    let Some(node) = db.view(cur) else { continue };
+                    if node.tag == k1_arena::Tag::Const {
+                        refs.push(node.operands[0]);
+                    }
+                    stack.extend(node.children());
+                }
+                refs
+            };
+            for cid in referenced {
+                if self.decl_uses_extern_c(cid) { found = true; break; }
+            }
+        }
+        self.extern_c_decls.insert(id, found);
+        found
+    }
+
     /// A value of a machine type that depends on nothing which is only known when the
     /// program runs. Its variables can stand for constants.
     fn constant(&mut self, e: &Exp, ty: Local, line: &mut Line) -> Result<Option<Held>> {
@@ -785,7 +842,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         // And a block comes from an operation.
         if t.has_lanes() || t.is_block() { return Ok(None) }
         let x = self.t.whole(e)?;
-        if !self.t.el.a.is_closed(x) { return Ok(None) }
+        if !self.t.el.a.is_closed(x) || self.uses_extern_c(x) { return Ok(None) }
         let x = if t == Ty::Bit { self.decided(x)?.unwrap_or(x) } else { x };
         if let Some(held) = self.look(x)? { return Ok(Some(held)) }
         self.constant_of(x, t, line).map(Some)
@@ -797,7 +854,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let x = self.t.whole(e)?;
         let (N::Global(id, _), ty) = (self.t.el.a.head_of(x), self.t.whnf(ty)?) else { return Ok(None) };
         // One that is written out has its parts already.
-        if !self.t.el.a.is_closed(x) || self.t.el.module.built_by(id).is_some() || matches!(self.t.el.a.get(ty), N::Sigma(..)) { return Ok(None) }
+        if !self.t.el.a.is_closed(x) || self.uses_extern_c(x) || self.t.el.module.built_by(id).is_some() || matches!(self.t.el.a.get(ty), N::Sigma(..)) { return Ok(None) }
         let Some(parts) = self.known_parts(ty, x)?.filter(|parts| !parts.is_empty()) else { return Ok(None) };
         if let Some(held) = self.look(x)? { return Ok(Some(held)) }
         let mut at = vec![];
@@ -921,7 +978,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                             return self.value_of(View::Run(key, Run::Same(rule, found)), ty, line)
                         }
                         Ty::Answers(_) => return self.refuse(x, "a vector register holds 16 bytes, and this many answers don't fill one or more of them"),
-                        _ if self.t.el.a.is_closed(x) || t.is_block() => return self.constant_of(x, t, line),
+                        _ if (self.t.el.a.is_closed(x) && !self.uses_extern_c(x)) || t.is_block() => return self.constant_of(x, t, line),
                         _ => {}
                     }
                     return self.refuse(x, "this builds a buffer or word one piece at a time")
@@ -1173,7 +1230,47 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         self.t.apply(out, &[x])
     }
 
-    fn program(&mut self) -> Result<Local> { self.t.var(self.t.level() - 1) }
+    pub(super) fn foreign_env(&mut self) -> Result<Local> { self.t.var(self.t.level() - 1) }
+
+    pub(super) fn foreign(&mut self) -> Result<Local> {
+        let env = self.foreign_env()?;
+        self.t.call("ForeignEnv::fe", &[env])
+    }
+
+    pub(super) fn program(&mut self) -> Result<Local> {
+        self.t.var(self.t.level() - 1 - usize::from(self.foreign_mode))
+    }
+
+    pub(super) fn call_read(&mut self, name: &'static str, before_p: &[Local], from_p: &[Local]) -> Result<Local> {
+        if !self.foreign_mode {
+            let mut args = Vec::with_capacity(before_p.len() + from_p.len());
+            args.extend_from_slice(before_p);
+            args.extend_from_slice(from_p);
+            return self.t.call(name, &args)
+        }
+        let on_name = match name {
+            "Reads" => "ReadsOn",
+            "read_jump" => "read_jump_on",
+            "read_set" => "read_set_on",
+            "read_block" => "read_block_on",
+            "read_split" => "read_split_on",
+            "read_shared" => "read_shared_on",
+            "read_if" => "read_if_on",
+            "read_loop" => "read_loop_on",
+            "read_call" => "read_call_on",
+            "read_same" => "read_same_on",
+            "with_small" => "with_small_on",
+            "read_never" => "read_never_on",
+            "read_other" => "read_other_on",
+            _ => unreachable!("unknown read theorem {name}"),
+        };
+        let env = self.foreign_env()?;
+        let mut args = Vec::with_capacity(before_p.len() + 1 + from_p.len());
+        args.extend_from_slice(before_p);
+        args.push(env);
+        args.extend_from_slice(from_p);
+        self.t.call(on_name, &args)
+    }
 
     fn done(&mut self, code: Local, proof: Local, value: Local, dest: &Dest) -> Result<Read> {
         let left = self.out(dest, value)?;
@@ -1233,13 +1330,13 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                     }
                     let is = self.t.leave(is)?;
                     (self.t.call("Code::set", &[dest.ways, before.ts, op, places, end.code])?,
-                        self.t.call("read_set", &[p, dest.ways, before.ts, op, places, end.code, env, given, x, r, has, is, h])?)
+                        self.call_read("read_set", &[], &[p, dest.ways, before.ts, op, places, end.code, env, given, x, r, has, is, h])?)
                 }
                 Step::Block { first, us, values, before } => {
                     let (env, values, us_) = (self.t.at(before.env)?, self.t.at(values)?, self.t.tys(&us)?);
                     let g = self.t.at(first.proof)?;
                     (self.t.call("Code::block", &[dest.ways, before.ts, us_, first.code, end.code])?,
-                        self.t.call("read_block", &[p, dest.ways, before.ts, us_, first.code, end.code, env, values, r, g, h])?)
+                        self.call_read("read_block", &[], &[p, dest.ways, before.ts, us_, first.code, end.code, env, values, r, g, h])?)
                 }
             };
         }
@@ -1266,7 +1363,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 let (p, env) = (self.program()?, self.t.at(line.scope.env)?);
                 let r = self.out(dest, value)?;
                 let code = self.t.call("never", &[dest.ways, line.scope.ts])?;
-                let proof = self.t.call("read_never", &[p, dest.ways, line.scope.ts, env, r, h])?;
+                let proof = self.call_read("read_never", &[], &[p, dest.ways, line.scope.ts, env, r, h])?;
                 self.done(code, proof, value, dest)
             }
             (View::Run(key, Run::Same(rule, found)), _) => {
@@ -1340,12 +1437,12 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     /// gives, and the innermost entry of the context is the one that it leaves there.
     fn by_equation(&mut self, [ty, x, _, is]: [Local; 4], rest: Read, scope: &Scope, dest: &Dest) -> Result<Read> {
         let (p, env, out, h, y) = (self.program()?, self.t.at(scope.env)?, self.t.at(dest.out)?, self.t.at(rest.proof)?, self.t.at(rest.value)?);
-        let proof = self.t.call("read_same", &[ty, p, dest.ways, scope.ts, rest.code, env, out, x, y, is, h])?;
+        let proof = self.call_read("read_same", &[ty], &[p, dest.ways, scope.ts, rest.code, env, out, x, y, is, h])?;
         // The source doesn't mention that proof.
         let x = self.t.without(x)?;
         let h = self.t.leave(proof)?;
         let (p, env, r) = (self.program()?, self.t.at(scope.env)?, self.out(dest, x)?);
-        let proof = self.t.call("with_small", &[p, dest.ways, scope.ts, rest.code, env, r, h])?;
+        let proof = self.call_read("with_small", &[], &[p, dest.ways, scope.ts, rest.code, env, r, h])?;
         self.done(rest.code, proof, x, dest)
     }
 
@@ -1386,7 +1483,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let vs = at.iter().map(|p| self.held(self.placed[p.0])).collect::<Result<Vec<_>>>()?;
         let (given, has) = (self.t.tuple(&us, &vs)?, self.t.has_all(ts, env, at, &vs)?);
         let code = self.t.call("Code::jump", &[dest.ways, ts, us_, label, places])?;
-        let proof = self.t.call("read_jump", &[p, dest.ways, ts, us_, label, places, env, given, r, has, is])?;
+        let proof = self.call_read("read_jump", &[], &[p, dest.ways, ts, us_, label, places, env, given, r, has, is])?;
         self.done(code, proof, x, dest)
     }
 
@@ -1434,7 +1531,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let (x_out, y_out) = (self.out(dest, x)?, self.out(&there, base)?);
         let left = self.t.left(dest.ways)?;
         let itself = { let r = self.t.var(0)?; self.t.lam(left, r)? };
-        let proof = self.t.call("read_same", &[left, p, dest.ways, line.scope.ts, rest.code, env, itself, x_out, y_out, is, h])?;
+        let proof = self.call_read("read_same", &[left], &[p, dest.ways, line.scope.ts, rest.code, env, itself, x_out, y_out, is, h])?;
         self.done(rest.code, proof, x, dest)
     }
 
@@ -1496,7 +1593,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let is = self.t.holds_at(Ty::Bit, b)?;
         let ((no, n), (yes, y)) = (arms[0], arms[1]);
         let code = self.t.call("Code::branch", &[dest.ways, ts, place, yes, no])?;
-        let proof = self.t.call("read_if", &[p, dest.ways, ts, place, yes, no, env, b, is, either, y, n])?;
+        let proof = self.call_read("read_if", &[], &[p, dest.ways, ts, place, yes, no, env, b, is, either, y, n])?;
         self.done(code, proof, value, dest)
     }
 
@@ -1519,7 +1616,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let is = self.reason(&why, &line.scope, s)?;
         let is = self.t.leave(is)?;
         let code = self.t.call("never", &[dest.ways, ts])?;
-        let proof = self.t.call("read_other", &[p, dest.ways, ts, env, r, b, is, no])?;
+        let proof = self.call_read("read_other", &[], &[p, dest.ways, ts, env, r, b, is, no])?;
         self.done(code, proof, x, dest).map(Some)
     }
 
@@ -1641,7 +1738,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let vs: Vec<_> = self.parts(s, from)?.into_iter().map(|p| p.0).collect();
         let is = self.t.has_all(ts, env, &first.at, &vs)?;
         let code = self.t.call("Code::repeat", &[dest.ways, ts, us_, places, body.code])?;
-        let proof = self.t.call("read_loop", &[s, r, p, dest.ways, ts, us_, places, body.code, env, l, put, out, from, is, h])?;
+        let proof = self.call_read("read_loop", &[s, r], &[p, dest.ways, ts, us_, places, body.code, env, l, put, out, from, is, h])?;
         self.done(code, proof, value, dest)
     }
 
@@ -1766,6 +1863,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             }
             steps.push((self.t.name(x)?, ways, left));
         }
+        let fenv_opt = if self.foreign_mode { Some(self.foreign_env()?) } else { None };
         let (p, ts, env) = (self.program()?, line.scope.ts, self.t.at(line.scope.env)?);
         let same = self.t.refl(on_ty, on)?;
         let mut code = first.code;
@@ -1781,7 +1879,13 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 let v = me.t.var(0)?;
                 let more = me.t.push_all(us, ts)?;
                 let env = me.t.call("push_vals", &[us, ts, env, v])?;
-                let then = me.t.call("Reads", &[p, ways, more, arms[k].code, env, y1])?;
+                let then = match fenv_opt {
+                    Some(fenv) => {
+                        let fenv = me.t.shift(fenv, by + 1)?;
+                        me.t.call("ReadsOn", &[fenv, p, ways, more, arms[k].code, env, y1])?
+                    }
+                    None => me.t.call("Reads", &[p, ways, more, arms[k].code, env, y1])?,
+                };
                 let then = me.t.lam(vals, then)?;
                 me.t.call("After", &[vals, left, x, then, y])
             };
@@ -1813,7 +1917,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 after = self.t.apply(after, &[body])?;
             }
             after = self.t.apply(after, &[on, same])?;
-            proof = self.t.call("read_split", &[p, ways, ts, us, code, arms[k].code, env, x0, y0, proof, after])?;
+            proof = self.call_read("read_split", &[], &[p, ways, ts, us, code, arms[k].code, env, x0, y0, proof, after])?;
             let named = self.t.name(proof)?;
             proof = self.t.at(named)?;
             code = self.t.call("Code::block", &[ways, ts, us, code, arms[k].code])?;

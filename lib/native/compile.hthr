@@ -99,7 +99,7 @@ namespace Native {
         target: Target, rules: Optimize::Rules, parts: List<Part>,
         ok: compile_native(target, rules, parts).ok,
     ): Compiles(compile_native(target, rules, parts), parts) {
-        Compiles::mk(λ f found none vs r h => native_answers(target, rules, parts, f, found, _, ok, none, Refl(), vs, r, h))
+        Compiles::mk(λ depth f found vs r h => native_runs(target, rules, parts, ok, depth, f, found, vs, r, h))
     }
 
     // ## One routine at a time

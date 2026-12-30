@@ -30,6 +30,8 @@ namespace Native {
 
     fn part({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Part { Part::mk(n.routine, n.code) }
 
+    fn part_on({ A: Sort }, { f: A }, n: NativeCodeOn(A, f)) → Part { Part::mk(n.routine, n.code) }
+
     // The code of `x`, if this is its routine: the same name, and the same types.
     fn the_code(x: Part, f: Routine) → Option<Native::Code(f.ways, Table::of_list(f.params))> {
         match Nat::eq_bool(x.f.name, f.name) {

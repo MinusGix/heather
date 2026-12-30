@@ -509,7 +509,35 @@ namespace Native::Rust {
         lines.flat_map(λ l => if l.is_nil() { b"///\n" } else { b"/// " ++ sanitize_doc_line(l) ++ b"\n" })
     }
 
-    fn emit_wrapper_doc(entry: Header::ExportEntry, buffers, changed: List<List<u8>>) → List<u8> {
+    fn emit_foreign_safety_entry(f: Header::ForeignDoc) → List<List<u8>> {
+        let head :=
+            b"- `" ++ f.symbol ++ b"` (`" ++ f.heather_path ++ b"`): " ++ f.signature;
+        let mut_lines := if f.mutates_buffers {
+            [b"  mutates `&mut` buffer(s) in place (must preserve length and stay within bounds)"]
+        } else {
+            []
+        };
+        let chk_lines := match f.return_checks {
+            [] => [],
+            [_, .._] => [b"  checked after call (`ud2` on violation): " ++ Header::join_bytes(f.return_checks, b"; ")],
+        };
+        let unt_lines := match f.untested_returns {
+            [] => [],
+            [_, .._] =>
+                [b"  untested return invariants (assumed of C): " ++ Header::join_bytes(f.untested_returns, b"; ")],
+        };
+        [head] ++ mut_lines ++ chk_lines ++ unt_lines
+    }
+
+    fn wrapper_is_unsafe_with(entry: Header::ExportEntry, foreigns: List<Header::ForeignDoc>) → Bool {
+        wrapper_is_unsafe(entry) || ! foreigns.is_nil()
+    }
+
+    fn emit_wrapper_doc_with(
+        entry: Header::ExportEntry,
+        buffers, changed: List<List<u8>>,
+        foreigns: List<Header::ForeignDoc>,
+    ) → List<u8> {
         let e := entry.export;
         let doc := entry.doc;
         let (claim_tested, claim_assumed) := Header::collect_claims(doc.params, entry.tested, entry.open);
@@ -529,22 +557,44 @@ namespace Native::Rust {
             [_, .._] =>
                 [b"Tested at the start; if one of these does not hold, the process aborts:", ..tested.map(λ a => b"- " ++ a)],
         };
-        let safety_notes := match claim_assumed {
+        let claim_part := match claim_assumed {
             [] => [],
             [_, .._] => [
-                b"",
-                b"# Safety",
-                b"",
                 b"The caller must guarantee these unguarded preconditions:",
                 ..claim_assumed.map(λ a => b"- " ++ a)
             ],
+        };
+        let foreign_part := match foreigns {
+            [] => [],
+            [_, .._] => [
+                b"This object imports external C axioms (`extern C fn`, not proved by Heather). Every linked C symbol must obey the System V AMD64 ABI, terminate, leave memory untouched outside its documented `&mut` buffers, and satisfy its Heather axiom:",
+                ..foreigns.flat_map(emit_foreign_safety_entry)
+            ],
+        };
+        let safety_body := match (claim_part, foreign_part) {
+            ([], []) => [],
+            ([c, ..cs], []) => [c, ..cs],
+            ([], [f, ..fs]) => [f, ..fs],
+            ([c, ..cs], [f, ..fs]) => [c, ..cs] ++ [b"", f, ..fs],
+        };
+        let safety_notes := match safety_body {
+            [] => [],
+            [_, .._] => [b"", b"# Safety", b"", ..safety_body],
         };
         let notes :=
             [doc.signature, b""] ++ change_notes ++ ref_notes ++ [Header::stack_note(entry)] ++ tested_notes ++ safety_notes;
         doc_lines(notes)
     }
 
-    fn emit_wrapper_with(entry: Header::ExportEntry, r_decl: CAbi::Rust::RustExportDecl) → List<u8> {
+    fn emit_wrapper_doc(entry: Header::ExportEntry, buffers, changed: List<List<u8>>) → List<u8> {
+        emit_wrapper_doc_with(entry, buffers, changed, [])
+    }
+
+    fn emit_wrapper_with_foreigns(
+        entry: Header::ExportEntry,
+        r_decl: CAbi::Rust::RustExportDecl,
+        foreigns: List<Header::ForeignDoc>,
+    ) → List<u8> {
         let e := entry.export;
         let f := e.f;
         let doc := entry.doc;
@@ -560,8 +610,8 @@ namespace Native::Rust {
             doc.ctor_names,
             r_decl.union_decl,
         );
-        let docs := emit_wrapper_doc(entry, st.buffers_rev.rev(), st.changed_rev.rev());
-        let kw := if wrapper_is_unsafe(entry) { b"pub unsafe fn " } else { b"pub fn " };
+        let docs := emit_wrapper_doc_with(entry, st.buffers_rev.rev(), st.changed_rev.rev(), foreigns);
+        let kw := if wrapper_is_unsafe_with(entry, foreigns) { b"pub unsafe fn " } else { b"pub fn " };
         wret.enum_def
             ++ b"\n"
             ++ docs
@@ -576,12 +626,24 @@ namespace Native::Rust {
             ++ b"}\n"
     }
 
+    fn emit_wrapper_with(entry: Header::ExportEntry, r_decl: CAbi::Rust::RustExportDecl) → List<u8> {
+        emit_wrapper_with_foreigns(entry, r_decl, [])
+    }
+
     fn emit_wrapper(entry: Header::ExportEntry) → List<u8> { emit_wrapper_with(entry, rust_decl_of_entry(entry)) }
 
     // ## Complete Rust Edition 2024 module emission
 
     fn rust_preamble → List<u8> {
         b"//! Written by `heather build`. The raw ABI follows Linux x86-64 System V AMD64 (`#[repr(C)]`).\n#![allow(non_camel_case_types, non_snake_case, non_upper_case_globals, dead_code)]\n\n"
+    }
+
+    fn rust_preamble_with_foreigns(foreigns: List<Header::ForeignDoc>) → List<u8> {
+        match foreigns {
+            [] => rust_preamble,
+            [_, .._] =>
+                b"//! Written by `heather build`. The raw ABI follows Linux x86-64 System V AMD64 (`#[repr(C)]`).\n//! Note: this object imports external C axioms (`extern C fn`), so every wrapper is `unsafe`.\n#![allow(non_camel_case_types, non_snake_case, non_upper_case_globals, dead_code)]\n\n",
+        }
     }
 
     // Emit `pub mod raw { ... }` directly from `CAbi::Rust` printers on `decls`.
@@ -595,19 +657,34 @@ namespace Native::Rust {
         emit_raw_mod_decls(entries.map(rust_decl_of_entry))
     }
 
-    fn emit_wrappers_zip(entries: List<Header::ExportEntry>, decls: List<CAbi::Rust::RustExportDecl>) → List<u8> {
+    fn emit_wrappers_zip_foreigns(
+        entries: List<Header::ExportEntry>,
+        decls: List<CAbi::Rust::RustExportDecl>,
+        foreigns: List<Header::ForeignDoc>,
+    ) → List<u8> {
         match entries {
             [] => b"",
             [e, ..e_rest] => match decls {
                 [] => b"",
-                [d, ..d_rest] => emit_wrapper_with(e, d) ++ emit_wrappers_zip(e_rest, d_rest),
+                [d, ..d_rest] =>
+                    emit_wrapper_with_foreigns(e, d, foreigns) ++ emit_wrappers_zip_foreigns(e_rest, d_rest, foreigns),
             },
         }
     }
 
-    fn assemble_rust(entries: List<Header::ExportEntry>) → List<u8> {
+    fn emit_wrappers_zip(entries: List<Header::ExportEntry>, decls: List<CAbi::Rust::RustExportDecl>) → List<u8> {
+        emit_wrappers_zip_foreigns(entries, decls, [])
+    }
+
+    fn assemble_rust_with_foreigns(entries: List<Header::ExportEntry>, foreigns: List<Header::ForeignDoc>) → List<u8> {
         let decls := entries.map(rust_decl_of_entry);
-        rust_preamble ++ emit_raw_mod_decls(decls) ++ emit_wrappers_zip(entries, decls)
+        rust_preamble_with_foreigns(foreigns)
+            ++ emit_raw_mod_decls(decls)
+            ++ emit_wrappers_zip_foreigns(entries, decls, foreigns)
+    }
+
+    fn assemble_rust(entries: List<Header::ExportEntry>) → List<u8> {
+        assemble_rust_with_foreigns(entries, [])
     }
 
     // Validate all exports and assemble the Rust Edition 2024 bindings module.
@@ -621,6 +698,27 @@ namespace Native::Rust {
                     Header::then_ok(
                         Header::check_distinct_names(all_rust_type_names(entries)),
                         Ok(assemble_rust(entries)),
+                    ),
+                ),
+            ),
+        )
+    }
+
+    // Same as `emit_rust`, forcing every top-level wrapper to `pub unsafe fn` with `# Safety` docs
+    // documenting imported `extern C fn` axioms whenever `foreigns` is non-empty.
+    fn emit_rust_with_foreigns(
+        entries: List<Header::ExportEntry>,
+        foreigns: List<Header::ForeignDoc>,
+    ) → Result<List<u8>, Header::HeaderError> {
+        Header::then_ok(
+            Header::validate_entries(entries),
+            Header::then_ok(
+                Header::check_distinct_names(Header::all_c_names(entries)),
+                Header::then_ok(
+                    Header::check_distinct_names(all_rust_value_names(entries)),
+                    Header::then_ok(
+                        Header::check_distinct_names(all_rust_type_names(entries)),
+                        Ok(assemble_rust_with_foreigns(entries, foreigns)),
                     ),
                 ),
             ),
@@ -1190,6 +1288,32 @@ namespace Native::Rust {
         }
     }
 
+    // Safety-soundness guarantee with external C axioms: a safe `pub fn` wrapper is emitted ONLY when
+    // there are ZERO unguarded caller preconditions AND ZERO imported `extern C fn` axioms.
+    theorem safe_wrapper_with_foreigns_clean(
+        entry: Header::ExportEntry, foreigns: List<Header::ForeignDoc>,
+        h: wrapper_is_unsafe_with(entry, foreigns) = false,
+    ): Header::collect_claims(entry.doc.params, entry.tested, entry.open).snd = [] ∧ foreigns = [] {
+        match hf: foreigns generalizing (h) {
+            [] => {
+                have hu: wrapper_is_unsafe(entry) = false := {
+                    match hw: wrapper_is_unsafe(entry) generalizing (h) {
+                        false => Refl(),
+                        true => false_elim(impossible_tf(h)),
+                    }
+                };
+                ⟨safe_wrapper_no_unguarded_claims(entry, hu), Refl()⟩
+            },
+            [_, .._] => {
+                rw(wrapper_is_unsafe_with) in h;
+                match hw: wrapper_is_unsafe(entry) generalizing (h) {
+                    true => false_elim(impossible_tf(h)),
+                    false => false_elim(impossible_tf(h)),
+                }
+            },
+        }
+    }
+
     theorem export_rust_abi_sound(
         entry: Header::ExportEntry,
         valid: Header::EntryValid(entry),
@@ -1210,6 +1334,23 @@ namespace Native::Rust {
     theorem emit_rust_abi_sound(
         entries: List<Header::ExportEntry>, bytes: List<u8>,
         h: emit_rust(entries) = Ok(bytes),
+    ): RustAbiSound(entries) {
+        have ⟨h_entries, h1⟩ := Header::then_ok_split(h);
+        have ⟨h_c, h2⟩ := Header::then_ok_split(h1);
+        have ⟨h_rv, h3⟩ := Header::then_ok_split(h2);
+        have ⟨h_rt, _⟩ := Header::then_ok_split(h3);
+        have valids := Header::validate_entries_ok(entries, h_entries);
+        RustAbiSound::mk(
+            λ entry m => export_rust_abi_sound(entry, valids(entry, m)),
+            Header::check_distinct_names_ok(_, h_c),
+            Header::check_distinct_names_ok(_, h_rv),
+            Header::check_distinct_names_ok(_, h_rt),
+        )
+    }
+
+    theorem emit_rust_with_foreigns_abi_sound(
+        entries: List<Header::ExportEntry>, foreigns: List<Header::ForeignDoc>, bytes: List<u8>,
+        h: emit_rust_with_foreigns(entries, foreigns) = Ok(bytes),
     ): RustAbiSound(entries) {
         have ⟨h_entries, h1⟩ := Header::then_ok_split(h);
         have ⟨h_c, h2⟩ := Header::then_ok_split(h1);

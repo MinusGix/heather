@@ -4,7 +4,7 @@ When Heather accepts a theorem, what could still be wrong? This page answers
 that. It lists everything a result rests on, what has been done to check each part,
 and what hasn't.
 
-It describes the K1 toolchain on 2026-12-26, with the lazy fast kernel. If the code and this
+It describes the K1 toolchain on 2026-12-30, with the lazy fast kernel. If the code and this
 page disagree, the page is wrong and needs fixing.
 
 ## The short version
@@ -152,6 +152,13 @@ An axiom is accepted without proof. The standard library has none.
   receipts for cached checks, and re-checked on linked `Decl::Axiom` entries before
   writing `--wire-out`). By default it refuses if either source axioms or kernel
   axioms are non-zero; pass `--allow-axioms` to allow them while still listing them.
+- `extern C fn` declarations elaborate to kernel `Decl::Axiom`s (or for `&mut List<uN>`
+  parameters, a single `Sigma` axiom projecting the function `Def` and its `<name>_len`
+  length-preservation theorem). They are refused by default in `heather check`,
+  `heather wire`, and `heather replay` (requiring `--allow-axioms`), refused in standalone
+  executables and `heather run`, and permitted only in C-callable object builds
+  (`heather build`), where every imported symbol and assumption is surfaced explicitly
+  (see [Object files](#object-files)).
 - `heather replay` counts `Decl::Axiom` entries directly in the kernel (either the
   small kernel or `--arena`). By default it fails non-zero if any axiom is present;
   with `--allow-axioms`, `heather replay` prints the count and exits 0. It is still
@@ -326,7 +333,7 @@ the same thing depends on how you built it.
 
 `heather build` and `heather run` have one compiler, which is written and proved in Heather. It makes code for functions
 on machine words, `Bool` and lists of words, and refuses all others. No C compiler takes part.
-What the proof rests on is below, for [object files](#object-files) and for [`heather run`](#programs-that-heather-run-starts).
+What the proof rests on is below, for [object files](#object-files) and for [executables](#programs-that-heather-run-and-heather-build-start).
 
 The previous toolchain had a proved optimizing compiler. It's archived under the tag
 `legacy-final-2026-12` and doesn't run on K1. The
@@ -338,12 +345,12 @@ meanings with [Rattle's model of the processor](native/rattle-x86-port.md).
 `heather build` runs a compiler that is written and proved in Heather, and the kernel checks each file that it
 writes. The theorem (`Elf::Exported` in [`lib/native/object`](../lib/native/object/exported.hthr)) says: whoever
 links and loads this file, and calls the address of the name with the arguments in place, gets what the Heather
-function returns, or the program stops because something that is tested at the entry doesn't hold. It uses no axioms. It rests on what the [next section](#proofs-about-machine-code-in-libx86thread) says about the
+function returns, or the program stops because something that is tested at the entry doesn't hold. It uses no axioms unless the module imports `extern C fn` declarations. It rests on what the [next section](#proofs-about-machine-code-in-libx86thread) says about the
 processor and the system, and on these:
 
 - **The linker and the loader follow the format** (`Elf::Linked`). Our description of it is
   [`Elf::read`](../lib/native/object/format.hthr) (parameterized by [`Elf::Arch`](../lib/native/object/constants.hthr) via `read_for`). They put each loaded section (`.text` RX, `.rodata` R, `.data`/`.bss` RW) in memory at its required alignment in the lower half of the
-  addresses, pairwise disjoint, apply every `SHT_RELA` relocation (`R_X86_64_PC32` from `.text` into `.rodata`, `R_X86_64_PLT32` to `SHN_UNDEF` external symbols under `--extern`, plus `R_X86_64_64` and AArch64/RISC-V64 kinds in the format spec) leaving non-relocated bytes unchanged (`Patched`), ignore non-loaded metadata sections (`ExtraSection`: `.note.heather`, `.eh_frame`, `.comment`, `.debug_*`), and place each symbol at its section base plus its value.
+  addresses, pairwise disjoint, apply every `SHT_RELA` relocation (`R_X86_64_PC32` from `.text` into `.rodata`, `R_X86_64_PLT32` to `SHN_UNDEF` external symbols under `--extern` and `extern C fn`, plus `R_X86_64_64` and AArch64/RISC-V64 kinds in the format spec) leaving non-relocated bytes unchanged (`Patched`), ignore non-loaded metadata sections (`ExtraSection`: `.note.heather`, `.eh_frame`, `.comment`, `.debug_*`), and place each symbol at its section base plus its value.
   Nothing is assumed about a file that `Elf::read` refuses. That these assumptions *can* hold for every file that we
   write is proved (`can_be_linked`, `can_be_linked_extended`). Multi-`.o` builds (`--extern`) prove `Elf::ExportedWithExterns` and compose with proved callee objects via `Elf::compose_exported` ([`compose.hthr`](../lib/native/object/compose.hthr)) using zero axioms; static archives (`--archive`) prove `ArchiveSound` ([`archive/write.hthr`](../lib/native/archive/write.hthr)). That your linker meets them is not. Four of them were tried.
 - **The processor has `cmov` and `sse2`** ([`target.hthr`](../lib/native/machine/target.hthr)), which every 64-bit x86-64 processor has (x86-64-v1 baseline). The model names those features explicitly, so the theorem asks for them (`Loaded`). Standalone programs (`heather build` and `heather run`) also require `syscall` in long mode ([`Start.hthr`](../lib/x86/Thread/Start.hthr)).
@@ -360,25 +367,25 @@ processor and the system, and on these:
   to particular bytes does not itself discharge that obligation.
 - **What the header lists as assumed holds.** Preconditions, and proofs inside of arguments, that code can decide are tested at each call, and so is that a buffer that changes has
   no byte in common with another one. The theorem covers these tests. [Who makes sure of a precondition](native/compiler-design.md#who-makes-sure-of-a-precondition) has an example of each kind.
-- **The C or Rust compiler follows the C99 / Rust `#[repr(C)]` and System V AMD64 ABI.** Heather itself writes both the C99 `.h` header ([`header.hthr`](../lib/native/object/header.hthr)) and Edition 2024 Rust bindings (`--rust`, [`rust.hthr`](../lib/native/object/rust.hthr)), pins their bytes in `--proof` (`header_right`, `rust_right`), and proves `header_abi_sound` ([`c_abi/sound.hthr`](../lib/native/c_abi/sound.hthr)) and `rust_abi_sound` ([`c_abi/rust.hthr`](../lib/native/c_abi/rust.hthr)) showing every emitted declaration lowers under ISO C99 / Rust `#[repr(C)]` layout and System V AMD64 psABI §3.2.3 rules to `Native::plain_convention` (and safe Rust wrappers are emitted only when no unguarded preconditions remain). Rust CLI code only supplies source names/signatures and constructor names in `header_entries`, and integration tests cross-check real `cc`/`c++`/`rustc` compilers (see [ELF object files and executables](native/elf-design.md)).
+- **Imported `extern C fn` symbols meet their C contract (`ExportedWithExternsOn` / `ExportedWithExternsOnW`).** When an object imports external C functions, Heather proves correctness relative to their kernel `Decl::Axiom`s and emits verified local `.text` `ForeignWrap` stubs ([`foreign_stub.hthr`](../lib/native/object/foreign_stub.hthr)) that enforce post-call runtime checks (`Bool` `< 2`, enum discriminants `< ways.len()`, and decidable return-refinement `GuardCode`s — trapping via `ud2` / `SIGILL` on violation) and preserve `&mut List<uN>` `(ptr, len)` registers while callers automatically enforce `separate` anti-aliasing guards. What remains assumed of each C function — and not proved by Heather — is System V AMD64 ABI compliance, termination, leaving caller memory untouched outside passed `&mut` buffers, preserving `&mut List<uN>` lengths in place (the synthesized `<name>_len` projection of the `Sigma` axiom), satisfying the Heather axiom, and any undecidable return invariants. Every imported C symbol, post-call check, and assumption is surfaced across CLI stdout (fresh and cached), `.h` comments (`emit_header_with_foreigns`), `.rs` (`emit_rust_with_foreigns`, forcing `pub unsafe fn` + `/// # Safety`), `--contract` (`render_object_contract_ext`), `.note.heather`, and `proof.hthr` (which requires `heather check --allow-axioms`; `priv extern C fn` Heather names are sanitized).
+- **The C or Rust compiler follows the C99 / Rust `#[repr(C)]` and System V AMD64 ABI.** Heather itself writes both the C99 `.h` header ([`header.hthr`](../lib/native/object/header.hthr)) and Edition 2024 Rust bindings (`--rust`, [`rust.hthr`](../lib/native/object/rust.hthr)), pins their bytes in `--proof` (`header_right`, `rust_right`), and proves `header_abi_sound` ([`c_abi/sound.hthr`](../lib/native/c_abi/sound.hthr)) and `rust_abi_sound` ([`c_abi/rust.hthr`](../lib/native/c_abi/rust.hthr)) showing every emitted declaration lowers under ISO C99 / Rust `#[repr(C)]` layout and System V AMD64 psABI §3.2.3 rules to `Native::plain_convention` (and safe Rust wrappers are emitted only when no unguarded preconditions or foreign C axioms remain). Rust CLI code only supplies source names/signatures and constructor names in `header_entries`, and integration tests cross-check real `cc`/`c++`/`rustc` compilers (see [ELF object files and executables](native/elf-design.md)).
 - **The command says what it did.** Rust code states the theorem and writes the bytes that it names. With
   `--proof` you can read the theorem, check it again, and compare its bytes with the file; `--contract` and `--note` additionally emit and embed a proved System Contract ([`contract.hthr`](../lib/native/contract.hthr)) categorizing every guarantee and assumption into `[checked]`, `[standard]`, and `[presumed]`.
 
 A test links the four functions `sum`, `memchr`, `memcmp` and `lower_bound` into C programs in three ways and compares their answers with
 plain C. It is there to check these assumptions.
 
-### Programs that `heather run` starts
+### Programs that `heather run` and `heather build` start
 
-`heather run` writes a program that calls the function and starts it, without a linker. The theorem (`Elf::Runs` in [`lib/native/executable`](../lib/native/executable/runs.hthr)) says: when Linux has started this
-file, the program gets to the system call that writes the function's result, or it stops because a precondition doesn't hold. It uses no axioms. Instead of a linker, a caller and a header, it rests on these:
+Both `heather run f args…` (single-function execution) and `heather build` / `heather run main.hthr` compile to a `Standalone` Linux ELF64 executable without a linker. For `heather run f args…`, Heather synthesizes a proved `Standalone` CLI runner ([`lib/native/cli/runner.hthr`](../lib/native/cli/runner.hthr), `Native::Cli::runner_keeps` + `Standalone::MadeSo` in [`promised.hthr`](../lib/native/promised.hthr)) that parses `argv`, tests decidable preconditions, calls `f`, formats its return value to `stdout` (or diagnostics to `stderr`), and exits through `exit_group`. Nothing in Rust parses ELF headers or decodes function results; Rust only invokes the cached executable and propagates its exit status. It uses no axioms and rests on these assumptions:
 
-- **Linux starts a program as the format says** (`Elf::Started`). Our description of the format is [`Elf::read_program`](../lib/native/executable/format.hthr) (and [`Elf::read_pie_program`](../lib/native/executable/format.hthr) for `--pie` static PIE executables, plus `read_*_with_notes` for page-0 `PT_NOTE` under `--note`). Linux puts each segment in memory at its address (shifted by any page-aligned load bias `bias` for `--pie` `ET_DYN` executables, with dedicated `PF_R` `.rodata` when constants are non-empty)
-  and with its rights, fills it up with zeros if it is larger there than in the file, starts at the entry, and `rsp` points to the end of a stack that is apart from the segments. Nothing is assumed about the other registers. That this *can* hold for each such program is proved (`can_be_started`, and [`Started::begins_pie`](../lib/x86/Thread/Programs/Started.hthr) for high ASLR biases).
-- **There is enough stack.** The theorem names the number of words, except for functions that call themselves. With `heather build --stack segment`, the binary allocates its stack in a dedicated `PF_R | PF_W` BSS `PT_LOAD` segment with an unmapped guard gap below and switches `rsp` after capturing `argv`, so the theorem asks for `room = 0` bytes of kernel stack below initial `rsp` (`0 <= stack.below` holds for any `RLIMIT_STACK`).
-- **Linux writes the bytes that it is asked to write**, and the command shows them as the right value. The theorem ends at the system call, and Rust code does the rest ([ELF object files and executables](native/elf-design.md) describes unifying `heather run` onto `Standalone` to move this I/O into proved Heather and reduce loader assumptions).
+- **Linux starts a program as the format says** (`Linux::Begins` in [`lib/x86/Thread/Start.hthr`](../lib/x86/Thread/Start.hthr)). Our description of the format is [`Elf::read_program`](../lib/native/executable/format.hthr) (and [`Elf::read_pie_program`](../lib/native/executable/format.hthr) for `--pie` static PIE executables, plus `read_*_with_notes` for page-0 `PT_NOTE` under `--note`). Linux puts each segment in memory at its address (shifted by any page-aligned load bias `bias` for `--pie` `ET_DYN` executables, with dedicated `PF_R` `.rodata` when constants are non-empty)
+  and with its rights, fills it up with zeros if it is larger there than in the file, starts at the entry, and `rsp` points to the end of a stack that is apart from the segments. Nothing is assumed about the other registers. That this *can* hold for each such program is proved ([`Started`](../lib/x86/Thread/Programs/Started.hthr), including `begins_pie` for high ASLR biases).
+- **There is enough stack.** The theorem names the number of words for non-recursive programs under `StackMode::system`, or requires sufficient OS call stack for recursive functions (under `StackMode::system`; `--stack segment` refuses recursion). With `heather build --stack segment`, a non-recursive binary allocates its stack in a dedicated `PF_R | PF_W` BSS `PT_LOAD` segment with an unmapped guard gap below and switches `rsp` after capturing `argv`, so the theorem asks for `room = 0` bytes of kernel stack below initial `rsp` (`0 <= stack.below` holds for any `RLIMIT_STACK`).
+- **Linux handles system calls as documented (`Heeds`, below).**
 
 **A program made from `fn main`** has a theorem about the whole run (`Standalone::Made` / `MadePie` / `MadeWithNotes` / `MadePieWithNotes` in [`lib/native/whole`](../lib/native/whole.hthr)): from the first instruction on it asks Linux for what `main` asks for,
-in the same order for each of the output and the errors, and then for its end with the status that `main` returns (for `--pie`, quantified over every valid page-aligned ASLR load bias `bias`). It rests on the first two points, on what Linux does with a system call (`Heeds`, below), and not on Rust code. What the theorem doesn't say
+in the same order for each of the output and the errors, and then for its end with the status that `main` returns (for `--pie`, quantified over every valid page-aligned ASLR load bias `bias`). It rests on the points above and not on Rust code. What the theorem doesn't say
 is in which order it asks the output and the errors, since `main` has them as two values that know nothing of each other.
 
 **A program with a vector** has `main` as if there were memory without end, and a computer has not. So its theorem (`MadeSo` / `MadePieSo` / `MadeSoWithNotes` / `MadePieSoWithNotes` in [`promised.hthr`](../lib/native/promised.hthr)) says that the program does something that keeps a promise: what `main` says. Or Linux refused to give more memory, and then all that it wrote is a beginning of that,
@@ -404,7 +411,7 @@ assumptions. They use no axioms. They rest on:
   and reserves any closed slot with `openat(AT_FDCWD, "/", O_PATH | O_CLOEXEC, 0)` (preserving `-EBADF` on reads/writes to
   closed standard descriptors, exiting with status `126` if reservation fails, and proving `Standing` before `main` runs);
   non-disk programs need no prologue.
-  `Elf::Started` above follows from it ([`Files`](../lib/x86/Thread/Programs/Files.hthr)).
+  [`Elf::Is` and `Elf::IsPie`](../lib/x86/Thread/Programs/Files.hthr) connect `Elf::read_program` / `read_pie_program` to `Image` and `Linux::Begins`.
 - **The system leaves the thread undisturbed** (`Undisturbed`). Nobody else writes its memory
   or page tables while it runs, and the kernel brings it back as it was after each interrupt.
 - **The kernel answers system calls as they are documented** (`Heeds`, with one line for each call in

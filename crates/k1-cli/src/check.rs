@@ -13,7 +13,7 @@ fn number(n: usize, what: &str) -> String { format!("{n} {what}{}", if n == 1 { 
 pub fn run(args: &Args, out: Option<&str>) -> Result<(), String> { measured(args, || check(args, out)) }
 
 /// Do the work of a command, and say where the time went if `--timings` or `--profile` asks for it.
-pub fn measured(args: &Args, work: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+pub fn measured<T>(args: &Args, work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
     let profile = args.get("--profile");
     if profile.is_some() || args.has("--timings") {
         trace::start()
