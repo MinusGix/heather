@@ -13,6 +13,43 @@ from compile_commands import Unsupported
 from read import frontend_args, invoke, preprocess, sha256
 
 
+def after_parameters(text):
+    """Consume one parenthesized list, including any function pointer parameters."""
+    if not text.startswith(b"("):
+        return None
+    depth = 0
+    for i, ch in enumerate(text):
+        if ch == ord("("):
+            depth += 1
+        elif ch == ord(")"):
+            depth -= 1
+            if depth == 0:
+                return text[i + 1:]
+        elif ch in b"'\"":
+            return None
+    return None
+
+
+def function_name(decl):
+    """Recognize two GCC print forms. This says nothing about the types in them."""
+    base = decl.find(b"(")
+    if base < 1:
+        return None
+    tail = decl[base:]
+    if tail.startswith(b"(*"):
+        # extern int (*choose (int (*op) (int))) (int)
+        head = re.match(rb"\(\*([A-Za-z_][A-Za-z_0-9]*) ", tail)
+        if head:
+            rest = after_parameters(tail[head.end():])
+            if rest and rest.startswith(b") ") and after_parameters(rest[2:]) == b"":
+                return head[1].decode()
+    else:
+        head = re.search(rb"\b([A-Za-z_][A-Za-z_0-9]*) $", decl[:base])
+        if head and after_parameters(tail) == b"":
+            return head[1].decode()
+    return None
+
+
 def definitions(data, source, cwd):
     """Keep main-file definitions only. Refuse an unknown location or declarator format."""
     files = {}
@@ -31,13 +68,9 @@ def definitions(data, source, cwd):
         if files[path] != source:
             continue
         decl, sep, _ = rest.partition(b";")
-        # A direct function declarator has the name followed by a parameter
-        # list. Leave complex return declarators for a richer reader.
-        before, opened, _ = decl.partition(b"(")
-        match = re.search(rb"\b([A-Za-z_][A-Za-z_0-9]*) $", before)
-        if not (opened and sep and match) or decl.startswith(before + b"(*"):
+        name = function_name(decl)
+        if not sep or not name:
             raise Unsupported(f"unrecognized GCC definition at line {int(number)}: {decl[:160]!r}")
-        name = match[1].decode()
         if name in names:
             raise Unsupported(f"duplicate GCC definition for {name}")
         names.add(name)

@@ -293,7 +293,8 @@ def database(tmp):
         raise AssertionError("measured .pdata without checking relocation targets")
     # The inventory can mirror warnings allowed by the build. This must
     # leave the default importer's diagnostics unchanged.
-    path.write_text("extern void put(void *);\nvoid f(const char *s) { put(s); }\n")
+    path.write_text("extern void put(void *);\nvoid f(const char *s) { put(s); }\n"
+                    "unsigned g(unsigned n) { return n; }\n")
     try:
         matrix.indexed([measured])
     except ValueError as error:
@@ -305,6 +306,15 @@ def database(tmp):
     strict, = audit.inventory(db, "strict")
     require("warning:" in warnings.get("parse_diagnostics", "") and "unparsed" not in warnings, warnings)
     require("error:" in strict.get("unparsed", ""), strict)
+    select = [sys.executable, HERE / "read.py", path, "g", "--database", db]
+    for flags, message in [([], "error:"), (["--build-warnings"], "--receipt or --load")]:
+        run = subprocess.run([*select, *flags], capture_output=True, text=True, timeout=30)
+        require(run.returncode and message in run.stderr, run.stderr)
+    run = subprocess.run([*select, "--build-warnings", "--receipt", receipt], capture_output=True,
+                         text=True, timeout=30, check=True)
+    detail = json.loads(receipt.read_text())
+    require("warning:" in detail["parse_diagnostics"] and detail["parse_diagnostics"] in run.stderr, detail)
+    require(sha256(run.stdout.encode()) == detail["graph_sha256"], detail)
     try:
         matrix.indexed([measured])
     except ValueError as error:
@@ -328,7 +338,8 @@ def gcc_inventory(tmp):
     path = tmp / "unit with spaces.c"
     path.write_text('#include "helper.h"\nunsigned f(unsigned);\n'
                     'static unsigned g(unsigned n) { return bump(n); }\n'
-                    'unsigned f(unsigned n) { return g(n); }\n')
+                    'unsigned f(unsigned n) { return g(n); }\n'
+                    'int (*choose(int (*op)(int)))(int) { return op; }\n')
     (tmp / "helper.h").write_text("static inline unsigned bump(unsigned n) { return n + 1; }\n")
     db = tmp / "gcc_commands.json"
     for compiler, target in drivers():
@@ -341,15 +352,17 @@ def gcc_inventory(tmp):
         require("unparsed" not in unit and "unavailable" not in unit, unit)
         require(unit["profile"] == target and unit["clang_check"]["accepted"], unit)
         rows = unit["definitions"]
-        require([(row["function"], row["gcc"]["line"]) for row in rows] == [("g", 3), ("f", 4)], rows)
+        require([(row["function"], row["gcc"]["line"]) for row in rows] == [("g", 3), ("f", 4), ("choose", 5)], rows)
         require(all(status(r) == "GCC declaration only" for r in rows) and rows[-1]["symbol"], rows)
-    for bad in (b"unexpected", b"/* unit with spaces.c:4:NF */ extern int (*f (void)) (int);"):
+    for bad in (b"unexpected", b"/* unit with spaces.c:4:NF */ extern int (*f) (int);",
+                b"/* unit with spaces.c:4:NF */ extern int (*f (void) (int);",
+                b"/* unit with spaces.c:4:NF */ extern int (*f (void)) (int) trailing;"):
         try:
             list(definitions(bad, path, tmp))
         except Unsupported:
             continue
         raise RuntimeError(f"unrecognized GCC entry accepted: {bad!r}")
-    print("GCC and MinGW retained two definitions and excluded the included body and prototype", flush=True)
+    print("GCC and MinGW kept the function pointer return and excluded the included body and prototype", flush=True)
 
 
 REFUSALS = {
@@ -417,7 +430,31 @@ int main(void) {{
                   "<457:12--457:58>" if outcome.startswith("Undefined") else None)
 
 
+def shared_declarations(tmp):
+    """One index, separate bindings and calls per definition and import attempt."""
+    path = tmp / "redeclared.c"
+    path.write_text("""
+unsigned bump(unsigned);
+unsigned a(unsigned x) { unsigned y = bump(x); return y; }
+unsigned wrong(unsigned x) { unsigned k = bump(x); return k % 7; }
+unsigned bump(unsigned n);
+unsigned b(unsigned x) { unsigned k = bump(x); return k + x; }
+unsigned bump(unsigned x) { return x + 1; }
+unsigned bump(unsigned x);
+unsigned late(unsigned x) { unsigned y = bump(x); return y; }
+""")
+    tree, expanded = translation_unit(path)
+    reader = Reader(tree, "linux")
+    first = reader.program("a")
+    rows = reader.inventory(expanded)
+    require([row["function"] for row in rows] == ["a", "wrong", "b", "bump", "late"], rows)
+    require(rows[0]["dependencies"] == rows[2]["dependencies"] == ["bump"], rows)
+    require("outside" in rows[1] and "unresolved declaration" in rows[4]["outside"], rows)
+    require(first == reader.program("a") and rows == reader.inventory(expanded), rows)
+
+
 def controls(tmp, cerberus):
+    shared_declarations(tmp)
     test = tmp / "input.c"
     for what, code in REFUSALS.items():
         test.write_text(code + "\n")

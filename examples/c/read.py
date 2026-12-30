@@ -128,10 +128,9 @@ def binary(node, w, op, a, b, signed=False):
 
 
 class Reader:
-    """Clang resolves names, typedefs, promotions and arithmetic conversions."""
+    """Index the declarations, ABI and Clang type choices once per translation unit."""
 
     def __init__(self, tree, target):
-        self.tree = tree
         self.target = target
         long = 64 if target == "linux" else 32
         self.widths = {"unsigned char": 8, "unsigned short": 16, "unsigned int": 32,
@@ -145,7 +144,13 @@ class Reader:
                          and any(a["kind"] == "BuiltinAttr" for a in d.get("inner", []))}
         # Clang prints the function result and pointer pointee as text, sometimes
         # retaining typedefs. Use only names resolved to known unsigned types.
-        for d in self.decls:
+        self.by_name = {}
+        self.position = {}
+        for pos, d in enumerate(self.decls):
+            if d["kind"] == "FunctionDecl":
+                self.position[d["id"]] = pos
+                if any(n["kind"] == "CompoundStmt" for n in d.get("inner", [])):
+                    self.by_name.setdefault(d["name"], []).append(d)
             if d["kind"] == "TypedefDecl":
                 ty = spelling(d["type"])
                 if ty in self.widths:
@@ -156,14 +161,6 @@ class Reader:
         if ty not in self.widths:
             refuse(node, f"expected an unsigned integer, found {ty!r}")
         return self.widths[ty]
-
-    def reference(self, node):
-        if node["kind"] != "DeclRefExpr":
-            refuse(node, "expected a direct variable reference")
-        key = node["referencedDecl"]["id"]
-        if key not in self.bindings:
-            refuse(node, "global, unbound or self-initializing variable")
-        return self.bindings[key]
 
     def parameter(self, p, memory):
         if p["kind"] != "ParmVarDecl" or p.get("inner") or not p.get("name"):
@@ -180,6 +177,111 @@ class Reader:
         w = self.width(p, ptr[2] if ptr else ty)
         return Parameter(w, bool(ptr), bool(ptr and ptr[1]), bool(ptr and ptr[3]))
 
+    def select(self, name):
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+            raise Unsupported("expected an ASCII C function name")
+        definitions = self.by_name.get(name, ())
+        if len(definitions) != 1:
+            raise Unsupported(f"expected one definition of {name}, found {len(definitions)}")
+        return definitions[0]
+
+    def declarations(self, fn):
+        """Follow this definition's previous declarations, never later prototypes."""
+        seen = {fn["id"]}
+        position = self.position[fn["id"]]
+        while (previous := fn.get("previousDecl")) in self.position:
+            earlier = self.position[previous]
+            if earlier >= position:
+                refuse(fn, "inconsistent previous declaration")
+            seen.add(previous)
+            position, fn = earlier, self.decls[earlier]
+        return seen
+
+    def function(self, name, receipt=None, resolve=None, alias=None):
+        return Body(self).function(name, receipt, resolve, alias)
+
+    def procedure(self, name, receipt):
+        return Body(self).procedure(name, receipt)
+
+    def program(self, name, receipt=None, aliases=None):
+        """Import a closed acyclic call graph in dependency order."""
+        done, active, functions, details = {}, set(), {}, {}
+
+        def visit(key):
+            if key in active:
+                raise Unsupported(f"recursive call to {key}")
+            if key not in done:
+                active.add(key)
+                f = Body(self)
+                detail = {} if receipt is not None else None
+                functions[key] = f.function(key, detail, visit, (aliases or {}).get(key))
+                details[key] = detail
+                done[key] = f
+                active.remove(key)
+            return done[key]
+
+        visit(name)
+        if receipt is not None:
+            receipt.update(details.pop(name))
+            receipt["dependencies"] = details
+        return functions
+
+    def inventory(self, expanded=None):
+        """List scalar graphs and, when bytes are available, memory candidates."""
+        rows = []
+        for d in self.decls:
+            if d["kind"] != "FunctionDecl" or "includedFrom" in d.get("loc", {}):
+                continue
+            body = next((n for n in d.get("inner", []) if n["kind"] == "CompoundStmt"), None)
+            if body is None:
+                continue
+            name = d["name"]
+            row = {"function": name, "definition": span(d), "features": features(body)}
+            try:
+                bodies = self.program(name)
+                row["dependencies"] = list(bodies)[:-1]
+                row["graph_sha256"] = sha256(module(bodies.values()).encode())
+            except Unsupported as e:
+                row["outside"] = str(e)
+                if expanded is not None:
+                    try:
+                        text, detail = self.memory(name, expanded)
+                        row["mode"] = detail["mode"]
+                        row["module_sha256"] = sha256(text.encode())
+                    except Unsupported as refused:
+                        row["memory_obstacles"] = str(refused)
+            rows.append(row)
+        return rows
+
+    def memory(self, name, expanded, mode=None, contract=None):
+        """Try independent readers. Never combine partial translations from failed attempts."""
+        refusals = []
+        for kind, generate in (("procedure", procedure_module), ("driver", driver_module)):
+            if mode and mode != kind:
+                continue
+            detail = {"mode": kind}
+            try:
+                request = (contract, self.target, detail) if contract else None
+                return generate(self, name, expanded, detail, request), detail
+            except Unsupported as e:
+                refusals.append(f"{kind}: {e}")
+        raise Unsupported("\n".join(refusals))
+
+
+class Body:
+    """Bindings, local types and calls belong to a single translation attempt."""
+
+    def __init__(self, unit):
+        self.unit = unit
+
+    def reference(self, node):
+        if node["kind"] != "DeclRefExpr":
+            refuse(node, "expected a direct variable reference")
+        key = node["referencedDecl"]["id"]
+        if key not in self.bindings:
+            refuse(node, "global, unbound or self-initializing variable")
+        return self.bindings[key]
+
     def bind(self, node, kind, w, i):
         self.bindings[node["id"]] = (kind, w, i)
         if self.slots is not None:
@@ -192,7 +294,7 @@ class Reader:
             refuse(ptr, "expected a pointer parameter")
         source, w, i = self.reference(*children(ptr, 1))
         ty = spelling(node["type"])
-        if source != "array" or self.width(node, ty.removeprefix("const ")) != w:
+        if source != "array" or self.unit.width(node, ty.removeprefix("const ")) != w:
             refuse(node, "inconsistent array element type")
         return w, i, self.expr(index)
 
@@ -203,8 +305,8 @@ class Reader:
             return self.expr(*children(node, 1))
         if kind == "IntegerLiteral":
             n = int(node["value"])
-            w = self.signed[ty] if ty in self.signed else self.width(node)
-            if not 0 <= n < 1 << (w - (ty in self.signed)):
+            w = self.unit.signed[ty] if ty in self.unit.signed else self.unit.width(node)
+            if not 0 <= n < 1 << (w - (ty in self.unit.signed)):
                 refuse(node, "literal outside the nonnegative range")
             return literal(w, n)
         if kind in ("ImplicitCastExpr", "CStyleCastExpr"):
@@ -213,16 +315,16 @@ class Reader:
             # The magnitude is representable, so signed negation is defined.
             # The conversion to unsigned reduces the negative value modulo 2^w.
             if (cast == "IntegralCast" and child["kind"] == "UnaryOperator"
-                    and child["opcode"] == "-" and spelling(child["type"]) in self.signed):
+                    and child["opcode"] == "-" and spelling(child["type"]) in self.unit.signed):
                 arg, = children(child, 1)
                 if arg["kind"] != "IntegerLiteral" or spelling(arg["type"]) != spelling(child["type"]):
                     refuse(child, "expected the negation of a signed integer literal")
                 self.expr(arg)  # checks the literal's signed range
-                w = self.width(node)
+                w = self.unit.width(node)
                 return literal(w, -int(arg["value"]) % (1 << w))
             x = self.expr(child)
             if cast == "LValueToRValue":
-                if x.width != self.width(node):
+                if x.width != self.unit.width(node):
                     refuse(node, "unexpected conversion on read")
                 return x
             if cast in ("IntegralCast", "NoOp"):
@@ -230,7 +332,7 @@ class Reader:
                 # still refuse all other signed casts.
                 if ty == "int" and x.width < 32:
                     return x.convert(32)
-                return x.convert(self.width(node))
+                return x.convert(self.unit.width(node))
             refuse(node, f"cast {cast}")
         if kind == "DeclRefExpr":
             source, w, i = self.reference(node)
@@ -247,7 +349,7 @@ class Reader:
             if ty != "int" or spelling(arg["type"]) != "unsigned long long":
                 refuse(node, "unsupported builtin signature")
             ref, = children(fn, 1)
-            if ref["kind"] != "DeclRefExpr" or ref["referencedDecl"]["id"] not in self.popcount:
+            if ref["kind"] != "DeclRefExpr" or ref["referencedDecl"]["id"] not in self.unit.popcount:
                 refuse(node, "expected the compiler's __builtin_popcountll")
             x = self.expr(arg)
             if x.width != 64:
@@ -256,8 +358,8 @@ class Reader:
         if kind == "BinaryOperator":
             a, b = children(node, 2)
             op = node["opcode"]
-            signed = op in ("<<", "|") and ty in self.signed
-            w = self.signed[ty] if signed else self.width(node)
+            signed = op in ("<<", "|") and ty in self.unit.signed
+            w = self.unit.signed[ty] if signed else self.unit.width(node)
             return binary(node, w, op, self.expr(a), self.expr(b), signed)
         refuse(node, "expected a side-effect-free integer expression")
 
@@ -307,7 +409,7 @@ class Reader:
                 if source != "array" or w != width:
                     refuse(value, "incompatible array argument")
                 inputs.append(slot(i))
-        if self.width(node) != callee.result:
+        if self.unit.width(node) != callee.result:
             refuse(node, "incompatible function result")
         self.imports[name] = callee
         return Invocation(callee.result, callee.prototype, list(self.imports).index(name), arguments(inputs))
@@ -317,7 +419,7 @@ class Reader:
         if kind == "VarDecl":
             if "storageClass" in node or "tls" in node or "init" not in node:
                 refuse(node, "expected an initialized automatic local")
-            w = self.width(node)
+            w = self.unit.width(node)
             x = self.rhs(*children(node, 1))
             i = len(self.locals)
             self.locals.append(w)
@@ -337,7 +439,7 @@ class Reader:
         if op == "++":
             # The result of ++ is discarded. The stored value wraps at w bits.
             return w, i, binary(node, w, "+", self.expr(dest), literal(w, 1))
-        calc = self.width(node, spelling(node["computeResultType"]))
+        calc = self.unit.width(node, spelling(node["computeResultType"]))
         x = binary(node, calc, "+", self.expr(dest).convert(calc), self.expr(items[1]))
         return w, i, x.convert(w)
 
@@ -404,26 +506,12 @@ class Reader:
             return Call("Statement::invoke", (site,))
         return command("set", w, slot(i), x.term)
 
-    def select(self, name):
-        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
-            raise Unsupported("expected an ASCII C function name")
-        definitions = [d for d in self.decls if d["kind"] == "FunctionDecl" and d.get("name") == name
-                       and any(n["kind"] == "CompoundStmt" for n in d.get("inner", []))]
-        if len(definitions) != 1:
-            raise Unsupported(f"expected one definition of {name}, found {len(definitions)}")
-        return definitions[0]
-
     def definition(self, name, receipt, resolve, void):
-        fn = self.select(name)
+        fn = self.unit.select(name)
         self.resolve = resolve
         self.void = void
         self.imports = {}
-        self.declarations = {fn["id"]}
-        previous = fn.get("previousDecl")
-        for d in reversed(self.decls):
-            if previous and d.get("id") == previous:
-                self.declarations.add(previous)
-                previous = d.get("previousDecl")
+        self.declarations = self.unit.declarations(fn)
         self.bindings = {}
         self.slots = [] if receipt is not None else None
         self.locals = []
@@ -432,7 +520,7 @@ class Reader:
         result = spelling(fn["type"]).split(" (", 1)[0]
         if void and result != "void":
             refuse(fn, "expected a void procedure")
-        self.result = None if void else self.width(fn, result)
+        self.result = None if void else self.unit.width(fn, result)
         self.params = []
         self.writable = set()
         self.formals = []
@@ -440,13 +528,13 @@ class Reader:
         # ranges for callers that need to check symbol resolution. Neither
         # changes computation inside the selected definition.
         items = fn["inner"]
-        export = self.target in ("mingw", "windows") and items[-1]["kind"] == "DLLExportAttr"
-        visibility = self.target == "linux" and items[-1]["kind"] == "VisibilityAttr"
+        export = self.unit.target in ("mingw", "windows") and items[-1]["kind"] == "DLLExportAttr"
+        visibility = self.unit.target == "linux" and items[-1]["kind"] == "VisibilityAttr"
         *decls, body = items[:-1] if export or visibility else items
         if body["kind"] != "CompoundStmt":
             refuse(body, "expected an unannotated function body")
         for i, p in enumerate(decls):
-            param = self.parameter(p, void)
+            param = self.unit.parameter(p, void)
             if void:
                 self.formals.append(param.formal(p))
                 if param.pointer and not param.const:
@@ -496,56 +584,6 @@ class Reader:
             body += (f'\n\n    fn {self.provider} → Service(Imported::{ident}.prototype(b"{name}")) {{\n'
                      f'        {supplied.render(8)}\n    }}')
         return body
-
-    def program(self, name, receipt=None, aliases=None):
-        """Import a closed acyclic call graph in dependency order."""
-        done, active, functions, details = {}, set(), {}, {}
-
-        def visit(key):
-            if key in active:
-                raise Unsupported(f"recursive call to {key}")
-            if key not in done:
-                active.add(key)
-                f = Reader(self.tree, self.target)
-                detail = {} if receipt is not None else None
-                functions[key] = f.function(key, detail, visit, (aliases or {}).get(key))
-                details[key] = detail
-                done[key] = f
-                active.remove(key)
-            return done[key]
-
-        visit(name)
-        if receipt is not None:
-            receipt.update(details.pop(name))
-            receipt["dependencies"] = details
-        return functions
-
-    def inventory(self, expanded=None):
-        """List scalar graphs and, when bytes are available, memory candidates."""
-        rows = []
-        for d in self.decls:
-            if d["kind"] != "FunctionDecl" or "includedFrom" in d.get("loc", {}):
-                continue
-            body = next((n for n in d.get("inner", []) if n["kind"] == "CompoundStmt"), None)
-            if body is None:
-                continue
-            name = d["name"]
-            row = {"function": name, "definition": span(d), "features": features(body)}
-            try:
-                bodies = self.program(name)
-                row["dependencies"] = list(bodies)[:-1]
-                row["graph_sha256"] = sha256(module(bodies.values()).encode())
-            except Unsupported as e:
-                row["outside"] = str(e)
-                if expanded is not None:
-                    try:
-                        text, detail = memory_candidate(self.tree, self.target, name, expanded)
-                        row["mode"] = detail["mode"]
-                        row["module_sha256"] = sha256(text.encode())
-                    except Unsupported as refused:
-                        row["memory_obstacles"] = str(refused)
-            rows.append(row)
-        return rows
 
 
 def clang_command(target, std):
@@ -599,7 +637,7 @@ def translation_unit(path, target="linux", std="c17", flags=(), receipt=None, sa
     driver, expanded = preprocess(path, target, std, flags, receipt, build)
     if build_warnings:
         if build is None or receipt is None:
-            raise Unsupported("inventory with build warnings requires a compilation entry and a receipt")
+            raise Unsupported("using build warnings requires a compilation entry and a receipt")
         warnings = [a for a in build.cpp if a.startswith(("-W", "-pedantic"))]
         frontend = frontend_args(driver, warnings=warnings)
     else:
@@ -724,7 +762,8 @@ def driver_module(reader, name, expanded, receipt, request=None):
 
     steps = [direct(n) for n in [*calls, last]]
     needed = {key for key, _ in steps}
-    decls = [d for d in reader.decls if d.get("id") in needed]
+    positions = sorted(reader.position[k] for k in needed if k in reader.position)
+    decls = [reader.decls[i] for i in positions]
     if len(decls) != len(needed):
         refuse(fn, "missing external declarations")
     ports = []
@@ -778,18 +817,7 @@ def driver_module(reader, name, expanded, receipt, request=None):
 
 
 def memory_candidate(tree, target, name, expanded, mode=None, contract=None):
-    """Try independent readers. Never combine partial translations from failed attempts."""
-    refusals = []
-    for kind, generate in (("procedure", procedure_module), ("driver", driver_module)):
-        if mode and mode != kind:
-            continue
-        detail = {"mode": kind}
-        try:
-            request = (contract, target, detail) if contract else None
-            return generate(Reader(tree, target), name, expanded, detail, request), detail
-        except Unsupported as e:
-            refusals.append(f"{kind}: {e}")
-    raise Unsupported("\n".join(refusals))
+    return Reader(tree, target).memory(name, expanded, mode, contract)
 
 
 def module(functions, proofs=(), imported=None, request=None):
@@ -806,9 +834,9 @@ def load(tree, target, name, expanded, mode, contract=None):
         if mode and mode != CONTRACTS[contract].mode:
             raise Unsupported(f"the {contract} proof needs the {CONTRACTS[contract].mode} reader")
         mode = CONTRACTS[contract].mode
-    if mode in ("procedure", "driver"):
-        return memory_candidate(tree, target, name, expanded, mode, contract)
     reader = Reader(tree, target)
+    if mode in ("procedure", "driver"):
+        return reader.memory(name, expanded, mode, contract)
     detail = {"mode": "function"}
     try:
         bodies = reader.program(name, detail)
@@ -819,7 +847,7 @@ def load(tree, target, name, expanded, mode, contract=None):
         if mode == "function":
             raise
         try:
-            return memory_candidate(tree, target, name, expanded)
+            return reader.memory(name, expanded)
         except Unsupported as other:
             raise Unsupported(f"function: {refused}\n{other}") from None
 
@@ -868,6 +896,8 @@ def main():
     cli.add_argument("--target", choices=TARGETS, help="default: linux")
     cli.add_argument("--std", choices=DIALECTS, help="default: c17")
     cli.add_argument("--database", type=Path, help="select flags from compile_commands.json")
+    cli.add_argument("--build-warnings", action="store_true",
+                     help="with --database, use the build's warning flags and retain diagnostics in the receipt")
     cli.add_argument("--entry", type=int, help="zero-based database index for a particular build")
     cli.add_argument("--sysroot", type=Path)
     cli.add_argument("--receipt", type=Path, help="write the commands, version and hashes as JSON")
@@ -890,6 +920,8 @@ def main():
         cli.error("--load takes a function and already saves its receipt and expanded input")
     if args.prove_as and not args.load:
         cli.error("--prove-as requires --load DIR")
+    if args.build_warnings and not (args.database and (args.receipt or args.load)):
+        cli.error("--build-warnings requires --database and either --receipt or --load")
     if args.load:
         from k1 import ROOT
         if Path.cwd() != ROOT:
@@ -913,7 +945,10 @@ def main():
         elif args.entry is not None:
             raise Unsupported("--entry requires --database")
         receipt = {} if args.receipt or args.source_proof or args.procedure or args.driver or args.load else None
-        tree, expanded = translation_unit(args.source, target, std, flags, receipt, args.save_input, build)
+        tree, expanded = translation_unit(args.source, target, std, flags, receipt, args.save_input, build,
+                                          build_warnings=args.build_warnings)
+        if args.build_warnings and receipt.get("parse_diagnostics"):
+            print(receipt["parse_diagnostics"], file=sys.stderr)
         if args.load:
             mode = ("procedure" if args.procedure else "driver" if args.driver else
                     "function" if args.source_proof else None)
