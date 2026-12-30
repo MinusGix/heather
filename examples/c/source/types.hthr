@@ -1,0 +1,96 @@
+// The only signed data in this dialect are nonnegative integer literals
+// and promoted bytes and shorts. All fit before the conversion. Reject an
+// operation whose result would need signed arithmetic.
+export import self::bindings;
+import std::core::comp_eq;
+
+namespace C::Source {
+    inductive Part(s: Signature) {
+        value(v: Value(s)),
+        test(t: Test(s)),
+    }
+
+    fn operation(op: Text) → Option<Op> {
+        if op == b"+" { Some(Op::add) } else if op == b"-" { Some(Op::sub) } else if op == b"*" { Some(Op::mul) } else if op == b"/" { Some(Op::quot) } else if op == b"^" { Some(Op::xor) } else { None }
+    }
+
+    fn Part::word({ s: Signature }, p: Part(s)) → Option<Value(s)> {
+        match p {
+            value(v) => Some(v),
+            test(_) => None,
+        }
+    }
+
+    fn Part::condition({ s: Signature }, p: Part(s)) → Option<Test(s)> {
+        match p {
+            value(_) => None,
+            test(t) => Some(t),
+        }
+    }
+
+    fn Value::at_width({ s: Signature }, v: Value(s), w: ℕ) → Expr(s, w) {
+        match CompEq::nat_eq_opt(v.w, w) {
+            Some(eq) => J(λ k _ => Expr(s, k), v.term, eq),
+            None => Expr::convert(v.w, w, v.term),
+        }
+    }
+
+    fn Value::unsigned_at({ s: Signature }, v: Value(s), w: ℕ) → Bool { ! v.signed && v.w == w }
+
+    fn combine({ s: Signature }, op: Text, a, b: Part(s)) → Option<Part(s)> {
+        if op == b"&&" || op == b"||" {
+            let l <- a.condition();
+            let r <- b.condition();
+            Some(Part::test(if op == b"&&" { Test::both(l, r) } else { Test::either(l, r) }))
+        } else {
+            let l <- a.word();
+            let r <- b.word();
+            if op == b">>" {
+                let w := Nat::max(32, l.w);
+                let k := Nat::max(32, r.w);
+                if l.unsigned_at(w) {
+                    Some(Part::value(Value::mk(w, false, Expr::shift_right(w, k, l.at_width(w), r.at_width(k)))))
+                } else {
+                    None
+                }
+            } else {
+                let w := Nat::max(32, Nat::max(l.w, r.w));
+                let x := l.at_width(w);
+                let y := r.at_width(w);
+                if op == b"<" {
+                    Some(Part::test(Test::less(w, x, y)))
+                } else if op == b"==" {
+                    Some(Part::test(Test::equal(w, x, y)))
+                } else if op == b"!=" {
+                    Some(Part::test(Test::neg(Test::equal(w, x, y))))
+                } else if l.unsigned_at(w) || r.unsigned_at(w) {
+                    let kind <- operation(op);
+                    Some(Part::value(Value::mk(w, false, Expr::binary(w, kind, x, y))))
+                } else {
+                    None
+                }
+            }
+        }
+    }
+
+    fn Raw::resolve(x: Raw, d: Definition, scope: List<Text>) → Option<Part(d.signature())> {
+        match x {
+            number(w, signed, n) => Some(Part::value(Value::mk(w, signed, Expr::literal(w, BitVec::of_nat(n))))),
+            variable(id) => d.read_name(scope, id).map(Part::value),
+            load(id, _) with (index) => {
+                let i <- locate(d.params, id);
+                let v <- index.bind(Part::word);
+                parameter_load(i.kind, i.slot, v).map(Part::value)
+            },
+            cast(w, _) with (arg) => {
+                let v <- arg.bind(Part::word);
+                Some(Part::value(Value::mk(w, false, v.at_width(w))))
+            },
+            binary(op, _, _) with (a, b) => {
+                let l <- a;
+                let r <- b;
+                combine(op, l, r)
+            },
+        }
+    }
+}

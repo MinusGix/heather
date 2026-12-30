@@ -1,0 +1,96 @@
+// Slots, in declaration order. The independent reader refuses shadowing.
+// Storage for a name does not make that name visible outside its scope.
+export import self::grammar;
+import std::data::list::mem;
+
+namespace C::Source {
+    fn Command::slots(c: Command) → List<Text × ℕ> {
+        match c {
+            declare(w, id, _) => [(id, w)],
+            assign(_, _) => [],
+            increment(_) => [],
+            ret(_) => [],
+            seq(_, _) with (a, b) => a ++ b,
+            block(_) with (sub) => sub,
+            choose(_, _, _) with (yes, no) => yes ++ no,
+            loop(_, _) with (sub) => sub,
+        }
+    }
+
+    fn Command::exposed(c: Command) → List<Text> {
+        match c {
+            declare(_, id, _) => [id],
+            assign(_, _) => [],
+            increment(_) => [],
+            ret(_) => [],
+            seq(_, _) with (a, b) => a ++ b,
+            block(_) => [],
+            choose(_, _, _) => [],
+            loop(_, _) => [],
+        }
+    }
+
+    fn distinct(ids: List<Text>) → Bool {
+        match ids {
+            [] => true,
+            [id, ..tail] with (rest) => ! tail.any(λ x => x == id) && rest,
+        }
+    }
+
+    fn types<A>(bindings: List<Text × A>) → List<A> { bindings.map(λ b => b.snd) }
+
+    struct Position<A>(ts: List<A>) {
+        kind: A,
+        slot: HList::In(ts, kind),
+    }
+
+    fn locate<A>(bindings: List<Text × A>, id: Text) → Option<Position(types(bindings))> {
+        match bindings {
+            [] => None,
+            [b, ..tail] with (rest) => if b.fst == id {
+                Some(Position::mk(b.snd, HList::In::here(b.snd, types(tail))))
+            } else {
+                let found <- rest;
+                Some(Position::mk(found.kind, HList::In::there(b.snd, found.kind, types(tail), found.slot)))
+            },
+        }
+    }
+
+    fn Definition::signature(d: Definition) → Signature {
+        Signature::mk(types(d.params), types(d.body.slots()), d.result, [])
+    }
+
+    fn Definition::local(d: Definition, scope: List<Text>, id: Text) → Option<Position(d.signature().locals)> {
+        if scope.any(λ x => x == id) { locate(d.body.slots(), id) } else { None }
+    }
+
+    struct Value(s: Signature) {
+        w: ℕ,
+        signed: Bool,
+        term: Expr(s, w),
+    }
+
+    fn parameter_value({ s: Signature }, p: Param, i: HList::In(s.params, p)) → Option<Value(s)> {
+        match p {
+            word(w) => Some(Value::mk(w, false, Expr::param(w, i))),
+            array(_) => None,
+        }
+    }
+
+    fn parameter_load({ s: Signature }, p: Param, i: HList::In(s.params, p), x: Value(s)) → Option<Value(s)> {
+        match p {
+            array(w) => Some(Value::mk(w, false, Expr::load(w, x.w, i, x.term))),
+            word(_) => None,
+        }
+    }
+
+    fn Definition::read_name(d: Definition, scope: List<Text>, id: Text) → Option<Value(d.signature())> {
+        match d.local(scope, id) {
+            Some(i) => Some(Value::mk(i.kind, false, Expr::local(i.kind, i.slot))),
+            None => {
+                let i <- locate(d.params, id);
+                parameter_value(i.kind, i.slot)
+            },
+        }
+    }
+}

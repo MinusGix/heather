@@ -1,0 +1,25 @@
+// These refusals concern the small grammar. Some of the inputs are
+// perfectly good C and the Clang reader can accept a wider fragment.
+import self::read;
+
+namespace C::Source {
+    theorem wrong_name: read(b"g", b"size_t f(size_t n) { return n; }") = None { Refl() }
+
+    theorem leftover: read(b"f", b"size_t f(size_t n) { return n; } size_t x;") = None { Refl() }
+
+    theorem self_reference: read(b"f", b"size_t f(size_t n) { size_t i = i; return n; }") = None { Refl() }
+
+    theorem shadowing: read(b"f", b"size_t f(size_t n) { { size_t n = 0; } return n; }") = None { Refl() }
+
+    theorem scope: read(b"f", b"size_t f(size_t n) { size_t k=0; for(size_t i=0;i<n;i++) k+=i; return i; }") = None {
+        Refl()
+    }
+
+    theorem effect: read(b"f", b"size_t f(size_t n) { size_t i=0; return i++; }") = None { Refl() }
+
+    theorem promotion: read(b"f", b"uint32_t f(uint16_t n) { return n * n; }") = None { Refl() }
+
+    theorem octal: read(b"f", b"size_t f(size_t n) { return 010; }") = None { Refl() }
+
+    theorem open_body: read(b"f", b"size_t f(size_t n) { size_t i=0; }") = None { Refl() }
+}

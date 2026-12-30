@@ -1,0 +1,115 @@
+// Grammar for a deliberately small dialect of preprocessed C17.
+// Its type environment is fixed here, independently of the Clang AST.
+// Callers must check these typedefs against their headers and target.
+export import self::token;
+import std::data::list::mem;
+import std::text::decimal;
+
+namespace C::Source {
+    fn width(t: Text) → Option<ℕ> {
+        if t == b"uint8_t" { Some(8) } else if t == b"uint16_t" { Some(16) } else if t == b"uint32_t" { Some(32) } else if t == b"uint64_t" || t == b"size_t" || t == b"z_size_t" { Some(64) } else { None }
+    }
+
+    fn word_type → Parser<Text, ℕ> { Parser::recognize(width, "an unsigned type") }
+
+    fn reserved → List<Text> {
+        [b"return", b"for", b"while", b"if", b"else", b"const", b"auto", b"break", b"case", b"char",
+            b"continue", b"default", b"do", b"double", b"enum", b"extern", b"float", b"goto", b"inline",
+            b"int", b"long", b"register", b"restrict", b"short", b"signed", b"sizeof", b"static", b"struct",
+            b"switch", b"typedef", b"union", b"unsigned", b"void", b"volatile", b"_Alignas", b"_Alignof",
+            b"_Atomic", b"_Bool", b"_Complex", b"_Generic", b"_Imaginary", b"_Noreturn", b"_Static_assert",
+            b"_Thread_local"]
+    }
+
+    fn name → Parser<Text, Text> {
+        Parser::one_of(λ s => identifier(s) && width(s).is_none() && ! reserved.any(λ t => s == t), "a name")
+    }
+
+    inductive Raw {
+        number(w: ℕ, signed: Bool, n: ℕ),
+        variable(id: Text),
+        load(id: Text, index: Raw),
+        cast(w: ℕ, x: Raw),
+        binary(op: Text, a, b: Raw),
+    }
+
+    fn hex_digit(d: u8) → ℕ {
+        if d.is_digit() { d.to_nat() - 48 } else if d.is_lower() { d.to_nat() - 87 } else { d.to_nat() - 55 }
+    }
+
+    // Unsuffixed decimal and hexadecimal. Keep the sign of the literal
+    // until the usual arithmetic conversions, where it can matter.
+    fn integer(s: Text) → Option<Raw> {
+        match s {
+            [] => None,
+            [d, ..ds] => if d == b'0' {
+                match ds {
+                    [] => Some(Raw::number(32, true, 0)),
+                    [x, ..digits] => if (x == b'x' || x == b'X') && digits.get(0).is_some() && digits.all(BitVec::is_xdigit) {
+                        let n := digits.foldl(λ a c => a * 16 + hex_digit(c), 0);
+                        if n < 2 ^ 32 { Some(Raw::number(32, Nat::le_bool(Succ(n), 2 ^ 31), n)) } else if n < 2 ^ 64 { Some(Raw::number(64, Nat::le_bool(Succ(n), 2 ^ 63), n)) } else { None }
+                    } else {
+                        None
+                    },
+                }
+            } else if d.is_digit() && ds.all(BitVec::is_digit) {
+                let n := decimal::value(s);
+                if n < 2 ^ 31 { Some(Raw::number(32, true, n)) } else if n < 2 ^ 63 { Some(Raw::number(64, true, n)) } else { None }
+            } else {
+                None
+            },
+        }
+    }
+
+    fn grouped<A>(p: Parser<Text, A>) → Parser<Text, A> { symbol(b"(").then(p).before(symbol(b")")) }
+
+    fn reference(p: Parser<Text, Raw>) → Parser<Text, Raw> {
+        let id <- name;
+        let index <- symbol(b"[").then(p).before(symbol(b"]")).optional();
+        Parser::pure(match index {
+            None => Raw::variable(id),
+            Some(i) => Raw::load(id, i),
+        })
+    }
+
+    fn unary(p: Parser<Text, Raw>) → Parser<Text, Raw> {
+        let atom := grouped(p).or(reference(p)).or(Parser::recognize(integer, "an integer"));
+        let conversion <- grouped(word_type).attempt().optional();
+        match conversion {
+            None => atom,
+            Some(w) => {
+                // The negative constant accepted here is exactly the C
+                // idiom (T)-1. Reject an uncast negative as an operand.
+                let minus := symbol(b"-").then(symbol(b"1")).map(λ _ => Raw::number(w, false, 2 ^ w - 1));
+                minus.or(atom.map(Raw::cast(w)))
+            },
+        }
+    }
+
+    fn chain(p: Parser<Text, Raw>, ops: List<Text>) → Parser<Text, Raw> {
+        let op := Parser::one_of(λ s => ops.any(λ x => x == s), "an operator");
+        let pair: Parser<Text, Text × Raw> := {
+            let x <- op;
+            let y <- p;
+            Parser::pure((x, y))
+        };
+        let a <- p;
+        let rest <- pair.many();
+        Parser::pure(rest.foldl(λ x y => Raw::binary(y.fst, x, y.snd), a))
+    }
+
+    // Each level associates to the left. The bracket and parenthesis
+    // cases recurse at the loosest precedence.
+    fn expression → Parser<Text, Raw> {
+        Parser::recursive(λ p => {
+            let mul := chain(unary(p), [b"*", b"/"]);
+            let add := chain(mul, [b"+", b"-"]);
+            let shift := chain(add, [b">>"]);
+            let rel := chain(shift, [b"<"]);
+            let eq := chain(rel, [b"==", b"!="]);
+            let xor := chain(eq, [b"^"]);
+            let both := chain(xor, [b"&&"]);
+            chain(both, [b"||"])
+        })
+    }
+}

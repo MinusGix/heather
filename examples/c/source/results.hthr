@@ -1,0 +1,36 @@
+// Statements about source text. The witness is a single instruction list
+// produced by reading all of this definition, with this calling signature.
+import self::read;
+import self::bench;
+import self::zlib;
+import examples::c::loaded;
+import examples::c::zlib_graph;
+import examples::c::search;
+import examples::c::bound;
+import bench::programs::find_in_lanes::find_in_lanes;
+
+namespace C::Source {
+    fn Returns(id, input: Text, s: Signature, args: Args(s), result: BitVec(s.result)) → Sort {
+        ∃ code: List<Instruction(s)>,
+            read(id, input) = Some(Function::mk(s, code)) ∧ Function::mk(s, code).Ends(args, Ok(result))
+    }
+
+    theorem search(xs: List<u8>, n: u64, c: u8, fits: n.to_nat() <= xs.len()):
+        Returns(
+            b"find_byte", Expanded::find_byte,
+            Signature::mk([Param::array(8), Param::word(64), Param::word(8)], [64], 64, []),
+            (xs, n, c, ()), find_in_lanes(xs, n, c, fits),
+        )
+    {
+        ⟨Imported::find_byte.code, Parsed::find_byte, Search::vectorized(xs, n, c, fits)⟩
+    }
+
+    theorem size(n: u64):
+        Returns(
+            b"compressBound_z", Expanded::compressBound_z, Signature::mk([Param::word(64)], [64], 64, []),
+            (n, ()), Bound::outcome(n),
+        )
+    {
+        ⟨Imported::compressBound_z.code, Parsed::compressBound_z, Bound::saturates(n)⟩
+    }
+}

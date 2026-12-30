@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 
-from read import Reader, Unsupported, module, parse, sha256
+from read import Reader, Unsupported, module, parse, sha256, source_proof, translation_unit
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -58,6 +58,7 @@ def graph(path, name, target="linux", flags=()):
 
 def fixture(scratch, name, expected, update):
     generated = scratch / name
+    generated.parent.mkdir(parents=True, exist_ok=True)
     generated.write_text(expected)
     heather("fmt", "--write", "--quiet", generated)
     path = HERE / name
@@ -92,8 +93,16 @@ def zlib_fixture(tmp, bodies, target, update=False):
 
 def zlib_fixtures(tmp, path, update, with_drivers):
     require(sha256(path.read_bytes()) == ZLIB_SOURCE, "expected zlib 1.3.2 compress.c")
-    wide = zlib_bodies(parse(path), "linux")
+    tree, expanded = translation_unit(path)
+    wide = zlib_bodies(tree, "linux")
     zlib_fixture(tmp, wide, "linux", update)
+    receipt = {}
+    Reader(tree, "linux").function("compressBound_z", receipt)
+    text = expanded[slice(*receipt["definition"])]
+    proof = source_proof("compressBound_z", text)
+    fixture(tmp, "source/zlib.hthr",
+            "// Preprocessed from zlib 1.3.2 compress.c (see ../ZLIB-LICENSE).\n"
+            + module([], [proof], "zlib_graph"), update)
     # A different translation unit. In this configuration INT_MAX comes
     # from a system header and the do-while fallback is never parsed.
     tree = parse(path.with_name("gzlib.c"), flags=["-DHAVE_UNISTD_H=1"])
@@ -123,9 +132,14 @@ namespace C {
 def fixtures(tmp, opt):
     graphs = {}
     hashes = []
+    proofs = []
     for name in (*NAMES, *ALIASES):
         path = source(name)
-        body = graph(path, name)
+        tree, expanded = translation_unit(path)
+        receipt = {}
+        body = Reader(tree, "linux").function(name, receipt)
+        data = expanded[slice(*receipt["definition"])]
+        require(data in path.read_bytes(), f"{name} changed in preprocessing")
         require(graph(path, name, "windows") == body, f"{name} differs on the MSVC target")
         if opt.drivers:
             for cc, target in drivers():
@@ -137,8 +151,10 @@ def fixtures(tmp, opt):
         else:
             graphs[name] = body
             hashes.append(f"// {name}.c  {sha256(path.read_bytes())}")
+            proofs.append(source_proof(name, data))
     info = "// C17 source SHA-256 in bench/programs. Checked on x86-64 Linux and Windows.\n"
     fixture(tmp, "loaded.hthr", info + "\n".join(hashes) + "\n" + module(graphs.values()), opt.write)
+    fixture(tmp, "source/bench.hthr", module([], proofs, "loaded"), opt.write)
     if opt.zlib:
         zlib_fixtures(tmp, opt.zlib / "compress.c", opt.write, opt.drivers)
     else:
@@ -256,9 +272,13 @@ unsigned choose(unsigned v) { return v == 0 ? 7u : 1u / v; }
     swapped = original.replace("i < n && xs[i] != c", "xs[i] != c && i < n")
     inverted = original.replace("!= c", "== c")
     require(original != swapped and original != inverted, "the mutation sites changed")
+    proofs = []
     for name, code in [("swapped", swapped), ("inverted", inverted)]:
         test.write_text(code.replace("find_byte", name))
-        graphs.append(graph(test, name))
+        tree, expanded = translation_unit(test)
+        detail = {}
+        graphs.append(Reader(tree, "linux").function(name, detail))
+        proofs.append(source_proof(name, expanded[slice(*detail["definition"])]))
     test.write_text("""
 unsigned load_at(const unsigned *p, unsigned i) { return p[i]; }
 unsigned plus_one(unsigned i) { return i + 1; }
@@ -281,7 +301,7 @@ unsigned forward(const unsigned *p) {
         ("swapped", "([], 0, 255, ())", "Err(Fault::outside(0, 0))", 2),
         ("inverted", "([255], 1, 255, ())", "Ok(1)", 5),
     ]
-    text = module(graphs) + "\nnamespace C::Control {\n"
+    text = module(graphs, proofs) + "\nnamespace C::Control {\n"
     for name, args, result, steps in tests:
         text += (f"    theorem {name}: Imported::{name}.Ends({args}, {result}) {{\n"
                  f"        Imported::{name}.by_execution({args}, {steps})\n    }}\n")
@@ -313,6 +333,48 @@ unsigned forward(const unsigned *p) {
             result = run.stdout + run.stderr
             require(run.returncode == int(outcome.startswith("Undefined")) and outcome in result, result)
             print("Cerberus", outcome, flush=True)
+
+
+def independent(tmp):
+    """The CLI must check the exact definition even if the rest of the input is unchanged."""
+    saved, report = tmp / "search.i", tmp / "search.json"
+    cmd = [sys.executable, HERE / "read.py", source("find_byte"), "find_byte", "--source-proof",
+           "--save-input", saved, "--receipt", report]
+    generated = subprocess.check_output(cmd, timeout=60)
+    receipt = json.loads(report.read_text())
+    data = saved.read_bytes()[slice(*receipt["definition"])]
+    require(sha256(data) == receipt["definition_sha256"] and sha256(generated) == receipt["graph_sha256"], receipt)
+    path = tmp / "exact.hthr"
+    path.write_bytes(generated)
+    check(path)
+    # The AST chooses an operator, one of two same-width bindings and a
+    # conversion before multiplication. Keep the graphs, but change the text.
+    changes = {
+        "find_byte": (b"xs[i] != c", b"xs[i] == c"),
+        "lower_bound": (b"return lo;", b"return hi;"),
+        "dot": (b"(uint64_t)xs[i]", b"xs[i]"),
+    }
+    graphs, proofs = [], []
+    for name, (old, new) in changes.items():
+        tree, expanded = translation_unit(source(name))
+        detail = {}
+        graphs.append(Reader(tree, "linux").function(name, detail))
+        data = expanded[slice(*detail["definition"])]
+        require(data.count(old) == 1, f"expected one mutation site in {name}")
+        proofs.append(source_proof(name, data.replace(old, new)))
+    # The function's text itself does not reveal this incompatible environment.
+    other = tmp / "other.c"
+    other.write_text("typedef unsigned int size_t;\nsize_t identity(size_t n) { return n; }\n")
+    tree, expanded = translation_unit(other)
+    detail = {}
+    graphs.append(Reader(tree, "linux").function("identity", detail))
+    proofs.append(source_proof("identity", expanded[slice(*detail["definition"])]))
+    path.write_text(module(graphs, proofs))
+    failed = subprocess.run(["scripts/capped", HEATHER, "check", "--root", ".", "--cache", CACHE, path],
+                            capture_output=True, text=True, timeout=180)
+    require(failed.returncode == 1 and all("Parsed::" + name in failed.stderr
+                                          for name in (*changes, "identity")), failed.stderr)
+    print("Refused a changed operator, binding, cast and typedef", flush=True)
 
 
 def compilers():
@@ -404,11 +466,15 @@ def main():
         tmp = Path(scratch)
         fixtures(tmp, opt)
         database(tmp)
+        independent(tmp)
         controls(tmp, opt.cerberus)
         claims = tmp / "claims.hthr"
         claims.write_text("".join(f"import examples::c::{unit.stem};\n"
                                   for unit in sorted(HERE.glob("*.hthr"))))
         check(claims, wire=tmp / "claims.k1", seconds=600)
+        text = tmp / "definitions.hthr"
+        text.write_text("import examples::c::source::results;\nimport examples::c::source::rejections;\n")
+        check(text, wire=tmp / "definitions.k1", seconds=600)
         verified = objects(tmp, opt.drivers) if opt.objects else {}
         if opt.native:
             native(tmp, verified)

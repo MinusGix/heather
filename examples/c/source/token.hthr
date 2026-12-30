@@ -1,0 +1,58 @@
+// An independent reader for the bytes of one preprocessed function.
+// In this dialect names are ASCII, and letters and digits in a number
+// form one token. Its spelling and type are checked later.
+export import std::parse;
+export import std::data::bitvec::byte;
+export import std::data::list::equal;
+export import std::data::list::list;
+export import std::word;
+
+namespace C::Source {
+    fn Text → Sort { List<u8> }
+
+    fn starts_name(c: u8) → Bool { c.is_alpha() || c == b'_' }
+
+    fn continues(c: u8) → Bool { starts_name(c) || c.is_digit() }
+
+    // The two-byte tokens used by the grammar. Consume ++ and +=
+    // together even when there is no whitespace on either side.
+    fn pair(c, d: u8) → Bool {
+        (c == b'+' && (d == b'+' || d == b'='))
+                || ((c == b'!' || c == b'=') && d == b'=')
+            || ((c == b'&' || c == b'|' || c == b'>') && c == d)
+    }
+
+    fn token → Parser<u8, Text> {
+        let c <- Parser::one_of(λ x => ! x.is_space(), "a token");
+        if continues(c) {
+            let rest <- Parser::one_of(continues, "part of a word").many();
+            Parser::pure([c, ..rest])
+        } else {
+            let second <- Parser::one_of(pair(c), "the second character").optional();
+            Parser::pure(match second {
+                None => [c],
+                Some(d) => [c, d],
+            })
+        }
+    }
+
+    fn tokens → Parser<u8, List<Text>> {
+        let space := Parser::one_of(BitVec::is_space, "space").many().quiet();
+        space.then(token.before(space).many())
+    }
+
+    fn symbol(s: Text) → Parser<Text, Text> { Parser::exact(s, "a punctuation mark or keyword") }
+
+    fn identifier(s: Text) → Bool {
+        match s {
+            [] => false,
+            [c, .._] => starts_name(c),
+        }
+    }
+
+    theorem adjacent: tokens.whole(b" xs[i++]!=c && i< n") =
+        Ok([b"xs", b"[", b"i", b"++", b"]", b"!=", b"c", b"&&", b"i", b"<", b"n"])
+    {
+        Refl()
+    }
+}

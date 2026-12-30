@@ -1,0 +1,115 @@
+// Parse declarations, commands and the complete function header before
+// choosing any slots. The grammar has no break, continue or goto.
+export import self::expressions;
+export import examples::c::statements;
+
+namespace C::Source {
+    inductive Command {
+        declare(w: ℕ, id: Text, init: Raw),
+        assign(id: Text, value: Raw),
+        increment(id: Text),
+        ret(x: Raw),
+        seq(a, b: Command),
+        block(body: Command),
+        choose(test: Raw, yes, no: Command),
+        loop(test: Raw, body: Command),
+    }
+
+    struct Definition {
+        result: ℕ,
+        id: Text,
+        params: List<Text × Param>,
+        body: Command,
+    }
+
+    fn declaration → Parser<Text, Command> {
+        let w <- word_type;
+        let item: Parser<Text, Command> := {
+            let id <- name.before(symbol(b"="));
+            let value <- expression;
+            Parser::pure(Command::declare(w, id, value))
+        };
+        let first <- item;
+        let rest <- symbol(b",").then(item).many().before(symbol(b";"));
+        Parser::pure(rest.foldl(Command::seq, first))
+    }
+
+    fn update → Parser<Text, Command> {
+        let id <- name;
+        let increment := symbol(b"++").map(λ _ => Command::increment(id));
+        let plus := symbol(b"+=").then(expression).map(λ x =>
+            Command::assign(id, Raw::binary(b"+", Raw::variable(id), x)));
+        let set := symbol(b"=").then(expression).map(Command::assign(id));
+        increment.or(plus).or(set)
+    }
+
+    // The two arms of a conditional return are separate statements.
+    fn returning → Parser<Text, Command> {
+        let x <- symbol(b"return").then(expression);
+        let conditional: Parser<Text, Command> := {
+            let yes <- symbol(b"?").then(expression);
+            let no <- symbol(b":").then(expression);
+            Parser::pure(Command::choose(x, Command::ret(yes), Command::ret(no)))
+        };
+        conditional.or(Parser::pure(Command::ret(x))).before(symbol(b";"))
+    }
+
+    fn branch(body: Parser<Text, Command>) → Parser<Text, Command> {
+        let x <- symbol(b"if").then(grouped(expression));
+        let yes <- body;
+        let no <- symbol(b"else").then(body);
+        Parser::pure(Command::choose(x, yes, no))
+    }
+
+    fn while_loop(body: Parser<Text, Command>) → Parser<Text, Command> {
+        let x <- symbol(b"while").then(grouped(expression));
+        body.map(Command::loop(x))
+    }
+
+    fn for_loop(body: Parser<Text, Command>) → Parser<Text, Command> {
+        let init <- symbol(b"for").then(symbol(b"(")).then(declaration);
+        let test <- expression.before(symbol(b";"));
+        let step <- update.before(symbol(b")"));
+        let action <- body;
+        let loop := Command::loop(test, Command::seq(action, step));
+        Parser::pure(Command::block(Command::seq(init, loop)))
+    }
+
+    fn compound(body: Parser<Text, Command>) → Parser<Text, Command> {
+        let item := declaration.or(body);
+        let first <- symbol(b"{").then(item);
+        let rest <- item.many().before(symbol(b"}"));
+        Parser::pure(Command::block(rest.foldl(Command::seq, first)))
+    }
+
+    fn command → Parser<Text, Command> {
+        Parser::recursive(λ sub =>
+            compound(sub).or(returning).or(branch(sub)).or(while_loop(sub)).or(for_loop(sub))
+            .or(update.before(symbol(b";"))))
+    }
+
+    fn parameter → Parser<Text, Text × Param> {
+        let ptr := symbol(b"const").then(word_type).before(symbol(b"*")).map(Param::array);
+        let ty <- ptr.or(word_type.map(Param::word));
+        let id <- name;
+        Parser::pure((id, ty))
+    }
+
+    fn function → Parser<Text, Definition> {
+        let w <- word_type;
+        let id <- name;
+        let args <- grouped(parameter.separated(symbol(b",")));
+        let body <- compound(command);
+        Parser::pure(Definition::mk(w, id, args, body))
+    }
+
+    fn parse(input: Text) → Option<Definition> {
+        match tokens.whole(input) {
+            Err(_) => None,
+            Ok(words) => match function.whole(words) {
+                Err(_) => None,
+                Ok(d) => Some(d),
+            },
+        }
+    }
+}

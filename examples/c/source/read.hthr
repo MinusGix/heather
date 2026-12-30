@@ -1,0 +1,68 @@
+// Read the bytes of one expanded definition into the same representation
+// as the Clang importer. No declaration IDs, casts or proof terms from
+// that importer are inputs to this reader.
+export import self::types;
+
+namespace C::Source {
+    fn Command::elaborate(c: Command, d: Definition) → List<Text> → Option<Statement(d.signature())> {
+        match c {
+            declare(w, id, x) => λ scope => {
+                let i <- locate(d.body.slots(), id);
+                let v <- x.resolve(d, scope).bind(Part::word);
+                Some(Statement::set(i.kind, i.slot, v.at_width(i.kind)))
+            },
+            assign(id, x) => λ scope => {
+                let i <- d.local(scope, id);
+                let v <- x.resolve(d, scope).bind(Part::word);
+                Some(Statement::set(i.kind, i.slot, v.at_width(i.kind)))
+            },
+            increment(id) => λ scope => {
+                let i <- d.local(scope, id);
+                let v := Expr::local(i.kind, i.slot, s := d.signature());
+                let next := Expr::binary(i.kind, Op::add, v, Expr::literal(i.kind, 1));
+                Some(Statement::set(i.kind, i.slot, next))
+            },
+            ret(x) => λ scope => {
+                let v <- x.resolve(d, scope).bind(Part::word);
+                Some(Statement::ret(v.at_width(d.result)))
+            },
+            seq(a, _) with (first, second) => λ scope => {
+                let x <- first(scope);
+                let y <- second(a.exposed() ++ scope);
+                Some(Statement::seq(x, y))
+            },
+            block(_) with (body) => body,
+            choose(x, _, _) with (yes, no) => λ scope => {
+                let test <- x.resolve(d, scope).bind(Part::condition);
+                let a <- yes(scope);
+                let b <- no(scope);
+                Some(Statement::choose(test, a, b))
+            },
+            loop(x, _) with (body) => λ scope => {
+                let test <- x.resolve(d, scope).bind(Part::condition);
+                let b <- body(scope);
+                Some(Statement::loop(test, b))
+            },
+        }
+    }
+
+    fn Definition::elaborate(d: Definition) → Option<Function> {
+        let args := d.params.map(λ p => p.fst);
+        let locals := d.body.slots().map(λ p => p.fst);
+        if distinct(args ++ locals) {
+            let stmt <- d.body.elaborate(d, []);
+            if ok: stmt.closed() = true {
+                Some(Function::of_body(d.signature(), stmt, ok))
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    }
+
+    fn read(id, input: Text) → Option<Function> {
+        let d <- parse(input);
+        if d.id == id { d.elaborate() } else { None }
+    }
+}
