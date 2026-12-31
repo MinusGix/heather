@@ -106,6 +106,54 @@ halves of vector registers. The caller ignores that integer result.
 Heather checks that it actually reloads the buffer and returns. There
 is no claim here that a particular formatter provides the service.
 
+### What changes when we link a different provider?
+
+Use `--mapped` in [the driver](../../examples/c/errname.py). In addition
+to the fragment proofs, `installed.hthr` relates those same fragments
+to the input object. The provider here is the **original** copy loop
+compiled by either GCC or Clang. Switching the compiler can change
+the address of the provider. Neither the C caller nor its object
+file changes.
+
+| Caller | Bytes | Instructions | Relative fields | Changed bytes from object to image | Changed bytes between the two images' callers |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Linux GCC | 2,220 | 481 | 174 | 437 | 89 |
+| Linux Clang | 1,120 | 212 | 90 | 269 | 1 |
+| MinGW GCC | 2,256 | 473 | 173 | 434 | 91 |
+| Windows Clang | 1,104 | 203 | 90 | 267 | 0 |
+
+The middle four numbers hold for each of the two original links.
+COFF intervals can include padding. For each GCC caller the changed
+bytes between images occupy exactly the 85 call displacements.
+The Linux Clang caller changes one byte of its shared call. In the
+Windows Clang pair the two providers have the same linked address,
+even though their checked byte sequences are 96 and 69 bytes long.
+The caller is byte-identical. Comparing only its instructions would
+miss the replacement. These last-column counts are comparisons of
+the actual images.
+
+For all eight original links, [the generator](../../examples/c/errname_object.py)
+proposes the complete symbol, the relocation records and the
+corresponding executable bytes. Heather checks the object, all
+1,054 relative fields, the bytes outside them and the decode of
+2,738 instructions. [Placement](../../examples/c/errname/placement.hthr)
+checks the entry, every case, every copy call and continuation,
+the formatter call and all returns against that interval. It also
+checks **every signed table target**, including the holes, lies
+inside the caller. No assumption about each computed destination
+being in the low half is needed once the entire interval is there.
+
+In the namespace of each `dispatch`, use `installed.on_machine`.
+Its [entry condition](../../examples/c/errname/relocated.hthr)
+requires the [rebuilt code](../../examples/c/object/placed.hthr)
+at the mapped address with one load bias. This replaces the
+separate code premises for all caller fragments. On a hit, the
+copy provider must also be present. The displacement table data,
+literal addresses, separation from the stack, the ABI, the caller's
+memory model and the service on a miss remain explicit. Section
+placement and symbol resolution come from GNU ld and binutils.
+Heather verifies their consequences for the actual bytes.
+
 ### How is the case chosen?
 
 All four layouts use two sets of signed 32-bit displacements. Each
@@ -173,7 +221,8 @@ two caller compilers, two provider compilers and two versions all
 initial C locale. Windows here means MinGW and Wine.
 
 The arena kernel replayed 6,877 entries for the source file and
-36,427 for the final file with all its imports, with zero axioms.
+36,427 through `printer.hthr`. The first mapped run at `2736cbf15`
+replayed 38,671 entries with all eight object proofs and zero axioms.
 Both kernels replayed a 1,316-entry closure of the general selection,
 replacement and answer theorems. They also checked the 434 entries
 needed for `Miss::find`. An earlier version of the latter used
@@ -184,6 +233,9 @@ facts directly. Reference replay then took about 96 ms here.
 
 On each target the checker rejected ten changes to the expanded
 caller, eight to named arms and fourteen to dispatch or formatting.
+The mapped checks also reject a change to a call displacement,
+a correct call at the wrong offset and a consistent change to
+one table word and its bytes that puts the target outside the caller.
 [Two tests](../../examples/c/errname_refuse.py) direct a hole in
 each table to the address of a real case. A third changes a Clang
 comparison, the proposed operands and the generated branch predicate

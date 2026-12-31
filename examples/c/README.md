@@ -1467,7 +1467,7 @@ versions of the copy into real clients.
 
 ```sh
 python3 examples/c/errname.py target/uv-strings \
-  --sysroot /usr/x86_64-w64-mingw32 --out target/uv-names --controls
+  --sysroot /usr/x86_64-w64-mingw32 --out target/uv-names --mapped --controls
 ```
 
 Follow `source_theorem` in `receipt.json` to `names.hthr` for the
@@ -1481,6 +1481,15 @@ It follows the selected copy through both returns, or reaches the
 formatting target with the source arguments. Returning from that target
 requires the explicit [formatter contract](errname/reply.hthr). See
 [the results and limits](../../docs/surveys/c-libuv-errname.md).
+
+`--mapped` keeps GNU ld maps and local symbols. Open `installed.hthr`
+and follow the `installed` declaration in the same namespace as each
+`dispatch`. [The object theorem](errname/relocated.hthr) uses the
+bytes rebuilt from the original `uv-common.c` object, with the
+observed section and symbol addresses. It checks the whole interval,
+including the parts between the pieces used in execution proofs.
+`intervals` in the receipt lists these in original link order, skipping
+the edited links. Omit `--mapped` for the fragment proofs alone.
 
 ### Compare body proofs and frame proofs
 
