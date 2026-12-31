@@ -242,6 +242,35 @@ row all three `parsed` proofs reached the limit, as did `tested`,
 and `inside` ran out. The failing computations are still required by
 the selected results. Reducing import size alone cannot finish them.
 
+## Reading the bounded copy
+
+The [string comparison](../docs/surveys/c-libuv-strscpy.md) gives
+another separation. The 1,156-entry closure with the two-way copy
+rule and exact writable extent finished in both kernels. For the
+[public caller](../docs/surveys/c-libuv-errname.md) so did the 1,316
+entries for the generic proofs including the cross-target comparisons.
+
+Select the original and edited `parsed` proofs for each of the four
+`C::Source::Strings::Build` namespaces and the four `replacement`
+proofs from the generated project. In the source-only slice there
+were 1,099 entries. All eight parses reached the default fuel limit,
+leaving four dependents. The arena kernel checked every entry.
+
+The Linux Clang expansion gives a smaller reproducer. Within
+`C::Source::Strings` check each of the following by `Refl()`.
+
+```heather
+theorem numeral: bound(input.model, b"9223372036854775807L") = Some(max_result) { Refl() }
+
+theorem num: integer(b"9223372036854775807") = Some(Raw::number(64, true, Nat::ones(63))) { Refl() }
+```
+
+Both ran out at `--fuel 1200000000`. The header, tokenization and
+grammar on the token list separately ran out too. In the same
+523-entry replay the sign bit and the library declaration completed.
+The arena replay took 49 ms. The last example above needs no libuv
+checkout, expansion or C function body.
+
 ## Done when
 
 Compare the conversion costs on the first unfinished goals. Determine how

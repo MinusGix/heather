@@ -1412,6 +1412,25 @@ original and four edited executables. The [results and assumptions](../../docs/s
 separate proofs about the original machine code, source-level replacement
 and tests of the edited executable.
 
+### Check the public error-name caller
+
+Keep the build directories from `strings.py`. Pass `--sysroot` only
+when they include Windows. The caller driver reads their checked
+outputs, loads the matching `uv-common.c` definitions and links both
+versions of the copy into real clients.
+
+```sh
+python3 examples/c/errname.py target/uv-strings \
+  --sysroot /usr/x86_64-w64-mingw32 --out target/uv-names --controls
+```
+
+Follow `source_theorem` in `receipt.json` to `names.hthr` for the
+[replacement proof](errname/effects.hthr). [The case proof](errname/answer.hthr)
+gives the writable extent and exact answer. Look under `comparison`
+for the input numbers by target, and under each original link's
+`routes` for the proofs in `routes.hthr`. See [the results](../../docs/surveys/c-libuv-errname.md)
+for the machine boundary and the open formatting call.
+
 ### Compare body proofs and frame proofs
 
 The [combined report](libuv_report.py) uses the same two pairs of

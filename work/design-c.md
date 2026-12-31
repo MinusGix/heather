@@ -135,6 +135,13 @@ calling `memmove` preserves every cell. The caller's use of the return
 changes that condition. We checked both rules on the two expanded bodies
 and all 602,288 pairs of calls.
 
+[The public error-name caller](../docs/surveys/c-libuv-errname.md)
+provides the missing precondition for a real replacement. Every one of
+its 85 cases passes a read-only literal. The two source versions preserve
+each other's outcomes, including on the default path with an open
+formatter. The numeric inputs agree on just 18 of the names. Across
+eight original images we checked 344 near calls from this function.
+
 ## Remaining
 Most functions have no verdict. Three of 159 zlib definitions fit the
 general read-only importer. We need a broader account of integer

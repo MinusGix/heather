@@ -144,6 +144,16 @@ proofs, comparison, postcondition and two overlap witnesses. A separate
 platform the controls rejected fourteen input changes and four
 alterations to linked code or its addresses.
 
+There is a sharp difference between replay of the general theorem
+and replay of the reader on concrete inputs. A 1,099-entry closure
+including all eight original and edited parses completed in the arena.
+The small kernel at 100 million fuel per declaration left the eight
+parse proofs unfinished and four dependents unchecked. Raising fuel
+to 1.8 billion exhausted a 1,800 CPU-second process budget. Even the
+isolated header, lexing and bound-reading computations for Linux Clang
+exceeded 1.2 billion apiece. We counted none of these as successful
+small-kernel replays.
+
 The build inventory, preprocessing, choice of byte intervals, image
 map, compiler identity and measurements are external. The programs
 operate on ordinary byte arrays with stable live blocks. They exclude
@@ -151,3 +161,6 @@ races, volatile accesses and callbacks. The edit has source proofs
 and executable tests. The machine refinement above concerns the
 original objects. The bounds of the test array place no bound on the
 checked source rule.
+
+For a real caller that satisfies the condition, see
+[the error-name API](c-libuv-errname.md).
