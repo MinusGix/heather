@@ -175,10 +175,12 @@ def source(data, row, windows, *, width=8, change=None):
 
     theorem types: input.types() = true {{ Refl() }}
 
+    theorem closing_ok: closing(names).whole(body.last) = Ok(b"{FORMAT}") {{ Refl() }}
+
     theorem parsed: input.read() = Some(program) {{
         rw(Input::read, types, Option::guard_true, Option::bind_ret_l, input,
             enumeration, Option::bind_ret_l, prototype_ok, Option::bind_ret_l,
-            header_ok, Option::bind_ret_l, switches);
+            header_ok, Option::bind_ret_l, switches, closing_ok);
         Refl()
     }}""")
     return "\n\n".join(sections)
