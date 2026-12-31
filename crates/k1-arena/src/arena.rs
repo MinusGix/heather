@@ -183,6 +183,7 @@ pub struct Arena {
     offsets: u32,
     args: Vec<u32>,
     level_ids: HashMap<u64, LevelId>,
+    small_levels: [Option<LevelId>; 8],
     intern: Option<HashMap<u64, ExprId>>,
 }
 fn word(n: usize) -> Result<u32> {
@@ -226,6 +227,7 @@ impl Arena {
             offsets: self.offsets,
             args: self.args.clone(),
             level_ids: self.level_ids.clone(),
+            small_levels: self.small_levels,
             intern: self.intern.clone(),
         }
     }

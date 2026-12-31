@@ -668,6 +668,15 @@ impl Module {
         self.record_params(range.start..end, block.univ_params);
         // Only a record has them, and it stands alone.
         for (i, lends) in lends { self.lends.insert(range.start + 2 + i as u32, lends); }
+        if !self.imported_parent_keys.contains_key(&range.start)
+            && members.iter().any(|m| !m.parents.is_empty())
+        {
+            let cap: Box<[_]> = members
+                .iter()
+                .map(|m| m.parents.iter().map(|k| k.clone().into_boxed_slice()).collect())
+                .collect();
+            self.imported_parent_keys.insert(range.start, CachedParentKeys::from_members(cap));
+        }
         let mut ctor = range.start + size;
         for (i, member) in members.into_iter().enumerate() {
             let Member { name, class, prop, labels, modes, parents, ctors, projections, defaults, field_defaults, operators, hidden, called, prop_fields } = member;

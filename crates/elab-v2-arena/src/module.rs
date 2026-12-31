@@ -1314,6 +1314,7 @@ impl Module {
 
     pub(crate) fn add_instance_with_surface(&mut self, whnf_key: Vec<instance::Head>, surface_key: Option<Vec<instance::Head>>, id: u32, modes: Vec<Mode>) {
         let heads = whnf_key.iter().map(|&h| self.head_name(h)).collect::<Vec<_>>();
+        self.imported_head_keys.insert(id, CachedHeadKeys::from_keys(&whnf_key, surface_key.as_deref()));
         let (priority, specificity) = self.instances.insert_with_surface(whnf_key, surface_key, id, modes);
         self.delta.instances.push(registry::InstanceRow {
             class_sym: heads[0].clone(), heads: heads[1..].to_vec(), decl_id: id, priority, specificity,

@@ -171,6 +171,11 @@ impl Arena {
         reset(&mut self.nodes, start);
         reset(&mut self.hashes, start);
         reset(&mut self.levels, levels);
+        for slot in &mut self.small_levels {
+            if slot.is_some_and(|id| (id.0 as usize) >= levels) {
+                *slot = None;
+            }
+        }
         self.offsets = offsets;
         reset(&mut self.args, args);
         if (self.vm_open_max as usize) > start {

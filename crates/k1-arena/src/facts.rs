@@ -836,6 +836,14 @@ impl Arena {
         for l in levels {
             lvl_map.push(self.intern_level(l)?);
         }
+        self.nodes.reserve(nodes.len());
+        if !self.skip_hashes {
+            self.hashes.reserve(nodes.len());
+        }
+        self.args.reserve(args.len());
+        if let Some(intern) = &mut self.intern {
+            intern.reserve(nodes.len());
+        }
         node_map.clear();
         node_map.reserve(nodes.len());
         for cn in nodes {
@@ -1303,10 +1311,25 @@ impl Arena {
     /// at `id`, returning the entry together with the source arena's external
     /// constant slot IDs in canonical dependency order.
     pub fn capture_checked_term(&self, id: u32) -> Option<(CheckedEntry, Vec<u32>)> {
+        self.capture_checked_term_for_import(id, false)
+    }
+
+    /// Like [`Self::capture_checked_term`], with `as_axiom = true` capturing a
+    /// committed `Theorem` (`body: None`, `fact: Some(axiom_fact)`) with
+    /// `opaque: false` so downstream importers receive the exact `Decl::Axiom`
+    /// entry shape.
+    pub fn capture_checked_term_for_import(
+        &self,
+        id: u32,
+        as_axiom: bool,
+    ) -> Option<(CheckedEntry, Vec<u32>)> {
         if !self.facts_allowed() || self.kinds.contains_key(&id) {
             return None;
         }
         let entry = self.prefix.get(id as usize)?;
+        if as_axiom && entry.body.is_some() {
+            return None;
+        }
         let fact = entry.fact?;
         let mut cap = EntryCapture::new(self, id, id + 1, false);
         let ty = cap.expr(entry.ty)?;
@@ -1338,7 +1361,7 @@ impl Arena {
             args: cap.args.into_boxed_slice(),
             payload: CheckedPayload::Term {
                 params: entry.params,
-                opaque: entry.opaque,
+                opaque: if as_axiom { false } else { entry.opaque },
                 ty,
                 body,
                 fact,

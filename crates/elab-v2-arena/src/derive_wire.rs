@@ -49,42 +49,82 @@ pub fn payload(block: &k::IndBlock) -> Result<[u8; 32]> {
 pub(super) const HOME: &str = "std::core::bool";
 const EQUALITY: &str = "std::core::equality";
 
+#[derive(Clone)]
+struct Pending {
+    items: Vec<(u32, Checked)>,
+    sorted: bool,
+}
+
+impl Default for Pending {
+    fn default() -> Self {
+        Self { items: Vec::new(), sorted: true }
+    }
+}
+
 // The declarations so far. Only field types that have to be computed need them
 // in the reference kernel.
 #[derive(Clone, Default)]
 pub(super) struct Prefix {
-    /// By first slot, in order.
-    pub(super) pending: Vec<(u32, Checked)>,
+    pending: std::cell::RefCell<Pending>,
     /// How many of them are in `env`.
     replayed: usize,
+    /// Upper bound (exclusive) on slots already replayed into `env`.
+    replayed_end_slot: u32,
     env: k::Env,
 }
 
 impl Prefix {
     pub(super) fn append(&mut self, mut slot: u32, batch: &mut Vec<Checked>) {
+        let p = self.pending.get_mut();
         for d in batch.drain(..) {
             let next = slot + d.width() as u32;
-            self.pending.push((slot, d));
+            if let Some(&(last, _)) = p.items.last() && last >= slot {
+                p.sorted = false;
+            }
+            if self.replayed > 0 && slot < self.replayed_end_slot {
+                (self.replayed, self.replayed_end_slot, self.env) = (0, 0, k::Env::default());
+            }
+            p.items.push((slot, d));
             slot = next;
         }
     }
 
     pub(super) fn insert(&mut self, slot: u32, d: Checked) {
-        let i = self.pending.partition_point(|p| p.0 < slot);
-        self.pending.insert(i, (slot, d));
-        if i < self.replayed { (self.replayed, self.env) = (0, k::Env::default()); }
+        let p = self.pending.get_mut();
+        if let Some(&(last, _)) = p.items.last() && last >= slot {
+            p.sorted = false;
+        }
+        if self.replayed > 0 && slot < self.replayed_end_slot {
+            (self.replayed, self.replayed_end_slot, self.env) = (0, 0, k::Env::default());
+        }
+        p.items.push((slot, d));
+    }
+
+    pub(super) fn sorted(&self) -> std::cell::Ref<'_, [(u32, Checked)]> {
+        {
+            let mut p = self.pending.borrow_mut();
+            if !p.sorted {
+                p.items.sort_unstable_by_key(|x| x.0);
+                p.sorted = true;
+            }
+        }
+        std::cell::Ref::map(self.pending.borrow(), |p| p.items.as_slice())
     }
 }
 
 impl Module {
     fn sync_prefix(&mut self, end: usize) -> Result<()> {
         while self.derivations.replayed < end {
-            let (slot, d) = &self.derivations.pending[self.derivations.replayed];
-            let decl = self.reference_input(d, self.arity(*slot))?;
+            let (slot, decl) = {
+                let batch = self.derivations.sorted();
+                let (slot, d) = &batch[self.derivations.replayed];
+                (*slot, self.reference_input(d, self.arity(*slot))?)
+            };
             // Imports that nobody asked for are missing.
-            self.derivations.env.leave(*slot as usize);
+            self.derivations.env.leave(slot as usize);
             self.derivations.env.add(&decl, 100_000_000)?;
             self.derivations.replayed += 1;
+            self.derivations.replayed_end_slot = slot.saturating_add(1);
         }
         Ok(())
     }
@@ -95,9 +135,13 @@ impl Module {
         req.target = self.families.get(&target).ok_or("expected inductive target")?.owner.clone();
         let name = req.name();
         self.fresh(&name)?;
-        let index = self.derivations.pending.binary_search_by_key(&target, |p| p.0).map_err(|_| "expected single inductive family")?;
-        let d = &self.derivations.pending[index].1;
-        let k::Decl::IndBlock(mut block) = self.reference_input(d, self.arity(target))? else { return Err("expected inductive target".into()) };
+        let (index, ref_decl) = {
+            let batch = self.derivations.sorted();
+            let index = batch.binary_search_by_key(&target, |p| p.0).map_err(|_| "expected single inductive family")?;
+            let decl = self.reference_input(&batch[index].1, self.arity(target))?;
+            (index, decl)
+        };
+        let k::Decl::IndBlock(mut block) = ref_decl else { return Err("expected inductive target".into()) };
         let payload_hash = payload(&block)?;
         if req.kind == "show" {
             let id = self.generate_show(ast, &req, target, &block, accept, scratch)?;

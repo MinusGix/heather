@@ -385,6 +385,13 @@ fn remap_key(key: &[instance::Head], map: &mut impl FnMut(u32) -> Option<u32>) -
 }
 
 impl CachedHeadKeys {
+    pub(crate) fn from_keys(whnf: &[instance::Head], surface: Option<&[instance::Head]>) -> Self {
+        Self {
+            whnf: whnf.to_vec().into_boxed_slice(),
+            surface: surface.map(|s| s.to_vec().into_boxed_slice()),
+        }
+    }
+
     pub fn remap(&self, map: &mut impl FnMut(u32) -> Option<u32>) -> Option<Self> {
         let whnf = remap_key(&self.whnf, map)?;
         let surface = match &self.surface {
@@ -396,6 +403,10 @@ impl CachedHeadKeys {
 }
 
 impl CachedParentKeys {
+    pub(crate) fn from_members(members: Box<[Box<[HeadKey]>]>) -> Self {
+        Self { members }
+    }
+
     pub fn remap(&self, map: &mut impl FnMut(u32) -> Option<u32>) -> Option<Self> {
         let members = self.members.iter()
             .map(|parents| parents.iter().map(|k| remap_key(k, map)).collect::<Option<Box<[_]>>>())
@@ -652,7 +663,17 @@ impl Module {
         &self,
         slot: u32,
     ) -> Option<(k1_arena::CheckedEntry, Vec<u32>, Option<CachedHeadKeys>)> {
-        let (entry, deps) = self.db.borrow().capture_checked_term(slot)?;
+        self.capture_verified_own_term(slot, false)
+    }
+
+    /// Like [`Self::capture_verified_term`], with `as_axiom = true` capturing a
+    /// freshly checked local `Theorem` as its downstream `Decl::Axiom` import entry.
+    pub fn capture_verified_own_term(
+        &self,
+        slot: u32,
+        as_axiom: bool,
+    ) -> Option<(k1_arena::CheckedEntry, Vec<u32>, Option<CachedHeadKeys>)> {
+        let (entry, deps) = self.db.borrow().capture_checked_term_for_import(slot, as_axiom)?;
         let heads = self.imported_head_keys.get(&slot).cloned();
         Some((entry, deps, heads))
     }
@@ -664,11 +685,14 @@ impl Module {
         slot: u32,
         width: usize,
     ) -> Option<(k1_arena::CheckedEntry, Vec<u32>, Option<CachedParentKeys>)> {
-        let idx = self.derivations.pending.binary_search_by_key(&slot, |p| p.0).ok()?;
-        let source = match &self.derivations.pending[idx].1 {
-            Checked::Block(b) => k1_arena::CheckedBlock::Ind(b.clone()),
-            Checked::Coind(b) => k1_arena::CheckedBlock::CoInd(b.clone()),
-            Checked::Term(_) => return None,
+        let source = {
+            let batch = self.derivations.sorted();
+            let idx = batch.binary_search_by_key(&slot, |p| p.0).ok()?;
+            match &batch[idx].1 {
+                Checked::Block(b) => k1_arena::CheckedBlock::Ind(b.clone()),
+                Checked::Coind(b) => k1_arena::CheckedBlock::CoInd(b.clone()),
+                Checked::Term(_) => return None,
+            }
         };
         let end = slot.checked_add(u32::try_from(width).ok()?)?;
         let (entry, deps) = self.db.borrow().capture_checked_block(slot..end, &source)?;

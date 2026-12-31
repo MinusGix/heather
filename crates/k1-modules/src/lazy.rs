@@ -58,36 +58,26 @@ impl MentionTable {
 /// What the elaborator can ask for while it runs.
 struct Catalog {
     ids: Arc<Slots>,
-    /// The first slot with a name, and for each slot the next one with its name.
-    names: HashMap<&'static str, u32>,
-    next: Vec<u32>,
     access: Vec<Access>,
     view: Arc<RegistryView>,
     /// Theorems for `omega`, with the slots that each name in its term can mean.
     facts: MentionTable,
 }
 
-const END: u32 = u32::MAX;
-
 impl Catalog {
     fn new(slots: &[Symbol], ids: Arc<Slots>, scope: Option<&Symbols>, private: &[bool], view: Arc<RegistryView>) -> Self {
-        let mut names = HashMap::with_capacity_and_hasher(slots.len(), Default::default());
-        let mut next = vec![END; slots.len()];
-        for (i, s) in slots.iter().enumerate().rev() {
-            if s.is_helper() || s.is_lifted() { continue }
-            next[i] = names.insert(s.text(), i as u32).unwrap_or(END);
-        }
         let access = slots.iter().zip(private).map(|(s, &private)| access(scope.is_none_or(|scope| scope.contains(s)), private)).collect();
-        let mut catalog = Self { ids, names, next, access, view, facts: MentionTable::new() };
+        let mut catalog = Self { ids, access, view, facts: MentionTable::new() };
         let omega = catalog.view.table("omega");
         if !omega.is_empty() {
+            let table_guard = Symbol::read_table();
             let mut table = MentionTable::new();
             let mut cache: HashMap<&str, (u32, u32)> = HashMap::default();
             for row in omega {
                 let Some((fact_names, _)) = row.fact() else { continue };
                 let gs = table.groups.len() as u32;
                 for name in fact_names {
-                    let range = catalog.intern_meanings(name, &mut cache, &mut table.slots);
+                    let range = catalog.intern_meanings_in(&table_guard, name, &mut cache, &mut table.slots);
                     table.groups.push(range);
                 }
                 let ge = table.groups.len() as u32;
@@ -98,26 +88,56 @@ impl Catalog {
         catalog
     }
 
-    fn intern_meanings<'n>(&self, name: &'n str, cache: &mut HashMap<&'n str, (u32, u32)>, out: &mut Vec<u32>) -> (u32, u32) {
+    fn intern_meanings_in<'n>(
+        &self,
+        table: &symbol::SymbolTable<'_>,
+        name: &'n str,
+        cache: &mut HashMap<&'n str, (u32, u32)>,
+        out: &mut Vec<u32>,
+    ) -> (u32, u32) {
         if let Some(&range) = cache.get(name) { return range }
         let start = out.len() as u32;
-        self.each(name, &mut |id| out.push(id));
+        self.each_in(table, name, &mut |id| out.push(id));
         let range = (start, out.len() as u32);
         cache.insert(name, range);
         range
     }
 
-    // Slots for a source name, including a full module path to one of them.
+    // Slots for a source name, including a full module path to one of them,
+    // yielded in deterministic ascending slot order.
     fn each(&self, name: &str, found: &mut dyn FnMut(u32)) {
-        let mut id = self.names.get(name).copied().unwrap_or(END);
-        if id == END {
-            for (i, _) in name.match_indices("::") {
-                if let Some(id) = Symbol::find(&name[..i], &name[i + 2..]).and_then(|s| self.ids.get(&s)) { found(id) }
+        let table = Symbol::read_table();
+        self.each_in(&table, name, found);
+    }
+
+    fn each_in(&self, table: &symbol::SymbolTable<'_>, name: &str, found: &mut dyn FnMut(u32)) {
+        let syms = table.named(name);
+        if !syms.is_empty() {
+            let mut first = None;
+            let mut extra: Option<Vec<u32>> = None;
+            for &s in syms {
+                if s.is_helper() || s.is_lifted() { continue }
+                let Some(id) = self.ids.get(&s) else { continue };
+                if let Some(list) = &mut extra {
+                    list.push(id);
+                } else if let Some(prev) = first {
+                    extra = Some(vec![prev, id]);
+                } else {
+                    first = Some(id);
+                }
+            }
+            if let Some(mut list) = extra {
+                list.sort_unstable();
+                for id in list { found(id) }
+                return;
+            }
+            if let Some(id) = first {
+                found(id);
+                return;
             }
         }
-        while id != END {
-            found(id);
-            id = self.next[id as usize];
+        for (i, _) in name.match_indices("::") {
+            if let Some(id) = table.find(&name[..i], &name[i + 2..]).and_then(|s| self.ids.get(&s)) { found(id) }
         }
     }
 }
@@ -138,13 +158,14 @@ impl Imports for Catalog {
     }
 
     fn classes_with(&self, member: &str, found: &mut dyn FnMut(u32)) {
+        let table = Symbol::read_table();
         let mut buf = String::new();
         for class in self.view.all_instances().keys() {
             buf.clear();
             buf.push_str(class);
             buf.push_str("::");
             buf.push_str(member);
-            self.named(&buf, found);
+            self.each_in(&table, &buf, &mut |id| if self.access[id as usize] != Access::Private { found(id) });
         }
     }
 
@@ -420,16 +441,17 @@ impl<'a> Index<'a> {
         let catalog = Arc::new(Catalog::new(slots, slot_ids, scope, &private_slots(deps), Arc::clone(view)));
         let mut instances = MentionTable::new();
         {
+            let table_guard = Symbol::read_table();
             let mut cache: HashMap<&str, (u32, u32)> = HashMap::default();
             for (class, class_rows) in view.all_instances() {
-                let class_range = catalog.intern_meanings(class, &mut cache, &mut instances.slots);
+                let class_range = catalog.intern_meanings_in(&table_guard, class, &mut cache, &mut instances.slots);
                 for row in class_rows {
                     let gs = instances.groups.len() as u32;
                     instances.groups.push(class_range);
                     // A type that no import declares is always there.
                     for head in &row.heads {
                         if head == "_" { continue }
-                        let range = catalog.intern_meanings(head, &mut cache, &mut instances.slots);
+                        let range = catalog.intern_meanings_in(&table_guard, head, &mut cache, &mut instances.slots);
                         if range.0 != range.1 {
                             instances.groups.push(range);
                         }

@@ -1515,6 +1515,80 @@ fn build_segment_meta(
     }
 }
 
+/// Eagerly capture process-local `VerifiedImport` and support verification
+/// snapshots for a freshly checked module's own declarations before `Module`
+/// is dropped, so even the first downstream importer skips wire decoding,
+/// `FactTable` lookup, WHNF head/parent key computation, and `Speller::write`.
+#[allow(clippy::type_complexity)]
+fn capture_own_verified(
+    module: &Module,
+    schema: &[Row],
+    private: &BTreeSet<String>,
+    content_hashes: &[Hash],
+    contents: &Contents<'_>,
+    places: &HashMap<u32, u32>,
+) -> (Vec<Option<VerifiedImport>>, Vec<Option<Box<[Hash]>>>) {
+    let (first, count) = (contents.names.len() as u32, places.len() as u32);
+    let mut verified: Vec<Option<VerifiedImport>> = (0..schema.len()).map(|_| None).collect();
+    let mut support: Vec<Option<Box<[Hash]>>> = (0..schema.len()).map(|_| None).collect();
+    let map_slot = |cid: u32| -> Option<u32> {
+        if cid >= first { Some(cid - first + count) } else { places.get(&cid).copied() }
+    };
+    let hash_at = |cid: u32| -> Option<Hash> {
+        let c = cid as usize;
+        if cid < first { contents.hash_opt(c) } else { content_hashes.get(c - first as usize).copied() }
+    };
+    let map_dep = |cid: u32| -> Option<(u32, Hash)> {
+        Some((map_slot(cid)?, hash_at(cid)?))
+    };
+    let mut i = 0;
+    while i < schema.len() {
+        let (ref row_name, tag, _) = schema[i];
+        let width = 1 + schema[i + 1..].iter().take_while(|row| row.1 == nominal::GENERATED).count();
+        let slot = first + i as u32;
+        if row_name.starts_with('#') {
+            if row_name == "#nat/0"
+                && i + 60 <= schema.len()
+                && schema[i..i + 60].iter().all(|r| r.0.starts_with("#nat/"))
+            {
+                support[i] = Some(Box::new([]));
+            } else if row_name == "#acc/0"
+                && i + 7 <= schema.len()
+                && schema[i..i + 7].iter().all(|r| r.0.starts_with("#acc/"))
+                && let Some(ops) = module.operations()
+            {
+                let nb = ops[0];
+                if let Some(hashes) = (0..60u32).map(|k| hash_at(nb + k)).collect::<Option<Box<[Hash]>>>() {
+                    support[i] = Some(hashes);
+                }
+            }
+            i += width;
+            continue;
+        }
+        if tag == MODULE_OPAQUE || private.contains(row_name) || row_name.contains("#proof/") {
+            i += width;
+            continue;
+        }
+        if matches!(tag, nominal::IND | nominal::COIND) {
+            if let Some((entry, raw_deps, raw_parents)) = module.capture_verified_block(slot, width)
+                && let Some(deps) = raw_deps.into_iter().map(map_dep).collect::<Option<Box<[_]>>>()
+            {
+                let parent_keys = raw_parents.and_then(|p| p.remap(&mut |cid| map_slot(cid)));
+                verified[i] = Some(VerifiedImport { entry, deps, head_keys: None, parent_keys });
+            }
+        } else if matches!(tag, 0..=2)
+            && width == 1
+            && let Some((entry, raw_deps, raw_heads)) = module.capture_verified_own_term(slot, tag == 2)
+            && let Some(deps) = raw_deps.into_iter().map(map_dep).collect::<Option<Box<[_]>>>()
+        {
+            let head_keys = raw_heads.and_then(|h| h.remap(&mut |cid| map_slot(cid)));
+            verified[i] = Some(VerifiedImport { entry, deps, head_keys, parent_keys: None });
+        }
+        i += width;
+    }
+    (verified, support)
+}
+
 /// `context` is all that the module depends on whatever it asks for, and `forwarded` what
 /// its imports offer. With `whole`, it depends on all of that plus `whole_behind`.
 #[allow(clippy::type_complexity)]
@@ -1764,6 +1838,8 @@ pub(super) fn materialize(pack: &Arc<pack::PackStore>, name: &str, unit: &Unit<'
     let (first, count) = (slots.len() as u32, places.len() as u32);
     let mut place = |id: u32| if id >= first { Ok(id - first + count) } else { places.get(&id).copied().ok_or(k::Error::Unknown(id)) };
     let parts = encode_from_arena(&module, &compiled.roots, &names, &schema, &content_hashes, unit, Some(&imports), &mut place)?;
+    let (mut eager_verified, mut eager_support) =
+        capture_own_verified(&module, &schema, &unit.private, &content_hashes, contents, &places);
     drop(module);
     drop(compiled.roots);
     let mut header = key.to_vec();
@@ -1855,7 +1931,9 @@ pub(super) fn materialize(pack: &Arc<pack::PackStore>, name: &str, unit: &Unit<'
         // Retain reducible definition bytes in memory so downstream importers in the
         // same build skip disk seeks and body re-decoding; drop opaque proof bytes.
         let cached_bytes = if *tag == 1 { OnceLock::from(part.stored) } else { OnceLock::new() };
-        bodies.push(Body { location, signature, ty: OnceLock::new(), decoded: OnceLock::new(), bytes: cached_bytes, constants: Default::default(), written: OnceLock::new(), verified: OnceLock::new(), support_verified: OnceLock::new() });
+        let verified_cell = eager_verified[i].take().map_or_else(OnceLock::new, OnceLock::from);
+        let support_cell = eager_support[i].take().map_or_else(OnceLock::new, OnceLock::from);
+        bodies.push(Body { location, signature, ty: OnceLock::new(), decoded: OnceLock::new(), bytes: cached_bytes, constants: Default::default(), written: OnceLock::new(), verified: verified_cell, support_verified: support_cell });
     }
     verify_derives(&rows, &compiled.delta, &numbered)?;
     let phase = import_phase;

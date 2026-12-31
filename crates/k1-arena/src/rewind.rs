@@ -60,6 +60,11 @@ impl Arena {
         self.nodes.truncate(cp.nodes);
         self.hashes.truncate(cp.nodes);
         self.levels.truncate(cp.levels);
+        for slot in &mut self.small_levels {
+            if slot.is_some_and(|id| (id.0 as usize) >= cp.levels) {
+                *slot = None;
+            }
+        }
         self.offsets = cp.offsets;
         self.args.truncate(cp.args);
         if (self.vm_open_max as usize) > cp.nodes {
@@ -142,6 +147,11 @@ impl Arena {
         self.nodes.truncate(cp.nodes);
         self.hashes.truncate(cp.nodes);
         self.levels.truncate(cp.levels);
+        for slot in &mut self.small_levels {
+            if slot.is_some_and(|id| (id.0 as usize) >= cp.levels) {
+                *slot = None;
+            }
+        }
         self.offsets = cp.offsets;
         self.args.truncate(cp.args);
     }
