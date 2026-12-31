@@ -63,6 +63,7 @@ namespace Native::Contract {
     }
 
     fn placed_pc32_relas_len(ps: List<Placed>) → ℕ { placed_count(ps, is_pc32) }
+
     fn placed_plt32_relas_len(ps: List<Placed>) → ℕ { placed_count(ps, is_plt32) }
 
     theorem placed_count_eq(ps: List<Placed>, test: Elf::Rela → Bool):
