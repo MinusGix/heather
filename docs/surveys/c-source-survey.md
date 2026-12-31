@@ -2694,6 +2694,15 @@ proposals, with no change to the priority of other work.
 | Proof authoring and checking | Typed positions, the statement compiler, [loop rules](../../examples/c/reductions.hthr), the arena checker and the smaller independent kernel | Generate proof obligations per statement, with source locations. Factor word arithmetic from control flow and share computations in conversion. Independently recheck both the small models and the large proofs. |
 | Cross-system reuse | [The K1 trust boundary](../trust-base.md) and the [export proposal](../../work/export-proofs.md) | Begin by aligning a single expression, a load and a loop step in two systems. A portable certificate needs a checked interpreter or sound translation in the receiving system and an assumptions report. An exported Rocq term cannot be cited in Heather today. |
 
+One [reproducible cost](../../issues/x86-closed-decoder-consumer.md)
+appears between reading an instruction and using it. Heather can derive
+the instructions of GCC's IPv6 guard from bytes alone. The execution
+proof with those computed terms ran out of elaboration fuel. Give it
+the same instructions with a checked equation per decode and that
+proof takes 8.1 million elaboration steps and passes. Keeping those
+terms available for symbolic execution would make a byte importer
+considerably easier to use.
+
 Record profile switches when stating the obligations. `-fwrapv` is a choice
 about some signed operations. It cannot license an out-of-bounds load.
 `-fno-strict-aliasing` constrains optimizations. It cannot extend a lifetime.
