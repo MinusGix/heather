@@ -805,7 +805,211 @@ namespace Native::Resource::Examples {
         Refl()
     }
 
+    // ## 2b. Dynamic linear collections (`List<Linear>` via `pack`/`absorb`/`extract`/`unpack`)
+
+    fn TAG_LIST → ℕ { 10 }
+
+    // Drain loop helper for `defer for f in files { disk.close(f); }`:
+    // extracts each `SplitFile` from `bag_reg` into `elem_reg`, closes it into `disk_reg`,
+    // and finishes by unpacking the empty list (`Op::unpack(bag_reg, [])`).
+    fn drain_file_list(disk_reg, bag_reg, elem_reg: ℕ) → Code {
+        Code::block(Code::repeat(Code::branch(
+            seq_all([
+                Code::op(Op::extract(bag_reg, elem_reg, Obligation::split_of(TAG_FILE, Origin::reg(disk_reg)))),
+                Code::call(Call::mk(2, [Origin::reg(disk_reg), Origin::reg(elem_reg)]), []),
+            ]),
+            seq_all([
+                Code::op(Op::unpack(bag_reg, [])),
+                Code::leave(0),
+            ]),
+        )))
+    }
+
+    // P15. `paste(disk, names)` — opens N files dynamically in a loop into `files: List<SplitFile>`
+    // (`reg 2`), closes all previously opened files on `?` error exit, reads & drains on normal exit!
+    fn r_paste_dynamic_file_list → Routine {
+        Routine::mk(
+            Signature::mk(
+                [ParamMode::borrow(TAG_DISK, false, false), ParamMode::plain],
+                [WaySpec::mk([]), WaySpec::mk([ReturnMode::plain])],
+            ),
+            0,
+            6,
+            seq_all([
+                // `let mut files: List<SplitFile> := [];` with `deps = [disk]`.
+                Code::op(Op::pack(2, [], TAG_LIST, [Origin::reg(0)], [])),
+                // Opening loop: `for name in names { files.push(disk.open(name)?); }`
+                Code::block(Code::repeat(Code::branch(
+                    Code::call2(
+                        Call::mk(0, [Origin::reg(0), Origin::reg(1)]),
+                        [3],
+                        // `Ok(f)` -> `files.push(f)` (`absorb` keeps `files`'s slot invariant!)
+                        Code::op(Op::absorb(2, 3)),
+                        [5],
+                        // `Err(e)` -> `defer for f in files { disk.close(f); }`; return `Err(e)`
+                        seq_all([
+                            drain_file_list(0, 2, 3),
+                            Code::exit(1, [5]),
+                        ]),
+                    ),
+                    Code::leave(0),
+                ))),
+                // Work + drain loop: extract each file, read a chunk, close it, unpack empty list.
+                Code::block(Code::repeat(Code::branch(
+                    seq_all([
+                        Code::op(Op::extract(2, 3, Obligation::split_of(TAG_FILE, Origin::reg(0)))),
+                        Code::call(Call::mk(1, [Origin::reg(3)]), [4]),
+                        Code::call(Call::mk(2, [Origin::reg(0), Origin::reg(3)]), []),
+                    ]),
+                    seq_all([
+                        Code::op(Op::unpack(2, [])),
+                        Code::leave(0),
+                    ]),
+                ))),
+                Code::exit(0, []),
+            ]),
+        )
+    }
+
+    theorem ex_paste_dynamic_file_list: check_routine(G_world, r_paste_dynamic_file_list) = RoutineResult::passed {
+        Refl()
+    }
+
+    // P16. `List<PinGuard(local(0))>` pushed in a loop keeps `local(0)` pinned until drained & unpacked.
+    fn r_pin_list_steadiness → Routine {
+        Routine::mk(
+            Signature::mk([], [WaySpec::mk([])]),
+            1,
+            3,
+            seq_all([
+                Code::op(Op::pack(1, [], TAG_LIST, [Origin::local(0)], [Origin::local(0)])),
+                Code::block(Code::repeat(Code::branch(
+                    seq_all([
+                        Code::op(Op::pin(2, Origin::local(0), TAG_PIN)),
+                        Code::op(Op::absorb(1, 2)),
+                    ]),
+                    Code::leave(0),
+                ))),
+                // Steady use allowed while list of pins is live.
+                Code::op(Op::use_(Origin::local(0), true)),
+                // Drain every pin guard and unpack empty list.
+                Code::block(Code::repeat(Code::branch(
+                    seq_all([
+                        Code::op(Op::extract(1, 2, Obligation::pin_of(TAG_PIN, Origin::local(0)))),
+                        Code::op(Op::unpin(2)),
+                    ]),
+                    seq_all([
+                        Code::op(Op::unpack(1, [])),
+                        Code::leave(0),
+                    ]),
+                ))),
+                // Non-steady mutation now legal!
+                Code::op(Op::use_(Origin::local(0), false)),
+                Code::exit(0, []),
+            ]),
+        )
+    }
+
+    theorem ex_pin_list_steadiness: check_routine(G_world, r_pin_list_steadiness) = RoutineResult::passed { Refl() }
+
+    // N17. Forgetting to drain `List<SplitFile>` leaks the list register.
+    theorem refused_leaked_file_list:
+        check_routine(
+            G_world,
+            Routine::mk(
+                Signature::mk([ParamMode::borrow(TAG_DISK, false, false)], [WaySpec::mk([])]),
+                0,
+                3,
+                seq_all([
+                    Code::op(Op::pack(1, [], TAG_LIST, [Origin::reg(0)], [])),
+                    Code::op(Op::split(2, Origin::reg(0), TAG_FILE)),
+                    Code::op(Op::absorb(1, 2)),
+                    Code::exit(0, []),
+                ]),
+            ),
+        ) = RoutineResult::refused(Why::leaked(1))
+    {
+        Refl()
+    }
+
+    // N18. Non-steady mutation while `List<PinGuard(local(0))>` is live.
+    theorem refused_unsteady_use_while_pin_list_live:
+        check_routine(
+            G_world,
+            Routine::mk(
+                Signature::mk([], [WaySpec::mk([])]),
+                1,
+                3,
+                seq_all([
+                    Code::op(Op::pack(1, [], TAG_LIST, [Origin::local(0)], [Origin::local(0)])),
+                    Code::op(Op::pin(2, Origin::local(0), TAG_PIN)),
+                    Code::op(Op::absorb(1, 2)),
+                    Code::op(Op::use_(Origin::local(0), false)),
+                    Code::exit(0, []),
+                ]),
+            ),
+        ) = RoutineResult::refused(Why::still_pinned(Origin::local(0), 1))
+    {
+        Refl()
+    }
+
+    // N19. Pushing a file split from `disk1` (`reg 1`) into a list belonging to `disk0` (`reg 0`).
+    theorem refused_absorb_wrong_parent:
+        check_routine(
+            G_world,
+            Routine::mk(
+                Signature::mk(
+                    [ParamMode::borrow(TAG_DISK, false, false), ParamMode::borrow(TAG_DISK, false, false)],
+                    [WaySpec::mk([])],
+                ),
+                0,
+                4,
+                seq_all([
+                    Code::op(Op::pack(2, [], TAG_LIST, [Origin::reg(0)], [])),
+                    Code::op(Op::split(3, Origin::reg(1), TAG_FILE)),
+                    Code::op(Op::absorb(2, 3)),
+                    Code::exit(0, []),
+                ]),
+            ),
+        ) = RoutineResult::refused(Why::signature_mismatch)
+    {
+        Refl()
+    }
+
+    // N20. Absorbing a collection into itself is refused as duplicate argument.
+    theorem refused_absorb_self:
+        check_routine(
+            G_world,
+            Routine::mk(
+                Signature::mk([], [WaySpec::mk([])]),
+                0,
+                2,
+                seq_all([
+                    Code::op(Op::pack(1, [], TAG_LIST, [], [])),
+                    Code::op(Op::absorb(1, 1)),
+                    Code::exit(0, []),
+                ]),
+            ),
+        ) = RoutineResult::refused(Why::duplicate_arg(Origin::reg(1)))
+    {
+        Refl()
+    }
+
     // ## 3. Concrete 3-tier PCM soundness instantiations
+
+    // Tier 0 (`paste` dynamic file list): exact `Tickets` conservation across N open/drain iterations!
+    theorem sound_tier0_paste_list(
+        CS: CallSpec<Tickets>(Tickets::join, Tickets::Valid, Tickets::pcm), e0: Env<Tickets>,
+        init_unit: ∀ i < r_paste_dynamic_file_list.reg_bound, slot_at(start_slots(r_paste_dynamic_file_list), i) = Slot::plain → e0.regs(i) ≈ Tickets::empty(),
+        init_valid: Tickets::Valid(whole(Tickets::join, Tickets::empty(), r_paste_dynamic_file_list.reg_bound, r_paste_dynamic_file_list.locals, e0)),
+        out: Outcome<Tickets>,
+        run: Runs(Tickets::pcm, G_world, CS, r_paste_dynamic_file_list.reg_bound, r_paste_dynamic_file_list.locals, r_paste_dynamic_file_list.body)(e0, out),
+    ): ∃ way: ℕ, ∃ ret_regs: List<ℕ>, ∃ e_end: Env<Tickets>,
+        (out = Outcome::exited(way, ret_regs, e_end))
+            ∧ CleanExit(Tickets::join, Tickets::Valid, Tickets::pcm, r_paste_dynamic_file_list.reg_bound, r_paste_dynamic_file_list.locals, r_paste_dynamic_file_list.sig, way, ret_regs, e_end)
+    {
+        PcmProof::resource_sound(Tickets::pcm, G_world, CS, r_paste_dynamic_file_list, ex_paste_dynamic_file_list, e0, init_unit, init_valid, out, run)
+    }
 
     // Tier 0: Exclusive unique tickets (`Tickets::pcm`)
     theorem sound_tier0_tickets(

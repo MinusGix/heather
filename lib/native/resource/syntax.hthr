@@ -158,6 +158,13 @@ namespace Native::Resource {
         // Consume composite linear register `src` into distinct registers `dsts`
         // (e.g. struct destructuring or matching `Some(h)` / `None` arms of `Option<Handle>`).
         unpack(src: ℕ, dsts: List<UnpackDst>),
+        // Push/absorb live linear register `elem` into live linear collection `bag` (e.g. `files.push(f)`),
+        // requiring `elem`'s `deps` and `pins` to be subsets of `bag`'s declared `deps` and `pins`
+        // so `bag`'s obligation shape stays invariant across loop iterations.
+        absorb(bag, elem: ℕ),
+        // Pop/extract one linear element with obligation `elem_ob` from live linear collection `bag`
+        // into writable register `dst` (e.g. one iteration of a draining `for f in files` loop).
+        extract(bag, dst: ℕ, elem_ob: Obligation),
     }
 
     // Call target and arguments.

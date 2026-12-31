@@ -131,6 +131,12 @@ namespace Native::Resource {
                 parts: fold_list(op, d.unit, vals.map(λ p => p.snd)) ≈ e.regs(src),
             ):
                 OpStep(op, valid, d, bound, locals, Op::unpack(src, dsts), e, Env::mk(write_pairs(vals, set_fn(e.regs, src, d.unit)), e.locals, e.frame)),
+            // Absorbing pushes `elem`'s PCM resource into `bag` (`bag ⋄ elem`) and resets `elem` to `unit`.
+            absorb(bag, elem: ℕ, e: Env<A>):
+                OpStep(op, valid, d, bound, locals, Op::absorb(bag, elem), e, Env::mk(set_fn(set_fn(e.regs, elem, d.unit), bag, e.regs(bag) ⋄ e.regs(elem)), e.locals, e.frame)),
+            // Extracting splits `bag ≈ rem ⋄ elem_val`, leaving `rem` in `bag` and installing `elem_val` into `dst`.
+            extract(bag, dst: ℕ, elem_ob: Obligation, rem, elem_val: A, e: Env<A>, parts: (rem ⋄ elem_val) ≈ e.regs(bag)):
+                OpStep(op, valid, d, bound, locals, Op::extract(bag, dst, elem_ob), e, Env::mk(set_fn(set_fn(e.regs, bag, rem), dst, elem_val), e.locals, e.frame)),
         }
 
     // ## Outcomes, loops, and call semantics

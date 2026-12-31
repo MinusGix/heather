@@ -243,8 +243,8 @@ Keep the elaborator thin (zero substructural type checking in K1; minimal surfac
 
 **Why this stays small and scales cleanly to Heather-in-Heather later:**
 1. **Zero elaborator bloat:** The elaborator only tags routine signatures (`ParamMode` / `WaySpec` in [`lib/native/resource/syntax.hthr`](../../lib/native/resource/syntax.hthr)) and lowers `pack`/`unpack`/`split`/`merge`/`pin`/`unpin` into IR operations—no region solver, no multiplicity polymorphism, no substructural unification.
-2. **One generic soundness proof ([`lib/native/resource/sound.hthr`](../../lib/native/resource/sound.hthr) over [`semantics.hthr`](../../lib/native/resource/semantics.hthr)):** Parameterized over `A: Setoid` and `Pcm<A>(⋄, valid)`, so every new user resource algebra only proves its small `Pcm` instance (~100 lines, like `pcm_share.hthr` or `pcm_ticket.hthr`) and gets the full control-flow, branch, loop, early-exit, and multi-call soundness theorem for free (exercised across all 3 tiers and 30 `Refl()` positive/negative checks in [`lib/native/resource/examples.hthr`](../../lib/native/resource/examples.hthr)).
-3. **Clean path to Heather-in-Heather:** Today, the compiler runs the proved IR checker ([`lib/native/resource/check.hthr`](../../lib/native/resource/check.hthr)) on an outline of `Native::Code` ([`lib/native/resource/native_bridge.hthr`](../../lib/native/resource/native_bridge.hthr)), matching how `lib/native/owning/outline.hthr` bridges `Native::Code` to `Places::Short`. Later, user-declared resource types simply attach a `Pcm` instance in Heather itself—no changes to K1, and no 30k-line elaborator rewrite.
+2. **One generic soundness proof ([`lib/native/resource/sound.hthr`](../../lib/native/resource/sound.hthr) over [`semantics.hthr`](../../lib/native/resource/semantics.hthr)):** Parameterized over `A: Setoid` and `Pcm<A>(⋄, valid)`, so every new user resource algebra only proves its small `Pcm` instance (~100 lines, like `pcm_share.hthr` or `pcm_ticket.hthr`) and gets the full control-flow, branch, loop, early-exit, and multi-call soundness theorem for free (exercised across all 3 tiers and 37 `Refl()` positive/negative checks in [`lib/native/resource/examples.hthr`](../../lib/native/resource/examples.hthr)).
+3. **Clean path to Heather-in-Heather:** Today, the compiler runs the proved IR checker ([`lib/native/resource/check.hthr`](../../lib/native/resource/check.hthr)) on an outline of `Native::Code` ([`lib/native/resource/native_bridge.hthr`](../../lib/native/resource/native_bridge.hthr), proved to simulate `Native::Goes` in [`lib/native/resource/native_bridge_sound.hthr`](../../lib/native/resource/native_bridge_sound.hthr)), matching how `lib/native/owning/outline.hthr` + `proofs/outline_right.hthr` bridge `Native::Code` to `Places::Short`. Later, user-declared resource types simply attach a `Pcm` instance in Heather itself—no changes to K1, and no 30k-line elaborator rewrite.
 
 ---
 
@@ -283,16 +283,47 @@ Because world tokens and handles sit at the heart of Heather's programming model
 
 ---
 
-## 9. Summary of alignment and remaining surface questions
+## 9. Agreed surface & API decisions (2026-12-31)
 
-### Resolved architecture (implemented in `lib/std/algebra`, `lib/native/resource`, `lib/std/world`)
-- Keep **"Things, not a single global `RealWorld`"** and keep K1 non-linear.
-- Unify **linearity, dynamic token splitting, parent–child lifetimes, and multi-pin steadiness** in a **sibling IR pass** (`lib/native/resource/`) beside `Places::Short`, preserving `Places::Short`'s 16,500-line proof stack untouched.
-- Unify all three semantic tiers (**Tier 0 `Tickets`**, **Tier 1 `Footprint` / `TicketFootprint`**, **Tier 2 user `Pcm` / `Share`**) as instances of `Pcm<A>` in `lib/std/algebra/`, with one generic zero-axiom soundness theorem `resource_sound`.
-- Support **both** Pattern A (token-owned multi-handle `MultiDisk`) and Pattern B (dynamically split per-channel `SplitDisk` / `SplitFile` compatible with `Proceeds`'s `About::apart` and generic `Read`/`Write` combinators).
-- Support **user-definable state tokens** (erased 0-byte or content-carrying) and the **three-tier handle spectrum** (opaque pointer, inspectable integer handle, inspectable/semi-opaque `#[repr(C)]` struct).
+1. **Surface syntax — Option B (types say *whether* it is linear; signatures say *who* it depends on / pins):**
+   - Resource types opt in with `linear struct` / `linear inductive` (propagating structurally to any struct, enum, or `List` holding a linear field). **No lifetime parameters (`'a`) appear in K1 types**, so `Read`, `Files`, `copy`, and proofs stay completely ordinary.
+   - Clean defaults mean standalone linear handles need **zero signature keywords**: by-value linear parameter = `consume`, `&T`/`&mut T` = `borrow`, returning a linear type = `fresh`.
+   - Mode keywords appear only on the rare routines that express parent–child splitting, pinning, or forwarding:
+     - `split(parent)` / `merge(parent)` on dynamic split/close APIs (`SplitDisk::open` / `SplitDisk::close`)
+     - `steady` on `&mut steady T` + `pin(target)` / `unpin` on address-stability guards (`register` / `unregister`)
+     - `forward` on linear identity/passthrough helpers
+   - Polymorphic functions (`Option::map`, `Result::map_err`, `List::map`) accept linear instantiations when they use `T` linearly; functions that duplicate or drop `T` (`List::replicate`) require non-linear (`plain`) `T`.
+2. **`defer` kept distinct from `apply`:**
+   - `defer stmt;` (and `defer for x in xs { ... }`) is direct block-exit desugaring before every `return`, `?`, `break`, `continue`, and fallthrough — refusing discarded non-`Unit` results (e.g. a fallible writable `close` requires manual closing or explicit `defer let _ := ...`; see [defer-and-results-that-nobody-looks-at.md](../../issues/defer-and-results-that-nobody-looks-at.md)).
+   - Keeping `defer` distinct from continuation-passing `apply f(...); rest` ([working-on-goals-design.md](working-on-goals-design.md)) avoids locking `&mut disk` inside an active callback frame when opening multiple files in sequence, avoids threading every extra `&mut` local through `Closure<S, ...>` in proofs, and supports flat `break`/`continue`/`for` loops over dynamic handle lists. `apply` remains complementary for result-transforming bracketed scopes (`with_transaction`, `with_arena`, `with_buffered`) and proofs.
+3. **Dynamic linear collections (`List<Linear>`):**
+   - A `List<LinearT>` (needed by `paste a b c` and multi-file tools) is itself a single linear obligation carrying the union of its elements' `deps` and `pins`.
+   - In the IR (`lib/native/resource/`), empty creation uses `Op::pack(dst, [], tag, deps, pins)`, pushing an element uses `Op::absorb(bag, elem)` (consuming `elem` while keeping `bag`'s obligation shape fixed so loops still check in 1 pass), popping/draining one element uses `Op::extract(bag, dst, elem_ob)`, and finishing an empty collection uses `Op::unpack(bag, [])` (requiring the remaining PCM state to be `≈ d.unit`).
+4. **Cross-platform file API — Pattern B (`SplitDisk` / `Dir`) primary, Pattern A where causality serializes:**
+   - **Pattern B (dynamically split standalone linear handles)** is the primary cross-platform file API: `Dir` / `SplitDisk` opens independent linear `ReadFile` / `WriteFile` handles implementing `Read` / `Write`, so generic `copy(&mut src, &mut dst)` works without aliasing `&mut disk` twice, buffers are not welded to `Disk`, read-only `close` returns `Unit` while writable `close` returns `Result<Unit, Error>`, and the model matches Linux `openat`+`fd`, Windows `HANDLE`, WASI preopened dirs, and [`Proceeds.hthr`](../../lib/x86/Thread/Proceeds.hthr)'s `About::apart` / `About::file(n)`.
+   - **Pattern A (token-owned handles)** remains first-class for genuinely serialized/shared-queue subsystems (`io_uring`, Windows IOCP, `epoll`/`kqueue`, DB transactions, arenas, and exact cross-fd interleaving proofs under `About::together`) and as an immediate compiled stepping stone on the existing `Lent::disk` stream before generalizing [`Native::Lent`](../../lib/native/outside.hthr).
 
-### Remaining surface & compiler-wiring questions
-1. **Surface declaration syntax:** Exact keyword/attribute syntax for marking linear resource types, opaque handles, semi-opaque `#[repr(C)]` structs, and `defer` sugar in the parser/elaborator.
-2. **Automatic reader lowering:** Having `lib/native/read.hthr` emit resource outline annotations directly from source types and wiring `Resource::check` into `heather build` alongside `Places::Short`.
-3. **Bridging `--audit` into `extern C fn`:** Automatically discharging `OnlyWrites` and Tier-1 `Footprint` obligations for `extern C fn` declarations using `heather inspect --audit` certificates.
+---
+
+## 10. Implementation progress, evidence, and known gaps
+
+### Current status
+
+| Component | Files | Status | Notes / Verification |
+| --- | --- | --- | --- |
+| Tier-0 & Tier-1 PCMs | [`pcm_ticket.hthr`](../../lib/std/algebra/pcm_ticket.hthr), [`pcm_footprint.hthr`](../../lib/std/algebra/pcm_footprint.hthr) | **Done (0 axioms)** | `Tickets::pcm`, `Footprint::pcm`, `TicketFootprint::pcm`; default & `--arena` K1 replay passed. |
+| Unified 1-pass resource checker, dynamic linear collections & generic `Pcm<A>` soundness | [`syntax.hthr`](../../lib/native/resource/syntax.hthr), [`check.hthr`](../../lib/native/resource/check.hthr), [`semantics.hthr`](../../lib/native/resource/semantics.hthr), [`sound.hthr`](../../lib/native/resource/sound.hthr), [`examples.hthr`](../../lib/native/resource/examples.hthr) | **Done (0 axioms)** | `PcmProof::resource_sound`, `non_lifo_merge_sound`, `step_use_unpinned`, `Op::absorb`/`Op::extract` (`step_absorb_sound`, `step_extract_sound`); 37 `Refl()` positive/negative tests (incl. `paste` file-list & pin-list) + 3-tier PCM instantiations; default & `--arena` K1 replay passed. |
+| Modular whole-program `CallSpec` composition | [`compose.hthr`](../../lib/native/resource/compose.hthr) | **Done (0 axioms)** | `Prog`, `ProgChecked`, `HeatherCallStep`, `ComposeProof::heather_call_preserves`, `prog_call_spec(depth)`, `program_resource_sound` (discharges Heather-to-Heather calls including self/mutual recursion, leaving `CallSpec` only on FFI/syscall leaves); verified recursive `Example::prog_tx` (`tx_session_tickets_sound`); default & `--arena` K1 replay passed. |
+| `Native::Code` outliner bridge & `Native::Goes` simulation | [`native_bridge.hthr`](../../lib/native/resource/native_bridge.hthr), [`native_bridge_sound.hthr`](../../lib/native/resource/native_bridge_sound.hthr) | **Done (0 axioms)** | Outlines typed `Native::Code` (`block`, `branch`, `repeat`, 1/2-way `call`); proves `erasure_to_goes`, `outline_simulates`, `native_goes_resource_sound`, `native_goes_program_sound`, plus `Tickets::pcm` instantiations (`native_two_files_goes_sound`, `native_loop_tx_goes_sound`); default & `--arena` K1 replay passed. |
+| Multi-file disk abstractions | [`multi_disk.hthr`](../../lib/std/world/multi_disk.hthr) | **Done (0 axioms)** | `MultiDisk` (Pattern A) + `SplitDisk`/`SplitFile` (Pattern B, `Receive` + `Files`, `copy` on two open files); `--arena` K1 replay passed (2.26s, matching `disk.hthr` baseline). |
+| **Track 1A — Core proof gaps** | `lib/native/resource/` | **Done (0 axioms)** | All three gaps closed: (1) `Op::absorb`/`Op::extract` for `List<Linear>`, (2) modular `CallSpec` discharge for Heather-to-Heather calls & recursion, (3) `Native::Goes` ↔ `Runs` simulation & erasure theorems. |
+| **Track 3 — Surface syntax & `heather build` wiring** | parser / elab / `lib/native/read.hthr` / `heather build` | **Next** | `linear struct`/`inductive`, Option B signature modes, `defer` & `defer for`, wiring `Resource::check` alongside `Places::Short`, dogfooding on `cat`/`copy_two`/`paste`, and generalizing `Native::Lent` for `SplitDisk` on Linux. |
+| **Track 2 — C FFI handles & `--audit` bridge** | `extern C fn` / `.h` / `--rust` / `inspect --audit` | **Later** | Tier-1 opaque pointer handles, Tier-3 `#[repr(C)]` structs, auto-discharging `Footprint`/`OnlyWrites` from `--audit`. |
+
+### Remaining tracked gaps & subtleties
+1. **Closed `Native::Lent` enum (`lib/native/outside.hthr`):** [`Proceeds.hthr`](../../lib/x86/Thread/Proceeds.hthr) already supports per-instance `About::file(n)` under `About::apart`, whereas `Native::Lent` currently lists 6 fixed channels (`output | input | errors | disk | clock | memory`). Generalizing `Native::Lent` (or adding dynamic split file channels) is the remaining step for compiling `SplitDisk` to native x86-64 ELFs.
+2. **Multi-way (>2 exit ways) calls in `Native::Resource::Code`:** [`outline_call`](../../lib/native/resource/native_bridge.hthr) and [`CallGoesWithPcm`](../../lib/native/resource/native_bridge_sound.hthr) currently cover 1-way (`Code::call`) and 2-way (`Code::call2`, e.g. `Result`/`Option`) `Native::Code::call` sites (0-way calls cannot return). Supporting `≥3`-way enum-returning calls directly without an intermediate tag match is a straightforward generalization (`Code::call_many`) when Track 3 needs it.
+3. **Default-kernel replay budget for `std::world`:** All of `lib/native/resource/` replays in seconds under both default and `--arena` kernels, while `lib/std/world/multi_disk.hthr` (and `disk.hthr` itself, ~6.4k entries due to `std::tactic::ground` + `BitVec`) requires `--arena` replay (~2.26s) under the default `scripts/capped` budget.
+4. **Field-level precision on structs returned across functions:** Returning a struct `Both { f: SplitFile, g: PinGuard }` from a callee conservatively unions `deps`/`pins` under a single return mode unless optional field-level signature modes (`→ Both { f: split(disk), g: pin(timer) }`) are added later.
+
+
