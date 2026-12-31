@@ -1,0 +1,83 @@
+// Read several code fragments from one loaded symbol. Include
+// empty fallthroughs at the end. The address bound covers them too.
+export import self::fragment;
+import self::linked;
+import std::core::option;
+import std::data::bitvec::nat;
+import std::data::bitvec::ring;
+import std::data::list::list;
+import std::data::list::window;
+import std::data::list::hlist;
+import x86::Thread::Fetch;
+import x86::Thread::Pieces;
+
+namespace C::Object::Fragment {
+    struct Part(whole, s: Fragment) {
+        start: Nat::le_bool(whole.pc, s.pc) = true,
+        bytes: whole.raw.slice(s.pc - whole.pc, s.raw.len()) = Some(s.raw),
+    }
+
+    struct Present(whole: Fragment, own: Rights, bias: Linear) {
+        held: whole.Loaded(own, bias),
+        bound: whole.at(bias).to_nat() + whole.raw.len() < 2 ^ 47,
+    }
+
+    namespace Present({ whole: Fragment }, { own: Rights }, { bias: Linear }, p: whole.Present(own, bias)) {
+        theorem offset(d: ℕ, room: d <= whole.raw.len()): (whole.at(bias) + bv(d, 64)).to_nat() < 2 ^ 47 {
+            let x := whole.at(bias);
+            have bound := p.bound;
+            have sum: x + bv(d, 64) = bv(x.to_nat() + d, 64) := {
+                rw(BitVec::of_nat_add, BitVec::of_nat_to_nat(x));
+                Refl()
+            };
+            have upper := BitVec::to_nat_of_nat_le(64, x.to_nat() + d);
+            rw(sum);
+            by omega
+        }
+
+        theorem target(
+            dest: Linear,
+            lo: whole.pc <= dest.to_nat(), hi: dest.to_nat() < whole.pc + whole.raw.len(),
+        ): (bias + dest).to_nat() < 2 ^ 47 {
+            let d := dest.to_nat() - whole.pc;
+            have ok := p.offset(d, by omega);
+            have addr: whole.pc + d = dest.to_nat() := by omega;
+            have same: bv(dest.to_nat(), 64) = dest := BitVec::of_nat_to_nat(dest);
+            rw(at, Linear::plus_plus, addr, same) in ok;
+            ok
+        }
+    }
+
+    namespace Part({ whole, s: Fragment }, check: Part(whole, s)) {
+        theorem address(bias: Linear): whole.at(bias) + bv(s.pc - whole.pc, 64) = s.at(bias) {
+            have h := le_of_leb(check.start);
+            have add: whole.pc + (s.pc - whole.pc) = s.pc := by omega;
+            rw(at, Linear::plus_plus, add);
+            Refl()
+        }
+
+        theorem held({ own: Rights }, { bias: Linear }, h: whole.Loaded(own, bias)): s.Loaded(own, bias) {
+            let d := s.pc - whole.pc;
+            have take := List::slice_some(whole.raw, d, s.raw.len(), s.raw, check.bytes).right;
+            have here := Patch::held(own, whole.at(bias), whole.raw, h, d, s.raw.len());
+            rw(-take, check.address(bias)) in here;
+            here
+        }
+
+        theorem low({ own: Rights }, { bias: Linear }, p: whole.Present(own, bias)): s.at(bias).to_nat() < 2 ^ 47 {
+            let d := s.pc - whole.pc;
+            have size := List::slice_some(whole.raw, d, s.raw.len(), s.raw, check.bytes).left;
+            rw(-check.address(bias));
+            p.offset(d, by omega)
+        }
+    }
+
+    theorem parts(
+        { whole: Fragment }, { own: Rights }, { bias: Linear },
+        h: whole.Loaded(own, bias),
+        { pieces: List<Fragment> },
+        sub: HList(Part(whole), pieces),
+    ): HList(λ (x: Fragment) => x.Loaded(own, bias), pieces) {
+        HList::map(λ _ p => p.held(h), sub)
+    }
+}
