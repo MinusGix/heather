@@ -27,7 +27,8 @@ import entries_model
 import enumeration_model
 import function_model
 import declarative
-from source import DECLARATIVE_HEADERS, DECLARATIVE_METHODS
+import block_model
+from source import BLOCK_INIT, DECLARATIVE_HEADERS, DECLARATIVE_METHODS
 import syntax_families
 import identifier_model
 import strict_schema
@@ -382,6 +383,10 @@ def check_site(rule, site, variables, catalog):
         if site.marker != "!":
             raise ValueError("expected a normal write on a fresh descriptor object")
         data["normal"] = "display_store.hthr / ObjectHeap::write_entries on a fresh extensible object"
+    elif rule.clause == BLOCK_INIT and site.kind == "method":
+        if site.marker != "!" or variables.get(site.base) != "DeclarativeEnvironment":
+            raise ValueError(f"expected a normal declarative method call for {site.name}")
+        data["normal"] = "block_total.hthr / BlockInit::total on accepted code with vacant names"
     elif rule.clause in DECLARATIVE_METHODS:
         # The reader checks that these follow the missing-name guard
         # and the strict early exit, on the same receiver and name.
@@ -882,6 +887,8 @@ def check_typed(rule, catalog, local_types, after=None, before=None):
                 if counter not in origins:
                     raise ValueError(f"{rule.label}: missing counter for the numeric key")
                 data["normal_from"] = [origins[counter]]
+            if rule.clause == BLOCK_INIT and site.kind == "method":
+                data["normal_from"] = [origins[arg] for arg in site.args if arg in origins]
             if rule.clause in DECLARATIVE_METHODS:
                 data["normal_from"] = [(1,), (1, 1)]
                 if site.name == "InitializeBinding":
@@ -939,6 +946,22 @@ def check_rule(rule, catalog):
     """Visit both branches, including the effects of early return and throw."""
     if rule.clause in REFLECT_METHODS:
         reflect_model.read(rule)
+    if rule.clause == BLOCK_INIT:
+        plan = block_model.read(rule)
+        checked = check_typed(rule, catalog, {}, plan.after)
+        # Preserve the host conditions under their anchor and opt-in tag.
+        for path, raw in numbered(rule):
+            if ", normative-optional]" in raw:
+                _, sites = checked[path]
+                checked[path] = guard(raw.partition("] ")[2]), sites
+            for site, data in checked[path][1]:
+                if site.kind == "syntax":
+                    if data["result"] != block_model.RESULTS[site.name] or data["receiver"]["refine"]:
+                        raise ValueError(f"wrong block declaration contract for {site.name}")
+                    if site.name == "InstantiateFunctionObject" and catalog[site.name].inputs != (
+                            "Environment", "PrivateEnvironment|Null"):
+                        raise ValueError("expected both function environment handles")
+        return checked
     if rule.clause in DECLARATIVE_HEADERS:
         declarative.read(rule)
         return check_typed(rule, catalog, {})

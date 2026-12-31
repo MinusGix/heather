@@ -702,6 +702,82 @@ The example assumes the binding mode supplied by named function
 instantiation. These proofs start at an environment and a right operand.
 They do not yet derive either from an executable function body.
 
+## Which function is visible before the first statement?
+
+The two declarations below are in different case clauses. In a non-strict
+script with the web compatibility rules enabled, the first case can
+observe the function declared in the last case.
+
+```js
+switch (0) {
+  case 0:
+    console.log(f.length)  // 2
+    break
+    function f() {}
+  default:
+    break
+  case 1:
+    function f(a, b) {}
+}
+```
+
+The switch has **one** lexical environment. Before control reaches
+a clause, [`BlockDeclarationInstantiation`](https://tc39.es/ecma262/2026/#sec-blockdeclarationinstantiation)
+visits all the declarations in source order. For a non-function the
+name is present, yet a read or write still throws `ReferenceError`.
+For a function the binding already contains an object. In the example
+the second declaration replaces the value held in the cell for `f`.
+In strict code, or without the compatibility rules, the duplicate is
+an early error.
+
+```sh
+scripts/ecma-import/translate.py --show BlockDeclarationInstantiation
+scripts/ecma-import/translate.py --uses InstantiateFunctionObject
+scripts/capped target/release/heather check examples/javascript/block_examples.hthr
+```
+
+The [reader](../../scripts/ecma-import/block_model.py) checks the
+loop sources, arguments, completion markers and both conditional host
+branches. It reads the flags separately. The [generated code](../../examples/javascript/block_instantiation.hthr)
+reserves each name, then handles functions, generators, async functions
+and async generators. It passes the same lexical handle and the running
+context's private environment to every creation call. A captured handle
+continues to designate the same environment as other cells change.
+
+The static checks justify the `!` calls. [`BlockInit::total`](../../examples/javascript/block_total.hthr)
+takes a statement list or case block, a successful declaration check
+and evidence that its lexical names are vacant. It rules out every
+failure of the two loops. The [induction](../../examples/javascript/block_admissible.hthr)
+tracks which names can be encountered again. Every repeated name comes
+from ordinary functions, and each later encounter finds a writable,
+initialized cell. The optional result records an unmet premise outside
+this domain. It assigns no JavaScript behavior to an invalid program.
+
+Three results explain what the caller gets.
+
+- [`opened`](../../examples/javascript/block_results.hthr) gives the exact
+  names present in a fresh record and preserves its outer link. `endpoints`
+  also protects unrelated entries when the record was partly populated.
+- [`reads`](../../examples/javascript/block_results.hthr) finds the last
+  declaration that binds a name. Only the object creation calls before
+  that declaration can affect the number it receives. Other kinds of
+  declaration still have no value.
+- [`winner`](../../examples/javascript/block_captures.hthr) specializes
+  this result to a [recording allocator](../../examples/javascript/block_inputs.hthr).
+  The number is the initial supply plus the count of **all** earlier
+  hoistable declarations. Looking up that object recovers the exact
+  declaration and both environment handles. Later allocations preserve
+  earlier captures, even when their names are reused.
+
+The [examples](../../examples/javascript/block_examples.hthr) cover
+two arbitrary parameter lists in a block or on opposite sides of
+`default`, and early reads and writes of `let`, `const` and class names.
+The proof identifies the selected declaration. The `length` in the
+JavaScript example also uses function creation and parameter counting.
+The general proof takes function creation as an action on a separate
+object state. Neither statement execution nor the later Annex B copy
+into a surrounding variable environment is part of block entry.
+
 ## Where does the write go if the variable disappears?
 
 The [example in SetMutableBinding](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L10423-L10442)

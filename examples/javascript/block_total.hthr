@@ -1,0 +1,76 @@
+// The generated interpreter checks the premises of all partial methods.
+// A block or switch that passed its declaration checks never leaves their
+// domain. Its trace accounts for each name and closure in source order.
+import self::block_parts;
+
+namespace BlockInit {
+    fn Trace<S>(ctx: Context<S>, ds: List<Scope::Item>) → State<S> → State<S> → Sort {
+        match ds {
+            [] => λ s t => s = t,
+            [d, .._] with (later) => λ s t => ∃ p: Part::Node, d = Inner(p)
+                ∧ ∃ u: State<S>, Effect(ctx, p, s, u) ∧ later(u, t),
+        }
+    }
+
+    theorem many<S>(ctx: Context<S>, ds: List<Scope::Item>):
+        Parts(ds) → Copies(ctx.web, ds) → ∀ s: State<S>, Prior(ctx.web, s.env, ds)
+            → ∃ t: State<S>, declarations(ctx, ctx.private_env, ds, s) = Some(t) ∧ Trace(ctx, ds, s, t)
+    {
+        match ds {
+            [] => λ _ _ s _ => ⟨s, Refl(), Refl()⟩,
+            [d, ..ds] with (ih) => λ only ok s prior => {
+                let ⟨p, head⟩ := only(d, Inl(Refl()));
+                have later: Parts(ds) := λ b m => only(b, Inr(m));
+                rw(head) in ok;
+                rw(head) in prior;
+                have pre := before(ctx.web, s.env, p, ds, ok, prior);
+                let ⟨u, first, effect⟩ := single(ctx, p, s, pre);
+                have next := preserve(ctx, p, ds, s, u, ok, prior, effect);
+                let ⟨t, rest, trace⟩ := ih(later, tail(ctx.web, Inner(p), ds, ok), u, next);
+                ⟨t, { rw(head, declarations, first); rest }, ⟨p, head, u, effect, trace⟩⟩
+            },
+        }
+    }
+
+    fn errors(web: Bool, code: Strict::Code, body: Code) → ScopeCheck::Body {
+        match body {
+            Statements(xs) => ScopeCheck::block(web, code, xs),
+            Clauses(xs) => ScopeCheck::cases(web, code, xs),
+        }
+    }
+
+    theorem compatible(web: Bool, code: Strict::Code, body: Code):
+        errors(web, code, body).any() = false ↔ ScopeCheck::Compatible(web, code, region(body))
+    {
+        match body {
+            Statements(xs) => ScopeCheck::blocks(web, code, xs),
+            Clauses(xs) => ScopeCheck::switches(web, code, xs),
+        }
+    }
+
+    theorem total<S>(
+        ctx: Context<S>, code: Strict::Code, body: Code, s: State<S>,
+        accepted: errors(ctx.web, code, body).any() = false,
+        vacant: Vacant(s.env, region(body).lexical.names),
+    ): ∃ t: State<S>, instantiate(ctx, body, s) = Some(t) ∧ Trace(ctx, region(body).lexical.declarations, s, t) {
+        let ds := region(body).lexical.declarations;
+        have ok := compatible(ctx.web, code, body).mp(accepted);
+        have repeats := copies(ctx.web, code, region(body), ok, exact(body));
+        have previous: Prior(ctx.web, s.env, ds) := λ d m x n => {
+            have found: Mem(x, bound(ds)) := List::mem_flat_map.mpr(⟨d, m, n⟩);
+            Inl(vacant(x, { rw(-exact(body)); found }))
+        };
+        many(ctx, ds, parts(body), repeats, s, previous)
+    }
+
+    theorem start(
+        { S: Sort }, ctx: Context<S>, code: Strict::Code, body: Code, outer: Option<ℕ>, objects: S,
+        accepted: errors(ctx.web, code, body).any() = false,
+    ): ∃ t: State<S>, instantiate(ctx, body, State::mk(DeclarativeEnvironment::new(outer), objects)) = Some(t) {
+        let s := State::mk(DeclarativeEnvironment::new(outer), objects);
+        have run :=
+            BlockInit::total(ctx, code, body, s, accepted, λ x _ => DeclarativeEnvironment::fresh(outer, x).right);
+        let ⟨t, ok⟩ := run;
+        ⟨t, ok.left⟩
+    }
+}

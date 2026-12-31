@@ -1,0 +1,238 @@
+// Contracts for the two nested loops of BlockDeclarationInstantiation.
+// These statements describe the effect on every spelling, including
+// those the declaration does not bind.
+import self::block_instantiation;
+import self::declarative_laws;
+import self::constant_laws;
+
+namespace BlockInit {
+    fn mode(constant: Bool) → BindingMode { if constant { Immutable(true) } else { Mutable(false) } }
+
+    fn pending(constant: Bool) → Option<LocalBinding> {
+        Some(LocalBinding::mk(mode(constant), None))
+    }
+
+    fn ready(id: ℕ) → Option<LocalBinding> {
+        Some(LocalBinding::mk(Mutable(false), Some(Object(id))))
+    }
+
+    fn Vacant(env: DeclarativeEnvironment, xs: List<JSString>) → Sort {
+        ∀ x: JSString, Mem(x, xs) → env.entries(x) = None
+    }
+
+    fn Frame(env, after: DeclarativeEnvironment, xs: List<JSString>) → Sort {
+        after.outer = env.outer ∧ ∀ x: JSString, ¬Mem(x, xs) → after.entries(x) = env.entries(x)
+    }
+
+    fn Slots(env: DeclarativeEnvironment, xs: List<JSString>, constant: Bool) → Sort {
+        ∀ x: JSString, Mem(x, xs) → env.entries(x) = pending(constant)
+    }
+
+    theorem vacancy(
+        env: DeclarativeEnvironment, x: JSString, constant, web: Bool,
+        miss: env.entries(x) = None,
+    ): claim(env, x, constant, web) = Some(env.replace_entry(x, pending(constant))) {
+        match constant {
+            true => by rw(claim, env.observed(x, _, miss)),
+            false => match web {
+                false => by rw(claim, env.observed(x, _, miss)),
+                true => {
+                    have no: env.has_binding(x) = false := by rw(DeclarativeEnvironment::has_binding, miss);
+                    rw(claim, no, env.observed(x, _, miss));
+                    Refl()
+                },
+            },
+        }
+    }
+
+    theorem names(xs: List<JSString>, constant, web: Bool):
+        ∀ env: DeclarativeEnvironment, NoDup(xs) → Vacant(env, xs) → ∃ out: DeclarativeEnvironment,
+        reserve(xs, constant, web, env) = Some(out) ∧ Frame(env, out, xs) ∧ Slots(out, xs, constant)
+    {
+        match xs {
+            [] => λ env _ _ => ⟨env, Refl(), ⟨Refl(), λ _ _ => Refl()⟩, λ _ m => false_elim(m)⟩,
+            [x, ..tail] with (ih) => λ env unique vacant => {
+                let cell := pending(constant);
+                let next := env.replace_entry(x, cell);
+                have left: Vacant(next, tail) := λ y m => {
+                    have ne: ¬(y = x) := λ eq => unique.fst(mem_move(eq, m));
+                    env.frame(x, y, cell, ne).trans(vacant(y, Inr(m)))
+                };
+                let ⟨out, run, frame, slots⟩ := ih(next, unique.snd, left);
+                have hit := frame.right(x, unique.fst).trans(env.stored(x, cell));
+                apply Exists::mk(out);
+                apply And::mk({ rw(reserve, vacancy(env, x, constant, web, vacant(x, Inl(Refl())))); run });
+                apply And::mk(⟨frame.left, λ y absent =>
+                    frame.right(y, λ m => absent(Inr(m))).trans(env.frame(x, y, cell, λ e => absent(Inl(e))))⟩);
+                λ y m => match m {
+                    Inl(eq) => { rw(eq); hit },
+                    Inr(later) => slots(y, later),
+                }
+            },
+        }
+    }
+
+    theorem waiting(
+        env: DeclarativeEnvironment, x: JSString, id: ℕ, f: Names::HoistableDeclaration, web: Bool,
+        slot: env.entries(x) = pending(false),
+    ): initialize(env, x, Object(id), f, web) = Some(env.replace_entry(x, ready(id))) {
+        rw(initialize, env.observed(x, _, slot));
+        Refl()
+    }
+
+    theorem again(
+        env: DeclarativeEnvironment, x: JSString, id, old: ℕ, f: Names::FunctionDeclaration,
+        before: env.entries(x) = ready(old),
+    ):
+        claim(env, x, false, true) = Some(env)
+            ∧ initialize(env, x, Object(id), HoistFunction(f), true) = Some(env.replace_entry(x, ready(id)))
+    {
+        have yes: env.has_binding(x) = true := by rw(DeclarativeEnvironment::has_binding, before);
+        have set := env.changed(x, false, false, Object(old), Object(id), before);
+        apply And::mk(by rw(claim, yes));
+        have seen: initialize(env, x, Object(id), HoistFunction(f), true) =
+            match env.set_mutable_binding(x, Object(id), false) {
+                Ok(next) => Some(next),
+                Err(_) => None,
+            } := by rw(initialize, env.observed(x, _, before));
+        rw(seen, set);
+        Refl()
+    }
+
+    fn Before(env: DeclarativeEnvironment, x: JSString, f: Names::HoistableDeclaration, web: Bool) → Sort {
+        env.entries(x) = None ∨ (web = true
+            ∧ (∃ d: Names::FunctionDeclaration, f = HoistFunction(d))
+            ∧ ∃ old: ℕ, env.entries(x) = ready(old))
+    }
+
+    theorem function_steps(
+        env: DeclarativeEnvironment, x: JSString, id: ℕ, f: Names::HoistableDeclaration, web: Bool,
+        ok: Before(env, x, f, web),
+    ):
+        ∃ mid: DeclarativeEnvironment, ∃ out: DeclarativeEnvironment,
+        reserve([x], false, web, env) = Some(mid)
+            ∧ initialize(mid, x, Object(id), f, web) = Some(out)
+            ∧ Frame(env, out, [x])
+            ∧ out.entries(x) = ready(id)
+    {
+        match ok {
+            Inl(miss) => {
+                let mid := env.replace_entry(x, pending(false));
+                let out := mid.replace_entry(x, ready(id));
+                have step: reserve([x], false, web, env) = Some(mid) :=
+                    by rw(reserve, vacancy(env, x, false, web, miss));
+                ⟨
+                    mid,
+                    out,
+                    step,
+                    waiting(mid, x, id, f, web, env.stored(x, _)),
+                    ⟨Refl(), λ y h => {
+                        have ne: ¬(y = x) := λ e => h(Inl(e));
+                        mid.frame(x, y, ready(id), ne).trans(env.frame(x, y, pending(false), ne))
+                    }⟩,
+                    mid.stored(x, _),
+                ⟩
+            },
+            Inr(repeat) => {
+                let ⟨d, head⟩ := repeat.right.left;
+                let ⟨old, found⟩ := repeat.right.right;
+                have r := again(env, x, id, old, d, found);
+                let out := env.replace_entry(x, ready(id));
+                rw(repeat.left, head);
+                ⟨env, out, by rw(reserve, r.left), r.right,
+                    ⟨Refl(), λ y h => env.frame(x, y, ready(id), λ e => h(Inl(e)))⟩, env.stored(x, _)⟩
+            },
+        }
+    }
+
+    // Independent of the generated function classification, read the
+    // original Declaration through the inverse of DeclarationPart.
+    fn Pre(env: DeclarativeEnvironment, p: Part::Node, web: Bool) → Sort {
+        match Part::wrap(p) {
+            DeclareHoistable(f) => Before(env, Names::function_name(f), f, web),
+            _ => NoDup(Part::bindings(p)) ∧ Vacant(env, Part::bindings(p)),
+        }
+    }
+
+    fn Effect<S>(ctx: Context<S>, p: Part::Node, s, t: State<S>) → Sort {
+        Frame(s.env, t.env, Part::bindings(p))
+            ∧ match Part::wrap(p) {
+                DeclareHoistable(f) => {
+                    let (id, objects) := ctx.instantiate(f, ctx.handle, ctx.private_env, s.objects);
+                    t.objects = objects ∧ t.env.entries(Names::function_name(f)) = ready(id)
+                },
+                _ => t.objects = s.objects ∧ Slots(t.env, Part::bindings(p), Part::constant(p)),
+            }
+    }
+
+    theorem hoisted(f: Names::HoistableDeclaration):
+        Part::wrap(Part::hoistable(f)) = DeclareHoistable(f)
+            ∧ function(Part::hoistable(f)) = Some(f)
+            ∧ Part::bindings(Part::hoistable(f)) = [Names::function_name(f)]
+            ∧ Part::constant(Part::hoistable(f)) = false
+    {
+        have facts := Part::hoisted(f);
+        have ns := facts.left.trans(Names::one_function(f));
+        have mutable := facts.right.trans(Constant::hoisted(f));
+        apply And::mk(Part::restore(DeclareHoistable(f)));
+        apply And::mk(_, ⟨ns, mutable⟩);
+        match f {
+            _ => Refl(),
+        }
+    }
+
+    theorem at_function<S>(
+        ctx: Context<S>, f: Names::HoistableDeclaration, s: State<S>,
+        pre: Pre(s.env, Part::hoistable(f), ctx.web),
+    ):
+        ∃ t: State<S>, enter(ctx, ctx.private_env, Part::hoistable(f), s) = Some(t)
+            ∧ Effect(ctx, Part::hoistable(f), s, t)
+    {
+        let ⟨wrapped, kind, sole, mutable⟩ := hoisted(f);
+        rw(Pre, wrapped) in pre;
+        let obj := ctx.instantiate(f, ctx.handle, ctx.private_env, s.objects);
+        let ⟨mid, out, reserved, filled, frame, saved⟩ :=
+            function_steps(s.env, Names::function_name(f), obj.fst, f, ctx.web, pre);
+        apply Exists::mk(State::mk(out, obj.snd));
+        apply And::mk({ rw(enter, sole, mutable, reserved, kind, filled); Refl() });
+        rw(Effect, sole, wrapped);
+        ⟨frame, Refl(), saved⟩
+    }
+
+    theorem other<S>(
+        ctx: Context<S>, p: Part::Node, s: State<S>,
+        not_function: function(p) = None,
+        plain: ∀ f: Names::HoistableDeclaration, ¬(Part::wrap(p) = DeclareHoistable(f)),
+        pre: Pre(s.env, p, ctx.web),
+    ): ∃ t: State<S>, enter(ctx, ctx.private_env, p, s) = Some(t) ∧ Effect(ctx, p, s, t) {
+        let ns := Part::bindings(p);
+        have ok: NoDup(ns) ∧ Vacant(s.env, ns) := {
+            rw(Pre) in pre;
+            match Part::wrap(p) {
+                DeclareHoistable(f) => false_elim(plain(f, Refl())),
+                _ => pre,
+            }
+        };
+        let ⟨out, done, frame, slots⟩ := names(ns, Part::constant(p), ctx.web, s.env, ok.left, ok.right);
+        apply Exists::mk(State::mk(out, s.objects));
+        apply And::mk({ rw(enter, done, not_function); Refl() });
+        rw(Effect);
+        apply And::mk(frame);
+        match Part::wrap(p) {
+            DeclareHoistable(f) => false_elim(plain(f, Refl())),
+            _ => ⟨Refl(), slots⟩,
+        }
+    }
+
+    theorem single<S>(ctx: Context<S>, p: Part::Node, s: State<S>, pre: Pre(s.env, p, ctx.web)):
+        ∃ t: State<S>, enter(ctx, ctx.private_env, p, s) = Some(t) ∧ Effect(ctx, p, s, t)
+    {
+        match p {
+            Function(f) => at_function(ctx, HoistFunction(f), s, pre),
+            Generator(f) => at_function(ctx, HoistGenerator(f), s, pre),
+            Async(f) => at_function(ctx, HoistAsync(f), s, pre),
+            AsyncGenerator(f) => at_function(ctx, HoistAsyncGen(f), s, pre),
+            _ => other(ctx, p, s, Refl(), λ _ eq => by ground(Part::wrap), pre),
+        }
+    }
+}

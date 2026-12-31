@@ -6,7 +6,7 @@ reviewed: 2026-12-31
 A reader can take a real ECMA-262 rule through regeneration, correct a bad step without editing generated code, and prove a law that accounts for both results and side effects.
 
 ## Evidence
-The [design and feature list](../docs/library/javascript-design.md) follow 586 algorithms. A generated interpreter and congruence proofs support certified simplification of the nine read-only operators. `Host::or_coalesce_iff` characterizes `x || y` versus `x ?? y`. Mutating a rule broke a client proof and a local correction restored it. The two corrections for loose equality below apply to the 2026 release.
+The [design and feature list](../docs/library/javascript-design.md) follow 587 algorithms. A generated interpreter and congruence proofs support certified simplification of the nine read-only operators. `Host::or_coalesce_iff` characterizes `x || y` versus `x ?? y`. Mutating a rule broke a client proof and a local correction restored it. The two corrections for loose equality below apply to the 2026 release.
 
 `ShortCircuit::write_back_iff` characterizes an unconditional store. `PropertyOps::one_key` and `simple_key` distinguish when a computed key is converted. The [assignment comparison](../docs/library/javascript-assignments.md) found 28 distinct disagreements across 220 inputs per engine. Both Rust kernels replayed the 220 matching equations. The fixture uses the generated key conversion and records the method receiver and arguments. See [[literal-pattern-replay-cost]] for a cost measured during replay.
 
@@ -38,7 +38,7 @@ The [moving super comparison](../docs/library/javascript-assignments.md#which-pr
 
 `PropertyOps::expand_iff` characterizes expanding a logical assignment into a short circuit and simple assignment, including all right-hand effects. In the [scope experiment](../docs/library/javascript-assignments.md#which-binding-receives-the-write), `same_answer_wrong_object` shows the expressions can return the same symbol while updating different objects. The four shells returned 812 distinct traces for 360 inputs. Both Rust kernels and the checker proved in Lean accepted all 5,401 entries, including the intermediate heaps, 360 final equations and 452 disagreements, at the default per-proof limit.
 
-The [typed call index](../docs/library/javascript-design.md#which-rule-made-this-call) joins 2,434 steps to 747 tests, 976 calls and their generated definitions. It follows 121 narrowed arguments or receivers and marks eight that use explicit assertions. ESMeta agrees on ordered calls outside the BigInt table, which it omits. `MethodScope::base_cases` and the three null-base laws complete the successful-index cases for `super`.
+The [typed call index](../docs/library/javascript-design.md#which-rule-made-this-call) joins 2,458 steps to 754 tests, 988 calls and their generated definitions. It follows 121 narrowed arguments or receivers and marks eight that use explicit assertions. ESMeta agrees on ordered calls outside the BigInt table, which it omits. `MethodScope::base_cases` and the three null-base laws complete the successful-index cases for `super`.
 
 [Private elements](../docs/library/javascript-private.md) have per-object storage and the HTML host check. `Calls::install_during_assignment` proves that the right operand of `=` can install the very field it writes. `missing_before_rhs` rules this out for logical assignment. Both Rust kernels and the checker in Lean replayed 4,497 entries, including accessor, independence, duplicate and host stability laws.
 
@@ -214,6 +214,8 @@ The four [indexed reads](../scripts/ecma-import/compare-access.py) have 586 chec
 
 [Deleting a variable during assignment](../docs/library/javascript-functions.md#where-does-the-write-go-if-the-variable-disappears) exposes three behaviors among seven engine builds. `LocalRecord::recreation` proves the second deletion succeeds after a sloppy write and preserves the right operand's effects on unrelated state. `LocalProbe::two_writes` separates a fresh lookup on the right from the saved reference on the left. Both Rust kernels accepted 443 predictions and 144 distinct inequalities. Five shells each passed 52 Test262 runs.
 
+[Block entry](../docs/library/javascript-functions.md#which-function-is-visible-before-the-first-statement) connects the declaration checks to the two generated loops. `BlockInit::total` proves that every accepted block or switch with vacant lexical names completes instantiation. `opened` gives the exact domain. `winner` identifies the last function by its allocation number and both captured environments. Class, let and const bindings throw on early reads and writes. Function creation is a parameter, with a concrete recording allocator for these observations.
+
 [The conflict comparison](../docs/library/javascript-functions.md#can-declaration-order-change-the-verdict) checks exact source and parsing goals for 1,140 function bodies and 258 modules. `ScopeCheck::module_swap` proves order independence for the two module checks. `ScopeProbe::shared` relates a catch pattern to eleven function forms. Both QuickJS versions accepted 40 module conflicts in only one order.
 
 [Source spelling](../docs/library/javascript-functions.md#how-does-a-tree-keep-its-spelling) adds 218 grammar constructors that assemble source tokens and projections together. `Syntax::conflict` connects decoded equality with a block's overlap diagnostic for two certified identifier spellings. The printer has 22 explicit categories of grammar fragments supplied by callers. Both Rust kernels and Lean accepted all 6,723 entries through `phrase_laws.hthr`.
@@ -300,6 +302,7 @@ The caller supplies decimal formatting outside the index specialization, functio
 The memory model covers finite histories of one agent with an empty host order. Extend the validity proof to read-modify-write operations and several agents. Keep the separate membership tests visible until the block condition in the specification is clear.
 
 ## Resume
+Run `scripts/ecma-import/translate.py --show BlockDeclarationInstantiation` and `--uses InstantiateFunctionObject`. Check `examples/javascript/block_examples.hthr`.
 Run `scripts/ecma-import/compare-locals.py --engine node --replay` and expect a nonzero exit on proved differences. Repeat with `--test262 target/ecma/test262` for the direct eval and named function cases.
 Try `scripts/ecma-import/translate.py --show DeclarativeEnvironmentRecord.SetMutableBinding` and `--uses InitializeBinding`. Check `examples/javascript/declarative_scope.hthr`.
 Run `scripts/ecma-import/compare-conflicts.py --engine node --replay`. Repeat with `--modules`. Use `--group scope` in `shell_tests.py` for the independent Test262 run.

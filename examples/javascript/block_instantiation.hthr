@@ -1,0 +1,112 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::block_inputs;
+
+// ECMA-262 #sec-blockdeclarationinstantiation
+namespace BlockInit {
+    fn claim(env: DeclarativeEnvironment, name: JSString, constant, web: Bool) → Option<DeclarativeEnvironment> {
+        if constant {
+            env.visit(name, λ miss => Some(env.create_immutable_binding(name, true, miss)), λ _ _ => None)
+        } else {
+            if web {
+                if ! env.has_binding(name) {
+                    env.visit(name, λ miss => Some(env.create_mutable_binding(name, false, miss)), λ _ _ => None)
+                } else {
+                    Some(env)
+                }
+            } else {
+                env.visit(name, λ miss => Some(env.create_mutable_binding(name, false, miss)), λ _ _ => None)
+            }
+        }
+    }
+
+    fn reserve(names: List<JSString>, constant, web: Bool) → DeclarativeEnvironment → Option<DeclarativeEnvironment> {
+        match names {
+            [] => λ env => Some(env),
+            [name, .._] with (rest) => λ env => match claim(env, name, constant, web) {
+                None => None,
+                Some(next) => rest(next),
+            },
+        }
+    }
+
+    fn function(part: Part::Node) → Option<Names::HoistableDeclaration> {
+        match part {
+            Function(x) => Some(HoistFunction(x)),
+            Generator(x) => Some(HoistGenerator(x)),
+            Async(x) => Some(HoistAsync(x)),
+            AsyncGenerator(x) => Some(HoistAsyncGen(x)),
+            _ => None,
+        }
+    }
+
+    fn fill(
+        env: DeclarativeEnvironment,
+        name: JSString,
+        value: Value,
+        f: Names::HoistableDeclaration,
+        web: Bool,
+        cell: LocalBinding,
+    ) → env.entries(name) = Some(cell) → Option<DeclarativeEnvironment> {
+        match cell {
+            LocalBinding::mk(mode, None) => λ hit => Some(env.initialize_binding(name, value, mode, hit)),
+            LocalBinding::mk(_, Some(_)) => λ _ => if web {
+                match f {
+                    HoistFunction(_) => match env.set_mutable_binding(name, value, false) {
+                        Ok(next) => Some(next),
+                        Err(_) => None,
+                    },
+                    _ => None,
+                }
+            } else {
+                None
+            },
+        }
+    }
+
+    fn initialize(
+        env: DeclarativeEnvironment,
+        name: JSString,
+        value: Value,
+        f: Names::HoistableDeclaration,
+        web: Bool,
+    ) → Option<DeclarativeEnvironment> {
+        env.visit(name, λ _ => None, fill(env, name, value, f, web))
+    }
+
+    fn enter<S>(ctx: Context<S>, private_env: Option<ℕ>, part: Part::Node, s: State<S>) → Option<State<S>> {
+        match reserve(Part::bindings(part), Part::constant(part), ctx.web, s.env) {
+            None => None,
+            Some(env) => match function(part) {
+                None => Some(State::mk(env, s.objects)),
+                Some(f) => match Part::bindings(part) {
+                    [name] => {
+                        let (id, objects) := ctx.instantiate(f, ctx.handle, private_env, s.objects);
+                        match initialize(env, name, Object(id), f, ctx.web) {
+                            None => None,
+                            Some(next) => Some(State::mk(next, objects)),
+                        }
+                    },
+                    _ => None,
+                },
+            },
+        }
+    }
+
+    fn declarations<S>(ctx: Context<S>, private_env: Option<ℕ>, ds: List<Scope::Item>) → State<S> → Option<State<S>> {
+        match ds {
+            [] => λ s => Some(s),
+            [Inner(part), .._] with (rest) => λ s => match enter(ctx, private_env, part, s) {
+                None => None,
+                Some(t) => rest(t),
+            },
+            _ => λ _ => None,
+        }
+    }
+
+    fn instantiate<S>(ctx: Context<S>, body: Code, s: State<S>) → Option<State<S>> {
+        let ds := region(body).lexical.declarations;
+        let private_env := ctx.private_env;
+        declarations(ctx, private_env, ds, s)
+    }
+}

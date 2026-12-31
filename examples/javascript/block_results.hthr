@@ -1,0 +1,236 @@
+// A projection onto object creation. No lookup, reservation, write,
+// or environment occurs here. It suffices to recover the final cell at
+// the last declaration of each name, even with duplicate functions.
+import self::block_total;
+
+namespace BlockInit {
+    fn placement<S>(ctx: Context<S>, p: Part::Node, objects: S) → Option<LocalBinding> × S {
+        match Part::wrap(p) {
+            DeclareHoistable(f) => {
+                let res := ctx.instantiate(f, ctx.handle, ctx.private_env, objects);
+                (ready(res.fst), res.snd)
+            },
+            _ => (pending(Part::constant(p)), objects),
+        }
+    }
+
+    fn through<S>(ctx: Context<S>, ds: List<Scope::Item>) → S → S {
+        match ds {
+            [] => λ h => h,
+            [Inner(p), .._] with (rest) => λ h => rest(placement(ctx, p, h).snd),
+            [_, .._] with (rest) => rest,
+        }
+    }
+
+    theorem placed<S>(ctx: Context<S>, p: Part::Node, s, t: State<S>, effect: Effect(ctx, p, s, t)):
+        t.objects = placement(ctx, p, s.objects).snd
+            ∧ ∀ x: JSString, Mem(x, Part::bindings(p)) → t.env.entries(x) = placement(ctx, p, s.objects).fst
+    {
+        rw(Effect) in effect;
+        rw(placement);
+        match Part::wrap(p) {
+            DeclareHoistable(f) => {
+                have h: Part::wrap(p) = DeclareHoistable(f) := Refl();
+                have head: p = Part::hoistable(f) := Part::extract(p).symm.trans(cong_fn(Part::declaration, h));
+                have names := hoisted(f).right.right.left;
+                apply And::mk(effect.right.left);
+                λ x m => {
+                    rw(head, names) in m;
+                    match m {
+                        Inl(eq) => { rw(eq); effect.right.right },
+                        Inr(no) => false_elim(no),
+                    }
+                }
+            },
+            _ => effect.right,
+        }
+    }
+
+    theorem endpoints<S>(ctx: Context<S>, ds: List<Scope::Item>):
+        ∀ s: State<S>, ∀ t: State<S>, Trace(ctx, ds, s, t)
+            → t.objects = through(ctx, ds, s.objects) ∧ Frame(s.env, t.env, bound(ds))
+    {
+        match ds {
+            [] => λ s t same => {
+                have eq: s = t := same;
+                rw(eq);
+                ⟨Refl(), Refl(), λ _ _ => Refl()⟩
+            },
+            [d, ..ds] with (ih) => λ s t steps => {
+                let ⟨p, head, u, effect, later⟩ := steps;
+                let ⟨objects, outer, away⟩ := ih(u, t, later);
+                have next := placed(ctx, p, s, u, effect).left;
+                rw(head);
+                apply And::mk({ rw(objects, next); Refl() });
+                ⟨outer.trans(effect.left.left), λ x no =>
+                    away(x, λ m => no(mem_append_r(m))).trans(effect.left.right(x, λ m => no(mem_append_l(m))))⟩
+            },
+        }
+    }
+
+    // This equation works at any split. The prefix can contain further
+    // declarations of x. Only the suffix must be free of the name.
+    theorem last<S>(
+        ctx: Context<S>, x: JSString, p: Part::Node, post: List<Scope::Item>,
+        here: Mem(x, Part::bindings(p)),
+        gone: ¬Mem(x, bound(post)),
+        pre: List<Scope::Item>,
+    ):
+        ∀ s: State<S>, ∀ t: State<S>, Trace(ctx, pre ++ [Inner(p), ..post], s, t)
+            → t.env.entries(x) = placement(ctx, p, through(ctx, pre, s.objects)).fst
+    {
+        match pre {
+            [] => λ s t steps => {
+                let ⟨q, head, u, effect, later⟩ := steps;
+                have eq: q = p := by ground;
+                rw(eq) in effect;
+                have hit := placed(ctx, p, s, u, effect).right(x, here);
+                have away := endpoints(ctx, post, u, t, later).right.right(x, gone);
+                away.trans(hit)
+            },
+            [d, ..ds] with (ih) => λ s t steps => {
+                let ⟨q, head, u, effect, later⟩ := steps;
+                have found := ih(u, t, later);
+                rw(placed(ctx, q, s, u, effect).left) in found;
+                rw(head);
+                found
+            },
+        }
+    }
+
+    fn AtEnd(
+        ds: List<Scope::Item>,
+        x: JSString,
+        pre: List<Scope::Item>,
+        p: Part::Node,
+        post: List<Scope::Item>,
+    ) → Sort {
+        ds = pre ++ [Inner(p), ..post] ∧ Mem(x, Part::bindings(p)) ∧ ¬Mem(x, bound(post))
+    }
+
+    theorem locate(x: JSString, ds: List<Scope::Item>):
+        Parts(ds)
+            → Mem(x, bound(ds))
+            → ∃ pre: List<Scope::Item>, ∃ p: Part::Node, ∃ post: List<Scope::Item>, AtEnd(ds, x, pre, p, post)
+    {
+        match ds {
+            [] => λ _ m => false_elim(m),
+            [d, ..ds] with (ih) => λ only m => {
+                match mem_dec(Restricted::dec_eq, x, bound(ds)) {
+                    Inl(hit) => {
+                        have rest: Parts(ds) := λ e h => only(e, Inr(h));
+                        let ⟨pre, p, post, eq, here, gone⟩ := ih(rest, hit);
+                        ⟨[d, ..pre], p, post, { rw(eq); Refl() }, here, gone⟩
+                    },
+                    Inr(gone) => {
+                        let ⟨p, first⟩ := only(d, Inl(Refl()));
+                        have here: Mem(x, d.bound()) := match mem_append(d.bound(), bound(ds), x, m) {
+                            Inl(yes) => yes,
+                            Inr(no) => false_elim(gone(no)),
+                        };
+                        rw(first) in here;
+                        ⟨[], p, ds, { rw(first); Refl() }, here, gone⟩
+                    },
+                }
+            },
+        }
+    }
+
+    theorem domain<S>(
+        ctx: Context<S>, body: Code, s, t: State<S>,
+        steps: Trace(ctx, region(body).lexical.declarations, s, t),
+        x: JSString,
+    ): t.env.has_binding(x) = true ↔ Mem(x, region(body).lexical.names) ∨ s.env.has_binding(x) = true {
+        let ds := region(body).lexical.declarations;
+        have eq: bound(ds) = region(body).lexical.names := exact(body);
+        rw(-eq);
+        match mem_dec(Restricted::dec_eq, x, bound(ds)) {
+            Inr(away) => {
+                have same := endpoints(ctx, ds, s, t, steps).right.right(x, away);
+                have unchanged: t.env.has_binding(x) = s.env.has_binding(x) :=
+                    by rw(DeclarativeEnvironment::has_binding, same);
+                rw(unchanged);
+                ⟨λ h => Inr(h), λ h => match h {
+                    Inl(found) => false_elim(away(found)),
+                    Inr(already) => already,
+                }⟩
+            },
+            Inl(hit) => {
+                let ⟨pre, p, post, split, here, gone⟩ := locate(x, ds, parts(body), hit);
+                have path: Trace(ctx, pre ++ [Inner(p), ..post], s, t) := { rw(-split); steps };
+                have saved := last(ctx, x, p, post, here, gone, pre, s, t, path);
+                apply Iff::mk(λ _ => Inl(hit));
+                λ _ => {
+                    rw(DeclarativeEnvironment::has_binding, saved, placement);
+                    match Part::wrap(p) {
+                        _ => Refl(),
+                    }
+                }
+            },
+        }
+    }
+
+    theorem reads<S>(
+        ctx: Context<S>, ds: List<Scope::Item>, s, t: State<S>,
+        path: Trace(ctx, ds, s, t),
+        x: JSString, pre: List<Scope::Item>, p: Part::Node, post: List<Scope::Item>,
+        occurs: AtEnd(ds, x, pre, p, post),
+        strict: Bool,
+    ):
+        t.env.inspect(x, strict) = Some(match Part::wrap(p) {
+            DeclareHoistable(f) => {
+                let h := through(ctx, pre, s.objects);
+                Ok(Object(ctx.instantiate(f, ctx.handle, ctx.private_env, h).fst))
+            },
+            _ => Err(ReferenceError),
+        })
+    {
+        let ⟨eq, here, gone⟩ := occurs;
+        rw(eq) in path;
+        have entry := last(ctx, x, p, post, here, gone, pre, s, t, path);
+        rw(placement) in entry;
+        match Part::wrap(p) {
+            DeclareHoistable(f) => {
+                let h := through(ctx, pre, s.objects);
+                let obj := ctx.instantiate(f, ctx.handle, ctx.private_env, h);
+                t.env.read(x, Mutable(false), strict, Object(obj.fst), entry)
+            },
+            _ => t.env.waiting(x, mode(Part::constant(p)), strict, Undefined, entry).right.left,
+        }
+    }
+
+    // From a fresh local environment every and only lexical name is present.
+    // The record is still linked to its original outer environment.
+    theorem opened(
+        { S: Sort }, ctx: Context<S>, code: Strict::Code, body: Code, outer: Option<ℕ>, h: S,
+        accepted: errors(ctx.web, code, body).any() = false,
+    ): ∃ t: State<S>,
+        instantiate(ctx, body, State::mk(DeclarativeEnvironment::new(outer), h)) = Some(t)
+            ∧ Trace(ctx, region(body).lexical.declarations, State::mk(DeclarativeEnvironment::new(outer), h), t)
+            ∧ t.objects = through(ctx, region(body).lexical.declarations, h)
+            ∧ t.env.outer = outer
+            ∧ ∀ x: JSString, t.env.has_binding(x) = true ↔ Mem(x, region(body).lexical.names)
+    {
+        let s := State::mk(DeclarativeEnvironment::new(outer), h);
+        let ⟨t, run, path⟩ := BlockInit::total(ctx, code, body, s, accepted, λ x _ => DeclarativeEnvironment::fresh(outer, x).right);
+        have last_state := endpoints(ctx, region(body).lexical.declarations, s, t, path);
+        apply Exists::mk(t);
+        apply And::mk(run);
+        apply And::mk(path);
+        apply And::mk(last_state.left);
+        apply And::mk(last_state.right.left);
+        λ x => {
+            have present := domain(ctx, body, s, t, path, x);
+            ⟨
+                λ yes => match present.mp(yes) {
+                    Inl(found) => found,
+                    Inr(old) => {
+                        have no := s.env.absent(x, false, DeclarativeEnvironment::fresh(outer, x).right).left;
+                        by ground
+                    },
+                },
+                λ m => present.mpr(Inl(m)),
+            ⟩
+        }
+    }
+}

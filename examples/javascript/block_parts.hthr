@@ -1,0 +1,97 @@
+// A statement list and a switch use lexical DeclarationParts. Neither
+// contributes imports, whole export records or variable declarations.
+import self::block_admissible;
+
+namespace BlockInit {
+    fn Parts(ds: List<Scope::Item>) → Sort {
+        ∀ d: Scope::Item, Mem(d, ds) → ∃ p: Part::Node, d = Inner(p)
+    }
+
+    theorem empty: Parts([]) { λ _ no => false_elim(no) }
+
+    theorem one(p: Part::Node): Parts([Inner(p)]) {
+        λ _ m => match m {
+            Inl(eq) => ⟨p, eq⟩,
+            Inr(no) => false_elim(no),
+        }
+    }
+
+    theorem join({ xs, ys: List<Scope::Item> }, l: Parts(xs), r: Parts(ys)): Parts(xs ++ ys) {
+        λ d m => match mem_append(xs, ys, d, m) {
+            Inl(a) => l(d, a),
+            Inr(b) => r(d, b),
+        }
+    }
+}
+
+namespace Scope {
+    priv fn PartsAt(k: Kind, answer: Result(k)) → Sort {
+        match k {
+            Statement => BlockInit::Parts(lex_decls_statement_list_item_0_0(answer)),
+            StatementList => BlockInit::Parts(answer.ordinary.lexical.declarations),
+            StatementListItem => BlockInit::Parts(answer.ordinary.lexical.declarations),
+            CaseBlock => BlockInit::Parts(answer.lexical.declarations),
+            CaseClauses => BlockInit::Parts(answer.lexical.declarations),
+            CaseClause => BlockInit::Parts(answer.lexical.declarations),
+            DefaultClause => BlockInit::Parts(answer.lexical.declarations),
+            LabelledStatement => BlockInit::Parts(answer.ordinary.lexical.declarations),
+            LabelledItem => BlockInit::Parts(answer.ordinary.lexical.declarations),
+            _ => Unit,
+        }
+    }
+
+    theorem parts({ k: Kind }, tree: Tree(k)): PartsAt(k, fold(tree)) {
+        match tree {
+            AsLabel(_) with (h) => h,
+            AsBlock(_) => BlockInit::empty,
+            AsVariable(_) => BlockInit::empty,
+            Empty => BlockInit::empty,
+            Expression => BlockInit::empty,
+            AsIf(_) => BlockInit::empty,
+            AsBreakable(_) => BlockInit::empty,
+            Continue => BlockInit::empty,
+            Break => BlockInit::empty,
+            Return => BlockInit::empty,
+            AsWith(_) => BlockInit::empty,
+            Throw => BlockInit::empty,
+            AsTry(_) => BlockInit::empty,
+            Debugger => BlockInit::empty,
+            One(_) with (h) => h,
+            Add(_, _) with (h, i) => BlockInit::join(h, i),
+            Stmt(_) with (h) => h,
+            Decl(d) => BlockInit::one(Part::declaration(d)),
+            NoCases => BlockInit::empty,
+            Cases(_) with (h) => h,
+            OnlyDefault(_) with (h) => BlockInit::join(h, BlockInit::empty),
+            DefaultFirst(_, _) with (h, i) => BlockInit::join(h, i),
+            DefaultLast(_, _) with (h, i) => BlockInit::join(h, BlockInit::join(i, BlockInit::empty)),
+            DefaultBetween(_, _, _) with (h, i, j) => BlockInit::join(h, BlockInit::join(i, j)),
+            OneCase(_) with (h) => h,
+            AddCase(_, _) with (h, i) => BlockInit::join(h, i),
+            EmptyCase => BlockInit::empty,
+            Case(_) with (h) => h,
+            EmptyDefault => BlockInit::empty,
+            Default(_) with (h) => h,
+            LabelOf(_) with (h) => h,
+            Nested(_) => BlockInit::empty,
+            LabelFunction(f) => BlockInit::one(Function(f)),
+            _ => Triv,
+        }
+    }
+}
+
+namespace BlockInit {
+    theorem parts(body: Code): Parts(region(body).lexical.declarations) {
+        match body {
+            Statements(xs) => Scope::parts(xs),
+            Clauses(xs) => Scope::parts(xs),
+        }
+    }
+
+    theorem exact(body: Code): region(body).lexical.exact() {
+        match body {
+            Statements(xs) => Scope::accounts(xs).left.left,
+            Clauses(xs) => Scope::accounts(xs).left,
+        }
+    }
+}

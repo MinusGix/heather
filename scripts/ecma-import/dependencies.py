@@ -537,6 +537,14 @@ def audit(algorithm, calls, arities):
                       "Number::toString": ("", 2), "BigInt::toString": ("", 2)})
     if algorithm.name == "ToPropertyKey":
         extra.update({"ToPrimitive": ("?", 2), "ToString": ("!", 1)})
+    if algorithm.name == "BlockDeclarationInstantiation":
+        syntax.update(("LexicallyScopedDeclarations", "BoundNames", "IsConstantDeclaration",
+                       "InstantiateFunctionObject", "InvokeMethodExpression"))
+        require(calls.other == {"LexicallyScopedDeclarations": 1, "BoundNames": 2, "IsConstantDeclaration": 1,
+                                "InstantiateFunctionObject": 1, "InvokeMethodExpression": 7}
+                and calls.methods == {"!CreateImmutableBinding": 1, "!CreateMutableBinding": 2, "!HasBinding": 1,
+                                      "!InitializeBinding": 2, "!SetMutableBinding": 1},
+                "unexpected calls in block declaration instantiation")
     if algorithm.name == "DeclarativeEnvironmentRecord.SetMutableBinding":
         syntax.add("InvokeMethodExpression")
         require(calls.other["InvokeMethodExpression"] == 2
@@ -629,7 +637,8 @@ def audit(algorithm, calls, arities):
                 "TypedArray.[[DefineOwnProperty]]": 1, "FromPropertyDescriptor": 6,
                 "Object.getOwnPropertyDescriptors": 1, "ArraySetLength": 8,
                 "Array.[[DefineOwnProperty]]": 3, "ArrayCreate": 1, "CreateArrayFromList": 3, "CreateListFromArrayLike": 1,
-                "SetFunctionLength": 1, "SetFunctionName": 1, "DeclarativeEnvironmentRecord.SetMutableBinding": 2}
+                "SetFunctionLength": 1, "SetFunctionName": 1, "DeclarativeEnvironmentRecord.SetMutableBinding": 2,
+                "BlockDeclarationInstantiation": 7}
     require(calls.assertions == expected.get(algorithm.name, 0),
             "unexpected ! assertion of normal completion")
 

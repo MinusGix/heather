@@ -1,0 +1,154 @@
+// Allocate a distinct identity for every hoistable declaration, counting
+// repeated names separately. The log records the declaration at its own
+// identity together with the two captured environments.
+import self::block_results;
+
+namespace BlockInit {
+    fn recording(web: Bool, handle: ℕ, private_env: Option<ℕ>) → Context<Heap> {
+        Context::mk(web, handle, private_env, allocate)
+    }
+
+    // The declaration parts selected by a block, in source order.
+    fn functions(ds: List<Scope::Item>) → List<Names::HoistableDeclaration> {
+        match ds {
+            [] => [],
+            [Inner(p), .._] with (more) => match Part::wrap(p) {
+                DeclareHoistable(f) => [f, ..more],
+                _ => more,
+            },
+            [_, .._] with (more) => more,
+        }
+    }
+
+    fn history(handle: ℕ, private_env: Option<ℕ>, fs: List<Names::HoistableDeclaration>) → ℕ → List<Capture> {
+        match fs {
+            [] => λ _ => [],
+            [f, .._] with (later) => λ n => later(n + 1) ++ [Capture::mk(n, f, handle, private_env)],
+        }
+    }
+
+    fn recorded(handle: ℕ, private_env: Option<ℕ>, fs: List<Names::HoistableDeclaration>, h: Heap) → Heap {
+        Heap::mk(h.next + fs.len(), history(handle, private_env, fs, h.next) ++ h.newest)
+    }
+
+    theorem more(
+        handle: ℕ, private_env: Option<ℕ>, f: Names::HoistableDeclaration, fs: List<Names::HoistableDeclaration>,
+        h: Heap,
+    ):
+        recorded(handle, private_env, fs, allocate(f, handle, private_env, h).snd) =
+        recorded(handle, private_env, [f, ..fs], h)
+    {
+        let obj := Capture::mk(h.next, f, handle, private_env);
+        have length: h.next + 1 + fs.len() = h.next + [f, ..fs].len() := by omega;
+        have logs := append_assoc(history(handle, private_env, fs, h.next + 1), [obj], h.newest);
+        rw(recorded, allocate, length, history, logs);
+        Refl()
+    }
+
+    theorem log(web: Bool, handle: ℕ, private_env: Option<ℕ>, ds: List<Scope::Item>):
+        ∀ h: Heap, through(recording(web, handle, private_env), ds, h) = recorded(handle, private_env, functions(ds), h)
+    {
+        match ds {
+            [] => λ h => {
+                have zero: h.next + functions([]).len() = h.next := by omega;
+                rw(recorded, zero);
+                match h {
+                    _ => Refl(),
+                }
+            },
+            [Inner(p), ..ds] with (ih) => λ h => {
+                rw(through, functions, placement);
+                match Part::wrap(p) {
+                    DeclareHoistable(f) => ih(allocate(f, handle, private_env, h).snd).trans(
+                        more(handle, private_env, f, functions(ds), h)
+                    ),
+                    _ => ih(h),
+                }
+            },
+            [_, .._] with (ih) => ih,
+        }
+    }
+
+    fn lookup(cs: List<Capture>, id: ℕ) → Option<Capture> {
+        match cs {
+            [] => None,
+            [c, .._] with (next) => if id == c.id { Some(c) } else { next },
+        }
+    }
+
+    theorem older(handle: ℕ, private_env: Option<ℕ>, fs: List<Names::HoistableDeclaration>, id: ℕ):
+        ∀ n: ℕ, ∀ older: List<Capture>, id < n
+            → lookup(history(handle, private_env, fs, n) ++ older, id) = lookup(older, id)
+    {
+        match fs {
+            [] => λ _ _ _ => Refl(),
+            [f, ..fs] with (ih) => λ n cs lt => {
+                let c := Capture::mk(n, f, handle, private_env);
+                have apart: Nat::eq_bool(id, n) = false :=
+                    Bool::eq_false_of_not_true(λ h => { have eq: id = n := same_sound(h); by omega });
+                have same: lookup([c, ..cs], id) = lookup(cs, id) := by rw(lookup, apart);
+                rw(history, append_assoc);
+                ih(n + 1, [c, ..cs], by omega).trans(same)
+            },
+        }
+    }
+
+    theorem through_append<S>(ctx: Context<S>, pre, post: List<Scope::Item>):
+        ∀ h: S, through(ctx, pre ++ post, h) = through(ctx, post, through(ctx, pre, h))
+    {
+        match pre {
+            [] => λ _ => Refl(),
+            [Inner(p), .._] with (ih) => λ h => ih(placement(ctx, p, h).snd),
+            [_, .._] with (ih) => ih,
+        }
+    }
+
+    theorem captured(
+        web: Bool, handle: ℕ, private_env: Option<ℕ>, pre, post: List<Scope::Item>, f: Names::HoistableDeclaration,
+        h: Heap,
+    ):
+        lookup(through(recording(web, handle, private_env), pre ++ [Inner(Part::hoistable(f)), ..post], h).newest,
+            h.next + functions(pre).len()) =
+        Some(Capture::mk(h.next + functions(pre).len(), f, handle, private_env))
+    {
+        let ctx := recording(web, handle, private_env);
+        let id := h.next + functions(pre).len();
+        let obj := Capture::mk(id, f, handle, private_env);
+        let earlier := recorded(handle, private_env, functions(pre), h);
+        let more := [obj, ..earlier.newest];
+        let now := Heap::mk(id + 1, more);
+        have rest: through(ctx, [Inner(Part::hoistable(f)), ..post], earlier) = through(ctx, post, now) := {
+            rw(through, placement, hoisted(f).left);
+            Refl()
+        };
+        have saved: lookup(more, id) = Some(obj) := by rw(lookup, same_self);
+        rw(through_append, log(web, handle, private_env, pre, h), rest, log(web, handle, private_env, post, now));
+        older(handle, private_env, functions(post), id, id + 1, more, by omega).trans(saved)
+    }
+
+    // The binding reads back the object allocated at the last declaration
+    // of the name. Its number counts every earlier function, including
+    // shadowed ones. The two handles still refer to the original scopes.
+    theorem winner(
+        web: Bool, handle: ℕ, private_env: Option<ℕ>, s, t: State<Heap>, pre, post: List<Scope::Item>,
+        f: Names::HoistableDeclaration,
+        path: Trace(recording(web, handle, private_env), pre ++ [Inner(Part::hoistable(f)), ..post], s, t),
+        last_one: ¬Mem(Names::function_name(f), bound(post)),
+        strict: Bool,
+    ):
+        t.env.inspect(Names::function_name(f), strict) = Some(Ok(Object(s.objects.next + functions(pre).len())))
+            ∧ lookup(t.objects.newest, s.objects.next + functions(pre).len()) =
+        Some(Capture::mk(s.objects.next + functions(pre).len(), f, handle, private_env))
+    {
+        let ctx := recording(web, handle, private_env);
+        let x := Names::function_name(f);
+        let p := Part::hoistable(f);
+        let ds := pre ++ [Scope::Item::Inner(p), ..post];
+        have here: Mem(x, Part::bindings(p)) := { rw(hoisted(f).right.right.left); Inl(Refl()) };
+        have value := reads(ctx, ds, s, t, path, x, pre, p, post, ⟨Refl(), here, last_one⟩, strict);
+        have generated := endpoints(ctx, ds, s, t, path).left;
+        rw(hoisted(f).left, log(web, handle, private_env, pre, s.objects)) in value;
+        rw(generated);
+        ⟨value, captured(web, handle, private_env, pre, post, f, s.objects)⟩
+    }
+}

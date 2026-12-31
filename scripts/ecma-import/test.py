@@ -27,8 +27,10 @@ import predicate_model
 import predicate_tree
 import receiver_tree
 import declarative
+import block_model
+import block_tree
 import declarative_tree
-from source import DECLARATIVE, DECLARATIVE_HEADERS, DECLARATIVE_METHODS, NEW_DECLARATIVE
+from source import BLOCK_CODE, BLOCK_INIT, DECLARATIVE, DECLARATIVE_HEADERS, DECLARATIVE_METHODS, NEW_DECLARATIVE
 import visit_model
 import unicode_probes
 import access_probes
@@ -521,7 +523,7 @@ class Web(unittest.TestCase):
 class Import(unittest.TestCase):
     def test_exact_regeneration(self):
         model = generate(read_algorithms(SNAPSHOT), CORRECTIONS)
-        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, DECLARATIVE, COLLECTIONS, VISITS, CONVERSIONS,
+        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, BLOCK_CODE, DECLARATIVE, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
                                         CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, TYPED_ARRAY, RAW_BYTES, BUFFER, VIEW_WITNESS, VIEW_GETTERS, VIEW_IO, VIEW_BUILTINS,
@@ -540,7 +542,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 586)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 587)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -615,8 +617,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (600, 2493))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (587, 2434, 104))
+        self.assertEqual((full["blocks"], full["steps"]), (601, 2517))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (588, 2458, 105))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -1238,6 +1240,145 @@ class SourceMap(unittest.TestCase):
         cls.interfaces = contracts.catalog(cls.declarations, cls.rules)
         cls.generated = generate(cls.rules)
         cls.index = source_map.build(SNAPSHOT, cls.declarations, cls.rules, CORRECTIONS, cls.generated, snippets)
+
+    def test_block_calls_and_choices(self):
+        rule = self.named["BlockDeclarationInstantiation"]
+        self.assertEqual(rule.clause, BLOCK_INIT)
+        self.assertEqual(destination(rule), BLOCK_CODE)
+        verify({BLOCK_CODE: self.generated[BLOCK_CODE]})
+        checked = check_rule(rule, self.interfaces)
+        self.assertEqual(len(rule.steps), 24)
+        sites = [(site, data) for _, these in checked.values() for site, data in these]
+        self.assertEqual(len(sites), 12)
+        methods = [data for site, data in sites if site.kind == "method"]
+        self.assertEqual(len(methods), 7)
+        self.assertTrue(all("BlockInit::total" in d["normal"] for d in methods))
+        (invoke,) = [s for s, _ in sites if s.name == "InstantiateFunctionObject"]
+        self.assertEqual((invoke.base, invoke.args), ("_d_", ("_env_", "_privateEnv_")))
+        self.assertTrue(rule.steps[14][invoke.start:invoke.end].endswith("and _privateEnv_"))
+        contract = self.interfaces[invoke.name]
+        for wrong in (replace(contract, inputs=contract.inputs[::-1]), replace(contract, result="Object")):
+            with self.assertRaises(ValueError):
+                check_rule(rule, {**self.interfaces, invoke.name: wrong})
+        for i, expected in ((5, "if ! constant"), (6, "create_immutable_binding(name, false"),
+                            (9, "if env.has_binding(name)"), (10, "create_mutable_binding(name, true"),
+                            (12, "create_mutable_binding(name, true"), (21, "set_mutable_binding(name, value, true")):
+            steps = list(rule.steps)
+            old = "*true*" if i < 9 else "*false*"
+            steps[i - 1] = steps[i - 1].replace(old, "*false*" if i < 9 else "*true*")
+            changed = replace(rule, steps=tuple(steps))
+            check_rule(changed, self.interfaces)
+            self.assertIn(expected, block_model.emit(changed))
+        substitutions = (("_privateEnv_", "_private_"), ("_declarations_", "_all_"), ("_d_", "_x_"),
+                         ("_dn_", "_n_"), ("_fn_", "_k_"), ("_fo_", "_v_"))
+        renamed = SNAPSHOT
+        for a, b in substitutions:
+            renamed = renamed.replace(a, b)
+        (new,) = read_algorithms(renamed, headers={BLOCK_INIT: rule.header}, productions={})
+        check_rule(new, self.interfaces)
+        self.assertEqual(block_model.emit(new), block_model.emit(rule))
+
+    def test_block_scope_receivers_and_markers(self):
+        r = self.named["BlockDeclarationInstantiation"]
+        for i, old, wrong in (
+            (1, "_code_", "_env_"), (2, "PrivateEnvironment", "LexicalEnvironment"),
+            (3, "_d_", "_env_"), (4, "_d_", "_code_"), (4, "_dn_", "_d_"),
+            (5, "_d_", "_dn_"), (6, "!", "?"), (6, "_dn_", "_fn_"),
+            (8, "normative-optional", "legacy"), (9, "_env_", "_privateEnv_"),
+            (10, "  1.", "1."), (11, "Else", "Otherwise"), (12, "*false*", "*null*"),
+            (13, "AsyncGeneratorDeclaration", "AsyncFunctionDeclaration"),
+            (14, "sole", "first"), (14, "_d_", "_code_"),
+            (15, "_env_ and _privateEnv_", "_privateEnv_ and _env_"), (15, "_d_", "_dn_"),
+            (16, "web browser", "host"), (17, "uninitialized", "immutable"), (18, "_fn_", "_dn_"),
+            (19, "  1.", "1."), (20, "FunctionDeclaration", "GeneratorDeclaration"),
+            (21, "_fo_", "_fn_"), (22, "Else", "Otherwise"),
+            (23, "_env_", "_other_"), (24, "~unused~", "*undefined*"),
+        ):
+            steps = list(r.steps)
+            self.assertIn(old, steps[i - 1])
+            steps[i - 1] = steps[i - 1].replace(old, wrong)
+            bad = replace(r, steps=tuple(steps))
+            with self.subTest(step=i, old=old):
+                with self.assertRaises(ValueError):
+                    emit(bad)
+                with self.assertRaises(ValueError):
+                    check_rule(bad, self.interfaces)
+        for i in range(len(r.steps)):
+            with self.subTest(removed=i + 1), self.assertRaises(ValueError):
+                block_model.emit(replace(r, steps=r.steps[:i] + r.steps[i + 1:]))
+        for bad in ("_env_ or _privateEnv_", "_env_, _privateEnv_", "_env_",
+                    "_env_ and _privateEnv_ and _other_"):
+            with self.assertRaisesRegex(ValueError, "argument list"):
+                calls(r.steps[14].replace("_env_ and _privateEnv_", bad))
+
+    def test_block_annex_replaces_two_exact_steps(self):
+        current = self.named["BlockDeclarationInstantiation"]
+        steps = current.steps
+        annex = block_model.OLD
+        first, second = block_model.CREATE, block_model.FILL
+
+        def old(anchor, ordinary):
+            note = f' NOTE: This step is replaced in section <emu-xref href="#{annex}"></emu-xref>.'
+            return ordinary[2:].replace("1. ", f'1. [id="{anchor}"] ') + note
+
+        def changes(anchor, replacements):
+            return (f'<p>During BlockDeclarationInstantiation the following steps are performed in place of step '
+                    f'<emu-xref href="#{anchor}"></emu-xref>:</p>\n'
+                    f'<emu-alg replaces-step="{anchor}">\n' + "\n".join(replacements) + "\n</emu-alg>\n")
+
+        body = (f'<emu-annex id="{annex}"><h1>Changes to BlockDeclarationInstantiation</h1>\n'
+                + changes(first, [s[8:] for s in steps[8:10]])
+                + changes(second, ["1. Perform the following steps:", *(s[4:] for s in steps[16:21])])
+                + "</emu-annex>")
+        earlier = replace(current, steps=(*steps[:7], old(first, steps[11]), *steps[12:15],
+                                          old(second, steps[22]), steps[23]))
+        self.assertEqual(len(earlier.steps), 13)
+        self.assertEqual(block_model.earlier(body, earlier), current)
+        for bad in (body + body, body.replace("<h1>", ""), body.replace(first, second, 1),
+                    body.replace("the following steps:", "these steps:"),
+                    body.replace("</emu-annex>", "<p>Extra</p></emu-annex>")):
+            with self.assertRaises(ValueError):
+                block_model.earlier(bad, earlier)
+        for anchor in (first, second):
+            moved = tuple(s.replace(anchor, "other") for s in earlier.steps)
+            with self.assertRaises(ValueError):
+                block_model.earlier(body, replace(earlier, steps=moved))
+        edited = body.replace("*false*", "*true*", 1)
+        newer = block_model.earlier(edited, earlier)
+        self.assertIn("if env.has_binding(name)", block_model.emit(newer))
+        self.assertEqual(newer.steps[11], current.steps[11])
+        self.assertEqual(newer.steps[22], current.steps[22])
+
+    def test_block_tree_checks_loop_order_and_unparsed_guards(self):
+        r = self.named["BlockDeclarationInstantiation"]
+        name = declarative_tree.var("dn")
+        item = declarative_tree.ref(declarative_tree.var("d"))
+        names = block_tree.sdo(item, "BoundNames", article=True)
+        inner = {"ReturnStep": {}}
+        header = {"variable": name, "expr": names, "ty": None, "forward": True, "body": inner}
+        tree = block_tree.Tree(r)
+        self.assertEqual(tree.loop({"ForEachStep": header}, names), (declarative_tree.ref(name), [inner]))
+        for bad in (dict(header, forward=False), dict(header, ty="String"),
+                    dict(header, expr=block_tree.sdo(item, "BoundNames")), dict(header, variable=declarative_tree.var("env"))):
+            with self.assertRaises(ValueError):
+                block_tree.Tree(r).loop({"ForEachStep": bad}, names)
+        with self.assertRaisesRegex(ValueError, "duplicate binder"):
+            tree.loop({"ForEachStep": header}, names)
+        guard = block_tree.expect(r.steps[7])
+        step = {"SubStep": {"directive": None, "step": inner}}
+
+        def host(children):
+            prose = {"str": guard, "block": {"StepBlock": {"steps": children}}}
+            return {"YetStep": {"expr": {"YetExpression": prose}}}
+
+        self.assertEqual(block_tree.unparsed(host([step]), guard), inner)
+        with self.assertRaises(ValueError):
+            block_tree.unparsed(host([step]), block_tree.expect(r.steps[15]))
+        for children in ([], [step, step]):
+            with self.assertRaises(ValueError):
+                block_tree.unparsed(host(children), guard)
+        with self.assertRaisesRegex(ValueError, "five unparsed"):
+            block_tree.witness(r, {}, [guard])
 
     def test_local_binding_contracts_and_call_sites(self):
         rules = [r for r in self.rules if r.clause in DECLARATIVE_HEADERS]
@@ -5137,8 +5278,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 586, "steps": 2434, "tests": 747, "assertions": 104, "calls": 976,
-            "propagate": 416, "normal": 45, "refinements": 121, "from_assertions": 8, "suppressed": 4,
+            "rules": 587, "steps": 2458, "tests": 754, "assertions": 105, "calls": 988,
+            "propagate": 416, "normal": 52, "refinements": 121, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -5205,7 +5346,7 @@ class SourceMap(unittest.TestCase):
 
     def test_interfaces_and_pins(self):
         data = json.loads(self.declarations)
-        self.assertEqual(len(data["interfaces"]), 54)
+        self.assertEqual(len(data["interfaces"]), 55)
         for op in scope_grammar.OPS:
             contract = self.interfaces[op]
             result = "List<String>" if op.endswith("Names") else "List<Node>"
@@ -10221,6 +10362,20 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_block_initialization_rejects_wrong_flags_and_captures(self):
+        for old, new in (
+            ("create_immutable_binding(name, true", "create_immutable_binding(name, false"),
+            ("! env.has_binding(name)", "env.has_binding(name)"),
+            ("if web {\n                match f", "if ! web {\n                match f"),
+            ("Some(HoistAsyncGen(x))", "None"),
+            ("f, ctx.handle, private_env, s.objects", "f, ctx.handle + 1, private_env, s.objects"),
+            ("f, ctx.handle, private_env, s.objects", "f, ctx.handle, None, s.objects"),
+            ("State::mk(next, objects)", "State::mk(next, s.objects)"),
+        ):
+            with self.subTest(change=new):
+                self.reject_mutation(BLOCK_CODE, old, new, "block_steps.hthr")
+        self.reject_mutation(BLOCK_CODE, "Some(t) => rest(t)", "Some(t) => rest(s)", "block_total.hthr")
 
     def test_local_binding_laws_reject_reordered_effects_and_wrong_flags(self):
         # The initialization call itself requires evidence of the precise

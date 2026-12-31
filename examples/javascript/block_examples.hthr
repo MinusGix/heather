@@ -1,0 +1,129 @@
+// Examples use arbitrary decoded names and projected parameter lists.
+// These are the declaration checks for this scope, before any execution
+// of the statements, case selectors or initializers.
+import self::block_captures;
+import self::parameter_repair;
+
+namespace BlockInit::Example {
+    fn named(x: JSString, ps: Names::FormalParameters) → Names::HoistableDeclaration {
+        HoistFunction(NamedFunction(Id(x), ps))
+    }
+
+    fn line(x: JSString, ps: Names::FormalParameters) → Scope::Tree(Scope::Kind::StatementListItem) {
+        Scope::Tree::Decl(DeclareHoistable(named(x, ps)))
+    }
+
+    fn twins(x: JSString, a, b: Names::FormalParameters, across_cases: Bool) → Code {
+        let first := Scope::Tree::One(line(x, a));
+        let second := Scope::Tree::One(line(x, b));
+        if across_cases {
+            Clauses(Scope::Tree::DefaultBetween(Scope::Tree::OneCase(Scope::Tree::Case(first)), Scope::Tree::EmptyDefault, Scope::Tree::OneCase(Scope::Tree::Case(second))))
+        } else {
+            Statements(Scope::Tree::Add(first, line(x, b)))
+        }
+    }
+
+    theorem accepts(x: JSString, a, b: Names::FormalParameters, across_cases, web: Bool, code: Strict::Code):
+        errors(web, code, twins(x, a, b, across_cases)).any() = false ↔ web ∧ Strict::is_strict(code) = false
+    {
+        have dup := Early::repeated([x, x]).mpr(Inl(mem_head(x, [])));
+        have simplify: ∀ u: Bool, ∀ v: Bool, ∀ d: Bool, d → (((d && ! (u && ! v && true)) || false) = false ↔ u ∧ v = false)
+            := λ u v d yes => by ground;
+        match across_cases {
+            _ => simplify(web, Strict::is_strict(code), Early::duplicates([x, x]), dup),
+        }
+    }
+
+    theorem second_wins(
+        x: JSString, a, b: Names::FormalParameters, across_cases: Bool, handle: ℕ, private_env, outer: Option<ℕ>,
+        h: Heap, strict: Bool,
+    ):
+        ∃ t: State<Heap>, instantiate(recording(true, handle, private_env), twins(x, a, b, across_cases),
+            State::mk(DeclarativeEnvironment::new(outer), h)) = Some(t)
+            ∧ t.env.inspect(x, strict) = Some(Ok(Object(h.next + 1)))
+            ∧ t.objects.newest = [Capture::mk(h.next + 1, named(x, b), handle, private_env),
+                Capture::mk(h.next, named(x, a), handle, private_env), ..h.newest]
+    {
+        let ctx := recording(true, handle, private_env);
+        let body := twins(x, a, b, across_cases);
+        let code := Strict::Code::GlobalCode([]);
+        let s := State::mk(DeclarativeEnvironment::new(outer), h);
+        let pre := [Scope::Item::Inner(Part::hoistable(named(x, a)))];
+        have accepted := accepts(x, a, b, across_cases, true, code).mpr(⟨Refl(), Refl()⟩);
+        let ⟨t, run, trace, objects, rest⟩ := opened(ctx, code, body, outer, h, accepted);
+        have order: region(body).lexical.declarations = pre ++ [Inner(Part::hoistable(named(x, b)))] :=
+            match across_cases {
+                _ => Refl(),
+            };
+        rw(order) in trace;
+        rw(order) in objects;
+        have read := winner(true, handle, private_env, s, t, pre, [], named(x, b), trace, λ m => m, strict);
+        ⟨t, run, read.left, { rw(objects); Refl() }⟩
+    }
+
+    inductive Later {
+        LetName,
+        ConstName,
+        ClassName,
+    }
+
+    fn local(k: Later, x: JSString) → Part::Node {
+        match k {
+            LetName => Lexical(LexDecl(Let, OneBinding(LexName(Id(x))))),
+            ConstName => Lexical(LexDecl(Const, OneBinding(LexInit(Id(x))))),
+            ClassName => Class(NamedClass(Id(x))),
+        }
+    }
+
+    fn fixed(k: Later) → Bool {
+        match k {
+            ConstName => true,
+            _ => false,
+        }
+    }
+
+    // The declaration can be after an empty default clause. It creates
+    // the shadowing cell before any case selector has run.
+    fn below(k: Later, x: JSString) → Code {
+        let item := Scope::Tree::Decl(Part::wrap(local(k, x)));
+        Clauses(Scope::Tree::DefaultFirst(Scope::Tree::EmptyDefault,
+            Scope::Tree::OneCase(Scope::Tree::Case(Scope::Tree::One(item)))))
+    }
+
+    theorem early(
+        { S: Sort }, k: Later, x: JSString, ctx: Context<S>,
+        code: Strict::Code,
+        outer: Option<ℕ>, h: S, strict: Bool, value: Value,
+    ):
+        ∃ t: State<S>, instantiate(ctx, below(k, x), State::mk(DeclarativeEnvironment::new(outer), h)) = Some(t)
+            ∧ t.objects = h
+            ∧ t.env.entries(x) = pending(fixed(k))
+            ∧ t.env.has_binding(x)
+            ∧ t.env.inspect(x, strict) = Some(Err(ReferenceError))
+            ∧ t.env.set_mutable_binding(x, value, strict) = Err(ReferenceError)
+    {
+        let body := below(k, x);
+        let p := local(k, x);
+        let s := State::mk(DeclarativeEnvironment::new(outer), h);
+        have accepted: errors(ctx.web, code, body).any() = false := match k {
+            _ => Refl(),
+        };
+        let ⟨t, run, path, objects, rest⟩ := opened(ctx, code, body, outer, h, accepted);
+        have sole: region(body).lexical.declarations = [Inner(p)] := match k {
+            _ => Refl(),
+        };
+        rw(sole) in path;
+        rw(sole) in objects;
+        have here: Mem(x, Part::bindings(p)) := match k {
+            _ => Inl(Refl()),
+        };
+        have saved := last(ctx, x, p, [], here, λ m => m, [], s, t, path);
+        have cell: t.env.entries(x) = pending(fixed(k)) := match k {
+            _ => saved,
+        };
+        have same: t.objects = h := match k {
+            _ => objects,
+        };
+        ⟨t, run, same, cell, t.env.waiting(x, mode(fixed(k)), strict, value, cell)⟩
+    }
+}

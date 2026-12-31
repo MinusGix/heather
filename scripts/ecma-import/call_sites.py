@@ -23,7 +23,8 @@ VAR = PARAMETER.pattern
 DIRECT = re.compile(PREFIX + rf'(?:(?P<base>{VAR})\.)?'
                     rf'(?P<name>{VAR}|[A-Za-z][A-Za-z0-9]*(?:::[a-zA-Z]+)?|\[\[[A-Za-z]+\]\])\(')
 SYNTAX = re.compile(PREFIX + r"(?P<name>[A-Z][a-zA-Z]+) of "
-                    rf"(?P<base>(?:the (?:first|second|derived) )?\|[A-Za-z][A-Za-z0-9]*\||{VAR})(?: with argument (?P<arg>{VAR}))?")
+                    rf"(?P<base>(?:the (?:first|second|derived) )?\|[A-Za-z][A-Za-z0-9]*\||{VAR})"
+                    rf"(?: with (?:argument (?P<arg>{VAR})|arguments (?P<first>{VAR}) and (?P<second>{VAR})))?")
 
 
 @dataclass(frozen=True)
@@ -110,7 +111,10 @@ def calls(line):
                 if (name == "Record" and line[:match.start("name")].endswith("the Agent Events ")
                         and line[match.end():].startswith(".[[EventsRecords]] whose [[AgentSignifier]] is ")):
                     continue
-                args = (match["arg"],) if match["arg"] else ()
+                args = tuple(v for v in (match["arg"], match["first"], match["second"]) if v)
+                suffix = line[match.end():]
+                if suffix.startswith(" with argument") or (args and re.match(rf",? (?:and|or) {VAR}", suffix)):
+                    raise ValueError("unsupported syntax-directed argument list")
                 end = match.end()
                 kind = "syntax"
             else:

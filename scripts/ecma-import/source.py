@@ -29,7 +29,7 @@ import conflict_schema
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "e0d3cf10cca0f87df35d17b2226d06674647d27b20165c8027b6bad4d9c0d854"
+SNAPSHOT_SHA256 = "94b1efb60455853eaa4864471b9bb8993545a1a02b728872041269a6e0cf48f6"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -40,6 +40,8 @@ ORDINARY = DIRECTORY / "ordinary.hthr"
 REFERENCES = DIRECTORY / "references.hthr"
 BINDINGS = DIRECTORY / "bindings.hthr"
 DECLARATIVE = DIRECTORY / "declarative.hthr"
+BLOCK_CODE = DIRECTORY / "block_instantiation.hthr"
+BLOCK_INIT = "sec-blockdeclarationinstantiation"
 SUPER_ACCESS = DIRECTORY / "super_access.hthr"
 CONVERSIONS = DIRECTORY / "conversions.hthr"
 PRIVATE_ELEMENTS = DIRECTORY / "private_elements.hthr"
@@ -799,6 +801,7 @@ HEADERS = {
     **REFERENCE_HEADERS,
     **BINDING_HEADERS,
     **DECLARATIVE_HEADERS,
+    BLOCK_INIT: "BlockDeclarationInstantiation ( _code_: a Parse Node, _env_: a Declarative Environment Record, ): ~unused~",
     **THIS_HEADERS,
     MAKE_SUPER: ("MakeSuperPropertyReference ( _actualThis_: an ECMAScript language value, "
                  "_propertyKey_: an ECMAScript language value, _strict_: a Boolean, ): a Super Reference Record"),

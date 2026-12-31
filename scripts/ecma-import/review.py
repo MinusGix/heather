@@ -42,7 +42,8 @@ import key_order_model
 import function_emit
 import function_model
 import declarative
-from source import NEW_DECLARATIVE
+import block_model
+from source import BLOCK_INIT, NEW_DECLARATIVE
 import syntax_families
 import bound_grammar
 import constant_grammar
@@ -280,6 +281,7 @@ import extensibility;
 import property_access;
 import bindings;
 import declarative;
+import block_instantiation;
 import super_access;
 import conversions;
 import numbers;
@@ -521,6 +523,13 @@ import references;"""]
                 print(f"#{annex} replaces #{insertion} under the optional web rule")
                 print(resolved.steps[rule.steps.index(note) + 1])
             rule = resolved
+        if rule.clause == BLOCK_INIT:
+            renamed = "sec-runtime-semantics-instantiatefunctiondeclaration" in text
+            parts.append(block_model.compare(rule, text, old=digest == ES2025, draft=renamed))
+            if renamed and restrictions is not None:
+                restrictions.append("BlockDeclarationInstantiation agrees on the shared declarations for the same "
+                                    "function creation action under its new name InstantiateFunctionDeclaration.")
+            continue
         if rule.clause == NEW_DECLARATIVE and len(rule.steps) == 4:
             parts.append(declarative.compare_stack(rule))
             if restrictions is not None:

@@ -1,0 +1,165 @@
+// A repeated spelling is admissible only for ordinary functions in a
+// host with the compatibility semantics. The predicate also records the
+// effect of declarations already processed by the outer loop.
+import self::block_steps;
+import self::conflict_functions;
+
+namespace BlockInit {
+    fn bound(ds: List<Scope::Item>) → List<JSString> { ds.flat_map(Scope::Item::bound) }
+
+    fn Copies(web: Bool, ds: List<Scope::Item>) → Sort {
+        ∀ x: JSString, ScopeCheck::Twice(x, bound(ds))
+            → web = true ∧ ∀ d: Scope::Item, Mem(d, ds) → Mem(x, d.bound()) → ScopeCheck::OrdinaryFunction(d)
+    }
+
+    fn Prior(web: Bool, env: DeclarativeEnvironment, ds: List<Scope::Item>) → Sort {
+        ∀ d: Scope::Item, Mem(d, ds) → ∀ x: JSString, Mem(x, d.bound())
+            → env.entries(x) = None ∨ (web = true ∧ ScopeCheck::OrdinaryFunction(d) ∧ ∃ old: ℕ, env.entries(x) = ready(old))
+    }
+
+    theorem copies(
+        web: Bool, code: Strict::Code, s: Scope::Both,
+        ok: ScopeCheck::Compatible(web, code, s),
+        exact: s.lexical.exact(),
+    ): Copies(web, s.lexical.declarations) {
+        λ x m => {
+            have twice: ScopeCheck::Twice(x, s.lexical.names) := { rw(-exact); m };
+            match ok.left {
+                Inl(none) => false_elim(ScopeCheck::once(x, s.lexical.names, none, twice)),
+                Inr(legacy) => ⟨legacy.left, legacy.right.right(x, twice)⟩,
+            }
+        }
+    }
+
+    theorem tail(web: Bool, d: Scope::Item, ds: List<Scope::Item>, ok: Copies(web, [d, ..ds])): Copies(web, ds) {
+        λ x m => {
+            have twice := ScopeCheck::repeated_append(x, d.bound(), bound(ds)).mpr(Inr(Inl(m)));
+            have r := ok(x, twice);
+            ⟨r.left, λ b h => r.right(b, Inr(h))⟩
+        }
+    }
+
+    theorem distinct(xs: List<JSString>): (∀ x: JSString, ¬ScopeCheck::Twice(x, xs)) → NoDup(xs) {
+        match xs {
+            [] => λ _ => Triv,
+            [x, .._] with (ih) => λ none =>
+                ⟨λ m => none(x, Inl(⟨Refl(), m⟩)), ih(λ y t => none(y, Inr(t)))⟩,
+        }
+    }
+
+    theorem ordinary(d: Scope::Item, h: ScopeCheck::OrdinaryFunction(d)): NoDup(d.bound()) {
+        let ⟨f, eq⟩ := h;
+        rw(eq);
+        have ns: Scope::Item::Inner(Function(f)).bound() = [Names::function_name(HoistFunction(f))] :=
+            hoisted(HoistFunction(f)).right.right.left;
+        rw(ns);
+        ⟨λ m => m, Triv⟩
+    }
+
+    theorem unique(web: Bool, d: Scope::Item, ds: List<Scope::Item>, ok: Copies(web, [d, ..ds])): NoDup(d.bound()) {
+        apply distinct;
+        λ x t => {
+            have twice := ScopeCheck::repeated_append(x, d.bound(), bound(ds)).mpr(Inl(t));
+            have function := ok(x, twice).right(d, Inl(Refl()), ScopeCheck::occurs(x, d.bound(), t));
+            ScopeCheck::once(x, d.bound(), ordinary(d, function), t)
+        }
+    }
+
+    theorem from_ordinary(
+        p: Part::Node,
+        h: ScopeCheck::OrdinaryFunction(Inner(p)),
+    ): ∃ d: Names::FunctionDeclaration, p = Function(d) {
+        let ⟨f, eq⟩ := h;
+        ⟨f, by ground⟩
+    }
+
+    theorem function_before(
+        web: Bool, env: DeclarativeEnvironment, f: Names::HoistableDeclaration, ds: List<Scope::Item>,
+        prior: Prior(web, env, [Inner(Part::hoistable(f)), ..ds]),
+    ): Pre(env, Part::hoistable(f), web) {
+        let d := Scope::Item::Inner(Part::hoistable(f));
+        let x := Names::function_name(f);
+        have one: d.bound() = [x] := hoisted(f).right.right.left;
+        have found := prior(d, Inl(Refl()), x, { rw(one); Inl(Refl()) });
+        rw(Pre, hoisted(f).left);
+        match found {
+            Inl(miss) => Inl(miss),
+            Inr(hit) => {
+                let ⟨g, head⟩ := from_ordinary(Part::hoistable(f), hit.right.left);
+                have equal: f = HoistFunction(g) := {
+                    have actual := hoisted(f).right.left;
+                    rw(head) in actual;
+                    by ground(function)
+                };
+                Inr(⟨hit.left, ⟨g, equal⟩, hit.right.right⟩)
+            },
+        }
+    }
+
+    theorem plain_before(
+        web: Bool, env: DeclarativeEnvironment, p: Part::Node, ds: List<Scope::Item>,
+        prior: Prior(web, env, [Inner(p), ..ds]),
+        plain: function(p) = None,
+    ): Vacant(env, Part::bindings(p)) {
+        λ x m => match prior(Inner(p), Inl(Refl()), x, m) {
+            Inl(miss) => miss,
+            Inr(hit) => {
+                let ⟨g, head⟩ := from_ordinary(p, hit.right.left);
+                rw(head) in plain;
+                by ground(function)
+            },
+        }
+    }
+
+    theorem before(
+        web: Bool, env: DeclarativeEnvironment, p: Part::Node, ds: List<Scope::Item>,
+        ok: Copies(web, [Inner(p), ..ds]),
+        prior: Prior(web, env, [Inner(p), ..ds]),
+    ): Pre(env, p, web) {
+        match p {
+            Function(f) => function_before(web, env, HoistFunction(f), ds, prior),
+            Generator(f) => function_before(web, env, HoistGenerator(f), ds, prior),
+            Async(f) => function_before(web, env, HoistAsync(f), ds, prior),
+            AsyncGenerator(f) => function_before(web, env, HoistAsyncGen(f), ds, prior),
+            _ => ⟨unique(web, Inner(p), ds, ok), plain_before(web, env, p, ds, prior, Refl())⟩,
+        }
+    }
+
+    theorem live<S>(
+        ctx: Context<S>, p: Part::Node, s, t: State<S>,
+        effect: Effect(ctx, p, s, t),
+        x: JSString,
+        at: Mem(x, Part::bindings(p)),
+        normal: ScopeCheck::OrdinaryFunction(Inner(p)),
+    ): ∃ id: ℕ, t.env.entries(x) = ready(id) {
+        let ⟨f, head⟩ := from_ordinary(p, normal);
+        let hoist := Names::HoistableDeclaration::HoistFunction(f);
+        have ns: Part::bindings(p) = [Names::function_name(hoist)] := { rw(head); hoisted(hoist).right.right.left };
+        rw(ns) in at;
+        have eq: x = Names::function_name(hoist) := match at {
+            Inl(e) => e,
+            Inr(no) => false_elim(no),
+        };
+        rw(Effect, head, Part::wrap) in effect;
+        rw(eq);
+        ⟨ctx.instantiate(hoist, ctx.handle, ctx.private_env, s.objects).fst, effect.right.right⟩
+    }
+
+    theorem preserve<S>(
+        ctx: Context<S>, p: Part::Node, ds: List<Scope::Item>, s, t: State<S>,
+        ok: Copies(ctx.web, [Inner(p), ..ds]),
+        prior: Prior(ctx.web, s.env, [Inner(p), ..ds]),
+        effect: Effect(ctx, p, s, t),
+    ): Prior(ctx.web, t.env, ds) {
+        λ d found x local => match mem_dec(Restricted::dec_eq, x, Part::bindings(p)) {
+            Inl(at) => {
+                have later: Mem(x, bound(ds)) := List::mem_flat_map.mpr(⟨d, found, local⟩);
+                have twice := ScopeCheck::repeated_append(x, Part::bindings(p), bound(ds)).mpr(Inr(Inr(⟨at, later⟩)));
+                have both := ok(x, twice);
+                have normal := both.right(Inner(p), Inl(Refl()), at);
+                Inr(⟨both.left, both.right(d, Inr(found), local), live(ctx, p, s, t, effect, x, at, normal)⟩)
+            },
+            Inr(absent) => { rw(effect.left.right(x, absent)); prior(d, Inr(found), x, local) },
+        }
+    }
+}

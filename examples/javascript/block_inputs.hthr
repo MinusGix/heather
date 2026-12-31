@@ -1,0 +1,54 @@
+// Block and switch bodies use the ordinary lexical declarations.
+// Keep record identities distinct from snapshots. Closures capture the
+// identity, so a later initialization is visible to earlier functions.
+import self::scope_entries;
+import self::declarative;
+
+namespace BlockInit {
+    inductive Code {
+        Statements(xs: Scope::Tree(Scope::Kind::StatementList)),
+        Clauses(xs: Scope::Tree(Scope::Kind::CaseBlock)),
+    }
+
+    fn region(body: Code) → Scope::Both {
+        match body {
+            Statements(xs) => Scope::fold(xs).ordinary,
+            Clauses(xs) => Scope::fold(xs),
+        }
+    }
+
+    // InstantiateFunctionObject receives two handles and the declaring
+    // node. Its object state is threaded from left to right. It cannot
+    // alter the bindings of this block during instantiation.
+    struct Context<S> {
+        web: Bool,
+        handle: ℕ,
+        private_env: Option<ℕ>,
+        instantiate: Names::HoistableDeclaration → ℕ → Option<ℕ> → S → ℕ × S,
+    }
+
+    struct State<S> {
+        env: DeclarativeEnvironment,
+        objects: S,
+    }
+
+    // Executable projection for binding observations. Each call receives
+    // a fresh object number from the caller's supply. The log retains
+    // every capture, including ones later hidden by a duplicate name.
+    struct Capture {
+        id: ℕ,
+        node: Names::HoistableDeclaration,
+        handle: ℕ,
+        private_env: Option<ℕ>,
+    }
+
+    struct Heap {
+        next: ℕ,
+        newest: List<Capture>,
+    }
+
+    fn allocate(d: Names::HoistableDeclaration, handle: ℕ, private_env: Option<ℕ>, h: Heap) → ℕ × Heap {
+        let obj := Capture::mk(h.next, d, handle, private_env);
+        (h.next, Heap::mk(h.next + 1, [obj, ..h.newest]))
+    }
+}

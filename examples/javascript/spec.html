@@ -5931,6 +5931,49 @@
       </ul>
     </emu-clause>
 
+    <emu-clause id="sec-blockdeclarationinstantiation" type="abstract operation" oldids="sec-web-compat-blockdeclarationinstantiation">
+      <h1>
+        BlockDeclarationInstantiation (
+          _code_: a Parse Node,
+          _env_: a Declarative Environment Record,
+        ): ~unused~
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>_code_ is the Parse Node corresponding to the body of the block. _env_ is the Environment Record in which bindings are to be created.</dd>
+      </dl>
+      <emu-note>
+        <p>When a |Block| or |CaseBlock| is evaluated a new Declarative Environment Record is created and bindings for each block scoped variable, constant, function, or class declared in the block are instantiated in the Environment Record.</p>
+      </emu-note>
+      <p>It performs the following steps when called:</p>
+      <emu-alg>
+        1. Let _declarations_ be the LexicallyScopedDeclarations of _code_.
+        1. Let _privateEnv_ be the running execution context's PrivateEnvironment.
+        1. For each element _d_ of _declarations_, do
+          1. For each element _dn_ of the BoundNames of _d_, do
+            1. If IsConstantDeclaration of _d_ is *true*, then
+              1. Perform ! _env_.CreateImmutableBinding(_dn_, *true*).
+            1. Else,
+              1. [id="step-blockdeclarationinstantiation-createmutablebinding", normative-optional] If the host is a web browser or otherwise supports <emu-xref href="#sec-block-level-function-declarations-web-legacy-compatibility-semantics" title></emu-xref>, then
+                1. If ! _env_.HasBinding(_dn_) is *false*, then
+                  1. Perform ! _env_.CreateMutableBinding(_dn_, *false*).
+              1. Else,
+                1. Perform ! _env_.CreateMutableBinding(_dn_, *false*).
+          1. If _d_ is either a |FunctionDeclaration|, a |GeneratorDeclaration|, an |AsyncFunctionDeclaration|, or an |AsyncGeneratorDeclaration|, then
+            1. Let _fn_ be the sole element of the BoundNames of _d_.
+            1. Let _fo_ be InstantiateFunctionObject of _d_ with arguments _env_ and _privateEnv_.
+            1. [id="step-blockdeclarationinstantiation-initializebinding", normative-optional] If the host is a web browser or otherwise supports <emu-xref href="#sec-block-level-function-declarations-web-legacy-compatibility-semantics" title></emu-xref>, then
+              1. If the binding for _fn_ in _env_ is an uninitialized binding, then
+                1. Perform ! _env_.InitializeBinding(_fn_, _fo_).
+              1. Else,
+                1. Assert: _d_ is a |FunctionDeclaration|.
+                1. Perform ! _env_.SetMutableBinding(_fn_, _fo_, *false*).
+            1. Else,
+              1. Perform ! _env_.InitializeBinding(_fn_, _fo_).
+        1. Return ~unused~.
+      </emu-alg>
+    </emu-clause>
+
       <emu-clause id="sec-let-and-const-declarations-static-semantics-early-errors">
         <h1>Static Semantics: Early Errors</h1>
         <emu-grammar>LexicalDeclaration : LetOrConst BindingList `;`</emu-grammar>
