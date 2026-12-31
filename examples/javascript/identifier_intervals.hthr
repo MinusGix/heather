@@ -1,0 +1,118 @@
+// A path into the property table names one whole interval. It can
+// name a gap as well as an interval listed by Unicode. Evaluate the
+// path once to certify all values in the interval.
+import self::identifier_ranges;
+
+namespace UnicodeID {
+    struct Interval {
+        lo: ℕ,
+        hi: ℕ,
+        initial: Bool,
+        subsequent: Bool,
+    }
+
+    fn accepts(x: Interval, first: Bool) → Bool {
+        if first { x.initial } else { x.subsequent }
+    }
+
+    fn follow(t: Ranges) → ℕ → ℕ → List<Bool> → Interval {
+        match t {
+            Gap => λ lo hi _ => ⟨lo, hi, false, false⟩,
+            Span(a, b, s, _, _) with (l, r) => λ lo hi path => match path {
+                [] => ⟨a, b, s, true⟩,
+                [false, ..tail] => l(lo, a, tail),
+                [true, ..tail] => r(b, hi, tail),
+            },
+        }
+    }
+
+    theorem locate(
+        t: Ranges, lo, hi: ℕ, path: List<Bool>, x: Interval, n: ℕ, first: Bool,
+        valid: ordered(t, lo, hi),
+        pos: follow(t, lo, hi, path) = x,
+        lower: x.lo <= n,
+        upper: n < x.hi,
+    ): lo <= n ∧ n < hi ∧ lookup(t, first, n) = accepts(x, first) {
+        match t generalizing (lo, hi, path, valid, pos) {
+            Gap => {
+                rw(-pos);
+                rw(-pos, follow) in lower;
+                rw(-pos, follow) in upper;
+                ⟨lower, upper, by ground(accepts, lookup, follow)⟩
+            },
+            Span(a, b, s, l, r) with (left, right) => {
+                let ⟨step, earlier, later⟩ := valid;
+                have min := bounds(l, lo, a, earlier);
+                have max := bounds(r, b, hi, later);
+                rw(lookup);
+                match path generalizing (pos) {
+                    [] => {
+                        rw(-pos, follow) in lower;
+                        rw(-pos, follow) in upper;
+                        have low: a <= n := lower;
+                        have high: n < b := upper;
+                        have nx: ¬(n < a) := by omega;
+                        rw(-pos, follow);
+                        ⟨by omega, by omega, by ground(accepts)⟩
+                    },
+                    [false, ..tail] => {
+                        let ⟨x1, x2, agree⟩ := left(lo, a, tail, earlier, pos);
+                        ⟨x1, by omega, by ground⟩
+                    },
+                    [true, ..tail] => {
+                        let ⟨x1, x2, agree⟩ := right(b, hi, tail, later, pos);
+                        have na: ¬(n < a) := by omega;
+                        have nb: ¬(n < b) := by omega;
+                        ⟨by omega, x2, by ground⟩
+                    },
+                }
+            },
+        }
+    }
+
+    fn interval(p: Properties, path: List<Bool>) → Interval {
+        match path {
+            [] => ⟨0xd800, 0xe000, false, false⟩,
+            [false, ..rest] => follow(p.below.tree, 0, 0xd800, rest),
+            [true, ..rest] => follow(p.above.tree, 0xe000, 0x110000, rest),
+        }
+    }
+
+    theorem uniform(
+        p: Properties, path: List<Bool>, x: Interval, first: Bool, n: ℕ,
+        pos: interval(p, path) = x,
+        lower: x.lo <= n,
+        upper: n < x.hi,
+    ): member(p, first, n) = accepts(x, first) {
+        match path generalizing (pos) {
+            [] => {
+                rw(-pos, interval) in lower;
+                rw(-pos, interval) in upper;
+                have safe: ¬member(p, first, n) := λ yes =>
+                    Char::is_scalar_iff.mp(scalar(p, first, n, yes)).right(⟨lower, upper⟩);
+                rw(-pos, interval);
+                by ground(accepts)
+            },
+            [false, ..rest] => {
+                let ⟨_, small, law⟩ := locate(p.below.tree, _, _, rest, x, n, first, p.below.valid, pos, lower, upper);
+                rw(member);
+                by ground
+            },
+            [true, ..rest] => {
+                let ⟨large, _, law⟩ := locate(p.above.tree, _, _, rest, x, n, first, p.above.valid, pos, lower, upper);
+                have high: ¬(n < 0xd800) := by omega;
+                rw(member);
+                by ground
+            },
+        }
+    }
+
+    theorem both(
+        p: Properties, path: List<Bool>, x: Interval, n: ℕ,
+        pos: interval(p, path) = x := by decide,
+        lower: x.lo <= n := by omega,
+        upper: n < x.hi := by omega,
+    ): member(p, true, n) = x.initial ∧ member(p, false, n) = x.subsequent {
+        ⟨uniform(p, path, x, true, n, pos, lower, upper), uniform(p, path, x, false, n, pos, lower, upper)⟩
+    }
+}

@@ -1,0 +1,49 @@
+"""Emit the tests on literal source characters and escaped code points."""
+import identifier_characters as g
+from identifier_model import LAYOUT
+from parameter_model import indent
+from source import DIRECTORY
+
+OUTPUT = DIRECTORY / "identifier_checks.hthr"
+
+
+def shared(rules):
+    values = {r.characters for r in rules if r.characters}
+    if len(values) != 1:
+        raise ValueError("missing or conflicting identifier character rules")
+    return values.pop()
+
+
+def definitions(rules, prefix=""):
+    out = {}
+
+    def fn(name, args, body):
+        out[name] = indent(f"fn {prefix}{name}({args}) → Bool {{\n{indent(body)}\n}}")
+
+    for node, rule in zip(g.NODES, rules, strict=True):
+        if node != rule.node:
+            raise ValueError("misplaced identifier rule")
+        initial = {"ID_Start": "true", "ID_Continue": "false"}[rule.prop]
+        extra = [f"c.value == {n}" for n in rule.extras]
+        char = LAYOUT[node][0] + "_char"
+        fn(char, "c: JSCodePoint", " || ".join([*extra, f"UnicodeID::member(UnicodeID::data, {initial}, c.value)"]))
+    for rule in rules:
+        base, tags = LAYOUT[rule.node]
+        direct, escape = tags.split()
+        fn(base + "_grammar", "tree: " + rule.node,
+           f"match tree {{\n    {direct}(c) => {prefix}{base}_char(c),\n    {escape}(_) => true,\n}}")
+        test = ("! " if rule.negative else "") + prefix + LAYOUT[rule.match][0] + "_char(escape(e))"
+        fn(base + "_error", "tree: " + rule.node,
+           f"match tree {{\n    {direct}(_) => false,\n    {escape}(e) => {test},\n}}")
+    return out
+
+
+def functions(rules, prefix=""):
+    return "namespace Identifiers {\n" + "\n\n".join(definitions(rules, prefix).values()) + "\n}"
+
+
+def comparison(rules):
+    from proof_groups import compare_group
+
+    source = next(r for r in rules if r.characters)
+    return compare_group(source, functions(shared(rules), "candidate_"))

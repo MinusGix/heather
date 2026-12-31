@@ -245,6 +245,15 @@ An arrow in the last column marks delegation to the sole child.
 | [`AsyncGeneratorBody[0,0].FunctionBodyContainsUseStrict`](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L24376-L24377) | → `FunctionBody` |
 | [`AsyncFunctionBody[0,0].FunctionBodyContainsUseStrict`](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L25305-L25306) | → `FunctionBody` |
 
+## Identifier characters
+
+Use the [Unicode 17.0.0 tables](identifier_unicode.hthr) for both literal characters and escapes.
+
+| Source | Character test | Escape error |
+|---|---|---|
+| [IdentifierStartChar](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L16719-L16722) and [ID_Start](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L16733-L16734) | [identifier_checks.hthr L7](identifier_checks.hthr#L7-L9), [identifier_checks.hthr L15](identifier_checks.hthr#L15-L20) | [L16757](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L16754-L16757) and [identifier_checks.hthr L22](identifier_checks.hthr#L22-L27) |
+| [IdentifierPartChar](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L16724-L16726) and [ID_Continue](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L16736-L16737) | [identifier_checks.hthr L11](identifier_checks.hthr#L11-L13), [identifier_checks.hthr L29](identifier_checks.hthr#L29-L34) | [L16763](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L16760-L16763) and [identifier_checks.hthr L36](identifier_checks.hthr#L36-L41) |
+
 ## Mathematical values of digits
 
 The four positional rules check both ordinary and separated digits.

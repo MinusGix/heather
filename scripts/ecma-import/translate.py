@@ -46,6 +46,7 @@ import parameter_model
 import bound_model
 import identifier_model
 import digit_model
+import identifier_checks
 import strict_schema
 import strict_model
 import asi_model
@@ -788,6 +789,10 @@ def generate(algorithms, corrections=CORRECTIONS):
         if family:
             generated[model.OUTPUT] = (notice + f"import self::{model.RULES.stem};\n\n"
                                        + model.dispatch(family) + "\n")
+    if any(a.characters for a in updated):
+        chars = identifier_checks.shared(updated)
+        generated[identifier_checks.OUTPUT] = (notice + "import self::identifiers;\nimport self::identifier_unicode;\n\n"
+                                              + identifier_checks.functions(chars) + "\n")
     if any(a.digits for a in updated):
         digits = digit_model.shared(updated)
         generated[digit_model.OUTPUT] = (notice + "import self::values;\n\n" + digit_model.types() + "\n\n"
@@ -831,8 +836,12 @@ def snippets(algorithm, original):
 
 
 def explain(name, algorithms, corrections, generated):
-    if name in ("DigitValues", "ParameterEarlyErrors", "AutomaticSemicolonInsertion"):
-        if name == "DigitValues":
+    if name in ("IdentifierCharacters", "DigitValues", "ParameterEarlyErrors", "AutomaticSemicolonInsertion"):
+        if name == "IdentifierCharacters":
+            body = identifier_checks.functions(identifier_checks.shared(algorithms))
+            path = identifier_checks.OUTPUT
+            label = "Identifier characters and escape early errors"
+        elif name == "DigitValues":
             body = digit_model.functions(digit_model.shared(algorithms))
             path = digit_model.OUTPUT
             label = "Mathematical values of digits and hexadecimal escapes"

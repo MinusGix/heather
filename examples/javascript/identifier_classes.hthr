@@ -1,0 +1,18 @@
+// Reuse an interval proof across many names. The arguments proposed by
+// the Unicode reader must identify the actual subtree and contain n.
+import self::identifier_intervals;
+import self::identifier_validity;
+
+namespace Identifiers {
+    theorem classes(
+        c: JSCodePoint, path: List<Bool>, x: UnicodeID::Interval, n: ℕ,
+        same: c.value = n := by decide,
+        pos: UnicodeID::interval(UnicodeID::data, path) = x := by decide,
+        lo: x.lo <= n := by omega,
+        hi: n < x.hi := by omega,
+    ): start_char(c) = (n == 36 || n == 95 || x.initial) ∧ part_char(c) = (n == 36 || x.subsequent) {
+        let ⟨start, part⟩ := UnicodeID::both(UnicodeID::data, path, x, n, pos, lo, hi);
+        rw(start_char, part_char, same, start, part);
+        ⟨Refl(), Refl()⟩
+    }
+}

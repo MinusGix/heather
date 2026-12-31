@@ -167,6 +167,13 @@ once. For a named declaration with a distinct name the result is
 and does not need to assume that a decoded identifier differs from
 the marker. An expression contributes just the marker.
 
+For names passing [the character checks](#which-characters-can-occur-in-a-name),
+[`fresh`](../../examples/javascript/identifier_exports.hthr) discharges
+the remaining assumption. A decoded identifier cannot begin with `*`,
+so the named forms always produce the two distinct entries in that
+order. The same argument separates ordinary names from private ones,
+whose string values always begin with `#`.
+
 The input to these theorems is a projection of an already parsed tree.
 Identifier leaves carry their decoded `StringValue`. The caller still
 supplies the grammar context, successful cover refinements, the body
@@ -260,10 +267,67 @@ or six beginning with `10`. Thus `\u{010FFFF}` fits and `\u{110000}`
 does not. `\u{6_1}` fails independently because the production for
 `CodePoint` disables separators.
 
-These inputs are projections of parse trees. A literal supplies its
-matched code point. The caller still checks character classes and
-context-dependent identifier restrictions and supplies the `SV` of
-a string literal used as an export name.
+## Which characters can occur in a name?
+
+```sh
+scripts/ecma-import/translate.py --show IdentifierCharacters
+scripts/ecma-import/unicode_id.py --point U+200C --point U+10940
+scripts/capped target/release/heather check examples/javascript/identifier_class_examples.hthr
+```
+
+Take `\u0030`. It matches the escape production for the start of
+a name. Its value is the digit zero, so the [early error](https://tc39.es/ecma262/2026/#sec-identifier-names-static-semantics-early-errors)
+rejects it there. It is allowed after the first character. For a
+literal digit the grammar makes that decision directly. The
+[generated tests](../../examples/javascript/identifier_checks.hthr)
+distinguish the two paths.
+
+[`Identifiers::checked`](../../examples/javascript/identifier_validity.hthr)
+proves that the combined result depends only on the decoded list
+of characters. The first must be in `ID_Start` or be `$` or `_`.
+The rest must be in `ID_Continue` or be `$`. Unicode already puts
+`_`, U+200C and U+200D in `ID_Continue`. Every accepted character is
+a scalar. This supplies the missing premise for `literal_iff` and rules
+out the pair of surrogate escapes in the Deseret example.
+
+Since every possible first character can also occur later,
+[`together`](../../examples/javascript/identifier_join.hthr) proves that
+joining two accepted names produces another `IdentifierName`. The
+UTF-16 strings concatenate in the same order. `prefix_iff` shows that
+a renamer adding the same prefix to every name preserves exactly
+which names collide. This says nothing about collisions with names
+outside the renamed set, nor whether the result is a reserved word.
+
+### Checking the Unicode data
+
+The model fixes [Unicode 17.0.0](https://github.com/unicode-org/unicodetools/blob/243a758f24ad7d9a900235c580d3ac97de8668e8/unicodetools/data/ucd/17.0.0/DerivedCoreProperties.txt)
+for reproducibility. ECMAScript refers to the latest version.
+To compare with the original file, pass its path to
+`scripts/ecma-import/unicode_id.py --unicode`. The reader checks
+its digest before extracting the [2,194 numbered rows](../../examples/javascript/identifier-unicode.txt).
+Add `--write` to regenerate the excerpt and [interval tree](../../examples/javascript/identifier_unicode.hthr).
+Without `--unicode` it checks the pinned excerpt offline.
+
+Python merges adjacent ranges with the same two properties and
+reads the generated Heather tree back. A separate expansion checks
+both properties at all 1,114,112 code points. The 1,084 intervals
+cover 145,916 starts and 149,240 continuations before adding the
+ECMAScript exceptions. Heather [checks the ordering](../../examples/javascript/identifier_ranges.hthr)
+and proves binary search agrees with the union of intervals.
+Splitting the table around the surrogate range excludes it by
+construction. The interpretation of the data file remains in Python.
+
+The `--point` output includes a path of left and right choices.
+[`uniform`](../../examples/javascript/identifier_intervals.hthr)
+proves the result on the whole interval at that path, including gaps.
+For example, a single [proof](../../examples/javascript/identifier_class_examples.hthr)
+covers all 26 Sidetic letters added in Unicode 17. An incorrect path,
+range or property flag fails to type check.
+
+The character checks take projected parse trees. A literal supplies
+its matched code point. The caller still supplies the grammar context,
+checks reserved words and supplies the `SV` of a string literal used
+as an export name.
 
 ## Comparing parameter checks with engines
 

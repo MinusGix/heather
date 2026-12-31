@@ -1,0 +1,103 @@
+// Concatenation preserves IdentifierName. This does not assert that
+// the result is available as a binding, which depends on reserved words.
+import self::identifier_validity;
+import self::identifier_binding;
+
+namespace UTF16 {
+    theorem encode_append(xs, ys: List<JSCodePoint>): encode_all(xs ++ ys) = encode_all(xs) ++ encode_all(ys) {
+        match xs {
+            [] => Refl(),
+            [c, ..t] with (ih) => {
+                have eq: [c, ..t] ++ ys = [c, ..(t ++ ys)] := Refl();
+                rw(eq, encode_all, ih, append_assoc);
+                Refl()
+            },
+        }
+    }
+}
+
+namespace Identifiers {
+    fn demote(x: IdentifierStart) → IdentifierPart {
+        match x {
+            Initial(c) => Continuation(c),
+            InitialEscape(e) => PartEscape(e),
+        }
+    }
+
+    theorem same_point(x: IdentifierStart): part(demote(x)) = start(x) {
+        match x {
+            _ => Refl(),
+        }
+    }
+
+    theorem allowed(x: IdentifierStart, ok: initial(x)): subsequent(demote(x)) {
+        rw(initial_iff) in ok;
+        rw(subsequent_iff, same_point);
+        start_is_part(start(x), ok)
+    }
+
+    fn join(a, b: IdentifierName) → IdentifierName {
+        match b {
+            Begin(x) => Extend(a, demote(x)),
+            Extend(_, y) with (earlier) => Extend(earlier, y),
+        }
+    }
+
+    theorem together(a, b: IdentifierName, x: admitted(a), y: admitted(b)): admitted(join(a, b)) {
+        match b generalizing (y) {
+            Begin(c) => { rw(join, admitted, x, allowed(c, y)); Refl() },
+            Extend(t, c) with (ih) => {
+                rw(admitted) in y;
+                have ok: admitted(t) ∧ subsequent(c) := by ground;
+                rw(join, admitted, ih(ok.left), ok.right);
+                Refl()
+            },
+        }
+    }
+
+    theorem join_points(a, b: IdentifierName): points(join(a, b)) = points(a) ++ points(b) {
+        match b {
+            Begin(c) => { rw(join, points, same_point); Refl() },
+            Extend(t, c) with (ih) => { rw(join, points, points_1, ih, append_assoc); Refl() },
+        }
+    }
+
+    theorem join_units(a, b: IdentifierName): units(join(a, b)) = units(a) ++ units(b) {
+        rw(units, units_0, join_points, UTF16::encode_append);
+        Refl()
+    }
+
+    // The correction compares the two spellings after escape
+    // replacement. Character checks now discharge both scalar premises.
+    theorem admitted_collision(
+        a, b: IdentifierName, fa: ∥units(a).len() < 2 ^ 53∥, fb: ∥units(b).len() < 2 ^ 53∥,
+        x: admitted(a), y: admitted(b),
+    ):
+        Parsed::current(rest(name(a, fa), name(b, fb)), GlobalCode([])) = false
+                ∧ Parsed::amended(rest(name(a, fa), name(b, fb)), GlobalCode([]))
+            ↔ literal(a) = literal(b)
+    {
+        have iff := collision(a, b, fa, fb, scalar(a, x), scalar(b, y));
+        ⟨λ h => unique(a, b, iff.mp(h)), λ eq => {
+            have same := cong_fn(points, eq);
+            rw(erase, erase) in same;
+            iff.mpr(same)
+        }⟩
+    }
+
+    priv theorem cancel(prefix, x, y: List<CodeUnit>): ∀ h: prefix ++ x = prefix ++ y, x = y {
+        match prefix {
+            [] => λ h => h,
+            [c, ..cs] with (ih) => λ h => ih(cons_inj(h).snd),
+        }
+    }
+
+    // A tool adding a fixed prefix to a set of names cannot create
+    // a new collision or fix an existing one.
+    theorem prefix_iff(prefix, a, b: IdentifierName):
+        units(join(prefix, a)) = units(join(prefix, b)) ↔ units(a) = units(b)
+    {
+        rw(join_units, join_units);
+        ⟨λ same => cancel(_, _, _, same), λ eq => { rw(eq); Refl() }⟩
+    }
+}

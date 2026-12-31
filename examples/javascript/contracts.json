@@ -807,6 +807,35 @@
     "HexEscapeSequence": 17590,
     "Hex4Digits": 17593
   },
+  "identifier_characters": {
+    "IdentifierStart": {
+      "class": [
+        16719,
+        16720,
+        16721,
+        16722
+      ],
+      "property": [
+        16733,
+        16734
+      ],
+      "production": 16754,
+      "error": 16757
+    },
+    "IdentifierPart": {
+      "class": [
+        16724,
+        16725,
+        16726
+      ],
+      "property": [
+        16736,
+        16737
+      ],
+      "production": 16760,
+      "error": 16763
+    }
+  },
   "strictness": {
     "FunctionBody": [
       23573,

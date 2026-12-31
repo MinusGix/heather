@@ -1,0 +1,71 @@
+// ECMAScript permits dollar and underscore, and applies the Unicode
+// ID_Start and ID_Continue properties directly.
+import self::identifier_join;
+import self::identifier_classes;
+import self::identifier_examples;
+import self::escape_limit;
+
+namespace Identifiers {
+    theorem extras: start_char(code(36)) ∧ part_char(code(36)) ∧ start_char(code(95)) ∧ part_char(code(95)) {
+        ⟨by decide, by decide, by decide, underscore⟩
+    }
+
+    fn only_part(c: JSCodePoint) → Bool { part_char(c) && ! start_char(c) }
+
+    // A decimal digit in an escape matches the escape production but
+    // fails the first character's early error.
+    fn zero_escape → UnicodeEscapeSequence { DigitValue::short(D0, D0, D3, D0) }
+
+    theorem escaped_zero:
+        start_grammar(InitialEscape(zero_escape))
+            ∧ start_error(InitialEscape(zero_escape))
+            ∧ subsequent(PartEscape(zero_escape))
+    {
+        let ⟨x, y⟩ := classes(escape(zero_escape), [false, false, false, false, false, false, false, false, false, false], ⟨0x30, 0x3a, false, true⟩, 0x30);
+        have bad: start_char(escape(zero_escape)) = false := x;
+        rw(start_error, bad, subsequent_iff);
+        ⟨Refl(), Refl(), y⟩
+    }
+
+    theorem marks: only_part(code(0x301)) ∧ only_part(code(0xb7)) { ⟨by decide, by decide⟩ }
+
+    // U+200C ZERO WIDTH NON-JOINER and U+200D ZERO WIDTH JOINER.
+    theorem joiners(c: JSCodePoint, lo: 0x200c <= c.value, hi: c.value < 0x200e): only_part(c) {
+        let ⟨x, y⟩ := classes(c, [false, true, false, true, true, true, true], ⟨0x200c, 0x200e, false, true⟩, c.value, Refl(), Refl(), lo, hi);
+        have nd: c.value ≠ 36 := by omega;
+        have nu: c.value ≠ 95 := by omega;
+        rw(only_part, x, y);
+        by ground
+    }
+
+    theorem no_normalization: admitted(accented) ∧ admitted(decomposed) ∧ value(accented) ≠ value(decomposed) {
+        ⟨by decide, by decide, not_normalized⟩
+    }
+
+    // U+2118 is a mathematical symbol in Other_ID_Start.
+    theorem weierstrass(c: JSCodePoint, here: c.value = 0x2118): start_char(c) {
+        classes(c, [false, true, true, false, false, false], ⟨0x2118, 0x211e, true, true⟩, 0x2118, here).left
+    }
+
+    theorem deseret_letter: admitted(single(deseret)) {
+        have ok: start_char(deseret) :=
+            classes(deseret, [true, false, false, false, true, true, false, true], ⟨0x10400, 0x1049e, true, true⟩, 0x10400).left;
+        rw(single, admitted, initial_iff, start, escape, escape_1, ok);
+        Refl()
+    }
+
+    // \uD801\uDC00 has the same code units, but it contributes two
+    // invalid identifier characters instead of the one Deseret letter.
+    theorem split_escape: ¬admitted(split(high, low)) {
+        have size: 0xd800 <= 0xd801 ∧ (0xd801: ℕ) < 0xdc00 := ⟨by omega, by omega⟩;
+        split_rejected(high, low, UTF16::lead_iff(high).mpr(size))
+    }
+
+    // All 26 Sidetic letters added in Unicode 17 can start an identifier.
+    theorem sidetic(c: JSCodePoint, lo: 0x10940 <= c.value, hi: c.value < 0x1095a): start_char(c) {
+        have first :=
+            classes(c, [true, false, false, true, false, true, false, true, true], ⟨0x10940, 0x1095a, true, true⟩, c.value, Refl(), Refl(), lo, hi).left;
+        rw(first);
+        by ground
+    }
+}

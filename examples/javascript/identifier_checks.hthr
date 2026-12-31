@@ -1,0 +1,42 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::identifiers;
+import self::identifier_unicode;
+
+namespace Identifiers {
+    fn start_char(c: JSCodePoint) → Bool {
+        c.value == 36 || c.value == 95 || UnicodeID::member(UnicodeID::data, true, c.value)
+    }
+
+    fn part_char(c: JSCodePoint) → Bool {
+        c.value == 36 || UnicodeID::member(UnicodeID::data, false, c.value)
+    }
+
+    fn start_grammar(tree: IdentifierStart) → Bool {
+        match tree {
+            Initial(c) => start_char(c),
+            InitialEscape(_) => true,
+        }
+    }
+
+    fn start_error(tree: IdentifierStart) → Bool {
+        match tree {
+            Initial(_) => false,
+            InitialEscape(e) => ! start_char(escape(e)),
+        }
+    }
+
+    fn part_grammar(tree: IdentifierPart) → Bool {
+        match tree {
+            Continuation(c) => part_char(c),
+            PartEscape(_) => true,
+        }
+    }
+
+    fn part_error(tree: IdentifierPart) → Bool {
+        match tree {
+            Continuation(_) => false,
+            PartEscape(e) => ! part_char(escape(e)),
+        }
+    }
+}

@@ -61,6 +61,29 @@ def row(index, rule):
     return f"| {source} | {code} | {len(steps)} | {len(calls)} | {checks} |"
 
 
+def character_rows(index):
+    chars = index["identifier_characters"]
+    yield "## Identifier characters"
+    yield ""
+    yield "Use the [Unicode 17.0.0 tables](identifier_unicode.hthr) for both literal characters and escapes."
+    yield ""
+    yield "| Source | Character test | Escape error |"
+    yield "|---|---|---|"
+    for test in chars["predicates"]:
+        node = test["node"]
+        locations = chars["origins"][node]
+        prop, grammar = locations["property"], locations["class"]
+        cls = source_link(index, grammar[0], grammar[-1])
+        ucd = source_link(index, prop[0], prop[-1])
+        error = source_link(index, locations["production"], locations["error"])
+        base = node.removeprefix("Identifier").lower()
+        generated = [chars["definitions"][base + suffix] for suffix in ("_char", "_grammar", "_error")]
+        char, literal, escaped = definitions({"generated": generated})
+        yield (f"| [{node}Char]({cls}) and [{test['prop']}]({ucd}) | {char}, {literal} | "
+               f"[L{locations['error']}]({error}) and {escaped} |")
+    yield ""
+
+
 def digit_rows(index):
     data = index["digits"]
     lines = data["origins"]
@@ -257,6 +280,7 @@ def render(index):
         "",
         *strictness_rows(index),
         "",
+        *character_rows(index),
         *digit_rows(index),
         *early_rows(index),
         "",

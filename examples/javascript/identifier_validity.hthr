@@ -1,0 +1,156 @@
+// The literal productions constrain their source characters. Escapes
+// are checked later, by Early Errors, against the same classes.
+import self::identifier_checks;
+import self::identifier_laws;
+import std::data::list::mem;
+
+namespace Identifiers {
+    fn initial(t: IdentifierStart) → Bool { start_grammar(t) && ! start_error(t) }
+
+    fn subsequent(t: IdentifierPart) → Bool { part_grammar(t) && ! part_error(t) }
+
+    fn admitted(t: IdentifierName) → Bool {
+        match t {
+            Begin(x) => initial(x),
+            Extend(_, y) with (head) => head && subsequent(y),
+        }
+    }
+
+    priv theorem literal_check(b: Bool): (b && ! false) = b { by ground }
+
+    priv theorem escape_check(b: Bool): (true && ! ! b) = b { by ground }
+
+    theorem initial_iff(x: IdentifierStart): initial(x) = start_char(start(x)) {
+        match x {
+            Initial(c) => literal_check(start_char(c)),
+            InitialEscape(e) => escape_check(start_char(escape(e))),
+        }
+    }
+
+    theorem subsequent_iff(x: IdentifierPart): subsequent(x) = part_char(part(x)) {
+        match x {
+            Continuation(c) => literal_check(part_char(c)),
+            PartEscape(e) => escape_check(part_char(escape(e))),
+        }
+    }
+
+    // Underscore is special only at the start. The Unicode table
+    // itself supplies its membership in ID_Continue.
+    theorem underscore: UnicodeID::member(UnicodeID::data, false, 95) { by decide }
+
+    theorem start_is_part(c: JSCodePoint, h: start_char(c)): part_char(c) {
+        rw(start_char) in h;
+        rw(part_char);
+        if ok: UnicodeID::member(UnicodeID::data, true, c.value) {
+            have also := UnicodeID::subset(UnicodeID::data, c.value, ok);
+            by ground
+        } else {
+            if low: c.value == 95 {
+                have same: c.value = 95 := by ground;
+                rw(same);
+                by ground(underscore)
+            } else {
+                by ground
+            }
+        }
+    }
+
+    theorem part_scalar(c: JSCodePoint, h: part_char(c)): UTF16::scalar(c) {
+        rw(part_char) in h;
+        if dollar: c.value == 36 {
+            have same: c.value = 36 := by ground;
+            rw(UTF16::scalar, same);
+            by decide
+        } else {
+            have ok: UnicodeID::member(UnicodeID::data, false, c.value) := by ground;
+            UnicodeID::scalar(UnicodeID::data, false, c.value, ok)
+        }
+    }
+
+    fn matches(chars: List<JSCodePoint>) → Bool {
+        match chars {
+            [] => false,
+            [c, ..tail] => start_char(c) && tail.all(part_char),
+        }
+    }
+
+    priv theorem extend_check(a, b, c: Bool): (a && (b && (c && true))) = (a && b && c) { by ground }
+
+    priv theorem snoc(chars: List<JSCodePoint>, c: JSCodePoint):
+        ∀ h: chars.rev() ≠ [], matches(chars ++ [c]) = (matches(chars) && part_char(c))
+    {
+        match chars {
+            [] => λ h => false_elim(h(Refl())),
+            [x, ..t] => λ _ => {
+                have eq: [x, ..t] ++ [c] = [x, ..(t ++ [c])] := Refl();
+                rw(eq, matches, List::all_append);
+                extend_check(start_char(x), t.all(part_char), part_char(c))
+            },
+        }
+    }
+
+    priv theorem just(a: Bool): a = (a && true) { by ground }
+
+    theorem checked(t: IdentifierName): admitted(t) = matches(points(t)) {
+        match t {
+            Begin(c) => { rw(admitted, initial_iff); just(start_char(start(c))) },
+            Extend(h, c) with (ih) => {
+                rw(admitted, ih, subsequent_iff, points, points_1, snoc(_, _, nonempty(h)));
+                Refl()
+            },
+        }
+    }
+
+    theorem erase_ok(t: IdentifierName): admitted(literal(t)) = admitted(t) { rw(checked, erase, checked(t)); Refl() }
+
+    priv theorem parts(chars: List<JSCodePoint>, ok: chars.all(part_char)): chars.all(UTF16::scalar) {
+        match chars generalizing (ok) {
+            [] => Refl(),
+            [x, ..t] with (ih) => {
+                rw(List::all) in ok;
+                have valid: part_char(x) ∧ t.all(part_char) := by ground;
+                rw(List::all, part_scalar(x, valid.left), ih(valid.right));
+                Refl()
+            },
+        }
+    }
+
+    theorem legal_points(chars: List<JSCodePoint>, ok: matches(chars)): chars.all(UTF16::scalar) {
+        match chars generalizing (ok) {
+            [] => by ground,
+            [x, ..t] => {
+                rw(matches) in ok;
+                have valid: start_char(x) ∧ t.all(part_char) := by ground;
+                rw(List::all, part_scalar(x, start_is_part(x, valid.left)), parts(t, valid.right));
+                Refl()
+            },
+        }
+    }
+
+    theorem scalar(t: IdentifierName, ok: admitted(t)): points(t).all(UTF16::scalar) {
+        rw(checked) in ok;
+        legal_points(points(t), ok)
+    }
+
+    theorem same_status(a, b: IdentifierName, eq: points(a) = points(b)): admitted(a) = admitted(b) {
+        rw(checked, checked(b), eq);
+        Refl()
+    }
+
+    // Every lead surrogate makes the first escape illegal, regardless
+    // of whether the next code unit would complete a UTF-16 pair.
+    theorem split_rejected(x, y: CodeUnit, hi: UTF16::lead(x)): ¬admitted(split(x, y)) {
+        λ ok => {
+            have all := scalar(split(x, y), ok);
+            rw(split_invalid(x, y, hi)) in all;
+            by ground
+        }
+    }
+
+    theorem names_equal(
+        a, b: IdentifierName,
+        x: admitted(a), y: admitted(b),
+    ): units(a) = units(b) ↔ literal(a) = literal(b) {
+        literal_iff(a, b, scalar(a, x), scalar(b, y))
+    }
+}

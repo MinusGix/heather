@@ -13,8 +13,8 @@ import numeric_semantics
 import syntax_grammar
 from source import DIRECTORY, REVISION, SPEC_SHA256
 from translate import verify
+from unicode_id import UCD
 
-UCD = "243a758f24ad7d9a900235c580d3ac97de8668e8"
 UCD_SHA256 = "d62e5bab70ca74f099343f71224fa051cb1fdd61a1ab45c0488c44cfc0b6102e"
 GRAMMAR = DIRECTORY / "numeric-grammar.json"
 PIN = "519f2ef6a70e02f127ab31d35684d94a5b6424d0bbcd4c87827f7d9023127a23"

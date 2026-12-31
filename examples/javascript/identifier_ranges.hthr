@@ -1,0 +1,186 @@
+// ID_Start is a subset of ID_Continue. Each node holds a half-open
+// interval in ID_Continue. The flag records membership in ID_Start.
+import self::scalars;
+
+namespace UnicodeID {
+    inductive Ranges {
+        Gap,
+        Span(a, b: ℕ, starts: Bool, lower, upper: Ranges),
+    }
+
+    fn ordered(t: Ranges) → ℕ → ℕ → Sort {
+        match t {
+            Gap => λ l h => l <= h,
+            Span(a, b, _, _, _) with (left, right) => λ l h =>
+                a < b ∧ left(l, a) ∧ right(b, h),
+        }
+    }
+
+    struct Table(l, h: ℕ) {
+        tree: Ranges,
+        valid: ordered(tree, l, h),
+    }
+
+    fn gap({ l, h: ℕ }, ok: l <= h := by omega) → Table(l, h) {
+        ⟨Gap, ok⟩
+    }
+
+    fn span(
+        { l, h: ℕ },
+        a, b: ℕ,
+        first: Bool,
+        left: Table(l, a),
+        right: Table(b, h),
+        size: a < b := by omega,
+    ) → Table(l, h) {
+        ⟨Span(a, b, first, left.tree, right.tree), ⟨size, left.valid, right.valid⟩⟩
+    }
+
+    // A full scan is the direct union of the relevant intervals.
+    fn contains(t: Ranges, initial: Bool, n: ℕ) → Bool {
+        match t {
+            Gap => false,
+            Span(a, b, first, _, _) with (l, r) =>
+                l || (a <= n && n < b && (! initial || first)) || r,
+        }
+    }
+
+    // Follow just one subtree at each branch.
+    fn lookup(t: Ranges) → Bool → ℕ → Bool {
+        match t {
+            Gap => λ _ _ => false,
+            Span(a, b, first, _, _) with (l, r) => λ initial n =>
+                if n < a { l(initial, n) } else if n < b { ! initial || first } else { r(initial, n) },
+        }
+    }
+
+    theorem bounds(t: Ranges): ∀ lo: ℕ, ∀ hi: ℕ, ordered(t, lo, hi) → lo <= hi {
+        match t {
+            Gap => λ _ _ h => h,
+            Span(a, b, _, _, _) with (left, right) => λ lo hi h => {
+                let ⟨step, l, r⟩ := h;
+                have low := left(lo, a, l);
+                have high := right(b, hi, r);
+                by omega
+            },
+        }
+    }
+
+    theorem inside(
+        t: Ranges, initial: Bool, n, lo, hi: ℕ,
+        ok: ordered(t, lo, hi),
+        found: contains(t, initial, n),
+    ): lo <= n ∧ n < hi {
+        match t generalizing (lo, hi, ok, found) {
+            Gap => by ground,
+            Span(a, b, first, l, r) with (left, right) => {
+                let ⟨step, l_ok, r_ok⟩ := ok;
+                have low := bounds(l, lo, a, l_ok);
+                have high := bounds(r, b, hi, r_ok);
+                rw(contains) in found;
+                if earlier: contains(l, initial, n) {
+                    let ⟨x, y⟩ := left(lo, a, l_ok, earlier);
+                    ⟨x, by omega⟩
+                } else if later: contains(r, initial, n) {
+                    let ⟨x, y⟩ := right(b, hi, r_ok, later);
+                    ⟨by omega, y⟩
+                } else {
+                    have within: a <= n ∧ n < b := by ground;
+                    ⟨by omega, by omega⟩
+                }
+            },
+        }
+    }
+
+    theorem search(
+        t: Ranges, initial: Bool, n, lo, hi: ℕ,
+        ok: ordered(t, lo, hi),
+    ): lookup(t, initial, n) = contains(t, initial, n) {
+        match t generalizing (lo, hi, ok) {
+            Gap => Refl(),
+            Span(a, b, first, l, r) with (left, right) => {
+                let ⟨step, l_ok, r_ok⟩ := ok;
+                have lower: contains(l, initial, n) → n < a :=
+                    λ h => inside(l, initial, n, lo, a, l_ok, h).right;
+                have higher: contains(r, initial, n) → b <= n :=
+                    λ h => inside(r, initial, n, b, hi, r_ok, h).left;
+                rw(lookup, contains);
+                if earlier: n < a {
+                    have x: ¬(a <= n) := by omega;
+                    have y: ¬(b <= n) := by omega;
+                    have same := left(lo, a, l_ok);
+                    by ground
+                } else if here: n < b {
+                    have x: a <= n := by omega;
+                    have y: ¬(b <= n) := by omega;
+                    by ground
+                } else {
+                    have same := right(b, hi, r_ok);
+                    by ground
+                }
+            },
+        }
+    }
+
+    theorem continue_of_start(t: Ranges, n: ℕ, yes: lookup(t, true, n)): lookup(t, false, n) {
+        match t generalizing (yes) {
+            Gap => by ground,
+            Span(a, b, first, _, _) with (left, right) => {
+                rw(lookup) in yes;
+                rw(lookup);
+                if earlier: n < a { left(yes) } else if here: n < b { Refl() } else { right(yes) }
+            },
+        }
+    }
+
+    // Leave no room in the representation for a surrogate. This also
+    // discharges the exclusion once for each side of the gap.
+    struct Properties {
+        below: Table(0, 0xd800),
+        above: Table(0xe000, 0x110000),
+    }
+
+    fn member(p: Properties, initial: Bool, n: ℕ) → Bool {
+        if n < 0xd800 { lookup(p.below.tree, initial, n) } else { lookup(p.above.tree, initial, n) }
+    }
+
+    fn scan(p: Properties, initial: Bool, n: ℕ) → Bool {
+        contains(p.below.tree, initial, n) || contains(p.above.tree, initial, n)
+    }
+
+    theorem exact(p: Properties, initial: Bool, n: ℕ): member(p, initial, n) = scan(p, initial, n) {
+        rw(member, scan);
+        if low: n < 0xd800 {
+            have left := search(p.below.tree, initial, n, _, _, p.below.valid);
+            have no: ¬contains(p.above.tree, initial, n) := λ h => {
+                have bound := inside(p.above.tree, initial, n, _, _, p.above.valid, h);
+                by omega
+            };
+            by ground
+        } else {
+            have right := search(p.above.tree, initial, n, _, _, p.above.valid);
+            have no: ¬contains(p.below.tree, initial, n) :=
+                λ h => low(inside(p.below.tree, initial, n, _, _, p.below.valid, h).right);
+            by ground
+        }
+    }
+
+    theorem scalar(p: Properties, initial: Bool, n: ℕ, ok: member(p, initial, n)): Char::is_scalar(n) {
+        rw(exact, scan) in ok;
+        apply Char::is_scalar_iff.mpr;
+        if low: contains(p.below.tree, initial, n) {
+            have limit := inside(p.below.tree, initial, n, _, _, p.below.valid, low);
+            ⟨by omega, by omega⟩
+        } else {
+            have high: contains(p.above.tree, initial, n) := by ground;
+            have limit := inside(p.above.tree, initial, n, _, _, p.above.valid, high);
+            ⟨limit.right, by omega⟩
+        }
+    }
+
+    theorem subset(p: Properties, n: ℕ, ok: member(p, true, n)): member(p, false, n) {
+        rw(member) in ok;
+        rw(member);
+        if low: n < 0xd800 { continue_of_start(p.below.tree, n, ok) } else { continue_of_start(p.above.tree, n, ok) }
+    }
+}

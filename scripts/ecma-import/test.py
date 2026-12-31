@@ -1,5 +1,6 @@
 """Offline importer tests. Build the release checker first for the correction test."""
 from dataclasses import replace
+import argparse
 from html import unescape
 import json
 import re
@@ -65,6 +66,9 @@ import bound_grammar
 import bound_model
 import bound_tree
 import identifier_grammar
+import identifier_characters
+import identifier_checks
+import unicode_id
 import identifier_model
 import identifier_tree
 import digit_schema
@@ -493,6 +497,7 @@ class Import(unittest.TestCase):
                                         ARRAY_OPERATIONS, KEY_ARRAYS, ARRAY_LIKE, PROXY_OWN, ENUMERATION, FUNCTION_PROPERTIES,
                                         parameter_model.RULES, parameter_model.OUTPUT, bound_model.RULES, bound_model.OUTPUT,
                                         identifier_model.RULES, identifier_model.OUTPUT, digit_model.OUTPUT,
+                                        identifier_checks.OUTPUT,
                                         strict_model.MODE, strict_model.RULES, strict_model.OUTPUT, asi_model.OUTPUT, early_model.OUTPUT,
                                         BIGINT_TEXT, UNBOX})
         verify(model)
@@ -1745,6 +1750,44 @@ class SourceMap(unittest.TestCase):
         sites = [c["name"] for r in self.index["rules"] if r["name"] in selected
                  for step in r["steps"] for c in step["calls"]]
         self.assertEqual(sites, [strict_schema.BODY, strict_schema.BODY])
+
+    def test_character_tests_include_the_two_escape_early_errors(self):
+        g, m = identifier_characters, identifier_checks
+        _, lines, rules = g.source(SNAPSHOT)
+        self.assertEqual([(r.prop, r.extras) for r in rules], [("ID_Start", (36, 95)), ("ID_Continue", (36,))])
+        data = self.index["identifier_characters"]
+        self.assertEqual(lines, data["local"])
+        self.assertEqual(rules, m.shared(self.rules))
+        self.assertIn("fn part_error(", explain("IdentifierCharacters", self.rules, CORRECTIONS, self.generated))
+        generated = self.generated[m.OUTPUT].splitlines()
+        for tag, fn in m.definitions(rules).items():
+            loc = data["definitions"][tag]
+            self.assertEqual(loc["file"], m.OUTPUT.name)
+            self.assertEqual(generated[loc["start"] - 1:loc["end"] - 1], fn.splitlines())
+        for node, where in lines.items():
+            self.assertIn(node + " ::", SNAPSHOT.splitlines()[where["production"] - 1])
+            self.assertIn(node + "Char|", SNAPSHOT.splitlines()[where["error"] - 1])
+        index = {"identifier_characters": dict(data, origins=lines), "rules": []}
+        source_map.verify_upstream(index, SNAPSHOT)
+        with self.assertRaisesRegex(ValueError, "locations"):
+            source_map.verify_upstream(index, "\n" + SNAPSHOT)
+        for old, new in (("is not some Unicode code point matched", "is some Unicode code point matched"),
+                         ("matched by the |IdentifierPartChar|", "matched by the |IdentifierStartChar|")):
+            changed = SNAPSHOT.replace(old, new)
+            self.assertNotEqual(m.functions(g.source(changed)[2]), m.functions(rules))
+            with self.assertRaisesRegex(ValueError, "predicates"):
+                source_map.verify_upstream(index, changed)
+
+    def test_unknown_identifier_conditions_are_not_ignored(self):
+        g = identifier_characters
+        block = g.source(SNAPSHOT)[0][0]
+        for old, new in (("IdentifierPart ::", "IdentifierStart ::"),
+                         ("IdentifierCodePoint of", "IdentifierCodePoints of"),
+                         ("</ul>", "<li>It is a Syntax Error.</li></ul>"),
+                         ("</emu-clause>", "<p>Unless strict.</p></emu-clause>"),
+                         ("|UnicodeEscapeSequence|", "|IdentifierName|")):
+            with self.subTest(change=new), self.assertRaises(ValueError):
+                g.source(SNAPSHOT.replace(block, block.replace(old, new)))
 
     def test_digit_formulas_keep_both_sources_and_their_output_ranges(self):
         data = self.index["digits"]
@@ -4731,6 +4774,68 @@ class StringIndex(unittest.TestCase):
         self.assertIn("candidate_absolute_agrees", pair)
         with self.assertRaises(ValueError):
             draft.compare_index(replace(helper, steps=tuple(s.replace(" + ", " - ") for s in helper.steps)), method)
+
+
+class IdentifierUnicode(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.raw = unicode_id.pinned()
+        cls.spans = unicode_id.runs(cls.raw)
+
+    def test_each_code_point_matches_the_emitted_tree(self):
+        u = unicode_id
+        code = u.generate(self.raw)
+        verify({u.OUTPUT: code})
+        spans = u.emitted(code)
+        self.assertEqual(len(spans), 1084)
+        self.assertEqual(sum(s.hi - s.lo for s in spans), 149240)
+        self.assertEqual(sum(s.hi - s.lo for s in spans if s.starts), 145916)
+        self.assertEqual(len(list(u.intervals(self.raw))), 2194)
+        with self.assertRaisesRegex(ValueError, "DerivedCoreProperties"):
+            u.extract(self.raw.encode())
+        with self.assertRaisesRegex(ValueError, "ID_Start differs at U\\+0030"):
+            u.check(self.raw, u.emitted(code.replace("0x30, 0x3a, false", "0x30, 0x3a, true")))
+        with self.assertRaisesRegex(ValueError, "subtree"):
+            u.emitted(code.replace("part_6_0, ", "gap(), ", 1))
+        with self.assertRaisesRegex(ValueError, "subtree"):
+            u.emitted(code.replace("span(", "other(", 1))
+
+    def test_probe_terms_preserve_the_selected_code_point_and_property(self):
+        u = unicode_id
+        for spelling, n in (("U+0000", 0), ("U+10FFFF", u.TOP - 1), ("U+200c", 0x200c)):
+            self.assertEqual(u.point(spelling), n)
+        for bad in ("U+000", "U+110000", "U+_FFF", "1F4D6"):
+            with self.assertRaises(argparse.ArgumentTypeError):
+                u.point(bad)
+        self.assertTrue(u.arguments(self.spans, 0x200c).endswith("⟨0x200c, 0x200e, false, true⟩, 0x200c"))
+        self.assertEqual(u.arguments(self.spans, 0xd801), "[], ⟨0xd800, 0xe000, false, false⟩, 0xd801")
+
+    def test_intervals_must_be_ordered_scalar_and_nested_by_property(self):
+        u = unicode_id
+        body = ("1 0041..005A ; ID_Start\n2 0061..007A ; ID_Start\n"
+                "3 0041..0042 ; ID_Continue\n4 0043..005A ; ID_Continue\n5 0061..007A ; ID_Continue\n")
+        self.assertEqual(u.runs(u.HEADER + body), [u.Span(65, 91, True), u.Span(97, 123, True)])
+        for old, new in (("005A", "D800"), ("007A", "110000"), ("0043", "0042"),
+                         ("0043", "0044"), ("0061", "0080"), ("ID_Start", "XID_Start"),
+                         ("5 0061", "3 0061"), ("4 0043", "4 005B")):
+            with self.subTest(change=new), self.assertRaises(ValueError):
+                u.runs(u.HEADER + body.replace(old, new))
+
+    def test_witnesses_cover_every_interval_and_the_gaps(self):
+        u = unicode_id
+        points = {0, 0xd800, 0xdfff, 0xe000, u.TOP - 1}
+        expect = bytearray(u.TOP)
+        for s in self.spans:
+            points.update((s.lo - 1, s.lo, s.hi - 1, s.hi))
+            expect[s.lo:s.hi] = bytes([1 + s.starts]) * (s.hi - s.lo)
+        for n in sorted(points):
+            path, lo, hi, start, part = u.locate(self.spans, n)
+            self.assertTrue(lo <= n < hi)
+            self.assertEqual((start, part), (expect[n] == 2, expect[n] >= 1))
+            self.assertLessEqual(len(path), 11)
+        for n in (-1, u.TOP):
+            with self.assertRaisesRegex(ValueError, "outside"):
+                u.locate(self.spans, n)
 
 
 class Unicode(unittest.TestCase):
@@ -8600,6 +8705,29 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_escaped_identifier_checks_need_the_right_class_and_polarity(self):
+        self.reject_mutation(identifier_checks.OUTPUT, "! start_char(escape(e))",
+                             "start_char(escape(e))", "identifier_validity.hthr")
+        self.reject_mutation(identifier_checks.OUTPUT, "! part_char(escape(e))",
+                             "! start_char(escape(e))", "identifier_validity.hthr")
+        # Admit '*' in both classes. Order and the subset law still hold,
+        # but a named default export could collide with the marker.
+        self.reject_mutation(unicode_id.OUTPUT, "span(0x30, 0x3a, false, gap(), gap())",
+                             "span(0x30, 0x3a, false, span(0x2a, 0x2b, true, gap(), gap()), gap())",
+                             "identifier_exports.hthr")
+        self.reject_mutation(unicode_id.OUTPUT, "0x30, 0x3a, false", "0x30, 0x3a, true",
+                             "identifier_class_examples.hthr")
+
+    def test_the_unicode_table_requires_a_proof_of_order(self):
+        path = self.directory / unicode_id.OUTPUT.name
+        original = path.read_text(encoding="utf-8")
+        self.assertEqual(original.count("0x30, 0x3a, false"), 1)
+        path.write_text(original.replace("0x30, 0x3a, false", "0x30, 0x42, false"), encoding="utf-8")
+        failed = self.check(path.name)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn(path.name + ":", failed.stdout)
+        self.assertIn("gap", failed.stdout)
 
     def test_digit_values_need_case_pairs_and_exact_weights(self):
         self.reject_mutation(digit_model.OUTPUT, "UpperA => 10,", "UpperA => 11,", "digit_laws.hthr")

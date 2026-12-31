@@ -1,0 +1,73 @@
+// Resolve the BoundNames default-export case for actual names.
+// Neither the synthetic marker nor a PrivateIdentifier can be spelled
+// by a legal IdentifierName, even if some characters come from escapes.
+import self::identifier_join;
+import self::bound_default;
+
+namespace Identifiers {
+    theorem round_trip(t: IdentifierName, ok: admitted(t)):
+        UTF16::points(units(t)) = points(t) ∧ UTF16::well(units(t))
+    {
+        UTF16::reverse(points(t), scalar(t, ok))
+    }
+
+    theorem excludes(
+        t: IdentifierName,
+        ok: admitted(t),
+        x: CodeUnit, xs: List<CodeUnit>,
+        plain: UTF16::lead(x) = false, banned: start_char(UTF16::point(x)) = false,
+    ): units(t) ≠ [x, ..xs] {
+        λ eq => {
+            have no: ¬UTF16::joins(x, xs.head()) := { rw(UTF16::joins, plain); by ground };
+            have step := round_trip(t, ok).left;
+            rw(eq, UTF16::points, UTF16::single(x, xs, no), List::map) in step;
+            rw(checked, -step, matches, banned) in ok;
+            by ground
+        }
+    }
+
+    theorem separate(t, u: IdentifierName, ok: admitted(t)): units(t) ≠ private_name(Hash(u)) {
+        excludes(t, ok, CodeUnit::literal(35), units(u), by decide, by decide)
+    }
+
+    theorem fresh(t: IdentifierName, ok: admitted(t), fits: ∥units(t).len() < 2 ^ 53∥): value(t, fits) ≠ Names::marker {
+        have apart := excludes(t, ok, CodeUnit::literal(42), JSString::ascii("default*").value, by decide, by decide);
+        λ eq => apart(cong_fn(λ (s: JSString) => s.value, eq))
+    }
+
+    fn declaration(
+        k: Early::Flavor,
+        id: Names::BindingIdentifier,
+        ps: Names::FormalParameters,
+    ) → Names::HoistableDeclaration {
+        match k {
+            Ordinary => HoistFunction(NamedFunction(id, ps)),
+            Generator => HoistGenerator(NamedGenerator(id, ps)),
+            Asynchronous => HoistAsync(NamedAsync(id, ps)),
+            AsyncGenerator => HoistAsyncGen(NamedAsyncGen(id, ps)),
+        }
+    }
+
+    theorem named_function(
+        k: Early::Flavor, ps: Names::FormalParameters, t: IdentifierName,
+        ok: admitted(t),
+        fits: ∥units(t).len() < 2 ^ 53∥,
+    ):
+        Names::export_decl(DefaultHoistable(declaration(k, name(t, fits), ps)))
+        = [value(t, fits), Names::marker]
+    {
+        have info := Names::exported_function(declaration(k, name(t, fits), ps));
+        have first: Names::function_name(declaration(k, name(t, fits), ps)) = value(t, fits) :=
+            match k {
+                _ => Refl(),
+            };
+        rw(first) in info;
+        info.right.right.right(fresh(t, ok, fits))
+    }
+
+    theorem named_class(t: IdentifierName, ok: admitted(t), fits: ∥units(t).len() < 2 ^ 53∥):
+        Names::export_decl(DefaultClass(NamedClass(name(t, fits)))) = [value(t, fits), Names::marker]
+    {
+        Names::exported_class(NamedClass(name(t, fits))).right.right.right(fresh(t, ok, fits))
+    }
+}

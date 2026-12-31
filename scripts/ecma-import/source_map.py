@@ -12,6 +12,8 @@ import identifier_grammar
 import identifier_model
 import digit_schema
 import digit_model
+import identifier_characters
+import identifier_checks
 import strict_schema
 import strict_model
 import asi_schema
@@ -53,6 +55,10 @@ def stats(rules):
         "suppressed": sum("no_user_code" in site for site in calls),
         "from_assertions": sum("assertions" in a for a in narrowed),
     }
+
+
+def character_tests(rules):
+    return [{**asdict(r), "extras": list(r.extras)} for r in rules]
 
 
 def digit_formulas(info):
@@ -161,6 +167,13 @@ def build(snapshot, declarations, algorithms, corrections, generated, snippets):
     ]}
     grammars = {key: grammar_rows(schema, model, updated, snapshot, interface_index[table], generated)
                 for key, table, schema, model in SDOS}
+    _, positions, checks = identifier_characters.source(snapshot)
+    if checks != identifier_checks.shared(updated):
+        raise ValueError("changed identifier character rules")
+    characters = {"origins": interface_index["identifier_characters"], "local": positions,
+                  "predicates": character_tests(checks),
+                  "definitions": {n: coordinates(identifier_checks.OUTPUT, block, generated)
+                                  for n, block in identifier_checks.definitions(checks).items()}}
     _, digit_lines, info = digit_schema.source(snapshot)
     if info != digit_model.shared(updated):
         raise ValueError("changed mathematical values in identifier projections")
@@ -183,7 +196,8 @@ def build(snapshot, declarations, algorithms, corrections, generated, snippets):
             "node": node, "index": i, "line": here[node][1 + i], "upstream": upstream[node][1 + i], **site,
         })
     return {"revision": REVISION, "source": SNAPSHOT.name, "stats": stats(rules), "elements": elements,
-            **grammars, "digits": digits, "strictness": strictness, "semicolons": semicolons, "early_errors": early,
+            **grammars, "digits": digits, "identifier_characters": characters,
+            "strictness": strictness, "semicolons": semicolons, "early_errors": early,
             "interfaces": {k: asdict(v) for k, v in sorted(interfaces.items())}, "rules": rules}
 
 
@@ -202,6 +216,11 @@ def verify_upstream(index, source):
                     or row["index"] != alt.index or row["sub"] != alt.sub or row["rhs"] != alt.rhs
                     or row["methods"] != methods or row.get("lhs") != getattr(alt, "lhs", None)):
                 raise ValueError(f"wrong upstream {key} alternative: {alt}")
+    if "identifier_characters" in index:
+        _, origins, checks = identifier_characters.source(source)
+        chars = index["identifier_characters"]
+        if chars["origins"] != origins or chars["predicates"] != character_tests(checks):
+            raise ValueError("wrong identifier character locations or predicates")
     if "digits" in index:
         _, upstream, info = digit_schema.source(source)
         if (index["digits"]["origins"] != upstream or index["digits"]["formulas"] != digit_formulas(info)):
