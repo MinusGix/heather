@@ -1,0 +1,54 @@
+// The stop reason determines the machine footprint even when the
+// caller discards the count. On a stable source it is exactly the
+// shorter of the capacity and the initial string including its zero.
+export import self::extent;
+import std::core::option;
+import std::core::result;
+
+namespace C::Store::StringCopy {
+    namespace Ranges({ c: Call }, { n: ℕ }, r: Ranges(c, n)) {
+        theorem earlier_bytes(stable: c.Stable(), j: ℕ, low: j < c.n.to_nat()): gap(r.d, r.s) = 0 ∨ j < gap(r.d, r.s) {
+            match stable(n, r) {
+                Inl(zero) => Inl(zero),
+                Inr(large) => Inr(by omega),
+            }
+        }
+
+        theorem scanned(
+            stable: c.Stable(),
+            i: u64, mem: Cells,
+            h: Prefix(c, i, mem),
+            within: i.to_nat() <= n, bound: i.to_nat() <= c.n.to_nat(),
+        ): Seen(c, i) {
+            have copied := h.copied(r.d, r.s, r.dst, r.src);
+            r.prefix(i, within, bound, λ j low => copied.initial(j, low, r.earlier_bytes(stable, j, by omega)))
+        }
+    }
+
+    theorem Terminated::footprint(
+        { c: Call }, { len: ℕ },
+        t: Terminated(c, len),
+        stable: c.Stable(),
+        { why: Stop }, { out: Cells },
+        trace: Trace(c, why, out),
+    ): why.extent(c.n) = c.needed(len) {
+        match trace {
+            empty(zero) => { rw(Call::needed, min_eq_l(c.n.to_nat(), len + 1, by omega), zero); Refl() },
+            found(i, mem, out, prefix, low, read, wrote) => {
+                let r := c.touched(i, mem, out, 0, read, wrote);
+                have copied := prefix.copied(r.d, r.s, r.dst, r.src);
+                have last := copied.here.symm.trans(c.read_at(r.s, r.src, i, mem, 0, read));
+                rw(identity(r.d, r.s, i.to_nat(), r.earlier_bytes(stable, i.to_nat(), by omega))) in last;
+                have seen := r.scanned(stable, i, mem, prefix, by omega, by omega);
+                have end := t.found(i, seen, r.read(i, by omega, 0, last));
+                rw(Stop::extent, Call::needed, min_eq_r(c.n.to_nat(), len + 1, by omega), end)
+            },
+            truncated(mem, out, prefix, nz, cleared) => {
+                have seen := prefix.room(nz).scanned(stable, c.n, mem, prefix, le_refl(_), le_refl(_));
+                have bound := t.limit(seen);
+                rw(Call::needed, min_eq_l(c.n.to_nat(), len + 1, by omega));
+                Refl()
+            },
+        }
+    }
+}
