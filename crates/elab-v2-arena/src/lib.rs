@@ -176,8 +176,11 @@ struct Elab<'a, 'b> {
     led: Option<Index>,
     /// Call whose final `fits_goal` comparison may stop early to try `led_by_goal`.
     cap_fit: Option<Index>,
-    /// Set when a capped `fits_goal` comparison hit its trial fuel slice.
+    /// Set when a capped `fits_goal` or speculative `first_tried` hit its trial fuel slice.
     fit_starved: bool,
+    /// Inside `first_tried` under an enclosing `cap_fit`, cap individual
+    /// `fits_goal` unification trials instead of the whole argument subtree.
+    capped_arg: bool,
     children: &'b mut Vec<Child>,
     // The matches around this place, one entry for each constructor.
     splits: Vec<nominal::Split>,
@@ -291,6 +294,7 @@ impl<'a, 'b> Elab<'a, 'b> {
             led: None,
             cap_fit: None,
             fit_starved: false,
+            capped_arg: false,
             lets: vec![],
             first: None,
             pending: vec![],
@@ -416,15 +420,28 @@ impl<'a> Elab<'a, '_> {
         };
         match first {
             Err(_) if starved => {
-                let kept = self.a.allot(500_000);
+                let kept = self.a.allot(250_000);
                 let led = self.led_by_goal((i, t), leaves, d, body);
                 self.a.give_back(kept);
                 match led {
+                    Ok(Ok(x)) => return Ok(x),
+                    Err(e) if e.message != "fuel" || self.a.levels.stop.as_ref().is_some_and(Stop::asked) => return Err(e),
+                    _ => {}
+                }
+                let kept = self.a.allot(250_000);
+                let fwd = self.forward_by_goal((i, t), leaves, d, body);
+                self.a.give_back(kept);
+                match fwd {
                     Ok(Ok(x)) => Ok(x),
                     Err(e) if e.message != "fuel" || self.a.levels.stop.as_ref().is_some_and(Stop::asked) => Err(e),
                     _ => {
+                        // Uncap only this call and its speculative open arguments,
+                        // without disabling caps on nested closed calls.
+                        let prev_cap = self.cap_fit.take();
                         self.leaves = leaves;
-                        self.check_once(i, t, d, body)
+                        let res = self.check_once(i, t, d, body);
+                        self.cap_fit = prev_cap;
+                        res
                     }
                 }
             }
@@ -456,6 +473,19 @@ impl<'a> Elab<'a, '_> {
             el.check_once(i, t, d, body)
         });
         self.led = outer;
+        found
+    }
+
+    /// Check `i` against `t` aiming every nested call at its expected type first,
+    /// as `Module::retry_forward` does for a whole declaration.
+    #[cold]
+    fn forward_by_goal(&mut self, (i, t): (Index, E), leaves: bool, d: usize, body: bool) -> Result<std::result::Result<E, Box<Error>>> {
+        let outer = self.module.forward.replace(true);
+        let found = self.tried(|el| {
+            el.leaves = leaves;
+            el.check_once(i, t, d, body)
+        });
+        self.module.forward.set(outer);
         found
     }
 
@@ -735,9 +765,14 @@ impl<'a> Elab<'a, '_> {
     }
 
     /// [Self::tried], where a failure isn't the last word.
+    /// Individual `fits_goal` unification trials inside `f` are bounded while
+    /// `capped_arg` is set so an argument whose expected type still has open
+    /// holes postpones early without cutting off large nested proof subtrees.
     fn first_tried<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<std::result::Result<T, Box<Error>>> {
         let outer = std::mem::replace(&mut self.again, true);
+        let prev_capped = std::mem::replace(&mut self.capped_arg, self.cap_fit.is_some());
         let result = self.tried(f);
+        self.capped_arg = prev_capped;
         self.again = outer;
         result
     }
@@ -847,6 +882,11 @@ impl<'a> Elab<'a, '_> {
     fn close<T>(&mut self, (late, guesses): (usize, usize), result: Result<T>, d: usize) -> Result<T> {
         if self.late.len() == late && (self.waiting || self.guesses.len() == guesses) { return result }
         let result = result.and_then(|x| self.settle((late, guesses), false, d).map(|()| x));
+        if result.is_err() && self.cap_fit.is_some()
+            && self.late[late..].iter().any(|l| l.failed.as_ref().is_some_and(|(e, _)| e.message == "fuel" && !e.resource))
+        {
+            self.fit_starved = true;
+        }
         self.late.truncate(late);
         result
     }
@@ -892,6 +932,16 @@ impl<'a> Elab<'a, '_> {
                 if self.guesses.len() > guesses {
                     self.guess(guesses)?;
                     self.late.push(Late { source, ty, hole, depth, proof, failed: Some((e, before)) });
+                    continue;
+                }
+                if e.message == "fuel" && !e.resource {
+                    if self.cap_fit.is_some() {
+                        self.fit_starved = true;
+                        return Err(e);
+                    }
+                    ensure(depth == self.ctx.len(), "argument left open under a binder")?;
+                    let value = self.check(source, ty, d + 1)?;
+                    self.equate(hole, value).map_err(|e| e.at(self.ast[source].span))?;
                     continue;
                 }
                 if self.guessing { return Err(e) }

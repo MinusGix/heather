@@ -12,7 +12,7 @@ impl<'a> Elab<'a, '_> {
 
     /// Compare what this is with what is expected.
     pub(crate) fn fits_goal(&mut self, i: Index, (x, u): (E, E), t: E, d: usize, body: bool) -> Result<E> {
-        if self.crossed(u, t)? && let Some(x) = self.turned_to((x, u), t, d)? { return Ok(x) }
+        if self.crossed(u, t)? && let Ok(Some(x)) = self.tried_bounded(200_000, |el| el.turned_to((x, u), t, d))? { return Ok(x) }
         if self.waiting && self.half_crossed(u, t)? { return Err(self.mismatch("type mismatch".into(), t, u)) }
         if let Some(state) = self.a.kept_state_type(self.module, t) && self.a.kept_state_type(self.module, u).is_none() && !self.a.open_head(u) {
             self.equate(u, state.plain).map_err(|e| self.mismatch(e, t, u).at(self.ast[i].span))?;
@@ -42,27 +42,45 @@ impl<'a> Elab<'a, '_> {
         if !self.pending.is_empty() { self.resolve_known()?; }
         self.same_names(u, t).map_err(|e| e.at(self.ast[i].span))?;
         let waiting = self.a.waiting_count();
-        let told = !self.pending.is_empty() && self.tried(|el| {
-            ensure(el.instances_of_sides(u, t)?, "nothing new")?;
-            el.equate(u, t)
-        })?.is_ok();
         const FIT_TRIAL: usize = 500_000;
-        let capped_fit = !told && self.cap_fit == Some(i) && self.led != Some(i)
+        const ARG_FIT_TRIAL: usize = 250_000;
+        let fit_cap = if self.cap_fit == Some(i) && self.led != Some(i)
             && !self.module.forward.get() && !self.waiting
-            && self.a.levels.fuel > FIT_TRIAL * 2;
-        let mut comparison = if told {
-            Ok(())
-        } else if capped_fit {
-            let kept = self.a.allot(FIT_TRIAL);
-            let res = self.equate(u, t);
-            self.a.give_back(kept);
-            if res.as_ref().is_err_and(|e| e.message == "fuel" && !self.a.levels.stop.as_ref().is_some_and(Stop::asked)) {
-                self.fit_starved = true;
-                return Err(res.unwrap_err());
-            }
-            res
+            && self.a.levels.fuel > FIT_TRIAL * 2
+        {
+            Some((FIT_TRIAL, false))
+        } else if self.again && self.capped_arg
+            && !self.module.forward.get()
+            && self.a.levels.fuel > ARG_FIT_TRIAL * 2
+        {
+            Some((ARG_FIT_TRIAL, true))
         } else {
-            self.equate(u, t)
+            None
+        };
+        let run_fit = |el: &mut Self| -> Result<()> {
+            let told = !el.pending.is_empty() && el.tried(|el| {
+                ensure(el.instances_of_sides(u, t)?, "nothing new")?;
+                el.equate(u, t)
+            })?.is_ok();
+            if told { Ok(()) } else { el.equate(u, t) }
+        };
+        let mut comparison = if let Some((trial, is_arg)) = fit_cap {
+            let kept = self.a.allot(trial);
+            let res = run_fit(self);
+            self.a.give_back(kept);
+            match res {
+                Err(mut e) if e.message == "fuel" && !self.a.levels.stop.as_ref().is_some_and(Stop::asked) => {
+                    if is_arg {
+                        e.resource = false;
+                    } else {
+                        self.fit_starved = true;
+                    }
+                    return Err(e);
+                }
+                other => other,
+            }
+        } else {
+            run_fit(self)
         };
         if comparison.as_ref().is_err_and(|e| e.message == "type mismatch") && self.resolve_known()? {
             comparison = self.equate(u, t);

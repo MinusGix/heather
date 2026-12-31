@@ -133,6 +133,116 @@ impl Ground<'_, '_, '_> {
         Ok(None)
     }
 
+    /// Check in O(N) whether constant bounds on any single Nat term (e.g.
+    /// `e < 48` and `65 <= e`, or `x = 3` and `x != 3`) already contradict each
+    /// other, and if so close the branch immediately via `omega` on just those
+    /// two facts before further case splits multiply the impossible branch.
+    pub(super) fn contradicted_bounds(&mut self, s: &State) -> Result<Option<Local>> {
+        let nat = self.el.a.put(N::Nat)?;
+        let empty = self.el.a.put(N::Empty(0))?;
+        let lit_of = |g: &Self, x: Local| -> Option<u64> {
+            match g.el.a.get(x) {
+                N::Zero => Some(0),
+                N::Lit(n) => Some(n),
+                _ => None,
+            }
+        };
+        type Bounds = (Option<(u64, Fact)>, Option<(u64, Fact)>);
+        let mut bounds: HashMap<Local, Bounds> = HashMap::default();
+        let mut neqs: Vec<(Local, u64, Fact)> = vec![];
+        let mut check_pair = |x: Local, lo: Option<(u64, Fact)>, hi: Option<(u64, Fact)>| -> Option<[Fact; 2]> {
+            let entry = bounds.entry(x).or_insert((None, None));
+            if let Some((c, f)) = lo && entry.0.is_none_or(|(old, _)| c > old) { entry.0 = Some((c, f)); }
+            if let Some((c, f)) = hi && entry.1.is_none_or(|(old, _)| c < old) { entry.1 = Some((c, f)); }
+            if let (Some((l, lf)), Some((h, hf))) = (entry.0, entry.1) && l > h {
+                return Some([lf, hf]);
+            }
+            None
+        };
+        for &f in &s.facts {
+            match self.el.a.get(f.prop) {
+                N::App(..) => {
+                    let (N::Global(id, _), args) = self.el.a.head_args(f.prop) else { continue };
+                    let (Some(&k @ (Known::Le | Known::Lt)), &[a, b]) = (self.known.get(&id), &args[..]) else { continue };
+                    match (lit_of(self, a), lit_of(self, b)) {
+                        (Some(ca), Some(cb)) => {
+                            if (ca > cb || (k == Known::Lt && ca == cb))
+                                && let Some(proof) = self.linear(s, empty, vec![f], false)?
+                            {
+                                return self.absurd(s.goal, proof).map(Some);
+                            }
+                        }
+                        (Some(c), None) => {
+                            let lo = if k == Known::Le { Some(c) } else { c.checked_add(1) };
+                            if let Some(lo) = lo && let Some(pair) = check_pair(b, Some((lo, f)), None)
+                                && let Some(proof) = self.linear(s, empty, pair.to_vec(), false)?
+                            {
+                                return self.absurd(s.goal, proof).map(Some);
+                            }
+                        }
+                        (None, Some(c)) => {
+                            if k == Known::Lt && c == 0 {
+                                if let Some(proof) = self.linear(s, empty, vec![f], false)? {
+                                    return self.absurd(s.goal, proof).map(Some);
+                                }
+                            } else {
+                                let hi = if k == Known::Le { c } else { c - 1 };
+                                if let Some(pair) = check_pair(a, None, Some((hi, f)))
+                                    && let Some(proof) = self.linear(s, empty, pair.to_vec(), false)?
+                                {
+                                    return self.absurd(s.goal, proof).map(Some);
+                                }
+                            }
+                        }
+                        (None, None) => {}
+                    }
+                }
+                N::Id(ty, a, b) if ty == nat => {
+                    let hit = match (lit_of(self, a), lit_of(self, b)) {
+                        (Some(c), None) => check_pair(b, Some((c, f)), Some((c, f))),
+                        (None, Some(c)) => check_pair(a, Some((c, f)), Some((c, f))),
+                        _ => None,
+                    };
+                    if let Some(pair) = hit && let Some(proof) = self.linear(s, empty, pair.to_vec(), false)? {
+                        return self.absurd(s.goal, proof).map(Some);
+                    }
+                }
+                N::Pi(p, q) if matches!(self.el.a.get(q), N::Empty(_)) => {
+                    if let N::Id(ty, a, b) = self.el.a.get(p) && ty == nat {
+                        match (lit_of(self, a), lit_of(self, b)) {
+                            (Some(c), None) => neqs.push((b, c, f)),
+                            (None, Some(c)) => neqs.push((a, c, f)),
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        for e in &s.equations {
+            if e.ty != nat { continue }
+            let f = Fact { prop: self.equal(nat, e.left, e.right)?, proof: e.proof };
+            let hit = match (lit_of(self, e.left), lit_of(self, e.right)) {
+                (Some(c), None) => check_pair(e.right, Some((c, f)), Some((c, f))),
+                (None, Some(c)) => check_pair(e.left, Some((c, f)), Some((c, f))),
+                _ => None,
+            };
+            if let Some(pair) = hit && let Some(proof) = self.linear(s, empty, pair.to_vec(), false)? {
+                return self.absurd(s.goal, proof).map(Some);
+            }
+        }
+        for (x, c, nf) in neqs {
+            if let Some(&(Some((l, lf)), Some((h, hf)))) = bounds.get(&x) && l == c && h == c {
+                let mut pair = vec![lf, nf];
+                if hf.prop != lf.prop { pair.push(hf); }
+                if let Some(proof) = self.linear(s, empty, pair, false)? {
+                    return self.absurd(s.goal, proof).map(Some);
+                }
+            }
+        }
+        Ok(None)
+    }
+
     /// A small number whose value to try, for a claim that is out of reach of
     /// `omega`, as sums of fields of a word often are.
     pub(super) fn small_number(&mut self, s: &State, among: Vec<Local>) -> Result<Option<Wait>> {
