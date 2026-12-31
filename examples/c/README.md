@@ -688,6 +688,32 @@ The controls change 18 inputs on the first pair, including a mismatched
 member, a different callback, a changed cast, the wrong load, overlapping
 slots and an out-of-range member. They must fail the indicated claims.
 
+For a direct comparison with the instructions, add `--linked` and
+choose a fresh output directory.
+
+```sh
+python3 examples/c/owner.py target/uv-owner --linked --controls --out target/uv-owner-linked
+```
+
+Open `linked_linux.hthr` or `linked_windows.hthr`. Each
+`C::Object::Work::Observed::<pair>::versions` binds both inputs to the
+measured source edit and the two linked functions. Apply
+[`Versions::both`](owner/versions.hthr) with the registration and
+[entry conditions](owner/linked.hthr). The executions can have different
+stacks, object addresses and load biases. Each reaches the named lock
+with the address of the same C field, the recorded spills and return
+address, and the same low four bits of RSP as at callback entry. For
+the replacement, the pointer must be represented in memory and the
+entry pushes must miss that slot. Section placement, symbol resolution
+and loading are external inputs.
+
+The extra controls ask for ten false claims on **each** callback.
+They change the lock name, return offset, displacement, relocation
+index, symbol, destination, saved register, frame size, mutex offset
+and either the member or load offset. They leave the measured code
+alone. Checking the rest of the callback, the lock and the scheduler
+would need more specifications.
+
 ### Check an object you already have
 
 Use the output of `--load` with an existing x86-64 ELF or COFF object.

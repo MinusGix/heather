@@ -8,6 +8,7 @@ import subprocess
 from k1 import ROOT, check, heather, require, verify_replay
 from lift_libuv import digest, save
 from owner_evidence import collect
+import owner_linked
 import owner_source
 from read import sha256
 
@@ -24,6 +25,25 @@ def prove(folder, key, src):
     return record
 
 
+def linked(args, pairs, record):
+    targets = {}
+    for pair in pairs:
+        name = pair["name"]
+        data = record["pairs"][name]
+        programs = {k: r["pool"] for k, r in pair["programs"].items()}
+        data["callbacks"] = {k: owner_linked.report(r) for k, r in programs.items()}
+        key = "linked_" + programs["original"]["target"]
+        data["certificate"] = key
+        data["theorems"].append(f"C::Object::Work::Observed::{name}::versions")
+        targets.setdefault(key, []).append(pair)
+    record["linked"] = {}
+    for key, group in targets.items():
+        record["linked"][key] = prove(args.out, key, owner_linked.proposal(group))
+        save(args.out / "receipt.json", record)
+    if args.controls:
+        record["altered"] = owner_linked.controls(args.out / "altered", pairs)
+
+
 def run(args):
     fingerprint, pairs = collect(args.clients)
     args.out.mkdir(parents=True)
@@ -38,12 +58,16 @@ def run(args):
     path = args.out / "receipt.json"
     save(path, record)
     record["source"] = prove(args.out, "source", owner_source.proposal(pairs))
+    if args.linked:
+        linked(args, pairs, record)
     if args.controls:
         sample = pairs[0]
         record["control_pair"] = sample["name"]
         record["refused"] = owner_source.controls(args.out / "controls", sample)
     require(collect(args.clients) == (fingerprint, pairs), "inputs changed during proof")
     verify_replay(args.out, "source", record["source"])
+    for key, proof in record.get("linked", {}).items():
+        verify_replay(args.out, key, proof)
     record["status"] = "checked"
     save(path, record)
     print(len(pairs), "host and callback pairs. See", path)
@@ -53,6 +77,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("clients", type=Path, help="trusted local result from owner_clients.py")
     parser.add_argument("--out", type=Path, required=True, help="new output directory in the checkout")
+    parser.add_argument("--linked", action="store_true", help="also check both linked versions through the lock call")
     parser.add_argument("--controls", action="store_true", help="require targeted refusals of altered claims")
     args = parser.parse_args()
     args.clients = args.clients.resolve()
