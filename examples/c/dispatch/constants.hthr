@@ -1,5 +1,6 @@
-// Windows uses 32-bit long. Accept decimal long constants only where
-// their value also fits the int controlling the switch.
+// Accept decimal long constants only where their value also fits
+// the int controlling the switch. An expanded errno macro can add
+// parentheses inside the negation of an enumerator.
 export import self::table;
 import std::core::option;
 import std::data::list::mem;
@@ -8,7 +9,7 @@ import std::data::bitvec::core;
 namespace C::Source::Dispatch {
     fn natural(s: Text) → Option<ℕ> {
         match integer(s) {
-            Some(Raw::number(32, true, n)) => Some(n),
+            Some(Raw::number(w, true, n)) => if w == 32 { Some(n) } else { None },
             _ => None,
         }
     }
@@ -38,7 +39,7 @@ namespace C::Source::Dispatch {
 
     fn enumerator → Parser<Text, Text × u32> {
         let id <- name(standard).before(symbol(b"="));
-        let n <- grouped(symbol(b"-").then(num));
+        let n <- grouped(symbol(b"-").then(grouped(num).or(num)));
         let offset <- symbol(b"-").then(num).optional();
         let k := match offset {
             None => 0,

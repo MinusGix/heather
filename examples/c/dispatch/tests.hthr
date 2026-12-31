@@ -41,6 +41,12 @@ namespace C::Source::Dispatch::Tests {
 
     theorem duplicate_name: read_enum(b"typedef enum { E=(-2), E=(-3) } Error;") = None { Refl() }
 
+    theorem macro: read_enum(b"typedef enum { E=(-(7)) } Error;") = Some([(b"E", 0 - 7)]) { Refl() }
+
+    theorem negative_operand: read_enum(b"typedef enum { E=(-(-7)) } Error;") = None { Refl() }
+
+    theorem non_integer: read_enum(b"typedef enum { E=(-(7U)) } Error;") = None { Refl() }
+
     theorem positive_overflow: whole_text(label, b"(2147483647 + 1)") = None { Refl() }
 
     theorem negative_overflow: read_enum(b"typedef enum { E=(-2147483647) - 2 } Error;") = None { Refl() }

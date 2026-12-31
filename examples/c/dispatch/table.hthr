@@ -39,7 +39,7 @@ namespace C::Source::Dispatch {
         choose(f.items, x, t.apply(x))
     }
 
-    fn distinct(xs: Entries) → Bool {
+    fn distinct<A>(xs: List<u32 × A>) → Bool {
         match xs {
             [] => true,
             [h, ..others] with (rest) => ! others.any(λ item => item.fst.eq_bit(h.fst)) && rest,
