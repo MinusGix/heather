@@ -1,0 +1,72 @@
+// Projecting the theorem to three observable values makes it
+// executable without constructing a concrete prototype graph or VM.
+import self::array_cutoff;
+
+namespace JSArray {
+    struct Observation {
+        success: Bool,
+        size: ℕ,
+        writable: Bool,
+    }
+
+    fn forecast(old: ℕ, w: Bool, n: ℕ, change: Option<Bool>, allowed: Bool, fixed: List<ℕ>) → Observation {
+        let permitted := if w { allowed } else { allowed && ! change.unwrap_or(false) && (n == old) };
+        if permitted {
+            let b := cutoff(n, fixed);
+            Observation::mk(b == n, b, change.unwrap_or(w))
+        } else {
+            Observation::mk(false, old, w)
+        }
+    }
+
+    fn Observed<X>(id: ℕ, r: Answer<X>, o: Observation) → Sort {
+        r.fst = Ok(Some(o.success)) ∧ Valid(r.snd, id, o.size, o.writable)
+    }
+
+    theorem reached(b, n: ℕ, ok: Bool, exact: ok = true ↔ b = n): Nat::eq_bool(b, n) = ok {
+        match ok generalizing (exact) {
+            true => Reflects::eq_true(_, same_reflects(b, n), exact.mp(Refl())),
+            false => Reflects::eq_false(_, same_reflects(b, n), λ h => impossible_ft(exact.mpr(h))),
+        }
+    }
+
+    theorem prediction<X>(
+        s: KeyLog<X>, id, old, n: ℕ, w: Bool, d: PropertyDescriptor, r: Answer<X>,
+        valid: Valid(s, id, old, w),
+        post: Post(s, id, n, d.writable().unwrap_or(w), accepts(d, old, n, w), r),
+    ): Observed(id, r, forecast(old, w, n, d.writable(), flags(d), fixed(s, id))) {
+        have by_rule: forecast(old, w, n, d.writable(), flags(d), fixed(s, id)) =
+            if accepts(d, old, n, w) {
+                let b := cutoff(n, fixed(s, id));
+                Observation::mk(b == n, b, d.writable().unwrap_or(w))
+            } else {
+                Observation::mk(false, old, w)
+            } := Refl();
+        rw(by_rule);
+        match accepts(d, old, n, w) {
+            false => { rw(post); ⟨Refl(), valid⟩ },
+            true => match post {
+                ⟨b, ⟨ok, ⟨t, facts⟩⟩⟩ => {
+                    have h := facts.right;
+                    rw(facts.left, calculated(s, id, n, b, valid.log, h.limit), reached(b, n, ok, h.success));
+                    ⟨Refl(), h.array⟩
+                },
+            },
+        }
+    }
+
+    theorem forecast_after_conversion<X>(
+        vm: Calls<KeyLog<X>>, symbol: ℕ, policy: NumericText::Policy, id: ℕ, d: PropertyDescriptor, v: Value,
+        s, m, t: KeyLog<X>, a, b: JSNumber, old: ℕ, w: Bool,
+        value: d.value() = Some(v),
+        first: vm.to_number(symbol, policy, v).run(s) = (Ok(a), m),
+        second: vm.to_number(symbol, policy, v).run(m) = (Ok(b), t),
+        equal: a.to_uint32().same_value_zero(b) = true,
+        valid: Valid(t, id, old, w),
+    ): Observed(id, define(vm, symbol, policy, id, length, d).run(s),
+        forecast(old, w, count(a.to_uint32()), d.writable(), flags(d), fixed(t, id)))
+    {
+        prediction(t, id, old, count(a.to_uint32()), w, d, define(vm, symbol, policy, id, length, d).run(s), valid,
+            after_conversion(vm, symbol, policy, id, d, v, s, m, t, a, b, old, w, value, first, second, equal, valid))
+    }
+}

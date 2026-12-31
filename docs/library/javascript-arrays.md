@@ -254,6 +254,40 @@ scripts/ecma-import/translate.py --uses ToUint32
 scripts/capped target/release/heather check examples/javascript/array_site.hthr
 ```
 
+### Checking a sparse array against an engine
+
+[`JSArray::calculated`](../../examples/javascript/array_cutoff.hthr)
+derives an executable formula. Read the protected indices from the creation
+log and fold `max` over the successor of each one, starting with the
+requested length. [`forecast_after_conversion`](../../examples/javascript/array_prediction.hthr)
+relates the forecast of success, size and writability to the actual
+array definition method. Its inputs are the descriptors after conversion,
+so adding a protected property in either call can change the answer.
+
+A second law makes the upper boundary practical to test. Prepend *k*
+holes to the array, move every protected index by *k*, and increase
+both the old and requested lengths by *k*. The [offset theorem](../../examples/javascript/array_offset.hthr)
+proves that the forecast keeps the Boolean result and the writable
+flag and increases the final size by precisely *k*. To apply it to
+real arrays, all lengths must still fit in 32 bits. The test moves a
+seven-slot example up by 4,294,967,288 positions. The kernel checks
+the small computation and an addition.
+
+```sh
+scripts/ecma-import/compare-shrink.py --engine node --replay
+```
+
+The [fixture](../../scripts/ecma-import/shrink-cases.js) creates real
+arrays with sparse indices, inherited accessors, a symbol, `"-0"`,
+`"01"`, `"1e0"` and `"4294967295"`. Variants change extensibility,
+lock the length or edit the array during either conversion. It checks
+the call count, prototype, extensibility, surviving key order and every
+surviving descriptor separately. The [driver](../../scripts/ecma-import/shrink_probes.py)
+proposes the three forecast fields in Heather. Every proposal requires
+a proof and a disagreeing engine value requires a proof of inequality.
+The tests use values that pass the two-call numeric check. Error exits
+are covered separately by the conversion lemmas.
+
 ## Repeat the translation and comparison
 
 ```sh

@@ -188,6 +188,8 @@ The four [indexed reads](../scripts/ecma-import/compare-access.py) have 586 chec
 
 [Array length changes](../docs/library/javascript-arrays.md#what-survives-a-failed-length-change) have a least-bound specification. `JSArray::after_conversion` identifies every surviving descriptor and its creation order after both conversions, including a partial deletion followed by a lock. `JSArray::checked` excludes failed assertions on valid arrays when returning hooks preserve the array invariant. `ArrayCreate` uses the ordinary allocation pool and selects the exotic method for the fresh object. Seven well-typed changes to the emitted program broke their client proofs.
 
+[The sparse-array experiment](../docs/library/javascript-arrays.md#checking-a-sparse-array-against-an-engine) compares 1,452 forecasts per engine, including 72 near the maximum length. The offset theorem transports the small calculation without a scan of the holes. Run `scripts/ecma-import/compare-shrink.py --engine node --replay`.
+
 [Copying with descriptors](../docs/library/javascript-descriptors.md#when-can-copying-an-object-throw) has a six-bit success criterion for stable ordinary lookups. `Clone::exact` and `Clone::round_trip` prove it from both translated calls. `CloneExample::error` constructs a counterexample even with a null result prototype. Six engines agreed on 1,024 cases each.
 
 [All own descriptors](../docs/library/javascript-descriptors.md#where-do-the-descriptors-go) now follow the generated method through allocation, lookup and installation. `Dictionary::execute` proves normal completion for an ordinary source. `Dictionary::at` identifies the exact allocation and every field at each key position. The dependency planner accepts built-ins and internal methods as roots.

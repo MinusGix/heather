@@ -1,0 +1,97 @@
+// The least-bound theorem gives a decision procedure for the
+// observable result. It reads only the protected array indices in
+// the post-conversion heap. The order of those indices is immaterial.
+import self::array_resize;
+
+namespace JSArray {
+    fn cutoff(n: ℕ, fixed: List<ℕ>) → ℕ {
+        match fixed {
+            [] => n,
+            [i, .._] with (rest) => Nat::max(Succ(i), rest),
+        }
+    }
+
+    fn Below(fixed: List<ℕ>, b: ℕ) → Sort { ∀ i: ℕ, Mem(i, fixed) → i < b }
+
+    theorem cutoff_bound(n: ℕ, fixed: List<ℕ>, b: ℕ): cutoff(n, fixed) <= b ↔ (n <= b ∧ Below(fixed, b)) {
+        match fixed {
+            [] => ⟨λ le => ⟨le, λ _ m => false_elim(m)⟩, λ h => h.left⟩,
+            [i, ..tail] with (ih) => {
+                let old := cutoff(n, tail);
+                have first: i < cutoff(n, [i, ..tail]) := le_max_l(Succ(i), old);
+                have rest: old <= cutoff(n, [i, ..tail]) := le_max_r(Succ(i), old);
+                ⟨
+                    λ le => {
+                        have ok := ih.mp(le_trans(rest, le));
+                        ⟨ok.left, λ j mem => match mem {
+                            Inl(eq) => { rw(eq); lt_of_lt_of_le(first, le) },
+                            Inr(m) => ok.right(j, m),
+                        }⟩
+                    },
+                    λ h => max_le(Succ(i), old, b, h.right(i, Inl(Refl())),
+                        ih.mpr(⟨h.left, λ j m => h.right(j, Inr(m))⟩)),
+                ⟩
+            },
+        }
+    }
+
+    fn protects<X>(s: KeyLog<X>, id: ℕ, k: PropertyKey) → Bool {
+        k.indexed() && match s.heap.own(id, k) {
+            None => false,
+            Some(p) => ! p.configurable(),
+        }
+    }
+
+    fn fixed<X>(s: KeyLog<X>, id: ℕ) → List<ℕ> {
+        s.created(id).filter(protects(s, id)).map(PropertyKey::rank)
+    }
+
+    theorem protects_iff<X>(s: KeyLog<X>, id: ℕ, k: PropertyKey):
+        protects(s, id, k) = true ↔ (k.indexed() = true ∧ Flag(s, id, k, false))
+    {
+        rw(protects);
+        ⟨
+            λ ok => {
+                have info := Bool::and_true_iff.mp(ok);
+                match seen: s.heap.own(id, k) {
+                    None => false_elim(impossible_ft(info.right)),
+                    Some(p) => ⟨info.left, ⟨p, ⟨seen, Bool::not_true_iff(_).mp(info.right)⟩⟩⟩,
+                }
+            },
+            λ h => match h.right {
+                ⟨p, facts⟩ => { rw(facts.left, facts.right, h.left); Refl() },
+            },
+        ⟩
+    }
+
+    theorem projection<X>(s: KeyLog<X>, id, b: ℕ, log: s.valid()): Below(fixed(s, id), b) ↔ Covers(s, id, b) {
+        let ks := s.created(id).filter(protects(s, id));
+        ⟨
+            λ all k idx flag => {
+                have m := log.right(id, k).mpr(protected_live(s, id, k, false, flag));
+                have yes := protects_iff(s, id, k).mpr(⟨idx, flag⟩);
+                have member: Mem(k, ks) := mem_filter_of(s.created(id), k, protects(s, id), m, yes);
+                all(k.rank(), mem_map(k, ks, PropertyKey::rank, member))
+            },
+            λ covers i m => {
+                have ⟨k, hit⟩ := mem_map_inv(ks, PropertyKey::rank, i, m);
+                have yes := mem_filter_holds(s.created(id), k, protects(s, id), hit.fst);
+                have h := protects_iff(s, id, k).mp(yes);
+                rw(-hit.snd);
+                covers(k, h.left, h.right)
+            },
+        ⟩
+    }
+
+    theorem calculated<X>(
+        s: KeyLog<X>, id, n, b: ℕ,
+        log: s.valid(),
+        limit: Limit(s, id, n, b),
+    ): cutoff(n, fixed(s, id)) = b {
+        let r := fixed(s, id);
+        let m := cutoff(n, r);
+        have fits := cutoff_bound(n, r, m).mp(le_refl(m));
+        have first := cutoff_bound(n, r, b).mpr(⟨limit.low, projection(s, id, b, log).mpr(limit.covers)⟩);
+        le_antisym(first, limit.least(m, fits.left, projection(s, id, m, log).mp(fits.right)))
+    }
+}

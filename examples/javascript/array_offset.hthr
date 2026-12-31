@@ -1,0 +1,61 @@
+// Prepending holes shifts both length bounds and every protected
+// index. The decision and the final writable flag are unchanged.
+// This lets a small certificate cover sparse arrays near 2^32.
+import self::array_prediction;
+
+namespace JSArray {
+    fn offset(k: ℕ, o: Observation) → Observation {
+        Observation::mk(o.success, k + o.size, o.writable)
+    }
+
+    theorem eq_offset(k, n, m: ℕ): Nat::eq_bool(k + n, k + m) = Nat::eq_bool(n, m) {
+        if e: n = m {
+            have same := Reflects::eq_true(_, same_reflects(k + n, k + m), by omega);
+            same.trans(Reflects::eq_true(_, same_reflects(n, m), e).symm)
+        } else {
+            have diff := Reflects::eq_false(_, same_reflects(k + n, k + m), λ h => e(add_left_cancel(h)));
+            diff.trans(Reflects::eq_false(_, same_reflects(n, m), e).symm)
+        }
+    }
+
+    theorem max_offset(k, i, m: ℕ): Nat::max(Succ(k + i), k + m) = k + Nat::max(Succ(i), m) {
+        if le: Succ(i) <= m {
+            have h: Succ(k + i) <= k + m := by omega;
+            rw(max_eq_r(_, _, h));
+            Refl()
+        } else {
+            have a := le_of_not_le(Succ(i), m, le);
+            have b: k + m <= Succ(k + i) := by omega;
+            rw(max_eq_l(_, _, b));
+            by omega
+        }
+    }
+
+    theorem cutoff_offset(k, n: ℕ, fixed: List<ℕ>): cutoff(k + n, fixed.map(λ i => k + i)) = k + cutoff(n, fixed) {
+        match fixed {
+            [] => Refl(),
+            [i, ..tail] with (ih) => { rw(List::map, cutoff, ih); max_offset(k, i, cutoff(n, tail)) },
+        }
+    }
+
+    theorem displaced(k, old: ℕ, w: Bool, n: ℕ, attr: Option<Bool>, flags: Bool, fixed: List<ℕ>):
+        forecast(k + old, w, k + n, attr, flags, fixed.map(λ i => k + i)) =
+        offset(k, forecast(old, w, n, attr, flags, fixed))
+    {
+        rw(forecast, cutoff_offset, eq_offset(k, n, old), eq_offset(k, cutoff(n, fixed), n));
+        match (if w { flags } else { flags && ! attr.unwrap_or(false) && (n == old) }) {
+            _ => Refl(),
+        }
+    }
+
+    // Addition recurses on its first argument. Use commutativity once
+    // here so that a closed certificate need only traverse b, never k.
+    theorem shifted(
+        k, old: ℕ, w: Bool, n: ℕ, attr: Option<Bool>, flags: Bool, fixed: List<ℕ>, ok: Bool, b, result: ℕ, write: Bool,
+        agree: forecast(old, w, n, attr, flags, fixed) = Observation::mk(ok, b, write),
+        computed: b + k = result,
+    ): forecast(k + old, w, k + n, attr, flags, fixed.map(λ i => k + i)) = Observation::mk(ok, result, write) {
+        rw(displaced, agree, offset, add_comm(k, b), computed);
+        Refl()
+    }
+}

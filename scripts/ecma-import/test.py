@@ -67,6 +67,7 @@ import lookup_probes
 import selfdefine_probes
 import keyorder_probes
 import clone_probes
+import shrink_probes
 from source import TO_DESCRIPTOR, DEFINE_OBJECT, DEFINE_REFLECT, DEFINE_THROW, WRITE_ENTRY, PUBLIC_DEFINE
 from source import (DESC_ACCESS, DESC_DATA, DESC_GENERIC, DESC_COMPLETE, DESCRIPTORS, DESCRIPTOR_SOURCE,
                     COMPATIBLE_DESC, VALIDATE_DESC, DEFINE_ORDINARY, DEFINE_SOURCE)
@@ -4318,6 +4319,40 @@ class DescriptorTests(unittest.TestCase):
                      (key, "input", "HasProperty", False)):
             with self.subTest(args=args), self.assertRaises(ValueError):
                 lookup(*args)
+
+    def test_sparse_length_cases_cover_both_calls_locks_and_the_maximum(self):
+        p = shrink_probes
+        cases = p.cases()
+        self.assertEqual(len(set(cases)), 1452)
+        self.assertEqual(len({json.dumps(c.input()) for c in cases}), len(cases))
+        self.assertEqual(sum(not p.propose(c)[0] for c in cases), 967)
+        case = p.Case(0, 2, 1, False, False)
+        self.assertEqual(case.input(), [0, 2, 1, False, False, "plain", ""])
+        self.assertEqual(p.propose(case), [False, 3, False])
+        self.assertEqual(p.propose(replace(case, invalid="enumerable")), [False, 7, True])
+        for i in "12":
+            self.assertEqual(p.propose(replace(case, effect="add" + i)), [False, 6, False])
+            self.assertEqual(p.propose(replace(case, effect="lock" + i)), [False, 7, False])
+            self.assertEqual(p.propose(replace(case, effect="grow" + i, n=8)), [True, 8, False])
+        self.assertEqual(p.propose(replace(case, mask=8, base=p.EDGE)), [False, p.MAXIMUM, False])
+        for broken in ([1, 0, False], [True, True, True], [True, 1 << 32, True], [False, 0, None], []):
+            with self.assertRaises(ValueError):
+                p.observation(broken)
+
+    def test_array_observation_checks_each_result_field_even_at_maximum_length(self):
+        p = shrink_probes
+        case = p.Case(p.EDGE, 8, 4, False, False)
+        rows = [(case, p.observation([False, p.MAXIMUM, False]))]
+        changes = [(case, p.observation(row)) for row in
+                   ([True, p.MAXIMUM, False], [False, p.MAXIMUM - 1, False], [False, p.MAXIMUM, True])]
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            path = Path(tmp) / "length.hthr"
+            probe_results.equations(p.PROBE, path, rows, changes)
+            run = probe_results.check(path)
+            self.assertEqual(run.returncode, 0, run.stdout)
+            for answers, diffs in ((changes[:1], []), (rows, rows)):
+                probe_results.equations(p.PROBE, path, answers, diffs)
+                self.assertIn(": error:", probe_results.check(path).stdout)
 
     def test_descriptor_clone_profiles_and_inherited_fields(self):
         p = clone_probes
