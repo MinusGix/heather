@@ -97,6 +97,30 @@ fn wire_round_trip_and_fuel() {
 }
 
 #[test]
+fn replay_node_budget_is_inclusive_and_independent_of_fuel() {
+    let out = Temp::new("nodes.k1");
+    run(&["wire", DATA, "-o", &out.0], true);
+    let bytes = fs::read(&out.0).unwrap();
+    let nodes = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
+    let exact = nodes.to_string();
+    let small = (nodes - 1).to_string();
+    for kernel in [&[][..], &["--arena"][..]] {
+        let mut args = vec!["replay", &out.0, "--max-nodes", &exact];
+        args.extend_from_slice(kernel);
+        assert!(run(&args, true).contains("29 entries"));
+        args.extend_from_slice(&["--fuel", "0"]);
+        assert!(run(&args, false).contains("fuel exhausted"));
+        args[3] = &small;
+        args.push("--partial");
+        let message = run(&args, false);
+        assert!(message.contains(&format!("declares {nodes} nodes (limit {small}, set with --max-nodes)")), "{message}");
+    }
+    for invalid in ["oops", "4294967296"] {
+        assert!(run(&["replay", &out.0, "--max-nodes", invalid], false).contains("invalid --max-nodes"));
+    }
+}
+
+#[test]
 fn replay_rechecks_tampered_proof() {
     let out = Temp::new("proof.k1");
     run(&["check", DATA, "--wire-out", &out.0], true);

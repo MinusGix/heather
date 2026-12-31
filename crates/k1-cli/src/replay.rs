@@ -4,6 +4,18 @@ use heather_k1::{Error, wire};
 use heather_k1_modules::reference;
 use std::{fs, time::Instant};
 
+// Read the K1 v2 header for diagnostics only, after the kernel has rejected the file.
+// A declared node count is never a reason to grant a larger budget automatically.
+fn wire_error(bytes: &[u8], max_nodes: u32) -> String {
+    if let Some(word) = bytes.strip_prefix(b"K1\0\x02").and_then(|rest| rest.first_chunk()) {
+        let nodes = u32::from_le_bytes(*word);
+        if nodes > max_nodes {
+            return format!("wire header declares {nodes} nodes (limit {max_nodes}, set with --max-nodes)");
+        }
+    }
+    "malformed wire data or size limit exceeded".into()
+}
+
 pub fn run(
     path: &str, limits: wire::Limits, arena: bool, partial: bool, allow_axioms: bool, json: bool, start: Instant,
 ) -> Result<(), String> {
@@ -12,7 +24,7 @@ pub fn run(
         let reason = match e {
             Error::Fuel => format!("fuel exhausted (limit {})", limits.fuel),
             Error::Depth => "depth limit exceeded".into(),
-            Error::Wire => "malformed wire data or size limit exceeded".into(),
+            Error::Wire => wire_error(&bytes, limits.nodes),
             _ => format!("kernel rejected declaration: {e:?}"),
         };
         format!("{path}: replay failed{at}: {reason}")

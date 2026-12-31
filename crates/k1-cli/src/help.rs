@@ -259,11 +259,13 @@ Refuses files that declare or emit axioms unless --allow-axioms is passed.",
     Page {
         name: "replay",
         summary: "Check a declaration file with a kernel alone",
-        text: "heather replay <file.k1> [--arena] [--fuel <N>] [--partial] [--allow-axioms] [--json]
+        text: "heather replay <file.k1> [--arena] [--fuel <N>] [--max-nodes <N>]
+               [--partial] [--allow-axioms] [--json]
 
   --arena         Use the fast kernel instead of the small reference kernel
   --fuel <N>      Reduction limit for each declaration, or for the whole file
                   with --arena (default 100000000)
+  --max-nodes <N> Maximum nodes in the wire file (default 8000000)
   --partial       Succeed even if some proofs reached a limit
   --allow-axioms  Succeed even if the file contains kernel axioms (still listed)
 

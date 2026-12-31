@@ -214,7 +214,9 @@ fn dispatch(command: &str, rest: &[&str]) -> Result<(), String> {
             }
         }
         "replay" => {
-            let args = Args::parse(rest, &["--arena", "--partial", "--allow-axioms", "--json"], &["--fuel"]).map_err(usage)?;
+            let args = Args::parse(
+                rest, &["--arena", "--partial", "--allow-axioms", "--json"], &["--fuel", "--max-nodes"],
+            ).map_err(usage)?;
             // A file can hold a whole library. All of std is over a million nodes.
             let mut limits = wire::Limits {
                 nodes: 8_000_000, elements: 16_000_000, offsets: 8_000_000, ..wire::Limits::default()
@@ -223,6 +225,11 @@ fn dispatch(command: &str, rest: &[&str]) -> Result<(), String> {
                 limits.fuel = n
                     .parse()
                     .map_err(|_| format!("invalid fuel: {n} (expected a nonnegative integer)"))?;
+            }
+            if let Some(n) = args.get("--max-nodes") {
+                limits.nodes = n.parse().map_err(|_| {
+                    format!("invalid --max-nodes: {n} (expected an integer from 0 to {})", u32::MAX)
+                })?;
             }
             replay::run(
                 args.one()?,

@@ -111,6 +111,13 @@ reports `entries`, `axioms`, `elapsed_ms` and `mode` (`ref` or `arena`).
 Replay accepts `--fuel N` in either mode. The reference kernel checks
 statements and definitions in order, then all proofs at once.
 
+For large libraries, `replay --max-nodes N` sets the limit on the number
+of nodes in the wire file for either kernel. The default is 8,000,000.
+The diagnostic quotes the count declared by the file. Check the source
+of the file and the available memory before increasing the limit.
+The reduction fuel, vector element, offset and declaration budgets stay
+independent. `--partial` does not admit an oversized file.
+
 Formatting prints by default and keeps comments. `--check` exits 1
 if any file needs changes. `--quiet` suppresses formatted text and
 formatting differences while retaining errors. Commands exit 0 on
