@@ -11,9 +11,16 @@ import errname_cover as cover
 import errname_link as links
 import errname_proof as proof
 import errname_refuse as refuse
+import errname_tables as tables
 from flag_clients import digest
 from k1 import ROOT, require, verify_replay
 from read import sha256
+
+
+def certificates(record, providers):
+    yield "names", proof.proposal(record["callers"], providers)
+    for key, module in (("routes", links), ("arms", cover), ("tables", tables)):
+        yield key, module.proposal(record["links"], providers)
 
 
 def run(opt, providers):
@@ -31,10 +38,9 @@ def run(opt, providers):
     rows = record["callers"]
     record["comparison"] = audit.compare(rows)
     save()
-    record["names"] = proof.prove(opt.out, "names", proof.proposal(rows, providers))
-    record["routes"] = proof.prove(opt.out, "routes", links.proposal(record["links"], providers))
-    record["arms"] = proof.prove(opt.out, "arms", cover.proposal(record["links"], providers))
-    save()
+    for key, text in certificates(record, providers):
+        record[key] = proof.prove(opt.out, key, text)
+        save()
     if opt.controls:
         for row in rows:
             if row["driver"] == "gcc":
@@ -46,8 +52,7 @@ def run(opt, providers):
     current = clients.providers(opt.strings)
     require(digest(inputs) == record["strings_sha256"] and current == providers, "different provider inputs")
     require(audit.confirm(record, current) == record["sites"], "changed call sites")
-    for key, text in [("names", proof.proposal(rows, current)), ("routes", links.proposal(record["links"], current)),
-                      ("arms", cover.proposal(record["links"], current))]:
+    for key, text in certificates(record, current):
         require(sha256(text.encode()) == record[key]["proposal_sha256"], "changed proposal")
         verify_replay(opt.out, key, record[key])
     record["status"] = "checked"

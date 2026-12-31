@@ -1,0 +1,71 @@
+// LEA, MOVSXD, ADD, JMP. The computed destination includes the
+// signed table word. No constraint on the sign or direction of
+// a displacement enters the execution theorem.
+export import self::landing;
+import std::core::option;
+import x86::Thread::View::{ View };
+import x86::Thread::Shows;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::ErrName {
+    theorem jump_to(
+        { own: Rights }, { b: Build }, { g: Group }, { v, w: View }, t: Grid, bias: Linear, pos: Place,
+        pg: Program(own, w.rip, indirect(b, t.rel)),
+        state: Context(b, v, w),
+        count_in: count(b, b.restore(g), w) = b.size(v),
+        read: own.Reads(Range::mk(t.cell(w), 4)),
+        low: t.dest(w).to_nat() < 2 ^ 47,
+        target: t.dest(w) = bias + pos.pc,
+        moves: pos.restore = b.restore(g),
+    ): Eventually(own, Landed(b, v, bias, pos), w) {
+        have load := Rights::reading(own := own, t.cell(w), 4, read);
+        have here := Linear::plus_zero(w.rip).symm;
+        have s := state.staged;
+        have f := s.frame;
+        have err := state.error;
+        have n := state.limit;
+        match b {
+            gcc => Program::run(own := own, base := w.rip, lines := indirect(Build::gcc, t.rel), pg, [],
+                Landed(Build::gcc, v, bias, pos), 0, w, here, λ us => (load, (low, Landed::mk(
+                    ⟨⟨⟨f.stack, f.saved, f.kept, f.vec, f.direction, ()⟩, s.memory⟩, err, n⟩,
+                    target, { rw(moves); count_in },
+                )))),
+            clang => Program::run(own := own, base := w.rip, lines := indirect(Build::clang, t.rel), pg, [],
+                Landed(Build::clang, v, bias, pos), 0, w, here, λ us => (load, (low, Landed::mk(
+                    ⟨⟨⟨f.stack, f.saved, f.kept, f.vec, f.direction, ()⟩, s.memory⟩, err, n⟩,
+                    target, { rw(moves); count_in },
+                )))),
+            mingw => Program::run(own := own, base := w.rip, lines := indirect(Build::mingw, t.rel), pg, [],
+                Landed(Build::mingw, v, bias, pos), 0, w, here, λ us => (load, (low, Landed::mk(
+                    ⟨⟨⟨f.stack, f.saved, f.kept, f.vec, f.direction, ⟨f.extra.left, f.extra.right⟩⟩, s.memory⟩, err, n⟩,
+                    target, { rw(moves); count_in },
+                )))),
+            winclang => Program::run(own := own, base := w.rip, lines := indirect(Build::winclang, t.rel), pg, [],
+                Landed(Build::winclang, v, bias, pos), 0, w, here, λ us => (load, (low, Landed::mk(
+                    ⟨⟨⟨f.stack, f.saved, f.kept, f.vec, f.direction, ⟨f.extra.left, f.extra.right⟩⟩, s.memory⟩, err, n⟩,
+                    target, { rw(moves); count_in },
+                )))),
+        }
+    }
+
+    theorem Grid::Checked::run(
+        { b: Build }, { g: Group }, { t: Grid },
+        c: Checked(b, g, t),
+        { own: Rights }, { v, w: View }, { bias: Linear },
+        sound: Rights::Sound(own),
+        ready: Loaded(own, v, bias, t),
+        { pos: Place },
+        chosen: t.select(b, g, b.key(v)) = Some(pos),
+        start: Indexed(b, g, v, t, bias, w),
+    ): Eventually(own, Landed(b, v, bias, pos), w) {
+        have code: Program(own, w.rip, indirect(b, t.rel)) := {
+            rw(start.pc);
+            t.code.program(sound, c.machine, ready.program)
+        };
+        have ⟨access_ok, is_low, point_to, restored_count⟩ :=
+            c.fetch(ready, start.state.staged, start.pc, start.index, chosen);
+        jump_to(g := g, t, bias, pos, code, start.state, start.size, access_ok, is_low, point_to, restored_count)
+    }
+}

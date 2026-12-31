@@ -1,0 +1,55 @@
+// The case list agrees with the complete source list, in order.
+// On any source hit, the corresponding machine destination follows
+// from executing the dispatch, including its table read if needed.
+export import self::select;
+import std::core::option;
+import std::data::list::hlist;
+import std::data::list::mem;
+import x86::Thread::View::{ View };
+import x86::Thread::Shows;
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::ErrName {
+    struct Switch(b: Build, l: Link, t: Tables, rows: List<Case>) {
+        cases: Cases(b, l, rows),
+        tables: t.Checked(b),
+        destinations: HList(t.Points(b), rows),
+    }
+
+    struct Resident(own: Rights, v: View, bias: Linear, t: Tables, rows: List<Case>) {
+        tables: t.Loaded(own, v, bias),
+        arms: HList(Case::Loaded(own, bias), rows),
+    }
+
+    fn Placed({ b: Build }, q: Input(b), bias: Linear, rows: List<Case>) → Sort {
+        ∀ r ∈ rows, r.key = q.a.err → q.literal() = r.arm.text.at(bias)
+    }
+
+    namespace Switch({ b: Build }, { l: Link }, { t: Tables }, { rows: List<Case> }, s: Switch(b, l, t, rows)) {
+        theorem resume(
+            { q: Input(b) }, { label: Source::Text },
+            k: Known(b, q, l.p, label),
+            fmt: Source::ErrName::Formatter, { bias: Linear },
+            sound: Rights::Sound(q.own), cpu: CPU::Supports(l.features, q.own),
+            ready: Resident(q.own, q.v, bias, t, rows),
+            placed: Placed(q, bias, rows),
+            { w: View },
+            state: t.Stop(b, q.v, bias, w),
+        ): Eventually(q.own, l.Agrees(q, label, fmt), w) {
+            have ⟨row, inside, number, name⟩ := lookup(s.cases, q.a.err, label, k.hit);
+            have at: t.find(b, b.key(q.v)) = Some(row.arm.place()) := {
+                rw(q.key, -number);
+                evidence(t.Points(b), rows, row, s.destinations, inside)
+            };
+            have cert := evidence(Case::Checked(b, l), rows, row, s.cases.checked, inside);
+            have in_memory := evidence(Case::Loaded(q.own, bias), rows, row, ready.arms, inside);
+            have located := placed(row, inside, number);
+            have ran := s.tables.follow(sound, ready.tables, at, state);
+            rw(-name) in k;
+            rw(-name);
+            Eventually::then(own := q.own, P := Landed(b, q.v, bias, row.arm.place()),
+                Q := l.Agrees(q, row.label, fmt), v := w, ran,
+                λ z dest => cert.execute(k, fmt, sound, cpu, in_memory, located, w := z, Landed::enter(a := row.arm, dest)))
+        }
+    }
+}

@@ -1,0 +1,49 @@
+// A switch table can feed a continuation other than an integer
+// return. Select a word by its actual in-memory index and carry its
+// read permission through the caller's stack write.
+export import self::selection;
+export import self::resident;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Image;
+
+namespace C::Object::Dispatch {
+    theorem indexed(own: Rights, m: Bytewise, words: List<u32>):
+        (base: Linear)
+            → (i: ℕ)
+            → (word: u32)
+            → words.get(i) = Some(word)
+            → Present(own, m, words, base)
+            → Load(own, m, base + bv(4 * i, 64), word)
+    {
+        match words {
+            [] => λ _ _ _ no _ => Option::none_ne_some(no),
+            [x, ..rest] with (ih) => λ base i word at data => match i generalizing (at) {
+                0 => {
+                    have same: x = word := Option::some_inj(at);
+                    rw(-same, BitVec::add_zero(base));
+                    data.fst
+                },
+                i + 1 => { rw(next_slot); ih(base + 4, i, word, at, data.snd) },
+            },
+        }
+    }
+
+    theorem Map::pushed(
+        { own: Rights }, { m: Bytewise }, { base: Linear }, { raw: List<Byte> },
+        present: Contains(own, m, base, raw),
+        sp, value: Linear,
+        apart: Range::mk(sp, 8).Apart(Range::mk(base, raw.len())),
+    ): Contains(own, m.write(8, sp, value), base, raw) {
+        λ i x at => {
+            have old := present(i, x, at);
+            have index := get_opt_inside(raw, i, x, at);
+            have here := Range::at(base, raw.len(), i, index);
+            have far: ¬Range::mk(sp, 8).Has(base + bv(i, 64)) := λ hit => apart(_, hit, here);
+            ⟨old.left, Bytewise::write_out(m, 8, sp, value, base + bv(i, 64),
+                Decide::bit_of_not(Nat::le_decide, far)).trans(old.right)⟩
+        }
+    }
+}

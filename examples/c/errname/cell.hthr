@@ -1,0 +1,77 @@
+// The table is read after pushing the spill. Read access and the
+// table bytes are given at entry, plus separation from that push.
+export import self::grid;
+import std::core::option;
+import std::data::list::list;
+import std::tactic::bv_decide;
+import x86::Thread::Operands;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Object::ErrName {
+    struct Grid::Loaded(own: Rights, v: View, bias: Linear, t: Grid) {
+        program: t.code.Loaded(own, bias),
+        held: Dispatch::Map::Contains(own, v.mem, t.data.at(bias), t.data.raw),
+        separate: Relay::slot(v.down()).Apart(Range::mk(t.data.at(bias), t.data.raw.len())),
+        lands: (x: u32) → Mem(x, t.words)
+            → (bias + (bv(t.data.pc, 64) + Bits::sext(64, x))).to_nat() < 2 ^ 47,
+    }
+
+    namespace Grid(t: Grid) {
+        fn base(w: View) → Linear { Act::moved(w.rip + bv(7, 64), bv(t.rel, 64)) }
+
+        fn cell(w: View) → Linear { t.base(w) + (w.gpr.rax << 2) }
+
+        fn dest(w: View) → Linear { Bits::sext(64, w.mem.word(32, 4, t.cell(w))) + t.base(w) }
+    }
+
+    namespace Grid::Checked({ b: Build }, { g: Group }, { t: Grid }, c: Checked(b, g, t)) {
+        theorem base({ w: View }, { bias: Linear }, at: w.rip = t.code.at(bias)): t.base(w) = t.data.at(bias) {
+            rw(Grid::base, -Follows::moved_sum);
+            t.code.relative(bias, w.rip, 7, t.rel, t.data.pc, at, c.address)
+        }
+
+        theorem loaded(
+            { own: Rights }, { v, w: View }, { bias: Linear },
+            ready: Loaded(own, v, bias, t),
+            stage: Staged(b, v, w),
+        ): Dispatch::Present(own, w.mem, t.words, t.data.at(bias)) {
+            have present := Dispatch::Map::pushed(ready.held, v.down(), b.spill(v), ready.separate);
+            rw(c.data) in present;
+            rw(stage.memory);
+            Dispatch::Map::resident(own, b.entry(v), t.words, t.data.at(bias), present)
+        }
+
+        theorem fetch(
+            { own: Rights }, { v, w: View }, { bias: Linear },
+            ready: Loaded(own, v, bias, t),
+            stage: Staged(b, v, w),
+            at: w.rip = t.code.at(bias),
+            index: w.gpr.rax = Bits::zext(64, b.index(g, b.key(v))),
+            { pos: Place },
+            chosen: t.select(b, g, b.key(v)) = Some(pos),
+        ):
+            own.Reads(Range::mk(t.cell(w), 4))
+                ∧ t.dest(w).to_nat() < 2 ^ 47
+                ∧ t.dest(w) = bias + pos.pc
+                ∧ pos.restore = b.restore(g)
+        {
+            have ⟨x, found, equal⟩ := t.selected(chosen);
+            let i := b.index(g, b.key(v));
+            have read := Dispatch::indexed(own, w.mem, t.words, t.data.at(bias), i.to_nat(), x, found,
+                c.loaded(ready, stage));
+            have addr: t.cell(w) = t.data.at(bias) + bv(4 * i.to_nat(), 64) := {
+                rw(Grid::cell, c.base(at), Dispatch::slot, index);
+                by bv_decide
+            };
+            have to: t.dest(w) = bias + (bv(t.data.pc, 64) + Bits::sext(64, x)) := {
+                rw(Grid::dest, addr, read.word_at, c.base(at), Fragment::at, BitVec::add_comm(Bits::sext(64, x), _));
+                by bv_decide
+            };
+            rw(-equal);
+            ⟨{ rw(addr); read.readable }, { rw(to); ready.lands(x, nth_mem(found)) }, to, Refl()⟩
+        }
+    }
+}

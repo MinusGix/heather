@@ -49,6 +49,7 @@ def confirm(report, items):
             measured = errname_arms.inspect(item, row, image)
             require(item.setdefault("paths", measured) == measured, "changed error-name interval")
             item["cases"] = errname_link.group(item, items[j]) + "::covered"
+            item["destinations"] = errname_link.group(item, items[j]) + "::destinations"
     require(not expected, "missing client")
     return sum(len(link.get("routes", [])) for link in report["links"])
 

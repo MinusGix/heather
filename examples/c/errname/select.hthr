@@ -1,0 +1,107 @@
+// The front of the machine function either reaches one of the
+// two checked loads, or branches directly. Out-of-range indices
+// have no table entry. Direct targets are relative to the entry.
+export import self::indirect;
+import std::core::option;
+import std::data::list::hlist;
+import std::data::list::mem;
+import x86::Thread::View::{ View };
+import x86::Thread::Shows;
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::ErrName {
+    namespace Build(b: Build) {
+        fn fallback → ℕ {
+            match b {
+                gcc => 0x58,
+                clang => 0xb2,
+                mingw => 0x60,
+                winclang => 0x425,
+            }
+        }
+
+        fn direct(key: u32) → ℕ {
+            match b {
+                gcc =>
+                    if key.eq_bit(0xfffff001) { 0x880 } else if key.eq_bit(0xfffff002) { 0x9c } else if key.eq_bit(0xfffff010) { 0x898 } else if key.eq_bit(0xfffff044) { 0x86c } else { b.fallback() },
+                clang =>
+                    if key.eq_bit(0xfffff001) { 0x92 } else if key.eq_bit(0xfffff002) { 0x86 } else if key.eq_bit(0xfffff010) { 0x7a } else if key.eq_bit(0xfffff044) { 0xa6 } else { b.fallback() },
+                _ => b.fallback(),
+            }
+        }
+    }
+
+    struct Tables {
+        pc: ℕ,
+        system: Grid,
+        resolver: Grid,
+    }
+
+    namespace Tables(t: Tables) {
+        fn spare(b: Build, k: u32) → Place { Place::mk(bv(t.pc + b.direct(k), 64), false) }
+
+        fn find(b: Build, k: u32) → Option<Place> {
+            if b.inside(Group::system, k) {
+                t.system.select(b, Group::system, k)
+            } else if b.inside(Group::resolver, k) {
+                t.resolver.select(b, Group::resolver, k)
+            } else {
+                Some(t.spare(b, k))
+            }
+        }
+
+        fn Points(b: Build, row: Case) → Sort { t.find(b, row.key) = Some(row.arm.place()) }
+
+        fn Stop(b: Build, v: View, bias: Linear, w: View) → Sort {
+            let k := b.key(v);
+            (b.inside(Group::system, k) = true ∧ Indexed(b, Group::system, v, t.system, bias, w))
+                ∨ (b.inside(Group::system, k) = false
+                    ∧ ((b.inside(Group::resolver, k) = true ∧ Indexed(b, Group::resolver, v, t.resolver, bias, w))
+                        ∨ (b.inside(Group::resolver, k) = false ∧ Landed(b, v, bias, t.spare(b, k), w))))
+        }
+    }
+
+    struct Tables::Checked(b: Build, t: Tables) {
+        first: t.system.Checked(b, Group::system),
+        second: t.resolver.Checked(b, Group::resolver),
+    }
+
+    struct Tables::Loaded(t: Tables, own: Rights, v: View, bias: Linear) {
+        first: Grid::Loaded(own, v, bias, t.system),
+        second: Grid::Loaded(own, v, bias, t.resolver),
+    }
+
+    theorem Tables::Checked::follow(
+        { b: Build }, { t: Tables },
+        tables: Checked(b, t),
+        { own: Rights }, { v, w: View }, { bias: Linear },
+        sound: Rights::Sound(own),
+        ready: t.Loaded(own, v, bias),
+        { pos: Place },
+        chosen: t.find(b, b.key(v)) = Some(pos),
+        reached: t.Stop(b, v, bias, w),
+    ): Eventually(own, Landed(b, v, bias, pos), w) {
+        rw(Tables::find) in chosen;
+        match reached {
+            Inl(system_gate) => {
+                rw(system_gate.left) in chosen;
+                tables.first.run(sound, ready.first, pos := pos, chosen, system_gate.right)
+            },
+            Inr(past_first) => {
+                rw(past_first.left) in chosen;
+                match past_first.right {
+                    Inl(second_gate) => {
+                        rw(second_gate.left) in chosen;
+                        tables.second.run(sound, ready.second, pos := pos, chosen, second_gate.right)
+                    },
+                    Inr(direct_arm) => {
+                        rw(direct_arm.left) in chosen;
+                        have target: t.spare(b, b.key(v)) = pos := Option::some_inj(chosen);
+                        rw(-target);
+                        Eventually::now(w, direct_arm.right)
+                    },
+                }
+            },
+        }
+    }
+}

@@ -1,0 +1,111 @@
+// There are two signed displacement tables per build. A row holds
+// a 32-bit offset from the table, not an address relative to the row.
+// The arm descriptor also says where the capacity is live on entry.
+export import self::case;
+export import examples::c::dispatch::indexed;
+import std::core::option;
+import std::data::list::list;
+import std::tactic::ground;
+import x86::State::Regs;
+import x86::Thread::View::{ View };
+
+namespace C::Object::ErrName {
+    inductive Group {
+        system,
+        resolver,
+    }
+
+    namespace Build(b: Build) {
+        fn shift(g: Group) → u32 {
+            match g {
+                system => match b.abi() {
+                    sysv => 125,
+                    windows => 4095,
+                },
+                resolver => 3014,
+            }
+        }
+
+        fn width(g: Group) → ℕ {
+            match g {
+                system => match b.abi() {
+                    sysv => 125,
+                    windows => 74,
+                },
+                resolver => 15,
+            }
+        }
+
+        fn index(g: Group, key: u32) → u32 { key + b.shift(g) }
+
+        fn inside(g: Group, key: u32) → Bool { b.index(g, key).unsigned_lt_bit(bv(b.width(g), 32)) }
+
+        fn restore(g: Group) → Bool {
+            match b {
+                gcc => true,
+                mingw => match g {
+                    system => false,
+                    resolver => true,
+                },
+                _ => false,
+            }
+        }
+    }
+
+    struct Place {
+        pc: Linear,
+        restore: Bool,
+    }
+
+    fn Arm::place(a: Arm) → Place { Place::mk(bv(a.code.pc, 64), a.restore) }
+
+    struct Grid {
+        code: Fragment,
+        rel: ℕ,
+        data: Fragment,
+        words: List<u32>,
+    }
+
+    namespace Grid(t: Grid) {
+        fn place(b: Build, g: Group, word: u32) → Place {
+            Place::mk(bv(t.data.pc, 64) + Bits::sext(64, word), b.restore(g))
+        }
+
+        fn select(b: Build, g: Group, key: u32) → Option<Place> {
+            t.words.get(b.index(g, key).to_nat()).map(t.place(b, g))
+        }
+
+        theorem selected(
+            { b: Build }, { g: Group }, { key: u32 }, { found: Place },
+            sel: t.select(b, g, key) = Some(found),
+        ): ∃ x: u32, t.words.get(b.index(g, key).to_nat()) = Some(x) ∧ t.place(b, g, x) = found {
+            rw(select) in sel;
+            match hit: t.words.get(b.index(g, key).to_nat()) {
+                None => by ground(sel, hit),
+                Some(x) => ⟨x, Refl(), by ground(sel, hit)⟩,
+            }
+        }
+    }
+
+    fn indirect(b: Build, rel: ℕ) → Code {
+        let jmp := Object::Frame::line(b"\xff\xe0").get(Triv);
+        match b {
+            gcc => [address(0x15, Gpr::rdx, rel),
+                Object::Frame::line(b"\x48\x63\x04\x82").get(Triv),
+                Object::Frame::line(b"\x48\x01\xd0").get(Triv), jmp],
+            clang => [address(0x35, Gpr::rsi, rel),
+                Object::Frame::line(b"\x48\x63\x04\x86").get(Triv),
+                Object::Frame::line(b"\x48\x01\xf0").get(Triv), jmp],
+            _ => [address(0x0d, Gpr::rcx, rel),
+                Object::Frame::line(b"\x48\x63\x04\x81").get(Triv),
+                Object::Frame::line(b"\x48\x01\xc8").get(Triv), jmp],
+        }
+    }
+
+    struct Grid::Checked(b: Build, g: Group, t: Grid) {
+        machine: t.code.Checked(indirect(b, t.rel)),
+        address: bv(t.code.pc + (7 + t.rel), 64) = bv(t.data.pc, 64),
+        count: t.words.len() = b.width(g),
+        data: t.data.raw = Dispatch::Map::bytes(t.words),
+    }
+}

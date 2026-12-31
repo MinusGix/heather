@@ -1,0 +1,51 @@
+// The registers for the default formatting call stay live through
+// the table load. The capacity for a named case can be in a different
+// register. Keep both facts without presuming which arm will run.
+export import self::cell;
+import x86::Thread::Act;
+import x86::Thread::View::{ View };
+
+namespace C::Object::ErrName {
+    fn Build::error(b: Build, w: View) → u32 {
+        match b {
+            gcc => Act::low(Size::b32, w.gpr.rdi),
+            clang => Act::low(Size::b32, w.gpr.rcx),
+            _ => Act::low(Size::b32, w.gpr.r9),
+        }
+    }
+
+    fn Build::limit(b: Build, w: View) → u64 {
+        match b {
+            gcc => w.gpr.rsi,
+            clang => w.gpr.rdx,
+            mingw => w.gpr.rdx,
+            winclang => w.gpr.r8,
+        }
+    }
+
+    struct Context(b: Build, v, w: View) {
+        staged: Staged(b, v, w),
+        error: b.error(w) = b.key(v),
+        limit: b.limit(w) = b.size(v),
+    }
+
+    struct Landed(b: Build, v: View, bias: Linear, pos: Place, w: View) {
+        state: Context(b, v, w),
+        pc: w.rip = bias + pos.pc,
+        size: count(b, pos.restore, w) = b.size(v),
+    }
+
+    theorem Landed::enter(
+        { b: Build }, { v: View }, { bias: Linear }, { a: Arm }, { w: View },
+        r: Landed(b, v, bias, a.place(), w),
+    ): Entered(b, v, a, bias, w) {
+        ⟨r.state.staged, r.pc, r.size⟩
+    }
+
+    struct Indexed(b: Build, g: Group, v: View, t: Grid, bias: Linear, w: View) {
+        state: Context(b, v, w),
+        pc: w.rip = t.code.at(bias),
+        index: w.gpr.rax = Bits::zext(64, b.index(g, b.key(v))),
+        size: count(b, b.restore(g), w) = b.size(v),
+    }
+}
