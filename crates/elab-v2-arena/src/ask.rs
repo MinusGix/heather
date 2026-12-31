@@ -308,7 +308,7 @@ impl Arena {
                 continue;
             };
             let t = self.questions.only(t);
-            if alone { self.sent.insert(x, t.clone()); }
+            if alone && !t.has_univ_params() { self.sent.insert(x, t.clone()); }
             sent.insert((x, depth), t);
         }
         Ok(Some(sent[&(self.solved(root), 0)].clone()))

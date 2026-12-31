@@ -323,20 +323,51 @@ impl Ground<'_, '_, '_> {
             if self.less.is_empty() { self.hopeless.insert(key); }
             return Ok(None)
         }
-        let mut ctx = vec![(None, nat); atoms.len()];
+        let mut ctx_tys = vec![nat; atoms.len()];
         for (i, f) in facts.iter().enumerate() {
             let t = self.abstracted(f.prop, &atoms)?;
-            ctx.push((None, self.el.a.shift(t, i as u32)?));
+            ctx_tys.push(self.el.a.shift(t, i as u32)?);
         }
         let target = self.abstracted(goal, &atoms)?;
         let target = self.el.a.shift(target, facts.len() as u32)?;
         // Another variable inside an atom's neighbour would be out of scope.
-        for &(_, t) in &ctx { if self.is_open(t)? { return Ok(None) } }
+        for &t in &ctx_tys { if self.is_open(t)? { return Ok(None) } }
         if self.is_open(target)? { return Ok(None) }
-        let old = std::mem::replace(self.el.ctx, ctx);
-        let proof = self.el.kernel_term(target).and_then(|t| self.el.omega_unchecked(&t))
-            .and_then(|p| self.el.a.proof(self.el.module, &p, &mut Default::default(), self.d));
-        *self.el.ctx = old;
+        let proof = {
+            let module = self.el.module;
+            let Some(laws) = module.tactics.as_ref().and_then(|s| s.omega.as_ref()) else {
+                module.asked.set(true);
+                return Err(err("omega needs Nat arithmetic"));
+            };
+            let mark = self.el.a.mark();
+            match heather_k1_omega::prove_large_in(self.el.a, laws, &ctx_tys, target, GAS) {
+                Ok(proof) => Ok(proof),
+                Err(OmegaError::Unsupported) => {
+                    self.el.a.rollback(mark);
+                    let ctx = ctx_tys.into_iter().map(|t| (None, t)).collect();
+                    let old = std::mem::replace(self.el.ctx, ctx);
+                    let res = self.el.kernel_term(target).and_then(|t| self.el.omega_unchecked(&t));
+                    *self.el.ctx = old;
+                    res
+                }
+                Err(OmegaError::Fuel) => {
+                    self.el.a.rollback(mark);
+                    Err(Error::kernel(k::Error::Fuel, "omega: exhausted fuel or structural limit"))
+                }
+                Err(OmegaError::Overflow) => {
+                    self.el.a.rollback(mark);
+                    Err(Error::kernel(k::Error::Overflow, "omega: arithmetic overflow"))
+                }
+                Err(OmegaError::Kernel(e)) => {
+                    self.el.a.rollback(mark);
+                    Err(e.into())
+                }
+                Err(OmegaError::Unproved(_) | OmegaError::Nonlinear) => {
+                    self.el.a.rollback(mark);
+                    Err(err("omega: unproved"))
+                }
+            }
+        };
         let proof = match proof {
             Ok(proof) => proof,
             Err(e) if e.is_resource_error() || e.wants_more() => return Err(e),

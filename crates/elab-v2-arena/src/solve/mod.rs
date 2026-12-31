@@ -64,7 +64,7 @@ macro_rules! nodes {
                 for y in node.children() { self.kernel_expr(y, memo, depth + 1)?; }
                 let t = self.kernel_node(node, |y, _| memo[&y].clone())?;
                 let t = self.questions.only(t);
-                if alone { self.sent.insert(x, t.clone()); }
+                if alone && !t.has_univ_params() { self.sent.insert(x, t.clone()); }
                 memo.insert(x, t.clone());
                 Ok(t)
             }
@@ -172,7 +172,7 @@ macro_rules! nodes {
                             Err(_) => return Ok(None),
                         };
                         let t = self.questions.only(t);
-                        if alone { self.sent.insert(cur, t.clone()); }
+                        if alone && !t.has_univ_params() { self.sent.insert(cur, t.clone()); }
                         sent.insert(cur, t);
                     } else {
                         visited += 1;

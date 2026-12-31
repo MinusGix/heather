@@ -258,6 +258,19 @@ impl Arena {
         }
         self.walk(x, 0, 0, Op::Shift(n))
     }
+    pub(crate) fn shift_at(&mut self, x: ExprId, by: u32, cut: u32) -> Result<ExprId> {
+        if by == 0 || self.about[x.index()].loose <= cut {
+            return Ok(x);
+        }
+        self.walk(x, cut, 0, Op::Shift(by))
+    }
+    pub(crate) fn replace_at(&mut self, x: ExprId, args: &[ExprId], cut: u32) -> Result<ExprId> {
+        if args.is_empty() || self.about[x.index()].loose <= cut {
+            return Ok(x);
+        }
+        self.rewritten.start();
+        self.walk(x, cut, 0, Op::Apply(args))
+    }
     // Parameter domains are open over exactly the preceding telescope.
     pub fn instantiate_domain(&mut self, dom: ExprId, args: &[ExprId]) -> Result<ExprId> {
         self.rewrite(dom, 0, Op::Prefix(args))
