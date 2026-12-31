@@ -1,0 +1,52 @@
+// Inputs for Identifier, IdentifierReference, BindingIdentifier and
+// LabelIdentifier. The module goal is independent of the grammar flags.
+// Strictness can also come from a class, a directive or an enclosing body.
+import self::identifiers;
+import self::strict_code;
+
+namespace IdentifierUse {
+    inductive Role {
+        Reference,
+        Binding,
+        Label,
+    }
+
+    inductive Route {
+        Ordinary,
+        LiteralYield,
+        LiteralAwait,
+    }
+
+    struct Context {
+        strict: Bool,
+        module_goal: Bool,
+        yield_flag: Bool,
+        await_flag: Bool,
+    }
+
+    fn script(code: Strict::Code, y, a: Bool) → Context { ⟨Strict::mode(code), false, y, a⟩ }
+
+    fn in_module(y, a: Bool) → Context { ⟨Strict::mode(Strict::Code::ModuleCode), true, y, a⟩ }
+
+    struct Facts {
+        is_yield: Bool,
+        is_await: Bool,
+        reserved: Bool,
+        strict: Bool,
+        restricted: Bool,
+    }
+
+    fn codes(xs: List<CodeUnit>) → List<ℕ> { xs.map(λ u => u.value) }
+
+    fn same(cs: List<ℕ>, word: String) → Bool { cs == word.chars.map(λ c => c.code) }
+
+    fn listed(cs: List<ℕ>, words: List<String>) → Bool { words.any(λ w => same(cs, w)) }
+
+    fn binds(role: Role) → Bool {
+        match role {
+            Reference => false,
+            Binding => true,
+            Label => false,
+        }
+    }
+}

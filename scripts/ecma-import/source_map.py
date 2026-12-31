@@ -14,6 +14,8 @@ import digit_schema
 import digit_model
 import identifier_characters
 import identifier_checks
+import reserved_schema
+import reserved_model
 import strict_schema
 import strict_model
 import asi_schema
@@ -55,6 +57,10 @@ def stats(rules):
         "suppressed": sum("no_user_code" in site for site in calls),
         "from_assertions": sum("assertions" in a for a in narrowed),
     }
+
+
+def word_tests(rules):
+    return json.loads(json.dumps(asdict(rules)))
 
 
 def character_tests(rules):
@@ -167,6 +173,13 @@ def build(snapshot, declarations, algorithms, corrections, generated, snippets):
     ]}
     grammars = {key: grammar_rows(schema, model, updated, snapshot, interface_index[table], generated)
                 for key, table, schema, model in SDOS}
+    _, lines, tests = reserved_schema.source(snapshot)
+    if tests != reserved_model.shared(updated):
+        raise ValueError("changed identifier restrictions")
+    restrictions = {"origins": interface_index["identifier_restrictions"], "local": lines,
+                    "predicates": word_tests(tests),
+                    "definitions": {n: coordinates(reserved_model.OUTPUT, block, generated)
+                                    for n, block in reserved_model.definitions(tests).items()}}
     _, positions, checks = identifier_characters.source(snapshot)
     if checks != identifier_checks.shared(updated):
         raise ValueError("changed identifier character rules")
@@ -197,6 +210,7 @@ def build(snapshot, declarations, algorithms, corrections, generated, snippets):
         })
     return {"revision": REVISION, "source": SNAPSHOT.name, "stats": stats(rules), "elements": elements,
             **grammars, "digits": digits, "identifier_characters": characters,
+            "identifier_restrictions": restrictions,
             "strictness": strictness, "semicolons": semicolons, "early_errors": early,
             "interfaces": {k: asdict(v) for k, v in sorted(interfaces.items())}, "rules": rules}
 
@@ -216,6 +230,11 @@ def verify_upstream(index, source):
                     or row["index"] != alt.index or row["sub"] != alt.sub or row["rhs"] != alt.rhs
                     or row["methods"] != methods or row.get("lhs") != getattr(alt, "lhs", None)):
                 raise ValueError(f"wrong upstream {key} alternative: {alt}")
+    if "identifier_restrictions" in index:
+        _, origins, rules = reserved_schema.source(source)
+        info = index["identifier_restrictions"]
+        if info["origins"] != origins or info["predicates"] != word_tests(rules):
+            raise ValueError("wrong identifier restriction locations or predicates")
     if "identifier_characters" in index:
         _, origins, checks = identifier_characters.source(source)
         chars = index["identifier_characters"]

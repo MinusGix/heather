@@ -47,6 +47,7 @@ import bound_model
 import identifier_model
 import digit_model
 import identifier_checks
+import reserved_model
 import strict_schema
 import strict_model
 import asi_model
@@ -789,6 +790,10 @@ def generate(algorithms, corrections=CORRECTIONS):
         if family:
             generated[model.OUTPUT] = (notice + f"import self::{model.RULES.stem};\n\n"
                                        + model.dispatch(family) + "\n")
+    if any(a.restrictions is not None for a in updated):
+        tests = reserved_model.shared(updated)
+        generated[reserved_model.OUTPUT] = (notice + "import self::reserved_inputs;\n\n"
+                                            + reserved_model.functions(tests) + "\n")
     if any(a.characters for a in updated):
         chars = identifier_checks.shared(updated)
         generated[identifier_checks.OUTPUT] = (notice + "import self::identifiers;\nimport self::identifier_unicode;\n\n"
@@ -837,8 +842,13 @@ def snippets(algorithm, original):
 
 
 def explain(name, algorithms, corrections, generated):
-    if name in ("IdentifierCharacters", "DigitValues", "ParameterEarlyErrors", "AutomaticSemicolonInsertion"):
-        if name == "IdentifierCharacters":
+    if name in ("IdentifierRestrictions", "IdentifierCharacters", "DigitValues", "ParameterEarlyErrors",
+                "AutomaticSemicolonInsertion"):
+        if name == "IdentifierRestrictions":
+            body = reserved_model.functions(reserved_model.shared(algorithms))
+            path = reserved_model.OUTPUT
+            label = "ReservedWord and identifier early errors"
+        elif name == "IdentifierCharacters":
             body = identifier_checks.functions(identifier_checks.shared(algorithms))
             path = identifier_checks.OUTPUT
             label = "Identifier characters and escape early errors"

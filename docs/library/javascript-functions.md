@@ -365,9 +365,63 @@ the same wrong digit. A test deliberately changes a glyph code,
 another permutes two places in a fixed escape and a third removes
 the character check. Each change breaks a client proof.
 
-This is a reader for a single name. The surrounding tokenizer,
-grammar context, reserved words and the `SV` of a string literal
-used as an export name remain separate.
+## Can escapes hide a reserved word?
+
+`IdentifierName` accepts both `if` and `\u{69}f`. Both are legal
+after the dot in a member access. Neither can be a variable name.
+The two failures have different causes.
+
+| Source spelling | Grammar in a non-strict script without `Yield` or `Await` | After early errors |
+|---|---|---|
+| `if` | Excluded by `ReservedWord` | Rejected |
+| `\u{69}f` | `Identifier` | Rejected by its decoded value |
+| `yield` | Literal `yield` alternative | Accepted |
+| `yi\u{65}ld` | `Identifier` | Accepted |
+
+```sh
+scripts/ecma-import/translate.py --show IdentifierRestrictions
+scripts/capped target/release/heather check examples/javascript/reserved_examples.hthr
+```
+
+[`syntax`](../../examples/javascript/identifier_restrictions.hthr)
+chooses a grammar alternative, then `early` checks it. For instance,
+the `Yield` flag removes the literal `yield` alternative from the
+grammar of references and labels. It leaves that alternative in the
+grammar of bindings, which reject it with an early error. This
+distinction matters for semicolon insertion. The [source reader](../../examples/javascript/reserved_source.hthr)
+uses exact source equality to decide whether a spelling is literal.
+`unescaped` proves that test equivalent to having only literal pieces.
+
+[`combined`](../../examples/javascript/reserved_routes.hthr) proves
+the final answer depends only on the context, role and decoded string.
+[`string_value`](../../examples/javascript/reserved_values.hthr) proves
+that whichever alternative succeeds, its own `StringValue` operation
+returns that string. In particular [`replace_escapes`](../../examples/javascript/reserved_source.hthr)
+permits erasing every escape in the source without changing the result
+of `IdentifierUse::read`. It also preserves rejection. These theorems
+concern one whole name. Replacing text in an arbitrary program could
+change token boundaries or the surrounding parse.
+
+[`labels` and `binding_iff`](../../examples/javascript/reserved_roles.hthr)
+identify the difference between the three roles. A label and a
+reference agree. A binding must additionally avoid `eval` and
+`arguments` in strict code. For example, the module goal rules out
+`await` independently of the `Await` flag. Strict code on its own
+rules out `yield` and still permits `await` with that flag clear
+in a script.
+
+In [`function f(yield, ...yi\u{65}ld) {}`](../../examples/javascript/reserved_examples.hthr)
+both names are legal in the non-strict context. They take different
+grammar alternatives and have the same `BoundNames` entry. The
+[collision theorem](../../examples/javascript/reserved_binding.hthr)
+checks both names in that context and locates the duplicate caught
+by the proposed parameter check.
+
+The caller supplies the grammar flags, goal and enclosing code.
+Enclosing productions can impose further constraints, such as the
+ban on `let` in the bound names of a lexical declaration. The
+surrounding tokenizer and the `SV` of a string literal used as an
+export name are also separate.
 
 ## Comparing parameter checks with engines
 

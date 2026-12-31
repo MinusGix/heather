@@ -1,0 +1,60 @@
+// Scope: one name and its grammatical use. These examples require
+// neither a function body nor an expression evaluator.
+import self::reserved_binding;
+
+namespace IdentifierUse {
+    fn strict_code → Context { script(Strict::Code::ClassCode, false, false) }
+
+    fn path(c: Context, r: Role, text: String) → Option<Route> {
+        let raw := IdentifierText::input(text);
+        IdentifierText::parse(raw).bind(λ t => choose(c, r, raw, t))
+    }
+
+    theorem literal: path(ordinary, Reference, "yield") = Some(LiteralYield) { Refl() }
+
+    theorem escaped_yield: path(ordinary, Reference, "yi\\u{65}ld") = Some(Ordinary) { Refl() }
+
+    theorem strict_yield: path(strict_code, Reference, "yi\\u{65}ld") = None { Refl() }
+
+    theorem in_generator: path(⟨false, false, true, false⟩, Binding, "yield") = None { Refl() }
+
+    theorem strict_await: path(strict_code, Label, "await") = Some(LiteralAwait) { Refl() }
+
+    theorem module_await: path(in_module(false, false), Binding, "a\\u{77}ait") = None { Refl() }
+
+    theorem escaped_if: path(ordinary, Reference, "\\u{69}f") = None { Refl() }
+
+    theorem strict_ref: path(strict_code, Reference, "eval") = Some(Ordinary) { Refl() }
+
+    theorem strict_bind: path(strict_code, Binding, "ev\\u{61}l") = None { Refl() }
+
+    theorem strict_let: path(strict_code, Label, "let") = None { Refl() }
+
+    theorem ordinary_async: path(ordinary, Binding, "async") = Some(Ordinary) { Refl() }
+
+    // function f(yield, ...yi\u{65}ld) {}
+    fn spelling_of_yield(e: Identifiers::IdentifierPart) → Identifiers::IdentifierName {
+        let y := Identifiers::IdentifierName::Begin(Initial(Identifiers::code(121)));
+        let yi := Identifiers::IdentifierName::Extend(y, Continuation(Identifiers::code(105)));
+        Extend(Extend(Extend(yi, e), Continuation(Identifiers::code(108))), Continuation(Identifiers::code(100)))
+    }
+
+    fn first → Bound(ordinary, "yield") {
+        let t := spelling_of_yield(Continuation(Identifiers::code(101)));
+        ⟨IdentifierText::checked("yield", t, Refl()), LiteralYield, Refl()⟩
+    }
+
+    fn second → Bound(ordinary, "yi\\u{65}ld") {
+        let t := spelling_of_yield(PartEscape(Braced(Identifiers::code(101))));
+        ⟨IdentifierText::checked("yi\\u{65}ld", t, Refl()), Ordinary, Refl()⟩
+    }
+
+    theorem branches: first.route = LiteralYield ∧ second.route = Ordinary { ⟨Refl(), Refl()⟩ }
+
+    theorem duplicate:
+        Parsed::current(Identifiers::rest(project(first), project(second)), GlobalCode([])) = false
+            ∧ Parsed::amended(Identifiers::rest(project(first), project(second)), GlobalCode([]))
+    {
+        collision(first, second).mpr(Refl())
+    }
+}

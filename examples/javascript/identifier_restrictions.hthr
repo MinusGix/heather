@@ -1,0 +1,121 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::reserved_inputs;
+
+namespace IdentifierUse {
+    fn reserved(cs: List<ℕ>) → Bool {
+        listed(cs, [
+            "await",
+            "break",
+            "case",
+            "catch",
+            "class",
+            "const",
+            "continue",
+            "debugger",
+            "default",
+            "delete",
+            "do",
+            "else",
+            "enum",
+            "export",
+            "extends",
+            "false",
+            "finally",
+            "for",
+            "function",
+            "if",
+            "import",
+            "in",
+            "instanceof",
+            "new",
+            "null",
+            "return",
+            "super",
+            "switch",
+            "this",
+            "throw",
+            "true",
+            "try",
+            "typeof",
+            "var",
+            "void",
+            "while",
+            "with",
+            "yield",
+        ])
+    }
+
+    fn strict_words(cs: List<ℕ>) → Bool {
+        listed(cs, [
+            "implements",
+            "interface",
+            "let",
+            "package",
+            "private",
+            "protected",
+            "public",
+            "static",
+            "yield",
+        ])
+    }
+
+    fn restricted(cs: List<ℕ>) → Bool {
+        listed(cs, ["arguments", "eval"])
+    }
+
+    fn facts(cs: List<ℕ>) → Facts {
+        ⟨same(cs, "yield"), same(cs, "await"), reserved(cs), strict_words(cs), restricted(cs)⟩
+    }
+
+    fn yield_guard(c: Context, r: Role) → Bool {
+        match r {
+            Reference => ! c.yield_flag,
+            Binding => true,
+            Label => ! c.yield_flag,
+        }
+    }
+
+    fn await_guard(c: Context, r: Role) → Bool {
+        match r {
+            Reference => ! c.await_flag,
+            Binding => true,
+            Label => ! c.await_flag,
+        }
+    }
+
+    fn syntax(c: Context, r: Role, plain: Bool, f: Facts) → Option<Route> {
+        if plain && f.reserved {
+            if f.is_yield && yield_guard(c, r) {
+                Some(LiteralYield)
+            } else if f.is_await && await_guard(c, r) {
+                Some(LiteralAwait)
+            } else {
+                None
+            }
+        } else {
+            Some(Ordinary)
+        }
+    }
+
+    fn identifier_error(c: Context, f: Facts) → Bool {
+        c.strict && f.strict
+                || c.module_goal && f.is_await
+            || f.reserved && ! f.is_yield && ! f.is_await
+    }
+
+    fn name_error(c: Context, r: Role, f: Facts) → Bool {
+        identifier_error(c, f)
+                    || binds(r) && c.strict && f.restricted
+                || c.yield_flag && f.is_yield
+            || c.await_flag && f.is_await
+    }
+
+    fn early(c: Context, r: Role, f: Facts, route: Route) → Bool {
+        match route {
+            Ordinary => name_error(c, r, f),
+            LiteralYield => c.strict || binds(r) && c.yield_flag,
+            LiteralAwait => c.module_goal || binds(r) && c.await_flag,
+        }
+    }
+}

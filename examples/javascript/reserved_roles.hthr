@@ -1,0 +1,57 @@
+// The three roles coincide except for bindings of eval or arguments
+// in strict code. Other enclosing productions can impose more rules.
+import self::reserved_source;
+
+namespace IdentifierUse {
+    theorem reference_error(c: Context, f: Facts):
+        name_error(c, Reference, f)
+        = (identifier_error(c, f) || c.yield_flag && f.is_yield || c.await_flag && f.is_await)
+    {
+        by ground(name_error, binds)
+    }
+
+    theorem role_errors(c: Context, f: Facts):
+        name_error(c, Label, f) = name_error(c, Reference, f)
+            ∧ name_error(c, Binding, f) = (name_error(c, Reference, f) || c.strict && f.restricted)
+    {
+        ⟨Refl(), by ground(name_error, binds)⟩
+    }
+
+    theorem for_binding(c: Context, xs: List<CodeUnit>):
+        allowed(c, Binding, xs) = (allowed(c, Reference, xs) && ! (c.strict && restricted(codes(xs))))
+    {
+        rw(allowed, role_errors(c, facts(codes(xs))).right);
+        have law: ∀ x, y: Bool, (! (x || y)) = (! x && ! y) := by ground;
+        law(name_error(c, Reference, facts(codes(xs))), c.strict && restricted(codes(xs)))
+    }
+
+    theorem labels(c: Context, raw: List<JSCodePoint>): read(c, Label, raw) = read(c, Reference, raw) {
+        rw(decoded, decoded(c, Reference, raw));
+        Refl()
+    }
+
+    priv theorem permitted(ok, strict, bad: Bool): (ok && ! (strict && bad): Bool) ↔ ok ∧ ¬(strict ∧ bad) {
+        by ground
+    }
+
+    theorem binding_iff(c: Context, raw: List<JSCodePoint>, xs: List<CodeUnit>):
+        read(c, Binding, raw) = Some(xs) ↔ read(c, Reference, raw) = Some(xs) ∧ ¬(c.strict ∧ restricted(codes(xs)))
+    {
+        ⟨
+            λ hit => {
+                let ⟨t, legal, eq, ok⟩ := exact(c, Binding, raw, xs).mp(hit);
+                rw(for_binding) in ok;
+                have pair := permitted(allowed(c, Reference, xs), c.strict, restricted(codes(xs))).mp(ok);
+                ⟨exact(c, Reference, raw, xs).mpr(⟨t, legal, eq, pair.left⟩), pair.right⟩
+            },
+            λ h => {
+                let ⟨hit, safe⟩ := h;
+                let ⟨t, legal, eq, ok⟩ := exact(c, Reference, raw, xs).mp(hit);
+                exact(c, Binding, raw, xs).mpr(⟨t, legal, eq, {
+                    rw(for_binding);
+                    permitted(allowed(c, Reference, xs), c.strict, restricted(codes(xs))).mpr(⟨ok, safe⟩)
+                }⟩)
+            },
+        ⟩
+    }
+}

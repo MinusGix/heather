@@ -1,0 +1,79 @@
+// Use the actual SDO branches for the two literal tokens. An escaped
+// spelling always arrives through Identifier, including an escape in
+// a keyword that is allowed by this context.
+import self::reserved_routes;
+import self::identifier_binding;
+
+namespace IdentifierUse {
+    fn tree(t: Identifiers::IdentifierName, route: Route) → Identifiers::BindingIdentifier {
+        match route {
+            Ordinary => BindId(AsIdentifier(t)),
+            LiteralYield => YieldBinding,
+            LiteralAwait => AwaitBinding,
+        }
+    }
+
+    fn string(r: Role, b: Identifiers::BindingIdentifier) → List<CodeUnit> {
+        match r {
+            Reference => Identifiers::reference(Identifiers::as_reference(b)),
+            Binding => Identifiers::binding(b),
+            Label => Identifiers::label(Identifiers::as_label(b)),
+        }
+    }
+
+    theorem binding_value(r: Role, b: Identifiers::BindingIdentifier): string(r, b) = Identifiers::binding(b) {
+        match r {
+            Reference => Identifiers::shared(b).left,
+            Binding => Refl(),
+            Label => Identifiers::shared(b).right,
+        }
+    }
+
+    theorem compared(xs, ys: List<CodeUnit>, h: codes(xs) = codes(ys)): xs = ys {
+        @List::map_injective(CodeUnit, ℕ, λ u => u.value, project_inj(λ n => n < 2 ^ 16), xs, ys, h)
+    }
+
+    theorem selected(
+        c: Context, r: Role, p: Bool, f: Facts, route: Route,
+        ok: checked(c, r, p, f) = Some(route),
+    ): syntax(c, r, p, f) = Some(route) ∧ early(c, r, f, route) = false {
+        match step: syntax(c, r, p, f) {
+            None => by ground(checked),
+            Some(a) => by ground(checked),
+        }
+    }
+
+    priv theorem yield_tag(
+        c: Context, r: Role, p: Bool, f: Facts,
+        h: syntax(c, r, p, f) = Some(LiteralYield),
+    ): f.is_yield {
+        by ground(syntax)
+    }
+
+    priv theorem await_tag(
+        c: Context, r: Role, p: Bool, f: Facts,
+        h: syntax(c, r, p, f) = Some(LiteralAwait),
+    ): f.is_await {
+        by ground(syntax)
+    }
+
+    theorem string_value(
+        c: Context, r: Role, p: Bool, t: Identifiers::IdentifierName, route: Route,
+        ok: checked(c, r, p, facts(codes(Identifiers::units(t)))) = Some(route),
+    ): string(r, tree(t, route)) = Identifiers::units(t) {
+        let cs := codes(Identifiers::units(t));
+        have good := selected(c, r, p, facts(cs), route, ok).left;
+        rw(binding_value);
+        match route generalizing (good) {
+            Ordinary => Refl(),
+            LiteralYield => {
+                have test: same(cs, "yield") := yield_tag(c, r, p, facts(cs), good);
+                compared(Identifiers::reference_1, Identifiers::units(t), equal(cs, "yield").mp(test).symm)
+            },
+            LiteralAwait => {
+                have test: same(cs, "await") := await_tag(c, r, p, facts(cs), good);
+                compared(Identifiers::reference_2, Identifiers::units(t), equal(cs, "await").mp(test).symm)
+            },
+        }
+    }
+}

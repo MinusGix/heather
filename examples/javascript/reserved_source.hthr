@@ -1,0 +1,121 @@
+// An exact terminal comparison is needed for syntax. The two early
+// error stages inspect the decoded StringValue instead.
+import self::reserved_values;
+import self::identifier_literal;
+import self::directive_exact;
+
+namespace IdentifierUse {
+    fn plain(raw: List<JSCodePoint>, t: Identifiers::IdentifierName) → Bool {
+        Strict::codes(raw) == Strict::codes(Identifiers::points(t))
+    }
+
+    theorem spelling(
+        raw: List<JSCodePoint>, t: Identifiers::IdentifierName,
+    ): plain(raw, t) ↔ raw = Identifiers::points(t) {
+        Strict::same(raw, Identifiers::points(t))
+    }
+
+    theorem unescaped(
+        raw: List<JSCodePoint>, ts: List<IdentifierText::Piece>, t: Identifiers::IdentifierName,
+        h: IdentifierText::parse(raw) = Some(t),
+        scanned: IdentifierText::pieces(raw) = Some(ts),
+    ): plain(raw, t) ↔ ts = Identifiers::points(t).map(IdentifierText::direct) {
+        let cs := Identifiers::points(t);
+        have valid := IdentifierText::valid(raw, t, h);
+        rw(Identifiers::checked) in valid;
+        let ⟨ok, eq⟩ := IdentifierText::round_trip(raw, ts, scanned);
+        have back := IdentifierText::bare(cs);
+        ⟨
+            λ a => IdentifierText::unique(ts, cs.map(IdentifierText::direct), ok,
+                IdentifierText::direct_ok(cs, valid), eq.trans(spelling(raw, t).mp(a).trans(back.symm))),
+            λ b => spelling(raw, t).mpr(eq.symm.trans(cong_fn(IdentifierText::spell, b).trans(back))),
+        ⟩
+    }
+
+    fn choose(c: Context, r: Role, raw: List<JSCodePoint>, t: Identifiers::IdentifierName) → Option<Route> {
+        checked(c, r, plain(raw, t), facts(codes(Identifiers::units(t))))
+    }
+
+    fn interpret(c: Context, r: Role, raw: List<JSCodePoint>, t: Identifiers::IdentifierName) → Option<List<CodeUnit>> {
+        choose(c, r, raw, t).map(λ route => string(r, tree(t, route)))
+    }
+
+    fn read(c: Context, r: Role, raw: List<JSCodePoint>) → Option<List<CodeUnit>> {
+        IdentifierText::parse(raw).bind(λ t => interpret(c, r, raw, t))
+    }
+
+    fn allowed(c: Context, r: Role, xs: List<CodeUnit>) → Bool {
+        ! name_error(c, r, facts(codes(xs)))
+    }
+
+    theorem selected_iff(
+        c: Context, r: Role, raw: List<JSCodePoint>, t: Identifiers::IdentifierName,
+    ): choose(c, r, raw, t).is_some() = allowed(c, r, Identifiers::units(t)) {
+        combined(c, r, plain(raw, t), codes(Identifiers::units(t)))
+    }
+
+    theorem interpret_eq(c: Context, r: Role, raw: List<JSCodePoint>, t: Identifiers::IdentifierName):
+        interpret(c, r, raw, t) = if allowed(c, r, Identifiers::units(t)) { Some(Identifiers::units(t)) } else { None }
+    {
+        rw(interpret, -selected_iff(c, r, raw, t));
+        match h: choose(c, r, raw, t) {
+            None => Refl(),
+            Some(a) => cong_fn(Some, string_value(c, r, plain(raw, t), t, a, h)),
+        }
+    }
+
+    fn check_units(c: Context, r: Role, xs: List<CodeUnit>) → Option<List<CodeUnit>> {
+        if allowed(c, r, xs) { Some(xs) } else { None }
+    }
+
+    theorem decoded(c: Context, r: Role, raw: List<JSCodePoint>):
+        read(c, r, raw) = IdentifierText::unescape(raw).bind(λ cs => check_units(c, r, UTF16::encode_all(cs)))
+    {
+        rw(read, IdentifierText::unescape);
+        match IdentifierText::parse(raw) {
+            None => Refl(),
+            Some(t) => interpret_eq(c, r, raw, t),
+        }
+    }
+
+    theorem invariant(
+        c: Context, r: Role, xs, ys: List<JSCodePoint>,
+        eq: IdentifierText::unescape(xs) = IdentifierText::unescape(ys),
+    ): read(c, r, xs) = read(c, r, ys) {
+        rw(decoded, decoded(c, r, ys), eq);
+        Refl()
+    }
+
+    theorem replace_escapes(
+        c: Context, r: Role, raw, cs: List<JSCodePoint>,
+        ok: IdentifierText::unescape(raw) = Some(cs),
+    ): read(c, r, raw) = read(c, r, cs) {
+        invariant(c, r, raw, cs, ok.trans(IdentifierText::stable(raw, cs, ok).symm))
+    }
+
+    priv theorem kept<A>(x, y: A, p: A → Bool, hit: (if p(x) { Some(x) } else { None }) = Some(y)): x = y ∧ p(y) {
+        by ground
+    }
+
+    theorem exact(c: Context, r: Role, raw: List<JSCodePoint>, xs: List<CodeUnit>):
+        read(c, r, raw) = Some(xs)
+            ↔ ∃ t: Identifiers::IdentifierName, IdentifierText::Derives(raw, t)
+                ∧ Identifiers::units(t) = xs
+                ∧ allowed(c, r, xs)
+    {
+        rw(read);
+        ⟨
+            λ h => {
+                let ⟨t, parsed, result⟩ := Option::bind_split(_, _, _, h);
+                rw(interpret_eq) in result;
+                have eq := kept(Identifiers::units(t), xs, λ ys => allowed(c, r, ys), result);
+                ⟨t, IdentifierText::exact(raw, t).mp(parsed), eq⟩
+            },
+            λ h => {
+                let ⟨t, ok, eq, good⟩ := h;
+                rw(IdentifierText::exact(raw, t).mpr(ok), Option::bind, interpret_eq, eq, good);
+                Refl()
+            },
+        ⟩
+    }
+}

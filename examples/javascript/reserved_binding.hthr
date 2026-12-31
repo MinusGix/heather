@@ -1,0 +1,76 @@
+// A binding carries the successful lexical parse and the successful
+// choice of a syntactic alternative in its own context.
+import self::reserved_roles;
+import self::source_binding;
+
+namespace IdentifierUse {
+    struct Bound(c: Context, s: String) {
+        name: IdentifierText::Name(s),
+        route: Route,
+        valid: choose(c, Binding, IdentifierText::input(s), name.result) = Some(route),
+    }
+
+    fn branch({ c: Context }, { s: String }, x: Bound(c, s)) → Identifiers::BindingIdentifier {
+        tree(x.name.result, x.route)
+    }
+
+    theorem value({ c: Context }, { s: String }, x: Bound(c, s)):
+        Identifiers::binding(branch(x)) = Identifiers::units(x.name.result)
+    {
+        string_value(c, Binding, plain(IdentifierText::input(s), x.name.result), x.name.result, x.route, x.valid)
+    }
+
+    theorem fits({ c: Context }, { s: String }, x: Bound(c, s)): ∥Identifiers::binding(branch(x)).len() < 2 ^ 53∥ {
+        rw(value);
+        x.name.fits
+    }
+
+    fn project({ c: Context }, { s: String }, x: Bound(c, s)) → Names::BindingIdentifier {
+        Identifiers::bound(branch(x), fits(x))
+    }
+
+    theorem names({ c: Context }, { s: String }, x: Bound(c, s)):
+        Names::identifier(project(x)) = [Identifiers::value(x.name.result, x.name.fits)]
+    {
+        rw(project, Identifiers::one);
+        have eq: JSString::units(Identifiers::binding(branch(x)), fits(x)) = Identifiers::value(x.name.result, x.name.fits)
+            := project_inj(_, _, _, value(x));
+        rw(eq);
+        Refl()
+    }
+
+    theorem pair(x, y: Names::BindingIdentifier):
+        Parsed::names(Identifiers::rest(x, y)) = Names::identifier(x) ++ Names::identifier(y)
+    {
+        Refl()
+    }
+
+    // The body is empty, and the surrounding script is non-strict.
+    // Both parameters must be legal in that exact grammar context.
+    fn ordinary → Context { script(Strict::Code::GlobalCode([]), false, false) }
+
+    theorem collision({ s, t: String }, x: Bound(ordinary, s), y: Bound(ordinary, t)):
+        Parsed::current(Identifiers::rest(project(x), project(y)), GlobalCode([])) = false
+                ∧ Parsed::amended(Identifiers::rest(project(x), project(y)), GlobalCode([]))
+            ↔ IdentifierText::unescape(IdentifierText::input(s)) = IdentifierText::unescape(IdentifierText::input(t))
+    {
+        have law := IdentifierText::collision(x.name, y.name);
+        rw(Parsed::changes, pair, IdentifierText::binds(x.name), IdentifierText::binds(y.name)) in law;
+        rw(Parsed::changes, pair, names(x), names(y));
+        law
+    }
+
+    fn bind(
+        c: Context,
+        s: String,
+        parsed: ∥IdentifierText::parse_text(s).is_some()∥ := by decide,
+        fits: ∥Identifiers::units(IdentifierText::parse_text(s).here(parsed)).len() < 2 ^ 53∥ := by decide,
+        accepted: ∥choose(c, Binding, IdentifierText::input(s), IdentifierText::parse_text(s).here(parsed)).is_some()∥
+            := by decide,
+    ) → Bound(c, s) {
+        let t := IdentifierText::parse_text(s).here(parsed);
+        let arm := choose(c, Binding, IdentifierText::input(s), t);
+        let name := IdentifierText::checked(s, t, Option::here_is(IdentifierText::parse_text(s), parsed), fits);
+        ⟨name, arm.here(accepted), Option::here_is(arm, accepted)⟩
+    }
+}

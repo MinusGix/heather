@@ -16,6 +16,7 @@ import bound_grammar
 import identifier_grammar
 import digit_schema
 import identifier_characters
+import reserved_schema
 import bound_draft
 import strict_schema
 import asi_schema
@@ -23,7 +24,7 @@ import early_schema
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "68f3a09fa87b5d859574a3c5ba507943c2d45f699371d89b165f40be61d590ae"
+SNAPSHOT_SHA256 = "e043afa2a818ccebeabb125cdeda4ea68e062d9b634df4279842dabce3fe426d"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -908,6 +909,7 @@ class Algorithm:
     strictness: strict_schema.Rules | None = None
     digits: digit_schema.Rules | None = None
     characters: tuple[identifier_characters.Rule, ...] = ()
+    restrictions: reserved_schema.Rules | None = None
     semicolons: asi_schema.Rules | None = None
     early: tuple[tuple[early_schema.Site, tuple[early_schema.Rule, ...]], ...] = ()
 
@@ -1254,7 +1256,7 @@ def extract(full_source: bytes):
     excerpt.append(asi_schema.source(text)[0])
     # Some of the grammar lives in the blocks already selected for
     # IsSimpleParameterList and the body SDOs. Keep one copy only.
-    for grammar in (bound_grammar, identifier_grammar, digit_schema, identifier_characters):
+    for grammar in (bound_grammar, identifier_grammar, digit_schema, identifier_characters, reserved_schema):
         selected = "\n\n".join(excerpt)
         excerpt.extend(block for block in grammar.source(text)[0] if block not in selected)
     return notice + "\n" + "\n\n".join(excerpt) + "\n"
@@ -1298,7 +1300,9 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
         parameter_grammar.excerpt(snapshot)
     digits = None
     characters = ()
+    restrictions = None
     if productions.keys() & identifier_grammar.METHOD.keys():
+        restrictions = reserved_schema.source(snapshot)[2]
         characters = identifier_characters.source(snapshot)[2]
         digits = digit_schema.source(snapshot)[2]
     if bound_grammar.CLAUSE in productions:
@@ -1391,6 +1395,7 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
                                          strictness=strictness if clause == strict_schema.IS_STRICT else None,
                                          semicolons=semicolons if clause == strict_schema.IS_STRICT else None,
                                          early=early if clause == strict_schema.IS_STRICT else (),
+                                         restrictions=restrictions if production.startswith("Identifier : ") else None,
                                          characters=characters if clause == "sec-identifiercodepoint" else (),
                                          digits=digits if production.startswith("UnicodeEscapeSequence ::") else None)
             production = ""

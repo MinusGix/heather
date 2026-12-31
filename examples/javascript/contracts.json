@@ -836,6 +836,118 @@
       "error": 16763
     }
   },
+  "identifier_restrictions": {
+    "grammar": [
+      16834,
+      16848
+    ],
+    "words": {
+      "await": 16835,
+      "break": 16836,
+      "case": 16837,
+      "catch": 16837,
+      "class": 16837,
+      "const": 16837,
+      "continue": 16837,
+      "debugger": 16838,
+      "default": 16838,
+      "delete": 16838,
+      "do": 16838,
+      "else": 16839,
+      "enum": 16839,
+      "export": 16839,
+      "extends": 16839,
+      "false": 16840,
+      "finally": 16840,
+      "for": 16840,
+      "function": 16840,
+      "if": 16841,
+      "import": 16841,
+      "in": 16841,
+      "instanceof": 16841,
+      "new": 16842,
+      "null": 16842,
+      "return": 16843,
+      "super": 16844,
+      "switch": 16844,
+      "this": 16845,
+      "throw": 16845,
+      "true": 16845,
+      "try": 16845,
+      "typeof": 16845,
+      "var": 16846,
+      "void": 16846,
+      "while": 16847,
+      "with": 16847,
+      "yield": 16848
+    },
+    "roles": {
+      "IdentifierReference": [
+        18143,
+        18144,
+        18145,
+        18146
+      ],
+      "BindingIdentifier": [
+        18148,
+        18149,
+        18150,
+        18151
+      ],
+      "LabelIdentifier": [
+        18153,
+        18154,
+        18155,
+        18156
+      ],
+      "Identifier": [
+        18158,
+        18159
+      ]
+    },
+    "errors": {
+      "binding": [
+        18172,
+        18175
+      ],
+      "strict_literal": [
+        18179,
+        18187
+      ],
+      "module_literal": [
+        18191,
+        18199
+      ],
+      "yield_binding": [
+        18203,
+        18207
+      ],
+      "await_binding": [
+        18211,
+        18215
+      ],
+      "yield_name": [
+        18219,
+        18227
+      ],
+      "await_name": [
+        18219,
+        18230
+      ],
+      "strict": [
+        18233,
+        18236
+      ],
+      "module": [
+        18233,
+        18239
+      ],
+      "reserved": [
+        18233,
+        18242
+      ]
+    }
+  },
   "strictness": {
     "FunctionBody": [
       23573,

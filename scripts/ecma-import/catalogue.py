@@ -61,6 +61,35 @@ def row(index, rule):
     return f"| {source} | {code} | {len(steps)} | {len(calls)} | {checks} |"
 
 
+def restriction_rows(index):
+    group = index["identifier_restrictions"]
+    positions = group["origins"]
+
+    def output(*names):
+        return ", ".join(definitions({"generated": [group["definitions"][n] for n in names]}))
+
+    yield "## Identifier restrictions"
+    yield ""
+    count = len(group["predicates"]["reserved"])
+    yield f"The [{count} reserved words]({source_link(index, *positions['grammar'])}) generate {output('reserved')}."
+    yield ""
+    yield "| Syntactic production | Grammar guards and alternatives |"
+    yield "|---|---|"
+    for node, lines in positions["roles"].items():
+        names = ("syntax",) if node == "Identifier" else ("yield_guard", "await_guard")
+        yield f"| [{node}]({source_link(index, lines[0], lines[-1])}) | {output(*names)} |"
+    yield ""
+    yield "| Early error | Condition |"
+    yield "|---|---|"
+    checks = {"binding": ("restricted", "name_error"), "strict": ("strict_words", "identifier_error"),
+              "module": ("identifier_error",), "reserved": ("identifier_error",),
+              "yield_name": ("name_error",), "await_name": ("name_error",)}
+    for key, lines in positions["errors"].items():
+        label = key.replace("_", " ")
+        yield f"| [{label}]({source_link(index, *lines)}) | {output(*checks.get(key, ('early',)))} |"
+    yield ""
+
+
 def character_rows(index):
     chars = index["identifier_characters"]
     yield "## Identifier characters"
@@ -288,6 +317,7 @@ def render(index):
         *strictness_rows(index),
         "",
         *character_rows(index),
+        *restriction_rows(index),
         *digit_rows(index),
         *early_rows(index),
         "",

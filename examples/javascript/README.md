@@ -255,6 +255,30 @@ The [backslash](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333
 | [IdentifierStartChar](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L16719-L16722) and [ID_Start](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L16733-L16734) | [identifier_checks.hthr L27](identifier_checks.hthr#L27-L29), [identifier_checks.hthr L35](identifier_checks.hthr#L35-L40) | [L16757](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L16754-L16757) and [identifier_checks.hthr L42](identifier_checks.hthr#L42-L47) |
 | [IdentifierPartChar](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L16724-L16726) and [ID_Continue](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L16736-L16737) | [identifier_checks.hthr L31](identifier_checks.hthr#L31-L33), [identifier_checks.hthr L49](identifier_checks.hthr#L49-L54) | [L16763](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L16760-L16763) and [identifier_checks.hthr L56](identifier_checks.hthr#L56-L61) |
 
+## Identifier restrictions
+
+The [38 reserved words](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L16834-L16848) generate [identifier_restrictions.hthr L6](identifier_restrictions.hthr#L6-L47).
+
+| Syntactic production | Grammar guards and alternatives |
+|---|---|
+| [IdentifierReference](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L18143-L18146) | [identifier_restrictions.hthr L71](identifier_restrictions.hthr#L71-L77), [identifier_restrictions.hthr L79](identifier_restrictions.hthr#L79-L85) |
+| [BindingIdentifier](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L18148-L18151) | [identifier_restrictions.hthr L71](identifier_restrictions.hthr#L71-L77), [identifier_restrictions.hthr L79](identifier_restrictions.hthr#L79-L85) |
+| [LabelIdentifier](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L18153-L18156) | [identifier_restrictions.hthr L71](identifier_restrictions.hthr#L71-L77), [identifier_restrictions.hthr L79](identifier_restrictions.hthr#L79-L85) |
+| [Identifier](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L18158-L18159) | [identifier_restrictions.hthr L87](identifier_restrictions.hthr#L87-L99) |
+
+| Early error | Condition |
+|---|---|
+| [binding](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L18172-L18175) | [identifier_restrictions.hthr L63](identifier_restrictions.hthr#L63-L65), [identifier_restrictions.hthr L107](identifier_restrictions.hthr#L107-L112) |
+| [strict literal](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L18179-L18187) | [identifier_restrictions.hthr L114](identifier_restrictions.hthr#L114-L120) |
+| [module literal](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L18191-L18199) | [identifier_restrictions.hthr L114](identifier_restrictions.hthr#L114-L120) |
+| [yield binding](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L18203-L18207) | [identifier_restrictions.hthr L114](identifier_restrictions.hthr#L114-L120) |
+| [await binding](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L18211-L18215) | [identifier_restrictions.hthr L114](identifier_restrictions.hthr#L114-L120) |
+| [yield name](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L18219-L18227) | [identifier_restrictions.hthr L107](identifier_restrictions.hthr#L107-L112) |
+| [await name](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L18219-L18230) | [identifier_restrictions.hthr L107](identifier_restrictions.hthr#L107-L112) |
+| [strict](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L18233-L18236) | [identifier_restrictions.hthr L49](identifier_restrictions.hthr#L49-L61), [identifier_restrictions.hthr L101](identifier_restrictions.hthr#L101-L105) |
+| [module](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L18233-L18239) | [identifier_restrictions.hthr L101](identifier_restrictions.hthr#L101-L105) |
+| [reserved](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L18233-L18242) | [identifier_restrictions.hthr L101](identifier_restrictions.hthr#L101-L105) |
+
 ## Mathematical values of digits
 
 The four positional rules check both ordinary and separated digits.

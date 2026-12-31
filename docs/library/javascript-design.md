@@ -356,6 +356,7 @@ and produce a perfectly well-typed definition.
 | `BoundNames` | [Recover names in order and prove a trailing comma law](javascript-functions.md#what-does-a-pattern-bind) |
 | `MV` of digits, `HexEscapeSequence` and `Hex4Digits` | [Check braced escapes and prove agreement with the four-digit form](javascript-functions.md#which-hex-escapes-are-equivalent) |
 | `IdentifierName` source text | [Read one spelling and prove both directions](javascript-functions.md#reading-a-name-from-source-text) |
+| `ReservedWord` and the ten syntactic identifier errors | [Distinguish grammar choices from final acceptance](javascript-functions.md#can-escapes-hide-a-reserved-word) |
 | `IdentifierStartChar`, `IdentifierPartChar` and the two escape early errors | [Which characters can occur in a name?](javascript-functions.md#which-characters-can-occur-in-a-name) |
 | `StringValue` | [When do two spellings bind the same name?](javascript-functions.md#when-do-two-spellings-bind-the-same-name) |
 | `ExpectedArgumentCount`, `HasInitializer` and `IsSimpleParameterList` | [Count a prefix and recover it from the public Number](javascript-arrays.md#which-parameters-count) |
@@ -2306,6 +2307,18 @@ relates the executable parser to a grammar using the two source
 forms, the mathematical bound on braced escapes and the tests on
 decoded characters. The parameter experiment checks each proposed
 leaf against this parser before using its name in a proof.
+
+Use `--show IdentifierRestrictions` for the three roles of a name.
+The [reader](../../scripts/ecma-import/reserved_schema.py) retains
+the individual terminals of `ReservedWord` and checks seven groups
+of productions against the ten early errors. The [index](../../examples/javascript/README.md#identifier-restrictions)
+gives a line for each condition. The source map also records a line
+for each word. These are grammar and prose inputs, counted separately
+from the algorithm steps above. The edition review compares the
+generated predicates as functions. ESMeta checks the grammar,
+including the order and spelling of the 38 terminals. The early
+errors come from ecmarkup.
+
 The parameter blocks have fourteen explicit syntax-directed calls.
 The fifteen implicit delegations appear separately in `--uses` so the
 call count still measures the sites in the source text.

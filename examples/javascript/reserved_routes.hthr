@@ -1,0 +1,89 @@
+// ECMAScript can reject an identifier at either of two stages. Keep
+// the selected alternative available to the StringValue operations.
+import self::identifier_restrictions;
+
+namespace IdentifierUse {
+    fn checked(c: Context, r: Role, plain: Bool, f: Facts) → Option<Route> {
+        match syntax(c, r, plain, f) {
+            None => None,
+            Some(route) => if early(c, r, f, route) { None } else { Some(route) },
+        }
+    }
+
+    fn accepts(c: Context, r: Role, plain: Bool, f: Facts) → Bool {
+        checked(c, r, plain, f).is_some()
+    }
+
+    fn letters(word: String) → List<ℕ> { word.chars.map(λ c => c.code) }
+
+    theorem equal(cs: List<ℕ>, word: String): same(cs, word) ↔ cs = letters(word) {
+        reflects_true_iff(_, List<ℕ>.eq_reflects(cs, letters(word)))
+    }
+
+    theorem yield_facts: facts(letters("yield")) = Facts::mk(true, false, true, true, false) { Refl() }
+
+    theorem await_facts: facts(letters("await")) = Facts::mk(false, true, true, false, false) { Refl() }
+
+    theorem escaped(c: Context, r: Role, f: Facts): accepts(c, r, false, f) = ! name_error(c, r, f) {
+        rw(accepts, checked, syntax);
+        if h: name_error(c, r, f) {
+            by ground(early)
+        } else {
+            by ground(early)
+        }
+    }
+
+    theorem yield_rule(c: Context, r: Role):
+        accepts(c, r, true, facts(letters("yield"))) = ! name_error(c, r, facts(letters("yield")))
+    {
+        rw(yield_facts);
+        match r {
+            Reference => by ground(accepts, checked, syntax, early, name_error, identifier_error, yield_guard, binds),
+            Binding => by ground(accepts, checked, syntax, early, name_error, identifier_error, yield_guard, binds),
+            Label => by ground(accepts, checked, syntax, early, name_error, identifier_error, yield_guard, binds),
+        }
+    }
+
+    theorem await_rule(c: Context, r: Role):
+        accepts(c, r, true, facts(letters("await"))) = ! name_error(c, r, facts(letters("await")))
+    {
+        rw(await_facts);
+        match r {
+            Reference => by ground(accepts, checked, syntax, early, name_error, identifier_error, await_guard, binds),
+            Binding => by ground(accepts, checked, syntax, early, name_error, identifier_error, await_guard, binds),
+            Label => by ground(accepts, checked, syntax, early, name_error, identifier_error, await_guard, binds),
+        }
+    }
+
+    theorem other(
+        c: Context, r: Role, v: Facts,
+        y: ¬v.is_yield, a: ¬v.is_await,
+    ): accepts(c, r, true, v) = ! name_error(c, r, v) {
+        if h: v.reserved {
+            by ground(accepts, checked, syntax, early, name_error, identifier_error)
+        } else {
+            by ground(accepts, checked, syntax, early, name_error)
+        }
+    }
+
+    // Once both stages have run, it suffices to check the error rules
+    // for the Identifier alternative, even for the two literal keywords.
+    theorem combined(c: Context, r: Role, plain: Bool, cs: List<ℕ>):
+        accepts(c, r, plain, facts(cs)) = ! name_error(c, r, facts(cs))
+    {
+        match plain {
+            false => escaped(c, r, facts(cs)),
+            true => {
+                if h: same(cs, "yield") {
+                    rw(equal(cs, "yield").mp(h));
+                    yield_rule(c, r)
+                } else if k: same(cs, "await") {
+                    rw(equal(cs, "await").mp(k));
+                    await_rule(c, r)
+                } else {
+                    other(c, r, facts(cs), by ground(facts), by ground(facts))
+                }
+            },
+        }
+    }
+}

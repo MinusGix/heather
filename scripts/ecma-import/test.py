@@ -68,6 +68,8 @@ import bound_tree
 import identifier_grammar
 import identifier_characters
 import identifier_checks
+import reserved_schema
+import reserved_model
 import unicode_id
 import identifier_model
 import identifier_tree
@@ -497,7 +499,7 @@ class Import(unittest.TestCase):
                                         ARRAY_OPERATIONS, KEY_ARRAYS, ARRAY_LIKE, PROXY_OWN, ENUMERATION, FUNCTION_PROPERTIES,
                                         parameter_model.RULES, parameter_model.OUTPUT, bound_model.RULES, bound_model.OUTPUT,
                                         identifier_model.RULES, identifier_model.OUTPUT, digit_model.OUTPUT,
-                                        identifier_checks.OUTPUT,
+                                        identifier_checks.OUTPUT, reserved_model.OUTPUT,
                                         strict_model.MODE, strict_model.RULES, strict_model.OUTPUT, asi_model.OUTPUT, early_model.OUTPUT,
                                         BIGINT_TEXT, UNBOX})
         verify(model)
@@ -1766,6 +1768,76 @@ class SourceMap(unittest.TestCase):
                               ("`\\` UnicodeEscapeSequence", "`/` UnicodeEscapeSequence")):
             with self.subTest(change=after), self.assertRaises(ValueError):
                 identifier_characters.source(SNAPSHOT.replace(before, after))
+
+    def test_reserved_words_and_identifier_errors_have_origins(self):
+        g, m = reserved_schema, reserved_model
+        _, lines, rules = g.source(SNAPSHOT)
+        self.assertEqual((len(rules.reserved), len(rules.strict), len(lines["errors"])), (38, 9, 10))
+        self.assertEqual(rules.exceptions, ("yield", "await"))
+        self.assertEqual(rules.binding, ("arguments", "eval"))
+        self.assertEqual(rules.binding_flags, ("Yield", "Await"))
+        self.assertEqual(rules.name_tests, (("Yield", "yield"), ("Await", "await")))
+        self.assertEqual(rules, m.shared(self.rules))
+        data = self.index["identifier_restrictions"]
+        self.assertEqual(lines, data["local"])
+        self.assertIn("fn name_error(", explain("IdentifierRestrictions", self.rules, CORRECTIONS, self.generated))
+        generated = self.generated[m.OUTPUT].splitlines()
+        for name, fn in m.definitions(rules).items():
+            location = data["definitions"][name]
+            self.assertEqual(location["file"], m.OUTPUT.name)
+            self.assertEqual(generated[location["start"] - 1:location["end"] - 1], fn.splitlines())
+        for word, number in lines["words"].items():
+            self.assertIn(f"`{word}`", SNAPSHOT.splitlines()[number - 1])
+        for begin, end in lines["errors"].values():
+            self.assertIn(" : ", SNAPSHOT.splitlines()[begin - 1])
+            self.assertIn("It is a Syntax Error if", SNAPSHOT.splitlines()[end - 1])
+        grammar = "ReservedWord :: one of\n  " + " ".join(f"`{w}`" for w in rules.reserved) + "\n"
+        g.validate(grammar, rules)
+        for bad in ("", grammar * 2, grammar.replace("`class`", "`klass`"), grammar.replace("`case`", "`class`")):
+            with self.assertRaises(ValueError):
+                g.validate(bad, rules)
+
+    def test_changes_to_reserved_words_context_and_flags_reach_the_model(self):
+        g, m = reserved_schema, reserved_model
+        blocks, lines, rules = g.source(SNAPSHOT)
+        info = dict(self.index["identifier_restrictions"], origins=lines)
+        index = {"identifier_restrictions": info, "rules": []}
+        source_map.verify_upstream(index, SNAPSHOT)
+        with self.assertRaisesRegex(ValueError, "locations"):
+            source_map.verify_upstream(index, "\n" + SNAPSHOT)
+        words, errors = blocks
+        for block, old, new in (
+            (words, "`class`", "`klass`"),
+            (errors, '*"private"*', '*"letx"*'),
+            (errors, '*"arguments"*', '*"argument"*'),
+            (errors, "has a <sub>[Yield]</sub> parameter.", "has an <sub>[Await]</sub> parameter."),
+            (errors, 'of |Identifier| is *"yield"*', 'of |Identifier| is *"await"*'),
+            (errors, 'of |IdentifierName| is *"await"*', 'of |IdentifierName| is *"yield"*'),
+        ):
+            with self.subTest(change=new):
+                changed = SNAPSHOT.replace(block, block.replace(old, new))
+                revised = g.source(changed)[2]
+                self.assertNotEqual(m.functions(revised), m.functions(rules))
+                with self.assertRaisesRegex(ValueError, "predicates"):
+                    source_map.verify_upstream(index, changed)
+
+    def test_unrecognized_identifier_restrictions_stop_translation(self):
+        g = reserved_schema
+        words, errors = g.source(SNAPSHOT)[0]
+        for block, old, new in (
+            (words, "`class`", "`class` `class`"),
+            (words, "`class`", "class"),
+            (words, "ReservedWord ::", "ReservedWord :"),
+            (errors, "IdentifierReference :", "Identifier :"),
+            (errors, "IsStrict(this production)", "IsStrict(this phrase)"),
+            (errors, "is |Module|", "is |Script|"),
+            (errors, "except for `yield`", "except `yield`"),
+            (errors, "<sub>[Yield]</sub>", "<sub>[In]</sub>"),
+            (errors, "</ul>", "<li>It is a Syntax Error.</li></ul>"),
+            (errors, "</emu-clause>", "<p>Unless strict.</p></emu-clause>"),
+        ):
+            with self.subTest(change=new), self.assertRaises(ValueError):
+                g.source(SNAPSHOT.replace(block, block.replace(old, new)))
 
     def test_character_tests_include_the_two_escape_early_errors(self):
         g, m = identifier_characters, identifier_checks
@@ -8726,6 +8798,16 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_escaping_cannot_change_identifier_acceptance(self):
+        file = reserved_model.OUTPUT
+        self.reject_mutation(file, "f.reserved && ! f.is_yield && ! f.is_await",
+                             "f.reserved && ! f.is_await", "reserved_routes.hthr")
+        self.reject_mutation(file, "LiteralAwait => c.module_goal || binds(r) && c.await_flag",
+                             "LiteralAwait => c.module_goal", "reserved_routes.hthr")
+        self.reject_mutation(file, "c.yield_flag && f.is_yield", "c.await_flag && f.is_yield", "reserved_routes.hthr")
+        self.reject_mutation(file, "binds(r) && c.strict && f.restricted",
+                             "c.strict && f.restricted", "reserved_roles.hthr")
 
     def test_lexing_needs_the_alphabet_order_and_character_check(self):
         self.reject_mutation(digit_model.OUTPUT, "letters.find(λ d => symbol(d) == n)",
