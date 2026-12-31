@@ -8,6 +8,7 @@ from pathlib import Path
 import errname_checks as audit
 import errname_clients as clients
 import errname_cover as cover
+import errname_default as fallback
 import errname_header as entry
 import errname_link as links
 import errname_proof as proof
@@ -22,6 +23,7 @@ def certificates(record, providers):
     yield "names", proof.proposal(record["callers"], providers)
     for key, module in (("routes", links), ("arms", cover), ("tables", tables), ("entry", entry)):
         yield key, module.proposal(record["links"], providers)
+    yield "miss", fallback.misses(record["links"])
 
 
 def run(opt, providers):

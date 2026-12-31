@@ -1,0 +1,133 @@
+// The grids contain holes. Reconstruct the input for every in-range
+// index and require a jump to the fallback whenever the switch misses.
+// The much larger complement needs only the four direct comparisons.
+export import self::entry;
+import std::core::option;
+import std::data::bitvec::nat;
+import std::data::list::mem;
+import std::data::list::tabulate;
+import std::tactic::ground;
+import std::tactic::bv_decide;
+
+namespace C::Object::ErrName {
+    fn hole(p: Source::ErrName::Program, target: Linear, key: u32, dest: Option<Place>) → Bool {
+        match p.pick(key) {
+            Some(_) => true,
+            None => match dest {
+                Some(pos) => pos.pc.eq_bit(target),
+                None => false,
+            },
+        }
+    }
+
+    namespace Grid(t: Grid, b: Build, g: Group, p: Source::ErrName::Program, target: Linear) {
+        fn test(j: ℕ) → Bool {
+            let k := bv(j, 32) - b.shift(g);
+            hole(p, target, k, t.select(b, g, k))
+        }
+
+        fn holes → Bool {
+            List::tabulate(b.width(g), λ j => j).all(t.test(b, g, p, target))
+        }
+
+        theorem miss(
+            checked: t.holes(b, g, p, target) = true,
+            k: u32,
+            inside: b.inside(g, k) = true, absent: p.pick(k) = None,
+        ): ∃ pos: Place, t.select(b, g, k) = Some(pos) ∧ pos.pc = target {
+            let i := b.index(g, k);
+            have low: i.to_nat() < bv(b.width(g), 32).to_nat() := le_of_leb(inside);
+            have bound := lt_of_lt_of_le(low, BitVec::to_nat_of_nat_le(32, b.width(g)));
+            have at := List::nth_tabulate(b.width(g), λ j => j, i.to_nat(), bound);
+            have ok: t.test(b, g, p, target, i.to_nat()) = true :=
+                List::all_iff(xs := List::tabulate(b.width(g), λ j => j), p := t.test(b, g, p, target))
+                .mp(checked, i.to_nat(), nth_mem(at));
+            have back: bv(i.to_nat(), 32) - b.shift(g) = k := {
+                have same: bv(i.to_nat(), 32) = i := BitVec::of_nat_to_nat(i);
+                rw(same);
+                by bv_decide
+            };
+            rw(test, back, hole, absent) in ok;
+            match got: t.select(b, g, k) generalizing (ok) {
+                None => by ground(ok),
+                Some(pos) => ⟨pos, Refl(), BitVec::eq_of_eq_bit(64, pos.pc, target, ok)⟩,
+            }
+        }
+    }
+
+    fn AllFour(p: Source::ErrName::Program) → Sort {
+        p.pick(0xfffff001).is_some() = true
+            ∧ p.pick(0xfffff002).is_some() = true
+            ∧ p.pick(0xfffff010).is_some() = true
+            ∧ p.pick(0xfffff044).is_some() = true
+    }
+
+    fn Build::Sparse(b: Build, p: Source::ErrName::Program) → Sort {
+        match b.abi() {
+            sysv => AllFour(p),
+            windows => Unit,
+        }
+    }
+
+    theorem elsewhere(
+        p: Source::ErrName::Program, k, j: u32,
+        absent: p.pick(k) = None,
+        named: p.pick(j).is_some() = true,
+    ): k.eq_bit(j) = false {
+        match flag: k.eq_bit(j) {
+            false => Refl(),
+            true => {
+                have same := BitVec::eq_of_eq_bit(32, k, j, flag);
+                rw(-same, absent) in named;
+                by ground(named)
+            },
+        }
+    }
+
+    theorem outside(
+        p: Source::ErrName::Program, k: u32,
+        direct: AllFour(p),
+        absent: p.pick(k) = None,
+    ): sparse(k) = false {
+        have ⟨a, c, d, e⟩ := direct;
+        rw(sparse, elsewhere(p, k, _, absent, a), elsewhere(p, k, _, absent, c),
+            elsewhere(p, k, _, absent, d), elsewhere(p, k, _, absent, e));
+        Refl()
+    }
+
+    theorem Build::default(
+        b: Build, p: Source::ErrName::Program, k: u32, direct: b.Sparse(p),
+        absent: p.pick(k) = None,
+    ): b.direct(k) = b.fallback() {
+        match b generalizing (direct) {
+            gcc => Build::gcc.ordinary(k, outside(p, k, direct, absent)),
+            clang => Build::clang.ordinary(k, outside(p, k, direct, absent)),
+            mingw => Refl(),
+            winclang => Refl(),
+        }
+    }
+
+    fn Tables::target(t: Tables, b: Build) → Linear { bv(t.pc + b.fallback(), 64) }
+
+    struct Miss(b: Build, t: Tables, p: Source::ErrName::Program) {
+        system: t.system.holes(b, Group::system, p, t.target(b)) = true,
+        resolver: t.resolver.holes(b, Group::resolver, p, t.target(b)) = true,
+        sparse: b.Sparse(p),
+    }
+
+    theorem Miss::find(
+        { b: Build }, { t: Tables }, { p: Source::ErrName::Program },
+        c: Miss(b, t, p),
+        k: u32,
+        absent: p.pick(k) = None,
+    ): ∃ pos: Place, t.find(b, k) = Some(pos) ∧ pos.pc = t.target(b) {
+        rw(Tables::find);
+        match system: b.inside(Group::system, k) {
+            true => t.system.miss(b, Group::system, p, t.target(b), c.system, k, system, absent),
+            false => match resolver: b.inside(Group::resolver, k) {
+                true => t.resolver.miss(b, Group::resolver, p, t.target(b), c.resolver, k, resolver, absent),
+                false => ⟨t.spare(b, k), Refl(), { rw(Tables::spare, b.default(p, k, c.sparse, absent)); Refl() }⟩,
+            },
+        }
+    }
+}
