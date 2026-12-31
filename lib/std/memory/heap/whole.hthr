@@ -800,7 +800,7 @@ theorem below_page(
 namespace Pages({ count: u64 }) {
     theorem draw_kept(s: Pages(count), c: u64, h: c.to_nat() < 17): s.KeptBehind(Pages::draw(s, c, h)) {
         have ⟨some, low⟩ := size_word_low(c, h);
-        Loop::repeat_rule(Pages::draw::loop(s, c, h), Refl(), λ p => s.KeptBehind(p.fst), λ p => s.KeptBehind(p.fst), λ p on so_far => Pages::kept_both(so_far, Pages::put_kept(p.fst, _, p.snd, true, _, _, p.fst.pattern_word(c, p.snd, h, below_page(p.snd, size_word(c), low, on, some)), starts_in(count.to_nat(), c.to_nat(), p.snd.to_nat(), h, below_page(p.snd, size_word(c), low, on, some)))), λ _ _ so_far => so_far, (s, 0), s.kept_none(_))
+        Loop::repeat_rule(Pages::draw::loop(c, h), Refl(), λ p => s.KeptBehind(p.fst), λ p => s.KeptBehind(p.fst), λ p on so_far => Pages::kept_both(so_far, Pages::put_kept(p.fst, _, p.snd, true, _, _, p.fst.pattern_word(c, p.snd, h, below_page(p.snd, size_word(c), low, on, some)), starts_in(count.to_nat(), c.to_nat(), p.snd.to_nat(), h, below_page(p.snd, size_word(c), low, on, some)))), λ _ _ so_far => so_far, (s, 0), s.kept_none(_))
     }
 
     // Nothing is elsewhere.

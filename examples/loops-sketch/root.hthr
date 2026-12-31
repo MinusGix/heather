@@ -162,7 +162,7 @@ theorem root_is(
     found.fst.to_nat() = top(x.to_nat()) ∧ Roots(n.to_nat(), up(found.snd), top, depth)
 } {
     rw(root);
-    apply Loop::keeps(root::loop(k, parents, n, x, fits), λ now => Walk(k, n.to_nat(), top, depth, x.to_nat(), now.parents, now.at, now.left));
+    apply Loop::keeps(root::loop(k, n, fits), λ now => Walk(k, n.to_nat(), top, depth, x.to_nat(), now.parents, now.at, now.left));
     ?start := Walk { leads: leads, inside: inside, same: Refl(), enough: Inl(Roots::steps_small(depth, inside)) };
     ?round := λ now more walk => if on: _ { walk.climbs(climbs(more.left, on)) } else { walk.stays(stays(on)) };
     ?end := λ now over walk => {

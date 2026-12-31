@@ -265,7 +265,7 @@ fn Bytes::copy_until_by(
 theorem Bytes::copy_until_by_same(
     n, m: ℕ, some: 0 < n, stop: u8, xs: List<u8>, out: Buffer(u8, m), p: m <= xs.len(), fits: m < 2 ^ 64,
 ): Bytes::copy_until_by(n, m, some, stop, xs, out, p, fits) = Bytes::copy_until(m, stop, xs, out, p, fits, 0) {
-    let loop := Bytes::copy_until::loop(m, stop, xs, out, p, fits);
+    let loop := Bytes::copy_until::loop(m, stop, xs, p, fits);
     Loop::while_widened(some, fits, loop, Refl(), λ i out => (i, out), Bytes::goes(m, stop, xs, p), Widened::write(Gives::read(n, m, xs, one = λ i h => lt_of_lt_of_le(h, p)), out), 0,
         λ i v h g => Condition::also_yes(_, h, Eq::trans(cong_fn(λ there => at(xs, i.to_nat(), there) != stop, le_unique(_, _, _, _)), g)),
         λ i v h there => cong_args(λ g there => ((i + 1, Buffer::set(m, v, i.to_nat(), at(xs, i.to_nat(), g), there)): u64 × Buffer(u8, m)), le_unique(_, _, _, _), le_unique(_, _, _, _))).symm

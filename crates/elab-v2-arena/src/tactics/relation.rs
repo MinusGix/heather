@@ -50,6 +50,8 @@ const NATURAL_PARTS: &[&str] = &["NAtom", "NConst", "NAdd", "NMul"];
 
 impl Reader {
     pub(super) fn unfolds(&self) -> bool { self.reading.unfold }
+    pub(super) fn unknown(&self, i: usize) -> Local { self.reading.unknowns[i] }
+    pub(super) fn cache_len(&self) -> usize { self.reading.cache_len() }
 
     /// Forget all that was read, so that its terms can be taken back.
     pub(super) fn forget(&mut self) {

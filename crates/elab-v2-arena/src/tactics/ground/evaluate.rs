@@ -701,6 +701,21 @@ impl Ground<'_, '_, '_> {
         true
     }
 
+    /// If `id` is a short non-branching wrapper (such as `Bits::bit` calling
+    /// `BitVec::getLsbD`), return the non-constructor global at its body head.
+    pub(super) fn is_pure_wrapper(&mut self, id: u32) -> Result<Option<u32>> {
+        if self.known.contains_key(&id) { return Ok(None) }
+        let levels = self.lowest(id)?;
+        let Some(mut body) = self.body(id, levels)? else { return Ok(None) };
+        let mut params = 0;
+        while let N::Lam(_, inner) = self.el.a.get(body) { body = inner; params += 1; }
+        if params == 0 || !self.is_wrapper(body) { return Ok(None) }
+        match self.el.a.head_of(body) {
+            N::Global(target, _) if self.el.module.built_by(target).is_none() => Ok(Some(target)),
+            _ => Ok(None),
+        }
+    }
+
     /// A function that only distinguishes a few cases of a parameter, or
     /// that is a short name for something else.
     fn is_small(&mut self, id: u32) -> Result<bool> {

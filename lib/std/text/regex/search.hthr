@@ -338,10 +338,10 @@ theorem walk_ends<S>(
     xs: Text, n, from: u64, fits: n.to_nat() <= xs.len(),
     inside: from.to_nat() <= n.to_nat(),
 ):
-    let p := find_line::loop(t.class, t.next, start, xs, n, from, fits).run((start, from));
+    let p := find_line::loop(t.class, t.next, xs, n, fits).run((start, from));
     Walked(t, d, [None, Some(d.start), ..right.more], xs, n, from, p.row, p.i) ∧ (p.row = 0 ∨ p.i = n)
 {
-    apply Loop::repeat_rule(find_line::loop(t.class, t.next, start, xs, n, from, fits), Refl(), λ (p: (row: u64, i: u64)) => Walked(t, d, [None, Some(d.start), ..right.more], xs, n, from, p.row, p.i), λ (p: (row: u64, i: u64)) => Walked(t, d, [None, Some(d.start), ..right.more], xs, n, from, p.row, p.i) ∧ (p.row = 0 ∨ p.i = n));
+    apply Loop::repeat_rule(find_line::loop(t.class, t.next, xs, n, fits), Refl(), λ (p: (row: u64, i: u64)) => Walked(t, d, [None, Some(d.start), ..right.more], xs, n, from, p.row, p.i), λ (p: (row: u64, i: u64)) => Walked(t, d, [None, Some(d.start), ..right.more], xs, n, from, p.row, p.i) ∧ (p.row = 0 ∨ p.i = n));
     ?start := {
         have none: from.to_nat() - from.to_nat() = 0 := by omega;
         have reads := reads_none(d, xs.window(from.to_nat(), n.to_nat()));

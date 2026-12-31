@@ -1,8 +1,8 @@
 # Checker Scale and Speed: Data-Design Architecture (100×–1000×)
 
-At the start of this workstream (`5fcd8dd7`), checking Heather's full library (`lib/`: **1,866 files, 593,512 lines, 28.32 MB**) took **733.62 CPU-seconds** (~188 s wall on 4 cores; ~126 s along the longest import chain), while parsing the exact same 28.32 MB took **1.68 CPU-seconds** (16.8 MB/s, 28 µs/declaration). After **Phases 0–3** (`459bdc4b`), full cold checking is down to **436.66 CPU-seconds** (**111.9 s** wall, **57.34 s** longest chain, **484 ms** warm across all 1,866 files — **-297.0 CPU-s / -40.5% vs baseline**): **Pillar 1** dropped **159.7 s → 60.6 s (2.64×)** (`write cache` **60.9 s → 14.6 s, 4.16×**), `copy for tactics` dropped **27.0 s → 0.0 s (-100%)**, `kernel declarations` dropped **152.9 s → 95.1 s (1.61×)**, `omega` dropped **126.9 s → 50.3 s (2.52×)**, and `kernel questions` dropped **35.6 s → 15.9 s (2.24×)**.
+At the start of this workstream (`5fcd8dd7`), checking Heather's full library (`lib/`: **1,866 files, 593,512 lines, 28.32 MB**) took **733.62 CPU-seconds** (~188 s wall on 4 cores; ~126 s along the longest import chain), while parsing the exact same 28.32 MB took **1.68 CPU-seconds** (16.8 MB/s, 28 µs/declaration). After **Phases 0–4** (`perf/cliff-sweep-and-elab-simplify`, 1,860 files / 58,747 decls + 70 tests), full cold checking is down to **356.80 CPU-seconds** (**91.73 s** wall, **34.36 s** longest chain, **512 ms** warm across all 1,860 files — **-376.8 CPU-s / -51.4% / 2.06× vs baseline**, and **3.67×** along the critical path): **Pillar 1** dropped **159.7 s → 60.5 s (2.64×)** (`write cache` **60.9 s → 14.6 s, 4.16×**), `copy for tactics` dropped **27.0 s → 0.0 s (-100%)**, `kernel:declarations` dropped **152.9 s → 92.1 s (1.66×)**, `kernel:questions` dropped **35.6 s → 15.6 s (2.28×)**, `elaborate` dropped **113.2 s → 87.0 s (-23.2%; -25.3% vs Phase 3)**, `tactic:omega` dropped **126.9 s → 23.0 s (5.53×)**, `tactic:ground` dropped **44.0 s → 27.5 s (1.60×)**, and `tactic:read` dropped **18.7 s → 8.8 s (2.12×)**. Declarations taking `>= 1 s` dropped from **25 (57.0 s)** in Phase 3 to **8 (11.6 s)**, with the single slowest declaration in the entire library now **1.75 s** (down from **40.91 s** at baseline).
 
-That remaining **~260×–375× gap between parsing and checking** (~7.47 ms/declaration on average) is not caused by algorithmic intractability. Fundamentally nothing the checker does requires 7.5 ms per declaration: it is paying for five compounding data-representation choices—per-module slot renumbering and cache churn, three incompatible in-memory term worlds, non-DAG-safe / unary-countdown tactic loops, an interpreted thunk/closure NbE evaluator for closed word computations, and an unsimplified elaborator per-declaration floor.
+That remaining **~210× gap between parsing and checking** (~6.07 ms/declaration on average) is not caused by algorithmic intractability. Fundamentally nothing the checker does requires 6 ms per declaration: it is paying for the remaining structural data-representation costs—per-module slot renumbering and cache files, the remaining `solve::Arena`/`k1_arena::Arena`/`k1::Expr` boundary, an interpreted thunk/closure NbE evaluator for closed word computations (`kernel` is now the #1 bucket at **107.7 s / 30.0%**), and the remaining elaborator per-declaration floor.
 
 Fixing the data layout across these five pillars puts a **100×–1000× end-to-end speedup** (~1–7 CPU-seconds cold for the entire 28 MB library, sub-millisecond incremental edits, sub-second warm checks) within reach without compromising [the trust base](trust-base.md).
 
@@ -338,30 +338,34 @@ Here is an honest, grounded assessment based on what Heather already has in [`li
 
 ## 6. Pillar 5 — Elaborator Simplification & Per-Declaration Floor
 
-**Current cost:** **126.3 CPU-s (17.2%)**, **1.95 ms/declaration** across `lib/` (70× slower than parsing).
+**Baseline cost:** **126.3 CPU-s (17.2%)**, **1.95 ms/declaration** across `lib/` (70× slower than parsing).  
+**After Phase 4 (Waves E1–E3):** `elaborate` **116.42 s → 86.99 s (-25.3%)**, `tactic:omega` **50.33 s → 22.97 s (-54.4%)**, `tactic:ground` **40.39 s → 27.50 s (-31.9%)**, `tactic:read` **16.38 s → 8.82 s (-46.2%)**.
 
-Our microbenchmarks isolate an illuminating contrast:
-- **`elab/plain defs`**: **9.2 µs/decl** (`33 steps/decl`, slope `1.01`) — Heather's core declaration pipeline *already* runs near ~10 µs/decl when nothing gets in its way!
-- **Real-world constructs**:
-  - `elab/ifs with mut + word`: **772 µs/if** (`10,922 steps/if`, `elab 93%`) — **84× slower** than a plain def!
-  - `tactics/rw below binder`: **4,018 µs/conj** (`46,814 steps/conj`, `elab 97%`)!
-  - `dag/elab let-chain with proofs`: **slope 2.23 (`QUAD`)** (`1,589 steps/let`, `1,265 B/let`)!
-  - `elab/method chain with implicits`: **70.6 µs/call** (`1,466 steps/call`, `elab 88%`)!
+Our microbenchmarks isolated the constant-factor cliffs between plain defs and real-world constructs, and Phase 4 (Waves E1–E3) cleared the largest ones:
 
-The 200× gap between `9.2 µs/decl` (plain defs) and `1,950 µs/decl` (`lib/` average) comes from accumulated complexity in the elaborator rather than inherent cost:
+| Microbenchmark | Baseline (`5fcd8dd7`) | Phase 4 (`perf/cliff-sweep-and-elab-simplify`) | Speedup |
+| --- | ---: | ---: | ---: |
+| `elab/plain defs` (`n=800`) | `9.2 µs/decl` (`33 steps/n`) | **`7.5 µs/decl`** (`33 steps/n`, `OK`) | **1.23×** |
+| `elab/ifs with mut + word` (`n=128`) | `772.3 µs/if` (`10,922 steps/n`, `HIGH_US`) | **`66.5 µs/if`** (`591 steps/n`, `OK`) | **11.6×** (18.5× steps) |
+| `tactics/rw below binder` (`n=32`) | `4,017.6 µs/conj` (`46,814 steps/n`, `HIGH_US`) | **`379.6 µs/conj`** (`4,823 steps/n`, `OK`) | **10.6×** (9.7× steps) |
+| `tactics/positivity quotients` (`n=32`) | `3,436.3 µs/div` (`36,108 steps/n`, `HIGH_US`) | **`658.9 µs/div`** (`7,604 steps/n`, `OK`) | **5.2×** (4.7× steps) |
+| `elab/deep ctx bind_some` (`n=128`) | `64.3 ms` (slope `1.92 QUAD`) | **`10.5 ms`** (`82.3 µs/n`, slope `1.10 OK`) | **6.1×** |
+| `dag/rw let-chain` (`n=48`) | `2.0 ms` (slope `1.42 SUPERLIN`) | **`1.2 ms`** (`24.8 µs/n`, slope `1.29 OK`) | **1.67×** |
+| `omega/instance fn hyps` (`n=60`) | `27.6 ms` (`7,287 steps/n`) | **`2.5 ms`** (`230 steps/n`, `OK`) | **11.0×** (31.7× steps) |
+| `omega/distinct bitvec atoms` (`n=12`) | `236.3 ms` (slope `2.80`) | **`11.8 ms`** (slope `0.87 OK`) | **20.0×** |
 
-1. **Unify `mut`/branch/loop lowering (`condition.rs`, `loops.rs`, `arms.rs`)**:
-   - Currently `if t < i { t := t * 3; }` emits `10,922` elaborator steps *per `if` statement* because mutable-state threading re-checks/re-elaborates branch continuations, generates intermediate equality/refinement witnesses, and triggers unification retries at every `if`!
-   - **Simplification:** Lower sequential `let mut` updates through a single SSA-style pass (creating one local `let`-bound tuple/variable per mutated binding at join points) *before* type inference, rather than repeatedly copying and re-unifying continuation terms across `if`/`match` arms. Target: `< 30 µs/if` (25× faster, and dramatically simpler code).
-2. **Bound `let` / `have` context overhead (`dag/elab let-chain with proofs`: slope ~2.12)**:
-   - Profiled at `n = 128`, this generates 106,227 arena nodes because `let x_i` is inlined while `have p_i: x_i = x_i := Refl()` creates `n` nested de Bruijn lambda binders, forcing `O(n²)` shifted copies of the `x_k` DAG across `n` depths (inherent to de Bruijn terms without a kernel `Let` node while `crates/k1` stays frozen). Keeping elaborator-side `Let` sharing avoids re-traversing before export, while `Node::free_mask()` skips shifting closed subterms.
-3. **Deduplicate instance synthesis & coercion probes (`instance.rs`, `calls.rs`, `methods.rs`)**:
-   - Cache negative and positive instance resolutions `(class_id, normalized_arg_TermIds) -> Option<TermId>` across the whole declaration (cleared in `O(1)` per declaration) instead of re-probing `Trie::collect_into` (which allocates a `BinaryHeap` and `Vec` frontier on every call!).
-   - Replace `Trie`'s per-node `HashMap<Head, u32>` with a flat sorted `SmallVec` / compact array (most trie nodes have 1–4 outgoing edges!).
-4. **Reusable per-declaration scratch arena**:
-   - Reset (`clear()`, retaining capacity) the elaborator's `solve::Arena`, metas, level tables, and memo buffers between declarations instead of reallocating per declaration or letting temporary proof-search nodes leak into the module's long-lived arena.
-5. **Simplify `rw` / `positivity` motive construction**:
-   - Build rewrite motives in a single bottom-up `TermId` DAG pass (`O(|subterms containing lhs|)`) instead of re-inferring types of untouched sibling conjuncts (`tactics/rw below binder` currently spends `99%` in `elab` doing `46,806` steps per conjunct!).
+What landed in Phase 4 and what remains for Pillar 5:
+
+1. **Plain `if` + uniform `Decide` relation cache (`condition.rs`, `block.rs`, `surface.rs`, `values.rs`) — Done in Wave E1**:
+   - Plain `if` statements without branch-bound witnesses skip unnecessary witness/continuation machinery, `have` chains batch elaboration, zonking elaborated types (`ty_inner`) prevents dead outer variables from leaking through solved meta spines into `::loop` signatures, `values::written_out` is DAG-memoized, and `(Implicit, Inst, Explicit)` synthesizing calls infer the explicit argument first. Cut `elab/ifs with mut + word` **11.6×** (`10,922 → 591 steps/if`).
+   - *Remaining:* Full SSA-style lowering for nested `let mut` updates across complex `if`/`match` arms (target `< 30 µs/if`).
+2. **Closed & trimmed-context instance / operator memoization (`ask.rs`, `instance.rs`, `declared.rs`, `tactics/read/forms.rs`) — Done in Waves E1–E3**:
+   - Cached closed instance resolutions in `Questions::instances`, polymorphic `OpCache::local_declared` / `inverse_proofs` guarded by `ArenaStamp`, and canonical trimmed-context `Reader::instances` / `Reader::decides` in `tactic:read` (plus lazy `Missing` / `MissedWhy` formatting). Cut `tactic:read` **-46.2%** (`16.38 s → 8.82 s`) and `pass::native` `tactic:read` **10.4×** (`993 ms → 95 ms`).
+   - *Remaining:* Replace `Trie`'s per-node `HashMap<Head, u32>` with a flat sorted small-array and reuse a per-declaration scratch `solve::Arena`.
+3. **O(1) `About` bitmasks & bottom-up `rw` / `positivity` (`solve/mod.rs`, `solve/reduce.rs`, `tactics/step.rs`, `tactics/positivity.rs`) — Done in Waves E1–E3**:
+   - Added O(1) `is_ground` / `unsolved`, `About.free` bitmask shortcuts in `depends_on`/`finds`/`has_free_below`, O(1) `Arena::least_free`, `lacks_import()` retry short-circuit, `rw` `Iff` preload + direct binder traversal (`has_part_at`, `under_binder`, `iff_and_congr`/`iff_or_congr`, `bad_templates`), and `positivity` `SimpleRule` / incremental `can_sum_sign` / `solve_parts`. Cut `rw below binder` **10.6×** and `positivity quotients` **5.2×**.
+4. **Bound `let` / `have` context overhead (`dag/elab let-chain with proofs`: slope ~2.12)**:
+   - Profiled at `n = 128`, this generates 106,227 arena nodes because `let x_i` is inlined while `have p_i: x_i = x_i := Refl()` creates `n` nested de Bruijn lambda binders, forcing `O(n²)` shifted copies of the `x_k` DAG across `n` depths (inherent to de Bruijn terms without a kernel `Let` node while `crates/k1` stays frozen).
 
 ---
 
@@ -369,26 +373,29 @@ The 200× gap between `9.2 µs/decl` (plain defs) and `1,950 µs/decl` (`lib/` a
 
 Each phase is independently verifiable, preserves [the trust base](trust-base.md), and moves the 8-second `heather-k1-bench` scoreboard directly:
 
-### Full Library Progress (`scripts/test --library`, 1,866 files / 58,492 declarations / 70 tests)
+### Full Library Progress (`scripts/test --library`, 1,860–1,866 files / ~58,747 declarations / 70 tests)
 
-| Phase / Metric | Baseline (`5fcd8dd7`) | Phase 2 (`654d8eb0`) | Phase 3 (`459bdc4b`) | Change vs Baseline |
-| --- | ---: | ---: | ---: | ---: |
-| **Total cold CPU** | **733.62 s** | 632.03 s | **436.66 s** | **-40.5% (1.68×)** |
-| **Cold wall time** | **187.6 s** | 161.4 s | **111.86 s** | **-40.4% (1.68×)** |
-| **Longest import chain** | **~126 s** | 77.35 s | **57.34 s** | **-54.5% (2.20×)** |
-| **Warm check (1,866 hits)** | — | 534 ms | **484 ms** | — |
-| `elaborate` | 113.20 s | 140.89 s | **116.42 s** | +2.8% (-17.4% vs P2) |
-| `kernel:declarations` | 152.91 s | 160.47 s | **95.13 s** | **-37.8% (1.61×)** |
-| `tactic:omega` | 126.91 s | 56.68 s | **50.33 s** | **-60.3% (2.52×)** |
-| `tactic:ground` | 43.98 s | 48.64 s | **40.39 s** | **-8.2% (-17.0% vs P2)** |
-| `copy for tactics` | 26.98 s | 26.60 s | **0.00 s** | **-100% (retired)** |
-| `export` | 25.23 s | 25.15 s | **16.69 s** | **-33.8% (1.51×)** |
-| `kernel:questions` | 35.58 s | 18.69 s | **15.89 s** | **-55.3% (2.24×)** |
-| `write cache` | 60.85 s | 45.27 s | **14.63 s** | **-76.0% (4.16×)** |
-| `load+later+kernel:imports+compare` | 72.76 s | 42.61 s | **35.79 s** | **-50.8% (2.03×)** |
-| `plan imports` + `index imports` | 26.05 s | 13.61 s | **10.18 s** | **-60.9% (2.56×)** |
-| **Pillar 1 total** | **159.7 s** | **101.5 s** | **60.60 s** | **-62.1% (2.64×)** |
-| `target/k1-cache` disk footprint | ~415 MB / ~4,500 files | 379 MB | **360.7 MB / 4,029 files** | `asked` bytes **-45.1%** |
+| Phase / Metric | Baseline (`5fcd8dd7`) | Phase 2 (`654d8eb0`) | Phase 3 (`459bdc4b`) | Phase 4 (Cliff Sweep + Pillar 5) | Change vs Baseline |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| **Total cold CPU** | **733.62 s** | 632.03 s | 436.66 s | **356.80 s** | **-51.4% (2.06×)** |
+| **Cold wall time** | **187.6 s** | 161.4 s | 111.86 s | **91.73 s** | **-51.1% (2.05×)** |
+| **Longest import chain** | **~126 s** | 77.35 s | 57.34 s | **34.36 s** | **-72.7% (3.67×)** |
+| **Warm check (all hits)** | — | 534 ms | 484 ms | **512 ms** | — |
+| `kernel:declarations` | 152.91 s | 160.47 s | 95.13 s | **92.07 s** | **-39.8% (1.66×)** |
+| `elaborate` | 113.20 s | 140.89 s | 116.42 s | **86.99 s** | **-23.2% (-25.3% vs P3)** |
+| `tactic:ground` | 43.98 s | 48.64 s | 40.39 s | **27.50 s** | **-37.5% (-31.9% vs P3)** |
+| `tactic:omega` | 126.91 s | 56.68 s | 50.33 s | **22.97 s** | **-81.9% (5.53×)** |
+| `tactic:read` | 18.73 s | — | 16.38 s | **8.82 s** | **-52.9% (2.12×)** |
+| `copy for tactics` | 26.98 s | 26.60 s | 0.00 s | **0.00 s** | **-100% (retired)** |
+| `export` | 25.23 s | 25.15 s | 16.69 s | **17.14 s** | **-32.1% (1.47×)** |
+| `kernel:questions` | 35.58 s | 18.69 s | 15.89 s | **15.62 s** | **-56.1% (2.28×)** |
+| `write cache` | 60.85 s | 45.27 s | 14.63 s | **14.61 s** | **-76.0% (4.16×)** |
+| `load+later+kernel:imports+compare` | 72.76 s | 42.61 s | 35.79 s | **35.48 s** | **-51.2% (2.05×)** |
+| `plan imports` + `index imports` | 26.05 s | 13.61 s | 10.18 s | **10.41 s** | **-60.0% (2.50×)** |
+| **Pillar 1 total** | **159.7 s** | **101.5 s** | **60.60 s** | **60.50 s** | **-62.1% (2.64×)** |
+| Decls `>= 1,000 ms` (`perf audit`) | — | — | 25 (56.96 s) | **8 (11.60 s)** | **-79.6% vs P3** |
+| Slowest single declaration | **40.91 s** | — | 13.72 s | **1.75 s** | **23.4× faster** |
+| `target/k1-cache` disk footprint | ~415 MB / ~4,500 files | 379 MB | 360.7 MB / 4,029 files | **369 MB / 4,018 files** | — |
 
 ### Roadmap
 
@@ -397,21 +404,24 @@ Each phase is independently verifiable, preserves [the trust base](trust-base.md
 | **Phase 0 (Done)** | Fast `heather-k1-bench` scaling & cost-per-unit suite (`micro`, `scale`, `projects`) | 733.6 s (baseline) | Establishes 8 s measurement loop & flags every cliff |
 | **Phase 1 (Done)** | Intrinsic DAG-safe `omega`/`tactics`/`k1-omega`, unary `ElimNat` guards + `k1-arena::evaluate_nat` + loud `HEATHER_WARN_UNARY`/`HEATHER_DENY_UNARY` tripwire, `variable_cone` relevance slicing + right-to-left `def_eq_dag` | **684.0 s** (`omega` **126.9 s → 54.1 s**, **-72.8 s / 2.35×**; `Automaton::number_of_sign` **38.8 s → 85 ms / 458×**; `growing/right` **7.54 s → 0.91 s / 8.3×**; longest import chain **~126 s → 85.5 s**) | `dag/omega let-chain` (`EXP` slope 7.51 → 0.79), `omega/bv resize unary cliff` (`QUAD` 25 ms/bit → 2.76 ms/bit), `micro/k1-omega shared DAG` (`CLIFF` at 32 → `OK` at 64, slope 0.98), `omega/irrelevant hyps` (`OK`), `omega/after sequential loops` (`OK`); zero `EXP` flags left. |
 | **Phase 2 (Waves 2A–2C + unary shortcuts — Done)** | Direct arena-to-wire export & lazy `Signature.ty` (2A); precomputed `SegmentMeta`, single-lock `SymbolTable`, `RegistryView::merge_relocated`, flat CSR `MentionTable` (2B); O(1) cursor `Prefix`, cached `#nat`/`#acc` preludes, deferred `sync_tactics_env` (2C-1); opaque kernel-minted `CheckedEntry` direct cross-arena transfer & `Speller` elision (2C-2); plus `add_step`/`mul_stuck`/`pow2` unary shortcuts in `k1-arena` (`314becc6`) | **632.0 s** cold (**-101.6 s** vs baseline; wall **161.4 s**; longest chain **77.35 s**; warm full `lib/` **534 ms**). Pillar 1 **159.7 s → 101.5 s (1.57×)**; `kernel:questions` **35.6 s → 18.7 s (1.90×)**; all `native::examples::*` & `std::text::utf8` unary warnings cleared | `heather-k1-bench` stdlib startup **0.12 s → 0.08 s**, `imp_ms` across stdlib scale cases **1.8×–3.3×** faster (`12.5–19.4 ms → 4.4–7.9 ms`), `proj/instances-across-modules` warm **40.7 ms → 29.4 ms (1.38×)**. |
-| **Phase 3 (Waves 3A–3C — Done)** | **3A (`1ca7723f`)**: retire live `k1::Draft` mirror via `KernelEnv`/`ArenaEnv` + atomic `k1-arena::Arena::add_batch`/`check_batch` (eliminating `Module::replica()` double-checking). **3B (`79fb3956`)**: optimize `lift.rs` & `bridge.rs` (`Node::free_mask()` fast paths, cached `const_type`/`is_proof_type`/`norm_for_key`, per-export `level_memo`, stack `[u32; 8]` in `Arena::constant`, remove `Arena.leaves`). **3C (`459bdc4b`)**: dense bitsets in `age_pairs_and_brings`, single-pass `WireV2Encoder::encode_def_and_sig`, reused `reads_stamp`, streamed `interface` SHA-256, zero-alloc `Record::asked_strs`, unscoped canonical `asked` lookups | **436.66 s** cold (**-195.4 s / -30.9%** vs Phase 2; **-297.0 s / -40.5%** vs baseline; wall **111.86 s**; longest chain **57.34 s**; warm full `lib/` **484 ms**; 0 `"start over"` / 0 `"not kept"`). `kernel:declarations` **160.5 s → 95.1 s (-40.7%)**, `write cache` **45.3 s → 14.6 s (3.09×)**, `copy for tactics` **26.6 s → 0.0 s (-100%)**, `export` **25.2 s → 16.7 s (-33.6%)**, `elaborate` **140.9 s → 116.4 s (-17.4%)**, `tactic:decide` **-91.8%** | `ground/struct field updates` **8.5 → 2.5 ms (3.4×)** (`copy 60% → 0%`), `ground/bitvec equalities` **13.0 → 4.6 ms (2.8×)**, `omega/nat literal magnitude` **21.6 → 5.8 ms (3.7×)**, `omega/irrelevant hyps` **16.9 → 7.5 ms (2.3×)**, `omega/after sequential loops` **39.8 → 20.1 ms (2.0×)**, `proj/chain` warm **69.5 → 48.8 ms (1.42×)**, `proj/instances-across-modules` warm **40.7 → 27.2 ms (1.50×)**, `micro/wire` **55.3 → 72.7 MB/s** |
-| **Phase 3D (Pillars 1B + 2B)** | Session-global `GlobalId(ModId, LocalId)` + shared read-only `World` (`Arc<CheckedModule>`) + raw slab pack cache; move `k1-tactics` & `k1-omega` off `k1::Expr` onto unified `u32` `TermStore` | **~370–390 s** (eliminates remaining ~45 s Pillar 1 copy/cache floor + remaining `export` 16.7 s + tactic `Arc` churn) | `proj/chain` (`plan%+load%+wrt%` from 67% → <15%, warm 49 ms → <5 ms), `dag/rw let-chain` (`SUPERLIN` → `OK`), `micro/k1-arena import+export` retired |
-| **Phase 4 (Pillar 4 — Stage 1)** | Compact safe-Rust stack bytecode VM inside `k1-arena` for closed/word/certificate evaluation, differentially checked by `Arena::doubts` + `bv_decide`/`omega` certificate compaction | **~240–290 s** (heavy `x86`, `native`, `utf8`, `bv_decide` proofs **20×–200×** faster across the 111 s `kernel` budget) | `kernel/closed bitvec loop` (`3.4 µs/iter` → `<0.03 µs/iter`), `micro/k1-arena unary ElimNat`, `tactics/bv_decide carries` (`kernel 83%`, `4.7 KB/bit` → `<200 B/bit`), and remaining 8 `Aes`/`Gcm` 255-step unary table warnings |
-| **Phase 5 (Pillar 5)** | Elaborator & tactic simplification: SSA `mut`/`if` lowering, instance-search memoization + compact trie, bottom-up DAG `rw`/`positivity`, demand-driven `ground`, scratch arena reuse | **~30–80 s** cold (~10×–25×), **~8–20 s** wall on 4–8 cores (>100×–1000× on worst cliffs) | `elab/ifs with mut + word` (`817 µs/if` → `<30 µs/if`), `tactics/positivity quotients`, `tactics/rw below binder`, `lib/` elab floor (`2.0 ms/decl` → `<200 µs/decl`) |
+| **Phase 3 (Waves 3A–3C — Done)** | **3A (`1ca7723f`)**: retire live `k1::Draft` mirror via `KernelEnv`/`ArenaEnv` + atomic `k1-arena::Arena::add_batch`/`check_batch`. **3B (`79fb3956`)**: optimize `lift.rs` & `bridge.rs`. **3C (`459bdc4b`)**: dense bitsets in `age_pairs_and_brings`, single-pass `WireV2Encoder::encode_def_and_sig`, reused `reads_stamp`, streamed `interface` SHA-256, zero-alloc `Record::asked_strs`, unscoped canonical `asked` lookups | **436.66 s** cold (**-195.4 s / -30.9%** vs Phase 2; **-297.0 s / -40.5%** vs baseline; wall **111.86 s**; longest chain **57.34 s**; warm full `lib/` **484 ms**). `kernel:declarations` **160.5 s → 95.1 s (-40.7%)**, `write cache` **45.3 s → 14.6 s (3.09×)**, `copy for tactics` **26.6 s → 0.0 s (-100%)**, `export` **25.2 s → 16.7 s (-33.6%)** | `ground/struct field updates` **8.5 → 2.5 ms (3.4×)**, `ground/bitvec equalities` **13.0 → 4.6 ms (2.8×)**, `omega/nat literal magnitude` **21.6 → 5.8 ms (3.7×)**, `proj/chain` warm **69.5 → 48.8 ms (1.42×)**, `micro/wire` **55.3 → 72.7 MB/s** |
+| **Phase 4 (Cliff Sweep + Pillar 5 Waves E1–E3 — Done)** | **Cliff Sweep (`6f94256e`, `39e4c65b`, `c51828f0`, `1ae0a959`)**: `scripts/perf audit` + `HEATHER_WARN_BURN=1`, capped `fits_goal` trial eliminating silent-`GAS`, unary `ElimNat` guard in `conversion.rs`, O(1) `plainer::settle_names`, shallow-first `ground`, DAG `strip_proofs` + `sound_deep` + distinct bitvec atoms in `omega`. **Pillar 5 Waves E1–E3 (`decc4fb4`, `edf86602`, `600c010c`, `a563f865`)**: zonked `ty_inner`, batched `have`, O(1) `is_ground`/`unsolved`/`About.free`/`least_free`, `Questions::instances` + uniform `Decide` cache, plain `if`, synthesizing-arg fast path, memoized `written_out`, polymorphic `OpCache`, `lacks_import()` retry skip, bottom-up `rw` below binders + `positivity` `SimpleRule`/`solve_parts`, `tactic:read` lazy formatting + trimmed-context instance/Decide memoization, theorem-only `together.rs` helper hiring | **356.80 s** cold (**-79.9 s / -18.3%** vs Phase 3; **-376.8 s / -51.4% / 2.06×** vs baseline; wall **91.73 s**; longest chain **34.36 s / 3.67× vs baseline**; warm **512 ms**; 0 errors). `elaborate` **116.4 s → 87.0 s (-25.3%)**, `tactic:omega` **50.3 s → 23.0 s (-54.4%; 5.53× vs baseline)**, `tactic:ground` **40.4 s → 27.5 s (-31.9%)**, `tactic:read` **16.4 s → 8.8 s (-46.2%)**; decls `>= 1s` **25 (57.0 s) → 8 (11.6 s)**; `SysCall::no_trap_flag` **14.6 s → 73.7 ms (198.6×)**, `Native::Spread::times_words_right` **2.37 s → 42.2 ms (56.1×)**, `Elf::Raw::check_sym_names_u64_iff` **8.31 s → 464.8 ms (17.9×)** | `elab/ifs with mut + word` **98.9 → 8.5 ms (11.6×, OK)**, `tactics/rw below binder` **128.6 → 12.1 ms (10.6×, OK)**, `tactics/positivity quotients` **110.0 → 21.1 ms (5.2×, OK)**, `elab/deep ctx bind_some` **64.3 → 10.5 ms (6.1×, QUAD → OK)**, `dag/rw let-chain` **2.0 → 1.2 ms (SUPERLIN → OK)**, `omega/instance fn hyps` **27.6 → 2.5 ms (11.0×)**, `omega/distinct bitvec atoms` **236.3 → 11.8 ms (20.0×, OK)** |
+| **Phase 5A (Pillar 4 — Stage 1)** | Compact safe-Rust stack bytecode VM inside `k1-arena` for closed/word/certificate evaluation, differentially checked by `Arena::doubts` + `bv_decide`/`omega` certificate compaction | **~240–270 s** (attacks the now-#1 **107.7 s** `kernel` budget: `declarations` 92.1 s + `questions` 15.6 s; heavy `x86`, `native`, `utf8`, `bv_decide` proofs **20×–200×** faster) | `kernel/closed bitvec loop` (`3.4 µs/iter` → `<0.03 µs/iter`), `micro/k1-arena unary ElimNat`, `tactics/bv_decide carries` (`kernel 88%`, `4.7 KB/bit` → `<200 B/bit`), and remaining 8 `Aes`/`Gcm` 255-step unary table warnings |
+| **Phase 5B (Pillars 1B + 2B)** | Session-global `GlobalId(ModId, LocalId)` + shared read-only `World` (`Arc<CheckedModule>`) + raw slab pack cache; move `k1-tactics` & `k1-omega` off `k1::Expr` onto unified `u32` `TermStore` | **~170–200 s** (eliminates remaining ~60.5 s Pillar 1 copy/cache floor + remaining `export` 17.1 s + tactic `Arc` churn) | `proj/chain` (`plan%+load%+wrt%` → <15%, warm 55 ms → <5 ms), `micro/k1-arena import+export` retired |
+| **Phase 5C (Remaining Pillar 5)** | Full SSA `mut`/`if` lowering, compact sorted-array instance `Trie`, demand-driven `ground` struct projection congruence, reusable per-declaration scratch arena | **~30–80 s** cold (~10×–25×), **~8–20 s** wall on 4–8 cores (>100×–1000× on worst cliffs) | `elab/ifs with mut + word` (`66.5 → <30 µs/if`), `lib/` elab floor (`1.48 ms/decl` → `<200 µs/decl`) |
 | **Phase 6 (Pillar 4 — Stage 2)** | Formalize and prove the bytecode compiler + VM in Heather (`lib/k1/vm/`), compile via `lib/native` to a verified native evaluator | Same speed, **smaller TCB** | Closes the trust-base loop from [trust-base.md](trust-base.md) |
 
 ---
 
 ## 8. Guardrails for Future Performance Work
 
-1. **Always benchmark before and after** using the 8.4-second loop:
+1. **Always benchmark before and after** using the 8-second scoreboard and profile audit:
    ```sh
    cargo build --release -p heather-k1-bench
    MEMORY_GIB=16 CPU_SECONDS=120 scripts/capped \
      target/release/heather-k1-bench --suite micro,scale,projects --table --limit 150
+   scripts/perf audit target/library-profile.json
    ```
-2. **Add a microbenchmark for every newly discovered cliff**: Whenever a real library file takes >200 ms on one declaration, distill a parameterized generator into `crates/k1-bench/src/scale.rs` (or `micro.rs`) so its slope and `µs/unit` stay guarded forever.
-3. **Never trade soundness for speed**: Every kernel evaluation shortcut (including the bytecode VM) must obey the five rules in [trust-base.md](trust-base.md#shortcuts-in-the-fast-kernel), pass `Arena::doubts`, `scripts/kernel-damage --fast`, and `scripts/kernel-mutants`, and keep `crates/k1` untouched as the independent offline auditor.
+2. **Surface hidden fuel burns & unary cliffs automatically**: Run with `HEATHER_WARN_BURN=1` to flag elaboration fuel retries/silent-GAS burns and `HEATHER_WARN_UNARY=1` / `HEATHER_DENY_UNARY=1` to catch accidental unary `Nat` countdowns.
+3. **Add a microbenchmark for every newly discovered cliff**: Whenever a real library file takes >200 ms on one declaration, distill a parameterized generator into `crates/k1-bench/src/scale.rs` (or `micro.rs`) so its slope and `µs/unit` stay guarded forever.
+4. **Never trade soundness for speed**: Every kernel evaluation shortcut (including the bytecode VM) must obey the five rules in [trust-base.md](trust-base.md#shortcuts-in-the-fast-kernel), pass `Arena::doubts`, `scripts/kernel-damage --fast`, and `scripts/kernel-mutants`, and keep `crates/k1` untouched as the independent offline auditor.

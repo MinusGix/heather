@@ -166,23 +166,43 @@ impl Elab<'_, '_> {
     }
 
     /// A block that starts with `have h: T := v;`, as `(λ h: T. …)(v)`.
+    /// Consecutive `have` bindings are batched so `goal` is zonked and shifted once
+    /// rather than shifted up and substituted down at every `have`.
     fn after_fact(&mut self, ss: &[s::StmtId], tail: Option<Index>, goal: Option<E>, d: usize) -> Result<(E, E)> {
-        let Stmt::Bind { name, ty, value, .. } = self.ast[ss[0]].kind else { unreachable!() };
-        let ty = ty.map(|ty| self.ty(ty, d).map_err(|e| self.one_part(e, (name, value), ty))).transpose()?.map(|ty| ty.0);
-        let (v, ty) = self.right_side(value, ty, &mut [], d)?;
-        let (v, ty) = (self.a.zonk(v)?, self.a.zonk(ty)?);
-        let goal = goal.map(|t| self.a.shift(t, 1)).transpose()?;
-        self.ctx.push((Some(name.kind), ty));
-        if self.module.record_info {
-            self.bind_ctx_span(self.ctx.len() - 1, name.kind, name.span);
-            self.note_inferred(name.span, ty);
-            self.note_scope(self.ast[ss[0]].span.end, self.block_end);
-        }
-        let rest = self.local_block(&ss[1..], tail, goal, &[], d + 1);
-        self.ctx.pop();
-        let (x, found) = rest?;
-        let x = self.a.put(Lam(ty, x))?;
-        Ok((self.a.put(App(x, v))?, self.a.sub(found, v)?))
+        let orig_goal = goal.map(|t| self.a.zonk(t)).transpose()?;
+        let outer = self.ctx.len();
+        let mut facts = Vec::new();
+        let mut next = 0usize;
+        let run = (|| -> Result<(E, E)> {
+            while next < ss.len()
+                && let Stmt::Bind { binding: s::Binding::Have, name, ty, value } = self.ast[ss[next]].kind
+            {
+                let ty = ty.map(|ty| self.ty(ty, d).map_err(|e| self.one_part(e, (name, value), ty))).transpose()?.map(|ty| ty.0);
+                let (v, ty) = self.right_side(value, ty, &mut [], d)?;
+                let (v, ty) = (self.a.zonk(v)?, self.a.zonk(ty)?);
+                self.ctx.push((Some(name.kind), ty));
+                if self.module.record_info {
+                    self.bind_ctx_span(self.ctx.len() - 1, name.kind, name.span);
+                    self.note_inferred(name.span, ty);
+                    self.note_scope(self.ast[ss[next]].span.end, self.block_end);
+                }
+                facts.push((v, ty));
+                next += 1;
+            }
+            let shifted_goal = orig_goal.map(|t| self.a.shift(t, facts.len() as u32)).transpose()?;
+            let (mut x, mut found) = self.local_block(&ss[next..], tail, shifted_goal, &[], d + 1)?;
+            let keep_orig = orig_goal.is_some() && shifted_goal == Some(found);
+            for (v, ty) in facts.into_iter().rev() {
+                x = self.a.put(Lam(ty, x))?;
+                x = self.a.put(App(x, v))?;
+                if !keep_orig {
+                    found = self.a.sub(found, v)?;
+                }
+            }
+            Ok((x, if keep_orig { orig_goal.unwrap() } else { found }))
+        })();
+        self.ctx.truncate(outer);
+        run
     }
 
     /// `let (a, b) := v; …` in a proof, where `a` is the first part of `v` and

@@ -1,0 +1,570 @@
+// Tier-0 resource algebra: finite disjoint sets of unique ticket IDs.
+//
+// Models linear handle lifecycles (open/close, alloc/free, lock/unlock, pin/unpin) as a
+// partial commutative monoid (`Pcm`). Composing two ticket sets clashes if they share any
+// ID, preventing double-close and duplicate linear ownership while allowing non-LIFO
+// merging and frame-preserving updates without asserting cross-resource non-aliasing.
+import self::pcm;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::logic;
+import std::data::list::list;
+import std::data::list::mem;
+import std::num::nat;
+import std::num::nat::{ Nat::eq_bool };
+
+struct Tickets {
+    ids: List<ℕ>,
+    clash: Bool,
+}
+
+namespace Tickets {
+    fn has_in(xs: List<ℕ>, n: ℕ) → Bool { xs.any(λ (m: ℕ) => Nat::eq_bool(m, n)) }
+
+    fn has(t: Tickets, n: ℕ) → Bool { has_in(t.ids, n) }
+
+    fn overlaps(xs, ys: List<ℕ>) → Bool { xs.any(λ (n: ℕ) => has_in(ys, n)) }
+
+    fn empty() → Tickets { Tickets::mk([], false) }
+
+    fn one(id: ℕ) → Tickets { Tickets::mk([id], false) }
+
+    fn join(a, b: Tickets) → Tickets {
+        Tickets::mk(a.ids ++ b.ids, a.clash || b.clash || overlaps(a.ids, b.ids))
+    }
+
+    fn Valid(t: Tickets) → Sort { t.clash = false }
+
+    fn Same(a, b: Tickets) → Sort { (a.clash = b.clash) ∧ (∀ n: ℕ, a.has(n) = b.has(n)) }
+
+    fn remove_in(xs: List<ℕ>, id: ℕ) → List<ℕ> {
+        match xs {
+            [] => [],
+            [x, .._] with (ih) => if Nat::eq_bool(x, id) { ih } else { [x, ..ih] },
+        }
+    }
+
+    fn remove(t: Tickets, id: ℕ) → Tickets { Tickets::mk(remove_in(t.ids, id), t.clash) }
+
+    // Every ticket in `t` is strictly below `bound`, so `bound` itself is fresh.
+    fn Below(t: Tickets, bound: ℕ) → Sort { ∀ n: ℕ, t.has(n) → n < bound }
+
+    // ## Boolean and list helpers
+
+    priv theorem bool_eq(a, b: Bool, f: a = true → b = true, g: b = true → a = true): a = b {
+        match a {
+            true => f(Refl()),
+            false => match b {
+                true => g(Refl()),
+                false => Refl(),
+            },
+        }
+    }
+
+    priv theorem eq_bool_refl(n: ℕ): Nat::eq_bool(n, n) = true {
+        match n {
+            0 => Refl(),
+            _ + 1 with (ih) => ih,
+        }
+    }
+
+    priv theorem eq_bool_sound(a, b: ℕ): Nat::eq_bool(a, b) = true → a = b {
+        match a generalizing (b) {
+            0 => match b {
+                0 => λ _ => Refl(),
+                _ + 1 => λ h => false_elim(impossible_ft(h)),
+            },
+            a + 1 with (ih) => match b {
+                0 => λ h => false_elim(impossible_ft(h)),
+                b + 1 => λ h => cong_fn(λ k => Succ(k), ih(b, h)),
+            },
+        }
+    }
+
+    priv theorem eq_bool_complete(a, b: ℕ, e: a = b): Nat::eq_bool(a, b) = true { rw(e); eq_bool_refl(b) }
+
+    priv theorem eq_bool_false_of_ne(a, b: ℕ, ne: ¬(a = b)): Nat::eq_bool(a, b) = false {
+        match h: Nat::eq_bool(a, b) {
+            true => false_elim(ne(eq_bool_sound(a, b, h))),
+            false => Refl(),
+        }
+    }
+
+    theorem has_in_append(xs, ys: List<ℕ>, n: ℕ): has_in(xs ++ ys, n) = (has_in(xs, n) || has_in(ys, n)) {
+        List::any_append(xs, ys, λ (m: ℕ) => Nat::eq_bool(m, n))
+    }
+
+    theorem has_join(a, b: Tickets, n: ℕ): a.join(b).has(n) = (a.has(n) || b.has(n)) {
+        has_in_append(a.ids, b.ids, n)
+    }
+
+    theorem has_in_mem(xs: List<ℕ>, n: ℕ, h: has_in(xs, n) = true): Mem(n, xs) {
+        let ⟨m, mem_m, eq_m⟩ := List::any_iff.mp(h);
+        have e: m = n := eq_bool_sound(m, n, eq_m);
+        rw(-e);
+        mem_m
+    }
+
+    theorem has_in_of_mem(xs: List<ℕ>, n: ℕ, h: Mem(n, xs)): has_in(xs, n) = true {
+        List::any_iff.mpr(⟨n, h, eq_bool_refl(n)⟩)
+    }
+
+    theorem overlaps_sound(xs, ys: List<ℕ>, h: overlaps(xs, ys) = true):
+        ∃ n: ℕ, has_in(xs, n) = true ∧ has_in(ys, n) = true
+    {
+        let ⟨n, mem_n, in_ys⟩ := List::any_iff.mp(h);
+        ⟨n, ⟨has_in_of_mem(xs, n, mem_n), in_ys⟩⟩
+    }
+
+    theorem overlaps_complete(
+        xs, ys: List<ℕ>, n: ℕ,
+        hx: has_in(xs, n) = true,
+        hy: has_in(ys, n) = true,
+    ): overlaps(xs, ys) = true {
+        List::any_iff.mpr(⟨n, has_in_mem(xs, n, hx), hy⟩)
+    }
+
+    theorem overlaps_congr(
+        xs, xs2, ys, ys2: List<ℕ>,
+        hx: ∀ n: ℕ, has_in(xs, n) = has_in(xs2, n),
+        hy: ∀ n: ℕ, has_in(ys, n) = has_in(ys2, n),
+    ): overlaps(xs, ys) = overlaps(xs2, ys2) {
+        bool_eq(
+            overlaps(xs, ys),
+            overlaps(xs2, ys2),
+            λ h => {
+                let ⟨n, a, b⟩ := overlaps_sound(xs, ys, h);
+                overlaps_complete(xs2, ys2, n, hx(n).symm.trans(a), hy(n).symm.trans(b))
+            },
+            λ h => {
+                let ⟨n, a, b⟩ := overlaps_sound(xs2, ys2, h);
+                overlaps_complete(xs, ys, n, hx(n).trans(a), hy(n).trans(b))
+            },
+        )
+    }
+
+    theorem overlaps_comm(xs, ys: List<ℕ>): overlaps(xs, ys) = overlaps(ys, xs) {
+        bool_eq(
+            overlaps(xs, ys),
+            overlaps(ys, xs),
+            λ h => {
+                let ⟨n, a, b⟩ := overlaps_sound(xs, ys, h);
+                overlaps_complete(ys, xs, n, b, a)
+            },
+            λ h => {
+                let ⟨n, a, b⟩ := overlaps_sound(ys, xs, h);
+                overlaps_complete(xs, ys, n, b, a)
+            },
+        )
+    }
+
+    theorem overlaps_nil_l(ys: List<ℕ>): overlaps([], ys) = false { Refl() }
+
+    theorem overlaps_nil_r(xs: List<ℕ>): overlaps(xs, []) = false {
+        match h: overlaps(xs, []) {
+            false => Refl(),
+            true => {
+                let ⟨_, _, b⟩ := overlaps_sound(xs, [], h);
+                false_elim(impossible_ft(b))
+            },
+        }
+    }
+
+    priv theorem or_parts(a, b: Bool, h: (a || b) = true): a = true ∨ b = true {
+        match a generalizing (h) {
+            true => Inl(Refl()),
+            false => Inr(h),
+        }
+    }
+
+    priv theorem or_l(a, b: Bool, h: a = true): (a || b) = true { rw(h); Refl() }
+
+    priv theorem or_r(a, b: Bool, h: b = true): (a || b) = true {
+        match a {
+            true => Refl(),
+            false => h,
+        }
+    }
+
+    theorem overlaps_append_l(xs, ys, zs: List<ℕ>): overlaps(xs ++ ys, zs) = (overlaps(xs, zs) || overlaps(ys, zs)) {
+        List::any_append(xs, ys, λ (n: ℕ) => has_in(zs, n))
+    }
+
+    theorem overlaps_append_r(xs, ys, zs: List<ℕ>): overlaps(xs, ys ++ zs) = (overlaps(xs, ys) || overlaps(xs, zs)) {
+        overlaps_comm(xs, ys ++ zs).trans(overlaps_append_l(ys, zs, xs).trans(cong_args(Bool::or, overlaps_comm(ys, xs), overlaps_comm(zs, xs))))
+    }
+
+    priv theorem or_assoc_b(a, b, c: Bool): ((a || b) || c) = (a || (b || c)) {
+        match a {
+            true => Refl(),
+            false => Refl(),
+        }
+    }
+
+    priv theorem or_comm_b(a, b: Bool): (a || b) = (b || a) {
+        match a {
+            true => match b {
+                true => Refl(),
+                false => Refl(),
+            },
+            false => match b {
+                true => Refl(),
+                false => Refl(),
+            },
+        }
+    }
+
+    priv theorem or_false_r(a: Bool): (a || false) = a {
+        match a {
+            true => Refl(),
+            false => Refl(),
+        }
+    }
+
+    // Regroup the 6 clash booleans in associativity.
+    priv theorem clash_assoc_bits(ca, cb, cc, oab, oac, obc: Bool):
+        ((((ca || cb) || oab) || cc) || (oac || obc)) = ((ca || ((cb || cc) || obc)) || (oab || oac))
+    {
+        match ca {
+            true => Refl(),
+            false => match cb {
+                true => Refl(),
+                false => match cc {
+                    true => match oab {
+                        true => Refl(),
+                        false => Refl(),
+                    },
+                    false => match oab {
+                        true => match obc {
+                            true => Refl(),
+                            false => Refl(),
+                        },
+                        false => match oac {
+                            true => match obc {
+                                true => Refl(),
+                                false => Refl(),
+                            },
+                            false => match obc {
+                                true => Refl(),
+                                false => Refl(),
+                            },
+                        },
+                    },
+                },
+            },
+        }
+    }
+
+    // ## Setoid and PCM instances
+
+    theorem same_refl(a: Tickets): a.Same(a) { ⟨Refl(), λ _ => Refl()⟩ }
+
+    theorem same_symm(a, b: Tickets, h: a.Same(b)): b.Same(a) { ⟨h.left.symm, λ n => h.right(n).symm⟩ }
+
+    theorem same_trans(a, b, c: Tickets, h: a.Same(b), k: b.Same(c)): a.Same(c) {
+        ⟨h.left.trans(k.left), λ n => h.right(n).trans(k.right(n))⟩
+    }
+
+    theorem join_respects(a, a2, b, b2: Tickets, ha: a.Same(a2), hb: b.Same(b2)): a.join(b).Same(a2.join(b2)) {
+        have c_eq: (a.clash || b.clash || overlaps(a.ids, b.ids)) = (a2.clash || b2.clash || overlaps(a2.ids, b2.ids)) := {
+            rw(ha.left, hb.left, overlaps_congr(a.ids, a2.ids, b.ids, b2.ids, ha.right, hb.right));
+            Refl()
+        };
+        ⟨c_eq, λ n => has_join(a, b, n).trans(cong_args(Bool::or, ha.right(n), hb.right(n)).trans(has_join(a2, b2, n).symm))⟩
+    }
+
+    theorem join_assoc(a, b, c: Tickets): a.join(b).join(c).Same(a.join(b.join(c))) {
+        have c_eq: a.join(b).join(c).clash = a.join(b.join(c)).clash := {
+            rw(join, overlaps_append_l(a.ids, b.ids, c.ids), overlaps_append_r(a.ids, b.ids, c.ids));
+            clash_assoc_bits(a.clash, b.clash, c.clash, overlaps(a.ids, b.ids), overlaps(a.ids, c.ids), overlaps(b.ids, c.ids))
+        };
+        ⟨c_eq, λ n => has_join(a.join(b), c, n).trans(cong_fn(λ x => x || c.has(n), has_join(a, b, n)).trans(or_assoc_b(a.has(n), b.has(n), c.has(n)).trans(cong_fn(Bool::or(a.has(n)), has_join(b, c, n).symm).trans(has_join(a, b.join(c), n).symm))))⟩
+    }
+
+    theorem join_comm(a, b: Tickets): a.join(b).Same(b.join(a)) {
+        have c_eq: a.join(b).clash = b.join(a).clash := {
+            rw(join, or_comm_b(a.clash, b.clash), overlaps_comm(a.ids, b.ids));
+            Refl()
+        };
+        ⟨c_eq, λ n => has_join(a, b, n).trans(or_comm_b(a.has(n), b.has(n)).trans(has_join(b, a, n).symm))⟩
+    }
+
+    theorem empty_join(a: Tickets): empty().join(a).Same(a) {
+        have c_eq: (false || a.clash || overlaps([], a.ids)) = a.clash := {
+            rw(overlaps_nil_l(a.ids), or_false_r(a.clash));
+            Refl()
+        };
+        ⟨c_eq, λ _ => Refl()⟩
+    }
+
+    theorem join_empty(a: Tickets): a.join(empty()).Same(a) {
+        have c_eq: (a.clash || false || overlaps(a.ids, [])) = a.clash := {
+            rw(overlaps_nil_r(a.ids), or_false_r(a.clash), or_false_r(a.clash));
+            Refl()
+        };
+        ⟨c_eq, λ n => has_join(a, empty(), n).trans(or_false_r(a.has(n)))⟩
+    }
+
+    theorem valid_empty(): empty().Valid() { Refl() }
+
+    theorem valid_left(a, b: Tickets, h: a.join(b).Valid()): a.Valid() {
+        match ca: a.clash {
+            false => ca,
+            true => {
+                have bad: a.join(b).clash = true := { rw(join, ca); Refl() };
+                false_elim(impossible_tf(bad.symm.trans(h)))
+            },
+        }
+    }
+
+    theorem valid_respects(a, b: Tickets, e: a.Same(b), h: a.Valid()): b.Valid() { e.left.symm.trans(h) }
+
+    // ## Ticket lifecycle & accounting theorems
+
+    theorem one_has(id, n: ℕ): one(id).has(n) = Nat::eq_bool(id, n) {
+        or_false_r(Nat::eq_bool(id, n))
+    }
+
+    theorem one_valid(id: ℕ): one(id).Valid() { Refl() }
+
+    // Duplicate linear ticket composition is invalid (prevents double-close / double-free).
+    theorem one_clash(id: ℕ, h: one(id).join(one(id)).Valid()): Empty {
+        have ov: overlaps([id], [id]) = true :=
+            overlaps_complete([id], [id], id, one_has(id, id).trans(eq_bool_refl(id)), one_has(id, id).trans(eq_bool_refl(id)));
+        have bad: one(id).join(one(id)).clash = true := { rw(join, one, ov); Refl() };
+        impossible_tf(bad.symm.trans(h))
+    }
+
+    // Distinct tickets compose validly.
+    theorem one_disjoint(a, b: ℕ, ne: ¬(a = b)): one(a).join(one(b)).Valid() {
+        have no_ov: overlaps([a], [b]) = false := match h: overlaps([a], [b]) {
+            false => Refl(),
+            true => {
+                let ⟨n, ha, hb⟩ := overlaps_sound([a], [b], h);
+                have ea: a = n := eq_bool_sound(a, n, one_has(a, n).symm.trans(ha));
+                have eb: b = n := eq_bool_sound(b, n, one_has(b, n).symm.trans(hb));
+                false_elim(ne(ea.trans(eb.symm)))
+            },
+        };
+        rw(join, one, no_ov);
+        Refl()
+    }
+
+    // Minting a fresh ticket `id` into any valid ticket set `t` produces a valid composite.
+    theorem mint_valid(t: Tickets, id: ℕ, v: t.Valid(), fresh: t.has(id) = false): one(id).join(t).Valid() {
+        have no_ov: overlaps([id], t.ids) = false := match h: overlaps([id], t.ids) {
+            false => Refl(),
+            true => {
+                let ⟨n, h1, ht⟩ := overlaps_sound([id], t.ids, h);
+                have eq_n: id = n := eq_bool_sound(id, n, one_has(id, n).symm.trans(h1));
+                rw(-eq_n) in ht;
+                false_elim(impossible_ft(fresh.symm.trans(ht)))
+            },
+        };
+        rw(join, one, v, no_ov);
+        Refl()
+    }
+
+    theorem disjoint_of_valid(
+        a, b: Tickets,
+        h: a.join(b).Valid(),
+        n: ℕ,
+        ha: a.has(n) = true,
+        hb: b.has(n) = true,
+    ): Empty {
+        have ov: overlaps(a.ids, b.ids) = true := overlaps_complete(a.ids, b.ids, n, ha, hb);
+        have bad: a.join(b).clash = true := { rw(join, ov); or_r(a.clash || b.clash, true, Refl()) };
+        impossible_tf(bad.symm.trans(h))
+    }
+
+    theorem remove_in_has(xs: List<ℕ>, id, n: ℕ):
+        has_in(remove_in(xs, id), n) = (! Nat::eq_bool(n, id) && has_in(xs, n))
+    {
+        match xs {
+            [] => match Nat::eq_bool(n, id) {
+                true => Refl(),
+                false => Refl(),
+            },
+            [x, ..rest] with (ih) => match eq_x: Nat::eq_bool(x, id) {
+                true => {
+                    have ex: x = id := eq_bool_sound(x, id, eq_x);
+                    rw(ih, ex);
+                    match eq_n: Nat::eq_bool(n, id) {
+                        true => Refl(),
+                        false => {
+                            have eq_id_n: Nat::eq_bool(id, n) = false :=
+                                eq_bool_false_of_ne(id, n, λ e => impossible_tf(eq_bool_complete(n, id, e.symm).symm.trans(eq_n)));
+                            rw(has_in, List::any, eq_id_n);
+                            Refl()
+                        },
+                    }
+                },
+                false => {
+                    have step: has_in([x, ..remove_in(rest, id)], n) = (Nat::eq_bool(x, n) || has_in(remove_in(rest, id), n)) :=
+                        Refl();
+                    rw(step, ih);
+                    match eq_n: Nat::eq_bool(n, id) {
+                        true => {
+                            have en: n = id := eq_bool_sound(n, id, eq_n);
+                            have eq_xn: Nat::eq_bool(x, n) = false := { rw(en); eq_x };
+                            rw(eq_xn);
+                            Refl()
+                        },
+                        false => Refl(),
+                    }
+                },
+            },
+        }
+    }
+
+    theorem remove_has(t: Tickets, id, n: ℕ): t.remove(id).has(n) = (! Nat::eq_bool(n, id) && t.has(n)) {
+        remove_in_has(t.ids, id, n)
+    }
+
+    theorem remove_not_has(t: Tickets, id: ℕ): t.remove(id).has(id) = false {
+        rw(remove_has(t, id, id), eq_bool_refl(id));
+        Refl()
+    }
+
+    theorem remove_valid(t: Tickets, id: ℕ, v: t.Valid()): t.remove(id).Valid() { v }
+
+    // Consuming a ticket `id` that is present in a valid set `t` splits `t` into `one(id) ⋄ remove(t, id)`.
+    theorem remove_split(
+        t: Tickets, id: ℕ,
+        v: t.Valid(),
+        present: t.has(id) = true,
+    ): one(id).join(t.remove(id)).Same(t) {
+        have v_join: one(id).join(t.remove(id)).Valid() :=
+            mint_valid(t.remove(id), id, remove_valid(t, id, v), remove_not_has(t, id));
+        ⟨Eq::trans(v_join, Eq::symm(v)), λ n => {
+            rw(has_join(one(id), t.remove(id), n), one_has(id, n), remove_has(t, id, n));
+            match eq_n: Nat::eq_bool(n, id) {
+                true => {
+                    have en: n = id := eq_bool_sound(n, id, eq_n);
+                    rw(en, eq_bool_refl(id), present);
+                    Refl()
+                },
+                false => {
+                    have eq_id_n: Nat::eq_bool(id, n) = false :=
+                        eq_bool_false_of_ne(id, n, λ e => impossible_tf(eq_bool_complete(n, id, e.symm).symm.trans(eq_n)));
+                    rw(eq_id_n);
+                    Refl()
+                },
+            }
+        }⟩
+    }
+
+    // Removing a ticket that was just minted restores the exact original ticket set (modulo `≈`).
+    theorem remove_mint(t: Tickets, id: ℕ, v: t.Valid(), fresh: t.has(id) = false): one(id).join(t).remove(id).Same(t) {
+        have v_m: one(id).join(t).Valid() := mint_valid(t, id, v, fresh);
+        ⟨Eq::trans(v_m, Eq::symm(v)), λ n => {
+            rw(remove_has(one(id).join(t), id, n), has_join(one(id), t, n), one_has(id, n));
+            match eq_n: Nat::eq_bool(n, id) {
+                true => {
+                    have en: n = id := eq_bool_sound(n, id, eq_n);
+                    rw(en, fresh);
+                    Refl()
+                },
+                false => {
+                    have eq_id_n: Nat::eq_bool(id, n) = false :=
+                        eq_bool_false_of_ne(id, n, λ e => impossible_tf(eq_bool_complete(n, id, e.symm).symm.trans(eq_n)));
+                    rw(eq_id_n);
+                    Refl()
+                },
+            }
+        }⟩
+    }
+
+    // Non-LIFO removal order equivalence: closing `a` then `b` equals closing `b` then `a`.
+    theorem remove_comm(t: Tickets, a, b: ℕ): t.remove(a).remove(b).Same(t.remove(b).remove(a)) {
+        ⟨Refl(), λ n => {
+            rw(remove_has(t.remove(a), b, n), remove_has(t, a, n), remove_has(t.remove(b), a, n), remove_has(t, b, n));
+            match Nat::eq_bool(n, b) {
+                true => match Nat::eq_bool(n, a) {
+                    true => Refl(),
+                    false => Refl(),
+                },
+                false => match Nat::eq_bool(n, a) {
+                    true => Refl(),
+                    false => Refl(),
+                },
+            }
+        }⟩
+    }
+
+    // Non-LIFO merge equivalence in the PCM.
+    theorem non_lifo_merge(parent, a, b: Tickets): parent.join(a).join(b).Same(parent.join(b).join(a)) {
+        same_trans(parent.join(a).join(b), parent.join(a.join(b)), parent.join(b).join(a), join_assoc(parent, a, b), same_trans(parent.join(a.join(b)), parent.join(b.join(a)), parent.join(b).join(a), join_respects(parent, parent, a.join(b), b.join(a), same_refl(parent), join_comm(a, b)), same_symm(parent.join(b).join(a), parent.join(b.join(a)), join_assoc(parent, b, a))))
+    }
+
+    // ## Freshness bound helpers for token-owned pools (`next_id`, `open_tickets`)
+
+    theorem below_empty(bound: ℕ): empty().Below(bound) { λ _ h => false_elim(impossible_ft(h)) }
+
+    theorem below_not_has(t: Tickets, bound: ℕ, b: t.Below(bound)): t.has(bound) = false {
+        match h: t.has(bound) {
+            false => Refl(),
+            true => {
+                have lt: bound < bound := b(bound, h);
+                by omega
+            },
+        }
+    }
+
+    theorem below_mono(t: Tickets, b1, b2: ℕ, h: t.Below(b1), le: b1 <= b2): t.Below(b2) {
+        λ n hn => {
+            have lt: n < b1 := h(n, hn);
+            by omega
+        }
+    }
+
+    theorem below_mint(t: Tickets, bound: ℕ, b: t.Below(bound)): one(bound).join(t).Below(Succ(bound)) {
+        λ n hn => {
+            have split := or_parts(one(bound).has(n), t.has(n), has_join(one(bound), t, n).symm.trans(hn));
+            match split {
+                Inl(h1) => {
+                    have eq_n: bound = n := eq_bool_sound(bound, n, one_has(bound, n).symm.trans(h1));
+                    by omega
+                },
+                Inr(ht) => {
+                    have lt: n < bound := b(n, ht);
+                    by omega
+                },
+            }
+        }
+    }
+
+    theorem below_remove(t: Tickets, bound, id: ℕ, b: t.Below(bound)): t.remove(id).Below(bound) {
+        λ n hn => {
+            rw(remove_has(t, id, n)) in hn;
+            match eq_n: Nat::eq_bool(n, id) {
+                true => false_elim(impossible_ft(hn)),
+                false => b(n, hn),
+            }
+        }
+    }
+
+    theorem below_respects(a, b: Tickets, bound: ℕ, e: a.Same(b), h: a.Below(bound)): b.Below(bound) {
+        λ n hn => h(n, e.right(n).trans(hn))
+    }
+}
+
+instance Setoid<Tickets> {
+    same := Tickets::Same,
+    refl := Tickets::same_refl,
+    symm := λ a b h => Tickets::same_symm(a, b, h),
+    trans := λ a b c h k => Tickets::same_trans(a, b, c, h, k),
+}
+
+inst fn Tickets::pcm → Pcm<Tickets>(Tickets::join, Tickets::Valid) {
+    Pcm {
+        op_congr: λ a a2 b b2 ha hb => Tickets::join_respects(a, a2, b, b2, ha, hb),
+        assoc: Tickets::join_assoc,
+        unit: Tickets::empty(),
+        unit_l: Tickets::empty_join,
+        unit_r: Tickets::join_empty,
+        comm: Tickets::join_comm,
+        valid_unit: Tickets::valid_empty,
+        valid_l: Tickets::valid_left,
+        valid_respects: λ a b e h => Tickets::valid_respects(a, b, e, h),
+    }
+}

@@ -174,6 +174,10 @@ struct Elab<'a, 'b> {
     aim: Option<(E, bool)>,
     /// The call that is read again from its goal. See [Self::led_by_goal].
     led: Option<Index>,
+    /// Call whose final `fits_goal` comparison may stop early to try `led_by_goal`.
+    cap_fit: Option<Index>,
+    /// Set when a capped `fits_goal` comparison hit its trial fuel slice.
+    fit_starved: bool,
     children: &'b mut Vec<Child>,
     // The matches around this place, one entry for each constructor.
     splits: Vec<nominal::Split>,
@@ -246,7 +250,7 @@ struct Elab<'a, 'b> {
     /// An entry in scope that the tactics don't see then.
     unread: Option<usize>,
     /// What `omega` read there last.
-    read_before: std::cell::RefCell<Option<tactics::facts::Read>>,
+    read_before: std::cell::RefCell<tactics::facts::ReadCache>,
     notes: Vec<info::RawNote>,
     /// Binder source spans keyed by `ctx` depth (populated only when `record_info`).
     ctx_spans: Vec<(usize, SymId, s::Span)>,
@@ -285,6 +289,8 @@ impl<'a, 'b> Elab<'a, 'b> {
             guessing: false,
             aim: None,
             led: None,
+            cap_fit: None,
+            fit_starved: false,
             lets: vec![],
             first: None,
             pending: vec![],
@@ -379,6 +385,7 @@ impl<'a> Elab<'a, '_> {
         };
         // A term checked against this type must see which instances it uses.
         if !self.pending.is_empty() { self.resolve_known()?; }
+        let x = self.a.zonk(x)?;
         Ok((x, l))
     }
     fn check(&mut self, i: Index, t: E, d: usize) -> Result<E> {
@@ -390,9 +397,37 @@ impl<'a> Elab<'a, '_> {
         self.check_now(i, t, d, body)
     }
     fn check_now(&mut self, i: Index, t: E, d: usize, body: bool) -> Result<E> {
-        if !matches!(self.ast[i].kind, X::Call(..)) || self.module.forward.get() || self.a.open_head(t) { return self.check_once(i, t, d, body) }
+        let X::Call(h, _) = self.ast[i].kind else { return self.check_once(i, t, d, body) };
+        if self.module.forward.get() || self.a.open_head(t) { return self.check_once(i, t, d, body) }
         let leaves = self.leaves;
-        match self.tried(|el| el.check_once(i, t, d, body))? {
+        let can_cap = !self.waiting && !self.again
+            && self.name(h).is_none_or(|n| !n.starts_with(':'))
+            && self.unbound_tactic(h).is_none()
+            && self.a.unsolved(t)? == 0;
+        let prev_cap = std::mem::replace(&mut self.cap_fit, can_cap.then_some(i));
+        let prev_starved = std::mem::replace(&mut self.fit_starved, false);
+        let first = self.tried(|el| el.check_once(i, t, d, body));
+        let starved = std::mem::replace(&mut self.fit_starved, prev_starved);
+        self.cap_fit = prev_cap;
+        let first = match first {
+            Err(e) if starved && e.message == "fuel" => Err(e),
+            Ok(res) => res,
+            Err(e) => return Err(e),
+        };
+        match first {
+            Err(_) if starved => {
+                let kept = self.a.allot(500_000);
+                let led = self.led_by_goal((i, t), leaves, d, body);
+                self.a.give_back(kept);
+                match led {
+                    Ok(Ok(x)) => Ok(x),
+                    Err(e) if e.message != "fuel" || self.a.levels.stop.as_ref().is_some_and(Stop::asked) => Err(e),
+                    _ => {
+                        self.leaves = leaves;
+                        self.check_once(i, t, d, body)
+                    }
+                }
+            }
             Err(e) if self.can_lead(i, t, &e)? => self.led_by_goal((i, t), leaves, d, body)?.map_err(|_| e),
             found => found,
         }
@@ -453,6 +488,11 @@ impl<'a> Elab<'a, '_> {
             X::Hole(None) => self.implicit(t)?,
             X::Lambda(ps, _) if self.awaits_domain(ps, t, d)? => self.a.fresh(self.ctx, t)?,
             _ if self.a.unsolved(t)? == 0 => return self.while_waiting(false, |el| el.check(i, t, d)),
+            // A callback lambda whose unannotated parameter domain still has
+            // open holes (e.g. `Fills(?f, ?fault, ?mid, ...)`) and whose value
+            // no later argument's type depends on should wait for the later
+            // arguments and goal to fill those holes before checking its body.
+            X::Lambda(ps, _) if !self.a.arguments_need(rest.rest, d)? && self.has_open_domain(ps, t, d)? => self.a.fresh(self.ctx, t)?,
             X::Call(h, args) if args.is_empty() && self.unbound(*h, "Refl") => self.a.fresh(self.ctx, t)?,
             // Not one that a later argument's type mentions: that would be solved
             // for it. The type of the whole call is compared with the goal.
@@ -685,11 +725,9 @@ impl<'a> Elab<'a, '_> {
     /// Run `f` with at most `limit` steps of fuel, rolling back on any failure
     /// including running out of that slice of fuel.
     fn tried_bounded<T>(&mut self, limit: usize, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<std::result::Result<T, Box<Error>>> {
-        let limit = limit.min(self.a.levels.fuel);
-        let kept = self.a.levels.fuel - limit;
-        self.a.levels.fuel = limit;
+        let kept = self.a.allot(limit);
         let result = self.tried(f);
-        self.a.levels.fuel += kept;
+        self.a.give_back(kept);
         match result {
             Err(e) if kept > 0 && e.message == "fuel" && !self.a.levels.stop.as_ref().is_some_and(Stop::asked) => Ok(Err(e)),
             other => other,
@@ -719,7 +757,7 @@ impl<'a> Elab<'a, '_> {
             self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guessed.len(), self.starts.len(), self.splits.len(), self.notes.len(), self.equations.len(), self.arms.len(), self.passed.len(), self.facts.len(), self.kept_at.len(), self.after.len(),
             self.results.len(), self.points.len(), self.below.len(), self.symbols.len(), self.signs.len(), self.ctx_spans.len(), self.let_spans.len()];
         let (recursive_parent, deep) = (self.recursive_parent, self.deep);
-        let had_read = self.read_before.borrow().is_some();
+        let saved_reads = self.read_before.borrow().len();
         let written = self.module.written.borrow().as_ref().map_or(0, |w| w.len());
         let warnings = self.module.warnings.borrow().len();
         let remarks = self.module.remarks.borrow().len();
@@ -771,7 +809,7 @@ impl<'a> Elab<'a, '_> {
             self.ctx_spans.truncate(sizes[26]);
             self.let_spans.truncate(sizes[27]);
             (self.recursive_parent, self.deep) = (recursive_parent, deep);
-            if !had_read { *self.read_before.borrow_mut() = None; }
+            self.read_before.borrow_mut().truncate(saved_reads);
             self.a.rollback(mark);
         }
         if resource { return result.map(Ok) }
@@ -786,6 +824,20 @@ impl<'a> Elab<'a, '_> {
             if matches!(self.ast[p.kind.ty].kind, X::Hole(None)) {
                 let dom = self.a.whnf(self.module, dom, d)?;
                 if self.a.open_head(dom) { return Ok(true) }
+            }
+            t = cod;
+        }
+        Ok(false)
+    }
+
+    // Whether any unannotated lambda parameter has a domain containing open
+    // metavariables (including inside a known head like `Fills(?f, ...)`).
+    fn has_open_domain(&mut self, ps: &[s::Node<s::Param>], mut t: E, d: usize) -> Result<bool> {
+        for p in ps {
+            t = self.a.whnf(self.module, t, d)?;
+            let Pi(dom, cod) = self.a.get(t) else { return Ok(self.a.unsolved(t)? != 0) };
+            if matches!(self.ast[p.kind.ty].kind, X::Hole(None)) && self.a.unsolved(dom)? != 0 {
+                return Ok(true);
             }
             t = cod;
         }

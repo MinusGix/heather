@@ -1,0 +1,627 @@
+// Orthogonal bridge from `Native::Code` (`lib/native/code.hthr`) to the unified resource checker
+// (`Native::Resource`), sibling to `Native::Owning::Outline` (`lib/native/owning/outline.hthr`).
+//
+// Translates any well-typed `Native::Code(outs, ts)` routine together with a `ResourceSpec`
+// (routine signature, local stack-owner count, register bound, and per-site resource annotations)
+// into a `Native::Resource::Routine`, checks it with `check_routine`, and immediately yields
+// generic `Pcm<A>` soundness via `PcmProof::resource_sound` without touching `Places::Short`.
+import std::core;
+import std::algebra::pcm;
+import std::algebra::pcm_ticket;
+import std::data::list::list;
+import std::num::nat;
+import std::num::nat::{ Nat::eq_bool };
+import native::table;
+import native::value;
+import native::outside;
+import native::scope;
+import native::op;
+import native::code;
+import self::syntax;
+import self::check;
+import self::semantics;
+import self::sound;
+
+namespace Native::Resource::Bridge {
+    // ## Label tracking during outlining
+
+    inductive LabelKind {
+        // Routine exit way `way` (maps `Native::Code::jump` to `Code::exit`).
+        exit_way(way: ℕ),
+        // Enclosing `Native::Code::block` join point writing `linear_flags.len()` results
+        // into registers `base .. base + k - 1`, then executing `Code::leave(leave_idx)`.
+        block_join(base: ℕ, linear_flags: List<Bool>, leave_idx: ℕ),
+        // Enclosing `Native::Code::repeat` back-edge writing loop-carried values into
+        // `base .. base + k - 1`, then executing `Code::leave(0)` to reach the next iteration.
+        loop_back(base: ℕ, linear_flags: List<Bool>, leave_idx: ℕ),
+    }
+
+    fn shift_label(k: LabelKind) → LabelKind {
+        match k {
+            exit_way(w) => LabelKind::exit_way(w),
+            block_join(base, flags, idx) => LabelKind::block_join(base, flags, Succ(idx)),
+            loop_back(base, flags, idx) => LabelKind::loop_back(base, flags, Succ(idx)),
+        }
+    }
+
+    fn shift_labels(ls: List<LabelKind>) → List<LabelKind> { ls.map(shift_label) }
+
+    fn exit_labels_from(n, start: ℕ) → List<LabelKind> {
+        match n generalizing (start) {
+            0 => [],
+            _ + 1 with (ih) => [LabelKind::exit_way(start), ..ih(Succ(start))],
+        }
+    }
+
+    fn from_on(start, count: ℕ) → List<ℕ> {
+        match count generalizing (start) {
+            0 => [],
+            _ + 1 with (ih) => [start, ..ih(Succ(start))],
+        }
+    }
+
+    // ## Per-routine resource specification attached to `Native::Code`
+
+    struct ResourceSpec {
+        sig: Signature,
+        locals: ℕ,
+        reg_bound: ℕ,
+        // Optional resource-IR operation override for a `Native::Code::set` defining register `dst = ts.size`.
+        // `None` means a pure scalar computation (`Op::plain(dst)`).
+        op_at: ℕ → Option<Op>,
+        // Maps a `Native::Code` scope register number `r` to a resource `Origin` (default `Origin::reg(r)`,
+        // or `Origin::local(j)` for stack-allocated local owners).
+        arg_origin: ℕ → Origin,
+        // For each `block` or `repeat` starting at scope size `base`, which joined/loop-carried values
+        // are linear (`true` → transfer via `Op::move_`) vs plain (`false` → `Op::plain`).
+        linear_join: ℕ → List<Bool>,
+    }
+
+    fn ResourceSpec::plain(sig: Signature, locals, reg_bound: ℕ) → ResourceSpec {
+        ResourceSpec::mk(sig, locals, reg_bound, λ _ => None, Origin::reg, λ _ => [])
+    }
+
+    // ## Extracting register numbers and labels from `Native::Code`
+
+    fn place_nums({ ts: Native::Scope }, us: List<Native::Ty>) → Native::Places(ts, us) → List<ℕ> {
+        match us {
+            [] => λ _ => [],
+            [_, .._] with (ih) => λ xs => [xs.fst.n, ..ih(xs.snd)],
+        }
+    }
+
+    fn in_index<A>(ls: List<A>, l: A, x: Native::In<A>(ls, l)) → ℕ {
+        match x {
+            here(_, _) => 0,
+            there(_, _, _, _) with (ih) => Succ(ih),
+        }
+    }
+
+    fn route_indices(outs, os: Native::Ways) → Native::Routes(outs, os) → List<ℕ> {
+        match os {
+            [] => λ _ => [],
+            [o, .._] with (ih) => λ ls => [in_index(outs, o, ls.fst), ..ih(ls.snd)],
+        }
+    }
+
+    fn flag_at(flags: List<Bool>, idx: ℕ) → Bool {
+        match flags.get(idx) {
+            None => false,
+            Some(b) => b,
+        }
+    }
+
+    // Transfer jump/start arguments `srcs` into join/header registers `base .. base + srcs.len() - 1`.
+    fn transfer_regs(base: ℕ, flags: List<Bool>, idx: ℕ, srcs: List<ℕ>) → Code {
+        match srcs generalizing (base, idx) {
+            [] => Code::skip,
+            [src, ..rest] with (ih) => {
+                let step :=
+                    if Nat::eq_bool(src, base) {
+                        Code::skip
+                    } else if flag_at(flags, idx) {
+                        Code::op(Op::move_(base, src))
+                    } else {
+                        Code::op(Op::plain(base))
+                    };
+                match rest {
+                    [] => step,
+                    [_, .._] => Code::seq(step, ih(Succ(base), Succ(idx))),
+                }
+            },
+        }
+    }
+
+    fn outline_jump(ls: List<LabelKind>, idx: ℕ, srcs: List<ℕ>) → Code {
+        match ls.get(idx) {
+            None => Code::skip,
+            Some(k) => match k {
+                exit_way(w) => Code::exit(w, srcs),
+                block_join(base, flags, lv) => Code::seq(transfer_regs(base, flags, 0, srcs), Code::leave(lv)),
+                loop_back(base, flags, lv) => Code::seq(transfer_regs(base, flags, 0, srcs), Code::leave(lv)),
+            },
+        }
+    }
+
+    // Destination registers and continuation for one return way of a `Native::Code::call`.
+    fn call_way_target(ls: List<LabelKind>, fallback_base, arity, lbl_idx: ℕ) → List<ℕ> × Code {
+        match ls.get(lbl_idx) {
+            None => (from_on(fallback_base, arity), Code::skip),
+            Some(k) => match k {
+                exit_way(w) => {
+                    let dsts := from_on(fallback_base, arity);
+                    (dsts, Code::exit(w, dsts))
+                },
+                block_join(base, _, lv) => (from_on(base, arity), Code::leave(lv)),
+                loop_back(base, _, lv) => (from_on(base, arity), Code::leave(lv)),
+            },
+        }
+    }
+
+    fn outline_call(
+        spec: ResourceSpec,
+        ls: List<LabelKind>,
+        scope_size: ℕ,
+        f: Native::Routine,
+        arg_regs: List<ℕ>,
+        lbls: List<ℕ>,
+    ) → Code {
+        let c := Call::mk(f.name, arg_regs.map(spec.arg_origin));
+        match (f.ways, lbls) {
+            ([us0], [l0]) => {
+                let (dsts0, k0) := call_way_target(ls, scope_size, us0.len(), l0);
+                Code::seq(Code::call(c, dsts0), k0)
+            },
+            ([us0, us1], [l0, l1]) => {
+                let (dsts0, k0) := call_way_target(ls, scope_size, us0.len(), l0);
+                let (dsts1, k1) := call_way_target(ls, scope_size, us1.len(), l1);
+                Code::call2(c, dsts0, k0, dsts1, k1)
+            },
+            _ => Code::skip,
+        }
+    }
+
+    // ## Structural outline from `Native::Code` to `Native::Resource::Code`
+
+    fn outline_code(
+        spec: ResourceSpec,
+        outs: Native::Ways,
+        ts: Native::Scope,
+        c: Native::Code(outs, ts),
+    ) → List<LabelKind> → Code {
+        match c {
+            jump(outs, ts, us, l, xs) => λ ls => outline_jump(ls, in_index(outs, us, l), place_nums(us)(xs)),
+            set(_, ts, _, _, _) with (rest) => λ ls => {
+                let dst := ts.size;
+                let step := match spec.op_at(dst) {
+                    None => Op::plain(dst),
+                    Some(o) => o,
+                };
+                Code::seq(Code::op(step), rest(ls))
+            },
+            branch(_, _, _, _, _) with (yes, no) => λ ls => Code::branch(yes(ls), no(ls)),
+            block(_, ts, _, _, _) with (first, then) => λ ls => {
+                let base := ts.size;
+                let flags := spec.linear_join(base);
+                let inner_ls := [LabelKind::block_join(base, flags, 0), ..shift_labels(ls)];
+                Code::seq(Code::block(first(inner_ls)), then(ls))
+            },
+            repeat(_, ts, us, start, _) with (body) => λ ls => {
+                let base := ts.size;
+                let flags := spec.linear_join(base);
+                let init := transfer_regs(base, flags, 0, place_nums(us)(start));
+                let inner_ls := [LabelKind::loop_back(base, flags, 0), ..shift_labels(ls)];
+                Code::seq(init, Code::repeat(Code::block(body(inner_ls))))
+            },
+            call(outs, ts, f, xs, rs) => λ ls =>
+                outline_call(spec, ls, ts.size, f, place_nums(f.params)(xs), route_indices(outs, f.ways)(rs)),
+        }
+    }
+
+    fn outline_routine(
+        spec: ResourceSpec,
+        outs: Native::Ways,
+        params: List<Native::Ty>,
+        c: Native::Code(outs, Native::Table::of_list(params)),
+    ) → Routine {
+        Routine::mk(
+            spec.sig,
+            spec.locals,
+            spec.reg_bound,
+            outline_code(spec, outs, Native::Table::of_list(params), c)(exit_labels_from(outs.len(), 0)),
+        )
+    }
+
+    fn check_native_routine(
+        G: ℕ → Signature,
+        spec: ResourceSpec,
+        outs: Native::Ways,
+        params: List<Native::Ty>,
+        c: Native::Code(outs, Native::Table::of_list(params)),
+    ) → RoutineResult {
+        check_routine(G, outline_routine(spec, outs, params, c))
+    }
+
+    // Any `Native::Code` routine whose outline passes `check_native_routine` automatically enjoys
+    // full `Pcm<A>` conservation, zero leaks, and zero escaping pins over ANY `Pcm<A>`.
+    theorem check_native_sound<A: Setoid>(
+        { op as ⋄: A → A → A }, { valid: A → Sort }, d: Pcm<A>(op, valid), G: ℕ → Signature,
+        CS: CallSpec<A>(op, valid, d), spec: ResourceSpec, outs: Native::Ways, params: List<Native::Ty>,
+        c: Native::Code(outs, Native::Table::of_list(params)),
+        passed: check_native_routine(G, spec, outs, params, c) = RoutineResult::passed,
+        e0: Env<A>,
+        init_plain_unit: ∀ i < spec.reg_bound,
+        slot_at(start_slots(outline_routine(spec, outs, params, c)), i) = Slot::plain → e0.regs(i) ≈ d.unit,
+        init_valid: valid(whole(op, d.unit, spec.reg_bound, spec.locals, e0)),
+        out: Outcome<A>,
+        run: Runs(d, G, CS, spec.reg_bound, spec.locals, outline_routine(spec, outs, params, c).body)(e0, out),
+    ): ∃ way: ℕ, ∃ ret_regs: List<ℕ>, ∃ e_end: Env<A>,
+        (out = Outcome::exited(way, ret_regs, e_end))
+            ∧ CleanExit(op, valid, d, spec.reg_bound, spec.locals, spec.sig, way, ret_regs, e_end)
+    {
+        PcmProof::resource_sound(d, G, CS, outline_routine(spec, outs, params, c), passed, e0, init_plain_unit, init_valid, out, run)
+    }
+
+    // ## End-to-end verified `Native::Code` examples
+
+    fn TAG_DISK → ℕ { 1 }
+
+    fn TAG_FILE → ℕ { 2 }
+
+    fn TAG_TX → ℕ { 3 }
+
+    fn ty_disk → Native::Ty { Native::Ty::thing(Native::Lent::disk) }
+
+    fn ty_u64 → Native::Ty { Native::Ty::word(Native::Width::w64) }
+
+    // Callee `Native::Routine` headers:
+    // - 0: `open(disk, path) -> Ok(fd) | Err(code)`
+    // - 1: `read(fd) -> bytes`
+    // - 2: `close(disk, fd) -> ()`
+    // - 3: `step_tx(tx) -> tx`
+    // - 4: `finish_tx(tx) -> ()`
+    fn nr_open → Native::Routine { Native::Routine::mk(0, [ty_disk, ty_u64], [[ty_u64], [ty_u64]]) }
+
+    fn nr_read → Native::Routine { Native::Routine::mk(1, [ty_u64], [[ty_u64]]) }
+
+    fn nr_close → Native::Routine { Native::Routine::mk(2, [ty_disk, ty_u64], [[]]) }
+
+    fn nr_step_tx → Native::Routine { Native::Routine::mk(3, [ty_u64], [[ty_u64]]) }
+
+    fn nr_finish_tx → Native::Routine { Native::Routine::mk(4, [ty_u64], [[]]) }
+
+    fn G_native(id: ℕ) → Signature {
+        match id {
+            0 => Signature::mk(
+                [ParamMode::borrow(TAG_DISK, false, false), ParamMode::plain],
+                [WaySpec::mk([ReturnMode::split_from(0, TAG_FILE)]), WaySpec::mk([ReturnMode::plain])],
+            ),
+            1 => Signature::mk(
+                [ParamMode::borrow(TAG_FILE, false, true)],
+                [WaySpec::mk([ReturnMode::plain])],
+            ),
+            2 => Signature::mk(
+                [ParamMode::borrow(TAG_DISK, false, false), ParamMode::merge_into(0, TAG_FILE)],
+                [WaySpec::mk([])],
+            ),
+            3 => Signature::mk(
+                [ParamMode::consume(TAG_TX)],
+                [WaySpec::mk([ReturnMode::fresh(TAG_TX)])],
+            ),
+            4 => Signature::mk(
+                [ParamMode::consume(TAG_TX)],
+                [WaySpec::mk([])],
+            ),
+            _ => Signature::mk([], [WaySpec::mk([])]),
+        }
+    }
+
+    // Example 1: Real `Native::Code` routine opening two files simultaneously (`f1` at reg 3, `f2` at reg 4),
+    // handling `?` error exit on `f2` by closing `f1` first, reading both, and closing non-LIFO (`f1` then `f2`).
+    fn params_two_files → List<Native::Ty> { [ty_disk, ty_u64, ty_u64] }
+
+    fn outs_two_files → Native::Ways { [[], [ty_u64]] }
+
+    fn spec_two_files → ResourceSpec {
+        ResourceSpec::plain(
+            Signature::mk(
+                [ParamMode::borrow(TAG_DISK, false, false), ParamMode::plain, ParamMode::plain],
+                [WaySpec::mk([]), WaySpec::mk([ReturnMode::plain])],
+            ),
+            0,
+            7,
+        )
+    }
+
+    fn code_two_files_ok → Native::Code(outs_two_files, Native::Table::of_list(params_two_files)) {
+        let p0 := Native::Place::mk(0, Squash::mk(Refl()));
+        let p1 := Native::Place::mk(1, Squash::mk(Refl()));
+        // block 1: open(disk, path1) -> Ok(f1 at reg 3) | Err(code -> routine exit way 1)
+        Native::Code::block(
+            outs_two_files,
+            Native::Table::of_list(params_two_files),
+            [ty_u64],
+            Native::Code::call(
+                [[ty_u64], ..outs_two_files],
+                Native::Table::of_list(params_two_files),
+                nr_open,
+                (p0, (p1, ())),
+                (Native::In::here(_, _), (Native::In::there(_, _, _, Native::In::there(_, _, _, Native::In::here(_, _))), ())),
+            ),
+            {
+                let ts1 := Native::Table::push_all([ty_u64])(Native::Table::of_list(params_two_files));
+                let q0 := Native::Place::mk(0, Squash::mk(Refl()));
+                let q2 := Native::Place::mk(2, Squash::mk(Refl()));
+                // block 2 (error cleanup for f2): receives `code` at reg 4, closes `f1`, exits way 1.
+                Native::Code::block(
+                    outs_two_files,
+                    ts1,
+                    [ty_u64],
+                    // block 3: open(disk, path2) -> Ok(f2 at reg 4) | Err(code -> block 2 at reg 4)
+                    Native::Code::block(
+                        [[ty_u64], ..outs_two_files],
+                        ts1,
+                        [ty_u64],
+                        Native::Code::call(
+                            [[ty_u64], [ty_u64], ..outs_two_files],
+                            ts1,
+                            nr_open,
+                            (q0, (q2, ())),
+                            (Native::In::here(_, _), (Native::In::there(_, _, _, Native::In::here(_, _)), ())),
+                        ),
+                        {
+                            let ts2 := Native::Table::push_all([ty_u64])(ts1);
+                            let rf1 := Native::Place::mk(3, Squash::mk(Refl()));
+                            // Read f1 (result in reg 5), read f2 (result in reg 6), close f1, close f2 (non-LIFO!).
+                            Native::Code::block(
+                                [[ty_u64], ..outs_two_files],
+                                ts2,
+                                [ty_u64],
+                                Native::Code::call(
+                                    [[ty_u64], [ty_u64], ..outs_two_files],
+                                    ts2,
+                                    nr_read,
+                                    (rf1, ()),
+                                    (Native::In::here(_, _), ()),
+                                ),
+                                {
+                                    let ts3 := Native::Table::push_all([ty_u64])(ts2);
+                                    let sf2 := Native::Place::mk(4, Squash::mk(Refl()));
+                                    Native::Code::block(
+                                        [[ty_u64], ..outs_two_files],
+                                        ts3,
+                                        [ty_u64],
+                                        Native::Code::call(
+                                            [[ty_u64], [ty_u64], ..outs_two_files],
+                                            ts3,
+                                            nr_read,
+                                            (sf2, ()),
+                                            (Native::In::here(_, _), ()),
+                                        ),
+                                        {
+                                            let ts4 := Native::Table::push_all([ty_u64])(ts3);
+                                            let t0 := Native::Place::mk(0, Squash::mk(Refl()));
+                                            let tf1 := Native::Place::mk(3, Squash::mk(Refl()));
+                                            let tf2 := Native::Place::mk(4, Squash::mk(Refl()));
+                                            Native::Code::block(
+                                                [[ty_u64], ..outs_two_files],
+                                                ts4,
+                                                [],
+                                                Native::Code::call(
+                                                    [[], [ty_u64], ..outs_two_files],
+                                                    ts4,
+                                                    nr_close,
+                                                    (t0, (tf1, ())),
+                                                    (Native::In::here(_, _), ()),
+                                                ),
+                                                Native::Code::call(
+                                                    [[ty_u64], ..outs_two_files],
+                                                    ts4,
+                                                    nr_close,
+                                                    (t0, (tf2, ())),
+                                                    (Native::In::there(_, _, _, Native::In::here(_, _)), ()),
+                                                ),
+                                            )
+                                        },
+                                    )
+                                },
+                            )
+                        },
+                    ),
+                    // Cleanup `then` of block 2: `code` is at reg 4; close `f1` (reg 3), then exit way 1 with `code`.
+                    {
+                        let ts_err := Native::Table::push_all([ty_u64])(ts1);
+                        let e0 := Native::Place::mk(0, Squash::mk(Refl()));
+                        let ef1 := Native::Place::mk(3, Squash::mk(Refl()));
+                        let ecode := Native::Place::mk(4, Squash::mk(Refl()));
+                        Native::Code::block(
+                            outs_two_files,
+                            ts_err,
+                            [],
+                            Native::Code::call(
+                                [[], ..outs_two_files],
+                                ts_err,
+                                nr_close,
+                                (e0, (ef1, ())),
+                                (Native::In::here(_, _), ()),
+                            ),
+                            Native::Code::jump(
+                                outs_two_files,
+                                ts_err,
+                                [ty_u64],
+                                Native::In::there(_, _, _, Native::In::here(_, _)),
+                                (ecode, ()),
+                            ),
+                        )
+                    },
+                )
+            },
+        )
+    }
+
+    theorem native_two_files_passes:
+        check_native_routine(G_native, spec_two_files, outs_two_files, params_two_files, code_two_files_ok) = RoutineResult::passed
+    {
+        Refl()
+    }
+
+    // Instantiates generic PCM soundness directly on the real `Native::Code` routine above using `Tickets::pcm`!
+    theorem native_two_files_tickets_sound(
+        CS: CallSpec<Tickets>(Tickets::join, Tickets::Valid, Tickets::pcm), e0: Env<Tickets>,
+        init_unit: ∀ i < spec_two_files.reg_bound,
+        slot_at(start_slots(outline_routine(spec_two_files, outs_two_files, params_two_files, code_two_files_ok)), i) = Slot::plain
+            → e0.regs(i) ≈ Tickets::empty(),
+        init_valid: Tickets::Valid(
+            whole(Tickets::join, Tickets::empty(), spec_two_files.reg_bound, spec_two_files.locals, e0)
+        ),
+        out: Outcome<Tickets>,
+        run: Runs(Tickets::pcm, G_native, CS, spec_two_files.reg_bound, spec_two_files.locals, outline_routine(spec_two_files, outs_two_files, params_two_files, code_two_files_ok).body)(e0, out),
+    ): ∃ way: ℕ, ∃ ret_regs: List<ℕ>, ∃ e_end: Env<Tickets>,
+        (out = Outcome::exited(way, ret_regs, e_end))
+            ∧ CleanExit(Tickets::join, Tickets::Valid, Tickets::pcm, spec_two_files.reg_bound, spec_two_files.locals, spec_two_files.sig, way, ret_regs, e_end)
+    {
+        check_native_sound(
+            Tickets::pcm,
+            G_native,
+            CS,
+            spec_two_files,
+            outs_two_files,
+            params_two_files,
+            code_two_files_ok,
+            native_two_files_passes,
+            e0,
+            init_unit,
+            init_valid,
+            out,
+            run,
+        )
+    }
+
+    // Example 2: Same `Native::Code` routine, but `open(path2)` jumps straight to routine exit way 1 on `Err`,
+    // leaking `f1` (register 3) — refused with exact diagnostic `Why::leaked(3)`!
+    fn code_two_files_leaks → Native::Code(outs_two_files, Native::Table::of_list(params_two_files)) {
+        let p0 := Native::Place::mk(0, Squash::mk(Refl()));
+        let p1 := Native::Place::mk(1, Squash::mk(Refl()));
+        Native::Code::block(
+            outs_two_files,
+            Native::Table::of_list(params_two_files),
+            [ty_u64],
+            Native::Code::call(
+                [[ty_u64], ..outs_two_files],
+                Native::Table::of_list(params_two_files),
+                nr_open,
+                (p0, (p1, ())),
+                (Native::In::here(_, _), (Native::In::there(_, _, _, Native::In::there(_, _, _, Native::In::here(_, _))), ())),
+            ),
+            {
+                let ts1 := Native::Table::push_all([ty_u64])(Native::Table::of_list(params_two_files));
+                let q0 := Native::Place::mk(0, Squash::mk(Refl()));
+                let q2 := Native::Place::mk(2, Squash::mk(Refl()));
+                Native::Code::block(
+                    outs_two_files,
+                    ts1,
+                    [ty_u64],
+                    Native::Code::call(
+                        [[ty_u64], ..outs_two_files],
+                        ts1,
+                        nr_open,
+                        (q0, (q2, ())),
+                        // Bug: routes `Err` directly to routine exit way 1 without closing `f1`!
+                        (Native::In::here(_, _), (Native::In::there(_, _, _, Native::In::there(_, _, _, Native::In::here(_, _))), ())),
+                    ),
+                    {
+                        let ts2 := Native::Table::push_all([ty_u64])(ts1);
+                        let r0 := Native::Place::mk(0, Squash::mk(Refl()));
+                        let rf1 := Native::Place::mk(3, Squash::mk(Refl()));
+                        let rf2 := Native::Place::mk(4, Squash::mk(Refl()));
+                        Native::Code::block(
+                            outs_two_files,
+                            ts2,
+                            [],
+                            Native::Code::call(
+                                [[], ..outs_two_files],
+                                ts2,
+                                nr_close,
+                                (r0, (rf1, ())),
+                                (Native::In::here(_, _), ()),
+                            ),
+                            Native::Code::call(
+                                outs_two_files,
+                                ts2,
+                                nr_close,
+                                (r0, (rf2, ())),
+                                (Native::In::here(_, _), ()),
+                            ),
+                        )
+                    },
+                )
+            },
+        )
+    }
+
+    theorem native_two_files_leak_refused:
+        check_native_routine(G_native, spec_two_files, outs_two_files, params_two_files, code_two_files_leaks)
+        = RoutineResult::refused(Why::leaked(3))
+    {
+        Refl()
+    }
+
+    // Example 3: Real `Native::Code::repeat` carrying a linear transaction handle `tx` hand-over-hand
+    // (`step_tx(tx)` -> jump back to loop header, or `finish_tx(tx)` -> routine exit).
+    fn params_loop_tx → List<Native::Ty> { [ty_u64, Native::Ty::bit] }
+
+    fn outs_loop_tx → Native::Ways { [[]] }
+
+    fn spec_loop_tx → ResourceSpec {
+        ResourceSpec::mk(
+            Signature::mk([ParamMode::consume(TAG_TX), ParamMode::plain], [WaySpec::mk([])]),
+            0,
+            3,
+            λ _ => None,
+            Origin::reg,
+            λ base => if Nat::eq_bool(base, 2) { [true] } else { [] },
+        )
+    }
+
+    fn code_loop_tx_ok → Native::Code(outs_loop_tx, Native::Table::of_list(params_loop_tx)) {
+        let p_tx := Native::Place::mk(0, Squash::mk(Refl()));
+        Native::Code::repeat(
+            outs_loop_tx,
+            Native::Table::of_list(params_loop_tx),
+            [ty_u64],
+            (p_tx, ()),
+            {
+                let ts_body := Native::Table::push_all([ty_u64])(Native::Table::of_list(params_loop_tx));
+                let cond := Native::Place::mk(1, Squash::mk(Refl()));
+                let cur_tx := Native::Place::mk(2, Squash::mk(Refl()));
+                Native::Code::branch(
+                    [[ty_u64], ..outs_loop_tx],
+                    ts_body,
+                    cond,
+                    // Continue branch: `step_tx(cur_tx)` returns new `tx` directly into loop header `here` (reg 2).
+                    Native::Code::call(
+                        [[ty_u64], ..outs_loop_tx],
+                        ts_body,
+                        nr_step_tx,
+                        (cur_tx, ()),
+                        (Native::In::here(_, _), ()),
+                    ),
+                    // Exit branch: `finish_tx(cur_tx)` consumes `cur_tx` and exits routine way 0.
+                    Native::Code::call(
+                        [[ty_u64], ..outs_loop_tx],
+                        ts_body,
+                        nr_finish_tx,
+                        (cur_tx, ()),
+                        (Native::In::there(_, _, _, Native::In::here(_, _)), ()),
+                    ),
+                )
+            },
+        )
+    }
+
+    theorem native_loop_tx_passes:
+        check_native_routine(G_native, spec_loop_tx, outs_loop_tx, params_loop_tx, code_loop_tx_ok) = RoutineResult::passed
+    {
+        Refl()
+    }
+}

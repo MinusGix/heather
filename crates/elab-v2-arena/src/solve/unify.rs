@@ -247,22 +247,31 @@ impl Arena {
         result
     }
     pub(crate) fn check_occurs(&mut self, m: MetaId, start: usize) -> Result<()> {
-        while self.stack.len() > start {
-            self.tick(0)?;
-            let e = self.stack.pop().unwrap();
-            if !self.about[e.index()].holes { continue }
-            if let Meta(id) = self.get(e) {
-                ensure(id != m, "occurs check")?;
-                self.stack.extend(self.slots[id.0 as usize].solution);
-            } else {
-                self.stack.extend(self.get(e).children());
+        let mut seen = std::mem::take(&mut self.seen);
+        seen.start();
+        let res = (|| -> Result<()> {
+            while self.stack.len() > start {
+                let e = self.stack.pop().unwrap();
+                if !self.about[e.index()].holes || !seen.insert(e) { continue }
+                self.tick(0)?;
+                if let Meta(id) = self.get(e) {
+                    ensure(id != m, "occurs check")?;
+                    self.stack.extend(self.slots[id.0 as usize].solution);
+                } else {
+                    self.stack.extend(self.get(e).children());
+                }
             }
-        }
-        Ok(())
+            Ok(())
+        })();
+        self.seen = seen;
+        res
     }
     pub(crate) fn same(&mut self, a: ExprId, b: ExprId) -> Result<bool> {
+        if a == b { return Ok(true); }
         let mut todo = vec![(a, b)];
+        let mut seen = HashSet::default();
         while let Some((x, y)) = todo.pop() {
+            if x == y || !seen.insert((x, y)) { continue; }
             self.tick(0)?;
             let (x, y) = (self.get(x), self.get(y));
             if x == y {
@@ -838,24 +847,30 @@ impl Arena {
         let mut todo = vec![];
         for m in blockers.into_iter().flatten() { todo.push(self.put(Meta(m))?); }
         if todo.is_empty() { todo.extend([a, b]); }
-        while let Some(x) = todo.pop() {
-            self.tick(0)?;
-            if !self.about[x.index()].holes { continue }
-            let x = self.solved(x);
-            if let Meta(meta) = self.get(x) {
-                let previous = self.slots[meta.0 as usize]
-                    .watch
-                    .replace(self.watches.len());
-                self.watches.push(Watch {
-                    meta,
-                    equation,
-                    previous,
-                });
-            } else {
-                todo.extend(self.get(x).children())
+        let mut seen = std::mem::take(&mut self.seen);
+        seen.start();
+        let res = (|| -> Result<()> {
+            while let Some(x) = todo.pop() {
+                if !self.about[x.index()].holes || !seen.insert(x) { continue }
+                self.tick(0)?;
+                let x = self.solved(x);
+                if let Meta(meta) = self.get(x) {
+                    let previous = self.slots[meta.0 as usize]
+                        .watch
+                        .replace(self.watches.len());
+                    self.watches.push(Watch {
+                        meta,
+                        equation,
+                        previous,
+                    });
+                } else {
+                    todo.extend(self.get(x).children())
+                }
             }
-        }
-        Ok(())
+            Ok(())
+        })();
+        self.seen = seen;
+        res
     }
     /// Whether a term in head normal form waits for a variable, and so doesn't
     /// show which value it is.

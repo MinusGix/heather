@@ -117,7 +117,7 @@ theorem few_walks_on(
     t: NearTables, xs: Text, n, from, at: u64, fits: n.to_nat() <= xs.len(),
 ): at.to_nat() <= few_walks(t, xs, n, from, at, fits).i.to_nat() {
     rw(few_walks);
-    apply Loop::repeat_rule(few_walks::loop(t, xs, n, from, at, fits), Refl(), λ (s: (i: u64, left: u64)) => at.to_nat() <= s.i.to_nat(), λ (s: (i: u64, left: u64)) => at.to_nat() <= s.i.to_nat());
+    apply Loop::repeat_rule(few_walks::loop(t, xs, n, from, fits), Refl(), λ (s: (i: u64, left: u64)) => at.to_nat() <= s.i.to_nat(), λ (s: (i: u64, left: u64)) => at.to_nat() <= s.i.to_nat());
     ?start := t.marks.next_after(xs, n, at, fits);
     ?keeps := λ s more on => {
         have less: s.i.to_nat() < n.to_nat() :=
@@ -337,7 +337,7 @@ theorem few_walks_find(
     from.to_nat() <= s.i.to_nat() ∧ NoneBefore(p, xs, n.to_nat(), from.to_nat(), s.i.to_nat()) ∧ (n.to_nat() <= s.i.to_nat() ∨ s.left = 0 ∨ ∃ q: ℕ, from.to_nat() + q = s.i.to_nat() ∧ p.Fits(Text::place(xs.window(from.to_nat(), n.to_nat()), q)))
 } {
     rw(few_walks);
-    apply Loop::repeat_rule(few_walks::loop(tables, xs, n, from, at, fits), Refl(),
+    apply Loop::repeat_rule(few_walks::loop(tables, xs, n, from, fits), Refl(),
         λ (s: (i: u64, left: u64)) => from.to_nat() <= s.i.to_nat() ∧ NoneBefore(p, xs, n.to_nat(), from.to_nat(), s.i.to_nat()),
         λ (s: (i: u64, left: u64)) => from.to_nat() <= s.i.to_nat() ∧ NoneBefore(p, xs, n.to_nat(), from.to_nat(), s.i.to_nat()) ∧ (n.to_nat() <= s.i.to_nat() ∨ s.left = 0 ∨ ∃ q: ℕ, from.to_nat() + q = s.i.to_nat() ∧ p.Fits(Text::place(xs.window(from.to_nat(), n.to_nat()), q))));
     ?start := {

@@ -457,7 +457,77 @@ impl Elab<'_, '_> {
         Ok((self.a.put(Lam(says, y.bit))?, self.a.put(Pi(says, y.bool))?))
     }
 
-    pub(super) fn tested(&mut self, x: E, ty: E, d: usize) -> Result<Condition> { self.tested_by(x, ty, d, &mut |el, goal| el.algebra_instance(goal)) }
+    pub(super) fn tested(&mut self, x: E, ty: E, d: usize) -> Result<Condition> {
+        self.tested_by(x, ty, d, &mut |el, goal| {
+            if let Some(dec) = el.decide_relation(goal, d)? { return Ok(dec) }
+            el.algebra_instance(goal)
+        })
+    }
+
+    /// Fast path for `Decide<rel(a, b)>` and `Decide<a = b>` when `rel` (or the equality carrier)
+    /// is closed and hole-free, no local instances are in scope, and no current-file `Decide`
+    /// instance can specialize individual values: resolve and cache `∀ x y, Decide<rel(x, y)>`
+    /// once in `a.questions.instances` and apply it to `(a, b)`.
+    fn decide_relation(&mut self, goal: E, d: usize) -> Result<Option<E>> {
+        if !self.locals.is_empty() || self.module.lacks_import() { return Ok(None) }
+        let App(decide_head, claim) = self.a.get(goal) else { return Ok(None) };
+        if !self.a.is_ground(claim) { return Ok(None) }
+        let Some(decide_id) = self.module.library(BOOL, "Decide") else { return Ok(None) };
+        if self.module.instances.whnf_candidates(vec![instance::Head::Global(decide_id), instance::Head::Any])
+            .any(|e| self.module.names.own(e.0))
+        {
+            return Ok(None);
+        }
+        let (dom_a, dom_b, a, b, body_claim) = match self.a.get(claim) {
+            Id(ty, a, b) => {
+                if !self.a.is_closed(ty) || !self.a.is_ground(ty) || matches!(self.a.get(ty), Sort(_)) {
+                    return Ok(None);
+                }
+                let [v1, v0] = [self.a.put(Var(1))?, self.a.put(Var(0))?];
+                (ty, ty, a, b, self.a.put(Id(ty, v1, v0))?)
+            }
+            App(f, b) if let App(rel, a) = self.a.get(f) => {
+                if !self.a.is_closed(rel) || !self.a.is_ground(rel) { return Ok(None) }
+                let Ok(rel_ty) = self.neutral_type(rel, 0) else { return Ok(None) };
+                let rel_ty = self.a.whnf(self.module, rel_ty, d)?;
+                let Pi(dom_a, rest) = self.a.get(rel_ty) else { return Ok(None) };
+                if !self.a.is_closed(dom_a) || !self.a.is_ground(dom_a) || matches!(self.a.get(dom_a), Sort(_))
+                    || self.a.depends_on(rest, 0, d)?
+                {
+                    return Ok(None);
+                }
+                let rest = self.a.sub(rest, E::NAT)?;
+                let rest = self.a.whnf(self.module, rest, d)?;
+                let Pi(dom_b, cod) = self.a.get(rest) else { return Ok(None) };
+                if !self.a.is_closed(dom_b) || !self.a.is_ground(dom_b) || matches!(self.a.get(dom_b), Sort(_)) {
+                    return Ok(None);
+                }
+                let cod = self.a.whnf(self.module, cod, d)?;
+                if !matches!(self.a.get(cod), Sort(_)) { return Ok(None) }
+                let [v1, v0] = [self.a.put(Var(1))?, self.a.put(Var(0))?];
+                let body = self.a.apply(rel, &[v1, v0])?;
+                (dom_a, dom_b, a, b, body)
+            }
+            _ => return Ok(None),
+        };
+        let dec_app = self.a.put(App(decide_head, body_claim))?;
+        let inner = self.a.put(Pi(dom_b, dec_app))?;
+        let pi_ty = self.a.put(Pi(dom_a, inner))?;
+        let found = self.tried(|el| match el.algebra_instance(pi_ty) {
+            Err(e) if e.message == instance::TWO || e.message.starts_with("two instances") => {
+                Err(Box::new(Error { resource: false, ..*e }))
+            }
+            res => res,
+        })?;
+        match found {
+            Ok(decider) => {
+                let applied = self.a.apply(decider, &[a, b])?;
+                Ok(Some(self.a.beta(applied)?))
+            }
+            Err(e) if e.is_resource_error() => Err(e),
+            Err(_) => Ok(None),
+        }
+    }
 
     /// The same, where `find` finds the instances of `Decide`.
     pub(super) fn tested_by(&mut self, x: E, ty: E, d: usize, find: &mut dyn FnMut(&mut Self, E) -> Result<E>) -> Result<Condition> {
@@ -870,6 +940,11 @@ impl Elab<'_, '_> {
         // In a proof, a fact can need the step that this arm allows.
         let proof = wants || self.proving && self.says_something(goal)? && !self.holds_data(goal, d)?;
         let [yes, no] = arms.map(|i| proof || self.wants_facts(i));
+        if !yes && !no && name.is_none() {
+            let yes = body(self, true, goal)?;
+            let no = body(self, false, goal)?;
+            return self.chosen_plain(c, goal, [yes, no], d);
+        }
         let yes = self.side(c, true, yes, name, goal, body)?;
         let no = self.side(c, false, no, name, goal, body)?;
         self.chosen(c, goal, [yes, no], d)
@@ -943,8 +1018,16 @@ impl Elab<'_, '_> {
         // The first arm gives the type, which can't mention its facts.
         let outer = self.ctx.len();
         let mut goal = None;
-        let wants = self.wants_facts(yes);
-        let first = self.side(&c, true, wants, name, E::NAT, &mut |el, _, _| {
+        let wants_yes = self.wants_facts(yes);
+        let wants_no = self.wants_facts(no);
+        if !wants_yes && !wants_no && name.is_none() {
+            let (first, t) = self.infer(yes, d)?;
+            let goal = self.a.zonk(t)?;
+            let second = arm(no)(self, false, goal)?;
+            let goal = self.a.zonk(goal)?;
+            return Ok((self.chosen_plain(&c, goal, [first, second], d)?, goal));
+        }
+        let first = self.side(&c, true, wants_yes, name, E::NAT, &mut |el, _, _| {
             let (x, t) = el.infer(yes, d)?;
             let mut t = el.a.zonk(t)?;
             for _ in outer..el.ctx.len() {
@@ -955,10 +1038,17 @@ impl Elab<'_, '_> {
             Ok(x)
         })?;
         let goal = goal.unwrap();
-        let wants = self.wants_facts(no);
-        let second = self.side(&c, false, wants, name, goal, &mut arm(no))?;
+        let second = self.side(&c, false, wants_no, name, goal, &mut arm(no))?;
         let goal = self.a.zonk(goal)?;
         Ok((self.chosen(&c, goal, [first, second], d)?, goal))
+    }
+
+    /// Plain choice on a condition bit when neither arm was elaborated under a condition binder.
+    fn chosen_plain(&mut self, c: &Condition, goal: E, arms: [E; 2], d: usize) -> Result<E> {
+        self.choices.push((self.ctx.iter().map(|x| x.1).collect(), c.clone()));
+        let shape = self.state_shape(c.bool, false)?;
+        let elim = self.state_elim(c.bool, goal, d)?;
+        self.a.apply(elim, &if shape.base_first { [arms[1], arms[0], c.bit] } else { [arms[0], arms[1], c.bit] })
     }
 
     /// The choice itself, on arms under their proofs. If no arm uses its

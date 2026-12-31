@@ -574,7 +574,7 @@ namespace Native {
                             Refl()
                         },
                     );
-                World::Within(first = λ i => ⟨[], { rw(all(i), append_nil(_)); Refl() }⟩, whole = λ _ i => all(i))
+                World::Within(first = λ i => ⟨[], { rw(World::all_asked, all(i), append_nil(_)); Refl() }⟩, whole = λ _ i => all(i))
             },
         )
     }

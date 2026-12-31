@@ -1,0 +1,2751 @@
+// Soundness proof for `Native::Resource::check` parameterized over ANY `Pcm<A>(⋄, valid)`.
+//
+// Proves (with zero axioms):
+// 1. `step_op_sound`: every checked operation preserves `Matches(s, e)` (total PCM validity
+//    `valid(whole(e))`, plus every `Slot::plain` register holds `≈ d.unit`).
+// 2. `step_use_unpinned`: every checked non-steady `Op::use_(target, false)` executes only
+//    when NO live register pins `target` (`NoPinnedMove(s, target)`).
+// 3. `non_lifo_merge_sound`: merging two split children back into a parent in either order
+//    produces `≈`-equivalent parent states in any `Pcm`.
+// 4. `check_code_sound` & `resource_sound`: every terminating run of a verified routine
+//    (across branches, loops, 1-way and 2-way `Ok`/`Err` calls, and early `?` exits)
+//    terminates in `CleanExit` — valid PCM state, zero leaked non-unit linear resources,
+//    and zero escaping local pins.
+import std::algebra::pcm;
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::logic;
+import std::data::list::list;
+import std::data::list::words::{ length_replace, unchanged, written };
+import std::num::nat;
+import std::num::nat::{ Nat::eq_bool };
+import self::syntax;
+import self::check;
+import self::semantics;
+
+namespace Native::Resource {
+    // ## 1. Slot-table, constructor-discrimination, and checker structural lemmas
+
+    priv theorem slot_plain_ne_linear<T>({ ob: Obligation }, h: Slot::plain = Slot::linear(ob)): T {
+        false_elim(J(
+            λ (x: Slot, q: Slot::linear(ob) == x) => match x {
+                linear(_) => Unit,
+                _ => Empty,
+            },
+            Triv,
+            h.symm,
+        ))
+    }
+
+    priv theorem slot_borrowed_ne_linear<T>(
+        { tag: ℕ }, { r, st: Bool }, { ob: Obligation },
+        h: Slot::borrowed(tag, r, st) = Slot::linear(ob),
+    ): T {
+        false_elim(J(
+            λ (x: Slot, q: Slot::linear(ob) == x) => match x {
+                linear(_) => Unit,
+                _ => Empty,
+            },
+            Triv,
+            h.symm,
+        ))
+    }
+
+    priv theorem slot_borrowed_ne_plain<T>(
+        { tag: ℕ }, { r, st: Bool },
+        h: Slot::borrowed(tag, r, st) = Slot::plain,
+    ): T {
+        false_elim(J(
+            λ (x: Slot, q: Slot::plain == x) => match x {
+                plain => Unit,
+                _ => Empty,
+            },
+            Triv,
+            h.symm,
+        ))
+    }
+
+    priv theorem slot_linear_ne_plain<T>({ ob: Obligation }, h: Slot::linear(ob) = Slot::plain): T {
+        false_elim(J(
+            λ (x: Slot, q: Slot::plain == x) => match x {
+                plain => Unit,
+                _ => Empty,
+            },
+            Triv,
+            h.symm,
+        ))
+    }
+
+    priv theorem slot_linear_inj({ a, b: Obligation }, h: Slot::linear(a) = Slot::linear(b)): a = b {
+        cong_fn(
+            λ x => match x {
+                linear(o) => o,
+                _ => a,
+            },
+            h,
+        )
+    }
+
+    priv theorem step_out_refused_ne_ok<T>({ w: Why }, { s: Slots }, h: StepOut::refused(w) = StepOut::ok(s)): T {
+        false_elim(J(
+            λ (x: StepOut, q: StepOut::ok(s) == x) => match x {
+                ok(_) => Unit,
+                refused(_) => Empty,
+            },
+            Triv,
+            h.symm,
+        ))
+    }
+
+    priv theorem step_out_ok_inj({ a, b: Slots }, h: StepOut::ok(a) = StepOut::ok(b)): a = b {
+        cong_fn(
+            λ x => match x {
+                ok(s) => s,
+                refused(_) => a,
+            },
+            h,
+        )
+    }
+
+    priv theorem pack_res_refused_ne_ok<T>(
+        { w: Why }, { info: PackedInfo },
+        h: PackRes::refused(w) = PackRes::ok(info),
+    ): T {
+        false_elim(J(
+            λ (x: PackRes, q: PackRes::ok(info) == x) => match x {
+                ok(_) => Unit,
+                refused(_) => Empty,
+            },
+            Triv,
+            h.symm,
+        ))
+    }
+
+    priv theorem pack_res_ok_inj({ a, b: PackedInfo }, h: PackRes::ok(a) = PackRes::ok(b)): a = b {
+        cong_fn(
+            λ x => match x {
+                ok(i) => i,
+                refused(_) => a,
+            },
+            h,
+        )
+    }
+
+    priv theorem args_res_refused_ne_ok<T>({ w: Why }, { a: ArgsOut }, h: ArgsRes::refused(w) = ArgsRes::ok(a)): T {
+        false_elim(J(
+            λ (x: ArgsRes, q: ArgsRes::ok(a) == x) => match x {
+                ok(_) => Unit,
+                refused(_) => Empty,
+            },
+            Triv,
+            h.symm,
+        ))
+    }
+
+    priv theorem args_res_ok_inj({ a, b: ArgsOut }, h: ArgsRes::ok(a) = ArgsRes::ok(b)): a = b {
+        cong_fn(
+            λ x => match x {
+                ok(o) => o,
+                refused(_) => a,
+            },
+            h,
+        )
+    }
+
+    priv theorem join_res_refused_ne_ok<T>(
+        { w: Why }, { o: Option<Slots> },
+        h: JoinRes::refused(w) = JoinRes::ok(o),
+    ): T {
+        false_elim(J(
+            λ (x: JoinRes, q: JoinRes::ok(o) == x) => match x {
+                ok(_) => Unit,
+                refused(_) => Empty,
+            },
+            Triv,
+            h.symm,
+        ))
+    }
+
+    priv theorem join_res_ok_inj({ a, b: Option<Slots> }, h: JoinRes::ok(a) = JoinRes::ok(b)): a = b {
+        cong_fn(
+            λ x => match x {
+                ok(o) => o,
+                refused(_) => a,
+            },
+            h,
+        )
+    }
+
+    priv theorem join_list_refused_ne_ok<T>(
+        { w: Why }, { xs: List<Option<Slots>> },
+        h: JoinListRes::refused(w) = JoinListRes::ok(xs),
+    ): T {
+        false_elim(J(
+            λ (x: JoinListRes, q: JoinListRes::ok(xs) == x) => match x {
+                ok(_) => Unit,
+                refused(_) => Empty,
+            },
+            Triv,
+            h.symm,
+        ))
+    }
+
+    priv theorem join_list_ok_inj({ a, b: List<Option<Slots>> }, h: JoinListRes::ok(a) = JoinListRes::ok(b)): a = b {
+        cong_fn(
+            λ x => match x {
+                ok(xs) => xs,
+                refused(_) => a,
+            },
+            h,
+        )
+    }
+
+    priv theorem found_refused_ne_ok<T>(
+        { w: Why }, { n: Option<Slots> }, { ls: List<Option<Slots>> },
+        h: Found::refused(w) = Found::ok(n, ls),
+    ): T {
+        false_elim(J(
+            λ (x: Found, q: Found::ok(n, ls) == x) => match x {
+                ok(_, _) => Unit,
+                refused(_) => Empty,
+            },
+            Triv,
+            h.symm,
+        ))
+    }
+
+    priv theorem found_ok_inj_next(
+        { n1, n2: Option<Slots> }, { l1, l2: List<Option<Slots>> },
+        h: Found::ok(n1, l1) = Found::ok(n2, l2),
+    ): n1 = n2 {
+        cong_fn(
+            λ x => match x {
+                ok(n, _) => n,
+                refused(_) => n1,
+            },
+            h,
+        )
+    }
+
+    priv theorem found_ok_inj_leaves(
+        { n1, n2: Option<Slots> }, { l1, l2: List<Option<Slots>> },
+        h: Found::ok(n1, l1) = Found::ok(n2, l2),
+    ): l1 = l2 {
+        cong_fn(
+            λ x => match x {
+                ok(_, ls) => ls,
+                refused(_) => l1,
+            },
+            h,
+        )
+    }
+
+    priv theorem routine_refused_ne_passed<T>({ w: Why }, h: RoutineResult::refused(w) = RoutineResult::passed): T {
+        false_elim(J(
+            λ (x: RoutineResult, q: RoutineResult::passed == x) => match x {
+                passed => Unit,
+                refused(_) => Empty,
+            },
+            Triv,
+            h.symm,
+        ))
+    }
+
+    theorem set_slot_len(s: Slots, r: ℕ, v: Slot): set_slot(s, r, v).len() = s.len() {
+        length_replace(xs = s, i = r, v = v)
+    }
+
+    theorem slot_at_set_same(s: Slots, r: ℕ, v: Slot, lt: r < s.len()): slot_at(set_slot(s, r, v), r) = v {
+        rw(slot_at, set_slot, written(s, r, v, Squash::mk(lt)));
+        Refl()
+    }
+
+    theorem slot_at_set_other(
+        s: Slots, r, k: ℕ, v: Slot,
+        ne: k = r → Empty,
+    ): slot_at(set_slot(s, r, v), k) = slot_at(s, k) {
+        rw(slot_at, set_slot, unchanged(s, r, k, v, ne));
+        Refl()
+    }
+
+    theorem is_plain_slot_sound(x: Slot, h: is_plain_slot(x) = true): x = Slot::plain {
+        match x generalizing (h) {
+            plain => Refl(),
+            borrowed(_, _, _) => false_elim(impossible_ft(h)),
+            linear(_) => false_elim(impossible_ft(h)),
+        }
+    }
+
+    theorem eq_slot_plain_l(a, b: Slot, h: eq_slot(a, b) = true, pb: b = Slot::plain): a = Slot::plain {
+        rw(pb) in h;
+        match a generalizing (h) {
+            plain => Refl(),
+            borrowed(_, _, _) => false_elim(impossible_ft(h)),
+            linear(_) => false_elim(impossible_ft(h)),
+        }
+    }
+
+    theorem eq_slot_plain_r(a, b: Slot, h: eq_slot(a, b) = true, pa: a = Slot::plain): b = Slot::plain {
+        rw(pa) in h;
+        match b generalizing (h) {
+            plain => Refl(),
+            borrowed(_, _, _) => false_elim(impossible_ft(h)),
+            linear(_) => false_elim(impossible_ft(h)),
+        }
+    }
+
+    theorem first_diff_from_none_len(a, b: Slots, idx: ℕ, h: first_diff_from(a, b, idx) = None): a.len() = b.len() {
+        match a generalizing (b, idx, h) {
+            [] => match b generalizing (h) {
+                [] => Refl(),
+                [_, .._] => false_elim(Option::none_ne_some(h.symm)),
+            },
+            [x, ..as_] with (ih) => match b generalizing (h) {
+                [] => false_elim(Option::none_ne_some(h.symm)),
+                [y, ..bs] => match eq: eq_slot(x, y) {
+                    true => { rw(first_diff_from, eq) in h; cong_fn(λ k => Succ(k), ih(bs, Succ(idx), h)) },
+                    false => { rw(first_diff_from, eq) in h; false_elim(Option::none_ne_some(h.symm)) },
+                },
+            },
+        }
+    }
+
+    theorem first_diff_from_none_eq(a, b: Slots, idx, r: ℕ, h: first_diff_from(a, b, idx) = None):
+        (slot_at(a, r) = Slot::plain → slot_at(b, r) = Slot::plain)
+            ∧ (slot_at(b, r) = Slot::plain → slot_at(a, r) = Slot::plain)
+    {
+        match a generalizing (b, idx, r, h) {
+            [] => match b generalizing (h) {
+                [] => ⟨λ p => p, λ p => p⟩,
+                [_, .._] => false_elim(Option::none_ne_some(h.symm)),
+            },
+            [x, ..as_] with (ih) => match b generalizing (h) {
+                [] => false_elim(Option::none_ne_some(h.symm)),
+                [y, ..bs] => match eq: eq_slot(x, y) {
+                    true => {
+                        rw(first_diff_from, eq) in h;
+                        match r {
+                            0 => ⟨λ px => eq_slot_plain_r(x, y, eq, px), λ py => eq_slot_plain_l(x, y, eq, py)⟩,
+                            k + 1 => ih(bs, Succ(idx), k, h),
+                        }
+                    },
+                    false => { rw(first_diff_from, eq) in h; false_elim(Option::none_ne_some(h.symm)) },
+                },
+            },
+        }
+    }
+
+    theorem find_pin_from_none_no_pin(s: Slots, target: Origin, idx: ℕ, h: find_pin_from(s, target, idx) = None):
+        ∀ r: ℕ, ∀ ob: Obligation, slot_at(s, r) = Slot::linear(ob) → has_origin(ob.pins, target) = false
+    {
+        match s generalizing (idx, h) {
+            [] => λ r ob eq_s => match r generalizing (eq_s) {
+                0 => slot_plain_ne_linear(eq_s),
+                _ + 1 => slot_plain_ne_linear(eq_s),
+            },
+            [x, ..rest] with (ih) => λ r ob eq_s => match r generalizing (eq_s) {
+                0 => match x generalizing (h, eq_s) {
+                    plain => slot_plain_ne_linear(eq_s),
+                    borrowed(_, _, _) => slot_borrowed_ne_linear(eq_s),
+                    linear(ob0) => {
+                        have ob_eq: ob0 = ob := slot_linear_inj(eq_s);
+                        rw(-ob_eq);
+                        match hp: has_origin(ob0.pins, target) {
+                            false => Refl(),
+                            true => { rw(find_pin_from, hp) in h; false_elim(Option::none_ne_some(h.symm)) },
+                        }
+                    },
+                },
+                k + 1 => match x generalizing (h) {
+                    plain => { rw(find_pin_from) in h; ih(Succ(idx), h, k, ob, eq_s) },
+                    borrowed(_, _, _) => { rw(find_pin_from) in h; ih(Succ(idx), h, k, ob, eq_s) },
+                    linear(ob0) => match hp: has_origin(ob0.pins, target) {
+                        true => { rw(find_pin_from, hp) in h; false_elim(Option::none_ne_some(h.symm)) },
+                        false => { rw(find_pin_from, hp) in h; ih(Succ(idx), h, k, ob, eq_s) },
+                    },
+                },
+            },
+        }
+    }
+
+    // Proves that whenever `check_use_mode(..., target, false)` succeeds, NO live register pins `target`.
+    theorem step_use_unpinned(
+        locals, bound: ℕ, s: Slots, target: Origin, s2: Slots,
+        ok: step_op(locals, bound, s, Op::use_(target, false)) = StepOut::ok(s2),
+    ): NoPinnedMove(s, target) {
+        rw(step_op, check_use_mode) in ok;
+        match live: check_origin_live(locals, bound, s, target) {
+            Some(_) => step_out_refused_ne_ok(ok),
+            None => {
+                let mode_err := match target {
+                    reg(r) => match slot_at(s, r) {
+                        borrowed(_, reads, prom_steady) =>
+                            if reads { Some(Why::read_only(target)) } else if prom_steady { Some(Why::unsteady(target)) } else { None },
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                match me: mode_err {
+                    Some(_) => step_out_refused_ne_ok(ok),
+                    None => match fp: find_pin(s, target) {
+                        Some(_) => step_out_refused_ne_ok(ok),
+                        None => find_pin_from_none_no_pin(s, target, 0, fp),
+                    },
+                }
+            },
+        }
+    }
+
+    theorem load_params_len(params: List<ParamMode>, idx: ℕ, cur: Slots):
+        load_params(params, idx, cur).len() = cur.len()
+    {
+        match params generalizing (idx, cur) {
+            [] => Refl(),
+            [_, .._] with (ih) => ih(Succ(idx), _).trans(set_slot_len(cur, idx, _)),
+        }
+    }
+
+    theorem start_slots_len(r: Routine): start_slots(r).len() = r.reg_bound {
+        load_params_len(r.sig.params, 0, init_plain(r.reg_bound)).trans(len_replicate(r.reg_bound, Slot::plain))
+    }
+
+    theorem find_dep_from_none_no_dep(s: Slots, target: Origin, idx: ℕ, h: find_dep_from(s, target, idx) = None):
+        ∀ r: ℕ, ∀ ob: Obligation, slot_at(s, r) = Slot::linear(ob) → has_origin(ob.deps, target) = false
+    {
+        match s generalizing (idx, h) {
+            [] => λ r ob eq_s => match r generalizing (eq_s) {
+                0 => slot_plain_ne_linear(eq_s),
+                _ + 1 => slot_plain_ne_linear(eq_s),
+            },
+            [x, ..rest] with (ih) => λ r ob eq_s => match r generalizing (eq_s) {
+                0 => match x generalizing (h, eq_s) {
+                    plain => slot_plain_ne_linear(eq_s),
+                    borrowed(_, _, _) => slot_borrowed_ne_linear(eq_s),
+                    linear(ob0) => {
+                        have ob_eq: ob0 = ob := slot_linear_inj(eq_s);
+                        rw(-ob_eq);
+                        match hd: has_origin(ob0.deps, target) {
+                            false => Refl(),
+                            true => { rw(find_dep_from, hd) in h; false_elim(Option::none_ne_some(h.symm)) },
+                        }
+                    },
+                },
+                k + 1 => match x generalizing (h) {
+                    plain => { rw(find_dep_from) in h; ih(Succ(idx), h, k, ob, eq_s) },
+                    borrowed(_, _, _) => { rw(find_dep_from) in h; ih(Succ(idx), h, k, ob, eq_s) },
+                    linear(ob0) => match hd: has_origin(ob0.deps, target) {
+                        true => { rw(find_dep_from, hd) in h; false_elim(Option::none_ne_some(h.symm)) },
+                        false => { rw(find_dep_from, hd) in h; ih(Succ(idx), h, k, ob, eq_s) },
+                    },
+                },
+            },
+        }
+    }
+
+    theorem set_fn_same<A>(f: ℕ → A, r: ℕ, v: A): set_fn(f, r, v)(r) = v { rw(set_fn, eq_nat_refl(r)); Refl() }
+
+    theorem set_fn_other<A>(f: ℕ → A, r, k: ℕ, v: A, ne: k = r → Empty): set_fn(f, r, v)(k) = f(k) {
+        rw(set_fn);
+        match eq: Nat::eq_bool(k, r) {
+            true => false_elim(ne(eq_nat_sound(k, r, eq))),
+            false => Refl(),
+        }
+    }
+
+    priv theorem origin_live_bounds(
+        locals, bound: ℕ, s: Slots, target: Origin,
+        h: check_origin_live(locals, bound, s, target) = None,
+    ): match target {
+        reg(r) => r < bound,
+        local(j) => j < locals,
+        forwarded(_) => Empty,
+    } {
+        match target generalizing (h) {
+            local(j) => {
+                rw(check_origin_live) in h;
+                if lt: j < locals { lt } else { rw(Condition::skipped(lt)) in h; Option::none_ne_some(h.symm) }
+            },
+            reg(r) => {
+                rw(check_origin_live) in h;
+                if lt: r < bound { lt } else { rw(Condition::skipped(lt)) in h; Option::none_ne_some(h.symm) }
+            },
+            forwarded(_) => { rw(check_origin_live) in h; Option::none_ne_some(h.symm) },
+        }
+    }
+
+    priv theorem can_write_info(
+        bound: ℕ, s: Slots, dst: ℕ,
+        h: check_can_write(bound, s, dst) = None,
+    ): (dst < bound) ∧ (slot_at(s, dst) = Slot::plain) {
+        rw(check_can_write) in h;
+        if lt: dst < bound {
+            rw(Condition::taken(lt)) in h;
+            match pl: is_plain_slot(slot_at(s, dst)) {
+                true => ⟨lt, is_plain_slot_sound(slot_at(s, dst), pl)⟩,
+                false => Option::none_ne_some(h.symm),
+            }
+        } else {
+            rw(Condition::skipped(lt)) in h;
+            Option::none_ne_some(h.symm)
+        }
+    }
+
+    priv theorem origin_live_not_plain(
+        locals, bound: ℕ, s: Slots, r: ℕ,
+        h: check_origin_live(locals, bound, s, Origin::reg(r)) = None,
+    ): slot_at(s, r) = Slot::plain → Empty {
+        rw(check_origin_live) in h;
+        if lt: r < bound {
+            rw(Condition::taken(lt)) in h;
+            match sr: slot_at(s, r) {
+                plain => Option::none_ne_some(h.symm),
+                borrowed(_, _, _) => λ e => slot_borrowed_ne_plain(e),
+                linear(_) => λ e => slot_linear_ne_plain(e),
+            }
+        } else {
+            rw(Condition::skipped(lt)) in h;
+            Option::none_ne_some(h.symm)
+        }
+    }
+
+    priv theorem collect_pack_props(
+        bound: ℕ, srcs: List<ℕ>, s, cur: Slots, info: PackedInfo,
+        sl: cur.len() = bound,
+        h: collect_pack(bound, srcs, s, cur) = PackRes::ok(info),
+    ):
+        (info.cleared.len() = bound)
+            ∧ (∀ r: ℕ, has_nat(srcs, r) = true → r < bound)
+            ∧ (∀ r < bound, slot_at(info.cleared, r) = Slot::plain → (has_nat(srcs, r) = true ∨ slot_at(cur, r) = Slot::plain))
+    {
+        match srcs generalizing (cur, sl, info, h) {
+            [] => {
+                rw(collect_pack) in h;
+                have eq_c: cur = info.cleared := cong_fn(λ i => i.cleared, pack_res_ok_inj(h));
+                rw(-eq_c);
+                ⟨sl, λ _ hn => false_elim(impossible_ft(hn)), λ _ _ p => Inr(p)⟩
+            },
+            [r, ..rest] with (ih) => {
+                rw(collect_pack) in h;
+                if lt: r < bound {
+                    rw(Condition::taken(lt)) in h;
+                    match sr: slot_at(s, r) {
+                        linear(ob) => match fd: find_dep(s, Origin::reg(r)) {
+                            Some(_) => pack_res_refused_ne_ok(h),
+                            None => match sub: collect_pack(bound, rest, s, set_slot(cur, r, Slot::plain)) {
+                                refused(_) => pack_res_refused_ne_ok(h),
+                                ok(info2) => {
+                                    have eq_c: info2.cleared = info.cleared :=
+                                        cong_fn(λ i => i.cleared, pack_res_ok_inj(h));
+                                    have p2 :=
+                                        ih(set_slot(cur, r, Slot::plain), info2, set_slot_len(cur, r, Slot::plain).trans(sl), sub);
+                                    rw(-eq_c);
+                                    ⟨
+                                        p2.left,
+                                        λ k hk => match eq_k: Nat::eq_bool(r, k) {
+                                            true => { rw(-eq_nat_sound(r, k, eq_k)); lt },
+                                            false => { rw(has_nat, eq_k) in hk; p2.right.left(k, hk) },
+                                        },
+                                        λ k klt pk => match p2.right.right(k, klt, pk) {
+                                            Inl(in_rest) => Inl({
+                                                rw(has_nat, in_rest);
+                                                match Nat::eq_bool(r, k) {
+                                                    true => Refl(),
+                                                    false => Refl(),
+                                                }
+                                            }),
+                                            Inr(in_cur1) => match eq_dec(k, r) {
+                                                Inl(eq_kr) => Inl({ rw(has_nat, eq_kr, eq_nat_refl(r)); Refl() }),
+                                                Inr(ne_kr) => {
+                                                    rw(slot_at_set_other(cur, r, k, Slot::plain, ne_kr)) in in_cur1;
+                                                    Inr(in_cur1)
+                                                },
+                                            },
+                                        },
+                                    ⟩
+                                },
+                            },
+                        },
+                        plain => pack_res_refused_ne_ok(h),
+                        borrowed(_, _, _) => pack_res_refused_ne_ok(h),
+                    }
+                } else {
+                    rw(Condition::skipped(lt)) in h;
+                    pack_res_refused_ne_ok(h)
+                }
+            },
+        }
+    }
+
+    priv theorem clear_regs_in<A>(
+        unit: A, rs: List<ℕ>, f: ℕ → A, r: ℕ,
+        h: has_nat(rs, r) = true,
+    ): clear_regs(unit, rs, f)(r) = unit {
+        match rs generalizing (f, h) {
+            [] => false_elim(impossible_ft(h)),
+            [x, ..rest] with (ih) => match eq_x: Nat::eq_bool(x, r) {
+                true => {
+                    have ex: x = r := eq_nat_sound(x, r, eq_x);
+                    rw(ex);
+                    match hr: has_nat(rest, r) {
+                        true => ih(set_fn(f, r, unit), hr),
+                        false => {
+                            let stay: (xs: List<ℕ>, g: ℕ → A) → has_nat(xs, r) = false → clear_regs(unit, xs, g)(r) = g(r) := λ xs => match xs {
+                                [] => λ _ _ => Refl(),
+                                [y, ..ys] with (ih2) => λ g hn => {
+                                    have ne_yr: r = y → Empty := λ e => {
+                                        rw(has_nat, e, eq_nat_refl(y)) in hn;
+                                        impossible_tf(hn)
+                                    };
+                                    have ne_b: Nat::eq_bool(y, r) = false := match eqb: Nat::eq_bool(y, r) {
+                                        true => false_elim(ne_yr(eq_nat_sound(y, r, eqb).symm)),
+                                        false => Refl(),
+                                    };
+                                    rw(has_nat, ne_b) in hn;
+                                    ih2(set_fn(g, y, unit), hn).trans(set_fn_other(g, y, r, unit, ne_yr))
+                                },
+                            };
+                            stay(rest, set_fn(f, r, unit), hr).trans(set_fn_same(f, r, unit))
+                        },
+                    }
+                },
+                false => { rw(has_nat, eq_x) in h; ih(set_fn(f, x, unit), h) },
+            },
+        }
+    }
+
+    priv theorem clear_regs_not_in<A>(
+        unit: A, rs: List<ℕ>, f: ℕ → A, r: ℕ,
+        h: has_nat(rs, r) = false,
+    ): clear_regs(unit, rs, f)(r) = f(r) {
+        match rs generalizing (f, h) {
+            [] => Refl(),
+            [x, ..rest] with (ih) => {
+                have ne_rx: r = x → Empty := λ e => { rw(has_nat, e, eq_nat_refl(x)) in h; impossible_tf(h) };
+                have ne_b: Nat::eq_bool(x, r) = false := match eqb: Nat::eq_bool(x, r) {
+                    true => false_elim(ne_rx(eq_nat_sound(x, r, eqb).symm)),
+                    false => Refl(),
+                };
+                rw(has_nat, ne_b) in h;
+                ih(set_fn(f, x, unit), h).trans(set_fn_other(f, x, r, unit, ne_rx))
+            },
+        }
+    }
+
+    priv theorem apply_unpack_props(
+        bound, src: ℕ, ob_src: Obligation, dsts: List<UnpackDst>, orig, cur, out_s: Slots,
+        cl: cur.len() = bound,
+        h: apply_unpack(bound, src, ob_src, dsts, orig, cur) = StepOut::ok(out_s),
+    ):
+        (out_s.len() = bound)
+            ∧ (∀ r: ℕ, has_nat(dsts.map(λ u => u.reg), r) = true → r < bound ∧ (r = src ∨ slot_at(orig, r) = Slot::plain))
+            ∧ (∀ r < bound, slot_at(out_s, r) = Slot::plain → has_nat(dsts.map(λ u => u.reg), r) = false ∧ slot_at(cur, r) = Slot::plain)
+    {
+        match dsts generalizing (cur, cl, h) {
+            [] => {
+                rw(apply_unpack) in h;
+                have eq_s: cur = out_s := step_out_ok_inj(h);
+                rw(-eq_s);
+                ⟨cl, λ _ hn => false_elim(impossible_ft(hn)), λ _ _ p => ⟨Refl(), p⟩⟩
+            },
+            [u, ..rest] with (ih) => {
+                rw(apply_unpack) in h;
+                if lt: u.reg < bound {
+                    rw(Condition::taken(lt)) in h;
+                    match ok_w: (Nat::eq_bool(u.reg, src) || is_plain_slot(slot_at(orig, u.reg))) {
+                        false => step_out_refused_ne_ok(h),
+                        true => match ok_s: (subset_origins(u.ob.pins, u.ob.deps) && subset_origins(u.ob.deps, ob_src.deps) && subset_origins(u.ob.pins, ob_src.pins)) {
+                            false => step_out_refused_ne_ok(h),
+                            true => {
+                                let cur1 := set_slot(cur, u.reg, Slot::linear(u.ob));
+                                have p2 := ih(cur1, set_slot_len(cur, u.reg, Slot::linear(u.ob)).trans(cl), h);
+                                have u_ok: u.reg = src ∨ slot_at(orig, u.reg) = Slot::plain := match eq_u: Nat::eq_bool(u.reg, src) {
+                                    true => Inl(eq_nat_sound(u.reg, src, eq_u)),
+                                    false => Inr(is_plain_slot_sound(slot_at(orig, u.reg), ok_w)),
+                                };
+                                ⟨
+                                    p2.left,
+                                    λ k hk => match eq_k: Nat::eq_bool(u.reg, k) {
+                                        true => { rw(-eq_nat_sound(u.reg, k, eq_k)); ⟨lt, u_ok⟩ },
+                                        false => { rw(List::map, has_nat, eq_k) in hk; p2.right.left(k, hk) },
+                                    },
+                                    λ k klt pk => {
+                                        have q := p2.right.right(k, klt, pk);
+                                        have ne_ku: k = u.reg → Empty := λ eq_ku => {
+                                            have is_lin: slot_at(cur1, k) = Slot::linear(u.ob) := {
+                                                rw(eq_ku);
+                                                slot_at_set_same(cur, u.reg, Slot::linear(u.ob), { rw(cl); lt })
+                                            };
+                                            slot_linear_ne_plain(is_lin.symm.trans(q.right))
+                                        };
+                                        have ne_b: Nat::eq_bool(u.reg, k) = false := match eqb: Nat::eq_bool(u.reg, k) {
+                                            true => false_elim(ne_ku(eq_nat_sound(u.reg, k, eqb).symm)),
+                                            false => Refl(),
+                                        };
+                                        have cur_p: slot_at(cur, k) = Slot::plain := {
+                                            let qr := q.right;
+                                            rw(slot_at_set_other(cur, u.reg, k, Slot::linear(u.ob), ne_ku)) in qr;
+                                            qr
+                                        };
+                                        ⟨{ rw(List::map, has_nat, ne_b, q.left); Refl() }, cur_p⟩
+                                    },
+                                ⟩
+                            },
+                        },
+                    }
+                } else {
+                    rw(Condition::skipped(lt)) in h;
+                    step_out_refused_ne_ok(h)
+                }
+            },
+        }
+    }
+
+    priv theorem write_pairs_not_in<A>(
+        vs: List<ℕ × A>, f: ℕ → A, r: ℕ,
+        h: has_nat(vs.map(λ p => p.fst), r) = false,
+    ): write_pairs(vs, f)(r) = f(r) {
+        match vs generalizing (f, h) {
+            [] => Refl(),
+            [(x, v), ..rest] with (ih) => {
+                have ne_rx: r = x → Empty := λ e => {
+                    rw(List::map, has_nat, e, eq_nat_refl(x)) in h;
+                    impossible_tf(h)
+                };
+                have ne_b: Nat::eq_bool(x, r) = false := match eqb: Nat::eq_bool(x, r) {
+                    true => false_elim(ne_rx(eq_nat_sound(x, r, eqb).symm)),
+                    false => Refl(),
+                };
+                rw(List::map, has_nat, ne_b) in h;
+                ih(set_fn(f, x, v), h).trans(set_fn_other(f, x, r, v, ne_rx))
+            },
+        }
+    }
+
+    fn LeaveAt(leaves: List<Option<Slots>>, l: ℕ) → Option<Slots> {
+        match leaves.get(l) {
+            None => None,
+            Some(o) => o,
+        }
+    }
+
+    priv theorem only_leave_hit(l: ℕ, s: Slots): LeaveAt(only_leave(l, s), l) = Some(s) {
+        match l {
+            0 => Refl(),
+            _ + 1 with (ih) => ih,
+        }
+    }
+
+    priv theorem any_some_false_none(ls: List<Option<Slots>>, l: ℕ, h: any_some(ls) = false): LeaveAt(ls, l) = None {
+        match ls generalizing (l, h) {
+            [] => match l {
+                0 => Refl(),
+                _ + 1 => Refl(),
+            },
+            [x, ..rest] with (ih) => match x generalizing (h) {
+                Some(_) => { rw(any_some) in h; false_elim(impossible_tf(h)) },
+                None => {
+                    rw(any_some) in h;
+                    match l {
+                        0 => Refl(),
+                        k + 1 => ih(k, h),
+                    }
+                },
+            },
+        }
+    }
+
+    priv theorem apply_call_args_len(
+        locals, bound: ℕ, all_args: List<Origin>, orig: Slots, args: List<Origin>, modes: List<ParamMode>, cur: Slots,
+        aout: ArgsOut,
+        cl: cur.len() = bound,
+        h: apply_call_args(locals, bound, all_args, orig, args, modes, cur) = ArgsRes::ok(aout),
+    ): aout.slots.len() = bound {
+        match args generalizing (modes, cur, cl, aout, h) {
+            [] => match modes generalizing (h) {
+                [] => {
+                    rw(apply_call_args) in h;
+                    have e1: cur = aout.slots := cong_fn(λ o => o.slots, args_res_ok_inj(h));
+                    rw(-e1);
+                    cl
+                },
+                [_, .._] => { rw(apply_call_args) in h; args_res_refused_ne_ok(h) },
+            },
+            [a, ..as_] with (ih) => match modes generalizing (h) {
+                [] => { rw(apply_call_args) in h; args_res_refused_ne_ok(h) },
+                [m, ..ms] => {
+                    rw(apply_call_args) in h;
+                    match m generalizing (h) {
+                        plain => match a generalizing (h) {
+                            reg(r) => if lt: r < bound {
+                                rw(Condition::taken(lt)) in h;
+                                match ip: is_plain_slot(slot_at(orig, r)) {
+                                    false => args_res_refused_ne_ok(h),
+                                    true => match sub: apply_call_args(locals, bound, all_args, orig, as_, ms, cur) {
+                                        refused(_) => args_res_refused_ne_ok(h),
+                                        ok(o2) => {
+                                            have e1: o2.slots = aout.slots :=
+                                                cong_fn(λ o => o.slots, args_res_ok_inj(h));
+                                            rw(-e1);
+                                            ih(ms, cur, o2, cl, sub)
+                                        },
+                                    },
+                                }
+                            } else {
+                                rw(Condition::skipped(lt)) in h;
+                                args_res_refused_ne_ok(h)
+                            },
+                            local(_) => args_res_refused_ne_ok(h),
+                            forwarded(_) => args_res_refused_ne_ok(h),
+                        },
+                        borrow(tag, reads, steady) => {
+                            let go_sub: (h0: match apply_call_args(locals, bound, all_args, orig, as_, ms, cur) {
+                                refused(w) => ArgsRes::refused(w),
+                                ok(out) => ArgsRes::ok(ArgsOut::mk(out.slots, [None, ..out.forwarded])),
+                            } = ArgsRes::ok(aout)) → aout.slots.len() = bound := λ h0 => match sub: apply_call_args(locals, bound, all_args, orig, as_, ms, cur) {
+                                refused(_) => args_res_refused_ne_ok(h0),
+                                ok(o2) => {
+                                    have e1: o2.slots = aout.slots := cong_fn(λ o => o.slots, args_res_ok_inj(h0));
+                                    rw(-e1);
+                                    ih(ms, cur, o2, cl, sub)
+                                },
+                            };
+                            match cl0: check_origin_live(locals, bound, orig, a) {
+                                Some(_) => args_res_refused_ne_ok(h),
+                                None => match tm: slot_tag_matches(orig, a, tag) {
+                                    false => args_res_refused_ne_ok(h),
+                                    true => match reads generalizing (h) {
+                                        true => go_sub(h),
+                                        false => match a generalizing (h) {
+                                            reg(r) => match sr: slot_at(orig, r) {
+                                                borrowed(_, true, _) => args_res_refused_ne_ok(h),
+                                                borrowed(_, false, _) => match cu: check_use_mode(locals, bound, orig, Origin::reg(r), steady) {
+                                                    Some(_) => args_res_refused_ne_ok(h),
+                                                    None => go_sub(h),
+                                                },
+                                                plain => match cu: check_use_mode(locals, bound, orig, Origin::reg(r), steady) {
+                                                    Some(_) => args_res_refused_ne_ok(h),
+                                                    None => go_sub(h),
+                                                },
+                                                linear(_) => match cu: check_use_mode(locals, bound, orig, Origin::reg(r), steady) {
+                                                    Some(_) => args_res_refused_ne_ok(h),
+                                                    None => go_sub(h),
+                                                },
+                                            },
+                                            local(j) => match cu: check_use_mode(locals, bound, orig, Origin::local(j), steady) {
+                                                Some(_) => args_res_refused_ne_ok(h),
+                                                None => go_sub(h),
+                                            },
+                                            forwarded(idx) => match cu: check_use_mode(locals, bound, orig, Origin::forwarded(idx), steady) {
+                                                Some(_) => args_res_refused_ne_ok(h),
+                                                None => go_sub(h),
+                                            },
+                                        },
+                                    },
+                                },
+                            }
+                        },
+                        consume(tag) => match a generalizing (h) {
+                            reg(r) => if lt: r < bound {
+                                rw(Condition::taken(lt)) in h;
+                                let go_sub: (h0: match apply_call_args(locals, bound, all_args, orig, as_, ms, set_slot(cur, r, Slot::plain)) {
+                                    refused(w) => ArgsRes::refused(w),
+                                    ok(out) => ArgsRes::ok(ArgsOut::mk(out.slots, [None, ..out.forwarded])),
+                                } = ArgsRes::ok(aout)) → aout.slots.len() = bound := λ h0 => match sub: apply_call_args(locals, bound, all_args, orig, as_, ms, set_slot(cur, r, Slot::plain)) {
+                                    refused(_) => args_res_refused_ne_ok(h0),
+                                    ok(o2) => {
+                                        have e1: o2.slots = aout.slots := cong_fn(λ o => o.slots, args_res_ok_inj(h0));
+                                        rw(-e1);
+                                        ih(ms, set_slot(cur, r, Slot::plain), o2, set_slot_len(cur, r, Slot::plain).trans(cl), sub)
+                                    },
+                                };
+                                match sr: slot_at(orig, r) {
+                                    linear(ob) => match nt: Nat::eq_bool(ob.tag, tag) {
+                                        false => args_res_refused_ne_ok(h),
+                                        true => match nd: (is_empty_origins(ob.deps) && is_empty_origins(ob.pins)) {
+                                            false => args_res_refused_ne_ok(h),
+                                            true => match fd: find_dep(orig, Origin::reg(r)) {
+                                                Some(_) => args_res_refused_ne_ok(h),
+                                                None => go_sub(h),
+                                            },
+                                        },
+                                    },
+                                    plain => args_res_refused_ne_ok(h),
+                                    borrowed(_, _, _) => args_res_refused_ne_ok(h),
+                                }
+                            } else {
+                                rw(Condition::skipped(lt)) in h;
+                                args_res_refused_ne_ok(h)
+                            },
+                            local(_) => args_res_refused_ne_ok(h),
+                            forwarded(_) => args_res_refused_ne_ok(h),
+                        },
+                        merge_into(parent_idx, tag) => match a generalizing (h) {
+                            reg(r) => if lt: r < bound {
+                                rw(Condition::taken(lt)) in h;
+                                let go_sub: (h0: match apply_call_args(locals, bound, all_args, orig, as_, ms, set_slot(cur, r, Slot::plain)) {
+                                    refused(w) => ArgsRes::refused(w),
+                                    ok(out) => ArgsRes::ok(ArgsOut::mk(out.slots, [None, ..out.forwarded])),
+                                } = ArgsRes::ok(aout)) → aout.slots.len() = bound := λ h0 => match sub: apply_call_args(locals, bound, all_args, orig, as_, ms, set_slot(cur, r, Slot::plain)) {
+                                    refused(_) => args_res_refused_ne_ok(h0),
+                                    ok(o2) => {
+                                        have e1: o2.slots = aout.slots := cong_fn(λ o => o.slots, args_res_ok_inj(h0));
+                                        rw(-e1);
+                                        ih(ms, set_slot(cur, r, Slot::plain), o2, set_slot_len(cur, r, Slot::plain).trans(cl), sub)
+                                    },
+                                };
+                                match pg: all_args.get(parent_idx) {
+                                    None => args_res_refused_ne_ok(h),
+                                    Some(parent_orig) => match sr: slot_at(orig, r) {
+                                        linear(ob) => match nt: Nat::eq_bool(ob.tag, tag) {
+                                            false => args_res_refused_ne_ok(h),
+                                            true => match np: is_empty_origins(ob.pins) {
+                                                false => args_res_refused_ne_ok(h),
+                                                true => match wp: same_origin_set(ob.deps, [parent_orig]) {
+                                                    false => args_res_refused_ne_ok(h),
+                                                    true => match fd: find_dep(orig, Origin::reg(r)) {
+                                                        Some(_) => args_res_refused_ne_ok(h),
+                                                        None => go_sub(h),
+                                                    },
+                                                },
+                                            },
+                                        },
+                                        plain => args_res_refused_ne_ok(h),
+                                        borrowed(_, _, _) => args_res_refused_ne_ok(h),
+                                    },
+                                }
+                            } else {
+                                rw(Condition::skipped(lt)) in h;
+                                args_res_refused_ne_ok(h)
+                            },
+                            local(_) => args_res_refused_ne_ok(h),
+                            forwarded(_) => args_res_refused_ne_ok(h),
+                        },
+                        unpin(tag) => match a generalizing (h) {
+                            reg(r) => if lt: r < bound {
+                                rw(Condition::taken(lt)) in h;
+                                let go_sub: (h0: match apply_call_args(locals, bound, all_args, orig, as_, ms, set_slot(cur, r, Slot::plain)) {
+                                    refused(w) => ArgsRes::refused(w),
+                                    ok(out) => ArgsRes::ok(ArgsOut::mk(out.slots, [None, ..out.forwarded])),
+                                } = ArgsRes::ok(aout)) → aout.slots.len() = bound := λ h0 => match sub: apply_call_args(locals, bound, all_args, orig, as_, ms, set_slot(cur, r, Slot::plain)) {
+                                    refused(_) => args_res_refused_ne_ok(h0),
+                                    ok(o2) => {
+                                        have e1: o2.slots = aout.slots := cong_fn(λ o => o.slots, args_res_ok_inj(h0));
+                                        rw(-e1);
+                                        ih(ms, set_slot(cur, r, Slot::plain), o2, set_slot_len(cur, r, Slot::plain).trans(cl), sub)
+                                    },
+                                };
+                                match sr: slot_at(orig, r) {
+                                    linear(ob) => match nt: Nat::eq_bool(ob.tag, tag) {
+                                        false => args_res_refused_ne_ok(h),
+                                        true => match ep: is_empty_origins(ob.pins) {
+                                            true => args_res_refused_ne_ok(h),
+                                            false => match sd: same_origin_set(ob.deps, ob.pins) {
+                                                false => args_res_refused_ne_ok(h),
+                                                true => match fd: find_dep(orig, Origin::reg(r)) {
+                                                    Some(_) => args_res_refused_ne_ok(h),
+                                                    None => go_sub(h),
+                                                },
+                                            },
+                                        },
+                                    },
+                                    plain => args_res_refused_ne_ok(h),
+                                    borrowed(_, _, _) => args_res_refused_ne_ok(h),
+                                }
+                            } else {
+                                rw(Condition::skipped(lt)) in h;
+                                args_res_refused_ne_ok(h)
+                            },
+                            local(_) => args_res_refused_ne_ok(h),
+                            forwarded(_) => args_res_refused_ne_ok(h),
+                        },
+                        forward(tag) => match a generalizing (h) {
+                            reg(r) => if lt: r < bound {
+                                rw(Condition::taken(lt)) in h;
+                                match sr: slot_at(orig, r) {
+                                    linear(ob) => match nt: Nat::eq_bool(ob.tag, tag) {
+                                        false => args_res_refused_ne_ok(h),
+                                        true => match fd: find_dep(orig, Origin::reg(r)) {
+                                            Some(_) => args_res_refused_ne_ok(h),
+                                            None => {
+                                                let go_sub: (h0: match apply_call_args(locals, bound, all_args, orig, as_, ms, set_slot(cur, r, Slot::plain)) {
+                                                    refused(w) => ArgsRes::refused(w),
+                                                    ok(out) =>
+                                                        ArgsRes::ok(ArgsOut::mk(out.slots, [Some(ob), ..out.forwarded])),
+                                                } = ArgsRes::ok(aout)) → aout.slots.len() = bound := λ h0 => match sub: apply_call_args(locals, bound, all_args, orig, as_, ms, set_slot(cur, r, Slot::plain)) {
+                                                    refused(_) => args_res_refused_ne_ok(h0),
+                                                    ok(o2) => {
+                                                        have e1: o2.slots = aout.slots :=
+                                                            cong_fn(λ o => o.slots, args_res_ok_inj(h0));
+                                                        rw(-e1);
+                                                        ih(ms, set_slot(cur, r, Slot::plain), o2, set_slot_len(cur, r, Slot::plain).trans(cl), sub)
+                                                    },
+                                                };
+                                                go_sub(h)
+                                            },
+                                        },
+                                    },
+                                    plain => args_res_refused_ne_ok(h),
+                                    borrowed(_, _, _) => args_res_refused_ne_ok(h),
+                                }
+                            } else {
+                                rw(Condition::skipped(lt)) in h;
+                                args_res_refused_ne_ok(h)
+                            },
+                            local(_) => args_res_refused_ne_ok(h),
+                            forwarded(_) => args_res_refused_ne_ok(h),
+                        },
+                    }
+                },
+            },
+        }
+    }
+
+    priv theorem apply_call_returns_len(
+        bound: ℕ, args: List<Origin>, fw: List<Option<Obligation>>, dsts: List<ℕ>, rets: List<ReturnMode>,
+        cur, out_s: Slots,
+        cl: cur.len() = bound,
+        h: apply_call_returns(bound, args, fw, dsts, rets, cur) = StepOut::ok(out_s),
+    ): out_s.len() = bound {
+        match dsts generalizing (rets, cur, cl, h) {
+            [] => match rets generalizing (h) {
+                [] => {
+                    rw(apply_call_returns) in h;
+                    have e1: cur = out_s := step_out_ok_inj(h);
+                    rw(-e1);
+                    cl
+                },
+                [_, .._] => { rw(apply_call_returns) in h; step_out_refused_ne_ok(h) },
+            },
+            [dst, ..ds] with (ih) => match rets generalizing (h) {
+                [] => { rw(apply_call_returns) in h; step_out_refused_ne_ok(h) },
+                [rm, ..rms] => {
+                    rw(apply_call_returns) in h;
+                    match cw: check_can_write(bound, cur, dst) {
+                        Some(_) => step_out_refused_ne_ok(h),
+                        None => match rm generalizing (h) {
+                            plain => ih(rms, cur, cl, h),
+                            fresh(tag) =>
+                                ih(rms, set_slot(cur, dst, Slot::linear(Obligation::standalone(tag))), set_slot_len(cur, dst, _).trans(cl), h),
+                            split_from(p, tag) => match ag: args.get(p) {
+                                None => step_out_refused_ne_ok(h),
+                                Some(po) =>
+                                    ih(rms, set_slot(cur, dst, Slot::linear(Obligation::split_of(tag, po))), set_slot_len(cur, dst, _).trans(cl), h),
+                            },
+                            pin_of(p, tag) => match ag: args.get(p) {
+                                None => step_out_refused_ne_ok(h),
+                                Some(to) =>
+                                    ih(rms, set_slot(cur, dst, Slot::linear(Obligation::pin_of(tag, to))), set_slot_len(cur, dst, _).trans(cl), h),
+                            },
+                            forwarded(p) => match fg: fw.get(p).bind(λ x => x) {
+                                None => step_out_refused_ne_ok(h),
+                                Some(ob) =>
+                                    ih(rms, set_slot(cur, dst, Slot::linear(ob)), set_slot_len(cur, dst, _).trans(cl), h),
+                            },
+                        },
+                    }
+                },
+            },
+        }
+    }
+
+    priv theorem check_call2_part1(
+        G: ℕ → Signature, sig: Signature, locals, bound: ℕ, c: Call, ok_dsts: List<ℕ>, c_ok: Code, err_dsts: List<ℕ>,
+        c_err: Code, s: Slots, next: Option<Slots>, leaves: List<Option<Slots>>,
+        ok: check_code(G, sig, locals, bound, Code::call2(c, ok_dsts, c_ok, err_dsts, c_err))(s) = Found::ok(next, leaves),
+    ): ∃ ws0: WaySpec, ∃ ws1: WaySpec, ∃ aout: ArgsOut,
+        (G(c.routine).ways = [ws0, ws1])
+            ∧ (check_arg_aliasing(c.args, G(c.routine).params) = None)
+            ∧ (apply_call_args(locals, bound, c.args, s, c.args, G(c.routine).params, s) = ArgsRes::ok(aout))
+            ∧ ((match no_dup_nats(ok_dsts) {
+                false => Found::refused(Why::signature_mismatch),
+                true => match no_dup_nats(err_dsts) {
+                    false => Found::refused(Why::signature_mismatch),
+                    true => match apply_call_returns(bound, c.args, aout.forwarded, ok_dsts, ws0.returns, aout.slots) {
+                        refused(w) => Found::refused(w),
+                        ok(s_ok) => match apply_call_returns(bound, c.args, aout.forwarded, err_dsts, ws1.returns, aout.slots) {
+                            refused(w) => Found::refused(w),
+                            ok(s_err) =>
+                                join_found(check_code(G, sig, locals, bound, c_ok)(s_ok), check_code(G, sig, locals, bound, c_err)(s_err)),
+                        },
+                    },
+                },
+            }) = Found::ok(next, leaves))
+    {
+        let g := G(c.routine);
+        rw(check_code) in ok;
+        match gw: g.ways {
+            [ws0, ws1] => match ca: check_arg_aliasing(c.args, g.params) {
+                Some(_) => found_refused_ne_ok(ok),
+                None => match aa: apply_call_args(locals, bound, c.args, s, c.args, g.params, s) {
+                    refused(_) => found_refused_ne_ok(ok),
+                    ok(aout) => ⟨ws0, ws1, aout, gw, ca, aa, ok⟩,
+                },
+            },
+            [] => found_refused_ne_ok(ok),
+            [_] => found_refused_ne_ok(ok),
+            [_, _, _, .._] => found_refused_ne_ok(ok),
+        }
+    }
+
+    priv theorem check_call2_part2(
+        G: ℕ → Signature, sig: Signature, locals, bound: ℕ, c: Call, ok_dsts: List<ℕ>, c_ok: Code, err_dsts: List<ℕ>,
+        c_err: Code, s: Slots, next: Option<Slots>, leaves: List<Option<Slots>>, ws0, ws1: WaySpec, aout: ArgsOut,
+        alen: aout.slots.len() = bound,
+        gw: G(c.routine).ways = [ws0, ws1],
+        ca: check_arg_aliasing(c.args, G(c.routine).params) = None,
+        aa: apply_call_args(locals, bound, c.args, s, c.args, G(c.routine).params, s) = ArgsRes::ok(aout),
+        rest: (match no_dup_nats(ok_dsts) {
+            false => Found::refused(Why::signature_mismatch),
+            true => match no_dup_nats(err_dsts) {
+                false => Found::refused(Why::signature_mismatch),
+                true => match apply_call_returns(bound, c.args, aout.forwarded, ok_dsts, ws0.returns, aout.slots) {
+                    refused(w) => Found::refused(w),
+                    ok(s_ok) => match apply_call_returns(bound, c.args, aout.forwarded, err_dsts, ws1.returns, aout.slots) {
+                        refused(w) => Found::refused(w),
+                        ok(s_err) =>
+                            join_found(check_code(G, sig, locals, bound, c_ok)(s_ok), check_code(G, sig, locals, bound, c_err)(s_err)),
+                    },
+                },
+            },
+        }) = Found::ok(next, leaves),
+    ): ∃ s_ok: Slots, ∃ s_err: Slots,
+        (s_ok.len() = bound)
+            ∧ (s_err.len() = bound)
+            ∧ (call_way_slots(locals, bound, G(c.routine), c.args, 0, ok_dsts, s) = Some(s_ok))
+            ∧ (call_way_slots(locals, bound, G(c.routine), c.args, 1, err_dsts, s) = Some(s_err))
+            ∧ (join_found(check_code(G, sig, locals, bound, c_ok)(s_ok), check_code(G, sig, locals, bound, c_err)(s_err)) = Found::ok(next, leaves))
+    {
+        match nd1: no_dup_nats(ok_dsts) {
+            false => found_refused_ne_ok(rest),
+            true => match nd2: no_dup_nats(err_dsts) {
+                false => found_refused_ne_ok(rest),
+                true => match ar0: apply_call_returns(bound, c.args, aout.forwarded, ok_dsts, ws0.returns, aout.slots) {
+                    refused(_) => found_refused_ne_ok(rest),
+                    ok(s_ok) => match ar1: apply_call_returns(bound, c.args, aout.forwarded, err_dsts, ws1.returns, aout.slots) {
+                        refused(_) => found_refused_ne_ok(rest),
+                        ok(s_err) => {
+                            have sl0 :=
+                                apply_call_returns_len(bound, c.args, aout.forwarded, ok_dsts, ws0.returns, aout.slots, s_ok, alen, ar0);
+                            have sl1 :=
+                                apply_call_returns_len(bound, c.args, aout.forwarded, err_dsts, ws1.returns, aout.slots, s_err, alen, ar1);
+                            have cws0: call_way_slots(locals, bound, G(c.routine), c.args, 0, ok_dsts, s) = Some(s_ok) := {
+                                rw(call_way_slots, gw, List::get, ca, aa, nd1, ar0);
+                                Refl()
+                            };
+                            have g1: [ws0, ws1].get(1) = Some(ws1) := Refl();
+                            have cws1: call_way_slots(locals, bound, G(c.routine), c.args, 1, err_dsts, s) = Some(s_err) := {
+                                rw(call_way_slots, gw, g1, ca, aa, nd2, ar1);
+                                Refl()
+                            };
+                            ⟨s_ok, s_err, sl0, sl1, cws0, cws1, rest⟩
+                        },
+                    },
+                },
+            },
+        }
+    }
+
+    priv theorem check_call2_unpack(
+        G: ℕ → Signature, sig: Signature, locals, bound: ℕ, c: Call, ok_dsts: List<ℕ>, c_ok: Code, err_dsts: List<ℕ>,
+        c_err: Code, s: Slots, next: Option<Slots>, leaves: List<Option<Slots>>,
+        sl: s.len() = bound,
+        ok: check_code(G, sig, locals, bound, Code::call2(c, ok_dsts, c_ok, err_dsts, c_err))(s) = Found::ok(next, leaves),
+    ): ∃ s_ok: Slots, ∃ s_err: Slots,
+        (s_ok.len() = bound)
+            ∧ (s_err.len() = bound)
+            ∧ (call_way_slots(locals, bound, G(c.routine), c.args, 0, ok_dsts, s) = Some(s_ok))
+            ∧ (call_way_slots(locals, bound, G(c.routine), c.args, 1, err_dsts, s) = Some(s_err))
+            ∧ (join_found(check_code(G, sig, locals, bound, c_ok)(s_ok), check_code(G, sig, locals, bound, c_err)(s_err)) = Found::ok(next, leaves))
+    {
+        let ⟨ws0, ws1, aout, gw, ca, aa, rest⟩ := check_call2_part1(G, sig, locals, bound, c, ok_dsts, c_ok, err_dsts, c_err, s, next, leaves, ok);
+        have alen := apply_call_args_len(locals, bound, c.args, s, c.args, G(c.routine).params, s, aout, sl, aa);
+        check_call2_part2(G, sig, locals, bound, c, ok_dsts, c_ok, err_dsts, c_err, s, next, leaves, ws0, ws1, aout, alen, gw, ca, aa, rest)
+    }
+
+    // ## 2. Generic PCM `fold_nat` algebra lemmas
+
+    struct MatchesEnv<A: Setoid>(
+        op as ⋄: A → A → A, valid: A → Sort, d: Pcm<A>(op, valid),
+        bound, locals: ℕ, s: Slots, e: Env<A>,
+    ) {
+        len_ok: s.len() = bound,
+        plain_unit: ∀ r < bound, slot_at(s, r) = Slot::plain → e.regs(r) ≈ d.unit,
+        valid_whole: valid(whole(op, d.unit, bound, locals, e)),
+    }
+
+    namespace PcmProof<A: Setoid>({ op as ⋄: A → A → A }, { valid: A → Sort }, d: Pcm<A>(op, valid)) {
+        theorem consume_update(x: A): Pcm::Update(op, valid, x, d.unit) {
+            λ f h => d.valid_respects(A.symm(d.unit_l(f)), d.valid_r(x, f, h))
+        }
+
+        theorem fold_nat_congr(f, g: ℕ → A, n: ℕ, h: ∀ i < n, f(i) ≈ g(i)):
+            fold_nat(op, d.unit, f, n) ≈ fold_nat(op, d.unit, g, n)
+        {
+            match n generalizing (h) {
+                0 => A.refl(d.unit),
+                k + 1 with (ih) => d.op_congr(h(k, by omega), ih(λ i lt => h(i, by omega))),
+            }
+        }
+
+        // Factor register `r < n` out of `fold_nat(f, n)`.
+        theorem fold_nat_split(f: ℕ → A, n, r: ℕ, lt: r < n):
+            fold_nat(op, d.unit, f, n) ≈ (f(r) ⋄ fold_nat(op, d.unit, set_fn(f, r, d.unit), n))
+        {
+            match n generalizing (lt) {
+                0 => false_elim(by omega),
+                k + 1 with (ih) => match eq_dec(r, k) {
+                    Inl(eq_rk) => {
+                        rw(eq_rk);
+                        have eq_head: set_fn(f, k, d.unit)(k) = d.unit := set_fn_same(f, k, d.unit);
+                        have rest_same: fold_nat(op, d.unit, f, k) ≈ fold_nat(op, d.unit, set_fn(f, k, d.unit), k) :=
+                            fold_nat_congr(d, f, set_fn(f, k, d.unit), k, λ i ilt => {
+                                rw(set_fn_other(f, k, i, d.unit, λ e => by omega));
+                                A.refl(f(i))
+                            });
+                        have rhs_simp: (d.unit ⋄ fold_nat(op, d.unit, set_fn(f, k, d.unit), k)) ≈ fold_nat(op, d.unit, set_fn(f, k, d.unit), k) :=
+                            d.unit_l(_);
+                        have rhs_eq: (f(k) ⋄ (set_fn(f, k, d.unit)(k) ⋄ fold_nat(op, d.unit, set_fn(f, k, d.unit), k))) ≈ (f(k) ⋄ fold_nat(op, d.unit, f, k)) := {
+                            rw(eq_head);
+                            d.op_congr(A.refl(f(k)), A.trans(rhs_simp, A.symm(rest_same)))
+                        };
+                        A.symm(rhs_eq)
+                    },
+                    Inr(ne_rk) => {
+                        have r_lt_k: r < k := by omega;
+                        have step_ih := ih(r_lt_k);
+                        have head_eq: set_fn(f, r, d.unit)(k) = f(k) :=
+                            set_fn_other(f, r, k, d.unit, λ e => ne_rk(e.symm));
+                        let rest_u := fold_nat(op, d.unit, set_fn(f, r, d.unit), k);
+                        have s1: (f(k) ⋄ fold_nat(op, d.unit, f, k)) ≈ (f(k) ⋄ (f(r) ⋄ rest_u)) :=
+                            d.op_congr(A.refl(f(k)), step_ih);
+                        have s2: (f(k) ⋄ (f(r) ⋄ rest_u)) ≈ ((f(k) ⋄ f(r)) ⋄ rest_u) :=
+                            A.symm(d.assoc(f(k), f(r), rest_u));
+                        have s3: ((f(k) ⋄ f(r)) ⋄ rest_u) ≈ ((f(r) ⋄ f(k)) ⋄ rest_u) :=
+                            d.op_congr(d.comm(f(k), f(r)), A.refl(rest_u));
+                        have s4: ((f(r) ⋄ f(k)) ⋄ rest_u) ≈ (f(r) ⋄ (f(k) ⋄ rest_u)) := d.assoc(f(r), f(k), rest_u);
+                        have s5: (f(r) ⋄ (f(k) ⋄ rest_u)) ≈ (f(r) ⋄ (set_fn(f, r, d.unit)(k) ⋄ rest_u)) := {
+                            rw(head_eq);
+                            A.refl(_)
+                        };
+                        A.trans(s1, A.trans(s2, A.trans(s3, A.trans(s4, s5))))
+                    },
+                },
+            }
+        }
+
+        // Replacing register `r < n` with `v` produces `v ⋄ rest_without_r`.
+        theorem fold_nat_set(f: ℕ → A, n, r: ℕ, v: A, lt: r < n):
+            fold_nat(op, d.unit, set_fn(f, r, v), n) ≈ (v ⋄ fold_nat(op, d.unit, set_fn(f, r, d.unit), n))
+        {
+            have sp := fold_nat_split(d, set_fn(f, r, v), n, r, lt);
+            have head_v: set_fn(f, r, v)(r) = v := set_fn_same(f, r, v);
+            have tail_eq: fold_nat(op, d.unit, set_fn(set_fn(f, r, v), r, d.unit), n) ≈ fold_nat(op, d.unit, set_fn(f, r, d.unit), n) :=
+                fold_nat_congr(d, set_fn(set_fn(f, r, v), r, d.unit), set_fn(f, r, d.unit), n, λ i _ => match eq_dec(i, r) {
+                    Inl(eq_ir) => {
+                        rw(eq_ir, set_fn_same(set_fn(f, r, v), r, d.unit), set_fn_same(f, r, d.unit));
+                        A.refl(d.unit)
+                    },
+                    Inr(ne_ir) => {
+                        rw(set_fn_other(set_fn(f, r, v), r, i, d.unit, ne_ir), set_fn_other(f, r, i, v, ne_ir), set_fn_other(f, r, i, d.unit, ne_ir));
+                        A.refl(f(i))
+                    },
+                });
+            rw(head_v) in sp;
+            A.trans(sp, d.op_congr(A.refl(v), tail_eq))
+        }
+
+        // If `f(r) ≈ d.unit`, overwriting `r` with `v` equals `v ⋄ fold_nat(f, n)`.
+        theorem fold_nat_set_over_unit(f: ℕ → A, n, r: ℕ, v: A, lt: r < n, hu: f(r) ≈ d.unit):
+            fold_nat(op, d.unit, set_fn(f, r, v), n) ≈ (v ⋄ fold_nat(op, d.unit, f, n))
+        {
+            let rest := fold_nat(op, d.unit, set_fn(f, r, d.unit), n);
+            have old_eq: fold_nat(op, d.unit, f, n) ≈ rest :=
+                A.trans(fold_nat_split(d, f, n, r, lt), A.trans(d.op_congr(hu, A.refl(rest)), d.unit_l(rest)));
+            A.trans(fold_nat_set(d, f, n, r, v, lt), d.op_congr(A.refl(v), A.symm(old_eq)))
+        }
+
+        // Clearing a list of distinct in-bounds registers and gathering their sum conserves `fold_nat`.
+        theorem fold_nat_clear_gather(
+            rs: List<ℕ>, f: ℕ → A, n: ℕ,
+            nd: no_dup_nats(rs) = true,
+            ib: ∀ r: ℕ, has_nat(rs, r) = true → r < n,
+        ):
+            (gather_regs(op, d.unit, rs, f) ⋄ fold_nat(op, d.unit, clear_regs(d.unit, rs, f), n)) ≈ fold_nat(op, d.unit, f, n)
+        {
+            match rs generalizing (f, nd, ib) {
+                [] => d.unit_l(fold_nat(op, d.unit, f, n)),
+                [r, ..rest] with (ih) => {
+                    rw(no_dup_nats) in nd;
+                    have not_in: has_nat(rest, r) = false := match h: has_nat(rest, r) {
+                        false => Refl(),
+                        true => false_elim(impossible_ft(nd)),
+                    };
+                    rw(not_in) in nd;
+                    have r_lt: r < n := ib(r, { rw(has_nat, eq_nat_refl(r)); Refl() });
+                    have rest_ib: ∀ k: ℕ, has_nat(rest, k) = true → k < n := λ k hk => ib(k, {
+                        rw(has_nat, hk);
+                        match Nat::eq_bool(r, k) {
+                            true => Refl(),
+                            false => Refl(),
+                        }
+                    });
+                    let f1 := set_fn(f, r, d.unit);
+                    have gather_same: gather_regs(op, d.unit, rest, f) = gather_regs(op, d.unit, rest, f1) := {
+                        let go: (xs: List<ℕ>) → has_nat(xs, r) = false → gather_regs(op, d.unit, xs, f) = gather_regs(op, d.unit, xs, f1) := λ xs => match xs {
+                            [] => λ _ => Refl(),
+                            [x, ..xs2] with (ih2) => λ hn => {
+                                have ne_xr: x = r → Empty := λ e => {
+                                    rw(has_nat, e, eq_nat_refl(r)) in hn;
+                                    impossible_tf(hn)
+                                };
+                                have ne_b: Nat::eq_bool(x, r) = false := match eqb: Nat::eq_bool(x, r) {
+                                    true => false_elim(ne_xr(eq_nat_sound(x, r, eqb))),
+                                    false => Refl(),
+                                };
+                                rw(has_nat, ne_b) in hn;
+                                have hx: f(x) = f1(x) := set_fn_other(f, r, x, d.unit, ne_xr).symm;
+                                cong_fn(λ z => z ⋄ gather_regs(op, d.unit, xs2, f), hx).trans(cong_fn(λ y => f1(x) ⋄ y, ih2(hn)))
+                            },
+                        };
+                        go(rest, not_in)
+                    };
+                    let g_rest := gather_regs(op, d.unit, rest, f1);
+                    let c_rest := fold_nat(op, d.unit, clear_regs(d.unit, rest, f1), n);
+                    have ih_eq: (g_rest ⋄ c_rest) ≈ fold_nat(op, d.unit, f1, n) := ih(f1, nd, rest_ib);
+                    have step1: ((f(r) ⋄ gather_regs(op, d.unit, rest, f)) ⋄ c_rest) ≈ (f(r) ⋄ (g_rest ⋄ c_rest)) := {
+                        rw(gather_same);
+                        d.assoc(f(r), g_rest, c_rest)
+                    };
+                    A.trans(step1, A.trans(d.op_congr(A.refl(f(r)), ih_eq), A.symm(fold_nat_split(d, f, n, r, r_lt))))
+                },
+            }
+        }
+
+        // Writing pairs `(r_i, v_i)` over distinct in-bounds unit registers equals `fold_list(vs) ⋄ fold_nat(f, n)`.
+        theorem fold_nat_write_pairs(
+            vs: List<ℕ × A>, f: ℕ → A, n: ℕ,
+            nd: no_dup_nats(vs.map(λ p => p.fst)) = true,
+            ib: ∀ r: ℕ, has_nat(vs.map(λ p => p.fst), r) = true → r < n,
+            units: ∀ r: ℕ, has_nat(vs.map(λ p => p.fst), r) = true → f(r) ≈ d.unit,
+        ):
+            fold_nat(op, d.unit, write_pairs(vs, f), n) ≈ (fold_list(op, d.unit, vs.map(λ p => p.snd)) ⋄ fold_nat(op, d.unit, f, n))
+        {
+            match vs generalizing (f, nd, ib, units) {
+                [] => A.symm(d.unit_l(fold_nat(op, d.unit, f, n))),
+                [(r, v), ..rest] with (ih) => {
+                    rw(List::map, no_dup_nats) in nd;
+                    have not_in: has_nat(rest.map(λ p => p.fst), r) = false := match h: has_nat(rest.map(λ p => p.fst), r) {
+                        false => Refl(),
+                        true => false_elim(impossible_ft(nd)),
+                    };
+                    rw(not_in) in nd;
+                    have r_in: has_nat([r, ..rest.map(λ p => p.fst)], r) = true :=
+                        { rw(has_nat, eq_nat_refl(r)); Refl() };
+                    have r_lt: r < n := ib(r, r_in);
+                    have r_unit: f(r) ≈ d.unit := units(r, r_in);
+                    let f1 := set_fn(f, r, v);
+                    have rest_ib: ∀ k: ℕ, has_nat(rest.map(λ p => p.fst), k) = true → k < n := λ k hk => ib(k, {
+                        rw(List::map, has_nat, hk);
+                        match Nat::eq_bool(r, k) {
+                            true => Refl(),
+                            false => Refl(),
+                        }
+                    });
+                    have rest_units: ∀ k: ℕ, has_nat(rest.map(λ p => p.fst), k) = true → f1(k) ≈ d.unit := λ k hk => {
+                        have ne_kr: k = r → Empty := λ e => { rw(e) in hk; impossible_tf(hk.symm.trans(not_in)) };
+                        rw(set_fn_other(f, r, k, v, ne_kr));
+                        units(k, {
+                            rw(List::map, has_nat, hk);
+                            match Nat::eq_bool(r, k) {
+                                true => Refl(),
+                                false => Refl(),
+                            }
+                        })
+                    };
+                    let tail_v := fold_list(op, d.unit, rest.map(λ p => p.snd));
+                    have ih_eq: fold_nat(op, d.unit, write_pairs(rest, f1), n) ≈ (tail_v ⋄ fold_nat(op, d.unit, f1, n)) :=
+                        ih(f1, nd, rest_ib, rest_units);
+                    have f1_eq: fold_nat(op, d.unit, f1, n) ≈ (v ⋄ fold_nat(op, d.unit, f, n)) :=
+                        fold_nat_set_over_unit(d, f, n, r, v, r_lt, r_unit);
+                    have regroup: (tail_v ⋄ (v ⋄ fold_nat(op, d.unit, f, n))) ≈ ((v ⋄ tail_v) ⋄ fold_nat(op, d.unit, f, n)) :=
+                        A.trans(A.symm(d.assoc(tail_v, v, fold_nat(op, d.unit, f, n))), d.op_congr(d.comm(tail_v, v), A.refl(fold_nat(op, d.unit, f, n))));
+                    A.trans(ih_eq, A.trans(d.op_congr(A.refl(tail_v), f1_eq), regroup))
+                },
+            }
+        }
+
+        // Factor `e.regs(r)` out of `whole(e)` as `e.regs(r) ⋄ rest`.
+        theorem whole_split_reg(bound, locals: ℕ, e: Env<A>, r: ℕ, lt: r < bound):
+            whole(op, d.unit, bound, locals, e) ≈ (e.regs(r) ⋄ whole(op, d.unit, bound, locals, Env::mk(set_fn(e.regs, r, d.unit), e.locals, e.frame)))
+        {
+            let rest_r := fold_nat(op, d.unit, set_fn(e.regs, r, d.unit), bound);
+            let loc := fold_nat(op, d.unit, e.locals, locals);
+            have s1 := d.op_congr(d.op_congr(fold_nat_split(d, e.regs, bound, r, lt), A.refl(loc)), A.refl(e.frame));
+            have s2 := d.op_congr(d.assoc(e.regs(r), rest_r, loc), A.refl(e.frame));
+            have s3 := d.assoc(e.regs(r), rest_r ⋄ loc, e.frame);
+            A.trans(s1, A.trans(s2, s3))
+        }
+
+        // Factor `e.locals(j)` out of `whole(e)` as `e.locals(j) ⋄ rest`.
+        theorem whole_split_local(bound, locals: ℕ, e: Env<A>, j: ℕ, lt: j < locals):
+            whole(op, d.unit, bound, locals, e) ≈ (e.locals(j) ⋄ whole(op, d.unit, bound, locals, Env::mk(e.regs, set_fn(e.locals, j, d.unit), e.frame)))
+        {
+            let regs_f := fold_nat(op, d.unit, e.regs, bound);
+            let rest_l := fold_nat(op, d.unit, set_fn(e.locals, j, d.unit), locals);
+            have s1 :=
+                d.op_congr(d.op_congr(A.refl(regs_f), fold_nat_split(d, e.locals, locals, j, lt)), A.refl(e.frame));
+            have s2: (regs_f ⋄ (e.locals(j) ⋄ rest_l)) ≈ (e.locals(j) ⋄ (regs_f ⋄ rest_l)) :=
+                A.trans(A.symm(d.assoc(regs_f, e.locals(j), rest_l)), A.trans(d.op_congr(d.comm(regs_f, e.locals(j)), A.refl(rest_l)), d.assoc(e.locals(j), regs_f, rest_l)));
+            have s3 := d.assoc(e.locals(j), regs_f ⋄ rest_l, e.frame);
+            A.trans(s1, A.trans(d.op_congr(s2, A.refl(e.frame)), s3))
+        }
+
+        theorem whole_set_reg(bound, locals: ℕ, e: Env<A>, r: ℕ, v: A, lt: r < bound):
+            whole(op, d.unit, bound, locals, Env::mk(set_fn(e.regs, r, v), e.locals, e.frame))
+            ≈ (v ⋄ whole(op, d.unit, bound, locals, Env::mk(set_fn(e.regs, r, d.unit), e.locals, e.frame)))
+        {
+            let rest_r := fold_nat(op, d.unit, set_fn(e.regs, r, d.unit), bound);
+            let loc := fold_nat(op, d.unit, e.locals, locals);
+            have s1 := d.op_congr(d.op_congr(fold_nat_set(d, e.regs, bound, r, v, lt), A.refl(loc)), A.refl(e.frame));
+            have s2 := d.op_congr(d.assoc(v, rest_r, loc), A.refl(e.frame));
+            have s3 := d.assoc(v, rest_r ⋄ loc, e.frame);
+            A.trans(s1, A.trans(s2, s3))
+        }
+
+        theorem whole_set_local(bound, locals: ℕ, e: Env<A>, j: ℕ, v: A, lt: j < locals):
+            whole(op, d.unit, bound, locals, Env::mk(e.regs, set_fn(e.locals, j, v), e.frame))
+            ≈ (v ⋄ whole(op, d.unit, bound, locals, Env::mk(e.regs, set_fn(e.locals, j, d.unit), e.frame)))
+        {
+            let regs_f := fold_nat(op, d.unit, e.regs, bound);
+            let rest_l := fold_nat(op, d.unit, set_fn(e.locals, j, d.unit), locals);
+            have s1 :=
+                d.op_congr(d.op_congr(A.refl(regs_f), fold_nat_set(d, e.locals, locals, j, v, lt)), A.refl(e.frame));
+            have s2: (regs_f ⋄ (v ⋄ rest_l)) ≈ (v ⋄ (regs_f ⋄ rest_l)) :=
+                A.trans(A.symm(d.assoc(regs_f, v, rest_l)), A.trans(d.op_congr(d.comm(regs_f, v), A.refl(rest_l)), d.assoc(v, regs_f, rest_l)));
+            have s3 := d.assoc(v, regs_f ⋄ rest_l, e.frame);
+            A.trans(s1, A.trans(d.op_congr(s2, A.refl(e.frame)), s3))
+        }
+
+        theorem whole_set_reg_over_unit(bound, locals: ℕ, e: Env<A>, r: ℕ, v: A, lt: r < bound, hu: e.regs(r) ≈ d.unit):
+            whole(op, d.unit, bound, locals, Env::mk(set_fn(e.regs, r, v), e.locals, e.frame))
+            ≈ (v ⋄ whole(op, d.unit, bound, locals, e))
+        {
+            let rest := whole(op, d.unit, bound, locals, Env::mk(set_fn(e.regs, r, d.unit), e.locals, e.frame));
+            have old_eq: whole(op, d.unit, bound, locals, e) ≈ rest :=
+                A.trans(whole_split_reg(d, bound, locals, e, r, lt), A.trans(d.op_congr(hu, A.refl(rest)), d.unit_l(rest)));
+            A.trans(whole_set_reg(d, bound, locals, e, r, v, lt), d.op_congr(A.refl(v), A.symm(old_eq)))
+        }
+
+        priv theorem whole_merge_reg(
+            bound, locals: ℕ, e: Env<A>, p, child: ℕ,
+            pb: p < bound,
+            clt: child < bound,
+            ne_pc: p = child → Empty,
+        ): whole(op, d.unit, bound, locals, Env::mk(set_fn(set_fn(e.regs, child, d.unit), p, e.regs(p) ⋄ e.regs(child)), e.locals, e.frame))
+            ≈ whole(op, d.unit, bound, locals, e)
+        {
+            let e1 := Env::mk(set_fn(e.regs, child, d.unit), e.locals, e.frame);
+            let e1_no_p := Env::mk(set_fn(e1.regs, p, d.unit), e.locals, e.frame);
+            let rest := whole(op, d.unit, bound, locals, e1_no_p);
+            have e1_p_eq: set_fn(e.regs, child, d.unit)(p) = e.regs(p) := set_fn_other(e.regs, child, p, d.unit, ne_pc);
+            have w_lhs := whole_set_reg(d, bound, locals, e1, p, e.regs(p) ⋄ e.regs(child), pb);
+            have w_e1 := whole_split_reg(d, bound, locals, e1, p, pb);
+            rw(e1_p_eq) in w_e1;
+            have w_e := whole_split_reg(d, bound, locals, e, child, clt);
+            have s1 := d.op_congr(A.refl(e.regs(child)), w_e1);
+            have s2 := A.symm(d.assoc(e.regs(child), e.regs(p), rest));
+            have s3 := d.op_congr(d.comm(e.regs(child), e.regs(p)), A.refl(rest));
+            A.trans(w_lhs, A.symm(A.trans(w_e, A.trans(s1, A.trans(s2, s3)))))
+        }
+
+        priv theorem whole_merge_local(
+            bound, locals: ℕ, e: Env<A>, j, child: ℕ,
+            jb: j < locals,
+            clt: child < bound,
+        ): whole(op, d.unit, bound, locals, Env::mk(set_fn(e.regs, child, d.unit), set_fn(e.locals, j, e.locals(j) ⋄ e.regs(child)), e.frame))
+            ≈ whole(op, d.unit, bound, locals, e)
+        {
+            let e1 := Env::mk(set_fn(e.regs, child, d.unit), e.locals, e.frame);
+            let e1_no_j := Env::mk(e1.regs, set_fn(e.locals, j, d.unit), e.frame);
+            let rest := whole(op, d.unit, bound, locals, e1_no_j);
+            have w_lhs := whole_set_local(d, bound, locals, e1, j, e.locals(j) ⋄ e.regs(child), jb);
+            have w_e1 := whole_split_local(d, bound, locals, e1, j, jb);
+            have w_e := whole_split_reg(d, bound, locals, e, child, clt);
+            have s1 := d.op_congr(A.refl(e.regs(child)), w_e1);
+            have s2 := A.symm(d.assoc(e.regs(child), e.locals(j), rest));
+            have s3 := d.op_congr(d.comm(e.regs(child), e.locals(j)), A.refl(rest));
+            A.trans(w_lhs, A.symm(A.trans(w_e, A.trans(s1, A.trans(s2, s3)))))
+        }
+
+        // Updating any valid `Origin` via a frame-preserving `Pcm::Update` preserves `valid(whole(e))`.
+        theorem whole_update_origin(
+            bound, locals: ℕ, e: Env<A>, target: Origin, new_val: A,
+            live: match target {
+                reg(r) => r < bound,
+                local(j) => j < locals,
+                forwarded(_) => Empty,
+            },
+            hv: valid(whole(op, d.unit, bound, locals, e)),
+            upd: Pcm::Update(op, valid, env_get(e, target, d.unit), new_val),
+        ): valid(whole(op, d.unit, bound, locals, env_set(e, target, new_val))) {
+            match target generalizing (live, upd) {
+                reg(r) => {
+                    let rest := whole(op, d.unit, bound, locals, Env::mk(set_fn(e.regs, r, d.unit), e.locals, e.frame));
+                    have v1: valid(e.regs(r) ⋄ rest) :=
+                        d.valid_respects(whole_split_reg(d, bound, locals, e, r, live), hv);
+                    have v2: valid(new_val ⋄ rest) := upd(rest, v1);
+                    d.valid_respects(A.symm(whole_set_reg(d, bound, locals, e, r, new_val, live)), v2)
+                },
+                local(j) => {
+                    let rest := whole(op, d.unit, bound, locals, Env::mk(e.regs, set_fn(e.locals, j, d.unit), e.frame));
+                    have v1: valid(e.locals(j) ⋄ rest) :=
+                        d.valid_respects(whole_split_local(d, bound, locals, e, j, live), hv);
+                    have v2: valid(new_val ⋄ rest) := upd(rest, v1);
+                    d.valid_respects(A.symm(whole_set_local(d, bound, locals, e, j, new_val, live)), v2)
+                },
+                forwarded(_) => false_elim(live),
+            }
+        }
+
+        // Clearing register `r < bound` to `d.unit` always preserves `valid(whole(e))`.
+        theorem whole_clear_reg_valid(
+            bound, locals: ℕ, e: Env<A>, r: ℕ,
+            lt: r < bound,
+            hv: valid(whole(op, d.unit, bound, locals, e)),
+        ): valid(whole(op, d.unit, bound, locals, Env::mk(set_fn(e.regs, r, d.unit), e.locals, e.frame))) {
+            let rest := whole(op, d.unit, bound, locals, Env::mk(set_fn(e.regs, r, d.unit), e.locals, e.frame));
+            d.valid_respects(A.refl(rest), d.valid_r(e.regs(r), rest, d.valid_respects(whole_split_reg(d, bound, locals, e, r, lt), hv)))
+        }
+
+        // ## 3. Matching invariant and single-operation soundness
+
+        fn Matches(bound, locals: ℕ, s: Slots, e: Env<A>) → Sort {
+            MatchesEnv(op, valid, d, bound, locals, s, e)
+        }
+
+        theorem matches_of_no_diff(
+            { bound, locals: ℕ }, { sa, sb: Slots }, { e: Env<A> },
+            nd: first_diff(sa, sb) = None,
+            m: Matches(d, bound, locals, sa, e),
+        ): Matches(d, bound, locals, sb, e) {
+            have len_eq: sa.len() = sb.len() := first_diff_from_none_len(sa, sb, 0, nd);
+            MatchesEnv::mk(
+                len_eq.symm.trans(m.len_ok),
+                λ r lt pb => m.plain_unit(r, lt, first_diff_from_none_eq(sa, sb, 0, r, nd).right(pb)),
+                m.valid_whole,
+            )
+        }
+
+        theorem matches_of_no_diff_rev(
+            { bound, locals: ℕ }, { sa, sb: Slots }, { e: Env<A> },
+            nd: first_diff(sa, sb) = None,
+            m: Matches(d, bound, locals, sb, e),
+        ): Matches(d, bound, locals, sa, e) {
+            have len_eq: sa.len() = sb.len() := first_diff_from_none_len(sa, sb, 0, nd);
+            MatchesEnv::mk(
+                len_eq.trans(m.len_ok),
+                λ r lt pa => m.plain_unit(r, lt, first_diff_from_none_eq(sa, sb, 0, r, nd).left(pa)),
+                m.valid_whole,
+            )
+        }
+
+        // Main single-operation soundness theorem over ANY `Pcm<A>(op, valid)`.
+        theorem step_op_sound(
+            bound, locals: ℕ, s, s2: Slots, o: Op, e, e2: Env<A>,
+            ok: step_op(locals, bound, s, o) = StepOut::ok(s2),
+            m: Matches(d, bound, locals, s, e),
+            step: OpStep(op, valid, d, bound, locals, o, e, e2),
+        ): Matches(d, bound, locals, s2, e2) {
+            match step generalizing (s2, ok, m) {
+                plain(dst, e) => {
+                    rw(step_op) in ok;
+                    match cw: check_can_write(bound, s, dst) {
+                        Some(_) => step_out_refused_ne_ok(ok),
+                        None => {
+                            have eq_s: s = s2 := step_out_ok_inj(ok);
+                            have info := can_write_info(bound, s, dst, cw);
+                            rw(-eq_s);
+                            MatchesEnv::mk(
+                                m.len_ok,
+                                λ r lt pr => match eq_dec(r, dst) {
+                                    Inl(eq_rd) => { rw(eq_rd, set_fn_same(e.regs, dst, d.unit)); A.refl(d.unit) },
+                                    Inr(ne_rd) =>
+                                        { rw(set_fn_other(e.regs, dst, r, d.unit, ne_rd)); m.plain_unit(r, lt, pr) },
+                                },
+                                whole_clear_reg_valid(d, bound, locals, e, dst, info.left, m.valid_whole),
+                            )
+                        },
+                    }
+                },
+                move_(dst, src, e) => {
+                    rw(step_op) in ok;
+                    if slt: src < bound {
+                        rw(Condition::taken(slt)) in ok;
+                        if dlt: dst < bound {
+                            rw(Condition::taken(dlt)) in ok;
+                            match ss: slot_at(s, src) {
+                                linear(ob) => match fd: find_dep(s, Origin::reg(src)) {
+                                    Some(_) => step_out_refused_ne_ok(ok),
+                                    None => match eq_ds: Nat::eq_bool(dst, src) {
+                                        true => {
+                                            have eq_s: s = s2 := step_out_ok_inj(ok);
+                                            have d_eq_s: dst = src := eq_nat_sound(dst, src, eq_ds);
+                                            rw(-eq_s, d_eq_s);
+                                            have regs_eq: ∀ i < bound, set_fn(set_fn(e.regs, src, d.unit), src, e.regs(src))(i) ≈ e.regs(i) := λ i _ => match eq_dec(i, src) {
+                                                Inl(e1) =>
+                                                    { rw(e1, set_fn_same(set_fn(e.regs, src, d.unit), src, e.regs(src))); A.refl(e.regs(src)) },
+                                                Inr(ne1) =>
+                                                    { rw(set_fn_other(set_fn(e.regs, src, d.unit), src, i, e.regs(src), ne1), set_fn_other(e.regs, src, i, d.unit, ne1)); A.refl(e.regs(i)) },
+                                            };
+                                            have wh_eq: whole(op, d.unit, bound, locals, Env::mk(set_fn(set_fn(e.regs, src, d.unit), src, e.regs(src)), e.locals, e.frame)) ≈ whole(op, d.unit, bound, locals, e) :=
+                                                d.op_congr(d.op_congr(fold_nat_congr(d, _, _, bound, regs_eq), A.refl(_)), A.refl(e.frame));
+                                            MatchesEnv::mk(
+                                                m.len_ok,
+                                                λ r lt pr => A.trans(regs_eq(r, lt), m.plain_unit(r, lt, pr)),
+                                                d.valid_respects(A.symm(wh_eq), m.valid_whole),
+                                            )
+                                        },
+                                        false => match pd: is_plain_slot(slot_at(s, dst)) {
+                                            false => step_out_refused_ne_ok(ok),
+                                            true => {
+                                                have eq_s: set_slot(set_slot(s, src, Slot::plain), dst, Slot::linear(ob)) = s2 :=
+                                                    step_out_ok_inj(ok);
+                                                have ne_ds: dst = src → Empty :=
+                                                    λ e1 => { rw(e1) in eq_ds; impossible_tf(eq_nat_refl(src).symm.trans(eq_ds)) };
+                                                have dst_plain: slot_at(s, dst) = Slot::plain :=
+                                                    is_plain_slot_sound(slot_at(s, dst), pd);
+                                                have dst_unit: e.regs(dst) ≈ d.unit :=
+                                                    m.plain_unit(dst, dlt, dst_plain);
+                                                let e1 := Env::mk(set_fn(e.regs, src, d.unit), e.locals, e.frame);
+                                                have e1_dst_unit: e1.regs(dst) ≈ d.unit :=
+                                                    { rw(set_fn_other(e.regs, src, dst, d.unit, ne_ds)); dst_unit };
+                                                have wh_eq: whole(op, d.unit, bound, locals, Env::mk(set_fn(e1.regs, dst, e.regs(src)), e.locals, e.frame)) ≈ whole(op, d.unit, bound, locals, e) :=
+                                                    A.trans(whole_set_reg_over_unit(d, bound, locals, e1, dst, e.regs(src), dlt, e1_dst_unit), A.symm(whole_split_reg(d, bound, locals, e, src, slt)));
+                                                rw(-eq_s);
+                                                MatchesEnv::mk(
+                                                    set_slot_len(_, dst, _).trans(set_slot_len(s, src, _).trans(m.len_ok)),
+                                                    λ r lt pr => match eq_dec(r, dst) {
+                                                        Inl(eq_rd) => {
+                                                            rw(eq_rd, slot_at_set_same(set_slot(s, src, Slot::plain), dst, Slot::linear(ob), { rw(set_slot_len(s, src, Slot::plain), m.len_ok); dlt })) in pr;
+                                                            slot_linear_ne_plain(pr)
+                                                        },
+                                                        Inr(ne_rd) => {
+                                                            rw(set_fn_other(e1.regs, dst, r, e.regs(src), ne_rd));
+                                                            match eq_dec(r, src) {
+                                                                Inl(eq_rs) =>
+                                                                    { rw(eq_rs, set_fn_same(e.regs, src, d.unit)); A.refl(d.unit) },
+                                                                Inr(ne_rs) => {
+                                                                    rw(set_fn_other(e.regs, src, r, d.unit, ne_rs));
+                                                                    rw(slot_at_set_other(set_slot(s, src, Slot::plain), dst, r, Slot::linear(ob), ne_rd), slot_at_set_other(s, src, r, Slot::plain, ne_rs)) in pr;
+                                                                    m.plain_unit(r, lt, pr)
+                                                                },
+                                                            }
+                                                        },
+                                                    },
+                                                    d.valid_respects(A.symm(wh_eq), m.valid_whole),
+                                                )
+                                            },
+                                        },
+                                    },
+                                },
+                                plain => step_out_refused_ne_ok(ok),
+                                borrowed(_, _, _) => step_out_refused_ne_ok(ok),
+                            }
+                        } else {
+                            rw(Condition::skipped(dlt)) in ok;
+                            step_out_refused_ne_ok(ok)
+                        }
+                    } else {
+                        rw(Condition::skipped(slt)) in ok;
+                        step_out_refused_ne_ok(ok)
+                    }
+                },
+                mint(dst, tag, x, e, compat) => {
+                    rw(step_op) in ok;
+                    match cw: check_can_write(bound, s, dst) {
+                        Some(_) => step_out_refused_ne_ok(ok),
+                        None => {
+                            have eq_s: set_slot(s, dst, Slot::linear(Obligation::standalone(tag))) = s2 :=
+                                step_out_ok_inj(ok);
+                            have info := can_write_info(bound, s, dst, cw);
+                            have wh_eq :=
+                                whole_set_reg_over_unit(d, bound, locals, e, dst, x, info.left, m.plain_unit(dst, info.left, info.right));
+                            rw(-eq_s);
+                            MatchesEnv::mk(
+                                set_slot_len(s, dst, _).trans(m.len_ok),
+                                λ r lt pr => match eq_dec(r, dst) {
+                                    Inl(eq_rd) => {
+                                        rw(eq_rd, slot_at_set_same(s, dst, Slot::linear(Obligation::standalone(tag)), { rw(m.len_ok); info.left })) in pr;
+                                        slot_linear_ne_plain(pr)
+                                    },
+                                    Inr(ne_rd) => {
+                                        rw(set_fn_other(e.regs, dst, r, x, ne_rd));
+                                        rw(slot_at_set_other(s, dst, r, Slot::linear(Obligation::standalone(tag)), ne_rd)) in pr;
+                                        m.plain_unit(r, lt, pr)
+                                    },
+                                },
+                                d.valid_respects(A.symm(wh_eq), compat),
+                            )
+                        },
+                    }
+                },
+                use_(target, steady, new_val, e, upd) => {
+                    rw(step_op) in ok;
+                    match cu: check_use_mode(locals, bound, s, target, steady) {
+                        Some(_) => step_out_refused_ne_ok(ok),
+                        None => {
+                            have eq_s: s = s2 := step_out_ok_inj(ok);
+                            have live_none: check_origin_live(locals, bound, s, target) = None := {
+                                rw(check_use_mode) in cu;
+                                match cl: check_origin_live(locals, bound, s, target) {
+                                    Some(_) => Option::none_ne_some(cu.symm),
+                                    None => Refl(),
+                                }
+                            };
+                            have lb := origin_live_bounds(locals, bound, s, target, live_none);
+                            rw(-eq_s);
+                            MatchesEnv::mk(
+                                m.len_ok,
+                                λ r lt pr => match target generalizing (live_none, lb, upd) {
+                                    reg(t) => match eq_dec(r, t) {
+                                        Inl(eq_rt) => {
+                                            rw(eq_rt) in pr;
+                                            false_elim(origin_live_not_plain(locals, bound, s, t, live_none, pr))
+                                        },
+                                        Inr(ne_rt) => {
+                                            rw(env_set, set_fn_other(e.regs, t, r, new_val, ne_rt));
+                                            m.plain_unit(r, lt, pr)
+                                        },
+                                    },
+                                    local(_) => m.plain_unit(r, lt, pr),
+                                    forwarded(_) => false_elim(lb),
+                                },
+                                whole_update_origin(d, bound, locals, e, target, new_val, lb, m.valid_whole, upd),
+                            )
+                        },
+                    }
+                },
+                split(dst, parent, tag, rem, child, e, parts) => {
+                    rw(step_op) in ok;
+                    match cw: check_can_write(bound, s, dst) {
+                        Some(_) => step_out_refused_ne_ok(ok),
+                        None => match cl: check_origin_live(locals, bound, s, parent) {
+                            Some(_) => step_out_refused_ne_ok(ok),
+                            None => {
+                                have eq_s: set_slot(s, dst, Slot::linear(Obligation::split_of(tag, parent))) = s2 :=
+                                    step_out_ok_inj(ok);
+                                have info := can_write_info(bound, s, dst, cw);
+                                have pb := origin_live_bounds(locals, bound, s, parent, cl);
+                                let ep := env_set(e, parent, rem);
+                                have ep_dst_unit: ep.regs(dst) ≈ d.unit := match parent generalizing (cl, pb) {
+                                    reg(p) => match eq_dec(dst, p) {
+                                        Inl(eq_dp) => {
+                                            let ir := info.right;
+                                            rw(eq_dp) in ir;
+                                            false_elim(origin_live_not_plain(locals, bound, s, p, cl, ir))
+                                        },
+                                        Inr(ne_dp) => {
+                                            rw(env_set, set_fn_other(e.regs, p, dst, rem, ne_dp));
+                                            m.plain_unit(dst, info.left, info.right)
+                                        },
+                                    },
+                                    local(_) => m.plain_unit(dst, info.left, info.right),
+                                    forwarded(_) => false_elim(pb),
+                                };
+                                have wh_after: whole(op, d.unit, bound, locals, Env::mk(set_fn(ep.regs, dst, child), ep.locals, e.frame)) ≈ whole(op, d.unit, bound, locals, e) := {
+                                    have w1 :=
+                                        whole_set_reg_over_unit(d, bound, locals, ep, dst, child, info.left, ep_dst_unit);
+                                    match parent generalizing (cl, pb, parts, ep_dst_unit, w1) {
+                                        reg(p) => {
+                                            let rest :=
+                                                whole(op, d.unit, bound, locals, Env::mk(set_fn(e.regs, p, d.unit), e.locals, e.frame));
+                                            have w_ep := whole_set_reg(d, bound, locals, e, p, rem, pb);
+                                            have w_e := whole_split_reg(d, bound, locals, e, p, pb);
+                                            have comb: (child ⋄ (rem ⋄ rest)) ≈ (e.regs(p) ⋄ rest) :=
+                                                A.trans(A.symm(d.assoc(child, rem, rest)), d.op_congr(A.trans(d.comm(child, rem), parts), A.refl(rest)));
+                                            A.trans(w1, A.trans(d.op_congr(A.refl(child), w_ep), A.trans(comb, A.symm(w_e))))
+                                        },
+                                        local(j) => {
+                                            let rest :=
+                                                whole(op, d.unit, bound, locals, Env::mk(e.regs, set_fn(e.locals, j, d.unit), e.frame));
+                                            have w_ep := whole_set_local(d, bound, locals, e, j, rem, pb);
+                                            have w_e := whole_split_local(d, bound, locals, e, j, pb);
+                                            have comb: (child ⋄ (rem ⋄ rest)) ≈ (e.locals(j) ⋄ rest) :=
+                                                A.trans(A.symm(d.assoc(child, rem, rest)), d.op_congr(A.trans(d.comm(child, rem), parts), A.refl(rest)));
+                                            A.trans(w1, A.trans(d.op_congr(A.refl(child), w_ep), A.trans(comb, A.symm(w_e))))
+                                        },
+                                        forwarded(_) => false_elim(pb),
+                                    }
+                                };
+                                rw(-eq_s);
+                                MatchesEnv::mk(
+                                    set_slot_len(s, dst, _).trans(m.len_ok),
+                                    λ r lt pr => match eq_dec(r, dst) {
+                                        Inl(eq_rd) => {
+                                            rw(eq_rd, slot_at_set_same(s, dst, Slot::linear(Obligation::split_of(tag, parent)), { rw(m.len_ok); info.left })) in pr;
+                                            slot_linear_ne_plain(pr)
+                                        },
+                                        Inr(ne_rd) => {
+                                            rw(set_fn_other(ep.regs, dst, r, child, ne_rd));
+                                            have pr0: slot_at(s, r) = Slot::plain := {
+                                                rw(slot_at_set_other(s, dst, r, Slot::linear(Obligation::split_of(tag, parent)), ne_rd)) in pr;
+                                                pr
+                                            };
+                                            match parent generalizing (cl, pb) {
+                                                reg(p) => match eq_dec(r, p) {
+                                                    Inl(eq_rp) => {
+                                                        rw(eq_rp) in pr0;
+                                                        false_elim(origin_live_not_plain(locals, bound, s, p, cl, pr0))
+                                                    },
+                                                    Inr(ne_rp) => {
+                                                        rw(env_set, set_fn_other(e.regs, p, r, rem, ne_rp));
+                                                        m.plain_unit(r, lt, pr0)
+                                                    },
+                                                },
+                                                local(_) => m.plain_unit(r, lt, pr0),
+                                                forwarded(_) => false_elim(pb),
+                                            }
+                                        },
+                                    },
+                                    d.valid_respects(A.symm(wh_after), m.valid_whole),
+                                )
+                            },
+                        },
+                    }
+                },
+                merge(parent, child, e) => {
+                    rw(step_op) in ok;
+                    if clt: child < bound {
+                        rw(Condition::taken(clt)) in ok;
+                        match cl: check_origin_live(locals, bound, s, parent) {
+                            Some(_) => step_out_refused_ne_ok(ok),
+                            None => match sc: slot_at(s, child) {
+                                linear(ob) => match fd: find_dep(s, Origin::reg(child)) {
+                                    Some(_) => step_out_refused_ne_ok(ok),
+                                    None => match ep_pins: is_empty_origins(ob.pins) {
+                                        false => step_out_refused_ne_ok(ok),
+                                        true => match sp: same_origin_set(ob.deps, [parent]) {
+                                            false => step_out_refused_ne_ok(ok),
+                                            true => {
+                                                have eq_s: set_slot(s, child, Slot::plain) = s2 := step_out_ok_inj(ok);
+                                                have pb := origin_live_bounds(locals, bound, s, parent, cl);
+                                                let e1 := Env::mk(set_fn(e.regs, child, d.unit), e.locals, e.frame);
+                                                have wh_eq: whole(op, d.unit, bound, locals, env_set(e1, parent, env_get(e, parent, d.unit) ⋄ e.regs(child))) ≈ whole(op, d.unit, bound, locals, e) := match parent generalizing (cl, pb, sp) {
+                                                    reg(p) => {
+                                                        have ne_pc: p = child → Empty := λ eq_pc => {
+                                                            have has_p: has_origin(ob.deps, Origin::reg(p)) = true := {
+                                                                rw(same_origin_set, subset_origins) in sp;
+                                                                match h: has_origin(ob.deps, Origin::reg(p)) {
+                                                                    true => Refl(),
+                                                                    false => match subset_origins(ob.deps, [Origin::reg(p)]) {
+                                                                        true => false_elim(impossible_ft(sp)),
+                                                                        false => false_elim(impossible_ft(sp)),
+                                                                    },
+                                                                }
+                                                            };
+                                                            rw(eq_pc) in has_p;
+                                                            impossible_tf(has_p.symm.trans(find_dep_from_none_no_dep(s, Origin::reg(child), 0, fd, child, ob, sc)))
+                                                        };
+                                                        whole_merge_reg(d, bound, locals, e, p, child, pb, clt, ne_pc)
+                                                    },
+                                                    local(j) =>
+                                                        whole_merge_local(d, bound, locals, e, j, child, pb, clt),
+                                                    forwarded(_) => false_elim(pb),
+                                                };
+                                                rw(-eq_s);
+                                                MatchesEnv::mk(
+                                                    set_slot_len(s, child, Slot::plain).trans(m.len_ok),
+                                                    λ r lt pr => match parent generalizing (cl, pb, sp) {
+                                                        reg(p) => match eq_dec(r, p) {
+                                                            Inl(eq_rp) => {
+                                                                have ne_pc: p = child → Empty := λ eq_pc => {
+                                                                    have has_p: has_origin(ob.deps, Origin::reg(child)) = true := {
+                                                                        rw(eq_pc) in sp;
+                                                                        rw(same_origin_set, subset_origins) in sp;
+                                                                        match h: has_origin(ob.deps, Origin::reg(child)) {
+                                                                            true => Refl(),
+                                                                            false => match subset_origins(ob.deps, [Origin::reg(child)]) {
+                                                                                true => false_elim(impossible_ft(sp)),
+                                                                                false => false_elim(impossible_ft(sp)),
+                                                                            },
+                                                                        }
+                                                                    };
+                                                                    impossible_tf(has_p.symm.trans(find_dep_from_none_no_dep(s, Origin::reg(child), 0, fd, child, ob, sc)))
+                                                                };
+                                                                rw(eq_rp, slot_at_set_other(s, child, p, Slot::plain, ne_pc)) in pr;
+                                                                false_elim(origin_live_not_plain(locals, bound, s, p, cl, pr))
+                                                            },
+                                                            Inr(ne_rp) => {
+                                                                rw(env_set, set_fn_other(e1.regs, p, r, _, ne_rp));
+                                                                match eq_dec(r, child) {
+                                                                    Inl(eq_rc) =>
+                                                                        { rw(eq_rc, set_fn_same(e.regs, child, d.unit)); A.refl(d.unit) },
+                                                                    Inr(ne_rc) => {
+                                                                        rw(set_fn_other(e.regs, child, r, d.unit, ne_rc));
+                                                                        rw(slot_at_set_other(s, child, r, Slot::plain, ne_rc)) in pr;
+                                                                        m.plain_unit(r, lt, pr)
+                                                                    },
+                                                                }
+                                                            },
+                                                        },
+                                                        local(_) => match eq_dec(r, child) {
+                                                            Inl(eq_rc) =>
+                                                                { rw(eq_rc, env_set, set_fn_same(e.regs, child, d.unit)); A.refl(d.unit) },
+                                                            Inr(ne_rc) => {
+                                                                rw(env_set, set_fn_other(e.regs, child, r, d.unit, ne_rc));
+                                                                rw(slot_at_set_other(s, child, r, Slot::plain, ne_rc)) in pr;
+                                                                m.plain_unit(r, lt, pr)
+                                                            },
+                                                        },
+                                                        forwarded(_) => false_elim(pb),
+                                                    },
+                                                    d.valid_respects(A.symm(wh_eq), m.valid_whole),
+                                                )
+                                            },
+                                        },
+                                    },
+                                },
+                                plain => step_out_refused_ne_ok(ok),
+                                borrowed(_, _, _) => step_out_refused_ne_ok(ok),
+                            },
+                        }
+                    } else {
+                        rw(Condition::skipped(clt)) in ok;
+                        step_out_refused_ne_ok(ok)
+                    }
+                },
+                pin(dst, target, tag, p_tok, e, compat) => {
+                    rw(step_op) in ok;
+                    match cw: check_can_write(bound, s, dst) {
+                        Some(_) => step_out_refused_ne_ok(ok),
+                        None => match cl: check_origin_live(locals, bound, s, target) {
+                            Some(_) => step_out_refused_ne_ok(ok),
+                            None => {
+                                have eq_s: set_slot(s, dst, Slot::linear(Obligation::pin_of(tag, target))) = s2 :=
+                                    step_out_ok_inj(ok);
+                                have info := can_write_info(bound, s, dst, cw);
+                                have wh_eq :=
+                                    whole_set_reg_over_unit(d, bound, locals, e, dst, p_tok, info.left, m.plain_unit(dst, info.left, info.right));
+                                rw(-eq_s);
+                                MatchesEnv::mk(
+                                    set_slot_len(s, dst, _).trans(m.len_ok),
+                                    λ r lt pr => match eq_dec(r, dst) {
+                                        Inl(eq_rd) => {
+                                            rw(eq_rd, slot_at_set_same(s, dst, Slot::linear(Obligation::pin_of(tag, target)), { rw(m.len_ok); info.left })) in pr;
+                                            slot_linear_ne_plain(pr)
+                                        },
+                                        Inr(ne_rd) => {
+                                            rw(set_fn_other(e.regs, dst, r, p_tok, ne_rd));
+                                            rw(slot_at_set_other(s, dst, r, Slot::linear(Obligation::pin_of(tag, target)), ne_rd)) in pr;
+                                            m.plain_unit(r, lt, pr)
+                                        },
+                                    },
+                                    d.valid_respects(A.symm(wh_eq), compat),
+                                )
+                            },
+                        },
+                    }
+                },
+                unpin(guard, e) => {
+                    rw(step_op) in ok;
+                    if glt: guard < bound {
+                        rw(Condition::taken(glt)) in ok;
+                        match sg: slot_at(s, guard) {
+                            linear(ob) => match fd: find_dep(s, Origin::reg(guard)) {
+                                Some(_) => step_out_refused_ne_ok(ok),
+                                None => match ep: is_empty_origins(ob.pins) {
+                                    true => step_out_refused_ne_ok(ok),
+                                    false => match sd: same_origin_set(ob.deps, ob.pins) {
+                                        false => step_out_refused_ne_ok(ok),
+                                        true => {
+                                            have eq_s: set_slot(s, guard, Slot::plain) = s2 := step_out_ok_inj(ok);
+                                            rw(-eq_s);
+                                            MatchesEnv::mk(
+                                                set_slot_len(s, guard, Slot::plain).trans(m.len_ok),
+                                                λ r lt pr => match eq_dec(r, guard) {
+                                                    Inl(eq_rg) =>
+                                                        { rw(eq_rg, set_fn_same(e.regs, guard, d.unit)); A.refl(d.unit) },
+                                                    Inr(ne_rg) => {
+                                                        rw(set_fn_other(e.regs, guard, r, d.unit, ne_rg));
+                                                        rw(slot_at_set_other(s, guard, r, Slot::plain, ne_rg)) in pr;
+                                                        m.plain_unit(r, lt, pr)
+                                                    },
+                                                },
+                                                whole_clear_reg_valid(d, bound, locals, e, guard, glt, m.valid_whole),
+                                            )
+                                        },
+                                    },
+                                },
+                            },
+                            plain => step_out_refused_ne_ok(ok),
+                            borrowed(_, _, _) => step_out_refused_ne_ok(ok),
+                        }
+                    } else {
+                        rw(Condition::skipped(glt)) in ok;
+                        step_out_refused_ne_ok(ok)
+                    }
+                },
+                consume(src, e) => {
+                    rw(step_op) in ok;
+                    if slt: src < bound {
+                        rw(Condition::taken(slt)) in ok;
+                        match ss: slot_at(s, src) {
+                            linear(ob) => match fd: find_dep(s, Origin::reg(src)) {
+                                Some(_) => step_out_refused_ne_ok(ok),
+                                None => match ok_e: (is_empty_origins(ob.deps) && is_empty_origins(ob.pins)) {
+                                    false => step_out_refused_ne_ok(ok),
+                                    true => {
+                                        have eq_s: set_slot(s, src, Slot::plain) = s2 := step_out_ok_inj(ok);
+                                        rw(-eq_s);
+                                        MatchesEnv::mk(
+                                            set_slot_len(s, src, Slot::plain).trans(m.len_ok),
+                                            λ r lt pr => match eq_dec(r, src) {
+                                                Inl(eq_rs) =>
+                                                    { rw(eq_rs, set_fn_same(e.regs, src, d.unit)); A.refl(d.unit) },
+                                                Inr(ne_rs) => {
+                                                    rw(set_fn_other(e.regs, src, r, d.unit, ne_rs));
+                                                    rw(slot_at_set_other(s, src, r, Slot::plain, ne_rs)) in pr;
+                                                    m.plain_unit(r, lt, pr)
+                                                },
+                                            },
+                                            whole_clear_reg_valid(d, bound, locals, e, src, slt, m.valid_whole),
+                                        )
+                                    },
+                                },
+                            },
+                            plain => step_out_refused_ne_ok(ok),
+                            borrowed(_, _, _) => step_out_refused_ne_ok(ok),
+                        }
+                    } else {
+                        rw(Condition::skipped(slt)) in ok;
+                        step_out_refused_ne_ok(ok)
+                    }
+                },
+                pack(dst, srcs, tag, extra_deps, extra_pins, e) => {
+                    rw(step_op) in ok;
+                    if dlt: dst < bound {
+                        rw(Condition::taken(dlt)) in ok;
+                        match nd: no_dup_nats(srcs) {
+                            false => step_out_refused_ne_ok(ok),
+                            true => match ok_d: (has_nat(srcs, dst) || is_plain_slot(slot_at(s, dst))) {
+                                false => step_out_refused_ne_ok(ok),
+                                true => match al: check_all_live(locals, bound, s, extra_deps ++ extra_pins) {
+                                    Some(_) => step_out_refused_ne_ok(ok),
+                                    None => match cp: collect_pack(bound, srcs, s, s) {
+                                        refused(_) => step_out_refused_ne_ok(ok),
+                                        ok(info) => {
+                                            let pins := union_origins(extra_pins, info.pins);
+                                            let deps := union_origins(pins, union_origins(extra_deps, info.deps));
+                                            let new_ob := Obligation::mk(tag, deps, pins);
+                                            have eq_s: set_slot(info.cleared, dst, Slot::linear(new_ob)) = s2 :=
+                                                step_out_ok_inj(ok);
+                                            have cprops := collect_pack_props(bound, srcs, s, s, info, m.len_ok, cp);
+                                            let f_clr := clear_regs(d.unit, srcs, e.regs);
+                                            let g_val := gather_regs(op, d.unit, srcs, e.regs);
+                                            have dst_clr_unit: f_clr(dst) ≈ d.unit := match in_d: has_nat(srcs, dst) {
+                                                true =>
+                                                    { rw(clear_regs_in(d.unit, srcs, e.regs, dst, in_d)); A.refl(d.unit) },
+                                                false => {
+                                                    rw(clear_regs_not_in(d.unit, srcs, e.regs, dst, in_d));
+                                                    m.plain_unit(dst, dlt, is_plain_slot_sound(slot_at(s, dst), ok_d))
+                                                },
+                                            };
+                                            let e_clr := Env::mk(f_clr, e.locals, e.frame);
+                                            have cg_eq: (g_val ⋄ fold_nat(op, d.unit, f_clr, bound)) ≈ fold_nat(op, d.unit, e.regs, bound) :=
+                                                fold_nat_clear_gather(d, srcs, e.regs, bound, nd, cprops.right.left);
+                                            have wh_eq: whole(op, d.unit, bound, locals, Env::mk(set_fn(f_clr, dst, g_val), e.locals, e.frame)) ≈ whole(op, d.unit, bound, locals, e) := {
+                                                have s1 :=
+                                                    whole_set_reg_over_unit(d, bound, locals, e_clr, dst, g_val, dlt, dst_clr_unit);
+                                                have s2_eq: (g_val ⋄ whole(op, d.unit, bound, locals, e_clr)) ≈ whole(op, d.unit, bound, locals, e) := {
+                                                    let loc := fold_nat(op, d.unit, e.locals, locals);
+                                                    have a1 :=
+                                                        A.symm(d.assoc(g_val, fold_nat(op, d.unit, f_clr, bound) ⋄ loc, e.frame));
+                                                    have a2 :=
+                                                        d.op_congr(A.trans(A.symm(d.assoc(g_val, fold_nat(op, d.unit, f_clr, bound), loc)), d.op_congr(cg_eq, A.refl(loc))), A.refl(e.frame));
+                                                    A.trans(a1, a2)
+                                                };
+                                                A.trans(s1, s2_eq)
+                                            };
+                                            rw(-eq_s);
+                                            MatchesEnv::mk(
+                                                set_slot_len(info.cleared, dst, _).trans(cprops.left),
+                                                λ r lt pr => match eq_dec(r, dst) {
+                                                    Inl(eq_rd) => {
+                                                        rw(eq_rd, slot_at_set_same(info.cleared, dst, Slot::linear(new_ob), { rw(cprops.left); dlt })) in pr;
+                                                        slot_linear_ne_plain(pr)
+                                                    },
+                                                    Inr(ne_rd) => {
+                                                        rw(set_fn_other(f_clr, dst, r, g_val, ne_rd));
+                                                        rw(slot_at_set_other(info.cleared, dst, r, Slot::linear(new_ob), ne_rd)) in pr;
+                                                        match cprops.right.right(r, lt, pr) {
+                                                            Inl(in_s) =>
+                                                                { rw(clear_regs_in(d.unit, srcs, e.regs, r, in_s)); A.refl(d.unit) },
+                                                            Inr(was_p) => match in_s: has_nat(srcs, r) {
+                                                                true =>
+                                                                    { rw(clear_regs_in(d.unit, srcs, e.regs, r, in_s)); A.refl(d.unit) },
+                                                                false =>
+                                                                    { rw(clear_regs_not_in(d.unit, srcs, e.regs, r, in_s)); m.plain_unit(r, lt, was_p) },
+                                                            },
+                                                        }
+                                                    },
+                                                },
+                                                d.valid_respects(A.symm(wh_eq), m.valid_whole),
+                                            )
+                                        },
+                                    },
+                                },
+                            },
+                        }
+                    } else {
+                        rw(Condition::skipped(dlt)) in ok;
+                        step_out_refused_ne_ok(ok)
+                    }
+                },
+                unpack(src, dsts, vals, e, same_regs, parts) => {
+                    rw(step_op) in ok;
+                    if slt: src < bound {
+                        rw(Condition::taken(slt)) in ok;
+                        match ss: slot_at(s, src) {
+                            linear(ob_src) => match fd: find_dep(s, Origin::reg(src)) {
+                                Some(_) => step_out_refused_ne_ok(ok),
+                                None => match nd: no_dup_nats(dsts.map(λ u => u.reg)) {
+                                    false => step_out_refused_ne_ok(ok),
+                                    true => {
+                                        let s_clr := set_slot(s, src, Slot::plain);
+                                        have uprops :=
+                                            apply_unpack_props(bound, src, ob_src, dsts, s, s_clr, s2, set_slot_len(s, src, Slot::plain).trans(m.len_ok), ok);
+                                        let f_clr := set_fn(e.regs, src, d.unit);
+                                        have nd_v: no_dup_nats(vals.map(λ p => p.fst)) = true := { rw(same_regs); nd };
+                                        have ib_v: ∀ r: ℕ, has_nat(vals.map(λ p => p.fst), r) = true → r < bound := λ r hr => {
+                                            rw(same_regs) in hr;
+                                            uprops.right.left(r, hr).left
+                                        };
+                                        have units_v: ∀ r: ℕ, has_nat(vals.map(λ p => p.fst), r) = true → f_clr(r) ≈ d.unit := λ r hr => {
+                                            rw(same_regs) in hr;
+                                            have q := uprops.right.left(r, hr);
+                                            match q.right {
+                                                Inl(eq_rs) =>
+                                                    { rw(eq_rs, set_fn_same(e.regs, src, d.unit)); A.refl(d.unit) },
+                                                Inr(was_p) => match eq_dec(r, src) {
+                                                    Inl(eq_rs) =>
+                                                        { rw(eq_rs, set_fn_same(e.regs, src, d.unit)); A.refl(d.unit) },
+                                                    Inr(ne_rs) =>
+                                                        { rw(set_fn_other(e.regs, src, r, d.unit, ne_rs)); m.plain_unit(r, q.left, was_p) },
+                                                },
+                                            }
+                                        };
+                                        have wp_eq: fold_nat(op, d.unit, write_pairs(vals, f_clr), bound) ≈ fold_nat(op, d.unit, e.regs, bound) :=
+                                            A.trans(fold_nat_write_pairs(d, vals, f_clr, bound, nd_v, ib_v, units_v), A.trans(d.op_congr(parts, A.refl(_)), A.symm(fold_nat_split(d, e.regs, bound, src, slt))));
+                                        have wh_eq: whole(op, d.unit, bound, locals, Env::mk(write_pairs(vals, f_clr), e.locals, e.frame)) ≈ whole(op, d.unit, bound, locals, e) :=
+                                            d.op_congr(d.op_congr(wp_eq, A.refl(_)), A.refl(e.frame));
+                                        MatchesEnv::mk(
+                                            uprops.left,
+                                            λ r lt pr => {
+                                                have q := uprops.right.right(r, lt, pr);
+                                                have not_in_v: has_nat(vals.map(λ p => p.fst), r) = false :=
+                                                    { rw(same_regs); q.left };
+                                                rw(write_pairs_not_in(vals, f_clr, r, not_in_v));
+                                                match eq_dec(r, src) {
+                                                    Inl(eq_rs) =>
+                                                        { rw(eq_rs, set_fn_same(e.regs, src, d.unit)); A.refl(d.unit) },
+                                                    Inr(ne_rs) => {
+                                                        rw(set_fn_other(e.regs, src, r, d.unit, ne_rs));
+                                                        let qr := q.right;
+                                                        rw(slot_at_set_other(s, src, r, Slot::plain, ne_rs)) in qr;
+                                                        m.plain_unit(r, lt, qr)
+                                                    },
+                                                }
+                                            },
+                                            d.valid_respects(A.symm(wh_eq), m.valid_whole),
+                                        )
+                                    },
+                                },
+                            },
+                            plain => step_out_refused_ne_ok(ok),
+                            borrowed(_, _, _) => step_out_refused_ne_ok(ok),
+                        }
+                    } else {
+                        rw(Condition::skipped(slt)) in ok;
+                        step_out_refused_ne_ok(ok)
+                    }
+                },
+            }
+        }
+
+        // ## 4. Non-LIFO merge equivalence in ANY `Pcm<A>`
+
+        // Merging split child `c1` then `c2` back into `parent` yields a parent PCM state
+        // `≈`-equivalent to merging `c2` then `c1`.
+        theorem non_lifo_merge_sound(parent_val, c1, c2: A): ((parent_val ⋄ c1) ⋄ c2) ≈ ((parent_val ⋄ c2) ⋄ c1) {
+            A.trans(d.assoc(parent_val, c1, c2), A.trans(d.op_congr(A.refl(parent_val), d.comm(c1, c2)), A.symm(d.assoc(parent_val, c2, c1))))
+        }
+
+        // ## 5. Control-flow, branch, loop, and multi-way call soundness
+
+        // What `check_code` guarantees for any outcome of `Runs`.
+        fn OutcomeOk(
+            bound, locals: ℕ,
+            sig: Signature,
+            next: Option<Slots>,
+            leaves: List<Option<Slots>>,
+            out: Outcome<A>,
+        ) → Sort {
+            match out {
+                next(e2) => ∃ s2: Slots, next = Some(s2) ∧ Matches(d, bound, locals, s2, e2),
+                left(l, e2) => ∃ sl: Slots, LeaveAt(leaves, l) = Some(sl) ∧ Matches(d, bound, locals, sl, e2),
+                exited(w, rs, e2) => CleanExit(op, valid, d, bound, locals, sig, w, rs, e2),
+            }
+        }
+
+        priv theorem join_opt_left(
+            { bound, locals: ℕ }, a, b, res: Option<Slots>, s: Slots, e: Env<A>,
+            hj: join_opt(a, b) = JoinRes::ok(res),
+            ha: a = Some(s),
+            m: Matches(d, bound, locals, s, e),
+        ): ∃ s2: Slots, res = Some(s2) ∧ Matches(d, bound, locals, s2, e) {
+            rw(ha, join_opt) in hj;
+            match b generalizing (hj) {
+                None => {
+                    have eq_r: Some(s) = res := join_res_ok_inj(hj);
+                    ⟨s, eq_r.symm, m⟩
+                },
+                Some(sb) => match fd: first_diff(s, sb) {
+                    None => {
+                        have eq_r: Some(s) = res := join_res_ok_inj(hj);
+                        ⟨s, eq_r.symm, m⟩
+                    },
+                    Some(_) => join_res_refused_ne_ok(hj),
+                },
+            }
+        }
+
+        priv theorem join_opt_right(
+            { bound, locals: ℕ }, a, b, res: Option<Slots>, s: Slots, e: Env<A>,
+            hj: join_opt(a, b) = JoinRes::ok(res),
+            hb: b = Some(s),
+            m: Matches(d, bound, locals, s, e),
+        ): ∃ s2: Slots, res = Some(s2) ∧ Matches(d, bound, locals, s2, e) {
+            rw(hb, join_opt) in hj;
+            match a generalizing (hj) {
+                None => {
+                    have eq_r: Some(s) = res := join_res_ok_inj(hj);
+                    ⟨s, eq_r.symm, m⟩
+                },
+                Some(sa) => match fd: first_diff(sa, s) {
+                    None => {
+                        have eq_r: Some(sa) = res := join_res_ok_inj(hj);
+                        ⟨sa, eq_r.symm, matches_of_no_diff_rev(d, fd, m)⟩
+                    },
+                    Some(_) => join_res_refused_ne_ok(hj),
+                },
+            }
+        }
+
+        priv theorem join_leaves_left(
+            { bound, locals: ℕ }, xs, ys, zs: List<Option<Slots>>, l: ℕ, s: Slots, e: Env<A>,
+            hj: join_leaves(xs, ys) = JoinListRes::ok(zs),
+            hl: LeaveAt(xs, l) = Some(s),
+            m: Matches(d, bound, locals, s, e),
+        ): ∃ sl: Slots, LeaveAt(zs, l) = Some(sl) ∧ Matches(d, bound, locals, sl, e) {
+            match xs generalizing (ys, zs, l, hj, hl) {
+                [] => {
+                    rw(LeaveAt) in hl;
+                    match l generalizing (hl) {
+                        0 => Option::none_ne_some(hl),
+                        _ + 1 => Option::none_ne_some(hl),
+                    }
+                },
+                [x, ..xr] with (ih) => match ys generalizing (zs, hj) {
+                    [] => {
+                        rw(join_leaves) in hj;
+                        have eq_z: [x, ..xr] = zs := join_list_ok_inj(hj);
+                        rw(-eq_z);
+                        ⟨s, hl, m⟩
+                    },
+                    [y, ..yr] => {
+                        rw(join_leaves) in hj;
+                        match jo: join_opt(x, y) {
+                            refused(_) => join_list_refused_ne_ok(hj),
+                            ok(z0) => match jr: join_leaves(xr, yr) {
+                                refused(_) => join_list_refused_ne_ok(hj),
+                                ok(zrest) => {
+                                    have eq_z: [z0, ..zrest] = zs := join_list_ok_inj(hj);
+                                    rw(-eq_z);
+                                    match l generalizing (hl) {
+                                        0 => join_opt_left(d, x, y, z0, s, e, jo, hl, m),
+                                        k + 1 => ih(yr, zrest, k, jr, hl),
+                                    }
+                                },
+                            },
+                        }
+                    },
+                },
+            }
+        }
+
+        priv theorem join_leaves_right(
+            { bound, locals: ℕ }, xs, ys, zs: List<Option<Slots>>, l: ℕ, s: Slots, e: Env<A>,
+            hj: join_leaves(xs, ys) = JoinListRes::ok(zs),
+            hl: LeaveAt(ys, l) = Some(s),
+            m: Matches(d, bound, locals, s, e),
+        ): ∃ sl: Slots, LeaveAt(zs, l) = Some(sl) ∧ Matches(d, bound, locals, sl, e) {
+            match xs generalizing (ys, zs, l, hj, hl) {
+                [] => {
+                    rw(join_leaves) in hj;
+                    have eq_z: ys = zs := join_list_ok_inj(hj);
+                    rw(-eq_z);
+                    ⟨s, hl, m⟩
+                },
+                [x, ..xr] with (ih) => match ys generalizing (zs, hj, hl) {
+                    [] => {
+                        rw(LeaveAt) in hl;
+                        match l generalizing (hl) {
+                            0 => Option::none_ne_some(hl),
+                            _ + 1 => Option::none_ne_some(hl),
+                        }
+                    },
+                    [y, ..yr] => {
+                        rw(join_leaves) in hj;
+                        match jo: join_opt(x, y) {
+                            refused(_) => join_list_refused_ne_ok(hj),
+                            ok(z0) => match jr: join_leaves(xr, yr) {
+                                refused(_) => join_list_refused_ne_ok(hj),
+                                ok(zrest) => {
+                                    have eq_z: [z0, ..zrest] = zs := join_list_ok_inj(hj);
+                                    rw(-eq_z);
+                                    match l generalizing (hl) {
+                                        0 => join_opt_right(d, x, y, z0, s, e, jo, hl, m),
+                                        k + 1 => ih(yr, zrest, k, jr, hl),
+                                    }
+                                },
+                            },
+                        }
+                    },
+                },
+            }
+        }
+
+        // Induction on `LoopRuns` for `Code::repeat`.
+        priv theorem loop_runs_sound(
+            { bound, locals: ℕ }, sig: Signature, step: Env<A> → Outcome<A> → Sort, s: Slots,
+            leaves: List<Option<Slots>>,
+            body_ok: ∀ e: Env<A>, ∀ out: Outcome<A>, Matches(d, bound, locals, s, e)
+                → step(e, out)
+                → match out {
+                    next(e2) => Matches(d, bound, locals, s, e2),
+                    left(l, e2) => ∃ sl: Slots, LeaveAt(leaves, l) = Some(sl) ∧ Matches(d, bound, locals, sl, e2),
+                    exited(w, rs, e2) => CleanExit(op, valid, d, bound, locals, sig, w, rs, e2),
+                },
+            e: Env<A>, out: Outcome<A>,
+            run: LoopRuns<A>(step, e, out),
+            m: Matches(d, bound, locals, s, e),
+        ): OutcomeOk(d, bound, locals, sig, None, leaves, out) {
+            match run generalizing (m) {
+                done_left(e0, e2, l, one) => body_ok(e0, Outcome::left(l, e2), m, one),
+                done_exit(e0, e2, w, rs, one) => body_ok(e0, Outcome::exited(w, rs, e2), m, one),
+                again(e0, e1, out0, one, rest) with (ih) => ih(body_ok(e0, Outcome::next(e1), m, one)),
+            }
+        }
+
+        priv theorem join_found_sound(
+            { bound, locals: ℕ }, sig: Signature, f1, f2: Found, next: Option<Slots>, leaves: List<Option<Slots>>,
+            hj: join_found(f1, f2) = Found::ok(next, leaves),
+            out: Outcome<A>,
+            h1: ∀ n1: Option<Slots>, ∀ l1: List<Option<Slots>>, f1 = Found::ok(n1, l1)
+                → ∀ n2: Option<Slots>, ∀ l2: List<Option<Slots>>, f2 = Found::ok(n2, l2)
+                    → OutcomeOk(d, bound, locals, sig, n1, l1, out) ∨ OutcomeOk(d, bound, locals, sig, n2, l2, out),
+        ): OutcomeOk(d, bound, locals, sig, next, leaves, out) {
+            rw(join_found) in hj;
+            match f1 generalizing (hj, h1) {
+                refused(_) => found_refused_ne_ok(hj),
+                ok(n1, l1) => match f2 generalizing (hj, h1) {
+                    refused(_) => found_refused_ne_ok(hj),
+                    ok(n2, l2) => match jn: join_opt(n1, n2) {
+                        refused(_) => found_refused_ne_ok(hj),
+                        ok(nm) => match jl: join_leaves(l1, l2) {
+                            refused(_) => found_refused_ne_ok(hj),
+                            ok(ls) => {
+                                have eq_n: nm = next := found_ok_inj_next(hj);
+                                have eq_l: ls = leaves := found_ok_inj_leaves(hj);
+                                rw(-eq_n, -eq_l);
+                                match h1(n1, l1, Refl(), n2, l2, Refl()) {
+                                    Inl(o1) => match out generalizing (o1) {
+                                        next(e2) =>
+                                            { let ⟨s2, hn, m2⟩ := o1; join_opt_left(d, n1, n2, nm, s2, e2, jn, hn, m2) },
+                                        left(l, e2) =>
+                                            { let ⟨sl, hl, ml⟩ := o1; join_leaves_left(d, l1, l2, ls, l, sl, e2, jl, hl, ml) },
+                                        exited(_, _, _) => o1,
+                                    },
+                                    Inr(o2) => match out generalizing (o2) {
+                                        next(e2) =>
+                                            { let ⟨s2, hn, m2⟩ := o2; join_opt_right(d, n1, n2, nm, s2, e2, jn, hn, m2) },
+                                        left(l, e2) =>
+                                            { let ⟨sl, hl, ml⟩ := o2; join_leaves_right(d, l1, l2, ls, l, sl, e2, jl, hl, ml) },
+                                        exited(_, _, _) => o2,
+                                    },
+                                }
+                            },
+                        },
+                    },
+                },
+            }
+        }
+
+        priv theorem call_case_sound(
+            G: ℕ → Signature, CS: CallSpec<A>(op, valid, d), sig: Signature, locals, bound: ℕ, c: Call, dsts: List<ℕ>,
+            s: Slots, next: Option<Slots>, leaves: List<Option<Slots>>,
+            ok: check_code(G, sig, locals, bound, Code::call(c, dsts))(s) = Found::ok(next, leaves),
+            e: Env<A>, out: Outcome<A>,
+            m: Matches(d, bound, locals, s, e),
+            run: Runs(d, G, CS, bound, locals, Code::call(c, dsts))(e, out),
+        ): OutcomeOk(d, bound, locals, sig, next, leaves, out) {
+            let ⟨e2, crun, eq_out⟩ := run;
+            let g := G(c.routine);
+            rw(check_code) in ok;
+            match gw: g.ways {
+                [ws0] => match ca: check_arg_aliasing(c.args, g.params) {
+                    Some(_) => found_refused_ne_ok(ok),
+                    None => match aa: apply_call_args(locals, bound, c.args, s, c.args, g.params, s) {
+                        refused(_) => found_refused_ne_ok(ok),
+                        ok(aout) => match nd: no_dup_nats(dsts) {
+                            false => found_refused_ne_ok(ok),
+                            true => match ar: apply_call_returns(bound, c.args, aout.forwarded, dsts, ws0.returns, aout.slots) {
+                                refused(_) => found_refused_ne_ok(ok),
+                                ok(s_after) => {
+                                    have eq_n: Some(s_after) = next := found_ok_inj_next(ok);
+                                    have cws: call_way_slots(locals, bound, g, c.args, 0, dsts, s) = Some(s_after) := {
+                                        rw(call_way_slots, gw, List::get, ca, aa, nd, ar);
+                                        Refl()
+                                    };
+                                    have p :=
+                                        CS.preserves(bound, locals, g, c.args, 0, dsts, s, s_after, e, e2, m.len_ok, cws, m.plain_unit, m.valid_whole, crun);
+                                    have slen :=
+                                        apply_call_returns_len(bound, c.args, aout.forwarded, dsts, ws0.returns, aout.slots, s_after, apply_call_args_len(locals, bound, c.args, s, c.args, g.params, s, aout, m.len_ok, aa), ar);
+                                    rw(eq_out);
+                                    ⟨s_after, eq_n.symm, MatchesEnv::mk(slen, p.left, p.right)⟩
+                                },
+                            },
+                        },
+                    },
+                },
+                [] => found_refused_ne_ok(ok),
+                [_, _, .._] => found_refused_ne_ok(ok),
+            }
+        }
+
+        priv theorem call2_case_sound(
+            G: ℕ → Signature, CS: CallSpec<A>(op, valid, d), sig: Signature, locals, bound: ℕ, c: Call,
+            ok_dsts: List<ℕ>, c_ok: Code, err_dsts: List<ℕ>, c_err: Code,
+            ih_ok: ∀ s: Slots, ∀ next: Option<Slots>, ∀ leaves: List<Option<Slots>>,
+            check_code(G, sig, locals, bound, c_ok)(s) = Found::ok(next, leaves)
+                → ∀ e: Env<A>, ∀ out: Outcome<A>,
+            Matches(d, bound, locals, s, e)
+                → Runs(d, G, CS, bound, locals, c_ok)(e, out)
+                → OutcomeOk(d, bound, locals, sig, next, leaves, out),
+            ih_err: ∀ s: Slots, ∀ next: Option<Slots>, ∀ leaves: List<Option<Slots>>,
+            check_code(G, sig, locals, bound, c_err)(s) = Found::ok(next, leaves)
+                → ∀ e: Env<A>, ∀ out: Outcome<A>,
+            Matches(d, bound, locals, s, e)
+                → Runs(d, G, CS, bound, locals, c_err)(e, out)
+                → OutcomeOk(d, bound, locals, sig, next, leaves, out),
+            s: Slots, next: Option<Slots>, leaves: List<Option<Slots>>,
+            ok: check_code(G, sig, locals, bound, Code::call2(c, ok_dsts, c_ok, err_dsts, c_err))(s) = Found::ok(next, leaves),
+            e: Env<A>, out: Outcome<A>,
+            m: Matches(d, bound, locals, s, e),
+            run: Runs(d, G, CS, bound, locals, Code::call2(c, ok_dsts, c_ok, err_dsts, c_err))(e, out),
+        ): OutcomeOk(d, bound, locals, sig, next, leaves, out) {
+            have u :=
+                check_call2_unpack(G, sig, locals, bound, c, ok_dsts, c_ok, err_dsts, c_err, s, next, leaves, m.len_ok, ok);
+            let ⟨s_ok, s_err, sl0, sl1, cws0, cws1, hj⟩ := u;
+            join_found_sound(
+                d, sig,
+                check_code(G, sig, locals, bound, c_ok)(s_ok),
+                check_code(G, sig, locals, bound, c_err)(s_err),
+                next, leaves, hj, out,
+                λ n0 l0 fk0 n1 l1 fk1 => match run {
+                    Inl(r_ok) => {
+                        let ⟨e1, crun, rk⟩ := r_ok;
+                        have p0 :=
+                            CS.preserves(bound, locals, G(c.routine), c.args, 0, ok_dsts, s, s_ok, e, e1, m.len_ok, cws0, m.plain_unit, m.valid_whole, crun);
+                        Inl(ih_ok(s_ok, n0, l0, fk0, e1, out, MatchesEnv::mk(sl0, p0.left, p0.right), rk))
+                    },
+                    Inr(r_err) => {
+                        let ⟨e1, crun, rk⟩ := r_err;
+                        have p1 :=
+                            CS.preserves(bound, locals, G(c.routine), c.args, 1, err_dsts, s, s_err, e, e1, m.len_ok, cws1, m.plain_unit, m.valid_whole, crun);
+                        Inr(ih_err(s_err, n1, l1, fk1, e1, out, MatchesEnv::mk(sl1, p1.left, p1.right), rk))
+                    },
+                },
+            )
+        }
+
+        // Whole-code soundness theorem across every `Code` construct!
+        theorem check_code_sound(
+            G: ℕ → Signature, CS: CallSpec<A>(op, valid, d), sig: Signature, locals, bound: ℕ, c: Code,
+        ):
+            ∀ s: Slots, ∀ next: Option<Slots>, ∀ leaves: List<Option<Slots>>,
+            check_code(G, sig, locals, bound, c)(s) = Found::ok(next, leaves)
+                → ∀ e: Env<A>, ∀ out: Outcome<A>,
+            Matches(d, bound, locals, s, e)
+                → Runs(d, G, CS, bound, locals, c)(e, out)
+                → OutcomeOk(d, bound, locals, sig, next, leaves, out)
+        {
+            match c {
+                skip => λ s next leaves ok e out m run => {
+                    rw(check_code) in ok;
+                    have eq_n: Some(s) = next := found_ok_inj_next(ok);
+                    rw(run);
+                    ⟨s, eq_n.symm, m⟩
+                },
+                op(o) => λ s next leaves ok e out m run => {
+                    let ⟨e2, step, eq_out⟩ := run;
+                    rw(check_code) in ok;
+                    match so: step_op(locals, bound, s, o) {
+                        refused(_) => found_refused_ne_ok(ok),
+                        ok(s2) => {
+                            have eq_n: Some(s2) = next := found_ok_inj_next(ok);
+                            rw(eq_out);
+                            ⟨s2, eq_n.symm, step_op_sound(d, bound, locals, s, s2, o, e, e2, so, m, step)⟩
+                        },
+                    }
+                },
+                seq(c1, c2) with (ih1, ih2) => λ s next leaves ok e out m run => {
+                    rw(check_code) in ok;
+                    match f1: check_code(G, sig, locals, bound, c1)(s) {
+                        refused(_) => found_refused_ne_ok(ok),
+                        ok(n1, l1) => match run {
+                            Inl(seq_n) => {
+                                let ⟨e1, run1, run2⟩ := seq_n;
+                                have o1 := ih1(s, n1, l1, f1, e, Outcome::next(e1), m, run1);
+                                let ⟨s1, eq_n1, m1⟩ := o1;
+                                rw(eq_n1) in ok;
+                                match f2: check_code(G, sig, locals, bound, c2)(s1) {
+                                    refused(_) => found_refused_ne_ok(ok),
+                                    ok(n2, l2) => match jl: join_leaves(l1, l2) {
+                                        refused(_) => found_refused_ne_ok(ok),
+                                        ok(ls) => {
+                                            have eq_n: n2 = next := found_ok_inj_next(ok);
+                                            have eq_l: ls = leaves := found_ok_inj_leaves(ok);
+                                            have o2 := ih2(s1, n2, l2, f2, e1, out, m1, run2);
+                                            rw(-eq_n, -eq_l);
+                                            match out generalizing (o2) {
+                                                next(_) => o2,
+                                                left(l, e2) => {
+                                                    let ⟨sl, hl, ml⟩ := o2;
+                                                    join_leaves_right(d, l1, l2, ls, l, sl, e2, jl, hl, ml)
+                                                },
+                                                exited(_, _, _) => o2,
+                                            }
+                                        },
+                                    },
+                                }
+                            },
+                            Inr(r23) => match r23 {
+                                Inl(seq_l) => {
+                                    let ⟨l, e1, run1, eq_out⟩ := seq_l;
+                                    have o1 := ih1(s, n1, l1, f1, e, Outcome::left(l, e1), m, run1);
+                                    let ⟨sl, hl, ml⟩ := o1;
+                                    rw(eq_out);
+                                    match n1 generalizing (ok) {
+                                        None => {
+                                            have eq_l: l1 = leaves := found_ok_inj_leaves(ok);
+                                            rw(-eq_l);
+                                            ⟨sl, hl, ml⟩
+                                        },
+                                        Some(s1) => match f2: check_code(G, sig, locals, bound, c2)(s1) {
+                                            refused(_) => found_refused_ne_ok(ok),
+                                            ok(_, l2) => match jl: join_leaves(l1, l2) {
+                                                refused(_) => found_refused_ne_ok(ok),
+                                                ok(ls) => {
+                                                    have eq_l: ls = leaves := found_ok_inj_leaves(ok);
+                                                    rw(-eq_l);
+                                                    join_leaves_left(d, l1, l2, ls, l, sl, e1, jl, hl, ml)
+                                                },
+                                            },
+                                        },
+                                    }
+                                },
+                                Inr(seq_x) => {
+                                    let ⟨w, rs, e1, run1, eq_out⟩ := seq_x;
+                                    rw(eq_out);
+                                    ih1(s, n1, l1, f1, e, Outcome::exited(w, rs, e1), m, run1)
+                                },
+                            },
+                        },
+                    }
+                },
+                branch(c1, c2) with (ih1, ih2) => λ s next leaves ok e out m run => {
+                    rw(check_code) in ok;
+                    join_found_sound(
+                        d, sig,
+                        check_code(G, sig, locals, bound, c1)(s),
+                        check_code(G, sig, locals, bound, c2)(s),
+                        next, leaves, ok, out,
+                        λ n1 l1 f1 n2 l2 f2 => match run {
+                            Inl(r1) => Inl(ih1(s, n1, l1, f1, e, out, m, r1)),
+                            Inr(r2) => Inr(ih2(s, n2, l2, f2, e, out, m, r2)),
+                        },
+                    )
+                },
+                block(body) with (ih) => λ s next leaves ok e out m run => {
+                    rw(check_code) in ok;
+                    match fb: check_code(G, sig, locals, bound, body)(s) {
+                        refused(_) => found_refused_ne_ok(ok),
+                        ok(nb, lb) => match jn: join_opt(nb, head_leave(lb)) {
+                            refused(_) => found_refused_ne_ok(ok),
+                            ok(nm) => {
+                                have eq_n: nm = next := found_ok_inj_next(ok);
+                                have eq_l: tail_leaves(lb) = leaves := found_ok_inj_leaves(ok);
+                                rw(-eq_n, -eq_l);
+                                match run {
+                                    Inl(bn) => {
+                                        let ⟨e1, rb, eq_out⟩ := bn;
+                                        let ⟨s1, hnb, m1⟩ := ih(s, nb, lb, fb, e, Outcome::next(e1), m, rb);
+                                        rw(eq_out);
+                                        join_opt_left(d, nb, head_leave(lb), nm, s1, e1, jn, hnb, m1)
+                                    },
+                                    Inr(r234) => match r234 {
+                                        Inl(bl0) => {
+                                            let ⟨e1, rb, eq_out⟩ := bl0;
+                                            let ⟨sl, hl0, ml⟩ := ih(s, nb, lb, fb, e, Outcome::left(0, e1), m, rb);
+                                            have h_head: head_leave(lb) = Some(sl) := match lb generalizing (hl0) {
+                                                [] => Option::none_ne_some(hl0),
+                                                [h0, .._] => hl0,
+                                            };
+                                            rw(eq_out);
+                                            join_opt_right(d, nb, head_leave(lb), nm, sl, e1, jn, h_head, ml)
+                                        },
+                                        Inr(r34) => match r34 {
+                                            Inl(bls) => {
+                                                let ⟨l, e1, rb, eq_out⟩ := bls;
+                                                let ⟨sl, hls, ml⟩ := ih(s, nb, lb, fb, e, Outcome::left(Succ(l), e1), m, rb);
+                                                have h_tail: LeaveAt(tail_leaves(lb), l) = Some(sl) := match lb generalizing (hls) {
+                                                    [] => Option::none_ne_some(hls),
+                                                    [_, .._] => hls,
+                                                };
+                                                rw(eq_out);
+                                                ⟨sl, h_tail, ml⟩
+                                            },
+                                            Inr(bx) => {
+                                                let ⟨w, rs, e1, rb, eq_out⟩ := bx;
+                                                rw(eq_out);
+                                                ih(s, nb, lb, fb, e, Outcome::exited(w, rs, e1), m, rb)
+                                            },
+                                        },
+                                    },
+                                }
+                            },
+                        },
+                    }
+                },
+                leave(l) => λ s next leaves ok e out m run => {
+                    rw(check_code) in ok;
+                    have eq_l: only_leave(l, s) = leaves := found_ok_inj_leaves(ok);
+                    rw(run, -eq_l);
+                    ⟨s, only_leave_hit(l, s), m⟩
+                },
+                repeat(body) with (ih) => λ s next leaves ok e out m run => {
+                    rw(check_code) in ok;
+                    match fb: check_code(G, sig, locals, bound, body)(s) {
+                        refused(_) => found_refused_ne_ok(ok),
+                        ok(nb, lb) => {
+                            have step_ok: ∀ e0: Env<A>, ∀ out0: Outcome<A>, Matches(d, bound, locals, s, e0)
+                                → Runs(d, G, CS, bound, locals, body)(e0, out0)
+                                → match out0 {
+                                    next(e2) => Matches(d, bound, locals, s, e2),
+                                    left(l, e2) =>
+                                        ∃ sl: Slots, LeaveAt(lb, l) = Some(sl) ∧ Matches(d, bound, locals, sl, e2),
+                                    exited(w, rs, e2) => CleanExit(op, valid, d, bound, locals, sig, w, rs, e2),
+                                } := λ e0 out0 m0 r0 => {
+                                    have ob := ih(s, nb, lb, fb, e0, out0, m0, r0);
+                                    match out0 generalizing (ob) {
+                                        next(e2) => {
+                                            let ⟨s_back, hnb, mb⟩ := ob;
+                                            rw(hnb) in ok;
+                                            match fd: first_diff(s, s_back) {
+                                                None => matches_of_no_diff_rev(d, fd, mb),
+                                                Some(_) => found_refused_ne_ok(ok),
+                                            }
+                                        },
+                                        left(_, _) => ob,
+                                        exited(_, _, _) => ob,
+                                    }
+                                };
+                            have eq_n_l: (None = next) ∧ (lb = leaves) := match nb generalizing (ok) {
+                                None => ⟨found_ok_inj_next(ok), found_ok_inj_leaves(ok)⟩,
+                                Some(s_back) => match fd: first_diff(s, s_back) {
+                                    None => ⟨found_ok_inj_next(ok), found_ok_inj_leaves(ok)⟩,
+                                    Some(_) => found_refused_ne_ok(ok),
+                                },
+                            };
+                            rw(-eq_n_l.left, -eq_n_l.right);
+                            loop_runs_sound(d, sig, Runs(d, G, CS, bound, locals, body), s, lb, step_ok, e, out, run, m)
+                        },
+                    }
+                },
+                exit(w, rs) => λ s next leaves ok e out m run => {
+                    rw(check_code) in ok;
+                    match ce: check_exit(bound, sig, w, rs, s) {
+                        Some(_) => found_refused_ne_ok(ok),
+                        None => { rw(run); CleanExit::mk(m.valid_whole, s, m.len_ok, ce, m.plain_unit) },
+                    }
+                },
+                call(c, dsts) => λ s next leaves ok e out m run =>
+                    call_case_sound(d, G, CS, sig, locals, bound, c, dsts, s, next, leaves, ok, e, out, m, run),
+                call2(c, ok_dsts, c_ok, err_dsts, c_err) with (ih_ok, ih_err) => λ s next leaves ok e out m run =>
+                    call2_case_sound(d, G, CS, sig, locals, bound, c, ok_dsts, c_ok, err_dsts, c_err, ih_ok, ih_err, s, next, leaves, ok, e, out, m, run),
+            }
+        }
+
+        // ## 6. Whole-routine soundness theorem (`resource_sound`)
+
+        //
+        // For ANY `Pcm<A>(op, valid)`, if a routine passes `check_routine`, then every terminating
+        // run from a valid initial environment MUST terminate via an explicit `Outcome::exited`
+        // satisfying `CleanExit` (valid total PCM state, zero leaked non-unit linear resources on
+        // every normal or `?` error exit, and zero escaping local pins).
+        theorem resource_sound(
+            G: ℕ → Signature, CS: CallSpec<A>(op, valid, d), r: Routine,
+            passed: check_routine(G, r) = RoutineResult::passed,
+            e0: Env<A>,
+            init_plain_unit: ∀ i < r.reg_bound, slot_at(start_slots(r), i) = Slot::plain → e0.regs(i) ≈ d.unit,
+            init_valid: valid(whole(op, d.unit, r.reg_bound, r.locals, e0)),
+            out: Outcome<A>,
+            run: Runs(d, G, CS, r.reg_bound, r.locals, r.body)(e0, out),
+        ): ∃ way: ℕ, ∃ ret_regs: List<ℕ>, ∃ e_end: Env<A>,
+            (out = Outcome::exited(way, ret_regs, e_end))
+                ∧ CleanExit(op, valid, d, r.reg_bound, r.locals, r.sig, way, ret_regs, e_end)
+        {
+            rw(check_routine) in passed;
+            if bad_b: r.reg_bound < r.sig.params.len() {
+                rw(Condition::taken(bad_b)) in passed;
+                routine_refused_ne_passed(passed)
+            } else {
+                rw(Condition::skipped(bad_b)) in passed;
+                match fc: check_code(G, r.sig, r.locals, r.reg_bound, r.body)(start_slots(r)) {
+                    refused(_) => routine_refused_ne_passed(passed),
+                    ok(n, ls) => match n generalizing (passed, fc) {
+                        Some(_) => routine_refused_ne_passed(passed),
+                        None => match any_l: any_some(ls) {
+                            true => routine_refused_ne_passed(passed),
+                            false => {
+                                have m0: Matches(d, r.reg_bound, r.locals, start_slots(r), e0) :=
+                                    MatchesEnv::mk(start_slots_len(r), init_plain_unit, init_valid);
+                                have res :=
+                                    check_code_sound(d, G, CS, r.sig, r.locals, r.reg_bound, r.body, start_slots(r), None, ls, fc, e0, out, m0, run);
+                                match out generalizing (res) {
+                                    next(_) => { let ⟨_, hn, _⟩ := res; Option::none_ne_some(hn) },
+                                    left(l, _) => {
+                                        let ⟨_, hl, _⟩ := res;
+                                        Option::none_ne_some(any_some_false_none(ls, l, any_l).symm.trans(hl))
+                                    },
+                                    exited(way, ret_regs, e_end) => ⟨way, ret_regs, e_end, ⟨Refl(), res⟩⟩,
+                                }
+                            },
+                        },
+                    },
+                }
+            }
+        }
+    }
+}

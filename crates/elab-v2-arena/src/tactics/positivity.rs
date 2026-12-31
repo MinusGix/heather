@@ -66,8 +66,20 @@ impl Made {
 /// A registered theorem: the function that it is about, and what it says of a call.
 pub(in super::super) struct SignRule { id: u32, about: u32, sign: Sign }
 
+/// Fast structural pattern for a positivity rule of the form
+/// `∀ v_0..v_{k-1}, h_0..h_{m-1}, sign(op(fixed..., v_{p(0)}, ..., v_{p(k-1)}))`
+/// where each `h_j` depends only on `v_0..v_{k-1}`.
+struct SimpleRule {
+    sign: Sign,
+    op: u32,
+    op_levels: u32,
+    fixed: Vec<Local>,
+    arg_to_val: Vec<usize>,
+    hyps: Vec<Local>,
+}
+
 /// A theorem about signs, or a hypothesis that is a `∀`.
-struct Rule { f: Local, ty: Local, age: u64, made: Made, sign: Option<Sign> }
+struct Rule { f: Local, ty: Local, age: u64, made: Made, sign: Option<Sign>, simple: Option<SimpleRule> }
 
 /// Something in scope about one number.
 struct Known { sign: Sign, x: Local, proof: Local, age: u64 }
@@ -107,7 +119,14 @@ struct Signs {
     apart: Option<Local>,
     /// Which terms are zero.
     zeros: HashMap<Local, bool>,
+    /// Memoized structural fingerprints across `find_sign` calls (pruned on rollback).
+    fingerprints: HashMap<Local, [u64; 2]>,
+    /// Memoized definitional equality of fixed rule arguments (e.g. class projections).
+    fixed_eq: HashMap<(Local, Local), bool>,
     r: Option<Reader>,
+    /// Pre-read polynomials for `sums` with `age <= limit` during `sign_within(..., true, ...)`.
+    fact_rows: Vec<(heather_k1_tactics::Poly, bool)>,
+    fact_rows_ready: bool,
     rules: Vec<Rule>,
     known: Vec<Known>,
     /// All of the context, and what `linarith` can use of it.
@@ -285,12 +304,15 @@ impl Elab<'_, '_> {
                 None => return Err(self.no_sign(&mut s, sign, x, d)?),
             }
         };
+        if let Some(r) = &mut s.r { r.forget(); }
+        s.fact_rows.clear();
+        s.fact_rows_ready = false;
         let proof = self.sign_proof(&mut s, &plan, goal, d)?;
         if flipped { self.flip_apart(s.apart.unwrap(), x, s.zero, proof) } else { Ok(proof) }
     }
 
     fn signs(&mut self, o: Option<Order>, carrier: Local, zero: Local, apart: Option<Local>, scope: Vec<(Local, Local, u64)>) -> Result<Signs> {
-        let mut s = Signs { o, carrier, zero, apart, zeros: HashMap::default(), r: None, rules: vec![], known: vec![], scope, sums: vec![], limit: u64::MAX, arithmetic: false, seen: Seen::default() };
+        let mut s = Signs { o, carrier, zero, apart, zeros: HashMap::default(), fingerprints: HashMap::default(), fixed_eq: HashMap::default(), r: None, fact_rows: vec![], fact_rows_ready: false, rules: vec![], known: vec![], scope, sums: vec![], limit: u64::MAX, arithmetic: false, seen: Seen::default() };
         for (proof, ty, age) in s.scope.clone() {
             if let Some(rel) = s.apart && let Some((relation, x, y)) = self.sides(ty)?
                 && self.same(relation, rel)? && self.is_zero(&mut s, x)? && !self.is_zero(&mut s, y)? {
@@ -303,7 +325,8 @@ impl Elab<'_, '_> {
                 if matches!(sign, Sign::Apart | Sign::OrApart) { continue }
             } else if self.for_all(ty)? {
                 let made = self.rule_made(zero, None, ty)?;
-                s.rules.push(Rule { f: proof, ty, age, made, sign: None });
+                let simple = self.simple_rule(&mut s, proof, ty)?;
+                s.rules.push(Rule { f: proof, ty, age, made, sign: None, simple });
                 continue
             }
             if let Some(mut o) = s.o.take() {
@@ -328,7 +351,8 @@ impl Elab<'_, '_> {
         let rules = self.module.sign_rules()?;
         let known: HashSet<u32> = rules.iter().map(|r| r.about).collect();
         let mut used = HashSet::default();
-        let mut all = !self.operations_in(s, x, &known, &mut used)?;
+        let mut seen = HashSet::default();
+        let mut all = !self.operations_in(s, x, &known, &mut used, &mut seen)?;
         for rule in &s.rules {
             let mut todo = vec![rule.ty];
             while let Some(x) = todo.pop() {
@@ -338,11 +362,16 @@ impl Elab<'_, '_> {
         }
         all |= used.is_empty() && s.rules.is_empty();
         let mut instances = HashMap::default();
-        for r in rules.iter().filter(|r| all || used.contains(&r.about) || (s.o.is_none() && r.sign == Sign::Apart)) {
-            if s.o.is_none() && r.sign != Sign::Apart { continue }
+        let no_order = s.o.is_none();
+        for r in rules.iter().filter(|r| all || used.contains(&r.about) || (no_order && r.sign == Sign::Apart)) {
+            if no_order && r.sign != Sign::Apart { continue }
             let mark = self.a.mark();
             match self.rule_here(r.id, s.carrier, &mut instances) {
-                Ok((f, ty)) => { let made = self.rule_made(s.zero, Some(r.sign), ty)?; s.rules.push(Rule { f, ty, age: 0, made, sign: Some(r.sign) }); }
+                Ok((f, ty)) => {
+                    let made = self.rule_made(s.zero, Some(r.sign), ty)?;
+                    let simple = self.simple_rule(s, f, ty)?;
+                    s.rules.push(Rule { f, ty, age: 0, made, sign: Some(r.sign), simple });
+                }
                 Err(e) if e.is_resource_error() => return Err(e),
                 // It is about a class that this type isn't in.
                 Err(_) => { self.a.rollback(mark); instances.clear(); }
@@ -351,11 +380,137 @@ impl Elab<'_, '_> {
         Ok(())
     }
 
+    fn unshift(&mut self, mut x: Local, n: u32) -> Result<Local> {
+        if n == 0 { return Ok(x) }
+        let zero = self.a.put(S::Zero)?;
+        for _ in 0..n { x = self.a.sub(x, zero)?; }
+        Ok(x)
+    }
+
+    /// Pre-analyze a positivity rule for direct structural matching without metas or rollback.
+    fn simple_rule(&mut self, s: &mut Signs, f: Local, mut ty: Local) -> Result<Option<SimpleRule>> {
+        if !self.a.is_ground(f) || !self.a.is_ground(ty) {
+            return Ok(None);
+        }
+        if let S::Global(_, f_ls) = self.a.head_of(f) {
+            let cl = self.carrier_level(s.carrier, 0)?;
+            let args = self.a.levels.args(f_ls).to_vec();
+            for l in args {
+                if !self.a.levels.is_closed(l)? && self.a.levels.agree_one(l, cl).is_err() {
+                    return Ok(None);
+                }
+            }
+        }
+        let mut doms = vec![];
+        loop {
+            ty = self.a.beta(ty)?;
+            let S::Pi(dom, rest) = self.a.get(ty) else { break };
+            doms.push(dom);
+            ty = rest;
+        }
+        let n = doms.len();
+        if n == 0 { return Ok(None) }
+        let (sign, subject) = if let Some((_, [below, above])) = self.either(ty) {
+            let Some((lt1, x1, z1)) = self.sides(below)? else { return Ok(None) };
+            let Some((lt2, z2, x2)) = self.sides(above)? else { return Ok(None) };
+            if x1 != x2
+                || self.a.has_free_below(lt1, n as u32)? || self.a.has_free_below(lt2, n as u32)?
+                || self.a.has_free_below(z1, n as u32)? || self.a.has_free_below(z2, n as u32)?
+            { return Ok(None) }
+            let [lt1, lt2, z1, z2] = [self.unshift(lt1, n as u32)?, self.unshift(lt2, n as u32)?, self.unshift(z1, n as u32)?, self.unshift(z2, n as u32)?];
+            let Some(mut o) = s.o.take() else { return Ok(None) };
+            let ok = self.relation(&mut o, lt1)? == Some(Relation::Lt) && self.relation(&mut o, lt2)? == Some(Relation::Lt);
+            s.o = Some(o);
+            if !ok || !self.is_zero(s, z1)? || !self.is_zero(s, z2)? { return Ok(None) }
+            (Sign::OrApart, x1)
+        } else {
+            if matches!(self.a.get(ty), S::Id(..) | S::Pi(..)) { return Ok(None) }
+            let Some((rel, x, y)) = self.sides(ty)? else { return Ok(None) };
+            if self.a.has_free_below(rel, n as u32)? { return Ok(None) }
+            let rel_out = self.unshift(rel, n as u32)?;
+            if let Some(apart) = s.apart && self.same(rel_out, apart)? {
+                if !self.a.has_free_below(y, n as u32)? {
+                    let y_out = self.unshift(y, n as u32)?;
+                    if self.is_zero(s, y_out)? { (Sign::Apart, x) } else { return Ok(None) }
+                } else { return Ok(None) }
+            } else {
+                let Some(mut o) = s.o.take() else { return Ok(None) };
+                let rel_kind = self.relation(&mut o, rel_out)?;
+                s.o = Some(o);
+                let strict = match rel_kind {
+                    Some(Relation::Lt) => true,
+                    Some(Relation::Le) => false,
+                    _ => return Ok(None),
+                };
+                if !self.a.has_free_below(x, n as u32)? && { let x_out = self.unshift(x, n as u32)?; self.is_zero(s, x_out)? } {
+                    (if strict { Sign::Pos } else { Sign::NonNeg }, y)
+                } else if !self.a.has_free_below(y, n as u32)? && { let y_out = self.unshift(y, n as u32)?; self.is_zero(s, y_out)? } {
+                    (if strict { Sign::Neg } else { Sign::NonPos }, x)
+                } else { return Ok(None) }
+            }
+        };
+        let (S::Global(op, op_levels), args) = self.a.head_args(subject) else { return Ok(None) };
+        let mut fixed = vec![];
+        let mut first_var = 0;
+        while first_var < args.len() && !self.a.has_free_below(args[first_var], n as u32)? {
+            fixed.push(self.unshift(args[first_var], n as u32)?);
+            first_var += 1;
+        }
+        let k = args.len() - first_var;
+        if k == 0 || k > n { return Ok(None) }
+        let mut arg_to_val = Vec::with_capacity(k);
+        let mut seen = vec![false; k];
+        for &a in &args[first_var..] {
+            let S::Var(v) = self.a.get(a) else { return Ok(None) };
+            let Some(binder) = n.checked_sub(1 + v as usize) else { return Ok(None) };
+            if binder >= k || seen[binder] { return Ok(None) }
+            seen[binder] = true;
+            arg_to_val.push(binder);
+        }
+        let mut hyps = Vec::with_capacity(n - k);
+        for (j, &dom) in doms.iter().enumerate().skip(k) {
+            let drop = (j - k) as u32;
+            if self.a.has_free_below(dom, drop)? { return Ok(None) }
+            hyps.push(self.unshift(dom, drop)?);
+        }
+        Ok(Some(SimpleRule { sign, op, op_levels, fixed, arg_to_val, hyps }))
+    }
+
+    fn fixed_equal(&mut self, s: &mut Signs, a: Local, b: Local) -> Result<bool> {
+        if a == b || self.a.alike(a, b)? { return Ok(true) }
+        if let Some(&eq) = s.fixed_eq.get(&(a, b)) { return Ok(eq) }
+        let eq = self.a.equal_within(self.module, a, b);
+        s.fixed_eq.insert((a, b), eq);
+        Ok(eq)
+    }
+
+    fn match_simple(&mut self, s: &mut Signs, simple: &SimpleRule, sign: Sign, x: Local) -> Result<Option<(Vec<Local>, Vec<Local>)>> {
+        if !simple.sign.gives(sign) { return Ok(None) }
+        let (S::Global(op, ls), args) = self.a.head_args(x) else { return Ok(None) };
+        let k = simple.arg_to_val.len();
+        if op != simple.op || args.len() != simple.fixed.len() + k { return Ok(None) }
+        if self.a.levels.agree(simple.op_levels, ls).is_err() { return Ok(None) }
+        for (p, &fix) in simple.fixed.iter().enumerate() {
+            if !self.fixed_equal(s, args[p], fix)? { return Ok(None) }
+        }
+        let mut vals = vec![x; k];
+        for (offset, &val_idx) in simple.arg_to_val.iter().enumerate() {
+            vals[val_idx] = args[simple.fixed.len() + offset];
+        }
+        let mut subgoals = Vec::with_capacity(simple.hyps.len());
+        for &h in &simple.hyps {
+            let g = self.a.instantiate(h, &vals)?;
+            subgoals.push(self.a.beta(g)?);
+        }
+        Ok(Some((vals, subgoals)))
+    }
+
     /// Collect the operations that a number is made with. `false` if it is made
     /// in another way, as a pair of integers for example.
-    fn operations_in(&mut self, s: &Signs, x: Local, known: &HashSet<u32>, used: &mut HashSet<u32>) -> Result<bool> {
+    fn operations_in(&mut self, s: &Signs, x: Local, known: &HashSet<u32>, used: &mut HashSet<u32>, seen: &mut HashSet<Local>) -> Result<bool> {
         self.a.tick(0)?;
         let mut x = self.a.zonk(x)?;
+        if !seen.insert(x) { return Ok(true) }
         loop {
             let S::Global(id, _) = self.a.head_of(x) else { return Ok(matches!(self.a.head_of(x), S::Var(_) | S::Meta(_))) };
             if known.contains(&id) { used.insert(id); break }
@@ -365,9 +520,9 @@ impl Elab<'_, '_> {
         }
         let (_, args) = self.a.head_args(x);
         for &y in args.iter() {
-            if matches!(self.a.get(y), S::Var(_)) { continue }
+            if matches!(self.a.get(y), S::Var(_)) || seen.contains(&y) { continue }
             let Ok(ty) = self.neutral_type(y, 0) else { continue };
-            if self.same(ty, s.carrier)? && !self.operations_in(s, y, known, used)? { return Ok(false) }
+            if self.same(ty, s.carrier)? && !self.operations_in(s, y, known, used, seen)? { return Ok(false) }
         }
         Ok(true)
     }
@@ -478,8 +633,11 @@ impl Elab<'_, '_> {
     fn sign_within(&mut self, s: &mut Signs, limit: u64, arithmetic: bool, sign: Sign, x: Local, d: usize) -> Result<Option<Plan>> {
         (s.limit, s.arithmetic) = (limit, arithmetic);
         s.seen.clear();
+        s.fact_rows.clear();
+        s.fact_rows_ready = false;
         // It lasts, and what is tried is undone.
         if arithmetic && s.r.is_none() && let Some(o) = &s.o { s.r = self.reader(o.same)?; }
+        if let Some(r) = &mut s.r { r.start_over(false); }
         self.find_sign(s, sign, x, d)
     }
 
@@ -487,9 +645,17 @@ impl Elab<'_, '_> {
     /// found out about older terms stays.
     fn trying<T>(&mut self, s: &mut Signs, f: impl FnOnce(&mut Self, &mut Signs) -> Result<T>) -> Result<std::result::Result<T, Box<Error>>> {
         let end = self.a.term_count();
+        let r_before = s.r.as_ref().map_or(0, Reader::cache_len);
         let result = self.undoing(|_| true, |el| f(el, s));
         if let Some(o) = &mut s.o { o.seen.retain(|x, _| x.index() < end); }
         s.zeros.retain(|x, _| x.index() < end);
+        s.fingerprints.retain(|x, _| x.index() < end);
+        s.fixed_eq.retain(|&(a, b), _| a.index() < end && b.index() < end);
+        if s.r.as_ref().is_some_and(|r| r.cache_len() != r_before) {
+            if let Some(r) = &mut s.r { r.start_over(false); }
+            s.fact_rows.clear();
+            s.fact_rows_ready = false;
+        }
         result
     }
 
@@ -498,13 +664,26 @@ impl Elab<'_, '_> {
         let x = self.a.zonk(x)?;
         let x = self.a.beta(x)?;
         if self.a.unsolved(x)? > 0 { return Ok(None) }
-        let key = (sign, self.a.fingerprint(x, &mut Default::default(), 0)?);
+        let key = (sign, self.a.fingerprint(x, &mut s.fingerprints, 0)?);
         if let Some(found) = s.seen.get(&key) { return Ok(found.clone()) }
         // A rule that leads back here is no help.
         s.seen.insert(key, None);
         let plan = self.new_sign(s, sign, x, d)?;
         s.seen.insert(key, plan.clone());
         Ok(plan)
+    }
+
+    fn solve_parts(&mut self, s: &mut Signs, tys: &[Local], d: usize) -> Result<Option<Vec<Plan>>> {
+        if tys.is_empty() { return Ok(Some(vec![])) }
+        let mut order: Vec<usize> = (0..tys.len()).collect();
+        // Check smaller subgoals first so cheap failures (like `2 < 0`) prune before deep recursion.
+        if order.len() > 1 { order.sort_by_key(|&j| tys[j].index()); }
+        let mut out: Vec<Option<Plan>> = vec![None; tys.len()];
+        for j in order {
+            let Some(part) = self.find_part(s, tys[j], d)? else { return Ok(None) };
+            out[j] = Some(part);
+        }
+        Ok(Some(out.into_iter().map(Option::unwrap).collect()))
     }
 
     fn new_sign(&mut self, s: &mut Signs, sign: Sign, x: Local, d: usize) -> Result<Option<Plan>> {
@@ -522,15 +701,20 @@ impl Elab<'_, '_> {
         for i in 0..s.rules.len() {
             if best.as_ref().is_some_and(|b| s.rules[i].age >= b.0) { continue }
             if s.rules[i].age > s.limit || s.rules[i].sign.is_some_and(|own| !own.gives(sign)) || !s.rules[i].made.fits(made) { continue }
-            let parts = self.trying(s, |el, s| {
-                let Some((_, _, holes)) = el.applied_rule(s, i, sign, x)? else { return Ok(None) };
-                let mut parts = vec![];
-                for (_, ty) in holes {
-                    let Some(part) = el.find_part(s, ty, d)? else { return Ok(None) };
-                    parts.push(part);
-                }
-                Ok(Some(parts))
-            })??;
+            let simple_match = if let Some(simple) = s.rules[i].simple.take() {
+                let matched = self.match_simple(s, &simple, sign, x);
+                s.rules[i].simple = Some(simple);
+                matched?
+            } else { None };
+            let parts = if let Some((_, subgoals)) = simple_match {
+                self.solve_parts(s, &subgoals, d)?
+            } else {
+                self.trying(s, |el, s| {
+                    let Some((_, _, holes)) = el.applied_rule(s, i, sign, x)? else { return Ok(None) };
+                    let tys: Vec<Local> = holes.into_iter().map(|(_, ty)| ty).collect();
+                    el.solve_parts(s, &tys, d)
+                })??
+            };
             let Some(parts) = parts else { continue };
             let plan = Plan::Rule(i, parts);
             if s.arithmetic { return Ok(Some(plan)) }
@@ -540,6 +724,7 @@ impl Elab<'_, '_> {
         if !s.arithmetic { return Ok(best.map(|b| b.1)) }
         let sides = if matches!(sign, Sign::Apart | Sign::OrApart) { &[Sign::Pos, Sign::Neg][..] } else { &[sign][..] };
         for &side in sides {
+            if !self.can_sum_sign(s, side, x, d)? { continue }
             let found = self.trying(s, |el, s| el.sum_sign(s, side, x, d))?;
             match found {
                 Ok(_) => return Ok(Some(Plan::Sum(side))),
@@ -548,6 +733,34 @@ impl Elab<'_, '_> {
             }
         }
         Ok(None)
+    }
+
+    fn can_sum_sign(&mut self, s: &mut Signs, sign: Sign, x: Local, d: usize) -> Result<bool> {
+        if s.o.is_none() { return Ok(false) }
+        if matches!(self.a.get(x), S::Var(_)) && s.sums.iter().all(|f| f.1 > s.limit) { return Ok(false) }
+        let Some(mut r) = s.r.take() else { return Ok(false) };
+        let res = (|| -> Result<bool> {
+            if !s.fact_rows_ready {
+                s.fact_rows.clear();
+                for (f, age) in &s.sums {
+                    if *age <= s.limit { s.fact_rows.push(self.fact_poly(&mut r, f, d)?); }
+                }
+                s.fact_rows_ready = true;
+            }
+            let goal = match sign {
+                Sign::Pos => Goal::Lt(s.zero, x),
+                Sign::Neg => Goal::Lt(x, s.zero),
+                Sign::NonNeg => Goal::Le(s.zero, x),
+                Sign::NonPos | Sign::Apart | Sign::OrApart => Goal::Le(x, s.zero),
+            };
+            self.can_sum(&mut r, goal, &s.fact_rows, d)
+        })();
+        s.r = Some(r);
+        match res {
+            Ok(ok) => Ok(ok),
+            Err(e) if e.is_resource_error() => Err(e),
+            Err(_) => Ok(false),
+        }
     }
 
     /// A theorem at this number, with what it still asks for.
@@ -622,12 +835,26 @@ impl Elab<'_, '_> {
             Plan::Known(i) => (s.known[*i].sign, s.known[*i].proof),
             Plan::Sum(side) => (*side, self.sum_sign(s, *side, x, d)?),
             Plan::Rule(i, parts) => {
-                let (own, f, holes) = self.applied_rule(s, *i, sign, x)?.ok_or_else(|| err("positivity lost a rule"))?;
-                for ((hole, ty), part) in holes.into_iter().zip(parts) {
-                    let proof = self.sign_proof(s, part, ty, d + 1)?;
-                    self.a.attempt(self.module, hole, proof, false)?;
+                let simple_match = if let Some(simple) = s.rules[*i].simple.take() {
+                    let matched = self.match_simple(s, &simple, sign, x);
+                    let own = simple.sign;
+                    s.rules[*i].simple = Some(simple);
+                    matched?.map(|(vals, subgoals)| (own, vals, subgoals))
+                } else { None };
+                if let Some((own, mut args, subgoals)) = simple_match {
+                    for (subgoal, part) in subgoals.into_iter().zip(parts) {
+                        args.push(self.sign_proof(s, part, subgoal, d + 1)?);
+                    }
+                    let f = s.rules[*i].f;
+                    (own, self.a.apply(f, &args)?)
+                } else {
+                    let (own, f, holes) = self.applied_rule(s, *i, sign, x)?.ok_or_else(|| err("positivity lost a rule"))?;
+                    for ((hole, ty), part) in holes.into_iter().zip(parts) {
+                        let proof = self.sign_proof(s, part, ty, d + 1)?;
+                        self.a.attempt(self.module, hole, proof, false)?;
+                    }
+                    (own, self.a.zonk(f)?)
                 }
-                (own, self.a.zonk(f)?)
             }
             Plan::Exact(_) | Plan::Omega => unreachable!(),
         };

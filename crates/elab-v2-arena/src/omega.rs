@@ -13,6 +13,8 @@ pub(super) struct State {
     pub staged: Option<std::cell::RefCell<k1_arena::Arena>>,
     /// Lazily exported `k1::Entry` views keyed by slot ID.
     pub entries: std::cell::RefCell<HashMap<u32, Arc<k::Entry>>>,
+    /// Parsed `@[omega]` rules keyed by slot ID.
+    pub omega_rules: std::cell::RefCell<HashMap<u32, tactics::facts::Rule>>,
     /// Installed built-in `Nat` arithmetic prelude (`#nat/0`).
     pub omega: Option<NatPrelude>,
     pub decreases: Option<decreases::Support>,
@@ -38,10 +40,11 @@ impl From<k::Error> for Box<Error> {
 impl State {
     /// The same declarations and lemmas, without what was built from them.
     fn copy(&self) -> Self {
-        let Self { staged, entries: _, omega, decreases, ring, pending, dispatching, assumptions: _ } = self;
+        let Self { staged, entries: _, omega_rules: _, omega, decreases, ring, pending, dispatching, assumptions: _ } = self;
         Self {
             staged: staged.as_ref().map(|db| db.borrow().copy().into()),
             entries: Default::default(),
+            omega_rules: Default::default(),
             omega: omega.clone(),
             decreases: *decreases,
             ring: ring.clone(),
@@ -788,6 +791,8 @@ pub(super) struct Atoms<'a> {
     fuel: k::Fuel,
     /// Cached classification for `pred` (1) and `sub` (2) constants.
     pred_kind: heather_k1::hash::HashMap<u32, u8>,
+    /// Cached bitmask of transitively proof-irrelevant parameter positions per `Def`.
+    irrel_masks: std::cell::RefCell<heather_k1::hash::HashMap<u32, u64>>,
     /// Each reduced term, and how it was first written.
     found: Vec<(k::Expr, k::Expr)>,
 }
@@ -871,7 +876,7 @@ const FIRST: u32 = u32::MAX;
 
 impl<'a> Atoms<'a> {
     pub fn new(env: &'a dyn KernelEnv, laws: &'a NatPrelude, universes: u16, ctx: &'a [k::Expr]) -> Self {
-        Self { env, laws, universes, ctx, fuel: k::Fuel::new(GAS), pred_kind: Default::default(), found: vec![] }
+        Self { env, laws, universes, ctx, fuel: k::Fuel::new(GAS), pred_kind: Default::default(), irrel_masks: Default::default(), found: vec![] }
     }
 
     pub fn relation(&mut self, t: &k::Expr) -> k::Result<k::Expr> {
@@ -940,17 +945,17 @@ impl<'a> Atoms<'a> {
         let head = t.spine().0;
         self.found.iter().position(|(r, _)| {
             if !expr_eq_dag(r.spine().0, head) { return false }
-            let mut fuel = k::Fuel::new(SHORT);
+            let mut fuel = k::Fuel::new(4_000);
             let mut saw_squash = false;
-            match def_eq_dag(self.env, r, t, &mut fuel, &mut saw_squash) {
+            match def_eq_dag(self.env, r, t, &mut fuel, &mut saw_squash, false, Some(&mut *self.irrel_masks.borrow_mut())) {
                 Ok(true) => return true,
                 Ok(false) if !saw_squash => return false,
-                Err(k::Error::Fuel | k::Error::Depth) if !saw_squash => return false,
+                Err(k::Error::Fuel | k::Error::Depth) => return false,
                 _ => {}
             }
             let scope = super::tactics::needed_scope(self.ctx, &[r, t]);
             let close = |x: &k::Expr| scope.iter().rev().fold(x.clone(), |b, a| k::Node::Lam(a.clone(), b).expr());
-            self.env.def_eq(self.universes, &close(r), &close(t), 100_000) == Ok(true)
+            self.env.def_eq(self.universes, &close(r), &close(t), SHORT) == Ok(true)
         })
     }
 

@@ -1,0 +1,338 @@
+// Unified IR syntax for linear resources, dynamic token splitting, parent-child lifetimes,
+// multi-pin steadiness, and sum/container packing.
+//
+// Designed as a clean sibling IR pass beside `Places::Short` (`lib/native/owning/`):
+// `Places::Short` proves memory-place address validity and aliasing (`Apart`, `Turn`);
+// this module proves exact linear conservation, split/merge parent-child ordering, and
+// multi-pin steadiness across branches, loops, multi-way calls, and `?` early exits.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::data::list::list;
+import std::num::nat;
+import std::num::nat::{ Nat::eq_bool };
+
+namespace Native::Resource {
+    // An owner or register that a split child or pin guard can depend on.
+    inductive Origin {
+        // Register `r` (caller parameters occupy `0 .. params.len() - 1`).
+        reg(r: ℕ),
+        // Routine-local stack owner `j` (`0 .. locals - 1`), popped on routine exit.
+        local(j: ℕ),
+        // Opaque caller-owned provenance for a `ParamMode::forward` or `ParamMode::unpin` parameter `p`.
+        // Prevents a callee from consuming/merging a forwarded resource while still allowing
+        // moves, borrows, and returning it via `ReturnMode::forwarded(p)`.
+        forwarded(p: ℕ),
+    }
+
+    fn eq_bool_val(a, b: Bool) → Bool {
+        match a {
+            true => b,
+            false => ! b,
+        }
+    }
+
+    fn eq_origin(a, b: Origin) → Bool {
+        match a {
+            reg(r) => match b {
+                reg(s) => Nat::eq_bool(r, s),
+                _ => false,
+            },
+            local(i) => match b {
+                local(j) => Nat::eq_bool(i, j),
+                _ => false,
+            },
+            forwarded(i) => match b {
+                forwarded(j) => Nat::eq_bool(i, j),
+                _ => false,
+            },
+        }
+    }
+
+    fn origin_is_local(o: Origin) → Option<ℕ> {
+        match o {
+            local(j) => Some(j),
+            _ => None,
+        }
+    }
+
+    // Resource obligation shape carried by a live linear register.
+    //
+    // - Standalone linear handle: `deps = []`, `pins = []`
+    // - Split child from parent `p`: `deps = [p]`, `pins = []`
+    // - Pin guard locking target `t`: `deps = [t]`, `pins = [t]`
+    // - Packed container (`Pair`, `Option<Handle>`, `Option<PinGuard>`): union of children's `deps`/`pins`.
+    struct Obligation {
+        tag: ℕ,
+        deps: List<Origin>,
+        pins: List<Origin>,
+    }
+
+    fn Obligation::standalone(tag: ℕ) → Obligation { Obligation::mk(tag, [], []) }
+
+    fn Obligation::split_of(tag: ℕ, parent: Origin) → Obligation { Obligation::mk(tag, [parent], []) }
+
+    fn Obligation::pin_of(tag: ℕ, target: Origin) → Obligation { Obligation::mk(tag, [target], [target]) }
+
+    // Abstract state of a register slot.
+    inductive Slot {
+        // Plain (non-linear / Copy) value, or already consumed.
+        plain,
+        // Borrowed parameter (`&` when `reads = true`, `&mut` when `reads = false`).
+        // Caller retains ownership; callee cannot consume it. If `steady = true`, callee
+        // promised not to relocate/move/swap it.
+        borrowed(tag: ℕ, reads: Bool, steady: Bool),
+        // Owned linear obligation that MUST be consumed, merged, unpinned, packed, or returned.
+        linear(ob: Obligation),
+    }
+
+    // How a routine parameter is passed in a call signature.
+    inductive ParamMode {
+        plain,
+        borrow(tag: ℕ, reads: Bool, steady: Bool),
+        // Consumes a standalone linear value (`deps = []`, `pins = []`).
+        consume(tag: ℕ),
+        // Consumes a split child whose sole dependency is parameter `parent_param` (`pins = []`),
+        // merging it back into `parent_param`.
+        merge_into(parent_param, tag: ℕ),
+        // Consumes a pin guard (whose `pins` is non-empty and equals `deps`), releasing its pin lock.
+        unpin(tag: ℕ),
+        // Consumes a linear obligation of `tag` and forwards it (preserving `deps`/`pins`)
+        // to a matching `ReturnMode::forwarded(param_idx)` in the exit signature.
+        forward(tag: ℕ),
+    }
+
+    // What each returned register carries on a routine exit way.
+    inductive ReturnMode {
+        plain,
+        // Newly minted standalone linear handle.
+        fresh(tag: ℕ),
+        // Newly split child handle depending on caller parameter `parent_param`.
+        split_from(parent_param, tag: ℕ),
+        // Newly minted pin guard locking caller parameter `target_param` steady.
+        pin_of(target_param, tag: ℕ),
+        // Forwarded obligation originally passed in parameter `param_idx`.
+        forwarded(param_idx: ℕ),
+    }
+
+    // One exit way of a routine (e.g. way 0 = `Ok`, way 1 = `Err` for `?`).
+    struct WaySpec {
+        returns: List<ReturnMode>,
+    }
+
+    struct Signature {
+        params: List<ParamMode>,
+        ways: List<WaySpec>,
+    }
+
+    // Unpack target specification for a single unpacked field/arm binding.
+    struct UnpackDst {
+        reg: ℕ,
+        ob: Obligation,
+    }
+
+    // Single resource-IR operation.
+    inductive Op {
+        // Pure scalar computation writing a non-linear value to `dst`.
+        plain(dst: ℕ),
+        // Move a live linear obligation from `src` to `dst` (`src` becomes `plain`).
+        move_(dst, src: ℕ),
+        // Mint a fresh standalone linear resource into `dst`.
+        mint(dst, tag: ℕ),
+        // Use a live resource or local owner. If `steady = false` (move/swap/realloc/free),
+        // requires `target` not to be read-only, not steady-borrowed, and not currently pinned.
+        use_(target: Origin, steady: Bool),
+        // Dynamically split a child linear resource out of live `parent` into `dst`.
+        split(dst: ℕ, parent: Origin, tag: ℕ),
+        // Consume live split child `child` and merge it back into live `parent`.
+        merge(parent: Origin, child: ℕ),
+        // Mint a linear pin guard in `dst` locking `target` steady until unpinned.
+        pin(dst: ℕ, target: Origin, tag: ℕ),
+        // Consume live pin guard `guard`, releasing its pin lock.
+        unpin(guard: ℕ),
+        // Consume a standalone live linear resource (`deps = []`, `pins = []`).
+        consume(src: ℕ),
+        // Consume distinct live linear registers `srcs` into one composite linear register `dst`,
+        // inheriting the union of their `deps` and `pins` plus any conservative `extra_deps`/`extra_pins`
+        // (needed e.g. for `None` at type `Option<PinGuard(x)>` so both arms of `if` agree).
+        pack(dst: ℕ, srcs: List<ℕ>, tag: ℕ, extra_deps: List<Origin>, extra_pins: List<Origin>),
+        // Consume composite linear register `src` into distinct registers `dsts`
+        // (e.g. struct destructuring or matching `Some(h)` / `None` arms of `Option<Handle>`).
+        unpack(src: ℕ, dsts: List<UnpackDst>),
+    }
+
+    // Call target and arguments.
+    struct Call {
+        routine: ℕ,
+        args: List<Origin>,
+    }
+
+    // Structured control flow matching `Places::Code` and `Native::Code`:
+    // - `leave(l)` jumps to enclosing block `l`.
+    // - `exit(way, ret_regs)` exits the current routine via exit way `way` returning `ret_regs`.
+    // - `call(c, dsts)` invokes a 1-way routine and continues.
+    // - `call2(c, ok_dsts, ok, err_dsts, err)` invokes a 2-way routine (`Ok` / `Err`, e.g. `open` + `?`).
+    inductive Code {
+        skip,
+        op(o: Op),
+        seq(first, then: Code),
+        branch(yes, no: Code),
+        block(body: Code),
+        leave(l: ℕ),
+        repeat(body: Code),
+        exit(way: ℕ, ret_regs: List<ℕ>),
+        call(c: Call, dsts: List<ℕ>),
+        call2(c: Call, ok_dsts: List<ℕ>, ok: Code, err_dsts: List<ℕ>, err: Code),
+    }
+
+    struct Routine {
+        sig: Signature,
+        locals: ℕ,
+        // Upper bound on register numbers used in `body` (keeps finite conservation folds exact).
+        reg_bound: ℕ,
+        body: Code,
+    }
+
+    // ## Origin list / set helpers (order-insensitive membership)
+
+    fn has_origin(xs: List<Origin>, o: Origin) → Bool {
+        match xs {
+            [] => false,
+            [x, .._] with (ih) => eq_origin(x, o) || ih,
+        }
+    }
+
+    fn has_nat(xs: List<ℕ>, n: ℕ) → Bool {
+        match xs {
+            [] => false,
+            [x, .._] with (ih) => Nat::eq_bool(x, n) || ih,
+        }
+    }
+
+    fn subset_origins(xs, ys: List<Origin>) → Bool {
+        match xs {
+            [] => true,
+            [x, .._] with (ih) => has_origin(ys, x) && ih,
+        }
+    }
+
+    fn same_origin_set(xs, ys: List<Origin>) → Bool { subset_origins(xs, ys) && subset_origins(ys, xs) }
+
+    fn eq_obligation(a, b: Obligation) → Bool {
+        Nat::eq_bool(a.tag, b.tag) && same_origin_set(a.deps, b.deps) && same_origin_set(a.pins, b.pins)
+    }
+
+    fn eq_slot(a, b: Slot) → Bool {
+        match a {
+            plain => match b {
+                plain => true,
+                _ => false,
+            },
+            borrowed(t1, r1, s1) => match b {
+                borrowed(t2, r2, s2) => Nat::eq_bool(t1, t2) && eq_bool_val(r1, r2) && eq_bool_val(s1, s2),
+                _ => false,
+            },
+            linear(o1) => match b {
+                linear(o2) => eq_obligation(o1, o2),
+                _ => false,
+            },
+        }
+    }
+
+    fn add_origin(xs: List<Origin>, o: Origin) → List<Origin> {
+        if has_origin(xs, o) { xs } else { [o, ..xs] }
+    }
+
+    fn union_origins(xs, ys: List<Origin>) → List<Origin> {
+        match xs {
+            [] => ys,
+            [x, .._] with (ih) => add_origin(ih, x),
+        }
+    }
+
+    fn no_dup_nats(xs: List<ℕ>) → Bool {
+        match xs {
+            [] => true,
+            [x, ..rest] with (ih) => ! has_nat(rest, x) && ih,
+        }
+    }
+
+    fn first_local_in(xs: List<Origin>) → Option<ℕ> {
+        match xs {
+            [] => None,
+            [x, .._] with (ih) => match x {
+                local(j) => Some(j),
+                _ => ih,
+            },
+        }
+    }
+
+    // ## Basic equality lemmas
+
+    theorem eq_nat_refl(n: ℕ): Nat::eq_bool(n, n) = true {
+        match n {
+            0 => Refl(),
+            _ + 1 with (ih) => ih,
+        }
+    }
+
+    theorem eq_nat_sound(a, b: ℕ): Nat::eq_bool(a, b) = true → a = b {
+        match a generalizing (b) {
+            0 => match b {
+                0 => λ _ => Refl(),
+                _ + 1 => λ h => false_elim(impossible_ft(h)),
+            },
+            a + 1 with (ih) => match b {
+                0 => λ h => false_elim(impossible_ft(h)),
+                b + 1 => λ h => cong_fn(λ k => Succ(k), ih(b, h)),
+            },
+        }
+    }
+
+    theorem eq_origin_refl(o: Origin): eq_origin(o, o) = true {
+        match o {
+            reg(r) => eq_nat_refl(r),
+            local(j) => eq_nat_refl(j),
+            forwarded(p) => eq_nat_refl(p),
+        }
+    }
+
+    theorem eq_origin_sound(a, b: Origin, h: eq_origin(a, b) = true): a = b {
+        match a generalizing (b, h) {
+            reg(r) => match b {
+                reg(s) => cong_fn(λ k => Origin::reg(k), eq_nat_sound(r, s, h)),
+                local(_) => false_elim(impossible_ft(h)),
+                forwarded(_) => false_elim(impossible_ft(h)),
+            },
+            local(i) => match b {
+                reg(_) => false_elim(impossible_ft(h)),
+                local(j) => cong_fn(λ k => Origin::local(k), eq_nat_sound(i, j, h)),
+                forwarded(_) => false_elim(impossible_ft(h)),
+            },
+            forwarded(i) => match b {
+                reg(_) => false_elim(impossible_ft(h)),
+                local(_) => false_elim(impossible_ft(h)),
+                forwarded(j) => cong_fn(λ k => Origin::forwarded(k), eq_nat_sound(i, j, h)),
+            },
+        }
+    }
+
+    theorem eq_bool_val_refl(a: Bool): eq_bool_val(a, a) = true {
+        match a {
+            true => Refl(),
+            false => Refl(),
+        }
+    }
+
+    theorem eq_bool_val_sound(a, b: Bool, h: eq_bool_val(a, b) = true): a = b {
+        match a generalizing (b, h) {
+            true => match b {
+                true => Refl(),
+                false => false_elim(impossible_ft(h)),
+            },
+            false => match b {
+                true => false_elim(impossible_ft(h)),
+                false => Refl(),
+            },
+        }
+    }
+}
