@@ -120,6 +120,13 @@ namespace C::Store::Path::Refuse {
         by c_aligned(h)
     }
 
+    theorem wrap(
+        s: Space, l: Object::Transfer::Layout(s), p: Address,
+        h: l.at(p).to_nat() % 3 = 0,
+    ): l.at(offset(p, 3)).to_nat() % 3 = 0 {
+        by c_aligned(h)
+    }
+
     theorem beyond(
         s: Space, l: Object::Transfer::Layout(s), p: Address,
         h: l.at(p).to_nat() + 32 <= 2^64,
@@ -165,7 +172,8 @@ def exercise(tmp):
             "there is no instance", "a later write may break the pointer",
             "a later write may change the scalar", "source fragments may have changed",
             "a write may break the pointer copy", "misaligned field at offset 12",
-            "cannot infer field alignment from 4", "field exceeds object at offset 25",
+            "cannot infer field alignment from 4", "alignment must be a power of two 3",
+            "field exceeds object at offset 25",
             "Bits::msb(x & x)", "Bits::msb(x & y)", marker="insufficient permission or bytes")
     answers = re.findall(r"theorem (\w+):", WORDS)
     refuses(tmp / "bad_bytes.hthr", WORDS, answers, ".bits.resize(8) == i", ".defined",

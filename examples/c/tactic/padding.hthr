@@ -1,0 +1,65 @@
+// A countdown to the next aligned byte. Computing Nat::padding
+// directly projects out of a pair at every step of long division.
+// Each tick here only inspects its predecessor once.
+import std::num::nat;
+
+namespace C::Store::Padding {
+    fn next(d, g: ℕ) → ℕ {
+        match g {
+            0 => d.pred(),
+            k + 1 => k,
+        }
+    }
+
+    fn bytes(n, d: ℕ) → ℕ {
+        match n {
+            0 => 0,
+            k + 1 with (ih) => next(d, ih),
+        }
+    }
+
+    fn Fits(n, d, g: ℕ) → Sort { g < d ∧ d ∣ (n + g) }
+
+    theorem step(n, d, g: ℕ, pos: 0 < d, h: Fits(n, d, g)): Fits(Succ(n), d, next(d, g)) {
+        have ⟨lt, aligned⟩ := h;
+        match g {
+            0 => {
+                have pred := pred_recover(d, pos);
+                have at: d ∣ n := { rw(plus_zero_right) in aligned; aligned };
+                have eq: Succ(n) + d.pred() = n + d := by omega;
+                have old := dvd_add(d, n, d, pos, at, dvd_refl(d, pos));
+                ⟨by omega, { rw(eq); old }⟩
+            },
+            k + 1 => {
+                have eq: Succ(n) + k = n + Succ(k) := by omega;
+                ⟨by omega, { rw(eq); aligned }⟩
+            },
+        }
+    }
+
+    theorem fits(n, d: ℕ, pos: 0 < d): Fits(n, d, bytes(n, d)) {
+        match n {
+            0 => ⟨pos, dvd_zero(d)⟩,
+            k + 1 with (ih) => step(k, d, bytes(k, d), pos, ih),
+        }
+    }
+
+    theorem exact(n, d: ℕ, pos: 0 < d): bytes(n, d) = Nat::padding(n, d) {
+        have ⟨lt, aligned⟩ := fits(n, d, pos);
+        have lo := round_up_least(n, d, n + bytes(n, d), pos, aligned, le_add_l(n, bytes(n, d)));
+        have hi := le_of_dvd_of_lt_add(n + bytes(n, d), Nat::round_up(n, d), d, pos, aligned, round_up_dvd(n, d, pos),
+            lt_of_lt_of_le(add_above(n, bytes(n, d), d, lt), add_le_mono_r(d, n, Nat::round_up(n, d), le_round_up(n, d))));
+        add_left_cancel(le_antisym(hi, lo))
+    }
+
+    theorem zero(n, d: ℕ, pos: 0 < d): bytes(n, d) = 0 ↔ n % d = 0 {
+        ⟨
+            λ h => {
+                have a := fits(n, d, pos).right;
+                rw(h, plus_zero_right) in a;
+                a
+            },
+            λ h => exact(n, d, pos).trans(padding_of_dvd(n, d, pos, h)),
+        ⟩
+    }
+}

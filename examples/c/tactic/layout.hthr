@@ -2,6 +2,7 @@
 // A bound on a complete object gives the stronger linear result.
 // A congruence can also be used without a no-wrap hypothesis.
 export import self::separate;
+import self::padding;
 export import examples::c::transfer::layout;
 import std::data::bitvec::ring;
 import std::num::nat;
@@ -70,17 +71,26 @@ namespace C::Object::Transfer::Layout({ space: Store::Space }, map: Layout(space
     }
 }
 
+// Discharge the address-space condition by comparing exponents. Expanding
+// the remainder of 2^64 during conversion is costly in the small kernel.
+theorem C::Store::Path::word_divides(m, k, width: ℕ, exact: m = 2^k, fits: k <= width): (2^width) % m = 0 {
+    rw(exact);
+    pow_dvd_pow_of_le(2, k, width, self_succ(1), fits)
+}
+
 theorem c_aligned(
     { space: C::Store::Space }, { map: C::Object::Transfer::Layout(space) }, { p: C::Store::Address }, { n: ℕ },
     base: map.at(p).to_nat() % n = 0,
     { q: C::Store::Address }, { m: ℕ }, inst a: C::Store::Path::At(p, q),
     pos: OrSay(Nat::le_bool(1, m) = true, "need a positive alignment") := by compute,
-    weak: OrSay(n % m = 0, ("cannot infer field alignment from ", n)) := by compute,
-    word: OrSay((2^64) % m = 0, ("alignment must divide the address space ", m)) := by compute,
-    step: OrSay(a.index % m = 0, ("misaligned field at offset ", a.index)) := by compute,
+    weak: OrSay(C::Store::Padding::bytes(n, m) = 0, ("cannot infer field alignment from ", n)) := by compute,
+    power: OrSay((m = 2^m.width().pred()), ("alignment must be a power of two ", m)) := by compute,
+    bound: OrSay(Nat::le_bool(m.width().pred(), 64) = true, ("alignment exceeds the address space ", m)) := by compute,
+    step: OrSay(C::Store::Padding::bytes(a.index, m) = 0, ("misaligned field at offset ", a.index)) := by compute,
 ): map.at(q).to_nat() % m = 0 {
     rw(a.at);
-    map.congruent(p, a.index, n, m, base, le_of_leb(pos), weak, word, step)
+    map.congruent(p, a.index, n, m, base, le_of_leb(pos), C::Store::Padding::zero(n, m, le_of_leb(pos)).mp(weak),
+        C::Store::Path::word_divides(m, m.width().pred(), 64, power, le_of_leb(bound)), C::Store::Padding::zero(a.index, m, le_of_leb(pos)).mp(step))
 }
 
 theorem c_extent(
