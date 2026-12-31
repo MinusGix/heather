@@ -1,0 +1,89 @@
+// Recover a direct assignment to an unsigned member from three
+// expanded intervals. The record containing the declaration and the
+// meaning of uint64_t come from the selected translation unit.
+export import examples::c::field::source;
+import examples::c::source::expressions;
+import std::core::option;
+import std::data::list::equal;
+
+namespace C::Source::Update {
+    inductive Width {
+        uint,
+        wide,
+    }
+
+    fn Width::kind(w: Width) → Field::Kind {
+        match w {
+            uint => Field::Kind::word32(false),
+            wide => Field::Kind::word64(false),
+        }
+    }
+
+    fn Width::spelling(w: Width) → Parser<Text, Text> {
+        match w {
+            uint => symbol(b"unsigned").then(symbol(b"int")),
+            wide => symbol(b"uint64_t"),
+        }
+    }
+
+    inductive Right {
+        argument,
+        literal(n: ℕ),
+    }
+
+    struct Definition {
+        name: Text,
+        record: Text,
+        field: Text,
+        width: Width,
+        rhs: Right,
+    }
+
+    struct Input {
+        declaration: Text,
+        member: Text,
+        body: Text,
+    }
+
+    fn member → Parser<Text, Width × Text> {
+        let width <- Width::uint.spelling().map(λ _ => Width::uint)
+            .or(Width::wide.spelling().map(λ _ => Width::wide));
+        let field <- name([]).before(symbol(b";"));
+        Parser::pure((width, field))
+    }
+
+    fn small(s: Text) → Option<Right> {
+        match integer(s) {
+            Some(Raw::number(32, true, n)) => Some(Right::literal(n)),
+            _ => None,
+        }
+    }
+
+    fn assignment(ty: Text, w: Width, field: Text) → Parser<Text, Definition> {
+        let id <- symbol(b"void").then(name(standard)).before(symbol(b"("));
+        let obj <- symbol(ty).then(symbol(b"*")).then(name(standard));
+        let arg <- symbol(b",").then(w.spelling()).then(name(standard)).optional();
+        let _ <- symbol(b")").then(symbol(b"{")).then(symbol(obj)).then(symbol(b"->"));
+        let _ <- symbol(field).then(symbol(b"="));
+        let value <- match arg {
+            None => Parser::recognize(small, "a nonnegative int literal"),
+            Some(x) => if x == obj || x == ty {
+                Parser::fail("invalid second parameter")
+            } else {
+                symbol(x).map(λ _ => Right::argument)
+            },
+        };
+        let _ <- symbol(b";").then(symbol(b"}"));
+        if id == ty || obj == ty {
+            Parser::fail("expected a distinct record name")
+        } else {
+            Parser::pure(Definition::mk(id, ty, field, w, value))
+        }
+    }
+
+    fn read(src: Input) → Option<Definition> {
+        let ty <- whole_text(Accessor::typedef_name, src.declaration);
+        let field <- whole_text(member, src.member);
+        whole_text(assignment(ty.snd, field.fst, field.snd), src.body)
+    }
+}

@@ -1,0 +1,73 @@
+// Evaluate a single field assignment. A literal is converted to
+// the destination type. An argument has precisely that type already.
+// Neither case reads the old member value.
+export import self::heap;
+export import self::source;
+import std::core::option;
+
+namespace C::Source::Update {
+    fn Width::bytes(w: Width) → ℕ { w.kind().needed() }
+
+    fn Right::Argument(r: Right, w: Width) → Sort {
+        match r {
+            argument => BitVec(8 * w.bytes()),
+            literal(_) => Unit,
+        }
+    }
+
+    fn Right::evaluate(r: Right, w: Width, arg: r.Argument(w)) → BitVec(8 * w.bytes()) {
+        match r generalizing (arg) {
+            argument => arg,
+            literal(n) => BitVec::of_nat(n),
+        }
+    }
+
+    namespace Definition(d: Definition) {
+        fn Argument → Sort { d.rhs.Argument(d.width) }
+
+        fn FieldSlot → Sort { Field::Selection(d.width.kind()) }
+
+        fn value(arg: d.Argument()) → BitVec(8 * d.width.bytes()) { d.rhs.evaluate(d.width, arg) }
+
+        fn store(
+            s: d.FieldSlot(),
+            mem: Store::Pointers::Heap,
+            a: Store::Address,
+            arg: d.Argument(),
+        ) → Store::Pointers::Heap {
+            Store::Pointers::scalar(mem, Store::offset(a, s.offset), d.width.bytes(), d.value(arg))
+        }
+
+        fn Runs(
+            src: Input,
+            s: d.FieldSlot(),
+            space: Store::Space,
+            mem: Store::Pointers::Heap,
+            a: Store::Address,
+            arg: d.Argument(),
+            after: Store::Pointers::Heap,
+        ) → Sort {
+            read(src) = Some(d)
+                ∧ Store::Region(space, a, s.size, true)
+                ∧ after = d.store(s, mem, a, arg)
+        }
+
+        theorem only(
+            src: Input, s: d.FieldSlot(), space: Store::Space, mem: Store::Pointers::Heap, a: Store::Address,
+            arg: d.Argument(),
+            parsed: read(src) = Some(d),
+            writable: Store::Region(space, a, s.size, true),
+            after: Store::Pointers::Heap,
+        ): d.Runs(src, s, space, mem, a, arg, after) ↔ after = d.store(s, mem, a, arg) {
+            ⟨λ h => h.right.right, λ h => ⟨parsed, writable, h⟩⟩
+        }
+
+        theorem member(
+            s: d.FieldSlot(), mem: Store::Pointers::Heap, a: Store::Address, arg: d.Argument(),
+        ): Store::integer(Field::plain(d.store(s, mem, a, arg)), Store::offset(a, s.offset), d.width.bytes())
+            = Some(d.value(arg))
+        {
+            Store::Pointers::read_scalar(mem, Store::offset(a, s.offset), d.width.bytes(), d.value(arg))
+        }
+    }
+}

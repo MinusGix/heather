@@ -1,0 +1,47 @@
+// A subsequent getter has to name the same record and member, with
+// the same type and measured position. The enclosing object may contain
+// other, uninitialized fields or stored pointers.
+export import self::run;
+export import examples::c::field::file;
+import std::core::option;
+import std::word;
+
+namespace C::Source::Update {
+    fn Definition::getter(d: Definition, name: Text) → Field::Definition {
+        let ty := match d.width {
+            uint => b"uint32_t",
+            wide => b"uint64_t",
+        };
+        Field::Definition::mk(name, d.record, d.field, ty, false, true, d.width.kind())
+    }
+
+    theorem contents(
+        w: Width, space: Store::Space, mem: Store::Pointers::Heap, a: Store::Address, value: BitVec(8 * w.bytes()),
+        got: Store::integer(Field::plain(mem), a, w.bytes()) = Some(value),
+    ): w.kind().Result(space, mem, a, Field::Value::unsigned(value.to_nat())) {
+        match w generalizing (value, got) {
+            uint => ⟨value, got, Refl()⟩,
+            wide => ⟨value, got, Refl()⟩,
+        }
+    }
+
+    fn as_unsigned(x: Field::Value) → Option<ℕ> {
+        match x {
+            unsigned(n) => Some(n),
+            _ => None,
+        }
+    }
+
+    theorem observed(
+        { space: Store::Space }, layout: Object::Transfer::Layout(space), w: Width, value: BitVec(8 * w.bytes()),
+        reg: u64,
+        got: w.kind().Matches(layout, Field::Value::unsigned(value.to_nat()), reg),
+    ): narrow(w, reg) = value {
+        have same: Field::Value::unsigned(value.to_nat()) = Field::Value::unsigned(narrow(w, reg).to_nat()) :=
+            match w generalizing (value, got) {
+                uint => got,
+                wide => got,
+            };
+        BitVec::to_nat_inj(Option::some_inj(cong_fn(as_unsigned, same.symm)))
+    }
+}

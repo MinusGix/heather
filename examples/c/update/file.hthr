@@ -1,0 +1,78 @@
+// Tie the decoded member assignment to a checked store at the measured
+// displacement. A store of a literal consumes no second parameter.
+export import self::effect;
+export import examples::c::frame::writes;
+import examples::c::pointer::code;
+import x86::Thread::View::{ View };
+import x86::Thread::Operands;
+import x86::Thread::Image;
+import std::core::option;
+import std::data::list::list;
+import std::word;
+
+namespace C::Source::Update {
+    fn narrow(w: Width, bits: u64) → BitVec(8 * w.bytes()) {
+        match w {
+            uint => Bits::zext(32, bits),
+            wide => bits,
+        }
+    }
+
+    fn select(r: Right, w: Width, bits: u64) → r.Argument(w) {
+        match r {
+            literal(_) => (),
+            argument => narrow(w, bits),
+        }
+    }
+
+    namespace Definition(d: Definition) {
+        fn actual(t: Object::Target, v: View) → d.Argument() {
+            select(d.rhs, d.width, Accessor::second(t, v))
+        }
+
+        fn access(s: d.FieldSlot()) → Object::Frame::Input {
+            Object::Frame::Input::mk(s.offset, d.width.bytes(), [])
+        }
+
+        theorem position(
+            s: d.FieldSlot(), t: Object::Target, v: View, { space: Store::Space },
+            layout: Object::Transfer::Layout(space), a: Store::Address,
+            here: layout.at(a) = t.pointer(v),
+        ): layout.at(Store::offset(a, s.offset)) = d.access(s).block(t, v).start {
+            have at := layout.index(a, s.offset);
+            rw(here) in at;
+            at.trans(Follows::moved_sum(t.pointer(v), bv(s.offset, 64)))
+        }
+    }
+
+    struct Certificate(
+        file: List<Byte>, t: Object::Target, src: Input, d: Definition, s: d.FieldSlot(), values: List<ℕ>, code: Code,
+    ) {
+        parsed: read(src) = Some(d),
+        measured: s.matches(values) = true,
+        store: Object::Frame::Setter(t, file, d.name, d.access(s), λ v => d.value(d.actual(t, v)), code),
+    }
+
+    struct At(
+        d: Definition, s: d.FieldSlot(), space: Store::Space, mem: Store::Pointers::Heap, a: Store::Address,
+        layout: Object::Transfer::Layout(space), v: View, addr: Linear,
+    ) {
+        region: Store::Region(space, a, s.size, true),
+        memory: layout.RepresentsPointers(mem, v.mem),
+        here: layout.at(a) = addr,
+        nonnull: addr ≠ 0,
+        aligned: addr.to_nat() % s.align = 0,
+        extent: addr.to_nat() + s.size <= 2 ^ 64,
+    }
+
+    struct Updated(
+        src: Input, d: Definition, s: d.FieldSlot(), t: Object::Target,
+        space: Store::Space, mem: Store::Pointers::Heap, a: Store::Address, arg: d.Argument(),
+        layout: Object::Transfer::Layout(space), v, w: View,
+    ) {
+        changed: d.access(s).Written(t, v, d.value(arg), w),
+        bytes: layout.RepresentsPointers(d.store(s, mem, a, arg), w.mem),
+        source: (after: Store::Pointers::Heap) → (d.Runs(src, s, space, mem, a, arg, after)
+            ↔ after = d.store(s, mem, a, arg)),
+    }
+}

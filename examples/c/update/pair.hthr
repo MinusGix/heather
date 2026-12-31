@@ -1,0 +1,58 @@
+// A proved setter and getter may come from different object files.
+// Expose the full guarantee of the first call and a rule for calling
+// the second one on its result, even from another translation unit.
+export import self::readback;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Image;
+import x86::Thread::Shows;
+import x86::Thread::Fetch;
+import std::core::option;
+
+namespace C::Source::Update {
+    struct Pair(
+        t: Object::Target, d: Definition, s: d.FieldSlot(),
+        file: List<Byte>, src: Input, measured: List<ℕ>, code: Code,
+        other: List<Byte>, q: Field::Input, observed: List<ℕ>, name: Text,
+    ) {
+        setter: Certificate(file, t, src, d, s, measured, code),
+        getter: Field::Certificate(other, t, q, d.getter(name), s, observed),
+    }
+
+    struct Calls(
+        t: Object::Target, d: Definition, s: d.FieldSlot(), src: Input, q: Field::Input, name: Text,
+        space: Store::Space, mem: Store::Pointers::Heap, a: Store::Address, arg: d.Argument(),
+        layout: Object::Transfer::Layout(space), v: View, text: Linear → Option<Byte>,
+    ) {
+        write: Eventually(d.access(s).lend(t, v, text), Updated(src, d, s, t, space, mem, a, arg, layout, v), v),
+        read: (w: View) → Updated(src, d, s, t, space, mem, a, arg, layout, v, w)
+            → (own: Rights) → Rights::Sound(own) → (next: View) →
+            ((p: Store::Address) → Object::Transfer::Live(space, p) → next.mem(layout.at(p)) = w.mem(layout.at(p)))
+                → t.pointer(next) = t.pointer(v)
+                → Called(own, next)
+                → own.Holds(next.rip, Field::code(d.width.kind().op(), t, s.offset).bytes())
+                → d.width.kind().op().Allows(own, layout.at(Store::offset(a, s.offset)))
+                → Eventually(own, λ r =>
+                    Field::Answer(q, d.getter(name), s, space, d.store(s, mem, a, arg), a, layout,
+                        Field::Value::unsigned(d.value(arg).to_nat()), next, r)
+                        ∧ narrow(d.width, r.gpr.rax) = d.value(arg), next),
+    }
+
+    theorem Pair::calls(
+        { t: Object::Target }, { d: Definition }, { s: d.FieldSlot() }, { file: List<Byte> }, { src: Input },
+        { measured: List<ℕ> }, { code: Code }, { other: List<Byte> }, { q: Field::Input }, { observed: List<ℕ> },
+        { name: Text }, pair: Pair(t, d, s, file, src, measured, code, other, q, observed, name), space: Store::Space,
+        mem: Store::Pointers::Heap, a: Store::Address, arg: d.Argument(), layout: Object::Transfer::Layout(space),
+        v: View,
+        at: At(d, s, space, mem, a, layout, v, t.pointer(v)),
+        given: d.actual(t, v) = arg,
+        text: Linear → Option<Byte>,
+        loaded: pair.setter.store.Loaded(v, text),
+        sound: Rights::Sound(d.access(s).lend(t, v, text)),
+        apart: d.access(s).block(t, v).Apart(v.top()),
+        lands: v.returnTo().to_nat() < 2 ^ 47, up: v.flags.df = false,
+    ): Calls(t, d, s, src, q, name, space, mem, a, arg, layout, v, text) {
+        have ran := pair.setter.set(space, mem, a, arg, layout, v, at, given, text, loaded, sound, apart, lands, up);
+        Calls::mk(ran, λ w h => h.readback(at, name, pair.getter))
+    }
+}

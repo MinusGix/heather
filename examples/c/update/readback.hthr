@@ -1,0 +1,45 @@
+// Each call has its own load, permissions, registers and return
+// address. Between calls the caller preserves live allocations. In
+// particular it may change the return slot and scratch registers.
+export import self::getter;
+import examples::c::store::view;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Image;
+import x86::Thread::Shows;
+import x86::Thread::Fetch;
+import std::core::option;
+
+namespace C::Source::Update {
+    theorem Updated::readback(
+        { src: Input }, { d: Definition }, { s: d.FieldSlot() }, { t: Object::Target }, { space: Store::Space },
+        { mem: Store::Pointers::Heap }, { a: Store::Address }, { arg: d.Argument() },
+        { layout: Object::Transfer::Layout(space) }, { v, w: View },
+        changed: Updated(src, d, s, t, space, mem, a, arg, layout, v, w),
+        at: At(d, s, space, mem, a, layout, v, t.pointer(v)), { file: List<Byte> }, { q: Field::Input },
+        { values: List<ℕ> }, name: Text, getter: Field::Certificate(file, t, q, d.getter(name), s, values), own: Rights,
+        sound: Rights::Sound(own),
+        next: View,
+        stable: (p: Store::Address) → Object::Transfer::Live(space, p) → next.mem(layout.at(p)) = w.mem(layout.at(p)),
+        again: t.pointer(next) = t.pointer(v),
+        call: Called(own, next),
+        loaded: own.Holds(next.rip, Field::code(d.width.kind().op(), t, s.offset).bytes()),
+        reads: d.width.kind().op().Allows(own, layout.at(Store::offset(a, s.offset))),
+    ): Eventually(own, λ r =>
+        Field::Answer(q, d.getter(name), s, space, d.store(s, mem, a, arg), a, layout,
+            Field::Value::unsigned(d.value(arg).to_nat()), next, r)
+            ∧ narrow(d.width, r.gpr.rax) = d.value(arg), next)
+    {
+        let after := d.store(s, mem, a, arg);
+        let value := Field::Value::unsigned(d.value(arg).to_nat());
+        have ready: Field::At(d.width.kind(), s, space, after, a, layout, next, t.pointer(next)) :=
+            Field::At::mk(at.region.readable,
+                λ p ok x h => stable(p, ok).trans(changed.bytes(p, ok, x, h)),
+                at.here.trans(again.symm), { rw(again); at.nonnull }, { rw(again); at.aligned },
+                { rw(again); at.extent });
+        have field := contents(d.width, space, after, Store::offset(a, s.offset), d.value(arg),
+            d.member(s, mem, a, arg));
+        have ran := getter.get(space, after, a, value, layout, own, sound, next, call, loaded, ready, field, reads);
+        Eventually::weaken(ran, λ r h => ⟨h, observed(layout, d.width, d.value(arg), r.gpr.rax, h.right.left)⟩)
+    }
+}

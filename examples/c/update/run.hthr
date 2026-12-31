@@ -1,0 +1,40 @@
+// Execute the checked setter and relate its entire final memory to
+// the source execution. The initial contents of the member are free.
+export import self::file;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Image;
+import x86::Thread::Shows;
+import std::core::option;
+
+namespace C::Source::Update {
+    theorem Certificate::set(
+        { file: List<Byte> }, { t: Object::Target }, { src: Input }, { d: Definition }, { s: d.FieldSlot() },
+        { values: List<ℕ> }, { code: Code }, proof: Certificate(file, t, src, d, s, values, code), space: Store::Space,
+        mem: Store::Pointers::Heap, a: Store::Address, arg: d.Argument(), layout: Object::Transfer::Layout(space),
+        v: View,
+        at: At(d, s, space, mem, a, layout, v, t.pointer(v)),
+        given: d.actual(t, v) = arg,
+        text: Linear → Option<Byte>,
+        loaded: proof.store.Loaded(v, text),
+        sound: Rights::Sound(d.access(s).lend(t, v, text)),
+        apart: d.access(s).block(t, v).Apart(v.top()),
+        lands: v.returnTo().to_nat() < 2 ^ 47, up: v.flags.df = false,
+    ): Eventually(d.access(s).lend(t, v, text), Updated(src, d, s, t, space, mem, a, arg, layout, v), v) {
+        let addr := Store::offset(a, s.offset);
+        have here := d.position(s, t, v, layout, a, at.here);
+        have room: s.offset + d.width.bytes() <= s.size := {
+            have fits := s.fits;
+            have enough := s.enough;
+            rw(Width::bytes);
+            by omega
+        };
+        have writable := at.region.part(s.offset, d.width.bytes(), room);
+        have represented := layout.write_scalar(mem, v.mem, addr, d.width.bytes(), d.value(arg), writable, at.memory);
+        rw(here) in represented;
+        have ran := proof.store.returns(v, text, loaded, sound, apart, lands, up);
+        rw(given) in ran;
+        Eventually::weaken(ran, λ w changed => Updated::mk(changed,
+            { rw(changed.memory); represented }, d.only(src, s, space, mem, a, arg, proof.parsed, at.region)))
+    }
+}
