@@ -29,7 +29,7 @@ def theorem(unit, i):
     return f"Unit{unit['entry']}::Entry{i}::accepted"
 
 
-def function(unit, f, i):
+def preamble(unit, f, i):
     data = Path(unit["expansion"]).read_bytes()
     require(sha256(data) == unit["input_sha256"], "changed scalar input")
     fields = {key: data[slice(*span)] for key, span in f["spans"].items()}
@@ -42,7 +42,6 @@ def function(unit, f, i):
     features = "[Feature::cmov]" if plan["cmov"] else "[]"
     decoder = ("Code::encoded(features, code, Refl())" if plan["cmov"] else
                "Code::right_with([], code, Code::decoded(code, Refl(), λ _ _ => Refl(), λ _ _ => Refl()))")
-    extra = "()" if abi == "sysv" else "⟨Refl(), Refl()⟩"
     f["theorem"] = theorem(unit, i)
     return f"""namespace Entry{i} {{
 {source}
@@ -67,7 +66,12 @@ def function(unit, f, i):
 
     theorem decoded: Code::RightWith(features, code) {{
         {decoder}
-    }}
+    }}"""
+
+
+def function(unit, f, i):
+    extra = "()" if unit["abi"] == "sysv" else "⟨Refl(), Refl()⟩"
+    return f"""{preamble(unit, f, i)}
 
     fn value(v: View) → Source::Scalar::Value {{ definition.evaluate(input.mode, first(abi, v), second(abi, v)) }}
 
@@ -87,7 +91,7 @@ def function(unit, f, i):
 }}"""
 
 
-def part(unit):
+def part(unit, emit=function):
     data = Path(unit["object"]).read_bytes()
     require(sha256(data) == unit["object_sha256"], "object changed before scalar proof")
     abi = unit["abi"]
@@ -96,7 +100,7 @@ def part(unit):
     return "\n\n".join([f"namespace C::Object::Scalar::Unit{unit['entry']} {{",
                         f"    fn abi → Target {{ Target::{abi} }}", bytes_term("object", data),
                         object_tables.directory(target, data), *tables,
-                        *(function(unit, f, i) for i, f in enumerate(unit["functions"])), "}\n"])
+                        *(emit(unit, f, i) for i, f in enumerate(unit["functions"])), "}\n"])
 
 
 def comparison(i, old, new):
