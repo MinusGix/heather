@@ -1,0 +1,73 @@
+// Both the repeated move and a separate call publish the new
+// allocation with the same three stores. Keep their order explicit.
+export import self::copy;
+import x86::Thread::Copy;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import std::tactic::bv_decide;
+
+namespace C::Store::Dynamic::Bank::Machine::Grow {
+    struct Aside(p: Location, r: Range) {
+        first: slot(p.used).Apart(r),
+        next: slot(p.front()).Apart(r),
+        last: slot(p.spare()).Apart(r),
+    }
+
+    fn stores(m: Bytewise, used, front, spare, x, y, n: Linear) → Bytewise {
+        after(after(after(m, spare, x), front, y), used, n)
+    }
+
+    fn publish(p: Location, h: Storage, n: u64, m: Bytewise) → Bytewise {
+        stores(m, p.used, p.front(), p.spare(), h.front.address, h.spare.address, n)
+    }
+
+    fn updated(p: Location, h: Storage, n: u64, m: Bytewise) → Bytewise {
+        publish(p, h, n, moved(h, n, m))
+    }
+
+    struct Same(p: Location, h: Storage, n: u64, r: Range) {
+        data: Range::mk(h.spare.address, length(h, n)).Apart(r),
+        slots: Aside(p, r),
+    }
+
+    theorem away(
+        p: Location, h: Storage, n: u64, m: Bytewise, r: Range,
+        sep: Aside(p, r),
+    ): publish(p, h, n, m).Agree(m, r) {
+        let b := after(m, p.spare(), h.front.address);
+        let c := after(b, p.front(), h.spare.address);
+        λ a here => c.write_elsewhere(8, p.used, n, r, sep.first, a, here).trans(
+            b.write_elsewhere(8, p.front(), h.spare.address, r, sep.next, a, here)
+        ).trans(
+            m.write_elsewhere(8, p.spare(), h.front.address, r, sep.last, a, here)
+        )
+    }
+
+    theorem unchanged(
+        p: Location, h: Storage, n: u64, m: Bytewise, r: Range,
+        sep: Same(p, h, n, r),
+    ): updated(p, h, n, m).Agree(m, r) {
+        let step := away(p, h, n, moved(h, n, m), r, sep.slots);
+        λ a here => step(a, here).trans(
+            m.copy_outside(h.spare.address, h.front.address, length(h, n), a, λ x => sep.data(a, x, here))
+        )
+    }
+
+    theorem word_after(m: Bytewise, a, n: Linear): word(after(m, a, n), a) = n {
+        m.word_written(64, 8, a, n, Refl(), le_of_leb(Refl()))
+    }
+
+    theorem words(p: Location, h: Storage, n: u64, m: Bytewise):
+        word(publish(p, h, n, m), p.used) = n
+            ∧ word(publish(p, h, n, m), p.front()) = h.spare.address
+            ∧ word(publish(p, h, n, m), p.spare()) = h.front.address
+    {
+        let b := after(m, p.spare(), h.front.address);
+        let c := after(b, p.front(), h.spare.address);
+        have far: slot(p.front()).Apart(slot(p.spare())) := Range::apart(_, _, by bv_decide, by bv_decide);
+        ⟨word_after(c, p.used, n), kept(c, p.used, n, p.front(), p.before).trans(word_after(b, p.front(), h.spare.address)),
+            kept(c, p.used, n, p.spare(), p.last).trans(kept(b, p.front(), h.spare.address, p.spare(), far)).trans(
+                word_after(m, p.spare(), h.front.address)
+            )⟩
+    }
+}

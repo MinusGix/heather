@@ -1,0 +1,63 @@
+// Observable consequences for the caller. These hold even for bytes
+// whose bit pattern the source model leaves unspecified. Permission
+// to examine a byte in C still depends on its lifetime and type.
+export import self::machine;
+import x86::Thread::View::{ View };
+import x86::Thread::Copy;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import std::num::nat;
+import std::core::bool;
+
+namespace C::Store::Dynamic::Bank::Machine::Grow {
+    theorem below(h: Storage, n: u64, i: ℕ, old: i < h.used.to_nat(), new: i < n.to_nat()): i < length(h, n) {
+        rw(length, Body::transfer_size);
+        if small: n.to_nat() < h.used.to_nat() { new } else { old }
+    }
+
+    theorem copied_byte(
+        p: Location, h: Storage, n: u64, m: Bytewise, i: ℕ,
+        free: Aside(p, bytes(h.spare)),
+        limit: i < length(h, n),
+        room: i < 256,
+    ): updated(p, h, n, m)(h.spare.address + bv(i, 64)) = m(h.front.address + bv(i, 64)) {
+        let a := h.front.address;
+        let b := h.spare.address;
+        let k := length(h, n);
+        have done := m.copy_inside(b, a, k, b + bv(i, 64), Range::at(b, k, i, limit));
+        rw(seen) in done;
+        have kept := away(p, h, n, moved(h, n, m), bytes(h.spare), free);
+        kept(b + bv(i, 64), Range::at(b, 256, i, room)).trans(done)
+    }
+
+    namespace Completed({ own: Rights }, { p: Location }, { h: Storage }, { s: Thread }, { id: ℕ }, { v, w: View },
+        c: Completed(own, p, h, s, id, v, w)) {
+        theorem prefix(
+            { q: Banks::Grow::Image }, { bias: Linear }, { old: u64 },
+            g: Entry(q, bias, own, v, p, h, s, id, old),
+            ok: v.gpr.rsi.to_nat() <= 256,
+            i: ℕ,
+            before: i < old.to_nat(),
+            after: i < v.gpr.rsi.to_nat(),
+        ): w.mem(h.spare.address + bv(i, 64)) = v.mem(h.front.address + bv(i, 64)) {
+            have was: i < h.used.to_nat() := { rw(-g.pool.recent(id, old, g.live).right); before };
+            have yes: fits(v.gpr.rsi) = true :=
+                Compare::up_to64(v.gpr.rsi, bv(256, 64)).trans(leb_true(ok));
+            rw(c.effect, physical, yes);
+            copied_byte(p, h, v.gpr.rsi, v.mem, i, g.ready.room.last,
+                below(h, v.gpr.rsi, i, was, after), lt_of_lt_of_le(after, ok))
+        }
+
+        theorem refused(high: 256 < v.gpr.rsi.to_nat()): w.mem = v.mem ∧ w.gpr.rax = 0 {
+            have bad: (256: u64).unsigned_lt_bit(v.gpr.rsi) = true := leb_true(high);
+            have no: fits(v.gpr.rsi) = false := { rw(guard, bad); Refl() };
+            have other := concrete(h, id, v.gpr.rsi,
+                { have nz: 0 < v.gpr.rsi.to_nat() := by omega; leb_true(nz) });
+            have result := Option::some_inj(c.result.body.symm.trans(other));
+            have value := c.result.result;
+            rw(no) in result;
+            rw(result) in value;
+            ⟨{ rw(c.effect, physical, no); Refl() }, value⟩
+        }
+    }
+}

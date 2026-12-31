@@ -1213,6 +1213,19 @@ The [source proof](pool/verified.hthr) includes resizing and the
 two failure policies. See [the allocator study](../../docs/surveys/c-libuv-pool.md)
 for the entry conditions and scope of the execution tests.
 
+To check the returned bytes of a live, positive resize, reuse the
+two Linux clients linked to the GCC allocator. This verifies the
+original inputs and replays their proofs before reading the linked
+`uv__realloc` and `bank_realloc` instructions.
+
+```sh
+python3 examples/c/grow.py target/pool-linux --out target/grow --controls
+```
+
+The new `grow.hthr` contains a `checked` theorem and a constructive
+`client` per wrapper. [The result](grow/exercise.hthr) covers
+every positive request, including failure above capacity.
+
 ### Compare enum clients
 
 For the smallest experiment run the first command without `--build`

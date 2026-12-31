@@ -1,0 +1,60 @@
+// Relate the call to an actual execution. A separate frame theorem
+// makes the installed pointer and the stack word available for reuse.
+export import self::certificate;
+import x86::Base::Lts;
+import x86::Base::Table;
+import x86::Config::Config;
+import x86::Isa;
+import x86::Machine::Machine;
+import x86::Machine::Processor;
+import x86::Thread::Assumptions;
+import x86::Thread::Inside;
+import x86::Thread::Shows;
+import x86::Thread::Theorem;
+import x86::Thread::Theorem::{ Arrives };
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+
+namespace C::Store::Dynamic::Bank::Machine::Grow {
+    namespace Completed({ own: Rights }, { p: Location }, { h: Storage }, { s: Thread }, { id: ℕ }, { v, w: View },
+        c: Completed(own, p, h, s, id, v, w)) {
+        theorem outside(r: Range, clear: Clear(p, h, r), pos: positive(v.gpr.rsi) = true): w.mem.Agree(v.mem, r) {
+            rw(c.effect, physical);
+            match b: fits(v.gpr.rsi) {
+                true => unchanged(p, h, v.gpr.rsi, v.mem, r, clear.fit(v.gpr.rsi, accepted(v.gpr.rsi, pos, b))),
+                false => λ _ _ => Refl(),
+            }
+        }
+
+        theorem installed(
+            { q: Banks::Grow::Image }, { bias: Linear }, { old: u64 },
+            g: Entry(q, bias, own, v, p, h, s, id, old),
+        ): word(w.mem, q.slot(bias)) = q.handler(bias) ∧ word(w.mem, v.gpr.rsp) = v.returnTo() {
+            have kept := c.outside(slot(q.slot(bias)), g.slot, g.size);
+            have stack := c.outside(v.top(), g.stack, g.size);
+            ⟨Bytewise::same_word(w.mem, v.mem, 64, 8, q.slot(bias), kept).trans(g.installed),
+                Bytewise::same_word(w.mem, v.mem, 64, 8, v.gpr.rsp, stack)⟩
+        }
+    }
+
+    namespace Certificate({ lib: Resize::Library::Texts }, { src: Source::Text }, { f: Banks::Grow::Plan },
+        { r: Banks::Grow::Route }, { q: Banks::Grow::Image }, c: Certificate(lib, src, f, r, q)) {
+        theorem on_machine(
+            { n: ℕ }, { cfg: Config(n) }, { all: Rights }, { trace: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) },
+            { calm: Undisturbed(_, Isa::x86Isa, cfg, all, trace) }, { t: ℕ }, { v: View },
+            start: Stands(n, cfg, all, trace, calm, t, v),
+            { bias: Linear }, { own: Rights }, { p: Location }, { h: Storage }, { s: Thread }, { id: ℕ }, { old: u64 },
+            g: Entry(q, bias, own, v, p, h, s, id, old),
+            sub: Rights::Within(own, all),
+            sound: Rights::Sound(own),
+        ): Arrives(n, cfg, all, trace, calm, Eventually::Keeping(own, v.mem, Completed(own, p, h, s, id, v)), t) {
+            let post := Completed(own, p, h, s, id, v);
+            one_thread(cfg, all, trace, calm, Eventually::Keeping(own, v.mem, post), t, start.home, v, start.runs,
+                start.ready, start.shows, Eventually::inside(own := own, all := all, sub, Q := post, v := v,
+                    c.run(g, sound)))
+        }
+    }
+}

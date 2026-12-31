@@ -1,0 +1,96 @@
+// Resolve both the indirect call and the data accesses in a linked
+// image. Use one load bias for code, the dispatch table and storage.
+export import self::outcome;
+export import examples::c::pool::link;
+export import examples::c::object::features;
+import x86::Thread::View::{ View };
+import x86::Thread::Image;
+import x86::Thread::Shows;
+import x86::Thread::Ranges;
+import x86::Thread::Operands;
+import x86::Thread::Pieces;
+import std::data::bitvec::ring;
+
+namespace C::Banks::Grow {
+    struct Image {
+        wrapper: ℕ,
+        allocator: ℕ,
+        callback: ℕ,
+        storage: ℕ,
+        head: List<Byte>,
+        body: List<Byte>,
+    }
+
+    namespace Image(q: Image, bias: Linear) {
+        fn entry → Linear { bias + bv(q.wrapper, 64) }
+
+        fn slot → Linear { bias + bv(q.allocator, 64) + bv(8, 64) }
+
+        fn handler → Linear { bias + bv(q.callback, 64) }
+
+        fn used → Linear { bias + bv(q.storage, 64) }
+    }
+
+    struct Wrapper(r: Route, q: Image) {
+        bytes: r.prefix().bytes() = q.head,
+        decoded: Code::RightWith([], r.prefix()),
+        slot: r.slot(bv(q.wrapper, 64)) = bv(q.allocator, 64) + bv(8, 64),
+    }
+
+    struct Linked(f: Plan, q: Image) {
+        bytes: f.gcc().bytes() = q.body,
+        decoded: Code::RightWith([Feature::cmov], f.gcc()),
+        load_size: f.first(bv(q.callback, 64)) = bv(q.storage, 64),
+        load_out: f.next(bv(q.callback, 64)) = bv(q.storage, 64) + bv(16, 64),
+        spare: f.spare(bv(q.callback, 64)) = bv(q.storage, 64) + bv(16, 64),
+        front: f.front(bv(q.callback, 64)) = bv(q.storage, 64) + bv(8, 64),
+        used: f.used(bv(q.callback, 64)) = bv(q.storage, 64),
+    }
+
+    namespace Wrapper({ r: Route }, { q: Image }, ok: Wrapper(r, q)) {
+        theorem address(bias: Linear): r.slot(q.entry(bias)) = q.slot(bias) {
+            rw(Route::slot, Image::entry, shifted, Image::slot, BitVec::add_assoc(bias));
+            cong_fn(λ x => bias + x, ok.slot)
+        }
+
+        theorem code(
+            bias: Linear, own: Rights,
+            sound: Rights::Sound(own),
+            held: own.Holds(q.entry(bias), q.head),
+        ): Program(own, q.entry(bias), r.prefix()) {
+            CPU::basic(own, sound, q.entry(bias), r.prefix(), ok.decoded, { rw(ok.bytes); held })
+        }
+    }
+
+    namespace Linked({ f: Plan }, { q: Image }, ok: Linked(f, q)) {
+        theorem locations(
+            bias: Linear, p: Store::Dynamic::Bank::Machine::Location,
+            at: p.used = q.used(bias),
+        ): Store::Dynamic::Bank::Machine::Grow::Locations(f, q.handler(bias), p) {
+            let more := λ (x: Linear) => bias + x;
+            have first: p.front() = bias + (bv(q.storage, 64) + bv(8, 64)) := {
+                rw(Store::Dynamic::Bank::Machine::Location::front, at, Image::used, BitVec::add_assoc(bias));
+                Refl()
+            };
+            have last: p.spare() = bias + (bv(q.storage, 64) + bv(16, 64)) := {
+                rw(Store::Dynamic::Bank::Machine::Location::spare, at, Image::used, BitVec::add_assoc(bias));
+                Refl()
+            };
+            ⟨{ rw(Plan::first, Image::handler, shifted, at); cong_fn(more, ok.load_size) },
+                { rw(Plan::next, Image::handler, shifted, last); cong_fn(more, ok.load_out) },
+                { rw(Plan::spare, Image::handler, shifted, last); cong_fn(more, ok.spare) },
+                { rw(Plan::front, Image::handler, shifted, first); cong_fn(more, ok.front) },
+                { rw(Plan::used, Image::handler, shifted, at); cong_fn(more, ok.used) }⟩
+        }
+
+        theorem code(
+            bias: Linear, own: Rights,
+            sound: Rights::Sound(own), cmov: CPU::Supports([Feature::cmov], own),
+            held: own.Holds(q.handler(bias), q.body),
+        ): Program(own, q.handler(bias), f.gcc()) {
+            have right := CPU::also_right([Feature::cmov], own, cmov, f.gcc(), ok.decoded);
+            have placed: own.Holds(q.handler(bias), f.gcc().bytes() ++ []) := { rw(append_nil, ok.bytes); held };
+            Program::mk(sound, right, Code::placed_in(own, q.handler(bias), f.gcc(), [], placed))
+        }
+    }
+}

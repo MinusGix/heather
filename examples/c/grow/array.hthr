@@ -1,0 +1,62 @@
+// A nonempty initialized client. Take the current array contents
+// directly from the invocation's memory, for any legal old length.
+export import self::bytes;
+export import examples::c::pool::instance;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import std::num::nat;
+import std::core::option;
+import std::tactic::ground;
+
+namespace C::Store::Dynamic::Bank::Machine::Example::ResizeCall {
+    fn data(m: Bytewise, i: ℕ) → Pointers::Cell {
+        Pointers::Cell::byte(m(bv(left, 64) + bv(i, 64)))
+    }
+
+    fn banks(m: Bytewise, old: u64) → Storage {
+        Storage::mk(old, Region::mk(bv(left, 64), data(m)), region(right))
+    }
+
+    fn thread(m: Bytewise, old: u64) → Thread {
+        Thread::mk(initial_pool.allocate(old, data(m)), m.word(32, 4, bv(error, 64)), [])
+    }
+
+    theorem first(m: Bytewise, old: u64, encode: Pointer → u64): content(encode, banks(m, old).front, m) {
+        λ _ _ _ eq => Option::some_inj(eq)
+    }
+
+    theorem live(m: Bytewise, old: u64): thread(m, old).pool.Owns(0, old) {
+        initial_pool.created(old, data(m))
+    }
+
+    theorem present(m: Bytewise, old: u64, ok: invalid(old) = false): Represents(thread(m, old).pool, banks(m, old)) {
+        let s := thread(m, old).pool;
+        have live0 := live(m, old);
+        have one: (id: ℕ) → (n: u64) → s.Owns(id, n) → id = 0 ∧ n = old := λ id n owns =>
+            unique(initial_pool, old, data(m), origin.idle(Refl()), id, n, owns);
+        have active: occupied_by_pool(s) = busy(old) := {
+            have given := eligible(s, base(0), ⟨Refl(), old, live0⟩);
+            have nonzero := Bool::or_false_parts(old.eq_bit(0), (256: u64).unsigned_lt_bit(old), ok).left;
+            rw(busy, nonzero);
+            given
+        };
+        ⟨
+            initial_pool.allocate_bounded(old, data(m), origin.bounded),
+            origin.separate,
+            active,
+            Inr(ok),
+            λ id n own => {
+                have only := one(id, n, own);
+                ⟨{ rw(only.left); Refl() }, only.right⟩
+            },
+            λ id n own => {
+                have only := one(id, n, own);
+                rw(only.left, only.right);
+                λ i inside _ => {
+                    have value: s.cells((0, i)) = data(m, i) := Condition::taken(inside);
+                    value.symm
+                }
+            },
+        ⟩
+    }
+}

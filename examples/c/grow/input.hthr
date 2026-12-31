@@ -1,0 +1,80 @@
+// Contract at the provider's two-argument System V entry. The old
+// pointer and the request are nonzero. The oversized case is included.
+export import self::minimum;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Copy;
+import std::core::bool;
+
+namespace C::Store::Dynamic::Bank::Machine::Grow {
+    struct Input(own: Rights, p: Location, h: Storage, e: u32, v: View) {
+        call: Called(own, v),
+        ready: Ready(own, p, h, e, v.mem),
+        top: Clear(p, h, v.top()),
+        from: v.gpr.rdi = h.front.address,
+        live: h.front.address ≠ 0,
+        pos: positive(v.gpr.rsi) = true,
+    }
+
+    struct Locations(f: Banks::Grow::Plan, pc: Linear, p: Location) {
+        size: f.first(pc) = p.used,
+        out: f.next(pc) = p.spare(),
+        spare: f.spare(pc) = p.spare(),
+        front: f.front(pc) = p.front(),
+        used: f.used(pc) = p.used,
+    }
+
+    // The concrete effect of the selected memory operands.
+    fn destination(f: Banks::Grow::Plan, v: View) → Linear { word(v.mem, f.next(v.rip)) }
+
+    fn amount(f: Banks::Grow::Plan, v: View) → ℕ {
+        choose(v.gpr.rsi, word(v.mem, f.first(v.rip))).to_nat()
+    }
+
+    fn raw(f: Banks::Grow::Plan, v: View) → Bytewise {
+        let dst := destination(f, v);
+        let tmp := v.mem.copy(dst, v.gpr.rdi, amount(f, v));
+        stores(tmp, f.used(v.rip), f.front(v.rip), f.spare(v.rip), v.gpr.rdi, dst, v.gpr.rsi)
+    }
+
+    struct Transfer(f: Banks::Grow::Plan, own: Rights, v: View, p: Location, h: Storage) {
+        source: own.Reads(Range::mk(v.gpr.rdi, amount(f, v))),
+        target: own.Writes(Range::mk(destination(f, v), amount(f, v))),
+        apart: Range::mk(v.gpr.rdi, amount(f, v)).Apart(Range::mk(destination(f, v), amount(f, v))),
+        effect: raw(f, v) = updated(p, h, v.gpr.rsi, v.mem),
+        ret: word(raw(f, v), v.gpr.rsp) = v.returnTo(),
+    }
+
+    namespace Input({ own: Rights }, { p: Location }, { h: Storage }, { e: u32 }, { v: View },
+        g: Input(own, p, h, e, v)) {
+        theorem address(f: Banks::Grow::Plan, loc: Locations(f, v.rip, p)): destination(f, v) = h.spare.address {
+            rw(destination, loc.out);
+            g.ready.data.spare
+        }
+
+        theorem transfer(
+            f: Banks::Grow::Plan,
+            loc: Locations(f, v.rip, p), yes: fits(v.gpr.rsi) = true,
+        ): Transfer(f, own, v, p, h) {
+            let n := v.gpr.rsi;
+            have ok := accepted(n, g.pos, yes);
+            have dst := g.address(f, loc);
+            have size: amount(f, v) = length(h, n) := { rw(amount, loc.size, g.ready.data.used); count(h, n, ok) };
+            have effect: raw(f, v) = updated(p, h, n, v.mem) := {
+                rw(raw, dst, size, g.from, loc.used, loc.front, loc.spare);
+                Refl()
+            };
+            have le := Body::limit(h, n, ok);
+            have a := prefix(h.front.address, length(h, n), le);
+            have b := prefix(h.spare.address, length(h, n), le);
+            have stack := unchanged(p, h, n, v.mem, v.top(), g.top.fit(n, ok));
+            ⟨{ rw(g.from, size); λ x at => Inr(g.ready.data.one.writes(x, a(x, at))) },
+                { rw(dst, size); λ x at => g.ready.data.two.writes(x, b(x, at)) },
+                { rw(g.from, dst, size); λ x i j => g.ready.room.apart(x, a(x, i), b(x, j)) },
+                effect,
+                { rw(effect); Bytewise::same_word(_, _, 64, 8, v.gpr.rsp, stack) }⟩
+        }
+    }
+}

@@ -1,0 +1,75 @@
+// Permissions that survive the swap. A later call can rotate back
+// while preserving the rest of the caller's memory.
+export import self::slots;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import std::num::nat;
+
+namespace C::Store::Dynamic::Bank::Machine::Grow {
+    struct Clear(p: Location, h: Storage, r: Range) {
+        slots: Aside(p, r),
+        front: bytes(h.front).Apart(r),
+        spare: bytes(h.spare).Apart(r),
+    }
+
+    namespace Clear({ p: Location }, { h: Storage }, { r: Range }, clear: Clear(p, h, r)) {
+        theorem fit(n: u64, ok: invalid(n) = false): Same(p, h, n, r) {
+            let sub := prefix(h.spare.address, length(h, n), Body::limit(h, n, ok));
+            ⟨λ a at => clear.spare(a, sub(a, at)), clear.slots⟩
+        }
+
+        theorem swap(n: u64): Clear(p, h.copy(n), r) { ⟨clear.slots, clear.spare, clear.front⟩ }
+    }
+
+    struct Room(own: Rights, p: Location, h: Storage) {
+        front: own.Writes(slot(p.front())),
+        spare: own.Writes(slot(p.spare())),
+        first: Aside(p, bytes(h.front)),
+        last: Aside(p, bytes(h.spare)),
+        apart: bytes(h.front).Apart(bytes(h.spare)),
+        error: Clear(p, h, p.errno()),
+    }
+
+    struct Ready(own: Rights, p: Location, h: Storage, e: u32, m: Bytewise) {
+        room: Room(own, p, h),
+        data: Resident(own, p, h, e, m),
+    }
+
+    theorem holds(
+        f: Pointer → u64, b: Region, before, out: Bytewise,
+        same: out.Agree(before, bytes(b)),
+        present: content(f, b, before),
+    ): content(f, b, out) {
+        λ i at x eq => same(_, Range::at(b.address, 256, i, at)).trans(present(i, at, x, eq))
+    }
+
+    namespace Room({ own: Rights }, { p: Location }, { h: Storage }, r: Room(own, p, h)) {
+        theorem swap(n: u64): Room(own, p, h.copy(n)) {
+            ⟨r.front, r.spare, r.last, r.first, Range::swap(_, _, r.apart), r.error.swap(n)⟩
+        }
+
+        theorem keeps(n: u64, ok: invalid(n) = false): Same(p, h, n, bytes(h.front)) {
+            let sub := prefix(h.spare.address, length(h, n), Body::limit(h, n, ok));
+            ⟨λ a at other => r.apart(a, other, sub(a, at)), r.first⟩
+        }
+    }
+
+    namespace Ready({ own: Rights }, { p: Location }, { h: Storage }, { e: u32 }, { m: Bytewise },
+        ready: Ready(own, p, h, e, m)) {
+        theorem rotate(n: u64, ok: invalid(n) = false): Ready(own, p, h.copy(n), e, updated(p, h, n, m)) {
+            let a := ready.data;
+            let b := ready.room;
+            let out := updated(p, h, n, m);
+            let tmp := moved(h, n, m);
+            have fields := words(p, h, n, tmp);
+            have one := holds(p.encode, h.copy(n).front, tmp, out, away(p, h, n, tmp, bytes(h.spare), b.last),
+                copied(p.encode, h, m, n, a.one.present, a.two.present));
+            have two := holds(p.encode, h.front, m, out,
+                unchanged(p, h, n, m, bytes(h.front), b.keeps(n, ok)), a.one.present);
+            have error := unchanged(p, h, n, m, p.errno(), b.error.fit(n, ok));
+            ⟨b.swap(n), ⟨a.writes, a.read, fields.left, fields.right.left, fields.right.right,
+                ⟨a.two.writes, a.two.apart, one⟩, ⟨a.one.writes, a.one.apart, two⟩, a.separate,
+                Bytewise::same_word(out, m, 32, 4, p.error, error).trans(a.error)⟩⟩
+        }
+    }
+}

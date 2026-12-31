@@ -2643,6 +2643,10 @@ For an example spanning several rows of this list, see the
 [bounded allocator](c-libuv-pool.md). It supplies the implementation
 required by an indirect-call contract in libuv. The proof covers the
 return to C and a storage invariant that can serve another call.
+On Linux the [live resize proof](c-libuv-pool.md#returning-the-old-bytes-to-a-real-caller)
+follows both compiled wrappers through a copy, a change of ownership
+and three writes to the allocator's bookkeeping. It can also establish
+that an oversized request left the input intact.
 
 ## What was checked, and what is still trusted
 

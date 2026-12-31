@@ -1,0 +1,78 @@
+// Follow the non-null, positive entry in bank_realloc. The small
+// request goes through REP MOVSB and the three stores. The larger
+// request returns zero without touching the pool.
+export import self::input;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import x86::Thread::Copy;
+import x86::Thread::Compare;
+import x86::Thread::Pieces;
+import x86::Thread::Steps::{ Eventually };
+import std::core::bool;
+import std::tactic::bv_decide;
+
+namespace C::Store::Dynamic::Bank::Machine::Grow {
+    struct Back(v, w: View) {
+        returned: HasReturned(v, w),
+        vectors: w.vec = v.vec,
+    }
+
+    struct End(v: View, p: Location, h: Storage, w: View) {
+        back: Back(v, w),
+        effect: (fits(v.gpr.rsi) = false ∧ w.gpr.rax = 0 ∧ w.mem = v.mem)
+            ∨ (fits(v.gpr.rsi) = true
+                ∧ w.gpr.rax = h.spare.address
+                ∧ w.mem = updated(p, h, v.gpr.rsi, v.mem)),
+    }
+
+    theorem yes(x: u64, live: x ≠ 0): ! Resize::Machine::tested(x) = true {
+        by bv_decide
+    }
+
+    theorem leads(
+        f: Banks::Grow::Plan, own: Rights, v: View, p: Location, h: Storage, e: u32,
+        g: Input(own, p, h, e, v),
+        loc: Locations(f, v.rip, p),
+    ): Program::Leads(own, v.rip, f.gcc(), [], End(v, p, h), 0, v) {
+        let n := v.gpr.rsi;
+        let ret := Rights::reading(v.gpr.rsp, 8, g.call.readable);
+        have size: own.Reads(slot(f.first(v.rip))) := { rw(loc.size); λ x at => Inr(g.ready.data.writes(x, at)) };
+        have load: own.Reads(slot(f.next(v.rip))) := { rw(loc.out); λ x at => Inr(g.ready.room.spare(x, at)) };
+        have spare: own.Writes(slot(f.spare(v.rip))) := { rw(loc.spare); g.ready.room.spare };
+        have front: own.Writes(slot(f.front(v.rip))) := { rw(loc.front); g.ready.room.front };
+        have used: own.Writes(slot(f.used(v.rip))) := { rw(loc.used); g.ready.data.writes };
+        have up: (! v.flags.df) = true := cong_fn(λ (b: Bool) => ! b, g.call.up);
+        have ptr: ! Resize::Machine::tested(v.gpr.rdi) = true := { rw(g.from); yes(_, g.live) };
+        have pos: ! Resize::Machine::tested(n) = true := Resize::Machine::meaning(n).symm.trans(g.pos);
+        λ _ => (
+            λ _ => (
+                λ _ => (
+                    λ ok => {
+                        have t := g.transfer(f, loc, ok);
+                        let b := destination(f, v);
+                        let k := amount(f, v);
+                        have lands: word(raw(f, v), v.gpr.rsp).to_nat() < 2 ^ 47 := { rw(t.ret); g.call.lands };
+                        (Rights::reading(f.first(v.rip), 8, size),
+                            (Rights::reading(f.next(v.rip), 8, load),
+                                (up, (Rights::writing(b, k, t.target), (Rights::reading(v.gpr.rdi, k, t.source),
+                                    (Range::both_far(v.gpr.rdi, b, k, t.apart),
+                                        (Rights::writing(f.spare(v.rip), 8, spare),
+                                            (Rights::writing(f.front(v.rip), 8, front),
+                                                (Rights::writing(f.used(v.rip), 8, used),
+                                                    (ret, (lands, End::mk(
+                                                        Back::mk(HasReturned::mk(t.ret, Refl(), Refl(), Refl(), g.call.up), Refl()),
+                                                        Inr(⟨ok, g.address(f, loc), t.effect⟩),
+                                                    ))))))))))))
+                    },
+                    λ no => (ret, (g.call.lands, End::mk(
+                        Back::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.call.up), Refl()),
+                        Inl(⟨no, Bits::cleared(v.gpr.rax), Refl()⟩),
+                    ))),
+                ),
+                λ bad => impossible_tf(pos.symm.trans(bad)),
+            ),
+            λ bad => impossible_tf(ptr.symm.trans(bad)),
+        )
+    }
+}

@@ -1,0 +1,82 @@
+// Reuse the same initial state for an inline copy and a separately
+// linked copy. The list of additional parts holds the latter's code.
+export import self::array;
+import x86::Thread::Image;
+import x86::Thread::Arith;
+import x86::Thread::Start::{ Stack::has };
+import x86::Thread::Pieces;
+import x86::Thread::Fetch;
+import x86::Thread::Shows;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+import std::core::bool;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Store::Dynamic::Bank::Machine::Example::ResizeCall {
+    fn at(q: Banks::Grow::Image, encode: Pointer → u64) → Location {
+        Location::mk(bv(q.storage, 64), bv(error, 64), encode)
+    }
+
+    fn provider(q: Banks::Grow::Image) → Part { Part::mk(q.callback, Use::run, q.body) }
+
+    fn wrapper(q: Banks::Grow::Image) → Part { Part::mk(q.wrapper, Use::run, q.head) }
+
+    fn base_slot(q: Banks::Grow::Image) → Linear { bv(q.allocator, 64) + 8 }
+
+    fn parts(q: Banks::Grow::Image) → List<Part> {
+        [wrapper(q), raw(q.allocator + 8, 8), raw(q.storage, 8), raw(q.storage + 8, 8),
+            raw(q.storage + 16, 8), raw(left, 256), raw(right, 256), raw(error, 4)]
+    }
+
+    fn map(q: Banks::Grow::Image, more: List<Part>) → Image {
+        Image::mk(q.wrapper, [provider(q), ..(more ++ parts(q))])
+    }
+
+    fn own(q: Banks::Grow::Image, more: List<Part>) → Rights { map(q, more).rights(stack, [Feature::cmov]) }
+
+    fn init(q: Banks::Grow::Image, old: u64) → Words {
+        let u := bv(q.storage, 64);
+        [(u, old), (u + 8, bv(left, 64)), (u + 16, bv(right, 64)), (base_slot(q), bv(q.callback, 64)), (sp, back)]
+    }
+
+    fn load(q: Banks::Grow::Image, more: List<Part>, m: Bytewise, old: u64) → Bytewise {
+        let prepare := λ (a: Linear) => match map(q, more).at(a) {
+            Some((Use::run, b)) => b,
+            _ => m(a),
+        };
+        write(prepare, init(q, old))
+    }
+
+    fn begin(q: Banks::Grow::Image, more: List<Part>, seed: View, old, n: u64) → View {
+        seed with {
+            rip = bv(q.wrapper, 64),
+            gpr = seed.gpr with { rdi = bv(left, 64), rsi = n, rsp = sp },
+            flags = seed.flags with { df = false },
+            mem = load(q, more, seed.mem, old),
+        }
+    }
+
+    fn away(a, b: Linear, k: ℕ) → Bool {
+        disjoint(a, b, k) && disjoint(a + 8, b, k) && disjoint(a + 16, b, k)
+    }
+
+    theorem aside(p: Location, b: Linear, k: ℕ, ok: away(p.used, b, k) = true): Grow::Aside(p, Range::mk(b, k)) {
+        have t := Bool::and_true_split(ok);
+        have f := Bool::and_true_split(t.left);
+        ⟨apart(_, _, _, f.left), apart(_, _, _, f.right), apart(_, _, _, t.right)⟩
+    }
+
+    struct Layout(q: Banks::Grow::Image, more: List<Part>) {
+        order: map(q, more).ordered(),
+        below: map(q, more).ends_by(stack.low),
+        words: ordered(init(q, 0)) = true,
+        table: away(bv(q.storage, 64), base_slot(q), 8) = true,
+        table_left: disjoint(base_slot(q), bv(left, 64), 256) = true,
+        table_right: disjoint(base_slot(q), bv(right, 64), 256) = true,
+        top: away(bv(q.storage, 64), sp, 8) = true,
+        front: away(bv(q.storage, 64), bv(left, 64), 256) = true,
+        spare: away(bv(q.storage, 64), bv(right, 64), 256) = true,
+        errno: away(bv(q.storage, 64), bv(error, 64), 4) = true,
+    }
+}

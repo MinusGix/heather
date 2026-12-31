@@ -1,0 +1,39 @@
+// No assumptions about the existence of a suitable image. The
+// certificate for each pair supplies the image and the array.
+export import self::start;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+
+namespace C::Store::Dynamic::Bank::Machine::Example::ResizeCall {
+    struct Tested(lib: Resize::Library::Texts, src: Source::Text, f: Banks::Grow::Plan,
+        r: Banks::Grow::Route, q: Banks::Grow::Image) {
+        certificate: Grow::Certificate(lib, src, f, r, q),
+        placement: Layout(q, []),
+    }
+
+    struct Observed(q: Banks::Grow::Image, f: Pointer → u64, old: u64, v, w: View) {
+        result: Grow::Completed(own(q, []), at(q, f), banks(v.mem, old), thread(v.mem, old), 0, v, w),
+        live: v.gpr.rsi.to_nat() <= 256 → (i: ℕ) → i < old.to_nat()
+            → i < v.gpr.rsi.to_nat()
+            → w.mem(bv(right, 64) + bv(i, 64)) = v.mem(bv(left, 64) + bv(i, 64)),
+        failure: 256 < v.gpr.rsi.to_nat() → w.mem = v.mem ∧ w.gpr.rax = 0,
+    }
+
+    namespace Tested({ lib: Resize::Library::Texts }, { src: Source::Text }, { f: Banks::Grow::Plan },
+        { r: Banks::Grow::Route }, { q: Banks::Grow::Image }, c: Tested(lib, src, f, r, q)) {
+        theorem exercise(
+            seed: View, encode: Pointer → u64, old, n: u64,
+            active: invalid(old) = false, pos: positive(n) = true,
+        ): Eventually(own(q, []), Observed(q, encode, old, begin(q, [], seed, old, n)), begin(q, [], seed, old, n)) {
+            let v := begin(q, [], seed, old, n);
+            have start := c.placement.entry(seed, encode, old, n, active, pos);
+            have ran := c.certificate.run(start, c.placement.sound);
+            Eventually::weaken(own := own(q, []),
+                P := Grow::Completed(own(q, []), at(q, encode), banks(v.mem, old), thread(v.mem, old), 0, v),
+                Q := Observed(q, encode, old, v), v := v, ran, λ _ done =>
+                Observed::mk(done, done.prefix(start), done.refused))
+        }
+    }
+}

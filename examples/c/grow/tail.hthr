@@ -1,0 +1,74 @@
+// Positive requests in uv__realloc take a tail jump via the second
+// installed slot. GCC uses a memory operand. Clang first loads RAX.
+export import self::path;
+import x86::Thread::Asm;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Calls;
+import x86::Thread::Compare;
+import x86::Thread::Act;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+import std::core::bool;
+
+namespace C::Banks::Grow {
+    struct Route {
+        clang: Bool,
+        displacement: ℕ,
+    }
+
+    namespace Route(f: Route) {
+        fn slot(pc: Linear) → Linear { relative(pc, 5, if f.clang { 7 } else { 6 }, f.displacement) }
+
+        fn target(v: View) → Linear { v.mem.word(64, 8, f.slot(v.rip)) }
+
+        fn prefix → Code {
+            let skip := if f.clang { 9 } else { 11 };
+            let r := Gpr::rax;
+            let d := f.displacement;
+            let end := if f.clang {
+                [
+                    asm([0x48, 0x8b, 5, ..digits(d)], Asm::load(Size::b64, r, rip(d))),
+                    asm([0xff, 0xe0], Instr::branch(Branch::jmpIndirect(Tracking::tracked, Size16Up::b64,
+                        RegMem::reg(Reg::low(Size::b64, r))))),
+                ]
+            } else {
+                [asm([0xff, 0x25, ..digits(d)], Resize::Machine::jump(d))]
+            };
+            [asm([0x48, 0x85, 0xf6], test(Gpr::rsi)), asm([0x74, skip], Asm::jcc(Cond::equal, bv(skip, 64))), ..end]
+        }
+    }
+}
+
+namespace C::Store::Dynamic::Bank::Machine::Grow {
+    struct Sent(route: Banks::Grow::Route, v, w: View) {
+        entry: w.rip = route.target(v),
+        regs: w.gpr = v.gpr with { rax = w.gpr.rax },
+        memory: w.mem = v.mem,
+        vectors: w.vec = v.vec,
+        kept: w.kept = v.kept,
+        df: w.flags.df = v.flags.df,
+    }
+
+    theorem forward(
+        f: Banks::Grow::Route, own: Rights, v: View,
+        pos: positive(v.gpr.rsi) = true,
+        can: own.Reads(slot(f.slot(v.rip))),
+        lands: f.target(v).to_nat() < 2 ^ 47,
+    ): Program::Leads(own, v.rip, f.prefix(), [], Sent(f, v), 0, v) {
+        have skip: Resize::Machine::tested(v.gpr.rsi) = false :=
+            Bool::not_true_split(Resize::Machine::meaning(v.gpr.rsi).symm.trans(pos));
+        match f generalizing (can, lands) {
+            mk(c, d) => match c generalizing (can, lands) {
+                false => λ _ => (λ z => impossible_ft(skip.symm.trans(z)), λ _ =>
+                    (Rights::reading(_, 8, can), (lands, Sent::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl())))),
+                true => λ _ => (λ z => impossible_ft(skip.symm.trans(z)), λ _ =>
+                    (Rights::reading(_, 8, can), (lands, Sent::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl())))),
+            },
+        }
+    }
+}

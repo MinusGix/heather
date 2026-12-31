@@ -1,0 +1,88 @@
+// Recover the result of the two parsed C bodies and their shared
+// representation after the machine has returned.
+export import self::join;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import std::core::bool;
+import std::core::option;
+
+namespace C::Store::Dynamic::Bank::Machine::Grow {
+    fn physical(p: Location, h: Storage, n: u64, m: Bytewise) → Bytewise {
+        if fits(n) { updated(p, h, n, m) } else { m }
+    }
+
+    struct Result(own: Rights, p: Location, h: Storage, s: Thread, id: ℕ, n: u64, w: View) {
+        answer: Answer,
+        provider: Output,
+        source: Resize::Library::Linked::change(policy.hooks(), s, base(id), n) = Some(answer),
+        body: Body::code.realloc(h, base(id), n) = Some(provider),
+        state: Mirrors(s, answer, provider),
+        result: w.gpr.rax = provider.value,
+        ready: Ready(own, p, provider.storage, answer.state.error, w.mem),
+    }
+
+    struct Completed(own: Rights, p: Location, h: Storage, s: Thread, id: ℕ, v, w: View) {
+        back: Back(v, w),
+        result: Result(own, p, h, s, id, v.gpr.rsi, w),
+        effect: w.mem = physical(p, h, v.gpr.rsi, v.mem),
+    }
+
+    theorem concrete(h: Storage, id: ℕ, n: u64, pos: positive(n) = true):
+        Body::code.realloc(h, base(id), n) = Some(if fits(n) { granted(h.copy(n)) } else { denied(h) })
+    {
+        match b: fits(n) {
+            true => Body::small(h, (id, 0), n, accepted(n, pos, b)),
+            false => { rw(guard) in b; Body::large_request(h, (id, 0), n, nonzero(n, pos), Bool::not_false_split(b)) },
+        }
+    }
+
+    theorem finish(
+        { q: Resize::Library::Texts }, { text: Source::Text },
+        c: Certified(q, text),
+        { own: Rights }, { p: Location }, { h: Storage }, { s: Thread }, { id: ℕ }, { old: u64 }, { v, w: View },
+        g: Input(own, p, h, s.error, v),
+        r: Represents(s.pool, h),
+        live: s.pool.Owns(id, old),
+        done: End(v, p, h, w),
+    ): Completed(own, p, h, s, id, v, w) {
+        let n := v.gpr.rsi;
+        let t := c.both(s, h, n, r, base(id), ⟨Refl(), old, live⟩);
+        have ran: Body::code.realloc(h, base(id), n) = Some(t.first) := {
+            have called := t.primary;
+            rw(First, g.pos) in called;
+            called
+        };
+        have picked := Option::some_inj(ran.symm.trans(concrete(h, id, n, g.pos)));
+        have exact: w.gpr.rax = t.first.value
+            ∧ w.mem = physical(p, h, n, v.mem)
+            ∧ Ready(own, p, t.first.storage, t.plain.state.error, w.mem) := {
+                rw(picked, physical, t.returned.error);
+                match done.effect {
+                    Inl(no) => { rw(no.left, no.right.right); ⟨no.right.left, Refl(), g.ready⟩ },
+                    Inr(yes) => {
+                        rw(yes.left, yes.right.right);
+                        ⟨yes.right.left, Refl(), g.ready.rotate(n, accepted(n, g.pos, yes.left))⟩
+                    },
+                }
+            };
+        ⟨done.back, ⟨t.plain, t.first, t.wrappers.change, ran, t.returned, exact.left, exact.right.right⟩,
+            exact.right.left⟩
+    }
+
+    namespace Completed({ own: Rights }, { p: Location }, { h: Storage }, { s: Thread }, { id: ℕ }, { v, w: View },
+        c: Completed(own, p, h, s, id, v, w)) {
+        theorem keeps(r: Range, clear: Same(p, h, v.gpr.rsi, r)): w.mem.Agree(v.mem, r) {
+            rw(c.effect, physical);
+            match fits(v.gpr.rsi) {
+                true => unchanged(p, h, v.gpr.rsi, v.mem, r, clear),
+                false => λ _ _ => Refl(),
+            }
+        }
+
+        theorem value: w.gpr.rax = address(c.result.provider.storage, c.result.answer.value) {
+            c.result.result.trans(c.result.state.value)
+        }
+    }
+}

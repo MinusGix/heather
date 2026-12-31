@@ -1,0 +1,70 @@
+// GCC 14, System V, -Os. There are five independent displacements
+// into storage. Check the ones in the stores as well as both loads.
+export import self::rotate;
+import x86::Thread::Asm;
+import x86::Thread::Act;
+import x86::Thread::Image;
+import x86::Thread::View::{ View };
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+
+namespace C::Banks::Grow {
+    struct Plan {
+        load_used: ℕ,
+        load_spare: ℕ,
+        save_spare: ℕ,
+        save_front: ℕ,
+        save_used: ℕ,
+    }
+
+    fn minimum(src, dst: Gpr, test: Cond) → Instr {
+        Instr::move(Move::cmovcc(test, Size16Up::b64, Ndd::inPlace(dst), RegMem::reg(Reg::low(Size::b64, src))))
+    }
+
+    fn test(r: Gpr) → Instr { Asm::test(Size::b64, r, r) }
+
+    namespace Plan(f: Plan) {
+        fn first(pc: Linear) → Linear { relative(pc, 40, 7, f.load_used) }
+
+        fn next(pc: Linear) → Linear { relative(pc, 47, 7, f.load_spare) }
+
+        fn spare(pc: Linear) → Linear { relative(pc, 71, 7, f.save_spare) }
+
+        fn front(pc: Linear) → Linear { relative(pc, 78, 7, f.save_front) }
+
+        fn used(pc: Linear) → Linear { relative(pc, 85, 7, f.save_used) }
+
+        fn gcc → Code {
+            [
+                asm([0x49, 0x89, 0xf8], Asm::mov(Size::b64, Gpr::r8, Gpr::rdi)),
+                asm([0x48, 0x89, 0xf2], Asm::mov(Size::b64, Gpr::rdx, Gpr::rsi)),
+                asm([0x48, 0x85, 0xff], test(Gpr::rdi)),
+                asm([0x75, 5], Asm::jcc(Cond::notEqual, bv(5, 64))),
+                asm([0x48, 0x89, 0xf7], Asm::mov(Size::b64, Gpr::rdi, Gpr::rsi)),
+                asm([0xeb, 0xb9], Asm::jmp(bv(18446744073709551545, 64))),
+                asm([0x48, 0x85, 0xf6], test(Gpr::rsi)),
+                asm([0x75, 7], Asm::jcc(Cond::notEqual, bv(7, 64))),
+                asm([0xe8, 0xd7, 0xff, 0xff, 0xff], Asm::call(bv(18446744073709551575, 64))),
+                asm([0xeb, 9], Asm::jmp(bv(9, 64))),
+                asm([0x48, 0x81, 0xfe, 0, 1, 0, 0], Asm::cmpImm(Size::b64, Gpr::rsi, 256)),
+                asm([0x76, 3], Asm::jcc(Cond::belowOrEqual, bv(3, 64))),
+                clear,
+                back,
+                asm([0x48, 0x8b, 0x0d, ..digits(f.load_used)], Asm::load(Size::b64, Gpr::rcx, rip(f.load_used))),
+                asm([0x48, 0x8b, 0x05, ..digits(f.load_spare)], Asm::load(Size::b64, Gpr::rax, rip(f.load_spare))),
+                asm([0x48, 0x39, 0xce], Asm::cmp(Size::b64, Gpr::rsi, Gpr::rcx)),
+                asm([0x48, 0x89, 0xc7], Asm::mov(Size::b64, Gpr::rdi, Gpr::rax)),
+                asm([0x48, 0x0f, 0x46, 0xce], minimum(Gpr::rsi, Gpr::rcx, Cond::belowOrEqual)),
+                asm([0x4c, 0x89, 0xc6], Asm::mov(Size::b64, Gpr::rsi, Gpr::r8)),
+                asm([0x89, 0xc9], Asm::mov(Size::b32, Gpr::rcx, Gpr::rcx)),
+                asm([0xf3, 0xa4], Asm::repMovs(Size::b8)),
+                asm([0x4c, 0x89, 5, ..digits(f.save_spare)], Asm::store(Size::b64, rip(f.save_spare), Gpr::r8)),
+                asm([0x48, 0x89, 5, ..digits(f.save_front)], Asm::store(Size::b64, rip(f.save_front), Gpr::rax)),
+                asm([0x48, 0x89, 0x15, ..digits(f.save_used)], Asm::store(Size::b64, rip(f.save_used), Gpr::rdx)),
+                back,
+            ]
+        }
+    }
+}

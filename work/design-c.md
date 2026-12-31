@@ -102,11 +102,11 @@ effects.
 ## Resume
 Start with the [example](../examples/c/README.md) and
 [what Heather needs](../docs/surveys/c-source-survey.md#where-heather-needs-work).
-Connect an allocator with storage of its own to the existing
-[callback contract](../examples/c/resize/compose.hthr). Show success
-and failure. Distinguish the wrapper that retains the old buffer
-from the one that frees it. A proof of a full indirect call should
-account for returned ownership, the error slot and caller memory. Keep the [object route](linux-replacement.md)
+The [bounded allocator](../docs/surveys/c-libuv-pool.md) supplies
+the [callback contract](../examples/c/resize/compose.hthr), including
+the two failure policies. A live resize now has a machine proof of
+the returned bytes. Extend the example to two simultaneously live
+allocations with one serving as a caller frame. Keep the [object route](linux-replacement.md)
 available for unsupported sources.
 
 ## Handoff

@@ -1,0 +1,74 @@
+// Replace the intermediate entry state with the original caller's.
+// RAX may hold the indirect jump target on entry to the provider.
+export import self::tail;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Calls;
+import x86::Thread::Rules;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Image;
+import std::core::bool;
+
+namespace C::Store::Dynamic::Bank::Machine::Grow {
+    namespace Sent({ f: Banks::Grow::Route }, { v, w: View }, next: Sent(f, v, w)) {
+        theorem ret: w.returnTo() = v.returnTo() { rw(View::returnTo, next.regs, next.memory); Refl() }
+
+        theorem pass(
+            { own: Rights }, { p: Location }, { h: Storage }, { e: u32 },
+            g: Input(own, p, h, e, v),
+        ): Input(own, p, h, e, w) {
+            have top: w.top() = v.top() := { rw(View::top, next.regs); Refl() };
+            ⟨⟨{ rw(top); g.call.readable }, { rw(next.ret); g.call.lands }, next.df.trans(g.call.up)⟩,
+                { rw(next.memory); g.ready }, { rw(top); g.top }, { rw(next.regs); g.from }, g.live,
+                { rw(next.regs); g.pos }⟩
+        }
+
+        theorem returns({ t: View }, back: Back(w, t)): Back(v, t) {
+            have rsp := back.returned.rsp;
+            have regs := back.returned.saved;
+            rw(next.regs) in rsp;
+            rw(View::saved, next.regs) in regs;
+            ⟨⟨back.returned.rip.trans(next.ret), rsp, regs, back.returned.kept.trans(next.kept), back.returned.up⟩,
+                back.vectors.trans(next.vectors)⟩
+        }
+
+        theorem original({ p: Location }, { h: Storage }, { t: View }, done: End(w, p, h, t)): End(v, p, h, t) {
+            have side := done.effect;
+            rw(next.regs, next.memory) in side;
+            ⟨next.returns(done.back), side⟩
+        }
+    }
+
+    // Reusable for an implementation with a different stack footprint.
+    theorem tail(
+        route: Banks::Grow::Route, own: Rights, v: View,
+        compiled: Program(own, v.rip, route.prefix()),
+        pos: positive(v.gpr.rsi) = true,
+        cell: own.Reads(slot(route.slot(v.rip))),
+        lands: route.target(v).to_nat() < 2 ^ 47,
+    ): Eventually(own, Sent(route, v), v) {
+        Program::run(own := own, base := v.rip, lines := route.prefix(), compiled, [], Sent(route, v), 0, v,
+            Linear::plus_zero(v.rip).symm, forward(route, own, v, pos, cell, lands))
+    }
+
+    theorem both(
+        route: Banks::Grow::Route, f: Banks::Grow::Plan, own: Rights, v: View, p: Location, h: Storage, e: u32,
+        g: Input(own, p, h, e, v),
+        compiled: Program(own, v.rip, route.prefix()),
+        cell: own.Reads(slot(route.slot(v.rip))),
+        provider: Program(own, route.target(v), f.gcc()),
+        loc: Locations(f, route.target(v), p),
+    ): Eventually(own, End(v, p, h), v) {
+        have lands := Program::begins(own := own, base := route.target(v), lines := f.gcc(), provider, ());
+        have ran := tail(route, own, v, compiled, g.pos, cell, lands);
+        Eventually::then(own := own, P := Sent(route, v), Q := End(v, p, h), v := v, ran, λ w sent => {
+            have m: Locations(f, w.rip, p) := { rw(sent.entry); loc };
+            have code: Program(own, w.rip, f.gcc()) := { rw(sent.entry); provider };
+            have step := Program::run(own := own, base := w.rip, lines := f.gcc(), code, [], End(w, p, h), 0, w,
+                Linear::plus_zero(w.rip).symm, leads(f, own, w, p, h, e, sent.pass(g), m));
+            Eventually::weaken(own := own, P := End(w, p, h), Q := End(v, p, h), v := w, step, λ _ done =>
+                sent.original(done))
+        })
+    }
+}

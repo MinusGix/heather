@@ -1,0 +1,72 @@
+// The copy instruction acts on ordinary bytes. Recover cells in the
+// rotated pool, including individual fragments of stored pointers.
+// Unknown source cells place no constraint on what bits were copied.
+export import examples::c::pool::resident;
+import x86::Thread::Copy;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import std::data::bitvec::nat;
+import std::data::bitvec::ring;
+import std::num::nat;
+import std::tactic::ground;
+
+namespace C::Store::Dynamic::Bank::Machine::Grow {
+    fn length(h: Storage, n: u64) → ℕ { Body::transfer_size(h, n).to_nat() }
+
+    fn moved(h: Storage, n: u64, m: Bytewise) → Bytewise {
+        m.copy(h.spare.address, h.front.address, length(h, n))
+    }
+
+    theorem prefix(a: Linear, k: ℕ, fits: k <= 256): Range::mk(a, k).Inside(Range::mk(a, 256)) {
+        λ _ inside => lt_of_lt_of_le(inside, fits)
+    }
+
+    theorem seen(a: Linear, i: ℕ): (a + bv(i, 64)) - a = bv(i, 64) {
+        rw(BitVec::add_comm(a), BitVec::add_sub_cancel);
+        Refl()
+    }
+
+    theorem distance(a: Linear, i, k: ℕ, small: i < 256, past: ¬(i < k)): Range::mk(a, k).Has(a + bv(i, 64)) → Empty {
+        have valid: bv(i, 64).to_nat() = i :=
+            BitVec::to_nat_of_nat(64, i, lt_of_lt_of_le(small, le_of_leb(Refl())));
+        λ inside => { rw(Range::Has, seen, valid) in inside; past(inside) }
+    }
+
+    fn cell(f: Pointer → u64, d: Region, i: ℕ) → Option<u8> {
+        Pointers::project(f, λ a => d.data(a.snd))((0, i))
+    }
+
+    theorem same_cell(
+        f: Pointer → u64, a, b: Region, i: ℕ,
+        same: a.data(i) = b.data(i),
+    ): cell(f, a, i) = cell(f, b, i) {
+        rw(cell, Pointers::project, same);
+        Refl()
+    }
+
+    theorem copied(
+        f: Pointer → u64, h: Storage, m: Bytewise, n: u64, front: content(f, h.front, m),
+        spare: content(f, h.spare, m),
+    ): content(f, h.copy(n).front, moved(h, n, m)) {
+        let a := h.front.address;
+        let b := h.spare.address;
+        let k := length(h, n);
+        λ i small x here => {
+            have eq: h.copy(n).front.data(i) = (if i < k { h.front.data(i) } else { h.spare.data(i) }) := Refl();
+            if at: i < k {
+                have from: h.copy(n).front.data(i) = h.front.data(i) := eq.trans(Condition::taken(at));
+                have source: cell(f, h.front, i) = Some(x) :=
+                    same_cell(f, h.copy(n).front, h.front, i, from).symm.trans(here);
+                have done := m.copy_inside(b, a, k, b + bv(i, 64), Range::at(b, k, i, at));
+                rw(seen) in done;
+                done.trans(front(i, small, x, source))
+            } else {
+                have from: h.copy(n).front.data(i) = h.spare.data(i) := eq.trans(Condition::skipped(at));
+                have old: cell(f, h.spare, i) = Some(x) :=
+                    same_cell(f, h.copy(n).front, h.spare, i, from).symm.trans(here);
+                have done := m.copy_outside(b, a, k, b + bv(i, 64), distance(b, i, k, small, at));
+                done.trans(spare(i, small, x, old))
+            }
+        }
+    }
+}

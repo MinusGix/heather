@@ -1,0 +1,46 @@
+// GCC keeps just the low 32 bits of the selected count. The bound
+// applies to the minimum, before this narrowing. A request of 2^32
+// must reach the rejection path even if its low half is zero.
+export import self::gcc;
+import x86::Thread::Compare;
+import std::core::bool;
+import std::num::nat;
+import std::tactic::bv_decide;
+
+namespace C::Store::Dynamic::Bank::Machine::Grow {
+    fn fits(n: u64) → Bool { Compare::borrow(n, bv(256, 64)) || beq(n - 256, bv(0, 64)) }
+
+    theorem guard(n: u64): fits(n) = ! (256: u64).unsigned_lt_bit(n) { by bv_decide }
+
+    theorem accepted(n: u64, pos: positive(n) = true, yes: fits(n) = true): invalid(n) = false {
+        rw(guard) in yes;
+        Bool::or_false_of(n.eq_bit(0), (256: u64).unsigned_lt_bit(n), nonzero(n, pos), Bool::not_true_split(yes))
+    }
+
+    fn narrow(x: u64) → u64 { Bits::zext(64, Bits::zext(32, x)) }
+
+    fn choose(n, old: u64) → u64 {
+        narrow(if Compare::borrow(n, old) || beq(n - old, bv(0, 64)) { n } else { old })
+    }
+
+    theorem choice(n, old: u64, small: (256: u64).unsigned_lt_bit(n) = false):
+        choose(n, old) = (if n.unsigned_lt_bit(old) { n } else { old })
+    {
+        by bv_decide
+    }
+
+    theorem count(h: Storage, n: u64, ok: invalid(n) = false): choose(n, h.used).to_nat() = length(h, n) {
+        have small := Bool::or_false_parts(n.eq_bit(0), (256: u64).unsigned_lt_bit(n), ok).right;
+        have value := choice(n, h.used, small);
+        rw(value, length, Body::transfer_size);
+        if lt: n.to_nat() < h.used.to_nat() {
+            have bit: n.unsigned_lt_bit(h.used) = true := leb_true(lt);
+            rw(bit);
+            Refl()
+        } else {
+            have bit: n.unsigned_lt_bit(h.used) = false := Bool::eq_false_of_not_true(λ yes => lt(le_of_leb(yes)));
+            rw(bit);
+            Refl()
+        }
+    }
+}

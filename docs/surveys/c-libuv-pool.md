@@ -108,6 +108,43 @@ store by eight bytes. For the last change we also update the proposed
 instruction. The new bytes decode successfully. The equation requiring
 the target to be `used` fails because the instruction writes `front`.
 
+## Returning the old bytes to a real caller
+
+The [resize proof](../../examples/c/grow/certificate.hthr) starts
+inside `uv__realloc` with a live non-null input and any positive
+64-bit request. It uses the two original Linux images linked to the
+GCC allocator. The GCC wrapper jumps through memory. The Clang wrapper
+first loads the function pointer into `rax`. In both images the proof
+follows the [indirect transfer](../../examples/c/grow/tail.hthr)
+through the actual 93-byte callback and back to the original caller.
+
+For a fitting request GCC computes `min(n, used)` with an unsigned
+conditional move. Then it writes the low 32 bits back to `ecx`,
+discarding the high bits. [That step is exact](../../examples/c/grow/minimum.hthr)
+because the full-width size check already succeeded. Heather checks
+the source and destination ranges of `rep movsb` and all three stores
+that publish the new state. No external copy routine is invoked.
+
+The [result](../../examples/c/grow/outcome.hthr) relates the returned
+register, ownership and new storage to the two parsed C bodies. Its
+memory equation gives the exact final bytes, including the metadata.
+Each index below both lengths has the old bit pattern at the new address.
+If the request exceeds 256, the register is zero and **all memory is
+unchanged**. This last conclusion applies to this implementation of
+`uv__realloc`. The release on `uv__reallocf` failure has a different
+effect. [The frame proof](../../examples/c/grow/machine.hthr) recovers
+the installed hook and caller's return word.
+
+For each pair [`Tested::exercise`](../../examples/c/grow/exercise.hthr)
+constructs the call for an arbitrary seed, pointer encoding, old
+length from 1 to 256 and positive request. The initialized input
+can have arbitrary byte values. The [byte guarantee](../../examples/c/grow/bytes.hthr)
+concerns physical memory. Reading an uninitialized or expired C object
+still requires justification. The combined job checked 22,374 declarations
+and replayed 30,428 entries with zero axioms or unfinished proofs.
+[Controls](../../examples/c/grow_checks.py) select the wrong callback,
+load `front` in place of `spare` or claim that `2³² + 1` fits.
+
 ## Independent runs and limits
 
 In each of eight [executables](../../examples/c/pool/client.c) we

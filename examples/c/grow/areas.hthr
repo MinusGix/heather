@@ -1,0 +1,82 @@
+// Derive each permission from membership in the ordered image. All
+// elements of the dynamic parts are writable, including the second
+// pointer word that is only read in an allocation without resizing.
+export import self::mapping;
+import x86::Thread::Image;
+import x86::Thread::Arith;
+import x86::Thread::Start::{ Stack::has };
+import x86::Thread::Pieces;
+import x86::Thread::Fetch;
+import x86::Thread::Shows;
+import x86::Thread::Ranges;
+import std::core::option;
+import std::data::list::list;
+import std::data::bitvec::ring;
+
+namespace C::Store::Dynamic::Bank::Machine::Example::ResizeCall {
+    theorem plus(a, b: ℕ): bv(a + b, 64) = bv(a, 64) + bv(b, 64) { BitVec::of_nat_add(64, a, b) }
+}
+
+namespace C::Store::Dynamic::Bank::Machine::Example::ResizeCall::Layout(
+    { q: Banks::Grow::Image }, { more: List<Part> }, layout: Layout(q, more)
+) {
+    theorem sound: Rights::Sound(own(q, more)) {
+        map(q, more).sound(stack, [Feature::cmov], layout.order, Resize::Machine::Example::low_stack)
+    }
+
+    theorem runs: own(q, more).Holds(bv(q.wrapper, 64), q.head) {
+        map(q, more).runs(stack, [Feature::cmov], layout.order, map(q, more).apart(stack, layout.below),
+            wrapper(q), Inr(mem_append_r(xs := more, ys := parts(q), Inl(Refl()))), Refl())
+    }
+
+    theorem body: own(q, more).Holds(bv(q.callback, 64), q.body) {
+        map(q, more).runs(stack, [Feature::cmov], layout.order, map(q, more).apart(stack, layout.below),
+            provider(q), Inl(Refl()), Refl())
+    }
+
+    theorem write(
+        base, n: ℕ,
+        mem: Mem(raw(base, n), parts(q)),
+        size: raw(base, n).bytes.length() = n,
+    ): own(q, more).Writes(Range::mk(bv(base, 64), n)) {
+        have here: Mem(raw(base, n), map(q, more).parts) := Inr(mem_append_r(xs := more, ys := parts(q), mem));
+        λ a h => {
+            let i := Bits::toNat(a - bv(base, 64));
+            have below: i < raw(base, n).bytes.length() := { rw(size); h };
+            have ⟨b, hit⟩ := Resize::Machine::Example::cell(raw(base, n).bytes, i, below);
+            have value := map(q, more).byte_at(layout.order, raw(base, n), here, i, b, hit);
+            have actual: map(q, more).at(a) = Some((Use::write, b)) := { rw(-Linear::reach(bv(base, 64), a)); value };
+            map(q, more).writes(stack, [Feature::cmov], a, b, actual)
+        }
+    }
+
+    theorem table_read: own(q, more).Reads(slot(base_slot(q))) {
+        have writes := layout.write(q.allocator + 8, 8, Inr(Inl(Refl())), Refl());
+        rw(plus) in writes;
+        λ a h => Inr(writes(a, h))
+    }
+
+    theorem metadata: own(q, more).Writes(slot(bv(q.storage, 64))) {
+        layout.write(q.storage, 8, Inr(Inr(Inl(Refl()))), Refl())
+    }
+
+    theorem front_write: own(q, more).Writes(slot(bv(q.storage, 64) + bv(8, 64))) {
+        have writes := layout.write(q.storage + 8, 8, Inr(Inr(Inr(Inl(Refl())))), Refl());
+        rw(plus) in writes;
+        writes
+    }
+
+    theorem spare_write: own(q, more).Writes(slot(bv(q.storage, 64) + bv(16, 64))) {
+        have writes := layout.write(q.storage + 16, 8, Inr(Inr(Inr(Inr(Inl(Refl()))))), Refl());
+        rw(plus) in writes;
+        writes
+    }
+
+    theorem block: own(q, more).Writes(bytes(storage.front)) {
+        layout.write(left, 256, Inr(Inr(Inr(Inr(Inr(Inl(Refl())))))), Refl())
+    }
+
+    theorem buffer: own(q, more).Writes(bytes(storage.spare)) {
+        layout.write(right, 256, Inr(Inr(Inr(Inr(Inr(Inr(Inl(Refl()))))))), Refl())
+    }
+}

@@ -1,0 +1,74 @@
+// The source inputs, linked bytes and all seven addresses come from
+// the build. The caller supplies its live allocation, installed table,
+// memory permissions and stack. It does not supply a memcpy postcondition.
+export import self::image;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import x86::Thread::Image;
+import x86::Thread::Shows;
+
+namespace C::Store::Dynamic::Bank::Machine::Grow {
+    struct Entry(q: Banks::Grow::Image, bias: Linear, own: Rights, v: View, p: Location,
+        h: Storage, s: Thread, id: ℕ, old: u64) {
+        call: Called(own, v),
+        pc: v.rip = q.entry(bias),
+        first: own.Holds(q.entry(bias), q.head),
+        second: own.Holds(q.handler(bias), q.body),
+        cpu: CPU::Supports([Feature::cmov], own),
+        at: p.used = q.used(bias),
+        reads: own.Reads(slot(q.slot(bias))),
+        installed: word(v.mem, q.slot(bias)) = q.handler(bias),
+        slot: Clear(p, h, slot(q.slot(bias))),
+        stack: Clear(p, h, v.top()),
+        pool: Represents(s.pool, h),
+        ready: Ready(own, p, h, s.error, v.mem),
+        live: s.pool.Owns(id, old),
+        arg: v.gpr.rdi = h.front.address,
+        size: positive(v.gpr.rsi) = true,
+    }
+
+    namespace Entry({ q: Banks::Grow::Image }, { bias: Linear }, { own: Rights }, { v: View }, { p: Location },
+        { h: Storage }, { s: Thread }, { id: ℕ }, { old: u64 }, g: Entry(q, bias, own, v, p, h, s, id, old)) {
+        theorem input: Input(own, p, h, s.error, v) {
+            ⟨g.call, g.ready, g.stack, g.arg, g.pool.separate.p_start, g.size⟩
+        }
+
+        theorem through(
+            { route: Banks::Grow::Route },
+            wrapper: Banks::Grow::Wrapper(route, q),
+        ): route.target(v) = q.handler(bias) {
+            rw(Banks::Grow::Route::target, g.pc, wrapper.address);
+            g.installed
+        }
+    }
+
+    struct Certificate(lib: Resize::Library::Texts, src: Source::Text, f: Banks::Grow::Plan,
+        r: Banks::Grow::Route, q: Banks::Grow::Image) {
+        source: Certified(lib, src),
+        wrapper: Banks::Grow::Wrapper(r, q),
+        binary: Banks::Grow::Linked(f, q),
+    }
+
+    namespace Certificate({ lib: Resize::Library::Texts }, { src: Source::Text }, { f: Banks::Grow::Plan },
+        { r: Banks::Grow::Route }, { q: Banks::Grow::Image }, c: Certificate(lib, src, f, r, q)) {
+        theorem run(
+            { bias: Linear }, { own: Rights }, { v: View }, { p: Location }, { h: Storage }, { s: Thread }, { id: ℕ },
+            { old: u64 },
+            g: Entry(q, bias, own, v, p, h, s, id, old),
+            sound: Rights::Sound(own),
+        ): Eventually(own, Completed(own, p, h, s, id, v), v) {
+            have pc := g.through(c.wrapper);
+            have route: Program(own, v.rip, r.prefix()) := { rw(g.pc); c.wrapper.code(bias, own, sound, g.first) };
+            have read: own.Reads(slot(r.slot(v.rip))) := { rw(g.pc, c.wrapper.address); g.reads };
+            have alloc: Program(own, r.target(v), f.gcc()) :=
+                { rw(pc); c.binary.code(bias, own, sound, g.cpu, g.second) };
+            have loc: Locations(f, r.target(v), p) := { rw(pc); c.binary.locations(bias, p, g.at) };
+            have ran := both(r, f, own, v, p, h, s.error, g.input, route, read, alloc, loc);
+            Eventually::weaken(own := own, P := End(v, p, h), Q := Completed(own, p, h, s, id, v), v := v, ran,
+                λ _ done => finish(c.source, g.input, g.pool, g.live, done))
+        }
+    }
+}

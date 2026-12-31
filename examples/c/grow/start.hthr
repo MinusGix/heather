@@ -1,0 +1,80 @@
+// Initialize all the preconditions at once. Only the slots and the
+// return word are installed. Use the existing array contents as input.
+export import self::areas;
+import x86::Thread::Image;
+import x86::Thread::Start::{ Stack::has };
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import std::data::bitvec::ring;
+
+namespace C::Store::Dynamic::Bank::Machine::Example::ResizeCall {
+    theorem top(q: Banks::Grow::Image, more: List<Part>): own(q, more).Reads(slot(sp)) {
+        λ a h => Inr(map(q, more).stack_writes(stack, [Feature::cmov], a,
+            stack.has(Resize::Machine::Example::low_stack, stack.top(), 8, le_of_leb(Refl()), le_of_leb(Refl()), a, h)))
+    }
+
+    namespace Layout({ q: Banks::Grow::Image }, { more: List<Part> }, g: Layout(q, more)) {
+        theorem seen(m: Bytewise, old: u64): read(load(q, more, m, old), init(q, old)) {
+            rw(load);
+            ready(_, init(q, old), g.words)
+        }
+
+        theorem room(m: Bytewise, old: u64, f: Pointer → u64): Grow::Room(own(q, more), at(q, f), banks(m, old)) {
+            let p := at(q, f);
+            ⟨g.front_write, g.spare_write, aside(p, _, _, g.front), aside(p, _, _, g.spare),
+                Range::apart(_, _, le_of_leb(Refl()), le_of_leb(Refl())),
+                ⟨aside(p, _, _, g.errno), Range::apart(_, _, le_of_leb(Refl()), le_of_leb(Refl())),
+                    Range::apart(_, _, le_of_leb(Refl()), le_of_leb(Refl()))⟩⟩
+        }
+
+        theorem prepared(m: Bytewise, old: u64, f: Pointer → u64):
+            Grow::Ready(own(q, more), at(q, f), banks(load(q, more, m, old), old),
+                thread(load(q, more, m, old), old).error, load(q, more, m, old))
+        {
+            let a := load(q, more, m, old);
+            have r := g.room(a, old, f);
+            have values := g.seen(m, old);
+            ⟨r, ⟨g.metadata, λ x here => Inr(g.front_write(x, here)), values.left, values.right.left,
+                values.right.right.left, ⟨g.block, r.first.first, first(a, old, f)⟩,
+                ⟨g.buffer, r.last.first, uninitialized(right, f, a)⟩, r.error.slots.first, Refl()⟩⟩
+        }
+
+        theorem entry(seed: View, f: Pointer → u64, old, n: u64, ok: invalid(old) = false, pos: positive(n) = true):
+            Grow::Entry(q, 0, own(q, more), begin(q, more, seed, old, n), at(q, f),
+                banks(load(q, more, seed.mem, old), old), thread(load(q, more, seed.mem, old), old), 0, old)
+        {
+            let m := load(q, more, seed.mem, old);
+            let p := at(q, f);
+            have values := g.seen(seed.mem, old);
+            have address := values.right.right.right.left;
+            have ret: word(m, sp) = back := values.right.right.right.right.left;
+            have lands: word(m, sp).to_nat() < 2 ^ 47 := { rw(ret); le_of_leb(Refl()) };
+            have slot_at: q.slot(0) = base_slot(q) := { rw(Banks::Grow::Image::slot, BitVec::zero_add); Refl() };
+            ⟨
+                ⟨top(q, more), lands, Refl()⟩,
+                BitVec::zero_add(bv(q.wrapper, 64)).symm,
+                { rw(Banks::Grow::Image::entry, BitVec::zero_add); g.runs },
+                { rw(Banks::Grow::Image::handler, BitVec::zero_add); g.body },
+                λ _ h => h,
+                BitVec::zero_add(bv(q.storage, 64)).symm,
+                { rw(slot_at); g.table_read },
+                { rw(slot_at, Banks::Grow::Image::handler, BitVec::zero_add); address },
+                {
+                    rw(slot_at);
+                    ⟨aside(p, _, _, g.table), Range::swap(_, _, apart(_, _, _, g.table_left)),
+                        Range::swap(_, _, apart(_, _, _, g.table_right))⟩
+                },
+                ⟨aside(p, _, _, g.top), Range::apart(_, _, le_of_leb(Refl()), le_of_leb(Refl())),
+                    Range::apart(_, _, le_of_leb(Refl()), le_of_leb(Refl()))⟩,
+                present(m, old, ok),
+                g.prepared(seed.mem, old, f),
+                live(m, old),
+                Refl(),
+                pos,
+            ⟩
+        }
+    }
+}
