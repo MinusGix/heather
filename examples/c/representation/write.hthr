@@ -1,0 +1,105 @@
+// A byte that is forwarded can retain the fragment it came from.
+// A newly computed byte carries just a number. This distinction is
+// a parameter of the semantics, independent of the physical encoding.
+export import examples::c::pointer::same_byte;
+import std::core::option;
+import std::tactic::ground;
+
+namespace C::Store {
+    theorem Bulk::in_place<A>(m: Address → A, p: Address, n: ℕ, b: Address): snapshot(m, p, p, n)(b) = m(b) {
+        match locate(p, n, b) {
+            Inl(hit) => {
+                have ⟨i, h, at⟩ := hit;
+                rw(at);
+                copied(m, p, p, n, i, h)
+            },
+            Inr(miss) => untouched(m, p, p, n, b, miss),
+        }
+    }
+}
+
+namespace C::Store::Pointers {
+    fn write_back(mem: Heap, b: Address, x, y: u8, keep: Bool) → Heap {
+        if keep {
+            if x = y { Bulk::snapshot(mem, b, b, 1) } else { scalar(mem, b, 1, y) }
+        } else {
+            scalar(mem, b, 1, y)
+        }
+    }
+
+    struct Effect(encode: Pointer → u64, mem, after: Heap, slot: Address, p: Pointer, keep: Bool) {
+        bytes: Same(project(encode, after), project(encode, mem)),
+        typed: (q: Pointer) → (Holds(after, slot, q) ↔ (keep = true ∧ q = p)),
+        frame: (a: Address) → a.fst ≠ slot.fst → after(a) = mem(a),
+    }
+
+    theorem copied_back(
+        encode: Pointer → u64, mem: Heap, slot: Address, p: Pointer,
+        old: Holds(mem, slot, p),
+        b: Address,
+    ): Effect(encode, mem, Bulk::snapshot(mem, b, b, 1), slot, p, true) {
+        let after := Bulk::snapshot(mem, b, b, 1);
+        have same := Bulk::in_place(mem, b, 1);
+        have got: Holds(after, slot, p) := λ i hi => same(offset(slot, i)).trans(old(i, hi));
+        Effect::mk(λ a => { rw(project, same(a)); Refl() },
+            λ q => ⟨λ h => ⟨Refl(), unique(h, got)⟩, λ h => { rw(h.right); got }⟩,
+            λ a _ => same(a))
+    }
+
+    theorem fresh(
+        encode: Pointer → u64, mem: Heap, slot: Address, p: Pointer, i: ℕ,
+        old: Holds(mem, slot, p),
+        inside: i < 8,
+    ): Effect(encode, mem, replace_byte(encode, mem, slot, p, i), slot, p, false) {
+        Effect::mk(unchanged_bytes(encode, mem, slot, p, i, old, inside),
+            λ q => ⟨λ h => false_elim(no_pointer(encode, mem, slot, p, i, inside, q, h)),
+                λ h => false_elim(impossible_tf(h.left.symm))⟩,
+            λ a other => keeps(mem, offset(slot, i), 1, digit(encode(p).to_nat(), i), a, λ j _ eq =>
+                other(cong_fn(λ (v: Address) => v.fst, eq))))
+    }
+
+    theorem identity_store(
+        encode: Pointer → u64, mem: Heap, slot: Address, p: Pointer, i: ℕ,
+        old: Holds(mem, slot, p),
+        inside: i < 8,
+        x, y: u8,
+        read: project(encode, mem)(offset(slot, i)) = Some(x),
+        same: y = x,
+        keep: Bool,
+    ): Effect(encode, mem, write_back(mem, offset(slot, i), x, y, keep), slot, p, keep) {
+        rw(project, old(i, inside)) in read;
+        have byte: digit(encode(p).to_nat(), i) = x := Option::some_inj(read);
+        rw(same, -byte);
+        match keep {
+            true => {
+                have tx: (if digit(encode(p).to_nat(), i) = digit(encode(p).to_nat(), i) {
+                    Bulk::snapshot(mem, offset(slot, i), offset(slot, i), 1)
+                } else {
+                    replace_byte(encode, mem, slot, p, i)
+                }) = Bulk::snapshot(mem, offset(slot, i), offset(slot, i), 1) :=
+                    Condition::taken(Refl(digit(encode(p).to_nat(), i)));
+                rw(write_back, tx);
+                copied_back(encode, mem, slot, p, old, offset(slot, i))
+            },
+            false => fresh(encode, mem, slot, p, i, old, inside),
+        }
+    }
+
+    namespace Effect(
+        { encode: Pointer → u64 }, { mem, after: Heap }, { slot: Address }, { p: Pointer }, { keep: Bool },
+        e: Effect(encode, mem, after, slot, p, keep),
+    ) {
+        theorem number(old: Holds(mem, slot, p)): little(project(encode, after), slot, 8) = Some(encode(p).to_nat()) {
+            read_digits(project(encode, after), slot, 8, encode(p).to_nat(), BitVec::to_nat_lt_pow(encode(p)),
+                λ i h => e.bytes(offset(slot, i)).trans({ rw(project, old(i, h)); Refl() }))
+        }
+
+        theorem scalar(
+            a: Address, n: ℕ, x: BitVec(8 * n),
+            different: a.fst ≠ slot.fst,
+            h: Scalar(mem, a, n, x),
+        ): Scalar(after, a, n, x) {
+            λ i hi => e.frame(offset(a, i), different).trans(h(i, hi))
+        }
+    }
+}

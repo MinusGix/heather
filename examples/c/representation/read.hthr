@@ -1,0 +1,47 @@
+// Read one complete definition, including the local pointer object,
+// both byte indices, the expression and the final indirection.
+// Expression evaluation, typing and precedence are shared with the
+// two-argument integer reader.
+export import examples::c::scalar::read;
+export import examples::c::strings::header;
+import examples::c::source::bindings;
+import std::core::option;
+import std::data::list::equal;
+
+namespace C::Source::Representation {
+    struct Definition {
+        id: Text,
+        index: ℕ,
+        expr: Scalar::Expr,
+    }
+
+    fn at(s: Text) → Option<ℕ> {
+        match integer(s) {
+            Some(Raw::number(width, signed, n)) => if width == 32 && signed { Some(n) } else { None },
+            _ => None,
+        }
+    }
+
+    fn parse → Parser<Text, Definition> {
+        let id <- symbol(b"int").then(name(standard));
+        let p <- Strings::match_words([b"(", b"int", b"*"]).then(name(standard));
+        let a <- Strings::match_words([b")", b"{", b"unsigned", b"char", b"*"]).then(name(standard));
+        let _ <- Strings::match_words([b"=", b"(", b"unsigned", b"char", b"*", b")", b"&", p, b";"]);
+        let local <- Scalar::binding([]);
+        let i <- Strings::match_words([b"=", a, b"["]).then(Parser::recognize(at, "a byte index"));
+        let j <- Strings::match_words([b"]", b";", a, b"["]).then(Parser::recognize(at, "a byte index"));
+        let _ <- Strings::match_words([b"]", b"=", b"(", b"unsigned", b"char", b")"]);
+        let e <- grouped(Scalar::expression([local]));
+        let _ <- Strings::match_words([b";", b"return", b"*", p, b";", b"}"]);
+        if distinct([id, p, a, local.id]) && i == j {
+            Parser::pure(Definition::mk(id, i, e))
+        } else {
+            Parser::fail("expected fresh names and a single byte position")
+        }
+    }
+
+    fn read(src: Text) → Option<Definition> {
+        <- Option::guard(Scalar::no_decrement(src));
+        whole_text(parse, src)
+    }
+}

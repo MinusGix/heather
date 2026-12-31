@@ -1,0 +1,102 @@
+// An explicit choice at two different steps. Which expressions
+// transmit the byte's fragment? When may a complete representation
+// be resolved to a live object independently of those fragments?
+// Neither question is answered by the optimized instruction stream.
+export import self::write;
+export import self::read;
+export import examples::c::tactic::byte;
+import std::core::option;
+import std::data::bitvec::nat;
+
+namespace C::Store::Pointers {
+    theorem Scalar::unique(
+        { mem: Heap }, { p: Address }, { n: ℕ }, { x, y: BitVec(8 * n) },
+        a: Scalar(mem, p, n, x),
+        b: Scalar(mem, p, n, y),
+    ): x = y {
+        let to := λ (_: Pointer) => (0: u64);
+        have one := read_digits(project(to, mem), p, n, x.to_nat(), BitVec::to_nat_lt_pow(x), Scalar::digits(a, to));
+        have two := read_digits(project(to, mem), p, n, y.to_nat(), BitVec::to_nat_lt_pow(y), Scalar::digits(b, to));
+        BitVec::to_nat_inj(Option::some_inj(one.symm.trans(two)))
+    }
+}
+
+namespace C::Source::Representation {
+    struct Policy {
+        carry: Scalar::Expr → u8 → Bool,
+        recover: Store::Address → Bool,
+    }
+
+    struct World {
+        space: Store::Space,
+        encode: Store::Pointer → u64,
+        int_at: Store::Address → Sort,
+        distinct: (p, q: Store::Address) → Store::Region(space, p, 4, false)
+            → Store::Region(space, q, 4, false)
+            → encode(Some(p)) = encode(Some(q))
+            → p = q,
+    }
+
+    namespace World(w: World) {
+        fn resolves(k: Policy, mem: Store::Pointers::Heap, slot, q: Store::Address) → Sort {
+            Store::Pointers::Holds(mem, slot, Some(q))
+                ∨ (k.recover(q) = true ∧ Store::little(Store::Pointers::project(w.encode, mem), slot, 8) =
+                    Some(w.encode(Some(q)).to_nat()))
+        }
+
+        // Read an int only if both the source type and access are valid.
+        fn returns(k: Policy, mem: Store::Pointers::Heap, slot: Store::Address, y: u32) → Sort {
+            ∃ q: Store::Address, w.resolves(k, mem, slot, q)
+                ∧ w.int_at(q)
+                ∧ Store::Region(w.space, q, 4, false)
+                ∧ Store::Pointers::Scalar(mem, q, 4, y)
+        }
+    }
+
+    struct Argument(w: World, mem: Store::Pointers::Heap, slot, p: Store::Address, x: u32) {
+        local: Store::Region(w.space, slot, 8, true),
+        other: p.fst ≠ slot.fst,
+        typed: w.int_at(p),
+        target: Store::Region(w.space, p, 4, false),
+        initial: Store::Pointers::Scalar(mem, p, 4, x),
+    }
+
+    namespace Argument({ w: World }, { mem: Store::Pointers::Heap }, { slot, p: Store::Address }, { x: u32 },
+        g: Argument(w, mem, slot, p, x))
+        {
+            theorem final_read(
+                k: Policy, after: Store::Pointers::Heap, keep: Bool,
+                old: Store::Pointers::Holds(mem, slot, Some(p)),
+                effect: Store::Pointers::Effect(w.encode, mem, after, slot, Some(p), keep),
+                y: u32,
+            ): w.returns(k, after, slot, y) ↔ ((keep = true ∨ k.recover(p) = true) ∧ y = x) {
+                have stored := effect.scalar(p, 4, x, g.other, g.initial);
+                have raw := effect.number(old);
+                ⟨
+                    λ ans => {
+                        have ⟨q, way, _, live, has⟩ := ans;
+                        have same: (p = q ∧ (keep = true ∨ k.recover(p) = true)) := match way {
+                            Inl(h) => {
+                                have ⟨ok, id⟩ := effect.typed(Some(q)).mp(h);
+                                ⟨Option::some_inj(id.symm), Inl(ok)⟩
+                            },
+                            Inr(bytes) => {
+                                have eq := BitVec::to_nat_inj(Option::some_inj(raw.symm.trans(bytes.right)));
+                                have id := w.distinct(p, q, g.target, live, eq);
+                                ⟨id, Inr({ rw(id); bytes.left })⟩
+                            },
+                        };
+                        rw(-same.left) in has;
+                        ⟨same.right, Store::Pointers::Scalar::unique(has, stored)⟩
+                    },
+                    λ ok => {
+                        have way: w.resolves(k, after, slot, p) := match ok.left {
+                            Inl(h) => Inl(effect.typed(Some(p)).mpr(⟨h, Refl()⟩)),
+                            Inr(h) => Inr(⟨h, raw⟩),
+                        };
+                        ⟨p, way, g.typed, g.target, { rw(ok.right); stored }⟩
+                    },
+                ⟩
+            }
+        }
+}

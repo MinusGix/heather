@@ -1,0 +1,95 @@
+// A stack slot for the address-taken parameter is initialized at
+// entry. The machine is free to eliminate it. The result relates the
+// typed source indirection to the original caller's integer.
+export import self::policy;
+import examples::c::tactic::cells;
+import std::core::option;
+
+namespace C::Source::Representation {
+    fn enter(mem: Store::Pointers::Heap, slot, p: Store::Address) → Store::Pointers::Heap {
+        Store::Pointers::assign(mem, slot, Some(p))
+    }
+
+    namespace Definition(d: Definition) {
+        fn post(k: Policy, mem: Store::Pointers::Heap, slot: Store::Address, b: u8) → Store::Pointers::Heap {
+            Store::Pointers::write_back(mem, Store::offset(slot, d.index), b, Scalar::on_byte(d.expr, b).bits.resize(8),
+                k.carry(d.expr, b))
+        }
+
+        fn body(w: World, k: Policy, mem: Store::Pointers::Heap, slot: Store::Address, y: u32) → Sort {
+            d.index < 8
+                ∧ Store::Region(w.space, slot, 8, true)
+                ∧ (∃ b: u8, Store::Pointers::project(w.encode, mem)(Store::offset(slot, d.index)) = Some(b)
+                    ∧ Scalar::on_byte(d.expr, b).defined = true
+                    ∧ w.returns(k, d.post(k, mem, slot, b), slot, y))
+        }
+
+        fn permitted(w: World, k: Policy, p: Store::Address) → Sort {
+            k.carry(d.expr, Store::digit(w.encode(Some(p)).to_nat(), d.index)) = true ∨ k.recover(p) = true
+        }
+    }
+
+    fn Returns(src: Text, w: World, k: Policy, mem: Store::Pointers::Heap, slot, p: Store::Address, y: u32) → Sort {
+        ∃ d: Definition, read(src) = Some(d) ∧ d.body(w, k, enter(mem, slot, p), slot, y)
+    }
+
+    struct Checked(src: Text, d: Definition) {
+        parsed: read(src) = Some(d),
+        inside: d.index < 8,
+        fixed: Scalar::Identity(d.expr),
+    }
+
+    namespace Argument({ w: World }, { mem: Store::Pointers::Heap }, { slot, p: Store::Address }, { x: u32 },
+        g: Argument(w, mem, slot, p, x))
+        {
+            theorem initialized: Argument(w, enter(mem, slot, p), slot, p, x) {
+                have clean: Store::Separate(p, 4, slot, 8) := Store::Separate::distinct(g.other);
+                have has: Store::Pointers::Scalar(enter(mem, slot, p), p, 4, x) := λ i hi =>
+                    Store::Pointers::frame(mem, slot, Some(p), Store::offset(p, i), clean(i, hi)).trans(g.initial(i, hi));
+                Argument::mk(g.local, g.other, g.typed, g.target, has)
+            }
+
+            theorem value(
+                d: Definition, k: Policy,
+                old: Store::Pointers::Holds(mem, slot, Some(p)), inside: d.index < 8, fixed: Scalar::Identity(d.expr),
+                y: u32,
+            ): d.body(w, k, mem, slot, y) ↔ (d.permitted(w, k, p) ∧ y = x) {
+                let b := Store::digit(w.encode(Some(p)).to_nat(), d.index);
+                have got: Store::Pointers::project(w.encode, mem)(Store::offset(slot, d.index)) = Some(b) :=
+                    { rw(Store::Pointers::project, old(d.index, inside)); Refl() };
+                have stable := fixed(b);
+                have effect := Store::Pointers::identity_store(w.encode, mem, slot, Some(p), d.index, old, inside,
+                    b, Scalar::on_byte(d.expr, b).bits.resize(8), got, stable.same, k.carry(d.expr, b));
+                have result := g.final_read(k, d.post(k, mem, slot, b), k.carry(d.expr, b), old, effect, y);
+                ⟨
+                    λ h => {
+                        have ⟨_, _, v, read, _, ended⟩ := h;
+                        have eq := Option::some_inj(read.symm.trans(got));
+                        rw(eq) in ended;
+                        result.mp(ended)
+                    },
+                    λ ready => ⟨inside, g.local, b, got, stable.safe, result.mpr(ready)⟩,
+                ⟩
+            }
+        }
+
+    theorem Checked::exact(
+        { src: Text }, { d: Definition },
+        c: Checked(src, d),
+        { w: World }, { mem: Store::Pointers::Heap }, { slot, p: Store::Address }, { x: u32 },
+        g: Argument(w, mem, slot, p, x),
+        k: Policy, y: u32,
+    ): Returns(src, w, k, mem, slot, p, y) ↔ (d.permitted(w, k, p) ∧ y = x) {
+        have old: Store::Pointers::Holds(enter(mem, slot, p), slot, Some(p)) := by c_pointer;
+        have step := g.initialized.value(d, k, old, c.inside, c.fixed, y);
+        ⟨
+            λ r => {
+                have ⟨e, h, res⟩ := r;
+                have eq := Option::some_inj(h.symm.trans(c.parsed));
+                rw(eq) in res;
+                step.mp(res)
+            },
+            λ h => ⟨d, c.parsed, step.mpr(h)⟩,
+        ⟩
+    }
+}
