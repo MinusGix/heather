@@ -3940,6 +3940,21 @@
         </emu-alg>
       </emu-clause>
 
+    <emu-clause id="sec-getactivescriptormodule" type="abstract operation">
+      <h1>GetActiveScriptOrModule ( ): a Script Record, a Module Record, or *null*</h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It is used to determine the running script or module, based on the running execution context.</dd>
+      </dl>
+
+      <emu-alg>
+        1. If the execution context stack is empty, return *null*.
+        1. Let _ec_ be the topmost execution context on the execution context stack whose ScriptOrModule component is not *null*.
+        1. If no such execution context exists, return *null*.
+        1. Return _ec_'s ScriptOrModule.
+      </emu-alg>
+    </emu-clause>
+
     <emu-clause id="sec-getthisenvironment" type="abstract operation">
       <h1>GetThisEnvironment ( ): an Environment Record</h1>
       <dl class="header">
@@ -4338,6 +4353,49 @@
         1. If _O_ is not an Object, throw a *TypeError* exception.
         1. If _O_ does not have an _internalSlot_ internal slot, throw a *TypeError* exception.
         1. Return ~unused~.
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-ordinaryfunctioncreate" type="abstract operation" oldids="sec-functionallocate,sec-functioninitialize,sec-functioncreate,sec-generatorfunctioncreate,sec-asyncgeneratorfunctioncreate,sec-async-functions-abstract-operations-async-function-create">
+      <h1>
+        OrdinaryFunctionCreate (
+          _functionPrototype_: an Object,
+          _sourceText_: a sequence of Unicode code points,
+          _ParameterList_: a Parse Node,
+          _Body_: a Parse Node,
+          _thisMode_: ~lexical-this~ or ~non-lexical-this~,
+          _env_: an Environment Record,
+          _privateEnv_: a PrivateEnvironment Record or *null*,
+        ): an ECMAScript function object
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It is used to specify the runtime creation of a new function with a default [[Call]] internal method and no [[Construct]] internal method (although one may be subsequently added by an operation such as MakeConstructor). _sourceText_ is the source text of the syntactic definition of the function to be created.</dd>
+      </dl>
+      <emu-alg>
+        1. Let _internalSlotsList_ be the internal slots listed in <emu-xref href="#table-internal-slots-of-ecmascript-function-objects"></emu-xref>.
+        1. Let _F_ be OrdinaryObjectCreate(_functionPrototype_, _internalSlotsList_).
+        1. Set _F_.[[Call]] to the definition specified in <emu-xref href="#sec-ecmascript-function-objects-call-thisargument-argumentslist"></emu-xref>.
+        1. Set _F_.[[SourceText]] to _sourceText_.
+        1. Set _F_.[[FormalParameters]] to _ParameterList_.
+        1. Set _F_.[[ECMAScriptCode]] to _Body_.
+        1. Let _Strict_ be IsStrict(_Body_).
+        1. Set _F_.[[Strict]] to _Strict_.
+        1. If _thisMode_ is ~lexical-this~, set _F_.[[ThisMode]] to ~lexical~.
+        1. Else if _Strict_ is *true*, set _F_.[[ThisMode]] to ~strict~.
+        1. Else, set _F_.[[ThisMode]] to ~global~.
+        1. Set _F_.[[IsClassConstructor]] to *false*.
+        1. Set _F_.[[Environment]] to _env_.
+        1. Set _F_.[[PrivateEnvironment]] to _privateEnv_.
+        1. Set _F_.[[ScriptOrModule]] to GetActiveScriptOrModule().
+        1. Set _F_.[[Realm]] to the current Realm Record.
+        1. Set _F_.[[HomeObject]] to *undefined*.
+        1. Set _F_.[[Fields]] to a new empty List.
+        1. Set _F_.[[PrivateMethods]] to a new empty List.
+        1. Set _F_.[[ClassFieldInitializerName]] to ~empty~.
+        1. Let _len_ be the ExpectedArgumentCount of _ParameterList_.
+        1. Perform SetFunctionLength(_F_, _len_).
+        1. Return _F_.
       </emu-alg>
     </emu-clause>
 

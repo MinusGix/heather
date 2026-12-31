@@ -22,7 +22,7 @@ from call_sites import calls
 from source import DECLARATIVE_METHODS, DIRECTORY, RAW_WRITE, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses, table as source_table
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "af98761219eed51836b56f601758541b71ae6b91def625db6a491d49647907f5"
+PIN = "6c2810d250e3be9227029cfd79018c5d1819e2a0c4a8969fb87d0e592add8d05"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -179,6 +179,8 @@ TYPES = {
     "either a Property Descriptor or *undefined*": "Descriptor|Undefined",
     "a Property Descriptor or *undefined*": "Descriptor|Undefined",
     "a Property Descriptor": "Descriptor", "a List of ECMAScript language values": "List<Value>",
+    "a Script Record, a Module Record, or *null*": "Script|Module|Null",
+    "~lexical-this~ or ~non-lexical-this~": "ThisKind",
     "a Declarative Environment Record": "DeclarativeEnvironment", "*false*": "Boolean",
     "an Environment Record": "Environment", "an Environment Record or *null*": "Environment|Null",
     "a PrivateEnvironment Record or *null*": "PrivateEnvironment|Null", "an ECMAScript function object": "PlainFunction",

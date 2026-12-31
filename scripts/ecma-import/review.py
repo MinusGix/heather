@@ -43,6 +43,8 @@ import function_emit
 import function_model
 import declarative
 import block_model
+import closure_model
+import closure_schema
 from source import BLOCK_INIT, NEW_DECLARATIVE
 import syntax_families
 import bound_grammar
@@ -282,6 +284,7 @@ import property_access;
 import bindings;
 import declarative;
 import block_instantiation;
+import function_creation;
 import super_access;
 import conversions;
 import numbers;
@@ -523,6 +526,11 @@ import references;"""]
                 print(f"#{annex} replaces #{insertion} under the optional web rule")
                 print(resolved.steps[rule.steps.index(note) + 1])
             rule = resolved
+        if rule.clause in closure_schema.HEADERS:
+            parts.append(closure_model.compare(rule, earlier=digest == ES2025))
+            if rule.layout and rule.layout.optional_home:
+                parts.append("// HomeObject includes undefined in the candidate. Both creation bodies store undefined.")
+            continue
         if rule.clause == BLOCK_INIT:
             renamed = "sec-runtime-semantics-instantiatefunctiondeclaration" in text
             parts.append(block_model.compare(rule, text, old=digest == ES2025, draft=renamed))
@@ -693,7 +701,7 @@ def review(candidate, diff, *, replay=False):
     print("Numeric grammar, whitespace, MV and StringNumericValue agree at the pinned Unicode tables.")
     for line in text.splitlines():
         if line.startswith(("// Correction: ", "// The three safe integer notes ", "// Race predicates ", "// Shared allocation ",
-                            "// Memory rules ", "// BoundNames checked ")):
+                            "// Memory rules ", "// HomeObject includes ", "// BoundNames checked ")):
             print(line[3:])
     path = TARGET / "ecma/review.hthr"
     path.parent.mkdir(parents=True, exist_ok=True)

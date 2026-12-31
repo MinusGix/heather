@@ -263,6 +263,8 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
         if (name == "InitializeInstanceElements"
                 and p["ty"] == "a Builtin Function Object or an E C M A Script Function Object"):
             return "an ECMAScript function object or a built-in function object"
+        if name == "OrdinaryFunctionCreate" and p["ty"] == "a Private Environment Record or *null*":
+            return "a PrivateEnvironment Record or *null*"
         if name == "ResolvePrivateIdentifier" and p["ty"] == "a Private Environment Record":
             return "a PrivateEnvironment Record"
         return p["ty"]
@@ -270,6 +272,8 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
     args = "".join(("optional " if optional is not None and i >= optional else "") + f"_{p['name']}_: {parameter_type(p)}, "
                    for i, p in enumerate(params))
     result = op["retTy"]
+    if name == "OrdinaryFunctionCreate" and result == "an E C M A Script Function Object":
+        result = "an ECMAScript function object"
     if name == "ArrayCreate" and result == "either a normal completion containing an Array or a throw completion":
         result = result.replace("an Array", "an Array exotic object")
     if name == "MakeDataViewWithBufferWitnessRecord" and result == "a Data View With Buffer Witness Record":
@@ -537,6 +541,11 @@ def audit(algorithm, calls, arities):
                       "Number::toString": ("", 2), "BigInt::toString": ("", 2)})
     if algorithm.name == "ToPropertyKey":
         extra.update({"ToPrimitive": ("?", 2), "ToString": ("!", 1)})
+    if algorithm.name == "OrdinaryFunctionCreate":
+        syntax.add("ExpectedArgumentCount")
+        extra.update({"OrdinaryObjectCreate": ("", 2), "IsStrict": ("", 1), "GetActiveScriptOrModule": ("", 0),
+                      "SetFunctionLength": ("", 2)})
+        require(calls.other == {"ExpectedArgumentCount": 1}, "expected one parameter count")
     if algorithm.name == "BlockDeclarationInstantiation":
         syntax.update(("LexicallyScopedDeclarations", "BoundNames", "IsConstantDeclaration",
                        "InstantiateFunctionObject", "InvokeMethodExpression"))

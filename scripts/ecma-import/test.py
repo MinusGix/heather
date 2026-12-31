@@ -27,6 +27,10 @@ import predicate_model
 import predicate_tree
 import receiver_tree
 import declarative
+import closure_model
+import closure_schema
+import closure_tree
+from source import CLOSURES, FUNCTION_TABLE, rows
 import block_model
 import block_tree
 import declarative_tree
@@ -523,7 +527,7 @@ class Web(unittest.TestCase):
 class Import(unittest.TestCase):
     def test_exact_regeneration(self):
         model = generate(read_algorithms(SNAPSHOT), CORRECTIONS)
-        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, BLOCK_CODE, DECLARATIVE, COLLECTIONS, VISITS, CONVERSIONS,
+        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, BLOCK_CODE, CLOSURES, DECLARATIVE, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
                                         CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, TYPED_ARRAY, RAW_BYTES, BUFFER, VIEW_WITNESS, VIEW_GETTERS, VIEW_IO, VIEW_BUILTINS,
@@ -542,7 +546,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 587)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 589)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -617,8 +621,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (601, 2517))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (588, 2458, 105))
+        self.assertEqual((full["blocks"], full["steps"]), (603, 2544))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (590, 2485, 105))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -1240,6 +1244,121 @@ class SourceMap(unittest.TestCase):
         cls.interfaces = contracts.catalog(cls.declarations, cls.rules)
         cls.generated = generate(cls.rules)
         cls.index = source_map.build(SNAPSHOT, cls.declarations, cls.rules, CORRECTIONS, cls.generated, snippets)
+
+    def test_ordinary_function_slots_and_typed_calls(self):
+        active = self.named["GetActiveScriptOrModule"]
+        create = self.named["OrdinaryFunctionCreate"]
+        self.assertEqual(len(active.steps) + len(create.steps), 27)
+        self.assertEqual(destination(active), CLOSURES)
+        self.assertEqual(destination(create), CLOSURES)
+        verify({CLOSURES: self.generated[CLOSURES]})
+        checked = check_rule(create, self.interfaces)
+        found = {site.name: data for _, these in checked.values() for site, data in these}
+        self.assertEqual(len(found), 5)
+        args = found["SetFunctionLength"]["arguments"]
+        self.assertEqual([(x["inferred"], x["expected"], x["refine"]) for x in args],
+                         [("PlainFunction", "Function", False), ("Index", "FunctionLength", False)])
+        self.assertEqual(found["ExpectedArgumentCount"]["receiver"]["text"], "_ParameterList_")
+        for name, result in (("ExpectedArgumentCount", "String"), ("IsStrict", "Index"),
+                             ("OrdinaryObjectCreate", "Value"), ("GetActiveScriptOrModule", "Script")):
+            wrong = replace(self.interfaces[name], result=result)
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                check_rule(create, {**self.interfaces, name: wrong})
+        table = rows(SNAPSHOT, FUNCTION_TABLE, 3)
+        self.assertEqual(len(table), 15)
+        self.assertEqual(create.layout, closure_schema.layout(table))
+        self.assertFalse(create.layout.optional_home)
+        for bad in (table[:-1], [*table, table[0]], [[table[0][0], "a String"], *table[1:]]):
+            with self.assertRaisesRegex(ValueError, "function slot table"):
+                closure_schema.layout(bad)
+        changed = [[k, "an Object or *undefined*" if k == "[[HomeObject]]" else t] for k, t in table]
+        new = replace(create, layout=closure_schema.layout(changed))
+        self.assertTrue(new.layout.optional_home)
+        self.assertIn("listed_home(s: Slots) → Bool { true }", closure_model.emit(new))
+        self.assertEqual(closure_model.emit(create).replace("s.home.is_some()", "true"), closure_model.emit(new))
+        with self.assertRaisesRegex(ValueError, "missing function slot table"):
+            emit(replace(new, layout=None))
+
+    def test_ordinary_function_assignments_and_modes(self):
+        r = self.named["OrdinaryFunctionCreate"]
+
+        def edit(i, old, new):
+            steps = list(r.steps)
+            self.assertIn(old, steps[i - 1])
+            steps[i - 1] = steps[i - 1].replace(old, new)
+            return replace(r, steps=tuple(steps))
+
+        for i, old, bad in (
+            (1, FUNCTION_TABLE, "table-other"), (2, "_internalSlotsList_", "_env_"),
+            (3, "Call", "Construct"), (3, "argumentslist", "argumentslist-newtarget"),
+            (4, "_sourceText_", "_Body_"), (5, "_ParameterList_", "_Body_"),
+            (6, "_Body_", "_ParameterList_"), (7, "_Body_", "_ParameterList_"),
+            (8, "_Strict_", "_thisMode_"), (9, "_F_", "_Body_"),
+            (10, "Else if", "If"), (11, "~global~", "~lexical-this~"), (12, "*false*", "*null*"),
+            (13, "_env_", "_privateEnv_"), (14, "PrivateEnvironment", "Environment"),
+            (15, "GetActiveScriptOrModule()", "*null*"), (16, "current", "initial"),
+            (17, "*undefined*", "*null*"), (18, "Fields", "PrivateMethods"),
+            (19, "_F_", "_other_"), (20, "~empty~", "*undefined*"),
+            (21, "_ParameterList_", "_Body_"), (22, "_len_", "_Strict_"), (23, "_F_", "_functionPrototype_"),
+        ):
+            wrong = edit(i, old, bad)
+            with self.subTest(step=i, old=old):
+                with self.assertRaises(ValueError):
+                    emit(wrong)
+                with self.assertRaises(ValueError):
+                    check_rule(wrong, self.interfaces)
+        for i, old, new, text in (
+            (9, "~lexical-this~", "~non-lexical-this~", "if ! lexical"),
+            (9, "~lexical~", "~strict~", "if lexical {\n            StrictThis"),
+            (10, "*true*", "*false*", "if ! strict"),
+            (11, "~global~", "~lexical~", "else { LexicalThis }"),
+            (12, "*false*", "*true*", "[], [], None, true"),
+        ):
+            self.assertIn(text, closure_model.emit(edit(i, old, new)))
+        for i in range(len(r.steps)):
+            with self.subTest(removed=i + 1), self.assertRaises(ValueError):
+                emit(replace(r, steps=r.steps[:i] + r.steps[i + 1:]))
+        renamed = SNAPSHOT
+        for old, new in (("_F_", "_func_"), ("_env_", "_record_"), ("_Body_", "_body_"),
+                         ("_Strict_", "_isStrict_"), ("_len_", "_count_")):
+            renamed = renamed.replace(old, new)
+        _, same = read_algorithms(renamed, headers=closure_schema.HEADERS, productions={})
+        self.assertEqual(closure_model.emit(same), closure_model.emit(r))
+        check_rule(same, self.interfaces)
+
+    def test_active_script_search_and_projection(self):
+        r = self.named["GetActiveScriptOrModule"]
+        merged = r.steps[2] + " Otherwise, return " + r.steps[3].removeprefix("1. Return ")
+        earlier = replace(r, steps=(*r.steps[:2], merged))
+        self.assertEqual(closure_model.active(earlier, earlier=True), closure_model.active(r))
+        for rule, old, wrong in ((r, "empty", "nonempty"), (r, "topmost", "bottommost"),
+                                 (r, "is not", "is"), (r, "Return _ec_", "Return _other_"),
+                                 (earlier, "Otherwise, return", "Return")):
+            steps = tuple(s.replace(old, wrong) for s in rule.steps)
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                closure_model.active(replace(rule, steps=steps), earlier=rule is earlier)
+        prose = [s[3:] for s in r.steps[:3]]
+
+        def projection(name="ec", component="ScriptOrModule", texts=prose):
+            steps = [{"YetStep": {"expr": {"YetExpression": {"str": t, "block": None}}}} for t in texts]
+            access = {"base": declarative_tree.var(name), "name": component,
+                      "kind": {"Component": {"hasPostfix": False}}, "form": {"Apo": {"desc": None}}}
+            steps.append({"ReturnStep": {"expr": declarative_tree.ref({"Access": access})}})
+            subs = [{"SubStep": {"directive": None, "step": step}} for step in steps]
+            body = {"BlockStep": {"block": {"StepBlock": {"steps": subs}}}}
+            return closure_tree.active(r, body, prose)
+
+        self.assertIn("esmeta_active", projection())
+        for changes in ({"name": "other"}, {"component": "Realm"}, {"texts": prose[::-1]}):
+            with self.assertRaises(ValueError):
+                projection(**changes)
+        target = declarative_tree.var("f")
+        step = {"SetStep": {"ref": declarative_tree.field(target, "Strict"), "expr": {"TrueLiteral": {}}}}
+        self.assertEqual(closure_tree.read(step, target, "Strict"), {"TrueLiteral": {}})
+        with self.assertRaises(ValueError):
+            closure_tree.read(step, declarative_tree.var("g"), "Strict")
+        with self.assertRaises(ValueError):
+            closure_tree.read(step, target, "ThisMode")
 
     def test_block_calls_and_choices(self):
         rule = self.named["BlockDeclarationInstantiation"]
@@ -5278,7 +5397,7 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 587, "steps": 2458, "tests": 754, "assertions": 105, "calls": 988,
+            "rules": 589, "steps": 2485, "tests": 758, "assertions": 105, "calls": 993,
             "propagate": 416, "normal": 52, "refinements": 121, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
@@ -10362,6 +10481,17 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_creation_proofs_reject_wrong_mode_owner_or_length(self):
+        for old, wrong, law in (
+            ("[None, .._] with (older) => older", "[None, .._] with (older) => None", "closure_laws"),
+            ("if strict { StrictThis }", "if strict { GlobalThis }", "closure_laws"),
+            ("q.private_env, q.params", "None, q.params", "closure_laws"),
+            ("[length(n)]", "[length(n + 1)]", "closure_publish"),
+            ("            StrictField,", "            ThisModeField,", "closure_publish"),
+        ):
+            with self.subTest(change=old):
+                self.reject_mutation(CLOSURES, old, wrong, law + ".hthr")
 
     def test_block_initialization_rejects_wrong_flags_and_captures(self):
         for old, new in (

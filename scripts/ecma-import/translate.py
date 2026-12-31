@@ -93,6 +93,9 @@ from assignment import RIGHT, assignment
 from bindings import binding
 import declarative
 import block_model
+import closure_model
+import closure_schema
+from source import CLOSURES
 from source import DECLARATIVE, DECLARATIVE_HEADERS, BLOCK_CODE, BLOCK_INIT
 from conversions import conversion
 from extensibility import extensibility
@@ -462,6 +465,8 @@ def emit(algorithm):
             return strict_model.definition(algorithm), None
         if algorithm.clause in REALM_HEADERS:
             return realm_model.operation(algorithm), None
+        if algorithm.clause in closure_schema.HEADERS:
+            return closure_model.emit(algorithm), None
         if algorithm.clause in CREATION_HEADERS:
             return creation_model.operation(algorithm), None
         if algorithm.clause in CONSTRUCTOR_HEADERS:
@@ -711,6 +716,8 @@ def destination(algorithm):
         return REFERENCES if algorithm.name in ("ToObject", "GetV") else CONVERSIONS
     if algorithm.clause in REFERENCE_HEADERS or algorithm.clause in (TYPEOF, DELETE):
         return REFERENCES
+    if algorithm.clause in closure_schema.HEADERS:
+        return CLOSURES
     if algorithm.clause == BLOCK_INIT:
         return BLOCK_CODE
     if algorithm.clause in DECLARATIVE_HEADERS:
@@ -729,7 +736,7 @@ def generate(algorithms, corrections=CORRECTIONS):
               (DECLARATIVE, "declarative_inputs"), (BLOCK_CODE, "block_inputs"),
               (BINDINGS, "algorithms"), (CONVERSIONS, "coercion"), (NUMBER_OPERATIONS, "number_data"),
               (SUPER_ACCESS, "super_scope"), (LOOSE_OPERATIONS, "loose_data"), (LOOSE_UNFOLD, "loose_spec"),
-              (REALMS, "realm_data"), (CREATION, "creation_data"), (CONSTRUCTORS, "constructor_data"), (BIGINT_CONVERSIONS, "order"),
+              (CLOSURES, "closure_inputs"), (REALMS, "realm_data"), (CREATION, "creation_data"), (CONSTRUCTORS, "constructor_data"), (BIGINT_CONVERSIONS, "order"),
               (BIGINT_ARITHMETIC, "values"), (BIGINT_PARTIAL, "records"), (BIGINT_SHIFTS, "values"),
               (BIGINT_BITWISE, "bigint_bits_kernel"), (BIGINT_TEXT, "radix_data"),
               (TYPED_ARRAY, "element_data"), (RAW_BYTES, "raw_float"), (BUFFER, "buffer_data"),

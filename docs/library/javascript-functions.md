@@ -702,6 +702,66 @@ The example assumes the binding mode supplied by named function
 instantiation. These proofs start at an environment and a right operand.
 They do not yet derive either from an executable function body.
 
+## What does a new function capture?
+
+Three parts of a function's environment can come from different
+places. The current realm supplies `[[Realm]]`. The first context with
+a non-null ScriptOrModule, scanning from the top down, supplies
+`[[ScriptOrModule]]`. The parse node for the body determines strictness.
+The [generated code](../../examples/javascript/function_creation.hthr)
+keeps these inputs separate.
+
+```sh
+scripts/ecma-import/translate.py --show GetActiveScriptOrModule
+scripts/ecma-import/translate.py --show OrdinaryFunctionCreate
+scripts/capped target/release/heather check examples/javascript/closure_laws.hthr
+```
+
+[`Closure::origin`](../../examples/javascript/closure_laws.hthr)
+allows any number of intervening frames with no owner. `absent`
+covers empty stacks as well as stacks with a null component everywhere.
+`reaches` asks what changes when we put the same code in two
+different surroundings.
+
+| Change | Strict flag | This mode |
+| --- | --- | --- |
+| A different outer strictness reaches a nonlexical function | Changes | Switches between global and strict |
+| The same change reaches a lexical function | Changes | Stays lexical |
+| A class, local strict directive or other boundary determines strictness first | Unchanged | Unchanged |
+
+The [input types](../../examples/javascript/closure_inputs.hthr)
+retain the identities of the parse nodes, their arity and directive
+projections, the original source text and the environment handles.
+`[[Call]]` identifies the installed algorithm. No invocation takes
+place during creation.
+
+The [reader](../../scripts/ecma-import/closure_model.py) follows the
+new object through slot writes and the final return. It checks which
+node goes to `IsStrict` and which goes to `ExpectedArgumentCount`.
+[`allocated` and `published`](../../examples/javascript/closure_publish.hthr)
+relate the two observable heap changes to the generated implementations
+of `OrdinaryObjectCreate` and `SetFunctionLength`. On a fresh extensible
+object the only new public property at this point is `length`. It is
+configurable, non-enumerable and non-writable. `stop` computes the
+value at the first top-level default and retains the conversion to
+a JavaScript Number.
+
+### Which types describe the initial slots?
+
+[ECMA-262 2026](https://tc39.es/ecma262/2026/#table-internal-slots-of-ecmascript-function-objects)
+lists `[[HomeObject]]` as an Object. Step 17 of
+[`OrdinaryFunctionCreate`](https://tc39.es/ecma262/2026/#sec-ordinaryfunctioncreate)
+sets it to `undefined`. `Closure::home` proves that the initial value
+falls outside that listed type. The [draft table](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html#L13378)
+includes `undefined`. The edition comparison checks the table and
+the assignment separately.
+
+There are other reasons to keep the initial state explicit.
+`[[ConstructorKind]]` has no value beyond the initial `undefined`
+until construction behavior is added. `GetActiveScriptOrModule` may
+return `null` on an abstract stack. Whether a particular call site
+always has an owning script or module is a further obligation.
+
 ## Which function is visible before the first statement?
 
 The two declarations below are in different case clauses. In a non-strict

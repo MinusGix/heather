@@ -1,0 +1,55 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::closure_inputs;
+
+// ECMA-262 #sec-getactivescriptormodule
+fn Closure::active(stack: List<Option<Closure::Owner>>) → Option<Closure::Owner> {
+    match stack {
+        [] => None,
+        [None, .._] with (older) => older,
+        [Some(owner), .._] => Some(owner),
+    }
+}
+
+// ECMA-262 #sec-ordinaryfunctioncreate
+namespace Closure {
+    fn layout → List<SlotName> {
+        let names: List<Field> := [
+            EnvironmentField,
+            PrivateEnvironmentField,
+            FormalParametersField,
+            ECMAScriptCodeField,
+            ConstructorKindField,
+            RealmField,
+            ScriptOrModuleField,
+            ThisModeField,
+            StrictField,
+            HomeObjectField,
+            SourceTextField,
+            FieldsField,
+            PrivateMethodsField,
+            ClassFieldInitializerNameField,
+            IsClassConstructorField,
+        ];
+        names.map(slot)
+    }
+
+    fn listed_home(s: Slots) → Bool { s.home.is_some() }
+
+    fn resolve(lexical, strict: Bool) → Mode {
+        if lexical {
+            LexicalThis
+        } else {
+            if strict { StrictThis } else { GlobalThis }
+        }
+    }
+
+    fn create(rt: Runtime, q: Request) → Product {
+        let initial := CreationHeap::ready(Some(q.proto), layout);
+        let strict := Strict::is_strict(q.body.code);
+        let slots := Slots::mk(q.environment, q.private_env, q.params, q.body, None, rt.realm, active(rt.stack),
+            resolve(q.lexical, strict), strict, None, q.source, [], [], None, false);
+        let n := Parameters::profile(q.params.form).count;
+        Product::mk(initial, ECMAScriptCall, None, slots, [length(n)])
+    }
+}

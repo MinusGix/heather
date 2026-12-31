@@ -1,0 +1,149 @@
+// Inputs to ordinary ECMAScript function creation. Parse nodes have
+// identities as well as the projections needed for strictness and arity.
+// The top of the execution context stack is at the head of the list.
+import self::creation_laws;
+import self::class_data;
+import self::directive_scope;
+import self::parameter_display;
+
+namespace Closure {
+    inductive Owner {
+        Script(id: ℕ),
+        Module(id: ℕ),
+    }
+
+    struct Runtime {
+        realm: ℕ,
+        stack: List<Option<Owner>>,
+    }
+
+    struct Params {
+        node: ℕ,
+        form: Parameters::Site,
+    }
+
+    struct Body {
+        node: ℕ,
+        code: Strict::Code,
+    }
+
+    struct Request {
+        proto: ℕ,
+        source: List<JSCodePoint>,
+        params: Params,
+        body: Body,
+        lexical: Bool,
+        environment: ℕ,
+        private_env: Option<ℕ>,
+    }
+
+    inductive Mode {
+        GlobalThis,
+        StrictThis,
+        LexicalThis,
+    }
+
+    inductive ConstructorKind {
+        BaseConstructor,
+        DerivedConstructor,
+    }
+
+    // The method tags identify the algorithms installed by the spec.
+    // Invoking a function and running its body is a separate operation.
+    inductive Method {
+        ECMAScriptCall,
+        BuiltinCall,
+    }
+
+    inductive Construct {
+        ECMAScriptConstruct,
+        BuiltinConstruct,
+    }
+
+    // ExtraName is local to the allocation layout. Its index is stable
+    // under reordering of the specification table.
+    inductive Field {
+        EnvironmentField,
+        PrivateEnvironmentField,
+        FormalParametersField,
+        ECMAScriptCodeField,
+        ConstructorKindField,
+        RealmField,
+        ScriptOrModuleField,
+        ThisModeField,
+        StrictField,
+        HomeObjectField,
+        SourceTextField,
+        FieldsField,
+        PrivateMethodsField,
+        ClassFieldInitializerNameField,
+        IsClassConstructorField,
+    }
+
+    fn slot(f: Field) → SlotName {
+        match f {
+            EnvironmentField => ExtraName(0),
+            PrivateEnvironmentField => ExtraName(1),
+            FormalParametersField => ExtraName(2),
+            ECMAScriptCodeField => ExtraName(3),
+            ConstructorKindField => ExtraName(4),
+            RealmField => ExtraName(5),
+            ScriptOrModuleField => ExtraName(6),
+            ThisModeField => ExtraName(7),
+            StrictField => ExtraName(8),
+            HomeObjectField => ExtraName(9),
+            SourceTextField => ExtraName(10),
+            FieldsField => ExtraName(11),
+            PrivateMethodsField => ExtraName(12),
+            ClassFieldInitializerNameField => ExtraName(13),
+            IsClassConstructorField => ExtraName(14),
+        }
+    }
+
+    // ConstructorKind initially holds undefined. HomeObject is also
+    // explicitly initialized to undefined. A missing owner represents null.
+    struct Slots {
+        environment: ℕ,
+        private_env: Option<ℕ>,
+        params: Params,
+        body: Body,
+        kind: Option<ConstructorKind>,
+        realm: ℕ,
+        owner: Option<Owner>,
+        mode: Mode,
+        strict: Bool,
+        home: Option<ℕ>,
+        source: List<JSCodePoint>,
+        fields: List<ClassField>,
+        methods: List<PrivateElement>,
+        initializer: Option<FunctionInfo::Name>,
+        is_class: Bool,
+    }
+
+    struct Property {
+        key: PropertyKey,
+        cell: OwnProperty,
+    }
+
+    // Keep the ordinary allocation snapshot, the initialized slots and
+    // the public definitions in order. The snapshot records the shape
+    // at allocation time. Slots carries the current function metadata.
+    struct Product {
+        allocation: NewOrdinary,
+        call: Method,
+        construct: Option<Construct>,
+        slots: Slots,
+        own: List<Property>,
+    }
+
+    fn length(n: ℕ) → Property {
+        Property::mk(FunctionInfo::length_key, FunctionInfo::cell(Number(Parameters::number(n))))
+    }
+
+    fn commit<X>(properties: List<Property>, id: ℕ) → KeyLog<X> → KeyLog<X> {
+        match properties {
+            [] => λ s => s,
+            [p, .._] with (rest) => λ s => rest(s.put(id, p.key, p.cell)),
+        }
+    }
+}

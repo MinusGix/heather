@@ -26,10 +26,11 @@ import strict_schema
 import asi_schema
 import early_schema
 import conflict_schema
+import closure_schema
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "94b1efb60455853eaa4864471b9bb8993545a1a02b728872041269a6e0cf48f6"
+SNAPSHOT_SHA256 = "9536c11859f008aa353620b10348071b55f180a4bfec36976128fd71a297052d"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -591,6 +592,7 @@ CONSTRUCTOR_HEADERS = {
     "sec-number-constructor-number-value": "Number ( _value_ )",
     "sec-boolean-constructor-boolean-value": "Boolean ( _value_ )",
 }
+CLOSURES = DIRECTORY / "function_creation.hthr"
 CREATION = DIRECTORY / "creation.hthr"
 REALMS = DIRECTORY / "realms.hthr"
 CTOR_ARGS = "_constructor_: a function object, _intrinsicDefaultProto_: a String, "
@@ -776,6 +778,7 @@ HEADERS = {
     **UNBOX_HEADERS,
     **REALM_HEADERS,
     **CREATION_HEADERS,
+    **closure_schema.HEADERS,
     **CONSTRUCTOR_HEADERS,
     **BIGINT_HEADERS,
     **NUMBER_WIDTH_HEADERS,
@@ -945,6 +948,7 @@ class Algorithm:
     restrictions: reserved_schema.Rules | None = None
     lexical: lexical_schema.Rules | None = None
     conflicts: tuple[conflict_schema.Checks, ...] = ()
+    layout: closure_schema.Layout | None = None
     semicolons: asi_schema.Rules | None = None
     early: tuple[tuple[early_schema.Site, tuple[early_schema.Rule, ...]], ...] = ()
 
@@ -1375,6 +1379,7 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS, earli
     fields = private_fields(snapshot) if headers.keys() & PRIVATE_HEADERS.keys() else {}
     if headers.keys() & CLASS_HEADERS.keys():
         class_fields(snapshot)
+    layout = closure_schema.layout(rows(snapshot, FUNCTION_TABLE, 3)) if closure_schema.CREATE in headers else None
     algorithms = []
     for clause in wanted:
         text = parts[clause]
@@ -1450,6 +1455,7 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS, earli
                                          strictness=strictness if clause == strict_schema.IS_STRICT else None,
                                          semicolons=semicolons if clause == strict_schema.IS_STRICT else None,
                                          early=early if clause == strict_schema.IS_STRICT else (),
+                                         layout=layout if clause == closure_schema.CREATE else None,
                                          conflicts=conflicts if clause == strict_schema.IS_STRICT else (),
                                          restrictions=restrictions if production.startswith("Identifier : ") else None,
                                          lexical=lexical if clause == constant_grammar.CLAUSE

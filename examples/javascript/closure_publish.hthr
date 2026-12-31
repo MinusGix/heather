@@ -1,0 +1,59 @@
+// OrdinaryFunctionCreate allocates, installs [[Call]] and populates the
+// internal slots without invoking user code. Its only public definition
+// is length. Relate the allocation snapshot and the property list to the
+// existing heap operations on arbitrary compatible stores.
+import self::function_creation;
+
+namespace Closure {
+    theorem allocated<X>(rt: Runtime, q: Request, s: CreationHeap<X>):
+        CreationHeap::ordinary_object_create(Some(q.proto), Some(layout)).run(s) =
+        (Ok(s.next), s.insert(create(rt, q).allocation))
+    {
+        CreationHeap::create(s, Some(q.proto), layout)
+    }
+
+    theorem shape(rt: Runtime, q: Request):
+        create(rt, q).allocation.read(PrototypeName) = Some(Data(Object(q.proto)))
+            ∧ create(rt, q).allocation.read(ExtensibleName) = Some(Data(Boolean(true)))
+            ∧ create(rt, q).allocation.read(PrivateElementsName) = Some(Privates([]))
+            ∧ ∀ f: Field, create(rt, q).allocation.read(slot(f)) = Some(Data(Undefined))
+    {
+        apply And::mk(Refl());
+        apply And::mk(Refl());
+        apply And::mk(Refl());
+        λ f => match f {
+            _ => Refl(),
+        }
+    }
+
+    theorem published<X>(
+        rt: Runtime, q: Request, ops: PropertyOps<KeyLog<X>>, id: ℕ, s: KeyLog<X>,
+        ready: FunctionInfo::Ready(s, id, FunctionInfo::length_key),
+    ):
+        Parameters::install(ops, id, q.params.form).run(s) =
+        (Ok(()), commit(create(rt, q).own, id, s))
+    {
+        FunctionInfo::length(ops, id, Arity(Parameters::profile(q.params.form).count), s, ready)
+    }
+
+    theorem counted(rt: Runtime, q: Request):
+        create(rt, q).own = [length(Parameters::leading(Parameters::items(Parameters::normal(q.params.form))))]
+    {
+        rw(create, Parameters::count);
+        Refl()
+    }
+
+    // Variables after the first top-level default never change the public
+    // arity. A default inside a destructuring pattern is a different case.
+    theorem stop(
+        rt: Runtime, q: Request, before, after: List<Parameters::Parameter>, p: Parameters::Parameter,
+        shape: Parameters::items(Parameters::normal(q.params.form)) = before ++ [p, ..after],
+        plain: before.any(Parameters::defaulted) = false, defaulted: Parameters::defaulted(p),
+    ):
+        create(rt, q).own = [Property::mk(FunctionInfo::length_key,
+            DataProperty(Number(Parameters::number(before.len())), false, false, true))]
+    {
+        rw(counted(rt, q), shape, Parameters::first_default(before, after, p, plain, defaulted));
+        Refl()
+    }
+}

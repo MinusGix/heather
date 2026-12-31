@@ -20,7 +20,7 @@ both directions of the general claim. For necessity, give the two operators
 a right operand that throws. If just one reads it, one result is a value
 and the other is a throw.
 
-The [generated index](../../examples/javascript/README.md) links all 587 algorithms to
+The [generated index](../../examples/javascript/README.md) links all 589 algorithms to
 source lines in the pinned standard and to the definitions and proofs
 they generate. The experiment uses the
 [2026 edition of ECMA-262](https://github.com/tc39/ecma262/tree/0248456c758431e4bb8e5d26333ff1865123c9cd).
@@ -207,9 +207,9 @@ invalidates both uses. The guard in the array definition method
 supplies the same fact independently.
 
 The [call checker](../../scripts/ecma-import/check_calls.py) visits
-the 2,458 numbered steps and indexes 649 conditions and 105 assertions.
+the 2,485 numbered steps and indexes 653 conditions and 105 assertions.
 It checks the kind of call, receiver, arity including optional arguments,
-input types and completion markers at 988 sites. Of these calls 416
+input types and completion markers at 993 sites. Of these calls 416
 propagate an abrupt completion with `?`. The 52 `!` sites each require an
 individual explanation of normal completion.
 
@@ -413,6 +413,7 @@ and produce a perfectly well-typed definition.
 | `GetThisEnvironment`, `HasThisBinding`, `GetThisBinding`, `HasSuperBinding` | Search for the active `this` binding and read it in a Function Environment Record |
 | `GetSuperBase`, `MakeSuperPropertyReference`, Evaluation of `super.x` and `super[i]` | Capture the original receiver and look up the home object's current prototype |
 | `GetIdentifierReference` | Search a finite chain of Environment Records for a name |
+| `GetActiveScriptOrModule` and `OrdinaryFunctionCreate` | [Identify which caller supplies the script, which code sets strictness and how the parameter list determines the length](javascript-functions.md#what-does-a-new-function-capture) |
 | `BlockDeclarationInstantiation` | [Predict the last function visible on entry to a block or switch](javascript-functions.md#which-function-is-visible-before-the-first-statement) and the cells that still throw |
 | `NewDeclarativeEnvironment` and ten concrete methods on Declarative Environment Records | [Resolve a name before initialization, handle strict writes and delete a local](javascript-functions.md#when-can-a-successful-assignment-leave-the-old-value) |
 | `HasBinding`, `GetBindingValue`, `SetMutableBinding`, `DeleteBinding` on Object Environment Records | Resolve names in `with`, including `Symbol.unscopables`, and access the selected binding |
@@ -1635,7 +1636,7 @@ adds an alternative set of rules from a Stage 3 proposal. Run
 `scripts/ecma-import/nonextensible.py --edits` to see the deletions
 and insertions next to their generated definitions. Its separate
 namespace lets a theorem quantify over both versions at once. The
-587-rule count covers the released algorithms only.
+589-rule count covers the released algorithms only.
 
 ### Reviewing another edition
 
@@ -1666,7 +1667,7 @@ same dependency. Changing the test for a non-configurable proxy key
 breaks the comparison at `classify`.
 
 Comparing the selected clauses caught several changes in [a later draft](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html).
-Of 356 shared clauses, 259 changed. Several variables were renamed,
+Of 358 shared clauses, 261 changed. Several variables were renamed,
 including the parameter of `ToBoolean`. In `CreateListFromArrayLike`,
 `~all~` became `~any~`. The heading determines the accepted spelling
 in the body. The comparison checks the default and the mode that
@@ -1677,7 +1678,7 @@ The reader accepts `[[Getter]]` and `[[Setter]]` as the new spellings of
 the accessor fields. For private elements these names must agree with
 the field table of that edition. The draft already uses both corrected
 steps of loose equality and folds the finiteness check into the mixed
-numeric guard. Of the 584 surviving rules, 578 agreed directly, including the additional
+numeric guard. Of the 586 surviving rules, 580 agreed directly, including the additional
 definitions for loop iteration, hint strings and the pure part of
 `ToString`. Changing `null` to `+0` in the test above breaks the
 agreement proof for `??`.
@@ -1687,6 +1688,12 @@ The draft inserts a step in `NewDeclarativeEnvironment`. The
 empty binding map and outer handle, plus an empty `[[DisposableResourceStack]]`.
 The proof works for every element type. It does not establish the behavior
 of disposal or of `using` declarations.
+
+The `[[HomeObject]]` row in the draft's function slot table permits
+`undefined`. Both editions of `OrdinaryFunctionCreate` set it to that
+value. The [comparison](../../scripts/ecma-import/closure_model.py)
+proves agreement on the created object and the difference between
+the two listed types at that object.
 
 For `BlockDeclarationInstantiation` the draft calls `InstantiateFunctionDeclaration`.
 The [comparison](../../scripts/ecma-import/block_model.py) assumes the
@@ -1777,7 +1784,7 @@ mode and the error class on the coercing path. That last change leaves
 the Date call unaffected and still fails the helper comparison.
 
 Going back to [ECMAScript 2025](https://github.com/tc39/ecma262/blob/84b38ad852ff426795fa29cebc06949027336c64/spec.html)
-changed 184 of the 356 clauses present in both editions. The two Map
+changed 185 of the 358 clauses present in both editions. The two Map
 insertion methods and `IsGrowableSharedArrayBuffer` have no earlier body. The review tool reports their
 absence only for this exact digest. The following changes deserve particular care.
 
@@ -1785,6 +1792,9 @@ absence only for this exact digest. The following changes deserve particular car
   that the insertion point and the replacement refer to one another
   and that the host condition applies. It translates the linked step
   under the web guard. Omitting the annex is an error.
+- The 2025 `GetActiveScriptOrModule` combines the missing-context test
+  and the successful return. The reader requires both parts, including
+  the context variable bound in the preceding step.
 - `BlockDeclarationInstantiation` replaces two labeled steps. One tests
   for a prior binding before creation. The other can change initialization
   into assignment. The reader expands both replacements under the host
@@ -1858,7 +1868,7 @@ absence only for this exact digest. The following changes deserve particular car
   in ES2025 also accept an absent descriptor. Each returns false for
   that case. On present records all three agree with the release.
 
-The review reports 576 direct comparisons after corrections and eight
+The review reports 578 direct comparisons after corrections and eight
 qualified ones.
 
 The result compares **translations**. It cannot validate the translator
@@ -1910,23 +1920,23 @@ by merged [#3806](https://github.com/tc39/ecma262/pull/3806).
 
 The full-file inventory counts 2,218 `emu-alg` blocks after omitting
 blocks marked `example`, and 14,170 numbered lines. The selection covers
-588 blocks and 2,458 lines. The extra block is inside the String row
+590 blocks and 2,485 lines. The extra block is inside the String row
 of `ToBigInt`. Block, line, production and operation counts
 differ. A single line can contain an entire conditional return. These
 counts describe the input syntax and say nothing about conformance.
 
 | Leading word after a step annotation | Selected | Full file | What still needs work |
 |---|---:|---:|---|
-| Let | 716 | 4,836 | Type inference for records, closures and more result kinds |
-| If | 628 | 2,935 | Generalize the refinements and branch joins |
-| Return | 658 | 2,599 | Completion Records, including empty values |
-| Set | 94 | 947 | Generalize local updates and Reference Record edits to internal slots |
+| Let | 721 | 4,836 | Type inference for records, closures and more result kinds |
+| If | 631 | 2,935 | Generalize the refinements and branch joins |
+| Return | 660 | 2,599 | Completion Records, including empty values |
+| Set | 108 | 947 | Generalize local updates and Reference Record edits to internal slots |
 | Append | 21 | 146 | Model list identity across aliased references |
 | Remove | 4 | 32 | Extend own-property removal to list and record operations |
 | Store | 1 | 3 | Generalize the checked byte-window update |
-| Perform | 79 | 822 | Operations that can call back into user code |
+| Perform | 80 | 822 | Operations that can call back into user code |
 | Assert | 105 | 595 | Derive preconditions and show the undischarged ones at their call sites |
-| Else | 65 | 533 | Generalize the branch join from named evaluation |
+| Else | 67 | 533 | Generalize the branch join from named evaluation |
 | For and Repeat | 45 | 390 | Generalize [the callback loop](javascript-iteration.md) to more loop shapes |
 
 **How much can an existing specification parser do?**
@@ -1938,9 +1948,9 @@ rules and counts internal steps. Those totals use different units from the
 source inventory.
 
 The [comparison](../../scripts/ecma-import/compare-esmeta.py) matched
-the primary source body for each of our 587 rules. ESMeta 0.7.3
-covers 976 source calls with structured nodes. Expanding the grammar
-alternatives adds 104 comparisons, giving 1,080 across all targets.
+the primary source body for each of our 589 rules. ESMeta 0.7.3
+covers 981 source calls with structured nodes. Expanding the grammar
+alternatives adds 104 comparisons, giving 1,085 across all targets.
 The [call reader](../../scripts/ecma-import/call_sites.py) computes these counts
 before inserting any recovered calls. It lists the twelve calls absent
 from the invocation trees and checks that grammar alternatives sharing
@@ -2112,8 +2122,16 @@ unparsed. The reader checks both host guards, the test for an uninitialized
 binding and both fallback arms in place. The equations compare the
 binding operations and the state passed to the next declaration.
 
-All 302 operation step trees matched. Of the 302 normalized signatures,
-284 matched. ESMeta 0.7.3 reports an integer result for `ToIntegerOrInfinity`,
+The [function creation tree](../../scripts/ecma-import/closure_tree.py)
+has structured nodes for every step. The independent reader checks
+the slot table reference, the flag tests and each write to the new
+function. The table itself is read from ECMA-262. The active context
+search has three unparsed steps and a structured return. The reader
+matches the three texts in order and checks which record supplies
+the last component.
+
+All 304 operation step trees matched. Of the 304 normalized signatures,
+286 matched. ESMeta 0.7.3 reports an integer result for `ToIntegerOrInfinity`,
 omitting the two infinities. Both branches are present in its tree.
 It gives a Number for the non-negative integral Number in `ToLength`
 and a math value for the non-negative integer in `ToIndex`,
@@ -2317,7 +2335,7 @@ scripts/ecma-import/compare-esmeta.py "$EXTRACT" --plan DeclarationPart --plan I
 
 ### Finding missing operations
 
-The [call audit](../../scripts/ecma-import/dependencies.py) found 988 call
+The [call audit](../../scripts/ecma-import/dependencies.py) found 993 call
 sites in the selected algorithms, including the conversion table. Each `forEach` rule adds a brand check,
 a callability check and a callback invocation. The earlier selection included 21 calls to
 modeled value algorithms.
@@ -2328,7 +2346,9 @@ add 22 sites including thirteen dynamic method calls. The reference rules
 add 28, including seven dynamic calls. The binding rules add thirteen,
 including calls to `HasBinding`, `[[Delete]]`, `CreateMutableBinding` and
 `InitializeBinding`. Block instantiation adds twelve, including two
-calls to `BoundNames` for different purposes. `typeof` adds three,
+calls to `BoundNames` for different purposes. Ordinary function creation
+adds five, ending with `ExpectedArgumentCount` and `SetFunctionLength`.
+`typeof` adds three,
 including the reference test. `delete` adds nine, including the two
 conversions and the calls to `[[Delete]]` and `DeleteBinding`. `GetV`, `GetMethod` and `Call` add six sites, including
 two dynamic calls. Primitive, string and key conversion account for the
@@ -2461,7 +2481,7 @@ Use `--show IdentifierCharacters` for the literal grammar and the two
 [escape early errors](../../examples/javascript/README.md#identifier-characters).
 Each predicate applies `IdentifierCodePoint` before checking a Unicode
 property or a literal character. These two references are separate
-from the 988 calls inside algorithm blocks. Source comparisons check
+from the 993 calls inside algorithm blocks. Source comparisons check
 the predicates with the Unicode version held fixed. Run
 `scripts/ecma-import/unicode_id.py --point U+2118` to see the
 property interval containing a code point and a Heather proof term.
@@ -2639,8 +2659,9 @@ and object methods to Global and Module Environment Records. Connect
 to function instantiation. Model Annex B's deferred copy into the
 variable environment at evaluation time. Extend the remaining exotic objects. Prove that allocation preserves existing identities.
 
-**3. Calls, iteration and control flow.** Add execution contexts and
-fresh identities for the linked lexical environments. Model normal, throw, return, break and
+**3. Calls, iteration and control flow.** Extend the execution context
+stack beyond the active script and current realm. Maintain fresh
+identities for the linked lexical environments. Model normal, throw, return, break and
 continue with their targets. Distinguish an empty completion from a value
 of `undefined`. Test a `finally` that replaces a pending return. Use
 structural recursion or a measure for total algorithms. The

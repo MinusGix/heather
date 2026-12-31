@@ -28,6 +28,8 @@ import enumeration_model
 import function_model
 import declarative
 import block_model
+import closure_model
+import closure_schema
 from source import BLOCK_INIT, DECLARATIVE_HEADERS, DECLARATIVE_METHODS
 import syntax_families
 import identifier_model
@@ -74,7 +76,7 @@ NODES |= {node_type(n) for n in identifier_model.LEAVES} | {
 MEMBERS = {
     "ReadOrder": {"SeqCst", "Unordered"},
     "MemoryOrder": {"SeqCst", "Unordered", "Init"},
-    "Index": {"Radix", "OtherIndex"},
+    "Index": {"Radix", "OtherIndex"}, "FunctionLength": {"Radix", "OtherIndex", "PositiveInfinity"},
     "IntegerOrInfinity": {"Radix", "OtherIndex", "NegativeInteger", "PositiveInfinity", "NegativeInfinity"},
     "Object": OBJECTS, "Function": {"PlainFunction", "CallableProxy"}, "Proxy": {"NonCallableProxy", "CallableProxy"},
     "Value": LANGUAGE, "NonNumber": LANGUAGE - {"Number"},
@@ -946,6 +948,20 @@ def check_rule(rule, catalog):
     """Visit both branches, including the effects of early return and throw."""
     if rule.clause in REFLECT_METHODS:
         reflect_model.read(rule)
+    if rule.clause == closure_schema.ACTIVE:
+        closure_model.active(rule)
+        return check_typed(rule, catalog, {})
+    if rule.clause == closure_schema.CREATE:
+        # The freshly allocated object becomes callable at step 3. The
+        # parameter count is finite even though SetFunctionLength also
+        # admits infinity. Check all five results before using the locals.
+        plan = closure_model.read(rule)
+        checked = check_typed(rule, catalog, {}, plan.after)
+        for _, sites in checked.values():
+            for site, data in sites:
+                if data["result"] != closure_model.RESULTS[site.name] or data.get("receiver", {}).get("refine"):
+                    raise ValueError(f"wrong function creation contract for {site.name}")
+        return checked
     if rule.clause == BLOCK_INIT:
         plan = block_model.read(rule)
         checked = check_typed(rule, catalog, {}, plan.after)

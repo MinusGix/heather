@@ -1,0 +1,113 @@
+// What can affect a newly created closure? The topmost non-null
+// ScriptOrModule may come from a caller. ThisMode instead follows
+// the lexical flag, then the strictness of the parsed body.
+import self::closure_publish;
+
+namespace Closure {
+    fn Silent(stack: List<Option<Owner>>) → Sort {
+        ∀ frame: Option<Owner>, Mem(frame, stack) → frame = None
+    }
+
+    theorem absent(stack: List<Option<Owner>>): active(stack) = None ↔ Silent(stack) {
+        match stack {
+            [] => ⟨λ _ _ m => false_elim(m), λ _ => Refl()⟩,
+            [None, .._] with (ih) => ⟨
+                λ clear frame m => match m {
+                    Inl(eq) => eq,
+                    Inr(later) => ih.mp(clear)(frame, later),
+                },
+                λ all => ih.mpr(λ frame m => all(frame, Inr(m))),
+            ⟩,
+            [Some(x), .._] => ⟨λ h => by ground(active), λ all => all(Some(x), Inl(Refl()))⟩,
+        }
+    }
+
+    theorem nearer(stack, older: List<Option<Owner>>):
+        active(stack ++ older) = match active(stack) {
+            None => active(older),
+            Some(x) => Some(x),
+        }
+    {
+        match stack {
+            [] => Refl(),
+            [None, .._] with (ih) => ih,
+            [Some(_), .._] => Refl(),
+        }
+    }
+
+    theorem origin(
+        rt: Runtime, q: Request, above, below: List<Option<Owner>>, x: Owner,
+        split: rt.stack = above ++ [Some(x), ..below],
+        clear: Silent(above),
+    ): create(rt, q).slots.owner = Some(x) ∧ create(rt, q).slots.realm = rt.realm {
+        have top: active(rt.stack) = Some(x) := by rw(split, nearer, absent(above).mpr(clear));
+        ⟨top, Refl()⟩
+    }
+
+    theorem installed(rt: Runtime, q: Request):
+        create(rt, q).call = ECMAScriptCall
+            ∧ create(rt, q).construct = None
+            ∧ create(rt, q).slots =
+        Slots::mk(q.environment, q.private_env, q.params, q.body, None, rt.realm, active(rt.stack),
+            resolve(q.lexical, Strict::is_strict(q.body.code)), Strict::is_strict(q.body.code),
+            None, q.source, [], [], None, false)
+    {
+        ⟨Refl(), Refl(), Refl()⟩
+    }
+
+    // Read the release's slot table literally. The algorithm always
+    // starts HomeObject as undefined, outside the listed Object type.
+    theorem home(rt: Runtime, q: Request):
+        create(rt, q).slots.home = None
+            ∧ listed_home(create(rt, q).slots) = false
+            ∧ (create(rt, q).slots.owner = None ↔ Silent(rt.stack))
+    {
+        ⟨Refl(), Refl(), absent(rt.stack)⟩
+    }
+
+    theorem modes(lexical, strict: Bool):
+        (resolve(lexical, strict) = LexicalThis ↔ lexical)
+            ∧ (resolve(lexical, strict) = StrictThis ↔ lexical = false ∧ strict)
+            ∧ (resolve(lexical, strict) = GlobalThis ↔ lexical = false ∧ strict = false)
+    {
+        match lexical {
+            _ => match strict {
+                _ => by ground(resolve),
+            },
+        }
+    }
+
+    fn under(q: Request, path: List<Strict::Layer>, outer: Strict::Code) → Request {
+        q with { body = Body::mk(q.body.node, Strict::nest(path, outer)) }
+    }
+
+    theorem depends(lexical, a, b: Bool): resolve(lexical, a) ≠ resolve(lexical, b) ↔ lexical = false ∧ a ≠ b {
+        match lexical {
+            _ => match a {
+                _ => match b {
+                    _ => by ground(resolve),
+                },
+            },
+        }
+    }
+
+    // An arrow still has a Strict slot. Its lexical ThisMode hides
+    // any change to that slot. A nonlexical closure reflects the change
+    // unless a class, directive or other intervening layer masks it.
+    theorem reaches(rt: Runtime, q: Request, path: List<Strict::Layer>, a, b: Strict::Code):
+        (create(rt, under(q, path, a)).slots.strict ≠ create(rt, under(q, path, b)).slots.strict
+            ↔ path.all(Strict::inherits) ∧ Strict::is_strict(a) ≠ Strict::is_strict(b))
+            ∧ (create(rt, under(q, path, a)).slots.mode ≠ create(rt, under(q, path, b)).slots.mode
+                ↔ q.lexical = false ∧ path.all(Strict::inherits) ∧ Strict::is_strict(a) ≠ Strict::is_strict(b))
+    {
+        have strict := Strict::reaches(path, a, b);
+        have changed :=
+            depends(q.lexical, Strict::is_strict(Strict::nest(path, a)), Strict::is_strict(Strict::nest(path, b)));
+        apply And::mk(strict);
+        apply Iff::mk(λ h => {
+            let ⟨plain, diff⟩ := changed.mp(h);
+            ⟨plain, strict.mp(diff)⟩
+        });
+        λ h => changed.mpr(⟨h.left, strict.mpr(h.right)⟩)
+    }
+}
