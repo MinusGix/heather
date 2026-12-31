@@ -1557,7 +1557,7 @@ namespace lets a theorem quantify over both versions at once. The
 To test a candidate before changing the pin, run
 
 ```sh
-scripts/ecma-import/review.py /path/to/candidate/spec.html --diff
+scripts/ecma-import/review.py /path/to/candidate/spec.html --diff --replay
 ```
 
 The [review tool](../../scripts/ecma-import/review.py) shows changes in
@@ -1570,7 +1570,17 @@ Usually the two functions are equal by reduction. A failed proof is a
 prompt to investigate. Equivalent algorithms can use different control
 flow.
 
-This caught several changes in [a later draft](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html).
+With `--replay` both Rust kernels also check `target/ecma/review.k1`
+at their default limits. The [proof generator](../../scripts/ecma-import/proof_groups.py)
+for arrays, enumeration, proxy keys, typed array creation and descriptor
+reads compares every helper as a function. It then rewrites the caller
+using those equalities. The candidate still calls its own helpers,
+including repeated calls and calls under a bind. This keeps the proof
+about the entire computation while avoiding repeated reduction of the
+same dependency. Changing the test for a non-configurable proxy key
+breaks the comparison at `classify`.
+
+Comparing the selected clauses caught several changes in [a later draft](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html).
 Of 303 shared clauses, 231 changed. Several variables were renamed,
 including the parameter of `ToBoolean`. In `CreateListFromArrayLike`,
 `~all~` became `~any~`. The heading determines the accepted spelling
@@ -2082,7 +2092,7 @@ release in `$ESMETA_HOME/ecma262`. After building Heather, run
 
 ```sh
 "$ESMETA_HOME/bin/esmeta" extract -extract:log
-scripts/ecma-import/compare-esmeta.py "$ESMETA_HOME/logs/extract" --plan IsLooselyEqual --plan GetValue
+scripts/ecma-import/compare-esmeta.py "$ESMETA_HOME/logs/extract" --plan IsLooselyEqual --plan GetValue --replay
 ```
 
 ### Finding missing operations

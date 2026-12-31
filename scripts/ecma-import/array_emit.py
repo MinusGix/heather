@@ -4,6 +4,7 @@ The actual writes, including repair after a failed delete, pass through
 the same ordinary descriptor validator. The proofs discharge the asserted
 String conversions using the decimal spelling of each array index.
 """
+from proof_groups import compare_group
 from source import ARRAY_CREATE, ARRAY_DEFINE, ARRAY_SET_LENGTH
 from structured import require
 
@@ -196,13 +197,4 @@ def definition(clause, plan, prefix=""):
 
 
 def compare(rule, plan):
-    name, params, _ = signature(rule.clause)
-    args = ", ".join(p.split(":")[0] for p in params)
-    return f"""// {rule.label}
-{definition(rule.clause, plan, "candidate_")}
-
-theorem JSArray::compare_{name}<X>({', '.join(params)}):
-    JSArray::candidate_{name}({args}) = JSArray::{name}({args})
-{{
-    Refl()
-}}"""
+    return compare_group(rule, definition(rule.clause, plan, "candidate_"))

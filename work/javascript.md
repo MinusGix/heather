@@ -188,6 +188,8 @@ The four [indexed reads](../scripts/ecma-import/compare-access.py) have 586 chec
 
 [A disappearing key](../docs/library/javascript-arrays.md#a-getter-that-changes-the-answer) is a checked counterexample to matching the two columns unconditionally. The getter deletes `b` and creates `c`. `ChangingKeys::example` reads two names, one value and one entry via `CreateListFromArrayLike`.
 
+[Edition comparisons](../docs/library/javascript-design.md#reviewing-another-edition) prove each helper equal before rewriting its callers. Both `review.py` and `compare-esmeta.py` accept `--replay` to run both Rust kernels at default limits. Inverting the configurability test in the proxy key partition breaks the helper proof.
+
 [Formal parameters](../docs/library/javascript-arrays.md#which-parameters-count) come from 26 source blocks with 27 explicit grammar targets and 15 implicit delegations. `Parameters::note` proves the prefix rule for all six parameter forms. `identifies` characterizes exactly when the public Number determines that count.
 
 [Arrow function order](../docs/library/javascript-arrays.md#can-a-read-change-the-order) is independent of preliminary reads. `FunctionOrder::correct` proves all four array results for arbitrary reads and enumerability edits to `length` and `name`. The 225-case experiment found differences in both Mozilla builds. The five other builds agreed throughout.

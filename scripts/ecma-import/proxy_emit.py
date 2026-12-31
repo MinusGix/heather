@@ -1,4 +1,5 @@
 """Emit the private partition, cancellation passes and effectful proxy method."""
+from proof_groups import compare_group
 
 
 def definition(plan, prefix=""):
@@ -97,14 +98,4 @@ fn ProxyStatus::{prefix}own_keys<S>(
 
 
 def compare(rule, plan):
-    return f"""// {rule.label}
-{definition(plan, "candidate_")}
-
-theorem ProxyStatus::compare_own_keys<S>(
-    proxy: ProxyStatus, vm: Calls<S>, symbol: ℕ, d: DecimalFormat, policy: NumericText::Policy,
-    ext: Extensibility<S>, m: OwnMethods<S>,
-):
-    proxy.candidate_own_keys(vm, symbol, d, policy, ext, m) = proxy.own_keys(vm, symbol, d, policy, ext, m)
-{{
-    Refl()
-}}"""
+    return compare_group(rule, definition(plan, "candidate_"))

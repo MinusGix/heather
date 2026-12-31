@@ -1,4 +1,5 @@
 """Compile the field reads, final consistency check and both public callers."""
+from proof_groups import compare_group
 from descriptor_schema import FIELDS
 from source import DEFINE_OBJECT, DEFINE_REFLECT, DEFINE_THROW, TO_DESCRIPTOR
 from structured import require
@@ -145,13 +146,4 @@ def definition(clause, plan, prefix=""):
 
 
 def compare(rule, plan):
-    owner, name, generic, params, args = signature(rule.clause)
-    candidate = definition(rule.clause, plan, "candidate_")
-    return f"""// {rule.label}
-{candidate}
-
-theorem {owner}::compare_{name}<{generic}>({', '.join(params)}):
-    {owner}::candidate_{name}({args}) = {owner}::{name}({args})
-{{
-    Refl()
-}}"""
+    return compare_group(rule, definition(rule.clause, plan, "candidate_"))

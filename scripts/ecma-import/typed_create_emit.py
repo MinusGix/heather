@@ -1,4 +1,5 @@
 """Lower buffer-backed TypedArray construction to a slot update and validation to a witness."""
+from proof_groups import compare_group
 from source import TYPED_INIT
 from view_emit import ORDERS
 
@@ -143,13 +144,4 @@ def signature(key):
 
 
 def compare(rule, plan):
-    name, params, args = signature(rule.clause)
-    candidate = definition(rule.clause, plan, "candidate_")
-    return f"""// {rule.label}
-{candidate}
-
-theorem ViewObjects::compare_{name}<S>({params}):
-    ViewObjects::candidate_{name}({args}) = ViewObjects::{name}({args})
-{{
-    Refl()
-}}"""
+    return compare_group(rule, definition(rule.clause, plan, "candidate_"))

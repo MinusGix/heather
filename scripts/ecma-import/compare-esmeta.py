@@ -8,6 +8,8 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+
+from probe_results import check_bundle
 from textwrap import dedent
 
 import format_tree
@@ -68,9 +70,9 @@ from object_tree import object_steps
 from property_tree import property_witness
 from reference_tree import reference_steps
 from references import ENV_LINK
-from source import (ASSIGNMENT, BINDING_HEADERS, CLASS_HEADERS, CONVERSION_HEADERS, CORRECTIONS, DIRECTORY,
+from source import (ASSIGNMENT, BINDING_HEADERS, CLASS_HEADERS, CONVERSION_HEADERS, CORRECTIONS,
                     DELETE, EXT_HEADERS, MAKE_PRIVATE, MAKE_SUPER, MEMBER, NUMBER_HEADERS, OBJECT_HEADERS, PRIVATE_HEADERS, RECEIVERS,
-                    REFERENCE_HEADERS, RELATIONAL, RESOLVE, REVISION, ROOT, SUPER, TARGET, THIS_HEADERS, TYPEOF, parse, pinned_snapshot, read_algorithms)
+                    REFERENCE_HEADERS, RELATIONAL, RESOLVE, REVISION, SUPER, TARGET, THIS_HEADERS, TYPEOF, parse, pinned_snapshot, read_algorithms)
 from structured import require, witness
 from super_tree import super_witness
 from translate import WEB_HOST, generate, verify
@@ -78,7 +80,7 @@ from type_tree import TYPEOF_WEB, typeof_witness
 from value_steps import value_steps
 
 
-def compare(directory, roots, *, strict=False):
+def compare(directory, roots, *, strict=False, replay=False):
     summary = (directory / "summary").read_text(encoding="utf-8")
     if not re.match(rf"^- version: {REVISION}(?:\s|$)", summary):
         raise ValueError(f"expected ESMeta logs for tc39/ecma262@{REVISION}")
@@ -439,8 +441,7 @@ def compare(directory, roots, *, strict=False):
     imports += "import number_predicates;\nimport unbox;\nimport bigint_mod;\nimport bigint_arithmetic;\nimport bigint_partial;\nimport bigint_shifts;\nimport bigint_shift_floor;\nimport bigint_bitwise;\nimport number_width_laws;\nimport math_round_laws;\nimport math_float_laws;\nimport clamp_laws;\nimport radix_method;\nimport typed_array;\nimport raw_codec;\nimport array_buffer;\nimport allocation_laws;\nimport read_latest;\nimport two_observed;\nimport memory_determined;\nimport memory_restrict;\nimport view_getters;\nimport view_methods;\nimport typed_getters;\nimport typed_creation;\nimport typed_elements;\nimport typed_methods;\nimport typed_own;\nimport descriptor_kind;\nimport define_property;\nimport public_define;\nimport public_lookup;\nimport define_properties;\nimport all_descriptors;\nimport property_keys;\nimport array_operations;\nimport key_arrays;\nimport enumeration;\nimport function_properties;\nimport array_like;\nimport proxy_keys;\nimport reflect;\n\n"
     imports += "import parameter_lists;\n\n"
     path.write_text(imports + "\n\n".join(properties + evaluations + parameters + predicates + receivers + widths + numbers + rounding + radix + arithmetic + elements + buffers + views + typed_views) + "\n", encoding="utf-8")
-    subprocess.run(["scripts/capped", TARGET / "release/heather", "check", "--root", DIRECTORY,
-                    "--cache", TARGET / "k1-cache", path], cwd=ROOT, check=True)
+    check_bundle(path, replay)
     print(f"{len(evaluations)} structured Evaluation bodies provably agree with the generated operators.")
     print(f"{len(properties)} property operations agree with independent projections.")
     print(f"{len(arithmetic)} BigInt and digit methods agree with independent expression trees.")
@@ -462,8 +463,9 @@ if __name__ == "__main__":
     parser.add_argument("--strict-signatures", action="store_true", help="reject reviewed result type discrepancies")
     parser.add_argument("--plan", metavar="NAME", action="append", default=[],
                         help="trace an operation, built-in or method, e.g. Object.getOwnPropertyDescriptors")
+    parser.add_argument("--replay", action="store_true", help="also replay the proofs in both Rust kernels")
     try:
         args = parser.parse_args()
-        compare(args.directory, args.plan, strict=args.strict_signatures)
+        compare(args.directory, args.plan, strict=args.strict_signatures, replay=args.replay)
     except (KeyError, TypeError, ValueError, OSError, subprocess.CalledProcessError) as error:
         sys.exit(str(error))

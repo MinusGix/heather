@@ -66,6 +66,25 @@ def check(path, wire=None):
     return subprocess.run(cmd, cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
 
+def check_bundle(path, replay):
+    wire = path.with_suffix(".k1") if replay else None
+    run = check(path, wire)
+    if run.returncode:
+        raise ValueError(run.stdout.rstrip())
+    print(run.stdout, end="", flush=True)
+    if wire:
+        replay_both(wire)
+
+
+def replay_both(wire):
+    # Budget the whole process, leaving the kernel's per-proof fuel unchanged.
+    env = os.environ.copy()
+    env.setdefault("CPU_SECONDS", "600")
+    for options in (["--arena"], []):
+        subprocess.run(["scripts/capped", TARGET / "release/heather", "replay", "--json", *options, wire],
+                       cwd=ROOT, check=True, env=env)
+
+
 def classify(probe, rows, directory=OUT):
     """Each distinct answer is proposed once. Never choose a winner by
     voting. Only a failed Refl at the generated proof is a disagreement."""
@@ -106,12 +125,7 @@ def prove(probe, agreed, proofs, replay):
             raise ValueError(run.stdout[:1600])
         print(f"Heather accepted {len(agreed)} equations in {path}.", flush=True)
     if agreed and replay:
-        # Budget the whole process, leaving the kernel's per-proof fuel unchanged.
-        env = os.environ.copy()
-        env.setdefault("CPU_SECONDS", "600")
-        for options in (["--arena"], []):
-            subprocess.run(["scripts/capped", TARGET / "release/heather", "replay", "--json", *options, wire],
-                           cwd=ROOT, check=True, env=env)
+        replay_both(wire)
 
 
 def complete(probe, results, agreed, rejected, directory=OUT):

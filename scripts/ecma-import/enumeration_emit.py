@@ -1,4 +1,5 @@
 """Lower checked enumeration steps. Entry arrays are built before the next lookup."""
+from proof_groups import compare_group
 from entries_emit import ARRAY, FACTORY, METHODS
 from source import ENUMERABLE, OBJECT_ENTRIES, OBJECT_KEYS, OBJECT_VALUES
 
@@ -80,13 +81,4 @@ fn Enumeration::{prefix}visit<X>(
 
 
 def compare(rule, plan):
-    name, params, _ = signature(rule.clause)
-    args = ", ".join(p.split(":")[0] for p in params)
-    return f"""// {rule.label}
-{definition(rule.clause, plan, "candidate_")}
-
-theorem JSArray::compare_{name}<X>({', '.join(params)}):
-    JSArray::candidate_{name}({args}) = JSArray::{name}({args})
-{{
-    Refl()
-}}"""
+    return compare_group(rule, definition(rule.clause, plan, "candidate_"))

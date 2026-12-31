@@ -9,6 +9,8 @@ import re
 import subprocess
 import sys
 
+from probe_results import check_bundle
+
 import draft
 import fixed_width
 import width_notes
@@ -83,7 +85,7 @@ import safe_notes
 from assignment import assignment
 from conversions import expand_coercible, expand_table
 from source import NUMBER_WIDTH_HEADERS, ARRAY_AT, INDEX_BUILTINS, STRING_BUILTINS, ARGUMENT, VALUE_RESULT
-from source import (BITWISE_LOOP, DIGIT_HEADERS, CORRECTIONS, DATE, DIRECTORY, HEADERS, INITIALIZE, REVISION, ROOT, TARGET, TYPEOF, UPSERT, Correction, clauses, correct,
+from source import (BITWISE_LOOP, DIGIT_HEADERS, CORRECTIONS, DATE, HEADERS, INITIALIZE, REVISION, TARGET, TYPEOF, UPSERT, Correction, clauses, correct,
                     numbered, pinned_snapshot, read_algorithms)
 from translate import VALUES, WEB_HOST, WEB_LABEL, emit, generate, verify
 from type_queries import TYPE_LABEL
@@ -599,7 +601,7 @@ import references;"""]
     return "\n\n".join(parts) + "\n"
 
 
-def review(candidate, diff):
+def review(candidate, diff, *, replay=False):
     released = pinned_snapshot()
     rules = read_algorithms(released)
     verify(generate(rules, CORRECTIONS))
@@ -638,8 +640,7 @@ def review(candidate, diff):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     print(f"Checking {path} against the pinned model.", flush=True)
-    subprocess.run(["scripts/capped", TARGET / "release/heather", "check", "--root", DIRECTORY,
-                    "--cache", TARGET / "k1-cache", path], cwd=ROOT, check=True)
+    check_bundle(path, replay)
     for restriction in restrictions:
         print(restriction)
     for change in changes:
@@ -655,8 +656,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("candidate", type=Path, help="local candidate spec.html")
     parser.add_argument("--diff", action="store_true", help="show full differences in the selected clauses")
+    parser.add_argument("--replay", action="store_true", help="also replay the proofs in both Rust kernels")
     try:
         args = parser.parse_args()
-        review(args.candidate.read_bytes(), args.diff)
+        review(args.candidate.read_bytes(), args.diff, replay=args.replay)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         sys.exit(str(error))

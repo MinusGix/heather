@@ -8812,6 +8812,38 @@ class Check(unittest.TestCase):
         self.assertIn("candidate_Ordinary_set_with_own_descriptor", result.stdout)
         self.assertIn("`Refl()` proves an equality only", result.stdout)
 
+    def test_group_comparison_keeps_and_checks_nested_candidates(self):
+        import proxy_emit
+        import proxy_model
+        from proof_groups import compare_group
+
+        rule, = (a for a in read_algorithms(SNAPSHOT) if a.name == "ProxyExoticObject.[[OwnPropertyKeys]]")
+        plan = proxy_model.read(rule)
+        text = proxy_emit.compare(rule, plan)
+        self.assertEqual(text.count("theorem "), 6)
+        self.assertIn("ProxyKeys::candidate_check(vm.ops, ext, m, link.target, offered)", text)
+        self.assertIn("rw(step, ProxyKeys::compare_check)", text)
+        self.assertIn("ProxyStatus::candidate_own_keys<S> = ProxyStatus::own_keys<S>", text)
+
+        def check(source):
+            path = self.directory / "group.hthr"
+            path.write_text("import self::proxy_keys;\n\n" + source + "\n")
+            return self.check(path.name)
+
+        run = check(text)
+        self.assertEqual(run.returncode, 0, run.stdout)
+        changed = replace(plan, configurable="true")
+        run = check(proxy_emit.compare(rule, changed))
+        self.assertNotEqual(run.returncode, 0, run.stdout)
+        self.assertIn("candidate_classify", run.stdout)
+        self.assertIn("`Refl()` proves an equality only", run.stdout)
+
+        candidate = proxy_emit.definition(plan, "candidate_")
+        with self.assertRaisesRegex(ValueError, "incomplete group"):
+            compare_group(rule, candidate.replace("fn ProxyStatus::candidate_", "fn ProxyStatus::"))
+        with self.assertRaisesRegex(ValueError, "unknown helper"):
+            compare_group(rule, candidate.replace("candidate_classify(k, desc", "candidate_missing(k, desc"))
+
     def test_review_checks_helpers_as_well_as_callers(self):
         path = self.directory / "review.hthr"
         for before, after, definition in [
