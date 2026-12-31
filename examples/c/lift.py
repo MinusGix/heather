@@ -34,6 +34,28 @@ def proposal(data, rows):
     return lift_code.imports(rows) + "\n" + lift_code.unit(label(rows), data, rows) + "\n"
 
 
+def large(row):
+    return ("relocation" in row and not row["skip"]
+            and (row["length"] > 2400 or len(row["lines"]) > 460))
+
+
+def sources(data, rows, stem):
+    if len(rows) == 1 and large(rows[0]):
+        import lift_parts
+        return lift_parts.modules(data, rows[0], label(rows), stem)
+    return {stem: proposal(data, rows)}
+
+
+def verify(out, stem, proof, data, rows):
+    """Compare the raw proposal and every formatted module, including imported blocks."""
+    raw = sources(data, rows, stem)
+    require(proof["proposal_sha256"] == sha256(raw.pop(stem).encode()), f"changed proposal in {out}")
+    files = {name: dict(proposal_sha256=sha256(text.encode()), sha256=sha256((out / (name + ".hthr")).read_bytes()))
+             for name, text in raw.items()}
+    require(files == proof.get("imports", {}), f"changed block in {out}")
+    return verify_replay(out, stem, proof)
+
+
 def save(out, report):
     report["counts"] = dict(Counter(r["status"] for r in report["symbols"]))
     (out / "receipt.json").write_text(json.dumps(report, indent=2) + "\n")
@@ -54,9 +76,14 @@ def prove(out, report, data, rows, stem):
     """In a batch, keep one refused symbol from hiding the checked neighbors."""
     src = out / (stem + ".hthr")
     wire = src.with_suffix(".k1")
-    proposed = proposal(data, rows)
-    src.write_text(proposed)
-    heather("fmt", "--write", "--quiet", src, seconds=600)
+    modules = sources(data, rows, stem)
+    dependencies = {}
+    for name, text in modules.items():
+        path = out / (name + ".hthr")
+        path.write_text(text)
+        heather("fmt", "--write", "--quiet", path, seconds=600)
+        if name != stem:
+            dependencies[name] = dict(proposal_sha256=sha256(text.encode()), sha256=sha256(path.read_bytes()))
     diagnostic = src.with_suffix(".log")
     try:
         with diagnostic.open("w") as log:
@@ -69,7 +96,9 @@ def prove(out, report, data, rows, stem):
                                    "returncode": exc.returncode})
         if len(rows) == 1:
             row, = rows
-            row.update(status="no verdict", reason=refusal(src, diagnostic))
+            error = diagnostic.read_text()
+            bad = next((out / (n + ".hthr") for n in modules if n + ".hthr:" in error), src)
+            row.update(status="no verdict", reason=refusal(bad, diagnostic))
             print(row["name"], row["reason"], flush=True)
             save(out, report)
             return
@@ -77,9 +106,11 @@ def prove(out, report, data, rows, stem):
         prove(out, report, data, rows[:midpoint], stem + "_a")
         prove(out, report, data, rows[midpoint:], stem + "_b")
         return
-    proof = {**passed, "proposal_sha256": sha256(proposed.encode()), "sha256": sha256(src.read_bytes()),
+    proof = {**passed, "proposal_sha256": sha256(modules[stem].encode()), "sha256": sha256(src.read_bytes()),
              "wire_sha256": sha256(wire.read_bytes())}
-    verify_replay(out, stem, proof)
+    if dependencies:
+        proof["imports"] = dependencies
+    verify(out, stem, proof, data, rows)
     report["proofs"][stem] = proof
     for row in rows:
         entry = "C::Object::Lift::" + label(rows) + "::" + lift_code.symbol(row)
@@ -97,6 +128,12 @@ def batches(rows, limit):
     count = 0
     for row in rows:
         n = len(row["lines"])
+        if large(row):
+            if packet:
+                yield packet
+                packet, count = [], 0
+            yield [row]
+            continue
         if packet and count + n > limit:
             yield packet
             packet, count = [], 0
@@ -147,14 +184,16 @@ def inspect(args):
             from relocate_checks import controls
         accepted = [r for r in pending if r["status"] == "decoded"]
         # Exercise a real relocation whenever the batch has one.
-        focus = next((r for r in accepted if r.get("relocation", {}).get("fields")), accepted[0])
+        focus = max(accepted, key=lambda r: (bool(r.get("relocation", {}).get("relaxed")),
+                                            bool(r.get("relocation", {}).get("fields")), not large(r)))
+        if large(focus):
+            from lift_parts import controls
         report["refused"] = controls(out, data, focus)
         report["control_symbol"] = focus["name"]
     require(path.read_bytes() == data, "object changed during proof")
     for stem, proof in report["proofs"].items():
         members = [r for r in pending if r.get("proof") == stem]
-        require(proof["proposal_sha256"] == sha256(proposal(data, members).encode()), "changed proposal")
-        verify_replay(out, stem, proof)
+        verify(out, stem, proof, data, members)
     for r in pending:
         if "linked" in r:
             require(sha256(Path(r["linked"]["image"]).read_bytes()) == r["linked"]["sha256"], "changed executable")

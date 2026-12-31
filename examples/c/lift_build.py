@@ -11,7 +11,7 @@ import subprocess
 import sys
 from types import SimpleNamespace
 
-from k1 import ROOT, require, verify_replay
+from k1 import ROOT, require
 import lift
 import lift_code
 import lift_input
@@ -83,8 +83,7 @@ def verified(folder, obj, digest, linked=None, link_map=None):
                     f'changed instruction record for {r["name"]} in {folder}')
             entry = "C::Object::Lift::" + lift.label(batch) + "::" + lift_code.symbol(fresh)
             require(r["entry"] == entry, f'wrong proof name for {r["name"]} in {folder}')
-        require(sha256(lift.proposal(data, batch).encode()) == proof["proposal_sha256"], f"changed proposal in {folder}")
-        verify_replay(folder, stem, proof)
+        lift.verify(folder, stem, proof, data, batch)
     if mapping is not None:
         require(mapping.identity() == d["mapping"], f"changed link in {folder}")
     return rows
@@ -98,7 +97,8 @@ def record(unit, name, r):
         return dict(item, reason=r["reason"])
     if "relocation" in r:
         link, changes = r["linked"], r["relocation"]
-        item.update(address=hex(link["address"]), linked_sha256=link["sha256"], map_sha256=link["map_sha256"],
+        item.update(section=changes["section"], relaxed=len(changes["relaxed"]),
+                    address=hex(link["address"]), linked_sha256=link["sha256"], map_sha256=link["map_sha256"],
                     fields=len(changes["fields"]), changed_bytes=changes["changes"], bytes_sha256=r["bytes_sha256"])
     return dict(item, extent=r["extent"], binding=r["binding"], offset=r["offset"], length=r["length"],
                 instructions=len(r["lines"]), direct=len(r["targets"]), internal=r["internal"],
@@ -107,7 +107,7 @@ def record(unit, name, r):
 
 FIELDS = """profile build file symbol same_name status binding extent offset length instructions
             direct internal features proof entry reason object_sha256""".split()
-PLACED = "address fields changed_bytes bytes_sha256 linked_sha256 map_sha256".split()
+PLACED = "section address fields relaxed changed_bytes bytes_sha256 linked_sha256 map_sha256".split()
 
 
 def collect(inventory, source, out, reuse, linked=None, link_map=None):

@@ -566,6 +566,21 @@ Section placement, symbol resolution and reading the
 executable are external inputs. This does not check a linker, a
 dynamic loader or the behavior of `next`.
 
+For a mapped function larger than 2,400 bytes or 460 instructions
+starting at the symbol, [the generator](lift_parts.py) proposes cuts
+between instructions. `Part0::matched` and its siblings check the
+relocations. [`Parts::join`](object/partition.hthr) requires adjacent
+intervals in the same object and section, with one address book,
+feature set and load bias. `checked` ties the combined width to the
+symbol and supplies one `program` and `installed` theorem for the
+whole routine. `destinations` still uses byte offsets from the original
+entry, including edges across cuts. For a routine with all direct
+targets inside, [`Index::join`](object/starts.hthr) checks that they
+land on instruction starts. This says nothing about indirect targets.
+The receipt binds the imported modules too. With `--controls` and
+a single such routine, expect five refusals for repeating, reordering
+or omitting a part, changing the length and changing a target list.
+
 For `lift_build.py` use the same two options and name all selected
 objects by absolute path at link time. The new columns in `symbols.csv`
 include field and changed-byte counts. Pass the same two options to

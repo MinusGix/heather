@@ -1,0 +1,128 @@
+// Build a single program from consecutive parts of one object section.
+// A split supplies lengths and relaxation sites. Rebuild each part from
+// the same file, section and address book. The right part starts exactly
+// where the left part ends, including when the relocation rows are unsorted.
+export import self::placed;
+export import self::joined;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+
+namespace C::Object::Reloc {
+    struct Region {
+        section: ℕ,
+        label: List<Byte>,
+        binding: Binding,
+        start: ℕ,
+        text: u64,
+    }
+
+    fn Interval::region(r: Interval) → Region {
+        Region::mk(r.section, r.label, r.binding, r.start, r.text)
+    }
+
+    fn Region::pc(m: Region) → u64 { m.text + bv(m.start, 64) }
+
+    inductive Plan {
+        one(n: ℕ, relaxed: List<ℕ>),
+        pair(first, last: Plan),
+    }
+
+    namespace Plan(p: Plan) {
+        fn width() → ℕ {
+            match p {
+                one(n, _) => n,
+                pair(_, _) with (a, b) => a + b,
+            }
+        }
+
+        fn run(t: Target, file: List<Byte>, m: Region, book: Addresses, offset: ℕ) → Option<List<Byte>> {
+            match p generalizing (offset) {
+                one(n, relaxed) => rebuild(t, file, m.section, m.label, m.start + offset, n, m.text, book, relaxed),
+                pair(x, _) with (first, last) => {
+                    let a <- first(offset);
+                    let b <- last(offset + x.width());
+                    Some(a ++ b)
+                },
+            }
+        }
+
+        fn Loaded(t: Target, file: List<Byte>, m: Region, book: Addresses, own: Rights, bias: Linear) → Sort {
+            ∃ image: List<Byte>, p.run(t, file, m, book, 0) = Some(image) ∧ own.Holds(bias + m.pc(), image)
+        }
+    }
+
+    struct Parts(t: Target, file: List<Byte>, m: Region, book: Addresses, features: List<Feature>,
+        p: Plan, offset: ℕ, image: List<Byte>, code: Code, dests: List<ℕ>) {
+        built: p.run(t, file, m, book, offset) = Some(image),
+        length: image.len() = p.width(),
+        assembled: code.bytes() = image,
+        right: Code::RightWith(features, code),
+        edges: Lift::targets(code, offset) = dests,
+    }
+
+    namespace Parts {
+        theorem single(
+            { t: Target }, { file, name: List<Byte> }, { r: Interval }, { book: Addresses },
+            { features: List<Feature> }, { code: Code }, { dests: List<ℕ> },
+            d: Decoded(t, file, name, r, book, features, code),
+            edges: Lift::targets(code, r.skip) = dests,
+        ): Parts(t, file, r.region(), book, features, Plan::one(r.length, r.relaxed), r.skip, r.image, code, dests) {
+            Parts::mk(d.rebuilt.computation, d.rebuilt.length, d.assembled, d.decoded, edges)
+        }
+
+        theorem join(
+            { t: Target }, { file: List<Byte> }, { m: Region }, { book: Addresses }, { features: List<Feature> },
+            { p, q: Plan }, { offset: ℕ }, { a, b: List<Byte> }, { x, y: Code }, { s, u: List<ℕ> },
+            first: Parts(t, file, m, book, features, p, offset, a, x, s),
+            last: Parts(t, file, m, book, features, q, offset + p.width(), b, y, u),
+        ): Parts(t, file, m, book, features, Plan::pair(p, q), offset, a ++ b, x ++ y, s ++ u) {
+            Parts::mk(
+                { rw(Plan::run, first.built, Option::bind_ret_l, last.built); Refl() },
+                { rw(len_append, first.length, last.length); Refl() },
+                { rw(Lift::assembled, first.assembled, last.assembled); Refl() },
+                Lift::join(features, x, y, first.right, last.right),
+                { rw(Lift::destinations, first.edges, first.assembled, first.length, last.edges); Refl() },
+            )
+        }
+    }
+
+    struct Complete(
+        t: Target, file, name: List<Byte>, m: Region, book: Addresses, features: List<Feature>,
+        p: Plan, exact: Bool, image: List<Byte>, code: Code, dests: List<ℕ>,
+    ) {
+        tables: Tables,
+        offsets: directory(t, file, m.section, m.label.len()) = Some(tables),
+        named: title(t, tables, file, m.label.len()) = Some(m.label),
+        position: tables.interval(t, file, name, m.binding, m.start, m.start, p.width(), exact) = Some(true),
+        parts: Parts(t, file, m, book, features, p, 0, image, code, dests),
+    }
+
+    namespace Complete(
+        { t: Target }, { file, name: List<Byte> }, { m: Region }, { book: Addresses }, { features: List<Feature> },
+        { p: Plan }, { exact: Bool }, { image: List<Byte> }, { code: Code }, { dests: List<ℕ> },
+        h: Complete(t, file, name, m, book, features, p, exact, image, code, dests),
+    ) {
+        theorem program(
+            { own: Rights }, { bias: Linear },
+            sound: Rights::Sound(own), cpu: CPU::Supports(features, own),
+            held: own.Holds(bias + m.pc(), image),
+        ): Program(own, bias + m.pc(), code) {
+            have ready: own.Holds(bias + m.pc(), code.bytes() ++ []) := { rw(append_nil, h.parts.assembled); held };
+            Program::mk(sound, CPU::also_right(features, own, cpu, code, h.parts.right),
+                Code::placed_in(own, bias + m.pc(), code, [], ready))
+        }
+
+        theorem from_object(
+            { own: Rights }, { bias: Linear },
+            sound: Rights::Sound(own), cpu: CPU::Supports(features, own),
+            load: p.Loaded(t, file, m, book, own, bias),
+        ): Program(own, bias + m.pc(), code) {
+            have ⟨bytes, run, held⟩ := load;
+            have eq := Option::some_inj(run.symm.trans(h.parts.built));
+            rw(eq) in held;
+            h.program(bias := bias, sound, cpu, held)
+        }
+    }
+}

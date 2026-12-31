@@ -1,0 +1,116 @@
+// Enumerate the byte offsets once. Testing many direct branches
+// should not require reducing the instruction decoder for every
+// intervening byte every time.
+export import self::joined;
+import std::core::bool;
+import std::data::list::list;
+import std::data::list::mem;
+import std::tactic;
+import x86::Base::Prelude;
+import x86::Thread::Image;
+import x86::Thread::Path;
+
+namespace C::Object::Lift {
+    fn starts(lines: Code, at: ℕ) → List<ℕ> {
+        match lines generalizing (at) {
+            [] => [],
+            [l, .._] with (rest) => [at, ..rest(at + l.size())],
+        }
+    }
+
+    theorem positions(x, y: Code, at: ℕ): starts(x ++ y, at) = starts(x, at) ++ starts(y, at + x.bytes().len()) {
+        match x generalizing (at) {
+            [] => {
+                have zero: at + 0 = at := by omega;
+                rw(zero);
+                Refl()
+            },
+            [l, ..tail] with (ih) => {
+                have sum: at + (l.bytes ++ Code::bytes(tail)).len() = at + l.size() + Code::bytes(tail).len() := {
+                    rw(len_append, size);
+                    by omega
+                };
+                have h: [at, ..starts(tail ++ y, at + l.size())] =
+                    [at, ..starts(tail, at + l.size()) ++ starts(y, at + (l.bytes ++ Code::bytes(tail)).len())] := {
+                        rw(ih, sum);
+                        Refl()
+                    };
+                h
+            },
+        }
+    }
+
+    theorem follows(
+        l: AsmLine, tail: Code, n: ℕ,
+        low: l.size() <= n,
+        ok: boundary(tail, n - l.size()),
+    ): boundary([l, ..tail], n) {
+        match n generalizing (low, ok) {
+            0 => Refl(),
+            k + 1 => {
+                have no: blt(Succ(k), l.size()) = false := leb_false(by omega);
+                have skip: Code::from([l, ..tail], Succ(k)) = Code::from(tail, Succ(k) - l.size()) := {
+                    rw(Code::from, no);
+                    Refl()
+                };
+                have found: (match Code::from([l, ..tail], Succ(k)) {
+                    [] => false,
+                    [_, .._] => true,
+                }) = true := { rw(skip); ok };
+                found
+            },
+        }
+    }
+
+    theorem starts_at(x: Code, at, i: ℕ, member: i ∈ starts(x, at)): at <= i ∧ boundary(x, i - at) {
+        match x generalizing (at, member) {
+            [] => false_elim(member),
+            [l, ..tail] with (ih) => match member {
+                Inl(h) => {
+                    have eq: i - at = 0 := by omega;
+                    rw(eq);
+                    ⟨by omega, Refl()⟩
+                },
+                Inr(more) => {
+                    have ⟨lower_bound, is_line⟩ := ih(at + l.size(), more);
+                    have delta: i - at - l.size() = i - (at + l.size()) := by omega;
+                    ⟨by omega, follows(l, tail, i - at, by omega, { rw(delta); is_line })⟩
+                },
+            },
+        }
+    }
+
+    struct Index(code: Code, at, n: ℕ, xs: List<ℕ>) {
+        length: code.bytes().len() = n,
+        measured: starts(code, at) = xs,
+    }
+
+    namespace Index {
+        theorem join(
+            { x, y: Code }, { at, n, m: ℕ }, { a, b: List<ℕ> },
+            left: Index(x, at, n, a),
+            right: Index(y, at + n, m, b),
+        ): Index(x ++ y, at, n + m, a ++ b) {
+            Index::mk({ rw(assembled, len_append, left.length, right.length); Refl() },
+                { rw(positions, left.measured, left.length, right.measured); Refl() })
+        }
+
+        theorem all(
+            { x: Code }, { n: ℕ }, { xs, dests: List<ℕ> },
+            index: Index(x, 0, n, xs),
+            edges: targets(x, 0) = dests,
+            ok: dests.all(λ i => xs.member(i, Nat::dec_eq)) = true,
+        ): internal(x) = true {
+            rw(internal, edges);
+            List::all_iff.mpr(λ i m => {
+                have yes := List::all_iff.mp(ok, i, m);
+                have mem := List::member_reflects(xs, i, Nat::dec_eq).left(yes);
+                rw(-index.measured) in mem;
+                have found := starts_at(x, 0, i, mem).right;
+                have eq: i - 0 = i := by omega;
+                rw(eq) in found;
+                found
+            })
+        }
+    }
+}
