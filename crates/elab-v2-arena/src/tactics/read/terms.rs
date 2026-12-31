@@ -424,7 +424,7 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
 
     /// The innermost variable of the context that `x` mentions.
     fn least(&mut self, x: Local, under: u32) -> Option<u32> {
-        if self.el.a.is_closed(x) { return None }
+        if let Some(found) = self.el.a.least_free(x, under) { return found }
         if let Some(&i) = self.innermost.get(&(x, under)) { return i }
         let mut found: Option<u32> = None;
         match self.el.a.get(x) {
@@ -538,11 +538,23 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
         self.copy(y)
     }
 
-    pub fn show(&mut self, x: Local) -> String {
+    pub fn show(&mut self, x: Local) -> String { self.show_in(x, self.ctx.len()) }
+
+    pub fn show_fun(&mut self, fun: Fun) -> String {
+        let mut x = fun.f;
+        for i in 0..fun.level {
+            let Ok(arg) = self.var(fun.level - 1 - i) else { break };
+            let Ok(app) = self.put(N::App(x, arg)) else { break };
+            x = app;
+        }
+        self.show_in(x, fun.level)
+    }
+
+    fn show_in(&mut self, x: Local, level: usize) -> String {
         // Values with a name of their own are written out again.
         let y = self.written(x, &mut HashMap::default()).unwrap_or(x);
         let (before, count) = self.parameters;
-        let names = (0..self.ctx.len()).map(|at| match at.checked_sub(before) {
+        let names = (0..level).map(|at| match at.checked_sub(before) {
             Some(k) if k < count => self.names.get(k).cloned().unwrap_or_else(|| format!("arg{}", k + 1)),
             _ => format!("v{at}"),
         }).collect();

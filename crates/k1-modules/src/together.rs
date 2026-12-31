@@ -115,6 +115,9 @@ impl<'scope, 'env, F: Send + 'scope, T: Send> Walker<'scope, 'env, F, T> {
     /// Whether anyone else walks here. It is settled once all is claimed.
     pub fn alone(&self) -> bool { self.share.walkers.load(Relaxed) == 1 }
 
+    /// Whether declaration `i` is a theorem whose proof can be split off to another walker.
+    pub fn is_theorem(&self, i: usize) -> bool { self.share.theorems[i] }
+
     /// Let another walker join if one is due. `fork` makes the place where it
     /// begins, which has to be the same as where this one is.
     pub fn hire(&self, fork: impl FnOnce() -> F) {

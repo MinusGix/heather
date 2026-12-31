@@ -1151,7 +1151,7 @@ fn pass<T: Send>(unit: &Unit<'_>, first: usize, m: &mut Module, load: &mut dyn L
             warnings.push(vec![]);
             continue
         }
-        if turn == Turn::Check && let Some(w) = walker {
+        if turn == Turn::Check && let Some(w) = walker && w.is_theorem(i) {
             w.hire(|| {
                 if tactics { m.prepare_tactics(); }
                 Fork { module: m.copy(), slots: load.slots().to_vec(), compared: load.compared().to_vec(), next: i }

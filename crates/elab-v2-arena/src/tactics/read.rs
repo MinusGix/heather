@@ -163,6 +163,9 @@ struct Reader<'e, 'a, 'b> {
     missing: Vec<forms::Missing>,
     /// The same for what something else has read. See [Self::remark].
     passed: Vec<forms::Missing>,
+    /// Cached instance and `Decide` searches over trimmed contexts, keyed by canonical `Fun`.
+    instances: HashMap<Fun, std::result::Result<Local, forms::MissedWhy>>,
+    decides: HashMap<Fun, Option<Local>>,
     /// The rules with instances that led to a refusal, and for which expression. And the last one that was chosen.
     barred: HashSet<(u32, Key)>,
     chosen: Option<(u32, Key)>,
@@ -258,7 +261,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             .map(|(home, name, k)| (t.el.module.library(home, name), k));
         let (thing, space) = (t.el.module.library("std::world::thing", "Thing"), t.el.module.library("std::memory::space", "Space"));
         let mut reader = Self { t, known: HashMap::default(), log: vec![], gone: HashSet::default(), asked: HashMap::default(), apart: HashSet::default(), used: vec![], blocks: false, wanted: None, early: HashMap::default(), too_late: HashSet::default(), again: false, outside: 0, uses: HashMap::default(), own_uses: Rc::default(), placed: vec![], rules: HashMap::default(), natives: HashMap::default(),
-            foreign_mode, called: vec![], foreign_specs: HashMap::default(), extern_c_decls: HashMap::default(), facts: vec![], missing: vec![], passed: vec![], barred: HashSet::default(), chosen: None, for_speed: false, in_vain: vec![], asking: Asking::No, recursion: None, choices_kept: HashMap::default(), lane_functions: None, root: None, spot: None, deep: 0, boolean, list, option, word, lanes, to_nat, lent, space, thing, no_case };
+            foreign_mode, called: vec![], foreign_specs: HashMap::default(), extern_c_decls: HashMap::default(), facts: vec![], missing: vec![], passed: vec![], instances: HashMap::default(), decides: HashMap::default(), barred: HashSet::default(), chosen: None, for_speed: false, in_vain: vec![], asking: Asking::No, recursion: None, choices_kept: HashMap::default(), lane_functions: None, root: None, spot: None, deep: 0, boolean, list, option, word, lanes, to_nat, lent, space, thing, no_case };
         reader.load()?;
         reader.blocks = reader.t.el.module.known("native::slots::Native::Form::new_block").is_some();
         Ok(reader)

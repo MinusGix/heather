@@ -936,7 +936,7 @@ pub(super) const NONE: &str = "no instance";
 /// How many instances may need one another in a row.
 const DEPTH: usize = 24;
 pub(super) const DEEP: &str = "the search stops after 24 instances that need one another";
-const TWO: &str = "this has two meanings";
+pub(super) const TWO: &str = "this has two meanings";
 
 /// Something has two meanings that differ. Nothing else is tried after this:
 /// a line would then mean something new because of an import, without a word.

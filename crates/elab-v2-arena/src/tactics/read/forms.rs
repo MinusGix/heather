@@ -56,8 +56,17 @@ enum Parts { Plus([Local; 2]), Times(u32, Local, Local), Timed(u32, Local, Local
 /// A number, the word that holds it, and why.
 pub(super) struct Number { pub m: Local, pub x: Local, pub width: Width, pub at: usize, pub why: Reason }
 
+/// Why a rule with an instance didn't apply, kept unformatted until a refusal or loop remark needs it.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(super) enum MissedWhy {
+    None(Fun),
+    Fuel(Fun),
+    Other(Fun, String),
+    CantRead(String),
+}
+
 /// A rule with an instance that didn't read an expression, and why.
-pub(super) struct Missing { rule: u32, why: String, of: String, at: Option<Rc<Spot>>, is_loop: bool }
+pub(super) struct Missing { rule: u32, why: MissedWhy, of: Fun, at: Option<Rc<Spot>>, is_loop: bool }
 
 /// What a try can change, to take it back.
 pub(super) struct Before { log: usize, level: usize, facts: usize, called: usize, missing: usize, passed: usize, in_vain: usize, steps: usize, scope: Scope, spot: Option<Rc<Spot>>, deep: usize, used: usize, outside: usize, again: bool }
@@ -225,7 +234,7 @@ impl Reader<'_, '_, '_> {
                 let x = match self.instance(class)? { Ok(x) => self.numbers_known(x)?, Err(why) => {
                     let mut of = self.t.global_id(rule.head)?;
                     for a in args { let a = self.t.term(a)?; of = self.t.apply(of, &[a])?; }
-                    let missing = self.missed(rule, of, why);
+                    let missing = self.missed(rule, of, why)?;
                     self.missing.push(missing);
                     return Ok(None)
                 } };
@@ -260,14 +269,53 @@ impl Reader<'_, '_, '_> {
     /// without it, so nothing that ends the search ends the reading. That can be two that fit, or that
     /// it takes too long. And the answer is the same whichever way the declaration around this is
     /// elaborated.
-    fn instance(&mut self, class: Local) -> Result<std::result::Result<Local, String>> { self.searched(class, |el| el.algebra_instance(class)) }
+    fn instance(&mut self, class: Local) -> Result<std::result::Result<Local, MissedWhy>> {
+        let key = self.t.name(class)?;
+        let drop = self.t.level() - key.level;
+        if let Some(cached) = self.instances.get(&key).cloned() {
+            return match cached {
+                Ok(x) => self.t.shift(x, drop).map(Ok),
+                Err(why) => Ok(Err(why)),
+            }
+        }
+        let found = self.searched(class, key, |el, class| el.algebra_instance(class))?;
+        let can_cache = !self.t.el.module.lacks_import()
+            && match &found { Ok(x) => self.t.el.a.is_ground(*x), Err(_) => true };
+        if can_cache { self.instances.insert(key, found.clone()); }
+        match found {
+            Ok(x) => self.t.shift(x, drop).map(Ok),
+            Err(why) => Ok(Err(why)),
+        }
+    }
 
-    pub(super) fn searched(&mut self, class: Local, find: impl FnOnce(&mut Elab) -> Result<Local>) -> Result<std::result::Result<Local, String>> {
-        let ctx = self.t.ctx.iter().map(|&ty| (None, ty)).collect();
+    pub(super) fn decide(&mut self, decide: u32, class: Local) -> Result<Option<Local>> {
+        let key = self.t.name(class)?;
+        let drop = self.t.level() - key.level;
+        if let Some(&cached) = self.decides.get(&key) {
+            return match cached {
+                Some(x) => self.t.shift(x, drop).map(Some),
+                None => Ok(None),
+            }
+        }
+        let ways = std::cell::RefCell::new(crate::instance::Ways::new(decide));
+        let found = self.searched(class, key, |el, class| el.next_way(class, &ways))?.ok();
+        if !self.t.el.module.lacks_import() && found.is_none_or(|x| self.t.el.a.is_ground(x)) {
+            self.decides.insert(key, found);
+        }
+        match found {
+            Some(x) => self.t.shift(x, drop).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    pub(super) fn searched(&mut self, class: Local, key: Fun, find: impl FnOnce(&mut Elab, Local) -> Result<Local>) -> Result<std::result::Result<Local, MissedWhy>> {
+        let drop = self.t.level() - key.level;
+        let class_k = if drop == 0 { class } else { self.t.lower(class, drop as u32, 0)? };
+        let ctx = self.t.ctx[..key.level].iter().map(|&ty| (None, ty)).collect();
         let outer = (std::mem::replace(self.t.el.ctx, ctx), std::mem::take(&mut self.t.el.locals));
         let (certain, rest) = (self.t.el.module.certain.replace(false), self.t.el.a.allot(crate::calls::TRIAL));
         // Whatever ends the search is undone.
-        let found = self.t.el.tried(|el| match find(el).and_then(|x| el.a.zonk(x)) {
+        let found = self.t.el.tried(|el| match find(el, class_k).and_then(|x| el.a.zonk(x)) {
             Err(e) => Err(Box::new(Error { resource: false, ..*e })),
             found => found,
         })?;
@@ -276,31 +324,57 @@ impl Reader<'_, '_, '_> {
         (*self.t.el.ctx, self.t.el.locals) = outer;
         match found {
             Ok(x) => self.t.copy(x).map(Ok),
-            Err(e) if e.message == crate::instance::NONE => Ok(Err(format!("there is no instance of `{}`", self.t.show(class)))),
-            Err(e) if e.message == "fuel" => Ok(Err(format!("the search for an instance of `{}` takes too many steps", self.t.show(class)))),
-            Err(e) => Ok(Err(format!("the search for an instance of `{}` ends with: {}", self.t.show(class), e.shown.as_deref().unwrap_or(&e.message)))),
+            Err(e) => Ok(Err(if e.message == crate::instance::NONE {
+                MissedWhy::None(key)
+            } else if e.message == "fuel" {
+                MissedWhy::Fuel(key)
+            } else {
+                MissedWhy::Other(key, e.shown.map(String::from).unwrap_or(e.message))
+            })),
         }
     }
 
     /// For a refusal at this spot: an instance that would have helped.
-    pub(super) fn would_help(&self, at: &Rc<Spot>) -> Option<String> {
-        let missing = self.missing.iter().find(|m| m.at.as_ref().is_some_and(|x| Rc::ptr_eq(x, at)))?;
-        self.says(missing)
+    pub(super) fn would_help(&mut self, at: &Rc<Spot>) -> Option<String> {
+        let (rule, of, why) = self.missing.iter()
+            .find(|m| m.at.as_ref().is_some_and(|x| Rc::ptr_eq(x, at)))
+            .map(|m| (m.rule, m.of, m.why.clone()))?;
+        self.says_parts(rule, of, &why)
     }
 
-    fn missed(&mut self, rule: &Rule, of: Local, why: String) -> Missing {
-        Missing { rule: rule.id, why, of: self.t.show(of), at: self.spot.clone(), is_loop: rule.head == self.t.id("Loop::run") }
+    fn missed(&mut self, rule: &Rule, of: Local, why: MissedWhy) -> Result<Missing> {
+        Ok(Missing { rule: rule.id, why, of: self.t.name(of)?, at: self.spot.clone(), is_loop: rule.head == self.t.id("Loop::run") })
     }
 
-    fn says(&self, missing: &Missing) -> Option<String> {
-        Some(format!("`{}` could read `{}`, but {}", self.t.el.module.display_name(missing.rule)?, missing.of, missing.why))
+    fn says_parts(&mut self, rule: u32, of: Fun, why: &MissedWhy) -> Option<String> {
+        let name = self.t.el.module.display_name(rule)?;
+        let of = self.t.show_fun(of);
+        let why = match why {
+            MissedWhy::None(class) => format!("there is no instance of `{}`", self.t.show_fun(*class)),
+            MissedWhy::Fuel(class) => format!("the search for an instance of `{}` takes too many steps", self.t.show_fun(*class)),
+            MissedWhy::Other(class, msg) => format!("the search for an instance of `{}` ends with: {msg}", self.t.show_fun(*class)),
+            MissedWhy::CantRead(msg) => format!("what it gives can't be read. {msg}"),
+        };
+        Some(format!("`{name}` could read `{of}`, but {why}"))
     }
 
     /// Everything has been read. Say which loops could have had better code, and why they don't.
-    pub(super) fn remark(&self) {
+    pub(super) fn remark(&mut self) {
+        let mut seen: HashSet<(u32, Fun, MissedWhy)> = HashSet::default();
+        let mut entries = vec![];
+        for m in self.passed.iter().chain(&self.missing).filter(|m| m.is_loop) {
+            let key = (m.rule, m.of, m.why.clone());
+            if seen.insert(key.clone()) { entries.push(key); }
+        }
+        if entries.is_empty() || self.t.el.module.lacks_import() { return }
+        let mut texts = vec![];
+        for (rule, of, why) in entries {
+            if let Some(text) = self.says_parts(rule, of, &why) { texts.push(text); }
+        }
+        if self.t.el.module.lacks_import() { return }
         let mut remarks = self.t.el.module.remarks.borrow_mut();
-        for missing in self.passed.iter().chain(&self.missing).filter(|m| m.is_loop) {
-            if let Some(text) = self.says(missing) && !remarks.contains(&text) { remarks.push(text); }
+        for text in texts {
+            if !remarks.contains(&text) { remarks.push(text); }
         }
     }
 
@@ -350,8 +424,7 @@ impl Reader<'_, '_, '_> {
         let e = match out { Ok(out) => return Ok(Ok(out)), Err(e) => e };
         if !self.t.el.module.cant_read(&e) { return Err(e) }
         self.take_back(before, line);
-        let why = format!("what it gives can't be read. {}", e.message);
-        let missed = self.missed(&rule, x, why);
+        let missed = self.missed(&rule, x, MissedWhy::CantRead(e.message))?;
         self.passed.push(missed);
         let e = self.t.exp(x);
         let again = self.spelled(&e)?;

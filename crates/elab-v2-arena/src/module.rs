@@ -416,7 +416,9 @@ impl Module {
                     all.extend(std::mem::take(self.warnings.get_mut()));
                     *self.warnings.get_mut() = all;
                 }
-                if !prev_remarks.is_empty() {
+                if result.is_err() || self.lacks_import() {
+                    *self.remarks.get_mut() = prev_remarks;
+                } else if !prev_remarks.is_empty() {
                     let mut all = prev_remarks;
                     all.extend(std::mem::take(self.remarks.get_mut()));
                     *self.remarks.get_mut() = all;
@@ -428,12 +430,15 @@ impl Module {
                 return result.map_err(|e| *e);
             }
             if staged.is_empty() {
+                let lacks = candidate.lacks_import();
                 self.told_less.set(self.told_less.get() || candidate.told_less.get());
                 self.asked.set(self.asked.get() || candidate.asked.get());
                 if let (Some(dst), Some(src)) = (&mut self.holes, candidate.holes) { dst.get_mut().extend(src.into_inner()); }
                 self.info.get_mut().extend(candidate.info.into_inner());
                 self.warnings.get_mut().extend(candidate.warnings.into_inner());
-                self.remarks.get_mut().extend(candidate.remarks.into_inner());
+                if result.is_ok() && !lacks {
+                    self.remarks.get_mut().extend(candidate.remarks.into_inner());
+                }
                 let reads = candidate.reads.into_inner();
                 self.reads.get_mut().classes.extend(reads.classes);
                 self.reads.get_mut().tables.extend(reads.tables);

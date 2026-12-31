@@ -84,8 +84,7 @@ impl Reader<'_, '_, '_> {
         let class = self.t.global_id(decide)?;
         let class = self.t.apply(class, &[ty])?;
         // The same test whatever else is imported, as in a guard.
-        let ways = std::cell::RefCell::new(crate::instance::Ways::new(decide));
-        if let Ok(test) = self.searched(class, |el| el.next_way(class, &ways))? { proofs.push(self.t.call("proved", &[ty, test, x])?); }
+        if let Some(test) = self.decide(decide, class)? { proofs.push(self.t.call("proved", &[ty, test, x])?); }
         Ok(())
     }
 

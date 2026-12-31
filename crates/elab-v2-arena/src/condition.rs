@@ -513,7 +513,13 @@ impl Elab<'_, '_> {
         let dec_app = self.a.put(App(decide_head, body_claim))?;
         let inner = self.a.put(Pi(dom_b, dec_app))?;
         let pi_ty = self.a.put(Pi(dom_a, inner))?;
-        match self.tried(|el| el.algebra_instance(pi_ty))? {
+        let found = self.tried(|el| match el.algebra_instance(pi_ty) {
+            Err(e) if e.message == instance::TWO || e.message.starts_with("two instances") => {
+                Err(Box::new(Error { resource: false, ..*e }))
+            }
+            res => res,
+        })?;
+        match found {
             Ok(decider) => {
                 let applied = self.a.apply(decider, &[a, b])?;
                 Ok(Some(self.a.beta(applied)?))

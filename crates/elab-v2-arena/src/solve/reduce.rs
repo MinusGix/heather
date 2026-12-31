@@ -178,6 +178,18 @@ impl Arena {
         Ok(false)
     }
 
+    /// Smallest free de Bruijn variable `>= under` (shifted down by `under`),
+    /// when `About.free` has exact bits (`bit 63` clear). Returns `None` if
+    /// bit 63 is set and the caller must walk the term.
+    pub(crate) fn least_free(&self, x: ExprId, under: u32) -> Option<Option<u32>> {
+        let about = self.about[x.index()];
+        if about.loose <= under { return Some(None) }
+        if (about.free & (1 << 63)) != 0 { return None }
+        if under >= 63 { return Some(None) }
+        let shifted = about.free >> under;
+        Some(if shifted == 0 { None } else { Some(shifted.trailing_zeros()) })
+    }
+
     /// `without` has the terms that don't mention the variable. A term that is
     /// used in many places is looked through once.
     pub(crate) fn finds(&mut self, x: ExprId, index: u32, d: usize, without: &mut HashSet<(ExprId, u32)>) -> Result<bool> {
