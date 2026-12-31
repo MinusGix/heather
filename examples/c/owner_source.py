@@ -30,7 +30,8 @@ def fragment(pair):
     v = pair["layout"]
     path = ", ".join(str(v[k]) for k in ("loopSize", "member", "asyncSize", "back", "mutex", "mutexSize"))
     table = [v[k] for k in KEYS]
-    order = "Inl" if v["alias"] < v["callback"] else "Inr"
+    order, first, last = (("Inl", "write", "saved") if v["alias"] < v["callback"]
+                          else ("Inr", "saved", "write"))
     return f"""
     namespace {pair["name"]} {{
 {sources}
@@ -53,17 +54,49 @@ def fragment(pair):
 
         fn measured → List<ℕ> {{ {table} }}
 
+        theorem headers: header.read() = Some(site.names) {{ Refl() }}
+
+        theorem registration: site.names.setup(setup) = Some(site.reg) {{ Refl() }}
+
+        theorem enclosing: whole_text(site.names.prefix(site.reg), source.original) =
+            Some(Stop::mk(Store::Subobject::Method::subtract, site.lock)) {{ Refl() }}
+
+        theorem load: whole_text(site.names.prefix(site.reg), source.replacement) =
+            Some(Stop::mk(Store::Subobject::Method::stored, site.lock)) {{ Refl() }}
+
         theorem original: source.input(source.original).read() =
-            Some(site.program(Store::Subobject::Method::subtract)) {{ Refl() }}
+            Some(site.program(Store::Subobject::Method::subtract)) {{
+            rw(Input::read, headers, Option::bind_ret_l, registration, Option::bind_ret_l, enclosing);
+            Refl()
+        }}
 
         theorem changed: source.input(source.replacement).read() =
-            Some(site.program(Store::Subobject::Method::stored)) {{ Refl() }}
+            Some(site.program(Store::Subobject::Method::stored)) {{
+            rw(Input::read, headers, Option::bind_ret_l, registration, Option::bind_ret_l, load);
+            Refl()
+        }}
 
         theorem observations: measured = layout.table() {{ Refl() }}
 
+        theorem fits: Store::Subobject::Fits(layout.path) {{
+            Store::Subobject::Fits::mk(le_of_leb(Refl()), le_of_leb(Refl()), le_of_leb(Refl()), le_of_leb(Refl()))
+        }}
+
+        theorem aligned: [layout.write % 8, layout.saved % 8, layout.path.member % 8, layout.path.target % 8] =
+            [0, 0, 0, 0] {{
+            have p: 0 < 8 := le_of_leb(Refl());
+            have target: layout.path.target % 8 = 0 := mul_mod_self({v["mutex"] // 8}, 8, p);
+            have member: layout.path.member % 8 = 0 := mul_mod_self({v["member"] // 8}, 8, p);
+            have back: layout.write % 8 = 0 := mul_mod_self({v["alias"] // 8}, 8, p);
+            have cb: layout.saved % 8 = 0 := mul_mod_self({v["callback"] // 8}, 8, p);
+            rw(target, member, back, cb);
+            Refl()
+        }}
+
         theorem checked: Checked(layout) {{
-            Checked::mk(Store::Subobject::Fits::mk(by omega, by omega, by omega, by omega),
-                by omega, Refl(), by omega, by omega, {order}(by omega), Refl())
+            have separate: Nat::le_bool(layout.{first} + 8, layout.{last}) = true := Refl();
+            Checked::mk(fits, le_of_leb(Refl()), Refl(), le_of_leb(Refl()), le_of_leb(Refl()),
+                        {order}(le_of_leb(separate)), aligned)
         }}
 
         theorem edit: Edit(source, site, measured, layout) {{
@@ -81,7 +114,7 @@ def fragment(pair):
             ¬ Calls(source.input(source.original), site, layout, w, Store::Subobject::Range::mk(h, layout.path.width),
                 h, mem, arg)
         {{
-            Store::Subobject::member_only(edit, by omega, w, h, mem, arg)
+            Store::Subobject::member_only(edit, le_of_leb(Refl()), w, h, mem, arg)
         }}
     }}
 """
@@ -99,12 +132,14 @@ def controls(folder, sample):
     check(path, seconds=600)
     failures = []
 
-    def reject(tag, text, goal="original"):
-        stop = {"original": "changed", "changed": "observations", "observations": "checked", "checked": "edit"}[goal]
+    def reject(tag, text, goal):
+        stages = ["headers", "registration", "enclosing", "load", "original", "changed",
+                  "observations", "fits", "aligned", "checked", "edit"]
+        stop = stages[stages.index(goal) + 1]
         end = "        theorem " + stop
         before = text.split(end)[0]
         require(end in text and before != good.split(end)[0], "unchanged control " + tag)
-        marker = "omega: unproved" if tag in ("past", "overlap") else "Refl()"
+        marker = "mul_mod_self" if goal == "aligned" else "Refl()"
         refuses(folder / (tag + ".hthr"), before + "    }\n}\n", goal, marker=marker)
         failures.append(tag)
 
@@ -125,7 +160,9 @@ def controls(folder, sample):
     ]:
         wrong = deepcopy(sample)
         wrong["data"][source] = sample["data"][source].replace(old, new, 1)
-        reject(tag, proposal([wrong]), "changed" if source == "replacement" else "original")
+        goal = {"register": "registration", "store": "registration", "save": "registration",
+                "prefix": "enclosing", "replacement": "load"}.get(source, "headers")
+        reject(tag, proposal([wrong]), goal)
 
     readings = [sample["layout"][k] for k in KEYS]
     bad = list(readings)
@@ -139,6 +176,7 @@ def controls(folder, sample):
     ]:
         wrong = deepcopy(sample)
         wrong["layout"][key] = value
-        reject(tag, proposal([wrong]), "checked")
+        goal = {"past": "fits", "unaligned": "aligned"}.get(tag, "checked")
+        reject(tag, proposal([wrong]), goal)
     print("Rejected", len(failures), "changes to the callback, stores and layouts", flush=True)
     return failures
