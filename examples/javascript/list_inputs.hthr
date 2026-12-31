@@ -1,0 +1,20 @@
+// Evidence for a successful property-key test carries the key itself.
+// Unlike ToPropertyKey, this check performs no coercion.
+import self::key_arrays;
+import self::lengths;
+import self::eval_tabulate;
+
+inductive ListDomain {
+    EveryValue,
+    PropertyKeys,
+}
+
+namespace ArrayLike {
+    fn as_key(v: Value) → Option<PropertyKey> {
+        match v {
+            Str(s) => Some(StringKey(s)),
+            Symbol(i) => Some(SymbolKey(i)),
+            _ => None,
+        }
+    }
+}

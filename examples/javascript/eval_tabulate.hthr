@@ -1,0 +1,130 @@
+// Read a finite interval from left to right. Each step can throw
+// and otherwise leaves its state for the next step. The count and
+// starting offset are mathematical integers fixed before the loop.
+import self::eval_success;
+
+namespace Eval {
+    fn tabulate<S, A>(step: ℕ → Eval<S, A>, count: ℕ) → ℕ → Eval<S, List<A>> {
+        match count {
+            Zero => λ _ => pure([]),
+            Succ(_) with (rest) => λ i => {
+                let a <- step(i);
+                let xs <- rest(Succ(i));
+                pure([a, ..xs])
+            },
+        }
+    }
+
+    fn Reads<S, A>(step: ℕ → Eval<S, A>, xs: List<A>) → ℕ → S → S → Sort {
+        match xs {
+            [] => λ _ s t => s = t,
+            [a, .._] with (rest) => λ i s t => ∃ u: S, step(i).run(s) = (Ok(a), u) ∧ rest(Succ(i), u, t),
+        }
+    }
+
+    theorem tabulate_next<S, A>(step: ℕ → Eval<S, A>, n, i: ℕ, a: A, s, u: S, ok: step(i).run(s) = (Ok(a), u)):
+        tabulate(step, Succ(n), i).run(s) = tabulate(step, n, Succ(i)).map(λ xs => [a, ..xs]).run(u)
+    {
+        bind_ok(e = step(i), s = s, ok, λ x => tabulate(step, n, Succ(i)).map(λ xs => [x, ..xs]))
+    }
+
+    theorem tabulate_stop<S, A>(
+        step: ℕ → Eval<S, A>, n, i: ℕ, e: Value, s, t: S,
+        bad: step(i).run(s) = (Err(e), t),
+    ): tabulate(step, Succ(n), i).run(s) = (Err(e), t) {
+        bind_err(e = step(i), s = s, bad, λ x => tabulate(step, n, Succ(i)).map(λ xs => [x, ..xs]))
+    }
+
+    theorem read_success<S, A>(step: ℕ → Eval<S, A>, n: ℕ):
+        ∀ i: ℕ, ∀ s, t: S, ∀ xs: List<A>, tabulate(step, n, i).run(s) = (Ok(xs), t)
+            → xs.len() = n ∧ Reads(step, xs, i, s, t)
+    {
+        match n {
+            Zero => λ i s t xs done => {
+                have eq := ok_unique(tabulate(step, 0, i), s, s, t, [], xs, Refl(), done);
+                rw(-eq.left);
+                ⟨Refl(), eq.right⟩
+            },
+            Succ(m) with (ih) => λ i s t xs done => {
+                let rest := tabulate(step, m, Succ(i));
+                let next := λ (a: A) => rest.map(λ ys => [a, ..ys]);
+                have ⟨a, u, hit, later⟩ := split_ok(step(i), next, s, t, xs, done);
+                have ⟨ys, w, ran, returned⟩ := split_ok(rest, λ zs => pure([a, ..zs]), u, t, xs, later);
+                have eq := ok_unique(pure([a, ..ys]), w, w, t, [a, ..ys], xs, Refl(), returned);
+                have trace := ih(Succ(i), u, w, ys, ran);
+                rw(-eq.left, -eq.right);
+                ⟨{ rw(List::len, trace.left); Refl() }, ⟨u, hit, trace.right⟩⟩
+            },
+        }
+    }
+
+    priv theorem advance(n, i: ℕ): Succ(n) + i = n + Succ(i) { by omega }
+
+    theorem map_states<S, A, B>(
+        a, b: Eval<S, A>, f: A → B, s, t: S,
+        same: a.run(s) = b.run(t),
+    ): a.map(f).run(s) = b.map(f).run(t) {
+        by rw(Eval::map, Eval::bind, same)
+    }
+
+    theorem read_prefix<S, A>(step: ℕ → Eval<S, A>, xs: List<A>):
+        ∀ i: ℕ, ∀ s, t: S, Reads(step, xs, i, s, t) → ∀ n: ℕ,
+        tabulate(step, xs.len() + n, i).run(s)
+        = tabulate(step, n, xs.len() + i).map(λ ys => xs ++ ys).run(t)
+    {
+        match xs {
+            [] => λ i s t eq n => {
+                have same: s = t := eq;
+                rw(same);
+                bind_pure(tabulate(step, n, i), t).symm
+            },
+            [a, ..tail] with (ih) => λ i s t trace n => {
+                have ⟨u, hit, more⟩ := trace;
+                let next := tabulate(step, tail.len() + n, Succ(i));
+                let last := tabulate(step, n, tail.len() + Succ(i));
+                let append := λ (zs: List<A>) => tail ++ zs;
+                let push := λ (ys: List<A>) => [a, ..ys];
+                have go := tabulate_next(step, tail.len() + n, i, a, s, u, hit);
+                have suffix := ih(Succ(i), u, t, more, n);
+                have lift := map_states(next, last.map(append), push, u, t, suffix);
+                rw(List::len, advance(tail.len(), i));
+                go.trans(lift).trans(map_map(last, append, push, t))
+            },
+        }
+    }
+
+    priv theorem no_more(n: ℕ): n + 0 = n { by omega }
+
+    theorem read_complete<S, A>(
+        step: ℕ → Eval<S, A>, xs: List<A>, i: ℕ, s, t: S,
+        trace: Reads(step, xs, i, s, t),
+    ): tabulate(step, xs.len(), i).run(s) = (Ok(xs), t) {
+        have done := read_prefix(step, xs, i, s, t, trace, 0);
+        rw(no_more) in done;
+        have eq: tabulate(step, xs.len(), i).run(s) = (Ok(xs ++ []), t) := done;
+        rw(append_nil) in eq;
+        eq
+    }
+
+    theorem read_exact<S, A>(step: ℕ → Eval<S, A>, n, i: ℕ, s, t: S, xs: List<A>):
+        tabulate(step, n, i).run(s) = (Ok(xs), t) ↔ xs.len() = n ∧ Reads(step, xs, i, s, t)
+    {
+        ⟨read_success(step, n, i, s, t, xs), λ h => { rw(-h.left); read_complete(step, xs, i, s, t, h.right) }⟩
+    }
+
+    // No action at a later index can mask the failure. The result
+    // retains the state of the failing action, including its effects.
+    theorem read_failed<S, A>(
+        step: ℕ → Eval<S, A>, n, i: ℕ, xs: List<A>, e: Value, s, u, t: S,
+        trace: Reads(step, xs, i, s, u),
+        more: xs.len() < n,
+        stopped: step(xs.len() + i).run(u) = (Err(e), t),
+    ): tabulate(step, n, i).run(s) = (Err(e), t) {
+        let rest := n - Succ(xs.len());
+        have count: n = xs.len() + Succ(rest) := by omega;
+        have first := read_prefix(step, xs, i, s, u, trace, Succ(rest));
+        have stop := tabulate_stop(step, rest, xs.len() + i, e, u, t, stopped);
+        rw(count, first, Eval::map, Eval::bind, stop);
+        Refl()
+    }
+}

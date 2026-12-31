@@ -1,0 +1,52 @@
+// Match the observed order of Get, including its last state. Taking
+// the length twice or testing a key before Get would break these laws.
+import self::list_read;
+
+namespace ArrayLike {
+    theorem measured<S, A>(
+        vm: Calls<S>, symbol: ℕ, d: DecimalFormat, policy: NumericText::Policy, obj: ℕ, check: Value → Option<A>,
+        len: JSSize, s, t: S,
+        got: vm.length_of_array_like(symbol, policy, obj).run(s) = (Ok(len), t),
+    ): collect(vm, symbol, d, policy, Object(obj), check).run(s)
+        = Eval::tabulate(item(vm, symbol, d, obj, check), len.value, 0).run(t)
+    {
+        Eval::bind_ok(e = vm.length_of_array_like(symbol, policy, obj), s = s, got,
+            λ n => Eval::tabulate(item(vm, symbol, d, obj, check), n.value, 0))
+    }
+
+    theorem failed_length<S, A>(
+        vm: Calls<S>, symbol: ℕ, d: DecimalFormat, policy: NumericText::Policy, obj: ℕ, check: Value → Option<A>,
+        s, t: S, e: Value,
+        threw: vm.length_of_array_like(symbol, policy, obj).run(s) = (Err(e), t),
+    ): collect(vm, symbol, d, policy, Object(obj), check).run(s) = (Err(e), t) {
+        Eval::bind_err(e = vm.length_of_array_like(symbol, policy, obj), s = s, threw,
+            λ n => Eval::tabulate(item(vm, symbol, d, obj, check), n.value, 0))
+    }
+
+    theorem success<S, A>(
+        vm: Calls<S>, symbol: ℕ, d: DecimalFormat, policy: NumericText::Policy, obj: ℕ, check: Value → Option<A>,
+        len: JSSize, s, t, u: S, xs: List<A>,
+        got: vm.length_of_array_like(symbol, policy, obj).run(s) = (Ok(len), t),
+    ):
+        collect(vm, symbol, d, policy, Object(obj), check).run(s) = (Ok(xs), u)
+            ↔ xs.len() = len.value ∧ Eval::Reads(item(vm, symbol, d, obj, check), xs, 0, t, u)
+    {
+        rw(measured(vm, symbol, d, policy, obj, check, len, s, t, got));
+        Eval::read_exact(item(vm, symbol, d, obj, check), len.value, 0, t, u, xs)
+    }
+
+    theorem failure<S, A>(
+        vm: Calls<S>, symbol: ℕ, d: DecimalFormat, policy: NumericText::Policy, obj: ℕ, check: Value → Option<A>,
+        len: JSSize, s, t, u, w: S, xs: List<A>, e: Value,
+        got: vm.length_of_array_like(symbol, policy, obj).run(s) = (Ok(len), t),
+        prefix: Eval::Reads(item(vm, symbol, d, obj, check), xs, 0, t, u),
+        inside: xs.len() < len.value,
+        stopped: item(vm, symbol, d, obj, check, xs.len()).run(u) = (Err(e), w),
+    ): collect(vm, symbol, d, policy, Object(obj), check).run(s) = (Err(e), w) {
+        have pos: xs.len() + 0 = xs.len() := by omega;
+        rw(measured(vm, symbol, d, policy, obj, check, len, s, t, got));
+        apply Eval::read_failed(item(vm, symbol, d, obj, check), len.value, 0, xs, e, t, u, w, prefix, inside);
+        rw(pos);
+        stopped
+    }
+}

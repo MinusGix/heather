@@ -1,0 +1,70 @@
+// An exact relationship between unrestricted and key-only reads.
+// It applies to a stateful source. No assumption of purity, stability
+// of the length, or uniqueness of the returned keys is needed.
+import self::list_trace;
+import self::eval_reads;
+
+namespace ArrayLike {
+    theorem verified<S>(ops: PropertyOps<S>, v: Value, k: PropertyKey, s, t: S):
+        verify(ops, as_key, v).run(s) = (Ok(k), t) ↔ verify(ops, any, v).run(s) = (Ok(k.value()), t)
+    {
+        have normal: verify(ops, any, v).run(s) = (Ok(v), s) := Refl();
+        ⟨
+            λ ok => match h: as_key(v) {
+                None => { rw(verify, h) in ok; by ground(ok, PropertyOps::error) },
+                Some(a) => {
+                    have done: verify(ops, as_key, v).run(s) = (Ok(a), s) := { rw(verify, h); Refl() };
+                    have eq := Eval::ok_unique(verify(ops, as_key, v), s, s, t, a, k, done, ok);
+                    rw(-eq.left, -eq.right, only(v, a, h));
+                    normal
+                },
+            },
+            λ ok => {
+                have eq := Eval::ok_unique(verify(ops, any, v), s, s, t, v, k.value(), normal, ok);
+                rw(eq.left, -eq.right, verify, accepts);
+                Refl()
+            },
+        ⟩
+    }
+
+    theorem same_item<S>(vm: Calls<S>, symbol: ℕ, d: DecimalFormat, obj, i: ℕ, k: PropertyKey, s, t: S):
+        item(vm, symbol, d, obj, as_key, i).run(s) = (Ok(k), t)
+            ↔ item(vm, symbol, d, obj, any, i).run(s) = (Ok(k.value()), t)
+    {
+        let get := vm.ops.get_object(obj, JSArray::key_at(d, i));
+        have eq: ∀ check: Value → Option<Value>, item(vm, symbol, d, obj, check, i)
+            = get.bind(verify(vm.ops, check)) := λ _ => Refl();
+        have key: item(vm, symbol, d, obj, as_key, i) = get.bind(verify(vm.ops, as_key)) := Refl();
+        rw(key, eq(any));
+        match h: get.run(s) {
+            (Err(e), _) => { rw(Eval::bind, h); ⟨λ bad => by ground, λ bad => by ground⟩ },
+            (Ok(v), u) => {
+                rw(Eval::bind_ok(e = get, s = s, h, verify(vm.ops, as_key)),
+                    Eval::bind_ok(e = get, s = s, h, verify(vm.ops, any)));
+                verified(vm.ops, v, k, u, t)
+            },
+        }
+    }
+
+    theorem key_success<S: Sort>(
+        vm: Calls<S>, symbol: ℕ, d: DecimalFormat, policy: NumericText::Policy, obj: ℕ, s, t: S, xs: List<PropertyKey>,
+    ):
+        keys(vm, symbol, d, policy, Object(obj)).run(s) = (Ok(xs), t)
+            ↔ vm.list_from_array_like(symbol, d, policy, Object(obj), None).run(s) = (Ok(xs.map(PropertyKey::value)), t)
+    {
+        rw(keys, unrestricted(vm, symbol, d, policy, Object(obj)).left);
+        match h: vm.length_of_array_like(symbol, policy, obj).run(s) {
+            (Err(e), u) => {
+                rw(failed_length(vm, symbol, d, policy, obj, as_key, s, u, e, h),
+                    failed_length(vm, symbol, d, policy, obj, any, s, u, e, h));
+                ⟨λ bad => by ground, λ bad => by ground⟩
+            },
+            (Ok(n), u) => {
+                rw(measured(vm, symbol, d, policy, obj, as_key, n, s, u, h),
+                    measured(vm, symbol, d, policy, obj, any, n, s, u, h));
+                Eval::tabulate_map(PropertyKey::value, item(vm, symbol, d, obj, as_key), item(vm, symbol, d, obj, any),
+                    same_item(vm, symbol, d, obj), n.value, 0, u, t, xs)
+            },
+        }
+    }
+}

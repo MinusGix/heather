@@ -90,6 +90,7 @@
     "sec-call": 6352,
     "sec-createarrayfromlist": 6451,
     "sec-lengthofarraylike": 6471,
+    "sec-createlistfromarraylike": 6493,
     "sec-getfunctionrealm": 6618,
     "sec-privateelementfind": 6675,
     "sec-privatefieldadd": 6691,

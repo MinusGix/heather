@@ -1,0 +1,79 @@
+// Reconstruct the array observations using a second ECMA-262
+// operation. Each list reader runs on the corresponding return heap,
+// in the same property-key mode used for a proxy's ownKeys trap.
+import self::list_roundtrip;
+import self::key_identity;
+
+namespace KeyArrays {
+    priv theorem map_take(keys: List<PropertyKey>): ∀ n: ℕ, values(keys.take(n)) = values(keys).take(n) {
+        match keys {
+            [] => λ _ => Refl(),
+            [k, ..tail] with (ih) => λ n => match n {
+                Zero => Refl(),
+                Succ(i) => cong_fn(λ ys => [k.value(), ..ys], ih(i)),
+            },
+        }
+    }
+
+    fn ReadAt<S>(get: ℕ → Eval<S, List<Value>>, r: Result<Option<ℕ>, Value> × S, xs: List<Value>) → Sort {
+        ∃ id: ℕ, r.fst = Ok(Some(id)) ∧ get(id).run(r.snd) = (Ok(xs), r.snd)
+    }
+
+    fn inspect<X>(f: JSArray::Factory<X>, id: ℕ) → Eval<JSArray::Heap<X>, List<Value>> {
+        JSArray::reader(f).list_from_array_like(f.symbol, f.digits, f.policy, Object(id), Some(PropertyKeys))
+    }
+
+    fn Read<X>(f: JSArray::Factory<X>, r: JSArray::Reply<X>, xs: List<Value>) → Sort {
+        ReadAt(inspect(f), r, xs)
+    }
+
+    theorem deterministic<S>(
+        get: ℕ → Eval<S, List<Value>>, r: Result<Option<ℕ>, Value> × S, xs, ys: List<Value>,
+        a: ReadAt(get, r, xs),
+        b: ReadAt(get, r, ys),
+    ): xs = ys {
+        have ⟨i, got, left⟩ := a;
+        have ⟨j, also, right⟩ := b;
+        have eq: i = j := {
+            have same: Ok<Option<ℕ>, Value>(Some(i)) = Ok(Some(j)) := got.symm.trans(also);
+            by ground
+        };
+        rw(eq) in left;
+        Eval::ok_unique(get(j), r.snd, r.snd, r.snd, xs, ys, left, right).left
+    }
+
+    theorem read_result<X: Sort>(
+        f: JSArray::Factory<X>, r: JSArray::Reply<X>, keys: List<PropertyKey>,
+        seen: Shows(r, view(keys)),
+    ): Read(f, r, view(keys)) {
+        have ⟨id, got, post⟩ := seen;
+        let vm := JSArray::reader(f);
+        let clipped := keys.take(JSSize::maximum(32).value);
+        let read := ArrayLike::keys(vm, f.symbol, f.digits, f.policy, Object(id));
+        have eq: values(clipped) = view(keys) := map_take(keys, JSSize::maximum(32).value);
+        have ok := JSArray::loaded(f, id, r.snd, view(keys), post);
+        have typed: read.run(r.snd) = (Ok(clipped), r.snd) := {
+            apply ArrayLike::key_success(vm, f.symbol, f.digits, f.policy, id, r.snd, r.snd, clipped).mpr;
+            rw(-eq) in ok;
+            ok
+        };
+        have complete: read.map(λ xs => xs.map(PropertyKey::value)).run(r.snd) = (Ok(values(clipped)), r.snd) := {
+            rw(Eval::map, Eval::bind, typed);
+            Refl()
+        };
+        rw(eq) in complete;
+        ⟨id, got, { rw(inspect, ArrayLike::restricted); complete }⟩
+    }
+
+    theorem operational<X: Sort>(
+        f: JSArray::Factory<X>, keys: List<PropertyKey>, out: Answers<X>, a, b, c: JSArray::Heap<X>,
+        checked: Snapshot(f, keys, out, a, b, c),
+    ): Combines(Read(f), out) ↔ Grouped(keys) ∧ Fits(keys) {
+        let left := project(KeepStrings, keys);
+        let right := project(KeepSymbols, keys);
+        have names := read_result(f, out.names, left, shows(f, b, left, out.names, checked.names));
+        have symbols := read_result(f, out.symbols, right, shows(f, c, right, out.symbols, checked.symbols));
+        have all := read_result(f, out.all, keys, shows(f, a, keys, out.all, checked.all));
+        combines(Read(f), out, view(left), view(right), view(keys), deterministic(inspect(f)), names, symbols, all).trans(criterion(keys))
+    }
+}

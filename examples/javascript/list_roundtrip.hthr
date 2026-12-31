@@ -1,0 +1,80 @@
+// Compose the two list conversions. The reader dispatches Get
+// through the actual ordered store. It neither allocates nor calls a
+// getter while reading the array just created in this heap.
+import self::list_storage;
+
+namespace JSArray {
+    fn reader<X>(f: Factory<X>) → Calls<Heap<X>> {
+        f.vm with { ops = KeyLog::properties(hook(f.vm), f.vm.ops.allocate) }
+    }
+
+    fn load<X>(f: Factory<X>, id: ℕ) → Eval<Heap<X>, List<Value>> {
+        reader(f).list_from_array_like(f.symbol, f.digits, f.policy, Object(id), None)
+    }
+
+    theorem loaded<X: Sort>(
+        f: Factory<X>, id: ℕ, s: Heap<X>, xs: List<Value>,
+        stored: Contents(s, id, xs),
+    ): load(f, id).run(s) = (Ok(xs), s) {
+        read_back(reader(f), f.symbol, f.digits, f.policy, hook(f.vm), f.vm.ops.allocate, id, s, xs, Refl(), stored)
+    }
+
+    fn round_trip<X>(f: Factory<X>, xs: List<Value>) → Eval<Heap<X>, Option<List<Value>>> {
+        let id <- from_list(f, xs);
+        match id {
+            Some(a) => load(f, a).map(λ ys => Some(ys)),
+            None => Eval::pure(None),
+        }
+    }
+
+    theorem clipped<X: Sort>(
+        f: Factory<X>, s: Heap<X>, xs: List<Value>,
+        room: Dictionary::Space(s),
+        names: Prints(f.digits, f.policy, xs.len()),
+    ): round_trip(f, xs).run(s) = (Ok(Some(visible(xs))), result(f, s, xs)) {
+        let built := from_list(f, xs).run(s);
+        have ok := list_result(f, s, xs, room, names);
+        have stored := contents(f, s, xs, built, ok);
+        have exact := from_list_exact(f, s, xs, room, names).left;
+        have at: Contents(result(f, s, xs), s.heap.extra.next, visible(xs)) := { rw(exact) in stored; stored };
+        have read := loaded(f, s.heap.extra.next, result(f, s, xs), visible(xs), at);
+        have written: round_trip(f, xs).run(s) =
+            load(f, s.heap.extra.next).map(λ ys => Some(ys)).run(result(f, s, xs)) := {
+                rw(round_trip, Eval::bind, exact);
+                Refl()
+            };
+        rw(written, Eval::map, Eval::bind, read);
+        Refl()
+    }
+
+    theorem full_iff(xs: List<Value>): visible(xs) = xs ↔ xs.len() <= JSSize::maximum(32).value {
+        ⟨
+            λ eq => {
+                have count := visible_length(xs);
+                rw(eq) in count;
+                rw(count);
+                min_le_r(_, _)
+            },
+            take_whole(xs, JSSize::maximum(32).value),
+        ⟩
+    }
+
+    theorem preserves<X: Sort>(
+        f: Factory<X>, s: Heap<X>, xs: List<Value>,
+        room: Dictionary::Space(s),
+        names: Prints(f.digits, f.policy, xs.len()),
+    ): round_trip(f, xs).run(s).fst = Ok(Some(xs)) ↔ xs.len() <= JSSize::maximum(32).value {
+        rw(clipped(f, s, xs, room, names));
+        ⟨λ eq => full_iff(xs).mp(by ground), λ small => { rw(full_iff(xs).mpr(small)); Refl() }⟩
+    }
+
+    theorem roundtrip<X: Sort>(
+        f: Factory<X>, s: Heap<X>, xs: List<Value>,
+        room: Dictionary::Space(s), fits: xs.len() <= JSSize::maximum(32).value,
+    ): round_trip(f, xs).run(s) = (Ok(Some(xs)), result(f, s, xs)) {
+        have below := JSSize::tighter(fits, JSSize::cap_bound(32, by omega));
+        have names := safe_names(f.digits, f.policy, xs.len(), le_of_lt(below));
+        rw(clipped(f, s, xs, room, names), full_iff(xs).mpr(fits));
+        Refl()
+    }
+}

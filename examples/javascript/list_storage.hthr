@@ -1,0 +1,62 @@
+// From the array postcondition back through the actual LengthOfArrayLike
+// and Get calls. An arbitrary inherited accessor cannot intercept either.
+import self::array_contents;
+import self::list_keys;
+
+namespace ArrayLike {
+    theorem exact_length<S>(
+        vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, obj: ℕ, n: JSSize, s: S,
+        read: vm.ops.get_object(obj, JSArray::length).run(s) = (Ok(Number(n.number())), s),
+    ): vm.length_of_array_like(symbol, policy, obj).run(s) = (Ok(n), s) {
+        have done: vm.to_integer_or_infinity(symbol, policy, Number(n.number())).run(s) =
+            (Ok(n.integer()), s) := cong_fn(λ p => (Ok(p), s), n.recover);
+        have size: vm.size(symbol, policy, Number(n.number())).run(s) = (Ok(n), s) := {
+            rw(Calls::size, Eval::map, Eval::bind, done, JSSize::length_fixed);
+            Refl()
+        };
+        Eval::bind_ok(e = vm.ops.get_object(obj, JSArray::length), s = s, read, vm.size(symbol, policy)).trans(size)
+    }
+
+    theorem stable<S: Sort>(
+        vm: Calls<S>, symbol: ℕ, d: DecimalFormat, policy: NumericText::Policy, obj: ℕ, xs: List<Value>, n: JSSize,
+        s: S,
+        count: xs.len() = n.value,
+        length: vm.ops.get_object(obj, JSArray::length).run(s) = (Ok(Number(n.number())), s),
+        get: ∀ i: JSSize, ∀ a: Value, xs.get(i.value) = Some(a)
+            → vm.ops.get_object(obj, StringKey(DecimalKey::text(i))).run(s) = (Ok(a), s),
+    ): vm.list_from_array_like(symbol, d, policy, Object(obj), None).run(s) = (Ok(xs), s) {
+        have measured := exact_length(vm, symbol, policy, obj, n, s, length);
+        rw(unrestricted(vm, symbol, d, policy, Object(obj)).left);
+        apply success(vm, symbol, d, policy, obj, any, n, s, s, s, xs, measured).mpr;
+        ⟨count, Eval::pure_reads(item(vm, symbol, d, obj, any), s, xs, 0, λ j a found => {
+            have inside: j < xs.len() := nth_some_below(found);
+            rw(count) in inside;
+            let i: JSSize := Restricted::mk(j, lt_trans(inside, n.valid));
+            have index: j + 0 = j := by omega;
+            rw(index);
+            accepted(vm, symbol, d, obj, any, i, s, s, a, a, get(i, a, found), Refl())
+        })⟩
+    }
+}
+
+namespace JSArray {
+    theorem read_back<X: Sort>(
+        vm: Calls<Heap<X>>, symbol: ℕ, d: DecimalFormat, policy: NumericText::Policy,
+        call: KeyLog::Hook<CreationHeap<Kinds<X>>>, allocate: Allocation → Heap<X> → (ℕ × Heap<X>), obj: ℕ, s: Heap<X>,
+        xs: List<Value>,
+        ordinary: vm.ops = KeyLog::properties(call, allocate),
+        stored: Contents(s, obj, xs),
+    ): vm.list_from_array_like(symbol, d, policy, Object(obj), None).run(s) = (Ok(xs), s) {
+        let n: JSSize := Restricted::mk(xs.len(), JSSize::tighter(stored.valid.fits, JSSize::cap_bound(32, by omega)));
+        have read := s.data(call, allocate, obj, length, Number(num(n.value)), true, false, false, stored.valid.header);
+        rw(as_index(n)) in read;
+        apply ArrayLike::stable(vm, symbol, d, policy, obj, xs, n, s, Refl(), { rw(ordinary); read });
+        λ i a found => {
+            have inside: i.value < xs.len() := nth_some_below(found);
+            have own := stored.get(i, inside);
+            rw(found) in own;
+            rw(ordinary);
+            s.data(call, allocate, obj, StringKey(DecimalKey::text(i)), a, true, true, true, own)
+        }
+    }
+}

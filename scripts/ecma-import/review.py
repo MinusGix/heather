@@ -39,6 +39,9 @@ import key_order_emit
 import key_order_model
 import entries_emit
 import entries_model
+import list_model
+import list_emit
+from source import LIST_FROM_ARRAY
 from source import PUBLIC_KEYS
 import array_emit
 import array_model
@@ -279,6 +282,7 @@ import all_descriptors;
 import property_keys;
 import array_operations;
 import key_arrays;
+import array_like;
 import reflect;
 import bigint_text;
 import bigint_arithmetic;
@@ -335,6 +339,7 @@ import references;"""]
     view_editions.verify()
     descriptor_editions.verify()
     headers = view_editions.headers(text, headers)
+    headers = list_model.headers(text, headers)
     rules = read_algorithms(text, headers=headers)
     view_plans = {r.clause: view_model.read(r, earlier=digest == ES2025).plan
                   for r in rules if r.clause in view_editions.HEADERS}
@@ -457,6 +462,9 @@ import references;"""]
             continue
         if rule.clause in REFLECT_METHODS:
             parts.append(reflect_emit.compare(rule, reflect_model.read(rule)))
+            continue
+        if rule.clause == LIST_FROM_ARRAY:
+            parts.append(list_emit.compare(rule, list_model.read(rule).plan))
             continue
         if rule.clause in PUBLIC_KEYS:
             parts.append(entries_emit.compare(rule, entries_model.read(rule).plan))

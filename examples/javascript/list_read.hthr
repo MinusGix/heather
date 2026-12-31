@@ -1,0 +1,114 @@
+// CreateListFromArrayLike accepts a key only if it is already a
+// String or a Symbol. A failed check allocates an error after Get.
+import self::array_like;
+import self::array_names;
+import self::size_laws;
+
+namespace ArrayLike {
+    fn any(v: Value) → Option<Value> { Some(v) }
+
+    fn keys<S>(
+        vm: Calls<S>,
+        symbol: ℕ,
+        d: DecimalFormat,
+        policy: NumericText::Policy,
+        input: Value,
+    ) → Eval<S, List<PropertyKey>> {
+        collect(vm, symbol, d, policy, input, as_key)
+    }
+
+    theorem accepts(k: PropertyKey): as_key(k.value()) = Some(k) {
+        match k {
+            _ => Refl(),
+        }
+    }
+
+    theorem only(v: Value, k: PropertyKey, accepted: as_key(v) = Some(k)): k.value() = v {
+        match v {
+            Str(x) => {
+                have eq: StringKey(x) = k := Option::some_inj(accepted);
+                rw(-eq);
+                Refl()
+            },
+            Symbol(x) => {
+                have eq: SymbolKey(x) = k := Option::some_inj(accepted);
+                rw(-eq);
+                Refl()
+            },
+            _ => impossible_ft(cong_fn(Option::is_some, accepted)),
+        }
+    }
+
+    theorem unrestricted<S>(vm: Calls<S>, symbol: ℕ, d: DecimalFormat, policy: NumericText::Policy, input: Value):
+        vm.list_from_array_like(symbol, d, policy, input, None) = collect(vm, symbol, d, policy, input, any)
+            ∧ vm.list_from_array_like(symbol, d, policy, input, Some(EveryValue)) = collect(vm, symbol, d, policy, input, any)
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    theorem restricted<S>(vm: Calls<S>, symbol: ℕ, d: DecimalFormat, policy: NumericText::Policy, input: Value):
+        vm.list_from_array_like(symbol, d, policy, input, Some(PropertyKeys))
+        = keys(vm, symbol, d, policy, input).map(λ xs => xs.map(PropertyKey::value))
+    {
+        Refl()
+    }
+
+    theorem non_object<S, A>(
+        vm: Calls<S>, symbol: ℕ, d: DecimalFormat, policy: NumericText::Policy, p: Primitive, check: Value → Option<A>,
+    ): collect(vm, symbol, d, policy, p.value(), check) = vm.ops.error(TypeError) {
+        match p {
+            SymbolId(_) => Refl(),
+            Plain(v) => match v {
+                _ => Refl(),
+            },
+        }
+    }
+
+    theorem numeric_name<S>(vm: Calls<S>, symbol: ℕ, d: DecimalFormat, i: ℕ):
+        vm.to_string(symbol, DecimalKey::extend(d), Number(JSArray::num(i))) = Eval::pure(JSArray::spelling(d, i))
+    {
+        vm.normal_string(symbol, DecimalKey::extend(d), PNumber(JSArray::num(i)))
+    }
+
+    fn verify<S, A>(ops: PropertyOps<S>, check: Value → Option<A>, v: Value) → Eval<S, A> {
+        match check(v) {
+            None => ops.error(TypeError),
+            Some(a) => Eval::pure(a),
+        }
+    }
+
+    theorem one<S, A>(
+        vm: Calls<S>, symbol: ℕ, d: DecimalFormat, obj: ℕ, check: Value → Option<A>, i: JSSize,
+    ): item(vm, symbol, d, obj, check, i.value)
+        = vm.ops.get_object(obj, StringKey(DecimalKey::text(i))).bind(verify(vm.ops, check))
+    {
+        rw(item, numeric_name, JSArray::exact_name(d, i));
+        Refl()
+    }
+
+    theorem accepted<S, A>(
+        vm: Calls<S>, symbol: ℕ, d: DecimalFormat, obj: ℕ, check: Value → Option<A>, i: JSSize, s, t: S, v: Value, a: A,
+        read: vm.ops.get_object(obj, StringKey(DecimalKey::text(i))).run(s) = (Ok(v), t),
+        good: check(v) = Some(a),
+    ): item(vm, symbol, d, obj, check, i.value).run(s) = (Ok(a), t) {
+        rw(one(vm, symbol, d, obj, check, i), Eval::bind_ok(e = vm.ops.get_object(obj, StringKey(DecimalKey::text(i))), s = s, read, verify(vm.ops, check)), verify, good);
+        Refl()
+    }
+
+    theorem rejected<S, A>(
+        vm: Calls<S>, symbol: ℕ, d: DecimalFormat, obj: ℕ, check: Value → Option<A>, i: JSSize, s, t: S, v: Value,
+        read: vm.ops.get_object(obj, StringKey(DecimalKey::text(i))).run(s) = (Ok(v), t),
+        bad: check(v) = None,
+    ): item(vm, symbol, d, obj, check, i.value).run(s) = vm.ops.error(TypeError).run(t) {
+        rw(one(vm, symbol, d, obj, check, i), Eval::bind_ok(e = vm.ops.get_object(obj, StringKey(DecimalKey::text(i))), s = s, read, verify(vm.ops, check)), verify, bad);
+        Refl()
+    }
+
+    theorem threw<S, A>(
+        vm: Calls<S>, symbol: ℕ, d: DecimalFormat, obj: ℕ, check: Value → Option<A>, i: JSSize, s, t: S, e: Value,
+        read: vm.ops.get_object(obj, StringKey(DecimalKey::text(i))).run(s) = (Err(e), t),
+    ): item(vm, symbol, d, obj, check, i.value).run(s) = (Err(e), t) {
+        rw(one(vm, symbol, d, obj, check, i), Eval::bind, read);
+        Refl()
+    }
+}

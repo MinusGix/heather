@@ -1,0 +1,55 @@
+// Change the observation of a successful read without changing
+// its timing. Both sides include the final state at every index.
+import self::eval_tabulate;
+
+namespace Eval {
+    theorem reads_map<S, A, B>(
+        f: A → B, get: ℕ → Eval<S, A>, other: ℕ → Eval<S, B>,
+        same: ∀ i: ℕ, ∀ x: A, ∀ s, t: S, get(i).run(s) = (Ok(x), t) ↔ other(i).run(s) = (Ok(f(x)), t),
+        xs: List<A>,
+    ): ∀ i: ℕ, ∀ s, t: S, Reads(get, xs, i, s, t) ↔ Reads(other, xs.map(f), i, s, t) {
+        match xs {
+            [] => λ _ _ _ => ⟨λ eq => eq, λ eq => eq⟩,
+            [x, .._] with (ih) => λ i s t => ⟨
+                λ h => {
+                    have ⟨u, a, b⟩ := h;
+                    ⟨u, same(i, x, s, u).mp(a), ih(Succ(i), u, t).mp(b)⟩
+                },
+                λ h => {
+                    have ⟨u, a, b⟩ := h;
+                    ⟨u, same(i, x, s, u).mpr(a), ih(Succ(i), u, t).mpr(b)⟩
+                },
+            ⟩,
+        }
+    }
+
+    theorem tabulate_map<S: Sort, A: Sort, B: Sort>(
+        f: A → B, get: ℕ → Eval<S, A>, other: ℕ → Eval<S, B>,
+        same: ∀ i: ℕ, ∀ x: A, ∀ s, t: S, get(i).run(s) = (Ok(x), t) ↔ other(i).run(s) = (Ok(f(x)), t),
+        n, i: ℕ, s, t: S, xs: List<A>,
+    ): tabulate(get, n, i).run(s) = (Ok(xs), t) ↔ tabulate(other, n, i).run(s) = (Ok(xs.map(f)), t) {
+        have hits := reads_map(f, get, other, same, xs, i, s, t);
+        have a := read_exact(get, n, i, s, t, xs);
+        have b := read_exact(other, n, i, s, t, xs.map(f));
+        rw(len_map) in b;
+        ⟨λ ok => b.mpr(⟨a.mp(ok).left, hits.mp(a.mp(ok).right)⟩),
+            λ ok => a.mpr(⟨b.mp(ok).left, hits.mpr(b.mp(ok).right)⟩)⟩
+    }
+
+    theorem pure_reads<S, A>(step: ℕ → Eval<S, A>, s: S, xs: List<A>):
+        ∀ i: ℕ, (∀ j: ℕ, ∀ a: A, xs.get(j) = Some(a) → step(j + i).run(s) = (Ok(a), s))
+            → Reads(step, xs, i, s, s)
+    {
+        match xs {
+            [] => λ _ _ => Refl(),
+            [a, .._] with (ih) => λ i read => {
+                have head: step(i).run(s) = (Ok(a), s) := read(0, a, Refl());
+                ⟨s, head, ih(Succ(i), λ j b found => {
+                    have eq: j + Succ(i) = Succ(j) + i := by omega;
+                    rw(eq);
+                    read(Succ(j), b, found)
+                })⟩
+            },
+        }
+    }
+}

@@ -10,7 +10,7 @@ from references import COMPUTED, NAMED
 from source import REFLECT_GET, REFLECT_SET, REFLECT_METHODS
 from source import FROM_DESCRIPTOR, LOOKUP_REFLECT, LOOKUP_OBJECT
 from source import ARRAY_CREATE, ARRAY_SET_LENGTH, ARRAY_DEFINE
-from source import ARRAY_FROM_LIST, GET_KEYS, OWN_NAMES, OWN_SYMBOLS, REFLECT_KEYS
+from source import LIST_FROM_ARRAY, ARRAY_FROM_LIST, GET_KEYS, OWN_NAMES, OWN_SYMBOLS, REFLECT_KEYS
 from source import COLLECT_DESCRIPTORS, DEFINE_PROPERTIES, GET_DESCRIPTORS, OBJECT_CREATE
 from source import DEFINE_ORDINARY, DEFINE_RULES, DEFINE_REFLECT, DEFINE_OBJECT, DEFINE_THROW, TO_DESCRIPTOR
 from source import CANONICAL, INDEX_GET, INDEX_HAS, INDEX_SET, INDEX_DELETE, INDEX_DEFINE, INDEX_OWN
@@ -148,8 +148,10 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
     kind, = head
     op = head[kind]
     params = [unwrap(p, "Param") for p in op["params"]]
-    optional = {"ArrayCreate": 1, "Call": 2, "ToPrimitive": 1, "OrdinaryObjectCreate": 1, "OrdinaryCreateFromConstructor": 2,
-                "GetValueFromBuffer": 5, "SetValueInBuffer": 6, "AllocateSharedArrayBuffer": 2}.get(op.get("name"))
+    # Preserve the tree's optional suffix in the reconstructed header.
+    # The source signature decides which parameters may actually be
+    # omitted. A second per-operation arity table would duplicate it.
+    optional = None
     if kind == "BuiltinHead" and "Getter" not in op["path"] and builtin_path(op["path"]) in (
             "Set.prototype.forEach", "Map.prototype.forEach"):
         require(len(params) == 2, "expected callback and optional receiver")
@@ -167,7 +169,9 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
             optional = 2 if path.startswith("DataView.prototype.set") else 1
             require(len(params) == optional + 1, "expected optional byte order")
     for i, p in enumerate(params):
-        expected = "Optional" if i == optional else "Normal"
+        if kind == "AbstractOperationHead" and optional is None and p["kind"] == {"Optional": {}}:
+            optional = i
+        expected = "Optional" if optional is not None and i >= optional else "Normal"
         require(p["kind"] == {expected: {}}, "unexpected parameter kind")
     if kind == "BuiltinHead":
         require(op["retTy"] == "unknown" and all(p["ty"] == "unknown" for p in params),
@@ -256,7 +260,7 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
             return "a PrivateEnvironment Record"
         return p["ty"]
 
-    args = "".join(("optional " if i == optional else "") + f"_{p['name']}_: {parameter_type(p)}, "
+    args = "".join(("optional " if optional is not None and i >= optional else "") + f"_{p['name']}_: {parameter_type(p)}, "
                    for i, p in enumerate(params))
     result = op["retTy"]
     if name == "ArrayCreate" and result == "either a normal completion containing an Array or a throw completion":
@@ -392,6 +396,8 @@ def audit(algorithm, calls, arities):
         extra["ObjectDefineProperties"] = ("?", 2)
         if algorithm.clause == OBJECT_CREATE:
             extra["OrdinaryObjectCreate"] = ("", 1)
+    if algorithm.clause == LIST_FROM_ARRAY:
+        extra.update({"LengthOfArrayLike": ("?", 1), "ToString": ("!", 1), "Get": ("?", 2)})
     if algorithm.clause == ARRAY_FROM_LIST:
         extra.update({"ArrayCreate": ("!", 1), "CreateDataPropertyOrThrow": ("!", 3), "ToString": ("!", 1)})
     if algorithm.clause in (OWN_NAMES, OWN_SYMBOLS):
@@ -584,7 +590,7 @@ def audit(algorithm, calls, arities):
                 "NumericToRawBytes": 1, "CanonicalNumericIndexString": 2, "TypedArray.[[Delete]]": 1,
                 "TypedArray.[[DefineOwnProperty]]": 1, "FromPropertyDescriptor": 6,
                 "Object.getOwnPropertyDescriptors": 1, "ArraySetLength": 8,
-                "Array.[[DefineOwnProperty]]": 3, "ArrayCreate": 1, "CreateArrayFromList": 3}
+                "Array.[[DefineOwnProperty]]": 3, "ArrayCreate": 1, "CreateArrayFromList": 3, "CreateListFromArrayLike": 1}
     require(calls.assertions == expected.get(algorithm.name, 0),
             "unexpected ! assertion of normal completion")
 

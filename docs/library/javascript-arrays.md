@@ -411,6 +411,79 @@ scripts/ecma-import/translate.py --uses CreateDataPropertyOrThrow
 scripts/capped target/release/heather check examples/javascript/key_counterexample.hthr
 ```
 
+## Which lists survive a round trip?
+
+First build an array with `CreateArrayFromList`. Then give that
+object to [`CreateListFromArrayLike`](../../examples/javascript/array_like.hthr)
+with its default argument. The [round-trip proof](../../examples/javascript/list_roundtrip.hthr)
+gives the exact outcome for a list of *n* values.
+
+- The returned list contains the first min(*n*, 2³² − 1) values.
+- Reading leaves the heap exactly as it was after construction.
+- The returned list equals the original if and only if *n* ≤ 2³² − 1.
+
+The theorem allows any values, including `undefined`, objects and
+repeated symbols. It uses the allocation and decimal naming conditions
+above. [`JSArray::roundtrip`](../../examples/javascript/list_roundtrip.hthr)
+needs only allocation space and the length bound for a lossless trip.
+The [storage proof](../../examples/javascript/list_storage.hthr) goes
+through `LengthOfArrayLike`, the Number conversion of the header,
+and ordinary `Get` on each element.
+
+### One length, many effects
+
+A different array-like object can change while it is being read.
+`Reflect.apply` uses the same list operation to read its last argument.
+
+```js
+const calls = [];
+const input = {
+  length: 3,
+  get 0() {
+    calls.push(0);
+    this.length = 1;
+    delete this[1];
+    return "first";
+  },
+  1: "gone",
+  get 2() { calls.push(2); return "last"; }
+};
+Reflect.apply((...args) => args, null, input);  // ["first", undefined, "last"]
+calls;                                          // [0, 2]
+```
+
+The [loop](../../examples/javascript/eval_tabulate.hthr) captures the
+count once. A getter can change the value of a later read. It cannot
+shorten this loop by changing `length`. An absent element still gets
+a read, which can find an inherited property. A throw stops the loop
+and leaves the state reached by the throwing operation.
+[`ArrayLike::failure`](../../examples/javascript/list_trace.hthr)
+needs evidence only up to that index.
+
+### Which values count as keys?
+
+The `~property-key~` mode accepts only Strings and Symbols. It never
+coerces a number or invokes `toString` on an object. It throws a
+TypeError at the first invalid element, after the effects of retrieving it.
+
+Take any proposed list of property keys. Starting in the same state,
+the checked read succeeds with those keys and a given final state
+if and only if the unrestricted read succeeds with the corresponding
+values and that final state. [`key_success`](../../examples/javascript/list_keys.hthr)
+proves this even with getters. The two modes can have different failure
+paths. A later getter might throw in unrestricted mode after the
+key-only mode has already stopped.
+
+[`KeyArrays::operational`](../../examples/javascript/list_observe.hthr)
+uses the key-only reader on the three result arrays from the previous
+section. It recovers the same two conditions on order and length,
+this time by running an ECMA-262 algorithm on each result.
+
+```sh
+scripts/ecma-import/translate.py --show CreateListFromArrayLike
+scripts/capped target/release/heather check examples/javascript/list_observe.hthr
+```
+
 ## Repeat the translation and comparison
 
 ```sh

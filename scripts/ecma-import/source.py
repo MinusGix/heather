@@ -14,7 +14,7 @@ import element_table
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "2226eaa381adb5287bd1ed67619fac2b9dd66b3ee5ffeb8812eea0e3ffdbfbb9"
+SNAPSHOT_SHA256 = "2bb330549f90b90cc3355f8919cc8d5b4026d0066419ea51a9cfc656ec547239"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -290,6 +290,11 @@ INDEX_BUILTINS = {
        for name in ("charAt", "charCodeAt", "codePointAt")},
 }
 INDEX_HEADERS = {TO_INTEGER: f"ToIntegerOrInfinity ( {ARGUMENT}{POSITION_RESULT}", **INDEX_BUILTINS}
+ARRAY_LIKE = DIRECTORY / "array_like.hthr"
+LIST_FROM_ARRAY = "sec-createlistfromarraylike"
+LIST_HEADER = ("CreateListFromArrayLike ( _obj_: an ECMAScript language value, "
+               f"optional _validElementTypes_: ~all~ or ~property-key~, {OP_RESULT}"
+               "a List of ECMAScript language values or a throw completion")
 LENGTHS = DIRECTORY / "lengths.hthr"
 TO_LENGTH = "sec-tolength"
 TO_INDEX = "sec-toindex"
@@ -698,6 +703,7 @@ HEADERS = {
     **UNICODE_HEADERS,
     **INDEX_HEADERS,
     **SIZE_HEADERS,
+    LIST_FROM_ARRAY: LIST_HEADER,
     **PREDICATE_HEADERS,
     **UNBOX_HEADERS,
     **REALM_HEADERS,

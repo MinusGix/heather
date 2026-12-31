@@ -57,6 +57,8 @@ import key_schema
 import key_order_tree
 import array_tree
 import entries_tree
+import list_tree
+from source import ARRAY_LIKE
 from source import ARRAY_FROM_LIST, GET_KEYS, KEY_ARRAYS, OWN_NAMES, OWN_SYMBOLS, PUBLIC_KEYS, REFLECT_KEYS
 from source import ARRAY_CREATE, ARRAY_DEFINE, ARRAY_METHODS, ARRAY_OPERATIONS, ARRAY_SET_LENGTH
 from source import KEY_HEADERS, KEY_ORDER, LIST_KEYS, SORT_KEYS
@@ -459,11 +461,11 @@ class Import(unittest.TestCase):
                                         TYPED_WITNESS, TYPED_GETTERS, TYPED_CREATION, TYPED_ELEMENTS,
                                         CANONICAL_SOURCE, TYPED_METHODS, REFLECT, OWN_LOOKUP, TYPED_OWN,
                                         DESCRIPTOR_SOURCE, DEFINE_SOURCE, PUBLIC_DEFINE, PUBLIC_LOOKUP, BATCH, ALL_DESCRIPTORS, KEY_ORDER,
-                                        ARRAY_OPERATIONS, KEY_ARRAYS, BIGINT_TEXT, UNBOX})
+                                        ARRAY_OPERATIONS, KEY_ARRAYS, ARRAY_LIKE, BIGINT_TEXT, UNBOX})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 312)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 313)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -515,8 +517,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (325, 1956))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (313, 1900, 92))
+        self.assertEqual((full["blocks"], full["steps"]), (326, 1968))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (314, 1912, 92))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -1465,6 +1467,91 @@ class SourceMap(unittest.TestCase):
             with self.subTest(before=before):
                 self.assertNotIn(needle, emit(rule)[0])
                 self.assertIn(needle, emit(changed)[0])
+
+    def test_array_like_reads_bind_the_old_length_and_one_checked_value(self):
+        verify({ARRAY_LIKE: self.generated[ARRAY_LIKE]})
+        r = self.named["CreateListFromArrayLike"]
+        for before, after in (
+            ("_validElementTypes_ is not present", "_validElementTypes_ is present"),
+            ("_obj_ is not an Object", "_obj_ is an Object"),
+            ("? LengthOfArrayLike", "! LengthOfArrayLike"),
+            ("_index_ be 0", "_index_ be 1"),
+            ("&lt;", "≤"),
+            ("! ToString", "? ToString"),
+            ("𝔽(_index_)", "𝔽(_len_)"),
+            ("_indexName_ be", "_index_ be"),
+            ("? Get(_obj_, _indexName_)", "? Get(_obj_, _next_)"),
+            ("_next_ is not a property key", "_next_ is not a String"),
+            ("Append _next_", "Append _indexName_"),
+            ("_index_ + 1", "_index_ + 2"),
+            ("Return _list_", "Return _len_"),
+        ):
+            changed = replace(r, steps=tuple(s.replace(before, after) for s in r.steps))
+            with self.subTest(before=before):
+                self.assertNotEqual(changed.steps, r.steps)
+                with self.assertRaises(ValueError):
+                    emit(changed)
+                with self.assertRaises(ValueError):
+                    check_rule(changed, self.interfaces)
+        steps = list(r.steps)
+        steps[7], steps[8] = steps[8], steps[7]
+        with self.assertRaises(ValueError):
+            emit(replace(r, steps=tuple(steps)))
+        changed = replace(r, steps=tuple(s.replace("_len_", "_oldLength_") for s in r.steps))
+        check_rule(changed, self.interfaces)
+        self.assertEqual(emit(changed), emit(r))
+        self.assertIn("ArrayLike::numeric_name on a Number by 5", source_map.uses(self.index, "ToString"))
+
+    def test_array_like_domains_and_errors_change_the_translation(self):
+        r = self.named["CreateListFromArrayLike"]
+        draft = replace(r, steps=tuple(s.replace("~all~", "~any~") for s in r.steps),
+                        header=r.header.replace("~all~", "~any~"))
+        self.assertEqual(emit(draft), emit(r))
+        for bad in (replace(r, steps=draft.steps), replace(draft, steps=r.steps)):
+            with self.assertRaises(ValueError):
+                emit(bad)
+        for i, old, new, expected in (
+            (0, "~all~", "~property-key~", "unwrap_or(PropertyKeys)"),
+            (1, "TypeError", "RangeError", "_ => vm.ops.error(RangeError)"),
+            (8, "~property-key~", "~all~", "EveryValue =>\n"),
+            (8, "TypeError", "RangeError", "None => vm.ops.error(RangeError)"),
+        ):
+            steps = list(r.steps)
+            steps[i] = steps[i].replace(old, new)
+            changed = replace(r, steps=tuple(steps))
+            check_rule(changed, self.interfaces)
+            self.assertNotIn(expected, emit(r)[0])
+            self.assertIn(expected, emit(changed)[0])
+
+    def test_array_like_tree_checks_loop_and_argument_order(self):
+        raw = json.dumps(list_tree.pattern(), default=lambda choice: choice.cases[-1][0])
+        self.assertIn("unwrap_or(PropertyKeys)", list_tree.witness(json.loads(raw), []))
+        with self.assertRaises(ValueError):
+            list_tree.witness(json.loads(raw), ["unknown"])
+        for old, new in (('"Present"', '"Empty"'), ('"n": 0', '"n": false'), ('"LessThan"', '"LessThanEqual"'),
+                         ('"While"', '"Until"'), ('"ToNumber"', '"ToBigInt"'), ('"Add"', '"Subtract"'),
+                         ('"property-key"', '"any"'), ('"a Symbol or a String"', '"a String"'),
+                         ('"name": "indexName"', '"name": "index"'), ('"check": false', '"check": true')):
+            with self.subTest(old=old):
+                self.assertIn(old, raw)
+                with self.assertRaises(ValueError):
+                    list_tree.witness(json.loads(raw.replace(old, new, 1)), [])
+
+    def test_abstract_optional_suffix_is_compared_with_the_actual_header(self):
+        rule = self.named["CreateListFromArrayLike"]
+        params = [{"Param": {"name": name, "ty": ty, "kind": {kind: {}}}} for name, ty, kind in (
+            ("obj", "an ECMAScript language value", "Normal"),
+            ("validElementTypes", "~all~ or ~property-key~", "Optional"),
+        )]
+        head = {"AbstractOperationHead": {"name": rule.name, "isHostDefined": False, "params": params,
+                "retTy": "either a normal completion containing a List of ECMAScript language values or a throw completion"}}
+        self.assertIsNone(check_header(rule, signature(head)))
+        params[1]["Param"]["kind"] = {"Normal": {}}
+        with self.assertRaisesRegex(ValueError, "signature mismatch"):
+            check_header(rule, signature(head))
+        params[0]["Param"]["kind"] = {"Optional": {}}
+        with self.assertRaisesRegex(ValueError, "parameter kind"):
+            signature(head)
 
     def test_key_array_structure_preserves_allocation_counter_and_snapshot(self):
         verify({KEY_ARRAYS: self.generated[KEY_ARRAYS]})
@@ -3095,8 +3182,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 312, "steps": 1900, "tests": 666, "assertions": 92, "calls": 734,
-            "propagate": 397, "normal": 40, "refinements": 117, "from_assertions": 8, "suppressed": 4,
+            "rules": 313, "steps": 1912, "tests": 670, "assertions": 92, "calls": 737,
+            "propagate": 399, "normal": 41, "refinements": 117, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -7180,6 +7267,17 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_list_reader_laws_require_the_checked_item_and_saved_count(self):
+        for old, wrong, law in (
+            ("num(index)", "num(Succ(index))", "list_read"),
+            ("None => vm.ops.error(TypeError)", "None => vm.ops.error(RangeError)", "list_read"),
+            ("len.value, 0)", "len.value, 1)", "list_trace"),
+            ("valid.unwrap_or(EveryValue)", "valid.unwrap_or(PropertyKeys)", "list_read"),
+            ("ArrayLike::as_key).map", "(λ _ => Some(SymbolKey(0)))).map", "list_read"),
+        ):
+            with self.subTest(old=old):
+                self.reject_mutation(ARRAY_LIKE, old, wrong, law + ".hthr")
 
     def test_key_array_laws_need_order_filter_selection_and_object_guard(self):
         for old, wrong, law in (

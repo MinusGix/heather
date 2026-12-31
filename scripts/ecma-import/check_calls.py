@@ -24,6 +24,8 @@ import define_model
 import write_model
 import display_model
 import entries_model
+import list_model
+from source import LIST_FROM_ARRAY
 from source import ARRAY_FROM_LIST, OWN_NAMES, OWN_SYMBOLS, PUBLIC_KEYS, REFLECT_KEYS
 import array_model
 import batch_model
@@ -65,6 +67,7 @@ MEMBERS = {
     "Value": LANGUAGE, "NonNumber": LANGUAGE - {"Number"},
     "Primitive": LANGUAGE - OBJECTS, "Stringable": LANGUAGE - OBJECTS - {"Symbol"},
     "List<Value>": {"List<Value>", "List<Key>", "List<String>"}, "List<Key>": {"List<Key>", "List<String>"},
+    "ListDomain": {"AllTag", "PropertyKeyTag"},
     "Hint": {"StringTag", "NumberTag"}, "KeyKind": {"StringTag", "SymbolTag"},
     "Key": {"String", "Symbol"}, "Reference": {"Reference", "SuperReference"}, "Node": NODES,
     "Environment": {"Environment", "FunctionEnvironment", "ObjectEnvironment"},
@@ -114,6 +117,7 @@ CONSTANTS = {
     "0": "Index", "~empty~": "Empty",
     "|StringNumericLiteral|": "GrammarGoal", "|StringIntegerLiteral|": "GrammarGoal",
     "*false*": "Boolean", "*true*": "Boolean", "*null*": "Null", "*undefined*": "Undefined",
+    "~all~": "AllTag", "~property-key~": "PropertyKeyTag",
     "~string~": "StringTag", "~number~": "NumberTag", "~symbol~": "SymbolTag",
     "%Symbol.toPrimitive%": "Symbol", "%Symbol.unscopables%": "Symbol",
     "%Object.prototype%": "Object",
@@ -314,6 +318,10 @@ def check_site(rule, site, variables, catalog):
         if site.marker != "!" or not size.NUMBER.fullmatch(site.args[0]):
             raise ValueError("expected ! ToString on a Number index")
         data["normal"] = "size_laws.hthr / JSSize::normal_key on a bounded index"
+    elif rule.clause == LIST_FROM_ARRAY and site.name == "ToString":
+        if site.marker != "!" or not size.NUMBER.fullmatch(site.args[0]):
+            raise ValueError("expected ! ToString on the argument index")
+        data["normal"] = "list_read.hthr / ArrayLike::numeric_name on a Number"
     elif rule.clause == ARRAY_FROM_LIST:
         # The step reader checks the zero-length allocation, the counter
         # and the actual three arguments of the per-element write.
@@ -828,7 +836,7 @@ def check_typed(rule, catalog, local_types, after=None, before=None):
                 if site.args[0] not in origins:
                     raise ValueError(f"{rule.label}: missing binding for {site.name}")
                 data["normal_from"] = [origins[site.args[0]]]
-            if rule.clause == ARRAY_FROM_LIST and site.name == "ToString":
+            if rule.clause in (ARRAY_FROM_LIST, LIST_FROM_ARRAY) and site.name == "ToString":
                 counter = size.NUMBER.fullmatch(site.args[0])[1]
                 if counter not in origins:
                     raise ValueError(f"{rule.label}: missing counter for the numeric key")
@@ -889,6 +897,8 @@ def check_rule(rule, catalog):
     if rule.clause in KEY_HEADERS:
         key_order_model.read(rule)
         return check_typed(rule, catalog, {})
+    if rule.clause == LIST_FROM_ARRAY:
+        return check_typed(rule, catalog, {}, list_model.read(rule).after)
     if rule.clause in PUBLIC_KEYS:
         return check_typed(rule, catalog, {}, entries_model.read(rule).after)
     if rule.clause in ARRAY_METHODS:

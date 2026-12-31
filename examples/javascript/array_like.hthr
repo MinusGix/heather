@@ -1,0 +1,52 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::list_inputs;
+
+// ECMA-262 #sec-createlistfromarraylike
+fn ArrayLike::item<S, A>(
+    vm: Calls<S>,
+    symbol: ℕ,
+    digits: DecimalFormat,
+    obj: ℕ,
+    check: Value → Option<A>,
+    index: ℕ,
+) → Eval<S, A> {
+    let name <- vm.to_string(symbol, DecimalKey::extend(digits), Number(JSArray::num(index)));
+    let next <- vm.ops.get_object(obj, StringKey(name));
+    match check(next) {
+        Some(v) => Eval::pure(v),
+        None => vm.ops.error(TypeError),
+    }
+}
+
+fn ArrayLike::collect<S, A>(
+    vm: Calls<S>,
+    symbol: ℕ,
+    digits: DecimalFormat,
+    policy: NumericText::Policy,
+    input: Value,
+    check: Value → Option<A>,
+) → Eval<S, List<A>> {
+    match input {
+        Object(obj) => {
+            let len <- vm.length_of_array_like(symbol, policy, obj);
+            Eval::tabulate(ArrayLike::item(vm, symbol, digits, obj, check), len.value, 0)
+        },
+        _ => vm.ops.error(TypeError),
+    }
+}
+
+fn Calls::list_from_array_like<S>(
+    vm: Calls<S>,
+    symbol: ℕ,
+    digits: DecimalFormat,
+    policy: NumericText::Policy,
+    input: Value,
+    valid: Option<ListDomain>,
+) → Eval<S, List<Value>> {
+    match valid.unwrap_or(EveryValue) {
+        EveryValue => ArrayLike::collect(vm, symbol, digits, policy, input, λ v => Some(v)),
+        PropertyKeys =>
+            ArrayLike::collect(vm, symbol, digits, policy, input, ArrayLike::as_key).map(λ ks => ks.map(PropertyKey::value)),
+    }
+}
