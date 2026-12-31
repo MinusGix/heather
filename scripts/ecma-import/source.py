@@ -13,6 +13,7 @@ import key_schema
 import element_table
 import parameter_grammar
 import bound_grammar
+import identifier_grammar
 import bound_draft
 import strict_schema
 import asi_schema
@@ -20,7 +21,7 @@ import early_schema
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "7cf14199d9647920df5325acd1542e3c9581a4b21cc33dcf7f8840fdc60921c8"
+SNAPSHOT_SHA256 = "4a2e900d8245abbde5fe616ba8e944795c23ed18736795a9c5ebd6ad7b63d387"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -823,9 +824,10 @@ PRODUCTIONS = {
     },
     **parameter_grammar.PRODUCTIONS,
     **bound_grammar.PRODUCTIONS,
+    **identifier_grammar.PRODUCTIONS,
     **strict_schema.PRODUCTIONS,
 }
-STATIC_SDO = parameter_grammar.HEADERS | strict_schema.HEADERS | bound_grammar.HEADERS
+STATIC_SDO = parameter_grammar.HEADERS | strict_schema.HEADERS | bound_grammar.HEADERS | identifier_grammar.HEADERS
 
 
 @dataclass(frozen=True)
@@ -1248,8 +1250,9 @@ def extract(full_source: bytes):
     excerpt.append(asi_schema.source(text)[0])
     # Some of the grammar lives in the blocks already selected for
     # IsSimpleParameterList and the body SDOs. Keep one copy only.
-    selected = "\n\n".join(excerpt)
-    excerpt.extend(block for block in bound_grammar.source(text)[0] if block not in selected)
+    for grammar in (bound_grammar, identifier_grammar):
+        selected = "\n\n".join(excerpt)
+        excerpt.extend(block for block in grammar.source(text)[0] if block not in selected)
     return notice + "\n" + "\n\n".join(excerpt) + "\n"
 
 
@@ -1289,6 +1292,8 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
         truncation(snapshot)
     if productions.keys() & parameter_grammar.METHOD.keys():
         parameter_grammar.excerpt(snapshot)
+    if productions.keys() & identifier_grammar.METHOD.keys():
+        identifier_grammar.source(snapshot)
     if bound_grammar.CLAUSE in productions:
         if bound_draft.USING in productions[bound_grammar.CLAUSE]:
             bound_draft.check(snapshot)
@@ -1362,7 +1367,9 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
                 if production:
                     raise ValueError(f"{clause}: no algorithm for {production}")
                 production = unescape(body.strip())
-                if clause in STATIC_SDO:
+                if clause in identifier_grammar.METHOD:
+                    production = identifier_grammar.normalize(production)
+                elif clause in STATIC_SDO:
                     production = parameter_grammar.normalize(production)
                 continue
             if production not in expected or production in seen:

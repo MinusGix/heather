@@ -1,0 +1,129 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::identifier_rules;
+
+namespace Identifiers {
+    inductive UnicodeEscapeSequence {
+        Four(a0: CodeUnit),
+        Braced(a0: JSCodePoint),
+    }
+
+    fn escape(tree: UnicodeEscapeSequence) → JSCodePoint {
+        match tree {
+            Four(a0) => escape_0(a0),
+            Braced(a0) => escape_1(a0),
+        }
+    }
+
+    inductive IdentifierStart {
+        Initial(a0: JSCodePoint),
+        InitialEscape(a0: UnicodeEscapeSequence),
+    }
+
+    fn start(tree: IdentifierStart) → JSCodePoint {
+        match tree {
+            Initial(a0) => start_0(a0),
+            InitialEscape(a0) => escape(a0),
+        }
+    }
+
+    inductive IdentifierPart {
+        Continuation(a0: JSCodePoint),
+        PartEscape(a0: UnicodeEscapeSequence),
+    }
+
+    fn part(tree: IdentifierPart) → JSCodePoint {
+        match tree {
+            Continuation(a0) => part_0(a0),
+            PartEscape(a0) => escape(a0),
+        }
+    }
+
+    inductive IdentifierName {
+        Begin(a0: IdentifierStart),
+        Extend(a0: IdentifierName, a1: IdentifierPart),
+    }
+
+    fn points(tree: IdentifierName) → List<JSCodePoint> {
+        match tree {
+            Begin(a0) => points_0(start(a0)),
+            Extend(a0, a1) => points_1(points(a0), part(a1)),
+        }
+    }
+
+    fn units(tree: IdentifierName) → List<CodeUnit> { units_0(points(tree)) }
+
+    inductive Identifier {
+        AsIdentifier(a0: IdentifierName),
+    }
+
+    fn identifier(tree: Identifier) → List<CodeUnit> {
+        match tree {
+            AsIdentifier(a0) => identifier_0(units(a0)),
+        }
+    }
+
+    inductive IdentifierReference {
+        RefId(a0: Identifier),
+        YieldRef,
+        AwaitRef,
+    }
+
+    fn reference(tree: IdentifierReference) → List<CodeUnit> {
+        match tree {
+            RefId(a0) => identifier(a0),
+            YieldRef => reference_1,
+            AwaitRef => reference_2,
+        }
+    }
+
+    inductive BindingIdentifier {
+        BindId(a0: Identifier),
+        YieldBinding,
+        AwaitBinding,
+    }
+
+    fn binding(tree: BindingIdentifier) → List<CodeUnit> {
+        match tree {
+            BindId(a0) => identifier(a0),
+            YieldBinding => reference_1,
+            AwaitBinding => reference_2,
+        }
+    }
+
+    inductive LabelIdentifier {
+        LabelId(a0: Identifier),
+        YieldLabel,
+        AwaitLabel,
+    }
+
+    fn label(tree: LabelIdentifier) → List<CodeUnit> {
+        match tree {
+            LabelId(a0) => identifier(a0),
+            YieldLabel => reference_1,
+            AwaitLabel => reference_2,
+        }
+    }
+
+    inductive PrivateIdentifier {
+        Hash(a0: IdentifierName),
+    }
+
+    fn private_name(tree: PrivateIdentifier) → List<CodeUnit> {
+        match tree {
+            Hash(a0) => private_name_0(units(a0)),
+        }
+    }
+
+    inductive ModuleExportName {
+        ExportId(a0: IdentifierName),
+        ExportString(a0: JSString),
+    }
+
+    fn export_name(tree: ModuleExportName) → List<CodeUnit> {
+        match tree {
+            ExportId(a0) => units(a0),
+            ExportString(a0) => export_name_1(a0),
+        }
+    }
+}

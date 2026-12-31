@@ -4068,6 +4068,45 @@
     <p>A number of productions in this section are given alternative definitions in section <emu-xref href="#sec-html-like-comments"></emu-xref></p>
   </emu-clause>
 
+      <emu-clause id="sec-identifiercodepoints" type="sdo">
+        <h1>Static Semantics: IdentifierCodePoints ( ): a List of code points</h1>
+        <dl class="header">
+        </dl>
+        <emu-grammar>IdentifierName :: IdentifierStart</emu-grammar>
+        <emu-alg>
+          1. Let _cp_ be the IdentifierCodePoint of |IdentifierStart|.
+          1. Return « _cp_ ».
+        </emu-alg>
+        <emu-grammar>IdentifierName :: IdentifierName IdentifierPart</emu-grammar>
+        <emu-alg>
+          1. Let _cps_ be the IdentifierCodePoints of the derived |IdentifierName|.
+          1. Let _cp_ be the IdentifierCodePoint of |IdentifierPart|.
+          1. Return the list-concatenation of _cps_ and « _cp_ ».
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-identifiercodepoint" type="sdo">
+        <h1>Static Semantics: IdentifierCodePoint ( ): a code point</h1>
+        <dl class="header">
+        </dl>
+        <emu-grammar>IdentifierStart :: IdentifierStartChar</emu-grammar>
+        <emu-alg>
+          1. Return the code point matched by |IdentifierStartChar|.
+        </emu-alg>
+        <emu-grammar>IdentifierPart :: IdentifierPartChar</emu-grammar>
+        <emu-alg>
+          1. Return the code point matched by |IdentifierPartChar|.
+        </emu-alg>
+        <emu-grammar>UnicodeEscapeSequence :: `u` Hex4Digits</emu-grammar>
+        <emu-alg>
+          1. Return the code point whose numeric value is the MV of |Hex4Digits|.
+        </emu-alg>
+        <emu-grammar>UnicodeEscapeSequence :: `u{` CodePoint `}`</emu-grammar>
+        <emu-alg>
+          1. Return the code point whose numeric value is the MV of |CodePoint|.
+        </emu-alg>
+      </emu-clause>
+
     <emu-clause id="sec-rules-of-automatic-semicolon-insertion" namespace="asi-rules">
       <h1>Rules of Automatic Semicolon Insertion</h1>
       <p>In the following rules, “token” means the actual recognized lexical token determined using the current lexical goal symbol as described in clause <emu-xref href="#sec-ecmascript-language-lexical-grammar"></emu-xref>.</p>
@@ -4189,6 +4228,58 @@
           </li>
         </ul>
       </emu-note>
+    </emu-clause>
+
+    <emu-clause id="sec-static-semantics-stringvalue" oldids="sec-identifiers-static-semantics-stringvalue,sec-identifier-names-static-semantics-stringvalue" type="sdo">
+      <h1>Static Semantics: StringValue ( ): a String</h1>
+      <dl class="header">
+      </dl>
+      <emu-grammar>
+        IdentifierName ::
+          IdentifierStart
+          IdentifierName IdentifierPart
+      </emu-grammar>
+      <emu-alg>
+        1. Let _idTextUnescaped_ be the IdentifierCodePoints of |IdentifierName|.
+        1. Return CodePointsToString(_idTextUnescaped_).
+      </emu-alg>
+      <emu-grammar>
+        IdentifierReference : `yield`
+
+        BindingIdentifier : `yield`
+
+        LabelIdentifier : `yield`
+      </emu-grammar>
+      <emu-alg>
+        1. Return *"yield"*.
+      </emu-alg>
+      <emu-grammar>
+        IdentifierReference : `await`
+
+        BindingIdentifier : `await`
+
+        LabelIdentifier : `await`
+      </emu-grammar>
+      <emu-alg>
+        1. Return *"await"*.
+      </emu-alg>
+      <emu-grammar>Identifier : IdentifierName but not ReservedWord</emu-grammar>
+      <emu-alg>
+        1. Return the StringValue of |IdentifierName|.
+      </emu-alg>
+      <emu-grammar>
+        PrivateIdentifier ::
+          `#` IdentifierName
+      </emu-grammar>
+      <emu-alg>
+        1. Return the string-concatenation of 0x0023 (NUMBER SIGN) and the StringValue of |IdentifierName|.
+      </emu-alg>
+      <emu-grammar>
+        ModuleExportName : StringLiteral
+      </emu-grammar>
+      <emu-alg>
+        1. Return the SV of |StringLiteral|.
+      </emu-alg>
     </emu-clause>
 
       <emu-clause id="sec-property-accessors-runtime-semantics-evaluation" type="sdo">
@@ -8145,3 +8236,201 @@
           ModuleExportName
           ModuleExportName `as` ModuleExportName
       </emu-grammar>
+
+<emu-grammar type="definition">
+      PrivateIdentifier ::
+        `#` IdentifierName
+
+      IdentifierName ::
+        IdentifierStart
+        IdentifierName IdentifierPart
+
+      IdentifierStart ::
+        IdentifierStartChar
+        `\` UnicodeEscapeSequence
+
+      IdentifierPart ::
+        IdentifierPartChar
+        `\` UnicodeEscapeSequence
+
+      IdentifierStartChar ::
+        UnicodeIDStart
+        `$`
+        `_`
+
+      IdentifierPartChar ::
+        UnicodeIDContinue
+        `$`
+
+      // emu-format ignore
+      AsciiLetter :: one of
+        `a` `b` `c` `d` `e` `f` `g` `h` `i` `j` `k` `l` `m` `n` `o` `p` `q` `r` `s` `t` `u` `v` `w` `x` `y` `z`
+        `A` `B` `C` `D` `E` `F` `G` `H` `I` `J` `K` `L` `M` `N` `O` `P` `Q` `R` `S` `T` `U` `V` `W` `X` `Y` `Z`
+
+      UnicodeIDStart ::
+        &gt; any Unicode code point with the Unicode property &ldquo;ID_Start&rdquo;
+
+      UnicodeIDContinue ::
+        &gt; any Unicode code point with the Unicode property &ldquo;ID_Continue&rdquo;
+    </emu-grammar>
+
+<emu-grammar type="definition">
+        StringLiteral ::
+          `"` DoubleStringCharacters? `"`
+          `'` SingleStringCharacters? `'`
+
+        DoubleStringCharacters ::
+          DoubleStringCharacter DoubleStringCharacters?
+
+        SingleStringCharacters ::
+          SingleStringCharacter SingleStringCharacters?
+
+        DoubleStringCharacter ::
+          SourceCharacter but not one of `"` or `\` or LineTerminator
+          &lt;LS&gt;
+          &lt;PS&gt;
+          `\` EscapeSequence
+          LineContinuation
+
+        SingleStringCharacter ::
+          SourceCharacter but not one of `'` or `\` or LineTerminator
+          &lt;LS&gt;
+          &lt;PS&gt;
+          `\` EscapeSequence
+          LineContinuation
+
+        LineContinuation ::
+          `\` LineTerminatorSequence
+
+        EscapeSequence ::
+          CharacterEscapeSequence
+          `0` [lookahead &notin; DecimalDigit]
+          LegacyOctalEscapeSequence
+          NonOctalDecimalEscapeSequence
+          HexEscapeSequence
+          UnicodeEscapeSequence
+
+        CharacterEscapeSequence ::
+          SingleEscapeCharacter
+          NonEscapeCharacter
+
+        SingleEscapeCharacter :: one of
+          `'` `"` `\` `b` `f` `n` `r` `t` `v`
+
+        NonEscapeCharacter ::
+          SourceCharacter but not one of EscapeCharacter or LineTerminator
+
+        EscapeCharacter ::
+          SingleEscapeCharacter
+          DecimalDigit
+          `x`
+          `u`
+
+        LegacyOctalEscapeSequence ::
+          `0` [lookahead &isin; { `8`, `9` }]
+          NonZeroOctalDigit [lookahead &notin; OctalDigit]
+          ZeroToThree OctalDigit [lookahead &notin; OctalDigit]
+          FourToSeven OctalDigit
+          ZeroToThree OctalDigit OctalDigit
+
+        NonZeroOctalDigit ::
+          OctalDigit but not `0`
+
+        ZeroToThree :: one of
+          `0` `1` `2` `3`
+
+        FourToSeven :: one of
+          `4` `5` `6` `7`
+
+        NonOctalDecimalEscapeSequence :: one of
+          `8` `9`
+
+        HexEscapeSequence ::
+          `x` HexDigit HexDigit
+
+        UnicodeEscapeSequence ::
+          `u` Hex4Digits
+          `u{` CodePoint `}`
+
+        Hex4Digits ::
+          HexDigit HexDigit HexDigit HexDigit
+      </emu-grammar>
+
+<emu-grammar type="definition">
+        Template ::
+          NoSubstitutionTemplate
+          TemplateHead
+
+        NoSubstitutionTemplate ::
+          ``` TemplateCharacters? ```
+
+        TemplateHead ::
+          ``` TemplateCharacters? `${`
+
+        TemplateSubstitutionTail ::
+          TemplateMiddle
+          TemplateTail
+
+        TemplateMiddle ::
+          `}` TemplateCharacters? `${`
+
+        TemplateTail ::
+          `}` TemplateCharacters? ```
+
+        TemplateCharacters ::
+          TemplateCharacter TemplateCharacters?
+
+        TemplateCharacter ::
+          `$` [lookahead != `{`]
+          `\` TemplateEscapeSequence
+          `\` NotEscapeSequence
+          LineContinuation
+          LineTerminatorSequence
+          SourceCharacter but not one of ``` or `\` or `$` or LineTerminator
+
+        TemplateEscapeSequence ::
+          CharacterEscapeSequence
+          `0` [lookahead &notin; DecimalDigit]
+          HexEscapeSequence
+          UnicodeEscapeSequence
+
+        NotEscapeSequence ::
+          `0` DecimalDigit
+          DecimalDigit but not `0`
+          `x` [lookahead &notin; HexDigit]
+          `x` HexDigit [lookahead &notin; HexDigit]
+          `u` [lookahead &notin; HexDigit] [lookahead != `{`]
+          `u` HexDigit [lookahead &notin; HexDigit]
+          `u` HexDigit HexDigit [lookahead &notin; HexDigit]
+          `u` HexDigit HexDigit HexDigit [lookahead &notin; HexDigit]
+          `u` `{` [lookahead &notin; HexDigit]
+          `u` `{` NotCodePoint [lookahead &notin; HexDigit]
+          `u` `{` CodePoint [lookahead &notin; HexDigit] [lookahead != `}`]
+
+        NotCodePoint ::
+          HexDigits[~Sep] [> but only if the MV of |HexDigits| > 0x10FFFF]
+
+        CodePoint ::
+          HexDigits[~Sep] [> but only if the MV of |HexDigits| &le; 0x10FFFF]
+      </emu-grammar>
+
+<emu-grammar type="definition">
+      Module :
+        ModuleBody?
+
+      ModuleBody :
+        ModuleItemList
+
+      ModuleItemList :
+        ModuleItem
+        ModuleItemList ModuleItem
+
+      ModuleItem :
+        ImportDeclaration
+        ExportDeclaration
+        StatementListItem[~Yield, +Await, ~Return]
+
+      ModuleExportName :
+        IdentifierName
+        StringLiteral
+    </emu-grammar>

@@ -1,0 +1,70 @@
+// Each term preserves the choice of literal, four hex digits or a
+// braced escape. The numbers here are the MVs of the escape digits.
+import self::identifier_binding;
+
+namespace Identifiers {
+    fn a → IdentifierName { Begin(Initial(code(0x61))) }
+
+    fn escaped_a → IdentifierName { Begin(InitialEscape(Four(CodeUnit::literal(0x61)))) }
+
+    fn deseret → JSCodePoint { code(0x10400) }
+
+    fn astral → IdentifierName { Begin(Initial(deseret)) }
+
+    fn accented → IdentifierName { Begin(Initial(code(0xe9))) }
+
+    fn decomposed → IdentifierName { Extend(Begin(Initial(code(0x65))), Continuation(code(0x301))) }
+
+    theorem alias: value(a) = value(escaped_a) { Refl() }
+
+    fn high → CodeUnit { CodeUnit::literal(0xd801, by omega) }
+
+    fn low → CodeUnit { CodeUnit::literal(0xdc00, by omega) }
+
+    priv theorem lead: UTF16::lead(high) {
+        have size: 0xd800 <= 0xd801 ∧ (0xd801: ℕ) < 0xdc00 := ⟨by omega, by omega⟩;
+        UTF16::lead_iff(high).mpr(size)
+    }
+
+    priv theorem trail: UTF16::trail(low) {
+        have size: 0xdc00 <= 0xdc00 ∧ (0xdc00: ℕ) < 0xe000 := ⟨by omega, by omega⟩;
+        UTF16::trail_iff(low).mpr(size)
+    }
+
+    priv theorem combine: UTF16::pair(high, low, lead, trail) = deseret {
+        have sum: (0xd801 - (0xd800: ℕ)) * 0x400 + (0xdc00 - 0xdc00) + 0x10000 = 0x10400 := by omega;
+        project_inj(_, _, _, sum)
+    }
+
+    priv theorem encoded: UTF16::encode(deseret) = [high, low] {
+        rw(-combine);
+        UTF16::encode_pair(high, low, lead, trail)
+    }
+
+    theorem astral_pair: units(single(deseret)) = units(astral) ∧ units(astral) = [high, low] {
+        have cell: UTF16::encode_all([deseret]) = [high, low] := { rw(UTF16::encode_all, encoded); Refl() };
+        ⟨Refl(), cell⟩
+    }
+
+    theorem not_normalized: value(accented) ≠ value(decomposed) {
+        λ eq => {
+            have same := value_iff(accented, decomposed, by decide, by decide, by decide, by decide).mp(eq);
+            nil_ne_cons(cons_inj(same).snd)
+        }
+    }
+
+    theorem escaped_duplicate:
+        Parsed::current(rest(name(a), name(escaped_a)), GlobalCode([])) = false
+            ∧ Parsed::amended(rest(name(a), name(escaped_a)), GlobalCode([]))
+    {
+        collision(a, escaped_a, by decide, by decide, by decide, by decide).mpr(Refl())
+    }
+
+    theorem nonscalar_pair:
+        units(split(high, low)) = units(astral) ∧ points(split(high, low)).all(UTF16::scalar) = false
+    {
+        have eq := ambiguous(high, low, lead, trail).left;
+        rw(combine) in eq;
+        ⟨eq.trans(astral_pair.left), split_invalid(high, low, lead)⟩
+    }
+}

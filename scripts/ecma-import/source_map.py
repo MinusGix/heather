@@ -8,6 +8,8 @@ import parameter_grammar
 import parameter_model
 import bound_grammar
 import bound_model
+import identifier_grammar
+import identifier_model
 import strict_schema
 import strict_model
 import asi_schema
@@ -61,7 +63,8 @@ def insertion_rules(info):
 
 
 SDOS = (("parameters", "parameter_grammar", parameter_grammar, parameter_model),
-        ("bindings", "bound_grammar", bound_grammar, bound_model))
+        ("bindings", "bound_grammar", bound_grammar, bound_model),
+        ("identifiers", "identifier_grammar", identifier_grammar, identifier_model))
 
 
 def grammar_rows(schema, model, updated, snapshot, upstream, generated):
@@ -71,6 +74,7 @@ def grammar_rows(schema, model, updated, snapshot, upstream, generated):
     for alt, sites in model.routes():
         name, position = alt.node, alt.index + 1
         table["rows"].append({
+            **({"lhs": alt.lhs} if schema is identifier_grammar else {}),
             "node": name, "index": alt.index, "sub": alt.sub, "rhs": alt.rhs, "methods": sites,
             "line": here[name][position], "upstream": upstream[name][position],
             "generated": [coordinates(model.OUTPUT, functions[name], generated)],
@@ -184,7 +188,7 @@ def verify_upstream(index, source):
         for row, (alt, methods) in zip(grammar["rows"], model.routes(), strict=True):
             if (row["upstream"] != upstream[alt.node][1 + alt.index] or row["node"] != alt.node
                     or row["index"] != alt.index or row["sub"] != alt.sub or row["rhs"] != alt.rhs
-                    or row["methods"] != methods):
+                    or row["methods"] != methods or row.get("lhs") != getattr(alt, "lhs", None)):
                 raise ValueError(f"wrong upstream {key} alternative: {alt}")
     if "early_errors" in index:
         rules, upstream = early_schema.source(source)

@@ -43,8 +43,8 @@ import function_emit
 import function_model
 import parameter_grammar
 import parameter_model
-import bound_grammar
 import bound_model
+import identifier_model
 import strict_schema
 import strict_model
 import asi_model
@@ -476,10 +476,9 @@ def emit(algorithm):
             return list_emit.definition(list_model.read(algorithm).plan), None
         if algorithm.clause == PROXY_KEYS:
             return proxy_emit.definition(proxy_model.read(algorithm)), None
-        if algorithm.clause == bound_grammar.CLAUSE:
-            return bound_model.read(algorithm)[0].emit(), None
-        if algorithm.clause in parameter_grammar.METHOD:
-            return parameter_model.read(algorithm)[0].emit(), None
+        for _, _, schema, model in source_map.SDOS:
+            if algorithm.clause in schema.METHOD:
+                return model.read(algorithm)[0].emit(), None
         if algorithm.clause in FUNCTION_LABELS:
             return function_emit.definition(algorithm.clause, function_model.read(algorithm).plan), None
         if algorithm.clause in ENUMERABLE_OPS:
@@ -599,10 +598,9 @@ def destination(algorithm):
         return ARRAY_LIKE
     if algorithm.clause == PROXY_KEYS:
         return PROXY_OWN
-    if algorithm.clause in parameter_grammar.METHOD:
-        return parameter_model.RULES
-    if algorithm.clause == bound_grammar.CLAUSE:
-        return bound_model.RULES
+    for _, _, schema, model in source_map.SDOS:
+        if algorithm.clause in schema.METHOD:
+            return model.RULES
     if algorithm.clause in FUNCTION_LABELS:
         return FUNCTION_PROPERTIES
     if algorithm.clause in ENUMERABLE_OPS:
@@ -729,7 +727,8 @@ def generate(algorithms, corrections=CORRECTIONS):
               (PUBLIC_LOOKUP, "display_inputs"), (BATCH, "batch_inputs"), (ALL_DESCRIPTORS, "batch_inputs"),
               (KEY_ORDER, "key_order_inputs"), (ARRAY_OPERATIONS, "array_inputs"),
               (FUNCTION_PROPERTIES, "function_inputs"), (parameter_model.RULES, "parameter_inputs"),
-              (bound_model.RULES, "bound_inputs"), (strict_model.RULES, "strict_code"),
+              (bound_model.RULES, "bound_inputs"), (identifier_model.RULES, "encoding"),
+              (strict_model.RULES, "strict_code"),
               (KEY_ARRAYS, "array_factory"), (ENUMERATION, "enum_inputs"),
               (ARRAY_LIKE, "list_inputs"), (PROXY_OWN, "proxy_inputs"),
               (REFLECT, "conversions"), (OWN_LOOKUP, "ordinary_slots"), (TYPED_OWN, "typed_slots"),
@@ -783,14 +782,11 @@ def generate(algorithms, corrections=CORRECTIONS):
     if forms:
         parts.append(syntax(forms))
     generated = {path: "\n\n".join(blocks) + "\n" for path, blocks in files.items()}
-    parameters = [a for a in updated if a.clause in parameter_grammar.METHOD]
-    if parameters:
-        generated[parameter_model.OUTPUT] = (notice + "import self::parameter_rules;\n\n"
-                                             + parameter_model.dispatch(parameters) + "\n")
-    bindings = [a for a in updated if a.clause == bound_grammar.CLAUSE]
-    if bindings:
-        generated[bound_model.OUTPUT] = (notice + "import self::bound_rules;\n\n"
-                                        + bound_model.dispatch(bindings) + "\n")
+    for _, _, schema, model in source_map.SDOS:
+        family = [a for a in updated if a.clause in schema.METHOD]
+        if family:
+            generated[model.OUTPUT] = (notice + f"import self::{model.RULES.stem};\n\n"
+                                       + model.dispatch(family) + "\n")
     modes = [a for a in updated if a.clause == strict_schema.IS_STRICT]
     if modes:
         mode, = modes
@@ -855,8 +851,9 @@ def explain(name, algorithms, corrections, generated):
                     + explain(target, algorithms, corrections, generated))
         name = site["rule"]
         break
-    schema, model = ((bound_grammar, bound_model) if name.rsplit(".", 1)[-1] == bound_grammar.OP
-                     else (parameter_grammar, parameter_model))
+    method = name.rsplit(".", 1)[-1]
+    schema, model = next(((s, m) for _, _, s, m in source_map.SDOS if method in s.OPS),
+                         (parameter_grammar, parameter_model))
     if name in schema.OPS:
         return "\n\n".join(explain(a.name, algorithms, corrections, generated) for a in algorithms
                            if schema.METHOD.get(a.clause) == name)
@@ -875,7 +872,7 @@ def explain(name, algorithms, corrections, generated):
                 path = model.OUTPUT
                 body = parts[alt.node]
                 line = 1 + generated[path].count("\n", 0, generated[path].index(body))
-                return (f"{name}\n{alt.node} : {alt.rhs}\n"
+                return (f"{name}\n{getattr(alt, 'lhs', alt.node + ' :')} {alt.rhs}\n"
                         f"Implicit delegation to |{site['delegate']}|\n\n{path.name}:{line}\n{body}")
     if len(matches) != 1:
         names = ", ".join(repr(a.name) for a in algorithms)

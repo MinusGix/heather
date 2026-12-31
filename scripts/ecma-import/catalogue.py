@@ -138,7 +138,7 @@ def grammar_rows(index, key, title, ops):
         start = parameters["origins"][node][0]
         line = row["upstream"]
         # Avoid Markdown delimiters for the punctuation tokens.
-        production = literal(node + " : " + row["rhs"].replace("`", ""))
+        production = literal(row.get("lhs", node + " :") + " " + row["rhs"].replace("`", ""))
         cells = [f"[{production}]({source_link(index, start, line)})"]
         for op in ops:
             site = row["methods"].get(op)
@@ -175,6 +175,7 @@ def element_rows(index):
 def render(index):
     import parameter_grammar
     import bound_grammar
+    import identifier_grammar
 
     stats = index["stats"]
     groups = defaultdict(list)
@@ -225,6 +226,7 @@ def render(index):
         *grammar_rows(index, "parameters", "Parameter grammar", parameter_grammar.OPS),
         "",
         *grammar_rows(index, "bindings", "Binding grammar", bound_grammar.OPS),
+        *grammar_rows(index, "identifiers", "Identifier grammar", identifier_grammar.OPS),
         "",
         *strictness_rows(index),
         "",

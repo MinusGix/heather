@@ -11,6 +11,7 @@ import re
 import element_table
 import parameter_grammar
 import bound_grammar
+import identifier_grammar
 import strict_schema
 import asi_schema
 import early_schema
@@ -18,15 +19,27 @@ from call_sites import calls
 from source import DIRECTORY, RAW_WRITE, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses, table as source_table
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "2a7d0af055e462f20f763b454de57d455d48a19d16d37068b472d4ae44940a6c"
+PIN = "3f9cde454f005f19bbf213680790abc98dda2a255f994e96512f5214b3966844"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
 
 
+# CodePoint delegates to HexDigits by the chain production rule.
+LEXICAL_MV = {
+    "MV[Hex4Digits]": ("sec-string-literals-static-semantics-mv", "Hex4Digits"),
+    "MV[CodePoint]": ("sec-static-semantics-mv", "CodePoint"),
+}
+
+
+def node_type(name):
+    # CodePoint also names the semantic type returned by the SDO.
+    return "CodePointNode" if name == "CodePoint" else name
+
+
 def needed(algorithms):
     local = {rule.name for rule in algorithms if not rule.receiver and not rule.production}
-    named = {site.name for rule in algorithms for line in rule.steps for site in calls(line)
+    named = {site.interface for rule in algorithms for line in rule.steps for site in calls(line)
              if site.kind != "closure"}
     targets = {r.operation for rule in algorithms if rule.clause == RAW_WRITE for r in rule.elements if r.operation}
     return (named | targets) - local
@@ -51,6 +64,9 @@ def capture(raw, algorithms):
         attrs = dict(re.findall(r'([a-z]+)="([^"]+)"', match[1]))
         kind = {"sdo": "syntax", "numeric method": "numeric", "abstract operation": "operation",
                 "host-defined abstract operation": "operation"}.get(attrs.get("type"))
+        for name, (clause, _) in LEXICAL_MV.items():
+            if attrs.get("id") == clause:
+                register(name, "syntax", clause, match.start(2), " ".join(match[2].split()))
         if attrs.get("id") == INTEGER_MV:
             # This SDO has no typed signature. Keep the actual heading.
             register("MV", "syntax", INTEGER_MV, match.start(2), " ".join(match[2].split()))
@@ -85,6 +101,7 @@ def capture(raw, algorithms):
               "origins": origins, "tables": {element_table.TABLE: 1 + text.count("\n", 0, text.index(elements))},
               "parameter_grammar": parameter_grammar.source(text)[1],
               "bound_grammar": bound_grammar.source(text)[1],
+              "identifier_grammar": identifier_grammar.source(text)[1],
               "strictness": strict_schema.source(text)[1],
               "semicolons": asi_schema.source(text)[1],
               "early_errors": early_schema.source(text)[1],
@@ -189,6 +206,11 @@ class Contract:
 
 def contract(name, kind, clause, header):
     """Read the checked header or the signature column of an internal method."""
+    if name in LEXICAL_MV:
+        origin, receiver = LEXICAL_MV[name]
+        if kind != "syntax" or clause != origin or header != "Static Semantics: MV":
+            raise ValueError(f"expected the mathematical value of {receiver}")
+        return Contract(kind, node_type(receiver), (), 0, "MathematicalValue", False, clause)
     if name == "MV":
         if kind != "syntax" or clause != INTEGER_MV or header != "Runtime Semantics: MV":
             raise ValueError("expected the mathematical value of StringIntegerLiteral")

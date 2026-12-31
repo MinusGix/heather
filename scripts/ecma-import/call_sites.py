@@ -23,7 +23,7 @@ VAR = PARAMETER.pattern
 DIRECT = re.compile(PREFIX + rf'(?:(?P<base>{VAR})\.)?'
                     rf'(?P<name>{VAR}|[A-Za-z][A-Za-z0-9]*(?:::[a-zA-Z]+)?|\[\[[A-Za-z]+\]\])\(')
 SYNTAX = re.compile(PREFIX + r"(?P<name>[A-Z][a-zA-Z]+) of "
-                    rf"(?P<base>(?:the (?:first|second) )?\|[A-Za-z]+\||{VAR})(?: with argument (?P<arg>{VAR}))?")
+                    rf"(?P<base>(?:the (?:first|second|derived) )?\|[A-Za-z][A-Za-z0-9]*\||{VAR})(?: with argument (?P<arg>{VAR}))?")
 
 
 @dataclass(frozen=True)
@@ -35,6 +35,14 @@ class Site:
     marker: str
     start: int
     end: int
+
+    @property
+    def interface(self):
+        # Several independent sections define mathematical values with
+        # different domains. Preserve the unqualified name for ESMeta.
+        if self.name == "MV" and self.base in ("|Hex4Digits|", "|CodePoint|"):
+            return f"MV[{self.base[1:-1]}]"
+        return self.name
 
     @property
     def identity(self):
@@ -128,6 +136,8 @@ def calls(line):
         if match[0] == "(":
             # A code unit may carry its Unicode name in parentheses.
             if line[:i].endswith("the code unit 0x0020 ") and line[i:].startswith("(SPACE),"):
+                continue
+            if line[:i].endswith("the string-concatenation of 0x0023 ") and line[i:].startswith("(NUMBER SIGN) and "):
                 continue
             if i in openings or line[i:].startswith('(see <emu-xref ') or line[:i].endswith(("ℝ", "ℤ", "𝔽")):
                 continue

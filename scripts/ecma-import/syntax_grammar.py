@@ -11,7 +11,7 @@ def definitions(lines, shapes, definition):
         line = " ".join(raw.split())
         if not line or line.startswith("//"):
             continue
-        if m := re.match(r"([A-Za-z]+)(?:\[.*?\])? :+", line):
+        if m := re.match(r"([A-Za-z][A-Za-z0-9]*)(?:\[.*?\])? :+", line):
             current = None
             if (node := m[1]) in shapes:
                 if line != definition(node) or node in found:

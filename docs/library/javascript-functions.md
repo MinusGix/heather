@@ -175,6 +175,65 @@ need not be lexically possible. Other early errors can reject the
 program, for example when a parameter name conflicts with a lexical
 declaration in the body.
 
+## When do two spellings bind the same name?
+
+```js
+function f(a, ...\u0061) {} // the proposed rule rejects the duplicate
+function g(é, ...e\u0301) {} // the two decoded names remain distinct
+```
+
+The first name in `g` contains one code point, U+00E9. The second
+contains U+0065 followed by U+0301. JavaScript compares the sequences
+after escape replacement without Unicode normalization.
+
+```sh
+scripts/ecma-import/translate.py --show IdentifierCodePoints
+scripts/ecma-import/translate.py --show 'IdentifierStart[1,0].IdentifierCodePoint'
+scripts/ecma-import/translate.py --uses StringValue
+```
+
+The [grammar](../../scripts/ecma-import/identifier_grammar.py)
+keeps lexical `::` separate from syntactic `:`. The
+[reader](../../scripts/ecma-import/identifier_model.py) translates
+12 blocks into 17 explicit cases. Six more delegate to a sole child.
+The second command shows one of the implicit calls. The backslash
+is a terminal. Only the escape contributes a code point.
+
+There are two different ways to refer to `IdentifierName` in these
+rules. [`IdentifierCodePoints`](https://tc39.es/ecma262/2026/#sec-identifiercodepoints)
+calls itself on the shorter prefix, then appends the last part.
+[`StringValue`](https://tc39.es/ecma262/2026/#sec-static-semantics-stringvalue)
+calls `IdentifierCodePoints` on the whole name and passes the result
+to `CodePointsToString`. Confusing those receivers can drop a character
+or introduce a nonterminating call.
+
+[`Identifiers::decoded`](../../examples/javascript/identifier_laws.hthr)
+proves that a linear traversal with a trailing list returns the same
+points. `literal_iff` says that two decoded strings agree exactly when
+replacing the escapes by literal characters gives identical trees.
+It assumes every contributed point is a Unicode scalar. `ambiguous`
+shows what would go wrong without that hypothesis. For every lead
+and trail surrogate, treating the halves as two separate characters
+would produce the same UTF-16 as the single supplementary character.
+The [examples](../../examples/javascript/identifier_examples.hthr)
+check U+10400, the two spellings of `a` and the accent example.
+
+[`Identifiers::one`](../../examples/javascript/identifier_binding.hthr)
+proves that `BoundNames` on a binding identifier is the singleton
+containing the decoded string, including the keyword cases.
+`collision` characterizes `function f(x, ...y) {}` for arbitrary
+spelling trees. Given scalar characters and results short enough
+to be Strings, the proposed checks change the answer in non-strict
+code exactly when the two code point sequences agree.
+
+The inputs are projections of parse trees. A literal supplies its
+matched code point. An escape supplies a bounded mathematical value
+for `Hex4Digits` or `CodePoint`. The caller is responsible for
+character classes, context-dependent identifier restrictions and
+the `SV` of a string literal used as an export name. The parameter
+comparison keeps direct, four-digit and braced spellings separate
+until the generated code has read them.
+
 ## Comparing parameter checks with engines
 
 ```sh
@@ -225,7 +284,7 @@ lists. For instance `(function (...[x]) {}).length` returned one.
 The same build returned zero for `(function (...x) {})` and for
 `(function (a = 0, ...[x]) {})`.
 
-Both Rust kernels and the Lean checker accepted 13,518 globals with
+Both Rust kernels and the Lean checker accepted 13,623 globals with
 no unfinished proofs. The bundle includes 3,884 predictions and
 776 distinct disagreements, counting the 230 extra syntax errors
 once and the 273 length differences under each rule. The five shells

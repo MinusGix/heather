@@ -5,7 +5,6 @@ Identifier spelling, Elision, Initializer and PropertyName are the
 leaves chosen here. The initializer is always a single literal.
 """
 from dataclasses import dataclass
-import json
 import re
 
 from bound_model import LAYOUT, apply, constructors
@@ -13,7 +12,9 @@ from bound_model import LAYOUT, apply, constructors
 
 CASES = {tag: (alt, tuple(fields.values())) for node in LAYOUT for alt, tag, fields in constructors(node)}
 LEAVES = {"Elision": ",", "Initializer": "= 0", "PropertyName": "key"}
-ESCAPES = {r"\u0061": "a", r"\u{61}": "a"}
+# This suite uses only single lower-case ASCII names. Preserve the
+# lexical alternative and the escape's mathematical value.
+SPELLING = re.compile(r"([a-z])|\\u([a-fA-F0-9]{4})|\\u\{([a-fA-F0-9]+)\}")
 
 
 @dataclass(frozen=True)
@@ -21,15 +22,26 @@ class Identifier:
     spelling: str
     node = "Identifier"
 
+    def parse(self):
+        m = SPELLING.fullmatch(self.spelling)
+        if m:
+            direct, four, braced = m.groups()
+            n = ord(direct) if direct else int(four or braced, 16)
+            if ord("a") <= n <= ord("z"):
+                return m.lastindex, n
+        raise ValueError("unsupported identifier spelling")
+
     def value(self):
-        if self.spelling in ESCAPES:
-            return ESCAPES[self.spelling]
-        if not re.fullmatch("[a-z]", self.spelling):
-            raise ValueError("unsupported identifier spelling")
-        return self.spelling
+        # Only proposes a duplicate flag. The proof uses the grammar.
+        return chr(self.parse()[1])
 
     def term(self):
-        return "JSString::ascii(" + json.dumps(self.value()) + ")"
+        kind, n = self.parse()
+        c = f"Identifiers::code({n})"
+        if kind == 1:
+            return f"Begin(Initial({c}))"
+        token = f"Four(CodeUnit::literal({n}))" if kind == 2 else f"Braced({c})"
+        return f"Begin(InitialEscape({token}))"
 
     def source(self):
         self.value()
@@ -53,6 +65,8 @@ class Tree:
         return CASES[self.tag][0].node
 
     def term(self):
+        if self.tag == "Id":
+            return f"Identifiers::name({self.children[0].term()})"
         return apply(self.tag, [x.term() for x in self.children])
 
     def source(self):

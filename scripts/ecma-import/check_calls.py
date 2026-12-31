@@ -30,6 +30,8 @@ import parameter_grammar
 import parameter_model
 import bound_grammar
 import bound_model
+import identifier_grammar
+import identifier_model
 import strict_schema
 import strict_model
 import proxy_model
@@ -54,7 +56,7 @@ from source import VIEW_METHODS
 import predicate_model
 import unicode_steps as utf
 from call_sites import VAR, calls
-from contracts import TYPES
+from contracts import TYPES, node_type
 from source import (ARRAY_AT, BIGINT, BITWISE_LOOP, WIDTH_HEADERS, NUMBER_WIDTH_HEADERS, ROUNDING_HEADERS, RAW_HEADERS, BUFFER_HEADERS, VIEW_HEADERS, VIEW_ACCESSORS, MATH_BUILTINS, PREDICATE_HEADERS, UNBOX_BUILTINS, CONSTRUCTOR_HEADERS, PRIMITIVES, COLLECTION_BUILTINS, INDEX_BUILTINS, STRING_BUILTINS, FUNCTION_METHODS,
                     FORMAT, FORMAT_METHOD, INTERNAL_RECEIVERS, numbered)
 
@@ -62,13 +64,13 @@ from source import (ARRAY_AT, BIGINT, BITWISE_LOOP, WIDTH_HEADERS, NUMBER_WIDTH_
 # when reasoning about the successful edge of either test.
 OBJECTS = {"PlainObject", "Array", "DataView", "TypedArray", "ArrayBuffer", "PlainFunction", "NonCallableProxy", "CallableProxy"}
 LANGUAGE = {"Undefined", "Null", "Boolean", "String", "Symbol", "Number", "BigInt"} | OBJECTS
-NODES = set(parameter_model.NODES) | set(strict_schema.SHAPES) | set(bound_grammar.SHAPES) | {
-    "Identifier",
-    "AssignmentExpression", "Initializer", "Expression", "IdentifierName", "BitwiseORExpression",
+NODES = set(parameter_model.NODES) | set(strict_schema.SHAPES) | set(bound_grammar.SHAPES)
+NODES |= set(identifier_grammar.SHAPES) | {node_type(n) for n in identifier_model.LEAVES} | {
+    "AssignmentExpression", "Initializer", "Expression", "BitwiseORExpression",
     "CoalesceExpressionHead", "EqualityExpression", "LeftHandSideExpression", "LogicalANDExpression",
     "LogicalORExpression", "RelationalExpression", "ShortCircuitExpression", "UnaryExpression",
     "SuperProperty", "AssignmentPattern", "StringNumericLiteral", "StringIntegerLiteral",
-    "PrivateIdentifier", "ShiftExpression", "MemberExpression", "CallExpression",
+    "ShiftExpression", "MemberExpression", "CallExpression",
 }
 MEMBERS = {
     "ReadOrder": {"SeqCst", "Unordered"},
@@ -245,10 +247,10 @@ def infer(expr, variables, catalog):
         receiver, result = slot_type(infer(m[1], variables, catalog), m[2])
         argument(m[1], receiver, variables, catalog)
         return result
-    if m := re.fullmatch(r"(?:(?:the (?:first|second)|this) )?\|([A-Za-z]+)\|", expr):
-        if m[1] not in NODES:
+    if m := re.fullmatch(r"(?:(?:the (?:first|second|derived)|this) )?\|([A-Za-z][A-Za-z0-9]*)\|", expr):
+        if node_type(m[1]) not in NODES:
             raise ValueError(f"unknown parse node {m[1]}")
-        return m[1]
+        return node_type(m[1])
     if re.fullmatch(r'\*"[^"]*"\*', expr):
         return "String"
     if expr.isdecimal() and 2 <= int(expr) <= 36:
@@ -279,11 +281,11 @@ def infer(expr, variables, catalog):
     if sites := calls(expr):
         site = sites[0]
         if (expr[:site.start] in ("", "? ", "! ", "the ", '? <emu-meta effects="user-code">', "? " + NO_USER_CODE)
-                and expr[site.end:] in ("", "</emu-meta>") and site.name in catalog):
+                and expr[site.end:] in ("", "</emu-meta>") and site.interface in catalog):
             if site.name == "ParseText" and len(site.args) == 2 and site.args[1] in (
                     "|StringIntegerLiteral|", "|StringNumericLiteral|"):
                 return site.args[1].strip("|") + "|SyntaxErrors"
-            return catalog[site.name].result
+            return catalog[site.interface].result
     raise ValueError(f"no interface type for {expr!r}")
 
 
@@ -309,14 +311,14 @@ def initial(rule, catalog):
 
 
 def check_site(rule, site, variables, catalog):
-    decl = catalog.get(site.name)
+    decl = catalog.get(site.interface)
     if not decl or site.kind != decl.kind or bool(site.base) != bool(decl.receiver):
         raise ValueError(f"unknown {site.kind} {site.name}")
     if not decl.required <= len(site.args) <= len(decl.inputs):
         raise ValueError(f"{site.name} expects {decl.required}..{len(decl.inputs)} arguments, got {len(site.args)}")
     if decl.completion != bool(site.marker):
         raise ValueError(f"wrong completion marker for {site.name}")
-    data = {"name": site.name, "kind": site.kind, "marker": site.marker, "result": decl.result}
+    data = {"name": site.interface, "kind": site.kind, "marker": site.marker, "result": decl.result}
     normal = NORMAL.get((rule.name, site.name))
     if rule.name == "CanonicalNumericIndexString":
         # KeyReader has followed the reaching definition of the Number.
@@ -936,6 +938,8 @@ def check_rule(rule, catalog):
     if strict_model.selected(rule):
         strict_model.definition(rule)
         return check_typed(rule, catalog, {})
+    if rule.clause in identifier_grammar.METHOD:
+        return check_typed(rule, catalog, {}, identifier_model.read(rule)[1])
     if rule.clause == bound_grammar.CLAUSE:
         return check_typed(rule, catalog, {}, bound_model.read(rule)[1])
     if rule.clause in parameter_grammar.METHOD:

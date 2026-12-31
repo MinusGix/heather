@@ -1,0 +1,87 @@
+// Compose the identifier SDOs with BoundNames. This layer starts at
+// a parse tree. It does not decide the admissibility of a keyword.
+import self::bound_independent;
+import self::identifier_laws;
+
+namespace Identifiers {
+    fn bound(x: BindingIdentifier, fits: ∥binding(x).len() < 2 ^ 53∥ := by decide) → Names::BindingIdentifier {
+        match x {
+            YieldBinding => YieldId,
+            AwaitBinding => AwaitId,
+            BindId(AsIdentifier(_)) => Id(JSString::units(binding(x), fits)),
+        }
+    }
+
+    theorem one(x: BindingIdentifier, fits: ∥binding(x).len() < 2 ^ 53∥):
+        Names::identifier(bound(x, fits)) = [JSString::units(binding(x), fits)]
+    {
+        match x {
+            BindId(AsIdentifier(_)) => Refl(),
+            _ => Refl(),
+        }
+    }
+
+    fn name(a: IdentifierName, fits: ∥units(a).len() < 2 ^ 53∥ := by decide) → Names::BindingIdentifier {
+        bound(BindId(AsIdentifier(a)), fits)
+    }
+
+    theorem twice(x, y: JSString): Dup([x, y]) ↔ x = y {
+        ⟨
+            λ d => match d {
+                Inl(Inl(e)) => e,
+                Inl(Inr(bad)) => false_elim(bad),
+                Inr(Inl(bad)) => false_elim(bad),
+                Inr(Inr(bad)) => false_elim(bad),
+            },
+            λ e => Inl(Inl(e)),
+        ⟩
+    }
+
+    fn rest(x, y: Names::BindingIdentifier) → Parsed::Head {
+        let first := Names::FormalParameterList::OneFormal(Parsed::named(x));
+        FnHead(Ordinary, FormalsRest(first, FinalParameter(RestName(y))), [])
+    }
+
+    // In a non-strict function f(x, ...y) {}, the proposed checks
+    // change the answer exactly when x and y spell the same name.
+    theorem collision(
+        a, b: IdentifierName, fa: ∥units(a).len() < 2 ^ 53∥, fb: ∥units(b).len() < 2 ^ 53∥,
+        sa: points(a).all(UTF16::scalar), sb: points(b).all(UTF16::scalar),
+    ):
+        Parsed::current(rest(name(a, fa), name(b, fb)), GlobalCode([])) = false
+                ∧ Parsed::amended(rest(name(a, fa), name(b, fb)), GlobalCode([]))
+            ↔ points(a) = points(b)
+    {
+        rw(Parsed::changes);
+        have iff := value_iff(a, b, fa, fb, sa, sb);
+        have pair := twice(value(a, fa), value(b, fb));
+        ⟨λ h => iff.mp(pair.mp(h.right.right.right)),
+            λ h => ⟨Refl(), Refl(), Refl(), pair.mpr(iff.mpr(h))⟩⟩
+    }
+
+    fn as_reference(x: BindingIdentifier) → IdentifierReference {
+        match x {
+            BindId(id) => RefId(id),
+            YieldBinding => YieldRef,
+            AwaitBinding => AwaitRef,
+        }
+    }
+
+    fn as_label(x: BindingIdentifier) → LabelIdentifier {
+        match x {
+            BindId(id) => LabelId(id),
+            YieldBinding => YieldLabel,
+            AwaitBinding => AwaitLabel,
+        }
+    }
+
+    theorem shared(x: BindingIdentifier): reference(as_reference(x)) = binding(x) ∧ label(as_label(x)) = binding(x) {
+        match x {
+            _ => ⟨Refl(), Refl()⟩,
+        }
+    }
+
+    theorem exported(a: IdentifierName): export_name(ExportId(a)) = units(a) { Refl() }
+
+    theorem hash(a: IdentifierName): private_name(Hash(a)) = [CodeUnit::literal(35), ..units(a)] { Refl() }
+}

@@ -64,6 +64,9 @@ import parameter_model
 import bound_grammar
 import bound_model
 import bound_tree
+import identifier_grammar
+import identifier_model
+import identifier_tree
 import bound_draft
 import parameter_tree
 import strict_schema
@@ -487,12 +490,13 @@ class Import(unittest.TestCase):
                                         DESCRIPTOR_SOURCE, DEFINE_SOURCE, PUBLIC_DEFINE, PUBLIC_LOOKUP, BATCH, ALL_DESCRIPTORS, KEY_ORDER,
                                         ARRAY_OPERATIONS, KEY_ARRAYS, ARRAY_LIKE, PROXY_OWN, ENUMERATION, FUNCTION_PROPERTIES,
                                         parameter_model.RULES, parameter_model.OUTPUT, bound_model.RULES, bound_model.OUTPUT,
+                                        identifier_model.RULES, identifier_model.OUTPUT,
                                         strict_model.MODE, strict_model.RULES, strict_model.OUTPUT, asi_model.OUTPUT, early_model.OUTPUT,
                                         BIGINT_TEXT, UNBOX})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 404)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 416)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -530,6 +534,9 @@ class Import(unittest.TestCase):
                 elif output == LOOSE_OPERATIONS:
                     self.assertIn("fn Calls::loose", view)
                     self.assertNotIn("traversal.hthr:", view)
+                elif output == identifier_model.RULES:
+                    self.assertIn("fn Identifiers::", view)
+                    self.assertNotIn("traversal.hthr:", view)
                 elif output == bound_model.RULES:
                     self.assertIn("fn Names::", view)
                     self.assertNotIn("traversal.hthr:", view)
@@ -555,8 +562,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (417, 2171))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (405, 2115, 98))
+        self.assertEqual((full["blocks"], full["steps"]), (429, 2187))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (417, 2131, 98))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -1736,6 +1743,119 @@ class SourceMap(unittest.TestCase):
         sites = [c["name"] for r in self.index["rules"] if r["name"] in selected
                  for step in r["steps"] for c in step["calls"]]
         self.assertEqual(sites, [strict_schema.BODY, strict_schema.BODY])
+
+    def test_identifier_dispatch_has_both_sorts_of_production(self):
+        g = identifier_grammar
+        rules = [r for r in self.rules if r.clause in g.METHOD]
+        rows = self.index["identifiers"]["rows"]
+        sites = [site for row in rows for site in row["methods"].values()]
+        self.assertEqual((len(rows), len(sites), len(g.EXPLICIT), len(rules)), (21, 23, 17, 12))
+        self.assertEqual(len({s["target"] for s in sites}), 23)
+        self.assertEqual({s["rule"] for s in sites if "rule" in s}, {r.name for r in rules})
+        show = lambda n: explain(n, self.rules, CORRECTIONS, self.generated)
+        for op, count, implicit in ((g.POINT, 4, 2), (g.POINTS, 2, 0), (g.STRING, 6, 4)):
+            self.assertEqual(show(op).count("identifier_rules.hthr:"), count)
+            self.assertEqual(source_map.uses(self.index, op).count("implicit " + op), implicit)
+        self.assertEqual(show("IdentifierName[0,0].StringValue"), show("IdentifierName[1,0].StringValue"))
+        self.assertEqual(show("LabelIdentifier[1,0].StringValue"), show("BindingIdentifier[1,0].StringValue"))
+        self.assertIn("IdentifierPart ::", show("IdentifierPart[1,0].IdentifierCodePoint"))
+        self.assertIn("Implicit delegation to |UnicodeEscapeSequence|", show("IdentifierStart[1,0].IdentifierCodePoint"))
+        self.assertIn("ModuleExportName : IdentifierName", show("ModuleExportName[0,0].StringValue"))
+        self.assertIn("IdentifierCodePoints of the derived |IdentifierName|", source_map.uses(self.index, g.POINTS))
+        self.assertEqual(self.index["identifiers"]["origins"], json.loads(self.declarations)["identifier_grammar"])
+        for row in rows:
+            node = row["node"]
+            self.assertEqual(row["lhs"], node + (" ::" if node in g.LEXICAL else " :"))
+            self.assertEqual(unescape(SNAPSHOT.splitlines()[row["line"] - 1].strip()), g.SHAPES[node][row["index"]])
+        for malformed in (rules[:-1], rules + rules[:1]):
+            with self.assertRaises(ValueError):
+                identifier_model.dispatch(malformed)
+        for old, new in (("IdentifierName ::", "IdentifierName :"), ("[~Yield] `yield`", "`yield`"),
+                         ("IdentifierName IdentifierPart", "IdentifierStart IdentifierPart"),
+                         ("`u` Hex4Digits", "`U` Hex4Digits"), ("0x10FFFF]", "0x100000]"),
+                         ("but not ReservedWord", "but not Identifier"), ("ID_Continue", "ID_Start")):
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                g.source(SNAPSHOT.replace(old, new))
+        for bad in ("IdentifierName ::", "IdentifierName ::\nIdentifier :", "IdentifierName :: X\nIdentifier :"):
+            with self.assertRaises(ValueError):
+                g.normalize(bad)
+        # An extra label among the three grouped keyword cases must not
+        # disappear when their RHS is the same.
+        old = "LabelIdentifier : `await`"
+        mutated = SNAPSHOT.replace(old, old + "\n        " + old)
+        with self.assertRaises(ValueError):
+            read_algorithms(mutated)
+
+    def test_identifier_steps_bind_the_prefix_and_current_tree_separately(self):
+        grow = self.named["IdentifierName[1,0].IdentifierCodePoints"]
+        encode = self.named["IdentifierName[0,0].StringValue"]
+        private = self.named["PrivateIdentifier[0,0].StringValue"]
+        four = self.named["UnicodeEscapeSequence[0,0].IdentifierCodePoint"]
+        self.assertEqual(identifier_model.read(grow)[0].deps,
+                         (("IdentifierName", "IdentifierCodePoints"), ("IdentifierPart", "IdentifierCodePoint")))
+        self.assertEqual(identifier_model.read(encode)[1], {1: {"_idTextUnescaped_": "List<CodePoint>"}})
+        for rule, old, new in (
+            (grow, "the derived ", ""), (grow, "Let _cp_", "Let _cps_"),
+            (grow, "of |IdentifierPart|", "of the derived |IdentifierPart|"),
+            (grow, "of |IdentifierPart|", "of |IdentifierStart|"),
+            (grow, "« _cp_ »", "« _cps_ »"), (grow, "_cps_ and", "_lost_ and"),
+            (encode, "of |IdentifierName|", "of the derived |IdentifierName|"),
+            (encode, "CodePointsToString(", "StringToCodePoints("),
+            (encode, "(_idTextUnescaped_)", "(_other_)"),
+            (private, "(NUMBER SIGN)", "(SPACE)"), (private, "StringValue", "SV"),
+            (four, "Hex4Digits", "CodePoint"), (four, "MV", "SV"),
+        ):
+            changed = replace(rule, steps=tuple(line.replace(old, new) for line in rule.steps))
+            with self.subTest(rule=rule.name, old=old, new=new), self.assertRaises(ValueError):
+                check_rule(changed, self.interfaces)
+        renamed = replace(grow, steps=tuple(s.replace("_cps_", "_prefix_") for s in grow.steps))
+        self.assertEqual(emit(renamed), emit(grow))
+
+    def test_math_value_interfaces_are_distinguished_by_their_receivers(self):
+        for name, node in (("MV", "StringIntegerLiteral"), ("MV[CodePoint]", "CodePointNode"),
+                           ("MV[Hex4Digits]", "Hex4Digits")):
+            decl = self.interfaces[name]
+            self.assertEqual((decl.receiver, decl.result), (node, "MathematicalValue"))
+            self.assertIn(decl.clause, source_map.uses(self.index, name))
+        from check_calls import argument
+        with self.assertRaises(ValueError):
+            argument("_cp_", "Node", {"_cp_": "CodePoint"}, self.interfaces)
+        with self.assertRaises(ValueError):
+            argument("|CodePoint|", "CodePoint", {}, self.interfaces)
+        self.assertNotIn("MV of |Hex4Digits|", source_map.uses(self.index, "MV"))
+        self.assertIn("MV of |Hex4Digits|", source_map.uses(self.index, "MV[Hex4Digits]"))
+        with self.assertRaises(ValueError):
+            contracts.contract("MV[CodePoint]", "syntax", self.interfaces["MV[Hex4Digits]"].clause,
+                               "Static Semantics: MV")
+
+    def test_identifier_json_requires_the_exact_escape_and_unparsed_step(self):
+        name = "UnicodeEscapeSequence[0,0].IdentifierCodePoint"
+        rule = self.named[name]
+        g = identifier_grammar
+        alt, = g.GROUPS[g.POINT][rule.production]
+        head = {"target": {"Target": {"lhsName": alt.node, "idx": 0, "subIdx": 0}},
+                "methodName": g.POINT, "isStatic": True, "withParams": [], "retTy": "a code point"}
+        found = {}
+        identifier_tree.collect(found, name, {"SyntaxDirectedOperationHead": head}, {})
+        for bad in (head, dict(head, retTy="a code unit"), dict(head, isStatic=False)):
+            with self.assertRaises(ValueError):
+                identifier_tree.collect(found if bad == head else {}, name, {"SyntaxDirectedOperationHead": bad}, {})
+        sentence = rule.steps[0][3:]
+
+        def parsed(text):
+            step = {"YetStep": {"expr": {"YetExpression": {"str": text, "block": None}}}}
+            subs = [{"SubStep": {"directive": None, "step": step}}]
+            return {"body": {"BlockStep": {"block": {"StepBlock": {"steps": subs}}}}}
+
+        self.assertIn("UTF16::point", identifier_tree.witness(rule, alt, parsed(sentence), [sentence]))
+        self.assertEqual(identifier_tree.structured_part(rule, [sentence]).steps, ())
+        with self.assertRaises(ValueError):
+            identifier_tree.structured_part(rule, ["MV"])
+        with self.assertRaises(ValueError):
+            identifier_tree.witness(rule, alt, parsed(sentence), [])
+        wrong = sentence.replace("Hex4Digits", "CodePoint")
+        with self.assertRaises(ValueError):
+            identifier_tree.witness(rule, alt, parsed(wrong), [wrong])
 
     def test_bound_names_dispatch_and_optional_children(self):
         g = bound_grammar
@@ -3991,7 +4111,7 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 404, "steps": 2115, "tests": 704, "assertions": 98, "calls": 824,
+            "rules": 416, "steps": 2131, "tests": 704, "assertions": 98, "calls": 834,
             "propagate": 416, "normal": 43, "refinements": 121, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
@@ -4059,7 +4179,7 @@ class SourceMap(unittest.TestCase):
 
     def test_interfaces_and_pins(self):
         data = json.loads(self.declarations)
-        self.assertEqual(len(data["interfaces"]), 35)
+        self.assertEqual(len(data["interfaces"]), 40)
         names = self.interfaces["BoundNames"]
         self.assertEqual((names.kind, names.receiver, names.inputs, names.result, names.completion),
                          ("syntax", "Node", (), "List<String>", False))
@@ -5296,7 +5416,13 @@ class ParameterTests(unittest.TestCase):
         inherited = p.Context("expression", strict=True)
         local = p.Context("expression", body="directive")
         self.assertIn(r"\u0061", sloppy.script(plain))
-        self.assertEqual(plain.term().count('Id(JSString::ascii("a"))'), 2)
+        self.assertEqual(plain.term().count("Identifiers::name("), 2)
+        self.assertIn("Initial(Identifiers::code(97))", plain.term())
+        self.assertIn("InitialEscape(Four(CodeUnit::literal(97)))", plain.term())
+        self.assertIn("InitialEscape(Braced(Identifiers::code(122)))", t.identifier(r"\u{0007A}").term())
+        for text in (r"\u007", r"\u{}", r"\u{110000}", r"\u00ZZ", "a;b", r"\u003b"):
+            with self.assertRaises(ValueError):
+                t.identifier(text).term()
         for edition in p.EDITIONS:
             self.assertEqual(p.proposal(p.Case(sloppy, plain), edition), ok)
             for ctx in (inherited, local, p.Context("object"), p.Context("arrow"), p.Context("async-arrow")):
@@ -5336,7 +5462,7 @@ class ParameterTests(unittest.TestCase):
             self.assertEqual(run.returncode, 0, run.stdout)
             source = path.read_text()
             for old, new in (("Context::mk(false, true, true)", "Context::mk(false, false, true)"),
-                             ("Id(JSString::ascii(\"a\"))", "Id(JSString::ascii(\"b\"))"),
+                             ("Initial(Identifiers::code(97))", "Initial(Identifiers::code(98))"),
                              ("Length(1, false, false, true)", "Length(1, false, true, true)")):
                 self.assertIn(old, source)
                 path.write_text(source.replace(old, new, 1))
@@ -8412,6 +8538,14 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_identifier_values_need_order_scalar_encoding_and_the_keyword_spelling(self):
+        self.reject_mutation(identifier_model.RULES, "x0 ++ [x1]", "[x1, ..x0]", "identifier_laws.hthr")
+        self.reject_mutation(identifier_model.RULES, "UTF16::encode_all(x0)", "[]", "identifier_laws.hthr")
+        self.reject_mutation(identifier_model.RULES, 'JSString::ascii("yield")', 'JSString::ascii("await")',
+                             "identifier_binding.hthr")
+        self.reject_mutation(identifier_model.OUTPUT, "InitialEscape(a0) => escape(a0)",
+                             "InitialEscape(_) => UTF16::replacement", "identifier_laws.hthr")
 
     def test_bound_names_need_binding_order_and_exactly_one_default(self):
         for left, right in (("properties", "binding_property"), ("elements", "elided"),

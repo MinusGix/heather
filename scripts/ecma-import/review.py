@@ -45,6 +45,8 @@ import parameter_grammar
 import parameter_model
 import bound_grammar
 import bound_model
+import identifier_grammar
+import identifier_model
 import bound_draft
 import strict_model
 import asi_model
@@ -304,6 +306,7 @@ import enumeration;
 import function_initial;
 import parameter_lists;
 import bound_names;
+import identifiers;
 import directives;
 import array_like;
 import proxy_keys;
@@ -436,6 +439,9 @@ import references;"""]
         raise ValueError("changed strictness body dispatch")
     # The lemmas compare branches on arbitrary child results. They
     # compose only if both folds pass the same results in the same order.
+    names = identifier_model.dispatch([r for r in rules if r.clause in identifier_grammar.METHOD])
+    if not identifier_model.OUTPUT.read_text(encoding="utf-8").endswith("\n" + names + "\n"):
+        raise ValueError("different identifier dispatch or child arguments")
     bindings = bound_model.dispatch([r for r in rules if r.clause == bound_grammar.CLAUSE])
     if not bound_model.OUTPUT.read_text(encoding="utf-8").endswith("\n" + bindings + "\n"):
         raise ValueError("different BoundNames dispatch or child arguments")

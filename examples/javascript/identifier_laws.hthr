@@ -1,0 +1,182 @@
+// The SDO uses a left-recursive parse tree and appends a singleton at
+// every step. Read the characters in one pass with a trailing list.
+import self::identifiers;
+import self::scalars;
+
+namespace Identifiers {
+    fn code(n: ℕ, ok: ∥n < 0x110000∥ := by decide) → JSCodePoint { Restricted::mk(n, ok) }
+
+    fn read(tree: IdentifierName) → List<JSCodePoint> → List<JSCodePoint> {
+        match tree {
+            Begin(c) => λ tail => [start(c), ..tail],
+            Extend(_, c) with (prefix) => λ tail => prefix([part(c), ..tail]),
+        }
+    }
+
+    theorem append(tree: IdentifierName): ∀ tail: List<JSCodePoint>, read(tree, tail) = points(tree) ++ tail {
+        match tree {
+            Begin(_) => λ _ => Refl(),
+            Extend(t, c) with (ih) => λ tail => { rw(points, points_1, append_assoc); ih([part(c), ..tail]) },
+        }
+    }
+
+    theorem decoded(tree: IdentifierName): read(tree, []) = points(tree) { rw(append, append_nil); Refl() }
+
+    fn literal(tree: IdentifierName) → IdentifierName {
+        match tree {
+            Begin(c) => Begin(Initial(start(c))),
+            Extend(_, c) with (prefix) => Extend(prefix, Continuation(part(c))),
+        }
+    }
+
+    theorem erase(tree: IdentifierName): points(literal(tree)) = points(tree) {
+        match tree {
+            Begin(_) => Refl(),
+            Extend(t, c) with (ih) => { rw(literal, points, ih); Refl() },
+        }
+    }
+
+    fn value(tree: IdentifierName, fits: ∥units(tree).len() < 2 ^ 53∥ := by decide) → JSString {
+        JSString::units(units(tree), fits)
+    }
+
+    theorem erase_value(tree: IdentifierName): units(literal(tree)) = units(tree) {
+        cong_fn(units_0, erase(tree))
+    }
+
+    theorem same_iff(
+        a, b: IdentifierName,
+        sa: points(a).all(UTF16::scalar), sb: points(b).all(UTF16::scalar),
+    ): units(a) = units(b) ↔ points(a) = points(b) {
+        ⟨
+            λ eq => {
+                have left := UTF16::reverse(points(a), sa).left;
+                have right := UTF16::reverse(points(b), sb).left;
+                have equal := cong_fn(UTF16::points, eq);
+                rw(-left, -right);
+                equal
+            },
+            λ eq => cong_fn(units_0, eq),
+        ⟩
+    }
+
+    theorem value_iff(
+        a, b: IdentifierName, fa: ∥units(a).len() < 2 ^ 53∥, fb: ∥units(b).len() < 2 ^ 53∥,
+        sa: points(a).all(UTF16::scalar), sb: points(b).all(UTF16::scalar),
+    ): value(a, fa) = value(b, fb) ↔ points(a) = points(b) {
+        have law := same_iff(a, b, sa, sb);
+        ⟨λ eq => law.mp(cong_fn(λ (s: JSString) => s.value, eq)), λ eq => project_inj(_, _, _, law.mpr(eq))⟩
+    }
+
+    theorem private_iff(
+        a, b: IdentifierName,
+        sa: points(a).all(UTF16::scalar), sb: points(b).all(UTF16::scalar),
+    ): private_name(Hash(a)) = private_name(Hash(b)) ↔ points(a) = points(b) {
+        have law := same_iff(a, b, sa, sb);
+        ⟨λ eq => law.mp(cons_inj(eq).snd), λ eq => cong_fn(private_name_0, law.mpr(eq))⟩
+    }
+
+    // Literal and escape paths are independent of the spelling of the
+    // prefix. No normalization takes place when appending another part.
+    theorem extend_iff(a, b: IdentifierName, x, y: IdentifierPart):
+        points(Extend(a, x)) = points(Extend(b, y)) ↔ points(a) = points(b) ∧ part(x) = part(y)
+    {
+        rw(points, points_1);
+        ⟨
+            λ eq => {
+                have flipped := cong_fn(List::rev, eq);
+                rw(rev_append, rev_append) in flipped;
+                have parts := cons_inj(flipped);
+                have prefix := cong_fn(List::rev, parts.snd);
+                rw(rev_involutive, rev_involutive) in prefix;
+                ⟨prefix, parts.fst⟩
+            },
+            λ pair => { rw(pair.left, pair.right); Refl() },
+        ⟩
+    }
+
+    theorem nonempty(a: IdentifierName): points(a).rev() ≠ [] {
+        match a {
+            Begin(_) => λ e => cons_ne_nil(e),
+            Extend(t, c) => { rw(points, points_1, rev_append); λ e => cons_ne_nil(e) },
+        }
+    }
+
+    priv theorem longer(
+        t: IdentifierName, x: IdentifierStart, y: IdentifierPart,
+    ): points(Begin(x)) ≠ points(Extend(t, y)) {
+        rw(points, points_0, points_1);
+        λ eq => {
+            have flipped := cong_fn(List::rev, eq);
+            rw(rev_append) in flipped;
+            nonempty(t)(cons_inj(flipped).snd.symm)
+        }
+    }
+
+    theorem unique(a: IdentifierName): ∀ b: IdentifierName, points(a) = points(b) → literal(a) = literal(b) {
+        match a {
+            Begin(x) => λ b => match b {
+                Begin(y) => λ e => {
+                    have same: start(x) = start(y) := cons_inj(e).fst;
+                    rw(literal, same);
+                    Refl()
+                },
+                Extend(t, y) => λ e => false_elim(longer(t, x, y, e)),
+            },
+            Extend(t, x) with (ih) => λ b => match b {
+                Begin(y) => λ e => false_elim(longer(t, y, x, e.symm)),
+                Extend(u, y) => λ e => {
+                    have same := extend_iff(t, u, x, y).mp(e);
+                    rw(literal, ih(u, same.left), same.right);
+                    Refl()
+                },
+            },
+        }
+    }
+
+    theorem literal_iff(
+        a, b: IdentifierName,
+        sa: points(a).all(UTF16::scalar), sb: points(b).all(UTF16::scalar),
+    ): units(a) = units(b) ↔ literal(a) = literal(b) {
+        have law := same_iff(a, b, sa, sb);
+        ⟨λ e => unique(a, b, law.mp(e)), λ e => {
+            have same := cong_fn(units, e);
+            rw(erase_value, erase_value) in same;
+            same
+        }⟩
+    }
+
+    // Without the scalar condition a pair of surrogate escapes could
+    // coincide with a single braced escape. Neither half on its own is
+    // an admissible identifier character.
+    fn split(x, y: CodeUnit) → IdentifierName {
+        Extend(Begin(InitialEscape(Four(x))), PartEscape(Four(y)))
+    }
+
+    fn single(c: JSCodePoint) → IdentifierName { Begin(InitialEscape(Braced(c))) }
+
+    theorem ambiguous(x, y: CodeUnit, hi: UTF16::lead(x), lo: UTF16::trail(y)):
+        units(split(x, y)) = units(single(UTF16::pair(x, y, hi, lo)))
+            ∧ points(split(x, y)) ≠ points(single(UTF16::pair(x, y, hi, lo)))
+    {
+        have first: UTF16::encode_all([UTF16::point(x), UTF16::point(y)]) = [x, y] := {
+            rw(UTF16::encode_all, UTF16::encode_point, UTF16::encode_point);
+            Refl()
+        };
+        have second: UTF16::encode_all([UTF16::pair(x, y, hi, lo)]) = [x, y] := {
+            rw(UTF16::encode_all, UTF16::encode_pair);
+            Refl()
+        };
+        ⟨first.trans(second.symm), λ e => cons_ne_nil(cons_inj(e).snd)⟩
+    }
+
+    theorem split_invalid(x, y: CodeUnit, lead: UTF16::lead(x)): points(split(x, y)).all(UTF16::scalar) = false {
+        have forbidden: ¬UTF16::scalar(UTF16::point(x)) := λ ok => {
+            have no := UTF16::of_point(x).mp(ok);
+            have yes: UTF16::surrogate(x) := { rw(UTF16::surrogate, lead); Refl() };
+            no(yes)
+        };
+        have invalid: [UTF16::point(x), UTF16::point(y)].all(UTF16::scalar) = false := by ground;
+        invalid
+    }
+}

@@ -162,7 +162,10 @@
     "sec-isstrict": 16363,
     "sec-line-terminators": 16542,
     "sec-comments": 16627,
+    "sec-identifiercodepoints": 16768,
+    "sec-identifiercodepoint": 16785,
     "sec-rules-of-automatic-semicolon-insertion": 17905,
+    "sec-static-semantics-stringvalue": 18250,
     "sec-property-accessors-runtime-semantics-evaluation": 19287,
     "sec-evaluate-property-access-with-expression-key": 19334,
     "sec-evaluate-property-access-with-identifier-key": 19352,
@@ -632,6 +635,86 @@
       29289,
       29290,
       29291
+    ]
+  },
+  "identifier_grammar": {
+    "PrivateIdentifier": [
+      16704,
+      16705
+    ],
+    "IdentifierName": [
+      16707,
+      16708,
+      16709
+    ],
+    "IdentifierStart": [
+      16711,
+      16712,
+      16713
+    ],
+    "IdentifierPart": [
+      16715,
+      16716,
+      16717
+    ],
+    "IdentifierStartChar": [
+      16719,
+      16720,
+      16721,
+      16722
+    ],
+    "IdentifierPartChar": [
+      16724,
+      16725,
+      16726
+    ],
+    "UnicodeIDStart": [
+      16733,
+      16734
+    ],
+    "UnicodeIDContinue": [
+      16736,
+      16737
+    ],
+    "UnicodeEscapeSequence": [
+      17296,
+      17297,
+      17298
+    ],
+    "Hex4Digits": [
+      17300,
+      17301
+    ],
+    "CodePoint": [
+      17731,
+      17732
+    ],
+    "IdentifierReference": [
+      18143,
+      18144,
+      18145,
+      18146
+    ],
+    "BindingIdentifier": [
+      18148,
+      18149,
+      18150,
+      18151
+    ],
+    "LabelIdentifier": [
+      18153,
+      18154,
+      18155,
+      18156
+    ],
+    "Identifier": [
+      18158,
+      18159
+    ],
+    "ModuleExportName": [
+      26293,
+      26294,
+      26295
     ]
   },
   "strictness": {
@@ -1344,6 +1427,36 @@
       "kind": "operation",
       "line": 16273,
       "header": "ParseText ( _sourceText_: a String or a sequence of Unicode code points, _goalSymbol_: a nonterminal in one of the ECMAScript grammars, ): a Parse Node or a non-empty List of *SyntaxError* objects"
+    },
+    "IdentifierCodePoints": {
+      "clause": "sec-identifiercodepoints",
+      "kind": "syntax",
+      "line": 16769,
+      "header": "IdentifierCodePoints ( ): a List of code points"
+    },
+    "IdentifierCodePoint": {
+      "clause": "sec-identifiercodepoint",
+      "kind": "syntax",
+      "line": 16786,
+      "header": "IdentifierCodePoint ( ): a code point"
+    },
+    "MV[CodePoint]": {
+      "clause": "sec-static-semantics-mv",
+      "kind": "syntax",
+      "line": 17055,
+      "header": "Static Semantics: MV"
+    },
+    "SV": {
+      "clause": "sec-static-semantics-sv",
+      "kind": "syntax",
+      "line": 17328,
+      "header": "SV ( ): a String"
+    },
+    "MV[Hex4Digits]": {
+      "clause": "sec-string-literals-static-semantics-mv",
+      "kind": "syntax",
+      "line": 17554,
+      "header": "Static Semantics: MV"
     },
     "StringValue": {
       "clause": "sec-static-semantics-stringvalue",

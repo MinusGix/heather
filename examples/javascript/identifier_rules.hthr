@@ -1,0 +1,51 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::encoding;
+
+// ECMA-262 #sec-identifiercodepoint
+// IdentifierStart :: IdentifierStartChar
+fn Identifiers::start_0(x0: JSCodePoint) → JSCodePoint { x0 }
+
+// ECMA-262 #sec-identifiercodepoint
+// IdentifierPart :: IdentifierPartChar
+fn Identifiers::part_0(x0: JSCodePoint) → JSCodePoint { x0 }
+
+// ECMA-262 #sec-identifiercodepoint
+// UnicodeEscapeSequence :: `u` Hex4Digits
+fn Identifiers::escape_0(x0: CodeUnit) → JSCodePoint { UTF16::point(x0) }
+
+// ECMA-262 #sec-identifiercodepoint
+// UnicodeEscapeSequence :: `u{` CodePoint `}`
+fn Identifiers::escape_1(x0: JSCodePoint) → JSCodePoint { x0 }
+
+// ECMA-262 #sec-identifiercodepoints
+// IdentifierName :: IdentifierStart
+fn Identifiers::points_0(x0: JSCodePoint) → List<JSCodePoint> { [x0] }
+
+// ECMA-262 #sec-identifiercodepoints
+// IdentifierName :: IdentifierName IdentifierPart
+fn Identifiers::points_1(x0: List<JSCodePoint>, x1: JSCodePoint) → List<JSCodePoint> { x0 ++ [x1] }
+
+// ECMA-262 #sec-static-semantics-stringvalue
+// IdentifierName :: IdentifierStart / IdentifierName :: IdentifierName IdentifierPart
+fn Identifiers::units_0(x0: List<JSCodePoint>) → List<CodeUnit> { UTF16::encode_all(x0) }
+
+// ECMA-262 #sec-static-semantics-stringvalue
+// IdentifierReference : `yield` / BindingIdentifier : `yield` / LabelIdentifier : `yield`
+fn Identifiers::reference_1 → List<CodeUnit> { JSString::ascii("yield").value }
+
+// ECMA-262 #sec-static-semantics-stringvalue
+// IdentifierReference : `await` / BindingIdentifier : `await` / LabelIdentifier : `await`
+fn Identifiers::reference_2 → List<CodeUnit> { JSString::ascii("await").value }
+
+// ECMA-262 #sec-static-semantics-stringvalue
+// Identifier : IdentifierName but not ReservedWord
+fn Identifiers::identifier_0(x0: List<CodeUnit>) → List<CodeUnit> { x0 }
+
+// ECMA-262 #sec-static-semantics-stringvalue
+// PrivateIdentifier :: `#` IdentifierName
+fn Identifiers::private_name_0(x0: List<CodeUnit>) → List<CodeUnit> { [CodeUnit::literal(0x0023), ..x0] }
+
+// ECMA-262 #sec-static-semantics-stringvalue
+// ModuleExportName : StringLiteral
+fn Identifiers::export_name_1(x0: JSString) → List<CodeUnit> { x0.value }
