@@ -764,6 +764,68 @@ file limit. These are observations about the service calls.
 python3 examples/c/owner_watch.py "$LIBUV" target/uv-linux target/uv-owner --out target/uv-watch
 ```
 
+### Prove the wrapper called by the callback
+
+Start from the same [libuv builds](#repeat-the-libuv-experiment). Use
+trusted sources and commands. Omit the Windows arguments for Linux alone.
+
+```sh
+python3 examples/c/relay_inputs.py "$LIBUV" --linux target/uv-linux \
+  --windows target/uv-win --sysroot /usr/x86_64-w64-mingw32 --out target/uv-locks
+python3 examples/c/relay_proof.py target/uv-locks --controls --out target/uv-wrappers
+```
+
+[The first driver](relay_inputs.py) reads the respective `thread.c`,
+asks the build compiler to check pointer and function types, compares
+rebuilt text sections and links [a mutex client](owner/mutex.c). For
+Linux it links another version dropping just the check of the return
+value from `pthread_mutex_lock`. A child with an error-checking mutex
+really takes the error path. Core dumps are disabled in the driver.
+
+[The second driver](relay_proof.py) checks the inputs again and proposes
+a Heather module per profile. In `linux_gcc.hthr` look for
+`uv_mutex_lock`, then the proof called `transfer`.
+
+```hthr
+by c_guard(program, Cold::program, by c_call(definition.call), by c_call(b"abort"))
+```
+
+The [reader](relay/read.hthr) consumes the whole selected definition,
+including which parameter goes to which function. The [rules](tactic/routes.hthr)
+check the imported names, original bytes, relocation records and the
+destinations of the decoded instructions in a particular link. The
+[guard rule](tactic/guard.hthr) checks the stack operations, EAX test,
+sense of the branch, both call sites and rejoin with the caller. Clang
+uses the same proof with `program` for both calls. GCC's second call is
+in another symbol in the same object.
+
+- [Guard::enter](relay/guard.hthr) reaches the provider, including for
+  a lock that may block indefinitely. [Guard::observe](relay/status.hthr)
+  takes a particular provider return preserving the outer return slot.
+  [Guard::run](relay/status.hthr) accepts a returning provider contract.
+  A zero result returns to the caller. Any nonzero result reaches the
+  linked entry for `abort`. The proof stops there.
+- [Tail::jump](relay/transfer.hthr) proves that the Windows jump through
+  an import slot and the edited Linux direct jump transfer the entire
+  register and memory state except RIP. The Windows target is read
+  from memory. Its association with a running DLL is a loader obligation.
+  [Tail::run](relay/forward.hthr) carries an explicit provider contract
+  back to the original caller.
+- [The replacement theorem](relay/equivalent.hthr) for an integer
+  provider equates the sets of source outcomes exactly when every
+  returned status is zero. In the ordinary client the edit appeared
+  harmless. With `PTHREAD_MUTEX_ERRORCHECK`, relocking reported
+  `EDEADLK` and the original process died of `SIGABRT`. The edited
+  procedure returned. The test uses real pthreads in both cases.
+
+The four profiles gave twenty guarded wrappers, six Windows tails and
+two edited Linux tails. The 28 deliberately altered claims include
+inverted branches, different callees, bad field indices and wrong C
+arguments. The driver checks the rejection locations. A large symbol
+lookup can fail with a generic kernel rejection instead of the
+short diagnostic. The OS implementations, blocking behavior, thread
+interleavings and loader bindings remain external.
+
 ### Check an object you already have
 
 Use the output of `--load` with an existing x86-64 ELF or COFF object.
