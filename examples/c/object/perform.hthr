@@ -1,0 +1,34 @@
+// Split the argument proof from the machine transfer and the
+// callee proof. The continuation receives the actual entry state,
+// the preserved registers and the callee's postcondition.
+export import self::call_step;
+import std::data::list::list;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Returning {
+    theorem Sending::perform(
+        { e: Reloc::Edge }, { base, sp: Linear }, { P: View → Sort }, { w: View },
+        h: Sending(e, base, sp, P, w),
+        { b: Reloc::Body }, { p: Reloc::Piece }, { name: List<Byte> },
+        edge: Reloc::Named(b, p, e, name),
+        { own: Rights }, { bias: Linear },
+        pg: Program(own, base, p.code),
+        here: base = p.fragment.at(bias),
+        room: At(own, e, base, sp),
+        { requires: View → Sort }, { post: View → View → Sort },
+        run: Implements(own, e.target(bias), requires, post),
+        { m: Bytewise },
+        call: (z: View) → P(z) → Enter(e, base, sp, m, z),
+        ready: (z: View) → P(z) → requires(z),
+        { Q: View → Sort },
+        next: (z: View) → P(z) → (u: View) → After(e, base, sp, post, z, u) → Eventually(own, Q, u),
+    ): Eventually(own, Q, w) {
+        Eventually::then(own := own, P := P, Q := Q, v := w, h.advance(edge, pg, room), λ z entry =>
+            Eventually::then(own := own, P := After(e, base, sp, post, z), Q := Q, v := z,
+                call(z, entry).invoke(edge, own := own, bias := bias, here, room, requires := requires, post := post,
+                    run, ready(z, entry)),
+                next(z, entry)))
+    }
+}

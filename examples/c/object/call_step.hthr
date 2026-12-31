@@ -1,0 +1,135 @@
+// Single-instruction rule for a relative call. Only the instruction
+// at the call site is needed. Running past the end of a block is not
+// used as evidence that the callee returns.
+export import self::returning;
+import std::core::bool;
+import std::data::list::list;
+import std::num;
+import x86::Thread::Calls;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Placed;
+import x86::Thread::Program;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Reloc {
+    fn Edge::origin(e: Edge) → ℕ { e.next - 5 }
+
+    fn Edge::arrive(e: Edge, base: Linear, w: View) → View {
+        w.called(e.resume(base), e.relative(base))
+    }
+
+    struct Site(lines: Code, e: Edge) {
+        line: AsmLine,
+        rest: Code,
+        by': Bits(64),
+        at: lines.from(e.origin()) = [line, ..rest],
+        op: line.instr.flow() = Flow::call(by'),
+        end: e.origin() + line.size() = e.next,
+        target: Path::target(e.next, by') = e.delta,
+    }
+
+    theorem parse_site(
+        lines: Code, e: Edge, l: AsmLine, rest: Code,
+        at: lines.from(e.origin()) = [l, ..rest],
+        f: Flow,
+        eq: l.instr.flow() = f,
+        test: (match f {
+            call(d) => (5 <= e.next) && (l.size() == 5) && (Path::target(e.next, d) == e.delta),
+            _ => false,
+        }) = true,
+    ): Site(lines, e) {
+        match f {
+            call(d) => {
+                have ⟨h, target⟩ := Bool::and_true_split(test);
+                have ⟨low, size⟩ := Bool::and_true_split(h);
+                have n: 5 <= e.next := le_of_leb(low);
+                have k: l.size() = 5 := same_sound(size);
+                Site::mk(l, rest, d, at, eq, { rw(Edge::origin, k); sub_add_cancel(5, e.next, n) }, same_sound(target))
+            },
+            _ => false_elim(impossible_ft(test)),
+        }
+    }
+
+    theorem site_from(
+        lines: Code, e: Edge, tail: Code,
+        at: lines.from(e.origin()) = tail,
+        test: (match tail {
+            [l, .._] => near_call(l, e.next, e.delta),
+            _ => false,
+        }) = true,
+    ): Site(lines, e) {
+        match tail {
+            [] => false_elim(impossible_ft(test)),
+            [l, ..rest] => parse_site(lines, e, l, rest, at, l.instr.flow(), Refl(), test),
+        }
+    }
+
+    theorem Named::site(
+        { b: Body }, { p: Piece }, { e: Edge }, { name: List<Byte> },
+        claim: Named(b, p, e, name),
+    ): Site(p.code, e) {
+        site_from(p.code, e, p.code.from(e.origin()), Refl(), claim.opcode)
+    }
+
+    theorem jump(
+        own: Rights, a: Linear, rest: Code,
+        land: a.to_nat() < 2^47,
+        P: Sort,
+        h: P,
+    ): Needing(own, Path::landing(a, rest), P) {
+        match rest {
+            [] => (land, h),
+            [_, .._] => h,
+        }
+    }
+
+    theorem Site::step(
+        { lines: Code }, { e: Edge },
+        s: Site(lines, e),
+        { own: Rights }, { base: Linear },
+        p: Program(own, base, lines),
+        w: View,
+        here: w.rip = base + bv(e.origin(), 64),
+        slot: own.Writes(Range::mk(w.down(), 8)),
+        land: e.relative(base).to_nat() < 2^47,
+        { Q: View → Sort },
+        post: Q(e.arrive(base, w)),
+    ): Eventually(own, Q, w) {
+        have whole: Code::Set(own, base, 0, lines) :=
+            Code::Set::mk(p.right, { rw(Linear::plus_zero); p.placed });
+        have tail: Code::Set(own, base, e.origin(), [s.line, ..s.rest]) := {
+            rw(-s.at);
+            Code::Set::mk(Code::right_from(own.features, lines, e.origin(), p.right),
+                Code::placed_from(own, base, lines, e.origin(), p.placed))
+        };
+        Path::leads(own, p.sound, base, lines, whole, [], Q, 1, e.origin(), [s.line, ..s.rest], w, here, tail, λ us => {
+            rw(Path::Leads, s.op, s.end, Path::Step);
+            rw(s.target);
+            (Rights::writing(w.down(), 8, slot), jump(own, e.relative(base), lines.from(e.delta), land, Q(e.arrive(base, w)), post))
+        })
+    }
+}
+
+namespace C::Object::Returning {
+    struct Sending(e: Reloc::Edge, base, sp: Linear, P: View → Sort, w: View) {
+        pc: w.rip = base + bv(e.origin(), 64),
+        stack: w.gpr.rsp = sp,
+        result: P(e.arrive(base, w)),
+    }
+
+    theorem Sending::advance(
+        { e: Reloc::Edge }, { base, sp: Linear }, { P: View → Sort }, { w: View },
+        h: Sending(e, base, sp, P, w),
+        { b: Reloc::Body }, { p: Reloc::Piece }, { name: List<Byte> },
+        edge: Reloc::Named(b, p, e, name),
+        { own: Rights },
+        pg: Program(own, base, p.code),
+        room: At(own, e, base, sp),
+    ): Eventually(own, P, w) {
+        edge.site.step(own := own, base := base, pg, w, h.pc, { rw(View::down, h.stack); room.slot },
+            room.destination, Q := P, h.result)
+    }
+}

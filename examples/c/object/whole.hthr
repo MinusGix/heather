@@ -1,0 +1,45 @@
+// Use an entire decoded body as a single program. Its existing
+// per-block decoding certificates suffice, even if a new path
+// crosses blocks or resumes after a call.
+export import self::reference;
+import std::core::bool;
+import std::data::list::list;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Reloc {
+    fn Body::whole(b: Body, entry: ℕ) → Piece {
+        Piece::mk(entry, 0, Fragment::mk(entry, b.r.image), b.lines)
+    }
+
+    struct Whole(b: Body, name: List<Byte>, p: Piece) {
+        decoded: b.Of(name),
+        start: b.r.skip = 0,
+        address: b.r.pc = bv(p.entry, 64),
+        same: p = b.whole(p.entry),
+    }
+
+    namespace Whole({ b: Body }, { name: List<Byte> }, { p: Piece }, g: Whole(b, name, p)) {
+        theorem base: p.fragment.pc = p.entry { rw(g.same); Refl() }
+
+        theorem program(
+            { own: Rights }, { bias: Linear },
+            sound: Rights::Sound(own), cpu: CPU::Supports(b.features, own),
+            loaded: b.Loaded(own, bias),
+        ): Program(own, p.fragment.at(bias), p.code) {
+            have pg := g.decoded.program(own := own, bias := bias, sound, cpu,
+                g.decoded.rebuilt.held(own := own, bias := bias, loaded));
+            rw(g.address) in pg;
+            rw(g.same);
+            pg
+        }
+
+        theorem basic(
+            { own: Rights }, { bias: Linear },
+            features: b.features = [], sound: Rights::Sound(own),
+            loaded: b.Loaded(own, bias),
+        ): Program(own, p.fragment.at(bias), p.code) {
+            g.program(own := own, bias := bias, sound, { rw(features); λ _ h => impossible_ft(h) }, loaded)
+        }
+    }
+}
