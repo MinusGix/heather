@@ -1,0 +1,113 @@
+// A selected arm leads to the measured call, goes on from its
+// actual return address and exits the public routine. A shared
+// Clang call falls straight through. GCC branches to its epilogue.
+export import self::resume;
+export import examples::c::object::jump;
+import std::core::result;
+import x86::Thread::Fetch;
+import x86::Thread::Shows;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::ErrName {
+    struct Link {
+        file: Source::ErrName::Input,
+        p: Source::ErrName::Program,
+        x: Source::Strings::Input,
+        y: Source::Strings::Input,
+        form: Strings::Form,
+        object: List<Byte>,
+        features: List<Feature>,
+    }
+
+    fn Link::Agrees(
+        l: Link,
+        { b: Build },
+        q: Input(b),
+        label: Source::Text,
+        fmt: Source::ErrName::Formatter,
+        z: View,
+    ) → Sort {
+        ∃ after: Store::Cells, l.file.Returns(l.x, fmt, q.a, q.a.buf, after)
+            ∧ q.a.Answer(label, q.a.buf, after)
+            ∧ (∃ out: Store::Cells, l.file.Returns(l.y, fmt, q.a, q.a.buf, out) ∧ Store::Same(after, out))
+            ∧ Returned(b, q, label, after, z)
+    }
+
+    struct Invoke {
+        site: Strings::Site,
+        next: Fragment,
+        jump: Jump,
+        exit: Fragment,
+    }
+
+    struct Invoke::Checked(b: Build, l: Link, i: Invoke) {
+        route: Route(b.abi(), l.form, l.object, l.features, i.site, l.file, l.p, l.x, l.y),
+        resume: i.site.pc + 5 = i.next.pc,
+        branch: i.jump.Checked(i.next, i.exit.pc),
+        exit: i.exit.Checked(b.exit()),
+    }
+
+    struct Invoke::Loaded(i: Invoke, own: Rights, bias: Linear) {
+        instruction: own.Holds(bias + bv(i.site.pc, 64), i.site.instruction),
+        body: own.Holds(bias + bv(i.site.dest, 64), i.site.bytes),
+        low: (bias + bv(i.site.dest, 64)).to_nat() < 2 ^ 47,
+        next: i.next.Loaded(own, bias),
+        back: i.next.at(bias).to_nat() < 2 ^ 47,
+        exit: i.exit.Loaded(own, bias),
+        lands: i.exit.at(bias).to_nat() < 2 ^ 47,
+    }
+
+    namespace Invoke::Checked({ b: Build }, { l: Link }, { i: Invoke }, c: Checked(b, l, i)) {
+        theorem leave(
+            { q: Input(b) }, { bias: Linear },
+            sound: Rights::Sound(q.own),
+            ready: i.Loaded(q.own, bias),
+            { label: Source::Text }, { after: Store::Cells }, { z: View },
+            back: Back(b, q, label, after, i.next.at(bias), z),
+        ): Eventually(q.own, Returned(b, q, label, after), z) {
+            let w := z.at(i.exit.at(bias));
+            have code: Program(q.own, w.rip, b.exit()) := i.exit.program(sound, c.exit, ready.exit);
+            have run := back.restore(i.exit.at(bias)).finish(q.call, q.stack, code);
+            let result := Returned(b, q, label, after);
+            have done := Eventually::weaken(own := q.own, P := Done(b, q.v, z.mem), Q := result, v := w,
+                run, λ u out => back.result(out));
+            c.branch.go(sound, ready.next, ready.lands, Q := result, z, back.at, done)
+        }
+
+        theorem body(
+            { q: Input(b) }, { label: Source::Text },
+            k: Known(b, q, l.p, label),
+            fmt: Source::ErrName::Formatter, { bias: Linear },
+            sound: Rights::Sound(q.own), cpu: CPU::Supports(l.features, q.own),
+            ready: i.Loaded(q.own, bias),
+            w: View,
+            here: w.rip = bias + bv(i.site.pc, 64),
+            h: Prepared(b, q, w),
+        ): Eventually(q.own, l.Agrees(q, label, fmt), w) {
+            have back: Strings::back(w) = i.next.at(bias) := {
+                rw(Strings::back, here, Linear::plus_plus, c.resume);
+                Refl()
+            };
+            have low: Strings::back(w).to_nat() < 2 ^ 47 := { rw(back); ready.back };
+            let client := h.client(low);
+            let pc := i.site.to(w);
+            have live: Strings::Loaded(b.abi(), client, i.site, bias) :=
+                ⟨here, { rw(here); ready.instruction }, ready.body, ready.low⟩;
+            have chosen: Selected(b.abi(), l.p, client, q.a, label) := ⟨k.hit, k.held, k.room, Refl()⟩;
+            have ⟨word, after, answer⟩ := c.route.answers(chosen, fmt);
+            have rights := h.permitted(pc, low, k, c.route.valid);
+            have copied := c.route.call.call(client, bias, sound, cpu, live, word, after, answer.copied, rights);
+            let result := Returned(b, q, label, after);
+            have finished := Eventually::then(own := q.own, P := client.Post(l.x, pc, word, after), Q := result,
+                v := w, copied, λ z post => {
+                    have resumed := h.resume(pc, low, k, c.route.valid, x := l.x, value := word,
+                        after := after, z := z, post);
+                    rw(back) in resumed;
+                    c.leave(sound, ready, resumed)
+                });
+            Eventually::weaken(own := q.own, P := result, Q := l.Agrees(q, label, fmt), v := w,
+                finished, λ _ done => ⟨after, answer.result, answer.cells, answer.same, done⟩)
+        }
+    }
+}

@@ -1,6 +1,7 @@
 """Check each near call from the real error-name routine in the eight original images."""
 
 from check import literal
+import errname_path
 import lift_code
 from k1 import require
 from strings_links import member, name
@@ -12,7 +13,7 @@ def label(item, provider, index):
     return f"C::Object::Lift::{prefix}::Caller{item['caller']}::Site{index}"
 
 
-def sites(item, provider):
+def sites(item, caller, provider):
     i, j = item["caller"], item["copy"]
     image = item["image"]
     form = "Strings::Form::" + provider["driver"]
@@ -21,6 +22,7 @@ def sites(item, provider):
     fn body → List<u8> {{ {body} }}
 
     theorem function: body = {form}.code(abi).bytes() {{ Refl() }}
+{errname_path.setup(item, caller, form)}
 """]
     for index, call in enumerate(image["calls"]):
         raw = bytes.fromhex(call["instruction"])
@@ -46,6 +48,7 @@ def sites(item, provider):
             ErrName::Route::mk(Strings::Linked::mk(member, instruction, branch, measured, function),
                 Source::ErrName::Caller{i}Copy{j}::change, Source::ErrName::Build{i}::valid)
         }}
+{errname_path.invoke(call)}
     }}""")
     parts.append("}")
     return "\n\n".join(parts)
@@ -53,11 +56,11 @@ def sites(item, provider):
 
 def proposal(links, providers):
     functions = [p["function"] for p in providers]
-    parts = ["import self::names;\nimport examples::c::errname::route;\n" + lift_code.imports(functions)]
+    parts = ["import self::names;\nimport examples::c::errname::invoke;\n" + lift_code.imports(functions)]
     for i, provider in enumerate(providers):
         parts.append(lift_code.unit(f"Strings{i}", object_data(provider), [provider["function"]]))
         parts.append(member(i, provider))
     for item in links:
         if item["version"] == "forward":
-            parts.append(sites(item, providers[item["copy"]]))
+            parts.append(sites(item, providers[item["caller"]], providers[item["copy"]]))
     return "\n\n".join(parts)

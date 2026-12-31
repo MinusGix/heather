@@ -38,11 +38,9 @@ namespace C::Object::ErrName {
         theorem written(
             pc: Linear, low: Strings::back(w).to_nat() < 2 ^ 47, label: Source::Text,
         ): h.client(low).entry(pc).written(q.a.extent(label)) = q.written(label) {
-            rw(Strings::Input::written, Strings::Input::dest);
             have same := Strings::arguments(b.abi(), w, pc).trans(h.args);
             have dest: h.client(low).entry(pc).dest() = b.buf(q.v) := cong_fn(λ (j: Transfer::Job) => j.to, same);
-            rw(Strings::Input::dest) in dest;
-            rw(dest);
+            rw(Strings::Input::written, dest);
             Refl()
         }
 

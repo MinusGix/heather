@@ -29,8 +29,9 @@ namespace C::Object::ErrName {
         { b: Build }, { q: Input(b) }, { label: Source::Text }, { after: Store::Cells }, { pc: Linear },
         { z: View }, back: Back(b, q, label, after, pc, z),
     ) {
-        theorem restore: Restore(b, q.v, z) {
-            ⟨back.frame, back.memory.word, back.memory.link⟩
+        theorem restore(at: Linear): Restore(b, q.v, z.at(at)) {
+            have frame := back.frame.pass(z := z.at(at), Refl(), ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩);
+            ⟨frame, back.memory.word, back.memory.link⟩
         }
 
         theorem result({ u: View }, done: Done(b, q.v, z.mem, u)): Returned(b, q, label, after, u) {

@@ -7,6 +7,7 @@ import struct
 
 from due_select import compile_expanded
 from errname_input import COPY, FORMAT, NAME, inspect
+import errname_path
 from flag_clients import digest
 from k1 import HERE, require, verify_replay
 from libuv import Build
@@ -106,6 +107,7 @@ def observed(exe, platform, provider, version):
         offset, code = image.block(copy, info["length"], b"CODE")
         require(sha256(code) == info["bytes_sha256"], "different copy after linking")
         record.update(body_offset=offset, body=code.hex())
+        record["exit"] = errname_path.returns(image, calls, platform)
     return record
 
 

@@ -44,7 +44,7 @@ def confirm(report, items):
         require(image == fresh, "changed client, destination or call instruction")
         item["source_theorem"] = f"C::Source::ErrName::Caller{i}Copy{j}::equivalent"
         if version == "forward":
-            item["routes"] = [errname_link.label(item, items[j], k) + "::route" for k in range(len(image["calls"]))]
+            item["routes"] = [errname_link.label(item, items[j], k) + "::returns" for k in range(len(image["calls"]))]
     require(not expected, "missing client")
     return sum(len(link.get("routes", [])) for link in report["links"])
 
