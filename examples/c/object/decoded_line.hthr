@@ -23,4 +23,15 @@ namespace C::Object {
     ) → AsmLine {
         AsmLine(bytes = bytes, instr = decoded_instruction(Encodable::decodeBytes(Portable::baseline(Mode::long64, []), bytes), ok))
     }
+
+    // A path may use the same instruction many times. Check the
+    // proposed normal form when building the instruction list and
+    // return it directly, so consumers need not unfold the decoder.
+    fn hint(
+        bytes: List<Byte>,
+        i: Instr,
+        decoded: Encodable::decodeBytes(Portable::baseline(Mode::long64, []), bytes) = Some(i),
+    ) → AsmLine {
+        AsmLine(bytes = bytes, instr = i)
+    }
 }

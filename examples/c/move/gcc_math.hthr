@@ -1,0 +1,95 @@
+// The compiler forms two addresses from the sign-extended count.
+// It also subtracts a zero-extended 32-bit decrement in the sentinel.
+export import self::start;
+export import self::gcc_prefix;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Shift::Select::Gcc {
+    fn entry(t: Target, pc: Linear) → Linear {
+        match t {
+            sysv => pc + bv(65, 64),
+            windows => pc + bv(52, 64),
+        }
+    }
+
+    fn exit(t: Target, pc: Linear) → Linear {
+        match t {
+            sysv => pc + bv(88, 64),
+            windows => pc + bv(75, 64),
+        }
+    }
+
+    fn end(t: Target, sp: Linear) → Linear {
+        match t {
+            sysv => sp + bv(48, 64),
+            windows => sp + bv(64, 64),
+        }
+    }
+
+    fn slot(t: Target, sp: Linear) → Linear {
+        match t {
+            sysv => sp + bv(16, 64),
+            windows => sp + bv(40, 64),
+        }
+    }
+
+    fn from(t: Target, v: View) → Linear {
+        match t {
+            sysv => v.gpr.rdx,
+            windows => v.gpr.rax,
+        }
+    }
+
+    fn to(t: Target, v: View) → Linear {
+        match t {
+            sysv => v.mem.word(64, 8, v.gpr.rsp),
+            windows => v.gpr.r13,
+        }
+    }
+
+    struct Ready(own: Rights, t: Target, p: Linear, g, n: ℕ, v: View) {
+        span: Span(p, end(t, v.gpr.rsp), g, n),
+        first: from(t, v) = p,
+        current: to(t, v) = p + bv(n, 64),
+        saved: v.mem.word(64, 8, slot(t, v.gpr.rsp)) = p,
+        reads: own.Reads(Range::mk(slot(t, v.gpr.rsp), 8)),
+        cursor: t = Target::sysv → own.Reads(Range::mk(v.gpr.rsp, 8)),
+        lands: exit(t, v.rip).to_nat() < 2 ^ 47,
+    }
+
+    theorem previous(sp: Linear, i: ℕ): sp + bv(i, 64) = sp + bv(Succ(i), 64) - bv(1, 64) {
+        Pair::lower(sp, i)
+    }
+
+    namespace Ready({ own: Rights }, { t: Target }, { p: Linear }, { g, n: ℕ }, { v: View },
+        h: Ready(own, t, p, g, n, v)) {
+        theorem amount: to(t, v) - from(t, v) = bv(n, 64) { rw(h.first); distance(p, to(t, v), n, h.current) }
+
+        theorem zero(branch: nonpositive(to(t, v) - from(t, v)) = true): n = 0 {
+            rw(h.amount) in branch;
+            Count::skip(n, h.span.short).mp(branch)
+        }
+
+        theorem pos(branch: nonpositive(to(t, v) - from(t, v)) = false): 0 < n {
+            rw(h.amount) in branch;
+            Count::positive(n, h.span.short, branch)
+        }
+
+        theorem src: v.mem.word(64, 8, slot(t, v.gpr.rsp)) + sign(to(t, v) - from(t, v)) + bv(1, 64).neg() = top(p, n) {
+            rw(h.saved, h.amount, Count::signed(n, h.span.short));
+            past(p, bv(n, 64))
+        }
+
+        theorem dst: end(t, v.gpr.rsp) - bv(1, 64) = top(p + bv(g, 64), n) {
+            h.span.last
+        }
+
+        theorem sentinel(pos: 0 < n):
+            v.mem.word(64, 8, slot(t, v.gpr.rsp)) + sign(to(t, v) - from(t, v)) + bv(2, 64).neg()
+            - less(to(t, v) - from(t, v)) = p - bv(1, 64)
+        {
+            rw(h.saved, h.amount, Count::signed(n, h.span.short), Count::prior(n, h.span.short, pos));
+            limit(p, bv(n, 64))
+        }
+    }
+}

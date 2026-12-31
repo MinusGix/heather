@@ -1,43 +1,49 @@
 // GCC from the non-null pointer branch up to the first byte load.
 export import examples::c::object::decoded_line;
+import x86::Thread::Asm;
+import x86::Syntax::Operand;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::State::Regs;
+import x86::Base::Address;
 
 namespace C::Object::Shift::Select {
     fn before(t: Target) → Code {
         match t {
             sysv => [
-                line(b"\x48\x8b\x04\x24", Triv), // mov rax,QWORD PTR [rsp]
-                line(b"\x48\x89\xc1", Triv), // mov rcx,rax
-                line(b"\x48\x29\xd1", Triv), // sub rcx,rdx
-                line(b"\x48\x8d\x54\x24\x30", Triv), // lea rdx,[rsp+0x30]
-                line(b"\x48\x39\xd0", Triv), // cmp rax,rdx
-                line(b"\x0f\x84\x60\xff\xff\xff", Triv), // je 1d7
-                line(b"\x85\xc9", Triv), // test ecx,ecx
-                line(b"\x7e\x3c", Triv), // jle 2b7
-                line(b"\x48\x8b\x7c\x24\x10", Triv), // mov rdi,QWORD PTR [rsp+0x10]
-                line(b"\x48\x63\xf1", Triv), // movsxd rsi,ecx
-                line(b"\x83\xe9\x01", Triv), // sub ecx,0x1
-                line(b"\x48\x8d\x54\x24\x2f", Triv), // lea rdx,[rsp+0x2f]
-                line(b"\x48\x8d\x44\x37\xff", Triv), // lea rax,[rdi+rsi*1-0x1]
-                line(b"\x48\x8d\x74\x37\xfe", Triv), // lea rsi,[rdi+rsi*1-0x2]
-                line(b"\x48\x29\xce", Triv), // sub rsi,rcx
-                line(b"\x0f\x1f\x84\x00\x00\x00\x00\x00", Triv), // nop DWORD PTR [rax+rax*1+0x0]
+                hint(b"\x48\x8b\x04\x24", Asm::load(Size::b64, Gpr::rax, Asm::at(Gpr::rsp) with { seg = Seg::ss, disp = bv(0, 64) }), Refl()),
+                hint(b"\x48\x89\xc1", Asm::mov(Size::b64, Gpr::rcx, Gpr::rax), Refl()),
+                hint(b"\x48\x29\xd1", Asm::alu(AluOp::sub, Size::b64, Gpr::rcx, Gpr::rdx), Refl()),
+                hint(b"\x48\x8d\x54\x24\x30", Instr::move(Move::lea(Size16Up::b64, Gpr::rdx, Asm::at(Gpr::rsp) with { seg = Seg::ss, disp = bv(48, 64) })), Refl()),
+                hint(b"\x48\x39\xd0", Asm::cmp(Size::b64, Gpr::rax, Gpr::rdx), Refl()),
+                hint(b"\x0f\x84\x60\xff\xff\xff", Asm::jcc(Cond::equal, Asm::back(160)), Refl()),
+                hint(b"\x85\xc9", Asm::test(Size::b32, Gpr::rcx, Gpr::rcx), Refl()),
+                hint(b"\x7e\x3c", Asm::jcc(Cond::lessOrEqual, bv(60, 64)), Refl()),
+                hint(b"\x48\x8b\x7c\x24\x10", Asm::load(Size::b64, Gpr::rdi, Asm::at(Gpr::rsp) with { seg = Seg::ss, disp = bv(16, 64) }), Refl()),
+                hint(b"\x48\x63\xf1", Instr::move(Move::extend(x86::Syntax::General::Sign::signed, Size16Up::b64, Gpr::rsi, Size32Down::b32, RegMem::reg(Reg::low(Size::b32, Gpr::rcx)))), Refl()),
+                hint(b"\x83\xe9\x01", Asm::aluImm(AluOp::sub, Size::b32, Gpr::rcx, 0x1), Refl()),
+                hint(b"\x48\x8d\x54\x24\x2f", Instr::move(Move::lea(Size16Up::b64, Gpr::rdx, Asm::at(Gpr::rsp) with { seg = Seg::ss, disp = bv(47, 64) })), Refl()),
+                hint(b"\x48\x8d\x44\x37\xff", Instr::move(Move::lea(Size16Up::b64, Gpr::rax, Asm::index(Gpr::rdi, Gpr::rsi, Scale::x1) with { disp = Asm::back(1) })), Refl()),
+                hint(b"\x48\x8d\x74\x37\xfe", Instr::move(Move::lea(Size16Up::b64, Gpr::rsi, Asm::index(Gpr::rdi, Gpr::rsi, Scale::x1) with { disp = Asm::back(2) })), Refl()),
+                hint(b"\x48\x29\xce", Asm::alu(AluOp::sub, Size::b64, Gpr::rsi, Gpr::rcx), Refl()),
+                hint(b"\x0f\x1f\x84\x00\x00\x00\x00\x00", Instr::move(Move::nop), Refl()),
             ],
             windows => [
-                line(b"\x4c\x89\xe9", Triv), // mov rcx,r13
-                line(b"\x48\x29\xc1", Triv), // sub rcx,rax
-                line(b"\x48\x8d\x44\x24\x40", Triv), // lea rax,[rsp+0x40]
-                line(b"\x49\x39\xc5", Triv), // cmp r13,rax
-                line(b"\x74\x84", Triv), // je 1e0
-                line(b"\x85\xc9", Triv), // test ecx,ecx
-                line(b"\x7e\x37", Triv), // jle 297
-                line(b"\x48\x8b\x74\x24\x28", Triv), // mov rsi,QWORD PTR [rsp+0x28]
-                line(b"\x4c\x63\xc1", Triv), // movsxd r8,ecx
-                line(b"\x83\xe9\x01", Triv), // sub ecx,0x1
-                line(b"\x48\x8d\x54\x24\x3f", Triv), // lea rdx,[rsp+0x3f]
-                line(b"\x4a\x8d\x44\x06\xff", Triv), // lea rax,[rsi+r8*1-0x1]
-                line(b"\x4e\x8d\x44\x06\xfe", Triv), // lea r8,[rsi+r8*1-0x2]
-                line(b"\x49\x29\xc8", Triv), // sub r8,rcx
-                line(b"\x0f\x1f\x00", Triv), // nop DWORD PTR [rax]
+                hint(b"\x4c\x89\xe9", Asm::mov(Size::b64, Gpr::rcx, Gpr::r13), Refl()),
+                hint(b"\x48\x29\xc1", Asm::alu(AluOp::sub, Size::b64, Gpr::rcx, Gpr::rax), Refl()),
+                hint(b"\x48\x8d\x44\x24\x40", Instr::move(Move::lea(Size16Up::b64, Gpr::rax, Asm::at(Gpr::rsp) with { seg = Seg::ss, disp = bv(64, 64) })), Refl()),
+                hint(b"\x49\x39\xc5", Asm::cmp(Size::b64, Gpr::r13, Gpr::rax), Refl()),
+                hint(b"\x74\x84", Asm::jcc(Cond::equal, Asm::back(124)), Refl()),
+                hint(b"\x85\xc9", Asm::test(Size::b32, Gpr::rcx, Gpr::rcx), Refl()),
+                hint(b"\x7e\x37", Asm::jcc(Cond::lessOrEqual, bv(55, 64)), Refl()),
+                hint(b"\x48\x8b\x74\x24\x28", Asm::load(Size::b64, Gpr::rsi, Asm::at(Gpr::rsp) with { seg = Seg::ss, disp = bv(40, 64) }), Refl()),
+                hint(b"\x4c\x63\xc1", Instr::move(Move::extend(x86::Syntax::General::Sign::signed, Size16Up::b64, Gpr::r8, Size32Down::b32, RegMem::reg(Reg::low(Size::b32, Gpr::rcx)))), Refl()),
+                hint(b"\x83\xe9\x01", Asm::aluImm(AluOp::sub, Size::b32, Gpr::rcx, 0x1), Refl()),
+                hint(b"\x48\x8d\x54\x24\x3f", Instr::move(Move::lea(Size16Up::b64, Gpr::rdx, Asm::at(Gpr::rsp) with { seg = Seg::ss, disp = bv(63, 64) })), Refl()),
+                hint(b"\x4a\x8d\x44\x06\xff", Instr::move(Move::lea(Size16Up::b64, Gpr::rax, Asm::index(Gpr::rsi, Gpr::r8, Scale::x1) with { disp = Asm::back(1) })), Refl()),
+                hint(b"\x4e\x8d\x44\x06\xfe", Instr::move(Move::lea(Size16Up::b64, Gpr::r8, Asm::index(Gpr::rsi, Gpr::r8, Scale::x1) with { disp = Asm::back(2) })), Refl()),
+                hint(b"\x49\x29\xc8", Asm::alu(AluOp::sub, Size::b64, Gpr::r8, Gpr::rcx), Refl()),
+                hint(b"\x0f\x1f\x00", Instr::move(Move::nop), Refl()),
             ],
         }
     }

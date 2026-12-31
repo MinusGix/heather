@@ -1,0 +1,81 @@
+// Common arithmetic of the setup blocks. p is the colon position.
+// The end pointer is g + n bytes from p and g is strictly positive.
+export import self::count;
+import std::tactic;
+import x86::Thread::View::{ View };
+import x86::Thread::Pieces;
+
+namespace C::Object::Shift::Select {
+    struct Span(p, end: Linear, g, n: ℕ) {
+        positive: 0 < g,
+        room: g + n <= 16,
+        finish: p + bv(g + n, 64) = end,
+    }
+
+    theorem distance(p, q: Linear, n: ℕ, at: q = p + bv(n, 64)): q - p = bv(n, 64) {
+        rw(at, BitVec::add_comm(p, bv(n, 64)));
+        BitVec::add_sub_cancel(_, _)
+    }
+
+    theorem limit(p, x: Linear): p + x + bv(2, 64).neg() - (x - bv(1, 64)) = p - bv(1, 64) {
+        by bv_decide
+    }
+
+    theorem past(p, x: Linear): p + x + bv(1, 64).neg() = p - bv(1, 64) + x { by bv_decide }
+
+    theorem top_end(dst: Linear, n: ℕ): top(dst, n) = dst + bv(n, 64) - bv(1, 64) {
+        past(dst, bv(n, 64)).symm.trans(Pair::previous(dst + bv(n, 64)))
+    }
+
+    namespace Span({ p, end: Linear }, { g, n: ℕ }, h: Span(p, end, g, n)) {
+        theorem short: n < 16 {
+            have positive := h.positive;
+            have room := h.room;
+            by omega
+        }
+
+        theorem not_end: p + bv(n, 64) ≠ end {
+            λ bad => {
+                have eq := cancel(p, bv(n, 64), bv(g + n, 64), bad.trans(h.finish.symm));
+                have room := h.room;
+                have positive := h.positive;
+                have big: 16 < 2 ^ 64 := by ground;
+                have wrong := BitVec::to_nat_of_nat(64, n, by omega).symm.trans(
+                    cong_fn(λ (a: Linear) => a.to_nat(), eq)
+                ).trans(BitVec::to_nat_of_nat(64, g + n, by omega));
+                by omega
+            }
+        }
+
+        theorem last: end - bv(1, 64) = top(p + bv(g, 64), n) { rw(top_end, Linear::plus_plus, h.finish); Refl() }
+
+        theorem at_end(q: Linear, pos: q = p + bv(n, 64), taken: beq(q - end, bv(0, 64)) = true): Empty {
+            h.not_end(pos.symm.trans(Compare::equal(q, end, taken)))
+        }
+    }
+
+    struct Finished(exit, p: Linear, g, n: ℕ, v, w: View) {
+        next: w.rip = exit,
+        memory: w.mem = slide(p, g, n, v.mem),
+        stack: w.gpr.rsp = v.gpr.rsp,
+    }
+
+    struct Prepared(b: Body, t: Target, head, p: Linear, g, n: ℕ, v, w: View) {
+        turns: ℕ,
+        count: b.bytes(Succ(turns)) = n,
+        position: Cursors(b, t, p, g, n, w),
+        next: w.rip = head,
+        memory: w.mem = v.mem,
+        stack: w.gpr.rsp = v.gpr.rsp,
+    }
+
+    theorem empty(
+        { p, exit: Linear }, { g, n: ℕ }, { v, w: View },
+        zero: n = 0,
+        next: w.rip = exit,
+        mem: w.mem = v.mem,
+        stack: w.gpr.rsp = v.gpr.rsp,
+    ): Finished(exit, p, g, n, v, w) {
+        Finished::mk(next, { rw(zero); mem }, stack)
+    }
+}

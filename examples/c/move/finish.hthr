@@ -1,0 +1,19 @@
+// Join the compiler-specific setup with either scalar loop.
+export import self::start;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Shift::Select {
+    theorem Prepared::finish(
+        { b: Body }, { t: Target }, { head, p: Linear }, { g, n: ℕ }, { v, u: View },
+        s: Prepared(b, t, head, p, g, n, v, u),
+        { own: Rights }, { exit: Linear },
+        last: head + bv(b.size(t), 64) = exit,
+        code: Program(own, head, b.code(t)),
+        buffer: Buffer(own, p, g, n),
+    ): Eventually(own, Finished(exit, p, g, n, v), u) {
+        Eventually::weaken(own := own, v := u, P := Done(b, t, head, p, g, n, u), Q := Finished(exit, p, g, n, v),
+            works(b, t, code, buffer, s.turns, s.count, u, s.next, s.position),
+            λ w h => Finished::mk(h.exit.trans(last), { rw(h.memory, s.memory); Refl() }, h.kept.sp.trans(s.stack)))
+    }
+}

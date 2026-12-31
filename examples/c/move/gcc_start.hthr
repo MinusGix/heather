@@ -1,0 +1,51 @@
+// After the nonempty test, prepare the addresses of the last
+// byte read, the last byte written and the limit used by JNE.
+export import self::gcc_guard;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Shift::Select::Gcc {
+    namespace Ready({ own: Rights }, { t: Target }, { p: Linear }, { g, n: ℕ }, { v: View },
+        h: Ready(own, t, p, g, n, v)) {
+        theorem setup(
+            { u: View },
+            tested: Nonempty(t, n, v, u),
+            w: View,
+            src: Body::single.src(t, w) =
+                u.mem.word(64, 8, slot(t, u.gpr.rsp)) + sign(u.gpr.rcx) + bv(1, 64).neg(),
+            dst: Body::single.dst(t, w) = end(t, u.gpr.rsp) - bv(1, 64),
+            sentinel: Body::single.limit(t, w) =
+                u.mem.word(64, 8, slot(t, u.gpr.rsp)) + sign(u.gpr.rcx) + bv(2, 64).neg() - less(u.gpr.rcx),
+            here: w.rip = entry(t, v.rip),
+            memory: w.mem = u.mem,
+            stack: w.gpr.rsp = u.gpr.rsp,
+        ): Prepared(Body::single, t, entry(t, v.rip), p, g, n, v, w) {
+            have pos := tested.pos;
+            rw(tested.memory, tested.stack, tested.count, -h.amount) in src;
+            rw(tested.memory, tested.stack, tested.count, -h.amount) in sentinel;
+            rw(tested.stack) in dst;
+            Prepared::mk(n - 1, { rw(Body::bytes); by omega },
+                Cursors::mk(src.trans(h.src), dst.trans(h.dst), sentinel.trans(h.sentinel(pos))),
+                here, memory.trans(tested.memory), stack.trans(tested.stack))
+        }
+    }
+
+    theorem prepare(
+        { own: Rights }, t: Target, { p: Linear }, { g, n: ℕ }, v: View,
+        program: Program(own, v.rip, before(t)),
+        h: Ready(own, t, p, g, n, v),
+        u: View,
+        x: Nonempty(t, n, v, u),
+    ): Eventually(own, Prepared(Body::single, t, entry(t, v.rip), p, g, n, v), u) {
+        have read := Rights::reading(own := own, slot(t, u.gpr.rsp), 8, { rw(x.stack); h.reads });
+        let pc := v.rip;
+        match t {
+            sysv => Program::run(own := own, base := pc, lines := before(Target::sysv), program,
+                [65], Prepared(Body::single, Target::sysv, entry(Target::sysv, pc), p, g, n, v), 28, u, x.at,
+                λ us => (read, h.setup(x, _, Refl(), previous(u.gpr.rsp, 47), Refl(), Refl(), Refl(), Refl()))),
+            windows => Program::run(own := own, base := pc, lines := before(Target::windows), program,
+                [52], Prepared(Body::single, Target::windows, entry(Target::windows, pc), p, g, n, v), 20, u, x.at,
+                λ us => (read, h.setup(x, _, Refl(), previous(u.gpr.rsp, 63), Refl(), Refl(), Refl(), Refl()))),
+        }
+    }
+}

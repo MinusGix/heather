@@ -1,0 +1,32 @@
+// From the fall-through of the colon test to the final copy.
+export import self::gcc_start;
+export import self::finish;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Shift::Select::Gcc {
+    theorem last(t: Target, pc: Linear): entry(t, pc) + bv(Body::single.size(t), 64) = exit(t, pc) {
+        match t {
+            sysv => Linear::plus_plus(pc, 65, 23),
+            windows => Linear::plus_plus(pc, 52, 23),
+        }
+    }
+
+    theorem run(
+        { own: Rights }, t: Target, { p: Linear }, { g, n: ℕ }, v: View,
+        setup: Program(own, v.rip, before(t)),
+        loop: Program(own, entry(t, v.rip), gcc(t)),
+        h: Ready(own, t, p, g, n, v),
+        buffer: Buffer(own, p, g, n),
+    ): Eventually(own, Finished(exit(t, v.rip), p, g, n, v), v) {
+        let done := Finished(exit(t, v.rip), p, g, n, v);
+        let next := Prepared(Body::single, t, entry(t, v.rip), p, g, n, v);
+        Eventually::then(own := own, P := Tested(t, p, g, n, v), Q := done, v := v,
+            test(t, v, setup, h), λ u checked => match checked {
+                Inl(skip) => Eventually::now(u, skip),
+                Inr(take) => Eventually::then(own := own, P := next, Q := done, v := u,
+                    prepare(t, v, setup, h, u, take), λ w s => s.finish(last(t, v.rip), loop, buffer)),
+            })
+    }
+}

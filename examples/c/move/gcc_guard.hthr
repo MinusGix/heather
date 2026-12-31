@@ -1,0 +1,70 @@
+// The branch to the final copy bypasses the loop when n is zero.
+// Otherwise the setup after JLE receives the full-width subtraction.
+export import self::gcc_math;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Shift::Select::Gcc {
+    fn position(t: Target) → ℕ {
+        match t {
+            sysv => 28,
+            windows => 20,
+        }
+    }
+
+    struct Nonempty(t: Target, n: ℕ, v, w: View) {
+        at: w.rip = v.rip + bv(position(t), 64),
+        pos: 0 < n,
+        count: w.gpr.rcx = bv(n, 64),
+        memory: w.mem = v.mem,
+        stack: w.gpr.rsp = v.gpr.rsp,
+    }
+
+    fn Tested(t: Target, p: Linear, g, n: ℕ, v, w: View) → Sort {
+        Finished(exit(t, v.rip), p, g, n, v, w) ∨ Nonempty(t, n, v, w)
+    }
+
+    theorem test_sysv(
+        { own: Rights }, { p: Linear }, { g, n: ℕ }, v: View,
+        program: Program(own, v.rip, before(Target::sysv)),
+        h: Ready(own, Target::sysv, p, g, n, v),
+    ): Eventually(own, Tested(Target::sysv, p, g, n, v), v) {
+        let pc := v.rip;
+        Program::run(own := own, base := pc, lines := before(Target::sysv), program,
+            [28, 88], Tested(Target::sysv, p, g, n, v), 0, v, Linear::plus_zero(pc).symm, λ us =>
+            (Rights::reading(v.gpr.rsp, 8, h.cursor(Refl())), (
+                λ full => false_elim(h.span.at_end(to(Target::sysv, v), h.current, full)),
+                λ open => (
+                    λ skip => (h.lands, Inl(empty(h.zero(skip), Refl(), Refl(), Refl()))),
+                    λ take => Inr(Nonempty::mk(Refl(), h.pos(take), h.amount, Refl(), Refl())),
+                ),
+            )))
+    }
+
+    theorem test_windows(
+        { own: Rights }, { p: Linear }, { g, n: ℕ }, v: View,
+        program: Program(own, v.rip, before(Target::windows)),
+        h: Ready(own, Target::windows, p, g, n, v),
+    ): Eventually(own, Tested(Target::windows, p, g, n, v), v) {
+        let pc := v.rip;
+        Program::run(own := own, base := pc, lines := before(Target::windows), program,
+            [20, 75], Tested(Target::windows, p, g, n, v), 0, v, Linear::plus_zero(pc).symm, λ us => (
+                λ full => false_elim(h.span.at_end(to(Target::windows, v), h.current, full)),
+                λ open => (
+                    λ skip => (h.lands, Inl(empty(h.zero(skip), Refl(), Refl(), Refl()))),
+                    λ take => Inr(Nonempty::mk(Refl(), h.pos(take), h.amount, Refl(), Refl())),
+                ),
+            ))
+    }
+
+    theorem test(
+        { own: Rights }, t: Target, { p: Linear }, { g, n: ℕ }, v: View,
+        program: Program(own, v.rip, before(t)),
+        h: Ready(own, t, p, g, n, v),
+    ): Eventually(own, Tested(t, p, g, n, v), v) {
+        match t {
+            sysv => test_sysv(v, program, h),
+            windows => test_windows(v, program, h),
+        }
+    }
+}
