@@ -1,0 +1,78 @@
+// A partial failure has an exact postcondition. The limit is
+// defined by the original descriptors, independently of iteration.
+import self::array_survivors;
+
+namespace JSArray {
+    struct LengthChange<X>(s, t: KeyLog<X>, id, n, b: ℕ, w, ok: Bool) {
+        limit: Limit(s, id, n, b),
+        success: ok = true ↔ b = n,
+        array: Valid(t, id, b, w),
+        cells: Cells(s, t, id, b),
+        order: t.created(id) = s.created(id).filter(remains(b)),
+        frame: Frame(s, t, id),
+    }
+
+    theorem characterization<X>(
+        s, t: KeyLog<X>, id, n, b: ℕ, w, ok: Bool,
+        result: LengthChange(s, t, id, n, b, w, ok),
+    ): ok = true ↔ Covers(s, id, n) {
+        ⟨
+            λ yes => {
+                have reached := result.success.mp(yes);
+                rw(-reached);
+                result.limit.covers
+            },
+            λ fits => result.success.mpr(le_antisym(result.limit.least(n, le_refl(n), fits), result.limit.low)),
+        ⟩
+    }
+
+    theorem outcome<X>(
+        s: KeyLog<X>, call: KeyLog::Hook<X>, id, old, n: ℕ, d: PropertyDescriptor, q: Option<PropertyKey>,
+        valid: Valid(s, id, old, true),
+        lower: n < old,
+        run: Sweep(s, call, id, n, q),
+    ): LengthChange(s, final(s, id, n, d, q), id, n, depth(n, q), d.writable().unwrap_or(true), complete(q)) {
+        let t := final(s, id, n, d, q);
+        let b := depth(n, q);
+        have limit := bound(s, call, id, n, q, valid.log, run);
+        have le := limit.left.least(old, le_of_lt(lower), covered(s, id, old, valid.indices));
+        have good := output(s, id, n, d, q, valid.log, limit.left.low, le_trans(le, valid.fits));
+        have cells: Cells(s, t, id, b) := λ k away => image(s, id, n, d, q, k, away, valid.log, limit.left.low);
+        have order := survivor_order(s, t, id, b, d.writable().unwrap_or(true), valid.log, good, cells,
+            stable_order(s, id, old, n, d, q, valid.log, valid.header));
+        LengthChange::mk(limit.left, limit.right, good, cells, order, locality(s, id, n, d, q))
+    }
+
+    theorem lower<X>(
+        s: KeyLog<X>, call: KeyLog::Hook<X>, id, old, n: ℕ, w: Bool, d: PropertyDescriptor,
+        valid: Valid(s, id, old, w),
+        smaller: n < old,
+    ): resize(call, id, d, num(n)).run(s) =
+        if w { shrink(call, id, d, num(n)).run(s) } else { (Ok(Some(false)), s) }
+    {
+        have size := recover(n, le_trans(le_of_lt(smaller), valid.fits));
+        rw(resize, Eval::bind, KeyLog::read(s, id, length), valid.header, decode(old, w, valid.fits),
+            size, leb_false(smaller));
+        match w {
+            _ => Refl(),
+        }
+    }
+
+    theorem truncate<X>(
+        s: KeyLog<X>, call: KeyLog::Hook<X>, id, old, n: ℕ, d: PropertyDescriptor,
+        valid: Valid(s, id, old, true),
+        smaller: n < old,
+        allowed: flags(d) = true,
+    ): ∃ b: ℕ, ∃ ok: Bool, ∃ t: KeyLog<X>,
+        resize(call, id, d, num(n)).run(s) = (Ok(Some(ok)), t)
+            ∧ LengthChange(s, t, id, n, b, d.writable().unwrap_or(true), ok)
+    {
+        have begin: resize(call, id, d, num(n)).run(s) = shrink(call, id, d, num(n)).run(s) :=
+            lower(s, call, id, old, n, true, d, valid, smaller);
+        have fits := le_trans(le_of_lt(smaller), valid.fits);
+        match execute(s, call, id, old, n, d, valid.header, valid.log, allowed, fits) {
+            ⟨q, result⟩ => ⟨depth(n, q), ⟨complete(q), ⟨final(s, id, n, d, q),
+                ⟨begin.trans(result.right), outcome(s, call, id, old, n, d, q, valid, smaller, result.left)⟩⟩⟩⟩,
+        }
+    }
+}

@@ -1,0 +1,41 @@
+// Recover the log visible on the next enumeration. No deletion
+// moves a symbol, a non-index name, or any surviving array index.
+import self::array_history;
+
+namespace JSArray {
+    fn remains(b: ℕ, k: PropertyKey) → Bool { ! eligible(b, k) }
+
+    theorem saved<X>(
+        s, t: KeyLog<X>, id, b: ℕ, w: Bool, k: PropertyKey,
+        before: s.heap.own(id, k).is_some() = true,
+        valid: Valid(t, id, b, w),
+        cells: Cells(s, t, id, b),
+    ): t.heap.own(id, k).is_some() = remains(b, k) {
+        if same: k = length {
+            rw(same, valid.header, remains, eligible, ordinary_name);
+            Refl()
+        } else {
+            rw(cells(k, same), remains);
+            match eligible(b, k) {
+                true => Refl(),
+                false => before,
+            }
+        }
+    }
+
+    theorem survivor_order<X>(
+        s, t: KeyLog<X>, id, b: ℕ, w: Bool,
+        valid: s.valid(),
+        result: Valid(t, id, b, w),
+        cells: Cells(s, t, id, b),
+        order: KeyHistory::Select(s.created(id), t.created(id)),
+    ): t.created(id) = s.created(id).filter(remains(b)) {
+        apply KeyHistory::selected(s.created(id), t.created(id), remains(b), order);
+        λ k m => {
+            have eq := saved(s, t, id, b, w, k, valid.right(id, k).mp(m), result, cells);
+            have iff := result.log.right(id, k);
+            rw(eq) in iff;
+            iff
+        }
+    }
+}

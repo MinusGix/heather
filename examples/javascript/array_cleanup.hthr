@@ -1,0 +1,68 @@
+// State at the start of the loop. It deliberately admits an array
+// whose old high indices still lie beyond the temporary length.
+import self::array_repair;
+
+namespace JSArray {
+    fn todo<X>(s: KeyLog<X>, id, n: ℕ) → List<PropertyKey> { pending(n, s.created(id)) }
+
+    fn wiped<X>(s: KeyLog<X>, id, n: ℕ, q: Option<PropertyKey>) → KeyLog<X> {
+        erase(id, depth(n, q), todo(s, id, n), s)
+    }
+
+    fn settled<X>(s: KeyLog<X>, id, n: ℕ, d: PropertyDescriptor, q: Option<PropertyKey>) → KeyLog<X> {
+        repaired(wiped(s, id, n, q), id, n, d, q)
+    }
+
+    theorem start<X>(s: KeyLog<X>, call: KeyLog::Hook<X>, id, n: ℕ, valid: s.valid()):
+        ∃ q: Option<PropertyKey>, Done(s, call, id, n, todo(s, id, n), q)
+    {
+        have live: Live(s, id, n, todo(s, id, n)) := λ k m => {
+            have facts := pending_iff(s, id, n, k, valid).mp(m);
+            ⟨facts.left, facts.right.right⟩
+        };
+        walk(call, id, n, todo(s, id, n), s, sorted(n, s.created(id), valid.left(id)), live)
+    }
+
+    theorem wiped_length<X>(
+        s: KeyLog<X>, id, n: ℕ, q: Option<PropertyKey>,
+        valid: s.valid(),
+    ): wiped(s, id, n, q).heap.own(id, length) = s.heap.own(id, length) {
+        unchanged(id, depth(n, q), length, todo(s, id, n), s, λ m _ => {
+            have index := pending_iff(s, id, n, length, valid).mp(m).right.left;
+            not_length(length, index, Refl())
+        })
+    }
+
+    theorem cleanup<X>(
+        s: KeyLog<X>, call: KeyLog::Hook<X>, id, n: ℕ, d: PropertyDescriptor, q: Option<PropertyKey>,
+        current: s.heap.own(id, length) = Some(cell(n, true)),
+        valid: s.valid(), ok: flags(d) = true,
+        done: Done(s, call, id, n, todo(s, id, n), q),
+    ): sweep(call, id, todo(s, id, n)).bind(finish(id, d)).run(s) =
+        (Ok(Some(complete(q))), settled(s, id, n, d, q))
+    {
+        have post := wiped_length(s, id, n, q, valid).trans(current);
+        have ran: sweep(call, id, todo(s, id, n)).run(s) = (Ok(q), wiped(s, id, n, q)) := done.right.right;
+        have go := @Eval::bind_ok(KeyLog<X>, Option<PropertyKey>, Option<Bool>,
+            sweep(call, id, todo(s, id, n)), s, wiped(s, id, n, q), q, ran, finish(id, d));
+        go.trans(after_sweep(wiped(s, id, n, q), id, n, d, q, post, ok))
+    }
+
+    theorem keep_open(w: Option<Bool>): w.map(λ _ => true).unwrap_or(true) = true {
+        match w {
+            _ => Refl(),
+        }
+    }
+
+    theorem first_write<X>(
+        s: KeyLog<X>, id, old, n: ℕ, d: PropertyDescriptor,
+        current: s.heap.own(id, length) = Some(cell(old, true)),
+        ok: flags(d) = true,
+    ): KeyLog::define(id, length, change(d, num(n), d.writable().map(λ _ => true))).run(s) =
+        (Ok(true), put(s, id, n, true))
+    {
+        have written := write(s, id, old, n, d.writable().map(λ _ => true), d, current, ok);
+        rw(keep_open) in written;
+        written
+    }
+}

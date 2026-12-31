@@ -1,0 +1,68 @@
+// A failed deletion returns the first undeletable key. A successful
+// deletion cannot change the answer on any key later in the list.
+import self::array_erase;
+
+namespace JSArray {
+    theorem tail_frame<X>(
+        s: KeyLog<X>, id: ℕ, k, q: PropertyKey,
+        below: q.rank() < k.rank(),
+    ): s.remove(id, k).heap.own(id, q) = s.heap.own(id, q) {
+        have different: q ≠ k := λ eq => { rw(eq) in below; lt_irrefl(_, below) };
+        have other := Reflects::eq_false(_, PropertyKey.eq_reflects(q, k), different);
+        s.heap.remove_frame(id, k, id, q, by ground(other))
+    }
+
+    theorem tail_flag<X>(
+        s: KeyLog<X>, id: ℕ, k, q: PropertyKey, b: Bool,
+        below: q.rank() < k.rank(),
+    ): Flag(s.remove(id, k), id, q, b) → Flag(s, id, q, b) {
+        λ h => match h {
+            ⟨p, hp⟩ => ⟨p, ⟨tail_frame(s, id, k, q, below).symm.trans(hp.left), hp.right⟩⟩,
+        }
+    }
+
+    theorem tail_live<X>(
+        s: KeyLog<X>, id, n: ℕ, k: PropertyKey, xs: List<PropertyKey>,
+        order: Descending([k, ..xs]),
+        live: Live(s, id, n, [k, ..xs]),
+    ): Live(s.remove(id, k), id, n, xs) {
+        λ q m => { rw(tail_frame(s, id, k, q, order.fst(q, m))); live(q, Inr(m)) }
+    }
+
+    theorem tail_halt<X>(
+        s: KeyLog<X>, id, n: ℕ, k: PropertyKey, xs: List<PropertyKey>, stop: Option<PropertyKey>,
+        order: Descending([k, ..xs]),
+        low: n <= k.rank(),
+    ): Halt(s.remove(id, k), id, xs, stop) → Halt(s, id, [k, ..xs], stop) ∧ depth(n, stop) <= k.rank() {
+        match stop {
+            None => λ _ => ⟨(), low⟩,
+            Some(q) => λ h => {
+                have below := order.fst(q, h.left);
+                ⟨⟨Inr(h.left), tail_flag(s, id, k, q, false, below, h.right)⟩, below⟩
+            },
+        }
+    }
+
+    theorem tail_clear<X>(
+        s: KeyLog<X>, id, b: ℕ, k: PropertyKey, xs: List<PropertyKey>,
+        order: Descending([k, ..xs]),
+        clear: Flag(s, id, k, true),
+        more: Clear(s.remove(id, k), id, b, xs),
+    ): Clear(s, id, b, [k, ..xs]) {
+        λ q m at => match m {
+            Inl(eq) => { rw(eq); clear },
+            Inr(rest) => tail_flag(s, id, k, q, true, order.fst(q, rest), more(q, rest, at)),
+        }
+    }
+
+    theorem none_above<X>(
+        s: KeyLog<X>, id: ℕ,
+        k: PropertyKey, xs: List<PropertyKey>,
+        order: Descending([k, ..xs]),
+    ): (q: PropertyKey) → Mem(q, [k, ..xs]) → q.rank() < Succ(k.rank()) {
+        λ q m => match m {
+            Inl(eq) => { rw(eq); by omega },
+            Inr(rest) => { have less := order.fst(q, rest); by omega },
+        }
+    }
+}

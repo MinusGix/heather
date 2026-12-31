@@ -1,0 +1,64 @@
+// Slot reads and ordinary property traversal agree on the parent.
+// Reserve the paths of as yet unallocated identities. Existing paths
+// and every earlier allocation are retained, including exotic methods.
+import self::array_dispatch;
+import self::clone_paths;
+
+namespace JSArray {
+    struct Site<X>(s: Heap<X>, parent: ℕ) {
+        room: Dictionary::Space(s),
+        earlier: parent < s.heap.extra.next,
+        closed: s.heap.prototypes.Closed(s.heap.extra.next),
+    }
+
+    fn reserve<X>(s: Heap<X>, parent: ℕ, site: Site(s, parent)) → Heap<X> {
+        let h := s.heap;
+        let paths := h.prototypes.reserve(h.extra.next, λ _ => Some(parent), site.closed, λ _ _ => site.earlier);
+        KeyLog::mk(h with { prototypes = paths }, s.created)
+    }
+
+    theorem space<X>(s: Heap<X>, parent: ℕ, site: Site(s, parent)): Dictionary::Space(reserve(s, parent, site)) {
+        let r := site.room;
+        Dictionary::Space::mk(r.valid, r.fresh, r.open, r.empty, r.unused)
+    }
+
+    fn allocated<X>(s: Heap<X>, parent, n: ℕ, site: Site(s, parent)) → Heap<X> {
+        fresh(reserve(s, parent, site), parent, n)
+    }
+
+    theorem on_site<X>(
+        s: Heap<X>, ops: PropertyOps<Heap<X>>, base, n: ℕ, proto: Option<ℕ>, site: Site(s, proto.unwrap_or(base)),
+        fits: n <= JSSize::maximum(32).value,
+    ): create(ops, base, n, proto).run(reserve(s, proto.unwrap_or(base), site)) =
+        (Ok(s.heap.extra.next), allocated(s, proto.unwrap_or(base), n, site))
+    {
+        let parent := proto.unwrap_or(base);
+        initialized(reserve(s, parent, site), ops, base, n, proto, space(s, parent, site), fits)
+    }
+
+    theorem parent_path<X>(s: Heap<X>, parent, n: ℕ, site: Site(s, parent)):
+        allocated(s, parent, n, site).heap.extra.created(s.heap.extra.next) = Some(CreationHeap::ready(Some(parent), []))
+            ∧ allocated(s, parent, n, site).heap.prototypes.parents(s.heap.extra.next) =
+        [parent, ..s.heap.prototypes.parents(parent)]
+    {
+        let id := s.heap.extra.next;
+        have path := s.heap.prototypes.reserved(id, λ _ => Some(parent), site.closed,
+            λ _ _ => site.earlier, id, le_refl(id));
+        ⟨s.heap.extra.current(CreationHeap::ready(Some(parent), [])), path⟩
+    }
+
+    theorem previous<X>(s: Heap<X>, parent, n, i: ℕ, site: Site(s, parent), old: i < s.heap.extra.next):
+        KeyLog::Same(s, allocated(s, parent, n, site), i)
+            ∧ allocated(s, parent, n, site).heap.extra.created(i) = s.heap.extra.created(i)
+            ∧ exotic(allocated(s, parent, n, site), i) = exotic(s, i)
+    {
+        let id := s.heap.extra.next;
+        let r := reserve(s, parent, site);
+        let t := recorded(r, parent);
+        have path := s.heap.prototypes.retained(id, λ _ => Some(parent), site.closed, λ _ _ => site.earlier, i, old);
+        have same: KeyLog::Same(s, t, i) := KeyLog::Same::mk(λ _ => Refl(), Refl(), Refl(), path);
+        have after := t.elsewhere(id, length, cell(n, true), i, ne_of_lt(old));
+        ⟨KeyLog::Same::chain(s, t, allocated(s, parent, n, site), i, same, after),
+            ⟨s.heap.extra.previous(CreationHeap::ready(Some(parent), []), i, old), inherited(r, parent, n, i, old)⟩⟩
+    }
+}

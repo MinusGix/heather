@@ -1,0 +1,62 @@
+// When [[Value]] is absent the two conversions are skipped. This
+// includes a purely generic descriptor, an accessor, or a lock.
+import self::array_omission;
+import self::array_decision;
+
+namespace JSArray {
+    theorem vacuous(
+        d: PropertyDescriptor, w: Bool,
+        nothing: empty(d) = true,
+    ): permits(d, w) = true ∧ d.writable().unwrap_or(w) = w {
+        have info: (d.is_generic() && ! d.enumerable.is_some()) = true ∧ (! d.configurable.is_some()) = true :=
+            Bool::and_true_iff.mp(nothing);
+        have generic := Bool::and_true_iff.mp(info.left);
+        have a: d.configurable = None := match d.configurable {
+            None => Refl(),
+            Some(_) => false_elim(impossible_ft(info.right)),
+        };
+        have b: d.enumerable = None := match d.enumerable {
+            None => Refl(),
+            Some(_) => false_elim(impossible_ft(generic.right)),
+        };
+        have kind := generic.left;
+        match d generalizing (a, b, kind) {
+            mk(f, e, c) => match f generalizing (kind) {
+                GenericFields => {
+                    have x: c = None := a;
+                    have y: e = None := b;
+                    rw(x, y);
+                    match w {
+                        _ => ⟨Refl(), Refl()⟩,
+                    }
+                },
+                _ => false_elim(impossible_ft(kind)),
+            },
+        }
+    }
+
+    theorem without_conversion<X>(
+        vm: Calls<KeyLog<X>>, symbol: ℕ, policy: NumericText::Policy, id: ℕ, d: PropertyDescriptor, s: KeyLog<X>,
+        old: ℕ, w: Bool,
+        no: d.value() = None,
+        valid: Valid(s, id, old, w),
+    ): Post(s, id, old, d.writable().unwrap_or(w), permits(d, w), define(vm, symbol, policy, id, length, d).run(s)) {
+        rw(no_value(vm, symbol, policy, id, d, no), Eval::map, Eval::bind, KeyLog::definition(s, id, length, d),
+            valid.header, omitted_rule(d, old, w, s.heap.extensible(id), no), omitted);
+        match same: empty(d) {
+            true => {
+                have info := vacuous(d, w, same);
+                rw(info.left, info.right);
+                ⟨old, ⟨true, ⟨s, ⟨Refl(), settled_at(s, id, old, w, valid)⟩⟩⟩⟩
+            },
+            false => match permits(d, w) {
+                false => Refl(),
+                true => {
+                    let v := d.writable().unwrap_or(w);
+                    have ok := extend(s, id, old, old, w, v, valid, le_refl(old), valid.fits);
+                    ⟨old, ⟨true, ⟨put(s, id, old, v), ⟨Refl(), ok⟩⟩⟩⟩
+                },
+            },
+        }
+    }
+}

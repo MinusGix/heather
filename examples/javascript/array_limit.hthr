@@ -1,0 +1,84 @@
+// The final length is the least candidate at least as large as the
+// request that still covers every protected index. One obstruction
+// supplies a witness of minimality. No maximum over a dense array.
+import self::array_shrink;
+
+namespace JSArray {
+    fn Covers<X>(s: KeyLog<X>, id, b: ℕ) → Sort {
+        ∀ k: PropertyKey, k.indexed() = true → Flag(s, id, k, false) → k.rank() < b
+    }
+
+    struct Limit<X>(s: KeyLog<X>, id, n, b: ℕ) {
+        low: n <= b,
+        covers: Covers(s, id, b),
+        least: ∀ j: ℕ, n <= j → Covers(s, id, j) → b <= j,
+    }
+
+    theorem least_unique<X>(s: KeyLog<X>, id, n, b, c: ℕ, a: Limit(s, id, n, b), z: Limit(s, id, n, c)): b = c {
+        le_antisym(a.least(c, z.low, z.covers), z.least(b, a.low, a.covers))
+    }
+
+    theorem protected_live<X>(
+        s: KeyLog<X>, id: ℕ, k: PropertyKey, b: Bool,
+        f: Flag(s, id, k, b),
+    ): s.heap.own(id, k).is_some() = true {
+        match f {
+            ⟨_, p⟩ => { rw(p.left); Refl() },
+        }
+    }
+
+    theorem exclusive<X>(
+        s: KeyLog<X>, id: ℕ, k: PropertyKey,
+        a: Flag(s, id, k, true),
+        b: Flag(s, id, k, false),
+    ): Empty {
+        match a {
+            ⟨p, h⟩ => match b {
+                ⟨u, g⟩ => {
+                    have same := Option::some_inj(h.left.symm.trans(g.left));
+                    impossible_ft(g.right.symm.trans(cong_fn(OwnProperty::configurable, same).symm.trans(h.right)))
+                },
+            },
+        }
+    }
+
+    theorem stop_info<X>(
+        s: KeyLog<X>, call: KeyLog::Hook<X>, id, n: ℕ, q: Option<PropertyKey>,
+        valid: s.valid(),
+        done: Done(s, call, id, n, todo(s, id, n), q),
+    ): n <= depth(n, q) ∧ (complete(q) = true ↔ depth(n, q) = n) {
+        match q {
+            None => ⟨le_refl(n), ⟨λ _ => Refl(), λ _ => Refl()⟩⟩,
+            Some(k) => {
+                have ge := pending_iff(s, id, n, k, valid).mp(done.left.left).right.right;
+                have lt: n < Succ(k.rank()) := by omega;
+                have diff: Succ(k.rank()) ≠ n := λ eq => { rw(eq) in lt; lt_irrefl(_, lt) };
+                ⟨le_of_lt(lt), ⟨λ no => impossible_ft(no), λ same => false_elim(diff(same))⟩⟩
+            },
+        }
+    }
+
+    theorem minimal<X>(
+        s: KeyLog<X>, call: KeyLog::Hook<X>, id, n: ℕ, q: Option<PropertyKey>,
+        valid: s.valid(),
+        done: Done(s, call, id, n, todo(s, id, n), q),
+    ): Limit(s, id, n, depth(n, q)) {
+        have ge := stop_info(s, call, id, n, q, valid, done).left;
+        have cover: Covers(s, id, depth(n, q)) := λ k idx fixed => {
+            apply lt_of_not_le(_, _);
+            λ high => {
+                have present := protected_live(s, id, k, false, fixed);
+                have mem := pending_iff(s, id, n, k, valid).mpr(⟨present, ⟨idx, le_trans(ge, high)⟩⟩);
+                exclusive(s, id, k, done.right.left(k, mem, high), fixed)
+            }
+        };
+        apply Limit::mk(ge, cover);
+        λ j above enough => match q {
+            None => above,
+            Some(k) => {
+                have idx := pending_iff(s, id, n, k, valid).mp(done.left.left).right.left;
+                enough(k, idx, done.left.right)
+            },
+        }
+    }
+}

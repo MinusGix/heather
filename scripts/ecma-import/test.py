@@ -55,6 +55,8 @@ import descriptor_tree
 import display_tree
 import key_schema
 import key_order_tree
+import array_tree
+from source import ARRAY_CREATE, ARRAY_DEFINE, ARRAY_METHODS, ARRAY_OPERATIONS, ARRAY_SET_LENGTH
 from source import KEY_HEADERS, KEY_ORDER, LIST_KEYS, SORT_KEYS
 from source import ALL_DESCRIPTORS, BATCH, BATCH_ENTRY, COLLECT_DESCRIPTORS, DEFINE_PROPERTIES, GET_DESCRIPTORS, OBJECT_CREATE
 from source import LOOKUP_ENTRY, FROM_DESCRIPTOR, LOOKUP_OBJECT, LOOKUP_REFLECT, PUBLIC_LOOKUP
@@ -457,7 +459,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 304)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 307)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -509,8 +511,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (317, 1879))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (305, 1823, 83))
+        self.assertEqual((full["blocks"], full["steps"]), (320, 1938))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (308, 1882, 92))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -1459,6 +1461,108 @@ class SourceMap(unittest.TestCase):
             with self.subTest(before=before):
                 self.assertNotIn(needle, emit(rule)[0])
                 self.assertIn(needle, emit(changed)[0])
+
+    def test_array_tree_checks_uncaptured_fields_and_rejects_unknown_choices(self):
+        rules = {r.clause: r for r in self.rules if r.clause in ARRAY_METHODS}
+
+        def sample(pattern):
+            return json.dumps(pattern, default=lambda choice: choice.cases[-1][0])
+
+        for clause, pattern, prose, before, wrong in (
+            (ARRAY_CREATE, array_tree.allocation(), [], '"n": 32', '"n": 31'),
+            (ARRAY_CREATE, array_tree.allocation(), [], '"TypeError"', '"SyntaxError"'),
+            (ARRAY_DEFINE, array_tree.indexed(), [], '"index"', '"length"'),
+            (ARRAY_DEFINE, array_tree.indexed(), [], '"double": 1.0', '"double": 1'),
+            (ARRAY_SET_LENGTH, array_tree.resizing(), [array_tree.COPY], '"ascending": false', '"ascending": 0'),
+            (ARRAY_SET_LENGTH, array_tree.resizing(), [array_tree.COPY], '"Delete"', '"Get"'),
+            (ARRAY_SET_LENGTH, array_tree.resizing(), [array_tree.COPY], '"check": true', '"check": false'),
+        ):
+            with self.subTest(clause=clause, wrong=wrong):
+                raw = sample(pattern)
+                rule = rules[clause]
+                self.assertIn(before, raw)
+                array_tree.witness(rule, json.loads(raw), prose)
+                with self.assertRaises(ValueError):
+                    array_tree.witness(rule, json.loads(raw.replace(before, wrong, 1)), prose)
+        rule = rules[ARRAY_SET_LENGTH]
+        tree = json.loads(sample(array_tree.resizing()))
+        with self.assertRaises(ValueError):
+            array_tree.read_tree(rule, tree, [])
+        entries = tree["BlockStep"]["block"]["StepBlock"]["steps"]
+        entries[2], entries[3] = entries[3], entries[2]
+        with self.assertRaises(ValueError):
+            array_tree.read_tree(rule, tree, [array_tree.COPY])
+
+    def test_array_reads_keep_the_order_of_effects_and_repair_the_right_length(self):
+        verify({ARRAY_OPERATIONS: self.generated[ARRAY_OPERATIONS]})
+        rules = {r.clause: r for r in self.rules if r.clause in ARRAY_METHODS}
+        for clause, old, wrong in (
+            (ARRAY_SET_LENGTH, "a copy of _Desc_", "_Desc_"),
+            (ARRAY_SET_LENGTH, "? ToUint32(_Desc_", "! ToUint32(_Desc_"),
+            (ARRAY_SET_LENGTH, "? ToNumber(_Desc_", "? ToNumber(_newLenDesc_"),
+            (ARRAY_SET_LENGTH, "(_newLen_, _numberLen_)", "(_newLen_, _newLen_)"),
+            (ARRAY_SET_LENGTH, "Assert: _oldLenDesc_ is not", "Assert: _oldLenDesc_ is"),
+            (ARRAY_SET_LENGTH, "to ! ToUint32(_P_) +", "to ! ToUint32(_newLen_) +"),
+            (ARRAY_SET_LENGTH, "_A_.[[Delete]](_P_)", "_A_.[[Delete]](_A_)"),
+            (ARRAY_SET_LENGTH, "is an array index and ! ToUint32(_P_)", "is an array index and ! ToUint32(_A_)"),
+            (ARRAY_SET_LENGTH, "_newWritable_ is *false*, set", "_newWritable_ is *true*, set"),
+            (ARRAY_SET_LENGTH, "PropertyDescriptor { [[Writable]]: *false*", "PropertyDescriptor { [[Get]]: *false*"),
+            (ARRAY_DEFINE, 'is *"length"*', 'is *"Length"*'),
+            (ARRAY_DEFINE, "is an array index", "is an integer index"),
+            (ARRAY_DEFINE, "is a non-negative integral Number", "is a Number"),
+            (ARRAY_DEFINE, "! ToUint32(_P_)", "? ToUint32(_P_)"),
+            (ARRAY_DEFINE, "to _index_ +", "to _length_ +"),
+            (ARRAY_DEFINE, "Return ? OrdinaryDefine", "Return ! OrdinaryDefine"),
+            (ARRAY_CREATE, "2<sup>32", "2<sup>53"),
+            (ARRAY_CREATE, "%Array.prototype%", "%Object.prototype%"),
+            (ARRAY_CREATE, "[[Prototype]], [[Extensible]]", "[[Prototype]], [[PrivateElements]]"),
+            (ARRAY_CREATE, "𝔽(_length_)", "𝔽(_proto_)"),
+            (ARRAY_CREATE, "[[Enumerable]]: *false*", "[[Writable]]: *false*"),
+            (ARRAY_CREATE, "#sec-array-exotic", "#sec-typedarray-exotic"),
+        ):
+            rule = rules[clause]
+            changed = replace(rule, steps=tuple(s.replace(old, wrong) for s in rule.steps))
+            with self.subTest(clause=clause, old=old):
+                self.assertNotEqual(rule.steps, changed.steps)
+                with self.assertRaises(ValueError):
+                    emit(changed)
+                with self.assertRaises(ValueError):
+                    check_rule(changed, self.interfaces)
+        rule = rules[ARRAY_SET_LENGTH]
+        rows = rule.steps
+        for steps in (rows[:3] + rows[7:12] + rows[3:7] + rows[12:],
+                      rows[:3] + (rows[4], rows[3]) + rows[5:], rows[:-4] + rows[-1:]):
+            with self.assertRaises(ValueError):
+                emit(replace(rule, steps=steps))
+        renamed = replace(rule, steps=tuple(s.replace("_P_", "_next_").replace("_oldLen_", "_prior_") for s in rows))
+        check_rule(renamed, self.interfaces)
+        self.assertEqual(emit(rule), emit(renamed))
+
+    def test_array_direction_flags_and_errors_survive_translation(self):
+        for clause, before, after, code, replacement in (
+            (ARRAY_SET_LENGTH, "descending", "ascending", ".rank()).rev()", ".rank())"),
+            (ARRAY_SET_LENGTH, "RangeError", "TypeError", "ops.error(RangeError)", "ops.error(TypeError)"),
+            (ARRAY_SET_LENGTH, "is *false*, throw", "is *true*, throw", "false => vm.ops", "true => vm.ops"),
+            (ARRAY_DEFINE, "is *false*, return *false*", "is *false*, return *true*",
+             "Some(false)", "Some(true)"),
+            (ARRAY_CREATE, "[[Writable]]: *true*", "[[Writable]]: *false*",
+             "size)), true, false, false", "size)), false, false, false"),
+        ):
+            rule = next(r for r in self.rules if r.clause == clause)
+            changed = replace(rule, steps=tuple(s.replace(before, after) for s in rule.steps))
+            with self.subTest(clause=clause, before=before):
+                check_rule(changed, self.interfaces)
+                original, mutated = emit(rule)[0], emit(changed)[0]
+                self.assertIn(code, original)
+                self.assertNotEqual(original, mutated)
+                self.assertIn(replacement, mutated)
+        last = next(r for r in self.rules if r.clause == ARRAY_CREATE).steps[-2]
+        site, = calls(last)
+        self.assertEqual(site.identity, ("operation", "OrdinaryDefineOwnProperty", "!", 3))
+        self.assertTrue(site.args[2].endswith("[[Configurable]]: *false* }"))
+        for broken in (last.replace("}", ""), last.replace("}", "»"), last.replace("𝔽(_length_)", "𝔽(_length_}")):
+            with self.assertRaises(ValueError):
+                calls(broken)
 
     def test_own_descriptors_check_both_sides_of_each_copy(self):
         verify({path: self.generated[path] for path in (OWN_LOOKUP, TYPED_OWN)})
@@ -2879,11 +2983,18 @@ class SourceMap(unittest.TestCase):
                       source_map.uses(self.index, "CreateDataPropertyOrThrow"))
         self.assertIn("PropertyStore::normal", source_map.uses(self.index, "OrdinaryDefineOwnProperty"))
         self.assertIn("OrdinarySlots::normal_delete", source_map.uses(self.index, "OrdinaryDelete"))
+        uses = source_map.uses(self.index, "ToUint32")
+        evidence = "JSArray::uint32 on an array index by "
+        self.assertIn("ArraySetLength step 18 ", uses)
+        self.assertIn("ArraySetLength step 18.2.1 ", uses)
+        self.assertEqual(uses.count(evidence + "18\n"), 2)
+        self.assertIn("Array.[[DefineOwnProperty]] step 2.7 ", uses)
+        self.assertIn(evidence + "2", uses)
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 304, "steps": 1823, "tests": 635, "assertions": 83, "calls": 701,
-            "propagate": 388, "normal": 25, "refinements": 117, "from_assertions": 8, "suppressed": 4,
+            "rules": 307, "steps": 1882, "tests": 664, "assertions": 92, "calls": 723,
+            "propagate": 392, "normal": 37, "refinements": 117, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -6933,6 +7044,19 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_array_proofs_require_conversion_order_and_partial_failure_state(self):
+        for old, wrong, law in (
+            (".rank()).rev()", ".rank())", "array_order"),
+            ("Succ(k.rank())", "k.rank()", "array_repair"),
+            ("d.writable().map(λ _ => true)", "d.writable()", "array_shrink"),
+            ("vm.to_number(symbol, policy, v).bind", "Eval::pure(n).bind", "array_conversion"),
+            ("vm.ops.error(RangeError)", "vm.ops.error(TypeError)", "array_conversion"),
+            ("cell(Succ(i), w)", "cell(i, w)", "array_indexed"),
+            ("num(size)), true, false, false", "num(size)), false, false, false", "array_created"),
+        ):
+            with self.subTest(old=old):
+                self.reject_mutation(ARRAY_OPERATIONS, old, wrong, law + ".hthr")
 
     def test_view_access_requires_the_right_order_and_byte_range(self):
         index = "let index <- p.views.vm.to_index(p.symbol, p.policy, request);"

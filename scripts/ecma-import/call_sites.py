@@ -42,7 +42,8 @@ class Site:
 
 
 def arguments(line, start):
-    """Split a call at top-level commas, including nested calls and Lists."""
+    """Split a call at top-level commas, including calls, Lists and record literals."""
+    pairs = {"(": ")", "«": "»", "{": "}"}
     pending = [")"]
     result = []
     for i in range(start, len(line)):
@@ -50,9 +51,9 @@ def arguments(line, start):
         if ch == "," and len(pending) == 1:
             result.append(line[start:i].strip())
             start = i + 1
-        elif ch in "(«":
-            pending.append(")" if ch == "(" else "»")
-        elif ch in ")»":
+        elif ch in pairs:
+            pending.append(pairs[ch])
+        elif ch in pairs.values():
             if ch != pending.pop():
                 break
             if not pending:

@@ -1,0 +1,72 @@
+// The actual deletion loop has a first obstruction, or none.
+// No hypothesis about getters, policy, or extensibility occurs here.
+import self::array_suffix;
+
+namespace JSArray {
+    fn Done<X>(s: KeyLog<X>, call: KeyLog::Hook<X>, id, n: ℕ, keys: List<PropertyKey>, q: Option<PropertyKey>) → Sort {
+        Halt(s, id, keys, q)
+            ∧ Clear(s, id, depth(n, q), keys)
+            ∧ sweep(call, id, keys).run(s) = (Ok(q), erase(id, depth(n, q), keys, s))
+    }
+
+    theorem stopped<X>(
+        s: KeyLog<X>, call: KeyLog::Hook<X>, id, n: ℕ, k: PropertyKey, xs: List<PropertyKey>,
+        order: Descending([k, ..xs]),
+        no: Flag(s, id, k, false),
+    ): Done(s, call, id, n, [k, ..xs], Some(k)) {
+        have smaller := none_above(s, id, k, xs, order);
+        have no_change := low([k, ..xs], id, Succ(k.rank()), s, smaller);
+        have clear: Clear(s, id, Succ(k.rank()), [k, ..xs]) :=
+            λ q m high => false_elim(lt_irrefl(_, lt_of_lt_of_le(smaller(q, m), high)));
+        have same: sweep(call, id, [k, ..xs]).run(s) = (Ok(Some(k)), s) := match no {
+            ⟨p, h⟩ => { rw(sweep, Eval::bind, KeyLog::deletion(s, call, id, k), h.left, h.right); Refl() },
+        };
+        ⟨⟨Inl(Refl()), no⟩, ⟨clear, same.trans(cong_fn(λ (t: KeyLog<X>) => (Ok<Option<PropertyKey>, Value>(Some(k)), t), no_change.symm))⟩⟩
+    }
+
+    theorem passed<X>(
+        s: KeyLog<X>, call: KeyLog::Hook<X>, id, n: ℕ, k: PropertyKey, xs: List<PropertyKey>,
+        order: Descending([k, ..xs]),
+        yes: Flag(s, id, k, true),
+        start: n <= k.rank(),
+        q: Option<PropertyKey>,
+        rest: Done(s.remove(id, k), call, id, n, xs, q),
+    ): Done(s, call, id, n, [k, ..xs], q) {
+        have next := tail_halt(s, id, n, k, xs, q, order, start, rest.left);
+        have clear := tail_clear(s, id, depth(n, q), k, xs, order, yes, rest.right.left);
+        have remove: KeyLog::delete(call, id, k).run(s) = (Ok(true), s.remove(id, k)) := match yes {
+            ⟨p, h⟩ => { rw(KeyLog::deletion(s, call, id, k), h.left, h.right); Refl() },
+        };
+        have one := first(s, id, depth(n, q), xs, call, k, next.right, remove);
+        have execution: sweep(call, id, [k, ..xs]).run(s) =
+            (Ok(q), erase(id, depth(n, q), [k, ..xs], s)) := { rw(one.left, one.right); rest.right.right };
+        ⟨next.left, ⟨clear, execution⟩⟩
+    }
+
+    theorem walk<X>(call: KeyLog::Hook<X>, id, n: ℕ, xs: List<PropertyKey>):
+        ∀ s: KeyLog<X>, Descending(xs) → Live(s, id, n, xs) → ∃ q: Option<PropertyKey>, Done(s, call, id, n, xs, q)
+    {
+        match xs {
+            [] => λ s _ _ => ⟨None, ⟨(), ⟨λ _ m => false_elim(m), Refl()⟩⟩⟩,
+            [k, ..tail] with (ih) => λ s order live => {
+                have entry := live(k, Inl(Refl()));
+                match own: s.heap.own(id, k) {
+                    None => {
+                        have present := entry.left;
+                        impossible_ft(present)
+                    },
+                    Some(p) => match edit: p.configurable() {
+                        false => ⟨Some(k), stopped(s, call, id, n, k, tail, order, ⟨p, ⟨own, edit⟩⟩)⟩,
+                        true => {
+                            have later := tail_live(s, id, n, k, tail, order, live);
+                            match ih(s.remove(id, k), order.snd, later) {
+                                ⟨q, rest⟩ => ⟨q, passed(s, call, id, n, k, tail, order,
+                                    ⟨p, ⟨own, edit⟩⟩, entry.right, q, rest)⟩,
+                            }
+                        },
+                    },
+                }
+            },
+        }
+    }
+}

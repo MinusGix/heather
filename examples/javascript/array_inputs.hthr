@@ -1,0 +1,61 @@
+// Array instances use the ordinary cells and creation log. Only
+// [[DefineOwnProperty]] is exotic. A length header is read from the
+// current heap, after any conversions that can invoke user code.
+import self::key_store;
+import self::property_keys;
+import self::number_width;
+import self::typed_elements;
+import self::creation;
+
+namespace JSArray {
+    fn length → PropertyKey { StringKey(JSString::ascii("length")) }
+
+    fn num(i: ℕ) → JSNumber { SafeInteger::from_integer(OfNat(i)) }
+
+    fn count(n: JSNumber) → ℕ { JSWord::integer(n).nat_abs() }
+
+    fn cell(i: ℕ, w: Bool) → OwnProperty { DataProperty(Number(num(i)), w, false, false) }
+
+    fn change(d: PropertyDescriptor, n: JSNumber, w: Option<Bool>) → PropertyDescriptor {
+        d with { fields = ValueField(Number(n), w) }
+    }
+
+    fn lock → PropertyDescriptor { PropertyDescriptor::mk(WritableField(false), None, None) }
+
+    struct Header {
+        size: ℕ,
+        writable: Bool,
+    }
+
+    fn header(p: Option<OwnProperty>) → Option<Header> {
+        match p {
+            Some(DataProperty(Number(n), w, false, false)) => n.element_index().map(λ i => Header::mk(i, w)),
+            _ => None,
+        }
+    }
+
+    // The array mark affects method dispatch, not the object's properties
+    // or its internal slots. Keep it in the allocation heap's ambient state.
+    struct Kinds<X> {
+        array: ℕ → Bool,
+        extra: X,
+    }
+
+    fn Heap<X> → Sort { KeyLog<CreationHeap<Kinds<X>>> }
+
+    fn mark<X>(s: Kinds<X>, obj: ℕ) → Kinds<X> {
+        s with { array = λ id => id == obj || s.array(id) }
+    }
+
+    theorem prototype_present: PrototypeName.present([PrototypeName, ExtensibleName]) = true { Refl() }
+
+    theorem extensible_present: ExtensibleName.present([PrototypeName, ExtensibleName]) = true { Refl() }
+
+    fn publish<X>(obj: NewOrdinary) → Eval<Heap<X>, ℕ> {
+        Eval::mk(λ s => {
+            let pool := s.heap.extra;
+            let next := pool.insert(obj) with { ambient = mark(pool.ambient, pool.next) };
+            (Ok(pool.next), s with { heap = s.heap with { extra = next } })
+        })
+    }
+}

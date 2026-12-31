@@ -1,0 +1,69 @@
+// For every representable length and valid array, resize returns a
+// boolean. Every assertion and every ordinary write has been checked.
+import self::array_decision;
+import self::array_conversion;
+
+namespace JSArray {
+    theorem resize_result<X>(
+        s: KeyLog<X>, call: KeyLog::Hook<X>, id, old, n: ℕ, w: Bool, d: PropertyDescriptor,
+        valid: Valid(s, id, old, w),
+        fits: n <= JSSize::maximum(32).value,
+    ): Post(s, id, n, d.writable().unwrap_or(w), accepts(d, old, n, w), resize(call, id, d, num(n)).run(s)) {
+        if le: old <= n {
+            rw(upper(s, call, id, old, n, w, d, valid, le, fits));
+            match w generalizing (valid) {
+                true => grow(s, id, old, n, d, valid, le, fits),
+                false => locked_valid(s, id, old, n, d, valid, fits),
+            }
+        } else {
+            have less := lt_of_not_le(n, old, le);
+            match w generalizing (valid) {
+                true => match yes: flags(d) {
+                    true => {
+                        have ok: accepts(d, old, n, true) = true := yes;
+                        rw(ok);
+                        truncate(s, call, id, old, n, d, valid, less, yes)
+                    },
+                    false => {
+                        have no: accepts(d, old, n, true) = false := yes;
+                        have begin: resize(call, id, d, num(n)).run(s) = shrink(call, id, d, num(n)).run(s) :=
+                            lower(s, call, id, old, n, true, d, valid, less);
+                        rw(no, begin);
+                        bad_flags(s, call, id, old, n, d, valid.header, yes)
+                    },
+                },
+                false => {
+                    have diff := Reflects::eq_false(_, same_reflects(n, old), ne_of_lt(less));
+                    have denied: accepts(d, old, n, false) = false := {
+                        have h: unchanged_size(d, old, n) = false := by ground(unchanged_size, diff);
+                        h
+                    };
+                    rw(denied);
+                    lower(s, call, id, old, n, false, d, valid, less)
+                },
+            }
+        }
+    }
+
+    theorem after_conversion<X>(
+        vm: Calls<KeyLog<X>>, symbol: ℕ, policy: NumericText::Policy, id: ℕ, d: PropertyDescriptor, v: Value,
+        s, m, t: KeyLog<X>, a, b: JSNumber, old: ℕ, w: Bool,
+        value: d.value() = Some(v),
+        first: vm.to_number(symbol, policy, v).run(s) = (Ok(a), m),
+        second: vm.to_number(symbol, policy, v).run(m) = (Ok(b), t),
+        equal: a.to_uint32().same_value_zero(b) = true,
+        valid: Valid(t, id, old, w),
+    ): Post(t, id, count(a.to_uint32()), d.writable().unwrap_or(w), accepts(d, old, count(a.to_uint32()), w),
+        define(vm, symbol, policy, id, length, d).run(s))
+    {
+        have exact := narrowed(a);
+        have done: define(vm, symbol, policy, id, length, d).run(s) =
+            resize(hook(vm), id, d, a.to_uint32()).run(t) := {
+                rw(trace(vm, symbol, policy, id, d, v, s, m, t, a, b, value, first, second), equal);
+                Refl()
+            };
+        rw(exact.left) in done;
+        rw(done);
+        resize_result(t, hook(vm), id, old, count(a.to_uint32()), w, d, valid, exact.right)
+    }
+}

@@ -1,0 +1,75 @@
+// No failed assertion can leak from a definition on a well-formed
+// array. This applies to both successful definitions and refusals.
+import self::array_resize;
+import self::array_attributes;
+import self::array_side;
+
+namespace JSArray {
+    fn WellFormed<X>(s: KeyLog<X>, id: ℕ) → Sort { ∃ n: ℕ, ∃ w: Bool, Valid(s, id, n, w) }
+
+    fn Checked<X>(id: ℕ, r: Answer<X>) → Sort {
+        match r.fst {
+            Err(_) => Unit,
+            Ok(None) => Empty,
+            Ok(Some(_)) => WellFormed(r.snd, id),
+        }
+    }
+
+    theorem maintained<X>(
+        s: KeyLog<X>, id, n: ℕ, w, permitted: Bool, r: Answer<X>,
+        valid: WellFormed(s, id),
+        post: Post(s, id, n, w, permitted, r),
+    ): Checked(id, r) {
+        match permitted generalizing (post) {
+            false => { rw(post); valid },
+            true => match post {
+                ⟨b, ⟨_, ⟨_, facts⟩⟩⟩ => { rw(facts.left); ⟨b, ⟨w, facts.right.array⟩⟩ },
+            },
+        }
+    }
+
+    theorem staged<X>(
+        s: KeyLog<X>, id, old: ℕ, w: Bool, k: PropertyKey, out: Definition,
+        valid: Valid(s, id, old, w),
+        away: k ≠ length,
+        low: eligible(old, k) = false,
+    ): Valid(stage(s, id, k, out), id, old, w) ∧ Frame(s, stage(s, id, k, out), id) {
+        match out {
+            Install(p) => ⟨defined_valid(s, id, old, k, p, w, valid, away, low), install(s, id, k, p)⟩,
+            _ => ⟨valid, refl(s, id)⟩,
+        }
+    }
+
+    theorem side<X>(
+        vm: Calls<KeyLog<X>>, symbol: ℕ, policy: NumericText::Policy, id: ℕ, k: PropertyKey, d: PropertyDescriptor,
+        s: KeyLog<X>, old: ℕ, w: Bool,
+        valid: Valid(s, id, old, w),
+        away: k ≠ length,
+    ):
+        Checked(id, define(vm, symbol, policy, id, k, d).run(s))
+            ∧ Frame(s, define(vm, symbol, policy, id, k, d).run(s).snd, id)
+    {
+        match high: eligible(old, k) {
+            false => {
+                have facts := staged(s, id, old, w, k, plan(s, id, k, d), valid, away, high);
+                rw(ordinary_case(vm, symbol, policy, id, k, d, s, old, w, valid, away, high));
+                ⟨⟨old, ⟨w, facts.left⟩⟩, facts.right⟩
+            },
+            true => {
+                rw(high_case(vm, symbol, policy, id, k, d, s, old, w, valid, high));
+                match w generalizing (valid) {
+                    false => ⟨⟨old, ⟨false, valid⟩⟩, refl(s, id)⟩,
+                    true => match s.heap.extensible(id) {
+                        false => ⟨⟨old, ⟨true, valid⟩⟩, refl(s, id)⟩,
+                        true => {
+                            have after := expanded(s, id, old, k, d, valid, high);
+                            have frame := chain(install(s, id, k, d.create()),
+                                install(s.put(id, k, d.create()), id, length, cell(Succ(k.rank()), true)));
+                            ⟨⟨Succ(k.rank()), ⟨true, after⟩⟩, frame⟩
+                        },
+                    },
+                }
+            },
+        }
+    }
+}

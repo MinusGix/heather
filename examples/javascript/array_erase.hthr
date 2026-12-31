@@ -1,0 +1,63 @@
+// Describe a deletion by its lower bound. The list is a snapshot,
+// and removal updates both the ordinary cells and the creation order.
+import self::array_order;
+
+namespace JSArray {
+    fn erase<X>(id, bottom: ℕ, keys: List<PropertyKey>) → KeyLog<X> → KeyLog<X> {
+        match keys {
+            [] => λ s => s,
+            [k, .._] with (rest) => λ s =>
+                rest(if bottom <= k.rank() { s.remove(id, k) } else { s }),
+        }
+    }
+
+    fn depth(n: ℕ, stop: Option<PropertyKey>) → ℕ {
+        match stop {
+            None => n,
+            Some(k) => Succ(k.rank()),
+        }
+    }
+
+    fn Flag<X>(s: KeyLog<X>, id: ℕ, k: PropertyKey, b: Bool) → Sort {
+        ∃ p: OwnProperty, s.heap.own(id, k) = Some(p) ∧ p.configurable() = b
+    }
+
+    fn Halt<X>(s: KeyLog<X>, id: ℕ, keys: List<PropertyKey>, stop: Option<PropertyKey>) → Sort {
+        match stop {
+            None => Unit,
+            Some(k) => Mem(k, keys) ∧ Flag(s, id, k, false),
+        }
+    }
+
+    fn Live<X>(s: KeyLog<X>, id, n: ℕ, keys: List<PropertyKey>) → Sort {
+        ∀ k: PropertyKey, Mem(k, keys) → s.heap.own(id, k).is_some() = true ∧ n <= k.rank()
+    }
+
+    fn Clear<X>(s: KeyLog<X>, id, b: ℕ, keys: List<PropertyKey>) → Sort {
+        ∀ k: PropertyKey, Mem(k, keys) → b <= k.rank() → Flag(s, id, k, true)
+    }
+
+    theorem first<X>(
+        s: KeyLog<X>, id, n: ℕ, xs: List<PropertyKey>, call: KeyLog::Hook<X>, k: PropertyKey,
+        yes: n <= k.rank(),
+        deleted: KeyLog::delete(call, id, k).run(s) = (Ok(true), s.remove(id, k)),
+    ):
+        sweep(call, id, [k, ..xs]).run(s) = sweep(call, id, xs).run(s.remove(id, k))
+            ∧ erase(id, n, [k, ..xs], s) = erase(id, n, xs, s.remove(id, k))
+    {
+        ⟨{ rw(sweep, Eval::bind, deleted); Refl() }, { rw(erase, leb_true(yes)); Refl() }⟩
+    }
+
+    theorem low<X>(keys: List<PropertyKey>, id, n: ℕ, s: KeyLog<X>):
+        ((k: PropertyKey) → Mem(k, keys) → k.rank() < n) → erase(id, n, keys, s) = s
+    {
+        match keys {
+            [] => λ _ => Refl(),
+            [k, ..tail] with (ih) => λ small => {
+                have bound := small(k, Inl(Refl()));
+                rw(erase, leb_false(bound));
+                ih(λ q m => small(q, Inr(m)))
+            },
+        }
+    }
+}

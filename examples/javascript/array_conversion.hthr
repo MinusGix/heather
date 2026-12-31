@@ -1,0 +1,106 @@
+// ArraySetLength performs two separate ToNumber evaluations. Each
+// gets the state left by its predecessor, including user code effects.
+import self::array_numbers;
+
+namespace JSArray {
+    fn hook<X>(vm: Calls<KeyLog<X>>) → KeyLog::Hook<X> {
+        λ f x args => vm.call(Object(f), x, Some(args))
+    }
+
+    theorem on_length<X>(
+        vm: Calls<KeyLog<X>>, symbol: ℕ, policy: NumericText::Policy, id: ℕ, d: PropertyDescriptor,
+    ): define(vm, symbol, policy, id, length, d) = set_length(vm, symbol, policy, id, d) {
+        have eq := Reflects::eq_true(_, PropertyKey.eq_reflects(length, length), Refl());
+        rw(define, eq);
+        Refl()
+    }
+
+    theorem no_value<X>(
+        vm: Calls<KeyLog<X>>, symbol: ℕ, policy: NumericText::Policy, id: ℕ, d: PropertyDescriptor,
+        skip: d.value() = None,
+    ): define(vm, symbol, policy, id, length, d) = KeyLog::define(id, length, d).map(λ b => Some(b)) {
+        rw(on_length, set_length, skip);
+        Refl()
+    }
+
+    theorem with_value<X>(
+        vm: Calls<KeyLog<X>>, symbol: ℕ, policy: NumericText::Policy, id: ℕ, d: PropertyDescriptor, v: Value,
+        value: d.value() = Some(v),
+    ): define(vm, symbol, policy, id, length, d) =
+        convert(vm, symbol, policy, id, d, v)
+    {
+        rw(on_length, set_length, value);
+        Refl()
+    }
+
+    theorem first_threw<X>(
+        vm: Calls<KeyLog<X>>, symbol: ℕ, policy: NumericText::Policy, id: ℕ, d: PropertyDescriptor, v, err: Value,
+        s, t: KeyLog<X>,
+        value: d.value() = Some(v),
+        thrown: vm.to_number(symbol, policy, v).run(s) = (Err(err), t),
+    ): define(vm, symbol, policy, id, length, d).run(s) = (Err(err), t) {
+        have bad: vm.to_uint32(symbol, policy, v).run(s) = (Err(err), t) := {
+            rw(Calls::to_uint32, Eval::map, Eval::bind, thrown);
+            Refl()
+        };
+        rw(with_value(vm, symbol, policy, id, d, v, value), convert);
+        @Eval::bind_err(KeyLog<X>, JSNumber, Option<Bool>, vm.to_uint32(symbol, policy, v), s, t, err, bad,
+            λ n => vm.to_number(symbol, policy, v).bind(confirm(vm, id, d, n)))
+    }
+
+    theorem converted<S>(
+        vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, v: Value, s, t: S, a: JSNumber,
+        first: vm.to_number(symbol, policy, v).run(s) = (Ok(a), t),
+    ): vm.to_uint32(symbol, policy, v).run(s) = (Ok(a.to_uint32()), t) {
+        rw(Calls::to_uint32, Eval::map, Eval::bind, first);
+        Refl()
+    }
+
+    theorem after_first<X>(
+        vm: Calls<KeyLog<X>>, symbol: ℕ, policy: NumericText::Policy, id: ℕ, d: PropertyDescriptor, v: Value,
+        s, m: KeyLog<X>, a: JSNumber,
+        value: d.value() = Some(v),
+        first: vm.to_number(symbol, policy, v).run(s) = (Ok(a), m),
+    ): define(vm, symbol, policy, id, length, d).run(s) =
+        vm.to_number(symbol, policy, v).bind(confirm(vm, id, d, a.to_uint32())).run(m)
+    {
+        rw(with_value(vm, symbol, policy, id, d, v, value), convert);
+        @Eval::bind_ok(KeyLog<X>, JSNumber, Option<Bool>, vm.to_uint32(symbol, policy, v), s, m, a.to_uint32(),
+            converted(vm, symbol, policy, v, s, m, a, first), λ n => vm.to_number(symbol, policy, v).bind(confirm(vm, id, d, n)))
+    }
+
+    theorem second_threw<X>(
+        vm: Calls<KeyLog<X>>, symbol: ℕ, policy: NumericText::Policy, id: ℕ, d: PropertyDescriptor, v, err: Value,
+        s, m, t: KeyLog<X>, a: JSNumber,
+        value: d.value() = Some(v),
+        first: vm.to_number(symbol, policy, v).run(s) = (Ok(a), m),
+        thrown: vm.to_number(symbol, policy, v).run(m) = (Err(err), t),
+    ): define(vm, symbol, policy, id, length, d).run(s) = (Err(err), t) {
+        rw(after_first(vm, symbol, policy, id, d, v, s, m, a, value, first), Eval::bind, thrown);
+        Refl()
+    }
+
+    theorem compared<X>(vm: Calls<KeyLog<X>>, id: ℕ, d: PropertyDescriptor, n, check: JSNumber, t: KeyLog<X>):
+        confirm(vm, id, d, n, check).run(t) =
+        if n.same_value_zero(check) { resize(hook(vm), id, d, n).run(t) } else { vm.ops.error(RangeError).run(t) }
+    {
+        have test: Value::same_value_zero(Number(n), Number(check)) = n.same_value_zero(check) := Refl();
+        rw(confirm, test);
+        match n.same_value_zero(check) {
+            _ => Refl(),
+        }
+    }
+
+    theorem trace<X>(
+        vm: Calls<KeyLog<X>>, symbol: ℕ, policy: NumericText::Policy, id: ℕ, d: PropertyDescriptor, v: Value,
+        s, m, t: KeyLog<X>, a, b: JSNumber,
+        value: d.value() = Some(v),
+        first: vm.to_number(symbol, policy, v).run(s) = (Ok(a), m),
+        second: vm.to_number(symbol, policy, v).run(m) = (Ok(b), t),
+    ): define(vm, symbol, policy, id, length, d).run(s) =
+        if a.to_uint32().same_value_zero(b) { resize(hook(vm), id, d, a.to_uint32()).run(t) } else { vm.ops.error(RangeError).run(t) }
+    {
+        rw(after_first(vm, symbol, policy, id, d, v, s, m, a, value, first), Eval::bind, second);
+        compared(vm, id, d, a.to_uint32(), b, t)
+    }
+}

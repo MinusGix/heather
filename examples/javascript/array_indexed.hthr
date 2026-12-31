@@ -1,0 +1,93 @@
+// Exact state transitions of Array.[[DefineOwnProperty]] for
+// canonical indices below the current length and at or above it.
+import self::array_element;
+
+namespace JSArray {
+    theorem direct<X>(
+        s: KeyLog<X>, id, old, i: ℕ, k: PropertyKey, d: PropertyDescriptor, w: Bool,
+        before: Valid(s, id, old, w),
+        ok: (Nat::le_bool(old, i) && ! w) = false,
+    ): indexed(id, k, d, i).run(s) = store_index(id, i, k, d, w, Nat::le_bool(old, i)).run(s) {
+        rw(indexed, Eval::bind, KeyLog::read(s, id, length), before.header, decode(old, w, before.fits), ok);
+        Refl()
+    }
+
+    theorem inside<X>(
+        s: KeyLog<X>, id, old, i: ℕ, k: PropertyKey, d: PropertyDescriptor, w: Bool,
+        before: Valid(s, id, old, w),
+        small: i < old,
+    ): indexed(id, k, d, i).run(s) = KeyLog::define(id, k, d).map(λ b => Some(b)).run(s) {
+        have ok: (Nat::le_bool(old, i) && ! w) = false := { rw(leb_false(small)); Refl() };
+        rw(direct(s, id, old, i, k, d, w, before, ok), leb_false(small), store_index, Eval::map, Eval::bind,
+            standard(s, id, k, d));
+        match plan(s, id, k, d).accepted() {
+            _ => Refl(),
+        }
+    }
+
+    theorem locked_out<X>(
+        s: KeyLog<X>, id, old, i: ℕ, k: PropertyKey, d: PropertyDescriptor,
+        before: Valid(s, id, old, false),
+        high: old <= i,
+    ): indexed(id, k, d, i).run(s) = (Ok(Some(false)), s) {
+        rw(indexed, Eval::bind, KeyLog::read(s, id, length), before.header, decode(old, false, before.fits),
+            leb_true(high));
+        Refl()
+    }
+
+    theorem length_write<X>(s: KeyLog<X>, id, old, n: ℕ, current: s.heap.own(id, length) = Some(cell(old, true))):
+        KeyLog::define(id, length, cell(n, true).describe()).run(s) = (Ok(true), put(s, id, n, true))
+    {
+        rw(KeyLog::definition(s, id, length, cell(n, true).describe()), current);
+        Refl()
+    }
+
+    theorem attempt<X>(
+        s: KeyLog<X>, id, old, i: ℕ, k: PropertyKey, d: PropertyDescriptor,
+        before: Valid(s, id, old, true),
+        high: old <= i,
+    ): indexed(id, k, d, i).run(s) =
+        store_index(id, i, k, d, true, true).run(s)
+    {
+        have ok: (Nat::le_bool(old, i) && ! true) = false := { rw(leb_true(high)); Refl() };
+        rw(direct(s, id, old, i, k, d, true, before, ok), leb_true(high));
+        Refl()
+    }
+
+    fn expand<X>(s: KeyLog<X>, id: ℕ, k: PropertyKey, d: PropertyDescriptor) → KeyLog<X> {
+        put(s.put(id, k, d.create()), id, Succ(k.rank()), true)
+    }
+
+    theorem extension<X>(
+        s: KeyLog<X>, id, old: ℕ, k: PropertyKey, d: PropertyDescriptor,
+        before: Valid(s, id, old, true),
+        high: eligible(old, k) = true,
+        room: s.heap.extensible(id) = true,
+    ): indexed(id, k, d, k.rank()).run(s) = (Ok(Some(true)), expand(s, id, k, d)) {
+        have facts: k.indexed() = true ∧ Nat::le_bool(old, k.rank()) = true := Bool::and_true_iff.mp(high);
+        have free := vacant(s, id, old, k, before.indices, high);
+        have start := s.fresh(id, k, d, room, free);
+        let t := s.put(id, k, d.create());
+        have current := unchanged_header(s, id, old, true, k, d.create(), not_length(k, facts.left), before);
+        have done := length_write(t, id, old, Succ(k.rank()), current);
+        rw(attempt(s, id, old, k.rank(), k, d, before, le_of_leb(facts.right)), store_index,
+            Eval::bind, start, done);
+        Refl()
+    }
+
+    theorem closed<X>(
+        s: KeyLog<X>, id, old: ℕ, k: PropertyKey, d: PropertyDescriptor,
+        before: Valid(s, id, old, true),
+        high: eligible(old, k) = true,
+        shut: s.heap.extensible(id) = false,
+    ): indexed(id, k, d, k.rank()).run(s) = (Ok(Some(false)), s) {
+        have facts: k.indexed() = true ∧ Nat::le_bool(old, k.rank()) = true := Bool::and_true_iff.mp(high);
+        have free := vacant(s, id, old, k, before.indices, high);
+        have no: KeyLog::define(id, k, d).run(s) = (Ok(false), s) := {
+            rw(KeyLog::definition(s, id, k, d), free, shut);
+            Refl()
+        };
+        rw(attempt(s, id, old, k.rank(), k, d, before, le_of_leb(facts.right)), store_index, Eval::bind, no);
+        Refl()
+    }
+}

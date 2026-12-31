@@ -1,0 +1,87 @@
+// Reusable facts for the array methods. No write to an ordinary
+// cell changes prototypes, extensibility, or ambient state. The
+// frame includes every other object's creation history.
+import self::array_valid;
+
+namespace JSArray {
+    struct Frame<X>(s, t: KeyLog<X>, id: ℕ) {
+        ambient: t.heap.extra = s.heap.extra,
+        prototypes: t.heap.prototypes = s.heap.prototypes,
+        open: t.heap.extensible = s.heap.extensible,
+        other: ∀ i: ℕ, i ≠ id → ∀ k: PropertyKey, t.heap.own(i, k) = s.heap.own(i, k),
+        histories: ∀ i: ℕ, i ≠ id → t.created(i) = s.created(i),
+    }
+
+    theorem refl<X>(s: KeyLog<X>, id: ℕ): Frame(s, s, id) {
+        Frame::mk(Refl(), Refl(), Refl(), λ _ _ _ => Refl(), λ _ _ => Refl())
+    }
+
+    theorem chain<X>(
+        { s, t, u: KeyLog<X> }, { id: ℕ },
+        left: Frame(s, t, id),
+        right: Frame(t, u, id),
+    ): Frame(s, u, id) {
+        Frame::mk(right.ambient.trans(left.ambient), right.prototypes.trans(left.prototypes),
+            right.open.trans(left.open), λ i neq k => right.other(i, neq, k).trans(left.other(i, neq, k)),
+            λ i neq => right.histories(i, neq).trans(left.histories(i, neq)))
+    }
+
+    theorem install<X>(s: KeyLog<X>, id: ℕ, k: PropertyKey, p: OwnProperty): Frame(s, s.put(id, k, p), id) {
+        Frame::mk(
+            Refl(),
+            Refl(),
+            Refl(),
+            λ i neq q => {
+                have apart := Reflects::eq_false(_, same_reflects(i, id), neq);
+                s.heap.frame(id, k, p, i, q, by ground(apart))
+            },
+            s.there(s.heap.install(id, k, p), id, k, true),
+        )
+    }
+
+    theorem remove<X>(s: KeyLog<X>, id: ℕ, k: PropertyKey): Frame(s, s.remove(id, k), id) {
+        Frame::mk(
+            Refl(),
+            Refl(),
+            Refl(),
+            λ i neq q => {
+                have apart := Reflects::eq_false(_, same_reflects(i, id), neq);
+                s.heap.remove_frame(id, k, i, q, by ground(apart))
+            },
+            s.there(s.heap.remove(id, k), id, k, false),
+        )
+    }
+
+    theorem erase_frame<X>(id, b: ℕ, keys: List<PropertyKey>): ∀ s: KeyLog<X>, Frame(s, erase(id, b, keys, s), id) {
+        match keys {
+            [] => λ s => refl(s, id),
+            [k, .._] with (ih) => λ s => {
+                rw(erase);
+                if h: b <= k.rank() { chain(remove(s, id, k), ih(s.remove(id, k))) } else { ih(s) }
+            },
+        }
+    }
+
+    theorem repair_frame<X>(
+        s: KeyLog<X>, id, n: ℕ, d: PropertyDescriptor, q: Option<PropertyKey>,
+    ): Frame(s, repaired(s, id, n, d, q), id) {
+        match q {
+            Some(k) => install(s, id, length, cell(Succ(k.rank()), d.writable().unwrap_or(true))),
+            None => {
+                rw(repaired);
+                match d.writable().unwrap_or(true) {
+                    true => refl(s, id),
+                    false => install(s, id, length, cell(n, false)),
+                }
+            },
+        }
+    }
+
+    theorem locality<X>(
+        s: KeyLog<X>, id, n: ℕ, d: PropertyDescriptor, q: Option<PropertyKey>,
+    ): Frame(s, final(s, id, n, d, q), id) {
+        let t := put(s, id, n, true);
+        chain(install(s, id, length, cell(n, true)), chain(erase_frame(id, depth(n, q), todo(t, id, n), t),
+            repair_frame(wiped(t, id, n, q), id, n, d, q)))
+    }
+}

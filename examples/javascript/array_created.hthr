@@ -1,0 +1,85 @@
+// ArrayCreate allocates a fresh identity, initializes the slots,
+// installs exotic dispatch and defines precisely one property.
+import self::array_element;
+import self::dictionary_publish;
+
+namespace JSArray {
+    fn recorded<X>(s: Heap<X>, parent: ℕ) → Heap<X> {
+        let pool := s.heap.extra;
+        let next := pool.insert(CreationHeap::ready(Some(parent), []));
+        let allocated := next with { ambient = mark(pool.ambient, pool.next) };
+        s with { heap = s.heap with { extra = allocated } }
+    }
+
+    fn fresh<X>(s: Heap<X>, parent, n: ℕ) → Heap<X> {
+        put(recorded(s, parent), s.heap.extra.next, n, true)
+    }
+
+    theorem too_long<X>(
+        ops: PropertyOps<Heap<X>>, base, n: ℕ, proto: Option<ℕ>,
+        large: JSSize::maximum(32).value < n,
+    ): create(ops, base, n, proto) = ops.error(RangeError) {
+        rw(create, leb_true(large));
+        Refl()
+    }
+
+    theorem blank<X>(s: Heap<X>, parent: ℕ, room: Dictionary::Space(s)): Dictionary::Space(recorded(s, parent)) {
+        have tail := Dictionary::advanced(s, Some(parent), room);
+        Dictionary::Space::mk(tail.valid, tail.fresh, tail.open, tail.empty, tail.unused)
+    }
+
+    theorem built<X>(s: Heap<X>, parent, n: ℕ, room: Dictionary::Space(s)):
+        KeyLog::define(s.heap.extra.next, length, cell(n, true).describe()).run(recorded(s, parent)) =
+        (Ok(true), fresh(s, parent, n))
+    {
+        let id := s.heap.extra.next;
+        recorded(s, parent).fresh(id, length, cell(n, true).describe(), room.open(id, le_refl(id)),
+            room.empty(id, le_refl(id), length))
+    }
+
+    theorem initialized<X>(
+        s: Heap<X>, ops: PropertyOps<Heap<X>>, base, n: ℕ, proto: Option<ℕ>,
+        room: Dictionary::Space(s), fits: n <= JSSize::maximum(32).value,
+    ): create(ops, base, n, proto).run(s) = (Ok(s.heap.extra.next), fresh(s, proto.unwrap_or(base), n)) {
+        let parent := proto.unwrap_or(base);
+        let init := KeyLog::define<CreationHeap<Kinds<X>>>(s.heap.extra.next, length, cell(n, true).describe());
+        have known: create(ops, base, n, proto).run(s) = init.bind(λ _ => Eval::pure(s.heap.extra.next)).run(recorded(s, parent)) := {
+            rw(create, leb_false(nat_lift_le(n, JSSize::maximum(32).value, fits)));
+            Refl()
+        };
+        have done: init.run(recorded(s, parent)) = (Ok(true), fresh(s, parent, n)) := built(s, parent, n, room);
+        rw(known, Eval::bind, done);
+        Refl()
+    }
+
+    theorem remaining<X>(s: Heap<X>, parent, n: ℕ, room: Dictionary::Space(s)): Dictionary::Space(fresh(s, parent, n)) {
+        let id := s.heap.extra.next;
+        Dictionary::step(recorded(s, parent), id, length, cell(n, true), blank(s, parent, room), le_refl(Succ(id)))
+    }
+
+    theorem only<X>(s: Heap<X>, parent, n: ℕ, room: Dictionary::Space(s)):
+        fresh(s, parent, n).created(s.heap.extra.next) = [length]
+    {
+        let id := s.heap.extra.next;
+        let t := recorded(s, parent);
+        have first: t.created(id) = [] := room.unused(id, le_refl(id));
+        have none: t.heap.own(id, length) = None := room.empty(id, le_refl(id), length);
+        have eq := t.here(t.heap.install(id, length, cell(n, true)), id, length, true);
+        rw(first, none) in eq;
+        eq
+    }
+
+    theorem empty_array<X>(
+        s: Heap<X>, parent, n: ℕ,
+        room: Dictionary::Space(s), fits: n <= JSSize::maximum(32).value,
+    ): Valid(fresh(s, parent, n), s.heap.extra.next, n, true) {
+        let id := s.heap.extra.next;
+        let t := recorded(s, parent);
+        apply Valid::mk(remaining(s, parent, n, room).valid, fits, now(t, id, n, true));
+        λ k idx seen => {
+            have none: t.heap.own(id, k) = None := room.empty(id, le_refl(id), k);
+            rw(outside(t, id, n, true, k, not_length(k, idx)), none) in seen;
+            false_elim(impossible_ft(seen))
+        }
+    }
+}

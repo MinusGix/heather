@@ -1,0 +1,70 @@
+// A sparse sweep removes every visited entry above the obstruction
+// and leaves every other cell alone, including inherited accessors.
+import self::array_sweep;
+import self::array_cell;
+
+namespace JSArray {
+    theorem erase_valid<X>(id, b: ℕ, keys: List<PropertyKey>):
+        ∀ s: KeyLog<X>, s.valid() → erase(id, b, keys, s).valid()
+    {
+        match keys {
+            [] => λ _ valid => valid,
+            [k, .._] with (ih) => λ s valid => {
+                rw(erase);
+                if h: b <= k.rank() { ih(s.remove(id, k), s.remove_valid(id, k, valid)) } else { ih(s, valid) }
+            },
+        }
+    }
+
+    theorem unchanged<X>(id, b: ℕ, k: PropertyKey, keys: List<PropertyKey>):
+        ∀ s: KeyLog<X>, (Mem(k, keys) → b <= k.rank() → Empty)
+            → erase(id, b, keys, s).heap.own(id, k) = s.heap.own(id, k)
+    {
+        match keys {
+            [] => λ _ _ => Refl(),
+            [q, ..tail] with (ih) => λ s no => {
+                have next: Mem(k, tail) → b <= k.rank() → Empty := λ m => no(Inr(m));
+                rw(erase);
+                if high: b <= q.rank() {
+                    have other: k ≠ q := λ same => no(Inl(same), { rw(same); high });
+                    have apart := Reflects::eq_false(_, PropertyKey.eq_reflects(k, q), other);
+                    ih(s.remove(id, q), next).trans(s.heap.remove_frame(id, q, id, k, by ground(apart)))
+                } else {
+                    ih(s, next)
+                }
+            },
+        }
+    }
+
+    theorem erased<X>(id, b: ℕ, k: PropertyKey, high: b <= k.rank(), keys: List<PropertyKey>):
+        ∀ s: KeyLog<X>, Descending(keys) → Mem(k, keys) → erase(id, b, keys, s).heap.own(id, k) = None
+    {
+        match keys {
+            [] => λ _ _ m => false_elim(m),
+            [q, ..tail] with (ih) => λ s order m => match m {
+                Inl(here) => {
+                    have hit: b <= q.rank() := { rw(-here); high };
+                    have miss: Mem(k, tail) → b <= k.rank() → Empty := λ later _ => {
+                        have lt := order.fst(k, later);
+                        rw(here) in lt;
+                        lt_irrefl(_, lt)
+                    };
+                    rw(erase, leb_true(hit));
+                    have end := unchanged(id, b, k, tail, s.remove(id, q), miss);
+                    apply Eq::trans(end);
+                    rw(here);
+                    s.heap.removed(id, q)
+                },
+                Inr(rest) => { rw(erase); ih(_, order.snd, rest) },
+            },
+        }
+    }
+
+    theorem outside<X>(
+        s: KeyLog<X>, id, size: ℕ, w: Bool, k: PropertyKey,
+        away: k ≠ length,
+    ): put(s, id, size, w).heap.own(id, k) = s.heap.own(id, k) {
+        have diff := Reflects::eq_false(_, PropertyKey.eq_reflects(k, length), away);
+        s.heap.frame(id, length, cell(size, w), id, k, by ground(diff))
+    }
+}

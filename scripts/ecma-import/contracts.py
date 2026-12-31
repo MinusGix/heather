@@ -13,7 +13,7 @@ from call_sites import calls
 from source import DIRECTORY, RAW_WRITE, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses, table as source_table
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "7856ecd1d17846e91a4b99a0d6acbdf3e235ec4703f9b1f66807c706da85148c"
+PIN = "1902da98d9634eef93c6e8bdf5700d32359ce2aa0e98acafd81ce1ffbd22c5fd"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -97,6 +97,7 @@ TYPES = {
     "a DataView": "DataView", "a DataView With Buffer Witness Record": "ViewWitness",
     "a TypedArray With Buffer Witness Record": "TypedWitness", "a TypedArray or a DataView": "TypedArray|DataView",
     "a Number or *undefined*": "Number|Undefined",
+    "an Array": "Array", "an Array exotic object": "Array",
     "a TypedArray": "TypedArray", "a TypedArray element type": "ArrayElement",
     "an ArrayBuffer or SharedArrayBuffer": "ArrayBuffer",
     "an ArrayBuffer or a SharedArrayBuffer": "ArrayBuffer",

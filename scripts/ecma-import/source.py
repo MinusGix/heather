@@ -14,7 +14,7 @@ import element_table
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "396f7517c243cde015b26431165e938bfae5061d7942a63f60d3ed3c4035dd45"
+SNAPSHOT_SHA256 = "0a9384f079c83634f3a2d76c65394ba7545158798f2bfa3edb268ceff007d9c0"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -183,7 +183,17 @@ KEY_HEADERS = {
     SORT_KEYS: "OrdinaryOwnPropertyKeys ( _O_: an Object, ): a List of property keys",
     LIST_KEYS: "[[OwnPropertyKeys]] ( ): a normal completion containing a List of property keys",
 }
-PROPERTY_RULES = DESCRIPTORS | WRITE_ENTRY | LOOKUP_ENTRY | BATCH_ENTRY | KEY_HEADERS
+ARRAY_DEFINE = "sec-array-exotic-objects-defineownproperty-p-desc"
+ARRAY_SET_LENGTH = "sec-arraysetlength"
+ARRAY_CREATE = "sec-arraycreate"
+ARRAY_METHODS = {
+    ARRAY_SET_LENGTH: f"ArraySetLength ( _A_: an Array, _Desc_: a Property Descriptor, {MAY_THROW}",
+    ARRAY_DEFINE: f"[[DefineOwnProperty]] ( {KEY}_Desc_: a Property Descriptor, {MAY_THROW}",
+    ARRAY_CREATE: ("ArrayCreate ( _length_: a non-negative integer, optional _proto_: an Object, ): "
+                   "either a normal completion containing an Array exotic object or a throw completion"),
+}
+ARRAY_OPERATIONS = DIRECTORY / "array_operations.hthr"
+PROPERTY_RULES = DESCRIPTORS | WRITE_ENTRY | LOOKUP_ENTRY | BATCH_ENTRY | KEY_HEADERS | ARRAY_METHODS
 ORDINARY_OWN = "sec-ordinarygetownproperty"
 OWN_LOOKUP = DIRECTORY / "own_lookup.hthr"
 TYPED_OWN = DIRECTORY / "typed_own.hthr"
@@ -208,7 +218,8 @@ INDEX_KEYS = {
     **INDEX_METHODS,
 }
 INTERNAL_RECEIVERS = {ORDINARY_EXT: "an ordinary object", PROXY_EXT: "a Proxy exotic object",
-                      LIST_KEYS: "an ordinary object", **dict.fromkeys(INDEX_METHODS, "a TypedArray")}
+                      LIST_KEYS: "an ordinary object", ARRAY_DEFINE: "an Array exotic object",
+                      **dict.fromkeys(INDEX_METHODS, "a TypedArray")}
 EXT_HEADERS = {
     "sec-isextensible-o": f"IsExtensible ( _O_: an Object, {MAY_THROW}",
     "sec-ordinaryisextensible": "OrdinaryIsExtensible ( _O_: an Object, ): a Boolean",
@@ -859,7 +870,7 @@ class Algorithm:
             return "".join(re.findall(r"`([^`]+)`", self.production))
         name = self.header.removeprefix("Static Semantics: ").partition(" (")[0]
         if self.clause in INTERNAL_RECEIVERS:
-            owner = INTERNAL_RECEIVERS[self.clause].split()[1:]
+            owner = ["Array"] if self.clause == ARRAY_DEFINE else INTERNAL_RECEIVERS[self.clause].split()[1:]
             return "".join(part[0].upper() + part[1:] for part in owner) + "." + name
         return re.sub(r" \[ %([^%]+)% \]", r"[\1]", name)
 
@@ -1209,7 +1220,7 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
         truncation(snapshot)
     wanted = headers | productions
     parts = clauses(snapshot, {c: None for root in wanted for c in subtree(root)})
-    indices = key_schema.read(snapshot) if headers.keys() & KEY_HEADERS.keys() else None
+    indices = key_schema.read(snapshot) if headers.keys() & (KEY_HEADERS | ARRAY_METHODS).keys() else None
     attributes = None
     if headers.keys() & PROPERTY_RULES.keys():
         attributes = descriptor_schema.read(descriptor_schema.classification(snapshot),
@@ -1275,7 +1286,7 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
                                          production or actual, params, receiver, conversion=conversion,
                                          elements=elements if clause in ELEMENT_TABLE_USERS else (),
                                          attributes=attributes if clause in PROPERTY_RULES else None,
-                                         indices=indices if clause in KEY_HEADERS else None)
+                                         indices=indices if clause in KEY_HEADERS or clause in ARRAY_METHODS else None)
             production = ""
         if production or seen.keys() != expected.keys():
             raise ValueError(f"{clause}: missing algorithm for {production or expected.keys() - seen.keys()}")

@@ -1,0 +1,78 @@
+// Separate the initial descriptor check from the deletion phase.
+// Refusal here is atomic. A failed deletion has a different result.
+import self::array_growth;
+import self::array_locked;
+
+namespace JSArray {
+    fn Answer<X> → Sort { Result<Option<Bool>, Value> × KeyLog<X> }
+
+    fn Post<X>(s: KeyLog<X>, id, n: ℕ, v, permitted: Bool, r: Answer<X>) → Sort {
+        if permitted {
+            ∃ b: ℕ, ∃ ok: Bool, ∃ t: KeyLog<X>,
+                r = (Ok(Some(ok)), t) ∧ LengthChange(s, t, id, n, b, v, ok)
+        } else {
+            r = (Ok(Some(false)), s)
+        }
+    }
+
+    fn accepts(d: PropertyDescriptor, old, n: ℕ, w: Bool) → Bool {
+        if w { flags(d) } else { unchanged_size(d, old, n) }
+    }
+
+    theorem upper<X>(
+        s: KeyLog<X>, call: KeyLog::Hook<X>, id, old, n: ℕ, w: Bool, d: PropertyDescriptor,
+        valid: Valid(s, id, old, w),
+        le: old <= n,
+        fits: n <= JSSize::maximum(32).value,
+    ): resize(call, id, d, num(n)).run(s) =
+        KeyLog::define(id, length, change(d, num(n), d.writable())).map(λ b => Some(b)).run(s)
+    {
+        rw(resize, Eval::bind, KeyLog::read(s, id, length), valid.header, decode(old, w, valid.fits),
+            recover(n, fits), leb_true(le));
+        Refl()
+    }
+
+    theorem locked_valid<X>(
+        s: KeyLog<X>, id, old, n: ℕ, d: PropertyDescriptor,
+        before: Valid(s, id, old, false),
+        fits: n <= JSSize::maximum(32).value,
+    ): Post(s, id, n, d.writable().unwrap_or(false), unchanged_size(d, old, n),
+        KeyLog::define(id, length, change(d, num(n), d.writable())).map(λ b => Some(b)).run(s))
+    {
+        let patch := change(d, num(n), d.writable());
+        rw(Eval::map, Eval::bind, KeyLog::definition(s, id, length, patch), before.header,
+            locked(d, s.heap.extensible(id), old, n, before.fits, fits));
+        match yes: unchanged_size(d, old, n) {
+            false => Refl(),
+            true => {
+                have keep: (flags(d) && ! d.writable().unwrap_or(false)) = true ∧ Nat::eq_bool(n, old) = true :=
+                    Bool::and_true_iff.mp(yes);
+                have agree: n = old := same_sound(keep.right);
+                have same: d.writable().unwrap_or(false) = false :=
+                    Bool::not_true_iff(_).mp(Bool::and_true_iff.mp(keep.left).right);
+                have valid: Valid(s, id, n, d.writable().unwrap_or(false)) := { rw(agree, same); before };
+                ⟨n, ⟨true, ⟨s, ⟨Refl(), settled_at(s, id, n, d.writable().unwrap_or(false), valid)⟩⟩⟩⟩
+            },
+        }
+    }
+
+    theorem grow<X>(
+        s: KeyLog<X>, id, old, n: ℕ, d: PropertyDescriptor,
+        before: Valid(s, id, old, true),
+        le: old <= n,
+        fits: n <= JSSize::maximum(32).value,
+    ): Post(s, id, n, d.writable().unwrap_or(true), flags(d),
+        KeyLog::define(id, length, change(d, num(n), d.writable())).map(λ b => Some(b)).run(s))
+    {
+        match yes: flags(d) {
+            false => { rw(Eval::map, Eval::bind, wrong(s, id, old, n, d.writable(), d, before.header, yes)); Refl() },
+            true => {
+                let w := d.writable().unwrap_or(true);
+                have done := write(s, id, old, n, d.writable(), d, before.header, yes);
+                have result := extend(s, id, old, n, true, w, before, le, fits);
+                rw(Eval::map, Eval::bind, done);
+                ⟨n, ⟨true, ⟨put(s, id, n, w), ⟨Refl(), result⟩⟩⟩⟩
+            },
+        }
+    }
+}

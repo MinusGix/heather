@@ -1,0 +1,69 @@
+// Combine the temporary definition, the ordered deletion loop and
+// the final write. No externally supplied prediction of the failed
+// key is required.
+import self::array_cleanup;
+import self::array_numbers;
+
+namespace JSArray {
+    fn Sweep<X>(s: KeyLog<X>, call: KeyLog::Hook<X>, id, n: ℕ, q: Option<PropertyKey>) → Sort {
+        let t := put(s, id, n, true);
+        Done(t, call, id, n, todo(t, id, n), q)
+    }
+
+    fn final<X>(s: KeyLog<X>, id, n: ℕ, d: PropertyDescriptor, q: Option<PropertyKey>) → KeyLog<X> {
+        settled(put(s, id, n, true), id, n, d, q)
+    }
+
+    theorem shrink_at<X>(
+        s, t: KeyLog<X>, call: KeyLog::Hook<X>, id: ℕ, d: PropertyDescriptor, z: JSNumber, n: ℕ, ok: Bool,
+        amount: count(z) = n,
+        ready: KeyLog::define(id, length, change(d, z, d.writable().map(λ _ => true))).run(s) = (Ok(ok), t),
+    ): shrink(call, id, d, z).run(s) =
+        if ok { sweep(call, id, todo(t, id, n)).bind(finish(id, d)).run(t) } else { (Ok(Some(false)), t) }
+    {
+        let proceed: Bool → Eval<KeyLog<X>, Option<Bool>> := λ yes => if yes {
+            let keys <- Eval::mk<KeyLog<X>, List<PropertyKey>>(λ u => (Ok(pending(count(z), u.created(id))), u));
+            let q <- sweep(call, id, keys);
+            finish(id, d, q)
+        } else {
+            Eval::pure(Some(false))
+        };
+        let put_size := KeyLog::define(id, length, change(d, z, d.writable().map(λ _ => true)));
+        apply Eq::trans(@Eval::bind_ok(KeyLog<X>, Bool, Option<Bool>, put_size, s, t, ok, ready, proceed));
+        rw(-amount);
+        match ok {
+            _ => Refl(),
+        }
+    }
+
+    theorem execute<X>(
+        s: KeyLog<X>, call: KeyLog::Hook<X>, id, old, n: ℕ, d: PropertyDescriptor,
+        current: s.heap.own(id, length) = Some(cell(old, true)),
+        valid: s.valid(), ok: flags(d) = true, fits: n <= JSSize::maximum(32).value,
+    ): ∃ q: Option<PropertyKey>, Sweep(s, call, id, n, q)
+        ∧ shrink(call, id, d, num(n)).run(s) = (Ok(Some(complete(q))), final(s, id, n, d, q))
+    {
+        let t := put(s, id, n, true);
+        have good: t.valid() := s.put_valid(id, length, cell(n, true), valid);
+        match start(t, call, id, n, good) {
+            ⟨q, ran⟩ => {
+                have end := cleanup(t, call, id, n, d, q, now(s, id, n, true), good, ok, ran);
+                have first := first_write(s, id, old, n, d, current, ok);
+                have go: shrink(call, id, d, num(n)).run(s) =
+                    (Ok(Some(complete(q))), final(s, id, n, d, q)) := {
+                        shrink_at(s, t, call, id, d, num(n), n, true, recover(n, fits), first).trans(end)
+                    };
+                ⟨q, ⟨ran, go⟩⟩
+            },
+        }
+    }
+
+    theorem bad_flags<X>(
+        s: KeyLog<X>, call: KeyLog::Hook<X>, id, old, n: ℕ, d: PropertyDescriptor,
+        current: s.heap.own(id, length) = Some(cell(old, true)),
+        no: flags(d) = false,
+    ): shrink(call, id, d, num(n)).run(s) = (Ok(Some(false)), s) {
+        have first := wrong(s, id, old, n, d.writable().map(λ _ => true), d, current, no);
+        shrink_at(s, s, call, id, d, num(n), count(num(n)), false, Refl(), first)
+    }
+}

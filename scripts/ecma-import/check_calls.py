@@ -23,9 +23,10 @@ import descriptor_model
 import define_model
 import write_model
 import display_model
+import array_model
 import batch_model
 import key_order_model
-from source import KEY_HEADERS
+from source import ARRAY_METHODS, ARRAY_SET_LENGTH, KEY_HEADERS
 from source import BATCH_ENTRY, DEFINE_PROPERTIES, GET_DESCRIPTORS, OBJECT_CREATE
 from source import LOOKUP_ENTRY, LOOKUP_OBJECT, LOOKUP_REFLECT, FROM_DESCRIPTOR
 import typed_key
@@ -44,7 +45,7 @@ from source import (ARRAY_AT, BIGINT, BITWISE_LOOP, WIDTH_HEADERS, NUMBER_WIDTH_
 
 # Proxy and callable are overlapping classes. Keep their intersection
 # when reasoning about the successful edge of either test.
-OBJECTS = {"PlainObject", "DataView", "TypedArray", "ArrayBuffer", "PlainFunction", "NonCallableProxy", "CallableProxy"}
+OBJECTS = {"PlainObject", "Array", "DataView", "TypedArray", "ArrayBuffer", "PlainFunction", "NonCallableProxy", "CallableProxy"}
 LANGUAGE = {"Undefined", "Null", "Boolean", "String", "Symbol", "Number", "BigInt"} | OBJECTS
 NODES = {
     "AssignmentExpression", "Initializer", "Expression", "IdentifierName", "BitwiseORExpression",
@@ -232,6 +233,13 @@ def infer(expr, variables, catalog):
         if any(argument(field, "Value", variables, catalog)["refine"] for field in m.groups()):
             raise ValueError("Map entry requires two values")
         return "MapEntry"
+    if expr == "PropertyDescriptor { [[Writable]]: *false* }":
+        return "Descriptor"
+    if m := re.fullmatch(r"PropertyDescriptor \{ \[\[Value\]\]: (𝔽\(" + VAR + r"\)), "
+                         r"\[\[Writable\]\]: \*(?:true|false)\*, \[\[Enumerable\]\]: \*(?:true|false)\*, "
+                         r"\[\[Configurable\]\]: \*(?:true|false)\* \}", expr):
+        argument(m[1], "Number", variables, catalog)
+        return "Descriptor"
     if expr.startswith("the PropertyDescriptor { ") and expr.endswith(" }"):
         return "Descriptor"
     if expr.startswith("« ") and expr.endswith(" »"):
@@ -301,6 +309,17 @@ def check_site(rule, site, variables, catalog):
         if site.marker != "!" or not size.NUMBER.fullmatch(site.args[0]):
             raise ValueError("expected ! ToString on a Number index")
         data["normal"] = "size_laws.hthr / JSSize::normal_key on a bounded index"
+    elif rule.clause in ARRAY_METHODS and site.marker == "!":
+        # The step reader verifies the array receiver and the guard on
+        # each String, including the predicate in the loop header.
+        if site.name == "ToUint32" and len(site.args) == 1 and variables.get(site.args[0]) == "String":
+            data["normal"] = "array_index_value.hthr / JSArray::uint32 on an array index"
+        elif site.name == "[[Delete]]" and rule.clause == ARRAY_SET_LENGTH:
+            data["normal"] = "key_store.hthr / KeyLog::deletion on ordinary cells"
+        elif site.name == "OrdinaryDefineOwnProperty":
+            data["normal"] = "key_store.hthr / KeyLog::definition on ordinary cells"
+        else:
+            raise ValueError(f"unreviewed array assertion for {site.name}")
     elif rule.clause == GET_DESCRIPTORS and site.name == "CreateDataPropertyOrThrow":
         # The receiver is the fresh dictionary, distinct from both the
         # source and each object created by FromPropertyDescriptor.
@@ -334,6 +353,9 @@ def guard(text):
         if not match:
             raise ValueError(f"unsupported test {text!r}")
         return "condition", match[1]
+    if test := re.fullmatch(r"For each own property key .+? such that (.+), "
+                            r"in (?:ascending|descending) (?:numeric index order|chronological order of property creation), do", text):
+        return "condition", test[1]
     if bitwise_model.UNTIL.fullmatch(text):
         return "condition", text.removeprefix("Repeat, until ").removesuffix(",")
     if text.startswith("Repeat, while "):
@@ -767,23 +789,26 @@ def check_view(rule, catalog):
     return checked
 
 
-def check_typed(rule, catalog, local_types, after=None):
+def check_typed(rule, catalog, local_types, after=None, before=None):
     # The step reader has checked the reaching definitions. Local types
     # need only include bindings used as arguments to abstract calls.
     variables = initial(rule, catalog) | local_types
     origins = {}
     checked = {}
     for i, (path, raw) in enumerate(numbered(rule), 1):
+        if before and i in before:
+            variables.update(before[i])
+            origins.update(dict.fromkeys(before[i], path))
         sites = []
         for site in calls(raw):
             data = check_site(rule, site, variables, catalog)
             if any(arg["refine"] for arg in data["arguments"]):
                 raise ValueError(f"{rule.label}: unchecked argument of {site.name}")
-            if "normal" in data and site.name == "CreateDataPropertyOrThrow":
-                # Both descriptor readers bind the fresh object at the
-                # OrdinaryObjectCreate step. Follow its actual spelling.
+            if "normal" in data and site.name in ("CreateDataPropertyOrThrow", "ToUint32"):
+                # Follow the fresh object or the String introduced
+                # by an array index test, including the loop predicate.
                 if site.args[0] not in origins:
-                    raise ValueError(f"{rule.label}: missing fresh object for {site.name}")
+                    raise ValueError(f"{rule.label}: missing binding for {site.name}")
                 data["normal_from"] = [origins[site.args[0]]]
             sites.append((site, data))
         checked[path] = guard(raw.strip().removeprefix("1. ")), sites
@@ -841,6 +866,9 @@ def check_rule(rule, catalog):
     if rule.clause in KEY_HEADERS:
         key_order_model.read(rule)
         return check_typed(rule, catalog, {})
+    if rule.clause in ARRAY_METHODS:
+        reader = array_model.read(rule)
+        return check_typed(rule, catalog, {}, reader.after, reader.before)
     if rule.clause in BATCH_ENTRY:
         return check_typed(rule, catalog, {}, batch_model.read(rule).after)
     if rule.clause in WRITE_ENTRY or rule.clause in LOOKUP_ENTRY:

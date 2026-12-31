@@ -1,0 +1,51 @@
+// An array has a legal length and no own array index at or above
+// that length. It can be sparse, sealed, frozen, or non-extensible.
+import self::array_image;
+
+namespace JSArray {
+    fn Within<X>(s: KeyLog<X>, id, size: ℕ) → Sort {
+        ∀ k: PropertyKey, k.indexed() = true → s.heap.own(id, k).is_some() = true → k.rank() < size
+    }
+
+    struct Valid<X>(s: KeyLog<X>, id, size: ℕ, w: Bool) {
+        log: s.valid(),
+        fits: size <= JSSize::maximum(32).value,
+        header: s.heap.own(id, length) = Some(cell(size, w)),
+        indices: Within(s, id, size),
+    }
+
+    fn Cells<X>(s, t: KeyLog<X>, id, b: ℕ) → Sort {
+        ∀ k: PropertyKey, k ≠ length
+            → t.heap.own(id, k) = if eligible(b, k) { None } else { s.heap.own(id, k) }
+    }
+
+    theorem behind<X>(s, t: KeyLog<X>, id, b: ℕ, cells: Cells(s, t, id, b)): Within(t, id, b) {
+        λ k idx seen => {
+            apply lt_of_not_le(_, _);
+            λ high => {
+                have hit: eligible(b, k) = true := Bool::and_true_iff.mpr(⟨idx, leb_true(high)⟩);
+                rw(cells(k, not_length(k, idx)), hit) in seen;
+                impossible_ft(seen)
+            }
+        }
+    }
+
+    theorem covered<X>(s: KeyLog<X>, id, size: ℕ, safe: Within(s, id, size)): Covers(s, id, size) {
+        λ k idx fixed => safe(k, idx, protected_live(s, id, k, false, fixed))
+    }
+
+    theorem output<X>(
+        s: KeyLog<X>, id, n: ℕ, d: PropertyDescriptor, q: Option<PropertyKey>,
+        valid: s.valid(),
+        ge: n <= depth(n, q),
+        fits: depth(n, q) <= JSSize::maximum(32).value,
+    ): Valid(final(s, id, n, d, q), id, depth(n, q), d.writable().unwrap_or(true)) {
+        let t := put(s, id, n, true);
+        let u := wiped(t, id, n, q);
+        have good: t.valid() := s.put_valid(id, length, cell(n, true), valid);
+        have erased: u.valid() := erase_valid(id, depth(n, q), todo(t, id, n), t, good);
+        have current := wiped_length(t, id, n, q, good).trans(now(s, id, n, true));
+        Valid::mk(repaired_valid(u, id, n, d, q, erased), fits, header_after(u, id, n, d, q, current),
+            behind(s, final(s, id, n, d, q), id, depth(n, q), λ k away => image(s, id, n, d, q, k, away, valid, ge)))
+    }
+}

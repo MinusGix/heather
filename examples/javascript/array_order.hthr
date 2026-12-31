@@ -1,0 +1,71 @@
+// Iteration visits live indices only. In particular no scan of the
+// holes below a large sparse index is required.
+import self::array_operations;
+import self::key_snapshot;
+import std::data::list::mem;
+
+namespace JSArray {
+    fn eligible(n: ℕ, k: PropertyKey) → Bool { k.indexed() && n <= k.rank() }
+
+    fn later(x, y: PropertyKey) → Sort { y.rank() < x.rank() }
+
+    fn Descending(keys: List<PropertyKey>) → Sort { Pairwise(keys, later) }
+
+    theorem down(keys: List<PropertyKey>):
+        NoDup(keys) → KeyHistory::OnlyIndices(keys) → InOrder(PropertyKey::rank, keys) → Descending(keys.rev())
+    {
+        match keys {
+            [] => λ _ _ _ => (),
+            [x, ..tail] with (ih) => λ unique only order => {
+                have first := only(x, Inl(Refl()));
+                have smaller: (y: PropertyKey) → Mem(y, tail) → x.rank() < y.rank() := λ y m =>
+                    lt_of_le_of_ne(_, _, order.fst(y, m), λ eq => {
+                        have same := x.index_inj(y, first, only(y, Inr(m)), eq);
+                        unique.fst({ rw(same); m })
+                    });
+                have rest := ih(unique.snd, λ k m => only(k, Inr(m)), order.snd);
+                have last: Descending([x]) := (λ _ m => false_elim(m), ());
+                pairwise_append(tail.rev(), [x], later, last, rest, λ y k m one => match one {
+                    Inl(eq) => { rw(eq); smaller(y, mem_rev(tail, y, m)) },
+                    Inr(no) => false_elim(no),
+                })
+            },
+        }
+    }
+
+    theorem sorted(n: ℕ, keys: List<PropertyKey>, once: NoDup(keys)): Descending(pending(n, keys)) {
+        let xs := KeyHistory::arrange(keys);
+        let keep := eligible(n);
+        have unique := KeyHistory::nodup_filter(xs, keep, KeyHistory::distinct(keys, once));
+        have only: KeyHistory::OnlyIndices(xs.filter(keep)) := λ k m => {
+            have h: (k.indexed() && n <= k.rank()) = true := mem_filter_holds(xs, k, keep, m);
+            Bool::and_true_iff.mp(h).left
+        };
+        down(xs.filter(keep), unique, only,
+            pairwise_filter(xs, λ a b => a.rank() <= b.rank(), keep, KeyHistory::sorted(keys)))
+    }
+
+    theorem pending_iff<X>(s: KeyLog<X>, id, n: ℕ, k: PropertyKey, valid: s.valid()):
+        Mem(k, pending(n, s.created(id))) ↔ s.heap.own(id, k).is_some() = true ∧ k.indexed() = true ∧ n <= k.rank()
+    {
+        let xs := s.keys(id);
+        let test := eligible(n);
+        have same: Mem(k, pending(n, s.created(id))) ↔ Mem(k, xs.filter(test)) := Mem::reverse;
+        have yes: test(k) = true ↔ k.indexed() = true ∧ n <= k.rank() := {
+            ⟨
+                λ ok => {
+                    have a: k.indexed() = true ∧ Nat::le_bool(n, k.rank()) = true := Bool::and_true_iff.mp(ok);
+                    ⟨a.left, le_of_leb(a.right)⟩
+                },
+                λ h => Bool::and_true_iff.mpr(⟨h.left, leb_true(h.right)⟩),
+            ⟩
+        };
+        ⟨
+            λ m => {
+                have pair := filter_member(xs, k, test, same.mp(m));
+                ⟨s.exactly(id, k, valid).mp(pair.fst), yes.mp(pair.snd)⟩
+            },
+            λ h => same.mpr(mem_filter_of(xs, k, test, s.exactly(id, k, valid).mpr(h.left), yes.mpr(h.right))),
+        ⟩
+    }
+}

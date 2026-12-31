@@ -1,0 +1,99 @@
+// The write of [[Writable]]: false is delayed until after the sweep.
+// On failure the repaired size and the final attribute are committed
+// together, even though the operation then reports false.
+import self::array_erased;
+import self::key_literals;
+
+namespace JSArray {
+    fn complete(q: Option<PropertyKey>) → Bool {
+        match q {
+            None => true,
+            Some(_) => false,
+        }
+    }
+
+    fn repaired<X>(s: KeyLog<X>, id, n: ℕ, d: PropertyDescriptor, q: Option<PropertyKey>) → KeyLog<X> {
+        match q {
+            Some(k) => put(s, id, Succ(k.rank()), d.writable().unwrap_or(true)),
+            None => if d.writable().unwrap_or(true) { s } else { put(s, id, n, false) },
+        }
+    }
+
+    theorem after_sweep<X>(
+        s: KeyLog<X>, id, n: ℕ, d: PropertyDescriptor, q: Option<PropertyKey>,
+        before: s.heap.own(id, length) = Some(cell(n, true)),
+        ok: flags(d) = true,
+    ): finish(id, d, q).run(s) = (Ok(Some(complete(q))), repaired(s, id, n, d, q)) {
+        match q {
+            Some(k) => {
+                have repair := write(s, id, n, Succ(k.rank()), d.writable(), d, before, ok);
+                rw(finish, Eval::bind, repair);
+                Refl()
+            },
+            None => {
+                rw(finish, repaired);
+                match h: d.writable().unwrap_or(true) {
+                    true => Refl(),
+                    false => { rw(Eval::bind, seal(s, id, n, before)); Refl() },
+                }
+            },
+        }
+    }
+
+    theorem header_after<X>(
+        s: KeyLog<X>, id, n: ℕ, d: PropertyDescriptor, q: Option<PropertyKey>,
+        before: s.heap.own(id, length) = Some(cell(n, true)),
+    ): repaired(s, id, n, d, q).heap.own(id, length) = Some(cell(depth(n, q), d.writable().unwrap_or(true))) {
+        match q {
+            Some(k) => now(s, id, Succ(k.rank()), d.writable().unwrap_or(true)),
+            None => {
+                rw(repaired);
+                match h: d.writable().unwrap_or(true) {
+                    true => before,
+                    false => now(s, id, n, false),
+                }
+            },
+        }
+    }
+
+    theorem repaired_valid<X>(
+        s: KeyLog<X>, id, n: ℕ, d: PropertyDescriptor, q: Option<PropertyKey>, valid: s.valid(),
+    ): repaired(s, id, n, d, q).valid() {
+        match q {
+            Some(k) => s.put_valid(id, length, cell(Succ(k.rank()), d.writable().unwrap_or(true)), valid),
+            None => {
+                rw(repaired);
+                match d.writable().unwrap_or(true) {
+                    true => valid,
+                    false => s.put_valid(id, length, cell(n, false), valid),
+                }
+            },
+        }
+    }
+
+    theorem other_after<X>(
+        s: KeyLog<X>, id, n: ℕ, d: PropertyDescriptor, q: Option<PropertyKey>, k: PropertyKey,
+        away: k ≠ length,
+    ): repaired(s, id, n, d, q).heap.own(id, k) = s.heap.own(id, k) {
+        match q {
+            Some(j) => outside(s, id, Succ(j.rank()), d.writable().unwrap_or(true), k, away),
+            None => {
+                rw(repaired);
+                match d.writable().unwrap_or(true) {
+                    true => Refl(),
+                    false => outside(s, id, n, false, k, away),
+                }
+            },
+        }
+    }
+
+    theorem ordinary_name: length.indexed() = false {
+        have usual: length.other_name() = true :=
+            KeyProof::too_high(JSString::ascii("length"), CodeUnit::literal(108), Inl(Refl()), by decide);
+        length.name_flags(usual).left
+    }
+
+    theorem not_length(k: PropertyKey, index: k.indexed() = true): k ≠ length {
+        λ eq => { rw(eq, ordinary_name) in index; impossible_ft(index) }
+    }
+}

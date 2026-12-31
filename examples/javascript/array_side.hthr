@@ -1,0 +1,96 @@
+// A single non-length definition has an exact answer, with no
+// assumptions on the descriptor, the other keys or their contents.
+import self::array_indexed;
+
+namespace JSArray {
+    theorem ordinary_case<X>(
+        vm: Calls<KeyLog<X>>, symbol: ℕ, policy: NumericText::Policy, id: ℕ, k: PropertyKey, d: PropertyDescriptor,
+        s: KeyLog<X>, old: ℕ, w: Bool,
+        valid: Valid(s, id, old, w),
+        away: k ≠ length,
+        low: eligible(old, k) = false,
+    ): define(vm, symbol, policy, id, k, d).run(s) =
+        (Ok(Some(plan(s, id, k, d).accepted())), stage(s, id, k, plan(s, id, k, d)))
+    {
+        have ordinary: define(vm, symbol, policy, id, k, d).run(s) = KeyLog::define(id, k, d).map(λ b => Some(b)).run(s) :=
+            match yes: k.indexed() {
+                false => { rw(as_name(vm, symbol, policy, id, k, d, away, yes)); Refl() },
+                true => {
+                    have small: k.rank() < old := lt_of_not_le(_, _, λ high => {
+                        have hit: eligible(old, k) = true := Bool::and_true_iff.mpr(⟨yes, leb_true(high)⟩);
+                        impossible_ft(low.symm.trans(hit))
+                    });
+                    rw(as_indexed(vm, symbol, policy, id, k, d, yes));
+                    inside(s, id, old, k.rank(), k, d, w, valid, small)
+                },
+            };
+        rw(ordinary, Eval::map, Eval::bind, standard(s, id, k, d));
+        Refl()
+    }
+
+    theorem high_case<X>(
+        vm: Calls<KeyLog<X>>, symbol: ℕ, policy: NumericText::Policy, id: ℕ, k: PropertyKey, d: PropertyDescriptor,
+        s: KeyLog<X>, old: ℕ, w: Bool,
+        valid: Valid(s, id, old, w),
+        high: eligible(old, k) = true,
+    ): define(vm, symbol, policy, id, k, d).run(s) =
+        if w && s.heap.extensible(id) { (Ok(Some(true)), expand(s, id, k, d)) } else { (Ok(Some(false)), s) }
+    {
+        have facts: k.indexed() = true ∧ Nat::le_bool(old, k.rank()) = true := Bool::and_true_iff.mp(high);
+        rw(as_indexed(vm, symbol, policy, id, k, d, facts.left));
+        match w generalizing (valid) {
+            false => locked_out(s, id, old, k.rank(), k, d, valid, le_of_leb(facts.right)),
+            true => match room: s.heap.extensible(id) {
+                true => extension(s, id, old, k, d, valid, high, room),
+                false => closed(s, id, old, k, d, valid, high, room),
+            },
+        }
+    }
+
+    theorem add_index<X>(
+        s: KeyLog<X>, id, old, n: ℕ, k: PropertyKey, p: OwnProperty,
+        valid: Within(s, id, old),
+        le: old <= n,
+        fits: k.indexed() = true → k.rank() < n,
+    ): Within(s.put(id, k, p), id, n) {
+        λ q idx live => if eq: q = k {
+            rw(eq) in idx;
+            rw(eq);
+            fits(idx)
+        } else {
+            rw(stays(s, id, k, p, q, eq)) in live;
+            lt_of_lt_of_le(valid(q, idx, live), le)
+        }
+    }
+
+    theorem defined_valid<X>(
+        s: KeyLog<X>, id, old: ℕ, k: PropertyKey, p: OwnProperty, w: Bool,
+        valid: Valid(s, id, old, w),
+        away: k ≠ length,
+        low: eligible(old, k) = false,
+    ): Valid(s.put(id, k, p), id, old, w) {
+        have fits: k.indexed() = true → k.rank() < old := λ idx => lt_of_not_le(_, _, λ high => {
+            have yes: eligible(old, k) = true := Bool::and_true_iff.mpr(⟨idx, leb_true(high)⟩);
+            impossible_ft(low.symm.trans(yes))
+        });
+        Valid::mk(s.put_valid(id, k, p, valid.log), valid.fits, unchanged_header(s, id, old, w, k, p, away, valid),
+            add_index(s, id, old, old, k, p, valid.indices, le_refl(old), fits))
+    }
+
+    theorem expanded<X>(
+        s: KeyLog<X>, id, old: ℕ, k: PropertyKey, d: PropertyDescriptor,
+        valid: Valid(s, id, old, true),
+        high: eligible(old, k) = true,
+    ): Valid(expand(s, id, k, d), id, Succ(k.rank()), true) {
+        let t := s.put(id, k, d.create());
+        let n := Succ(k.rank());
+        have facts: k.indexed() = true ∧ Nat::le_bool(old, k.rank()) = true := Bool::and_true_iff.mp(high);
+        have fits: n <= JSSize::maximum(32).value := k.index_rank(facts.left);
+        have log := s.put_valid(id, k, d.create(), valid.log);
+        have before: k.rank() < n := lt_succ_iff_le(k.rank(), k.rank()).mpr(le_refl(k.rank()));
+        have le := le_trans(le_of_leb(facts.right), le_of_lt(before));
+        have indices := add_index(s, id, old, n, k, d.create(), valid.indices, le, λ _ => before);
+        apply Valid::mk(t.put_valid(id, length, cell(n, true), log), fits, now(t, id, n, true));
+        λ q idx live => { rw(outside(t, id, n, true, q, not_length(q, idx))) in live; indices(q, idx, live) }
+    }
+}

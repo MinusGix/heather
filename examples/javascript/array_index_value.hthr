@@ -1,0 +1,44 @@
+// The ! conversions of index names in ArraySetLength and in
+// [[DefineOwnProperty]] may reuse the already computed numeric rank.
+import self::array_numbers;
+import self::key_rank;
+
+namespace JSArray {
+    theorem unsigned(s: JSSize, small: s.value < 2 ^ 32): s.number().to_uint32() = num(s.value) {
+        have amount: JSWord::integer(s.number()) = OfNat(s.value) := { rw(JSWord::integer, JSSize::recover); Refl() };
+        have modulo: BigN::cast(false, 32, OfNat(s.value)) = OfNat(s.value) := {
+            have bits := BigN::unsigned_word(32, OfNat(s.value)).trans(
+                cong_fn(OfNat, BitVec::to_nat_of_nat_mod(32, s.value))
+            );
+            rw(mod_of_lt(s.value, 2 ^ 32, small)) in bits;
+            bits
+        };
+        rw(JSNumber::to_uint32, JSWord::result, amount, modulo);
+        Refl()
+    }
+
+    theorem uint32<S>(
+        vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, key: PropertyKey, i: ℕ,
+        index: key.array_index() = Some(i),
+    ): vm.to_uint32(symbol, policy, key.value()) = Eval::pure(num(i)) {
+        have parsed := key.below_spelled(JSSize::maximum(32).value, i, index);
+        have small := lt_trans(parsed.left, PropertyKey::name_before_symbol);
+        let s: JSSize := Restricted::mk(i, lt_of_lt_of_le(small, PropertyKey::array_fits));
+        have text: key = StringKey(DecimalKey::text(s)) :=
+            key.spelled_unique(StringKey(DecimalKey::text(s)), i, parsed.right, Refl());
+        have value: key.value() = Str(DecimalKey::text(s)) := cong_fn(PropertyKey::value, text);
+        have read: vm.to_number(symbol, policy, Str(DecimalKey::text(s))) =
+            Eval::pure(DecimalKey::text(s).to_number(policy)) := Refl();
+        rw(Calls::to_uint32, value, read, DecimalKey::recognized);
+        have constant := unsigned(s, small);
+        rw(-constant);
+        Refl()
+    }
+
+    theorem rank<S>(
+        vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, k: PropertyKey,
+        indexed: k.indexed() = true,
+    ): vm.to_uint32(symbol, policy, k.value()) = Eval::pure(num(k.rank())) {
+        uint32(vm, symbol, policy, k, k.rank(), k.index_at(indexed))
+    }
+}

@@ -136,6 +136,124 @@ specialization counts separately from the complete algorithm bodies.
 The 2025 release and the pinned draft have the same covered behavior.
 The draft rewords the set used for rounding and renames a parameter.
 
+## What survives a failed length change?
+
+A failed definition can remove elements and lock the length.
+
+```js
+const a = ["a", , "c", , "e", , "g"];
+Object.defineProperty(a, "2", { configurable: false });
+const ok = Reflect.defineProperty(a, "length", { value: 1, writable: false });
+
+ok;                                                // false
+Reflect.ownKeys(a);                                // ["0", "2", "length"]
+a.length;                                          // 3
+Object.getOwnPropertyDescriptor(a, "length").writable; // false
+```
+
+Indices 6 and 4 disappear before deletion reaches 2. The repair sets
+the length to 3, one past the blocking index. Locking the provisional
+length of 1 would make that repair impossible. This is why the algorithm
+delays the lock. The example uses `Reflect` to show the Boolean returned
+by the internal method. `Object.defineProperty` would throw a TypeError
+after the same changes.
+
+The [translated array methods](../../examples/javascript/array_operations.hthr)
+use the ordinary descriptor validator, deletion and live creation log.
+[Valid](../../examples/javascript/array_valid.hthr) requires a non-enumerable,
+non-configurable data property named `length`, a size in 0 through
+2³² − 1, and every live array index strictly below that size. There can
+be arbitrarily many holes. A symbol and the string `"4294967295"`
+are ordinary keys. Neither can hold up a shrink.
+
+### Two calls to the same hook
+
+```js
+const b = ["a", , "c", , "e", , "g"];
+let calls = 0;
+const length = {
+  valueOf() {
+    if (++calls === 1) {
+      Object.defineProperty(b, "5", { value: "f", configurable: false });
+      return 4294967297;
+    }
+    return 1;
+  }
+};
+Reflect.defineProperty(b, "length", { value: length, writable: false }); // false
+[calls, b.length, Reflect.ownKeys(b)]; // [2, 6, ["0", "2", "4", "5", "length"]]
+```
+
+`ToUint32` first runs `ToNumber` and narrows the answer to 1.
+The algorithm then calls `ToNumber` again on the original value.
+`SameValueZero` accepts these two results. Returning 0 on the second
+call instead raises a RangeError before deletion. In both runs the
+new property at index 5 is already present when conversion ends.
+
+[`JSArray::trace`](../../examples/javascript/array_conversion.hthr)
+allows different results and different heaps at each call. The two
+throw laws keep the state at the throw. The comparison treats both
+signs of zero alike. After acceptance the stored zero is positive.
+A descriptor without `value` [skips both calls](../../examples/javascript/array_attributes.hthr).
+
+### A rule for predicting the result
+
+Work from the heap left by conversion and call the requested size *n*.
+A forbidden change to a fixed attribute, or an attempt to change a
+locked size, fails before any write. Otherwise let *b* be the least
+integer at least *n* and greater than every non-configurable array
+index of this object. For a request that passes the initial validation,
+[`JSArray::after_conversion`](../../examples/javascript/array_resize.hthr)
+gives the following [postcondition](../../examples/javascript/array_result.hthr).
+
+- The resulting length is *b*. The method returns true exactly when
+  *b* equals *n*. Equivalently every protected index was below *n*.
+- The requested writability takes effect even if the method returns
+  false. Omission preserves the previous attribute.
+- Every array index at or above *b* is gone. Every other own property
+  except `length` keeps its descriptor. The creation log is the old
+  log filtered to the survivors.
+- The heap outside this object, the prototype paths, the extensibility
+  flags and the ambient state are preserved from the end of conversion.
+
+[The loop proof](../../examples/javascript/array_order.hthr) first
+identifies the live keys and proves strict descending order. No walk
+over all the holes is needed. The spelling of an array index
+[determines its `ToUint32` result](../../examples/javascript/array_index_value.hthr).
+The [least bound](../../examples/javascript/array_limit.hthr) is
+characterized without mentioning the loop. A blocked deletion provides
+the witness that no smaller bound works.
+
+### Can an index extend the array?
+
+For a key other than `length`, [`ordinary_case` and `high_case`](../../examples/javascript/array_side.hthr)
+give the complete transition. An index at or above the old length is
+absent. Defining it succeeds exactly when the length is writable and
+the object is extensible. A successful write raises the length to
+one past the index. A smaller index uses the ordinary rules, even
+when the length is locked. Thus filling a hole and replacing an existing
+value can have different results on a non-extensible array.
+
+[`ArrayCreate`](../../examples/javascript/array_created.hthr) uses
+`MakeBasicObject`, records the chosen prototype, and installs just
+the length property. The [allocation site](../../examples/javascript/array_site.hthr)
+reserves prototype paths for fresh identities. Older paths and allocation
+records are preserved. [`dispatch`](../../examples/javascript/array_dispatch.hthr)
+chooses the array definition method on the new identity.
+
+The evaluator exposes `None` for an absent or malformed length header
+or a failed internal assertion. [`JSArray::checked`](../../examples/javascript/array_total.hthr)
+rules this out for valid arrays, including refusals. If user code runs
+during a conversion, a normal return must leave a valid array. Primitive
+inputs satisfy this hypothesis by proof. This model uses ordinary own
+property storage, so a proxy with arbitrary traps needs a separate argument.
+
+```sh
+scripts/ecma-import/translate.py --show ArraySetLength
+scripts/ecma-import/translate.py --uses ToUint32
+scripts/capped target/release/heather check examples/javascript/array_site.hthr
+```
+
 ## Repeat the translation and comparison
 
 ```sh

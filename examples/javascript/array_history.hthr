@@ -1,0 +1,115 @@
+// A sequence of removals can only take a subsequence of the original
+// creation log. Validity then determines that subsequence uniquely.
+import self::array_local;
+
+namespace KeyHistory {
+    fn Select(xs, ys: List<PropertyKey>) → Sort { ∃ f: PropertyKey → Bool, ys = xs.filter(f) }
+
+    theorem repeated<A>(xs: List<A>, p, q: A → Bool): xs.filter(p).filter(q) = xs.filter(λ x => p(x) && q(x)) {
+        match xs {
+            [] => Refl(),
+            [x, ..tail] with (ih) => {
+                let both := λ (k: A) => p(k) && q(k);
+                match a: p(x) {
+                    false => {
+                        have no: (p(x) && q(x)) = false := { rw(a); Refl() };
+                        ih.trans(skip(x, tail, both, no).symm)
+                    },
+                    true => match b: q(x) {
+                        true => {
+                            have yes: (p(x) && q(x)) = true := Bool::and_true_iff.mpr(⟨a, b⟩);
+                            cong_cons(Refl(), ih).trans(keep(x, tail, both, yes).symm)
+                        },
+                        false => {
+                            have no: (p(x) && q(x)) = false := { rw(a, b); Refl() };
+                            ih.trans(skip(x, tail, both, no).symm)
+                        },
+                    },
+                }
+            },
+        }
+    }
+
+    theorem select_all(xs: List<PropertyKey>): Select(xs, xs) {
+        ⟨λ _ => true, filter_all(xs, λ _ => true, λ _ _ => Refl()).symm⟩
+    }
+
+    theorem compose({ xs, ys, zs: List<PropertyKey> }, p: Select(xs, ys), q: Select(ys, zs)): Select(xs, zs) {
+        match p {
+            ⟨f, left⟩ => match q {
+                ⟨g, right⟩ => ⟨λ k => f(k) && g(k), { rw(right, left); repeated(xs, f, g) }⟩,
+            },
+        }
+    }
+
+    theorem selected(
+        xs, ys: List<PropertyKey>, test: PropertyKey → Bool,
+        some: Select(xs, ys),
+        same: ∀ k: PropertyKey, Mem(k, xs) → (Mem(k, ys) ↔ test(k) = true),
+    ): ys = xs.filter(test) {
+        match some {
+            ⟨f, eq⟩ => {
+                apply Eq::trans(eq);
+                apply filter_cong_mem;
+                λ k m => {
+                    have iff := same(k, m);
+                    rw(eq) in iff;
+                    have yes: f(k) = true → test(k) = true := λ bit => iff.mp(mem_filter_of(xs, k, f, m, bit));
+                    have no: test(k) = true → f(k) = true := λ bit => mem_filter_holds(xs, k, f, iff.mpr(bit));
+                    by ground(yes, no)
+                }
+            },
+        }
+    }
+}
+
+namespace JSArray {
+    theorem subsequence<X>(id, b: ℕ, keys: List<PropertyKey>):
+        ∀ s: KeyLog<X>, KeyHistory::Select(s.created(id), erase(id, b, keys, s).created(id))
+    {
+        match keys {
+            [] => λ s => KeyHistory::select_all(s.created(id)),
+            [k, .._] with (ih) => λ s => {
+                rw(erase);
+                if h: b <= k.rank() {
+                    have one: KeyHistory::Select(s.created(id), s.remove(id, k).created(id)) :=
+                        ⟨KeyHistory::except(k), s.here(s.heap.remove(id, k), id, k, false)⟩;
+                    KeyHistory::compose(one, ih(s.remove(id, k)))
+                } else {
+                    ih(s)
+                }
+            },
+        }
+    }
+
+    theorem same_position<X>(
+        s: KeyLog<X>, id, n: ℕ, d: PropertyDescriptor, q: Option<PropertyKey>,
+        current: s.heap.own(id, length) = Some(cell(n, true)),
+    ): repaired(s, id, n, d, q).created(id) = s.created(id) {
+        match q {
+            Some(k) => position(s, id, n, Succ(k.rank()), true, d.writable().unwrap_or(true), current),
+            None => {
+                rw(repaired);
+                match d.writable().unwrap_or(true) {
+                    true => Refl(),
+                    false => position(s, id, n, n, true, false, current),
+                }
+            },
+        }
+    }
+
+    theorem stable_order<X>(
+        s: KeyLog<X>, id, old, n: ℕ, d: PropertyDescriptor, q: Option<PropertyKey>,
+        valid: s.valid(),
+        current: s.heap.own(id, length) = Some(cell(old, true)),
+    ): KeyHistory::Select(s.created(id), final(s, id, n, d, q).created(id)) {
+        let t := put(s, id, n, true);
+        let u := wiped(t, id, n, q);
+        have before: t.created(id) = s.created(id) := position(s, id, old, n, true, true, current);
+        have good := s.put_valid(id, length, cell(n, true), valid);
+        have header := wiped_length(t, id, n, q, good).trans(now(s, id, n, true));
+        have after: final(s, id, n, d, q).created(id) = u.created(id) := same_position(u, id, n, d, q, header);
+        rw(after, -before);
+        subsequence(id, depth(n, q), todo(t, id, n), t)
+    }
+}

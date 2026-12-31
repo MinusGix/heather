@@ -1,0 +1,73 @@
+// Array length is an ordinary non-enumerable, non-configurable data
+// cell. All five writes in ArraySetLength go through the validator.
+import self::array_operations;
+
+namespace JSArray {
+    fn flags(d: PropertyDescriptor) → Bool {
+        ! d.configurable.unwrap_or(false) && ! d.enumerable.unwrap_or(false)
+    }
+
+    fn put<X>(s: KeyLog<X>, id, size: ℕ, w: Bool) → KeyLog<X> {
+        s.put(id, length, cell(size, w))
+    }
+
+    theorem writable(d: PropertyDescriptor, ext: Bool, old, new: ℕ, w: Option<Bool>):
+        change(d, num(new), w).validate(ext, Some(cell(old, true))) =
+        if flags(d) { Install(cell(new, w.unwrap_or(true))) } else { Refuse }
+    {
+        match d {
+            mk(_, e, c) => match c {
+                Some(true) => Refl(),
+                Some(false) => match e {
+                    Some(true) => Refl(),
+                    Some(false) => Refl(),
+                    None => Refl(),
+                },
+                None => match e {
+                    Some(true) => Refl(),
+                    Some(false) => Refl(),
+                    None => Refl(),
+                },
+            },
+        }
+    }
+
+    theorem write<X>(
+        s: KeyLog<X>, id, old, new: ℕ, w: Option<Bool>, d: PropertyDescriptor,
+        current: s.heap.own(id, length) = Some(cell(old, true)),
+        ok: flags(d) = true,
+    ): KeyLog::define(id, length, change(d, num(new), w)).run(s) = (Ok(true), put(s, id, new, w.unwrap_or(true))) {
+        rw(KeyLog::definition(s, id, length, change(d, num(new), w)), current, writable, ok);
+        Refl()
+    }
+
+    theorem wrong<X>(
+        s: KeyLog<X>, id, old, new: ℕ, w: Option<Bool>, d: PropertyDescriptor,
+        current: s.heap.own(id, length) = Some(cell(old, true)),
+        bad: flags(d) = false,
+    ): KeyLog::define(id, length, change(d, num(new), w)).run(s) = (Ok(false), s) {
+        rw(KeyLog::definition(s, id, length, change(d, num(new), w)), current, writable, bad);
+        Refl()
+    }
+
+    theorem seal<X>(
+        s: KeyLog<X>, id, size: ℕ,
+        current: s.heap.own(id, length) = Some(cell(size, true)),
+    ): KeyLog::define(id, length, lock).run(s) = (Ok(true), put(s, id, size, false)) {
+        rw(KeyLog::definition(s, id, length, lock), current);
+        Refl()
+    }
+
+    theorem position<X>(
+        s: KeyLog<X>, id, old, new: ℕ, w, v: Bool,
+        current: s.heap.own(id, length) = Some(cell(old, w)),
+    ): put(s, id, new, v).created(id) = s.created(id) {
+        have edit := s.here(s.heap.install(id, length, cell(new, v)), id, length, true);
+        rw(current) in edit;
+        edit
+    }
+
+    theorem now<X>(s: KeyLog<X>, id, size: ℕ, w: Bool): put(s, id, size, w).heap.own(id, length) = Some(cell(size, w)) {
+        s.heap.installed(id, length, cell(size, w))
+    }
+}

@@ -1,0 +1,79 @@
+// The method installed by ArrayCreate is observable on the same
+// heap. Objects without the array mark retain ordinary validation.
+import self::array_created;
+import self::array_total;
+
+namespace JSArray {
+    fn exotic<X>(s: Heap<X>, id: ℕ) → Bool { s.heap.extra.ambient.array(id) }
+
+    fn dispatch<X>(
+        vm: Calls<Heap<X>>,
+        symbol: ℕ,
+        policy: NumericText::Policy,
+        id: ℕ,
+        k: PropertyKey,
+        d: PropertyDescriptor,
+    ) → Eval<Heap<X>, Option<Bool>> {
+        apply Eval::mk;
+        λ s => if exotic(s, id) {
+            define(vm, symbol, policy, id, k, d).run(s)
+        } else {
+            KeyLog::define(id, k, d).map(λ ok => Some(ok)).run(s)
+        }
+    }
+
+    theorem marked<X>(s: Heap<X>, parent, n: ℕ): exotic(fresh(s, parent, n), s.heap.extra.next) = true {
+        have yes := Reflects::eq_true(_, same_reflects(s.heap.extra.next, s.heap.extra.next), Refl());
+        have marked: mark(s.heap.extra.ambient, s.heap.extra.next).array(s.heap.extra.next) = true := {
+            rw(mark, yes);
+            Refl()
+        };
+        marked
+    }
+
+    theorem inherited<X>(
+        s: Heap<X>, parent, n, i: ℕ,
+        earlier: i < s.heap.extra.next,
+    ): exotic(fresh(s, parent, n), i) = exotic(s, i) {
+        have diff := Reflects::eq_false(_, same_reflects(i, s.heap.extra.next), ne_of_lt(earlier));
+        have stays: mark(s.heap.extra.ambient, s.heap.extra.next).array(i) = s.heap.extra.ambient.array(i) := {
+            rw(mark, diff);
+            Refl()
+        };
+        stays
+    }
+
+    theorem array_method<X>(
+        vm: Calls<Heap<X>>, symbol: ℕ, policy: NumericText::Policy, id: ℕ, k: PropertyKey, d: PropertyDescriptor,
+        s: Heap<X>,
+        array: exotic(s, id) = true,
+    ): dispatch(vm, symbol, policy, id, k, d).run(s) = define(vm, symbol, policy, id, k, d).run(s) {
+        rw(dispatch, array);
+        Refl()
+    }
+
+    theorem ordinary_method<X>(
+        vm: Calls<Heap<X>>, symbol: ℕ, policy: NumericText::Policy, id: ℕ, k: PropertyKey, d: PropertyDescriptor,
+        s: Heap<X>,
+        ordinary: exotic(s, id) = false,
+    ): dispatch(vm, symbol, policy, id, k, d).run(s) =
+        (Ok(Some(plan(s, id, k, d).accepted())), stage(s, id, k, plan(s, id, k, d)))
+    {
+        rw(dispatch, ordinary, Eval::map, Eval::bind, standard(s, id, k, d));
+        Refl()
+    }
+
+    theorem from_creation<X>(
+        vm: Calls<Heap<X>>, symbol: ℕ, policy: NumericText::Policy, parent, n: ℕ, k: PropertyKey, d: PropertyDescriptor,
+        s: Heap<X>,
+        room: Dictionary::Space(s), fits: n <= JSSize::maximum(32).value,
+        safe: k = length → ∀ v: Value, d.value() = Some(v)
+            → Preserves(s.heap.extra.next, vm.to_number(symbol, policy, v)),
+    ): Checked(s.heap.extra.next, dispatch(vm, symbol, policy, s.heap.extra.next, k, d).run(fresh(s, parent, n))) {
+        let id := s.heap.extra.next;
+        let t := fresh(s, parent, n);
+        have live: WellFormed(t, id) := ⟨n, ⟨true, empty_array(s, parent, n, room, fits)⟩⟩;
+        rw(array_method(vm, symbol, policy, id, k, d, t, marked(s, parent, n)));
+        checked(vm, symbol, policy, id, k, d, t, live, safe)
+    }
+}

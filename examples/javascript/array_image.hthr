@@ -1,0 +1,87 @@
+// The cut is determined by the original indices. Writing the
+// provisional length cannot move, add, or remove a protected index.
+import self::array_limit;
+
+namespace JSArray {
+    theorem same_protection<X>(
+        s, t: KeyLog<X>, id, b: ℕ,
+        same: (k: PropertyKey) → k.indexed() = true → t.heap.own(id, k) = s.heap.own(id, k),
+        cover: Covers(s, id, b),
+    ): Covers(t, id, b) {
+        λ k idx flag => match flag {
+            ⟨p, h⟩ => cover(k, idx, ⟨p, ⟨same(k, idx).symm.trans(h.left), h.right⟩⟩),
+        }
+    }
+
+    theorem bound<X>(
+        s: KeyLog<X>, call: KeyLog::Hook<X>, id, n: ℕ, q: Option<PropertyKey>,
+        valid: s.valid(),
+        run: Sweep(s, call, id, n, q),
+    ): Limit(s, id, n, depth(n, q)) ∧ (complete(q) = true ↔ depth(n, q) = n) {
+        let t := put(s, id, n, true);
+        have good: t.valid() := s.put_valid(id, length, cell(n, true), valid);
+        have result := minimal(t, call, id, n, q, good, run);
+        have indices: (k: PropertyKey) → k.indexed() = true → t.heap.own(id, k) = s.heap.own(id, k) :=
+            λ k idx => outside(s, id, n, true, k, not_length(k, idx));
+        have covers := same_protection(t, s, id, depth(n, q), λ k i => indices(k, i).symm, result.covers);
+        have least: Limit(s, id, n, depth(n, q)) := Limit::mk(result.low, covers,
+            λ j high all => result.least(j, high, same_protection(s, t, id, j, indices, all)));
+        ⟨least, stop_info(t, call, id, n, q, good, run).right⟩
+    }
+
+    theorem above<X>(
+        s: KeyLog<X>, id, n: ℕ, q: Option<PropertyKey>, k: PropertyKey,
+        valid: s.valid(),
+        ge: n <= depth(n, q),
+        index: k.indexed() = true,
+        high: depth(n, q) <= k.rank(),
+    ): wiped(s, id, n, q).heap.own(id, k) = None {
+        have yes := pending_iff(s, id, n, k, valid);
+        match h: s.heap.own(id, k) {
+            Some(p) => {
+                have present: s.heap.own(id, k).is_some() = true := by rw(h);
+                have m := yes.mpr(⟨present, ⟨index, le_trans(ge, high)⟩⟩);
+                erased(id, depth(n, q), k, high, todo(s, id, n), s, sorted(n, s.created(id), valid.left(id)), m)
+            },
+            None => {
+                have missing: Mem(k, todo(s, id, n)) → depth(n, q) <= k.rank() → Empty := λ m _ => {
+                    have exists := yes.mp(m).left;
+                    impossible_ft(exists)
+                };
+                unchanged(id, depth(n, q), k, todo(s, id, n), s, missing).trans(h)
+            },
+        }
+    }
+
+    theorem retained<X>(
+        s: KeyLog<X>, id, n: ℕ, q: Option<PropertyKey>, k: PropertyKey,
+        valid: s.valid(),
+        no: eligible(depth(n, q), k) = false,
+    ): wiped(s, id, n, q).heap.own(id, k) = s.heap.own(id, k) {
+        unchanged(id, depth(n, q), k, todo(s, id, n), s, λ m high => {
+            have idx := pending_iff(s, id, n, k, valid).mp(m).right.left;
+            have yes: eligible(depth(n, q), k) = true := Bool::and_true_iff.mpr(⟨idx, leb_true(high)⟩);
+            impossible_ft(no.symm.trans(yes))
+        })
+    }
+
+    theorem image<X>(
+        s: KeyLog<X>, id, n: ℕ, d: PropertyDescriptor, q: Option<PropertyKey>, k: PropertyKey,
+        other: k ≠ length, valid: s.valid(),
+        ge: n <= depth(n, q),
+    ): final(s, id, n, d, q).heap.own(id, k) =
+        if eligible(depth(n, q), k) { None } else { s.heap.own(id, k) }
+    {
+        let t := put(s, id, n, true);
+        have good: t.valid() := s.put_valid(id, length, cell(n, true), valid);
+        apply Eq::trans(other_after(wiped(t, id, n, q), id, n, d, q, k, other));
+        match keep: eligible(depth(n, q), k) {
+            true => {
+                have hit: k.indexed() = true ∧ Nat::le_bool(depth(n, q), k.rank()) = true :=
+                    Bool::and_true_iff.mp(keep);
+                above(t, id, n, q, k, good, ge, hit.left, le_of_leb(hit.right))
+            },
+            false => retained(t, id, n, q, k, good, keep).trans(outside(s, id, n, true, k, other)),
+        }
+    }
+}

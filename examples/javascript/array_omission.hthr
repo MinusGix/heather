@@ -1,0 +1,109 @@
+// Omission of [[Value]] routes the unmodified descriptor straight
+// to OrdinaryDefineOwnProperty, even for a non-writable length.
+import self::array_conversion;
+import self::array_cell;
+
+namespace JSArray {
+    fn permits(d: PropertyDescriptor, w: Bool) → Bool {
+        flags(d) && ! d.is_accessor() && (w || ! d.writable().unwrap_or(false))
+    }
+
+    fn empty(d: PropertyDescriptor) → Bool {
+        d.is_generic() && ! d.enumerable.is_some() && ! d.configurable.is_some()
+    }
+
+    fn omitted(d: PropertyDescriptor, old: ℕ, w: Bool) → Definition {
+        if empty(d) {
+            Unchanged
+        } else if permits(d, w) {
+            Install(cell(old, d.writable().unwrap_or(w)))
+        } else {
+            Refuse
+        }
+    }
+
+    priv theorem ordinary(
+        f: PropertyFields, e, c: Option<Bool>, old: ℕ, w, ext: Bool,
+        no: PropertyDescriptor::mk(f, e, c).value() = None,
+    ): PropertyDescriptor::mk(f, e, c).validate(ext, Some(cell(old, w))) =
+        omitted(PropertyDescriptor::mk(f, e, c), old, w)
+    {
+        match f generalizing (no) {
+            ValueField(_, _) => false_elim(Option::none_ne_some(no.symm)),
+            GenericFields => match w {
+                _ => match e {
+                    Some(true) => match c {
+                        Some(true) => Refl(),
+                        Some(false) => Refl(),
+                        None => Refl(),
+                    },
+                    Some(false) => match c {
+                        Some(true) => Refl(),
+                        Some(false) => Refl(),
+                        None => Refl(),
+                    },
+                    None => match c {
+                        Some(true) => Refl(),
+                        Some(false) => Refl(),
+                        None => Refl(),
+                    },
+                },
+            },
+            WritableField(b) => match c {
+                Some(true) => Refl(),
+                Some(false) => match e {
+                    Some(true) => Refl(),
+                    Some(false) => match w {
+                        true => Refl(),
+                        false => match b {
+                            _ => Refl(),
+                        },
+                    },
+                    None => match w {
+                        true => Refl(),
+                        false => match b {
+                            _ => Refl(),
+                        },
+                    },
+                },
+                None => match e {
+                    Some(true) => Refl(),
+                    Some(false) => match w {
+                        true => Refl(),
+                        false => match b {
+                            _ => Refl(),
+                        },
+                    },
+                    None => match w {
+                        true => Refl(),
+                        false => match b {
+                            _ => Refl(),
+                        },
+                    },
+                },
+            },
+            _ => match c {
+                Some(true) => Refl(),
+                Some(false) => match e {
+                    Some(true) => Refl(),
+                    Some(false) => Refl(),
+                    None => Refl(),
+                },
+                None => match e {
+                    Some(true) => Refl(),
+                    Some(false) => Refl(),
+                    None => Refl(),
+                },
+            },
+        }
+    }
+
+    theorem omitted_rule(
+        d: PropertyDescriptor, old: ℕ, w, ext: Bool,
+        no: d.value() = None,
+    ): d.validate(ext, Some(cell(old, w))) = omitted(d, old, w) {
+        match d generalizing (no) {
+            mk(f, e, c) => ordinary(f, e, c, old, w, ext, no),
+        }
+    }
+}

@@ -1,0 +1,61 @@
+// 𝔽(n) from the exact-integer converter and the bounded index
+// representation agree at *all* array lengths, including positive zero.
+import self::array_operations;
+import self::canonical_laws;
+import self::number_width_laws;
+
+namespace JSArray {
+    theorem as_index(s: JSSize): num(s.value) = s.number() {
+        if z: s.value == 0 {
+            have eq: s = JSSize::zero := JSSize::same(s, JSSize::zero, z);
+            rw(eq, JSSize::zero_number);
+            JSWord::positive_zero
+        } else {
+            let n := num(s.value);
+            have same := SafeInteger::determinate(OfNat(s.value), n, s.number(), SafeInteger::total(OfNat(s.value)),
+                DecimalKey::as_number(s));
+            match JSNumber::equal_cases(n, s.number(), SafeInteger::strict_iff(_, _).mpr(same)) {
+                Inl(yes) => yes,
+                Inr(Inl(no)) => false_elim(JSNumber::not_negative(s.value, s.valid, no.right)),
+                Inr(Inr(no)) => {
+                    have some := s.usable;
+                    rw(no.right) in some;
+                    have e: Some(0) = Some(s.value) := some;
+                    false_elim(z(Option::some_inj(e).symm))
+                },
+            }
+        }
+    }
+
+    theorem digits(i: ℕ, fits: i <= JSSize::maximum(32).value): num(i).element_index() = Some(i) {
+        let s: JSSize := Restricted::mk(i, JSSize::tighter(fits, JSSize::cap_bound(32, by omega)));
+        rw(as_index(s));
+        s.usable
+    }
+
+    theorem recover(i: ℕ, fits: i <= JSSize::maximum(32).value): count(num(i)) = i {
+        let s: JSSize := Restricted::mk(i, JSSize::tighter(fits, JSSize::cap_bound(32, by omega)));
+        rw(count, as_index(s), JSWord::integer, JSSize::recover);
+        Refl()
+    }
+
+    theorem decode(
+        i: ℕ, w: Bool,
+        fits: i <= JSSize::maximum(32).value,
+    ): header(Some(cell(i, w))) = Some(Header::mk(i, w)) {
+        rw(cell, header, digits(i, fits));
+        Refl()
+    }
+
+    theorem width(m, n: ℕ, h: m < n): m <= n - 1 { by omega }
+
+    theorem narrowed(n: JSNumber):
+        n.to_uint32() = num(count(n.to_uint32())) ∧ count(n.to_uint32()) <= JSSize::maximum(32).value
+    {
+        let w := BigN::word(32, JSWord::integer(n));
+        have fits: w.to_nat() <= JSSize::maximum(32).value := width(w.to_nat(), 2 ^ 32, BitVec::to_nat_lt_pow(w));
+        have exact: n.to_uint32() = num(w.to_nat()) := JSWord::view(false, 32, n);
+        rw(exact, recover(w.to_nat(), fits));
+        ⟨Refl(), fits⟩
+    }
+}

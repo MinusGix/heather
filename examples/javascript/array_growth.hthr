@@ -1,0 +1,64 @@
+// A growth or an accepted edit at the old length satisfies the same
+// least-bound specification as a shrink. No property is removed.
+import self::array_result;
+
+namespace JSArray {
+    theorem spare<X>(
+        s: KeyLog<X>, id, old, n: ℕ, k: PropertyKey,
+        before: Within(s, id, old),
+        le: old <= n,
+    ): s.heap.own(id, k) = if eligible(n, k) { None } else { s.heap.own(id, k) } {
+        match hit: eligible(n, k) {
+            false => Refl(),
+            true => {
+                have both: k.indexed() = true ∧ Nat::le_bool(n, k.rank()) = true := Bool::and_true_iff.mp(hit);
+                match seen: s.heap.own(id, k) {
+                    None => Refl(),
+                    Some(_) => {
+                        have live: s.heap.own(id, k).is_some() = true := { rw(seen); Refl() };
+                        false_elim(impossible_ft(leb_false(lt_of_lt_of_le(before(k, both.left, live), le)).symm.trans(both.right)))
+                    },
+                }
+            },
+        }
+    }
+
+    theorem nothing_lost<X>(
+        s, t: KeyLog<X>, id, old, n: ℕ, w, v: Bool,
+        before: Valid(s, id, old, w),
+        le: old <= n,
+        fits: n <= JSSize::maximum(32).value, log: t.valid(),
+        current: t.heap.own(id, length) = Some(cell(n, v)),
+        same: ∀ k: PropertyKey, k ≠ length → t.heap.own(id, k) = s.heap.own(id, k),
+        order: t.created(id) = s.created(id),
+        frame: Frame(s, t, id),
+    ): LengthChange(s, t, id, n, n, v, true) {
+        have cells: Cells(s, t, id, n) := λ k away => same(k, away).trans(spare(s, id, old, n, k, before.indices, le));
+        have good: Valid(t, id, n, v) := Valid::mk(log, fits, current, behind(s, t, id, n, cells));
+        have cover: Covers(s, id, n) :=
+            λ k idx flag => lt_of_lt_of_le(covered(s, id, old, before.indices)(k, idx, flag), le);
+        have least: Limit(s, id, n, n) := Limit::mk(le_refl(n), cover, λ _ lower _ => lower);
+        have selection: KeyHistory::Select(s.created(id), t.created(id)) := { rw(order); KeyHistory::select_all(_) };
+        LengthChange::mk(least, ⟨λ _ => Refl(), λ _ => Refl()⟩, good, cells,
+            survivor_order(s, t, id, n, v, before.log, good, cells, selection), frame)
+    }
+
+    theorem settled_at<X>(
+        s: KeyLog<X>, id, n: ℕ, w: Bool,
+        before: Valid(s, id, n, w),
+    ): LengthChange(s, s, id, n, n, w, true) {
+        nothing_lost(s, s, id, n, n, w, w, before, le_refl(n), before.fits, before.log, before.header,
+            λ _ _ => Refl(), Refl(), refl(s, id))
+    }
+
+    theorem extend<X>(
+        s: KeyLog<X>, id, old, n: ℕ, w, v: Bool,
+        before: Valid(s, id, old, w),
+        le: old <= n,
+        fits: n <= JSSize::maximum(32).value,
+    ): LengthChange(s, put(s, id, n, v), id, n, n, v, true) {
+        nothing_lost(s, put(s, id, n, v), id, old, n, w, v, before, le, fits,
+            s.put_valid(id, length, cell(n, v), before.log), now(s, id, n, v), outside(s, id, n, v),
+            position(s, id, old, n, w, v, before.header), install(s, id, length, cell(n, v)))
+    }
+}

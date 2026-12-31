@@ -1,0 +1,179 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::array_inputs;
+
+// ECMA-262 #sec-arraysetlength
+fn JSArray::pending(size: ℕ, keys: List<PropertyKey>) → List<PropertyKey> {
+    KeyHistory::arrange(keys).filter(λ k => k.indexed() && size <= k.rank()).rev()
+}
+
+fn JSArray::sweep<X>(call: KeyLog::Hook<X>, id: ℕ, keys: List<PropertyKey>) → Eval<KeyLog<X>, Option<PropertyKey>> {
+    match keys {
+        [] => Eval::pure(None),
+        [key, .._] with (rest) => {
+            let deleted <- KeyLog::delete(call, id, key);
+            if deleted { rest } else { Eval::pure(Some(key)) }
+        },
+    }
+}
+
+fn JSArray::finish<X>(id: ℕ, d: PropertyDescriptor, blocked: Option<PropertyKey>) → Eval<KeyLog<X>, Option<Bool>> {
+    match blocked {
+        Some(k) => {
+            let repair := JSArray::change(d, JSArray::num(Succ(k.rank())), d.writable());
+            let _ <- KeyLog::define(id, JSArray::length, repair);
+            Eval::pure(Some(false))
+        },
+        None => if d.writable().unwrap_or(true) {
+            Eval::pure(Some(true))
+        } else {
+            let ok <- KeyLog::define(id, JSArray::length, JSArray::lock);
+            Eval::pure(if ok { Some(true) } else { None })
+        },
+    }
+}
+
+fn JSArray::shrink<X>(
+    call: KeyLog::Hook<X>,
+    id: ℕ,
+    d: PropertyDescriptor,
+    n: JSNumber,
+) → Eval<KeyLog<X>, Option<Bool>> {
+    let temp := JSArray::change(d, n, d.writable().map(λ _ => true));
+    let ok <- KeyLog::define(id, JSArray::length, temp);
+    if ok {
+        let keys <- Eval::mk<KeyLog<X>, List<PropertyKey>>(λ s =>
+            (Ok(JSArray::pending(JSArray::count(n), s.created(id))), s));
+        let blocked <- JSArray::sweep(call, id, keys);
+        JSArray::finish(id, d, blocked)
+    } else {
+        Eval::pure(Some(false))
+    }
+}
+
+fn JSArray::resize<X>(
+    call: KeyLog::Hook<X>,
+    id: ℕ,
+    d: PropertyDescriptor,
+    n: JSNumber,
+) → Eval<KeyLog<X>, Option<Bool>> {
+    let current <- KeyLog::lookup(id, JSArray::length);
+    match JSArray::header(current) {
+        None => Eval::pure(None),
+        Some(old) => if Nat::le_bool(old.size, JSArray::count(n)) {
+            KeyLog::define(id, JSArray::length, JSArray::change(d, n, d.writable())).map(λ b => Some(b))
+        } else if old.writable {
+            JSArray::shrink(call, id, d, n)
+        } else {
+            Eval::pure(Some(false))
+        },
+    }
+}
+
+fn JSArray::confirm<X>(
+    vm: Calls<KeyLog<X>>,
+    id: ℕ,
+    d: PropertyDescriptor,
+    n, check: JSNumber,
+) → Eval<KeyLog<X>, Option<Bool>> {
+    match Value::same_value_zero(Number(n), Number(check)) {
+        false => vm.ops.error(RangeError),
+        _ => JSArray::resize(λ f x args => vm.call(Object(f), x, Some(args)), id, d, n),
+    }
+}
+
+fn JSArray::convert<X>(
+    vm: Calls<KeyLog<X>>,
+    symbol: ℕ,
+    policy: NumericText::Policy,
+    id: ℕ,
+    d: PropertyDescriptor,
+    v: Value,
+) → Eval<KeyLog<X>, Option<Bool>> {
+    let n <- vm.to_uint32(symbol, policy, v);
+    vm.to_number(symbol, policy, v).bind(JSArray::confirm(vm, id, d, n))
+}
+
+fn JSArray::set_length<X>(
+    vm: Calls<KeyLog<X>>,
+    symbol: ℕ,
+    policy: NumericText::Policy,
+    id: ℕ,
+    d: PropertyDescriptor,
+) → Eval<KeyLog<X>, Option<Bool>> {
+    match d.value() {
+        None => KeyLog::define(id, JSArray::length, d).map(λ b => Some(b)),
+        Some(v) => JSArray::convert(vm, symbol, policy, id, d, v),
+    }
+}
+
+// ECMA-262 #sec-array-exotic-objects-defineownproperty-p-desc
+fn JSArray::store_index<X>(
+    id, i: ℕ,
+    key: PropertyKey,
+    d: PropertyDescriptor,
+    w, high: Bool,
+) → Eval<KeyLog<X>, Option<Bool>> {
+    let ok <- KeyLog::define(id, key, d);
+    match ok {
+        false => Eval::pure(Some(false)),
+        true => if high {
+            let update := JSArray::cell(Succ(i), w).describe();
+            let grown <- KeyLog::define(id, JSArray::length, update);
+            Eval::pure(if grown { Some(true) } else { None })
+        } else {
+            Eval::pure(Some(true))
+        },
+    }
+}
+
+fn JSArray::indexed<X>(id: ℕ, key: PropertyKey, d: PropertyDescriptor, i: ℕ) → Eval<KeyLog<X>, Option<Bool>> {
+    let current <- KeyLog::lookup(id, JSArray::length);
+    match JSArray::header(current) {
+        None => Eval::pure(None),
+        Some(old) => if Nat::le_bool(old.size, i) && ! old.writable {
+            Eval::pure(Some(false))
+        } else {
+            JSArray::store_index(id, i, key, d, old.writable, Nat::le_bool(old.size, i))
+        },
+    }
+}
+
+fn JSArray::define<X>(
+    vm: Calls<KeyLog<X>>,
+    symbol: ℕ,
+    policy: NumericText::Policy,
+    id: ℕ,
+    key: PropertyKey,
+    d: PropertyDescriptor,
+) → Eval<KeyLog<X>, Option<Bool>> {
+    if key == JSArray::length {
+        JSArray::set_length(vm, symbol, policy, id, d)
+    } else {
+        match key.array_index() {
+            Some(i) => JSArray::indexed(id, key, d, i),
+            None => KeyLog::define(id, key, d).map(λ b => Some(b)),
+        }
+    }
+}
+
+// ECMA-262 #sec-arraycreate
+fn JSArray::create<X>(
+    ops: PropertyOps<JSArray::Heap<X>>,
+    default_proto: ℕ,
+    size: ℕ,
+    proto: Option<ℕ>,
+) → Eval<JSArray::Heap<X>, ℕ> {
+    if JSSize::maximum(32).value < size {
+        ops.error(RangeError)
+    } else {
+        let parent := proto.unwrap_or(default_proto);
+        let layout := OrdinaryLayout::mk([PrototypeName, ExtensibleName],
+            JSArray::prototype_present, JSArray::extensible_present);
+        let basic := layout.make_basic_object();
+        let id <- JSArray::publish(basic.set(PrototypeName, Data(Object(parent))));
+        let length := DataProperty(Number(JSArray::num(size)), true, false, false);
+        let _ <- KeyLog::define(id, JSArray::length, length.describe());
+        Eval::pure(id)
+    }
+}

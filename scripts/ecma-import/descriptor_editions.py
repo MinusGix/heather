@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare Property Descriptor algorithms and attribute defaults in three editions."""
+"""Compare Property Descriptor algorithms, array writes and attribute defaults in three editions."""
 from dataclasses import replace
 import sys
 
@@ -8,10 +8,11 @@ import descriptor_model
 import descriptor_schema
 import write_model
 import display_model
+import array_model
 import batch_model
 import key_order_model
 import key_schema
-from source import LOOKUP_ENTRY, BATCH_ENTRY, CHILDREN, KEY_HEADERS
+from source import ARRAY_METHODS, LOOKUP_ENTRY, BATCH_ENTRY, CHILDREN, KEY_HEADERS
 from source import (DEFINE_RULES, PROPERTY_RULES, DESCRIPTOR_CLASS, DESC_COMPLETE, DIRECTORY, VALIDATE_DESC, WRITE_ENTRY,
                     clauses, pinned_snapshot, read_algorithms, table)
 from structured import require
@@ -19,9 +20,9 @@ from tc39_proposal import pins, read_pin, regenerate
 
 
 PINS = pins("descriptor",
-            "23998e7a765fcf5b1563b2f5dcfd97e0ad7c399c8cce590390170d05be61861b",
-            "e6a40e463d5036f6d4889fac6928166861e22afdd764930344bf6e43509d71fb",
-            "914bb3406499fb8e14a2b2574f39820415b6b6d9552c7a3c014603bbac055f17")
+            "29eb04914e8c6e44f438c3dcbcb7d93a0165987a794480245e6b262e5b200cf2",
+            "401d26cd2d2e1de1e8a7e91de341a07e0bb7f49d4ad996de4893a09d587f4fc9",
+            "ea78017be1fd67d9ee32a5f867da96ae4d718923cb65356e3ec29c09a62c1573")
 VERSIONS = DIRECTORY / "descriptor_versions.hthr"
 
 
@@ -43,6 +44,7 @@ def plans(text, earlier=False):
     result = {r.clause: (define_model.read(r, earlier).plan if r.clause in DEFINE_RULES
                          else write_model.read(r).plan if r.clause in WRITE_ENTRY
                          else display_model.read(r).plan if r.clause in LOOKUP_ENTRY
+                         else array_model.read(r, earlier).plan if r.clause in ARRAY_METHODS
                          else batch_model.read(r).plan if r.clause in BATCH_ENTRY
                          else key_order_model.read(r) if r.clause in KEY_HEADERS
                          else descriptor_model.read(r, earlier)) for r in rules}
@@ -80,7 +82,7 @@ def verify():
 if __name__ == "__main__":
     try:
         regenerate(__doc__, PINS, snapshot, checked)
-        print("Compared descriptor classification, defaults, definition, lookup and key order in ES2025, ES2026 and the draft.")
+        print("Compared descriptor classification, defaults, definition, lookup, key order and array writes in ES2025, ES2026 and the draft.")
         print("Only the ES2025 classifiers also accept undefined. All three return false for that input.")
     except (OSError, ValueError) as error:
         sys.exit(str(error))

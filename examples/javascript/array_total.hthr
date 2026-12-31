@@ -1,0 +1,91 @@
+// The only calls out from [[DefineOwnProperty]] are the length
+// conversions. A hook may replace the contents or change the length
+// and its writability. On a normal return it must leave an array.
+import self::array_checked;
+import self::number_laws;
+
+namespace JSArray {
+    fn Preserves<X>(id: ℕ, read: Eval<KeyLog<X>, JSNumber>) → Sort {
+        ∀ s, t: KeyLog<X>, ∀ n: JSNumber, WellFormed(s, id) → read.run(s) = (Ok(n), t) → WellFormed(t, id)
+    }
+
+    theorem primitive<X>(
+        vm: Calls<KeyLog<X>>, symbol: ℕ, policy: NumericText::Policy, id: ℕ, p: Primitive,
+    ): Preserves(id, vm.to_number(symbol, policy, p.value())) {
+        λ s t n live run => {
+            rw(vm.primitive_number(symbol, policy, p)) in run;
+            match p.as_number(policy) {
+                None => {
+                    have bad: false = true := cong_fn(λ pair => pair.fst.fold(λ _ => true, λ _ => false), run);
+                    false_elim(impossible_ft(bad))
+                },
+                Some(_) => {
+                    have state: s = t := cong_fn(λ pair => pair.snd, run);
+                    rw(-state);
+                    live
+                },
+            }
+        }
+    }
+
+    theorem twice<X>(
+        vm: Calls<KeyLog<X>>, symbol: ℕ, policy: NumericText::Policy, id: ℕ, d: PropertyDescriptor, v: Value,
+        s: KeyLog<X>,
+        live: WellFormed(s, id),
+        value: d.value() = Some(v),
+        safe: Preserves(id, vm.to_number(symbol, policy, v)),
+    ): Checked(id, define(vm, symbol, policy, id, length, d).run(s)) {
+        match first: vm.to_number(symbol, policy, v).run(s) {
+            (Err(err), t) => { rw(first_threw(vm, symbol, policy, id, d, v, err, s, t, value, first)); () },
+            (Ok(a), m) => match second: vm.to_number(symbol, policy, v).run(m) {
+                (Err(err), t) => {
+                    rw(second_threw(vm, symbol, policy, id, d, v, err, s, m, t, a, value, first, second));
+                    ()
+                },
+                (Ok(b), t) => match same: a.to_uint32().same_value_zero(b) {
+                    false => { rw(trace(vm, symbol, policy, id, d, v, s, m, t, a, b, value, first, second), same); () },
+                    true => {
+                        have now := safe(m, t, b, safe(s, m, a, live, first), second);
+                        match now {
+                            ⟨old, ⟨w, valid⟩⟩ => {
+                                let n := count(a.to_uint32());
+                                have ok := after_conversion(vm, symbol, policy, id, d, v, s, m, t, a, b,
+                                    old, w, value, first, second, same, valid);
+                                maintained(t, id, n, d.writable().unwrap_or(w), accepts(d, old, n, w),
+                                    define(vm, symbol, policy, id, length, d).run(s), now, ok)
+                            },
+                        }
+                    },
+                },
+            },
+        }
+    }
+
+    theorem checked<X>(
+        vm: Calls<KeyLog<X>>, symbol: ℕ, policy: NumericText::Policy, id: ℕ, k: PropertyKey, d: PropertyDescriptor,
+        s: KeyLog<X>,
+        live: WellFormed(s, id),
+        safe: k = length → ∀ v: Value, d.value() = Some(v) → Preserves(id, vm.to_number(symbol, policy, v)),
+    ): Checked(id, define(vm, symbol, policy, id, k, d).run(s)) {
+        have either: k = length ∨ k ≠ length := if key: k = length { Inl(key) } else { Inr(key) };
+        match live {
+            ⟨old, ⟨w, valid⟩⟩ => match either {
+                Inl(key) => {
+                    rw(key);
+                    have split: ∀ x: Option<Value>, d.value() = x
+                        → Checked(id, define(vm, symbol, policy, id, length, d).run(s)) := λ x value =>
+                        match x generalizing (value) {
+                            Some(v) => twice(vm, symbol, policy, id, d, v, s, live, value, safe(key, v, value)),
+                            None => {
+                                have ok := without_conversion(vm, symbol, policy, id, d, s, old, w, value, valid);
+                                maintained(s, id, old, d.writable().unwrap_or(w), permits(d, w),
+                                    define(vm, symbol, policy, id, length, d).run(s), live, ok)
+                            },
+                        };
+                    split(d.value(), Refl())
+                },
+                Inr(key) => side(vm, symbol, policy, id, k, d, s, old, w, valid, key).left,
+            },
+        }
+    }
+}

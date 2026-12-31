@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from references import COMPUTED, NAMED
 from source import REFLECT_GET, REFLECT_SET, REFLECT_METHODS
 from source import FROM_DESCRIPTOR, LOOKUP_REFLECT, LOOKUP_OBJECT
+from source import ARRAY_CREATE, ARRAY_SET_LENGTH, ARRAY_DEFINE
 from source import COLLECT_DESCRIPTORS, DEFINE_PROPERTIES, GET_DESCRIPTORS, OBJECT_CREATE
 from source import DEFINE_ORDINARY, DEFINE_RULES, DEFINE_REFLECT, DEFINE_OBJECT, DEFINE_THROW, TO_DESCRIPTOR
 from source import CANONICAL, INDEX_GET, INDEX_HAS, INDEX_SET, INDEX_DELETE, INDEX_DEFINE, INDEX_OWN
@@ -146,7 +147,7 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
     kind, = head
     op = head[kind]
     params = [unwrap(p, "Param") for p in op["params"]]
-    optional = {"Call": 2, "ToPrimitive": 1, "OrdinaryObjectCreate": 1, "OrdinaryCreateFromConstructor": 2,
+    optional = {"ArrayCreate": 1, "Call": 2, "ToPrimitive": 1, "OrdinaryObjectCreate": 1, "OrdinaryCreateFromConstructor": 2,
                 "GetValueFromBuffer": 5, "SetValueInBuffer": 6, "AllocateSharedArrayBuffer": 2}.get(op.get("name"))
     if kind == "BuiltinHead" and "Getter" not in op["path"] and builtin_path(op["path"]) in (
             "Set.prototype.forEach", "Map.prototype.forEach"):
@@ -187,7 +188,7 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
         return name + " ( " + ", ".join(f"_{p['name']}_" for p in params) + " )"
     if kind == "InternalMethodHead":
         spelling = {"a Proxy exotic object": "a Proxy Exotic Object", "an ordinary object": "an Ordinary Object",
-                    "a TypedArray": "a Typed Array"}
+                    "a TypedArray": "a Typed Array", "an Array exotic object": "an Array"}
         require(receiver and receiver_type in spelling, "unexpected internal method receiver or arguments")
         require(unwrap(op["receiver"], "Param") == {"name": receiver[1:-1], "kind": {"Normal": {}},
                                                     "ty": spelling[receiver_type]}, "unexpected internal receiver")
@@ -257,6 +258,8 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
     args = "".join(("optional " if i == optional else "") + f"_{p['name']}_: {parameter_type(p)}, "
                    for i, p in enumerate(params))
     result = op["retTy"]
+    if name == "ArrayCreate" and result == "either a normal completion containing an Array or a throw completion":
+        result = result.replace("an Array", "an Array exotic object")
     if name == "MakeDataViewWithBufferWitnessRecord" and result == "a Data View With Buffer Witness Record":
         result = "a DataView With Buffer Witness Record"
     if (name == "ValidateTypedArray" and result == "either a normal completion containing "
@@ -285,7 +288,7 @@ def check_header(algorithm, header, *, strict=False):
     """Keep even reviewed discrepancies out of the matched signature count."""
     if header == algorithm.header:
         return None
-    if (not strict and algorithm.name in ("ArrayBufferByteLength", "GetRawBytesFromSharedBlock",
+    if (not strict and algorithm.name in ("ArrayCreate", "ArrayBufferByteLength", "GetRawBytesFromSharedBlock",
                                           "GetValueFromBuffer", "SetValueInBuffer", "GetViewByteLength",
                                           "TypedArrayLength", "TypedArrayByteLength")
             and header == algorithm.header.replace("a non-negative integer", "a math value")):
@@ -529,7 +532,28 @@ def audit(algorithm, calls, arities):
         for op in ("CreateDataProperty", "OrdinarySetWithOwnDescriptor"):
             if op in arities:
                 extra[op] = ("?", arities[op])
+    if algorithm.clause in (ARRAY_SET_LENGTH, ARRAY_DEFINE, ARRAY_CREATE):
+        # ToUint32 is ? on the value, ! on an array index. Ordinary
+        # definition has both markers as well. Check their occurrences
+        # in order, even if the total number of ! sites is unchanged.
+        checks = {
+            ARRAY_SET_LENGTH: {"ToUint32": ("?!!", 1), "ToNumber": ("?", 1),
+                               "OrdinaryDefineOwnProperty": ("!!!!!", 3)},
+            ARRAY_DEFINE: {"ArraySetLength": ("?", 2), "ToUint32": ("!", 1),
+                           "OrdinaryDefineOwnProperty": ("!!?", 3)},
+            ARRAY_CREATE: {"OrdinaryDefineOwnProperty": ("!", 3)},
+        }[algorithm.clause]
+        for op, (markers, argc) in checks.items():
+            sites = [(s.marker, s.argc) for s in calls.named if s.name == op]
+            require(sites == [(m, argc) for m in markers], f"expected {markers} for {op} with {argc} arguments")
+        if algorithm.clause == ARRAY_SET_LENGTH:
+            syntax.add("InvokeMethodExpression")
+            require(calls.other["InvokeMethodExpression"] == 1, "expected one array deletion")
+    else:
+        checks = {}
     for site in calls.named:
+        if site.name in checks:
+            continue
         if site.name in extra:
             marker, argc = extra[site.name]
             require((site.marker, site.argc) == (marker, argc),
@@ -546,7 +570,8 @@ def audit(algorithm, calls, arities):
     expected = {"ToPropertyKey": 1, "GetSuperBase": 1, "IsLooselyEqual": 12, "Array.prototype.at": 1,
                 "NumericToRawBytes": 1, "CanonicalNumericIndexString": 2, "TypedArray.[[Delete]]": 1,
                 "TypedArray.[[DefineOwnProperty]]": 1, "FromPropertyDescriptor": 6,
-                "Object.getOwnPropertyDescriptors": 1}
+                "Object.getOwnPropertyDescriptors": 1, "ArraySetLength": 8,
+                "Array.[[DefineOwnProperty]]": 3, "ArrayCreate": 1}
     require(calls.assertions == expected.get(algorithm.name, 0),
             "unexpected ! assertion of normal completion")
 

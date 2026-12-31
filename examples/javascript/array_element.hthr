@@ -1,0 +1,83 @@
+// Away from "length", a definition either uses the ordinary
+// validator directly or must extend the array. Extension can only
+// target a missing property, even for a sparse array.
+import self::array_local;
+import self::array_conversion;
+
+namespace JSArray {
+    fn plan<X>(s: KeyLog<X>, id: ℕ, k: PropertyKey, d: PropertyDescriptor) → Definition {
+        d.validate(s.heap.extensible(id), s.heap.own(id, k))
+    }
+
+    fn stage<X>(s: KeyLog<X>, id: ℕ, k: PropertyKey, out: Definition) → KeyLog<X> {
+        match out {
+            Install(p) => s.put(id, k, p),
+            _ => s,
+        }
+    }
+
+    theorem standard<X>(s: KeyLog<X>, id: ℕ, k: PropertyKey, d: PropertyDescriptor):
+        KeyLog::define(id, k, d).run(s) = (Ok(plan(s, id, k, d).accepted()), stage(s, id, k, plan(s, id, k, d)))
+    {
+        rw(KeyLog::definition(s, id, k, d), plan);
+        match d.validate(s.heap.extensible(id), s.heap.own(id, k)) {
+            _ => Refl(),
+        }
+    }
+
+    theorem stays<X>(
+        s: KeyLog<X>, id: ℕ, k: PropertyKey, p: OwnProperty, q: PropertyKey,
+        diff: q ≠ k,
+    ): s.put(id, k, p).heap.own(id, q) = s.heap.own(id, q) {
+        have apart := Reflects::eq_false(_, PropertyKey.eq_reflects(q, k), diff);
+        s.heap.frame(id, k, p, id, q, by ground(apart))
+    }
+
+    theorem unchanged_header<X>(
+        s: KeyLog<X>, id, old: ℕ, w: Bool, k: PropertyKey, p: OwnProperty,
+        away: k ≠ length,
+        before: Valid(s, id, old, w),
+    ): s.put(id, k, p).heap.own(id, length) = Some(cell(old, w)) {
+        stays(s, id, k, p, length, λ eq => away(eq.symm)).trans(before.header)
+    }
+
+    theorem vacant<X>(
+        s: KeyLog<X>, id, old: ℕ, k: PropertyKey,
+        safe: Within(s, id, old),
+        high: eligible(old, k) = true,
+    ): s.heap.own(id, k) = None {
+        have facts: k.indexed() = true ∧ Nat::le_bool(old, k.rank()) = true := Bool::and_true_iff.mp(high);
+        match seen: s.heap.own(id, k) {
+            None => Refl(),
+            Some(_) => {
+                have live: s.heap.own(id, k).is_some() = true := { rw(seen); Refl() };
+                false_elim(impossible_ft(leb_false(safe(k, facts.left, live)).symm.trans(facts.right)))
+            },
+        }
+    }
+
+    theorem as_indexed<X>(
+        vm: Calls<KeyLog<X>>, symbol: ℕ, policy: NumericText::Policy, id: ℕ, k: PropertyKey, d: PropertyDescriptor,
+        idx: k.indexed() = true,
+    ): define(vm, symbol, policy, id, k, d) = indexed(id, k, d, k.rank()) {
+        have diff := Reflects::eq_false(_, PropertyKey.eq_reflects(k, length), not_length(k, idx));
+        rw(define, diff, k.index_at(idx));
+        Refl()
+    }
+
+    theorem as_name<X>(
+        vm: Calls<KeyLog<X>>, symbol: ℕ, policy: NumericText::Policy, id: ℕ, k: PropertyKey, d: PropertyDescriptor,
+        away: k ≠ length, other: k.indexed() = false,
+    ): define(vm, symbol, policy, id, k, d) = KeyLog::define(id, k, d).map(λ b => Some(b)) {
+        have diff := Reflects::eq_false(_, PropertyKey.eq_reflects(k, length), away);
+        have name: k.array_index() = None := {
+            rw(PropertyKey::indexed) in other;
+            match k.array_index() {
+                Some(_) => false_elim(impossible_ft(other.symm)),
+                None => Refl(),
+            }
+        };
+        rw(define, diff, name);
+        Refl()
+    }
+}

@@ -1,0 +1,76 @@
+// The ordinary validator accepts a value for a locked length only
+// if that value is the same length. It never writes to that cell.
+import self::array_cell;
+import self::array_numbers;
+import self::equality;
+
+namespace JSArray {
+    fn unchanged_size(d: PropertyDescriptor, old, new: ℕ) → Bool {
+        flags(d) && ! d.writable().unwrap_or(false) && (new == old)
+    }
+
+    theorem same_size(
+        i, j: ℕ,
+        small: i <= JSSize::maximum(32).value, fits: j <= JSSize::maximum(32).value,
+    ): num(i).same_value(num(j)) = (i == j) {
+        rw(JSNumber::same_value_eq);
+        if eq: i == j {
+            Reflects::eq_true(_, JSNumber.eq_reflects(num(i), num(j)), cong_fn(num, eq)).trans(
+                Reflects::eq_true(_, same_reflects(i, j), eq).symm
+            )
+        } else {
+            have diff: num(i) ≠ num(j) :=
+                λ h => eq(recover(i, small).symm.trans(cong_fn(count, h)).trans(recover(j, fits)));
+            Reflects::eq_false(_, JSNumber.eq_reflects(num(i), num(j)), diff).trans(
+                Reflects::eq_false(_, same_reflects(i, j), eq).symm
+            )
+        }
+    }
+
+    theorem locked_flags(d: PropertyDescriptor, w: Option<Bool>, old, new: ℕ):
+        change(d, num(new), w).early_return(cell(old, false)) =
+        Some(flags(d) && ! w.unwrap_or(false) && num(new).same_value(num(old)))
+    {
+        match d {
+            mk(_, e, c) => match c {
+                Some(true) => Refl(),
+                Some(false) => match e {
+                    Some(true) => Refl(),
+                    Some(false) => match w {
+                        Some(true) => Refl(),
+                        Some(false) => Refl(),
+                        None => Refl(),
+                    },
+                    None => match w {
+                        Some(true) => Refl(),
+                        Some(false) => Refl(),
+                        None => Refl(),
+                    },
+                },
+                None => match e {
+                    Some(true) => Refl(),
+                    Some(false) => match w {
+                        Some(true) => Refl(),
+                        Some(false) => Refl(),
+                        None => Refl(),
+                    },
+                    None => match w {
+                        Some(true) => Refl(),
+                        Some(false) => Refl(),
+                        None => Refl(),
+                    },
+                },
+            },
+        }
+    }
+
+    theorem locked(
+        d: PropertyDescriptor, ext: Bool, old, new: ℕ,
+        fits: old <= JSSize::maximum(32).value, small: new <= JSSize::maximum(32).value,
+    ): change(d, num(new), d.writable()).validate(ext, Some(cell(old, false))) =
+        if unchanged_size(d, old, new) { Unchanged } else { Refuse }
+    {
+        rw(PropertyDescriptor::validate, locked_flags, same_size(new, old, small, fits));
+        Refl()
+    }
+}
