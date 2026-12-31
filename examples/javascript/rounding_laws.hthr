@@ -1,5 +1,5 @@
 // Decimal normalization and the interval before binary64 rounding.
-import self::rounding;
+import self::digit_normal;
 import std::data::list::facts;
 
 namespace NumericText {
@@ -21,18 +21,7 @@ namespace NumericText {
     }
 
     theorem leading_value(ds: List<ℕ>): magnitude(10, drop_leading(ds)) = magnitude(10, ds) {
-        match ds {
-            [] => Refl(),
-            [d, ..rest] with (ih) => {
-                rw(drop_leading, magnitude, ih.symm);
-                match d {
-                    0 => match drop_leading(rest) {
-                        _ => Refl(),
-                    },
-                    Succ(_) => Refl(),
-                }
-            },
-        }
+        leading_at(10, ds)
     }
 
     theorem leading_len(ds: List<ℕ>): drop_leading(ds).len() <= ds.len() {

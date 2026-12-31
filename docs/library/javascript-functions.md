@@ -226,13 +226,44 @@ spelling trees. Given scalar characters and results short enough
 to be Strings, the proposed checks change the answer in non-strict
 code exactly when the two code point sequences agree.
 
-The inputs are projections of parse trees. A literal supplies its
-matched code point. An escape supplies a bounded mathematical value
-for `Hex4Digits` or `CodePoint`. The caller is responsible for
-character classes, context-dependent identifier restrictions and
-the `SV` of a string literal used as an export name. The parameter
-comparison keeps direct, four-digit and braced spellings separate
-until the generated code has read them.
+## Which hex escapes are equivalent?
+
+Try `function f(\u{061}, ...\u0061) {}`. The first parameter uses a
+sequence of hexadecimal digits. The second has four fixed places.
+Both spell `a`. The [proof](../../examples/javascript/escape_examples.hthr)
+goes from those digits to the difference between the two early error
+rules. The parameter comparison preserves letter case and leading
+zeroes and gives Heather the actual digits.
+
+```sh
+scripts/ecma-import/translate.py --show DigitValues
+scripts/ecma-import/translate.py --uses 'MV[Hex4Digits]'
+scripts/capped target/release/heather check examples/javascript/escape_examples.hthr
+```
+
+The specification gives [numeric literals](https://tc39.es/ecma262/2026/#sec-static-semantics-mv)
+a positional rule and [string escapes](https://tc39.es/ecma262/2026/#sec-string-literals-static-semantics-mv)
+a weighted sum. Changing the second coefficient from 256 to 255
+would still produce well-typed code. [`as_quad`](../../examples/javascript/hex_escapes.hthr)
+would fail. It proves the two formulas agree on every quadruple.
+`interchangeable` lifts that to the actual `IdentifierCodePoint`
+operation, including the upper bound on a code unit.
+
+[`same_iff`](../../examples/javascript/digit_laws.hthr) works in
+binary, octal, decimal and hexadecimal. Two legal spellings in
+the same base denote the same value exactly when the digit values
+remaining after removing leading zeroes agree. [`collision`](../../examples/javascript/escape_names.hthr)
+transfers that criterion to a pair of braced escapes contributing
+scalar values. The [range proof](../../examples/javascript/escape_limit.hthr)
+shows that after ignoring leading zeroes, at most five hex digits fit,
+or six beginning with `10`. Thus `\u{010FFFF}` fits and `\u{110000}`
+does not. `\u{6_1}` fails independently because the production for
+`CodePoint` disables separators.
+
+These inputs are projections of parse trees. A literal supplies its
+matched code point. The caller still checks character classes and
+context-dependent identifier restrictions and supplies the `SV` of
+a string literal used as an export name.
 
 ## Comparing parameter checks with engines
 
@@ -284,7 +315,7 @@ lists. For instance `(function (...[x]) {}).length` returned one.
 The same build returned zero for `(function (...x) {})` and for
 `(function (a = 0, ...[x]) {})`.
 
-Both Rust kernels and the Lean checker accepted 13,623 globals with
+Both Rust kernels and the Lean checker accepted 13,718 globals with
 no unfinished proofs. The bundle includes 3,884 predictions and
 776 distinct disagreements, counting the 230 extra syntax errors
 once and the 273 length differences under each rule. The five shells

@@ -1,0 +1,59 @@
+// Compute a binding directly from the digits of a braced escape.
+// The one contributed code point always fits in a JavaScript string.
+import self::hex_escapes;
+import self::identifier_binding;
+
+namespace Identifiers {
+    fn escaped(e: UnicodeEscapeSequence) → IdentifierName { Begin(InitialEscape(e)) }
+
+    theorem room(e: UnicodeEscapeSequence): units(escaped(e)).len() < 2 ^ 53 {
+        have small: UTF16::encode_all([escape(e)]).len() < 2 ^ 53 := {
+            rw(UTF16::encode_all, UTF16::encode);
+            if bmp: escape(e).value <= 0xffff { by decide } else { by decide }
+        };
+        small
+    }
+
+    fn from_escape(e: UnicodeEscapeSequence) → Names::BindingIdentifier { name(escaped(e), room(e)) }
+
+    theorem pair_iff(x, y: UnicodeEscapeSequence, sx: UTF16::scalar(escape(x)), sy: UTF16::scalar(escape(y))):
+        Parsed::current(rest(from_escape(x), from_escape(y)), GlobalCode([])) = false
+                ∧ Parsed::amended(rest(from_escape(x), from_escape(y)), GlobalCode([]))
+            ↔ escape(x) = escape(y)
+    {
+        have left: [escape(x)].all(UTF16::scalar) := by ground;
+        have right: [escape(y)].all(UTF16::scalar) := by ground;
+        have criterion := collision(escaped(x), escaped(y), room(x), room(y), left, right);
+        ⟨λ h => cons_inj(criterion.mp(h)).fst, λ eq => {
+            have same: [escape(x)] = [escape(y)] := { rw(eq); Refl() };
+            criterion.mpr(same)
+        }⟩
+    }
+}
+
+namespace DigitValue {
+    struct Brace {
+        digits: Digits,
+        simple: ∥plain(digits)∥,
+        small: ∥value(Hex, digits) < 0x110000∥,
+    }
+
+    fn token(b: Brace) → Identifiers::UnicodeEscapeSequence { braced(b.digits, b.simple, b.small) }
+
+    fn identifier(b: Brace) → Names::BindingIdentifier { Identifiers::from_escape(token(b)) }
+
+    // Numerical equality ignores case and all leading zeroes, including
+    // the zeroes in a very long spelling of a single valid character.
+    theorem collision(
+        a, b: Brace,
+        sa: UTF16::scalar(Identifiers::escape(token(a))), sb: UTF16::scalar(Identifiers::escape(token(b))),
+    ):
+        Parsed::current(Identifiers::rest(identifier(a), identifier(b)), GlobalCode([])) = false
+                ∧ Parsed::amended(Identifiers::rest(identifier(a), identifier(b)), GlobalCode([]))
+            ↔ significant(a.digits) = significant(b.digits)
+    {
+        have first := Identifiers::pair_iff(token(a), token(b), sa, sb);
+        have second := braced_iff(a.digits, b.digits, a.simple, b.simple, a.small, b.small);
+        ⟨λ h => second.mp(first.mp(h)), λ eq => first.mpr(second.mpr(eq))⟩
+    }
+}

@@ -12,6 +12,7 @@ import element_table
 import parameter_grammar
 import bound_grammar
 import identifier_grammar
+import digit_schema
 import strict_schema
 import asi_schema
 import early_schema
@@ -19,7 +20,7 @@ from call_sites import calls
 from source import DIRECTORY, RAW_WRITE, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses, table as source_table
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "3f9cde454f005f19bbf213680790abc98dda2a255f994e96512f5214b3966844"
+PIN = "7299b930585bcceb637b0c812a731d8b99a1232d53c07e596f745aa2d3a37a18"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -102,6 +103,7 @@ def capture(raw, algorithms):
               "parameter_grammar": parameter_grammar.source(text)[1],
               "bound_grammar": bound_grammar.source(text)[1],
               "identifier_grammar": identifier_grammar.source(text)[1],
+              "digits": digit_schema.source(text)[1],
               "strictness": strict_schema.source(text)[1],
               "semicolons": asi_schema.source(text)[1],
               "early_errors": early_schema.source(text)[1],

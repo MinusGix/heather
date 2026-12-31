@@ -67,6 +67,8 @@ import bound_tree
 import identifier_grammar
 import identifier_model
 import identifier_tree
+import digit_schema
+import digit_model
 import bound_draft
 import parameter_tree
 import strict_schema
@@ -490,7 +492,7 @@ class Import(unittest.TestCase):
                                         DESCRIPTOR_SOURCE, DEFINE_SOURCE, PUBLIC_DEFINE, PUBLIC_LOOKUP, BATCH, ALL_DESCRIPTORS, KEY_ORDER,
                                         ARRAY_OPERATIONS, KEY_ARRAYS, ARRAY_LIKE, PROXY_OWN, ENUMERATION, FUNCTION_PROPERTIES,
                                         parameter_model.RULES, parameter_model.OUTPUT, bound_model.RULES, bound_model.OUTPUT,
-                                        identifier_model.RULES, identifier_model.OUTPUT,
+                                        identifier_model.RULES, identifier_model.OUTPUT, digit_model.OUTPUT,
                                         strict_model.MODE, strict_model.RULES, strict_model.OUTPUT, asi_model.OUTPUT, early_model.OUTPUT,
                                         BIGINT_TEXT, UNBOX})
         verify(model)
@@ -1743,6 +1745,52 @@ class SourceMap(unittest.TestCase):
         sites = [c["name"] for r in self.index["rules"] if r["name"] in selected
                  for step in r["steps"] for c in step["calls"]]
         self.assertEqual(sites, [strict_schema.BODY, strict_schema.BODY])
+
+    def test_digit_formulas_keep_both_sources_and_their_output_ranges(self):
+        data = self.index["digits"]
+        _, local, rules = digit_schema.source(SNAPSHOT)
+        self.assertEqual(data["local"], local)
+        self.assertEqual(len(local["digits"]), 16)
+        self.assertEqual({k: len(ns) for k, ns in local["steps"].items()},
+                         dict.fromkeys(digit_schema.KINDS, 2))
+        self.assertEqual(rules, digit_model.shared(self.rules))
+        self.assertEqual(data["formulas"]["quad"], [4096, 256, 16, 1])
+        self.assertEqual(data["formulas"]["byte"], [16, 1])
+        self.assertEqual(data["formulas"]["bases"], [2, 8, 10, 16])
+        text = self.generated[digit_model.OUTPUT].splitlines()
+        for name, code in digit_model.definitions(rules).items():
+            loc = data["definitions"][name]
+            self.assertEqual(loc["file"], "digit_values.hthr")
+            self.assertEqual(text[loc["start"] - 1:loc["end"] - 1], code.splitlines())
+        self.assertIn("fn quad(", explain("DigitValues", self.rules, CORRECTIONS, self.generated))
+        index = {"digits": dict(data, origins=local), "rules": []}
+        source_map.verify_upstream(index, SNAPSHOT)
+        with self.assertRaisesRegex(ValueError, "origins"):
+            source_map.verify_upstream(index, "\n" + SNAPSHOT)
+        with self.assertRaisesRegex(ValueError, "origins"):
+            source_map.verify_upstream(index, SNAPSHOT.replace("(0x1000 × the MV of the first", "(4000 × the MV of the first"))
+        rule = next(r for r in self.rules if r.digits)
+        with self.assertRaisesRegex(ValueError, "conflicting"):
+            digit_model.shared([rule, replace(rule, digits=replace(rules, byte=(15, 1)))])
+
+    def test_escape_coefficients_preserve_digit_positions(self):
+        first = "the MV of the first |HexDigit|"
+        last = "the MV of the second |HexDigit|"
+        for text in (f"(16 times {first}) plus {last}", f"({first} × 16) + {last}"):
+            self.assertEqual(digit_schema.coefficients(text, 2), (16, 1))
+        for text in (f"(16 times {last}) plus {last}", f"(16 times {first}) plus {first}",
+                     f"({first} ÷ 16) + {last}", f"{first} × 16 + {last}"):
+            with self.subTest(expr=text), self.assertRaises(ValueError):
+                digit_schema.coefficients(text, 2)
+        changed = SNAPSHOT.replace("(0x100 × the MV of the second", "(255 × the MV of the second")
+        _, _, rules = digit_schema.source(changed)
+        self.assertIn("255 * digit(b)", digit_model.functions(rules))
+        for old, new in (("HexDigits[?Sep] HexDigit", "HexDigits[+Sep] HexDigit"),
+                         ("HexDigits[+Sep] NumericLiteralSeparator", "HexDigits[?Sep] NumericLiteralSeparator"),
+                         ("0x100 × the MV of the second", "0x100 × the MV of the third"),
+                         ("(0x10 × the MV of the third", "(0x10 - the MV of the third")):
+            with self.subTest(change=new), self.assertRaises(ValueError):
+                digit_schema.source(SNAPSHOT.replace(old, new))
 
     def test_identifier_dispatch_has_both_sorts_of_production(self):
         g = identifier_grammar
@@ -5418,8 +5466,9 @@ class ParameterTests(unittest.TestCase):
         self.assertIn(r"\u0061", sloppy.script(plain))
         self.assertEqual(plain.term().count("Identifiers::name("), 2)
         self.assertIn("Initial(Identifiers::code(97))", plain.term())
-        self.assertIn("InitialEscape(Four(CodeUnit::literal(97)))", plain.term())
-        self.assertIn("InitialEscape(Braced(Identifiers::code(122)))", t.identifier(r"\u{0007A}").term())
+        self.assertIn("InitialEscape(DigitValue::short(D0, D0, D6, D1))", plain.term())
+        self.assertIn("DigitValue::braced(Next(Next(Next(Next(One(D0), D0), D0), D7), UpperA))",
+                      t.identifier(r"\u{0007A}").term().replace("DigitValue::Digits::", ""))
         for text in (r"\u007", r"\u{}", r"\u{110000}", r"\u00ZZ", "a;b", r"\u003b"):
             with self.assertRaises(ValueError):
                 t.identifier(text).term()
@@ -8180,6 +8229,19 @@ class NumericGrammarTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unsupported recursion"):
             numeric_grammar.compile_grammar(self.data)
 
+    def test_positional_rules_need_both_multipliers_in_every_base(self):
+        rows = self.data["MV"]
+        for radix in digit_schema.KINDS:
+            for suffix in (" NumericLiteralSeparator", ""):
+                key, = (k for k, v in rows.items()
+                        if f"{radix}Digits :: {radix}Digits{suffix} {radix}Digit<" in v)
+                changed = dict(rows)
+                changed[key] = re.sub("× [0-9]+", "× 3", rows[key])
+                with self.subTest(step=rows[key]), self.assertRaisesRegex(ValueError, "inconsistent digit values"):
+                    numeric_grammar.compile_grammar(dict(self.data, MV=changed))
+                with self.assertRaisesRegex(ValueError, "duplicate"):
+                    digit_schema.digit_values(dict(rows, repeated=rows[key]))
+
     def test_number_and_integer_grammars_are_checked_together(self):
         with self.assertRaisesRegex(ValueError, "missing from Number"):
             numeric_grammar.generate(self.raw.replace("StrWhiteSpace? StrNumericLiteral StrWhiteSpace?",
@@ -8538,6 +8600,14 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_digit_values_need_case_pairs_and_exact_weights(self):
+        self.reject_mutation(digit_model.OUTPUT, "UpperA => 10,", "UpperA => 11,", "digit_laws.hthr")
+        self.reject_mutation(digit_model.OUTPUT, "sep && before && allowed(r, d)",
+                             "before && allowed(r, d)", "digit_laws.hthr")
+        self.reject_mutation(digit_model.OUTPUT, "4096 * digit(a)", "4095 * digit(a)", "hex_escapes.hthr")
+        self.reject_mutation(digit_model.OUTPUT, "16 * digit(a) + digit(b)",
+                             "16 * digit(b) + digit(a)", "hex_escapes.hthr")
 
     def test_identifier_values_need_order_scalar_encoding_and_the_keyword_spelling(self):
         self.reject_mutation(identifier_model.RULES, "x0 ++ [x1]", "[x1, ..x0]", "identifier_laws.hthr")

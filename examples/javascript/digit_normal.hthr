@@ -1,0 +1,70 @@
+// Digit lists store the units position first. Ignore the leading
+// zeroes at the other end. The argument works for every positive base.
+import self::rounding;
+
+namespace NumericText {
+    theorem leading_at(radix: ℕ, ds: List<ℕ>): magnitude(radix, drop_leading(ds)) = magnitude(radix, ds) {
+        match ds {
+            [] => Refl(),
+            [d, ..rest] with (ih) => {
+                rw(drop_leading, magnitude, ih.symm);
+                match d {
+                    0 => match drop_leading(rest) {
+                        _ => Refl(),
+                    },
+                    Succ(_) => Refl(),
+                }
+            },
+        }
+    }
+
+    theorem split_digits(
+        radix, d: ℕ, ds: List<ℕ>,
+        ok: digits_in(radix, [d, ..ds]) = true,
+    ): d < radix ∧ digits_in(radix, ds) = true {
+        have a: Nat::le_bool(Succ(d), radix) = true ∧ digits_in(radix, ds) = true := Bool::and_true_iff.mp(ok);
+        ⟨le_of_leb(a.left), a.right⟩
+    }
+
+    theorem zero_at(radix: ℕ, positive: 0 < radix, ds: List<ℕ>): magnitude(radix, ds) = 0 → drop_leading(ds) = [] {
+        match ds {
+            [] => λ _ => Refl(),
+            [d, ..rest] with (ih) => λ h => {
+                have zero: magnitude(radix, rest) * radix + d = 0 := h;
+                have a: d = 0 := by omega;
+                let m := magnitude(radix, rest);
+                have bound := mul_le_mono_l(m, 1, radix, positive);
+                rw(mul_comm(m, 1), mul_left_one) in bound;
+                have b := ih(by omega);
+                rw(drop_leading, a, b);
+                Refl()
+            },
+        }
+    }
+
+    theorem same_at(radix: ℕ, positive: 0 < radix, a: List<ℕ>): ∀ b: List<ℕ>,
+        digits_in(radix, a) = true
+            → digits_in(radix, b) = true
+            → magnitude(radix, a) = magnitude(radix, b)
+            → drop_leading(a) = drop_leading(b)
+    {
+        match a {
+            [] => λ b _ _ h => zero_at(radix, positive, b, h.symm).symm,
+            [d, ..ds] with (ih) => λ b left right same => match b {
+                [] => zero_at(radix, positive, [d, ..ds], same),
+                [f, ..fs] => {
+                    have p := split_digits(radix, d, ds, left);
+                    have q := split_digits(radix, f, fs, right);
+                    let x := magnitude(radix, ds);
+                    let y := magnitude(radix, fs);
+                    have one := div_mod_unique(radix, x, d, same, p.left);
+                    have two := div_mod_unique(radix, y, f, Refl(), q.left);
+                    have head := one.right.symm.trans(two.right);
+                    have tail := ih(fs, p.right, q.right, one.left.symm.trans(two.left));
+                    rw(drop_leading, head, tail);
+                    Refl()
+                },
+            },
+        }
+    }
+}

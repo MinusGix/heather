@@ -8434,3 +8434,280 @@
         IdentifierName
         StringLiteral
     </emu-grammar>
+
+<emu-grammar type="definition">
+        NumericLiteralSeparator ::
+          `_`
+
+        NumericLiteral ::
+          DecimalLiteral
+          DecimalBigIntegerLiteral
+          NonDecimalIntegerLiteral[+Sep]
+          NonDecimalIntegerLiteral[+Sep] BigIntLiteralSuffix
+          LegacyOctalIntegerLiteral
+
+        DecimalBigIntegerLiteral ::
+          `0` BigIntLiteralSuffix
+          NonZeroDigit DecimalDigits[+Sep]? BigIntLiteralSuffix
+          NonZeroDigit NumericLiteralSeparator DecimalDigits[+Sep] BigIntLiteralSuffix
+
+        NonDecimalIntegerLiteral[Sep] ::
+          BinaryIntegerLiteral[?Sep]
+          OctalIntegerLiteral[?Sep]
+          HexIntegerLiteral[?Sep]
+
+        BigIntLiteralSuffix ::
+          `n`
+
+        DecimalLiteral ::
+          DecimalIntegerLiteral `.` DecimalDigits[+Sep]? ExponentPart[+Sep]?
+          `.` DecimalDigits[+Sep] ExponentPart[+Sep]?
+          DecimalIntegerLiteral ExponentPart[+Sep]?
+
+        DecimalIntegerLiteral ::
+          `0`
+          NonZeroDigit
+          NonZeroDigit NumericLiteralSeparator? DecimalDigits[+Sep]
+          NonOctalDecimalIntegerLiteral
+
+        DecimalDigits[Sep] ::
+          DecimalDigit
+          DecimalDigits[?Sep] DecimalDigit
+          [+Sep] DecimalDigits[+Sep] NumericLiteralSeparator DecimalDigit
+
+        DecimalDigit :: one of
+          `0` `1` `2` `3` `4` `5` `6` `7` `8` `9`
+
+        NonZeroDigit :: one of
+          `1` `2` `3` `4` `5` `6` `7` `8` `9`
+
+        ExponentPart[Sep] ::
+          ExponentIndicator SignedInteger[?Sep]
+
+        ExponentIndicator :: one of
+          `e` `E`
+
+        SignedInteger[Sep] ::
+          DecimalDigits[?Sep]
+          `+` DecimalDigits[?Sep]
+          `-` DecimalDigits[?Sep]
+
+        BinaryIntegerLiteral[Sep] ::
+          `0b` BinaryDigits[?Sep]
+          `0B` BinaryDigits[?Sep]
+
+        BinaryDigits[Sep] ::
+          BinaryDigit
+          BinaryDigits[?Sep] BinaryDigit
+          [+Sep] BinaryDigits[+Sep] NumericLiteralSeparator BinaryDigit
+
+        BinaryDigit :: one of
+          `0` `1`
+
+        OctalIntegerLiteral[Sep] ::
+          `0o` OctalDigits[?Sep]
+          `0O` OctalDigits[?Sep]
+
+        OctalDigits[Sep] ::
+          OctalDigit
+          OctalDigits[?Sep] OctalDigit
+          [+Sep] OctalDigits[+Sep] NumericLiteralSeparator OctalDigit
+
+        LegacyOctalIntegerLiteral ::
+          `0` OctalDigit
+          LegacyOctalIntegerLiteral OctalDigit
+
+        NonOctalDecimalIntegerLiteral ::
+          `0` NonOctalDigit
+          LegacyOctalLikeDecimalIntegerLiteral NonOctalDigit
+          NonOctalDecimalIntegerLiteral DecimalDigit
+
+        LegacyOctalLikeDecimalIntegerLiteral ::
+          `0` OctalDigit
+          LegacyOctalLikeDecimalIntegerLiteral OctalDigit
+
+        OctalDigit :: one of
+          `0` `1` `2` `3` `4` `5` `6` `7`
+
+        NonOctalDigit :: one of
+          `8` `9`
+
+        HexIntegerLiteral[Sep] ::
+          `0x` HexDigits[?Sep]
+          `0X` HexDigits[?Sep]
+
+        HexDigits[Sep] ::
+          HexDigit
+          HexDigits[?Sep] HexDigit
+          [+Sep] HexDigits[+Sep] NumericLiteralSeparator HexDigit
+
+        // emu-format ignore
+        HexDigit :: one of
+          `0` `1` `2` `3` `4` `5` `6` `7` `8` `9` `a` `b` `c` `d` `e` `f` `A` `B` `C` `D` `E` `F`
+      </emu-grammar>
+
+      <emu-clause id="sec-static-semantics-mv" oldids="sec-additional-syntax-numeric-literals-status-semantics">
+        <h1>Static Semantics: MV</h1>
+        <p>A numeric literal stands for a value of the Number type or the BigInt type.</p>
+        <ul>
+          <li>
+            The MV of <emu-grammar>DecimalLiteral :: DecimalIntegerLiteral `.` DecimalDigits</emu-grammar> is the MV of |DecimalIntegerLiteral| plus (the MV of |DecimalDigits| × 10<sup>-_n_</sup>), where _n_ is the number of code points in |DecimalDigits|, excluding all occurrences of |NumericLiteralSeparator|.
+          </li>
+          <li>
+            The MV of <emu-grammar>DecimalLiteral :: DecimalIntegerLiteral `.` ExponentPart</emu-grammar> is the MV of |DecimalIntegerLiteral| × 10<sup>_e_</sup>, where _e_ is the MV of |ExponentPart|.
+          </li>
+          <li>
+            The MV of <emu-grammar>DecimalLiteral :: DecimalIntegerLiteral `.` DecimalDigits ExponentPart</emu-grammar> is (the MV of |DecimalIntegerLiteral| plus (the MV of |DecimalDigits| × 10<sup>-_n_</sup>)) × 10<sup>_e_</sup>, where _n_ is the number of code points in |DecimalDigits|, excluding all occurrences of |NumericLiteralSeparator| and _e_ is the MV of |ExponentPart|.
+          </li>
+          <li>
+            The MV of <emu-grammar>DecimalLiteral :: `.` DecimalDigits</emu-grammar> is the MV of |DecimalDigits| × 10<sup>-_n_</sup>, where _n_ is the number of code points in |DecimalDigits|, excluding all occurrences of |NumericLiteralSeparator|.
+          </li>
+          <li>
+            The MV of <emu-grammar>DecimalLiteral :: `.` DecimalDigits ExponentPart</emu-grammar> is the MV of |DecimalDigits| × 10<sup>_e_ - _n_</sup>, where _n_ is the number of code points in |DecimalDigits|, excluding all occurrences of |NumericLiteralSeparator|, and _e_ is the MV of |ExponentPart|.
+          </li>
+          <li>
+            The MV of <emu-grammar>DecimalLiteral :: DecimalIntegerLiteral ExponentPart</emu-grammar> is the MV of |DecimalIntegerLiteral| × 10<sup>_e_</sup>, where _e_ is the MV of |ExponentPart|.
+          </li>
+          <li>
+            The MV of <emu-grammar>DecimalIntegerLiteral :: `0`</emu-grammar> is 0.
+          </li>
+          <li>
+            The MV of <emu-grammar>DecimalIntegerLiteral :: NonZeroDigit NumericLiteralSeparator? DecimalDigits</emu-grammar> is (the MV of |NonZeroDigit| × 10<sup>_n_</sup>) plus the MV of |DecimalDigits|, where _n_ is the number of code points in |DecimalDigits|, excluding all occurrences of |NumericLiteralSeparator|.
+          </li>
+          <li>
+            The MV of <emu-grammar>DecimalDigits :: DecimalDigits DecimalDigit</emu-grammar> is (the MV of |DecimalDigits| × 10) plus the MV of |DecimalDigit|.
+          </li>
+          <li>
+            The MV of <emu-grammar>DecimalDigits :: DecimalDigits NumericLiteralSeparator DecimalDigit</emu-grammar> is (the MV of |DecimalDigits| × 10) plus the MV of |DecimalDigit|.
+          </li>
+          <li>
+            The MV of <emu-grammar>ExponentPart :: ExponentIndicator SignedInteger</emu-grammar> is the MV of |SignedInteger|.
+          </li>
+          <li>
+            The MV of <emu-grammar>SignedInteger :: `-` DecimalDigits</emu-grammar> is the negative of the MV of |DecimalDigits|.
+          </li>
+          <li>
+            The MV of <emu-grammar>DecimalDigit :: `0`</emu-grammar> or of <emu-grammar>HexDigit :: `0`</emu-grammar> or of <emu-grammar>OctalDigit :: `0`</emu-grammar> or of <emu-grammar>LegacyOctalEscapeSequence :: `0`</emu-grammar> or of <emu-grammar>BinaryDigit :: `0`</emu-grammar> is 0.
+          </li>
+          <li>
+            The MV of <emu-grammar>DecimalDigit :: `1`</emu-grammar> or of <emu-grammar>NonZeroDigit :: `1`</emu-grammar> or of <emu-grammar>HexDigit :: `1`</emu-grammar> or of <emu-grammar>OctalDigit :: `1`</emu-grammar> or of <emu-grammar>BinaryDigit :: `1`</emu-grammar> is 1.
+          </li>
+          <li>
+            The MV of <emu-grammar>DecimalDigit :: `2`</emu-grammar> or of <emu-grammar>NonZeroDigit :: `2`</emu-grammar> or of <emu-grammar>HexDigit :: `2`</emu-grammar> or of <emu-grammar>OctalDigit :: `2`</emu-grammar> is 2.
+          </li>
+          <li>
+            The MV of <emu-grammar>DecimalDigit :: `3`</emu-grammar> or of <emu-grammar>NonZeroDigit :: `3`</emu-grammar> or of <emu-grammar>HexDigit :: `3`</emu-grammar> or of <emu-grammar>OctalDigit :: `3`</emu-grammar> is 3.
+          </li>
+          <li>
+            The MV of <emu-grammar>DecimalDigit :: `4`</emu-grammar> or of <emu-grammar>NonZeroDigit :: `4`</emu-grammar> or of <emu-grammar>HexDigit :: `4`</emu-grammar> or of <emu-grammar>OctalDigit :: `4`</emu-grammar> is 4.
+          </li>
+          <li>
+            The MV of <emu-grammar>DecimalDigit :: `5`</emu-grammar> or of <emu-grammar>NonZeroDigit :: `5`</emu-grammar> or of <emu-grammar>HexDigit :: `5`</emu-grammar> or of <emu-grammar>OctalDigit :: `5`</emu-grammar> is 5.
+          </li>
+          <li>
+            The MV of <emu-grammar>DecimalDigit :: `6`</emu-grammar> or of <emu-grammar>NonZeroDigit :: `6`</emu-grammar> or of <emu-grammar>HexDigit :: `6`</emu-grammar> or of <emu-grammar>OctalDigit :: `6`</emu-grammar> is 6.
+          </li>
+          <li>
+            The MV of <emu-grammar>DecimalDigit :: `7`</emu-grammar> or of <emu-grammar>NonZeroDigit :: `7`</emu-grammar> or of <emu-grammar>HexDigit :: `7`</emu-grammar> or of <emu-grammar>OctalDigit :: `7`</emu-grammar> is 7.
+          </li>
+          <li>
+            The MV of <emu-grammar>DecimalDigit :: `8`</emu-grammar> or of <emu-grammar>NonZeroDigit :: `8`</emu-grammar> or of <emu-grammar>NonOctalDigit :: `8`</emu-grammar> or of <emu-grammar>HexDigit :: `8`</emu-grammar> is 8.
+          </li>
+          <li>
+            The MV of <emu-grammar>DecimalDigit :: `9`</emu-grammar> or of <emu-grammar>NonZeroDigit :: `9`</emu-grammar> or of <emu-grammar>NonOctalDigit :: `9`</emu-grammar> or of <emu-grammar>HexDigit :: `9`</emu-grammar> is 9.
+          </li>
+          <li>
+            The MV of <emu-grammar>HexDigit :: `a`</emu-grammar> or of <emu-grammar>HexDigit :: `A`</emu-grammar> is 10.
+          </li>
+          <li>
+            The MV of <emu-grammar>HexDigit :: `b`</emu-grammar> or of <emu-grammar>HexDigit :: `B`</emu-grammar> is 11.
+          </li>
+          <li>
+            The MV of <emu-grammar>HexDigit :: `c`</emu-grammar> or of <emu-grammar>HexDigit :: `C`</emu-grammar> is 12.
+          </li>
+          <li>
+            The MV of <emu-grammar>HexDigit :: `d`</emu-grammar> or of <emu-grammar>HexDigit :: `D`</emu-grammar> is 13.
+          </li>
+          <li>
+            The MV of <emu-grammar>HexDigit :: `e`</emu-grammar> or of <emu-grammar>HexDigit :: `E`</emu-grammar> is 14.
+          </li>
+          <li>
+            The MV of <emu-grammar>HexDigit :: `f`</emu-grammar> or of <emu-grammar>HexDigit :: `F`</emu-grammar> is 15.
+          </li>
+          <li>
+            The MV of <emu-grammar>BinaryDigits :: BinaryDigits BinaryDigit</emu-grammar> is (the MV of |BinaryDigits| × 2) plus the MV of |BinaryDigit|.
+          </li>
+          <li>
+            The MV of <emu-grammar>BinaryDigits :: BinaryDigits NumericLiteralSeparator BinaryDigit</emu-grammar> is (the MV of |BinaryDigits| × 2) plus the MV of |BinaryDigit|.
+          </li>
+          <li>
+            The MV of <emu-grammar>OctalDigits :: OctalDigits OctalDigit</emu-grammar> is (the MV of |OctalDigits| × 8) plus the MV of |OctalDigit|.
+          </li>
+          <li>
+            The MV of <emu-grammar>OctalDigits :: OctalDigits NumericLiteralSeparator OctalDigit</emu-grammar> is (the MV of |OctalDigits| × 8) plus the MV of |OctalDigit|.
+          </li>
+          <li>
+            The MV of <emu-grammar>LegacyOctalIntegerLiteral :: LegacyOctalIntegerLiteral OctalDigit</emu-grammar> is (the MV of |LegacyOctalIntegerLiteral| times 8) plus the MV of |OctalDigit|.
+          </li>
+          <li>
+            The MV of <emu-grammar>NonOctalDecimalIntegerLiteral :: LegacyOctalLikeDecimalIntegerLiteral NonOctalDigit</emu-grammar> is (the MV of |LegacyOctalLikeDecimalIntegerLiteral| times 10) plus the MV of |NonOctalDigit|.
+          </li>
+          <li>
+            The MV of <emu-grammar>NonOctalDecimalIntegerLiteral :: NonOctalDecimalIntegerLiteral DecimalDigit</emu-grammar> is (the MV of |NonOctalDecimalIntegerLiteral| times 10) plus the MV of |DecimalDigit|.
+          </li>
+          <li>
+            The MV of <emu-grammar>LegacyOctalLikeDecimalIntegerLiteral :: LegacyOctalLikeDecimalIntegerLiteral OctalDigit</emu-grammar> is (the MV of |LegacyOctalLikeDecimalIntegerLiteral| times 10) plus the MV of |OctalDigit|.
+          </li>
+          <li>
+            The MV of <emu-grammar>HexDigits :: HexDigits HexDigit</emu-grammar> is (the MV of |HexDigits| × 16) plus the MV of |HexDigit|.
+          </li>
+          <li>
+            The MV of <emu-grammar>HexDigits :: HexDigits NumericLiteralSeparator HexDigit</emu-grammar> is (the MV of |HexDigits| × 16) plus the MV of |HexDigit|.
+          </li>
+        </ul>
+      </emu-clause>
+
+      <emu-clause id="sec-string-literals-static-semantics-mv">
+        <h1>Static Semantics: MV</h1>
+        <ul>
+          <li>
+            The MV of <emu-grammar>LegacyOctalEscapeSequence :: ZeroToThree OctalDigit</emu-grammar> is (8 times the MV of |ZeroToThree|) plus the MV of |OctalDigit|.
+          </li>
+          <li>
+            The MV of <emu-grammar>LegacyOctalEscapeSequence :: FourToSeven OctalDigit</emu-grammar> is (8 times the MV of |FourToSeven|) plus the MV of |OctalDigit|.
+          </li>
+          <li>
+            The MV of <emu-grammar>LegacyOctalEscapeSequence :: ZeroToThree OctalDigit OctalDigit</emu-grammar> is (64 (that is, 8<sup>2</sup>) times the MV of |ZeroToThree|) plus (8 times the MV of the first |OctalDigit|) plus the MV of the second |OctalDigit|.
+          </li>
+          <li>
+            The MV of <emu-grammar>ZeroToThree :: `0`</emu-grammar> is 0.
+          </li>
+          <li>
+            The MV of <emu-grammar>ZeroToThree :: `1`</emu-grammar> is 1.
+          </li>
+          <li>
+            The MV of <emu-grammar>ZeroToThree :: `2`</emu-grammar> is 2.
+          </li>
+          <li>
+            The MV of <emu-grammar>ZeroToThree :: `3`</emu-grammar> is 3.
+          </li>
+          <li>
+            The MV of <emu-grammar>FourToSeven :: `4`</emu-grammar> is 4.
+          </li>
+          <li>
+            The MV of <emu-grammar>FourToSeven :: `5`</emu-grammar> is 5.
+          </li>
+          <li>
+            The MV of <emu-grammar>FourToSeven :: `6`</emu-grammar> is 6.
+          </li>
+          <li>
+            The MV of <emu-grammar>FourToSeven :: `7`</emu-grammar> is 7.
+          </li>
+          <li>
+            The MV of <emu-grammar>HexEscapeSequence :: `x` HexDigit HexDigit</emu-grammar> is (16 times the MV of the first |HexDigit|) plus the MV of the second |HexDigit|.
+          </li>
+          <li>
+            The MV of <emu-grammar>Hex4Digits :: HexDigit HexDigit HexDigit HexDigit</emu-grammar> is (0x1000 × the MV of the first |HexDigit|) plus (0x100 × the MV of the second |HexDigit|) plus (0x10 × the MV of the third |HexDigit|) plus the MV of the fourth |HexDigit|.
+          </li>
+        </ul>
+      </emu-clause>

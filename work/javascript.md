@@ -188,6 +188,8 @@ The four [indexed reads](../scripts/ecma-import/compare-access.py) have 586 chec
 
 [A disappearing key](../docs/library/javascript-arrays.md#a-getter-that-changes-the-answer) is a checked counterexample to matching the two columns unconditionally. The getter deletes `b` and creates `c`. `ChangingKeys::example` reads two names, one value and one entry via `CreateListFromArrayLike`.
 
+[Escape values](../docs/library/javascript-functions.md#which-hex-escapes-are-equivalent) use the same mathematical values as numeric strings. Heather proves that the two hexadecimal escape forms agree on four digits and checks the exact range of the braced form after leading zeroes. The parameter comparison now hands Heather the actual escape digits.
+
 [Identifier decoding](../docs/library/javascript-functions.md#when-do-two-spellings-bind-the-same-name) translates three syntax-directed operations from 12 blocks. `Identifiers::literal_iff` proves equality exactly when replacing the escapes gives identical literal trees, assuming scalar code points. `collision` turns that into a condition for the early error correction with a rest parameter.
 
 [Comparing parameter checks with engines](../docs/library/javascript-functions.md#comparing-parameter-checks-with-engines) covers 1,942 scripts. All seven builds rejected the same 230 examples missed by the published checks. QuickJS 2025 also differed on 273 own lengths. Both Rust checkers and Lean accepted 3,884 equations and 776 distinct disagreements. All five shells passed 657 pinned Test262 runs each.
@@ -268,7 +270,7 @@ The memory model covers finite histories of one agent with an empty host order. 
 ## Resume
 Run `scripts/ecma-import/translate.py --show AutomaticSemicolonInsertion` and check `examples/javascript/directive_split.hthr`. Use `scripts/ecma-import/compare-directive.py --engine node --replay` to check the observations. Extend the parser boundary to other restricted productions.
 
-Run `scripts/ecma-import/translate.py --show IdentifierCodePoints` and check `examples/javascript/identifier_examples.hthr`. Derive the mathematical value of an escape from its digits and enforce the Unicode identifier restrictions.
+Run `scripts/ecma-import/translate.py --show DigitValues` and check `examples/javascript/escape_examples.hthr`. Read raw identifier spellings and enforce the Unicode character restrictions.
 
 Run `scripts/ecma-import/translate.py --show ExpectedArgumentCount`. Check `examples/javascript/parameter_note.hthr` and `examples/javascript/parameter_alias.hthr`. Compare inferred lengths and strict directives against engines.
 

@@ -10,6 +10,8 @@ import bound_grammar
 import bound_model
 import identifier_grammar
 import identifier_model
+import digit_schema
+import digit_model
 import strict_schema
 import strict_model
 import asi_schema
@@ -51,6 +53,10 @@ def stats(rules):
         "suppressed": sum("no_user_code" in site for site in calls),
         "from_assertions": sum("assertions" in a for a in narrowed),
     }
+
+
+def digit_formulas(info):
+    return {key: list(v) for key, v in asdict(info).items()}
 
 
 def parameter_errors(rules):
@@ -155,6 +161,12 @@ def build(snapshot, declarations, algorithms, corrections, generated, snippets):
     ]}
     grammars = {key: grammar_rows(schema, model, updated, snapshot, interface_index[table], generated)
                 for key, table, schema, model in SDOS}
+    _, digit_lines, info = digit_schema.source(snapshot)
+    if info != digit_model.shared(updated):
+        raise ValueError("changed mathematical values in identifier projections")
+    digits = {"origins": interface_index["digits"], "local": digit_lines, "formulas": digit_formulas(info),
+              "definitions": {n: coordinates(digit_model.OUTPUT, block, generated)
+                              for n, block in digit_model.definitions(info).items()}}
     entries, local = early_schema.source(snapshot)
     early = {"origins": interface_index["early_errors"], "local": local, "predicates": parameter_errors(entries),
              "generated": [coordinates(early_model.OUTPUT, early_model.decisions(entries), generated)]}
@@ -171,7 +183,7 @@ def build(snapshot, declarations, algorithms, corrections, generated, snippets):
             "node": node, "index": i, "line": here[node][1 + i], "upstream": upstream[node][1 + i], **site,
         })
     return {"revision": REVISION, "source": SNAPSHOT.name, "stats": stats(rules), "elements": elements,
-            **grammars, "strictness": strictness, "semicolons": semicolons, "early_errors": early,
+            **grammars, "digits": digits, "strictness": strictness, "semicolons": semicolons, "early_errors": early,
             "interfaces": {k: asdict(v) for k, v in sorted(interfaces.items())}, "rules": rules}
 
 
@@ -190,6 +202,10 @@ def verify_upstream(index, source):
                     or row["index"] != alt.index or row["sub"] != alt.sub or row["rhs"] != alt.rhs
                     or row["methods"] != methods or row.get("lhs") != getattr(alt, "lhs", None)):
                 raise ValueError(f"wrong upstream {key} alternative: {alt}")
+    if "digits" in index:
+        _, upstream, info = digit_schema.source(source)
+        if (index["digits"]["origins"] != upstream or index["digits"]["formulas"] != digit_formulas(info)):
+            raise ValueError("wrong digit or escape value origins")
     if "early_errors" in index:
         rules, upstream = early_schema.source(source)
         if (index["early_errors"]["origins"] != upstream

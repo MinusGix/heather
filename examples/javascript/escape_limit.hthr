@@ -1,0 +1,137 @@
+// U+10FFFF is the end of the codespace. Decide whether a braced
+// spelling fits by looking above its four least significant digits.
+import self::hex_escapes;
+
+namespace DigitValue {
+    fn top(ds: List<ℕ>) → Bool {
+        match ds {
+            [] => true,
+            [_] => true,
+            [a, b] => a == 0 && b == 1,
+            _ => false,
+        }
+    }
+
+    priv fn mag(ds: List<ℕ>) → ℕ { NumericText::magnitude(16, ds) }
+
+    priv fn valid_hex(ds: List<ℕ>) → Bool { NumericText::digits_in(16, ds) }
+
+    priv theorem remove(ds: List<ℕ>, b: ℕ, pos: 0 < b, ok: valid_hex(ds)):
+        valid_hex(ds.drop(1)) ∧ (mag(ds) < 16 * b ↔ mag(ds.drop(1)) < b)
+    {
+        match ds {
+            [] => ⟨Refl(), ⟨λ _ => pos, λ _ => mul_pos(_, _, by decide, pos)⟩⟩,
+            [d, ..t] => {
+                have pair := NumericText::split_digits(16, d, t, ok);
+                have eq: mag([d, ..t]) = mag(t) * 16 + d := Refl();
+                have tail: [d, ..t].drop(1) = t := drop_zero(t);
+                rw(eq, tail);
+                ⟨pair.right, ⟨λ h => by omega, λ h => by omega⟩⟩
+            },
+        }
+    }
+
+    priv theorem step_below(
+        ds: List<ℕ>, t, b: ℕ,
+        pos: 0 < b,
+        eq: t = 16 * b,
+        ok: valid_hex(ds),
+    ): valid_hex(ds.drop(1)) ∧ (mag(ds) < t ↔ mag(ds.drop(1)) < b) {
+        rw(eq);
+        remove(ds, b, pos, ok)
+    }
+
+    priv theorem high(ds: List<ℕ>, ok: valid_hex(ds)):
+        valid_hex(ds.drop(4)) ∧ (mag(ds) < 0x110000 ↔ mag(ds.drop(4)) < 17)
+    {
+        have a := step_below(ds, 0x110000, 0x11000, by omega, by omega, ok);
+        have b := step_below(_, 0x11000, 0x1100, by omega, by omega, a.left);
+        have c := step_below(_, 0x1100, 0x110, by omega, by omega, b.left);
+        have d := step_below(_, 0x110, 17, by omega, by omega, c.left);
+        rw(-drop_drop(ds, 3, 1), -drop_drop(ds, 2, 1), -drop_drop(ds, 1, 1));
+        ⟨d.left, ⟨λ h => d.right.mp(c.right.mp(b.right.mp(a.right.mp(h)))),
+            λ h => a.right.mpr(b.right.mpr(c.right.mpr(d.right.mpr(h))))⟩⟩
+    }
+
+    priv fn keep(d: ℕ, ds: List<ℕ>) → List<ℕ> {
+        if d == 0 && ds == [] { [] } else { [d, ..ds] }
+    }
+
+    priv theorem one_digit(d: ℕ): top(keep(d, [])) {
+        match d {
+            _ => Refl(),
+        }
+    }
+
+    priv theorem two_digits(d, e: ℕ, small: d < 16): e * 16 + d < 17 ↔ top(keep(d, keep(e, []))) {
+        match e {
+            0 => ⟨λ _ => one_digit(d), λ _ => by omega⟩,
+            k + 1 => match d {
+                0 => match k {
+                    0 => ⟨λ _ => Refl(), λ _ => by decide⟩,
+                    n + 1 => ⟨λ h => false_elim(by omega), λ h => { have no: false = true := h; by ground }⟩,
+                },
+                i + 1 => ⟨λ h => false_elim(by omega), λ h => { have no: false = true := h; by ground }⟩,
+            },
+        }
+    }
+
+    priv theorem more_digits(d, e, n: ℕ, ds: List<ℕ>, full: 0 < n, ok: mag(ds) = n):
+        (n * 16 + e) * 16 + d < 17 ↔ top(keep(d, keep(e, NumericText::drop_leading(ds))))
+    {
+        have value: mag(NumericText::drop_leading(ds)) = n := NumericText::leading_at(16, ds).trans(ok);
+        match NumericText::drop_leading(ds) {
+            [] => {
+                have zero: 0 = n := value;
+                false_elim(by omega)
+            },
+            [x, ..xs] => {
+                have long: top(keep(d, keep(e, [x, ..xs]))) = false := { rw(keep); by ground };
+                rw(long);
+                ⟨λ h => false_elim(by omega), λ h => { have no: false = true := h; by ground }⟩
+            },
+        }
+    }
+
+    priv theorem small(ds: List<ℕ>, ok: valid_hex(ds)): mag(ds) < 17 ↔ top(NumericText::drop_leading(ds)) {
+        match ds {
+            [] => ⟨λ _ => Refl(), λ _ => by decide⟩,
+            [d, ..rest] => {
+                have lt := NumericText::split_digits(16, d, rest, ok).left;
+                match rest {
+                    [] => ⟨λ _ => one_digit(d), λ _ => (by omega: d < 17)⟩,
+                    [e, ..t] => {
+                        have claim: (mag(t) * 16 + e) * 16 + d < 17
+                            ↔ top(keep(d, keep(e, NumericText::drop_leading(t)))) := {
+                                if h: mag(t) = 0 {
+                                    rw(h, NumericText::zero_at(16, by decide, t, h));
+                                    two_digits(d, e, lt)
+                                } else {
+                                    more_digits(d, e, mag(t), t, by omega, Refl())
+                                }
+                            };
+                        claim
+                    },
+                }
+            },
+        }
+    }
+
+    fn fits(xs: Digits) → Bool { top(NumericText::drop_leading(places(xs).drop(4))) }
+
+    // After discarding leading zeroes, the spelling may have at most
+    // five digits, or six with the first two equal to 1 and 0.
+    theorem fits_iff(xs: Digits): fits(xs) ↔ value(Hex, xs) <= 0x10ffff {
+        have facts := high(places(xs), digits(Hex, true, xs, hex_values(xs)));
+        have iff := small(_, facts.left);
+        rw(represents, base);
+        have bound: mag(places(xs)) < 0x110000 ↔ mag(places(xs)) <= 0x10ffff :=
+            ⟨λ h => by omega, λ h => by omega⟩;
+        ⟨λ ok => bound.mp(facts.right.mpr(iff.mpr(ok))), λ h => iff.mp(facts.right.mp(bound.mpr(h)))⟩
+    }
+
+    theorem brace_check(xs: Digits): parse(xs).is_some() ↔ plain(xs) ∧ fits(xs) {
+        rw(syntax, hexadecimal, fits_iff);
+        Iff::refl
+    }
+}

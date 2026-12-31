@@ -8,12 +8,13 @@ from dataclasses import dataclass
 import re
 
 from bound_model import LAYOUT, apply, constructors
+from digit_model import glyph
 
 
 CASES = {tag: (alt, tuple(fields.values())) for node in LAYOUT for alt, tag, fields in constructors(node)}
 LEAVES = {"Elision": ",", "Initializer": "= 0", "PropertyName": "key"}
 # This suite uses only single lower-case ASCII names. Preserve the
-# lexical alternative and the escape's mathematical value.
+# lexical alternative, letter case and every digit, including zeroes.
 SPELLING = re.compile(r"([a-z])|\\u([a-fA-F0-9]{4})|\\u\{([a-fA-F0-9]+)\}")
 
 
@@ -28,7 +29,7 @@ class Identifier:
             direct, four, braced = m.groups()
             n = ord(direct) if direct else int(four or braced, 16)
             if ord("a") <= n <= ord("z"):
-                return m.lastindex, n
+                return m.lastindex, n, four or braced
         raise ValueError("unsupported identifier spelling")
 
     def value(self):
@@ -36,11 +37,18 @@ class Identifier:
         return chr(self.parse()[1])
 
     def term(self):
-        kind, n = self.parse()
-        c = f"Identifiers::code({n})"
+        kind, n, text = self.parse()
         if kind == 1:
-            return f"Begin(Initial({c}))"
-        token = f"Four(CodeUnit::literal({n}))" if kind == 2 else f"Braced({c})"
+            return f"Begin(Initial(Identifiers::code({n})))"
+        digits = [glyph(c) for c in text]
+        if kind == 2:
+            token = apply("DigitValue::short", digits)
+        else:
+            first, *tail = digits
+            tree = f"DigitValue::Digits::One({first})"
+            for d in tail:
+                tree = f"DigitValue::Digits::Next({tree}, {d})"
+            token = f"DigitValue::braced({tree})"
         return f"Begin(InitialEscape({token}))"
 
     def source(self):

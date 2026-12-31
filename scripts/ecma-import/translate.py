@@ -45,6 +45,7 @@ import parameter_grammar
 import parameter_model
 import bound_model
 import identifier_model
+import digit_model
 import strict_schema
 import strict_model
 import asi_model
@@ -787,6 +788,10 @@ def generate(algorithms, corrections=CORRECTIONS):
         if family:
             generated[model.OUTPUT] = (notice + f"import self::{model.RULES.stem};\n\n"
                                        + model.dispatch(family) + "\n")
+    if any(a.digits for a in updated):
+        digits = digit_model.shared(updated)
+        generated[digit_model.OUTPUT] = (notice + "import self::values;\n\n" + digit_model.types() + "\n\n"
+                                         + digit_model.functions(digits) + "\n")
     modes = [a for a in updated if a.clause == strict_schema.IS_STRICT]
     if modes:
         mode, = modes
@@ -826,16 +831,21 @@ def snippets(algorithm, original):
 
 
 def explain(name, algorithms, corrections, generated):
-    if name in ("ParameterEarlyErrors", "AutomaticSemicolonInsertion"):
-        strict, = (a for a in algorithms if a.clause == strict_schema.IS_STRICT)
-        if name == "ParameterEarlyErrors":
-            body = early_model.decisions(strict.early)
-            path = early_model.OUTPUT
-            label = "Parameter uniqueness and local directives"
+    if name in ("DigitValues", "ParameterEarlyErrors", "AutomaticSemicolonInsertion"):
+        if name == "DigitValues":
+            body = digit_model.functions(digit_model.shared(algorithms))
+            path = digit_model.OUTPUT
+            label = "Mathematical values of digits and hexadecimal escapes"
         else:
-            body = asi_model.decisions(strict.semicolons)
-            path = asi_model.OUTPUT
-            label = "#" + asi_schema.INSERT
+            strict, = (a for a in algorithms if a.clause == strict_schema.IS_STRICT)
+            if name == "ParameterEarlyErrors":
+                body = early_model.decisions(strict.early)
+                path = early_model.OUTPUT
+                label = "Parameter uniqueness and local directives"
+            else:
+                body = asi_model.decisions(strict.semicolons)
+                path = asi_model.OUTPUT
+                label = "#" + asi_schema.INSERT
         line = 1 + generated[path].count("\n", 0, generated[path].index(body))
         return f"{label}\n\n{path.name}:{line}\n{body}"
     if name in strict_schema.ALTERNATIVES:

@@ -61,6 +61,33 @@ def row(index, rule):
     return f"| {source} | {code} | {len(steps)} | {len(calls)} | {checks} |"
 
 
+def digit_rows(index):
+    data = index["digits"]
+    lines = data["origins"]
+
+    def row(label, locations, *names):
+        lo, hi = min(locations), max(locations)
+        link = source_link(index, lo, hi)
+        code = definitions({"generated": [data["definitions"][n] for n in names]})
+        return f"| [{label}]({link}) | {', '.join(code)} |"
+
+    yield "## Mathematical values of digits"
+    yield ""
+    yield "The four positional rules check both ordinary and separated digits."
+    yield "These definitions come from list items outside the numbered algorithm blocks."
+    yield ""
+    yield "| Source | Definition |"
+    yield "|---|---|"
+    yield row("Digit values", lines["digits"], "digit")
+    for kind, positions in lines["steps"].items():
+        grammar = lines["grammar"]
+        yield row(kind + " grammar", grammar[kind + "Digit"] + grammar[kind + "Digits"], "allowed", "accepts")
+        yield row(kind + " positions", positions, "base", "value")
+    yield row("HexEscapeSequence", [lines["HexEscapeSequence"]], "byte")
+    yield row("Hex4Digits", [lines["Hex4Digits"]], "quad")
+    yield ""
+
+
 def early_rows(index):
     data = index["early_errors"]
     yield "## Parameter early errors"
@@ -230,6 +257,7 @@ def render(index):
         "",
         *strictness_rows(index),
         "",
+        *digit_rows(index),
         *early_rows(index),
         "",
         "## Finding a rule",

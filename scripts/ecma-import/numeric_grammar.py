@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import sys
 
+from digit_schema import digit_values
 import numeric_semantics
 import syntax_grammar
 from source import DIRECTORY, REVISION, SPEC_SHA256
@@ -22,7 +23,6 @@ OUTPUT = DIRECTORY / "numeric_grammar.hthr"
 CLAUSES = ("white-space", "line-terminators", "literals-numeric-literals",
            "tonumber-applied-to-the-string-type", "stringintegerliteral-grammar")
 ROOTS = ("StringIntegerLiteral", "StringNumericLiteral")
-KINDS = ("Binary", "Octal", "Decimal", "Hex")
 HEADER = re.compile(r"^([A-Za-z]+)(?:\[Sep\])? :{2,3}(?: one of)?$")
 
 
@@ -146,39 +146,6 @@ def spaces(data):
     return sorted(found)
 
 
-def digit_values(lines):
-    """Derive the value and radix from the MV clauses, including upper-case hex."""
-    values = {k + "Digit": {} for k in KINDS}
-    bases = {}
-    for number, line in lines.items():
-        factor = re.fullmatch(r"The MV of <emu-grammar>((?:Binary|Octal|Decimal|Hex)Digit)s :: \1s "
-                              r"(NumericLiteralSeparator )?\1</emu-grammar> is \(the MV of \|\1s\| × "
-                              r"([0-9]+)\) plus the MV of \|\1\|\.", line)
-        if factor:
-            name, separator, radix = factor.groups()
-            if not separator:
-                if name in bases:
-                    raise ValueError(f"duplicate MV of {name}s")
-                bases[name] = int(radix)
-            continue
-        m = re.fullmatch(r"The MV of (.+) is ([0-9]+)\.", line)
-        if not m:
-            raise ValueError(f"unsupported MV at line {number}")
-        for grammar in m[1].split(" or of "):
-            digit = re.fullmatch(r"<emu-grammar>([A-Za-z]+) :: `(.)`</emu-grammar>", grammar)
-            if not digit:
-                raise ValueError(f"unsupported digit at line {number}")
-            name, char = digit.groups()
-            if name in values:
-                if char in values[name]:
-                    raise ValueError(f"duplicate MV of {name} {char}")
-                values[name][char] = int(m[2])
-    for name, digits in values.items():
-        if name not in bases or set(digits.values()) != set(range(bases[name])):
-            raise ValueError(f"{name}: inconsistent digit values and positional multiplier")
-    return values, bases
-
-
 def compile_grammar(data):
     from numeric_automaton import Graph, SPACE
 
@@ -231,8 +198,8 @@ def generate(text):
 def compare_candidate(text, *, full=False):
     """The caller comparisons share the released parser. Require the same
     grammar and actions, allowing a few presentation changes between editions.
-    Excerpts include only the numeric-string chapters and the two MV rules
-    for StringIntegerLiteral. The CLI also checks the external definitions.
+    The excerpt includes digit actions, the exponent rules and both
+    StringIntegerLiteral rows. Check the full grammar on the CLI.
     """
     data = json.loads(pinned())
     origin = data["semantics"]
@@ -246,19 +213,16 @@ def compare_candidate(text, *, full=False):
     if numeric_semantics.precision(rmv) != numeric_semantics.precision(origin["RoundMVResult"]):
         raise ValueError("different decimal rounding precision")
     numeric_semantics.plans({**data, "semantics": other})
+    numeric_semantics.integer_values(other["MV"])
+    mv = [line.strip().replace(") + the MV", ") plus the MV") for line in text.splitlines()
+          if re.match(r" *The MV of <emu-grammar>(?:Binary|Octal|Hex|Decimal)Digit", line)]
+    if sorted(mv) != sorted(data["MV"].values()):
+        raise ValueError("different numeric digit actions")
     if full:
-        numeric_semantics.integer_values(other["MV"])
         rules = reachable(grammar(text))
         if whitespace(text) != data["whitespace"] or rules.keys() != data["productions"].keys():
             raise ValueError("different whitespace or numeric grammar dependencies")
-        mv = [line.strip().replace(") + the MV", ") plus the MV") for line in text.splitlines()
-              if re.match(r" *The MV of <emu-grammar>(?:Binary|Octal|Hex|Decimal)Digit", line)]
-        if sorted(mv) != sorted(data["MV"].values()):
-            raise ValueError("different numeric digit actions")
     else:
-        included = [line for line in origin["MV"].values() if "<emu-grammar>StringIntegerLiteral " in line]
-        if list(other["MV"].values()) != included:
-            raise ValueError("different StringIntegerLiteral MV")
         excerpt = [item for clause in CLAUSES[-2:] for item in productions(*definition(text, clause))]
         rules = dict(excerpt)
         local = {k for k, prod in data["productions"].items() if ":::" in prod["header"]}

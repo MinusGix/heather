@@ -354,6 +354,7 @@ and produce a perfectly well-typed definition.
 | `ValidateAndApplyPropertyDescriptor`, `IsCompatiblePropertyDescriptor`, `OrdinaryDefineOwnProperty` | Check the current descriptor and extensibility, then refuse, succeed without a write or install one property |
 | `IsStrict`, `ScriptIsStrict` and three body queries | [When reprinting a string changes an assignment](javascript-arrays.md#when-does-reprinting-a-string-change-an-assignment) |
 | `BoundNames` | [Recover names in order and prove a trailing comma law](javascript-functions.md#what-does-a-pattern-bind) |
+| `MV` of digits, `HexEscapeSequence` and `Hex4Digits` | [Check braced escapes and prove agreement with the four-digit form](javascript-functions.md#which-hex-escapes-are-equivalent) |
 | `StringValue` | [When do two spellings bind the same name?](javascript-functions.md#when-do-two-spellings-bind-the-same-name) |
 | `ExpectedArgumentCount`, `HasInitializer` and `IsSimpleParameterList` | [Count a prefix and recover it from the public Number](javascript-arrays.md#which-parameters-count) |
 | `SetFunctionName` and `SetFunctionLength` | [Prove the public descriptor and find an unrepresentable name](javascript-arrays.md#how-long-can-a-function-name-be) |
@@ -2277,6 +2278,14 @@ The identifier operations add ten explicit calls and six implicit
 delegations. Use `--uses 'MV[Hex4Digits]'` or `--uses 'MV[CodePoint]'`
 to see the receiver-specific mathematical value interfaces. `--uses MV`
 still selects the conversion of a StringIntegerLiteral.
+The [digit reader](../../scripts/ecma-import/digit_schema.py) extracts
+the 16 digit rows, eight positional steps and two weighted sums from
+lists in the specification. These have [separate source links](../../examples/javascript/README.md#mathematical-values-of-digits)
+and do not contribute to the count of numbered algorithm steps.
+`--show DigitValues` prints the resulting definitions. A candidate
+edition must account for both occurrences of every multiplier, with
+and without a separator. The draft writes the two factors in the
+opposite order in the byte escape rule.
 The parameter blocks have fourteen explicit syntax-directed calls.
 The fifteen implicit delegations appear separately in `--uses` so the
 call count still measures the sites in the source text.

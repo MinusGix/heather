@@ -38,6 +38,7 @@ import bound_grammar
 import bound_tree
 import identifier_grammar
 import identifier_tree
+import digit_schema
 import strict_schema
 import asi_schema
 import strict_tree
@@ -144,6 +145,7 @@ def compare(directory, roots, *, strict=False, replay=False):
     grammar = (directory / "grammar").read_text(encoding="utf-8")
     parameter_grammar.validate(grammar)
     identifier_grammar.validate(grammar)
+    digit_schema.validate(grammar)
     require(identifier_targets.keys() == identifier_grammar.EXPLICIT.keys(), "missing identifier target in ESMeta")
     identifiers = []
     identifier_blocks = identifier_prose = 0

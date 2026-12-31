@@ -14,6 +14,7 @@ import element_table
 import parameter_grammar
 import bound_grammar
 import identifier_grammar
+import digit_schema
 import bound_draft
 import strict_schema
 import asi_schema
@@ -21,7 +22,7 @@ import early_schema
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "4a2e900d8245abbde5fe616ba8e944795c23ed18736795a9c5ebd6ad7b63d387"
+SNAPSHOT_SHA256 = "6b7d60fe64de951aa62afcf1eb57435298d654b494bf50e63bded6854143ff47"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -904,6 +905,7 @@ class Algorithm:
     attributes: descriptor_schema.Attributes | None = None
     indices: key_schema.Bounds | None = None
     strictness: strict_schema.Rules | None = None
+    digits: digit_schema.Rules | None = None
     semicolons: asi_schema.Rules | None = None
     early: tuple[tuple[early_schema.Site, tuple[early_schema.Rule, ...]], ...] = ()
 
@@ -1250,7 +1252,7 @@ def extract(full_source: bytes):
     excerpt.append(asi_schema.source(text)[0])
     # Some of the grammar lives in the blocks already selected for
     # IsSimpleParameterList and the body SDOs. Keep one copy only.
-    for grammar in (bound_grammar, identifier_grammar):
+    for grammar in (bound_grammar, identifier_grammar, digit_schema):
         selected = "\n\n".join(excerpt)
         excerpt.extend(block for block in grammar.source(text)[0] if block not in selected)
     return notice + "\n" + "\n\n".join(excerpt) + "\n"
@@ -1292,8 +1294,10 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
         truncation(snapshot)
     if productions.keys() & parameter_grammar.METHOD.keys():
         parameter_grammar.excerpt(snapshot)
+    digits = None
     if productions.keys() & identifier_grammar.METHOD.keys():
         identifier_grammar.source(snapshot)
+        digits = digit_schema.source(snapshot)[2]
     if bound_grammar.CLAUSE in productions:
         if bound_draft.USING in productions[bound_grammar.CLAUSE]:
             bound_draft.check(snapshot)
@@ -1383,7 +1387,8 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
                                          indices=indices if clause in KEY_HEADERS or clause in ARRAY_METHODS else None,
                                          strictness=strictness if clause == strict_schema.IS_STRICT else None,
                                          semicolons=semicolons if clause == strict_schema.IS_STRICT else None,
-                                         early=early if clause == strict_schema.IS_STRICT else ())
+                                         early=early if clause == strict_schema.IS_STRICT else (),
+                                         digits=digits if production.startswith("UnicodeEscapeSequence ::") else None)
             production = ""
         if production or seen.keys() != expected.keys():
             raise ValueError(f"{clause}: missing algorithm for {production or expected.keys() - seen.keys()}")

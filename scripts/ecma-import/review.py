@@ -47,6 +47,7 @@ import bound_grammar
 import bound_model
 import identifier_grammar
 import identifier_model
+import digit_model
 import bound_draft
 import strict_model
 import asi_model
@@ -429,9 +430,10 @@ import references;"""]
         rules.extend(read_algorithms(text, headers=radix_draft.HELPER, productions={}))
     rules = correct(rules, corrections)
     strict, = (r for r in rules if r.clause == strict_schema.IS_STRICT)
-    parts.append("import early_rules;\nimport semicolon_rules;")
+    parts.append("import early_rules;\nimport semicolon_rules;\nimport digit_values;")
     if extended:
         parts.append(bound_draft.PROOF)
+    parts.append(digit_model.comparison(rules))
     parts.append(early_model.comparison(strict))
     parts.append(asi_model.comparison(strict))
     parts.append(strict_model.comparison(strict))

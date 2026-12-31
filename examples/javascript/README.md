@@ -245,6 +245,25 @@ An arrow in the last column marks delegation to the sole child.
 | [`AsyncGeneratorBody[0,0].FunctionBodyContainsUseStrict`](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L24376-L24377) | → `FunctionBody` |
 | [`AsyncFunctionBody[0,0].FunctionBodyContainsUseStrict`](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L25305-L25306) | → `FunctionBody` |
 
+## Mathematical values of digits
+
+The four positional rules check both ordinary and separated digits.
+These definitions come from list items outside the numbered algorithm blocks.
+
+| Source | Definition |
+|---|---|
+| [Digit values](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L17095-L17140) | [digit_values.hthr L55](digit_values.hthr#L55-L80) |
+| [Binary grammar](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L16987-L16993) | [digit_values.hthr L82](digit_values.hthr#L82-L115), [digit_values.hthr L117](digit_values.hthr#L117-L123) |
+| [Binary positions](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L17143-L17146) | [digit_values.hthr L46](digit_values.hthr#L46-L53), [digit_values.hthr L125](digit_values.hthr#L125-L131) |
+| [Octal grammar](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L16999-L17018) | [digit_values.hthr L82](digit_values.hthr#L82-L115), [digit_values.hthr L117](digit_values.hthr#L117-L123) |
+| [Octal positions](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L17149-L17152) | [digit_values.hthr L46](digit_values.hthr#L46-L53), [digit_values.hthr L125](digit_values.hthr#L125-L131) |
+| [Decimal grammar](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L16961-L16967) | [digit_values.hthr L82](digit_values.hthr#L82-L115), [digit_values.hthr L117](digit_values.hthr#L117-L123) |
+| [Decimal positions](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L17083-L17086) | [digit_values.hthr L46](digit_values.hthr#L46-L53), [digit_values.hthr L125](digit_values.hthr#L125-L131) |
+| [Hex grammar](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L17027-L17034) | [digit_values.hthr L82](digit_values.hthr#L82-L115), [digit_values.hthr L117](digit_values.hthr#L117-L123) |
+| [Hex positions](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L17167-L17170) | [digit_values.hthr L46](digit_values.hthr#L46-L53), [digit_values.hthr L125](digit_values.hthr#L125-L131) |
+| [HexEscapeSequence](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L17590-L17590) | [digit_values.hthr L133](digit_values.hthr#L133-L135) |
+| [Hex4Digits](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L17593-L17593) | [digit_values.hthr L137](digit_values.hthr#L137-L139) |
+
 ## Parameter early errors
 
 [early_rules.hthr L5](early_rules.hthr#L5-L51) checks uniqueness and local use strict directives.

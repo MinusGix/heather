@@ -3,22 +3,8 @@
 import self::decimal_places;
 
 namespace NumericText {
-    priv theorem digit_pair(d: ℕ, ds: List<ℕ>, ok: digits_in(10, [d, ..ds]) = true): d < 10 ∧ digits_in(10, ds) = true {
-        have a: Nat::le_bool(Succ(d), 10) = true ∧ digits_in(10, ds) = true := Bool::and_true_iff.mp(ok);
-        ⟨le_of_leb(a.left), a.right⟩
-    }
-
     theorem trim_zero(ds: List<ℕ>): magnitude(10, ds) = 0 → drop_leading(ds) = [] {
-        match ds {
-            [] => λ _ => Refl(),
-            [d, ..rest] with (ih) => λ h => {
-                have zero: magnitude(10, rest) * 10 + d = 0 := h;
-                have a: d = 0 := by omega;
-                have b := ih(by omega);
-                rw(drop_leading, a, b);
-                Refl()
-            },
-        }
+        zero_at(10, ten_positive, ds)
     }
 
     theorem same_digits(a: List<ℕ>): ∀ b: List<ℕ>,
@@ -27,24 +13,7 @@ namespace NumericText {
             → magnitude(10, a) = magnitude(10, b)
             → drop_leading(a) = drop_leading(b)
     {
-        match a {
-            [] => λ b _ _ h => trim_zero(b, h.symm).symm,
-            [d, ..ds] with (ih) => λ b left right same => match b {
-                [] => trim_zero([d, ..ds], same),
-                [f, ..fs] => {
-                    have p := digit_pair(d, ds, left);
-                    have q := digit_pair(f, fs, right);
-                    let x := magnitude(10, ds);
-                    let y := magnitude(10, fs);
-                    have one := div_mod_unique(10, x, d, same, p.left);
-                    have two := div_mod_unique(10, y, f, Refl(), q.left);
-                    have head := one.right.symm.trans(two.right);
-                    have tail := ih(fs, p.right, q.right, one.left.symm.trans(two.left));
-                    rw(drop_leading, head, tail);
-                    Refl()
-                },
-            },
-        }
+        same_at(10, ten_positive, a)
     }
 
     theorem no_multiple(
@@ -54,7 +23,7 @@ namespace NumericText {
         match ds {
             [] => Refl(),
             [d, ..rest] => {
-                have p := digit_pair(d, rest, valid);
+                have p := split_digits(10, d, rest, valid);
                 let n := magnitude(10, rest);
                 have parts := div_mod_unique(10, n, d, Refl(), p.left);
                 have z: d = 0 := parts.right.symm.trans(h);

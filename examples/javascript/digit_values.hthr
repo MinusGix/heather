@@ -1,0 +1,140 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::values;
+
+namespace DigitValue {
+    inductive Radix {
+        Binary,
+        Octal,
+        Decimal,
+        Hex,
+    }
+
+    inductive Glyph {
+        D0,
+        D1,
+        D2,
+        D3,
+        D4,
+        D5,
+        D6,
+        D7,
+        D8,
+        D9,
+        LowerA,
+        LowerB,
+        LowerC,
+        LowerD,
+        LowerE,
+        LowerF,
+        UpperA,
+        UpperB,
+        UpperC,
+        UpperD,
+        UpperE,
+        UpperF,
+    }
+
+    inductive Digits {
+        One(d: Glyph),
+        Next(prefix: Digits, d: Glyph),
+        Separated(prefix: Digits, d: Glyph),
+    }
+}
+
+namespace DigitValue {
+    fn base(r: Radix) → ℕ {
+        match r {
+            Binary => 2,
+            Octal => 8,
+            Decimal => 10,
+            Hex => 16,
+        }
+    }
+
+    fn digit(d: Glyph) → ℕ {
+        match d {
+            D0 => 0,
+            D1 => 1,
+            D2 => 2,
+            D3 => 3,
+            D4 => 4,
+            D5 => 5,
+            D6 => 6,
+            D7 => 7,
+            D8 => 8,
+            D9 => 9,
+            LowerA => 10,
+            LowerB => 11,
+            LowerC => 12,
+            LowerD => 13,
+            LowerE => 14,
+            LowerF => 15,
+            UpperA => 10,
+            UpperB => 11,
+            UpperC => 12,
+            UpperD => 13,
+            UpperE => 14,
+            UpperF => 15,
+        }
+    }
+
+    fn allowed(r: Radix, d: Glyph) → Bool {
+        match r {
+            Binary => match d {
+                D0 => true,
+                D1 => true,
+                _ => false,
+            },
+            Octal => match d {
+                D0 => true,
+                D1 => true,
+                D2 => true,
+                D3 => true,
+                D4 => true,
+                D5 => true,
+                D6 => true,
+                D7 => true,
+                _ => false,
+            },
+            Decimal => match d {
+                D0 => true,
+                D1 => true,
+                D2 => true,
+                D3 => true,
+                D4 => true,
+                D5 => true,
+                D6 => true,
+                D7 => true,
+                D8 => true,
+                D9 => true,
+                _ => false,
+            },
+            Hex => true,
+        }
+    }
+
+    fn accepts(r: Radix, sep: Bool, xs: Digits) → Bool {
+        match xs {
+            One(d) => allowed(r, d),
+            Next(_, d) with (before) => before && allowed(r, d),
+            Separated(_, d) with (before) => sep && before && allowed(r, d),
+        }
+    }
+
+    fn value(r: Radix, xs: Digits) → ℕ {
+        match xs {
+            One(d) => digit(d),
+            Next(_, d) with (before) => before * base(r) + digit(d),
+            Separated(_, d) with (before) => before * base(r) + digit(d),
+        }
+    }
+
+    fn byte(a, b: Glyph) → ℕ {
+        16 * digit(a) + digit(b)
+    }
+
+    fn quad(a, b, c, d: Glyph) → ℕ {
+        4096 * digit(a) + 256 * digit(b) + 16 * digit(c) + digit(d)
+    }
+}

@@ -1,0 +1,187 @@
+// Relate the left-recursive MV rules, in every base, to the
+// least-significant-first lists used for StringToBigInt and ToNumber.
+import self::digit_values;
+import self::digit_normal;
+
+namespace DigitValue {
+    fn places(xs: Digits) → List<ℕ> {
+        match xs {
+            One(d) => [digit(d)],
+            Next(_, d) with (tail) => [digit(d), ..tail],
+            Separated(_, d) with (tail) => [digit(d), ..tail],
+        }
+    }
+
+    fn plain(xs: Digits) → Bool {
+        match xs {
+            One(_) => true,
+            Next(_, _) with (tail) => tail,
+            Separated(_, _) => false,
+        }
+    }
+
+    theorem positive(r: Radix): 0 < base(r) {
+        match r {
+            _ => by decide,
+        }
+    }
+
+    theorem valid(r: Radix, d: Glyph): allowed(r, d) = (digit(d) < base(r)) {
+        match r {
+            _ => match d {
+                _ => Refl(),
+            },
+        }
+    }
+
+    theorem represents(r: Radix, xs: Digits): value(r, xs) = NumericText::magnitude(base(r), places(xs)) {
+        match xs {
+            One(d) => Refl(),
+            Next(_, d) with (ih) => { rw(value, ih); Refl() },
+            Separated(_, d) with (ih) => { rw(value, ih); Refl() },
+        }
+    }
+
+    theorem language(r: Radix, sep: Bool, xs: Digits):
+        accepts(r, sep, xs) = ((sep || plain(xs)) && NumericText::digits_in(base(r), places(xs)))
+    {
+        match xs {
+            One(d) => { rw(accepts, valid, plain, NumericText::digits_in, places, List::all); by ground },
+            Next(t, d) with (ih) => {
+                rw(accepts, ih, valid, plain, NumericText::digits_in, places, List::all);
+                by ground
+            },
+            Separated(t, d) with (ih) => {
+                rw(accepts, ih, valid, plain, NumericText::digits_in, places, List::all);
+                by ground
+            },
+        }
+    }
+
+    theorem digits(
+        r: Radix, sep: Bool, xs: Digits,
+        ok: accepts(r, sep, xs),
+    ): NumericText::digits_in(base(r), places(xs)) {
+        rw(language) in ok;
+        by ground
+    }
+
+    theorem limit(r: Radix, sep: Bool, xs: Digits, ok: accepts(r, sep, xs)): value(r, xs) < base(r) ^ places(xs).len() {
+        rw(represents);
+        NumericText::magnitude_bound(_, _, digits(r, sep, xs, ok))
+    }
+
+    fn significant(xs: Digits) → List<ℕ> { NumericText::drop_leading(places(xs)) }
+
+    theorem canonical(r: Radix, xs: Digits): NumericText::magnitude(base(r), significant(xs)) = value(r, xs) {
+        NumericText::leading_at(base(r), places(xs)).trans(represents(r, xs).symm)
+    }
+
+    // Ordinal digit values forget letter case. The left-recursive
+    // rules tolerate separators precisely where the grammar permits.
+    theorem same_iff(
+        r: Radix, a, b: Digits, sep_a, sep_b: Bool,
+        x: accepts(r, sep_a, a),
+        y: accepts(r, sep_b, b),
+    ): value(r, a) = value(r, b) ↔ significant(a) = significant(b) {
+        ⟨
+            λ eq => {
+                rw(represents(r, a), represents(r, b)) in eq;
+                NumericText::same_at(base(r), positive(r), _, _, digits(r, sep_a, a, x), digits(r, sep_b, b, y), eq)
+            },
+            λ eq => { rw(-canonical(r, a), -canonical(r, b), eq); Refl() },
+        ⟩
+    }
+
+    theorem hexadecimal(xs: Digits): accepts(Hex, false, xs) = plain(xs) {
+        match xs {
+            One(_) => Refl(),
+            Next(_, _) with (ih) => { rw(accepts, ih, allowed, plain); by ground },
+            Separated(_, _) => Refl(),
+        }
+    }
+
+    theorem hex_values(xs: Digits): accepts(Hex, true, xs) {
+        match xs {
+            One(_) => Refl(),
+            Next(_, _) with (ih) => { rw(accepts, ih); Refl() },
+            Separated(_, _) with (ih) => { rw(accepts, ih); Refl() },
+        }
+    }
+
+    fn lower(d: Glyph) → Glyph {
+        match d {
+            UpperA => LowerA,
+            UpperB => LowerB,
+            UpperC => LowerC,
+            UpperD => LowerD,
+            UpperE => LowerE,
+            UpperF => LowerF,
+            _ => d,
+        }
+    }
+
+    theorem case_insensitive(d: Glyph): digit(lower(d)) = digit(d) {
+        match d {
+            _ => Refl(),
+        }
+    }
+
+    fn unseparated(xs: Digits) → Digits {
+        match xs {
+            One(d) => One(lower(d)),
+            Next(_, d) with (ys) => Next(ys, lower(d)),
+            Separated(_, d) with (ys) => Next(ys, lower(d)),
+        }
+    }
+
+    theorem stripped(xs: Digits): plain(unseparated(xs)) {
+        match xs {
+            One(_) => Refl(),
+            Next(_, _) with (ih) => ih,
+            Separated(_, _) with (ih) => ih,
+        }
+    }
+
+    theorem unseparated_places(xs: Digits): places(unseparated(xs)) = places(xs) {
+        match xs {
+            One(d) => { rw(unseparated, places, case_insensitive); Refl() },
+            Next(_, d) with (ih) => { rw(unseparated, places, ih, case_insensitive); Refl() },
+            Separated(_, d) with (ih) => { rw(unseparated, places, ih, case_insensitive); Refl() },
+        }
+    }
+
+    theorem unseparated_value(r: Radix, xs: Digits): value(r, unseparated(xs)) = value(r, xs) {
+        rw(represents, unseparated_places, represents(r, xs));
+        Refl()
+    }
+
+    theorem unseparated_language(r: Radix, xs: Digits): accepts(r, false, unseparated(xs)) = accepts(r, true, xs) {
+        rw(language, stripped, unseparated_places, language(r, true, xs));
+        Refl()
+    }
+
+    fn pad(xs: Digits) → Digits {
+        match xs {
+            One(d) => Next(One(D0), d),
+            Next(_, d) with (ys) => Next(ys, d),
+            Separated(_, d) with (ys) => Separated(ys, d),
+        }
+    }
+
+    theorem pad_value(r: Radix, xs: Digits): value(r, pad(xs)) = value(r, xs) {
+        match xs {
+            One(d) => { rw(pad, value, digit); by omega },
+            Next(_, _) with (ih) => { rw(pad, value, ih); Refl() },
+            Separated(_, _) with (ih) => { rw(pad, value, ih); Refl() },
+        }
+    }
+
+    theorem pad_plain(xs: Digits): plain(pad(xs)) = plain(xs) {
+        match xs {
+            One(_) => Refl(),
+            Next(_, _) with (ih) => ih,
+            Separated(_, _) => Refl(),
+        }
+    }
+}

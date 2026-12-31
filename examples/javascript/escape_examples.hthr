@@ -1,0 +1,41 @@
+// Range checks alone do not establish that a character may start a name.
+// These examples stop at the lexical value and parameter comparisons.
+import self::escape_limit;
+import self::escape_names;
+
+namespace DigitValue {
+    fn largest → Digits { Next(Next(four(D1, D0, UpperF, UpperF), UpperF), UpperF) }
+
+    fn too_large → Digits { Next(Next(four(D1, D1, D0, D0), D0), D0) }
+
+    theorem last_point: parse(largest).is_some() {
+        brace_check(largest).mpr(⟨Refl(), Refl()⟩)
+    }
+
+    priv theorem rejected(xs: Digits, bad: fits(xs) = false): ¬parse(xs).is_some() { rw(brace_check, bad); by ground }
+
+    theorem beyond: ¬parse(too_large).is_some() { rejected(too_large, Refl()) }
+
+    fn split → Digits { Separated(One(D6), D1) }
+
+    theorem without_separator: accepts(Hex, true, split) ∧ parse(split) = None ∧ parse(unseparated(split)).is_some() {
+        ⟨Refl(), Refl(), brace_check(unseparated(split)).mpr(⟨stripped(split), Refl()⟩)⟩
+    }
+
+    // function f(\u{061}, ...\u0061) {}
+    theorem two_spellings:
+        Parsed::current(Identifiers::rest(Identifiers::from_escape(braced(pad(two(D6, D1)))),
+            Identifiers::from_escape(short(D0, D0, D6, D1))), GlobalCode([])) = false
+            ∧ Parsed::amended(Identifiers::rest(Identifiers::from_escape(braced(pad(two(D6, D1)))),
+                Identifiers::from_escape(short(D0, D0, D6, D1))), GlobalCode([]))
+    {
+        Identifiers::pair_iff(braced(pad(two(D6, D1))), short(D0, D0, D6, D1), by decide, by decide).mpr(Refl())
+    }
+
+    // Uppercase and lowercase hex digits in \u{7a} and \u{07A} both spell z.
+    theorem upper_lower:
+        Identifiers::escape(braced(two(D7, LowerA))) = Identifiers::escape(braced(pad(two(D7, UpperA))))
+    {
+        braced_iff(two(D7, LowerA), pad(two(D7, UpperA)), by decide, by decide, by decide, by decide).mpr(Refl())
+    }
+}

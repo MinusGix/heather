@@ -1,0 +1,99 @@
+// Fixed-width escapes use a weighted sum in the string literal rules.
+// The same digits in braces use the left-recursive HexDigits MV.
+import self::digit_laws;
+import self::identifiers;
+
+namespace DigitValue {
+    fn two(a, b: Glyph) → Digits { Next(One(a), b) }
+
+    fn four(a, b, c, d: Glyph) → Digits { Next(Next(two(a, b), c), d) }
+
+    theorem as_byte(a, b: Glyph): byte(a, b) = value(Hex, two(a, b)) {
+        rw(byte, two, value, base, mul_comm(16, digit(a)));
+        Refl()
+    }
+
+    theorem as_quad(a, b, c, d: Glyph): quad(a, b, c, d) = value(Hex, four(a, b, c, d)) {
+        rw(quad, four, two, value, base);
+        by omega
+    }
+
+    theorem byte_bound(a, b: Glyph): byte(a, b) < 2 ^ 8 { rw(as_byte); limit(Hex, true, two(a, b), hex_values(_)) }
+
+    theorem quad_bound(a, b, c, d: Glyph): quad(a, b, c, d) < 2 ^ 16 {
+        rw(as_quad);
+        limit(Hex, true, four(a, b, c, d), hex_values(_))
+    }
+
+    fn unit(a, b, c, d: Glyph) → CodeUnit { CodeUnit::literal(quad(a, b, c, d), quad_bound(a, b, c, d)) }
+
+    fn short(a, b, c, d: Glyph) → Identifiers::UnicodeEscapeSequence { Four(unit(a, b, c, d)) }
+
+    fn braced(
+        xs: Digits,
+        ok: ∥plain(xs)∥ := by decide,
+        fits: ∥value(Hex, xs) < 0x110000∥ := by decide,
+    ) → Identifiers::UnicodeEscapeSequence {
+        Braced(Restricted::mk(value(Hex, xs), fits))
+    }
+
+    fn parse(xs: Digits) → Option<Identifiers::UnicodeEscapeSequence> {
+        if ok: plain(xs) {
+            if fits: value(Hex, xs) < 0x110000 {
+                Some(braced(xs, ok, fits))
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    }
+
+    theorem syntax(xs: Digits): parse(xs).is_some() ↔ accepts(Hex, false, xs) ∧ value(Hex, xs) <= 0x10ffff {
+        rw(hexadecimal, parse);
+        if ok: plain(xs) {
+            if fits: value(Hex, xs) < 0x110000 {
+                rw(ok);
+                ⟨λ _ => ⟨Refl(), by omega⟩, λ _ => Refl()⟩
+            } else {
+                ⟨λ bad => by ground, λ h => false_elim(fits(by omega))⟩
+            }
+        } else {
+            by ground
+        }
+    }
+
+    theorem braced_iff(
+        a, b: Digits, pa: ∥plain(a)∥, pb: ∥plain(b)∥, fa: ∥value(Hex, a) < 0x110000∥, fb: ∥value(Hex, b) < 0x110000∥,
+    ):
+        Identifiers::escape(braced(a, pa, fa)) = Identifiers::escape(braced(b, pb, fb))
+            ↔ significant(a) = significant(b)
+    {
+        have iff := same_iff(Hex, a, b, true, true, hex_values(a), hex_values(b));
+        ⟨λ eq => iff.mp(cong_fn(λ (c: JSCodePoint) => c.value, eq)), λ eq => project_inj(_, _, _, iff.mpr(eq))⟩
+    }
+
+    theorem under(a, b, c, d: Glyph): value(Hex, four(a, b, c, d)) < 0x110000 {
+        rw(-as_quad);
+        have bound := quad_bound(a, b, c, d);
+        by omega
+    }
+
+    theorem interchangeable(a, b, c, d: Glyph):
+        parse(four(a, b, c, d)).map(Identifiers::escape) = Some(Identifiers::escape(short(a, b, c, d)))
+    {
+        rw(parse);
+        if ok: plain(four(a, b, c, d)) {
+            if fits: value(Hex, four(a, b, c, d)) < 0x110000 {
+                apply cong_fn(Some);
+                apply project_inj;
+                as_quad(a, b, c, d).symm
+            } else {
+                false_elim(fits(under(a, b, c, d)))
+            }
+        } else {
+            have valid: plain(four(a, b, c, d)) := Refl();
+            by ground
+        }
+    }
+}
