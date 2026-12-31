@@ -133,18 +133,49 @@ macro_rules! nodes {
             }
             /// Export a closed, hole-free, level-resolved small term as a kernel `Expr` cache key/value.
             pub(super) fn closed_kernel_expr(&mut self, x: ExprId) -> Result<Option<heather_k1::Expr>> {
-                let x = self.zonk(x)?;
+                let x = if self.stands_alone(x) {
+                    if let Some(t) = self.sent.get(x) { return Ok(Some(t)); }
+                    x
+                } else {
+                    let z = self.zonk(x)?;
+                    if !self.is_closed(z) || !self.is_ground(z) { return Ok(None); }
+                    if let Some(t) = self.sent.get(z) { return Ok(Some(t)); }
+                    z
+                };
                 if let Global(id, 0) = self.get(x) {
-                    return Ok(Some(heather_k1::Node::Const(id, vec![]).expr()));
+                    let t = self.questions.only(heather_k1::Node::Const(id, vec![]).expr());
+                    self.sent.insert(x, t.clone());
+                    return Ok(Some(t));
                 }
-                if !self.is_closed(x) || !self.is_ground(x) { return Ok(None); }
-                if !self.knows_levels(x)? { return Ok(None); }
-                if self.parts(x, 256)?.is_none() { return Ok(None); }
-                match self.kernel_expr(x, &mut HashMap::default(), 0) {
-                    Ok(expr) => Ok(Some(expr)),
-                    Err(e) if e.is_resource_error() => Err(e),
-                    Err(_) => Ok(None),
+                let mut sent: HashMap<ExprId, heather_k1::Expr> = HashMap::default();
+                let mut todo = vec![(x, false)];
+                let mut visited = 0usize;
+                while let Some((cur, ready)) = todo.pop() {
+                    if sent.contains_key(&cur) { continue; }
+                    let alone = self.stands_alone(cur);
+                    if alone && let Some(t) = self.sent.get(cur) {
+                        sent.insert(cur, t);
+                        continue;
+                    }
+                    let node = self.get(cur);
+                    if ready {
+                        let t = match self.kernel_node(node, |y, _| sent[&y].clone()) {
+                            Ok(t) => t,
+                            Err(e) if e.is_resource_error() => return Err(e),
+                            Err(_) => return Ok(None),
+                        };
+                        let t = self.questions.only(t);
+                        if alone { self.sent.insert(cur, t.clone()); }
+                        sent.insert(cur, t);
+                    } else {
+                        visited += 1;
+                        if visited > 256 { return Ok(None); }
+                        self.tick(0)?;
+                        todo.push((cur, true));
+                        node.map(|y, _| { todo.push((y, false)); Ok(y) })?;
+                    }
                 }
+                Ok(Some(sent[&x].clone()))
             }
             /// A key for a zonked term, with every child node and the resolved
             /// universe levels. Unsolved metas and levels are numbered in order, so

@@ -75,7 +75,7 @@ impl Questions {
         self.operators.clear();
         self.instances.clear();
     }
-    fn only(&mut self, t: k::Expr) -> k::Expr {
+    pub(crate) fn only(&mut self, t: k::Expr) -> k::Expr {
         if let Some(t) = self.terms.get(&t) { return t.clone() }
         self.terms.insert(t.clone());
         t
