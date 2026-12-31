@@ -532,7 +532,10 @@ the line terminator table, the comment and expression statement grammars,
 and all three insertion rules with both overrides. It compiles prose,
 so the algorithm count stays the same. The parser still supplies the
 current goal's token classification. [Splitting a continuation](javascript-arrays.md#can-a-semicolon-turn-indexing-into-a-directive)
-can change a later assignment even across a newline.
+can change a later assignment even across a newline. The
+[directive comparison](javascript-arrays.md#which-token-follows-the-directive)
+checks 1,288 outcomes. Both QuickJS builds missed a directive before
+four different tokens in this selection.
 
 [Parameter grammar](../../examples/javascript/README.md#parameter-grammar)
 links 21 expanded alternatives to definitions and generated dispatch.

@@ -84,6 +84,7 @@ import selfdefine_probes
 import keyorder_probes
 import ownkey_probes
 import enumeration_probes
+import directive_probes
 import clone_probes
 import shrink_probes
 from source import TO_DESCRIPTOR, DEFINE_OBJECT, DEFINE_REFLECT, DEFINE_THROW, WRITE_ENTRY, PUBLIC_DEFINE
@@ -5042,6 +5043,115 @@ class SharedAllocationTests(unittest.TestCase):
             shared_allocation.review(text, catalog=self.catalog)
         _, plan = self.read(LENGTH.compare(self.release).replace("~seq-cst~", "~unordered~"), True)
         self.assertIn("OrderUnordered, true, block, 0, 8", shared_allocation.emit_allocation(plan))
+
+
+class DirectiveTests(unittest.TestCase):
+    def test_matrix_separates_modes_rejections_and_real_continuations(self):
+        p = directive_probes
+        cases = p.cases()
+        self.assertEqual(len(cases), 1288)
+        self.assertEqual(len({c.term() for c in cases}), len(cases))
+        self.assertEqual(len({json.dumps(c.input()) for c in cases}), len(cases))
+        self.assertEqual([sum(p.predict(c) is b for c in cases) for b in (True, False, None)], [819, 329, 140])
+        for name in ("asi", "cr", "crlf", "ls", "ps", "lf-comment", "ps-comment", "before-write", "before-bang"):
+            self.assertTrue(p.directive(name))
+        for name in ("space", "same-line", "nbsp-gap", "nel-comment", "missing-first", "missing-late"):
+            with self.subTest(name=name), self.assertRaises(SyntaxError):
+                p.directive(name)
+        self.assertEqual(p.source("asi"), '"use strict"\nvoid 0;\n')
+        self.assertEqual(p.source("before-write"), '"use strict"\n')
+        self.assertEqual(p.source("before-block"), '"use strict"\n{}')
+        self.assertEqual(p.source("explicit-block"), '"use strict";{}')
+        self.assertIn("Continued(", p.parts("indexed"))
+        self.assertIn("Unmarked(", p.parts("before-write"))
+        self.assertIn("Written(", p.parts("split"))
+        self.assertFalse(p.directive("indexed"))
+        self.assertTrue(p.directive("split"))
+        for kind in ("arrow", "closure", "direct", "indirect", "dynamic", "class"):
+            self.assertEqual(p.predict(p.Case("Locked", "double", ((kind, "empty"),))),
+                             kind not in ("indirect", "dynamic"))
+        with self.assertRaises(ValueError):
+            p.check(cases[1:], {"engine": []}, False)
+        with self.assertRaises(ValueError):
+            p.layer("class", "double")
+
+    def test_parse_failure_keeps_initial_heap_and_skips_the_rhs(self):
+        p = directive_probes
+        def send(scene, script):
+            return p.proposal(p.Case(scene, script, ()))
+
+        self.assertEqual(send("LockOnRight", "space"), ["SyntaxError", [], ["data", False, True, False, False]])
+        self.assertEqual(send("LockOnRight", "double"),
+                         ["TypeError", ["right"], ["data", False, False, False, False]])
+        self.assertEqual(send("Writable", "double"), [True, ["right"], ["data", True, True, False, False]])
+        self.assertEqual(send("FailSetter", "double"),
+                         ["null", ["right", ["setter", True, [True]]], ["accessor", True, True, False, False]])
+        self.assertEqual(send("FailRight", "asi"),
+                         ["undefined", ["right"], ["accessor", True, True, False, False]])
+        for bad in ([], [0, [], None], ["Error", [], None], [True, True, []], [True, [[1, True, []]], None],
+                    [True, [["setter", True, [1]]], None], [True, [], ["data", True, True, 1, False]],
+                    [True, [], ["field", True, True, False, False]]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                p.decode(bad)
+
+    def test_equations_check_the_parse_the_write_and_the_record(self):
+        p = directive_probes
+        cases = [p.Case("LockOnRight", name, ()) for name in ("ps-comment", "same-line", "indexed")]
+        cases += [p.Case("FailSetter", "ps-comment", ()), p.Case("Setter", "double", (("dynamic", "asi"),))]
+        rows = [(c, p.decode(p.proposal(c))) for c in cases]
+        differences = []
+        for c in cases:
+            changed = p.proposal(c)
+            changed[0] = "null" if changed[0] is True else True
+            differences.append((c, p.decode(changed)))
+        changed = p.proposal(cases[1])
+        changed[2][2] = False
+        differences.append((cases[1], p.decode(changed)))
+        changed = p.proposal(cases[3])
+        changed[1][1][2] = []
+        differences.append((cases[3], p.decode(changed)))
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            path = Path(tmp) / "directives_test.hthr"
+            probe_results.equations(p.PROBE, path, rows, differences)
+            result = probe_results.check(path)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            for wrong in ('Some(true)', 'None', 'Some(false)'):
+                source = path.read_text()
+                old = " = " + wrong + " { Refl() }"
+                self.assertIn(old, source)
+                new = "Some(false)" if wrong == "Some(true)" else "Some(true)"
+                path.write_text(source.replace(old, " = " + new + " { Refl() }", 1))
+                self.assertIn(": error:", probe_results.check(path).stdout)
+                path.write_text(source)
+            for wrong in (differences[:1], differences[-2:-1], differences[-1:]):
+                probe_results.equations(p.PROBE, path, wrong)
+                self.assertIn(": error:", probe_results.check(path).stdout)
+            probe_results.equations(p.PROBE, path, rows, rows[:1])
+            self.assertIn(": error:", probe_results.check(path).stdout)
+
+    def test_test262_raw_prologues_and_runtime_throws(self):
+        groups = shell_tests.GROUPS["directives"]
+        self.assertEqual(tuple(p.split("/")[-1] for p in groups), ("directive-prologue", "asi", "line-terminators"))
+        self.assertTrue(set(groups) <= shell_tests.PINS.keys())
+        raw = ('/*---\nnegative:\n  phase: parse\n  type: SyntaxError\nflags: [raw]\n---*/\n"use strict"\n'
+               'throw "Test262: This statement should not be evaluated.";\nvar public = 1;')
+        self.assertEqual(modes(raw), [False])
+        script = test_source(raw, False, harness="throw 100;")
+        self.assertNotIn("throw 100;", script)
+        self.assertIn(json.dumps(raw), script)
+        self.assertIn("instanceof SyntaxError", script)
+        with self.assertRaisesRegex(ValueError, "verbatim"):
+            test_source(raw, True)
+        with self.assertRaisesRegex(ValueError, "raw"):
+            modes(raw.replace("throw", "print"))
+        runtime = "/*---\nnegative:\n  phase: runtime\n  type: Test262Error\n---*/\n// comment\rthrow new Test262Error();"
+        self.assertEqual(modes(runtime), [False, True])
+        script = test_source(runtime, True)
+        self.assertIn(json.dumps('"use strict";\n' + runtime), script)
+        self.assertIn("instanceof Test262Error", script)
+        self.assertNotIn("instanceof SyntaxError", script)
+        with self.assertRaisesRegex(ValueError, "negative"):
+            test_source(runtime.replace("throw", "return"), False)
 
 
 class DescriptorTests(unittest.TestCase):

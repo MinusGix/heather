@@ -188,6 +188,8 @@ The four [indexed reads](../scripts/ecma-import/compare-access.py) have 586 chec
 
 [A disappearing key](../docs/library/javascript-arrays.md#a-getter-that-changes-the-answer) is a checked counterexample to matching the two columns unconditionally. The getter deletes `b` and creates `c`. `ChangingKeys::example` reads two names, one value and one entry via `CreateListFromArrayLike`.
 
+The [directive comparison](../docs/library/javascript-arrays.md#which-token-follows-the-directive) found 90 differences shared by two QuickJS builds. `DirectiveProbe::sufficient` shows why the locked write separates all three parser outcomes. All five shells passed 348 independent Test262 runs each.
+
 [Automatic semicolon insertion](../docs/library/javascript-arrays.md#can-a-semicolon-turn-indexing-into-a-directive) uses the parser's token classification and the raw gap. `ASI::changes` characterizes whitespace and comment edits. `ASI::split` proves when splitting an expression at a string token changes a later property write.
 
 [Directive prologues](../docs/library/javascript-arrays.md#when-does-reprinting-a-string-change-an-assignment) retain the exact token. `Strict::unescape` characterizes the effect of reprinting an escaped directive on a named property write under arbitrary layers of code. `Strict::disagrees` isolates the strict script assumption in ESMeta.
@@ -256,7 +258,7 @@ The caller supplies decimal formatting outside the index specialization, functio
 The memory model covers finite histories of one agent with an empty host order. Extend the validity proof to read-modify-write operations and several agents. Keep the separate membership tests visible until the block condition in the specification is clear.
 
 ## Resume
-Run `scripts/ecma-import/translate.py --show AutomaticSemicolonInsertion` and check `examples/javascript/directive_split.hthr`. Compare real parser behavior on literal statements, comments and legal continuations.
+Run `scripts/ecma-import/translate.py --show AutomaticSemicolonInsertion` and check `examples/javascript/directive_split.hthr`. Use `scripts/ecma-import/compare-directive.py --engine node --replay` to check the observations. Extend the parser boundary to other restricted productions.
 
 Run `scripts/ecma-import/translate.py --show IsStrict` and check `examples/javascript/directive_write.hthr`. Connect the directive and parameter rules to their early errors.
 

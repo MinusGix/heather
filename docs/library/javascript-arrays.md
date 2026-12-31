@@ -1131,6 +1131,77 @@ scripts/ecma-import/translate.py --show AutomaticSemicolonInsertion
 scripts/capped target/release/heather check examples/javascript/directive_split.hthr
 ```
 
+### Which token follows the directive?
+
+```js
+"use strict"
+void (Object.freeze({}).x = true);
+```
+
+Both QuickJS builds below finished this script normally. Adding a
+semicolon after the literal made them throw `TypeError`. Removing
+`void (` and the matching parenthesis so that the next line begins
+with `Object.freeze` also made them throw. Both Node builds and
+SpiderMonkey threw in all three scripts.
+
+The [directive scan in the newer QuickJS build](https://github.com/bellard/quickjs/blob/f0fd61a8dcbd85ab6cacd6fb48bef919c0bb6930/quickjs.c#L37864-L37949)
+tests a list of tokens after the literal. It includes identifiers and
+`typeof`, and omits `void`, `!`, `~` and `{`. All four omissions
+distinguish the builds in this comparison. An expression may start
+with `void` but a string literal cannot continue with that token.
+A line break therefore triggers the offending-token rule.
+
+```sh
+scripts/ecma-import/compare-directive.py --engine node --replay
+python3 scripts/ecma-import/shell_tests.py "$TEST262" --engine node --group directives
+```
+
+The [fixture](../../scripts/ecma-import/directive-cases.js) uses
+indirect eval for the outer text. It tests normal and arrow functions,
+direct and indirect eval, the Function constructor and a class method.
+The [fragments](../../scripts/ecma-import/directive_probes.py) emit both
+JavaScript and the raw tokens, gaps and continuation facts for Heather.
+The engines parse the text independently. Many cases put `void 0;`
+after a fragment to prevent the next expression continuing the string.
+The comparison also varies that next statement and tests a write
+immediately after the literal.
+
+The [model](../../examples/javascript/directive_context.hthr) checks the
+insertion decision, the syntax rejection or mode in each context, and
+the [write](../../examples/javascript/directive_observation.hthr).
+It represents the missing separator by a SyntaxError before the right
+operand. It assumes the other expression statements run normally without
+affecting the probe. Each observation includes the completion, events,
+receiver and argument list for any accessor call and the final descriptor.
+[`predict`](../../examples/javascript/directive_context.hthr) proves
+the result for an arbitrary caller of the outer indirect eval.
+[`sufficient`](../../examples/javascript/directive_detection.hthr)
+proves that two such sources agree on a locked data property exactly
+when they agree in all seven scenarios. A writable property, a working
+setter, a throwing setter and a throwing right operand supply controls.
+Only a locked property, a lock installed by the right operand and a
+getter without a setter distinguish successful parses by mode.
+
+| Build | Matched | Different |
+| --- | ---: | ---: |
+| Node 24 and 26, SpiderMonkey 128, Chromium 156, Firefox 153.5.1 | 1,288 each | 0 |
+| QuickJS 2025-04-26 and 2026-06-04 | 1,198 each | 90 each |
+
+The 184 contexts cover 117 strict writes, 47 sloppy writes and 20 parse
+failures per scenario. The two QuickJS builds returned `true` where the
+model threw `TypeError` in the same 30 contexts under each of the three
+sensitive scenarios. All cases with explicit semicolons agreed. The
+bundle proves 1,288 equations and 90 distinct inequalities. A disagreement
+gives a failing exit status even when the proof checks.
+
+All five shells passed the selected Test262 runs. The 62 directive
+prologue files run once each, including five raw parse negatives whose
+source receives no prefix. The 102 automatic insertion and 41 line
+terminator files run in both modes, giving 348 runs per shell. Parse
+negatives must raise a SyntaxError before their sentinel runs. Seven
+comment tests instead require the harness's Test262Error at runtime.
+These runs check the engines independently of the Heather proofs.
+
 ## Repeat the translation and comparison
 
 ```sh

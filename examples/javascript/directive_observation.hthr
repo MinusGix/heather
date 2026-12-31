@@ -1,0 +1,85 @@
+// scripts/ecma-import/directive-cases.js. Object 0 owns x. Getter
+// 1 and setter 2 test their receivers and record argument lists.
+// Object 3 is a TypeError. Object 4 is reserved for syntax failures
+// and any unexpected allocation would have a different identity.
+import self::directive_write;
+
+namespace DirectiveProbe {
+    inductive Scene {
+        Locked,
+        Writable,
+        LockOnRight,
+        ReadOnlyAccessor,
+        Setter,
+        FailSetter,
+        FailRight,
+    }
+
+    inductive Event {
+        Right,
+        Invoke(id: ℕ, on_target: Bool, args: List<Value>),
+    }
+
+    generate decidable_eq(Event);
+
+    struct Sample {
+        result: Result<Value, Value>,
+        events: List<Event>,
+        cell: Option<OwnProperty>,
+    }
+
+    generate decidable_eq(Sample);
+
+    fn Heap → Sort { ObjectHeap<List<Event>> }
+
+    fn name → JSString { JSString::ascii("x") }
+
+    fn key → PropertyKey { StringKey(name) }
+
+    fn data(writable: Bool) → OwnProperty { DataProperty(Boolean(false), writable, false, false) }
+
+    fn initial(scene: Scene) → Heap {
+        let cell := match scene {
+            Locked => data(false),
+            Writable => data(true),
+            LockOnRight => data(true),
+            ReadOnlyAccessor => AccessorProperty(Some(1), None, false, false),
+            _ => AccessorProperty(Some(1), Some(2), false, false),
+        };
+        ObjectHeap::empty<List<Event>>([]).install(0, key, cell)
+    }
+
+    fn mark(event: Event) → Eval<Heap, Unit> {
+        Eval::modify(λ h => h with { extra = h.extra ++ [event] })
+    }
+
+    fn invoke(scene: Scene, id: ℕ, receiver: Value, args: List<Value>) → Eval<Heap, Value> {
+        <- mark(Invoke(id, receiver == Object(0), args));
+        match scene {
+            FailSetter => if id == 2 { Eval::mk(λ h => (Err(Null), h)) } else { Eval::pure(Boolean(false)) },
+            _ => Eval::pure(Boolean(false)),
+        }
+    }
+
+    fn rhs(scene: Scene) → RightHand<Heap> {
+        apply Expression;
+        <- mark(Right);
+        match scene {
+            FailRight => Operand::throwing(Undefined),
+            LockOnRight => {
+                let ok <- ObjectHeap::define(0, key, NewData(Boolean(false), false, false, false));
+                if ok { Operand::literal(Boolean(true)) } else { Operand::throwing(Object(3)) }
+            },
+            _ => Operand::literal(Boolean(true)),
+        }
+    }
+
+    fn ops(scene: Scene) → PropertyOps<Heap> {
+        ObjectHeap::properties(invoke(scene), λ kind h => (if kind == TypeError { 3 } else { 5 }, h))
+    }
+
+    fn observe(scene: Scene, code: Strict::Code) → Sample {
+        let (answer, after) := Strict::assign(ops(scene), 0, name, rhs(scene), code).run(initial(scene));
+        Sample::mk(answer, after.extra, after.own(0, key))
+    }
+}

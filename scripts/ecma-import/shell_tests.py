@@ -324,7 +324,13 @@ HELPERS = {
     DATE: ("propertyHelper.js",),
     WITH: ("propertyHelper.js", "compareArray.js", "proxyTrapsHelper.js"),
 }
+SYNTAX = {
+    "test/language/directive-prologue": "5a8c4ea9e22611bba3d8aa6205580076bf7ecf242e9560a10eb6b81d1a3d0673",
+    "test/language/asi": "d60f743abb705ecf13308285cce19f4197bbbfa78d5e6ba4f77e20957fd7ac06",
+    "test/language/line-terminators": "c419f5cfd8493af4721c6257cb12f4aac1c732f074243a87ceceb354e6e398a9",
+}
 PINS = {
+    **SYNTAX,
     **REFLECT_METHODS,
     **PUBLIC_DEFINE,
     **ENUMERATION,
@@ -437,7 +443,8 @@ LABELS.update({folder: "Math." + folder.rsplit("/", 1)[1] for folder in MATH_ROU
 LABELS.update({NUMBER_CALL: "Number", BOOLEAN_CALL: "Boolean", BIGINT_CALL: "BigInt"})
 LABELS.update({folder: "BigInt " + folder.rsplit("/", 1)[1] for folder in BIGINT_OPERATORS})
 LABELS[SYMBOL_PRIMITIVE] = "Symbol.prototype[Symbol.toPrimitive]"
-GROUPS = {"reflect": tuple(REFLECT_METHODS), "typed-own": tuple(TYPED_OWN),
+LABELS.update({folder: folder.removeprefix("test/language/") for folder in SYNTAX})
+GROUPS = {"directives": tuple(SYNTAX), "reflect": tuple(REFLECT_METHODS), "typed-own": tuple(TYPED_OWN),
           "typed-define": tuple(TYPED_DEFINE), "public-define": tuple(PUBLIC_DEFINE),
           "enumeration": tuple(ENUMERATION),
           "proxy-keys": tuple(PROXY_KEYS), "own-keys": tuple(OWN_KEYS), "own-descriptors": tuple(OWN_DESCRIPTORS),
@@ -532,15 +539,36 @@ def asynchronous(source):
     return re.findall(r"^flags: (.+)$", source, re.M) == ["[async]"]
 
 
+def raw_negative(source):
+    # The five raw directive tests use a literal throw in place of a
+    # harness sentinel. A successful parse would reach that throw first.
+    if not re.findall(r"^flags: \[raw\]$", source, re.M):
+        return False
+    if ('throw "Test262: This statement should not be evaluated.";' not in source
+            or "negative:\n  phase: parse\n  type: SyntaxError" not in source):
+        raise ValueError("unrecognized raw test")
+    return True
+
+
 def test_source(source, strict, *, node=False, harness="", done=None, fresh=False):
     """Run positive tests as Scripts. Eval would make a global var deletable.
 
-    Use indirect eval to observe the SyntaxError in a parse-negative test.
-    $DONOTEVALUATE would throw a different value if execution started.
+    Negative tests use indirect eval to catch the expected exception.
+    Parse negatives have a sentinel which fails if execution starts.
+    The line terminator tests instead require a runtime Test262Error.
     """
-    negative = "negative:\n  phase: parse\n  type: SyntaxError" in source
-    if ("negative:" in source) != negative or (negative and "$DONOTEVALUATE();" not in source):
+    raw = raw_negative(source)
+    if raw:
+        if strict:
+            raise ValueError("a raw test must run verbatim")
+        harness = ""
+    parse = "negative:\n  phase: parse\n  type: SyntaxError" in source
+    runtime = "negative:\n  phase: runtime\n  type: Test262Error" in source
+    negative = parse or runtime
+    if (source.count("negative:") != int(negative) or (parse and not raw and "$DONOTEVALUATE();" not in source)
+            or (runtime and "throw new Test262Error();" not in source)):
         raise ValueError("unrecognized negative test")
+    expected = "SyntaxError" if parse else "Test262Error"
     directive = '"use strict";\n' if strict else ""
     if asynchronous(source):
         if not done or negative:
@@ -568,9 +596,9 @@ def test_source(source, strict, *, node=False, harness="", done=None, fresh=Fals
   const write = typeof print === "function" ? print : console.log;
   try {{
     (0, eval)({json.dumps(directive + source)});
-    write("expected a parse error");
+    write("expected {expected}");
   }} catch (error) {{
-    write(error instanceof SyntaxError ? "ok" : String(error));
+    write(error instanceof {expected} ? "ok" : "unexpected " + String(error));
   }}
 }})();
 """
@@ -578,6 +606,8 @@ def test_source(source, strict, *, node=False, harness="", done=None, fresh=Fals
 
 def modes(source):
     flags = re.findall(r"^flags: (.+)$", source, re.M)
+    if flags == ["[raw]"] and raw_negative(source):
+        return [False]
     if flags == ["[onlyStrict]"]:
         return [True]
     if flags == ["[noStrict]"]:

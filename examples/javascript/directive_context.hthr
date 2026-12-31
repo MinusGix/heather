@@ -1,0 +1,79 @@
+// The outer script is evaluated by indirect eval. Each step uses the
+// same syntax projection for literal statements. Steps are ordered from
+// the assignment outward. A rejected boundary stops before the write.
+import self::directive_prediction;
+import self::directive_asi;
+
+namespace DirectiveProbe {
+    inductive Step {
+        Body(input: List<ASI::Part>),
+        EvalText(input: List<ASI::Part>, direct: Bool),
+        ConstructorText(input: List<ASI::Part>),
+        InsideClass,
+    }
+
+    fn layer(step: Step) → Option<Strict::Layer> {
+        match step {
+            Body(input) => ASI::project(input, true).map(λ items => Closure(items)),
+            EvalText(input, direct) => ASI::project(input, false).map(λ items => Evaluate(items, direct)),
+            ConstructorText(input) => ASI::project(input, false).map(λ items => Construct(Some(items))),
+            InsideClass => Some(InClass),
+        }
+    }
+
+    fn layers(steps: List<Step>) → Option<List<Strict::Layer>> {
+        match steps {
+            [] => Some([]),
+            [step, .._] with (more) => match layer(step) {
+                None => None,
+                Some(frame) => more.map(λ rest => [frame, ..rest]),
+            },
+        }
+    }
+
+    struct Source {
+        script: List<ASI::Part>,
+        steps: List<Step>,
+    }
+
+    fn parse(source: Source) → Option<List<Strict::Item> × List<Strict::Layer>> {
+        match ASI::project(source.script, false) {
+            None => None,
+            Some(items) => layers(source.steps).map(λ path => (items, path)),
+        }
+    }
+
+    // Like Object 3 for TypeError, Object 4 identifies the SyntaxError
+    // of a missing separator. No right operand or setter has run.
+    fn rejected(scene: Scene) → Sample {
+        Sample::mk(Err(Object(4)), [], initial(scene).own(0, key))
+    }
+
+    fn run(scene: Scene, source: Source, caller: Strict::Code) → Sample {
+        match parse(source) {
+            None => rejected(scene),
+            Some(ctx) => observe(scene, Strict::nest(ctx.snd, EvalCode(ctx.fst, false, caller))),
+        }
+    }
+
+    fn decision(source: Source) → Option<Bool> {
+        parse(source).map(λ ctx => Strict::is_strict(Strict::nest(ctx.snd, GlobalCode(ctx.fst))))
+    }
+
+    fn answer(scene: Scene, mode: Option<Bool>) → Sample {
+        match mode {
+            None => rejected(scene),
+            Some(strict) => forecast(scene, strict),
+        }
+    }
+
+    theorem predict(scene: Scene, source: Source, caller: Strict::Code):
+        run(scene, source, caller) = answer(scene, decision(source))
+    {
+        rw(run, decision);
+        match parse(source) {
+            None => Refl(),
+            Some(ctx) => { rw(correct, outer); Refl() },
+        }
+    }
+}

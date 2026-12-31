@@ -1,0 +1,56 @@
+// A read of x would add a call to getter 1. A setter's Boolean
+// return value never becomes the Boolean returned by [[Set]].
+import self::directive_observation;
+
+namespace DirectiveProbe {
+    fn failed(strict: Bool) → Result<Value, Value> {
+        if strict { Err(Object(3)) } else { Ok(Boolean(true)) }
+    }
+
+    fn forecast(scene: Scene, strict: Bool) → Sample {
+        let call := Invoke(2, true, [Boolean(true)]);
+        let accessor := Some(AccessorProperty(Some(1), Some(2), false, false));
+        match scene {
+            Locked => Sample::mk(failed(strict), [Right], Some(data(false))),
+            LockOnRight => Sample::mk(failed(strict), [Right], Some(data(false))),
+            ReadOnlyAccessor =>
+                Sample::mk(failed(strict), [Right], Some(AccessorProperty(Some(1), None, false, false))),
+            Writable => Sample::mk(Ok(Boolean(true)), [Right], Some(DataProperty(Boolean(true), true, false, false))),
+            Setter => Sample::mk(Ok(Boolean(true)), [Right, call], accessor),
+            FailSetter => Sample::mk(Err(Null), [Right, call], accessor),
+            FailRight => Sample::mk(Err(Undefined), [Right], accessor),
+        }
+    }
+
+    fn collect(outcome: Result<Value, Value> × Heap) → Sample {
+        Sample::mk(outcome.fst, outcome.snd.extra, outcome.snd.own(0, key))
+    }
+
+    theorem correct(scene: Scene, code: Strict::Code): observe(scene, code) = forecast(scene, Strict::is_strict(code)) {
+        let h := initial(scene);
+        let start := Strict::assign(ops(scene), 0, name, rhs(scene), code).run(h);
+        have sample: observe(scene, code) = collect(start) := Refl();
+        have eq := Strict::execution(ops(scene), 0, name, rhs(scene), code, h);
+        rw(sample, eq);
+        match scene {
+            _ => match Strict::is_strict(code) {
+                _ => Refl(),
+            },
+        }
+    }
+
+    // The outer harness evaluates a source string by indirect eval.
+    // Even a strict caller cannot change the decision in this script
+    // or at a nested site of the same shape.
+    theorem outer(path: List<Strict::Layer>, body: List<Strict::Item>, caller: Strict::Code):
+        Strict::is_strict(Strict::nest(path, EvalCode(body, false, caller))) =
+        Strict::is_strict(Strict::nest(path, GlobalCode(body)))
+    {
+        have agree: Strict::is_strict(EvalCode(body, false, caller)) = Strict::is_strict(GlobalCode(body)) := {
+            rw(Strict::evaluate, Strict::decision(GlobalCode(body)), Strict::mode);
+            by ground
+        };
+        have test := Strict::reaches(path, EvalCode(body, false, caller), GlobalCode(body));
+        by ground
+    }
+}

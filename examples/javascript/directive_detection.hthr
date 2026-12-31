@@ -1,0 +1,42 @@
+// For these probes, one write to a locked property determines which
+// other pairs of runs can differ. The observations include the final
+// descriptor, the argument list and all of the setter and RHS events.
+import self::directive_context;
+
+namespace DirectiveProbe {
+    fn detects(scene: Scene) → Bool {
+        match scene {
+            Locked => true,
+            LockOnRight => true,
+            ReadOnlyAccessor => true,
+            _ => false,
+        }
+    }
+
+    theorem distinguishes(scene: Scene, a, b: Bool): forecast(scene, a) ≠ forecast(scene, b) ↔ detects(scene) ∧ a ≠ b {
+        match scene {
+            _ => by ground(forecast, failed, detects),
+        }
+    }
+
+    theorem identifies(a, b: Option<Bool>): answer(Locked, a) = answer(Locked, b) ↔ a = b {
+        match a {
+            _ => match b {
+                _ => by ground(answer, forecast, rejected, failed),
+            },
+        }
+    }
+
+    theorem sufficient(a, b: Source, u, v: Strict::Code):
+        run(Locked, a, u) = run(Locked, b, v) ↔ ∀ scene: Scene, run(scene, a, u) = run(scene, b, v)
+    {
+        ⟨
+            λ same => {
+                have locked := predict(Locked, a, u).symm.trans(same).trans(predict(Locked, b, v));
+                have modes := identifies(decision(a), decision(b)).mp(locked);
+                λ scene => { rw(predict, predict, modes); Refl() }
+            },
+            λ all => all(Locked),
+        ⟩
+    }
+}

@@ -155,7 +155,7 @@ try {
   }
   if (inputs.cases) {
     const name = inputs.fixture;
-    if (!["private", "stage", "numeric", "round", "webint", "key", "collection", "unicode", "access", "integer", "bigwidth", "bigentry", "bigdivision", "bigshift", "biglogic", "numberword", "mathround", "radix", "decgap", "wrapper", "encoding", "opaque", "form", "element", "cast", "castsearch", "endian", "wideorder", "memory", "views", "viewcopy", "typedcreate", "typedreceiver", "reflectid", "typedcopy", "typeddefine", "publicdefine", "descriptorpair", "publiclookup", "selfdefine", "keyorder", "clone", "shrink", "ownkey", "enumeration"].includes(name)) throw new Error("Unknown fixture");
+    if (!["private", "stage", "numeric", "round", "webint", "key", "collection", "unicode", "access", "integer", "bigwidth", "bigentry", "bigdivision", "bigshift", "biglogic", "numberword", "mathround", "radix", "decgap", "wrapper", "encoding", "opaque", "form", "element", "cast", "castsearch", "endian", "wideorder", "memory", "views", "viewcopy", "typedcreate", "typedreceiver", "reflectid", "typedcopy", "typeddefine", "publicdefine", "descriptorpair", "publiclookup", "selfdefine", "keyorder", "clone", "shrink", "ownkey", "enumeration", "directive"].includes(name)) throw new Error("Unknown fixture");
     inputs.source = readFileSync(new URL(name + "-cases.js", import.meta.url), "utf8") + "\nreturn " + name + "Case;";
   }
   const observations = await page.evaluate(run, inputs);
