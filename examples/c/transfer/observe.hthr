@@ -1,0 +1,46 @@
+// Extend a partial C heap in a *fixed* machine state. The caller
+// supplies the source value (including its identity for a pointer).
+// A matching bit pattern proves representation, never provenance.
+export import examples::c::update::heap;
+import std::core::option;
+import x86::Thread::Words;
+
+namespace C::Store::Pointers {
+    fn blank → Heap { λ _ => Cell::unknown }
+}
+
+namespace C::Object::Transfer::Layout({ space: Store::Space }, map: Layout(space)) {
+    theorem blank(m: Bytewise): map.RepresentsPointers(Store::Pointers::blank, m) {
+        λ _ _ _ has => false_elim(Option::none_ne_some(has))
+    }
+
+    theorem observed(
+        { mem: Store::Pointers::Heap }, { m: Bytewise }, a: Store::Address, n: ℕ, x: BitVec(8 * n),
+        after: map.RepresentsPointers(mem, m.write(n, map.at(a), x)),
+        value: m.word(8 * n, n, map.at(a)) = x,
+    ): map.RepresentsPointers(mem, m) {
+        λ b live y has => {
+            have same := Bytewise::write_back(m, 8 * n, n, map.at(a), Refl(), map.at(b));
+            rw(value) in same;
+            same.symm.trans(after(b, live, y, has))
+        }
+    }
+
+    theorem pointer_at(
+        { mem: Store::Pointers::Heap }, { m: Bytewise }, a: Store::Address, p: Store::Pointer,
+        prior: map.RepresentsPointers(mem, m),
+        slot: Store::Region(space, a, 8, true),
+        value: m.word(64, 8, map.at(a)) = map.encode(p),
+    ): map.RepresentsPointers(Store::Pointers::assign(mem, a, p), m) {
+        map.observed(a, 8, map.encode(p), map.write_pointer(mem, m, a, p, slot, prior), value)
+    }
+
+    theorem scalar_at(
+        { mem: Store::Pointers::Heap }, { m: Bytewise }, a: Store::Address, n: ℕ, x: BitVec(8 * n),
+        prior: map.RepresentsPointers(mem, m),
+        slot: Store::Region(space, a, n, true),
+        value: m.word(8 * n, n, map.at(a)) = x,
+    ): map.RepresentsPointers(Store::Pointers::scalar(mem, a, n, x), m) {
+        map.observed(a, n, x, map.write_scalar(mem, m, a, n, x, slot, prior), value)
+    }
+}
