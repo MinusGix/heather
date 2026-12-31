@@ -115,10 +115,90 @@ the zero-prefix condition above. This also proves the reverse
 implication when the two results differ, by reading the differing
 live byte. It requires no theorem of compiler correctness.
 
-This claim is conditional on reaching that scalar loop head. It leaves
-open the entry path, zero-count bypass, Clang's other paths, the final
-copy to the caller, and the code generated for the replacements.
-These four intervals add **zero** whole-function proofs to the
+## Which loop actually runs?
+
+The scalar proof alone would miss a successful input as simple as
+`::1:2:3:4`. Clang copies all eight bytes at once. To cover that
+case we moved the entry point back to the check for a full array,
+just after establishing that the saved position is non-null. The
+[GCC proof](../../examples/c/move/gcc.hthr) and
+[Clang proof](../../examples/c/move/clang.hthr) start with registers
+and stack slots describing the parser state. Neither requires the
+caller to choose a loop or supply its sentinel.
+
+| Build | Start in `.text` | Next PC after the shift | Intervals | Instructions | Bytes checked |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Linux GCC | `0x25f` | `0x2b7` | 2 | 23 | 88 |
+| Linux Clang | `0xd5d` | `0x1003` | 11 | 69 | 264 |
+| Windows GCC | `0x24c` | `0x297` | 2 | 22 | 75 |
+| Windows Clang | `0xcd2` | `0xf49` | 11 | 69 | 262 |
+
+These are static counts across the alternatives. The proof establishes
+the following choices for a positive gap and an even suffix. The call
+counts classify the input generator for **one** link. They are predictions
+from the input, without instruction tracing.
+
+| Condition | Example | GCC | Clang | Layouts | Calls |
+| --- | --- | --- | --- | ---: | ---: |
+| `n = 0` | `1::` | Bypass | Bypass | 8 | 14,296 |
+| `n > 0` and either `n < 8` or `g < n` | `::1:2:3:4:5:6:7` | Bytes | Pairs | 27 | 69,414 |
+| `n = g = 8` | `::1:2:3:4` | Bytes | One word | 1 | 2,042 |
+
+Clang first tests the size and then compares addresses. If it has at
+least eight bytes to copy and the ranges are disjoint, `8 <= n <= g`
+and `g + n <= 16`. This forces `n = g = 8`. Thus the test against 32
+cannot take the vector path, and there is no remainder. The
+[word proof](../../examples/c/move/word_effect.hthr) accounts for the
+little-endian load, store and clear. Its [agreement with byte stores](../../examples/c/move/blocks.hthr)
+is pointwise, including all bytes outside the two ranges. The scalar
+path's odd-byte prologue is unreachable for an even suffix.
+
+The [GCC entry](../../examples/c/move/gcc_math.hthr) needs the saved
+pointer, the current cursor and the right to read their stack slots.
+The [Clang entry](../../examples/c/move/clang_layout.hthr) also uses
+the even count and the absence of address wrap for its comparisons.
+Both require the given end of the array relative to the stack pointer,
+the indicated low canonical branch destinations, a sound machine
+configuration and readable code. The
+[combined result](../../examples/c/move/capture.hthr) gives termination,
+the exit PC, unchanged stack pointer, the complete memory effect and
+the three comparisons with the parsed edits.
+
+## Did the linker change those instructions?
+
+The [block check](../../examples/c/object/region.hthr) uses one
+placement for the entire region. Each jump must land at the offset of
+the [corresponding block](../../examples/c/move/segments.hthr) in
+the original file. Instructions are checked by the x86 decoder. For
+some frequent reductions we give [the proposed instruction](../../examples/c/object/decoded_line.hthr)
+alongside the bytes and a checked equality, so further proofs need
+not evaluate the decoder again.
+
+GCC's region is contiguous. Clang's jumps skip parts of the IPv4
+parser, including a call. Here are the link-time addresses of the
+first instruction in each region. Each client was linked separately.
+
+| Provider | GCC client | Clang client | Changed byte positions in each region, relative to `.text` in the object |
+| --- | ---: | ---: | --- |
+| Linux GCC | `0x157f` | `0x161f` | None |
+| Linux Clang | `0x20bd` | `0x211d` | `0xe55–56`, `0xe5a–5d`, `0xe81–82` |
+| Windows GCC | `0x1400016ac` | `0x1400018ac` | None |
+| Windows Clang | `0x140002122` | `0x140002322` | `0xdb7–b8`, `0xdbc–bd`, `0xde3–e4` |
+
+The [link proof](../../examples/c/object/linked.hthr) compares **every**
+byte from the guard up to the exit. A difference must lie inside a
+four-byte relocation in the original file. Since every interval used
+for execution is clear of patches, [a difference in one of them is
+impossible](../../examples/c/object/patches.hthr). This says nothing
+about the values computed by the relocations in the skipped code.
+GNU `objdump` supplies the executable symbol and section map to the
+[extractor](../../examples/c/move_links.py). The result applies whenever
+the measured interval is loaded at the entry PC, including at a new
+base address.
+
+Reaching the guard from function entry, copying the array to the
+caller and executing the compiled replacements remain separate questions.
+These intervals add **zero** whole-function proofs to the
 [libuv inventory](c-libuv-coverage.csv).
 
 ## What happened through the public API?
@@ -152,11 +232,14 @@ Wine with MinGW headers and runtime, without a native Microsoft C
 compiler. Neither a matching output nor having the same number of
 changes tells us which instructions ran in an individual call.
 
-Each target replayed 24,605 entries with zero axioms, unfinished
-entries or dependent entries in the arena. Eight changes to the C
-intervals and five changes per provider to the register, immediate,
-branch, relocation or claimed symbol start must all fail at the
-corresponding check. The [instructions](../../examples/c/README.md#replay-one-named-theorem)
+Each target replayed 25,624 entries with zero axioms, unfinished
+entries or dependent entries in the arena. The controls change eight
+C inputs, 16 object bytes or symbol claims, and four linked intervals
+per platform. These include a relocation starting one byte before the
+guard, a long jump past other code and the zero stored by the word
+path. When changing the linked bytes the test even updates the list of
+differences. The new position must still fail the relocation check.
+The [instructions](../../examples/c/README.md#replay-one-named-theorem)
 also let you replay only the source rules. Both kernels checked the
 559-entry closure for `compare`, `changed`, the two index bounds and
 the two pointer representation results.

@@ -46,16 +46,21 @@ def piece(case, name):
     }}"""
 
 
-def proof(case):
-    names = BLOCKS[case["shape"]]
-    text = [region(case), *(piece(case, name) for name in names)]
-    parts = ", ".join("part_" + name for name in names)
+def interface(case):
     if case["shape"] == "single":
         compiler = SELECT + "::Gcc"
         exit_pc = compiler + "::exit(abi, v.rip)"
     else:
         compiler = SELECT + "::Clang"
         exit_pc = compiler + "::pc(abi, v, " + compiler + "::Point::exit)"
+    return compiler, exit_pc
+
+
+def proof(case):
+    names = BLOCKS[case["shape"]]
+    text = [region(case), *(piece(case, name) for name in names)]
+    parts = ", ".join("part_" + name for name in names)
+    compiler, exit_pc = interface(case)
     text.append(f"""    theorem segments: {compiler}::Segments(abi, object, region) {{
         {compiler}::Segments::mk({parts})
     }}

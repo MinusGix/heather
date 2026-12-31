@@ -800,11 +800,14 @@ the end.
 [A real overlapping loop](c-libuv-shift.md) in libuv expands `::`
 in an IPv6 address. Heather reads the loop and three alternatives
 from the expanded translation unit. It proves when each edit preserves
-the whole buffer. A [second check](../../examples/c/move/file.hthr)
-uses the local symbol and relocations of each original file. GCC
-moves one byte per turn, Clang moves two on the scalar path. The same
-memory relation works for both. These results start at loop entry
-and leave the surrounding parser open. Across 32 links through the
+the whole buffer. A [second check](../../examples/c/move/capture.hthr)
+starts at the guard in each original file. GCC moves one byte per
+turn. Clang can bypass the loop, move two bytes per turn or move all
+eight bytes in a word. The proof shows when each path runs. Clang's
+jumps skip three relocations, all of which changed bytes in the
+[linked executables](../../examples/c/object/linked.hthr). The same
+memory relation works on all paths. These results leave the surrounding
+parser open. Across 32 links through the
 public API, 138,816 of 2,744,064 calls changed the address, all from
 the edit that cleared too many bytes.
 

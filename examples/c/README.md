@@ -1285,22 +1285,28 @@ python3 examples/c/move.py "$LIBUV" target/uv-win --controls \
   --windows --sysroot /usr/x86_64-w64-mingw32 --out target/ipv6-win
 ```
 
-Open `receipt.json` in each new directory. Each provider's `window`
-records a local symbol, file and section offsets, bytes, and the name
-of its theorem in `shift.hthr`. [The reader](move/source.hthr) checks
-the three selected intervals of expanded C for all four versions.
-[The machine proof](move/file.hthr) uses the **original** object from
-each provider, including the symbol and relocation tables. Given a
-valid scalar loop entry, it proves termination and compares the final
-state with all four source runs. It does not assume disjoint ranges.
+Open `receipt.json` in each new directory. [The reader](move/source.hthr)
+checks three intervals of expanded C for all four versions. Each provider
+has three levels of machine evidence in `shift.hthr`.
+
+- `window.theorem` starts at the [scalar loop](move/file.hthr).
+- `window.guarded` starts at the full-array check in the original
+  archive member. It proves which path [GCC](move/gcc.hthr) or
+  [Clang](move/clang.hthr) takes, including zero and the eight-byte
+  transfer. It gives termination and compares the resulting memory
+  with all four source runs, allowing overlap.
+- `links` gives the two clients' executable addresses, bytes, edits
+  relative to the archive member and theorem names. [The link proof](object/linked.hthr)
+  checks each edited byte against the object's relocation table. The
+  executable symbol and section map come from GNU `objdump`.
 
 The [public client](move/client.c) checks the surrounding function
 and the edited builds by execution. The original loop works. The edit
 that clears the number of bytes moved changes 17,352 answers per link,
 exactly as [the source proof predicts](../../docs/surveys/c-libuv-shift.md).
 The other two edits preserve every tested answer. `--controls` also
-requires rejection of eight source changes and five object or symbol
-changes per provider. For a source-only example, check
+requires rejection of eight source changes, 16 changes to objects or
+symbol claims and four changes to linked code per platform. For a source-only example, check
 [the nonzero witness](move/witness.hthr) or [the general comparison](move/compare.hthr).
 
 ### Compare body proofs and frame proofs

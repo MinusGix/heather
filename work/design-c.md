@@ -114,11 +114,13 @@ the resolved jump and glibc's access to thread-local storage.
 
 [The IPv6 shift](../docs/surveys/c-libuv-shift.md) compares a loop
 in libuv with three substitutions that call `memmove` and `memset`.
-It proves the exact precondition for each length, checks all four
-original scalar loops against their archive objects and runs the
-public caller with every edit. The wrong length loses bytes in
-138,816 calls. Entry to the scalar loop is a separate obligation
-from the effect of the loop on its buffer.
+It proves the exact precondition for each length. From the guard
+in four original archive members, Heather checks the zero-count
+bypass, scalar loops and Clang's word copy. In eight linked images
+it accounts for every changed byte between the guard and the exit.
+The surrounding parser and final output copy have been tested
+through the public caller. The wrong length loses bytes in
+138,816 calls.
 
 ## Remaining
 Most functions have no verdict. Three of 159 zlib definitions fit the

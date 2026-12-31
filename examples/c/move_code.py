@@ -6,6 +6,7 @@ import struct
 from check import bytes_term
 from field_checks import refuses
 from k1 import require
+import move_links
 import move_region
 import object_tables
 from read import invoke, sha256
@@ -82,7 +83,8 @@ def window(row, data):
 def theorem(row):
     proposed = {k: v for k, v in row["window"].items() if k not in ("theorem", "guarded")}
     require(locate(row) == proposed, "changed symbol or block")
-    return window(row, member(row)) + """
+    data = member(row)
+    code = window(row, data) + """
 
     theorem certified: Object::Shift::Certificate(body, abi, object, group) {
         Object::Shift::Certificate::mk(interval, checked)
@@ -94,7 +96,9 @@ def theorem(row):
         data: Object::Shift::Input(own, body, abi, v),
     ): Eventually(own, Object::Shift::Refines(own, body, abi, v, data, group), v) {
         certified.implements(own, v, sound, loaded, data)
-    }""" + "\n\n" + move_region.proof(proposed)
+    }"""
+    linked = move_links.proofs(row, data, *move_region.interface(proposed))
+    return "\n\n".join([code, move_region.proof(proposed), linked])
 
 
 def changes(row, data, rel):
@@ -173,5 +177,23 @@ def negative(out, rows, imports):
             test = imports + "\nnamespace C::Store::Shift::Control {\n" + "\n\n".join(selected) + "\n}\n"
             refuses(out / (key + ".hthr"), test, "part_" + name)
             tested.append(key)
-    print("Rejected", len(tested), "object changes and incorrect symbol claims", flush=True)
+        for item in row["links"]:
+            # Recompute even the claimed difference list. A change outside
+            # the patches must still fail the relocation check in Heather.
+            caller = item["caller"]
+            linked = bytearray.fromhex(item["bytes"])
+            offset = 0 if caller == "gcc" else len(linked) - 1
+            linked[offset] ^= 1
+            position = case["region"]["at"] + offset
+            require(position not in item["edits"], "expected an unchanged instruction")
+            absent = f"""    theorem absent: Object::Patch::covered(abi, object, tables, {position}) = Some(false) {{
+        Refl()
+    }}"""
+            key = row["driver"] + "_linked_" + caller
+            selected = [window(row, data), move_region.region(case), absent, bytes_term("raw", move_links.original(case, data)),
+                        move_links.comparison(case, data, caller, linked)]
+            test = imports + "\nnamespace C::Store::Shift::Control {\n" + "\n\n".join(selected) + "\n}\n"
+            refuses(out / (key + ".hthr"), test, "patches_" + caller)
+            tested.append(key)
+    print("Rejected", len(tested), "changes to objects, symbol claims and linked code", flush=True)
     return tested

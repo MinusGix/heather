@@ -8,16 +8,20 @@ from pathlib import Path
 from field_checks import refuses
 from k1 import ROOT, check, heather, require, verify_replay
 import move_code
+import move_links
 from move_clients import run_builds, select
 from read import sha256, source_text
 
 
 IMPORTS = """import examples::c::move::segments;
+import examples::c::object::linked;
 import examples::c::move::witness;
 import std::core::option;
 import std::data::list::list;
+import std::data::list::mem;
 import std::data::list::window;
 import x86::Thread::Image;
+import x86::Thread::Fetch;
 import x86::Thread::View::{ View };
 import x86::Thread::Steps::{ Eventually };
 """
@@ -84,6 +88,8 @@ def prove(out, rows):
         row["theorem"] = f"C::Store::Shift::Build{i}::result"
         row["window"]["theorem"] = f"C::Store::Shift::Build{i}::run"
         row["window"]["guarded"] = f"C::Store::Shift::Build{i}::guarded"
+        for item in row["links"]:
+            item["theorem"] = f"C::Store::Shift::Build{i}::with_{item['caller']}"
     return {**checked, "proposal_sha256": sha256(proposed.encode()), "sha256": sha256(path.read_bytes()),
             "wire_sha256": sha256(wire.read_bytes())}
 
@@ -125,6 +131,7 @@ def run(cfg):
     require(len({row["source_sha256"] for row in rows}) == 1, "compilers used different source files")
     for row in rows:
         row["window"] = move_code.locate(row)
+        row["links"] = move_links.collect(row, move_code.member(row), report["clients"])
     report["proof"] = prove(cfg.out, rows)
     if cfg.controls:
         report["refused"] = controls(cfg.out / "controls", rows[0])
