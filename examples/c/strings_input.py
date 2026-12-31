@@ -8,15 +8,20 @@ from read import source_text
 NAME = "uv__strscpy"
 
 
+def typedefs(data):
+    alias = rb"^(?:__extension__ )?typedef [^;\n]+\b"
+    sizes = [list(m.span()) for m in re.finditer(alias + rb"size_t;", data, re.M)]
+    results = [list(m.span()) for m in re.finditer(alias + rb"(?:__)?ssize_t;", data, re.M)]
+    return sizes, results
+
+
 def ranges(data):
     def one(pat):
         hits = list(re.finditer(pat, data, re.M))
         require(len(hits) == 1, f"expected one match for {pat!r}, found {len(hits)}")
         return list(hits[0].span())
 
-    alias = rb"^(?:__extension__ )?typedef [^;\n]+\b"
-    sizes = [list(m.span()) for m in re.finditer(alias + rb"size_t;", data, re.M)]
-    results = [list(m.span()) for m in re.finditer(alias + rb"(?:__)?ssize_t;", data, re.M)]
+    sizes, results = typedefs(data)
     error = one(rb"^typedef enum \{\s+UV_E2BIG\s*=[^,;{}]*,")
     body = one(rb"^ssize_t uv__strscpy\([^;{]*\) \{(?:[^{}]|\{[^{}]*\})*\}")
     prototypes = [list(m.span()) for m in re.finditer(

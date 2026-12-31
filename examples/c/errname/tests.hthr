@@ -1,0 +1,55 @@
+// Quoted text is a single C token. The switch may split only
+// between complete statements, and never across a literal.
+import self::read;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::ErrName::Tests {
+    fn declaration → Text { b"ssize_t copy(char*d,const char*s,size_t n);" }
+
+    fn header → Text { b"char* report(int e,char*b,size_t n){switch(e){" }
+
+    fn start → Text { b"case A: copy(b,\"AB C\",n);break;" }
+
+    fn end → Text { b"default: snprintf(b,n,\"error %d\",e);}return b;}" }
+
+    fn second → Text { b"case B: copy(b,\"B\",n);break;" }
+
+    fn example(proto, open, branch, closing: Text) → Option<Program> {
+        let body := Dispatch::Switch::mk(open, [start, branch], closing);
+        let sizes := [b"typedef unsigned long size_t;"];
+        let results := [b"typedef long int T;", b"typedef T ssize_t;"];
+        let errors := Dispatch::Enumeration::mk(b"typedef enum {", [b" A=(-(7)),"], b" B=(-9) } Err;");
+        Input::mk(DataModel::lp64, sizes, results, errors, proto, body).read()
+    }
+
+    fn test(branch: Text) → Option<Program> { example(declaration, header, branch, end) }
+
+    theorem space: test(second) = Some(Program::mk(b"report", b"copy", [(0 - 7, b"AB C"), (0 - 9, b"B")],
+        b"error %d"))
+    {
+        Refl()
+    }
+
+    theorem duplicate: test(b"case A:copy(b,\"B\",n);break;") = None { Refl() }
+
+    theorem absent: test(b"case Q:copy(b,\"Q\",n);break;") = None { Refl() }
+
+    theorem wrong_count: test(b"case B:copy(b,\"B\",e);break;") = None { Refl() }
+
+    theorem unquoted: test(b"case B:copy(b,B,n);break;") = None { Refl() }
+
+    theorem fallthrough: test(b"case B:copy(b,\"B\",n);") = None { Refl() }
+
+    theorem other: test(b"case B:other(b,\"B\",n);break;") = None { Refl() }
+
+    theorem wrong_type: example(b"ssize_t copy(char*d,char*s,size_t n);", header, second, end) = None { Refl() }
+
+    theorem shadow: example(declaration, b"char*report(int A,char*b,size_t n){switch(A){", second, end) = None {
+        Refl()
+    }
+
+    theorem pointer: example(declaration, header, second, b"default:snprintf(b,n,\"err%d\",e);}return b+1;}") = None {
+        Refl()
+    }
+}

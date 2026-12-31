@@ -1,0 +1,135 @@
+// An error-name switch. Each matching case passes a plain narrow
+// literal to a declared copy routine and breaks. The default passes
+// its format and integer argument to snprintf. All paths return buf.
+export import examples::c::dispatch::read;
+export import examples::c::dispatch::enumeration;
+export import examples::c::literal::source;
+export import examples::c::strings::header;
+import examples::c::source::bindings;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::ErrName {
+    struct Names {
+        function: Text,
+        copy: Text,
+        err: Text,
+        buf: Text,
+        count: Text,
+    }
+
+    fn prototype(env: Flag::Constants) → Parser<Text, Text> {
+        let free := Dispatch::free(env);
+        let id <- symbol(b"ssize_t").then(free);
+        let d <- Strings::match_words([b"(", b"char", b"*"]).then(free);
+        let s <- Strings::match_words([b",", b"const", b"char", b"*"]).then(free);
+        let n <- Strings::match_words([b",", b"size_t"]).then(free).before(Strings::match_words([b")", b";"]));
+        if distinct([id, d, s, n, b"ssize_t", b"snprintf"]) {
+            Parser::pure(id)
+        } else {
+            Parser::fail("distinct parameter names")
+        }
+    }
+
+    fn opening(env: Flag::Constants, copy: Text) → Parser<Text, Names> {
+        let free := Dispatch::free(env);
+        let id <- Strings::match_words([b"char", b"*"]).then(free);
+        let err <- Strings::match_words([b"(", b"int"]).then(free);
+        let buf <- Strings::match_words([b",", b"char", b"*"]).then(free);
+        let n <- Strings::match_words([b",", b"size_t"]).then(free);
+        let _ <- Strings::match_words([b")", b"{"]).then(Dispatch::open_switch(err));
+        if distinct([id, copy, err, buf, n, b"snprintf", b"ssize_t"]) {
+            Parser::pure(Names::mk(id, copy, err, buf, n))
+        } else {
+            Parser::fail("unexpected shadowing")
+        }
+    }
+
+    fn words(xs: List<Text>) → Parser<u8, Unit> {
+        match xs {
+            [] => Parser::pure(()),
+            [x, .._] with (rest) => Literal::word(x).then(rest),
+        }
+    }
+
+    fn Cases → Sort { List<u32 × Text> }
+
+    fn branch(env: Flag::Constants, names: Names) → Parser<u8, u32 × Text> {
+        let id <- Literal::word(b"case").then(token).before(Literal::gap);
+        let _ <- words([b":", names.copy, b"(", names.buf, b","]);
+        let literal <- Literal::quoted;
+        let _ <- words([b",", names.count, b")", b";", b"break", b";"]);
+        match Flag::find(env, id) {
+            None => Parser::fail("expected a declared error constant"),
+            Some(x) => Parser::pure((x, literal)),
+        }
+    }
+
+    fn closing(names: Names) → Parser<u8, Text> {
+        let _ <- Literal::gap.then(words([b"default", b":", b"snprintf", b"(", names.buf, b",", names.count, b","]));
+        let literal <- Literal::quoted;
+        let _ <- words([b",", names.err, b")", b";", b"}", b"return", names.buf, b";", b"}"]);
+        Parser::pure(literal)
+    }
+
+    fn part(env: Flag::Constants, names: Names, input: Text) → Option<Cases> {
+        match Literal::gap.then(branch(env, names).some()).whole(input) {
+            Err(_) => None,
+            Ok(xs) => Some(xs),
+        }
+    }
+
+    fn parts(env: Flag::Constants, names: Names, chunks: List<Text>) → Option<Cases> {
+        match chunks {
+            [] => Some([]),
+            [h, .._] with (rest) => {
+                let a <- part(env, names, h);
+                let b <- rest;
+                Some(a ++ b)
+            },
+        }
+    }
+
+    theorem combine(
+        env: Flag::Constants, names: Names, h: Text, rest: List<Text>, a, b: Cases,
+        head: part(env, names, h) = Some(a),
+        tail: parts(env, names, rest) = Some(b),
+    ): parts(env, names, [h, ..rest]) = Some(a ++ b) {
+        rw(parts, head, tail);
+        Refl()
+    }
+
+    struct Input {
+        model: DataModel,
+        sizes: List<Text>,
+        results: List<Text>,
+        constants: Dispatch::Enumeration,
+        declaration: Text,
+        body: Dispatch::Switch,
+    }
+
+    struct Program {
+        id: Text,
+        copy: Text,
+        cases: Cases,
+        format: Text,
+    }
+
+    fn Input::types(x: Input) → Bool {
+        0 < x.sizes.len() && x.sizes.all(Strings::size(x.model)) && Strings::result(x.model, x.results)
+    }
+
+    fn Input::read(x: Input) → Option<Program> {
+        <- Option::guard(x.types());
+        let env <- x.constants.read();
+        let copy <- whole_text(prototype(env), x.declaration);
+        let names <- whole_text(opening(env, copy), x.body.first);
+        let cases <- parts(env, names, x.body.groups);
+        <- Option::guard(Dispatch::distinct(cases));
+        match closing(names).whole(x.body.last) {
+            Err(_) => None,
+            Ok(fmt) => Some(Program::mk(names.function, copy, cases, fmt)),
+        }
+    }
+}

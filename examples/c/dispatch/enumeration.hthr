@@ -1,0 +1,79 @@
+// A large preprocessed enum can contain thousands of bytes of line
+// markers. Split it only after "{" or a comma. Each part ends with
+// punctuation, so no identifier or number crosses a split.
+export import self::constants;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Dispatch {
+    struct Enumeration {
+        first: Text,
+        groups: List<Text>,
+        last: Text,
+    }
+
+    namespace Enumeration {
+        fn text(e: Enumeration) → Text { e.first ++ e.groups.foldr(λ a b => a ++ b, e.last) }
+
+        fn begin → Parser<Text, Text> {
+            symbol(b"typedef").then(symbol(b"enum")).then(symbol(b"{"))
+        }
+
+        fn part(data: Text) → Option<Flag::Constants> {
+            whole_text(enumerator.before(symbol(b",")).some(), data)
+        }
+
+        fn parts(chunks: List<Text>) → Option<Flag::Constants> {
+            match chunks {
+                [] => Some([]),
+                [h, .._] with (rest) => {
+                    let a <- part(h);
+                    let b <- rest;
+                    Some(a ++ b)
+                },
+            }
+        }
+
+        theorem combine(
+            h: Text, rest: List<Text>, a, b: Flag::Constants,
+            head: part(h) = Some(a),
+            tail: parts(rest) = Some(b),
+        ): parts([h, ..rest]) = Some(a ++ b) {
+            rw(parts, head, tail);
+            Refl()
+        }
+
+        fn end → Parser<Text, (Text × u32) × Text> {
+            let item <- enumerator.before(symbol(b"}"));
+            let alias <- name(standard).before(symbol(b";"));
+            Parser::pure((item, alias))
+        }
+
+        fn read(e: Enumeration) → Option<Flag::Constants> {
+            let _ <- whole_text(begin, e.first);
+            let prefix <- parts(e.groups);
+            let (item, alias) <- whole_text(end, e.last);
+            let xs := prefix ++ [item];
+            <- Option::guard(uniques(xs) && ! xs.any(λ x => x.fst == alias));
+            Some(xs)
+        }
+    }
+
+    namespace Enumeration::Tests {
+        fn test(chunks: List<Text>, last: Text) → Option<Flag::Constants> {
+            Enumeration::mk(b"typedef enum {", chunks, last).read()
+        }
+
+        theorem ok: test([b"A=(-(2)),", b"B=(-4),"], b"C=(-6) - 1} T;") =
+            Some([(b"A", 0 - 2), (b"B", 0 - 4), (b"C", 0 - 7)])
+        {
+            Refl()
+        }
+
+        theorem duplicate: test([b"A=(-2),"], b"A=(-6) } T;") = None { Refl() }
+
+        theorem alias: test([b"A=(-2),"], b"B=(-6) } A;") = None { Refl() }
+
+        theorem split: test([b"A=(-2)"], b"B=(-6) } T;") = None { Refl() }
+    }
+}
