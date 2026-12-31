@@ -1,0 +1,80 @@
+// Keep the binding syntax and the arity projection together. In
+// particular there is no independent list of names to supply or trust.
+import self::bound_names;
+import self::early_coverage;
+
+namespace Parsed {
+    fn item(p: Names::FormalParameter) → Parameters::Parameter {
+        match p {
+            Formal(NameElement(PlainBinding(_))) => Named(PlainName),
+            Formal(NameElement(DefaultBinding(_))) => Named(DefaultName),
+            Formal(PatternElement(_)) => PatternOnly,
+            Formal(DefaultElement(_)) => DefaultPattern,
+        }
+    }
+
+    fn series(ps: Names::FormalParameterList) → Parameters::Nonempty {
+        match ps {
+            OneFormal(p) => First(item(p)),
+            AddFormal(_, p) with (prefix) => More(prefix, item(p)),
+        }
+    }
+
+    fn group(ps: Names::FormalParameters) → Parameters::Group {
+        match ps {
+            NoFormals => EmptyGroup,
+            JustRest(_) => RestOnly,
+            Formals(xs) => Regular(series(xs)),
+            CommaFormals(xs) => TrailingComma(series(xs)),
+            FormalsRest(xs, _) => WithRest(series(xs)),
+        }
+    }
+
+    inductive Head {
+        FnHead(kind: Early::Flavor, ps: Names::FormalParameters, body: List<Strict::Item>),
+        MethodHead(kind: Early::Flavor, ps: Names::UniqueFormalParameters, body: List<Strict::Item>),
+        SetterHead(ps: Names::PropertySetParameterList, body: List<Strict::Item>),
+        ArrowHead(ps: Names::ArrowParameters, body: Strict::Concise),
+        BareAsyncHead(ps: Names::AsyncArrowBindingIdentifier, body: Strict::Concise),
+        CallHead(ps: Names::CoverCallExpressionAndAsyncArrowHead, body: Strict::Concise),
+    }
+
+    fn outline(h: Head) → Early::Head {
+        match h {
+            FnHead(k, ps, body) => Function(k, group(ps), body),
+            MethodHead(k, Unique(ps), body) => Method(k, group(ps), body),
+            SetterHead(SetParameter(p), body) => Setter(item(p), body),
+            ArrowHead(ShortArrow(_), body) => Arrow(Bare, body),
+            ArrowHead(ArrowGroup(Parens(Unique(ps))), body) => Arrow(Parenthesized(group(ps)), body),
+            BareAsyncHead(_, body) => AsyncBare(body),
+            CallHead(RefinedCall(AsyncHead(Parens(Unique(ps)))), body) => AsyncCover(group(ps), body),
+        }
+    }
+
+    fn names(h: Head) → List<JSString> {
+        match h {
+            FnHead(_, ps, _) => Names::formals(ps),
+            MethodHead(_, ps, _) => Names::unique(ps),
+            SetterHead(ps, _) => Names::setter(ps),
+            ArrowHead(ps, _) => Names::arrow(ps),
+            BareAsyncHead(ps, _) => Names::async_id(ps),
+            CallHead(ps, _) => Names::async_cover(ps),
+        }
+    }
+
+    fn profile(h: Head) → Parameters::Profile { Parameters::profile(Early::site(outline(h))) }
+
+    fn current(h: Head, outer: Strict::Code) → Bool { Early::current(outline(h), outer, names(h)) }
+
+    fn amended(h: Head, outer: Strict::Code) → Bool { Early::amended(outline(h), outer, names(h)) }
+
+    theorem changes(h: Head, outer: Strict::Code):
+        current(h, outer) = false ∧ amended(h, outer)
+            ↔ Early::affected(outline(h))
+                ∧ Early::strict(outline(h), outer) = false
+                ∧ profile(h).simple = false
+                ∧ Dup(names(h))
+    {
+        Early::repair(outline(h), outer, names(h))
+    }
+}

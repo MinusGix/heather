@@ -1,0 +1,12 @@
+// Identifier leaves carry the decoded StringValue. A property name,
+// an elision and an initializer contribute no binding names.
+import self::values;
+
+namespace Names {
+    fn append_missing(xs: List<JSString>, name: JSString) → List<JSString> {
+        match mem_dec(Restricted::dec_eq, name, xs) {
+            Inl(_) => xs,
+            Inr(_) => xs ++ [name],
+        }
+    }
+}

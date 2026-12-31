@@ -7,6 +7,7 @@ from collections import Counter, deque
 from dataclasses import dataclass, field
 
 import parameter_grammar
+import bound_grammar
 import strict_schema
 from references import COMPUTED, NAMED
 from source import REFLECT_GET, REFLECT_SET, REFLECT_METHODS
@@ -336,6 +337,8 @@ def audit(algorithm, calls, arities):
     syntax = set()
     if algorithm.clause in strict_schema.METHOD:
         syntax.add(strict_schema.BODY)
+    elif algorithm.clause == bound_grammar.CLAUSE:
+        syntax.update({bound_grammar.OP, "StringValue"})
     elif algorithm.clause in parameter_grammar.METHOD:
         syntax.update(parameter_grammar.OPS)
     elif algorithm.production:

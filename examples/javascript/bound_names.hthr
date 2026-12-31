@@ -1,0 +1,617 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::bound_rules;
+
+namespace Names {
+    inductive BindingIdentifier {
+        Id(x: JSString),
+        YieldId,
+        AwaitId,
+    }
+
+    fn identifier(tree: BindingIdentifier) → List<JSString> {
+        match tree {
+            Id(x) => identifier_0_0(x),
+            YieldId => identifier_1_0,
+            AwaitId => identifier_2_0,
+        }
+    }
+
+    inductive SingleNameBinding {
+        PlainBinding(x: BindingIdentifier),
+        DefaultBinding(x: BindingIdentifier),
+    }
+
+    fn single(tree: SingleNameBinding) → List<JSString> {
+        match tree {
+            PlainBinding(x) => single_0_0(identifier(x)),
+            DefaultBinding(x) => single_0_0(identifier(x)),
+        }
+    }
+
+    inductive BindingRestProperty {
+        RestProperty(x: BindingIdentifier),
+    }
+
+    fn rest_property(tree: BindingRestProperty) → List<JSString> {
+        match tree {
+            RestProperty(x) => identifier(x),
+        }
+    }
+
+    inductive AsyncArrowBindingIdentifier {
+        AsyncId(x: BindingIdentifier),
+    }
+
+    fn async_id(tree: AsyncArrowBindingIdentifier) → List<JSString> {
+        match tree {
+            AsyncId(x) => identifier(x),
+        }
+    }
+
+    inductive ClassDeclaration {
+        NamedClass(x: BindingIdentifier),
+        UnnamedClass,
+    }
+
+    fn class_decl(tree: ClassDeclaration) → List<JSString> {
+        match tree {
+            NamedClass(x) => class_decl_0_0(identifier(x)),
+            UnnamedClass => class_decl_1_0,
+        }
+    }
+
+    inductive ImportedBinding {
+        ImportName(x: BindingIdentifier),
+    }
+
+    fn imported(tree: ImportedBinding) → List<JSString> {
+        match tree {
+            ImportName(x) => identifier(x),
+        }
+    }
+
+    inductive ImportedDefaultBinding {
+        ImportDefault(x: ImportedBinding),
+    }
+
+    fn imported_default(tree: ImportedDefaultBinding) → List<JSString> {
+        match tree {
+            ImportDefault(x) => imported(x),
+        }
+    }
+
+    inductive NameSpaceImport {
+        NamespaceAlias(x: ImportedBinding),
+    }
+
+    fn star(tree: NameSpaceImport) → List<JSString> {
+        match tree {
+            NamespaceAlias(x) => imported(x),
+        }
+    }
+
+    inductive ImportSpecifier {
+        DirectImport(x: ImportedBinding),
+        AliasImport(x: ImportedBinding),
+    }
+
+    fn specifier(tree: ImportSpecifier) → List<JSString> {
+        match tree {
+            DirectImport(x) => imported(x),
+            AliasImport(x) => specifier_1_0(imported(x)),
+        }
+    }
+
+    inductive ImportsList {
+        OneImport(x: ImportSpecifier),
+        AddImport(x: ImportsList, y: ImportSpecifier),
+    }
+
+    fn imports(tree: ImportsList) → List<JSString> {
+        match tree {
+            OneImport(x) => specifier(x),
+            AddImport(x, y) => imports_1_0(imports(x), specifier(y)),
+        }
+    }
+
+    inductive NamedImports {
+        EmptyImports,
+        SomeImports(x: ImportsList),
+        CommaImports(x: ImportsList),
+    }
+
+    fn named(tree: NamedImports) → List<JSString> {
+        match tree {
+            EmptyImports => named_0_0,
+            SomeImports(x) => imports(x),
+            CommaImports(x) => imports(x),
+        }
+    }
+
+    inductive ImportClause {
+        DefaultOnly(x: ImportedDefaultBinding),
+        StarOnly(x: NameSpaceImport),
+        NamedOnly(x: NamedImports),
+        DefaultStar(x: ImportedDefaultBinding, y: NameSpaceImport),
+        DefaultNamed(x: ImportedDefaultBinding, y: NamedImports),
+    }
+
+    fn clause(tree: ImportClause) → List<JSString> {
+        match tree {
+            DefaultOnly(x) => imported_default(x),
+            StarOnly(x) => star(x),
+            NamedOnly(x) => named(x),
+            DefaultStar(x, y) => clause_3_0(imported_default(x), star(y)),
+            DefaultNamed(x, y) => clause_4_0(imported_default(x), named(y)),
+        }
+    }
+
+    inductive ImportDeclaration {
+        ImportFrom(x: ImportClause),
+        ImportWith(x: ImportClause),
+        SideEffect,
+        SideEffectWith,
+    }
+
+    fn import_decl(tree: ImportDeclaration) → List<JSString> {
+        match tree {
+            ImportFrom(x) => import_decl_0_0(clause(x)),
+            ImportWith(x) => import_decl_0_0(clause(x)),
+            SideEffect => import_decl_1_0,
+            SideEffectWith => import_decl_1_0,
+        }
+    }
+
+    mutual {
+        inductive BindingElement {
+            NameElement(x: SingleNameBinding),
+            PatternElement(x: BindingPattern),
+            DefaultElement(x: BindingPattern),
+        }
+
+        inductive BindingPattern {
+            ObjectPattern(x: ObjectBindingPattern),
+            ArrayPattern(x: ArrayBindingPattern),
+        }
+
+        inductive ObjectBindingPattern {
+            EmptyObject,
+            ObjectRest(x: BindingRestProperty),
+            Properties(x: BindingPropertyList),
+            CommaProperties(x: BindingPropertyList),
+            PropertiesRest(x: BindingPropertyList, y: BindingRestProperty),
+        }
+
+        inductive ArrayBindingPattern {
+            EmptyArray,
+            ArrayRest(x: BindingRestElement),
+            Holes,
+            HolesRest(x: BindingRestElement),
+            Elements(x: BindingElementList),
+            CommaElements(x: BindingElementList),
+            ElementsRest(x: BindingElementList, y: BindingRestElement),
+            ElementsHoles(x: BindingElementList),
+            ElementsHolesRest(x: BindingElementList, y: BindingRestElement),
+        }
+
+        inductive BindingRestElement {
+            RestName(x: BindingIdentifier),
+            RestPattern(x: BindingPattern),
+        }
+
+        inductive BindingPropertyList {
+            OneProperty(x: BindingProperty),
+            AddProperty(x: BindingPropertyList, y: BindingProperty),
+        }
+
+        inductive BindingProperty {
+            Shorthand(x: SingleNameBinding),
+            Keyed(x: BindingElement),
+        }
+
+        inductive BindingElementList {
+            OneElement(x: BindingElisionElement),
+            AddElement(x: BindingElementList, y: BindingElisionElement),
+        }
+
+        inductive BindingElisionElement {
+            AtIndex(x: BindingElement),
+            AfterHoles(x: BindingElement),
+        }
+    }
+
+    fn element(tree: BindingElement) → List<JSString> {
+        match tree {
+            NameElement(x) => single(x),
+            PatternElement(x) => element_1_0(pattern(x)),
+            DefaultElement(x) => element_1_0(pattern(x)),
+        }
+    }
+
+    fn pattern(tree: BindingPattern) → List<JSString> {
+        match tree {
+            ObjectPattern(x) => object_pattern(x),
+            ArrayPattern(x) => array_pattern(x),
+        }
+    }
+
+    fn object_pattern(tree: ObjectBindingPattern) → List<JSString> {
+        match tree {
+            EmptyObject => object_pattern_0_0,
+            ObjectRest(x) => rest_property(x),
+            Properties(x) => properties(x),
+            CommaProperties(x) => properties(x),
+            PropertiesRest(x, y) => object_pattern_3_1(properties(x), rest_property(y)),
+        }
+    }
+
+    fn array_pattern(tree: ArrayBindingPattern) → List<JSString> {
+        match tree {
+            EmptyArray => array_pattern_0_0,
+            ArrayRest(x) => array_pattern_0_1(rest(x)),
+            Holes => array_pattern_0_0,
+            HolesRest(x) => array_pattern_0_1(rest(x)),
+            Elements(x) => elements(x),
+            CommaElements(x) => array_pattern_2_0(elements(x)),
+            ElementsRest(x, y) => array_pattern_2_1(elements(x), rest(y)),
+            ElementsHoles(x) => array_pattern_2_0(elements(x)),
+            ElementsHolesRest(x, y) => array_pattern_2_1(elements(x), rest(y)),
+        }
+    }
+
+    fn rest(tree: BindingRestElement) → List<JSString> {
+        match tree {
+            RestName(x) => identifier(x),
+            RestPattern(x) => pattern(x),
+        }
+    }
+
+    fn properties(tree: BindingPropertyList) → List<JSString> {
+        match tree {
+            OneProperty(x) => binding_property(x),
+            AddProperty(x, y) => properties_1_0(properties(x), binding_property(y)),
+        }
+    }
+
+    fn binding_property(tree: BindingProperty) → List<JSString> {
+        match tree {
+            Shorthand(x) => single(x),
+            Keyed(x) => binding_property_1_0(element(x)),
+        }
+    }
+
+    fn elements(tree: BindingElementList) → List<JSString> {
+        match tree {
+            OneElement(x) => elided(x),
+            AddElement(x, y) => elements_1_0(elements(x), elided(y)),
+        }
+    }
+
+    fn elided(tree: BindingElisionElement) → List<JSString> {
+        match tree {
+            AtIndex(x) => elided_0_0(element(x)),
+            AfterHoles(x) => elided_0_0(element(x)),
+        }
+    }
+
+    inductive FunctionRestParameter {
+        FinalParameter(x: BindingRestElement),
+    }
+
+    fn end(tree: FunctionRestParameter) → List<JSString> {
+        match tree {
+            FinalParameter(x) => rest(x),
+        }
+    }
+
+    inductive FormalParameter {
+        Formal(x: BindingElement),
+    }
+
+    fn formal(tree: FormalParameter) → List<JSString> {
+        match tree {
+            Formal(x) => element(x),
+        }
+    }
+
+    inductive ForBinding {
+        ForName(x: BindingIdentifier),
+        ForPattern(x: BindingPattern),
+    }
+
+    fn for_binding(tree: ForBinding) → List<JSString> {
+        match tree {
+            ForName(x) => identifier(x),
+            ForPattern(x) => pattern(x),
+        }
+    }
+
+    inductive CatchParameter {
+        CatchName(x: BindingIdentifier),
+        CatchPattern(x: BindingPattern),
+    }
+
+    fn catch_param(tree: CatchParameter) → List<JSString> {
+        match tree {
+            CatchName(x) => identifier(x),
+            CatchPattern(x) => pattern(x),
+        }
+    }
+
+    inductive LexicalBinding {
+        LexName(x: BindingIdentifier),
+        LexInit(x: BindingIdentifier),
+        LexPattern(x: BindingPattern),
+    }
+
+    fn lexical(tree: LexicalBinding) → List<JSString> {
+        match tree {
+            LexName(x) => lexical_0_0(identifier(x)),
+            LexInit(x) => lexical_0_0(identifier(x)),
+            LexPattern(x) => lexical_1_0(pattern(x)),
+        }
+    }
+
+    inductive VariableDeclaration {
+        VarName(x: BindingIdentifier),
+        VarInit(x: BindingIdentifier),
+        VarPattern(x: BindingPattern),
+    }
+
+    fn variable(tree: VariableDeclaration) → List<JSString> {
+        match tree {
+            VarName(x) => variable_0_0(identifier(x)),
+            VarInit(x) => variable_0_0(identifier(x)),
+            VarPattern(x) => variable_1_0(pattern(x)),
+        }
+    }
+
+    inductive FormalParameterList {
+        OneFormal(x: FormalParameter),
+        AddFormal(x: FormalParameterList, y: FormalParameter),
+    }
+
+    fn series(tree: FormalParameterList) → List<JSString> {
+        match tree {
+            OneFormal(x) => formal(x),
+            AddFormal(x, y) => series_1_0(series(x), formal(y)),
+        }
+    }
+
+    inductive PropertySetParameterList {
+        SetParameter(x: FormalParameter),
+    }
+
+    fn setter(tree: PropertySetParameterList) → List<JSString> {
+        match tree {
+            SetParameter(x) => formal(x),
+        }
+    }
+
+    inductive ForDeclaration {
+        ForDecl(x: ForBinding),
+    }
+
+    fn for_decl(tree: ForDeclaration) → List<JSString> {
+        match tree {
+            ForDecl(x) => for_decl_0_0(for_binding(x)),
+        }
+    }
+
+    inductive BindingList {
+        OneBinding(x: LexicalBinding),
+        AddBinding(x: BindingList, y: LexicalBinding),
+    }
+
+    fn bindings(tree: BindingList) → List<JSString> {
+        match tree {
+            OneBinding(x) => lexical(x),
+            AddBinding(x, y) => bindings_1_0(bindings(x), lexical(y)),
+        }
+    }
+
+    inductive VariableDeclarationList {
+        OneVariable(x: VariableDeclaration),
+        AddVariable(x: VariableDeclarationList, y: VariableDeclaration),
+    }
+
+    fn variables(tree: VariableDeclarationList) → List<JSString> {
+        match tree {
+            OneVariable(x) => variable(x),
+            AddVariable(x, y) => variables_1_0(variables(x), variable(y)),
+        }
+    }
+
+    inductive LexicalDeclaration {
+        LexDecl(x: BindingList),
+    }
+
+    fn lex_decl(tree: LexicalDeclaration) → List<JSString> {
+        match tree {
+            LexDecl(x) => lex_decl_0_0(bindings(x)),
+        }
+    }
+
+    inductive VariableStatement {
+        VarStatement(x: VariableDeclarationList),
+    }
+
+    fn statement(tree: VariableStatement) → List<JSString> {
+        match tree {
+            VarStatement(x) => variables(x),
+        }
+    }
+
+    inductive FormalParameters {
+        NoFormals,
+        JustRest(x: FunctionRestParameter),
+        Formals(x: FormalParameterList),
+        CommaFormals(x: FormalParameterList),
+        FormalsRest(x: FormalParameterList, y: FunctionRestParameter),
+    }
+
+    fn formals(tree: FormalParameters) → List<JSString> {
+        match tree {
+            NoFormals => formals_0_0,
+            JustRest(x) => end(x),
+            Formals(x) => series(x),
+            CommaFormals(x) => series(x),
+            FormalsRest(x, y) => formals_4_0(series(x), end(y)),
+        }
+    }
+
+    inductive UniqueFormalParameters {
+        Unique(x: FormalParameters),
+    }
+
+    fn unique(tree: UniqueFormalParameters) → List<JSString> {
+        match tree {
+            Unique(x) => formals(x),
+        }
+    }
+
+    inductive FunctionDeclaration {
+        NamedFunction(x: BindingIdentifier, y: FormalParameters),
+        UnnamedFunction(x: FormalParameters),
+    }
+
+    fn function_decl(tree: FunctionDeclaration) → List<JSString> {
+        match tree {
+            NamedFunction(x, _) => function_decl_0_0(identifier(x)),
+            UnnamedFunction(_) => function_decl_1_0,
+        }
+    }
+
+    inductive GeneratorDeclaration {
+        NamedGenerator(x: BindingIdentifier, y: FormalParameters),
+        UnnamedGenerator(x: FormalParameters),
+    }
+
+    fn generator(tree: GeneratorDeclaration) → List<JSString> {
+        match tree {
+            NamedGenerator(x, _) => generator_0_0(identifier(x)),
+            UnnamedGenerator(_) => generator_1_0,
+        }
+    }
+
+    inductive AsyncFunctionDeclaration {
+        NamedAsync(x: BindingIdentifier, y: FormalParameters),
+        UnnamedAsync(x: FormalParameters),
+    }
+
+    fn async_decl(tree: AsyncFunctionDeclaration) → List<JSString> {
+        match tree {
+            NamedAsync(x, _) => async_decl_0_0(identifier(x)),
+            UnnamedAsync(_) => async_decl_1_0,
+        }
+    }
+
+    inductive AsyncGeneratorDeclaration {
+        NamedAsyncGen(x: BindingIdentifier, y: FormalParameters),
+        UnnamedAsyncGen(x: FormalParameters),
+    }
+
+    fn async_generator(tree: AsyncGeneratorDeclaration) → List<JSString> {
+        match tree {
+            NamedAsyncGen(x, _) => async_generator_0_0(identifier(x)),
+            UnnamedAsyncGen(_) => async_generator_1_0,
+        }
+    }
+
+    inductive ArrowFormalParameters {
+        Parens(x: UniqueFormalParameters),
+    }
+
+    fn head(tree: ArrowFormalParameters) → List<JSString> {
+        match tree {
+            Parens(x) => unique(x),
+        }
+    }
+
+    inductive ArrowParameters {
+        ShortArrow(x: BindingIdentifier),
+        ArrowGroup(x: ArrowFormalParameters),
+    }
+
+    fn arrow(tree: ArrowParameters) → List<JSString> {
+        match tree {
+            ShortArrow(x) => identifier(x),
+            ArrowGroup(x) => arrow_1_0(head(x)),
+        }
+    }
+
+    inductive AsyncArrowHead {
+        AsyncHead(x: ArrowFormalParameters),
+    }
+
+    fn async_head(tree: AsyncArrowHead) → List<JSString> {
+        match tree {
+            AsyncHead(x) => head(x),
+        }
+    }
+
+    inductive CoverCallExpressionAndAsyncArrowHead {
+        RefinedCall(x: AsyncArrowHead),
+    }
+
+    fn async_cover(tree: CoverCallExpressionAndAsyncArrowHead) → List<JSString> {
+        match tree {
+            RefinedCall(x) => async_cover_0_0(async_head(x)),
+        }
+    }
+
+    inductive HoistableDeclaration {
+        HoistFunction(x: FunctionDeclaration),
+        HoistGenerator(x: GeneratorDeclaration),
+        HoistAsync(x: AsyncFunctionDeclaration),
+        HoistAsyncGen(x: AsyncGeneratorDeclaration),
+    }
+
+    fn hoistable(tree: HoistableDeclaration) → List<JSString> {
+        match tree {
+            HoistFunction(x) => function_decl(x),
+            HoistGenerator(x) => generator(x),
+            HoistAsync(x) => async_decl(x),
+            HoistAsyncGen(x) => async_generator(x),
+        }
+    }
+
+    inductive Declaration {
+        DeclareHoistable(x: HoistableDeclaration),
+        DeclareClass(x: ClassDeclaration),
+        DeclareLexical(x: LexicalDeclaration),
+    }
+
+    fn declaration(tree: Declaration) → List<JSString> {
+        match tree {
+            DeclareHoistable(x) => hoistable(x),
+            DeclareClass(x) => class_decl(x),
+            DeclareLexical(x) => lex_decl(x),
+        }
+    }
+
+    inductive ExportDeclaration {
+        ExportFrom,
+        ExportWith,
+        ExportNamed,
+        ExportVar(x: VariableStatement),
+        ExportDecl(x: Declaration),
+        DefaultHoistable(x: HoistableDeclaration),
+        DefaultClass(x: ClassDeclaration),
+        DefaultExpression,
+    }
+
+    fn export_decl(tree: ExportDeclaration) → List<JSString> {
+        match tree {
+            ExportFrom => export_decl_0_0,
+            ExportWith => export_decl_0_0,
+            ExportNamed => export_decl_0_0,
+            ExportVar(x) => export_decl_2_0(statement(x)),
+            ExportDecl(x) => export_decl_3_0(declaration(x)),
+            DefaultHoistable(x) => export_decl_4_0(hoistable(x)),
+            DefaultClass(x) => export_decl_5_0(class_decl(x)),
+            DefaultExpression => export_decl_6_0,
+        }
+    }
+}

@@ -43,6 +43,8 @@ import function_emit
 import function_model
 import parameter_grammar
 import parameter_model
+import bound_grammar
+import bound_model
 import strict_schema
 import strict_model
 import asi_model
@@ -474,6 +476,8 @@ def emit(algorithm):
             return list_emit.definition(list_model.read(algorithm).plan), None
         if algorithm.clause == PROXY_KEYS:
             return proxy_emit.definition(proxy_model.read(algorithm)), None
+        if algorithm.clause == bound_grammar.CLAUSE:
+            return bound_model.read(algorithm)[0].emit(), None
         if algorithm.clause in parameter_grammar.METHOD:
             return parameter_model.read(algorithm)[0].emit(), None
         if algorithm.clause in FUNCTION_LABELS:
@@ -597,6 +601,8 @@ def destination(algorithm):
         return PROXY_OWN
     if algorithm.clause in parameter_grammar.METHOD:
         return parameter_model.RULES
+    if algorithm.clause == bound_grammar.CLAUSE:
+        return bound_model.RULES
     if algorithm.clause in FUNCTION_LABELS:
         return FUNCTION_PROPERTIES
     if algorithm.clause in ENUMERABLE_OPS:
@@ -723,7 +729,7 @@ def generate(algorithms, corrections=CORRECTIONS):
               (PUBLIC_LOOKUP, "display_inputs"), (BATCH, "batch_inputs"), (ALL_DESCRIPTORS, "batch_inputs"),
               (KEY_ORDER, "key_order_inputs"), (ARRAY_OPERATIONS, "array_inputs"),
               (FUNCTION_PROPERTIES, "function_inputs"), (parameter_model.RULES, "parameter_inputs"),
-              (strict_model.RULES, "strict_code"),
+              (bound_model.RULES, "bound_inputs"), (strict_model.RULES, "strict_code"),
               (KEY_ARRAYS, "array_factory"), (ENUMERATION, "enum_inputs"),
               (ARRAY_LIKE, "list_inputs"), (PROXY_OWN, "proxy_inputs"),
               (REFLECT, "conversions"), (OWN_LOOKUP, "ordinary_slots"), (TYPED_OWN, "typed_slots"),
@@ -781,6 +787,10 @@ def generate(algorithms, corrections=CORRECTIONS):
     if parameters:
         generated[parameter_model.OUTPUT] = (notice + "import self::parameter_rules;\n\n"
                                              + parameter_model.dispatch(parameters) + "\n")
+    bindings = [a for a in updated if a.clause == bound_grammar.CLAUSE]
+    if bindings:
+        generated[bound_model.OUTPUT] = (notice + "import self::bound_rules;\n\n"
+                                        + bound_model.dispatch(bindings) + "\n")
     modes = [a for a in updated if a.clause == strict_schema.IS_STRICT]
     if modes:
         mode, = modes
@@ -845,22 +855,24 @@ def explain(name, algorithms, corrections, generated):
                     + explain(target, algorithms, corrections, generated))
         name = site["rule"]
         break
-    if name in parameter_grammar.OPS:
+    schema, model = ((bound_grammar, bound_model) if name.rsplit(".", 1)[-1] == bound_grammar.OP
+                     else (parameter_grammar, parameter_model))
+    if name in schema.OPS:
         return "\n\n".join(explain(a.name, algorithms, corrections, generated) for a in algorithms
-                           if parameter_grammar.METHOD.get(a.clause) == name)
+                           if schema.METHOD.get(a.clause) == name)
     matches = [a for a in algorithms if a.name == name]
     if not matches:
-        for alt, sites in parameter_model.routes():
+        for alt, sites in model.routes():
             for site in sites.values():
                 if name != site["target"]:
                     continue
                 if "rule" in site:
-                    # A single step can define two grammar alternatives.
+                    # A single step can define multiple grammar alternatives.
                     return explain(site["rule"], algorithms, corrections, generated)
-                rules = [a for a in algorithms if a.clause in parameter_grammar.METHOD]
-                fixes = [c for c in corrections if c.clause in parameter_grammar.METHOD]
-                parts = parameter_model.functions(correct(rules, fixes))
-                path = parameter_model.OUTPUT
+                rules = [a for a in algorithms if a.clause in schema.METHOD]
+                fixes = [c for c in corrections if c.clause in schema.METHOD]
+                parts = model.functions(correct(rules, fixes))
+                path = model.OUTPUT
                 body = parts[alt.node]
                 line = 1 + generated[path].count("\n", 0, generated[path].index(body))
                 return (f"{name}\n{alt.node} : {alt.rhs}\n"

@@ -6,6 +6,8 @@ import element_table
 import element_model
 import parameter_grammar
 import parameter_model
+import bound_grammar
+import bound_model
 import strict_schema
 import strict_model
 import asi_schema
@@ -56,6 +58,24 @@ def parameter_errors(rules):
 def insertion_rules(info):
     # Keep the index identical after JSON round trips.
     return {**asdict(info), "terms": list(info.terms), "offending": list(info.offending)}
+
+
+SDOS = (("parameters", "parameter_grammar", parameter_grammar, parameter_model),
+        ("bindings", "bound_grammar", bound_grammar, bound_model))
+
+
+def grammar_rows(schema, model, updated, snapshot, upstream, generated):
+    functions = model.functions([a for a in updated if a.clause in schema.METHOD])
+    _, here = schema.source(snapshot)
+    table = {"origins": upstream, "rows": []}
+    for alt, sites in model.routes():
+        name, position = alt.node, alt.index + 1
+        table["rows"].append({
+            "node": name, "index": alt.index, "sub": alt.sub, "rhs": alt.rhs, "methods": sites,
+            "line": here[name][position], "upstream": upstream[name][position],
+            "generated": [coordinates(model.OUTPUT, functions[name], generated)],
+        })
+    return table
 
 
 def build(snapshot, declarations, algorithms, corrections, generated, snippets):
@@ -129,17 +149,8 @@ def build(snapshot, declarations, algorithms, corrections, generated, snippets):
         dict(asdict(row), line=start + first - 1, upstream=origin + first - 1, count=last - first + 1)
         for row, (first, last) in zip(rows, element_table.spans(body), strict=True)
     ]}
-    functions = parameter_model.functions([a for a in updated if a.clause in parameter_grammar.METHOD])
-    _, here = parameter_grammar.source(snapshot)
-    upstream = interface_index["parameter_grammar"]
-    parameters = {"origins": upstream, "rows": []}
-    for alt, sites in parameter_model.routes():
-        name, position = alt.node, alt.index + 1
-        parameters["rows"].append({
-            "node": name, "index": alt.index, "sub": alt.sub, "rhs": alt.rhs, "methods": sites,
-            "line": here[name][position], "upstream": upstream[name][position],
-            "generated": [coordinates(parameter_model.OUTPUT, functions[name], generated)],
-        })
+    grammars = {key: grammar_rows(schema, model, updated, snapshot, interface_index[table], generated)
+                for key, table, schema, model in SDOS}
     entries, local = early_schema.source(snapshot)
     early = {"origins": interface_index["early_errors"], "local": local, "predicates": parameter_errors(entries),
              "generated": [coordinates(early_model.OUTPUT, early_model.decisions(entries), generated)]}
@@ -156,23 +167,25 @@ def build(snapshot, declarations, algorithms, corrections, generated, snippets):
             "node": node, "index": i, "line": here[node][1 + i], "upstream": upstream[node][1 + i], **site,
         })
     return {"revision": REVISION, "source": SNAPSHOT.name, "stats": stats(rules), "elements": elements,
-            "parameters": parameters, "strictness": strictness, "semicolons": semicolons, "early_errors": early,
+            **grammars, "strictness": strictness, "semicolons": semicolons, "early_errors": early,
             "interfaces": {k: asdict(v) for k, v in sorted(interfaces.items())}, "rules": rules}
 
 
 def verify_upstream(index, source):
     """Check source links against the complete unedited release, not the excerpt."""
     lines = source.splitlines()
-    if "parameters" in index:
-        grammar = index["parameters"]
-        _, upstream = parameter_grammar.source(source)
+    for key, _, schema, model in SDOS:
+        if key not in index:
+            continue
+        grammar = index[key]
+        _, upstream = schema.source(source)
         if grammar["origins"] != upstream:
             raise ValueError("wrong upstream grammar locations")
-        for row, (alt, methods) in zip(grammar["rows"], parameter_model.routes(), strict=True):
+        for row, (alt, methods) in zip(grammar["rows"], model.routes(), strict=True):
             if (row["upstream"] != upstream[alt.node][1 + alt.index] or row["node"] != alt.node
                     or row["index"] != alt.index or row["sub"] != alt.sub or row["rhs"] != alt.rhs
                     or row["methods"] != methods):
-                raise ValueError(f"wrong upstream parameter alternative: {alt}")
+                raise ValueError(f"wrong upstream {key} alternative: {alt}")
     if "early_errors" in index:
         rules, upstream = early_schema.source(source)
         if (index["early_errors"]["origins"] != upstream
@@ -251,11 +264,12 @@ def uses(index, name):
                 if "no_user_code" in call:
                     evidence = ", ".join(map(address, call["primitive_from"]))
                     result.append(f"    no user code  {call['no_user_code']} by {evidence}")
-    for row in index.get("parameters", {}).get("rows", ()):
-        site = row["methods"].get(name)
-        if site and "delegate" in site:
-            result.append(f"  {site['target']}  {index['source']}:{row['line']}  "
-                          f"implicit {name} of |{site['delegate']}|")
+    for key, _, _, _ in SDOS:
+        for row in index.get(key, {}).get("rows", ()):
+            site = row["methods"].get(name)
+            if site and "delegate" in site:
+                result.append(f"  {site['target']}  {index['source']}:{row['line']}  "
+                              f"implicit {name} of |{site['delegate']}|")
     for row in index.get("strictness", {}).get("rows", ()):
         if row["method"] == name and "delegate" in row:
             result.append(f"  {row['target']}  {index['source']}:{row['line']}  "

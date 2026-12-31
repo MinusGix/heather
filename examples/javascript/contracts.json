@@ -100,6 +100,7 @@
     "sec-privateset": 6774,
     "sec-definefield": 6799,
     "sec-initializeinstanceelements": 6824,
+    "sec-static-semantics-boundnames": 7361,
     "sec-object-environment-records-hasbinding-n": 10576,
     "sec-object-environment-records-setmutablebinding-n-v-s": 10654,
     "sec-object-environment-records-getbindingvalue-n-s": 10678,
@@ -388,6 +389,250 @@
     ],
     "chain": 651,
     "delegation": 1034
+  },
+  "bound_grammar": {
+    "BindingIdentifier": [
+      18148,
+      18149,
+      18150,
+      18151
+    ],
+    "Declaration": [
+      21326,
+      21327,
+      21328,
+      21329
+    ],
+    "HoistableDeclaration": [
+      21331,
+      21332,
+      21333,
+      21334,
+      21335
+    ],
+    "LexicalDeclaration": [
+      21499,
+      21500
+    ],
+    "BindingList": [
+      21506,
+      21507,
+      21508
+    ],
+    "LexicalBinding": [
+      21510,
+      21511,
+      21512
+    ],
+    "VariableStatement": [
+      21584,
+      21585
+    ],
+    "VariableDeclarationList": [
+      21587,
+      21588,
+      21589
+    ],
+    "VariableDeclaration": [
+      21591,
+      21592,
+      21593
+    ],
+    "BindingPattern": [
+      21640,
+      21641,
+      21642
+    ],
+    "ObjectBindingPattern": [
+      21644,
+      21645,
+      21646,
+      21647,
+      21648
+    ],
+    "ArrayBindingPattern": [
+      21650,
+      21651,
+      21652,
+      21653
+    ],
+    "BindingRestProperty": [
+      21655,
+      21656
+    ],
+    "BindingPropertyList": [
+      21658,
+      21659,
+      21660
+    ],
+    "BindingElementList": [
+      21662,
+      21663,
+      21664
+    ],
+    "BindingElisionElement": [
+      21666,
+      21667
+    ],
+    "BindingProperty": [
+      21669,
+      21670,
+      21671
+    ],
+    "BindingElement": [
+      21673,
+      21674,
+      21675
+    ],
+    "SingleNameBinding": [
+      21677,
+      21678
+    ],
+    "BindingRestElement": [
+      21680,
+      21681,
+      21682
+    ],
+    "ForDeclaration": [
+      22170,
+      22171
+    ],
+    "ForBinding": [
+      22173,
+      22174,
+      22175
+    ],
+    "CatchParameter": [
+      23152,
+      23153,
+      23154
+    ],
+    "UniqueFormalParameters": [
+      23270,
+      23271
+    ],
+    "FormalParameters": [
+      23273,
+      23274,
+      23275,
+      23276,
+      23277,
+      23278
+    ],
+    "FormalParameterList": [
+      23280,
+      23281,
+      23282
+    ],
+    "FunctionRestParameter": [
+      23284,
+      23285
+    ],
+    "FormalParameter": [
+      23287,
+      23288
+    ],
+    "FunctionDeclaration": [
+      23566,
+      23567,
+      23568
+    ],
+    "ArrowParameters": [
+      23774,
+      23775,
+      23776
+    ],
+    "ArrowFormalParameters": [
+      23792,
+      23793
+    ],
+    "PropertySetParameterList": [
+      23901,
+      23902
+    ],
+    "GeneratorDeclaration": [
+      24107,
+      24108,
+      24109
+    ],
+    "AsyncGeneratorDeclaration": [
+      24366,
+      24367,
+      24368
+    ],
+    "ClassDeclaration": [
+      24537,
+      24538,
+      24539
+    ],
+    "AsyncFunctionDeclaration": [
+      25295,
+      25296,
+      25297
+    ],
+    "AsyncArrowBindingIdentifier": [
+      25488,
+      25489
+    ],
+    "CoverCallExpressionAndAsyncArrowHead": [
+      25491,
+      25492
+    ],
+    "AsyncArrowHead": [
+      25502,
+      25503
+    ],
+    "ImportDeclaration": [
+      29083,
+      29084,
+      29085
+    ],
+    "ImportClause": [
+      29087,
+      29088,
+      29089,
+      29090,
+      29091,
+      29092
+    ],
+    "ImportedDefaultBinding": [
+      29094,
+      29095
+    ],
+    "NameSpaceImport": [
+      29097,
+      29098
+    ],
+    "NamedImports": [
+      29100,
+      29101,
+      29102,
+      29103
+    ],
+    "ImportsList": [
+      29108,
+      29109,
+      29110
+    ],
+    "ImportSpecifier": [
+      29112,
+      29113,
+      29114
+    ],
+    "ImportedBinding": [
+      29119,
+      29120
+    ],
+    "ExportDeclaration": [
+      29284,
+      29285,
+      29286,
+      29287,
+      29288,
+      29289,
+      29290,
+      29291
+    ]
   },
   "strictness": {
     "FunctionBody": [
@@ -1057,6 +1302,12 @@
       "kind": "syntax",
       "line": 7348,
       "header": "Evaluation ( ): a Completion Record"
+    },
+    "BoundNames": {
+      "clause": "sec-static-semantics-boundnames",
+      "kind": "syntax",
+      "line": 7362,
+      "header": "BoundNames ( ): a List of Strings"
     },
     "IsAnonymousFunctionDefinition": {
       "clause": "sec-isanonymousfunctiondefinition",

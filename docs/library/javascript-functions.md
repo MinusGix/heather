@@ -84,9 +84,93 @@ of rest alone, a list with a trailing comma or a list followed by rest.
 These conditions include duplicates inside one destructuring pattern.
 `criterion` combines the two kinds of error into a single test.
 
-The [input](../../examples/javascript/early_inputs.hthr) supplies the parse
-shape, the directive statements, the surrounding code and the list of
-bound names. The laws hold for any list of names. Relating that list to a
-source program requires the actual `BoundNames` operation. Other errors
-can still reject a program, including an invalid cover grammar or a name
-shared by a parameter and a lexical declaration in the body.
+The [parsed head](../../examples/javascript/bound_parameters.hthr) supplies
+the parameter tree and body. The model derives the [name list](../../examples/javascript/bound_names.hthr),
+simplicity and arity from the same tree. [`Parsed::comma`](../../examples/javascript/bound_comma.hthr)
+states when adding a trailing comma changes the published decision.
+For the proposed check, `invariant` proves that a trailing comma cannot
+change it.
+
+## What does a pattern bind?
+
+```js
+function f({ key: [x, , y = 1], ...z }, ...[w]) {}
+```
+
+The result is `["x", "y", "z", "w"]`. The property key gives no name.
+Neither the hole nor the default expression contributes one. The
+inner default also leaves `f.length` at 1. The function's only counted
+argument is the outer object pattern. The rest parameter adds a name
+and contributes zero to the length.
+
+```sh
+scripts/ecma-import/translate.py --show 'ArrayBindingPattern[2,3].BoundNames'
+scripts/ecma-import/translate.py --show 'BindingRestElement[1,0].BoundNames'
+scripts/ecma-import/translate.py --uses BoundNames
+scripts/capped target/release/heather check examples/javascript/binding_order.hthr
+```
+
+The [grammar reader](../../scripts/ecma-import/bound_grammar.py) checks
+48 nonterminals. Optional symbols expand the 51 explicit algorithms into
+64 concrete targets. A further 49 cases delegate to the operation on
+their sole child. For instance, `[a, , ...rest]` and `[a, ...rest]`
+share a body, while a comma after an object property list may leave
+no rest property at all. The [index](../../examples/javascript/README.md#binding-grammar)
+links each case to its grammar line and the generated dispatch.
+
+[The compiler](../../scripts/ecma-import/bound_model.py) emits a typed
+constructor per alternative. It derives the fields from the grammar
+before reading the steps. An algorithm can therefore ignore a genuine
+child, such as the parameters of a named function declaration. It
+cannot read a missing child. The nine mutually recursive types let
+patterns nest without a depth bound.
+
+[`BindingOrder::ordered`](../../examples/javascript/binding_order.hthr)
+compares the result on every formal parameter tree with a second
+traversal. That traversal starts at the right, prepending each binding
+identifier just once. It never concatenates two growing lists. Equality
+of the resulting lists checks both order and multiplicity. Reversing
+two operands in an imported concatenation type-checks but invalidates
+the proof. The [regression test](../../scripts/ecma-import/test.py)
+repairs the changed step at its production and path. The same correction
+is stale against the original release.
+
+## An arbitrary gap between arity and bindings
+
+[`Parsed::simple`](../../examples/javascript/bound_arity.hthr) proves
+that a simple head binds exactly as many names as its expected argument
+count. Count occurrences, even when two are equal. For non-simple
+heads [`Parsed::independent`](../../examples/javascript/bound_independent.hthr)
+constructs **any expected argument count and any list of names**.
+For example, the following has count 2 and the names `["x", "y", "z"]`.
+
+```js
+function g({}, {}, ...[x, ...[y, ...[z, ...[]]]]) {}
+```
+
+Each empty object pattern adds one to the count and introduces no
+binding. The final rest pattern carries the entire list. `every_arity`
+proves that the published and proposed checks differ for this family
+exactly when the chosen list contains a duplicate. The bound concerns
+the mathematical count in the specification. Actual parsers can have
+implementation limits.
+
+## Why a default export does not bind its name twice
+
+An anonymous default declaration already contributes `"*default*"`.
+A named declaration contributes its identifier. The export rule
+appends the marker only when absent. [`Names::exported_function`
+and `exported_class`](../../examples/javascript/bound_default.hthr)
+prove the result has no duplicates and contains the marker exactly
+once. For a named declaration with a distinct name the result is
+`[name, "*default*"]`. The theorem includes generators and async forms,
+and does not need to assume that a decoded identifier differs from
+the marker. An expression contributes just the marker.
+
+The input to these theorems is a projection of an already parsed tree.
+Identifier leaves carry their decoded `StringValue`. The caller still
+supplies the grammar context, successful cover refinements, the body
+statements and enclosing code. A string chosen as an identifier value
+need not be lexically possible. Other early errors can reject the
+program, for example when a parameter name conflicts with a lexical
+declaration in the body.

@@ -1,0 +1,87 @@
+// The bound names and the arity agree in length for simple
+// parameters, even when some of those names occur more than once.
+import self::bound_parameters;
+import self::bound_default;
+import self::parameter_bound;
+
+namespace Parsed {
+    fn named(id: Names::BindingIdentifier) → Names::FormalParameter { Formal(NameElement(PlainBinding(id))) }
+
+    fn normal(h: Head) → Names::FormalParameters {
+        match h {
+            FnHead(_, ps, _) => ps,
+            MethodHead(_, Unique(ps), _) => ps,
+            SetterHead(SetParameter(p), _) => Formals(OneFormal(p)),
+            ArrowHead(ShortArrow(id), _) => Formals(OneFormal(named(id))),
+            ArrowHead(ArrowGroup(Parens(Unique(ps))), _) => ps,
+            BareAsyncHead(AsyncId(id), _) => Formals(OneFormal(named(id))),
+            CallHead(RefinedCall(AsyncHead(Parens(Unique(ps)))), _) => ps,
+        }
+    }
+
+    theorem normalizes(h: Head):
+        Parameters::normal(Early::site(outline(h))) = group(normal(h)) ∧ names(h) = Names::formals(normal(h))
+    {
+        match h {
+            MethodHead(_, Unique(_), _) => ⟨Refl(), Refl()⟩,
+            SetterHead(SetParameter(_), _) => ⟨Refl(), Refl()⟩,
+            ArrowHead(ShortArrow(_), _) => ⟨Refl(), Refl()⟩,
+            ArrowHead(ArrowGroup(Parens(Unique(_))), _) => ⟨Refl(), Refl()⟩,
+            BareAsyncHead(AsyncId(_), _) => ⟨Refl(), Refl()⟩,
+            CallHead(RefinedCall(AsyncHead(Parens(Unique(_)))), _) => ⟨Refl(), Refl()⟩,
+            _ => ⟨Refl(), Refl()⟩,
+        }
+    }
+
+    priv theorem one(p: Names::FormalParameter): Parameters::plain(item(p)) → Names::formal(p).len() = 1 {
+        match p {
+            Formal(NameElement(PlainBinding(id))) => λ _ => {
+                have eq: Names::formal(named(id)) = [Names::spelling(id)] := Names::one_name(id);
+                by rw(eq)
+            },
+            Formal(NameElement(DefaultBinding(_))) => λ h => false_elim(impossible_ft(h)),
+            _ => λ h => false_elim(impossible_ft(h)),
+        }
+    }
+
+    theorem length(ps: Names::FormalParameterList):
+        Parameters::in_order(series(ps)).all(Parameters::plain)
+            → Parameters::in_order(series(ps)).len() = Names::series(ps).len()
+    {
+        match ps {
+            OneFormal(p) => { rw(series, Parameters::in_order, List::all_one, Names::series); λ h => one(p, h).symm },
+            AddFormal(xs, last) with (ih) => {
+                rw(series, Parameters::in_order, List::all_append, List::all_one, Names::series,
+                    Names::series_1_0, len_append, len_append);
+                λ h => {
+                    have both := Bool::and_true_iff.mp(h);
+                    rw(ih(both.left), one(last, both.right));
+                    Refl()
+                }
+            },
+        }
+    }
+
+    priv theorem size(ps: Names::FormalParameters):
+        (! Parameters::rest(group(ps)) && Parameters::items(group(ps)).all(Parameters::plain): Bool)
+            → Parameters::size(group(ps)) = Names::formals(ps).len()
+    {
+        match ps {
+            NoFormals => λ _ => Refl(),
+            JustRest(_) => λ h => false_elim(impossible_ft(h)),
+            Formals(xs) => λ h => length(xs, Bool::and_true_iff.mp(h).right),
+            CommaFormals(xs) => λ h => length(xs, Bool::and_true_iff.mp(h).right),
+            FormalsRest(_, _) => λ h => false_elim(impossible_ft(h)),
+        }
+    }
+
+    theorem simple(h: Head, ok: profile(h).simple): profile(h).count = names(h).len() {
+        let site := Early::site(outline(h));
+        have full := Parameters::simple_full(site, ok);
+        have shape := normalizes(h);
+        rw(profile, full, shape.left, shape.right);
+        apply size;
+        rw(-shape.left, -Parameters::simple(site));
+        ok
+    }
+}

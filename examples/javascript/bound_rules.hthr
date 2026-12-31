@@ -1,0 +1,233 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::bound_inputs;
+
+// ECMA-262 #sec-static-semantics-boundnames
+// SingleNameBinding : BindingIdentifier Initializer?
+fn Names::single_0_0(identifier_names: List<JSString>) → List<JSString> { identifier_names }
+
+// ECMA-262 #sec-static-semantics-boundnames
+// BindingElement : BindingPattern Initializer?
+fn Names::element_1_0(pattern_names: List<JSString>) → List<JSString> { pattern_names }
+
+// ECMA-262 #sec-static-semantics-boundnames
+// FormalParameterList : FormalParameterList `,` FormalParameter
+fn Names::series_1_0(series_names: List<JSString>, formal_names: List<JSString>) → List<JSString> {
+    series_names ++ formal_names
+}
+
+// ECMA-262 #sec-static-semantics-boundnames
+// FormalParameters : [empty]
+fn Names::formals_0_0 → List<JSString> { [] }
+
+// ECMA-262 #sec-static-semantics-boundnames
+// FormalParameters : FormalParameterList `,` FunctionRestParameter
+fn Names::formals_4_0(series_names: List<JSString>, end_names: List<JSString>) → List<JSString> {
+    series_names ++ end_names
+}
+
+// ECMA-262 #sec-static-semantics-boundnames
+// ArrowParameters : CoverParenthesizedExpressionAndArrowParameterList
+fn Names::arrow_1_0(head_names: List<JSString>) → List<JSString> { head_names }
+
+// ECMA-262 #sec-static-semantics-boundnames
+// CoverCallExpressionAndAsyncArrowHead : MemberExpression Arguments
+fn Names::async_cover_0_0(async_head_names: List<JSString>) → List<JSString> { async_head_names }
+
+// ECMA-262 #sec-static-semantics-boundnames
+// BindingIdentifier : Identifier
+fn Names::identifier_0_0(value: JSString) → List<JSString> { [value] }
+
+// ECMA-262 #sec-static-semantics-boundnames
+// BindingIdentifier : `yield`
+fn Names::identifier_1_0 → List<JSString> { [JSString::ascii("yield")] }
+
+// ECMA-262 #sec-static-semantics-boundnames
+// BindingIdentifier : `await`
+fn Names::identifier_2_0 → List<JSString> { [JSString::ascii("await")] }
+
+// ECMA-262 #sec-static-semantics-boundnames
+// LexicalDeclaration : LetOrConst BindingList `;`
+fn Names::lex_decl_0_0(bindings_names: List<JSString>) → List<JSString> { bindings_names }
+
+// ECMA-262 #sec-static-semantics-boundnames
+// BindingList : BindingList `,` LexicalBinding
+fn Names::bindings_1_0(bindings_names: List<JSString>, lexical_names: List<JSString>) → List<JSString> {
+    bindings_names ++ lexical_names
+}
+
+// ECMA-262 #sec-static-semantics-boundnames
+// LexicalBinding : BindingIdentifier Initializer?
+fn Names::lexical_0_0(identifier_names: List<JSString>) → List<JSString> { identifier_names }
+
+// ECMA-262 #sec-static-semantics-boundnames
+// LexicalBinding : BindingPattern Initializer
+fn Names::lexical_1_0(pattern_names: List<JSString>) → List<JSString> { pattern_names }
+
+// ECMA-262 #sec-static-semantics-boundnames
+// VariableDeclarationList : VariableDeclarationList `,` VariableDeclaration
+fn Names::variables_1_0(variables_names: List<JSString>, variable_names: List<JSString>) → List<JSString> {
+    variables_names ++ variable_names
+}
+
+// ECMA-262 #sec-static-semantics-boundnames
+// VariableDeclaration : BindingIdentifier Initializer?
+fn Names::variable_0_0(identifier_names: List<JSString>) → List<JSString> { identifier_names }
+
+// ECMA-262 #sec-static-semantics-boundnames
+// VariableDeclaration : BindingPattern Initializer
+fn Names::variable_1_0(pattern_names: List<JSString>) → List<JSString> { pattern_names }
+
+// ECMA-262 #sec-static-semantics-boundnames
+// ObjectBindingPattern : `{` `}`
+fn Names::object_pattern_0_0 → List<JSString> { [] }
+
+// ECMA-262 #sec-static-semantics-boundnames
+// ObjectBindingPattern : `{` BindingPropertyList `,` BindingRestProperty `}`
+fn Names::object_pattern_3_1(properties_names: List<JSString>, rest_property_names: List<JSString>) → List<JSString> {
+    properties_names ++ rest_property_names
+}
+
+// ECMA-262 #sec-static-semantics-boundnames
+// ArrayBindingPattern : `[` Elision? `]`
+fn Names::array_pattern_0_0 → List<JSString> { [] }
+
+// ECMA-262 #sec-static-semantics-boundnames
+// ArrayBindingPattern : `[` Elision? BindingRestElement `]`
+fn Names::array_pattern_0_1(rest_names: List<JSString>) → List<JSString> { rest_names }
+
+// ECMA-262 #sec-static-semantics-boundnames
+// ArrayBindingPattern : `[` BindingElementList `,` Elision? `]`
+fn Names::array_pattern_2_0(elements_names: List<JSString>) → List<JSString> { elements_names }
+
+// ECMA-262 #sec-static-semantics-boundnames
+// ArrayBindingPattern : `[` BindingElementList `,` Elision? BindingRestElement `]`
+fn Names::array_pattern_2_1(elements_names: List<JSString>, rest_names: List<JSString>) → List<JSString> {
+    elements_names ++ rest_names
+}
+
+// ECMA-262 #sec-static-semantics-boundnames
+// BindingPropertyList : BindingPropertyList `,` BindingProperty
+fn Names::properties_1_0(properties_names: List<JSString>, binding_property_names: List<JSString>) → List<JSString> {
+    properties_names ++ binding_property_names
+}
+
+// ECMA-262 #sec-static-semantics-boundnames
+// BindingElementList : BindingElementList `,` BindingElisionElement
+fn Names::elements_1_0(elements_names: List<JSString>, elided_names: List<JSString>) → List<JSString> {
+    elements_names ++ elided_names
+}
+
+// ECMA-262 #sec-static-semantics-boundnames
+// BindingElisionElement : Elision? BindingElement
+fn Names::elided_0_0(element_names: List<JSString>) → List<JSString> { element_names }
+
+// ECMA-262 #sec-static-semantics-boundnames
+// BindingProperty : PropertyName `:` BindingElement
+fn Names::binding_property_1_0(element_names: List<JSString>) → List<JSString> { element_names }
+
+// ECMA-262 #sec-static-semantics-boundnames
+// ForDeclaration : LetOrConst ForBinding
+fn Names::for_decl_0_0(for_binding_names: List<JSString>) → List<JSString> { for_binding_names }
+
+// ECMA-262 #sec-static-semantics-boundnames
+// FunctionDeclaration : `function` BindingIdentifier `(` FormalParameters `)` `{` FunctionBody `}`
+fn Names::function_decl_0_0(identifier_names: List<JSString>) → List<JSString> { identifier_names }
+
+// ECMA-262 #sec-static-semantics-boundnames
+// FunctionDeclaration : `function` `(` FormalParameters `)` `{` FunctionBody `}`
+fn Names::function_decl_1_0 → List<JSString> { [JSString::ascii("*default*")] }
+
+// ECMA-262 #sec-static-semantics-boundnames
+// GeneratorDeclaration : `function` `*` BindingIdentifier `(` FormalParameters `)` `{` GeneratorBody `}`
+fn Names::generator_0_0(identifier_names: List<JSString>) → List<JSString> { identifier_names }
+
+// ECMA-262 #sec-static-semantics-boundnames
+// GeneratorDeclaration : `function` `*` `(` FormalParameters `)` `{` GeneratorBody `}`
+fn Names::generator_1_0 → List<JSString> { [JSString::ascii("*default*")] }
+
+// ECMA-262 #sec-static-semantics-boundnames
+// AsyncFunctionDeclaration : `async` `function` BindingIdentifier `(` FormalParameters `)` `{` AsyncFunctionBody `}`
+fn Names::async_decl_0_0(identifier_names: List<JSString>) → List<JSString> { identifier_names }
+
+// ECMA-262 #sec-static-semantics-boundnames
+// AsyncFunctionDeclaration : `async` `function` `(` FormalParameters `)` `{` AsyncFunctionBody `}`
+fn Names::async_decl_1_0 → List<JSString> { [JSString::ascii("*default*")] }
+
+// ECMA-262 #sec-static-semantics-boundnames
+// AsyncGeneratorDeclaration : `async` `function` `*` BindingIdentifier `(` FormalParameters `)` `{` AsyncGeneratorBody `}`
+fn Names::async_generator_0_0(identifier_names: List<JSString>) → List<JSString> { identifier_names }
+
+// ECMA-262 #sec-static-semantics-boundnames
+// AsyncGeneratorDeclaration : `async` `function` `*` `(` FormalParameters `)` `{` AsyncGeneratorBody `}`
+fn Names::async_generator_1_0 → List<JSString> { [JSString::ascii("*default*")] }
+
+// ECMA-262 #sec-static-semantics-boundnames
+// ClassDeclaration : `class` BindingIdentifier ClassTail
+fn Names::class_decl_0_0(identifier_names: List<JSString>) → List<JSString> { identifier_names }
+
+// ECMA-262 #sec-static-semantics-boundnames
+// ClassDeclaration : `class` ClassTail
+fn Names::class_decl_1_0 → List<JSString> { [JSString::ascii("*default*")] }
+
+// ECMA-262 #sec-static-semantics-boundnames
+// ImportDeclaration : `import` ImportClause FromClause WithClause? `;`
+fn Names::import_decl_0_0(clause_names: List<JSString>) → List<JSString> { clause_names }
+
+// ECMA-262 #sec-static-semantics-boundnames
+// ImportDeclaration : `import` ModuleSpecifier WithClause? `;`
+fn Names::import_decl_1_0 → List<JSString> { [] }
+
+// ECMA-262 #sec-static-semantics-boundnames
+// ImportClause : ImportedDefaultBinding `,` NameSpaceImport
+fn Names::clause_3_0(imported_default_names: List<JSString>, star_names: List<JSString>) → List<JSString> {
+    imported_default_names ++ star_names
+}
+
+// ECMA-262 #sec-static-semantics-boundnames
+// ImportClause : ImportedDefaultBinding `,` NamedImports
+fn Names::clause_4_0(imported_default_names: List<JSString>, named_names: List<JSString>) → List<JSString> {
+    imported_default_names ++ named_names
+}
+
+// ECMA-262 #sec-static-semantics-boundnames
+// NamedImports : `{` `}`
+fn Names::named_0_0 → List<JSString> { [] }
+
+// ECMA-262 #sec-static-semantics-boundnames
+// ImportsList : ImportsList `,` ImportSpecifier
+fn Names::imports_1_0(imports_names: List<JSString>, specifier_names: List<JSString>) → List<JSString> {
+    imports_names ++ specifier_names
+}
+
+// ECMA-262 #sec-static-semantics-boundnames
+// ImportSpecifier : ModuleExportName `as` ImportedBinding
+fn Names::specifier_1_0(imported_names: List<JSString>) → List<JSString> { imported_names }
+
+// ECMA-262 #sec-static-semantics-boundnames
+// ExportDeclaration : `export` ExportFromClause FromClause WithClause? `;` / `export` NamedExports `;`
+fn Names::export_decl_0_0 → List<JSString> { [] }
+
+// ECMA-262 #sec-static-semantics-boundnames
+// ExportDeclaration : `export` VariableStatement
+fn Names::export_decl_2_0(statement_names: List<JSString>) → List<JSString> { statement_names }
+
+// ECMA-262 #sec-static-semantics-boundnames
+// ExportDeclaration : `export` Declaration
+fn Names::export_decl_3_0(declaration_names: List<JSString>) → List<JSString> { declaration_names }
+
+// ECMA-262 #sec-static-semantics-boundnames
+// ExportDeclaration : `export` `default` HoistableDeclaration
+fn Names::export_decl_4_0(hoistable_names: List<JSString>) → List<JSString> {
+    Names::append_missing(hoistable_names, JSString::ascii("*default*"))
+}
+
+// ECMA-262 #sec-static-semantics-boundnames
+// ExportDeclaration : `export` `default` ClassDeclaration
+fn Names::export_decl_5_0(class_decl_names: List<JSString>) → List<JSString> {
+    Names::append_missing(class_decl_names, JSString::ascii("*default*"))
+}
+
+// ECMA-262 #sec-static-semantics-boundnames
+// ExportDeclaration : `export` `default` AssignmentExpression `;`
+fn Names::export_decl_6_0 → List<JSString> { [JSString::ascii("*default*")] }

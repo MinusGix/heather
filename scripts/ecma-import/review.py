@@ -43,6 +43,9 @@ import function_emit
 import function_model
 import parameter_grammar
 import parameter_model
+import bound_grammar
+import bound_model
+import bound_draft
 import strict_model
 import asi_model
 import early_model
@@ -89,7 +92,7 @@ import safe_notes
 from assignment import assignment
 from conversions import expand_coercible, expand_table
 from source import NUMBER_WIDTH_HEADERS, ARRAY_AT, INDEX_BUILTINS, STRING_BUILTINS, ARGUMENT, VALUE_RESULT
-from source import (BITWISE_LOOP, DIGIT_HEADERS, CORRECTIONS, DATE, HEADERS, INITIALIZE, REVISION, TARGET, TYPEOF, UPSERT, Correction, clauses, correct,
+from source import (BITWISE_LOOP, DIGIT_HEADERS, CORRECTIONS, DATE, HEADERS, PRODUCTIONS, INITIALIZE, REVISION, TARGET, TYPEOF, UPSERT, Correction, clauses, correct,
                     numbered, pinned_snapshot, read_algorithms)
 from translate import VALUES, WEB_HOST, WEB_LABEL, emit, generate, verify
 from type_queries import TYPE_LABEL
@@ -300,6 +303,7 @@ import key_arrays;
 import enumeration;
 import function_initial;
 import parameter_lists;
+import bound_names;
 import directives;
 import array_like;
 import proxy_keys;
@@ -360,7 +364,14 @@ import references;"""]
     descriptor_editions.verify()
     headers = view_editions.headers(text, headers)
     headers = list_model.headers(text, headers)
-    rules = read_algorithms(text, headers=headers)
+    productions = PRODUCTIONS
+    clause = bound_grammar.CLAUSE
+    extended = bound_draft.extension(clauses(text, {clause: None})[clause])
+    if extended:
+        # Consume the separately checked group without counting it as a
+        # released algorithm. Every other source block is still required.
+        productions = {**PRODUCTIONS, clause: {**PRODUCTIONS[clause], bound_draft.USING: None}}
+    rules = read_algorithms(text, headers=headers, productions=productions)
     view_plans = {r.clause: view_model.read(r, earlier=digest == ES2025).plan
                   for r in rules if r.clause in view_editions.HEADERS}
     view_editions.callers(view_plans)
@@ -416,6 +427,8 @@ import references;"""]
     rules = correct(rules, corrections)
     strict, = (r for r in rules if r.clause == strict_schema.IS_STRICT)
     parts.append("import early_rules;\nimport semicolon_rules;")
+    if extended:
+        parts.append(bound_draft.PROOF)
     parts.append(early_model.comparison(strict))
     parts.append(asi_model.comparison(strict))
     parts.append(strict_model.comparison(strict))
@@ -423,6 +436,9 @@ import references;"""]
         raise ValueError("changed strictness body dispatch")
     # The lemmas compare branches on arbitrary child results. They
     # compose only if both folds pass the same results in the same order.
+    bindings = bound_model.dispatch([r for r in rules if r.clause == bound_grammar.CLAUSE])
+    if not bound_model.OUTPUT.read_text(encoding="utf-8").endswith("\n" + bindings + "\n"):
+        raise ValueError("different BoundNames dispatch or child arguments")
     wiring = parameter_model.dispatch([r for r in rules if r.clause in parameter_grammar.METHOD])
     if not parameter_model.OUTPUT.read_text(encoding="utf-8").endswith("\n" + wiring + "\n"):
         raise ValueError("different parameter dispatch or child arguments")
@@ -646,7 +662,7 @@ def review(candidate, diff, *, replay=False):
     print("Numeric grammar, whitespace, MV and StringNumericValue agree at the pinned Unicode tables.")
     for line in text.splitlines():
         if line.startswith(("// Correction: ", "// The three safe integer notes ", "// Race predicates ", "// Shared allocation ",
-                            "// Memory rules ")):
+                            "// Memory rules ", "// BoundNames checked ")):
             print(line[3:])
     path = TARGET / "ecma/review.hthr"
     path.parent.mkdir(parents=True, exist_ok=True)

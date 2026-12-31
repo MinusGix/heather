@@ -12,13 +12,15 @@ import descriptor_schema
 import key_schema
 import element_table
 import parameter_grammar
+import bound_grammar
+import bound_draft
 import strict_schema
 import asi_schema
 import early_schema
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "1ae6cfebc7c4e8873f733c47659a1649ccf5d114e9aed4ec79e3f9644bfdb30e"
+SNAPSHOT_SHA256 = "7cf14199d9647920df5325acd1542e3c9581a4b21cc33dcf7f8840fdc60921c8"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -820,9 +822,10 @@ PRODUCTIONS = {
         "AssignmentExpression : LeftHandSideExpression `??=` AssignmentExpression": "coalesce_assign",
     },
     **parameter_grammar.PRODUCTIONS,
+    **bound_grammar.PRODUCTIONS,
     **strict_schema.PRODUCTIONS,
 }
-STATIC_SDO = parameter_grammar.HEADERS | strict_schema.HEADERS
+STATIC_SDO = parameter_grammar.HEADERS | strict_schema.HEADERS | bound_grammar.HEADERS
 
 
 @dataclass(frozen=True)
@@ -1243,6 +1246,10 @@ def extract(full_source: bytes):
     excerpt.append(parameter_grammar.excerpt(text))
     excerpt.append(strict_schema.source(text)[0])
     excerpt.append(asi_schema.source(text)[0])
+    # Some of the grammar lives in the blocks already selected for
+    # IsSimpleParameterList and the body SDOs. Keep one copy only.
+    selected = "\n\n".join(excerpt)
+    excerpt.extend(block for block in bound_grammar.source(text)[0] if block not in selected)
     return notice + "\n" + "\n\n".join(excerpt) + "\n"
 
 
@@ -1282,6 +1289,11 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
         truncation(snapshot)
     if productions.keys() & parameter_grammar.METHOD.keys():
         parameter_grammar.excerpt(snapshot)
+    if bound_grammar.CLAUSE in productions:
+        if bound_draft.USING in productions[bound_grammar.CLAUSE]:
+            bound_draft.check(snapshot)
+        else:
+            bound_grammar.source(snapshot)
     early = early_schema.source(snapshot)[0] if strict_schema.IS_STRICT in headers else ()
     semicolons = asi_schema.source(snapshot)[2] if strict_schema.IS_STRICT in headers else None
     strictness = None

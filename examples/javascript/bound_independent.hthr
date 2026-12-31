@@ -1,0 +1,96 @@
+// For non-simple parameter lists, the arity and the binding names
+// can be prescribed independently. Use n empty object patterns and
+// one rest parameter containing a nested array binding pattern.
+import self::bound_arity;
+
+namespace Parsed {
+    fn pack(xs: List<JSString>) → Names::BindingPattern {
+        match xs {
+            [] => ArrayPattern(EmptyArray),
+            [x, .._] with (tail) => {
+                let first: Names::BindingElisionElement := AtIndex(NameElement(PlainBinding(Id(x))));
+                ArrayPattern(ElementsRest(OneElement(first), RestPattern(tail)))
+            },
+        }
+    }
+
+    theorem unpack(xs: List<JSString>): Names::pattern(pack(xs)) = xs {
+        match xs {
+            [] => Refl(),
+            [x, ..tail] with (ih) => {
+                have eq: Names::pattern(pack([x, ..tail])) = [x, ..Names::pattern(pack(tail))] := Refl();
+                rw(eq, ih);
+                Refl()
+            },
+        }
+    }
+
+    fn empty → Names::FormalParameter { Formal(PatternElement(ObjectPattern(EmptyObject))) }
+
+    // A FormalParameterList always has at least one element.
+    fn padding(n: ℕ) → Names::FormalParameterList {
+        match n {
+            0 => OneFormal(empty),
+            _ + 1 with (prev) => AddFormal(prev, empty),
+        }
+    }
+
+    theorem ignored(n: ℕ):
+        Names::series(padding(n)) = []
+            ∧ Parameters::series(series(padding(n))) = Parameters::Series::mk(false, false, n + 1)
+    {
+        match n {
+            0 => ⟨Refl(), Refl()⟩,
+            k + 1 with (ih) => {
+                rw(padding, Names::series, series, Parameters::series, ih.left, ih.right, succ_add_one(k));
+                ⟨Refl(), Refl()⟩
+            },
+        }
+    }
+
+    fn realize(n: ℕ, xs: List<JSString>) → Names::FormalParameters {
+        let rest: Names::FunctionRestParameter := FinalParameter(RestPattern(pack(xs)));
+        match n {
+            0 => JustRest(rest),
+            k + 1 => FormalsRest(padding(k), rest),
+        }
+    }
+
+    theorem independent(n: ℕ, xs: List<JSString>):
+        Names::formals(realize(n, xs)) = xs
+            ∧ Parameters::group(group(realize(n, xs))) = Parameters::Profile::mk(false, n)
+    {
+        match n {
+            0 => ⟨unpack(xs), Refl()⟩,
+            k + 1 => {
+                have info := ignored(k);
+                rw(realize, Names::formals, info.left, group, Parameters::group, info.right, succ_add_one(k));
+                ⟨unpack(xs), Refl()⟩
+            },
+        }
+    }
+
+    fn witness(n: ℕ, xs: List<JSString>) → Head { FnHead(Ordinary, realize(n, xs), []) }
+
+    theorem any(n: ℕ, xs: List<JSString>): ∃ h: Head, names(h) = xs ∧ profile(h) = Parameters::Profile::mk(false, n) {
+        ⟨witness(n, xs), independent(n, xs)⟩
+    }
+
+    // The missed-duplicate case of TC39 issue 4068 has witnesses at
+    // every arity, with arbitrary identifier values in binding order.
+    theorem every_arity(n: ℕ, xs: List<JSString>):
+        current(witness(n, xs), GlobalCode([])) = false ∧ amended(witness(n, xs), GlobalCode([])) ↔ Dup(xs)
+    {
+        have info := independent(n, xs);
+        have simp: profile(witness(n, xs)).simple = false := {
+            have eq: profile(witness(n, xs)) = Parameters::Profile::mk(false, n) := info.right;
+            by rw(eq)
+        };
+        have affected: Early::affected(outline(witness(n, xs))) := match n {
+            _ => Refl(),
+        };
+        have exact: names(witness(n, xs)) = xs := info.left;
+        rw(changes, exact);
+        ⟨λ h => h.right.right.right, λ d => ⟨affected, Refl(), simp, d⟩⟩
+    }
+}

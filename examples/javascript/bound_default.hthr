@@ -1,0 +1,132 @@
+// A declaration can contribute its own name or the synthetic
+// *default* binding. Its formal parameters never escape to the module.
+import self::bound_names;
+
+namespace Names {
+    fn marker → JSString { JSString::ascii("*default*") }
+
+    fn spelling(id: BindingIdentifier) → JSString {
+        match id {
+            Id(x) => x,
+            YieldId => JSString::ascii("yield"),
+            AwaitId => JSString::ascii("await"),
+        }
+    }
+
+    theorem one_name(id: BindingIdentifier): identifier(id) = [spelling(id)] {
+        match id {
+            _ => Refl(),
+        }
+    }
+
+    fn class_name(d: ClassDeclaration) → JSString {
+        match d {
+            NamedClass(id) => spelling(id),
+            UnnamedClass => marker,
+        }
+    }
+
+    theorem one_class(d: ClassDeclaration): class_decl(d) = [class_name(d)] {
+        match d {
+            NamedClass(id) => one_name(id),
+            UnnamedClass => Refl(),
+        }
+    }
+
+    fn function_name(d: HoistableDeclaration) → JSString {
+        match d {
+            HoistFunction(NamedFunction(id, _)) => spelling(id),
+            HoistGenerator(NamedGenerator(id, _)) => spelling(id),
+            HoistAsync(NamedAsync(id, _)) => spelling(id),
+            HoistAsyncGen(NamedAsyncGen(id, _)) => spelling(id),
+            _ => marker,
+        }
+    }
+
+    theorem one_function(d: HoistableDeclaration): hoistable(d) = [function_name(d)] {
+        match d {
+            HoistFunction(NamedFunction(id, _)) => one_name(id),
+            HoistGenerator(NamedGenerator(id, _)) => one_name(id),
+            HoistAsync(NamedAsync(id, _)) => one_name(id),
+            HoistAsyncGen(NamedAsyncGen(id, _)) => one_name(id),
+            _ => Refl(),
+        }
+    }
+
+    theorem present(xs: List<JSString>, a: JSString): Mem(a, append_missing(xs, a)) {
+        rw(append_missing);
+        match mem_dec(Restricted::dec_eq, a, xs) {
+            Inl(found) => found,
+            Inr(_) => mem_append_r(mem_head(a, [])),
+        }
+    }
+
+    theorem keep(xs: List<JSString>, a: JSString, h: Mem(a, xs)): append_missing(xs, a) = xs {
+        rw(append_missing);
+        match mem_dec(Restricted::dec_eq, a, xs) {
+            Inl(_) => Refl(),
+            Inr(no) => false_elim(no(h)),
+        }
+    }
+
+    theorem idempotent(xs: List<JSString>, a: JSString):
+        append_missing(append_missing(xs, a), a) = append_missing(xs, a)
+    {
+        keep(append_missing(xs, a), a, present(xs, a))
+    }
+
+    theorem fresh(xs: List<JSString>, a: JSString, h: ¬Mem(a, xs)): append_missing(xs, a) = xs ++ [a] {
+        rw(append_missing);
+        match mem_dec(Restricted::dec_eq, a, xs) {
+            Inl(hit) => false_elim(h(hit)),
+            Inr(_) => Refl(),
+        }
+    }
+
+    theorem distinct(xs: List<JSString>, a: JSString, h: NoDup(xs)): NoDup(append_missing(xs, a)) {
+        rw(append_missing);
+        match mem_dec(Restricted::dec_eq, a, xs) {
+            Inl(_) => h,
+            Inr(no) => nodup_append(
+                xs,
+                [a],
+                λ y m hit => match hit {
+                    Inl(eq) => no(mem_move(eq, m)),
+                    Inr(none) => none,
+                },
+                h,
+                (λ m => m, Triv),
+            ),
+        }
+    }
+
+    // This stronger statement even allows an input binding spelled
+    // *default*. A JavaScript Identifier could not spell that name.
+    fn Exact(first: JSString, names: List<JSString>) → Sort {
+        Mem(marker, names)
+            ∧ NoDup(names)
+            ∧ (first = marker → names = [marker])
+            ∧ (first ≠ marker → names = [first, marker])
+    }
+
+    theorem complete(first: JSString): Exact(first, append_missing([first], marker)) {
+        ⟨present([first], marker), distinct([first], marker, (λ m => m, Triv)), λ eq => ?same, λ ne => ?other⟩;
+        ?same := { rw(eq); keep([marker], marker, mem_head(marker, [])) };
+        ?other := fresh([first], marker, λ m => match m {
+            Inl(eq) => ne(eq.symm),
+            Inr(impossible) => impossible,
+        });
+    }
+
+    theorem exported_function(d: HoistableDeclaration): Exact(function_name(d), export_decl(DefaultHoistable(d))) {
+        rw(export_decl, export_decl_4_0, one_function);
+        complete(function_name(d))
+    }
+
+    theorem exported_class(d: ClassDeclaration): Exact(class_name(d), export_decl(DefaultClass(d))) {
+        rw(export_decl, export_decl_5_0, one_class);
+        complete(class_name(d))
+    }
+
+    theorem exported_expression: export_decl(DefaultExpression) = [marker] { Refl() }
+}

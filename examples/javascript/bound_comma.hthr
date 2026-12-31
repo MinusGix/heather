@@ -1,0 +1,37 @@
+// The two parameter early errors. Appending a comma cannot change
+// the names, expected argument count, simplicity or surrounding code.
+import self::bound_parameters;
+
+namespace Parsed {
+    theorem punctuation(ps: Names::FormalParameterList):
+        Names::formals(CommaFormals(ps)) = Names::formals(Formals(ps))
+            ∧ Parameters::group(group(CommaFormals(ps))) = Parameters::group(group(Formals(ps)))
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    theorem no_comma(
+        k: Early::Flavor, ps: Names::FormalParameterList, xs: List<Strict::Item>, outer: Strict::Code,
+    ): current(FnHead(k, Formals(ps), xs), outer) = amended(FnHead(k, Formals(ps), xs), outer) {
+        Refl()
+    }
+
+    theorem invariant(
+        k: Early::Flavor, ps: Names::FormalParameterList, xs: List<Strict::Item>, outer: Strict::Code,
+    ): amended(FnHead(k, Formals(ps), xs), outer) = amended(FnHead(k, CommaFormals(ps), xs), outer) {
+        rw(amended, Early::criterion, Early::criterion);
+        Refl()
+    }
+
+    // Exactly when can a single trailing comma make the two
+    // published checks stop rejecting an ordinary function head?
+    theorem comma(k: Early::Flavor, ps: Names::FormalParameterList, xs: List<Strict::Item>, outer: Strict::Code):
+        current(FnHead(k, CommaFormals(ps), xs), outer) = false ∧ current(FnHead(k, Formals(ps), xs), outer)
+            ↔ Strict::is_strict(FunctionCode(xs, outer)) = false
+                ∧ Parameters::series(series(ps)).simple = false
+                ∧ Dup(Names::series(ps))
+    {
+        rw(no_comma, invariant, changes);
+        ⟨λ h => h.right, λ h => ⟨Refl(), h⟩⟩
+    }
+}

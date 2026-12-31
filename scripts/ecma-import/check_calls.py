@@ -28,6 +28,8 @@ import enumeration_model
 import function_model
 import parameter_grammar
 import parameter_model
+import bound_grammar
+import bound_model
 import strict_schema
 import strict_model
 import proxy_model
@@ -60,7 +62,8 @@ from source import (ARRAY_AT, BIGINT, BITWISE_LOOP, WIDTH_HEADERS, NUMBER_WIDTH_
 # when reasoning about the successful edge of either test.
 OBJECTS = {"PlainObject", "Array", "DataView", "TypedArray", "ArrayBuffer", "PlainFunction", "NonCallableProxy", "CallableProxy"}
 LANGUAGE = {"Undefined", "Null", "Boolean", "String", "Symbol", "Number", "BigInt"} | OBJECTS
-NODES = set(parameter_model.NODES) | set(strict_schema.SHAPES) | {
+NODES = set(parameter_model.NODES) | set(strict_schema.SHAPES) | set(bound_grammar.SHAPES) | {
+    "Identifier",
     "AssignmentExpression", "Initializer", "Expression", "IdentifierName", "BitwiseORExpression",
     "CoalesceExpressionHead", "EqualityExpression", "LeftHandSideExpression", "LogicalANDExpression",
     "LogicalORExpression", "RelationalExpression", "ShortCircuitExpression", "UnaryExpression",
@@ -394,7 +397,7 @@ def check_site(rule, site, variables, catalog):
 
 def guard(text):
     if text.startswith(("If ", "Else if ")):
-        match = re.match(r"(?:If |Else if )(.+?), (?:then$|(?:return|throw|set|let|reverse|perform) )", text)
+        match = re.match(r"(?:If |Else if )(.+?), (?:then$|(?:return|throw|set|let|reverse|perform|append) )", text)
         if not match:
             raise ValueError(f"unsupported test {text!r}")
         return "condition", match[1]
@@ -933,6 +936,8 @@ def check_rule(rule, catalog):
     if strict_model.selected(rule):
         strict_model.definition(rule)
         return check_typed(rule, catalog, {})
+    if rule.clause == bound_grammar.CLAUSE:
+        return check_typed(rule, catalog, {}, bound_model.read(rule)[1])
     if rule.clause in parameter_grammar.METHOD:
         return check_typed(rule, catalog, {}, parameter_model.read(rule)[1])
     if rule.clause in FUNCTION_LABELS:

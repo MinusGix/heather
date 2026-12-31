@@ -10,6 +10,7 @@ import re
 
 import element_table
 import parameter_grammar
+import bound_grammar
 import strict_schema
 import asi_schema
 import early_schema
@@ -17,7 +18,7 @@ from call_sites import calls
 from source import DIRECTORY, RAW_WRITE, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses, table as source_table
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "74bcf37adad71ef17e2a637bfcff5fac291a597259eb1b1a5abca19e5cfeeb71"
+PIN = "2a7d0af055e462f20f763b454de57d455d48a19d16d37068b472d4ae44940a6c"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -83,6 +84,7 @@ def capture(raw, algorithms):
     output = {"revision": REVISION, "notice": "© 2026 Ecma International. See LICENSE-ECMA.",
               "origins": origins, "tables": {element_table.TABLE: 1 + text.count("\n", 0, text.index(elements))},
               "parameter_grammar": parameter_grammar.source(text)[1],
+              "bound_grammar": bound_grammar.source(text)[1],
               "strictness": strict_schema.source(text)[1],
               "semicolons": asi_schema.source(text)[1],
               "early_errors": early_schema.source(text)[1],
@@ -121,7 +123,7 @@ TYPES = {
     "an Object or *null*": "Object|Null", "an Object or *undefined*": "Object|Undefined",
     "a List of names of internal slots": "List<SlotName>",
     "a List of internal slot names": "List<SlotName>",
-    "a List of property keys": "List<Key>",
+    "a List of property keys": "List<Key>", "a List of Strings": "List<String>",
     "~string~ or ~symbol~": "KeyKind",
     "~key~, ~value~, or ~key+value~": "EnumerationKind",
     "~all~ or ~property-key~": "ListDomain",

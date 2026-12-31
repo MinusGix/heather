@@ -34,6 +34,8 @@ import enumeration_tree
 import function_tree
 import parameter_grammar
 import parameter_tree
+import bound_grammar
+import bound_tree
 import strict_schema
 import asi_schema
 import strict_tree
@@ -92,6 +94,7 @@ def compare(directory, roots, *, strict=False, replay=False):
     # Evaluation uses unique raw bodies. Static parameter SDOs often
     # return the same constant, so also index them by grammar target.
     parameter_targets = {}
+    binding_targets = {}
     body_targets = {}
     by_steps = defaultdict(list)
     operations = {}
@@ -108,6 +111,7 @@ def compare(directory, roots, *, strict=False, replay=False):
     for file in sorted((directory / "algos-json").glob("*.json")):
         obj = json.loads(file.read_text(encoding="utf-8"))["Algorithm"]
         parameter_tree.collect(parameter_targets, file.stem, obj["head"], obj)
+        bound_tree.collect(binding_targets, file.stem, obj["head"], obj)
         strict_tree.collect(body_targets, file.stem, obj["head"], obj)
         if roots:
             for entry in entry_names(obj["head"]):
@@ -135,6 +139,10 @@ def compare(directory, roots, *, strict=False, replay=False):
     arities = {a.name: len(a.parameters) for a in algorithms if not a.production}
     grammar = (directory / "grammar").read_text(encoding="utf-8")
     parameter_grammar.validate(grammar)
+    bound_grammar.validate(grammar)
+    require(binding_targets.keys() == bound_grammar.EXPLICIT.keys(), "missing BoundNames target in ESMeta")
+    bindings = []
+    binding_blocks = binding_prose = 0
     strict_schema.validate(grammar)
     asi_schema.validate(grammar)
     require(body_targets.keys() == strict_schema.TARGETS, "missing directive target in ESMeta")
@@ -169,6 +177,15 @@ def compare(directory, roots, *, strict=False, replay=False):
         return calls.prose
 
     for algorithm in algorithms:
+        if algorithm.clause == bound_grammar.CLAUSE:
+            binding_blocks += 1
+            for alt in bound_grammar.GROUPS[algorithm.production]:
+                parsed = binding_targets[alt.target]
+                prose = static(algorithm, alt.target, parsed)
+                binding_prose += len(prose)
+                require(not (strict and prose), f"{alt.target}: unparsed BoundNames guard")
+                bindings.append(bound_tree.witness(algorithm, alt, parsed, prose))
+            continue
         if op := parameter_grammar.METHOD.get(algorithm.clause):
             parameter_blocks += 1
             for alt in parameter_grammar.GROUPS[op][algorithm.production]:
@@ -443,7 +460,8 @@ def compare(directory, roots, *, strict=False, replay=False):
         except (KeyError, ValueError, TypeError) as err:
             raise ValueError(f"{name}: cannot read structured algorithm: {err}") from err
 
-    syntax_blocks = len(evaluations) + parameter_blocks + directive_blocks
+    syntax_blocks = len(evaluations) + parameter_blocks + directive_blocks + binding_blocks
+    require(len(bindings) == len(binding_targets), "expected one witness per BoundNames target")
     require(syntax_blocks == sum(bool(a.production) for a in algorithms)
             and len(parameters) == len(parameter_targets) and len(directives) == len(body_targets)
             and syntax_blocks + values == len(algorithms),
@@ -455,6 +473,8 @@ def compare(directory, roots, *, strict=False, replay=False):
     require(not (strict and broad), "ESMeta gives the broader math type for ExpectedArgumentCount")
     print(f"{len(parameters)} parameter targets matched {parameter_blocks} blocks. "
           f"ESMeta gives the broader math type for {broad} counts.")
+    print(f"{len(bindings)} BoundNames targets matched {binding_blocks} blocks. "
+          f"{binding_prose} export default guards checked from prose.")
     print(f"{len(directives)} directive targets in {directive_blocks} blocks. "
           "Four structured arrow cases, one prose test and two ScriptIsStrict targets assuming strict code. "
           "See Strict::disagrees for the exact difference.")
@@ -467,8 +487,8 @@ def compare(directory, roots, *, strict=False, replay=False):
     path.parent.mkdir(parents=True, exist_ok=True)
     imports = "import contexts;\nimport super_access;\nimport property_access;\nimport loose;\nimport order;\n\n"
     imports += "import number_predicates;\nimport unbox;\nimport bigint_mod;\nimport bigint_arithmetic;\nimport bigint_partial;\nimport bigint_shifts;\nimport bigint_shift_floor;\nimport bigint_bitwise;\nimport number_width_laws;\nimport math_round_laws;\nimport math_float_laws;\nimport clamp_laws;\nimport radix_method;\nimport typed_array;\nimport raw_codec;\nimport array_buffer;\nimport allocation_laws;\nimport read_latest;\nimport two_observed;\nimport memory_determined;\nimport memory_restrict;\nimport view_getters;\nimport view_methods;\nimport typed_getters;\nimport typed_creation;\nimport typed_elements;\nimport typed_methods;\nimport typed_own;\nimport descriptor_kind;\nimport define_property;\nimport public_define;\nimport public_lookup;\nimport define_properties;\nimport all_descriptors;\nimport property_keys;\nimport array_operations;\nimport key_arrays;\nimport enumeration;\nimport function_properties;\nimport array_like;\nimport proxy_keys;\nimport reflect;\n\n"
-    imports += "import parameter_lists;\nimport strict_assumption;\n\n"
-    path.write_text(imports + "\n\n".join(properties + evaluations + parameters + directives + predicates + receivers + widths + numbers + rounding + radix + arithmetic + elements + buffers + views + typed_views) + "\n", encoding="utf-8")
+    imports += "import parameter_lists;\nimport bound_names;\nimport strict_assumption;\n\n"
+    path.write_text(imports + "\n\n".join(properties + evaluations + parameters + bindings + directives + predicates + receivers + widths + numbers + rounding + radix + arithmetic + elements + buffers + views + typed_views) + "\n", encoding="utf-8")
     check_bundle(path, replay)
     print(f"{len(evaluations)} structured Evaluation bodies provably agree with the generated operators.")
     print(f"{len(properties)} property operations agree with independent projections.")

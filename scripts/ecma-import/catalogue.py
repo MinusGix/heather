@@ -119,21 +119,19 @@ def strictness_rows(index):
         yield f"| [{literal(row['target'])}]({location}) | {result} |"
 
 
-def parameter_rows(index):
-    from parameter_grammar import OPS
-
-    parameters = index["parameters"]
-    chain = parameters["origins"]["chain"]
-    default = parameters["origins"]["delegation"]
-    yield "## Parameter grammar"
+def grammar_rows(index, key, title, ops):
+    parameters = index[key]
+    chain = index["parameters"]["origins"]["chain"]
+    default = index["parameters"]["origins"]["delegation"]
+    yield "## " + title
     yield ""
     yield ("For a [chain production](" + source_link(index, chain, chain) + "), an arrow marks "
            "[implicit delegation](" + source_link(index, default, default) + ") to the sole child.")
     yield "A linked line is an explicit definition. A dash marks an operation outside this selection."
     yield "The final column gives the generated dispatch on the parsed node."
     yield ""
-    yield "| Grammar alternative | " + " | ".join(OPS) + " | Dispatch |"
-    yield "|---|---|---|---|---|"
+    yield "| Grammar alternative | " + " | ".join(ops) + " | Dispatch |"
+    yield "|" + "---|" * (len(ops) + 2)
     rules = {rule["name"]: rule for rule in index["rules"]}
     for row in parameters["rows"]:
         node = row["node"]
@@ -142,7 +140,7 @@ def parameter_rows(index):
         # Avoid Markdown delimiters for the punctuation tokens.
         production = literal(node + " : " + row["rhs"].replace("`", ""))
         cells = [f"[{production}]({source_link(index, start, line)})"]
-        for op in OPS:
+        for op in ops:
             site = row["methods"].get(op)
             if not site:
                 cells.append("—")
@@ -175,6 +173,9 @@ def element_rows(index):
 
 
 def render(index):
+    import parameter_grammar
+    import bound_grammar
+
     stats = index["stats"]
     groups = defaultdict(list)
     changes = []
@@ -221,7 +222,9 @@ def render(index):
         "|---|---|---:|---|",
         *element_rows(index),
         "",
-        *parameter_rows(index),
+        *grammar_rows(index, "parameters", "Parameter grammar", parameter_grammar.OPS),
+        "",
+        *grammar_rows(index, "bindings", "Binding grammar", bound_grammar.OPS),
         "",
         *strictness_rows(index),
         "",

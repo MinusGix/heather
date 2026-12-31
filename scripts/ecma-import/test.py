@@ -1,5 +1,6 @@
 """Offline importer tests. Build the release checker first for the correction test."""
 from dataclasses import replace
+from html import unescape
 import json
 import re
 from pathlib import Path
@@ -60,6 +61,10 @@ import enumeration_tree
 import function_tree
 import parameter_grammar
 import parameter_model
+import bound_grammar
+import bound_model
+import bound_tree
+import bound_draft
 import parameter_tree
 import strict_schema
 import strict_model
@@ -479,13 +484,13 @@ class Import(unittest.TestCase):
                                         CANONICAL_SOURCE, TYPED_METHODS, REFLECT, OWN_LOOKUP, TYPED_OWN,
                                         DESCRIPTOR_SOURCE, DEFINE_SOURCE, PUBLIC_DEFINE, PUBLIC_LOOKUP, BATCH, ALL_DESCRIPTORS, KEY_ORDER,
                                         ARRAY_OPERATIONS, KEY_ARRAYS, ARRAY_LIKE, PROXY_OWN, ENUMERATION, FUNCTION_PROPERTIES,
-                                        parameter_model.RULES, parameter_model.OUTPUT,
+                                        parameter_model.RULES, parameter_model.OUTPUT, bound_model.RULES, bound_model.OUTPUT,
                                         strict_model.MODE, strict_model.RULES, strict_model.OUTPUT, asi_model.OUTPUT, early_model.OUTPUT,
                                         BIGINT_TEXT, UNBOX})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 353)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 404)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -523,6 +528,9 @@ class Import(unittest.TestCase):
                 elif output == LOOSE_OPERATIONS:
                     self.assertIn("fn Calls::loose", view)
                     self.assertNotIn("traversal.hthr:", view)
+                elif output == bound_model.RULES:
+                    self.assertIn("fn Names::", view)
+                    self.assertNotIn("traversal.hthr:", view)
                 elif output == parameter_model.RULES:
                     self.assertIn("fn Parameters::", view)
                     self.assertNotIn("traversal.hthr:", view)
@@ -545,8 +553,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (366, 2092))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (354, 2036, 98))
+        self.assertEqual((full["blocks"], full["steps"]), (417, 2171))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (405, 2115, 98))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -1726,6 +1734,135 @@ class SourceMap(unittest.TestCase):
         sites = [c["name"] for r in self.index["rules"] if r["name"] in selected
                  for step in r["steps"] for c in step["calls"]]
         self.assertEqual(sites, [strict_schema.BODY, strict_schema.BODY])
+
+    def test_bound_names_dispatch_and_optional_children(self):
+        g = bound_grammar
+        rules = [r for r in self.rules if r.clause == g.CLAUSE]
+        self.assertEqual((len(rules), len(g.EXPLICIT), len(g.SHAPES)), (51, 64, 48))
+        index = self.index["bindings"]
+        rows = index["rows"]
+        self.assertEqual(index["origins"], json.loads(self.declarations)["bound_grammar"])
+        self.assertEqual(len(rows), 113)
+        sites = [row["methods"][g.OP] for row in rows]
+        self.assertEqual(len({s["target"] for s in sites}), 113)
+        self.assertEqual({s["rule"] for s in sites if "rule" in s}, {r.name for r in rules})
+        uses = source_map.uses(self.index, g.OP)
+        self.assertEqual(uses.count("implicit BoundNames of"), 49)
+        show = lambda n: explain(n, self.rules, CORRECTIONS, self.generated)
+        self.assertEqual(show(g.OP).count("bound_rules.hthr:"), 51)
+        page = catalogue.render(self.index)
+        local = SNAPSHOT.splitlines()
+        for row, site in zip(rows, sites, strict=True):
+            self.assertEqual(unescape(local[row["line"] - 1].strip()), g.SHAPES[row["node"]][row["index"]])
+            start = index["origins"][row["node"]][0]
+            self.assertIn(f"/spec.html#L{start}-L{row['upstream']})", page)
+            self.assertIn(f"bound_names.hthr#L{row['generated'][0]['start']}-", page)
+            if "delegate" in site:
+                self.assertIn(f"Implicit delegation to |{site['delegate']}|", show(site["target"]))
+                self.assertIn(site["target"], uses)
+        self.assertIn("to |BindingPropertyList|", show("ObjectBindingPattern[3,0].BoundNames"))
+        self.assertIn("the BoundNames of |BindingRestProperty|", show("ObjectBindingPattern[3,1].BoundNames"))
+        self.assertEqual(show("ExportDeclaration[0,1].BoundNames"), show("ExportDeclaration[1,0].BoundNames"))
+        for sub in range(4):
+            text = show(f"ArrayBindingPattern[2,{sub}].BoundNames")
+            self.assertEqual("list-concatenation" in text, sub in (1, 3))
+        for malformed in (rules[:-1], rules + rules[:1]):
+            with self.assertRaises(ValueError):
+                bound_model.dispatch(malformed)
+        for old, new in (("Elision? BindingRestElement", "Elision BindingRestElement"),
+                         ("`{` ImportsList `,` `}`", "`{` ImportsList `}`"),
+                         ("BindingRestProperty[?Yield, ?Await]?", "BindingRestProperty[?Yield, ?Await]"),
+                         ("[+Default] `class` ClassTail", "`class` ClassTail"),
+                         ("BindingIdentifier[~Yield, +Await]", "BindingIdentifier[+Yield, +Await]")):
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                g.source(SNAPSHOT.replace(old, new))
+        local = {"origins": g.source(SNAPSHOT)[1], "rows": [dict(row, upstream=row["line"]) for row in rows]}
+        example = {"bindings": local, "rules": []}
+        source_map.verify_upstream(example, SNAPSHOT)
+        local["rows"][0]["sub"] = 99
+        with self.assertRaisesRegex(ValueError, "wrong upstream bindings alternative"):
+            source_map.verify_upstream(example, SNAPSHOT)
+
+    def test_bound_names_bindings_and_covered_children(self):
+        concat = self.named["FormalParameterList[1,0].BoundNames"]
+        covered = self.named["ArrowParameters[1,0].BoundNames"]
+        exported = self.named["ExportDeclaration[4,0].BoundNames"]
+        self.assertEqual(bound_model.read(concat)[0].deps, ("FormalParameterList", "FormalParameter"))
+        self.assertEqual(bound_model.read(covered)[1], {1: {"_formals_": "ArrowFormalParameters"}})
+        for rule, old, new in (
+            (concat, "|FormalParameterList|", "|BindingList|"),
+            (concat, "_names1_ and", "_missing_ and"),
+            (concat, "Let _names2_", "Let _names1_"),
+            (covered, "the |ArrowFormalParameters|", "the |FormalParameters|"),
+            (covered, "of _formals_", "of |ArrowFormalParameters|"),
+            (covered, "of _formals_", "of |CoverParenthesizedExpressionAndArrowParameterList|"),
+            (exported, "does not include", "includes"),
+            (exported, "to _declarationNames_", "to _other_"),
+            (exported, "Return _declarationNames_", "Return _other_"),
+            (exported, 'append *"\\*default\\*"*', 'append *"await"*'),
+        ):
+            changed = replace(rule, steps=tuple(line.replace(old, new) for line in rule.steps))
+            with self.subTest(rule=rule.name, old=old, new=new), self.assertRaises(ValueError):
+                check_rule(changed, self.interfaces)
+        renamed = replace(exported, steps=tuple(s.replace("_declarationNames_", "_declNames_") for s in exported.steps))
+        self.assertEqual(emit(renamed), emit(exported))
+        for extra in (concat.steps[:-1], concat.steps + concat.steps[-1:], (concat.steps[-1],)):
+            with self.assertRaises(ValueError):
+                bound_model.read(replace(concat, steps=extra))
+
+    def test_bound_names_json_checks_optional_index_and_default_prose(self):
+        name = "ExportDeclaration[4,0].BoundNames"
+        rule = self.named[name]
+        alt, = bound_grammar.GROUPS[rule.production]
+        head = {"target": {"Target": {"lhsName": "ExportDeclaration", "idx": 4, "subIdx": 0}},
+                "methodName": "BoundNames", "isStatic": True, "withParams": [], "retTy": "a List of Strings"}
+        found = {}
+        bound_tree.collect(found, name, {"SyntaxDirectedOperationHead": head}, {})
+        for bad in (head, dict(head, retTy="a List"), dict(head, withParams=["x"])):
+            with self.assertRaises(ValueError):
+                bound_tree.collect(found, name, {"SyntaxDirectedOperationHead": bad}, {})
+        with self.assertRaises(ValueError):
+            bound_tree.collect({}, name.replace("4,0", "4,1"), {"SyntaxDirectedOperationHead": head}, {})
+        var = {"Variable": {"name": "declarationNames", "nt": None}}
+        node = {"NonterminalLiteral": {"name": "HoistableDeclaration", "ordinal": None,
+                                       "flags": [], "hasArticle": False}}
+        call = {"InvokeSyntaxDirectedOperationExpression": {
+            "base": node, "name": "BoundNames", "args": [], "prefix": "the", "tag": {"None": {}}}}
+        guard = rule.steps[1][3:]
+
+        def parsed(sentence):
+            steps = [{"LetStep": {"variable": var, "expr": call}},
+                     {"YetStep": {"expr": {"YetExpression": {"str": sentence, "block": None}}}},
+                     {"ReturnStep": {"expr": {"ReferenceExpression": {"ref": var}}}}]
+            subs = [{"SubStep": {"directive": None, "step": step}} for step in steps]
+            return {"body": {"BlockStep": {"block": {"StepBlock": {"steps": subs}}}}}
+
+        proof = bound_tree.witness(rule, alt, parsed(guard), [guard])
+        self.assertIn("mem_dec(", proof)
+        self.assertNotIn("append_missing", proof)
+        with self.assertRaisesRegex(ValueError, "inputs or prose"):
+            bound_tree.witness(rule, alt, parsed(guard), [])
+        for wrong in (guard.replace("not ", ""), guard.replace("to _declarationNames_", "to _other_")):
+            with self.assertRaisesRegex(ValueError, "changed export default"):
+                bound_tree.witness(rule, alt, parsed(wrong), [wrong])
+
+    def test_draft_bound_names_checks_the_additional_group(self):
+        group = """<emu-grammar>
+          UsingDeclaration :
+            `using` BindingList `;`
+          AwaitUsingDeclaration :
+            CoverAwaitExpressionAndAwaitUsingDeclarationHead BindingList `;`
+        </emu-grammar>
+        <emu-alg>
+          1. Return the BoundNames of |BindingList|.
+        </emu-alg>"""
+        self.assertTrue(bound_draft.extension(group))
+        self.assertFalse(bound_draft.extension(clauses(SNAPSHOT)[bound_grammar.CLAUSE]))
+        for wrong in (group + group, group.replace("|BindingList|", "|Identifier|")):
+            with self.assertRaises(ValueError):
+                bound_draft.extension(wrong)
+        with self.assertRaises(ValueError):
+            bound_draft.check(SNAPSHOT)
 
     def test_parameter_grammar_covers_explicit_and_implicit_targets(self):
         g = parameter_grammar
@@ -3852,7 +3989,7 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 353, "steps": 2036, "tests": 702, "assertions": 98, "calls": 776,
+            "rules": 404, "steps": 2115, "tests": 704, "assertions": 98, "calls": 824,
             "propagate": 416, "normal": 43, "refinements": 121, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
@@ -3920,7 +4057,10 @@ class SourceMap(unittest.TestCase):
 
     def test_interfaces_and_pins(self):
         data = json.loads(self.declarations)
-        self.assertEqual(len(data["interfaces"]), 34)
+        self.assertEqual(len(data["interfaces"]), 35)
+        names = self.interfaces["BoundNames"]
+        self.assertEqual((names.kind, names.receiver, names.inputs, names.result, names.completion),
+                         ("syntax", "Node", (), "List<String>", False))
         for name in parameter_grammar.OPS:
             entry = self.interfaces[name]
             self.assertEqual((entry.kind, entry.receiver, entry.inputs, entry.completion),
@@ -8158,6 +8298,44 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_bound_names_need_binding_order_and_exactly_one_default(self):
+        for left, right in (("properties", "binding_property"), ("elements", "elided"),
+                            ("properties", "rest_property"), ("elements", "rest"), ("series", "end")):
+            with self.subTest(left=left, right=right):
+                self.reject_mutation(bound_model.RULES,
+                                     f"{left}_names ++ {right}_names", f"{right}_names ++ {left}_names",
+                                     "binding_order.hthr")
+        for name in ("hoistable", "class_decl"):
+            with self.subTest(name=name):
+                self.reject_mutation(bound_model.RULES,
+                                     f'Names::append_missing({name}_names, JSString::ascii("*default*"))',
+                                     f'{name}_names ++ [JSString::ascii("*default*")]', "bound_default.hthr")
+        self.reject_mutation(bound_model.OUTPUT, "CommaFormals(x) => series(x)",
+                             "CommaFormals(x) => []", "bound_comma.hthr")
+        self.reject_mutation(bound_model.OUTPUT, "SetParameter(x) => formal(x)",
+                             "SetParameter(x) => []", "bound_arity.hthr")
+
+    def test_a_local_repair_recovers_binding_order(self):
+        rule, = (r for r in read_algorithms(SNAPSHOT) if r.name == "FormalParameterList[1,0].BoundNames")
+        join = rule.steps[2]
+        wrong = join.replace("_names1_ and _names2_", "_names2_ and _names1_")
+        fix = Correction(*rule.key, wrong, join, "Keep the left-to-right binding order.", (3,))
+        changed = read_algorithms(change_step(rule, 3, wrong))
+        for repairs in (CORRECTIONS, (*CORRECTIONS, fix)):
+            model = generate(changed, repairs)
+            self.assertEqual(model[bound_model.OUTPUT], bound_model.OUTPUT.read_text())
+            (self.directory / bound_model.RULES.name).write_text(model[bound_model.RULES])
+            valid = self.check(bound_model.OUTPUT.name)
+            self.assertEqual(valid.returncode, 0, valid.stdout)
+            proof = self.check("binding_order.hthr")
+            self.assertEqual(proof.returncode == 0, fix in repairs, proof.stdout)
+            if fix in repairs:
+                self.assertIn(fix.reason, model[bound_model.RULES])
+            else:
+                self.assertIn("binding_order.hthr:", proof.stdout)
+        with self.assertRaises(ValueError):
+            correct([rule], [fix])
 
     def test_early_error_proofs_require_the_guard_and_its_scope(self):
         for old, new, law in (
