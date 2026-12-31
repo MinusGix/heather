@@ -1,13 +1,15 @@
-"""Recover typed integer expressions from trusted audit results or one fresh compilation."""
+"""Recover typed integer expressions from an existing build, audit or fresh compilation."""
 
 import json
 from pathlib import Path
 
+from audit import output_file, symbols
+from compile_commands import Compilation, arguments, profile
 from frame import proposals
 from k1 import require
 from leaves import definition, offsets
 from matrix import indexed
-from read import Unsupported, invoke, sha256
+from read import Unsupported, invoke, preprocess, sha256
 from scalar_ast import FUNCTION, select
 
 
@@ -76,19 +78,54 @@ def collect(paths, out, selected=None):
     return dict(units=units, builds=builds, skipped=skipped)
 
 
-def direct(path, out, index, driver, flags, selected, skipped):
-    """Check the build's x64 profile, then compile the exact saved expansion."""
-    from audit import symbols
-    from compile_commands import profile
-
-    args = [driver, *flags]
-    macros = invoke([*args, "-x", "c", "-E", "-dM", "-"], b"")
-    target, std = profile(macros)
+def integer_profile(macros):
     sizes = (line.split() for line in macros.splitlines()
              if line.startswith((b"#define __INT_MAX__ ", b"#define __SIZEOF_INT__ ")))
     values = {key: int(n, 0) for _, key, n in sizes}
     require(values == {b"__INT_MAX__": 2 ** 31 - 1, b"__SIZEOF_INT__": 4},
             "expected 32-bit int")
+    return profile(macros)
+
+
+def locate(unit, data, obj, index, out, selected, skipped):
+    """Identify main-file definitions without having to reparse the project's headers."""
+    table = symbols(obj)
+    spans = offsets(unit, data, (FUNCTION,))
+    by_name = {}
+    for (name, _), locs in spans.items():
+        by_name.setdefault(name, []).extend(locs)
+    unit["definitions"] = [dict(function=k, definition=locs[0], symbol=table[k])
+                           for k, locs in by_name.items() if len(locs) == 1 and k in table]
+    if selected and (selected not in table or table[selected]["binding"] != "T"):
+        skipped.append(dict(id=selected, reason="no global text symbol", object=str(obj)))
+    return find(unit, f"Build{index}_", out, skipped, selected, expanded=data)
+
+
+def existing(path, database, entry, index, out, selected, skipped):
+    """Use exactly one configured preprocessing command and its existing output object."""
+    database = database.resolve()
+    original = database.read_bytes()
+    job = Compilation.select(database, path, entry)
+    row = json.loads(original)[job.entry]
+    obj = output_file(row, job).resolve()
+    require(obj.is_file(), f"missing object {obj}, build the project first")
+    macros = invoke(job.probe, b"", job.directory)
+    target, std = integer_profile(macros)
+    unit = dict(entry=job.entry, profile=target, object=str(obj), object_sha256=sha256(obj.read_bytes()))
+    _, data = preprocess(path, target, std, (), unit, job)
+    found = locate(unit, data, obj, index, out, selected, skipped)
+    require(database.read_bytes() == original and sha256(obj.read_bytes()) == unit["object_sha256"]
+            and sha256(path.read_bytes()) == unit["source_sha256"], "build changed while reading it")
+    provenance = dict(path=str(database), sha256=sha256(original), source=unit["source"], command_index=job.entry,
+                      profile=target, std=std, object=str(obj), object_sha256=unit["object_sha256"],
+                      entry=found["entry"] if found else None)
+    return found, provenance
+
+
+def direct(path, out, index, driver, flags, selected, skipped):
+    """Check the build's x64 profile, then compile the exact saved expansion."""
+    args = [driver, *flags]
+    target, std = integer_profile(invoke([*args, "-x", "c", "-E", "-dM", "-"], b""))
     cpp = [*args, "-E", str(path)]
     source = path.read_bytes()
     data = invoke(cpp)
@@ -102,13 +139,52 @@ def direct(path, out, index, driver, flags, selected, skipped):
     build = dict(directory=str(Path.cwd()), arguments=command, version=invoke([driver, "--version"]).decode().splitlines()[0])
     unit = dict(entry=0, source=str(path), source_sha256=sha256(source), build=build, profile=target, std=std,
                 preprocess=cpp, input_sha256=sha256(data), object=str(obj), object_sha256=sha256(obj.read_bytes()))
-    table = symbols(obj)
-    spans = offsets(unit, data, (FUNCTION,))
-    by_name = {}
-    for (name, _), locs in spans.items():
-        by_name.setdefault(name, []).extend(locs)
-    unit["definitions"] = [dict(function=k, definition=locs[0], symbol=table[k])
-                           for k, locs in by_name.items() if len(locs) == 1 and k in table]
-    if selected and selected not in table:
-        skipped.append(dict(id=selected, reason="no text symbol", object=str(obj)))
-    return find(unit, f"Build{index}_", out, skipped, selected, expanded=data)
+    return locate(unit, data, obj, index, out, selected, skipped)
+
+
+def check_builds(record):
+    units = record["units"]
+    sources = record.get("builds", ())
+    for i, b in enumerate(sources):
+        raw = Path(b["path"]).read_bytes()
+        require(sha256(raw) == b["sha256"], "changed inventory or compilation database")
+        if "command_index" not in b:
+            continue  # An inventory can select many source files.
+        j = b["command_index"]
+        rows = json.loads(raw)
+        require(len(units) == len(sources) and 0 <= j < len(rows), "changed compilation selection")
+        u, row = units[i], rows[j]
+        require(u["entry"] == b["entry"] == f"Build{i}_{j}" and j == u["build"]["entry"]
+                and Compilation.source(j, row) == Path(u["source"])
+                and Path(row["directory"]) == Path(u["build"]["directory"])
+                and arguments(row) == u["build"]["arguments"]
+                and all(b[key] == u[key] for key in ("group", "source", "object", "object_sha256", "profile", "std")),
+                "different build command or scalar object")
+
+
+def checked(out, record):
+    """Validate the receipt against the original local files before consuming it."""
+    from k1 import verify_replay
+    from object_tables import coff, elf
+
+    entries = verify_replay(out, "proof", record["proof"])
+    check_builds(record)
+    for u in record["units"]:
+        source = Path(u["source"]).read_bytes()
+        data = Path(u["expansion"]).read_bytes()
+        obj = Path(u["object"]).read_bytes()
+        require(sha256(source) == u["source_sha256"] and sha256(data) == u["input_sha256"]
+                and sha256(obj) == u["object_sha256"], "changed scalar source, expansion or object")
+        abi = "sysv" if u["profile"] == "linux" else "windows"
+        require(abi == u["abi"] and overflow(u["build"]["arguments"]) == u["mode"],
+                "changed scalar ABI or overflow policy")
+        start = (elf if abi == "sysv" else coff)(obj)[2]
+        for i, f in enumerate(u["functions"]):
+            require(f["theorem"] == f"Unit{u['entry']}::Entry{i}::accepted", "different scalar theorem")
+            for key, (a, b) in f["spans"].items():
+                require(0 <= a < b <= len(data) and sha256(data[a:b]) == f["sha256"][key],
+                        "different scalar source interval")
+            at = start + f["machine"]["start"]
+            code = bytes.fromhex("".join(f["machine"]["lines"]))
+            require(at >= start and code and obj[at:at + len(code)] == code, "different scalar instructions")
+    return entries

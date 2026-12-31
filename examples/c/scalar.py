@@ -16,7 +16,16 @@ from check import targets
 from compile_commands import DIALECTS
 from k1 import ROOT, require
 from scalar_proof import prove
-from scalar_select import collect, direct
+from scalar_select import collect, direct, existing
+
+
+def read_builds(opt, record, path, databases, entry, group):
+    for database in databases:
+        index = len(record["builds"])
+        unit, source = existing(path.resolve(), database, entry, index, opt.out, opt.select, record["skipped"])
+        record["builds"].append(dict(source, group=group))
+        if unit:
+            record["units"].append(dict(unit, compiler=str(database), group=group))
 
 
 def compile_source(opt, record, path, wrap, group):
@@ -72,6 +81,11 @@ def run(opt):
     opt.out.mkdir(parents=True)
     if opt.inventory:
         record = collect(opt.inventory, opt.out, opt.select)
+    elif opt.database:
+        record = dict(units=[], builds=[], skipped=[])
+        read_builds(opt, record, opt.source, opt.database, opt.entry, "original")
+        if opt.replace:
+            read_builds(opt, record, opt.replace, opt.replacement_database, opt.replacement_entry, "revision")
     else:
         record = dict(units=[], skipped=[], compilations=[])
         compile_source(opt, record, opt.source, opt.wrap, "original")
@@ -90,7 +104,8 @@ def run(opt):
     print(len(record["skipped"]), "unselected symbols, see", path)
     if opt.list:
         return
-    require(units and all(b["entry"] for b in record.get("compilations", [])),
+    required = record.get("builds", []) if opt.database else record.get("compilations", [])
+    require(units and all(b["entry"] for b in required),
             "a compilation has no scalar definition to prove, see the skipped symbols in the receipt")
     if changes:
         require(pairs and all(any(a is f for a, _ in pairs) for u in units if u["group"] == "original"
@@ -106,41 +121,16 @@ def run(opt):
     print(len(rows) - n, "total and", n, "partial scalar checks,", len(pairs), "replacement directions")
 
 
-def checked(out, record):
-    """Validate the receipt against the original local files before consuming it."""
-    from k1 import verify_replay
-    from object_tables import coff, elf
-    from read import sha256
-    from scalar_select import overflow
-
-    entries = verify_replay(out, "proof", record["proof"])
-    for b in record.get("builds", ()):
-        require(sha256(Path(b["path"]).read_bytes()) == b["sha256"], "changed inventory")
-    for u in record["units"]:
-        source = Path(u["source"]).read_bytes()
-        data = Path(u["expansion"]).read_bytes()
-        obj = Path(u["object"]).read_bytes()
-        require(sha256(source) == u["source_sha256"] and sha256(data) == u["input_sha256"]
-                and sha256(obj) == u["object_sha256"], "changed scalar source, expansion or object")
-        abi = "sysv" if u["profile"] == "linux" else "windows"
-        require(abi == u["abi"] and overflow(u["build"]["arguments"]) == u["mode"],
-                "changed scalar ABI or overflow policy")
-        start = (elf if abi == "sysv" else coff)(obj)[2]
-        for i, f in enumerate(u["functions"]):
-            require(f["theorem"] == f"Unit{u['entry']}::Entry{i}::accepted", "different scalar theorem")
-            for key, (a, b) in f["spans"].items():
-                require(0 <= a < b <= len(data) and sha256(data[a:b]) == f["sha256"][key],
-                        "different scalar source interval")
-            at = start + f["machine"]["start"]
-            code = bytes.fromhex("".join(f["machine"]["lines"]))
-            require(at >= start and code and obj[at:at + len(code)] == code, "different scalar instructions")
-    return entries
-
-
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("source", type=Path, nargs="?", help="trusted C file")
     cli.add_argument("--inventory", type=Path, action="append", help="trusted audit inventory, repeat for comparisons")
+    cli.add_argument("--database", type=Path, action="append",
+                     help="select the source and existing object from compile_commands.json, repeat to compare")
+    cli.add_argument("--entry", type=int, help="zero-based index to disambiguate one --database")
+    cli.add_argument("--replacement-database", type=Path, action="append",
+                     help="use existing objects for --replace with --database, repeat to compare")
+    cli.add_argument("--replacement-entry", type=int, help="index in a single --replacement-database")
     cli.add_argument("--select", help="select a single global definition by name")
     cli.add_argument("--out", required=True, type=Path, help="new directory for inputs, proof and receipt")
     cli.add_argument("--list", action="store_true", help="inspect candidates without proving them")
@@ -159,6 +149,15 @@ def main():
         cli.error("choose one source file or one or more --inventory paths")
     if opt.inventory and any([opt.windows, opt.std, opt.opt, opt.wrap, opt.replace, opt.include, opt.define]):
         cli.error("inventories use their original build settings")
+    if opt.database and (not opt.source or any([opt.windows, opt.std, opt.opt, opt.wrap, opt.replacement_wrap,
+                                               opt.include, opt.define])):
+        cli.error("--database requires a source and uses its original build settings")
+    if bool(opt.database and opt.replace) != bool(opt.replacement_database):
+        cli.error("with compilation databases supply --database, --replace and --replacement-database together")
+    if opt.entry is not None and len(opt.database or []) != 1:
+        cli.error("--entry requires exactly one --database")
+    if opt.replacement_entry is not None and len(opt.replacement_database or []) != 1:
+        cli.error("--replacement-entry requires exactly one --replacement-database")
     if opt.replacement_wrap and not opt.replace:
         cli.error("--replacement-wrap requires --replace")
     opt.std = opt.std or "c17"

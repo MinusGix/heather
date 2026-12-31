@@ -224,7 +224,7 @@ class Supplements:
             self.bodies[key] = unit, machine["start"], body
 
     def read_scalars(self, path):
-        from scalar import checked
+        from scalar_select import checked
 
         report = json.loads(path.read_bytes())
         entries = checked(path.parent, report)

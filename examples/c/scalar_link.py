@@ -11,7 +11,7 @@ from check import literal
 from k1 import ROOT, check, heather, require
 from linked_image import Image
 from read import invoke, sha256
-from scalar import checked
+from scalar_select import checked
 
 
 def call_sites(image, caller):
