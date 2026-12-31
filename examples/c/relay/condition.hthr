@@ -1,0 +1,62 @@
+// A checked TEST EAX,EAX and conditional transfer. The target may
+// leave the symbol, as with a compiler's split cold section.
+export import self::forward;
+export import self::enter;
+export import examples::c::object::walk;
+import examples::c::tactic::test;
+import std::core::bool;
+import std::data::list::list;
+import x86::Syntax::General;
+import x86::State::Regs;
+import x86::Thread::Asm;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Forward {
+    fn test → AsmLine { asm([0x85, 0xc0], Asm::test(Size::b32, Gpr::rax, Gpr::rax)) }
+
+    struct Test {
+        at: ℕ,
+        branch: List<Byte>,
+        disp: ℕ,
+    }
+
+    namespace Test(t: Test) {
+        fn sequence(rest: Code) → Code {
+            [test,
+                AsmLine::mk(t.branch, Asm::jcc(Cond::notEqual, bv(t.disp, 64))), ..rest]
+        }
+
+        fn next → ℕ { t.at + 2 + t.branch.length() }
+
+        fn fail → ℕ { Path::target(t.next(), bv(t.disp, 64)) }
+
+        fn Choice(base: Linear, w, z: View) → Sort {
+            (value(w) = 0 ∧ Relay::Reached(w.at(base + bv(t.next(), 64)), z))
+                ∨ (value(w) ≠ 0 ∧ Relay::Reached(w.at(base + bv(t.fail(), 64)), z))
+        }
+
+        theorem run(
+            { own: Rights }, { base: Linear }, { lines: Code },
+            pg: Program(own, base, lines),
+            { rest: Code },
+            instructions: lines.from(t.at) = t.sequence(rest),
+            w: View,
+            here: w.rip = base + bv(t.at, 64),
+            land: (base + bv(t.fail(), 64)).to_nat() < 2^47,
+        ): Eventually(own, t.Choice(base, w), w) {
+            Program::walk(own := own, base := base, lines := lines, pg, 2, t.at, w, here, instructions, t.Choice(base, w),
+                λ us => (
+                    λ taken => Reloc::jump(own, base + bv(t.fail(), 64), lines.from(t.fail()), land,
+                        t.Choice(base, w, test.after(w, us(0)).view.at(base + bv(t.fail(), 64))),
+                        Inr(⟨c_nonzero(x := value(w), Bool::not_true_split(taken)),
+                            Relay::Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl())⟩)),
+                    λ skip => Inl(⟨c_zero(x := value(w), Bool::not_false_split(skip)),
+                        Relay::Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl())⟩),
+                ))
+        }
+    }
+}

@@ -1,0 +1,127 @@
+// Reserve one stack word either with SUB or by saving a volatile
+// register. Only the latter actually touches that word. On return
+// POP may destroy EAX, so read the status before that instruction.
+export import self::condition;
+import std::data::list::list;
+import std::data::bitvec::ring;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+import x86::Thread::Asm;
+import x86::Thread::Calls;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Forward {
+    inductive Reserve {
+        adjust,
+        push,
+    }
+
+    fn local(v: View) → Linear { Returning::down(v.gpr.rsp) }
+
+    theorem restore(v: View): local(v) + bv(8, 64) = v.gpr.rsp {
+        rw(local, Returning::down, BitVec::add_assoc, BitVec::neg_add, BitVec::add_zero);
+        Refl()
+    }
+
+    struct Unwind(v, w: View) {
+        sp: w.gpr.rsp = local(v),
+        saved: w.saved() = v.saved(),
+        kept: w.kept = v.kept,
+        up: w.flags.df = false,
+        slot: w.mem.word(64, 8, v.gpr.rsp) = v.returnTo(),
+    }
+
+    struct Clean(v, w, z: View) {
+        returned: HasReturned(v, z),
+        memory: z.mem = w.mem,
+    }
+
+    namespace Reserve(k: Reserve) {
+        fn start → AsmLine {
+            match k {
+                adjust => asm([0x48, 0x83, 0xec, 8], Asm::aluImm(AluOp::sub, Size::b64, Gpr::rsp, 8)),
+                push =>
+                    asm([0x50], Instr::stack(StackInstr::push(Size16Up::b64, RegMemImm::reg(Reg::low(Size::b64, Gpr::rax))))),
+            }
+        }
+
+        fn end → AsmLine {
+            match k {
+                adjust => asm([0x48, 0x83, 0xc4, 8], Asm::aluImm(AluOp::add, Size::b64, Gpr::rsp, 8)),
+                push =>
+                    asm([0x58], Instr::stack(StackInstr::pop(Size16Up::b64, RegMem::reg(Reg::low(Size::b64, Gpr::rax))))),
+            }
+        }
+
+        fn memory(v: View) → Bytewise {
+            match k {
+                adjust => v.mem,
+                push => v.mem.write(8, local(v), v.gpr.rax),
+            }
+        }
+
+        fn prepared(v: View) → View {
+            v with { gpr = v.gpr with { rsp = local(v) }, mem = k.memory(v), rip = v.rip + bv(k.start().size(), 64) }
+        }
+
+        fn Space(own: Rights, v: View) → Sort {
+            match k {
+                adjust => Unit,
+                push => own.Writes(Range::mk(local(v), 8)),
+            }
+        }
+
+        theorem begin(
+            { own: Rights }, { v: View }, { lines: Code },
+            pg: Program(own, v.rip, lines),
+            { rest: Code },
+            first: lines.from(0) = [k.start(), ..rest],
+            space: k.Space(own, v),
+        ): Eventually(own, Relay::Reached(k.prepared(v)), v) {
+            Program::walk(own := own, base := v.rip, lines := lines, pg, 1, 0, v, Linear::plus_zero(v.rip).symm,
+                first, Relay::Reached(k.prepared(v)), λ us => match k {
+                    adjust =>
+                        Relay::Reached::mk(Refl(), cong_fn(λ (x: Linear) => v.gpr with { rsp = x }, BitVec::sub_eq_add_neg(v.gpr.rsp, bv(8, 64))), Refl(), Refl(), Refl(), Refl()),
+                    push =>
+                        (Rights::writing(local(v), 8, space), Relay::Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl())),
+                })
+        }
+
+        fn finish(rest: Code) → Code { [k.end(), asm([0xc3], Asm::ret), ..rest] }
+
+        theorem return_to(
+            { own: Rights }, { v: View }, { lines: Code },
+            pg: Program(own, v.rip, lines),
+            { at: ℕ }, { rest: Code },
+            code: lines.from(at) = k.finish(rest),
+            call: Called(own, v),
+            space: k.Space(own, v),
+            w: View,
+            here: w.rip = v.rip + bv(at, 64),
+            unwind: Unwind(v, w),
+        ): Eventually(own, Clean(v, w), w) {
+            let sp := w.gpr.rsp + bv(8, 64);
+            have back: sp = v.gpr.rsp := { rw(unwind.sp); restore(v) };
+            have read: own.Reads(Range::mk(sp, 8)) := { rw(back); call.readable };
+            have word: w.mem.word(64, 8, sp) = v.returnTo() := { rw(back); unwind.slot };
+            have land: w.mem.word(64, 8, sp).to_nat() < 2^47 := { rw(word); call.lands };
+            have stack: sp + bv(8, 64) = v.gpr.rsp + bv(8, 64) := cong_fn(λ (x: Linear) => x + bv(8, 64), back);
+            have top := Rights::reading(own := own, sp, 8, read);
+            Program::walk(own := own, base := v.rip, lines := lines, pg, 2, at, w, here, code, Clean(v, w), λ us => match k {
+                adjust =>
+                    (top, (land, Clean::mk(HasReturned::mk(word, stack, unwind.saved, unwind.kept, unwind.up), Refl()))),
+                push => {
+                    have can: own.Reads(Range::mk(w.gpr.rsp, 8)) := { rw(unwind.sp); λ a h => Inr(space(a, h)) };
+                    (Rights::reading(w.gpr.rsp, 8, can), (top, (land, Clean::mk(HasReturned::mk(word, stack, unwind.saved, unwind.kept, unwind.up), Refl()))))
+                },
+            })
+        }
+    }
+}

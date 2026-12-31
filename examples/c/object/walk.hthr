@@ -1,0 +1,32 @@
+// Use a bounded number of instructions from a checked program. This
+// does not require a concrete length for the surrounding symbol. The
+// proof obligation is universal in every unspecified machine choice.
+export import self::call_step;
+import std::data::list::list;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Placed;
+import x86::Thread::Program;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+theorem Program::walk(
+    { own: Rights }, { base: Linear }, { lines: Code },
+    p: Program(own, base, lines),
+    n, k: ℕ, v: View,
+    here: v.rip = base + bv(k, 64),
+    { rest: Code },
+    at: lines.from(k) = rest,
+    Q: View → Sort,
+    h: (us: ℕ → Undefined) → Path::Leads(own, lines, [], base, Q, n, us, k, rest, v),
+): Eventually(own, Q, v) {
+    have whole: Code::Set(own, base, 0, lines) :=
+        Code::Set::mk(p.right, { rw(Linear::plus_zero); p.placed });
+    have tail: Code::Set(own, base, k, rest) := {
+        rw(-at);
+        Code::Set::mk(Code::right_from(own.features, lines, k, p.right),
+            Code::placed_from(own, base, lines, k, p.placed))
+    };
+    Path::leads(own, p.sound, base, lines, whole, [], Q, n, k, rest, v, here, tail, h)
+}
