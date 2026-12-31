@@ -4,7 +4,7 @@
 export import self::prologue;
 import std::data::bitvec::resize;
 import std::data::bitvec::ring;
-import std::tactic::bv_decide;
+import std::data::bitvec::nat;
 import x86::Thread::Pieces;
 import x86::Thread::View::{ View };
 
@@ -56,11 +56,18 @@ namespace C::Object::Work {
         aligned: (v: View) → bv(b.depth(v), 64).resize(4) = bv(0, 4),
     }
 
-    theorem low_add(x, y: Linear): (x + y).resize(4) = x.resize(4) + y.resize(4) { by bv_decide }
+    theorem low_add(n, m: ℕ, fits: n <= m, x, y: BitVec(m)): (x + y).resize(n) = x.resize(n) + y.resize(n) {
+        have rep: x + y = BitVec::of_nat(x.to_nat() + y.to_nat(), n := m) := {
+            rw(BitVec::of_nat_add, BitVec::of_nat_to_nat(x), BitVec::of_nat_to_nat(y));
+            Refl()
+        };
+        rw(rep, BitVec::of_nat_narrowed(n, m, fits, x.to_nat() + y.to_nat()));
+        BitVec::of_nat_add(n, x.to_nat(), y.to_nat())
+    }
 
     theorem Frame::alignment({ b: Prologue }, ok: Frame(b), v: View): b.after(v).sp.resize(4) = v.gpr.rsp.resize(4) {
         have d := cong_fn(λ (x: Linear) => x.resize(4), b.distance(v));
-        rw(low_add, ok.aligned(v), BitVec::add_zero) in d;
+        rw(low_add(4, 64, le_of_leb(Refl()), b.after(v).sp, bv(b.depth(v), 64)), ok.aligned(v), BitVec::add_zero) in d;
         d
     }
 }

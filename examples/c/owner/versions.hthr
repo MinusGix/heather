@@ -1,0 +1,73 @@
+// Two independent links can load code and live objects at different
+// addresses. Under the registration invariant each arrives with its
+// own representation of the very same C mutex.
+export import self::linked;
+import std::core::option;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work {
+    struct Versions(x: Source::Owner::Slices, s: Source::Owner::Site, values: List<ℕ>,
+        l: Source::Owner::Layout, old, new: Callback) {
+        edit: Source::Owner::Edit(x, s, values, l),
+        original: Linked(x.input(x.original), s, l, old),
+        replacement: Linked(x.input(x.replacement), s, l, new),
+        abi: old.frame.abi = new.frame.abi,
+    }
+
+    namespace Versions(
+        { x: Source::Owner::Slices }, { s: Source::Owner::Site }, { values: List<ℕ> },
+        { l: Source::Owner::Layout }, { old, new: Callback }, p: Versions(x, s, values, l, old, new),
+    ) {
+        theorem both(
+            { t: Store::Subobject::Runtime }, { a, h: Store::Address }, { mem: Store::Pointers::Heap },
+            init: Store::Subobject::Registration(t, s, l, a, h, mem),
+            { f, g: Transfer::Layout(t.objects.space) }, { left, right: Rights }, { i, j: Linear }, { v, w: View },
+            first: Given(old, l, t.objects, h, mem, f, left, i, v),
+            second: Given(new, l, t.objects, h, mem, g, right, j, w),
+        ):
+            Store::Subobject::Entry(x, s, l, t, a, h, mem)
+                ∧ Eventually(left, Lock(old, i, f.at(Store::offset(a, l.path.target)), v), v)
+                ∧ Eventually(right, Lock(new, j, g.at(Store::offset(a, l.path.target)), w), w)
+        {
+            let q := Store::Subobject::enter(p.edit, init);
+            ⟨q, p.original.reaches(q.enclosing, first),
+                p.replacement.reaches(q.new(Store::Subobject::Range::mk(h, l.path.width)), second)⟩
+        }
+
+        // When both source operations are defined, equality of the
+        // actual argument registers in a common data layout has the
+        // exact same criterion as equality at the source level.
+        theorem exact(
+            { w: Store::Subobject::Objects }, { r: Store::Subobject::Range }, { h: Store::Address },
+            { mem: Store::Pointers::Heap }, { a, b: Store::Address },
+            one: Source::Owner::Calls(x.input(x.original), s, l, w, r, h, mem, a),
+            two: Source::Owner::Calls(x.input(x.replacement), s, l, w, r, h, mem, b),
+            { map: Transfer::Layout(w.space) }, { i, j: Linear }, { v, y, u, z: View },
+            left: Lock(old, i, map.at(a), v, u),
+            right: Lock(new, j, map.at(b), y, z),
+        ): first(old.route.body.abi, u) = first(new.route.body.abi, z)
+            ↔ Store::Pointers::Holds(mem, Store::offset(h, l.path.back),
+                Some(Source::Owner::as_read(p.edit.first, l, w, r, h, mem, a).mp(one).owner))
+        {
+            let sub := Source::Owner::as_read(p.edit.first, l, w, r, h, mem, a).mp(one);
+            let load := Source::Owner::as_read(p.edit.last, l, w, r, h, mem, b).mp(two);
+            have live: (q: Store::Address) → Store::Region(w.space, q, l.path.length, false) → Transfer::Live(w.space, q) :=
+                λ q e => {
+                    have fits := e.fits;
+                    have size := p.edit.checked.fits.present;
+                    ⟨e.block, e.live, by omega⟩
+                };
+            rw(left.mutex, right.mutex);
+            ⟨
+                λ same => {
+                    have equal := map.distinct(a, b, live(a, sub.inside), live(b, load.inside), same);
+                    have other: Source::Owner::Calls(x.input(x.replacement), s, l, w, r, h, mem, a) :=
+                        { rw(equal); two };
+                    p.edit.exact(w, r, h, mem, a, one).mp(other)
+                },
+                λ held => cong_fn(map.at, sub.replace(mem).mpr(held).unique(load)),
+            ⟩
+        }
+    }
+}
