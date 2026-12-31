@@ -39,6 +39,8 @@ def updates(root, platform, source, out, sysroot=(), controls=()):
     if platform == "linux":
         run("scalar.py", "--inventory", inventories[0], "--inventory", inventories[1], "--out", dest / "scalar")
         run("scalar_clients.py", dest / "scalar", "--libuv", source, "--out", dest / "integer_calls")
+    if platform == "windows":
+        run("dispatch.py", source, root, *sysroot, "--out", dest / "dispatch", *controls)
 
 
 def report(roots, source, out, dest, show):
@@ -50,10 +52,14 @@ def report(roots, source, out, dest, show):
         options += ["--updates", d / "updates/receipt.json", "--due", d / "due/due.json"]
         if platform == "linux":
             options += ["--scalars", d / "scalar/receipt.json"]
+        if platform == "windows":
+            options += ["--dispatch", d / "dispatch/dispatch.json"]
         for cc in ("gcc", "clang"):
             options += ["--flags", d / cc / "receipt.json"]
     if show:
         options.append("--show-code")
+    if len(roots) == 2:
+        options += ["--error-profiles", out / "error_profiles/profiles.json"]
     run("report.py", *options)
 
 
@@ -87,6 +93,8 @@ def main():
                 flags = ["--sysroot", opt.sysroot] if platform == "windows" else []
                 collect(root, platform, opt.libuv, opt.out, flags, controls)
             if len(roots) == 2:
+                run("error_profiles.py", opt.out / "linux", opt.out / "windows",
+                    "--out", opt.out / "error_profiles")
                 run("flag_clients.py", opt.libuv, "--sysroot", opt.sysroot,
                     "--linux", opt.out / "linux/gcc", opt.out / "linux/clang",
                     "--windows", opt.out / "windows/gcc", opt.out / "windows/clang",

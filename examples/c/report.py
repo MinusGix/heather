@@ -92,19 +92,24 @@ def rows(root, gcc, clang, extra=None):
             raise ValueError(f"different source revisions for {path}")
         for name in sorted(one.keys() | two.keys()):
             f, g = one.get(name), two.get(name)
-            match = matrix.classify(f["symbol"], g["symbol"]) if f and g else "absent"
+            symbols = {s: fn["symbol"] for s, fn in (("gcc", f), ("clang", g)) if fn}
             row = {"target": target, "source": str(Path(path).relative_to(root)), "function": name,
-                   "comparison": match, "gcc": describe(a, f), "clang": describe(b, g)}
+                   "gcc": describe(a, f), "clang": describe(b, g)}
             if extra:
                 for unit, fn, side in ((a, f, "gcc"), (b, g, "clang")):
                     if fn:
                         extra.attach(unit, fn, row[side])
+                        if row[side].get("basis") == "checked REL32 span":
+                            # Clang can omit .pdata even for a large function with tables.
+                            raw = bytes.fromhex(row[side]["code"])
+                            symbols[side] = dict(fn["symbol"], size=len(raw), raw_sha256=sha256(raw))
                         if extra.show and ("theorem" in row[side] or "frame" in row[side]):
                             show_code(unit, fn, row[side])
+            row["comparison"] = matrix.classify(symbols["gcc"], symbols["clang"]) if f and g else "absent"
             yield row
 
 
-def write(out, title, cases):
+def write(out, title, cases, errors=None):
     out.mkdir(parents=True)
     headings = ["target", "source", "function", "comparison"]
     keys = ["status", "range", "basis", "code", "theorem"]
@@ -117,7 +122,7 @@ def write(out, title, cases):
         for row in cases:
             writer.writerow([row[k] for k in headings] +
                             [row[side].get(k) for side in ("gcc", "clang") for k in keys])
-    data = json.dumps({"title": title, "rows": cases}, ensure_ascii=True, separators=(",", ":"))
+    data = json.dumps({"title": title, "rows": cases, "errors": errors}, ensure_ascii=True, separators=(",", ":"))
     template = Path(__file__).with_suffix(".html").read_text()
     (out / "index.html").write_text(template.replace("<!--INVENTORY-->", data.replace("<", "\\u003c")))
     for platform in sorted({c["target"] for c in cases}):
@@ -143,17 +148,24 @@ def main():
     cli.add_argument("--updates", type=Path, action="append", default=[], help="updates.py receipt for these frames")
     cli.add_argument("--due", type=Path, action="append", default=[], help="due.py receipt for these objects")
     cli.add_argument("--scalars", type=Path, action="append", default=[], help="scalar.py receipt for total functions")
+    cli.add_argument("--dispatch", type=Path, action="append", default=[], help="dispatch.py receipt for Windows")
+    cli.add_argument("--error-profiles", type=Path, help="error_profiles.py comparison of Linux and Windows calls")
     cli.add_argument("--show-code", action="store_true",
                      help="include checked C definitions and objdump readings in the offline page")
     cli.add_argument("--out", type=Path, required=True, help="new directory for functions.csv and index.html")
     opt = cli.parse_args()
     try:
-        extra = Supplements(opt.frames, opt.flags, opt.aggregate, opt.show_code, opt.updates, opt.due, opt.scalars)
+        extra = Supplements(opt.frames, opt.flags, opt.aggregate, opt.show_code, opt.updates, opt.due, opt.scalars,
+                            opt.dispatch)
         cases = [row for pair in opt.pair for row in rows(opt.source_root.resolve(), *pair, extra)]
         extra.complete()
         if not cases or len({(c["target"], c["source"], c["function"]) for c in cases}) != len(cases):
             raise ValueError("expected nonempty, unique target, path and function combinations")
-        write(opt.out, opt.title, cases)
+        errors = None
+        if opt.error_profiles:
+            from error_report import examples
+            errors = examples(opt.error_profiles, opt.scalars, opt.dispatch)
+        write(opt.out, opt.title, cases, errors)
     except (OSError, RuntimeError, KeyError, TypeError, ValueError) as exc:
         cli.error(str(exc))
 

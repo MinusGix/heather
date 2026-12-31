@@ -5,6 +5,7 @@ and the saved artifacts. The index itself is outside the kernel.
 """
 
 import json
+import re
 from functools import lru_cache
 from pathlib import Path
 
@@ -25,7 +26,11 @@ def definition(expanded, span, digest):
     first, last = span
     data = expanded[first:last]
     require(0 <= first < last <= len(expanded) and sha256(data) == digest, "changed C definition")
-    return data.decode("utf-8")
+    # Keep line markers in the proof. Hide local paths in the display
+    # and rejoin tokens that the preprocessor put on separate lines.
+    text = data.decode("utf-8")
+    text = re.sub(r'(?m)^# [0-9]+ "[^"\n]*"[^\n]*\n(?=\})', "", text)
+    return re.sub(r'[ \t]*\n# [0-9]+ "[^"\n]*"[^\n]*\n[ \t]*', " ", text)
 
 
 @lru_cache(maxsize=4)
@@ -73,7 +78,7 @@ def flag_result(f):
 
 
 class Supplements:
-    def __init__(self, frames, flags, aggregates, show=False, updates=(), timers=(), scalars=()):
+    def __init__(self, frames, flags, aggregates, show=False, updates=(), timers=(), scalars=(), dispatch=()):
         self.show = show
         self.reports = set()
         self.frames = {}
@@ -90,6 +95,8 @@ class Supplements:
             self.read_timers(path)
         for path in scalars:
             self.read_scalars(path)
+        for path in dispatch:
+            self.read_dispatch(path)
 
     def read_frames(self, path):
         data = path.read_bytes()
@@ -242,6 +249,45 @@ class Supplements:
                                                    for k, span in f["spans"].items())
                 self.bodies[key] = unit, machine["start"], body
 
+    def read_dispatch(self, path):
+        from dispatch import checked
+        from object_tables import coff
+
+        report = json.loads(path.read_bytes())
+        entries = checked(path.parent, report)
+        for i, unit in enumerate(report["builds"]):
+            label = unit["label"]
+            client = report["clients"][i]
+            link = client["images"][i]
+            require(client["name"] == label.lower() and label == link["label"], "different Windows pair")
+            obj = Path(unit["object"]).resolve()
+            raw = obj.read_bytes()
+            section = coff(raw)[2]
+            expanded = Path(unit["expansion"]).read_bytes()
+            switch = unit["switch"]
+            for field, start in zip(("main", "caller"), unit["starts"], strict=True):
+                f = link["image"][field]
+                key = obj, f["name"]
+                require(key not in self.bodies and key not in self.frames, f"duplicate switch result for {key}")
+                linked = bytes.fromhex(f["code"])
+                pos = section + start
+                data = raw[pos:pos+len(linked)]
+                require(len(data) == len(linked), "incomplete COFF body")
+                if field == "main":
+                    amount = len(switch["entries"])
+                    status = "Windows error switch"
+                    op = f"Preserves nonpositive inputs. Uses {amount} cases, default {switch['default']}"
+                    op += f". Checks {link['link']['rows']} relocated table words"
+                else:
+                    status = "override and tail call"
+                    op = "Returns " + ", ".join(f"{v} for {k}" for k, v in switch["overrides"])
+                    op += ". Otherwise forwards to uv_translate_sys_error"
+                body = dict(status=status, operation=op, entries=entries[client["name"]], code=data.hex(" "),
+                            linked=linked.hex(" "), theorem=f"C::Object::Dispatch::{label}::Input::checked")
+                if self.show:
+                    body["definition"] = definition(expanded, switch["spans"][field], switch["sha256"][field])
+                self.bodies[key] = unit, start, body
+
     def attach(self, unit, fn, cell):
         """Consume each claim once. Never upgrade a frame to a result theorem."""
         key = Path(unit["object"]).resolve(), fn["function"]
@@ -274,6 +320,13 @@ class Supplements:
             for field in ("object_sha256", "input_sha256", "std", "preprocess"):
                 require(extra[field] == unit[field], f"{field} differs for {key}")
             require(offset == sym["offset"], f"symbol offset differs for {key}")
+            if "linked" in body:
+                raw = bytes.fromhex(body["code"])
+                if "raw_sha256" in sym:
+                    require(sha256(raw) == sym["raw_sha256"] and len(raw) == sym["size"],
+                            f"unwind and decoded spans differ for {key}")
+                else:
+                    body.update(range=str(len(raw)), basis="checked REL32 span")
             cell.pop("reason", None)
             cell.update(body)
 

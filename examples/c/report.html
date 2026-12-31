@@ -43,8 +43,24 @@ pre { font-size:.87rem; margin:.3rem 0 .6rem; white-space:pre-wrap; overflow-wra
 details { margin-top:1rem; padding:1rem; border-left:3px solid #81a79f; background:#eef4f2 }
 summary { font-weight:560 }
 details p { margin:.65rem 0 0 }
+#errors { border-color:#357a8a; margin-top:1.2rem }
+#errors summary { color:#174b5f }
+#errors label { max-width:14rem }
+#errors input { width:100%; font:1rem ui-monospace,monospace }
+#errors button { font-size:.92rem; padding:.4rem .6rem }
+#errors button[aria-pressed=true] { background:#1d404b; color:white; border-color:#1d404b }
+.samples { display:flex; flex-wrap:wrap; gap:.5rem; align-items:end; margin:1rem 0 }
+.answers { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr)); gap:.8rem; margin:1rem 0 }
+.answers span { font-size:.9rem; color:#455f68 }
+.answers strong { display:block; font:600 1.15rem/1.55 ui-monospace,monospace; overflow-wrap:anywhere }
+#paths p { margin:.25rem 0; max-width:100% }
+#paths b { display:inline-block; min-width:4rem; color:#174b5f }
+#paths small { display:block; margin-top:.75rem }
+.detail details { margin-top:.75rem; padding:.6rem .75rem; border:0 }
+.detail details code { padding:.25rem 0 }
+@media(pointer:coarse) { button,input,select { min-height:44px } }
 @media(max-width:980px) { form { grid-template-columns:1fr 1fr } label:first-child { grid-column:span 2 } }
-@media(max-width:860px) {
+@media(max-width:920px) {
   body { padding:1.25rem .75rem }
   nav button { padding:.32rem .55rem }
   .detail { grid-template-columns:1fr }
@@ -70,11 +86,34 @@ details p { margin:.65rem 0 0 }
 <details>
 <summary>What counts as a proof?</summary>
 <p id="frame-info" hidden>A body proof relates C to a machine result. A separate frame proof checks termination, return, preserved registers and memory access under its own assumptions. It leaves the return value open. Expand a row to compare the accesses. Only proofs for the same object and symbol are paired.</p>
-<p id="code-info" hidden>The selected C comes from each compiler's expanded input. Assembly text comes from objdump. The machine proof uses its own decoder on the actual bytes. An unlinked instruction can still need a relocation.</p>
-<p>Each checked body has a Heather certificate under its own source, ABI, memory and loading assumptions. The recorded arena replay completed with zero axioms. Layout probes, preprocessing and selection of source intervals remain external. String results also use the observed linked image.</p>
+<p id="code-info" hidden>The selected C comes from each compiler's expanded input. The display hides preprocessor line markers. Assembly text comes from objdump. The machine proof uses its own decoder on the actual bytes. An unlinked instruction can still need a relocation.</p>
+<p>Each checked body has a Heather certificate under its own source, ABI, memory and loading assumptions. The recorded arena replay completed with zero axioms. Layout probes, preprocessing and selection of source intervals remain external. String and switch results also use the observed linked image.</p>
 <p>Equal bytes alone prove nothing about the two calls. Relocations can change their meaning. Different bytes can implement the same source behavior. Proofs on both sides do not by themselves prove the two source inputs identical.</p>
-<p>Sizes are in bytes. ELF uses the function symbol. On Windows a range comes from the unwind table, a checked leaf, or both. A range can cover part of a function. “No range” means a symbol exists but an extent is missing. “No symbol” means no text symbol with that name. Inlining, removal and renaming can all cause this.</p>
+<p>Sizes are in bytes. ELF uses the function symbol. On Windows a range comes from the unwind table, a checked leaf or instructions matched through REL32 relocations. A range can cover part of a function. “No range” means a symbol exists but an extent is missing. “No symbol” means no text symbol with that name. Inlining, removal and renaming can all cause this.</p>
 <p>Expand a function for the certificate or the first obstacle in this reader. “GCC declaration only” means the inventory used the compiler’s declaration listing. An unproved function has no correctness verdict.</p>
+</details>
+<details id="errors" hidden>
+<summary>Try the same error number on Linux and Windows</summary>
+<p>Both compilers implement each target's C. The general calls agree across targets exactly for nonpositive inputs and 4094. On Windows the write call overrides two cases. A number can have different meanings on different operating systems.</p>
+<div class="samples">
+<label>Signed 32-bit input<input type="number" step="1" min="-2147483648" max="2147483647" value="109" id="word" required></label>
+<button type="button">109</button><button type="button">232</button><button type="button">1101</button>
+<button type="button">4094</button><button type="button">10013</button><button type="button">−2147483648</button>
+</div>
+<p id="invalid" role="alert" hidden>Enter an integer between −2147483648 and 2147483647.</p>
+<div id="result" aria-live="polite">
+<div class="answers">
+<div><span>Linux · general</span><strong id="unix"></strong></div>
+<div><span>Windows · general</span><strong id="win"></strong></div>
+<div><span>Windows · write</span><strong id="write"></strong></div>
+</div>
+<div id="paths">
+<p><b>GCC</b> <span id="gcc-path"></span></p>
+<p><b>Clang</b> <span id="clang-path"></span></p>
+<small id="audit"></small>
+</div>
+</div>
+<button id="see" type="button">Show the error functions</button>
 </details>
 <form id="filter">
 <label>Function or file<input type="search" id="query" placeholder="Try uv_fs_get_system_error" autocomplete="off"></label>
@@ -111,6 +150,55 @@ const modes = new Set(rows.map(row => row.comparison));
 for (const t of targets) $("target").add(new Option(t,t));
 for (const [k,v] of Object.entries(labels)) if (modes.has(k)) $("match").add(new Option(v,k));
 document.title = $("title").textContent = data.title;
+if (data.errors) {
+  const e=data.errors;
+  const word=$("word");
+  const samples=document.querySelectorAll(".samples button");
+  const number=b => Number(b.textContent.replace("−","-"));
+  function explain(compiler,x) {
+    if (x<=0) return "Returns the original input before any table lookup.";
+    const w=e.paths[compiler].find(r => x>=r.lo && x<r.lo+r.count);
+    if (!w) return "Direct comparisons select "+(Object.hasOwn(e.cases,x) ? "a case." : "the default.");
+    const i=x-w.lo;
+    if (w.mask!==undefined) {
+      const set=((1 << i) & w.mask)!==0;
+      return "Shifts 1 left by "+i+". Bit "+i+" in 0x"+w.mask.toString(16)+" is "+
+        (set ? "set." : "clear, so later tests decide.");
+    }
+    const target=w.table+w.slots[i];
+    return "Table for "+w.lo+"–"+(w.lo+w.count-1)+", slot "+i+
+      ". Signed displacement "+w.slots[i]+" reaches +0x"+target.toString(16)+
+      (w.preset.includes(i) ? " and returns the value already in EAX." : " and loads a constant into EAX.");
+  }
+  const describe=y => y+(e.names[y] ? " · "+e.names[y] : "");
+  function translate() {
+    const x=word.valueAsNumber;
+    for (const b of samples) b.setAttribute("aria-pressed",String(x===number(b)));
+    const ok=word.validity.valid && Number.isInteger(x);
+    $("invalid").hidden=ok;
+    $("result").hidden=!ok;
+    if (!ok) return;
+    const y=x<=0 ? x : e.cases[x] ?? e.other;
+    $("unix").textContent=String(x<=0 ? x : -x);
+    $("win").textContent=describe(y);
+    $("write").textContent=describe(e.write[x] ?? y);
+    for (const k of ["gcc","clang"]) $(k+"-path").textContent=explain(k,x);
+  }
+  $("audit").textContent="The paths above use the linked Windows tables, with zero-based slots and offsets from the start of uv_translate_sys_error. Heather checked "+
+     e.pairs+" Linux–Windows call pairs. The display calculates examples from the saved cases.";
+  $("errors").hidden=false;
+  $("errors").open=location.hash==="#errors";
+  for (const b of samples) b.onclick=()=>{word.value=number(b);translate()};
+  word.oninput=translate;
+  $("see").onclick=()=>{
+    $("query").value="uv_translate";
+    for (const field of ["target","proof","match"]) $(field).value="";
+    update();
+    $("query").focus();
+    $("filter").scrollIntoView({block:"start"});
+  };
+  translate();
+}
 const total = rows.reduce((n,r) => n+count(r),0);
 const present = rows.reduce((n,r) => n+2-(r.comparison==="absent"),0);
 $("summary").textContent = total.toLocaleString("en")+" of "+present.toLocaleString("en")+" compiled definitions have a checked body. Each row pairs a file and function on one target.";
@@ -144,16 +232,22 @@ function inspect(div,label,v) {
   if (v.basis) add(block,"span","Range from "+v.basis);
   if (v.member) add(block,"span",v.member);
   if (v.operation) add(block,"span",v.operation);
-  if (v.definition) {
-    add(block,"h3","Expanded C");
-    add(block,"pre",v.definition);
+  function reading(name,text,tag="pre") {
+    if (!text) return;
+    if (text.length>900 || text.split("\n").length>15) {
+      const more=add(block,"details");
+      add(more,"summary",name);
+      add(more,tag,text);
+    } else {
+      add(block,"h3",name);
+      add(block,tag,text);
+    }
   }
-  if (v.assembly) {
-    add(block,"h3","Object code · objdump");
-    add(block,"pre",v.assembly);
-  }
-  if (v.code) add(block,"code",v.code);
-  if (v.linked) add(block,"code","Linked · "+v.linked);
+  reading("Expanded C",v.definition);
+  reading("Object code · objdump",v.assembly);
+  if (v.code && v.linked) reading("Object bytes",v.code,"code");
+  else if (v.code) add(block,"code",v.code);
+  reading("Linked bytes",v.linked,"code");
   if (v.theorem) add(block,"code",v.theorem+" · "+v.entries.toLocaleString("en")+" arena entries");
   if (v.reason) add(block,"span",v.reason);
   if (v.frame) {
