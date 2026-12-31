@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 
 const { default: puppeteer } = createRequire(resolve("target/ecma/browser/package.json"))("puppeteer-core");
 
-function run({ assignments, tests, cases, source }) {
+function run({ assignments, tests, cases, source, fixture }) {
   function fresh(f) {
     const frame = document.createElement("iframe");
     document.body.append(frame);
@@ -15,6 +15,27 @@ function run({ assignments, tests, cases, source }) {
     } finally {
       frame.remove();
     }
+  }
+
+  if (cases && fixture === "identifiermodule") {
+    // Keep the fresh realm alive for the entire import. Each module is
+    // a distinct local blob and has no imports of its own.
+    return (async () => {
+      const observations = [];
+      for (const [kind, text] of cases) {
+        if (kind !== "module") throw new Error("expected a module");
+        const frame = document.createElement("iframe");
+        document.body.append(frame);
+        const url = URL.createObjectURL(new Blob([text], {type: "text/javascript"}));
+        try {
+          observations.push(await frame.contentWindow.Function(source)()(url));
+        } finally {
+          URL.revokeObjectURL(url);
+          frame.remove();
+        }
+      }
+      return { observations };
+    })();
   }
 
   if (cases) {
@@ -155,7 +176,7 @@ try {
   }
   if (inputs.cases) {
     const name = inputs.fixture;
-    if (!["private", "stage", "numeric", "round", "webint", "key", "collection", "unicode", "access", "integer", "bigwidth", "bigentry", "bigdivision", "bigshift", "biglogic", "numberword", "mathround", "radix", "decgap", "wrapper", "encoding", "opaque", "form", "element", "cast", "castsearch", "endian", "wideorder", "memory", "views", "viewcopy", "typedcreate", "typedreceiver", "reflectid", "typedcopy", "typeddefine", "publicdefine", "descriptorpair", "publiclookup", "selfdefine", "keyorder", "clone", "shrink", "ownkey", "enumeration", "directive", "parameter"].includes(name)) throw new Error("Unknown fixture");
+    if (!["private", "stage", "numeric", "round", "webint", "key", "collection", "unicode", "access", "integer", "bigwidth", "bigentry", "bigdivision", "bigshift", "biglogic", "numberword", "mathround", "radix", "decgap", "wrapper", "encoding", "opaque", "form", "element", "cast", "castsearch", "endian", "wideorder", "memory", "views", "viewcopy", "typedcreate", "typedreceiver", "reflectid", "typedcopy", "typeddefine", "publicdefine", "descriptorpair", "publiclookup", "selfdefine", "keyorder", "clone", "shrink", "ownkey", "enumeration", "directive", "parameter", "identifier", "identifiermodule"].includes(name)) throw new Error("Unknown fixture");
     inputs.source = readFileSync(new URL(name + "-cases.js", import.meta.url), "utf8") + "\nreturn " + name + "Case;";
   }
   const observations = await page.evaluate(run, inputs);

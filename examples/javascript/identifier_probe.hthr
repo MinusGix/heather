@@ -1,0 +1,100 @@
+// A dot access reveals the decoded property key. For a grammatical
+// use we observe whether the enclosing script can be compiled.
+import self::reserved_roles;
+
+namespace IdentifierProbe {
+    inductive Site {
+        Property,
+        Name(c: IdentifierUse::Context, role: IdentifierUse::Role),
+    }
+
+    inductive Observation {
+        SyntaxError,
+        Compiled,
+        Key(units: List<ℕ>),
+    }
+
+    generate decidable_eq(Observation);
+
+    fn units(cs: List<JSCodePoint>) → List<ℕ> { IdentifierUse::codes(UTF16::encode_all(cs)) }
+
+    fn spelling(raw: List<JSCodePoint>) → Option<List<ℕ>> { IdentifierText::unescape(raw).map(units) }
+
+    fn observe(site: Site, raw: List<JSCodePoint>) → Observation {
+        match site {
+            Property => match spelling(raw) {
+                None => SyntaxError,
+                Some(us) => Key(us),
+            },
+            Name(c, r) => if IdentifierUse::read(c, r, raw).is_some() { Compiled } else { SyntaxError },
+        }
+    }
+
+    fn use(site: Site, us: List<ℕ>) → Observation {
+        match site {
+            Property => Key(us),
+            Name(c, r) =>
+                if IdentifierUse::name_error(c, r, IdentifierUse::facts(us)) { SyntaxError } else { Compiled },
+        }
+    }
+
+    fn report(site: Site, value: Option<List<ℕ>>) → Observation {
+        match value {
+            None => SyntaxError,
+            Some(us) => use(site, us),
+        }
+    }
+
+    priv theorem decide_use(b: Bool, us: List<CodeUnit>):
+        (if (if ! b { Some(us) } else { None }).is_some() { Observation::Compiled } else { SyntaxError })
+        = if b { SyntaxError } else { Compiled }
+    {
+        match b {
+            _ => Refl(),
+        }
+    }
+
+    // A lexical certificate is reusable at every site. This proof
+    // eliminates the grammar route only after lexical validation.
+    theorem factor(site: Site, raw: List<JSCodePoint>): observe(site, raw) = report(site, spelling(raw)) {
+        match site {
+            Property => {
+                rw(observe);
+                match spelling(raw) {
+                    _ => Refl(),
+                }
+            },
+            Name(c, r) => {
+                rw(observe, IdentifierUse::decoded, spelling);
+                match IdentifierText::unescape(raw) {
+                    None => Refl(),
+                    Some(cs) =>
+                        decide_use(IdentifierUse::name_error(c, r, IdentifierUse::facts(units(cs))), UTF16::encode_all(cs)),
+                }
+            },
+        }
+    }
+
+    theorem role(
+        c: IdentifierUse::Context, r: IdentifierUse::Role, { raw: List<JSCodePoint> }, { us: List<ℕ> },
+        { f: IdentifierUse::Facts },
+        parsed: spelling(raw) = Some(us),
+        summary: IdentifierUse::facts(us) = f,
+    ): observe(Name(c, r), raw) = if IdentifierUse::name_error(c, r, f) { SyntaxError } else { Compiled } {
+        rw(factor, parsed, report, use, summary);
+        Refl()
+    }
+
+    theorem key(
+        { raw: List<JSCodePoint> }, { us: List<ℕ> },
+        parsed: spelling(raw) = Some(us),
+    ): observe(Property, raw) = Key(us) {
+        rw(factor, parsed);
+        Refl()
+    }
+
+    theorem invalid({ raw: List<JSCodePoint> }, parsed: spelling(raw) = None): observe(Property, raw) = SyntaxError {
+        rw(factor, parsed);
+        Refl()
+    }
+}

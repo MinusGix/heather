@@ -356,6 +356,7 @@ and produce a perfectly well-typed definition.
 | `BoundNames` | [Recover names in order and prove a trailing comma law](javascript-functions.md#what-does-a-pattern-bind) |
 | `MV` of digits, `HexEscapeSequence` and `Hex4Digits` | [Check braced escapes and prove agreement with the four-digit form](javascript-functions.md#which-hex-escapes-are-equivalent) |
 | `IdentifierName` source text | [Read one spelling and prove both directions](javascript-functions.md#reading-a-name-from-source-text) |
+| Identifier spellings, grammar flags and module code | [Compare parsing and UTF-16 property keys with engines](javascript-functions.md#which-identifier-checks-differ-between-engines) |
 | `ReservedWord` and the ten syntactic identifier errors | [Distinguish grammar choices from final acceptance](javascript-functions.md#can-escapes-hide-a-reserved-word) |
 | `IdentifierStartChar`, `IdentifierPartChar` and the two escape early errors | [Which characters can occur in a name?](javascript-functions.md#which-characters-can-occur-in-a-name) |
 | `StringValue` | [When do two spellings bind the same name?](javascript-functions.md#when-do-two-spellings-bind-the-same-name) |

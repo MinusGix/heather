@@ -105,6 +105,8 @@ import enumeration_probes
 import directive_probes
 import parameter_probes
 import parameter_cases
+import identifier_cases
+import identifier_probes
 import clone_probes
 import shrink_probes
 from source import TO_DESCRIPTOR, DEFINE_OBJECT, DEFINE_REFLECT, DEFINE_THROW, WRITE_ENTRY, PUBLIC_DEFINE
@@ -5608,6 +5610,87 @@ class SharedAllocationTests(unittest.TestCase):
             shared_allocation.review(text, catalog=self.catalog)
         _, plan = self.read(LENGTH.compare(self.release).replace("~seq-cst~", "~unordered~"), True)
         self.assertIn("OrderUnordered, true, block, 0, 8", shared_allocation.emit_allocation(plan))
+
+
+class IdentifierTests(unittest.TestCase):
+    def test_roles_are_isolated_from_other_parses(self):
+        g = identifier_cases
+        a, b = g.cases(), g.cases(True)
+        self.assertEqual((len(a), sum(not c.use for c in a), len(b)), (2176, 208, 858))
+        self.assertEqual(len({c.input() for c in a + b}), len(a + b))
+        self.assertTrue(all(c.use.module and c.use.strict for c in b))
+        self.assertEqual({c.use.asynchronous for c in b if not c.use.nested}, {True})
+        with self.assertRaises(ValueError):
+            g.Use("Reference", True, False, False, False, module=True)
+        with self.assertRaises(ValueError):
+            g.Use("Binding", False, True, False, True, module=True)
+        data = {c.input(): c.proposed() for c in a + b}
+        self.assertEqual(data["key", "true"], ("key", (116, 114, 117, 101)))
+        self.assertEqual(data["function", "({ true });"], ("syntax",))
+        self.assertEqual(data["function", '"use strict"; ({ eval });'], ("compiled",))
+        self.assertEqual(data["function", '"use strict"; var eval;'], ("syntax",))
+        self.assertEqual(data["nested", r'function f() { "use strict"; var ev\u{61}l; }'], ("syntax",))
+        self.assertEqual(data["module", r"function f() { var ev\u{61}l; }"], ("syntax",))
+        self.assertEqual(data["function", '"use strict"; await: ;'], ("compiled",))
+        self.assertEqual(data["async function", "await: ;"], ("syntax",))
+        self.assertEqual(data["module", "function f() { await: ; }"], ("syntax",))
+        self.assertEqual(data["module", "if (false) { await: ; }"], ("syntax",))
+        self.assertEqual(data["function", r"var yi\u{65}ld;"], ("compiled",))
+        self.assertEqual(data["function*", r"var yi\u{65}ld;"], ("syntax",))
+        self.assertEqual(data["key", r"\u{10400}"], ("key", (0xd801, 0xdc00)))
+        self.assertEqual(data["key", r"\uD801\uDC00"], ("syntax",))
+        self.assertNotEqual(data["key", "\xe9"], data["key", "e\u0301"])
+        for word in g.KEYWORDS:
+            for role, strict, nested in product(g.ROLES, (False, True), (False, True)):
+                site = g.Use(role, strict, False, False, nested)
+                self.assertEqual(data[site.source(word)], data[site.source(g.escape(word))])
+
+    def test_identifier_observation_format_and_module_sentinel(self):
+        p = identifier_probes
+        key, use, *_ = p.cases()
+        self.assertEqual(p.decode(key, ["key", [0, 65535]]), ("key", (0, 65535)))
+        self.assertEqual(p.decode(use, ["compiled"]), ("compiled",))
+        for row in (["key", []], ["key", [True]], ["key", [0x10000]], ["key", [-1]],
+                    ["key", [0] * 10], ["syntax", True], "compiled", ["compiled"]):
+            with self.assertRaises(ValueError):
+                p.decode(key, row)
+        with self.assertRaises(ValueError):
+            p.decode(use, ["key", [100]])
+        with self.assertRaises(ValueError):
+            p.observe_modules("node", p.MODULE.prefix, [use], lambda r: r)
+        folders = shell_tests.GROUPS["identifiers"]
+        self.assertEqual(len(folders), 4)
+        self.assertTrue(set(folders) <= shell_tests.PINS.keys() & shell_tests.LABELS.keys())
+        module = "flags: [module]\nnegative:\n  phase: parse\n  type: SyntaxError\n$DONOTEVALUATE();\nvar await;"
+        self.assertTrue(shell_tests.module_negative(module))
+        with self.assertRaisesRegex(ValueError, "sentinel"):
+            shell_tests.module_negative(module.replace("$DONOTEVALUATE();", ""))
+        with self.assertRaisesRegex(ValueError, "as a script"):
+            shell_tests.test_source(module, True)
+
+    def test_identifier_proofs_reject_changes_to_the_spelling_context_and_units(self):
+        p = identifier_probes
+        data = {c.input(): c for c in p.cases() + p.cases(True)}
+        sample = [data[k] for k in (("key", r"\uD801\uDC00"), ("key", r"\u{10400}"), ("key", "a\u200d"),
+                                    ("module", "function f() { await: ; }"),
+                                    ("function", r'"use strict"; var ev\u{61}l;'))]
+        rows = [(c, p.result(c.proposed())) for c in sample]
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            path = Path(tmp) / "names.hthr"
+            probe_results.equations(p.PROBE, path, rows, [(sample[-1], "Compiled")])
+            result = probe_results.check(path)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            original = path.read_text()
+            for old, new in ((r'input("\\u{10400}")', r'input("\\u{10401}")'),
+                             ("0xd801, 0xdc00, by omega", "0xd800, 0xdc00, by omega"),
+                             ("in_module(false, false)", "script(ClassCode, false, false)"),
+                             (r'"\"use strict\""', r'"\"be strict\""'),
+                             ("Key([55297, 56320])", "Key([55297, 56321])")):
+                self.assertIn(old, original)
+                path.write_text(original.replace(old, new))
+                result = probe_results.check(path)
+                self.assertNotEqual(result.returncode, 0, old)
+                self.assertIn("names.hthr:", result.stdout)
 
 
 class ParameterTests(unittest.TestCase):

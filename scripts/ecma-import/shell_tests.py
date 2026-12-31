@@ -214,6 +214,13 @@ BIGINT_OPERATORS = {
         ("unary-minus", "966395b4b4a02425910736c8aa2f1d5285601d2d481408cca3c905c68b711dcc"),
     )
 }
+IDENTIFIERS = {
+    "test/language/identifiers": "8883666fe296f22c7ce86024334577e0f707589c7b40afb31876cd17c661751a",
+    "test/language/reserved-words": "b5b01bb87282a9ca045bb96bde552bfc56254a222a7e74a6b806a10343ae1b56",
+    "test/language/keywords": "de5921153387900b96eb6f62dff16348f6a5c50a96d356beadc3aed0675dd14d",
+    "test/language/future-reserved-words": "97a1317dd5d5d080850abff4ce607d5316b63532708d5a1f8a6ae7dcf5123b41",
+}
+
 # Include generated async scripts and the duplicate-parameter parse
 # negatives, in both forms of a function and all four method families.
 PARAMETERS = {
@@ -362,6 +369,7 @@ SYNTAX = {
     "test/language/line-terminators": "c419f5cfd8493af4721c6257cb12f4aac1c732f074243a87ceceb354e6e398a9",
 }
 PINS = {
+    **IDENTIFIERS,
     **PARAMETERS,
     **SYNTAX,
     **REFLECT_METHODS,
@@ -476,8 +484,9 @@ LABELS.update({folder: "Math." + folder.rsplit("/", 1)[1] for folder in MATH_ROU
 LABELS.update({NUMBER_CALL: "Number", BOOLEAN_CALL: "Boolean", BIGINT_CALL: "BigInt"})
 LABELS.update({folder: "BigInt " + folder.rsplit("/", 1)[1] for folder in BIGINT_OPERATORS})
 LABELS[SYMBOL_PRIMITIVE] = "Symbol.prototype[Symbol.toPrimitive]"
-LABELS.update({folder: folder.removeprefix("test/language/") for folder in SYNTAX | PARAMETERS})
-GROUPS = {"directives": tuple(SYNTAX), "reflect": tuple(REFLECT_METHODS), "typed-own": tuple(TYPED_OWN),
+LABELS.update({folder: folder.removeprefix("test/language/") for folder in SYNTAX | PARAMETERS | IDENTIFIERS})
+GROUPS = {"identifiers": tuple(IDENTIFIERS),
+          "directives": tuple(SYNTAX), "reflect": tuple(REFLECT_METHODS), "typed-own": tuple(TYPED_OWN),
           "typed-define": tuple(TYPED_DEFINE), "public-define": tuple(PUBLIC_DEFINE),
           "enumeration": tuple(ENUMERATION), "parameters": tuple(PARAMETERS),
           "proxy-keys": tuple(PROXY_KEYS), "own-keys": tuple(OWN_KEYS), "own-descriptors": tuple(OWN_DESCRIPTORS),
@@ -568,6 +577,42 @@ def shell(engine, file):
     return r.stdout.strip()
 
 
+def module_results(engine, sources):
+    """Use actual module source files for the generated identifier tests
+    and the pinned parse negative. None of these modules has imports or
+    a body that can throw a runtime SyntaxError."""
+    fixture = Path(__file__).with_name("identifiermodule-cases.js").read_text(encoding="utf-8")
+    answers = []
+    with TemporaryDirectory(dir=TARGET) as tmp:
+        directory = Path(tmp)
+        for start in range(0, len(sources), 128):
+            urls = []
+            for number, body in enumerate(sources[start:start + 128], start):
+                name = f"name-{number}.mjs"
+                (directory / name).write_bytes(body.encode("utf-8"))
+                urls.append("./" + name)
+            script = directory / "driver.js"
+            script.write_text(fixture + f"""
+const output = typeof print === "function" ? print : console.log;
+const probe = url => identifiermoduleCase(url).catch(error => ["error", String(error)]);
+Promise.all({json.dumps(urls)}.map(probe)).then(rows => output(JSON.stringify(rows)));
+""", encoding="utf-8")
+            result = json.loads(shell(engine, script))
+            if not isinstance(result, list) or len(result) != len(urls):
+                raise ValueError(f"{engine}: expected one result per module")
+            answers.extend(result)
+    return answers
+
+
+def module_negative(source):
+    if re.findall(r"^flags: (.+)$", source, re.M) != ["[module]"]:
+        return False
+    if ("negative:\n  phase: parse\n  type: SyntaxError" not in source
+            or "$DONOTEVALUATE();" not in source or "includes:" in source):
+        raise ValueError("expected a module parse negative with a sentinel")
+    return True
+
+
 def asynchronous(source):
     return re.findall(r"^flags: (.+)$", source, re.M) in (["[async]"], ["[generated, async]"])
 
@@ -590,6 +635,8 @@ def test_source(source, strict, *, node=False, harness="", done=None, fresh=Fals
     Parse negatives have a sentinel which fails if execution starts.
     The line terminator tests instead require a runtime Test262Error.
     """
+    if module_negative(source):
+        raise ValueError("a module cannot run as a script")
     raw = raw_negative(source)
     if raw:
         if strict:
@@ -746,6 +793,12 @@ def run_group(engine, folder, scripts, tests):
         uses_buffers = folder in VIEWS or folder in ("test/built-ins/Object/defineProperty", "test/built-ins/Object/defineProperties")
         features = view_capabilities(engine, directory) if uses_buffers else {}
         for name, source in tests.items():
+            if module_negative(source):
+                result, = module_results(engine, [source])
+                count += 1
+                if result != ["syntax"]:
+                    failed[name, f"expected a module syntax error, got {result}"].append("module")
+                continue
             extra = includes(source, scripts, folder)
             prelude = ""
             needs = view_requirements(folder, source) if uses_buffers else ()

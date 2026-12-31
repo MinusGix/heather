@@ -65,10 +65,10 @@ def platform_parser(description):
     return parser
 
 
-def collect(args, prefix, inputs, decode):
+def collect(args, prefix, inputs, decode, *, observe_shell=observe):
     TARGET.mkdir(parents=True, exist_ok=True)
     engines = args.engine or ([] if args.chromium or args.firefox else ["node"])
-    results = {engine: observe(engine, prefix, inputs, decode) for engine in dict.fromkeys(engines)}
+    results = {engine: observe_shell(engine, prefix, inputs, decode) for engine in dict.fromkeys(engines)}
     for engine, path in [("chrome", args.chromium), ("firefox", args.firefox)]:
         if path:
             version, answers = browser(engine, path, prefix, inputs, decode)

@@ -1,0 +1,112 @@
+// Compute a sequence once before checking characters. The same
+// validation and encoding equations apply to every source spelling.
+import self::identifier_probe;
+import self::identifier_classes;
+
+namespace IdentifierProbe {
+    fn scan(raw: List<JSCodePoint>) → Option<List<JSCodePoint>> {
+        IdentifierText::pieces(raw).bind(IdentifierText::sequence).map(λ xs => xs.map(Identifiers::start))
+    }
+
+    fn validate(cs: List<JSCodePoint>) → Option<List<JSCodePoint>> {
+        if Identifiers::matches(cs) { Some(cs) } else { None }
+    }
+
+    theorem validate_after_scan(raw: List<JSCodePoint>): IdentifierText::unescape(raw) = scan(raw).bind(validate) {
+        rw(IdentifierText::unescape, IdentifierText::parse, scan);
+        match IdentifierText::pieces(raw).bind(IdentifierText::sequence) {
+            None => Refl(),
+            Some(xs) => match xs {
+                [] => Refl(),
+                [x, ..tail] => {
+                    rw(Option::bind, IdentifierText::validate, Identifiers::checked, IdentifierText::tree_points);
+                    if ok: Identifiers::matches([x, ..tail].map(Identifiers::start)) {
+                        rw(Option::map, IdentifierText::tree_points);
+                        Refl()
+                    } else {
+                        Refl()
+                    }
+                },
+            },
+        }
+    }
+
+    theorem narrow(us: List<CodeUnit>): UTF16::encode_all(us.map(UTF16::point)) = us {
+        match us {
+            [] => Refl(),
+            [u, ..tail] with (ih) => { rw(List::map, UTF16::encode_all, UTF16::encode_point, ih); Refl() },
+        }
+    }
+
+    theorem accept(
+        raw, cs: List<JSCodePoint>,
+        parsed: scan(raw) = Some(cs),
+        valid: Identifiers::matches(cs),
+    ): spelling(raw) = Some(units(cs)) {
+        rw(spelling, validate_after_scan, parsed, Option::bind, validate, valid);
+        Refl()
+    }
+
+    theorem reject(
+        raw, cs: List<JSCodePoint>,
+        parsed: scan(raw) = Some(cs),
+        bad: Identifiers::matches(cs) = false,
+    ): spelling(raw) = None {
+        rw(spelling, validate_after_scan, parsed, Option::bind, validate, bad);
+        Refl()
+    }
+
+    theorem compact(us: List<CodeUnit>): units(us.map(UTF16::point)) = IdentifierUse::codes(us) {
+        rw(units, narrow);
+        Refl()
+    }
+
+    theorem literal(raw: List<JSCodePoint>, valid: Identifiers::matches(raw)): spelling(raw) = Some(units(raw)) {
+        let ⟨t, parsed, eq, _⟩ := IdentifierText::literal_result(raw, valid);
+        rw(spelling, IdentifierText::unescape, parsed, Option::map, eq);
+        Refl()
+    }
+
+    // Certify the two surrogate values by reconstructing the one
+    // source character. This avoids division during proof replay.
+    theorem supplementary(
+        c: JSCodePoint, a, b, high, low: ℕ,
+        small: b < 0x400,
+        first: a + 0xd800 = high,
+        second: b + 0xdc00 = low,
+        eq: c.value = a * 0x400 + b + 0x10000,
+    ): units([c]) = [high, low] {
+        have wide: 0x10000 <= c.value := { rw(eq); le_add_r(_, _) };
+        have pair := div_mod_unique(0x400, a, b, Refl(), small);
+        have left: UTF16::first(c, wide).value = high := {
+            rw(UTF16::first, CodeUnit::literal, eq, add_sub_cancel, pair.left);
+            first
+        };
+        have right: UTF16::second(c, wide).value = low := {
+            rw(UTF16::second, CodeUnit::literal, eq, add_sub_cancel, pair.right);
+            second
+        };
+        rw(units, UTF16::encode_all, UTF16::encode_wide(c, wide), IdentifierUse::codes, List::append, List::map, left, right);
+        Refl()
+    }
+
+    theorem scanned(
+        { cs: List<JSCodePoint> }, { us: List<ℕ> }, raw: List<JSCodePoint>,
+        h: scan(raw) = Some(cs),
+        valid: Identifiers::matches(cs),
+        enc: units(cs) = us,
+    ): spelling(raw) = Some(us) {
+        rw(accept(raw, cs, h, valid), enc);
+        Refl()
+    }
+
+    theorem direct(
+        { cs: List<JSCodePoint> }, { us: List<ℕ> }, raw: List<JSCodePoint>,
+        eq: raw = cs,
+        valid: Identifiers::matches(cs),
+        enc: units(cs) = us,
+    ): spelling(raw) = Some(us) {
+        rw(eq, literal(cs, valid), enc);
+        Refl()
+    }
+}

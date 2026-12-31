@@ -188,6 +188,8 @@ The four [indexed reads](../scripts/ecma-import/compare-access.py) have 586 chec
 
 [A disappearing key](../docs/library/javascript-arrays.md#a-getter-that-changes-the-answer) is a checked counterexample to matching the two columns unconditionally. The getter deletes `b` and creates `c`. `ChangingKeys::example` reads two names, one value and one entry via `CreateListFromArrayLike`.
 
+[Identifier probes](../docs/library/javascript-functions.md#which-identifier-checks-differ-between-engines) cover 2,176 property and function cases plus 858 modules. Node 24 accepts escaped `eval` and `arguments` in nested strict bindings rejected by Node 26. The 375 Test262 files run in 723 modes, including a real module.
+
 [Reserved words](../docs/library/javascript-functions.md#can-escapes-hide-a-reserved-word) connect 38 terminals and ten early errors to three uses of a name. Heather proves that changing escapes preserves the result and that references and labels agree. A checked collision uses different syntax for the two bindings.
 
 [Reading identifier source](../docs/library/javascript-functions.md#reading-a-name-from-source-text) proves exact spelling recovery, unique parsing and idempotence of escape replacement. Heather checks every identifier leaf in the parameter comparison against the original spelling.
@@ -276,7 +278,7 @@ The memory model covers finite histories of one agent with an empty host order. 
 ## Resume
 Run `scripts/ecma-import/translate.py --show AutomaticSemicolonInsertion` and check `examples/javascript/directive_split.hthr`. Use `scripts/ecma-import/compare-directive.py --engine node --replay` to check the observations. Extend the parser boundary to other restricted productions.
 
-Run `scripts/ecma-import/translate.py --show IdentifierRestrictions` and check `examples/javascript/reserved_examples.hthr`. Compare the roles and decoded values with engines, including Unicode versions and the grammar flags.
+Run `scripts/ecma-import/compare-identifier.py --engine node --modules --replay`. Compare the whole Unicode domain at the two identifier positions. Separate the engine's Unicode property data from the syntax accepted by its parser.
 
 Run `scripts/ecma-import/translate.py --show ExpectedArgumentCount`. Check `examples/javascript/parameter_note.hthr` and `examples/javascript/parameter_alias.hthr`. Compare inferred lengths and strict directives against engines.
 

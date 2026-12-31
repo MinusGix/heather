@@ -423,6 +423,75 @@ ban on `let` in the bound names of a lexical declaration. The
 surrounding tokenizer and the `SV` of a string literal used as an
 export name are also separate.
 
+## Which identifier checks differ between engines?
+
+```sh
+scripts/ecma-import/compare-identifier.py --engine node --replay --diff
+scripts/ecma-import/compare-identifier.py --engine node --modules --replay
+python3 scripts/ecma-import/shell_tests.py "$TEST262" --engine node --group identifiers
+```
+
+The first comparison observes 208 property keys and 1,968 uses inside
+ordinary functions, generators, async functions and async generators.
+[Property access](../../scripts/ecma-import/identifier-cases.js) goes
+through a proxy whose getter returns the key. The probe checks the
+number of accesses and records every UTF-16 unit. Its source vocabulary
+is fixed. The other tests compile function bodies with and without an
+extra enclosing function. A `var` declaration forces a binding, object
+shorthand forces a reference and a colon introduces a label. A plain
+expression could instead be a literal such as `true`.
+
+The second comparison imports 858 distinct modules. An unreachable
+block exercises the top-level grammar. A nested declaration tests
+the module goal with the function's own `Yield` and `Await` flags.
+Modules have no dependencies. Neither the block nor the nested
+function runs. Each shell loads temporary local files. Browsers
+use temporary blob URLs in fresh frames on an offline page.
+
+[`factor`](../../examples/javascript/identifier_probe.hthr) proves
+that the complete reader and a comparison using a shared spelling
+certificate give the same observation. The [certificates](../../examples/javascript/identifier_certificates.hthr)
+check the exact spelling, the character classes and the UTF-16 units.
+For a supplementary character they reconstruct it from the two
+proposed units. A spelling used at several sites needs only one
+lexical proof. The [driver](../../scripts/ecma-import/identifier_probes.py)
+checks all proposed observations, then proves each distinct difference
+before printing scores. The wrappers, engine results and observation
+code are experimental inputs. Heather checks the name at the supplied
+grammar site without parsing the containing JavaScript program.
+
+| Engine | Property and function cases | Modules | Test262 runs |
+|---|---:|---:|---:|
+| QuickJS 2025-04-26 | 2,171 | 858 | 707 |
+| SpiderMonkey 128.14.0 | 2,165 | 858 | 675 |
+| Node 24.22.3 | 2,168 | 850 | 723 |
+| Node 26.15.1 and QuickJS 2026-06-04, each | 2,176 | 858 | 723 |
+| Chromium 156 and Firefox 153, each | 2,176 | 858 | — |
+| **Total per engine** | **2,176** | **858** | **723** |
+
+All differences in the first two columns concern syntax. QuickJS
+2025 rejected the tested spellings of U+088F and U+10940. SpiderMonkey
+128 additionally rejected U+1C89 and U+A7CB. The [Test262 group](../../scripts/ecma-import/shell_tests.py)
+pins all 375 files in `identifiers`, `keywords`, `reserved-words`
+and `future-reserved-words` at `3bdf15a6`, including the module
+parse negative. The QuickJS failures are in the Unicode 17 files.
+SpiderMonkey also fails the Unicode 15.1 and 16 files.
+
+Node 24 accepted escaped `eval` and `arguments` bindings in nested
+strict functions of all four kinds. Both enclosing forms exposed
+eight differences each. Node 24 rejected the literal spellings
+and rejected the escaped forms when compiling the strict body
+directly. This smaller example uses only the Node syntax checker.
+
+```sh
+printf '%s\n' 'function f(){var ev\u{61}l;}' | node --input-type=module --check
+```
+
+It exits successfully in Node 24.22.3. Node 26.15.1 reports a syntax
+error. Both reject `var ev\u{61}l;` at module top level. Both Rust
+kernels accepted 8,201 entries for the first comparison and 6,658
+for the second. A proved difference gives the command a nonzero exit.
+
 ## Comparing parameter checks with engines
 
 ```sh
