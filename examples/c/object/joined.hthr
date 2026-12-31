@@ -1,0 +1,123 @@
+// Check parts of a large function separately. Offsets in a later
+// part stay relative to the beginning of the whole symbol.
+export import self::targets;
+import std::core::bool;
+import std::data::list::list;
+import std::data::list::mem;
+import std::tactic;
+import x86::Base::Prelude;
+import x86::Thread::Image;
+import x86::Thread::Path;
+
+namespace C::Object::Lift {
+    theorem assembled(x, y: Code): Code::bytes(x ++ y) = x.bytes() ++ y.bytes() {
+        match x {
+            [] => Refl(),
+            [l, ..tail] with (ih) => {
+                have h: l.bytes ++ Code::bytes(tail ++ y) = (l.bytes ++ Code::bytes(tail)) ++ y.bytes() := {
+                    rw(ih, append_assoc);
+                    Refl()
+                };
+                h
+            },
+        }
+    }
+
+    theorem byte_count(t: List<Byte>): t.length() = t.len() {
+        match t {
+            [] => Refl(),
+            [_, ..t] with (ih) => { have h: Succ(t.length()) = Succ(t.len()) := by rw(ih); h },
+        }
+    }
+
+    theorem size(l: AsmLine): l.size() = l.bytes.len() { byte_count(l.bytes) }
+
+    fn step(f: Flow, end: ℕ, tail: List<ℕ>) → List<ℕ> {
+        match f {
+            on => tail,
+            to(r) => [Path::target(end, r), ..tail],
+            when(_, r) => [Path::target(end, r), ..tail],
+            call(r) => [Path::target(end, r), ..tail],
+            away => tail,
+        }
+    }
+
+    theorem extend(f: Flow, end: ℕ, a, b: List<ℕ>): step(f, end, a ++ b) = step(f, end, a) ++ b {
+        match f {
+            on => Refl(),
+            to(_) => Refl(),
+            when(_, _) => Refl(),
+            call(_) => Refl(),
+            away => Refl(),
+        }
+    }
+
+    theorem first(l: AsmLine, tail: Code, at: ℕ):
+        targets([l, ..tail], at) = step(l.instr.flow(), at + l.size(), targets(tail, at + l.size()))
+    {
+        Refl()
+    }
+
+    theorem destinations(x, y: Code, at: ℕ): targets(x ++ y, at) = targets(x, at) ++ targets(y, at + x.bytes().len()) {
+        match x generalizing (at) {
+            [] => {
+                have zero: at + 0 = at := by omega;
+                rw(zero);
+                Refl()
+            },
+            [l, ..tail] with (ih) => {
+                have sum: at + (l.bytes ++ Code::bytes(tail)).len() = at + l.size() + Code::bytes(tail).len() := {
+                    rw(len_append, size);
+                    by omega
+                };
+                have h: targets([l, ..tail ++ y], at) =
+                    targets([l, ..tail], at) ++ targets(y, at + (l.bytes ++ Code::bytes(tail)).len()) := {
+                        rw(first, first, ih, sum, extend);
+                        Refl()
+                    };
+                h
+            },
+        }
+    }
+
+    // Strictly past the end works even for a proposed empty instruction.
+    theorem past(x: Code, at: ℕ, beyond: x.bytes().len() < at): x.from(at) = [] {
+        match x generalizing (at, beyond) {
+            [] => Refl(),
+            [l, ..tail] with (ih) => {
+                have h: (l.bytes ++ Code::bytes(tail)).len() < at := beyond;
+                rw(len_append, -size) in h;
+                match at generalizing (h) {
+                    0 => false_elim(by omega),
+                    n + 1 => {
+                        have rest := ih(Succ(n) - l.size(), by omega);
+                        have eq: (if blt(Succ(n), l.size()) { [] } else { Code::from(tail, Succ(n) - l.size()) }) = [] := {
+                            rw(rest);
+                            match blt(Succ(n), l.size()) {
+                                true => Refl(),
+                                false => Refl(),
+                            }
+                        };
+                        eq
+                    },
+                }
+            },
+        }
+    }
+
+    theorem external(
+        { x: Code }, { dests: List<ℕ> }, { n: ℕ },
+        edges: targets(x, 0) = dests,
+        length: x.bytes().len() = n,
+        yes: dests.any(λ i => n < i) = true,
+    ): internal(x) = false {
+        have ⟨i, member, high⟩ := List::any_iff.mp(yes);
+        have lt: n < i := le_of_leb(high);
+        rw(internal, edges);
+        have miss: (match x.from(i) {
+            [] => false,
+            [_, .._] => true,
+        }) = false := { rw(past(x, i, by omega)); Refl() };
+        List::all_false_iff.mpr(⟨i, member, miss⟩)
+    }
+}
