@@ -92,12 +92,19 @@ def instruction(base, pc, raw, text):
     return Instruction(pc, data, op, f"Asm::{op}({both})", (dst, src))
 
 
-def disassemble(path, start, size, *, symbol=None):
-    """For COFF, follow the reachable edges. A neighboring symbol need not give the end."""
+def listing(path, start, symbol):
     select = ["--disassemble=" + symbol] if symbol else []
     text = invoke(["objdump", "-dw", "-j", ".text", *select, path.resolve()]).decode("ascii")
-    rows = {int(pc, 16) - start: (data, desc) for pc, data, desc in
+    return {int(pc, 16) - start: (data, desc) for pc, data, desc in
             re.findall(r"^\s*([0-9a-f]+):\t([0-9a-f ]+)\t(.+)$", text, re.M)}
+
+
+def disassemble(path, start, size, *, symbol=None):
+    return registers(listing(path, start, symbol), start, size)
+
+
+def registers(rows, start, size):
+    """For COFF, follow the reachable edges. A neighboring symbol need not give the end."""
     pending, seen = [0], {}
     while pending:
         pc = pending.pop()
@@ -368,12 +375,48 @@ def conclude(loop, paths, *, packaged=False):
     }}"""
 
 
-def certificate(terms, name, platform, abi, data, start, code, source, *, part=None):
+@dataclass(frozen=True)
+class Proposal:
+    namespace: str
+    imports: str
+    lines: tuple[Instruction, ...]
+    declaration: str
+    stack: dict | None = None
+
+    @property
+    def body(self):
+        return b"".join(i.data for i in self.lines)
+
+    def description(self):
+        info = dict(instructions=len(self.lines), text=self.body.hex())
+        if self.stack:
+            info["stack"] = self.stack
+        return info
+
+
+def register_proof(abi, code):
+    return Proposal("Walk", IMPORTS, tuple(code.values()), shape(abi, code))
+
+
+def propose(path, abi, start, size, *, symbol=None):
+    """Choose from actual instructions. Optimization flags are not inputs."""
+    rows = listing(path, start, symbol)
+    if 0 in rows and rows[0][1].split()[0] in ("push", "sub"):
+        from spill_paths import stack_proof
+        return stack_proof(rows, abi, start, size)
+    return register_proof(abi, registers(rows, start, size))
+
+
+def certificate(terms, name, platform, abi, data, start, proposal, source, *, part=None, label=None):
     from check import bytes_term
     import object_tables
 
-    evidence = ([object_tables.packaged(name, part, "code.bytes()")] if part else
-                [object_tables.directory(platform, data), object_tables.leaf(name, start, "code.bytes()")])
-    return "\n\n".join([IMPORTS, "namespace C::Object::Walk::ImportedSearch {",
-                         *terms, source, shape(abi, code), bytes_term("object", data),
-                         *evidence, conclude("loop", "paths", packaged=part is not None), "}\n"])
+    code = "Body::code.bytes()"
+    evidence = ([object_tables.packaged(name, part, code)] if part else
+                [object_tables.directory(platform, data), object_tables.leaf(name, start, code)])
+    headers = [proposal.imports] if label is None else []
+    scope = label or "ImportedSearch"
+    return "\n\n".join([*headers, f"namespace C::Object::{proposal.namespace}::{scope} {{",
+                         *terms, source, "namespace Body {\n" + proposal.declaration + "\n}",
+                         f"    fn abi → Target {{ Target::{abi} }}", bytes_term("object", data),
+                         *evidence, conclude("Body::loop", "Body::paths", packaged=part is not None), "}\n"])

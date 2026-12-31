@@ -16,18 +16,32 @@ from object_tables import elf
 import relay
 
 
-def refuses(path, text, goal, *evidence, marker="Refl()"):
-    """Require a failed proof at the intended declaration, not a failure to build the test."""
-    path.write_text(text)
+def theorem_lines(text, goal):
     begin = text.index("{", text.index(f"theorem {goal}:"))
     first = text.count("\n", 0, begin) + 1
-    last = text.count("\n", 0, text.index("}", begin)) + 1
+    # Generated path proofs can nest branch blocks inside a theorem.
+    depth = 0
+    for pos in range(begin, len(text)):
+        depth += (text[pos] == "{") - (text[pos] == "}")
+        if depth == 0:
+            break
+    require(depth == 0, f"unclosed proof of {goal}")
+    last = text.count("\n", 0, pos) + 1
+    return range(first, last + 1)
+
+
+def refuses(path, text, goal, *evidence, marker="Refl()"):
+    """Require one error at each intended declaration and no other failure."""
+    path.write_text(text)
+    goals = (goal,) if isinstance(goal, str) else goal
+    ranges = [theorem_lines(text, name) for name in goals]
     result = subprocess.run(["scripts/capped", HEATHER, "check", "--root", ".", "--cache", CACHE, path],
                             env={**os.environ, "CPU_SECONDS": "600"}, capture_output=True, text=True)
-    error = re.search(rf"{re.escape(path.name)}:(\d+):\d+: error:", result.stderr)
-    require(result.returncode == 1 and error and first <= int(error[1]) <= last
-            and result.stderr.count(": error:") == 1 and marker in result.stderr
-            and "out of steps" not in result.stderr, result.stderr)
+    errors = re.findall(rf"{re.escape(path.name)}:(\d+):\d+: error:", result.stderr)
+    require(result.returncode == 1 and len(errors) == len(ranges)
+            and all(int(line) in region for line, region in zip(errors, ranges))
+            and result.stderr.count(": error:") == len(ranges) and marker in result.stderr
+            and "out of steps" not in result.stderr and "exceeded its limit" not in result.stderr, result.stderr)
     for part in evidence:
         require(part in result.stderr, result.stderr)
 

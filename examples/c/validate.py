@@ -53,7 +53,7 @@ def claim(terms, name, platform, abi, data, start):
                         bytes_term("object", data), positions, instructions, leaf, FINISH])
 
 
-def proposal(folder, path, *, known=False):
+def proposal(folder, path, *, known=False, label=None):
     terms, info = subject(folder, "input", "function")
     name = info["function"]
     data = path.read_bytes()
@@ -82,14 +82,13 @@ def proposal(folder, path, *, known=False):
         proof = claim(terms, name, platform, abi, data, start)
         mode = "known layout"
     else:
-        code = search_paths.disassemble(path, start, size, symbol=name if part else None)
-        proof = search_paths.certificate(terms, name, platform, abi, data, start, code, SOURCE, part=part)
-        mode = "generated paths"
+        plan = search_paths.propose(path, abi, start, size, symbol=name if part else None)
+        proof = search_paths.certificate(terms, name, platform, abi, data, start, plan, SOURCE, part=part, label=label)
+        mode = "generated stack paths" if plan.stack else "generated paths"
     receipt = dict(status="unchecked", source=info, object_sha256=sha256(data), abi=abi,
                    symbol=name, offset=start, method=mode)
     if not known:
-        receipt["instructions"] = len(code)
-        receipt["text"] = b"".join(i.data for i in code.values()).hex()
+        receipt.update(plan.description())
     if part:
         receipt.update(section=part.section, file_offset=part.offset, selection="NODUPLICATES")
     return proof, receipt
