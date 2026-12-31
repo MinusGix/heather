@@ -1,0 +1,99 @@
+// Check an unresolved external against the input symbol table and
+// the particular relocation in a rebuilt symbol. Symbol resolution
+// to a definition or PLT entry remains a link hypothesis.
+export import self::transition;
+import examples::c::dispatch::coff;
+import std::core::option;
+import std::data::bytes;
+import std::data::list::list;
+import std::data::list::window;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+
+namespace C::Object::Reloc {
+    struct Body {
+        abi: Target,
+        file: List<Byte>,
+        r: Interval,
+        book: Addresses,
+        features: List<Feature>,
+        lines: Code,
+    }
+
+    fn undefined(t: Target, file: List<Byte>, r: Interval, i: ℕ) → Option<List<Byte>> {
+        match t {
+            sysv => Materialize::imported(file, i),
+            windows => {
+                let d <- directory(t, file, r.section, r.label.len());
+                let rows <- Bytes::read_rows(Coff::symbol, d.count)(file.drop(d.syms));
+                let strings <- file.slice(d.names, d.limit);
+                let (a, b, value, section, kind, storage, aux, _) <- Rel32::primary(rows, i, 0);
+                <- Option::guard((section == 0) && (value == 0) && ((kind == 0) || (kind == 0x20))
+                    && (storage == 2) && (aux == 0));
+                Coff::symbol_name(a, b, strings)
+            },
+        }
+    }
+
+    fn call_use(t: Target) → Use {
+        match t {
+            sysv => Use::plt,
+            windows => Use::direct,
+        }
+    }
+
+    fn addition(t: Target) → Option<u64> {
+        match t {
+            sysv => Some(0xfffffffffffffffc),
+            windows => None,
+        }
+    }
+
+    namespace Body(b: Body) {
+        fn Loaded(own: Rights, bias: Linear) → Sort {
+            let r := b.r;
+            Installed(b.abi, b.file, r.section, r.label, r.index(), r.length, r.text, b.book, r.relaxed, own, bias)
+        }
+
+        fn Of(name: List<Byte>) → Sort { Decoded(b.abi, b.file, name, b.r, b.book, b.features, b.lines) }
+    }
+
+    struct Reference(b: Body, name: List<Byte>, via: Use, at, dest, sym, index: ℕ) {
+        name: undefined(b.abi, b.file, b.r, sym) = Some(name),
+        field: b.r.rows.get(index) = Some(Field::mk(b.r.index() + at, sym, via, addition(b.abi))),
+        target: b.book(sym, via) = Some(bv(dest, 64)),
+    }
+
+    struct Call(b: Body, name: List<Byte>, at, dest, sym, index: ℕ) {
+        instruction: b.r.before.slice(at, 5) = Some([232, 0, 0, 0, 0]),
+        reference: Reference(b, name, call_use(b.abi), at + 1, dest, sym, index),
+    }
+
+    struct Piece {
+        entry: ℕ,
+        offset: ℕ,
+        fragment: Fragment,
+        code: Code,
+    }
+
+    struct InBody(b: Body, name: List<Byte>, p: Piece) {
+        decoded: b.Of(name),
+        start: b.r.skip = 0,
+        account: b.r.pc = bv(p.entry, 64),
+        at: p.entry + p.offset = p.fragment.pc,
+        part: Fragment::mk(p.entry, b.r.image).Part(p.fragment),
+        boundary: b.lines.from(p.offset).take(p.code.len()) = p.code,
+        basic: p.fragment.Checked(p.code),
+    }
+
+    theorem InBody::program(
+        { b: Body }, { name: List<Byte> }, { p: Piece }, fragment: InBody(b, name, p), { own: Rights },
+        { bias: Linear },
+        sound: Rights::Sound(own),
+        loaded: b.Loaded(own, bias),
+    ): Program(own, p.fragment.at(bias), p.code) {
+        have whole := fragment.decoded.rebuilt.held(own := own, bias := bias, loaded);
+        rw(fragment.account) in whole;
+        p.fragment.program(sound, fragment.basic, fragment.part.held(own := own, bias := bias, whole))
+    }
+}
