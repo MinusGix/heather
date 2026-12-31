@@ -1,0 +1,86 @@
+// A data view of an ordinary object in its actual key order. Refuse
+// to predict values as soon as an enumerable String needs an accessor.
+// A hidden property, even an accessor, puts no restriction on the view.
+import self::enum_names;
+
+namespace Enumeration {
+    struct Row {
+        key: JSString,
+        value: Value,
+    }
+
+    inductive Field {
+        Omitted,
+        Included(row: Row),
+        Access,
+    }
+
+    fn Cells → Sort { PropertyKey → Option<OwnProperty> }
+
+    fn classify(own: Cells, k: PropertyKey) → Field {
+        match k {
+            SymbolKey(_) => Omitted,
+            StringKey(x) => match own(StringKey(x)) {
+                None => Omitted,
+                Some(DataProperty(v, _, e, _)) => if e { Included(Row::mk(x, v)) } else { Omitted },
+                Some(AccessorProperty(_, _, e, _)) => if e { Access } else { Omitted },
+            },
+        }
+    }
+
+    fn rows(own: Cells, ks: List<PropertyKey>) → Option<List<Row>> {
+        match ks {
+            [] => Some([]),
+            [k, .._] with (tail) => match classify(own, k) {
+                Omitted => tail,
+                Access => None,
+                Included(r) => tail.map(λ rs => [r, ..rs]),
+            },
+        }
+    }
+
+    fn Plain(own: Cells, ks: List<PropertyKey>) → Sort {
+        ∀ k ∈ ks, classify(own, k) ≠ Access
+    }
+
+    theorem reads_data(own: Cells, ks: List<PropertyKey>): Plain(own, ks) → ∃ rs: List<Row>, rows(own, ks) = Some(rs) {
+        match ks {
+            [] => λ _ => ⟨[], Refl()⟩,
+            [k, ..tail] with (ih) => λ data => {
+                have ⟨rs, rest⟩ := ih(λ x m => data(x, Inr(m)));
+                rw(rows, rest);
+                match h: classify(own, k) {
+                    Access => false_elim(data(k, Inl(Refl()), h)),
+                    Omitted => ⟨rs, Refl()⟩,
+                    Included(r) => ⟨[r, ..rs], Refl()⟩,
+                }
+            },
+        }
+    }
+
+    theorem all_data(own: Cells, ks: List<PropertyKey>): ∀ rs: List<Row>, rows(own, ks) = Some(rs) → Plain(own, ks) {
+        match ks {
+            [] => λ _ _ _ m => false_elim(m),
+            [k, ..tail] with (ih) => λ rs h => {
+                rw(rows) in h;
+                have extend: classify(own, k) ≠ Access → Plain(own, tail) → Plain(own, [k, ..tail]) :=
+                    λ first rest x m => match m {
+                        Inl(eq) => { rw(eq); first },
+                        Inr(inside) => rest(x, inside),
+                    };
+                match c: classify(own, k) {
+                    Access => by ground,
+                    Omitted => extend(by ground, ih(rs, h)),
+                    Included(_) => match more: rows(own, tail) {
+                        None => by ground(Option::map),
+                        Some(xs) => extend(by ground, ih(xs, more)),
+                    },
+                }
+            },
+        }
+    }
+
+    theorem data_iff(own: Cells, ks: List<PropertyKey>): Plain(own, ks) ↔ ∃ rs: List<Row>, rows(own, ks) = Some(rs) {
+        ⟨reads_data(own, ks), λ ok => { have ⟨rs, h⟩ := ok; all_data(own, ks, rs, h) }⟩
+    }
+}

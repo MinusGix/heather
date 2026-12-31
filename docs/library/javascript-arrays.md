@@ -729,6 +729,59 @@ Change `« _key_, _value_ »` to `« _value_, _key_ »` in a candidate.
 Both lists pass the call interface. Only the first satisfies the
 [entry proof](../../examples/javascript/enum_pair.hthr).
 
+### When do the columns agree?
+
+Suppose all the **enumerable own String properties** of an ordinary
+object are data properties. It may also have hidden accessors, Symbol accessors, non-writable properties and
+an arbitrary prototype. Run these three calls in order
+without any intervening user code.
+
+```js
+const names = Object.keys(source);
+const values = Object.values(source);
+const pairs = Object.entries(source);
+```
+
+For every position below their common length, `pairs[i][0]` is
+`names[i]` and `pairs[i][1]` is `values[i]`. These are the same
+ECMAScript values, including object identity, signed zeros and NaN.
+Use `Object.is` to observe that correspondence in JavaScript.
+
+- [`ordinary_keys`](../../examples/javascript/enum_names.hthr)
+  describes key mode alone. It filters the ordinary key order using
+  the String and enumerability tests, including enumerable accessors.
+- [`data_iff`](../../examples/javascript/enum_rows.hthr)
+  characterizes when a list of key and value rows can be extracted
+  without calling any accessor. The condition is sufficient for the
+  comparison. A well-behaved getter can also happen to give equal
+  results. An enumerable String accessor makes this extraction fail
+  explicitly, leaving the general effectful operation available.
+- [`simulate`](../../examples/javascript/enum_scan.hthr) carries the
+  initial property map through the real loop. Every new pair consumes
+  one identity. It preserves the live source cells needed for the next
+  lookup. [`sequential`](../../examples/javascript/enum_sequence.hthr)
+  threads the heap from one public call to the next.
+- [`aligned`](../../examples/javascript/enum_aligned.hthr)
+  brings all three arrays into the final heap. Starting at the first
+  free identity `n`, the names array occupies `n` and the values array
+  occupies `n + 1`. The pairs start at `n + 2`, one per row in order.
+  Their containing array comes last. Each pair still has its array
+  mark, recorded creation slots, length two and both data cells.
+- [`bounded`](../../examples/javascript/enum_reload.hthr) checks
+  [the five reads](../../examples/javascript/enum_columns.hthr) at
+  each index and calls `CreateListFromArrayLike` on the three arrays
+  after the last call. These reads leave the final heap unchanged.
+  The reloaded Lists have length `min(row count, 2³² − 1)` even
+  when more named properties were written.
+
+The theorem assumes a live source, a valid log with fresh space for
+allocation, ordinary reads of own data properties and at most 2⁵³
+rows. [`reads`](../../examples/javascript/enum_picked.hthr) discharges
+the read condition for the ordered store with arbitrary call and
+allocation hooks. The row bound keeps generated decimal names within
+the exact range. The more general `columns` theorem takes the evidence
+for printing those names directly.
+
 ## Repeat the translation and comparison
 
 ```sh

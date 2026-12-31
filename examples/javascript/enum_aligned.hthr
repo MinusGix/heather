@@ -1,0 +1,86 @@
+// After the third call the first two arrays and every pair are still
+// present. All statements below refer to this one final heap.
+import self::enum_sequence;
+
+namespace Enumeration {
+    struct ArrayCells<X>(s: JSArray::Heap<X>, obj: ℕ, xs: List<Value>) {
+        array: JSArray::exotic(s, obj) = true,
+        valid: JSArray::Valid(s, obj, JSArray::span(xs.len()), true),
+        at: ∀ i: JSSize, s.heap.own(obj, StringKey(DecimalKey::text(i))) = xs.get(i.value).map(JSArray::element),
+    }
+
+    theorem contents<X>(
+        f: JSArray::Factory<X>, s: JSArray::Heap<X>, xs: List<Value>, out: JSArray::Reply<X>,
+        done: JSArray::Returns(f, s, xs, out),
+    ): ArrayCells(out.snd, s.heap.extra.next, xs) {
+        ArrayCells::mk(done.built.array, done.valid, done.entries)
+    }
+
+    theorem remains<X>(
+        s, t: JSArray::Heap<X>, obj: ℕ, xs: List<Value>,
+        live: obj < s.heap.extra.next,
+        before: ArrayCells(s, obj, xs),
+        same: Preserves(s, t),
+        good: t.valid(),
+    ): ArrayCells(t, obj, xs) {
+        have ⟨cells, mark, _⟩ := same(obj, live);
+        have valid: JSArray::Valid(t, obj, JSArray::span(xs.len()), true) := {
+            apply JSArray::Valid::mk(good, before.valid.fits,
+                cells.cells(JSArray::length).trans(before.valid.header));
+            λ k idx hit => { rw(cells.cells(k)) in hit; before.valid.indices(k, idx, hit) }
+        };
+        ArrayCells::mk(mark.trans(before.array), valid,
+            λ i => cells.cells(StringKey(DecimalKey::text(i))).trans(before.at(i)))
+    }
+
+    theorem after_entries<X>(
+        f: JSArray::Factory<X>, s: JSArray::Heap<X>, rs: List<Row>, out: JSArray::Reply<X>,
+        room: Dictionary::Space(s),
+        pairs: Pairs(f, s, rs, out),
+    ): Preserves(s, out.snd) {
+        let u := fill(f, EnumEntries, rs, s);
+        have ⟨_, total, first⟩ := advancing(f, rs, s, room);
+        have rest := preserves(f, u, output(EnumEntries, rs, s.heap.extra.next), out, pairs.outer);
+        have monotone: s.heap.extra.next <= u.heap.extra.next := { rw(total); by omega };
+        compose(s, u, out.snd, first, rest, monotone)
+    }
+
+    struct Aligned<X>(
+        f: JSArray::Factory<X>, s: JSArray::Heap<X>, rs: List<Row>, out: Results<X>,
+    ) {
+        names: out.keys.fst = Ok(Some(s.heap.extra.next)),
+        values: out.values.fst = Ok(Some(out.keys.snd.heap.extra.next)),
+        entries: out.entries.fst = Ok(Some(out.values.snd.heap.extra.next + rs.len())),
+        second: out.keys.snd.heap.extra.next = Succ(s.heap.extra.next),
+        first_pair: out.values.snd.heap.extra.next = Succ(out.keys.snd.heap.extra.next),
+        left: ArrayCells(out.entries.snd, s.heap.extra.next, left(rs)),
+        right: ArrayCells(out.entries.snd, out.keys.snd.heap.extra.next, right(rs)),
+        outer: ArrayCells(out.entries.snd, out.values.snd.heap.extra.next + rs.len(),
+            output(EnumEntries, rs, out.values.snd.heap.extra.next)),
+        inner: ∀ i: ℕ, ∀ r: Row, rs.get(i) = Some(r)
+            → Packed(out.entries.snd, out.values.snd.heap.extra.next + i, f.prototype, r),
+    }
+
+    theorem aligned<X>(
+        f: JSArray::Factory<X>, s: JSArray::Heap<X>, rs: List<Row>, out: Results<X>,
+        done: Returned(f, s, rs, out),
+    ): Aligned(f, s, rs, out) {
+        let a := out.keys;
+        let b := out.values;
+        let c := out.entries;
+        have u := JSArray::one_allocation(f, s, left(rs), a, done.first).left;
+        have v := JSArray::one_allocation(f, a.snd, right(rs), b, done.second).left;
+        have ab := preserves(f, a.snd, right(rs), b, done.second);
+        have bc := after_entries(f, b.snd, rs, c, done.second.built.room, done.third);
+        have ac := compose(a.snd, b.snd, c.snd, ab, bc, { rw(v); self_succ(_) });
+        have x := remains(a.snd, c.snd, s.heap.extra.next, left(rs), done.first.built.live,
+            contents(f, s, left(rs), a, done.first), ac, done.third.outer.valid.log);
+        have y := remains(b.snd, c.snd, a.snd.heap.extra.next, right(rs), done.second.built.live,
+            contents(f, a.snd, right(rs), b, done.second), bc, done.third.outer.valid.log);
+        have z := contents(f, fill(f, EnumEntries, rs, b.snd), output(EnumEntries, rs, b.snd.heap.extra.next), c,
+            done.third.outer);
+        have count := advancing(f, rs, b.snd, done.second.built.room).right.left;
+        rw(count) in z;
+        Aligned::mk(done.first.done, done.second.done, done.third.id, u, v, x, y, z, done.third.row)
+    }
+}

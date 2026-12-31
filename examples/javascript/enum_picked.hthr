@@ -1,0 +1,105 @@
+// Only data reads on the source have to be ordinary. No condition on
+// accessor hooks, on the source prototype, or on unrelated receivers.
+import self::enum_projection;
+
+namespace Enumeration {
+    fn Reads<X>(ops: PropertyOps<JSArray::Heap<X>>, obj: ℕ) → Sort {
+        ∀ s: JSArray::Heap<X>, ∀ k: JSString, ∀ v: Value, ∀ w, c: Bool,
+            s.heap.own(obj, StringKey(k)) = Some(DataProperty(v, w, true, c))
+                → ops.get_object(obj, StringKey(k)).run(s) = (Ok(v), s)
+    }
+
+    theorem reads<X>(
+        hook: KeyLog::Hook<CreationHeap<JSArray::Kinds<X>>>,
+        allocate: Allocation → JSArray::Heap<X> → (ℕ × JSArray::Heap<X>), obj: ℕ,
+    ): Reads(KeyLog::properties(hook, allocate), obj) {
+        λ s k v w c found => s.data(hook, allocate, obj, StringKey(k), v, w, true, c, found)
+    }
+
+    fn Matches<X>(own: Cells, s: JSArray::Heap<X>, obj: ℕ) → Sort {
+        ∀ k: PropertyKey, s.heap.own(obj, k) = own(k)
+    }
+
+    theorem invisible<X>(
+        f: JSArray::Factory<X>, mode: EnumerationKind, obj: ℕ, s: JSArray::Heap<X>, own: Cells,
+        same: Matches(own, s, obj),
+        k: PropertyKey,
+        skip: classify(own, k) = Omitted,
+    ): visit(f, KeyLog::methods, obj, mode, k).run(s) = (Ok(SkipKey), s) {
+        match k {
+            SymbolKey(_) => Refl(),
+            StringKey(x) => {
+                let key := StringKey(x);
+                have seen := descriptor(s, obj, x, own(key), same(key));
+                rw(classify) in skip;
+                match h: own(StringKey(x)) {
+                    None => missing(f, KeyLog::methods, obj, mode, x, s, s, seen),
+                    Some(p) => {
+                        have no: p.enumerable() = false := by ground(OwnProperty::enumerable);
+                        hidden(f, KeyLog::methods, obj, mode, x, p, s, s, seen, no)
+                    },
+                }
+            },
+        }
+    }
+
+    theorem picked(own: Cells, k: PropertyKey, r: Row, show: classify(own, k) = Included(r)):
+        k = StringKey(r.key) ∧ (∃ w, c: Bool, own(k) = Some(DataProperty(r.value, w, true, c)))
+    {
+        match k {
+            SymbolKey(_) => by ground(classify),
+            StringKey(x) => {
+                rw(classify) in show;
+                match h: own(StringKey(x)) {
+                    None => by ground,
+                    Some(AccessorProperty(_, _, e, _)) => match e {
+                        _ => by ground,
+                    },
+                    Some(DataProperty(v, w, e, c)) => match e {
+                        false => by ground,
+                        true => {
+                            have eq: Row::mk(x, v) = r := by ground;
+                            rw(-eq);
+                            ⟨Refl(), w, c, h⟩
+                        },
+                    },
+                }
+            },
+        }
+    }
+
+    theorem contribute<X>(
+        f: JSArray::Factory<X>, mode: EnumerationKind, obj: ℕ, s: JSArray::Heap<X>, k: JSString, v: Value,
+        done: f.vm.ops.get_object(obj, StringKey(k)).run(s) = (Ok(v), s),
+        room: Dictionary::Space(s),
+    ): selected(f, obj, mode, StringKey(k)).run(s)
+        = (Ok(EmitValue(project(mode, Row::mk(k, v), s.heap.extra.next))), put(f, mode, Row::mk(k, v), s))
+    {
+        match mode {
+            EnumKeys => Refl(),
+            EnumValues => got(f, obj, k, v, s, s, done).left,
+            EnumEntries => got(f, obj, k, v, s, s, done).right.trans(allocated(f, k, v, s, room).left),
+        }
+    }
+
+    theorem included<X>(
+        f: JSArray::Factory<X>, mode: EnumerationKind, obj: ℕ, s: JSArray::Heap<X>, own: Cells,
+        same: Matches(own, s, obj),
+        k: PropertyKey, r: Row,
+        show: classify(own, k) = Included(r),
+        gets: Reads(f.vm.ops, obj),
+        room: Dictionary::Space(s),
+    ): visit(f, KeyLog::methods, obj, mode, k).run(s)
+        = (Ok(EmitValue(project(mode, r, s.heap.extra.next))), put(f, mode, r, s))
+    {
+        have ⟨key, w, c, saw⟩ := picked(own, k, r, show);
+        have cell := same(k).trans(saw);
+        rw(key) in cell;
+        let p := DataProperty(r.value, w, true, c);
+        have found := descriptor(s, obj, r.key, Some(p), cell);
+        have read := gets(s, r.key, r.value, w, c, cell);
+        rw(key);
+        visible(f, KeyLog::methods, obj, mode, r.key, p, s, s, found, Refl())
+            .trans(contribute(f, mode, obj, s, r.key, r.value, read, room))
+    }
+}

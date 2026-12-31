@@ -1,0 +1,71 @@
+// The length-based consumer sees the same number of elements in each
+// result, even if the physical writes continue past the array length cap.
+import self::enum_columns;
+import self::list_roundtrip;
+
+namespace Enumeration {
+    theorem below_length<X>(
+        s: JSArray::Heap<X>, obj: ℕ, xs: List<Value>,
+        stored: ArrayCells(s, obj, xs),
+    ): JSArray::Contents(s, obj, JSArray::visible(xs)) {
+        have valid: JSArray::Valid(s, obj, JSArray::visible(xs).len(), true) :=
+            { rw(JSArray::visible_length); stored.valid };
+        apply JSArray::Contents::mk(valid);
+        λ i lt => {
+            have low := lt_of_lt_of_le(lt, valid.fits);
+            rw(JSArray::visible, nth_of_take(xs, _, _, low));
+            stored.at(i)
+        }
+    }
+
+    fn Reloads<X: Sort>(f: JSArray::Factory<X>, rs: List<Row>, out: Results<X>) → Sort {
+        let s := out.entries.snd;
+        ∃ a, b, c: ℕ, out.keys.fst = Ok(Some(a))
+            ∧ out.values.fst = Ok(Some(b))
+            ∧ out.entries.fst = Ok(Some(c))
+            ∧ JSArray::load(f, a).run(s) = (Ok(JSArray::visible(left(rs))), s)
+            ∧ JSArray::load(f, b).run(s) = (Ok(JSArray::visible(right(rs))), s)
+            ∧ JSArray::load(f, c).run(s) = (Ok(JSArray::visible(output(EnumEntries, rs, Succ(b)))), s)
+    }
+
+    theorem reload<X: Sort>(
+        f: JSArray::Factory<X>, s: JSArray::Heap<X>, rs: List<Row>, out: Results<X>,
+        ok: Aligned(f, s, rs, out),
+    ): Reloads(f, rs, out) {
+        let t := out.entries.snd;
+        let a := s.heap.extra.next;
+        let b := out.keys.snd.heap.extra.next;
+        let n := out.values.snd.heap.extra.next;
+        let c := n + rs.len();
+        let ids := output(EnumEntries, rs, n);
+        have l := JSArray::loaded(f, a, t, JSArray::visible(left(rs)), below_length(t, a, left(rs), ok.left));
+        have r := JSArray::loaded(f, b, t, JSArray::visible(right(rs)), below_length(t, b, right(rs), ok.right));
+        have last := JSArray::loaded(f, c, t, JSArray::visible(ids), below_length(t, c, ids, ok.outer));
+        ⟨a, b, c, ok.names, ok.values, ok.entries, l, r, { rw(-ok.first_pair); last }⟩
+    }
+
+    theorem lengths(rs: List<Row>, n: ℕ):
+        JSArray::visible(left(rs)).len() = JSArray::span(rs.len())
+            ∧ JSArray::visible(right(rs)).len() = JSArray::span(rs.len())
+            ∧ JSArray::visible(output(EnumEntries, rs, n)).len() = JSArray::span(rs.len())
+    {
+        rw(JSArray::visible_length, JSArray::visible_length, JSArray::visible_length, left, right, len_map, len_map, size);
+        ⟨Refl(), Refl(), Refl()⟩
+    }
+
+    // At most one row per input key. Only the row count constrains
+    // the decimal formatter, independently of hidden or Symbol keys.
+    theorem bounded<X: Sort>(
+        f: JSArray::Factory<X>, obj: ℕ, s: JSArray::Heap<X>, rs: List<Row>,
+        live: obj < s.heap.extra.next,
+        room: Dictionary::Space(s),
+        gets: ∀ id: ℕ, Reads(f.vm.ops, id),
+        view: rows(s.heap.own(obj), s.keys(obj)) = Some(rs),
+        small: rs.len() <= 2 ^ 53,
+    ): Columns(f.vm.ops, f, rs, run(f, obj, s)) ∧ Reloads(f, rs, run(f, obj, s)) {
+        have prints := JSArray::safe_names(f.digits, f.policy, rs.len(), small);
+        have computed := sequential(f, obj, s, rs, live, room, gets(obj), view, prints);
+        have ok := aligned(f, s, rs, run(f, obj, s), computed);
+        ⟨read(f.vm.ops, f, s, rs, run(f, obj, s), ok, gets), reload(f, s, rs, run(f, obj, s), ok)⟩
+    }
+}

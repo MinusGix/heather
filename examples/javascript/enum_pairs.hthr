@@ -1,0 +1,76 @@
+// A pair in the final heap has its own array mark, allocation record,
+// length and ordinary data elements. Its two values survive all later
+// pair allocations and the allocation of the outer array.
+import self::enum_preserve;
+
+namespace Enumeration {
+    struct Packed<X>(s: JSArray::Heap<X>, id, parent: ℕ, r: Row) {
+        exotic: JSArray::exotic(s, id) = true,
+        created: s.heap.extra.created(id) = Some(CreationHeap::ready(Some(parent), [])),
+        size: s.heap.own(id, JSArray::length) = Some(JSArray::cell(2, true)),
+        first: s.heap.own(id, StringKey(DecimalKey::text(KeyProof::low(0)))) = Some(JSArray::element(Str(r.key))),
+        second: s.heap.own(id, StringKey(DecimalKey::text(KeyProof::low(1)))) = Some(JSArray::element(r.value)),
+    }
+
+    theorem packed<X>(
+        f: JSArray::Factory<X>, s: JSArray::Heap<X>, r: Row,
+        room: Dictionary::Space(s),
+    ): Packed(store(f, s, r.key, r.value), s.heap.extra.next, f.prototype, r) {
+        have built := allocated(f, r.key, r.value, s, room).right;
+        have recorded := JSArray::one_allocation(f, s, pair(r.key, r.value), _, built).right;
+        have two: JSArray::span(2) = 2 := min_eq_l(2, _, le_of_lt(KeyProof::small(2, by omega)));
+        have header := built.valid.header;
+        have measured: JSArray::span(pair(r.key, r.value).len()) = 2 := two;
+        rw(measured) in header;
+        Packed::mk(built.built.array, recorded, header, built.entries(KeyProof::low(0)), built.entries(KeyProof::low(1)))
+    }
+
+    theorem keep<X>(
+        s, t: JSArray::Heap<X>, id, parent: ℕ, r: Row,
+        old: id < s.heap.extra.next,
+        still: Preserves(s, t),
+        stored: Packed(s, id, parent, r),
+    ): Packed(t, id, parent, r) {
+        have ⟨same, mark, record⟩ := still(id, old);
+        Packed::mk(mark.trans(stored.exotic), record.trans(stored.created), same.cells(JSArray::length).trans(stored.size),
+            same.cells(StringKey(DecimalKey::text(KeyProof::low(0)))).trans(stored.first),
+            same.cells(StringKey(DecimalKey::text(KeyProof::low(1)))).trans(stored.second))
+    }
+
+    priv theorem shift(n, m: ℕ): n + Succ(m) = Succ(n) + m { by omega }
+
+    theorem pairs<X>(f: JSArray::Factory<X>, rs: List<Row>):
+        ∀ s: JSArray::Heap<X>, Dictionary::Space(s) → ∀ i: ℕ, ∀ r: Row, rs.get(i) = Some(r)
+            → Packed(fill(f, EnumEntries, rs, s), s.heap.extra.next + i, f.prototype, r)
+    {
+        match rs {
+            [] => λ _ _ i _ bad => {
+                have nonneg: 0 <= i := by omega;
+                have gone := nth_past_end<Row>([], i, nonneg);
+                rw(gone) in bad;
+                by ground
+            },
+            [p, ..tail] with (ih) => λ s room i r seen => {
+                let t := store(f, s, p.key, p.value);
+                have step := store_next(f, s, p.key, p.value, room);
+                have free := store_room(f, s, p.key, p.value, room);
+                match i {
+                    Zero => {
+                        have old: s.heap.extra.next < t.heap.extra.next := { rw(step); le_refl(_) };
+                        have same: r = p := by ground(List::get);
+                        have eq: s.heap.extra.next + 0 = s.heap.extra.next := by omega;
+                        rw(eq, same);
+                        keep(t, fill(f, EnumEntries, tail, t), s.heap.extra.next, f.prototype, p, old,
+                            advancing(f, tail, t, free).right.right, packed(f, s, p, room))
+                    },
+                    Succ(j) => {
+                        have at := ih(t, free, j, r, seen);
+                        rw(step) in at;
+                        rw(shift);
+                        at
+                    },
+                }
+            },
+        }
+    }
+}

@@ -1,0 +1,74 @@
+// A later allocation preserves all earlier object cells and array
+// identities. No condition is imposed on unallocated prototype paths.
+import self::enum_projection;
+
+namespace Enumeration {
+    fn Preserves<X>(s, t: JSArray::Heap<X>) → Sort {
+        ∀ i: ℕ, i < s.heap.extra.next → KeyLog::Same(s, t, i)
+            ∧ JSArray::exotic(t, i) = JSArray::exotic(s, i)
+            ∧ t.heap.extra.created(i) = s.heap.extra.created(i)
+    }
+
+    theorem preserves<X>(
+        f: JSArray::Factory<X>, s: JSArray::Heap<X>, xs: List<Value>, out: JSArray::Reply<X>,
+        built: JSArray::Returns(f, s, xs, out),
+    ): Preserves(s, out.snd) {
+        λ i old => {
+            have unchanged := JSArray::previous_cells(f, s, xs, out, built, i, old);
+            have mark: JSArray::exotic(out.snd, i) = JSArray::exotic(s, i) := {
+                rw(JSArray::exotic, built.frame.ambient);
+                JSArray::inherited(s, f.prototype, 0, i, old)
+            };
+            have still: out.snd.heap.extra.created(i) = s.heap.extra.created(i) := {
+                rw(built.frame.ambient);
+                s.heap.extra.previous(CreationHeap::ready(Some(f.prototype), []), i, old)
+            };
+            ⟨unchanged, mark, still⟩
+        }
+    }
+
+    theorem compose<X>(
+        s, t, u: JSArray::Heap<X>,
+        first: Preserves(s, t),
+        second: Preserves(t, u),
+        le: s.heap.extra.next <= t.heap.extra.next,
+    ): Preserves(s, u) {
+        λ i old => {
+            have ⟨a, b, c⟩ := first(i, old);
+            have ⟨d, e, g⟩ := second(i, lt_of_lt_of_le(old, le));
+            ⟨KeyLog::Same::chain(s, t, u, i, a, d), e.trans(b), g.trans(c)⟩
+        }
+    }
+
+    theorem stored<X>(
+        f: JSArray::Factory<X>, s: JSArray::Heap<X>, r: Row,
+        room: Dictionary::Space(s),
+    ): Preserves(s, store(f, s, r.key, r.value)) {
+        preserves(f, s, pair(r.key, r.value), _, allocated(f, r.key, r.value, s, room).right)
+    }
+
+    priv theorem one(n, m: ℕ): Succ(n) + m = n + Succ(m) { by omega }
+
+    theorem advancing<X>(f: JSArray::Factory<X>, rs: List<Row>):
+        ∀ s: JSArray::Heap<X>, Dictionary::Space(s)
+            → Dictionary::Space(fill(f, EnumEntries, rs, s))
+                ∧ fill(f, EnumEntries, rs, s).heap.extra.next = s.heap.extra.next + rs.len()
+                ∧ Preserves(s, fill(f, EnumEntries, rs, s))
+    {
+        match rs {
+            [] => λ s room => {
+                have eq: s.heap.extra.next = s.heap.extra.next + 0 := by omega;
+                ⟨room, eq, λ i _ => ⟨s.same(i), Refl(), Refl()⟩⟩
+            },
+            [r, ..tail] with (ih) => λ s room => {
+                let t := store(f, s, r.key, r.value);
+                have next := store_next(f, s, r.key, r.value, room);
+                have ⟨free, count, rest⟩ := ih(t, store_room(f, s, r.key, r.value, room));
+                have inc: s.heap.extra.next <= t.heap.extra.next := { rw(next); self_succ(_) };
+                rw(next) in count;
+                ⟨free, count.trans(one(s.heap.extra.next, tail.len())),
+                    compose(s, t, fill(f, EnumEntries, tail, t), stored(f, s, r, room), rest, inc)⟩
+            },
+        }
+    }
+}

@@ -1,0 +1,94 @@
+// The pure projections and the identities that should contain the pairs.
+// The heap description uses the array builder's proved post-state.
+import self::enum_rows;
+import self::enum_store;
+
+namespace Enumeration {
+    fn project(mode: EnumerationKind, r: Row, id: ℕ) → Value {
+        match mode {
+            EnumKeys => Str(r.key),
+            EnumValues => r.value,
+            EnumEntries => Object(id),
+        }
+    }
+
+    fn advance(mode: EnumerationKind, id: ℕ) → ℕ {
+        match mode {
+            EnumEntries => Succ(id),
+            _ => id,
+        }
+    }
+
+    fn output(mode: EnumerationKind, rs: List<Row>) → ℕ → List<Value> {
+        match rs {
+            [] => λ _ => [],
+            [r, .._] with (rest) => λ n => [project(mode, r, n), ..rest(advance(mode, n))],
+        }
+    }
+
+    fn put<X>(f: JSArray::Factory<X>, mode: EnumerationKind, r: Row, s: JSArray::Heap<X>) → JSArray::Heap<X> {
+        match mode {
+            EnumEntries => store(f, s, r.key, r.value),
+            _ => s,
+        }
+    }
+
+    fn fill<X>(f: JSArray::Factory<X>, mode: EnumerationKind, rs: List<Row>) → JSArray::Heap<X> → JSArray::Heap<X> {
+        match rs {
+            [] => λ s => s,
+            [r, .._] with (rest) => λ s => rest(put(f, mode, r, s)),
+        }
+    }
+
+    theorem projections(rs: List<Row>, n: ℕ):
+        output(EnumKeys, rs, n) = rs.map(λ r => Str(r.key)) ∧ output(EnumValues, rs, n) = rs.map(λ r => r.value)
+    {
+        match rs {
+            [] => ⟨Refl(), Refl()⟩,
+            [r, .._] with (ih) => {
+                rw(output);
+                ⟨cong_fn(λ vs => [Str(r.key), ..vs], ih.left), cong_fn(λ vs => [r.value, ..vs], ih.right)⟩
+            },
+        }
+    }
+
+    theorem size(mode: EnumerationKind, rs: List<Row>): ∀ n: ℕ, output(mode, rs, n).len() = rs.len() {
+        match rs {
+            [] => λ _ => Refl(),
+            [_, .._] with (ih) => λ n => cong_fn(λ j => Succ(j), ih(advance(mode, n))),
+        }
+    }
+
+    theorem unmodified<X>(f: JSArray::Factory<X>, rs: List<Row>, s: JSArray::Heap<X>):
+        fill(f, EnumKeys, rs, s) = s ∧ fill(f, EnumValues, rs, s) = s
+    {
+        match rs {
+            [] => ⟨Refl(), Refl()⟩,
+            [_, .._] with (ih) => ih,
+        }
+    }
+
+    theorem put_step<X>(
+        f: JSArray::Factory<X>, mode: EnumerationKind, r: Row, s: JSArray::Heap<X>,
+        room: Dictionary::Space(s),
+    ):
+        Dictionary::Space(put(f, mode, r, s))
+            ∧ put(f, mode, r, s).heap.extra.next = advance(mode, s.heap.extra.next)
+            ∧ (∀ i: ℕ, i < s.heap.extra.next → KeyLog::Same(s, put(f, mode, r, s), i))
+    {
+        match mode {
+            EnumKeys => ⟨room, Refl(), λ i _ => s.same(i)⟩,
+            EnumValues => ⟨room, Refl(), λ i _ => s.same(i)⟩,
+            EnumEntries => ⟨store_room(f, s, r.key, r.value, room), store_next(f, s, r.key, r.value, room),
+                store_same(f, s, r.key, r.value, room)⟩,
+        }
+    }
+
+    theorem monotone(mode: EnumerationKind, n: ℕ): n <= advance(mode, n) {
+        match mode {
+            EnumKeys => le_refl(n),
+            EnumValues => le_refl(n),
+            EnumEntries => self_succ(n),
+        }
+    }
+}

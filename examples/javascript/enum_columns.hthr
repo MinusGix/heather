@@ -1,0 +1,104 @@
+// Reading the three result arrays and the pair they point to through
+// Get in the final heap, with arbitrary hooks and inherited properties.
+import self::enum_aligned;
+
+namespace Enumeration {
+    priv theorem step_index(n, i: ℕ): Succ(n) + i = n + Succ(i) { by omega }
+
+    theorem object_at(rs: List<Row>):
+        ∀ n, i: ℕ, ∀ r: Row, rs.get(i) = Some(r)
+            → output(EnumEntries, rs, n).get(i) = Some(Object(n + i))
+    {
+        match rs {
+            [] => λ _ i _ seen => {
+                have nonneg: 0 <= i := by omega;
+                have gone := nth_past_end<Row>([], i, nonneg);
+                rw(gone) in seen;
+                by ground
+            },
+            [_, .._] with (ih) => λ n i r seen => match i {
+                Zero => {
+                    have eq: n + 0 = n := by omega;
+                    rw(eq);
+                    Refl()
+                },
+                Succ(j) => {
+                    have found := ih(Succ(n), j, r, seen);
+                    rw(step_index) in found;
+                    found
+                },
+            },
+        }
+    }
+
+    fn ReadsAt<X>(ops: PropertyOps<JSArray::Heap<X>>, t: JSArray::Heap<X>, a: ℕ, i: JSSize, v: Value) → Sort {
+        ops.get_object(a, StringKey(DecimalKey::text(i))).run(t) = (Ok(v), t)
+    }
+
+    theorem at_index<X>(
+        ops: PropertyOps<JSArray::Heap<X>>, t: JSArray::Heap<X>, a: ℕ, i: JSSize, v: Value, vs: List<Value>,
+        reads: Reads(ops, a),
+        cells: ArrayCells(t, a, vs),
+        found: vs.get(i.value) = Some(v),
+    ): ReadsAt(ops, t, a, i, v) {
+        have data := cells.at(i);
+        rw(found) in data;
+        reads(t, DecimalKey::text(i), v, true, true, data)
+    }
+
+    fn Columns<X>(ops: PropertyOps<JSArray::Heap<X>>, f: JSArray::Factory<X>, rs: List<Row>, out: Results<X>) → Sort {
+        let t := out.entries.snd;
+        ∃ a, b, c: ℕ, out.keys.fst = Ok(Some(a))
+            ∧ out.values.fst = Ok(Some(b))
+            ∧ out.entries.fst = Ok(Some(c))
+            ∧ b = Succ(a)
+            ∧ c = Succ(b) + rs.len()
+            ∧ (∀ i: JSSize, ∀ r: Row, rs.get(i.value) = Some(r)
+                → ∃ id: ℕ, id = Succ(b) + i.value
+                    ∧ Packed(t, id, f.prototype, r)
+                    ∧ ReadsAt(ops, t, a, i, Str(r.key))
+                    ∧ ReadsAt(ops, t, b, i, r.value)
+                    ∧ ReadsAt(ops, t, c, i, Object(id))
+                    ∧ ReadsAt(ops, t, id, KeyProof::low(0), Str(r.key))
+                    ∧ ReadsAt(ops, t, id, KeyProof::low(1), r.value))
+    }
+
+    theorem read<X>(
+        ops: PropertyOps<JSArray::Heap<X>>, f: JSArray::Factory<X>, s: JSArray::Heap<X>, rs: List<Row>, out: Results<X>,
+        ok: Aligned(f, s, rs, out),
+        reads: ∀ id: ℕ, Reads(ops, id),
+    ): Columns(ops, f, rs, out) {
+        let t := out.entries.snd;
+        let a := s.heap.extra.next;
+        let b := out.keys.snd.heap.extra.next;
+        let n := out.values.snd.heap.extra.next;
+        let c := n + rs.len();
+        have total: c = Succ(b) + rs.len() := cong_fn(λ j => j + rs.len(), ok.first_pair);
+        ⟨a, b, c, ok.names, ok.values, ok.entries, ok.second, total, λ i r found => {
+            let id := n + i.value;
+            have index: id = Succ(b) + i.value := cong_fn(λ j => j + i.value, ok.first_pair);
+            have pair := ok.inner(i.value, r, found);
+            have name: left(rs).get(i.value) = Some(Str(r.key)) := { rw(left, nth_map, found); Refl() };
+            have value: right(rs).get(i.value) = Some(r.value) := { rw(right, nth_map, found); Refl() };
+            have key := at_index(ops, t, a, i, Str(r.key), left(rs), reads(a), ok.left, name);
+            have val := at_index(ops, t, b, i, r.value, right(rs), reads(b), ok.right, value);
+            have obj := at_index(ops, t, c, i, Object(id), output(EnumEntries, rs, n), reads(c), ok.outer,
+                object_at(rs, n, i.value, r, found));
+            have fst := reads(id, t, DecimalKey::text(KeyProof::low(0)), Str(r.key), true, true, pair.first);
+            have snd := reads(id, t, DecimalKey::text(KeyProof::low(1)), r.value, true, true, pair.second);
+            ⟨id, index, pair, key, val, obj, fst, snd⟩
+        }⟩
+    }
+
+    theorem columns<X>(
+        f: JSArray::Factory<X>, obj: ℕ, s: JSArray::Heap<X>, rs: List<Row>,
+        live: obj < s.heap.extra.next,
+        room: Dictionary::Space(s),
+        gets: ∀ i: ℕ, Reads(f.vm.ops, i),
+        view: rows(s.heap.own(obj), s.keys(obj)) = Some(rs),
+        prints: JSArray::Prints(f.digits, f.policy, rs.len()),
+    ): Columns(f.vm.ops, f, rs, run(f, obj, s)) {
+        have done := sequential(f, obj, s, rs, live, room, gets(obj), view, prints);
+        read(f.vm.ops, f, s, rs, run(f, obj, s), aligned(f, s, rs, run(f, obj, s), done), gets)
+    }
+}

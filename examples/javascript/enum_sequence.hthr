@@ -1,0 +1,127 @@
+// Three successive calls on one object. The intervening allocations
+// must preserve the evidence for the source, not just its list of keys.
+import self::enum_arrays;
+
+namespace Enumeration {
+    theorem same_rows(
+        a, b: Cells,
+        eq: ∀ k: PropertyKey, a(k) = b(k),
+        ks: List<PropertyKey>,
+    ): rows(a, ks) = rows(b, ks) {
+        match ks {
+            [] => Refl(),
+            [k, .._] with (ih) => {
+                have same: classify(a, k) = classify(b, k) := match k {
+                    SymbolKey(_) => Refl(),
+                    StringKey(x) => by rw(classify, eq(StringKey(x))),
+                };
+                rw(rows, same, ih);
+                Refl()
+            },
+        }
+    }
+
+    theorem retained<X>(
+        f: JSArray::Factory<X>, s: JSArray::Heap<X>, vs: List<Value>, out: JSArray::Reply<X>, obj: ℕ, rs: List<Row>,
+        live: obj < s.heap.extra.next,
+        view: rows(s.heap.own(obj), s.keys(obj)) = Some(rs),
+        post: JSArray::Returns(f, s, vs, out),
+    ): obj < out.snd.heap.extra.next ∧ rows(out.snd.heap.own(obj), out.snd.keys(obj)) = Some(rs) {
+        have earlier := JSArray::previous_cells(f, s, vs, out, post, obj, live);
+        have order: out.snd.keys(obj) = s.keys(obj) := cong_fn(KeyHistory::arrange, earlier.order);
+        have count := JSArray::one_allocation(f, s, vs, out, post).left;
+        rw(order, count);
+        ⟨lt_of_lt_of_le(live, self_succ(_)),
+            same_rows(out.snd.heap.own(obj), s.heap.own(obj), earlier.cells, s.keys(obj)).trans(view)⟩
+    }
+
+    fn left(rs: List<Row>) → List<Value> { rs.map(λ r => Str(r.key)) }
+
+    fn right(rs: List<Row>) → List<Value> { rs.map(λ r => r.value) }
+
+    theorem keys<X>(
+        f: JSArray::Factory<X>, obj: ℕ, s: JSArray::Heap<X>, rs: List<Row>,
+        live: obj < s.heap.extra.next,
+        room: Dictionary::Space(s),
+        gets: Reads(f.vm.ops, obj),
+        view: rows(s.heap.own(obj), s.keys(obj)) = Some(rs),
+        prints: JSArray::Prints(f.digits, f.policy, rs.len()),
+    ): JSArray::Returns(f, s, left(rs), JSArray::keys(f, KeyLog::methods, Object(obj)).run(s)) {
+        have ready := ordinary(f, EnumKeys, obj, s, rs, live, room, gets, view);
+        rw(projections(rs, s.heap.extra.next).left, unmodified(f, rs, s).left) in ready;
+        have count: JSArray::Prints(f.digits, f.policy, left(rs).len()) := { rw(left, len_map); prints };
+        returns(f, KeyLog::methods, EnumKeys, Object(obj), obj, s, s, s, left(rs), Refl(), ready, room, count)
+    }
+
+    struct Results<X> {
+        keys: JSArray::Reply<X>,
+        values: JSArray::Reply<X>,
+        entries: JSArray::Reply<X>,
+    }
+
+    fn thread<X>(a: JSArray::Reply<X>, b, c: JSArray::Heap<X> → JSArray::Reply<X>) → Results<X> {
+        let middle := b(a.snd);
+        Results::mk(a, middle, c(middle.snd))
+    }
+
+    theorem flow<X>(a: JSArray::Reply<X>, b, c: JSArray::Heap<X> → JSArray::Reply<X>):
+        thread(a, b, c).keys = a
+            ∧ thread(a, b, c).values = b(thread(a, b, c).keys.snd)
+            ∧ thread(a, b, c).entries = c(thread(a, b, c).values.snd)
+    {
+        ⟨Refl(), Refl(), Refl()⟩
+    }
+
+    fn run<X>(f: JSArray::Factory<X>, obj: ℕ, s: JSArray::Heap<X>) → Results<X> {
+        let a := JSArray::keys(f, KeyLog::methods, Object(obj)).run(s);
+        let b := JSArray::values(f, KeyLog::methods, Object(obj)).run;
+        let c := JSArray::entries(f, KeyLog::methods, Object(obj)).run;
+        thread(a, b, c)
+    }
+
+    struct Returned<X>(f: JSArray::Factory<X>, s: JSArray::Heap<X>, rs: List<Row>, out: Results<X>) {
+        first: JSArray::Returns(f, s, left(rs), out.keys),
+        second: JSArray::Returns(f, out.keys.snd, right(rs), out.values),
+        third: Pairs(f, out.values.snd, rs, out.entries),
+    }
+
+    theorem schedule<X>(
+        f: JSArray::Factory<X>, obj: ℕ, s: JSArray::Heap<X>, rs: List<Row>, out: Results<X>,
+        live: obj < s.heap.extra.next,
+        room: Dictionary::Space(s),
+        gets: Reads(f.vm.ops, obj),
+        view: rows(s.heap.own(obj), s.keys(obj)) = Some(rs),
+        prints: JSArray::Prints(f.digits, f.policy, rs.len()),
+        a: out.keys = JSArray::keys(f, KeyLog::methods, Object(obj)).run(s),
+        b: out.values = JSArray::values(f, KeyLog::methods, Object(obj)).run(out.keys.snd),
+        c: out.entries = JSArray::entries(f, KeyLog::methods, Object(obj)).run(out.values.snd),
+    ): Returned(f, s, rs, out) {
+        have first: JSArray::Returns(f, s, left(rs), out.keys) :=
+            { rw(a); keys(f, obj, s, rs, live, room, gets, view, prints) };
+        have ⟨old, same⟩ := retained(f, s, left(rs), out.keys, obj, rs, live, view, first);
+        have second: JSArray::Returns(f, out.keys.snd, right(rs), out.values) := {
+            rw(b);
+            values(f, obj, out.keys.snd, rs, old, first.built.room, gets, same, prints)
+        };
+        have ⟨older, still⟩ := retained(f, out.keys.snd, right(rs), out.values, obj, rs, old, same, second);
+        apply Returned::mk(first, second);
+        rw(c);
+        entries(f, obj, out.values.snd, rs, older, second.built.room, gets, still, prints)
+    }
+
+    theorem sequential<X>(
+        f: JSArray::Factory<X>, obj: ℕ, s: JSArray::Heap<X>, rs: List<Row>,
+        live: obj < s.heap.extra.next,
+        room: Dictionary::Space(s),
+        gets: Reads(f.vm.ops, obj),
+        view: rows(s.heap.own(obj), s.keys(obj)) = Some(rs),
+        prints: JSArray::Prints(f.digits, f.policy, rs.len()),
+    ): Returned(f, s, rs, run(f, obj, s)) {
+        let a := JSArray::keys(f, KeyLog::methods, Object(obj)).run(s);
+        let b := JSArray::values(f, KeyLog::methods, Object(obj)).run;
+        let c := JSArray::entries(f, KeyLog::methods, Object(obj)).run;
+        have eq := flow(a, b, c);
+        rw(run);
+        schedule(f, obj, s, rs, thread(a, b, c), live, room, gets, view, prints, eq.left, eq.right.left, eq.right.right)
+    }
+}

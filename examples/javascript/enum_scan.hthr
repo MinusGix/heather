@@ -1,0 +1,97 @@
+// Simulate the generated loop against the initial ordinary cells.
+// Pair allocation changes the heap between visits. It cannot change
+// any source cell while the source id is already allocated.
+import self::enum_picked;
+
+namespace Enumeration {
+    fn Computes<X>(
+        f: JSArray::Factory<X>,
+        mode: EnumerationKind,
+        obj: ℕ,
+        ks: List<PropertyKey>,
+        s: JSArray::Heap<X>,
+        rs: List<Row>,
+    ) → Sort {
+        scan(f, KeyLog::methods, obj, mode, ks).run(s)
+            = (Ok(Some(output(mode, rs, s.heap.extra.next))), fill(f, mode, rs, s))
+    }
+
+    theorem add<X>(
+        f: JSArray::Factory<X>, mode: EnumerationKind, obj: ℕ, ks: List<PropertyKey>, s: JSArray::Heap<X>,
+        k: PropertyKey, r: Row, rs: List<Row>,
+        first: visit(f, KeyLog::methods, obj, mode, k).run(s)
+            = (Ok(EmitValue(project(mode, r, s.heap.extra.next))), put(f, mode, r, s)),
+        next: put(f, mode, r, s).heap.extra.next = advance(mode, s.heap.extra.next),
+        rest: Computes(f, mode, obj, ks, put(f, mode, r, s), rs),
+    ): Computes(f, mode, obj, [k, ..ks], s, [r, ..rs]) {
+        let t := put(f, mode, r, s);
+        rw(Computes, next) in rest;
+        include(ks, visit(f, KeyLog::methods, obj, mode), k, s, t, fill(f, mode, rs, t),
+            project(mode, r, s.heap.extra.next), output(mode, rs, advance(mode, s.heap.extra.next)), first, rest)
+    }
+
+    theorem cons_rows(
+        r: Row, rest: Option<List<Row>>, all: List<Row>,
+        ok: rest.map(λ rs => [r, ..rs]) = Some(all),
+    ): ∃ rs: List<Row>, rest = Some(rs) ∧ all = [r, ..rs] {
+        match rest {
+            None => by ground(Option::map),
+            Some(xs) => ⟨xs, Refl(), by ground(Option::map)⟩,
+        }
+    }
+
+    theorem simulate<X>(
+        f: JSArray::Factory<X>, mode: EnumerationKind, obj: ℕ,
+        gets: Reads(f.vm.ops, obj),
+        own: Cells, ks: List<PropertyKey>,
+    ): ∀ s: JSArray::Heap<X>, Dictionary::Space(s)
+        → obj < s.heap.extra.next
+        → Matches(own, s, obj)
+        → ∀ rs: List<Row>, rows(own, ks) = Some(rs) → Computes(f, mode, obj, ks, s, rs)
+    {
+        match ks {
+            [] => λ s _ _ _ rs h => {
+                have none: rs = [] := by ground(rows);
+                rw(none);
+                Refl()
+            },
+            [k, ..tail] with (ih) => λ s room live same rs h => {
+                rw(rows) in h;
+                match tag: classify(own, k) {
+                    Access => by ground,
+                    Omitted => {
+                        have first := invisible(f, mode, obj, s, own, same, k, tag);
+                        have rest := ih(s, room, live, same, rs, h);
+                        skip(tail, visit(f, KeyLog::methods, obj, mode), k, s, s, first).trans(rest)
+                    },
+                    Included(r) => {
+                        have ⟨xs, more, eq⟩ := cons_rows(r, rows(own, tail), rs, h);
+                        let t := put(f, mode, r, s);
+                        have ⟨free, next, prev⟩ := put_step(f, mode, r, s, room);
+                        have old: obj < t.heap.extra.next := {
+                            rw(next);
+                            lt_of_lt_of_le(live, monotone(mode, s.heap.extra.next))
+                        };
+                        have held: Matches(own, t, obj) := λ q => prev(obj, live).cells(q).trans(same(q));
+                        have first := included(f, mode, obj, s, own, same, k, r, tag, gets, room);
+                        rw(eq);
+                        add(f, mode, obj, tail, s, k, r, xs, first, next, ih(t, free, old, held, xs, more))
+                    },
+                }
+            },
+        }
+    }
+
+    theorem ordinary<X>(
+        f: JSArray::Factory<X>, mode: EnumerationKind, obj: ℕ, s: JSArray::Heap<X>, rs: List<Row>,
+        live: obj < s.heap.extra.next,
+        room: Dictionary::Space(s),
+        gets: Reads(f.vm.ops, obj),
+        view: rows(s.heap.own(obj), s.keys(obj)) = Some(rs),
+    ): JSArray::enumerable(f, KeyLog::methods, obj, mode).run(s)
+        = (Ok(Some(output(mode, rs, s.heap.extra.next))), fill(f, mode, rs, s))
+    {
+        have first := snapshot(f, KeyLog::methods, obj, mode, s.keys(obj), s, s, s.listed(obj));
+        first.trans(simulate(f, mode, obj, gets, s.heap.own(obj), s.keys(obj), s, room, live, λ _ => Refl(), rs, view))
+    }
+}

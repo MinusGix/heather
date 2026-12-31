@@ -1,0 +1,67 @@
+// Relate the actual three output arrays from separate calls on the
+// same ordinary input. Entries consumes a fresh identity per row.
+import self::enum_scan;
+import self::enum_pairs;
+
+namespace Enumeration {
+    theorem labels<X>(
+        f: JSArray::Factory<X>, obj: ℕ, s: JSArray::Heap<X>, rs: List<Row>,
+        live: obj < s.heap.extra.next,
+        room: Dictionary::Space(s),
+        gets: Reads(f.vm.ops, obj),
+        view: rows(s.heap.own(obj), s.keys(obj)) = Some(rs),
+    ): names(s, obj, s.keys(obj)) = rs.map(λ r => Str(r.key)) {
+        have listed := name_list(f, s, obj);
+        have data := ordinary(f, EnumKeys, obj, s, rs, live, room, gets, view);
+        have exact := listed.symm.trans(data);
+        rw(projections(rs, s.heap.extra.next).left) in exact;
+        by ground
+    }
+
+    theorem values<X>(
+        f: JSArray::Factory<X>, obj: ℕ, s: JSArray::Heap<X>, rs: List<Row>,
+        live: obj < s.heap.extra.next,
+        room: Dictionary::Space(s),
+        gets: Reads(f.vm.ops, obj),
+        view: rows(s.heap.own(obj), s.keys(obj)) = Some(rs),
+        prints: JSArray::Prints(f.digits, f.policy, rs.len()),
+    ): JSArray::Returns(f, s, rs.map(λ r => r.value), JSArray::values(f, KeyLog::methods, Object(obj)).run(s)) {
+        have ready := ordinary(f, EnumValues, obj, s, rs, live, room, gets, view);
+        rw(projections(rs, s.heap.extra.next).right, unmodified(f, rs, s).right) in ready;
+        have count: JSArray::Prints(f.digits, f.policy, rs.map(λ r => r.value).len()) := { rw(len_map); prints };
+        returns(f, KeyLog::methods, EnumValues, Object(obj), obj, s, s, s, rs.map(λ r => r.value), Refl(), ready, room, count)
+    }
+
+    struct Pairs<X>(f: JSArray::Factory<X>, s: JSArray::Heap<X>, rs: List<Row>, out: JSArray::Reply<X>) {
+        outer: JSArray::Returns(f, fill(f, EnumEntries, rs, s), output(EnumEntries, rs, s.heap.extra.next), out),
+        id: out.fst = Ok(Some(s.heap.extra.next + rs.len())),
+        row: ∀ i: ℕ, ∀ r: Row, rs.get(i) = Some(r) → Packed(out.snd, s.heap.extra.next + i, f.prototype, r),
+    }
+
+    theorem entries<X>(
+        f: JSArray::Factory<X>, obj: ℕ, s: JSArray::Heap<X>, rs: List<Row>,
+        live: obj < s.heap.extra.next,
+        room: Dictionary::Space(s),
+        gets: Reads(f.vm.ops, obj),
+        view: rows(s.heap.own(obj), s.keys(obj)) = Some(rs),
+        prints: JSArray::Prints(f.digits, f.policy, rs.len()),
+    ): Pairs(f, s, rs, JSArray::entries(f, KeyLog::methods, Object(obj)).run(s)) {
+        let t := fill(f, EnumEntries, rs, s);
+        let ids := output(EnumEntries, rs, s.heap.extra.next);
+        let out := JSArray::entries(f, KeyLog::methods, Object(obj)).run(s);
+        have ⟨free, total, _⟩ := advancing(f, rs, s, room);
+        have count: JSArray::Prints(f.digits, f.policy, ids.len()) := { rw(size); prints };
+        have ready := ordinary(f, EnumEntries, obj, s, rs, live, room, gets, view);
+        have outer :=
+            returns(f, KeyLog::methods, EnumEntries, Object(obj), obj, s, s, t, ids, Refl(), ready, free, count);
+        have result := outer.done;
+        rw(total) in result;
+        have same := preserves(f, t, ids, out, outer);
+        apply Pairs::mk(outer, result);
+        λ i r found => {
+            have below := nth_some_below(found);
+            have old: s.heap.extra.next + i < t.heap.extra.next := { rw(total); by omega };
+            keep(t, out.snd, s.heap.extra.next + i, f.prototype, r, old, same, pairs(f, rs, s, room, i, r, found))
+        }
+    }
+}

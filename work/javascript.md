@@ -186,6 +186,8 @@ The four [indexed reads](../scripts/ecma-import/compare-access.py) have 586 chec
 
 [DataView getters](../docs/library/javascript-views.md) cover three getters and three witness operations. `ViewWitness::boundary` gives the least required buffer size. `Views::length_change` and `Views::offset_change` characterize the effects of merged #3972, including shared length reads. Five engine runs match the release on all 205 fixtures. QuickJS supports 31 and agrees on all of them.
 
+[Reading the three arrays together](../docs/library/javascript-arrays.md#when-do-the-columns-agree) gives a precise condition on the source. `Enumeration::bounded` runs the three calls in sequence and reads the matching names, values and two-element pairs from one final heap. `data_iff` explains why hidden and Symbol accessors do not matter.
+
 [Enumerable own properties](../docs/library/javascript-arrays.md#which-keys-get-a-value) now drive `Object.keys`, `Object.values` and `Object.entries`. Given a distinct snapshot, `Enumeration::public_keys` proves that descriptor effects preserve order and cannot invent or repeat names. `late_throw` places a pair allocation before the next failing lookup and rules out the outer allocation on that path.
 
 [Executable proxy traces](../docs/library/javascript-arrays.md#comparing-the-observations) check 337 cases, including 85 differences shared by two QuickJS builds. In one case the exception agrees and a skipped lookup changes the final target. `ProxyKeys::retained` and `disappeared` isolate the effect of deleting a captured key. The five shell builds passed 270 Test262 runs for `Proxy/ownKeys`.
@@ -240,7 +242,7 @@ The caller supplies decimal formatting outside the index specialization, functio
 The memory model covers finite histories of one agent with an empty host order. Extend the validity proof to read-modify-write operations and several agents. Keep the separate membership tests visible until the block condition in the specification is clear.
 
 ## Resume
-Run `scripts/ecma-import/compare-ownkey.py --engine node --replay`. Check `examples/javascript/proxy_examples.hthr` and `examples/javascript/proxy_symbol.hthr`. Check `examples/javascript/enum_success.hthr` and `examples/javascript/enum_pair.hthr`. Prove the projections agree on ordinary data properties and compare what getters change in the three APIs.
+Run `scripts/ecma-import/compare-ownkey.py --engine node --replay`. Check `examples/javascript/proxy_examples.hthr` and `examples/javascript/proxy_symbol.hthr`. Check `examples/javascript/enum_success.hthr` and `examples/javascript/enum_pair.hthr`. Check `examples/javascript/enum_reload.hthr`. Construct a getter that changes a later key using the ordinary operations, and compare the three calls against engines.
 
 Check `examples/javascript/key_counterexample.hthr` and `examples/javascript/key_sequence.hthr`. Compare the three returned arrays on ordinary and interleaved keys, including abrupt lookup. Try `--plan EnumerableOwnProperties` to see the two internal methods.
 

@@ -1,0 +1,94 @@
+// Key mode is a stable filter on ordinary objects. Even an enumerable
+// accessor contributes its name without running either accessor method.
+import self::enum_pair;
+import self::enum_order;
+import self::key_snapshot;
+
+namespace Enumeration {
+    fn shown<X>(s: KeyLog<X>, obj: ℕ, k: PropertyKey) → Bool {
+        match k {
+            SymbolKey(_) => false,
+            StringKey(x) => match s.heap.own(obj, StringKey(x)) {
+                None => false,
+                Some(p) => p.enumerable(),
+            },
+        }
+    }
+
+    fn names<X>(s: KeyLog<X>, obj: ℕ, ks: List<PropertyKey>) → List<Value> {
+        ks.filter(shown(s, obj)).map(PropertyKey::value)
+    }
+
+    theorem descriptor<X>(
+        s: JSArray::Heap<X>, obj: ℕ, k: JSString, d: Option<OwnProperty>,
+        cell: s.heap.own(obj, StringKey(k)) = d,
+    ): KeyLog::methods.lookup(obj, StringKey(k)).run(s) = (Ok(d), s) {
+        rw(-cell);
+        s.read(obj, StringKey(k))
+    }
+
+    theorem named<X>(
+        f: JSArray::Factory<X>, s: JSArray::Heap<X>, obj: ℕ, k: PropertyKey,
+    ): visit(f, KeyLog::methods, obj, EnumKeys, k).run(s)
+        = (Ok(if shown(s, obj, k) { EmitValue(k.value()) } else { SkipKey }), s)
+    {
+        match k {
+            SymbolKey(_) => Refl(),
+            StringKey(x) => {
+                rw(shown);
+                match h: s.heap.own(obj, StringKey(x)) {
+                    None => missing(f, KeyLog::methods, obj, EnumKeys, x, s, s, descriptor(s, obj, x, None, h)),
+                    Some(p) => {
+                        have got := descriptor(s, obj, x, Some(p), h);
+                        match yes: p.enumerable() {
+                            true => visible(f, KeyLog::methods, obj, EnumKeys, x, p, s, s, got, yes),
+                            false => hidden(f, KeyLog::methods, obj, EnumKeys, x, p, s, s, got, yes),
+                        }
+                    },
+                }
+            },
+        }
+    }
+
+    theorem name_scan<X>(f: JSArray::Factory<X>, s: JSArray::Heap<X>, obj: ℕ, ks: List<PropertyKey>):
+        scan(f, KeyLog::methods, obj, EnumKeys, ks).run(s) = (Ok(Some(names(s, obj, ks))), s)
+    {
+        match ks {
+            [] => Refl(),
+            [k, ..tail] with (ih) => {
+                let read := visit(f, KeyLog::methods, obj, EnumKeys);
+                have first := named(f, s, obj, k);
+                rw(names, List::filter);
+                match h: shown(s, obj, k) {
+                    true => include(tail, read, k, s, s, s, k.value(), names(s, obj, tail), first, ih),
+                    false => skip(tail, read, k, s, s, first).trans(ih),
+                }
+            },
+        }
+    }
+
+    theorem name_list<X>(f: JSArray::Factory<X>, s: JSArray::Heap<X>, obj: ℕ):
+        JSArray::enumerable(f, KeyLog::methods, obj, EnumKeys).run(s) = (Ok(Some(names(s, obj, s.keys(obj)))), s)
+    {
+        snapshot(f, KeyLog::methods, obj, EnumKeys, s.keys(obj), s, s, s.listed(obj))
+            .trans(name_scan(f, s, obj, s.keys(obj)))
+    }
+
+    theorem ordinary_keys<X>(
+        f: JSArray::Factory<X>, s: JSArray::Heap<X>, obj: ℕ,
+        room: Dictionary::Space(s),
+        prints: JSArray::Prints(f.digits, f.policy, s.keys(obj).len()),
+    ):
+        NoDup(names(s, obj, s.keys(obj)))
+            ∧ JSArray::Returns(f, s, names(s, obj, s.keys(obj)), JSArray::keys(f, KeyLog::methods, Object(obj)).run(s))
+    {
+        let ks := s.keys(obj);
+        let vs := names(s, obj, ks);
+        have done := name_list(f, s, obj);
+        have sub := ordered(f, KeyLog::methods, obj, ks, s, s, s, vs, s.listed(obj), done);
+        have distinct := Eval::distinct(Printed, determines, ks, s.unique(obj, room.valid), vs, sub);
+        have size: vs.len() <= ks.len() := { rw(names, len_map); len_filter(ks, shown(s, obj)) };
+        have enough: JSArray::Prints(f.digits, f.policy, vs.len()) := λ n h => prints(n, lt_of_lt_of_le(h, size));
+        ⟨distinct, returns(f, KeyLog::methods, EnumKeys, Object(obj), obj, s, s, s, vs, Refl(), done, room, enough)⟩
+    }
+}

@@ -1,0 +1,52 @@
+// Array construction leaves earlier objects alone. The projection
+// argument needs only the cells and histories of objects already live.
+// Reserve prototype paths separately when observing inherited methods.
+import self::enum_pair;
+
+namespace JSArray {
+    theorem previous_cells<X>(
+        f: Factory<X>, s: Heap<X>, xs: List<Value>, r: Reply<X>,
+        post: Returns(f, s, xs, r),
+        obj: ℕ,
+        live: obj < s.heap.extra.next,
+    ): KeyLog::Same(s, r.snd, obj) {
+        let id := s.heap.extra.next;
+        let t := recorded(s, f.prototype);
+        let u := fresh(s, f.prototype, 0);
+        have ne := ne_of_lt(live);
+        have put := t.elsewhere(id, length, cell(0, true), obj, ne);
+        have initial: KeyLog::Same(s, u, obj) := KeyLog::Same::mk(put.cells, put.order, put.open, put.path);
+        have rest: KeyLog::Same(u, r.snd, obj) := KeyLog::Same::mk(post.frame.other(obj, ne), post.frame.histories(obj, ne),
+            by rw(post.frame.open), by rw(post.frame.prototypes));
+        KeyLog::Same::chain(s, u, r.snd, obj, initial, rest)
+    }
+}
+
+namespace Enumeration {
+    fn store<X>(f: JSArray::Factory<X>, s: JSArray::Heap<X>, k: JSString, v: Value) → JSArray::Heap<X> {
+        JSArray::result(f, s, pair(k, v))
+    }
+
+    theorem store_room<X>(
+        f: JSArray::Factory<X>, s: JSArray::Heap<X>, k: JSString, v: Value,
+        room: Dictionary::Space(s),
+    ): Dictionary::Space(store(f, s, k, v)) {
+        allocated(f, k, v, s, room).right.built.room
+    }
+
+    theorem store_next<X>(
+        f: JSArray::Factory<X>, s: JSArray::Heap<X>, k: JSString, v: Value,
+        room: Dictionary::Space(s),
+    ): store(f, s, k, v).heap.extra.next = Succ(s.heap.extra.next) {
+        JSArray::one_allocation(f, s, pair(k, v), _, allocated(f, k, v, s, room).right).left
+    }
+
+    theorem store_same<X>(
+        f: JSArray::Factory<X>, s: JSArray::Heap<X>, k: JSString, v: Value,
+        room: Dictionary::Space(s),
+        obj: ℕ,
+        live: obj < s.heap.extra.next,
+    ): KeyLog::Same(s, store(f, s, k, v), obj) {
+        JSArray::previous_cells(f, s, pair(k, v), _, allocated(f, k, v, s, room).right, obj, live)
+    }
+}
