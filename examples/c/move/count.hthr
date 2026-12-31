@@ -1,0 +1,89 @@
+// Both compilers test a signed 32-bit count obtained by subtracting
+// pointers. On this branch the count fits in four bits. Prove the
+// effects of the truncations, tests and extensions once for all counts.
+export import self::repeat;
+import std::tactic;
+import std::core::bool::{ impossible_tf };
+import x86::Thread::Pieces;
+
+namespace C::Object::Shift::Select {
+    fn small(x: Linear) → Bits(32) { Bits::zext(32, x) }
+
+    fn nonpositive(x: Linear) → Bool {
+        let z := small(x) & small(x);
+        beq(z, bv(0, 32)) || bne(Bits::msb(z), false)
+    }
+
+    fn sign(x: Linear) → Linear { Bits::sext(64, small(x)) }
+
+    fn less(x: Linear) → Linear { Bits::zext(64, small(x) - bv(1, 32)) }
+
+    fn masked(x: Linear) → Linear {
+        Bits::zext(64, small(Bits::zext(64, small(x))) & bv(0x7fffffff, 32))
+    }
+
+    fn next(x: Linear) → Linear { Bits::zext(64, small(x + bv(1, 64))) }
+
+    fn previous(x: Linear) → Linear { next(x) + bv(1, 64).neg() }
+
+    namespace Count {
+        fn big(x: Bits(4)) → Linear { Bits::zext(64, x) }
+
+        theorem narrow(n: ℕ, low: n < 16): bv(n, 64) = big(bv(n, 4)) {
+            cong_fn(λ i => bv(i, 64), BitVec::to_nat_of_nat(4, n, low).symm)
+        }
+
+        theorem test(x: Bits(4)): nonpositive(big(x)) = beq(big(x), bv(0, 64)) {
+            rw(nonpositive, small, big);
+            by bv_decide
+        }
+
+        theorem wide(x: Bits(4)): sign(big(x)) = big(x) { rw(sign, small, big); by bv_decide }
+
+        theorem dec(x: Bits(4)): less(big(x) + bv(1, 64)) = big(x) { rw(less, small, big); by bv_decide }
+
+        theorem high(x: Bits(4)): masked(big(x)) = big(x) { rw(masked, small, big); by bv_decide }
+
+        theorem bumped(x: Bits(4)): next(big(x)) = big(x) + bv(1, 64) { rw(next, small, big); by bv_decide }
+
+        theorem fits(n: ℕ, low: n < 16): n < 2 ^ 64 {
+            have enough: 16 < 2 ^ 64 := by ground;
+            by omega
+        }
+
+        theorem skip(n: ℕ, low: n < 16): nonpositive(bv(n, 64)) = true ↔ n = 0 {
+            have checks: nonpositive(bv(n, 64)) = beq(bv(n, 64), bv(0, 64)) := { rw(narrow(n, low)); test(bv(n, 4)) };
+            rw(checks);
+            ⟨λ yes => BitVec::to_nat_of_nat(64, n, fits(n, low)).symm.trans(same_sound(yes)),
+                λ zero => { rw(zero); Refl() }⟩
+        }
+
+        theorem positive(n: ℕ, low: n < 16, h: nonpositive(bv(n, 64)) = false): 0 < n {
+            have nz: n ≠ 0 := λ zero => impossible_tf(skip(n, low).mpr(zero).symm.trans(h));
+            by omega
+        }
+
+        theorem signed(n: ℕ, low: n < 16): sign(bv(n, 64)) = bv(n, 64) { rw(narrow(n, low)); wide(bv(n, 4)) }
+
+        theorem prior(n: ℕ, low: n < 16, pos: 0 < n): less(bv(n, 64)) = bv(n, 64) - bv(1, 64) {
+            have same: bv(n, 64) = big(bv(n - 1, 4)) + bv(1, 64) := {
+                rw(-narrow(n - 1, by omega), Bits::count_up);
+                cong_fn(λ i => bv(i, 64), by omega)
+            };
+            rw(same, dec);
+            BitVec::add_sub_cancel(_, _).symm
+        }
+
+        theorem mask(n: ℕ, low: n < 16): masked(bv(n, 64)) = bv(n, 64) { rw(narrow(n, low)); high(bv(n, 4)) }
+
+        theorem increment(n: ℕ, low: n < 16): next(bv(n, 64)) = bv(Succ(n), 64) {
+            rw(-Bits::count_up(n), narrow(n, low));
+            bumped(bv(n, 4))
+        }
+
+        theorem same(n: ℕ, low: n < 16): previous(bv(n, 64)) = bv(n, 64) {
+            rw(previous, increment(n, low), -Bits::count_up(n));
+            BitVec::add_add_neg(_, _)
+        }
+    }
+}

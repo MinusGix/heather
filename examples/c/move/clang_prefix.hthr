@@ -1,0 +1,142 @@
+// Clang's count and overlap checks. The branches target separate
+// scalar, eight-byte and vector paths.
+export import examples::c::object::decoded_line;
+
+namespace C::Object::Shift::Select {
+    fn choose_sysv → Code {
+        [
+            line(b"\x48\x83\xfb\x10", Triv), // cmp rbx,0x10
+            line(b"\x48\x8b\x04\x24", Triv), // mov rax,QWORD PTR [rsp]
+            line(b"\x0f\x84\xb4\x02\x00\x00", Triv), // je 101f
+            line(b"\x48\x8d\x14\x1c", Triv), // lea rdx,[rsp+rbx*1]
+            line(b"\x48\x83\xc2\x10", Triv), // add rdx,0x10
+            line(b"\x48\x29\xc2", Triv), // sub rdx,rax
+            line(b"\x85\xd2", Triv), // test edx,edx
+            line(b"\x0f\x8e\x85\x02\x00\x00", Triv), // jle 1003
+            line(b"\x89\xd1", Triv), // mov ecx,edx
+            line(b"\x81\xe1\xff\xff\xff\x7f", Triv), // and ecx,0x7fffffff
+            line(b"\x8d\x42\x01", Triv), // lea eax,[rdx+0x1]
+            line(b"\x48\x8d\x78\xff", Triv), // lea rdi,[rax-0x1]
+            line(b"\xbe\x01\x00\x00\x00", Triv), // mov esi,0x1
+            line(b"\x48\x83\xff\x08", Triv), // cmp rdi,0x8
+            line(b"\x0f\x82\xfe\x01\x00\x00", Triv), // jb f9a
+        ]
+    }
+
+    fn choose_windows → Code {
+        [
+            line(b"\x49\x83\xff\x10", Triv), // cmp r15,0x10
+            line(b"\x0f\x84\x83\x02\x00\x00", Triv), // je f5f
+            line(b"\x4a\x8d\x14\x3c", Triv), // lea rdx,[rsp+r15*1]
+            line(b"\x48\x83\xc2\x20", Triv), // add rdx,0x20
+            line(b"\x48\x29\xfa", Triv), // sub rdx,rdi
+            line(b"\x85\xd2", Triv), // test edx,edx
+            line(b"\x0f\x8e\x5a\x02\x00\x00", Triv), // jle f49
+            line(b"\x89\xd1", Triv), // mov ecx,edx
+            line(b"\x81\xe1\xff\xff\xff\x7f", Triv), // and ecx,0x7fffffff
+            line(b"\x8d\x42\x01", Triv), // lea eax,[rdx+0x1]
+            line(b"\x4c\x8d\x48\xff", Triv), // lea r9,[rax-0x1]
+            line(b"\x41\xb8\x01\x00\x00\x00", Triv), // mov r8d,0x1
+            line(b"\x49\x83\xf9\x08", Triv), // cmp r9,0x8
+            line(b"\x0f\x82\xdb\x01\x00\x00", Triv), // jb ee9
+        ]
+    }
+
+    fn choose(t: Target) → Code {
+        match t {
+            sysv => choose_sysv,
+            windows => choose_windows,
+        }
+    }
+
+    theorem choose_decoded(t: Target): Code::AllRight(choose(t)) {
+        match t {
+            sysv => Code::decoded(choose_sysv, Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+            windows => Code::decoded(choose_windows, Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+        }
+    }
+
+    fn overlap_sysv → Code {
+        [
+            line(b"\x4c\x8d\x44\x24\x10", Triv), // lea r8,[rsp+0x10]
+            line(b"\x49\x29\xc0", Triv), // sub r8,rax
+            line(b"\x49\x83\xc0\x11", Triv), // add r8,0x11
+            line(b"\x4c\x8b\x14\x24", Triv), // mov r10,QWORD PTR [rsp]
+            line(b"\x4d\x8d\x0c\x0a", Triv), // lea r9,[r10+rcx*1]
+            line(b"\x4d\x39\xc8", Triv), // cmp r8,r9
+            line(b"\x73\x1a", Triv), // jae dcf
+            line(b"\x49\x89\xc8", Triv), // mov r8,rcx
+            line(b"\x49\x29\xc0", Triv), // sub r8,rax
+            line(b"\x4d\x01\xd0", Triv), // add r8,r10
+            line(b"\x49\xff\xc0", Triv), // inc r8
+            line(b"\x4c\x8d\x4c\x24\x20", Triv), // lea r9,[rsp+0x20]
+            line(b"\x4d\x39\xc8", Triv), // cmp r8,r9
+            line(b"\x0f\x82\xcb\x01\x00\x00", Triv), // jb f9a
+        ]
+    }
+
+    fn overlap_windows → Code {
+        [
+            line(b"\x4c\x8d\x54\x24\x20", Triv), // lea r10,[rsp+0x20]
+            line(b"\x49\x29\xc2", Triv), // sub r10,rax
+            line(b"\x49\x83\xc2\x11", Triv), // add r10,0x11
+            line(b"\x4c\x8d\x1c\x0f", Triv), // lea r11,[rdi+rcx*1]
+            line(b"\x4d\x39\xda", Triv), // cmp r10,r11
+            line(b"\x73\x1a", Triv), // jae d3d
+            line(b"\x49\x89\xca", Triv), // mov r10,rcx
+            line(b"\x49\x29\xc2", Triv), // sub r10,rax
+            line(b"\x49\x01\xfa", Triv), // add r10,rdi
+            line(b"\x49\xff\xc2", Triv), // inc r10
+            line(b"\x4c\x8d\x5c\x24\x30", Triv), // lea r11,[rsp+0x30]
+            line(b"\x4d\x39\xda", Triv), // cmp r10,r11
+            line(b"\x0f\x82\xac\x01\x00\x00", Triv), // jb ee9
+        ]
+    }
+
+    fn overlap(t: Target) → Code {
+        match t {
+            sysv => overlap_sysv,
+            windows => overlap_windows,
+        }
+    }
+
+    theorem overlap_decoded(t: Target): Code::AllRight(overlap(t)) {
+        match t {
+            sysv => Code::decoded(overlap_sysv, Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+            windows => Code::decoded(overlap_windows, Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+        }
+    }
+
+    fn cutoff_sysv → Code {
+        [
+            line(b"\x48\x83\xff\x20", Triv), // cmp rdi,0x20
+            line(b"\x0f\x83\x28\x01\x00\x00", Triv), // jae f01
+            line(b"\x45\x31\xc0", Triv), // xor r8d,r8d
+            line(b"\xe9\x7b\x01\x00\x00", Triv), // jmp f5c
+        ]
+    }
+
+    fn cutoff_windows → Code {
+        [
+            line(b"\x49\x89\xf6", Triv), // mov r14,rsi
+            line(b"\x49\x83\xf9\x20", Triv), // cmp r9,0x20
+            line(b"\x0f\x83\x02\x01\x00\x00", Triv), // jae e4c
+            line(b"\x45\x31\xd2", Triv), // xor r10d,r10d
+            line(b"\xe9\x53\x01\x00\x00", Triv), // jmp ea5
+        ]
+    }
+
+    fn cutoff(t: Target) → Code {
+        match t {
+            sysv => cutoff_sysv,
+            windows => cutoff_windows,
+        }
+    }
+
+    theorem cutoff_decoded(t: Target): Code::AllRight(cutoff(t)) {
+        match t {
+            sysv => Code::decoded(cutoff_sysv, Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+            windows => Code::decoded(cutoff_windows, Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+        }
+    }
+}

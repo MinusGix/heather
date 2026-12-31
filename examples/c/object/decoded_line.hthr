@@ -1,0 +1,26 @@
+// Let the decoder itself supply the instruction term. A proposal
+// gives only byte boundaries. An invalid instruction has no witness.
+// Use Code::decoded afterwards to check the result on every CPU.
+export import self::program;
+import std::core::option;
+import x86::Syntax::Instr;
+import x86::State::Mode;
+import x86::Encode::Portable;
+import x86::Decode::Encodable;
+export import x86::Thread::Decoded;
+
+namespace C::Object {
+    fn decoded_instruction(o: Option<Instr>, ok: o.IsSome()) → Instr {
+        match o {
+            Some(x) => x,
+            None => false_elim(ok),
+        }
+    }
+
+    fn line(
+        bytes: List<Byte>,
+        ok: Encodable::decodeBytes(Portable::baseline(Mode::long64, []), bytes).IsSome(),
+    ) → AsmLine {
+        AsmLine(bytes = bytes, instr = decoded_instruction(Encodable::decodeBytes(Portable::baseline(Mode::long64, []), bytes), ok))
+    }
+}

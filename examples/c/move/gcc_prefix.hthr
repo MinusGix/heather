@@ -1,0 +1,51 @@
+// GCC from the non-null pointer branch up to the first byte load.
+export import examples::c::object::decoded_line;
+
+namespace C::Object::Shift::Select {
+    fn before(t: Target) → Code {
+        match t {
+            sysv => [
+                line(b"\x48\x8b\x04\x24", Triv), // mov rax,QWORD PTR [rsp]
+                line(b"\x48\x89\xc1", Triv), // mov rcx,rax
+                line(b"\x48\x29\xd1", Triv), // sub rcx,rdx
+                line(b"\x48\x8d\x54\x24\x30", Triv), // lea rdx,[rsp+0x30]
+                line(b"\x48\x39\xd0", Triv), // cmp rax,rdx
+                line(b"\x0f\x84\x60\xff\xff\xff", Triv), // je 1d7
+                line(b"\x85\xc9", Triv), // test ecx,ecx
+                line(b"\x7e\x3c", Triv), // jle 2b7
+                line(b"\x48\x8b\x7c\x24\x10", Triv), // mov rdi,QWORD PTR [rsp+0x10]
+                line(b"\x48\x63\xf1", Triv), // movsxd rsi,ecx
+                line(b"\x83\xe9\x01", Triv), // sub ecx,0x1
+                line(b"\x48\x8d\x54\x24\x2f", Triv), // lea rdx,[rsp+0x2f]
+                line(b"\x48\x8d\x44\x37\xff", Triv), // lea rax,[rdi+rsi*1-0x1]
+                line(b"\x48\x8d\x74\x37\xfe", Triv), // lea rsi,[rdi+rsi*1-0x2]
+                line(b"\x48\x29\xce", Triv), // sub rsi,rcx
+                line(b"\x0f\x1f\x84\x00\x00\x00\x00\x00", Triv), // nop DWORD PTR [rax+rax*1+0x0]
+            ],
+            windows => [
+                line(b"\x4c\x89\xe9", Triv), // mov rcx,r13
+                line(b"\x48\x29\xc1", Triv), // sub rcx,rax
+                line(b"\x48\x8d\x44\x24\x40", Triv), // lea rax,[rsp+0x40]
+                line(b"\x49\x39\xc5", Triv), // cmp r13,rax
+                line(b"\x74\x84", Triv), // je 1e0
+                line(b"\x85\xc9", Triv), // test ecx,ecx
+                line(b"\x7e\x37", Triv), // jle 297
+                line(b"\x48\x8b\x74\x24\x28", Triv), // mov rsi,QWORD PTR [rsp+0x28]
+                line(b"\x4c\x63\xc1", Triv), // movsxd r8,ecx
+                line(b"\x83\xe9\x01", Triv), // sub ecx,0x1
+                line(b"\x48\x8d\x54\x24\x3f", Triv), // lea rdx,[rsp+0x3f]
+                line(b"\x4a\x8d\x44\x06\xff", Triv), // lea rax,[rsi+r8*1-0x1]
+                line(b"\x4e\x8d\x44\x06\xfe", Triv), // lea r8,[rsi+r8*1-0x2]
+                line(b"\x49\x29\xc8", Triv), // sub r8,rcx
+                line(b"\x0f\x1f\x00", Triv), // nop DWORD PTR [rax]
+            ],
+        }
+    }
+
+    theorem before_decoded(t: Target): Code::AllRight(before(t)) {
+        match t {
+            sysv => Code::decoded(before(Target::sysv), Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+            windows => Code::decoded(before(Target::windows), Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+        }
+    }
+}
