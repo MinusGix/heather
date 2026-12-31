@@ -56,7 +56,12 @@ static int checked(void) {
   if (fflush(stdout))
     return 6;
   uv_mutex_lock(&mutex);
-  return 7;  /* The library calls abort before this return. */
+  /* Only the version discarding the failure can reach this point.
+     The unsuccessful second lock added no claim on the mutex. */
+  puts("returned after error");
+  uv_mutex_unlock(&mutex);
+  uv_mutex_destroy(&mutex);
+  return 0;
 }
 #endif
 

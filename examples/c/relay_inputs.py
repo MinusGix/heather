@@ -86,7 +86,7 @@ def programs(obj, image, linkmap, names):
     return records
 
 
-def execute(cc, image):
+def execute(cc, image, *, edited=False):
     win = bool(cc.suffix)
     got = subprocess.run([*cc.runner, image], stdout=subprocess.PIPE, check=True, timeout=120)
     ordinary = got.stdout.decode("ascii").splitlines()
@@ -96,9 +96,43 @@ def execute(cc, image):
     # The checked run deliberately exercises the real library's abort path
     # in a child process. No fault injection or replacement pthread routine.
     child = subprocess.run([image, "checked"], stdout=subprocess.PIPE, timeout=10)
+    if edited:
+        trace = child.stdout.decode("ascii").splitlines()
+        require(child.returncode == 0 and trace == ["pthread EDEADLK", "returned after error"],
+                (child.returncode, child.stdout))
+        return dict(ordinary=ordinary, errorcheck=trace)
     require(child.returncode == -signal.SIGABRT and child.stdout == b"pthread EDEADLK\n",
             (child.returncode, child.stdout))
     return dict(ordinary=ordinary, errorcheck=["pthread EDEADLK", "SIGABRT"])
+
+
+def remove_guard(original):
+    function = select(original)["uv_mutex_lock"]
+    start, end = function["span"]
+    body = original[start:end]
+    guard = b"if (pthread_mutex_lock(mutex))\n    abort();"
+    require(body.count(guard) == 1, "unexpected guard")
+    # Keep subsequent line numbers and the actual provider unchanged.
+    result = body.replace(guard, b"pthread_mutex_lock(mutex);\n")
+    return original[:start] + result + original[end:]
+
+
+def replace(cc, client, units, source):
+    original = Path(source["path"]).read_bytes()[:source["size"]]
+    data = remove_guard(original)
+    path = cc.dest / "ignore.i"
+    path.write_bytes(data)
+    obj, command = compile_expanded(dict(units)["unix/thread.c"][1], path)
+    files = [obj if key == "unix/thread.c" else o for key, (o, _) in units]
+    image, linkmap = cc.path("ignore"), cc.dest / "ignore.map"
+    cc.run(cc.cc, *cc.flags, client, *files, *cc.link, *cc.libraries,
+           "-Wl,--discard-none", "-Xlinker", "-Map=" + str(linkmap), "-o", image)
+    observations = execute(cc, image, edited=True)
+    rows = programs(obj, image, linkmap, ["uv_mutex_lock"])
+    print(cc.name, "ignored lock result", observations, flush=True)
+    return dict(path=str(path), input=sha256(data), object=str(obj), object_sha256=digest(obj),
+                command=command, function=select(data)["uv_mutex_lock"], rows=rows, observations=observations,
+                image=str(image), map=str(linkmap), image_sha256=digest(image), map_sha256=digest(linkmap))
 
 
 def one(cc, inventory):
@@ -119,11 +153,18 @@ def one(cc, inventory):
     before = digest(path), digest(linkmap)
     rows = programs(obj, path, linkmap, source["functions"])
     observed = execute(cc, path)
+    edit = None if win else replace(cc, client, units, source)
     require(before == (digest(path), digest(linkmap)) and digest(inventory) == fingerprint
             and inputs(cc.source, inventory)[2] == units, "changed link inputs")
     print(profile, cc.name, len(rows), observed, flush=True)
-    return dict(source=source, rows=rows, observations=observed, inventory=fingerprint,
+    return dict(source=source, rows=rows, observations=observed, edit=edit, inventory=fingerprint,
                 image=str(path), map=str(linkmap), image_sha256=before[0], map_sha256=before[1])
+
+
+def verify_link(run, obj, names):
+    image, linkmap = Path(run["image"]), Path(run["map"])
+    require(digest(image) == run["image_sha256"] and digest(linkmap) == run["map_sha256"], "changed image")
+    require(programs(obj, image, linkmap, names) == run["rows"], "changed rows")
 
 
 def collect(dest):
@@ -140,10 +181,17 @@ def collect(dest):
         require(sha256(body) == src["sha256"] and sha256(data) == src["input"]
                 and select(data) == src["functions"] and data + asserts(src["functions"]) == body
                 and digest(file.with_suffix(".o")) == src["rebuilt"], "changed expansion")
-        obj, image, linkmap = Path(src["object"]), Path(run["image"]), Path(run["map"])
-        require(digest(obj) == src["object_sha256"] and digest(image) == run["image_sha256"]
-                and digest(linkmap) == run["map_sha256"], "changed inputs")
-        require(programs(obj, image, linkmap, src["functions"]) == run["rows"], "changed rows")
+        obj = Path(src["object"])
+        require(digest(obj) == src["object_sha256"], "changed object")
+        verify_link(run, obj, src["functions"])
+        edit = run["edit"]
+        require(key.startswith("linux_") == (edit is not None), "missing or unexpected Linux edit")
+        if edit:
+            changed, obj = Path(edit["path"]).read_bytes(), Path(edit["object"])
+            require(changed == remove_guard(data) and sha256(changed) == edit["input"]
+                    and edit["function"] == select(changed)["uv_mutex_lock"]
+                    and digest(obj) == edit["object_sha256"], "changed replacement")
+            verify_link(edit, obj, ["uv_mutex_lock"])
         result.append((key, data, run))
     require(result and raw == path.read_bytes(), "empty or changed experiment")
     return sha256(raw), result
