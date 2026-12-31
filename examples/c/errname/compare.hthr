@@ -1,0 +1,92 @@
+// Compare raw numbers separately from symbolic names. A word that
+// names an error in one build may select the formatter in another.
+export import self::answer;
+import std::core::condition;
+import std::core::option;
+import std::data::list::equal;
+import std::data::list::mem;
+import std::tactic::ground;
+
+namespace C::Source::ErrName {
+    fn code(cases: Cases, name: Text) → Option<u32> {
+        match cases {
+            [] => None,
+            [h, .._] with (rest) => if name = h.snd { Some(h.fst) } else { rest },
+        }
+    }
+
+    namespace Program(q: Program) {
+        fn consistent(item: u32 × Text) → Bool {
+            match q.pick(item.fst) {
+                None => true,
+                Some(text) => if item.snd = text { true } else { false },
+            }
+        }
+
+        fn provides(item: u32 × Text) → Bool {
+            match code(q.cases, item.snd) {
+                None => false,
+                Some(key) => match q.pick(key) {
+                    None => false,
+                    Some(text) => if item.snd = text { true } else { false },
+                },
+            }
+        }
+    }
+
+    theorem same(a, b: Text, check: (if a = b { true } else { false }) = true): a = b {
+        if eq: a = b {
+            eq
+        } else {
+            rw(Condition::skipped(eq)) in check;
+            by ground(check)
+        }
+    }
+
+    struct Comparison(p, q: Program) {
+        consistent: p.cases.all(q.consistent) = true,
+        provides: p.cases.all(q.provides) = true,
+    }
+
+    namespace Comparison({ p, q: Program }, c: Comparison(p, q)) {
+        theorem shared(k: u32, a, b: Text, left: p.pick(k) = Some(a), right: q.pick(k) = Some(b)): a = b {
+            have ok: q.consistent((k, a)) = true :=
+                List::all_iff(xs := p.cases, p := q.consistent).mp(c.consistent, (k, a), selected(p.cases, k, a, left));
+            rw(Program::consistent, right) in ok;
+            same(a, b, ok)
+        }
+
+        theorem numbers(k: u32): p.pick(k) = q.pick(k) ↔ p.pick(k).is_some() = q.pick(k).is_some() {
+            ⟨λ same => { rw(same); Refl() }, λ same => {
+                match left: p.pick(k) generalizing (same) {
+                    None => match right: q.pick(k) generalizing (same) {
+                        None => Refl(),
+                        Some(_) => by ground(same),
+                    },
+                    Some(a) => match right: q.pick(k) generalizing (same) {
+                        None => by ground(same),
+                        Some(b) => cong_fn(λ x => Some(x), c.shared(k, a, b, left, right)),
+                    },
+                }
+            }⟩
+        }
+
+        theorem names(k: u32, text: Text, hit: p.pick(k) = Some(text)):
+            ∃ j: u32, code(q.cases, text) = Some(j) ∧ q.pick(j) = Some(text)
+        {
+            have ok: q.provides((k, text)) = true :=
+                List::all_iff(xs := p.cases, p := q.provides).mp(c.provides, (k, text), selected(p.cases, k, text, hit));
+            rw(Program::provides) in ok;
+            match found: code(q.cases, text) {
+                None => by ground(ok),
+                Some(j) => match at: q.pick(j) {
+                    None => by ground(ok),
+                    Some(s) => {
+                        have eq := same(text, s, ok);
+                        ⟨j, Refl(), at.trans(cong_fn(λ x => Some(x), eq.symm))⟩
+                    },
+                },
+            }
+        }
+    }
+}
