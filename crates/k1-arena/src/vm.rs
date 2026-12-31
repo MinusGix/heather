@@ -468,8 +468,14 @@ impl VmRuntime {
         if !self.readback_memo.is_empty() { self.readback_memo.clear(); }
         if !self.val_rb_v.is_empty() { self.val_rb_v.clear(); }
         if !self.val_rb_t.is_empty() { self.val_rb_t.clear(); }
-        if self.heap.capacity() > (1 << 20) { self.heap.shrink_to(1 << 16); }
-        if self.thunks.capacity() > (1 << 18) { self.thunks.shrink_to(1 << 14); }
+        if self.heap.capacity() > (1 << 18) { self.heap.shrink_to(1 << 14); }
+        if self.thunks.capacity() > (1 << 17) { self.thunks.shrink_to(1 << 13); }
+        if self.closed_ast.capacity() > (1 << 15) { self.closed_ast.shrink_to(1 << 12); }
+        if self.nbe_lifted.capacity() > (1 << 15) { self.nbe_lifted.shrink_to(1 << 12); }
+        if self.t_to_vm.capacity() > (1 << 15) { self.t_to_vm.shrink_to(1 << 12); }
+        if self.readback_memo.capacity() > (1 << 15) { self.readback_memo.shrink_to(1 << 12); }
+        if self.val_rb_v.capacity() > (1 << 15) { self.val_rb_v.shrink_to(1 << 12); }
+        if self.val_rb_t.capacity() > (1 << 15) { self.val_rb_t.shrink_to(1 << 12); }
     }
 
     #[inline]
@@ -5616,7 +5622,8 @@ impl Checker<'_> {
                     }
                     self.vm.vm_rt.cont_args.truncate(args_off as usize);
                     let p = self.vm_nat_mul(n, m)?;
-                    let f = VmVal::nullary(id);
+                    let f_expr = self.db.constant(id, &[])?;
+                    let f = self.vm_ast_thunk(f_expr, 0)?;
                     let app1 = self.vm.vm_rt.alloc_thunk(VmThunk::App { f, x: rest })?;
                     let base = self.vm.vm_rt.alloc_thunk(VmThunk::App { f: app1, x: v })?;
                     *cur_val = Some(self.vm.vm_rt.make_plus(p, base)?);
@@ -6356,7 +6363,13 @@ impl Checker<'_> {
                             if is_heap { self.vm.vm_rt.val_rb_v.insert(v.0, nb); }
                             v_stack.push(nb);
                         }
-                        TAG_NULLARY => v_stack.push(self.vm.value(Val::Const(v.payload() as u32, 0))?),
+                        TAG_NULLARY => {
+                            let id = v.payload() as u32;
+                            if self.db.prefix.get(id as usize).is_some_and(|e| e.body.is_some()) {
+                                return Err(VmErr::Bail);
+                            }
+                            v_stack.push(self.vm.value(Val::Const(id, 0))?);
+                        }
                         TAG_ATOM => {
                             let p = v.payload();
                             let tag_u = (p >> 32) as usize;
@@ -6802,22 +6815,38 @@ impl Checker<'_> {
         let (count, open, trying) = (self.count.take(), self.open.take(), std::mem::take(&mut self.trying));
         let saved_unary = (self.db.unary_nat_steps, self.db.unary_nat_max_lit);
         self.vm.in_vm_recheck = true;
-        let mut same = HashSet::default();
-        let mut same_vals = HashSet::default();
+        let mut same = std::mem::take(&mut self.vm.recheck_same);
+        let mut same_vals = std::mem::take(&mut self.vm.recheck_same_vals);
+        let mut v_nbe_out = None;
         let check = self.vm.fresh_thunk_from_src(src).and_then(|fresh_t| {
             let v_nbe = if total_nat { self.force_nat(fresh_t)? } else { self.force(fresh_t)? };
+            v_nbe_out = Some(v_nbe);
             self.same_result(v_vm, v_nbe, &mut same, &mut same_vals)
         });
+        self.vm.recheck_same = same;
+        self.vm.recheck_same_vals = same_vals;
         self.vm.in_vm_recheck = false;
+        if self.vm.spelled_truncated {
+            self.vm.spelled.clear();
+            self.vm.spelled_truncated = false;
+        }
         (self.f, self.count, self.open, self.trying) = (limits, count, open, trying);
         (self.db.unary_nat_steps, self.db.unary_nat_max_lit) = saved_unary;
         match check {
             Err(Error::Fuel | Error::Depth | Error::Overflow) => {
                 if let Some(d) = &mut self.db.doubts { d.unfinished += 1; }
             }
-            other => {
-                assert_eq!(other, Ok(true), "VM result disagrees with NbE");
+            Ok(true) => {
                 if let Some(d) = &mut self.db.doubts { d.vm_checks += 1; }
+            }
+            other => {
+                let vm_val = self.vm.val(v_vm);
+                let nbe_val = v_nbe_out.map(|v| self.vm.val(v));
+                panic!(
+                    "VM result disagrees with NbE: check={other:?} decl={} total_nat={total_nat} whole={} vm_val={vm_val:?} nbe_val={nbe_val:?}",
+                    self.db.prefix.len(),
+                    self.vm.whole,
+                );
             }
         }
     }

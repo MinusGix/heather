@@ -225,6 +225,8 @@ pub(super) struct Values {
     pub(super) stuck_proj: HashSet<T>,
     pub(super) in_vm_eval: bool,
     pub(super) in_vm_recheck: bool,
+    pub(super) recheck_same: HashSet<(T, T)>,
+    pub(super) recheck_same_vals: HashSet<(V, V)>,
     pub(super) vm_bailed: HashSet<E>,
     pub(super) vm_thunk_bailed: HashSet<T>,
     pub(super) vm_rt: vm::VmRuntime,

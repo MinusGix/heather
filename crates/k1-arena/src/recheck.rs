@@ -55,6 +55,7 @@ impl Checker<'_> {
         std::mem::swap(&mut self.vm.spelled, &mut self.vm.whole_spelled);
         self.vm.spelled_truncated = false;
         self.vm.whole = true;
+        let prev_recheck = std::mem::replace(&mut self.vm.in_vm_recheck, true);
         let mut done = Doubts::default();
         let mut same = HashSet::default();
         let mut same_vals = HashSet::default();
@@ -79,6 +80,7 @@ impl Checker<'_> {
             if known.is_some() { done.computed += 1 }
             done.calls += 1;
         }
+        self.vm.in_vm_recheck = prev_recheck;
         self.vm.whole = false;
         std::mem::swap(&mut self.vm.open, &mut self.vm.whole_open);
         std::mem::swap(&mut self.vm.spelled, &mut self.vm.whole_spelled);
@@ -88,44 +90,66 @@ impl Checker<'_> {
 
     /// Whether two values are the same, part by part. Nothing here needs a type.
     pub(super) fn same_result(&mut self, v: V, w: V, same: &mut HashSet<(T, T)>, same_vals: &mut HashSet<(V, V)>) -> Result<bool> {
-        self.f.tick()?;
-        if v == w || same_vals.contains(&(v, w)) { return Ok(true); }
-        self.f.enter()?;
-        let ok = match (self.vm.val(v), self.vm.val(w)) {
-            (Val::Bind { tag, dom, body, env }, Val::Bind { tag: t, dom: d, body: b, env: n }) if tag == t => {
-                self.same_part(dom, d, same, same_vals)? && {
-                    let x = self.vm.fresh(dom)?;
-                    let (l, r) = (self.close(body, env, x)?, self.close(b, n, x)?);
-                    self.same_part(l, r, same, same_vals)?
+        enum Work {
+            Val(V, V),
+            Part(T, T),
+            DoneVal(V, V),
+            DonePart(T, T),
+        }
+        let prev_recheck = std::mem::replace(&mut self.vm.in_vm_recheck, true);
+        let res = (|| -> Result<bool> {
+            let mut work = vec![Work::Val(v, w)];
+            while let Some(item) = work.pop() {
+                match item {
+                    Work::DoneVal(a, b) => { same_vals.insert((a, b)); }
+                    Work::DonePart(a, b) => { same.insert((a, b)); }
+                    Work::Part(x, y) => {
+                        if self.alike(x, y)? || same.contains(&(x, y)) { continue; }
+                        let (a, b) = (self.force(x)?, self.force(y)?);
+                        work.push(Work::DonePart(x, y));
+                        work.push(Work::Val(a, b));
+                    }
+                    Work::Val(a, b) => {
+                        self.f.tick()?;
+                        if a == b || same_vals.contains(&(a, b)) { continue; }
+                        work.push(Work::DoneVal(a, b));
+                        match (self.vm.val(a), self.vm.val(b)) {
+                            (Val::Bind { tag, dom, body, env }, Val::Bind { tag: t, dom: d, body: bb, env: n }) if tag == t => {
+                                let x = self.vm.fresh(dom)?;
+                                let (l, r) = (self.close(body, env, x)?, self.close(bb, n, x)?);
+                                work.push(Work::Part(l, r));
+                                work.push(Work::Part(dom, d));
+                            }
+                            (Val::App { .. }, Val::App { .. }) => {
+                                let ((f, xs), (g, ys)) = (self.vm.spine(a), self.vm.spine(b));
+                                if xs.len() != ys.len() { return Ok(false); }
+                                for (&x, &y) in xs.iter().zip(&ys).rev() {
+                                    work.push(Work::Part(x, y));
+                                }
+                                work.push(Work::Val(f, g));
+                            }
+                            (Val::Node(s, xs), Val::Node(t, ys)) if s == t => {
+                                for (&x, &y) in xs[..s.arity()].iter().zip(&ys[..s.arity()]).rev() {
+                                    work.push(Work::Part(x, y));
+                                }
+                            }
+                            (Val::Plus(n, x), Val::Plus(m, y)) if n == m => {
+                                work.push(Work::Part(x, y));
+                            }
+                            (x, y) if x == y => {}
+                            // One can be written in another way since, such as a word.
+                            _ => {
+                                let (x, y) = (self.vm.settled(a)?, self.vm.settled(b)?);
+                                if !self.same_type(x, y)? { return Ok(false); }
+                            }
+                        }
+                    }
                 }
             }
-            (Val::App { .. }, Val::App { .. }) => {
-                let ((f, xs), (g, ys)) = (self.vm.spine(v), self.vm.spine(w));
-                xs.len() == ys.len() && self.same_result(f, g, same, same_vals)? && self.same_parts(&xs, &ys, same, same_vals)?
-            }
-            (Val::Node(s, xs), Val::Node(t, ys)) if s == t => self.same_parts(&xs[..s.arity()], &ys[..s.arity()], same, same_vals)?,
-            (Val::Plus(n, x), Val::Plus(m, y)) if n == m => self.same_part(x, y, same, same_vals)?,
-            (x, y) if x == y => true,
-            // One can be written in another way since, such as a word.
-            _ => {
-                let (x, y) = (self.vm.settled(v)?, self.vm.settled(w)?);
-                self.same_type(x, y)?
-            }
-        };
-        self.f.leave();
-        if ok { same_vals.insert((v, w)); }
-        Ok(ok)
-    }
-    fn same_parts(&mut self, xs: &[T], ys: &[T], same: &mut HashSet<(T, T)>, same_vals: &mut HashSet<(V, V)>) -> Result<bool> {
-        for (&x, &y) in xs.iter().zip(ys) { if !self.same_part(x, y, same, same_vals)? { return Ok(false) } }
-        Ok(true)
-    }
-    fn same_part(&mut self, x: T, y: T, same: &mut HashSet<(T, T)>, same_vals: &mut HashSet<(V, V)>) -> Result<bool> {
-        if self.alike(x, y)? || same.contains(&(x, y)) { return Ok(true); }
-        let (v, w) = (self.force(x)?, self.force(y)?);
-        let ok = self.same_result(v, w, same, same_vals)?;
-        if ok { same.insert((x, y)); }
-        Ok(ok)
+            Ok(true)
+        })();
+        self.vm.in_vm_recheck = prev_recheck;
+        res
     }
 }
 

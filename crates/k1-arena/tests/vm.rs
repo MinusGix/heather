@@ -984,4 +984,37 @@ fn vm_calldef_fast_path_preserves_universe_levels() {
     assert!(db.doubts.as_ref().unwrap().vm_checks > 0);
 }
 
-
+/// Regression for `Op::Mul` stuck path (`mul (n + rest) m` with known `m > 0`):
+/// the residual `mul rest m` thunk must keep `mul` as an unforced AST thunk,
+/// never a settled `TAG_NULLARY(id)` that stops NbE from unfolding `mul` after readback.
+#[test]
+fn vm_stuck_mul_readback_unfolds_def() {
+    // 0: add, 1: mul (Op::Mul), 2: ax : Nat (stuck neutral), 3: pred_or_zero, 4..6: Wrap(Nat)
+    let add_def = def(pi(nat(), pi(nat(), nat())), lam(nat(), lam(nat(), add_expr(v(1), v(0)))));
+    let mul_def = def(
+        pi(nat(), pi(nat(), nat())),
+        lam(nat(), lam(nat(), elim_nat(lam(nat(), nat()), lit(0), lam(nat(), lam(nat(), con(0).apps([v(2), v(0)]))), v(1)))),
+    );
+    let ax = Decl::Axiom { univ_params: 0, ty: nat() };
+    let wrap = block(false, vec![], vec![(vec![FieldDecl::Plain(nat())], vec![])]);
+    // 3 = Wrap, 4 = Wrap::mk, 5 = Wrap::rec; 6 = wrap_pred (mirrors Int::neg_of_nat):
+    // matches k { Zero => Wrap::mk(0), Succ(p) => Wrap::mk(p) } — returns Wrap::mk(base)
+    // WITHOUT forcing `base`, so `base = mul rest m` is read back to NbE unforced!
+    let wrap_pred = def(
+        pi(nat(), con(3)),
+        lam(nat(), elim_nat(lam(nat(), con(3)), con(4).app(lit(0)), lam(nat(), lam(con(3), con(4).app(v(1)))), v(0))),
+    );
+    let lhs = con(6).app(con(1).apps([succ(con(2)), succ(lit(0))]));
+    let rhs = con(4).app(con(1).apps([con(2), succ(lit(0))]));
+    let thm1 = theorem(id_eq(con(3), lhs.clone(), rhs.clone()), refl(con(3), rhs.clone()));
+    // Also under a lambda binder (mirrors `Int::mul` `NegSucc(m)` arm checked under `recheck_calls`).
+    let open_lhs = lam(nat(), con(6).app(con(1).apps([succ(v(0)), succ(lit(0))])));
+    let open_rhs = lam(nat(), con(4).app(con(1).apps([v(0), succ(lit(0))])));
+    let thm2 = theorem(id_eq(pi(nat(), con(3)), open_lhs, open_rhs.clone()), refl(pi(nat(), con(3)), open_rhs));
+    // Also `mul (Succ ax) 3 = Succ (Succ (Succ (mul ax 3)))`.
+    let mul3_lhs = con(1).apps([succ(con(2)), lit(3)]);
+    let mul3_rhs = succ(succ(succ(con(1).apps([con(2), lit(3)]))));
+    let thm3 = theorem(id_eq(nat(), mul3_lhs, mul3_rhs.clone()), refl(nat(), mul3_rhs));
+    let db = check_parity_with_doubts(&[add_def, mul_def, ax, wrap, wrap_pred, thm1, thm2, thm3], true);
+    assert!(db.shortcut(1), "mul should be recognized as Op::Mul");
+}

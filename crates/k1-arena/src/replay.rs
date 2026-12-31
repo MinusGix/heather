@@ -190,6 +190,8 @@ impl Doubting {
             return Ok(total);
         }
         let workers = threads.max(1).min(theorems.len());
+        base.vm_open_code.clear();
+        base.vm_open_max = 0;
         let mut arenas: Vec<Arena> = (1..workers).map(|_| {
             let mut db = base.copy();
             db.doubts = Some(Doubts::default());
