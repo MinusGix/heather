@@ -1,0 +1,60 @@
+// A call ending a proof fragment can still have a return site
+// inside the installed symbol. One byte there suffices to prove
+// the address is ordinary. This says nothing about executing it.
+export import self::route;
+import self::linked;
+import std::core::bool;
+import std::core::option;
+import std::data::list::list;
+import std::num;
+import x86::Thread::Fetch;
+import x86::Thread::Pieces;
+import x86::Thread::Rules;
+
+namespace C::Object::Reloc {
+    fn present(bytes: List<Byte>) → Bool {
+        match bytes {
+            [] => false,
+            [_, .._] => true,
+        }
+    }
+
+    fn Route::continues(r: Route, next: ℕ) → Bool {
+        present(r.body.r.image.drop(r.part.offset + next))
+    }
+
+    theorem low(
+        own: Rights,
+        sound: Rights::Sound(own),
+        pc: Linear, bytes: List<Byte>,
+        some: present(bytes) = true,
+        loaded: own.Holds(pc, bytes.take(1)),
+    ): pc.to_nat() < 2^47 {
+        match bytes {
+            [] => false_elim(impossible_ft(some)),
+            [b, .._] => sound.low(pc, Inr((b, loaded.fst))),
+        }
+    }
+
+    theorem To::back(
+        { r: Route }, { caller, callee: List<Byte> }, { next, delta: ℕ },
+        edge: To(r, caller, callee, next, delta),
+        { own: Rights }, { bias: Linear },
+        sound: Rights::Sound(own),
+        loaded: r.body.Loaded(own, bias),
+        inside: r.continues(next) = true,
+    ): r.resume(bias, next).to_nat() < 2^47 {
+        let p := r.part;
+        let here := bias + r.body.r.pc;
+        have bytes := edge.segment.decoded.rebuilt.held(own := own, bias := bias, loaded);
+        have next_byte := Patch::held(own, here, r.body.r.image, bytes, p.offset + next, 1);
+        have land :=
+            low(own, sound, here + bv(p.offset + next, 64), r.body.r.image.drop(p.offset + next), inside, next_byte);
+        have eq: bias + r.body.r.pc + bv(p.offset + next, 64) = r.resume(bias, next) := {
+            rw(edge.segment.account, Linear::plus_plus, Route::resume, -edge.segment.at, add_assoc);
+            Refl()
+        };
+        rw(-eq);
+        land
+    }
+}
