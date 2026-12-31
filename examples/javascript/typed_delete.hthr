@@ -1,0 +1,93 @@
+// A successful numeric read forces a positive validity test. On a shared
+// buffer the test alone can record a length read. Keep that state separate
+// from the one reached after also fetching the element's bytes.
+import self::typed_own_laws;
+import self::typed_reflect;
+
+fn Numeric::read_back<S>(result: Result<Option<Value>, Value> × S) → Bool {
+    match result.fst {
+        Err(_) => false,
+        Ok(None) => false,
+        Ok(Some(Undefined)) => false,
+        Ok(Some(_)) => true,
+    }
+}
+
+theorem Numeric::present<S>(n: Numeric, s: S): read_back((Ok(Some(n.as_value())), s)) = true {
+    match n {
+        _ => Refl(),
+    }
+}
+
+namespace ViewObjects {
+    theorem fetched_valid<S>(
+        m: ViewObjects<S>, view: TypedView, index: JSNumber, s, after: ViewHeap<S>, value: Numeric,
+        read: m.get_element(view, index).run(s) = (Ok(Some(value.as_value())), after),
+    ): ∃ seen: ViewHeap<S>, m.valid_index(view, index).run(s) = (Ok(Some(true)), seen) {
+        have yes: Numeric::read_back(m.get_element(view, index).run(s)) = true :=
+            cong_fn(Numeric::read_back, read).trans(value.present(after));
+        rw(get_element, Eval::bind) in yes;
+        match step: m.valid_index(view, index).run(s) {
+            (Err(_), _) => { have no: false = true := yes; by ground(no) },
+            (Ok(None), _) => { have no: false = true := yes; by ground(no) },
+            (Ok(Some(false)), _) => { have no: false = true := yes; by ground(no) },
+            (Ok(Some(true)), seen) => ⟨seen, step⟩,
+        }
+    }
+}
+
+namespace Calls {
+    theorem delete_key<S, A>(
+        vm: Calls<S>, symbol: ℕ, d: DecimalFormat, id: ℕ, key: PropertyKey, method: ℕ → PropertyKey → Eval<S, A>,
+    ): vm.dispatch_delete_property(symbol, d, Object(id), key.value(), method) = method(id, key) {
+        have pure := vm.key_identity(symbol, d, key);
+        by rw(dispatch_delete_property, pure)
+    }
+
+    theorem delete_public<S>(vm: Calls<S>, symbol: ℕ, d: DecimalFormat, id: ℕ, key: PropertyKey, method: Deletion<S>):
+        vm.reflect_delete_property(symbol, d, Object(id), key.value(), method) = method(id, key)
+    {
+        vm.delete_key(symbol, d, id, key, method)
+    }
+}
+
+namespace TypedTarget {
+    fn reflect_delete<S>(
+        t: TypedTarget<S>,
+        input: Value,
+        slots: OrdinarySlots<ViewHeap<S>>,
+    ) → Eval<ViewHeap<S>, Option<Bool>> {
+        t.m.vm.dispatch_delete_property(t.symbol, t.digits, Object(t.id), input, λ _ k => t.delete(k, slots))
+    }
+
+    theorem deletion<S>(
+        t: TypedTarget<S>, slots: OrdinarySlots<ViewHeap<S>>, key: PropertyKey,
+    ): t.reflect_delete(key.value(), slots) = t.delete(key, slots) {
+        t.m.vm.delete_key(t.symbol, t.digits, t.id, key, λ _ k => t.delete(k, slots))
+    }
+
+    theorem property_index<S>(
+        t: TypedTarget<S>, text: JSString, n: JSNumber, receiver: Option<Value>,
+        hit: text.numeric_index(t.policy, t.digits) = Some(n),
+    ):
+        t.reflect_has(Str(text)) = t.m.valid_index(t.view, n)
+            ∧ t.reflect_get(Str(text), receiver) = t.m.get_element(t.view, n)
+    {
+        let key := StringKey(text);
+        let r := Reflect::select(Object(t.id), receiver);
+        have entry := t.m.vm.dispatch_key(t.symbol, t.digits, t.id, key, Undefined, receiver,
+            λ _ k => t.has(k), λ _ k recv => t.get(k, recv), t.m.vm.ops.set);
+        have branch := t.indexed(text, n, r, hit);
+        ⟨entry.left.trans(branch.left), entry.right.left.trans(branch.right)⟩
+    }
+
+    theorem complement<S>(
+        t: TypedTarget<S>, slots: OrdinarySlots<ViewHeap<S>>, text: JSString, n: JSNumber,
+        hit: text.numeric_index(t.policy, t.digits) = Some(n),
+    ): t.reflect_delete(Str(text), slots) = t.reflect_has(Str(text)).map(λ valid => valid.map(λ b => ! b)) {
+        have member := t.property_index(text, n, None, hit).left;
+        have remove: t.reflect_delete(Str(text), slots) = t.m.valid_index(t.view, n).map(λ valid => valid.map(λ b => ! b)) :=
+            t.deletion(slots, StringKey(text)).trans(t.indexed_delete(slots, text, n, hit));
+        by rw(member, remove)
+    }
+}

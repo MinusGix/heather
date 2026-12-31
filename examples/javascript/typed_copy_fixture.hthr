@@ -1,0 +1,89 @@
+// Each fixture has a prefix of one element and at least one full element
+// after it. The tracking case also carries a partial element at widths > 1.
+import self::typed_copy_run;
+
+namespace TwinProbe {
+    inductive Layout {
+        FixedCell,
+        TrackingCell,
+        RevivedCell,
+    }
+
+    fn size(name: TypedArrayName, kind: Layout) → ℕ {
+        let n := name.element_size();
+        match kind {
+            TrackingCell => 3 * n - 1,
+            _ => 2 * n,
+        }
+    }
+
+    fn limit(name: TypedArrayName, kind: Layout) → Option<ℕ> {
+        match kind {
+            FixedCell => None,
+            _ => Some(3 * name.element_size()),
+        }
+    }
+
+    fn shape(name: TypedArrayName, kind: Layout) → TypedView {
+        let n := name.element_size();
+        match kind {
+            TrackingCell => TypedView::mk(0, name, n, None, None),
+            _ => TypedView::mk(0, name, n, Some(1), Some(n)),
+        }
+    }
+
+    theorem fits(name: TypedArrayName, kind: Layout, fill: u8):
+        shape(name, kind).local(List::replicate(size(name, kind), fill), limit(name, kind)).allows(0) = Some(true)
+    {
+        let n := name.element_size();
+        let bytes := λ (k: Layout) => List::replicate(size(name, k), fill);
+        let view := λ (k: Layout) => shape(name, k).local(bytes(k), limit(name, k));
+        have width: 0 < n := name.positive;
+        have two: n + 1 * n <= 2 * n := by omega;
+        match kind {
+            FixedCell => {
+                let w := view(FixedCell);
+                have size_ok: w.cached = Some(2 * n) := cong_fn(Some, len_replicate(2 * n, fill));
+                w.block(2 * n, 1, 0, Refl(), size_ok, Refl()).mpr(⟨two, by decide⟩)
+            },
+            TrackingCell => {
+                let w := view(TrackingCell);
+                have size_ok: w.cached = Some(3 * n - 1) := cong_fn(Some, len_replicate(3 * n - 1, fill));
+                have room: n + 0 * n + n <= 3 * n - 1 := by omega;
+                w.window(3 * n - 1, 0, ⟨Refl(), size_ok, Refl(), Refl()⟩).mpr(room)
+            },
+            RevivedCell => {
+                let w := view(RevivedCell);
+                have size_ok: w.cached = Some(2 * n) := cong_fn(Some, len_replicate(2 * n, fill));
+                w.block(2 * n, 1, 0, Refl(), size_ok, Refl()).mpr(⟨two, by decide⟩)
+            },
+        }
+    }
+
+    fn scene(base: TypedTarget<ObjectHeap<Unit>>, name: TypedArrayName, kind: Layout) → TypedTarget<ObjectHeap<Unit>> {
+        let v := shape(name, kind);
+        let table := λ (i: ℕ) => if i == 1 { ViewSlot(WithElements(v)) } else { NoBufferSlot };
+        let m := base.m with { table = table };
+        TypedTarget::mk(m, 1, v, Refl(), base.symbol, base.policy, DecimalKey::extend(base.digits),
+            base.ordinary, base.prototype)
+    }
+
+    fn initial(name: TypedArrayName, kind: Layout, fill: u8) → ViewHeap<ObjectHeap<Unit>> {
+        let b := LocalBuffer(List::replicate(size(name, kind), fill), limit(name, kind));
+        ViewHeap::mk(λ _ => b, CandidateExecution::initial, ObjectHeap::empty(()))
+    }
+
+    fn trial(base: TypedTarget<ObjectHeap<Unit>>, name: TypedArrayName, kind: Layout, fill: u8) → Row {
+        run(scene(base, name, kind), JSString::ascii("0"), SymbolKey(0), initial(name, kind, fill))
+    }
+
+    theorem witness(
+        base: TypedTarget<ObjectHeap<Unit>>, name: TypedArrayName, kind: Layout, fill: u8,
+    ): trial(base, name, kind, fill) = expected {
+        let t := scene(base, name, kind);
+        let s := initial(name, kind, fill);
+        have hit := JSString::zero_key(t.policy, t.digits, DecimalKey::prints_zero(base.digits));
+        compare(t, JSString::ascii("0"), SymbolKey(0), s, JSNumber::zero(false), 0,
+            List::replicate(size(name, kind), fill), limit(name, kind), (), hit, Refl(), Refl(), fits(name, kind, fill))
+    }
+}

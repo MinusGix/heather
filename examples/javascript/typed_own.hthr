@@ -1,0 +1,40 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::typed_slots;
+
+// ECMA-262 #sec-typedarray-getownproperty
+fn TypedTarget::get_own<S>(
+    t: TypedTarget<S>,
+    key: PropertyKey,
+    slots: OrdinarySlots<ViewHeap<S>>,
+) → Eval<ViewHeap<S>, Option<Option<OwnProperty>>> {
+    let index := match key {
+        StringKey(text) => text.numeric_index(t.policy, t.digits),
+        SymbolKey(_) => None,
+    };
+    match index {
+        None => Eval::mk(λ s => (Ok(Some(slots.get_own(t.id, key, s))), s)),
+        Some(n) => {
+            t.m.get_element(t.view, n).map(λ read => read.map(λ v => match v {
+                Undefined => None,
+                _ => Some(DataProperty(v, true, true, true)),
+            }))
+        },
+    }
+}
+
+// ECMA-262 #sec-typedarray-delete
+fn TypedTarget::delete<S>(
+    t: TypedTarget<S>,
+    key: PropertyKey,
+    slots: OrdinarySlots<ViewHeap<S>>,
+) → Eval<ViewHeap<S>, Option<Bool>> {
+    let index := match key {
+        StringKey(text) => text.numeric_index(t.policy, t.digits),
+        SymbolKey(_) => None,
+    };
+    match index {
+        None => slots.methods(t.ordinary).delete(t.id, key, slots.remove).map(λ b => Some(b)),
+        Some(n) => t.m.valid_index(t.view, n).map(λ valid => valid.map(λ b => if b { false } else { true })),
+    }
+}

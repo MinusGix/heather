@@ -49,9 +49,9 @@ def excerpt(text, revision):
 
 
 PINS = pins("view",
-            "ff2a81ce354ee8fd4be9497849c7fdb1567ace0cd8e350c528190c4266deab8c",
-            "d54ce291bccafef51b13d9ee22e67ce3281fe2827173d1cc0af7f54721a9308b",
-            "f233050a61560f0cd95f5d8c116b261006db1d5466c2413daced79f9436091ae")
+            "0daa4468f2ca6be46ea562d23b5b7d3212daaf6ae7ec06bed31bb34232d4d781",
+            "276066fefaef7faea6e1998acbaed280eb3bd1529e5f2d9ba42bc6e2c10070dc",
+            "bc76cea379237e4575e7516a29610d6116b330adea7d198582dc821e2bbdd682")
 
 
 def snapshot(path, raw=None):
@@ -112,14 +112,14 @@ def elements(text, earlier=False):
     return {r.clause: typed_index.read(r, earlier).plan for r in rules}
 
 
-def keys(text):
+def keys(text, earlier=False):
     rules = read_algorithms(text, headers=INDEX_KEYS | REFLECT_METHODS, productions={})
-    return {r.clause: (reflect_model.read(r) if r.clause in REFLECT_METHODS else typed_key.read(r).plan)
+    return {r.clause: (reflect_model.read(r) if r.clause in REFLECT_METHODS else typed_key.read(r, earlier).plan)
             for r in rules}
 
 
 def typed_versions(first, middle, last):
-    require(keys(first) == keys(middle) == keys(pinned_snapshot()) == keys(last),
+    require(keys(first, True) == keys(middle) == keys(pinned_snapshot()) == keys(last),
             "review canonical numeric keys, Reflect methods and TypedArray internal methods")
     require(elements(first, True) == elements(middle) == elements(pinned_snapshot()) == elements(last),
             "review TypedArray element access")

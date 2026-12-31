@@ -13,7 +13,7 @@ from call_sites import calls
 from source import DIRECTORY, RAW_WRITE, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses, table as source_table
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "5f0e0221eda9e425354595b0bdb47a739b00fb9f008eb14a7681d26c93adc808"
+PIN = "de54418d43307e0e7d9a53dff89b69d9f7ba7176ac7cc49db2a17a36ce606665"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -130,6 +130,7 @@ TYPES = {
     "a ClassFieldDefinition Record": "ClassField",
     "an ECMAScript function object or a built-in function object": "Function",
     "a property key or a Private Name": "Key|PrivateName",
+    "either a Property Descriptor or *undefined*": "Descriptor|Undefined",
     "a Property Descriptor or *undefined*": "Descriptor|Undefined",
     "a Property Descriptor": "Descriptor", "a List of ECMAScript language values": "List<Value>",
     "an Environment Record": "Environment", "an Environment Record or *null*": "Environment|Null",

@@ -1,6 +1,6 @@
 """Check Reflect target validation, presence tests, effects and the actual internal call."""
-from reflect_emit import signature
-from source import REFLECT_GET, REFLECT_HAS, REFLECT_SET
+from reflect_emit import ordinary, signature
+from source import REFLECT_DELETE, REFLECT_GET, REFLECT_HAS, REFLECT_SET
 from structured import block, checked, operation, reference, require, unwrap, variable
 from typed_create_tree import local
 from view_tree import check
@@ -51,7 +51,7 @@ def witness(rule, body, prose):
     require(name == "ToPropertyKey" and list(map(reference, args)) == [raw], "wrong property key conversion")
     require(key not in (target, raw, *extra), "shadowed binding")
     receiver = ""
-    if rule.clause != REFLECT_HAS:
+    if rule.clause in (REFLECT_GET, REFLECT_SET):
         inputs = {target: "target", raw: "input"}
         if rule.clause == REFLECT_SET:
             inputs[extra[0]] = "value"
@@ -62,11 +62,13 @@ def witness(rule, body, prose):
             }};
             """
     ret, = rest
-    internal = {REFLECT_GET: "Get", REFLECT_HAS: "HasProperty", REFLECT_SET: "Set"}[rule.clause]
+    internal = {REFLECT_DELETE: "Delete", REFLECT_GET: "Get", REFLECT_HAS: "HasProperty", REFLECT_SET: "Set"}[rule.clause]
     dispatch(ret, target, internal, [key, *extra])
     method, _, params, args, hook = signature(rule.clause)
+    public, supplied, call = ordinary(rule.clause, params, args, method)
     params = ", ".join(params)
-    operands = {REFLECT_GET: ", selected", REFLECT_HAS: "", REFLECT_SET: ", value, selected"}[rule.clause]
+    binders = ", ".join(public)
+    operands = {REFLECT_DELETE: "", REFLECT_GET: ", selected", REFLECT_HAS: "", REFLECT_SET: ", value, selected"}[rule.clause]
     return f"""fn ESMeta::reflect_{method}<S, A>({params}, call: {hook}) → Eval<S, A> {{
     match target {{
         Object(obj) => {{
@@ -77,9 +79,9 @@ def witness(rule, body, prose):
     }}
 }}
 
-theorem ESMeta::reflect_{method}_agrees<S, A>({params}, call: {hook}):
+theorem ESMeta::reflect_{method}_agrees<S, A>({binders}, call: {hook}):
     Calls::dispatch_{method}({args}, call) = ESMeta::reflect_{method}({args}, call)
-        ∧ Calls::reflect_{method}({args}) = ESMeta::reflect_{method}({args}, vm.ops.{method})
+        ∧ Calls::reflect_{method}({supplied}) = ESMeta::reflect_{method}({args}, {call})
 {{
     ⟨Refl(), Refl()⟩
 }}"""

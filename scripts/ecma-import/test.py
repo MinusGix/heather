@@ -45,10 +45,12 @@ import typed_view_probes
 import typed_create_probes
 import typed_receiver_probes
 import reflect_id_probes
+import typed_copy_probes
 import typed_create_tree
 import typed_index_tree
 import typed_key_tree
 import reflect_tree
+from source import ORDINARY_OWN, OWN_LOOKUP, INDEX_OWN, INDEX_DELETE, TYPED_OWN, REFLECT_DELETE
 from source import REFLECT, REFLECT_SET, REFLECT_HAS, REFLECT_GET, REFLECT_METHODS
 from source import CANONICAL, CANONICAL_SOURCE, INDEX_GET, INDEX_HAS, INDEX_KEYS, INDEX_SET, TYPED_METHODS
 from source import TYPED_ELEMENT_OPS, TYPED_ELEMENTS, TYPED_GET, TYPED_SET, VALID_INDEX
@@ -431,12 +433,12 @@ class Import(unittest.TestCase):
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
                                         CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, TYPED_ARRAY, RAW_BYTES, BUFFER, VIEW_WITNESS, VIEW_GETTERS, VIEW_IO, VIEW_BUILTINS,
                                         TYPED_WITNESS, TYPED_GETTERS, TYPED_CREATION, TYPED_ELEMENTS,
-                                        CANONICAL_SOURCE, TYPED_METHODS, REFLECT,
+                                        CANONICAL_SOURCE, TYPED_METHODS, REFLECT, OWN_LOOKUP, TYPED_OWN,
                                         BIGINT_TEXT, UNBOX})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 279)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 283)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -488,8 +490,21 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (292, 1679))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (280, 1623, 79))
+        self.assertEqual((full["blocks"], full["steps"]), (296, 1708))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (284, 1652, 80))
+        guide = catalogue.GUIDE.read_text(encoding="utf-8")
+        self.assertEqual(catalogue.inventory_table(guide, selected), guide)
+        # Updating from the excerpt must preserve the second column of counts.
+        changed = re.sub(r"\| Set \| [0-9,]+ \| [0-9,]+ \|", "| Set | 0 | 999 |", guide, count=1)
+        updated = catalogue.inventory_table(changed, selected)
+        self.assertIn(f"| Set | {selected['Set']} | 999 |", updated)
+        rebuilt = catalogue.inventory_table(changed, selected, full)
+        self.assertIn(f"| Set | {selected['Set']} | {full['Set']} |", rebuilt)
+        self.assertIn(f"| For and Repeat | {selected['For'] + selected['Repeat']} |", rebuilt)
+        for broken in (guide + catalogue.HEADING, guide.replace("| If | ", "| Unknown | "),
+                       guide.replace("| Set | ", "| Set | text | ")):
+            with self.assertRaises(ValueError):
+                catalogue.inventory_table(broken, selected)
 
     def test_proxy_validation_trap_and_consistency(self):
         rules = {a.name: a for a in read_algorithms(SNAPSHOT)}
@@ -1099,6 +1114,58 @@ class SourceMap(unittest.TestCase):
         cls.generated = generate(cls.rules)
         cls.index = source_map.build(SNAPSHOT, cls.declarations, cls.rules, CORRECTIONS, cls.generated, snippets)
 
+    def test_own_descriptors_check_both_sides_of_each_copy(self):
+        verify({path: self.generated[path] for path in (OWN_LOOKUP, TYPED_OWN)})
+        rules = {r.clause: r for r in self.rules if r.clause in INDEX_KEYS}
+        for key, before, after in (
+            (ORDINARY_OWN, "does not have", "has"),
+            (ORDINARY_OWN, "key is _P_", "key is _D_"),
+            (ORDINARY_OWN, "is a data property", "is an accessor property"),
+            (ORDINARY_OWN, "is an accessor property", "is a data property"),
+            (ORDINARY_OWN, "Set _D_.[[Get]]", "Set _D_.[[Getter]]"),
+            (ORDINARY_OWN, "value of _X_'s [[Set]]", "value of _D_'s [[Set]]"),
+            (ORDINARY_OWN, "value of _X_'s [[Enumerable]]", "value of _X_'s [[Writable]]"),
+            (ORDINARY_OWN, "Return _D_.", "Return _X_."),
+            (INDEX_OWN, "TypedArrayGetElement(_O_, _numericIndex_)", "TypedArrayGetElement(_O_, _P_)"),
+            (INDEX_OWN, "If _value_ is *undefined*", "If _value_ is not *undefined*"),
+            (INDEX_OWN, "[[Value]]: _value_", "[[Value]]: _P_"),
+            (INDEX_OWN, "[[Enumerable]]", "[[Writable]]"),
+            (INDEX_OWN, "OrdinaryGetOwnProperty", "? OrdinaryGetOwnProperty"),
+            (INDEX_DELETE, "IsValidIntegerIndex(_O_, _numericIndex_)", "IsValidIntegerIndex(_O_, _P_)"),
+            (INDEX_DELETE, "! OrdinaryDelete", "? OrdinaryDelete"),
+            (INDEX_DELETE, "OrdinaryDelete(_O_, _P_)", "OrdinaryDelete(_O_, _numericIndex_)"),
+        ):
+            rule = rules[key]
+            changed = replace(rule, steps=tuple(s.replace(before, after) for s in rule.steps))
+            with self.subTest(key=key, before=before):
+                self.assertNotEqual(rule.steps, changed.steps)
+                with self.assertRaises(ValueError):
+                    emit(changed)
+                with self.assertRaises(ValueError):
+                    check_rule(changed, self.interfaces)
+
+    def test_own_descriptors_and_deletion_follow_the_fields_and_return_polarity(self):
+        rules = {r.clause: r for r in self.rules if r.clause in INDEX_KEYS}
+        own = rules[ORDINARY_OWN]
+        renamed = replace(own, steps=tuple(s.replace("[[Get]]", "[[Getter]]").replace("[[Set]]", "[[Setter]]")
+                                          for s in own.steps))
+        self.assertEqual(emit(renamed)[0], emit(own)[0])
+        for key, before, after, needle in (
+            (ORDINARY_OWN, "_X_'s [[Get]]", "_X_'s [[Set]]", "Some(AccessorProperty(p, p, e, c))"),
+            (ORDINARY_OWN, "_X_'s [[Writable]]", "_X_'s [[Enumerable]]", "Some(DataProperty(v, e, e, c))"),
+            (INDEX_OWN, "[[Writable]]: *true*", "[[Writable]]: *false*", "DataProperty(v, false, true, true)"),
+            (INDEX_OWN, "[[Enumerable]]: *true*", "[[Enumerable]]: *false*", "DataProperty(v, true, false, true)"),
+            (INDEX_OWN, "[[Configurable]]: *true*", "[[Configurable]]: *false*", "DataProperty(v, true, true, false)"),
+            (INDEX_DELETE, "is *false*, return", "is *true*, return", "if b { true } else { false }"),
+            (INDEX_DELETE, "return *true*", "return *false*", "if b { false } else { false }"),
+            (INDEX_DELETE, "Return *false*", "Return *true*", "if b { true } else { true }"),
+        ):
+            rule = rules[key]
+            changed = replace(rule, steps=tuple(s.replace(before, after) for s in rule.steps))
+            with self.subTest(key=key, before=before):
+                self.assertNotIn(needle, emit(rule)[0])
+                self.assertIn(needle, emit(changed)[0])
+
     def test_reflect_methods_check_arity_default_and_user_code(self):
         verify({REFLECT: self.generated[REFLECT]})
         rules = {r.clause: r for r in self.rules if r.clause in REFLECT_METHODS}
@@ -1111,6 +1178,7 @@ class SourceMap(unittest.TestCase):
             (REFLECT_GET, "Set _receiver_", "Set _target_"),
             (REFLECT_SET, "Set _receiver_ to _target_", "Set _receiver_ to _key_"),
             (REFLECT_HAS, "[[HasProperty]]", "[[Get]]"),
+            (REFLECT_DELETE, "[[Delete]]", "[[HasProperty]]"),
             (REFLECT_GET, "Return ?", "Return !"),
             (REFLECT_GET, "effects=\"user-code\"", "effects=\"none\""),
             (REFLECT_GET, "[[Get]](_key_, _receiver_)", "[[Get]](_key_)"),
@@ -1133,7 +1201,7 @@ class SourceMap(unittest.TestCase):
             check_rule(rename, self.interfaces)
             changed = replace(rule, steps=tuple(s.replace("*TypeError*", "*RangeError*") for s in rule.steps))
             self.assertIn("ops.error(RangeError)", emit(changed)[0])
-            if rule.clause != REFLECT_HAS:
+            if rule.clause in (REFLECT_GET, REFLECT_SET):
                 changed = replace(rule, steps=tuple(s.replace("to _target_.", "to _propertyKey_.") for s in rule.steps))
                 self.assertNotIn("None => input,", emit(rule)[0])
                 self.assertIn("None => input,", emit(changed)[0])
@@ -2450,8 +2518,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 279, "steps": 1623, "tests": 552, "assertions": 79, "calls": 614,
-            "propagate": 348, "normal": 16, "refinements": 116, "from_assertions": 8, "suppressed": 4,
+            "rules": 283, "steps": 1652, "tests": 562, "assertions": 80, "calls": 622,
+            "propagate": 350, "normal": 17, "refinements": 117, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -3665,6 +3733,33 @@ class SharedAllocationTests(unittest.TestCase):
 
 
 class TypedViewTests(unittest.TestCase):
+    def test_copied_property_observations_preserve_outcomes_and_skip_order(self):
+        p = typed_copy_probes
+        rows = p.cases()
+        self.assertEqual(len(rows), 108)
+        self.assertEqual(len(set(c.term() for c in rows)), 108)
+        self.assertEqual(len(set(tuple(c.input()) for c in rows)), 108)
+        expected = [True, True, True, False, True, True, True]
+        observed = p.answer(expected)
+        case = rows[0]
+        self.assertEqual(case.proposal(observed), p.predict(case))
+        for index in range(len(expected)):
+            changed = expected.copy()
+            changed[index] = not changed[index]
+            self.assertNotEqual(case.proposal(p.answer(changed)), p.predict(case))
+        for wrong in (expected[:-1], [1] + expected[1:], "no detach"):
+            with self.assertRaises(ValueError):
+                p.answer(wrong)
+        results = [c.features()[0] if c.features() else observed for c in rows]
+        answers = p.available(rows, {"shell": results})["shell"]
+        self.assertEqual(answers.count(None), 75)
+        both = next(i for i, c in enumerate(rows) if len(c.features()) == 2)
+        results[both] = "no resize"
+        with self.assertRaises(ValueError):
+            p.available(rows, {"shell": results})
+        with self.assertRaises(ValueError):
+            p.check(rows, {}, False)
+
     def test_reflect_probes_separate_absence_identity_and_creation(self):
         p = reflect_id_probes
         rows = p.cases()
@@ -6088,6 +6183,16 @@ class Check(unittest.TestCase):
         self.reject_mutation(DIRECTORY / "view_state.hthr", "events = pair.snd", "events = state.events",
                              "view_changes.hthr")
 
+    def test_descriptor_proofs_require_the_flags_and_both_deletion_results(self):
+        self.reject_mutation(OWN_LOOKUP, "=> Some(AccessorProperty(g, p, e, c))",
+                             "=> Some(AccessorProperty(p, g, e, c))", "typed_own_laws.hthr")
+        self.reject_mutation(TYPED_OWN, "DataProperty(v, true, true, true)",
+                             "DataProperty(v, true, true, false)", "typed_own_laws.hthr")
+        self.reject_mutation(TYPED_OWN, "if b { false } else { true }",
+                             "if b { true } else { true }", "typed_own_laws.hthr")
+        self.reject_mutation(TYPED_OWN, "slots.remove", "λ _ _ s => s", "typed_copies.hthr")
+        self.reject_mutation(REFLECT, "input, delete)", "target, delete)", "typed_delete.hthr")
+
     def test_reflect_proofs_require_the_actual_method_receiver_and_argument_order(self):
         self.reject_mutation(REFLECT, "method(id, key, value, receiver)",
                              "method(id, key, receiver, value)", "reflect_laws.hthr")
@@ -6095,8 +6200,8 @@ class Check(unittest.TestCase):
         self.reject_mutation(REFLECT, default, default.replace("target", "Undefined"), "reflect_laws.hthr")
         self.reject_mutation(REFLECT, "value, receiver, vm.ops.set)",
                              "input, receiver, vm.ops.set)", "reflect_laws.hthr")
-        self.reject_mutation(REFLECT, "method(id, key)\n        },\n        _ => vm.ops.error(TypeError)",
-                             "method(id, key)\n        },\n        _ => vm.ops.error(RangeError)", "reflect_laws.hthr")
+        failure = "vm.ops.error(TypeError),\n    }\n}\n\nfn Calls::reflect_has"
+        self.reject_mutation(REFLECT, failure, failure.replace("TypeError", "RangeError"), "reflect_laws.hthr")
 
     def test_canonical_and_receiver_proofs_require_signed_zero_and_distinct_receivers(self):
         self.reject_mutation(CANONICAL_SOURCE, "JSNumber::zero(true)", "JSNumber::zero(false)",

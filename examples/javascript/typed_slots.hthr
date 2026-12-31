@@ -1,0 +1,12 @@
+// OrdinaryDelete asks the receiver for its own descriptor. At a
+// nonnumeric key, the receiver uses precisely its ordinary storage.
+import self::own_lookup;
+import self::typed_target;
+
+namespace OrdinarySlots {
+    fn methods<S>(slots: OrdinarySlots<S>, vm: Ordinary<S>) → Ordinary<S> {
+        vm with {
+            own = λ id key => Eval::mk(λ s => (Ok(slots.get_own(id, key, s)), s)),
+        }
+    }
+}

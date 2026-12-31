@@ -672,6 +672,92 @@ The four shells also passed both modes of all 39 pinned Test262 files
 for [Reflect.get, Reflect.has and Reflect.set](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7/test/built-ins/Reflect).
 Those 312 runs exercise the engines separately from the Heather proofs.
 
+## What can a descriptor tell us about deletion?
+
+An element and an ordinary property on **the same object** can report
+identical descriptors yet give opposite answers to `Reflect.deleteProperty`.
+Try a NaN to see why the value comparison uses `Object.is`.
+
+```js
+const a = new Float32Array([NaN])
+const k = Symbol()
+const d = Object.getOwnPropertyDescriptor(a, "0")
+Object.defineProperty(a, k, d)
+const copy = Object.getOwnPropertyDescriptor(a, k)
+Object.is(d.value, copy.value)  // true
+d.configurable                 // true
+copy.configurable              // true
+Reflect.deleteProperty(a, "0") // false
+Reflect.deleteProperty(a, k)   // true
+Object.hasOwn(a, "0")          // true
+Object.hasOwn(a, k)            // false
+```
+
+[Ordinary lookup](../../examples/javascript/own_lookup.hthr) copies the
+attributes of a stored data or accessor property. Reading the descriptor
+does not call the getter. [TypedArray lookup](../../examples/javascript/typed_own.hthr)
+instead reads an element for a canonical numeric key. A numeric result
+supplies the value and sets writable, enumerable and configurable to
+`true`. The deletion rule for those keys only checks index validity.
+It never consults the configurable flag.
+
+[`TypedTarget::complement`](../../examples/javascript/typed_delete.hthr)
+shows that deletion at any canonical numeric String has the same effects
+as membership with its Boolean answer negated. This includes a detached
+buffer and an out-of-bounds view. An unavailable memory observation stays
+unavailable. For an object used as the key,
+[`delete_after`](../../examples/javascript/typed_delete_effect.hthr)
+uses the buffer state **after** conversion. A conversion that shrinks the
+buffer can change which branch deletion takes.
+
+[`configurable_but_present`](../../examples/javascript/typed_configurable.hthr)
+starts with just one successful numeric `Reflect.get` at such a key.
+From the same starting state, own lookup produces a complete data
+descriptor and ends in the same state as the read. Membership returns
+`true` and deletion returns `false`. Those two operations end in the
+same state as each other. They can have a different event history from
+the value read on a shared buffer.
+
+[`same_descriptor`](../../examples/javascript/typed_twins.hthr)
+compares that key with an ordinary key whose property already holds
+an identical descriptor. For the [sequential experiment](../../examples/javascript/typed_copy_run.hthr),
+a valid local view suffices. The proof decodes the actual byte window,
+installs the ordinary copy, runs the two deletions and checks both
+properties again. The installation is a raw write to a fresh Symbol
+cell for fixture setup. The model observes internal descriptors
+directly. The JavaScript wrappers `Object.defineProperty` and
+`Object.getOwnPropertyDescriptor` are outside this proof.
+
+### Run the copy experiment
+
+```sh
+python3 scripts/ecma-import/compare-typedcopy.py --engine node --replay
+python3 scripts/ecma-import/shell_tests.py target/ecma/test262 --engine node --group typed-own
+```
+
+The [fixture](../../scripts/ecma-import/typedcopy-cases.js) uses all
+twelve constructors, three byte fills and three layouts. Each view
+starts one element into its buffer. A length-tracking view has a
+partial trailing element for widths above one byte. Another fixed-length
+view goes out of bounds when its buffer shrinks and comes back when
+the buffer regrows. The [Heather inputs](../../examples/javascript/typed_copy_fixture.hthr)
+start at those final buffer sizes. The all-ones fill gives a NaN in
+every floating-point format. The fixture checks that fact separately
+before comparing the descriptors.
+
+The kernels checked 108 predictions. Chromium 156, Firefox 153.5.1,
+Node 24.22.3 and Node 26.15.1 each matched all 108. SpiderMonkey
+128.14 matched 99, skipping Float16. QuickJS 2025-04-26 matched 33,
+skipping Float16 and resizable buffers. In total 564 observations
+matched, 84 were unsupported and none disagreed.
+
+The `typed-own` group adds 64 pinned Test262 files for
+[GetOwnProperty and Delete](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7/test/built-ins/TypedArrayConstructors/internals).
+The four shells passed 368 supported runs. QuickJS lacked detachment
+for 40 runs and all four shells lacked immutable buffers for eight runs
+combined. The `reflect` group also includes the 11 `Reflect.deleteProperty`
+files. Both modes of all 50 Reflect files passed on all four shells.
+
 ## Writing through a second view
 
 A setter can finish successfully even when its index callback has just

@@ -31,6 +31,11 @@ def expression(node):
     if kind == "ReferenceExpression" and "IntrinsicObject" in data["ref"]:
         obj = unwrap(data["ref"], "IntrinsicObject")
         return f"_{variable(obj['base'])}_'s intrinsic object named {expression(obj['expr'])}"
+    if kind == "ReferenceExpression" and "ValueOf" in data["ref"]:
+        attr = unwrap(unwrap(data["ref"], "ValueOf")["base"], "Access")
+        require(attr["form"] == {"Apo": {"desc": "attribute"}} and attr["kind"] == {"Field": {}},
+                "expected an own property attribute")
+        return f"the value of _{variable(attr['base'])}_'s [[{attr['name']}]] attribute"
     if kind == "ReferenceExpression" and "Access" in data["ref"]:
         return access(data["ref"])
     if kind == "ReferenceExpression" and "IndexLookup" in data["ref"]:
@@ -61,6 +66,10 @@ def expression(node):
         require(data["form"] == {"SyntaxLiteral": {}}, "expected a Number conversion")
         return "𝔽(" + expression(data["expr"]) + ")"
     if kind == "ReturnIfAbruptExpression":
+        if data["check"] is False:
+            name, _ = operation(data["expr"])
+            require(name == "OrdinaryDelete", "expected ? before an effectful call")
+            return "! " + expression(data["expr"])
         return "? " + expression(checked(node))
     if kind == "ThisLiteral":
         require(data == {"hasArticle": True}, "expected the this value")
@@ -133,6 +142,10 @@ def expression(node):
         items = unwrap(data["form"], "LiteralSyntax")["entries"]
         return "« " + ", ".join(map(expression, items)) + " »"
     if kind == "RecordExpression":
+        if data["tname"] == "Property Descriptor":
+            require(data["form"] == {"TextWithNoElement": {"prefix": "a newly created", "postfix": "with no fields"}}
+                    and data["fields"] == [], "expected an empty Property Descriptor")
+            return "a newly created Property Descriptor with no fields"
         plain = ("PrivateElement", "ReadSharedMemory", "WriteSharedMemory", "Chosen Value Record")
         require(data["tname"] in ("PropertyDescriptor", "Reference Record", "Record", "DataView With Buffer Witness Record",
                                   "TypedArray With Buffer Witness Record", *plain), "unknown record")
@@ -190,6 +203,10 @@ def condition(node):
         return expr["str"]
     require(type(data["negation"]) is bool, "expected a polarity")
     verb = " is not " if data["negation"] else " is "
+    if kind == "PredicateCondition" and data["op"] in ({"DataProperty": {}}, {"AccessorProperty": {}}):
+        require(data["negation"] is False, "unexpected negative property test")
+        test = "a data" if data["op"] == {"DataProperty": {}} else "an accessor"
+        return f"{expression(data['expr'])} is {test} property"
     if kind == "PredicateCondition" and data["op"] == {"Present": {}}:
         return expression(data["expr"]) + verb + "present"
     if kind == "PredicateCondition" and data["op"] == {"Finite": {}}:

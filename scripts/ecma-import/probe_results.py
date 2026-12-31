@@ -133,6 +133,32 @@ def complete(probe, results, agreed, rejected, directory=OUT):
     return list(known.items()), proofs
 
 
+def available(inputs, samples):
+    """Preserve unsupported rows in position for a complete predictor.
+
+    The fixture tests features in order. An engine reporting one missing
+    capability must skip exactly the cases needing it, unless it already
+    stopped at an earlier missing capability.
+    """
+    answers = {}
+    for engine, values in samples.items():
+        rows = list(zip(inputs, values, strict=True))
+        missing = {answer for _, answer in rows if isinstance(answer, str)}
+        result = []
+        for case, answer in rows:
+            skip = next((feature for feature in case.features() if feature in missing), None)
+            if isinstance(answer, str):
+                if skip != answer:
+                    raise ValueError(f"{engine}: unexpected omission {answer} for {case}")
+                result.append(None)
+            elif skip is not None:
+                raise ValueError(f"{engine}: inconsistent omission {skip} for {case}")
+            else:
+                result.append(case.proposal(answer))
+        answers[engine] = result
+    return answers
+
+
 def compare(probe, inputs, observations, replay, predict=None):
     """Match the same ordered inputs across engines.
 

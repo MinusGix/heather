@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 
 from references import COMPUTED, NAMED
 from source import REFLECT_GET, REFLECT_SET, REFLECT_METHODS
-from source import CANONICAL, INDEX_GET, INDEX_HAS, INDEX_SET
+from source import CANONICAL, INDEX_GET, INDEX_HAS, INDEX_SET, INDEX_DELETE, INDEX_OWN
 from source import TYPED_ACCESSORS, TYPED_GET, TYPED_INIT, TYPED_SET, TYPED_VALIDATE
 from source import (ASSIGNMENT, BINDING_HEADERS, COLLECTION_BUILTINS, VIEW_ACCESSORS, VIEW_METHODS, VIEW_VALUES, VIEW_WRITE, DATE, DELETE, MAKE_SUPER, MEMBER, OBJECT_HEADERS, ORDER_OPERATORS, RELATIONAL,
                     INDEX_BUILTINS, INTEGER_RANGE, NUMBER_WIDTH_HEADERS, ROUNDING_HEADERS, POINT_HEADERS, STRING_BUILTINS, TO_INTEGER, SUPER, THIS_HEADERS, UTF16_HEADERS,
@@ -198,7 +198,7 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
         if name == "RequireInternalSlot" and p["name"] == "internalSlot":
             require(p["ty"] == "a String", "unexpected slot name representation")
             return "an internal slot name"
-        object_rule = ("sec-" + name.lower() in OBJECT_HEADERS
+        object_rule = ("sec-" + name.lower() in OBJECT_HEADERS or name == "OrdinaryGetOwnProperty"
                        or name in ("Get", "Set", "HasProperty", "GetV", "GetMethod", "CreateDataPropertyOrThrow")
                        or kind == "InternalMethodHead")
         if object_rule and p["ty"] == "a Symbol or a String":
@@ -341,6 +341,10 @@ def audit(algorithm, calls, arities):
         require(calls.other["InvokeMethodExpression"] == 1, "expected one internal dispatch")
     if algorithm.clause == CANONICAL:
         extra.update({"ToNumber": ("!", 1), "ToString": ("!", 1)})
+    if algorithm.clause == INDEX_OWN:
+        extra["OrdinaryGetOwnProperty"] = ("", 2)
+    if algorithm.clause == INDEX_DELETE:
+        extra["OrdinaryDelete"] = ("!", 2)
     if algorithm.clause == INDEX_GET:
         extra["OrdinaryGet"] = ("?", 3)
     if algorithm.clause == INDEX_HAS:
@@ -466,7 +470,7 @@ def audit(algorithm, calls, arities):
     for name in calls.other:
         require(name in syntax, f"unexpected call or node {name}")
     expected = {"ToPropertyKey": 1, "GetSuperBase": 1, "IsLooselyEqual": 12, "Array.prototype.at": 1,
-                "NumericToRawBytes": 1, "CanonicalNumericIndexString": 2}
+                "NumericToRawBytes": 1, "CanonicalNumericIndexString": 2, "TypedArray.[[Delete]]": 1}
     require(calls.assertions == expected.get(algorithm.name, 0),
             "unexpected ! assertion of normal completion")
 

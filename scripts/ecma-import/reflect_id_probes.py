@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 from itertools import product
 
-from probe_results import Probe, bit, compare
+from probe_results import Probe, available, bit, compare
 
 KINDS = ("empty", "fixed", "shared", "shrunk", "tracking", "detached")
 FEATURES = {"shared": "no shared", "shrunk": "no resize", "tracking": "no resize", "detached": "no detach"}
@@ -28,6 +28,9 @@ class Case:
 
     def term(self):
         return f"trial({self.setup()}, {bit(self.other == 'object')}, {RECEIVER[self.other]})"
+
+    def features(self):
+        return (FEATURES[self.kind],) if self.kind in FEATURES else ()
 
     def proposal(self, result):
         same, found, missing, write, created = result
@@ -69,25 +72,7 @@ def predict(case):
 def observations(inputs, samples):
     if not samples or inputs != cases():
         raise ValueError("expected complete Reflect fixtures and at least one engine")
-    answers = {}
-    for engine, results in samples.items():
-        supported = set()
-        missing = set()
-        rows = []
-        for case, result in zip(inputs, results, strict=True):
-            feature = FEATURES.get(case.kind)
-            if isinstance(result, str):
-                if result != feature:
-                    raise ValueError(f"{engine}: unexpected omission {result} for {case}")
-                missing.add(result)
-                rows.append(None)
-            else:
-                supported.add(feature)
-                rows.append(case.proposal(result))
-        if supported.intersection(missing):
-            raise ValueError(f"{engine}: inconsistent omissions {sorted(missing)}")
-        answers[engine] = rows
-    return answers
+    return available(inputs, samples)
 
 
 def check(inputs, samples, replay):

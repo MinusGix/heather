@@ -17,20 +17,6 @@ theorem Prototypes::higher(
 }
 
 namespace ObjectHeap {
-    theorem removed<X>(heap: ObjectHeap<X>, obj: ℕ, key: PropertyKey): heap.remove(obj, key).own(obj, key) = None {
-        have reflexive := Reflects::eq_true(_, PropertyKey.eq_reflects(key, key), Refl());
-        rw(remove, reflexive);
-        by ground
-    }
-
-    theorem remove_frame<X>(
-        heap: ObjectHeap<X>, obj: ℕ, key: PropertyKey, i: ℕ, k: PropertyKey,
-        other: (i == obj && k == key) = false,
-    ): heap.remove(obj, key).own(i, k) = heap.own(i, k) {
-        rw(remove, other);
-        Refl()
-    }
-
     theorem delete_own<X>(heap: ObjectHeap<X>, call: Accessor<X>, obj: ℕ, key: PropertyKey):
         delete(call, obj, key).run(heap) =
         match heap.own(obj, key) {

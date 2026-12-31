@@ -1,0 +1,8 @@
+// Ordinary property storage is disjoint from TypedArray element bytes.
+// An own lookup examines a single cell and never calls its accessors.
+import self::descriptors;
+
+struct OrdinarySlots<S> {
+    lookup: ℕ → PropertyKey → S → Option<OwnProperty>,
+    remove: ℕ → PropertyKey → S → S,
+}

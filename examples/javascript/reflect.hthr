@@ -2,6 +2,33 @@
 // © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
 import self::conversions;
 
+// ECMA-262 #sec-reflect.deleteproperty
+fn Calls::dispatch_delete_property<S, A>(
+    vm: Calls<S>,
+    symbol: ℕ,
+    digits: DecimalFormat,
+    target, input: Value,
+    method: ℕ → PropertyKey → Eval<S, A>,
+) → Eval<S, A> {
+    match target {
+        Object(id) => {
+            let key <- vm.to_property_key(symbol, digits, input);
+            method(id, key)
+        },
+        _ => vm.ops.error(TypeError),
+    }
+}
+
+fn Calls::reflect_delete_property<S>(
+    vm: Calls<S>,
+    symbol: ℕ,
+    digits: DecimalFormat,
+    target, input: Value,
+    delete: Deletion<S>,
+) → Eval<S, Bool> {
+    Calls::dispatch_delete_property(vm, symbol, digits, target, input, delete)
+}
+
 // ECMA-262 #sec-reflect.has
 fn Calls::dispatch_has<S, A>(
     vm: Calls<S>,

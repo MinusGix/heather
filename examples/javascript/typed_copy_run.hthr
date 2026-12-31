@@ -1,0 +1,42 @@
+// The initial cell is decoded from the actual bytes of the local buffer.
+// Nothing about the decoded Number or BigInt has to be assumed.
+import self::typed_copy_probe;
+
+namespace TwinProbe {
+    fn install<X>(id: ℕ, key: PropertyKey, d: OwnProperty, s: ViewHeap<ObjectHeap<X>>) → ViewHeap<ObjectHeap<X>> {
+        s with { other = s.other.install(id, key, d) }
+    }
+
+    fn run<X>(t: TypedTarget<ObjectHeap<X>>, text: JSString, key: PropertyKey, s: ViewHeap<ObjectHeap<X>>) → Row {
+        let slots: OrdinarySlots<ViewHeap<ObjectHeap<X>>> := OrdinarySlots::beside;
+        sequence(s, install(t.id, key), t.get_own(StringKey(text), slots), t.get_own(key, slots),
+            t.reflect_delete(Str(text), slots), t.reflect_delete(key.value(), slots))
+    }
+
+    theorem compare<X>(
+        t: TypedTarget<ObjectHeap<X>>, text: JSString, key: PropertyKey, s: ViewHeap<ObjectHeap<X>>, index: JSNumber,
+        i: ℕ, data: List<u8>, limit: Option<ℕ>,
+        plain: t.ordinary_key(key),
+        hit: text.numeric_index(t.policy, t.digits) = Some(index),
+        number: index.element_index() = Some(i),
+        backing: s.buffers(t.view.buffer) = LocalBuffer(data, limit),
+        inside: t.view.local(data, limit).allows(i) = Some(true),
+    ): run(t, text, key, s) = expected {
+        let slots: OrdinarySlots<ViewHeap<ObjectHeap<X>>> := OrdinarySlots::beside;
+        let v := t.view.decode(i, data, t.m.agent).as_value();
+        let d := DataProperty(v, true, true, true);
+        let ready := install(t.id, key, d, s);
+        let after := slots.remove(t.id, key, ready);
+        have present: slots.lookup(t.id, key, ready) = Some(d) := s.other.installed(t.id, key, d);
+        have match_copy := t.copied(slots, key, ready, d, plain, present, Refl());
+        have absent := OrdinarySlots::forgotten(ready, t.id, key);
+        have stored := t.fallback(slots, key, plain).left;
+        have erased: t.get_own(key, slots).run(after) = (Ok(Some(None)), after) := by rw(stored, absent);
+        have first := t.local_cell(slots, s, text, index, i, data, limit, hit, number, backing, inside).left;
+        have refuse := t.local_cell(slots, ready, text, index, i, data, limit, hit, number, backing, inside).right;
+        have last := t.local_cell(slots, after, text, index, i, data, limit, hit, number, backing, inside).left;
+        observed(s, ready, after, install(t.id, key), t.get_own(StringKey(text), slots), t.get_own(key, slots),
+            t.reflect_delete(Str(text), slots), t.reflect_delete(key.value(), slots), v, first, Refl(),
+            match_copy.left, refuse, match_copy.right, last, erased)
+    }
+}

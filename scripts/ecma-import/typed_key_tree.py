@@ -3,8 +3,9 @@
 The String-to-Number and Number-to-String calls in this clause assert
 normal completion. Keep these nodes separate from effectful ? calls.
 """
-from source import CANONICAL, INDEX_GET, INDEX_HAS, INDEX_SET
-from structured import block, checked, operation, reference, require, unwrap
+from creation_tree import steps
+from source import ORDINARY_OWN, INDEX_OWN, INDEX_DELETE, CANONICAL, INDEX_GET, INDEX_HAS, INDEX_SET
+from structured import block, checked, operation, reference, require, unwrap, variable
 from typed_create_tree import local
 from typed_index_tree import negative_zero
 from typed_key_emit import signature
@@ -34,10 +35,10 @@ def invoke(expr, name, *expected):
     require(actual == name and tuple(map(reference, args)) == expected, f"expected {name}{expected}")
 
 
-def normal(expr, name, arg):
+def normal(expr, name, *args):
     call = unwrap(expr, "ReturnIfAbruptExpression")
     require(call["check"] is False, "missing normal completion assertion")
-    invoke(call["expr"], name, arg)
+    invoke(call["expr"], name, *args)
 
 
 def canonical(nodes, arg):
@@ -99,6 +100,80 @@ def assignment(step, obj, index, value, receiver):
     }}"""
 
 
+def ordinary_own(rule, body, prose):
+    # ESMeta leaves the existence guard and the cell lookup in prose.
+    # Require the exact two steps in place and recover every field copy.
+    require(len(prose) == 2 and tuple(steps(body, prose)) == rule.steps,
+            "expected two ordinary lookup steps in prose and a matching descriptor copy")
+    first, init, lookup, branch, enum, conf, ret = block(body)
+    obj, key = (name for name, _ in rule.parameters)
+    data = unwrap(branch, "IfStep")
+    test = unwrap(data["cond"], "PredicateCondition")
+    cell = reference(test["expr"])
+    require(prose == [f"If {obj} does not have an own property with key {key}, return *undefined*.",
+                      f"Let _{cell}_ be {obj}'s own property whose key is {key}."], "unexpected lookup prose")
+    name, _ = local(init)
+    require(len({obj, key, "_" + cell + "_", "_" + name + "_"}) == 4 and reference(result(ret)) == name,
+            "rebound or missing property descriptor")
+    require(test["op"] == {"DataProperty": {}}, "expected a data test")
+    value, writable = block(data["thenStep"])
+    guard, getter, setter = block(data["elseStep"])
+    other = unwrap(unwrap(guard, "AssertStep")["cond"], "PredicateCondition")
+    require(other["op"] == {"AccessorProperty": {}} and reference(other["expr"]) == cell,
+            "wrong accessor assertion")
+    for item, field in zip((value, writable, getter, setter, enum, conf),
+                           ("Value", "Writable", "Get", "Set", "Enumerable", "Configurable"), strict=True):
+        update = unwrap(item, "SetStep")
+        target = unwrap(update["ref"], "Access")
+        attr = unwrap(unwrap(update["expr"], "ReferenceExpression")["ref"], "ValueOf")
+        source = unwrap(attr["base"], "Access")
+        require(variable(target["base"]) == name and variable(source["base"]) == cell
+                and source["name"] == target["name"] == field, "attribute copy changed")
+    print("OrdinaryGetOwnProperty: checked the existence guard and property selection in prose")
+    return """match slots.lookup(id, key, s) {
+        None => None,
+        Some(DataProperty(x, w, e, c)) => Some(DataProperty(x, w, e, c)),
+        Some(AccessorProperty(g, p, e, c)) => Some(AccessorProperty(g, p, e, c)),
+    }"""
+
+
+def own(step, obj, index):
+    binding, missing, ret = block(step)
+    name, expr = local(binding)
+    require(name not in (obj, index), "shadowed element input")
+    invoke(expr, "TypedArrayGetElement", obj, index)
+    cond, ret_absent = branch(missing)
+    left, right = pair(cond)
+    require(reference(left) == name and right == result(ret_absent) == {"UndefinedLiteral": {}},
+            "expected an absent property for undefined")
+    record = unwrap(result(ret), "RecordExpression")
+    require(record["tname"] == "PropertyDescriptor", "expected a complete property descriptor")
+    fields = [(unwrap(key, "FieldLiteral")["name"], value) for key, value in record["fields"]]
+    require([k for k, _ in fields] == ["Value", "Writable", "Enumerable", "Configurable"]
+            and reference(fields[0][1]) == name, "descriptor fields or value changed")
+    flags = ", ".join(bit(v) for _, v in fields[1:])
+    return f"""match number {{
+        None => Eval::mk(λ before => (Ok(Some(slots.get_own(t.id, key, before))), before)),
+        Some(i) => t.m.get_element(t.view, i).map(λ result => result.map(λ x => match x {{
+            Undefined => None,
+            _ => Some(DataProperty(x, {flags})),
+        }})),
+    }}"""
+
+
+def deletion(step, obj, index):
+    guard, rest = block(step)
+    cond, stop = branch(guard)
+    call, expected = pair(cond)
+    invoke(call, "IsValidIntegerIndex", obj, index)
+    early, late = bit(result(stop)), bit(result(rest))
+    yes, no = (early, late) if bit(expected) == "true" else (late, early)
+    return f"""match number {{
+        None => slots.methods(t.ordinary).delete(t.id, key, slots.remove).map(λ r => Some(r)),
+        Some(i) => t.m.valid_index(t.view, i).map(λ seen => seen.map(λ ok => if ok {{ {yes} }} else {{ {no} }})),
+    }}"""
+
+
 def method(nodes, rule):
     guard, ordinary = nodes
     obj = rule.receiver[1:-1]
@@ -113,12 +188,19 @@ def method(nodes, rule):
     cond, step = branch(use)
     number, missing = pair(cond, negative=True)
     require(reference(number) == name and missing == {"UndefinedLiteral": {}}, "wrong canonical index test")
-    fallback = checked(result(ordinary))
     split = """let number := match key {
         StringKey(s) => s.numeric_index(t.policy, t.digits),
         SymbolKey(_) => None,
     };
     """
+    require(name not in (key, obj, *args), "rebound numeric index")
+    if rule.clause == INDEX_OWN:
+        invoke(result(ordinary), "OrdinaryGetOwnProperty", obj, key)
+        return split + own(step, obj, name)
+    if rule.clause == INDEX_DELETE:
+        normal(result(ordinary), "OrdinaryDelete", obj, key)
+        return split + deletion(step, obj, name)
+    fallback = checked(result(ordinary))
     if rule.clause == INDEX_SET:
         invoke(fallback, "OrdinarySet", obj, key, *args)
         return split + assignment(step, obj, name, *args)
@@ -144,6 +226,9 @@ def witness(rule, body, prose):
         require(not prose, "unparsed canonical numeric index step")
         expr = canonical(nodes, rule.parameters[0][0][1:-1])
         generic = ""
+    elif rule.clause == ORDINARY_OWN:
+        expr = ordinary_own(rule, body, prose)
+        generic = "<S>"
     else:
         check(rule, body, prose)
         expr = method(nodes, rule)

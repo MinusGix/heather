@@ -1,10 +1,36 @@
 """Render a navigable release index from the checked source map."""
 from collections import Counter, defaultdict
 
-from source import DIRECTORY
+from source import DIRECTORY, ROOT
 from source_map import address, arguments
 
 PATH = DIRECTORY / "README.md"
+GUIDE = ROOT / "docs/library/javascript-design.md"
+HEADING = "| Leading word after a step annotation | Selected | Full file | What still needs work |"
+FORMS = ("Let", "If", "Return", "Set", "Append", "Remove", "Store", "Perform", "Assert", "Else", "For and Repeat")
+
+
+def inventory_table(page, selected, full=None):
+    """Update just the count columns. An offline excerpt cannot give full-file counts."""
+    if page.count(HEADING) != 1:
+        raise ValueError("expected one source inventory table in the design guide")
+    start, body = page.split(HEADING)
+    rows, end, rest = body.partition("\n\n")
+    lines = rows.splitlines()
+    if not end or lines[:2] != ["", "|---|---:|---:|---|"]:
+        raise ValueError("unexpected inventory table header")
+    result = lines[:2]
+    for expected, row in zip(FORMS, lines[2:], strict=True):
+        parts = row.split(" | ", 3)
+        if len(parts) != 4 or parts[0] != f"| {expected}" or not parts[3].endswith(" |"):
+            raise ValueError(f"expected an inventory row for {expected}")
+        for i, counts in ((1, selected), (2, full)):
+            if not parts[i].replace(",", "").isdecimal():
+                raise ValueError(f"expected a count for {expected}")
+            if counts is not None:
+                parts[i] = format(sum(counts[tag] for tag in expected.split(" and ")), ",")
+        result.append(" | ".join(parts))
+    return start + HEADING + "\n".join(result) + end + rest
 
 
 def source_link(index, first, last):

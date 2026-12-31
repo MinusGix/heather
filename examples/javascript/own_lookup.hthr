@@ -1,0 +1,12 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::ordinary_slots;
+
+// ECMA-262 #sec-ordinarygetownproperty
+fn OrdinarySlots::get_own<S>(slots: OrdinarySlots<S>, id: ℕ, key: PropertyKey, s: S) → Option<OwnProperty> {
+    match slots.lookup(id, key, s) {
+        None => None,
+        Some(DataProperty(v, w, e, c)) => Some(DataProperty(v, w, e, c)),
+        Some(AccessorProperty(g, p, e, c)) => Some(AccessorProperty(g, p, e, c)),
+    }
+}

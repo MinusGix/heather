@@ -1,0 +1,36 @@
+// Installing and removing a cell leave every other cell untouched.
+// Ordinary objects and the named properties on views use the same store.
+import self::store;
+import self::equality;
+
+namespace ObjectHeap {
+    theorem installed<X>(
+        heap: ObjectHeap<X>, obj: ℕ, key: PropertyKey, d: OwnProperty,
+    ): heap.install(obj, key, d).own(obj, key) = Some(d) {
+        have reflexive := Reflects::eq_true(_, PropertyKey.eq_reflects(key, key), Refl());
+        rw(install, reflexive);
+        by ground
+    }
+
+    theorem frame<X>(
+        heap: ObjectHeap<X>, obj: ℕ, key: PropertyKey, d: OwnProperty, i: ℕ, k: PropertyKey,
+        other: (i == obj && k == key) = false,
+    ): heap.install(obj, key, d).own(i, k) = heap.own(i, k) {
+        rw(install, other);
+        Refl()
+    }
+
+    theorem removed<X>(heap: ObjectHeap<X>, obj: ℕ, key: PropertyKey): heap.remove(obj, key).own(obj, key) = None {
+        have reflexive := Reflects::eq_true(_, PropertyKey.eq_reflects(key, key), Refl());
+        rw(remove, reflexive);
+        by ground
+    }
+
+    theorem remove_frame<X>(
+        heap: ObjectHeap<X>, obj: ℕ, key: PropertyKey, i: ℕ, k: PropertyKey,
+        other: (i == obj && k == key) = false,
+    ): heap.remove(obj, key).own(i, k) = heap.own(i, k) {
+        rw(remove, other);
+        Refl()
+    }
+}

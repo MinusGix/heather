@@ -1,0 +1,37 @@
+// The descriptor and the value are read separately from the same state.
+// Has and Delete each stop after checking validity.
+import self::typed_delete;
+
+namespace TypedTarget {
+    theorem membership<S>(
+        t: TypedTarget<S>, slots: OrdinarySlots<ViewHeap<S>>, text: JSString, n: JSNumber, s, seen: ViewHeap<S>,
+        member: Bool,
+        hit: text.numeric_index(t.policy, t.digits) = Some(n),
+        test: t.m.valid_index(t.view, n).run(s) = (Ok(Some(member)), seen),
+    ):
+        t.reflect_has(Str(text)).run(s) = (Ok(Some(member)), seen)
+            ∧ t.reflect_delete(Str(text), slots).run(s) = (Ok(Some(! member)), seen)
+    {
+        have found := t.property_index(text, n, None, hit).left;
+        have remove := t.complement(slots, text, n, hit);
+        ⟨by rw(found, test), by rw(remove, found, Eval::map, Eval::bind, test)⟩
+    }
+
+    theorem configurable_but_present<S>(
+        t: TypedTarget<S>, slots: OrdinarySlots<ViewHeap<S>>, text: JSString, n: JSNumber, receiver: Option<Value>,
+        value: Numeric, s, after: ViewHeap<S>,
+        hit: text.numeric_index(t.policy, t.digits) = Some(n),
+        read: t.reflect_get(Str(text), receiver).run(s) = (Ok(Some(value.as_value())), after),
+    ):
+        t.get_own(StringKey(text), slots).run(s) =
+        (Ok(Some(Some(DataProperty(value.as_value(), true, true, true)))), after)
+            ∧ (∃ seen: ViewHeap<S>, t.reflect_has(Str(text)).run(s) = (Ok(Some(true)), seen)
+                ∧ t.reflect_delete(Str(text), slots).run(s) = (Ok(Some(false)), seen))
+    {
+        have get := t.property_index(text, n, receiver, hit).right;
+        rw(get) in read;
+        have ⟨seen, valid⟩ := t.m.fetched_valid(t.view, n, s, after, value, read);
+        ⟨t.numeric_property(slots, text, n, s, after, value, hit, read),
+            ⟨seen, t.membership(slots, text, n, s, seen, true, hit, valid)⟩⟩
+    }
+}

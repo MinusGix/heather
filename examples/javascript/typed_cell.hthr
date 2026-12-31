@@ -1,0 +1,58 @@
+// A successful local validity test supplies the byte range, including
+// for tracking views and buffers with a partial last element.
+import self::typed_twins;
+import self::typed_positions;
+import self::local_buffer;
+
+namespace TypedView {
+    fn decode(v: TypedView, i: ℕ, bytes: List<u8>, agent: BufferAgent) → Numeric {
+        let t := v.name.element_type();
+        let a := v.address(i);
+        t.from_raw_bytes(bytes.window(a, a + t.row().size), agent.byte_order(None))
+    }
+}
+
+namespace TypedTarget {
+    theorem indexed_local<S>(
+        t: TypedTarget<S>, s: ViewHeap<S>, text: JSString, index: JSNumber, i: ℕ, data: List<u8>, limit: Option<ℕ>,
+        hit: text.numeric_index(t.policy, t.digits) = Some(index),
+        number: index.element_index() = Some(i),
+        backing: s.buffers(t.view.buffer) = LocalBuffer(data, limit),
+        inside: t.view.local(data, limit).allows(i) = Some(true),
+    ):
+        t.reflect_get(Str(text), None).run(s) = (Ok(Some(t.view.decode(i, data, t.m.agent).as_value())), s)
+            ∧ t.reflect_has(Str(text)).run(s) = (Ok(Some(true)), s)
+    {
+        let v := t.view;
+        let m := t.m;
+        let w := v.local(data, limit);
+        have fit := w.bytes_fit(data.len(), i, Refl(), Refl(), inside);
+        have fetch := ArrayBuffer::read_local(data, limit, v.address(i), v.name.element_type(), true,
+            UnorderedRead, None, m.agent, s.events, m.pick, fit);
+        have read :=
+            m.local_read(s, v, index, i, data, limit, v.decode(i, data, m.agent), number, backing, inside, fetch);
+        have found := m.local_test(s, v, index, i, data, limit, number, backing);
+        rw(inside) in found;
+        have methods := t.property_index(text, index, None, hit);
+        ⟨by rw(methods.right, read), by rw(methods.left, found)⟩
+    }
+
+    theorem local_cell<S>(
+        t: TypedTarget<S>, slots: OrdinarySlots<ViewHeap<S>>, s: ViewHeap<S>, text: JSString, index: JSNumber, i: ℕ,
+        data: List<u8>, limit: Option<ℕ>,
+        hit: text.numeric_index(t.policy, t.digits) = Some(index),
+        number: index.element_index() = Some(i),
+        backing: s.buffers(t.view.buffer) = LocalBuffer(data, limit),
+        inside: t.view.local(data, limit).allows(i) = Some(true),
+    ):
+        t.get_own(StringKey(text), slots).run(s) =
+        (Ok(Some(Some(DataProperty(t.view.decode(i, data, t.m.agent).as_value(), true, true, true)))), s)
+            ∧ t.reflect_delete(Str(text), slots).run(s) = (Ok(Some(false)), s)
+    {
+        have pair := t.indexed_local(s, text, index, i, data, limit, hit, number, backing, inside);
+        have info := t.configurable_but_present(slots, text, index, None, t.view.decode(i, data, t.m.agent),
+            s, s, hit, pair.left);
+        have delete := t.complement(slots, text, index, hit);
+        ⟨info.left, by rw(delete, Eval::map, Eval::bind, pair.right)⟩
+    }
+}

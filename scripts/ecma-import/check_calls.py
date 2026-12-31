@@ -22,7 +22,7 @@ import typed_index
 import typed_key
 import reflect_model
 from source import REFLECT_METHODS
-from source import CANONICAL, INDEX_METHODS, TYPED_CONSTRUCTION, TYPED_ELEMENT_OPS, IS_VIEW, TYPED_ACCESSORS, TYPED_VIEWS
+from source import CANONICAL, INDEX_METHODS, ORDINARY_OWN, TYPED_CONSTRUCTION, TYPED_ELEMENT_OPS, IS_VIEW, TYPED_ACCESSORS, TYPED_VIEWS
 import element_table
 from source import VIEW_METHODS
 import predicate_model
@@ -107,6 +107,7 @@ CONSTANTS = {
 # Each ! needs an individual review even when the called operation can
 # normally throw. Never treat it like ? or infer it from the result type.
 NORMAL = {
+    ("TypedArray.[[Delete]]", "OrdinaryDelete"): ("", ("_O_", "_P_"), "typed_own_laws.hthr / OrdinarySlots::normal_delete"),
     ("ToPropertyKey", "ToString"): ("", ("_key_",), "key_laws.hthr / Calls::normal_string on non-Symbol primitives"),
     ("GetSuperBase", "[[GetPrototypeOf]]"): (
         "_home_", (), "ordinary home object with pure parent, super_laws.hthr / MethodScope::base_cases",
@@ -701,7 +702,7 @@ def width_step(rule, flow, text, path, catalog):
 def check_view(rule, catalog):
     # A getter can use the slots only after its brand check. The view
     # union also narrows on the two arms of the DataView slot test.
-    if rule.clause in INDEX_METHODS:
+    if rule.clause in INDEX_METHODS or rule.clause == ORDINARY_OWN:
         reader = typed_key.read(rule)
     elif rule.clause in TYPED_ELEMENT_OPS:
         reader = typed_index.read(rule)
@@ -798,7 +799,7 @@ def check_rule(rule, catalog):
         # and the reaching definition for both normal completions.
         typed_key.read(rule)
     if (rule.clause in VIEW_HEADERS or rule.clause in TYPED_VIEWS or rule.clause in TYPED_CONSTRUCTION
-            or rule.clause in TYPED_ELEMENT_OPS or rule.clause in INDEX_METHODS):
+            or rule.clause in TYPED_ELEMENT_OPS or rule.clause in INDEX_METHODS or rule.clause == ORDINARY_OWN):
         return check_view(rule, catalog)
     if rule.clause in BUFFER_HEADERS:
         return check_buffer(rule, catalog)

@@ -12,7 +12,7 @@ import element_table
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "928b6055616a13ce604be924690dfb279034cb5df74105781a6d7b9b04e2d0ad"
+SNAPSHOT_SHA256 = "726ef3493297dec51e6225ddf31652249c78befde2dd6ca214c0985332ff776d"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -99,10 +99,12 @@ CONVERSION_HEADERS = {
 ORDINARY_EXT = "sec-ordinary-object-internal-methods-and-internal-slots-isextensible"
 PROXY_EXT = "sec-proxy-object-internal-methods-and-internal-slots-isextensible"
 REFLECT = DIRECTORY / "reflect.hthr"
+REFLECT_DELETE = "sec-reflect.deleteproperty"
 REFLECT_HAS = "sec-reflect.has"
 REFLECT_GET = "sec-reflect.get"
 REFLECT_SET = "sec-reflect.set"
 REFLECT_METHODS = {
+    REFLECT_DELETE: "Reflect.deleteProperty ( _target_, _propertyKey_ )",
     REFLECT_HAS: "Reflect.has ( _target_, _propertyKey_ )",
     REFLECT_GET: "Reflect.get ( _target_, _propertyKey_ [ , _receiver_ ] )",
     REFLECT_SET: "Reflect.set ( _target_, _propertyKey_, _V_ [ , _receiver_ ] )",
@@ -110,15 +112,24 @@ REFLECT_METHODS = {
 CANONICAL = "sec-canonicalnumericindexstring"
 CANONICAL_SOURCE = DIRECTORY / "canonical.hthr"
 TYPED_METHODS = DIRECTORY / "typed_methods.hthr"
+ORDINARY_OWN = "sec-ordinarygetownproperty"
+OWN_LOOKUP = DIRECTORY / "own_lookup.hthr"
+TYPED_OWN = DIRECTORY / "typed_own.hthr"
+INDEX_OWN = "sec-typedarray-getownproperty"
+INDEX_DELETE = "sec-typedarray-delete"
 INDEX_HAS = "sec-typedarray-hasproperty"
 INDEX_GET = "sec-typedarray-get"
 INDEX_SET = "sec-typedarray-set"
 INDEX_METHODS = {
+    INDEX_OWN: (f"[[GetOwnProperty]] ( {KEY}): a normal completion containing "
+                "either a Property Descriptor or *undefined*"),
+    INDEX_DELETE: f"[[Delete]] ( {KEY}): a normal completion containing a Boolean",
     INDEX_HAS: f"[[HasProperty]] ( {KEY}{MAY_THROW}",
     INDEX_GET: f"[[Get]] ( {KEY}{RECEIVER}{VALUE_RESULT}",
     INDEX_SET: f"[[Set]] ( {KEY}{ASSIGNED}{RECEIVER}{MAY_THROW}",
 }
 INDEX_KEYS = {
+    ORDINARY_OWN: f"OrdinaryGetOwnProperty ( {PROPERTY}): a Property Descriptor or *undefined*",
     CANONICAL: "CanonicalNumericIndexString ( _argument_: a String, ): a Number or *undefined*",
     **INDEX_METHODS,
 }

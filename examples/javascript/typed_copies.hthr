@@ -1,0 +1,64 @@
+// A Symbol on the same TypedArray can hold an identical descriptor.
+// Its ordinary storage lives beside the buffers and candidate events.
+import self::typed_configurable;
+import self::object_cells;
+
+namespace OrdinarySlots {
+    fn beside<X> → OrdinarySlots<ViewHeap<ObjectHeap<X>>> {
+        OrdinarySlots::mk(λ i key s => s.other.own(i, key),
+            λ i key s => s with { other = s.other.remove(i, key) })
+    }
+
+    theorem forgotten<X>(s: ViewHeap<ObjectHeap<X>>, id: ℕ, key: PropertyKey):
+        beside.get_own(id, key, beside.remove(id, key, s)) = None
+    {
+        have same := exact(beside, id, key, beside.remove(id, key, s));
+        same.trans(s.other.removed(id, key))
+    }
+}
+
+namespace TypedTarget {
+    fn ordinary_key<S>(t: TypedTarget<S>, key: PropertyKey) → Sort {
+        match key {
+            StringKey(text) => text.numeric_index(t.policy, t.digits) = None,
+            SymbolKey(_) => Unit,
+        }
+    }
+
+    theorem fallback<S>(
+        t: TypedTarget<S>, slots: OrdinarySlots<ViewHeap<S>>, key: PropertyKey,
+        plain: t.ordinary_key(key),
+    ):
+        t.get_own(key, slots) = Eval::mk(λ s => (Ok(Some(slots.get_own(t.id, key, s))), s))
+            ∧ t.reflect_delete(key.value(), slots) =
+        slots.methods(t.ordinary).delete(t.id, key, slots.remove).map(λ b => Some(b))
+    {
+        have remove := t.deletion(slots, key);
+        rw(remove);
+        match key {
+            StringKey(text) => {
+                have no: text.numeric_index(t.policy, t.digits) = None := plain;
+                ⟨by rw(get_own, no), by rw(delete, no)⟩
+            },
+            SymbolKey(_) => ⟨Refl(), Refl()⟩,
+        }
+    }
+
+    theorem copied<S>(
+        t: TypedTarget<S>, slots: OrdinarySlots<ViewHeap<S>>, key: PropertyKey, s: ViewHeap<S>, d: OwnProperty,
+        plain: t.ordinary_key(key),
+        present: slots.lookup(t.id, key, s) = Some(d),
+        free: d.configurable(),
+    ):
+        t.get_own(key, slots).run(s) = (Ok(Some(Some(d))), s)
+            ∧ t.reflect_delete(key.value(), slots).run(s) = (Ok(Some(true)), slots.remove(t.id, key, s))
+    {
+        have pair := t.fallback(slots, key, plain);
+        have step := slots.normal_delete(t.ordinary, t.id, key, s);
+        rw(present) in step;
+        have yes: slots.methods(t.ordinary).delete(t.id, key, slots.remove).run(s) =
+            (Ok(true), slots.remove(t.id, key, s)) := by rw(step, free);
+        have read := slots.exact(t.id, key, s).trans(present);
+        ⟨by rw(pair.left, read), by rw(pair.right, Eval::map, Eval::bind, yes)⟩
+    }
+}

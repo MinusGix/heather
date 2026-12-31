@@ -32,7 +32,7 @@ import typed_key
 import typed_key_emit
 import reflect_model
 import reflect_emit
-from source import REFLECT, REFLECT_METHODS
+from source import REFLECT, REFLECT_METHODS, ORDINARY_OWN, OWN_LOOKUP, TYPED_OWN, INDEX_OWN, INDEX_DELETE
 import typed_index_emit
 from source import CANONICAL, CANONICAL_SOURCE, INDEX_KEYS, TYPED_ELEMENTS, TYPED_ELEMENT_OPS, TYPED_METHODS
 from source import TYPED_CONSTRUCTION, TYPED_CREATION
@@ -523,6 +523,10 @@ def destination(algorithm):
         return BIGINT_TEXT
     if algorithm.clause in REFLECT_METHODS:
         return REFLECT
+    if algorithm.clause == ORDINARY_OWN:
+        return OWN_LOOKUP
+    if algorithm.clause in (INDEX_OWN, INDEX_DELETE):
+        return TYPED_OWN
     if algorithm.clause in INDEX_KEYS:
         return CANONICAL_SOURCE if algorithm.clause == CANONICAL else TYPED_METHODS
     if algorithm.clause in TYPED_ELEMENT_OPS:
@@ -621,7 +625,7 @@ def generate(algorithms, corrections=CORRECTIONS):
               (VIEW_WITNESS, "view_data"), (VIEW_GETTERS, "view_state"),
               (TYPED_WITNESS, "typed_view"), (TYPED_GETTERS, "view_objects"), (TYPED_CREATION, "typed_creator"),
               (TYPED_ELEMENTS, "typed_storage"), (CANONICAL_SOURCE, "numbers"), (TYPED_METHODS, "typed_target"),
-              (REFLECT, "conversions"),
+              (REFLECT, "conversions"), (OWN_LOOKUP, "ordinary_slots"), (TYPED_OWN, "typed_slots"),
               (VIEW_IO, "view_store"), (VIEW_BUILTINS, "view_access"),
               (MATH_ROUND, "rounding_data"),
               (NUMBER_WIDTH, "number_bits"), (BIGINT_WIDTH, "bigint_bits"),
@@ -727,7 +731,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, help="use the full upstream spec.html at the pinned revision")
     parser.add_argument("--inventory", action="store_true",
-                        help="count algorithm blocks and numbered lines by first word, excluding examples")
+                        help="count non-example steps and check the design guide table (update it with --write)")
     parser.add_argument("--show", metavar="RULE", help="show source steps and generated code for e.g. '??' or Object.is")
     parser.add_argument("--source-map", action="store_true", help="print the JSON index of steps, calls and definitions")
     parser.add_argument("--uses", metavar="NAME", help="show every call to an operation and its input refinements")
@@ -751,6 +755,11 @@ def main():
         source_map.verify_upstream(index, raw.decode("utf-8"))
     generated[catalogue.PATH] = catalogue.render(index)
     generated[width_notes.RELEASE] = width_notes.released(snapshot)
+    if args.inventory:
+        selected = tally(["\n".join(b) for a in algorithms for b in a.bodies()])
+        total = inventory(raw.decode("utf-8") if args.source else snapshot)
+        page = catalogue.GUIDE.read_text(encoding="utf-8")
+        generated[catalogue.GUIDE] = catalogue.inventory_table(page, selected, total if args.source else None)
     report = explain(args.show, algorithms, CORRECTIONS, generated) if args.show is not None else None
     uses = source_map.uses(index, args.uses) if args.uses is not None else None
     if args.source:
@@ -772,8 +781,6 @@ def main():
     if report:
         print(report)
     if args.inventory:
-        selected = tally(["\n".join(b) for a in algorithms for b in a.bodies()])
-        total = inventory(raw.decode("utf-8") if args.source else snapshot)
         label = "full source" if args.source else "excerpt"
         print(f"{'source form':<16} {'selected':>8} {label:>12}")
         for tag in ["blocks", "steps", "Let", "If", "Return", "Set", "Perform", "Assert",

@@ -1,0 +1,49 @@
+// Property key conversion may resize or detach a view. Deletion uses
+// the resulting heap. An abrupt completion skips deletion entirely.
+import self::typed_configurable;
+
+namespace Calls {
+    theorem delete_primitive<S>(
+        vm: Calls<S>, symbol: ℕ, d: DecimalFormat, target: Primitive, input: Value, method: Deletion<S>,
+    ): vm.reflect_delete_property(symbol, d, target.value(), input, method) = vm.ops.error(TypeError) {
+        match target {
+            Plain(v) => match v {
+                _ => Refl(),
+            },
+            SymbolId(_) => Refl(),
+        }
+    }
+
+    theorem delete_effect<S, A>(
+        vm: Calls<S>, symbol: ℕ, d: DecimalFormat, id: ℕ, input: Value, method: ℕ → PropertyKey → Eval<S, A>, s: S,
+    ):
+        vm.dispatch_delete_property(symbol, d, Object(id), input, method).run(s) =
+        match vm.to_property_key(symbol, d, input).run(s) {
+            (Err(ex), after) => (Err(ex), after),
+            (Ok(key), after) => method(id, key).run(after),
+        }
+    {
+        rw(dispatch_delete_property, Eval::bind);
+        match vm.to_property_key(symbol, d, input).run(s) {
+            _ => Refl(),
+        }
+    }
+}
+
+namespace TypedTarget {
+    theorem delete_after<S>(
+        t: TypedTarget<S>, slots: OrdinarySlots<ViewHeap<S>>, input: Value, text: JSString, n: JSNumber,
+        s, ready, seen: ViewHeap<S>, member: Bool,
+        converted: t.m.vm.to_property_key(t.symbol, t.digits, input).run(s) = (Ok(StringKey(text)), ready),
+        hit: text.numeric_index(t.policy, t.digits) = Some(n),
+        test: t.m.valid_index(t.view, n).run(ready) = (Ok(Some(member)), seen),
+    ): t.reflect_delete(input, slots).run(s) = (Ok(Some(! member)), seen) {
+        have dispatch := t.m.vm.delete_effect(t.symbol, t.digits, t.id, input, λ _ k => t.delete(k, slots), s);
+        rw(converted) in dispatch;
+        have answer := t.membership(slots, text, n, ready, seen, member, hit, test).right;
+        have deleted: t.reflect_delete(Str(text), slots) = t.delete(StringKey(text), slots) :=
+            t.deletion(slots, StringKey(text));
+        rw(deleted) in answer;
+        dispatch.trans(answer)
+    }
+}

@@ -1,0 +1,82 @@
+// Start with a numeric descriptor. Install an ordinary copy, compare both
+// descriptors, delete the element and then the copy, and inspect both again.
+// The installation is fixture setup on a fresh, extensible object.
+import self::typed_cell;
+
+namespace TwinProbe {
+    fn Description → Sort { Result<Option<Option<OwnProperty>>, Value> }
+
+    fn Reply → Sort { Result<Option<Bool>, Value> }
+
+    fn Row → Sort { Bool × Bool × Bool × Reply × Reply × Bool × Bool }
+
+    fn flags(d: Description) → Bool {
+        match d {
+            Ok(Some(Some(DataProperty(_, w, e, c)))) => w && e && c,
+            _ => false,
+        }
+    }
+
+    fn same(a, b: Description) → Bool {
+        match (a, b) {
+            (Ok(Some(Some(DataProperty(v, _, _, _)))), Ok(Some(Some(DataProperty(u, _, _, _))))) => v.object_is(u),
+            _ => false,
+        }
+    }
+
+    fn missing(d: Description) → Bool {
+        match d {
+            Ok(Some(None)) => true,
+            _ => false,
+        }
+    }
+
+    fn report(a, b: Description, x, y: Reply, left, right: Description) → Row {
+        (flags(a), flags(b), same(a, b), x, y, flags(left) && same(a, left), missing(right))
+    }
+
+    fn expected → Row { (true, true, true, Ok(Some(false)), Ok(Some(true)), true, true) }
+
+    theorem identical(v: Value): report(
+        Ok(Some(Some(DataProperty(v, true, true, true)))), Ok(Some(Some(DataProperty(v, true, true, true)))),
+        Ok(Some(false)), Ok(Some(true)), Ok(Some(Some(DataProperty(v, true, true, true)))), Ok(Some(None)),
+    ) = expected
+    {
+        have self := Value::object_is_iff(v, v).mpr(Refl());
+        by rw(report, same, self)
+    }
+
+    fn sequence<S>(
+        s: S,
+        install: OwnProperty → S → S,
+        element, copy: Eval<S, Option<Option<OwnProperty>>>,
+        first, second: Eval<S, Option<Bool>>,
+    ) → Row {
+        let (a, start) := element.run(s);
+        let ready := match a {
+            Ok(Some(Some(d))) => install(d, start),
+            _ => start,
+        };
+        let (b, before) := copy.run(ready);
+        let (x, next) := first.run(before);
+        let (y, after) := second.run(next);
+        let (left, last) := element.run(after);
+        let (right, _) := copy.run(last);
+        report(a, b, x, y, left, right)
+    }
+
+    theorem observed<S>(
+        s, ready, after: S, install: OwnProperty → S → S, element, copy: Eval<S, Option<Option<OwnProperty>>>,
+        first, second: Eval<S, Option<Bool>>, v: Value,
+        read: element.run(s) = (Ok(Some(Some(DataProperty(v, true, true, true)))), s),
+        init: install(DataProperty(v, true, true, true), s) = ready,
+        match_copy: copy.run(ready) = (Ok(Some(Some(DataProperty(v, true, true, true)))), ready),
+        refuse: first.run(ready) = (Ok(Some(false)), ready),
+        accept: second.run(ready) = (Ok(Some(true)), after),
+        kept: element.run(after) = (Ok(Some(Some(DataProperty(v, true, true, true)))), after),
+        gone: copy.run(after) = (Ok(Some(None)), after),
+    ): sequence(s, install, element, copy, first, second) = expected {
+        rw(sequence, read, init, match_copy, refuse, accept, kept, gone);
+        identical(v)
+    }
+}

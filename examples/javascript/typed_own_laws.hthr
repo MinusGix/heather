@@ -1,0 +1,82 @@
+// Looking up a stored descriptor copies every attribute without calling
+// the getter. OrdinaryDelete is therefore normal on this part of the heap.
+import self::typed_own;
+
+namespace OrdinarySlots {
+    theorem exact<S>(
+        slots: OrdinarySlots<S>, id: ℕ, key: PropertyKey, s: S,
+    ): slots.get_own(id, key, s) = slots.lookup(id, key, s) {
+        rw(get_own);
+        match slots.lookup(id, key, s) {
+            None => Refl(),
+            Some(d) => match d {
+                _ => Refl(),
+            },
+        }
+    }
+
+    theorem normal_delete<S>(slots: OrdinarySlots<S>, vm: Ordinary<S>, id: ℕ, key: PropertyKey, s: S):
+        slots.methods(vm).delete(id, key, slots.remove).run(s) =
+        match slots.lookup(id, key, s) {
+            None => (Ok(true), s),
+            Some(d) => if d.configurable() { (Ok(true), slots.remove(id, key, s)) } else { (Ok(false), s) },
+        }
+    {
+        rw(Ordinary::delete, methods, Eval::bind, exact);
+        match slots.lookup(id, key, s) {
+            None => Refl(),
+            Some(d) => match d.configurable() {
+                _ => Refl(),
+            },
+        }
+    }
+}
+
+fn OwnProperty::element(v: Value) → Option<OwnProperty> {
+    match v {
+        Undefined => None,
+        _ => Some(DataProperty(v, true, true, true)),
+    }
+}
+
+namespace TypedTarget {
+    theorem indexed_own<S>(
+        t: TypedTarget<S>, slots: OrdinarySlots<ViewHeap<S>>, text: JSString, n: JSNumber,
+        hit: text.numeric_index(t.policy, t.digits) = Some(n),
+    ):
+        t.get_own(StringKey(text), slots) =
+        t.m.get_element(t.view, n).map(λ read => read.map(OwnProperty::element))
+    {
+        by rw(get_own, hit)
+    }
+
+    theorem numeric_property<S>(
+        t: TypedTarget<S>, slots: OrdinarySlots<ViewHeap<S>>, text: JSString, n: JSNumber, s, after: ViewHeap<S>,
+        value: Numeric,
+        hit: text.numeric_index(t.policy, t.digits) = Some(n),
+        read: t.m.get_element(t.view, n).run(s) = (Ok(Some(value.as_value())), after),
+    ):
+        t.get_own(StringKey(text), slots).run(s) =
+        (Ok(Some(Some(DataProperty(value.as_value(), true, true, true)))), after)
+    {
+        rw(t.indexed_own(slots, text, n, hit), Eval::map, Eval::bind, read);
+        match value {
+            _ => Refl(),
+        }
+    }
+
+    theorem indexed_delete<S>(
+        t: TypedTarget<S>, slots: OrdinarySlots<ViewHeap<S>>, text: JSString, n: JSNumber,
+        hit: text.numeric_index(t.policy, t.digits) = Some(n),
+    ): t.delete(StringKey(text), slots) = t.m.valid_index(t.view, n).map(λ valid => valid.map(λ b => ! b)) {
+        by rw(delete, hit)
+    }
+
+    theorem absent<S>(
+        t: TypedTarget<S>, slots: OrdinarySlots<ViewHeap<S>>, text: JSString, n: JSNumber, s, after: ViewHeap<S>,
+        hit: text.numeric_index(t.policy, t.digits) = Some(n),
+        read: t.m.get_element(t.view, n).run(s) = (Ok(Some(Undefined)), after),
+    ): t.get_own(StringKey(text), slots).run(s) = (Ok(Some(None)), after) {
+        by rw(t.indexed_own(slots, text, n, hit), Eval::map, Eval::bind, read)
+    }
+}

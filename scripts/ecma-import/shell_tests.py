@@ -66,7 +66,13 @@ TYPED_INDEX = {
     "test/built-ins/TypedArrayConstructors/internals/HasProperty": "150ed14ab5504f55bb9f9a8ad0de4a1eb5b35b0f32661013fe103b5d92e0146b",
     "test/built-ins/TypedArrayConstructors/internals/HasProperty/BigInt": "318c125bd10b713522c41d0caf8a8df6ffccac25cd8df6ae49197cf89803c5bd",
 }
-VIEWS = (*VIEW_GETTERS, *VIEW_METHODS, *TYPED_GETTERS, *TYPED_CONSTRUCTORS, *TYPED_INDEX)
+TYPED_OWN = {
+    "test/built-ins/TypedArrayConstructors/internals/GetOwnProperty": "b5d038d7faf7990c0e80a815bd84dc8a75729ed241e6bf202505b1e8640cba71",
+    "test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/BigInt": "d6fbbdbbff514a30fa056ff632f8c69b7112bb3dde4c3f104a1eba8cde9a7428",
+    "test/built-ins/TypedArrayConstructors/internals/Delete": "8660c5ce43b9d9893d5b5298db258d53aca66cb35a65eeb2076ecd0ed891d6e0",
+    "test/built-ins/TypedArrayConstructors/internals/Delete/BigInt": "9575c0674593e7ee1e0bd2bde787f1fe90aefdce843edb206a16dda6b4766188",
+}
+VIEWS = (*VIEW_GETTERS, *VIEW_METHODS, *TYPED_GETTERS, *TYPED_CONSTRUCTORS, *TYPED_INDEX, *TYPED_OWN)
 STRING_IS_WELL_FORMED = "test/built-ins/String/prototype/isWellFormed"
 STRING_TO_WELL_FORMED = "test/built-ins/String/prototype/toWellFormed"
 NUMBER_FINITE = "test/built-ins/Number/isFinite"
@@ -137,6 +143,7 @@ NONEXTENSIBLE = "test/language/statements/class"
 ELEMENTS = NONEXTENSIBLE + "/elements"
 OBJECT_EXT = "test/built-ins/Object/isExtensible"
 REFLECT_METHODS = {
+    "test/built-ins/Reflect/deleteProperty": "7658fb3a1020c404688ebf6f1e85348a5d841e2a01751225a7eb5b49a59af5b9",
     "test/built-ins/Reflect/get": "4f550c2d21c020f2fca24fa65c579ef1a87f1aefd0be61da9c6c48904348ddf2",
     "test/built-ins/Reflect/has": "59d6e6df7e610a7de2afe7ee1aa5789ebdfd07c96b34c21d922dba252ac0d2cb",
     "test/built-ins/Reflect/set": "042711190852369cac4b61cbc1372b2bc2341d6d73e5d559bba19aa3ffb7309f",
@@ -195,7 +202,10 @@ SELECT = {
 DONE = "doneprintHandle.js"
 TYPED_HELPERS = ("detachArrayBuffer.js", "propertyHelper.js", "testTypedArray.js")
 HELPERS = {
-    **{p: ("detachArrayBuffer.js", "testTypedArray.js") for p in TYPED_INDEX if not p.endswith("/Set")},
+    **{p: ("detachArrayBuffer.js", "testTypedArray.js") for p in (*TYPED_INDEX, *TYPED_OWN)
+       if not p.endswith(("/Set", "/GetOwnProperty"))},
+    "test/built-ins/TypedArrayConstructors/internals/GetOwnProperty":
+        ("compareArray.js", "detachArrayBuffer.js", "propertyHelper.js", "testTypedArray.js"),
     "test/built-ins/TypedArrayConstructors/internals/Set":
         ("byteConversionValues.js", "compareArray.js", "detachArrayBuffer.js", "nans.js", "testTypedArray.js"),
     "test/built-ins/TypedArrayConstructors/ctors/buffer-arg": ("detachArrayBuffer.js", "resizableArrayBufferUtils.js", "testTypedArray.js"),
@@ -269,6 +279,7 @@ PINS = {
     **TYPED_GETTERS,
     **TYPED_CONSTRUCTORS,
     **TYPED_INDEX,
+    **TYPED_OWN,
     **VIEW_METHODS,
     VIEW_GETTERS[0]: "7e36346bbfd609296c545168ce6c2688683263a275c6fe0a08b6c55397fdcce2",
     VIEW_GETTERS[1]: "bd926eb1728c5e64d26469dd22c7afd384e013d2256c855a70183c7b83dd61ad",
@@ -366,7 +377,8 @@ LABELS.update({folder: "Math." + folder.rsplit("/", 1)[1] for folder in MATH_ROU
 LABELS.update({NUMBER_CALL: "Number", BOOLEAN_CALL: "Boolean", BIGINT_CALL: "BigInt"})
 LABELS.update({folder: "BigInt " + folder.rsplit("/", 1)[1] for folder in BIGINT_OPERATORS})
 LABELS[SYMBOL_PRIMITIVE] = "Symbol.prototype[Symbol.toPrimitive]"
-GROUPS = {"reflect": tuple(REFLECT_METHODS), "typed-index": tuple(TYPED_INDEX), "typed-create": tuple(TYPED_CONSTRUCTORS), "typed-views": tuple(TYPED_GETTERS),
+GROUPS = {"reflect": tuple(REFLECT_METHODS), "typed-own": tuple(TYPED_OWN),
+          "typed-index": tuple(TYPED_INDEX), "typed-create": tuple(TYPED_CONSTRUCTORS), "typed-views": tuple(TYPED_GETTERS),
           "views": VIEW_GETTERS, "view-access": tuple(VIEW_METHODS),
           "collections": (MAP_GET, MAP_HAS, MAP_SET, MAP_DELETE, MAP_CLEAR, MAP_SIZE,
                           SET_HAS, SET_ADD, SET_DELETE, SET_CLEAR, SET_SIZE),

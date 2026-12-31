@@ -1,0 +1,37 @@
+// Even on one receiver, identical descriptors need not predict identical
+// deletion outcomes. The element and its ordinary copy have equal replies.
+// The two deletions are compared from the original state.
+import self::typed_copies;
+
+namespace TypedTarget {
+    theorem same_descriptor<X>(
+        t: TypedTarget<ObjectHeap<X>>, text: JSString, n: JSNumber, key: PropertyKey, value: Numeric,
+        s, after: ViewHeap<ObjectHeap<X>>,
+        hit: text.numeric_index(t.policy, t.digits) = Some(n),
+        ordinary: t.ordinary_key(key),
+        read: t.reflect_get(Str(text), None).run(s) = (Ok(Some(value.as_value())), after),
+        copy: s.other.own(t.id, key) = Some(DataProperty(value.as_value(), true, true, true)),
+    ):
+        t.get_own(StringKey(text), OrdinarySlots::beside).run(s).fst =
+        t.get_own(key, OrdinarySlots::beside).run(s).fst
+            ∧ (∃ seen: ViewHeap<ObjectHeap<X>>,
+                t.reflect_delete(Str(text), OrdinarySlots::beside).run(s) = (Ok(Some(false)), seen))
+            ∧ t.reflect_delete(key.value(), OrdinarySlots::beside).run(s) =
+        (Ok(Some(true)), s with { other = s.other.remove(t.id, key) })
+            ∧ t.get_own(key, OrdinarySlots::beside).run(s with { other = s.other.remove(t.id, key) }) =
+        (Ok(Some(None)), s with { other = s.other.remove(t.id, key) })
+    {
+        let slots: OrdinarySlots<ViewHeap<ObjectHeap<X>>> := OrdinarySlots::beside;
+        let d := DataProperty(value.as_value(), true, true, true);
+        have numeric := t.configurable_but_present(slots, text, n, None, value, s, after, hit, read);
+        have ⟨seen, tested⟩ := numeric.right;
+        have cell := t.copied(slots, key, s, d, ordinary, copy, Refl());
+        have absent := OrdinarySlots::forgotten(s, t.id, key);
+        have stored := t.fallback(slots, key, ordinary).left;
+        have equal: t.get_own(StringKey(text), slots).run(s).fst = t.get_own(key, slots).run(s).fst :=
+            by rw(numeric.left, cell.left);
+        have erased: t.get_own(key, slots).run(slots.remove(t.id, key, s)) =
+            (Ok(Some(None)), slots.remove(t.id, key, s)) := by rw(stored, absent);
+        ⟨equal, ⟨seen, tested.right⟩, cell.right, erased⟩
+    }
+}

@@ -1,11 +1,19 @@
 """Compile canonical indexing and ordinary delegation over one ViewHeap."""
-from source import CANONICAL, INDEX_GET, INDEX_HAS, INDEX_SET
+from typed_key import FIELDS
+from source import ORDINARY_OWN, INDEX_OWN, INDEX_DELETE, CANONICAL, INDEX_GET, INDEX_HAS, INDEX_SET
 
 
 def signature(key):
     if key == CANONICAL:
         return ("JSString", "numeric_index", "text: JSString, policy: NumericText::Policy, digits: DecimalFormat",
                 "text, policy, digits", "Option<JSNumber>")
+    if key == ORDINARY_OWN:
+        return ("OrdinarySlots", "get_own", "slots: OrdinarySlots<S>, id: ℕ, key: PropertyKey, s: S",
+                "slots, id, key, s", "Option<OwnProperty>")
+    if key in (INDEX_OWN, INDEX_DELETE):
+        params = "\n    t: TypedTarget<S>,\n    key: PropertyKey,\n    slots: OrdinarySlots<ViewHeap<S>>,\n"
+        name, result = ("get_own", "Option<OwnProperty>") if key == INDEX_OWN else ("delete", "Bool")
+        return "TypedTarget", name, params, "t, key, slots", f"Eval<ViewHeap<S>, Option<{result}>>"
     base = "t: TypedTarget<S>, key: PropertyKey"
     if key == INDEX_HAS:
         return "TypedTarget", "has", base, "t, key", "Eval<ViewHeap<S>, Option<Bool>>"
@@ -17,7 +25,19 @@ def signature(key):
     raise ValueError(f"unknown integer-indexed operation {key}")
 
 
+def copy_fields(plan):
+    names = dict(zip(FIELDS, ("v", "w", "g", "p", "e", "c"), strict=True))
+    value, write, get, put, enum, conf = [names[k] for k in plan.source]
+    return f"""match slots.lookup(id, key, s) {{
+        None => None,
+        Some(DataProperty(v, w, e, c)) => Some(DataProperty({value}, {write}, {enum}, {conf})),
+        Some(AccessorProperty(g, p, e, c)) => Some(AccessorProperty({get}, {put}, {enum}, {conf})),
+    }}"""
+
+
 def body(key, plan):
+    if key == ORDINARY_OWN:
+        return copy_fields(plan)
     if key == CANONICAL:
         return f"""if text == JSString::ascii("-0") {{
         Some(JSNumber::zero({plan.negative}))
@@ -30,6 +50,25 @@ def body(key, plan):
         StringKey(text) => text.numeric_index(t.policy, t.digits),
         SymbolKey(_) => None,
     };"""
+    if key == INDEX_OWN:
+        flags = f"{plan.writable}, {plan.enumerable}, {plan.configurable}"
+        return f"""{dispatch}
+    match index {{
+        None => Eval::mk(λ s => (Ok(Some(slots.{plan.ordinary}(t.id, key, s))), s)),
+        Some(n) => {{
+            t.m.{plan.indexed}(t.view, n).map(λ read => read.map(λ v => match v {{
+                Undefined => None,
+                _ => Some(DataProperty(v, {flags})),
+            }}))
+        }},
+    }}"""
+    if key == INDEX_DELETE:
+        yes, no = (plan.result, plan.other) if plan.test == "true" else (plan.other, plan.result)
+        return f"""{dispatch}
+    match index {{
+        None => slots.methods(t.ordinary).{plan.ordinary}(t.id, key, slots.remove).map(λ b => Some(b)),
+        Some(n) => t.m.{plan.indexed}(t.view, n).map(λ valid => valid.map(λ b => if b {{ {yes} }} else {{ {no} }})),
+    }}"""
     if key in (INDEX_GET, INDEX_HAS):
         extra, var = (", receiver", "v") if key == INDEX_GET else ("", "b")
         return f"""{dispatch}

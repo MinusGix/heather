@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 
 from references import Reader
-from source import PARAMETER, REFLECT_GET, REFLECT_HAS, REFLECT_SET
+from source import PARAMETER, REFLECT_DELETE, REFLECT_GET, REFLECT_HAS, REFLECT_SET
 from structured import require
 
 
@@ -15,6 +15,7 @@ class Plan:
 
 
 METHODS = {
+    REFLECT_DELETE: ("[[Delete]]", "delete_property", ()),
     REFLECT_HAS: ("[[HasProperty]]", "has", ()),
     REFLECT_GET: ("[[Get]]", "get", (("_receiver_", "receiver"),)),
     REFLECT_SET: ("[[Set]]", "set", (("_V_", "value"), ("_receiver_", "receiver"))),
