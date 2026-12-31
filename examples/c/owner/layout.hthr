@@ -1,0 +1,107 @@
+// The list is supplied by the compiler. A valid proposal must give
+// the same link field to the initialization store and the later load.
+// The eight-byte data and function pointers live in disjoint slots.
+export import self::read;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Owner {
+    struct Layout {
+        path: Store::Subobject::Path,
+        base: ℕ,
+        write: ℕ,
+        saved: ℕ,
+    }
+
+    fn Layout::table(l: Layout) → List<ℕ> {
+        let k := l.path;
+        [k.size, 8, k.width, 8, k.length, 8, l.base, 8, 8, 8, 8, 8,
+            k.target, k.member, l.write, k.back, l.saved]
+    }
+
+    struct Checked(l: Layout) {
+        fits: Store::Subobject::Fits(l.path),
+        prefix: l.base <= l.path.width,
+        alias: l.write = l.path.back,
+        slot: l.write + 8 <= l.base,
+        callback: l.saved + 8 <= l.path.width,
+        separate: l.write + 8 <= l.saved ∨ l.saved + 8 <= l.write,
+        aligned: [l.write % 8, l.saved % 8, l.path.member % 8, l.path.target % 8] = [0, 0, 0, 0],
+    }
+
+    struct Slices {
+        header: Header,
+        setup: Setup,
+        original: Text,
+        replacement: Text,
+    }
+
+    struct Site {
+        names: Names,
+        reg: Registration,
+        lock: Text,
+    }
+
+    fn Site::program(s: Site, m: Store::Subobject::Method) → Program {
+        Program::mk(s.names, s.reg, Stop::mk(m, s.lock))
+    }
+
+    fn Slices::input(x: Slices, body: Text) → Input { Input::mk(x.header, x.setup, body) }
+
+    struct Edit(x: Slices, s: Site, values: List<ℕ>, l: Layout) {
+        first: x.input(x.original).read() = Some(s.program(Store::Subobject::Method::subtract)),
+        last: x.input(x.replacement).read() = Some(s.program(Store::Subobject::Method::stored)),
+        measurements: values = l.table(),
+        checked: Checked(l),
+    }
+
+    // Retain the actual callee and the interpretation of all the
+    // declarations. A proof of an edit must bind both source inputs.
+    fn Calls(
+        x: Input,
+        s: Site,
+        l: Layout,
+        w: Store::Subobject::Objects,
+        r: Store::Subobject::Range,
+        h: Store::Address,
+        mem: Store::Pointers::Heap,
+        arg: Store::Address,
+    ) → Sort {
+        ∃ m: Store::Subobject::Method, x.read() = Some(s.program(m))
+            ∧ Store::Subobject::Pass(l.path, w, m, r, h, mem, arg)
+    }
+
+    theorem as_read(
+        { x: Input }, { s: Site }, { m: Store::Subobject::Method },
+        proof: x.read() = Some(s.program(m)),
+        l: Layout, w: Store::Subobject::Objects, r: Store::Subobject::Range, h: Store::Address,
+        mem: Store::Pointers::Heap, arg: Store::Address,
+    ): Calls(x, s, l, w, r, h, mem, arg) ↔ Store::Subobject::Pass(l.path, w, m, r, h, mem, arg) {
+        ⟨
+            λ call => {
+                have ⟨other, read, pass⟩ := call;
+                have same: m = other := cong_fn(λ (p: Program) => p.stop.method,
+                    Option::some_inj(proof.symm.trans(read)));
+                rw(same);
+                pass
+            },
+            λ pass => ⟨m, proof, pass⟩,
+        ⟩
+    }
+
+    namespace Edit(
+        { x: Slices }, { s: Site }, { values: List<ℕ> }, { l: Layout }, e: Edit(x, s, values, l),
+    ) {
+        theorem exact(
+            w: Store::Subobject::Objects, r: Store::Subobject::Range, h: Store::Address, mem: Store::Pointers::Heap,
+            arg: Store::Address, old: Calls(x.input(x.original), s, l, w, r, h, mem, arg),
+        ): Calls(x.input(x.replacement), s, l, w, r, h, mem, arg)
+            ↔ Store::Pointers::Holds(mem, Store::offset(h, l.path.back),
+                Some(as_read(e.first, l, w, r, h, mem, arg).mp(old).owner))
+        {
+            let p := as_read(e.first, l, w, r, h, mem, arg).mp(old);
+            have q := as_read(e.last, l, w, r, h, mem, arg);
+            ⟨λ call => p.replace(mem).mp(q.mp(call)), λ stored => q.mpr(p.replace(mem).mpr(stored))⟩
+        }
+    }
+}

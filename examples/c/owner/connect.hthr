@@ -1,0 +1,75 @@
+// What the entry calculation requires at notification time.
+// Prefer the weakest arithmetic premise. A range inside a larger
+// allocation is sufficient, provided it reaches back to this loop.
+export import self::install;
+import std::core::option;
+
+namespace C::Store::Subobject {
+    namespace Registration(
+        { t: Runtime }, { s: Source::Owner::Site }, { l: Source::Owner::Layout },
+        { a, h: Address }, { now: Pointers::Heap }, p: Registration(t, s, l, a, h, now),
+    ) {
+        theorem valid(g: Source::Owner::Checked(l)): Valid(l.path, t.objects, h, a) {
+            have inside := p.live.part(l.path.member, l.path.width, g.fits.child);
+            rw(p.member) in inside;
+            Valid::mk(g.fits, p.async, inside, p.typed, p.live)
+        }
+
+        theorem follows(
+            { x: Source::Owner::Slices }, { values: List<ℕ> },
+            e: Source::Owner::Edit(x, s, values, l),
+            r: Range,
+        ): Source::Owner::Calls(x.input(x.replacement), s, l, t.objects, r, h, now, offset(a, l.path.target)) {
+            Source::Owner::as_read(e.last, l, t.objects, r, h, now, _).mpr(
+                Pass::mk(a, p.valid(e.checked), p.owner(e.checked), Refl())
+            )
+        }
+
+        theorem original(
+            { x: Source::Owner::Slices }, { values: List<ℕ> },
+            e: Source::Owner::Edit(x, s, values, l),
+            r: Range,
+        ):
+            Source::Owner::Calls(x.input(x.original), s, l, t.objects, r, h, now, offset(a, l.path.target))
+                ↔ Source(r, h, l.path.member, a)
+        {
+            have read := Source::Owner::as_read(e.first, l, t.objects, r, h, now, offset(a, l.path.target));
+            ⟨
+                λ call => {
+                    let q := read.mp(call);
+                    have eq := cancel(q.owner, a, l.path.target, q.argument);
+                    rw(eq.symm);
+                    r.exact(h, l.path.member, q.owner).mp(q.found)
+                },
+                λ ptr => read.mpr(Pass::mk(a, p.valid(e.checked), r.exact(h, l.path.member, a).mpr(ptr), Refl())),
+            ⟩
+        }
+
+        theorem enclosing(
+            { x: Source::Owner::Slices }, { values: List<ℕ> },
+            e: Source::Owner::Edit(x, s, values, l),
+        ): Source::Owner::Calls(x.input(x.original), s, l, t.objects, Range::mk(a, l.path.size), h, now,
+            offset(a, l.path.target))
+        {
+            have room := e.checked.fits.child;
+            have bound: a.snd + l.path.member <= a.snd + l.path.size := by omega;
+            have self: a.snd <= a.snd := by omega;
+            p.original(e, Range::mk(a, l.path.size)).mpr(Source::mk(Refl(), self, bound, p.member))
+        }
+    }
+
+    // No heap contents or aliases can justify the subtraction under
+    // the member-only rule with a positive member offset.
+    theorem member_only(
+        { x: Source::Owner::Slices }, { s: Source::Owner::Site }, { l: Source::Owner::Layout }, { values: List<ℕ> },
+        e: Source::Owner::Edit(x, s, values, l),
+        positive: 0 < l.path.member,
+        w: Objects, h: Address, mem: Pointers::Heap, arg: Address,
+        call: Source::Owner::Calls(x.input(x.original), s, l, w, Range::mk(h, l.path.width), h, mem, arg),
+    ): False {
+        let r := Range::mk(h, l.path.width);
+        let pass := Source::Owner::as_read(e.first, l, w, r, h, mem, arg).mp(call);
+        have got: r.back(h, l.path.member) = Some(pass.owner) := pass.found;
+        Option::none_ne_some(Range::from_start(h, l.path.width, l.path.member, positive).symm.trans(got))
+    }
+}

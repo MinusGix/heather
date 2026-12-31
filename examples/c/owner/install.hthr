@@ -1,0 +1,84 @@
+// Project successful registration onto the two selected assignments.
+// Other library operations can interleave. They must preserve the first
+// pointer between stores and both pointers up to notification.
+export import self::layout;
+import std::core::option;
+
+namespace C::Store::Subobject {
+    // A function pointer is an opaque symbol identity in a disjoint
+    // block. Only the fragment and frame lemmas are shared with object
+    // pointers. There is no conversion from a function to a data pointer.
+    struct Runtime {
+        objects: Objects,
+        write_as: Source::Text → Source::Text → Address → Bool,
+        code: Source::Text → Source::Text → ℕ,
+    }
+
+    fn Runtime::function(t: Runtime, s: Source::Owner::Site) → Address {
+        (t.code(s.reg.work, s.names.callback), 0)
+    }
+
+    fn Runtime::allowed(t: Runtime, s: Source::Owner::Site, h: Address) → Bool {
+        t.write_as(s.names.inner, s.names.base, h)
+    }
+
+    fn Keeps(m, n: Pointers::Heap, slot: Address) → Sort {
+        (i: ℕ) → i < 8 → n(offset(slot, i)) = m(offset(slot, i))
+    }
+
+    theorem keep(
+        { m, n: Pointers::Heap }, { slot: Address }, { p: Pointer },
+        frame: Keeps(m, n, slot),
+        stored: Pointers::Holds(m, slot, p),
+    ): Pointers::Holds(n, slot, p) {
+        λ i low => frame(i, low).trans(stored(i, low))
+    }
+
+    struct Registration(t: Runtime, s: Source::Owner::Site, l: Source::Owner::Layout,
+        a, h: Address, now: Pointers::Heap) {
+        member: offset(a, l.path.member) = h,
+        typed: t.objects.outer(a),
+        live: Region(t.objects.space, a, l.path.size, false),
+        async: t.objects.inner(h),
+        writable: Region(t.objects.space, h, l.path.width, true),
+        cast: t.allowed(s, h) = true,
+        separate: t.objects.space(t.function(s).fst) = None,
+        before: Pointers::Heap,
+        middle: Pointers::Heap,
+        first: Keeps(Pointers::assign(before, offset(h, l.write), Some(a)), middle, offset(h, l.write)),
+        last: Keeps(Pointers::assign(middle, offset(h, l.saved), Some(t.function(s))), now, offset(h, l.write)),
+        callback: Keeps(Pointers::assign(middle, offset(h, l.saved), Some(t.function(s))), now, offset(h, l.saved)),
+    }
+
+    namespace Registration(
+        { t: Runtime }, { s: Source::Owner::Site }, { l: Source::Owner::Layout },
+        { a, h: Address }, { now: Pointers::Heap }, p: Registration(t, s, l, a, h, now),
+    ) {
+        theorem slots(g: Source::Owner::Checked(l)):
+            Region(t.objects.space, offset(h, l.write), 8, true) ∧ Region(t.objects.space, offset(h, l.saved), 8, true)
+        {
+            have one := g.slot;
+            have base := g.prefix;
+            ⟨p.writable.part(l.write, 8, by omega), p.writable.part(l.saved, 8, g.callback)⟩
+        }
+
+        theorem installed: Pointers::Holds(now, offset(h, l.saved), Some(t.function(s))) {
+            keep(p.callback, Pointers::placed(p.middle, offset(h, l.saved), Some(t.function(s))))
+        }
+
+        theorem owner(g: Source::Owner::Checked(l)): Pointers::Holds(now, offset(h, l.path.back), Some(a)) {
+            have apart: Apart(offset(h, l.write), offset(h, l.saved), 8) := λ i low j bound same => {
+                have eq: h.snd + l.write + i = h.snd + l.saved + j := cong_fn(λ (q: Address) => q.snd, same);
+                match g.separate {
+                    Inl(left) => by omega,
+                    Inr(right) => by omega,
+                }
+            };
+            have stored := keep(p.first, Pointers::placed(p.before, offset(h, l.write), Some(a)));
+            have survives := Pointers::preserves(p.middle, offset(h, l.saved), offset(h, l.write),
+                Some(t.function(s)), Some(a), apart, stored);
+            rw(g.alias.symm);
+            keep(p.last, survives)
+        }
+    }
+}
