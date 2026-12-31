@@ -19,10 +19,8 @@ from linked_image import Image
 from object_tables import coff, elf
 from read import invoke, sha256
 from relay import code
+from roundtrip import CALLER, READ, WRITE, prove
 
-CALLER = "set_and_get"
-WRITE = "uv_timer_set_repeat"
-READ = "uv_timer_get_repeat"
 STOP = "uv_stop"
 
 
@@ -184,13 +182,20 @@ def main():
     cli.add_argument("--windows", action="store_true", help="run MinGW-w64 clients under Wine")
     cli.add_argument("--sysroot", type=Path, help="MinGW-w64 sysroot for Clang")
     cli.add_argument("--out", type=Path, required=True, help="new directory")
+    cli.add_argument("--prove", action="store_true", help="prove the eight linked wrapper calls and replay")
+    cli.add_argument("--controls", action="store_true", help="reject three changed caller claims")
     cfg = cli.parse_args()
     try:
         require(Path.cwd() == ROOT, "run from the Heather checkout")
         require(cfg.windows == bool(cfg.sysroot), "use --sysroot with --windows")
+        require(not cfg.controls or cfg.prove, "controls need --prove")
         cfg.out.mkdir(parents=True)
         report = clients(cfg.updates / "receipt.json", cfg)
-        (cfg.out / "clients.json").write_text(json.dumps(report, indent=2) + "\n")
+        path = cfg.out / "clients.json"
+        path.write_text(json.dumps(report, indent=2) + "\n")
+        if cfg.prove:
+            report["proof"] = prove(cfg.out.resolve(), report, cfg.controls)
+            path.write_text(json.dumps(report, indent=2) + "\n")
     except (RuntimeError, TypeError, ValueError, KeyError, OSError, subprocess.SubprocessError) as e:
         cli.error(str(e))
 

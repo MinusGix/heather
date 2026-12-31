@@ -27,7 +27,8 @@ def run(inventories, out, controls):
     receipt.write_text(json.dumps(record, indent=2) + "\n")
     for label, b in builds.items():
         names = [a["name"] for u in b["units"] for a in u["assignments"]]
-        print(label, "candidates", names, "skipped", len(b["skipped"]), flush=True)
+        print(label, "candidates", names, "already checked pointer stores", len(b["prior"]),
+              "skipped", len(b["skipped"]), flush=True)
     report = check(path, wire=wire, seconds=1800, arena_fuel=3_000_000_000)
     record["proof"] = {**report, "sha256": sha256(path.read_bytes()), "wire_sha256": sha256(wire.read_bytes())}
     receipt.write_text(json.dumps(record, indent=2) + "\n")

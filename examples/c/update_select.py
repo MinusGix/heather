@@ -89,7 +89,7 @@ def getter(unit, expanded, info):
 
 def collect(inv, label, out):
     items = indexed(json.loads(inv.read_bytes()))
-    units, skipped = [], []
+    units, prior, skipped = [], [], []
     for unit, names in items.values():
         obj = Path(unit["object"])
         table, jobs = proposals(obj, label, None)
@@ -107,6 +107,10 @@ def collect(inv, label, out):
                 if name not in names:
                     raise Unsupported("no inventoried definition")
                 fn = names[name]
+                if "certificate" in fn and fn["attempt"]["rule"] == "pointer set":
+                    prior.append(dict(name=name, object=str(obj), rule="pointer set",
+                                      theorem=fn["certificate"]["theorem"]))
+                    continue
                 info = select(expanded, definition(fn, search), name)
             except Unsupported as e:
                 skipped.append(dict(name=name, object=str(obj), reason=str(e)))
@@ -126,4 +130,4 @@ def collect(inv, label, out):
             row.update(abi=table["abi"], id=folder.name, expansion=str(folder / "unit.i"), assignments=selected)
             units.append(row)
     require(units, f"no supported assignments in {inv}")
-    return dict(inventory=str(inv), sha256=sha256(inv.read_bytes()), units=units, skipped=skipped)
+    return dict(inventory=str(inv), sha256=sha256(inv.read_bytes()), units=units, prior=prior, skipped=skipped)
