@@ -1,0 +1,158 @@
+// The lock implementation selected in the same link as the callback.
+// Under System V it calls the provider and checks its status. The
+// Windows implementation transfers to the current import-table value.
+export import self::handoff;
+export import examples::c::object::continuation;
+export import examples::c::relay::status;
+import std::core::option;
+import std::data::bitvec::ring;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work {
+    inductive Mutex {
+        pthread(g: Forward::Check),
+        critical(r: Reloc::Route),
+    }
+
+    struct Slots(g: Forward::Check, own: Rights, bias: Linear, s: Stack) {
+        save: g.reserve = Forward::Reserve::push → own.Writes(s.slot()),
+        call: own.Writes(Range::mk(Returning::down(s.down()), 8)),
+        lands: g.main.e.target(bias).to_nat() < 2^47,
+    }
+
+    namespace Mutex(k: Mutex) {
+        fn body → Reloc::Body {
+            match k {
+                pthread(g) => g.main.body,
+                critical(r) => r.body,
+            }
+        }
+
+        fn symbol → ℕ {
+            match k {
+                pthread(g) => g.main.p.fragment.pc,
+                critical(r) => r.part.fragment.pc,
+            }
+        }
+
+        fn provider → Source::Text {
+            match k {
+                pthread(_) => b"pthread_mutex_lock",
+                critical(_) => b"EnterCriticalSection",
+            }
+        }
+
+        fn Checked(src: Source::Text, d: Source::Relay::Definition) → Sort {
+            match k {
+                pthread(g) => Forward::Guard(g, src, d, b"abort"),
+                critical(r) => Forward::Tail(r, Forward::Mode::slot, src, d),
+            }
+        }
+
+        fn Needs(own: Rights, bias: Linear, s: Stack) → Sort {
+            match k {
+                pthread(g) => Slots(g, own, bias, s),
+                critical(r) => Forward::Ready(Forward::Mode::slot, own, s.mem, r.target(bias)),
+            }
+        }
+
+        fn to(bias: Linear, m: Bytewise) → Linear {
+            match k {
+                pthread(g) => g.main.e.target(bias),
+                critical(r) => m.word(64, 8, r.target(bias)),
+            }
+        }
+
+        fn Path(bias: Linear, u, z: View) → Sort {
+            match k {
+                pthread(g) => Forward::Entered(g, bias, u, z),
+                critical(r) => Forward::Reach(u, Forward::Mode::slot.dest(u.mem, r.target(bias)), z),
+            }
+        }
+    }
+
+    struct Bound(c: Callback, name: Source::Text, k: Mutex, src: Source::Text, d: Source::Relay::Definition) {
+        same: name = d.id,
+        parameter: d.tag = b"uv_mutex_t",
+        provider: d.call = k.provider(),
+        abi: c.route.body.abi = k.body().abi,
+        target: c.route.dest = k.symbol(),
+        back: c.route.continues(c.frame.next) = true,
+        proof: k.Checked(src, d),
+    }
+
+    struct Visit(k: Mutex, bias: Linear, own: Rights, u, z: View) {
+        path: k.Path(bias, u, z),
+        callee: z.rip = k.to(bias, u.mem),
+        argument: first(k.body().abi, z) = first(k.body().abi, u),
+        ready: Called(own, z),
+        align: z.gpr.rsp.resize(4) = u.gpr.rsp.resize(4),
+    }
+
+    theorem twice(sp: Linear): Returning::down(Returning::down(sp)) + bv(16, 64) = sp {
+        have release: (p: Linear) → Returning::down(p) + bv(8, 64) = p := λ p => {
+            rw(Returning::down, BitVec::add_assoc, BitVec::neg_add, BitVec::add_zero);
+            Refl()
+        };
+        have eq := Linear::plus_plus(Returning::down(Returning::down(sp)), 8, 8);
+        have e: 8 + 8 = 16 := Refl();
+        rw(e) in eq;
+        rw(-eq, release, release)
+    }
+
+    theorem aligned(sp: Linear): Returning::down(Returning::down(sp)).resize(4) = sp.resize(4) {
+        have eq := cong_fn(λ (x: Linear) => x.resize(4), twice(sp));
+        have low: bv(16, 64).resize(4) = bv(0, 4) := Refl();
+        rw(low_add(4, 64, le_of_leb(Refl()), Returning::down(Returning::down(sp)), bv(16, 64)), low, BitVec::add_zero) in eq;
+        eq
+    }
+
+    theorem reserve(
+        k: Forward::Reserve, own: Rights, u: View,
+        slot: k = Forward::Reserve::push → own.Writes(Range::mk(Forward::local(u), 8)),
+    ): k.Space(own, u) {
+        match k {
+            adjust => (),
+            push => slot(Refl()),
+        }
+    }
+
+    theorem Mutex::invoke(
+        k: Mutex, { src: Source::Text }, { d: Source::Relay::Definition },
+        cert: k.Checked(src, d),
+        { bias: Linear }, { own: Rights }, { u: View },
+        sound: Rights::Sound(own),
+        loaded: k.body().Loaded(own, bias),
+        here: u.rip = bias + bv(k.symbol(), 64),
+        call: Called(own, u),
+        permission: k.Needs(own, bias, Stack::mk(u.gpr.rsp, u.mem)),
+    ): Eventually(own, Visit(k, bias, own, u), u) {
+        match k {
+            pthread(g) => {
+                have h: Forward::Guard(g, src, d, b"abort") := cert;
+                have a: Slots(g, own, bias, Stack::mk(u.gpr.rsp, u.mem)) := permission;
+                have start: Forward::Start(g, own, bias, u) := Forward::Start::mk(sound, loaded, here,
+                    reserve(g.reserve, own, u, a.save), a.call, a.lands);
+                Eventually::weaken(own := own, P := Forward::Entered(g, bias, u), Q := Visit(Mutex::pthread(g), bias, own, u),
+                    v := u, h.enter(start), λ z r => Visit::mk(r, r.pc,
+                        { rw(Mutex::body, h.abi); r.argument }, h.called(start, r, call.up), { rw(r.sp); aligned(u.gpr.rsp) }))
+            },
+            critical(r) => {
+                have h: Forward::Tail(r, Forward::Mode::slot, src, d) := cert;
+                let pc := Forward::Mode::slot.dest(u.mem, r.target(bias));
+                Eventually::weaken(own := own, P := Forward::Reach(u, pc), Q := Visit(Mutex::critical(r), bias, own, u), v := u,
+                    h.jump(own := own, bias := bias, v := u, sound, loaded, here, permission), λ z arrived => {
+                        have at: z = u.at(pc) := arrived;
+                        rw(at);
+                        Visit::mk(Refl(), Refl(), { rw(Mutex::body, h.abi); Refl() },
+                            Called::mk(call.readable, call.lands, call.up), Refl())
+                    })
+            },
+        }
+    }
+}

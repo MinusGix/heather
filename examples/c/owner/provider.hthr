@@ -1,0 +1,89 @@
+// Compose the existing registration and notification path with the
+// body at the recorded lock address. Allow both load biases, callbacks,
+// stacks and synchronization providers to differ across the edit.
+export import self::invoke;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work {
+    struct Access(c: Callback, k: Mutex, own: Rights, bias: Linear, v: View) {
+        up: v.flags.df = false,
+        loaded: k.body().Loaded(own, bias),
+        available: k.Needs(own, bias, c.frame.after(v)),
+    }
+
+    struct Provider(c: Callback, k: Mutex, own: Rights, bias, arg: Linear, v, z: View) {
+        wrapper: View,
+        locked: Lock(c, bias, arg, v, wrapper),
+        call: Called(own, wrapper),
+        visit: Visit(k, bias, own, wrapper, z),
+        target: z.rip = k.to(bias, c.frame.after(v).mem),
+        mutex: first(k.body().abi, z) = arg,
+        aligned: z.gpr.rsp.resize(4) = v.gpr.rsp.resize(4),
+    }
+
+    theorem Bound::forward(
+        { c: Callback }, { name: Source::Text }, { k: Mutex }, { src: Source::Text }, { d: Source::Relay::Definition },
+        b: Bound(c, name, k, src, d),
+        { own: Rights }, { bias, arg: Linear }, { v: View }, { caller: Source::Text },
+        edge: Reloc::To(c.route, caller, name, c.frame.next, c.frame.delta),
+        installed: c.route.body.Loaded(own, bias),
+        sound: Rights::Sound(own),
+        slot: own.Writes(c.frame.before(v).slot()),
+        env: Access(c, k, own, bias, v),
+        locks: Eventually(own, Lock(c, bias, arg, v), v),
+    ): Eventually(own, Provider(c, k, own, bias, arg, v), v) {
+        let done := Provider(c, k, own, bias, arg, v);
+        Eventually::then(own := own, P := Lock(c, bias, arg, v), Q := done, v := v, locks, λ u lock => {
+            have at: u.rip = bias + bv(k.symbol(), 64) := { rw(lock.callee, Reloc::Route::target, b.target); Refl() };
+            have r: own.Reads(u.top()) := { rw(View::top, lock.sp); λ p has => Inr(slot(p, has)) };
+            have called :=
+                Called::mk(own := own, v := u, r, { rw(lock.resume); edge.back(own := own, bias := bias, sound, installed, b.back) }, lock.up.trans(env.up));
+            have permission: k.Needs(own, bias, Stack::mk(u.gpr.rsp, u.mem)) := {
+                rw(lock.sp, lock.mem);
+                env.available
+            };
+            have sent: first(k.body().abi, u) = arg := { rw(-b.abi); lock.mutex };
+            Eventually::weaken(own := own, P := Visit(k, bias, own, u), Q := done, v := u,
+                k.invoke(bias := bias, own := own, u := u, b.proof, sound, env.loaded, at, called, permission),
+                λ z reached => Provider::mk(u, lock, called, reached,
+                    { rw(-lock.mem); reached.callee }, reached.argument.trans(sent), reached.align.trans(lock.align)))
+        })
+    }
+
+    struct Extension(x: Source::Owner::Slices, s: Source::Owner::Site, values: List<ℕ>,
+        l: Source::Owner::Layout, old, new: Chain, k, m: Mutex, src: Source::Text, d: Source::Relay::Definition) {
+        registration: Comparison(x, s, values, l, old, new),
+        before: Bound(old.work, s.lock, k, src, d),
+        after: Bound(new.work, s.lock, m, src, d),
+    }
+
+    namespace Extension({ x: Source::Owner::Slices }, { s: Source::Owner::Site }, { values: List<ℕ> },
+        { l: Source::Owner::Layout }, { old, new: Chain }, { k, m: Mutex }, { src: Source::Text }, { d: Source::Relay::Definition },
+        p: Extension(x, s, values, l, old, new, k, m, src, d)) {
+        theorem reaches(
+            { t: Store::Subobject::Runtime }, { a, h: Store::Address }, { now: Store::Pointers::Heap },
+            stable: Store::Subobject::Stable(t, s, l, a, h, now),
+            { f, j: Transfer::Layout(t.objects.space) }, { i, b: Linear }, { left, right: Rights },
+            { v, u, z, y, w, r: View },
+            before: Handoff(old, s, l, t, f, a, h, i, left, v, z, w),
+            after: Handoff(new, s, l, t, j, a, h, b, right, u, y, r),
+            one: Access(old.work, k, left, i, w),
+            two: Access(new.work, m, right, b, r),
+        ):
+            Store::Subobject::Entry(x, s, l, t, a, h, now)
+                ∧ Eventually(left, Provider(old.work, k, left, i, f.at(Store::offset(a, l.path.target)), w), w)
+                ∧ Eventually(right, Provider(new.work, m, right, b, j.at(Store::offset(a, l.path.target)), r), r)
+        {
+            let locked := p.registration.lock(stable, before, after);
+            ⟨locked.left,
+                p.before.forward(p.registration.versions.original.lock, before.notified.loaded, before.notified.sound, before.notified.ready.call, one, locked.right.left),
+                p.after.forward(p.registration.versions.replacement.lock, after.notified.loaded, after.notified.sound, after.notified.ready.call, two, locked.right.right)⟩
+        }
+    }
+}
