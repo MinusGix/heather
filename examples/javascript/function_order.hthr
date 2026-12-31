@@ -1,0 +1,49 @@
+// OrdinaryFunctionCreate sets length. InstantiateArrowFunctionExpression
+// then supplies the inferred name. Focus on the two ordinary writes at
+// these call sites. All unobserved slots can be kept in the ambient state.
+import self::function_store;
+import self::key_properties;
+import self::key_words;
+
+namespace FunctionOrder {
+    fn len → PropertyKey { FunctionInfo::length_key }
+
+    fn name → PropertyKey { FunctionInfo::name_key }
+
+    fn extra → PropertyKey { KeyProof::word }
+
+    fn arity → Value { Number(FunctionInfo::as_number(Arity(0))) }
+
+    fn text → JSString { JSString::ascii("fn") }
+
+    fn value → Value { Number(FunctionInfo::as_number(Arity(1))) }
+
+    fn hidden(v: Value) → OwnProperty { FunctionInfo::cell(v) }
+
+    fn counted<X>(x: X) → KeyLog<X> { KeyLog::empty(x).put(1, len, hidden(arity)) }
+
+    fn initial<X>(x: X) → KeyLog<X> { counted(x).put(1, name, hidden(Str(text))) }
+
+    fn initialize<X>(
+        ops: PropertyOps<KeyLog<X>>,
+        d: FunctionInfo::Descriptions,
+        choice: Bool,
+    ) → Option<Eval<KeyLog<X>, Unit>> {
+        let write <- FunctionInfo::set_name(ops, 1, PublicName(StringKey(text)), None, d, NoInitial, choice, KeyLog::define);
+        Some(FunctionInfo::set_length(ops, 1, Arity(0), KeyLog::define).bind(λ _ => write))
+    }
+
+    theorem initialized<X>(ops: PropertyOps<KeyLog<X>>, d: FunctionInfo::Descriptions, choice: Bool, x: X):
+        ∃ action: Eval<KeyLog<X>, Unit>, initialize(ops, d, choice) = Some(action)
+            ∧ action.run(KeyLog::empty(x)) = (Ok(()), initial(x))
+    {
+        let first := FunctionInfo::set_length(ops, 1, Arity(0), KeyLog::define);
+        have length: first.run(KeyLog::empty(x)) = (Ok(()), counted(x)) :=
+            FunctionInfo::length(ops, 1, Arity(0), KeyLog::empty(x), ⟨Refl(), Refl()⟩);
+        let out: FunctionInfo::Label<KeyLog<X>> := FunctionInfo::Label::mk(text, λ s => s);
+        have ⟨write, found, done⟩ := FunctionInfo::name(ops, 1, PublicName(StringKey(text)), None, d,
+            NoInitial, choice, counted(x), out, Refl(), ⟨Refl(), Refl()⟩);
+        rw(initialize, found);
+        ⟨first.bind(λ _ => write), Refl(), { rw(Eval::bind, length); done }⟩
+    }
+}

@@ -75,6 +75,7 @@ import lookup_probes
 import selfdefine_probes
 import keyorder_probes
 import ownkey_probes
+import enumeration_probes
 import clone_probes
 import shrink_probes
 from source import TO_DESCRIPTOR, DEFINE_OBJECT, DEFINE_REFLECT, DEFINE_THROW, WRITE_ENTRY, PUBLIC_DEFINE
@@ -4804,6 +4805,48 @@ class DescriptorTests(unittest.TestCase):
                      (key, "input", "HasProperty", False)):
             with self.subTest(args=args), self.assertRaises(ValueError):
                 lookup(*args)
+
+    def test_function_order_matrix_keeps_both_the_snapshot_and_projection(self):
+        p = enumeration_probes
+        inputs = p.cases()
+        self.assertEqual(len(inputs), 225)
+        self.assertEqual(len({c.term() for c in inputs}), len(inputs))
+        self.assertEqual(len({json.dumps(c.input()) for c in inputs}), len(inputs))
+        case = p.Case(("name", "length", "name"), ("name", "name", "length"))
+        all_keys = ["length", "name", "a"]
+        expected = [["fn", 0, "fn"], all_keys, all_keys, [0, "fn", 1],
+                    [["length", 0], ["name", "fn"], ["a", 1]]]
+        self.assertEqual(p.proposal(case), expected)
+        self.assertEqual(p.proposal(p.Case((), ())), [[], all_keys, ["a"], [1], [["a", 1]]])
+        with self.assertRaises(ValueError):
+            p.check(inputs[1:], {"shell": []}, False)
+        for index, bad in enumerate(([True], ["unknown"], ["length", 1], ["false"], [["a"]])):
+            broken = expected.copy()
+            broken[index] = bad
+            with self.subTest(index=index), self.assertRaises(ValueError):
+                p.decode(broken)
+        for bad in (expected[:-1], None, [[], [], [], None, []]):
+            with self.assertRaises(ValueError):
+                p.decode(bad)
+
+    def test_function_order_equations_distinguish_every_observation(self):
+        p = enumeration_probes
+        case = p.Case(("name", "length"), ("name", "length"))
+        observations = p.proposal(case)
+        correct = [(case, p.predict(case))]
+        wrong = []
+        for i in range(5):
+            changed = observations.copy()
+            changed[i] = list(reversed(changed[i]))
+            wrong.append((case, p.decode(changed)))
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            path = Path(tmp) / "enumeration.hthr"
+            probe_results.equations(p.PROBE, path, correct, wrong)
+            result = probe_results.check(path)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            for answers, diffs in ((wrong[1:2], []), (correct, correct)):
+                probe_results.equations(p.PROBE, path, answers, diffs)
+                self.assertIn(": error:", probe_results.check(path).stdout)
 
     def test_proxy_observations_cover_timing_and_key_identity(self):
         p = ownkey_probes

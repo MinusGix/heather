@@ -188,6 +188,8 @@ The four [indexed reads](../scripts/ecma-import/compare-access.py) have 586 chec
 
 [A disappearing key](../docs/library/javascript-arrays.md#a-getter-that-changes-the-answer) is a checked counterexample to matching the two columns unconditionally. The getter deletes `b` and creates `c`. `ChangingKeys::example` reads two names, one value and one entry via `CreateListFromArrayLike`.
 
+[Arrow function order](../docs/library/javascript-arrays.md#can-a-read-change-the-order) is independent of preliminary reads. `FunctionOrder::correct` proves all four array results for arbitrary reads and enumerability edits to `length` and `name`. The 225-case experiment found differences in both Mozilla builds. The five other builds agreed throughout.
+
 [Function properties](../docs/library/javascript-arrays.md#how-long-can-a-function-name-be) use the ordinary ordered store. `FunctionInfo::complete` proves the public value, slot update and flags together. `separates` distinguishes the two choices for a prefixed name. `symbol_overflow` gives a legal symbol description for which the required bracketed String cannot exist.
 
 [Reading the three arrays together](../docs/library/javascript-arrays.md#when-do-the-columns-agree) gives a precise condition on the source. `Enumeration::bounded` runs the three calls in sequence and reads the matching names, values and two-element pairs from one final heap. `data_iff` explains why hidden and Symbol accessors do not matter.
@@ -246,9 +248,11 @@ The caller supplies decimal formatting outside the index specialization, functio
 The memory model covers finite histories of one agent with an empty host order. Extend the validity proof to read-modify-write operations and several agents. Keep the separate membership tests visible until the block condition in the specification is clear.
 
 ## Resume
+Run `scripts/ecma-import/compare-enumeration.py --engine node --replay`. Check `examples/javascript/function_prediction.hthr`. Connect function length to the parameter grammar.
+
 Run `scripts/ecma-import/translate.py --show SetFunctionName`. Check `examples/javascript/function_complete.hthr` and `examples/javascript/function_capacity.hthr`.
 
-Run `scripts/ecma-import/compare-ownkey.py --engine node --replay`. Check `examples/javascript/proxy_examples.hthr` and `examples/javascript/proxy_symbol.hthr`. Check `examples/javascript/enum_success.hthr` and `examples/javascript/enum_pair.hthr`. Check `examples/javascript/enum_reload.hthr`. Check `examples/javascript/enum_difference.hthr`. Compare the three calls against engines and trace changes of order when hidden properties become visible.
+Run `scripts/ecma-import/compare-ownkey.py --engine node --replay`. Check `examples/javascript/proxy_examples.hthr` and `examples/javascript/proxy_symbol.hthr`. Check `examples/javascript/enum_success.hthr` and `examples/javascript/enum_pair.hthr`. Check `examples/javascript/enum_reload.hthr`. Check `examples/javascript/enum_difference.hthr`. Compare the getter against engines.
 
 Check `examples/javascript/key_counterexample.hthr` and `examples/javascript/key_sequence.hthr`. Compare the three returned arrays on ordinary and interleaved keys, including abrupt lookup. Try `--plan EnumerableOwnProperties` to see the two internal methods.
 

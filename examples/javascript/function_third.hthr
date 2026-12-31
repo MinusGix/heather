@@ -1,0 +1,66 @@
+// Add a third property. Store all three positions in creation order,
+// even when only the last one is enumerable.
+import self::function_reads;
+import self::eval_invariant;
+import self::clone_start;
+import self::array_inputs;
+
+namespace FunctionOrder {
+    struct Flags {
+        length: Bool,
+        named: Bool,
+    }
+
+    fn mark(b: Flags, f: Field) → Flags {
+        match f {
+            LengthField => b with { length = true },
+            NameField => b with { named = true },
+        }
+    }
+
+    fn flags(fs: List<Field>) → Flags → Flags { Eval::advance(mark, fs) }
+
+    fn off → Flags { Flags::mk(false, false) }
+
+    fn fresh<X>(x: X) → CreationHeap<JSArray::Kinds<X>> {
+        CreationHeap::start(2, JSArray::Kinds::mk(λ _ => false, x))
+    }
+
+    fn sequence → List<PropertyKey> { [len, name, extra] }
+
+    fn prop(v: Value, e: Bool) → OwnProperty { DataProperty(v, false, e, true) }
+
+    fn added → OwnProperty { DataProperty(value, true, true, true) }
+
+    struct Shape<X>(s: JSArray::Heap<X>, b: Flags) {
+        room: Dictionary::Space(s),
+        live: 1 < s.heap.extra.next,
+        order: s.created(1) = sequence,
+        first: s.heap.own(1, len) = Some(prop(arity, b.length)),
+        second: s.heap.own(1, name) = Some(prop(Str(text), b.named)),
+        last: s.heap.own(1, extra) = Some(added),
+    }
+
+    fn third<X>(x: X) → JSArray::Heap<X> { initial(fresh(x)).put(1, extra, added) }
+
+    fn add<X>(ops: PropertyOps<JSArray::Heap<X>>) → Eval<JSArray::Heap<X>, Unit> {
+        ops.define_property_or_throw(1, extra, FunctionInfo::attribute(value, true, true, true), KeyLog::define)
+    }
+
+    theorem insert<X>(ops: PropertyOps<JSArray::Heap<X>>, x: X): add(ops).run(initial(fresh(x))) = (Ok(()), third(x)) {
+        have done := KeyLog::fresh(initial(fresh(x)), 1, extra, FunctionInfo::attribute(value, true, true, true),
+            Refl(), Refl());
+        rw(add, PropertyOps::define_property_or_throw, Eval::bind, done);
+        Refl()
+    }
+
+    theorem start<X>(x: X): Shape(third(x), off) {
+        let pool := fresh(x);
+        have open := Dictionary::available(2, JSArray::Kinds::mk(λ _ => false, x));
+        have live: 1 < 2 := by decide;
+        have a := Dictionary::step(KeyLog::empty(pool), 1, len, hidden(arity), open, live);
+        have b := Dictionary::step(counted(pool), 1, name, hidden(Str(text)), a, live);
+        have c := Dictionary::step(initial(pool), 1, extra, added, b, live);
+        Shape::mk(c, live, Refl(), Refl(), Refl(), Refl())
+    }
+}

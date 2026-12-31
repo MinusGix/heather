@@ -1,0 +1,73 @@
+// The entry arrays in these five lists are observed through their
+// two elements. Identity is local to one engine.
+import self::function_rows;
+import self::enum_after;
+
+namespace FunctionOrder {
+    struct Observation {
+        reads: List<Value>,
+        own: List<Value>,
+        keys: List<Value>,
+        values: List<Value>,
+        pairs: List<List<Value>>,
+    }
+
+    fn report(before: List<Value>, rs: List<Enumeration::Row>, all: List<PropertyKey>) → Observation {
+        Observation::mk(before, KeyArrays::values(all), Enumeration::left(rs), Enumeration::right(rs),
+            rs.map(λ r => Enumeration::pair(r.key, r.value)))
+    }
+
+    fn forecast(prior, edits: List<Field>) → Observation {
+        report(prior.map(original), visible(flags(edits, off)), sequence)
+    }
+
+    struct Evidence<X: Sort>(
+        f: JSArray::Factory<X>, s: JSArray::Heap<X>, before: List<Value>, prediction: Observation,
+    ) {
+        rows: List<Enumeration::Row>,
+        read: Enumeration::Columns(f.vm.ops, f, rows, Enumeration::run(f, 1, s)),
+        arrays: Enumeration::Reloads(f, rows, Enumeration::run(f, 1, s)),
+        keys: JSArray::Returns(f, Enumeration::run(f, 1, s).entries.snd, prediction.own,
+            Enumeration::reflect(f, 1, Enumeration::run(f, 1, s))),
+        matches: prediction = report(before, rows, s.keys(1)),
+    }
+
+    theorem evidence<X: Sort>(
+        f: JSArray::Factory<X>, s: JSArray::Heap<X>, prior, edits: List<Field>,
+        gets: ∀ id: ℕ, Enumeration::Reads(f.vm.ops, id),
+        ready: Shape(s, flags(edits, off)),
+    ): Evidence(f, s, prior.map(original), forecast(prior, edits)) {
+        let b := flags(edits, off);
+        let rs := visible(b);
+        let out := Enumeration::run(f, 1, s);
+        have view := rows(s, b, ready);
+        have prints := JSArray::safe_names(f.digits, f.policy, rs.len(), small(b));
+        have done := Enumeration::sequential(f, 1, s, rs, ready.live, ready.room, gets(1), view, prints);
+        have ordered := listed(s, b, ready);
+        have few: s.keys(1).len() <= 2 ^ 53 := { rw(ordered); by decide };
+        have last := Enumeration::followed_by_own_keys(f, 1, s, rs, out, ready.live, done, few);
+        rw(ordered) in last;
+        have ok := Enumeration::aligned(f, s, rs, out, done);
+        Evidence::mk(rs, Enumeration::read(f.vm.ops, f, s, rs, out, ok, gets), Enumeration::reload(f, s, rs, out, ok),
+            last, { rw(ordered); Refl() })
+    }
+
+    fn ordinary<X>(f: JSArray::Factory<X>) → JSArray::Factory<X> {
+        let ops := KeyLog::properties(JSArray::hook(f.vm), f.vm.ops.allocate);
+        f with { vm = f.vm with { ops = ops } }
+    }
+
+    theorem correct<X: Sort>(
+        f: JSArray::Factory<X>, d: FunctionInfo::Descriptions, choice: Bool, x: X, prior, edits: List<Field>,
+    ):
+        ∃ action: Eval<JSArray::Heap<X>, List<Value>>, ∃ s: JSArray::Heap<X>,
+        setup(ordinary(f).vm.ops, d, choice, prior, edits) = Some(action)
+            ∧ action.run(KeyLog::empty(fresh(x))) = (Ok(forecast(prior, edits).reads), s)
+            ∧ Evidence(ordinary(f), s, forecast(prior, edits).reads, forecast(prior, edits))
+    {
+        let call := JSArray::hook(f.vm);
+        let alloc := f.vm.ops.allocate;
+        have ⟨action, s, plan, done, ready⟩ := execute(call, alloc, d, choice, prior, edits, x);
+        ⟨action, s, plan, done, evidence(ordinary(f), s, prior, edits, Enumeration::reads(call, alloc), ready)⟩
+    }
+}

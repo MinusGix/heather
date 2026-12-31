@@ -146,6 +146,11 @@ IN = "test/language/expressions/in"
 NONEXTENSIBLE = "test/language/statements/class"
 ELEMENTS = NONEXTENSIBLE + "/elements"
 OBJECT_EXT = "test/built-ins/Object/isExtensible"
+ENUMERATION = {
+    "test/built-ins/Object/keys": "4a4fb63dbb54a49c39420c693abf84f4b8470992893a5e7abd764d50d006601f",
+    "test/built-ins/Object/values": "ee106479568784df4eda4a6a5a15926c7a0f0d532b70656ef5b2588d24d929fc",
+    "test/built-ins/Object/entries": "2eb8e77ddb736d3736becc81d15c7a50eb7121a519068644fd7901c24577b572",
+}
 PROXY_KEYS = {
     "test/built-ins/Proxy/ownKeys": "93d30dfcca22f9442dc483af5ce905cc670872cd6fac53c6b0f4e9fc35e20494",
 }
@@ -298,6 +303,8 @@ HELPERS = {
     SET_SIZE: ("propertyHelper.js",),
     OBJECT_EXT: ("propertyHelper.js", "isConstructor.js"),
     **{p: ("propertyHelper.js", "isConstructor.js") for p in REFLECT_METHODS},
+    **{p: ("compareArray.js", "isConstructor.js", "propertyHelper.js")
+       + (() if p.endswith("/keys") else ("proxyTrapsHelper.js",)) for p in ENUMERATION},
     **{p: ("compareArray.js",) for p in PROXY_KEYS},
     **{p: ("compareArray.js", "isConstructor.js", "propertyHelper.js") for p in OWN_KEYS},
     "test/built-ins/Object/getOwnPropertyDescriptors":
@@ -320,6 +327,7 @@ HELPERS = {
 PINS = {
     **REFLECT_METHODS,
     **PUBLIC_DEFINE,
+    **ENUMERATION,
     **PROXY_KEYS,
     **OWN_KEYS,
     **OWN_DESCRIPTORS,
@@ -419,7 +427,7 @@ LABELS = {LT: "<", GT: ">", LE: "<=", GE: ">=",
           DATE: "Date.prototype[Symbol.toPrimitive]", ACCESS: "property accessors",
           DELETE: "delete", WITH: "with", SUPER: "super property", IN: "in", ELEMENTS: "class elements",
           NONEXTENSIBLE: "Stage 3 nonextensible-applies-to-private"}
-DESCRIPTOR_FOLDERS = PUBLIC_DEFINE.keys() | PUBLIC_LOOKUP.keys() | BATCH.keys() | OWN_KEYS.keys() | PROXY_KEYS.keys() | OWN_DESCRIPTORS.keys()
+DESCRIPTOR_FOLDERS = PUBLIC_DEFINE.keys() | PUBLIC_LOOKUP.keys() | BATCH.keys() | OWN_KEYS.keys() | ENUMERATION.keys() | PROXY_KEYS.keys() | OWN_DESCRIPTORS.keys()
 LABELS.update({folder: folder.removeprefix("test/built-ins/").replace("/", ".") for folder in PINS
                if folder in VIEWS or folder in REFLECT_METHODS or folder in DESCRIPTOR_FOLDERS
                or folder.startswith(("test/built-ins/Map/", "test/built-ins/Set/", "test/built-ins/Number/",
@@ -431,6 +439,7 @@ LABELS.update({folder: "BigInt " + folder.rsplit("/", 1)[1] for folder in BIGINT
 LABELS[SYMBOL_PRIMITIVE] = "Symbol.prototype[Symbol.toPrimitive]"
 GROUPS = {"reflect": tuple(REFLECT_METHODS), "typed-own": tuple(TYPED_OWN),
           "typed-define": tuple(TYPED_DEFINE), "public-define": tuple(PUBLIC_DEFINE),
+          "enumeration": tuple(ENUMERATION),
           "proxy-keys": tuple(PROXY_KEYS), "own-keys": tuple(OWN_KEYS), "own-descriptors": tuple(OWN_DESCRIPTORS),
           "public-lookup": tuple(PUBLIC_LOOKUP), "define-properties": tuple(BATCH),
           "typed-index": tuple(TYPED_INDEX), "typed-create": tuple(TYPED_CONSTRUCTORS), "typed-views": tuple(TYPED_GETTERS),

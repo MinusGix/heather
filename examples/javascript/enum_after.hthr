@@ -1,0 +1,47 @@
+// Run Reflect.ownKeys *after* the three enumeration calls. Even the
+// intervening entry arrays must leave the original key order untouched.
+import self::enum_reload;
+import self::key_api;
+
+namespace Enumeration {
+    fn reflect<X>(f: JSArray::Factory<X>, obj: ℕ, out: Results<X>) → JSArray::Reply<X> {
+        JSArray::own_keys(f, KeyLog::methods, Object(obj)).run(out.entries.snd)
+    }
+
+    theorem still<X>(
+        f: JSArray::Factory<X>, obj: ℕ, s: JSArray::Heap<X>, rs: List<Row>, out: Results<X>,
+        live: obj < s.heap.extra.next,
+        done: Returned(f, s, rs, out),
+    ): KeyLog::Same(s, out.entries.snd, obj) {
+        let t := out.keys.snd;
+        let u := out.values.snd;
+        let v := out.entries.snd;
+        have a := JSArray::previous_cells(f, s, left(rs), out.keys, done.first, obj, live);
+        have older: obj < t.heap.extra.next := {
+            rw(JSArray::one_allocation(f, s, left(rs), out.keys, done.first).left);
+            by omega
+        };
+        have b := JSArray::previous_cells(f, t, right(rs), out.values, done.second, obj, older);
+        have oldest: obj < u.heap.extra.next := {
+            rw(JSArray::one_allocation(f, t, right(rs), out.values, done.second).left);
+            by omega
+        };
+        have c := after_entries(f, u, rs, out.entries, done.second.built.room, done.third, obj, oldest).left;
+        KeyLog::Same::chain(s, u, v, obj, KeyLog::Same::chain(s, t, u, obj, a, b), c)
+    }
+
+    theorem followed_by_own_keys<X>(
+        f: JSArray::Factory<X>, obj: ℕ, s: JSArray::Heap<X>, rs: List<Row>, out: Results<X>,
+        live: obj < s.heap.extra.next,
+        done: Returned(f, s, rs, out),
+        small: s.keys(obj).len() <= 2 ^ 53,
+    ): JSArray::Returns(f, out.entries.snd, KeyArrays::values(s.keys(obj)), reflect(f, obj, out)) {
+        let t := out.entries.snd;
+        have same: t.keys(obj) = s.keys(obj) :=
+            cong_fn(KeyHistory::arrange, still(f, obj, s, rs, out, live, done).order);
+        have seen := t.listed(obj);
+        rw(same) in seen;
+        KeyArrays::reflect(f, KeyLog::methods, obj, s.keys(obj), t, t, seen, done.third.outer.built.room,
+            JSArray::safe_names(f.digits, f.policy, s.keys(obj).len(), small))
+    }
+}

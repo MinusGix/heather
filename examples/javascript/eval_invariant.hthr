@@ -1,0 +1,34 @@
+// A forward loop that updates a logical state alongside the real one.
+// The invariant may refer to the whole heap. A successful step supplies
+// the next heap and a proof without requiring a closed-form heap update.
+import self::eval_list;
+
+namespace Eval {
+    fn advance<A, B>(step: B → A → B, xs: List<A>) → B → B {
+        match xs {
+            [] => λ b => b,
+            [a, .._] with (rest) => λ b => rest(step(b, a)),
+        }
+    }
+
+    theorem invariant<S, A, B>(
+        act: A → Eval<S, Unit>, step: B → A → B, keeps: S → B → Sort,
+        one: ∀ a: A, ∀ s: S, ∀ b: B, keeps(s, b)
+            → ∃ t: S, act(a).run(s) = (Ok(()), t) ∧ keeps(t, step(b, a)),
+        xs: List<A>,
+    ):
+        ∀ s: S, ∀ b: B, keeps(s, b)
+            → ∃ t: S, for_each(xs, act).run(s) = (Ok(()), t) ∧ keeps(t, advance(step, xs, b))
+    {
+        match xs {
+            [] => λ s b h => ⟨s, Refl(), h⟩,
+            [a, ..tail] with (ih) => λ s b h => {
+                have ⟨u, first, next⟩ := one(a, s, b, h);
+                have ⟨t, done, end⟩ := ih(u, step(b, a), next);
+                have start := bind_ok(e = act(a), s = s, first, λ _ => for_each(tail, act));
+                rw(for_each, advance);
+                ⟨t, start.trans(done), end⟩
+            },
+        }
+    }
+}

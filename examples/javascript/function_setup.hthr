@@ -1,0 +1,69 @@
+// Execute the setters, any list of preliminary reads, the addition of
+// a, and any list of edits, all in the same heap.
+import self::function_reveal;
+
+namespace FunctionOrder {
+    fn Hook<X> → Sort { KeyLog::Hook<CreationHeap<JSArray::Kinds<X>>> }
+
+    fn Alloc<X> → Sort { Allocation → JSArray::Heap<X> → (ℕ × JSArray::Heap<X>) }
+
+    fn prepare<S>(
+        plan: Option<Eval<S, Unit>>,
+        read: Eval<S, List<Value>>,
+        add, edit: Eval<S, Unit>,
+    ) → Option<Eval<S, List<Value>>> {
+        plan.map(λ create => {
+            <- create;
+            let values <- read;
+            <- add;
+            <- edit;
+            Eval::pure(values)
+        })
+    }
+
+    theorem run<S>(
+        plan: Option<Eval<S, Unit>>, read: Eval<S, List<Value>>, add, edit: Eval<S, Unit>, s, t, u, v: S,
+        values: List<Value>,
+        init: ∃ action: Eval<S, Unit>, plan = Some(action) ∧ action.run(s) = (Ok(()), t),
+        reads: read.run(t) = (Ok(values), t),
+        third: add.run(t) = (Ok(()), u),
+        end: edit.run(u) = (Ok(()), v),
+    ): ∃ action: Eval<S, List<Value>>, prepare(plan, read, add, edit) = Some(action)
+        ∧ action.run(s) = (Ok(values), v)
+    {
+        have ⟨create, found, born⟩ := init;
+        let action := create.bind(λ _ => read.bind(λ vs => add.bind(λ _ => edit.bind(λ _ => Eval::pure(vs)))));
+        have tail: add.bind(λ _ => edit.bind(λ _ => Eval::pure(values))).run(t) = (Ok(values), v) := {
+            rw(Eval::bind, third, end);
+            Refl()
+        };
+        rw(prepare, found);
+        ⟨action, Refl(), { rw(Eval::bind, born, reads); tail }⟩
+    }
+
+    fn setup<X>(
+        ops: PropertyOps<JSArray::Heap<X>>,
+        d: FunctionInfo::Descriptions,
+        choice: Bool,
+        prior, edits: List<Field>,
+    ) → Option<Eval<JSArray::Heap<X>, List<Value>>> {
+        prepare(initialize(ops, d, choice), inspect(ops, prior), add(ops), Eval::for_each(edits, reveal(ops)))
+    }
+
+    theorem execute<X>(
+        call: Hook<X>, alloc: Alloc<X>, d: FunctionInfo::Descriptions, choice: Bool, prior, edits: List<Field>, x: X,
+    ):
+        ∃ action: Eval<JSArray::Heap<X>, List<Value>>, ∃ s: JSArray::Heap<X>,
+        setup(KeyLog::properties(call, alloc), d, choice, prior, edits) = Some(action)
+            ∧ action.run(KeyLog::empty(fresh(x))) = (Ok(prior.map(original)), s)
+            ∧ Shape(s, flags(edits, off))
+    {
+        let ops: PropertyOps<JSArray::Heap<X>> := KeyLog::properties(call, alloc);
+        have ⟨s, done, end⟩ := many(ops, edits, third(x), off, start(x));
+        have ⟨action, found, ok⟩ := run(initialize(ops, d, choice), inspect(ops, prior), add(ops),
+            Eval::for_each(edits, reveal(ops)), KeyLog::empty(fresh(x)), initial(fresh(x)), third(x), s, prior.map(original),
+            initialized(ops, d, choice, fresh(x)), reads(fresh(x), call, alloc, prior), insert(ops, x), done);
+        rw(setup);
+        ⟨action, s, found, ok, end⟩
+    }
+}

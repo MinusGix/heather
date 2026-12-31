@@ -1,0 +1,59 @@
+// A data property read must never affect the creation history, even
+// if an engine materializes the property lazily on first inspection.
+import self::function_order;
+import self::eval_list;
+
+namespace FunctionOrder {
+    inductive Field {
+        LengthField,
+        NameField,
+    }
+
+    fn key(f: Field) → PropertyKey {
+        match f {
+            LengthField => len,
+            NameField => name,
+        }
+    }
+
+    fn original(f: Field) → Value {
+        match f {
+            LengthField => arity,
+            NameField => Str(text),
+        }
+    }
+
+    fn inspect<X>(ops: PropertyOps<KeyLog<X>>, fs: List<Field>) → Eval<KeyLog<X>, List<Value>> {
+        Eval::gather(fs, λ f => ops.get_object(1, key(f)).map(λ v => Some(v)))
+    }
+
+    theorem get<X>(x: X, call: KeyLog::Hook<X>, alloc: Allocation → KeyLog<X> → (ℕ × KeyLog<X>), f: Field):
+        KeyLog::properties(call, alloc).get_object(1, key(f)).run(initial(x)) =
+        (Ok(original(f)), initial(x))
+    {
+        apply KeyLog::data(initial(x), call, alloc, 1, key(f), original(f), false, false, true);
+        match f {
+            _ => Refl(),
+        }
+    }
+
+    theorem reads<X>(x: X, call: KeyLog::Hook<X>, alloc: Allocation → KeyLog<X> → (ℕ × KeyLog<X>), fs: List<Field>):
+        inspect(KeyLog::properties(call, alloc), fs).run(initial(x)) = (Ok(fs.map(original)), initial(x))
+    {
+        match fs {
+            [] => Refl(),
+            [f, ..tail] with (ih) => {
+                let ops := KeyLog::properties(call, alloc);
+                let first := ops.get_object(1, key(f)).map(λ v => Some(v));
+                have once: first.run(initial(x)) = (Ok(Some(original(f))), initial(x)) := {
+                    rw(Eval::map, Eval::bind, get(x, call, alloc, f));
+                    Refl()
+                };
+                have rest: inspect(ops, tail).map(λ vs => [original(f), ..vs]).run(initial(x)) =
+                    (Ok([original(f), ..tail.map(original)]), initial(x)) := { rw(Eval::map, Eval::bind, ih); Refl() };
+                rw(inspect, Eval::gather, Eval::bind, once);
+                rest
+            },
+        }
+    }
+}

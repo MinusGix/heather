@@ -1,0 +1,100 @@
+// Six distinct language values occur in the experiment. Compute with
+// small tags when comparing hundreds of closed lists. The interpretation
+// below is injective, including on observations in the wrong order.
+import self::function_observation;
+import self::number_data;
+import std::data::list::flatten;
+
+namespace FunctionOrder {
+    inductive Token {
+        LengthToken,
+        NameToken,
+        AddedToken,
+        FunctionToken,
+        ZeroToken,
+        OneToken,
+    }
+
+    generate decidable_eq(Token);
+
+    fn interpret(t: Token) → Value {
+        match t {
+            LengthToken => Str(JSString::ascii("length")),
+            NameToken => Str(JSString::ascii("name")),
+            AddedToken => Str(JSString::ascii("a")),
+            FunctionToken => Str(JSString::ascii("fn")),
+            ZeroToken => Number(JSNumber::zero(false)),
+            OneToken => Number(JSNumber::one),
+        }
+    }
+
+    // String lengths and the exponent of a finite number separate this
+    // particular image. The engine reader checks the actual literals.
+    priv fn distinguish(v: Value) → Option<Token> {
+        match v {
+            Str(s) => match s.value.len() {
+                1 => Some(AddedToken),
+                2 => Some(FunctionToken),
+                4 => Some(NameToken),
+                6 => Some(LengthToken),
+                _ => None,
+            },
+            Number(FFin(f)) => if f.bexp == 0 { Some(ZeroToken) } else { Some(OneToken) },
+            _ => None,
+        }
+    }
+
+    priv theorem back(t: Token): distinguish(interpret(t)) = Some(t) {
+        match t {
+            _ => Refl(),
+        }
+    }
+
+    theorem separate(x, y: Token, h: interpret(x) = interpret(y)): x = y {
+        Option::some_inj(back(x).symm.trans(cong_fn(distinguish, h)).trans(back(y)))
+    }
+
+    struct Sample {
+        reads: List<Token>,
+        own: List<Token>,
+        keys: List<Token>,
+        values: List<Token>,
+        pairs: List<List<Token>>,
+    }
+
+    generate decidable_eq(Sample);
+
+    fn unpack(xs: List<Token>) → List<Value> { xs.map(interpret) }
+
+    fn decode(x: Sample) → Observation {
+        Observation::mk(unpack(x.reads), unpack(x.own), unpack(x.keys), unpack(x.values), x.pairs.map(unpack))
+    }
+
+    theorem unique(xs, ys: List<Token>, h: unpack(xs) = unpack(ys)): xs = ys {
+        List::map_injective(f = interpret, separate, xs, ys, h)
+    }
+
+    priv theorem fields(
+        x, y: Sample,
+        a: x.reads = y.reads,
+        b: x.own = y.own,
+        c: x.keys = y.keys,
+        d: x.values = y.values,
+        e: x.pairs = y.pairs,
+    ): x = y {
+        match x generalizing (a, b, c, d, e) {
+            _ => match y generalizing (a, b, c, d, e) {
+                _ => by ground,
+            },
+        }
+    }
+
+    theorem faithful(x, y: Sample, h: decode(x) = decode(y)): x = y {
+        fields(x, y,
+            unique(x.reads, y.reads, cong_fn(λ (z: Observation) => z.reads, h)),
+            unique(x.own, y.own, cong_fn(λ (z: Observation) => z.own, h)),
+            unique(x.keys, y.keys, cong_fn(λ (z: Observation) => z.keys, h)),
+            unique(x.values, y.values, cong_fn(λ (z: Observation) => z.values, h)),
+            List::map_injective(f = unpack, unique, x.pairs, y.pairs, cong_fn(λ (z: Observation) => z.pairs, h)))
+    }
+}

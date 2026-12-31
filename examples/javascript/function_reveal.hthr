@@ -1,0 +1,77 @@
+// DefinePropertyOrThrow receives just the Enumerable field. The old
+// property exists and is configurable, even after any earlier edits.
+import self::function_third;
+
+namespace FunctionOrder {
+    fn descriptor → PropertyDescriptor { PropertyDescriptor::mk(GenericFields, Some(true), None) }
+
+    fn reveal<X>(ops: PropertyOps<JSArray::Heap<X>>, f: Field) → Eval<JSArray::Heap<X>, Unit> {
+        ops.define_property_or_throw(1, key(f), descriptor, KeyLog::define)
+    }
+
+    fn change<X>(s: JSArray::Heap<X>, f: Field) → JSArray::Heap<X> {
+        s.put(1, key(f), prop(original(f), true))
+    }
+
+    theorem existing<X>(s: JSArray::Heap<X>, b: Flags, h: Shape(s, b), f: Field):
+        ∃ e: Bool, s.heap.own(1, key(f)) = Some(prop(original(f), e))
+    {
+        match f {
+            LengthField => ⟨b.length, h.first⟩,
+            NameField => ⟨b.named, h.second⟩,
+        }
+    }
+
+    theorem changed<X>(
+        ops: PropertyOps<JSArray::Heap<X>>, s: JSArray::Heap<X>, b: Flags,
+        h: Shape(s, b),
+        f: Field,
+    ): reveal(ops, f).run(s) = (Ok(()), change(s, f)) {
+        have ⟨_, found⟩ := existing(s, b, h, f);
+        have done: KeyLog::define(1, key(f), descriptor).run(s) = (Ok(true), change(s, f)) := {
+            rw(s.definition(1, key(f), descriptor), found);
+            Refl()
+        };
+        rw(reveal, PropertyOps::define_property_or_throw, Eval::bind, done);
+        Refl()
+    }
+
+    theorem preserved<X>(s: JSArray::Heap<X>, b: Flags, h: Shape(s, b), f: Field): Shape(change(s, f), mark(b, f)) {
+        let k := key(f);
+        let p := prop(original(f), true);
+        have ⟨_, found⟩ := existing(s, b, h, f);
+        have order := s.here(s.heap.install(1, k, p), 1, k, true);
+        rw(found, h.order) in order;
+        have hit: change(s, f).heap.own(1, k) = Some(p) := s.heap.installed(1, k, p);
+        have stay: ∀ other: PropertyKey, (1 == 1 && other == k) = false
+            → change(s, f).heap.own(1, other) = s.heap.own(1, other) :=
+            λ other no => s.heap.frame(1, k, p, 1, other, no);
+        have room := Dictionary::step(s, 1, k, p, h.room, h.live);
+        have same := stay(extra, match f {
+            _ => Refl(),
+        }).trans(h.last);
+        Shape::mk(
+            room,
+            h.live,
+            order,
+            match f generalizing (hit, stay) {
+                LengthField => hit,
+                NameField => stay(len, Refl()).trans(h.first),
+            },
+            match f generalizing (hit, stay) {
+                LengthField => stay(name, Refl()).trans(h.second),
+                NameField => hit,
+            },
+            same,
+        )
+    }
+
+    theorem many<X>(ops: PropertyOps<JSArray::Heap<X>>, edits: List<Field>):
+        ∀ s: JSArray::Heap<X>, ∀ b: Flags, Shape(s, b)
+            → ∃ t: JSArray::Heap<X>, Eval::for_each(edits, reveal(ops)).run(s) = (Ok(()), t)
+                ∧ Shape(t, flags(edits, b))
+    {
+        Eval::invariant(reveal(ops), mark, λ s b => Shape(s, b), λ f s b h =>
+            ⟨change(s, f), changed(ops, s, b, h, f), preserved(s, b, h, f)⟩, edits)
+    }
+}

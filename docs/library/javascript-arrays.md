@@ -869,6 +869,68 @@ under the same per-call choice and the overwrite law. This compares the
 outcome of one invocation. It leaves cross-call policy and rendering
 the name in `Function.prototype.toString` open.
 
+### Can a read change the order?
+
+```js
+const fn = () => {}
+// Try reading fn.length here before adding a.
+Object.defineProperty(fn, "a", {
+  value: 1, writable: true, enumerable: true, configurable: true
+})
+Object.defineProperty(fn, "length", { enumerable: true })
+Object.keys(fn)       // ["length", "a"]
+Object.values(fn)     // [0, 1]
+Object.entries(fn)    // [["length", 0], ["a", 1]]
+Reflect.ownKeys(fn)   // ["length", "name", "a"]
+```
+
+[OrdinaryFunctionCreate](https://tc39.es/ecma262/2026/#sec-ordinaryfunctioncreate)
+sets the length. [InstantiateArrowFunctionExpression](https://tc39.es/ecma262/2026/#sec-runtime-semantics-instantiatearrowfunctionexpression)
+then sets the name. Both keys exist when the arrow first becomes
+available. Making one enumerable preserves its creation position.
+[Reading it](../../examples/javascript/function_reads.hthr) leaves
+the whole heap unchanged.
+
+[`FunctionOrder::correct`](../../examples/javascript/function_observation.hthr)
+starts with the ordinary property map of a fresh function. It runs
+[the two setters](../../examples/javascript/function_order.hthr),
+any sequence of reads of `length` and `name`, the addition of `a`,
+and any sequence of [enumerability edits](../../examples/javascript/function_reveal.hthr).
+It proves the read results and the contents of the four public arrays
+in call order, including each nested pair. It also proves a later
+`Reflect.ownKeys` reads the same source after the first three calls.
+The experiment supplies the inferred name `fn` and arity 0. It passes
+descriptors directly to the definition operation. General expression
+evaluation and conversion of the descriptor literals are outside this proof.
+
+```sh
+scripts/ecma-import/compare-enumeration.py --engine node --replay
+python3 scripts/ecma-import/shell_tests.py "$TEST262" --engine node --group enumeration
+```
+
+For both [lists](../../scripts/ecma-import/enumeration_probes.py) take
+all words of length zero through three. The [JavaScript fixture](../../scripts/ecma-import/enumeration-cases.js)
+keeps the preliminary read values as part of each observation.
+[`agrees_iff`](../../examples/javascript/function_prediction.hthr)
+proves that comparing the short records used for replay is equivalent
+to comparing all five lists of language values. The checked bundle
+contains 225 equations and 373 distinct inequalities. The command exits
+unsuccessfully for disagreements, even when every proof checks.
+
+| Build | Complete matches | Different own keys | Different enumerable keys | Different values | Different entries |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Node 24 and 26, QuickJS 2025-04-26 and 2026-06-04, Chromium 156 | 225 each | 0 | 0 | 0 | 0 |
+| SpiderMonkey 128 | 0 | 225 | 210 | 210 | 210 |
+| Firefox 153.5.1 | 60 | 165 | 112 | 112 | 112 |
+
+The read values agreed everywhere. Without the preliminary read in
+the example above, both Mozilla builds returned `["a", "length"]` for
+`Object.keys` and `["a", "length", "name"]` for `Reflect.ownKeys`.
+The 100 pinned Test262 files for the three `Object` methods gave 200
+runs per shell. SpiderMonkey 128 failed the strict and sloppy runs of
+`order-after-define-property-with-function.js` for both `keys` and
+`entries`. Both Node and both QuickJS builds passed all 200.
+
 ## Repeat the translation and comparison
 
 ```sh

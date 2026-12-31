@@ -1,0 +1,94 @@
+// All three names are ordinary String keys. Sorting Array indices
+// does nothing to them. Visibility changes the projection, never the log.
+import self::function_setup;
+import self::enum_rows;
+
+namespace Enumeration {
+    theorem classify_data(
+        own: Cells, x: JSString, v: Value, w, e, c: Bool,
+        found: own(StringKey(x)) = Some(DataProperty(v, w, e, c)),
+    ): classify(own, StringKey(x)) = if e { Included(Row::mk(x, v)) } else { Omitted } {
+        rw(classify, found);
+        Refl()
+    }
+
+    fn three(x, y, z: JSString, u, v, w: Value, first, second: Bool) → List<Row> {
+        let last := [Row::mk(z, w)];
+        let rest := if second { [Row::mk(y, v), ..last] } else { last };
+        if first { [Row::mk(x, u), ..rest] } else { rest }
+    }
+
+    theorem three_rows(
+        own: Cells, ks: List<PropertyKey>, x, y, z: JSString, u, v, w: Value, first, second: Bool,
+        order: ks = [StringKey(x), StringKey(y), StringKey(z)],
+        a: own(StringKey(x)) = Some(DataProperty(u, false, first, true)),
+        b: own(StringKey(y)) = Some(DataProperty(v, false, second, true)),
+        c: own(StringKey(z)) = Some(DataProperty(w, true, true, true)),
+    ): rows(own, ks) = Some(three(x, y, z, u, v, w, first, second)) {
+        have l := classify_data(own, x, u, false, first, true, a);
+        have n := classify_data(own, y, v, false, second, true, b);
+        have last := classify_data(own, z, w, true, true, true, c);
+        rw(order, rows, l, n, last, three);
+        match (first, second) {
+            _ => Refl(),
+        }
+    }
+}
+
+namespace FunctionOrder {
+    theorem chronological(
+        u, v, w: PropertyKey,
+        a: u.other_name() = true, b: v.other_name() = true, c: w.other_name() = true,
+    ): KeyHistory::arrange([u, v, w]) = [u, v, w] {
+        have ⟨ui, _, us⟩ := u.name_flags(a);
+        have ⟨vi, _, vs⟩ := v.name_flags(b);
+        have ⟨wi, _, ws⟩ := w.name_flags(c);
+        rw(KeyHistory::arrange, List::filter, ui, vi, wi, a, b, c, us, vs, ws);
+        Refl()
+    }
+
+    theorem l_name: StringKey(JSString::ascii("length")).other_name() = true {
+        KeyProof::too_high(JSString::ascii("length"), CodeUnit::literal(108), Inl(Refl()), by decide)
+    }
+
+    theorem n_name: StringKey(JSString::ascii("name")).other_name() = true {
+        KeyProof::too_high(JSString::ascii("name"), CodeUnit::literal(110), Inl(Refl()), by decide)
+    }
+
+    theorem log<X>(
+        s: JSArray::Heap<X>, u, v, w: PropertyKey,
+        order: s.created(1) = [u, v, w],
+        a: u.other_name() = true, b: v.other_name() = true, c: w.other_name() = true,
+    ): s.keys(1) = [u, v, w] {
+        cong_fn(KeyHistory::arrange, order).trans(chronological(u, v, w, a, b, c))
+    }
+
+    theorem listed<X>(s: JSArray::Heap<X>, b: Flags, h: Shape(s, b)): s.keys(1) = sequence {
+        rw(sequence, len, FunctionInfo::length_key, name, FunctionInfo::name_key, extra);
+        log(s, StringKey(JSString::ascii("length")), StringKey(JSString::ascii("name")), KeyProof::word,
+            h.order, l_name, n_name, KeyProof::word_ok)
+    }
+
+    fn visible(b: Flags) → List<Enumeration::Row> {
+        Enumeration::three(JSString::ascii("length"), JSString::ascii("name"), JSString::ascii("a"),
+            arity, Str(text), value, b.length, b.named)
+    }
+
+    theorem rows<X>(s: JSArray::Heap<X>, b: Flags, h: Shape(s, b)):
+        Enumeration::rows(s.heap.own(1), s.keys(1)) = Some(visible(b))
+    {
+        rw(visible);
+        Enumeration::three_rows(s.heap.own(1), s.keys(1), JSString::ascii("length"), JSString::ascii("name"),
+            JSString::ascii("a"), arity, Str(text), value, b.length, b.named, listed(s, b, h), h.first, h.second, h.last)
+    }
+
+    theorem small(b: Flags): visible(b).len() <= 2 ^ 53 {
+        have bound: visible(b).len() <= 3 := {
+            rw(visible, Enumeration::three);
+            match (b.length, b.named) {
+                _ => by decide,
+            }
+        };
+        by omega
+    }
+}

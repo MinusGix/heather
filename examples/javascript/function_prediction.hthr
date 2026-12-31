@@ -1,0 +1,57 @@
+// Interpret every record of the finite experiment back in the value
+// model. The run proof uses the four actual public methods.
+import self::function_codec;
+import self::wrapper_observations;
+
+namespace FunctionOrder {
+    fn read_token(f: Field) → Token {
+        match f {
+            LengthField => ZeroToken,
+            NameField => FunctionToken,
+        }
+    }
+
+    fn select<A>(b: Flags, u, v, w: A) → List<A> {
+        let rest := if b.named { [v, w] } else { [w] };
+        if b.length { [u, ..rest] } else { rest }
+    }
+
+    fn code(prior: List<Field>, b: Flags) → Sample {
+        Sample::mk(prior.map(read_token), [LengthToken, NameToken, AddedToken],
+            select(b, LengthToken, NameToken, AddedToken),
+            select(b, ZeroToken, FunctionToken, OneToken),
+            select(b, [LengthToken, ZeroToken], [NameToken, FunctionToken], [AddedToken, OneToken]))
+    }
+
+    fn predict(prior, edits: List<Field>) → Sample { code(prior, flags(edits, off)) }
+
+    theorem reads_back(prior: List<Field>): unpack(prior.map(read_token)) = prior.map(original) {
+        rw(unpack, map_map);
+        apply map_ext;
+        λ f => match f {
+            _ => Refl(),
+        }
+    }
+
+    theorem one: value = Number(JSNumber::one) { cong_fn(Number, WrapperProbe::one_conversion) }
+
+    theorem code_correct(prior: List<Field>, b: Flags):
+        decode(code(prior, b)) = report(prior.map(original), visible(b), sequence)
+    {
+        rw(decode, code, reads_back, report, visible, one, select, Enumeration::three);
+        match (b.length, b.named) {
+            _ => Refl(),
+        }
+    }
+
+    theorem represents(prior, edits: List<Field>): decode(predict(prior, edits)) = forecast(prior, edits) {
+        code_correct(prior, flags(edits, off))
+    }
+
+    theorem agrees_iff(prior, edits: List<Field>, sample: Sample):
+        predict(prior, edits) = sample ↔ forecast(prior, edits) = decode(sample)
+    {
+        rw(-represents(prior, edits));
+        ⟨λ same => cong_fn(decode, same), faithful(predict(prior, edits), sample)⟩
+    }
+}
