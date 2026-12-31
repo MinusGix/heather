@@ -169,3 +169,44 @@ The last command exits unsuccessfully. Its `counterexample.hthr` and
 The input in `receipt.json` is `[2147483648, 0]`. The first word is
 `INT_MIN` and the unused second argument is zero. The same experiment
 using the Clang commands found the same input.
+
+## Restrict the caller
+
+The original and revised functions have a common defined answer
+exactly when `sys_errno != INT_MIN`. A caller can use the edit if
+it can prove this restriction every time it makes the call.
+[The predicate](../../examples/c/scalar/limits.c) writes the minimum
+as `-2147483647 - 1`. A positive decimal literal `2147483648` by
+itself already lies outside the signed 32-bit fragment.
+
+With the preceding imports and linked images still in place, try
+
+```sh
+python3 examples/c/read.py examples/c/scalar/limits.c representable \
+  --scalar --load target/uv-allowed
+python3 examples/c/compare.py target/uv-old target/uv-new --rule scalar \
+  --when target/uv-allowed --exact --out target/uv-domain
+d=target/uv-edit
+python3 examples/c/scalar.py "$LIBUV/src/unix/core.c" \
+  --database target/uv-linux/gcc/compile_commands.json \
+  --database target/uv-linux/clang/compile_commands.json \
+  --select uv_translate_sys_error --replace "$d/clang/core.c" \
+  --replacement-database "$d/clang/edited.json" \
+  --replacement-partial uv_translate_sys_error 0 0 -2147483648 0 \
+  --when target/uv-allowed --exact \
+  --image "$d/gcc_calls_gcc_original" --image "$d/clang_calls_clang_original" \
+  --image "$d/gcc_calls_clang_edited" --out target/uv-conditional
+```
+
+The source proof replayed 5,920 entries. With both original objects
+and the one Clang replacement, the arena checked 29,518 entries.
+It checked 29,564 for the linked comparison, including five direct
+call sites in three executables and six conditional substitutions.
+All three replays finished with zero axioms.
+
+This compares the existing calls on an explicit assumption. Look
+in `linked/calls.hthr` for `Exchange0::keeps`. It makes no claim
+that `main` always excludes the minimum. The client above deliberately
+includes it in the runs with total source expressions. For an example
+that checks the argument preparation too, see [the two compiled
+callers](c-caller-range.md).

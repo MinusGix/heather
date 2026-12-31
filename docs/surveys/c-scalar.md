@@ -175,6 +175,12 @@ It does not require the first call to have returned a particular value.
 
 ## Boundary
 
+For a **restricted set of calls**, the [caller experiment](c-caller-range.md)
+checks a third C function as a predicate. The optional converse
+characterizes precisely the pairs of arguments for which both versions
+produce a common defined value. It also checks when the surrounding
+machine code establishes that predicate.
+
 * [The evaluator](../../examples/c/scalar/word.hthr) covers `int` and
   `unsigned int` on two's-complement x64 with 32-bit `int`. Mixed
   operands use unsigned arithmetic. Returning an unsigned word as

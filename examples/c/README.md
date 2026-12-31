@@ -611,6 +611,59 @@ refutation has a separately checked `counterexample.k1` proving loss
 of definedness or a different return value. An unmet extra requirement
 or a checker limit alone leaves the comparison unresolved.
 
+### Use a caller precondition
+
+Can a caller safely use a shorter comparison? In
+[the original](scalar/index.c), `index` is signed and `length` unsigned.
+[The revision](scalar/shorter.c) drops `index >= 0`. Put a condition
+on the arguments in [a third C function](scalar/limits.c) and load
+it like any other. From the repository root, use a fresh `target` subdirectory.
+
+```sh
+c=examples/c/scalar
+d=target/c-range
+python3 examples/c/read.py "$c/index.c" in_range --scalar --load "$d/old"
+python3 examples/c/read.py "$c/shorter.c" in_range --scalar --load "$d/new"
+for f in small one_more agreement
+do
+  python3 examples/c/read.py "$c/limits.c" "$f" --scalar --load "$d/$f"
+done
+python3 examples/c/compare.py "$d/old" "$d/new" --rule scalar --when "$d/small" --out "$d/sufficient"
+python3 examples/c/compare.py "$d/old" "$d/new" --rule scalar --when "$d/agreement" --exact --out "$d/domain"
+python3 examples/c/compare.py "$d/old" "$d/new" --rule scalar --when "$d/one_more" --out "$d/too-far"
+```
+
+The last comparison should report a **checked counterexample**. The
+first two succeed. `--when DIR` requires both expressions to give the
+same defined value whenever the predicate returns nonzero. It checks
+the parameter types, totality of the predicate and at least one
+admitted input. Use `--defined-at X Y` if the condition excludes
+`0 0`. With `--exact`, Heather must also prove that the predicate
+admits every input giving the same defined value on both sides.
+Try `--exact` with `small` to see a proof that it excludes a valid call.
+
+To check the actual objects, then compile two callers and follow them
+from their own first instruction through return, continue with
+
+```sh
+python3 examples/c/scalar.py "$c/index.c" --select in_range --replace "$c/shorter.c" \
+  --when "$d/agreement" --exact --out "$d/objects"
+python3 examples/c/range_clients.py "$d/objects" --controls --out "$d/clients"
+```
+
+For the Windows links as well, add `--windows` to the first command
+and `--sysroot "$SYSROOT"` to the second. See the [tool requirements](#compare-32-bit-expressions)
+below. The checks in `clients/calls.hthr` start at each tail jump
+with the stated argument condition. In `clients/complete/forward.hthr`
+the caller has to establish when that condition holds. See [the exact
+result and evidence](../../docs/surveys/c-caller-range.md).
+
+`--when` also works for a selected replacement using `--database`
+and `--image`. It leaves a premise on the arguments at the measured
+transfer. The extra check of the preceding instructions here uses
+the [two-argument forwarders](scalar/bounded.c) and requires the
+straight-line caller and direct tail jump from these builds.
+
 ### Compare 32-bit expressions
 
 To check a function on your own, try an ordinary C file with a named
@@ -632,7 +685,10 @@ passes `-fwrapv`. Use a fresh output directory for each command.
 
 Start the definition on its own line in the main source. The reader
 accepts a single return statement with `int` or `unsigned int` types,
-including plain typedefs, and zero to two parameters. Write `(void)`
+including chains of file-scope typedefs, and zero to two parameters.
+For `int32_t` and `uint32_t` it takes the selected declarations from
+the actual header expansion. The [reader](scalar/types.hthr) must
+resolve them to `int` and `unsigned int` on the chosen target. Write `(void)`
 for no parameters. The [operators](scalar/word.hthr) include comparisons,
 bitwise operators, addition, subtraction, `&&`, `||` and `?:`. The machine
 code must be a supported straight-line x64 sequence using registers.
@@ -646,8 +702,9 @@ checker requires every input to be defined. To allow a partial function
 give its name, one pair of arguments where it is defined and one where
 it is undefined. Use zero for an unused argument. Both witnesses are
 checked. Use `--replacement-partial` with the same arguments for a
-partial revision. The result on **all** originally defined arguments
-is still required.
+partial revision. With no caller restriction the result on **all**
+originally defined arguments is still required. See [caller preconditions](#use-a-caller-precondition)
+for checking a narrower contract.
 
 ```sh
 src=examples/c/scalar/edge.c

@@ -11,6 +11,7 @@ is runnable. The [proposal](../../work/design-c.md) leaves the priority of
 | Import or replace a function | [The short example](../../examples/c/README.md#load-a-function), [carry a proof through a source edit](#a-different-loop-and-a-real-counterexample), [how many bytes are required](#when-do-the-searches-have-a-result), [the build](#getting-from-a-checkout-to-a-theorem) and [the replacement rule](#what-a-replacement-theorem-should-mean) |
 | Check many functions without a source proof for each | [Automatic checks of returns and memory access](c-frames.md), [every candidate](c-frames.csv) |
 | Check a compiler against an existing build | [A return expression, two overflow policies and linked calls or jumps](c-scalar.md) |
+| Prove a change safe for one caller | [The precondition, two compiled callers and the exact point where they differ](c-caller-range.md) |
 | See what identical executables can hide | [An edit to libuv](c-identical-objects.md) and [what carries over from Clight](c-libuv-clight.md) |
 | Compare real calls on two operating systems | [Windows jump tables and the Linux result](c-libuv-dispatch.md), [the combined inventory](c-libuv-coverage.csv) and [how to run it](../../examples/c/README.md#compare-body-proofs-and-frame-proofs) |
 | Compare the emitted code | [zlib](c-zlib-functions.md), [the linked client](c-zlib-migration.md), [a store and getter from different compilers](c-libuv-updates.md), [function identity in Windows DLLs](c-windows-identity.md), [libuv on Windows](#can-a-correct-getter-give-a-different-answer), [SQLite](c-sqlite-frames.md) and [libuv through glibc](c-libuv-errno.md) |
@@ -94,6 +95,13 @@ both that the proposed source substitution fails and that the
 measured machine calls still meet the original contract. You can
 [check that source question](../../examples/c/README.md#compare-two-source-expressions)
 before compiling either version.
+
+If the caller supplies a smaller set of inputs, the answer can change.
+In an [index comparison](c-caller-range.md), limiting the length
+can make a sign test redundant. We gave Heather the proposed condition
+as a third C function. It checked the condition and the instructions
+preparing the arguments in two compiled callers. Increasing the limit
+by one changed which implementation was safe to use.
 
 We [gave CompCert and Cerberus the identical expanded definitions](c-libuv-clight.md).
 Cerberus identifies the undefined negation. Rocq proves that both
@@ -2712,11 +2720,11 @@ time. A useful review starts with the following evidence.
 ### Replay measurements
 
 In the [combined check](../../examples/c/README.md#replay-every-c-example-together)
-we imported all 694 Heather modules under `examples/c` into one file.
-It checked 37,383 declarations including the libraries. Both kernels
-rejected the resulting 8,620,225 nodes at the default 8,000,000 limit,
+we imported all 700 Heather modules under `examples/c` into one file.
+It checked 37,430 declarations including the libraries. Both kernels
+rejected the resulting 8,623,735 nodes at the default 8,000,000 limit,
 even with `--partial`. With an explicit `--max-nodes 9000000` and
-`--fuel 3000000000`, the arena replay finished all 51,861 entries.
+`--fuel 3000000000`, the arena replay finished all 52,004 entries.
 It reported zero axioms, unfinished entries and dependent entries.
 This covers the checked-in modules. The proof files generated from
 particular builds get their own replays.

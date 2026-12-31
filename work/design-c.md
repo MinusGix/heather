@@ -49,6 +49,12 @@ proof about the bytes still applies. [Existing builds](../docs/surveys/c-scalar.
 can supply the preprocessing commands, objects, linked calls and tail
 jumps for these comparisons.
 
+The [caller experiment](../docs/surveys/c-caller-range.md) checks a
+proposed input condition from a third C definition. With `--exact`
+it must admit precisely the arguments giving a common defined result.
+For two direct forwarders, the proof follows the argument calculations,
+tail jump and return and establishes exactly which caller inputs work.
+
 [CompCert and Cerberus](../docs/surveys/c-libuv-clight.md) take the
 same slices. Both Clight executions give the same number on every
 input. Cerberus exhibits the undefined source intermediate. The
