@@ -53,17 +53,17 @@ theorem one_round(
     class: List<u8>, next: List<u16>, start: u64, xs: List<u8>, n, from: u64, fits: n.to_nat() <= xs.len(), row, i: u64,
     more: i < n ∧ ¬(row = 0),
 ):
-    Loop::run(find_line::loop(class, next, start, xs, n, from, fits), (row, i)) = Loop::run(find_line::loop(class, next, start, xs, n, from, fits), (ByteTable::step(class, next, row, xs[i]), i + 1))
+    Loop::run(find_line::loop(class, next, xs, n, fits), (row, i)) = Loop::run(find_line::loop(class, next, xs, n, fits), (ByteTable::step(class, next, row, xs[i]), i + 1))
 {
-    rw(find_line::loop_eq(class, next, start, xs, n, from, fits, row, i));
+    rw(find_line::loop_eq(class, next, xs, n, fits, row, i));
     if h: _ { Refl() } else { false_elim(h(more)) }
 }
 
 theorem no_round(
     class: List<u8>, next: List<u16>, start: u64, xs: List<u8>, n, from: u64, fits: n.to_nat() <= xs.len(), row, i: u64,
     stop: ¬(i < n ∧ ¬(row = 0)),
-): Loop::run(find_line::loop(class, next, start, xs, n, from, fits), (row, i)) = (row, i) {
-    rw(find_line::loop_eq(class, next, start, xs, n, from, fits, row, i));
+): Loop::run(find_line::loop(class, next, xs, n, fits), (row, i)) = (row, i) {
+    rw(find_line::loop_eq(class, next, xs, n, fits, row, i));
     if h: _ { false_elim(stop(h)) } else { Refl() }
 }
 
@@ -73,10 +73,10 @@ theorem table_from_is(
     all: 256 <= stays.len(),
     back: ∀ b: u8, ∀ there: b.to_nat() < stays.len(), ¬(stays[b] = 0) → ByteTable::step(class, next, start, b) = start,
 ): table_from(stays, class, next, start, xs, n, from, fits, all) = find_line(class, next, start, xs, n, from, fits) {
-    let plain := find_line::loop(class, next, start, xs, n, from, fits);
-    have same: Loop::run(table_from::loop(stays, class, next, start, xs, n, from, fits, all), (start, from)) = Loop::run(plain, (start, from)) := {
+    let plain := find_line::loop(class, next, xs, n, fits);
+    have same: Loop::run(table_from::loop(stays, class, next, start, xs, n, fits, all), (start, from)) = Loop::run(plain, (start, from)) := {
         // From wherever the one loop is, the other gets to the same end.
-        apply Loop::keeps(table_from::loop(stays, class, next, start, xs, n, from, fits, all), λ now => Loop::run(plain, now) = Loop::run(plain, (start, from)));
+        apply Loop::keeps(table_from::loop(stays, class, next, start, xs, n, fits, all), λ now => Loop::run(plain, now) = Loop::run(plain, (start, from)));
         ?start := Refl();
         ?round := λ now more so_far => {
             rw(one_round(class, next, start, xs, n, from, fits, now.row, now.i, more)) in so_far;

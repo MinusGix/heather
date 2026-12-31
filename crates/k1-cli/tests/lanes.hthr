@@ -158,7 +158,7 @@ fn copied(m: Nat, xs: List<u8>, out: Buffer(u8, m), p: m <= xs.len()) → Buffer
 }
 
 theorem copied_found(m: Nat, xs: List<u8>, out: Buffer(u8, m), p: m <= xs.len(), fits: m < pow(2, 64)):
-    ∃ fast: (out: Buffer(u8, m), check: u8), Loop::run(copied::loop(m, xs, out, p), (0, (out, 0))) = fast
+    ∃ fast: (out: Buffer(u8, m), check: u8), Loop::run(copied::loop(m, xs, p), (0, (out, 0))) = fast
 {
     ⟨_, Loop::count_widened(by omega, fits, Widened::both(Widened::write(Gives::of(16, m, _), out), Widened::add(Gives::of(16, m, _), 0)))⟩
 }

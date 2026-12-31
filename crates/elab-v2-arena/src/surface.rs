@@ -606,7 +606,7 @@ impl Elab<'_, '_> {
             let can_infer_first = |el: &Self, first: Index| {
                 matches!(el.ast[first].kind, X::Path(_) | X::Nat(_) | X::Call(..))
                     && !matches!(&el.ast[first].kind, X::Call(h, xs) if xs.is_empty() && el.unbound(*h, "Refl"))
-                    && !(el.only_numbers(first) && el.module.library(operators::HOME, "Operator::Literal").is_some())
+                    && !(el.only_numbers(first) && (el.has_declared() || el.module.library(operators::HOME, "Operator::Literal").is_some()))
             };
             if modes.len() >= 2 && modes[0].mode == Mode::Implicit && modes[1].mode == Mode::Explicit
                 && let Some(first) = args.first()
