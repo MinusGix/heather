@@ -36,9 +36,9 @@ def unique(xs, what):
     return items[0]
 
 
-def direct_members(data, first, field):
+def direct_members(data, first, field, spelling=rb"unsigned\s+int"):
     """Skip nested records, unions and quoted braces in a preprocessed declaration."""
-    member = re.compile(rb"\bunsigned\s+int\s+" + field + rb"\s*;")
+    member = re.compile(rb"\b" + spelling + rb"\s+" + field + rb"\s*;")
     depth = 1
     start = first
     for token in BRACES.finditer(data, first):
