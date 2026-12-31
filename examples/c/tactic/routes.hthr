@@ -1,0 +1,87 @@
+// Bind decoded instructions to imported symbols. Supply the decoding
+// proof once, then let definitional equality check positions, original
+// fields, full names, link addresses and the actual transfer.
+export import examples::c::relay::forward;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::window;
+import std::tactic::say;
+import std::text::string;
+import x86::Thread::Path;
+
+namespace C::Object::Forward {
+    fn head(code: Code) → Option<Instr> {
+        match code {
+            [] => None,
+            [l, .._] => Some(l.instr),
+        }
+    }
+
+    fn size(code: Code) → Option<ℕ> {
+        match code {
+            [] => None,
+            [l, .._] => Some(l.size()),
+        }
+    }
+
+    theorem initial(
+        k: Mode, d: ℕ, code: Code,
+        op: head(code) = Some(k.op(d)),
+        bytes: size(code) = Some(k.size()),
+    ): Starts(k, d, code) {
+        match code {
+            [] => false_elim(Option::none_ne_some(op)),
+            [l, .._] => ⟨Option::some_inj(op), Option::some_inj(bytes)⟩,
+        }
+    }
+}
+
+theorem c_whole(
+    { b: C::Object::Reloc::Body }, { name: List<Byte> }, { p: C::Object::Reloc::Piece },
+    checked: b.Of(name),
+    start: OrSay(b.r.skip = 0, "expected the start of the symbol") := by compute,
+    address: OrSay(b.r.pc = bv(p.entry, 64), "linked entry differs from decoded address") := by compute,
+    same: OrSay((p = b.whole(p.entry)), "expected the complete decoded body") := by compute,
+): C::Object::Reloc::Whole(b, name, p) {
+    C::Object::Reloc::Whole::mk(checked, start, address, same)
+}
+
+theorem c_call(
+    { b: C::Object::Reloc::Body }, { p: C::Object::Reloc::Piece }, { e: C::Object::Reloc::Edge }, { name: List<Byte> },
+    inside: OrSay(Nat::le_bool(e.next, p.fragment.raw.len()) = true, "call falls outside the fragment") := by compute,
+    near: OrSay(C::Object::Reloc::instruction(p, e) = true, "expected a relative call to this address") := by compute,
+    raw: OrSay(b.r.before.slice(p.offset + (e.next - 5), 5) = Some([232, 0, 0, 0, 0]), "original call bytes differ") := by compute,
+    function: OrSay(C::Object::Reloc::undefined(b.abi, b.file, b.r, e.symbol) = Some(name), "wrong imported call name") := by compute,
+    record: OrSay(b.r.rows.get(e.index) = Some(C::Object::Reloc::Field::mk(b.r.index() + (p.offset + (e.next - 5) + 1),
+        e.symbol, C::Object::Reloc::call_use(b.abi), C::Object::Reloc::addition(b.abi))), "call relocation differs") := by compute,
+    target: OrSay(b.book(e.symbol, C::Object::Reloc::call_use(b.abi)) = Some(bv(e.dest, 64)), "resolved call destination differs") := by compute,
+    lands: OrSay(bv(p.fragment.pc + e.delta, 64) = bv(e.dest, 64), "call does not reach this symbol") := by compute,
+): C::Object::Reloc::Named(b, p, e, name) {
+    C::Object::Reloc::Named::mk(inside, near,
+        C::Object::Reloc::Call::mk(raw, C::Object::Reloc::Reference::mk(function, record, target)), lands)
+}
+
+theorem c_tail(
+    { r: C::Object::Reloc::Route }, { k: C::Object::Forward::Mode }, { src: C::Source::Text },
+    { d: C::Source::Relay::Definition },
+    checked: C::Object::Reloc::Whole(r.body, d.id, r.part),
+    disp: ℕ,
+    parsed: OrSay(C::Source::Relay::read(src) = Some(d), "expected this C wrapper and argument") := by compute,
+    plain: OrSay(d.failure = None, "cannot omit a source failure check") := by compute,
+    abi: OrSay(r.body.abi = k.abi(), "wrong ABI for this transfer") := by compute,
+    basic: OrSay(r.body.features = [], "unexpected required CPU features") := by compute,
+    before: OrSay(r.body.r.before.slice(0, k.size()) = Some(k.original()), "expected a tail jump at entry") := by compute,
+    function: OrSay(C::Object::Reloc::undefined(r.body.abi, r.body.file, r.body.r, r.sym) = Some(k.name(d.call)),
+        "wrong imported tail name") := by compute,
+    record: OrSay(r.body.r.rows.get(r.index) = Some(C::Object::Reloc::Field::mk(r.body.r.index() + (k.size() - 4), r.sym,
+        C::Object::Reloc::call_use(k.abi()), C::Object::Reloc::addition(r.body.abi))), "tail relocation differs") := by compute,
+    target: OrSay(r.body.book(r.sym, C::Object::Reloc::call_use(k.abi())) = Some(bv(r.dest, 64)),
+        "resolved tail destination differs") := by compute,
+    op: OrSay(C::Object::Forward::head(r.part.code) = Some(k.op(disp)), "wrong tail instruction or displacement") := by compute,
+    bytes: OrSay(C::Object::Forward::size(r.part.code) = Some(k.size()), "wrong tail instruction width") := by compute,
+    location: OrSay(bv(r.part.fragment.pc + (k.size() + disp), 64) = bv(r.dest, 64), "jump displacement misses this address") := by compute,
+): C::Object::Forward::Tail(r, k, src, d) {
+    C::Object::Forward::Tail::mk(parsed, plain, checked, abi, basic, before,
+        C::Object::Reloc::Reference::mk(function, record, target), disp,
+        C::Object::Forward::initial(k, disp, r.part.code, op, bytes), location)
+}
