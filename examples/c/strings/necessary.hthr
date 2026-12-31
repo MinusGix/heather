@@ -1,0 +1,80 @@
+// Reading an earlier zero in the scan cannot reproduce a full
+// original buffer. The zero would be visible before the terminator.
+export import self::sufficient;
+import std::core::option;
+import std::core::result;
+import std::tactic::ground;
+
+namespace C::Store::StringCopy {
+    namespace Ranges({ c: Call }, r: Ranges(c, c.n.to_nat())) {
+        theorem align(
+            { n: ℕ }, other: Ranges(c, n), { mem: Cells },
+            h: Snapshot(c.before, mem, other.d, other.s, n),
+        ): Snapshot(c.before, mem, r.d, r.s, n) {
+            rw(Option::some_inj(r.dst.symm.trans(other.dst)),
+                Option::some_inj(r.src.symm.trans(other.src)));
+            h
+        }
+
+        theorem required(
+            { out: Cells },
+            b: Buffer(c.before, out, r.d, r.s, c.n.to_nat()), nz: c.n ≠ 0,
+            keep: Bool, err: u64,
+            neg: err.sign_bit() = true,
+            replaced: c.Replaced(err, err, out, keep),
+        ): c.Full(r.d, r.s, keep) {
+            have ⟨value, mem, ran, same, seen⟩ := replaced;
+            have ⟨why, scan, result⟩ := c.scan_returns(err, value, mem).mp(ran);
+            match scan generalizing (same, result) {
+                empty(zero) => false_elim(nz(zero)),
+                found(i, prev, low, read, other) => {
+                    have zero := c.read_at(other.s, other.src, i, c.before, 0, read);
+                    have last: i.to_nat() + 1 - 1 = i.to_nat() := by omega;
+                    have snap := r.align(other, other.image_snapshot({ rw(last); zero }));
+                    have size := b.last(snap, same, by omega, by omega);
+                    have all := eq_subst_r(λ k => Snapshot(c.before, other.image(), r.d, r.s, k), size, snap);
+                    have index: c.n - 1 = i := by omega;
+                    have end: c.n.to_nat() - 1 = i.to_nat() := by omega;
+                    have final: c.before(offset(r.s, c.n.to_nat() - 1)) = Some(0) := {
+                        rw(end);
+                        c.read_at(r.s, r.src, i, c.before, 0, read)
+                    };
+                    ⟨b.agrees(all).mp(same), ⟨0, final, λ _ observe => {
+                        rw(index);
+                        Stop::error_at(i, err, neg).mp(seen(observe).trans(result))
+                    }⟩⟩
+                },
+                truncated(prev, _, other) => {
+                    have snap := r.align(other, other.cleared_snapshot(by omega));
+                    have ⟨x, nonzero, byte⟩ := prev.initial(r.s, r.src, c.n.to_nat() - 1, by omega);
+                    ⟨b.agrees(snap).mp(same), ⟨x, byte, λ zero => false_elim(nonzero(zero))⟩⟩
+                },
+            }
+        }
+    }
+
+    theorem Trace::replacement(
+        { c: Call }, { why: Stop }, { out: Cells },
+        trace: Trace(c, why, out),
+        keep: Bool, err: u64,
+        neg: err.sign_bit() = true,
+    ): c.Replaced(err, why.value(err), out, keep) ↔ c.Safe(keep) {
+        match trace {
+            empty(zero) => ⟨λ _ => c.safe_empty(keep, zero),
+                λ _ => ⟨0, c.before, c.no_bytes(err, zero), λ p => Refl(), λ _ => Refl()⟩⟩,
+            found(i, mem, out, prefix, low, read, wrote) => {
+                have pair := c.early(i, mem, out, prefix, low, read, wrote, keep, err);
+                ⟨λ _ => pair.left, λ _ => pair.right⟩
+            },
+            truncated(mem, out, prefix, nz, clear) => {
+                let r := prefix.room(nz);
+                have path := Trace::truncated(mem, out, prefix, nz, clear);
+                have b := path.result(r.d, r.s, r.dst, r.src).buffer;
+                have copied := prefix.copied(r.d, r.s, r.dst, r.src);
+                rw(Call::Safe, r.dst, r.src);
+                ⟨λ replaced => Inr(Inr(Inr(r.required(b, nz, keep, err, neg, replaced)))),
+                    λ ok => r.finish(copied, b, nz, keep, err, neg, r.full(copied, nz, keep, ok))⟩
+            },
+        }
+    }
+}

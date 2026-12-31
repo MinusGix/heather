@@ -1,0 +1,59 @@
+// If the original loop reached capacity, the three easy cases of
+// Compatible either give identical reads or contradict a nonzero read.
+export import self::compatible;
+import std::core::option;
+
+namespace C::Store::StringCopy::Ranges({ c: Call }, r: Ranges(c, c.n.to_nat())) {
+    theorem fresh(
+        { mem: Cells },
+        h: Copied(c.before, mem, r.d, r.s, c.n.to_nat()), nz: c.n ≠ 0,
+        keep: Bool,
+        easy: gap(r.d, r.s) = 0 ∨ c.n.to_nat() <= gap(r.d, r.s),
+    ): c.Full(r.d, r.s, keep) {
+        have early: (i: ℕ) → i < c.n.to_nat() → gap(r.d, r.s) = 0 ∨ i < gap(r.d, r.s) :=
+            λ i low => match easy {
+                Inl(eq) => Inl(eq),
+                Inr(le) => Inr(by omega),
+            };
+        let k := c.n.to_nat() - 1;
+        have ⟨x, nonzero, last⟩ := h.initial(k, by omega, early(k, by omega));
+        ⟨λ i low => { rw(identity(r.d, r.s, i, early(i, by omega))) },
+            ⟨x, last, λ zero => false_elim(nonzero(zero))⟩⟩
+    }
+
+    theorem full(
+        { mem: Cells },
+        h: Copied(c.before, mem, r.d, r.s, c.n.to_nat()), nz: c.n ≠ 0,
+        keep: Bool,
+        compatible: c.Compatible(r.d, r.s, keep),
+    ): c.Full(r.d, r.s, keep) {
+        if le: c.n.to_nat() <= gap(r.d, r.s) {
+            r.fresh(h, nz, keep, Inr(le))
+        } else {
+            match compatible {
+                Inl(zero) => r.fresh(h, nz, keep, Inl(zero)),
+                Inr(rest) => match rest {
+                    Inl(small) => false_elim(le(small)),
+                    Inr(right) => match right {
+                        Inl(early) => {
+                            have ⟨i, low, zero⟩ := early;
+                            have ⟨x, different, byte⟩ := h.initial(i, by omega, Inr(low));
+                            false_elim(different(Option::some_inj(byte.symm.trans(zero))))
+                        },
+                        Inr(periodic) => periodic,
+                    },
+                },
+            }
+        }
+    }
+
+    theorem prior(
+        { mem: Cells },
+        h: Copied(c.before, mem, r.d, r.s, c.n.to_nat()), repeats: Repeats(c.before, r.d, r.s, c.n.to_nat()),
+    ): r.Nonzero(c.n.to_nat() - 1) {
+        λ i low => {
+            have ⟨x, nz, old⟩ := h.nonzero(i, by omega);
+            ⟨x, nz, repeats(i, low).symm.trans(old)⟩
+        }
+    }
+}

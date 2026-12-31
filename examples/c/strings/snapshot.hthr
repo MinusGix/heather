@@ -1,0 +1,85 @@
+// Comparing public results needs only pointwise equality. The final
+// zero hides the last byte of the move when the scan runs out of room.
+export import self::ranges;
+export import self::agreement;
+import std::core::option;
+
+namespace C::Store::StringCopy {
+    fn Same(a, b: Cells) → Sort { (p: Address) → a(p) = b(p) }
+
+    struct Snapshot(before, out: Cells, d, s: Address, n: ℕ) {
+        frame: Framed(before, out, d, n),
+        bytes: (i: ℕ) → i < n - 1 → out(offset(d, i)) = before(offset(s, i)),
+        terminated: 0 < n → out(offset(d, n - 1)) = Some(0),
+    }
+
+    namespace Ranges({ c: Call }, { n: ℕ }, r: Ranges(c, n)) {
+        theorem image_snapshot(
+            last: c.before(offset(r.s, n - 1)) = Some(0),
+        ): Snapshot(c.before, r.image(), r.d, r.s, n) {
+            Snapshot::mk(
+                λ p outside => Bulk::untouched(c.before, r.d, r.s, n, p, outside),
+                λ i low => Bulk::copied(c.before, r.d, r.s, n, i, by omega),
+                λ pos => Bulk::copied(c.before, r.d, r.s, n, n - 1, by omega).trans(last),
+            )
+        }
+
+        theorem cleared_snapshot(pos: 0 < n): Snapshot(c.before, r.cleared(), r.d, r.s, n) {
+            Snapshot::mk(
+                λ p outside => put_elsewhere(r.image(), offset(r.d, n - 1), 0, p, outside(n - 1, by omega)).trans(
+                    Bulk::untouched(c.before, r.d, r.s, n, p, outside)
+                ),
+                λ i low => unchanged(r.image(), r.d, n - 1, i, 0, low).trans(
+                    Bulk::copied(c.before, r.d, r.s, n, i, by omega)
+                ),
+                λ _ => put_here(r.image(), offset(r.d, n - 1), 0),
+            )
+        }
+    }
+
+    fn Repeats(before: Cells, d, s: Address, n: ℕ) → Sort {
+        (i: ℕ) → i < n - 1 → before(offset(s, origin(d, s, i))) = before(offset(s, i))
+    }
+
+    namespace Buffer(
+        { before, out: Cells }, { d, s: Address }, { n: ℕ },
+        b: Buffer(before, out, d, s, n),
+    ) {
+        theorem agrees(
+            { other: Cells },
+            h: Snapshot(before, other, d, s, n),
+        ): Same(out, other) ↔ Repeats(before, d, s, n) {
+            ⟨
+                λ same i low => b.bytes(i, low).symm.trans(same(offset(d, i))).trans(h.bytes(i, low)),
+                λ repeats p => match Bulk::locate(d, n, p) {
+                    Inl(hit) => {
+                        have ⟨i, low, here⟩ := hit;
+                        rw(here);
+                        if prev: i < n - 1 {
+                            b.bytes(i, prev).trans(repeats(i, prev)).trans(h.bytes(i, prev).symm)
+                        } else {
+                            have last: i = n - 1 := by omega;
+                            rw(last);
+                            b.terminated(by omega).trans(h.terminated(by omega).symm)
+                        }
+                    },
+                    Inr(outside) => b.frame(p, outside).trans(h.frame(p, outside).symm),
+                },
+            ⟩
+        }
+
+        theorem last(
+            { other: Cells }, { k: ℕ },
+            h: Snapshot(before, other, d, s, k),
+            same: Same(out, other), pos: 0 < k, bound: k <= n,
+        ): k = n {
+            if eq: k = n {
+                eq
+            } else {
+                have ⟨x, nz, byte⟩ := b.nonzero(k - 1, by omega);
+                have zero := byte.symm.trans(same(offset(d, k - 1))).trans(h.terminated(pos));
+                false_elim(nz(Option::some_inj(zero)))
+            }
+        }
+    }
+}

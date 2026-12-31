@@ -1,0 +1,109 @@
+// Input-only test. A right overlap repeats its first gap bytes.
+// At the last byte of a full copy, only a null that would change
+// an observed return can matter. A read of an absent byte still fails.
+export import self::snapshot;
+import std::core::condition;
+import std::core::option;
+import std::core::result;
+import std::tactic::ground;
+
+namespace C::Store::StringCopy {
+    namespace Call(c: Call) {
+        fn Last(s: Address, keep: Bool) → Sort {
+            ∃ x: u8, c.before(offset(s, c.n.to_nat() - 1)) = Some(x)
+                ∧ (x = 0 → keep = true → (c.n - 1).sign_bit() = true)
+        }
+
+        fn Full(d, s: Address, keep: Bool) → Sort {
+            Repeats(c.before, d, s, c.n.to_nat()) ∧ c.Last(s, keep)
+        }
+
+        fn Compatible(d, s: Address, keep: Bool) → Sort {
+            gap(d, s) = 0
+                ∨ c.n.to_nat() <= gap(d, s)
+                ∨ (∃ i: ℕ, i < gap(d, s) ∧ c.before(offset(s, i)) = Some(0))
+                ∨ c.Full(d, s, keep)
+        }
+
+        fn Safe(keep: Bool) → Sort {
+            match c.dst {
+                None => c.n = 0,
+                Some(d) => match c.src {
+                    None => c.n = 0,
+                    Some(s) => c.Compatible(d, s, keep),
+                },
+            }
+        }
+
+        fn Replaced(err, word: u64, out: Cells, keep: Bool) → Sort {
+            ∃ value: u64, ∃ mem: Cells, c.Edited(err, Ok((value, mem)))
+                ∧ Same(out, mem)
+                ∧ (keep = true → word = value)
+        }
+
+        theorem safe_empty(keep: Bool, zero: c.n = 0): c.Safe(keep) {
+            rw(Safe);
+            match c.dst {
+                None => zero,
+                Some(d) => match c.src {
+                    None => zero,
+                    Some(s) => {
+                        have bound: c.n.to_nat() <= gap(d, s) := by omega;
+                        Inr(Inl(bound))
+                    },
+                },
+            }
+        }
+    }
+
+    theorem Stop::error_at(i, err: u64, neg: err.sign_bit() = true):
+        err = Stop::at_zero(i).value(err) ↔ i.sign_bit() = true
+    {
+        rw(Stop::value, wide_sign(i));
+        match sign: i.sign_bit() {
+            true => ⟨λ _ => Refl(), λ _ => Refl()⟩,
+            false => {
+                have different: err ≠ i := λ eq => by ground(neg, sign, eq);
+                ⟨λ h => false_elim(different(h)), λ h => by ground(h)⟩
+            },
+        }
+    }
+
+    theorem identity(d, s: Address, i: ℕ, early: gap(d, s) = 0 ∨ i < gap(d, s)): origin(d, s, i) = i {
+        if pos: 0 < gap(d, s) {
+            have low: i < gap(d, s) := match early {
+                Inl(zero) => by omega,
+                Inr(lt) => lt,
+            };
+            mod_of_lt(i, gap(d, s), low)
+        } else {
+            Refl()
+        }
+    }
+
+    namespace Copied({ before, mem: Cells }, { d, s: Address }, { n: ℕ }, h: Copied(before, mem, d, s, n)) {
+        theorem initial(
+            i: ℕ,
+            low: i < n, fresh: gap(d, s) = 0 ∨ i < gap(d, s),
+        ): ∃ x: u8, x ≠ 0 ∧ before(offset(s, i)) = Some(x) {
+            have found := h.nonzero(i, low);
+            rw(identity(d, s, i, fresh)) in found;
+            found
+        }
+
+        theorem early(last: before(offset(s, origin(d, s, n))) = Some(0)): gap(d, s) = 0 ∨ n < gap(d, s) {
+            if pos: 0 < gap(d, s) {
+                if high: gap(d, s) <= n {
+                    rw(origin, Condition::taken(pos)) in last;
+                    have low := mod_lt(n, gap(d, s), pos);
+                    have ⟨x, nz, found⟩ := h.initial(n % gap(d, s), by omega, Inr(low));
+                    false_elim(nz(Option::some_inj(found.symm.trans(last))))
+                } else {
+                    Inr(by omega)
+                }
+            } else {
+                Inl(by omega)
+            }
+        }
+    }
+}

@@ -1,0 +1,127 @@
+// The last successful subscript certifies the extent, even when an
+// earlier store initialized the source byte. It says nothing about
+// which bytes in the incoming memory were initialized.
+export import self::scan_domain;
+import std::core::option;
+import std::core::result;
+import std::tactic::ground;
+
+namespace C::Store::StringCopy {
+    theorem accessed(
+        space: Space, p: Pointer, arg, i: ℕ, write: Bool, a: Address,
+        ok: access(space, p, arg, i, write) = Ok(a),
+    ): ∃ base: Address, p = Some(base) ∧ Region(space, base, i + 1, write) {
+        match p {
+            None => by ground(ok),
+            Some(b) => match alive: space(b.fst) {
+                None => by ground(access, alive, ok),
+                Some(block) => {
+                    have inside: b.snd + i < block.size.to_nat() := by ground(access, alive, ok);
+                    have allow: (write && ! block.writable) = false := by ground(access, alive, ok);
+                    ⟨b, Refl(), Region::mk(block, alive, by omega, allow)⟩
+                },
+            },
+        }
+    }
+
+    theorem Call::touched(
+        c: Call, i: u64, mem, out: Cells, x: u8,
+        read: c.Read(i, mem) = Ok(x),
+        wrote: c.Write(i, mem, x) = Ok(out),
+    ): Ranges(c, i.to_nat() + 1) {
+        rw(Read, load) in read;
+        rw(Write, store) in wrote;
+        match first: access(c.space, c.src, 1, i.to_nat(), false) {
+            Err(e) => by ground(first, read),
+            Ok(a) => match second: access(c.space, c.dst, 0, i.to_nat(), true) {
+                Err(e) => by ground(second, wrote),
+                Ok(b) => {
+                    have ⟨s, src, from⟩ := accessed(c.space, c.src, 1, i.to_nat(), false, a, first);
+                    have ⟨d, dst, to⟩ := accessed(c.space, c.dst, 0, i.to_nat(), true, b, second);
+                    Ranges::mk(d, s, dst, src, Bulk::Move::mk(from, to))
+                },
+            },
+        }
+    }
+
+    theorem Prefix::room(
+        { c: Call }, { i: u64 }, { mem: Cells },
+        h: Prefix(c, i, mem),
+        nonempty: i ≠ 0,
+    ): Ranges(c, i.to_nat()) {
+        match h generalizing (nonempty) {
+            start => false_elim(nonempty(Refl())),
+            more(j, prev, out, x, _, low, read, wrote, _) => {
+                have size: (j + 1).to_nat() = j.to_nat() + 1 := by omega;
+                rw(size);
+                c.touched(j, prev, out, x, read, wrote)
+            },
+        }
+    }
+
+    theorem Seen::initial(
+        { c: Call }, { k: u64 },
+        h: Seen(c, k),
+        s: Address,
+        src: c.src = Some(s),
+        i: ℕ,
+        low: i < k.to_nat(),
+    ): ∃ x: u8, x ≠ 0 ∧ c.before(offset(s, i)) = Some(x) {
+        match h generalizing (low) {
+            start => by ground(low),
+            more(j, x, _, below, read, nz) with (ih) => {
+                if same: i = j.to_nat() {
+                    rw(same);
+                    ⟨x, nz, c.read_at(s, src, j, c.before, x, read)⟩
+                } else {
+                    ih(by omega)
+                }
+            },
+        }
+    }
+
+    namespace Ranges({ c: Call }, { n: ℕ }, r: Ranges(c, n)) {
+        fn Nonzero(k: ℕ) → Sort { (i: ℕ) → i < k → ∃ x: u8, x ≠ 0 ∧ c.before(offset(r.s, i)) = Some(x) }
+
+        theorem read(
+            i: u64,
+            inside: i.to_nat() < n,
+            x: u8,
+            old: c.before(offset(r.s, i.to_nat())) = Some(x),
+        ): c.Read(i, c.before) = Ok(x) {
+            rw(Call::Read, r.src);
+            read_byte(r.room.source, c.before, 1, i.to_nat(), inside, x, old)
+        }
+
+        theorem seen(k: ℕ, fits: k <= n, bound: k <= c.n.to_nat(), nonzero: r.Nonzero(k)): Seen(c, BitVec::of_nat(k)) {
+            match k generalizing (fits, bound, nonzero) {
+                0 => Seen::start,
+                i + 1 with (ih) => {
+                    have prev := ih(by omega, by omega, λ j low => nonzero(j, by omega));
+                    have ⟨x, nz, old⟩ := nonzero(i, by omega);
+                    let j: u64 := BitVec::of_nat(i);
+                    have inside: j.to_nat() = i := BitVec::to_nat_of_nat(64, i,
+                        lt_of_lt_of_le(by omega, le_of_lt(BitVec::to_nat_lt_pow(c.n))));
+                    have low: j < c.n := by omega;
+                    have got := r.read(j, by omega, x, { rw(inside); old });
+                    have next: BitVec::of_nat(Succ(i), n := 64) = j + 1 := {
+                        have succ: Succ(i) = i + 1 := by omega;
+                        rw(succ);
+                        BitVec::of_nat_add(64, i, 1).symm
+                    };
+                    rw(next);
+                    Seen::more(j, x, prev, low, got, nz)
+                },
+            }
+        }
+
+        theorem prefix(
+            i: u64,
+            fits: i.to_nat() <= n, bound: i.to_nat() <= c.n.to_nat(), nonzero: r.Nonzero(i.to_nat()),
+        ): Seen(c, i) {
+            have h := r.seen(i.to_nat(), fits, bound, nonzero);
+            rw(BitVec::of_nat_to_nat(i)) in h;
+            h
+        }
+    }
+}

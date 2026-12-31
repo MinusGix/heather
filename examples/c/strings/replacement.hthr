@@ -1,0 +1,43 @@
+// Safe is both necessary and sufficient on every source-defined
+// input. No capacity-sized buffer or disjointness premise is added.
+export import self::necessary;
+import std::core::option;
+import std::core::result;
+import std::tactic::ground;
+
+namespace C::Store::StringCopy::Call(c: Call) {
+    fn Observed(y: Source::Strings::Input, word: u64, out: Cells, keep: Bool) → Sort {
+        ∃ value: u64, ∃ mem: Cells, c.From(y, Ok((value, mem)))
+            ∧ Same(out, mem)
+            ∧ (keep = true → word = value)
+    }
+
+    fn Rule(x, y: Source::Strings::Input) → Sort {
+        (word: u64) → (out: Cells) → c.From(x, Ok((word, out)))
+            → (keep: Bool) → (c.Observed(y, word, out, keep) ↔ c.Safe(keep))
+    }
+
+    theorem replacement(
+        x, y: Source::Strings::Input, err: u64,
+        neg: err.sign_bit() = true,
+        original: x.read() = Some(Source::Strings::program(err)),
+        edited: y.read() = Some(Source::Strings::edit(err)),
+    ): c.Rule(x, y) {
+        λ word out source keep => {
+            have ⟨why, mem, trace, eq⟩ := c.returns(x, err, original, word, out).mp(source);
+            have values: word = why.value(err) ∧ out = mem := by ground(eq);
+            rw(values.left, values.right);
+            have rule := trace.replacement(keep, err, neg);
+            ⟨
+                λ ok => {
+                    have ⟨value, other, ran, same, observed⟩ := ok;
+                    rule.mp(⟨value, other, c.edited_source(y, err, edited, _).mp(ran), same, observed⟩)
+                },
+                λ safe => {
+                    have ⟨value, other, ran, same, observed⟩ := rule.mpr(safe);
+                    ⟨value, other, c.edited_source(y, err, edited, _).mpr(ran), same, observed⟩
+                },
+            ⟩
+        }
+    }
+}

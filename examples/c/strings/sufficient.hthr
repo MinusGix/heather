@@ -1,0 +1,87 @@
+// Recover a successful scan directly from the original trace and
+// the incoming memory. The original may stop far short of capacity.
+export import self::full;
+import std::core::option;
+import std::core::result;
+
+namespace C::Store::StringCopy {
+    namespace Ranges({ c: Call }, { n: ℕ }, r: Ranges(c, n)) {
+        theorem hit(
+            i: u64,
+            prev: Seen(c, i), low: i < c.n, read: c.Read(i, c.before) = Ok(0), size: n = i.to_nat() + 1,
+        ): Scan(c, Stop::at_zero(i), r.image()) {
+            have move := eq_subst_r(λ k => Bulk::Move(c.space, r.d, r.s, k), size, r.room);
+            let next := Ranges::mk(r.d, r.s, r.dst, r.src, move);
+            have eq: r.image() = next.image() := cong_fn(λ k => Bulk::snapshot(c.before, r.d, r.s, k), size);
+            rw(eq);
+            Scan::found(i, prev, low, read, next)
+        }
+    }
+
+    namespace Ranges({ c: Call }, r: Ranges(c, c.n.to_nat())) {
+        theorem finish(
+            { mem, out: Cells },
+            h: Copied(c.before, mem, r.d, r.s, c.n.to_nat()), b: Buffer(c.before, out, r.d, r.s, c.n.to_nat()),
+            nz: c.n ≠ 0,
+            keep: Bool, err: u64,
+            neg: err.sign_bit() = true, full: c.Full(r.d, r.s, keep),
+        ): c.Replaced(err, err, out, keep) {
+            have ⟨repeats, last⟩ := full;
+            have ⟨x, cell, ok⟩ := last;
+            let i := c.n - 1;
+            have low: i < c.n := by omega;
+            have index: i.to_nat() = c.n.to_nat() - 1 := by omega;
+            have prev := r.prefix(i, by omega, by omega, { rw(index); r.prior(h, repeats) });
+            have read := r.read(i, by omega, x, { rw(index); cell });
+            if hit: x = 0 {
+                rw(hit) in read;
+                have trace := r.hit(i, prev, low, read, by omega);
+                have snap := r.image_snapshot({ rw(hit) in cell; cell });
+                ⟨Stop::at_zero(i).value(err), r.image(), trace.runs(err), b.agrees(snap).mpr(repeats),
+                    λ see => Stop::error_at(i, err, neg).mpr(ok(hit, see))⟩
+            } else {
+                have done := Seen::more(i, x, prev, low, read, hit);
+                have end: i + 1 = c.n := by omega;
+                rw(end) in done;
+                have trace := Scan::truncated(done, nz, r);
+                ⟨err, r.cleared(), trace.runs(err), b.agrees(r.cleared_snapshot(by omega)).mpr(repeats),
+                    λ _ => Refl()⟩
+            }
+        }
+    }
+
+    theorem Call::early(
+        c: Call, i: u64, mem, out: Cells,
+        prefix: Prefix(c, i, mem),
+        low: i < c.n,
+        read: c.Read(i, mem) = Ok(0),
+        wrote: c.Write(i, mem, 0) = Ok(out),
+        keep: Bool, err: u64,
+    ): c.Safe(keep) ∧ c.Replaced(err, Stop::at_zero(i).value(err), out, keep) {
+        let r := c.touched(i, mem, out, 0, read, wrote);
+        have copied := prefix.copied(r.d, r.s, r.dst, r.src);
+        have last := copied.here.symm.trans(c.read_at(r.s, r.src, i, mem, 0, read));
+        have early := copied.early(last);
+        rw(identity(r.d, r.s, i.to_nat(), early)) in last;
+        have safe: c.Safe(keep) := {
+            rw(Safe, r.dst, r.src);
+            match early {
+                Inl(zero) => Inl(zero),
+                Inr(short) => Inr(Inr(Inl(⟨i.to_nat(), short, last⟩))),
+            }
+        };
+        have prior: (j: ℕ) → j < i.to_nat() → gap(r.d, r.s) = 0 ∨ j < gap(r.d, r.s) :=
+            λ j before => match early {
+                Inl(zero) => Inl(zero),
+                Inr(short) => Inr(by omega),
+            };
+        have seen := r.prefix(i, by omega, by omega, λ j lt => copied.initial(j, lt, prior(j, lt)));
+        have scan := Scan::found(i, seen, low, r.read(i, by omega, 0, last), r);
+        have eq: i.to_nat() + 1 - 1 = i.to_nat() := by omega;
+        have snap := r.image_snapshot({ rw(eq); last });
+        have trace := Trace::found(i, mem, out, prefix, low, read, wrote);
+        have b := trace.result(r.d, r.s, r.dst, r.src).buffer;
+        have same := b.agrees(snap).mpr(λ j lt => { rw(identity(r.d, r.s, j, prior(j, by omega))) });
+        ⟨safe, ⟨Stop::at_zero(i).value(err), r.image(), scan.runs(err), same, λ _ => Refl()⟩⟩
+    }
+}
