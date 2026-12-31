@@ -1395,12 +1395,15 @@ python3 examples/c/strings.py "$LIBUV" --linux target/uv-linux \
 ```
 
 In `receipt.json`, follow a provider's `returns`, `replacement`,
-`member` and `routes` to the proofs in `strings.hthr`. The first
+`equivalent`, `member` and `routes` to the proofs in `strings.hthr`. The first
 two start with the [reader](strings/read.hthr) and the expanded
 source. [The exact rule](strings/replacement.hthr) says when a scan
 followed by `memmove` has the same effect. Use `keep = false` for
 a caller that discards the signed return. [The small examples](strings/witnesses.hthr)
 exhibit a changed return and a new failed read.
+For a read-only source or disjoint buffers, `equivalent` also gives
+the converse on successful calls. With a known first zero,
+[the size proof](strings/extent.hthr) gives the exact destination extent.
 
 The [object proof](strings/member.hthr) covers the complete original
 function. [The linked proof](strings/machine.hthr) starts before each

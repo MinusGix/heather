@@ -57,6 +57,15 @@ fact that an earlier zero in the edit would be visible in a nonzero
 position of the original buffer. If the zero falls in the last slot,
 the memory agrees and only the return can still distinguish the two.
 
+For [stable reads](../../examples/c/strings/stable.hthr) Heather also
+proves the converse about definedness. A successful scan can be
+replayed as the original loop. The [two-way theorem](../../examples/c/strings/equivalent.hthr)
+applies to disjoint ranges and to a read-only source. If the first
+zero is at `k`, both versions [succeed exactly when](../../examples/c/strings/extent.hthr)
+the destination can hold `min(n, k + 1)` bytes, with no destination
+required at zero. The proof supplies an unchanged frame and the copied
+prefix followed by zero on every nonempty success.
+
 ## What Heather checked
 
 The [reader](../../examples/c/strings/read.hthr) consumes the complete
@@ -127,10 +136,11 @@ overlap, 5,937 preserve both observations. In each paired comparison
 Discarding the return leaves 2,462 distinctions. In all, 1,204,576
 calls give 602,288 comparisons and 24,048 differences.
 
-The generated proof checked 22,375 declarations and replayed 30,155
+The generated proof checked 22,390 declarations and replayed 30,170
 arena entries with zero axioms. Both kernels also replayed the
 1,042-entry dependency closure of the general rule, termination
-proofs, comparison, postcondition and two overlap witnesses. On each
+proofs, comparison, postcondition and two overlap witnesses. A separate
+1,156-entry closure includes the two-way and exact size proofs. On each
 platform the controls rejected fourteen input changes and four
 alterations to linked code or its addresses.
 

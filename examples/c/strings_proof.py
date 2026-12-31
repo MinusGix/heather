@@ -76,7 +76,7 @@ def confirm(report):
 
 def proposal(rows):
     functions = [row["function"] for row in rows]
-    text = ["import examples::c::strings::machine;\nimport examples::c::strings::replacement;\n"
+    text = ["import examples::c::strings::machine;\nimport examples::c::strings::equivalent;\n"
             "import std::core::result;\n" + lift_code.imports(functions)]
     for i, row in enumerate(rows):
         text.append(f"namespace C::Source::Strings::Build{i} {{")
@@ -91,6 +91,10 @@ def proposal(rows):
 
     theorem replacement(c: Store::StringCopy::Call): c.Rule(input, Edited::input) {{
         c.replacement(input, Edited::input, err, Refl(), parsed, Edited::parsed)
+    }}
+
+    theorem equivalent(c: Store::StringCopy::Call, stable: c.Stable()): c.Equivalent(input, Edited::input) {{
+        c.equivalent(input, Edited::input, err, Refl(), parsed, Edited::parsed, stable)
     }}
 }}""")
         text.append(lift_code.unit(f"Strings{i}", object_data(row), [row["function"]]))
@@ -118,6 +122,7 @@ def prove(out, rows):
     for i, row in enumerate(rows):
         row["returns"] = f"C::Source::Strings::Build{i}::returns"
         row["replacement"] = f"C::Source::Strings::Build{i}::replacement"
+        row["equivalent"] = f"C::Source::Strings::Build{i}::equivalent"
         row["program"] = f"C::Object::Lift::Strings{i}::{lift_code.symbol(row['function'])}::program"
         row["member"] = f"C::Object::Lift::{strings_links.name(i, row)}::member"
     pairs = [f"C::Source::Strings::pair_{a}_{b}" for a, b in combinations(range(len(rows)), 2)]
