@@ -1,0 +1,25 @@
+// A store to a live byte preserves the representation of every other
+// initialized cell. The old destination byte need not have been initialized.
+export import self::layout;
+import std::core::option;
+
+namespace C::Object::Transfer::Layout({ space: Store::Space }, layout: Layout(space)) {
+    theorem put(
+        { mem: Store::Cells }, { m: Bytewise }, p: Store::Address, x: u8,
+        live: Live(space, p),
+        old: layout.Represents(mem, m),
+    ): layout.Represents(Store::put(mem, p, x), m.write(1, layout.at(p), x)) {
+        λ a has y at => if here: a = p {
+            rw(here) in at;
+            have same := Option::some_inj(Store::put_here(mem, p, x).symm.trans(at));
+            rw(here);
+            Bytewise::write_here(m, layout.at(p), x).trans(same)
+        } else {
+            have other: layout.at(a) = layout.at(p) → Empty :=
+                λ same => here(layout.distinct(a, p, has, live, same));
+            Bytewise::write_there(m, layout.at(p), x, layout.at(a), other).trans(
+                old(a, has, y, Store::put_elsewhere(mem, p, x, a, here).symm.trans(at))
+            )
+        }
+    }
+}

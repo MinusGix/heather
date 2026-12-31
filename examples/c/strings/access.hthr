@@ -1,0 +1,83 @@
+// Derive the live byte and its machine address from a successful C
+// access. Do not assume that a size_t bound names two entire arrays.
+export import self::truncate;
+export import examples::c::transfer::write;
+import std::core::option;
+import std::core::result;
+import std::tactic::ground;
+
+theorem C::Object::Strings::word(i: u64): bv(i.to_nat(), 64) = i { BitVec::of_nat_to_nat(i) }
+
+namespace C::Object::Transfer::Layout({ space: Store::Space }, layout: Layout(space)) {
+    fn address(p: Store::Pointer, addr: Linear) → Sort {
+        match p {
+            None => addr = 0,
+            Some(b) => layout.at(b) = addr,
+        }
+    }
+
+    theorem access(
+        p: Store::Pointer, arg: ℕ, i: u64, write: Bool, addr: Linear,
+        loc: layout.address(p, addr),
+        a: Store::Address,
+        ok: Store::access(space, p, arg, i.to_nat(), write) = Ok(a),
+    ): Live(space, a) ∧ layout.at(a) = addr + i {
+        match p {
+            None => by ground(ok),
+            Some(b) => {
+                rw(Store::access) in ok;
+                match alive: space(b.fst) {
+                    None => by ground(alive, ok),
+                    Some(block) => if low: b.snd + i.to_nat() < block.size.to_nat() {
+                        have equal: a = Store::offset(b, i.to_nat()) := by ground(alive, ok, low);
+                        have base: layout.at(b) = addr := loc;
+                        have at := layout.index(b, i.to_nat());
+                        rw(base, Strings::word(i)) in at;
+                        rw(equal);
+                        ⟨⟨block, alive, low⟩, at⟩
+                    } else {
+                        by ground(alive, ok, low)
+                    },
+                }
+            },
+        }
+    }
+
+    theorem read(
+        p: Store::Pointer, arg: ℕ, i: u64, x: u8, addr: Linear,
+        loc: layout.address(p, addr),
+        mem: Store::Cells, m: Bytewise,
+        rep: layout.Represents(mem, m),
+        ok: Store::load(space, mem, p, arg, i.to_nat()) = Ok(x),
+    ): m(addr + i) = x {
+        rw(Store::load) in ok;
+        match at: Store::access(space, p, arg, i.to_nat(), false) {
+            Err(e) => by ground(ok, at),
+            Ok(a) => {
+                have ⟨live, pos⟩ := layout.access(p, arg, i, false, addr, loc, a, at);
+                have byte: mem(a) = Some(x) := by ground(ok, at);
+                rw(-pos);
+                rep(a, live, x, byte)
+            },
+        }
+    }
+
+    theorem write(
+        p: Store::Pointer, arg: ℕ, i: u64, x: u8, addr: Linear,
+        loc: layout.address(p, addr),
+        mem, out: Store::Cells, m: Bytewise,
+        rep: layout.Represents(mem, m),
+        ok: Store::store(space, mem, p, arg, i.to_nat(), x) = Ok(out),
+    ): layout.Represents(out, m.write(1, addr + i, x)) {
+        rw(Store::store) in ok;
+        match at: Store::access(space, p, arg, i.to_nat(), true) {
+            Err(e) => by ground(ok, at),
+            Ok(a) => {
+                have ⟨live, pos⟩ := layout.access(p, arg, i, true, addr, loc, a, at);
+                have equal: out = Store::put(mem, a, x) := by ground(ok, at);
+                rw(-pos, equal);
+                layout.put(a, x, live, rep)
+            },
+        }
+    }
+}
