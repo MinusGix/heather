@@ -1667,6 +1667,8 @@ def main():
                 gcc_contracts(tmp, opt.zlib)
             compare_imports(tmp, opt)
         memory_controls(tmp)
+        import tactic_checks
+        tactic_checks.exercise(tmp)
         controls(tmp, opt.cerberus)
         if opt.cerberus:
             owners_in_cerberus()

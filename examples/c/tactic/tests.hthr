@@ -1,0 +1,35 @@
+import self::frame;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+
+namespace C::Tactic::Test {
+    theorem fields(x: Linear): Range::mk(x + bv(8, 64), 8).Apart(Range::mk(x + bv(16, 64), 4)) { by c_apart }
+
+    theorem nested(x: Linear): Range::mk(x + bv(176, 64) + bv(8, 64), 8).Apart(Range::mk(x + bv(24, 64), 8)) {
+        by c_apart
+    }
+
+    theorem below(x: Linear): Range::mk(x - bv(8, 64), 8).Apart(Range::mk(x, 8)) { by c_apart }
+
+    theorem preserved(m: Bytewise, x: Linear, q: u32, a: u64):
+        m.write(4, x + bv(16, 64), q).write(8, x + bv(32, 64), a).Agree(m, Range::mk(x + bv(8, 64), 8))
+    {
+        by c_frame
+    }
+
+    theorem recovered(m: Bytewise, x: Linear, q: u32, a: u64):
+        m.write(8, x + bv(8, 64), a).write(4, x + bv(16, 64), q).write(8, x + bv(32, 64), x).word(64, 8, x + bv(8, 64)) = a
+    {
+        by c_load
+    }
+
+    theorem overwritten(m: Bytewise, x: Linear, q: u32, a: u64): m.write(8, x, a).write(4, x, q).word(32, 4, x) = q {
+        by c_load
+    }
+
+    theorem queue(m: Bytewise, x, y: Linear, a: u64, inst known: Apart(y, 8, x + bv(8, 64), 8)):
+        m.write(8, x + bv(8, 64), a).write(8, y, x).write(8, x + bv(32, 64), x).word(64, 8, x + bv(8, 64)) = a
+    {
+        by c_load
+    }
+}

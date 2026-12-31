@@ -1,0 +1,75 @@
+// Normalize read-after-write goals by walking stores in reverse.
+// A newer overlapping store must stop the search.
+export import self::address;
+import std::core::bool;
+import std::tactic::say;
+import std::text::string;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+
+namespace C::Tactic {
+    class Frame(before, after: Bytewise, at: Linear, n: ℕ) {
+        safe: Bool,
+        proof: safe = true → after.Agree(before, Range::mk(at, n)),
+    }
+
+    inst fn same({ m: Bytewise }, { at: Linear }, { n: ℕ }) → Frame(m, m, at, n) {
+        Frame::mk(true, λ _ _ _ => Refl())
+    }
+
+    inst fn written(
+        { m, old: Bytewise },
+        { at, p: Linear },
+        { n, k, w: ℕ },
+        { x: Bits(w) },
+        inst d: Check(p, k, at, n),
+        inst f: Frame(m, old, at, n),
+    ) → Frame(m, old.write(k, p, x), at, n) {
+        Frame::mk(d.safe && f.safe, λ ok a has => {
+            have ⟨away, earlier⟩ := Bool::and_true_split(ok);
+            Bytewise::write_elsewhere(old, k, p, x, _, d.proof(away), a, has).trans(f.proof(earlier, a, has))
+        })
+    }
+
+    class Last(m: Bytewise, at: Linear, n, w: ℕ, x: Bits(w)) {
+        safe: Bool,
+        proof: safe = true → m.word(w, n, at) = x,
+    }
+
+    inst fn later(
+        { m: Bytewise },
+        { at, p: Linear },
+        { n, k, w, b: ℕ },
+        { x: Bits(w) },
+        { y: Bits(b) },
+        inst d: Check(p, k, at, n),
+        inst f: Last(m, at, n, w, x),
+    ) → Last(m.write(k, p, y), at, n, w, x) {
+        Last::mk(d.safe && f.safe, λ ok => {
+            have ⟨away, earlier⟩ := Bool::and_true_split(ok);
+            have frame := Bytewise::write_elsewhere(m, k, p, y, _, d.proof(away));
+            Bytewise::same_word(_, _, w, n, at, frame).trans(f.proof(earlier))
+        })
+    }
+
+    inst fn last({ m: Bytewise }, { at: Linear }, { n, w: ℕ }, { x: Bits(w) }) → Last(m.write(n, at, x), at, n, w, x) {
+        Last::mk((w == 8 * n) && Nat::le_bool(n, 2^64), λ ok => {
+            have ⟨wide, short⟩ := Bool::and_true_split(ok);
+            Bytewise::word_written(m, w, n, at, x, same_sound(wide), le_of_leb(short))
+        })
+    }
+}
+
+theorem c_frame(
+    { m, after: Bytewise }, { at: Linear }, { n: ℕ }, inst f: C::Tactic::Frame(m, after, at, n),
+    ok: OrSay(f.safe = true, ("a store may modify the ", (n, " bytes to preserve"))) := by compute,
+): after.Agree(m, Range::mk(at, n)) {
+    f.proof(ok)
+}
+
+theorem c_load(
+    { m: Bytewise }, { at: Linear }, { n, w: ℕ }, { x: Bits(w) }, inst f: C::Tactic::Last(m, at, n, w, x),
+    ok: OrSay(f.safe = true, ("need a full-width write with no later overlap at ", at)) := by compute,
+): m.word(w, n, at) = x {
+    f.proof(ok)
+}
