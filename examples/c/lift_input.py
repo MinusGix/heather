@@ -166,6 +166,11 @@ def profile(text, requested):
         features.add("cmov")
     if "%xmm" in text:
         features.update(("sse", "sse2"))
+    # These feature-gated instructions have no explicit XMM operand.
+    if text in ("mfence", "lfence"):
+        features.add("sse2")
+    if text == "sfence":
+        features.add("sse")
     for op, feature in [("popcnt", "popcnt"), ("lzcnt", "lzcnt"), ("tzcnt", "bmi1")]:
         if text.startswith(op):
             features.add(feature)
