@@ -4,7 +4,7 @@ status: open
 labels: [native, x86, linking, analysis, lost-in-cutover]
 area: heather-in-heather
 created: 2026-11-11
-updated: 2026-12-30
+updated: 2026-12-31
 milestone: [hih-foreign-code]
 ---
 
@@ -56,6 +56,16 @@ The text before the move to K1: `git show legacy-final-2026-12:issues/foreign-bi
 
 ## Log
 
+- 2026-12-31: [Decode a symbol or inventory the file](../examples/c/README.md#decode-an-existing-function)
+  uses the K1 decoder on ELF and COFF. The `Program` proof is available
+  to a caller, with explicit CPU features. A scan of `timer.c.obj` from
+  the Windows Clang build checked six of ten names, including 268
+  instructions in the interval for `uv_timer_stop`. All 57 direct
+  relative targets there land on instructions. Four other functions
+  need relocations. [The IPv6 proof](../docs/surveys/c-libuv-shift.md)
+  uses an interval in a local symbol and goes through execution on
+  both ABIs. See [[x86-closed-decoder-consumer]] for the cost of using
+  the decoder term in a path proof.
 - 2026-12-30: [Automatic frame checks](../docs/surveys/c-frames.md) now cover 182 of
   2,120 global text definitions in six CMake builds, including 20 stores.
   [The byte search](../examples/c/README.md#check-an-object-you-already-have)

@@ -232,7 +232,7 @@ Wine with MinGW headers and runtime, without a native Microsoft C
 compiler. Neither a matching output nor having the same number of
 changes tells us which instructions ran in an individual call.
 
-Each target replayed 25,624 entries with zero axioms, unfinished
+Each target replayed 25,631 entries with zero axioms, unfinished
 entries or dependent entries in the arena. The controls change eight
 C inputs, 16 object bytes or symbol claims, and four linked intervals
 per platform. These include a relocation starting one byte before the

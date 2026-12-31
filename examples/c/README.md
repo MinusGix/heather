@@ -29,6 +29,7 @@ For actual library builds, see [zlib](#compare-a-real-library),
 [proving a return expression directly from C and machine code](#compare-32-bit-expressions),
 [changing a C contract without changing the executable](../../docs/surveys/c-identical-objects.md),
 [checking the same text in CompCert and Cerberus](../../docs/surveys/c-libuv-clight.md),
+[decoding your own object](#decode-an-existing-function),
 [replacing the wrapper first](#replace-the-wrapper-first),
 [two inlined SQLite calls](#check-two-inlined-calls-in-sqlite),
 [the libuv inventory](#repeat-the-libuv-experiment),
@@ -452,6 +453,70 @@ and ABI, one at a time. Each has to fail in the intended declaration.
 An additional control puts two searches with identical instructions
 in one object. The certificate has to reject the other symbol's
 address and a relocation that overlaps the requested bytes.
+
+### Decode an existing function
+
+When you have only an object, or the source reader stops, try
+[`lift.py`](lift.py). It accepts a list of names or `--all`. For example,
+with GNU binutils, a release build of Heather and a new output directory,
+run
+
+```sh
+gcc -std=c17 -Os -c bench/programs/find_in_lanes/find_in_lanes.c -o target/lanes.o
+python3 examples/c/lift.py target/lanes.o find_in_lanes --out target/decoded --controls
+```
+
+Open `receipt.json` and look for `decoded`. Follow `entry` to the
+namespace in `lifted.hthr`. For each success you get
+
+* `checked`, a [proof](object/lift.hthr) of the symbol, file offset,
+  bytes, relocation check and instruction list. GNU `objdump` suggests
+  the partition. Heather decodes the actual bytes for the modeled
+  Intel and AMD processors with the listed features.
+* `program`, a `Program` ready to use in an execution proof, given
+  sound rights, the CPU features and the bytes at a load address.
+* `destinations` and `branches`, the [direct targets](object/targets.hthr)
+  and whether **all** are instruction starts in this interval. Offsets
+  are relative to its beginning, modulo 2⁶⁴. A jump to a different
+  function can make this false in valid code. This checks `Instr::flow`'s
+  64-bit relative jumps, conditional jumps and calls. It says nothing
+  about fallthrough, indirect transfers, returns or reachability.
+
+For ELF64 the default is the exact symbol. For ordinary AMD64 COFF
+the next primary symbol in the section or the section end bounds the
+interval, which may include alignment bytes. For clang-cl `/Gy` the
+reader also handles a [whole NODUPLICATES contribution](object/packaged.hthr).
+For an ordinary object you can give one name with `--offset` and
+`--length` in bytes. Use this to check part of a larger function.
+For example, after [the Linux libuv build](#repeat-the-libuv-experiment)
+and [shift experiment](#replace-an-overlapping-byte-shift), the GCC
+14 build here accepted the following interval.
+
+```sh
+python3 examples/c/lift.py target/uv-linux/gcc/CMakeFiles/uv_a.dir/src/inet.c.o \
+  inet_pton6 --offset 0x190 --length 23 --linked target/ipv6-linux/gcc_gcc_loop \
+  --out target/ipv6-code
+```
+
+You can add `--linked PATH` for an unstripped ELF or PE executable.
+`same` checks equality to the measured bytes and `loaded` uses those
+bytes. This relies on the executable's symbol and section map from
+binutils. A relocation that can affect the selected instructions, a
+different linked byte or an unsupported relocation kind stops this
+route. For a relocation inside a larger region see [the linked shift](../../docs/surveys/c-libuv-shift.md).
+Use `--feature NAME` to propose additional CPU requirements from
+[`Feature`](../../lib/x86/Config/Feature.hthr). The features recorded
+need not be minimal.
+
+`--all` tries the distinct `T` and `t` names from `nm` other than
+those starting with `.` or `$`. If a batch fails to elaborate, it
+splits the batch. Success requires a checked proof and a full arena
+replay. A partial inventory exits successfully only with `--all`.
+Check `status` and the individual reasons in `symbols`. An interrupted
+run stays `unchecked`. `--controls` tests changes to the first decoded
+function, including a wrong instruction, symbol and target. No command
+here executes the object. These theorems leave the behavior open.
+For a proof of what the loop returns, continue below.
 
 ### Check an object you already have
 
