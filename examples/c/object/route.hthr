@@ -24,12 +24,16 @@ namespace C::Object::Reloc {
         fn resume(bias: Linear, next: ℕ) → Linear { bias + bv(r.part.fragment.pc + next, 64) }
     }
 
+    fn near_call(line: AsmLine, next, delta: ℕ) → Bool {
+        match line.instr.flow() {
+            call(d) => (5 <= next) && (line.size() == 5) && (Path::target(next, d) == delta),
+            _ => false,
+        }
+    }
+
     fn last_call(code: Code, next, delta: ℕ) → Bool {
         match code.from(next - 5) {
-            [line] => match line.instr.flow() {
-                call(d) => (5 <= next) && (line.size() == 5) && (Path::target(next, d) == delta),
-                _ => false,
-            },
+            [line] => near_call(line, next, delta),
             _ => false,
         }
     }

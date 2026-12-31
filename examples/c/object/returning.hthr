@@ -1,0 +1,133 @@
+// Identify a relative call *inside* a linked program. The successor
+// and the displacement are measured from the start of the fragment.
+// Rebase the whole link, including external entries, by one bias.
+export import self::route;
+import examples::c::tactic::frame;
+import std::data::bitvec::ring;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Reloc {
+    struct Edge {
+        next: ℕ,
+        delta: ℕ,
+        dest: ℕ,
+        symbol: ℕ,
+        index: ℕ,
+    }
+
+    namespace Edge(e: Edge) {
+        fn relative(base: Linear) → Linear { base + bv(e.delta, 64) }
+
+        fn resume(base: Linear) → Linear { base + bv(e.next, 64) }
+
+        fn target(bias: Linear) → Linear { bias + bv(e.dest, 64) }
+    }
+
+    fn instruction(p: Piece, e: Edge) → Bool {
+        match p.code.from(e.next - 5) {
+            [line, .._] => near_call(line, e.next, e.delta),
+            _ => false,
+        }
+    }
+
+    struct Named(b: Body, p: Piece, e: Edge, name: List<Byte>) {
+        inside: Nat::le_bool(e.next, p.fragment.raw.len()) = true,
+        opcode: instruction(p, e) = true,
+        call: Call(b, name, p.offset + (e.next - 5), e.dest, e.symbol, e.index),
+        lands: bv(p.fragment.pc + e.delta, 64) = bv(e.dest, 64),
+    }
+
+    theorem Named::address(
+        { b: Body }, { p: Piece }, { e: Edge }, { name: List<Byte> },
+        g: Named(b, p, e, name),
+        { base: Linear }, bias: Linear,
+        here: base = p.fragment.at(bias),
+    ): e.relative(base) = e.target(bias) {
+        rw(Edge::relative, here, Fragment::at, Linear::plus_plus, g.lands);
+        Refl()
+    }
+}
+
+namespace C::Object::Returning {
+    fn down(sp: Linear) → Linear { sp + bv(8, 64).neg() }
+
+    struct At(own: Rights, e: Reloc::Edge, base, sp: Linear) {
+        slot: own.Writes(Range::mk(down(sp), 8)),
+        destination: e.relative(base).to_nat() < 2 ^ 47,
+        back: e.resume(base).to_nat() < 2 ^ 47,
+    }
+
+    struct Enter(e: Reloc::Edge, base, sp: Linear, m: Bytewise, v: View) {
+        pc: v.rip = e.relative(base),
+        stack: v.gpr.rsp = down(sp),
+        bytes: v.mem = m.write(8, down(sp), e.resume(base)),
+        up: v.flags.df = false,
+    }
+
+    struct Reply(post: View → View → Sort, v, w: View) {
+        back: HasReturned(v, w),
+        outcome: post(v, w),
+    }
+
+    struct Resume(e: Reloc::Edge, base, sp: Linear, v, w: View) {
+        pc: w.rip = e.resume(base),
+        stack: w.gpr.rsp = sp,
+        saved: w.saved() = v.saved(),
+        kept: w.kept = v.kept,
+        up: w.flags.df = false,
+    }
+
+    namespace Enter({ e: Reloc::Edge }, { base, sp: Linear }, { m: Bytewise }, { v: View }, h: Enter(e, base, sp, m, v)) {
+        theorem address: v.returnTo() = e.resume(base) { rw(View::returnTo, h.stack, h.bytes); by c_load }
+
+        theorem called({ own: Rights }, room: At(own, e, base, sp)): Called(own, v) {
+            Called::mk({ rw(View::top, h.stack); λ a hit => Inr(room.slot(a, hit)) }, { rw(h.address); room.back }, h.up)
+        }
+
+        theorem resume({ w: View }, ret: HasReturned(v, w)): Resume(e, base, sp, v, w) {
+            have unwind: down(sp) + bv(8, 64) = sp := {
+                rw(down, BitVec::add_assoc, BitVec::neg_add, BitVec::add_zero);
+                Refl()
+            };
+            Resume::mk(ret.rip.trans(h.address), { rw(ret.rsp, h.stack); unwind }, ret.saved, ret.kept, ret.up)
+        }
+    }
+
+    // A contract is about executions at a particular linked address.
+    // A proof supplies it. No effect is ascribed to an unknown callee.
+    fn Implements(own: Rights, target: Linear, requires: View → Sort, post: View → View → Sort) → Sort(1) {
+        (v: View) → v.rip = target
+            → Called(own, v)
+            → requires(v)
+            → Eventually(own, Reply(post, v), v)
+    }
+
+    struct After(e: Reloc::Edge, base, sp: Linear, post: View → View → Sort, v, w: View) {
+        resumed: Resume(e, base, sp, v, w),
+        result: post(v, w),
+    }
+
+    theorem Enter::invoke(
+        { e: Reloc::Edge }, { base, sp: Linear }, { m: Bytewise }, { v: View },
+        h: Enter(e, base, sp, m, v),
+        { b: Reloc::Body }, { p: Reloc::Piece }, { name: List<Byte> },
+        edge: Reloc::Named(b, p, e, name),
+        { own: Rights }, { bias: Linear },
+        here: base = p.fragment.at(bias),
+        room: At(own, e, base, sp),
+        { requires: View → Sort }, { post: View → View → Sort },
+        run: Implements(own, e.target(bias), requires, post),
+        ready: requires(v),
+    ): Eventually(own, After(e, base, sp, post, v), v) {
+        have pc := h.pc.trans(edge.address(bias, here));
+        Eventually::weaken(own := own, P := Reply(post, v), Q := After(e, base, sp, post, v), v := v,
+            run(v, pc, h.called(room), ready), λ w r => After::mk(h.resume(r.back), r.outcome))
+    }
+}
