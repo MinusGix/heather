@@ -190,6 +190,10 @@ impl Levels {
     pub fn mark(&self) -> Mark {
         (self.exprs.len(), self.slots.len(), self.trail.len(), self.pending.len(), self.lists.len())
     }
+    /// Whether any level slot created before `slots_before` was assigned since `trail_before`.
+    pub fn touched_before(&self, slots_before: usize, trail_before: usize) -> bool {
+        self.trail[trail_before..].iter().any(|&m| (m as usize) < slots_before)
+    }
     pub fn rollback(&mut self, (n, s, t, q, lists): Mark) {
         for xs in self.lists.drain(lists..) {
             self.list_ids.remove(&xs);

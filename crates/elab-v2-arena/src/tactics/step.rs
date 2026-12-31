@@ -21,7 +21,7 @@
 use super::*;
 use crate::ensure;
 use crate::solve::Node as S;
-use heather_k1::hash::HashMap;
+use heather_k1::hash::{HashMap, HashSet};
 
 const SETOID: &str = "std::core::relation::setoid";
 const LOGIC: &str = "std::core::logic";
@@ -143,6 +143,8 @@ struct Walk {
     given: Option<Local>,
     /// Which terms contain the old value, for those that were there before.
     parts: HashMap<(Local, usize), bool>,
+    /// Which terms contain a call of `open.call` under an inner binder, for those that were there before.
+    under_binder: HashMap<(Local, usize), bool>,
     old_terms: usize,
     /// The rules used so far that `direct` can apply.
     ready: Vec<Ready>,
@@ -207,20 +209,35 @@ impl crate::Arena {
     }
 
     pub(in super::super) fn has_part(&mut self, part: Local, x: Local) -> Result<bool> {
-        let found = self.abstracted(x, part)?;
-        self.depends_on(found, 0, 0)
+        let mut shifted = vec![part];
+        self.has_part_at(&mut shifted, x, 0, &mut HashSet::default())
+    }
+
+    fn has_part_at(&mut self, shifted: &mut Vec<Local>, x: Local, depth: u32, seen: &mut HashSet<(Local, u32)>) -> Result<bool> {
+        if !seen.insert((x, depth)) { return Ok(false) }
+        self.tick(depth as usize)?;
+        while shifted.len() <= depth as usize {
+            let next = self.shift(shifted[0], shifted.len() as u32)?;
+            shifted.push(next);
+        }
+        let own = shifted[depth as usize];
+        if self.bound(x) == self.bound(own) && self.alike(x, own)? { return Ok(true) }
+        let mut found = false;
+        self.get(x).map(|y, binds| {
+            if !found && self.has_part_at(shifted, y, depth + binds, seen)? { found = true; }
+            Ok(y)
+        })?;
+        Ok(found)
     }
 
     /// The parts that mention no variable of a binder inside, from the outside in.
     pub(in super::super) fn places(&mut self, x: Local, out: &mut Vec<Local>) -> Result<()> {
         let mut todo = vec![(x, 0)];
-        let mut seen = heather_k1::hash::HashSet::default();
+        let mut seen = HashSet::default();
         while let Some((x, depth)) = todo.pop() {
             self.tick(0)?;
             if !seen.insert((x, depth)) { continue }
-            let mut free = true;
-            for i in 0..depth { free = free && !self.depends_on(x, i, 0)?; }
-            if free {
+            if !self.has_free_below(x, depth)? {
                 let mut own = x;
                 for _ in 0..depth { let v = self.put(S::Zero)?; own = self.sub(own, v)?; }
                 out.push(own);
@@ -467,7 +484,7 @@ impl Elab<'_, '_> {
             self.is_iff(claim)
         };
         Ok(Walk { statements, open: None, changed: false, given_laws: self.given_congruences()?, laws: self.module.congruences()?, equiv, rule, base: self.ctx.len(), given, stuck: None, unproved: None,
-            parts: HashMap::default(), old_terms: self.a.term_count(), ready: vec![] })
+            parts: HashMap::default(), under_binder: HashMap::default(), old_terms: self.a.term_count(), ready: vec![] })
     }
 
     /// The equation of a function with `decreases`, whose body isn't of use.
@@ -822,23 +839,51 @@ impl Elab<'_, '_> {
     }
 
     fn calls_under_a_binder(&mut self, (head, count): (S, usize), goal: Local) -> Result<bool> {
-        let mut todo = vec![(goal, 0)];
-        let mut seen = heather_k1::hash::HashSet::default();
+        self.calls_under_a_binder_at((head, count), goal, 0)
+    }
+
+    fn calls_under_a_binder_at(&mut self, (head, count): (S, usize), goal: Local, start_depth: u32) -> Result<bool> {
+        let mut todo = vec![(goal, start_depth)];
+        let mut seen = HashSet::default();
         while let Some((x, depth)) = todo.pop() {
             self.a.tick(0)?;
             if !seen.insert((x, depth)) { continue }
-            let (own, own_args) = self.a.head_args(x);
-            let same = match (head, own) {
-                (S::Var(i), S::Var(j)) => j == i + depth,
-                (S::Global(i, _), S::Global(j, _)) => i == j,
-                _ => false,
-            };
-            if same && own_args.len() == count {
-                for i in 0..depth { if self.a.depends_on(x, i, 0)? { return Ok(true) } }
+            if depth > 0 {
+                let (own, own_args) = self.a.head_args(x);
+                let same = match (head, own) {
+                    (S::Var(i), S::Var(j)) => j == i + depth,
+                    (S::Global(i, _), S::Global(j, _)) => i == j,
+                    _ => false,
+                };
+                if same && own_args.len() == count && self.a.has_free_below(x, depth)? {
+                    return Ok(true)
+                }
             }
             self.a.get(x).map(|y, binds| { todo.push((y, depth + binds)); Ok(y) })?;
         }
         Ok(false)
+    }
+
+    /// Whether `x` (at binder depth 0 relative to current `ctx`) contains a call
+    /// matching `call` under an inner binder, memoized across non-binding spines.
+    fn has_open_call(&mut self, walk: &mut Walk, call: (S, usize), x: Local) -> Result<bool> {
+        self.a.tick(0)?;
+        let by = self.ctx.len() - walk.base;
+        let lasts = x.index() < walk.old_terms;
+        if lasts && let Some(&found) = walk.under_binder.get(&(x, by)) { return Ok(found) }
+        let mut parts = vec![];
+        self.a.get(x).map(|y, binds| { parts.push((y, binds)); Ok(y) })?;
+        let mut found = false;
+        for (y, binds) in parts {
+            let hit = if binds == 0 {
+                self.has_open_call(walk, call, y)?
+            } else {
+                self.calls_under_a_binder_at(call, y, binds)?
+            };
+            if hit { found = true; break }
+        }
+        if lasts { walk.under_binder.insert((x, by), found); }
+        Ok(found)
     }
 
     /// The text of a rule's left side, with `_` for what it takes.
@@ -872,6 +917,114 @@ impl Elab<'_, '_> {
     /// The rule, for the first place in the goal that it fits.
     fn rule_of(&mut self, i: Source, goal: Local, reverse: bool, misses: &mut Misses, d: usize) -> Result<Rule> {
         Ok(self.rule_of_in(i, goal, reverse, misses, false, d)?.expect("non-optional rule_of"))
+    }
+
+    /// Argument positions `j` of `from = Global(id, ls)(args)` where `args[j]` is an
+    /// unconstrained full-scope linear meta occurring nowhere else in `from`, and parameter
+    /// `j` of `id` is non-dependent.
+    fn linear_meta_slots(&mut self, from: Local) -> Result<(Option<u32>, Vec<usize>)> {
+        let (S::Global(id, ls), args) = self.a.head_args(from) else { return Ok((None, vec![])) };
+        let Ok(decl_ty) = self.module.db.borrow().decl_type(id) else { return Ok((Some(id), vec![])) };
+        let mut ty = self.a.import(self.module, decl_ty, ls, 0)?;
+        let mut non_dep = Vec::with_capacity(args.len());
+        for _ in 0..args.len() {
+            ty = self.a.whnf(self.module, ty, 0)?;
+            let S::Pi(_, rest) = self.a.get(ty) else { non_dep.clear(); break };
+            non_dep.push(!self.a.depends_on(rest, 0, 0)?);
+            ty = rest;
+        }
+        if non_dep.len() != args.len() { return Ok((Some(id), vec![])) }
+        let mut slots = Vec::new();
+        for (j, &arg) in args.iter().enumerate() {
+            if !non_dep[j] { continue }
+            let Some(m) = self.a.flex(arg) else { continue };
+            let slot = &self.a.slots[m.index() as usize];
+            if slot.solution.is_some() || slot.watch.is_some() || slot.scope != self.ctx.len() { continue }
+            let (_, m_args) = self.a.head_args(arg);
+            if m_args.len() != self.ctx.len()
+                || !m_args.iter().enumerate().all(|(k, &v)| self.a.get(v) == S::Var((self.ctx.len() - 1 - k) as u32))
+            {
+                continue;
+            }
+            let mut unique = true;
+            for (k, &other) in args.iter().enumerate() {
+                if k != j && self.a.open_holes(other)?.contains(&m) { unique = false; break }
+            }
+            if unique { slots.push(j); }
+        }
+        Ok((Some(id), slots))
+    }
+
+    /// Whether replacing argument `j` of `x = Global(id, ls)(args)` with an arbitrary
+    /// rigid variable yields a WHNF where that variable only appears in non-reducible positions.
+    fn is_parametric_slot(&mut self, x: Local, j: usize) -> Result<bool> {
+        let (S::Global(id, ls), args) = self.a.head_args(x) else { return Ok(false) };
+        let mark = self.a.mark();
+        let res = (|| -> Result<bool> {
+            let mut shifted = Vec::with_capacity(args.len());
+            for (k, &a) in args.iter().enumerate() {
+                shifted.push(if k == j { self.a.put(S::Var(0))? } else { self.a.shift(a, 1)? });
+            }
+            let head = self.a.put(S::Global(id, ls))?;
+            let probe = self.a.apply(head, &shifted)?;
+            let w = self.a.whnf(self.module, probe, 0)?;
+            self.inert_var(w, 0, &mut HashSet::default())
+        })();
+        self.a.rollback(mark);
+        res
+    }
+
+    fn inert_var(&mut self, x: Local, depth: u32, seen: &mut HashSet<(Local, u32)>) -> Result<bool> {
+        if !self.a.depends_on(x, depth, 0)? { return Ok(true) }
+        if !seen.insert((x, depth)) { return Ok(true) }
+        self.a.tick(0)?;
+        match self.a.get(x) {
+            S::Var(_) => Ok(true),
+            S::Pi(a, b) | S::Lam(a, b) | S::Sigma(a, b) => {
+                Ok(self.inert_var(a, depth, seen)? && self.inert_var(b, depth + 1, seen)?)
+            }
+            S::Id(a, b, c) | S::Pair(a, b, c) | S::SEq(a, b, c) => {
+                Ok(self.inert_var(a, depth, seen)? && self.inert_var(b, depth, seen)? && self.inert_var(c, depth, seen)?)
+            }
+            S::Refl(a, b) | S::SRefl(a, b) | S::MkSquash(a, b) => {
+                Ok(self.inert_var(a, depth, seen)? && self.inert_var(b, depth, seen)?)
+            }
+            S::Squash(a) | S::Succ(a) => self.inert_var(a, depth, seen),
+            S::ElimNat(m, z, s, n) => {
+                if self.a.depends_on(n, depth, 0)? { return Ok(false) }
+                Ok(self.inert_var(m, depth, seen)? && self.inert_var(z, depth, seen)? && self.inert_var(s, depth, seen)?)
+            }
+            S::J(m, r, p) => {
+                if self.a.depends_on(p, depth, 0)? { return Ok(false) }
+                Ok(self.inert_var(m, depth, seen)? && self.inert_var(r, depth, seen)?)
+            }
+            S::App(..) => {
+                let (head, args) = self.a.head_args(x);
+                match head {
+                    S::Global(id, _) if (self.module.families.contains_key(&id) || self.module.built_by(id).is_some())
+                        && self.module.definitions.get(id as usize).is_none_or(Option::is_none) =>
+                    {
+                        for &a in &args { if !self.inert_var(a, depth, seen)? { return Ok(false) } }
+                        Ok(true)
+                    }
+                    S::Var(i) if i != depth => {
+                        for &a in &args { if !self.inert_var(a, depth, seen)? { return Ok(false) } }
+                        Ok(true)
+                    }
+                    S::Rec(id, _) => {
+                        let Some(major) = crate::solve::Arena::major(self.module, id) else { return Ok(false) };
+                        let Some(&scrut) = args.get(major) else { return Ok(false) };
+                        if self.a.depends_on(scrut, depth, 0)? { return Ok(false) }
+                        for (k, &a) in args.iter().enumerate() {
+                            if k != major && !self.inert_var(a, depth, seen)? { return Ok(false) }
+                        }
+                        Ok(true)
+                    }
+                    _ => Ok(false),
+                }
+            }
+            _ => Ok(false),
+        }
     }
 
     fn rule_of_in(&mut self, i: Source, goal: Local, reverse: bool, misses: &mut Misses, try_if: bool, d: usize) -> Result<Option<Rule>> {
@@ -926,7 +1079,8 @@ impl Elab<'_, '_> {
         if reverse { (from, to) = (to, from); }
         from = self.a.zonk(from)?;
         let mut place = None;
-        if self.a.unsolved(from)? != 0 {
+        let tried_unsolved = self.a.unsolved(from)? != 0;
+        if tried_unsolved {
             let mut places = vec![];
             self.a.places(goal, &mut places)?;
             let arity = self.a.head_args(from).1.len();
@@ -937,12 +1091,72 @@ impl Elab<'_, '_> {
             let (named, others): (Vec<_>, Vec<_>) = places.into_iter().partition(|&x| self.same_relation(x, from));
             let named = self.names_first(from, named)?;
             let own = self.neutral_type(from, 0).ok();
+            let (from_head, linear_slots) = if named.len() > 2 {
+                self.linear_meta_slots(from)?
+            } else { (None, vec![]) };
+            type TemplateKey = (usize, Vec<[u64; 2]>);
+            type BadTemplates = HashMap<TemplateKey, Vec<(Vec<Local>, bool)>>;
+            let mut arg_fps: HashMap<Local, [u64; 2]> = HashMap::default();
+            let mut bad_templates: BadTemplates = HashMap::default();
+            let mut tested_templates: HashSet<TemplateKey> = HashSet::default();
             let others = others.into_iter().map(|x| (x, true));
             for (x, other) in named.into_iter().map(|x| (x, false)).chain(others) {
                 if self.a.open_head(from) { break }
                 if misses.places.contains_key(&x) { continue }
+                if !other && !linear_slots.is_empty() && !bad_templates.is_empty()
+                    && let (S::Global(x_id, _), x_args) = self.a.head_args(x)
+                    && Some(x_id) == from_head && x_args.len() == arity
+                {
+                    let mut pruned = None;
+                    for &j in &linear_slots {
+                        if self.a.unsolved(x_args[j])? != 0 { continue }
+                        let mut fps = Vec::with_capacity(arity - 1);
+                        let mut raw = Vec::with_capacity(arity - 1);
+                        for (k, &a) in x_args.iter().enumerate() {
+                            if k != j {
+                                fps.push(self.a.fingerprint(a, &mut arg_fps, 0)?);
+                                raw.push(a);
+                            }
+                        }
+                        if let Some(entries) = bad_templates.get(&(j, fps)) {
+                            for (stored, differs) in entries {
+                                let mut same = true;
+                                for (&a, &b) in raw.iter().zip(stored) {
+                                    if a != b && !self.a.alike(a, b)? { same = false; break }
+                                }
+                                if same { pruned = Some(*differs); break }
+                            }
+                        }
+                        if pruned.is_some() { break }
+                    }
+                    if let Some(differs) = pruned {
+                        misses.add(x, differs);
+                        continue;
+                    }
+                }
                 let Err(e) = self.fits_place(from, x, own.filter(|_| other), false)? else { place = Some(x); break };
-                misses.add(x, e.message != OPEN_PLACE);
+                let differs = e.message != OPEN_PLACE;
+                misses.add(x, differs);
+                if !other && !linear_slots.is_empty()
+                    && let (S::Global(x_id, _), x_args) = self.a.head_args(x)
+                    && Some(x_id) == from_head && x_args.len() == arity
+                {
+                    for &j in &linear_slots {
+                        if self.a.unsolved(x_args[j])? != 0 { continue }
+                        let mut fps = Vec::with_capacity(arity - 1);
+                        let mut raw = Vec::with_capacity(arity - 1);
+                        for (k, &a) in x_args.iter().enumerate() {
+                            if k != j {
+                                fps.push(self.a.fingerprint(a, &mut arg_fps, 0)?);
+                                raw.push(a);
+                            }
+                        }
+                        let key = (j, fps);
+                        if tested_templates.insert(key.clone()) && self.is_parametric_slot(x, j)? {
+                            bad_templates.entry(key).or_default().push((raw, differs));
+                        }
+                    }
+                }
             }
         }
         from = self.a.zonk(from)?;
@@ -960,6 +1174,8 @@ impl Elab<'_, '_> {
                         if misses.places.get(&x) == Some(&true) { continue }
                         // A hole in the goal can still turn out to be right.
                         let waits = self.a.unsolved(x)? != 0;
+                        // If the first loop ran on this exact `from` and failed, retrying with `!waits` is identical.
+                        if tried_unsolved && place.is_none() && !waits && misses.places.contains_key(&x) { continue }
                         if self.fits_place(from, x, None, waits)?.is_ok() { from = x; break }
                         misses.add(x, true);
                     }
@@ -1416,7 +1632,7 @@ impl Elab<'_, '_> {
         let has = if let Some(open) = walk.open {
             let (head, count) = open.call;
             let head = match head { S::Var(i) => S::Var(i + (self.ctx.len() - walk.base) as u32), head => head };
-            self.calls_under_a_binder((head, count), x)?
+            self.has_open_call(walk, (head, count), x)?
         } else { self.has_old(walk, x, 0)? };
         if !has {
             return Ok(Some((x, self.equiv_refl(same.equiv, x)?)))
@@ -1470,6 +1686,20 @@ impl Elab<'_, '_> {
     /// Use a theorem that only takes the values and why they are the same.
     fn direct(&mut self, walk: &mut Walk, id: u32, same: Same, x: Local, d: usize) -> Result<Changed> {
         let (head, args) = self.a.head_args(x);
+        if matches!(same.equiv, Equiv::Iff) && let (S::Global(conn, _), [a, b]) = (head, &args[..]) {
+            let pair = if self.module.library(LOGIC, "iff_and_congr") == Some(id) && self.module.library(LOGIC, "And") == Some(conn) {
+                Some(("And", "iff_and_congr"))
+            } else if self.module.library(LOGIC, "iff_or_congr") == Some(id) && self.module.library(LOGIC, "Or") == Some(conn) {
+                Some(("Or", "iff_or_congr"))
+            } else { None };
+            if let Some((conn_name, law_name)) = pair {
+                let Some((a2, ha)) = self.value(walk, same, *a, d + 1)? else { return Err(err("rw: a part of this")) };
+                let Some((b2, hb)) = self.value(walk, same, *b, d + 1)? else { return Err(err("rw: a part of this")) };
+                let next = self.iff_call(conn_name, &[a2, b2], &[])?;
+                let proof = self.iff_call(law_name, &[*a, a2, *b, b2], &[ha, hb])?;
+                return Ok(Some((next, proof)))
+            }
+        }
         let mut at = None;
         for (i, r) in walk.ready.iter().enumerate() {
             if r.id == id && r.at == self.ctx.len() && r.arity == args.len() && r.about == same

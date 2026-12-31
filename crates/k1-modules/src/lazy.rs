@@ -233,7 +233,12 @@ impl Needs {
         if signs { tables.insert("positivity"); }
         if ["rw", ":rw", ":rw_in"].iter().any(|name| uses(name)) {
             tables.insert("rw");
-            for name in ["Setoid::same_of_eq", "Decide::bit_of", "Decide::bit_of_not", "Bool::not"] { add(name); }
+            for name in [
+                "Setoid::same_of_eq", "Setoid::statements",
+                "Decide::bit_of", "Decide::bit_of_not", "Bool::not",
+                "Iff", "iff_refl", "iff_sym", "iff_trans", "iff_of",
+                "iff_forall_congr", "iff_imp_congr", "iff_squash_congr",
+            ] { add(name); }
         }
         if uses(":calc") && tokens.contains("≈") { add("Setoid::same_of_eq"); }
         let arithmetic = ast.exprs.iter().any(|e| !in_spans(e.span, skip_spans) && matches!(e.kind,

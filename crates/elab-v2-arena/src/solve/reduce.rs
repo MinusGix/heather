@@ -153,13 +153,40 @@ impl Arena {
     pub fn loose(&self, x: ExprId) -> u32 { self.about[x.index()].loose }
 
     pub fn depends_on(&mut self, x: ExprId, index: u32, d: usize) -> Result<bool> {
+        let about = self.about[x.index()];
+        if about.loose <= index { return Ok(false) }
+        if index < 63 {
+            let bit = (about.free >> index) & 1 != 0;
+            if !bit || (about.free & (1 << 63)) == 0 { return Ok(bit) }
+        }
         self.finds(x, index, d, &mut HashSet::default())
+    }
+
+    /// Whether `x` mentions any free variable with index `< depth`.
+    pub fn has_free_below(&mut self, x: ExprId, depth: u32) -> Result<bool> {
+        if depth == 0 { return Ok(false) }
+        let about = self.about[x.index()];
+        if about.loose == 0 { return Ok(false) }
+        if depth <= 63 {
+            let mask = (1u64 << depth) - 1;
+            let hit = (about.free & mask) != 0;
+            if !hit || (about.free & (1 << 63)) == 0 { return Ok(hit) }
+        }
+        for i in 0..depth {
+            if self.depends_on(x, i, 0)? { return Ok(true) }
+        }
+        Ok(false)
     }
 
     /// `without` has the terms that don't mention the variable. A term that is
     /// used in many places is looked through once.
     pub(crate) fn finds(&mut self, x: ExprId, index: u32, d: usize, without: &mut HashSet<(ExprId, u32)>) -> Result<bool> {
-        if self.about[x.index()].loose <= index { return Ok(false) }
+        let about = self.about[x.index()];
+        if about.loose <= index { return Ok(false) }
+        if index < 63 {
+            let bit = (about.free >> index) & 1 != 0;
+            if !bit || (about.free & (1 << 63)) == 0 { return Ok(bit) }
+        }
         if let Var(i) = self.get(x) { return Ok(i == index) }
         if without.contains(&(x, index)) { return Ok(false) }
         self.tick(d)?;

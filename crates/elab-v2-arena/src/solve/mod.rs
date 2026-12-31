@@ -486,6 +486,16 @@ impl Arena {
             [self.moved.order.len(), self.imported.order.len(), self.heads.order.len(), self.sent.order.len()],
         )
     }
+    /// Snapshot of arena growth/trail counters for pruning rollback-safe declaration-local caches.
+    pub(crate) fn arena_stamp(&self) -> (usize, usize, usize, usize, usize, usize) {
+        let (le, ls, lt, _, ll) = self.levels.mark();
+        (self.nodes.len(), self.trail.len(), le, ls, lt, ll)
+    }
+    /// Whether any meta or level slot created before `(meta_slots, level_slots)` was assigned.
+    pub(crate) fn touched_before(&self, meta_slots: usize, meta_trail: usize, level_slots: usize, level_trail: usize) -> bool {
+        self.trail[meta_trail..].iter().any(|m| (m.0 as usize) < meta_slots)
+            || self.levels.touched_before(level_slots, level_trail)
+    }
     /// Whether the term is still there, after a [Self::rollback].
     pub(crate) fn holds(&self, x: ExprId) -> bool { x.index() < self.nodes.len() }
     pub fn rollback(&mut self, Mark(n, s, t, levels, waiting, (renamed, links), found): Mark) {
@@ -511,6 +521,7 @@ impl Arena {
         self.parts.clear();
         self.normal.undone();
         self.forget(found);
+        self.questions.operators.prune(n, t, levels.0, levels.1, levels.2, levels.4);
         // These name nodes and depend on solutions.
         self.decided.clear();
         self.abandoned.clear();
