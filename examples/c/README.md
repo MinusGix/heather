@@ -665,6 +665,29 @@ at both placements, including uninitialized, detached and expired
 cases. These inputs belong in the interpreter. The client tests and
 layout probes alone establish no source or instruction theorem.
 
+Use the retained inputs for a separate source proof.
+
+```sh
+python3 examples/c/owner.py target/uv-owner --controls --out target/uv-owner-proof
+```
+
+The driver rereads the selected C, probes, object and link digests.
+In `source.hthr` look for e.g. `LinuxGccClang::entry` for a GCC
+registration and Clang callback. [The reader](owner/read.hthr) consumes
+the selected declarations, registration, initializer stores and both
+callback prefixes through the first call. The [entry theorem](owner/entry.hthr)
+assumes a [successful registration](owner/install.hthr), including
+permission to write through the common handle type and preservation of
+both fields up to notification. A matching offset does not grant that
+permission. The [replacement criterion](pointer/owner.hthr) concerns
+the argument passed to the lock. It requires the stored pointer to the
+same live owner. `limited` rules out the original subtraction when the
+available character range begins at the handle itself.
+
+The controls change 18 inputs on the first pair, including a mismatched
+member, a different callback, a changed cast, the wrong load, overlapping
+slots and an out-of-range member. They must fail the indicated claims.
+
 ### Check an object you already have
 
 Use the output of `--load` with an existing x86-64 ELF or COFF object.

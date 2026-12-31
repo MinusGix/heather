@@ -1,0 +1,46 @@
+// The callback sees the same owner and first argument in both
+// versions. Keep the program inputs in the conclusion so different
+// selection or a different mutex cannot silently change this claim.
+export import self::connect;
+import std::core::option;
+
+namespace C::Store::Subobject {
+    struct Entry(x: Source::Owner::Slices, s: Source::Owner::Site, l: Source::Owner::Layout,
+        t: Runtime, a, h: Address, mem: Pointers::Heap) {
+        callback: Pointers::Holds(mem, offset(h, l.saved), Some(t.function(s))),
+        pointer: Pointers::Holds(mem, offset(h, l.path.back), Some(a)),
+        slot: Region(t.objects.space, offset(h, l.path.back), 8, false),
+        field: Region(t.objects.space, offset(a, l.path.target), l.path.length, false),
+        old: (r: Range) → (Source::Owner::Calls(x.input(x.original), s, l, t.objects, r, h, mem,
+            offset(a, l.path.target)) ↔ Source(r, h, l.path.member, a)),
+        enclosing: Source::Owner::Calls(x.input(x.original), s, l, t.objects, Range::mk(a, l.path.size),
+            h, mem, offset(a, l.path.target)),
+        new: (r: Range) → Source::Owner::Calls(x.input(x.replacement), s, l, t.objects, r, h, mem,
+            offset(a, l.path.target)),
+    }
+
+    theorem enter(
+        { x: Source::Owner::Slices }, { s: Source::Owner::Site }, { values: List<ℕ> }, { l: Source::Owner::Layout },
+        e: Source::Owner::Edit(x, s, values, l),
+        { t: Runtime }, { a, h: Address }, { mem: Pointers::Heap },
+        p: Registration(t, s, l, a, h, mem),
+    ): Entry(x, s, l, t, a, h, mem) {
+        let valid := p.valid(e.checked);
+        Entry::mk(p.installed, p.owner(e.checked),
+            valid.from.part(l.path.back, 8, e.checked.fits.link),
+            valid.to.part(l.path.target, l.path.length, e.checked.fits.field),
+            p.original(e), p.enclosing(e), p.follows(e))
+    }
+
+    // No invocation through a cast is justified by the matching offsets
+    // alone. The alias rule is an argument to registration.
+    theorem denied(
+        { t: Runtime }, { s: Source::Owner::Site }, { l: Source::Owner::Layout }, { a, h: Address },
+        { mem: Pointers::Heap },
+        no: t.allowed(s, h) = false,
+        p: Registration(t, s, l, a, h, mem),
+    ): False {
+        have cast := p.cast;
+        by ground(no, cast)
+    }
+}
