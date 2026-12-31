@@ -1,0 +1,91 @@
+// Enter a measured call in uv_err_name_r. At this boundary the
+// switch has selected its literal and the ABI arguments are ready.
+// Run the real copy and resume the caller with the source buffer.
+export import self::answer;
+export import examples::c::strings::machine;
+import std::core::option;
+import std::core::result;
+import x86::Base::Lts;
+import x86::Base::Table;
+import x86::Config::Config;
+import x86::Isa;
+import x86::Machine::Machine;
+import x86::Machine::Processor;
+import x86::Thread::Assumptions;
+import x86::Thread::Inside;
+import x86::Thread::Shows;
+import x86::Thread::Theorem;
+import x86::Thread::Theorem::{ Arrives };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::ErrName {
+    struct Route(
+        t: Target, f: Strings::Form, object: List<Byte>, features: List<Feature>, site: Strings::Site,
+        file: Source::ErrName::Input, p: Source::ErrName::Program,
+        x, y: Source::Strings::Input,
+    ) {
+        call: Strings::Linked(t, f, x, object, features, site),
+        edit: Source::ErrName::Edit(file, p, x, y, Strings::error(t)),
+        valid: p.valid() = true,
+    }
+
+    struct Selected(
+        t: Target, p: Source::ErrName::Program, k: Strings::Client(t),
+        a: Source::ErrName::Args, label: Source::Text,
+    ) {
+        hit: p.pick(a.err) = Some(label),
+        live: a.Holds(label),
+        room: a.job().SpaceFor(label.len()),
+        args: k.c = a.job(),
+    }
+
+    struct Answer(
+        t: Target, k: Strings::Client(t), file: Source::ErrName::Input,
+        x, y: Source::Strings::Input, fmt: Source::ErrName::Formatter,
+        a: Source::ErrName::Args, label: Source::Text, word: u64, after: Store::Cells,
+    ) {
+        copied: k.c.From(x, Ok((word, after))),
+        result: file.Returns(x, fmt, a, a.buf, after),
+        cells: a.Answer(label, a.buf, after),
+        same: ∃ out: Store::Cells, file.Returns(y, fmt, a, a.buf, out) ∧ Store::Same(after, out),
+    }
+
+    namespace Route(
+        { t: Target }, { f: Strings::Form }, { object: List<Byte> }, { features: List<Feature> },
+        { site: Strings::Site }, { file: Source::ErrName::Input }, { p: Source::ErrName::Program },
+        { x, y: Source::Strings::Input },
+        r: Route(t, f, object, features, site, file, p, x, y),
+    ) {
+        theorem answers(
+            { k: Strings::Client(t) }, { a: Source::ErrName::Args }, { label: Source::Text },
+            sel: Selected(t, p, k, a, label),
+            fmt: Source::ErrName::Formatter,
+        ): ∃ word: u64, ∃ after: Store::Cells, Answer(t, k, file, x, y, fmt, a, label, word, after) {
+            have ok := r.edit.answers(r.valid, fmt, a, label, sel.hit, sel.live).left;
+            have ⟨ptr, after, ran⟩ := ok.left.mpr(sel.room);
+            have ⟨buf, _, word, body⟩ := r.edit.original.known(fmt, a, label, sel.hit, ptr, after).mp(ran);
+            rw(buf) in ran;
+            ⟨word, after, Answer::mk({ rw(sel.args); body }, ran, ok.right(a.buf, after, ran),
+                r.edit.equivalent(fmt, a).left(a.buf, after, ran))⟩
+        }
+
+        theorem on_machine(
+            { n: ℕ }, { cfg: Config(n) }, { all: Rights }, { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) },
+            { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { time: ℕ }, { k: Strings::Client(t) },
+            { a: Source::ErrName::Args }, { label: Source::Text },
+            sel: Selected(t, p, k, a, label),
+            fmt: Source::ErrName::Formatter, bias: Linear,
+            sub: Rights::Within(k.own, all),
+            at: Stands(n, cfg, all, run, calm, time, k.v),
+            sound: Rights::Sound(k.own), cpu: CPU::Supports(features, k.own),
+            ready: Strings::Loaded(t, k, site, bias),
+            rights: k.entry(site.to(k.v)).Permitted(),
+        ): ∃ word: u64, ∃ after: Store::Cells, Answer(t, k, file, x, y, fmt, a, label, word, after)
+            ∧ Arrives(n, cfg, all, run, calm,
+                Eventually::Keeping(k.own, k.v.mem, k.Post(x, site.to(k.v), word, after)), time)
+        {
+            have ⟨word, after, answer⟩ := r.answers(sel, fmt);
+            ⟨word, after, answer, r.call.on_machine(k, bias, sub, at, sound, cpu, ready, word, after, answer.copied, rights)⟩
+        }
+    }
+}
