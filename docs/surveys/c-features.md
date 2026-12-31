@@ -1,0 +1,235 @@
+# What Heather can check about real C
+
+**The useful unit today is a function in a particular build, with a caller contract.**
+You can keep the original source and objects, import one definition,
+prove a property of its execution and ask whether a different implementation
+can replace it. The branch includes both reusable machinery and specialized
+proofs about particular programs. An arbitrary C project will still have many
+functions with no verdict.
+
+[Run a first proof](../../examples/c/README.md) · [Choose a profile](c-source-survey.md#which-c-to-target) · [Full investigation](c-source-survey.md) · [Implementation wishlist](#what-to-build-next)
+
+| Question | First place to look |
+| --- | --- |
+| What can I feed it? | [Inputs and parsing](#inputs-and-parsing) |
+| What does it mean? | [Integers and expressions](#integers-and-expressions) · [Statements and execution](#statements-and-execution) · [Objects and memory](#objects-and-memory) |
+| How can I replace one piece? | [Calls and replacement](#calls-and-replacement) |
+| Can it check what GCC and Clang actually emitted? | [Binaries and calling conventions](#binaries-and-calling-conventions) · [Checks on real programs](#checks-on-real-programs) |
+| How much works automatically? | [Coverage](#coverage) · [Tools and trust](#tools-and-trust) |
+| What can I reuse from other projects? | [External semantics](#external-semantics) |
+
+## Reading the tables
+
+- **Reader** means a path from bytes to data. For selected inputs K1
+  checks that Heather's independent reader produces the claimed data.
+  A grammar accepting a spelling is only the first step.
+- **Model** means executable definitions in Heather, including their
+  failure cases. **Proof** means a theorem checked in K1 for the stated
+  fragment and hypotheses. A proof about a specific function can cover
+  every permitted input without supporting arbitrary functions of its type.
+- **Driver** means external code for finding inputs, proposing certificates,
+  compiling or running experiments. **Test** means finite observations.
+  **Open** means the general rule, proof or integration remains to be done.
+
+See [the trusted inputs](c-source-survey.md#what-was-checked-and-what-is-still-trusted).
+All CPU examples here are x86-64. Linux means System V. The hosted Windows
+runs use MinGW-w64 GCC and Clang's GNU Windows target under Wine. The
+separate `clang-cl` cases use an MSVC target and LLD. We have no run with
+Microsoft's `cl.exe` and full SDK.
+
+## Coverage
+
+Each row counts its own population. A body proof checks the specified
+behavior. A frame proof checks return, preserved state and permitted
+data accesses, leaving the return value open. A decode establishes a
+program at a stated address if those bytes are loaded. **Never add the rows.**
+
+| Population | Observed result | What that buys |
+| --- | ---: | --- |
+| [Benchmark entry points](c-source-survey.md#a-native-heather-experiment) | 11 / 42 read-only, 12 / 42 including copy | Eight distinct bodies after renaming, with proofs. Also a separate copy-and-search caller. |
+| [zlib 1.3.2, one Linux source build](c-source-survey.md#a-native-heather-experiment) | 3 / 159 general read-only, 7 with specialized readers | Two size calculations, an integer limit, three record functions and a version string. |
+| [zlib, twelve builds](c-zlib-functions.md) | 84 / 1,910 | 80 body checks and four resolved jumps. The remaining 1,826 have no verdict in this run. |
+| [libuv 1.52.1, four builds](c-libuv-coverage.csv) | 144 / 2,794 body proofs | 44 more have only a frame proof. 2,606 have no verdict in this inventory. Later case studies are separate. |
+| [Automatic frame checks, six builds](c-frames.md) | 182 / 2,120 global text definitions | 64 need just the return word, 98 also read data and 20 write. [Every outcome](c-frames.csv). |
+| [Initial unrelocated object reader, twelve common libuv files](c-libuv-decoded.md) | 204 / 571 | 94 had no earlier frame or result proof. [Per-symbol details](c-libuv-decoded.csv). The linked reader handles additional relocations. |
+| [Search path generator](c-source-survey.md#can-the-checker-handle-other-compiler-versions) | 112 / 112 function builds | Two correct searches under varied optimization, compiler and target settings. This is a deliberately narrow family. |
+
+## Inputs and parsing
+
+| Feature | Implemented path | Strongest check | Boundary |
+| --- | --- | --- | --- |
+| Language version | [Profile driver](../../examples/c/profiles.py) | Test C17, GNU11, GNU23 and Windows choices on 42 benchmarks and 15 zlib units. | Acceptance varies with headers and defaults. No whole-edition conformance claim. |
+| Build selection | [Compilation database](../../examples/c/README.md#load-a-function) | Driver selects a command and records expansion, target, input and replay evidence. | Use trusted projects. Build commands can execute code. |
+| Macros, includes, conditionals | [Preprocess and save](../../examples/c/read.py) | Keep the actual expanded bytes, including platform-specific definitions. | Compiler supplies translation phases through preprocessing. |
+| Typed extraction | [Clang reader](../../examples/c/read.py) | Follow declarations, implicit casts, access positions and evaluation guards. Refuse unsupported AST nodes with locations. | Clang is a proposal source. Independent text checks cover named subsets. |
+| GCC-only source path | [GCC input](../../examples/c/README.md#load-with-gcc-alone) | Selected paths can use GCC information and the original expansion even when Clang rejects an unrelated header. | No general GCC front end in Heather. |
+| Tokenization | [Heather reader](../../examples/c/source/token.hthr) | ASCII names, integer spellings, two-byte operators, whitespace and restricted line markers. Require complete consumption. | Preprocessed fragments. No full source encoding or directive semantics. |
+| Constants | [Expressions](../../examples/c/source/expressions.hthr) · [byte tokens](../../examples/c/source/byte_tokens.hthr) | Decimal and hexadecimal, selected cast idioms, NUL character and decrement. | Suffixes and literal classes vary between grammars. |
+| Names, parameters, locals | [Bindings](../../examples/c/source/bindings.hthr) · [typed positions](../../lib/std/data/list/hlist.hthr) | Check identity and slot position even among repeated types. | Independent core reader declines shadowing. Clang knows more scopes. |
+| Typedefs | [Resolver](../../examples/c/source/typedef.hthr) · [tests](../../examples/c/source/typedef_tests.hthr) | Resolve selected aliases against explicit integer data models and declarations. | Some imports still take a type environment as input. |
+| Prototypes | [Reader](../../examples/c/source/prototype.hthr) · [relink](../../examples/c/source/relink.hthr) | Check call name, argument and result correspondence for supported declarations. | Equal storage widths alone cannot establish C compatibility. |
+| Attributes | [Visibility grammar](../../examples/c/source/grammar.hthr) · [getter experiment](c-libuv-errno.md) | Keep the selected visibility and test how a declaration changes generated calls. | No blanket erasure of annotations and no general optimizer model. |
+| Function and field selection | [Records](../../examples/c/record/declaration.hthr) · [callback selectors](../../examples/c/owner_inputs.py) | Check selected declarations and statements, field probes and saved offsets. | Choosing a range and establishing its wider context remain external. |
+| Import consistency | [Negative examples](../../examples/c/source/rejections.hthr) · [driver](../../examples/c/check.py) | Reject mismatches between the proposed graph, selected spelling and supported types. | A failed or unsupported import supplies no theorem. |
+
+## Integers and expressions
+
+| Feature | Implemented path | Strongest check | Boundary |
+| --- | --- | --- | --- |
+| LP64 versus LLP64 | [Data model](../../examples/c/source/model.hthr) · [zlib](../../examples/c/zlib_llp64.hthr) | Vary `long` from 64 to 32 bits while pointer width stays 64. Check the wrapper's conversion. | These are named x86-64 profiles. |
+| Unsigned words | [Machine](../../examples/c/machine.hthr) | Width-indexed addition, subtraction, multiplication, division and bit operations. Explicit division-by-zero fault. | No general signed division and remainder semantics. |
+| Integer promotion | [Byte search](../../examples/c/search.hthr) · [dot product](../../examples/c/dot.hthr) | Byte equality survives promotion. Widen before multiplying words. | Reachable cases of the usual arithmetic conversions. |
+| Signed and unsigned 32-bit operands | [Scalar model](../../examples/c/scalar/word.hthr) | Choose the common type, compare in the right order and preserve definedness. | `int` rank, target-specific bit-preserving conversion back to signed. |
+| Unary operators | [Scalar reader](../../examples/c/scalar/read.hthr) | Unary plus, negation, complement and logical negation, including the signed minimum. | Pure scalar expressions. |
+| Signed overflow | [Two policies](c-identical-objects.md) · [signed addition](../../examples/c/position/arithmetic.hthr) | Strict versus wrapping operations, including an edit that loses exactly `INT_MIN`. | The policy covers the modeled operators. It cannot legalize bad memory accesses. |
+| Shift operators | [Shift proofs](../../examples/c/shift.hthr) | Check count bounds, signed left-shift representability and unsigned modular behavior. | Negative signed right shift needs an implementation choice. |
+| Boolean conditions | [Tests](../../examples/c/machine.hthr) · [domain](../../examples/c/first/domain.hthr) | Short-circuit logical AND and OR can suppress a fault. A search need only read up to the first hit. | No arbitrary effects in operands. |
+| Conditional expressions | [Selected arm](../../examples/c/scalar/word.hthr) · [real example](c-scalar.md) | Only the selected C operand needs to be defined. Compare it with a branchless machine result. | The supported expression grammar determines the result type. |
+| Bit masks and flag tests | [libuv flags](c-libuv-flags.md) | Five queries, four builds, universal word-level results within each profile. | Reachability of a particular flag word is a separate question. |
+| Signed, unsigned and enum results | [Conversions](../../examples/c/convert/source.hthr) · [enum clients](c-enum-clients.csv) | Check result conversions, promotions and changed caller behavior under different Windows enum choices. | Must record the compiler's choice of compatible type. |
+| Builtins | [Population count](../../examples/c/count/source.hthr) | Check `__builtin_popcountll`, its `int` result range and widening, plus four `POPCNT` objects. | One specified builtin. Other intrinsics require semantics. |
+| Constant expressions | [Version macros](c-source-survey.md#a-calculation-behind-a-version-macro) | Connect a selected expanded version calculation to its constant return. | No general constant evaluator or preprocessor proof. |
+| Floating point and vectors | [Open profile questions](c-source-survey.md#where-heather-needs-work) | Some instruction streams containing vector operations decode. | No corresponding general C semantics for rounding, excess precision, fusion, exceptions or fast math. |
+
+## Statements and execution
+
+| Feature | Implemented path | Strongest check | Boundary |
+| --- | --- | --- | --- |
+| Deep embedding | [Imported data](../../examples/c/loaded.hthr) · [machine](../../examples/c/machine.hthr) | Expressions carry widths and variable positions in a signature. A definition can be evaluated and reasoned about as data. | Separate languages cover effects and specialized fragments. |
+| Scope and updates | [Grammar](../../examples/c/source/grammar.hthr) · [bindings](../../examples/c/source/bindings.hthr) | Blocks, initialized declarations, sequential assignments, selected postfix increments and `+=`. | No general expression-level side effects. |
+| Branches and returns | [Statements](../../examples/c/statements.hthr) | Compile conditionals and early exits. Every closed statement tree produces nonempty code with in-range targets. | No general `goto`, `break` or `continue` in this reader. |
+| `for` and `while` | [Structured control](../../examples/c/source/structured.hthr) | Lower supported loops and prove results by induction on reachable states. | Restricted initialization and update shapes. Invariants still require guidance. |
+| `switch` | [Error codes](c-libuv-dispatch.md) · [error strings](c-libuv-errname.md) | Compare explicit C cases and defaults with branches, bit tests and jump tables. | Dedicated readers for these switch families. |
+| Termination and faults | [Steps](../../examples/c/execution.hthr) · [outcomes](../../examples/c/machine.hthr) | Separate a running prefix, an explicit fault and a finite return. A final result from entry is unique. | A limited run ending mid-loop does not establish divergence. |
+| Exact input domain | [First match](../../examples/c/first/domain.hthr) | A readable prefix covering the bound or containing an earlier match suffices. Outside it the model identifies the failed access. | This domain belongs to these loops and their specified memory view. |
+| Loop substitution | [Search](../../examples/c/search.hthr) · [replacement](../../examples/c/replacement.hthr) | First-match property and agreement with a 64-byte search implementation. | A value proof leaves the machine's reads and stack budget to check. |
+| Reductions | [Fold rule](../../examples/c/reductions.hthr) | Prove a wrapping checksum, a widening sum and a sequential byte mixer. | Reordering requires an appropriate algebraic law. |
+| Two input arrays | [Dot product](../../examples/c/dot.hthr) | Widen before the product. Agreement with an eight-lane implementation includes a shared input. | Read-only views. |
+| Binary search | [Lower bound](../../examples/c/binary.hthr) | Agreement on valid prefixes and an exact partition at the returned index on sorted input. | Sortedness is needed for the partition claim. |
+| Unspecified order | [Csyntax and Clight](c-source-survey.md#a-proof-about-todays-file-in-an-existing-semantics) | Distinguish a chosen strategy from all legal source evaluations. | Open for general unsequenced accesses and arbitrary effectful operands. |
+
+## Objects and memory
+
+| Feature | Implemented path | Strongest check | Boundary |
+| --- | --- | --- | --- |
+| Storage, identity and permissions | [Block model](../../examples/c/store/space.hthr) | Separate allocation identity, offset, live size, writability, bytes and null. A write updates cells. | Ordinary calls keep the live block map fixed. Lifetime change has separate rules. |
+| Uninitialized and expired inputs | [Faults](../../examples/c/machine.hthr) · [controls](../../examples/c/store/controls.hthr) | Missing bytes, empty local slots, dead storage and read-only writes can fail separately. | No universal account of indeterminate values or trap representations. |
+| Byte arrays and subranges | [Copy](../../examples/c/store/copy.hthr) · [neighbors](../../examples/c/store/neighbors.hthr) | Exact copied bytes and preservation of neighbors, including disjoint slices of the same allocation. | The copy rule needs its separation premise. |
+| Read and write bounds | [Views](../../examples/c/store/view.hthr) · [frame](../../examples/c/store/frame.hthr) | Relate local views to the shared store. State what a call may change. | Access obligations depend on the individual procedure. |
+| Overlap | [Bulk operations](../../examples/c/store/memmove.hthr) · [IPv6 proof](c-libuv-shift.md) | Compare snapshot copying with backward iteration and clearing, including the zero-count path. | Does not justify overlapping `memcpy`. |
+| NUL-terminated strings | [Copy and scanning](c-libuv-strscpy.md) | Exact conditions for replacing an interleaved copy by a scan and `memmove`. Includes truncation, return use and byte equality. | Source and destination may share a block. Forward overlap can overwrite an unread terminator. |
+| Byte order and word stores | [Four bytes](../../examples/c/store/put32.hthr) · [SQLite](c-sqlite-frames.md) | Relate big-endian output to a swap and host store. Two writes compose for every pair of words. | Selected frame prefix only. |
+| Struct declarations | [Record reader](../../examples/c/record/declaration.hthr) · [layout](../../lib/native/c_abi/layout.hthr) | Check selected member names, sizes, offsets, alignment and consistent widths. | Full production layouts still rely on probes, headers and selected declarations. |
+| Nested fields | [Position](../../examples/c/position/source.hthr) · [timer](c-libuv-due.md) | Check conditional member accesses and a pointer followed into a different live object. | Reading only on a branch affects which bytes must exist. |
+| Field updates | [zlib buffer](../../examples/c/buffer/heap.hthr) · [libuv timer](c-libuv-updates.md) | Prove the stored value and frame, then read it through a separately compiled getter. | Caller must grant the relevant write permission. |
+| Struct return by value | [`uv_buf_init`](c-libuv-buffer.md) | One C constructor, two register results on Linux and a hidden result pointer on Windows. | Field order and widths differ. No universal aggregate classifier for arbitrary C types here. |
+| Pointer-valued storage | [Heap](../../examples/c/pointer/heap.hthr) · [bytes](../../examples/c/pointer/bytes.hthr) | Preserve identity across eight byte fragments and prove readback under a representation relation. | Arbitrary pointer reconstruction, partial copies and fabrication remain open. |
+| Pointer lifetime | [Reuse](../../examples/c/pointer/layout.hthr) | Reusing a numeric address for a new allocation does not validate an old stored pointer. | The lifetime and allocation identity history must be supplied. |
+| Subobject arithmetic | [Character range](../../examples/c/pointer/subobject.hthr) | A precise range condition determines whether subtraction reaches the owner. Starting at the member excludes every positive backward offset. | Whether an implementation grants that range is a policy input. |
+| Stored owner versus `container_of` | [Owner rule](../../examples/c/pointer/owner.hthr) · [two executions](../../examples/c/owner/versions.hthr) | On defined calls in one data layout, equal mutex arguments exactly require the pointer to the same owner. | Liveness, permitted common-handle access and field preservation are explicit. |
+| Dynamic allocation | [Two-bank allocator](c-libuv-pool.md) | Check an actual installed callback with a storage invariant and a real null failure. | Single thread, two 256-byte backing blocks, at most one live allocation. |
+| Resize and release | [Resize rules](c-libuv-resize.md) · [copy through a callback](c-libuv-pool.md) | Distinguish failure with the old bytes still live from failure that releases them. Follow a successful change of ownership. | Specific wrappers and allocator contracts. |
+| Aliasing and type rules | [Registration](../../examples/c/owner/install.hthr) · [provenance discussion](c-source-survey.md#an-address-a-pointer-and-a-number) | State which typed views and disjointness facts a proof requires. | Effective type, union punning, `restrict`, bit-fields, padding and arbitrary character access need general rules. |
+
+## Calls and replacement
+
+| Feature | Implemented path | Strongest check | Boundary |
+| --- | --- | --- | --- |
+| Direct calls | [Call semantics](../../examples/c/calls.hthr) · [source calls](../../examples/c/source/invoke.hthr) | Resolve typed callee slots, determine results and preserve a caller under relinking. | The caller and callee must meet the stated agreement. |
+| Procedures with effects | [Copy and search](../../examples/c/copy_find.c) · [proof](../../examples/c/caller/compare.hthr) | Same caller result and live memory after changing a callee. | Requires the provided footprint and lifetime conditions. |
+| Directional refinement | [Inclusion](../../examples/c/scalar/inclusion.hthr) · [counterexamples](../../examples/c/scalar/counter.hthr) | Preserve every defined observation of the old program. A reverse substitution can fail on one input. | Reporting a common value alone misses lost definedness. |
+| Caller preconditions | [`--when` and `--exact`](c-caller-range.md) | Read a third C definition, prove sufficiency or characterize the full agreement set, then check two linked callers. | Current automatic rules are for bounded scalar signatures. |
+| Source edits with identical bytes | [Integer edit](c-identical-objects.md) | Refute an invalid C edit while reusing the same machine result theorem. | The C undefinedness policy remains relevant even if code generation is unchanged. |
+| Observations weaker than full equality | [String copy](c-libuv-strscpy.md) · [public caller](c-libuv-errname.md) | Discarding a return value can enlarge the safe domain. Read-only error literals suffice at an actual caller. | The caller's observation must be specified. |
+| Callback installation | [Mutable table](../../examples/c/install/finish.hthr) · [machine path](c-libuv-resize.md) | Check installed or unchanged slots and which code runs on the next request. | Imported services have explicit behavior assumptions. |
+| Function pointer equality | [Windows DLLs](c-windows-identity.md) | Two correct functions can become one address. Check both direct and separately compiled comparisons. | Depends on the final link and escaping addresses. |
+| `errno` and thread-local state | [Free wrapper](c-libuv-errno.md) | Follow one versus two getter calls, Linux PLT and glibc's TLS read. Check restoration around a callback. | Windows getter and handler behavior still need contracts. |
+| Inlining | [SQLite WAL](c-sqlite-frames.md) | Check the enclosing code when the helper symbol disappears. Either of two writes can be replaced. | The surrounding database algorithm remains outside this theorem. |
+| Native Heather caller | [zlib migration](c-zlib-migration.md) | Replace a wrapper, then its provider. Check both calls and returns through linked bytes. | A typed `extern C fn` declaration alone introduces an axiom. The independent proof covers the measured links. |
+| Varargs and formatting | [Unknown error path](c-libuv-errname.md) | Follow the actual fallback to its formatting destination with the intended arguments. | Return requires a formatter contract. General varargs and runtime semantics remain open. |
+| Concurrency | [Work-queue client](../../examples/c/owner/client.c) | Test actual queues and callbacks on two loops. Prove a local sequential call under a stable registration. | No scheduler proof, C11 atomics, data-race semantics, `volatile` model or Linux kernel memory model. |
+
+## Binaries and calling conventions
+
+| Feature | Implemented path | Strongest check | Boundary |
+| --- | --- | --- | --- |
+| Actual compiler output | [Object importer](../../examples/c/lift.py) · [checked program](../../examples/c/object/lift.hthr) | Find a named interval in the supplied file, recover instruction bytes and check the proposed decode. | Disassembler text helps propose the proof. A decode does not prove behavior. |
+| ELF and COFF | [Sections](../../examples/c/object/section.hthr) · [COFF index](../../examples/c/object/coff_index.hthr) | Check selected section and symbol table records, including auxiliary entries. | COFF bounds can use the next symbol and include padding. |
+| Relative relocations | [Reconstruction](../../examples/c/object/relocated.hthr) · [matching](../../examples/c/object/placed.hthr) | Verify relocation fields, rewritten bytes and unchanged regions against the proposed placement. | Section addresses and symbol resolution still enter as data. |
+| Large bodies | [Joined decoder](../../examples/c/object/joined.hthr) · [generator](../../examples/c/lift_parts.py) | Split long code into consecutive checked pieces. Combine instruction and relative target information. | Indirect branches need more reasoning. |
+| Call identity | [Reference](../../examples/c/object/reference.hthr) · [destination](../../examples/c/object/route.hthr) | Match an undefined symbol, index, relocation, direct call and displacement at an instruction boundary, under an arbitrary bias. | The named provider at the resolved address needs a separate check. |
+| Linker relaxation | [libuv GOT load](c-libuv-relaxation.md) | Check all five changed bytes and exactly when a load and a direct address produce the same state. | The loader must initialize the retained slot correctly. |
+| Position-independent code | [zlib client](c-zlib-migration.md) · [TLS](c-libuv-errno.md) | Follow selected linked calls, jumps and resolution through a PLT slot. | Dynamic loader and interposition are separate obligations. |
+| Switch dispatch | [Windows objects](c-libuv-dispatch.md) | Check all 828 relocated jump-table entries, branch guards, destinations and returns across two compilers. | Specialized dispatcher and target tables. |
+| PE exports and folding | [DLL exports](../../examples/c/identity/exports.hthr) · [experiment](c-windows-identity.md) | Connect two names to their actual comparison paths under three linker options. | Restricted PE32+ images, no general Windows loader or unwinding. |
+| Register conventions | [ABI results](c-libuv-buffer.md) · [frame contracts](../../examples/c/frame/contract.hthr) | Relate arguments, meaningful result bits, saved registers, returns and permitted writes under System V and Windows x64. | No complete calling convention for every aggregate or vararg signature. |
+| Stack slots and budgets | [Spills](../../examples/c/spill/area.hthr) · [admissibility](../../examples/c/validation/allowance.hthr) | Account for the red zone, home space and return address separately. Prove a replacement fits a promised budget or reject it. | More bytes above the return word cannot cover extra space below it. |
+| Alignment | [Nested calls](c-zlib-migration.md#what-if-the-callee-needs-stack-alignment) · [callback](../../examples/c/owner/alignment.hthr) | Check a real local address, repair caller padding and prove alignment preservation through the callback's spills and call. | Numeric answers alone cannot detect this regression. |
+| Per-function contracts | [Automatic checks](c-frames.md) · [body proof](../../examples/c/validation/certificate.hthr) | Distinguish a return and access proof from a functional theorem over an actual source definition and object. | Unsupported code gets no verdict. |
+| Composed instructions | [Timer chain](c-libuv-updates.md) · [callbacks](../../examples/c/owner/linked.hthr) | Follow wrappers, stores, field arguments, transfers and exact saved memory. | Every theorem specifies its own endpoint. The worker theorem stops at lock entry. |
+
+## Checks on real programs
+
+These are examples of what the machinery distinguishes. Runtime counts are
+tests. The proof column describes the separate universal or conditional claim.
+
+| Case | What the theorem or checker distinguishes | Test or measurement |
+| --- | --- | --- |
+| [A mistaken early return](c-source-survey.md#did-the-compiler-preserve-the-edit) | Each object implements its own source. An edit breaks the original requirement exactly on inputs with a match. | 24 function builds, eight violate the old requirement. |
+| [zlib wrapper migration](c-zlib-migration.md) | Correct values can conceal a call to the wrong provider. Check both calls and both returns. | 16 executables, 556,480 pairs. Four controls bypassed the replacement. |
+| [Nested C call](c-zlib-migration.md#what-if-the-callee-needs-stack-alignment) | Check a stack address passed to another function as well as the numeric result. | 139,120 misaligned out of 834,720 before the repair, zero out of 834,720 after. |
+| [Same executable, different C](c-identical-objects.md) | The edited expression can negate `INT_MIN` in strict C. The original avoids it. GCC and Clang still emit the same eight bytes in the measured Linux builds. | Four pairs of byte-identical linked executables. Cerberus exposes the invalid intermediate. |
+| [Shorter range test](c-caller-range.md) | Removing `index >= 0` is safe for every signed index when the unsigned length is at most 2³¹. | At 2³¹ + 1, `INT32_MIN` changes the answer. Two actual forwarders checked. |
+| [Error translation](c-libuv-dispatch.md) | Linux and Windows agree for nonpositive inputs and exactly one positive input, 4094. | 36 paired call sites. Windows has 100 explicit positive cases. |
+| [Overlapping IPv6 move](c-libuv-shift.md) | Clearing the moved byte count can erase newly moved data. For example `::1:2:3:4:5:6:7` becomes `::7`. | 32 links, 2,744,064 calls. The wrong edit changed 138,816 outputs despite successful returns. |
+| [Bounded string copy](c-libuv-strscpy.md) | Writing one byte ahead can erase a future terminator. The safe domain depends on whether the caller keeps the result. | 602,288 pairs, 24,048 differences, 2,462 still visible if the return is discarded. |
+| [Public error names](c-libuv-errname.md) | The caller's 85 literal cases make the copy substitution safe. Check the default separately. | 344 calls to the copy in eight original images. 2,171,216 runtime calls across both versions, 70 altered claims rejected. |
+| [Timer updates](c-libuv-updates.md) | A writer and a reader built by different compilers agree on the live field. Check the rest of memory too. | 16 linked executables varying caller, setter and getter. |
+| [Time remaining](c-libuv-due.md) | Different comparisons compute the same remaining time while the clock lives at offset 544 or 64. | Eight original or edited objects and 16 linked clients. |
+| [Record loads](c-source-survey.md#when-the-machine-reads-half-the-member) | Reading eight versus four bytes can yield the same signed return under the right memory contract. | A real compiler pair. A four-byte allowance alone would be insufficient for the wider load. |
+| [Flags](c-libuv-flags.md) | The same flag word can lead to a different platform result. | Eight linked clients exercise a public sequence producing a difference for `uv_udp_using_recvmmsg`. |
+| [Enums](c-source-survey.md#can-a-correct-getter-give-a-different-answer) | A changed Windows target changes the comparison for every negative limit even with the same getter object. | The caller's instruction differs by a byte. |
+| [Function identity](c-windows-identity.md) | With folding, the direct comparison gives false, the separately compiled comparison true. | Held source, objects and compiler flags fixed. Compared `/opt:icf`, `/opt:noicf` and `/opt:safeicf`. |
+| [SQLite log frames](c-sqlite-frames.md) | Recover the helper's effect in its callers and independently substitute the two writes. | No standalone helper in eight builds. The inspected prefixes range from 5 to 31 instructions. |
+| [Allocator and error state](c-libuv-resize.md) | Equal return and `errno` can still leave different ownership. | [Changing a header](c-libuv-errno.md) changes the getter count without changing the expanded free body. |
+| [Work-queue callback](../../examples/c/README.md#replace-the-enclosing-loop-calculation-in-a-callback) | From entry through the named lock, both methods reach the same field under registration. The two methods disagree when a live handle points to the other loop. | 16 ordinary links, 8,192 completions. Separate wrapped controls choose `0011` versus `0101`. 160 altered machine claims and 18 source or layout changes rejected. |
+
+## Tools and trust
+
+| What you want to do | Implementation | What to inspect |
+| --- | --- | --- |
+| Load or list functions | [`read.py`](../../examples/c/read.py) | Use `--list` for first refusals, `--database` for a build, `--load` for a checked import and `--prove-as find_byte` to require a particular proof. |
+| Compare a proposed edit | [`compare.py`](../../examples/c/compare.py) | [Scalar comparison](../../examples/c/README.md#compare-two-source-expressions) and [preconditions](../../examples/c/README.md#use-a-caller-precondition). Check the direction of substitution. |
+| Start with existing objects | [`lift.py`](../../examples/c/lift.py) · [`validate.py`](../../examples/c/validate.py) | First recover the instructions. For a recognized search, ask for an actual path proof. |
+| Survey a library | [Inventory](../../examples/c/audit.py) · [whole build](../../examples/c/lift_libuv.py) | Per-file and per-symbol outcomes, input digests and reasons for a missing verdict. |
+| Check a concrete proof | [K1 driver](../../examples/c/k1.py) | Require no axioms, unfinished declarations or dependent results. A receipt is a record of a run. Rechecking verifies the proof. |
+| Replay only what a theorem uses | [Proof extraction](../../crates/k1-modules/examples/proof_slice.rs) · [instructions](../../examples/c/README.md#replay-one-named-theorem) | Compute the dependency closure, remap slots and check the original declarations on restoration. Replay the extracted wire separately. |
+| Replay a large group | [Size limits](../../crates/k1-cli/src/replay.rs) · [combined recipe](../../examples/c/README.md#replay-every-c-example-together) | Set the node cap explicitly for large files. Arena replay is the practical checker for large generated inputs. The small kernel still runs out of steps on some parses. |
+| Check what changed in Heather | [C caller](c-zlib-migration.md) · [typed positions](../../lib/std/data/list/hlist.hthr) · [native compilation](../../crates/k1-cli/src/build/native/compile.rs) | Includes stack padding, deterministic C guard selection, reusable library proofs, extraction and replay diagnostics. No new kernel rules. |
+
+## External semantics
+
+| Project or approach | What was actually used | How to reuse it |
+| --- | --- | --- |
+| [CompCert 3.18 and Rocq](c-source-survey.md#a-proof-about-todays-file-in-an-existing-semantics) | Exported Csyntax and Clight on 40 / 42 benchmark and 15 / 15 zlib units. The initial [execution proofs](../../examples/c/rocq/check.py) cover 34 distinct functions. | Use normalized Clight to start proofs today. Keep preprocessing, export and normalization assumptions visible. |
+| [Different integer semantics](c-libuv-clight.md) | [Rocq](../../examples/c/rocq/Translate.v) gives the same Clight result for both edits on every input. Strict C can lose one defined input. | Specify the exact semantics before reusing an equivalence. No automatic proof transfer into K1. |
+| [Cerberus](c-source-survey.md#an-executable-comparison-for-the-difficult-cases) | Interpreted empty searches, changed guards, overflow and lifetime examples. C11 translated 37 / 42 benchmark and 14 / 15 zlib units. | Use it to find disagreements and specify litmus tests. Concrete executions do not establish the universal theorem. |
+| [CN](../../examples/c/rocq/cn_copy.py) | Verified an annotated copy, rejected a bad store. [Rocq](../../examples/c/rocq/Unchanged.v) also checked that the braced copy retained its normalized definition. | Borrow the modular ownership and invariant workflow. Its source permissions may be stronger than a caller needs. |
+| [AutoCorres2, CH₂O, RefinedC and VST](c-source-survey.md#other-targets-worth-borrowing-from) | Surveyed abstraction, object models and separation logic. | Design references for extracting a simpler function with a proof back to the original memory operation. |
+| [Frama-C, VeriFast, CBMC, SAW, Vellvm and Alive2](c-source-survey.md#other-targets-worth-borrowing-from) | Surveyed analysis, invariant discovery, bounded checks and LLVM-specific methods. | Useful sources of obligations, counterexamples and techniques. A proof at LLVM still needs both adjoining translations. |
+
+## What to build next
+
+| Priority for this experiment | Acceptance test |
+| --- | --- |
+| Share the integer and effect rules across readers | Load a signed, mutating function with a nested call through the ordinary importer and preserve fault location and the write set. |
+| Give every selected field a typed object and lifetime | Derive subobject permissions from the declared profile. Check a partial pointer overwrite, an expired allocation and a legitimate alias. |
+| Make caller contracts compositional | Supply an actual provider for an open formatter or allocator call, including errors and returned ownership. Replace one component and recheck unchanged clients. |
+| Keep the original build trustworthy | Derive more binding facts from the linked files. Run the same cases under native MSVC with its SDK and compare layouts, calls and observable behavior. |
+| Reduce replay cost | Share parser and decoder computations across independently checked claims. Make source-level failures and the small kernel's step limits easy to locate. |
+
+The [longer wishlist](c-source-survey.md#where-heather-needs-work) gives
+specific tests. The first practical target is C17 plus explicit GNU11 and
+GNU17 profiles, keeping GNU23, older dialects, MinGW and MSVC choices
+distinct. We should retain a checked machine route for functions whose C we
+cannot yet import.

@@ -9,6 +9,9 @@ prove a call. Replace it and recheck the same caller. Include a routine
 that writes a buffer while keeping its neighbors intact.
 
 ## Evidence
+The [feature tables](../docs/surveys/c-features.md) collect the
+implemented readers, models, proofs and checks on real builds.
+
 Heather reads the expanded byte search and proves that it stops at
 the first match. The [same caller](../examples/c/copy_find.c) copies
 bytes and searches the destination. [After relinking](../examples/c/caller/compare.hthr)

@@ -4,6 +4,10 @@ Investigation, 31 December 2026. The [example](../../examples/c/README.md)
 is runnable. The [proposal](../../work/design-c.md) leaves the priority of
 [replacing Linux code](../../work/linux-replacement.md) unchanged.
 
+For the short version, see the [feature tables](c-features.md).
+They distinguish readers, executable models, proofs and observations
+from real builds, with one example and a limitation for each feature.
+
 | If you want to… | Start here |
 | --- | --- |
 | Pick a language version | [Profiles](#which-c-to-target) and [compiler acceptance](#what-worked-on-unchanged-sources) |

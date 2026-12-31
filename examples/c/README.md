@@ -1,5 +1,8 @@
 # Proving something about C that already exists
 
+See [what Heather can check](../../docs/surveys/c-features.md) for the
+feature tables, compiler comparisons, current coverage and open problems.
+
 Try this from the root of the checkout. You need Python 3.11 or later, Clang,
 GNU binutils and a Linux x86-64 development environment. Set `CLANG` to the
 executable name if it has a version suffix.
