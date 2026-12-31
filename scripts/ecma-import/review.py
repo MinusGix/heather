@@ -37,6 +37,8 @@ import display_emit
 from source import BATCH_ENTRY, KEY_HEADERS
 import key_order_emit
 import key_order_model
+import function_emit
+import function_model
 import enumeration_emit
 import enumeration_model
 import entries_emit
@@ -46,6 +48,7 @@ import proxy_model
 import list_model
 import list_emit
 from source import LIST_FROM_ARRAY, PROXY_KEYS
+from source import FUNCTION_LABELS, SET_NAME
 from source import ENUMERABLE_OPS, PUBLIC_KEYS
 import array_emit
 import array_model
@@ -287,6 +290,7 @@ import property_keys;
 import array_operations;
 import key_arrays;
 import enumeration;
+import function_initial;
 import array_like;
 import proxy_keys;
 import reflect;
@@ -474,6 +478,16 @@ import references;"""]
             continue
         if rule.clause == PROXY_KEYS:
             parts.append(proxy_emit.compare(rule, proxy_model.read(rule)))
+            continue
+        if rule.clause in FUNCTION_LABELS:
+            plan = function_model.read(rule, earlier=digest == ES2025, candidate=True).plan
+            if rule.clause == SET_NAME and plan.draft:
+                note = ("SetFunctionName agrees for a matching choice per call and an overwriting or absent "
+                        "InitialName slot. The draft default uses the prefix.")
+                if restrictions is not None:
+                    restrictions.append(note)
+                parts.append("// " + note)
+            parts.append(function_emit.compare(rule, plan))
             continue
         if rule.clause in ENUMERABLE_OPS:
             parts.append(enumeration_emit.compare(rule, enumeration_model.read(rule).plan))

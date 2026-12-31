@@ -1,0 +1,77 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::function_inputs;
+
+// ECMA-262 #sec-setfunctionlength
+namespace FunctionInfo {
+    fn as_number(input: Length) → JSNumber {
+        match input {
+            Arity(n) => SafeInteger::from_integer(OfNat(n)),
+            UnboundedArity => Inf(false, ()),
+        }
+    }
+
+    fn set_length<S>(ops: PropertyOps<S>, obj: ℕ, input: Length, method: DefineMethod<S, Bool>) → Eval<S, Unit> {
+        let desc := attribute(Number(as_number(input)), false, false, true);
+        ops.define_property_or_throw(obj, length_key, desc, method)
+    }
+}
+
+// ECMA-262 #sec-setfunctionname
+namespace FunctionInfo {
+    fn bracket(text: JSString) → Option<JSString> {
+        JSString::pack([CodeUnit::literal(91), ..text.value] ++ [CodeUnit::literal(93)])
+    }
+
+    fn spelling(descriptions: Descriptions, input: Name) → Option<JSString> {
+        match input {
+            PublicName(SymbolKey(id)) => match descriptions(id) {
+                None => Some(JSString::units([])),
+                Some(text) => bracket(text),
+            },
+            PrivateLabel(key) => Some(key.description),
+            PublicName(StringKey(text)) => Some(text),
+        }
+    }
+
+    fn prefixed(prefix, name: JSString) → Option<JSString> {
+        JSString::pack(prefix.value ++ [CodeUnit::literal(32), ..name.value])
+    }
+
+    fn decorate<S>(slot: Initial<S>, name: JSString, prefix: Option<JSString>, overwrite: Bool) → Option<Label<S>> {
+        let first := write(slot, name);
+        match prefix {
+            None => Some(Label::mk(name, first)),
+            Some(p) => prefixed(p, name).map(λ full => {
+                let update: S → S := if overwrite { λ s => write(slot, full, first(s)) } else { first };
+                Label::mk(full, update)
+            }),
+        }
+    }
+
+    fn label<S>(
+        descriptions: Descriptions,
+        input: Name,
+        slot: Initial<S>,
+        prefix: Option<JSString>,
+        overwrite: Bool,
+    ) → Option<Label<S>> {
+        let name <- spelling(descriptions, input);
+        decorate(slot, name, prefix, overwrite)
+    }
+
+    fn set_name<S>(
+        ops: PropertyOps<S>,
+        obj: ℕ,
+        input: Name,
+        prefix: Option<JSString>,
+        descriptions: Descriptions,
+        slot: Initial<S>,
+        overwrite: Bool,
+        method: DefineMethod<S, Bool>,
+    ) → Option<Eval<S, Unit>> {
+        let plan <- label(descriptions, input, slot, prefix, overwrite);
+        let desc := attribute(Str(plan.name), false, false, true);
+        Some(Eval::modify(plan.update).bind(λ _ => ops.define_property_or_throw(obj, name_key, desc, method)))
+    }
+}

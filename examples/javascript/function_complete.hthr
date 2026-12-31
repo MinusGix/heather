@@ -1,0 +1,64 @@
+// Install the internal name in the ambient state, separate from the
+// public property map. The latter is the only part visible to ownKeys.
+import self::function_store;
+import self::function_initial;
+
+namespace FunctionInfo {
+    fn replace<X>(s: KeyLog<X>, x: X) → KeyLog<X> {
+        s with { heap = s.heap with { extra = x } }
+    }
+
+    fn lift<X>(slot: Initial<X>) → Initial<KeyLog<X>> {
+        match slot {
+            NoInitial => NoInitial,
+            WithInitial(f) => WithInitial(λ name s => replace(s, f(name, s.heap.extra))),
+        }
+    }
+
+    theorem lifted<X>(slot: Initial<X>, ok: Replaces(slot)): Replaces(lift(slot)) {
+        λ a b s => match slot generalizing (ok) {
+            NoInitial => Refl(),
+            WithInitial(f) => {
+                have twice: f(b, f(a, s.heap.extra)) = f(b, s.heap.extra) := ok(a, b, s.heap.extra);
+                rw(lift, write, replace, twice);
+                Refl()
+            },
+        }
+    }
+
+    theorem update<X>(slot: Initial<X>, n: JSString, s: KeyLog<X>):
+        write(lift(slot), n, s) = replace(s, write(slot, n, s.heap.extra))
+    {
+        match slot {
+            NoInitial => match s {
+                KeyLog::mk(h, c) => match h {
+                    _ => Refl(),
+                },
+            },
+            WithInitial(f) => Refl(),
+        }
+    }
+
+    theorem complete<X>(
+        ops: PropertyOps<KeyLog<X>>, id: ℕ, n: Name, p: Option<JSString>, d: Descriptions, slot: Initial<X>,
+        overwrite: Bool, s: KeyLog<X>,
+        ok: Replaces(slot),
+        ready: Ready(s, id, name_key),
+        room: overhead(p) + base(d, n).len() < 2 ^ 53,
+    ):
+        ∃ raw, full: JSString, ∃ action: Eval<KeyLog<X>, Unit>,
+        raw.value = base(d, n)
+            ∧ full.value = chars(p, base(d, n))
+            ∧ set_name(ops, id, n, p, d, lift(slot), overwrite, KeyLog::define) = Some(action)
+            ∧ action.run(s) =
+        (Ok(()), replace(s, write(slot, if overwrite { full } else { raw }, s.heap.extra))
+            .put(id, name_key, cell(Str(full))))
+    {
+        have ⟨raw, out, found, first, last, changes⟩ := fits(d, n, lift(slot), p, overwrite, lifted(slot, ok), room);
+        have final := changes(s).trans(update(slot, if overwrite { out.name } else { raw }, s));
+        have same: Ready(out.update(s), id, name_key) := { rw(final); ready };
+        have ⟨act, plan, done⟩ := name(ops, id, n, p, d, lift(slot), overwrite, s, out, found, same);
+        rw(final) in done;
+        ⟨raw, out.name, act, first, last, plan, done⟩
+    }
+}

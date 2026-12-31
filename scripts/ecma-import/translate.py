@@ -39,6 +39,8 @@ import display_emit
 from source import ALL_DESCRIPTORS, BATCH, BATCH_ENTRY, GET_DESCRIPTORS, KEY_HEADERS, KEY_ORDER
 import key_order_emit
 import key_order_model
+import function_emit
+import function_model
 import enumeration_emit
 import enumeration_model
 import entries_emit
@@ -48,6 +50,7 @@ import proxy_model
 import list_emit
 import list_model
 from source import ARRAY_LIKE, LIST_FROM_ARRAY, PROXY_KEYS, PROXY_OWN
+from source import FUNCTION_LABELS, FUNCTION_PROPERTIES
 from source import ENUMERABLE_OPS, ENUMERATION
 from source import KEY_ARRAYS, PUBLIC_KEYS
 import array_emit
@@ -462,6 +465,8 @@ def emit(algorithm):
             return list_emit.definition(list_model.read(algorithm).plan), None
         if algorithm.clause == PROXY_KEYS:
             return proxy_emit.definition(proxy_model.read(algorithm)), None
+        if algorithm.clause in FUNCTION_LABELS:
+            return function_emit.definition(algorithm.clause, function_model.read(algorithm).plan), None
         if algorithm.clause in ENUMERABLE_OPS:
             return enumeration_emit.definition(algorithm.clause, enumeration_model.read(algorithm).plan), None
         if algorithm.clause in PUBLIC_KEYS:
@@ -577,6 +582,8 @@ def destination(algorithm):
         return ARRAY_LIKE
     if algorithm.clause == PROXY_KEYS:
         return PROXY_OWN
+    if algorithm.clause in FUNCTION_LABELS:
+        return FUNCTION_PROPERTIES
     if algorithm.clause in ENUMERABLE_OPS:
         return ENUMERATION
     if algorithm.clause in PUBLIC_KEYS:
@@ -700,6 +707,7 @@ def generate(algorithms, corrections=CORRECTIONS):
               (DESCRIPTOR_SOURCE, "partial_descriptor"), (DEFINE_SOURCE, "define_data"), (PUBLIC_DEFINE, "define_inputs"),
               (PUBLIC_LOOKUP, "display_inputs"), (BATCH, "batch_inputs"), (ALL_DESCRIPTORS, "batch_inputs"),
               (KEY_ORDER, "key_order_inputs"), (ARRAY_OPERATIONS, "array_inputs"),
+              (FUNCTION_PROPERTIES, "function_inputs"),
               (KEY_ARRAYS, "array_factory"), (ENUMERATION, "enum_inputs"),
               (ARRAY_LIKE, "list_inputs"), (PROXY_OWN, "proxy_inputs"),
               (REFLECT, "conversions"), (OWN_LOOKUP, "ordinary_slots"), (TYPED_OWN, "typed_slots"),

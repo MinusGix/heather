@@ -807,6 +807,68 @@ arrays with `CreateListFromArrayLike` gives two names, one value and
 one entry. `different_lengths` rules out *any* equal-length reading
 of the first two arrays by that operation.
 
+## How long can a function name be?
+
+An empty description is different from a missing one.
+
+```js
+const missing = Symbol()
+const blank = Symbol("")
+const obj = { [missing]() {}, [blank]() {} }
+obj[missing].name   // ""
+obj[blank].name     // "[]"
+```
+
+[`SetFunctionName`](https://tc39.es/ecma262/2026/#sec-setfunctionname)
+surrounds a defined Symbol description with brackets. A String passes
+through unchanged. A Private Name contributes its description, independently
+of the identity that distinguishes two private declarations. A prefix,
+even an empty one, contributes its code units and a single SPACE.
+No surrogate repair occurs.
+
+The [String type](https://tc39.es/ecma262/2026/#sec-ecmascript-language-types-string-type)
+has at most 2⁵³−1 code units. Take a Symbol with a description of
+length 2⁵³−2. The description fits. The two brackets bring the length
+to 2⁵³, which is impossible. A maximal String and any present prefix
+also exceed the bound. [Both proofs](../../examples/javascript/function_capacity.hthr)
+construct witnesses from a symbolic repetition count, without assuming
+that an engine can allocate them.
+
+[`FunctionInfo::gap`](../../examples/javascript/function_text.hthr) gives
+the exact boundary. The required name has no representation if and only
+if the spelling length plus the prefix cost reaches 2⁵³. In this case
+the partial translation supplies no action. The specification gives
+no exception or truncation rule here. [BigInt formatting](../../examples/javascript/radix_capacity.hthr)
+uses the same [bounded String construction](../../examples/javascript/string_capacity.hthr).
+
+When the name fits, [`complete`](../../examples/javascript/function_complete.hthr)
+proves what the generated call does on an extensible ordinary function
+with no own `name`. It stores the internal name when that slot exists,
+defines the public property and completes normally. The proof assumes
+that internal writes overwrite the previous contents and leave the
+property map alone. The public descriptor has just one true attribute,
+`configurable`. [`SetFunctionLength`](../../examples/javascript/function_store.hthr)
+installs the same flags on `length`. It accepts positive infinity and
+every natural arity, with the actual rounding to binary64.
+
+### What changes in the draft?
+
+The 2026 operation can write the internal `[[InitialName]]` twice.
+For a prefixed name it can keep the first write or replace it with the
+full spelling, independently on each call. [`separates`](../../examples/javascript/function_choice.hthr)
+proves the two internal names differ whenever the prefix is present
+and the result fits. The public name is identical. On a function without
+that slot neither write has an effect.
+
+The [draft](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html#L13927-L13961)
+computes the internal name before writing the slot once. It chooses the
+prefixed spelling by default and allows an implementation-defined legacy
+choice. The [edition comparison](../../scripts/ecma-import/function_emit.py)
+checks the result and final state for an arbitrary definition method,
+under the same per-call choice and the overwrite law. This compares the
+outcome of one invocation. It leaves cross-call policy and rendering
+the name in `Function.prototype.toString` open.
+
 ## Repeat the translation and comparison
 
 ```sh

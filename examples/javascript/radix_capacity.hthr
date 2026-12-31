@@ -54,31 +54,7 @@ namespace JSRadix {
     }
 
     theorem unpack(xs: List<CodeUnit>, s: JSString): pack(xs) = Some(s) ↔ s.value = xs {
-        rw(pack);
-        if h: xs.len() < 2 ^ 53 {
-            ⟨
-                λ e => {
-                    have eq: s = JSString::units(xs, h) := Option::some_inj(e).symm;
-                    rw(eq);
-                    Refl()
-                },
-                λ e => {
-                    match s {
-                        Restricted::mk(cs, valid) => {
-                            have eq: cs = xs := e;
-                            rw(-eq);
-                            Refl()
-                        },
-                    }
-                },
-            ⟩
-        } else {
-            ⟨λ e => false_elim(Option::none_ne_some(e)), λ e => {
-                have short: s.value.len() < 2 ^ 53 := s.valid;
-                rw(e) in short;
-                false_elim(h(short))
-            }⟩
-        }
+        JSString::unpack(xs, s)
     }
 
     theorem realizes(r: JSRadix, z: ℤ, s: JSString):

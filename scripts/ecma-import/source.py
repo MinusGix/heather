@@ -14,7 +14,7 @@ import element_table
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "d0b880dddcee2a15a7d58a329ecbcff0df2c8aff72f0d375b9cecff65870ad49"
+SNAPSHOT_SHA256 = "80a407a19262208006f5b5a85a18d52121dfab20976652728999c66a6137da17"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -207,6 +207,14 @@ PUBLIC_KEYS = {
     REFLECT_KEYS: "Reflect.ownKeys ( _target_ )",
 }
 KEY_ARRAYS = DIRECTORY / "key_arrays.hthr"
+SET_LENGTH = "sec-setfunctionlength"
+SET_NAME = "sec-setfunctionname"
+FUNCTION_LABELS = {
+    SET_LENGTH: "SetFunctionLength ( _F_: a function object, _length_: a non-negative integer or +&infin;, ): ~unused~",
+    SET_NAME: ("SetFunctionName ( _F_: a function object, _name_: a property key or Private Name, "
+               "optional _prefix_: a String, ): ~unused~"),
+}
+FUNCTION_PROPERTIES = DIRECTORY / "function_properties.hthr"
 ENUMERABLE = "sec-enumerableownproperties"
 OBJECT_KEYS = "sec-object.keys"
 OBJECT_VALUES = "sec-object.values"
@@ -738,6 +746,7 @@ HEADERS = {
     **TYPED_ELEMENT_OPS,
     **INDEX_KEYS,
     **PROPERTY_RULES,
+    **FUNCTION_LABELS,
     **REFLECT_METHODS,
     **FORMAT_HEADERS,
     **WIDTH_HEADERS,

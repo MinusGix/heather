@@ -121,6 +121,9 @@ def calls(line):
     for match in re.finditer(r"\(|[?!] ", line):
         i = match.start()
         if match[0] == "(":
+            # A code unit may carry its Unicode name in parentheses.
+            if line[:i].endswith("the code unit 0x0020 ") and line[i:].startswith("(SPACE),"):
+                continue
             if i in openings or line[i:].startswith('(see <emu-xref ') or line[:i].endswith(("ℝ", "ℤ", "𝔽")):
                 continue
         elif i in markers:

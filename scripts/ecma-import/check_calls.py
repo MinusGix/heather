@@ -25,9 +25,11 @@ import write_model
 import display_model
 import entries_model
 import enumeration_model
+import function_model
 import proxy_model
 import list_model
 from source import LIST_FROM_ARRAY, PROXY_KEYS
+from source import FUNCTION_LABELS
 from source import ENUMERABLE_OPS, OBJECT_ENTRIES, OBJECT_KEYS, OBJECT_VALUES
 from source import ARRAY_FROM_LIST, OWN_NAMES, OWN_SYMBOLS, PUBLIC_KEYS, REFLECT_KEYS
 import array_model
@@ -186,7 +188,8 @@ def infer(expr, variables, catalog):
             raise ValueError(f"unrefined integer in {expr}")
         return "BigInt"
     if m := size.NUMBER.fullmatch(expr):
-        argument(m[1], "Index", variables, catalog)
+        expected = "FunctionLength" if variables.get(m[1]) == "FunctionLength" else "Index"
+        argument(m[1], expected, variables, catalog)
         return "Number"
     if m := utf.HIGH.fullmatch(expr) or utf.LOW.fullmatch(expr):
         argument(m[1], "CodePoint", variables, catalog)
@@ -249,10 +252,12 @@ def infer(expr, variables, catalog):
         return "MapEntry"
     if expr == "PropertyDescriptor { [[Writable]]: *false* }":
         return "Descriptor"
-    if m := re.fullmatch(r"PropertyDescriptor \{ \[\[Value\]\]: (𝔽\(" + VAR + r"\)), "
+    if m := re.fullmatch(r"PropertyDescriptor \{ \[\[Value\]\]: (𝔽\(" + VAR + r"\)|" + VAR + r"), "
                          r"\[\[Writable\]\]: \*(?:true|false)\*, \[\[Enumerable\]\]: \*(?:true|false)\*, "
                          r"\[\[Configurable\]\]: \*(?:true|false)\* \}", expr):
-        argument(m[1], "Number", variables, catalog)
+        expected = "Number" if size.NUMBER.fullmatch(m[1]) else "String"
+        if argument(m[1], expected, variables, catalog)["refine"]:
+            raise ValueError(f"unrefined value in {expr}")
         return "Descriptor"
     if expr.startswith("the PropertyDescriptor { ") and expr.endswith(" }"):
         return "Descriptor"
@@ -328,6 +333,10 @@ def check_site(rule, site, variables, catalog):
         if site.marker != "!" or not size.NUMBER.fullmatch(site.args[0]):
             raise ValueError("expected ! ToString on the argument index")
         data["normal"] = "list_read.hthr / ArrayLike::numeric_name on a Number"
+    elif rule.clause in FUNCTION_LABELS:
+        if site.name != "DefinePropertyOrThrow" or site.marker != "!":
+            raise ValueError("expected a normal definition on an extensible ordinary function")
+        data["normal"] = "function_store.hthr / FunctionInfo::install on a fresh key of an extensible ordinary function"
     elif rule.clause == ARRAY_FROM_LIST:
         # The step reader checks the zero-length allocation, the counter
         # and the actual three arguments of the per-element write.
@@ -845,7 +854,8 @@ def check_typed(rule, catalog, local_types, after=None, before=None):
             data = check_site(rule, site, variables, catalog)
             if any(arg["refine"] for arg in data["arguments"]):
                 raise ValueError(f"{rule.label}: unchecked argument of {site.name}")
-            if "normal" in data and site.name in ("CreateDataPropertyOrThrow", "ToUint32"):
+            if "normal" in data and (site.name in ("CreateDataPropertyOrThrow", "ToUint32")
+                                     or rule.clause in FUNCTION_LABELS):
                 # Follow the fresh object or the String introduced
                 # by an array index test, including the loop predicate.
                 if site.args[0] not in origins:
@@ -916,6 +926,8 @@ def check_rule(rule, catalog):
         return check_typed(rule, catalog, {})
     if rule.clause == LIST_FROM_ARRAY:
         return check_typed(rule, catalog, {}, list_model.read(rule).after)
+    if rule.clause in FUNCTION_LABELS:
+        return check_typed(rule, catalog, {}, function_model.read(rule).after)
     if rule.clause in ENUMERABLE_OPS:
         return check_typed(rule, catalog, {}, enumeration_model.read(rule).after)
     if rule.clause in PUBLIC_KEYS:

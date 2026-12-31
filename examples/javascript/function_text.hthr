@@ -1,0 +1,105 @@
+// Compute the required code units independently of any ECMAScript length
+// restriction. This includes lone surrogates and zero-length descriptions.
+import self::function_properties;
+
+namespace FunctionInfo {
+    fn base(d: Descriptions, n: Name) → List<CodeUnit> {
+        match n {
+            PublicName(StringKey(s)) => s.value,
+            PrivateLabel(k) => k.description.value,
+            PublicName(SymbolKey(i)) => match d(i) {
+                None => [],
+                Some(t) => [CodeUnit::literal(91), ..t.value] ++ [CodeUnit::literal(93)],
+            },
+        }
+    }
+
+    fn chars(p: Option<JSString>, xs: List<CodeUnit>) → List<CodeUnit> {
+        match p {
+            None => xs,
+            Some(s) => s.value ++ [CodeUnit::literal(32), ..xs],
+        }
+    }
+
+    fn overhead(p: Option<JSString>) → ℕ {
+        match p {
+            None => 0,
+            Some(s) => Succ(s.value.len()),
+        }
+    }
+
+    theorem count(p: Option<JSString>, xs: List<CodeUnit>): chars(p, xs).len() = overhead(p) + xs.len() {
+        match p {
+            None => by omega,
+            Some(s) => { rw(chars, len_append, len_cons, overhead); by omega },
+        }
+    }
+
+    theorem exact(d: Descriptions, n: Name): spelling(d, n) = JSString::pack(base(d, n)) {
+        match n {
+            PublicName(StringKey(s)) => JSString::unpack(s.value, s).mpr(Refl()).symm,
+            PrivateLabel(k) => JSString::unpack(k.description.value, k.description).mpr(Refl()).symm,
+            PublicName(SymbolKey(i)) => {
+                rw(spelling, base);
+                match d(i) {
+                    None => Refl(),
+                    Some(t) => Refl(),
+                }
+            },
+        }
+    }
+
+    theorem decorated<S>(slot: Initial<S>, name: JSString, p: Option<JSString>, choice: Bool):
+        decorate(slot, name, p, choice).map(λ out => out.name) = JSString::pack(chars(p, name.value))
+    {
+        match p {
+            None => JSString::unpack(name.value, name).mpr(Refl()).symm,
+            Some(s) => {
+                rw(decorate);
+                match h: prefixed(s, name) {
+                    _ => {
+                        rw(prefixed) in h;
+                        rw(chars, h);
+                        Refl()
+                    },
+                }
+            },
+        }
+    }
+
+    // Both choices, on functions with and without the slot, expose the
+    // same name. A too-long intermediate can never fit after prefixing.
+    theorem visible<S>(d: Descriptions, n: Name, slot: Initial<S>, p: Option<JSString>, choice: Bool):
+        label(d, n, slot, p, choice).map(λ out => out.name) = JSString::pack(chars(p, base(d, n)))
+    {
+        rw(label);
+        match h: spelling(d, n) {
+            None => {
+                have large := JSString::too_long(base(d, n)).mp(exact(d, n).symm.trans(h));
+                apply Eq::symm;
+                apply JSString::too_long(chars(p, base(d, n))).mpr;
+                rw(count);
+                by omega
+            },
+            Some(t) => {
+                have units := JSString::unpack(base(d, n), t).mp(exact(d, n).symm.trans(h));
+                rw(-units);
+                decorated(slot, t, p, choice)
+            },
+        }
+    }
+
+    theorem gap<S>(
+        ops: PropertyOps<S>, id: ℕ, n: Name, p: Option<JSString>, d: Descriptions, slot: Initial<S>, choice: Bool,
+        method: DefineMethod<S, Bool>,
+    ): set_name(ops, id, n, p, d, slot, choice, method) = None ↔ 2 ^ 53 <= overhead(p) + base(d, n).len() {
+        have absent := JSString::too_long(chars(p, base(d, n)));
+        rw(-visible(d, n, slot, p, choice), count) in absent;
+        rw(set_name);
+        match label(d, n, slot, p, choice) {
+            None => ⟨λ _ => absent.mp(Refl()), λ _ => Refl()⟩,
+            Some(out) => ⟨λ h => false_elim(Option::none_ne_some(h.symm)),
+                λ big => false_elim(Option::none_ne_some(absent.mpr(big).symm))⟩,
+        }
+    }
+}

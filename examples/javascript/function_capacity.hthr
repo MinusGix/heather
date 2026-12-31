@@ -1,0 +1,68 @@
+// ECMA-262 #sec-setfunctionname unconditionally requests a String in
+// these two cases. Both inputs are legal. There is no such String.
+import self::function_text;
+
+namespace FunctionInfo {
+    theorem impossible(
+        p: Option<JSString>, d: Descriptions, n: Name,
+        large: 2 ^ 53 <= overhead(p) + base(d, n).len(),
+    ): ¬(∃ out: JSString, out.value = chars(p, base(d, n))) {
+        λ pair => {
+            have ⟨out, eq⟩ := pair;
+            have small: out.value.len() < 2 ^ 53 := out.valid;
+            rw(eq, count) in small;
+            by omega
+        }
+    }
+
+    theorem bracket_width(d: Descriptions, i: ℕ, t: JSString, desc: d(i) = Some(t)):
+        base(d, PublicName(SymbolKey(i))).len() = t.value.len() + 2
+    {
+        rw(base, desc, len_append, len_cons);
+        by omega
+    }
+
+    theorem fill(k: ℕ, small: k < 2 ^ 53): ∃ t: JSString, t.value.len() = k {
+        let u := CodeUnit::literal(97);
+        let xs := List::replicate(k, u);
+        have size: xs.len() = k := len_replicate(k, u);
+        have valid: xs.len() < 2 ^ 53 := { rw(size); small };
+        ⟨JSString::units(xs, valid), size⟩
+    }
+
+    theorem symbol_above(i, k: ℕ, small: k < 2 ^ 53, large: 2 ^ 53 <= k + 2):
+        ∃ d: Descriptions, ¬(∃ out: JSString, out.value = base(d, PublicName(SymbolKey(i))))
+    {
+        have ⟨t, size⟩ := fill(k, small);
+        let d: Descriptions := λ _ => Some(t);
+        have width := bracket_width(d, i, t, Refl());
+        ⟨d, impossible(None, d, PublicName(SymbolKey(i)), { rw(overhead, width, size); by omega })⟩
+    }
+
+    theorem prefix_above(
+        p: JSString, k: ℕ,
+        small: k < 2 ^ 53,
+        large: 2 ^ 53 <= Succ(p.value.len()) + k,
+    ): ∃ t: JSString, ¬(∃ out: JSString, out.value = chars(Some(p), t.value)) {
+        have ⟨t, size⟩ := fill(k, small);
+        ⟨t, impossible(Some(p), λ _ => None, PublicName(StringKey(t)), { rw(overhead, base, size); large })⟩
+    }
+
+    theorem near(top, n: ℕ, low: 0 < n, high: n <= top): ∃ k: ℕ, k < top ∧ k + n = top {
+        ⟨top - n, by omega, by omega⟩
+    }
+
+    // Even one unit below the maximum, brackets need one unit too many.
+    theorem symbol_overflow(i: ℕ):
+        ∃ d: Descriptions, ¬(∃ out: JSString, out.value = base(d, PublicName(SymbolKey(i))))
+    {
+        have ⟨k, small, width⟩ := near(2 ^ 53, 2, by decide, by decide);
+        symbol_above(i, k, small, by omega)
+    }
+
+    // An empty prefix is still present, so it costs a SPACE.
+    theorem prefix_overflow(p: JSString): ∃ t: JSString, ¬(∃ out: JSString, out.value = chars(Some(p), t.value)) {
+        have ⟨k, small, width⟩ := near(2 ^ 53, 1, by decide, by decide);
+        prefix_above(p, k, small, by omega)
+    }
+}

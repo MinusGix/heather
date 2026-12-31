@@ -1,0 +1,47 @@
+// The Symbol identity is opaque. Its immutable Description comes from
+// the caller's symbol table. A present empty String differs from undefined.
+import self::public_define;
+import self::private_data;
+import self::integer_value;
+import self::string_capacity;
+
+namespace FunctionInfo {
+    inductive Length {
+        Arity(n: ℕ),
+        UnboundedArity,
+    }
+
+    inductive Name {
+        PublicName(key: PropertyKey),
+        PrivateLabel(key: PrivateName),
+    }
+
+    fn Descriptions → Sort { ℕ → Option<JSString> }
+
+    // The optional writer is for the selected function only. Each invocation
+    // of the release algorithm has its own choice of whether to overwrite it.
+    inductive Initial<S> {
+        NoInitial,
+        WithInitial(store: JSString → S → S),
+    }
+
+    fn write<S>(slot: Initial<S>, name: JSString, s: S) → S {
+        match slot {
+            NoInitial => s,
+            WithInitial(store) => store(name, s),
+        }
+    }
+
+    struct Label<S> {
+        name: JSString,
+        update: S → S,
+    }
+
+    fn length_key → PropertyKey { StringKey(JSString::ascii("length")) }
+
+    fn name_key → PropertyKey { StringKey(JSString::ascii("name")) }
+
+    fn attribute(v: Value, writable, enumerable, configurable: Bool) → PropertyDescriptor {
+        PropertyDescriptor::mk(ValueField(v, Some(writable)), Some(enumerable), Some(configurable))
+    }
+}

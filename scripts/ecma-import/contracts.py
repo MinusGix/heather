@@ -13,7 +13,7 @@ from call_sites import calls
 from source import DIRECTORY, RAW_WRITE, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses, table as source_table
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "de20881ec7f3e589a0c4b7ac3319de548eb2c17d1eb165702e57825091fbd9ea"
+PIN = "469e05c97f0270db98c25b50122ee50f98326a6bd37f1a68efed4a85c1dad97a"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -102,6 +102,8 @@ TYPES = {
     "an ArrayBuffer or SharedArrayBuffer": "ArrayBuffer",
     "an ArrayBuffer or a SharedArrayBuffer": "ArrayBuffer",
     "a constructor": "Function", "a SharedArrayBuffer": "ArrayBuffer",
+    "a non-negative integer or +&infin;": "FunctionLength",
+    "a property key or Private Name": "Key|PrivateName",
     "a non-negative integer or ~empty~": "Index|Empty",
     "a Shared Data Block": "SharedBlock", "an agent signifier": "AgentId",
     "~seq-cst~ or ~unordered~": "ReadOrder",

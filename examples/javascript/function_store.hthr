@@ -1,0 +1,53 @@
+// The two ! calls discharge on fresh, extensible ordinary functions.
+// The slot update must leave the public properties and extensibility alone.
+import self::function_text;
+import self::key_store;
+import self::total_integer;
+
+namespace FunctionInfo {
+    fn cell(v: Value) → OwnProperty { DataProperty(v, false, false, true) }
+
+    fn Ready<X>(s: KeyLog<X>, id: ℕ, k: PropertyKey) → Sort {
+        s.heap.extensible(id) = true ∧ s.heap.own(id, k) = None
+    }
+
+    theorem install<X>(
+        ops: PropertyOps<KeyLog<X>>, id: ℕ, k: PropertyKey, v: Value, s: KeyLog<X>,
+        ready: Ready(s, id, k),
+    ):
+        ops.define_property_or_throw(id, k, attribute(v, false, false, true), KeyLog::define).run(s) =
+        (Ok(()), s.put(id, k, cell(v)))
+    {
+        rw(PropertyOps::define_property_or_throw, Eval::bind,
+            s.fresh(id, k, attribute(v, false, false, true), ready.left, ready.right));
+        Refl()
+    }
+
+    theorem conversion(n: ℕ): SafeInteger::NumberFor(OfNat(n), as_number(Arity(n))) {
+        SafeInteger::total(OfNat(n))
+    }
+
+    theorem infinite: as_number(UnboundedArity) = Inf(false, ()) { Refl() }
+
+    theorem length<X>(ops: PropertyOps<KeyLog<X>>, id: ℕ, input: Length, s: KeyLog<X>, ready: Ready(s, id, length_key)):
+        set_length(ops, id, input, KeyLog::define).run(s) =
+        (Ok(()), s.put(id, length_key, cell(Number(as_number(input)))))
+    {
+        install(ops, id, length_key, Number(as_number(input)), s, ready)
+    }
+
+    theorem name<X>(
+        ops: PropertyOps<KeyLog<X>>, id: ℕ, n: Name, p: Option<JSString>, d: Descriptions, slot: Initial<KeyLog<X>>,
+        choice: Bool, s: KeyLog<X>, out: Label<KeyLog<X>>,
+        found: label(d, n, slot, p, choice) = Some(out),
+        ready: Ready(out.update(s), id, name_key),
+    ):
+        ∃ run: Eval<KeyLog<X>, Unit>, set_name(ops, id, n, p, d, slot, choice, KeyLog::define) = Some(run)
+            ∧ run.run(s) = (Ok(()), out.update(s).put(id, name_key, cell(Str(out.name))))
+    {
+        let action :=
+            ops.define_property_or_throw(id, name_key, attribute(Str(out.name), false, false, true), KeyLog::define);
+        rw(set_name, found);
+        ⟨Eval::modify(out.update).bind(λ _ => action), Refl(), install(ops, id, name_key, Str(out.name), out.update(s), ready)⟩
+    }
+}

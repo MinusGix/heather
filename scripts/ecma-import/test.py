@@ -57,10 +57,12 @@ import key_schema
 import key_order_tree
 import array_tree
 import enumeration_tree
+import function_tree
+import function_model
 import entries_tree
 import list_tree
 import proxy_tree
-from source import ARRAY_LIKE, PROXY_OWN, ENUMERATION
+from source import ARRAY_LIKE, PROXY_OWN, ENUMERATION, FUNCTION_PROPERTIES
 from source import ARRAY_FROM_LIST, GET_KEYS, KEY_ARRAYS, OWN_NAMES, OWN_SYMBOLS, PUBLIC_KEYS, REFLECT_KEYS
 from source import ARRAY_CREATE, ARRAY_DEFINE, ARRAY_METHODS, ARRAY_OPERATIONS, ARRAY_SET_LENGTH
 from source import KEY_HEADERS, KEY_ORDER, LIST_KEYS, SORT_KEYS
@@ -464,11 +466,12 @@ class Import(unittest.TestCase):
                                         TYPED_WITNESS, TYPED_GETTERS, TYPED_CREATION, TYPED_ELEMENTS,
                                         CANONICAL_SOURCE, TYPED_METHODS, REFLECT, OWN_LOOKUP, TYPED_OWN,
                                         DESCRIPTOR_SOURCE, DEFINE_SOURCE, PUBLIC_DEFINE, PUBLIC_LOOKUP, BATCH, ALL_DESCRIPTORS, KEY_ORDER,
-                                        ARRAY_OPERATIONS, KEY_ARRAYS, ARRAY_LIKE, PROXY_OWN, ENUMERATION, BIGINT_TEXT, UNBOX})
+                                        ARRAY_OPERATIONS, KEY_ARRAYS, ARRAY_LIKE, PROXY_OWN, ENUMERATION, FUNCTION_PROPERTIES,
+                                        BIGINT_TEXT, UNBOX})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 318)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 320)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -520,8 +523,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (331, 2028))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (319, 1972, 96))
+        self.assertEqual((full["blocks"], full["steps"]), (333, 2047))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (321, 1991, 98))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -1470,6 +1473,119 @@ class SourceMap(unittest.TestCase):
             with self.subTest(before=before):
                 self.assertNotIn(needle, emit(rule)[0])
                 self.assertIn(needle, emit(changed)[0])
+
+    def test_function_setters_require_the_asserted_target_and_a_complete_fresh_write(self):
+        verify({FUNCTION_PROPERTIES: self.generated[FUNCTION_PROPERTIES]})
+        for name, key, path in (("SetFunctionLength", "length", (2,)), ("SetFunctionName", "name", (6,))):
+            r = self.named[name]
+            checked = check_rule(r, self.interfaces)
+            self.assertEqual(checked[(1,)][0][0], "assertion")
+            (_, call), = checked[path][1]
+            self.assertEqual((call["marker"], call["normal_from"]), ("!", [(1,)]))
+            self.assertIn("FunctionInfo::install", call["normal"])
+            self.assertEqual([a["inferred"] for a in call["arguments"]], ["Function", "String", "Descriptor"])
+            for old, wrong in (("extensible", "inextensible"), ("does not have", "has"), (f'*"{key}"* own', '*"a"* own'),
+                               ("! Define", "? Define"), (f'(_F_, *"{key}"*', '(_F_, *"other"*'),
+                               ("[[Writable]]", "[[Enumerable]]"), ("~unused~", "_F_")):
+                changed = replace(r, steps=tuple(s.replace(old, wrong) for s in r.steps))
+                with self.subTest(op=name, old=old):
+                    self.assertNotEqual(r.steps, changed.steps)
+                    with self.assertRaises(ValueError):
+                        emit(changed)
+                    with self.assertRaises(ValueError):
+                        check_rule(changed, self.interfaces)
+            flags = replace(r, steps=tuple(s.replace("[[Configurable]]: *true*", "[[Configurable]]: *false*")
+                                           for s in r.steps))
+            self.assertIn(", false, false, false)", emit(flags)[0])
+        r = self.named["SetFunctionLength"]
+        self.assertEqual(self.interfaces[r.name].inputs[1], "FunctionLength")
+        broad = r.header.replace("a non-negative integer or +&infin;", "a math value")
+        self.assertIn("positive infinity", check_header(r, broad))
+        with self.assertRaises(ValueError):
+            check_header(r, broad, strict=True)
+        for value in ("_length_", "𝔽(_F_)", "𝔽(0)"):
+            changed = replace(r, steps=tuple(s.replace("𝔽(_length_)", value) for s in r.steps))
+            with self.assertRaises(ValueError):
+                check_rule(changed, self.interfaces)
+
+    def test_function_name_refines_symbols_and_private_names_then_writes_the_optional_slot(self):
+        rule = self.named["SetFunctionName"]
+        self.assertEqual(self.interfaces[rule.name].inputs, ("Function", "Key|PrivateName", "String"))
+        for old, wrong in (("a Symbol", "a String"), ("[[Description]]", "[[Name]]"),
+                           ("_description_ is", "_prefix_ is"), ("the empty String", '*"undefined"*'),
+                           ("a Private Name", "a Symbol"), ("_F_.[[InitialName]]", "_name_.[[InitialName]]"),
+                           ("_prefix_ is present", "_prefix_ is absent"), ("0x0020", "0x0009"),
+                           ("independently", "once"), ("Optionally, set", "Set"),
+                           ("[[Value]]: _name_", "[[Value]]: _prefix_")):
+            changed = replace(rule, steps=tuple(s.replace(old, wrong) for s in rule.steps))
+            with self.subTest(old=old):
+                self.assertNotEqual(rule.steps, changed.steps)
+                with self.assertRaises(ValueError):
+                    emit(changed)
+                with self.assertRaises(ValueError):
+                    check_rule(changed, self.interfaces)
+        renamed = replace(rule, steps=tuple(s.replace("_description_", "_text_") for s in rule.steps))
+        check_rule(renamed, self.interfaces)
+        self.assertEqual(emit(rule), emit(renamed))
+        changed = replace(rule, steps=tuple(s.replace('*"["*', '*"("*') for s in rule.steps))
+        self.assertIn("literal(40)", emit(changed)[0])
+        earlier = tuple(s.replace("_name_.[[Description]].", "_name_'s [[Description]] value.")
+                        if "Let _description_" in s else s for s in rule.steps if "NOTE:" not in s)
+        self.assertEqual(function_model.read(replace(rule, steps=earlier), earlier=True).plan,
+                         function_model.read(rule).plan)
+        with self.assertRaises(ValueError):
+            emit(replace(rule, steps=earlier))
+
+    def test_draft_function_name_reads_the_default_and_optional_legacy_decision(self):
+        rule = self.named["SetFunctionName"]
+        steps = (*rule.steps[:7], "1. Let _initial_ be _name_.", "1. If _prefix_ is present, then",
+                 "  1. Let _full_ be the string-concatenation of _prefix_, the code unit 0x0020 (SPACE), and _name_.",
+                 "  1. Set _initial_ to _full_.",
+                 '  1. [id="step-setfunctionname-maybe-prefix-initialname", normative-optional, legacy] '
+                 'Set _initial_ to an implementation-defined choice of either _name_ or _full_.',
+                 "  1. Set _name_ to _full_.",
+                 "1. If _F_ has an [[InitialName]] internal slot, set _F_.[[InitialName]] to _initial_.",
+                 *rule.steps[-2:])
+        draft = replace(rule, steps=steps)
+        self.assertTrue(function_model.read(draft, candidate=True).plan.draft)
+        with self.assertRaises(ValueError):
+            emit(draft)
+        for old, wrong in (("_initial_ to _full_", "_initial_ to _name_"), ("legacy", "web"),
+                           ("either _name_", "either _full_"), ("to _initial_.", "to _full_."),
+                           ("_full_ be", "_prefix_ be")):
+            changed = replace(rule, steps=tuple(s.replace(old, wrong) for s in steps))
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                function_model.read(changed, candidate=True)
+
+    def test_function_tree_tracks_flags_delimiters_conversion_and_both_prose_fragments(self):
+        def choose(c):
+            return next(t for t, v in c.cases if v == {"left": 91, "right": 93, "configurable": "true"}.get(c.label, "false"))
+
+        for name in ("SetFunctionLength", "SetFunctionName"):
+            rule = self.named[name]
+            pattern, prose = function_tree.pattern(rule)
+            raw = json.dumps(pattern, default=choose)
+            body = json.loads(raw)
+            calls = scan(body)
+            audit(rule, calls, {})
+            self.assertEqual(calls.prose, prose)
+            self.assertIn("Some(false), Some(true)", function_tree.witness(rule, body, prose))
+            with self.assertRaises(ValueError):
+                function_tree.witness(rule, body, prose[1:])
+            changed = json.loads(raw.replace("TrueLiteral", "FalseLiteral", 1))
+            self.assertIn("Some(false), Some(false)", function_tree.witness(rule, changed, prose))
+            edits = [("extensible", "sealed"), ("Configurable", "Writable"), ('"check": false', '"check": true')]
+            if name == "SetFunctionName":
+                edits.extend([("Description", "Name"), ("a Private Name", "a Symbol"), ('"hex": 32', '"hex": 9'),
+                              ("Optionally, set", "Set"), ("independently", "once")])
+                self.assertIn("literal(40)", function_tree.witness(rule, json.loads(raw.replace('"["', '"("')), prose))
+            else:
+                edits.append(("ToNumber", "ToString"))
+            for old, wrong in edits:
+                with self.subTest(name=name, old=old):
+                    self.assertIn(old, raw)
+                    with self.assertRaises(ValueError):
+                        function_tree.witness(rule, json.loads(raw.replace(old, wrong, 1)), prose)
 
     def test_enumeration_preserves_keys_descriptors_and_per_entry_creation(self):
         verify({ENUMERATION: self.generated[ENUMERATION]})
@@ -3361,8 +3477,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 318, "steps": 1972, "tests": 686, "assertions": 96, "calls": 758,
-            "propagate": 416, "normal": 41, "refinements": 121, "from_assertions": 8, "suppressed": 4,
+            "rules": 320, "steps": 1991, "tests": 694, "assertions": 98, "calls": 760,
+            "propagate": 416, "normal": 43, "refinements": 121, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -7511,6 +7627,22 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_function_setters_require_exact_spelling_slot_updates_and_attributes(self):
+        for old, wrong, law in (
+            ("OfNat(n)", "OfNat(Succ(n))", "function_store"),
+            ("Inf(false, ())", "Inf(true, ())", "function_store"),
+            ("Number(as_number(input)), false", "Number(as_number(input)), true", "function_store"),
+            ("literal(91)", "literal(40)", "function_text"),
+            ("Some(text) => bracket(text)", "Some(text) => Some(text)", "function_text"),
+            ("Some(key.description)", "Some(JSString::units([]))", "function_text"),
+            ("literal(32)", "literal(9)", "function_text"),
+            ("if overwrite", "if ! overwrite", "function_initial"),
+            ("Str(plan.name), false, false, true", "Str(plan.name), false, true, true", "function_store"),
+            ("obj, name_key, desc", "obj, length_key, desc", "function_store"),
+        ):
+            with self.subTest(old=old):
+                self.reject_mutation(FUNCTION_PROPERTIES, old, wrong, law + ".hthr")
 
     def test_enumeration_laws_reject_mistimed_and_misdirected_reads(self):
         for old, wrong, law in (

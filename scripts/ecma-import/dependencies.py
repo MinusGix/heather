@@ -10,7 +10,7 @@ from references import COMPUTED, NAMED
 from source import REFLECT_GET, REFLECT_SET, REFLECT_METHODS
 from source import FROM_DESCRIPTOR, LOOKUP_REFLECT, LOOKUP_OBJECT
 from source import ARRAY_CREATE, ARRAY_SET_LENGTH, ARRAY_DEFINE
-from source import ENUMERABLE, ENUMERABLE_OPS
+from source import ENUMERABLE, ENUMERABLE_OPS, FUNCTION_LABELS, SET_LENGTH
 from source import PROXY_KEYS, LIST_FROM_ARRAY, ARRAY_FROM_LIST, GET_KEYS, OWN_NAMES, OWN_SYMBOLS, REFLECT_KEYS
 from source import COLLECT_DESCRIPTORS, DEFINE_PROPERTIES, GET_DESCRIPTORS, OBJECT_CREATE
 from source import DEFINE_ORDINARY, DEFINE_RULES, DEFINE_REFLECT, DEFINE_OBJECT, DEFINE_THROW, TO_DESCRIPTOR
@@ -246,6 +246,8 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
             return "a property key"
         if name in ("GetValue", "PutValue") and p["ty"] == "an ECMAScript language value or a Reference Record":
             return "a Reference Record or an ECMAScript language value"
+        if name == "SetFunctionName" and p["name"] == "name" and p["ty"] == "a Private Name, a Symbol, or a String":
+            return "a property key or Private Name"
         if name == "EnumerableOwnProperties" and p["ty"] == "~key~, ~key+value~, or ~value~":
             return "~key~, ~value~, or ~key+value~"
         if name in ("ToPrimitive", "OrdinaryToPrimitive") and p["ty"] == "~number~ or ~string~":
@@ -304,6 +306,9 @@ def check_header(algorithm, header, *, strict=False):
                                           "TypedArrayLength", "TypedArrayByteLength")
             and header == algorithm.header.replace("a non-negative integer", "a math value")):
         return "ESMeta gives a math value for the length or index. Using a natural number."
+    if (not strict and algorithm.clause == SET_LENGTH
+            and header == algorithm.header.replace("a non-negative integer or +&infin;", "a math value")):
+        return "ESMeta gives a math value. Retaining natural numbers and positive infinity."
     if (not strict and algorithm.name == "TypedArrayElementSize"
             and header == algorithm.header.replace("a non-negative integer", "a math value")):
         return "ESMeta gives a math value for the size. Checking the byte count in every row."
@@ -400,6 +405,8 @@ def audit(algorithm, calls, arities):
         extra["ObjectDefineProperties"] = ("?", 2)
         if algorithm.clause == OBJECT_CREATE:
             extra["OrdinaryObjectCreate"] = ("", 1)
+    if algorithm.clause in FUNCTION_LABELS:
+        extra["DefinePropertyOrThrow"] = ("!", 3)
     if algorithm.clause == ENUMERABLE:
         extra["Get"] = ("?", 2)
         syntax.add("InvokeMethodExpression")
@@ -609,7 +616,8 @@ def audit(algorithm, calls, arities):
                 "NumericToRawBytes": 1, "CanonicalNumericIndexString": 2, "TypedArray.[[Delete]]": 1,
                 "TypedArray.[[DefineOwnProperty]]": 1, "FromPropertyDescriptor": 6,
                 "Object.getOwnPropertyDescriptors": 1, "ArraySetLength": 8,
-                "Array.[[DefineOwnProperty]]": 3, "ArrayCreate": 1, "CreateArrayFromList": 3, "CreateListFromArrayLike": 1}
+                "Array.[[DefineOwnProperty]]": 3, "ArrayCreate": 1, "CreateArrayFromList": 3, "CreateListFromArrayLike": 1,
+                "SetFunctionLength": 1, "SetFunctionName": 1}
     require(calls.assertions == expected.get(algorithm.name, 0),
             "unexpected ! assertion of normal completion")
 

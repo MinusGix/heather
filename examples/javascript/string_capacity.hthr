@@ -1,0 +1,47 @@
+// ECMA-262 #sec-ecmascript-language-types-string-type. None means
+// this sequence has no representative in the specified result type.
+// It does not denote an ECMAScript exception.
+import self::values;
+
+namespace JSString {
+    fn pack(chars: List<CodeUnit>) → Option<JSString> {
+        if short: chars.len() < 2 ^ 53 { Some(JSString::units(chars, short)) } else { None }
+    }
+
+    theorem unpack(xs: List<CodeUnit>, s: JSString): pack(xs) = Some(s) ↔ s.value = xs {
+        rw(pack);
+        if h: xs.len() < 2 ^ 53 {
+            ⟨
+                λ e => {
+                    have eq: s = JSString::units(xs, h) := Option::some_inj(e).symm;
+                    rw(eq);
+                    Refl()
+                },
+                λ e => {
+                    match s {
+                        Restricted::mk(cs, valid) => {
+                            have eq: cs = xs := e;
+                            rw(-eq);
+                            Refl()
+                        },
+                    }
+                },
+            ⟩
+        } else {
+            ⟨λ e => false_elim(Option::none_ne_some(e)), λ e => {
+                have short: s.value.len() < 2 ^ 53 := s.valid;
+                rw(e) in short;
+                false_elim(h(short))
+            }⟩
+        }
+    }
+
+    theorem too_long(xs: List<CodeUnit>): pack(xs) = None ↔ 2 ^ 53 <= xs.len() {
+        rw(pack);
+        if h: xs.len() < 2 ^ 53 {
+            ⟨λ bad => false_elim(Option::none_ne_some(bad.symm)), λ big => false_elim(by omega)⟩
+        } else {
+            ⟨λ _ => by omega, λ _ => Refl()⟩
+        }
+    }
+}

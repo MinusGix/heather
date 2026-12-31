@@ -3,7 +3,6 @@
 import self::radix;
 import self::position;
 import self::unbox;
+import self::string_capacity;
 
-fn JSRadix::pack(chars: List<CodeUnit>) → Option<JSString> {
-    if short: chars.len() < 2 ^ 53 { Some(JSString::units(chars, short)) } else { None }
-}
+fn JSRadix::pack(chars: List<CodeUnit>) → Option<JSString> { JSString::pack(chars) }

@@ -1,0 +1,57 @@
+// Project the public spelling and the selected receiver's InitialName.
+// An overwrite stores exactly the String supplied, irrespective of the old one.
+import self::function_initial;
+
+namespace FunctionInfo {
+    fn selected → Initial<JSString> { WithInitial(λ name _ => name) }
+
+    fn observe(
+        d: Descriptions,
+        n: Name,
+        p: Option<JSString>,
+        overwrite: Bool,
+        old: JSString,
+    ) → Option<JSString × JSString> {
+        label(d, n, selected, p, overwrite).map(λ x => (x.name, x.update(old)))
+    }
+
+    theorem selected_ok: Replaces(selected) { λ _ _ _ => Refl() }
+
+    theorem separates(
+        d: Descriptions, n: Name, p: JSString, old: JSString,
+        room: overhead(Some(p)) + base(d, n).len() < 2 ^ 53,
+    ):
+        ∃ raw, full: JSString, raw ≠ full
+            ∧ observe(d, n, Some(p), false, old) = Some((full, raw))
+            ∧ observe(d, n, Some(p), true, old) = Some((full, full))
+    {
+        have ⟨a, x, first, raw, shown, left⟩ := fits(d, n, selected, Some(p), false, selected_ok, room);
+        have ⟨b, y, last, _, same, right⟩ := fits(d, n, selected, Some(p), true, selected_ok, room);
+        have eq: y.name = x.name := { apply project_inj; same.trans(shown.symm) };
+        have diff: a ≠ x.name := λ e => {
+            rw(-e, raw) in shown;
+            have lengths := cong_fn(List::len, shown);
+            rw(count, overhead) in lengths;
+            by omega
+        };
+        rw(observe, first, last, Option::map, left(old), right(old), eq);
+        ⟨a, x.name, diff, Refl(), Refl()⟩
+    }
+
+    theorem unprefixed(d: Descriptions, n: Name, old: JSString, flag: Bool):
+        observe(d, n, None, flag, old) = spelling(d, n).map(λ name => (name, name))
+    {
+        rw(observe, label);
+        match spelling(d, n) {
+            _ => Refl(),
+        }
+    }
+
+    theorem symbol_examples(i: ℕ):
+        spelling(λ _ => None, PublicName(SymbolKey(i))) = Some(JSString::units([]))
+            ∧ spelling(λ _ => Some(JSString::units([])), PublicName(SymbolKey(i))) =
+        Some(JSString::ascii("[]"))
+    {
+        ⟨Refl(), Refl()⟩
+    }
+}

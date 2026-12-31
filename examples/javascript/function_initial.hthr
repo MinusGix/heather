@@ -1,0 +1,68 @@
+// No code can run between the two writes to the internal slot.
+// A concrete slot overwrites its previous value. An absent slot is inert.
+import self::function_text;
+
+namespace FunctionInfo {
+    fn Replaces<S>(slot: Initial<S>) → Sort {
+        ∀ a, b: JSString, ∀ s: S, write(slot, b, write(slot, a, s)) = write(slot, b, s)
+    }
+
+    theorem choice<S>(
+        slot: Initial<S>, name: JSString, p: Option<JSString>, overwrite: Bool, out: Label<S>,
+        ok: Replaces(slot),
+        found: decorate(slot, name, p, overwrite) = Some(out),
+    ): ∀ s: S, out.update(s) = write(slot, if overwrite { out.name } else { name }, s) {
+        λ s => match p generalizing (found) {
+            None => {
+                have same: Label::mk(name, write(slot, name)) = out := Option::some_inj(found);
+                rw(-same);
+                match overwrite {
+                    _ => Refl(),
+                }
+            },
+            Some(pre) => {
+                rw(decorate) in found;
+                match prefixed(pre, name) generalizing (found) {
+                    None => false_elim(Option::none_ne_some(found)),
+                    Some(full) => {
+                        rw(Option::map) in found;
+                        rw(-Option::some_inj(found));
+                        match overwrite {
+                            false => Refl(),
+                            true => ok(name, full, s),
+                        }
+                    },
+                }
+            },
+        }
+    }
+
+    theorem fits<S>(
+        d: Descriptions, n: Name, slot: Initial<S>, p: Option<JSString>, overwrite: Bool,
+        ok: Replaces(slot),
+        room: overhead(p) + base(d, n).len() < 2 ^ 53,
+    ):
+        ∃ raw: JSString, ∃ out: Label<S>, label(d, n, slot, p, overwrite) = Some(out)
+            ∧ raw.value = base(d, n)
+            ∧ out.name.value = chars(p, base(d, n))
+            ∧ ∀ s: S, out.update(s) = write(slot, if overwrite { out.name } else { raw }, s)
+    {
+        have small: base(d, n).len() < 2 ^ 53 := by omega;
+        let raw := JSString::units(base(d, n), small);
+        have first: spelling(d, n) = Some(raw) :=
+            exact(d, n).trans(JSString::unpack(base(d, n), raw).mpr(Refl()));
+        have show := visible(d, n, slot, p, overwrite);
+        match h: label(d, n, slot, p, overwrite) generalizing (show) {
+            None => {
+                have wide := JSString::too_long(chars(p, base(d, n))).mp(show.symm);
+                rw(count) in wide;
+                false_elim(by omega)
+            },
+            Some(out) => {
+                rw(label, first) in h;
+                ⟨raw, out, Refl(), Refl(), JSString::unpack(chars(p, base(d, n)), out.name).mp(show.symm),
+                    choice(slot, raw, p, overwrite, out, ok, h)⟩
+            },
+        }
+    }
+}
