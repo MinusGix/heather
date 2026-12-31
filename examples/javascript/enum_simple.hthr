@@ -1,0 +1,54 @@
+// Even an exotic source can affect the descriptor lookups. In key
+// mode no other operation on the source occurs after the snapshot.
+import self::enum_gather;
+
+namespace Enumeration {
+    fn name<S>(k: JSString) → Eval<S, Value> { Eval::pure(Str(k)) }
+
+    fn get<S>(ops: PropertyOps<S>, obj: ℕ, k: JSString) → Eval<S, Value> {
+        ops.get_object(obj, StringKey(k))
+    }
+
+    theorem use_name<X>(f: JSArray::Factory<X>, obj: ℕ): Uses(f, obj, EnumKeys, name) {
+        λ _ _ => Refl()
+    }
+
+    theorem use_get<X>(f: JSArray::Factory<X>, obj: ℕ): Uses(f, obj, EnumValues, get(f.vm.ops, obj)) {
+        λ k t => {
+            have fuse := Eval::map_map(get(f.vm.ops, obj, k), λ v => Some(v), contribution, t);
+            fuse.symm
+        }
+    }
+
+    theorem no_get<X>(
+        f: JSArray::Factory<X>, m: OwnMethods<JSArray::Heap<X>>, obj: ℕ, s: JSArray::Heap<X>,
+    ): JSArray::enumerable(f, m, obj, EnumKeys).run(s) = simple(m, obj, name).run(s) {
+        simple_case(f, m, obj, EnumKeys, name, use_name(f, obj), s)
+    }
+
+    theorem no_pair<X>(f: JSArray::Factory<X>, m: OwnMethods<JSArray::Heap<X>>, obj: ℕ, s: JSArray::Heap<X>):
+        JSArray::enumerable(f, m, obj, EnumValues).run(s) = simple(m, obj, get(f.vm.ops, obj)).run(s)
+    {
+        simple_case(f, m, obj, EnumValues, get(f.vm.ops, obj), use_get(f, obj), s)
+    }
+
+    theorem independent<X>(f, g: JSArray::Factory<X>, m: OwnMethods<JSArray::Heap<X>>, obj: ℕ, s: JSArray::Heap<X>):
+        JSArray::enumerable(f, m, obj, EnumKeys).run(s) = JSArray::enumerable(g, m, obj, EnumKeys).run(s)
+    {
+        no_get(f, m, obj, s).trans(no_get(g, m, obj, s).symm)
+    }
+
+    theorem observed<S>(
+        m: OwnMethods<S>, obj: ℕ, take: JSString → Eval<S, Value>, ks: List<PropertyKey>, s, t, u: S, vs: List<Value>,
+        seen: m.keys(obj).run(s) = (Ok(ks), t),
+        done: simple(m, obj, take).run(s) = (Ok(Some(vs)), u),
+    ): Eval::gather(ks, filter(m, obj, take)).run(t) = (Ok(vs), u) {
+        rw(simple, Eval::bind, seen) in done;
+        have exact: each(m, obj, take, ks).run(t) = (Ok(Some(vs)), u) := done;
+        rw(each, Eval::map, Eval::bind) in exact;
+        match h: Eval::gather(ks, filter(m, obj, take)).run(t) {
+            (Err(_), _) => by ground(Eval::pure),
+            (Ok(_), _) => by ground(Eval::pure),
+        }
+    }
+}

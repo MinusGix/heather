@@ -1,0 +1,145 @@
+// For keys and values, allocation is confined to the final array.
+// Relate this loop to the common effectful filter-map, including throws.
+import self::enum_steps;
+import self::batch_prefix;
+import self::eval_gather;
+
+namespace Enumeration {
+    fn contribution(v: Option<Value>) → Item {
+        match v {
+            None => SkipKey,
+            Some(x) => EmitValue(x),
+        }
+    }
+
+    priv theorem front<S>(
+        e: Eval<S, Option<List<Value>>>, r: Eval<S, List<Value>>, v: Value, s: S,
+        ok: e.run(s) = r.map(λ vs => Some(vs)).run(s),
+    ): e.map(λ values => values.map(λ vs => [v, ..vs])).run(s)
+        = r.map(λ vs => [v, ..vs]).map(λ vs => Some(vs)).run(s)
+    {
+        rw(Eval::map, Eval::bind, ok, Eval::map, Eval::bind);
+        match h: r.run(s) {
+            (Ok(_), _) => Refl(),
+            (Err(_), _) => Refl(),
+        }
+    }
+
+    theorem gather<S>(
+        ks: List<PropertyKey>, step: PropertyKey → Eval<S, Item>, read: PropertyKey → Eval<S, Option<Value>>,
+        agrees: ∀ k: PropertyKey, ∀ s: S, step(k).run(s) = read(k).map(contribution).run(s),
+    ): ∀ s: S, collect(ks, step).run(s) = Eval::gather(ks, read).map(λ vs => Some(vs)).run(s) {
+        match ks {
+            [] => λ _ => Refl(),
+            [k, ..tail] with (ih) => λ s => {
+                rw(collect, Eval::bind, agrees(k, s), Eval::gather, Eval::map, Eval::bind);
+                match h: read(k).run(s) {
+                    (Err(_), _) => Refl(),
+                    (Ok(None), t) => ih(t),
+                    (Ok(Some(v)), t) => front(collect(tail, step), Eval::gather(tail, read), v, t, ih(t)),
+                }
+            },
+        }
+    }
+
+    fn filter<S>(
+        m: OwnMethods<S>,
+        obj: ℕ,
+        take: JSString → Eval<S, Value>,
+        key: PropertyKey,
+    ) → Eval<S, Option<Value>> {
+        match key {
+            SymbolKey(_) => Eval::pure(None),
+            StringKey(k) => {
+                let d <- m.lookup(obj, StringKey(k));
+                match d {
+                    None => Eval::pure(None),
+                    Some(p) => if p.enumerable() {
+                        take(k).map(λ v => Some(v))
+                    } else {
+                        Eval::pure(None)
+                    },
+                }
+            },
+        }
+    }
+
+    fn each<S>(
+        m: OwnMethods<S>,
+        obj: ℕ,
+        take: JSString → Eval<S, Value>,
+        ks: List<PropertyKey>,
+    ) → Eval<S, Option<List<Value>>> {
+        Eval::gather(ks, filter(m, obj, take)).map(λ vs => Some(vs))
+    }
+
+    fn simple<S>(m: OwnMethods<S>, obj: ℕ, take: JSString → Eval<S, Value>) → Eval<S, Option<List<Value>>> {
+        m.keys(obj).bind(each(m, obj, take))
+    }
+
+    fn Uses<X>(
+        f: JSArray::Factory<X>,
+        obj: ℕ,
+        mode: EnumerationKind,
+        take: JSString → Eval<JSArray::Heap<X>, Value>,
+    ) → Sort {
+        ∀ k: JSString, ∀ t: JSArray::Heap<X>, selected(f, obj, mode, StringKey(k)).run(t)
+            = take(k).map(λ v => Some(v)).map(contribution).run(t)
+    }
+
+    priv theorem bridge<S>(
+        lookup: Eval<S, Option<OwnProperty>>, first: Eval<S, Item>, read: Eval<S, Value>,
+        ok: ∀ t: S, first.run(t) = read.map(λ v => Some(v)).map(contribution).run(t),
+        s: S,
+    ): lookup.bind(λ d => match d {
+        None => Eval::pure(SkipKey),
+        Some(p) => if p.enumerable() == true { first } else { Eval::pure(SkipKey) },
+    }).run(s) = lookup.bind(λ d => match d {
+        None => Eval::pure(None),
+        Some(p) => if p.enumerable() { read.map(λ v => Some(v)) } else { Eval::pure(None) },
+    }).map(contribution).run(s) {
+        rw(Eval::map, Eval::bind);
+        match seen: lookup.run(s) {
+            (Err(_), _) => Refl(),
+            (Ok(None), _) => Refl(),
+            (Ok(Some(p)), t) => match flag: p.enumerable() {
+                true => ok(t),
+                false => Refl(),
+            },
+        }
+    }
+
+    theorem simple_visit<X>(
+        f: JSArray::Factory<X>, m: OwnMethods<JSArray::Heap<X>>, obj: ℕ, mode: EnumerationKind,
+        take: JSString → Eval<JSArray::Heap<X>, Value>,
+        ok: Uses(f, obj, mode, take),
+        k: PropertyKey, s: JSArray::Heap<X>,
+    ): visit(f, m, obj, mode, k).run(s) = filter(m, obj, take, k).map(contribution).run(s) {
+        match k {
+            SymbolKey(_) => Refl(),
+            StringKey(key) => {
+                rw(string_step);
+                bridge(m.lookup(obj, StringKey(key)), selected(f, obj, mode, StringKey(key)), take(key), ok(key), s)
+            },
+        }
+    }
+
+    theorem simple_scan<X>(
+        f: JSArray::Factory<X>, m: OwnMethods<JSArray::Heap<X>>, obj: ℕ, mode: EnumerationKind,
+        take: JSString → Eval<JSArray::Heap<X>, Value>,
+        ok: Uses(f, obj, mode, take),
+        ks: List<PropertyKey>, s: JSArray::Heap<X>,
+    ): scan(f, m, obj, mode, ks).run(s) = each(m, obj, take, ks).run(s) {
+        gather(ks, visit(f, m, obj, mode), filter(m, obj, take), simple_visit(f, m, obj, mode, take, ok), s)
+    }
+
+    theorem simple_case<X>(
+        f: JSArray::Factory<X>, m: OwnMethods<JSArray::Heap<X>>, obj: ℕ, mode: EnumerationKind,
+        take: JSString → Eval<JSArray::Heap<X>, Value>,
+        ok: Uses(f, obj, mode, take),
+        s: JSArray::Heap<X>,
+    ): JSArray::enumerable(f, m, obj, mode).run(s) = simple(m, obj, take).run(s) {
+        Eval::then_eq(m.keys(obj), scan(f, m, obj, mode), each(m, obj, take), s,
+            simple_scan(f, m, obj, mode, take, ok))
+    }
+}

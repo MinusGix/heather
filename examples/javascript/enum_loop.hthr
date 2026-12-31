@@ -1,0 +1,83 @@
+// Prefix reasoning applies to all three modes. An allocation in the
+// prefix survives a later throw. No result array is built on that path.
+import self::enum_steps;
+
+namespace Enumeration {
+    fn after<S>(tail: Eval<S, Option<List<Value>>>, item: Item) → Eval<S, Option<List<Value>>> {
+        match item {
+            SkipKey => tail,
+            EmitValue(v) => tail.map(λ values => values.map(λ vs => [v, ..vs])),
+            UnbuiltEntry => Eval::pure(None),
+        }
+    }
+
+    theorem skip<S>(
+        ks: List<PropertyKey>, step: PropertyKey → Eval<S, Item>, k: PropertyKey, s, t: S,
+        ignored: step(k).run(s) = (Ok(SkipKey), t),
+    ): collect([k, ..ks], step).run(s) = collect(ks, step).run(t) {
+        Eval::bind_ok(ignored, after(collect(ks, step)))
+    }
+
+    theorem include<S>(
+        ks: List<PropertyKey>, step: PropertyKey → Eval<S, Item>, k: PropertyKey, s, t, u: S, v: Value, vs: List<Value>,
+        first: step(k).run(s) = (Ok(EmitValue(v)), t),
+        rest: collect(ks, step).run(t) = (Ok(Some(vs)), u),
+    ): collect([k, ..ks], step).run(s) = (Ok(Some([v, ..vs])), u) {
+        have start := Eval::bind_ok(first, after(collect(ks, step)));
+        have end := Eval::bind_ok(rest, λ values => Eval::pure(values.map(λ xs => [v, ..xs])));
+        start.trans(end)
+    }
+
+    theorem throw_first<S>(
+        ks: List<PropertyKey>, step: PropertyKey → Eval<S, Item>, k: PropertyKey, s, t: S, ex: Value,
+        stop: step(k).run(s) = (Err(ex), t),
+    ): collect([k, ..ks], step).run(s) = (Err(ex), t) {
+        Eval::bind_err(stop, after(collect(ks, step)))
+    }
+
+    theorem throw_later<S>(
+        ks: List<PropertyKey>, step: PropertyKey → Eval<S, Item>, k: PropertyKey, s, t, u: S, v, ex: Value,
+        first: step(k).run(s) = (Ok(EmitValue(v)), t),
+        stop: collect(ks, step).run(t) = (Err(ex), u),
+    ): collect([k, ..ks], step).run(s) = (Err(ex), u) {
+        have start := Eval::bind_ok(first, after(collect(ks, step)));
+        have end := Eval::bind_err(stop, λ values => Eval::pure(values.map(λ xs => [v, ..xs])));
+        start.trans(end)
+    }
+
+    theorem first_throw<S>(
+        left, right: List<PropertyKey>, step: PropertyKey → Eval<S, Item>, k: PropertyKey, ex: Value,
+    ): ∀ s, t, u: S, ∀ vs: List<Value>, collect(left, step).run(s) = (Ok(Some(vs)), t)
+        → step(k).run(t) = (Err(ex), u)
+        → collect(left ++ [k, ..right], step).run(s) = (Err(ex), u)
+    {
+        match left {
+            [] => λ s t u vs done stop => {
+                have eq := Eval::ok_unique(collect([], step), s, s, t, Some([]), Some(vs), Refl(), done).right;
+                rw(eq);
+                throw_first(right, step, k, t, u, ex, stop)
+            },
+            [p, ..tail] with (ih) => λ s t u vs done stop => {
+                have ⟨item, w, start, more⟩ :=
+                    Eval::split_ok(step(p), after(collect(tail, step)), s, t, Some(vs), done);
+                match item {
+                    SkipKey => skip(tail ++ [k, ..right], step, p, s, w, start).trans(ih(w, t, u, vs, more, stop)),
+                    UnbuiltEntry => by ground(after, Eval::pure),
+                    EmitValue(v) => {
+                        have ⟨out, z, got, same⟩ := Eval::split_ok(collect(tail, step),
+                            λ values => Eval::pure(values.map(λ xs => [v, ..xs])), w, t, Some(vs), more);
+                        match out {
+                            None => by ground(Eval::pure, Option::map),
+                            Some(rest) => {
+                                have eq: z = t := by ground(Eval::pure);
+                                rw(eq) in got;
+                                throw_later(tail ++ [k, ..right], step, p, s, w, u, v, ex, start,
+                                    ih(w, t, u, rest, got, stop))
+                            },
+                        }
+                    },
+                }
+            },
+        }
+    }
+}

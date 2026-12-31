@@ -1,0 +1,118 @@
+// A name result has a unique possible source key. This is enough
+// to prove distinctness without any assumption about descriptor traps.
+import self::enum_simple;
+import self::eval_keys;
+
+namespace Eval {
+    theorem source_of<A, B>(rel: A → B → Sort, xs: List<A>):
+        ∀ ys: List<B>, Subsequence(rel, xs, ys) → ∀ y ∈ ys, ∃ x: A, Mem(x, xs) ∧ rel(x, y)
+    {
+        match xs {
+            [] => λ ys empty y mem => {
+                have eq: ys = [] := empty;
+                rw(eq) in mem;
+                match mem {}
+            },
+            [x, ..tail] with (ih) => λ ys sub y mem => {
+                rw(Subsequence) in sub;
+                match sub {
+                    Inl(skip) => {
+                        have ⟨a, inside, related⟩ := ih(ys, skip, y, mem);
+                        ⟨a, Inr(inside), related⟩
+                    },
+                    Inr(⟨b, rest, same, here, next⟩) => {
+                        rw(same, Mem) in mem;
+                        match mem {
+                            Inl(eq) => ⟨x, Inl(Refl()), { rw(eq); here }⟩,
+                            Inr(more) => {
+                                have ⟨a, inside, related⟩ := ih(rest, next, y, more);
+                                ⟨a, Inr(inside), related⟩
+                            },
+                        }
+                    },
+                }
+            },
+        }
+    }
+
+    theorem distinct<A, B>(
+        rel: A → B → Sort,
+        determines: ∀ a, b: A, ∀ v: B, rel(a, v) → rel(b, v) → a = b,
+        xs: List<A>,
+    ): NoDup(xs) → ∀ ys: List<B>, Subsequence(rel, xs, ys) → NoDup(ys) {
+        match xs {
+            [] => λ _ ys empty => {
+                have eq: ys = [] := empty;
+                rw(eq);
+                Triv
+            },
+            [a, ..tail] with (ih) => λ d ys sub => {
+                rw(Subsequence) in sub;
+                match sub {
+                    Inl(skip) => ih(d.snd, ys, skip),
+                    Inr(⟨v, rest, same, here, next⟩) => {
+                        rw(same);
+                        have fresh: Mem(v, rest) → Empty := λ mem => {
+                            have ⟨b, inside, there⟩ := source_of(rel, tail, rest, next, v, mem);
+                            d.fst({ rw(determines(a, b, v, here, there)); inside })
+                        };
+                        (fresh, ih(d.snd, rest, next))
+                    },
+                }
+            },
+        }
+    }
+}
+
+namespace Enumeration {
+    fn Printed(k: PropertyKey, v: Value) → Sort {
+        ∃ s: JSString, k = StringKey(s) ∧ v = Str(s)
+    }
+
+    theorem determines(a, b: PropertyKey, v: Value, first: Printed(a, v), second: Printed(b, v)): a = b {
+        have ⟨x, ka, vx⟩ := first;
+        have ⟨y, kb, vy⟩ := second;
+        have same: x = y := cong_fn(
+            λ (u: Value) => match u {
+                Str(z) => z,
+                _ => x,
+            },
+            vx.symm.trans(vy),
+        );
+        ka.trans(cong_fn(StringKey, same)).trans(kb.symm)
+    }
+
+    theorem printed<S>(m: OwnMethods<S>, obj: ℕ, k: PropertyKey):
+        filter(m, obj, name, k).OnSuccess(Eval::Pick(Printed, k))
+    {
+        match k {
+            SymbolKey(i) => Eval::on_pure(None, Eval::Pick(Printed, SymbolKey(i)), ()),
+            StringKey(str) => {
+                let post := Eval::Pick(Printed, StringKey(str));
+                let project: Option<OwnProperty> → Eval<S, Option<Value>> := λ x => match x {
+                    None => Eval::pure(None),
+                    Some(p) => if p.enumerable() { Eval::pure(Some(Str(str))) } else { Eval::pure(None) },
+                };
+                apply Eval::on_then(m.lookup(obj, StringKey(str)), project, post);
+                λ x => match x {
+                    None => Eval::on_pure(None, post, ()),
+                    Some(p) => match yes: p.enumerable() {
+                        true => Eval::on_pure(Some(Str(str)), post, ⟨str, Refl(), Refl()⟩),
+                        false => Eval::on_pure(None, post, ()),
+                    },
+                }
+            },
+        }
+    }
+
+    theorem ordered<X>(
+        f: JSArray::Factory<X>, m: OwnMethods<JSArray::Heap<X>>, obj: ℕ, ks: List<PropertyKey>,
+        s, t, u: JSArray::Heap<X>, vs: List<Value>,
+        seen: m.keys(obj).run(s) = (Ok(ks), t),
+        done: JSArray::enumerable(f, m, obj, EnumKeys).run(s) = (Ok(Some(vs)), u),
+    ): Eval::Subsequence(Printed, ks, vs) {
+        rw(no_get) in done;
+        have sub := Eval::gathered(ks, filter(m, obj, name), Printed, printed(m, obj));
+        sub(t, vs, u, observed(m, obj, name, ks, s, t, u, vs, seen, done))
+    }
+}

@@ -1,0 +1,104 @@
+// On a successful Get, entries materializes the pair *here*, even
+// when a later descriptor lookup throws before the outer array exists.
+import self::enum_loop;
+import self::enum_api;
+import self::key_boundaries;
+
+namespace Enumeration {
+    fn pair(k: JSString, v: Value) → List<Value> { [Str(k), v] }
+
+    fn emitted<S>(id: Option<ℕ>) → Eval<S, Item> {
+        match id {
+            None => Eval::pure(UnbuiltEntry),
+            Some(i) => Eval::pure(EmitValue(Object(i))),
+        }
+    }
+
+    fn pack<X>(f: JSArray::Factory<X>, k: JSString, v: Value) → Eval<JSArray::Heap<X>, Item> {
+        JSArray::from_list(f, pair(k, v)).bind(emitted)
+    }
+
+    theorem stop_get<X>(
+        f: JSArray::Factory<X>, obj: ℕ, k: JSString, s, t: JSArray::Heap<X>, ex: Value,
+        stop: f.vm.ops.get_object(obj, StringKey(k)).run(s) = (Err(ex), t),
+    ):
+        selected(f, obj, EnumValues, StringKey(k)).run(s) = (Err(ex), t)
+            ∧ selected(f, obj, EnumEntries, StringKey(k)).run(s) = (Err(ex), t)
+    {
+        ⟨Eval::bind_err(stop, λ v => Eval::pure(EmitValue(v))), Eval::bind_err(stop, pack(f, k))⟩
+    }
+
+    theorem got<X>(
+        f: JSArray::Factory<X>, obj: ℕ, k: JSString, v: Value, s, t: JSArray::Heap<X>,
+        read: f.vm.ops.get_object(obj, StringKey(k)).run(s) = (Ok(v), t),
+    ):
+        selected(f, obj, EnumValues, StringKey(k)).run(s) = (Ok(EmitValue(v)), t)
+            ∧ selected(f, obj, EnumEntries, StringKey(k)).run(s) = pack(f, k, v).run(t)
+    {
+        ⟨Eval::bind_ok(read, λ x => Eval::pure(EmitValue(x))), Eval::bind_ok(read, pack(f, k))⟩
+    }
+
+    theorem pair_names<X>(f: JSArray::Factory<X>): JSArray::Prints(f.digits, f.policy, 2) {
+        JSArray::safe_names(f.digits, f.policy, 2,
+            le_of_lt(lt_trans(KeyProof::small(2, by omega), KeyProof::safe)))
+    }
+
+    theorem allocated<X>(
+        f: JSArray::Factory<X>, k: JSString, v: Value, s: JSArray::Heap<X>,
+        room: Dictionary::Space(s),
+    ):
+        pack(f, k, v).run(s) = (Ok(EmitValue(Object(s.heap.extra.next))), JSArray::result(f, s, pair(k, v)))
+            ∧ JSArray::Returns(f, s, pair(k, v), (Ok(Some(s.heap.extra.next)), JSArray::result(f, s, pair(k, v))))
+    {
+        have exact := JSArray::from_list_exact(f, s, pair(k, v), room, pair_names(f)).left;
+        have built := JSArray::list_result(f, s, pair(k, v), room, pair_names(f));
+        rw(exact) in built;
+        ⟨Eval::bind_ok(e = JSArray::from_list(f, pair(k, v)), s = s, exact, emitted), built⟩
+    }
+
+    theorem made<X>(
+        f: JSArray::Factory<X>, m: OwnMethods<JSArray::Heap<X>>, obj: ℕ, k: JSString, p: OwnProperty, v: Value,
+        s, t, u: JSArray::Heap<X>,
+        found: m.lookup(obj, StringKey(k)).run(s) = (Ok(Some(p)), t),
+        yes: p.enumerable() = true,
+        read: f.vm.ops.get_object(obj, StringKey(k)).run(t) = (Ok(v), u),
+        room: Dictionary::Space(u),
+    ): visit(f, m, obj, EnumEntries, StringKey(k)).run(s)
+        = (Ok(EmitValue(Object(u.heap.extra.next))), JSArray::result(f, u, pair(k, v)))
+    {
+        visible(f, m, obj, EnumEntries, k, p, s, t, found, yes)
+            .trans(got(f, obj, k, v, t, u, read).right).trans(allocated(f, k, v, u, room).left)
+    }
+
+    theorem no_outer<X>(
+        f: JSArray::Factory<X>, m: OwnMethods<JSArray::Heap<X>>, mode: EnumerationKind, input: Value, obj: ℕ,
+        left, right: List<PropertyKey>, k: PropertyKey, vs: List<Value>, s, a, b, c, t: JSArray::Heap<X>, ex: Value,
+        ok: f.vm.ops.to_object(input).run(s) = (Ok(obj), a),
+        seen: m.keys(obj).run(a) = (Ok(left ++ [k, ..right]), b),
+        done: scan(f, m, obj, mode, left).run(b) = (Ok(Some(vs)), c),
+        stopped: visit(f, m, obj, mode, k).run(c) = (Err(ex), t),
+    ): call(f, m, input, mode).run(s) = (Err(ex), t) {
+        have abort := first_throw(left, right, visit(f, m, obj, mode), k, ex, b, c, t, vs, done, stopped);
+        have keys := snapshot(f, m, obj, mode, left ++ [k, ..right], a, b, seen);
+        failed(f, m, mode, input, obj, s, a, t, ex, ok, keys.trans(abort))
+    }
+
+    theorem late_throw<X>(
+        f: JSArray::Factory<X>, m: OwnMethods<JSArray::Heap<X>>, obj: ℕ, k, next: JSString, p: OwnProperty,
+        v, ex: Value, more: List<PropertyKey>, s, a, b, c, t: JSArray::Heap<X>,
+        seen: m.keys(obj).run(s) = (Ok([StringKey(k), StringKey(next), ..more]), a),
+        found: m.lookup(obj, StringKey(k)).run(a) = (Ok(Some(p)), b),
+        yes: p.enumerable() = true,
+        read: f.vm.ops.get_object(obj, StringKey(k)).run(b) = (Ok(v), c),
+        room: Dictionary::Space(c),
+        stop: m.lookup(obj, StringKey(next)).run(JSArray::result(f, c, pair(k, v))) = (Err(ex), t),
+    ): JSArray::entries(f, m, Object(obj)).run(s) = (Err(ex), t) {
+        let u := JSArray::result(f, c, pair(k, v));
+        let item := Object(c.heap.extra.next);
+        have first := made(f, m, obj, k, p, v, a, b, c, found, yes, read, room);
+        have one := include([], visit(f, m, obj, EnumEntries), StringKey(k), a, u, u, item, [], first, Refl());
+        have last := abrupt(f, m, obj, EnumEntries, next, ex, u, t, stop);
+        no_outer(f, m, EnumEntries, Object(obj), obj, [StringKey(k)], more, StringKey(next), [item],
+            s, s, a, u, t, ex, Refl(), seen, one, last)
+    }
+}

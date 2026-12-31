@@ -674,6 +674,66 @@
       </emu-alg>
     </emu-clause>
 
+    <emu-clause id="sec-enumerableownproperties" type="abstract operation" oldids="sec-enumerableownpropertynames">
+      <h1>
+        EnumerableOwnProperties (
+          _O_: an Object,
+          _kind_: ~key~, ~value~, or ~key+value~,
+        ): either a normal completion containing a List of ECMAScript language values or a throw completion
+      </h1>
+      <dl class="header">
+      </dl>
+      <emu-alg>
+        1. Let _ownKeys_ be ? <emu-meta effects="user-code">_O_.[[OwnPropertyKeys]]()</emu-meta>.
+        1. Let _results_ be a new empty List.
+        1. For each element _key_ of _ownKeys_, do
+          1. If _key_ is a String, then
+            1. Let _desc_ be ? <emu-meta effects="user-code">_O_.[[GetOwnProperty]](_key_)</emu-meta>.
+            1. If _desc_ is not *undefined* and _desc_.[[Enumerable]] is *true*, then
+              1. If _kind_ is ~key~, then
+                1. Append _key_ to _results_.
+              1. Else,
+                1. Let _value_ be ? Get(_O_, _key_).
+                1. If _kind_ is ~value~, then
+                  1. Append _value_ to _results_.
+                1. Else,
+                  1. Assert: _kind_ is ~key+value~.
+                  1. Let _entry_ be CreateArrayFromList(« _key_, _value_ »).
+                  1. Append _entry_ to _results_.
+        1. Return _results_.
+      </emu-alg>
+    </emu-clause>
+
+      <emu-clause id="sec-object.keys" type="built-in function">
+        <h1>Object.keys ( _O_ )</h1>
+        <p>This function performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _obj_ be ? ToObject(_O_).
+          1. Let _keyList_ be ? EnumerableOwnProperties(_obj_, ~key~).
+          1. Return CreateArrayFromList(_keyList_).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-object.values" type="built-in function">
+        <h1>Object.values ( _O_ )</h1>
+        <p>This function performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _obj_ be ? ToObject(_O_).
+          1. Let _valueList_ be ? EnumerableOwnProperties(_obj_, ~value~).
+          1. Return CreateArrayFromList(_valueList_).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-object.entries" type="built-in function">
+        <h1>Object.entries ( _O_ )</h1>
+        <p>This function performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _obj_ be ? ToObject(_O_).
+          1. Let _entryList_ be ? EnumerableOwnProperties(_obj_, ~key+value~).
+          1. Return CreateArrayFromList(_entryList_).
+        </emu-alg>
+      </emu-clause>
+
     <emu-clause id="sec-proxy-object-internal-methods-and-internal-slots-ownpropertykeys" type="internal method">
       <h1>[[OwnPropertyKeys]] ( ): either a normal completion containing a List of property keys or a throw completion</h1>
       <dl class="header">

@@ -1,0 +1,93 @@
+// A single specification for the public entry points, from the first
+// conversion through construction of the result in the actual heap.
+import self::enum_steps;
+import self::array_access;
+
+namespace Enumeration {
+    fn call<X>(
+        f: JSArray::Factory<X>,
+        m: OwnMethods<JSArray::Heap<X>>,
+        input: Value,
+        mode: EnumerationKind,
+    ) → Eval<JSArray::Heap<X>, Option<ℕ>> {
+        match mode {
+            EnumKeys => JSArray::keys(f, m, input),
+            EnumValues => JSArray::values(f, m, input),
+            EnumEntries => JSArray::entries(f, m, input),
+        }
+    }
+
+    fn finish<X>(f: JSArray::Factory<X>, vs: Option<List<Value>>) → Eval<JSArray::Heap<X>, Option<ℕ>> {
+        match vs {
+            None => Eval::pure(None),
+            Some(xs) => JSArray::from_list(f, xs),
+        }
+    }
+
+    fn boxed<X>(
+        f: JSArray::Factory<X>,
+        m: OwnMethods<JSArray::Heap<X>>,
+        mode: EnumerationKind,
+        obj: ℕ,
+    ) → Eval<JSArray::Heap<X>, Option<ℕ>> {
+        JSArray::enumerable(f, m, obj, mode).bind(finish(f))
+    }
+
+    theorem by_kind<X>(
+        f: JSArray::Factory<X>, m: OwnMethods<JSArray::Heap<X>>, input: Value, mode: EnumerationKind,
+    ): call(f, m, input, mode) = f.vm.ops.to_object(input).bind(boxed(f, m, mode)) {
+        match mode {
+            _ => Refl(),
+        }
+    }
+
+    theorem conversion_failed<X>(
+        f: JSArray::Factory<X>, m: OwnMethods<JSArray::Heap<X>>, mode: EnumerationKind, input, ex: Value,
+        s, t: JSArray::Heap<X>,
+        failed: f.vm.ops.to_object(input).run(s) = (Err(ex), t),
+    ): call(f, m, input, mode).run(s) = (Err(ex), t) {
+        rw(by_kind);
+        Eval::bind_err(failed, boxed(f, m, mode))
+    }
+
+    theorem converted<X>(
+        f: JSArray::Factory<X>, m: OwnMethods<JSArray::Heap<X>>, mode: EnumerationKind, input: Value, obj: ℕ,
+        s, t: JSArray::Heap<X>,
+        ok: f.vm.ops.to_object(input).run(s) = (Ok(obj), t),
+    ): call(f, m, input, mode).run(s) = boxed(f, m, mode, obj).run(t) {
+        rw(by_kind);
+        Eval::bind_ok(ok, boxed(f, m, mode))
+    }
+
+    theorem failed<X>(
+        f: JSArray::Factory<X>, m: OwnMethods<JSArray::Heap<X>>, mode: EnumerationKind, input: Value, obj: ℕ,
+        s, t, u: JSArray::Heap<X>, ex: Value,
+        ok: f.vm.ops.to_object(input).run(s) = (Ok(obj), t),
+        stopped: JSArray::enumerable(f, m, obj, mode).run(t) = (Err(ex), u),
+    ): call(f, m, input, mode).run(s) = (Err(ex), u) {
+        rw(converted(f, m, mode, input, obj, s, t, ok), boxed);
+        Eval::bind_err(e = JSArray::enumerable(f, m, obj, mode), s = t, stopped, finish(f))
+    }
+
+    theorem result<X>(
+        f: JSArray::Factory<X>, m: OwnMethods<JSArray::Heap<X>>, mode: EnumerationKind, input: Value, obj: ℕ,
+        s, t, u: JSArray::Heap<X>, vs: List<Value>,
+        ok: f.vm.ops.to_object(input).run(s) = (Ok(obj), t),
+        done: JSArray::enumerable(f, m, obj, mode).run(t) = (Ok(Some(vs)), u),
+    ): call(f, m, input, mode).run(s) = JSArray::from_list(f, vs).run(u) {
+        rw(converted(f, m, mode, input, obj, s, t, ok), boxed);
+        Eval::bind_ok(e = JSArray::enumerable(f, m, obj, mode), s = t, done, finish(f))
+    }
+
+    theorem returns<X>(
+        f: JSArray::Factory<X>, m: OwnMethods<JSArray::Heap<X>>, mode: EnumerationKind, input: Value, obj: ℕ,
+        s, t, u: JSArray::Heap<X>, vs: List<Value>,
+        ok: f.vm.ops.to_object(input).run(s) = (Ok(obj), t),
+        done: JSArray::enumerable(f, m, obj, mode).run(t) = (Ok(Some(vs)), u),
+        room: Dictionary::Space(u),
+        names: JSArray::Prints(f.digits, f.policy, vs.len()),
+    ): JSArray::Returns(f, u, vs, call(f, m, input, mode).run(s)) {
+        rw(result(f, m, mode, input, obj, s, t, u, vs, ok, done));
+        JSArray::list_result(f, u, vs, room, names)
+    }
+}

@@ -1,0 +1,92 @@
+// Once the key list has been obtained there is no other call to
+// OwnPropertyKeys. A symbol does not even trigger a descriptor lookup.
+import self::enumeration;
+
+namespace Enumeration {
+    fn scan<X>(
+        f: JSArray::Factory<X>,
+        m: OwnMethods<JSArray::Heap<X>>,
+        obj: ℕ,
+        mode: EnumerationKind,
+        keys: List<PropertyKey>,
+    ) → Eval<JSArray::Heap<X>, Option<List<Value>>> {
+        collect(keys, visit(f, m, obj, mode))
+    }
+
+    theorem snapshot<X>(
+        f: JSArray::Factory<X>, m: OwnMethods<JSArray::Heap<X>>, obj: ℕ, mode: EnumerationKind, keys: List<PropertyKey>,
+        s, t: JSArray::Heap<X>,
+        seen: m.keys(obj).run(s) = (Ok(keys), t),
+    ): JSArray::enumerable(f, m, obj, mode).run(s) = scan(f, m, obj, mode, keys).run(t) {
+        Eval::bind_ok(e = m.keys(obj), s = s, seen, scan(f, m, obj, mode))
+    }
+
+    theorem refused<X>(
+        f: JSArray::Factory<X>, m: OwnMethods<JSArray::Heap<X>>, obj: ℕ, mode: EnumerationKind, ex: Value,
+        s, t: JSArray::Heap<X>,
+        failed: m.keys(obj).run(s) = (Err(ex), t),
+    ): JSArray::enumerable(f, m, obj, mode).run(s) = (Err(ex), t) {
+        Eval::bind_err(e = m.keys(obj), s = s, failed, scan(f, m, obj, mode))
+    }
+
+    theorem symbol<X>(
+        f: JSArray::Factory<X>, m: OwnMethods<JSArray::Heap<X>>, obj: ℕ, mode: EnumerationKind, id: ℕ,
+        rest: List<PropertyKey>, s: JSArray::Heap<X>,
+    ): scan(f, m, obj, mode, [SymbolKey(id), ..rest]).run(s) = scan(f, m, obj, mode, rest).run(s) {
+        Refl()
+    }
+
+    theorem string_step<X>(
+        f: JSArray::Factory<X>, m: OwnMethods<JSArray::Heap<X>>, obj: ℕ, mode: EnumerationKind, k: JSString,
+    ): visit(f, m, obj, mode, StringKey(k)) = {
+        let desc <- m.lookup(obj, StringKey(k));
+        match desc {
+            None => Eval::pure(SkipKey),
+            Some(p) => if p.enumerable() == true {
+                selected(f, obj, mode, StringKey(k))
+            } else {
+                Eval::pure(SkipKey)
+            },
+        }
+    } {
+        Refl()
+    }
+
+    theorem abrupt<X>(
+        f: JSArray::Factory<X>, m: OwnMethods<JSArray::Heap<X>>, obj: ℕ, mode: EnumerationKind, k: JSString, ex: Value,
+        s, t: JSArray::Heap<X>,
+        failed: m.lookup(obj, StringKey(k)).run(s) = (Err(ex), t),
+    ): visit(f, m, obj, mode, StringKey(k)).run(s) = (Err(ex), t) {
+        rw(string_step, Eval::bind, failed);
+        Refl()
+    }
+
+    theorem missing<X>(
+        f: JSArray::Factory<X>, m: OwnMethods<JSArray::Heap<X>>, obj: ℕ, mode: EnumerationKind, k: JSString,
+        s, t: JSArray::Heap<X>,
+        gone: m.lookup(obj, StringKey(k)).run(s) = (Ok(None), t),
+    ): visit(f, m, obj, mode, StringKey(k)).run(s) = (Ok(SkipKey), t) {
+        rw(string_step, Eval::bind, gone);
+        Refl()
+    }
+
+    theorem hidden<X>(
+        f: JSArray::Factory<X>, m: OwnMethods<JSArray::Heap<X>>, obj: ℕ, mode: EnumerationKind, k: JSString,
+        p: OwnProperty, s, t: JSArray::Heap<X>,
+        found: m.lookup(obj, StringKey(k)).run(s) = (Ok(Some(p)), t),
+        no: p.enumerable() = false,
+    ): visit(f, m, obj, mode, StringKey(k)).run(s) = (Ok(SkipKey), t) {
+        rw(string_step, Eval::bind, found, no);
+        Refl()
+    }
+
+    theorem visible<X>(
+        f: JSArray::Factory<X>, m: OwnMethods<JSArray::Heap<X>>, obj: ℕ, mode: EnumerationKind, k: JSString,
+        p: OwnProperty, s, t: JSArray::Heap<X>,
+        found: m.lookup(obj, StringKey(k)).run(s) = (Ok(Some(p)), t),
+        yes: p.enumerable() = true,
+    ): visit(f, m, obj, mode, StringKey(k)).run(s) = selected(f, obj, mode, StringKey(k)).run(t) {
+        rw(string_step, Eval::bind, found, yes);
+        Refl()
+    }
+}

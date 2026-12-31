@@ -24,9 +24,11 @@ import define_model
 import write_model
 import display_model
 import entries_model
+import enumeration_model
 import proxy_model
 import list_model
 from source import LIST_FROM_ARRAY, PROXY_KEYS
+from source import ENUMERABLE_OPS, OBJECT_ENTRIES, OBJECT_KEYS, OBJECT_VALUES
 from source import ARRAY_FROM_LIST, OWN_NAMES, OWN_SYMBOLS, PUBLIC_KEYS, REFLECT_KEYS
 import array_model
 import batch_model
@@ -68,6 +70,7 @@ MEMBERS = {
     "Value": LANGUAGE, "NonNumber": LANGUAGE - {"Number"},
     "Primitive": LANGUAGE - OBJECTS, "Stringable": LANGUAGE - OBJECTS - {"Symbol"},
     "List<Value>": {"List<Value>", "List<Key>", "List<String>"}, "List<Key>": {"List<Key>", "List<String>"},
+    "EnumerationKind": {"KeyTag", "ValueTag", "EntryTag"},
     "ListDomain": {"AllTag", "PropertyKeyTag"},
     "Hint": {"StringTag", "NumberTag"}, "KeyKind": {"StringTag", "SymbolTag"},
     "Key": {"String", "Symbol"}, "Reference": {"Reference", "SuperReference"}, "Node": NODES,
@@ -118,6 +121,7 @@ CONSTANTS = {
     "0": "Index", "~empty~": "Empty",
     "|StringNumericLiteral|": "GrammarGoal", "|StringIntegerLiteral|": "GrammarGoal",
     "*false*": "Boolean", "*true*": "Boolean", "*null*": "Null", "*undefined*": "Undefined",
+    "~key~": "KeyTag", "~value~": "ValueTag", "~key+value~": "EntryTag",
     "~all~": "AllTag", "~property-key~": "PropertyKeyTag",
     "~string~": "StringTag", "~number~": "NumberTag", "~symbol~": "SymbolTag",
     "%Symbol.toPrimitive%": "Symbol", "%Symbol.unscopables%": "Symbol",
@@ -275,7 +279,8 @@ def initial(rule, catalog):
     if rule.production:
         return {}
     if rule.clause in (IS_VIEW, DEFINE_REFLECT, DEFINE_OBJECT, LOOKUP_REFLECT, LOOKUP_OBJECT,
-                        DEFINE_PROPERTIES, GET_DESCRIPTORS, OBJECT_CREATE, OWN_NAMES, OWN_SYMBOLS, REFLECT_KEYS) or rule.clause in REFLECT_METHODS or rule.clause in (TYPED_ACCESSORS | VIEW_ACCESSORS | VIEW_METHODS | COLLECTION_BUILTINS | STRING_BUILTINS | INDEX_BUILTINS | PREDICATE_HEADERS | MATH_BUILTINS | UNBOX_BUILTINS | CONSTRUCTOR_HEADERS) or rule.name in (
+                        DEFINE_PROPERTIES, GET_DESCRIPTORS, OBJECT_CREATE, OWN_NAMES, OWN_SYMBOLS, REFLECT_KEYS,
+                        OBJECT_ENTRIES, OBJECT_KEYS, OBJECT_VALUES) or rule.clause in REFLECT_METHODS or rule.clause in (TYPED_ACCESSORS | VIEW_ACCESSORS | VIEW_METHODS | COLLECTION_BUILTINS | STRING_BUILTINS | INDEX_BUILTINS | PREDICATE_HEADERS | MATH_BUILTINS | UNBOX_BUILTINS | CONSTRUCTOR_HEADERS) or rule.name in (
             "Array.prototype.at", "BigInt.prototype.toString", "BigInt", "BigInt.asIntN", "BigInt.asUintN", "Object.is", "Date.prototype[Symbol.toPrimitive]", "Object.isExtensible", "Reflect.isExtensible"):
         # The headings for these builtins give names but no parameter types.
         types = ["Value"] * len(rule.parameters)
@@ -911,6 +916,8 @@ def check_rule(rule, catalog):
         return check_typed(rule, catalog, {})
     if rule.clause == LIST_FROM_ARRAY:
         return check_typed(rule, catalog, {}, list_model.read(rule).after)
+    if rule.clause in ENUMERABLE_OPS:
+        return check_typed(rule, catalog, {}, enumeration_model.read(rule).after)
     if rule.clause in PUBLIC_KEYS:
         return check_typed(rule, catalog, {}, entries_model.read(rule).after)
     if rule.clause in ARRAY_METHODS:

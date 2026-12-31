@@ -14,7 +14,7 @@ import element_table
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "394403d6ebf2b146c0adf27379b847f4255d392d800e25cb9a3815bd5abb8a2e"
+SNAPSHOT_SHA256 = "d0b880dddcee2a15a7d58a329ecbcff0df2c8aff72f0d375b9cecff65870ad49"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -207,9 +207,21 @@ PUBLIC_KEYS = {
     REFLECT_KEYS: "Reflect.ownKeys ( _target_ )",
 }
 KEY_ARRAYS = DIRECTORY / "key_arrays.hthr"
+ENUMERABLE = "sec-enumerableownproperties"
+OBJECT_KEYS = "sec-object.keys"
+OBJECT_VALUES = "sec-object.values"
+OBJECT_ENTRIES = "sec-object.entries"
+ENUMERABLE_OPS = {
+    ENUMERABLE: ("EnumerableOwnProperties ( _O_: an Object, _kind_: ~key~, ~value~, or ~key+value~, ): "
+                 "either a normal completion containing a List of ECMAScript language values or a throw completion"),
+    OBJECT_KEYS: "Object.keys ( _O_ )",
+    OBJECT_VALUES: "Object.values ( _O_ )",
+    OBJECT_ENTRIES: "Object.entries ( _O_ )",
+}
+ENUMERATION = DIRECTORY / "enumeration.hthr"
 PROXY_KEYS = "sec-proxy-object-internal-methods-and-internal-slots-ownpropertykeys"
 PROXY_OWN = DIRECTORY / "proxy_keys.hthr"
-PROPERTY_RULES = DESCRIPTORS | WRITE_ENTRY | LOOKUP_ENTRY | BATCH_ENTRY | KEY_HEADERS | ARRAY_METHODS | PUBLIC_KEYS | {
+PROPERTY_RULES = DESCRIPTORS | WRITE_ENTRY | LOOKUP_ENTRY | BATCH_ENTRY | KEY_HEADERS | ARRAY_METHODS | PUBLIC_KEYS | ENUMERABLE_OPS | {
     PROXY_KEYS: "[[OwnPropertyKeys]] ( ): either a normal completion containing a List of property keys or a throw completion",
 }
 ORDINARY_OWN = "sec-ordinarygetownproperty"

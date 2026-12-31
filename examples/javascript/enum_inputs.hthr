@@ -1,0 +1,33 @@
+// A callback can contribute at most one value. Keep a failed assertion
+// in CreateArrayFromList separate from an omitted key and from a throw.
+// Later steps cannot observe the private list, so cons after recursion
+// implements append without delaying any observable effects.
+import self::key_arrays;
+
+inductive EnumerationKind {
+    EnumKeys,
+    EnumValues,
+    EnumEntries,
+}
+
+namespace Enumeration {
+    inductive Item {
+        SkipKey,
+        EmitValue(v: Value),
+        UnbuiltEntry,
+    }
+
+    fn collect<S>(keys: List<PropertyKey>, step: PropertyKey → Eval<S, Item>) → Eval<S, Option<List<Value>>> {
+        match keys {
+            [] => Eval::pure(Some([])),
+            [k, .._] with (rest) => {
+                let item <- step(k);
+                match item {
+                    SkipKey => rest,
+                    EmitValue(v) => rest.map(λ values => values.map(λ vs => [v, ..vs])),
+                    UnbuiltEntry => Eval::pure(None),
+                }
+            },
+        }
+    }
+}

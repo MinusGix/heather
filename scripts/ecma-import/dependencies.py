@@ -10,6 +10,7 @@ from references import COMPUTED, NAMED
 from source import REFLECT_GET, REFLECT_SET, REFLECT_METHODS
 from source import FROM_DESCRIPTOR, LOOKUP_REFLECT, LOOKUP_OBJECT
 from source import ARRAY_CREATE, ARRAY_SET_LENGTH, ARRAY_DEFINE
+from source import ENUMERABLE, ENUMERABLE_OPS
 from source import PROXY_KEYS, LIST_FROM_ARRAY, ARRAY_FROM_LIST, GET_KEYS, OWN_NAMES, OWN_SYMBOLS, REFLECT_KEYS
 from source import COLLECT_DESCRIPTORS, DEFINE_PROPERTIES, GET_DESCRIPTORS, OBJECT_CREATE
 from source import DEFINE_ORDINARY, DEFINE_RULES, DEFINE_REFLECT, DEFINE_OBJECT, DEFINE_THROW, TO_DESCRIPTOR
@@ -245,6 +246,8 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
             return "a property key"
         if name in ("GetValue", "PutValue") and p["ty"] == "an ECMAScript language value or a Reference Record":
             return "a Reference Record or an ECMAScript language value"
+        if name == "EnumerableOwnProperties" and p["ty"] == "~key~, ~key+value~, or ~value~":
+            return "~key~, ~value~, or ~key+value~"
         if name in ("ToPrimitive", "OrdinaryToPrimitive") and p["ty"] == "~number~ or ~string~":
             return "~string~ or ~number~"
         if name == "PrivateMethodOrAccessorAdd" and p["ty"] == "a Private Element":
@@ -397,6 +400,14 @@ def audit(algorithm, calls, arities):
         extra["ObjectDefineProperties"] = ("?", 2)
         if algorithm.clause == OBJECT_CREATE:
             extra["OrdinaryObjectCreate"] = ("", 1)
+    if algorithm.clause == ENUMERABLE:
+        extra["Get"] = ("?", 2)
+        syntax.add("InvokeMethodExpression")
+        require(calls.other["InvokeMethodExpression"] == 2 and
+                calls.methods == {"?[[OwnPropertyKeys]]": 1, "?[[GetOwnProperty]]": 1},
+                "expected a key snapshot and descriptor inspection")
+    elif algorithm.clause in ENUMERABLE_OPS:
+        extra.update({"ToObject": ("?", 1), "EnumerableOwnProperties": ("?", 2)})
     if algorithm.clause == PROXY_KEYS:
         extra.update({"ValidateNonRevokedProxy": ("?", 1), "GetMethod": ("?", 2), "Call": ("?", 3),
                       "CreateListFromArrayLike": ("?", 2), "IsExtensible": ("?", 1)})

@@ -56,10 +56,11 @@ import display_tree
 import key_schema
 import key_order_tree
 import array_tree
+import enumeration_tree
 import entries_tree
 import list_tree
 import proxy_tree
-from source import ARRAY_LIKE, PROXY_OWN
+from source import ARRAY_LIKE, PROXY_OWN, ENUMERATION
 from source import ARRAY_FROM_LIST, GET_KEYS, KEY_ARRAYS, OWN_NAMES, OWN_SYMBOLS, PUBLIC_KEYS, REFLECT_KEYS
 from source import ARRAY_CREATE, ARRAY_DEFINE, ARRAY_METHODS, ARRAY_OPERATIONS, ARRAY_SET_LENGTH
 from source import KEY_HEADERS, KEY_ORDER, LIST_KEYS, SORT_KEYS
@@ -463,11 +464,11 @@ class Import(unittest.TestCase):
                                         TYPED_WITNESS, TYPED_GETTERS, TYPED_CREATION, TYPED_ELEMENTS,
                                         CANONICAL_SOURCE, TYPED_METHODS, REFLECT, OWN_LOOKUP, TYPED_OWN,
                                         DESCRIPTOR_SOURCE, DEFINE_SOURCE, PUBLIC_DEFINE, PUBLIC_LOOKUP, BATCH, ALL_DESCRIPTORS, KEY_ORDER,
-                                        ARRAY_OPERATIONS, KEY_ARRAYS, ARRAY_LIKE, PROXY_OWN, BIGINT_TEXT, UNBOX})
+                                        ARRAY_OPERATIONS, KEY_ARRAYS, ARRAY_LIKE, PROXY_OWN, ENUMERATION, BIGINT_TEXT, UNBOX})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 314)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 318)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -519,8 +520,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (327, 2002))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (315, 1946, 95))
+        self.assertEqual((full["blocks"], full["steps"]), (331, 2028))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (319, 1972, 96))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -1469,6 +1470,88 @@ class SourceMap(unittest.TestCase):
             with self.subTest(before=before):
                 self.assertNotIn(needle, emit(rule)[0])
                 self.assertIn(needle, emit(changed)[0])
+
+    def test_enumeration_preserves_keys_descriptors_and_per_entry_creation(self):
+        verify({ENUMERATION: self.generated[ENUMERATION]})
+        r = self.named["EnumerableOwnProperties"]
+        for old, wrong in (
+            ("? <emu-meta", "! <emu-meta"), ("_ownKeys_, do", "_results_, do"),
+            ("_key_ is a String", "_kind_ is a String"), ("[[GetOwnProperty]](_key_)", "[[GetOwnProperty]](_O_)"),
+            ("_desc_ is not", "_desc_ is"), ("[[Enumerable]]", "[[Configurable]]"),
+            ("_kind_ is ~key~", "_kind_ is ~value~"), ("_key_ to _results_", "_kind_ to _results_"),
+            ("? Get(_O_, _key_)", "? Get(_O_, _kind_)"), ("? Get(", "! Get("),
+            ("Assert: _kind_ is ~key+value~", "Assert: _kind_ is ~value~"),
+            ("« _key_, _value_ »", "« _key_, _key_ »"), ("_entry_ be", "_desc_ be"),
+            ("Append _entry_", "Append _value_"), ("Return _results_", "Return _ownKeys_"),
+        ):
+            changed = replace(r, steps=tuple(s.replace(old, wrong) for s in r.steps))
+            with self.subTest(old=old):
+                self.assertNotEqual(r.steps, changed.steps)
+                with self.assertRaises(ValueError):
+                    emit(changed)
+                with self.assertRaises(ValueError):
+                    check_rule(changed, self.interfaces)
+        for slot in ("_value_", "_desc_", "_key_", "_results_", "_entry_"):
+            renamed = replace(r, steps=tuple(s.replace(slot, "_fresh_") for s in r.steps))
+            check_rule(renamed, self.interfaces)
+            self.assertEqual(emit(r), emit(renamed))
+        for old, wrong in (("? ToObject", "! ToObject"), ("~key+value~", "~symbol~"),
+                           ("_obj_, ~", "_O_, ~"), ("(_entryList_)", "(_obj_)")):
+            wrapper = self.named["Object.entries"]
+            changed = replace(wrapper, steps=tuple(s.replace(old, wrong) for s in wrapper.steps))
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                emit(changed)
+
+    def test_enumeration_mode_and_key_order_change_generated_results(self):
+        from check_calls import argument
+        for tag in ("key", "value", "key+value"):
+            self.assertFalse(argument(f"~{tag}~", "EnumerationKind", {}, self.interfaces)["refine"])
+        with self.assertRaisesRegex(ValueError, "expected EnumerationKind"):
+            argument("~string~", "EnumerationKind", {}, self.interfaces)
+        op = "EnumerableOwnProperties"
+        for name, old, new, code in (
+            (op, "_ownKeys_, do", "_ownKeys_, in reverse List order, do", "collect(keys.rev()"),
+            (op, "is a String", "is a Symbol", "if key.symbol()"),
+            (op, "*true*", "*false*", "p.enumerable() == false"),
+            (op, "« _key_, _value_ »", "« _value_, _key_ »", "[v, key.value()]"),
+            ("Object.keys", "~key~", "~value~", "obj, EnumValues)"),
+            ("Object.values", "~value~", "~key+value~", "obj, EnumEntries)"),
+            ("Object.entries", "~key+value~", "~key~", "obj, EnumKeys)"),
+        ):
+            r = self.named[name]
+            changed = replace(r, steps=tuple(s.replace(old, new) for s in r.steps))
+            with self.subTest(name=name, old=old):
+                check_rule(changed, self.interfaces)
+                self.assertNotIn(code, emit(r)[0])
+                self.assertIn(code, emit(changed)[0])
+
+    def test_enumeration_tree_preserves_effects_dispatch_and_pair_members(self):
+        def choose(c):
+            if c.label in ("names", "values", "entries"):
+                return c.cases[("names", "values", "entries").index(c.label)][0]
+            return c.cases[0][0]
+
+        raw = json.dumps(enumeration_tree.algorithm(), default=choose)
+        rule = self.named["EnumerableOwnProperties"]
+        self.assertIn("[k.value(), val]", enumeration_tree.witness(rule, json.loads(raw), []))
+        for before, wrong in (("AfterCall", "None"), ("GetOwnProperty", "Get"), ("Enumerable", "Configurable"),
+                              ("key+value", "value"), ('"check": true', '"check": false'), ("AppendStep", "RemoveStep"),
+                              ("LiteralSyntax", "EmptyList"), ("CreateArrayFromList", "CreateListFromArrayLike"),
+                              ('"isNewUsed": true', '"isNewUsed": 1')):
+            with self.subTest(before=before):
+                self.assertIn(before, raw)
+                with self.assertRaises(ValueError):
+                    enumeration_tree.witness(rule, json.loads(raw.replace(before, wrong, 1)), [])
+        for old, new, code in (('"forward": true', '"forward": false', "xs.rev()"),
+                               ("a String", "a Symbol", "if k.symbol()"), ("TrueLiteral", "FalseLiteral", "== false")):
+            self.assertIn(code, enumeration_tree.witness(rule, json.loads(raw.replace(old, new, 1)), []))
+        with self.assertRaises(ValueError):
+            enumeration_tree.witness(rule, json.loads(raw), ["extra"])
+        wrapper = self.named["Object.keys"]
+        raw = json.dumps(enumeration_tree.caller("keyList"), default=choose)
+        self.assertIn("id, EnumValues)", enumeration_tree.witness(wrapper, json.loads(raw.replace('"key"', '"value"')), []))
+        with self.assertRaises(ValueError):
+            enumeration_tree.witness(wrapper, json.loads(raw.replace("obj", "O")), [])
 
     def test_proxy_key_protocol_and_loop_scopes(self):
         verify({PROXY_OWN: self.generated[PROXY_OWN]})
@@ -3278,8 +3361,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 314, "steps": 1946, "tests": 681, "assertions": 95, "calls": 745,
-            "propagate": 407, "normal": 41, "refinements": 121, "from_assertions": 8, "suppressed": 4,
+            "rules": 318, "steps": 1972, "tests": 686, "assertions": 96, "calls": 758,
+            "propagate": 416, "normal": 41, "refinements": 121, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -7428,6 +7511,22 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_enumeration_laws_reject_mistimed_and_misdirected_reads(self):
+        for old, wrong, law in (
+            ("if ! key.symbol()", "if key.symbol()", "enum_steps"),
+            ("methods.lookup(obj, key)", "methods.lookup(Succ(obj), key)", "enum_steps"),
+            ("p.enumerable() == true", "p.enumerable() == false", "enum_steps"),
+            ("collect(keys,", "collect(keys.rev(),", "enum_steps"),
+            ("EmitValue(key.value())", "EmitValue(Undefined)", "enum_simple"),
+            ("get_object(obj, key).map", "get_object(Succ(obj), key).map", "enum_simple"),
+            ("[key.value(), v]", "[v, key.value()]", "enum_pair"),
+            ("obj, EnumKeys)", "obj, EnumValues)", "enum_api"),
+            ("obj, EnumValues)", "obj, EnumEntries)", "enum_api"),
+            ("obj, EnumEntries)", "obj, EnumKeys)", "enum_api"),
+        ):
+            with self.subTest(old=old):
+                self.reject_mutation(ENUMERATION, old, wrong, law + ".hthr")
 
     def test_proxy_laws_reject_bad_key_protocols(self):
         for old, wrong, law in (

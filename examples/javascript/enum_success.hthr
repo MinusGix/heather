@@ -1,0 +1,68 @@
+// Any successful public operation factors through these four effects.
+// In particular a successful object id cannot come from an unbuilt pair.
+import self::enum_api;
+import self::enum_order;
+
+namespace Enumeration {
+    fn Completed<X>(
+        f: JSArray::Factory<X>,
+        m: OwnMethods<JSArray::Heap<X>>,
+        input: Value,
+        mode: EnumerationKind,
+        s, t: JSArray::Heap<X>,
+        id: ℕ,
+    ) → Sort {
+        ∃ obj: ℕ, ∃ a, b, c: JSArray::Heap<X>, ∃ keys: List<PropertyKey>, ∃ vs: List<Value>,
+            f.vm.ops.to_object(input).run(s) = (Ok(obj), a)
+                ∧ m.keys(obj).run(a) = (Ok(keys), b)
+                ∧ scan(f, m, obj, mode, keys).run(b) = (Ok(Some(vs)), c)
+                ∧ JSArray::from_list(f, vs).run(c) = (Ok(Some(id)), t)
+    }
+
+    theorem success<X>(
+        f: JSArray::Factory<X>, m: OwnMethods<JSArray::Heap<X>>, input: Value, mode: EnumerationKind,
+        s, t: JSArray::Heap<X>, id: ℕ,
+    ): call(f, m, input, mode).run(s) = (Ok(Some(id)), t) ↔ Completed(f, m, input, mode, s, t, id) {
+        have forward: call(f, m, input, mode).run(s) = (Ok(Some(id)), t)
+            → Completed(f, m, input, mode, s, t, id) := λ ok => {
+                rw(by_kind) in ok;
+                have ⟨obj, a, first, after⟩ :=
+                    Eval::split_ok(f.vm.ops.to_object(input), boxed(f, m, mode), s, t, Some(id), ok);
+                have ⟨out, c, second, last⟩ :=
+                    Eval::split_ok(JSArray::enumerable(f, m, obj, mode), finish(f), a, t, Some(id), after);
+                have ⟨ks, b, listed, ran⟩ :=
+                    Eval::split_ok(m.keys(obj), scan(f, m, obj, mode), a, c, out, second);
+                match out {
+                    None => by ground(finish, Eval::pure),
+                    Some(vs) => ⟨obj, a, b, c, ks, vs, first, listed, ran, last⟩,
+                }
+            };
+        ⟨forward, λ all => {
+            have ⟨obj, a, b, c, ks, vs, first, listed, ran, last⟩ := all;
+            have got := snapshot(f, m, obj, mode, ks, a, b, listed).trans(ran);
+            result(f, m, mode, input, obj, s, a, c, vs, first, got).trans(last)
+        }⟩
+    }
+
+    theorem public_keys<X>(
+        f: JSArray::Factory<X>, m: OwnMethods<JSArray::Heap<X>>, input: Value, s, t: JSArray::Heap<X>, id: ℕ,
+        distinct: ∀ obj: ℕ, m.keys(obj).OnSuccess(NoDup),
+        ok: JSArray::keys(f, m, input).run(s) = (Ok(Some(id)), t),
+    ):
+        ∃ obj: ℕ, ∃ a, b, c: JSArray::Heap<X>, ∃ ks: List<PropertyKey>, ∃ vs: List<Value>,
+        f.vm.ops.to_object(input).run(s) = (Ok(obj), a)
+            ∧ m.keys(obj).run(a) = (Ok(ks), b)
+            ∧ Eval::gather(ks, filter(m, obj, name)).run(b) = (Ok(vs), c)
+            ∧ Eval::Subsequence(Printed, ks, vs)
+            ∧ NoDup(vs)
+            ∧ JSArray::from_list(f, vs).run(c) = (Ok(Some(id)), t)
+    {
+        have ⟨obj, a, b, c, ks, vs, first, listed, ran, last⟩ := success(f, m, input, EnumKeys, s, t, id).mp(ok);
+        have done := snapshot(f, m, obj, EnumKeys, ks, a, b, listed).trans(ran);
+        have sub := ordered(f, m, obj, ks, a, b, c, vs, listed, done);
+        have uniq := Eval::distinct(Printed, determines, ks, distinct(obj, a, ks, b, listed), vs, sub);
+        rw(no_get) in done;
+        have got := observed(m, obj, name, ks, a, b, c, vs, listed, done);
+        ⟨obj, a, b, c, ks, vs, first, listed, got, sub, uniq, last⟩
+    }
+}

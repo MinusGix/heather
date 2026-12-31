@@ -37,6 +37,8 @@ import display_emit
 from source import BATCH_ENTRY, KEY_HEADERS
 import key_order_emit
 import key_order_model
+import enumeration_emit
+import enumeration_model
 import entries_emit
 import entries_model
 import proxy_emit
@@ -44,7 +46,7 @@ import proxy_model
 import list_model
 import list_emit
 from source import LIST_FROM_ARRAY, PROXY_KEYS
-from source import PUBLIC_KEYS
+from source import ENUMERABLE_OPS, PUBLIC_KEYS
 import array_emit
 import array_model
 from source import ARRAY_METHODS
@@ -284,6 +286,7 @@ import all_descriptors;
 import property_keys;
 import array_operations;
 import key_arrays;
+import enumeration;
 import array_like;
 import proxy_keys;
 import reflect;
@@ -471,6 +474,9 @@ import references;"""]
             continue
         if rule.clause == PROXY_KEYS:
             parts.append(proxy_emit.compare(rule, proxy_model.read(rule)))
+            continue
+        if rule.clause in ENUMERABLE_OPS:
+            parts.append(enumeration_emit.compare(rule, enumeration_model.read(rule).plan))
             continue
         if rule.clause in PUBLIC_KEYS:
             parts.append(entries_emit.compare(rule, entries_model.read(rule).plan))

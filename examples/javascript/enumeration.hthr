@@ -1,0 +1,98 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::enum_inputs;
+
+// ECMA-262 #sec-enumerableownproperties
+fn Enumeration::selected<X>(
+    factory: JSArray::Factory<X>,
+    obj: ℕ,
+    kind: EnumerationKind,
+    key: PropertyKey,
+) → Eval<JSArray::Heap<X>, Enumeration::Item> {
+    match kind {
+        EnumKeys => Eval::pure(EmitValue(key.value())),
+        EnumValues => factory.vm.ops.get_object(obj, key).map(λ v => EmitValue(v)),
+        EnumEntries => {
+            let v <- factory.vm.ops.get_object(obj, key);
+            let pair <- JSArray::from_list(factory, [key.value(), v]);
+            match pair {
+                None => Eval::pure(UnbuiltEntry),
+                Some(id) => Eval::pure(EmitValue(Object(id))),
+            }
+        },
+    }
+}
+
+fn Enumeration::visit<X>(
+    factory: JSArray::Factory<X>,
+    methods: OwnMethods<JSArray::Heap<X>>,
+    obj: ℕ,
+    kind: EnumerationKind,
+    key: PropertyKey,
+) → Eval<JSArray::Heap<X>, Enumeration::Item> {
+    if ! key.symbol() {
+        let desc <- methods.lookup(obj, key);
+        match desc {
+            None => Eval::pure(SkipKey),
+            Some(p) => if p.enumerable() == true {
+                Enumeration::selected(factory, obj, kind, key)
+            } else {
+                Eval::pure(SkipKey)
+            },
+        }
+    } else {
+        Eval::pure(SkipKey)
+    }
+}
+
+fn JSArray::enumerable<X>(
+    factory: JSArray::Factory<X>,
+    methods: OwnMethods<JSArray::Heap<X>>,
+    obj: ℕ,
+    kind: EnumerationKind,
+) → Eval<JSArray::Heap<X>, Option<List<Value>>> {
+    let keys <- methods.keys(obj);
+    Enumeration::collect(keys, Enumeration::visit(factory, methods, obj, kind))
+}
+
+// ECMA-262 #sec-object.keys
+fn JSArray::keys<X>(
+    factory: JSArray::Factory<X>,
+    methods: OwnMethods<JSArray::Heap<X>>,
+    input: Value,
+) → Eval<JSArray::Heap<X>, Option<ℕ>> {
+    let obj <- factory.vm.ops.to_object(input);
+    let list <- JSArray::enumerable(factory, methods, obj, EnumKeys);
+    match list {
+        None => Eval::pure(None),
+        Some(values) => JSArray::from_list(factory, values),
+    }
+}
+
+// ECMA-262 #sec-object.values
+fn JSArray::values<X>(
+    factory: JSArray::Factory<X>,
+    methods: OwnMethods<JSArray::Heap<X>>,
+    input: Value,
+) → Eval<JSArray::Heap<X>, Option<ℕ>> {
+    let obj <- factory.vm.ops.to_object(input);
+    let list <- JSArray::enumerable(factory, methods, obj, EnumValues);
+    match list {
+        None => Eval::pure(None),
+        Some(values) => JSArray::from_list(factory, values),
+    }
+}
+
+// ECMA-262 #sec-object.entries
+fn JSArray::entries<X>(
+    factory: JSArray::Factory<X>,
+    methods: OwnMethods<JSArray::Heap<X>>,
+    input: Value,
+) → Eval<JSArray::Heap<X>, Option<ℕ>> {
+    let obj <- factory.vm.ops.to_object(input);
+    let list <- JSArray::enumerable(factory, methods, obj, EnumEntries);
+    match list {
+        None => Eval::pure(None),
+        Some(values) => JSArray::from_list(factory, values),
+    }
+}

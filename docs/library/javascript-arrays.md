@@ -666,6 +666,69 @@ builds using the [realm host](../../scripts/ecma-import/qjs-realms.c).
 These exercise the engines. The generated Heather equations cover
 only the scripted callbacks and observations described here.
 
+## Which keys get a value?
+
+Run each call on a fresh object. The getter removes `b` and adds `c`.
+The key list is already fixed by then. The descriptor for `b` will be
+read *after* the getter has returned, and `c` is absent from the list.
+
+```js
+function make() {
+  return {
+    get a() { delete this.b; this.c = 3; return 1; },
+    b: 2
+  };
+}
+Object.keys(make());    // ["a", "b"]
+Object.values(make());  // [1]
+Object.entries(make()); // [["a", 1]]
+```
+
+The [three built-ins](../../examples/javascript/enumeration.hthr)
+convert the argument to an object, call `EnumerableOwnProperties`,
+then return a fresh array. The shared operation first takes a snapshot
+of the keys. For each String it looks up the current own descriptor.
+A missing or non-enumerable property contributes nothing. A Symbol
+does not even cause a descriptor lookup.
+
+The following results hold with arbitrary effects and exceptions.
+
+- [`no_get`](../../examples/javascript/enum_simple.hthr) eliminates
+  the value read entirely in key mode. A proxy can still execute
+  user code during its key and descriptor traps. The resulting
+  computation depends only on those two methods once the argument
+  has been converted.
+- [`public_keys`](../../examples/javascript/enum_success.hthr)
+  starts from a successful `Object.keys` call. It recovers the
+  snapshot and the actual list handed to `CreateArrayFromList`.
+  Each element is a String from that snapshot, in order. A
+  duplicate-free snapshot guarantees distinct results, even when
+  descriptor traps change the source object.
+- [`got`](../../examples/javascript/enum_pair.hthr) separates the
+  value and entry cases. Both run `Get` with the original object as
+  receiver. Only the latter constructs a two-element array. Its
+  elements come from the key and the result of that read. The value
+  need not agree with a field of the earlier descriptor.
+- [`no_outer`](../../examples/javascript/enum_pair.hthr) allows any
+  completed prefix. If the next visit throws, the caller receives
+  the very same exception and heap. For `late_throw` the heap passed
+  to the second descriptor lookup already contains the first pair.
+  That allocation is internal. The theorem makes no claim that user
+  code can obtain the abandoned pair.
+
+[`success`](../../examples/javascript/enum_success.hthr) gives both
+directions of the successful path, including the final heap. The
+[`returns` theorem](../../examples/javascript/enum_api.hthr) gives the
+array cells under the allocation-space and decimal-printing hypotheses
+of `CreateArrayFromList`. A failed internal assertion in a malformed heap
+has its own [outcome](../../examples/javascript/enum_inputs.hthr).
+It cannot silently drop a key or become a JavaScript exception.
+
+Try `scripts/ecma-import/translate.py --show EnumerableOwnProperties`.
+Change `« _key_, _value_ »` to `« _value_, _key_ »` in a candidate.
+Both lists pass the call interface. Only the first satisfies the
+[entry proof](../../examples/javascript/enum_pair.hthr).
+
 ## Repeat the translation and comparison
 
 ```sh
