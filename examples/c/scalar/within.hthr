@@ -1,0 +1,128 @@
+// A caller can restrict the arguments it supplies. Read that restriction
+// as a third C definition. Check its entire domain, its parameter types
+// and one allowed call, even if the compared functions are partial.
+export import self::counter;
+import std::core::option;
+import std::core::bool;
+import std::tactic::bv_decide;
+import std::data::list::list;
+
+namespace C::Object::Scalar {
+    fn Input::permits(s: Input, x, y: u32) → Bool {
+        match s.evaluate(x, y) {
+            None => false,
+            Some(n) => ! n.eq_bit(0),
+        }
+    }
+
+    struct Allowed(p: Input) {
+        x: u32,
+        y: u32,
+        inside: p.permits(x, y) = true,
+    }
+
+    struct Agree(a, b: Source::Scalar::Value) {
+        first: a.defined = true,
+        second: b.defined = true,
+        bits: a.bits = b.bits,
+    }
+
+    struct Within(s: Input, d: Source::Scalar::Definition, t: Input, e: Source::Scalar::Definition,
+        p: Input, g: Source::Scalar::Definition) {
+        before: s.parse() = Some(d),
+        after: t.parse() = Some(e),
+        symbol: d.id = e.id,
+        types: signature(d) = signature(e),
+        params: signature(d).snd = signature(g).snd,
+        guard: Total(p, g),
+        witness: Allowed(p),
+        step: (x, y: u32) → g.evaluate(p.mode, x, y).truth() = true
+            → Agree(d.evaluate(s.mode, x, y), e.evaluate(t.mode, x, y)),
+    }
+
+    struct Common(s, t: Input, x, y: u32) {
+        value: u32,
+        before: s.evaluate(x, y) = Some(value),
+        after: t.evaluate(x, y) = Some(value),
+    }
+
+    theorem evaluated(
+        { s: Input }, { d: Source::Scalar::Definition }, x, y: u32,
+        parsed: s.parse() = Some(d),
+        defined: d.evaluate(s.mode, x, y).defined = true,
+    ): s.evaluate(x, y) = Some(d.evaluate(s.mode, x, y).bits) {
+        rw(Input::evaluate, parsed, Option::bind_ret_l, defined);
+        Refl()
+    }
+
+    theorem decision(
+        { p: Input }, { g: Source::Scalar::Definition },
+        ok: Total(p, g),
+        x, y: u32,
+    ): p.permits(x, y) = g.evaluate(p.mode, x, y).truth() {
+        rw(Input::permits, evaluated(x, y, ok.read, ok.safe(x, y)));
+        Refl()
+    }
+
+    namespace Within({ s: Input }, { d: Source::Scalar::Definition }, { t: Input },
+        { e: Source::Scalar::Definition }, { p: Input }, { g: Source::Scalar::Definition },
+        h: Within(s, d, t, e, p, g)) {
+        theorem common(x, y: u32, inside: p.permits(x, y) = true): Common(s, t, x, y) {
+            rw(decision(h.guard, x, y)) in inside;
+            have same := h.step(x, y, inside);
+            Common::mk(d.evaluate(s.mode, x, y).bits, evaluated(x, y, h.before, same.first),
+                { rw(same.bits); evaluated(x, y, h.after, same.second) })
+        }
+
+        theorem keeps(
+            x, y, z: u32,
+            inside: p.permits(x, y) = true,
+            old: s.evaluate(x, y) = Some(z),
+        ): t.evaluate(x, y) = Some(z) {
+            have both := h.common(x, y, inside);
+            both.after.trans(both.before.symm.trans(old))
+        }
+
+        theorem fails({ x, y: u32 }, inside: p.permits(x, y) = true, counter: Counterexample(s, t, x, y)): Empty {
+            have fail := counter.different;
+            have eq: (a: u32) → a.eq_bit(a) = true := λ a => by bv_decide;
+            rw(h.keeps(x, y, counter.expected, inside, counter.before), accepts, eq) in fail;
+            impossible_tf(fail)
+        }
+    }
+
+    theorem result(
+        { s: Input }, { d: Source::Scalar::Definition }, { x, y, z: u32 },
+        parsed: s.parse() = Some(d),
+        ok: s.evaluate(x, y) = Some(z),
+    ): (d.evaluate(s.mode, x, y).defined = true) × (d.evaluate(s.mode, x, y).bits = z) {
+        rw(Input::evaluate, parsed, Option::bind_ret_l) in ok;
+        let a := d.evaluate(s.mode, x, y);
+        have got: (if a.defined { Some(a.bits) } else { None }) = Some(z) := ok;
+        match h: a.defined {
+            false => Option::none_ne_some(got),
+            true => (h, Option::some_inj(got)),
+        }
+    }
+
+    // Every pair with a common defined result is admitted, too.
+    struct Exact(s: Input, d: Source::Scalar::Definition, t: Input, e: Source::Scalar::Definition,
+        p: Input, g: Source::Scalar::Definition) {
+        sound: Within(s, d, t, e, p, g),
+        complete: (x, y: u32) → Agree(d.evaluate(s.mode, x, y), e.evaluate(t.mode, x, y))
+            → g.evaluate(p.mode, x, y).truth() = true,
+    }
+
+    theorem Exact::allows(
+        { s: Input }, { d: Source::Scalar::Definition }, { t: Input }, { e: Source::Scalar::Definition }, { p: Input },
+        { g: Source::Scalar::Definition },
+        h: Exact(s, d, t, e, p, g),
+        { x, y: u32 },
+        pair: Common(s, t, x, y),
+    ): p.permits(x, y) = true {
+        have a := result(h.sound.before, pair.before);
+        have b := result(h.sound.after, pair.after);
+        rw(decision(h.sound.guard, x, y));
+        h.complete(x, y, Agree::mk(a.fst, b.fst, a.snd.trans(b.snd.symm)))
+    }
+}

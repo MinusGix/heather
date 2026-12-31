@@ -1,0 +1,61 @@
+// Restrict the promised answer at a call. The revised code still
+// has to hold its own machine certificate for all of its defined inputs.
+export import self::within;
+export import self::invoke;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Scalar {
+    struct Conditional(abi: Target, file: List<Byte>, fs: List<Feature>, code: Code,
+        s: Input, d: Source::Scalar::Definition, t: Input, e: Source::Scalar::Definition,
+        p: Input, g: Source::Scalar::Definition) {
+        domain: Within(s, d, t, e, p, g),
+        revision: Certificate(abi, file, t, e, fs, code),
+    }
+
+    theorem Conditional::implements(
+        { abi: Target }, { file: List<Byte> }, { fs: List<Feature> }, { code: Code }, { s: Input },
+        { d: Source::Scalar::Definition }, { t: Input }, { e: Source::Scalar::Definition }, { p: Input },
+        { g: Source::Scalar::Definition }, h: Conditional(abi, file, fs, code, s, d, t, e, p, g), own: Rights, v: View,
+        sound: Rights::Sound(own),
+        cpu: CPU::Supports(fs, own),
+        held: h.revision.Loaded(own, v),
+        call: Called(own, v),
+        inside: p.permits(first(abi, v), second(abi, v)) = true,
+    ): Eventually(own, Answer(abi, v, s), v) {
+        have ran := h.revision.implements(own, v, sound, cpu, held, call);
+        Eventually::weaken(own := own, P := Answer(abi, v, t), Q := Answer(abi, v, s), v := v, ran,
+            λ _ r => Answer::mk(r.frame, λ z value => r.correct(z,
+                h.domain.keeps(first(abi, v), second(abi, v), z, inside, value))))
+    }
+
+    struct Restricted(s, t, p: Input, a, b: Invocation) {
+        abi: a.abi = b.abi,
+        witness: Allowed(p),
+        original: a.Runs(s),
+        revised: b.Runs(t),
+        values: (x, y: u32) → p.permits(x, y) = true → Common(s, t, x, y),
+        same: (seed, other: Context) → (x, y: u32) → p.permits(x, y) = true
+            → (v, w: View) → a.outcome(s, seed, x, y, v)
+                → b.outcome(t, other, x, y, w)
+                → answer(v) = answer(w),
+    }
+
+    theorem restrict(
+        { s: Input }, { d: Source::Scalar::Definition }, { t: Input }, { e: Source::Scalar::Definition }, { p: Input },
+        { g: Source::Scalar::Definition },
+        h: Within(s, d, t, e, p, g),
+        a, b: Invocation,
+        abi: a.abi = b.abi,
+        old: a.Runs(s),
+        new: b.Runs(t),
+    ): Restricted(s, t, p, a, b) {
+        Restricted::mk(abi, h.witness, old, new, h.common,
+            λ _ _ x y inside _ _ left right => {
+                have pair := h.common(x, y, inside);
+                left.value(pair.value, pair.before).trans(right.value(pair.value, pair.after).symm)
+            })
+    }
+}
