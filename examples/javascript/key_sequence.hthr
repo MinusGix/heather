@@ -1,0 +1,110 @@
+// Three successive calls on the same live object. Carry each final
+// heap into the next call. The newly allocated arrays have distinct
+// identities, and none of them changes the receiver's creation log.
+import self::key_identity;
+
+namespace KeyArrays {
+    fn thread<X>(a: JSArray::Reply<X>, names, symbols: JSArray::Heap<X> → JSArray::Reply<X>) → Answers<X> {
+        let b := names(a.snd);
+        Answers::mk(a, b, symbols(b.snd))
+    }
+
+    theorem flow<X>(a: JSArray::Reply<X>, names, symbols: JSArray::Heap<X> → JSArray::Reply<X>):
+        thread(a, names, symbols).all = a
+            ∧ thread(a, names, symbols).names = names(thread(a, names, symbols).all.snd)
+            ∧ thread(a, names, symbols).symbols = symbols(thread(a, names, symbols).names.snd)
+    {
+        ⟨Refl(), ⟨Refl(), Refl()⟩⟩
+    }
+
+    fn sequence<X>(f: JSArray::Factory<X>, obj: ℕ, s: JSArray::Heap<X>) → Answers<X> {
+        let a := JSArray::own_keys(f, KeyLog::methods, Object(obj)).run(s);
+        let b := object_call(f, KeyLog::methods, Object(obj), KeepStrings).run;
+        let c := object_call(f, KeyLog::methods, Object(obj), KeepSymbols).run;
+        thread(a, b, c)
+    }
+
+    theorem again<X>(
+        f: JSArray::Factory<X>, s: JSArray::Heap<X>, xs: List<Value>, r: JSArray::Reply<X>, obj: ℕ,
+        live: obj < s.heap.extra.next,
+        post: JSArray::Returns(f, s, xs, r),
+    ): obj < r.snd.heap.extra.next ∧ r.snd.keys(obj) = s.keys(obj) {
+        let id := s.heap.extra.next;
+        let t := JSArray::recorded(s, f.prototype);
+        have ne := ne_of_lt(live);
+        have later := JSArray::one_allocation(f, s, xs, r, post).left;
+        have a := post.frame.histories(obj, ne);
+        have b := t.elsewhere(id, JSArray::length, JSArray::cell(0, true), obj, ne).order;
+        have same: r.snd.created(obj) = s.created(obj) := a.trans(b);
+        ⟨{ rw(later); lt_of_lt_of_le(live, self_succ(id)) }, cong_fn(KeyHistory::arrange, same)⟩
+    }
+
+    theorem next<X>(
+        f: JSArray::Factory<X>, s: JSArray::Heap<X>, keys: List<PropertyKey>, obj: ℕ, kind: KeyKind,
+        listed: s.keys(obj) = keys,
+        room: Dictionary::Space(s),
+        names: JSArray::Prints(f.digits, f.policy, keys.len()),
+    ): JSArray::Returns(f, s, values(project(kind, keys)), object_call(f, KeyLog::methods, Object(obj), kind).run(s)) {
+        have seen := s.listed(obj);
+        rw(listed) in seen;
+        object(f, KeyLog::methods, Object(obj), kind, obj, keys, s, s, s, Refl(), seen, room,
+            subset(f.digits, f.policy, kind, keys, names))
+    }
+
+    // Leave the intermediate heaps abstract when reusing the
+    // postconditions. A later proof never evaluates an earlier call.
+    theorem schedule<X>(
+        f: JSArray::Factory<X>, obj: ℕ, s: JSArray::Heap<X>, out: Answers<X>,
+        live: obj < s.heap.extra.next,
+        room: Dictionary::Space(s),
+        names: JSArray::Prints(f.digits, f.policy, s.keys(obj).len()),
+        ra: out.all = JSArray::own_keys(f, KeyLog::methods, Object(obj)).run(s),
+        rb: out.names = object_call(f, KeyLog::methods, Object(obj), KeepStrings).run(out.all.snd),
+        rc: out.symbols = object_call(f, KeyLog::methods, Object(obj), KeepSymbols).run(out.names.snd),
+    ): Snapshot(f, s.keys(obj), out, s, out.all.snd, out.names.snd) {
+        let keys := s.keys(obj);
+        have a: JSArray::Returns(f, s, values(keys), out.all) := {
+            rw(ra);
+            reflect(f, KeyLog::methods, obj, keys, s, s, s.listed(obj), room, names)
+        };
+        have first := again(f, s, values(keys), out.all, obj, live, a);
+        have b: JSArray::Returns(f, out.all.snd, values(project(KeepStrings, keys)), out.names) := {
+            rw(rb);
+            next(f, out.all.snd, keys, obj, KeepStrings, first.right, a.built.room, names)
+        };
+        have second := again(f, out.all.snd, values(project(KeepStrings, keys)), out.names, obj, first.left, b);
+        have c: JSArray::Returns(f, out.names.snd, values(project(KeepSymbols, keys)), out.symbols) := {
+            rw(rc);
+            next(f, out.names.snd, keys, obj, KeepSymbols, second.right.trans(first.right), b.built.room, names)
+        };
+        Snapshot::mk(a, b, c)
+    }
+
+    theorem sequential<X>(
+        f: JSArray::Factory<X>, obj: ℕ, s: JSArray::Heap<X>,
+        live: obj < s.heap.extra.next,
+        room: Dictionary::Space(s),
+        names: JSArray::Prints(f.digits, f.policy, s.keys(obj).len()),
+    ): Snapshot(f, s.keys(obj), sequence(f, obj, s), s, sequence(f, obj, s).all.snd, sequence(f, obj, s).names.snd) {
+        let a := JSArray::own_keys(f, KeyLog::methods, Object(obj)).run(s);
+        let b := object_call(f, KeyLog::methods, Object(obj), KeepStrings).run;
+        let c := object_call(f, KeyLog::methods, Object(obj), KeepSymbols).run;
+        have path := flow(a, b, c);
+        rw(sequence);
+        schedule(f, obj, s, thread(a, b, c), live, room, names, path.left, path.right.left, path.right.right)
+    }
+
+    theorem successive<X>(
+        f: JSArray::Factory<X>, obj: ℕ, s: JSArray::Heap<X>,
+        live: obj < s.heap.extra.next,
+        room: Dictionary::Space(s),
+        names: JSArray::Prints(f.digits, f.policy, s.keys(obj).len()),
+    ): Reassembles(sequence(f, obj, s)) ↔ Fits(s.keys(obj)) {
+        let out := sequence(f, obj, s);
+        let keys := s.keys(obj);
+        have checked := sequential(f, obj, s, live, room, names);
+        have iff := identity(f, keys, out, s, out.all.snd, out.names.snd, checked);
+        have group: Grouped(keys) := exact(keys).mp(ordinary(s.created(obj)));
+        ⟨λ same => iff.mp(same).right, λ fits => iff.mpr(⟨group, fits⟩)⟩
+    }
+}

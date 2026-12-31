@@ -1,0 +1,53 @@
+// A statement solely about the three return values and their heaps.
+// The lists are observations, not additional inputs to the theorem.
+import self::key_api;
+
+namespace KeyArrays {
+    fn Shows<X>(r: JSArray::Reply<X>, xs: List<Value>) → Sort {
+        ∃ id: ℕ, r.fst = Ok(Some(id)) ∧ JSArray::Contents(r.snd, id, xs)
+    }
+
+    theorem shows<X>(
+        f: JSArray::Factory<X>, s: JSArray::Heap<X>, keys: List<PropertyKey>, r: JSArray::Reply<X>,
+        post: JSArray::Returns(f, s, values(keys), r),
+    ): Shows(r, view(keys)) {
+        ⟨s.heap.extra.next, ⟨post.done, JSArray::contents(f, s, values(keys), r, post)⟩⟩
+    }
+
+    theorem unique<X>(r: JSArray::Reply<X>, xs, ys: List<Value>, a: Shows(r, xs), b: Shows(r, ys)): xs = ys {
+        have ⟨i, got, left⟩ := a;
+        have ⟨j, also, right⟩ := b;
+        have eq: i = j := {
+            have same: Ok<Option<ℕ>, Value>(Some(i)) = Ok(Some(j)) := got.symm.trans(also);
+            by ground
+        };
+        rw(eq) in left;
+        JSArray::determined(r.snd, j, xs, ys, left, right)
+    }
+
+    fn Reassembles<X>(out: Answers<X>) → Sort {
+        ∃ ns, ss: List<Value>, Shows(out.names, ns) ∧ Shows(out.symbols, ss) ∧ Shows(out.all, ns ++ ss)
+    }
+
+    theorem identity<X>(
+        f: JSArray::Factory<X>, keys: List<PropertyKey>, out: Answers<X>, a, b, c: JSArray::Heap<X>,
+        checked: Snapshot(f, keys, out, a, b, c),
+    ): Reassembles(out) ↔ Grouped(keys) ∧ Fits(keys) {
+        let left := view(project(KeepStrings, keys));
+        let right := view(project(KeepSymbols, keys));
+        have names := shows(f, b, project(KeepStrings, keys), out.names, checked.names);
+        have symbols := shows(f, c, project(KeepSymbols, keys), out.symbols, checked.symbols);
+        have all := shows(f, a, keys, out.all, checked.all);
+        ⟨
+            λ assembled => {
+                have ⟨ns, ⟨ss, ⟨first, ⟨second, both⟩⟩⟩⟩ := assembled;
+                rw(unique(out.names, ns, left, first, names), unique(out.symbols, ss, right, second, symbols)) in both;
+                criterion(keys).mp(unique(out.all, left ++ right, view(keys), both, all))
+            },
+            λ good => {
+                have eq: left ++ right = view(keys) := criterion(keys).mpr(good);
+                ⟨left, ⟨right, ⟨names, ⟨symbols, { rw(eq); all }⟩⟩⟩⟩
+            },
+        ⟩
+    }
+}

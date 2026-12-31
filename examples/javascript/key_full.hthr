@@ -1,0 +1,95 @@
+// Compare the element sequences of the actual arrays, without
+// assuming that any of the three result lengths fits in advance.
+import self::key_capacity;
+
+namespace KeyArrays {
+    theorem within(keys: List<PropertyKey>, small: keys.len() <= JSSize::maximum(32).value): view(keys) = values(keys) {
+        have yes: values(keys).len() <= JSSize::maximum(32).value := { rw(values, len_map); small };
+        take_whole(values(keys), JSSize::maximum(32).value, yes)
+    }
+
+    theorem short(
+        keys: List<PropertyKey>,
+        small: keys.len() <= JSSize::maximum(32).value,
+    ): joined(keys) = view(keys) ↔ Grouped(keys) {
+        have less: ∀ kind: KeyKind, project(kind, keys).len() <= JSSize::maximum(32).value :=
+            λ kind => le_trans(len_filter(keys, KeyKind::keep(kind)), small);
+        rw(joined, within(keys, small), within(_, less(KeepStrings)), within(_, less(KeepSymbols)));
+        reconstruct(keys)
+    }
+
+    theorem absent(
+        keys: List<PropertyKey>, kind: KeyKind,
+        empty: project(kind, keys) = [],
+    ): ∀ k: PropertyKey, Mem(k, keys) → KeyKind::keep(kind, k) = false {
+        λ k m => match flag: KeyKind::keep(kind, k) {
+            false => Refl(),
+            true => {
+                have bad: Mem(k, project(kind, keys)) := mem_filter_of(keys, k, KeyKind::keep(kind), m, flag);
+                rw(empty) in bad;
+                false_elim(bad)
+            },
+        }
+    }
+
+    theorem only_symbols(
+        keys: List<PropertyKey>,
+        empty: project(KeepStrings, keys) = [],
+    ): joined(keys) = view(keys) ∧ Grouped(keys) {
+        have all: ∀ k: PropertyKey, Mem(k, keys) → k.symbol() = true := λ k m => {
+            have no: (! k.symbol()) = false := absent(keys, KeepStrings, empty, k, m);
+            match k.symbol() {
+                true => Refl(),
+                false => impossible_ft(no.symm),
+            }
+        };
+        have whole: project(KeepSymbols, keys) = keys := filter_all(keys, KeyKind::keep(KeepSymbols), all);
+        rw(joined, empty, whole);
+        ⟨Refl(), uniform(keys, true, all)⟩
+    }
+
+    theorem only_strings(
+        keys: List<PropertyKey>,
+        empty: project(KeepSymbols, keys) = [],
+    ): joined(keys) = view(keys) ∧ Grouped(keys) {
+        have all: ∀ k: PropertyKey, Mem(k, keys) → k.symbol() = false := absent(keys, KeepSymbols, empty);
+        have whole: project(KeepStrings, keys) = keys := {
+            apply filter_all(keys, KeyKind::keep(KeepStrings));
+            λ k m => { rw(KeyKind::keep, all(k, m)); Refl() }
+        };
+        rw(joined, empty, whole);
+        ⟨append_nil(view(keys)), uniform(keys, false, all)⟩
+    }
+
+    theorem fits_iff(keys: List<PropertyKey>, fits: Fits(keys)): joined(keys) = view(keys) ↔ Grouped(keys) {
+        match fits {
+            Inl(bound) => short(keys, bound),
+            Inr(Inl(none)) => {
+                have both := only_symbols(keys, none);
+                ⟨λ _ => both.right, λ _ => both.left⟩
+            },
+            Inr(Inr(none)) => {
+                have both := only_strings(keys, none);
+                ⟨λ _ => both.right, λ _ => both.left⟩
+            },
+        }
+    }
+
+    theorem criterion(keys: List<PropertyKey>): joined(keys) = view(keys) ↔ Grouped(keys) ∧ Fits(keys) {
+        ⟨
+            λ same => {
+                have fits := necessary(keys, same);
+                ⟨fits_iff(keys, fits).mp(same), fits⟩
+            },
+            λ ok => fits_iff(keys, ok.right).mpr(ok.left),
+        ⟩
+    }
+
+    theorem ordinary_criterion(keys: List<PropertyKey>):
+        joined(KeyHistory::arrange(keys)) = view(KeyHistory::arrange(keys)) ↔ Fits(KeyHistory::arrange(keys))
+    {
+        let ordered := KeyHistory::arrange(keys);
+        have sorted := exact(ordered).mp(ordinary(keys));
+        ⟨necessary(ordered), λ fits => criterion(ordered).mpr(⟨sorted, fits⟩)⟩
+    }
+}

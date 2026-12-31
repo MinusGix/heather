@@ -1,0 +1,81 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::array_factory;
+
+// ECMA-262 #sec-createarrayfromlist
+fn JSArray::fill<X>(
+    factory: JSArray::Factory<X>,
+    id: ℕ,
+    elements: List<Value>,
+) → ℕ → Eval<JSArray::Heap<X>, Option<ℕ>> {
+    match elements {
+        [] => λ _ => Eval::pure(Some(id)),
+        [v, .._] with (next) => λ n => {
+            let name <- factory.vm.to_string(factory.symbol, DecimalKey::extend(factory.digits), Number(JSArray::num(n)));
+            let done <- JSArray::write_element(factory, id, StringKey(name), v);
+            match done {
+                None => Eval::pure(None),
+                Some(_) => next(Succ(n)),
+            }
+        },
+    }
+}
+
+fn JSArray::from_list<X>(factory: JSArray::Factory<X>, elements: List<Value>) → Eval<JSArray::Heap<X>, Option<ℕ>> {
+    let id <- JSArray::create(factory.vm.ops, factory.prototype, 0, None);
+    JSArray::fill(factory, id, elements, 0)
+}
+
+// ECMA-262 #sec-getownpropertykeys
+fn KeyKind::keep(kind: KeyKind, key: PropertyKey) → Bool {
+    match kind {
+        KeepSymbols => key.symbol(),
+        KeepStrings => ! key.symbol(),
+    }
+}
+
+fn OwnMethods::get_keys<S>(
+    methods: OwnMethods<S>,
+    ops: PropertyOps<S>,
+    input: Value,
+    kind: KeyKind,
+) → Eval<S, List<PropertyKey>> {
+    let obj <- ops.to_object(input);
+    let keys <- methods.keys(obj);
+    Eval::pure(keys.filter(kind.keep))
+}
+
+// ECMA-262 #sec-object.getownpropertynames
+fn JSArray::names<X>(
+    factory: JSArray::Factory<X>,
+    methods: OwnMethods<JSArray::Heap<X>>,
+    input: Value,
+) → Eval<JSArray::Heap<X>, Option<ℕ>> {
+    let keys <- methods.get_keys(factory.vm.ops, input, KeepStrings);
+    JSArray::from_list(factory, keys.map(PropertyKey::value))
+}
+
+// ECMA-262 #sec-object.getownpropertysymbols
+fn JSArray::symbols<X>(
+    factory: JSArray::Factory<X>,
+    methods: OwnMethods<JSArray::Heap<X>>,
+    input: Value,
+) → Eval<JSArray::Heap<X>, Option<ℕ>> {
+    let keys <- methods.get_keys(factory.vm.ops, input, KeepSymbols);
+    JSArray::from_list(factory, keys.map(PropertyKey::value))
+}
+
+// ECMA-262 #sec-reflect.ownkeys
+fn JSArray::own_keys<X>(
+    factory: JSArray::Factory<X>,
+    methods: OwnMethods<JSArray::Heap<X>>,
+    target: Value,
+) → Eval<JSArray::Heap<X>, Option<ℕ>> {
+    match target {
+        Object(id) => {
+            let keys <- methods.keys(id);
+            JSArray::from_list(factory, keys.map(PropertyKey::value))
+        },
+        _ => factory.vm.ops.error(TypeError),
+    }
+}

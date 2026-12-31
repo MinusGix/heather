@@ -1,0 +1,87 @@
+// When do the two Object projections, concatenated, reproduce
+// Reflect.ownKeys? Exactly when no Symbol precedes a String. This
+// characterizes a single snapshot, including a proxy's trap result.
+import self::key_methods;
+
+namespace KeyArrays {
+    fn before(a, b: PropertyKey) → Sort { a.symbol() = true → b.symbol() = true }
+
+    fn Grouped(keys: List<PropertyKey>) → Sort { Pairwise(keys, before) }
+
+    fn split(keys: List<PropertyKey>) → List<PropertyKey> {
+        project(KeepStrings, keys) ++ project(KeepSymbols, keys)
+    }
+
+    theorem string_part(
+        keys: List<PropertyKey>, k: PropertyKey,
+        m: Mem(k, project(KeepStrings, keys)),
+    ): k.symbol() = false {
+        have good := mem_filter_holds(keys, k, KeyKind::keep(KeepStrings), m);
+        have neg: (! k.symbol()) = true := good;
+        match k.symbol() {
+            false => Refl(),
+            true => impossible_ft(neg),
+        }
+    }
+
+    theorem symbol_part(
+        keys: List<PropertyKey>, k: PropertyKey,
+        m: Mem(k, project(KeepSymbols, keys)),
+    ): k.symbol() = true {
+        mem_filter_holds(keys, k, KeyKind::keep(KeepSymbols), m)
+    }
+
+    theorem uniform(keys: List<PropertyKey>, b: Bool):
+        (∀ k: PropertyKey, Mem(k, keys) → k.symbol() = b) → Grouped(keys)
+    {
+        match keys {
+            [] => λ _ => Triv,
+            [x, ..tail] with (ih) => λ all => {
+                have rest: ∀ k: PropertyKey, Mem(k, tail) → k.symbol() = b := λ k m => all(k, mem_cons(k, x, tail, m));
+                have head := all(x, mem_head(x, tail));
+                pairwise_cons(before, x, tail, λ k m h => rest(k, m).trans(head.symm.trans(h)), ih(rest))
+            },
+        }
+    }
+
+    theorem sorted(keys: List<PropertyKey>): Grouped(split(keys)) {
+        let a := project(KeepStrings, keys);
+        let b := project(KeepSymbols, keys);
+        pairwise_append(a, b, before, uniform(b, true, symbol_part(keys)), uniform(a, false, string_part(keys)),
+            λ _ k _ m _ => symbol_part(keys, k, m))
+    }
+
+    theorem suffix(
+        keys: List<PropertyKey>,
+        all: ∀ k: PropertyKey, Mem(k, keys) → k.symbol() = true,
+    ): split(keys) = keys {
+        have no: ∀ k: PropertyKey, Mem(k, keys) → KeyKind::keep(KeepStrings, k) = false :=
+            λ k m => { rw(KeyKind::keep, all(k, m)); Refl() };
+        rw(split, project, filter_none(keys, KeyKind::keep(KeepStrings), no),
+            filter_all(keys, KeyKind::keep(KeepSymbols), all));
+        Refl()
+    }
+
+    theorem recover(keys: List<PropertyKey>): Grouped(keys) → split(keys) = keys {
+        match keys {
+            [] => λ _ => Refl(),
+            [x, ..tail] with (ih) => λ h => match flag: x.symbol() {
+                false => {
+                    have yes: KeyKind::keep(KeepStrings, x) = true := { rw(KeyKind::keep, flag); Refl() };
+                    have no: KeyKind::keep(KeepSymbols, x) = false := flag;
+                    rw(split, project, KeyHistory::keep(x, tail, KeyKind::keep(KeepStrings), yes),
+                        KeyHistory::skip(x, tail, KeyKind::keep(KeepSymbols), no));
+                    cong_cons(Refl(), ih(h.snd))
+                },
+                true => suffix([x, ..tail], λ k m => match m {
+                    Inl(same) => { rw(same); flag },
+                    Inr(later) => h.fst(k, later, flag),
+                }),
+            },
+        }
+    }
+
+    theorem exact(keys: List<PropertyKey>): split(keys) = keys ↔ Grouped(keys) {
+        ⟨λ eq => { rw(-eq); sorted(keys) }, recover(keys)⟩
+    }
+}

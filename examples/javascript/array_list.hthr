@@ -1,0 +1,66 @@
+// Contract shared by all three public own-key APIs. The start heap
+// here is the one returned by the last user-visible operation.
+import self::array_entries;
+import self::array_alias;
+import self::array_site;
+
+namespace JSArray {
+    theorem place_frame<X>(s: Heap<X>, id: ℕ, k: PropertyKey, v: Value): Frame(s, place(s, id, k, v), id) {
+        have edit := install(s, id, k, element(v));
+        rw(place);
+        match k.indexed() {
+            false => edit,
+            true => chain(edit, install(s.enter(id, k, v), id, length, cell(Succ(k.rank()), true))),
+        }
+    }
+
+    theorem populate_frame<X>(d: DecimalFormat, id: ℕ, xs: List<Value>):
+        ∀ n: ℕ, ∀ s: Heap<X>, Frame(s, populate(d, id, xs, n, s), id)
+    {
+        match xs {
+            [] => λ _ s => refl(s, id),
+            [v, .._] with (ih) => λ n s => {
+                let k := key_at(d, n);
+                chain(place_frame(s, id, k, v), ih(Succ(n), place(s, id, k, v)))
+            },
+        }
+    }
+
+    fn Reply<X> → Sort { Result<Option<ℕ>, Value> × Heap<X> }
+
+    struct Returns<X>(f: Factory<X>, s: Heap<X>, xs: List<Value>, r: Reply<X>) {
+        done: r.fst = Ok(Some(s.heap.extra.next)),
+        built: Builder(r.snd, s.heap.extra.next),
+        valid: Valid(r.snd, s.heap.extra.next, span(xs.len()), true),
+        frame: Frame(fresh(s, f.prototype, 0), r.snd, s.heap.extra.next),
+        entries: ∀ i: JSSize, r.snd.heap.own(s.heap.extra.next, StringKey(DecimalKey::text(i)))
+            = xs.get(i.value).map(element),
+        cells: ∀ q: PropertyKey, q ≠ length → r.snd.heap.own(s.heap.extra.next, q)
+            = last(f.digits, q, xs, 0, None).map(element),
+    }
+
+    theorem list_result<X>(
+        f: Factory<X>, s: Heap<X>, xs: List<Value>,
+        room: Dictionary::Space(s),
+        names: Prints(f.digits, f.policy, xs.len()),
+    ): Returns(f, s, xs, from_list(f, xs).run(s)) {
+        have ready := from_list_exact(f, s, xs, room, names);
+        have frame := populate_frame(f.digits, s.heap.extra.next, xs, 0, fresh(s, f.prototype, 0));
+        have entries: ∀ i: JSSize, result(f, s, xs).heap.own(s.heap.extra.next, StringKey(DecimalKey::text(i)))
+            = xs.get(i.value).map(element) := λ i => {
+                have read := result_entry(f, s, xs, i.value, i.valid, room, names);
+                rw(key_at, exact_name(f.digits, i)) in read;
+                read
+            };
+        rw(ready.left);
+        Returns::mk(Refl(), ready.right.left, ready.right.right, frame, entries,
+            λ q away => result_cell(f, s, xs, q, room, away))
+    }
+
+    theorem list_safe<X>(
+        f: Factory<X>, s: Heap<X>, xs: List<Value>,
+        room: Dictionary::Space(s), fits: xs.len() <= 2 ^ 53,
+    ): Returns(f, s, xs, from_list(f, xs).run(s)) {
+        list_result(f, s, xs, room, safe_names(f.digits, f.policy, xs.len(), fits))
+    }
+}

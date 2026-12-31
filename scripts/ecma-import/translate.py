@@ -39,6 +39,9 @@ import display_emit
 from source import ALL_DESCRIPTORS, BATCH, BATCH_ENTRY, GET_DESCRIPTORS, KEY_HEADERS, KEY_ORDER
 import key_order_emit
 import key_order_model
+import entries_emit
+import entries_model
+from source import KEY_ARRAYS, PUBLIC_KEYS
 import array_emit
 import array_model
 from source import ARRAY_METHODS, ARRAY_OPERATIONS
@@ -447,6 +450,8 @@ def emit(algorithm):
             return radix_model.operation(algorithm), None
         if algorithm.clause in REFLECT_METHODS:
             return reflect_emit.definition(algorithm.clause, reflect_model.read(algorithm)), None
+        if algorithm.clause in PUBLIC_KEYS:
+            return entries_emit.definition(algorithm.clause, entries_model.read(algorithm).plan), None
         if algorithm.clause in ARRAY_METHODS:
             return array_emit.definition(algorithm.clause, array_model.read(algorithm).plan), None
         if algorithm.clause in KEY_HEADERS:
@@ -554,6 +559,8 @@ def destination(algorithm):
         return BIGINT_TEXT
     if algorithm.clause in REFLECT_METHODS:
         return REFLECT
+    if algorithm.clause in PUBLIC_KEYS:
+        return KEY_ARRAYS
     if algorithm.clause in ARRAY_METHODS:
         return ARRAY_OPERATIONS
     if algorithm.clause in KEY_HEADERS:
@@ -673,6 +680,7 @@ def generate(algorithms, corrections=CORRECTIONS):
               (DESCRIPTOR_SOURCE, "partial_descriptor"), (DEFINE_SOURCE, "define_data"), (PUBLIC_DEFINE, "define_inputs"),
               (PUBLIC_LOOKUP, "display_inputs"), (BATCH, "batch_inputs"), (ALL_DESCRIPTORS, "batch_inputs"),
               (KEY_ORDER, "key_order_inputs"), (ARRAY_OPERATIONS, "array_inputs"),
+              (KEY_ARRAYS, "array_factory"),
               (REFLECT, "conversions"), (OWN_LOOKUP, "ordinary_slots"), (TYPED_OWN, "typed_slots"),
               (VIEW_IO, "view_store"), (VIEW_BUILTINS, "view_access"),
               (MATH_ROUND, "rounding_data"),

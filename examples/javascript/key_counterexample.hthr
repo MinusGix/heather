@@ -1,0 +1,93 @@
+// No proxy, mutation of the receiver between calls, or exotic
+// [[OwnPropertyKeys]] is needed. A dense array with 2^32 - 2 elements
+// contributes exactly 2^32 - 1 String keys including length. Add one
+// symbol. The combined result has length 2^32 - 1 but the two visible
+// sequences together have 2^32 entries.
+import self::array_symbol;
+
+namespace KeyArrays {
+    theorem mixed(
+        keys: List<PropertyKey>, sym: ℕ,
+        large: JSSize::maximum(32).value < keys.len(), header: Mem(JSArray::length, keys),
+        symbol: Mem(SymbolKey(sym), keys),
+    ): ¬Fits(keys) {
+        λ fits => match fits {
+            Inl(small) => lt_irrefl(_, lt_of_lt_of_le(large, small)),
+            Inr(Inl(none)) => impossible_ft(absent(keys, KeepStrings, none, JSArray::length, header).symm),
+            Inr(Inr(none)) => impossible_ft(absent(keys, KeepSymbols, none, SymbolKey(sym), symbol).symm),
+        }
+    }
+
+    priv theorem fits_size(s: JSSize): s.value < 2 ^ 53 {
+        have below: s.value < 2 ^ 53 := s.valid;
+        below
+    }
+
+    theorem fails<X>(
+        f: JSArray::Factory<X>, s: JSArray::Heap<X>, id, n, sym: ℕ,
+        ok: JSArray::Filling(s, id, n),
+        size: s.keys(id).len() = Succ(JSSize::maximum(32).value),
+        has: s.heap.own(id, SymbolKey(sym)) = Some(JSArray::element(Undefined)),
+    ):
+        Snapshot(f, s.keys(id), sequence(f, id, s), s, sequence(f, id, s).all.snd, sequence(f, id, s).names.snd)
+            ∧ ¬Reassembles(sequence(f, id, s))
+    {
+        let keys := s.keys(id);
+        have header := s.exactly(id, JSArray::length, ok.right.log).mpr({ rw(ok.right.header); Refl() });
+        have present := s.exactly(id, SymbolKey(sym), ok.right.log).mpr({ rw(has); Refl() });
+        have large: JSSize::maximum(32).value < keys.len() := { rw(size); le_refl(_) };
+        have bad := mixed(keys, sym, large, header, present);
+        have below: JSSize::maximum(32).value < 2 ^ 53 := fits_size(JSSize::maximum(32));
+        have small: keys.len() <= 2 ^ 53 := { rw(size); below };
+        have names := JSArray::safe_names(f.digits, f.policy, keys.len(), small);
+        have run := sequential(f, id, s, ok.left.live, ok.left.room, names);
+        have law := successive(f, id, s, ok.left.live, ok.left.room, names);
+        ⟨run, λ same => bad(law.mp(same))⟩
+    }
+
+    struct Example<X>(f: JSArray::Factory<X>, s: JSArray::Heap<X>, sym: ℕ, xs: List<Value>,
+        t, u: JSArray::Heap<X>,) {
+        created: JSArray::from_list(f, xs).run(s) = (Ok(Some(s.heap.extra.next)), t),
+        added: JSArray::write_element(f, s.heap.extra.next, SymbolKey(sym), Undefined).run(t) = (Ok(Some(())), u),
+        valid: JSArray::Valid(u, s.heap.extra.next, xs.len(), true),
+        size: u.keys(s.heap.extra.next).len() = Succ(JSSize::maximum(32).value),
+        arrays: Snapshot(f, u.keys(s.heap.extra.next), sequence(f, s.heap.extra.next, u), u,
+            sequence(f, s.heap.extra.next, u).all.snd, sequence(f, s.heap.extra.next, u).names.snd),
+        different: ¬Reassembles(sequence(f, s.heap.extra.next, u)),
+    }
+
+    theorem dense<X>(
+        f: JSArray::Factory<X>, s: JSArray::Heap<X>, sym: ℕ, xs: List<Value>,
+        room: Dictionary::Space(s), full: Succ(xs.len()) = JSSize::maximum(32).value,
+    ): ∃ t, u: JSArray::Heap<X>, Example(f, s, sym, xs, t, u) {
+        let id := s.heap.extra.next;
+        let t := JSArray::result(f, s, xs);
+        let u := t.enter(id, SymbolKey(sym), Undefined);
+        have fits: xs.len() <= JSSize::maximum(32).value := { rw(-full); self_succ(xs.len()) };
+        have names: JSArray::Prints(f.digits, f.policy, xs.len()) := λ n lt =>
+            JSArray::bounded_names(f.digits, f.policy, JSSize::maximum(32), n, lt_of_lt_of_le(lt, fits));
+        have a := JSArray::from_list_exact(f, s, xs, room, names);
+        have b := JSArray::with_symbol(f, t, id, xs.len(), sym, a.right);
+        have count := JSArray::dense_count(f, s, xs, room, fits);
+        have size := JSArray::count_keys(t, id, sym, xs.len(), count, JSArray::absence(f, s, xs, sym, room));
+        rw(full) in size;
+        have hit := t.heap.installed(id, SymbolKey(sym), JSArray::element(Undefined));
+        have distinct := fails(f, u, id, xs.len(), sym, b.right, size, hit);
+        have valid := b.right.right;
+        rw(JSArray::span, min_eq_l(_, _, fits)) in valid;
+        ⟨t, ⟨u, Example::mk(a.left, b.left, valid, size, distinct.left, distinct.right)⟩⟩
+    }
+
+    priv theorem one_short(n: ℕ, big: 2 <= n): Succ(List::replicate(n - 2, Undefined).len()) = n - 1 {
+        rw(len_replicate);
+        by omega
+    }
+
+    theorem counterexample<X>(f: JSArray::Factory<X>, s: JSArray::Heap<X>, sym: ℕ, room: Dictionary::Space(s)):
+        ∃ t, u: JSArray::Heap<X>, Example(f, s, sym, List::replicate(2 ^ 32 - 2, Undefined), t, u)
+    {
+        apply dense(f, s, sym, List::replicate(2 ^ 32 - 2, Undefined), room);
+        rw(JSSize::maximum);
+        one_short(2 ^ 32, PropertyKey::array_big)
+    }
+}

@@ -56,6 +56,8 @@ import display_tree
 import key_schema
 import key_order_tree
 import array_tree
+import entries_tree
+from source import ARRAY_FROM_LIST, GET_KEYS, KEY_ARRAYS, OWN_NAMES, OWN_SYMBOLS, PUBLIC_KEYS, REFLECT_KEYS
 from source import ARRAY_CREATE, ARRAY_DEFINE, ARRAY_METHODS, ARRAY_OPERATIONS, ARRAY_SET_LENGTH
 from source import KEY_HEADERS, KEY_ORDER, LIST_KEYS, SORT_KEYS
 from source import ALL_DESCRIPTORS, BATCH, BATCH_ENTRY, COLLECT_DESCRIPTORS, DEFINE_PROPERTIES, GET_DESCRIPTORS, OBJECT_CREATE
@@ -457,11 +459,11 @@ class Import(unittest.TestCase):
                                         TYPED_WITNESS, TYPED_GETTERS, TYPED_CREATION, TYPED_ELEMENTS,
                                         CANONICAL_SOURCE, TYPED_METHODS, REFLECT, OWN_LOOKUP, TYPED_OWN,
                                         DESCRIPTOR_SOURCE, DEFINE_SOURCE, PUBLIC_DEFINE, PUBLIC_LOOKUP, BATCH, ALL_DESCRIPTORS, KEY_ORDER,
-                                        ARRAY_OPERATIONS, BIGINT_TEXT, UNBOX})
+                                        ARRAY_OPERATIONS, KEY_ARRAYS, BIGINT_TEXT, UNBOX})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 307)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 312)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -513,8 +515,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (320, 1938))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (308, 1882, 92))
+        self.assertEqual((full["blocks"], full["steps"]), (325, 1956))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (313, 1900, 92))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -1463,6 +1465,100 @@ class SourceMap(unittest.TestCase):
             with self.subTest(before=before):
                 self.assertNotIn(needle, emit(rule)[0])
                 self.assertIn(needle, emit(changed)[0])
+
+    def test_key_array_structure_preserves_allocation_counter_and_snapshot(self):
+        verify({KEY_ARRAYS: self.generated[KEY_ARRAYS]})
+        rules = {r.clause: r for r in self.rules if r.clause in PUBLIC_KEYS}
+        for clause, old, wrong in (
+            (ARRAY_FROM_LIST, "ArrayCreate(0)", "ArrayCreate(1)"),
+            (ARRAY_FROM_LIST, "! ArrayCreate", "? ArrayCreate"),
+            (ARRAY_FROM_LIST, "Let _n_ be 0.", "Let _n_ be 1."),
+            (ARRAY_FROM_LIST, "_e_ of", "_n_ of"),
+            (ARRAY_FROM_LIST, "Throw(_array_", "Throw(_e_"),
+            (ARRAY_FROM_LIST, "! CreateData", "? CreateData"),
+            (ARRAY_FROM_LIST, "! ToString(𝔽(_n_))", "? ToString(𝔽(_n_))"),
+            (ARRAY_FROM_LIST, "𝔽(_n_)", "_n_"),
+            (ARRAY_FROM_LIST, "_n_ + 1.", "_n_ + 2."),
+            (ARRAY_FROM_LIST, "Return _array_", "Return _e_"),
+            (GET_KEYS, "? ToObject", "! ToObject"),
+            (GET_KEYS, "_obj_.[[Own", "_O_.[[Own"),
+            (GET_KEYS, "user-code", "other"),
+            (GET_KEYS, "or if", "and if"),
+            (GET_KEYS, "a Symbol", "a String"),
+            (GET_KEYS, "to _nameList_", "to _keys_"),
+            (GET_KEYS, "Return _nameList_", "Return _keys_"),
+            (OWN_NAMES, "~string~", "~number~"),
+            (OWN_SYMBOLS, "? GetOwnPropertyKeys", "! GetOwnPropertyKeys"),
+            (REFLECT_KEYS, "is not an Object", "is an Object"),
+            (REFLECT_KEYS, "CreateArrayFromList(_keys_)", "CreateArrayFromList(_target_)"),
+        ):
+            r = rules[clause]
+            changed = replace(r, steps=tuple(s.replace(old, wrong) for s in r.steps))
+            with self.subTest(clause=clause, old=old):
+                self.assertNotEqual(r.steps, changed.steps)
+                with self.assertRaises(ValueError):
+                    emit(changed)
+                with self.assertRaises(ValueError):
+                    check_rule(changed, self.interfaces)
+        for clause, old in ((ARRAY_FROM_LIST, "_n_"), (GET_KEYS, "_nextKey_")):
+            r = rules[clause]
+            renamed = replace(r, steps=tuple(s.replace(old, "_fresh_") for s in r.steps))
+            check_rule(renamed, self.interfaces)
+            self.assertEqual(emit(r), emit(renamed))
+
+    def test_key_tags_distinguish_hints_and_filter_arguments(self):
+        from check_calls import argument
+        for ty, allowed, forbidden in (("Hint", "number", "symbol"), ("KeyKind", "symbol", "number")):
+            for tag in ("string", allowed):
+                self.assertFalse(argument(f"~{tag}~", ty, {}, self.interfaces)["refine"])
+            with self.assertRaisesRegex(ValueError, f"expected {ty}"):
+                argument(f"~{forbidden}~", ty, {}, self.interfaces)
+        for clause, before, after, code in (
+            (ARRAY_FROM_LIST, "_elements_, do", "_elements_, in reverse List order, do", "elements.rev()"),
+            (GET_KEYS, "~symbol~", "~string~", "KeepSymbols => false,"),
+            (GET_KEYS, "~string~", "~symbol~", "KeepSymbols => true,"),
+            (OWN_NAMES, "~string~", "~symbol~", "input, KeepSymbols)"),
+            (OWN_SYMBOLS, "~symbol~", "~string~", "input, KeepStrings)"),
+            (REFLECT_KEYS, "*TypeError*", "*RangeError*", "error(RangeError)"),
+        ):
+            r = next(r for r in self.rules if r.clause == clause)
+            changed = replace(r, steps=tuple(s.replace(before, after) for s in r.steps))
+            with self.subTest(clause=clause, before=before):
+                check_rule(changed, self.interfaces)
+                self.assertNotIn(code, emit(r)[0])
+                self.assertIn(code, emit(changed)[0])
+
+    def test_key_tree_preserves_filters_and_counter_conversion(self):
+        rules = {r.clause: r for r in self.rules if r.clause in PUBLIC_KEYS}
+        for clause, pattern, before, wrong in (
+            (ARRAY_FROM_LIST, entries_tree.build(), '"n": 1', '"n": true'),
+            (ARRAY_FROM_LIST, entries_tree.build(), '"forward": true', '"forward": 1'),
+            (ARRAY_FROM_LIST, entries_tree.build(), '"ToNumber"', '"ToBigInt"'),
+            (ARRAY_FROM_LIST, entries_tree.build(), '"check": false', '"check": true'),
+            (GET_KEYS, entries_tree.select(), '"nextKey"', '"type"'),
+            (GET_KEYS, entries_tree.select(), '"Or"', '"And"'),
+            (GET_KEYS, entries_tree.select(), '"effects"', '"none"'),
+            (OWN_SYMBOLS, entries_tree.caller(), '"symbol"', '"number"'),
+            (REFLECT_KEYS, entries_tree.reflect(), '"negation": true', '"negation": false'),
+        ):
+            with self.subTest(clause=clause, before=before):
+                r = rules[clause]
+                raw = json.dumps(pattern, default=lambda choice: choice.cases[0][0])
+                self.assertIn(before, raw)
+                entries_tree.witness(r, json.loads(raw), [])
+                with self.assertRaises(ValueError):
+                    entries_tree.witness(r, json.loads(raw.replace(before, wrong, 1)), [])
+                with self.assertRaises(ValueError):
+                    entries_tree.witness(r, json.loads(raw), ["extra"])
+        for clause, pattern, first, last in (
+            (ARRAY_FROM_LIST, entries_tree.build(), ", elements, 0)", ", elements.rev(), 0)"),
+            (GET_KEYS, entries_tree.select(), "KeepStrings => false", "KeepStrings => true"),
+            (OWN_NAMES, entries_tree.caller(), "v, KeepSymbols)", "v, KeepStrings)"),
+            (REFLECT_KEYS, entries_tree.reflect(), "error(RangeError)", "error(TypeError)"),
+        ):
+            for order, code in ((0, first), (-1, last)):
+                raw = json.dumps(pattern, default=lambda choice: choice.cases[order][0])
+                self.assertIn(code, entries_tree.witness(rules[clause], json.loads(raw), []))
 
     def test_array_tree_checks_uncaptured_fields_and_rejects_unknown_choices(self):
         rules = {r.clause: r for r in self.rules if r.clause in ARRAY_METHODS}
@@ -2979,6 +3075,10 @@ class SourceMap(unittest.TestCase):
                 with self.subTest(name=name):
                     self.assertIn("!  " + call["normal"], source_map.uses(self.index, name))
         writes = [c["normal_from"] for c in calls if c["name"] == "CreateDataPropertyOrThrow"]
+        self.assertEqual(writes.count([(1,)]), 1)
+        self.assertIn("JSArray::appended on the array under construction by 1",
+                      source_map.uses(self.index, "CreateDataPropertyOrThrow"))
+        self.assertIn("JSArray::name_call on a Number by 2", source_map.uses(self.index, "ToString"))
         self.assertEqual(writes.count([(2,)]), 6)
         self.assertEqual(writes.count([(3,)]), 1)
         self.assertIn("KeyLog::create_entry on the fresh extensible dictionary by 3",
@@ -2995,8 +3095,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 307, "steps": 1882, "tests": 664, "assertions": 92, "calls": 723,
-            "propagate": 392, "normal": 37, "refinements": 117, "from_assertions": 8, "suppressed": 4,
+            "rules": 312, "steps": 1900, "tests": 666, "assertions": 92, "calls": 734,
+            "propagate": 397, "normal": 40, "refinements": 117, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -7080,6 +7180,18 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_key_array_laws_need_order_filter_selection_and_object_guard(self):
+        for old, wrong, law in (
+            (", elements, 0)", ", elements.rev(), 0)", "array_build"),
+            ("next(Succ(n))", "next(n)", "array_build"),
+            ("KeepStrings => ! key.symbol()", "KeepStrings => key.symbol()", "key_split"),
+            ("input, KeepSymbols)", "input, KeepStrings)", "key_methods"),
+            ("input, KeepStrings)", "input, KeepSymbols)", "key_methods"),
+            ("factory.vm.ops.error(TypeError)", "factory.vm.ops.error(RangeError)", "key_abrupt"),
+        ):
+            with self.subTest(old=old):
+                self.reject_mutation(KEY_ARRAYS, old, wrong, law + ".hthr")
 
     def test_array_proofs_require_conversion_order_and_partial_failure_state(self):
         for old, wrong, law in (

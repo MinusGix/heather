@@ -1,0 +1,100 @@
+// Each n is first converted to a Number. Up to 2^53 exclusive we
+// recover its exact decimal spelling. Beyond this the round trip need
+// only preserve the rounded Number, so two steps may use the same key.
+import self::key_arrays;
+import self::key_spelling;
+
+namespace JSArray {
+    fn spelling(d: DecimalFormat, n: ℕ) → JSString {
+        PNumber(num(n)).to_string(DecimalKey::extend(d))
+    }
+
+    fn key_at(d: DecimalFormat, n: ℕ) → PropertyKey { StringKey(spelling(d, n)) }
+
+    fn Printed(d: DecimalFormat, policy: NumericText::Policy, n: ℕ) → Sort {
+        SafeInteger::NumberFor(OfNat(n), spelling(d, n).to_number(policy))
+    }
+
+    fn Prints(d: DecimalFormat, policy: NumericText::Policy, bound: ℕ) → Sort {
+        ∀ n: ℕ, n < bound → Printed(d, policy, n)
+    }
+
+    theorem exact_name(d: DecimalFormat, s: JSSize): spelling(d, s.value) = DecimalKey::text(s) {
+        rw(spelling, as_index(s));
+        DecimalKey::spelled(s, d)
+    }
+
+    theorem safe_names(
+        d: DecimalFormat, policy: NumericText::Policy, bound: ℕ,
+        fits: bound <= 2 ^ 53,
+    ): Prints(d, policy, bound) {
+        λ n small => {
+            let s: JSSize := Restricted::mk(n, lt_of_lt_of_le(small, fits));
+            rw(Printed, exact_name(d, s));
+            DecimalKey::as_input(s, policy)
+        }
+    }
+
+    theorem string_inj(a, b: JSString, h: StringKey(a) = StringKey(b)): a = b {
+        cong_fn(
+            λ (k: PropertyKey) => match k {
+                StringKey(t) => t,
+                SymbolKey(_) => a,
+            },
+            h,
+        )
+    }
+
+    theorem no_length(policy: NumericText::Policy): JSString::ascii("length").to_number(policy) = JSNumber::nan {
+        Refl()
+    }
+
+    theorem not_nan(n: ℕ, impossible: SafeInteger::NumberFor(OfNat(n), JSNumber::nan)): Empty {
+        have ⟨_, _, bad⟩ := impossible;
+        bad
+    }
+
+    theorem not_header(
+        d: DecimalFormat, policy: NumericText::Policy, n: ℕ,
+        good: Printed(d, policy, n),
+    ): key_at(d, n) ≠ length {
+        λ h => {
+            have same := string_inj(spelling(d, n), JSString::ascii("length"), h);
+            rw(Printed, same, no_length) in good;
+            not_nan(n, good)
+        }
+    }
+
+    theorem below_cap(
+        d: DecimalFormat, n: ℕ,
+        low: n < JSSize::maximum(32).value,
+    ): key_at(d, n).array_index() = Some(n) {
+        let s: JSSize := Restricted::mk(n, JSSize::tighter(le_of_lt(low), JSSize::cap_bound(32, by omega)));
+        rw(key_at, exact_name(d, s));
+        DecimalKey::below_iff(DecimalKey::text(s), JSSize::maximum(32).value, s).mpr(⟨low, Refl()⟩)
+    }
+
+    theorem past_cap(
+        d: DecimalFormat, policy: NumericText::Policy, n: ℕ,
+        high: JSSize::maximum(32).value <= n,
+        good: Printed(d, policy, n),
+    ): key_at(d, n).indexed() = false {
+        match test: key_at(d, n).indexed() {
+            false => Refl(),
+            true => {
+                let k := key_at(d, n);
+                let i := k.rank();
+                have small: i < JSSize::maximum(32).value := k.index_rank(test);
+                have safe := JSSize::tighter(le_of_lt(small), JSSize::cap_bound(32, by omega));
+                have same := PropertyKey::unique_index(k, key_at(d, i), JSSize::maximum(32).value, i,
+                    k.index_at(test), below_cap(d, i, small));
+                have h := string_inj(spelling(d, n), spelling(d, i), same);
+                rw(Printed, h) in good;
+                have agree := safe_names(d, policy, 2 ^ 53, le_refl(2 ^ 53))(i, safe);
+                have only := SafeInteger::unique_bounded(OfNat(i), safe);
+                have eq := Int::of_nat_inj(n, i, only.right(_, agree, OfNat(n), good));
+                false_elim(ne_of_lt(lt_of_lt_of_le(small, high))(eq.symm))
+            },
+        }
+    }
+}

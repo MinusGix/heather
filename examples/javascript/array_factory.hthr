@@ -1,0 +1,63 @@
+// CreateDataPropertyOrThrow with the receiver's actual definition
+// method. As for JSArray::dispatch, None records a failed assertion
+// on an invalid heap. It cannot arise while constructing the array.
+import self::array_dispatch;
+import self::define_specialization;
+import self::instances;
+import self::decimal_keys;
+import self::batch_inputs;
+
+inductive KeyKind {
+    KeepStrings,
+    KeepSymbols,
+}
+
+namespace JSArray {
+    struct Factory<X> {
+        vm: Calls<Heap<X>>,
+        symbol: ℕ,
+        policy: NumericText::Policy,
+        digits: DecimalFormat,
+        prototype: ℕ,
+    }
+
+    fn element(v: Value) → OwnProperty { DataProperty(v, true, true, true) }
+
+    fn finish_element<S>(ops: PropertyOps<S>, action: Eval<S, Option<Bool>>) → Eval<S, Option<Unit>> {
+        let ok <- action;
+        match ok {
+            None => Eval::pure(None),
+            Some(true) => Eval::pure(Some(())),
+            Some(false) => ops.error(TypeError),
+        }
+    }
+
+    fn write_element<X>(f: Factory<X>, id: ℕ, key: PropertyKey, v: Value) → Eval<Heap<X>, Option<Unit>> {
+        finish_element(f.vm.ops, dispatch(f.vm, f.symbol, f.policy, id, key, element(v).describe()))
+    }
+
+    priv theorem lift_create<S>(
+        ops: PropertyOps<S>, methods: Ordinary<S>, action: Eval<S, Option<Bool>>, id: ℕ, key: PropertyKey, v: Value,
+        s: S,
+        agrees: action.run(s) = methods.define(id, key, NewData(v, true, true, true)).map(λ b => Some(b)).run(s),
+    ): finish_element(ops, action).run(s) = methods.create_or_throw(ops, id, key, v).map(λ u => Some(u)).run(s) {
+        rw(finish_element, Ordinary::create_or_throw, Ordinary::create_data_property, Eval::map, Eval::bind, agrees);
+        rw(Eval::map, Eval::bind);
+        match methods.define(id, key, NewData(v, true, true, true)).run(s) {
+            (Ok(true), _) => Refl(),
+            (Ok(false), _) => Refl(),
+            (Err(_), _) => Refl(),
+        }
+    }
+
+    theorem create_or_throw<X>(
+        f: Factory<X>, id: ℕ, key: PropertyKey, v: Value, s: Heap<X>, methods: Ordinary<Heap<X>>,
+        agrees: dispatch(f.vm, f.symbol, f.policy, id, key, element(v).describe()).run(s)
+            = methods.define(id, key, NewData(v, true, true, true)).map(λ b => Some(b)).run(s),
+    ): write_element(f, id, key, v).run(s) =
+        methods.create_or_throw(f.vm.ops, id, key, v).map(λ u => Some(u)).run(s)
+    {
+        lift_create(f.vm.ops, methods, dispatch(f.vm, f.symbol, f.policy, id, key, element(v).describe()),
+            id, key, v, s, agrees)
+    }
+}

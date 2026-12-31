@@ -1,0 +1,85 @@
+// Exactly the states needed by the list loop. All the cells except
+// length are ordinary mutable data. A repeated non-index name remains
+// writable, and accounting for the next allocation is unchanged.
+import self::array_names;
+
+namespace JSArray {
+    fn span(n: ℕ) → ℕ { Nat::min(n, JSSize::maximum(32).value) }
+
+    fn place<X>(s: Heap<X>, id: ℕ, key: PropertyKey, v: Value) → Heap<X> {
+        let t := s.enter(id, key, v);
+        if key.indexed() { put(t, id, Succ(key.rank()), true) } else { t }
+    }
+
+    struct Builder<X>(s: Heap<X>, id: ℕ) {
+        room: Dictionary::Space(s),
+        live: id < s.heap.extra.next,
+        array: exotic(s, id) = true,
+        open: s.heap.extensible(id) = true,
+        plain: ∀ k: PropertyKey, k ≠ length → ObjectHeap::plain(s.heap.own(id, k)) = true,
+    }
+
+    theorem Builder::start<X>(
+        s: Heap<X>, parent: ℕ,
+        room: Dictionary::Space(s),
+    ): Builder(fresh(s, parent, 0), s.heap.extra.next) {
+        let id := s.heap.extra.next;
+        let t := recorded(s, parent);
+        apply Builder::mk(remaining(s, parent, 0, room), le_refl(Succ(id)), marked(s, parent, 0),
+            room.open(id, le_refl(id)));
+        λ k away => {
+            have empty: t.heap.own(id, k) = None := room.empty(id, le_refl(id), k);
+            rw(outside(t, id, 0, true, k, away), empty);
+            Refl()
+        }
+    }
+
+    theorem Builder::enter<X>(
+        s: Heap<X>, id: ℕ, k: PropertyKey, v: Value,
+        before: Builder(s, id),
+    ): Builder(s.enter(id, k, v), id) {
+        let p := element(v);
+        apply Builder::mk(Dictionary::step(s, id, k, p, before.room, before.live), before.live, before.array, before.open);
+        λ q away => {
+            if eq: q = k {
+                rw(eq);
+                have hit: s.put(id, k, element(v)).heap.own(id, k) = Some(p) := s.heap.installed(id, k, p);
+                rw(hit);
+                Refl()
+            } else {
+                rw(stays(s, id, k, p, q, eq));
+                before.plain(q, away)
+            }
+        }
+    }
+
+    theorem Builder::header<X>(s: Heap<X>, id, n: ℕ, before: Builder(s, id)): Builder(put(s, id, n, true), id) {
+        have room := Dictionary::step(s, id, length, cell(n, true), before.room, before.live);
+        apply Builder::mk(room, before.live, before.array, before.open);
+        λ q away => { rw(outside(s, id, n, true, q, away)); before.plain(q, away) }
+    }
+
+    theorem Builder::after<X>(
+        s: Heap<X>, id: ℕ, k: PropertyKey, v: Value,
+        before: Builder(s, id),
+    ): Builder(place(s, id, k, v), id) {
+        have step := enter(s, id, k, v, before);
+        rw(place);
+        match k.indexed() {
+            true => header(s.enter(id, k, v), id, Succ(k.rank()), step),
+            false => step,
+        }
+    }
+
+    theorem Builder::plan<X>(
+        s: Heap<X>, id: ℕ, k: PropertyKey, v: Value,
+        before: Builder(s, id),
+        away: k ≠ length,
+    ): JSArray::plan(s, id, k, element(v).describe()) = Install(element(v)) {
+        let current := s.heap.own(id, k);
+        rw(JSArray::plan, before.open);
+        NewData(v, true, true, true).specialization(true, current).symm.trans(
+            ObjectHeap::plain_data(current, v, before.plain(k, away))
+        )
+    }
+}

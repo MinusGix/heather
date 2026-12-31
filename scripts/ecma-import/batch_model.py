@@ -27,9 +27,10 @@ class Copy:
     skip_absent: bool
 
 
-class Reader(WriteReader):
-    def each(self, source, ty):
-        name, = self.match(rf"For each element ({PARAMETER.pattern}) of {source}, do")
+class KeyReader(WriteReader):
+    def each(self, source, ty, *, reverse=False):
+        order = ", in reverse List order" if reverse else ""
+        name, = self.match(rf"For each element ({PARAMETER.pattern}) of {re.escape(source)}{order}, do")
         require(name not in self.bound, f"shadowed loop variable {name}")
         self.bound.add(name)
         self.after[self.index] = {name: ty}
@@ -40,6 +41,8 @@ class Reader(WriteReader):
         self.after[self.index] = {keys: "List<Key>"}
         return keys
 
+
+class Reader(KeyReader):
     def current(self, source, key):
         desc = self.method(source, "[[GetOwnProperty]]", (key,), 1, bind=True)
         self.after[self.index] = {desc: "Descriptor|Undefined"}

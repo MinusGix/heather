@@ -88,6 +88,7 @@
     "sec-getmethod": 6299,
     "sec-hasproperty": 6318,
     "sec-call": 6352,
+    "sec-createarrayfromlist": 6451,
     "sec-lengthofarraylike": 6471,
     "sec-getfunctionrealm": 6618,
     "sec-privateelementfind": 6675,
@@ -171,6 +172,9 @@
     "sec-object.defineproperty": 30633,
     "sec-object.getownpropertydescriptor": 30686,
     "sec-object.getownpropertydescriptors": 30697,
+    "sec-object.getownpropertynames": 30712,
+    "sec-object.getownpropertysymbols": 30720,
+    "sec-getownpropertykeys": 30727,
     "sec-object.is": 30785,
     "sec-object.isextensible": 30793,
     "sec-boolean-constructor-boolean-value": 31429,
@@ -291,6 +295,7 @@
     "sec-reflect.getownpropertydescriptor": 51437,
     "sec-reflect.has": 51457,
     "sec-reflect.isextensible": 51467,
+    "sec-reflect.ownkeys": 51476,
     "sec-reflect.set": 51495
   },
   "tables": {

@@ -23,6 +23,8 @@ import descriptor_model
 import define_model
 import write_model
 import display_model
+import entries_model
+from source import ARRAY_FROM_LIST, OWN_NAMES, OWN_SYMBOLS, PUBLIC_KEYS, REFLECT_KEYS
 import array_model
 import batch_model
 import key_order_model
@@ -62,7 +64,9 @@ MEMBERS = {
     "Object": OBJECTS, "Function": {"PlainFunction", "CallableProxy"}, "Proxy": {"NonCallableProxy", "CallableProxy"},
     "Value": LANGUAGE, "NonNumber": LANGUAGE - {"Number"},
     "Primitive": LANGUAGE - OBJECTS, "Stringable": LANGUAGE - OBJECTS - {"Symbol"},
-    "List<Value>": {"List<Value>", "List<String>"}, "Key": {"String", "Symbol"}, "Reference": {"Reference", "SuperReference"}, "Node": NODES,
+    "List<Value>": {"List<Value>", "List<Key>", "List<String>"}, "List<Key>": {"List<Key>", "List<String>"},
+    "Hint": {"StringTag", "NumberTag"}, "KeyKind": {"StringTag", "SymbolTag"},
+    "Key": {"String", "Symbol"}, "Reference": {"Reference", "SuperReference"}, "Node": NODES,
     "Environment": {"Environment", "FunctionEnvironment", "ObjectEnvironment"},
 }
 PRIMITIVE_DATA = {kind + "Data": kind for kind in PRIMITIVES}
@@ -110,7 +114,8 @@ CONSTANTS = {
     "0": "Index", "~empty~": "Empty",
     "|StringNumericLiteral|": "GrammarGoal", "|StringIntegerLiteral|": "GrammarGoal",
     "*false*": "Boolean", "*true*": "Boolean", "*null*": "Null", "*undefined*": "Undefined",
-    "~string~": "Hint", "~number~": "Hint", "%Symbol.toPrimitive%": "Symbol", "%Symbol.unscopables%": "Symbol",
+    "~string~": "StringTag", "~number~": "NumberTag", "~symbol~": "SymbolTag",
+    "%Symbol.toPrimitive%": "Symbol", "%Symbol.unscopables%": "Symbol",
     "%Object.prototype%": "Object",
     "*this* value": "Value", "the *this* value": "Value", "the running execution context's LexicalEnvironment": "Environment",
     "the running execution context's PrivateEnvironment": "PrivateEnvironment|Null",
@@ -265,7 +270,7 @@ def initial(rule, catalog):
     if rule.production:
         return {}
     if rule.clause in (IS_VIEW, DEFINE_REFLECT, DEFINE_OBJECT, LOOKUP_REFLECT, LOOKUP_OBJECT,
-                        DEFINE_PROPERTIES, GET_DESCRIPTORS, OBJECT_CREATE) or rule.clause in REFLECT_METHODS or rule.clause in (TYPED_ACCESSORS | VIEW_ACCESSORS | VIEW_METHODS | COLLECTION_BUILTINS | STRING_BUILTINS | INDEX_BUILTINS | PREDICATE_HEADERS | MATH_BUILTINS | UNBOX_BUILTINS | CONSTRUCTOR_HEADERS) or rule.name in (
+                        DEFINE_PROPERTIES, GET_DESCRIPTORS, OBJECT_CREATE, OWN_NAMES, OWN_SYMBOLS, REFLECT_KEYS) or rule.clause in REFLECT_METHODS or rule.clause in (TYPED_ACCESSORS | VIEW_ACCESSORS | VIEW_METHODS | COLLECTION_BUILTINS | STRING_BUILTINS | INDEX_BUILTINS | PREDICATE_HEADERS | MATH_BUILTINS | UNBOX_BUILTINS | CONSTRUCTOR_HEADERS) or rule.name in (
             "Array.prototype.at", "BigInt.prototype.toString", "BigInt", "BigInt.asIntN", "BigInt.asUintN", "Object.is", "Date.prototype[Symbol.toPrimitive]", "Object.isExtensible", "Reflect.isExtensible"):
         # The headings for these builtins give names but no parameter types.
         types = ["Value"] * len(rule.parameters)
@@ -309,6 +314,19 @@ def check_site(rule, site, variables, catalog):
         if site.marker != "!" or not size.NUMBER.fullmatch(site.args[0]):
             raise ValueError("expected ! ToString on a Number index")
         data["normal"] = "size_laws.hthr / JSSize::normal_key on a bounded index"
+    elif rule.clause == ARRAY_FROM_LIST:
+        # The step reader checks the zero-length allocation, the counter
+        # and the actual three arguments of the per-element write.
+        if site.marker != "!":
+            raise ValueError("expected a normal call while building the array")
+        if site.name == "ArrayCreate" and tuple(site.args) == ("0",):
+            data["normal"] = "array_created.hthr / JSArray::initialized with length zero"
+        elif site.name == "ToString" and size.NUMBER.fullmatch(site.args[0]):
+            data["normal"] = "array_build.hthr / JSArray::name_call on a Number"
+        elif site.name == "CreateDataPropertyOrThrow":
+            data["normal"] = "array_append.hthr / JSArray::appended on the array under construction"
+        else:
+            raise ValueError(f"unreviewed list construction assertion for {site.name}")
     elif rule.clause in ARRAY_METHODS and site.marker == "!":
         # The step reader verifies the array receiver and the guard on
         # each String, including the predicate in the loop header.
@@ -810,6 +828,11 @@ def check_typed(rule, catalog, local_types, after=None, before=None):
                 if site.args[0] not in origins:
                     raise ValueError(f"{rule.label}: missing binding for {site.name}")
                 data["normal_from"] = [origins[site.args[0]]]
+            if rule.clause == ARRAY_FROM_LIST and site.name == "ToString":
+                counter = size.NUMBER.fullmatch(site.args[0])[1]
+                if counter not in origins:
+                    raise ValueError(f"{rule.label}: missing counter for the numeric key")
+                data["normal_from"] = [origins[counter]]
             sites.append((site, data))
         checked[path] = guard(raw.strip().removeprefix("1. ")), sites
         if after and i in after:
@@ -866,6 +889,8 @@ def check_rule(rule, catalog):
     if rule.clause in KEY_HEADERS:
         key_order_model.read(rule)
         return check_typed(rule, catalog, {})
+    if rule.clause in PUBLIC_KEYS:
+        return check_typed(rule, catalog, {}, entries_model.read(rule).after)
     if rule.clause in ARRAY_METHODS:
         reader = array_model.read(rule)
         return check_typed(rule, catalog, {}, reader.after, reader.before)

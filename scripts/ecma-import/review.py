@@ -37,6 +37,9 @@ import display_emit
 from source import BATCH_ENTRY, KEY_HEADERS
 import key_order_emit
 import key_order_model
+import entries_emit
+import entries_model
+from source import PUBLIC_KEYS
 import array_emit
 import array_model
 from source import ARRAY_METHODS
@@ -275,6 +278,7 @@ import define_properties;
 import all_descriptors;
 import property_keys;
 import array_operations;
+import key_arrays;
 import reflect;
 import bigint_text;
 import bigint_arithmetic;
@@ -453,6 +457,9 @@ import references;"""]
             continue
         if rule.clause in REFLECT_METHODS:
             parts.append(reflect_emit.compare(rule, reflect_model.read(rule)))
+            continue
+        if rule.clause in PUBLIC_KEYS:
+            parts.append(entries_emit.compare(rule, entries_model.read(rule).plan))
             continue
         if rule.clause in ARRAY_METHODS:
             parts.append(array_emit.compare(rule, array_model.read(rule, earlier=digest == ES2025).plan))

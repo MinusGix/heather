@@ -1,0 +1,81 @@
+// At n = 2^32 - 1 the spelling changes from an array index to an
+// ordinary property name. Every iteration succeeds on both sides.
+import self::array_layout;
+
+namespace JSArray {
+    fn Filling<X>(s: Heap<X>, id, n: ℕ) → Sort {
+        Builder(s, id) ∧ Valid(s, id, span(n), true)
+    }
+
+    theorem next_index(k: PropertyKey, n: ℕ, idx: k.array_index() = Some(n)):
+        eligible(span(n), k) = true ∧ span(Succ(n)) = Succ(k.rank())
+    {
+        have yes: k.indexed() = true := { rw(PropertyKey::indexed, idx); Refl() };
+        have r: k.rank() = n := { rw(PropertyKey::rank, idx); Refl() };
+        have small := k.index_rank(yes);
+        rw(r) in small;
+        rw(eligible, span, yes, r, min_eq_l(n, _, le_of_lt(small)), min_eq_l(Succ(n), _, small), leb_true(le_refl(n)));
+        ⟨Refl(), Refl()⟩
+    }
+
+    theorem next_name(n: ℕ, high: JSSize::maximum(32).value <= n): span(Succ(n)) = span(n) {
+        let cap := JSSize::maximum(32).value;
+        rw(span, min_eq_r(Succ(n), cap, le_trans(high, self_succ(n))), min_eq_r(n, cap, high));
+        Refl()
+    }
+
+    theorem index_written<X>(
+        f: Factory<X>, s: Heap<X>, id, n: ℕ, k: PropertyKey, v: Value,
+        before: Filling(s, id, n),
+        idx: k.array_index() = Some(n),
+    ):
+        dispatch(f.vm, f.symbol, f.policy, id, k, element(v).describe()).run(s) = (Ok(Some(true)), place(s, id, k, v))
+            ∧ Valid(place(s, id, k, v), id, span(Succ(n)), true)
+    {
+        let d := element(v).describe();
+        have high := next_index(k, n, idx);
+        have yes := Bool::and_true_iff.mp(high.left).left;
+        rw(place, yes, high.right, array_method(f.vm, f.symbol, f.policy, id, k, d, s, before.left.array),
+            high_case(f.vm, f.symbol, f.policy, id, k, d, s, span(n), true, before.right, high.left),
+            before.left.open);
+        ⟨Refl(), expanded(s, id, span(n), k, d, before.right, high.left)⟩
+    }
+
+    theorem name_written<X>(
+        f: Factory<X>, s: Heap<X>, id, n: ℕ, k: PropertyKey, v: Value,
+        before: Filling(s, id, n),
+        high: JSSize::maximum(32).value <= n, away: k ≠ length, other: k.indexed() = false,
+    ):
+        dispatch(f.vm, f.symbol, f.policy, id, k, element(v).describe()).run(s) = (Ok(Some(true)), place(s, id, k, v))
+            ∧ Valid(place(s, id, k, v), id, span(Succ(n)), true)
+    {
+        let d := element(v).describe();
+        have low: eligible(span(n), k) = false := { rw(eligible, other); Refl() };
+        have plan := Builder::plan(s, id, k, v, before.left, away);
+        rw(place, other, next_name(n, high), array_method(f.vm, f.symbol, f.policy, id, k, d, s, before.left.array),
+            ordinary_case(f.vm, f.symbol, f.policy, id, k, d, s, span(n), true, before.right, away, low), plan);
+        ⟨Refl(), defined_valid(s, id, span(n), k, element(v), true, before.right, away, low)⟩
+    }
+
+    theorem appended<X>(
+        f: Factory<X>, s: Heap<X>, id, n: ℕ, v: Value,
+        before: Filling(s, id, n),
+        good: Printed(f.digits, f.policy, n),
+    ):
+        write_element(f, id, key_at(f.digits, n), v).run(s) = (Ok(Some(())), place(s, id, key_at(f.digits, n), v))
+            ∧ Filling(place(s, id, key_at(f.digits, n), v), id, Succ(n))
+    {
+        let k := key_at(f.digits, n);
+        let t := place(s, id, k, v);
+        have done: dispatch(f.vm, f.symbol, f.policy, id, k, element(v).describe()).run(s) = (Ok(Some(true)), t)
+            ∧ Valid(t, id, span(Succ(n)), true) := if low: n < JSSize::maximum(32).value {
+                index_written(f, s, id, n, k, v, before, below_cap(f.digits, n, low))
+            } else {
+                have high := le_of_not_lt(_, _, low);
+                name_written(f, s, id, n, k, v, before, high, not_header(f.digits, f.policy, n, good),
+                    past_cap(f.digits, f.policy, n, high, good))
+            };
+        rw(write_element, finish_element, Eval::bind, done.left);
+        ⟨Refl(), ⟨Builder::after(s, id, k, v, before.left), done.right⟩⟩
+    }
+}

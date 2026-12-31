@@ -1,0 +1,74 @@
+// The sequence of elements below length, as distinct from all the
+// properties. CreateArrayFromList continues to define decimal names
+// even when the length cannot grow further.
+import self::array_access;
+import std::data::list::facts;
+
+namespace JSArray {
+    fn visible(xs: List<Value>) → List<Value> { xs.take(JSSize::maximum(32).value) }
+
+    theorem visible_length(xs: List<Value>): visible(xs).len() = span(xs.len()) {
+        let cap := JSSize::maximum(32).value;
+        rw(visible, span);
+        if fits: xs.len() <= cap {
+            cong_fn(List::len, take_whole(xs, cap, fits)).trans(min_eq_l(xs.len(), cap, fits).symm)
+        } else {
+            have less := le_of_not_le(xs.len(), cap, fits);
+            len_take(xs, cap, less).trans(min_eq_r(xs.len(), cap, less).symm)
+        }
+    }
+
+    struct Contents<X>(s: Heap<X>, id: ℕ, xs: List<Value>) {
+        valid: Valid(s, id, xs.len(), true),
+        get: ∀ i: JSSize, i.value < xs.len()
+            → s.heap.own(id, StringKey(DecimalKey::text(i))) = xs.get(i.value).map(element),
+    }
+
+    theorem contents<X>(
+        f: Factory<X>, s: Heap<X>, xs: List<Value>, r: Reply<X>,
+        ok: Returns(f, s, xs, r),
+    ): Contents(r.snd, s.heap.extra.next, visible(xs)) {
+        have valid: Valid(r.snd, s.heap.extra.next, visible(xs).len(), true) := { rw(visible_length); ok.valid };
+        apply Contents::mk(valid);
+        λ i lt => {
+            have bound := lt_of_lt_of_le(lt, valid.fits);
+            rw(visible, nth_of_take(xs, _, _, bound));
+            ok.entries(i)
+        }
+    }
+
+    fn unpack(p: Option<OwnProperty>) → Option<Value> {
+        match p {
+            Some(DataProperty(v, _, _, _)) => Some(v),
+            _ => None,
+        }
+    }
+
+    theorem unpacked(v: Option<Value>): unpack(v.map(element)) = v {
+        match v {
+            _ => Refl(),
+        }
+    }
+
+    theorem same_size<X>(s: Heap<X>, id, n, m: ℕ, a: Valid(s, id, n, true), b: Valid(s, id, m, true)): n = m {
+        have eq := cong_fn(header, a.header.symm.trans(b.header));
+        have same := decode(n, true, a.fits).symm.trans(eq).trans(decode(m, true, b.fits));
+        cong_fn(λ h => h.size, Option::some_inj(same))
+    }
+
+    theorem determined<X>(
+        s: Heap<X>, id: ℕ, xs, ys: List<Value>,
+        a: Contents(s, id, xs),
+        b: Contents(s, id, ys),
+    ): xs = ys {
+        have eq := same_size(s, id, xs.len(), ys.len(), a.valid, b.valid);
+        apply ext_nth(xs, ys, eq);
+        λ i bound => {
+            let j: JSSize := Restricted::mk(i, JSSize::tighter(le_trans(le_of_lt(bound), a.valid.fits),
+                JSSize::cap_bound(32, by omega)));
+            have inside: i < ys.len() := { rw(-eq); bound };
+            have agree := a.get(j, bound).symm.trans(b.get(j, inside));
+            unpacked(xs.get(i)).symm.trans(cong_fn(unpack, agree)).trans(unpacked(ys.get(i)))
+        }
+    }
+}

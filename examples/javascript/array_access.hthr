@@ -1,0 +1,66 @@
+// Inspect results by ordinary Get. The element and length cells
+// shadow any inherited accessors. Outside the List, an absent own
+// property is intentional and says nothing about prototype lookup.
+import self::array_list;
+import self::key_properties;
+
+namespace JSArray {
+    theorem read_element<X>(
+        f: Factory<X>, s: Heap<X>, xs: List<Value>, r: Reply<X>,
+        post: Returns(f, s, xs, r),
+        call: KeyLog::Hook<CreationHeap<Kinds<X>>>, allocate: Allocation → Heap<X> → (ℕ × Heap<X>), i: JSSize, v: Value,
+        found: xs.get(i.value) = Some(v),
+    ): KeyLog::properties(call, allocate).get_object(s.heap.extra.next, StringKey(DecimalKey::text(i))).run(r.snd)
+        = (Ok(v), r.snd)
+    {
+        have own := post.entries(i);
+        rw(found) in own;
+        r.snd.data(call, allocate, s.heap.extra.next, StringKey(DecimalKey::text(i)), v, true, true, true, own)
+    }
+
+    theorem read_length<X>(
+        f: Factory<X>, s: Heap<X>, xs: List<Value>, r: Reply<X>,
+        post: Returns(f, s, xs, r),
+        call: KeyLog::Hook<CreationHeap<Kinds<X>>>, allocate: Allocation → Heap<X> → (ℕ × Heap<X>),
+    ): KeyLog::properties(call, allocate).get_object(s.heap.extra.next, length).run(r.snd)
+        = (Ok(Number(num(span(xs.len())))), r.snd)
+    {
+        r.snd.data(call, allocate, s.heap.extra.next, length, Number(num(span(xs.len()))), true, false, false, post.valid.header)
+    }
+
+    theorem one_allocation<X>(f: Factory<X>, s: Heap<X>, xs: List<Value>, r: Reply<X>, post: Returns(f, s, xs, r)):
+        r.snd.heap.extra.next = Succ(s.heap.extra.next)
+            ∧ r.snd.heap.extra.created(s.heap.extra.next) = Some(CreationHeap::ready(Some(f.prototype), []))
+    {
+        rw(post.frame.ambient);
+        ⟨Refl(), s.heap.extra.current(CreationHeap::ready(Some(f.prototype), []))⟩
+    }
+
+    theorem array_parent<X>(
+        f: Factory<X>, s: Heap<X>, xs: List<Value>, r: Reply<X>, site: Site(s, f.prototype),
+        post: Returns(f, reserve(s, f.prototype, site), xs, r),
+    ): r.snd.heap.prototypes.parents(s.heap.extra.next) = [f.prototype, ..s.heap.prototypes.parents(f.prototype)] {
+        rw(post.frame.prototypes);
+        parent_path(s, f.prototype, 0, site).right
+    }
+
+    theorem unchanged<X>(
+        f: Factory<X>, s: Heap<X>, xs: List<Value>, r: Reply<X>, site: Site(s, f.prototype),
+        post: Returns(f, reserve(s, f.prototype, site), xs, r),
+        i: ℕ,
+        old: i < s.heap.extra.next,
+    ):
+        KeyLog::Same(s, r.snd, i)
+            ∧ r.snd.heap.extra.created(i) = s.heap.extra.created(i)
+            ∧ exotic(r.snd, i) = exotic(s, i)
+    {
+        let id := s.heap.extra.next;
+        let t := allocated(s, f.prototype, 0, site);
+        have before := previous(s, f.prototype, 0, i, site, old);
+        have frame: Frame(t, r.snd, id) := post.frame;
+        have same: KeyLog::Same(t, r.snd, i) := KeyLog::Same::mk(frame.other(i, ne_of_lt(old)),
+            frame.histories(i, ne_of_lt(old)), by rw(frame.open), by rw(frame.prototypes));
+        rw(exotic, frame.ambient);
+        ⟨KeyLog::Same::chain(s, t, r.snd, i, before.left, same), before.right⟩
+    }
+}

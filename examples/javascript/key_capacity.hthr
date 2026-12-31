@@ -1,0 +1,90 @@
+// The list identity and the identity of the visible array elements
+// can differ. Every result has its own cap. When both groups are
+// nonempty, a split across the cap has strictly more visible entries.
+import self::key_reconstruct;
+import self::array_contents;
+
+namespace KeyArrays {
+    fn view(keys: List<PropertyKey>) → List<Value> { JSArray::visible(values(keys)) }
+
+    fn joined(keys: List<PropertyKey>) → List<Value> {
+        view(project(KeepStrings, keys)) ++ view(project(KeepSymbols, keys))
+    }
+
+    fn Fits(keys: List<PropertyKey>) → Sort {
+        keys.len() <= JSSize::maximum(32).value
+            ∨ project(KeepStrings, keys) = []
+            ∨ project(KeepSymbols, keys) = []
+    }
+
+    theorem counts(keys: List<PropertyKey>):
+        project(KeepStrings, keys).len() + project(KeepSymbols, keys).len() = keys.len()
+    {
+        match keys {
+            [] => Refl(),
+            [k, ..tail] with (ih) => {
+                rw(project, len_filter_cons, len_filter_cons, List::len);
+                rw(project) in ih;
+                match k {
+                    StringKey(_) => by omega,
+                    SymbolKey(_) => by omega,
+                }
+            },
+        }
+    }
+
+    theorem clipped(
+        a, b, cap: ℕ,
+        pos: 0 < cap, left: 0 < a, right: 0 < b,
+        large: cap < a + b,
+    ): cap < Nat::min(a, cap) + Nat::min(b, cap) {
+        if lo: a <= cap {
+            if hi: b <= cap { large } else { by omega }
+        } else {
+            have nonempty := le_min(b, cap, 1, right, pos);
+            by omega
+        }
+    }
+
+    theorem size(keys: List<PropertyKey>): view(keys).len() = Nat::min(keys.len(), JSSize::maximum(32).value) {
+        rw(view, JSArray::visible_length, values, len_map);
+        Refl()
+    }
+
+    theorem overflow(
+        keys: List<PropertyKey>,
+        left: 0 < project(KeepStrings, keys).len(), right: 0 < project(KeepSymbols, keys).len(),
+        large: JSSize::maximum(32).value < keys.len(),
+    ): view(keys).len() < joined(keys).len() {
+        let a := project(KeepStrings, keys).len();
+        let b := project(KeepSymbols, keys).len();
+        let cap := JSSize::maximum(32).value;
+        have pos: 0 < cap := {
+            have le := PropertyKey::array_big;
+            rw(JSSize::maximum);
+            by omega
+        };
+        have over: cap < a + b := { rw(counts); large };
+        rw(joined, len_append, size, size, size, min_eq_r(keys.len(), cap, le_of_lt(large)));
+        clipped(a, b, cap, pos, left, right, over)
+    }
+
+    theorem necessary(keys: List<PropertyKey>, eq: joined(keys) = view(keys)): Fits(keys) {
+        if small: keys.len() <= JSSize::maximum(32).value {
+            Inl(small)
+        } else {
+            have over := lt_of_not_le(_, _, small);
+            match a: project(KeepStrings, keys) {
+                [] => Inr(Inl(a)),
+                [_, .._] => match b: project(KeepSymbols, keys) {
+                    [] => Inr(Inr(b)),
+                    [_, .._] => {
+                        have bad := overflow(keys, { rw(a); by omega }, { rw(b); by omega }, over);
+                        rw(eq) in bad;
+                        false_elim(lt_irrefl(_, bad))
+                    },
+                },
+            }
+        }
+    }
+}

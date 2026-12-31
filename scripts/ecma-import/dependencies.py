@@ -10,6 +10,7 @@ from references import COMPUTED, NAMED
 from source import REFLECT_GET, REFLECT_SET, REFLECT_METHODS
 from source import FROM_DESCRIPTOR, LOOKUP_REFLECT, LOOKUP_OBJECT
 from source import ARRAY_CREATE, ARRAY_SET_LENGTH, ARRAY_DEFINE
+from source import ARRAY_FROM_LIST, GET_KEYS, OWN_NAMES, OWN_SYMBOLS, REFLECT_KEYS
 from source import COLLECT_DESCRIPTORS, DEFINE_PROPERTIES, GET_DESCRIPTORS, OBJECT_CREATE
 from source import DEFINE_ORDINARY, DEFINE_RULES, DEFINE_REFLECT, DEFINE_OBJECT, DEFINE_THROW, TO_DESCRIPTOR
 from source import CANONICAL, INDEX_GET, INDEX_HAS, INDEX_SET, INDEX_DELETE, INDEX_DEFINE, INDEX_OWN
@@ -275,6 +276,8 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
         result = "a PrivateElement or ~empty~"
     if name in ("OrdinaryOwnPropertyKeys", "[[OwnPropertyKeys]]"):
         result = result.replace("a List of either Symbols or Strings", "a List of property keys")
+    if name == "GetOwnPropertyKeys":
+        result = result.replace("a List of either Symbols or Strings, or a throw", "a List of property keys or a throw")
     if name == "ToPropertyKey":
         result = result.replace("either a Symbol or a String, or a throw", "a property key or a throw")
     if name == "GetSuperBase" and result == "an Object, *undefined*, or *null*":
@@ -389,6 +392,16 @@ def audit(algorithm, calls, arities):
         extra["ObjectDefineProperties"] = ("?", 2)
         if algorithm.clause == OBJECT_CREATE:
             extra["OrdinaryObjectCreate"] = ("", 1)
+    if algorithm.clause == ARRAY_FROM_LIST:
+        extra.update({"ArrayCreate": ("!", 1), "CreateDataPropertyOrThrow": ("!", 3), "ToString": ("!", 1)})
+    if algorithm.clause in (OWN_NAMES, OWN_SYMBOLS):
+        extra["GetOwnPropertyKeys"] = ("?", 2)
+    if algorithm.clause == GET_KEYS:
+        extra["ToObject"] = ("?", 1)
+    if algorithm.clause in (GET_KEYS, REFLECT_KEYS):
+        syntax.add("InvokeMethodExpression")
+        require(calls.other["InvokeMethodExpression"] == 1 and calls.methods == {"?[[OwnPropertyKeys]]": 1},
+                "expected a single effectful key snapshot")
     if algorithm.clause == GET_DESCRIPTORS:
         extra.update({"ToObject": ("?", 1), "OrdinaryObjectCreate": ("", 1), "FromPropertyDescriptor": ("", 1),
                       "CreateDataPropertyOrThrow": ("!", 3)})
@@ -571,7 +584,7 @@ def audit(algorithm, calls, arities):
                 "NumericToRawBytes": 1, "CanonicalNumericIndexString": 2, "TypedArray.[[Delete]]": 1,
                 "TypedArray.[[DefineOwnProperty]]": 1, "FromPropertyDescriptor": 6,
                 "Object.getOwnPropertyDescriptors": 1, "ArraySetLength": 8,
-                "Array.[[DefineOwnProperty]]": 3, "ArrayCreate": 1}
+                "Array.[[DefineOwnProperty]]": 3, "ArrayCreate": 1, "CreateArrayFromList": 3}
     require(calls.assertions == expected.get(algorithm.name, 0),
             "unexpected ! assertion of normal completion")
 

@@ -1,0 +1,72 @@
+// The same snapshot can be returned by a host, proxy, or ordinary
+// object. Every result includes the exact final heap, and the argument
+// to Prints counts the keys actually passed to CreateArrayFromList.
+import self::key_full;
+import self::key_abrupt;
+
+namespace KeyArrays {
+    theorem reflect<X>(
+        f: JSArray::Factory<X>, m: OwnMethods<JSArray::Heap<X>>, obj: ℕ, keys: List<PropertyKey>,
+        s, t: JSArray::Heap<X>,
+        seen: m.keys(obj).run(s) = (Ok(keys), t),
+        room: Dictionary::Space(t),
+        names: JSArray::Prints(f.digits, f.policy, keys.len()),
+    ): JSArray::Returns(f, t, values(keys), JSArray::own_keys(f, m, Object(obj)).run(s)) {
+        rw(reflected(f, m, obj, keys, s, t, seen));
+        apply JSArray::list_result(f, t, values(keys), room);
+        rw(values, len_map);
+        names
+    }
+
+    theorem object<X>(
+        f: JSArray::Factory<X>, m: OwnMethods<JSArray::Heap<X>>, x: Value, kind: KeyKind, obj: ℕ,
+        keys: List<PropertyKey>, s, t, u: JSArray::Heap<X>,
+        ok: f.vm.ops.to_object(x).run(s) = (Ok(obj), t),
+        seen: m.keys(obj).run(t) = (Ok(keys), u),
+        room: Dictionary::Space(u),
+        names: JSArray::Prints(f.digits, f.policy, project(kind, keys).len()),
+    ): JSArray::Returns(f, u, values(project(kind, keys)), object_call(f, m, x, kind).run(s)) {
+        rw(after_keys(f, m, x, kind, obj, keys, s, t, u, ok, seen));
+        apply JSArray::list_result(f, u, values(project(kind, keys)), room);
+        rw(values, len_map);
+        names
+    }
+
+    theorem subset(
+        d: DecimalFormat, policy: NumericText::Policy, kind: KeyKind, keys: List<PropertyKey>,
+        names: JSArray::Prints(d, policy, keys.len()),
+    ): JSArray::Prints(d, policy, project(kind, keys).len()) {
+        λ n lt => names(n, lt_of_lt_of_le(lt, len_filter(keys, KeyKind::keep(kind))))
+    }
+
+    struct Answers<X> {
+        all: JSArray::Reply<X>,
+        names: JSArray::Reply<X>,
+        symbols: JSArray::Reply<X>,
+    }
+
+    struct Snapshot<X>(
+        f: JSArray::Factory<X>, keys: List<PropertyKey>, out: Answers<X>, a, b, c: JSArray::Heap<X>,
+    ) {
+        all: JSArray::Returns(f, a, values(keys), out.all),
+        names: JSArray::Returns(f, b, values(project(KeepStrings, keys)), out.names),
+        symbols: JSArray::Returns(f, c, values(project(KeepSymbols, keys)), out.symbols),
+    }
+
+    fn compare<X>(f: JSArray::Factory<X>, m: OwnMethods<JSArray::Heap<X>>, obj: ℕ, s: JSArray::Heap<X>) → Answers<X> {
+        Answers::mk(JSArray::own_keys(f, m, Object(obj)).run(s),
+            JSArray::names(f, m, Object(obj)).run(s), JSArray::symbols(f, m, Object(obj)).run(s))
+    }
+
+    theorem parallel<X>(
+        f: JSArray::Factory<X>, m: OwnMethods<JSArray::Heap<X>>, obj: ℕ, keys: List<PropertyKey>,
+        s, t: JSArray::Heap<X>,
+        seen: m.keys(obj).run(s) = (Ok(keys), t),
+        room: Dictionary::Space(t),
+        names: JSArray::Prints(f.digits, f.policy, keys.len()),
+    ): Snapshot(f, keys, compare(f, m, obj, s), t, t, t) {
+        have pick := λ (kind: KeyKind) => object(f, m, Object(obj), kind, obj, keys, s, s, t, Refl(), seen, room,
+            subset(f.digits, f.policy, kind, keys, names));
+        Snapshot::mk(reflect(f, m, obj, keys, s, t, seen, room, names), pick(KeepStrings), pick(KeepSymbols))
+    }
+}

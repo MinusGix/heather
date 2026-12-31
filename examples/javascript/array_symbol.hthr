@@ -1,0 +1,55 @@
+// Adding a fresh symbol to a dense array does not change its length.
+// It does consume one more slot in the list returned by [[OwnPropertyKeys]].
+import self::array_dense;
+
+namespace JSArray {
+    theorem symbol_away(i: ℕ): SymbolKey(i) ≠ length {
+        λ h => impossible_ft(cong_fn(PropertyKey::symbol, h.symm))
+    }
+
+    theorem with_symbol<X>(f: Factory<X>, s: Heap<X>, id, n, sym: ℕ, before: Filling(s, id, n)):
+        write_element(f, id, SymbolKey(sym), Undefined).run(s) = (Ok(Some(())), s.enter(id, SymbolKey(sym), Undefined))
+            ∧ Filling(s.enter(id, SymbolKey(sym), Undefined), id, n)
+    {
+        let k := SymbolKey(sym);
+        let d := element(Undefined).describe();
+        have low: eligible(span(n), k) = false := Refl();
+        have away := symbol_away(sym);
+        have decision := Builder::plan(s, id, k, Undefined, before.left, away);
+        have done := ordinary_case(f.vm, f.symbol, f.policy, id, k, d, s, span(n), true, before.right, away, low);
+        rw(write_element, finish_element, Eval::bind, array_method(f.vm, f.symbol, f.policy, id, k, d, s,
+            before.left.array), done, decision);
+        ⟨Refl(), ⟨Builder::enter(s, id, k, Undefined, before.left),
+            defined_valid(s, id, span(n), k, element(Undefined), true, before.right, away, low)⟩⟩
+    }
+
+    theorem symbol_count<X>(s: Heap<X>, id, sym: ℕ, empty: s.heap.own(id, SymbolKey(sym)) = None):
+        s.enter(id, SymbolKey(sym), Undefined).created(id).len() = Succ(s.created(id).len())
+    {
+        let k := SymbolKey(sym);
+        have written := s.here(s.heap.install(id, k, element(Undefined)), id, k, true);
+        rw(empty) in written;
+        have fresh: s.enter(id, k, Undefined).created(id) = s.created(id) ++ [k] := written;
+        rw(fresh, len_append, List::len);
+        by omega
+    }
+
+    theorem count_keys<X>(
+        s: Heap<X>, id, sym: ℕ, n: ℕ,
+        count: s.created(id).len() = Succ(n),
+        empty: s.heap.own(id, SymbolKey(sym)) = None,
+    ): s.enter(id, SymbolKey(sym), Undefined).keys(id).len() = Succ(Succ(n)) {
+        let log := s.enter(id, SymbolKey(sym), Undefined).created(id);
+        have more := symbol_count(s, id, sym, empty);
+        rw(count) in more;
+        Perm::len(log, KeyHistory::arrange(log), KeyHistory::perm(log)).symm.trans(more)
+    }
+
+    theorem absence<X>(
+        f: Factory<X>, s: Heap<X>, xs: List<Value>, sym: ℕ,
+        room: Dictionary::Space(s),
+    ): result(f, s, xs).heap.own(s.heap.extra.next, SymbolKey(sym)) = None {
+        rw(result_cell(f, s, xs, SymbolKey(sym), room, symbol_away(sym)), never_symbol);
+        Refl()
+    }
+}

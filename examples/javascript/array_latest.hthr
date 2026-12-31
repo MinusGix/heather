@@ -1,0 +1,57 @@
+// The last definition of a name wins. An absent key is not a
+// present data property whose value is undefined.
+import self::array_build;
+
+namespace JSArray {
+    fn last(d: DecimalFormat, q: PropertyKey, xs: List<Value>) → ℕ → Option<Value> → Option<Value> {
+        match xs {
+            [] => λ _ old => old,
+            [v, .._] with (rest) => λ n old => rest(Succ(n), if q == key_at(d, n) { Some(v) } else { old }),
+        }
+    }
+
+    theorem store_at<X>(
+        s: Heap<X>, id: ℕ, q, k: PropertyKey, v: Value, old: Option<Value>,
+        away: q ≠ length,
+        prev: s.heap.own(id, q) = old.map(element),
+    ): place(s, id, k, v).heap.own(id, q) = (if q == k { Some(v) } else { old }).map(element) {
+        let t := s.enter(id, k, v);
+        have read: t.heap.own(id, q) = (if q == k { Some(v) } else { old }).map(element) :=
+            if eq: q = k {
+                rw(eq);
+                s.heap.installed(id, k, element(v))
+            } else {
+                stays(s, id, k, element(v), q, eq).trans(prev)
+            };
+        rw(place);
+        match k.indexed() {
+            false => read,
+            true => outside(t, id, Succ(k.rank()), true, q, away).trans(read),
+        }
+    }
+
+    theorem latest<X>(d: DecimalFormat, id: ℕ, q: PropertyKey, xs: List<Value>, away: q ≠ length):
+        ∀ n: ℕ, ∀ s: Heap<X>, ∀ old: Option<Value>, s.heap.own(id, q) = old.map(element)
+            → populate(d, id, xs, n, s).heap.own(id, q) = last(d, q, xs, n, old).map(element)
+    {
+        match xs {
+            [] => λ _ _ _ prev => prev,
+            [v, .._] with (ih) => λ n s old prev => {
+                let k := key_at(d, n);
+                ih(Succ(n), place(s, id, k, v), if q == k { Some(v) } else { old },
+                    store_at(s, id, q, k, v, old, away, prev))
+            },
+        }
+    }
+
+    theorem result_cell<X>(
+        f: Factory<X>, s: Heap<X>, xs: List<Value>, q: PropertyKey,
+        room: Dictionary::Space(s), away: q ≠ length,
+    ): result(f, s, xs).heap.own(s.heap.extra.next, q) = last(f.digits, q, xs, 0, None).map(element) {
+        let id := s.heap.extra.next;
+        let t := recorded(s, f.prototype);
+        have empty: t.heap.own(id, q) = None := room.empty(id, le_refl(id), q);
+        latest(f.digits, id, q, xs, away, 0, fresh(s, f.prototype, 0), None,
+            outside(t, id, 0, true, q, away).trans(empty))
+    }
+}

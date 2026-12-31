@@ -1,0 +1,85 @@
+// Ordinary objects satisfy the criterion. Index names are sorted by
+// rank, including non-enumerable ones. Other strings and symbols retain
+// their separate creation orders.
+import self::key_split;
+
+namespace KeyArrays {
+    priv theorem include_name(k: PropertyKey, h: k.symbol() = false): KeyKind::keep(KeepStrings, k) = true {
+        rw(KeyKind::keep, h);
+        Refl()
+    }
+
+    priv theorem exclude_symbol(k: PropertyKey, h: k.symbol() = true): KeyKind::keep(KeepStrings, k) = false {
+        rw(KeyKind::keep, h);
+        Refl()
+    }
+
+    theorem strings(keys: List<PropertyKey>):
+        project(KeepStrings, KeyHistory::arrange(keys)) = KeyHistory::indices(keys) ++ KeyHistory::names(keys)
+    {
+        let is := KeyHistory::indices(keys);
+        let ns := KeyHistory::names(keys);
+        let ss := KeyHistory::symbols(keys);
+        let p := KeyKind::keep(KeepStrings);
+        have result: (is ++ ns ++ ss).filter(p) = is ++ ns := {
+            rw(filter_append, filter_append,
+                filter_all(is, p, λ k m => include_name(k, KeyHistory::first(keys, k, m).right.right)),
+                filter_all(ns, p, λ k m => include_name(k, KeyHistory::middle(keys, k, m).right.right)),
+                filter_none(ss, p, λ k m => exclude_symbol(k, KeyHistory::last(keys, k, m).right.right)),
+                append_nil(ns));
+            Refl()
+        };
+        result
+    }
+
+    theorem symbols(keys: List<PropertyKey>):
+        project(KeepSymbols, KeyHistory::arrange(keys)) = KeyHistory::symbols(keys)
+    {
+        KeyHistory::by_symbol(keys)
+    }
+
+    theorem ordinary(keys: List<PropertyKey>): split(KeyHistory::arrange(keys)) = KeyHistory::arrange(keys) {
+        rw(split, strings, symbols, append_assoc);
+        Refl()
+    }
+
+    fn decode(v: Value) → Option<PropertyKey> {
+        match v {
+            Str(s) => Some(StringKey(s)),
+            Symbol(i) => Some(SymbolKey(i)),
+            _ => None,
+        }
+    }
+
+    theorem back(k: PropertyKey): decode(k.value()) = Some(k) {
+        match k {
+            _ => Refl(),
+        }
+    }
+
+    theorem injective(a, b: PropertyKey, eq: a.value() = b.value()): a = b {
+        Option::some_inj(back(a).symm.trans(cong_fn(decode, eq)).trans(back(b)))
+    }
+
+    theorem reconstruct(keys: List<PropertyKey>):
+        values(project(KeepStrings, keys)) ++ values(project(KeepSymbols, keys)) = values(keys) ↔ Grouped(keys)
+    {
+        let left := project(KeepStrings, keys);
+        let right := project(KeepSymbols, keys);
+        have mapped: values(split(keys)) = values(left) ++ values(right) := map_append(left, right, PropertyKey::value);
+        rw(-mapped);
+        ⟨
+            λ eq => exact(keys).mp(@List::map_injective(PropertyKey, Value, PropertyKey::value, injective, split(keys), keys, eq)),
+                λ grouped => cong_fn(values, recover(keys, grouped)),
+        ⟩
+    }
+
+    theorem interleaved(symbol: ℕ, name: JSString):
+        split([SymbolKey(symbol), StringKey(name)]) ≠ [SymbolKey(symbol), StringKey(name)]
+    {
+        λ eq => {
+            have wrong := exact([SymbolKey(symbol), StringKey(name)]).mp(eq);
+            impossible_ft(wrong.fst(StringKey(name), mem_head(StringKey(name), []), Refl()))
+        }
+    }
+}

@@ -1,0 +1,101 @@
+// Until length saturates every step appends a fresh name. In
+// particular a dense array of n elements has n+1 own String keys,
+// counting the non-enumerable length.
+import self::key_sequence;
+
+namespace JSArray {
+    theorem new_name<X>(
+        s: Heap<X>, id, n: ℕ, k: PropertyKey, v: Value,
+        before: Valid(s, id, span(n), true),
+        index: k.array_index() = Some(n),
+    ): place(s, id, k, v).created(id) = s.created(id) ++ [k] {
+        have high := next_index(k, n, index).left;
+        have yes: k.indexed() = true := Bool::and_true_iff.mp(high).left;
+        have missing := vacant(s, id, span(n), k, before.indices, high);
+        let t := s.enter(id, k, v);
+        have written := s.here(s.heap.install(id, k, element(v)), id, k, true);
+        have old := unchanged_header(s, id, span(n), true, k, element(v), not_length(k, yes), before);
+        rw(missing) in written;
+        rw(place, yes, position(t, id, span(n), Succ(k.rank()), true, true, old));
+        written
+    }
+
+    priv theorem next_count(n, m: ℕ): n + 1 + m = n + Succ(m) { by omega }
+
+    priv theorem no_more(n: ℕ): n = n + 0 { by omega }
+
+    priv theorem room_for_one(n, m, bound: ℕ, le: n + Succ(m) <= bound): n < bound ∧ Succ(n) + m <= bound {
+        ⟨by omega, by omega⟩
+    }
+
+    theorem bounded_names(d: DecimalFormat, policy: NumericText::Policy, s: JSSize): Prints(d, policy, s.value) {
+        have small: s.value < 2 ^ 53 := s.valid;
+        safe_names(d, policy, s.value, le_of_lt(small))
+    }
+
+    priv theorem count_step<X>(
+        f: Factory<X>, id, n: ℕ, s: Heap<X>, v: Value, tail: List<Value>,
+        start: Filling(s, id, n),
+        small: n + Succ(tail.len()) <= JSSize::maximum(32).value,
+    ):
+        Filling(place(s, id, key_at(f.digits, n), v), id, Succ(n))
+            ∧ Succ(n) + tail.len() <= JSSize::maximum(32).value
+            ∧ place(s, id, key_at(f.digits, n), v).created(id) = s.created(id) ++ [key_at(f.digits, n)]
+    {
+        let cap := JSSize::maximum(32).value;
+        have bounds := room_for_one(n, tail.len(), cap, small);
+        have low := bounds.left;
+        have ok := bounded_names(f.digits, f.policy, JSSize::maximum(32))(n, low);
+        have after := appended(f, s, id, n, v, start, ok).right;
+        have one := new_name(s, id, n, key_at(f.digits, n), v, start.right, below_cap(f.digits, n, low));
+        ⟨after, ⟨bounds.right, one⟩⟩
+    }
+
+    priv theorem tally(keys: List<PropertyKey>, k: PropertyKey, m: ℕ): (keys ++ [k]).len() + m = keys.len() + Succ(m) {
+        rw(len_append);
+        next_count(keys.len(), m)
+    }
+
+    theorem count_added<X>(f: Factory<X>, id: ℕ, xs: List<Value>):
+        ∀ n: ℕ, ∀ s: Heap<X>, Filling(s, id, n)
+            → n + xs.len() <= JSSize::maximum(32).value
+            → populate(f.digits, id, xs, n, s).created(id).len() = s.created(id).len() + xs.len()
+    {
+        match xs {
+            [] => λ _ s _ _ => no_more(s.created(id).len()),
+            [v, ..tail] with (ih) => λ n s start small => {
+                let k := key_at(f.digits, n);
+                let t := place(s, id, k, v);
+                have step := count_step(f, id, n, s, v, tail, start, small);
+                have rest := ih(Succ(n), t, step.left, step.right.left);
+                have count := cong_fn(λ (ks: List<PropertyKey>) => ks.len() + tail.len(), step.right.right);
+                rest.trans(count).trans(tally(s.created(id), k, tail.len()))
+            },
+        }
+    }
+
+    theorem dense_count<X>(
+        f: Factory<X>, s: Heap<X>, xs: List<Value>,
+        room: Dictionary::Space(s), fits: xs.len() <= JSSize::maximum(32).value,
+    ): result(f, s, xs).created(s.heap.extra.next).len() = Succ(xs.len()) {
+        let id := s.heap.extra.next;
+        let t := fresh(s, f.prototype, 0);
+        have valid: Valid(t, id, span(0), true) := {
+            have lo: 0 <= JSSize::maximum(32).value := by omega;
+            rw(span, min_eq_l(0, _, lo));
+            empty_array(s, f.prototype, 0, room, lo)
+        };
+        have start: Filling(t, id, 0) := ⟨Builder::start(s, f.prototype, room), valid⟩;
+        rw(result, count_added(f, id, xs, 0, t, start, fits), only(s, f.prototype, 0, room));
+        Refl()
+    }
+
+    theorem never_symbol(d: DecimalFormat, sym: ℕ, xs: List<Value>):
+        ∀ n: ℕ, last(d, SymbolKey(sym), xs, n, None) = None
+    {
+        match xs {
+            [] => λ _ => Refl(),
+            [_, .._] with (ih) => λ n => ih(Succ(n)),
+        }
+    }
+}

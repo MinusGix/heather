@@ -1,0 +1,74 @@
+// One effectful snapshot. Conversion of the input occurs before
+// [[OwnPropertyKeys]], and the result array is allocated only afterward.
+// A proxy can return keys in any order. No descriptor read or sort is
+// introduced between that trap and the filtered result.
+import self::array_access;
+
+namespace KeyArrays {
+    fn values(keys: List<PropertyKey>) → List<Value> { keys.map(PropertyKey::value) }
+
+    fn project(kind: KeyKind, keys: List<PropertyKey>) → List<PropertyKey> { keys.filter(kind.keep) }
+
+    fn collect<S>(m: OwnMethods<S>, kind: KeyKind, obj: ℕ) → Eval<S, List<PropertyKey>> {
+        m.keys(obj).map(project(kind))
+    }
+
+    theorem converted<S>(
+        m: OwnMethods<S>, ops: PropertyOps<S>, x: Value, kind: KeyKind, obj: ℕ, s, t: S,
+        ok: ops.to_object(x).run(s) = (Ok(obj), t),
+    ): m.get_keys(ops, x, kind).run(s) = collect(m, kind, obj).run(t) {
+        Eval::bind_ok(e = ops.to_object(x), s = s, ok, collect(m, kind))
+    }
+
+    theorem selected<S>(
+        m: OwnMethods<S>, ops: PropertyOps<S>, x: Value, kind: KeyKind, obj: ℕ, keys: List<PropertyKey>, s, t, u: S,
+        ok: ops.to_object(x).run(s) = (Ok(obj), t),
+        seen: m.keys(obj).run(t) = (Ok(keys), u),
+    ): m.get_keys(ops, x, kind).run(s) = (Ok(project(kind, keys)), u) {
+        rw(converted(m, ops, x, kind, obj, s, t, ok), collect, Eval::map, Eval::bind, seen);
+        Refl()
+    }
+
+    fn as_array<X>(f: JSArray::Factory<X>, keys: List<PropertyKey>) → Eval<JSArray::Heap<X>, Option<ℕ>> {
+        JSArray::from_list(f, values(keys))
+    }
+
+    fn object_call<X>(
+        f: JSArray::Factory<X>,
+        m: OwnMethods<JSArray::Heap<X>>,
+        x: Value,
+        kind: KeyKind,
+    ) → Eval<JSArray::Heap<X>, Option<ℕ>> {
+        match kind {
+            KeepStrings => JSArray::names(f, m, x),
+            KeepSymbols => JSArray::symbols(f, m, x),
+        }
+    }
+
+    theorem by_kind<X>(
+        f: JSArray::Factory<X>, m: OwnMethods<JSArray::Heap<X>>, x: Value, kind: KeyKind,
+    ): object_call(f, m, x, kind) = m.get_keys(f.vm.ops, x, kind).bind(as_array(f)) {
+        match kind {
+            _ => Refl(),
+        }
+    }
+
+    theorem after_keys<X>(
+        f: JSArray::Factory<X>, m: OwnMethods<JSArray::Heap<X>>, x: Value, kind: KeyKind, obj: ℕ,
+        keys: List<PropertyKey>, s, t, u: JSArray::Heap<X>,
+        ok: f.vm.ops.to_object(x).run(s) = (Ok(obj), t),
+        seen: m.keys(obj).run(t) = (Ok(keys), u),
+    ): object_call(f, m, x, kind).run(s) = JSArray::from_list(f, values(project(kind, keys))).run(u) {
+        have got := selected(m, f.vm.ops, x, kind, obj, keys, s, t, u, ok, seen);
+        rw(by_kind, Eval::bind, got);
+        Refl()
+    }
+
+    theorem reflected<X>(
+        f: JSArray::Factory<X>, m: OwnMethods<JSArray::Heap<X>>, obj: ℕ, keys: List<PropertyKey>,
+        s, t: JSArray::Heap<X>,
+        seen: m.keys(obj).run(s) = (Ok(keys), t),
+    ): JSArray::own_keys(f, m, Object(obj)).run(s) = JSArray::from_list(f, values(keys)).run(t) {
+        Eval::bind_ok(e = m.keys(obj), s = s, seen, as_array(f))
+    }
+}

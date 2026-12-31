@@ -1,0 +1,50 @@
+// A very long specification List can write one property twice.
+// We cannot assume all the names are distinct, even on a fresh object.
+import self::array_names;
+
+namespace JSArray {
+    theorem separate(n: ℕ, high: 2 ^ 53 <= n, s: JSSize): num(n) ≠ s.number() {
+        λ h => {
+            have ok: SafeInteger::NumberFor(OfNat(n), s.number()) := { rw(-h); SafeInteger::total(OfNat(n)) };
+            have only := SafeInteger::unique_bounded(OfNat(s.value), s.valid);
+            have eq := Int::of_nat_inj(n, s.value, only.right(_, DecimalKey::as_number(s), OfNat(n), ok));
+            ne_of_lt(lt_of_lt_of_le(s.valid, high))(eq.symm)
+        }
+    }
+
+    theorem large_names(
+        d: DecimalFormat, policy: NumericText::Policy, bound: ℕ,
+        roundtrip: ∀ n: ℕ, 2 ^ 53 <= n → n < bound → d.number(num(n)).to_number(policy) = num(n),
+    ): Prints(d, policy, bound) {
+        λ n lt => if low: n < 2 ^ 53 {
+            safe_names(d, policy, 2 ^ 53, le_refl(2 ^ 53))(n, low)
+        } else {
+            have high := le_of_not_lt(n, 2 ^ 53, low);
+            have text: spelling(d, n) = d.number(num(n)) := DecimalKey::outside(num(n), d, separate(n, high));
+            rw(Printed, text, roundtrip(n, high, lt));
+            SafeInteger::total(OfNat(n))
+        }
+    }
+
+    theorem nonzero(n: ℕ, high: 2 ^ 53 <= n): num(n) ≠ JSNumber::zero(false) {
+        rw(-JSSize::zero_number);
+        separate(n, high, JSSize::zero)
+    }
+
+    theorem collide: num(2 ^ 53) = num(Succ(2 ^ 53)) {
+        let n := 2 ^ 53;
+        have lower := le_refl(n);
+        have upper: 2 ^ 53 <= Succ(n) := self_succ(n);
+        have same := SafeInteger::equal_iff(OfNat(n), OfNat(Succ(n))).mpr(SafeInteger::at_limit);
+        match JSNumber::equal_cases(num(n), num(Succ(n)), same) {
+            Inl(h) => h,
+            Inr(Inl(z)) => false_elim(nonzero(n, lower, z.left)),
+            Inr(Inr(z)) => false_elim(nonzero(Succ(n), upper, z.right)),
+        }
+    }
+
+    theorem alias(d: DecimalFormat): key_at(d, 2 ^ 53) = key_at(d, Succ(2 ^ 53)) {
+        rw(key_at, spelling, collide);
+        Refl()
+    }
+}

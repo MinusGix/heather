@@ -1,0 +1,97 @@
+// Closed description of the resulting heap. No loop bound, user
+// callback, assumption of fresh names, or hypothesis on element values.
+import self::array_append;
+
+namespace JSArray {
+    fn populate<X>(d: DecimalFormat, id: ℕ, xs: List<Value>) → ℕ → Heap<X> → Heap<X> {
+        match xs {
+            [] => λ _ s => s,
+            [v, .._] with (rest) => λ n s => rest(Succ(n), place(s, id, key_at(d, n), v)),
+        }
+    }
+
+    theorem name_call<X>(f: Factory<X>, n: ℕ):
+        f.vm.to_string(f.symbol, DecimalKey::extend(f.digits), Number(num(n))) = Eval::pure(spelling(f.digits, n))
+    {
+        f.vm.normal_string(f.symbol, DecimalKey::extend(f.digits), PNumber(num(n)))
+    }
+
+    priv theorem continue_fill<S>(
+        first: Eval<S, JSString>, write: JSString → Eval<S, Option<Unit>>, next: Eval<S, Option<ℕ>>, s, t: S,
+        k: JSString,
+        text: first.run(s) = (Ok(k), s),
+        written: write(k).run(s) = (Ok(Some(())), t),
+    ): first.bind(λ name => write(name).bind(λ u => match u {
+        None => Eval::pure(None),
+        Some(_) => next,
+    })).run(s) = next.run(t) {
+        have step: write(k).bind(λ u => match u {
+            None => Eval::pure(None),
+            Some(_) => next,
+        }).run(s) = next.run(t) := { rw(Eval::bind, written); Refl() };
+        rw(Eval::bind, text);
+        step
+    }
+
+    theorem fill_step<X>(
+        f: Factory<X>, s: Heap<X>, id, n: ℕ, v: Value, xs: List<Value>, t: Heap<X>,
+        written: write_element(f, id, key_at(f.digits, n), v).run(s) = (Ok(Some(())), t),
+    ): fill(f, id, [v, ..xs], n).run(s) = fill(f, id, xs, Succ(n)).run(t) {
+        have text: f.vm.to_string(f.symbol, DecimalKey::extend(f.digits), Number(num(n))).run(s) =
+            (Ok(spelling(f.digits, n)), s) := by rw(name_call);
+        rw(key_at) in written;
+        rw(fill);
+        continue_fill(f.vm.to_string(f.symbol, DecimalKey::extend(f.digits), Number(num(n))),
+            λ name => write_element(f, id, StringKey(name), v), fill(f, id, xs, Succ(n)), s, t, spelling(f.digits, n),
+            text, written)
+    }
+
+    theorem fill_exact<X>(f: Factory<X>, id: ℕ, xs: List<Value>):
+        ∀ n: ℕ, ∀ s: Heap<X>, Filling(s, id, n)
+            → Prints(f.digits, f.policy, n + xs.len())
+            → fill(f, id, xs, n).run(s) = (Ok(Some(id)), populate(f.digits, id, xs, n, s))
+                ∧ Filling(populate(f.digits, id, xs, n, s), id, n + xs.len())
+    {
+        match xs {
+            [] => λ n _ start _ => {
+                have stop: n + 0 = n := by omega;
+                rw(List::len, stop);
+                ⟨Refl(), start⟩
+            },
+            [v, ..tail] with (ih) => λ n s start names => {
+                let k := key_at(f.digits, n);
+                let t := place(s, id, k, v);
+                have more: n < n + [v, ..tail].len() := { rw(List::len); by omega };
+                have step := appended(f, s, id, n, v, start, names(n, more));
+                have eq: n + [v, ..tail].len() = Succ(n) + tail.len() := { rw(List::len); by omega };
+                rw(eq) in names;
+                rw(fill_step(f, s, id, n, v, tail, t, step.left), eq);
+                ih(Succ(n), t, step.right, names)
+            },
+        }
+    }
+
+    fn result<X>(f: Factory<X>, s: Heap<X>, xs: List<Value>) → Heap<X> {
+        populate(f.digits, s.heap.extra.next, xs, 0, fresh(s, f.prototype, 0))
+    }
+
+    theorem from_list_exact<X>(
+        f: Factory<X>, s: Heap<X>, xs: List<Value>,
+        room: Dictionary::Space(s),
+        names: Prints(f.digits, f.policy, xs.len()),
+    ):
+        from_list(f, xs).run(s) = (Ok(Some(s.heap.extra.next)), result(f, s, xs))
+            ∧ Filling(result(f, s, xs), s.heap.extra.next, xs.len())
+    {
+        let id := s.heap.extra.next;
+        let t := fresh(s, f.prototype, 0);
+        have fits: 0 <= JSSize::maximum(32).value := by omega;
+        have valid: Valid(t, id, span(0), true) := {
+            rw(span, min_eq_l(0, _, fits));
+            empty_array(s, f.prototype, 0, room, fits)
+        };
+        have start: Filling(t, id, 0) := ⟨Builder::start(s, f.prototype, room), valid⟩;
+        rw(from_list, Eval::bind, initialized(s, f.vm.ops, f.prototype, 0, None, room, fits));
+        fill_exact(f, id, xs, 0, t, start, names)
+    }
+}

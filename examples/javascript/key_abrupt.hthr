@@ -1,0 +1,80 @@
+// Reflect rejects primitive targets. Object's methods can allocate a
+// wrapper and see its own keys. Neither path allocates a result array
+// when an earlier operation throws.
+import self::key_methods;
+
+namespace KeyArrays {
+    theorem primitive<X>(
+        f: JSArray::Factory<X>, m: OwnMethods<JSArray::Heap<X>>, p: Primitive,
+    ): JSArray::own_keys(f, m, p.value()) = f.vm.ops.error(TypeError) {
+        match p {
+            SymbolId(_) => Refl(),
+            Plain(x) => match x {
+                _ => Refl(),
+            },
+        }
+    }
+
+    fn box(p: Primitive) → Option<Allocation> {
+        match p {
+            SymbolId(i) => Some(WrapSymbol(i)),
+            Plain(PBool(x)) => Some(WrapBoolean(x)),
+            Plain(PNumber(x)) => Some(WrapNumber(x)),
+            Plain(PString(x)) => Some(WrapString(x)),
+            Plain(PBigInt(x)) => Some(WrapBigInt(x)),
+            _ => None,
+        }
+    }
+
+    theorem boxing<S>(m: OwnMethods<S>, ops: PropertyOps<S>, p: Primitive, kind: KeyKind, s: S):
+        m.get_keys(ops, p.value(), kind).run(s) = match box(p) {
+            None => ops.error(TypeError).run(s),
+            Some(request) => {
+                let (id, t) := ops.allocate(request, s);
+                collect(m, kind, id).run(t)
+            },
+        }
+    {
+        match p {
+            SymbolId(_) => Refl(),
+            Plain(x) => match x {
+                _ => Refl(),
+            },
+        }
+    }
+
+    theorem failed<X>(
+        f: JSArray::Factory<X>, m: OwnMethods<JSArray::Heap<X>>, x: Value, kind: KeyKind, s, t: JSArray::Heap<X>,
+        ex: Value,
+        threw: m.get_keys(f.vm.ops, x, kind).run(s) = (Err(ex), t),
+    ): object_call(f, m, x, kind).run(s) = (Err(ex), t) {
+        rw(by_kind, Eval::bind, threw);
+        Refl()
+    }
+
+    theorem conversion_error<X>(
+        f: JSArray::Factory<X>, m: OwnMethods<JSArray::Heap<X>>, x: Value, kind: KeyKind, s, t: JSArray::Heap<X>,
+        ex: Value,
+        threw: f.vm.ops.to_object(x).run(s) = (Err(ex), t),
+    ): object_call(f, m, x, kind).run(s) = (Err(ex), t) {
+        failed(f, m, x, kind, s, t, ex, Eval::bind_err(e = f.vm.ops.to_object(x), s = s, threw, collect(m, kind)))
+    }
+
+    theorem keys_error<X>(
+        f: JSArray::Factory<X>, m: OwnMethods<JSArray::Heap<X>>, x: Value, kind: KeyKind, obj: ℕ,
+        s, t, u: JSArray::Heap<X>, ex: Value,
+        ok: f.vm.ops.to_object(x).run(s) = (Ok(obj), t),
+        threw: m.keys(obj).run(t) = (Err(ex), u),
+    ): object_call(f, m, x, kind).run(s) = (Err(ex), u) {
+        apply failed(f, m, x, kind, s, u, ex);
+        rw(converted(m, f.vm.ops, x, kind, obj, s, t, ok), collect, Eval::map, Eval::bind, threw);
+        Refl()
+    }
+
+    theorem reflect_error<X>(
+        f: JSArray::Factory<X>, m: OwnMethods<JSArray::Heap<X>>, obj: ℕ, s, t: JSArray::Heap<X>, ex: Value,
+        threw: m.keys(obj).run(s) = (Err(ex), t),
+    ): JSArray::own_keys(f, m, Object(obj)).run(s) = (Err(ex), t) {
+        Eval::bind_err(e = m.keys(obj), s = s, threw, as_array(f))
+    }
+}

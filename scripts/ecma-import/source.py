@@ -14,7 +14,7 @@ import element_table
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "0a9384f079c83634f3a2d76c65394ba7545158798f2bfa3edb268ceff007d9c0"
+SNAPSHOT_SHA256 = "2226eaa381adb5287bd1ed67619fac2b9dd66b3ee5ffeb8812eea0e3ffdbfbb9"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -193,7 +193,21 @@ ARRAY_METHODS = {
                    "either a normal completion containing an Array exotic object or a throw completion"),
 }
 ARRAY_OPERATIONS = DIRECTORY / "array_operations.hthr"
-PROPERTY_RULES = DESCRIPTORS | WRITE_ENTRY | LOOKUP_ENTRY | BATCH_ENTRY | KEY_HEADERS | ARRAY_METHODS
+ARRAY_FROM_LIST = "sec-createarrayfromlist"
+GET_KEYS = "sec-getownpropertykeys"
+OWN_NAMES = "sec-object.getownpropertynames"
+OWN_SYMBOLS = "sec-object.getownpropertysymbols"
+REFLECT_KEYS = "sec-reflect.ownkeys"
+PUBLIC_KEYS = {
+    ARRAY_FROM_LIST: "CreateArrayFromList ( _elements_: a List of ECMAScript language values, ): an Array",
+    GET_KEYS: ("GetOwnPropertyKeys ( _O_: an ECMAScript language value, _type_: ~string~ or ~symbol~, ): "
+               "either a normal completion containing a List of property keys or a throw completion"),
+    OWN_NAMES: "Object.getOwnPropertyNames ( _O_ )",
+    OWN_SYMBOLS: "Object.getOwnPropertySymbols ( _O_ )",
+    REFLECT_KEYS: "Reflect.ownKeys ( _target_ )",
+}
+KEY_ARRAYS = DIRECTORY / "key_arrays.hthr"
+PROPERTY_RULES = DESCRIPTORS | WRITE_ENTRY | LOOKUP_ENTRY | BATCH_ENTRY | KEY_HEADERS | ARRAY_METHODS | PUBLIC_KEYS
 ORDINARY_OWN = "sec-ordinarygetownproperty"
 OWN_LOOKUP = DIRECTORY / "own_lookup.hthr"
 TYPED_OWN = DIRECTORY / "typed_own.hthr"
@@ -591,6 +605,7 @@ ORDER_HEADERS = {
 STRING_GRAMMAR = "sec-tonumber-applied-to-the-string-type"
 INTEGER_MV = "sec-runtime-semantics-mv-for-stringintegerliteral"
 CHILDREN = {
+    OWN_SYMBOLS: (GET_KEYS,),
     LIST_KEYS: (SORT_KEYS,),
     DEFINE_PROPERTIES: (COLLECT_DESCRIPTORS,),
     BIGINT: (NUMBER_BIGINT,),

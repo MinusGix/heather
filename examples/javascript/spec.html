@@ -2101,6 +2101,26 @@
       </emu-alg>
     </emu-clause>
 
+    <emu-clause id="sec-createarrayfromlist" type="abstract operation">
+      <h1>
+        CreateArrayFromList (
+          _elements_: a List of ECMAScript language values,
+        ): an Array
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It is used to create an Array whose elements are provided by _elements_.</dd>
+      </dl>
+      <emu-alg>
+        1. Let _array_ be ! ArrayCreate(0).
+        1. Let _n_ be 0.
+        1. For each element _e_ of _elements_, do
+          1. Perform ! CreateDataPropertyOrThrow(_array_, ! ToString(𝔽(_n_)), _e_).
+          1. Set _n_ to _n_ + 1.
+        1. Return _array_.
+      </emu-alg>
+    </emu-clause>
+
     <emu-clause id="sec-lengthofarraylike" type="abstract operation">
       <h1>
         LengthOfArrayLike (
@@ -4047,6 +4067,42 @@
         </emu-alg>
       </emu-clause>
 
+      <emu-clause id="sec-object.getownpropertynames" type="built-in function">
+        <h1>Object.getOwnPropertyNames ( _O_ )</h1>
+        <p>This function performs the following steps when called:</p>
+        <emu-alg>
+          1. Return CreateArrayFromList(? GetOwnPropertyKeys(_O_, ~string~)).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-object.getownpropertysymbols" type="built-in function">
+        <h1>Object.getOwnPropertySymbols ( _O_ )</h1>
+        <p>This function performs the following steps when called:</p>
+        <emu-alg>
+          1. Return CreateArrayFromList(? GetOwnPropertyKeys(_O_, ~symbol~)).
+        </emu-alg>
+
+        <emu-clause id="sec-getownpropertykeys" type="abstract operation">
+          <h1>
+            GetOwnPropertyKeys (
+              _O_: an ECMAScript language value,
+              _type_: ~string~ or ~symbol~,
+            ): either a normal completion containing a List of property keys or a throw completion
+          </h1>
+          <dl class="header">
+          </dl>
+          <emu-alg>
+            1. Let _obj_ be ? ToObject(_O_).
+            1. Let _keys_ be ? <emu-meta effects="user-code">_obj_.[[OwnPropertyKeys]]()</emu-meta>.
+            1. Let _nameList_ be a new empty List.
+            1. For each element _nextKey_ of _keys_, do
+              1. If _nextKey_ is a Symbol and _type_ is ~symbol~, or if _nextKey_ is a String and _type_ is ~string~, then
+                1. Append _nextKey_ to _nameList_.
+            1. Return _nameList_.
+          </emu-alg>
+        </emu-clause>
+      </emu-clause>
+
       <emu-clause id="sec-object.is" type="built-in function">
         <h1>Object.is ( _value1_, _value2_ )</h1>
         <p>This function performs the following steps when called:</p>
@@ -5843,6 +5899,16 @@
       <emu-alg>
         1. If _target_ is not an Object, throw a *TypeError* exception.
         1. Return ? <emu-meta effects="user-code">_target_.[[IsExtensible]]()</emu-meta>.
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-reflect.ownkeys" type="built-in function">
+      <h1>Reflect.ownKeys ( _target_ )</h1>
+      <p>This function performs the following steps when called:</p>
+      <emu-alg>
+        1. If _target_ is not an Object, throw a *TypeError* exception.
+        1. Let _keys_ be ? <emu-meta effects="user-code">_target_.[[OwnPropertyKeys]]()</emu-meta>.
+        1. Return CreateArrayFromList(_keys_).
       </emu-alg>
     </emu-clause>
 

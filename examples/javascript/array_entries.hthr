@@ -1,0 +1,82 @@
+// Reading every *safe integer* spelling, including ordinary names
+// beyond the array length limit. No restriction on the List's values.
+import self::array_latest;
+
+namespace JSArray {
+    theorem misses(
+        d: DecimalFormat, policy: NumericText::Policy, i, n: ℕ,
+        safe: i < 2 ^ 53,
+        good: Printed(d, policy, n),
+        diff: i ≠ n,
+    ): PropertyKey::decidable_eq.eq_bit(key_at(d, i), key_at(d, n)) = false {
+        apply Reflects::eq_false(_, PropertyKey.eq_reflects(key_at(d, i), key_at(d, n)));
+        λ same => {
+            have eq := string_inj(spelling(d, n), spelling(d, i), same.symm);
+            rw(Printed, eq) in good;
+            have known := safe_names(d, policy, 2 ^ 53, le_refl(2 ^ 53))(i, safe);
+            have only := SafeInteger::unique_bounded(OfNat(i), safe);
+            diff(Int::of_nat_inj(n, i, only.right(_, known, OfNat(n), good)).symm)
+        }
+    }
+
+    priv theorem shifted_bound<A>(v: A, tail: List<A>, n: ℕ): n + [v, ..tail].len() = Succ(n) + tail.len() {
+        rw(List::len);
+        by omega
+    }
+
+    theorem passed(d: DecimalFormat, policy: NumericText::Policy, i: ℕ, safe: i < 2 ^ 53, xs: List<Value>):
+        ∀ n: ℕ, ∀ old: Option<Value>, i < n
+            → Prints(d, policy, n + xs.len())
+            → last(d, key_at(d, i), xs, n, old) = old
+    {
+        match xs {
+            [] => λ _ _ _ _ => Refl(),
+            [v, ..tail] with (ih) => λ n old lt names => {
+                rw(shifted_bound) in names;
+                have miss := misses(d, policy, i, n, safe, names(n, by omega), ne_of_lt(lt));
+                rw(last, miss);
+                ih(Succ(n), old, by omega, names)
+            },
+        }
+    }
+
+    theorem upcoming(d: DecimalFormat, policy: NumericText::Policy, i: ℕ, safe: i < 2 ^ 53, xs: List<Value>):
+        ∀ n, j: ℕ, i = n + j
+            → Prints(d, policy, n + xs.len())
+            → last(d, key_at(d, i), xs, n, None) = xs.get(j)
+    {
+        match xs {
+            [] => λ _ _ _ _ => Refl(),
+            [v, ..tail] with (ih) => λ n j at names => {
+                rw(shifted_bound) in names;
+                match j generalizing (at) {
+                    0 => {
+                        have eq: i = n := by omega;
+                        have hit := Reflects::eq_true(_, PropertyKey.eq_reflects(key_at(d, i), key_at(d, n)),
+                            cong_fn(key_at(d), eq));
+                        rw(last, hit);
+                        passed(d, policy, i, safe, tail, Succ(n), Some(v), by omega, names)
+                    },
+                    Succ(m) => {
+                        have later: n < i := by omega;
+                        have miss := misses(d, policy, i, n, safe, names(n, by omega), λ h => ne_of_lt(later)(h.symm));
+                        rw(last, miss);
+                        ih(Succ(n), m, by omega, names)
+                    },
+                }
+            },
+        }
+    }
+
+    theorem result_entry<X>(
+        f: Factory<X>, s: Heap<X>, xs: List<Value>, i: ℕ,
+        safe: i < 2 ^ 53, room: Dictionary::Space(s),
+        names: Prints(f.digits, f.policy, xs.len()),
+    ): result(f, s, xs).heap.own(s.heap.extra.next, key_at(f.digits, i)) = xs.get(i).map(element) {
+        have known := safe_names(f.digits, f.policy, 2 ^ 53, le_refl(2 ^ 53))(i, safe);
+        have away := not_header(f.digits, f.policy, i, known);
+        rw(result_cell(f, s, xs, key_at(f.digits, i), room, away),
+            upcoming(f.digits, f.policy, i, safe, xs, 0, i, Refl(), names));
+        Refl()
+    }
+}

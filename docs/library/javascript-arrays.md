@@ -288,6 +288,110 @@ a proof and a disagreeing engine value requires a proof of inequality.
 The tests use values that pass the two-call numeric check. Error exits
 are covered separately by the conversion lemmas.
 
+## Can the two projections reconstruct Reflect.ownKeys?
+
+For a small ordinary object, yes. Both Object methods include
+non-enumerable properties and neither invokes the getter.
+
+```js
+const s = Symbol("s");
+const o = { [s]: 1, get x() { throw 42; } };
+Object.defineProperty(o, "2", { value: true });
+Reflect.ownKeys(o);                  // ["2", "x", s]
+Object.getOwnPropertyNames(o);       // ["2", "x"]
+Object.getOwnPropertySymbols(o);     // [s]
+```
+
+A proxy can change the order without changing the set of keys.
+
+```js
+const p = new Proxy(o, { ownKeys: () => [s, "x", "2"] });
+Reflect.ownKeys(p);                  // [s, "x", "2"]
+Object.getOwnPropertyNames(p);       // ["x", "2"]
+Object.getOwnPropertySymbols(p);     // [s]
+```
+
+The [three algorithms](../../examples/javascript/key_arrays.hthr) take
+one snapshot apiece. The Object methods call `ToObject` first, so
+`Object.getOwnPropertyNames("𝄞")` sees two UTF-16 positions and
+`"length"`. `Reflect.ownKeys` rejects the primitive. The
+[abrupt completion laws](../../examples/javascript/key_abrupt.hthr)
+keep the heap left by a failed conversion or key query. On success
+the [filter](../../examples/javascript/key_methods.hthr) keeps the
+relative order of each kind without consulting a descriptor. For
+exotic objects the key query, including any trap validation, is an
+input to these proofs.
+
+### Two conditions
+
+Suppose all three calls see the same list of keys. Read each result
+at indices from zero up to, but excluding, its `length`. Join the
+sequence for names to the sequence for symbols, in that order.
+[`KeyArrays::identity`](../../examples/javascript/key_identity.hthr)
+proves that this gives exactly the sequence for `Reflect.ownKeys` if
+and only if both conditions hold.
+
+1. No Symbol precedes a String in the snapshot.
+2. There are at most 2³² − 1 keys, or all keys have the same kind.
+
+The first condition suffices [for the internal lists](../../examples/javascript/key_reconstruct.hthr).
+The second comes from the [three separate array lengths](../../examples/javascript/key_capacity.hthr).
+If the total exceeds the limit and both parts are nonempty, the two
+parts together always show more entries than the combined array.
+This comparison joins mathematical sequences. No JavaScript `concat`,
+spread operation or fourth array is involved.
+
+[`successive`](../../examples/javascript/key_sequence.hthr) runs
+`Reflect.ownKeys`, then the names method, then the symbols method.
+Each uses the heap left by its predecessor. On a live object with
+ordinary key order, allocation preserves the receiver's keys, and
+the first condition always holds. Only the second remains to check.
+With arbitrary traps, [`parallel`](../../examples/javascript/key_api.hthr)
+starts the three calls from the same state. The theorem makes no claim
+that a stateful trap returns the same keys on repeated calls.
+
+### A counterexample without a proxy
+
+[`counterexample`](../../examples/javascript/key_counterexample.hthr)
+builds a dense array with 2³² − 2 elements and defines one Symbol on it.
+The array already has its own `"length"` property. The key list now
+contains 2³² − 1 Strings followed by one Symbol. All three calls succeed.
+The visible sequences have lengths 2³² − 1, 2³² − 1 and 1 respectively.
+
+The algorithm still writes the last value. The name `"4294967295"`
+is an ordinary String key, so writing it cannot increase the length.
+This is a proof about the specification. It needs no allocation of
+billions of objects on a particular machine.
+
+### What CreateArrayFromList guarantees
+
+The [builder](../../examples/javascript/array_build.hthr) allocates
+one array via `ArrayCreate(0)`. For each element it converts the
+mathematical counter to a Number, converts that Number to a String
+and writes a writable, enumerable, configurable data property through
+[the array definition method](../../examples/javascript/array_factory.hthr).
+The [postcondition](../../examples/javascript/array_list.hthr) gives
+every own descriptor and the exact length, the lesser of the list size
+and 2³² − 1. [Reading a written element](../../examples/javascript/array_access.hthr)
+returns its value without invoking any inherited getter. A fresh allocation
+requires free identities and the prototype path specified by the
+[allocation site](../../examples/javascript/array_site.hthr) when
+reasoning about inherited properties.
+
+The [name proof](../../examples/javascript/array_names.hthr) covers
+every list of up to 2⁵³ elements without a formatting hypothesis.
+For longer lists [`large_names`](../../examples/javascript/array_alias.hthr)
+requires the decimal printer to round-trip through the chosen parser
+for the remaining counters. Even then the names need not be distinct.
+The counters 2⁵³ and 2⁵³ + 1 round to the same Number. The
+[last write](../../examples/javascript/array_latest.hthr) to that name wins.
+
+```sh
+scripts/ecma-import/translate.py --show GetOwnPropertyKeys
+scripts/ecma-import/translate.py --uses CreateDataPropertyOrThrow
+scripts/capped target/release/heather check examples/javascript/key_counterexample.hthr
+```
+
 ## Repeat the translation and comparison
 
 ```sh
