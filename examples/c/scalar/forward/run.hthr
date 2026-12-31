@@ -1,0 +1,104 @@
+// Place the caller prefix and its jump in one contiguous executable
+// segment. Execute from the first caller instruction to the callee's RET.
+export import self::entry;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Arith;
+import x86::Thread::Calls;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::Pieces;
+import x86::Thread::Rules;
+
+namespace C::Object::Scalar::Forward {
+    struct Path {
+        abi: Target,
+        pc: ℕ,
+        lines: Code,
+        features: List<Feature>,
+        transfer: Site,
+    }
+
+    namespace Path(a: Path) {
+        fn image → Site {
+            let q := a.transfer;
+            Site::mk(a.pc, q.dest, q.rel, a.lines.bytes() ++ q.instruction, q.bytes)
+        }
+
+        fn own → Rights { a.image().own(a.features) }
+
+        fn start(seed: Context, x, y: u32) → View {
+            let v := a.image().load(arguments(a.abi, seed.seed, x, y));
+            v.called(seed.pc(), v.rip)
+        }
+    }
+
+    namespace Path {
+        struct Result(a: Path, c: Source::Scalar::Caller, s: Input, seed: Context, x, y: u32, w: View) {
+            returned: Returned(a.abi, c, s, a.start(seed, x, y), w),
+            value: (z: u32) → evaluate(c, s, x, y) = Some(z) → answer(w) = z,
+        }
+    }
+
+    namespace Path(a: Path) {
+        fn Runs(c: Source::Scalar::Caller, s: Input) → Sort(1) {
+            (seed: Context) → (x, y: u32) →
+                Eventually(a.own(), Path::Result(a, c, s, seed, x, y), a.start(seed, x, y))
+        }
+    }
+
+    struct Checked(a: Path, u: Source::Scalar::UnitText, c: Source::Scalar::Caller,
+        s: Input, d: Source::Scalar::Definition) {
+        source: Connected(u, c, d),
+        entry: Prefix(a.abi, c, a.lines, a.features),
+        after: bv(a.pc + a.lines.bytes().length(), 64) = bv(a.transfer.pc, 64),
+        placed: Placed(a.image()),
+        file: List<Byte>,
+        code: Code,
+        fs: List<Feature>,
+        jumps: Tail(a.abi, file, s, d, fs, code, a.transfer),
+        cpu: CPU::Supports(fs, a.own()),
+    }
+
+    namespace Checked({ a: Path }, { u: Source::Scalar::UnitText }, { c: Source::Scalar::Caller },
+        { s: Input }, { d: Source::Scalar::Definition }, h: Checked(a, u, c, s, d)) {
+        theorem run: a.Runs(c, s) {
+            λ seed x y => {
+                let q := a.transfer;
+                let m := a.image();
+                let z := arguments(a.abi, seed.seed, x, y);
+                let v := m.load(z);
+                let start := a.start(seed, x, y);
+                let own := a.own();
+                have input := tail_input(a.abi, m, seed, x, y);
+                have ready := h.placed.ready(a.features, z);
+                have sound := h.placed.sound(a.features);
+                have call: Called(own, start) := View::calls(own := own, v, seed.pc(), v.rip,
+                    ready.stack, seed.low, ready.up);
+                have bytes: own.Holds(start.rip, a.lines.bytes() ++ q.instruction) := ready.instruction;
+                have pg: Program(own, start.rip, a.lines) :=
+                    Program::mk(sound, h.entry.decoded, Code::placed_in(own, start.rip, a.lines, q.instruction, bytes));
+                have held := Rights::holds_both(own, start.rip, a.lines.bytes(), q.instruction, bytes).snd;
+                let post := Path::Result(a, c, s, seed, x, y);
+                Eventually::then(own := own, P := Sent(a.abi, c, a.lines.bytes().length(), start),
+                    Q := post, v := start, h.entry.run(own, start, pg), λ w sent => {
+                        have site: w.rip = 0 + bv(q.pc, 64) := {
+                            have start_at: start.rip = 0 + bv(a.pc, 64) := ready.at;
+                            rw(sent.pc, start_at, Linear::plus_plus, h.after);
+                            Refl()
+                        };
+                        have room: Restored(own, 0, w, q) := Restored::mk(site,
+                            { rw(sent.pc); held }, ready.body, ready.low, sent.room(call));
+                        have ran := h.jumps.run(own, 0, w, sound, h.cpu, room);
+                        Eventually::weaken(own := own, P := Answer(a.abi, w, s), Q := post, v := w, ran,
+                            λ end r => {
+                                have got := returned(h.entry.defined, sent, r);
+                                Path::Result::mk(got, λ n ok => got.correct(n, { rw(input.fst, input.snd); ok }))
+                            })
+                    })
+            }
+        }
+    }
+}

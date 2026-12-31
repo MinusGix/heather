@@ -1,0 +1,63 @@
+// A predicate on callee arguments can become a different predicate
+// on caller inputs. Characterize that preimage all the way through
+// the two executions. The two callers can have different addresses.
+export import self::run;
+import std::core::option;
+import std::core::bool;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Scalar::Forward {
+    theorem computed(
+        { a: Path }, { c: Source::Scalar::Caller }, { s: Input }, { d: Source::Scalar::Definition }, { seed: Context },
+        { x, y: u32 }, { w: View },
+        args: Arguments(c),
+        total: Total(s, d),
+        r: Path::Result(a, c, s, seed, x, y, w),
+    ): s.evaluate(c.a(x, y).bits, c.b(x, y).bits) = Some(answer(w)) {
+        let l := c.a(x, y).bits;
+        let k := c.b(x, y).bits;
+        have found := evaluated(l, k, total.read, total.safe(l, k));
+        have value := r.value(d.evaluate(s.mode, l, k).bits, { rw(supplied_to(args, s, x, y)); found });
+        rw(value);
+        found
+    }
+
+    struct Comparison(a, b: Path, c: Source::Scalar::Caller, s, t: Input, criterion: u32 → u32 → Bool) {
+        abi: a.abi = b.abi,
+        original: a.Runs(c, s),
+        revised: b.Runs(c, t),
+        same: (first, second: Context) → (x, y: u32) → (v, w: View) →
+            Path::Result(a, c, s, first, x, y, v)
+                → Path::Result(b, c, t, second, x, y, w)
+                → (answer(v) = answer(w) ↔ criterion(x, y) = true),
+    }
+
+    theorem compare(
+        { a, b: Path }, { u, r: Source::Scalar::UnitText }, { c: Source::Scalar::Caller }, { s, t, p: Input },
+        { d, e, g: Source::Scalar::Definition },
+        old: Checked(a, u, c, s, d),
+        new: Checked(b, r, c, t, e),
+        abi: a.abi = b.abi,
+        first: Total(s, d),
+        second: Total(t, e),
+        all: Exact(s, d, t, e, p, g),
+        criterion: u32 → u32 → Bool,
+        test: (x, y: u32) → g.evaluate(p.mode, c.a(x, y).bits, c.b(x, y).bits).truth() = criterion(x, y),
+    ): Comparison(a, b, c, s, t, criterion) {
+        Comparison::mk(abi, old.run, new.run,
+            λ _ _ x y v w l k => {
+                let arg := c.a(x, y).bits;
+                let other := c.b(x, y).bits;
+                have domain := decision(all.sound.guard, arg, other).trans(test(x, y));
+                have left := computed(old.entry.defined, first, l);
+                have right := computed(new.entry.defined, second, k);
+                ⟨
+                    λ equal => { rw(-domain); all.allows(Common::mk(answer(w), { rw(-equal); left }, right)) },
+                    λ ok => {
+                        have agree := all.sound.keeps(arg, other, answer(v), domain.trans(ok), left);
+                        Option::some_inj(agree.symm.trans(right))
+                    },
+                ⟩
+            })
+    }
+}

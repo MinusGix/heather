@@ -1,0 +1,78 @@
+// Run the register instructions before the tail jump. Keep the
+// incoming continuation, memory, stack and all preserved registers.
+export import self::source;
+export import examples::c::scalar::conditional;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+
+namespace C::Object::Scalar::Forward {
+    struct Sent(t: Target, c: Source::Scalar::Caller, n: ℕ, v, w: View) {
+        pc: w.rip = v.rip + bv(n, 64),
+        rsp: w.gpr.rsp = v.gpr.rsp,
+        saved: w.saved() = v.saved(),
+        kept: w.kept = v.kept,
+        up: w.flags.df = v.flags.df,
+        memory: w.mem = v.mem,
+        vectors: w.vec = v.vec,
+        extra: Frame::additional(t, v, w),
+        left: first(t, w) = c.a(first(t, v), second(t, v)).bits,
+        right: second(t, w) = c.b(first(t, v), second(t, v)).bits,
+    }
+
+    struct Prefix(t: Target, c: Source::Scalar::Caller, lines: Code, fs: List<Feature>) {
+        defined: Arguments(c),
+        decoded: Code::RightWith(fs, lines),
+        run: (own: Rights) → (v: View) → Program(own, v.rip, lines)
+            → Eventually(own, Sent(t, c, lines.bytes().length(), v), v),
+    }
+
+    namespace Sent({ t: Target }, { c: Source::Scalar::Caller }, { n: ℕ }, { v, w: View },
+        h: Sent(t, c, n, v, w)) {
+        theorem continuation: w.returnTo() = v.returnTo() { rw(View::returnTo, h.memory, h.rsp); Refl() }
+
+        theorem room({ own: Rights }, call: Called(own, v)): Called(own, w) {
+            Called::mk({ rw(View::top, h.rsp); call.readable }, { rw(h.continuation); call.lands },
+                h.up.trans(call.up))
+        }
+
+        theorem frame({ end: View }, r: Frame::Returned(t, w, end)): Frame::Returned(t, v, end) {
+            have b := r.back;
+            have back := HasReturned::mk(v := v, w := end, b.rip.trans(h.continuation),
+                { rw(b.rsp, h.rsp); Refl() }, b.saved.trans(h.saved), b.kept.trans(h.kept), b.up);
+            have extra: Frame::additional(t, v, end) := {
+                have first := h.extra;
+                have second := r.extra;
+                rw(Frame::additional) in first;
+                rw(Frame::additional) in second;
+                match t {
+                    sysv => (),
+                    windows => ⟨second.left.trans(first.left), second.right.trans(first.right)⟩,
+                }
+            };
+            Frame::Returned::mk(back, r.memory.trans(h.memory), r.vectors.trans(h.vectors), extra)
+        }
+    }
+
+    struct Returned(t: Target, c: Source::Scalar::Caller, s: Input, v, w: View) {
+        frame: Frame::Returned(t, v, w),
+        correct: (z: u32) → evaluate(c, s, first(t, v), second(t, v)) = Some(z) → answer(w) = z,
+    }
+
+    theorem returned(
+        { t: Target }, { c: Source::Scalar::Caller }, { n: ℕ }, { v, w, end: View }, { s: Input },
+        valid: Arguments(c),
+        h: Sent(t, c, n, v, w),
+        r: Answer(t, w, s, end),
+    ): Returned(t, c, s, v, end) {
+        Returned::mk(h.frame(r.frame), λ z ok => r.correct(z, {
+            rw(h.left, h.right);
+            rw(supplied_to(valid, s, first(t, v), second(t, v))) in ok;
+            ok
+        }))
+    }
+}

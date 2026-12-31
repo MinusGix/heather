@@ -1,0 +1,88 @@
+// Read the caller, including the callee name, prototype and both
+// argument expressions. All arguments are pure 32-bit values. Their
+// evaluation order cannot change memory or the other argument.
+export import examples::c::scalar::within;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Scalar {
+    struct Prototype {
+        result: Binding,
+        params: List<Binding>,
+    }
+
+    fn prototype(scope: List<Binding>) → Parser<Text, Prototype> {
+        let result <- binding(scope);
+        let args <- parameters(scope);
+        Parser::pure(Prototype::mk(result, args))
+    }
+
+    struct Caller {
+        outer: Prototype,
+        inner: Prototype,
+        left: Expr,
+        right: Expr,
+    }
+
+    fn forwarding(scope: List<Binding>, inner: Prototype) → Parser<Text, Caller> {
+        let head <- prototype(scope);
+        let _ <- symbol(b"{").then(symbol(b"return")).then(symbol(inner.result.id));
+        let a <- symbol(b"(").then(expression(head.params));
+        let b <- symbol(b",").then(expression(head.params));
+        let _ <- symbol(b")").then(symbol(b";")).then(symbol(b"}"));
+        Parser::pure(Caller::mk(head, inner, a, b))
+    }
+
+    struct UnitText {
+        aliases: List<Text>,
+        declaration: Text,
+        body: Text,
+    }
+
+    fn UnitText::read(u: UnitText) → Option<Caller> {
+        let scope <- declarations(u.aliases);
+        <- Option::guard(no_decrement(u.body));
+        let inner <- whole_text(prototype(scope).before(symbol(b";")), u.declaration);
+        let c <- whole_text(forwarding(scope, inner), u.body);
+        <- Option::guard(c.outer.params.len() == 2 && inner.params.len() == 2);
+        <- Option::guard(c.outer.result.id != inner.result.id
+            && ! c.outer.params.any(λ b => b.id == inner.result.id));
+        Some(c)
+    }
+
+    namespace Caller(c: Caller) {
+        fn a(x, y: u32) → Value { eval(c.left, Overflow::strict, x, y) }
+
+        fn b(x, y: u32) → Value { eval(c.right, Overflow::strict, x, y) }
+    }
+}
+
+namespace C::Object::Scalar::Forward {
+    struct Connected(u: Source::Scalar::UnitText, c: Source::Scalar::Caller,
+        d: Source::Scalar::Definition) {
+        parsed: u.read() = Some(c),
+        callee: c.inner.result.id = d.id,
+        result: c.inner.result.unsigned = d.unsigned,
+        args: c.inner.params.map(λ b => b.unsigned) = signature(d).snd,
+    }
+
+    struct Arguments(c: Source::Scalar::Caller) {
+        a: (x, y: u32) → c.a(x, y).defined = true,
+        b: (x, y: u32) → c.b(x, y).defined = true,
+    }
+
+    fn evaluate(c: Source::Scalar::Caller, s: Input, x, y: u32) → Option<u32> {
+        let a := c.a(x, y);
+        let b := c.b(x, y);
+        if a.defined && b.defined { s.evaluate(a.bits, b.bits) } else { None }
+    }
+
+    theorem supplied_to(
+        { c: Source::Scalar::Caller },
+        h: Arguments(c),
+        s: Input, x, y: u32,
+    ): evaluate(c, s, x, y) = s.evaluate(c.a(x, y).bits, c.b(x, y).bits) {
+        rw(evaluate, h.a, h.b);
+        Refl()
+    }
+}
