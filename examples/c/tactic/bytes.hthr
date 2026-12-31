@@ -1,0 +1,30 @@
+import self::normalize;
+import std::tactic::bv_decide;
+
+namespace C::Source::Scalar::ByteTest {
+    fn x → Expr { Expr::first(true) }
+
+    fn y → Expr { Expr::first(false) }
+
+    fn zero → Expr { Expr::number(false, 0) }
+
+    theorem direct: Identity(x) { by c_identity }
+
+    theorem xor: Identity(Expr::two(Binary::xor, x, zero)) { by c_identity }
+
+    theorem plus: Identity(Expr::two(Binary::add, x, zero)) { by c_identity }
+
+    theorem signed: Identity(Expr::two(Binary::add, y, zero)) { by c_identity }
+
+    theorem sub: Identity(Expr::two(Binary::sub, y, zero)) { by c_identity }
+
+    theorem choice: Identity(Expr::branch(Expr::two(Binary::equal, x, zero), zero, x)) { by c_identity }
+
+    theorem narrow: Identity(Expr::two(Binary::add, y, Expr::number(false, 256))) { λ i => by c_byte(i) }
+
+    theorem nested:
+        Identity(Expr::two(Binary::bor, Expr::two(Binary::sub, Expr::two(Binary::xor, x, zero), zero), zero))
+    {
+        by c_identity
+    }
+}

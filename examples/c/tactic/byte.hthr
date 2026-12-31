@@ -1,0 +1,25 @@
+// Promote an unsigned char to the 32-bit operand, evaluate the
+// selected C expression, then convert the result to unsigned char.
+// A proof must establish definedness as well as the low eight bits.
+export import examples::c::scalar::word;
+import std::data::bitvec::resize;
+import std::tactic::bv_decide;
+
+namespace C::Source::Scalar {
+    fn on_byte(e: Expr, x: u8) → Value { eval(e, Overflow::strict, x.resize(32), 0) }
+
+    struct Fixed(e: Expr, x: u8) {
+        safe: on_byte(e, x).defined = true,
+        same: on_byte(e, x).bits.resize(8) = x,
+    }
+
+    fn Identity(e: Expr) → Sort { (x: u8) → Fixed(e, x) }
+}
+
+theorem c_byte(
+    { e: C::Source::Scalar::Expr }, x: u8,
+    ok: C::Source::Scalar::on_byte(e, x).defined = true := by bv_decide,
+    same: C::Source::Scalar::on_byte(e, x).bits.resize(8) = x := by bv_decide,
+): C::Source::Scalar::Fixed(e, x) {
+    ⟨ok, same⟩
+}

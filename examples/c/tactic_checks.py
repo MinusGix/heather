@@ -132,10 +132,29 @@ namespace C::Store::Path::Refuse {
 """
 
 
+WORDS = """import examples::c::tactic::normalize;
+import std::tactic::bv_decide;
+
+namespace C::Source::Scalar::Refuse {
+    fn y → Expr { Expr::first(false) }
+    fn one → Expr { Expr::number(false, 1) }
+    fn maximum → Expr { Expr::number(false, 0x7fffffff) }
+
+    theorem changed: Identity(Expr::two(Binary::add, y, one)) { λ i => by c_byte(i) }
+
+    theorem undefined: Identity(Expr::two(Binary::add, Expr::two(Binary::add, y, maximum), one)) {
+        λ i => by c_byte(i)
+    }
+
+    theorem condition: Identity(Expr::branch(Expr::two(Binary::equal, y, Expr::number(false, 0)), one, y)) { by c_identity }
+}
+"""
+
+
 def exercise(tmp):
     source = tmp / "tactics.hthr"
     source.write_text("".join(f"import examples::c::tactic::{name};\n"
-                              for name in ("tests", "batches", "objects", "fields")))
+                              for name in ("tests", "batches", "objects", "fields", "bytes")))
     check(source, wire=source.with_suffix(".k1"), seconds=600, arena_fuel=3_000_000_000)
     names = re.findall(r"theorem (\w+)\(", NEGATIVE)
     refuses(tmp / "tactic_failures.hthr", NEGATIVE, names, "cannot separate byte ranges",
@@ -148,7 +167,10 @@ def exercise(tmp):
             "a write may break the pointer copy", "misaligned field at offset 12",
             "cannot infer field alignment from 4", "field exceeds object at offset 25",
             "Bits::msb(x & x)", "Bits::msb(x & y)", marker="insufficient permission or bytes")
-    print(f"Rejected {len(names) + len(more)} false or unsupported proofs", flush=True)
+    answers = re.findall(r"theorem (\w+):", WORDS)
+    refuses(tmp / "bad_bytes.hthr", WORDS, answers, ".bits.resize(8) == i", ".defined",
+            "the goal can be false", "there is no instance", marker="c_byte")
+    print(f"Rejected {len(names) + len(more) + len(answers)} false or unsupported proofs", flush=True)
 
 
 if __name__ == "__main__":

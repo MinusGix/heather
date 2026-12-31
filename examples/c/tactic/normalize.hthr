@@ -1,0 +1,111 @@
+// Normalization rules for C int and unsigned int. Preserve both
+// type and definedness through the expression, even when the
+// intermediate common type differs from the parameter type.
+export import self::byte;
+import std::core::bool;
+import std::data::bitvec::bits;
+import std::data::bitvec::ring;
+import std::tactic::ground;
+
+namespace C::Source::Scalar::Normalize {
+    class First(e: Expr) {
+        unsigned: Bool,
+        result: (mode: Overflow) → (x, y: u32) → eval(e, mode, x, y) = Value::mk(unsigned, x, true),
+    }
+
+    inst fn variable({ u: Bool }) → First(Expr::first(u)) { First::mk(u, λ _ _ _ => Refl()) }
+
+    class Zero(op: Binary) {
+        neutral: (mode: Overflow) → (u, v: Bool) → (x: u32) →
+            binary(op, Value::mk(u, x, true), Value::mk(v, 0, true), mode) = Value::mk(u || v, x, true),
+    }
+
+    theorem allow(x: Bool): (x || true) = true {
+        match x {
+            true => Refl(),
+            false => Refl(),
+        }
+    }
+
+    inst fn add → Zero(Binary::add) {
+        Zero::mk(λ mode u v x => {
+            have ok: x.signed_overflow_add(0) = false := {
+                rw(BitVec::signed_overflow_add, BitVec::add_zero, Bool::xor_self, Bool::and_false_r);
+                Refl()
+            };
+            rw(binary, ok, allow, BitVec::add_zero);
+            Refl()
+        })
+    }
+
+    inst fn sub → Zero(Binary::sub) {
+        Zero::mk(λ mode u v x => {
+            have same: x - (0: u32) = x := { rw(BitVec::of_nat_zero(32)); BitVec::sub_zero(x) };
+            have ok: x.signed_overflow_sub(0) = false := {
+                rw(BitVec::signed_overflow_sub, same, Bool::xor_self, Bool::and_false_r);
+                Refl()
+            };
+            rw(binary, ok, allow, same);
+            Refl()
+        })
+    }
+
+    inst fn xor → Zero(Binary::xor) {
+        Zero::mk(λ mode u v x => {
+            have same: x ⊕ (0: u32) = x := BitVec::bxor_zero_r(32, x);
+            rw(binary, same);
+            Refl()
+        })
+    }
+
+    inst fn bor → Zero(Binary::bor) {
+        Zero::mk(λ mode u v x => {
+            have same: (x | (0: u32)) = x := BitVec::bor_zero_r(32, x);
+            rw(binary, same);
+            Refl()
+        })
+    }
+
+    inst fn after(
+        { e: Expr },
+        { op: Binary },
+        { u: Bool },
+        inst g: Zero(op),
+        inst p: First(e),
+    ) → First(Expr::two(op, e, Expr::number(u, 0))) {
+        First::mk(p.unsigned || u, λ m x y => { rw(eval, p.result(m, x, y)); g.neutral(m, p.unsigned, u, x) })
+    }
+
+    theorem conditional(u, v: Bool, k, x: u32):
+        choose(test(x.eq_bit(k), true), Value::mk(v, k, true), Value::mk(u, x, true)) = Value::mk(v || u, x, true)
+    {
+        if h: x.eq_bit(k) {
+            have same := BitVec::eq_of_eq_bit(32, x, k, h);
+            rw(h, same);
+            Refl()
+        } else {
+            rw(h);
+            Refl()
+        }
+    }
+
+    inst fn selected(
+        { e: Expr },
+        { u: Bool },
+        { k: u32 },
+        inst p: First(e),
+    ) → First(Expr::branch(Expr::two(Binary::equal, e, Expr::number(u, k)), Expr::number(u, k), e)) {
+        First::mk(u || p.unsigned, λ m x y => { rw(eval, p.result(m, x, y)); conditional(p.unsigned, u, k, x) })
+    }
+}
+
+theorem c_identity(
+    { e: C::Source::Scalar::Expr },
+    inst p: C::Source::Scalar::Normalize::First(e),
+): C::Source::Scalar::Identity(e) {
+    λ x => {
+        have h := p.result(C::Source::Scalar::Overflow::strict, x.resize(32), 0);
+        C::Source::Scalar::Fixed::mk({ rw(C::Source::Scalar::on_byte, h); Refl() },
+            { rw(C::Source::Scalar::on_byte, h); BitVec::resize_round_trip(8, 32, le_of_leb(Refl()), x) })
+    }
+}
