@@ -100,5 +100,11 @@
     "date": "2026-12-31T00:37:50Z",
     "failed": 1,
     "summary": "scripts/test -p heather-k1-corpus --test damage no_randomly_seeded_tables -- --exact. 0 passed. Only the C import wrapper table at k1-cli/src/build/native/compile.rs:84 remains."
+  },
+  {
+    "commit": "99090f71e715fc7d8db78a3b6ccf29738470d160",
+    "date": "2026-12-31T01:19:39Z",
+    "failed": 1,
+    "summary": "scripts/test --isolate heather-k1-cli executables_with_memory a_program_with_a_vector_gets_memory_by_itself. 0 passed and 10 filtered out. Four opens of the library in the build profile exceed the limit of two at executables_with_memory.rs:124."
   }
 ]

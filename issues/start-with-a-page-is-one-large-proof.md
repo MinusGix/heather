@@ -5,7 +5,7 @@ labels: [native,performance]
 area: heather-in-heather
 milestone: [nc-programs]
 created: 2026-12-25
-updated: 2026-12-30
+updated: 2026-12-31
 ---
 
 Since the output of a program waits in a page, `last_first` prints two million numbers in 0.3 seconds, and it was 42 before. But building it takes 167 seconds, and it was 35. `hlex` takes 184.
@@ -69,3 +69,8 @@ reported three in the broader run at `bfae19766`. These counts
 can vary. The test stops there, before running the generated program
 on its inputs. An excess count on its own says nothing about the
 program's answers.
+
+On 31 December the same isolated test at clean master
+`99090f71e715fc7d8db78a3b6ccf29738470d160` gave 0 passed,
+1 failed and 10 filtered out. The build profile again recorded
+four opens across the jobs. The assertion still allows two.
