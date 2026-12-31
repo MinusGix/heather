@@ -186,6 +186,8 @@ The four [indexed reads](../scripts/ecma-import/compare-access.py) have 586 chec
 
 [DataView getters](../docs/library/javascript-views.md) cover three getters and three witness operations. `ViewWitness::boundary` gives the least required buffer size. `Views::length_change` and `Views::offset_change` characterize the effects of merged #3972, including shared length reads. Five engine runs match the release on all 205 fixtures. QuickJS supports 31 and agrees on all of them.
 
+[A self-definition cycle](../docs/library/javascript-descriptors.md#how-long-can-a-self-definition-cycle-be) uses `Object.defineProperties(o, o)` to walk a finite graph. `SelfDefine::arbitrary_period` proves every initial length and positive period occur. `Graph::necessary` gives the sharp node count in that representation. All six engines agreed with 530 observations each.
+
 [Bulk definition](../docs/library/javascript-descriptors.md#which-writes-survive) reads the descriptors before writing anything itself. `OwnMethods::separate` derives distinct updates from unique keys despite getter effects. `Batch::predict` locates the first failure from the state at the start of the defining pass. `Batch::twice` proves the same key fails on replay and the ordinary heap is unchanged after that replay. All 7,614 supported Test262 runs for `define-properties` passed. QuickJS lacks the two resize runs.
 
 [Public descriptor lookup](../docs/library/javascript-descriptors.md#when-does-a-descriptor-round-trip) reifies exactly the supplied fields. `Display::exact` proves an ordinary round trip succeeds unchanged iff the prototype chain provides none of the omitted fields. `data_success` rules out changing a data descriptor on success. `switch` turns an accessor into data with a getter that deletes two fields. The six engines matched all 128 transfers each. The four shells each passed 646 runs in the `public-lookup` Test262 group.
@@ -216,7 +218,7 @@ The caller supplies decimal formatting outside the index specialization, functio
 The memory model covers finite histories of one agent with an empty host order. Extend the validity proof to read-modify-write operations and several agents. Keep the separate membership tests visible until the block condition in the specification is clear.
 
 ## Resume
-Run `scripts/ecma-import/shell_tests.py target/ecma/test262 --group define-properties` and check `examples/javascript/batch_keys.hthr`. Try collecting the list anew with the target as its own descriptor map. Work out how the key order follows from creation and deletion history.
+Run `scripts/ecma-import/compare-selfdefine.py --engine node --replay` and check `examples/javascript/self_bound.hthr`. Generalize the singleton key order to ordinary objects with several keys. Keep numeric order separate from creation order, particularly on deletion and reinsertion.
 
 Check `examples/javascript/typed_define_effect.hthr` and run `scripts/ecma-import/compare-typeddefine.py --engine node --replay`. Keep the first validity observation separate from the test after conversion.
 

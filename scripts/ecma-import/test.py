@@ -59,6 +59,7 @@ import define_tree
 import write_tree
 import public_define_probes
 import lookup_probes
+import selfdefine_probes
 from source import TO_DESCRIPTOR, DEFINE_OBJECT, DEFINE_REFLECT, DEFINE_THROW, WRITE_ENTRY, PUBLIC_DEFINE
 from source import (DESC_ACCESS, DESC_DATA, DESC_GENERIC, DESC_COMPLETE, DESCRIPTORS, DESCRIPTOR_SOURCE,
                     COMPATIBLE_DESC, VALIDATE_DESC, DEFINE_ORDINARY, DEFINE_SOURCE)
@@ -4037,6 +4038,41 @@ class DescriptorTests(unittest.TestCase):
                      (key, "input", "HasProperty", False)):
             with self.subTest(args=args), self.assertRaises(ValueError):
                 lookup(*args)
+
+    def test_self_definition_checks_all_small_graphs_and_identity(self):
+        p = selfdefine_probes
+        cases = p.cases()
+        self.assertEqual(len(set(cases)), 530)
+        self.assertEqual(len({c.term() for c in cases}), 530)
+        self.assertEqual(len(p.graphs(cases)), 77)
+        for n in range(1, 4):
+            self.assertEqual(len({(c.edges, c.start) for c in cases if len(c.edges) == n}), n ** (n + 1))
+        case = p.Case((1, 2, 1), 0, 4)
+        self.assertEqual(case.decode([2, True, True, True]), p.predict(case))
+        for bad in (None, [], [True] * 4, [-1, True, True, True], [3, True, True, True], [2, 1, True, True]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                case.decode(bad)
+        with self.assertRaises(ValueError):
+            p.check(cases, {}, False)
+        with self.assertRaises(ValueError):
+            p.check(cases, {"shell": []}, False)
+        with self.assertRaises(ValueError):
+            p.check(cases[1:], {"shell": []}, False)
+
+    def test_self_definition_proves_differences_and_rejects_a_wrong_prediction(self):
+        p = selfdefine_probes
+        c = p.Case((1, 2, 1), 0, 4)
+        large = p.Case((*range(1, 18), 0), 0, 36)
+        rows = [(c, p.predict(c)), (large, p.predict(large))]
+        wrong = [(c, c.decode(r)) for r in ([1, True, True, True], [2, True, False, True])]
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            path = Path(tmp) / "graph.hthr"
+            probe_results.equations(p.PROBE, path, rows, wrong)
+            run = probe_results.check(path)
+            self.assertEqual(run.returncode, 0, run.stdout)
+            for answers, diffs in ((wrong[:1], []), (rows, rows)):
+                probe_results.equations(p.PROBE, path, answers, diffs)
+                self.assertIn(": error:", probe_results.check(path).stdout)
 
     def test_returned_descriptors_check_identity_order_and_the_installed_property(self):
         p = lookup_probes

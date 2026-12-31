@@ -464,7 +464,9 @@ takes one snapshot of the keys and reads each descriptor when its
 turn comes. A getter can hide a later key. After the reads finish,
 a rejection can leave earlier writes on the target. On ordinary
 objects the collected list alone and the state after reading suffice
-to predict the first rejected key.
+to predict the first rejected key. Repeating the public call can
+change the list. With a single Symbol property it can [cycle with
+any positive period](javascript-descriptors.md#how-long-can-a-self-definition-cycle-be).
 
 [Reading a property back](javascript-descriptors.md#when-does-a-descriptor-round-trip)
 allocates a new object and copies only present fields. Converting

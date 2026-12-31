@@ -1,0 +1,74 @@
+// A graph with N nodes forces a repeated heap by call N. The path
+// in first_repeat shows that no smaller uniform bound is possible.
+import self::self_period;
+import std::data::list::range;
+import std::finite::counting;
+
+namespace SelfDefine {
+    priv fn indices(n: ℕ) → FinSet<ℕ> { FinSet::of(n.range()) }
+
+    priv theorem count(n: ℕ): indices(n).size() = n {
+        FinSet::size_of(n.range(), List::nodup_range(n)).trans(len_range(n))
+    }
+
+    priv theorem member(n, i: ℕ): i ∈ indices(n) ↔ i < n {
+        have found: indices(n).has(i) = n.range().has(i) := FinSet::has_of(n.range(), i);
+        ⟨
+            λ m => {
+                have seen: n.range().has(i) = true := found.symm.trans(m);
+                List::mem_range(n, i).mp(List::has_iff_mem.mp(seen))
+            },
+            λ lt => found.trans(List::has_iff_mem.mpr(List::mem_range(n, i).mpr(lt))),
+        ⟩
+    }
+
+    theorem Graph::inside(g: Graph, i: ℕ, valid: i < g.size, n: ℕ): g.walk(i, n) < g.size {
+        match n {
+            Zero => valid,
+            Succ(k) with (ih) => g.closed(g.walk(i, k), ih),
+        }
+    }
+
+    theorem Graph::collision(g: Graph, i: ℕ, valid: i < g.size):
+        ∃ m, n: ℕ, m < n ∧ n <= g.size ∧ g.walk(i, m) = g.walk(i, n)
+    {
+        let limit := g.size;
+        let times := indices(Succ(limit));
+        let slots := indices(limit);
+        have into: ∀ n ∈ times, g.walk(i, n) ∈ slots :=
+            λ n _ => member(limit, g.walk(i, n)).mpr(g.inside(i, valid, n));
+        have more: slots.size() < times.size() := { rw(count(limit), count(Succ(limit))); by omega };
+        let ⟨m, n, a, b, diff, same⟩ := FinSet::pigeonhole(s = times, t = slots, g.walk(i), into, more);
+        have left := member(Succ(limit), m).mp(a);
+        have right := member(Succ(limit), n).mp(b);
+        if early: m < n {
+            ⟨m, n, early, by omega, same⟩
+        } else {
+            ⟨n, m, by omega, by omega, same.symm⟩
+        }
+    }
+
+    theorem Graph::repeats<X>(g: Graph, i: ℕ, h: ObjectHeap<X>, initial: g.Shows(i, h), rt: Runtime<X>):
+        ∃ m, n: ℕ, m < n
+            ∧ n <= g.size
+            ∧ ∀ j: ℕ, rt.times(j + m).run(h).snd.same_state(rt.times(j + n).run(h).snd)
+    {
+        let ⟨m, n, lt, bound, same⟩ := g.collision(i, initial.left);
+        ⟨m, n, lt, bound, λ j =>
+            g.same_at(i, h, initial, rt, j + m, j + n).mpr(g.shift(i, m, n, same, j))⟩
+    }
+
+    theorem Graph::necessary<X>(
+        g: Graph, i: ℕ, h: ObjectHeap<X>,
+        initial: g.Shows(i, h),
+        rt: Runtime<X>, t, k: ℕ,
+        first: FirstRepeat(rt, h, t, k),
+    ): Succ(k) <= g.size {
+        let ⟨m, n, lt, bound, same⟩ := g.repeats(i, h, initial, rt);
+        if early: n <= k {
+            match first.left(m, n, lt, early, same(0)) {}
+        } else {
+            by omega
+        }
+    }
+}

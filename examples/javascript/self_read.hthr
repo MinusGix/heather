@@ -1,0 +1,76 @@
+// The cursor is read as an ordinary data property. Conversion then
+// reads the node as a descriptor whose only supplied field is Value.
+import self::self_graph;
+
+namespace SelfDefine {
+    struct Runtime<X> {
+        host: Host,
+        call: Accessor<X>,
+        allocate: Allocation → ObjectHeap<X> → (ℕ × ObjectHeap<X>),
+        has_call: ℕ → Bool,
+        invoke: ∀ id: ℕ, ∥has_call(id)∥ → Value → List<Value> → Eval<ObjectHeap<X>, Value>,
+    }
+
+    // Keep every possible host operation as a parameter. In particular
+    // a function body could change the whole heap if it were called.
+    fn Runtime::vm<X>(rt: Runtime<X>) → Calls<ObjectHeap<X>> {
+        Calls::mk(ObjectHeap::properties(rt.call, rt.allocate), rt.has_call, rt.invoke)
+    }
+
+    fn Runtime::step<X>(rt: Runtime<X>) → Eval<ObjectHeap<X>, Value> {
+        rt.vm().object_define_properties(rt.host, Object(0), Object(0), methods, ObjectHeap::define_own)
+    }
+
+    theorem Graph::field<X>(
+        g: Graph, i: ℕ, h: ObjectHeap<X>,
+        shows: g.Shows(i, h),
+        k: DescriptorKey,
+    ): h.find(Succ(i), k.key()) = record(g.next(i)).rendered(k) {
+        have valid: i < g.size := shows.left;
+        rw(ObjectHeap::find, ObjectHeap::first, shows.right.right(Succ(i), k.key()), shows.right.left, at);
+        have small: g.live(i) = true := by ground(live);
+        rw(small);
+        match k {
+            _ => Refl(),
+        }
+    }
+
+    theorem Graph::convert<X>(g: Graph, i: ℕ, h: ObjectHeap<X>, shows: g.Shows(i, h), rt: Runtime<X>):
+        rt.vm().to_property_descriptor(rt.host, node(i)).run(h) = (Ok(record(g.next(i))), h)
+    {
+        let d := record(g.next(i));
+        have legal: d.Legal(rt.vm().has_call) := ⟨(), ()⟩;
+        have seen: d.Seen(rt.vm().ops, Succ(i), h) := λ k => {
+            h.data_read(rt.call, rt.allocate, Succ(i), k, k.expose(d), g.field(i, h, shows, k))
+        };
+        d.read_back(rt.vm(), rt.host, Succ(i), h, legal, seen)
+    }
+
+    theorem Graph::read<X>(g: Graph, i: ℕ, h: ObjectHeap<X>, shows: g.Shows(i, h), rt: Runtime<X>):
+        methods.read_update(rt.vm(), rt.host, 0, tag).run(h) = (Ok(Some(edit(g.next(i)))), h)
+    {
+        have here := g.cursor(i, h, shows);
+        have lookup: methods.lookup(0, tag).run(h) = (Ok(Some(cell(i))), h) := {
+            have seen := h.observe(0, tag);
+            rw(here) in seen;
+            seen
+        };
+        have got: rt.vm().ops.get_object(0, tag).run(h) = (Ok(node(i)), h) := {
+            have read := h.get_find(rt.call, 0, tag, Object(0));
+            rw(ObjectHeap::find, ObjectHeap::first, here) in read;
+            read
+        };
+        have fetch := methods.fetched(rt.vm(), rt.host, 0, tag, cell(i), h, h, h, node(i), lookup, Refl(), got);
+        rw(fetch, OwnMethods::record, Eval::map, Eval::bind, g.convert(i, h, shows, rt));
+        Refl()
+    }
+
+    theorem Graph::pending<X>(g: Graph, i: ℕ, h: ObjectHeap<X>, shows: g.Shows(i, h), rt: Runtime<X>):
+        methods.prepare(rt.vm(), rt.host, Object(0)).run(h) = (Ok([edit(g.next(i))]), h)
+    {
+        have first := methods.snapshot(rt.vm(), rt.host, Object(0), 0, [tag], h, h, h,
+            Refl(), g.names(i, h, shows).left);
+        first.trans(Eval::gather_one(tag, methods.read_update(rt.vm(), rt.host, 0), h, h,
+            Some(edit(g.next(i))), g.read(i, h, shows, rt)))
+    }
+}

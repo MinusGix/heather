@@ -1,0 +1,75 @@
+// Re-run the *public* method on each resulting state. Each call follows
+// one directed edge, leaves all links intact, and returns the same object.
+import self::self_read;
+import self::eval_repeat;
+
+namespace SelfDefine {
+    theorem Graph::transition<X>(
+        g: Graph, i: ℕ, h: ObjectHeap<X>,
+        shows: g.Shows(i, h),
+        rt: Runtime<X>,
+    ): rt.step().run(h) = (Ok(Object(0)), h.install(0, tag, cell(g.next(i)))) {
+        let j := g.next(i);
+        let t := h.install(0, tag, cell(j));
+        have defined: ObjectHeap::define_own(0, tag, record(j)).run(h) = (Ok(true), t) := {
+            rw(ObjectHeap::apply_definition, g.cursor(i, h, shows));
+            Refl()
+        };
+        have first := rt.vm().prepared(rt.host, 0, Object(0), methods, ObjectHeap::define_own, h, h, [edit(j)],
+            g.pending(i, h, shows, rt));
+        have last := rt.vm().write_one(0, ObjectHeap::define_own, edit(j), [], h, t, defined);
+        first.trans(last)
+    }
+
+    fn Runtime::times<X>(rt: Runtime<X>, n: ℕ) → Eval<ObjectHeap<X>, Value> {
+        rt.step().repeat(Object(0), n)
+    }
+
+    fn Graph::walk(g: Graph, start, n: ℕ) → ℕ {
+        match n {
+            Zero => start,
+            Succ(_) with (i) => g.next(i),
+        }
+    }
+
+    fn Graph::after<X>(g: Graph, start: ℕ, h: ObjectHeap<X>, n: ℕ) → ObjectHeap<X> {
+        match n {
+            Zero => h,
+            Succ(k) with (prev) => prev.install(0, tag, cell(g.next(g.walk(start, k)))),
+        }
+    }
+
+    theorem Graph::realizes<X>(g: Graph, i: ℕ, h: ObjectHeap<X>, initial: g.Shows(i, h), rt: Runtime<X>, n: ℕ):
+        rt.times(n).run(h) = (Ok(Object(0)), g.after(i, h, n)) ∧ g.Shows(g.walk(i, n), g.after(i, h, n))
+    {
+        let after_n := λ (k: ℕ) => g.after(i, h, k);
+        let invariant := λ (k: ℕ) => g.Shows(g.walk(i, k), after_n(k));
+        rt.step().repeat_ok(
+            Object(0),
+            after_n,
+            invariant,
+            initial,
+            λ k ih => {
+                let cursor := g.walk(i, k);
+                ⟨g.transition(cursor, after_n(k), ih, rt), g.move(cursor, after_n(k), ih)⟩
+            },
+            n,
+        )
+    }
+
+    fn Runtime::observe<X>(rt: Runtime<X>, h: ObjectHeap<X>, n: ℕ) → Result<Value, Value> × Option<OwnProperty> {
+        let result := rt.times(n).run(h);
+        (result.fst, result.snd.own(0, tag))
+    }
+
+    theorem Graph::trace<X>(
+        g: Graph, i: ℕ, h: ObjectHeap<X>,
+        initial: g.Shows(i, h),
+        rt: Runtime<X>, n: ℕ,
+    ): rt.observe(h, n) = (Ok(Object(0)), Some(cell(g.walk(i, n)))) {
+        have done := g.realizes(i, h, initial, rt, n);
+        have last := g.cursor(g.walk(i, n), g.after(i, h, n), done.right);
+        rw(Runtime::observe, done.left, last);
+        Refl()
+    }
+}

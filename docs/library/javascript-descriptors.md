@@ -436,6 +436,72 @@ QuickJS 2025-04-26 passed 1,902. Two require resizable buffers,
 which this version lacks. These runs exercise the engines. Heather
 checks the laws above separately.
 
+## How long can a self-definition cycle be?
+
+What changes if we call the method again instead of reusing the
+list? Even a single enumerable property on the target can visit
+arbitrarily many values before it repeats. All the objects in this
+example are ordinary and every property is a plain data property.
+
+```js
+const k = Symbol()
+const o = Object.create(null)
+const nodes = Array.from({length: 4}, () => Object.create(null))
+for (let i = 0; i < 4; ++i)
+    nodes[i].value = nodes[i === 3 ? 1 : i + 1]
+o[k] = nodes[0]
+
+const seen = [nodes.indexOf(o[k])]
+for (let i = 0; i < 7; ++i) {
+    Object.defineProperties(o, o)
+    seen.push(nodes.indexOf(o[k]))
+}
+seen // [0, 1, 2, 3, 1, 2, 3, 1]
+```
+
+The key `k` never changes. When the first pass gets `o[k]`, it
+finds a node. As a descriptor, that node supplies just the field
+`value`, which points to the *next* node. The second pass stores
+that pointer at `k`. Omitting `enumerable` and `writable` from
+the descriptor preserves their original `true` values. The next
+call therefore takes the same step from the new node. A null
+prototype keeps other descriptor fields out of the lookup.
+
+[`Graph::realizes`](../../examples/javascript/self_step.hthr) proves
+this behavior after any number of calls to the translated public
+method. In a finite graph where each node has one outgoing edge,
+the cursor follows that edge, every link survives and each call
+returns the original target. The theorem leaves the host, allocator
+and function bodies arbitrary. [The key lookup](../../examples/javascript/self_graph.hthr)
+filters the two possible names by actual presence. `names` and
+`links` check the result and rule out any unlisted property.
+
+* [`Graph::same_at`](../../examples/javascript/self_cycle.hthr)
+  equates a repeated cursor with repetition of the entire heap,
+  comparing own properties pointwise.
+* [`arbitrary_period`](../../examples/javascript/self_period.hthr)
+  gives a heap for each initial length `t` and positive period
+  `p`. The first `t + p` heaps, counting the initial one, are
+  pairwise distinct. Thereafter the sequence repeats from `t`.
+  In Heather the period is written as the successor of a natural.
+* [`Graph::repeats` and `necessary`](../../examples/javascript/self_bound.hthr)
+  use the pigeonhole principle. With `N` nodes a repeat must
+  occur by call `N`. The construction uses exactly `t + p` nodes.
+  That minimum applies to this graph representation. It is not
+  a bound on all JavaScript programs.
+
+Run `scripts/ecma-import/compare-selfdefine.py --engine node --replay`.
+The [fixture](../../scripts/ecma-import/selfdefine-cases.js) compares
+identities and data attributes, checking the other links, own keys,
+prototypes and extensibility for each case. There are 440 observations
+over all 32 graphs of sizes one through three and every starting node.
+Another 90 cover longer paths through size 18. QuickJS 2025-04-26,
+SpiderMonkey 128, Node 24 and 26, Chromium 156 and Firefox 153.5.1
+agreed on all 530. The [equations](../../scripts/ecma-import/selfdefine_probes.py)
+compare the public result and final cursor property. For longer paths
+they use the first and second lap theorems, so replay need not unfold
+every update. The general period proof is independent of these tests.
+
 ## Reviewing another edition
 
 Run the following from the repository root.

@@ -1,0 +1,131 @@
+// Object.defineProperties(o, o) as a finite dynamical system. Object 0
+// has one enumerable symbol property, the cursor. Node i is object i+1
+// with a single data property "value" containing its successor. Every
+// prototype is null. There are no accessors, setters or proxy traps.
+import self::batch_partial;
+import self::display_read;
+import self::lookup_laws;
+
+namespace SelfDefine {
+    struct Graph {
+        size: ℕ,
+        next: ℕ → ℕ,
+        closed: ∀ i: ℕ, i < size → next(i) < size,
+    }
+
+    fn tag → PropertyKey { SymbolKey(0) }
+
+    fn node(i: ℕ) → Value { Object(Succ(i)) }
+
+    fn cell(i: ℕ) → OwnProperty { DataProperty(node(i), true, true, true) }
+
+    fn record(i: ℕ) → PropertyDescriptor { ValueOnly(node(i)).describe() }
+
+    fn edit(i: ℕ) → PropertyUpdate { PropertyUpdate::mk(tag, record(i)) }
+
+    fn Graph::live(g: Graph, i: ℕ) → Bool { i < g.size }
+
+    fn Graph::at(g: Graph, cursor, obj: ℕ, k: PropertyKey) → Option<OwnProperty> {
+        match obj {
+            0 => if k == tag { Some(cell(cursor)) } else { None },
+            Succ(i) => if g.live(i) && k == ValueKey.key() { Some(cell(g.next(i))) } else { None },
+        }
+    }
+
+    fn Graph::start<X>(g: Graph, cursor: ℕ, extra: X) → ObjectHeap<X> {
+        ObjectHeap::mk(g.at(cursor), λ _ => true, Prototypes::empty, extra)
+    }
+
+    fn Graph::Shows<X>(g: Graph, cursor: ℕ, h: ObjectHeap<X>) → Sort {
+        cursor < g.size
+            ∧ h.prototypes = Prototypes::empty
+            ∧ ∀ obj: ℕ, ∀ k: PropertyKey, h.own(obj, k) = g.at(cursor, obj, k)
+    }
+
+    theorem Graph::initial<X>(g: Graph, i: ℕ, extra: X, valid: i < g.size): g.Shows(i, g.start(i, extra)) {
+        ⟨valid, Refl(), λ _ _ => Refl()⟩
+    }
+
+    theorem Graph::cursor<X>(g: Graph, i: ℕ, h: ObjectHeap<X>, shows: g.Shows(i, h)): h.own(0, tag) = Some(cell(i)) {
+        shows.right.right(0, tag)
+    }
+
+    // The only possible names in these heaps, in string then symbol order.
+    // Lookup still checks existence. Prove below that the vocabulary
+    // covers every own key, including after any number of transitions.
+    fn keys<X>(obj: ℕ) → Eval<ObjectHeap<X>, List<PropertyKey>> {
+        Eval::mk(λ h => (Ok([ValueKey.key(), tag].filter(λ k => h.own(obj, k).is_some())), h))
+    }
+
+    fn methods<X> → OwnMethods<ObjectHeap<X>> {
+        OwnMethods::mk(keys, ObjectHeap::lookup_method)
+    }
+
+    theorem Graph::names<X>(g: Graph, i: ℕ, h: ObjectHeap<X>, shows: g.Shows(i, h)):
+        keys(0).run(h) = (Ok([tag]), h) ∧ ∀ k: PropertyKey, k ≠ tag → h.own(0, k) = None
+    {
+        have a: h.own(0, ValueKey.key()) = None := shows.right.right(0, ValueKey.key());
+        have b := g.cursor(i, h, shows);
+        have listed: keys(0).run(h) = (Ok([tag]), h) := {
+            have chosen: [ValueKey.key(), tag].filter(λ k => h.own(0, k).is_some()) = [tag] := {
+                rw(List::filter, a, b);
+                Refl()
+            };
+            cong_fn(λ (ks: List<PropertyKey>) => (Ok(ks), h), chosen)
+        };
+        ⟨listed, λ k other => {
+            have diff := Reflects::eq_false(_, PropertyKey.eq_reflects(k, tag), other);
+            rw(shows.right.right(0, k), at, diff);
+            Refl()
+        }⟩
+    }
+
+    theorem Graph::links<X>(g: Graph, i: ℕ, h: ObjectHeap<X>, shows: g.Shows(i, h), j: ℕ):
+        h.own(Succ(j), ValueKey.key()) = (if g.live(j) { Some(cell(g.next(j))) } else { None })
+            ∧ (∀ k: PropertyKey, k ≠ ValueKey.key() → h.own(Succ(j), k) = None)
+            ∧ keys(Succ(j)).run(h) = (Ok(if g.live(j) { [ValueKey.key()] } else { [] }), h)
+    {
+        let id := Succ(j);
+        have here: h.own(Succ(j), ValueKey.key()) = (if g.live(j) { Some(cell(g.next(j))) } else { None }) := {
+            rw(shows.right.right(Succ(j), ValueKey.key()), at);
+            match g.live(j) {
+                _ => Refl(),
+            }
+        };
+        have away: ∀ k: PropertyKey, k ≠ ValueKey.key() → h.own(Succ(j), k) = None := λ k other => {
+            have diff := Reflects::eq_false(_, PropertyKey.eq_reflects(k, ValueKey.key()), other);
+            rw(shows.right.right(Succ(j), k), at, diff);
+            match g.live(j) {
+                _ => Refl(),
+            }
+        };
+        have chosen: [ValueKey.key(), tag].filter(λ k => h.own(id, k).is_some()) =
+            (if g.live(j) { [ValueKey.key()] } else { [] }) := {
+                rw(List::filter, here, away(tag, by decide));
+                match g.live(j) {
+                    _ => Refl(),
+                }
+            };
+        ⟨here, away, cong_fn(λ (ks: List<PropertyKey>) => (Ok(ks), h), chosen)⟩
+    }
+
+    theorem Graph::move<X>(
+        g: Graph, i: ℕ, h: ObjectHeap<X>,
+        shows: g.Shows(i, h),
+    ): g.Shows(g.next(i), h.install(0, tag, cell(g.next(i)))) {
+        let p := cell(g.next(i));
+        have unchanged: ∀ obj: ℕ, ∀ k: PropertyKey, h.install(0, tag, p).own(obj, k) = g.at(g.next(i), obj, k) :=
+            λ obj k => match obj {
+                0 => if same: k = tag {
+                    rw(same);
+                    h.installed(0, tag, p)
+                } else {
+                    have diff := Reflects::eq_false(_, PropertyKey.eq_reflects(k, tag), same);
+                    rw(h.frame(0, tag, p, 0, k, by rw(diff)), shows.right.right(0, k), at, diff);
+                    Refl()
+                },
+                Succ(j) => h.frame(0, tag, p, Succ(j), k, Refl()).trans(shows.right.right(Succ(j), k)),
+            };
+        ⟨g.closed(i, shows.left), shows.right.left, unchanged⟩
+    }
+}

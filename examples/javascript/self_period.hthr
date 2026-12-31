@@ -1,0 +1,60 @@
+// The first collision can have any prescribed tail and cycle length.
+// This is about the whole heap after running the public method.
+import self::self_cycle;
+
+namespace SelfDefine {
+    fn FirstRepeat<X>(rt: Runtime<X>, h: ObjectHeap<X>, t, k: ℕ) → Sort {
+        (∀ m: ℕ, ∀ n: ℕ, m < n → n <= k → rt.times(m).run(h).snd.same_state(rt.times(n).run(h).snd) → Empty)
+            ∧ ∀ j: ℕ, rt.times(j + t).run(h).snd.same_state(rt.times(j + Succ(k)).run(h).snd)
+    }
+
+    theorem first_repeat<X>(rt: Runtime<X>, extra: X, t, k: ℕ, within: t <= k):
+        FirstRepeat(rt, path(t, k, within).start(0, extra), t, k)
+    {
+        let g := path(t, k, within);
+        let h := g.start(0, extra);
+        have small: 0 < Succ(k) := by omega;
+        have entry := g.initial(0, extra, small);
+        have loop := before(t, k, within, t, by omega).trans(closes(t, k, within).symm);
+        ⟨
+            λ m n lt bound eq => {
+                have same := g.same_at(0, h, entry, rt, m, n).mp(eq);
+                have collision :=
+                    before(t, k, within, m, by omega).symm.trans(same).trans(before(t, k, within, n, by omega));
+                by omega
+            },
+            λ j => g.same_at(0, h, entry, rt, j + t, j + Succ(k)).mpr(g.shift(0, t, Succ(k), loop, j)),
+        ⟩
+    }
+
+    // A tail of length t followed by a cycle of length p+1.
+    theorem arbitrary_period<X>(rt: Runtime<X>, extra: X, t, p: ℕ): ∃ h: ObjectHeap<X>, FirstRepeat(rt, h, t, t + p) {
+        have within: t <= t + p := by omega;
+        ⟨path(t, t + p, within).start(0, extra), first_repeat(rt, extra, t, t + p, within)⟩
+    }
+
+    // Use the cycle proof to certify observations at the end of the
+    // first and second laps without unfolding the whole computation.
+    theorem second_lap(
+        t, k: ℕ, within: t <= k, j: ℕ,
+        lap: j + t = Succ(k),
+    ): path(t, k, within).walk(0, j + Succ(k)) = t {
+        let g := path(t, k, within);
+        have first := closes(t, k, within);
+        have loop := before(t, k, within, t, by omega).trans(first.symm);
+        have again := g.shift(0, t, Succ(k), loop, j).symm;
+        rw(lap) in again;
+        again.trans(first)
+    }
+
+    theorem arrived<X>(
+        rt: Runtime<X>, extra: X, t, k: ℕ, within: t <= k, n: ℕ,
+        done: path(t, k, within).walk(0, n) = t,
+    ): rt.observe(path(t, k, within).start(0, extra), n) = (Ok(Object(0)), Some(cell(t))) {
+        let g := path(t, k, within);
+        have small: 0 < Succ(k) := by omega;
+        have answer := g.trace(0, g.start(0, extra), g.initial(0, extra, small), rt, n);
+        rw(done) in answer;
+        answer
+    }
+}

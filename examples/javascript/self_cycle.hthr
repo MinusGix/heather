@@ -1,0 +1,105 @@
+// Every positive period occurs with ordinary objects and one own
+// property per object. No host callbacks or object allocation are needed.
+import self::self_step;
+import self::define_twice;
+
+namespace SelfDefine {
+    // Walk through 0 .. k, then return to t. There are t initial
+    // steps and k+1-t steps per lap, including when t = k.
+    fn advance(t, k, i: ℕ) → ℕ {
+        if i == k { t } else { Succ(i) }
+    }
+
+    theorem advance_last(t, k: ℕ): advance(t, k, k) = t {
+        by ground(advance)
+    }
+
+    theorem advance_before(t, k, i: ℕ, early: i < k): advance(t, k, i) = Succ(i) {
+        if last: i = k { by omega } else { Refl() }
+    }
+
+    fn path(t, k: ℕ, within: t <= k) → Graph {
+        Graph::mk(Succ(k), advance(t, k), λ i h => if last: i = k {
+            by omega
+        } else {
+            by omega
+        })
+    }
+
+    theorem before(t, k: ℕ, within: t <= k, n: ℕ): n < Succ(k) → path(t, k, within).walk(0, n) = n {
+        match n {
+            Zero => λ _ => Refl(),
+            Succ(i) with (ih) => λ early => {
+                cong_fn(path(t, k, within).next, ih(by omega)).trans(advance_before(t, k, i, by omega))
+            },
+        }
+    }
+
+    theorem closes(t, k: ℕ, within: t <= k): path(t, k, within).walk(0, Succ(k)) = t {
+        cong_fn(path(t, k, within).next, before(t, k, within, k, by omega)).trans(advance_last(t, k))
+    }
+
+    theorem Graph::shift(
+        g: Graph, i, m, n: ℕ,
+        same: g.walk(i, m) = g.walk(i, n),
+        j: ℕ,
+    ): g.walk(i, j + m) = g.walk(i, j + n) {
+        match j {
+            Zero => same,
+            Succ(_) with (ih) => cong_fn(g.next, ih),
+        }
+    }
+
+    theorem Graph::other<X>(g: Graph, i: ℕ, h: ObjectHeap<X>, n: ℕ):
+        let s := g.after(i, h, n);
+        s.extensible = h.extensible ∧ s.extra = h.extra
+    {
+        match n {
+            Zero => ⟨Refl(), Refl()⟩,
+            Succ(_) with (ih) => ih,
+        }
+    }
+
+    priv fn read_node(p: Option<OwnProperty>) → ℕ {
+        match p {
+            Some(DataProperty(Object(Succ(i)), _, _, _)) => i,
+            _ => 0,
+        }
+    }
+
+    theorem Graph::same_shown<X>(
+        g: Graph, i, j: ℕ, h, t: ObjectHeap<X>,
+        a: g.Shows(i, h),
+        b: g.Shows(j, t),
+        ext: h.extensible = t.extensible,
+        extra: h.extra = t.extra,
+    ): h.same_state(t) ↔ i = j {
+        ⟨
+            λ eq => {
+                have same := g.cursor(i, h, a).symm.trans(eq.right.right.right(0, tag)).trans(g.cursor(j, t, b));
+                cong_fn(read_node, same)
+            },
+            λ eq => {
+                have own: ∀ obj: ℕ, ∀ k: PropertyKey, h.own(obj, k) = t.own(obj, k) := λ obj k => {
+                    rw(a.right.right(obj, k), b.right.right(obj, k), eq);
+                    Refl()
+                };
+                ⟨ext, a.right.left.trans(b.right.left.symm), extra, own⟩
+            },
+        ⟩
+    }
+
+    theorem Graph::same_at<X>(g: Graph, i: ℕ, h: ObjectHeap<X>, initial: g.Shows(i, h), rt: Runtime<X>, m, n: ℕ):
+        (rt.times(m).run(h).snd.same_state(rt.times(n).run(h).snd)) ↔ g.walk(i, m) = g.walk(i, n)
+    {
+        have a := g.realizes(i, h, initial, rt, m);
+        have b := g.realizes(i, h, initial, rt, n);
+        let left := g.after(i, h, m);
+        let right := g.after(i, h, n);
+        have s := g.other(i, h, m);
+        have t := g.other(i, h, n);
+        rw(a.left, b.left);
+        g.same_shown(g.walk(i, m), g.walk(i, n), left, right, a.right, b.right,
+            s.left.trans(t.left.symm), s.right.trans(t.right.symm))
+    }
+}

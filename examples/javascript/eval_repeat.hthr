@@ -1,0 +1,30 @@
+// Iteration threads the entire state, including effects of the last step.
+import self::evaluation;
+
+namespace Eval {
+    fn repeat<S, A>(step: Eval<S, A>, initial: A, n: ℕ) → Eval<S, A> {
+        match n {
+            Zero => pure(initial),
+            Succ(_) with (prev) => {
+                <- prev;
+                step
+            },
+        }
+    }
+
+    theorem repeat_ok<S, A>(
+        step: Eval<S, A>, answer: A, state: ℕ → S, P: ℕ → Sort,
+        start: P(0),
+        advance: ∀ k: ℕ, P(k) → step.run(state(k)) = (Ok(answer), state(Succ(k))) ∧ P(Succ(k)),
+        n: ℕ,
+    ): step.repeat(answer, n).run(state(0)) = (Ok(answer), state(n)) ∧ P(n) {
+        match n {
+            Zero => ⟨Refl(), start⟩,
+            Succ(k) with (ih) => {
+                have next := advance(k, ih.right);
+                have first := bind_ok(e = step.repeat(answer, k), s = state(0), ih.left, λ _ => step);
+                ⟨first.trans(next.left), next.right⟩
+            },
+        }
+    }
+}
