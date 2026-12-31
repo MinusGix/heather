@@ -1,0 +1,135 @@
+// Exactly when do a module's scoped declarations account for all its
+// lexical names? Imports and the synthetic default names are the only
+// possible extra entries. No distinctness or parse validity is needed.
+import self::scope_accounts;
+
+namespace Scope {
+    fn synthetic(x: JSString) → List<JSString> {
+        match JSString.eq_dec(x, Names::marker) {
+            Inl(_) => [],
+            Inr(_) => [Names::marker],
+        }
+    }
+
+    theorem split_marker(x: JSString): with_marker(x) = [x] ++ synthetic(x) {
+        rw(with_marker, synthetic);
+        match JSString.eq_dec(x, Names::marker) {
+            Inl(eq) => cong_cons(eq.symm, Refl()),
+            Inr(_) => Refl(),
+        }
+    }
+
+    fn Origin::extra(o: Origin) → List<JSString> {
+        match o {
+            LocalItem(_) => [],
+            Imported(i) => Names::import_decl(i),
+            DefaultFunction(h) => synthetic(Names::function_name(h)),
+            DefaultType(c) => synthetic(Names::class_name(c)),
+        }
+    }
+
+    theorem Origin::split(o: Origin): o.names() = o.items().flat_map(Item::bound) ++ o.extra() {
+        match o {
+            LocalItem(d) => {
+                have p: [d].flat_map(Item::bound) = d.bound() := one(d);
+                append_nil(d.bound()).symm.trans(cong_append_l([], p.symm))
+            },
+            Imported(_) => Refl(),
+            DefaultFunction(h) => {
+                have p: [Item::Inner(Part::hoistable(h))].flat_map(Item::bound) = [Names::function_name(h)] :=
+                    hoist(h).trans(Names::one_function(h));
+                split_marker(Names::function_name(h)).trans(cong_append_l(synthetic(Names::function_name(h)), p.symm))
+            },
+            DefaultType(c) => {
+                have p: [Item::Inner(Class(c))].flat_map(Item::bound) = [Names::class_name(c)] :=
+                    one(Inner(Class(c))).trans(Names::one_class(c));
+                split_marker(Names::class_name(c)).trans(cong_append_l(synthetic(Names::class_name(c)), p.symm))
+            },
+        }
+    }
+
+    theorem tally(xs: List<Origin>):
+        xs.flat_map(Origin::names).len()
+        = xs.flat_map(Origin::items).flat_map(Item::bound).len() + xs.flat_map(Origin::extra).len()
+    {
+        match xs {
+            [] => Refl(),
+            [o, ..rest] with (ih) => {
+                let ns := rest.flat_map(Origin::names);
+                let ds := rest.flat_map(Origin::items);
+                let es := rest.flat_map(Origin::extra);
+                have total: (o.names() ++ ns).len() =
+                    (o.items() ++ ds).flat_map(Item::bound).len() + (o.extra() ++ es).len() := {
+                        rw(o.split, flatten_pair(Item::bound, o.items(), ds));
+                        rw(len_append(o.items().flat_map(Item::bound) ++ o.extra(), ns),
+                            len_append(o.items().flat_map(Item::bound), o.extra()),
+                            len_append(o.items().flat_map(Item::bound), ds.flat_map(Item::bound)),
+                            len_append(o.extra(), es));
+                        have count: ns.len() = ds.flat_map(Item::bound).len() + es.len() := ih;
+                        by omega
+                    };
+                total
+            },
+        }
+    }
+
+    theorem no_extras(xs: List<Origin>, h: xs.flat_map(Origin::extra) = []):
+        xs.flat_map(Origin::items).flat_map(Item::bound) = xs.flat_map(Origin::names)
+    {
+        match xs {
+            [] => Refl(),
+            [o, ..rest] with (ih) => {
+                let ds := rest.flat_map(Origin::items);
+                let ⟨left, right⟩ := append_nil_parts(o.extra(), rest.flat_map(Origin::extra), h);
+                have local: o.items().flat_map(Item::bound) = o.names() := {
+                    rw(o.split, left);
+                    append_nil(o.items().flat_map(Item::bound)).symm
+                };
+                flatten_pair(Item::bound, o.items(), ds).trans(cong_append_l(ds.flat_map(Item::bound), local)).trans(
+                    cong_append_r(o.names(), ih(right))
+                )
+            },
+        }
+    }
+
+    priv theorem empty_list(xs: List<JSString>, zero: xs.len() = 0): xs = [] {
+        match xs {
+            [] => Refl(),
+            [x, ..t] => { rw(len_cons) in zero; false_elim(by omega) },
+        }
+    }
+
+    theorem counted(
+        xs: List<Origin>, ds: List<Item>, ns: List<JSString>,
+        h: Explains(xs, ds, ns),
+    ): ns.len() = ds.flat_map(Item::bound).len() + xs.flat_map(Origin::extra).len() {
+        rw(-h.left, -h.right);
+        tally(xs)
+    }
+
+    theorem sufficient(
+        xs: List<Origin>, ds: List<Item>, ns: List<JSString>,
+        h: Explains(xs, ds, ns),
+    ): Agrees(ds, ns) ↔ xs.flat_map(Origin::extra) = [] {
+        ⟨
+            λ agrees => {
+                have count := counted(xs, ds, ns, h);
+                have same: ds.flat_map(Item::bound) = ns := agrees;
+                rw(same) in count;
+                empty_list(xs.flat_map(Origin::extra), by omega)
+            },
+            λ none => { rw(-h.left, -h.right); no_extras(xs, none) },
+        ⟩
+    }
+
+    theorem recover(m: Tree(ModuleBody)): fold(m).lexical.exact() ↔ origins(m).flat_map(Origin::extra) = [] {
+        sufficient(origins(m), fold(m).lexical.declarations, fold(m).lexical.names, module_body(m).left)
+    }
+
+    theorem excess(m: Tree(ModuleBody)):
+        fold(m).lexical.names.len() =
+        fold(m).lexical.declarations.flat_map(Item::bound).len() + origins(m).flat_map(Origin::extra).len()
+    {
+        counted(origins(m), fold(m).lexical.declarations, fold(m).lexical.names, module_body(m).left)
+    }
+}

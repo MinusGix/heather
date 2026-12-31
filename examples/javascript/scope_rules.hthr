@@ -1,0 +1,820 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::scope_inputs;
+
+// ECMA-262 #sec-static-semantics-lexicallydeclarednames
+// Block : `{` `}`
+fn Scope::lex_names_block_0_0 → List<JSString> { [] }
+
+// ECMA-262 #sec-static-semantics-lexicallydeclarednames
+// StatementList : StatementList StatementListItem
+fn Scope::lex_names_statement_list_1_0(x: Scope::Levels, y: Scope::Levels) → List<JSString> {
+    x.ordinary.lexical.names ++ y.ordinary.lexical.names
+}
+
+// ECMA-262 #sec-static-semantics-lexicallydeclarednames
+// StatementListItem : Statement
+fn Scope::lex_names_statement_list_item_0_0(x: Scope::Selection) → List<JSString> {
+    match x {
+        Labelled(inside) => inside.ordinary.lexical.names,
+        _ => [],
+    }
+}
+
+// ECMA-262 #sec-static-semantics-lexicallydeclarednames
+// StatementListItem : Declaration
+fn Scope::lex_names_statement_list_item_1_0(x: Names::Declaration) → List<JSString> { Names::declaration(x) }
+
+// ECMA-262 #sec-static-semantics-lexicallydeclarednames
+// CaseBlock : `{` `}`
+fn Scope::lex_names_case_block_0_0 → List<JSString> { [] }
+
+// ECMA-262 #sec-static-semantics-lexicallydeclarednames
+// CaseBlock : `{` CaseClauses? DefaultClause CaseClauses? `}`
+fn Scope::lex_names_case_block_1_0(x: Option<Scope::Both>, y: Scope::Both, z: Option<Scope::Both>) → List<JSString> {
+    (match x {
+        Some(inside) => inside.lexical.names,
+        _ => [],
+    }) ++ y.lexical.names ++ (match z {
+        Some(inside) => inside.lexical.names,
+        _ => [],
+    })
+}
+
+// ECMA-262 #sec-static-semantics-lexicallydeclarednames
+// CaseClauses : CaseClauses CaseClause
+fn Scope::lex_names_case_clauses_1_0(x: Scope::Both, y: Scope::Both) → List<JSString> {
+    x.lexical.names ++ y.lexical.names
+}
+
+// ECMA-262 #sec-static-semantics-lexicallydeclarednames
+// CaseClause : `case` Expression `:` StatementList?
+fn Scope::lex_names_case_clause_0_0(x: Option<Scope::Levels>) → List<JSString> {
+    match x {
+        Some(inside) => inside.ordinary.lexical.names,
+        _ => [],
+    }
+}
+
+// ECMA-262 #sec-static-semantics-lexicallydeclarednames
+// DefaultClause : `default` `:` StatementList?
+fn Scope::lex_names_default_clause_0_0(x: Option<Scope::Levels>) → List<JSString> {
+    match x {
+        Some(inside) => inside.ordinary.lexical.names,
+        _ => [],
+    }
+}
+
+// ECMA-262 #sec-static-semantics-lexicallydeclarednames
+// LabelledStatement : LabelIdentifier `:` LabelledItem
+fn Scope::lex_names_labelled_statement_0_0(x: Scope::Label) → List<JSString> { x.ordinary.lexical.names }
+
+// ECMA-262 #sec-static-semantics-lexicallydeclarednames
+// LabelledItem : Statement
+fn Scope::lex_names_labelled_item_0_0 → List<JSString> { [] }
+
+// ECMA-262 #sec-static-semantics-lexicallydeclarednames
+// LabelledItem : FunctionDeclaration
+fn Scope::lex_names_labelled_item_1_0(x: Names::FunctionDeclaration) → List<JSString> { Names::function_decl(x) }
+
+// ECMA-262 #sec-static-semantics-lexicallydeclarednames
+// FunctionStatementList : [empty]
+fn Scope::lex_names_function_statement_list_0_0 → List<JSString> { [] }
+
+// ECMA-262 #sec-static-semantics-lexicallydeclarednames
+// FunctionStatementList : StatementList
+fn Scope::lex_names_function_statement_list_0_1(x: Scope::Levels) → List<JSString> { x.top.lexical.names }
+
+// ECMA-262 #sec-static-semantics-lexicallydeclarednames
+// ConciseBody : ExpressionBody
+fn Scope::lex_names_concise_body_0_0 → List<JSString> { [] }
+
+// ECMA-262 #sec-static-semantics-lexicallydeclarednames
+// ClassStaticBlockStatementList : [empty]
+fn Scope::lex_names_class_static_block_statement_list_0_0 → List<JSString> { [] }
+
+// ECMA-262 #sec-static-semantics-lexicallydeclarednames
+// ClassStaticBlockStatementList : StatementList
+fn Scope::lex_names_class_static_block_statement_list_0_1(x: Scope::Levels) → List<JSString> {
+    x.top.lexical.names
+}
+
+// ECMA-262 #sec-static-semantics-lexicallydeclarednames
+// AsyncConciseBody : ExpressionBody
+fn Scope::lex_names_async_concise_body_0_0 → List<JSString> { [] }
+
+// ECMA-262 #sec-static-semantics-lexicallydeclarednames
+// Script : [empty]
+fn Scope::lex_names_script_0_0 → List<JSString> { [] }
+
+// ECMA-262 #sec-static-semantics-lexicallydeclarednames
+// ScriptBody : StatementList
+fn Scope::lex_names_script_body_0_0(x: Scope::Levels) → List<JSString> { x.top.lexical.names }
+
+// ECMA-262 #sec-static-semantics-lexicallydeclarednames
+// ModuleItemList : ModuleItemList ModuleItem
+fn Scope::lex_names_module_item_list_1_0(x: Scope::Both, y: Scope::Both) → List<JSString> {
+    x.lexical.names ++ y.lexical.names
+}
+
+// ECMA-262 #sec-static-semantics-lexicallydeclarednames
+// ModuleItem : ImportDeclaration
+fn Scope::lex_names_module_item_0_0(x: Names::ImportDeclaration) → List<JSString> { Names::import_decl(x) }
+
+// ECMA-262 #sec-static-semantics-lexicallydeclarednames
+// ModuleItem : ExportDeclaration
+fn Scope::lex_names_module_item_1_0(x: Names::ExportDeclaration) → List<JSString> {
+    match x {
+        ExportVar(_) => [],
+        _ => Names::export_decl(x),
+    }
+}
+
+// ECMA-262 #sec-static-semantics-lexicallydeclarednames
+// ModuleItem : StatementListItem
+fn Scope::lex_names_module_item_2_0(x: Scope::Levels) → List<JSString> { x.ordinary.lexical.names }
+
+// ECMA-262 #sec-static-semantics-lexicallyscopeddeclarations
+// StatementList : StatementList StatementListItem
+fn Scope::lex_decls_statement_list_1_0(x: Scope::Levels, y: Scope::Levels) → List<Scope::Item> {
+    x.ordinary.lexical.declarations ++ y.ordinary.lexical.declarations
+}
+
+// ECMA-262 #sec-static-semantics-lexicallyscopeddeclarations
+// StatementListItem : Statement
+fn Scope::lex_decls_statement_list_item_0_0(x: Scope::Selection) → List<Scope::Item> {
+    match x {
+        Labelled(inside) => inside.ordinary.lexical.declarations,
+        _ => [],
+    }
+}
+
+// ECMA-262 #sec-static-semantics-lexicallyscopeddeclarations
+// StatementListItem : Declaration
+fn Scope::lex_decls_statement_list_item_1_0(x: Names::Declaration) → List<Scope::Item> {
+    [Inner(Part::declaration(x))]
+}
+
+// ECMA-262 #sec-static-semantics-lexicallyscopeddeclarations
+// CaseBlock : `{` `}`
+fn Scope::lex_decls_case_block_0_0 → List<Scope::Item> { [] }
+
+// ECMA-262 #sec-static-semantics-lexicallyscopeddeclarations
+// CaseBlock : `{` CaseClauses? DefaultClause CaseClauses? `}`
+fn Scope::lex_decls_case_block_1_0(x: Option<Scope::Both>, y: Scope::Both, z: Option<Scope::Both>) → List<Scope::Item> {
+    (match x {
+        Some(inside) => inside.lexical.declarations,
+        _ => [],
+    }) ++ y.lexical.declarations ++ (match z {
+        Some(inside) => inside.lexical.declarations,
+        _ => [],
+    })
+}
+
+// ECMA-262 #sec-static-semantics-lexicallyscopeddeclarations
+// CaseClauses : CaseClauses CaseClause
+fn Scope::lex_decls_case_clauses_1_0(x: Scope::Both, y: Scope::Both) → List<Scope::Item> {
+    x.lexical.declarations ++ y.lexical.declarations
+}
+
+// ECMA-262 #sec-static-semantics-lexicallyscopeddeclarations
+// CaseClause : `case` Expression `:` StatementList?
+fn Scope::lex_decls_case_clause_0_0(x: Option<Scope::Levels>) → List<Scope::Item> {
+    match x {
+        Some(inside) => inside.ordinary.lexical.declarations,
+        _ => [],
+    }
+}
+
+// ECMA-262 #sec-static-semantics-lexicallyscopeddeclarations
+// DefaultClause : `default` `:` StatementList?
+fn Scope::lex_decls_default_clause_0_0(x: Option<Scope::Levels>) → List<Scope::Item> {
+    match x {
+        Some(inside) => inside.ordinary.lexical.declarations,
+        _ => [],
+    }
+}
+
+// ECMA-262 #sec-static-semantics-lexicallyscopeddeclarations
+// LabelledStatement : LabelIdentifier `:` LabelledItem
+fn Scope::lex_decls_labelled_statement_0_0(x: Scope::Label) → List<Scope::Item> { x.ordinary.lexical.declarations }
+
+// ECMA-262 #sec-static-semantics-lexicallyscopeddeclarations
+// LabelledItem : Statement
+fn Scope::lex_decls_labelled_item_0_0 → List<Scope::Item> { [] }
+
+// ECMA-262 #sec-static-semantics-lexicallyscopeddeclarations
+// LabelledItem : FunctionDeclaration
+fn Scope::lex_decls_labelled_item_1_0(x: Names::FunctionDeclaration) → List<Scope::Item> { [Inner(Function(x))] }
+
+// ECMA-262 #sec-static-semantics-lexicallyscopeddeclarations
+// FunctionStatementList : [empty]
+fn Scope::lex_decls_function_statement_list_0_0 → List<Scope::Item> { [] }
+
+// ECMA-262 #sec-static-semantics-lexicallyscopeddeclarations
+// FunctionStatementList : StatementList
+fn Scope::lex_decls_function_statement_list_0_1(x: Scope::Levels) → List<Scope::Item> {
+    x.top.lexical.declarations
+}
+
+// ECMA-262 #sec-static-semantics-lexicallyscopeddeclarations
+// ConciseBody : ExpressionBody
+fn Scope::lex_decls_concise_body_0_0 → List<Scope::Item> { [] }
+
+// ECMA-262 #sec-static-semantics-lexicallyscopeddeclarations
+// ClassStaticBlockStatementList : [empty]
+fn Scope::lex_decls_class_static_block_statement_list_0_0 → List<Scope::Item> { [] }
+
+// ECMA-262 #sec-static-semantics-lexicallyscopeddeclarations
+// ClassStaticBlockStatementList : StatementList
+fn Scope::lex_decls_class_static_block_statement_list_0_1(x: Scope::Levels) → List<Scope::Item> {
+    x.top.lexical.declarations
+}
+
+// ECMA-262 #sec-static-semantics-lexicallyscopeddeclarations
+// AsyncConciseBody : ExpressionBody
+fn Scope::lex_decls_async_concise_body_0_0 → List<Scope::Item> { [] }
+
+// ECMA-262 #sec-static-semantics-lexicallyscopeddeclarations
+// Script : [empty]
+fn Scope::lex_decls_script_0_0 → List<Scope::Item> { [] }
+
+// ECMA-262 #sec-static-semantics-lexicallyscopeddeclarations
+// ScriptBody : StatementList
+fn Scope::lex_decls_script_body_0_0(x: Scope::Levels) → List<Scope::Item> { x.top.lexical.declarations }
+
+// ECMA-262 #sec-static-semantics-lexicallyscopeddeclarations
+// Module : [empty]
+fn Scope::lex_decls_module_0_0 → List<Scope::Item> { [] }
+
+// ECMA-262 #sec-static-semantics-lexicallyscopeddeclarations
+// ModuleItemList : ModuleItemList ModuleItem
+fn Scope::lex_decls_module_item_list_1_0(x: Scope::Both, y: Scope::Both) → List<Scope::Item> {
+    x.lexical.declarations ++ y.lexical.declarations
+}
+
+// ECMA-262 #sec-static-semantics-lexicallyscopeddeclarations
+// ModuleItem : ImportDeclaration
+fn Scope::lex_decls_module_item_0_0 → List<Scope::Item> { [] }
+
+// ECMA-262 #sec-static-semantics-lexicallyscopeddeclarations
+// ExportDeclaration : `export` ExportFromClause FromClause WithClause? `;` / `export` NamedExports `;` / `export` VariableStatement
+fn Scope::lex_decls_export_declaration_0_0 → List<Scope::Item> { [] }
+
+// ECMA-262 #sec-static-semantics-lexicallyscopeddeclarations
+// ExportDeclaration : `export` Declaration
+fn Scope::lex_decls_export_declaration_3_0(x: Names::Declaration) → List<Scope::Item> {
+    [Inner(Part::declaration(x))]
+}
+
+// ECMA-262 #sec-static-semantics-lexicallyscopeddeclarations
+// ExportDeclaration : `export` `default` HoistableDeclaration
+fn Scope::lex_decls_export_declaration_4_0(x: Names::HoistableDeclaration) → List<Scope::Item> {
+    [Inner(Part::hoistable(x))]
+}
+
+// ECMA-262 #sec-static-semantics-lexicallyscopeddeclarations
+// ExportDeclaration : `export` `default` ClassDeclaration
+fn Scope::lex_decls_export_declaration_5_0(x: Names::ClassDeclaration) → List<Scope::Item> { [Inner(Class(x))] }
+
+// ECMA-262 #sec-static-semantics-lexicallyscopeddeclarations
+// ExportDeclaration : `export` `default` AssignmentExpression `;`
+fn Scope::lex_decls_export_declaration_6_0 → List<Scope::Item> { [DefaultExport] }
+
+// ECMA-262 #sec-static-semantics-vardeclarednames
+// Statement : EmptyStatement / ExpressionStatement / ContinueStatement / BreakStatement / ReturnStatement / ThrowStatement / DebuggerStatement
+fn Scope::var_names_statement_2_0 → List<JSString> { [] }
+
+// ECMA-262 #sec-static-semantics-vardeclarednames
+// Block : `{` `}`
+fn Scope::var_names_block_0_0 → List<JSString> { [] }
+
+// ECMA-262 #sec-static-semantics-vardeclarednames
+// StatementList : StatementList StatementListItem
+fn Scope::var_names_statement_list_1_0(x: Scope::Levels, y: Scope::Levels) → List<JSString> {
+    x.ordinary.variable.names ++ y.ordinary.variable.names
+}
+
+// ECMA-262 #sec-static-semantics-vardeclarednames
+// StatementListItem : Declaration
+fn Scope::var_names_statement_list_item_1_0 → List<JSString> { [] }
+
+// ECMA-262 #sec-static-semantics-vardeclarednames
+// IfStatement : `if` `(` Expression `)` Statement `else` Statement
+fn Scope::var_names_if_statement_0_0(x: Scope::Selection, y: Scope::Selection) → List<JSString> {
+    x.variable().names ++ y.variable().names
+}
+
+// ECMA-262 #sec-static-semantics-vardeclarednames
+// IfStatement : `if` `(` Expression `)` Statement
+fn Scope::var_names_if_statement_1_0(x: Scope::Selection) → List<JSString> { x.variable().names }
+
+// ECMA-262 #sec-static-semantics-vardeclarednames
+// DoWhileStatement : `do` Statement `while` `(` Expression `)` `;`
+fn Scope::var_names_do_while_statement_0_0(x: Scope::Selection) → List<JSString> { x.variable().names }
+
+// ECMA-262 #sec-static-semantics-vardeclarednames
+// WhileStatement : `while` `(` Expression `)` Statement
+fn Scope::var_names_while_statement_0_0(x: Scope::Selection) → List<JSString> { x.variable().names }
+
+// ECMA-262 #sec-static-semantics-vardeclarednames
+// ForStatement : `for` `(` Expression? `;` Expression? `;` Expression? `)` Statement
+fn Scope::var_names_for_statement_0_0(x: Scope::Selection) → List<JSString> { x.variable().names }
+
+// ECMA-262 #sec-static-semantics-vardeclarednames
+// ForStatement : `for` `(` `var` VariableDeclarationList `;` Expression? `;` Expression? `)` Statement
+fn Scope::var_names_for_statement_1_0(x: Names::VariableDeclarationList, y: Scope::Selection) → List<JSString> {
+    Names::variables(x) ++ y.variable().names
+}
+
+// ECMA-262 #sec-static-semantics-vardeclarednames
+// ForStatement : `for` `(` LexicalDeclaration Expression? `;` Expression? `)` Statement
+fn Scope::var_names_for_statement_2_0(y: Scope::Selection) → List<JSString> { y.variable().names }
+
+// ECMA-262 #sec-static-semantics-vardeclarednames
+// ForInOfStatement : `for` `(` LeftHandSideExpression `in` Expression `)` Statement / `for` `(` ForDeclaration `in` Expression `)` Statement / `for` `(` LeftHandSideExpression `of` AssignmentExpression `)` Statement / `for` `(` ForDeclaration `of` AssignmentExpression `)` Statement / `for` `await` `(` LeftHandSideExpression `of` AssignmentExpression `)` Statement / `for` `await` `(` ForDeclaration `of` AssignmentExpression `)` Statement
+fn Scope::var_names_for_in_of_statement_0_0(y: Scope::Selection) → List<JSString> { y.variable().names }
+
+// ECMA-262 #sec-static-semantics-vardeclarednames
+// ForInOfStatement : `for` `(` `var` ForBinding `in` Expression `)` Statement / `for` `(` `var` ForBinding `of` AssignmentExpression `)` Statement / `for` `await` `(` `var` ForBinding `of` AssignmentExpression `)` Statement
+fn Scope::var_names_for_in_of_statement_1_0(x: Names::ForBinding, y: Scope::Selection) → List<JSString> {
+    Names::for_binding(x) ++ y.variable().names
+}
+
+// ECMA-262 #sec-static-semantics-vardeclarednames
+// WithStatement : `with` `(` Expression `)` Statement
+fn Scope::var_names_with_statement_0_0(x: Scope::Selection) → List<JSString> { x.variable().names }
+
+// ECMA-262 #sec-static-semantics-vardeclarednames
+// SwitchStatement : `switch` `(` Expression `)` CaseBlock
+fn Scope::var_names_switch_statement_0_0(x: Scope::Both) → List<JSString> { x.variable.names }
+
+// ECMA-262 #sec-static-semantics-vardeclarednames
+// CaseBlock : `{` `}`
+fn Scope::var_names_case_block_0_0 → List<JSString> { [] }
+
+// ECMA-262 #sec-static-semantics-vardeclarednames
+// CaseBlock : `{` CaseClauses? DefaultClause CaseClauses? `}`
+fn Scope::var_names_case_block_1_0(x: Option<Scope::Both>, y: Scope::Both, z: Option<Scope::Both>) → List<JSString> {
+    (match x {
+        Some(inside) => inside.variable.names,
+        _ => [],
+    }) ++ y.variable.names ++ (match z {
+        Some(inside) => inside.variable.names,
+        _ => [],
+    })
+}
+
+// ECMA-262 #sec-static-semantics-vardeclarednames
+// CaseClauses : CaseClauses CaseClause
+fn Scope::var_names_case_clauses_1_0(x: Scope::Both, y: Scope::Both) → List<JSString> {
+    x.variable.names ++ y.variable.names
+}
+
+// ECMA-262 #sec-static-semantics-vardeclarednames
+// CaseClause : `case` Expression `:` StatementList?
+fn Scope::var_names_case_clause_0_0(x: Option<Scope::Levels>) → List<JSString> {
+    match x {
+        Some(inside) => inside.ordinary.variable.names,
+        _ => [],
+    }
+}
+
+// ECMA-262 #sec-static-semantics-vardeclarednames
+// DefaultClause : `default` `:` StatementList?
+fn Scope::var_names_default_clause_0_0(x: Option<Scope::Levels>) → List<JSString> {
+    match x {
+        Some(inside) => inside.ordinary.variable.names,
+        _ => [],
+    }
+}
+
+// ECMA-262 #sec-static-semantics-vardeclarednames
+// LabelledStatement : LabelIdentifier `:` LabelledItem
+fn Scope::var_names_labelled_statement_0_0(x: Scope::Label) → List<JSString> { x.ordinary.variable.names }
+
+// ECMA-262 #sec-static-semantics-vardeclarednames
+// LabelledItem : FunctionDeclaration
+fn Scope::var_names_labelled_item_1_0 → List<JSString> { [] }
+
+// ECMA-262 #sec-static-semantics-vardeclarednames
+// TryStatement : `try` Block Catch
+fn Scope::var_names_try_statement_0_0(x: Scope::BlockInfo, y: Scope::Entries) → List<JSString> {
+    x.variable.names ++ y.names
+}
+
+// ECMA-262 #sec-static-semantics-vardeclarednames
+// TryStatement : `try` Block Finally
+fn Scope::var_names_try_statement_1_0(x: Scope::BlockInfo, y: Scope::Entries) → List<JSString> {
+    x.variable.names ++ y.names
+}
+
+// ECMA-262 #sec-static-semantics-vardeclarednames
+// TryStatement : `try` Block Catch Finally
+fn Scope::var_names_try_statement_2_0(x: Scope::BlockInfo, y: Scope::Entries, z: Scope::Entries) → List<JSString> {
+    x.variable.names ++ y.names ++ z.names
+}
+
+// ECMA-262 #sec-static-semantics-vardeclarednames
+// Catch : `catch` `(` CatchParameter `)` Block
+fn Scope::var_names_catch_0_0(y: Scope::BlockInfo) → List<JSString> { y.variable.names }
+
+// ECMA-262 #sec-static-semantics-vardeclarednames
+// FunctionStatementList : [empty]
+fn Scope::var_names_function_statement_list_0_0 → List<JSString> { [] }
+
+// ECMA-262 #sec-static-semantics-vardeclarednames
+// FunctionStatementList : StatementList
+fn Scope::var_names_function_statement_list_0_1(x: Scope::Levels) → List<JSString> { x.top.variable.names }
+
+// ECMA-262 #sec-static-semantics-vardeclarednames
+// ConciseBody : ExpressionBody
+fn Scope::var_names_concise_body_0_0 → List<JSString> { [] }
+
+// ECMA-262 #sec-static-semantics-vardeclarednames
+// ClassStaticBlockStatementList : [empty]
+fn Scope::var_names_class_static_block_statement_list_0_0 → List<JSString> { [] }
+
+// ECMA-262 #sec-static-semantics-vardeclarednames
+// ClassStaticBlockStatementList : StatementList
+fn Scope::var_names_class_static_block_statement_list_0_1(x: Scope::Levels) → List<JSString> {
+    x.top.variable.names
+}
+
+// ECMA-262 #sec-static-semantics-vardeclarednames
+// AsyncConciseBody : ExpressionBody
+fn Scope::var_names_async_concise_body_0_0 → List<JSString> { [] }
+
+// ECMA-262 #sec-static-semantics-vardeclarednames
+// Script : [empty]
+fn Scope::var_names_script_0_0 → List<JSString> { [] }
+
+// ECMA-262 #sec-static-semantics-vardeclarednames
+// ScriptBody : StatementList
+fn Scope::var_names_script_body_0_0(x: Scope::Levels) → List<JSString> { x.top.variable.names }
+
+// ECMA-262 #sec-static-semantics-vardeclarednames
+// ModuleItemList : ModuleItemList ModuleItem
+fn Scope::var_names_module_item_list_1_0(x: Scope::Both, y: Scope::Both) → List<JSString> {
+    x.variable.names ++ y.variable.names
+}
+
+// ECMA-262 #sec-static-semantics-vardeclarednames
+// ModuleItem : ImportDeclaration
+fn Scope::var_names_module_item_0_0 → List<JSString> { [] }
+
+// ECMA-262 #sec-static-semantics-vardeclarednames
+// ModuleItem : ExportDeclaration
+fn Scope::var_names_module_item_1_0(x: Names::ExportDeclaration) → List<JSString> {
+    match x {
+        ExportVar(_) => Names::export_decl(x),
+        _ => [],
+    }
+}
+
+// ECMA-262 #sec-static-semantics-vardeclarednames
+// VariableStatement : `var` VariableDeclarationList `;`
+fn Scope::var_names_variable_statement_0_0(x: Names::VariableDeclarationList) → List<JSString> {
+    Names::variables(x)
+}
+
+// ECMA-262 #sec-static-semantics-varscopeddeclarations
+// Statement : EmptyStatement / ExpressionStatement / ContinueStatement / BreakStatement / ReturnStatement / ThrowStatement / DebuggerStatement
+fn Scope::var_decls_statement_2_0 → List<Scope::Item> { [] }
+
+// ECMA-262 #sec-static-semantics-varscopeddeclarations
+// Block : `{` `}`
+fn Scope::var_decls_block_0_0 → List<Scope::Item> { [] }
+
+// ECMA-262 #sec-static-semantics-varscopeddeclarations
+// StatementList : StatementList StatementListItem
+fn Scope::var_decls_statement_list_1_0(x: Scope::Levels, y: Scope::Levels) → List<Scope::Item> {
+    x.ordinary.variable.declarations ++ y.ordinary.variable.declarations
+}
+
+// ECMA-262 #sec-static-semantics-varscopeddeclarations
+// StatementListItem : Declaration
+fn Scope::var_decls_statement_list_item_1_0 → List<Scope::Item> { [] }
+
+// ECMA-262 #sec-static-semantics-varscopeddeclarations
+// IfStatement : `if` `(` Expression `)` Statement `else` Statement
+fn Scope::var_decls_if_statement_0_0(x: Scope::Selection, y: Scope::Selection) → List<Scope::Item> {
+    x.variable().declarations ++ y.variable().declarations
+}
+
+// ECMA-262 #sec-static-semantics-varscopeddeclarations
+// IfStatement : `if` `(` Expression `)` Statement
+fn Scope::var_decls_if_statement_1_0(x: Scope::Selection) → List<Scope::Item> { x.variable().declarations }
+
+// ECMA-262 #sec-static-semantics-varscopeddeclarations
+// DoWhileStatement : `do` Statement `while` `(` Expression `)` `;`
+fn Scope::var_decls_do_while_statement_0_0(x: Scope::Selection) → List<Scope::Item> { x.variable().declarations }
+
+// ECMA-262 #sec-static-semantics-varscopeddeclarations
+// WhileStatement : `while` `(` Expression `)` Statement
+fn Scope::var_decls_while_statement_0_0(x: Scope::Selection) → List<Scope::Item> { x.variable().declarations }
+
+// ECMA-262 #sec-static-semantics-varscopeddeclarations
+// ForStatement : `for` `(` Expression? `;` Expression? `;` Expression? `)` Statement
+fn Scope::var_decls_for_statement_0_0(x: Scope::Selection) → List<Scope::Item> { x.variable().declarations }
+
+// ECMA-262 #sec-static-semantics-varscopeddeclarations
+// ForStatement : `for` `(` `var` VariableDeclarationList `;` Expression? `;` Expression? `)` Statement
+fn Scope::var_decls_for_statement_1_0(x: List<Scope::Item>, y: Scope::Selection) → List<Scope::Item> {
+    x ++ y.variable().declarations
+}
+
+// ECMA-262 #sec-static-semantics-varscopeddeclarations
+// ForStatement : `for` `(` LexicalDeclaration Expression? `;` Expression? `)` Statement
+fn Scope::var_decls_for_statement_2_0(y: Scope::Selection) → List<Scope::Item> { y.variable().declarations }
+
+// ECMA-262 #sec-static-semantics-varscopeddeclarations
+// ForInOfStatement : `for` `(` LeftHandSideExpression `in` Expression `)` Statement / `for` `(` ForDeclaration `in` Expression `)` Statement / `for` `(` LeftHandSideExpression `of` AssignmentExpression `)` Statement / `for` `(` ForDeclaration `of` AssignmentExpression `)` Statement / `for` `await` `(` LeftHandSideExpression `of` AssignmentExpression `)` Statement / `for` `await` `(` ForDeclaration `of` AssignmentExpression `)` Statement
+fn Scope::var_decls_for_in_of_statement_0_0(y: Scope::Selection) → List<Scope::Item> { y.variable().declarations }
+
+// ECMA-262 #sec-static-semantics-varscopeddeclarations
+// ForInOfStatement : `for` `(` `var` ForBinding `in` Expression `)` Statement / `for` `(` `var` ForBinding `of` AssignmentExpression `)` Statement / `for` `await` `(` `var` ForBinding `of` AssignmentExpression `)` Statement
+fn Scope::var_decls_for_in_of_statement_1_0(x: Names::ForBinding, y: Scope::Selection) → List<Scope::Item> {
+    [Iteration(x)] ++ y.variable().declarations
+}
+
+// ECMA-262 #sec-static-semantics-varscopeddeclarations
+// WithStatement : `with` `(` Expression `)` Statement
+fn Scope::var_decls_with_statement_0_0(x: Scope::Selection) → List<Scope::Item> { x.variable().declarations }
+
+// ECMA-262 #sec-static-semantics-varscopeddeclarations
+// SwitchStatement : `switch` `(` Expression `)` CaseBlock
+fn Scope::var_decls_switch_statement_0_0(x: Scope::Both) → List<Scope::Item> { x.variable.declarations }
+
+// ECMA-262 #sec-static-semantics-varscopeddeclarations
+// CaseBlock : `{` `}`
+fn Scope::var_decls_case_block_0_0 → List<Scope::Item> { [] }
+
+// ECMA-262 #sec-static-semantics-varscopeddeclarations
+// CaseBlock : `{` CaseClauses? DefaultClause CaseClauses? `}`
+fn Scope::var_decls_case_block_1_0(x: Option<Scope::Both>, y: Scope::Both, z: Option<Scope::Both>) → List<Scope::Item> {
+    (match x {
+        Some(inside) => inside.variable.declarations,
+        _ => [],
+    }) ++ y.variable.declarations ++ (match z {
+        Some(inside) => inside.variable.declarations,
+        _ => [],
+    })
+}
+
+// ECMA-262 #sec-static-semantics-varscopeddeclarations
+// CaseClauses : CaseClauses CaseClause
+fn Scope::var_decls_case_clauses_1_0(x: Scope::Both, y: Scope::Both) → List<Scope::Item> {
+    x.variable.declarations ++ y.variable.declarations
+}
+
+// ECMA-262 #sec-static-semantics-varscopeddeclarations
+// CaseClause : `case` Expression `:` StatementList?
+fn Scope::var_decls_case_clause_0_0(x: Option<Scope::Levels>) → List<Scope::Item> {
+    match x {
+        Some(inside) => inside.ordinary.variable.declarations,
+        _ => [],
+    }
+}
+
+// ECMA-262 #sec-static-semantics-varscopeddeclarations
+// DefaultClause : `default` `:` StatementList?
+fn Scope::var_decls_default_clause_0_0(x: Option<Scope::Levels>) → List<Scope::Item> {
+    match x {
+        Some(inside) => inside.ordinary.variable.declarations,
+        _ => [],
+    }
+}
+
+// ECMA-262 #sec-static-semantics-varscopeddeclarations
+// LabelledStatement : LabelIdentifier `:` LabelledItem
+fn Scope::var_decls_labelled_statement_0_0(x: Scope::Label) → List<Scope::Item> {
+    x.ordinary.variable.declarations
+}
+
+// ECMA-262 #sec-static-semantics-varscopeddeclarations
+// LabelledItem : FunctionDeclaration
+fn Scope::var_decls_labelled_item_1_0 → List<Scope::Item> { [] }
+
+// ECMA-262 #sec-static-semantics-varscopeddeclarations
+// TryStatement : `try` Block Catch
+fn Scope::var_decls_try_statement_0_0(x: Scope::BlockInfo, y: Scope::Entries) → List<Scope::Item> {
+    x.variable.declarations ++ y.declarations
+}
+
+// ECMA-262 #sec-static-semantics-varscopeddeclarations
+// TryStatement : `try` Block Finally
+fn Scope::var_decls_try_statement_1_0(x: Scope::BlockInfo, y: Scope::Entries) → List<Scope::Item> {
+    x.variable.declarations ++ y.declarations
+}
+
+// ECMA-262 #sec-static-semantics-varscopeddeclarations
+// TryStatement : `try` Block Catch Finally
+fn Scope::var_decls_try_statement_2_0(x: Scope::BlockInfo, y: Scope::Entries, z: Scope::Entries) → List<Scope::Item> {
+    x.variable.declarations ++ y.declarations ++ z.declarations
+}
+
+// ECMA-262 #sec-static-semantics-varscopeddeclarations
+// Catch : `catch` `(` CatchParameter `)` Block
+fn Scope::var_decls_catch_0_0(y: Scope::BlockInfo) → List<Scope::Item> { y.variable.declarations }
+
+// ECMA-262 #sec-static-semantics-varscopeddeclarations
+// FunctionStatementList : [empty]
+fn Scope::var_decls_function_statement_list_0_0 → List<Scope::Item> { [] }
+
+// ECMA-262 #sec-static-semantics-varscopeddeclarations
+// FunctionStatementList : StatementList
+fn Scope::var_decls_function_statement_list_0_1(x: Scope::Levels) → List<Scope::Item> {
+    x.top.variable.declarations
+}
+
+// ECMA-262 #sec-static-semantics-varscopeddeclarations
+// ConciseBody : ExpressionBody
+fn Scope::var_decls_concise_body_0_0 → List<Scope::Item> { [] }
+
+// ECMA-262 #sec-static-semantics-varscopeddeclarations
+// ClassStaticBlockStatementList : [empty]
+fn Scope::var_decls_class_static_block_statement_list_0_0 → List<Scope::Item> { [] }
+
+// ECMA-262 #sec-static-semantics-varscopeddeclarations
+// ClassStaticBlockStatementList : StatementList
+fn Scope::var_decls_class_static_block_statement_list_0_1(x: Scope::Levels) → List<Scope::Item> {
+    x.top.variable.declarations
+}
+
+// ECMA-262 #sec-static-semantics-varscopeddeclarations
+// AsyncConciseBody : ExpressionBody
+fn Scope::var_decls_async_concise_body_0_0 → List<Scope::Item> { [] }
+
+// ECMA-262 #sec-static-semantics-varscopeddeclarations
+// Script : [empty]
+fn Scope::var_decls_script_0_0 → List<Scope::Item> { [] }
+
+// ECMA-262 #sec-static-semantics-varscopeddeclarations
+// ScriptBody : StatementList
+fn Scope::var_decls_script_body_0_0(x: Scope::Levels) → List<Scope::Item> { x.top.variable.declarations }
+
+// ECMA-262 #sec-static-semantics-varscopeddeclarations
+// Module : [empty]
+fn Scope::var_decls_module_0_0 → List<Scope::Item> { [] }
+
+// ECMA-262 #sec-static-semantics-varscopeddeclarations
+// ModuleItemList : ModuleItemList ModuleItem
+fn Scope::var_decls_module_item_list_1_0(x: Scope::Both, y: Scope::Both) → List<Scope::Item> {
+    x.variable.declarations ++ y.variable.declarations
+}
+
+// ECMA-262 #sec-static-semantics-varscopeddeclarations
+// ModuleItem : ImportDeclaration
+fn Scope::var_decls_module_item_0_0 → List<Scope::Item> { [] }
+
+// ECMA-262 #sec-static-semantics-varscopeddeclarations
+// ModuleItem : ExportDeclaration
+fn Scope::var_decls_module_item_1_0(
+    x: Names::ExportDeclaration,
+    query: Names::VariableStatement → Scope::Entries,
+) → List<Scope::Item> {
+    match x {
+        ExportVar(inside) => query(inside).declarations,
+        _ => [],
+    }
+}
+
+// ECMA-262 #sec-static-semantics-varscopeddeclarations
+// VariableDeclarationList : VariableDeclaration
+fn Scope::var_decls_variable_declaration_list_0_0(x: Names::VariableDeclaration) → List<Scope::Item> {
+    [Variable(x)]
+}
+
+// ECMA-262 #sec-static-semantics-varscopeddeclarations
+// VariableDeclarationList : VariableDeclarationList `,` VariableDeclaration
+fn Scope::var_decls_variable_declaration_list_1_0(
+    x: List<Scope::Item>,
+    y: Names::VariableDeclaration,
+) → List<Scope::Item> {
+    x ++ [Variable(y)]
+}
+
+// ECMA-262 #sec-static-semantics-toplevellexicallydeclarednames
+// StatementList : StatementList StatementListItem
+fn Scope::top_lex_names_statement_list_1_0(x: Scope::Levels, y: Scope::Levels) → List<JSString> {
+    x.top.lexical.names ++ y.top.lexical.names
+}
+
+// ECMA-262 #sec-static-semantics-toplevellexicallydeclarednames
+// StatementListItem : Statement
+fn Scope::top_lex_names_statement_list_item_0_0 → List<JSString> { [] }
+
+// ECMA-262 #sec-static-semantics-toplevellexicallydeclarednames
+// StatementListItem : Declaration
+fn Scope::top_lex_names_statement_list_item_1_0(x: Names::Declaration) → List<JSString> {
+    match x {
+        DeclareHoistable(_) => [],
+        _ => Names::declaration(x),
+    }
+}
+
+// ECMA-262 #sec-static-semantics-toplevellexicallyscopeddeclarations
+// StatementList : StatementList StatementListItem
+fn Scope::top_lex_decls_statement_list_1_0(x: Scope::Levels, y: Scope::Levels) → List<Scope::Item> {
+    x.top.lexical.declarations ++ y.top.lexical.declarations
+}
+
+// ECMA-262 #sec-static-semantics-toplevellexicallyscopeddeclarations
+// StatementListItem : Statement
+fn Scope::top_lex_decls_statement_list_item_0_0 → List<Scope::Item> { [] }
+
+// ECMA-262 #sec-static-semantics-toplevellexicallyscopeddeclarations
+// StatementListItem : Declaration
+fn Scope::top_lex_decls_statement_list_item_1_0(x: Names::Declaration) → List<Scope::Item> {
+    match x {
+        DeclareHoistable(_) => [],
+        _ => [Whole(x)],
+    }
+}
+
+// ECMA-262 #sec-static-semantics-toplevelvardeclarednames
+// StatementList : StatementList StatementListItem
+fn Scope::top_var_names_statement_list_1_0(x: Scope::Levels, y: Scope::Levels) → List<JSString> {
+    x.top.variable.names ++ y.top.variable.names
+}
+
+// ECMA-262 #sec-static-semantics-toplevelvardeclarednames
+// StatementListItem : Statement
+fn Scope::top_var_names_statement_list_item_0_0(x: Scope::Selection) → List<JSString> {
+    match x {
+        Labelled(inside) => inside.top.names,
+        _ => x.variable().names,
+    }
+}
+
+// ECMA-262 #sec-static-semantics-toplevelvardeclarednames
+// StatementListItem : Declaration
+fn Scope::top_var_names_statement_list_item_1_0(x: Names::Declaration) → List<JSString> {
+    match x {
+        DeclareHoistable(inside) => Names::hoistable(inside),
+        _ => [],
+    }
+}
+
+// ECMA-262 #sec-static-semantics-toplevelvardeclarednames
+// LabelledStatement : LabelIdentifier `:` LabelledItem
+fn Scope::top_var_names_labelled_statement_0_0(x: Scope::Label) → List<JSString> { x.top.names }
+
+// ECMA-262 #sec-static-semantics-toplevelvardeclarednames
+// LabelledItem : Statement
+fn Scope::top_var_names_labelled_item_0_0(x: Scope::Selection) → List<JSString> {
+    match x {
+        Labelled(inside) => inside.top.names,
+        _ => x.variable().names,
+    }
+}
+
+// ECMA-262 #sec-static-semantics-toplevelvardeclarednames
+// LabelledItem : FunctionDeclaration
+fn Scope::top_var_names_labelled_item_1_0(x: Names::FunctionDeclaration) → List<JSString> {
+    Names::function_decl(x)
+}
+
+// ECMA-262 #sec-static-semantics-toplevelvarscopeddeclarations
+// StatementList : StatementList StatementListItem
+fn Scope::top_var_decls_statement_list_1_0(x: Scope::Levels, y: Scope::Levels) → List<Scope::Item> {
+    x.top.variable.declarations ++ y.top.variable.declarations
+}
+
+// ECMA-262 #sec-static-semantics-toplevelvarscopeddeclarations
+// StatementListItem : Statement
+fn Scope::top_var_decls_statement_list_item_0_0(x: Scope::Selection) → List<Scope::Item> {
+    match x {
+        Labelled(inside) => inside.top.declarations,
+        _ => x.variable().declarations,
+    }
+}
+
+// ECMA-262 #sec-static-semantics-toplevelvarscopeddeclarations
+// StatementListItem : Declaration
+fn Scope::top_var_decls_statement_list_item_1_0(x: Names::Declaration) → List<Scope::Item> {
+    match x {
+        DeclareHoistable(inside) => [Inner(Part::hoistable(inside))],
+        _ => [],
+    }
+}
+
+// ECMA-262 #sec-static-semantics-toplevelvarscopeddeclarations
+// LabelledStatement : LabelIdentifier `:` LabelledItem
+fn Scope::top_var_decls_labelled_statement_0_0(x: Scope::Label) → List<Scope::Item> { x.top.declarations }
+
+// ECMA-262 #sec-static-semantics-toplevelvarscopeddeclarations
+// LabelledItem : Statement
+fn Scope::top_var_decls_labelled_item_0_0(x: Scope::Selection) → List<Scope::Item> {
+    match x {
+        Labelled(inside) => inside.top.declarations,
+        _ => x.variable().declarations,
+    }
+}
+
+// ECMA-262 #sec-static-semantics-toplevelvarscopeddeclarations
+// LabelledItem : FunctionDeclaration
+fn Scope::top_var_decls_labelled_item_1_0(x: Names::FunctionDeclaration) → List<Scope::Item> {
+    [Inner(Function(x))]
+}

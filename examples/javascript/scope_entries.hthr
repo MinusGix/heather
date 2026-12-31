@@ -1,0 +1,130 @@
+// Recover names in order from the declarations, including duplicates.
+import self::scopes;
+import self::part_laws;
+import self::bound_default;
+import std::data::list::flatten;
+
+namespace Scope {
+    fn Item::bound(d: Item) → List<JSString> {
+        match d {
+            Inner(p) => Part::bindings(p),
+            Whole(x) => Names::declaration(x),
+            Variable(v) => Names::variable(v),
+            Iteration(b) => Names::for_binding(b),
+            DefaultExport => [Names::marker],
+        }
+    }
+
+    fn Agrees(ds: List<Item>, ns: List<JSString>) → Sort { ds.flat_map(Item::bound) = ns }
+
+    fn Entries::exact(e: Entries) → Sort { Agrees(e.declarations, e.names) }
+
+    fn Both::exact(b: Both) → Sort { b.lexical.exact() ∧ b.variable.exact() }
+
+    fn Levels::exact(l: Levels) → Sort { l.ordinary.exact() ∧ l.top.exact() }
+
+    fn Label::exact(l: Label) → Sort { l.ordinary.exact() ∧ l.top.exact() }
+
+    fn Selection::exact(s: Selection) → Sort {
+        match s {
+            Ordinary(x) => x.exact(),
+            Labelled(x) => x.exact(),
+        }
+    }
+
+    fn BlockInfo::exact(b: BlockInfo) → Sort {
+        b.variable.exact() ∧ match b.declarations {
+            None => b.names = [],
+            Some(ds) => Agrees(ds, b.names),
+        }
+    }
+
+    theorem flatten_pair<A, B>(f: A → List<B>, xs, ys: List<A>):
+        (xs ++ ys).flat_map(f) = xs.flat_map(f) ++ ys.flat_map(f)
+    {
+        by rw(List::flat_map, map_append(xs, ys, f), List::flatten_append(xs.map(f), ys.map(f)))
+    }
+
+    theorem together(
+        { xs, ys: List<Item> }, { as_, bs: List<JSString> },
+        left: Agrees(xs, as_),
+        right: Agrees(ys, bs),
+    ): Agrees(xs ++ ys, as_ ++ bs) {
+        flatten_pair(Item::bound, xs, ys).trans(cong_append_l(ys.flat_map(Item::bound), left)).trans(cong_append_r(as_, right))
+    }
+
+    theorem one(d: Item): Agrees([d], d.bound()) { append_nil(d.bound()) }
+
+    theorem part(d: Names::Declaration): Agrees([Inner(Part::declaration(d))], Names::declaration(d)) {
+        one(Inner(Part::declaration(d))).trans(Part::preserves(d).left)
+    }
+
+    theorem hoist(h: Names::HoistableDeclaration): Agrees([Inner(Part::hoistable(h))], Names::hoistable(h)) {
+        one(Inner(Part::hoistable(h))).trans(Part::hoisted(h).left)
+    }
+
+    theorem variables_exact(xs: Names::VariableDeclarationList): Agrees(variables(xs), Names::variables(xs)) {
+        match xs {
+            OneVariable(d) => one(Variable(d)),
+            AddVariable(_, d) with (ih) => together(ih, one(Variable(d))),
+        }
+    }
+
+    theorem statement_exact(s: Names::VariableStatement): variable_statement(s).exact() {
+        match s {
+            VarStatement(xs) => variables_exact(xs),
+        }
+    }
+
+    theorem Selection::ordinary(s: Selection, h: s.exact()): s.variable().exact() {
+        match s {
+            Ordinary(_) => h,
+            Labelled(_) => h.left.right,
+        }
+    }
+
+    theorem Selection::lexical(s: Selection, h: s.exact()):
+        Agrees(lex_decls_statement_list_item_0_0(s), lex_names_statement_list_item_0_0(s))
+    {
+        match s {
+            Ordinary(_) => Refl(),
+            Labelled(_) => h.left.left,
+        }
+    }
+
+    theorem Selection::top(s: Selection, h: s.exact()):
+        Agrees(top_var_decls_statement_list_item_0_0(s), top_var_names_statement_list_item_0_0(s))
+    {
+        match s {
+            Ordinary(_) => h,
+            Labelled(_) => h.right,
+        }
+    }
+
+    theorem Selection::nested(s: Selection, h: s.exact()):
+        Agrees(top_var_decls_labelled_item_0_0(s), top_var_names_labelled_item_0_0(s))
+    {
+        match s {
+            Ordinary(_) => h,
+            Labelled(_) => h.right,
+        }
+    }
+
+    theorem decl_lexical(d: Names::Declaration):
+        Agrees(top_lex_decls_statement_list_item_1_0(d), top_lex_names_statement_list_item_1_0(d))
+    {
+        match d {
+            DeclareHoistable(_) => Refl(),
+            _ => one(Whole(d)),
+        }
+    }
+
+    theorem decl_var(d: Names::Declaration):
+        Agrees(top_var_decls_statement_list_item_1_0(d), top_var_names_statement_list_item_1_0(d))
+    {
+        match d {
+            DeclareHoistable(h) => hoist(h),
+            _ => Refl(),
+        }
+    }
+}

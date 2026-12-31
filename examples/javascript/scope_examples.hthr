@@ -1,0 +1,73 @@
+// Example projected trees, with arbitrary decoded names and parameter
+// lists. Syntax and early errors are separate from these queries.
+import self::scope_laws;
+import self::scope_extras;
+
+namespace Scope::Example {
+    // var x; function x() {}
+    fn pair(x: JSString, ps: Names::FormalParameters) → Tree(StatementList) {
+        let v := Tree::AsVariable(VarStatement(OneVariable(VarName(Id(x)))));
+        let f := Tree::Decl(DeclareHoistable(HoistFunction(NamedFunction(Id(x), ps))));
+        Add(One(Stmt(v)), f)
+    }
+
+    theorem block_and_script(x: JSString, ps: Names::FormalParameters):
+        fold(NonemptyBlock(pair(x, ps))).names = [x]
+            ∧ fold(NonemptyBlock(pair(x, ps))).variable.names = [x]
+            ∧ fold(ScriptOf(ScriptList(pair(x, ps)))).lexical.names = []
+            ∧ fold(ScriptOf(ScriptList(pair(x, ps)))).variable.names = [x, x]
+    {
+        ⟨Refl(), Refl(), Refl(), Refl()⟩
+    }
+
+    // import i from "m"; export default function f() {}
+    fn example(i, f: JSString, ps: Names::FormalParameters) → Tree(ModuleBody) {
+        let imp := Tree::Import(ImportFrom(DefaultOnly(ImportDefault(ImportName(Id(i))))));
+        let exp := Tree::Export(DefaultHoistable(HoistFunction(NamedFunction(Id(f), ps))));
+        ModuleList(AddModuleItem(OneModuleItem(imp), exp))
+    }
+
+    theorem named(i, f: JSString, ps: Names::FormalParameters, fresh: f ≠ Names::marker):
+        fold(example(i, f, ps)).lexical.names = [i, f, Names::marker]
+            ∧ fold(example(i, f, ps)).lexical.declarations.flat_map(Item::bound) = [f]
+            ∧ origins(example(i, f, ps)).flat_map(Origin::extra) = [i, Names::marker]
+    {
+        have names := Names::exported_function(HoistFunction(NamedFunction(Id(f), ps)));
+        have two := names.right.right.right(fresh);
+        have extra: synthetic(f) = [Names::marker] := {
+            rw(synthetic);
+            match JSString.eq_dec(f, Names::marker) {
+                Inl(eq) => false_elim(fresh(eq)),
+                Inr(_) => Refl(),
+            }
+        };
+        ⟨cong_cons(Refl(), two), Refl(), cong_cons(Refl(), cong_append_l([], extra))⟩
+    }
+
+    theorem missing(i, f: JSString, ps: Names::FormalParameters): ¬Entries::exact(fold(example(i, f, ps)).lexical) {
+        λ h => {
+            have eq := recover(example(i, f, ps)).mp(h);
+            have nonempty: [i, ..synthetic(f) ++ []] = [] := eq;
+            cons_ne_nil(nonempty)
+        }
+    }
+
+    // import "m"; export default class {}
+    fn anonymous → Tree(ModuleBody) {
+        ModuleList(AddModuleItem(OneModuleItem(Import(SideEffect)), Export(DefaultClass(UnnamedClass))))
+    }
+
+    theorem no_surplus: fold(anonymous).lexical.exact() {
+        recover(anonymous).mpr(?no);
+        ?no := {
+            have none: synthetic(Names::marker) = [] := {
+                rw(synthetic);
+                match JSString.eq_dec(Names::marker, Names::marker) {
+                    Inl(_) => Refl(),
+                    Inr(ne) => false_elim(ne(Refl())),
+                }
+            };
+            cong_append_l([], none)
+        };
+    }
+}

@@ -21,13 +21,14 @@ import identifier_characters
 import reserved_schema
 import lexical_schema
 import bound_draft
+import scope_grammar
 import strict_schema
 import asi_schema
 import early_schema
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "83d629d5a3fe63d595601951e11446dd39bd8618c059f23df18d7d2cc6851da8"
+SNAPSHOT_SHA256 = "a697bb60fa0c97e4ee66f5073da95646e862dc7f8390b87bcc63b075abe2535a"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -1313,6 +1314,9 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
     extended = {g for g in (bound_grammar, constant_grammar) if bound_draft.USING in productions.get(g.CLAUSE, {})}
     if extended:
         bound_draft.check(snapshot)
+        if productions.keys() & scope_grammar.METHOD.keys():
+            scope_grammar.source(snapshot, extended=True)
+            extended.add(scope_grammar)
     for family in syntax_families.FAMILIES:
         grammar = family.grammar
         if grammar is not parameter_grammar and grammar not in extended and productions.keys() & grammar.METHOD.keys():
@@ -1375,7 +1379,13 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
         # Consume every grammar and algorithm in the clause. Reject added
         # alternatives, including those without a grammar or algorithm.
         blocks = list(re.finditer(r"<emu-(grammar|alg)>(.*?)</emu-\1>", text, re.DOTALL))
-        if len(blocks) != len(re.findall(r"<emu-(?:grammar|alg)\b", text)):
+        # A production test inside an algorithm is not a new rule.
+        # Count just the two forms the scope reader can consume.
+        inline = 0
+        if clause in scope_grammar.METHOD:
+            inline = sum(body.count(tag) for kind, body in (b.groups() for b in blocks) if kind == "alg"
+                         for tag in scope_grammar.TESTS)
+        if len(blocks) + inline != len(re.findall(r"<emu-(?:grammar|alg)\b", text)):
             raise ValueError(f"{clause}: unsupported grammar or algorithm markup")
         conversion, nested = None, ()
         if clause == TO_BIGINT:

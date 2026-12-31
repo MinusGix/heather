@@ -103,6 +103,14 @@
     "sec-static-semantics-boundnames": 7361,
     "sec-static-semantics-declarationpart": 7612,
     "sec-static-semantics-isconstantdeclaration": 7642,
+    "sec-static-semantics-lexicallydeclarednames": 7700,
+    "sec-static-semantics-lexicallyscopeddeclarations": 7828,
+    "sec-static-semantics-vardeclarednames": 7963,
+    "sec-static-semantics-varscopeddeclarations": 8175,
+    "sec-static-semantics-toplevellexicallydeclarednames": 8396,
+    "sec-static-semantics-toplevellexicallyscopeddeclarations": 8421,
+    "sec-static-semantics-toplevelvardeclarednames": 8443,
+    "sec-static-semantics-toplevelvarscopeddeclarations": 8482,
     "sec-object-environment-records-hasbinding-n": 10576,
     "sec-object-environment-records-setmutablebinding-n-v-s": 10654,
     "sec-object-environment-records-getbindingvalue-n-s": 10678,
@@ -712,6 +720,220 @@
       21333,
       21334,
       21335
+    ]
+  },
+  "scope_grammar": {
+    "Statement": [
+      21310,
+      21311,
+      21312,
+      21313,
+      21314,
+      21315,
+      21316,
+      21317,
+      21318,
+      21319,
+      21320,
+      21321,
+      21322,
+      21323,
+      21324
+    ],
+    "BreakableStatement": [
+      21337,
+      21338,
+      21339
+    ],
+    "BlockStatement": [
+      21378,
+      21379
+    ],
+    "Block": [
+      21381,
+      21382
+    ],
+    "StatementList": [
+      21384,
+      21385,
+      21386
+    ],
+    "StatementListItem": [
+      21388,
+      21389,
+      21390
+    ],
+    "VariableStatement": [
+      21584,
+      21585
+    ],
+    "VariableDeclarationList": [
+      21587,
+      21588,
+      21589
+    ],
+    "IfStatement": [
+      21819,
+      21820,
+      21821
+    ],
+    "IterationStatement": [
+      21874,
+      21875,
+      21876,
+      21877,
+      21878
+    ],
+    "DoWhileStatement": [
+      21936,
+      21937
+    ],
+    "WhileStatement": [
+      21979,
+      21980
+    ],
+    "ForStatement": [
+      22022,
+      22023,
+      22024,
+      22025
+    ],
+    "ForInOfStatement": [
+      22159,
+      22160,
+      22161,
+      22162,
+      22163,
+      22164,
+      22165,
+      22166,
+      22167,
+      22168
+    ],
+    "WithStatement": [
+      22795,
+      22796
+    ],
+    "SwitchStatement": [
+      22841,
+      22842
+    ],
+    "CaseBlock": [
+      22844,
+      22845,
+      22846
+    ],
+    "CaseClauses": [
+      22848,
+      22849,
+      22850
+    ],
+    "CaseClause": [
+      22852,
+      22853
+    ],
+    "DefaultClause": [
+      22855,
+      22856
+    ],
+    "LabelledStatement": [
+      23005,
+      23006
+    ],
+    "LabelledItem": [
+      23008,
+      23009,
+      23010
+    ],
+    "TryStatement": [
+      23140,
+      23141,
+      23142,
+      23143
+    ],
+    "Catch": [
+      23145,
+      23146,
+      23147
+    ],
+    "Finally": [
+      23149,
+      23150
+    ],
+    "FunctionBody": [
+      23573,
+      23574
+    ],
+    "FunctionStatementList": [
+      23576,
+      23577
+    ],
+    "ConciseBody": [
+      23778,
+      23779,
+      23780
+    ],
+    "GeneratorBody": [
+      24117,
+      24118
+    ],
+    "AsyncGeneratorBody": [
+      24376,
+      24377
+    ],
+    "ClassStaticBlockBody": [
+      24575,
+      24576
+    ],
+    "ClassStaticBlockStatementList": [
+      24578,
+      24579
+    ],
+    "AsyncFunctionBody": [
+      25305,
+      25306
+    ],
+    "AsyncConciseBody": [
+      25484,
+      25485,
+      25486
+    ],
+    "Script": [
+      25998,
+      25999
+    ],
+    "ScriptBody": [
+      26001,
+      26002
+    ],
+    "Module": [
+      26278,
+      26279
+    ],
+    "ModuleBody": [
+      26281,
+      26282
+    ],
+    "ModuleItemList": [
+      26284,
+      26285,
+      26286
+    ],
+    "ModuleItem": [
+      26288,
+      26289,
+      26290,
+      26291
+    ],
+    "ExportDeclaration": [
+      29284,
+      29285,
+      29286,
+      29287,
+      29288,
+      29289,
+      29290,
+      29291
     ]
   },
   "identifier_grammar": {
@@ -1743,6 +1965,54 @@
       "kind": "syntax",
       "line": 7643,
       "header": "IsConstantDeclaration ( ): a Boolean"
+    },
+    "LexicallyDeclaredNames": {
+      "clause": "sec-static-semantics-lexicallydeclarednames",
+      "kind": "syntax",
+      "line": 7701,
+      "header": "LexicallyDeclaredNames ( ): a List of Strings"
+    },
+    "LexicallyScopedDeclarations": {
+      "clause": "sec-static-semantics-lexicallyscopeddeclarations",
+      "kind": "syntax",
+      "line": 7829,
+      "header": "LexicallyScopedDeclarations ( ): a List of Parse Nodes"
+    },
+    "VarDeclaredNames": {
+      "clause": "sec-static-semantics-vardeclarednames",
+      "kind": "syntax",
+      "line": 7964,
+      "header": "VarDeclaredNames ( ): a List of Strings"
+    },
+    "VarScopedDeclarations": {
+      "clause": "sec-static-semantics-varscopeddeclarations",
+      "kind": "syntax",
+      "line": 8176,
+      "header": "VarScopedDeclarations ( ): a List of Parse Nodes"
+    },
+    "TopLevelLexicallyDeclaredNames": {
+      "clause": "sec-static-semantics-toplevellexicallydeclarednames",
+      "kind": "syntax",
+      "line": 8397,
+      "header": "TopLevelLexicallyDeclaredNames ( ): a List of Strings"
+    },
+    "TopLevelLexicallyScopedDeclarations": {
+      "clause": "sec-static-semantics-toplevellexicallyscopeddeclarations",
+      "kind": "syntax",
+      "line": 8422,
+      "header": "TopLevelLexicallyScopedDeclarations ( ): a List of Parse Nodes"
+    },
+    "TopLevelVarDeclaredNames": {
+      "clause": "sec-static-semantics-toplevelvardeclarednames",
+      "kind": "syntax",
+      "line": 8444,
+      "header": "TopLevelVarDeclaredNames ( ): a List of Strings"
+    },
+    "TopLevelVarScopedDeclarations": {
+      "clause": "sec-static-semantics-toplevelvarscopeddeclarations",
+      "kind": "syntax",
+      "line": 8483,
+      "header": "TopLevelVarScopedDeclarations ( ): a List of Parse Nodes"
     },
     "IsAnonymousFunctionDefinition": {
       "clause": "sec-isanonymousfunctiondefinition",

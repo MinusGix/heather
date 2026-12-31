@@ -33,9 +33,7 @@ import array_tree
 import enumeration_tree
 import function_tree
 import syntax_families
-from syntax_trees import Evidence
-import identifier_grammar
-import identifier_tree
+from syntax_trees import Evidence, structured_part
 import digit_schema
 import reserved_schema
 import reserved_model
@@ -170,10 +168,8 @@ def compare(directory, roots, *, strict=False, replay=False):
         structured = []
         calls = scan(parsed["body"], sites=structured)
         invocations[rule.key].append(tuple(structured))
-        if rule.clause in identifier_grammar.METHOD:
-            compare_calls(identifier_tree.structured_part(rule, calls.prose), structured)
-        else:
-            compare_calls(rule, structured)
+        body = structured_part(rule, calls.prose) if rule.clause in syntax_families.BY_CLAUSE else rule
+        compare_calls(body, structured)
         audit(rule, calls, arities)
         sites.update(site.marker + site.name for site in calls.named)
         sites.update(calls.other)

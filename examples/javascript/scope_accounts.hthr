@@ -1,0 +1,183 @@
+// One induction over the projected grammar. The statement fold
+// carries both ordinary and top-level answers. The module clause
+// also explains the position of imports and default export names.
+import self::scope_origins;
+
+namespace Scope {
+    fn Accounts(k: Kind, xs: List<Origin>, answer: Result(k)) → Sort {
+        match k {
+            Statement => Selection::exact(answer),
+            BreakableStatement => Entries::exact(answer),
+            BlockStatement => Entries::exact(answer),
+            Block => BlockInfo::exact(answer),
+            StatementList => Levels::exact(answer),
+            StatementListItem => Levels::exact(answer),
+            IfStatement => Entries::exact(answer),
+            IterationStatement => Entries::exact(answer),
+            DoWhileStatement => Entries::exact(answer),
+            WhileStatement => Entries::exact(answer),
+            ForStatement => Entries::exact(answer),
+            ForInOfStatement => Entries::exact(answer),
+            WithStatement => Entries::exact(answer),
+            SwitchStatement => Entries::exact(answer),
+            CaseBlock => Both::exact(answer),
+            CaseClauses => Both::exact(answer),
+            CaseClause => Both::exact(answer),
+            DefaultClause => Both::exact(answer),
+            LabelledStatement => Label::exact(answer),
+            LabelledItem => Label::exact(answer),
+            TryStatement => Entries::exact(answer),
+            Catch => Entries::exact(answer),
+            Finally => Entries::exact(answer),
+            FunctionBody => Both::exact(answer),
+            FunctionStatementList => Both::exact(answer),
+            ConciseBody => Both::exact(answer),
+            GeneratorBody => Both::exact(answer),
+            AsyncGeneratorBody => Both::exact(answer),
+            ClassStaticBlockBody => Both::exact(answer),
+            ClassStaticBlockStatementList => Both::exact(answer),
+            AsyncFunctionBody => Both::exact(answer),
+            AsyncConciseBody => Both::exact(answer),
+            Script => Both::exact(answer),
+            ScriptBody => Both::exact(answer),
+            Module => at_module(xs, answer),
+            ModuleBody => in_module(xs, answer),
+            ModuleItemList => in_module(xs, answer),
+            ModuleItem => in_module(xs, answer),
+        }
+    }
+
+    priv theorem empty: Agrees([], []) { Refl() }
+
+    theorem accounts({ k: Kind }, tree: Tree(k)): Accounts(k, origins(tree), fold(tree)) {
+        match tree {
+            AsBlock(_) with (h) => h,
+            AsVariable(x) => statement_exact(x),
+            Empty => Refl(),
+            Expression => Refl(),
+            AsIf(_) with (h) => h,
+            AsBreakable(_) with (h) => h,
+            Continue => Refl(),
+            Break => Refl(),
+            Return => Refl(),
+            AsWith(_) with (h) => h,
+            AsLabel(_) with (h) => h,
+            Throw => Refl(),
+            AsTry(_) with (h) => h,
+            Debugger => Refl(),
+            Loop(_) with (h) => h,
+            Switch(_) with (h) => h,
+            Braces(_) with (h) => h.left,
+            EmptyBlock => ⟨Refl(), Refl()⟩,
+            NonemptyBlock(_) with (h) => ⟨h.left.right, h.left.left⟩,
+            One(_) with (h) => h,
+            Add(_, _) with (h, i) => ⟨
+                ⟨together(h.left.left, i.left.left), together(h.left.right, i.left.right)⟩,
+                ⟨together(h.right.left, i.right.left), together(h.right.right, i.right.right)⟩,
+            ⟩,
+            Stmt(s) with (h) => ⟨
+                ⟨Selection::lexical(fold(s), h), Selection::ordinary(fold(s), h)⟩,
+                ⟨Refl(), Selection::top(fold(s), h)⟩,
+            ⟩,
+            Decl(d) => ⟨⟨part(d), Refl()⟩, ⟨decl_lexical(d), decl_var(d)⟩⟩,
+            IfElse(s, t) with (h, i) =>
+                together(Selection::ordinary(fold(s), h), Selection::ordinary(fold(t), i)),
+            IfThen(s) with (h) => Selection::ordinary(fold(s), h),
+            DoLoop(_) with (h) => h,
+            WhileLoop(_) with (h) => h,
+            ForLoop(_) with (h) => h,
+            EachLoop(_) with (h) => h,
+            DoWhile(s) with (h) => Selection::ordinary(fold(s), h),
+            While(s) with (h) => Selection::ordinary(fold(s), h),
+            ForEmpty(s) with (h) => Selection::ordinary(fold(s), h),
+            ForUpdate(s) with (h) => Selection::ordinary(fold(s), h),
+            ForTest(s) with (h) => Selection::ordinary(fold(s), h),
+            ForTestUpdate(s) with (h) => Selection::ordinary(fold(s), h),
+            ForInit(s) with (h) => Selection::ordinary(fold(s), h),
+            ForInitUpdate(s) with (h) => Selection::ordinary(fold(s), h),
+            ForInitTest(s) with (h) => Selection::ordinary(fold(s), h),
+            ForInitTestUpdate(s) with (h) => Selection::ordinary(fold(s), h),
+            ForVar(xs, s) with (h) => together(variables_exact(xs), Selection::ordinary(fold(s), h)),
+            ForVarUpdate(xs, s) with (h) => together(variables_exact(xs), Selection::ordinary(fold(s), h)),
+            ForVarTest(xs, s) with (h) => together(variables_exact(xs), Selection::ordinary(fold(s), h)),
+            ForVarTestUpdate(xs, s) with (h) => together(variables_exact(xs), Selection::ordinary(fold(s), h)),
+            ForLex(_, s) with (h) => Selection::ordinary(fold(s), h),
+            ForLexUpdate(_, s) with (h) => Selection::ordinary(fold(s), h),
+            ForLexTest(_, s) with (h) => Selection::ordinary(fold(s), h),
+            ForLexTestUpdate(_, s) with (h) => Selection::ordinary(fold(s), h),
+            ForIn(s) with (h) => Selection::ordinary(fold(s), h),
+            VarIn(b, s) with (h) => together(one(Iteration(b)), Selection::ordinary(fold(s), h)),
+            LexIn(_, s) with (h) => Selection::ordinary(fold(s), h),
+            ForOf(s) with (h) => Selection::ordinary(fold(s), h),
+            VarOf(b, s) with (h) => together(one(Iteration(b)), Selection::ordinary(fold(s), h)),
+            LexOf(_, s) with (h) => Selection::ordinary(fold(s), h),
+            AwaitOf(s) with (h) => Selection::ordinary(fold(s), h),
+            AwaitVarOf(b, s) with (h) => together(one(Iteration(b)), Selection::ordinary(fold(s), h)),
+            AwaitLexOf(_, s) with (h) => Selection::ordinary(fold(s), h),
+            With(s) with (h) => Selection::ordinary(fold(s), h),
+            On(_) with (h) => h.right,
+            NoCases => ⟨Refl(), Refl()⟩,
+            Cases(_) with (h) => h,
+            OnlyDefault(_) with (h) => ⟨together(h.left, empty), together(h.right, empty)⟩,
+            DefaultFirst(_, _) with (h, i) => ⟨together(h.left, i.left), together(h.right, i.right)⟩,
+            DefaultLast(_, _) with (h, i) => ⟨
+                together(h.left, together(i.left, empty)), together(h.right, together(i.right, empty)),
+            ⟩,
+            DefaultBetween(_, _, _) with (h, i, j) => ⟨
+                together(h.left, together(i.left, j.left)), together(h.right, together(i.right, j.right)),
+            ⟩,
+            OneCase(_) with (h) => h,
+            AddCase(_, _) with (h, i) => ⟨together(h.left, i.left), together(h.right, i.right)⟩,
+            EmptyCase => ⟨Refl(), Refl()⟩,
+            Case(_) with (h) => h.left,
+            EmptyDefault => ⟨Refl(), Refl()⟩,
+            Default(_) with (h) => h.left,
+            LabelOf(_) with (h) => h,
+            Nested(s) with (h) => ⟨⟨Refl(), Selection::ordinary(fold(s), h)⟩, Selection::nested(fold(s), h)⟩,
+            LabelFunction(f) => ⟨⟨one(Inner(Function(f))), Refl()⟩, one(Inner(Function(f)))⟩,
+            TryCatch(_, _) with (h, i) => together(h.left, i),
+            TryFinally(_, _) with (h, i) => together(h.left, i),
+            TryBoth(_, _, _) with (h, i, j) => together(h.left, together(i, j)),
+            CatchWith(_, _) with (h) => h.left,
+            CatchAlone(_) with (h) => h.left,
+            Always(_) with (h) => h.left,
+            Function(_) with (h) => h,
+            EmptyBody => ⟨Refl(), Refl()⟩,
+            Body(_) with (h) => h.right,
+            ArrowExpression => ⟨Refl(), Refl()⟩,
+            ArrowBlock(_) with (h) => h,
+            Generator(_) with (h) => h,
+            AsyncGenerator(_) with (h) => h,
+            StaticBlock(_) with (h) => h,
+            EmptyStatic => ⟨Refl(), Refl()⟩,
+            Static(_) with (h) => h.right,
+            AsyncFunction(_) with (h) => h,
+            AsyncExpression => ⟨Refl(), Refl()⟩,
+            AsyncBlock(_) with (h) => h,
+            EmptyScript => ⟨Refl(), Refl()⟩,
+            ScriptOf(_) with (h) => h,
+            ScriptList(_) with (h) => h.right,
+            EmptyModule => ⟨⟨Refl(), Refl()⟩, Refl()⟩,
+            ModuleOf(_) with (h) => h,
+            ModuleList(_) with (h) => h,
+            OneModuleItem(_) with (h) => h,
+            AddModuleItem(_, _) with (h, i) => ⟨consecutive(h.left, i.left), together(h.right, i.right)⟩,
+            Import(x) => ⟨⟨Refl(), append_nil(Names::import_decl(x))⟩, Refl()⟩,
+            Export(e) => ⟨exported(e), exported_vars(e)⟩,
+            Local(x) with (h) => ⟨local(fold(x).ordinary.lexical, h.left.left), h.left.right⟩,
+        }
+    }
+
+    // Specializations for the main callers of these queries.
+    theorem statements(xs: Tree(StatementList)): Levels::exact(fold(xs)) { accounts(xs) }
+
+    theorem script(s: Tree(Script)): Both::exact(fold(s)) { accounts(s) }
+
+    theorem body(s: Tree(FunctionBody)): Both::exact(fold(s)) { accounts(s) }
+
+    theorem cases(s: Tree(CaseBlock)): Both::exact(fold(s)) { accounts(s) }
+
+    theorem module_body(m: Tree(ModuleBody)): in_module(origins(m), fold(m)) { accounts(m) }
+
+    theorem module_info(m: Tree(Module)): at_module(origins(m), fold(m)) { accounts(m) }
+}

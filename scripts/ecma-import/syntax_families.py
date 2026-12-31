@@ -13,6 +13,7 @@ import parameter_grammar
 import bound_grammar
 import constant_grammar
 import part_grammar
+import scope_grammar
 import identifier_grammar
 
 
@@ -49,6 +50,7 @@ FAMILIES = (
     Family("bindings", "Binding grammar", bound_grammar, "bound_inputs", ("StringValue",)),
     Family("constants", "Constant declarations", constant_grammar, "bound_names"),
     Family("parts", "Declaration parts", part_grammar, "part_inputs"),
+    Family("scopes", "Scope queries", scope_grammar, "scope_inputs", ("BoundNames", "DeclarationPart")),
     Family("identifiers", "Identifier grammar", identifier_grammar, "encoding", ("SV",)),
 )
 

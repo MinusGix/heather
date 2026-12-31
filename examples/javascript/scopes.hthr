@@ -1,0 +1,492 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::scope_rules;
+
+namespace Scope {
+    fn variables(tree: Names::VariableDeclarationList) → List<Item> {
+        match tree {
+            OneVariable(x) => var_decls_variable_declaration_list_0_0(x),
+            AddVariable(x, y) => var_decls_variable_declaration_list_1_0(variables(x), y),
+        }
+    }
+
+    fn variable_statement(tree: Names::VariableStatement) → Entries {
+        match tree {
+            VarStatement(x) => ⟨var_names_variable_statement_0_0(x), variables(x)⟩,
+        }
+    }
+
+    fn exports(tree: Names::ExportDeclaration) → List<Item> {
+        match tree {
+            ExportFrom => lex_decls_export_declaration_0_0,
+            ExportWith => lex_decls_export_declaration_0_0,
+            ExportNamed => lex_decls_export_declaration_0_0,
+            ExportVar(_) => lex_decls_export_declaration_0_0,
+            ExportDecl(x) => lex_decls_export_declaration_3_0(x),
+            DefaultHoistable(x) => lex_decls_export_declaration_4_0(x),
+            DefaultClass(x) => lex_decls_export_declaration_5_0(x),
+            DefaultExpression => lex_decls_export_declaration_6_0,
+        }
+    }
+
+    inductive Kind {
+        Statement,
+        BreakableStatement,
+        BlockStatement,
+        Block,
+        StatementList,
+        StatementListItem,
+        IfStatement,
+        IterationStatement,
+        DoWhileStatement,
+        WhileStatement,
+        ForStatement,
+        ForInOfStatement,
+        WithStatement,
+        SwitchStatement,
+        CaseBlock,
+        CaseClauses,
+        CaseClause,
+        DefaultClause,
+        LabelledStatement,
+        LabelledItem,
+        TryStatement,
+        Catch,
+        Finally,
+        FunctionBody,
+        FunctionStatementList,
+        ConciseBody,
+        GeneratorBody,
+        AsyncGeneratorBody,
+        ClassStaticBlockBody,
+        ClassStaticBlockStatementList,
+        AsyncFunctionBody,
+        AsyncConciseBody,
+        Script,
+        ScriptBody,
+        Module,
+        ModuleBody,
+        ModuleItemList,
+        ModuleItem,
+    }
+
+    inductive Tree: Kind → Sort {
+        AsBlock(x: Tree(BlockStatement)): Tree(Statement),
+        AsVariable(x: Names::VariableStatement): Tree(Statement),
+        Empty: Tree(Statement),
+        Expression: Tree(Statement),
+        AsIf(x: Tree(IfStatement)): Tree(Statement),
+        AsBreakable(x: Tree(BreakableStatement)): Tree(Statement),
+        Continue: Tree(Statement),
+        Break: Tree(Statement),
+        Return: Tree(Statement),
+        AsWith(x: Tree(WithStatement)): Tree(Statement),
+        AsLabel(x: Tree(LabelledStatement)): Tree(Statement),
+        Throw: Tree(Statement),
+        AsTry(x: Tree(TryStatement)): Tree(Statement),
+        Debugger: Tree(Statement),
+        Loop(x: Tree(IterationStatement)): Tree(BreakableStatement),
+        Switch(x: Tree(SwitchStatement)): Tree(BreakableStatement),
+        Braces(x: Tree(Block)): Tree(BlockStatement),
+        EmptyBlock: Tree(Block),
+        NonemptyBlock(x: Tree(StatementList)): Tree(Block),
+        One(x: Tree(StatementListItem)): Tree(StatementList),
+        Add(x: Tree(StatementList), y: Tree(StatementListItem)): Tree(StatementList),
+        Stmt(x: Tree(Statement)): Tree(StatementListItem),
+        Decl(x: Names::Declaration): Tree(StatementListItem),
+        IfElse(x: Tree(Statement), y: Tree(Statement)): Tree(IfStatement),
+        IfThen(x: Tree(Statement)): Tree(IfStatement),
+        DoLoop(x: Tree(DoWhileStatement)): Tree(IterationStatement),
+        WhileLoop(x: Tree(WhileStatement)): Tree(IterationStatement),
+        ForLoop(x: Tree(ForStatement)): Tree(IterationStatement),
+        EachLoop(x: Tree(ForInOfStatement)): Tree(IterationStatement),
+        DoWhile(x: Tree(Statement)): Tree(DoWhileStatement),
+        While(x: Tree(Statement)): Tree(WhileStatement),
+        ForEmpty(x: Tree(Statement)): Tree(ForStatement),
+        ForUpdate(x: Tree(Statement)): Tree(ForStatement),
+        ForTest(x: Tree(Statement)): Tree(ForStatement),
+        ForTestUpdate(x: Tree(Statement)): Tree(ForStatement),
+        ForInit(x: Tree(Statement)): Tree(ForStatement),
+        ForInitUpdate(x: Tree(Statement)): Tree(ForStatement),
+        ForInitTest(x: Tree(Statement)): Tree(ForStatement),
+        ForInitTestUpdate(x: Tree(Statement)): Tree(ForStatement),
+        ForVar(x: Names::VariableDeclarationList, y: Tree(Statement)): Tree(ForStatement),
+        ForVarUpdate(x: Names::VariableDeclarationList, y: Tree(Statement)): Tree(ForStatement),
+        ForVarTest(x: Names::VariableDeclarationList, y: Tree(Statement)): Tree(ForStatement),
+        ForVarTestUpdate(x: Names::VariableDeclarationList, y: Tree(Statement)): Tree(ForStatement),
+        ForLex(x: Names::LexicalDeclaration, y: Tree(Statement)): Tree(ForStatement),
+        ForLexUpdate(x: Names::LexicalDeclaration, y: Tree(Statement)): Tree(ForStatement),
+        ForLexTest(x: Names::LexicalDeclaration, y: Tree(Statement)): Tree(ForStatement),
+        ForLexTestUpdate(x: Names::LexicalDeclaration, y: Tree(Statement)): Tree(ForStatement),
+        ForIn(x: Tree(Statement)): Tree(ForInOfStatement),
+        VarIn(x: Names::ForBinding, y: Tree(Statement)): Tree(ForInOfStatement),
+        LexIn(x: Names::ForDeclaration, y: Tree(Statement)): Tree(ForInOfStatement),
+        ForOf(x: Tree(Statement)): Tree(ForInOfStatement),
+        VarOf(x: Names::ForBinding, y: Tree(Statement)): Tree(ForInOfStatement),
+        LexOf(x: Names::ForDeclaration, y: Tree(Statement)): Tree(ForInOfStatement),
+        AwaitOf(x: Tree(Statement)): Tree(ForInOfStatement),
+        AwaitVarOf(x: Names::ForBinding, y: Tree(Statement)): Tree(ForInOfStatement),
+        AwaitLexOf(x: Names::ForDeclaration, y: Tree(Statement)): Tree(ForInOfStatement),
+        With(x: Tree(Statement)): Tree(WithStatement),
+        On(x: Tree(CaseBlock)): Tree(SwitchStatement),
+        NoCases: Tree(CaseBlock),
+        Cases(x: Tree(CaseClauses)): Tree(CaseBlock),
+        OnlyDefault(x: Tree(DefaultClause)): Tree(CaseBlock),
+        DefaultFirst(x: Tree(DefaultClause), y: Tree(CaseClauses)): Tree(CaseBlock),
+        DefaultLast(x: Tree(CaseClauses), y: Tree(DefaultClause)): Tree(CaseBlock),
+        DefaultBetween(x: Tree(CaseClauses), y: Tree(DefaultClause), z: Tree(CaseClauses)): Tree(CaseBlock),
+        OneCase(x: Tree(CaseClause)): Tree(CaseClauses),
+        AddCase(x: Tree(CaseClauses), y: Tree(CaseClause)): Tree(CaseClauses),
+        EmptyCase: Tree(CaseClause),
+        Case(x: Tree(StatementList)): Tree(CaseClause),
+        EmptyDefault: Tree(DefaultClause),
+        Default(x: Tree(StatementList)): Tree(DefaultClause),
+        LabelOf(x: Tree(LabelledItem)): Tree(LabelledStatement),
+        Nested(x: Tree(Statement)): Tree(LabelledItem),
+        LabelFunction(x: Names::FunctionDeclaration): Tree(LabelledItem),
+        TryCatch(x: Tree(Block), y: Tree(Catch)): Tree(TryStatement),
+        TryFinally(x: Tree(Block), y: Tree(Finally)): Tree(TryStatement),
+        TryBoth(x: Tree(Block), y: Tree(Catch), z: Tree(Finally)): Tree(TryStatement),
+        CatchWith(x: Names::CatchParameter, y: Tree(Block)): Tree(Catch),
+        CatchAlone(x: Tree(Block)): Tree(Catch),
+        Always(x: Tree(Block)): Tree(Finally),
+        Function(x: Tree(FunctionStatementList)): Tree(FunctionBody),
+        EmptyBody: Tree(FunctionStatementList),
+        Body(x: Tree(StatementList)): Tree(FunctionStatementList),
+        ArrowExpression: Tree(ConciseBody),
+        ArrowBlock(x: Tree(FunctionBody)): Tree(ConciseBody),
+        Generator(x: Tree(FunctionBody)): Tree(GeneratorBody),
+        AsyncGenerator(x: Tree(FunctionBody)): Tree(AsyncGeneratorBody),
+        StaticBlock(x: Tree(ClassStaticBlockStatementList)): Tree(ClassStaticBlockBody),
+        EmptyStatic: Tree(ClassStaticBlockStatementList),
+        Static(x: Tree(StatementList)): Tree(ClassStaticBlockStatementList),
+        AsyncFunction(x: Tree(FunctionBody)): Tree(AsyncFunctionBody),
+        AsyncExpression: Tree(AsyncConciseBody),
+        AsyncBlock(x: Tree(AsyncFunctionBody)): Tree(AsyncConciseBody),
+        EmptyScript: Tree(Script),
+        ScriptOf(x: Tree(ScriptBody)): Tree(Script),
+        ScriptList(x: Tree(StatementList)): Tree(ScriptBody),
+        EmptyModule: Tree(Module),
+        ModuleOf(x: Tree(ModuleBody)): Tree(Module),
+        ModuleList(x: Tree(ModuleItemList)): Tree(ModuleBody),
+        OneModuleItem(x: Tree(ModuleItem)): Tree(ModuleItemList),
+        AddModuleItem(x: Tree(ModuleItemList), y: Tree(ModuleItem)): Tree(ModuleItemList),
+        Import(x: Names::ImportDeclaration): Tree(ModuleItem),
+        Export(x: Names::ExportDeclaration): Tree(ModuleItem),
+        Local(x: Tree(StatementListItem)): Tree(ModuleItem),
+    }
+
+    fn Result(k: Kind) → Sort {
+        match k {
+            Statement => Selection,
+            BreakableStatement => Entries,
+            BlockStatement => Entries,
+            Block => BlockInfo,
+            StatementList => Levels,
+            StatementListItem => Levels,
+            IfStatement => Entries,
+            IterationStatement => Entries,
+            DoWhileStatement => Entries,
+            WhileStatement => Entries,
+            ForStatement => Entries,
+            ForInOfStatement => Entries,
+            WithStatement => Entries,
+            SwitchStatement => Entries,
+            CaseBlock => Both,
+            CaseClauses => Both,
+            CaseClause => Both,
+            DefaultClause => Both,
+            LabelledStatement => Label,
+            LabelledItem => Label,
+            TryStatement => Entries,
+            Catch => Entries,
+            Finally => Entries,
+            FunctionBody => Both,
+            FunctionStatementList => Both,
+            ConciseBody => Both,
+            GeneratorBody => Both,
+            AsyncGeneratorBody => Both,
+            ClassStaticBlockBody => Both,
+            ClassStaticBlockStatementList => Both,
+            AsyncFunctionBody => Both,
+            AsyncConciseBody => Both,
+            Script => Both,
+            ScriptBody => Both,
+            Module => ModuleInfo,
+            ModuleBody => Both,
+            ModuleItemList => Both,
+            ModuleItem => Both,
+        }
+    }
+
+    fn fold({ k: Kind }, tree: Tree(k)) → Result(k) {
+        match tree {
+            AsBlock(_) with (x) => Ordinary(⟨x.names, x.declarations⟩),
+            AsVariable(x) => Ordinary(⟨variable_statement(x).names, variable_statement(x).declarations⟩),
+            Empty => Ordinary(⟨var_names_statement_2_0, var_decls_statement_2_0⟩),
+            Expression => Ordinary(⟨var_names_statement_2_0, var_decls_statement_2_0⟩),
+            AsIf(_) with (x) => Ordinary(⟨x.names, x.declarations⟩),
+            AsBreakable(_) with (x) => Ordinary(⟨x.names, x.declarations⟩),
+            Continue => Ordinary(⟨var_names_statement_2_0, var_decls_statement_2_0⟩),
+            Break => Ordinary(⟨var_names_statement_2_0, var_decls_statement_2_0⟩),
+            Return => Ordinary(⟨var_names_statement_2_0, var_decls_statement_2_0⟩),
+            AsWith(_) with (x) => Ordinary(⟨x.names, x.declarations⟩),
+            AsLabel(_) with (x) => Labelled(x),
+            Throw => Ordinary(⟨var_names_statement_2_0, var_decls_statement_2_0⟩),
+            AsTry(_) with (x) => Ordinary(⟨x.names, x.declarations⟩),
+            Debugger => Ordinary(⟨var_names_statement_2_0, var_decls_statement_2_0⟩),
+            Loop(_) with (x) => ⟨x.names, x.declarations⟩,
+            Switch(_) with (x) => ⟨x.names, x.declarations⟩,
+            Braces(_) with (x) => ⟨x.variable.names, x.variable.declarations⟩,
+            EmptyBlock => ⟨lex_names_block_0_0, None, ⟨var_names_block_0_0, var_decls_block_0_0⟩⟩,
+            NonemptyBlock(_) with (x) =>
+                ⟨x.ordinary.lexical.names, Some(x.ordinary.lexical.declarations), ⟨x.ordinary.variable.names, x.ordinary.variable.declarations⟩⟩,
+            One(_) with (x) => ⟨
+                ⟨
+                    ⟨x.ordinary.lexical.names, x.ordinary.lexical.declarations⟩,
+                    ⟨x.ordinary.variable.names, x.ordinary.variable.declarations⟩,
+                ⟩,
+                ⟨
+                    ⟨x.top.lexical.names, x.top.lexical.declarations⟩,
+                    ⟨x.top.variable.names, x.top.variable.declarations⟩,
+                ⟩,
+            ⟩,
+            Add(_, _) with (x, y) => ⟨
+                ⟨
+                    ⟨lex_names_statement_list_1_0(x, y), lex_decls_statement_list_1_0(x, y)⟩,
+                    ⟨var_names_statement_list_1_0(x, y), var_decls_statement_list_1_0(x, y)⟩,
+                ⟩,
+                ⟨
+                    ⟨top_lex_names_statement_list_1_0(x, y), top_lex_decls_statement_list_1_0(x, y)⟩,
+                    ⟨top_var_names_statement_list_1_0(x, y), top_var_decls_statement_list_1_0(x, y)⟩,
+                ⟩,
+            ⟩,
+            Stmt(_) with (x) => ⟨
+                ⟨
+                    ⟨lex_names_statement_list_item_0_0(x), lex_decls_statement_list_item_0_0(x)⟩,
+                    ⟨x.variable().names, x.variable().declarations⟩,
+                ⟩,
+                ⟨
+                    ⟨top_lex_names_statement_list_item_0_0, top_lex_decls_statement_list_item_0_0⟩,
+                    ⟨top_var_names_statement_list_item_0_0(x), top_var_decls_statement_list_item_0_0(x)⟩,
+                ⟩,
+            ⟩,
+            Decl(x) => ⟨
+                ⟨
+                    ⟨lex_names_statement_list_item_1_0(x), lex_decls_statement_list_item_1_0(x)⟩,
+                    ⟨var_names_statement_list_item_1_0, var_decls_statement_list_item_1_0⟩,
+                ⟩,
+                ⟨
+                    ⟨top_lex_names_statement_list_item_1_0(x), top_lex_decls_statement_list_item_1_0(x)⟩,
+                    ⟨top_var_names_statement_list_item_1_0(x), top_var_decls_statement_list_item_1_0(x)⟩,
+                ⟩,
+            ⟩,
+            IfElse(_, _) with (x, y) => ⟨var_names_if_statement_0_0(x, y), var_decls_if_statement_0_0(x, y)⟩,
+            IfThen(_) with (x) => ⟨var_names_if_statement_1_0(x), var_decls_if_statement_1_0(x)⟩,
+            DoLoop(_) with (x) => ⟨x.names, x.declarations⟩,
+            WhileLoop(_) with (x) => ⟨x.names, x.declarations⟩,
+            ForLoop(_) with (x) => ⟨x.names, x.declarations⟩,
+            EachLoop(_) with (x) => ⟨x.names, x.declarations⟩,
+            DoWhile(_) with (x) => ⟨var_names_do_while_statement_0_0(x), var_decls_do_while_statement_0_0(x)⟩,
+            While(_) with (x) => ⟨var_names_while_statement_0_0(x), var_decls_while_statement_0_0(x)⟩,
+            ForEmpty(_) with (x) => ⟨var_names_for_statement_0_0(x), var_decls_for_statement_0_0(x)⟩,
+            ForUpdate(_) with (x) => ⟨var_names_for_statement_0_0(x), var_decls_for_statement_0_0(x)⟩,
+            ForTest(_) with (x) => ⟨var_names_for_statement_0_0(x), var_decls_for_statement_0_0(x)⟩,
+            ForTestUpdate(_) with (x) => ⟨var_names_for_statement_0_0(x), var_decls_for_statement_0_0(x)⟩,
+            ForInit(_) with (x) => ⟨var_names_for_statement_0_0(x), var_decls_for_statement_0_0(x)⟩,
+            ForInitUpdate(_) with (x) => ⟨var_names_for_statement_0_0(x), var_decls_for_statement_0_0(x)⟩,
+            ForInitTest(_) with (x) => ⟨var_names_for_statement_0_0(x), var_decls_for_statement_0_0(x)⟩,
+            ForInitTestUpdate(_) with (x) => ⟨var_names_for_statement_0_0(x), var_decls_for_statement_0_0(x)⟩,
+            ForVar(x, _) with (y) =>
+                ⟨var_names_for_statement_1_0(x, y), var_decls_for_statement_1_0(variables(x), y)⟩,
+            ForVarUpdate(x, _) with (y) =>
+                ⟨var_names_for_statement_1_0(x, y), var_decls_for_statement_1_0(variables(x), y)⟩,
+            ForVarTest(x, _) with (y) =>
+                ⟨var_names_for_statement_1_0(x, y), var_decls_for_statement_1_0(variables(x), y)⟩,
+            ForVarTestUpdate(x, _) with (y) =>
+                ⟨var_names_for_statement_1_0(x, y), var_decls_for_statement_1_0(variables(x), y)⟩,
+            ForLex(_, _) with (y) => ⟨var_names_for_statement_2_0(y), var_decls_for_statement_2_0(y)⟩,
+            ForLexUpdate(_, _) with (y) => ⟨var_names_for_statement_2_0(y), var_decls_for_statement_2_0(y)⟩,
+            ForLexTest(_, _) with (y) => ⟨var_names_for_statement_2_0(y), var_decls_for_statement_2_0(y)⟩,
+            ForLexTestUpdate(_, _) with (y) => ⟨var_names_for_statement_2_0(y), var_decls_for_statement_2_0(y)⟩,
+            ForIn(_) with (x) => ⟨var_names_for_in_of_statement_0_0(x), var_decls_for_in_of_statement_0_0(x)⟩,
+            VarIn(x, _) with (y) =>
+                ⟨var_names_for_in_of_statement_1_0(x, y), var_decls_for_in_of_statement_1_0(x, y)⟩,
+            LexIn(_, _) with (y) => ⟨var_names_for_in_of_statement_0_0(y), var_decls_for_in_of_statement_0_0(y)⟩,
+            ForOf(_) with (x) => ⟨var_names_for_in_of_statement_0_0(x), var_decls_for_in_of_statement_0_0(x)⟩,
+            VarOf(x, _) with (y) =>
+                ⟨var_names_for_in_of_statement_1_0(x, y), var_decls_for_in_of_statement_1_0(x, y)⟩,
+            LexOf(_, _) with (y) => ⟨var_names_for_in_of_statement_0_0(y), var_decls_for_in_of_statement_0_0(y)⟩,
+            AwaitOf(_) with (x) => ⟨var_names_for_in_of_statement_0_0(x), var_decls_for_in_of_statement_0_0(x)⟩,
+            AwaitVarOf(x, _) with (y) =>
+                ⟨var_names_for_in_of_statement_1_0(x, y), var_decls_for_in_of_statement_1_0(x, y)⟩,
+            AwaitLexOf(_, _) with (y) =>
+                ⟨var_names_for_in_of_statement_0_0(y), var_decls_for_in_of_statement_0_0(y)⟩,
+            With(_) with (x) => ⟨var_names_with_statement_0_0(x), var_decls_with_statement_0_0(x)⟩,
+            On(_) with (x) => ⟨var_names_switch_statement_0_0(x), var_decls_switch_statement_0_0(x)⟩,
+            NoCases => ⟨
+                ⟨lex_names_case_block_0_0, lex_decls_case_block_0_0⟩,
+                ⟨var_names_case_block_0_0, var_decls_case_block_0_0⟩,
+            ⟩,
+            Cases(_) with (x) =>
+                ⟨⟨x.lexical.names, x.lexical.declarations⟩, ⟨x.variable.names, x.variable.declarations⟩⟩,
+            OnlyDefault(_) with (x) => ⟨
+                ⟨lex_names_case_block_1_0(None, x, None), lex_decls_case_block_1_0(None, x, None)⟩,
+                ⟨var_names_case_block_1_0(None, x, None), var_decls_case_block_1_0(None, x, None)⟩,
+            ⟩,
+            DefaultFirst(_, _) with (x, y) => ⟨
+                ⟨lex_names_case_block_1_0(None, x, Some(y)), lex_decls_case_block_1_0(None, x, Some(y))⟩,
+                ⟨var_names_case_block_1_0(None, x, Some(y)), var_decls_case_block_1_0(None, x, Some(y))⟩,
+            ⟩,
+            DefaultLast(_, _) with (x, y) => ⟨
+                ⟨lex_names_case_block_1_0(Some(x), y, None), lex_decls_case_block_1_0(Some(x), y, None)⟩,
+                ⟨var_names_case_block_1_0(Some(x), y, None), var_decls_case_block_1_0(Some(x), y, None)⟩,
+            ⟩,
+            DefaultBetween(_, _, _) with (x, y, z) => ⟨
+                ⟨
+                    lex_names_case_block_1_0(Some(x), y, Some(z)),
+                    lex_decls_case_block_1_0(Some(x), y, Some(z)),
+                ⟩,
+                ⟨
+                    var_names_case_block_1_0(Some(x), y, Some(z)),
+                    var_decls_case_block_1_0(Some(x), y, Some(z)),
+                ⟩,
+            ⟩,
+            OneCase(_) with (x) =>
+                ⟨⟨x.lexical.names, x.lexical.declarations⟩, ⟨x.variable.names, x.variable.declarations⟩⟩,
+            AddCase(_, _) with (x, y) => ⟨
+                ⟨lex_names_case_clauses_1_0(x, y), lex_decls_case_clauses_1_0(x, y)⟩,
+                ⟨var_names_case_clauses_1_0(x, y), var_decls_case_clauses_1_0(x, y)⟩,
+            ⟩,
+            EmptyCase => ⟨
+                ⟨lex_names_case_clause_0_0(None), lex_decls_case_clause_0_0(None)⟩,
+                ⟨var_names_case_clause_0_0(None), var_decls_case_clause_0_0(None)⟩,
+            ⟩,
+            Case(_) with (x) => ⟨
+                ⟨lex_names_case_clause_0_0(Some(x)), lex_decls_case_clause_0_0(Some(x))⟩,
+                ⟨var_names_case_clause_0_0(Some(x)), var_decls_case_clause_0_0(Some(x))⟩,
+            ⟩,
+            EmptyDefault => ⟨
+                ⟨lex_names_default_clause_0_0(None), lex_decls_default_clause_0_0(None)⟩,
+                ⟨var_names_default_clause_0_0(None), var_decls_default_clause_0_0(None)⟩,
+            ⟩,
+            Default(_) with (x) => ⟨
+                ⟨lex_names_default_clause_0_0(Some(x)), lex_decls_default_clause_0_0(Some(x))⟩,
+                ⟨var_names_default_clause_0_0(Some(x)), var_decls_default_clause_0_0(Some(x))⟩,
+            ⟩,
+            LabelOf(_) with (x) => ⟨
+                ⟨
+                    ⟨lex_names_labelled_statement_0_0(x), lex_decls_labelled_statement_0_0(x)⟩,
+                    ⟨var_names_labelled_statement_0_0(x), var_decls_labelled_statement_0_0(x)⟩,
+                ⟩,
+                ⟨top_var_names_labelled_statement_0_0(x), top_var_decls_labelled_statement_0_0(x)⟩,
+            ⟩,
+            Nested(_) with (x) => ⟨
+                ⟨
+                    ⟨lex_names_labelled_item_0_0, lex_decls_labelled_item_0_0⟩,
+                    ⟨x.variable().names, x.variable().declarations⟩,
+                ⟩,
+                ⟨top_var_names_labelled_item_0_0(x), top_var_decls_labelled_item_0_0(x)⟩,
+            ⟩,
+            LabelFunction(x) => ⟨
+                ⟨
+                    ⟨lex_names_labelled_item_1_0(x), lex_decls_labelled_item_1_0(x)⟩,
+                    ⟨var_names_labelled_item_1_0, var_decls_labelled_item_1_0⟩,
+                ⟩,
+                ⟨top_var_names_labelled_item_1_0(x), top_var_decls_labelled_item_1_0(x)⟩,
+            ⟩,
+            TryCatch(_, _) with (x, y) => ⟨var_names_try_statement_0_0(x, y), var_decls_try_statement_0_0(x, y)⟩,
+            TryFinally(_, _) with (x, y) => ⟨var_names_try_statement_1_0(x, y), var_decls_try_statement_1_0(x, y)⟩,
+            TryBoth(_, _, _) with (x, y, z) =>
+                ⟨var_names_try_statement_2_0(x, y, z), var_decls_try_statement_2_0(x, y, z)⟩,
+            CatchWith(_, _) with (y) => ⟨var_names_catch_0_0(y), var_decls_catch_0_0(y)⟩,
+            CatchAlone(_) with (x) => ⟨x.variable.names, x.variable.declarations⟩,
+            Always(_) with (x) => ⟨x.variable.names, x.variable.declarations⟩,
+            Function(_) with (x) =>
+                ⟨⟨x.lexical.names, x.lexical.declarations⟩, ⟨x.variable.names, x.variable.declarations⟩⟩,
+            EmptyBody => ⟨
+                ⟨lex_names_function_statement_list_0_0, lex_decls_function_statement_list_0_0⟩,
+                ⟨var_names_function_statement_list_0_0, var_decls_function_statement_list_0_0⟩,
+            ⟩,
+            Body(_) with (x) => ⟨
+                ⟨lex_names_function_statement_list_0_1(x), lex_decls_function_statement_list_0_1(x)⟩,
+                ⟨var_names_function_statement_list_0_1(x), var_decls_function_statement_list_0_1(x)⟩,
+            ⟩,
+            ArrowExpression => ⟨
+                ⟨lex_names_concise_body_0_0, lex_decls_concise_body_0_0⟩,
+                ⟨var_names_concise_body_0_0, var_decls_concise_body_0_0⟩,
+            ⟩,
+            ArrowBlock(_) with (x) =>
+                ⟨⟨x.lexical.names, x.lexical.declarations⟩, ⟨x.variable.names, x.variable.declarations⟩⟩,
+            Generator(_) with (x) =>
+                ⟨⟨x.lexical.names, x.lexical.declarations⟩, ⟨x.variable.names, x.variable.declarations⟩⟩,
+            AsyncGenerator(_) with (x) =>
+                ⟨⟨x.lexical.names, x.lexical.declarations⟩, ⟨x.variable.names, x.variable.declarations⟩⟩,
+            StaticBlock(_) with (x) =>
+                ⟨⟨x.lexical.names, x.lexical.declarations⟩, ⟨x.variable.names, x.variable.declarations⟩⟩,
+            EmptyStatic => ⟨
+                ⟨
+                    lex_names_class_static_block_statement_list_0_0,
+                    lex_decls_class_static_block_statement_list_0_0,
+                ⟩,
+                ⟨
+                    var_names_class_static_block_statement_list_0_0,
+                    var_decls_class_static_block_statement_list_0_0,
+                ⟩,
+            ⟩,
+            Static(_) with (x) => ⟨
+                ⟨
+                    lex_names_class_static_block_statement_list_0_1(x),
+                    lex_decls_class_static_block_statement_list_0_1(x),
+                ⟩,
+                ⟨
+                    var_names_class_static_block_statement_list_0_1(x),
+                    var_decls_class_static_block_statement_list_0_1(x),
+                ⟩,
+            ⟩,
+            AsyncFunction(_) with (x) =>
+                ⟨⟨x.lexical.names, x.lexical.declarations⟩, ⟨x.variable.names, x.variable.declarations⟩⟩,
+            AsyncExpression => ⟨
+                ⟨lex_names_async_concise_body_0_0, lex_decls_async_concise_body_0_0⟩,
+                ⟨var_names_async_concise_body_0_0, var_decls_async_concise_body_0_0⟩,
+            ⟩,
+            AsyncBlock(_) with (x) =>
+                ⟨⟨x.lexical.names, x.lexical.declarations⟩, ⟨x.variable.names, x.variable.declarations⟩⟩,
+            EmptyScript => ⟨
+                ⟨lex_names_script_0_0, lex_decls_script_0_0⟩,
+                ⟨var_names_script_0_0, var_decls_script_0_0⟩,
+            ⟩,
+            ScriptOf(_) with (x) =>
+                ⟨⟨x.lexical.names, x.lexical.declarations⟩, ⟨x.variable.names, x.variable.declarations⟩⟩,
+            ScriptList(_) with (x) => ⟨
+                ⟨lex_names_script_body_0_0(x), lex_decls_script_body_0_0(x)⟩,
+                ⟨var_names_script_body_0_0(x), var_decls_script_body_0_0(x)⟩,
+            ⟩,
+            EmptyModule => ⟨⟨None, lex_decls_module_0_0⟩, ⟨None, var_decls_module_0_0⟩⟩,
+            ModuleOf(_) with (x) => ⟨
+                ⟨Some(x.lexical.names), x.lexical.declarations⟩,
+                ⟨Some(x.variable.names), x.variable.declarations⟩,
+            ⟩,
+            ModuleList(_) with (x) =>
+                ⟨⟨x.lexical.names, x.lexical.declarations⟩, ⟨x.variable.names, x.variable.declarations⟩⟩,
+            OneModuleItem(_) with (x) =>
+                ⟨⟨x.lexical.names, x.lexical.declarations⟩, ⟨x.variable.names, x.variable.declarations⟩⟩,
+            AddModuleItem(_, _) with (x, y) => ⟨
+                ⟨lex_names_module_item_list_1_0(x, y), lex_decls_module_item_list_1_0(x, y)⟩,
+                ⟨var_names_module_item_list_1_0(x, y), var_decls_module_item_list_1_0(x, y)⟩,
+            ⟩,
+            Import(x) => ⟨
+                ⟨lex_names_module_item_0_0(x), lex_decls_module_item_0_0⟩,
+                ⟨var_names_module_item_0_0, var_decls_module_item_0_0⟩,
+            ⟩,
+            Export(x) => ⟨
+                ⟨lex_names_module_item_1_0(x), exports(x)⟩,
+                ⟨var_names_module_item_1_0(x), var_decls_module_item_1_0(x, variable_statement)⟩,
+            ⟩,
+            Local(_) with (x) => ⟨
+                ⟨lex_names_module_item_2_0(x), x.ordinary.lexical.declarations⟩,
+                ⟨x.ordinary.variable.names, x.ordinary.variable.declarations⟩,
+            ⟩,
+        }
+    }
+}

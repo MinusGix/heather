@@ -70,6 +70,10 @@ import constant_tree
 import part_grammar
 import part_model
 import part_tree
+import scope_grammar
+import scope_model
+import scope_steps
+import scope_tree
 import syntax_families
 import syntax_trees
 import bound_tree
@@ -519,6 +523,7 @@ class Import(unittest.TestCase):
                                         parameter_model.RULES, parameter_model.OUTPUT, bound_model.RULES, bound_model.OUTPUT,
                                         constant_model.RULES, constant_model.OUTPUT, lexical_model.OUTPUT,
                                         part_model.RULES, part_model.OUTPUT,
+                                        scope_model.RULES, scope_model.OUTPUT,
                                         identifier_model.RULES, identifier_model.OUTPUT, digit_model.OUTPUT,
                                         identifier_checks.OUTPUT, reserved_model.OUTPUT,
                                         strict_model.MODE, strict_model.RULES, strict_model.OUTPUT, asi_model.OUTPUT, early_model.OUTPUT,
@@ -526,7 +531,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 428)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 575)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -567,6 +572,9 @@ class Import(unittest.TestCase):
                 elif output == identifier_model.RULES:
                     self.assertIn("fn Identifiers::", view)
                     self.assertNotIn("traversal.hthr:", view)
+                elif output == scope_model.RULES:
+                    self.assertIn("fn Scope::", view)
+                    self.assertNotIn("traversal.hthr:", view)
                 elif output == part_model.RULES:
                     self.assertIn("fn Part::", view)
                     self.assertNotIn("traversal.hthr:", view)
@@ -598,8 +606,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (441, 2199))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (429, 2143, 98))
+        self.assertEqual((full["blocks"], full["steps"]), (588, 2451))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (576, 2395, 98))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -2054,9 +2062,9 @@ class SourceMap(unittest.TestCase):
             return {"body": {"BlockStep": {"block": {"StepBlock": {"steps": subs}}}}}
 
         self.assertIn("UTF16::point", identifier_tree.witness(rule, alt, parsed(sentence), [sentence]))
-        self.assertEqual(identifier_tree.structured_part(rule, [sentence]).steps, ())
+        self.assertEqual(syntax_trees.structured_part(rule, [sentence]).steps, ())
         with self.assertRaises(ValueError):
-            identifier_tree.structured_part(rule, ["MV"])
+            syntax_trees.structured_part(rule, ["MV"])
         with self.assertRaises(ValueError):
             identifier_tree.witness(rule, alt, parsed(sentence), [])
         wrong = sentence.replace("Hex4Digits", "CodePoint")
@@ -2208,6 +2216,183 @@ class SourceMap(unittest.TestCase):
                 self.assertIs(s.BY_METHOD[method], entry)
                 self.assertIs(s.BY_CLAUSE[clause], entry)
                 self.assertEqual(set(g.PRODUCTIONS[clause]), {r.production for r in self.rules if r.clause == clause})
+
+    def test_scope_routes_and_domains(self):
+        g = scope_grammar
+        rules = [r for r in self.rules if r.clause in g.METHOD]
+        rows = self.index["scopes"]["rows"]
+        self.assertEqual((len(g.SHAPES), len(rows), len(rules), len(g.EXPLICIT)), (41, 114, 147, 222))
+        counts = {}
+        for op in g.OPS:
+            selected = [r for r in rows if r["node"] in g.DOMAIN[op]]
+            methods = [r["methods"][op] for r in selected if op in r["methods"]]
+            counts[op] = (sum("rule" in m for m in methods), sum("delegate" in m for m in methods),
+                          len(selected) - len(methods))
+            self.assertEqual({m["rule"] for m in methods if "rule" in m},
+                             {r.name for r in rules if g.METHOD[r.clause] == op})
+        self.assertEqual(counts, {g.LN: (29, 15, 1), g.LD: (35, 17, 1), g.VN: (69, 34, 1), g.VD: (71, 35, 0),
+                                  g.TLN: (3, 1, 0), g.TLD: (3, 1, 0), g.TVN: (6, 2, 13), g.TVD: (6, 2, 13)})
+        show = lambda n: explain(n, self.rules, CORRECTIONS, self.generated)
+        for name in ("Module[0,0].VarDeclaredNames", "Module[0,0].LexicallyDeclaredNames",
+                     "Block[0,0].LexicallyScopedDeclarations", "Statement[0,0].TopLevelVarDeclaredNames"):
+            self.assertIn("No explicit definition", show(name))
+        self.assertIn("Implicit delegation to |LabelledStatement|", show("Statement[10,0].TopLevelVarDeclaredNames"))
+        self.assertIn("Implicit delegation to |StatementList|", show("Block[0,1].LexicallyScopedDeclarations"))
+        self.assertIn("lex_names_block_0_0", show("Block[0,0].LexicallyDeclaredNames"))
+        self.assertIn("var_names_for_statement_0_0", show("ForStatement[0,7].VarDeclaredNames"))
+        self.assertEqual(show(g.TVN).count("scope_rules.hthr:"), 6)
+        for malformed in (rules[:-1], rules + rules[:1]):
+            with self.assertRaises(ValueError):
+                scope_model.dispatch(malformed)
+
+    def test_scope_grammar_and_inline_productions(self):
+        g = scope_grammar
+        for name, i in (("Statement", 10), ("IfStatement", 1), ("ForInOfStatement", 7), ("CaseBlock", 1)):
+            rhs = g.SHAPES[name][i]
+            self.assertIn(rhs, SNAPSHOT)
+            with self.assertRaises(ValueError):
+                g.source(SNAPSHOT.replace(rhs, rhs + " EmptyStatement"))
+        # Annex B has distinct additional alternatives. A duplicate
+        # *before* the annex boundary would be a different grammar.
+        extra = '<emu-grammar type="definition">\nIfStatement[Yield, Await, Return] :\n  Test\n</emu-grammar>'
+        self.assertEqual(g.source(SNAPSHOT + '\n<emu-annex id="x">\n' + extra), g.source(SNAPSHOT))
+        with self.assertRaises(ValueError):
+            g.source(SNAPSHOT + "\n" + extra)
+        for tag in g.TESTS:
+            with self.assertRaisesRegex(ValueError, "unsupported grammar or algorithm markup"):
+                read_algorithms(SNAPSHOT.replace(tag, tag.replace(" : ", " :: ")),
+                                headers={}, productions=g.PRODUCTIONS)
+        with self.assertRaises(ValueError):
+            read_algorithms(SNAPSHOT.replace("return the LexicallyDeclaredNames of |LabelledStatement|.",
+                                            "return <emu-alg>text</emu-alg>."),
+                            headers={}, productions=g.PRODUCTIONS)
+
+    def test_scope_optionals_use_the_original_ordinal(self):
+        g, m, r = scope_grammar, scope_model, scope_steps.Ref
+        block = self.named["CaseBlock[1,0].LexicallyDeclaredNames"]
+        alts = g.GROUPS[g.LN][block.production]
+        a, d, b = r("CaseClauses", 1), r("DefaultClause"), r("CaseClauses", 2)
+        self.assertEqual([m.slots(alt) for alt in alts], [(d,), (d, b), (a, d), (a, d, b)])
+        emitted = self.generated[m.OUTPUT]
+        self.assertIn("lex_names_case_block_1_0(None, x, Some(y))", emitted)
+        self.assertIn("lex_names_case_block_1_0(Some(x), y, None)", emitted)
+        original = m.read(block)[0]
+        for i, old, new in ((0, "of the first", "of the second"), (0, "of the first ", "of "),
+                            (1, "_names1_", "_x_"), (3, "the second ", "the third "),
+                            (4, "a new empty List", "the LexicallyDeclaredNames of the second |CaseClauses|"),
+                            (5, "_names3_", "_names2_")):
+            steps = list(block.steps)
+            self.assertIn(old, steps[i])
+            steps[i] = steps[i].replace(old, new)
+            with self.assertRaises(ValueError):
+                m.read(replace(block, steps=tuple(steps)))
+        # A legal reordering must change the generated program.
+        order = "1. Return the list-concatenation of _names3_, _names2_, and _names1_."
+        changed = m.read(replace(block, steps=(*block.steps[:-1], order)))[0]
+        self.assertNotEqual(original.emit(), changed.emit())
+        self.assertTrue(changed.body.startswith("(match z"))
+
+    def test_scope_type_and_reachability_checks(self):
+        read = scope_model.read
+        for name, steps in (
+            ("IfStatement[0,0].VarDeclaredNames", ("1. Return the VarDeclaredNames of |Statement|.",)),
+            ("StatementListItem[0,0].TopLevelVarDeclaredNames",
+             ("1. Return the TopLevelVarDeclaredNames of |Statement|.",)),
+            ("StatementListItem[1,0].TopLevelVarDeclaredNames",
+             ("1. Return the BoundNames of |HoistableDeclaration|.",)),
+            ("StatementListItem[1,0].LexicallyDeclaredNames",
+             ("1. Return the LexicallyScopedDeclarations of |Declaration|.",)),
+            ("StatementListItem[1,0].LexicallyScopedDeclarations", ("1. Return « |LexicalDeclaration| ».",)),
+            ("ExportDeclaration[3,0].LexicallyScopedDeclarations",
+             ("1. Return a List whose sole element is this |ExportDeclaration|.",)),
+            ("VariableDeclarationList[0,0].VarScopedDeclarations",
+             ("1. Let _x_ be « |VariableDeclaration| ».", "1. Return a new empty List.")),
+            ("LabelledItem[1,0].VarScopedDeclarations", ("1. Return a new empty List.",) * 2),
+            ("StatementListItem[0,0].LexicallyDeclaredNames",
+             ("1. If |Statement| is <emu-grammar>Declaration : HoistableDeclaration</emu-grammar>, then",
+              "  1. Return a new empty List.", "1. Return a new empty List.")),
+        ):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                read(replace(self.named[name], steps=steps))
+
+    def test_scope_tree_specializes_optional_children(self):
+        g = scope_grammar
+        rule = self.named["CaseClause[0,0].LexicallyDeclaredNames"]
+        missing, present = g.GROUPS[g.LN][rule.production]
+        child = {"name": "StatementList", "ordinal": None, "flags": [], "hasArticle": False}
+        call = {"InvokeSyntaxDirectedOperationExpression": {
+            "base": {"NonterminalLiteral": child}, "args": [], "prefix": "the",
+            "name": g.LN, "tag": {"None": {}}}}
+        cond = {"PredicateCondition": {"expr": {"NonterminalLiteral": dict(child, hasArticle=True)},
+                                       "negation": False, "op": {"Present": {}}}}
+        test = {"IfStep": {"cond": cond, "thenStep": {"ReturnStep": {"expr": call}}, "elseStep": None}}
+        other = {"ReturnStep": {"expr": {"ListExpression": {"form": {
+            "EmptyList": {"isNewUsed": True, "typeDesc": None}}}}}}
+        steps = [{"SubStep": {"directive": None, "step": s}} for s in (test, other)]
+        obj = {"body": {"BlockStep": {"block": {"StepBlock": {"steps": steps}}}}}
+        self.assertIn("case_clause_0_0(None) = []", scope_tree.witness(rule, missing, obj))
+        self.assertIn("case_clause_0_0(Some(x)) = x.ordinary.lexical.names",
+                      scope_tree.witness(rule, present, obj))
+        cond["PredicateCondition"]["negation"] = True
+        for alt in (missing, present):
+            with self.assertRaises(ValueError):
+                scope_tree.witness(rule, alt, obj)
+
+        block = self.named["CaseBlock[1,0].LexicallyDeclaredNames"]
+        first, last = (scope_steps.Ref("CaseClauses", i) for i in (1, 2))
+        self.assertEqual([(scope_tree.present(a, first), scope_tree.present(a, last))
+                          for a in g.GROUPS[g.LN][block.production]],
+                         [(False, False), (False, True), (True, False), (True, True)])
+
+    def test_scope_tree_order_and_receiver(self):
+        rule = self.named["IfStatement[0,0].VarDeclaredNames"]
+        alt, = scope_grammar.GROUPS[scope_grammar.VN][rule.production]
+
+        def call(i):
+            node = {"ordinal": i, "name": "Statement", "flags": [], "hasArticle": True}
+            return {"InvokeSyntaxDirectedOperationExpression": {
+                "base": {"NonterminalLiteral": node}, "args": [], "prefix": "the",
+                "name": scope_grammar.VN, "tag": {"None": {}}}}
+
+        def expression(xs):
+            return {"body": {"ReturnStep": {"expr": {"ListConcatExpression": {"exprs": xs}}}}}
+
+        proof = scope_tree.witness(rule, alt, expression([call(1), call(2)]))
+        self.assertIn("x.variable().names ++ y.variable().names", proof)
+        for indices in ((2, 1), (1, 1), (1, True), (None, 2), (1, 2, 1)):
+            with self.assertRaises(ValueError):
+                scope_tree.witness(rule, alt, expression(list(map(call, indices))))
+        guard = {"ProductionCondition": {"ntLiteral": {"NonterminalLiteral": {
+            "ordinal": None, "name": "Statement", "flags": [], "hasArticle": False}},
+                                         "lhsName": "Declaration", "rhsName": "HoistableDeclaration"}}
+        with self.assertRaises(ValueError):
+            scope_tree.condition(guard)
+
+    def test_scope_tree_pins_the_export_guard_and_reads_the_fallback(self):
+        g = scope_grammar
+        rule = self.named["ModuleItem[1,0].VarScopedDeclarations"]
+        alt, = g.GROUPS[g.VD][rule.production]
+        sentence = rule.steps[0][3:]
+        empty = {"ListExpression": {"form": {"EmptyList": {"isNewUsed": True, "typeDesc": None}}}}
+
+        def parsed(line, rest=empty):
+            test = {"YetStep": {"expr": {"YetExpression": {"str": line, "block": None}}}}
+            subs = [{"SubStep": {"directive": None, "step": step}}
+                    for step in (test, {"ReturnStep": {"expr": rest}})]
+            return {"body": {"BlockStep": {"block": {"StepBlock": {"steps": subs}}}}}
+
+        self.assertIn("query(value).declarations", scope_tree.witness(rule, alt, parsed(sentence), [sentence]))
+        self.assertEqual(syntax_trees.structured_part(rule, [sentence]).steps, rule.steps[1:])
+        for line in (sentence.replace("VariableStatement", "Declaration"), sentence.replace("is ", "is not ")):
+            with self.assertRaises(ValueError):
+                scope_tree.witness(rule, alt, parsed(line), [line])
+        with self.assertRaises(ValueError):
+            scope_tree.witness(rule, alt, parsed(sentence), [])
+        with self.assertRaises(ValueError):
+            scope_tree.witness(rule, alt, parsed(sentence, {"ListExpression": {"form": {
+                "EmptyList": {"isNewUsed": False, "typeDesc": None}}}}), [sentence])
+        with self.assertRaises(ValueError):
+            scope_tree.witness(rule, replace(alt, index=2), parsed(sentence), [sentence])
 
     def test_declaration_parts_consume_the_exact_immediate_child(self):
         g = part_grammar
@@ -4615,7 +4800,7 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 428, "steps": 2143, "tests": 704, "assertions": 98, "calls": 835,
+            "rules": 575, "steps": 2395, "tests": 733, "assertions": 98, "calls": 974,
             "propagate": 416, "normal": 43, "refinements": 121, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
@@ -4683,7 +4868,12 @@ class SourceMap(unittest.TestCase):
 
     def test_interfaces_and_pins(self):
         data = json.loads(self.declarations)
-        self.assertEqual(len(data["interfaces"]), 42)
+        self.assertEqual(len(data["interfaces"]), 50)
+        for op in scope_grammar.OPS:
+            contract = self.interfaces[op]
+            result = "List<String>" if op.endswith("Names") else "List<Node>"
+            self.assertEqual((contract.kind, contract.receiver, contract.inputs, contract.result, contract.completion),
+                             ("syntax", "Node", (), result, False))
         part = self.interfaces[part_grammar.OP]
         self.assertEqual((part.kind, part.receiver, part.inputs, part.result, part.completion),
                          ("syntax", "Node", (), "Node", False))
@@ -9550,6 +9740,22 @@ class Check(unittest.TestCase):
             run = compare(replace(a.lexical, **changes))
             self.assertNotEqual(run.returncode, 0, run.stdout)
             self.assertIn("Lexical::", run.stdout)
+
+    def test_scope_accounts_detects_lost_or_reordered_names(self):
+        self.reject_mutation(scope_model.OUTPUT, "var_names_if_statement_0_0(x, y)",
+                             "var_names_if_statement_0_0(y, x)", "scope_accounts.hthr")
+        self.reject_mutation(scope_model.OUTPUT, "lex_decls_case_block_1_0(None, x, Some(y))",
+                             "lex_decls_case_block_1_0(None, x, None)", "scope_accounts.hthr")
+        self.reject_mutation(scope_model.RULES, "lex_names_module_item_0_0(x: Names::ImportDeclaration) → "
+                             "List<JSString> { Names::import_decl(x) }",
+                             "lex_names_module_item_0_0(_: Names::ImportDeclaration) → List<JSString> { [] }",
+                             "scope_accounts.hthr")
+
+    def test_scope_order_detects_matching_mistakes_in_both_queries(self):
+        # Accounting alone would still hold if BOTH answers were
+        # reversed. The separate order law must reject that change.
+        old = "var_names_if_statement_0_0(x, y), var_decls_if_statement_0_0(x, y)"
+        self.reject_mutation(scope_model.OUTPUT, old, old.replace("x, y", "y, x"), "scope_laws.hthr")
 
     def test_declaration_part_round_trip_detects_lost_information(self):
         self.reject_mutation(part_model.OUTPUT, "DeclareLexical(x) => declaration_2_0(x)",

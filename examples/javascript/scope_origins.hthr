@@ -1,0 +1,140 @@
+// The source of a module name matters. Imports contribute names and
+// no local declarations. Named default exports add a synthetic name.
+import self::scope_entries;
+
+namespace Scope {
+    inductive Origin {
+        LocalItem(d: Item),
+        Imported(i: Names::ImportDeclaration),
+        DefaultFunction(h: Names::HoistableDeclaration),
+        DefaultType(c: Names::ClassDeclaration),
+    }
+
+    fn with_marker(x: JSString) → List<JSString> {
+        match JSString.eq_dec(x, Names::marker) {
+            Inl(_) => [Names::marker],
+            Inr(_) => [x, Names::marker],
+        }
+    }
+
+    fn Origin::names(o: Origin) → List<JSString> {
+        match o {
+            LocalItem(d) => d.bound(),
+            Imported(i) => Names::import_decl(i),
+            DefaultFunction(h) => with_marker(Names::function_name(h)),
+            DefaultType(c) => with_marker(Names::class_name(c)),
+        }
+    }
+
+    fn Origin::items(o: Origin) → List<Item> {
+        match o {
+            LocalItem(d) => [d],
+            Imported(_) => [],
+            DefaultFunction(h) => [Inner(Part::hoistable(h))],
+            DefaultType(c) => [Inner(Class(c))],
+        }
+    }
+
+    fn origin(e: Names::ExportDeclaration) → List<Origin> {
+        match e {
+            ExportDecl(d) => [LocalItem(Inner(Part::declaration(d)))],
+            DefaultHoistable(h) => [DefaultFunction(h)],
+            DefaultClass(c) => [DefaultType(c)],
+            DefaultExpression => [LocalItem(DefaultExport)],
+            _ => [],
+        }
+    }
+
+    // Only module productions supply module origins. A local statement
+    // contributes the declarations checked by the ordinary scope law.
+    fn origins({ k: Kind }, t: Tree(k)) → List<Origin> {
+        match t {
+            Import(i) => [Imported(i)],
+            Export(e) => origin(e),
+            Local(x) => fold(x).ordinary.lexical.declarations.map(Origin::LocalItem),
+            OneModuleItem(_) with (xs) => xs,
+            AddModuleItem(_, _) with (xs, ys) => xs ++ ys,
+            ModuleList(_) with (xs) => xs,
+            ModuleOf(_) with (xs) => xs,
+            _ => [],
+        }
+    }
+
+    fn Explains(xs: List<Origin>, ds: List<Item>, ns: List<JSString>) → Sort {
+        xs.flat_map(Origin::items) = ds ∧ xs.flat_map(Origin::names) = ns
+    }
+
+    theorem marker(x: JSString, ns: List<JSString>, h: Names::Exact(x, ns)): with_marker(x) = ns {
+        rw(with_marker);
+        match JSString.eq_dec(x, Names::marker) {
+            Inl(eq) => h.right.right.left(eq).symm,
+            Inr(ne) => h.right.right.right(ne).symm,
+        }
+    }
+
+    theorem exported(e: Names::ExportDeclaration): Explains(origin(e), exports(e), lex_names_module_item_1_0(e)) {
+        match e {
+            ExportDecl(d) => ⟨Refl(), part(d)⟩,
+            DefaultHoistable(h) => ⟨Refl(), append_nil(with_marker(Names::function_name(h))).trans(
+                marker(Names::function_name(h), Names::export_decl(e), Names::exported_function(h))
+            )⟩,
+            DefaultClass(c) => ⟨Refl(), append_nil(with_marker(Names::class_name(c))).trans(
+                marker(Names::class_name(c), Names::export_decl(e), Names::exported_class(c))
+            )⟩,
+            _ => ⟨Refl(), Refl()⟩,
+        }
+    }
+
+    theorem exported_vars(e: Names::ExportDeclaration):
+        Agrees(var_decls_module_item_1_0(e, variable_statement), var_names_module_item_1_0(e))
+    {
+        match e {
+            ExportVar(v) => match v {
+                VarStatement(xs) => variables_exact(xs),
+            },
+            _ => Refl(),
+        }
+    }
+
+    theorem direct(ds: List<Item>): Explains(ds.map(Origin::LocalItem), ds, ds.flat_map(Item::bound)) {
+        match ds {
+            [] => ⟨Refl(), Refl()⟩,
+            [x, .._] with (ih) => ⟨cong_cons(Refl(), ih.left), cong_append_r(x.bound(), ih.right)⟩,
+        }
+    }
+
+    theorem local(e: Entries, h: e.exact()): Explains(e.declarations.map(Origin::LocalItem), e.declarations, e.names) {
+        have ok := direct(e.declarations);
+        ⟨ok.left, ok.right.trans(h)⟩
+    }
+
+    theorem combine<A, B>(
+        f: A → List<B>, { xs, ys: List<A> }, { left, right: List<B> },
+        h: xs.flat_map(f) = left,
+        k: ys.flat_map(f) = right,
+    ): (xs ++ ys).flat_map(f) = left ++ right {
+        flatten_pair(f, xs, ys).trans(cong_append_l(ys.flat_map(f), h)).trans(cong_append_r(left, k))
+    }
+
+    theorem consecutive(
+        { xs, ys: List<Origin> }, { ds, es: List<Item> }, { ns, ms: List<JSString> },
+        h: Explains(xs, ds, ns),
+        k: Explains(ys, es, ms),
+    ): Explains(xs ++ ys, ds ++ es, ns ++ ms) {
+        ⟨combine(Origin::items, h.left, k.left), combine(Origin::names, h.right, k.right)⟩
+    }
+
+    fn in_module(xs: List<Origin>, b: Both) → Sort {
+        Explains(xs, b.lexical.declarations, b.lexical.names) ∧ b.variable.exact()
+    }
+
+    fn at_module(xs: List<Origin>, b: ModuleInfo) → Sort {
+        (match b.lexical.names {
+            None => xs = [] ∧ b.lexical.declarations = [],
+            Some(ns) => Explains(xs, b.lexical.declarations, ns),
+        }) ∧ match b.variable.names {
+            None => b.variable.declarations = [],
+            Some(ns) => Agrees(b.variable.declarations, ns),
+        }
+    }
+}

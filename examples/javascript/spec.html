@@ -2715,6 +2715,825 @@
       </emu-note>
     </emu-clause>
 
+    <emu-clause id="sec-static-semantics-lexicallydeclarednames" oldids="sec-block-static-semantics-lexicallydeclarednames,sec-switch-statement-static-semantics-lexicallydeclarednames,sec-labelled-statements-static-semantics-lexicallydeclarednames,sec-function-definitions-static-semantics-lexicallydeclarednames,sec-arrow-function-definitions-static-semantics-lexicallydeclarednames,sec-async-arrow-function-definitions-static-semantics-LexicallyDeclaredNames,sec-scripts-static-semantics-lexicallydeclarednames,sec-module-semantics-static-semantics-lexicallydeclarednames" type="sdo">
+      <h1>Static Semantics: LexicallyDeclaredNames ( ): a List of Strings</h1>
+      <dl class="header">
+      </dl>
+      <emu-grammar>Block : `{` `}`</emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>StatementList : StatementList StatementListItem</emu-grammar>
+      <emu-alg>
+        1. Let _names1_ be the LexicallyDeclaredNames of |StatementList|.
+        1. Let _names2_ be the LexicallyDeclaredNames of |StatementListItem|.
+        1. Return the list-concatenation of _names1_ and _names2_.
+      </emu-alg>
+      <emu-grammar>StatementListItem : Statement</emu-grammar>
+      <emu-alg>
+        1. If |Statement| is <emu-grammar>Statement : LabelledStatement</emu-grammar>, return the LexicallyDeclaredNames of |LabelledStatement|.
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>StatementListItem : Declaration</emu-grammar>
+      <emu-alg>
+        1. Return the BoundNames of |Declaration|.
+      </emu-alg>
+      <emu-grammar>CaseBlock : `{` `}`</emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>CaseBlock : `{` CaseClauses? DefaultClause CaseClauses? `}`</emu-grammar>
+      <emu-alg>
+        1. If the first |CaseClauses| is present, let _names1_ be the LexicallyDeclaredNames of the first |CaseClauses|.
+        1. Else, let _names1_ be a new empty List.
+        1. Let _names2_ be the LexicallyDeclaredNames of |DefaultClause|.
+        1. If the second |CaseClauses| is present, let _names3_ be the LexicallyDeclaredNames of the second |CaseClauses|.
+        1. Else, let _names3_ be a new empty List.
+        1. Return the list-concatenation of _names1_, _names2_, and _names3_.
+      </emu-alg>
+      <emu-grammar>CaseClauses : CaseClauses CaseClause</emu-grammar>
+      <emu-alg>
+        1. Let _names1_ be the LexicallyDeclaredNames of |CaseClauses|.
+        1. Let _names2_ be the LexicallyDeclaredNames of |CaseClause|.
+        1. Return the list-concatenation of _names1_ and _names2_.
+      </emu-alg>
+      <emu-grammar>CaseClause : `case` Expression `:` StatementList?</emu-grammar>
+      <emu-alg>
+        1. If the |StatementList| is present, return the LexicallyDeclaredNames of |StatementList|.
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>DefaultClause : `default` `:` StatementList?</emu-grammar>
+      <emu-alg>
+        1. If the |StatementList| is present, return the LexicallyDeclaredNames of |StatementList|.
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>LabelledStatement : LabelIdentifier `:` LabelledItem</emu-grammar>
+      <emu-alg>
+        1. Return the LexicallyDeclaredNames of |LabelledItem|.
+      </emu-alg>
+      <emu-grammar>LabelledItem : Statement</emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>LabelledItem : FunctionDeclaration</emu-grammar>
+      <emu-alg>
+        1. Return the BoundNames of |FunctionDeclaration|.
+      </emu-alg>
+      <emu-grammar>FunctionStatementList : [empty]</emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>FunctionStatementList : StatementList</emu-grammar>
+      <emu-alg>
+        1. Return the TopLevelLexicallyDeclaredNames of |StatementList|.
+      </emu-alg>
+      <emu-grammar>ClassStaticBlockStatementList : [empty]</emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>ClassStaticBlockStatementList : StatementList</emu-grammar>
+      <emu-alg>
+        1. Return the TopLevelLexicallyDeclaredNames of |StatementList|.
+      </emu-alg>
+      <emu-grammar>ConciseBody : ExpressionBody</emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>
+        AsyncConciseBody : ExpressionBody
+      </emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>Script : [empty]</emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>ScriptBody : StatementList</emu-grammar>
+      <emu-alg>
+        1. Return the TopLevelLexicallyDeclaredNames of |StatementList|.
+      </emu-alg>
+      <emu-note>
+        <p>At the top level of a |Script|, function declarations are treated like var declarations rather than like lexical declarations.</p>
+      </emu-note>
+      <emu-note>
+        <p>The LexicallyDeclaredNames of a |Module| includes the names of all of its imported bindings.</p>
+      </emu-note>
+      <emu-grammar>ModuleItemList : ModuleItemList ModuleItem</emu-grammar>
+      <emu-alg>
+        1. Let _names1_ be the LexicallyDeclaredNames of |ModuleItemList|.
+        1. Let _names2_ be the LexicallyDeclaredNames of |ModuleItem|.
+        1. Return the list-concatenation of _names1_ and _names2_.
+      </emu-alg>
+      <emu-grammar>ModuleItem : ImportDeclaration</emu-grammar>
+      <emu-alg>
+        1. Return the BoundNames of |ImportDeclaration|.
+      </emu-alg>
+      <emu-grammar>ModuleItem : ExportDeclaration</emu-grammar>
+      <emu-alg>
+        1. If |ExportDeclaration| is `export` |VariableStatement|, return a new empty List.
+        1. Return the BoundNames of |ExportDeclaration|.
+      </emu-alg>
+      <emu-grammar>ModuleItem : StatementListItem</emu-grammar>
+      <emu-alg>
+        1. Return the LexicallyDeclaredNames of |StatementListItem|.
+      </emu-alg>
+      <emu-note>
+        <p>At the top level of a |Module|, function declarations are treated like lexical declarations rather than like var declarations.</p>
+      </emu-note>
+    </emu-clause>
+
+    <emu-clause id="sec-static-semantics-lexicallyscopeddeclarations" oldids="sec-block-static-semantics-lexicallyscopeddeclarations,sec-switch-statement-static-semantics-lexicallyscopeddeclarations,sec-labelled-statements-static-semantics-lexicallyscopeddeclarations,sec-function-definitions-static-semantics-lexicallyscopeddeclarations,sec-arrow-function-definitions-static-semantics-lexicallyscopeddeclarations,sec-async-arrow-function-definitions-static-semantics-LexicallyScopedDeclarations,sec-scripts-static-semantics-lexicallyscopeddeclarations,sec-module-semantics-static-semantics-lexicallyscopeddeclarations,sec-exports-static-semantics-lexicallyscopeddeclarations" type="sdo">
+      <h1>Static Semantics: LexicallyScopedDeclarations ( ): a List of Parse Nodes</h1>
+      <dl class="header">
+      </dl>
+      <emu-grammar>StatementList : StatementList StatementListItem</emu-grammar>
+      <emu-alg>
+        1. Let _declarations1_ be the LexicallyScopedDeclarations of |StatementList|.
+        1. Let _declarations2_ be the LexicallyScopedDeclarations of |StatementListItem|.
+        1. Return the list-concatenation of _declarations1_ and _declarations2_.
+      </emu-alg>
+      <emu-grammar>StatementListItem : Statement</emu-grammar>
+      <emu-alg>
+        1. If |Statement| is <emu-grammar>Statement : LabelledStatement</emu-grammar>, return the LexicallyScopedDeclarations of |LabelledStatement|.
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>StatementListItem : Declaration</emu-grammar>
+      <emu-alg>
+        1. Return a List whose sole element is the DeclarationPart of |Declaration|.
+      </emu-alg>
+      <emu-grammar>CaseBlock : `{` `}`</emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>CaseBlock : `{` CaseClauses? DefaultClause CaseClauses? `}`</emu-grammar>
+      <emu-alg>
+        1. If the first |CaseClauses| is present, let _declarations1_ be the LexicallyScopedDeclarations of the first |CaseClauses|.
+        1. Else, let _declarations1_ be a new empty List.
+        1. Let _declarations2_ be the LexicallyScopedDeclarations of |DefaultClause|.
+        1. If the second |CaseClauses| is present, let _declarations3_ be the LexicallyScopedDeclarations of the second |CaseClauses|.
+        1. Else, let _declarations3_ be a new empty List.
+        1. Return the list-concatenation of _declarations1_, _declarations2_, and _declarations3_.
+      </emu-alg>
+      <emu-grammar>CaseClauses : CaseClauses CaseClause</emu-grammar>
+      <emu-alg>
+        1. Let _declarations1_ be the LexicallyScopedDeclarations of |CaseClauses|.
+        1. Let _declarations2_ be the LexicallyScopedDeclarations of |CaseClause|.
+        1. Return the list-concatenation of _declarations1_ and _declarations2_.
+      </emu-alg>
+      <emu-grammar>CaseClause : `case` Expression `:` StatementList?</emu-grammar>
+      <emu-alg>
+        1. If the |StatementList| is present, return the LexicallyScopedDeclarations of |StatementList|.
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>DefaultClause : `default` `:` StatementList?</emu-grammar>
+      <emu-alg>
+        1. If the |StatementList| is present, return the LexicallyScopedDeclarations of |StatementList|.
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>LabelledStatement : LabelIdentifier `:` LabelledItem</emu-grammar>
+      <emu-alg>
+        1. Return the LexicallyScopedDeclarations of |LabelledItem|.
+      </emu-alg>
+      <emu-grammar>LabelledItem : Statement</emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>LabelledItem : FunctionDeclaration</emu-grammar>
+      <emu-alg>
+        1. Return « |FunctionDeclaration| ».
+      </emu-alg>
+      <emu-grammar>FunctionStatementList : [empty]</emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>FunctionStatementList : StatementList</emu-grammar>
+      <emu-alg>
+        1. Return the TopLevelLexicallyScopedDeclarations of |StatementList|.
+      </emu-alg>
+      <emu-grammar>ClassStaticBlockStatementList : [empty]</emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>ClassStaticBlockStatementList : StatementList</emu-grammar>
+      <emu-alg>
+        1. Return the TopLevelLexicallyScopedDeclarations of |StatementList|.
+      </emu-alg>
+      <emu-grammar>ConciseBody : ExpressionBody</emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>
+        AsyncConciseBody : ExpressionBody
+      </emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>Script : [empty]</emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>ScriptBody : StatementList</emu-grammar>
+      <emu-alg>
+        1. Return the TopLevelLexicallyScopedDeclarations of |StatementList|.
+      </emu-alg>
+      <emu-grammar>Module : [empty]</emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>ModuleItemList : ModuleItemList ModuleItem</emu-grammar>
+      <emu-alg>
+        1. Let _declarations1_ be the LexicallyScopedDeclarations of |ModuleItemList|.
+        1. Let _declarations2_ be the LexicallyScopedDeclarations of |ModuleItem|.
+        1. Return the list-concatenation of _declarations1_ and _declarations2_.
+      </emu-alg>
+      <emu-grammar>ModuleItem : ImportDeclaration</emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>
+        ExportDeclaration :
+          `export` ExportFromClause FromClause WithClause? `;`
+          `export` NamedExports `;`
+          `export` VariableStatement
+      </emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>ExportDeclaration : `export` Declaration</emu-grammar>
+      <emu-alg>
+        1. Return a List whose sole element is the DeclarationPart of |Declaration|.
+      </emu-alg>
+      <emu-grammar>ExportDeclaration : `export` `default` HoistableDeclaration</emu-grammar>
+      <emu-alg>
+        1. Return a List whose sole element is the DeclarationPart of |HoistableDeclaration|.
+      </emu-alg>
+      <emu-grammar>ExportDeclaration : `export` `default` ClassDeclaration</emu-grammar>
+      <emu-alg>
+        1. Return a List whose sole element is |ClassDeclaration|.
+      </emu-alg>
+      <emu-grammar>ExportDeclaration : `export` `default` AssignmentExpression `;`</emu-grammar>
+      <emu-alg>
+        1. Return a List whose sole element is this |ExportDeclaration|.
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-static-semantics-vardeclarednames" oldids="sec-statement-semantics-static-semantics-vardeclarednames,sec-block-static-semantics-vardeclarednames,sec-variable-statement-static-semantics-vardeclarednames,sec-if-statement-static-semantics-vardeclarednames,sec-do-while-statement-static-semantics-vardeclarednames,sec-while-statement-static-semantics-vardeclarednames,sec-for-statement-static-semantics-vardeclarednames,sec-for-in-and-for-of-statements-static-semantics-vardeclarednames,sec-with-statement-static-semantics-vardeclarednames,sec-switch-statement-static-semantics-vardeclarednames,sec-labelled-statements-static-semantics-vardeclarednames,sec-try-statement-static-semantics-vardeclarednames,sec-function-definitions-static-semantics-vardeclarednames,sec-arrow-function-definitions-static-semantics-vardeclarednames,sec-async-arrow-function-definitions-static-semantics-VarDeclaredNames,sec-scripts-static-semantics-vardeclarednames,sec-module-semantics-static-semantics-vardeclarednames" type="sdo">
+      <h1>Static Semantics: VarDeclaredNames ( ): a List of Strings</h1>
+      <dl class="header">
+      </dl>
+      <emu-grammar>
+        Statement :
+          EmptyStatement
+          ExpressionStatement
+          ContinueStatement
+          BreakStatement
+          ReturnStatement
+          ThrowStatement
+          DebuggerStatement
+      </emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>Block : `{` `}`</emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>StatementList : StatementList StatementListItem</emu-grammar>
+      <emu-alg>
+        1. Let _names1_ be the VarDeclaredNames of |StatementList|.
+        1. Let _names2_ be the VarDeclaredNames of |StatementListItem|.
+        1. Return the list-concatenation of _names1_ and _names2_.
+      </emu-alg>
+      <emu-grammar>StatementListItem : Declaration</emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>VariableStatement : `var` VariableDeclarationList `;`</emu-grammar>
+      <emu-alg>
+        1. Return the BoundNames of |VariableDeclarationList|.
+      </emu-alg>
+      <emu-grammar>IfStatement : `if` `(` Expression `)` Statement `else` Statement</emu-grammar>
+      <emu-alg>
+        1. Let _names1_ be the VarDeclaredNames of the first |Statement|.
+        1. Let _names2_ be the VarDeclaredNames of the second |Statement|.
+        1. Return the list-concatenation of _names1_ and _names2_.
+      </emu-alg>
+      <emu-grammar>IfStatement : `if` `(` Expression `)` Statement</emu-grammar>
+      <emu-alg>
+        1. Return the VarDeclaredNames of |Statement|.
+      </emu-alg>
+      <emu-grammar>DoWhileStatement : `do` Statement `while` `(` Expression `)` `;`</emu-grammar>
+      <emu-alg>
+        1. Return the VarDeclaredNames of |Statement|.
+      </emu-alg>
+      <emu-grammar>WhileStatement : `while` `(` Expression `)` Statement</emu-grammar>
+      <emu-alg>
+        1. Return the VarDeclaredNames of |Statement|.
+      </emu-alg>
+      <emu-grammar>ForStatement : `for` `(` Expression? `;` Expression? `;` Expression? `)` Statement</emu-grammar>
+      <emu-alg>
+        1. Return the VarDeclaredNames of |Statement|.
+      </emu-alg>
+      <emu-grammar>ForStatement : `for` `(` `var` VariableDeclarationList `;` Expression? `;` Expression? `)` Statement</emu-grammar>
+      <emu-alg>
+        1. Let _names1_ be the BoundNames of |VariableDeclarationList|.
+        1. Let _names2_ be the VarDeclaredNames of |Statement|.
+        1. Return the list-concatenation of _names1_ and _names2_.
+      </emu-alg>
+      <emu-grammar>ForStatement : `for` `(` LexicalDeclaration Expression? `;` Expression? `)` Statement</emu-grammar>
+      <emu-alg>
+        1. Return the VarDeclaredNames of |Statement|.
+      </emu-alg>
+      <emu-grammar>
+        ForInOfStatement :
+          `for` `(` LeftHandSideExpression `in` Expression `)` Statement
+          `for` `(` ForDeclaration `in` Expression `)` Statement
+          `for` `(` LeftHandSideExpression `of` AssignmentExpression `)` Statement
+          `for` `(` ForDeclaration `of` AssignmentExpression `)` Statement
+          `for` `await` `(` LeftHandSideExpression `of` AssignmentExpression `)` Statement
+          `for` `await` `(` ForDeclaration `of` AssignmentExpression `)` Statement
+      </emu-grammar>
+      <emu-alg>
+        1. Return the VarDeclaredNames of |Statement|.
+      </emu-alg>
+      <emu-grammar>
+        ForInOfStatement :
+          `for` `(` `var` ForBinding `in` Expression `)` Statement
+          `for` `(` `var` ForBinding `of` AssignmentExpression `)` Statement
+          `for` `await` `(` `var` ForBinding `of` AssignmentExpression `)` Statement
+      </emu-grammar>
+      <emu-alg>
+        1. Let _names1_ be the BoundNames of |ForBinding|.
+        1. Let _names2_ be the VarDeclaredNames of |Statement|.
+        1. Return the list-concatenation of _names1_ and _names2_.
+      </emu-alg>
+      <emu-note>
+        <p>This section is extended by Annex <emu-xref href="#sec-initializers-in-forin-statement-heads"></emu-xref>.</p>
+      </emu-note>
+      <emu-grammar>WithStatement : `with` `(` Expression `)` Statement</emu-grammar>
+      <emu-alg>
+        1. Return the VarDeclaredNames of |Statement|.
+      </emu-alg>
+      <emu-grammar>SwitchStatement : `switch` `(` Expression `)` CaseBlock</emu-grammar>
+      <emu-alg>
+        1. Return the VarDeclaredNames of |CaseBlock|.
+      </emu-alg>
+      <emu-grammar>CaseBlock : `{` `}`</emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>CaseBlock : `{` CaseClauses? DefaultClause CaseClauses? `}`</emu-grammar>
+      <emu-alg>
+        1. If the first |CaseClauses| is present, let _names1_ be the VarDeclaredNames of the first |CaseClauses|.
+        1. Else, let _names1_ be a new empty List.
+        1. Let _names2_ be the VarDeclaredNames of |DefaultClause|.
+        1. If the second |CaseClauses| is present, let _names3_ be the VarDeclaredNames of the second |CaseClauses|.
+        1. Else, let _names3_ be a new empty List.
+        1. Return the list-concatenation of _names1_, _names2_, and _names3_.
+      </emu-alg>
+      <emu-grammar>CaseClauses : CaseClauses CaseClause</emu-grammar>
+      <emu-alg>
+        1. Let _names1_ be the VarDeclaredNames of |CaseClauses|.
+        1. Let _names2_ be the VarDeclaredNames of |CaseClause|.
+        1. Return the list-concatenation of _names1_ and _names2_.
+      </emu-alg>
+      <emu-grammar>CaseClause : `case` Expression `:` StatementList?</emu-grammar>
+      <emu-alg>
+        1. If the |StatementList| is present, return the VarDeclaredNames of |StatementList|.
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>DefaultClause : `default` `:` StatementList?</emu-grammar>
+      <emu-alg>
+        1. If the |StatementList| is present, return the VarDeclaredNames of |StatementList|.
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>LabelledStatement : LabelIdentifier `:` LabelledItem</emu-grammar>
+      <emu-alg>
+        1. Return the VarDeclaredNames of |LabelledItem|.
+      </emu-alg>
+      <emu-grammar>LabelledItem : FunctionDeclaration</emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>TryStatement : `try` Block Catch</emu-grammar>
+      <emu-alg>
+        1. Let _names1_ be the VarDeclaredNames of |Block|.
+        1. Let _names2_ be the VarDeclaredNames of |Catch|.
+        1. Return the list-concatenation of _names1_ and _names2_.
+      </emu-alg>
+      <emu-grammar>TryStatement : `try` Block Finally</emu-grammar>
+      <emu-alg>
+        1. Let _names1_ be the VarDeclaredNames of |Block|.
+        1. Let _names2_ be the VarDeclaredNames of |Finally|.
+        1. Return the list-concatenation of _names1_ and _names2_.
+      </emu-alg>
+      <emu-grammar>TryStatement : `try` Block Catch Finally</emu-grammar>
+      <emu-alg>
+        1. Let _names1_ be the VarDeclaredNames of |Block|.
+        1. Let _names2_ be the VarDeclaredNames of |Catch|.
+        1. Let _names3_ be the VarDeclaredNames of |Finally|.
+        1. Return the list-concatenation of _names1_, _names2_, and _names3_.
+      </emu-alg>
+      <emu-grammar>Catch : `catch` `(` CatchParameter `)` Block</emu-grammar>
+      <emu-alg>
+        1. Return the VarDeclaredNames of |Block|.
+      </emu-alg>
+      <emu-grammar>FunctionStatementList : [empty]</emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>FunctionStatementList : StatementList</emu-grammar>
+      <emu-alg>
+        1. Return the TopLevelVarDeclaredNames of |StatementList|.
+      </emu-alg>
+      <emu-grammar>ClassStaticBlockStatementList : [empty]</emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>ClassStaticBlockStatementList : StatementList</emu-grammar>
+      <emu-alg>
+        1. Return the TopLevelVarDeclaredNames of |StatementList|.
+      </emu-alg>
+      <emu-grammar>ConciseBody : ExpressionBody</emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>
+        AsyncConciseBody : ExpressionBody
+      </emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>Script : [empty]</emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>ScriptBody : StatementList</emu-grammar>
+      <emu-alg>
+        1. Return the TopLevelVarDeclaredNames of |StatementList|.
+      </emu-alg>
+      <emu-grammar>ModuleItemList : ModuleItemList ModuleItem</emu-grammar>
+      <emu-alg>
+        1. Let _names1_ be the VarDeclaredNames of |ModuleItemList|.
+        1. Let _names2_ be the VarDeclaredNames of |ModuleItem|.
+        1. Return the list-concatenation of _names1_ and _names2_.
+      </emu-alg>
+      <emu-grammar>ModuleItem : ImportDeclaration</emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>ModuleItem : ExportDeclaration</emu-grammar>
+      <emu-alg>
+        1. If |ExportDeclaration| is `export` |VariableStatement|, return the BoundNames of |ExportDeclaration|.
+        1. Return a new empty List.
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-static-semantics-varscopeddeclarations" oldids="sec-statement-semantics-static-semantics-varscopeddeclarations,sec-block-static-semantics-varscopeddeclarations,sec-variable-statement-static-semantics-varscopeddeclarations,sec-if-statement-static-semantics-varscopeddeclarations,sec-do-while-statement-static-semantics-varscopeddeclarations,sec-while-statement-static-semantics-varscopeddeclarations,sec-for-statement-static-semantics-varscopeddeclarations,sec-for-in-and-for-of-statements-static-semantics-varscopeddeclarations,sec-with-statement-static-semantics-varscopeddeclarations,sec-switch-statement-static-semantics-varscopeddeclarations,sec-labelled-statements-static-semantics-varscopeddeclarations,sec-try-statement-static-semantics-varscopeddeclarations,sec-function-definitions-static-semantics-varscopeddeclarations,sec-arrow-function-definitions-static-semantics-varscopeddeclarations,sec-async-arrow-function-definitions-static-semantics-VarScopedDeclarations,sec-scripts-static-semantics-varscopeddeclarations,sec-module-semantics-static-semantics-varscopeddeclarations" type="sdo">
+      <h1>Static Semantics: VarScopedDeclarations ( ): a List of Parse Nodes</h1>
+      <dl class="header">
+      </dl>
+      <emu-grammar>
+        Statement :
+          EmptyStatement
+          ExpressionStatement
+          ContinueStatement
+          BreakStatement
+          ReturnStatement
+          ThrowStatement
+          DebuggerStatement
+      </emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>Block : `{` `}`</emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>StatementList : StatementList StatementListItem</emu-grammar>
+      <emu-alg>
+        1. Let _declarations1_ be the VarScopedDeclarations of |StatementList|.
+        1. Let _declarations2_ be the VarScopedDeclarations of |StatementListItem|.
+        1. Return the list-concatenation of _declarations1_ and _declarations2_.
+      </emu-alg>
+      <emu-grammar>StatementListItem : Declaration</emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>VariableDeclarationList : VariableDeclaration</emu-grammar>
+      <emu-alg>
+        1. Return « |VariableDeclaration| ».
+      </emu-alg>
+      <emu-grammar>VariableDeclarationList : VariableDeclarationList `,` VariableDeclaration</emu-grammar>
+      <emu-alg>
+        1. Let _declarations1_ be the VarScopedDeclarations of |VariableDeclarationList|.
+        1. Return the list-concatenation of _declarations1_ and « |VariableDeclaration| ».
+      </emu-alg>
+      <emu-grammar>IfStatement : `if` `(` Expression `)` Statement `else` Statement</emu-grammar>
+      <emu-alg>
+        1. Let _declarations1_ be the VarScopedDeclarations of the first |Statement|.
+        1. Let _declarations2_ be the VarScopedDeclarations of the second |Statement|.
+        1. Return the list-concatenation of _declarations1_ and _declarations2_.
+      </emu-alg>
+      <emu-grammar>IfStatement : `if` `(` Expression `)` Statement</emu-grammar>
+      <emu-alg>
+        1. Return the VarScopedDeclarations of |Statement|.
+      </emu-alg>
+      <emu-grammar>DoWhileStatement : `do` Statement `while` `(` Expression `)` `;`</emu-grammar>
+      <emu-alg>
+        1. Return the VarScopedDeclarations of |Statement|.
+      </emu-alg>
+      <emu-grammar>WhileStatement : `while` `(` Expression `)` Statement</emu-grammar>
+      <emu-alg>
+        1. Return the VarScopedDeclarations of |Statement|.
+      </emu-alg>
+      <emu-grammar>ForStatement : `for` `(` Expression? `;` Expression? `;` Expression? `)` Statement</emu-grammar>
+      <emu-alg>
+        1. Return the VarScopedDeclarations of |Statement|.
+      </emu-alg>
+      <emu-grammar>ForStatement : `for` `(` `var` VariableDeclarationList `;` Expression? `;` Expression? `)` Statement</emu-grammar>
+      <emu-alg>
+        1. Let _declarations1_ be the VarScopedDeclarations of |VariableDeclarationList|.
+        1. Let _declarations2_ be the VarScopedDeclarations of |Statement|.
+        1. Return the list-concatenation of _declarations1_ and _declarations2_.
+      </emu-alg>
+      <emu-grammar>ForStatement : `for` `(` LexicalDeclaration Expression? `;` Expression? `)` Statement</emu-grammar>
+      <emu-alg>
+        1. Return the VarScopedDeclarations of |Statement|.
+      </emu-alg>
+      <emu-grammar>
+        ForInOfStatement :
+          `for` `(` LeftHandSideExpression `in` Expression `)` Statement
+          `for` `(` ForDeclaration `in` Expression `)` Statement
+          `for` `(` LeftHandSideExpression `of` AssignmentExpression `)` Statement
+          `for` `(` ForDeclaration `of` AssignmentExpression `)` Statement
+          `for` `await` `(` LeftHandSideExpression `of` AssignmentExpression `)` Statement
+          `for` `await` `(` ForDeclaration `of` AssignmentExpression `)` Statement
+      </emu-grammar>
+      <emu-alg>
+        1. Return the VarScopedDeclarations of |Statement|.
+      </emu-alg>
+      <emu-grammar>
+        ForInOfStatement :
+          `for` `(` `var` ForBinding `in` Expression `)` Statement
+          `for` `(` `var` ForBinding `of` AssignmentExpression `)` Statement
+          `for` `await` `(` `var` ForBinding `of` AssignmentExpression `)` Statement
+      </emu-grammar>
+      <emu-alg>
+        1. Let _declarations1_ be « |ForBinding| ».
+        1. Let _declarations2_ be the VarScopedDeclarations of |Statement|.
+        1. Return the list-concatenation of _declarations1_ and _declarations2_.
+      </emu-alg>
+      <emu-note>
+        <p>This section is extended by Annex <emu-xref href="#sec-initializers-in-forin-statement-heads"></emu-xref>.</p>
+      </emu-note>
+      <emu-grammar>WithStatement : `with` `(` Expression `)` Statement</emu-grammar>
+      <emu-alg>
+        1. Return the VarScopedDeclarations of |Statement|.
+      </emu-alg>
+      <emu-grammar>SwitchStatement : `switch` `(` Expression `)` CaseBlock</emu-grammar>
+      <emu-alg>
+        1. Return the VarScopedDeclarations of |CaseBlock|.
+      </emu-alg>
+      <emu-grammar>CaseBlock : `{` `}`</emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>CaseBlock : `{` CaseClauses? DefaultClause CaseClauses? `}`</emu-grammar>
+      <emu-alg>
+        1. If the first |CaseClauses| is present, let _declarations1_ be the VarScopedDeclarations of the first |CaseClauses|.
+        1. Else, let _declarations1_ be a new empty List.
+        1. Let _declarations2_ be the VarScopedDeclarations of |DefaultClause|.
+        1. If the second |CaseClauses| is present, let _declarations3_ be the VarScopedDeclarations of the second |CaseClauses|.
+        1. Else, let _declarations3_ be a new empty List.
+        1. Return the list-concatenation of _declarations1_, _declarations2_, and _declarations3_.
+      </emu-alg>
+      <emu-grammar>CaseClauses : CaseClauses CaseClause</emu-grammar>
+      <emu-alg>
+        1. Let _declarations1_ be the VarScopedDeclarations of |CaseClauses|.
+        1. Let _declarations2_ be the VarScopedDeclarations of |CaseClause|.
+        1. Return the list-concatenation of _declarations1_ and _declarations2_.
+      </emu-alg>
+      <emu-grammar>CaseClause : `case` Expression `:` StatementList?</emu-grammar>
+      <emu-alg>
+        1. If the |StatementList| is present, return the VarScopedDeclarations of |StatementList|.
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>DefaultClause : `default` `:` StatementList?</emu-grammar>
+      <emu-alg>
+        1. If the |StatementList| is present, return the VarScopedDeclarations of |StatementList|.
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>LabelledStatement : LabelIdentifier `:` LabelledItem</emu-grammar>
+      <emu-alg>
+        1. Return the VarScopedDeclarations of |LabelledItem|.
+      </emu-alg>
+      <emu-grammar>LabelledItem : FunctionDeclaration</emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>TryStatement : `try` Block Catch</emu-grammar>
+      <emu-alg>
+        1. Let _declarations1_ be the VarScopedDeclarations of |Block|.
+        1. Let _declarations2_ be the VarScopedDeclarations of |Catch|.
+        1. Return the list-concatenation of _declarations1_ and _declarations2_.
+      </emu-alg>
+      <emu-grammar>TryStatement : `try` Block Finally</emu-grammar>
+      <emu-alg>
+        1. Let _declarations1_ be the VarScopedDeclarations of |Block|.
+        1. Let _declarations2_ be the VarScopedDeclarations of |Finally|.
+        1. Return the list-concatenation of _declarations1_ and _declarations2_.
+      </emu-alg>
+      <emu-grammar>TryStatement : `try` Block Catch Finally</emu-grammar>
+      <emu-alg>
+        1. Let _declarations1_ be the VarScopedDeclarations of |Block|.
+        1. Let _declarations2_ be the VarScopedDeclarations of |Catch|.
+        1. Let _declarations3_ be the VarScopedDeclarations of |Finally|.
+        1. Return the list-concatenation of _declarations1_, _declarations2_, and _declarations3_.
+      </emu-alg>
+      <emu-grammar>Catch : `catch` `(` CatchParameter `)` Block</emu-grammar>
+      <emu-alg>
+        1. Return the VarScopedDeclarations of |Block|.
+      </emu-alg>
+      <emu-grammar>FunctionStatementList : [empty]</emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>FunctionStatementList : StatementList</emu-grammar>
+      <emu-alg>
+        1. Return the TopLevelVarScopedDeclarations of |StatementList|.
+      </emu-alg>
+      <emu-grammar>ClassStaticBlockStatementList : [empty]</emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>ClassStaticBlockStatementList : StatementList</emu-grammar>
+      <emu-alg>
+        1. Return the TopLevelVarScopedDeclarations of |StatementList|.
+      </emu-alg>
+      <emu-grammar>ConciseBody : ExpressionBody</emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>
+        AsyncConciseBody : ExpressionBody
+      </emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>Script : [empty]</emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>ScriptBody : StatementList</emu-grammar>
+      <emu-alg>
+        1. Return the TopLevelVarScopedDeclarations of |StatementList|.
+      </emu-alg>
+      <emu-grammar>Module : [empty]</emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>ModuleItemList : ModuleItemList ModuleItem</emu-grammar>
+      <emu-alg>
+        1. Let _declarations1_ be the VarScopedDeclarations of |ModuleItemList|.
+        1. Let _declarations2_ be the VarScopedDeclarations of |ModuleItem|.
+        1. Return the list-concatenation of _declarations1_ and _declarations2_.
+      </emu-alg>
+      <emu-grammar>ModuleItem : ImportDeclaration</emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>ModuleItem : ExportDeclaration</emu-grammar>
+      <emu-alg>
+        1. If |ExportDeclaration| is `export` |VariableStatement|, return the VarScopedDeclarations of |VariableStatement|.
+        1. Return a new empty List.
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-static-semantics-toplevellexicallydeclarednames" oldids="sec-block-static-semantics-toplevellexicallydeclarednames,sec-labelled-statements-static-semantics-toplevellexicallydeclarednames" type="sdo">
+      <h1>Static Semantics: TopLevelLexicallyDeclaredNames ( ): a List of Strings</h1>
+      <dl class="header">
+      </dl>
+      <emu-grammar>StatementList : StatementList StatementListItem</emu-grammar>
+      <emu-alg>
+        1. Let _names1_ be the TopLevelLexicallyDeclaredNames of |StatementList|.
+        1. Let _names2_ be the TopLevelLexicallyDeclaredNames of |StatementListItem|.
+        1. Return the list-concatenation of _names1_ and _names2_.
+      </emu-alg>
+      <emu-grammar>StatementListItem : Statement</emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>StatementListItem : Declaration</emu-grammar>
+      <emu-alg>
+        1. If |Declaration| is <emu-grammar>Declaration : HoistableDeclaration</emu-grammar>, then
+          1. Return a new empty List.
+        1. Return the BoundNames of |Declaration|.
+      </emu-alg>
+      <emu-note>
+        <p>At the top level of a function, or script, function declarations are treated like var declarations rather than like lexical declarations.</p>
+      </emu-note>
+    </emu-clause>
+
+    <emu-clause id="sec-static-semantics-toplevellexicallyscopeddeclarations" oldids="sec-block-static-semantics-toplevellexicallyscopeddeclarations,sec-labelled-statements-static-semantics-toplevellexicallyscopeddeclarations" type="sdo">
+      <h1>Static Semantics: TopLevelLexicallyScopedDeclarations ( ): a List of Parse Nodes</h1>
+      <dl class="header">
+      </dl>
+      <emu-grammar>StatementList : StatementList StatementListItem</emu-grammar>
+      <emu-alg>
+        1. Let _declarations1_ be the TopLevelLexicallyScopedDeclarations of |StatementList|.
+        1. Let _declarations2_ be the TopLevelLexicallyScopedDeclarations of |StatementListItem|.
+        1. Return the list-concatenation of _declarations1_ and _declarations2_.
+      </emu-alg>
+      <emu-grammar>StatementListItem : Statement</emu-grammar>
+      <emu-alg>
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>StatementListItem : Declaration</emu-grammar>
+      <emu-alg>
+        1. If |Declaration| is <emu-grammar>Declaration : HoistableDeclaration</emu-grammar>, then
+          1. Return a new empty List.
+        1. Return « |Declaration| ».
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-static-semantics-toplevelvardeclarednames" oldids="sec-block-static-semantics-toplevelvardeclarednames,sec-labelled-statements-static-semantics-toplevelvardeclarednames" type="sdo">
+      <h1>Static Semantics: TopLevelVarDeclaredNames ( ): a List of Strings</h1>
+      <dl class="header">
+      </dl>
+      <emu-grammar>StatementList : StatementList StatementListItem</emu-grammar>
+      <emu-alg>
+        1. Let _names1_ be the TopLevelVarDeclaredNames of |StatementList|.
+        1. Let _names2_ be the TopLevelVarDeclaredNames of |StatementListItem|.
+        1. Return the list-concatenation of _names1_ and _names2_.
+      </emu-alg>
+      <emu-grammar>StatementListItem : Declaration</emu-grammar>
+      <emu-alg>
+        1. If |Declaration| is <emu-grammar>Declaration : HoistableDeclaration</emu-grammar>, then
+          1. Return the BoundNames of |HoistableDeclaration|.
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>StatementListItem : Statement</emu-grammar>
+      <emu-alg>
+        1. If |Statement| is <emu-grammar>Statement : LabelledStatement</emu-grammar>, return the TopLevelVarDeclaredNames of |Statement|.
+        1. Return the VarDeclaredNames of |Statement|.
+      </emu-alg>
+      <emu-note>
+        <p>At the top level of a function or script, inner function declarations are treated like var declarations.</p>
+      </emu-note>
+      <emu-grammar>LabelledStatement : LabelIdentifier `:` LabelledItem</emu-grammar>
+      <emu-alg>
+        1. Return the TopLevelVarDeclaredNames of |LabelledItem|.
+      </emu-alg>
+      <emu-grammar>LabelledItem : Statement</emu-grammar>
+      <emu-alg>
+        1. If |Statement| is <emu-grammar>Statement : LabelledStatement</emu-grammar>, return the TopLevelVarDeclaredNames of |Statement|.
+        1. Return the VarDeclaredNames of |Statement|.
+      </emu-alg>
+      <emu-grammar>LabelledItem : FunctionDeclaration</emu-grammar>
+      <emu-alg>
+        1. Return the BoundNames of |FunctionDeclaration|.
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-static-semantics-toplevelvarscopeddeclarations" oldids="sec-block-static-semantics-toplevelvarscopeddeclarations,sec-labelled-statements-static-semantics-toplevelvarscopeddeclarations" type="sdo">
+      <h1>Static Semantics: TopLevelVarScopedDeclarations ( ): a List of Parse Nodes</h1>
+      <dl class="header">
+      </dl>
+      <emu-grammar>StatementList : StatementList StatementListItem</emu-grammar>
+      <emu-alg>
+        1. Let _declarations1_ be the TopLevelVarScopedDeclarations of |StatementList|.
+        1. Let _declarations2_ be the TopLevelVarScopedDeclarations of |StatementListItem|.
+        1. Return the list-concatenation of _declarations1_ and _declarations2_.
+      </emu-alg>
+      <emu-grammar>StatementListItem : Statement</emu-grammar>
+      <emu-alg>
+        1. If |Statement| is <emu-grammar>Statement : LabelledStatement</emu-grammar>, return the TopLevelVarScopedDeclarations of |Statement|.
+        1. Return the VarScopedDeclarations of |Statement|.
+      </emu-alg>
+      <emu-grammar>StatementListItem : Declaration</emu-grammar>
+      <emu-alg>
+        1. If |Declaration| is <emu-grammar>Declaration : HoistableDeclaration</emu-grammar>, then
+          1. Let _declaration_ be the DeclarationPart of |HoistableDeclaration|.
+          1. Return « _declaration_ ».
+        1. Return a new empty List.
+      </emu-alg>
+      <emu-grammar>LabelledStatement : LabelIdentifier `:` LabelledItem</emu-grammar>
+      <emu-alg>
+        1. Return the TopLevelVarScopedDeclarations of |LabelledItem|.
+      </emu-alg>
+      <emu-grammar>LabelledItem : Statement</emu-grammar>
+      <emu-alg>
+        1. If |Statement| is <emu-grammar>Statement : LabelledStatement</emu-grammar>, return the TopLevelVarScopedDeclarations of |Statement|.
+        1. Return the VarScopedDeclarations of |Statement|.
+      </emu-alg>
+      <emu-grammar>LabelledItem : FunctionDeclaration</emu-grammar>
+      <emu-alg>
+        1. Return « |FunctionDeclaration| ».
+      </emu-alg>
+    </emu-clause>
+
         <emu-clause id="sec-object-environment-records-hasbinding-n" type="concrete method">
           <h1>
             HasBinding (
@@ -8345,6 +9164,107 @@
       </emu-grammar>
 
 <emu-grammar type="definition">
+      BlockStatement[Yield, Await, Return] :
+        Block[?Yield, ?Await, ?Return]
+
+      Block[Yield, Await, Return] :
+        `{` StatementList[?Yield, ?Await, ?Return]? `}`
+
+      StatementList[Yield, Await, Return] :
+        StatementListItem[?Yield, ?Await, ?Return]
+        StatementList[?Yield, ?Await, ?Return] StatementListItem[?Yield, ?Await, ?Return]
+
+      StatementListItem[Yield, Await, Return] :
+        Statement[?Yield, ?Await, ?Return]
+        Declaration[?Yield, ?Await]
+    </emu-grammar>
+
+<emu-grammar type="definition">
+      IfStatement[Yield, Await, Return] :
+        `if` `(` Expression[+In, ?Yield, ?Await] `)` Statement[?Yield, ?Await, ?Return] `else` Statement[?Yield, ?Await, ?Return]
+        `if` `(` Expression[+In, ?Yield, ?Await] `)` Statement[?Yield, ?Await, ?Return] [lookahead != `else`]
+    </emu-grammar>
+
+<emu-grammar type="definition">
+      IterationStatement[Yield, Await, Return] :
+        DoWhileStatement[?Yield, ?Await, ?Return]
+        WhileStatement[?Yield, ?Await, ?Return]
+        ForStatement[?Yield, ?Await, ?Return]
+        ForInOfStatement[?Yield, ?Await, ?Return]
+    </emu-grammar>
+
+<emu-grammar type="definition">
+        DoWhileStatement[Yield, Await, Return] :
+          `do` Statement[?Yield, ?Await, ?Return] `while` `(` Expression[+In, ?Yield, ?Await] `)` `;`
+      </emu-grammar>
+
+<emu-grammar type="definition">
+        WhileStatement[Yield, Await, Return] :
+          `while` `(` Expression[+In, ?Yield, ?Await] `)` Statement[?Yield, ?Await, ?Return]
+      </emu-grammar>
+
+<emu-grammar type="definition">
+        ForStatement[Yield, Await, Return] :
+          `for` `(` [lookahead != `let` `[`] Expression[~In, ?Yield, ?Await]? `;` Expression[+In, ?Yield, ?Await]? `;` Expression[+In, ?Yield, ?Await]? `)` Statement[?Yield, ?Await, ?Return]
+          `for` `(` `var` VariableDeclarationList[~In, ?Yield, ?Await] `;` Expression[+In, ?Yield, ?Await]? `;` Expression[+In, ?Yield, ?Await]? `)` Statement[?Yield, ?Await, ?Return]
+          `for` `(` LexicalDeclaration[~In, ?Yield, ?Await] Expression[+In, ?Yield, ?Await]? `;` Expression[+In, ?Yield, ?Await]? `)` Statement[?Yield, ?Await, ?Return]
+      </emu-grammar>
+
+<emu-grammar type="definition">
+      WithStatement[Yield, Await, Return] :
+        `with` `(` Expression[+In, ?Yield, ?Await] `)` Statement[?Yield, ?Await, ?Return]
+    </emu-grammar>
+
+<emu-grammar type="definition">
+      SwitchStatement[Yield, Await, Return] :
+        `switch` `(` Expression[+In, ?Yield, ?Await] `)` CaseBlock[?Yield, ?Await, ?Return]
+
+      CaseBlock[Yield, Await, Return] :
+        `{` CaseClauses[?Yield, ?Await, ?Return]? `}`
+        `{` CaseClauses[?Yield, ?Await, ?Return]? DefaultClause[?Yield, ?Await, ?Return] CaseClauses[?Yield, ?Await, ?Return]? `}`
+
+      CaseClauses[Yield, Await, Return] :
+        CaseClause[?Yield, ?Await, ?Return]
+        CaseClauses[?Yield, ?Await, ?Return] CaseClause[?Yield, ?Await, ?Return]
+
+      CaseClause[Yield, Await, Return] :
+        `case` Expression[+In, ?Yield, ?Await] `:` StatementList[?Yield, ?Await, ?Return]?
+
+      DefaultClause[Yield, Await, Return] :
+        `default` `:` StatementList[?Yield, ?Await, ?Return]?
+    </emu-grammar>
+
+<emu-grammar type="definition">
+      LabelledStatement[Yield, Await, Return] :
+        LabelIdentifier[?Yield, ?Await] `:` LabelledItem[?Yield, ?Await, ?Return]
+
+      LabelledItem[Yield, Await, Return] :
+        Statement[?Yield, ?Await, ?Return]
+        FunctionDeclaration[?Yield, ?Await, ~Default]
+    </emu-grammar>
+
+<emu-grammar type="definition">
+      Module :
+        ModuleBody?
+
+      ModuleBody :
+        ModuleItemList
+
+      ModuleItemList :
+        ModuleItem
+        ModuleItemList ModuleItem
+
+      ModuleItem :
+        ImportDeclaration
+        ExportDeclaration
+        StatementListItem[~Yield, +Await, ~Return]
+
+      ModuleExportName :
+        IdentifierName
+        StringLiteral
+    </emu-grammar>
+
+<emu-grammar type="definition">
       PrivateIdentifier ::
         `#` IdentifierName
 
@@ -8520,27 +9440,6 @@
         CodePoint ::
           HexDigits[~Sep] [> but only if the MV of |HexDigits| &le; 0x10FFFF]
       </emu-grammar>
-
-<emu-grammar type="definition">
-      Module :
-        ModuleBody?
-
-      ModuleBody :
-        ModuleItemList
-
-      ModuleItemList :
-        ModuleItem
-        ModuleItemList ModuleItem
-
-      ModuleItem :
-        ImportDeclaration
-        ExportDeclaration
-        StatementListItem[~Yield, +Await, ~Return]
-
-      ModuleExportName :
-        IdentifierName
-        StringLiteral
-    </emu-grammar>
 
 <emu-grammar type="definition">
         NumericLiteralSeparator ::

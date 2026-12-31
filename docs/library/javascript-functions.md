@@ -218,6 +218,126 @@ Dropping a function name or always rebuilding a `let` breaks the
 inverse law. Erased details such as the function body are outside
 this claim.
 
+## What does a scope bind?
+
+Consider one list of statements in two positions.
+
+```js
+var x;
+function x() {}
+```
+
+| Where the list appears | Lexically declared names | Variable names |
+|---|---|---|
+| Inside a block | `[x]` | `[x]` |
+| At the top of a script or function body | `[]` | `[x, x]` |
+
+A variable declaration contributes to both rows. A function declaration
+changes category. Order and repetitions matter for the later checks on
+these lists. [The example proof](../../examples/javascript/scope_examples.hthr)
+works for every decoded name and every projected parameter list.
+It computes the static queries before asking which programs are valid.
+
+### Follow one computation
+
+The [scope table](../../examples/javascript/README.md#scope-queries)
+covers 41 nonterminals. A grammar alternative can have several methods.
+The eight methods share 114 concrete alternatives, 222 explicit targets
+and 107 implicit delegations. They come from 147 numbered algorithms.
+For instance, a `switch` can have cases before or after its default clause.
+
+```js
+switch (mode) {
+  default: let d;
+  case 1:  let a;
+}
+```
+
+The answer is `[d, a]`. The only `CaseClauses` is still the **second**
+one. The first is absent. The grammar reader numbers occurrences before
+expanding optional children. Compare the `[1,1]` and `[1,2]` rows in
+the [generated dispatch](../../examples/javascript/scopes.hthr).
+They call the same rule with different optional arguments.
+
+```sh
+scripts/ecma-import/translate.py --show 'CaseBlock[1,1].LexicallyDeclaredNames'
+scripts/ecma-import/translate.py --show 'Block[0,1].LexicallyScopedDeclarations'
+scripts/ecma-import/translate.py --uses TopLevelVarDeclaredNames
+scripts/capped target/release/heather check examples/javascript/scope_examples.hthr
+```
+
+The [step reader](../../scripts/ecma-import/scope_steps.py) follows
+local bindings through tests, singleton lists and concatenations.
+The [compiler](../../scripts/ecma-import/scope_model.py) checks the
+receiver, position, result type and availability of each child. For
+example, a top-level variable query on a `Statement` needs the guard
+that identifies a `LabelledStatement`. The [input types](../../examples/javascript/scope_inputs.hthr)
+keep this distinction. An ordinary statement supplies just its variable
+answer. A labelled one also supplies the results needed under the guard.
+
+`Scope::Tree(k)` is indexed by the nonterminal `k`. A `Catch` cannot
+occupy the `Finally` slot. `Scope::fold` computes all the selected
+answers together. In particular it retains both views of a statement
+list until the surrounding production selects one. It reuses the binding
+trees for patterns, variable declarations, functions, classes and
+imports. It discards expression contents and keeps the presence bits
+of optional expressions. The projection accepts more trees than a real
+parser, for example a return outside a function. The proofs apply to
+this larger domain. They omit the additional Annex B productions.
+
+The empty block has a rule returning no lexical names. The selected
+specification gives it no `LexicallyScopedDeclarations` rule. Conversely
+the empty module has both declaration rules but neither name rule.
+`Scope::fold` returns `None` for these gaps. This is distinguishable
+from a defined empty list. Use `--show 'Module[0,0].VarDeclaredNames'`
+to see one of the gaps. There is no such gap on `ModuleBody`.
+
+### Can the declarations recover the names?
+
+For a script, flattening the bound names of the lexical declarations
+recovers the lexical names **in order**. The corresponding law holds
+for variable declarations. It also holds on both views of a statement
+list, for function bodies and across switch cases.
+[`Scope::accounts`](../../examples/javascript/scope_accounts.hthr)
+proves the laws by induction on the tree. It distinguishes an inner
+declaration from a whole `Declaration` in the top-level lexical list.
+The [order laws](../../examples/javascript/scope_laws.hthr) check the
+order independently. `Scope::order` proves that appending any two
+nonempty statement lists concatenates all eight answers in the same
+order. A simultaneous reversal of names and declarations breaks the
+independent order test.
+
+Modules give a precise exception. Compare these two modules.
+
+```js
+import i from "m";
+export default function f() {}
+```
+
+```js
+import "m";
+export default class {}
+```
+
+| Module | Lexical names | Names from scoped declarations | Extra names |
+|---|---|---|---|
+| Default import and named function | `[i, f, *default*]` | `[f]` | `[i, *default*]` |
+| Side-effect import and unnamed class | `[*default*]` | `[*default*]` | `[]` |
+
+An import can bind names without supplying local declarations. A
+named default export adds the synthetic name after the declared name.
+An anonymous class already binds the synthetic name. The
+[origin list](../../examples/javascript/scope_origins.hthr) explains
+both results in a single pass over the module items. Each origin emits
+its own names and declarations at its own position. The extra names
+need not form a suffix of the module's answer.
+
+[`Scope::excess` and `Scope::recover`](../../examples/javascript/scope_extras.hthr)
+show that the length difference is exactly the number of extra entries,
+and that flattening the declarations recovers the lexical names if
+and only if the extra list is empty. The variable list always agrees.
+Neither result assumes distinct names or successful linking.
+
 ## Can the bound names tell us which declarations are constant?
 
 Consider these two declarations in separate modules.

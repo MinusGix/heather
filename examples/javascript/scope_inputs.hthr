@@ -1,0 +1,65 @@
+// Subtrees retained by the eight scope queries. DeclarationPart,
+// a whole Declaration and a default expression export are different
+// sorts of result. Each keeps the projection used by BoundNames.
+import self::declaration_parts;
+
+namespace Scope {
+    inductive Item {
+        Inner(p: Part::Node),
+        Whole(d: Names::Declaration),
+        Variable(v: Names::VariableDeclaration),
+        Iteration(b: Names::ForBinding),
+        DefaultExport,
+    }
+
+    struct Entries {
+        names: List<JSString>,
+        declarations: List<Item>,
+    }
+
+    struct Both {
+        lexical: Entries,
+        variable: Entries,
+    }
+
+    struct Levels {
+        ordinary: Both,
+        top: Both,
+    }
+
+    struct Label {
+        ordinary: Both,
+        top: Entries,
+    }
+
+    // A top-level query on a Statement sees only the labelled arm.
+    inductive Selection {
+        Ordinary(x: Entries),
+        Labelled(x: Label),
+    }
+
+    fn Selection::variable(s: Selection) → Entries {
+        match s {
+            Ordinary(x) => x,
+            Labelled(x) => x.ordinary.variable,
+        }
+    }
+
+    // The empty Block has no LexicallyScopedDeclarations rule.
+    // The empty Module has no lexical or variable name rule.
+    struct BlockInfo {
+        names: List<JSString>,
+        declarations: Option<List<Item>>,
+        variable: Entries,
+    }
+
+    struct ModuleEntries {
+        names: Option<List<JSString>>,
+        declarations: List<Item>,
+    }
+
+    struct ModuleInfo {
+        lexical: ModuleEntries,
+        variable: ModuleEntries,
+    }
+}

@@ -1,0 +1,98 @@
+// Order laws that refer to the grammar constructors directly.
+// In particular both answers must put the same statement first.
+import self::scopes;
+
+namespace Scope {
+    fn Entries::followed(a, b: Entries) → Entries {
+        ⟨a.names ++ b.names, a.declarations ++ b.declarations⟩
+    }
+
+    fn Both::followed(a, b: Both) → Both {
+        ⟨a.lexical.followed(b.lexical), a.variable.followed(b.variable)⟩
+    }
+
+    fn Levels::followed(a, b: Levels) → Levels {
+        ⟨a.ordinary.followed(b.ordinary), a.top.followed(b.top)⟩
+    }
+
+    theorem add(xs: Tree(StatementList), x: Tree(StatementListItem)): fold(Add(xs, x)) = fold(xs).followed(fold(x)) {
+        Refl()
+    }
+
+    theorem between(a, b: Tree(CaseClauses), d: Tree(DefaultClause)):
+        fold(DefaultBetween(a, d, b)) = fold(a).followed(fold(d).followed(fold(b)))
+    {
+        Refl()
+    }
+
+    theorem first(d: Tree(DefaultClause), b: Tree(CaseClauses)): fold(DefaultFirst(d, b)) = fold(d).followed(fold(b)) {
+        Refl()
+    }
+
+    fn concat(xs, ys: Tree(StatementList)) → Tree(StatementList) {
+        match ys {
+            One(x) => Add(xs, x),
+            Add(_, x) with (ih, _) => Add(ih, x),
+        }
+    }
+
+    theorem Entries::assoc(a, b, c: Entries): a.followed(b).followed(c) = a.followed(b.followed(c)) {
+        cong_args(Entries::mk, append_assoc(a.names, b.names, c.names),
+            append_assoc(a.declarations, b.declarations, c.declarations))
+    }
+
+    theorem Both::assoc(a, b, c: Both): a.followed(b).followed(c) = a.followed(b.followed(c)) {
+        cong_args(Both::mk, a.lexical.assoc(b.lexical, c.lexical), a.variable.assoc(b.variable, c.variable))
+    }
+
+    theorem Levels::assoc(a, b, c: Levels): a.followed(b).followed(c) = a.followed(b.followed(c)) {
+        cong_args(Levels::mk, a.ordinary.assoc(b.ordinary, c.ordinary), a.top.assoc(b.top, c.top))
+    }
+
+    theorem order(xs, ys: Tree(StatementList)): fold(concat(xs, ys)) = fold(xs).followed(fold(ys)) {
+        match ys {
+            One(_) => Refl(),
+            Add(rest, item) with (ih, _) => {
+                have eq := Levels::assoc(fold(xs), fold(rest), fold(item));
+                cong_fn(λ a => Levels::followed(a, fold(item)), ih).trans(eq)
+            },
+        }
+    }
+
+    // A directive prologue can change strictness, but does not change
+    // which of these four bodies uses the top-level computation.
+    theorem top_level(xs: Tree(StatementList)):
+        fold(ScriptOf(ScriptList(xs))) = fold(xs).top
+            ∧ fold(Function(Body(xs))) = fold(xs).top
+            ∧ fold(StaticBlock(Static(xs))) = fold(xs).top
+            ∧ fold(AsyncBlock(AsyncFunction(Function(Body(xs))))) = fold(xs).top
+    {
+        ⟨Refl(), Refl(), Refl(), Refl()⟩
+    }
+
+    theorem in_block(xs: Tree(StatementList)):
+        fold(NonemptyBlock(xs)) = BlockInfo::mk(
+            fold(xs).ordinary.lexical.names, Some(fold(xs).ordinary.lexical.declarations), fold(xs).ordinary.variable,
+        )
+    {
+        Refl()
+    }
+
+    theorem variable_order(x: Names::ForBinding, s: Tree(Statement)):
+        fold(VarIn(x, s)) = Entries::mk(Names::for_binding(x), [Iteration(x)]).followed(fold(s).variable())
+            ∧ fold(VarOf(x, s)) = fold(VarIn(x, s))
+            ∧ fold(AwaitVarOf(x, s)) = fold(VarIn(x, s))
+    {
+        ⟨Refl(), Refl(), Refl()⟩
+    }
+
+    theorem both_arms(s, t: Tree(Statement)): fold(IfElse(s, t)) = fold(s).variable().followed(fold(t).variable()) {
+        Refl()
+    }
+
+    theorem protected_order(b: Tree(Block), c: Tree(Catch), f: Tree(Finally)):
+        fold(TryBoth(b, c, f)) = fold(b).variable.followed(fold(c).followed(fold(f)))
+    {
+        Refl()
+    }
+}

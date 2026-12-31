@@ -1,5 +1,4 @@
 """A second translation of the identifier branches from ESMeta's JSON."""
-from dataclasses import replace
 import re
 
 import identifier_grammar as g
@@ -11,15 +10,6 @@ from structured import block, reference, require, unwrap, variable
 
 def collect(found, name, head, obj):
     syntax_trees.collect(g, found, name, head, obj)
-
-
-def structured_part(rule, prose):
-    """Compare only structured calls here. The tree reader below must
-    account for each prose step, including the calls it contains.
-    """
-    lines = tuple(line for line in rule.steps if line[3:] not in prose)
-    require(len(lines) + len(prose) == len(rule.steps), "expected whole identifier steps in prose")
-    return replace(rule, steps=lines)
 
 
 def tree(op, alt, body):

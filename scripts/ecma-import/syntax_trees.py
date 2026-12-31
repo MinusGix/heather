@@ -1,9 +1,19 @@
 """Index independent ESMeta witnesses by their exact static grammar targets."""
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import parameter_grammar
 from structured import require, unwrap
 from syntax_families import Family, target
+
+
+def structured_part(rule, prose):
+    """The family reader must independently account for each whole
+    prose step, including any calls in it. Only compare the other calls
+    with structured invocation nodes.
+    """
+    omitted = tuple(line[3:] for line in rule.steps if line[3:] in prose)
+    require(omitted == tuple(prose), "expected whole syntax steps in prose order")
+    return replace(rule, steps=tuple(line for line in rule.steps if line[3:] not in prose))
 
 
 def collect(grammar, found, name, head, obj):

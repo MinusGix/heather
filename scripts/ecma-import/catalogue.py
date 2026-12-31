@@ -238,11 +238,28 @@ def grammar_rows(index, key, title, ops):
     yield "A linked line is an explicit definition. A dash marks an operation outside this selection."
     yield "The final column gives the generated dispatch on the parsed node."
     yield ""
+    if key == "scopes":
+        top = tuple(op for op in ops if op.startswith("TopLevel"))
+        yield from grammar_table(index, parameters, tuple(op for op in ops if op not in top))
+        yield ""
+        yield "### Top-level queries"
+        yield ""
+        yield "The top-level variable queries on a Statement are used only under the labelled-statement guard."
+        yield ""
+        yield from grammar_table(index, parameters, top)
+    else:
+        yield from grammar_table(index, parameters, ops)
+
+
+def grammar_table(index, parameters, ops):
     yield "| Grammar alternative | " + " | ".join(ops) + " | Dispatch |"
     yield "|" + "---|" * (len(ops) + 2)
     rules = {rule["name"]: rule for rule in index["rules"]}
+    nodes = {r["node"] for r in parameters["rows"] if r["methods"].keys() & set(ops)}
     for row in parameters["rows"]:
         node = row["node"]
+        if node not in nodes:
+            continue
         start = parameters["origins"][node][0]
         line = row["upstream"]
         # Avoid Markdown delimiters for the punctuation tokens.
