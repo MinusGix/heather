@@ -1,0 +1,75 @@
+// Check the actual entry through the first CALL. The candidate
+// supplies a list of saved register values and the reserve amount.
+// The instruction path must establish the exact stack and memory.
+export import self::stack;
+export import self::entry;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Fetch;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work {
+    struct Prologue {
+        abi: Target,
+        method: Store::Subobject::Method,
+        spills: View → List<Linear>,
+        reserve: ℕ,
+        next: ℕ,
+        delta: ℕ,
+    }
+
+    fn first(t: Target, v: View) → Linear {
+        match t {
+            sysv => v.gpr.rdi,
+            windows => v.gpr.rcx,
+        }
+    }
+
+    namespace Prologue(b: Prologue) {
+        fn before(v: View) → Stack { begin(v).save(b.spills(v)).reserve(b.reserve) }
+
+        fn resume(v: View) → Linear { v.rip + bv(b.next, 64) }
+
+        fn after(v: View) → Stack { b.before(v).push(b.resume(v)) }
+
+        fn to(v: View) → Linear { v.rip + bv(b.delta, 64) }
+
+        fn slot(k: Store::Subobject::Path, v: View) → Linear { first(b.abi, v) + bv(k.back, 64) }
+
+        fn address(k: Store::Subobject::Path, v: View) → Linear {
+            match b.method {
+                subtract => first(b.abi, v) + (bv(k.target, 64) - bv(k.member, 64)),
+                stored => b.before(v).mem.word(64, 8, b.slot(k, v)) + bv(k.target, 64),
+            }
+        }
+    }
+
+    struct Ready(b: Prologue, k: Store::Subobject::Path, own: Rights, v: View) {
+        spills: begin(v).Writes(own, b.spills(v)),
+        call: own.Writes(b.before(v).slot()),
+        lands: b.to(v).to_nat() < 2 ^ 47,
+        read: b.method = Store::Subobject::Method::stored → own.Reads(Range::mk(b.slot(k, v), 8)),
+    }
+
+    struct Arrived(b: Prologue, k: Store::Subobject::Path, v, w: View) {
+        callee: w.rip = b.to(v),
+        arg: first(b.abi, w) = b.address(k, v),
+        sp: w.gpr.rsp = b.after(v).sp,
+        mem: w.mem = b.after(v).mem,
+    }
+
+    theorem Arrived::returns(
+        { b: Prologue }, { k: Store::Subobject::Path }, { v, w: View },
+        p: Arrived(b, k, v, w),
+    ): w.returnTo() = b.resume(v) {
+        rw(View::returnTo, p.mem, p.sp);
+        b.before(v).returns(b.resume(v))
+    }
+
+    fn Prologue::Runs(b: Prologue, k: Store::Subobject::Path, lines: Code) → Sort(1) {
+        (own: Rights) → (v: View) → Program(own, v.rip, lines)
+            → Ready(b, k, own, v)
+            → Eventually(own, Arrived(b, k, v), v)
+    }
+}

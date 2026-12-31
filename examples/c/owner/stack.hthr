@@ -1,0 +1,63 @@
+// Account for the pushes before a call separately from the memory
+// read in its argument. This covers spills interleaved with register
+// moves, including the extra nonvolatile registers on Windows.
+export import examples::c::object::embedded;
+import std::data::list::list;
+import x86::Thread::Act;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work {
+    struct Stack {
+        sp: Linear,
+        mem: Bytewise,
+    }
+
+    fn begin(v: View) → Stack { Stack::mk(v.gpr.rsp, v.mem) }
+
+    namespace Stack(s: Stack) {
+        fn down → Linear { s.sp + bv(8, 64).neg() }
+
+        fn slot → Range { Range::mk(s.down(), 8) }
+
+        fn push(x: Linear) → Stack { Stack::mk(s.down(), s.mem.write(8, s.down(), x)) }
+
+        fn reserve(n: ℕ) → Stack { Stack::mk(s.sp - bv(n, 64), s.mem) }
+
+        fn save(xs: List<Linear>) → Stack {
+            match xs generalizing (s) {
+                [] => s,
+                [x, .._] with (rest) => rest(s.push(x)),
+            }
+        }
+
+        fn Writes(own: Rights, xs: List<Linear>) → Sort {
+            match xs generalizing (s) {
+                [] => Unit,
+                [x, .._] with (rest) => Need::Met(own, Need::writes(s.down(), 8)) ∧ rest(s.push(x)),
+            }
+        }
+
+        fn Away(r: Range, xs: List<Linear>) → Sort {
+            match xs generalizing (s) {
+                [] => Unit,
+                [x, .._] with (rest) => s.slot().Apart(r) ∧ rest(s.push(x)),
+            }
+        }
+
+        theorem keeps(r: Range, xs: List<Linear>, clear: s.Away(r, xs)): s.save(xs).mem.Agree(s.mem, r) {
+            match xs generalizing (s, clear) {
+                [] => λ a _ => Refl(),
+                [x, .._] with (ih) => λ a there => ih(s.push(x), clear.right, a, there).trans(
+                    Bytewise::write_elsewhere(s.mem, 8, s.down(), x, r, clear.left, a, there)
+                ),
+            }
+        }
+
+        theorem returns(x: Linear): s.push(x).mem.word(64, 8, s.push(x).sp) = x {
+            Bytewise::word_kept(s.mem, s.down(), x)
+        }
+    }
+}

@@ -1,0 +1,70 @@
+// Relate the actual address in the first argument register to the
+// C observation. No memory representation premise is needed for the
+// enclosing-object calculation. For the replacement it matters when
+// the load takes place, after all the prologue spills.
+export import self::prologue;
+export import examples::c::pointer::layout;
+import std::core::option;
+import std::data::bitvec::ring;
+import x86::Thread::View::{ View };
+import x86::Thread::Ranges;
+
+namespace C::Object::Work {
+    struct Start(b: Prologue, k: Store::Subobject::Path, w: Store::Subobject::Objects,
+        h: Store::Address, mem: Store::Pointers::Heap, v: View, map: Transfer::Layout(w.space)) {
+        arg: first(b.abi, v) = map.at(h),
+        contents: b.method = Store::Subobject::Method::stored → map.RepresentsPointers(mem, v.mem),
+        apart: b.method = Store::Subobject::Method::stored
+            → begin(v).Away(Range::mk(map.at(Store::offset(h, k.back)), 8), b.spills(v)),
+    }
+
+    namespace Start(
+        { b: Prologue }, { k: Store::Subobject::Path }, { w: Store::Subobject::Objects },
+        { h: Store::Address }, { mem: Store::Pointers::Heap }, { v: View }, { map: Transfer::Layout(w.space) },
+        q: Start(b, k, w, h, mem, v, map),
+    ) {
+        theorem slot: b.slot(k, v) = map.at(Store::offset(h, k.back)) { rw(Prologue::slot, q.arg, map.index); Refl() }
+
+        theorem after(
+            { a: Store::Address },
+            stored: b.method = Store::Subobject::Method::stored,
+            live: Store::Region(w.space, Store::offset(h, k.back), 8, false),
+            read: Store::Pointers::Holds(mem, Store::offset(h, k.back), Some(a)),
+        ): b.before(v).mem.word(64, 8, b.slot(k, v)) = map.at(a) {
+            let at := map.at(Store::offset(h, k.back));
+            have clear := begin(v).keeps(Range::mk(at, 8), b.spills(v), q.apart(stored));
+            have same: b.before(v).mem.word(64, 8, at) = v.mem.word(64, 8, at) :=
+                Bytewise::same_word(_, _, 64, 8, at, clear);
+            rw(q.slot);
+            same.trans(map.read_pointer(mem, v.mem, Store::offset(h, k.back), Some(a), live, q.contents(stored), read))
+        }
+
+        theorem address(
+            { r: Store::Subobject::Range }, { arg: Store::Address },
+            p: Store::Subobject::Pass(k, w, b.method, r, h, mem, arg),
+        ): b.address(k, v) = map.at(arg) {
+            have by_method: (m: Store::Subobject::Method) → b.method = m
+                → Store::Subobject::Pass(k, w, m, r, h, mem, arg)
+                → b.address(k, v) = map.at(arg) :=
+                λ m => match m {
+                    stored => λ eq pass => {
+                        have ptr := q.after(a := pass.owner, eq, pass.slot, pass.found);
+                        rw(Prologue::address, eq, ptr);
+                        map.index(pass.owner, k.target).symm.trans(cong_fn(map.at, pass.argument))
+                    },
+                    subtract => λ eq pass => {
+                        have base: first(b.abi, v) = map.at(pass.owner) + bv(k.member, 64) := {
+                            q.arg.trans(cong_fn(map.at, pass.embedded.symm)).trans(map.index(pass.owner, k.member))
+                        };
+                        have diff: bv(k.member, 64) + (bv(k.target, 64) - bv(k.member, 64)) = bv(k.target, 64) := {
+                            rw(BitVec::add_comm);
+                            BitVec::sub_add_cancel(_, _)
+                        };
+                        rw(Prologue::address, eq, base, BitVec::add_assoc, diff);
+                        map.index(pass.owner, k.target).symm.trans(cong_fn(map.at, pass.argument))
+                    },
+                };
+            by_method(b.method, Refl(), p)
+        }
+    }
+}
