@@ -362,7 +362,22 @@ fn anew(workspace: &Workspace, main: &Export<'_>, questions: &dyn Fn(&Choice) ->
         let (mut function, shape) = questions.main(client, main, &questions.modules[0], &mut code, blocks)?;
         // A `main` that calls itself has native code of its own already.
         let known = natives(&function, &code);
-        if *questions.natives.borrow() != known { questions.begin(client, known)?; }
+        let mut begin_trial = if *questions.natives.borrow() != known {
+            Some(questions.begin(client, known)?)
+        } else {
+            None
+        };
+        if !questions.resource_info.is_empty() {
+            let mut owned;
+            let trial = match begin_trial.as_mut() {
+                Some(t) => t,
+                None => {
+                    owned = ask(client, "inspect linear resources", &questions.question(""))?;
+                    &mut owned
+                }
+            };
+            resources::check(questions, client, exports, std::slice::from_ref(&function), &code, trial)?;
+        }
         if blocks && let Some(program) = with_memory::make(questions, client, main, &mut function, &shape, &mut code, options)? { return Ok(program) }
         let functions = [function];
         questions.compile_all(client, exports, &functions, &mut code).map_err(|e| {
@@ -561,11 +576,12 @@ pub(super) fn said_of(main: &Compiled<'_>, shape: &Shape, whole: &str, name: &st
 fn proof(questions: &Questions, definitions: &str, main: &Compiled<'_>, shape: &Shape, code: &Code, emitted: &Emitted, options: Options) -> String {
     let (each, made) = made(code, true);
     let tail = proof_tail(emitted, options, false);
+    let res_proof = questions.resource_proof.borrow();
     format!("// `heather build` wrote this together with a program. It says what that file is, and
 // `heather check` proves it again.
 {}
 namespace Proof {{
-{definitions}    fn program → Native::Program {{ Native::program_of(whole.parts) }}
+{definitions}{res_proof}    fn program → Native::Program {{ Native::program_of(whole.parts) }}
 {}{}
     // The compiler makes this code.
 {each}    // `whole.code` is `all.compiled()`. Said by itself, nothing begins to work out what the tests give.

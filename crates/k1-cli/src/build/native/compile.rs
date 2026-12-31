@@ -361,7 +361,8 @@ pub(super) fn make_with<'a>(workspace: &Workspace, exports: &[Export<'a>], wishe
         questions.analyze_c_extern_returns(client, &mut code)?;
         let mut natives_src: String = functions.iter().map(|f| natives(f, &code)).collect();
         for ext in &code.externs { natives_src += &ext.native_decls(); }
-        questions.begin(client, natives_src)?;
+        let mut begin_trial = questions.begin(client, natives_src)?;
+        resources::check(questions, client, exports, &functions, &code, &mut begin_trial)?;
         questions.read_extern_facts(client, &mut code)?;
         questions.compile_all(client, exports, &functions, &mut code)?;
         questions.separate(client, exports, &mut functions, &mut code)?;
@@ -1142,7 +1143,8 @@ pub(super) fn proof(questions: &Questions, definitions: &str, functions: &[Compi
     if !code.externs.is_empty() {
         return proof_with_externs(questions, definitions, functions, code, artifacts);
     }
-    let mut out = format!("// `heather build` wrote this together with an object file. It says what that file is, and\n// `heather check` proves it again.\n{}\nnamespace Proof {{\n{}{}\n{definitions}    // The compiler makes this code.\n", questions.head, questions.natives.borrow(), questions.rules);
+    let res_proof = questions.resource_proof.borrow();
+    let mut out = format!("// `heather build` wrote this together with an object file. It says what that file is, and\n// `heather check` proves it again.\n{}\nnamespace Proof {{\n{}{}\n{definitions}{res_proof}    // The compiler makes this code.\n", questions.head, questions.natives.borrow(), questions.rules);
     let (each, made) = made(code, false);
     out += &each;
     if let Some((note_payload, receipt)) = artifacts.note {
@@ -1212,7 +1214,8 @@ fn proof_with_externs(questions: &Questions, definitions: &str, functions: &[Com
         String::from("// `heather build --extern` wrote this together with an object file importing external symbols.\n// It establishes `Elf::ExportedWithExterns` so downstream proofs can compose `.o` files with zero axioms.\n")
     };
     let _ = &mut header_comment;
-    let mut out = format!("{header_comment}{}\nnamespace Proof {{\n{}{}\n{definitions}    // The compiler makes this code (with `R_X86_64_PLT32` relocations for `externs`).\n", questions.head, questions.natives.borrow(), questions.rules);
+    let res_proof = questions.resource_proof.borrow();
+    let mut out = format!("{header_comment}{}\nnamespace Proof {{\n{}{}\n{definitions}{res_proof}    // The compiler makes this code (with `R_X86_64_PLT32` relocations for `externs`).\n", questions.head, questions.natives.borrow(), questions.rules);
     let (each, made) = if has_wraps { made_ext_w(code) } else { made_ext(code) };
     out += &each;
     out += "    fn resolved_entries → List<Native::Header::ExportEntry> { Native::Header::resolve_entries_ext(all, header_entries) }\n\n";

@@ -1,0 +1,163 @@
+// Multi-file linear file descriptors on `StandardDisk`.
+//
+// Unlike `StandardDisk::open` (which moves `StandardDisk.page` into a single `OpenedFile`),
+// `open_fd` splits a lightweight `linear struct OpenFd` handle out of `&mut StandardDisk`
+// while keeping `StandardDisk.page` as a per-call syscall buffer. Multiple `OpenFd` handles
+// can remain open simultaneously, be read in interleaved order, and be closed in any order
+// (including via `defer disk.close_fd(f);`).
+//
+// Exact linear conservation and parent-disk matching are checked at compile time by
+// `Native::Resource::Bridge` and proved in `proof.hthr`.
+import self::disk;
+import self::error;
+import self::linux;
+import self::output;
+import self::text;
+import self::thing;
+import self::write;
+import std::core::result;
+import std::data::list::list;
+import std::num;
+import std::word;
+
+// Linear OS file descriptor handle split from a `StandardDisk`.
+linear struct OpenFd {
+    fd: u64,
+}
+
+namespace StandardDisk {
+    // Ask Linux to read 1 byte from `fd` into `self.page[at]`.
+    fn ask_read_byte_at(fd, at: u64, self: &mut StandardDisk) → Answer<u64> {
+        if fits: at.to_nat() + (1: u64).to_nat() <= self.page.len() {
+            Answer::of(self.raw.read_into(fd, at, 1, &mut self.page, fits))
+        } else {
+            Answer::failed(Error::no_sense)
+        }
+    }
+
+    theorem ask_read_byte_at_less(fd, at: u64, disk: StandardDisk):
+        Answer::Less(StandardDisk::left, disk, ask_read_byte_at(fd, at, disk))
+    {
+        rw(ask_read_byte_at);
+        if fits: at.to_nat() + (1: u64).to_nat() <= disk.page.len() {
+            rw(LinuxDisk::read_into);
+            match Nat::le_bool(3, fd.to_nat()) {
+                true =>
+                    Answer::less_inside(
+                        thing = λ (d: StandardDisk) => d.raw.thing,
+                        from = disk,
+                        _,
+                        _,
+                        Thing::asked_less(disk.raw.thing, _),
+                    ),
+                false => (),
+            }
+        } else {
+            ()
+        }
+    }
+
+    // Ask Linux to read up to `self.page.len()` bytes from `fd` into `self.page`.
+    fn ask_read_chunk(fd: u64, self: &mut StandardDisk) → Answer<u64> {
+        Answer::of(self.raw.read(fd, &mut self.page))
+    }
+
+    theorem ask_read_chunk_less(fd: u64, disk: StandardDisk):
+        Answer::Less(StandardDisk::left, disk, ask_read_chunk(fd, disk))
+    {
+        rw(ask_read_chunk, LinuxDisk::read, LinuxDisk::read_into);
+        match Nat::le_bool(3, fd.to_nat()) {
+            true =>
+                Answer::less_inside(
+                    thing = λ (d: StandardDisk) => d.raw.thing,
+                    from = disk,
+                    _,
+                    _,
+                    Thing::asked_less(disk.raw.thing, _),
+                ),
+            false => (),
+        }
+    }
+
+    // Read one line (excluding any trailing `\n`) from raw descriptor `fd` into `self.page[0..pos]`.
+    // Returns `Ok(None)` at EOF, or `Ok(Some(len))` when a line of `len` bytes was read.
+    fn read_raw_line_len(self: &mut StandardDisk, fd: u64) → Result<Option<u64>, Error> {
+        let mut pos: u64 := 0;
+        let mut got_any := false;
+        for _ in (65536: u64) {
+            if fits: pos.to_nat() + (1: u64).to_nat() <= self.page.len() {
+                let (ans, after) := insist(
+                    StandardDisk::left,
+                    λ d => ask_read_byte_at(fd, pos, d),
+                    ask_read_byte_at_less(fd, pos),
+                    self,
+                );
+                self := after;
+                let n := ans?;
+                if n = 0 {
+                    break;
+                }
+                got_any := true;
+                if in_bounds: pos.to_nat() < self.page.len() {
+                    if self.page[pos.to_nat()] = 10 {
+                        break;
+                    }
+                }
+                pos := pos + 1;
+            } else {
+                break;
+            }
+        }
+        if got_any { Ok(Some(pos)) } else { Ok(None) }
+    }
+
+    // Read one line (excluding trailing `\n`) from raw `fd` and write it directly to `out`.
+    fn read_raw_line_to(self: &mut StandardDisk, fd: u64, out: &mut Output) → Result<Bool, Error> {
+        match self.read_raw_line_len(fd)? {
+            None => Ok(false),
+            Some(len) => {
+                if fits: len.to_nat() <= self.page.len() {
+                    out.write(self.page.take(len.to_nat()))?;
+                }
+                Ok(true)
+            },
+        }
+    }
+
+    // Open a file by name and split a linear `OpenFd` handle from `self`.
+    fn open_fd(self: &mut StandardDisk, name: Text) → split(self) Result<OpenFd, Error> {
+        let fd := self.number_of(name)?;
+        Ok(OpenFd::mk(fd))
+    }
+
+    // Read one chunk from `f` into `self.page` and write it to `out`.
+    // Returns `Ok(true)` if bytes were copied, or `Ok(false)` at EOF.
+    fn read_fd_chunk(self: &mut StandardDisk, f: &mut OpenFd, out: &mut Output) → Result<Bool, Error> {
+        let (ans, after) := insist(
+            StandardDisk::left,
+            λ d => ask_read_chunk(f.fd, d),
+            ask_read_chunk_less(f.fd),
+            self,
+        );
+        self := after;
+        let n := ans?;
+        if n = 0 {
+            return Ok(false);
+        }
+        if fits: n.to_nat() <= self.page.len() {
+            out.write(self.page.take(n.to_nat()))?;
+        }
+        Ok(true)
+    }
+
+    // Read one line (excluding trailing `\n`) from `f` and write it directly to `out`.
+    // Returns `Ok(true)` if a line was read, or `Ok(false)` at EOF.
+    fn read_fd_line(self: &mut StandardDisk, f: &mut OpenFd, out: &mut Output) → Result<Bool, Error> {
+        self.read_raw_line_to(f.fd, &mut out)
+    }
+
+    // Close `f` via Linux `close(2)` and merge the linear handle back into `self`.
+    fn close_fd(self: &mut StandardDisk, f: merge(self) OpenFd) {
+        let _ := self.raw.close(f.fd);
+    }
+}

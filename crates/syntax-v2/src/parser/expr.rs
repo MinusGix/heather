@@ -35,7 +35,7 @@ pub(super) enum Frame {
     Prefix(u32, Unary),
     Pull(ExprId),
     Action(u32),
-    Borrow(ExprId),
+    Borrow(ExprId, bool),
     Not(ExprId),
     Binder(u32, Vec<Node<Param>>, Option<ExprId>),
     Infix(ExprId, Binary, u8),
@@ -619,8 +619,11 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 && self.ast[TokId(self.pos.0+1)].kind == Mut => {
                 self.bump();
                 self.bump();
+                let steady = self.kind() == Ident && self.word() == "steady"
+                    && self.starts_type_at(TokId(self.pos.0 + 1));
+                if steady { self.bump(); }
                 let f = self.head(self.node(start, ()).span, "RefMut");
-                stack.push(Frame::Borrow(f));
+                stack.push(Frame::Borrow(f, steady));
                 return Ok(Operand::More);
             }
             Invalid if matches!(&self.source[self.ast[self.pos].span], "~" | "↑") => {
@@ -775,9 +778,12 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
               delimiters: &mut usize, angle_depths: &mut Vec<usize>) -> Parsed<Option<ExprId>> {
         let start = self.ast[lhs].span.start;
         let value = match frame {
-            Frame::Borrow(f) => {
+            Frame::Borrow(f, steady) => {
                 let id = self.call(self.ast[f].span.start, f, &[lhs]);
                 self.ast.syntax.push(Surface::BorrowMut(id));
+                if steady {
+                    self.ast.syntax.push(Surface::ParamResource(id, ResourceParam::Steady));
+                }
                 id
             }
             Frame::Action(at) => self.action(at, lhs),
@@ -1064,8 +1070,8 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
 
                 let min = match stack.last() {
                     // `&mut A × B` lends the pair.
-                    Some(Frame::Borrow(_)) if &self.source[self.ast[self.pos].span] == "×" => 11,
-                    Some(Frame::Prefix(..) | Frame::Pull(_) | Frame::Borrow(_)) => 13,
+                    Some(Frame::Borrow(..)) if &self.source[self.ast[self.pos].span] == "×" => 11,
+                    Some(Frame::Prefix(..) | Frame::Pull(_) | Frame::Borrow(..)) => 13,
                     Some(Frame::Range(..) | Frame::Over(..)) => 6,
                     Some(Frame::Not(_)) => 5,
                     Some(Frame::Infix(_, _, power) | Frame::Operator(_, _, power)) => *power,

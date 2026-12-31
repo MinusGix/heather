@@ -766,6 +766,7 @@ impl<'a> Respell<'a> {
             Stmt::Return(x) => if let Some(x) = x { self.expr(*x, FREE, Reads::Value); },
             Stmt::While(a, b) => { self.expr(*a, FREE, Reads::Test); self.expr(*b, FREE, Reads::Value); }
             Stmt::For { iter, body, .. } => { self.expr(*iter, FREE, Reads::Value); self.expr(*body, FREE, Reads::Value); }
+            Stmt::Defer(inner) => self.stmt(*inner),
             Stmt::Eval(x) => self.expr(*x, FREE, Reads::Value),
         }
     }

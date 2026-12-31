@@ -185,15 +185,19 @@ pub(super) fn parts(ast: &s::Ast<'_>, i: Index, out: &mut Vec<Index>, stmts: &mu
         }
         X::Block(ss, tail) => {
             for &id in ss {
-                stmts.push(id);
-                out.extend(decreases::loop_measure(ast, id));
-                match ast[id].kind {
-                    s::Stmt::Bind { value, .. } => out.push(value),
-                    s::Stmt::Assign(a, b) => out.extend([a, b]),
-                    s::Stmt::While(a, b) => out.extend([a, b]),
-                    s::Stmt::For { iter, body, .. } => out.extend([iter, body]),
-                    s::Stmt::Return(x) => out.extend(x),
-                    s::Stmt::Eval(x) => out.push(x),
+                let mut cur = id;
+                loop {
+                    stmts.push(cur);
+                    out.extend(decreases::loop_measure(ast, cur));
+                    match ast[cur].kind {
+                        s::Stmt::Bind { value, .. } => { out.push(value); break }
+                        s::Stmt::Assign(a, b) => { out.extend([a, b]); break }
+                        s::Stmt::While(a, b) => { out.extend([a, b]); break }
+                        s::Stmt::For { iter, body, .. } => { out.extend([iter, body]); break }
+                        s::Stmt::Return(x) => { out.extend(x); break }
+                        s::Stmt::Defer(inner) => { cur = inner; }
+                        s::Stmt::Eval(x) => { out.push(x); break }
+                    }
                 }
             }
             out.extend(tail);

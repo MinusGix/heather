@@ -1,0 +1,155 @@
+// Dynamic linear collection of simultaneously open file descriptors (`OpenFdList`)
+// split from `StandardDisk` and backed by `RoomVec<u64>`.
+//
+// Supports opening a runtime-determined number of files (e.g. from CLI `args`),
+// reading across all open descriptors simultaneously (such as POSIX `paste`),
+// and closing every descriptor cleanly on both normal exits and `?` early errors
+// via `defer files.close_all(&mut disk);` or a `defer` drain loop with `pop`.
+export import self::open_fd;
+import self::disk;
+import self::error;
+import self::output;
+import self::text;
+import self::write;
+import std::core::result;
+import std::data::list::list;
+import std::memory::slots;
+import std::memory::vec::room;
+import std::num;
+import std::word;
+
+// Dynamic linear collection of open file descriptors dependent on a `StandardDisk`.
+linear struct OpenFdList {
+    fds: RoomVec<u64>,
+}
+
+namespace OpenFdList {
+    // Create an empty linear collection of open files split from `disk`.
+    fn new(disk: &mut StandardDisk) → split(disk) OpenFdList {
+        OpenFdList { fds: RoomVec::new<u64>() }
+    }
+
+    // Number of currently open files held in `self`.
+    fn len(self: &mut OpenFdList) → u64 { self.fds.len }
+
+    // Absorb an open file handle `f` (split from `disk`) into `self`.
+    fn push(self: &mut OpenFdList, disk: &mut StandardDisk, f: merge(disk) OpenFd) {
+        self.fds.push(f.fd);
+    }
+
+    // Extract the most recently added open file handle back out of `self`.
+    fn pop(self: &mut OpenFdList, disk: &mut StandardDisk) → split(disk) Option<OpenFd> {
+        if nonempty: 0 < self.fds.len {
+            let last := self.fds.len - 1;
+            let fd := self.fds.at(last, by omega);
+            self.fds := RoomVec {
+                room: self.fds.room,
+                places: self.fds.places,
+                len: last,
+                fits: { have f := self.fds.fits; by omega },
+                filled: λ j low => self.fds.filled(j, by omega),
+            };
+            Some(OpenFd::mk(fd))
+        } else {
+            None
+        }
+    }
+
+    // Read one line (excluding trailing `\n`) from the `i`-th open file directly to `out`.
+    fn read_line_at(self: &mut OpenFdList, disk: &mut StandardDisk, i: u64, out: &mut Output) → Result<Bool, Error> {
+        if in_range: i < self.fds.len {
+            let fd := self.fds.at(i, in_range);
+            disk.read_raw_line_to(fd, &mut out)
+        } else {
+            Ok(false)
+        }
+    }
+
+    // Read one line from every open file in `self` simultaneously, joining them with `\t`
+    // and terminating with `\n` (POSIX `paste` semantics). Returns `Ok(true)` if at least
+    // one file contributed a line, or `Ok(false)` once every open file has reached EOF.
+    fn paste_round(self: &mut OpenFdList, disk: &mut StandardDisk, out: &mut Output) → Result<Bool, Error> {
+        let mut any := false;
+        let mut pending_tabs: u64 := 0;
+        let mut failed: Option<Error> := None;
+        let count := self.fds.len;
+        for i in count {
+            let fd := self.fds.at(i, by omega);
+            match disk.read_raw_line_len(fd) {
+                Err(e) => {
+                    failed := Some(e);
+                    break;
+                },
+                Ok(None) => {
+                    if any {
+                        match out.write(b"\t") {
+                            Ok(_) => {},
+                            Err(e) => {
+                                failed := Some(e);
+                                break;
+                            },
+                        }
+                    } else {
+                        pending_tabs := pending_tabs + 1;
+                    }
+                },
+                Ok(Some(len)) => {
+                    if ! any {
+                        let mut tab_err := false;
+                        for _ in pending_tabs {
+                            match out.write(b"\t") {
+                                Ok(_) => {},
+                                Err(e) => {
+                                    failed := Some(e);
+                                    tab_err := true;
+                                    break;
+                                },
+                            }
+                        }
+                        if tab_err {
+                            break;
+                        }
+                        any := true;
+                    } else {
+                        match out.write(b"\t") {
+                            Ok(_) => {},
+                            Err(e) => {
+                                failed := Some(e);
+                                break;
+                            },
+                        }
+                    }
+                    if fits: len.to_nat() <= disk.page.len() {
+                        match out.write(disk.page.take(len.to_nat())) {
+                            Ok(_) => {},
+                            Err(e) => {
+                                failed := Some(e);
+                                break;
+                            },
+                        }
+                    }
+                },
+            }
+        }
+        match failed {
+            Some(e) =>
+            return Err(e),
+            None => {},
+        }
+        if ! any {
+            return Ok(false);
+        }
+        out.write(b"\n")?;
+        Ok(true)
+    }
+
+    // Close every open file descriptor in `self` (in reverse order) and merge `self` back into `disk`.
+    fn close_all(self: merge(disk) OpenFdList, disk: &mut StandardDisk) {
+        let count := self.fds.len;
+        for k in count {
+            let idx := count - 1 - k;
+            let fd := self.fds.at(idx, by omega);
+            let _ := disk.raw.close(fd);
+        }
+    }
+}

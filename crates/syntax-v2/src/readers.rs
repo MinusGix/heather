@@ -13,6 +13,8 @@ struct Places {
     receivers: HashSet<u32>,
     /// The names of parameters.
     params: HashSet<u32>,
+    /// The type expressions of declaration parameters (`fn`/`axiom`/`theorem`).
+    param_types: HashSet<ExprId>,
     /// The types in `mutual`, whose names have no scope of their own.
     mutual: HashSet<u32>,
 }
@@ -20,7 +22,7 @@ struct Places {
 impl Places {
     fn of(ast: &Ast<'_>) -> Self {
         let mut found = Self::default();
-        if !ast.syntax.iter().any(|note| matches!(note, Surface::Alias(..) | Surface::Receiver(_) | Surface::Qualifier(..))) { return found }
+        if !ast.syntax.iter().any(|note| matches!(note, Surface::Alias(..) | Surface::Receiver(_) | Surface::Qualifier(..) | Surface::ParamResource(..))) { return found }
         for d in &ast.decls {
             match &d.kind.item {
                 Item::Fn(h, ..) | Item::Theorem(h, ..) | Item::Axiom(h, ..) => {
@@ -28,6 +30,7 @@ impl Places {
                     let first = h.params.iter().find(|p| p.kind.mode.calling() == Mode::Explicit);
                     found.receivers.extend(first.map(|p| p.kind.name.span.start));
                     found.params.extend(h.params.iter().map(|p| p.kind.name.span.start));
+                    found.param_types.extend(h.params.iter().map(|p| p.kind.ty));
                 }
                 Item::Struct(h, _, fields) => {
                     found.params.extend(h.params.iter().map(|p| p.kind.name.span.start));
@@ -65,7 +68,7 @@ impl Ast<'_> {
         use Surface::*;
         let (span, why) = match *note {
             // The elaborator and the module loader look these up.
-            Class(..) | Extends(..) | Instance(_) | Prop(_) | PropField(_) | OpaqueFn(_) | ExternFn(..) | Decreases(..) | LoopMeasure(..) | CompoundAssign(..)
+            Class(..) | Extends(..) | Instance(_) | Prop(_) | Linear(_) | PropField(_) | ReturnResource(..) | OpaqueFn(_) | ExternFn(..) | Decreases(..) | LoopMeasure(..) | CompoundAssign(..)
             | Generate(_) | GeneratorCall(_) | Index(_) | Range(..) | Arguments(..) | Over(..) | Each(..) | NotIn(_) | Brackets(_) | Sign(_) => return None,
             // `splice_sections` writes these out.
             Section(..) => return None,
@@ -74,6 +77,16 @@ impl Ast<'_> {
             | QuestionHole(_) | Goal(..) | Fills(..) | HaveParts(_) | BindingMatch(_) | Action(..) | RunFirst(..) | Calculation(_) | Signature(_)
             | BracedPattern(_) | ListPattern(..) | NamedTuple(..) | Opaque(..) => return None,
 
+            ParamResource(ty, _) if places.param_types.contains(&ty) => return None,
+            ParamResource(ty, res) => {
+                let word = match res {
+                    ResourceParam::Steady => "steady",
+                    ResourceParam::Merge(_) => "merge",
+                    ResourceParam::Unpin => "unpin",
+                    ResourceParam::Forward => "forward",
+                };
+                (self[ty].span, format!("`{word}` is only allowed on a function parameter type"))
+            }
             Modifier(_, word) => match self[word.kind] {
                 "priv" | "interface" | "spec" | "test" => return None,
                 _ => (word.span, format!("`{}` is not supported before a declaration. Leave it out", self[word.kind])),

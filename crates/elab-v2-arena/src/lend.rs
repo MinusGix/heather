@@ -189,12 +189,14 @@ pub(super) struct Ending {
     pub inside: bool,
     /// Whether what it gives says that this goes on, where it could also leave.
     pub stays: Option<super::leave::Stays>,
+    /// Depth of `self.defers` down to which `gathered` runs deferred cleanup.
+    pub defer_base: usize,
 }
 
 impl Ending {
     /// The end of a branch that has no value of its own.
-    pub(super) fn state(slots: &[usize]) -> Self {
-        Self { slots: slots.to_vec(), count: slots.len(), answers: false, inside: true, stays: None }
+    pub(super) fn state(slots: &[usize], defer_base: usize) -> Self {
+        Self { slots: slots.to_vec(), count: slots.len(), answers: false, inside: true, stays: None, defer_base }
     }
 }
 
@@ -257,37 +259,42 @@ impl<'a> Elab<'a, '_> {
     /// The body of a function. Its variables are the parameters written with
     /// `mut` or `&mut`.
     pub(super) fn check_body(&mut self, i: Index, ty: E, params: &[s::Node<s::Param>], lends: Option<&Lends>) -> Result<E> {
-        let own = (0..params.len()).filter(|&j| params[j].kind.mode == Mode::Mut);
-        let exits = self.ast.exits && super::leave::returns(self.ast, i);
-        let Some(lends) = lends else {
-            if exits {
-                let start = self.lets.len();
-                let slots = own.map(|j| self.variable(j)).collect::<Result<_>>()?;
-                let x = self.left_early(i, ty, &Ending { slots, count: 0, answers: true, inside: true, stays: None }, 1);
-                self.lets.truncate(start);
-                return x
-            }
-            if let X::Block(ss, tail) = &self.ast[i].kind {
-                let own: Vec<_> = own.collect();
-                if !own.is_empty() {
-                    let span = self.ast[i].span;
-                    let prev = std::mem::replace(&mut self.block_end, span.end);
-                    if self.module.record_info { self.note_expected(span, ty); }
-                    let out = self.local_block(ss, *tail, Some(ty), &own, 1);
-                    self.block_end = prev;
-                    return out.map(|r| r.0).map_err(|e| e.at(span));
+        let outer_defers = std::mem::take(&mut self.defers);
+        let res = (|| -> Result<E> {
+            let own = (0..params.len()).filter(|&j| params[j].kind.mode == Mode::Mut);
+            let exits = self.ast.exits && super::leave::returns(self.ast, i);
+            let Some(lends) = lends else {
+                if exits {
+                    let start = self.lets.len();
+                    let slots = own.map(|j| self.variable(j)).collect::<Result<_>>()?;
+                    let x = self.left_early(i, ty, &Ending { slots, count: 0, answers: true, inside: true, stays: None, defer_base: 0 }, 1);
+                    self.lets.truncate(start);
+                    return x
                 }
-            }
-            return self.check_at(i, ty, 0, true)
-        };
-        let lent = self.lent_params(params);
-        let (count, start) = (lent.len(), self.lets.len());
-        let slots = lent.into_iter().chain(own).map(|j| self.variable(j)).collect::<Result<_>>()?;
-        let end = Ending { slots, count, answers: lends.answers, inside: false, stays: None };
-        let x = if exits { self.left_early(i, ty, &end, 1) } else { self.ending(i, ty, &end, 1) };
-        // These only name the parameters.
-        self.lets.truncate(start);
-        x
+                if let X::Block(ss, tail) = &self.ast[i].kind {
+                    let own: Vec<_> = own.collect();
+                    if !own.is_empty() {
+                        let span = self.ast[i].span;
+                        let prev = std::mem::replace(&mut self.block_end, span.end);
+                        if self.module.record_info { self.note_expected(span, ty); }
+                        let out = self.local_block(ss, *tail, Some(ty), &own, 1);
+                        self.block_end = prev;
+                        return out.map(|r| r.0).map_err(|e| e.at(span));
+                    }
+                }
+                return self.check_at(i, ty, 0, true)
+            };
+            let lent = self.lent_params(params);
+            let (count, start) = (lent.len(), self.lets.len());
+            let slots = lent.into_iter().chain(own).map(|j| self.variable(j)).collect::<Result<_>>()?;
+            let end = Ending { slots, count, answers: lends.answers, inside: false, stays: None, defer_base: 0 };
+            let x = if exits { self.left_early(i, ty, &end, 1) } else { self.ending(i, ty, &end, 1) };
+            // These only name the parameters.
+            self.lets.truncate(start);
+            x
+        })();
+        self.defers = outer_defers;
+        res
     }
 
     /// Let a parameter change.
@@ -369,7 +376,9 @@ impl<'a> Elab<'a, '_> {
             match &ast[i].kind {
                 X::Block(ss, tail) => {
                     for &id in ss {
-                        match ast[id].kind {
+                        let mut cur = id;
+                        while let Stmt::Defer(inner) = ast[cur].kind { cur = inner; }
+                        match ast[cur].kind {
                             Stmt::Bind { name, value, .. } => todo.extend([See(value), Hide(name.kind)]),
                             Stmt::Assign(lhs, rhs) => {
                                 let mut root = lhs;
@@ -381,6 +390,7 @@ impl<'a> Elab<'a, '_> {
                             Stmt::For { iter, capture, body } =>
                                 todo.extend([See(iter), Hide(capture.kind), See(body), Show(usize::MAX)]),
                             Stmt::Return(x) => todo.extend(x.map(See)),
+                            Stmt::Defer(_) => unreachable!(),
                             Stmt::Eval(x) => todo.push(See(x)),
                         }
                     }
@@ -877,43 +887,47 @@ impl<'a> Elab<'a, '_> {
 
     fn ending_inner(&mut self, i: Index, goal: E, end: &Ending, d: usize) -> Result<E> {
         self.a.tick(d)?;
-        let (start, guesses) = (self.lets.len(), self.guessed.len());
+        if let X::Group(x) = self.ast[i].kind { return self.ending(x, goal, end, d) }
+        let (start, guesses, defer_base) = (self.lets.len(), self.guessed.len(), self.defers.len());
         let mut slots = end.slots.clone();
         let within = |slots: &[usize]| Ending { slots: slots.to_vec(), ..end.clone() };
         let leaves = self.can_leave(i);
         let joins = end.answers || !end.inside || leaves;
-        let x = match &self.ast[i].kind {
-            _ if leaves && let Some(x) = self.leaving_end(i, goal, end, d)? => x,
-            X::Group(x) => return self.ending(*x, goal, end, d),
-            X::Block(ss, tail) => {
-                let answer = if end.answers { Some(self.answer_type(goal, end, d)?) } else { None };
-                self.statements(ss, &mut slots, tail.zip(answer), d)?;
-                if let Some(tail) = tail { self.ending(*tail, goal, &within(&slots), d)? } else {
-                    let unit = self.a.put(Unit(0))?;
-                    if let Some(t) = answer { self.a.attempt(self.module, unit, t, true).map_err(|e| self.mismatch(e, t, unit))?; }
-                    let value = self.a.put(Triv(0))?;
-                    self.gathered(value, goal, &within(&slots), d)?
+        let ran = (|| -> Result<E> {
+            Ok(match &self.ast[i].kind {
+                _ if leaves && let Some(x) = self.leaving_end(i, goal, end, d)? => x,
+                X::Block(ss, tail) => {
+                    let answer = if end.answers { Some(self.answer_type(goal, end, d)?) } else { None };
+                    self.statements(ss, &mut slots, tail.zip(answer), d)?;
+                    if let Some(tail) = tail { self.ending(*tail, goal, &within(&slots), d)? } else {
+                        let unit = self.a.put(Unit(0))?;
+                        if let Some(t) = answer { self.a.attempt(self.module, unit, t, true).map_err(|e| self.mismatch(e, t, unit))?; }
+                        let value = self.a.put(Triv(0))?;
+                        self.gathered(value, goal, &within(&slots), d)?
+                    }
                 }
-            }
-            &X::If { cond, capture, yes, no } if joins => self.lending(cond, &mut slots, d, |el, slots| {
-                let c = el.condition(cond, d)?;
-                let end = within(slots);
-                el.choose(&c, goal, [yes, no], capture,
-                    &mut |el, b, goal| el.ending(if b { yes } else { no }, goal, &end, d), d)
-            })?,
-            &X::Match(x, ..) if joins => self.lending(x, &mut slots, d, |el, slots| el.arms(i, goal, within(slots), d))?,
-            _ if end.answers => {
-                let ty = self.answer_type(goal, end, d)?;
-                self.lending(i, &mut slots, d, |el, slots| {
-                    let value = el.check(i, ty, d)?;
-                    el.gathered(value, goal, &within(slots), d)
-                })?
-            }
-            _ => {
-                self.effect(i, &mut slots, true, d)?;
-                self.gathered(E::NAT, goal, &within(&slots), d)?
-            }
-        };
+                &X::If { cond, capture, yes, no } if joins => self.lending(cond, &mut slots, d, |el, slots| {
+                    let c = el.condition(cond, d)?;
+                    let end = within(slots);
+                    el.choose(&c, goal, [yes, no], capture,
+                        &mut |el, b, goal| el.ending(if b { yes } else { no }, goal, &end, d), d)
+                })?,
+                &X::Match(x, ..) if joins => self.lending(x, &mut slots, d, |el, slots| el.arms(i, goal, within(slots), d))?,
+                _ if end.answers => {
+                    let ty = self.answer_type(goal, end, d)?;
+                    self.lending(i, &mut slots, d, |el, slots| {
+                        let value = el.check(i, ty, d)?;
+                        el.gathered(value, goal, &within(slots), d)
+                    })?
+                }
+                _ => {
+                    self.effect(i, &mut slots, true, d)?;
+                    self.gathered(E::NAT, goal, &within(&slots), d)?
+                }
+            })
+        })();
+        self.defers.truncate(defer_base);
+        let x = ran?;
         // The arm `{ t := t + 1; }` is `t + 1`, which is checked with the arm's type.
         let goal = self.a.zonk(goal)?;
         if let [(_, _, value, ty)] = self.lets[start..] && (value, ty) == (x, goal) { self.lets.pop(); }
@@ -973,6 +987,27 @@ impl<'a> Elab<'a, '_> {
     }
 
     pub(super) fn gathered(&mut self, answer: E, goal: E, end: &Ending, d: usize) -> Result<E> {
+        if self.defers.len() > end.defer_base {
+            let (start, before) = (self.lets.len(), self.left_slots());
+            let mut slots = end.slots.clone();
+            let res = (|| -> Result<E> {
+                if end.answers && !matches!(self.a.get(answer), Triv(_)) {
+                    let ty = self.answer_type(goal, end, d)?;
+                    self.lets.push((None, self.ctx.len(), answer, ty));
+                }
+                self.run_defers(end.defer_base, &mut slots, d)?;
+                let end = Ending { slots, ..end.clone() };
+                self.gathered_inner(answer, goal, &end, d)
+            })();
+            self.put_back(before);
+            let x = res.and_then(|x| self.closed_block(start, x, goal));
+            self.lets.truncate(start);
+            return x
+        }
+        self.gathered_inner(answer, goal, end, d)
+    }
+
+    fn gathered_inner(&mut self, answer: E, goal: E, end: &Ending, d: usize) -> Result<E> {
         if let Some(stays) = &end.stays {
             let slots = &end.slots[..end.count];
             let ty = self.staying(stays)?;
@@ -1049,7 +1084,7 @@ impl<'a> Elab<'a, '_> {
         let joined = self.pack(&inner)?.1;
         let state = self.a.shift(joined, 1)?;
         let whole = self.a.put(Sigma(ty, state))?;
-        let end = Ending { count: inner.len(), slots: inner.clone(), answers: true, inside: true, stays: None };
+        let end = Ending { count: inner.len(), slots: inner.clone(), answers: true, inside: true, stays: None, defer_base: self.defers.len() };
         let x = self.ending(at, whole, &end, d)?;
         let rest = self.a.put(Snd(x))?;
         self.unpack((rest, joined), &inner, slots)?;
@@ -1062,10 +1097,12 @@ impl<'a> Elab<'a, '_> {
         match self.ast[i].kind {
             X::Group(x) => return self.effect(x, slots, last, d),
             X::If { .. } => return self.if_statement(i, slots, d),
+            X::Block(..) => return self.update(slots, vec![i], None,
+                |el, inner, ty| el.ending(i, ty, &Ending::state(inner, el.defers.len()), d + 1)).map_err(|e| e.at(self.ast[i].span)),
             X::Path(ref p) if let [name] = p.as_slice() && matches!(self.ast[name.kind], "break" | "continue") && self.visible(name.kind).is_none() =>
                 return Err(self.cannot_leave(self.ast[name.kind]).at(self.ast[i].span)),
             X::Match(x, ..) => return self.lending(x, slots, d, |el, slots| el.update(slots, vec![i], None,
-                |el, inner, ty| el.arms(i, ty, Ending::state(inner), d + 1))).map_err(|e| e.at(self.ast[i].span)),
+                |el, inner, ty| el.arms(i, ty, Ending::state(inner, el.defers.len()), d + 1))).map_err(|e| e.at(self.ast[i].span)),
             _ => {}
         }
         let span = self.ast[i].span;
@@ -1093,6 +1130,13 @@ impl<'a> Elab<'a, '_> {
             if !last {
                 // A better reason than the kind of expression comes first.
                 if matches!(callee, Some((Some(_), _))) { el.check(i, unit, d)?; }
+                if matches!(el.ast[i].kind, X::Call(..)) && let Ok((v, ty)) = el.tried(|el| el.infer(i, d))? {
+                    let ty = el.a.whnf(el.module, ty, d)?;
+                    if matches!(el.a.get(ty), Unit(_)) {
+                        el.lets.push((None, el.ctx.len(), v, unit));
+                        return Ok(())
+                    }
+                }
                 return Err(if let X::Call(h, _) = el.ast[i].kind {
                     tactics::err(format!("`{}` changes nothing that is lent to it, and what it gives would be lost here. Name it with `let`", callee_text(el.ast, h)))
                 } else { "expected an `if` statement".into() })

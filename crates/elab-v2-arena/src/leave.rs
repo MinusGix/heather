@@ -24,10 +24,11 @@ pub(super) struct Rest<'a> {
     tail: Option<Index>,
     /// Where the value of the block goes. Without it, that is the end.
     then: Option<Rc<Rest<'a>>>,
-    /// How many names and variables there were before the statement.
+    /// How many names, variables, and defers there were before the statement.
     lets: usize,
     ctx: usize,
     slots: usize,
+    defers: usize,
 }
 
 /// A term over the context up to `.1`.
@@ -105,6 +106,7 @@ fn exits(ast: &s::Ast<'_>, i: Index) -> [Option<(&'static str, s::Span)>; 2] {
     let (mut found, mut todo) = ([None; 2], vec![(i, true)]);
     let jumps = |i: Index, own| if own { jump(ast, i).map(|way| (way.word(), ast[i].span)) } else { None };
     while let Some((i, own)) = todo.pop() {
+        found[1] = found[1].or(jumps(i, own));
         match &ast[i].kind {
             // What a function does when it is called is its own.
             X::Lambda(..) | X::By(_) => continue,
@@ -112,15 +114,17 @@ fn exits(ast: &s::Ast<'_>, i: Index) -> [Option<(&'static str, s::Span)>; 2] {
             X::Block(ss, tail) => {
                 found[1] = found[1].or(tail.and_then(|i| jumps(i, own)));
                 for &id in ss {
-                    match ast[id].kind {
-                        Stmt::Return(_) => found[0] = found[0].or(Some(("return", ast[id].span))),
+                    let mut cur = id;
+                    while let Stmt::Defer(inner) = ast[cur].kind { cur = inner; }
+                    match ast[cur].kind {
+                        Stmt::Return(_) => found[0] = found[0].or(Some(("return", ast[cur].span))),
                         Stmt::Eval(i) => found[1] = found[1].or(jumps(i, own)),
                         Stmt::While(cond, body) => { todo.extend([(cond, own), (body, false)]); continue }
                         Stmt::For { iter, body, .. } => { todo.extend([(iter, own), (body, false)]); continue }
                         _ => {}
                     }
                     let mut inside = vec![];
-                    match ast[id].kind {
+                    match ast[cur].kind {
                         Stmt::Bind { value, .. } => inside.push(value),
                         Stmt::Assign(a, b) => inside.extend([a, b]),
                         Stmt::Return(x) => inside.extend(x),
@@ -141,6 +145,26 @@ fn exits(ast: &s::Ast<'_>, i: Index) -> [Option<(&'static str, s::Span)>; 2] {
     found
 }
 
+/// Any disallowed early exit (`return`, `?`, or escaping `break`/`continue`)
+/// inside a deferred statement. Loops inside a `defer` may still `break` or
+/// `continue` themselves.
+pub(super) fn defer_exit(ast: &s::Ast<'_>, mut id: s::StmtId) -> Option<(&'static str, s::Span)> {
+    while let Stmt::Defer(inner) = ast[id].kind { id = inner; }
+    let any = |i: Index| {
+        let [f, l] = exits(ast, i);
+        f.or(l)
+    };
+    match ast[id].kind {
+        Stmt::Return(_) => Some(("return", ast[id].span)),
+        Stmt::Eval(i) => jump(ast, i).map(|w| (w.word(), ast[i].span)).or_else(|| any(i)),
+        Stmt::Bind { value, .. } => any(value),
+        Stmt::Assign(a, b) => any(a).or_else(|| any(b)),
+        Stmt::While(cond, body) => any(cond).or_else(|| exits(ast, body)[0]),
+        Stmt::For { iter, body, .. } => any(iter).or_else(|| exits(ast, body)[0]),
+        Stmt::Defer(_) => unreachable!(),
+    }
+}
+
 /// Whether this can leave the function that it is the body of.
 pub(super) fn returns(ast: &s::Ast<'_>, i: Index) -> bool { leaves(ast, i)[0] }
 
@@ -152,12 +176,12 @@ fn goes_on(ast: &s::Ast<'_>, i: Index) -> bool {
             Stmt::Return(_) => false,
             Stmt::Eval(x) => jump(ast, x).is_none() && goes_on(ast, x),
             Stmt::Bind { value: x, .. } | Stmt::Assign(_, x) => goes_on(ast, x),
-            _ => true,
+            Stmt::Defer(_) | Stmt::While(..) | Stmt::For { .. } => true,
         }) && tail.is_none_or(|i| jump(ast, i).is_none() && goes_on(ast, i)),
         X::Call(..) if let Some(block) = ast.names_first(i) => goes_on(ast, block),
         &X::If { yes, no, .. } => goes_on(ast, yes) || goes_on(ast, no),
         X::Match(_, _, _, arms) => arms.is_empty() || arms.iter().any(|a| goes_on(ast, a.kind.body)),
-        _ => true,
+        _ => jump(ast, i).is_none(),
     }
 }
 
@@ -185,6 +209,8 @@ impl<'a> Elab<'a, '_> {
             Stmt::Assign(a, b) => self.can_leave(a) || self.can_leave(b),
             // Its own `break` is no concern of what is around it.
             Stmt::While(a, body) | Stmt::For { iter: a, body, .. } => self.can_leave(a) || self.loop_returns(body),
+            // A `defer` only registers cleanup; its body is validated when reached.
+            Stmt::Defer(_) => false,
         }
     }
 
@@ -209,7 +235,10 @@ impl<'a> Elab<'a, '_> {
     /// The body of a `λ`. What it leaves is the `λ`.
     pub(super) fn own_body(&mut self, i: Index, goal: E, d: usize) -> Result<E> {
         if self.ast.exits && returns(self.ast, i) {
-            return self.left_early(i, goal, &Ending { slots: vec![], count: 0, answers: true, inside: true, stays: None }, d)
+            let outer_defers = std::mem::take(&mut self.defers);
+            let x = self.left_early(i, goal, &Ending { slots: vec![], count: 0, answers: true, inside: true, stays: None, defer_base: 0 }, d);
+            self.defers = outer_defers;
+            return x
         }
         self.outside(|el| el.check(i, goal, d))
     }
@@ -217,7 +246,9 @@ impl<'a> Elab<'a, '_> {
     /// Run `f` where nothing can be left.
     pub(super) fn outside<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
         let around = std::mem::take(&mut self.targets);
+        let outer_defers = std::mem::take(&mut self.defers);
         let x = f(self);
+        self.defers = outer_defers;
         self.targets = around;
         x
     }
@@ -289,11 +320,20 @@ impl<'a> Elab<'a, '_> {
             }
             Way::Continue => self.gathered(E::NAT, goal, &target.end, d)?,
             Way::Break => {
-                let slots: Vec<_> = target.last.iter().map(|&i| target.end.slots[i]).collect();
-                let state = self.pack_named(&slots)?.0;
-                let result = self.at(target.result.unwrap())?;
-                let x = self.a.put(App(result, state))?;
-                self.a.beta(x)?
+                let (start, before) = (self.lets.len(), self.left_slots());
+                let mut end_slots = target.end.slots.clone();
+                let res = (|| -> Result<E> {
+                    self.run_defers(target.end.defer_base, &mut end_slots, d)?;
+                    let slots: Vec<_> = target.last.iter().map(|&i| end_slots[i]).collect();
+                    let state = self.pack_named(&slots)?.0;
+                    let result = self.at(target.result.unwrap())?;
+                    let x = self.a.put(App(result, state))?;
+                    self.a.beta(x)
+                })();
+                self.put_back(before);
+                let x = res.and_then(|x| self.closed_block(start, x, goal));
+                self.lets.truncate(start);
+                x?
             }
         };
         self.told(x, &target.around)
@@ -459,38 +499,41 @@ impl<'a> Elab<'a, '_> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn sequence_of(&mut self, ss: &'a [s::StmtId], tail: Option<Index>, then: Option<&Rc<Rest<'a>>>, goal: E, end: &Ending, d: usize) -> Result<E> {
         self.a.tick(d)?;
-        let (start, guesses, before) = (self.lets.len(), self.guessed.len(), self.left_slots());
+        let (start, guesses, before, defer_base) = (self.lets.len(), self.guessed.len(), self.left_slots(), self.defers.len());
         let mut slots = end.slots.clone();
         let within = |slots: &[usize]| Ending { slots: slots.to_vec(), ..end.clone() };
         let at = ss.iter().position(|&id| self.statement_leaves(id));
-        let known = if at.is_none() && then.is_none() && end.answers { if let Some(i) = tail { Some((i, self.answer_type(goal, end, d)?)) } else { None } } else { None };
-        self.statements(&ss[..at.unwrap_or(ss.len())], &mut slots, known, d)?;
-        let x = match (at, then, tail) {
-            (Some(j), ..) => {
-                let id = ss[j];
-                let rest = Rest { stmt: id, expected: None, after: &ss[j + 1..], tail, then: then.cloned(), lets: self.lets.len(), ctx: self.ctx.len(), slots: slots.len() };
-                self.leaving_statement(id, rest, goal, &within(&slots), d).map_err(|e| e.at(self.ast[id].span))?
-            }
-            (None, None, Some(i)) => self.ending(i, goal, &within(&slots), d)?,
-            (None, None, None) => {
-                if end.answers {
-                    let (ty, unit) = (self.answer_type(goal, end, d)?, self.a.put(Unit(0))?);
-                    self.a.attempt(self.module, unit, ty, true).map_err(|e| self.mismatch(e, ty, unit))?;
+        let ran = (|| -> Result<E> {
+            let known = if at.is_none() && then.is_none() && end.answers { if let Some(i) = tail { Some((i, self.answer_type(goal, end, d)?)) } else { None } } else { None };
+            self.statements(&ss[..at.unwrap_or(ss.len())], &mut slots, known, d)?;
+            match (at, then, tail) {
+                (Some(j), ..) => {
+                    let id = ss[j];
+                    let rest = Rest { stmt: id, expected: None, after: &ss[j + 1..], tail, then: then.cloned(), lets: self.lets.len(), ctx: self.ctx.len(), slots: slots.len(), defers: self.defers.len() };
+                    self.leaving_statement(id, rest, goal, &within(&slots), d).map_err(|e| e.at(self.ast[id].span))
                 }
-                let unit = self.a.put(Triv(0))?;
-                self.gathered(unit, goal, &within(&slots), d)?
+                (None, None, Some(i)) => self.ending(i, goal, &within(&slots), d),
+                (None, None, None) => {
+                    if end.answers {
+                        let (ty, unit) = (self.answer_type(goal, end, d)?, self.a.put(Unit(0))?);
+                        self.a.attempt(self.module, unit, ty, true).map_err(|e| self.mismatch(e, ty, unit))?;
+                    }
+                    let unit = self.a.put(Triv(0))?;
+                    self.gathered(unit, goal, &within(&slots), d)
+                }
+                (None, Some(rest), Some(i)) => self.value_to(i, rest, goal, &within(&slots), d),
+                (None, Some(rest), None) => {
+                    let unit = (self.a.put(Triv(0))?, self.a.put(Unit(0))?);
+                    self.go_on(rest, Some(unit), goal, &within(&slots), d)
+                }
             }
-            (None, Some(rest), Some(i)) => self.value_to(i, rest, goal, &within(&slots), d)?,
-            (None, Some(rest), None) => {
-                let unit = (self.a.put(Triv(0))?, self.a.put(Unit(0))?);
-                self.go_on(rest, Some(unit), goal, &within(&slots), d)?
-            }
-        };
+        })();
+        self.defers.truncate(defer_base);
         self.put_back(before);
-        let x = self.closed_block(start, x, goal)?;
+        let x = ran.and_then(|x| self.closed_block(start, x, goal));
         self.lets.truncate(start);
         self.guessed.truncate(guesses);
-        Ok(x)
+        x
     }
 
     fn leaving_statement(&mut self, id: s::StmtId, mut rest: Rest<'a>, goal: E, end: &Ending, d: usize) -> Result<E> {
@@ -537,6 +580,7 @@ impl<'a> Elab<'a, '_> {
                     else { el.plain(id, &rest, goal, &end, d) }
                 })
             }
+            Stmt::Defer(_) => unreachable!(),
         };
         self.tried_first(&all, goal, &end.slots, d, &mut |el, slots, goal| el.plain(id, &rest, goal, &Ending { slots: slots.clone(), ..end.clone() }, d))
     }
@@ -621,7 +665,19 @@ impl<'a> Elab<'a, '_> {
     /// Give the statement its value, and elaborate what comes after it. The
     /// names of the branch that gave the value are gone there.
     pub(super) fn go_on(&mut self, rest: &Rest<'a>, value: Option<(E, E)>, goal: E, end: &Ending, d: usize) -> Result<E> {
+        let (start, guesses, before) = (self.lets.len(), self.guessed.len(), self.left_slots());
         let mut slots = end.slots.clone();
+        let saved_defers = if self.defers.len() > rest.defers {
+            if let Some((v, t)) = value && !matches!(self.a.get(v), Triv(_)) {
+                self.lets.push((None, self.ctx.len(), v, t));
+            }
+            if let Err(e) = self.run_defers(rest.defers, &mut slots, d) {
+                self.put_back(before);
+                self.lets.truncate(start);
+                return Err(e)
+            }
+            Some(self.defers.split_off(rest.defers))
+        } else { None };
         slots.truncate(rest.slots);
         let (mut lets, mut locals) = (vec![], vec![]);
         for id in rest.lets..self.lets.len() {
@@ -632,7 +688,6 @@ impl<'a> Elab<'a, '_> {
             if self.moved.iter().any(|m| m.1 == level) { continue }
             if let Some(name) = self.ctx[level].0.take() { locals.push((level, name)) }
         }
-        let (start, guesses, before) = (self.lets.len(), self.guessed.len(), self.left_slots());
         let x = (|| -> Result<E> {
             match self.ast[rest.stmt].kind {
                 Stmt::Bind { value: from, .. } => {
@@ -648,24 +703,33 @@ impl<'a> Elab<'a, '_> {
             }
             self.sequence_of(rest.after, rest.tail, rest.then.as_ref(), goal, &Ending { slots, ..end.clone() }, d + 1)
         })();
+        if let Some(defers) = saved_defers { self.defers.extend(defers); }
         self.put_back(before);
         let result = x.and_then(|x| self.closed_block(start, x, goal));
-        self.lets.truncate(start);
-        self.guessed.truncate(guesses);
         for (id, name) in lets { self.lets[id].0 = Some(name) }
         for (level, name) in locals { self.ctx[level].0 = Some(name) }
+        self.lets.truncate(start);
+        self.guessed.truncate(guesses);
         result
     }
 
-    fn rest_wants_facts(&self, rest: &Rest<'a>) -> bool {
-        rest.after.iter().any(|&id| match self.ast[id].kind {
+    fn stmt_wants_facts(&self, mut id: s::StmtId) -> bool {
+        while let Stmt::Defer(inner) = self.ast[id].kind { id = inner; }
+        match self.ast[id].kind {
             Stmt::Bind { value, .. } => self.wants_facts(value),
             Stmt::Assign(a, b) => self.wants_facts(a) || self.wants_facts(b),
             Stmt::Eval(x) => self.wants_facts(x),
             Stmt::Return(x) => x.is_some_and(|x| self.wants_facts(x)),
             Stmt::While(..) => true,
             Stmt::For { iter, body, .. } => self.wants_facts(iter) || self.wants_facts(body),
-        }) || rest.tail.is_some_and(|i| self.wants_facts(i)) || rest.then.as_ref().is_some_and(|r| self.rest_wants_facts(r))
+            Stmt::Defer(_) => unreachable!(),
+        }
+    }
+
+    fn rest_wants_facts(&self, rest: &Rest<'a>) -> bool {
+        rest.after.iter().any(|&id| self.stmt_wants_facts(id))
+            || rest.tail.is_some_and(|i| self.wants_facts(i))
+            || rest.then.as_ref().is_some_and(|r| self.rest_wants_facts(r))
     }
 
     // # Several ways to go on
@@ -701,7 +765,7 @@ impl<'a> Elab<'a, '_> {
         let before = self.left_slots();
         for t in &mut self.targets { t.around.push((leave, depth)) }
         let stays = Stays { make: (stay, depth), state: (state, depth), less: None, kept: None };
-        let x = self.ending(i, whole, &Ending { slots: inner.clone(), count: inner.len(), answers, inside: true, stays: Some(stays) }, d);
+        let x = self.ending(i, whole, &Ending { slots: inner.clone(), count: inner.len(), answers, inside: true, stays: Some(stays), defer_base: self.defers.len() }, d);
         for t in &mut self.targets { t.around.pop(); }
         self.put_back(before);
         self.if_stayed(x?, [whole, state, goal], &inner, answers, rest, end, d)
@@ -782,7 +846,7 @@ impl<'a> Elab<'a, '_> {
         let X::Block(ss, tail) = &self.ast[body].kind else { return Err("expected a block".into()) };
         let next = match &less { Some(less) => self.at((less.ty, less.depth))?, None => state };
         let [whole, stay, over] = self.leaving(next, result, d)?;
-        let before = self.targets.clone();
+        let (before, defer_base) = (self.targets.clone(), self.defers.len());
         for (&old, &new) in outer.iter().zip(every) { self.now(old, new) }
         for t in &mut self.targets {
             t.around.extend(leave.map(|f| (f, depth)));
@@ -792,7 +856,7 @@ impl<'a> Elab<'a, '_> {
         slots.extend(every.iter().filter(|i| !input.contains(i)));
         let last = every.iter().map(|i| slots.iter().position(|j| i == j).unwrap()).collect();
         let end = Ending { slots, count: input.len(), answers: false, inside: true,
-            stays: Some(Stays { make: (stay, depth), state: (state, depth), less, kept }) };
+            stays: Some(Stays { make: (stay, depth), state: (state, depth), less, kept }), defer_base };
         // `break` gives the result for the state as it is.
         let ends = self.a.shift(make, 1)?;
         let v = self.a.put(Var(0))?;
@@ -802,6 +866,7 @@ impl<'a> Elab<'a, '_> {
         let ends = self.a.put(Lam(all, ends))?;
         self.targets.push(Target { end: end.clone(), goal: (whole, depth), around: vec![], result: Some((ends, depth)), last });
         let x = self.sequence_of(ss, *tail, None, whole, &end, d);
+        self.defers.truncate(defer_base);
         self.targets = before;
         let x = x?;
         self.resolve()?;

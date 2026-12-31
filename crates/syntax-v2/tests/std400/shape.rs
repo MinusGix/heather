@@ -114,8 +114,10 @@ variants!(Expr, Path(p), Nat(n), Str(s), Hole(n), InferredSort, Ranged(e), Withi
     Call(f, args), Universes(f, us), Project(x, n), Try(x), If {cond, capture, yes, no},
     Format(parts, end), Match(x, ns, m, arms), Corec {target, init, fields}, Block(ss, e), By(e));
 variants!(Stmt, Bind {binding, name, ty, value}, Assign(l, r), Return(e), While(c, b),
-    For {iter, capture, body}, Eval(e));
+    For {iter, capture, body}, Defer(s), Eval(e));
 variants!(Pattern, Wild, Nat(n), Path(p, args), Tuple(ps), Field(n, p), Rest);
+variants!(ResourceParam, Steady, Merge(p), Unpin, Forward);
+variants!(ResourceReturn, Split(p), Pin(t), Forward(p));
 variants!(Surface, GeneratorCall(d), CompoundAssign(s, n),
     ListPattern(p, t), BracedPattern(p),
     HaveParts(e), QuestionHole(e),
@@ -124,6 +126,7 @@ variants!(Surface, GeneratorCall(d), CompoundAssign(s, n),
     Induction(e), PrefixCapture(e),
     Goal(e, n), Fills(e, fs),
     Generate(d), Index(e), Range(e, n, c), Over(e, n), Each(e, b), NotIn(e), Sign(e), LoopMeasure(s, e),
-    Modifier(d, n), Class(d, fs), Prop(d), PropField(n), OpaqueFn(d), Instance(d), Section(d, ps), Definition(d),
+    Modifier(d, n), Class(d, fs), Prop(d), Linear(d), PropField(n), ParamResource(e, r), ReturnResource(d, r),
+    OpaqueFn(d), ExternFn(d, a, s), Instance(d), Section(d, ps), Definition(d),
     Decreases(d, e), BindingMatch(e), Action(v, x), RunFirst(s, last), Calculation(e),
     Qualifier(n, p), Signature(n), Alias(x, y), Brackets(n));

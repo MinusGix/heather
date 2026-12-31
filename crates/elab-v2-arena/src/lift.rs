@@ -958,6 +958,13 @@ impl Lifter {
         walk_on_skip: bool,
         irrelevant_site: bool,
     ) -> Result<K> {
+        // Never lift a `Unit`-typed runtime statement (e.g. `unpin_buf(g);`, a linear consumer
+        // returning `Unit`, or a `Unit`-returning `extern C fn`) into an opaque proof theorem.
+        if db.view(dom).is_some_and(|n| n.tag == Tag::Unit)
+            && mentions_unit_effect(module, db, arg)
+        {
+            return self.walk(module, db, arg);
+        }
         // Keep `MkSquash` on the outside and lift its inner proof so `is_trivial`
         // inspects the proof rather than the type and unifiers can still match
         // `MkSquash(_, ?h)` against `MkSquash(_, f#proof/0(...))`.
@@ -1355,6 +1362,47 @@ fn is_irrelevant_type(db: &KDb, mut ty: K) -> bool {
             Tag::Pi => ty = kids2(node)[1],
             _ => return false,
         }
+    }
+    false
+}
+
+/// Whether `root` (of type `Unit`) references an `extern C fn`, an Option B `resource_sig`
+/// function, or a function taking a `linear` family (which must remain in runtime code rather
+/// than being lifted into an opaque proof theorem).
+fn mentions_unit_effect(module: &Module, db: &KDb, root: K) -> bool {
+    let has_linear = module.families.values().any(|f| f.linear);
+    if module.registrations.extern_c.is_empty() && module.resource_sigs.is_empty() && !has_linear {
+        return false;
+    }
+    let mut stack = vec![root];
+    let mut seen = HashSet::default();
+    let mut checked_decls = HashSet::default();
+    while let Some(cur) = stack.pop() {
+        if !seen.insert(cur) { continue }
+        let Some(node) = db.view(cur) else { continue };
+        if node.tag == Tag::Const {
+            let id = node.operands[0];
+            if module.registrations.extern_c.contains_key(&id)
+                || module.resource_sigs.contains_key(&id)
+                || module.is_linear_family(id)
+                || module.built_by(id).is_some_and(|fam| module.is_linear_family(fam))
+            {
+                return true;
+            }
+            if has_linear && checked_decls.insert(id) && let Ok(dty) = db.decl_type(id) {
+                let mut tstack = vec![dty];
+                let mut tseen = HashSet::default();
+                while let Some(t) = tstack.pop() {
+                    if !tseen.insert(t) { continue }
+                    let Some(tn) = db.view(t) else { continue };
+                    if tn.tag == Tag::Const && module.is_linear_family(tn.operands[0]) {
+                        return true;
+                    }
+                    tstack.extend(tn.children());
+                }
+            }
+        }
+        stack.extend(node.children());
     }
     false
 }

@@ -304,7 +304,13 @@ impl Module {
             } else {
                 self.register(&format!("{name}_eq"), at + count, modes.clone());
                 self.equations.insert(at, at + count);
-                if let Some(lends) = Lends::of(ast, &h.params, *ret) { self.lends.insert(at, lends); }
+                let lends = Lends::of(ast, &h.params, *ret);
+                crate::ResourceSig::validate(ast, id, h)?;
+                if let Some(res) = crate::ResourceSig::of(ast, id, &h.params) {
+                    self.validate_resource_decl(ast, id, h, at, lends.as_ref())?;
+                    self.resource_sigs.insert(at, res);
+                }
+                if let Some(lends) = lends { self.lends.insert(at, lends); }
                 self.called.insert(at, crate::Called::of(ast, h));
                 if private { self.private.insert(at + count); }
             }
@@ -361,7 +367,7 @@ impl Module {
             let labels: Vec<_> = c.kind.params.iter().map(|p| ast[p.kind.name.kind].to_owned()).collect();
             (format!("{name}::{ctor}"), Shape { name: ctor, shared: true, fields: made.fields.len(), labels, children: vec![] })
         }).collect();
-        let ty = Type { name, class: false, prop: false, labels: vec![], modes: vec![], parents: vec![], ctors, projections: vec![], defaults: vec![],
+        let ty = Type { name, class: false, prop: false, linear: false, labels: vec![], modes: vec![], parents: vec![], ctors, projections: vec![], defaults: vec![],
             field_defaults: vec![], operators: vec![], hidden: vec![], called: vec![], prop_fields: vec![] };
         self.register_block(range, block, vec![ty], vec![], |_, _, _, _| ());
         accept(checked);

@@ -43,7 +43,16 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                 return self.error("`inductive` or `struct` after `prop`");
             }
         }
-        let opaque = !register && !export && !instance && !prop
+        let linear = !register && !export && !instance && !prop
+            && modifier.is_none_or(|m| self.ast[m.kind] == "priv")
+            && self.kind() == Ident && self.word() == "linear";
+        if linear {
+            self.bump();
+            if !matches!(self.kind(), Inductive | Struct) {
+                return self.error("`inductive` or `struct` after `linear`");
+            }
+        }
+        let opaque = !register && !export && !instance && !prop && !linear
             && modifier.is_none_or(|m| self.ast[m.kind] == "priv")
             && self.kind() == Ident && self.word() == "opaque";
         if opaque {
@@ -67,6 +76,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             self.ast.syntax.push(Surface::Modifier(id, m));
         }
         if prop { self.ast.syntax.push(Surface::Prop(id)); }
+        if linear { self.ast.syntax.push(Surface::Linear(id)); }
         if opaque { self.ast.syntax.push(Surface::OpaqueFn(id)); }
         let item = match self.kind() {
             Import | Ident if imports && (export || (!public && self.kind() == Import)) => {
@@ -117,7 +127,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                 self.need(LBrace, "{")?;
                 let mut members = Vec::new();
                 while self.kind() == Inductive
-                    || self.kind() == Ident && self.word() == "prop" && self.ast[TokId(self.pos.0 + 1)].kind == Inductive
+                    || self.kind() == Ident && matches!(self.word(), "prop" | "linear") && self.ast[TokId(self.pos.0 + 1)].kind == Inductive
                 {
                     members.push(self.declaration(false)?);
                 }
@@ -165,6 +175,9 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                 if (before(2), before(1)) == (Some(LParen), Some(RParen)) { self.ast.syntax.push(Surface::Brackets(name)); }
                 let header = Header { name, universes, params };
                 let ty = if self.eat(Arrow) {
+                    if let Some(res) = self.return_resource()? {
+                        self.ast.syntax.push(Surface::ReturnResource(id, res));
+                    }
                     self.impls = Impls::Result;
                     let ty = self.nested(|p| p.pratt(Context::Signature))?;
                     self.impls = Impls::Nowhere;
@@ -305,6 +318,9 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
         Ok(match head {
             Fn => {
                 self.need(Arrow, "->")?;
+                if let Some(res) = self.return_resource()? {
+                    self.ast.syntax.push(Surface::ReturnResource(DeclId(self.ast.decls.len() as u32), res));
+                }
                 self.impls = Impls::Result;
                 let ty = self.nested(|p| p.pratt(Context::Signature))?;
                 self.impls = Impls::Nowhere;
