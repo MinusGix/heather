@@ -1035,7 +1035,7 @@ def main():
                 receipt["clang_version"] = invoke([program, "--version"]).decode().splitlines()[0]
             if args.save_input:
                 args.save_input.write_bytes(expanded)
-            rows = scalar_source.candidates(receipt, expanded)
+            rows = scalar_source.candidates(receipt, expanded, listing=args.list)
             if not args.list:
                 loc = scalar_source.location(rows, args.function)
                 policy = scalar_source.overflow(build.argv) if build else "wrap" if args.wrap else "strict"

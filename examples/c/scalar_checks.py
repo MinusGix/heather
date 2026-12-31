@@ -42,6 +42,9 @@ def source_checks(out):
     wrapped = read("wrapped", edge, "has_successor", "--prove-as", "defined", "--wrap")
     read("partial", edge, "has_successor", "--prove-as", "defined", failure="Could not prove defined")
     lesser = read("lesser", edge, "lesser")  # Automatic reader selection
+    signed = out / "signed.c"
+    signed.write_text("int signed_result(void) { return 1; }\n")
+    read("signed", signed, "signed_result")
     larger = read("larger", maximum, "lesser", "--scalar")
 
     def compare(tag, left, right, *flags, refuted=None, unchecked=False):

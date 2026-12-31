@@ -498,9 +498,16 @@ def import_obstacles(tmp):
     source.write_text(graph)
     check(source, wire=tmp / "header.k1", seconds=600)
 
-    unit.write_text("int signed_result(void) { return 1; }\n")
-    same = message("signed_result")
+    unit.write_text("double real_result(void) { return 1.0; }\n"
+                    "int real_arg(double x) { return x > 0; }\n")
+    same = message("real_result")
     require(same.count("expanded line") == 1 and "function:" in same and "driver:" in same, same)
+    require("expanded line" in message("real_arg"), "lost the unsupported parameter diagnostic")
+    import scalar_source
+    data = unit.read_bytes() + b"typedef int count;\ncount step(int delta, count n) { return n + delta; }\n"
+    rows = scalar_source.candidates({"preprocess": None}, data, listing=True)
+    require([(row["function"], "outside" in row) for row in rows] ==
+            [("real_result", True), ("real_arg", True), ("step", False)], rows)
 
     data = '# 41 "unit.c" 1 3\r\nα\r\nλx'.encode()
     require(excerpt(data, data.index(b"x")) ==

@@ -12,7 +12,8 @@ INT = rb"(?:(?:signed|unsigned)(?:\s+int)?|int(?:\s+(?:signed|unsigned))?)"
 TYPE = rb"(?:" + INT + b"|" + ID + rb")"
 PARAM = TYPE + rb"\s+" + ID
 PARAMS = rb"(?:void|" + PARAM + rb"(?:\s*,\s*" + PARAM + rb")?)"
-FUNCTION = re.compile(TYPE + rb"\s+(?P<name>" + ID + rb")\s*\(\s*" + PARAMS + rb"\s*\)\s*"
+FUNCTION = re.compile(rb"(?P<result>" + TYPE + rb")\s+(?P<name>" + ID + rb")\s*\(\s*"
+                      rb"(?P<params>" + PARAMS + rb")\s*\)\s*"
                       rb"\{[^;{}]*?\breturn\b[^;{}]*;[^;{}]*\}")
 ALIAS = re.compile(rb"(?m)^[ \t]*(typedef\s+" + INT + rb"\s+(" + ID + rb")\s*;)")
 
@@ -40,19 +41,29 @@ def intervals(data, span, name):
     m = FUNCTION.fullmatch(body)
     if not m or m["name"] != name.encode():
         raise Unsupported("expected one scalar return statement")
-    types = set(re.findall(ID, body.split(b"{", 1)[0]))
+    # Only offer the scalar reader if every type can be spelled with a
+    # built-in int type or a visible candidate typedef. In particular,
+    # 'double' and 'long' also match ID. Keep the C diagnostic for them.
+    types = [m["result"]]
+    if m["params"] != b"void":
+        types.extend(p.rsplit(None, 1)[0].strip() for p in m["params"].split(b","))
+    needed = {ty for ty in types if not re.fullmatch(INT, ty)}
     found = {}
-    for decl in ALIAS.finditer(data, 0, start):
-        if decl[2] in types:
+    if needed:
+        for decl in ALIAS.finditer(data, 0, start):
+            if decl[2] not in needed:
+                continue
             if decl[2] in found:
                 raise Unsupported("repeated typedef")
             found[decl[2]] = decl.span(1)
+        if needed != found.keys():
+            raise Unsupported("expected int, unsigned int or a simple typedef")
     spans = {f"alias{i}": pair for i, pair in enumerate(found.values())}
     spans["body"] = span
     return spans
 
 
-def candidates(receipt, data):
+def candidates(receipt, data, *, listing=False):
     """A lexical location hint only. A .i may have no line directives."""
     if receipt["preprocess"] is None:
         pattern = re.compile(rb"^[ \t]*(" + FUNCTION.pattern + rb")", re.M)
@@ -60,7 +71,18 @@ def candidates(receipt, data):
     else:
         unit = dict(source=receipt["source"], build=receipt.get("build", {"directory": str(Path.cwd())}))
         spans = [(name, s) for (name, _), places in offsets(unit, data, (FUNCTION,)).items() for s in places]
-    return [dict(function=k, definition=v, mode="scalar") for k, v in spans]
+    rows = []
+    for name, span in spans:
+        row = dict(function=name, definition=span)
+        if listing:
+            try:
+                intervals(data, span, name)
+            except Unsupported as exc:
+                row["outside"] = str(exc)
+        if "outside" not in row:
+            row["mode"] = "scalar"
+        rows.append(row)
+    return rows
 
 
 def location(rows, name):
