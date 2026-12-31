@@ -1,0 +1,57 @@
+// The string passed by a selected case lives in static storage.
+// Its address can be pooled with another literal. Nothing here
+// infers a fresh address from a spelling or a case number.
+export import self::read;
+export import examples::c::literal::heap;
+export import examples::c::strings::extent;
+import std::core::option;
+import std::data::bitvec::nat;
+import std::data::list::list;
+import std::data::list::mem;
+import std::tactic::ground;
+
+namespace C::Source::ErrName {
+    fn plain(text: Text) → Bool { text.all(λ x => ! x.eq_bit(0)) }
+
+    struct Args {
+        space: Store::Space,
+        before: Store::Cells,
+        err: u32,
+        buf: Store::Pointer,
+        count: u64,
+        id: ℕ,
+    }
+
+    namespace Args(a: Args) {
+        fn job → Store::StringCopy::Call {
+            Store::StringCopy::Call::mk(a.space, a.buf, Some(Literal::start(a.id)), a.count, a.before)
+        }
+
+        fn Holds(text: Text) → Sort { Literal::Storage(text, a.id, a.space, a.before) }
+
+        theorem readonly(text: Text, live: a.Holds(text)): a.job().Stable() {
+            a.job().stable(Literal::start(a.id), Refl(), Literal::size(text), live.live)
+        }
+
+        theorem string(
+            text: Text,
+            live: a.Holds(text), valid: plain(text) = true,
+        ): Store::StringCopy::Terminated(a.job(), text.len()) {
+            have length: Literal::array(text).len() = text.len() + 1 := len_append(text, [0]);
+            have last := nth_append_r(text, [0], 0);
+            rw(add_comm(text.len(), 0)) in last;
+            Store::StringCopy::Terminated::mk(
+                Literal::start(a.id),
+                Refl(),
+                { rw(-length); live.range },
+                λ i low => {
+                    have ⟨x, at⟩ := nth_present(text, i, low);
+                    have nonzero := List::all_iff(xs := text, p := λ c => ! c.eq_bit(0)).mp(valid, x, nth_mem(at));
+                    have nz: x ≠ 0 := BitVec::ne_of_eq_bit(8, x, 0, by ground(nonzero));
+                    ⟨x, nz, live.init(i, by omega).trans(nth_append_l(text, [0], i, x, at))⟩
+                },
+                live.init(text.len(), by omega).trans(last),
+            )
+        }
+    }
+}

@@ -16,7 +16,9 @@ namespace C::Literal {
     // Concatenation precedes the addition of a single terminating zero.
     fn Definition::string(d: Definition) → Source::Text { d.more.foldl(λ xs ys => xs ++ ys, d.first) }
 
-    fn Definition::array(d: Definition) → Source::Text { d.string() ++ [0] }
+    fn array(text: Source::Text) → Source::Text { text ++ [0] }
+
+    fn Definition::array(d: Definition) → Source::Text { Literal::array(d.string()) }
 
     fn gap → Parser<u8, List<u8>> {
         Source::line_marker.attempt().or(Parser::one_of(BitVec::is_space, "space")).many().quiet()
