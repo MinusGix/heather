@@ -1,0 +1,1005 @@
+// Executable, single-pass unified resource checker for `Native::Resource::Code`.
+//
+// Enforces exact linear conservation (no leaks on normal or `?` early exits, no double-consume,
+// no use-after-consume, no overwriting live handles), dynamic split/merge parent-child ordering,
+// multi-pin steadiness (refusing move/swap/realloc/frame-exit while any pin guard is live),
+// and composite `pack`/`unpack` for `Option<Handle>`, `Result<Handle, Err>`, and structs.
+//
+// Termination is structural on `Code` (1 pass: loop back-edges require exact slot agreement
+// rather than monotone fixed-point search). Soundness over any `Pcm<A>` is proved in `sound.hthr`.
+import std::core;
+import std::data::list::list;
+import std::num::nat;
+import std::num::nat::{ Nat::eq_bool };
+import self::syntax;
+
+namespace Native::Resource {
+    // ## Refusal diagnostics
+
+    inductive Why {
+        // Register index is `>= reg_bound`.
+        out_of_bounds(r: ℕ),
+        // Operation requires a live resource/owner, but the target is plain/consumed or invalid.
+        not_live(target: Origin),
+        // Register still holds a live resource or borrowed parameter and cannot be overwritten.
+        overwritten_live(r: ℕ),
+        // Linear resource in register `r` was never consumed, merged, unpinned, or returned.
+        leaked(r: ℕ),
+        // Two control-flow paths meet with different linear obligations in register `r`.
+        branch_mismatch(r: ℕ),
+        // Loop body returned to header with changed linear obligations in register `r`.
+        loop_mismatch(r: ℕ),
+        // Cannot consume or move `target` while live register `by` still depends on it.
+        still_depended(target: Origin, by: ℕ),
+        // Cannot perform a non-steady mutation (move/swap/realloc) on `target` while `by` pins it.
+        still_pinned(target: Origin, by: ℕ),
+        // Cannot mutate a read-only (`&`) borrowed parameter.
+        read_only(target: Origin),
+        // Cannot relocate a parameter that this routine promised to keep `steady`.
+        unsteady(target: Origin),
+        // Returned register `r` depends on or pins routine-local stack owner `local_idx`.
+        pin_escapes(r, local_idx: ℕ),
+        // Merge target `expected` does not match split child `child`'s actual parent.
+        wrong_parent(child: ℕ, expected: Origin),
+        // Attempted to `merge` a pin guard instead of `unpin`, or `unpin` a non-pin obligation.
+        wrong_kind(r: ℕ),
+        // Attempted to `consume` a split child or pin guard directly instead of merging/unpinning.
+        has_deps(r: ℕ),
+        // Same non-readonly argument or destination register passed twice in one step.
+        duplicate_arg(target: Origin),
+        // Call/exit arity, parameter tag, or return obligation does not match the declared signature.
+        signature_mismatch,
+        // Routine body fell through without executing an explicit `exit(way, ret_regs)`.
+        missing_exit,
+    }
+
+    // ## Abstract checker state
+
+    // Register states `0 .. reg_bound - 1`.
+    fn Slots → Sort { List<Slot> }
+
+    fn slot_at(s: Slots, r: ℕ) → Slot {
+        match s.get(r) {
+            None => Slot::plain,
+            Some(x) => x,
+        }
+    }
+
+    fn set_slot(s: Slots, r: ℕ, v: Slot) → Slots { s.replace(r, v) }
+
+    fn init_plain(n: ℕ) → Slots { List::replicate(n, Slot::plain) }
+
+    // First register `r` holding a linear obligation whose `deps` contains `target`.
+    fn find_dep_from(s: Slots, target: Origin, idx: ℕ) → Option<ℕ> {
+        match s generalizing (idx) {
+            [] => None,
+            [x, .._] with (ih) => match x {
+                linear(ob) => if has_origin(ob.deps, target) { Some(idx) } else { ih(Succ(idx)) },
+                _ => ih(Succ(idx)),
+            },
+        }
+    }
+
+    fn find_dep(s: Slots, target: Origin) → Option<ℕ> { find_dep_from(s, target, 0) }
+
+    // First register `r` holding a linear obligation whose `pins` contains `target`.
+    fn find_pin_from(s: Slots, target: Origin, idx: ℕ) → Option<ℕ> {
+        match s generalizing (idx) {
+            [] => None,
+            [x, .._] with (ih) => match x {
+                linear(ob) => if has_origin(ob.pins, target) { Some(idx) } else { ih(Succ(idx)) },
+                _ => ih(Succ(idx)),
+            },
+        }
+    }
+
+    fn find_pin(s: Slots, target: Origin) → Option<ℕ> { find_pin_from(s, target, 0) }
+
+    // First register `r` still holding an unconsumed `Slot::linear`.
+    fn find_linear_from(s: Slots, idx: ℕ) → Option<ℕ> {
+        match s generalizing (idx) {
+            [] => None,
+            [x, .._] with (ih) => match x {
+                linear(_) => Some(idx),
+                _ => ih(Succ(idx)),
+            },
+        }
+    }
+
+    fn find_linear(s: Slots) → Option<ℕ> { find_linear_from(s, 0) }
+
+    // First register where two states disagree.
+    fn first_diff_from(a, b: Slots, idx: ℕ) → Option<ℕ> {
+        match a generalizing (b, idx) {
+            [] => match b {
+                [] => None,
+                [_, .._] => Some(idx),
+            },
+            [x, .._] with (ih) => match b {
+                [] => Some(idx),
+                [y, ..ys] => if eq_slot(x, y) { ih(ys, Succ(idx)) } else { Some(idx) },
+            },
+        }
+    }
+
+    fn first_diff(a, b: Slots) → Option<ℕ> { first_diff_from(a, b, 0) }
+
+    fn is_plain_slot(x: Slot) → Bool {
+        match x {
+            plain => true,
+            _ => false,
+        }
+    }
+
+    fn is_empty_origins(xs: List<Origin>) → Bool {
+        match xs {
+            [] => true,
+            [_, .._] => false,
+        }
+    }
+
+    fn check_origin_live(locals, bound: ℕ, s: Slots, target: Origin) → Option<Why> {
+        match target {
+            local(j) => if j < locals { None } else { Some(Why::not_live(target)) },
+            reg(r) =>
+                if r < bound {
+                    match slot_at(s, r) {
+                        plain => Some(Why::not_live(target)),
+                        _ => None,
+                    }
+                } else {
+                    Some(Why::out_of_bounds(r))
+                },
+            forwarded(_) => Some(Why::not_live(target)),
+        }
+    }
+
+    fn check_can_write(bound: ℕ, s: Slots, dst: ℕ) → Option<Why> {
+        if dst < bound {
+            if is_plain_slot(slot_at(s, dst)) { None } else { Some(Why::overwritten_live(dst)) }
+        } else {
+            Some(Why::out_of_bounds(dst))
+        }
+    }
+
+    fn check_use_mode(locals, bound: ℕ, s: Slots, target: Origin, steady: Bool) → Option<Why> {
+        match check_origin_live(locals, bound, s, target) {
+            Some(w) => Some(w),
+            None =>
+                if steady {
+                    None
+                } else {
+                    let mode_err := match target {
+                        reg(r) => match slot_at(s, r) {
+                            borrowed(_, reads, prom_steady) =>
+                                if reads { Some(Why::read_only(target)) } else if prom_steady { Some(Why::unsteady(target)) } else { None },
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    match mode_err {
+                        Some(w) => Some(w),
+                        None => match find_pin(s, target) {
+                            Some(by) => Some(Why::still_pinned(target, by)),
+                            None => None,
+                        },
+                    }
+                },
+        }
+    }
+
+    // ## Single-operation transitions
+
+    inductive StepOut {
+        refused(why: Why),
+        ok(next: Slots),
+    }
+
+    fn check_all_live(locals, bound: ℕ, s: Slots, xs: List<Origin>) → Option<Why> {
+        match xs {
+            [] => None,
+            [x, .._] with (ih) => match check_origin_live(locals, bound, s, x) {
+                Some(w) => Some(w),
+                None => ih,
+            },
+        }
+    }
+
+    // Collect and validate source obligations for `Op::pack`.
+    struct PackedInfo {
+        deps: List<Origin>,
+        pins: List<Origin>,
+        cleared: Slots,
+    }
+
+    inductive PackRes {
+        refused(why: Why),
+        ok(info: PackedInfo),
+    }
+
+    fn collect_pack(bound: ℕ, srcs: List<ℕ>, s, cur: Slots) → PackRes {
+        match srcs generalizing (cur) {
+            [] => PackRes::ok(PackedInfo::mk([], [], cur)),
+            [r, .._] with (ih) =>
+                if r < bound {
+                    match slot_at(s, r) {
+                        linear(ob) => match find_dep(s, Origin::reg(r)) {
+                            Some(by) => PackRes::refused(Why::still_depended(Origin::reg(r), by)),
+                            None => match ih(set_slot(cur, r, Slot::plain)) {
+                                refused(w) => PackRes::refused(w),
+                                ok(info) =>
+                                    PackRes::ok(PackedInfo::mk(union_origins(ob.deps, info.deps), union_origins(ob.pins, info.pins), info.cleared)),
+                            },
+                        },
+                        _ => PackRes::refused(Why::not_live(Origin::reg(r))),
+                    }
+                } else {
+                    PackRes::refused(Why::out_of_bounds(r))
+                },
+        }
+    }
+
+    fn apply_unpack(bound, src: ℕ, ob_src: Obligation, dsts: List<UnpackDst>, orig, cur: Slots) → StepOut {
+        match dsts generalizing (cur) {
+            [] => StepOut::ok(cur),
+            [d, .._] with (ih) =>
+                if d.reg < bound {
+                    if Nat::eq_bool(d.reg, src) || is_plain_slot(slot_at(orig, d.reg)) {
+                        if subset_origins(d.ob.pins, d.ob.deps) && subset_origins(d.ob.deps, ob_src.deps) && subset_origins(d.ob.pins, ob_src.pins) {
+                            ih(set_slot(cur, d.reg, Slot::linear(d.ob)))
+                        } else {
+                            StepOut::refused(Why::signature_mismatch)
+                        }
+                    } else {
+                        StepOut::refused(Why::overwritten_live(d.reg))
+                    }
+                } else {
+                    StepOut::refused(Why::out_of_bounds(d.reg))
+                },
+        }
+    }
+
+    fn step_op(locals, bound: ℕ, s: Slots, o: Op) → StepOut {
+        match o {
+            plain(dst) => match check_can_write(bound, s, dst) {
+                Some(w) => StepOut::refused(w),
+                None => StepOut::ok(s),
+            },
+            move_(dst, src) =>
+                if src < bound {
+                    if dst < bound {
+                        match slot_at(s, src) {
+                            linear(ob) => match find_dep(s, Origin::reg(src)) {
+                                Some(by) => StepOut::refused(Why::still_depended(Origin::reg(src), by)),
+                                None =>
+                                    if Nat::eq_bool(dst, src) {
+                                        StepOut::ok(s)
+                                    } else if is_plain_slot(slot_at(s, dst)) {
+                                        StepOut::ok(set_slot(set_slot(s, src, Slot::plain), dst, Slot::linear(ob)))
+                                    } else {
+                                        StepOut::refused(Why::overwritten_live(dst))
+                                    },
+                            },
+                            _ => StepOut::refused(Why::not_live(Origin::reg(src))),
+                        }
+                    } else {
+                        StepOut::refused(Why::out_of_bounds(dst))
+                    }
+                } else {
+                    StepOut::refused(Why::out_of_bounds(src))
+                },
+            mint(dst, tag) => match check_can_write(bound, s, dst) {
+                Some(w) => StepOut::refused(w),
+                None => StepOut::ok(set_slot(s, dst, Slot::linear(Obligation::standalone(tag)))),
+            },
+            use_(target, steady) => match check_use_mode(locals, bound, s, target, steady) {
+                Some(w) => StepOut::refused(w),
+                None => StepOut::ok(s),
+            },
+            split(dst, parent, tag) => match check_can_write(bound, s, dst) {
+                Some(w) => StepOut::refused(w),
+                None => match check_origin_live(locals, bound, s, parent) {
+                    Some(w) => StepOut::refused(w),
+                    None => StepOut::ok(set_slot(s, dst, Slot::linear(Obligation::split_of(tag, parent)))),
+                },
+            },
+            merge(parent, child) =>
+                if child < bound {
+                    match check_origin_live(locals, bound, s, parent) {
+                        Some(w) => StepOut::refused(w),
+                        None => match slot_at(s, child) {
+                            linear(ob) => match find_dep(s, Origin::reg(child)) {
+                                Some(by) => StepOut::refused(Why::still_depended(Origin::reg(child), by)),
+                                None =>
+                                    if ! is_empty_origins(ob.pins) {
+                                        StepOut::refused(Why::wrong_kind(child))
+                                    } else if same_origin_set(ob.deps, [parent]) {
+                                        StepOut::ok(set_slot(s, child, Slot::plain))
+                                    } else {
+                                        StepOut::refused(Why::wrong_parent(child, parent))
+                                    },
+                            },
+                            _ => StepOut::refused(Why::not_live(Origin::reg(child))),
+                        },
+                    }
+                } else {
+                    StepOut::refused(Why::out_of_bounds(child))
+                },
+            pin(dst, target, tag) => match check_can_write(bound, s, dst) {
+                Some(w) => StepOut::refused(w),
+                None => match check_origin_live(locals, bound, s, target) {
+                    Some(w) => StepOut::refused(w),
+                    None => StepOut::ok(set_slot(s, dst, Slot::linear(Obligation::pin_of(tag, target)))),
+                },
+            },
+            unpin(guard) =>
+                if guard < bound {
+                    match slot_at(s, guard) {
+                        linear(ob) => match find_dep(s, Origin::reg(guard)) {
+                            Some(by) => StepOut::refused(Why::still_depended(Origin::reg(guard), by)),
+                            None =>
+                                if is_empty_origins(ob.pins) {
+                                    StepOut::refused(Why::wrong_kind(guard))
+                                } else if same_origin_set(ob.deps, ob.pins) {
+                                    StepOut::ok(set_slot(s, guard, Slot::plain))
+                                } else {
+                                    StepOut::refused(Why::has_deps(guard))
+                                },
+                        },
+                        _ => StepOut::refused(Why::not_live(Origin::reg(guard))),
+                    }
+                } else {
+                    StepOut::refused(Why::out_of_bounds(guard))
+                },
+            consume(src) =>
+                if src < bound {
+                    match slot_at(s, src) {
+                        linear(ob) => match find_dep(s, Origin::reg(src)) {
+                            Some(by) => StepOut::refused(Why::still_depended(Origin::reg(src), by)),
+                            None =>
+                                if is_empty_origins(ob.deps) && is_empty_origins(ob.pins) {
+                                    StepOut::ok(set_slot(s, src, Slot::plain))
+                                } else {
+                                    StepOut::refused(Why::has_deps(src))
+                                },
+                        },
+                        _ => StepOut::refused(Why::not_live(Origin::reg(src))),
+                    }
+                } else {
+                    StepOut::refused(Why::out_of_bounds(src))
+                },
+            pack(dst, srcs, tag, extra_deps, extra_pins) =>
+                if dst < bound {
+                    if ! no_dup_nats(srcs) {
+                        StepOut::refused(Why::duplicate_arg(Origin::reg(dst)))
+                    } else if ! (has_nat(srcs, dst) || is_plain_slot(slot_at(s, dst))) {
+                        StepOut::refused(Why::overwritten_live(dst))
+                    } else {
+                        match check_all_live(locals, bound, s, extra_deps ++ extra_pins) {
+                            Some(w) => StepOut::refused(w),
+                            None => match collect_pack(bound, srcs, s, s) {
+                                refused(w) => StepOut::refused(w),
+                                ok(info) => {
+                                    let pins := union_origins(extra_pins, info.pins);
+                                    let deps := union_origins(pins, union_origins(extra_deps, info.deps));
+                                    StepOut::ok(set_slot(info.cleared, dst, Slot::linear(Obligation::mk(tag, deps, pins))))
+                                },
+                            },
+                        }
+                    }
+                } else {
+                    StepOut::refused(Why::out_of_bounds(dst))
+                },
+            unpack(src, dsts) =>
+                if src < bound {
+                    match slot_at(s, src) {
+                        linear(ob_src) => match find_dep(s, Origin::reg(src)) {
+                            Some(by) => StepOut::refused(Why::still_depended(Origin::reg(src), by)),
+                            None =>
+                                if ! no_dup_nats(dsts.map(λ d => d.reg)) {
+                                    StepOut::refused(Why::duplicate_arg(Origin::reg(src)))
+                                } else {
+                                    apply_unpack(bound, src, ob_src, dsts, s, set_slot(s, src, Slot::plain))
+                                },
+                        },
+                        _ => StepOut::refused(Why::not_live(Origin::reg(src))),
+                    }
+                } else {
+                    StepOut::refused(Why::out_of_bounds(src))
+                },
+        }
+    }
+
+    // ## Call argument and return handling
+
+    fn is_readonly_param(m: ParamMode) → Bool {
+        match m {
+            plain => true,
+            borrow(_, reads, _) => reads,
+            _ => false,
+        }
+    }
+
+    // Refuse passing the same argument twice unless both positions are plain or read-only borrows.
+    fn check_arg_alias_one(a: Origin, ro_a: Bool, rest_args: List<Origin>, rest_modes: List<ParamMode>) → Option<Why> {
+        match rest_args generalizing (rest_modes) {
+            [] => None,
+            [b, .._] with (ih) => match rest_modes {
+                [] => None,
+                [mb, ..ms] =>
+                    if eq_origin(a, b) && ! (ro_a && is_readonly_param(mb)) {
+                        Some(Why::duplicate_arg(a))
+                    } else {
+                        ih(ms)
+                    },
+            },
+        }
+    }
+
+    fn check_arg_aliasing(args: List<Origin>, modes: List<ParamMode>) → Option<Why> {
+        match args generalizing (modes) {
+            [] => None,
+            [a, ..as_] with (ih) => match modes {
+                [] => None,
+                [m, ..ms] => match check_arg_alias_one(a, is_readonly_param(m), as_, ms) {
+                    Some(w) => Some(w),
+                    None => ih(ms),
+                },
+            },
+        }
+    }
+
+    // Result of checking and consuming call arguments: updated caller slots plus forwarded obligations.
+    struct ArgsOut {
+        slots: Slots,
+        forwarded: List<Option<Obligation>>,
+    }
+
+    inductive ArgsRes {
+        refused(why: Why),
+        ok(out: ArgsOut),
+    }
+
+    fn slot_tag_matches(s: Slots, target: Origin, expected_tag: ℕ) → Bool {
+        match target {
+            local(_) => true,
+            reg(r) => match slot_at(s, r) {
+                borrowed(t, _, _) => Nat::eq_bool(t, expected_tag),
+                linear(ob) => Nat::eq_bool(ob.tag, expected_tag),
+                plain => false,
+            },
+            forwarded(_) => false,
+        }
+    }
+
+    // Returns `true` if `r` is the `child` being merged in this same call, so we check parent
+    // liveness against the original slots and check no *other* live register depends on a consumed arg.
+    fn apply_call_args(
+        locals, bound: ℕ,
+        all_args: List<Origin>,
+        orig: Slots,
+        args: List<Origin>,
+        modes: List<ParamMode>,
+        cur: Slots,
+    ) → ArgsRes {
+        match args generalizing (modes, cur) {
+            [] => match modes {
+                [] => ArgsRes::ok(ArgsOut::mk(cur, [])),
+                [_, .._] => ArgsRes::refused(Why::signature_mismatch),
+            },
+            [a, .._] with (ih) => match modes {
+                [] => ArgsRes::refused(Why::signature_mismatch),
+                [m, ..ms] => match m {
+                    plain => {
+                        let ok_plain := match a {
+                            reg(r) =>
+                                if r < bound {
+                                    match is_plain_slot(slot_at(orig, r)) {
+                                        true => None,
+                                        false => Some(Why::signature_mismatch),
+                                    }
+                                } else {
+                                    Some(Why::out_of_bounds(r))
+                                },
+                            _ => Some(Why::signature_mismatch),
+                        };
+                        match ok_plain {
+                            Some(w) => ArgsRes::refused(w),
+                            None => match ih(ms, cur) {
+                                refused(w) => ArgsRes::refused(w),
+                                ok(out) => ArgsRes::ok(ArgsOut::mk(out.slots, [None, ..out.forwarded])),
+                            },
+                        }
+                    },
+                    borrow(tag, reads, steady) => {
+                        let err := match check_origin_live(locals, bound, orig, a) {
+                            Some(w) => Some(w),
+                            None => match slot_tag_matches(orig, a, tag) {
+                                false => Some(Why::signature_mismatch),
+                                true => match reads {
+                                    true => None,
+                                    false => {
+                                        let ro_err := match a {
+                                            reg(r) => match slot_at(orig, r) {
+                                                borrowed(_, true, _) => Some(Why::read_only(a)),
+                                                _ => None,
+                                            },
+                                            _ => None,
+                                        };
+                                        match ro_err {
+                                            Some(w) => Some(w),
+                                            None => check_use_mode(locals, bound, orig, a, steady),
+                                        }
+                                    },
+                                },
+                            },
+                        };
+                        match err {
+                            Some(w) => ArgsRes::refused(w),
+                            None => match ih(ms, cur) {
+                                refused(w) => ArgsRes::refused(w),
+                                ok(out) => ArgsRes::ok(ArgsOut::mk(out.slots, [None, ..out.forwarded])),
+                            },
+                        }
+                    },
+                    consume(tag) => match a {
+                        reg(r) =>
+                            if r < bound {
+                                match slot_at(orig, r) {
+                                    linear(ob) => match Nat::eq_bool(ob.tag, tag) {
+                                        false => ArgsRes::refused(Why::signature_mismatch),
+                                        true => match is_empty_origins(ob.deps) && is_empty_origins(ob.pins) {
+                                            false => ArgsRes::refused(Why::has_deps(r)),
+                                            true => match find_dep(orig, Origin::reg(r)) {
+                                                Some(by) => ArgsRes::refused(Why::still_depended(Origin::reg(r), by)),
+                                                None => match ih(ms, set_slot(cur, r, Slot::plain)) {
+                                                    refused(w) => ArgsRes::refused(w),
+                                                    ok(out) =>
+                                                        ArgsRes::ok(ArgsOut::mk(out.slots, [None, ..out.forwarded])),
+                                                },
+                                            },
+                                        },
+                                    },
+                                    _ => ArgsRes::refused(Why::not_live(a)),
+                                }
+                            } else {
+                                ArgsRes::refused(Why::out_of_bounds(r))
+                            },
+                        _ => ArgsRes::refused(Why::not_live(a)),
+                    },
+                    merge_into(parent_idx, tag) => match a {
+                        reg(r) =>
+                            if r < bound {
+                                match all_args.get(parent_idx) {
+                                    None => ArgsRes::refused(Why::signature_mismatch),
+                                    Some(parent_orig) => match slot_at(orig, r) {
+                                        linear(ob) => match Nat::eq_bool(ob.tag, tag) {
+                                            false => ArgsRes::refused(Why::signature_mismatch),
+                                            true => match is_empty_origins(ob.pins) {
+                                                false => ArgsRes::refused(Why::wrong_kind(r)),
+                                                true => match same_origin_set(ob.deps, [parent_orig]) {
+                                                    false => ArgsRes::refused(Why::wrong_parent(r, parent_orig)),
+                                                    true => match find_dep(orig, Origin::reg(r)) {
+                                                        Some(by) =>
+                                                            ArgsRes::refused(Why::still_depended(Origin::reg(r), by)),
+                                                        None => match ih(ms, set_slot(cur, r, Slot::plain)) {
+                                                            refused(w) => ArgsRes::refused(w),
+                                                            ok(out) =>
+                                                                ArgsRes::ok(ArgsOut::mk(out.slots, [None, ..out.forwarded])),
+                                                        },
+                                                    },
+                                                },
+                                            },
+                                        },
+                                        _ => ArgsRes::refused(Why::not_live(a)),
+                                    },
+                                }
+                            } else {
+                                ArgsRes::refused(Why::out_of_bounds(r))
+                            },
+                        _ => ArgsRes::refused(Why::not_live(a)),
+                    },
+                    unpin(tag) => match a {
+                        reg(r) =>
+                            if r < bound {
+                                match slot_at(orig, r) {
+                                    linear(ob) => match Nat::eq_bool(ob.tag, tag) {
+                                        false => ArgsRes::refused(Why::signature_mismatch),
+                                        true => match is_empty_origins(ob.pins) {
+                                            true => ArgsRes::refused(Why::wrong_kind(r)),
+                                            false => match same_origin_set(ob.deps, ob.pins) {
+                                                false => ArgsRes::refused(Why::has_deps(r)),
+                                                true => match find_dep(orig, Origin::reg(r)) {
+                                                    Some(by) =>
+                                                        ArgsRes::refused(Why::still_depended(Origin::reg(r), by)),
+                                                    None => match ih(ms, set_slot(cur, r, Slot::plain)) {
+                                                        refused(w) => ArgsRes::refused(w),
+                                                        ok(out) =>
+                                                            ArgsRes::ok(ArgsOut::mk(out.slots, [None, ..out.forwarded])),
+                                                    },
+                                                },
+                                            },
+                                        },
+                                    },
+                                    _ => ArgsRes::refused(Why::not_live(a)),
+                                }
+                            } else {
+                                ArgsRes::refused(Why::out_of_bounds(r))
+                            },
+                        _ => ArgsRes::refused(Why::not_live(a)),
+                    },
+                    forward(tag) => match a {
+                        reg(r) =>
+                            if r < bound {
+                                match slot_at(orig, r) {
+                                    linear(ob) => match Nat::eq_bool(ob.tag, tag) {
+                                        false => ArgsRes::refused(Why::signature_mismatch),
+                                        true => match find_dep(orig, Origin::reg(r)) {
+                                            Some(by) => ArgsRes::refused(Why::still_depended(Origin::reg(r), by)),
+                                            None => match ih(ms, set_slot(cur, r, Slot::plain)) {
+                                                refused(w) => ArgsRes::refused(w),
+                                                ok(out) =>
+                                                    ArgsRes::ok(ArgsOut::mk(out.slots, [Some(ob), ..out.forwarded])),
+                                            },
+                                        },
+                                    },
+                                    _ => ArgsRes::refused(Why::not_live(a)),
+                                }
+                            } else {
+                                ArgsRes::refused(Why::out_of_bounds(r))
+                            },
+                        _ => ArgsRes::refused(Why::not_live(a)),
+                    },
+                },
+            },
+        }
+    }
+
+    fn apply_call_returns(
+        bound: ℕ,
+        args: List<Origin>,
+        forwarded: List<Option<Obligation>>,
+        dsts: List<ℕ>,
+        rets: List<ReturnMode>,
+        cur: Slots,
+    ) → StepOut {
+        match dsts generalizing (rets, cur) {
+            [] => match rets {
+                [] => StepOut::ok(cur),
+                [_, .._] => StepOut::refused(Why::signature_mismatch),
+            },
+            [d, .._] with (ih) => match rets {
+                [] => StepOut::refused(Why::signature_mismatch),
+                [rm, ..rms] => match check_can_write(bound, cur, d) {
+                    Some(w) => StepOut::refused(w),
+                    None => match rm {
+                        plain => ih(rms, cur),
+                        fresh(tag) => ih(rms, set_slot(cur, d, Slot::linear(Obligation::standalone(tag)))),
+                        split_from(p, tag) => match args.get(p) {
+                            None => StepOut::refused(Why::signature_mismatch),
+                            Some(parent_orig) =>
+                                ih(rms, set_slot(cur, d, Slot::linear(Obligation::split_of(tag, parent_orig)))),
+                        },
+                        pin_of(p, tag) => match args.get(p) {
+                            None => StepOut::refused(Why::signature_mismatch),
+                            Some(target_orig) =>
+                                ih(rms, set_slot(cur, d, Slot::linear(Obligation::pin_of(tag, target_orig)))),
+                        },
+                        forwarded(p) => match forwarded.get(p).bind(λ x => x) {
+                            None => StepOut::refused(Why::signature_mismatch),
+                            Some(ob) => ih(rms, set_slot(cur, d, Slot::linear(ob))),
+                        },
+                    },
+                },
+            },
+        }
+    }
+
+    // ## Routine exit checking
+
+    fn param_forward_tag(params: List<ParamMode>, p: ℕ) → Option<ℕ> {
+        match params.get(p) {
+            Some(ParamMode::forward(tag)) => Some(tag),
+            _ => None,
+        }
+    }
+
+    fn expected_exit_ob(params: List<ParamMode>, rm: ReturnMode) → Option<Obligation> {
+        match rm {
+            plain => None,
+            fresh(tag) => Some(Obligation::standalone(tag)),
+            split_from(p, tag) =>
+                if p < params.len() { Some(Obligation::split_of(tag, Origin::reg(p))) } else { None },
+            pin_of(p, tag) =>
+                if p < params.len() { Some(Obligation::pin_of(tag, Origin::reg(p))) } else { None },
+            forwarded(p) => param_forward_tag(params, p).map(λ tag => Obligation::mk(tag, [Origin::forwarded(p)], [])),
+        }
+    }
+
+    fn consume_exit_returns(
+        bound: ℕ,
+        params: List<ParamMode>,
+        ret_regs: List<ℕ>,
+        rets: List<ReturnMode>,
+        cur: Slots,
+    ) → StepOut {
+        match ret_regs generalizing (rets, cur) {
+            [] => match rets {
+                [] => StepOut::ok(cur),
+                [_, .._] => StepOut::refused(Why::signature_mismatch),
+            },
+            [r, .._] with (ih) => match rets {
+                [] => StepOut::refused(Why::signature_mismatch),
+                [rm, ..rms] =>
+                    if r < bound {
+                        match rm {
+                            plain =>
+                                if is_plain_slot(slot_at(cur, r)) { ih(rms, cur) } else { StepOut::refused(Why::signature_mismatch) },
+                            _ => match expected_exit_ob(params, rm) {
+                                None => StepOut::refused(Why::signature_mismatch),
+                                Some(exp_ob) => match slot_at(cur, r) {
+                                    linear(ob) => match first_local_in(ob.deps ++ ob.pins) {
+                                        Some(j) => StepOut::refused(Why::pin_escapes(r, j)),
+                                        None =>
+                                            if eq_obligation(ob, exp_ob) {
+                                                ih(rms, set_slot(cur, r, Slot::plain))
+                                            } else {
+                                                StepOut::refused(Why::signature_mismatch)
+                                            },
+                                    },
+                                    _ => StepOut::refused(Why::not_live(Origin::reg(r))),
+                                },
+                            },
+                        }
+                    } else {
+                        StepOut::refused(Why::out_of_bounds(r))
+                    },
+            },
+        }
+    }
+
+    fn check_exit(bound: ℕ, sig: Signature, way: ℕ, ret_regs: List<ℕ>, s: Slots) → Option<Why> {
+        match sig.ways.get(way) {
+            None => Some(Why::signature_mismatch),
+            Some(ws) =>
+                if ! no_dup_nats(ret_regs) {
+                    Some(Why::signature_mismatch)
+                } else {
+                    match consume_exit_returns(bound, sig.params, ret_regs, ws.returns, s) {
+                        refused(w) => Some(w),
+                        ok(rem) => match find_linear(rem) {
+                            Some(leaked_r) => Some(Why::leaked(leaked_r)),
+                            None => None,
+                        },
+                    }
+                },
+        }
+    }
+
+    // ## Control-flow joining (exact linear agreement!)
+
+    inductive Found {
+        refused(why: Why),
+        // `next`: fallthrough state if reachable (`None` if every path exited/left).
+        // `leaves`: per-enclosing-block exit states (indexed from innermost block `0`).
+        ok(next: Option<Slots>, leaves: List<Option<Slots>>),
+    }
+
+    inductive JoinRes {
+        refused(why: Why),
+        ok(state: Option<Slots>),
+    }
+
+    fn join_opt(a, b: Option<Slots>) → JoinRes {
+        match a {
+            None => JoinRes::ok(b),
+            Some(sa) => match b {
+                None => JoinRes::ok(Some(sa)),
+                Some(sb) => match first_diff(sa, sb) {
+                    None => JoinRes::ok(Some(sa)),
+                    Some(r) => JoinRes::refused(Why::branch_mismatch(r)),
+                },
+            },
+        }
+    }
+
+    inductive JoinListRes {
+        refused(why: Why),
+        ok(states: List<Option<Slots>>),
+    }
+
+    fn join_leaves(xs, ys: List<Option<Slots>>) → JoinListRes {
+        match xs generalizing (ys) {
+            [] => JoinListRes::ok(ys),
+            [x, ..rest] with (ih) => match ys {
+                [] => JoinListRes::ok([x, ..rest]),
+                [y, ..ys] => match join_opt(x, y) {
+                    refused(w) => JoinListRes::refused(w),
+                    ok(z) => match ih(ys) {
+                        refused(w) => JoinListRes::refused(w),
+                        ok(zs) => JoinListRes::ok([z, ..zs]),
+                    },
+                },
+            },
+        }
+    }
+
+    fn join_found(a, b: Found) → Found {
+        match a {
+            refused(w) => Found::refused(w),
+            ok(na, la) => match b {
+                refused(w) => Found::refused(w),
+                ok(nb, lb) => match join_opt(na, nb) {
+                    refused(w) => Found::refused(w),
+                    ok(n) => match join_leaves(la, lb) {
+                        refused(w) => Found::refused(w),
+                        ok(ls) => Found::ok(n, ls),
+                    },
+                },
+            },
+        }
+    }
+
+    fn only_leave(l: ℕ, s: Slots) → List<Option<Slots>> {
+        match l {
+            0 => [Some(s)],
+            _ + 1 with (ih) => [None, ..ih],
+        }
+    }
+
+    fn head_leave(xs: List<Option<Slots>>) → Option<Slots> {
+        match xs {
+            [] => None,
+            [x, .._] => x,
+        }
+    }
+
+    fn tail_leaves(xs: List<Option<Slots>>) → List<Option<Slots>> {
+        match xs {
+            [] => [],
+            [_, ..rest] => rest,
+        }
+    }
+
+    // ## Whole-code checker (structural 1-pass!)
+
+    fn any_some(xs: List<Option<Slots>>) → Bool {
+        match xs {
+            [] => false,
+            [x, .._] with (ih) => x.is_some() || ih,
+        }
+    }
+
+    fn check_code(G: ℕ → Signature, cur_sig: Signature, locals, bound: ℕ, c: Code) → Slots → Found {
+        match c {
+            skip => λ s => Found::ok(Some(s), []),
+            op(o) => λ s => match step_op(locals, bound, s, o) {
+                refused(w) => Found::refused(w),
+                ok(s2) => Found::ok(Some(s2), []),
+            },
+            seq(_, _) with (first, then) => λ s => match first(s) {
+                refused(w) => Found::refused(w),
+                ok(n1, l1) => match n1 {
+                    None => Found::ok(None, l1),
+                    Some(s1) => match then(s1) {
+                        refused(w) => Found::refused(w),
+                        ok(n2, l2) => match join_leaves(l1, l2) {
+                            refused(w) => Found::refused(w),
+                            ok(ls) => Found::ok(n2, ls),
+                        },
+                    },
+                },
+            },
+            branch(_, _) with (yes, no) => λ s => join_found(yes(s), no(s)),
+            block(_) with (body) => λ s => match body(s) {
+                refused(w) => Found::refused(w),
+                ok(n, ls) => match join_opt(n, head_leave(ls)) {
+                    refused(w) => Found::refused(w),
+                    ok(merged) => Found::ok(merged, tail_leaves(ls)),
+                },
+            },
+            leave(l) => λ s => Found::ok(None, only_leave(l, s)),
+            repeat(_) with (body) => λ s => match body(s) {
+                refused(w) => Found::refused(w),
+                ok(n, ls) => match n {
+                    None => Found::ok(None, ls),
+                    Some(s_back) => match first_diff(s, s_back) {
+                        None => Found::ok(None, ls),
+                        Some(r) => Found::refused(Why::loop_mismatch(r)),
+                    },
+                },
+            },
+            exit(way, ret_regs) => λ s => match check_exit(bound, cur_sig, way, ret_regs, s) {
+                Some(w) => Found::refused(w),
+                None => Found::ok(None, []),
+            },
+            call(c, dsts) => λ s => {
+                let g := G(c.routine);
+                match g.ways {
+                    [ws0] => match check_arg_aliasing(c.args, g.params) {
+                        Some(w) => Found::refused(w),
+                        None => match apply_call_args(locals, bound, c.args, s, c.args, g.params, s) {
+                            refused(w) => Found::refused(w),
+                            ok(aout) => match no_dup_nats(dsts) {
+                                false => Found::refused(Why::signature_mismatch),
+                                true => match apply_call_returns(bound, c.args, aout.forwarded, dsts, ws0.returns, aout.slots) {
+                                    refused(w) => Found::refused(w),
+                                    ok(s_after) => Found::ok(Some(s_after), []),
+                                },
+                            },
+                        },
+                    },
+                    _ => Found::refused(Why::signature_mismatch),
+                }
+            },
+            call2(c, ok_dsts, _, err_dsts, _) with (ok_k, err_k) => λ s => {
+                let g := G(c.routine);
+                match g.ways {
+                    [ws0, ws1] => match check_arg_aliasing(c.args, g.params) {
+                        Some(w) => Found::refused(w),
+                        None => match apply_call_args(locals, bound, c.args, s, c.args, g.params, s) {
+                            refused(w) => Found::refused(w),
+                            ok(aout) => match no_dup_nats(ok_dsts) {
+                                false => Found::refused(Why::signature_mismatch),
+                                true => match no_dup_nats(err_dsts) {
+                                    false => Found::refused(Why::signature_mismatch),
+                                    true => match apply_call_returns(bound, c.args, aout.forwarded, ok_dsts, ws0.returns, aout.slots) {
+                                        refused(w) => Found::refused(w),
+                                        ok(s_ok) => match apply_call_returns(bound, c.args, aout.forwarded, err_dsts, ws1.returns, aout.slots) {
+                                            refused(w) => Found::refused(w),
+                                            ok(s_err) => join_found(ok_k(s_ok), err_k(s_err)),
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                    _ => Found::refused(Why::signature_mismatch),
+                }
+            },
+        }
+    }
+
+    // ## Initial state for a routine and whole-routine check
+
+    fn load_params(params: List<ParamMode>, idx: ℕ, cur: Slots) → Slots {
+        match params generalizing (idx, cur) {
+            [] => cur,
+            [m, .._] with (ih) => {
+                let slot := match m {
+                    plain => Slot::plain,
+                    borrow(tag, reads, steady) => Slot::borrowed(tag, reads, steady),
+                    consume(tag) => Slot::linear(Obligation::standalone(tag)),
+                    merge_into(parent_idx, tag) => Slot::linear(Obligation::split_of(tag, Origin::reg(parent_idx))),
+                    unpin(tag) => Slot::linear(Obligation::pin_of(tag, Origin::forwarded(idx))),
+                    forward(tag) => Slot::linear(Obligation::mk(tag, [Origin::forwarded(idx)], [])),
+                };
+                ih(Succ(idx), set_slot(cur, idx, slot))
+            },
+        }
+    }
+
+    fn start_slots(r: Routine) → Slots { load_params(r.sig.params, 0, init_plain(r.reg_bound)) }
+
+    inductive RoutineResult {
+        refused(why: Why),
+        passed,
+    }
+
+    fn check_routine(G: ℕ → Signature, r: Routine) → RoutineResult {
+        if r.reg_bound < r.sig.params.len() {
+            RoutineResult::refused(Why::signature_mismatch)
+        } else {
+            match check_code(G, r.sig, r.locals, r.reg_bound, r.body)(start_slots(r)) {
+                refused(w) => RoutineResult::refused(w),
+                ok(n, ls) => match n {
+                    Some(_) => RoutineResult::refused(Why::missing_exit),
+                    None => match any_some(ls) {
+                        true => RoutineResult::refused(Why::missing_exit),
+                        false => RoutineResult::passed,
+                    },
+                },
+            }
+        }
+    }
+}

@@ -1,0 +1,879 @@
+// Executable `Refl()` test suite and concrete 3-tier PCM instantiations for the
+// unified resource checker (`Native::Resource`).
+//
+// Exercises:
+// - Positive `Refl()` checks: multi-file split/merge, non-LIFO close, fallible `?` (`call2`),
+//   packed `Option<Handle>` / `Option<PinGuard>` / `Pair`, loop patterns A/B/C/D,
+//   single and dual multi-pin steadiness, returning a pin guard of a caller-lent parameter,
+//   and forwarded linear obligations.
+// - Negative `Refl()` checks asserting exact `Why` diagnostics on 16 invalid programs.
+// - Concrete instantiations of `PcmProof::resource_sound`, `PcmProof::non_lifo_merge_sound`,
+//   and `step_use_unpinned` at Tier 0 (`Tickets::pcm`), Tier 1 (`TicketFootprint::pcm`),
+//   and Tier 2 (`Share::pcm`).
+import std::core;
+import std::algebra::pcm;
+import std::algebra::pcm_ticket;
+import std::algebra::pcm_footprint;
+import std::algebra::pcm_share;
+import std::data::list::list;
+import std::num::nat;
+import self::syntax;
+import self::check;
+import self::semantics;
+import self::sound;
+
+namespace Native::Resource::Examples {
+    // ## Shared tags and routine signature table
+
+    fn TAG_DISK → ℕ { 1 }
+
+    fn TAG_FILE → ℕ { 2 }
+
+    fn TAG_HANDLE → ℕ { 3 }
+
+    fn TAG_TX → ℕ { 4 }
+
+    fn TAG_LOOP → ℕ { 5 }
+
+    fn TAG_TIMER → ℕ { 6 }
+
+    fn TAG_PIN → ℕ { 7 }
+
+    fn TAG_OPT → ℕ { 8 }
+
+    fn TAG_PAIR → ℕ { 9 }
+
+    fn sig_open_split → Signature {
+        Signature::mk(
+            [ParamMode::borrow(TAG_DISK, false, false), ParamMode::plain],
+            [WaySpec::mk([ReturnMode::split_from(0, TAG_FILE)]), WaySpec::mk([ReturnMode::plain])],
+        )
+    }
+
+    fn sig_read_file → Signature {
+        Signature::mk(
+            [ParamMode::borrow(TAG_FILE, false, true)],
+            [WaySpec::mk([ReturnMode::plain])],
+        )
+    }
+
+    fn sig_close_split → Signature {
+        Signature::mk(
+            [ParamMode::borrow(TAG_DISK, false, false), ParamMode::merge_into(0, TAG_FILE)],
+            [WaySpec::mk([])],
+        )
+    }
+
+    fn sig_open_standalone → Signature {
+        Signature::mk(
+            [],
+            [WaySpec::mk([ReturnMode::fresh(TAG_HANDLE)]), WaySpec::mk([ReturnMode::plain])],
+        )
+    }
+
+    fn sig_close_standalone → Signature {
+        Signature::mk(
+            [ParamMode::consume(TAG_HANDLE)],
+            [WaySpec::mk([])],
+        )
+    }
+
+    fn sig_step_tx → Signature {
+        Signature::mk(
+            [ParamMode::consume(TAG_TX)],
+            [WaySpec::mk([ReturnMode::fresh(TAG_TX)])],
+        )
+    }
+
+    fn sig_register_timer → Signature {
+        Signature::mk(
+            [ParamMode::borrow(TAG_LOOP, false, false), ParamMode::borrow(TAG_TIMER, false, true)],
+            [WaySpec::mk([ReturnMode::pin_of(1, TAG_PIN)]), WaySpec::mk([ReturnMode::plain])],
+        )
+    }
+
+    fn sig_unregister_timer → Signature {
+        Signature::mk(
+            [ParamMode::borrow(TAG_LOOP, false, false), ParamMode::unpin(TAG_PIN)],
+            [WaySpec::mk([])],
+        )
+    }
+
+    fn sig_forward_file → Signature {
+        Signature::mk(
+            [ParamMode::forward(TAG_FILE)],
+            [WaySpec::mk([ReturnMode::forwarded(0)])],
+        )
+    }
+
+    fn sig_take_two_handles → Signature {
+        Signature::mk(
+            [ParamMode::consume(TAG_HANDLE), ParamMode::consume(TAG_HANDLE)],
+            [WaySpec::mk([])],
+        )
+    }
+
+    fn G_world(id: ℕ) → Signature {
+        match id {
+            0 => sig_open_split,
+            1 => sig_read_file,
+            2 => sig_close_split,
+            3 => sig_open_standalone,
+            4 => sig_close_standalone,
+            5 => sig_step_tx,
+            6 => sig_register_timer,
+            7 => sig_unregister_timer,
+            8 => sig_forward_file,
+            9 => sig_take_two_handles,
+            _ => Signature::mk([], [WaySpec::mk([])]),
+        }
+    }
+
+    fn seq_all(cs: List<Code>) → Code {
+        match cs {
+            [] => Code::skip,
+            [c] => c,
+            [c, .._] with (ih) => Code::seq(c, ih),
+        }
+    }
+
+    // ## 1. Positive `Refl()` examples
+
+    // 1. Multi-file copy: split 2 files from `&mut Disk` (`reg(0)`), read both, merge both back.
+    fn r_multi_file_copy → Routine {
+        Routine::mk(
+            Signature::mk([ParamMode::borrow(TAG_DISK, false, false)], [WaySpec::mk([])]),
+            0,
+            4,
+            seq_all([
+                Code::op(Op::split(1, Origin::reg(0), TAG_FILE)),
+                Code::op(Op::split(2, Origin::reg(0), TAG_FILE)),
+                Code::call(Call::mk(1, [Origin::reg(1)]), [3]),
+                Code::call(Call::mk(1, [Origin::reg(2)]), [3]),
+                Code::op(Op::merge(Origin::reg(0), 2)),
+                Code::op(Op::merge(Origin::reg(0), 1)),
+                Code::exit(0, []),
+            ]),
+        )
+    }
+
+    theorem ex_multi_file_copy: check_routine(G_world, r_multi_file_copy) = RoutineResult::passed { Refl() }
+
+    // 2. Non-LIFO split/merge: open `a` (`r1`), open `b` (`r2`), close `a` (`r1`) BEFORE `b` (`r2`).
+    fn r_non_lifo_split_merge → Routine {
+        Routine::mk(
+            Signature::mk([ParamMode::borrow(TAG_DISK, false, false)], [WaySpec::mk([])]),
+            0,
+            3,
+            seq_all([
+                Code::op(Op::split(1, Origin::reg(0), TAG_FILE)),
+                Code::op(Op::split(2, Origin::reg(0), TAG_FILE)),
+                Code::op(Op::use_(Origin::reg(1), true)),
+                Code::op(Op::merge(Origin::reg(0), 1)),
+                Code::op(Op::use_(Origin::reg(2), true)),
+                Code::op(Op::merge(Origin::reg(0), 2)),
+                Code::exit(0, []),
+            ]),
+        )
+    }
+
+    theorem ex_non_lifo_split_merge: check_routine(G_world, r_non_lifo_split_merge) = RoutineResult::passed { Refl() }
+
+    // 3. Fallible two-file open via `call2` (`?` early exit closes `f1` if opening `f2` fails).
+    fn r_fallible_two_opens → Routine {
+        Routine::mk(
+            Signature::mk(
+                [ParamMode::borrow(TAG_DISK, false, false), ParamMode::plain, ParamMode::plain],
+                [WaySpec::mk([]), WaySpec::mk([ReturnMode::plain])],
+            ),
+            0,
+            7,
+            Code::call2(
+                Call::mk(0, [Origin::reg(0), Origin::reg(1)]),
+                [3],
+                Code::call2(
+                    Call::mk(0, [Origin::reg(0), Origin::reg(2)]),
+                    [4],
+                    seq_all([
+                        Code::call(Call::mk(1, [Origin::reg(3)]), [5]),
+                        Code::call(Call::mk(1, [Origin::reg(4)]), [5]),
+                        Code::call(Call::mk(2, [Origin::reg(0), Origin::reg(3)]), []),
+                        Code::call(Call::mk(2, [Origin::reg(0), Origin::reg(4)]), []),
+                        Code::exit(0, []),
+                    ]),
+                    [6],
+                    seq_all([
+                        Code::call(Call::mk(2, [Origin::reg(0), Origin::reg(3)]), []),
+                        Code::exit(1, [6]),
+                    ]),
+                ),
+                [6],
+                Code::exit(1, [6]),
+            ),
+        )
+    }
+
+    theorem ex_fallible_two_opens: check_routine(G_world, r_fallible_two_opens) = RoutineResult::passed { Refl() }
+
+    // 4a. Conditional `Option<Handle>`: `if c { Some(mint) } else { None }`, joined and later matched.
+    fn r_option_handle → Routine {
+        Routine::mk(
+            Signature::mk([], [WaySpec::mk([])]),
+            0,
+            3,
+            seq_all([
+                Code::branch(
+                    seq_all([
+                        Code::op(Op::mint(1, TAG_HANDLE)),
+                        Code::op(Op::pack(0, [1], TAG_OPT, [], [])),
+                    ]),
+                    Code::op(Op::pack(0, [], TAG_OPT, [], [])),
+                ),
+                Code::branch(
+                    seq_all([
+                        Code::op(Op::unpack(0, [UnpackDst::mk(2, Obligation::standalone(TAG_HANDLE))])),
+                        Code::op(Op::consume(2)),
+                    ]),
+                    Code::op(Op::unpack(0, [])),
+                ),
+                Code::exit(0, []),
+            ]),
+        )
+    }
+
+    theorem ex_option_handle: check_routine(G_world, r_option_handle) = RoutineResult::passed { Refl() }
+
+    // 4b. Conditional `Option<PinGuard(local(0))>`: conservative pin on `None` arm joins with `Some(pin)`,
+    // keeping `local(0)` pinned until matched and unpacked, after which non-steady mutation is allowed.
+    fn r_option_pin → Routine {
+        Routine::mk(
+            Signature::mk([], [WaySpec::mk([])]),
+            1,
+            3,
+            seq_all([
+                Code::branch(
+                    seq_all([
+                        Code::op(Op::pin(1, Origin::local(0), TAG_PIN)),
+                        Code::op(Op::pack(0, [1], TAG_OPT, [], [])),
+                    ]),
+                    Code::op(Op::pack(0, [], TAG_OPT, [Origin::local(0)], [Origin::local(0)])),
+                ),
+                // Steady use while `Option<PinGuard(local(0))>` is live.
+                Code::op(Op::use_(Origin::local(0), true)),
+                Code::branch(
+                    seq_all([
+                        Code::op(Op::unpack(0, [UnpackDst::mk(2, Obligation::pin_of(TAG_PIN, Origin::local(0)))])),
+                        Code::op(Op::unpin(2)),
+                    ]),
+                    Code::op(Op::unpack(0, [])),
+                ),
+                // Non-steady mutation now legal!
+                Code::op(Op::use_(Origin::local(0), false)),
+                Code::exit(0, []),
+            ]),
+        )
+    }
+
+    theorem ex_option_pin: check_routine(G_world, r_option_pin) = RoutineResult::passed { Refl() }
+
+    // 5. Struct `Pair { a: Handle, b: Handle }`: pack, move, unpack, close both.
+    fn r_pack_move_unpack_pair → Routine {
+        Routine::mk(
+            Signature::mk([], [WaySpec::mk([])]),
+            0,
+            6,
+            seq_all([
+                Code::op(Op::mint(0, TAG_HANDLE)),
+                Code::op(Op::mint(1, TAG_HANDLE)),
+                Code::op(Op::pack(2, [0, 1], TAG_PAIR, [], [])),
+                Code::op(Op::move_(3, 2)),
+                Code::op(Op::unpack(
+                    3,
+                    [
+                        UnpackDst::mk(4, Obligation::standalone(TAG_HANDLE)),
+                        UnpackDst::mk(5, Obligation::standalone(TAG_HANDLE)),
+                    ],
+                )),
+                Code::op(Op::consume(4)),
+                Code::op(Op::consume(5)),
+                Code::exit(0, []),
+            ]),
+        )
+    }
+
+    theorem ex_pack_move_unpack_pair: check_routine(G_world, r_pack_move_unpack_pair) = RoutineResult::passed { Refl() }
+
+    // 6a. Loop Pattern A: borrow outer handle across iterations, close after loop exits.
+    fn r_loop_pattern_a → Routine {
+        Routine::mk(
+            Signature::mk([], [WaySpec::mk([])]),
+            0,
+            2,
+            seq_all([
+                Code::op(Op::mint(0, TAG_HANDLE)),
+                Code::block(Code::repeat(Code::branch(
+                    Code::op(Op::use_(Origin::reg(0), true)),
+                    Code::leave(0),
+                ))),
+                Code::op(Op::consume(0)),
+                Code::exit(0, []),
+            ]),
+        )
+    }
+
+    theorem ex_loop_pattern_a: check_routine(G_world, r_loop_pattern_a) = RoutineResult::passed { Refl() }
+
+    // 6b. Loop Pattern B: mint + close fresh handle inside each iteration.
+    fn r_loop_pattern_b → Routine {
+        Routine::mk(
+            Signature::mk([], [WaySpec::mk([])]),
+            0,
+            2,
+            seq_all([
+                Code::block(Code::repeat(Code::branch(
+                    seq_all([
+                        Code::op(Op::mint(0, TAG_HANDLE)),
+                        Code::op(Op::use_(Origin::reg(0), true)),
+                        Code::op(Op::consume(0)),
+                    ]),
+                    Code::leave(0),
+                ))),
+                Code::exit(0, []),
+            ]),
+        )
+    }
+
+    theorem ex_loop_pattern_b: check_routine(G_world, r_loop_pattern_b) = RoutineResult::passed { Refl() }
+
+    // 6c. Loop Pattern C: consume outer handle before `leave(0)` (break).
+    fn r_loop_pattern_c → Routine {
+        Routine::mk(
+            Signature::mk([], [WaySpec::mk([])]),
+            0,
+            2,
+            seq_all([
+                Code::op(Op::mint(0, TAG_HANDLE)),
+                Code::block(Code::repeat(Code::branch(
+                    Code::op(Op::use_(Origin::reg(0), true)),
+                    seq_all([
+                        Code::op(Op::consume(0)),
+                        Code::leave(0),
+                    ]),
+                ))),
+                Code::exit(0, []),
+            ]),
+        )
+    }
+
+    theorem ex_loop_pattern_c: check_routine(G_world, r_loop_pattern_c) = RoutineResult::passed { Refl() }
+
+    // 6d. Loop Pattern D: hand-over-hand state-machine transition `tx := step_tx(tx)` across iterations.
+    fn r_loop_pattern_d → Routine {
+        Routine::mk(
+            Signature::mk([], [WaySpec::mk([])]),
+            0,
+            2,
+            seq_all([
+                Code::op(Op::mint(0, TAG_TX)),
+                Code::block(Code::repeat(Code::branch(
+                    Code::call(Call::mk(5, [Origin::reg(0)]), [0]),
+                    Code::leave(0),
+                ))),
+                Code::op(Op::consume(0)),
+                Code::exit(0, []),
+            ]),
+        )
+    }
+
+    theorem ex_loop_pattern_d: check_routine(G_world, r_loop_pattern_d) = RoutineResult::passed { Refl() }
+
+    // 7a. Dual pins on one stack local: unpinning g1 leaves local(0) pinned; unpinning g2 unlocks non-steady use.
+    fn r_dual_pin_steadiness → Routine {
+        Routine::mk(
+            Signature::mk([], [WaySpec::mk([])]),
+            1,
+            3,
+            seq_all([
+                Code::op(Op::pin(0, Origin::local(0), TAG_PIN)),
+                Code::op(Op::pin(1, Origin::local(0), TAG_PIN)),
+                Code::op(Op::use_(Origin::local(0), true)),
+                Code::op(Op::unpin(0)),
+                Code::op(Op::use_(Origin::local(0), true)),
+                Code::op(Op::unpin(1)),
+                Code::op(Op::use_(Origin::local(0), false)),
+                Code::exit(0, []),
+            ]),
+        )
+    }
+
+    theorem ex_dual_pin_steadiness: check_routine(G_world, r_dual_pin_steadiness) = RoutineResult::passed { Refl() }
+
+    // 7b. Returning `PinGuard` of caller-lent parameter (`register_timer` body) and caller unpinning it.
+    fn r_register_timer_body → Routine {
+        Routine::mk(
+            sig_register_timer,
+            0,
+            4,
+            Code::branch(
+                seq_all([
+                    Code::op(Op::pin(2, Origin::reg(1), TAG_PIN)),
+                    Code::exit(0, [2]),
+                ]),
+                seq_all([
+                    Code::op(Op::plain(3)),
+                    Code::exit(1, [3]),
+                ]),
+            ),
+        )
+    }
+
+    theorem ex_return_caller_pin: check_routine(G_world, r_register_timer_body) = RoutineResult::passed { Refl() }
+
+    fn r_caller_uses_pin → Routine {
+        Routine::mk(
+            Signature::mk([ParamMode::borrow(TAG_LOOP, false, false)], [WaySpec::mk([])]),
+            1,
+            4,
+            Code::call2(
+                Call::mk(6, [Origin::reg(0), Origin::local(0)]),
+                [1],
+                seq_all([
+                    Code::op(Op::use_(Origin::local(0), true)),
+                    Code::call(Call::mk(7, [Origin::reg(0), Origin::reg(1)]), []),
+                    Code::op(Op::use_(Origin::local(0), false)),
+                    Code::exit(0, []),
+                ]),
+                [2],
+                seq_all([
+                    Code::op(Op::use_(Origin::local(0), false)),
+                    Code::exit(0, []),
+                ]),
+            ),
+        )
+    }
+
+    theorem ex_caller_uses_pin: check_routine(G_world, r_caller_uses_pin) = RoutineResult::passed { Refl() }
+
+    // 8. Forwarded linear parameter: `id_forward` preserves caller's `deps = [reg(0)]`.
+    fn r_forward_file_body → Routine {
+        Routine::mk(
+            sig_forward_file,
+            0,
+            2,
+            seq_all([
+                Code::op(Op::move_(1, 0)),
+                Code::exit(0, [1]),
+            ]),
+        )
+    }
+
+    theorem ex_forward_callee: check_routine(G_world, r_forward_file_body) = RoutineResult::passed { Refl() }
+
+    fn r_forward_caller → Routine {
+        Routine::mk(
+            Signature::mk([ParamMode::borrow(TAG_DISK, false, false)], [WaySpec::mk([])]),
+            0,
+            3,
+            seq_all([
+                Code::op(Op::split(1, Origin::reg(0), TAG_FILE)),
+                Code::call(Call::mk(8, [Origin::reg(1)]), [2]),
+                Code::op(Op::merge(Origin::reg(0), 2)),
+                Code::exit(0, []),
+            ]),
+        )
+    }
+
+    theorem ex_forward_caller: check_routine(G_world, r_forward_caller) = RoutineResult::passed { Refl() }
+
+    // ## 2. Negative `Refl()` tests (asserting exact `Why` diagnostic)
+
+    // N1. Leaked handle on normal exit.
+    theorem refused_leak_normal:
+        check_routine(
+            G_world,
+            Routine::mk(
+                Signature::mk([], [WaySpec::mk([])]),
+                0,
+                2,
+                seq_all([Code::op(Op::mint(1, TAG_HANDLE)), Code::exit(0, [])]),
+            ),
+        ) = RoutineResult::refused(Why::leaked(1))
+    {
+        Refl()
+    }
+
+    // N2. Leaked handle on `?` early error exit.
+    theorem refused_leak_on_err_exit:
+        check_routine(
+            G_world,
+            Routine::mk(
+                Signature::mk([], [WaySpec::mk([]), WaySpec::mk([ReturnMode::plain])]),
+                0,
+                4,
+                seq_all([
+                    Code::op(Op::mint(1, TAG_HANDLE)),
+                    Code::call2(
+                        Call::mk(3, []),
+                        [2],
+                        seq_all([Code::op(Op::consume(2)), Code::op(Op::consume(1)), Code::exit(0, [])]),
+                        [3],
+                        // Forgot to close `r1` before returning `Err`!
+                        Code::exit(1, [3]),
+                    ),
+                ]),
+            ),
+        ) = RoutineResult::refused(Why::leaked(1))
+    {
+        Refl()
+    }
+
+    // N3. Double-close.
+    theorem refused_double_close:
+        check_routine(
+            G_world,
+            Routine::mk(
+                Signature::mk([], [WaySpec::mk([])]),
+                0,
+                2,
+                seq_all([
+                    Code::op(Op::mint(1, TAG_HANDLE)),
+                    Code::op(Op::consume(1)),
+                    Code::op(Op::consume(1)),
+                    Code::exit(0, []),
+                ]),
+            ),
+        ) = RoutineResult::refused(Why::not_live(Origin::reg(1)))
+    {
+        Refl()
+    }
+
+    // N4. Use-after-close.
+    theorem refused_use_after_close:
+        check_routine(
+            G_world,
+            Routine::mk(
+                Signature::mk([], [WaySpec::mk([])]),
+                0,
+                2,
+                seq_all([
+                    Code::op(Op::mint(1, TAG_HANDLE)),
+                    Code::op(Op::consume(1)),
+                    Code::op(Op::use_(Origin::reg(1), true)),
+                    Code::exit(0, []),
+                ]),
+            ),
+        ) = RoutineResult::refused(Why::not_live(Origin::reg(1)))
+    {
+        Refl()
+    }
+
+    // N5. Overwriting a live handle.
+    theorem refused_overwrite_live:
+        check_routine(
+            G_world,
+            Routine::mk(
+                Signature::mk([], [WaySpec::mk([])]),
+                0,
+                2,
+                seq_all([
+                    Code::op(Op::mint(1, TAG_HANDLE)),
+                    Code::op(Op::plain(1)),
+                    Code::exit(0, []),
+                ]),
+            ),
+        ) = RoutineResult::refused(Why::overwritten_live(1))
+    {
+        Refl()
+    }
+
+    // N6. Branch mismatch (one branch consumes, the other doesn't).
+    theorem refused_branch_mismatch:
+        check_routine(
+            G_world,
+            Routine::mk(
+                Signature::mk([], [WaySpec::mk([])]),
+                0,
+                2,
+                seq_all([
+                    Code::op(Op::mint(1, TAG_HANDLE)),
+                    Code::branch(Code::op(Op::consume(1)), Code::skip),
+                    Code::exit(0, []),
+                ]),
+            ),
+        ) = RoutineResult::refused(Why::branch_mismatch(1))
+    {
+        Refl()
+    }
+
+    // N7. Loop consumes outer handle without breaking.
+    theorem refused_loop_consume_without_break:
+        check_routine(
+            G_world,
+            Routine::mk(
+                Signature::mk([], [WaySpec::mk([])]),
+                0,
+                2,
+                seq_all([
+                    Code::op(Op::mint(1, TAG_HANDLE)),
+                    Code::block(Code::repeat(Code::op(Op::consume(1)))),
+                    Code::exit(0, []),
+                ]),
+            ),
+        ) = RoutineResult::refused(Why::loop_mismatch(1))
+    {
+        Refl()
+    }
+
+    // N8. Consuming parent while a split child still depends on it.
+    theorem refused_consume_parent_with_live_child:
+        check_routine(
+            G_world,
+            Routine::mk(
+                Signature::mk([], [WaySpec::mk([])]),
+                0,
+                3,
+                seq_all([
+                    Code::op(Op::mint(1, TAG_DISK)),
+                    Code::op(Op::split(2, Origin::reg(1), TAG_FILE)),
+                    Code::op(Op::consume(1)),
+                    Code::exit(0, []),
+                ]),
+            ),
+        ) = RoutineResult::refused(Why::still_depended(Origin::reg(1), 2))
+    {
+        Refl()
+    }
+
+    // N9. Merging split child into the wrong parent.
+    theorem refused_merge_wrong_parent:
+        check_routine(
+            G_world,
+            Routine::mk(
+                Signature::mk(
+                    [ParamMode::borrow(TAG_DISK, false, false), ParamMode::borrow(TAG_DISK, false, false)],
+                    [WaySpec::mk([])],
+                ),
+                0,
+                3,
+                seq_all([
+                    Code::op(Op::split(2, Origin::reg(0), TAG_FILE)),
+                    Code::op(Op::merge(Origin::reg(1), 2)),
+                    Code::exit(0, []),
+                ]),
+            ),
+        ) = RoutineResult::refused(Why::wrong_parent(2, Origin::reg(1)))
+    {
+        Refl()
+    }
+
+    // N10. Non-steady mutation (`use_(..., false)`) of a pinned stack local.
+    theorem refused_unsteady_use_while_pinned:
+        check_routine(
+            G_world,
+            Routine::mk(
+                Signature::mk([], [WaySpec::mk([])]),
+                1,
+                2,
+                seq_all([
+                    Code::op(Op::pin(1, Origin::local(0), TAG_PIN)),
+                    Code::op(Op::use_(Origin::local(0), false)),
+                    Code::op(Op::unpin(1)),
+                    Code::exit(0, []),
+                ]),
+            ),
+        ) = RoutineResult::refused(Why::still_pinned(Origin::local(0), 1))
+    {
+        Refl()
+    }
+
+    // N11. Non-steady mutation after releasing only 1 of 2 pins on `local(0)`.
+    theorem refused_unsteady_use_after_one_of_two_pins:
+        check_routine(
+            G_world,
+            Routine::mk(
+                Signature::mk([], [WaySpec::mk([])]),
+                1,
+                3,
+                seq_all([
+                    Code::op(Op::pin(1, Origin::local(0), TAG_PIN)),
+                    Code::op(Op::pin(2, Origin::local(0), TAG_PIN)),
+                    Code::op(Op::unpin(1)),
+                    Code::op(Op::use_(Origin::local(0), false)),
+                    Code::op(Op::unpin(2)),
+                    Code::exit(0, []),
+                ]),
+            ),
+        ) = RoutineResult::refused(Why::still_pinned(Origin::local(0), 2))
+    {
+        Refl()
+    }
+
+    // N12. Non-steady mutation of owner pinned inside a packed container.
+    theorem refused_unsteady_use_of_packed_pin:
+        check_routine(
+            G_world,
+            Routine::mk(
+                Signature::mk([], [WaySpec::mk([])]),
+                1,
+                3,
+                seq_all([
+                    Code::op(Op::pin(1, Origin::local(0), TAG_PIN)),
+                    Code::op(Op::pack(2, [1], TAG_OPT, [], [])),
+                    Code::op(Op::use_(Origin::local(0), false)),
+                    Code::op(Op::unpack(2, [UnpackDst::mk(1, Obligation::pin_of(TAG_PIN, Origin::local(0)))])),
+                    Code::op(Op::unpin(1)),
+                    Code::exit(0, []),
+                ]),
+            ),
+        ) = RoutineResult::refused(Why::still_pinned(Origin::local(0), 2))
+    {
+        Refl()
+    }
+
+    // N13. Returning a `PinGuard` of a local stack owner (stack escape).
+    theorem refused_escaping_local_pin:
+        check_routine(
+            G_world,
+            Routine::mk(
+                Signature::mk([ParamMode::borrow(TAG_TIMER, false, true)], [WaySpec::mk([ReturnMode::pin_of(0, TAG_PIN)])]),
+                1,
+                2,
+                seq_all([
+                    Code::op(Op::pin(1, Origin::local(0), TAG_PIN)),
+                    Code::exit(0, [1]),
+                ]),
+            ),
+        ) = RoutineResult::refused(Why::pin_escapes(1, 0))
+    {
+        Refl()
+    }
+
+    // N14. Passing the same linear handle twice to a call.
+    theorem refused_duplicate_linear_arg:
+        check_routine(
+            G_world,
+            Routine::mk(
+                Signature::mk([], [WaySpec::mk([])]),
+                0,
+                2,
+                seq_all([
+                    Code::op(Op::mint(1, TAG_HANDLE)),
+                    Code::call(Call::mk(9, [Origin::reg(1), Origin::reg(1)]), []),
+                    Code::exit(0, []),
+                ]),
+            ),
+        ) = RoutineResult::refused(Why::duplicate_arg(Origin::reg(1)))
+    {
+        Refl()
+    }
+
+    // N15. Directly consuming a split child instead of merging it back.
+    theorem refused_consume_split_child:
+        check_routine(
+            G_world,
+            Routine::mk(
+                Signature::mk([ParamMode::borrow(TAG_DISK, false, false)], [WaySpec::mk([])]),
+                0,
+                3,
+                seq_all([
+                    Code::op(Op::split(2, Origin::reg(0), TAG_FILE)),
+                    Code::op(Op::consume(2)),
+                    Code::exit(0, []),
+                ]),
+            ),
+        ) = RoutineResult::refused(Why::has_deps(2))
+    {
+        Refl()
+    }
+
+    // N16. Calling `unpin` on a standalone handle (not a pin guard).
+    theorem refused_unpin_non_pin:
+        check_routine(
+            G_world,
+            Routine::mk(
+                Signature::mk([], [WaySpec::mk([])]),
+                0,
+                2,
+                seq_all([
+                    Code::op(Op::mint(1, TAG_HANDLE)),
+                    Code::op(Op::unpin(1)),
+                    Code::exit(0, []),
+                ]),
+            ),
+        ) = RoutineResult::refused(Why::wrong_kind(1))
+    {
+        Refl()
+    }
+
+    // ## 3. Concrete 3-tier PCM soundness instantiations
+
+    // Tier 0: Exclusive unique tickets (`Tickets::pcm`)
+    theorem sound_tier0_tickets(
+        CS: CallSpec<Tickets>(Tickets::join, Tickets::Valid, Tickets::pcm), e0: Env<Tickets>,
+        init_unit: ∀ i < r_non_lifo_split_merge.reg_bound, slot_at(start_slots(r_non_lifo_split_merge), i) = Slot::plain → e0.regs(i) ≈ Tickets::empty(),
+        init_valid: Tickets::Valid(whole(Tickets::join, Tickets::empty(), r_non_lifo_split_merge.reg_bound, r_non_lifo_split_merge.locals, e0)),
+        out: Outcome<Tickets>,
+        run: Runs(Tickets::pcm, G_world, CS, r_non_lifo_split_merge.reg_bound, r_non_lifo_split_merge.locals, r_non_lifo_split_merge.body)(e0, out),
+    ): ∃ way: ℕ, ∃ ret_regs: List<ℕ>, ∃ e_end: Env<Tickets>,
+        (out = Outcome::exited(way, ret_regs, e_end))
+            ∧ CleanExit(Tickets::join, Tickets::Valid, Tickets::pcm, r_non_lifo_split_merge.reg_bound, r_non_lifo_split_merge.locals, r_non_lifo_split_merge.sig, way, ret_regs, e_end)
+    {
+        PcmProof::resource_sound(Tickets::pcm, G_world, CS, r_non_lifo_split_merge, ex_non_lifo_split_merge, e0, init_unit, init_valid, out, run)
+    }
+
+    theorem tier0_non_lifo_equiv(parent, a, b: Tickets):
+        Tickets::join(Tickets::join(parent, a), b) ≈ Tickets::join(Tickets::join(parent, b), a)
+    {
+        PcmProof::non_lifo_merge_sound(Tickets::pcm, parent, a, b)
+    }
+
+    // Tier 1: Product PCM `TicketFootprint::pcm` (tickets × byte-range footprints)
+    theorem sound_tier1_ticket_footprint(
+        CS: CallSpec<Tickets × Footprint>(
+            Pcm::pair_op(Tickets::join, Footprint::join),
+            Pcm::PairValid(Tickets::Valid, Footprint::Valid),
+            TicketFootprint::pcm,
+        ),
+        e0: Env<Tickets × Footprint>,
+        init_unit: ∀ i < r_fallible_two_opens.reg_bound, slot_at(start_slots(r_fallible_two_opens), i) = Slot::plain → e0.regs(i) ≈ TicketFootprint::pcm.unit,
+        init_valid: Pcm::PairValid(Tickets::Valid, Footprint::Valid)(
+            whole(Pcm::pair_op(Tickets::join, Footprint::join), TicketFootprint::pcm.unit, r_fallible_two_opens.reg_bound, r_fallible_two_opens.locals, e0)
+        ),
+        out: Outcome<Tickets × Footprint>,
+        run: Runs(TicketFootprint::pcm, G_world, CS, r_fallible_two_opens.reg_bound, r_fallible_two_opens.locals, r_fallible_two_opens.body)(e0, out),
+    ): ∃ way: ℕ, ∃ ret_regs: List<ℕ>, ∃ e_end: Env<Tickets × Footprint>,
+        (out = Outcome::exited(way, ret_regs, e_end))
+            ∧ CleanExit(
+                Pcm::pair_op(Tickets::join, Footprint::join),
+                Pcm::PairValid(Tickets::Valid, Footprint::Valid),
+                TicketFootprint::pcm,
+                r_fallible_two_opens.reg_bound,
+                r_fallible_two_opens.locals,
+                r_fallible_two_opens.sig,
+                way,
+                ret_regs,
+                e_end,
+            )
+    {
+        PcmProof::resource_sound(TicketFootprint::pcm, G_world, CS, r_fallible_two_opens, ex_fallible_two_opens, e0, init_unit, init_valid, out, run)
+    }
+
+    // Tier 2: Fractional shares (`Share::pcm`)
+    theorem sound_tier2_share(
+        CS: CallSpec<Share>(Share::join, Share::Valid, Share::pcm), e0: Env<Share>,
+        init_unit: ∀ i < r_multi_file_copy.reg_bound, slot_at(start_slots(r_multi_file_copy), i) = Slot::plain → e0.regs(i) ≈ Share::none(),
+        init_valid: Share::Valid(whole(Share::join, Share::none(), r_multi_file_copy.reg_bound, r_multi_file_copy.locals, e0)),
+        out: Outcome<Share>,
+        run: Runs(Share::pcm, G_world, CS, r_multi_file_copy.reg_bound, r_multi_file_copy.locals, r_multi_file_copy.body)(e0, out),
+    ): ∃ way: ℕ, ∃ ret_regs: List<ℕ>, ∃ e_end: Env<Share>,
+        (out = Outcome::exited(way, ret_regs, e_end))
+            ∧ CleanExit(Share::join, Share::Valid, Share::pcm, r_multi_file_copy.reg_bound, r_multi_file_copy.locals, r_multi_file_copy.sig, way, ret_regs, e_end)
+    {
+        PcmProof::resource_sound(Share::pcm, G_world, CS, r_multi_file_copy, ex_multi_file_copy, e0, init_unit, init_valid, out, run)
+    }
+
+    // Pin steadiness witness: any accepted non-steady use guarantees zero live pins on the target.
+    theorem unpinned_after_dual_release: NoPinnedMove([Slot::plain, Slot::plain, Slot::plain], Origin::local(0)) {
+        step_use_unpinned(1, 3, [Slot::plain, Slot::plain, Slot::plain], Origin::local(0), [Slot::plain, Slot::plain, Slot::plain], Refl())
+    }
+}

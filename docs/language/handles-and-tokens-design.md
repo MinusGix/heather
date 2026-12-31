@@ -1,10 +1,12 @@
 # Handles, state tokens, and resource linearity
 
-Status: **design analysis & open exploration (2026-12-30)** — records shared analysis, tradeoffs, and open design questions from reviewing Heather's Linux `Thing` model alongside stateful C FFI, inspectable handles, dynamic splitting/lifetimes, pinning, and compiler-proved resource linearity. Nothing here commits to final surface syntax yet; it is a reference for future language, ownership, and FFI design rounds.
+Status: **design analysis & active implementation (2026-12-30)** — records shared analysis, tradeoffs, a critique of naive approaches, and the unified IR resource-algebra architecture for Heather's Linux `Thing` model, stateful C FFI, inspectable handles, dynamic splitting/lifetimes, pinning, and compiler-proved resource linearity.
 
 Related documents:
 - [Programs and the outside world](outside-world-design.md) — Heather's current `Thing` / `&mut` / `Proceeds` model for Linux programs.
 - [Ownership for the new compiler](ownership-k1-design.md) — place-based references, `Apart`, and proved ownership checking in `lib/native/owning`.
+- [Operations on places](../native/place-operations.md) — compiler IR operations for `&mut`, `&`, and `owners`.
+- [The separation algebra](../library/separation-algebra-design.md) — `Pcm<A>`, `Sep`, and fractional `Share` in `lib/std/algebra`.
 - [ELF object files and executables](../native/elf-design.md) — `extern C fn`, proved C99/Rust ABI bindings, `heather inspect`, and automatic foreign x86-64 auditing.
 - Issues: [runtime-extern-c-abi](../../issues/runtime-extern-c-abi.md), [defer-and-results-that-nobody-looks-at](../../issues/defer-and-results-that-nobody-looks-at.md), [c-functions-are-axioms](../../issues/c-functions-are-axioms.md), [foreign-binary-contracts](../../issues/foreign-binary-contracts.md), [runtime-erased-field-answers](../../issues/runtime-erased-field-answers.md).
 
@@ -185,7 +187,68 @@ Linearity is genuinely useful for resources (`OpenedFile`, `Draft`, `BufferedWri
 
 ---
 
-## 6. Axiom and FFI surface (`.h`, `--rust`, `--contract`, and `--audit`)
+## 6. Unified IR resource-algebra architecture (and critique)
+
+A central architectural question is how to unify **ownership/lifetimes, dynamic token splitting, pinning, and linearity** inside Heather's compilation pipeline *without* adding ~30k lines of elaborator logic, *without* putting substructural rules into the K1 kernel, and *without* requiring Heather-in-Heather meta-checkers before the compiler itself is ready.
+
+### 6.1 Initial proposal — and a 7-point critique
+
+The tempting first sketch is to extend [`Places::Short::Row`](../../lib/native/owning/table.hthr) directly with two booleans (`must_consume: Bool`, `pinned: Bool`) and five transitions (`use`, `borrow`, `split`, `consume`/`merge`, `invalidate`). Auditing that sketch against the actual proved codebase (`lib/native/owning/table.hthr`, `check.hthr`, `proofs/settles.hthr`, `memory.hthr`, `lib/x86/Thread/Proceeds.hthr`, `lib/std/algebra/pcm.hthr`) exposes **seven real flaws**:
+
+1. **Lattice polarity inversion at joins and loops:**
+   Every field of `Places::Short::Row` is **monotone-shrinking** (`use_: v && u`, `mine: w && m`, `Know: apart → beside → nothing`, `from` growing), and termination (`never_restless` in `proofs/settles.hthr`) depends on strict monotone descent of `row_most`.
+   Linearity has the **opposite** semantics: if `if c { close(h) } else { }` joins `must_consume` with `&&`, the `else` branch silently leaks `h`; if it joins with `||`, the `then` branch double-closes `h`. Exact linear obligations instead need a `{ absent, live, consumed }` discipline with **exact agreement at joins and loop back-edges** (a branch mismatch is an error unless wrapped in a linear sum like `Option<Handle>`). Moreover, exact back-edge agreement is a **1-pass check** (zero fixed-point iteration and no `restless` risk).
+2. **Blasting the 16,500-line `Places::Short` proof stack:**
+   `lib/native/owning/` already has 16,500 lines of tightly coupled 0-axiom proofs (`references_right`, `one_at_a_time`, `reads`, `never_restless`) proving memory-place address validity. As [ownership-k1-design.md §12](ownership-k1-design.md#the-plan-for-the-move) warns, reopening that proof stack for an orthogonal concern repeats the disease of the old checker. Notice that [`lib/native/owning/memory.hthr`](../../lib/native/owning/memory.hthr) (`InHeap`) *already* tracks linear heap blocks (`ours` / `spent`) as a separate pass over IR rather than mutating `Places::Short::Row`.
+3. **A `pinned: Bool` bit on a reference row is both too weak and too coarse:**
+   - *Too weak:* If `uv_timer_init(&mut loop, &mut x)` records `&x` inside C's heap, no Heather reference variable points to `x` afterward, yet `x` is still pinned—returning from `x`'s stack frame or calling `swap(&mut x, &mut y)` corrupts C's pointer even with zero live `&mut` references.
+   - *Too coarse:* Two independent pins on disjoint fields (or two concurrent async reads `Reading(buf)`) on the same owner `x` cannot be tracked by a single boolean without either forbidding the second pin or prematurely unpinning `x` when the first pin is released.
+   - *Fix:* Pinning is not a bit on a reference—it is a **first-class linear `Pin` obligation** carrying `pins: [target]` (and `deps: [target]`). Owner `target` is pinned iff *any* currently live linear obligation includes `target ∈ pins`. Multiple pins compose automatically; `target` cannot be moved, swapped, reallocated, consumed, or frame-popped until *every* live `Pin` targeting it is consumed; returning a `Pin` targeting a *caller-lent* parameter works naturally (`pin_of(param)`), while returning a `Pin` targeting a *local* stack owner is caught by `Why::pin_escapes`.
+4. **Dead-value thinning (`Code::only` / `thin`) silently leaks linear resources:**
+   `Places::Short` drops unreferenced names at joins/loops (`thin`) and `only(keep)` because dropping a plain `&mut` is harmless. A linear resource cannot be thinned or overwritten in a register (`h := open("b")` while `h` holds an open handle must fail with `Why::overwritten_live`).
+5. **Sum types, containers, and hand-over-hand loops (`Option<Handle>`, `Result<Handle, Error>`, `Pair`, `tx := step(tx)`):**
+   - Fallible constructors (`open` → `Result<Handle, Error>`) map directly to multi-way exits (`Native::Code`'s `ways`): `Ok` mints a live obligation, `Err` does not.
+   - Storing a handle or `PinGuard` inside `Option<T>`, `Result<T, E>`, or a struct `Pair` is handled uniformly by two operations: **`pack`** (consumes sub-obligations into one composite obligation that *inherits the union of their `deps` and `pins`*, so `swap(&mut x, &mut y)` is still refused while `Pair { g: pin(&mut x), .. }` is live!) and **`unpack`** (consumes the composite obligation and distributes its sub-obligations across the match arms). For `None` at type `Option<PinGuard(x)>`, `pack` carries the same conservative `deps`/`pins` shape so both arms of `if c { Some(pin(&mut x)) } else { None }` agree exactly at the join and release the pin once `match opt` consumes `opt`.
+   - Hand-over-hand loops (`while cond { tx := step(tx)?; }`) consume the old token and mint a fresh one into the same register. Matching **per-register resource shape** `(tag, deps, pins)` rather than raw runtime token IDs allows hand-over-hand loops to pass in 1 pass while the PCM invariant guarantees exact conservation across arbitrary iteration counts.
+6. **Dynamic splitting vs. non-commutativity and POSIX aliasing:**
+   If a resource's mathematical value is a single sequential trace (`asked: List<Request>`), two independently mutated split children *cannot* be re-merged into one interleaved trace because sequential concatenation is not commutative. Dynamic splitting is sound for exactly two regimes:
+   - **Genuine commutative PCMs (Tier 2):** `split` decomposes `s ≈ s_parent ⋄ s_child`, mutations are frame-preserving `Pcm::Update`s, and `merge` recomposes `s_parent ⋄ s_child'` in **any (non-LIFO) order** by `Pcm.comm` and `Pcm.assoc`.
+   - **Per-channel / per-ticket independent streams (Tier 0/1):** like [`Proceeds`](../../lib/x86/Thread/Proceeds.hthr)'s `About::apart`, where each opened file instance `#n` has its own stream `World.thing(About::file(n))` independent of `About::disk` (`open` syscalls) and other open instances `About::file(m)`. Crucially, this does **not** falsely assert that POSIX paths `"a"` and `"b"` cannot be hard links—it isolates descriptor-instance lifecycles while keeping cross-file filesystem laws in explicit world hypotheses.
+   - Where strict global interleaving across handles *is* required (e.g., two SQLite statements inside one transaction), **Pattern A (token-owned handles)** is the exact mathematical model.
+7. **Unifying all three semantic strength tiers under `lib/std/algebra/pcm.hthr`:**
+   Rather than inventing three separate proof frameworks, **all three semantic tiers are instances of Heather's existing [`Pcm<A>(op, valid)`](../../lib/std/algebra/pcm.hthr)**:
+
+   | Tier | PCM carrier | What it proves | Examples |
+   | --- | --- | --- | --- |
+   | **Tier 0: Ticket / Protocol Linearity** | [`Tickets`](../../lib/std/algebra/pcm_ticket.hthr) (finite disjoint set of minted token IDs + clash bit) | No leaks on any normal or `?` exit; no double-close or use-after-close; parent–child lifetime ordering; pin steadiness; non-LIFO close order | POSIX fds (`MultiDisk`, `SplitDisk`), Tier-1 opaque C handles (`FILE*`, `sqlite3*`, `SSL*`), locks, `PinGuard` |
+   | **Tier 1: Spatial Footprint Isolation** | [`Footprint`](../../lib/std/algebra/pcm_footprint.hthr) over `SpanSet`, composed via `Pcm::product(Tickets, Footprint)` | Everything in Tier 0 **plus** spatial byte-range disjointness connecting to `OnlyWrites` / `Range::Apart` | DMA/async buffers (`Reading(buf)`), Tier-3 inspectable `#[repr(C)]` structs (`[ptr, ptr + sizeof(S))`), `heather inspect --audit` |
+   | **Tier 2: Full Separation / State-Splitting** | Any user `Pcm<A>` (e.g. [`Share`](../../lib/std/algebra/pcm_share.hthr), `Access`, disjoint slices, arenas) | Everything in Tier 0–1 **plus** fractional `&`/`&mut` borrowing, frame-preserving `Pcm::Update`, and commutative state re-merging | Slices, arenas, memory cells, concurrent shards, custom verified resource algebras |
+
+### 6.2 Resulting architecture: a sibling proved IR pass
+
+Keep the elaborator thin (zero substructural type checking in K1; minimal surface rules: `&mut` = borrow, by-value on a linear type = consume, returning a linear type = mint/split/pin) and place resource checking as a **clean sibling IR pass** beside `Places::Short`:
+
+```text
+  Source (plain K1 types + linear/split/pin signatures)
+       │
+       ▼
+  Native::Code IR (multi-way exits for Ok/Err, SSA values, calls)
+       ├──► Places::Short (lib/native/owning)     — aliasing, Apart, Turn, address validity (unchanged!)
+       └──► Resource::check (lib/native/resource) — exact linearity, split/merge deps, multi-pin steady, pack/unpack
+                │
+                ▼
+       Generic K1 soundness theorem `resource_sound` parameterized over ANY `Pcm<A>`
+       (zero axioms; instantiated for Tier 0 `Tickets`, Tier 1 `TicketFootprint`, Tier 2 `Share`/user PCMs)
+```
+
+**Why this stays small and scales cleanly to Heather-in-Heather later:**
+1. **Zero elaborator bloat:** The elaborator only tags routine signatures (`ParamMode` / `WaySpec` in [`lib/native/resource/syntax.hthr`](../../lib/native/resource/syntax.hthr)) and lowers `pack`/`unpack`/`split`/`merge`/`pin`/`unpin` into IR operations—no region solver, no multiplicity polymorphism, no substructural unification.
+2. **One generic soundness proof ([`lib/native/resource/sound.hthr`](../../lib/native/resource/sound.hthr) over [`semantics.hthr`](../../lib/native/resource/semantics.hthr)):** Parameterized over `A: Setoid` and `Pcm<A>(⋄, valid)`, so every new user resource algebra only proves its small `Pcm` instance (~100 lines, like `pcm_share.hthr` or `pcm_ticket.hthr`) and gets the full control-flow, branch, loop, early-exit, and multi-call soundness theorem for free (exercised across all 3 tiers and 30 `Refl()` positive/negative checks in [`lib/native/resource/examples.hthr`](../../lib/native/resource/examples.hthr)).
+3. **Clean path to Heather-in-Heather:** Today, the compiler runs the proved IR checker ([`lib/native/resource/check.hthr`](../../lib/native/resource/check.hthr)) on an outline of `Native::Code` ([`lib/native/resource/native_bridge.hthr`](../../lib/native/resource/native_bridge.hthr)), matching how `lib/native/owning/outline.hthr` bridges `Native::Code` to `Places::Short`. Later, user-declared resource types simply attach a `Pcm` instance in Heather itself—no changes to K1, and no 30k-line elaborator rewrite.
+
+---
+
+## 7. Axiom and FFI surface (`.h`, `--rust`, `--contract`, and `--audit`)
 
 When Heather imports (`extern C fn`) or exports (`heather build`) functions involving handles and state tokens, a clean, predictable baseline keeps C and Rust callers type-safe without inventing exotic ABI rules:
 
@@ -205,7 +268,7 @@ With [`lib/native/object/foreign_checked.hthr`](../../lib/native/object/foreign_
 
 ---
 
-## 7. Considerations beyond C FFI
+## 8. Considerations beyond C FFI
 
 Because world tokens and handles sit at the heart of Heather's programming model—not just C interop—four broader questions should stay in view as the design matures:
 
@@ -214,25 +277,22 @@ Because world tokens and handles sit at the heart of Heather's programming model
 2. **Concurrency, threads, and async:**
    Separate tokens map naturally to separate threads (disjoint capabilities), and `AnyOrder` ([outside-world-design.md §8](outside-world-design.md#8-functions-that-take-a-function)) already sketches commutativity. Sharing a token across threads (mutexes, atomics, lock-free queues) requires connecting token splitting/locking to `lib/x86/Thread`'s multicore model (beyond `Undisturbed`).
 3. **Evolving `lib/std/world` itself:**
-   Linux `StandardDisk` / `OpenedFile`, sockets, `epoll`, timers, and `Growing` memory are the best dogfooding testbed inside Heather itself. Fixing `StandardDisk`'s single-file limitation with token-owned handles (and later testing `paste a b c` and `copy(src, dst)`) exercises every piece of this design without needing C first.
+   Linux `StandardDisk` / `OpenedFile`, sockets, `epoll`, timers, and `Growing` memory are the best dogfooding testbed inside Heather itself. [`lib/std/world/multi_disk.hthr`](../../lib/std/world/multi_disk.hthr) exercises both Pattern A (`MultiDisk` + `FileHandle` with ghost `Tickets` PCM conservation) and Pattern B (`SplitDisk` + `SplitFile` matching `Proceeds`'s `About::apart`, composing directly with generic `copy`).
 4. **Error-path ergonomics (`?`, `defer`, fallible `close`):**
    Linearity only feels good in day-to-day code if cleanup on error paths is ergonomic (`defer`, `defer for h in handles { ... }`, and clear diagnostics when a fallible `close` returns an unchecked `Result`).
 
 ---
 
-## 8. Summary of current alignment and open questions
+## 9. Summary of alignment and remaining surface questions
 
-### Broadly agreed direction
+### Resolved architecture (implemented in `lib/std/algebra`, `lib/native/resource`, `lib/std/world`)
 - Keep **"Things, not a single global `RealWorld`"** and keep K1 non-linear.
-- Fix the **single-handle bottleneck** (`StandardDisk`) and remove the **closed `Lent`/`Request` bottleneck**.
-- Support **user-definable state tokens** that are *usually* erased (0 bytes) but may carry **runtime content** when needed, with ghost/proof fields erasing uniformly.
-- Support the **three-tier handle spectrum** (opaque pointer, inspectable integer handle, inspectable/semi-opaque `#[repr(C)]` struct) and eventually **pinning** for address-stable structs.
-- Use **token-owned handles** as the straightforward default for multi-handle subsystems.
-- Keep **linearity as a language/compiler property backed by automatically generated K1 proofs**, rather than adding linear types to K1.
-- Move away from requiring prophecy streams everywhere when an abstract state-transition or relational specification is cleaner.
+- Unify **linearity, dynamic token splitting, parent–child lifetimes, and multi-pin steadiness** in a **sibling IR pass** (`lib/native/resource/`) beside `Places::Short`, preserving `Places::Short`'s 16,500-line proof stack untouched.
+- Unify all three semantic tiers (**Tier 0 `Tickets`**, **Tier 1 `Footprint` / `TicketFootprint`**, **Tier 2 user `Pcm` / `Share`**) as instances of `Pcm<A>` in `lib/std/algebra/`, with one generic zero-axiom soundness theorem `resource_sound`.
+- Support **both** Pattern A (token-owned multi-handle `MultiDisk`) and Pattern B (dynamically split per-channel `SplitDisk` / `SplitFile` compatible with `Proceeds`'s `About::apart` and generic `Read`/`Write` combinators).
+- Support **user-definable state tokens** (erased 0-byte or content-carrying) and the **three-tier handle spectrum** (opaque pointer, inspectable integer handle, inspectable/semi-opaque `#[repr(C)]` struct).
 
-### Open design questions to revisit before implementing
-1. **Dynamic token splitting & lifetimes:** Can scoped borrows (place + `Apart`) and unscoped linear token splits share one clean surface/algebra, and which concrete programs (`copy`, `paste`, multi-threaded sockets, arenas) actually need splitting vs. token-owned handles?
-2. **Ghost-state proof synthesis for linearity:** What is the smallest, fastest K1 proof shape for automatically certifying "every locally opened handle was closed or returned on every exit path" (ticket multiset vs. structural linear-consumption witness)?
-3. **Pinning rules in `lib/native/owning`:** What is the simplest place-level invariant for pinning that prevents relocation while live without complicating non-pinned code?
-4. **Token/handle syntax & C ABI boundary:** Concrete syntax for declaring user tokens, opaque handles, inspectable C structs with private regions, and how `heather build` bridges `--audit` certificates to discharge `extern C fn` ABI/write-frame obligations automatically.
+### Remaining surface & compiler-wiring questions
+1. **Surface declaration syntax:** Exact keyword/attribute syntax for marking linear resource types, opaque handles, semi-opaque `#[repr(C)]` structs, and `defer` sugar in the parser/elaborator.
+2. **Automatic reader lowering:** Having `lib/native/read.hthr` emit resource outline annotations directly from source types and wiring `Resource::check` into `heather build` alongside `Places::Short`.
+3. **Bridging `--audit` into `extern C fn`:** Automatically discharging `OnlyWrites` and Tier-1 `Footprint` obligations for `extern C fn` declarations using `heather inspect --audit` certificates.
