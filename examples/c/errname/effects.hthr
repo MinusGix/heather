@@ -1,0 +1,97 @@
+// A case copies into buf, ignores the signed result, breaks and
+// returns buf. A miss makes precisely the same formatting request
+// in both source versions. It needs no contract for a successful copy.
+export import self::selection;
+import std::core::option;
+import std::core::result;
+
+namespace C::Source::ErrName {
+    struct Link(file: Input, p: Program, x: Strings::Input) {
+        parsed: file.read() = Some(p),
+        model: x.model = file.model,
+        callee: x.name = p.copy,
+    }
+
+    namespace Link({ file: Input }, { p: Program }, { x: Strings::Input }, l: Link(file, p, x)) {
+        theorem executes(fmt: Formatter, a: Args, result: Store::Pointer, after: Store::Cells):
+            file.Returns(x, fmt, a, result, after) ↔ p.Returns(x, fmt, a, result, after)
+        {
+            ⟨
+                λ h => {
+                    have ⟨q, read, _, _, ran⟩ := h;
+                    rw(Option::some_inj(read.symm.trans(l.parsed))) in ran;
+                    ran
+                },
+                λ h => ⟨p, l.parsed, l.model, l.callee, h⟩,
+            ⟩
+        }
+
+        theorem known(
+            fmt: Formatter, a: Args, text: Text,
+            hit: p.pick(a.err) = Some(text),
+            result: Store::Pointer, after: Store::Cells,
+        ): file.Returns(x, fmt, a, result, after) ↔ result = a.buf ∧ a.Holds(text) ∧ a.copies(x, after) {
+            have rule := l.executes(fmt, a, result, after);
+            rw(Program::Returns, hit) in rule;
+            rule
+        }
+
+        theorem fallback(
+            fmt: Formatter, a: Args,
+            miss: p.pick(a.err) = None,
+            result: Store::Pointer, after: Store::Cells,
+        ): file.Returns(x, fmt, a, result, after) ↔ result = a.buf ∧ a.Holds(p.format) ∧ a.formats(fmt, after) {
+            have rule := l.executes(fmt, a, result, after);
+            rw(Program::Returns, miss) in rule;
+            rule
+        }
+    }
+
+    fn Input::Includes(file: Input, x, y: Strings::Input, fmt: Formatter, a: Args) → Sort {
+        (result: Store::Pointer) → (after: Store::Cells) → file.Returns(x, fmt, a, result, after)
+            → ∃ out: Store::Cells, file.Returns(y, fmt, a, result, out) ∧ Store::Same(after, out)
+    }
+
+    fn Input::Equivalent(file: Input, x, y: Strings::Input) → Sort(1) {
+        (fmt: Formatter) → (a: Args) → file.Includes(x, y, fmt, a) ∧ file.Includes(y, x, fmt, a)
+    }
+
+    theorem forward(
+        { file: Input }, { p: Program }, { x, y: Strings::Input },
+        l: Link(file, p, x),
+        r: Link(file, p, y),
+        fmt: Formatter, a: Args,
+        include: a.job().Stable() → a.job().Includes(x, y),
+    ): file.Includes(x, y, fmt, a) {
+        λ ptr after ran => match case: p.pick(a.err) {
+            Some(text) => {
+                have ⟨same, held, word, copied⟩ := l.known(fmt, a, text, case, ptr, after).mp(ran);
+                have ⟨out, moved, eq⟩ := include(a.readonly(text, held), word, after, copied);
+                ⟨out, r.known(fmt, a, text, case, ptr, out).mpr(⟨same, held, word, moved⟩), eq⟩
+            },
+            None => {
+                have effect := l.fallback(fmt, a, case, ptr, after).mp(ran);
+                ⟨after, r.fallback(fmt, a, case, ptr, after).mpr(effect), λ _ => Refl()⟩
+            },
+        }
+    }
+
+    struct Edit(file: Input, p: Program, x, y: Strings::Input, err: u64) {
+        original: Link(file, p, x),
+        edited: Link(file, p, y),
+        source: x.read() = Some(Strings::program(err)),
+        scan: y.read() = Some(Strings::edit(err)),
+        negative: err.sign_bit() = true,
+    }
+
+    namespace Edit({ file: Input }, { p: Program }, { x, y: Strings::Input }, { err: u64 },
+        e: Edit(file, p, x, y, err)) {
+        theorem equivalent: file.Equivalent(x, y) {
+            λ fmt a => {
+                have same := a.job().equivalent(x, y, err, e.negative, e.source, e.scan);
+                ⟨forward(e.original, e.edited, fmt, a, λ stable => same(stable).left),
+                    forward(e.edited, e.original, fmt, a, λ stable => same(stable).right)⟩
+            }
+        }
+    }
+}

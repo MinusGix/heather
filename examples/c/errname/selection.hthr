@@ -1,0 +1,89 @@
+// Selection is on the incoming 32 bits of the signed int. A miss
+// leaves the separate formatting call, with the same integer argument.
+export import self::literal;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::mem;
+import std::tactic::ground;
+
+namespace C::Source::ErrName {
+    fn choose(cases: Cases, key: u32) → Option<Text> {
+        match cases {
+            [] => None,
+            [h, .._] with (rest) => if key.eq_bit(h.fst) { Some(h.snd) } else { rest },
+        }
+    }
+
+    fn Program::pick(p: Program, key: u32) → Option<Text> { choose(p.cases, key) }
+
+    fn Program::valid(p: Program) → Bool { p.cases.all(λ h => plain(h.snd)) }
+
+    theorem selected(
+        cases: Cases, key: u32, text: Text,
+        hit: choose(cases, key) = Some(text),
+    ): Mem((key, text), cases) {
+        match cases generalizing (hit) {
+            [] => by ground(hit),
+            [h, ..rest] with (ih) => {
+                rw(choose) in hit;
+                match eq: key.eq_bit(h.fst) {
+                    true => {
+                        have same: key = h.fst := BitVec::eq_of_eq_bit(32, key, h.fst, eq);
+                        have label: text = h.snd := by ground(hit, eq);
+                        rw(same, label);
+                        Inl(Refl())
+                    },
+                    false => Inr(ih(by ground(hit, eq))),
+                }
+            },
+        }
+    }
+
+    theorem Program::nonzero(
+        p: Program,
+        valid: p.valid() = true,
+        key: u32, text: Text,
+        hit: p.pick(key) = Some(text),
+    ): plain(text) = true {
+        List::all_iff(xs := p.cases, p := λ h => plain(h.snd)).mp(valid, (key, text), selected(p.cases, key, text, hit))
+    }
+
+    // The formatter is an open, typed call, including the initial
+    // and final memory. No success, return or frame is postulated.
+    fn Formatter → Sort(1) {
+        Store::Space → Store::Cells → Store::Pointer → u64 → Store::Pointer → u32 → u32 → Store::Cells → Sort
+    }
+
+    fn Args::formats(a: Args, fmt: Formatter, after: Store::Cells) → Sort {
+        ∃ result: u32, fmt(a.space, a.before, a.buf, a.count, Some(Literal::start(a.id)), a.err, result, after)
+    }
+
+    fn Args::copies(a: Args, x: Strings::Input, after: Store::Cells) → Sort {
+        ∃ word: u64, a.job().From(x, Ok((word, after)))
+    }
+
+    fn Program::Returns(
+        p: Program,
+        x: Strings::Input,
+        fmt: Formatter,
+        a: Args,
+        result: Store::Pointer,
+        after: Store::Cells,
+    ) → Sort {
+        result = a.buf ∧ match p.pick(a.err) {
+            Some(text) => a.Holds(text) ∧ a.copies(x, after),
+            None => a.Holds(p.format) ∧ a.formats(fmt, after),
+        }
+    }
+
+    fn Input::Returns(
+        file: Input,
+        x: Strings::Input,
+        fmt: Formatter,
+        a: Args,
+        result: Store::Pointer,
+        after: Store::Cells,
+    ) → Sort {
+        ∃ p: Program, file.read() = Some(p) ∧ x.model = file.model ∧ x.name = p.copy ∧ p.Returns(x, fmt, a, result, after)
+    }
+}

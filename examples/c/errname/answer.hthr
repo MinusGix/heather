@@ -1,0 +1,93 @@
+// Characterize callers of either implementation on the named
+// branches, down to the address, initialized bytes and untouched cells.
+export import self::effects;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::ErrName {
+    namespace Args(a: Args) {
+        fn extent(text: Text) → ℕ { Nat::min(a.count.to_nat(), text.len() + 1) }
+
+        fn Answer(text: Text, ptr: Store::Pointer, out: Store::Cells) → Sort {
+            ptr = a.buf ∧ ((a.count = 0 ∧ Store::Same(out, a.before))
+                ∨ (a.count ≠ 0 ∧ ∃ d: Store::Address, a.buf = Some(d)
+                    ∧ Store::Contains(out, d, text, a.extent(text) - 1)
+                    ∧ out(Store::offset(d, a.extent(text) - 1)) = Some(0)
+                    ∧ Store::Framed(a.before, out, d, a.extent(text))))
+        }
+
+        theorem answer(
+            text: Text,
+            held: a.Holds(text),
+            ptr: Store::Pointer,
+            same: ptr = a.buf,
+            out: Store::Cells,
+            filled: a.job().Filled(Literal::start(a.id), text.len(), out),
+        ): a.Answer(text, ptr, out) {
+            have length: Literal::array(text).len() = text.len() + 1 := len_append(text, [0]);
+            have bound: a.extent(text) <= text.len() + 1 := min_le_r(_, _);
+            ⟨same, match filled {
+                Inl(zero) => Inl(zero),
+                Inr(pos) => {
+                    have ⟨nz, d, dst, written⟩ := pos;
+                    have nonempty: a.count ≠ 0 := nz;
+                    have enough: 1 <= a.extent(text) :=
+                        le_min(a.count.to_nat(), text.len() + 1, 1, by omega, by omega);
+                    have image: Store::Contains(out, d, text, a.extent(text) - 1) := λ i low =>
+                        written.bytes(i, low).trans(held.init(i, by omega)).trans(nth_append_lt(text, [0], i, by omega));
+                    Inr(⟨nz, d, dst, image, written.terminated(enough), written.frame⟩)
+                },
+            }⟩
+        }
+    }
+
+    fn Input::Answers(file: Input, x: Strings::Input, fmt: Formatter, a: Args, text: Text) → Sort {
+        ((∃ ptr: Store::Pointer, ∃ out: Store::Cells, file.Returns(x, fmt, a, ptr, out)) ↔ a.job().SpaceFor(text.len()))
+            ∧ (ptr: Store::Pointer) → (out: Store::Cells) → file.Returns(x, fmt, a, ptr, out) → a.Answer(text, ptr, out)
+    }
+
+    theorem Link::answer(
+        { file: Input }, { p: Program }, { x: Strings::Input },
+        l: Link(file, p, x),
+        fmt: Formatter, a: Args, text: Text,
+        hit: p.pick(a.err) = Some(text),
+        held: a.Holds(text),
+        bound: a.job().Bounded(x, Literal::start(a.id), text.len()),
+    ): file.Answers(x, fmt, a, text) {
+        ⟨
+            ⟨
+                λ h => {
+                    have ⟨ptr, out, ran⟩ := h;
+                    have ⟨_, _, word, call⟩ := l.known(fmt, a, text, hit, ptr, out).mp(ran);
+                    bound.left.mp(⟨word, out, call⟩)
+                },
+                λ room => {
+                    have ⟨word, out, call⟩ := bound.left.mpr(room);
+                    ⟨a.buf, out, l.known(fmt, a, text, hit, a.buf, out).mpr(⟨Refl(), held, word, call⟩)⟩
+                },
+            ⟩,
+            λ ptr out ran => {
+                have ⟨same, _, word, call⟩ := l.known(fmt, a, text, hit, ptr, out).mp(ran);
+                a.answer(text, held, ptr, same, out, bound.right(word, out, call))
+            },
+        ⟩
+    }
+
+    theorem Edit::answers(
+        { file: Input }, { p: Program }, { x, y: Strings::Input }, { err: u64 },
+        e: Edit(file, p, x, y, err),
+        valid: p.valid() = true,
+        fmt: Formatter, a: Args, text: Text,
+        hit: p.pick(a.err) = Some(text),
+        held: a.Holds(text),
+    ): file.Answers(x, fmt, a, text) ∧ file.Answers(y, fmt, a, text) {
+        have stable := a.readonly(text, held);
+        have pair := a.job().equivalent(x, y, err, e.negative, e.source, e.scan, stable);
+        have string := a.string(text, held, p.nonzero(valid, a.err, text, hit));
+        have src: string.s = Literal::start(a.id) := Option::some_inj(string.src.symm);
+        have after := string.bounded(y, err, e.scan);
+        rw(src) in after;
+        have before := a.job().transfer(x, y, Literal::start(a.id), text.len(), pair, after);
+        ⟨e.original.answer(fmt, a, text, hit, held, before), e.edited.answer(fmt, a, text, hit, held, after)⟩
+    }
+}
