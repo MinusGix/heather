@@ -46,6 +46,20 @@ def observe(d, s, n, kind, data, err, forward):
     return (err if k == -1 else k), out
 
 
+def safe(d, s, n, kind, data, keep):
+    """Call.Safe on the incoming cells, independently of either result."""
+    if not n or kind != 0 or d <= s:
+        return True
+    gap = d - s
+    if n <= gap or 0 in data[s:d]:
+        return True
+    if n == 255 or s + n > len(data):
+        return False
+    # The shared buffers in this test are completely initialized.
+    # All indices fit ssize_t, so a last-position NUL changes the return.
+    return data[s:s + n - 1 - gap] == data[d:s + n - 1] and (not keep or data[s + n - 1] != 0)
+
+
 def vectors(windows):
     inputs, forward, scan = bytearray(), bytearray(), bytearray()
     counts = Counter()
@@ -54,6 +68,8 @@ def vectors(windows):
         inputs.extend(bytes([d, s, n, kind]) + data)
         a, x = observe(d, s, n, kind, data, err, True)
         b, y = observe(d, s, n, kind, data, err, False)
+        require(safe(d, s, n, kind, data, True) == ((a, x) == (b, y)), "replacement rule mismatch")
+        require(safe(d, s, n, kind, data, False) == (x == y), "memory rule mismatch")
         forward.extend(struct.pack("<q8s", a, x))
         scan.extend(struct.pack("<q8s", b, y))
         counts["calls"] += 1
@@ -61,6 +77,8 @@ def vectors(windows):
         counts["fresh"] += kind == 1
         counts["null"] += kind == 3
         counts["size_max"] += n == 255
+        counts["right_overlap"] += kind == 0 and 0 < d - s < n
+        counts["accepted_overlap"] += kind == 0 and 0 < d - s < n and (a, x) == (b, y)
         counts["return_only"] += a != b and x == y
         counts["memory_only"] += a == b and x != y
         counts["both"] += a != b and x != y

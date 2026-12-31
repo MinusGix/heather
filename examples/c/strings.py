@@ -47,7 +47,8 @@ def run(opt):
         differences = sum(counts[k] for k in ("return_only", "memory_only", "both"))
         print(platform, len(data["clients"]), "links,", sum(c["calls"] for c in data["clients"]), "calls,",
               differences, "differences per pair,", counts["memory_only"], "in memory alone", flush=True)
-    print(len(report["proof"]["pairs"]), "pairs of expanded originals proved", flush=True)
+    print(len(report["proof"]["pairs"]), "pairs of expanded originals proved,",
+          len(rows), "exact replacement rules", flush=True)
 
 
 def main():

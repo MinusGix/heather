@@ -76,7 +76,7 @@ def confirm(report):
 
 def proposal(rows):
     functions = [row["function"] for row in rows]
-    text = ["import examples::c::strings::machine;\nimport examples::c::strings::edit;\n"
+    text = ["import examples::c::strings::machine;\nimport examples::c::strings::replacement;\n"
             "import std::core::result;\n" + lift_code.imports(functions)]
     for i, row in enumerate(rows):
         text.append(f"namespace C::Source::Strings::Build{i} {{")
@@ -87,6 +87,10 @@ def proposal(rows):
         c.From(input, Ok((word, mem))) ↔ c.Outcome(err, Ok((word, mem)))
     {{
         c.returns(input, err, parsed, word, mem)
+    }}
+
+    theorem replacement(c: Store::StringCopy::Call): c.Rule(input, Edited::input) {{
+        c.replacement(input, Edited::input, err, Refl(), parsed, Edited::parsed)
     }}
 }}""")
         text.append(lift_code.unit(f"Strings{i}", object_data(row), [row["function"]]))
@@ -113,6 +117,7 @@ def prove(out, rows):
     checked = check(path, wire=wire, seconds=1200, arena_fuel=3_000_000_000)
     for i, row in enumerate(rows):
         row["returns"] = f"C::Source::Strings::Build{i}::returns"
+        row["replacement"] = f"C::Source::Strings::Build{i}::replacement"
         row["program"] = f"C::Object::Lift::Strings{i}::{lift_code.symbol(row['function'])}::program"
         row["member"] = f"C::Object::Lift::{strings_links.name(i, row)}::member"
     pairs = [f"C::Source::Strings::pair_{a}_{b}" for a, b in combinations(range(len(rows)), 2)]

@@ -1,0 +1,73 @@
+// The same two-byte overlap can expose a return mismatch or a new
+// failed read. The normal loop supplies its own second source byte.
+import self::replacement;
+import std::core::option;
+import std::core::result;
+import std::tactic::ground;
+
+namespace C::Store::StringCopy::Overlap {
+    fn data(last: Option<u8>) → Cells {
+        λ p => if p.snd = 0 { Some(65) } else if p.snd = 1 { last } else { None }
+    }
+
+    fn input(last: Option<u8>) → Call {
+        Call::mk(λ _ => Some(Block::mk(3, true)), Some((0, 1)), Some((0, 0)), 2, data(last))
+    }
+
+    fn out(last: Option<u8>) → Cells {
+        put(put(put(data(last), (0, 1), 65), (0, 2), 65), (0, 2), 0)
+    }
+
+    theorem original(last: Option<u8>): Trace(input(last), Stop::truncated, out(last)) {
+        let c := input(last);
+        have size: c.n = 2 := Refl();
+        let a := put(data(last), (0, 1), 65);
+        let b := put(a, (0, 2), 65);
+        have p: Prefix(c, 1, a) :=
+            Prefix::more(0, data(last), a, 65, Prefix::start, by omega, Refl(), Refl(), by omega);
+        have q: Prefix(c, 2, b) := Prefix::more(1, a, b, 65, p, by omega, Refl(), Refl(), by omega);
+        Trace::truncated(b, out(last), q, by omega, Refl())
+    }
+
+    theorem absent(err: u64):
+        input(None).Ran(err, Ok((err, out(None)))) ∧ input(None).Edited(err, Err(Fault::unreadable(1, 1)))
+    {
+        let c := input(None);
+        have prev: Seen(c, 1) := Seen::more(0, 65, Seen::start, by omega, Refl(), by omega);
+        ⟨original(None).runs(err), c.failed_scan(err, 1, prev.head(err), by omega, Fault::unreadable(1, 1), Refl())⟩
+    }
+
+    theorem answer(a, b: u64, x, y: Cells, eq: (Ok((a, x)): Stmt::Outcome(64)) = Ok((b, y))): a = b {
+        have both: (a, x) = (b, y) := by ground(eq);
+        cong_fn(λ (pair: u64 × Cells) => pair.fst, both)
+    }
+
+    theorem return_only(err: u64, neg: err.sign_bit() = true):
+        ∃ mem: Cells, input(Some(0)).Ran(err, Ok((err, out(Some(0)))))
+            ∧ input(Some(0)).Edited(err, Ok((1, mem)))
+            ∧ Same(out(Some(0)), mem)
+            ∧ err ≠ 1
+    {
+        let c := input(Some(0));
+        have orig := original(Some(0));
+        have prior: Repeats(c.before, (0, 1), (0, 0), 2) := λ i low => {
+            have start: i = 0 := by omega;
+            rw(start);
+            Refl()
+        };
+        have safe: c.Safe(false) := Inr(Inr(Inr(⟨prior, ⟨0, Refl(), λ _ h => by ground(h)⟩⟩)));
+        have ⟨value, mem, edit, same, _⟩ := orig.replacement(false, err, neg).mpr(safe);
+        let b := Block::mk(3, true);
+        have r: Ranges(c, 2) := Ranges::mk((0, 1), (0, 0), Refl(), Refl(),
+            Bulk::Move::mk(Region::mk(b, Refl(), by omega, Refl()), Region::mk(b, Refl(), by omega, Refl())));
+        have prev: Seen(c, 1) := Seen::more(0, 65, Seen::start, by omega, Refl(), by omega);
+        have scan := Scan::found(1, prev, by omega, Refl(), r);
+        have eq := Source::Strings::edit(err).unique(c.space, c.arguments(), c.before, edit, scan.runs(err));
+        have small: (1: u64).to_nat() < 2 ^ 63 := pow_le_pow_r(2, 1, 63, self_succ(1), by omega);
+        rw(Stop::fits(1, err, small)) in eq;
+        have one := answer(value, 1, mem, r.image(), eq);
+        rw(one) in edit;
+        have sign := BitVec::sign_bit_small(63, 1, small);
+        ⟨mem, orig.runs(err), edit, same, λ bad => by ground(neg, sign, bad)⟩
+    }
+}
