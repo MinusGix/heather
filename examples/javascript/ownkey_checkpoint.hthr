@@ -1,0 +1,19 @@
+// Use a concrete intermediate state as a certificate. The checker
+// reconstructs both sides of this boundary from the script.
+import self::ownkey_read;
+
+namespace OwnKeyProbe {
+    theorem validate(
+        b: Base, script: Script, s, u, v, t: State, xs: List<PropertyKey>,
+        live: s.revoked = false,
+        got: ProxyKeys::lookup(context(b, script), link).run(s) = (Ok(Some(2)), u),
+        called: ProxyKeys::invoke(context(b, script), link, 2).run(u) = (Ok(Object(3)), v),
+        read: elements(b, script).run(v) = (Ok(xs), t),
+    ): observe(b, script, s) = report(ProxyKeys::validate(context(b, script), link, xs).run(t)) {
+        have done := numeric(b, script, v).trans(read);
+        have next: status(s) = Live(link) := { rw(status, live); Refl() };
+        have eq := ProxyKeys::result(context(b, script), link, 2, Object(3), xs, s, u, v, t, got, called, done);
+        rw(observe, next);
+        cong_fn(report, eq)
+    }
+}

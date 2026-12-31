@@ -568,6 +568,104 @@ the heap or allocates TypeError in the heap left by the array-like read.
 installs one proxy dispatch with a state-dependent status. Descriptor
 lookup remains a separate method supplied by the object table.
 
+### Four observable consequences
+
+The [short proofs](../../examples/javascript/proxy_examples.hthr)
+start from explicit successful lookups, calls and element reads.
+These examples exercise the remaining validation.
+
+```js
+function dropped(keys) {
+  const raw = Object.preventExtensions({ a: 1 });
+  const inner = new Proxy(raw, {
+    getOwnPropertyDescriptor(t, k) {
+      delete t[k];
+      return undefined;
+    }
+  });
+  return Reflect.ownKeys(new Proxy(inner, { ownKeys() { return keys; } }));
+}
+
+dropped(["a"]); // ["a"]
+dropped([]);    // throws TypeError
+```
+
+1. `retained` and `disappeared` distinguish those two results.
+   The target had a key when its list was captured. Deleting the
+   property during inspection leaves the list intact.
+2. `last_lookup` propagates a later thrown value. Try a frozen `{a: 1, b: 2}`
+   with an inner descriptor trap that forwards the first lookup and
+   throws a sentinel for `"b"`. An outer trap returning `[]` propagates
+   that sentinel despite already omitting a fixed key.
+3. `revoke` distinguishes an operation already in progress from the
+   next dispatch. Have the outer `ownKeys` trap revoke its own proxy
+   and return `[]` for an empty target. The first `Reflect.ownKeys`
+   returns `[]`. The second throws TypeError.
+4. Even if two runs throw the same kind of exception, a skipped lookup
+   can change the final heap. The [`invalid` theorem](../../examples/javascript/proxy_check.hthr)
+   places
+   the TypeError allocation **after** the deletion.
+
+```js
+const t = Object.preventExtensions({ a: 1, b: 2 });
+const inner = new Proxy(t, {
+  getOwnPropertyDescriptor(t, k) {
+    if (k === "b") delete t.a;
+    return Reflect.getOwnPropertyDescriptor(t, k);
+  }
+});
+const p = new Proxy(inner, { ownKeys() { return ["b"]; } });
+try { Reflect.ownKeys(p); }
+catch (e) { console.log(e instanceof TypeError, Object.hasOwn(t, "a")); } // true false
+```
+
+### Comparing the observations
+
+Run from the repository root. To compare with browsers as well,
+pass `--chromium` and `--firefox` with the executable paths.
+
+```sh
+scripts/ecma-import/compare-ownkey.py --engine node --replay
+python3 scripts/ecma-import/shell_tests.py "$TEST262" --engine node --group proxy-keys
+```
+
+The [337 cases](../../scripts/ecma-import/ownkey_probes.py) use two
+keys, one data descriptor and one accessor descriptor. The
+[JavaScript fixture](../../scripts/ecma-import/ownkey-cases.js)
+records receiver and argument identities, array-like accesses, target
+queries, the result or thrown value, and final target and revocation
+flags. The [Heather fixture](../../examples/javascript/ownkey_probe.hthr)
+runs the translated proxy method with scripted callbacks. It records
+events in reverse order. A caught TypeError is represented as an
+allocation of that kind. The sentinel has a separate identity.
+
+Each proposed outcome is an equation. The checker also checks
+[intermediate states](../../examples/javascript/ownkey_checkpoint.hthr)
+when a read completes. A [bounded loop proof](../../examples/javascript/list_indexed.hthr)
+justifies using decimal property names directly after the length getter.
+The measured length must be an exact index-sized Number. The fixture
+uses at most four entries. A differing engine observation produces a
+separate inequality, and the comparison command exits unsuccessfully.
+
+| Build | Agreements | Differences |
+| --- | ---: | ---: |
+| Node 24 and 26, SpiderMonkey 128, Chromium 156, Firefox 153.5.1 | 337 each | 0 |
+| QuickJS 2025-04-26 and 2026-06-04 | 252 each | 85 each |
+
+Both QuickJS builds showed the same differences. In 23 cases revocation
+during the call changed success to TypeError. Two cases reversed the
+expected outcomes for a disappearing property. Two returned TypeError
+instead of the later sentinel. One more skipped a deletion while
+reporting the expected TypeError. The other 57 differed only in lookup
+events. The short examples above use fewer properties or replace a
+Symbol with a String to isolate the behavior.
+
+The 27 pinned Test262 files in `Proxy/ownKeys` produced 54 runs per
+shell. All passed with both Node versions, SpiderMonkey and both QuickJS
+builds using the [realm host](../../scripts/ecma-import/qjs-realms.c).
+These exercise the engines. The generated Heather equations cover
+only the scripted callbacks and observations described here.
+
 ## Repeat the translation and comparison
 
 ```sh

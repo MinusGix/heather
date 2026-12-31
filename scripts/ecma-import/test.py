@@ -71,6 +71,7 @@ import public_define_probes
 import lookup_probes
 import selfdefine_probes
 import keyorder_probes
+import ownkey_probes
 import clone_probes
 import shrink_probes
 from source import TO_DESCRIPTOR, DEFINE_OBJECT, DEFINE_REFLECT, DEFINE_THROW, WRITE_ENTRY, PUBLIC_DEFINE
@@ -4605,6 +4606,65 @@ class DescriptorTests(unittest.TestCase):
             with self.subTest(args=args), self.assertRaises(ValueError):
                 lookup(*args)
 
+    def test_proxy_observations_cover_timing_and_key_identity(self):
+        p = ownkey_probes
+        rows = p.cases()
+        self.assertEqual(len(rows), 337)
+        self.assertEqual(len({c.term() for c in rows}), len(rows))
+        self.assertEqual(len({json.dumps(c.input()) for c in rows}), len(rows))
+        case = p.Case(("s", "s", "a"), at="item.2", edit="Interrupt")
+        self.assertEqual(p.proposal(case)[0][0], "sentinel")
+        early = p.proposal(replace(case, items=("s", "bad", "a")))[0]
+        self.assertEqual(early[0], "TypeError")
+        self.assertEqual(early[1][-1], ["get", 3, "1", 3])
+        repeated = p.proposal(replace(case, at="Extensible"))[0]
+        self.assertEqual(repeated[0], "TypeError")
+        self.assertEqual(repeated[1][-1], ["get", 3, "2", 3])
+        distinct = p.Case(("s", "extra"))
+        self.assertEqual(p.proposal(distinct)[0][0], ["s", "extra"])
+        for at, want in (("Enumerate", ["s"]), ("desc.a", "TypeError")):
+            drop = p.Case(("s",), False, at=at, edit="DropName")
+            self.assertEqual(p.proposal(drop)[0][0], want)
+        for at, want in (("Extensible", "TypeError"), ("Enumerate", ["s"])):
+            close = p.Case(("s",), at=at, edit="Close")
+            self.assertEqual(p.proposal(close)[0][0], want)
+        later = p.proposal(p.Case(("s",), fixed=True, at="desc.s", edit="Interrupt"))[0]
+        self.assertEqual(later[0], "sentinel")
+        self.assertEqual(later[1][-1], ["desc", 0, "s"])
+        with self.assertRaises(ValueError):
+            p.check(rows[:-1], {"shell": []}, False)
+
+    def test_proxy_trace_decoder_rejects_unknown_events_and_identities(self):
+        decode = ownkey_probes.decode
+        for value, log in (("RangeError", []), (["unknown"], []), ([True], []),
+                           ([], [["desc", 0, "other"]]), ([], [["get", -1, "length", 3]]),
+                           ([], [["get", True, "length", 3]]), ([], [["set", 0]]),
+                           ([], [["call", 2, 1, [True]]]), ([], [["call", 2, 1, 0]])):
+            with self.subTest(value=value, log=log), self.assertRaises(ValueError):
+                decode([value, log, True, True, False, False])
+        for broken in ([], None, [[], None, True, True, False, False], [[], [], 1, True, False, False]):
+            with self.assertRaises(ValueError):
+                decode(broken)
+
+    def test_proxy_equations_check_arguments_state_and_later_throws(self):
+        p = ownkey_probes
+        missing = p.Case(("s",), False, at="desc.a", edit="DropName")
+        failed = p.Case(("a", "a", "s"), at="item.2", edit="Interrupt")
+        rows = [(c, p.predict(c)) for c in (missing, failed)]
+        error, log, *flags = p.proposal(missing)[0]
+        alt = [["s"], log, *flags]
+        wrong = [(missing, p.decode(data)) for data in
+                 (alt, [error, [log[0], ["call", 2, 0, [1]], *log[2:]], *flags],
+                  [error, log[:-1], *flags], [error, log, *flags[:-1], True])]
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            path = Path(tmp) / "ownkey.hthr"
+            probe_results.equations(p.PROBE, path, rows, wrong)
+            result = probe_results.check(path)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            for answers, diffs in ((wrong[:1], []), (rows, rows[:1])):
+                probe_results.equations(p.PROBE, path, answers, diffs)
+                self.assertIn(": error:", probe_results.check(path).stdout)
+
     def test_sparse_length_cases_cover_both_calls_locks_and_the_maximum(self):
         p = shrink_probes
         cases = p.cases()
@@ -7290,6 +7350,10 @@ class AssignmentTests(unittest.TestCase):
         fresh = test_source(code, False, node=True, fresh=True)
         self.assertIn("runInNewContext", fresh)
         self.assertNotIn("eval", fresh)
+        self.assertNotIn("$262", fresh)
+        realm = test_source("var g = $262.createRealm().global;", True, node=True, fresh=True)
+        self.assertIn("$262: globalThis.$262", realm)
+        self.assertNotIn("require(", realm.split("runInNewContext(", 1)[1])
         self.assertEqual(test_source(code, False, fresh=True), script)
         self.assertTrue(test_source("let y;", True, harness="helper();\n").startswith('"use strict";\nhelper();\n'))
         helpers = {"compareArray.js": "compare;", "proxyTrapsHelper.js": "proxy;"}

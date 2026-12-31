@@ -146,6 +146,9 @@ IN = "test/language/expressions/in"
 NONEXTENSIBLE = "test/language/statements/class"
 ELEMENTS = NONEXTENSIBLE + "/elements"
 OBJECT_EXT = "test/built-ins/Object/isExtensible"
+PROXY_KEYS = {
+    "test/built-ins/Proxy/ownKeys": "93d30dfcca22f9442dc483af5ce905cc670872cd6fac53c6b0f4e9fc35e20494",
+}
 OWN_KEYS = {
     "test/built-ins/Reflect/ownKeys": "30686adc0a35c519044496e954e6ca260dd57c0f3b19fca6be1085adbc3e177f",
     "test/built-ins/Object/getOwnPropertyNames": "0eff2c9352b6a397f3d0a410479adf6cefda9728b83aa0c2bf28010c39b0d11c",
@@ -295,6 +298,7 @@ HELPERS = {
     SET_SIZE: ("propertyHelper.js",),
     OBJECT_EXT: ("propertyHelper.js", "isConstructor.js"),
     **{p: ("propertyHelper.js", "isConstructor.js") for p in REFLECT_METHODS},
+    **{p: ("compareArray.js",) for p in PROXY_KEYS},
     **{p: ("compareArray.js", "isConstructor.js", "propertyHelper.js") for p in OWN_KEYS},
     "test/built-ins/Object/getOwnPropertyDescriptors":
         ("compareArray.js", "isConstructor.js", "propertyHelper.js", "proxyTrapsHelper.js"),
@@ -316,6 +320,7 @@ HELPERS = {
 PINS = {
     **REFLECT_METHODS,
     **PUBLIC_DEFINE,
+    **PROXY_KEYS,
     **OWN_KEYS,
     **OWN_DESCRIPTORS,
     **BATCH,
@@ -414,7 +419,7 @@ LABELS = {LT: "<", GT: ">", LE: "<=", GE: ">=",
           DATE: "Date.prototype[Symbol.toPrimitive]", ACCESS: "property accessors",
           DELETE: "delete", WITH: "with", SUPER: "super property", IN: "in", ELEMENTS: "class elements",
           NONEXTENSIBLE: "Stage 3 nonextensible-applies-to-private"}
-DESCRIPTOR_FOLDERS = PUBLIC_DEFINE.keys() | PUBLIC_LOOKUP.keys() | BATCH.keys() | OWN_KEYS.keys() | OWN_DESCRIPTORS.keys()
+DESCRIPTOR_FOLDERS = PUBLIC_DEFINE.keys() | PUBLIC_LOOKUP.keys() | BATCH.keys() | OWN_KEYS.keys() | PROXY_KEYS.keys() | OWN_DESCRIPTORS.keys()
 LABELS.update({folder: folder.removeprefix("test/built-ins/").replace("/", ".") for folder in PINS
                if folder in VIEWS or folder in REFLECT_METHODS or folder in DESCRIPTOR_FOLDERS
                or folder.startswith(("test/built-ins/Map/", "test/built-ins/Set/", "test/built-ins/Number/",
@@ -426,7 +431,7 @@ LABELS.update({folder: "BigInt " + folder.rsplit("/", 1)[1] for folder in BIGINT
 LABELS[SYMBOL_PRIMITIVE] = "Symbol.prototype[Symbol.toPrimitive]"
 GROUPS = {"reflect": tuple(REFLECT_METHODS), "typed-own": tuple(TYPED_OWN),
           "typed-define": tuple(TYPED_DEFINE), "public-define": tuple(PUBLIC_DEFINE),
-          "own-keys": tuple(OWN_KEYS), "own-descriptors": tuple(OWN_DESCRIPTORS),
+          "proxy-keys": tuple(PROXY_KEYS), "own-keys": tuple(OWN_KEYS), "own-descriptors": tuple(OWN_DESCRIPTORS),
           "public-lookup": tuple(PUBLIC_LOOKUP), "define-properties": tuple(BATCH),
           "typed-index": tuple(TYPED_INDEX), "typed-create": tuple(TYPED_CONSTRUCTORS), "typed-views": tuple(TYPED_GETTERS),
           "views": VIEW_GETTERS, "view-access": tuple(VIEW_METHODS),
@@ -543,7 +548,10 @@ def test_source(source, strict, *, node=False, harness="", done=None, fresh=Fals
             # Some descriptor tests install inherited fields on Object.prototype
             # or make Array.prototype[0] non-writable. Sharing those objects
             # with Node can break stdout or async_hooks after the assertions.
-            context = "{__proto__: null, print: console.log}"
+            # The realm factory lives on the host global. Make it
+            # available in this separate Script only when requested.
+            realm = ", $262: globalThis.$262" if "$262.createRealm()" in source else ""
+            context = "{__proto__: null, print: console.log" + realm + "}"
             return f'require("node:vm").runInNewContext({json.dumps(program)}, {context});\n'
         return f'require("node:vm").runInThisContext({json.dumps(program)});\n' if node else program
     return harness + f"""
@@ -603,7 +611,7 @@ def includes(source, scripts, folder):
     return "".join(scripts[name] for name in names)
 
 
-def realm_prelude(engine, directory, node):
+def realm_prelude(engine, directory, node, *, fresh=False):
     """Require distinct intrinsics before using a shell's realm factory."""
     probe = Path(directory) / "realm.js"
     if node:
@@ -619,7 +627,7 @@ if (other === globalThis) throw 0;
 for (var key of ["Proxy", "TypeError", "String", "Boolean", "Number", "BigInt", "Symbol"]) {
     if (typeof other[key] !== "function" || other[key] === globalThis[key]) throw 0;
 }"""
-    probe.write_text(prelude + test_source(check, False, node=node), encoding="utf-8")
+    probe.write_text(prelude + test_source(check, False, node=node, fresh=fresh), encoding="utf-8")
     if shell(engine, probe) != "ok":
         raise ValueError(f"separate realm check failed for {engine}")
     return prelude
@@ -678,7 +686,7 @@ def run_group(engine, folder, scripts, tests):
                     raise ValueError("review the Test262 host hooks for this test")
                 extra = DETACH + extra
             if "$262.createRealm()" in source:
-                prelude = realm_prelude(engine, directory, node)
+                prelude = realm_prelude(engine, directory, node, fresh=fresh)
                 if prelude is None:
                     unsupported[name] = len(modes(source)), "a separate realm"
                     continue

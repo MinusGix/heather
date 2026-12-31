@@ -1,0 +1,85 @@
+// The outer proxy has saved its link, its proposed list and, later,
+// the target's original keys. These laws identify the observations
+// needed for three short programs in javascript-arrays.md.
+import self::proxy_priority;
+import self::proxy_layer;
+
+namespace ProxyKeys {
+    fn Offered<S>(c: Context<S>, l: ProxyLink, xs: List<PropertyKey>, s, t: S) → Sort {
+        ∃ trap: ℕ, ∃ a: Value, ∃ u, v: S,
+            lookup(c, l).run(s) = (Ok(Some(trap)), u)
+                ∧ invoke(c, l, trap).run(u) = (Ok(a), v)
+                ∧ read(c, a).run(v) = (Ok(xs), t)
+    }
+
+    theorem pending<S>(
+        c: Context<S>, l: ProxyLink, xs: List<PropertyKey>, s, t: S,
+        ready: Offered(c, l, xs, s, t),
+    ): own(c, Live(l)).run(s) = check(c.vm.ops, c.ext, c.target, l.target, xs).run(t) {
+        have ⟨id, a, u, v, got, called, seen⟩ := ready;
+        result(c, l, id, a, xs, s, u, v, t, got, called, seen)
+    }
+
+    // Delete the only key on a non-extensible target during its
+    // descriptor lookup. Offering that same key is still legal.
+    theorem retained<S>(
+        c: Context<S>, l: ProxyLink, k: PropertyKey, s, t, u, v, w: S,
+        ready: Offered(c, l, [k], s, t),
+        closed: c.ext.is_extensible(l.target).run(t) = (Ok(false), u),
+        listed: c.target.keys(l.target).run(u) = (Ok([k]), v),
+        gone: c.target.lookup(l.target, k).run(v) = (Ok(None), w),
+    ): own(c, Live(l)).run(s) = (Ok([k]), w) {
+        let rows := [Seen::mk(k, None)];
+        have clean: NoDup([k]) := (λ bad => bad, Triv);
+        have allowed: Allows(false, rows, [k]) := Perm::refl([k]);
+        have law: Accepted(c.ext, c.target, l.target, [k], t, w) :=
+            ⟨clean, false, u, v, rows, closed, listed, ⟨w, gone, Refl()⟩, allowed⟩;
+        pending(c, l, [k], s, t, ready).trans(accept(c.vm.ops, c.ext, c.target, l.target, [k], t, w, law))
+    }
+
+    // The empty proposal fails, though the target is now empty.
+    theorem disappeared<S>(
+        c: Context<S>, l: ProxyLink, k: PropertyKey, s, t, u, v, w: S,
+        ready: Offered(c, l, [], s, t),
+        closed: c.ext.is_extensible(l.target).run(t) = (Ok(false), u),
+        listed: c.target.keys(l.target).run(u) = (Ok([k]), v),
+        gone: c.target.lookup(l.target, k).run(v) = (Ok(None), w),
+    ): own(c, Live(l)).run(s) = c.vm.ops.error(TypeError).run(w) {
+        let rows := [Seen::mk(k, None)];
+        have bad: Allows(false, rows, []) → Empty := λ p => Perm::mem(p, mem_head(k, []));
+        pending(c, l, [], s, t, ready).trans(invalid(c.vm.ops, c.ext, c.target, l.target, [], false, rows,
+            t, u, v, w, Triv, closed, listed, ⟨w, gone, Refl()⟩, bad))
+    }
+
+    // An omitted first key cannot mask a later abrupt completion,
+    // regardless of the first descriptor's attributes.
+    theorem last_lookup<S>(
+        c: Context<S>, l: ProxyLink, k, j: PropertyKey, p: OwnProperty, open: Bool, s, t, u, v, w, z: S, e: Value,
+        ready: Offered(c, l, [], s, t),
+        tested: c.ext.is_extensible(l.target).run(t) = (Ok(open), u),
+        listed: c.target.keys(l.target).run(u) = (Ok([k, j]), v),
+        first: c.target.lookup(l.target, k).run(v) = (Ok(Some(p)), w),
+        last: c.target.lookup(l.target, j).run(w) = (Err(e), z),
+    ): own(c, Live(l)).run(s) = (Err(e), z) {
+        pending(c, l, [], s, t, ready).trans(first_throw(c.vm.ops, c.ext, c.target, l.target, [], open,
+            [Seen::mk(k, Some(p))], j, [], t, u, v, w, z, e, Triv, tested, listed, ⟨w, first, Refl()⟩, last))
+    }
+
+    // The current operation succeeds after revocation. The next
+    // dispatch on that proxy observes the new status and throws.
+    theorem revoke<S>(
+        c: Context<S>, l: ProxyLink, id: ℕ, status: S → ProxyStatus, descriptors: OwnLookup<S>, xs: List<PropertyKey>,
+        s, t, u: S,
+        before: status(s) = Live(l),
+        ready: Offered(c, l, xs, s, t),
+        accepted: Accepted(c.ext, c.target, l.target, xs, t, u),
+        after: status(u) = Revoked,
+    ):
+        layer(c, id, status, descriptors).keys(id).run(s) = (Ok(xs), u)
+            ∧ layer(c, id, status, descriptors).keys(id).run(u) = c.vm.ops.error(TypeError).run(u)
+    {
+        rw(at_proxy(c, id, status, descriptors, s), before, pending(c, l, xs, s, t, ready),
+            at_proxy(c, id, status, descriptors, u), after);
+        ⟨accept(c.vm.ops, c.ext, c.target, l.target, xs, t, u, accepted), revoked(c, u)⟩
+    }
+}

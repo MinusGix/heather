@@ -1,0 +1,120 @@
+// Do not normalize binary64 conversion in every observation. The
+// numeric length comes from the actual first getter. Its state and
+// possible throw are preserved by this reduction.
+import self::ownkey_probe;
+
+namespace OwnKeyProbe {
+    fn first(script: Script) → Eval<State, Unit> {
+        visit(script, Measure, Got(3, JSArray::length, Object(3)))
+    }
+
+    fn rest(b: Base, script: Script) → Eval<State, List<PropertyKey>> {
+        Eval::tabulate(ArrayLike::indexed(context(b, script).vm.ops, 3, ArrayLike::as_key, script.length),
+            script.length.value, 0)
+    }
+
+    fn elements(b: Base, script: Script) → Eval<State, List<PropertyKey>> {
+        first(script).bind(λ _ => rest(b, script))
+    }
+
+    theorem queried(b: Base, script: Script):
+        context(b, script).vm.ops.get_object(3, JSArray::length)
+        = first(script).bind(λ _ => Eval::pure(Number(script.length.number())))
+    {
+        Refl()
+    }
+
+    theorem numeric(b: Base, script: Script, s: State):
+        ProxyKeys::read(context(b, script), Object(3)).run(s) = elements(b, script).run(s)
+    {
+        let vm := context(b, script).vm;
+        let n := script.length;
+        let next := λ (_: Unit) => Eval::pure<State>(Number(n.number()));
+        let measure := vm.ops.get_object(3, JSArray::length);
+        have eq: measure = first(script).bind(next) := queried(b, script);
+        rw(elements);
+        match h: first(script).run(s) {
+            (Ok(()), t) => {
+                have got: measure.run(s) = (Ok(Number(n.number())), t) := {
+                    rw(eq);
+                    Eval::bind_ok(e = first(script), s = s, h, next)
+                };
+                rw(Eval::bind_ok(e = first(script), s = s, h, λ _ => rest(b, script)));
+                ArrayLike::direct(vm, 0, b.digits, b.policy, 3, ArrayLike::as_key, n, s, t, got)
+            },
+            (Err(e), t) => {
+                have hit: measure.run(s) = (Err(e), t) := { rw(eq); Eval::bind_err(e = first(script), s = s, h, next) };
+                have bad := Eval::bind_err(e = measure, s = s, hit, vm.size(0, b.policy));
+                rw(Eval::bind_err(e = first(script), s = s, h, λ _ => rest(b, script)));
+                ArrayLike::failed_length(vm, 0, b.digits, b.policy, 3, ArrayLike::as_key, s, t, e, bad)
+            },
+        }
+    }
+
+    fn projected(b: Base, script: Script, a: Value) → Eval<State, List<PropertyKey>> {
+        let c := context(b, script);
+        if a == Object(3) {
+            elements(b, script).bind(ProxyKeys::validate(c, link))
+        } else {
+            ProxyKeys::list(c, link, a)
+        }
+    }
+
+    theorem same(b: Base, script: Script, a: Value, s: State):
+        ProxyKeys::list(context(b, script), link, a).run(s) = projected(b, script, a).run(s)
+    {
+        let c := context(b, script);
+        let validate := ProxyKeys::validate(c, link);
+        rw(projected);
+        if eq: a = Object(3) {
+            rw(eq);
+            Eval::bind_eq(ProxyKeys::read(c, Object(3)), elements(b, script), validate, validate, s,
+                numeric(b, script, s), λ _ _ => Refl())
+        } else {
+            Refl()
+        }
+    }
+
+    fn route<S>(
+        c: ProxyKeys::Context<S>,
+        k: Value → Eval<S, List<PropertyKey>>,
+        method: Option<ℕ>,
+    ) → Eval<S, List<PropertyKey>> {
+        match method {
+            None => c.target.keys(link.target),
+            Some(id) => ProxyKeys::invoke(c, link, id).bind(k),
+        }
+    }
+
+    fn evaluate<S>(
+        c: ProxyKeys::Context<S>,
+        k: Value → Eval<S, List<PropertyKey>>,
+        dead: Bool,
+    ) → Eval<S, List<PropertyKey>> {
+        if dead { c.vm.ops.error(TypeError) } else { ProxyKeys::lookup(c, link).bind(route(c, k)) }
+    }
+
+    theorem simulate<S>(
+        c: ProxyKeys::Context<S>, k: Value → Eval<S, List<PropertyKey>>, dead: Bool, s: S,
+        same: ∀ a: Value, ∀ u: S, ProxyKeys::list(c, link, a).run(u) = k(a).run(u),
+    ): ProxyKeys::own(c, if dead { Revoked } else { Live(link) }).run(s) = evaluate(c, k, dead).run(s) {
+        match dead {
+            true => ProxyKeys::revoked(c, s),
+            false => {
+                apply Eval::then_eq(ProxyKeys::lookup(c, link), ProxyKeys::route(c, link), route(c, k), s);
+                λ opt t => match opt {
+                    None => Refl(),
+                    Some(id) => Eval::then_eq(ProxyKeys::invoke(c, link, id), ProxyKeys::list(c, link), k, t, same),
+                }
+            },
+        }
+    }
+
+    fn abbreviated(b: Base, script: Script, s: State) → Observation {
+        report(evaluate(context(b, script), projected(b, script), s.revoked).run(s))
+    }
+
+    theorem reduction(b: Base, script: Script, s: State): observe(b, script, s) = abbreviated(b, script, s) {
+        cong_fn(report, simulate(context(b, script), projected(b, script), s.revoked, s, same(b, script)))
+    }
+}

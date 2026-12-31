@@ -186,6 +186,8 @@ The four [indexed reads](../scripts/ecma-import/compare-access.py) have 586 chec
 
 [DataView getters](../docs/library/javascript-views.md) cover three getters and three witness operations. `ViewWitness::boundary` gives the least required buffer size. `Views::length_change` and `Views::offset_change` characterize the effects of merged #3972, including shared length reads. Five engine runs match the release on all 205 fixtures. QuickJS supports 31 and agrees on all of them.
 
+[Executable proxy traces](../docs/library/javascript-arrays.md#comparing-the-observations) check 337 cases, including 85 differences shared by two QuickJS builds. In one case the exception agrees and a skipped lookup changes the final target. `ProxyKeys::retained` and `disappeared` isolate the effect of deleting a captured key. The five shell builds passed 270 Test262 runs for `Proxy/ownKeys`.
+
 [Proxy own keys](../docs/library/javascript-arrays.md#which-ownkeys-traps-can-succeed) checks all three loops. `ProxyKeys::success` relates the original trap order and final state to a sequence of actual observations. `ProxyKeys::symbol_first` gives a two-key failure of reassembly, even with a non-extensible target. A duplicate in a prefix cannot mask a later getter throwing.
 
 [Converting a list to an array and back](../docs/library/javascript-arrays.md#which-lists-survive-a-round-trip) returns exactly the prefix below the array length limit. `JSArray::preserves` gives the exact criterion. `ArrayLike::key_success` relates the two modes on an effectful source. Both include the final state. `KeyArrays::operational` proves the earlier reconstruction criterion using three calls of the generated list reader.
@@ -236,7 +238,7 @@ The caller supplies decimal formatting outside the index specialization, functio
 The memory model covers finite histories of one agent with an empty host order. Extend the validity proof to read-modify-write operations and several agents. Keep the separate membership tests visible until the block condition in the specification is clear.
 
 ## Resume
-Check `examples/javascript/proxy_priority.hthr` and `examples/javascript/proxy_symbol.hthr`. Compare the actual proxy key protocol with runtime traces, including getters that edit the target and throws during validation. Follow `EnumerableOwnProperties` through the descriptor checks and any subsequent value reads.
+Run `scripts/ecma-import/compare-ownkey.py --engine node --replay`. Check `examples/javascript/proxy_examples.hthr` and `examples/javascript/proxy_symbol.hthr`. Follow `EnumerableOwnProperties` through the descriptor checks and any subsequent value reads.
 
 Check `examples/javascript/key_counterexample.hthr` and `examples/javascript/key_sequence.hthr`. Compare the three returned arrays on ordinary and interleaved keys, including abrupt lookup. Then follow `--plan Object.keys` into `EnumerableOwnProperties`. A getter in `Object.values` can affect which later keys are included.
 

@@ -3,6 +3,19 @@
 import self::list_read;
 
 namespace ArrayLike {
+    theorem length_read<S>(
+        vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, obj: ℕ, n: JSSize, s, t: S,
+        read: vm.ops.get_object(obj, JSArray::length).run(s) = (Ok(Number(n.number())), t),
+    ): vm.length_of_array_like(symbol, policy, obj).run(s) = (Ok(n), t) {
+        have done: vm.to_integer_or_infinity(symbol, policy, Number(n.number())).run(t) =
+            (Ok(n.integer()), t) := cong_fn(λ p => (Ok(p), t), n.recover);
+        have size: vm.size(symbol, policy, Number(n.number())).run(t) = (Ok(n), t) := {
+            rw(Calls::size, Eval::map, Eval::bind, done, JSSize::length_fixed);
+            Refl()
+        };
+        Eval::bind_ok(e = vm.ops.get_object(obj, JSArray::length), s = s, read, vm.size(symbol, policy)).trans(size)
+    }
+
     theorem measured<S, A>(
         vm: Calls<S>, symbol: ℕ, d: DecimalFormat, policy: NumericText::Policy, obj: ℕ, check: Value → Option<A>,
         len: JSSize, s, t: S,

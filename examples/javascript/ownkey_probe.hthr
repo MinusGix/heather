@@ -1,0 +1,99 @@
+// Observable reads go through the generated GetMethod, Call and
+// CreateListFromArrayLike. Other properties and numeric policies are
+// arbitrary. A script can therefore succeed without assuming a parser
+// or host behavior outside the operations it exercises.
+import self::ownkey_target;
+
+namespace OwnKeyProbe {
+    struct Base {
+        other: PropertyOps<State>,
+        digits: DecimalFormat,
+        policy: NumericText::Policy,
+    }
+
+    fn trap(mode: Mode) → Value {
+        match mode {
+            Absent => Undefined,
+            NullTrap => Null,
+            NonCallable => Object(5),
+            _ => Object(2),
+        }
+    }
+
+    fn call(script: Script, id: ℕ, receiver: Value, args: List<Value>) → Eval<State, Value> {
+        <- visit(script, InvokeTrap, Called(id, receiver, args));
+        match script.mode {
+            PrimitiveResult => Eval::pure(Null),
+            _ => Eval::pure(Object(3)),
+        }
+    }
+
+    fn pop(s: State) → Result<Value, Value> × State {
+        match s.pending {
+            [] => (Ok(Undefined), s),
+            [v, ..rest] => (Ok(v), s with { pending = rest, next = Succ(s.next) }),
+        }
+    }
+
+    fn element(script: Script, e: Event) → Eval<State, Value> {
+        Eval::mk(λ s => visit(script, Element(s.next), e).bind(λ _ => Eval::mk(pop)).run(s))
+    }
+
+    fn measure(script: Script, e: Event) → Eval<State, Value> {
+        <- visit(script, Measure, e);
+        Eval::pure(Number(script.length.number()))
+    }
+
+    fn get(b: Base, script: Script, id: ℕ, k: PropertyKey, receiver: Value) → Eval<State, Value> {
+        let e := Got(id, k, receiver);
+        if id == 1 {
+            <- visit(script, TrapGetter, e);
+            Eval::pure(trap(script.mode))
+        } else if id == 3 {
+            if k == JSArray::length { measure(script, e) } else { element(script, e) }
+        } else {
+            b.other.get(id, k, receiver)
+        }
+    }
+
+    fn context(b: Base, script: Script) → ProxyKeys::Context<State> {
+        let ops := b.other with { get = get(b, script), allocate = allocate };
+        let vm := Calls::mk(ops, λ i => i == 2, λ id _ => call(script, id));
+        ProxyKeys::Context::mk(vm, 0, b.digits, b.policy, extensibility(script), target(script))
+    }
+
+    fn link → ProxyLink { ProxyLink::mk(0, 1) }
+
+    fn status(s: State) → ProxyStatus { if s.revoked { Revoked } else { Live(link) } }
+
+    inductive Outcome {
+        Sent(keys: List<PropertyKey>),
+        Raised(reason: Value),
+    }
+
+    generate decidable_eq(Outcome);
+
+    struct Observation {
+        result: Outcome,
+        events: List<Event>,
+        open: Bool,
+        present: Bool,
+        fixed: Bool,
+        revoked: Bool,
+    }
+
+    generate decidable_eq(Observation);
+
+    fn report(out: Result<List<PropertyKey>, Value> × State) → Observation {
+        let (answer, s) := out;
+        let result := match answer {
+            Ok(xs) => Sent(xs),
+            Err(e) => Raised(e),
+        };
+        Observation::mk(result, s.events, s.open, s.present, s.fixed, s.revoked)
+    }
+
+    fn observe(b: Base, script: Script, s: State) → Observation {
+        report(ProxyKeys::own(context(b, script), status(s)).run(s))
+    }
+}

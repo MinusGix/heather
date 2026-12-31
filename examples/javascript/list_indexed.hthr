@@ -1,0 +1,52 @@
+// Replace the Number and string conversions inside a bounded loop
+// with exact decimal keys. The guard suffices for all visited counters,
+// even if the left and right actions disagree outside the interval.
+import self::list_trace;
+
+namespace Eval {
+    theorem interval<S, A>(f, g: ℕ → Eval<S, A>, bound: ℕ, agree: ∀ i: ℕ, i < bound → f(i) = g(i), n: ℕ):
+        ∀ i: ℕ, ∀ s: S, n + i <= bound → tabulate(f, n, i).run(s) = tabulate(g, n, i).run(s)
+    {
+        match n {
+            Zero => λ _ _ _ => Refl(),
+            Succ(m) with (ih) => λ i s h => {
+                let rest := λ (step: ℕ → Eval<S, A>, x: A) =>
+                    tabulate(step, m, Succ(i)).map(λ xs => [x, ..xs]);
+                have first: f(i).run(s) = g(i).run(s) := by rw(agree(i, by omega));
+                apply bind_eq(f(i), g(i), rest(f), rest(g), s, first);
+                λ x t => map_eq(tabulate(f, m, Succ(i)), tabulate(g, m, Succ(i)),
+                    λ xs => [x, ..xs], t, ih(Succ(i), t, by omega))
+            },
+        }
+    }
+}
+
+namespace ArrayLike {
+    fn indexed<S, A>(ops: PropertyOps<S>, obj: ℕ, check: Value → Option<A>, length: JSSize, i: ℕ) → Eval<S, A> {
+        let key := StringKey(DecimalKey::text(JSSize::restrict(i, length)));
+        ops.get_object(obj, key).bind(verify(ops, check))
+    }
+
+    theorem in_range<S, A>(
+        vm: Calls<S>, symbol: ℕ, d: DecimalFormat, obj: ℕ, check: Value → Option<A>, len: JSSize, i: ℕ,
+        lt: i < len.value,
+    ): item(vm, symbol, d, obj, check, i) = indexed(vm.ops, obj, check, len, i) {
+        have eq := one(vm, symbol, d, obj, check, JSSize::restrict(i, len));
+        have bound: JSSize::restrict(i, len).value = i := min_eq_l(i, len.value, le_of_lt(lt));
+        rw(bound) in eq;
+        eq
+    }
+
+    theorem direct<S, A>(
+        vm: Calls<S>, symbol: ℕ, d: DecimalFormat, policy: NumericText::Policy, obj: ℕ, check: Value → Option<A>,
+        len: JSSize, s, t: S,
+        hit: vm.ops.get_object(obj, JSArray::length).run(s) = (Ok(Number(len.number())), t),
+    ): collect(vm, symbol, d, policy, Object(obj), check).run(s)
+        = Eval::tabulate(indexed(vm.ops, obj, check, len), len.value, 0).run(t)
+    {
+        have got := length_read(vm, symbol, policy, obj, len, s, t, hit);
+        rw(measured(vm, symbol, d, policy, obj, check, len, s, t, got));
+        Eval::interval(item(vm, symbol, d, obj, check), indexed(vm.ops, obj, check, len),
+            len.value, in_range(vm, symbol, d, obj, check, len), len.value, 0, t, by omega)
+    }
+}

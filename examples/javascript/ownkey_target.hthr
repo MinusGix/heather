@@ -1,0 +1,125 @@
+// The inner proxy forwards to a two-property target. The outer
+// proxy's trap returns a second proxy with a sequence of getter
+// replies. The fixture can change the target or throw at any hook.
+import self::proxy_priority;
+import self::list_indexed;
+import self::key_words;
+
+namespace OwnKeyProbe {
+    inductive Mode {
+        Present,
+        Absent,
+        NullTrap,
+        NonCallable,
+        PrimitiveResult,
+        Dead,
+    }
+
+    inductive Stage {
+        TrapGetter,
+        InvokeTrap,
+        Measure,
+        Element(i: ℕ),
+        Extensible,
+        Enumerate,
+        Descriptor(k: PropertyKey),
+    }
+
+    generate decidable_eq(Stage);
+
+    inductive Change {
+        Keep,
+        DropName,
+        LockName,
+        Close,
+        Revoke,
+        Interrupt,
+    }
+
+    inductive Event {
+        Got(id: ℕ, k: PropertyKey, receiver: Value),
+        Called(id: ℕ, receiver: Value, args: List<Value>),
+        Asked(id: ℕ),
+        Listed(id: ℕ),
+        Looked(id: ℕ, k: PropertyKey),
+        Issued(kind: Allocation),
+    }
+
+    generate decidable_eq(Event);
+
+    struct Script {
+        mode: Mode,
+        at: Stage,
+        edit: Change,
+        length: JSSize,
+        fixed_symbol: Bool,
+    }
+
+    struct State {
+        open: Bool,
+        present: Bool,
+        fixed: Bool,
+        revoked: Bool,
+        events: List<Event>,
+        pending: List<Value>,
+        next: ℕ,
+    }
+
+    fn start(mode: Mode, extensible, locked: Bool, tape: List<Value>) → State {
+        let dead := match mode {
+            Dead => true,
+            _ => false,
+        };
+        State::mk(extensible, true, locked, dead, [], tape, 0)
+    }
+
+    // Object identities are target 0, handler 1, trap 2, result 3,
+    // thrown sentinel 4, non-callable 5, invalid element 6 and error 7.
+    // The operation stops on the first error allocation.
+    fn record(s: State, e: Event) → State { s with { events = [e, ..s.events] } }
+
+    fn change(action: Change, s: State) → Result<Unit, Value> × State {
+        match action {
+            Keep => (Ok(()), s),
+            DropName => (Ok(()), s with { present = s.present && s.fixed }),
+            LockName => (Ok(()), s with { fixed = true }),
+            Close => (Ok(()), s with { open = false }),
+            Revoke => (Ok(()), s with { revoked = true }),
+            Interrupt => (Err(Object(4)), s),
+        }
+    }
+
+    fn visit(script: Script, at: Stage, e: Event) → Eval<State, Unit> {
+        Eval::mk(λ s => change(if script.at == at { script.edit } else { Keep }, record(s, e)))
+    }
+
+    fn allocate(kind: Allocation, s: State) → ℕ × State {
+        (7, record(s, Issued(kind)))
+    }
+
+    fn extensibility(script: Script) → Extensibility<State> {
+        Extensibility::mk(λ id => {
+            <- visit(script, Extensible, Asked(id));
+            Eval::mk(λ s => (Ok(s.open), s))
+        })
+    }
+
+    fn keys(script: Script, id: ℕ) → Eval<State, List<PropertyKey>> {
+        <- visit(script, Enumerate, Listed(id));
+        Eval::mk(λ s => (Ok(if s.present { [KeyProof::word, KeyProof::s0] } else { [KeyProof::s0] }), s))
+    }
+
+    fn desc(script: Script, k: PropertyKey, s: State) → Option<OwnProperty> {
+        if k == KeyProof::word {
+            return if s.present { Some(DataProperty(Undefined, true, true, ! s.fixed)) } else { None };
+        }
+        if k == KeyProof::s0 { Some(AccessorProperty(None, None, false, ! script.fixed_symbol)) } else { None }
+    }
+
+    fn lookup(script: Script, id: ℕ, k: PropertyKey) → Eval<State, Option<OwnProperty>> {
+        <- visit(script, Descriptor(k), Looked(id, k));
+        Eval::mk(λ s => (Ok(desc(script, k, s)), s))
+    }
+
+    fn target(script: Script) → OwnMethods<State> { OwnMethods::mk(keys(script), lookup(script)) }
+}
