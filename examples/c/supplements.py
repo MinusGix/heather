@@ -73,7 +73,7 @@ def flag_result(f):
 
 
 class Supplements:
-    def __init__(self, frames, flags, aggregates, show=False, updates=()):
+    def __init__(self, frames, flags, aggregates, show=False, updates=(), timers=(), scalars=()):
         self.show = show
         self.reports = set()
         self.frames = {}
@@ -86,6 +86,10 @@ class Supplements:
             self.read_buffer(path)
         for path in updates:
             self.read_updates(path)
+        for path in timers:
+            self.read_timers(path)
+        for path in scalars:
+            self.read_scalars(path)
 
     def read_frames(self, path):
         data = path.read_bytes()
@@ -190,6 +194,53 @@ class Supplements:
                 src = unit["proof_inputs"]["definition"]
                 body["definition"] = definition(expanded, src["span"], src["sha256"])
             self.bodies[key] = unit, machine["start"], body
+
+    def read_timers(self, path):
+        from due import checked
+
+        report = json.loads(path.read_bytes())
+        entries = checked(path.parent, report)
+        for unit in report["builds"]:
+            obj = Path(unit["object"]).resolve()
+            key = obj, unit["name"]
+            require(key not in self.bodies, f"two timer proofs for {key}")
+            machine = unit["machine"]
+            code = prefix(obj, machine["offset"], "".join(machine["instructions"]))
+            x, link, y = unit["measurement"]["values"][2::7]
+            body = dict(status="timer delay", entries=entries, theorem=unit["theorem"], code=code,
+                        operation="Returns zero when time reaches timeout, otherwise timeout minus time",
+                        member=f"timeout at +{x}, loop pointer at +{link}, time at loop +{y}")
+            if self.show:
+                selected = unit["source_fields"]
+                body["definition"] = definition(Path(unit["expansion"]).read_bytes(),
+                                                selected["spans"]["body"], selected["sha256"]["body"])
+            self.bodies[key] = unit, machine["start"], body
+
+    def read_scalars(self, path):
+        from scalar import checked
+
+        report = json.loads(path.read_bytes())
+        entries = checked(path.parent, report)
+        for unit in report["units"]:
+            obj = Path(unit["object"]).resolve()
+            data = Path(unit["expansion"]).read_bytes()
+            for f in unit["functions"]:
+                key = obj, f["id"]
+                require(key not in self.bodies and "witnesses" not in f, f"need one total scalar result for {key}")
+                machine = f["machine"]
+                code = bytes.fromhex("".join(machine["lines"])).hex(" ")
+                if key in self.frames:
+                    _, row, text, _, _ = self.frames[key]
+                    require(text == code and not row["reads"] and not row["writes"]
+                            and row["offset"] == machine["start"], f"different scalar frame for {key}")
+                policy = "signed overflow wraps" if unit["mode"] == "wrap" else "no signed overflow"
+                body = dict(status="scalar expression", entries=entries,
+                            theorem="C::Object::Scalar::" + f["theorem"], code=code,
+                            operation=f"Returns the C expression for every 32-bit input ({policy})")
+                if self.show:
+                    body["definition"] = "\n".join(definition(data, span, f["sha256"][k])
+                                                   for k, span in f["spans"].items())
+                self.bodies[key] = unit, machine["start"], body
 
     def attach(self, unit, fn, cell):
         """Consume each claim once. Never upgrade a frame to a result theorem."""

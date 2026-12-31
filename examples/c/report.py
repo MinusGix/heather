@@ -108,7 +108,8 @@ def write(out, title, cases):
     out.mkdir(parents=True)
     headings = ["target", "source", "function", "comparison"]
     keys = ["status", "range", "basis", "code", "theorem"]
-    if any("frame" in c[side] for c in cases for side in ("gcc", "clang")):
+    if any("theorem" in c[side] and "operation" in c[side] or "frame" in c[side]
+           for c in cases for side in ("gcc", "clang")):
         keys += ["operation", "frame", "frame_code", "frame_file", "frame_theorem"]
     with (out / "functions.csv").open("w", newline="") as fp:
         writer = csv.writer(fp, lineterminator="\n")
@@ -140,12 +141,14 @@ def main():
     cli.add_argument("--flags", type=Path, action="append", default=[], help="flags.py receipt for these frames")
     cli.add_argument("--aggregate", type=Path, action="append", default=[], help="aggregate.py receipt")
     cli.add_argument("--updates", type=Path, action="append", default=[], help="updates.py receipt for these frames")
+    cli.add_argument("--due", type=Path, action="append", default=[], help="due.py receipt for these objects")
+    cli.add_argument("--scalars", type=Path, action="append", default=[], help="scalar.py receipt for total functions")
     cli.add_argument("--show-code", action="store_true",
                      help="include checked C definitions and objdump readings in the offline page")
     cli.add_argument("--out", type=Path, required=True, help="new directory for functions.csv and index.html")
     opt = cli.parse_args()
     try:
-        extra = Supplements(opt.frames, opt.flags, opt.aggregate, opt.show_code, opt.updates)
+        extra = Supplements(opt.frames, opt.flags, opt.aggregate, opt.show_code, opt.updates, opt.due, opt.scalars)
         cases = [row for pair in opt.pair for row in rows(opt.source_root.resolve(), *pair, extra)]
         extra.complete()
         if not cases or len({(c["target"], c["source"], c["function"]) for c in cases}) != len(cases):

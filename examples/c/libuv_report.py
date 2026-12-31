@@ -34,6 +34,11 @@ def updates(root, platform, source, out, sysroot=(), controls=()):
     run("updates.py", *inventories, "--out", dest / "updates", *controls)
     flags = ["--windows", *sysroot] if platform == "windows" else []
     run("update_clients.py", source, dest / "updates", "--out", dest / "timers", "--prove", *flags, *controls)
+    run("due.py", "--gcc", inventories[0], "--clang", inventories[1], "--edit", "--clients", *sysroot,
+        "--out", dest / "due", *controls)
+    if platform == "linux":
+        run("scalar.py", "--inventory", inventories[0], "--inventory", inventories[1], "--out", dest / "scalar")
+        run("scalar_clients.py", dest / "scalar", "--libuv", source, "--out", dest / "integer_calls")
 
 
 def report(roots, source, out, dest, show):
@@ -42,7 +47,9 @@ def report(roots, source, out, dest, show):
         d = out / platform
         options += ["--pair", *(root / cc / "extended/inventory.json" for cc in ("gcc", "clang"))]
         options += ["--frames", d / "frames/frames.json", "--aggregate", d / "buffer/receipt.json"]
-        options += ["--updates", d / "updates/receipt.json"]
+        options += ["--updates", d / "updates/receipt.json", "--due", d / "due/due.json"]
+        if platform == "linux":
+            options += ["--scalars", d / "scalar/receipt.json"]
         for cc in ("gcc", "clang"):
             options += ["--flags", d / cc / "receipt.json"]
     if show:
