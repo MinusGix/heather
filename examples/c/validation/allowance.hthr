@@ -1,0 +1,64 @@
+// A replacement may use any subregion of the frame promised by the caller.
+// Match the red zone and the Windows home space separately. Bytes on the
+// other side of the return address cannot pay for a deeper stack.
+export import examples::c::spill::memory;
+import x86::Thread::View::{ View };
+import std::core::bool;
+
+namespace C::Object::Spill {
+    namespace Area(d: Area) {
+        fn admits(e: Area) → Bool { ble(e.below, d.below) && ble(e.above, d.above) }
+
+        theorem include({ e: Area }, ok: d.admits(e) = true, v: View, x: Linear, used: e.Has(v, x)): d.Has(v, x) {
+            have ⟨a, b⟩ := Bool::and_true_iff.mp(ok);
+            have below := le_of_leb(a);
+            have above := le_of_leb(b);
+            match used {
+                Inl(lo) => Inl(⟨by omega, lo.right⟩),
+                Inr(hi) => Inr(⟨hi.left, by omega⟩),
+            }
+        }
+
+        theorem preserve(
+            { e: Area },
+            ok: d.admits(e) = true,
+            v: View, m: Bytewise,
+            frame: e.Keeps(v, m),
+        ): d.Keeps(v, m) {
+            λ x away => frame(x, λ used => away(d.include(ok, v, x, used)))
+        }
+    }
+
+    namespace Lent(
+        { d: Area }, { own: Rights }, { v: View }, { p: Linear }, { q: Query }, g: Lent(d, own, v, p, q)
+    ) {
+        theorem narrow({ e: Area }, ok: d.admits(e) = true): Lent(e, own, v, p, q) {
+            Lent::mk(g.input, λ x used => g.writable(x, d.include(ok, v, x, used)),
+                λ x hit used => g.apart(x, hit, d.include(ok, v, x, used)))
+        }
+    }
+
+    fn none → Area { Area::mk(0, 0) }
+
+    theorem nothing(v: View, x: Linear, used: none.Has(v, x)): Empty {
+        match used {
+            Inl(lo) => {
+                have lower: 128 <= 0 + coord(v, x) := lo.left;
+                have upper := lo.right;
+                by omega
+            },
+            Inr(hi) => {
+                have lower := hi.left;
+                have upper: coord(v, x) < 136 + 0 := hi.right;
+                by omega
+            },
+        }
+    }
+
+    theorem no_stack(
+        { own: Rights }, { v: View }, { p: Linear }, { q: Query },
+        input: Prefix(own, v, p, q),
+    ): Lent(none, own, v, p, q) {
+        Lent::mk(input, λ x used => false_elim(nothing(v, x, used)), λ x _ used => nothing(v, x, used))
+    }
+}

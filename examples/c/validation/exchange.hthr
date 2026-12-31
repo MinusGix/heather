@@ -1,0 +1,107 @@
+// The caller keeps the first build's definition, calling convention and
+// frame budget. Supply the code, file and load position of a second build.
+// This statement compares queries and observable returns, not unused bytes
+// of a compiler's frame or the values it left in volatile registers.
+export import self::allowance;
+export import self::certificate;
+export import examples::c::spill::certificate;
+import examples::c::edits::result;
+import std::core::result;
+import std::data::list::list;
+import std::data::list::window;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Shows;
+
+namespace C::Object::Exchange {
+    struct Request {
+        src: Contract::Input,
+        target: Target,
+        budget: Spill::Area,
+    }
+
+    struct Provider {
+        file: List<Byte>,
+        offset: ℕ,
+        bytes: List<Byte>,
+    }
+
+    fn Provider::Loaded(p: Provider, own: Rights, base: Linear) → Sort {
+        own.Holds(base, p.file.drop(p.offset).take(p.bytes.len()))
+    }
+
+    fn Preserved(v, w: View) → Sort {
+        w.gpr = v.gpr with { rax = w.gpr.rax, rsp = w.gpr.rsp, rcx = w.gpr.rcx, rdx = w.gpr.rdx, r9 = w.gpr.r9 }
+    }
+
+    struct Agrees(req: Request, v: View, q: Query, w: View) {
+        back: HasReturned(v, w),
+        frame: req.budget.Keeps(v, w.mem),
+        vectors: w.vec = v.vec,
+        registers: Preserved(v, w),
+        first: First::At(q.n, First::Match(q.xs, q.c), w.gpr.rax),
+        parsed: Edit::Says(req.src, q.xs, q.n, q.c, Ok(w.gpr.rax)),
+        answer: q.Answer(w.gpr.rax),
+    }
+
+    // Same C arguments, possibly different registers, addresses and ABIs.
+    theorem same_value(
+        { left, right: Request }, { q: Query }, { a, b, x, y: View },
+        l: Agrees(left, a, q, x),
+        r: Agrees(right, b, q, y),
+    ): x.gpr.rax = y.gpr.rax {
+        Query::same(q, i := x.gpr.rax, j := y.gpr.rax, l.answer, r.answer)
+    }
+
+    fn Request::Ready(req: Request, own: Rights, v: View, xs: List<Byte>) → Sort {
+        Spill::Lent(req.budget, own, v, req.target.pointer(v), req.target.query(v, xs))
+    }
+
+    struct Meets(req: Request, p: Provider) {
+        source: Edit::Source(true, req.src),
+        symbol: ∃ loc: Location(req.target, p.file, req.src.name, p.bytes), loc.offset() = p.offset,
+        follows: (own: Rights) → (v: View) → (xs: List<Byte>) → Rights::Sound(own)
+            → p.Loaded(own, v.rip)
+            → req.Ready(own, v, xs)
+            → Eventually(own, Agrees(req, v, req.target.query(v, xs)), v),
+    }
+
+    // A source proof is sufficient on the caller's side. It need never
+    // have had an object file in this build.
+    theorem supply(
+        old: Request, { fresh: Request }, { b: Provider },
+        source: Edit::Source(true, old.src),
+        right: Meets(fresh, b),
+        abi: old.target = fresh.target,
+        name: old.src.name = fresh.src.name,
+        fits: old.budget.admits(fresh.budget) = true,
+    ): Meets(old, b) {
+        apply Meets::mk;
+        ?source := source;
+        ?symbol := { rw(abi, name); right.symbol };
+        ?follows := λ own v xs sound loaded ready => {
+            let q := old.target.query(v, xs);
+            have args: fresh.Ready(own, v, xs) := {
+                have narrow := ready.narrow(fits);
+                rw(abi) in narrow;
+                narrow
+            };
+            have ran := right.follows(own, v, xs, sound, loaded, args);
+            rw(-abi) in ran;
+            Eventually::weaken(own := own, P := Agrees(fresh, v, q), Q := Agrees(old, v, q), v := v, ran,
+                λ w r => Agrees::mk(r.back, old.budget.preserve(fits, v, w.mem, r.frame),
+                    r.vectors, r.registers, r.first, source(q.xs, q.n, q.c, Ok(w.gpr.rax), r.answer), r.answer))
+        };
+    }
+
+    theorem replace(
+        { old, fresh: Request }, { a, b: Provider },
+        left: Meets(old, a),
+        right: Meets(fresh, b),
+        abi: old.target = fresh.target,
+        name: old.src.name = fresh.src.name,
+        fits: old.budget.admits(fresh.budget) = true,
+    ): Meets(old, b) {
+        supply(old, left.source, right, abi, name, fits)
+    }
+}

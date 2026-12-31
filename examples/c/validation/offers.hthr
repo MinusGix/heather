@@ -1,0 +1,75 @@
+// Derive the same service for an untouched stack and a private frame.
+// Keep each stronger compiler-specific result available to its clients.
+export import self::exchange;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Exchange {
+    theorem registers(t: Target, v, w: View, h: Walk::Kept(t, v, w)): Preserved(v, w) {
+        match t {
+            sysv => {
+                have e: w.gpr = v.gpr with { rax = w.gpr.rax, rsp = w.gpr.rsp, rcx = w.gpr.rcx, rdx = w.gpr.rdx } := h;
+                rw(Preserved, e);
+                Refl()
+            },
+            windows => {
+                have e: w.gpr = v.gpr with { rax = w.gpr.rax, rsp = w.gpr.rsp, r9 = w.gpr.r9, rdx = w.gpr.rdx } := h;
+                rw(Preserved, e);
+                Refl()
+            },
+        }
+    }
+}
+
+namespace C::Object::Walk::Checked(
+    { src: Contract::Input }, { file: List<Byte> }, { l: Loop }, cert: Checked(src, file, l)
+) {
+    fn contract → Exchange::Request { Exchange::Request::mk(src, l.t, Spill::none) }
+
+    fn provider → Exchange::Provider {
+        Exchange::Provider::mk(file, cert.object.offset(), l.code.bytes())
+    }
+
+    theorem offer: Exchange::Meets(cert.contract(), cert.provider()) {
+        apply Exchange::Meets::mk;
+        ?source := cert.source;
+        ?symbol := ⟨cert.object, Refl()⟩;
+        ?follows := λ own v xs sound loaded ready => {
+            let q := l.t.query(v, xs);
+            have ran := cert.follows(v, xs, sound, loaded, ready.input);
+            Eventually::weaken(own := own, P := Agrees(src, l.t, v, q),
+                Q := Exchange::Agrees(cert.contract(), v, q), v := v, ran, λ w hit => {
+                    have frame: Spill::none.Keeps(v, w.mem) := { rw(hit.returned.memory); Spill::none.initial(v) };
+                    Exchange::Agrees::mk(hit.returned.back, frame, hit.returned.vectors,
+                        Exchange::registers(l.t, v, w, hit.returned.registers),
+                        hit.first, hit.parsed, hit.returned.answer)
+                })
+        };
+    }
+}
+
+namespace C::Object::Spill::Checked(
+    { src: Contract::Input }, { file: List<Byte> }, { l: Loop }, cert: Checked(src, file, l)
+) {
+    fn contract → Exchange::Request { Exchange::Request::mk(src, l.t, l.area) }
+
+    fn provider → Exchange::Provider {
+        Exchange::Provider::mk(file, cert.object.offset(), l.code.bytes())
+    }
+
+    theorem offer: Exchange::Meets(cert.contract(), cert.provider()) {
+        apply Exchange::Meets::mk;
+        ?source := cert.source;
+        ?symbol := ⟨cert.object, Refl()⟩;
+        ?follows := λ own v xs sound loaded ready => {
+            let q := l.t.query(v, xs);
+            have ran := cert.follows(v, xs, sound, loaded, ready);
+            Eventually::weaken(own := own, P := Agrees(src, l.area, v, q),
+                Q := Exchange::Agrees(cert.contract(), v, q), v := v, ran, λ w hit => {
+                    have kept: Exchange::Preserved(v, w) := { rw(Exchange::Preserved, hit.returned.registers); Refl() };
+                    Exchange::Agrees::mk(hit.returned.back, hit.returned.frame, hit.returned.vectors,
+                        kept, hit.first, hit.parsed, hit.returned.answer)
+                })
+        };
+    }
+}
