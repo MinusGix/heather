@@ -95,11 +95,27 @@ def drivers(args):
                 yield family, abi, extra, flags
 
 
+def proofs(records, bodies, shapes):
+    """Keep at most two drivers' worth of objects in each checker invocation."""
+    labels = list(bodies)
+    size = 2 * len(OPTIONS)
+    for start in range(0, len(labels), size):
+        group = labels[start:start + size]
+        name = "builds.hthr" if start == 0 else f"builds_{start // size + 1}.hthr"
+        for label in group:
+            records[label]["proof"] = name
+        used = {f["shape"] for label in group for f in records[label]["functions"].values() if "shape" in f}
+        decls = ["namespace " + shape + " {\n" + terms + "\n}"
+                 for shape, terms in shapes.values() if shape in used]
+        yield name, "\n\n".join([
+            paths.IMPORTS, "namespace C::Object::Walk::Builds {", *decls, *(bodies[k] for k in group), "}\n"])
+
+
 def collect(out, builds):
     unit = out / "neighbors.c"
     edits.neighbor_unit(unit)
     source_hash = sha256(unit.read_bytes())
-    records, bodies, shapes = {}, [], {}
+    records, bodies, shapes = {}, {}, {}
     for j, build in enumerate(builds):
         family, abi, cc, _ = build
         # read.translation_unit uses the CLANG selected for this process.
@@ -116,11 +132,10 @@ def collect(out, builds):
             count = sum("shape" in f for f in record["functions"].values())
             print(" ", opt, count, "candidates", flush=True)
             if body is not None:
-                bodies.append(body)
+                bodies[label] = body
     require(shapes, "no proof candidates")
-    decls = ["namespace " + name + " {\n" + terms + "\n}" for name, terms in shapes.values()]
-    text = "\n\n".join([paths.IMPORTS, "namespace C::Object::Walk::Builds {", *decls, *bodies, "}\n"])
-    return text, dict(source_sha256=source_hash, distinct_paths=len(shapes), builds=records)
+    files = dict(proofs(records, bodies, shapes))
+    return files, dict(source_sha256=source_hash, distinct_paths=len(shapes), builds=records)
 
 
 def controls(root, out):
@@ -161,18 +176,25 @@ def controls(root, out):
 def run(args):
     out = args.out.resolve()
     out.mkdir(parents=True)
-    text, report = collect(out, list(drivers(args)))
-    src, wire, saved = out / "builds.hthr", out / "builds.k1", out / "results.json"
-    src.write_text(text)
-    heather("fmt", "--write", "--quiet", src, seconds=600)
-    report.update(status="unchecked", proof_sha256=sha256(src.read_bytes()))
+    files, report = collect(out, list(drivers(args)))
+    saved = out / "results.json"
+    report.update(status="unchecked", proofs={})
+    for name, text in files.items():
+        src = out / name
+        src.write_text(text)
+        heather("fmt", "--write", "--quiet", src, seconds=600)
+        report["proofs"][name] = dict(proof_sha256=sha256(src.read_bytes()))
     edits.write(saved, report)
-    checked = check(src, wire=wire, seconds=2400, arena_fuel=3_000_000_000)
+    for name, result in report["proofs"].items():
+        src = out / name
+        wire = src.with_suffix(".k1")
+        checked = check(src, wire=wire, seconds=2400, arena_fuel=3_000_000_000)
+        result.update(checked=checked, wire_sha256=sha256(wire.read_bytes()))
     cases = [f for r in report["builds"].values() for f in r["functions"].values()]
     if args.controls:
         controls(out / "controls", out)
     count = sum("shape" in f for f in cases)
-    report.update(status="checked", checked=checked, wire_sha256=sha256(wire.read_bytes()),
+    report.update(status="checked",
                   summary=dict(function_builds=len(cases), validated=count, no_verdict=len(cases) - count),
                   controls=args.controls)
     edits.write(saved, report)
