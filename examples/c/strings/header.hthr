@@ -64,7 +64,7 @@ namespace C::Source::Strings {
 
     fn small(s: Text) → Option<u64> {
         match integer(s) {
-            Some(Raw::number(32, true, n)) => Some(BitVec::of_nat(n)),
+            Some(Raw::number(w, true, n)) => if w == 32 { Some(BitVec::of_nat(n)) } else { None },
             _ => None,
         }
     }

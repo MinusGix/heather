@@ -1,0 +1,76 @@
+// Comparing two builds. The only target-dependent answer is the
+// negative enumerator, selected on truncation or an oversized count.
+export import self::result;
+import std::core::option;
+import std::core::result;
+import std::tactic::ground;
+
+namespace C::Store::StringCopy {
+    fn Stop::error(why: Stop) → Bool {
+        match why {
+            empty => false,
+            truncated => true,
+            at_zero(i) => i.sign_bit(),
+        }
+    }
+
+    theorem Stop::same(why: Stop, left, right: u64):
+        why.value(left) = why.value(right) ↔ left = right ∨ why.error() = false
+    {
+        have yes: (n: u64) → n = n ↔ left = right ∨ false = false :=
+            λ n => ⟨λ _ => Inr(Refl()), λ _ => Refl()⟩;
+        have no: left = right ↔ left = right ∨ true = false :=
+            ⟨λ eq => Inl(eq), λ h => by ground(h)⟩;
+        match why {
+            empty => yes(0),
+            truncated => no,
+            at_zero(i) => {
+                rw(Stop::value, wide_sign(i), Stop::error);
+                match i.sign_bit() {
+                    true => no,
+                    false => yes(i),
+                }
+            },
+        }
+    }
+
+    namespace Call(c: Call) {
+        fn Together(x, y: Source::Strings::Input, left, right: u64) → Sort {
+            (∃ reason: Stop, ∃ after: Cells, Trace(c, reason, after)
+                ∧ c.From(x, Ok((reason.value(left), after)))
+                ∧ c.From(y, Ok((reason.value(right), after)))
+                ∧ (reason.value(left) = reason.value(right) ↔ left = right ∨ reason.error() = false))
+                ∨ ∃ e: Fault, c.From(x, Err(e)) ∧ c.From(y, Err(e))
+        }
+
+        theorem together(
+            x, y: Source::Strings::Input, left, right: u64,
+            a: x.read() = Some(Source::Strings::program(left)),
+            b: y.read() = Some(Source::Strings::program(right)),
+        ): c.Together(x, y, left, right) {
+            match c.compare(x, y, left, right, a, b) {
+                Inl(ok) => {
+                    have ⟨why, after, trace, first, second⟩ := ok;
+                    Inl(⟨why, after, trace, first, second, why.same(left, right)⟩)
+                },
+                Inr(no) => Inr(no),
+            }
+        }
+
+        theorem post(
+            x: Source::Strings::Input, err: u64,
+            parsed: x.read() = Some(Source::Strings::program(err)),
+            d, s: Address,
+            dst: c.dst = Some(d), src: c.src = Some(s),
+            word: u64, after: Cells,
+            source: c.From(x, Ok((word, after))),
+        ): ∃ why: Stop, word = why.value(err) ∧ ResultOf(c, d, s, why, after) {
+            have ⟨why, mem, trace, out⟩ := c.returns(x, err, parsed, word, after).mp(source);
+            have result := trace.result(d, s, dst, src);
+            have eq: (word, after) = (why.value(err), mem) := by ground(out);
+            have cells: after = mem := cong_fn(λ (p: u64 × Cells) => p.snd, eq);
+            rw(cells);
+            ⟨why, cong_fn(λ (p: u64 × Cells) => p.fst, eq), result⟩
+        }
+    }
+}
