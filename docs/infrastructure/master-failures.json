@@ -172,5 +172,11 @@
     "date": "2026-12-31T06:48:52Z",
     "failed": 1,
     "summary": "One supplemental check on clean master failed. After checking lib/std/world/multi_disk.hthr with --root lib and --wire-out, the default reference replay ran out of fuel on 14 declarations, leaving 43 dependents. Eight are in std::text::utf8, two in std::world::error, one in std::world::write, and three in multi_disk (copy_two_open_files_conserves, open_step_ok and demo_spec). The last three replay on 12c172bc8. The isolated library test uses the arena kernel and passes on that commit."
+  },
+  {
+    "commit": "9ced6fcdb429040c8194d68d66f61900b469055c",
+    "date": "2026-12-31T07:00:43Z",
+    "failed": 1,
+    "summary": "One lint suite failed on clean master with scripts/test --lints and Rust 1.100.1. Four distinct warnings were denied, a collapsible match in crates/k1-arena/src/calls.rs (fixed on this branch in e675fb835) and three manual is_multiple_of checks at lines 512, 525 and 551 of crates/k1-cli/src/inspect/elf.rs."
   }
 ]

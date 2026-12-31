@@ -509,7 +509,7 @@ pub fn validate_elf64_deep(bytes: &[u8]) -> (u64, u64) {
                 if err != 0 { return (0, err); }
             }
             SHT_GROUP => {
-                if sh_entsize != 4 || sh_size < 4 || sh_size % 4 != 0 || !range_fits(sh_offset, sh_size, n) {
+                if sh_entsize != 4 || sh_size < 4 || !sh_size.is_multiple_of(4) || !range_fits(sh_offset, sh_size, n) {
                     return (0, 25);
                 }
                 let Some(loff) = shdr_off(sh_link) else { return (0, 25); };
@@ -522,7 +522,7 @@ pub fn validate_elf64_deep(bytes: &[u8]) -> (u64, u64) {
                 }
             }
             SHT_SYMTAB_SHNDX => {
-                if sh_entsize != 4 || sh_size % 4 != 0 || !range_fits(sh_offset, sh_size, n) { return (0, 23); }
+                if sh_entsize != 4 || !sh_size.is_multiple_of(4) || !range_fits(sh_offset, sh_size, n) { return (0, 23); }
                 let Some(loff) = shdr_off(sh_link) else { return (0, 23); };
                 let ltype = u32_le(bytes, loff + 4);
                 let lsize = u64_le(bytes, loff + 32);
@@ -548,7 +548,7 @@ pub fn validate_elf64_deep(bytes: &[u8]) -> (u64, u64) {
         let p_filesz = u64_le(bytes, off + 32);
         let p_align = u64_le(bytes, off + 48);
         if p_type == PT_DYNAMIC {
-            if p_filesz % 16 != 0 || !range_fits(p_offset, p_filesz, n) { return (0, 22); }
+            if !p_filesz.is_multiple_of(16) || !range_fits(p_offset, p_filesz, n) { return (0, 22); }
         } else if p_type == PT_NOTE {
             let err = check_note_segment(bytes, p_offset, p_filesz, p_align);
             if err != 0 { return (0, err); }
