@@ -1,0 +1,104 @@
+// The first full expression is complete before the return expression
+// starts. Parse both calls and pass the resulting C heap to the getter.
+export import examples::c::update::pair;
+export import examples::c::relay::source;
+export import self::tail;
+import examples::c::source::expressions;
+import std::core::option;
+import std::data::list::equal;
+
+namespace C::Roundtrip {
+    struct Plan {
+        form: Form,
+        call: ℕ,
+        jump: ℕ,
+        caller: Relay::Caller,
+        write: Source::Text,
+        read: Source::Text,
+        record: Source::Text,
+        field: Source::Text,
+        width: Source::Update::Width,
+        slot: Field::Selection(width.kind()),
+        src: Source::Update::Input,
+        q: Field::Input,
+        store: Code,
+    }
+
+    namespace Plan(p: Plan) {
+        fn setter → Source::Update::Definition {
+            Source::Update::Definition::mk(p.write, p.record, p.field, p.width, Source::Update::Right::argument)
+        }
+
+        fn getter → Field::Definition { p.setter().getter(p.read) }
+
+        fn binder → Parser<Source::Text, Source::Text> {
+            let id <- Source::name(Source::standard);
+            if id == p.write || id == p.read || id == p.record {
+                Parser::fail("name already used")
+            } else {
+                Parser::pure(id)
+            }
+        }
+
+        fn grammar → Parser<Source::Text, Source::Text> {
+            let id <- Source::symbol(p.getter().result).then(p.binder()).before(Source::symbol(b"("));
+            let obj <- Source::symbol(p.record).then(Source::symbol(b"*")).then(p.binder()).before(Source::symbol(b","));
+            let value <- p.width.spelling().then(p.binder()).before(Source::symbol(b")"));
+            let _ <- Source::symbol(b"{").then(Source::symbol(p.write)).then(Source::symbol(b"("));
+            let _ <- Source::symbol(obj).then(Source::symbol(b",")).then(Source::symbol(value));
+            let _ <- Source::symbol(b")").then(Source::symbol(b";")).then(Source::symbol(b"return"));
+            let _ <- Source::symbol(p.read).then(Source::symbol(b"(")).then(Source::symbol(obj));
+            let _ <- Source::symbol(b")").then(Source::symbol(b";")).then(Source::symbol(b"}"));
+            if p.write == p.read || obj == value {
+                Parser::fail("expected distinct names")
+            } else {
+                Parser::pure(id)
+            }
+        }
+
+        fn parsed → Sort { Source::whole_text(p.grammar(), p.caller.source) = Some(p.caller.name) }
+
+        fn Argument → Sort { BitVec(8 * p.width.bytes()) }
+
+        fn next(mem: Store::Pointers::Heap, a: Store::Address, arg: p.Argument()) → Store::Pointers::Heap {
+            p.setter().store(p.slot, mem, a, arg)
+        }
+
+        fn Returns(
+            space: Store::Space,
+            mem: Store::Pointers::Heap,
+            a: Store::Address,
+            arg: p.Argument(),
+            x: Field::Value,
+            after: Store::Pointers::Heap,
+        ) → Sort {
+            p.parsed() ∧ ∃ mid: Store::Pointers::Heap,
+                p.setter().Runs(p.src, p.slot, space, mem, a, arg, mid)
+                    ∧ p.q.Returns(p.getter(), p.slot, space, mid, a, x, after)
+        }
+
+        theorem only(
+            space: Store::Space, mem: Store::Pointers::Heap, a: Store::Address, arg: p.Argument(),
+            parsed: p.parsed(),
+            set: (mid: Store::Pointers::Heap) → (p.setter().Runs(p.src, p.slot, space, mem, a, arg, mid)
+                ↔ mid = p.next(mem, a, arg)),
+            get: (y: Field::Value) → (after: Store::Pointers::Heap) →
+                (p.q.Returns(p.getter(), p.slot, space, p.next(mem, a, arg), a, y, after)
+                    ↔ (y = Field::Value::unsigned(arg.to_nat()) ∧ after = p.next(mem, a, arg))),
+            x: Field::Value, after: Store::Pointers::Heap,
+        ):
+            p.Returns(space, mem, a, arg, x, after)
+                ↔ (x = Field::Value::unsigned(arg.to_nat()) ∧ after = p.next(mem, a, arg))
+        {
+            ⟨
+                λ h => {
+                    have ⟨_, mid, first, second⟩ := h;
+                    have eq := set(mid).mp(first);
+                    rw(eq) in second;
+                    get(x, after).mp(second)
+                },
+                λ outcome => ⟨parsed, p.next(mem, a, arg), set(_).mpr(Refl()), get(x, after).mpr(outcome)⟩,
+            ⟩
+        }
+    }
+}

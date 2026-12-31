@@ -1,0 +1,79 @@
+// Show that the store does not change the saved word or the
+// original return address. Only the field and this caller's own
+// temporary frame may differ from the initial machine memory.
+export import self::registers;
+import x86::Thread::View::{ View };
+import x86::Thread::Ranges;
+
+namespace C::Roundtrip {
+    struct Forward(p: Plan, own: Rights, v: View, h: Input(p, own, v), w, z: View) {
+        regs: Restored(p.form, v, z),
+        memory: z.mem = w.mem,
+        outside: (r: Range) → p.field_range(h.layout, h.a).Apart(r)
+            → frame(p.form, v).Apart(r)
+            → z.mem.Agree(v.mem, r),
+        vectors: z.vec = v.vec,
+    }
+
+    namespace Input({ p: Plan }, { own: Rights }, { v: View }, h: Input(p, own, v)) {
+        theorem preserves(
+            { x: View },
+            start: Relay::Reached(enter(p.form, p.call, v), x),
+            { w: View },
+            done: h.middle(x, w),
+            r: Range,
+            away: p.field_range(h.layout, h.a).Apart(r),
+        ): w.mem.Agree(enter(p.form, p.call, v).mem, r) {
+            let q := p.setter().access(p.slot);
+            have apart: q.block(p.form.abi(), x).Apart(r) := { rw(h.field(start)); away };
+            have kept := Bytewise::write_elsewhere(x.mem, q.size, q.block(p.form.abi(), x).start,
+                p.setter().value(h.arg), r, apart);
+            have same: w.mem.Agree(x.mem, r) := { rw(done.changed.memory); kept };
+            λ i at => same(i, at).trans(cong_fn(λ (m: Bytewise) => m(i), start.memory))
+        }
+
+        theorem forward(
+            { x: View },
+            start: Relay::Reached(enter(p.form, p.call, v), x),
+            { w: View },
+            done: h.middle(x, w),
+            { z: View }, { pc: Linear },
+            arrive: Relay::Reached(restored(p.form, w, pc), z),
+        ): Forward(p, own, v, h, w, z) {
+            let k := p.form;
+            have safe := h.preserves(start, done, Relay::slot(v.down()),
+                λ x hit saved => h.apart(x, hit, Frame::save(k, v, x, saved)));
+            have reload := Bytewise::same_word(_, _, 64, 8, v.down(), safe).trans(Frame::safe(k, v, p.call));
+            have r := First::resumed(k := k, a := p.call, v := v, x := x, start, w, done.changed.back);
+            have extra := First::extra(k := k, a := p.call, v := v, x := x, start, done.changed.extra);
+            have same: z.mem = w.mem := arrive.memory;
+            apply Forward::mk;
+            ?regs := registers(k, v, w, r, extra, reload, arrive);
+            ?memory := same;
+            ?outside := λ part no_field no_stack i hit =>
+                cong_fn(λ (m: Bytewise) => m(i), same)
+                .trans(h.preserves(start, done, part, no_field, i, hit))
+                .trans(Frame::outside(k, v, p.call, i, λ used => no_stack(i, used, hit)));
+            ?vectors := arrive.vectors.trans(done.changed.vectors).trans(start.vectors);
+        }
+    }
+
+    namespace Forward(
+        { p: Plan }, { own: Rights }, { v: View }, { h: Input(p, own, v) }, { w, z: View }, step: Forward(p, own, v, h, w, z)
+    ) {
+        theorem back: z.returnTo() = v.returnTo() {
+            have same := step.outside(v.top(), h.separate, Frame::apart(p.form, v));
+            cong_fn(λ i => z.mem.word(64, 8, i), step.regs.stack)
+                .trans(Bytewise::same_word(z.mem, v.mem, 64, 8, v.gpr.rsp, same))
+        }
+
+        theorem called: Called(own, z) {
+            ⟨{ rw(View::top, step.regs.stack); h.call.readable }, { rw(step.back); h.call.lands }, step.regs.up⟩
+        }
+
+        theorem finished(last: View, ret: HasReturned(z, last)): HasReturned(v, last) {
+            ⟨ret.rip.trans(step.back), { rw(-step.regs.stack); ret.rsp }, ret.saved.trans(step.regs.saved),
+                ret.kept.trans(step.regs.kept), ret.up⟩
+        }
+    }
+}

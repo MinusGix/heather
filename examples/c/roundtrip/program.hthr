@@ -1,0 +1,113 @@
+// The caller saves the pointer across a void call, restores it to
+// argument one, and tail-calls the getter. On Windows either RBX
+// or RSI can hold the pointer. Both need 32 bytes of home space.
+export import examples::c::relay::resume;
+import x86::State::Regs;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Thread::Asm;
+import x86::Thread::View::{ View };
+
+namespace C::Roundtrip {
+    inductive Form {
+        sysv,
+        shadow_b,
+        shadow_s,
+    }
+
+    namespace Form(k: Form) {
+        fn abi → Object::Target {
+            match k {
+                sysv => Object::Target::sysv,
+                _ => Object::Target::windows,
+            }
+        }
+
+        fn home → ℕ {
+            match k {
+                sysv => 0,
+                _ => 32,
+            }
+        }
+
+        fn site → ℕ {
+            match k {
+                sysv => 4,
+                _ => 8,
+            }
+        }
+
+        fn back → ℕ { k.site() + 5 }
+
+        fn tail → ℕ {
+            match k {
+                sysv => 13,
+                _ => 21,
+            }
+        }
+
+        fn length → ℕ { k.tail() + 5 }
+    }
+
+    fn push(op: ℕ, r: Gpr) → AsmLine {
+        asm([op], Instr::stack(StackInstr::push(Size16Up::b64, RegMemImm::reg(Reg::low(Size::b64, r)))))
+    }
+
+    fn pop(op: ℕ, r: Gpr) → AsmLine {
+        asm([op], Instr::stack(StackInstr::pop(Size16Up::b64, RegMem::reg(Reg::low(Size::b64, r)))))
+    }
+
+    fn mov(byte: ℕ, dst, src: Gpr) → AsmLine {
+        asm([0x48, 0x89, byte], Asm::mov(Size::b64, dst, src))
+    }
+
+    fn code(k: Form, a, b: ℕ) → Code {
+        let reserve := asm([0x48, 0x83, 0xec, 32], Relay::adjust_stack(AluOp::sub, 32));
+        let release := asm([0x48, 0x83, 0xc4, 32], Relay::adjust_stack(AluOp::add, 32));
+        match k {
+            sysv => [
+                push(0x53, Gpr::rbx), mov(0xfb, Gpr::rbx, Gpr::rdi), Relay::call(a),
+                mov(0xdf, Gpr::rdi, Gpr::rbx), pop(0x5b, Gpr::rbx), Relay::jump(b),
+            ],
+            shadow_b => [
+                push(0x53, Gpr::rbx), reserve, mov(0xcb, Gpr::rbx, Gpr::rcx), Relay::call(a),
+                mov(0xd9, Gpr::rcx, Gpr::rbx), release, pop(0x5b, Gpr::rbx), Relay::jump(b),
+            ],
+            shadow_s => [
+                push(0x56, Gpr::rsi), reserve, mov(0xce, Gpr::rsi, Gpr::rcx), Relay::call(a),
+                mov(0xf1, Gpr::rcx, Gpr::rsi), release, pop(0x5e, Gpr::rsi), Relay::jump(b),
+            ],
+        }
+    }
+
+    theorem at_call(
+        { own: Rights }, k: Form, a, b: ℕ, base: Linear,
+        p: Program(own, base, code(k, a, b)),
+        w: View,
+        here: w.rip = base + bv(k.site(), 64),
+    ): AsmLine::HereWith(own, w, Relay::call(a)) {
+        have right := Code::right_from(own.features, code(k, a, b), k.site(), p.right);
+        have placed := Code::placed_from(own, base, code(k, a, b), k.site(), p.placed);
+        match k {
+            sysv => AsmLine::HereWith::mk(right.fst, { rw(here); placed.fst }),
+            shadow_b => AsmLine::HereWith::mk(right.fst, { rw(here); placed.fst }),
+            shadow_s => AsmLine::HereWith::mk(right.fst, { rw(here); placed.fst }),
+        }
+    }
+
+    theorem at_jump(
+        { own: Rights }, k: Form, a, b: ℕ, base: Linear,
+        p: Program(own, base, code(k, a, b)),
+        w: View,
+        here: w.rip = base + bv(k.tail(), 64),
+    ): AsmLine::HereWith(own, w, Relay::jump(b)) {
+        have right := Code::right_from(own.features, code(k, a, b), k.tail(), p.right);
+        have placed := Code::placed_from(own, base, code(k, a, b), k.tail(), p.placed);
+        match k {
+            sysv => AsmLine::HereWith::mk(right.fst, { rw(here); placed.fst }),
+            shadow_b => AsmLine::HereWith::mk(right.fst, { rw(here); placed.fst }),
+            shadow_s => AsmLine::HereWith::mk(right.fst, { rw(here); placed.fst }),
+        }
+    }
+}

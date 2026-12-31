@@ -1,0 +1,75 @@
+// The nested call has its own return address. The prologue does
+// not touch the second argument in either calling convention.
+export import self::input;
+import examples::c::pointer::code;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::State::Regs;
+import std::data::bitvec::resize;
+
+namespace C::Roundtrip {
+    namespace First({ k: Form }, { a: ℕ }, { v, x: View }, start: Relay::Reached(enter(k, a, v), x)) {
+        theorem called(
+            { own: Rights }, b: ℕ,
+            p: Program(own, v.rip, code(k, a, b)),
+            room: Room(own, k, v), up: v.flags.df = false,
+        ): Called(own, x) {
+            have lands: resume(k, v).to_nat() < 2 ^ 47 := match k {
+                sysv => Program::lands(p, 9, ()),
+                shadow_b => Program::lands(p, 13, ()),
+                shadow_s => Program::lands(p, 13, ()),
+            };
+            have ready := View::calls(own := own, staged(k, v), resume(k, v), entry(k, a, v), room.nested, lands, up);
+            ⟨{ rw(View::top, start.rsp); ready.readable }, { rw(start.back); ready.lands }, start.up.trans(up)⟩
+        }
+
+        theorem resumed(w: View, ret: HasReturned(x, w)): Resumed(staged(k, v), resume(k, v), w) {
+            have done: HasReturned(enter(k, a, v), w) := ⟨ret.rip.trans(start.back),
+                { rw(-start.rsp); ret.rsp }, ret.saved.trans(start.saved), ret.kept.trans(start.kept), ret.up⟩;
+            View::resumes(staged(k, v), resume(k, v), entry(k, a, v), w, done)
+        }
+
+        theorem second: Accessor::second(k.abi(), x) = Accessor::second(k.abi(), v) {
+            match k {
+                sysv => cong_fn(λ (r: Gprs) => r.rsi, start.registers),
+                shadow_b => cong_fn(λ (r: Gprs) => r.rdx, start.registers),
+                shadow_s => cong_fn(λ (r: Gprs) => r.rdx, start.registers),
+            }
+        }
+    }
+
+    namespace Input({ p: Plan }, { own: Rights }, { v: View }, h: Input(p, own, v)) {
+        fn middle(x, w: View) → Sort {
+            Source::Update::Updated(p.src, p.setter(), p.slot, p.form.abi(), h.space, h.mem, h.a, h.arg, h.layout, x, w)
+        }
+
+        theorem set(
+            { l: Relay::Link }, { left, right: List<Byte> }, { one, two: List<ℕ> },
+            proof: Evidence(p, l, left, right, one, two),
+            loaded: Mapped(p, own, v),
+            { x: View },
+            start: Relay::Reached(enter(p.form, p.call, v), x),
+        ): Eventually(own, h.middle(x), x) {
+            let q := p.setter().access(p.slot);
+            have given: p.setter().actual(p.form.abi(), x) = h.arg := {
+                have same := First::second(k := p.form, a := p.call, v := v, x := x, start);
+                rw(Source::Update::Definition::actual, same);
+                h.given
+            };
+            have here: x.rip = entry(p.form, p.call, v) := start.rip;
+            have at: Program(own, x.rip, p.store) := { rw(here); loaded.setter };
+            have call := First::called(k := p.form, a := p.call, v := v, x := x, start,
+                p.jump, loaded.caller, h.room, h.call.up);
+            have inside: x.top().Inside(frame(p.form, v)) := { rw(View::top, start.rsp); Frame::nested(p.form, v) };
+            have field := h.field(start);
+            have writes: own.Writes(q.block(p.form.abi(), x)) := { rw(field); h.writable };
+            have apart: q.block(p.form.abi(), x).Apart(x.top()) := {
+                rw(field);
+                λ i hit used => h.apart(i, hit, inside(i, used))
+            };
+            have ran := proof.pair.setter.store.run(own, x, at, call, writes, apart);
+            Eventually::weaken(ran, λ w changed =>
+                proof.pair.setter.result(h.space, h.mem, h.a, h.arg, h.layout, x, h.prepare(start), given, w, changed))
+        }
+    }
+}

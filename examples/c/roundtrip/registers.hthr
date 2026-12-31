@@ -1,0 +1,81 @@
+// A conforming setter may clobber its argument registers. The
+// pointer comes back from RBX in two forms and from RSI in the
+// Windows Clang form. Reload the caller's old value from its spill.
+export import self::first;
+import x86::Thread::View::{ View };
+import x86::State::Regs;
+
+namespace C::Roundtrip {
+    namespace First({ k: Form }, { a: ℕ }, { v, x: View }, start: Relay::Reached(enter(k, a, v), x)) {
+        theorem extra(
+            { w: View },
+            kept: Object::Frame::additional(k.abi(), x, w),
+        ): Object::Frame::additional(k.abi(), staged(k, v), w) {
+            have di := cong_fn(λ (r: Gprs) => r.rdi, start.registers);
+            have si := cong_fn(λ (r: Gprs) => r.rsi, start.registers);
+            match k {
+                sysv => (),
+                shadow_b => ⟨kept.left.trans(di), kept.right.trans(si)⟩,
+                shadow_s => ⟨kept.left.trans(di), kept.right.trans(si)⟩,
+            }
+        }
+    }
+
+    struct Restored(k: Form, v, z: View) {
+        pointer: k.abi().pointer(z) = k.abi().pointer(v),
+        stack: z.gpr.rsp = v.gpr.rsp,
+        saved: z.saved() = v.saved(),
+        extra: Object::Frame::additional(k.abi(), v, z),
+        kept: z.kept = v.kept,
+        up: z.flags.df = false,
+    }
+
+    theorem registers(
+        k: Form, v, w: View,
+        r: Resumed(staged(k, v), resume(k, v), w),
+        extra: Object::Frame::additional(k.abi(), staged(k, v), w),
+        reload: w.mem.word(64, 8, v.down()) = spill(k, v),
+        { z: View }, { pc: Linear },
+        done: Relay::Reached(restored(k, w, pc), z),
+    ): Restored(k, v, z) {
+        have loc := released(k, v, w, r);
+        have top: release(k, w) + bv(8, 64) = v.gpr.rsp := { rw(loc); Bits::down_up(v.gpr.rsp) };
+        have value: w.mem.word(64, 8, release(k, w)) = spill(k, v) := { rw(loc); reload };
+        have bx := cong_fn(λ (s: Saved) => s.rbx, r.saved);
+        have rest := cong_fn(λ (s: Saved) => s with { rbx = v.gpr.rbx }, r.saved);
+        have di := cong_fn(λ (g: Gprs) => g.rdi, done.registers);
+        have si := cong_fn(λ (g: Gprs) => g.rsi, done.registers);
+        apply Restored::mk;
+        ?pointer := match k {
+            sysv => done.argument(Object::Target::sysv).trans(bx),
+            shadow_b => done.argument(Object::Target::windows).trans(bx),
+            shadow_s => done.argument(Object::Target::windows).trans(extra.right),
+        };
+        ?stack := {
+            have same: restored(k, w, pc).gpr.rsp = release(k, w) + bv(8, 64) := match k {
+                sysv => Refl(),
+                shadow_b => Refl(),
+                shadow_s => Refl(),
+            };
+            done.rsp.trans(same).trans(top)
+        };
+        ?saved := {
+            have same: restored(k, w, pc).saved() = v.saved() := {
+                rw(restored, value);
+                match k {
+                    sysv => rest,
+                    shadow_b => rest,
+                    shadow_s => r.saved,
+                }
+            };
+            done.saved.trans(same)
+        };
+        ?extra := match k {
+            sysv => (),
+            shadow_b => ⟨di.trans(extra.left), si.trans(extra.right)⟩,
+            shadow_s => ⟨di.trans(extra.left), si.trans(value)⟩,
+        };
+        ?kept := done.kept.trans(r.kept);
+        ?up := done.up.trans(r.up);
+    }
+}

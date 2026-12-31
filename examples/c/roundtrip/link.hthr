@@ -1,0 +1,79 @@
+// Relate all three observed instruction streams to one image, modulo
+// a common load bias. The file map is an observation. The decoder,
+// branch addresses, symbol bytes and source bodies are checked here.
+export import self::source;
+export import examples::c::relay::link;
+import x86::Thread::View::{ View };
+import x86::Thread::Fetch;
+import x86::Thread::Shows;
+import x86::Thread::Image;
+import std::data::list::list;
+
+namespace C::Roundtrip {
+    fn Nonempty(lines: Code) → Sort {
+        match lines {
+            [] => Empty,
+            [_, .._] => Unit,
+        }
+    }
+
+    theorem landing(
+        { own: Rights }, { addr: Linear }, { lines: Code },
+        ran: Program(own, addr, lines),
+        ok: Nonempty(lines),
+    ): addr.to_nat() < 2 ^ 47 {
+        match lines generalizing (ran, ok) {
+            [] => false_elim(ok),
+            [_, .._] => Program::begins(ran, ()),
+        }
+    }
+
+    fn Plan::load(p: Plan) → Code { Field::code(p.width.kind().op(), p.form.abi(), p.slot.offset) }
+
+    struct Evidence(p: Plan, l: Relay::Link, left, right: List<Byte>, one, two: List<ℕ>) {
+        pair: Source::Update::Pair(p.form.abi(), p.setter(), p.slot, left, p.src, one, p.store, right, p.q, two, p.read),
+        parsed: p.parsed(),
+        nonempty: Nonempty(p.store),
+        decoded: Code::RightWith([], code(p.form, p.call, p.jump)),
+        program: l.start.bytes = code(p.form, p.call, p.jump).bytes(),
+        inner: l.inner.bytes = p.store.bytes(),
+        outer: l.outer.bytes = p.load().bytes(),
+        call: l.start.address + p.form.back() + p.call = l.inner.address,
+        jump: l.start.address + p.form.length() + p.jump = l.outer.address,
+    }
+
+    struct Mapped(p: Plan, own: Rights, v: View) {
+        caller: Program(own, v.rip, code(p.form, p.call, p.jump)),
+        setter: Program(own, entry(p.form, p.call, v), p.store),
+        getter: own.Holds(exit(p.form, p.jump, v), p.load().bytes()),
+        enter: entry(p.form, p.call, v).to_nat() < 2 ^ 47,
+        leave: exit(p.form, p.jump, v).to_nat() < 2 ^ 47,
+    }
+
+    theorem Evidence::maps(
+        { p: Plan }, { l: Relay::Link }, { left, right: List<Byte> }, { one, two: List<ℕ> },
+        proof: Evidence(p, l, left, right, one, two),
+        own: Rights,
+        sound: Rights::Sound(own),
+        { bias: Linear }, { v: View },
+        h: Relay::Loaded(l, own, bias, v),
+    ): Mapped(p, own, v) {
+        have first: entry(p.form, p.call, v) = l.inner.at(bias) := {
+            rw(entry, resume, h.at, Relay::Section::at);
+            rw(Linear::plus_plus(bias, l.start.address, p.form.back()), Linear::plus_plus, proof.call);
+            Refl()
+        };
+        have second: exit(p.form, p.jump, v) = l.outer.at(bias) := {
+            rw(exit, h.at, Relay::Section::at);
+            rw(Linear::plus_plus(bias, l.start.address, p.form.length()), Linear::plus_plus, proof.jump);
+            Refl()
+        };
+        have prog := CPU::basic(own, sound, v.rip, code(p.form, p.call, p.jump), proof.decoded,
+            { rw(-proof.program); h.caller });
+        have store := CPU::basic(own, sound, entry(p.form, p.call, v), p.store, proof.pair.setter.store.decoded,
+            { rw(first, -proof.inner); h.first });
+        have bytes: own.Holds(exit(p.form, p.jump, v), p.load().bytes()) := { rw(second, -proof.outer); h.second };
+        have read := CPU::basic(own, sound, exit(p.form, p.jump, v), p.load(), proof.pair.getter.decoded, bytes);
+        ⟨prog, store, bytes, landing(store, proof.nonempty), Program::begins(read, ())⟩
+    }
+}

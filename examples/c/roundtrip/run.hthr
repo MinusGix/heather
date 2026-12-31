@@ -1,0 +1,55 @@
+// Execute the complete linked path under one set of rights and
+// one load bias. No hypothesis is needed about the state after the
+// first call or the memory seen by the second one.
+export import self::result;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Roundtrip::Evidence(
+    { p: Plan }, { l: Relay::Link }, { left, right: List<Byte> }, { one, two: List<ℕ> },
+    proof: Evidence(p, l, left, right, one, two)
+) {
+    theorem after_call(
+        { own: Rights }, { v: View }, h: Input(p, own, v),
+        loaded: Mapped(p, own, v),
+        { x: View },
+        begun: Relay::Reached(enter(p.form, p.call, v), x),
+        w: View,
+        first: h.middle(x, w),
+    ): Eventually(own, Answer(p, own, v, h), w) {
+        let post := Answer(p, own, v, h);
+        let after := Relay::Reached(restored(p.form, w, exit(p.form, p.jump, v)));
+        have r := First::resumed(k := p.form, a := p.call, v := v, x := x, begun, w, first.changed.back);
+        have moved := finish(p.form, p.call, p.jump, v, loaded.caller, h.room, loaded.leave, w, r);
+        Eventually::then(own := own, P := after, Q := post, v := w, moved, λ z arrived => {
+            have step := h.forward(begun, first, arrived);
+            have here: z.rip = exit(p.form, p.jump, v) := arrived.rip;
+            have at := h.prepare(begun);
+            have pointer := step.regs.pointer.trans(h.at.here.symm).trans(at.here);
+            have last := first.readback(at, p.read, proof.pair.getter, own, loaded.caller.sound, z,
+                λ a _ => cong_fn(λ (mem: Bytewise) => mem(h.layout.at(a)), step.memory),
+                pointer, step.called, { rw(here); loaded.getter },
+                readable(p.width, h.layout.at(Store::offset(h.a, p.slot.offset)), h.writable));
+            Eventually::weaken(own := own, P := h.read(z), Q := post, v := z, last,
+                λ end_ ran => complete(h, proof.parsed, first, step, end_, ran))
+        })
+    }
+
+    theorem run(
+        own: Rights,
+        sound: Rights::Sound(own),
+        v: View, bias: Linear,
+        image: Relay::Loaded(l, own, bias, v),
+        h: Input(p, own, v),
+    ): Eventually(own, Answer(p, own, v, h), v) {
+        let post := Answer(p, own, v, h);
+        have loaded := proof.maps(own, sound, image);
+        have started := start(p.form, p.call, p.jump, v, loaded.caller, h.room, loaded.enter);
+        Eventually::then(own := own, P := Relay::Reached(enter(p.form, p.call, v)), Q := post, v := v,
+            started, λ x begun => {
+                have ran := h.set(proof, loaded, begun);
+                Eventually::then(own := own, P := h.middle(x), Q := post, v := x,
+                    ran, λ w done => proof.after_call(h, loaded, begun, w, done))
+            })
+    }
+}

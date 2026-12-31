@@ -1,0 +1,95 @@
+// The only stack writes before the setter are the spill of the
+// caller's register and the CALL instruction's return address.
+export import self::program;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Roundtrip {
+    fn spill(k: Form, v: View) → Linear {
+        match k {
+            shadow_s => v.gpr.rsi,
+            _ => v.gpr.rbx,
+        }
+    }
+
+    fn reserve(k: Form, v: View) → Linear {
+        match k {
+            sysv => v.down(),
+            _ => v.down() - bv(32, 64),
+        }
+    }
+
+    fn staged(k: Form, v: View) → View {
+        let sp := reserve(k, v);
+        let r := match k {
+            sysv => v.gpr with { rbx = v.gpr.rdi, rsp = sp },
+            shadow_b => v.gpr with { rbx = v.gpr.rcx, rsp = sp },
+            shadow_s => v.gpr with { rsi = v.gpr.rcx, rsp = sp },
+        };
+        v with { gpr = r, mem = v.mem.write(8, v.down(), spill(k, v)) }
+    }
+
+    fn resume(k: Form, v: View) → Linear { v.rip + bv(k.back(), 64) }
+
+    fn entry(k: Form, a: ℕ, v: View) → Linear { resume(k, v) + bv(a, 64) }
+
+    fn enter(k: Form, a: ℕ, v: View) → View { staged(k, v).called(resume(k, v), entry(k, a, v)) }
+
+    fn before(k: Form, v: View) → View { staged(k, v).at(v.rip + bv(k.site(), 64)) }
+
+    struct Room(own: Rights, k: Form, v: View) {
+        save: own.Writes(Relay::slot(v.down())),
+        nested: own.Writes(Relay::slot(staged(k, v).down())),
+    }
+
+    theorem prepare(
+        { own: Rights }, k: Form, a, b: ℕ, v: View,
+        p: Program(own, v.rip, code(k, a, b)),
+        room: Room(own, k, v),
+    ): Eventually(own, Relay::Reached(before(k, v)), v) {
+        have save := Rights::writing(own := own, v.down(), 8, room.save);
+        match k {
+            sysv => Program::run(own := own, base := v.rip, lines := code(Form::sysv, a, b), p,
+                [4], Relay::Reached(before(Form::sysv, v)), 0, v, Linear::plus_zero(v.rip).symm,
+                λ us => (save, Relay::Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl()))),
+            shadow_b => Program::run(own := own, base := v.rip, lines := code(Form::shadow_b, a, b), p,
+                [8], Relay::Reached(before(Form::shadow_b, v)), 0, v, Linear::plus_zero(v.rip).symm,
+                λ us => (save, Relay::Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl()))),
+            shadow_s => Program::run(own := own, base := v.rip, lines := code(Form::shadow_s, a, b), p,
+                [8], Relay::Reached(before(Form::shadow_s, v)), 0, v, Linear::plus_zero(v.rip).symm,
+                λ us => (save, Relay::Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl()))),
+        }
+    }
+
+    theorem start(
+        { own: Rights }, k: Form, a, b: ℕ, v: View,
+        p: Program(own, v.rip, code(k, a, b)),
+        room: Room(own, k, v),
+        lands: entry(k, a, v).to_nat() < 2 ^ 47,
+    ): Eventually(own, Relay::Reached(enter(k, a, v)), v) {
+        let post := Relay::Reached(enter(k, a, v));
+        Eventually::then(own := own, P := Relay::Reached(before(k, v)), Q := post, v := v,
+            prepare(k, a, b, v, p, room), λ w h => {
+                have site: w.rip = v.rip + bv(k.site(), 64) := h.rip;
+                have link: w.rip + bv(5, 64) = resume(k, v) := { rw(site, Linear::plus_plus); Refl() };
+                have to: w.rip + bv(5, 64) + bv(a, 64) = entry(k, a, v) := { rw(link); Refl() };
+                have space: w.down() = staged(k, v).down() := { rw(View::down, h.registers); Refl() };
+                have stack: own.Writes(Relay::slot(w.down())) := { rw(space); room.nested };
+                have store := Rights::writing(own := own, w.down(), 8, stack);
+                have go: (w.rip + bv(5, 64) + bv(a, 64)).to_nat() < 2 ^ 47 := { rw(to); lands };
+                have arrived: post(w.called(w.rip + bv(5, 64), w.rip + bv(5, 64) + bv(a, 64))) := {
+                    rw(to, link);
+                    apply Relay::Reached::mk;
+                    ?rip := Refl();
+                    ?registers := { rw(View::called, View::pushed, space, h.registers); Refl() };
+                    ?memory := { rw(View::called, View::pushed, space, h.memory); Refl() };
+                    ?up := h.up;
+                    ?kept := h.kept;
+                    ?vectors := h.vectors;
+                };
+                have here := at_call(k, a, b, v.rip, p, w, site);
+                AsmLine::step_with(own := own, p.sound, Q := post, w, Relay::call(a), here, λ u =>
+                    ((store, (go, ())), Eventually::now(_, arrived)))
+            })
+    }
+}

@@ -1,0 +1,100 @@
+// Supply the caller's state once. Stack capacity includes the four
+// Windows home slots. No assumption mentions a state between calls.
+export import self::link;
+import x86::Thread::View::{ View };
+import x86::Thread::Ranges;
+import std::data::bitvec::resize;
+
+namespace C::Roundtrip {
+    fn Plan::field_range(
+        p: Plan,
+        { space: Store::Space },
+        layout: Object::Transfer::Layout(space),
+        a: Store::Address,
+    ) → Range {
+        Range::mk(layout.at(Store::offset(a, p.slot.offset)), p.width.bytes())
+    }
+
+    struct Input(p: Plan, own: Rights, v: View) {
+        space: Store::Space,
+        layout: Object::Transfer::Layout(space),
+        mem: Store::Pointers::Heap,
+        a: Store::Address,
+        arg: p.Argument(),
+        given: p.setter().actual(p.form.abi(), v) = arg,
+        call: Called(own, v),
+        aligned: v.gpr.rsp.resize(4) = bv(8, 4),
+        stack: own.Writes(frame(p.form, v)),
+        clear: (q: Store::Address) → Object::Transfer::Live(space, q) → frame(p.form, v).Has(layout.at(q)) → Empty,
+        at: Source::Update::At(p.setter(), p.slot, space, mem, a, layout, v, p.form.abi().pointer(v)),
+        writable: own.Writes(p.field_range(layout, a)),
+        separate: p.field_range(layout, a).Apart(v.top()),
+    }
+
+    theorem readable(
+        width: Source::Update::Width, { own: Rights }, x: Linear,
+        ok: own.Writes(Range::mk(x, width.bytes())),
+    ): width.kind().op().Allows(own, x) {
+        match width {
+            uint => λ a h => Inr(ok(a, h)),
+            wide => λ a h => Inr(ok(a, h)),
+        }
+    }
+
+    namespace Input({ p: Plan }, { own: Rights }, { v: View }, h: Input(p, own, v)) {
+        theorem room: Room(own, p.form, v) { Frame::room(p.form, v, h.stack) }
+
+        theorem apart: p.field_range(h.layout, h.a).Apart(frame(p.form, v)) {
+            let q := Store::offset(h.a, p.slot.offset);
+            have room: p.slot.offset + p.width.bytes() <= p.slot.size := {
+                have fits := p.slot.fits;
+                have enough := p.slot.enough;
+                rw(Source::Update::Width::bytes);
+                by omega
+            };
+            have valid := h.at.region.part(p.slot.offset, p.width.bytes(), room);
+            λ x inside used => {
+                let i := Bits::toNat(x - h.layout.at(q));
+                have live := Object::Transfer::live_at(valid, i, inside);
+                have disjoint := h.clear(Store::offset(q, i), live);
+                rw(h.layout.recover(q, x)) in disjoint;
+                disjoint(used)
+            }
+        }
+
+        theorem aligned_call({ x: View }, start: Relay::Reached(enter(p.form, p.call, v), x)):
+            staged(p.form, v).gpr.rsp.resize(4) = bv(0, 4) ∧ x.gpr.rsp.resize(4) = bv(8, 4)
+        {
+            have both := Frame::aligned(p.form, v, h.aligned);
+            ⟨both.left, { rw(start.rsp); both.right }⟩
+        }
+
+        theorem prepare({ x: View }, start: Relay::Reached(enter(p.form, p.call, v), x)):
+            Source::Update::At(p.setter(), p.slot, h.space, h.mem, h.a, h.layout, x, p.form.abi().pointer(x))
+        {
+            have same: h.layout.RepresentsPointers(h.mem, x.mem) := λ a live byte at =>
+                cong_fn(λ (m: Bytewise) => m(h.layout.at(a)), start.memory)
+                .trans(Frame::outside(p.form, v, p.call, h.layout.at(a), h.clear(a, live)))
+                .trans(h.at.memory(a, live, byte, at));
+            have arg: p.form.abi().pointer(x) = p.form.abi().pointer(v) := {
+                have unchanged: (k: Form) → k.abi().pointer(enter(k, p.call, v)) = k.abi().pointer(v) :=
+                    λ k => match k {
+                        sysv => Refl(),
+                        shadow_b => Refl(),
+                        shadow_s => Refl(),
+                    };
+                start.argument(p.form.abi()).trans(unchanged(p.form))
+            };
+            ⟨h.at.region, same, h.at.here.trans(arg.symm), { rw(arg); h.at.nonnull },
+                { rw(arg); h.at.aligned }, { rw(arg); h.at.extent }⟩
+        }
+
+        theorem field({ x: View }, start: Relay::Reached(enter(p.form, p.call, v), x)):
+            p.setter().access(p.slot).block(p.form.abi(), x) = p.field_range(h.layout, h.a)
+        {
+            have eq := p.setter().position(p.slot, p.form.abi(), x, h.layout, h.a, h.prepare(start).here);
+            rw(Plan::field_range, eq);
+            Refl()
+        }
+    }
+}

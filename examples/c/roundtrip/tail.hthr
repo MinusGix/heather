@@ -1,0 +1,89 @@
+// Only the spill is read on the way out. The jump forwards the first
+// argument, inheriting the outer return slot and Windows home space.
+export import self::stack;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import std::tactic::bv_decide;
+
+namespace C::Roundtrip {
+    fn exit(k: Form, b: ℕ, v: View) → Linear { v.rip + bv(k.length(), 64) + bv(b, 64) }
+
+    fn release(k: Form, w: View) → Linear {
+        match k {
+            sysv => w.gpr.rsp,
+            _ => w.gpr.rsp + bv(32, 64),
+        }
+    }
+
+    fn restored(k: Form, w: View, pc: Linear) → View {
+        let x := w.mem.word(64, 8, release(k, w));
+        let sp := release(k, w) + bv(8, 64);
+        let r := match k {
+            sysv => w.gpr with { rdi = w.gpr.rbx, rbx = x, rsp = sp },
+            shadow_b => w.gpr with { rcx = w.gpr.rbx, rbx = x, rsp = sp },
+            shadow_s => w.gpr with { rcx = w.gpr.rsi, rsi = x, rsp = sp },
+        };
+        w with { gpr = r, rip = pc }
+    }
+
+    fn ready(k: Form, v, w: View) → View { restored(k, w, v.rip + bv(k.tail(), 64)) }
+
+    theorem released(k: Form, v, w: View, r: Resumed(staged(k, v), resume(k, v), w)): release(k, w) = v.down() {
+        rw(release, r.rsp);
+        match k {
+            sysv => Refl(),
+            shadow_b => by bv_decide,
+            shadow_s => by bv_decide,
+        }
+    }
+
+    theorem recover(
+        { own: Rights }, k: Form, a, b: ℕ, v: View,
+        p: Program(own, v.rip, code(k, a, b)),
+        room: Room(own, k, v),
+        w: View,
+        r: Resumed(staged(k, v), resume(k, v), w),
+    ): Eventually(own, Relay::Reached(ready(k, v, w)), w) {
+        have local: own.Reads(Relay::slot(release(k, w))) := {
+            rw(released(k, v, w, r));
+            λ x hit => Inr(room.save(x, hit))
+        };
+        have load := Rights::reading(own := own, release(k, w), 8, local);
+        match k {
+            sysv => Program::run(own := own, base := v.rip, lines := code(Form::sysv, a, b), p,
+                [13], Relay::Reached(ready(Form::sysv, v, w)), 9, w, r.rip,
+                λ us => (load, Relay::Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl()))),
+            shadow_b => Program::run(own := own, base := v.rip, lines := code(Form::shadow_b, a, b), p,
+                [21], Relay::Reached(ready(Form::shadow_b, v, w)), 13, w, r.rip,
+                λ us => (load, Relay::Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl()))),
+            shadow_s => Program::run(own := own, base := v.rip, lines := code(Form::shadow_s, a, b), p,
+                [21], Relay::Reached(ready(Form::shadow_s, v, w)), 13, w, r.rip,
+                λ us => (load, Relay::Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl()))),
+        }
+    }
+
+    theorem finish(
+        { own: Rights }, k: Form, a, b: ℕ, v: View,
+        p: Program(own, v.rip, code(k, a, b)),
+        room: Room(own, k, v),
+        target: exit(k, b, v).to_nat() < 2 ^ 47,
+        w: View,
+        r: Resumed(staged(k, v), resume(k, v), w),
+    ): Eventually(own, Relay::Reached(restored(k, w, exit(k, b, v))), w) {
+        let post := Relay::Reached(restored(k, w, exit(k, b, v)));
+        Eventually::then(own := own, P := Relay::Reached(ready(k, v, w)), Q := post, v := w,
+            recover(k, a, b, v, p, room, w, r), λ z h => {
+                let dst := z.rip + bv(5, 64) + bv(b, 64);
+                have site: z.rip = v.rip + bv(k.tail(), 64) := h.rip;
+                have to: z.rip + bv(5, 64) + bv(b, 64) = exit(k, b, v) := {
+                    rw(site, Linear::plus_plus(v.rip, k.tail(), 5));
+                    Refl()
+                };
+                have go: (z.rip + bv(5, 64) + bv(b, 64)).to_nat() < 2 ^ 47 := { rw(to); target };
+                have arrived: post(z.at(dst)) := ⟨to, h.registers, h.memory, h.up, h.kept, h.vectors⟩;
+                have here := at_jump(k, a, b, v.rip, p, z, site);
+                AsmLine::step_with(own := own, p.sound, Q := post, z, Relay::jump(b), here, λ u =>
+                    ((go, ()), Eventually::now(_, arrived)))
+            })
+    }
+}

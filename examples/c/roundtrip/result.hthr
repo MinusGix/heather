@@ -1,0 +1,63 @@
+// One observable contract for the whole caller, with the exact C
+// result, all represented live bytes and a machine memory frame.
+export import self::forward;
+import x86::Thread::View::{ View };
+import x86::State::Regs;
+import std::data::bitvec::resize;
+
+namespace C::Roundtrip {
+    struct Answer(p: Plan, own: Rights, v: View, h: Input(p, own, v), last: View) {
+        returned: HasReturned(v, last),
+        vectors: last.vec = v.vec,
+        extra: Object::Frame::additional(p.form.abi(), v, last),
+        aligned: staged(p.form, v).gpr.rsp.resize(4) = bv(0, 4)
+            ∧ enter(p.form, p.call, v).gpr.rsp.resize(4) = bv(8, 4),
+        outside: (r: Range) → p.field_range(h.layout, h.a).Apart(r)
+            → frame(p.form, v).Apart(r)
+            → last.mem.Agree(v.mem, r),
+        represented: h.layout.RepresentsPointers(p.next(h.mem, h.a, h.arg), last.mem),
+        result: Source::Update::narrow(p.width, last.gpr.rax) = h.arg,
+        behavior: (x: Field::Value) → (after: Store::Pointers::Heap) →
+            (p.Returns(h.space, h.mem, h.a, h.arg, x, after)
+                ↔ (x = Field::Value::unsigned(h.arg.to_nat()) ∧ after = p.next(h.mem, h.a, h.arg))),
+    }
+
+    fn Input::read({ p: Plan }, { own: Rights }, { v: View }, h: Input(p, own, v), z, last: View) → Sort {
+        Field::Answer(p.q, p.getter(), p.slot, h.space, p.next(h.mem, h.a, h.arg), h.a, h.layout,
+            Field::Value::unsigned(h.arg.to_nat()), z, last)
+            ∧ Source::Update::narrow(p.width, last.gpr.rax) = h.arg
+    }
+
+    theorem stayed(
+        t: Object::Target, { v, z, last: View }, { x: Linear },
+        extra: Object::Frame::additional(t, v, z),
+        ret: ZObject::Returned(z, x, last),
+    ): Object::Frame::additional(t, v, last) {
+        match t {
+            sysv => (),
+            windows => ⟨Relay::di(ret).trans(extra.left), Relay::si(ret).trans(extra.right)⟩,
+        }
+    }
+
+    theorem complete(
+        { p: Plan }, { own: Rights }, { v: View }, h: Input(p, own, v),
+        parsed: p.parsed(),
+        { x, w, z: View },
+        first: h.middle(x, w),
+        step: Forward(p, own, v, h, w, z),
+        last: View,
+        done: h.read(z, last),
+    ): Answer(p, own, v, h, last) {
+        have ret := done.left.left;
+        have memory := ret.memory.trans(step.memory);
+        apply Answer::mk;
+        ?returned := step.finished(last, ret.back);
+        ?vectors := ret.vectors.trans(step.vectors);
+        ?extra := stayed(p.form.abi(), step.regs.extra, ret);
+        ?aligned := Frame::aligned(p.form, v, h.aligned);
+        ?outside := λ r no_field no_stack => { rw(ret.memory); step.outside(r, no_field, no_stack) };
+        ?represented := { rw(memory); first.bytes };
+        ?result := done.right;
+        ?behavior := p.only(h.space, h.mem, h.a, h.arg, parsed, first.source, done.left.right.right);
+    }
+}
