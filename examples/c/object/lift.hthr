@@ -1,0 +1,78 @@
+// A decoded interval in an ordinary object or a whole NODUPLICATES
+// contribution. The instruction boundaries are hints. The proof reads
+// the tables, checks all bytes and requires the processor decodes.
+export import self::inside;
+export import self::packaged;
+export import self::decoded_line;
+export import self::features;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::window;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::Memory::{ Follows::each_join };
+import x86::Decode::Encodable;
+import x86::Encode::Portable;
+import x86::State::Mode;
+
+namespace C::Object::Lift {
+    struct Span(t: Target, file, name: List<Byte>, b: Binding, start, skip: ℕ, exact: Bool, at, n: ℕ) {
+        tables: Tables,
+        offsets: Tables::read(t, file, tables.index) = Some(tables),
+        named: file.slice(tables.label, 6) = Some(b".text\x00"),
+        position: tables.interval(t, file, name, b, start, start + skip, n, exact) = Some(true),
+        untouched: tables.clear(t, file, start + skip, n) = Some(true),
+        location: at = tables.text + (start + skip),
+    }
+
+    inductive Site {
+        text(binding: Binding, start, skip: ℕ, exact: Bool),
+        packaged(section: ℕ),
+    }
+
+    fn Site::found(s: Site, t: Target, file, name: List<Byte>, at, n: ℕ) → Sort {
+        match s {
+            text(b, start, skip, exact) => Span(t, file, name, b, start, skip, exact, at, n),
+            packaged(index) => t = Target::windows ∧ Coff::packaged(file, name, n) = Some((index, at)),
+        }
+    }
+
+    fn candidate(features: List<Feature>, bytes: List<Byte>) → Option<AsmLine> {
+        let instr <- Encodable::decodeBytes(Portable::baseline(Mode::long64, features), bytes);
+        Some(AsmLine(bytes = bytes, instr = instr))
+    }
+
+    theorem join(
+        features: List<Feature>, x, y: Code,
+        first: Code::RightWith(features, x),
+        last: Code::RightWith(features, y),
+    ): Code::RightWith(features, x ++ y) {
+        Follows::each_join(P := AsmLine::RightWith(features), x, y, first, last)
+    }
+
+    struct Checked(t: Target, file, name: List<Byte>, site: Site, at: ℕ, features: List<Feature>, code: Code) {
+        from: site.found(t, file, name, at, code.bytes().len()),
+        read: file.slice(at, code.bytes().len()) = Some(code.bytes()),
+        right: Code::RightWith(features, code),
+    }
+
+    namespace Checked(
+        { t: Target }, { file, name: List<Byte> }, { site: Site }, { at: ℕ }, { code: Code },
+        { features: List<Feature> }, h: Checked(t, file, name, site, at, features, code),
+    ) {
+        theorem contents:
+            at + code.bytes().len() <= file.len() ∧ code.bytes() = file.drop(at).take(code.bytes().len())
+        {
+            List::slice_some(file, at, code.bytes().len(), code.bytes(), h.read)
+        }
+
+        theorem program(
+            { own: Rights }, { base: Linear },
+            sound: Rights::Sound(own), cpu: CPU::Supports(features, own),
+            loaded: own.Holds(base, file.drop(at).take(code.bytes().len())),
+        ): Program(own, base, code) {
+            have ready: own.Holds(base, code.bytes() ++ []) := { rw(append_nil, h.contents.right); loaded };
+            Program::mk(sound, CPU::also_right(features, own, cpu, code, h.right), Code::placed_in(own, base, code, [], ready))
+        }
+    }
+}

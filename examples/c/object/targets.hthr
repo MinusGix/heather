@@ -1,0 +1,61 @@
+// Which relative jump and call destinations lie at instruction
+// boundaries in this interval? Read the same Flow and target as
+// Program::run. This is silent about indirect transfers and returns.
+export import self::lift;
+import std::core::bool;
+import std::data::list::list;
+import std::data::list::mem;
+import x86::Syntax::Instr;
+import x86::Thread::Follows::{ Meets };
+
+namespace C::Object::Lift {
+    fn targets(code: Code, at: ℕ) → List<ℕ> {
+        match code generalizing (at) {
+            [] => [],
+            [line, .._] with (tail) => {
+                let end := at + line.size();
+                let rest := tail(end);
+                match line.instr.flow() {
+                    on => rest,
+                    to(offset) => [Path::target(end, offset), ..rest],
+                    when(_, offset) => [Path::target(end, offset), ..rest],
+                    call(offset) => [Path::target(end, offset), ..rest],
+                    away => rest,
+                }
+            },
+        }
+    }
+
+    fn boundary(lines: Code, i: ℕ) → Bool {
+        match lines.from(i) {
+            [] => false,
+            [_, .._] => true,
+        }
+    }
+
+    fn internal(lines: Code) → Bool { targets(lines, 0).all(boundary(lines)) }
+
+    theorem clear(
+        own: Rights, pc: Linear, code: Code,
+        some: (match code {
+            [] => false,
+            [_, .._] => true,
+        }) = true,
+    ): Meets(own, Path::landing(pc, code)) {
+        match code {
+            [] => false_elim(impossible_ft(some)),
+            [_, .._] => (),
+        }
+    }
+
+    theorem lands(
+        { own: Rights }, { base: Linear }, { code: Code },
+        program: Program(own, base, code),
+        checked: internal(code) = true,
+        i: ℕ,
+        direct: i ∈ targets(code, 0),
+    ): Bits::toNat(base + bv(i, 64)) < 2 ^ 47 {
+        have yes := List::all_iff(xs := targets(code, 0), p := boundary(code)).mp(checked, i, direct);
+        program.lands(i, clear(own, base + bv(i, 64), code.from(i), yes))
+    }
+}
