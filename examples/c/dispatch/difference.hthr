@@ -1,0 +1,92 @@
+// Determine exactly which inputs give the same number under two
+// error conventions, without enumerating all 2^32 words. The sign
+// test precedes the negation, just as it does in the Linux source.
+export import self::table;
+import std::core::bool;
+import std::data::bitvec::nat;
+import std::data::list::list;
+import std::tactic::bv_decide;
+
+namespace C::Source::Dispatch {
+    fn negate(x: u32) → u32 { (0: u32) - x }
+
+    fn nonpositive(x: u32) → u32 { if x.signed_lt_bit(1) { x } else { negate(x) } }
+
+    fn separate(rows: Entries, k: u32) → Bool {
+        match rows {
+            [] => true,
+            [h, .._] with (rest) => (! negate(h.fst).eq_bit(h.snd) && ! h.fst.eq_bit(k)) && rest,
+        }
+    }
+
+    theorem apart(a, b: Bool, h: (! a && ! b) = true): a = b {
+        match a {
+            true => impossible_ft(h),
+            false => match b {
+                true => impossible_ft(h),
+                false => Refl(),
+            },
+        }
+    }
+
+    theorem default_only(rows: Entries, k, x: u32, check: separate(rows, k) = true):
+        negate(x).eq_bit(choose(rows, x, negate(k))) = x.eq_bit(k)
+    {
+        match rows generalizing (check) {
+            [] => { rw(choose); by bv_decide },
+            [e, ..tail] with (ih) => {
+                have parts := Bool::and_true_parts(! negate(e.fst).eq_bit(e.snd) && ! e.fst.eq_bit(k),
+                    separate(tail, k), check);
+                rw(choose);
+                match h: x.eq_bit(e.fst) {
+                    false => ih(parts.right),
+                    true => {
+                        have key := BitVec::eq_of_eq_bit(32, x, e.fst, h);
+                        rw(key);
+                        apart(negate(e.fst).eq_bit(e.snd), e.fst.eq_bit(k), parts.left)
+                    },
+                }
+            },
+        }
+    }
+
+    theorem same(x: u32): x.eq_bit(x) = true { by bv_decide }
+
+    theorem coincides(
+        t: Table, k, x: u32,
+        other: t.other = negate(k),
+        check: separate(t.items, k) = true,
+    ): nonpositive(x).eq_bit(t.apply(x)) = (x.signed_lt_bit(1) || x.eq_bit(k)) {
+        rw(nonpositive, Table::apply, mapped, other);
+        match x.signed_lt_bit(1) {
+            true => same(x),
+            false => default_only(t.items, k, x, check),
+        }
+    }
+
+    theorem two_changes(
+        t: Table, o: Override, a, b, y, x: u32,
+        cases: o.items = [(a, y), (b, y)],
+        first: t.apply(a).eq_bit(y) = false,
+        second: t.apply(b).eq_bit(y) = false,
+    ): t.apply(x).eq_bit(o.apply(t, x)) = ! (x.eq_bit(a) || x.eq_bit(b)) {
+        rw(Override::apply, cases, choose);
+        match one: x.eq_bit(a) {
+            true => {
+                have key := BitVec::eq_of_eq_bit(32, x, a, one);
+                rw(key);
+                first
+            },
+            false => {
+                match two: x.eq_bit(b) {
+                    true => {
+                        have key := BitVec::eq_of_eq_bit(32, x, b, two);
+                        rw(key);
+                        second
+                    },
+                    false => same(t.apply(x)),
+                }
+            },
+        }
+    }
+}

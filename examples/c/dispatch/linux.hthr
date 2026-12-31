@@ -1,0 +1,77 @@
+// A Linux near call on the same signed word as a Windows call.
+// RDI carries the integer and the whole of RSI is arbitrary. Build
+// the two mapped spans at the measured link addresses for this site.
+export import self::relink;
+import std::core::option;
+import std::data::list::list;
+import std::data::bitvec::ring;
+import std::tactic::bv_decide;
+import x86::Thread::Image;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Fetch;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Rules;
+import x86::Syntax::General;
+
+namespace C::Object::Dispatch::Linux {
+    fn body(q: Scalar::Site) → Part { Part::mk(q.dest, Use::run, q.bytes) }
+
+    fn image(q: Scalar::Site) → Image { Image::mk(q.pc, [Map::site(q), body(q)]) }
+
+    fn own(q: Scalar::Site, fs: List<Feature>) → Rights { image(q).rights(Map::stack, fs) }
+
+    fn start(q: Scalar::Site, seed: View, x: u32) → View {
+        seed with {
+            rip = bv(q.pc, 64), mem = Map::memory(image(q), seed.mem),
+            gpr = seed.gpr with { rsp = Map::sp, rdi = Bits::zext(64, x) },
+            flags = seed.flags with { df = false }
+        }
+    }
+
+    struct Placed(q: Scalar::Site) {
+        order: image(q).ordered(),
+        separate: image(q).ends_by(Map::stack.low),
+        dest: bv(q.dest, 64).to_nat() < 2 ^ 47,
+        next: (bv(q.pc, 64) + bv(5, 64)).to_nat() < 2 ^ 47,
+    }
+
+    theorem ready(
+        q: Scalar::Site, fs: List<Feature>, seed: View, x: u32,
+        p: Placed(q),
+    ): Scalar::Ready(own(q, fs), 0, start(q, seed, x), q) {
+        have apart := image(q).apart(Map::stack, p.separate);
+        have call := image(q).runs(Map::stack, fs, p.order, apart, Map::site(q), Inl(Refl()), Refl());
+        have code := image(q).runs(Map::stack, fs, p.order, apart, body(q), Inr(Inl(Refl())), Refl());
+        have room: own(q, fs).Writes(Range::mk(bv(Map::below, 64), 8)) :=
+            λ a h => image(q).stack_writes(Map::stack, fs, a, Map::push(a, h));
+        Scalar::Ready::mk(BitVec::zero_add(bv(q.pc, 64)).symm, call, { rw(BitVec::zero_add); code }, room,
+            { rw(BitVec::zero_add); p.dest }, p.next, Refl())
+    }
+
+    struct Result(s: Scalar::Input, x: u32, v, w: View) {
+        call: Scalar::Back(Target::sysv, s, v, w),
+        input: Scalar::first(Target::sysv, v) = x,
+    }
+
+    fn Runs(s: Scalar::Input, q: Scalar::Site, fs: List<Feature>) → Sort(1) {
+        (seed: View) → (x: u32) → Eventually(own(q, fs), Result(s, x, start(q, seed, x)), start(q, seed, x))
+    }
+
+    theorem reaches(
+        { file: List<Byte> }, { s: Scalar::Input }, { d: Source::Scalar::Definition }, { fs: List<Feature> },
+        { code: Code }, { q: Scalar::Site },
+        h: Scalar::Linked(Target::sysv, file, s, d, fs, code, q),
+        p: Placed(q),
+    ): Runs(s, q, fs) {
+        λ seed x => {
+            let v := start(q, seed, x);
+            have input: Scalar::first(Target::sysv, v) = x := by bv_decide;
+            have sound := image(q).sound(Map::stack, fs, p.order, Map::low);
+            have ok := h.call(own(q, fs), 0, v, sound, λ _ f => f, ready(q, fs, seed, x, p));
+            Eventually::weaken(own := own(q, fs), P := Scalar::Back(Target::sysv, s, v),
+                Q := Result(s, x, v), v := v, ok, λ _ r => Result::mk(r, input))
+        }
+    }
+}

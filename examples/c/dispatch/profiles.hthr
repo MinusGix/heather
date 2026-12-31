@@ -1,0 +1,104 @@
+// Connect the agreement sets to the low 32 bits in RAX after the
+// actual return. The incoming views and callers can be independent.
+export import self::linux;
+export import self::difference;
+import std::core::option;
+import std::core::bool;
+import std::data::list::list;
+import x86::Thread::View::{ View };
+import x86::Syntax::General;
+
+namespace C::Object::Dispatch::Profiles {
+    fn Unix(s: Scalar::Input) → Sort {
+        (x, y: u32) → s.evaluate(x, y) = Some(Source::Dispatch::nonpositive(x))
+    }
+
+    theorem unix(
+        { s: Scalar::Input }, { d: Source::Scalar::Definition },
+        total: Scalar::Total(s, d),
+        value: (x, y: u32) → d.evaluate(s.mode, x, y).bits = Source::Dispatch::nonpositive(x),
+    ): Unix(s) {
+        λ x y => { rw(Scalar::Input::evaluate, total.read, Option::bind_ret_l, total.safe, value); Refl() }
+    }
+
+    fn common(x, k: u32) → Bool { x.signed_lt_bit(1) || x.eq_bit(k) }
+
+    fn Targets(s: Source::Dispatch::SourceFile, k: u32) → Sort {
+        (x, y: u32) → read_result(s, Function::general, x) = Some(y)
+            → Source::Dispatch::nonpositive(x).eq_bit(y) = common(x, k)
+    }
+
+    theorem targets(
+        { s: Source::Dispatch::SourceFile }, { p: Source::Dispatch::Program }, k: u32,
+        parsed: Source::Dispatch::read(s) = Some(p),
+        other: p.main.other = Source::Dispatch::negate(k),
+        separate: Source::Dispatch::separate(p.main.items, k) = true,
+    ): Targets(s, k) {
+        λ x y answer => {
+            rw(read_result, parsed, Option::bind_ret_l) in answer;
+            have value: p.main.apply(x) = y := Option::some_inj(answer);
+            rw(-value);
+            Source::Dispatch::coincides(p.main, k, x, other, separate)
+        }
+    }
+
+    theorem compare(
+        { s: Scalar::Input }, { u: Source::Dispatch::SourceFile }, { k, x: u32 }, { v, w, v2, w2: View },
+        left: Unix(s),
+        right: Targets(u, k),
+        linux: Linux::Result(s, x, v, w),
+        win: ResultOf(u, Function::general, x, v2, w2),
+    ): accumulator(w).eq_bit(accumulator(w2)) = common(x, k) {
+        have a: accumulator(w) = Source::Dispatch::nonpositive(Scalar::first(Target::sysv, v)) :=
+            linux.call.result(_, left(_, _));
+        have b := win.call.result;
+        rw(linux.input) in a;
+        rw(win.input) in b;
+        rw(a);
+        right(x, accumulator(w2), b)
+    }
+
+    struct Agreement(s: Scalar::Input, q: Scalar::Site, fs: List<Feature>, a: Invocation, k: u32) {
+        linux: Linux::Runs(s, q, fs),
+        windows: (seed: View) → (x: u32) → a.runs(Function::general, seed, x),
+        same: (seed, other: View) → (x: u32) → (v, w: View)
+            → Linux::Result(s, x, Linux::start(q, seed, x), v)
+                → a.outcome(Function::general, other, x, w)
+                → accumulator(v).eq_bit(accumulator(w)) = common(x, k),
+    }
+
+    theorem agreement(
+        { s: Scalar::Input }, { q: Scalar::Site }, { fs: List<Feature> }, a: Invocation, { k: u32 },
+        left: Unix(s),
+        right: Targets(a.source, k),
+        linux: Linux::Runs(s, q, fs),
+        win: (seed: View) → (x: u32) → a.runs(Function::general, seed, x),
+    ): Agreement(s, q, fs, a, k) {
+        Agreement::mk(linux, win, λ _ _ _ _ _ l r => compare(left, right, l, r))
+    }
+
+    fn Wrappers(s: Source::Dispatch::SourceFile, a, b: u32) → Sort {
+        (x: u32) → (v, w, v2, w2: View) → ResultOf(s, Function::general, x, v, w)
+            → ResultOf(s, Function::write, x, v2, w2)
+            → accumulator(w).eq_bit(accumulator(w2)) = ! (x.eq_bit(a) || x.eq_bit(b))
+    }
+
+    theorem wrappers(
+        { s: Source::Dispatch::SourceFile }, { p: Source::Dispatch::Program }, a, b, y: u32,
+        parsed: Source::Dispatch::read(s) = Some(p),
+        cases: p.caller.items = [(a, y), (b, y)],
+        first: p.main.apply(a).eq_bit(y) = false,
+        second: p.main.apply(b).eq_bit(y) = false,
+    ): Wrappers(s, a, b) {
+        λ x v w v2 w2 left right => {
+            have l := left.call.result;
+            have r := right.call.result;
+            rw(left.input, read_result, parsed, Option::bind_ret_l) in l;
+            rw(right.input, read_result, parsed, Option::bind_ret_l) in r;
+            have main: p.main.apply(x) = accumulator(w) := Option::some_inj(l);
+            have write: p.caller.apply(p.main, x) = accumulator(w2) := Option::some_inj(r);
+            rw(-main, -write);
+            Source::Dispatch::two_changes(p.main, p.caller, a, b, y, x, cases, first, second)
+        }
+    }
+}
