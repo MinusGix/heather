@@ -1,0 +1,93 @@
+// Trace consequences for an actual pair of addresses. Both may be
+// in the same allocation. A written byte must also be initialized.
+export import self::origin;
+export import self::source;
+import std::core::option;
+import std::core::result;
+import std::tactic::ground;
+
+namespace C::Store::StringCopy {
+    namespace Call(c: Call) {
+        theorem read_at(
+            s: Address,
+            present: c.src = Some(s),
+            i: u64, mem: Cells, x: u8,
+            read: c.Read(i, mem) = Ok(x),
+        ): mem(offset(s, i.to_nat())) = Some(x) {
+            rw(Read, present, load, access) in read;
+            by ground(read)
+        }
+
+        theorem wrote_at(
+            d: Address,
+            present: c.dst = Some(d),
+            i: u64, mem, after: Cells, x: u8,
+            wrote: c.Write(i, mem, x) = Ok(after),
+        ): after = put(mem, offset(d, i.to_nat()), x) {
+            rw(Write, present, store, access) in wrote;
+            by ground(wrote)
+        }
+    }
+
+    theorem extend_frame(
+        before, mem: Cells, d: Address, n: ℕ, x: u8,
+        f: Framed(before, mem, d, n),
+    ): Framed(before, put(mem, offset(d, n), x), d, n + 1) {
+        λ q outside =>
+            put_elsewhere(mem, offset(d, n), x, q, outside(n, by omega)).trans(
+                f(q, λ i low => outside(i, by omega))
+            )
+    }
+
+    theorem unchanged(mem: Cells, d: Address, i, j: ℕ, x: u8, low: j < i):
+        put(mem, offset(d, i), x)(offset(d, j)) = mem(offset(d, j))
+    {
+        put_elsewhere(mem, offset(d, i), x, offset(d, j),
+            λ eq => { have same := offset_inj(d, j, i, eq); by omega })
+    }
+
+    namespace Copied({ before, mem: Cells }, { d, s: Address }, { i: ℕ }, h: Copied(before, mem, d, s, i)) {
+        theorem extend(x: u8, read: mem(offset(s, i)) = Some(x), nz: x ≠ 0):
+            Copied(before, put(mem, offset(d, i), x), d, s, i + 1)
+        {
+            have original := h.here.symm.trans(read);
+            Copied::mk(
+                extend_frame(before, mem, d, i, x, h.frame),
+                λ j low => {
+                    if same: j = i {
+                        rw(same);
+                        put_here(mem, offset(d, i), x).trans(original.symm)
+                    } else {
+                        unchanged(mem, d, i, j, x, by omega).trans(h.bytes(j, by omega))
+                    }
+                },
+                λ j low => {
+                    if same: j = i {
+                        rw(same);
+                        ⟨x, nz, original⟩
+                    } else {
+                        h.nonzero(j, by omega)
+                    }
+                },
+            )
+        }
+    }
+
+    theorem Prefix::copied(
+        { c: Call }, { i: u64 }, { mem: Cells },
+        h: Prefix(c, i, mem),
+        d, s: Address,
+        dst: c.dst = Some(d),
+        src: c.src = Some(s),
+    ): Copied(c.before, mem, d, s, i.to_nat()) {
+        match h {
+            start => Copied::mk(λ q _ => Refl(), λ j low => by ground(low), λ j low => by ground(low)),
+            more(j, m, a, x, _, low, read, wrote, nz) with (ih) => {
+                have item := c.read_at(s, src, j, m, x, read);
+                have next: (j + 1).to_nat() = j.to_nat() + 1 := by omega;
+                rw(next, c.wrote_at(d, dst, j, m, a, x, wrote));
+                ih.extend(x, item, nz)
+            },
+        }
+    }
+}

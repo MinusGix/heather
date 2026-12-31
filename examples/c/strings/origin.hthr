@@ -1,0 +1,97 @@
+// In a forward copy from s to d, a write can supply a later read
+// only when d starts farther into the same allocation. In that case
+// the original prefix of length d - s repeats.
+export import examples::c::store::frame;
+import std::core::condition;
+import std::core::option;
+
+namespace C::Store::StringCopy {
+    fn gap(d, s: Address) → ℕ {
+        if d.fst = s.fst { d.snd - s.snd } else { 0 }
+    }
+
+    fn origin(d, s: Address, i: ℕ) → ℕ {
+        if 0 < gap(d, s) { i % gap(d, s) } else { i }
+    }
+
+    theorem periodic(i, k: ℕ, positive: 0 < k, reached: k <= i): i % k = (i - k) % k {
+        have plus: i = i - k + 1 * k := by omega;
+        cong_fn(λ n => n % k, plus).trans(add_mul_mod(i - k, k, 1, positive))
+    }
+
+    theorem earlier(
+        d, s: Address, i, j: ℕ,
+        low: j < i,
+        eq: offset(s, i) = offset(d, j),
+    ): 0 < gap(d, s) ∧ gap(d, s) <= i {
+        have sum: s.snd + i = d.snd + j := cong_fn(λ (p: Address) => p.snd, eq);
+        have block: d.fst = s.fst := cong_fn(λ (p: Address) => p.fst, eq.symm);
+        rw(gap, Condition::taken(block));
+        ⟨by omega, by omega⟩
+    }
+
+    theorem previous(
+        d, s: Address, i: ℕ,
+        pos: 0 < gap(d, s),
+        reached: gap(d, s) <= i,
+    ): offset(s, i) = offset(d, i - gap(d, s)) {
+        if block: d.fst = s.fst {
+            rw(gap, Condition::taken(block)) in pos;
+            rw(gap, Condition::taken(block)) in reached;
+            have sum: s.snd + i = d.snd + (i - gap(d, s)) := { rw(gap, Condition::taken(block)); by omega };
+            have equal: (s.fst, s.snd + i) = (d.fst, d.snd + (i - gap(d, s))) := {
+                rw(sum, -block)
+            };
+            equal
+        } else {
+            rw(gap, Condition::skipped(block)) in pos;
+            have bad: Empty := by omega;
+            false_elim(bad)
+        }
+    }
+
+    theorem untouched(d, s: Address, i: ℕ, separate: Outside(d, i, offset(s, i))): origin(d, s, i) = i {
+        if pos: 0 < gap(d, s) {
+            if reached: gap(d, s) <= i {
+                false_elim(separate(i - gap(d, s), by omega, previous(d, s, i, pos, reached)))
+            } else {
+                have easy := mod_of_lt(i, gap(d, s), by omega);
+                by ground(origin, pos, easy)
+            }
+        } else {
+            by ground(origin, pos)
+        }
+    }
+
+    struct Copied(before, mem: Cells, d, s: Address, n: ℕ) {
+        frame: Framed(before, mem, d, n),
+        bytes: (i: ℕ) → i < n → mem(offset(d, i)) = before(offset(s, origin(d, s, i))),
+        nonzero: (i: ℕ) → i < n → ∃ x: u8, x ≠ 0 ∧ before(offset(s, origin(d, s, i))) = Some(x),
+    }
+
+    namespace Copied({ before, mem: Cells }, { d, s: Address }, { i: ℕ }, h: Copied(before, mem, d, s, i)) {
+        theorem here: mem(offset(s, i)) = before(offset(s, origin(d, s, i))) {
+            let fresh := λ (clear: Outside(d, i, offset(s, i))) => {
+                have same: origin(d, s, i) = i := untouched(d, s, i, clear);
+                have found := h.frame(offset(s, i), clear);
+                have final: mem(offset(s, i)) = before(offset(s, origin(d, s, i))) := { rw(same); found };
+                final
+            };
+            if pos: 0 < gap(d, s) {
+                if reached: gap(d, s) <= i {
+                    let j := i - gap(d, s);
+                    have same: origin(d, s, i) = origin(d, s, j) := {
+                        rw(origin, Condition::taken(pos), Condition::taken(pos));
+                        periodic(i, gap(d, s), pos, reached)
+                    };
+                    rw(previous(d, s, i, pos, reached));
+                    h.bytes(j, by omega).trans(cong_fn(λ k => before(offset(s, k)), same.symm))
+                } else {
+                    fresh(λ j low eq => reached(earlier(d, s, i, j, low, eq).right))
+                }
+            } else {
+                fresh(λ j low eq => pos(earlier(d, s, i, j, low, eq).left))
+            }
+        }
+    }
+}

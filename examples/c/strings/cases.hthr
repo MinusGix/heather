@@ -1,0 +1,87 @@
+// A one-byte lead can hide the original terminator. The same
+// operation in the other direction still finds it. Both runs are
+// defined, including the overwrite of the last destination byte.
+import self::result;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Store::StringCopy::Cases {
+    fn space → Space { λ _ => Some(Block::mk(5, true)) }
+
+    fn mem → Cells { λ p => b"AB\x00CD".get(p.snd) }
+
+    fn call(d, s: ℕ, n: u64) → Call { Call::mk(space, Some((0, d)), Some((0, s)), n, mem) }
+
+    fn bytes(m: Cells) → List<Option<u8>> { [0, 1, 2, 3, 4].map(λ i => m((0, i))) }
+
+    theorem forward(err: u64):
+        ∃ out: Cells, call(1, 0, 4).Ran(err, Ok((err, out)))
+            ∧ bytes(out) = [Some(65), Some(65), Some(65), Some(65), Some(0)]
+    {
+        let c := call(1, 0, 4);
+        let a := put(mem, (0, 1), 65);
+        let b := put(a, (0, 2), 65);
+        let m := put(b, (0, 3), 65);
+        let last := put(m, (0, 4), 65);
+        let out := put(last, (0, 4), 0);
+        have p: Prefix(c, 1, a) := Prefix::more(0, mem, a, 65, Prefix::start, by omega, Refl(), Refl(), by omega);
+        have q: Prefix(c, 2, b) := Prefix::more(1, a, b, 65, p, by omega, Refl(), Refl(), by omega);
+        have r: Prefix(c, 3, m) := Prefix::more(2, b, m, 65, q, by omega, Refl(), Refl(), by omega);
+        have done: Prefix(c, 4, last) := Prefix::more(3, m, last, 65, r, by omega, Refl(), Refl(), by omega);
+        have trace: Trace(c, Stop::truncated, out) := Trace::truncated(last, out, done, by omega, Refl());
+        ⟨out, trace.runs(err), Refl()⟩
+    }
+
+    theorem small(i: u64, low: i.to_nat() < 4): i.to_nat() < 2 ^ 63 {
+        lt_of_lt_of_le(low, pow_le_pow_r(2, 2, 63, self_succ(1), by omega))
+    }
+
+    theorem backward(err: u64):
+        ∃ out: Cells, call(0, 1, 4).Ran(err, Ok((1, out)))
+            ∧ bytes(out) = [Some(66), Some(0), Some(0), Some(67), Some(68)]
+    {
+        let c := call(0, 1, 4);
+        let a := put(mem, (0, 0), 66);
+        let out := put(a, (0, 1), 0);
+        have p: Prefix(c, 1, a) := Prefix::more(0, mem, a, 66, Prefix::start, by omega, Refl(), Refl(), by omega);
+        have trace: Trace(c, Stop::at_zero(1), out) := Trace::found(1, a, out, p, by omega, Refl(), Refl());
+        ⟨out, trace.count(err, small(1, by omega)), Refl()⟩
+    }
+
+    theorem empty(err: u64): Call::mk(space, None, None, 0, mem).Ran(err, Ok((0, mem))) {
+        Call::mk(space, None, None, 0, mem).zero(err, Refl())
+    }
+
+    theorem ample(err, n: u64, enough: (2: u64) < n):
+        call(0, 0, n).Ran(err, Ok((2, put(put(put(mem, (0, 0), 65), (0, 1), 66), (0, 2), 0))))
+    {
+        let c := call(0, 0, n);
+        let a := put(mem, (0, 0), 65);
+        let b := put(a, (0, 1), 66);
+        let out := put(b, (0, 2), 0);
+        have p: Prefix(c, 1, a) :=
+            Prefix::more(0, mem, a, 65, Prefix::start, by omega, Refl(), Refl(), by omega);
+        have q: Prefix(c, 2, b) := Prefix::more(1, a, b, 66, p, by omega, Refl(), Refl(), by omega);
+        have trace: Trace(c, Stop::at_zero(2), out) := Trace::found(2, b, out, q, enough, Refl(), Refl());
+        trace.count(err, small(2, by omega))
+    }
+
+    theorem large(err: u64):
+        call(0, 0, BitVec::all_ones).Ran(err, Ok((2, put(put(put(mem, (0, 0), 65), (0, 1), 66), (0, 2), 0))))
+    {
+        have size := BitVec::to_nat_all_ones(64);
+        have eight: 8 <= 2 ^ 64 := pow_le_pow_r(2, 3, 64, self_succ(1), by omega);
+        have within: (2: u64).to_nat() < (BitVec::all_ones: u64).to_nat() := by omega;
+        ample(err, BitVec::all_ones, within)
+    }
+
+    theorem last_read(err: u64): call(0, 3, 3).Ran(err, Err(Fault::outside(1, 2))) {
+        let c := call(0, 3, 3);
+        let a := put(mem, (0, 0), 67);
+        let b := put(a, (0, 1), 68);
+        have p: Prefix(c, 1, a) := Prefix::more(0, mem, a, 67, Prefix::start, by omega, Refl(), Refl(), by omega);
+        have q: Prefix(c, 2, b) := Prefix::more(1, a, b, 68, p, by omega, Refl(), Refl(), by omega);
+        c.failed_read(err, 2, b, Fault::outside(1, 2), q.head(err), by omega, Refl())
+    }
+}

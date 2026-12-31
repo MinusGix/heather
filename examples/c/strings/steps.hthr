@@ -24,7 +24,7 @@ namespace C::Store::StringCopy {
     fn Stop::value(why: Stop, err: u64) → u64 {
         match why {
             empty => 0,
-            at_zero(i) => if (0x7fffffffffffffff: u64).unsigned_lt_bit(i) { err } else { i },
+            at_zero(i) => if Source::Strings::max_result.unsigned_lt_bit(i) { err } else { i },
             truncated => err,
         }
     }

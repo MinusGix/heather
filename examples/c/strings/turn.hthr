@@ -48,7 +48,7 @@ namespace C::Store::StringCopy::Call(c: Call) {
                 false => Refl(),
                 true => Refl(),
             };
-        finish((0x7fffffffffffffff: u64).unsigned_lt_bit(i))
+        finish(Source::Strings::max_result.unsigned_lt_bit(i))
     }
 
     theorem found(

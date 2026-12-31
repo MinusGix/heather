@@ -5,6 +5,7 @@ export import self::turn;
 import std::core::option;
 import std::core::result;
 import std::tactic::ground;
+import std::data::bitvec::signed;
 
 namespace C::Store::StringCopy {
     inductive Prefix(c: Call): u64 → Cells → Sort {
@@ -56,6 +57,24 @@ namespace C::Store::StringCopy {
         }
     }
 
+    theorem above_maximum(k: ℕ, i: BitVec(Succ(k))):
+        (BitVec::of_nat(Nat::ones(k)): BitVec(Succ(k))).unsigned_lt_bit(i) = i.sign_bit()
+    {
+        have lt: Nat::ones(k) < 2 ^ k := le_cast(ones_succ_pow(k).symm, Refl(), le_refl(_));
+        have enough := lt_of_lt_of_le(lt, pow_le_pow_r(2, k, Succ(k), self_succ(1), self_succ(k)));
+        have unpack := BitVec::to_nat_of_nat(Succ(k), Nat::ones(k), enough);
+        have step := cong_fn(λ (n: ℕ) => Succ(n), unpack).trans(ones_succ_pow(k));
+        cong_fn(λ n => Nat::le_bool(n, i.to_nat()), step).trans(BitVec::sign_bit_eq(k, i).symm)
+    }
+
+    theorem wide_sign(i: u64): Source::Strings::max_result.unsigned_lt_bit(i) = i.sign_bit() {
+        above_maximum(63, i)
+    }
+
+    theorem Stop::fits(i, err: u64, small: i.to_nat() < 2 ^ 63): Stop::at_zero(i).value(err) = i {
+        rw(Stop::value, wide_sign(i), BitVec::sign_bit_small(63, i, small))
+    }
+
     namespace Trace({ c: Call }, { why: Stop }, { after: Cells }, path: Trace(c, why, after)) {
         theorem runs(err: u64): c.Ran(err, Ok((why.value(err), after))) {
             match path {
@@ -64,5 +83,16 @@ namespace C::Store::StringCopy {
                 truncated(m, a, before, nz, clear) => c.truncate(err, m, a, before.head(err), nz, clear),
             }
         }
+    }
+
+    theorem Trace::count(
+        { c: Call }, { i: u64 }, { after: Cells },
+        path: Trace(c, Stop::at_zero(i), after),
+        err: u64,
+        small: i.to_nat() < 2 ^ 63,
+    ): c.Ran(err, Ok((i, after))) {
+        have run := path.runs(err);
+        rw(Stop::fits(i, err, small)) in run;
+        run
     }
 }

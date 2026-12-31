@@ -1,0 +1,91 @@
+// The public postcondition refers only to the initial and final
+// cells, the capacity, the two addresses and the reason for stopping.
+export import self::copied;
+import std::core::option;
+import std::tactic::ground;
+
+namespace C::Store::StringCopy {
+    fn Stop::extent(why: Stop, n: u64) → ℕ {
+        match why {
+            empty => 0,
+            at_zero(i) => i.to_nat() + 1,
+            truncated => n.to_nat(),
+        }
+    }
+
+    fn Stop::reason(why: Stop, n: u64, before: Cells, d, s: Address) → Sort {
+        let byte := λ (k: ℕ) => before(offset(s, origin(d, s, k)));
+        match why {
+            empty => n = 0,
+            at_zero(i) => i < n ∧ byte(i.to_nat()) = Some(0),
+            truncated => n ≠ 0 ∧ ∃ x: u8, x ≠ 0 ∧ byte(n.to_nat() - 1) = Some(x),
+        }
+    }
+
+    struct Buffer(before, after: Cells, d, s: Address, extent: ℕ) {
+        frame: Framed(before, after, d, extent),
+        bytes: (i: ℕ) → i < extent - 1 → after(offset(d, i)) = before(offset(s, origin(d, s, i))),
+        nonzero: (i: ℕ) → i < extent - 1 → ∃ x: u8, x ≠ 0 ∧ after(offset(d, i)) = Some(x),
+        terminated: 0 < extent → after(offset(d, extent - 1)) = Some(0),
+    }
+
+    theorem Copied::terminate(
+        { before, mem: Cells }, { d, s: Address }, { k: ℕ },
+        h: Copied(before, mem, d, s, k),
+        i: ℕ,
+        ready: i <= k,
+        last: k <= i + 1,
+    ): Buffer(before, put(mem, offset(d, i), 0), d, s, i + 1) {
+        let out := put(mem, offset(d, i), 0);
+        have prior: (j: ℕ) → j < i → out(offset(d, j)) = before(offset(s, origin(d, s, j))) :=
+            λ j low => unchanged(mem, d, i, j, 0, low).trans(h.bytes(j, by omega));
+        have minus: i + 1 - 1 = i := by omega;
+        Buffer::mk(
+            λ q outside =>
+                put_elsewhere(mem, offset(d, i), 0, q, outside(i, by omega)).trans(
+                    h.frame(q, λ j low => outside(j, by omega))
+                ),
+            λ j low => prior(j, by omega),
+            λ j low => {
+                have ⟨x, nz, cell⟩ := h.nonzero(j, by omega);
+                ⟨x, nz, prior(j, by omega).trans(cell)⟩
+            },
+            λ _ => { rw(minus); put_here(mem, offset(d, i), 0) },
+        )
+    }
+
+    struct ResultOf(c: Call, d, s: Address, why: Stop, after: Cells) {
+        reason: why.reason(c.n, c.before, d, s),
+        bound: why.extent(c.n) <= c.n.to_nat(),
+        buffer: Buffer(c.before, after, d, s, why.extent(c.n)),
+    }
+
+    theorem Trace::result(
+        { c: Call }, { why: Stop }, { after: Cells },
+        trace: Trace(c, why, after),
+        d, s: Address,
+        dst: c.dst = Some(d),
+        src: c.src = Some(s),
+    ): ResultOf(c, d, s, why, after) {
+        match trace {
+            empty(zero) => ResultOf::mk(zero, by omega,
+                Buffer::mk(λ q _ => Refl(), λ j low => by ground(low), λ j low => by ground(low), λ low => by ground(low))),
+            found(i, mem, out, prefix, low, read, wrote) => {
+                have copied := prefix.copied(d, s, dst, src);
+                have last := copied.here.symm.trans(c.read_at(s, src, i, mem, 0, read));
+                have stored := copied.terminate(i.to_nat(), le_refl(_), by omega);
+                rw(c.wrote_at(d, dst, i, mem, out, 0, wrote));
+                ResultOf::mk(⟨low, last⟩, by omega, stored)
+            },
+            truncated(mem, out, prefix, nz, clear) => {
+                have copied := prefix.copied(d, s, dst, src);
+                have delta: (c.n - 1).to_nat() = c.n.to_nat() - 1 := by omega;
+                have end: c.n.to_nat() - 1 + 1 = c.n.to_nat() := by omega;
+                have stored := copied.terminate(c.n.to_nat() - 1, by omega, by omega);
+                rw(end) in stored;
+                rw(c.wrote_at(d, dst, c.n - 1, mem, out, 0, clear), delta);
+                ResultOf::mk(⟨nz, copied.nonzero(c.n.to_nat() - 1, by omega)⟩, le_refl(_), stored)
+            },
+        }
+    }
+}

@@ -11,7 +11,9 @@ namespace C::Source::Strings {
 
     fn failed(err: u64) → Code { ret(Expr::literal(64, err)) }
 
-    fn wide → Condition { Store::Guard::test(Test::greater(64, index, Expr::literal(64, 0x7fffffffffffffff))) }
+    fn max_result → u64 { BitVec::of_nat(Nat::ones(63)) }
+
+    fn wide → Condition { Store::Guard::test(Test::greater(64, index, Expr::literal(64, max_result))) }
 
     fn found(err: u64) → Code { Store::Stmt::choose(wide, failed(err), ret(index)) }
 
