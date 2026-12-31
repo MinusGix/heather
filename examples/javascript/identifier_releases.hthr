@@ -1,0 +1,184 @@
+// In these four Unicode releases every change is an addition to
+// ID_Continue, possibly also to ID_Start. The importer checks both
+// property vectors against each release before emitting additions.
+import self::identifier_additions;
+import self::identifier_upgrade;
+
+namespace IdentifierVersion {
+    inductive Version {
+        U15,
+        U15_1,
+        U16,
+        U17,
+    }
+
+    fn rank(v: Version) → ℕ {
+        match v {
+            U15 => 0,
+            U15_1 => 1,
+            U16 => 2,
+            U17 => 3,
+        }
+    }
+
+    // Points absent in all four releases also fall through to U15.
+    // Membership still requires the property in the latest release.
+    fn entry(n: ℕ) → Version {
+        if UnicodeID::member(UnicodeID::new_17_0_0_data, false, n) { U17 } else if UnicodeID::member(UnicodeID::new_16_0_0_data, false, n) { U16 } else if UnicodeID::member(UnicodeID::new_15_1_0_data, false, n) { U15_1 } else { U15 }
+    }
+
+    fn member(v: Version, initial: Bool, n: ℕ) → Bool {
+        UnicodeID::member(UnicodeID::data, initial, n) && rank(entry(n)) <= rank(v)
+    }
+
+    fn first(v: Version) → ℕ → Bool { member(v, true) }
+
+    fn rest(v: Version) → ℕ → Bool { member(v, false) }
+
+    fn start(v: Version) → JSCodePoint → Bool { IdentifierPolicy::start(first(v)) }
+
+    fn part(v: Version) → JSCodePoint → Bool { IdentifierPolicy::before(rest(v)) }
+
+    fn accepts(v: Version, cs: List<JSCodePoint>) → Bool {
+        IdentifierPolicy::name(first(v), part(v), cs)
+    }
+
+    fn parse(v: Version, raw: List<JSCodePoint>) → Option<Identifiers::IdentifierName> {
+        IdentifierPolicy::parse(first(v), part(v), raw)
+    }
+
+    priv theorem reaches(a, b, n: ℕ, yes: Bool, earlier: a <= b): (yes && n <= a) = true → (yes && n <= b) = true {
+        λ h => {
+            have low: n <= a := by ground;
+            have high: n <= b := by omega;
+            by ground
+        }
+    }
+
+    theorem added(
+        a, b: Version,
+        earlier: rank(a) <= rank(b),
+        initial: Bool, n: ℕ,
+    ): member(a, initial, n) → member(b, initial, n) {
+        reaches(_, _, rank(entry(n)), UnicodeID::member(UnicodeID::data, initial, n), earlier)
+    }
+
+    priv theorem grow_first(n: ℕ, x, y: Bool, keep: x → y):
+        IdentifierPolicy::initial(n, x) → IdentifierPolicy::initial(n, y)
+    {
+        by ground(IdentifierPolicy::initial)
+    }
+
+    priv theorem grow_rest(n: ℕ, x, y: Bool, keep: x → y):
+        IdentifierPolicy::through_2024(n, x) → IdentifierPolicy::through_2024(n, y)
+    {
+        by ground(IdentifierPolicy::through_2024)
+    }
+
+    theorem keeps_start(a, b: Version, earlier: rank(a) <= rank(b), c: JSCodePoint): start(a, c) → start(b, c) {
+        grow_first(c.value, first(a, c.value), first(b, c.value), added(a, b, earlier, true, c.value))
+    }
+
+    theorem keeps_part(a, b: Version, earlier: rank(a) <= rank(b), c: JSCodePoint): part(a, c) → part(b, c) {
+        grow_rest(c.value, rest(a, c.value), rest(b, c.value), added(a, b, earlier, false, c.value))
+    }
+
+    priv theorem pair(a, b, x, y: Bool, u: a → b, v: x → y): (a && x) = true → (b && y) = true {
+        by ground
+    }
+
+    theorem keeps_names(
+        a, b: Version,
+        earlier: rank(a) <= rank(b),
+        cs: List<JSCodePoint>,
+    ): accepts(a, cs) → accepts(b, cs) {
+        match cs {
+            [] => λ h => h,
+            [c, ..tail] => {
+                have more: tail.all(part(a)) → tail.all(part(b)) :=
+                    λ h => List::all_iff.mpr(λ ch loc => keeps_part(a, b, earlier, ch, List::all_iff.mp(h)(ch, loc)));
+                pair(start(a, c), start(b, c), tail.all(part(a)), tail.all(part(b)), keeps_start(a, b, earlier, c), more)
+            },
+        }
+    }
+
+    // This preserves the entire tree, including the choice of a literal
+    // or an escape at each position.
+    theorem preserves(
+        a, b: Version,
+        earlier: rank(a) <= rank(b),
+        raw: List<JSCodePoint>, t: Identifiers::IdentifierName,
+        ok: parse(a, raw) = Some(t),
+    ): parse(b, raw) = Some(t) {
+        rw(parse, IdentifierPolicy::parse) in ok;
+        rw(parse, IdentifierPolicy::parse);
+        match IdentifierText::pieces(raw).bind(IdentifierText::sequence) generalizing (ok) {
+            None => Option::none_ne_some(ok),
+            Some(xs) => match xs generalizing (ok) {
+                [] => Option::none_ne_some(ok),
+                [x, ..tail] => {
+                    rw(Option::bind_ret_l, IdentifierPolicy::validate) in ok;
+                    rw(IdentifierPolicy::validate);
+                    let cs := [x, ..tail].map(Identifiers::start);
+                    if good: IdentifierPolicy::name(first(a), part(a), cs) {
+                        have stays := keeps_names(a, b, earlier, cs, good);
+                        have next: IdentifierPolicy::name(first(b), part(b), cs) = true := stays;
+                        rw(good) in ok;
+                        rw(next);
+                        ok
+                    } else {
+                        rw(good) in ok;
+                        Option::none_ne_some(ok)
+                    }
+                },
+            },
+        }
+    }
+
+    theorem unlimited(v: Version): rank(v) <= rank(U17) {
+        match v {
+            _ => by decide,
+        }
+    }
+
+    priv theorem cap(a, b: ℕ, value: Bool, yes: a <= b): (value && a <= b) = value { by ground }
+
+    theorem latest(initial: Bool, n: ℕ): member(U17, initial, n) = UnicodeID::member(UnicodeID::data, initial, n) {
+        cap(_, _, _, unlimited(entry(n)))
+    }
+
+    theorem actual(raw: List<JSCodePoint>): parse(U17, raw) = IdentifierText::parse(raw) {
+        let s := IdentifierPolicy::first;
+        let p := IdentifierPolicy::before(IdentifierPolicy::rest);
+        have starts: ∀ c: JSCodePoint, start(U17, c) = IdentifierPolicy::start(s, c) :=
+            λ c => cong_fn(IdentifierPolicy::initial(c.value), latest(true, c.value));
+        have parts: ∀ c: JSCodePoint, part(U17, c) = p(c) :=
+            λ c => cong_fn(IdentifierPolicy::through_2024(c.value), latest(false, c.value));
+        have names := IdentifierPolicy::test_iff(first(U17), s, part(U17), p).mpr(⟨starts, parts⟩);
+        have eq := IdentifierPolicy::complete(first(U17), s, part(U17), p).mpr(names);
+        eq(raw).trans(IdentifierPolicy::redundant(raw))
+    }
+
+    theorem joined: entry(0x200c) = U15_1 ∧ entry(0x200d) = U15_1 {
+        ⟨Refl(), Refl()⟩
+    }
+
+    priv theorem visible(
+        n: ℕ, v: Version,
+        at: entry(n) = U15_1, has: IdentifierPolicy::rest(n),
+    ): rest(v, n) ↔ rank(U15_1) <= rank(v) {
+        have yes: UnicodeID::member(UnicodeID::data, false, n) = true := has;
+        rw(rest, member, at, yes);
+        by ground
+    }
+
+    theorem new_grammar(v: Version):
+        (∀ raw: List<JSCodePoint>, parse(v, raw) = IdentifierPolicy::parse(first(v), IdentifierPolicy::after(rest(v)), raw))
+            ↔ rank(U15_1) <= rank(v)
+    {
+        have old := IdentifierPolicy::can_drop(first(v), rest(v));
+        have a := visible(0x200c, v, joined.left, IdentifierPolicy::included.left);
+        have b := visible(0x200d, v, joined.right, IdentifierPolicy::included.right);
+        ⟨λ ok => a.mp(old.mp(ok).left), λ enough => old.mpr(⟨a.mpr(enough), b.mpr(enough)⟩)⟩
+    }
+}

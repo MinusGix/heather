@@ -1,0 +1,81 @@
+# Unicode 15.0.0 to 17.0.0, DerivedCoreProperties.txt at unicode-org/unicodetools@243a758f24ad7d9a900235c580d3ac97de8668e8
+# © 2022–2025 Unicode®, Inc. See LICENSE-UNICODE. End points are inclusive.
+# First release in this comparison, newly admitted code points, properties added.
+15.1.0 200C..200D ID_Continue
+15.1.0 30FB..30FB ID_Continue
+15.1.0 FF65..FF65 ID_Continue
+15.1.0 2EBF0..2EE5D ID_Start ID_Continue
+16.0.0 0897..0897 ID_Continue
+16.0.0 1C89..1C8A ID_Start ID_Continue
+16.0.0 A7CB..A7CD ID_Start ID_Continue
+16.0.0 A7DA..A7DC ID_Start ID_Continue
+16.0.0 105C0..105F3 ID_Start ID_Continue
+16.0.0 10D40..10D49 ID_Continue
+16.0.0 10D4A..10D65 ID_Start ID_Continue
+16.0.0 10D69..10D6D ID_Continue
+16.0.0 10D6F..10D85 ID_Start ID_Continue
+16.0.0 10EC2..10EC4 ID_Start ID_Continue
+16.0.0 10EFC..10EFC ID_Continue
+16.0.0 11380..11389 ID_Start ID_Continue
+16.0.0 1138B..1138B ID_Start ID_Continue
+16.0.0 1138E..1138E ID_Start ID_Continue
+16.0.0 11390..113B5 ID_Start ID_Continue
+16.0.0 113B7..113B7 ID_Start ID_Continue
+16.0.0 113B8..113C0 ID_Continue
+16.0.0 113C2..113C2 ID_Continue
+16.0.0 113C5..113C5 ID_Continue
+16.0.0 113C7..113CA ID_Continue
+16.0.0 113CC..113D0 ID_Continue
+16.0.0 113D1..113D1 ID_Start ID_Continue
+16.0.0 113D2..113D2 ID_Continue
+16.0.0 113D3..113D3 ID_Start ID_Continue
+16.0.0 113E1..113E2 ID_Continue
+16.0.0 116D0..116E3 ID_Continue
+16.0.0 11BC0..11BE0 ID_Start ID_Continue
+16.0.0 11BF0..11BF9 ID_Continue
+16.0.0 11F5A..11F5A ID_Continue
+16.0.0 13460..143FA ID_Start ID_Continue
+16.0.0 16100..1611D ID_Start ID_Continue
+16.0.0 1611E..16139 ID_Continue
+16.0.0 16D40..16D6C ID_Start ID_Continue
+16.0.0 16D70..16D79 ID_Continue
+16.0.0 18CFF..18CFF ID_Start ID_Continue
+16.0.0 1CCF0..1CCF9 ID_Continue
+16.0.0 1E5D0..1E5ED ID_Start ID_Continue
+16.0.0 1E5EE..1E5EF ID_Continue
+16.0.0 1E5F0..1E5F0 ID_Start ID_Continue
+16.0.0 1E5F1..1E5FA ID_Continue
+17.0.0 088F..088F ID_Start ID_Continue
+17.0.0 0C5C..0C5C ID_Start ID_Continue
+17.0.0 0CDC..0CDC ID_Start ID_Continue
+17.0.0 1ACF..1ADD ID_Continue
+17.0.0 1AE0..1AEB ID_Continue
+17.0.0 A7CE..A7CF ID_Start ID_Continue
+17.0.0 A7D2..A7D2 ID_Start ID_Continue
+17.0.0 A7D4..A7D4 ID_Start ID_Continue
+17.0.0 A7F1..A7F1 ID_Start ID_Continue
+17.0.0 10940..10959 ID_Start ID_Continue
+17.0.0 10EC5..10EC7 ID_Start ID_Continue
+17.0.0 10EFA..10EFB ID_Continue
+17.0.0 11B60..11B67 ID_Continue
+17.0.0 11DB0..11DDB ID_Start ID_Continue
+17.0.0 11DE0..11DE9 ID_Continue
+17.0.0 16EA0..16EB8 ID_Start ID_Continue
+17.0.0 16EBB..16ED3 ID_Start ID_Continue
+17.0.0 16FF2..16FF6 ID_Start ID_Continue
+17.0.0 187F8..187FF ID_Start ID_Continue
+17.0.0 18D09..18D1E ID_Start ID_Continue
+17.0.0 18D80..18DF2 ID_Start ID_Continue
+17.0.0 1E6C0..1E6DE ID_Start ID_Continue
+17.0.0 1E6E0..1E6E2 ID_Start ID_Continue
+17.0.0 1E6E3..1E6E3 ID_Continue
+17.0.0 1E6E4..1E6E5 ID_Start ID_Continue
+17.0.0 1E6E6..1E6E6 ID_Continue
+17.0.0 1E6E7..1E6ED ID_Start ID_Continue
+17.0.0 1E6EE..1E6EF ID_Continue
+17.0.0 1E6F0..1E6F4 ID_Start ID_Continue
+17.0.0 1E6F5..1E6F5 ID_Continue
+17.0.0 1E6FE..1E6FF ID_Start ID_Continue
+17.0.0 2B73A..2B73F ID_Start ID_Continue
+17.0.0 2CEA2..2CEAD ID_Start ID_Continue
+17.0.0 323B0..33479 ID_Start ID_Continue

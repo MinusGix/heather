@@ -1,0 +1,127 @@
+// Vary the two character tests while keeping the scanner, escape
+// semantics and resulting syntax trees fixed.
+import self::identifier_joiners;
+import self::identifier_sweep;
+
+namespace IdentifierPolicy {
+    fn validate(
+        s: ℕ → Bool,
+        part: JSCodePoint → Bool,
+        xs: List<Identifiers::IdentifierStart>,
+    ) → Option<Identifiers::IdentifierName> {
+        match xs {
+            [] => None,
+            [x, ..tail] => {
+                if name(s, part, [x, ..tail].map(Identifiers::start)) {
+                    Some(IdentifierText::tree(x, tail))
+                } else {
+                    None
+                }
+            },
+        }
+    }
+
+    fn parse(s: ℕ → Bool, part: JSCodePoint → Bool, raw: List<JSCodePoint>) → Option<Identifiers::IdentifierName> {
+        IdentifierText::pieces(raw).bind(IdentifierText::sequence).bind(validate(s, part))
+    }
+
+    priv theorem accepts(
+        s: ℕ → Bool, p: JSCodePoint → Bool, x: Identifiers::IdentifierStart, xs: List<Identifiers::IdentifierStart>,
+    ): validate(s, p, [x, ..xs]).is_some() = name(s, p, [x, ..xs].map(Identifiers::start)) {
+        rw(validate);
+        if ok: name(s, p, [x, ..xs].map(Identifiers::start)) { Refl() } else { Refl() }
+    }
+
+    theorem probe_first(s: ℕ → Bool, p: JSCodePoint → Bool, c: JSCodePoint):
+        parse(s, p, IdentifierSweep::raw(c, true)).is_some() = start(s, c)
+    {
+        rw(parse, IdentifierSweep::scanned, Option::bind, IdentifierSweep::single);
+        accepts(s, p, IdentifierSweep::decoded(c), []).trans(single(s, p, c))
+    }
+
+    theorem probe_second(s: ℕ → Bool, p: JSCodePoint → Bool, c: JSCodePoint):
+        parse(s, p, IdentifierSweep::raw(c, false)).is_some() = p(c)
+    {
+        rw(parse, IdentifierSweep::scanned, Option::bind, IdentifierSweep::second);
+        accepts(s, p, Identifiers::IdentifierStart::Initial(IdentifierSweep::dollar), [IdentifierSweep::decoded(c)]).trans(second(s, p, c))
+    }
+
+    // Equality of the two bits per code point implies equality of all
+    // parse trees, including failures on malformed or out-of-range escapes.
+    theorem complete(s, t: ℕ → Bool, p, q: JSCodePoint → Bool):
+        (∀ raw: List<JSCodePoint>, parse(s, p, raw) = parse(t, q, raw))
+            ↔ (∀ cs: List<JSCodePoint>, name(s, p, cs) = name(t, q, cs))
+    {
+        ⟨
+            λ same => {
+                have bits: ∀ raw: List<JSCodePoint>, parse(s, p, raw).is_some() = parse(t, q, raw).is_some() :=
+                    λ raw => cong_fn(Option::is_some, same(raw));
+                test_iff(s, t, p, q).mpr(⟨
+                    λ c => probe_first(s, p, c).symm.trans(bits(IdentifierSweep::raw(c, true))).trans(probe_first(t, q, c)),
+                    λ c => probe_second(s, p, c).symm.trans(bits(IdentifierSweep::raw(c, false))).trans(probe_second(t, q, c)),
+                ⟩)
+            },
+            λ same raw => {
+                rw(parse);
+                match IdentifierText::pieces(raw).bind(IdentifierText::sequence) {
+                    None => Refl(),
+                    Some(xs) => match xs {
+                        [] => Refl(),
+                        [x, ..tail] => { rw(validate, same([x, ..tail].map(Identifiers::start))); Refl() },
+                    },
+                }
+            },
+        ⟩
+    }
+
+    theorem sweep(s, t: ℕ → Bool, p, q: JSCodePoint → Bool):
+        (∀ c: JSCodePoint, ∀ pos: Bool,
+            parse(s, p, IdentifierSweep::raw(c, pos)).is_some() =
+            parse(t, q, IdentifierSweep::raw(c, pos)).is_some())
+            ↔ (∀ raw: List<JSCodePoint>, parse(s, p, raw) = parse(t, q, raw))
+    {
+        ⟨
+            λ tests => {
+                have left: ∀ c: JSCodePoint, start(s, c) = start(t, c) := λ c => {
+                    have h := tests(c, true);
+                    rw(probe_first, probe_first(t, q, c)) in h;
+                    h
+                };
+                have right: ∀ c: JSCodePoint, p(c) = q(c) := λ c => {
+                    have h := tests(c, false);
+                    rw(probe_second, probe_second(t, q, c)) in h;
+                    h
+                };
+                complete(s, t, p, q).mpr(test_iff(s, t, p, q).mpr(⟨left, right⟩))
+            },
+            λ all c pos => cong_fn(Option::is_some, all(IdentifierSweep::raw(c, pos))),
+        ⟩
+    }
+
+    theorem can_drop(s, p: ℕ → Bool):
+        (∀ raw: List<JSCodePoint>, parse(s, before(p), raw) = parse(s, after(p), raw)) ↔ p(0x200c) ∧ p(0x200d)
+    {
+        have syntax := complete(s, s, before(p), after(p));
+        have pair := joiners(s, p);
+        ⟨λ same => pair.mp(syntax.mp(same)), λ yes => syntax.mpr(pair.mpr(yes))⟩
+    }
+
+    theorem actual(raw: List<JSCodePoint>): parse(first, after(rest), raw) = IdentifierText::parse(raw) {
+        rw(parse, IdentifierText::parse);
+        match IdentifierText::pieces(raw).bind(IdentifierText::sequence) {
+            None => Refl(),
+            Some(xs) => match xs {
+                [] => Refl(),
+                [x, ..tail] => {
+                    rw(validate, IdentifierText::validate, Identifiers::checked, IdentifierText::tree_points,
+                        current([x, ..tail].map(Identifiers::start)));
+                    Refl()
+                },
+            },
+        }
+    }
+
+    theorem redundant(raw: List<JSCodePoint>): parse(first, before(rest), raw) = IdentifierText::parse(raw) {
+        can_drop(first, rest).mpr(included)(raw).trans(actual(raw))
+    }
+}

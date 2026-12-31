@@ -188,6 +188,8 @@ The four [indexed reads](../scripts/ecma-import/compare-access.py) have 586 chec
 
 [A disappearing key](../docs/library/javascript-arrays.md#a-getter-that-changes-the-answer) is a checked counterexample to matching the two columns unconditionally. The getter deletes `b` and creates `c`. `ChangingKeys::example` reads two names, one value and one entry via `CreateListFromArrayLike`.
 
+[Identifier upgrades](../docs/library/javascript-functions.md#when-is-it-safe-to-drop-the-two-joiners) compare six editions and four Unicode tables. Removing the two explicit terminals preserves every parse exactly when both joiners are in `ID_Continue`. The supported versions form a strictly increasing chain with a distinguishing escape for every upgrade.
+
 [An exhaustive comparison](../docs/library/javascript-functions.md#can-every-code-point-appear-in-a-name) covers both identifier positions and both Unicode properties. Heather checks the entire space in 1,915 ranges. Five engines agree throughout. The two older engines differ at 4,699 and 9,758 points. The observations can be replayed offline.
 
 [Identifier probes](../docs/library/javascript-functions.md#which-identifier-checks-differ-between-engines) cover 2,176 property and function cases plus 858 modules. Node 24 accepts escaped `eval` and `arguments` in nested strict bindings rejected by Node 26. The 375 Test262 files run in 723 modes, including a real module.

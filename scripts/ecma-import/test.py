@@ -71,6 +71,8 @@ import identifier_checks
 import reserved_schema
 import reserved_model
 import unicode_id
+import unicode_updates
+import identifier_editions
 import identifier_model
 import identifier_tree
 import digit_schema
@@ -5615,6 +5617,81 @@ class SharedAllocationTests(unittest.TestCase):
         self.assertIn("OrderUnordered, true, block, 0, 8", shared_allocation.emit_allocation(plan))
 
 
+class IdentifierHistoryTests(unittest.TestCase):
+    def test_id_rules_are_generated_from_six_editions(self):
+        e = identifier_editions
+        files = e.files()
+        self.assertEqual(len(files), 7)
+        for path, code in files.items():
+            self.assertEqual(path.read_text(), code)
+        for path in e.PINS:
+            old = path in e.EARLIER
+            initial, part = e.rules(files[path], old)
+            self.assertEqual(initial.extras, (36, 95))
+            self.assertEqual(part.extras, (36, 8204, 8205) if old else (36,))
+
+    def test_old_named_controls_and_early_errors_are_not_interchangeable(self):
+        e = identifier_editions
+        path = DIRECTORY / "identifier-2024.html"
+        text = e.snapshot(path)
+        for old, new in (("U+200C", "U+200D"), ("&lt;ZWNJ&gt;", "&lt;ZWJ&gt;"),
+                         ("is not some Unicode", "is some Unicode"),
+                         ("matched by the |IdentifierStartChar|", "matched by the |IdentifierPartChar|"),
+                         ("|IdentifierPart|", "|WhiteSpace|")):
+            self.assertIn(old, text)
+            with self.assertRaises(ValueError, msg=old):
+                e.rules(text.replace(old, new, 1), True)
+        with self.assertRaises(ValueError):
+            e.snapshot(path, text.encode())
+        snapshots = {p: e.snapshot(p) for p in e.PINS}
+        snapshots[path] = text.replace("U+200C", "U+200B")
+        with self.assertRaisesRegex(ValueError, "within an edition group"):
+            e.render(snapshots)
+
+    def test_all_four_membership_vectors_and_their_trees(self):
+        u = unicode_updates
+        rows = u.intervals(u.SOURCE.read_text())
+        self.assertEqual([len(column) for column in rows.values()], [4, 40, 34])
+        values = u.reconstruct(rows)
+        self.assertEqual([values[v].count(3) for v in u.RELEASES], [136345, 136967, 141269, 145916])
+        self.assertEqual([values[v][0x200c] for v in u.RELEASES], [0, 2, 2, 2])
+        for i, v in enumerate(u.CHANGES):
+            previous = list(u.RELEASES)[i]
+            self.assertEqual(list(u.added(values[previous], values[v])), rows[v])
+        self.assertEqual(u.generate(rows), u.OUTPUT.read_text())
+
+    def test_reject_lost_membership_promotion_or_changed_edition(self):
+        u = unicode_updates
+        for a, b in ((2, 3), (2, 0), (3, 2), (0, 1)):
+            with self.assertRaises(ValueError):
+                list(u.added(bytes([a]), bytes([b])))
+        text = u.SOURCE.read_text()
+        for old, new in (("15.1.0 200C..200D", "15.1.0 200C..200C"),
+                         ("16.0.0 1C89", "17.0.0 1C89"),
+                         ("30FB..30FB ID_Continue", "30FB..30FB ID_Start ID_Continue"),
+                         ("FF65..FF65", "FF65..FF64")):
+            self.assertIn(old, text)
+            with self.assertRaises(ValueError, msg=old):
+                u.reconstruct(u.intervals(text.replace(old, new, 1)))
+        with self.assertRaises(ValueError):
+            u.original("15.0.0", text.encode())
+
+    def test_joiners_distinguish_grammars_only_before_unicode_15_1(self):
+        u = unicode_updates
+        vectors = u.reconstruct(u.intervals(u.SOURCE.read_text()))
+        combinations = u.profiles(vectors)
+        self.assertEqual(len(combinations), 5)
+        capture = Path(__file__).with_name("identifier-observations.txt")
+        data = sweep_observations.read(capture.read_text())
+        matches = [combinations[col] for col in sweep_observations.profiles(data)]
+        self.assertEqual([list(match) for match in matches], [["16.0.0"], ["17.0.0"], ["15.0.0"]])
+        self.assertEqual(matches[2]["15.0.0"], ["2022", "2023", "2024"])
+        self.assertEqual(len(matches[1]["17.0.0"]), 6)
+        old, new = [u.predictions(vectors["15.0.0"], identifier_editions.rules(
+            (DIRECTORY / f"identifier-{year}.html").read_text(), year < 2025)) for year in (2024, 2025)]
+        self.assertEqual([i for i, (x, y) in enumerate(zip(old, new, strict=True)) if x != y], [0x200c, 0x200d])
+
+
 class SweepTests(unittest.TestCase):
     def test_block_boundaries_and_full_captures(self):
         o = sweep_observations
@@ -8982,6 +9059,12 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_identifier_upgrades_depend_on_the_controls_and_additions(self):
+        self.reject_mutation(identifier_editions.GENERATED, "n == 8204 || n == 8205", "n == 8205",
+                             "identifier_joiners.hthr")
+        self.reject_mutation(unicode_updates.OUTPUT, "span(0x2ebf0, 0x2ee5e", "span(0x2ebf1, 0x2ee5e",
+                             "identifier_growth.hthr")
 
     def test_escaping_cannot_change_identifier_acceptance(self):
         file = reserved_model.OUTPUT

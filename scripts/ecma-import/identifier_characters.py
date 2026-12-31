@@ -40,21 +40,26 @@ def delimiters():
     return {k: ord(c) for k, c in keys.items()}
 
 
-def characters(node):
-    prop, *literals = g.LEAVES[node + "Char"]
-    description, = g.LEAVES[prop]
+def characters(node, leaves=g.LEAVES, named=None):
+    prop, *literals = leaves[node + "Char"]
+    description, = leaves[prop]
     m = re.fullmatch(r"> any Unicode code point with the Unicode property “(ID_Start|ID_Continue)”", description)
-    if not m or not all(re.fullmatch(r"`.`", c) for c in literals):
+    symbols = named or {}
+    if not m or not all(c in symbols or re.fullmatch(r"`.`", c) for c in literals):
         raise ValueError(f"unsupported {node} character class")
-    return m[1], tuple(ord(c[1]) for c in literals)
+    return m[1], tuple(symbols[c] if c in symbols else ord(c[1]) for c in literals)
 
 
 def source(text):
+    _, grammar = g.source(text)
+    return errors(text, grammar)
+
+
+def errors(text, grammar, *, leaves=g.LEAVES, named=None, article="the "):
     from source import clauses
 
     section = clauses(text, {CLAUSE: None})[CLAUSE]
     origin = text.index(section)
-    _, grammar = g.source(text)
     start = re.match(r'\s*<emu-clause id="' + CLAUSE + r'">\s*<h1>Static Semantics: Early Errors</h1>', section)
     if not start:
         raise ValueError("unexpected identifier early error header")
@@ -66,15 +71,15 @@ def source(text):
             raise ValueError(f"expected an escape early error on {expected}")
         pos = entry.end()
         condition = re.fullmatch(
-            r"It is a Syntax Error if the IdentifierCodePoint of \|UnicodeEscapeSequence\| is (not )?some "
+            rf"It is a Syntax Error if {re.escape(article)}IdentifierCodePoint of \|UnicodeEscapeSequence\| is (not )?some "
             r"Unicode code point matched by the \|(IdentifierStart|IdentifierPart)Char\| lexical grammar production\.",
             " ".join(entry[2].split()))
         if not condition:
             raise ValueError(f"unsupported {node} early error")
-        prop, extras = characters(node)
+        prop, extras = characters(node, leaves, named)
         rules.append(Rule(node, prop, extras, condition[2], bool(condition[1])))
         locations[node] = {
-            "class": grammar[node + "Char"], "property": grammar[g.LEAVES[node + "Char"][0]],
+            "class": grammar[node + "Char"], "property": grammar[leaves[node + "Char"][0]],
             "production": text.count("\n", 0, origin + entry.start(1)) + 1,
             "error": text.count("\n", 0, origin + entry.start(2)) + 1,
         }

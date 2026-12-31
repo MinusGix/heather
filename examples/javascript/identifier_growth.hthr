@@ -1,0 +1,124 @@
+// One character per release distinguishes all four languages.
+// A successful probe reports a real syntax tree for a concrete source.
+import self::identifier_releases;
+
+namespace IdentifierVersion {
+    fn witness(a: Version) → ℕ {
+        match a {
+            U15 => 0x41,
+            U15_1 => 0x2ebf0,
+            U16 => 0x1c89,
+            U17 => 0x88f,
+        }
+    }
+
+    fn FirstAt(a: Version, n: ℕ) → Sort {
+        ∃ c: JSCodePoint, c.value = n
+            ∧ (∀ v: Version, parse(v, IdentifierSweep::raw(c, true)).is_some() ↔ rank(a) <= rank(v))
+    }
+
+    priv theorem criterion(n, a, b: ℕ, nd: n ≠ 36, nu: n ≠ 95): IdentifierPolicy::initial(n, true && a <= b) ↔ a <= b {
+        by ground(IdentifierPolicy::initial)
+    }
+
+    priv theorem threshold(
+        a: Version, n: ℕ,
+        letter: UnicodeID::member(UnicodeID::data, true, n),
+        first_in: entry(n) = a,
+        ordinary: n ≠ 36, normal: n ≠ 95,
+    ): FirstAt(a, n) {
+        have bound := Char::is_scalar_iff.mp(UnicodeID::scalar(UnicodeID::data, true, n, letter)).left;
+        let c := Identifiers::code(n, bound);
+        have same: c.value = n := Refl();
+        ⟨c, same, λ v => {
+            rw(parse, IdentifierPolicy::probe_first, IdentifierPolicy::start, same, first,
+                member, first_in, letter);
+            criterion(n, rank(a), rank(v), ordinary, normal)
+        }⟩
+    }
+
+    // The CJK Extension I start is far above the BMP. Locate it by
+    // interval, including the gaps in both later additions.
+    priv theorem extension_i: entry(0x2ebf0) = U15_1 {
+        have a := UnicodeID::both(UnicodeID::new_17_0_0_data, [true, true, true, true, false, true],
+            ⟨0x2ceae, 0x323b0, false, false⟩, 0x2ebf0, Refl(), by omega, by omega);
+        have b := UnicodeID::both(UnicodeID::new_16_0_0_data, [true, true, true, true, true, true],
+            ⟨0x1e5fb, 0x110000, false, false⟩, 0x2ebf0, Refl(), by omega, by omega);
+        have c := UnicodeID::both(UnicodeID::new_15_1_0_data, [true],
+            ⟨0x2ebf0, 0x2ee5e, true, true⟩, 0x2ebf0, Refl(), le_refl(_), by omega);
+        rw(entry, a.right, b.right, c.right);
+        Refl()
+    }
+
+    priv theorem first_u15: FirstAt(U15, witness(U15)) {
+        threshold(U15, 0x41, UnicodeID::both(UnicodeID::data,
+            [false, false, false, false, false, false, false, false, false], ⟨0x41, 0x5b, true, true⟩,
+            0x41, Refl(), le_refl(_), by omega).left, Refl(), by omega, by omega)
+    }
+
+    priv theorem first_u15_1: FirstAt(U15_1, witness(U15_1)) {
+        threshold(U15_1, 0x2ebf0, UnicodeID::both(UnicodeID::data,
+            [true, true, true, true, true, true, true, false], ⟨0x2ebf0, 0x2ee5e, true, true⟩,
+            0x2ebf0, Refl(), le_refl(_), by omega).left, extension_i, by omega, by omega)
+    }
+
+    priv theorem first_u16: FirstAt(U16, witness(U16)) {
+        threshold(U16, 0x1c89, UnicodeID::both(UnicodeID::data,
+            [false, true, false, true, false, true, true, true, true], ⟨0x1c80, 0x1c8b, true, true⟩,
+            0x1c89, Refl(), by omega, by omega).left, Refl(), by omega, by omega)
+    }
+
+    priv theorem first_u17: FirstAt(U17, witness(U17)) {
+        threshold(U17, 0x88f, UnicodeID::both(UnicodeID::data,
+            [false, false, false, true, false, false, false, true, true], ⟨0x889, 0x890, true, true⟩,
+            0x88f, Refl(), by omega, by omega).left, Refl(), by omega, by omega)
+    }
+
+    theorem cutoff(a: Version): FirstAt(a, witness(a)) {
+        match a {
+            U15 => first_u15,
+            U15_1 => first_u15_1,
+            U16 => first_u16,
+            U17 => first_u17,
+        }
+    }
+
+    fn IncludedIn(a, b: Version) → Sort {
+        ∀ raw: List<JSCodePoint>, ∀ t: Identifiers::IdentifierName, parse(a, raw) = Some(t) → parse(b, raw) = Some(t)
+    }
+
+    theorem inclusion(a, b: Version): IncludedIn(a, b) ↔ rank(a) <= rank(b) {
+        ⟨
+            λ h => {
+                let ⟨c, _, starts⟩ := cutoff(a);
+                let raw := IdentifierSweep::raw(c, true);
+                have works := starts(a).mpr(le_refl(rank(a)));
+                have target := h(raw, parse(a, raw).here(works), Option::here_is(parse(a, raw), works));
+                have yes: parse(b, raw).is_some() := { rw(target); Refl() };
+                starts(b).mp(yes)
+            },
+            λ earlier => preserves(a, b, earlier),
+        ⟩
+    }
+
+    theorem strict(a, b: Version, older: rank(a) < rank(b)):
+        ∃ c: JSCodePoint, ∃ t: Identifiers::IdentifierName, c.value = witness(b)
+            ∧ parse(a, IdentifierSweep::raw(c, true)) = None
+            ∧ parse(b, IdentifierSweep::raw(c, true)) = Some(t)
+    {
+        let ⟨c, point, starts⟩ := cutoff(b);
+        let raw := IdentifierSweep::raw(c, true);
+        have works := starts(b).mpr(le_refl(rank(b)));
+        have no: ¬parse(a, raw).is_some() := λ h => {
+            have backward := starts(a).mp(h);
+            by omega
+        };
+        have miss: parse(a, raw) = None := {
+            match parse(a, raw) generalizing (no) {
+                None => Refl(),
+                Some(_) => false_elim(no(Refl())),
+            }
+        };
+        ⟨c, parse(b, raw).here(works), point, miss, Option::here_is(parse(b, raw), works)⟩
+    }
+}

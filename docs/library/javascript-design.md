@@ -356,6 +356,7 @@ and produce a perfectly well-typed definition.
 | `BoundNames` | [Recover names in order and prove a trailing comma law](javascript-functions.md#what-does-a-pattern-bind) |
 | `MV` of digits, `HexEscapeSequence` and `Hex4Digits` | [Check braced escapes and prove agreement with the four-digit form](javascript-functions.md#which-hex-escapes-are-equivalent) |
 | `IdentifierName` source text | [Read one spelling and prove both directions](javascript-functions.md#reading-a-name-from-source-text) |
+| Changes in the identifier language between Unicode 15.0, 15.1, 16 and 17 | [When is it safe to drop the two joiners?](javascript-functions.md#when-is-it-safe-to-drop-the-two-joiners) |
 | Identifier syntax and Unicode property escapes across all 1,114,112 code points | [Replay the seven-engine comparison](javascript-functions.md#can-every-code-point-appear-in-a-name) |
 | Identifier spellings, grammar flags and module code | [Compare parsing and UTF-16 property keys with engines](javascript-functions.md#which-identifier-checks-differ-between-engines) |
 | `ReservedWord` and the ten syntactic identifier errors | [Distinguish grammar choices from final acceptance](javascript-functions.md#can-escapes-hide-a-reserved-word) |

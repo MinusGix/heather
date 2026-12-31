@@ -565,6 +565,83 @@ expands the ranges against both the capture and the flat Unicode data.
 The engines, fixture and transcription of observations remain experimental
 inputs. A checked difference alone cannot identify a bug in an engine.
 
+## When is it safe to drop the two joiners?
+
+`a\u200C` and `a\u200D` are both legal identifier spellings. In
+[ES2024](https://github.com/tc39/ecma262/blob/0b24a049c11fe0604b1c929772e7cbd671b78492/spec.html#L16576-L16580)
+the grammar listed ZERO WIDTH NON-JOINER and ZERO WIDTH JOINER explicitly.
+[ES2025](https://github.com/tc39/ecma262/blob/84b38ad852ff426795fa29cebc06949027336c64/spec.html#L16798-L16800)
+omits both terminals. What would happen if an implementation took that
+edit while keeping an older Unicode table?
+
+[`IdentifierPolicy::can_drop`](../../examples/javascript/identifier_upgrade.hthr)
+answers for **any** choice of Unicode properties. The two grammars
+return the same parse tree or failure for every spelling exactly when
+`ID_Continue` already includes U+200C and U+200D. A dollar sign followed
+by an escape for a missing joiner distinguishes the grammars.
+[`upgrade`](../../examples/javascript/identifier_joiners.hthr) also
+characterizes agreement when the property tables change at the same time.
+
+There is a reason to test the two positions in the [sweep](#can-every-code-point-appear-in-a-name).
+For parsers that vary only these two character tests,
+[`IdentifierPolicy::sweep`](../../examples/javascript/identifier_upgrade.hthr)
+proves that agreement on those two Boolean probes per code point is
+equivalent to equality of **all parse results**. One direction uses a
+one-character name for the first test and a universally valid dollar
+prefix for the second. In the other direction, the common scanner and
+escape decoder supply the same sequence, and pointwise equality extends
+to the test on the tail of any length. This hypothesis about a shared
+parser is essential. The theorem does not establish that a particular
+engine tokenizes arbitrary JavaScript correctly.
+
+### Which Unicode upgrades preserve a parse?
+
+[`IdentifierVersion::inclusion`](../../examples/javascript/identifier_growth.hthr)
+gives an exact order on four versions of the identifier language. The
+15.0 model uses the explicit joiners. From 15.1 onwards
+[`new_grammar`](../../examples/javascript/identifier_releases.hthr)
+also permits the shorter rule. For these models every successful parse
+in version `a` returns the same tree in `b` **if and only if** `a` is
+no newer than `b`. Each strict upgrade admits a witness that every
+earlier version here rejects.
+
+| Unicode | ID_Start | ID_Continue | A distinguishing initial escape |
+|---|---:|---:|---|
+| 15.0 | 136,345 | 139,482 | `\u{000041}` is present in all four |
+| 15.1 | 136,967 | 140,108 | `\u{02ebf0}` |
+| 16.0 | 141,269 | 144,541 | `\u{001c89}` |
+| 17.0 | 145,916 | 149,240 | `\u{00088f}` |
+
+The [reader](../../scripts/ecma-import/identifier_editions.py) checks
+the character classes, the table giving values to the old terminals,
+and the two escape errors in six ECMA-262 snapshots. The [Unicode reader](../../scripts/ecma-import/unicode_updates.py)
+reconstructs both properties over the entire code space from the
+[78 additions](../../examples/javascript/identifier-additions.txt)
+and the [Unicode 17 table](#checking-the-unicode-data). It verifies an
+independent digest of each complete pair of property vectors. A removal
+or the promotion of an existing continuation to an initial would require
+another representation. The importer rejects either change.
+
+```sh
+scripts/ecma-import/identifier_editions.py
+scripts/ecma-import/unicode_updates.py --compare scripts/ecma-import/identifier-observations.txt
+scripts/capped target/release/heather check --root examples/javascript examples/javascript/identifier_growth.hthr
+```
+
+To recheck the inputs, pass `--spec 2024 /path/to/spec.html` to
+`identifier_editions.py`, repeating the option for other years or
+`draft`. Pass `--ucd /path/to/ucd` to `unicode_updates.py` with the
+[version directories](https://github.com/unicode-org/unicodetools/tree/243a758f24ad7d9a900235c580d3ac97de8668e8/unicodetools/data/ucd)
+`15.0.0` through `17.0.0` from the table. Both readers check the full
+input digests before extracting and support `--write`.
+
+The empirical comparison tries each set of grammar rules with each
+Unicode table. Every SpiderMonkey 128 result matches Unicode 15.0 with
+the older grammar. QuickJS 2025 matches Unicode 16.0, and the remaining
+five engines match Unicode 17.0. For the latter two tables both grammars
+give the same observations. These matches describe the tested behavior.
+They cannot identify which implementation or data files an engine uses.
+
 ## Comparing parameter checks with engines
 
 ```sh

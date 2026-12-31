@@ -1,0 +1,117 @@
+<!-- Excerpts from tc39/ecma262@d048f32e861c2ed4a26f59a50d392918f26da3ba, spec.html. © Ecma International. See LICENSE-ECMA. -->
+
+    <emu-table id="table-format-control-code-point-usage" caption="Format-Control Code Point Usage" oldids="table-31">
+      <table>
+        <tr>
+          <th>
+            Code Point
+          </th>
+          <th>
+            Name
+          </th>
+          <th>
+            Abbreviation
+          </th>
+          <th>
+            Usage
+          </th>
+        </tr>
+        <tr>
+          <td>
+            `U+200C`
+          </td>
+          <td>
+            ZERO WIDTH NON-JOINER
+          </td>
+          <td>
+            &lt;ZWNJ>
+          </td>
+          <td>
+            |IdentifierPart|
+          </td>
+        </tr>
+        <tr>
+          <td>
+            `U+200D`
+          </td>
+          <td>
+            ZERO WIDTH JOINER
+          </td>
+          <td>
+            &lt;ZWJ>
+          </td>
+          <td>
+            |IdentifierPart|
+          </td>
+        </tr>
+        <tr>
+          <td>
+            `U+FEFF`
+          </td>
+          <td>
+            ZERO WIDTH NO-BREAK SPACE
+          </td>
+          <td>
+            &lt;ZWNBSP>
+          </td>
+          <td>
+            |WhiteSpace|
+          </td>
+        </tr>
+      </table>
+    </emu-table>
+
+<emu-grammar type="definition">
+      PrivateIdentifier ::
+        `#` IdentifierName
+
+      IdentifierName ::
+        IdentifierStart
+        IdentifierName IdentifierPart
+
+      IdentifierStart ::
+        IdentifierStartChar
+        `\` UnicodeEscapeSequence
+
+      IdentifierPart ::
+        IdentifierPartChar
+        `\` UnicodeEscapeSequence
+
+      IdentifierStartChar ::
+        UnicodeIDStart
+        `$`
+        `_`
+
+      IdentifierPartChar ::
+        UnicodeIDContinue
+        `$`
+        &lt;ZWNJ&gt;
+        &lt;ZWJ&gt;
+
+      // emu-format ignore
+      AsciiLetter :: one of
+        `a` `b` `c` `d` `e` `f` `g` `h` `i` `j` `k` `l` `m` `n` `o` `p` `q` `r` `s` `t` `u` `v` `w` `x` `y` `z`
+        `A` `B` `C` `D` `E` `F` `G` `H` `I` `J` `K` `L` `M` `N` `O` `P` `Q` `R` `S` `T` `U` `V` `W` `X` `Y` `Z`
+
+      UnicodeIDStart ::
+        &gt; any Unicode code point with the Unicode property &ldquo;ID_Start&rdquo;
+
+      UnicodeIDContinue ::
+        &gt; any Unicode code point with the Unicode property &ldquo;ID_Continue&rdquo;
+    </emu-grammar>
+
+      <emu-clause id="sec-identifier-names-static-semantics-early-errors">
+        <h1>Static Semantics: Early Errors</h1>
+        <emu-grammar>IdentifierStart :: `\` UnicodeEscapeSequence</emu-grammar>
+        <ul>
+          <li>
+            It is a Syntax Error if IdentifierCodePoint of |UnicodeEscapeSequence| is not some Unicode code point matched by the |IdentifierStartChar| lexical grammar production.
+          </li>
+        </ul>
+        <emu-grammar>IdentifierPart :: `\` UnicodeEscapeSequence</emu-grammar>
+        <ul>
+          <li>
+            It is a Syntax Error if IdentifierCodePoint of |UnicodeEscapeSequence| is not some Unicode code point matched by the |IdentifierPartChar| lexical grammar production.
+          </li>
+        </ul>
+      </emu-clause>

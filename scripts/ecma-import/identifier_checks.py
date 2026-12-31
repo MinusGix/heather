@@ -19,6 +19,11 @@ def shared(rules):
     return values.pop()
 
 
+def predicate(rule, point, member):
+    extra = [f"{point} == {n}" for n in rule.extras]
+    return " || ".join([*extra, member])
+
+
 def definitions(rules, prefix=""):
     out = {}
 
@@ -31,9 +36,9 @@ def definitions(rules, prefix=""):
         if node != rule.node:
             raise ValueError("misplaced identifier rule")
         initial = {"ID_Start": "true", "ID_Continue": "false"}[rule.prop]
-        extra = [f"c.value == {n}" for n in rule.extras]
         char = LAYOUT[node][0] + "_char"
-        fn(char, "c: JSCodePoint", " || ".join([*extra, f"UnicodeID::member(UnicodeID::data, {initial}, c.value)"]))
+        member = f"UnicodeID::member(UnicodeID::data, {initial}, c.value)"
+        fn(char, "c: JSCodePoint", predicate(rule, "c.value", member))
     for rule in rules:
         base, tags = LAYOUT[rule.node]
         direct, escape = tags.split()

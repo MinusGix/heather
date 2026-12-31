@@ -23,12 +23,16 @@ TOP = 0x110000
 def extract(data):
     if hashlib.sha256(data).hexdigest() != UPSTREAM:
         raise ValueError(f"expected Unicode 17.0.0 DerivedCoreProperties.txt at {UCD}")
+    return HEADER + property_rows(data)
+
+
+def property_rows(data):
     rows = []
     for line, raw in enumerate(data.decode("utf-8").splitlines(), 1):
         code, sep, prop = raw.partition("#")[0].partition(";")
         if sep and prop.strip() in PROPERTIES:
             rows.append(f"{line} {code.strip()} ; {prop.strip()}\n")
-    return HEADER + "".join(rows)
+    return "".join(rows)
 
 
 def pinned():
@@ -38,11 +42,11 @@ def pinned():
     return data.decode("utf-8")
 
 
-def intervals(text):
-    if not text.startswith(HEADER):
+def intervals(text, header=HEADER):
+    if not text.startswith(header):
         raise ValueError("missing identifier data version")
     last, prev = 0, {prop: 0 for prop in PROPERTIES}
-    for row in text[len(HEADER):].splitlines():
+    for row in text[len(header):].splitlines():
         m = re.fullmatch(r"([1-9][0-9]*) ([0-9A-F]{4,6})(?:\.\.([0-9A-F]{4,6}))? ; (ID_Start|ID_Continue)", row)
         if not m or int(m[1]) <= last:
             raise ValueError(f"bad Unicode source location or interval: {row}")
@@ -133,10 +137,10 @@ def arguments(spans, n):
     return f"{path}, ⟨{lo:#x}, {hi:#x}, {starts}, {part}⟩, {n:#x}".lower()
 
 
-def emitted(code):
+def emitted(code, prefix=""):
     """Read the serialized tree back in order, following each helper once."""
     blocks = {}
-    name, number = r"part_[0-9]+_[0-9a-f]+", r"0x[0-9a-f]+"
+    name, number = re.escape(prefix) + r"part_[0-9]+_[0-9a-f]+", r"0x[0-9a-f]+"
     header = re.compile(rf"priv fn ({name}) → Table\({number}, {number}\) \{{ ([^{{}}]+) \}}")
     step = re.compile(rf"gap\(\)|({name})|span\(({number}), ({number}), (true|false), ")
 
@@ -170,7 +174,7 @@ def emitted(code):
             raise ValueError("bad Unicode subtree definition")
         blocks[m[1]] = rows
         body = body[m.end():].lstrip()
-    main = re.fullmatch(rf"fn data → Properties \{{ ⟨({name}), ({name})⟩ \}} \}}", body)
+    main = re.fullmatch(rf"fn {re.escape(prefix)}data → Properties \{{ ⟨({name}), ({name})⟩ \}} \}}", body)
     if not main:
         raise ValueError("missing Unicode tree roots")
     rows = take(main[1]) + take(main[2])
@@ -179,8 +183,7 @@ def emitted(code):
     return rows
 
 
-def generate(text):
-    spans = runs(text)
+def tree(spans, prefix=""):
     parts = []
 
     def nest(t):
@@ -199,7 +202,7 @@ def generate(text):
             term = f"{head},\n    {nest(left)},\n    {nest(right)})"
         if depth % 2 or depth > 6:
             return term
-        name = f"part_{depth}_{lo:x}"
+        name = f"{prefix}part_{depth}_{lo:x}"
         head = f"    priv fn {name} → Table({lo:#x}, {hi:#x})"
         body = f"{head} {{ {term} }}"
         if len(body) > 120 or "\n" in term:
@@ -210,11 +213,16 @@ def generate(text):
     low, high = split(spans)
     below = subtree(low, 0, 0xd800, 0)
     above = subtree(high, 0xe000, TOP, 0)
-    parts.append(f"    fn data → Properties {{ ⟨{below}, {above}⟩ }}")
+    parts.append(f"    fn {prefix}data → Properties {{ ⟨{below}, {above}⟩ }}")
+    return "\n\n".join(parts)
+
+
+def generate(text):
+    spans = runs(text)
     code = ("// Unicode 17.0.0, DerivedCoreProperties.txt. See identifier-unicode.txt and LICENSE-UNICODE.\n"
             "// © 2025 Unicode®, Inc. Regenerate with scripts/ecma-import/unicode_id.py --write.\n"
             "import self::identifier_ranges;\n\n"
-            "namespace UnicodeID {\n" + "\n\n".join(parts) + "\n}\n")
+            "namespace UnicodeID {\n" + tree(spans) + "\n}\n")
     printed = emitted(code)
     if printed != spans:
         raise ValueError("Unicode intervals changed during emission")

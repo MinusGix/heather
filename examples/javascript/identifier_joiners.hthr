@@ -1,0 +1,154 @@
+// Compare identifier classes independently of the choice of Unicode
+// edition. One-letter names test starts. Prefixing a dollar sign tests
+// any continuation because that prefix is valid in every edition.
+import self::identifier_policies;
+import self::identifier_validity;
+import self::identifier_intervals;
+
+namespace IdentifierPolicy {
+    fn start(s: ℕ → Bool, c: JSCodePoint) → Bool { initial(c.value, s(c.value)) }
+
+    fn before(p: ℕ → Bool, c: JSCodePoint) → Bool { through_2024(c.value, p(c.value)) }
+
+    fn after(p: ℕ → Bool, c: JSCodePoint) → Bool { since_2025(c.value, p(c.value)) }
+
+    fn name(s: ℕ → Bool, part: JSCodePoint → Bool, cs: List<JSCodePoint>) → Bool {
+        match cs {
+            [] => false,
+            [c, ..tail] => start(s, c) && tail.all(part),
+        }
+    }
+
+    theorem single(s: ℕ → Bool, part: JSCodePoint → Bool, c: JSCodePoint): name(s, part, [c]) = start(s, c) {
+        rw(name, List::all);
+        by ground
+    }
+
+    theorem second(
+        s: ℕ → Bool, part: JSCodePoint → Bool, c: JSCodePoint,
+    ): name(s, part, [Identifiers::code(36), c]) = part(c) {
+        have ok: start(s, Identifiers::code(36)) = true := Refl();
+        rw(name, ok, List::all);
+        by ground
+    }
+
+    priv theorem same_tail(
+        p, q: JSCodePoint → Bool,
+        eq: ∀ c: JSCodePoint, p(c) = q(c),
+        cs: List<JSCodePoint>,
+    ): cs.all(p) = cs.all(q) {
+        match cs {
+            [] => Refl(),
+            [c, ..t] with (ih) => { rw(List::all, eq(c), ih); Refl() },
+        }
+    }
+
+    // To prove equality on every finite name it suffices to check two
+    // contexts per code point. Both conditions are also necessary.
+    theorem test_iff(s, t: ℕ → Bool, p, q: JSCodePoint → Bool):
+        (∀ cs: List<JSCodePoint>, name(s, p, cs) = name(t, q, cs))
+            ↔ (∀ c: JSCodePoint, start(s, c) = start(t, c)) ∧ (∀ c: JSCodePoint, p(c) = q(c))
+    {
+        ⟨λ eq => ⟨λ c => single(s, p, c).symm.trans(eq([c])).trans(single(t, q, c)),
+            λ c => second(s, p, c).symm.trans(eq([Identifiers::code(36), c])).trans(second(t, q, c))⟩,
+            λ h cs => match cs {
+                [] => Refl(),
+                [c, ..tail] => { rw(name, h.left(c), same_tail(p, q, h.right, tail)); Refl() },
+            }⟩
+    }
+
+    theorem starts(s, t: ℕ → Bool, c: JSCodePoint):
+        start(s, c) = start(t, c) ↔ (c.value ≠ 36 → c.value ≠ 95 → s(c.value) = t(c.value))
+    {
+        rw(start, initial);
+        by ground
+    }
+
+    theorem parts(p, q: ℕ → Bool, c: JSCodePoint):
+        before(p, c) = after(q, c)
+            ↔ (c.value ≠ 36 → (c.value == 0x200c || c.value == 0x200d || p(c.value)) = q(c.value))
+    {
+        rw(before, after, through_2024, since_2025);
+        by ground
+    }
+
+    priv theorem need_member(
+        n: ℕ, member: Bool,
+        diff: n ≠ 36, one: n = 0x200c ∨ n = 0x200d,
+        ok: through_2024(n, member) = since_2025(n, member),
+    ): member {
+        rw(through_2024, since_2025) in ok;
+        by ground
+    }
+
+    // When both editions consult the same Unicode database, the only
+    // possible losses are the two joiners. Both have a two-character
+    // witness if absent from ID_Continue.
+    theorem joiners(s, p: ℕ → Bool):
+        (∀ cs: List<JSCodePoint>, name(s, before(p), cs) = name(s, after(p), cs)) ↔ p(0x200c) ∧ p(0x200d)
+    {
+        have eq := test_iff(s, s, before(p), after(p));
+        ⟨
+            λ all => {
+                have a := eq.mp(all).right(Identifiers::code(0x200c));
+                have b := eq.mp(all).right(Identifiers::code(0x200d));
+                ⟨need_member(0x200c, p(0x200c), by omega, Inl(Refl()), a),
+                    need_member(0x200d, p(0x200d), by omega, Inr(Refl()), b)⟩
+            },
+            λ both => eq.mpr(⟨λ _ => Refl(), λ c => {
+                have l := both.left;
+                have r := both.right;
+                parts(p, p, c).mpr(by ground)
+            }⟩),
+        ⟩
+    }
+
+    // An edition upgrade may also change the Unicode properties.
+    // The dollar and underscore exceptions mask changes in ID_Start.
+    fn unchanged(s, t, p, q: ℕ → Bool) → Sort {
+        (∀ c: JSCodePoint, c.value ≠ 36 → c.value ≠ 95 → s(c.value) = t(c.value))
+            ∧ (∀ c: JSCodePoint, c.value ≠ 36
+                → (c.value == 0x200c || c.value == 0x200d || p(c.value)) = q(c.value))
+    }
+
+    theorem upgrade(s, t, p, q: ℕ → Bool):
+        (∀ cs: List<JSCodePoint>, name(s, before(p), cs) = name(t, after(q), cs)) ↔ unchanged(s, t, p, q)
+    {
+        have eq := test_iff(s, t, before(p), after(q));
+        ⟨
+            λ same => {
+                have both := eq.mp(same);
+                ⟨λ c => starts(s, t, c).mp(both.left(c)), λ c => parts(p, q, c).mp(both.right(c))⟩
+            },
+            λ h => eq.mpr(⟨λ c => starts(s, t, c).mpr(h.left(c)),
+                λ c => parts(p, q, c).mpr(h.right(c))⟩),
+        ⟩
+    }
+
+    fn first → ℕ → Bool { UnicodeID::member(UnicodeID::data, true) }
+
+    fn rest → ℕ → Bool { UnicodeID::member(UnicodeID::data, false) }
+
+    theorem current(cs: List<JSCodePoint>): name(first, after(rest), cs) = Identifiers::matches(cs) {
+        match cs {
+            [] => Refl(),
+            [c, ..tail] => {
+                have eq: ∀ x: JSCodePoint, after(rest, x) = Identifiers::part_char(x) := λ _ => Refl();
+                rw(name, Identifiers::matches, same_tail(_, _, eq, tail));
+                Refl()
+            },
+        }
+    }
+
+    theorem included: rest(0x200c) ∧ rest(0x200d) {
+        let path := [false, true, false, true, true, true, true];
+        let span: UnicodeID::Interval := ⟨0x200c, 0x200e, false, true⟩;
+        have pos: UnicodeID::interval(UnicodeID::data, path) = span := Refl();
+        ⟨UnicodeID::both(UnicodeID::data, path, span, 0x200c, pos, by decide, by decide).right,
+            UnicodeID::both(UnicodeID::data, path, span, 0x200d, pos, by decide, by decide).right⟩
+    }
+
+    theorem old_names(cs: List<JSCodePoint>): name(first, before(rest), cs) = Identifiers::matches(cs) {
+        joiners(first, rest).mpr(included)(cs).trans(current(cs))
+    }
+}
