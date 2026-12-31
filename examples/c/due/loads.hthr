@@ -10,6 +10,7 @@ import x86::Thread::Image;
 import x86::Thread::Shows;
 import x86::Thread::Steps::{ Eventually };
 import std::core::bool;
+import std::tactic::bv_decide;
 
 namespace C::Object::Due {
     fn span(p: Linear, offset: ℕ) → Range { Range::mk(p + bv(offset, 64), 8) }
@@ -102,17 +103,32 @@ namespace C::Object::Due {
     // the carry from deadline - now and keeps the difference on a tie.
     fn gcc(x, y: u64) → u64 { if ! Compare::borrow(y, x) { 0 } else { x - y } }
 
-    fn clang(x, y: u64) → u64 { if ! Compare::borrow(x, y) { x - y } else { 0 } }
+    fn clear(old: u64) → u64 {
+        let lo := Bits::zext(32, old);
+        Bits::zext(64, lo ⊕ lo)
+    }
+
+    fn clang(x, y, old: u64) → u64 { if ! Compare::borrow(x, y) { x - y } else { clear(old) } }
 
     theorem comparison(x, y: u64): gcc(x, y) = Source::Fields::remaining(x, y) {
         rw(gcc, Compare::below64(y, x));
         Refl()
     }
 
-    theorem subtraction(x, y: u64): clang(x, y) = Source::Fields::remaining(x, y) {
+    // A strict guard can instead compare the operands in reverse order
+    // and clear the result on borrow.
+    fn reversed(x, y: u64) → u64 { if Compare::borrow(x, y) { 0 } else { x - y } }
+
+    theorem reverse_comparison(x, y: u64): reversed(x, y) = Source::Fields::remaining(x, y) {
+        rw(reversed, Compare::below64(x, y));
+        Source::Fields::strict(x, y)
+    }
+
+    theorem subtraction(x, y, old: u64): clang(x, y, old) = Source::Fields::remaining(x, y) {
+        have zero: clear(old) = 0 := by bv_decide;
         have a: Compare::borrow(x, y) = x.unsigned_lt_bit(y) := Compare::below64(x, y);
-        have b: clang(x, y) = Source::Fields::result(x.unsigned_lt_bit(y), x, y) := {
-            rw(clang, a, Source::Fields::result);
+        have b: clang(x, y, old) = Source::Fields::result(x.unsigned_lt_bit(y), x, y) := {
+            rw(clang, a, zero, Source::Fields::result);
             match x.unsigned_lt_bit(y) {
                 true => Refl(),
                 false => Refl(),

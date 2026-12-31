@@ -81,6 +81,13 @@ to the return. It says which field changes, which other bytes must stay
 the same and which incoming register supplies the result. The field is
 at the same offset on both platforms. The records have different sizes.
 
+[Changing one comparison in a second timer function](c-libuv-due.md)
+changes GCC's instructions on both platforms. Clang uses the carry
+from subtraction for both versions. Heather follows a pointer from
+the timer to a loop, checks the two versions of the C and proves
+all eight objects give the same remaining time for every valid call.
+The clock lives at offset 544 on Linux and 64 on Windows.
+
 [Five flag tests](c-libuv-flags.md) take the automatic checks all the
 way to the C result. For every word, GCC and Clang agree within each
 target. Two functions have a different answer on some inputs across

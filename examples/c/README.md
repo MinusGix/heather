@@ -30,6 +30,7 @@ For actual library builds, see [zlib](#compare-a-real-library),
 [two inlined SQLite calls](#check-two-inlined-calls-in-sqlite),
 [the libuv inventory](#repeat-the-libuv-experiment),
 [one store across compilers](#follow-a-store-through-a-linked-caller),
+[one changed comparison](#change-the-timer-comparison),
 [allocator callbacks](#follow-allocator-callbacks) and [the two
 Clang targets that disagree](#compare-enum-clients).
 
@@ -1079,6 +1080,31 @@ source intervals and comparisons. `clients.json` records the link commands,
 the three code ranges per call, test results and theorem names. The
 `service` theorems in `calls.hthr` import `updates.hthr`. Each run with
 `--controls` must reject the edited claims at the intended declarations.
+
+### Change the timer comparison
+
+Use `uv_timer_get_due_in` in the original timer objects. The reader
+follows the pointer to the loop and checks the loads of its clock
+and the timer's deadline. The optional edit changes `>=` to `>` in a
+private copy of the expanded translation unit. Each compiler also
+rebuilds the unchanged expansion as a control.
+
+```sh
+python3 examples/c/due.py --gcc target/uv-linux/gcc/extended/inventory.json \
+  --clang target/uv-linux/clang/extended/inventory.json --out target/uv-due \
+  --edit --clients --controls
+python3 examples/c/due.py --gcc target/uv-win/gcc/extended/inventory.json \
+  --clang target/uv-win/clang/extended/inventory.json --out target/uv-win-due \
+  --sysroot /usr/x86_64-w64-mingw32 --edit --clients --controls
+```
+
+`due.json` gives the object offsets, proposed instructions, source
+intervals, layout and replay results. `due.hthr` includes the four
+`accepted` proofs and two `equivalent` proofs per target. The machine
+theorem applies to all valid calls. `clients.json` records separate
+link and execution tests on synthetic records and live timers. See
+[the comparison](../../docs/surveys/c-libuv-due.md) for the assumptions
+and the exact difference in the code.
 
 ### Compare a struct return
 
