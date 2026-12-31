@@ -1,4 +1,4 @@
-"""Read the two loops in ObjectDefineProperties and both callers.
+"""Read the property loops in ObjectDefineProperties and Object.getOwnPropertyDescriptors.
 
 A step can append once to a private list. No user-observable operation
 may read that list before the second loop. Track local binders by position
@@ -7,7 +7,7 @@ including the draft's reassignment of the parameter after ToObject.
 from dataclasses import dataclass
 import re
 
-from source import COLLECT_DESCRIPTORS, DEFINE_PROPERTIES, OBJECT_CREATE, PARAMETER
+from source import COLLECT_DESCRIPTORS, DEFINE_PROPERTIES, GET_DESCRIPTORS, OBJECT_CREATE, PARAMETER
 from structured import require
 from write_model import BIT, ERROR, WriteReader
 
@@ -20,6 +20,11 @@ class Selection:
 @dataclass(frozen=True)
 class Caller:
     failure: str
+
+
+@dataclass(frozen=True)
+class Copy:
+    skip_absent: bool
 
 
 class Reader(WriteReader):
@@ -39,6 +44,18 @@ class Reader(WriteReader):
         desc = self.method(source, "[[GetOwnProperty]]", (key,), 1, bind=True)
         self.after[self.index] = {desc: "Descriptor|Undefined"}
         return desc
+
+    def descriptors(self, source):
+        obj = self.typed(f"? ToObject({source})", "Object")
+        keys = self.own_keys(obj)
+        target = self.typed("OrdinaryObjectCreate(%Object.prototype%)", "Object")
+        key = self.each(keys, "Key")
+        desc = self.current(obj, key)
+        materialized = self.typed(f"FromPropertyDescriptor({desc})", "Object|Undefined", 1)
+        negative, = self.match(re.escape(f"If {materialized} is ") + "(not )?" + re.escape(
+            f"*undefined*, perform ! CreateDataPropertyOrThrow({target}, {key}, {materialized})."), 1)
+        self.expect(f"Return {target}.")
+        return Copy(skip_absent=bool(negative))
 
     def properties(self, target, source):
         if self.ahead().startswith("1. Set "):
@@ -79,8 +96,11 @@ class Reader(WriteReader):
 
 def read(rule):
     r = Reader(rule)
-    handlers = {COLLECT_DESCRIPTORS: r.properties, DEFINE_PROPERTIES: r.define, OBJECT_CREATE: r.create}
-    require(rule.clause in handlers, "unknown batch operation")
-    r.plan = handlers[rule.clause](r.names["_O_"], r.names["_Properties_"])
+    if rule.clause == GET_DESCRIPTORS:
+        r.plan = r.descriptors(r.names["_O_"])
+    else:
+        handlers = {COLLECT_DESCRIPTORS: r.properties, DEFINE_PROPERTIES: r.define, OBJECT_CREATE: r.create}
+        require(rule.clause in handlers, "unknown batch operation")
+        r.plan = handlers[rule.clause](r.names["_O_"], r.names["_Properties_"])
     r.finish()
     return r

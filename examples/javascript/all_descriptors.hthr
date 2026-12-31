@@ -1,0 +1,32 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::batch_inputs;
+
+// ECMA-262 #sec-object.getownpropertydescriptors
+fn OwnMethods::copy_descriptor<S>(
+    own: OwnMethods<S>,
+    vm: Calls<S>,
+    factory: DescriptorFactory<S>,
+    obj, target: ℕ,
+    key: PropertyKey,
+) → Eval<S, Unit> {
+    let desc <- own.lookup(obj, key);
+    let value <- factory.from_property_descriptor(vm.ops, desc.map(OwnProperty::describe));
+    match value {
+        Undefined => Eval::pure(()),
+        _ => factory.ordinary.create_or_throw(vm.ops, target, key, value),
+    }
+}
+
+fn Calls::object_get_own_property_descriptors<S>(
+    vm: Calls<S>,
+    input: Value,
+    own: OwnMethods<S>,
+    factory: DescriptorFactory<S>,
+) → Eval<S, Value> {
+    let obj <- vm.ops.to_object(input);
+    let keys <- own.keys(obj);
+    let target <- factory.create(Some(factory.proto), None);
+    <- Eval::for_each(keys, own.copy_descriptor(vm, factory, obj, target));
+    Eval::pure(Object(target))
+}

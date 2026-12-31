@@ -1,0 +1,74 @@
+// The child for the i-th key is the i-th fresh identity after the
+// dictionary. This accounts for every allocation, even for hidden keys
+// and getter/setter pairs whose method bodies would throw if invoked.
+import self::dictionary_pending;
+
+namespace Dictionary {
+    theorem images<X>(
+        s, t: Heap<X>, proto, obj, id: ℕ, k: PropertyKey, p: OwnProperty, keys: List<PropertyKey>,
+        now: Pending(s, obj, id, [k, ..keys]),
+        live: s.heap.own(obj, k) = Some(p),
+        rest: Copied(add(s, proto, id, k, p), t, proto, obj, id, keys),
+    ): ∀ i: ℕ, ∀ q: PropertyKey, [k, ..keys].get(i) = Some(q) → ∀ x: OwnProperty, s.heap.own(obj, q) = Some(x)
+        → Image(t, proto, id, s.heap.extra.next + i, q, x)
+    {
+        let u := add(s, proto, id, k, p);
+        let child := s.heap.extra.next;
+        have next := increment(s, proto, id, k, p);
+        have earlier := now.target;
+        have first := now.source;
+        have keep := frame(s, proto, id, k, p, obj, by omega, by omega);
+        λ i => match i {
+            0 => λ q at x cell => {
+                have key: k = q := Option::some_inj(at);
+                rw(-key) in cell;
+                have prop := Option::some_inj(live.symm.trans(cell));
+                have below: child < u.heap.extra.next := { rw(next); by omega };
+                have current := copy(s, proto, id, k, p, now.space, earlier);
+                have kept := preserve(u, t, proto, id, child, k, p, current, rest.keep(k, now.unique.fst),
+                    rest.log(child, below), rest.old(child, below, by omega));
+                have zero: child + 0 = child := by omega;
+                rw(-key, -prop, zero);
+                kept
+            },
+            j + 1 => λ q at x cell => {
+                have hit: keys.get(j) = Some(q) := at;
+                have child_id: s.heap.extra.next + Succ(j) = u.heap.extra.next + j := { rw(next); by omega };
+                rw(child_id);
+                rest.images(j, q, hit, x, keep.cells(q).trans(cell))
+            },
+        }
+    }
+
+    theorem cons<X>(
+        s, t: Heap<X>, proto, obj, id: ℕ, k: PropertyKey, p: OwnProperty, keys: List<PropertyKey>,
+        now: Pending(s, obj, id, [k, ..keys]),
+        live: s.heap.own(obj, k) = Some(p),
+        rest: Copied(add(s, proto, id, k, p), t, proto, obj, id, keys),
+    ): Copied(s, t, proto, obj, id, [k, ..keys]) {
+        let u := add(s, proto, id, k, p);
+        have next := increment(s, proto, id, k, p);
+        have more: ∀ i: ℕ, i < s.heap.extra.next → i < u.heap.extra.next := λ i _ => { rw(next); by omega };
+        have count: t.heap.extra.next = s.heap.extra.next + [k, ..keys].len() := {
+            rw(rest.count, next, len_cons);
+            by omega
+        };
+        have order: t.created(id) = s.created(id) ++ [k, ..keys] := {
+            have free := now.absent(k, mem_head(k, keys));
+            rw(rest.order, append(s, proto, id, k, p, now.target, free));
+            append_assoc(s.created(id), [k], keys)
+        };
+        have old: ∀ i: ℕ, i < s.heap.extra.next → i ≠ id → KeyLog::Same(s, t, i) := λ i earlier apart =>
+            KeyLog::Same::chain(s, u, t, i, frame(s, proto, id, k, p, i, earlier, apart),
+                rest.old(i, more(i, earlier), apart));
+        have keep: ∀ q: PropertyKey, (Mem(q, [k, ..keys]) → Empty) → t.heap.own(id, q) = s.heap.own(id, q) :=
+            λ q h => {
+                have diff: k ≠ q := λ eq => h(Inl(eq));
+                rest.keep(q, λ m => h(mem_cons(q, k, keys, m))).trans(away(s, proto, id, k, p, q, now.target, diff))
+            };
+        have unchanged: u.heap.prototypes = s.heap.prototypes := paths(s, proto, p.describe());
+        Copied::mk(rest.space, rest.ready, rest.paths.trans(unchanged), count, order, old,
+            λ i h => rest.log(i, more(i, h)).trans(previous(s, proto, id, k, p, i, h)),
+            keep, images(s, t, proto, obj, id, k, p, keys, now, live, rest))
+    }
+}

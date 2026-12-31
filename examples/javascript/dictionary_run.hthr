@@ -1,0 +1,60 @@
+// Total execution on an ordinary source. The result pairs the Eval
+// equation with pointwise information about the entire reachable output.
+import self::dictionary_cons;
+
+namespace Dictionary {
+    theorem run<X>(
+        vm: Calls<Heap<X>>, call: KeyLog::Hook<CreationHeap<X>>, proto, obj, id: ℕ, keys: List<PropertyKey>,
+    ): ∀ s: Heap<X>, Pending(s, obj, id, keys) → ∃ t: Heap<X>,
+        Eval::for_each(keys, KeyLog::methods.copy_descriptor(vm, factory(proto, call), obj, id)).run(s) = (Ok(()), t)
+            ∧ Copied(s, t, proto, obj, id, keys)
+    {
+        let step := KeyLog::methods.copy_descriptor(vm, factory(proto, call), obj, id);
+        match keys {
+            [] => λ s now => ⟨s, Refl(), none(s, proto, obj, id, now)⟩,
+            [k, ..ks] with (ih) => λ s now => {
+                have ⟨p, live⟩ := present(s.heap.own(obj, k), now.live(k, mem_head(k, ks)));
+                let u := add(s, proto, id, k, p);
+                have first := ordinary(vm, call, proto, obj, id, k, p, s, live, now.space, now.target, now.ready);
+                have later := tail(s, proto, obj, id, k, p, ks, now);
+                have ⟨t, rest, end⟩ := ih(u, later);
+                have here := Eval::bind_ok(e = step(k), s = s, first, λ _ => Eval::for_each(ks, step));
+                ⟨t, here.trans(rest), cons(s, t, proto, obj, id, k, p, ks, now, live, end)⟩
+            },
+        }
+    }
+
+    theorem initial<X>(
+        s: Heap<X>, proto, obj: ℕ,
+        room: Space(s),
+        before: obj < s.heap.extra.next,
+    ): Pending(publish(s, Some(proto)), obj, s.heap.extra.next, s.keys(obj)) {
+        let id := s.heap.extra.next;
+        let t := publish(s, Some(proto));
+        have earlier: id < Succ(id) := by omega;
+        have full: ∀ k: PropertyKey, Mem(k, s.keys(obj)) → s.heap.own(obj, k).is_some() = true :=
+            λ k => s.exactly(obj, k, room.valid).mp;
+        @Pending::mk(X, t, obj, id, s.keys(obj), advanced(s, Some(proto), room), before, earlier, start(s, room),
+            s.unique(obj, room.valid), full, λ k _ => room.empty(id, by omega, k))
+    }
+
+    theorem execute<X>(
+        vm: Calls<Heap<X>>, call: KeyLog::Hook<CreationHeap<X>>, proto, obj: ℕ, s: Heap<X>,
+        room: Space(s),
+        before: obj < s.heap.extra.next,
+    ): ∃ t: Heap<X>,
+        vm.object_get_own_property_descriptors(Object(obj), KeyLog::methods, factory(proto, call)).run(s) =
+        (Ok(Object(s.heap.extra.next)), t)
+            ∧ Copied(publish(s, Some(proto)), t, proto, obj, s.heap.extra.next, s.keys(obj))
+    {
+        let id := s.heap.extra.next;
+        let f := factory(proto, call);
+        let keys := s.keys(obj);
+        let u := publish(s, Some(proto));
+        have first := opened(vm, KeyLog::methods, f, Object(obj), obj, id, keys,
+            s, s, s, u, Refl(), s.listed(obj), allocated(s, Some(proto)));
+        have ⟨t, moved, end⟩ := run(vm, call, proto, obj, id, keys, u, initial(s, proto, obj, room, before));
+        have last := done(vm, KeyLog::methods, f, obj, id, keys, u, t, moved);
+        ⟨t, first.trans(last), end⟩
+    }
+}

@@ -56,7 +56,7 @@ import display_tree
 import key_schema
 import key_order_tree
 from source import KEY_HEADERS, KEY_ORDER, LIST_KEYS, SORT_KEYS
-from source import BATCH, BATCH_ENTRY, COLLECT_DESCRIPTORS, DEFINE_PROPERTIES, OBJECT_CREATE
+from source import ALL_DESCRIPTORS, BATCH, BATCH_ENTRY, COLLECT_DESCRIPTORS, DEFINE_PROPERTIES, GET_DESCRIPTORS, OBJECT_CREATE
 from source import LOOKUP_ENTRY, FROM_DESCRIPTOR, LOOKUP_OBJECT, LOOKUP_REFLECT, PUBLIC_LOOKUP
 import define_tree
 import write_tree
@@ -158,7 +158,7 @@ from assignment_tree import guard as assignment_guard
 from call_sites import calls, compare_calls
 from check_calls import check_rule
 from conversions import WRAPPERS, expand_table
-from dependencies import Call, Calls, audit, check_header, operation_name, plan, scan, signature
+from dependencies import Call, Calls, audit, check_header, entry_names, operation_name, plan, scan, signature
 from object_tree import object_steps
 from reference_tree import reference_steps
 from review import (ANNEX, CALL_METHOD, EARLY_ERRORS, INSERTION, NOTE, OLD_SIMPLE, OLD_TARGETS, TYPE_ANNEX,
@@ -452,11 +452,11 @@ class Import(unittest.TestCase):
                                         CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, TYPED_ARRAY, RAW_BYTES, BUFFER, VIEW_WITNESS, VIEW_GETTERS, VIEW_IO, VIEW_BUILTINS,
                                         TYPED_WITNESS, TYPED_GETTERS, TYPED_CREATION, TYPED_ELEMENTS,
                                         CANONICAL_SOURCE, TYPED_METHODS, REFLECT, OWN_LOOKUP, TYPED_OWN,
-                                        DESCRIPTOR_SOURCE, DEFINE_SOURCE, PUBLIC_DEFINE, PUBLIC_LOOKUP, BATCH, KEY_ORDER, BIGINT_TEXT, UNBOX})
+                                        DESCRIPTOR_SOURCE, DEFINE_SOURCE, PUBLIC_DEFINE, PUBLIC_LOOKUP, BATCH, ALL_DESCRIPTORS, KEY_ORDER, BIGINT_TEXT, UNBOX})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 303)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 304)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -508,8 +508,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (316, 1871))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (304, 1815, 83))
+        self.assertEqual((full["blocks"], full["steps"]), (317, 1879))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (305, 1823, 83))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -1280,6 +1280,18 @@ class SourceMap(unittest.TestCase):
             (COLLECT_DESCRIPTORS, "of _descriptors_", "of _keys_"),
             (COLLECT_DESCRIPTORS, "DefinePropertyOrThrow(_O_", "DefinePropertyOrThrow(_props_"),
             (COLLECT_DESCRIPTORS, "_property_.[[Descriptor]]", "_property_.[[Key]]"),
+            (GET_DESCRIPTORS, "ToObject(_O_)", "ToObject(_obj_)"),
+            (GET_DESCRIPTORS, "_obj_.[[OwnPropertyKeys]]", "_O_.[[OwnPropertyKeys]]"),
+            (GET_DESCRIPTORS, "%Object.prototype%", "*null*"),
+            (GET_DESCRIPTORS, "_key_ of _ownKeys_", "_key_ of _descriptors_"),
+            (GET_DESCRIPTORS, "_obj_.[[GetOwnProperty]]", "_descriptors_.[[GetOwnProperty]]"),
+            (GET_DESCRIPTORS, "effects=\"user-code\"", "effects=\"other\""),
+            (GET_DESCRIPTORS, "FromPropertyDescriptor(_desc_)", "FromPropertyDescriptor(_key_)"),
+            (GET_DESCRIPTORS, "If _descriptor_", "If _desc_"),
+            (GET_DESCRIPTORS, "! CreateDataPropertyOrThrow", "? CreateDataPropertyOrThrow"),
+            (GET_DESCRIPTORS, "(_descriptors_, _key_", "(_obj_, _key_"),
+            (GET_DESCRIPTORS, "_key_, _descriptor_)", "_key_, _desc_)"),
+            (GET_DESCRIPTORS, "Return _descriptors_", "Return _obj_"),
             (COLLECT_DESCRIPTORS, "Return _O_", "Return _props_"),
         ):
             r = rules[k]
@@ -1290,6 +1302,15 @@ class SourceMap(unittest.TestCase):
                     emit(edit)
                 with self.assertRaises(ValueError):
                     check_rule(edit, self.interfaces)
+        rule = rules[GET_DESCRIPTORS]
+        renamed = replace(rule, steps=tuple(s.replace("_key_", "_k_").replace("_descriptor_", "_val_")
+                                            for s in rule.steps))
+        check_rule(renamed, self.interfaces)
+        self.assertEqual(emit(renamed), emit(rule))
+        inverted = replace(rule, steps=tuple(s.replace("is not *undefined*", "is *undefined*") for s in rule.steps))
+        self.assertIn("Undefined => factory.ordinary.create_or_throw", emit(inverted)[0])
+        with self.assertRaises(ValueError):
+            emit(replace(rule, steps=rule.steps[:1] + rule.steps[2:3] + rule.steps[1:2] + rule.steps[3:]))
         rule = rules[COLLECT_DESCRIPTORS]
         renamed = replace(rule, steps=tuple(s.replace("_nextKey_", "_next_") for s in rule.steps))
         updated = replace(rule, steps=("1. Set _Properties_ to ? ToObject(_Properties_).",
@@ -2842,8 +2863,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 303, "steps": 1815, "tests": 634, "assertions": 83, "calls": 695,
-            "propagate": 385, "normal": 24, "refinements": 117, "from_assertions": 8, "suppressed": 4,
+            "rules": 304, "steps": 1823, "tests": 635, "assertions": 83, "calls": 701,
+            "propagate": 388, "normal": 25, "refinements": 117, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -3942,6 +3963,33 @@ class Dependencies(unittest.TestCase):
                     {"InvokeMethodExpression": {}}, {"YetOther": {}}]:
             with self.subTest(node=bad), self.assertRaises(ValueError):
                 audit(rule, scan(bad), arities)
+
+    def test_planner_can_start_at_builtins_without_resolving_abstract_calls_to_them(self):
+        def base(name):
+            return {"Base": {"name": name}}
+
+        def names(path):
+            return entry_names({"BuiltinHead": {"path": path}})
+
+        constructor = names(base("Set"))
+        self.assertEqual(constructor, ("Set", "INTRINSICS.Set"))
+        symbol = {"SymbolAccess": {"base": base("Array"), "symbol": "species"}}
+        self.assertEqual(names({"Getter": {"base": symbol}})[0], "get Array[Symbol.species]")
+        receiver = {"Param": {"ty": "an Ordinary Object"}}
+        head = {"InternalMethodHead": {"receiver": receiver, "methodName": "OwnPropertyKeys"}}
+        self.assertEqual(entry_names(head), ("OrdinaryObject.[[OwnPropertyKeys]]",))
+        access = {"Access": {"kind": {"Field": {}}, "name": "Set"}}
+        method = marked(True, {"InvokeMethodExpression": {"access": access, "args": []}})
+        entries = {k: invoke("Set") for k in constructor}
+        entries["Missing"] = invoke("Wrong")
+        operations = {"Set": [method, invoke("Missing")]}
+        report = plan("INTRINSICS.Set", operations, {}, entries=entries)
+        for note in ("INTRINSICS.Set → Set", "Set → Missing", "dispatch 1 × ?[[Set]]", "Missing: no named body"):
+            self.assertIn(note, report)
+        self.assertNotIn("Wrong", report)
+        report = plan("Set", operations, {}, entries=entries)
+        self.assertIn("dispatch 1 × ?[[Set]]", report)
+        self.assertNotIn("INTRINSICS.Set", report)
 
     def test_recursive_plan_stops_at_implemented_operations_and_reports_open_calls(self):
         operations = {
@@ -6875,6 +6923,19 @@ class Check(unittest.TestCase):
                              "key_snapshot.hthr")
         self.reject_mutation(KEY_ORDER.with_name("key_order_inputs.hthr"), "SymbolKey(_) => true",
                              "SymbolKey(_) => false", "key_partition.hthr")
+
+    def test_all_descriptors_requires_live_reads_fresh_storage_and_abrupt_completion(self):
+        for old, new, law in (
+            ("own.lookup(obj, key)", "own.lookup(target, key)", "dictionary_visit"),
+            ("Undefined => Eval::pure(())", "Undefined => vm.ops.error(TypeError)", "dictionary_visit"),
+            ("target, key, value)", "obj, key, value)", "dictionary_visit"),
+            ("own.keys(obj)", "own.keys(obj + 1)", "dictionary_call"),
+            ("factory.create(Some(factory.proto), None)", "factory.create(None, None)", "dictionary_call"),
+            ("for_each(keys,", "for_each([],", "dictionary_call"),
+            ("Object(target)", "Object(obj)", "dictionary_call"),
+        ):
+            with self.subTest(change=new):
+                self.reject_mutation(ALL_DESCRIPTORS, old, new, law + ".hthr")
 
     def test_batch_requires_snapshot_order_and_both_passes(self):
         for old, new in (("own.lookup(props, key)", "own.lookup(props + 1, key)"),

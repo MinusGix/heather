@@ -48,7 +48,7 @@ import bitwise_tree
 import creation_tree
 from assignment_tree import assignment_witness
 from call_sites import calls as source_calls, compare_calls
-from dependencies import Call, audit, check_header, operation_name, plan, scan, signature
+from dependencies import Call, audit, check_header, entry_names, operation_name, plan, scan, signature
 from delete_tree import delete_witness
 from loose_tree import loose_steps, loose_witness
 from order_tree import order_steps, order_witness
@@ -78,6 +78,7 @@ def compare(directory, roots, *, strict=False):
     # step sequence instead, requiring a unique match in this edition.
     by_steps = defaultdict(list)
     operations = {}
+    entries = {}
     # The extraction decodes the mathematical less-than sign and the AND token in code.
     # Keep the escaped text for source offsets and tree reconstruction.
     def raw(a):
@@ -89,6 +90,10 @@ def compare(directory, roots, *, strict=False):
     formatting = None
     for file in sorted((directory / "algos-json").glob("*.json")):
         obj = json.loads(file.read_text(encoding="utf-8"))["Algorithm"]
+        if roots:
+            for entry in entry_names(obj["head"]):
+                require(entry not in entries, f"duplicate planner entry {entry}")
+                entries[entry] = obj["body"]
         name = operation_name(obj["head"])
         if name is not None:
             require(name not in operations, f"duplicate operation {name}")
@@ -366,13 +371,13 @@ def compare(directory, roots, *, strict=False):
     print(f"{len(evaluations)} Evaluation targets matched their grammar productions.")
     print(f"{sites.total()} calls audited: " + ", ".join(f"{k} × {n}" for k, n in sorted(sites.items())))
     for name in roots:
-        print(plan(name, operations, arities, table_calls))
+        print(plan(name, operations, arities, table_calls, entries=entries))
 
     # Independently check the trees translated from JSON, on arbitrary operands.
     path = TARGET / "ecma/esmeta.hthr"
     path.parent.mkdir(parents=True, exist_ok=True)
     imports = "import contexts;\nimport super_access;\nimport property_access;\nimport loose;\nimport order;\n\n"
-    imports += "import number_predicates;\nimport unbox;\nimport bigint_mod;\nimport bigint_arithmetic;\nimport bigint_partial;\nimport bigint_shifts;\nimport bigint_shift_floor;\nimport bigint_bitwise;\nimport number_width_laws;\nimport math_round_laws;\nimport math_float_laws;\nimport clamp_laws;\nimport radix_method;\nimport typed_array;\nimport raw_codec;\nimport array_buffer;\nimport allocation_laws;\nimport read_latest;\nimport two_observed;\nimport memory_determined;\nimport memory_restrict;\nimport view_getters;\nimport view_methods;\nimport typed_getters;\nimport typed_creation;\nimport typed_elements;\nimport typed_methods;\nimport typed_own;\nimport descriptor_kind;\nimport define_property;\nimport public_define;\nimport public_lookup;\nimport define_properties;\nimport property_keys;\nimport reflect;\n\n"
+    imports += "import number_predicates;\nimport unbox;\nimport bigint_mod;\nimport bigint_arithmetic;\nimport bigint_partial;\nimport bigint_shifts;\nimport bigint_shift_floor;\nimport bigint_bitwise;\nimport number_width_laws;\nimport math_round_laws;\nimport math_float_laws;\nimport clamp_laws;\nimport radix_method;\nimport typed_array;\nimport raw_codec;\nimport array_buffer;\nimport allocation_laws;\nimport read_latest;\nimport two_observed;\nimport memory_determined;\nimport memory_restrict;\nimport view_getters;\nimport view_methods;\nimport typed_getters;\nimport typed_creation;\nimport typed_elements;\nimport typed_methods;\nimport typed_own;\nimport descriptor_kind;\nimport define_property;\nimport public_define;\nimport public_lookup;\nimport define_properties;\nimport all_descriptors;\nimport property_keys;\nimport reflect;\n\n"
     path.write_text(imports + "\n\n".join(properties + evaluations + predicates + receivers + widths + numbers + rounding + radix + arithmetic + elements + buffers + views + typed_views) + "\n", encoding="utf-8")
     subprocess.run(["scripts/capped", TARGET / "release/heather", "check", "--root", DIRECTORY,
                     "--cache", TARGET / "k1-cache", path], cwd=ROOT, check=True)
@@ -396,7 +401,7 @@ if __name__ == "__main__":
     parser.add_argument("directory", type=Path, help="ESMeta logs/extract directory")
     parser.add_argument("--strict-signatures", action="store_true", help="reject reviewed result type discrepancies")
     parser.add_argument("--plan", metavar="NAME", action="append", default=[],
-                        help="trace an operation or method, e.g. ObjectEnvironmentRecord.HasBinding")
+                        help="trace an operation, built-in or method, e.g. Object.getOwnPropertyDescriptors")
     try:
         args = parser.parse_args()
         compare(args.directory, args.plan, strict=args.strict_signatures)

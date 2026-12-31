@@ -1,9 +1,12 @@
-"""Lower a private append loop to a forward gather, then a defining pass."""
-from source import COLLECT_DESCRIPTORS, DEFINE_PROPERTIES, OBJECT_CREATE
+"""Lower descriptor loops to a private gather or to individual object writes."""
+from source import COLLECT_DESCRIPTORS, DEFINE_PROPERTIES, GET_DESCRIPTORS, OBJECT_CREATE
 from structured import require
 
 
 def signature(clause):
+    if clause == GET_DESCRIPTORS:
+        params = ("vm: Calls<S>", "input: Value", "own: OwnMethods<S>", "factory: DescriptorFactory<S>")
+        return "object_get_own_property_descriptors", params, "vm, input, own, factory"
     names = {COLLECT_DESCRIPTORS: "define_properties", DEFINE_PROPERTIES: "object_define_properties",
              OBJECT_CREATE: "object_create"}
     target = "obj: ℕ" if clause == COLLECT_DESCRIPTORS else "target: Value"
@@ -18,6 +21,32 @@ def definition(clause, plan, prefix=""):
     name, params, _ = signature(clause)
     args = ",\n    ".join(params)
     head = f"fn Calls::{prefix}{name}<S>(\n    {args},\n) → Eval<S, Value>"
+    if clause == GET_DESCRIPTORS:
+        write = "factory.ordinary.create_or_throw(vm.ops, target, key, value)"
+        arms = ("Eval::pure(())", write)
+        absent, present = arms if plan.skip_absent else reversed(arms)
+        return f"""fn OwnMethods::{prefix}copy_descriptor<S>(
+    own: OwnMethods<S>,
+    vm: Calls<S>,
+    factory: DescriptorFactory<S>,
+    obj, target: ℕ,
+    key: PropertyKey,
+) → Eval<S, Unit> {{
+    let desc <- own.lookup(obj, key);
+    let value <- factory.from_property_descriptor(vm.ops, desc.map(OwnProperty::describe));
+    match value {{
+        Undefined => {absent},
+        _ => {present},
+    }}
+}}
+
+{head} {{
+    let obj <- vm.ops.to_object(input);
+    let keys <- own.keys(obj);
+    let target <- factory.create(Some(factory.proto), None);
+    <- Eval::for_each(keys, own.{prefix}copy_descriptor(vm, factory, obj, target));
+    Eval::pure(Object(target))
+}}"""
     if clause == COLLECT_DESCRIPTORS:
         return f"""fn OwnMethods::{prefix}read_update<S>(
     own: OwnMethods<S>,

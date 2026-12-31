@@ -1,0 +1,79 @@
+// Peel the public method at its actual effect boundaries. The key
+// snapshot comes before creation. Abrupt completion keeps the state
+// produced by the throwing method, even if a prefix was already copied.
+import self::dictionary_visit;
+
+namespace Dictionary {
+    fn loop<S>(
+        vm: Calls<S>,
+        own: OwnMethods<S>,
+        f: DescriptorFactory<S>,
+        obj: ℕ,
+        keys: List<PropertyKey>,
+        id: ℕ,
+    ) → Eval<S, Value> {
+        Eval::for_each(keys, own.copy_descriptor(vm, f, obj, id)).bind(λ _ => Eval::pure(Object(id)))
+    }
+
+    fn begin<S>(
+        vm: Calls<S>,
+        own: OwnMethods<S>,
+        f: DescriptorFactory<S>,
+        obj: ℕ,
+        keys: List<PropertyKey>,
+    ) → Eval<S, Value> {
+        f.create(Some(f.proto), None).bind(loop(vm, own, f, obj, keys))
+    }
+
+    fn enumerate<S>(vm: Calls<S>, own: OwnMethods<S>, f: DescriptorFactory<S>, obj: ℕ) → Eval<S, Value> {
+        own.keys(obj).bind(begin(vm, own, f, obj))
+    }
+
+    theorem unbox<S>(
+        vm: Calls<S>, own: OwnMethods<S>, f: DescriptorFactory<S>, input: Value, obj: ℕ, s, t: S,
+        converted: vm.ops.to_object(input).run(s) = (Ok(obj), t),
+    ): vm.object_get_own_property_descriptors(input, own, f).run(s) = enumerate(vm, own, f, obj).run(t) {
+        Eval::bind_ok(e = vm.ops.to_object(input), s = s, converted, enumerate(vm, own, f))
+    }
+
+    theorem keys_error<S>(
+        vm: Calls<S>, own: OwnMethods<S>, f: DescriptorFactory<S>, input: Value, obj: ℕ, s, t, u: S, ex: Value,
+        converted: vm.ops.to_object(input).run(s) = (Ok(obj), t),
+        failed: own.keys(obj).run(t) = (Err(ex), u),
+    ): vm.object_get_own_property_descriptors(input, own, f).run(s) = (Err(ex), u) {
+        unbox(vm, own, f, input, obj, s, t, converted)
+            .trans(Eval::bind_err(e = own.keys(obj), s = t, failed, begin(vm, own, f, obj)))
+    }
+
+    theorem opened<S>(
+        vm: Calls<S>, own: OwnMethods<S>, f: DescriptorFactory<S>, input: Value, obj, id: ℕ, keys: List<PropertyKey>,
+        s, t, u, v: S,
+        converted: vm.ops.to_object(input).run(s) = (Ok(obj), t),
+        listed: own.keys(obj).run(t) = (Ok(keys), u),
+        born: f.create(Some(f.proto), None).run(u) = (Ok(id), v),
+    ): vm.object_get_own_property_descriptors(input, own, f).run(s) = loop(vm, own, f, obj, keys, id).run(v) {
+        have a := unbox(vm, own, f, input, obj, s, t, converted);
+        have b := Eval::bind_ok(e = own.keys(obj), s = t, listed, begin(vm, own, f, obj));
+        have c := Eval::bind_ok(e = f.create(Some(f.proto), None), s = u, born, loop(vm, own, f, obj, keys));
+        a.trans(b).trans(c)
+    }
+
+    theorem done<S>(
+        vm: Calls<S>, own: OwnMethods<S>, f: DescriptorFactory<S>, obj, id: ℕ, keys: List<PropertyKey>, s, t: S,
+        moved: Eval::for_each(keys, own.copy_descriptor(vm, f, obj, id)).run(s) = (Ok(()), t),
+    ): loop(vm, own, f, obj, keys, id).run(s) = (Ok(Object(id)), t) {
+        let copy := Eval::for_each(keys, own.copy_descriptor(vm, f, obj, id));
+        Eval::bind_ok(e = copy, s = s, moved, λ _ => Eval::pure(Object(id)))
+    }
+
+    theorem interrupted<S>(
+        vm: Calls<S>, own: OwnMethods<S>, f: DescriptorFactory<S>, obj, id: ℕ, k: PropertyKey, s, t, u: S,
+        before, after: List<PropertyKey>, ex: Value,
+        prefix: Eval::for_each(before, own.copy_descriptor(vm, f, obj, id)).run(s) = (Ok(()), t),
+        failed: own.lookup(obj, k).run(t) = (Err(ex), u),
+    ): loop(vm, own, f, obj, before ++ [k, ..after], id).run(s) = (Err(ex), u) {
+        let copy := Eval::for_each(before ++ [k, ..after], own.copy_descriptor(vm, f, obj, id));
+        have end := stopped(vm, own, f, obj, id, k, s, t, u, before, after, ex, prefix, failed);
+        Eval::bind_err(e = copy, s = s, end, λ _ => Eval::pure(Object(id)))
+    }
+}

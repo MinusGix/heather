@@ -26,7 +26,7 @@ import display_model
 import batch_model
 import key_order_model
 from source import KEY_HEADERS
-from source import BATCH_ENTRY, DEFINE_PROPERTIES, OBJECT_CREATE
+from source import BATCH_ENTRY, DEFINE_PROPERTIES, GET_DESCRIPTORS, OBJECT_CREATE
 from source import LOOKUP_ENTRY, LOOKUP_OBJECT, LOOKUP_REFLECT, FROM_DESCRIPTOR
 import typed_key
 import reflect_model
@@ -257,7 +257,7 @@ def initial(rule, catalog):
     if rule.production:
         return {}
     if rule.clause in (IS_VIEW, DEFINE_REFLECT, DEFINE_OBJECT, LOOKUP_REFLECT, LOOKUP_OBJECT,
-                        DEFINE_PROPERTIES, OBJECT_CREATE) or rule.clause in REFLECT_METHODS or rule.clause in (TYPED_ACCESSORS | VIEW_ACCESSORS | VIEW_METHODS | COLLECTION_BUILTINS | STRING_BUILTINS | INDEX_BUILTINS | PREDICATE_HEADERS | MATH_BUILTINS | UNBOX_BUILTINS | CONSTRUCTOR_HEADERS) or rule.name in (
+                        DEFINE_PROPERTIES, GET_DESCRIPTORS, OBJECT_CREATE) or rule.clause in REFLECT_METHODS or rule.clause in (TYPED_ACCESSORS | VIEW_ACCESSORS | VIEW_METHODS | COLLECTION_BUILTINS | STRING_BUILTINS | INDEX_BUILTINS | PREDICATE_HEADERS | MATH_BUILTINS | UNBOX_BUILTINS | CONSTRUCTOR_HEADERS) or rule.name in (
             "Array.prototype.at", "BigInt.prototype.toString", "BigInt", "BigInt.asIntN", "BigInt.asUintN", "Object.is", "Date.prototype[Symbol.toPrimitive]", "Object.isExtensible", "Reflect.isExtensible"):
         # The headings for these builtins give names but no parameter types.
         types = ["Value"] * len(rule.parameters)
@@ -301,6 +301,12 @@ def check_site(rule, site, variables, catalog):
         if site.marker != "!" or not size.NUMBER.fullmatch(site.args[0]):
             raise ValueError("expected ! ToString on a Number index")
         data["normal"] = "size_laws.hthr / JSSize::normal_key on a bounded index"
+    elif rule.clause == GET_DESCRIPTORS and site.name == "CreateDataPropertyOrThrow":
+        # The receiver is the fresh dictionary, distinct from both the
+        # source and each object created by FromPropertyDescriptor.
+        if site.marker != "!":
+            raise ValueError("expected a normal write on the fresh dictionary")
+        data["normal"] = "dictionary_store.hthr / KeyLog::create_entry on the fresh extensible dictionary"
     elif rule.clause == FROM_DESCRIPTOR and site.name == "CreateDataPropertyOrThrow":
         # display_model checks the fresh object's binding, all six guards,
         # matching property names, value sources and the ! marker.

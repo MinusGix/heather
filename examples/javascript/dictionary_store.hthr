@@ -1,0 +1,78 @@
+// The asserted writes in Object.getOwnPropertyDescriptors and
+// FromPropertyDescriptor. A partially built result has only configurable
+// data properties. Even repeated keys can be written without user code.
+import self::all_descriptors;
+import self::key_snapshot;
+import self::display_fresh;
+
+namespace KeyLog {
+    fn enter<X>(s: KeyLog<X>, id: ℕ, k: PropertyKey, v: Value) → KeyLog<X> {
+        s.put(id, k, DataProperty(v, true, true, true))
+    }
+
+    theorem create_entry<X>(
+        s: KeyLog<X>, call: Hook<X>, ops: PropertyOps<KeyLog<X>>, id: ℕ, k: PropertyKey, v: Value,
+        ready: s.heap.Building(id),
+    ): ordinary(call).create_or_throw(ops, id, k, v).run(s) = (Ok(()), s.enter(id, k, v)) {
+        let d := NewData(v, true, true, true).describe();
+        have written: define(id, k, d).run(s) = (Ok(true), s.enter(id, k, v)) := {
+            rw(s.definition(id, k, d), ready.left,
+                NewData(v, true, true, true).specialization(true, s.heap.own(id, k)).symm,
+                ObjectHeap::plain_data(s.heap.own(id, k), v, ready.right(k)));
+            Refl()
+        };
+        rw(Ordinary::create_or_throw, Ordinary::create_data_property, ordinary, Eval::bind, written);
+        Refl()
+    }
+
+    theorem building<X>(
+        s: KeyLog<X>, id: ℕ, k: PropertyKey, v: Value,
+        ready: s.heap.Building(id),
+    ): s.enter(id, k, v).heap.Building(id) {
+        s.heap.plain_step(id, k, v, ready)
+    }
+
+    fn fill<X>(items: List<DescriptorEntry>, id: ℕ) → KeyLog<X> → KeyLog<X> {
+        match items {
+            [] => λ s => s,
+            [a, .._] with (rest) => λ s => rest(s.enter(id, a.name.key(), a.value)),
+        }
+    }
+
+    theorem fill_heap<X>(items: List<DescriptorEntry>, id: ℕ):
+        ∀ s: KeyLog<X>, fill(items, id, s).heap = DescriptorEntry::place(items, id, s.heap)
+    {
+        match items {
+            [] => λ _ => Refl(),
+            [a, .._] with (ih) => λ s => ih(s.enter(id, a.name.key(), a.value)),
+        }
+    }
+
+    theorem written<X>(call: Hook<X>, ops: PropertyOps<KeyLog<X>>, id: ℕ, items: List<DescriptorEntry>):
+        ∀ s: KeyLog<X>, s.heap.Building(id)
+            → Eval::for_each(items, λ e => ordinary(call).create_or_throw(ops, id, e.name.key(), e.value)).run(s) =
+        (Ok(()), fill(items, id, s))
+    {
+        match items {
+            [] => λ _ _ => Refl(),
+            [e, ..tail] with (ih) => λ s ready => {
+                let write := λ (a: DescriptorEntry) => ordinary(call).create_or_throw(ops, id, a.name.key(), a.value);
+                have one := s.create_entry(call, ops, id, e.name.key(), e.value, ready);
+                Eval::bind_ok(e = write(e), s = s, one, λ _ => Eval::for_each(tail, write))
+                    .trans(ih(s.enter(id, e.name.key(), e.value), s.building(id, e.name.key(), e.value, ready)))
+            },
+        }
+    }
+
+    theorem built<X>(
+        f: DescriptorFactory<KeyLog<X>>, call: Hook<X>, ops: PropertyOps<KeyLog<X>>, items: List<DescriptorEntry>,
+        id: ℕ, s, t: KeyLog<X>,
+        method: f.ordinary = ordinary(call),
+        born: f.create(Some(f.proto), None).run(s) = (Ok(id), t),
+        ready: t.heap.Building(id),
+    ): f.build_descriptor(ops, items).run(s) = (Ok(Object(id)), fill(items, id, t)) {
+        apply f.build(ops, items, s, t, fill(items, id, t), id, born);
+        rw(method);
+        written(call, ops, id, items, t, ready)
+    }
+}

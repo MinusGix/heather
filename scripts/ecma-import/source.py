@@ -14,7 +14,7 @@ import element_table
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "883bee7ee8b7e5cdb876b124aaa0fb72e1084ee97098972d723d9928513e4e69"
+SNAPSHOT_SHA256 = "396f7517c243cde015b26431165e938bfae5061d7942a63f60d3ed3c4035dd45"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -164,6 +164,8 @@ LOOKUP_ENTRY = {
     LOOKUP_OBJECT: "Object.getOwnPropertyDescriptor ( _O_, _P_ )",
 }
 BATCH = DIRECTORY / "define_properties.hthr"
+ALL_DESCRIPTORS = DIRECTORY / "all_descriptors.hthr"
+GET_DESCRIPTORS = "sec-object.getownpropertydescriptors"
 COLLECT_DESCRIPTORS = "sec-objectdefineproperties"
 DEFINE_PROPERTIES = "sec-object.defineproperties"
 OBJECT_CREATE = "sec-object.create"
@@ -172,6 +174,7 @@ BATCH_ENTRY = {
                           "either a normal completion containing an Object or a throw completion"),
     DEFINE_PROPERTIES: "Object.defineProperties ( _O_, _Properties_ )",
     OBJECT_CREATE: "Object.create ( _O_, _Properties_ )",
+    GET_DESCRIPTORS: "Object.getOwnPropertyDescriptors ( _O_ )",
 }
 KEY_ORDER = DIRECTORY / "property_keys.hthr"
 LIST_KEYS = "sec-ordinary-object-internal-methods-and-internal-slots-ownpropertykeys"

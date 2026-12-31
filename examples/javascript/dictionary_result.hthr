@@ -1,0 +1,87 @@
+// Public consequences for an ordinary source. Enumeration of the outer
+// dictionary agrees with the source even when a key is an array index.
+import self::dictionary_run;
+
+namespace Dictionary {
+    fn Snapshot<X>(s, t: Heap<X>, proto, obj: ℕ) → Sort {
+        Copied(publish(s, Some(proto)), t, proto, obj, s.heap.extra.next, s.keys(obj))
+    }
+
+    theorem order<X>(
+        s, t: Heap<X>, proto, obj: ℕ,
+        room: Space(s),
+        out: Snapshot(s, t, proto, obj),
+    ): t.keys(s.heap.extra.next) = s.keys(obj) {
+        let id := s.heap.extra.next;
+        have created: t.created(id) = s.created(id) ++ s.keys(obj) := out.order;
+        rw(room.unused(id, by omega)) in created;
+        rw(KeyLog::keys, created);
+        KeyHistory::twice(s.created(obj))
+    }
+
+    theorem count<X>(s, t: Heap<X>, proto, obj: ℕ, out: Snapshot(s, t, proto, obj)):
+        t.heap.extra.next = Succ(s.heap.extra.next) + s.keys(obj).len()
+    {
+        out.count
+    }
+
+    theorem allocated_outer<X>(s, t: Heap<X>, proto, obj: ℕ, out: Snapshot(s, t, proto, obj)):
+        t.heap.extra.created(s.heap.extra.next) = Some(CreationHeap::ready(Some(proto), []))
+    {
+        let id := s.heap.extra.next;
+        have earlier: id < Succ(id) := by omega;
+        out.log(id, earlier).trans(s.heap.extra.current(CreationHeap::ready(Some(proto), [])))
+    }
+
+    theorem before<X>(
+        s, t: Heap<X>, proto, obj, i: ℕ,
+        out: Snapshot(s, t, proto, obj),
+        old: i < s.heap.extra.next,
+    ): KeyLog::Same(s, t, i) ∧ t.heap.extra.created(i) = s.heap.extra.created(i) {
+        let id := s.heap.extra.next;
+        let u := publish(s, Some(proto));
+        have earlier: i < Succ(id) := by omega;
+        have same: KeyLog::Same(s, u, i) := KeyLog::Same::mk(λ _ => Refl(), Refl(), Refl(), Refl());
+        have unchanged := out.old(i, earlier, by omega);
+        ⟨KeyLog::Same::chain(s, u, t, i, same, unchanged),
+            out.log(i, earlier).trans(s.heap.extra.previous(CreationHeap::ready(Some(proto), []), i, old))⟩
+    }
+
+    theorem at<X>(
+        s, t: Heap<X>, proto, obj, i: ℕ, k: PropertyKey, p: OwnProperty,
+        out: Snapshot(s, t, proto, obj),
+        key: s.keys(obj).get(i) = Some(k),
+        stored: s.heap.own(obj, k) = Some(p),
+    ): Image(t, proto, s.heap.extra.next, Succ(s.heap.extra.next) + i, k, p) {
+        out.images(i, k, key, p, stored)
+    }
+
+    theorem each<X>(
+        s, t: Heap<X>, proto, obj: ℕ, k: PropertyKey, p: OwnProperty,
+        room: Space(s),
+        out: Snapshot(s, t, proto, obj),
+        stored: s.heap.own(obj, k) = Some(p),
+    ): ∃ i: ℕ, i < s.keys(obj).len()
+        ∧ s.keys(obj).get(i) = Some(k)
+        ∧ Image(t, proto, s.heap.extra.next, Succ(s.heap.extra.next) + i, k, p)
+    {
+        have member := s.exactly(obj, k, room.valid).mpr({ rw(stored); Refl() });
+        have ⟨i, pair⟩ := mem_to_nth(s.keys(obj), k, member);
+        ⟨i, pair.fst, pair.snd, at(s, t, proto, obj, i, k, p, out, pair.snd, stored)⟩
+    }
+
+    theorem absent_key<X>(
+        s, t: Heap<X>, proto, obj: ℕ, k: PropertyKey,
+        room: Space(s),
+        out: Snapshot(s, t, proto, obj),
+        missing: s.heap.own(obj, k) = None,
+    ): t.heap.own(s.heap.extra.next, k) = None {
+        let id := s.heap.extra.next;
+        have skip: Mem(k, s.keys(obj)) → Empty := λ m => {
+            have h := s.exactly(obj, k, room.valid).mp(m);
+            rw(missing) in h;
+            impossible_ft(h)
+        };
+        out.keep(k, skip).trans(room.empty(id, by omega, k))
+    }
+}

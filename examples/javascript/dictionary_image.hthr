@@ -1,0 +1,92 @@
+// One entry is an ordinary data property pointing at a different
+// object. The descriptor's fields, including method identities and
+// absent fields, can be read independently of the construction loop.
+import self::dictionary_one;
+
+namespace Dictionary {
+    struct Image<X>(s: Heap<X>, proto, id, child: ℕ, k: PropertyKey, p: OwnProperty) {
+        link: s.heap.own(id, k) = Some(DataProperty(Object(child), true, true, true)),
+        fresh: s.heap.extra.created(child) = Some(CreationHeap::ready(Some(proto), [])),
+        open: s.heap.extensible(child) = true,
+        fields: ∀ name: DescriptorKey, s.heap.own(child, name.key()) = p.describe().rendered(name),
+        exact: ∀ q: PropertyKey, s.heap.own(child, q) = cell(p.describe(), q),
+    }
+
+    theorem preserve<X>(
+        s, t: Heap<X>, proto, id, child: ℕ, k: PropertyKey, p: OwnProperty,
+        entry: Image(s, proto, id, child, k, p),
+        link: t.heap.own(id, k) = s.heap.own(id, k),
+        slot: t.heap.extra.created(child) = s.heap.extra.created(child),
+        same: KeyLog::Same(s, t, child),
+    ): Image(t, proto, id, child, k, p) {
+        Image::mk(link.trans(entry.link), slot.trans(entry.fresh), same.open.trans(entry.open),
+            λ a => same.cells(a.key()).trans(entry.fields(a)), λ q => same.cells(q).trans(entry.exact(q)))
+    }
+
+    theorem copy<X>(
+        s: Heap<X>, proto, id: ℕ, k: PropertyKey, p: OwnProperty,
+        room: Space(s),
+        earlier: id < s.heap.extra.next,
+    ): Image(add(s, proto, id, k, p), proto, id, s.heap.extra.next, k, p) {
+        let i := s.heap.extra.next;
+        let d := p.describe();
+        let u := display(s, proto, d);
+        let entry := DataProperty(Object(i), true, true, true);
+        have keep := u.elsewhere(id, k, entry, i, by omega);
+        have born: u.heap.extra.created(i) = Some(CreationHeap::ready(Some(proto), [])) := {
+            rw(log);
+            s.heap.extra.current(CreationHeap::ready(Some(proto), []))
+        };
+        have open: u.heap.extensible(i) = true := {
+            have fixed := DescriptorEntry::untouched(i, d.entries(), publish(s, Some(proto)).heap);
+            rw(projection, ObjectHeap::populated, fixed.left);
+            room.open(i, by omega)
+        };
+        Image::mk(u.heap.installed(id, k, entry), born, keep.open.trans(open),
+            λ a => keep.cells(a.key()).trans(fields(s, proto, d, a, room)),
+            λ q => keep.cells(q).trans(layout(s, proto, d, q, room)))
+    }
+
+    theorem previous<X>(
+        s: Heap<X>, proto, id: ℕ, k: PropertyKey, p: OwnProperty, i: ℕ,
+        earlier: i < s.heap.extra.next,
+    ): add(s, proto, id, k, p).heap.extra.created(i) = s.heap.extra.created(i) {
+        have eq: display(s, proto, p.describe()).heap.extra.created(i) = s.heap.extra.created(i) := {
+            rw(log);
+            s.heap.extra.previous(CreationHeap::ready(Some(proto), []), i, earlier)
+        };
+        eq
+    }
+
+    theorem away<X>(
+        s: Heap<X>, proto, id: ℕ, k: PropertyKey, p: OwnProperty, q: PropertyKey,
+        earlier: id < s.heap.extra.next,
+        apart: k ≠ q,
+    ): add(s, proto, id, k, p).heap.own(id, q) = s.heap.own(id, q) {
+        let u := display(s, proto, p.describe());
+        let entry := DataProperty(Object(s.heap.extra.next), true, true, true);
+        have diff := Reflects::eq_false(_, PropertyKey.eq_reflects(q, k), λ eq => apart(eq.symm));
+        have other_cell := u.heap.frame(id, k, entry, id, q, by ground(diff));
+        other_cell.trans(other(s, proto, p.describe(), id, by omega).cells(q))
+    }
+
+    theorem space<X>(
+        s: Heap<X>, proto, id: ℕ, k: PropertyKey, p: OwnProperty,
+        room: Space(s),
+        earlier: id < s.heap.extra.next,
+    ): Space(add(s, proto, id, k, p)) {
+        let t := display(s, proto, p.describe());
+        let e := DataProperty(Object(s.heap.extra.next), true, true, true);
+        have before: id < t.heap.extra.next := { rw(log); by omega };
+        step(t, id, k, e, remains(s, proto, p.describe(), room), before)
+    }
+
+    theorem building<X>(
+        s: Heap<X>, proto, id: ℕ, k: PropertyKey, p: OwnProperty,
+        earlier: id < s.heap.extra.next,
+        ready: s.heap.Building(id),
+    ): add(s, proto, id, k, p).heap.Building(id) {
+        let t := display(s, proto, p.describe());
+        t.building(id, k, Object(s.heap.extra.next), still_building(s, proto, id, p.describe(), earlier, ready))
+    }
+}

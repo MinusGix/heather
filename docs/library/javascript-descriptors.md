@@ -459,6 +459,74 @@ passed all 140 runs each for the 70 pinned Test262 files covering
 covers 18 files for `Object.getOwnPropertyDescriptors` with 36 runs
 per shell. All passed. These Test262 runs check the engines.
 
+## Where do the descriptors go?
+
+Try an object with a throwing getter, a non-enumerable property and a
+symbol. The numeric key comes first even though we created it last.
+
+```js
+const token = Symbol()
+const input = { get x() { throw new Error() }, [token]: 4 }
+Object.defineProperty(input, "2", { value: 5 })
+const output = Object.getOwnPropertyDescriptors(input)
+Reflect.ownKeys(output)                   // ["2", "x", token]
+Object.keys(output)                       // ["2", "x"]
+output["2"].enumerable                    // false
+output.x.get === Object.getOwnPropertyDescriptor(input, "x").get // true
+```
+
+The [public method](../../examples/javascript/all_descriptors.hthr)
+obtains the keys once. For each key it asks for the current *descriptor*.
+It never calls `Get` on the source. In this example `x` yields the getter
+itself. The outer `"2"` property is enumerable, while the nested
+`enumerable` field reports the original flag.
+
+[`Dictionary::execute`](../../examples/javascript/dictionary_run.hthr)
+proves normal completion for any ordinary source below the allocation
+counter `n` in a heap with [space](../../examples/javascript/dictionary_space.hthr).
+The heap tracks live keys without duplicates. Unallocated identities have
+empty histories and property tables, are extensible, and are absent from
+the allocation log. The proof allows any accessor hook. It uses the
+generated lookup, ordinary definition and allocation rules throughout.
+
+Let `keys` be the source's own key list before the call.
+[The result lemmas](../../examples/javascript/dictionary_result.hthr)
+give these observations.
+
+* The outer object has identity `n`. Its key list equals `keys`.
+  Its creation history records the traversal, so this conclusion also
+  uses [idempotence of key ordering](../../examples/javascript/key_equivalence.hthr).
+* At zero-based position `i`, the outer property is a writable,
+  enumerable, configurable data property holding `Object(n + 1 + i)`.
+  [`Image`](../../examples/javascript/dictionary_image.hthr) gives both
+  the six possible fields and the answer at an arbitrary key. In
+  particular, an explicitly undefined getter differs from a missing
+  getter field.
+* The counter advances by `1 + keys.length`. The log records
+  `%Object.prototype%` for each allocation. Older objects keep their
+  cells, key orders, prototype paths and extensibility. The store keeps
+  prototype paths separate from the log. To read inherited properties
+  the caller must reserve matching paths for these future identities.
+
+The [single write proof](../../examples/javascript/dictionary_store.hthr)
+justifies the final `! CreateDataPropertyOrThrow`. Every existing own
+entry of the dictionary is a configurable data property. A key such as
+`"__proto__"` creates an own property even in the presence of an inherited
+setter.
+
+For exotic sources the [step laws](../../examples/javascript/dictionary_visit.hthr)
+use the actual state left by each lookup. A missing property skips both
+allocation and installation. A throw preserves the prefix and the effects
+of the failing lookup. [`opened` and `interrupted`](../../examples/javascript/dictionary_call.hthr)
+connect those laws to the public call. Normal completion of arbitrary
+proxy traps is outside the ordinary-source theorem.
+
+```sh
+scripts/ecma-import/translate.py --show Object.getOwnPropertyDescriptors
+heather check --root examples/javascript examples/javascript/dictionary_result.hthr
+scripts/ecma-import/shell_tests.py target/ecma/test262 --group own-descriptors
+```
+
 ## Which writes survive?
 
 An exception during `Object.defineProperties` can leave the target

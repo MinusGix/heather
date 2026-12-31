@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from references import COMPUTED, NAMED
 from source import REFLECT_GET, REFLECT_SET, REFLECT_METHODS
 from source import FROM_DESCRIPTOR, LOOKUP_REFLECT, LOOKUP_OBJECT
-from source import COLLECT_DESCRIPTORS, DEFINE_PROPERTIES, OBJECT_CREATE
+from source import COLLECT_DESCRIPTORS, DEFINE_PROPERTIES, GET_DESCRIPTORS, OBJECT_CREATE
 from source import DEFINE_ORDINARY, DEFINE_RULES, DEFINE_REFLECT, DEFINE_OBJECT, DEFINE_THROW, TO_DESCRIPTOR
 from source import CANONICAL, INDEX_GET, INDEX_HAS, INDEX_SET, INDEX_DELETE, INDEX_DEFINE, INDEX_OWN
 from source import TYPED_ACCESSORS, TYPED_GET, TYPED_INIT, TYPED_SET, TYPED_VALIDATE
@@ -32,6 +32,7 @@ class Calls:
     other: Counter = field(default_factory=Counter)
     prose: list[str] = field(default_factory=list)
     assertions: int = 0
+    methods: Counter = field(default_factory=Counter)
 
 
 def scan(body, *, sites=None):
@@ -66,15 +67,18 @@ def scan(body, *, sites=None):
                         sites.append(("closure", f"_{name}_", marker, len(data["args"])))
                 elif key.startswith("Invoke"):
                     calls.other[key] += 1
-                    if sites is not None:
-                        require(key == "InvokeMethodExpression", f"unexpected invocation {key}")
+                    if key == "InvokeMethodExpression" and (sites is not None or "access" in data):
                         access = unwrap(data["access"], "Access")
                         name = access["name"]
                         if access["kind"] == {"Field": {}}:
                             name = f"[[{name}]]"
                         else:
                             require(access["kind"] == {"Component": {"hasPostfix": False}}, "unknown method kind")
-                        sites.append(("method", name, marker, len(data["args"])))
+                        calls.methods[marker + name] += 1
+                        if sites is not None:
+                            sites.append(("method", name, marker, len(data["args"])))
+                    elif sites is not None:
+                        raise ValueError(f"unexpected invocation {key}")
                 elif key == "YetExpression":
                     calls.prose.append(data["str"])
                 elif key == "YetStep":
@@ -111,6 +115,30 @@ def builtin_path(path):
         return f"{builtin_path(access['base'])} [ %Symbol.{access['symbol']}% ]"
     access = unwrap(path, "NormalAccess")
     return builtin_path(access["base"]) + "." + access["name"]
+
+
+def entry_names(head):
+    """Extra roots for the planner. A built-in is never an abstract call target."""
+    if "InternalMethodHead" in head:
+        method = unwrap(head, "InternalMethodHead")
+        receiver = unwrap(method["receiver"], "Param")["ty"]
+        base = receiver.removeprefix("a ").removeprefix("an ").replace(" ", "")
+        return (f"{base}.[[{method['methodName']}]]",)
+    if "BuiltinHead" not in head:
+        return ()
+    path = unwrap(head, "BuiltinHead")["path"]
+    prefix = ""
+    for kind, label in (("Getter", "get "), ("Setter", "set ")):
+        if kind in path:
+            prefix = label
+            path = unwrap(path, kind)["base"]
+            break
+    name = builtin_path(path).replace(" [ %Symbol.", "[Symbol.").replace("% ]", "]")
+    if name.startswith("TypedArray.prototype."):
+        name = "%TypedArray%." + name.removeprefix("TypedArray.")
+    # Keep the abstract operation Set and the constructor INTRINSICS.Set
+    # distinct, even if the constructor itself invokes the abstract operation.
+    return prefix + name, "INTRINSICS." + prefix + name
 
 
 def signature(head, receiver="", receiver_type="an Object Environment Record"):
@@ -358,6 +386,11 @@ def audit(algorithm, calls, arities):
         extra["ObjectDefineProperties"] = ("?", 2)
         if algorithm.clause == OBJECT_CREATE:
             extra["OrdinaryObjectCreate"] = ("", 1)
+    if algorithm.clause == GET_DESCRIPTORS:
+        extra.update({"ToObject": ("?", 1), "OrdinaryObjectCreate": ("", 1), "FromPropertyDescriptor": ("", 1),
+                      "CreateDataPropertyOrThrow": ("!", 3)})
+        syntax.add("InvokeMethodExpression")
+        require(calls.other["InvokeMethodExpression"] == 2, "expected a key snapshot and per-key descriptor lookup")
     if algorithm.clause == FROM_DESCRIPTOR:
         extra.update({"OrdinaryObjectCreate": ("", 1), "CreateDataPropertyOrThrow": ("!", 3)})
     if algorithm.clause in (LOOKUP_REFLECT, LOOKUP_OBJECT):
@@ -512,14 +545,16 @@ def audit(algorithm, calls, arities):
         require(name in syntax, f"unexpected call or node {name}")
     expected = {"ToPropertyKey": 1, "GetSuperBase": 1, "IsLooselyEqual": 12, "Array.prototype.at": 1,
                 "NumericToRawBytes": 1, "CanonicalNumericIndexString": 2, "TypedArray.[[Delete]]": 1,
-                "TypedArray.[[DefineOwnProperty]]": 1, "FromPropertyDescriptor": 6}
+                "TypedArray.[[DefineOwnProperty]]": 1, "FromPropertyDescriptor": 6,
+                "Object.getOwnPropertyDescriptors": 1}
     require(calls.assertions == expected.get(algorithm.name, 0),
             "unexpected ! assertion of normal completion")
 
 
-def plan(root, operations, modeled, table_calls=None):
+def plan(root, operations, modeled, table_calls=None, *, entries=None):
     """Breadth first, one line per reachable name, including recursive callers once."""
-    require(root in operations, f"no abstract operation or method named {root!r}")
+    explicit = root not in operations and entries is not None and root in entries
+    require(explicit or root in operations, f"no abstract operation, built-in or method named {root!r}")
     pending = deque([root])
     seen = set()
     reuse = set()
@@ -529,10 +564,14 @@ def plan(root, operations, modeled, table_calls=None):
         if name in seen:
             continue
         seen.add(name)
-        if name not in operations:
+        if name == root and explicit:
+            body = entries[name]
+        elif name in operations:
+            body = operations[name]
+        else:
             lines.append(f"  {name}: no named body")
             continue
-        calls = scan(operations[name])
+        calls = scan(body)
         nested = (table_calls or {}).get(name, ())
         named = set()
         for call in [*calls.named, *nested]:
@@ -542,6 +581,8 @@ def plan(root, operations, modeled, table_calls=None):
             else:
                 pending.append(call.name)
         notes = [f"{n} × {kind}" for kind, n in sorted(calls.other.items())]
+        if calls.methods:
+            notes.append("dispatch " + ", ".join(f"{n} × {method}" for method, n in sorted(calls.methods.items())))
         if nested:
             notes.append(f"{len(nested)} from ecmarkup table")
         if calls.prose:
@@ -550,5 +591,6 @@ def plan(root, operations, modeled, table_calls=None):
             notes.append(f"{calls.assertions} × !")
         suffix = f" [{', '.join(notes)}]" if notes else ""
         lines.append(f"  {name} → {', '.join(sorted(named)) or '∅'}{suffix}")
-    return "\n".join([f"{root}: {len(seen)} names including root, following named calls only",
+    count = "1 name" if len(seen) == 1 else f"{len(seen)} names"
+    return "\n".join([f"{root}: {count} including root, following named calls only",
                       *lines, f"  Already modeled: {', '.join(sorted(reuse)) or '∅'}"])

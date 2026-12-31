@@ -1,0 +1,64 @@
+// Project the ordered heap back to the proved single-descriptor layout.
+// Expose both the six named fields and the answer at any property key.
+import self::dictionary_publish;
+
+namespace Dictionary {
+    theorem projection<X>(s: Heap<X>, proto: ℕ, d: PropertyDescriptor):
+        display(s, proto, d).heap = publish(s, Some(proto)).heap.populated(s.heap.extra.next, d)
+    {
+        KeyLog::fill_heap(d.entries(), s.heap.extra.next, publish(s, Some(proto)))
+    }
+
+    theorem log<X>(s: Heap<X>, proto: ℕ, d: PropertyDescriptor):
+        display(s, proto, d).heap.extra = s.heap.extra.insert(CreationHeap::ready(Some(proto), []))
+    {
+        rw(projection, ObjectHeap::populated);
+        DescriptorEntry::untouched(s.heap.extra.next, d.entries(), publish(s, Some(proto)).heap).right.right
+    }
+
+    theorem paths<X>(s: Heap<X>, proto: ℕ, d: PropertyDescriptor):
+        display(s, proto, d).heap.prototypes = s.heap.prototypes
+    {
+        rw(projection, ObjectHeap::populated);
+        DescriptorEntry::untouched(s.heap.extra.next, d.entries(), publish(s, Some(proto)).heap).right.left
+    }
+
+    theorem remains<X>(s: Heap<X>, proto: ℕ, d: PropertyDescriptor, room: Space(s)): Space(display(s, proto, d)) {
+        let t := publish(s, Some(proto));
+        have earlier: s.heap.extra.next < Succ(s.heap.extra.next) := by omega;
+        filling(s.heap.extra.next, d.entries(), t, advanced(s, Some(proto), room), earlier)
+    }
+
+    theorem other<X>(
+        s: Heap<X>, proto: ℕ, d: PropertyDescriptor, i: ℕ,
+        apart: i ≠ s.heap.extra.next,
+    ): KeyLog::Same(s, display(s, proto, d), i) {
+        let t := publish(s, Some(proto));
+        have first: KeyLog::Same(s, t, i) := KeyLog::Same::mk(λ _ => Refl(), Refl(), Refl(), Refl());
+        KeyLog::Same::chain(s, t, display(s, proto, d), i, first,
+            KeyLog::filled_elsewhere(s.heap.extra.next, i, apart, d.entries(), t))
+    }
+
+    theorem fields<X>(
+        s: Heap<X>, proto: ℕ, d: PropertyDescriptor, k: DescriptorKey,
+        room: Space(s),
+    ): display(s, proto, d).heap.own(s.heap.extra.next, k.key()) = d.rendered(k) {
+        let i := s.heap.extra.next;
+        rw(projection);
+        publish(s, Some(proto)).heap.displayed(i, d, k, room.empty(i, by omega, k.key()))
+    }
+
+    fn cell(d: PropertyDescriptor, k: PropertyKey) → Option<OwnProperty> {
+        DescriptorEntry::cell(d, k, [ValueKey, WritableKey, GetterKey, SetterKey, EnumerableKey, ConfigurableKey], None)
+    }
+
+    theorem layout<X>(
+        s: Heap<X>, proto: ℕ, d: PropertyDescriptor, k: PropertyKey,
+        room: Space(s),
+    ): display(s, proto, d).heap.own(s.heap.extra.next, k) = cell(d, k) {
+        let i := s.heap.extra.next;
+        have none: publish(s, Some(proto)).heap.own(i, k) = None := room.empty(i, by omega, k);
+        rw(projection, ObjectHeap::populated, PropertyDescriptor::entries, DescriptorEntry::selected, none);
+        Refl()
+    }
+}

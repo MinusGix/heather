@@ -40,21 +40,28 @@ namespace ObjectHeap {
         ⟨open, λ k => by rw(empty(k))⟩
     }
 
-    theorem building_step<X>(
-        h: ObjectHeap<X>, id: ℕ, e: DescriptorEntry,
+    theorem plain_step<X>(
+        h: ObjectHeap<X>, id: ℕ, key: PropertyKey, v: Value,
         ready: h.Building(id),
-    ): e.put(id, h).Building(id) {
+    ): h.install(id, key, DataProperty(v, true, true, true)).Building(id) {
         apply And::mk(ready.left);
         λ k => {
-            rw(DescriptorEntry::put, install);
-            match id == id && k == e.name.key() {
+            rw(install);
+            match id == id && k == key {
                 true => Refl(),
                 false => ready.right(k),
             }
         }
     }
 
-    priv theorem change(p: Option<OwnProperty>, v: Value, ok: plain(p) = true):
+    theorem building_step<X>(
+        h: ObjectHeap<X>, id: ℕ, e: DescriptorEntry,
+        ready: h.Building(id),
+    ): e.put(id, h).Building(id) {
+        h.plain_step(id, e.name.key(), e.value, ready)
+    }
+
+    theorem plain_data(p: Option<OwnProperty>, v: Value, ok: plain(p) = true):
         NewData(v, true, true, true).apply_to(true, p) = Install(DataProperty(v, true, true, true))
     {
         match p {
@@ -70,7 +77,7 @@ namespace ObjectHeap {
     ): ordinary(call).create_or_throw(ops, id, e.name.key(), e.value).run(h) = (Ok(()), e.put(id, h)) {
         let k := e.name.key();
         have written: define(id, k, NewData(e.value, true, true, true)).run(h) = (Ok(true), e.put(id, h)) := {
-            rw(define, ready.left, change(h.own(id, k), e.value, ready.right(k)));
+            rw(define, ready.left, plain_data(h.own(id, k), e.value, ready.right(k)));
             Refl()
         };
         rw(Ordinary::create_or_throw, Ordinary::create_data_property, ordinary, Eval::bind, written);

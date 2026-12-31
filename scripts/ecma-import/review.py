@@ -269,6 +269,7 @@ import define_property;
 import public_define;
 import public_lookup;
 import define_properties;
+import all_descriptors;
 import property_keys;
 import reflect;
 import bigint_text;

@@ -17,22 +17,6 @@ namespace Eval {
         };
         next.trans(tail)
     }
-
-    theorem for_each_continue<S, A>(
-        xs, ys: List<A>, step: A → Eval<S, Unit>, s, t: S,
-        done: for_each(xs, step).run(s) = (Ok(()), t),
-    ): for_each(xs ++ ys, step).run(s) = for_each(ys, step).run(t) {
-        rw(for_each_append(xs, ys, step, s));
-        bind_ok(done, λ _ => for_each(ys, step))
-    }
-
-    theorem for_each_stop<S, A>(
-        xs, ys: List<A>, step: A → Eval<S, Unit>, s, t: S, ex: Value,
-        failed: for_each(xs, step).run(s) = (Err(ex), t),
-    ): for_each(xs ++ ys, step).run(s) = (Err(ex), t) {
-        rw(for_each_append(xs, ys, step, s));
-        bind_err(failed, λ _ => for_each(ys, step))
-    }
 }
 
 namespace ClassRuntime {

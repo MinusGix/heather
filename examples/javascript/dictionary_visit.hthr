@@ -1,0 +1,61 @@
+// The source methods may be exotic. Keep all their effects, including
+// effects of an absent or throwing lookup, in the state seen by the loop.
+import self::all_descriptors;
+
+namespace Dictionary {
+    fn put<S>(f: DescriptorFactory<S>, ops: PropertyOps<S>, id: ℕ, k: PropertyKey, value: Value) → Eval<S, Unit> {
+        match value {
+            Undefined => Eval::pure(()),
+            _ => f.ordinary.create_or_throw(ops, id, k, value),
+        }
+    }
+
+    fn expose<S>(
+        f: DescriptorFactory<S>,
+        ops: PropertyOps<S>,
+        id: ℕ,
+        k: PropertyKey,
+        p: Option<OwnProperty>,
+    ) → Eval<S, Unit> {
+        f.from_property_descriptor(ops, p.map(OwnProperty::describe)).bind(put(f, ops, id, k))
+    }
+
+    theorem looked_up<S>(
+        vm: Calls<S>, own: OwnMethods<S>, f: DescriptorFactory<S>, obj, id: ℕ, k: PropertyKey, s, t: S,
+        p: Option<OwnProperty>,
+        read: own.lookup(obj, k).run(s) = (Ok(p), t),
+    ): own.copy_descriptor(vm, f, obj, id, k).run(s) = expose(f, vm.ops, id, k, p).run(t) {
+        Eval::bind_ok(e = own.lookup(obj, k), s = s, read, expose(f, vm.ops, id, k))
+    }
+
+    theorem absent<S>(
+        vm: Calls<S>, own: OwnMethods<S>, f: DescriptorFactory<S>, obj, id: ℕ, k: PropertyKey, s, t: S,
+        read: own.lookup(obj, k).run(s) = (Ok(None), t),
+    ): own.copy_descriptor(vm, f, obj, id, k).run(s) = (Ok(()), t) {
+        looked_up(vm, own, f, obj, id, k, s, t, None, read)
+    }
+
+    theorem found<S>(
+        vm: Calls<S>, own: OwnMethods<S>, f: DescriptorFactory<S>, obj, id: ℕ, k: PropertyKey, s, t, u: S,
+        p: OwnProperty, child: ℕ,
+        read: own.lookup(obj, k).run(s) = (Ok(Some(p)), t),
+        shown: f.from_property_descriptor(vm.ops, Some(p.describe())).run(t) = (Ok(Object(child)), u),
+    ): own.copy_descriptor(vm, f, obj, id, k).run(s) = f.ordinary.create_or_throw(vm.ops, id, k, Object(child)).run(u) {
+        let show := f.from_property_descriptor(vm.ops, Some(p.describe()));
+        looked_up(vm, own, f, obj, id, k, s, t, Some(p), read)
+            .trans(Eval::bind_ok(e = show, s = t, shown, put(f, vm.ops, id, k)))
+    }
+
+    theorem stopped<S>(
+        vm: Calls<S>, own: OwnMethods<S>, f: DescriptorFactory<S>, obj, id: ℕ, k: PropertyKey, s, t, u: S,
+        before, after: List<PropertyKey>, ex: Value,
+        prefix: Eval::for_each(before, own.copy_descriptor(vm, f, obj, id)).run(s) = (Ok(()), t),
+        failed: own.lookup(obj, k).run(t) = (Err(ex), u),
+    ): Eval::for_each(before ++ [k, ..after], own.copy_descriptor(vm, f, obj, id)).run(s) = (Err(ex), u) {
+        let step := own.copy_descriptor(vm, f, obj, id);
+        have now: step(k).run(t) = (Err(ex), u) :=
+            Eval::bind_err(e = own.lookup(obj, k), s = t, failed, expose(f, vm.ops, id, k));
+        Eval::for_each_continue(before, [k, ..after], step, s, t, prefix)
+            .trans(Eval::bind_err(e = step(k), s = t, now, λ _ => Eval::for_each(after, step)))
+    }
+}

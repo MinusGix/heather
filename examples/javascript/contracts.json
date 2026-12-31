@@ -167,6 +167,7 @@
     "sec-objectdefineproperties": 30607,
     "sec-object.defineproperty": 30633,
     "sec-object.getownpropertydescriptor": 30686,
+    "sec-object.getownpropertydescriptors": 30697,
     "sec-object.is": 30785,
     "sec-object.isextensible": 30793,
     "sec-boolean-constructor-boolean-value": 31429,

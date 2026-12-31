@@ -20,7 +20,7 @@ both directions of the general claim. For necessity, give the two operators
 a right operand that throws. If just one reads it, one result is a value
 and the other is a throw.
 
-The [generated index](../../examples/javascript/README.md) links all 303 algorithms to
+The [generated index](../../examples/javascript/README.md) links all 304 algorithms to
 source lines in the pinned standard and to the definitions and proofs
 they generate. The experiment uses the
 [2026 edition of ECMA-262](https://github.com/tc39/ecma262/tree/0248456c758431e4bb8e5d26333ff1865123c9cd).
@@ -200,10 +200,10 @@ which definition implements a method. Each implementation's parameters
 and result must match the common table signature.
 
 The [call checker](../../scripts/ecma-import/check_calls.py) visits
-the 1,815 numbered steps and indexes 551 conditions and 83 assertions.
+the 1,823 numbered steps and indexes 552 conditions and 83 assertions.
 It checks the kind of call, receiver, arity including optional arguments,
-input types and completion markers at 695 sites. Of these calls 385
-propagate an abrupt completion with `?`. The 24 `!` sites each require an
+input types and completion markers at 701 sites. Of these calls 388
+propagate an abrupt completion with `?`. The 25 `!` sites each require an
 individual explanation of normal completion.
 
 - `FromPropertyDescriptor` writes at most six fields on a fresh
@@ -325,6 +325,7 @@ and produce a perfectly well-typed definition.
 | `Date.prototype[Symbol.toPrimitive]` | Check the receiver and hint before selecting the ordinary method order |
 | `IsDataDescriptor`, `IsAccessorDescriptor`, `IsGenericDescriptor`, `CompletePropertyDescriptor` | Classify partial records and fill omitted attributes |
 | `ValidateAndApplyPropertyDescriptor`, `IsCompatiblePropertyDescriptor`, `OrdinaryDefineOwnProperty` | Check the current descriptor and extensibility, then refuse, succeed without a write or install one property |
+| `Object.getOwnPropertyDescriptors` | [Recover every field and the allocation order, including hidden properties](javascript-descriptors.md#where-do-the-descriptors-go) |
 | `OrdinaryOwnPropertyKeys`, ordinary `[[OwnPropertyKeys]]` | [Prove when deleting and recreating a property changes key order](javascript-descriptors.md#which-keys-move) |
 | `ObjectDefineProperties`, `Object.defineProperties`, `Object.create` | [Collect descriptors, then find the first rejected key and the state left behind](javascript-descriptors.md#which-writes-survive) |
 | `FromPropertyDescriptor`, `Object.getOwnPropertyDescriptor`, `Reflect.getOwnPropertyDescriptor` | [Recover the exact criterion for converting a descriptor to an object and back](javascript-descriptors.md#when-does-a-descriptor-round-trip) |
@@ -465,6 +466,12 @@ uses two definitions in the Object type and three loops in the algorithm.
 The key list comes from actual descriptor installations and removals.
 The proofs distinguish an index in numeric order from a decimal string
 that stays in creation order.
+
+[Collecting all property descriptors](javascript-descriptors.md#where-do-the-descriptors-go)
+uses those same keys. The generated loop reads each descriptor when
+it reaches the key. The ordinary case preserves the original object
+and allocates one descriptor per key. A separate proof covers absent
+and throwing lookups on exotic objects.
 
 [Defining several properties](javascript-descriptors.md#which-writes-survive)
 takes one snapshot of the keys and reads each descriptor when its
@@ -1442,7 +1449,7 @@ adds an alternative set of rules from a Stage 3 proposal. Run
 `scripts/ecma-import/nonextensible.py --edits` to see the deletions
 and insertions next to their generated definitions. Its separate
 namespace lets a theorem quantify over both versions at once. The
-303-rule count covers the released algorithms only.
+304-rule count covers the released algorithms only.
 
 ### Reviewing another edition
 
@@ -1463,7 +1470,7 @@ prompt to investigate. Equivalent algorithms can use different control
 flow.
 
 This caught several changes in [a later draft](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html).
-Of 283 shared clauses, 215 changed. Several variables were renamed,
+Of 284 shared clauses, 216 changed. Several variables were renamed,
 including the parameter of `ToBoolean`. `SameValueNonNumber` split its
 Boolean test into two cases. The reader verifies that exactly the two
 equal pairs return true before translating this table to Boolean equality.
@@ -1471,7 +1478,7 @@ The reader accepts `[[Getter]]` and `[[Setter]]` as the new spellings of
 the accessor fields. For private elements these names must agree with
 the field table of that edition. The draft already uses both corrected
 steps of loose equality and folds the finiteness check into the mixed
-numeric guard. Of the 300 surviving rules, 297 agreed directly, including the additional
+numeric guard. Of the 301 surviving rules, 298 agreed directly, including the additional
 definitions for loop iteration, hint strings and the pure part of
 `ToString`. Changing `null` to `+0` in the test above breaks the
 agreement proof for `??`.
@@ -1535,7 +1542,7 @@ mode and the error class on the coercing path. That last change leaves
 the Date call unaffected and still fails the helper comparison.
 
 Going back to [ECMAScript 2025](https://github.com/tc39/ecma262/blob/84b38ad852ff426795fa29cebc06949027336c64/spec.html)
-changed 163 of the 283 clauses present in both editions. The two Map
+changed 164 of the 284 clauses present in both editions. The two Map
 insertion methods and `IsGrowableSharedArrayBuffer` have no earlier body. The review tool reports their
 absence only for this exact digest. The following changes deserve particular care.
 
@@ -1612,7 +1619,7 @@ absence only for this exact digest. The following changes deserve particular car
   in ES2025 also accept an absent descriptor. Each returns false for
   that case. On present records all three agree with the release.
 
-The review reports 292 direct comparisons after corrections and eight
+The review reports 293 direct comparisons after corrections and eight
 qualified ones.
 
 The result compares **translations**. It cannot validate the translator
@@ -1664,16 +1671,16 @@ by merged [#3806](https://github.com/tc39/ecma262/pull/3806).
 
 The full-file inventory counts 2,218 `emu-alg` blocks after omitting
 blocks marked `example`, and 14,170 numbered lines. The selection covers
-304 blocks and 1,815 lines. The extra block is inside the String row
+305 blocks and 1,823 lines. The extra block is inside the String row
 of `ToBigInt`. Block, line, production and operation counts
 differ. A single line can contain an entire conditional return. These
 counts describe the input syntax and say nothing about conformance.
 
 | Leading word after a step annotation | Selected | Full file | What still needs work |
 |---|---:|---:|---|
-| Let | 560 | 4,836 | Type inference for records, closures and more result kinds |
-| If | 536 | 2,935 | Generalize the refinements and branch joins |
-| Return | 363 | 2,599 | Completion Records, including empty values |
+| Let | 565 | 4,836 | Type inference for records, closures and more result kinds |
+| If | 537 | 2,935 | Generalize the refinements and branch joins |
+| Return | 364 | 2,599 | Completion Records, including empty values |
 | Set | 79 | 947 | Generalize local updates and Reference Record edits to internal slots |
 | Append | 14 | 146 | Model list identity across aliased references |
 | Remove | 1 | 32 | Extend own-property removal to list and record operations |
@@ -1681,7 +1688,7 @@ counts describe the input syntax and say nothing about conformance.
 | Perform | 65 | 822 | Operations that can call back into user code |
 | Assert | 83 | 595 | Derive preconditions and show the undischarged ones at their call sites |
 | Else | 45 | 533 | Generalize the branch join from named evaluation |
-| For and Repeat | 34 | 390 | Generalize [the callback loop](javascript-iteration.md) to more loop shapes |
+| For and Repeat | 35 | 390 | Generalize [the callback loop](javascript-iteration.md) to more loop shapes |
 
 **How much can an existing specification parser do?**
 [TC39's workflow for this edition](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/.github/workflows/esmeta-installer/action.yml)
@@ -1692,8 +1699,8 @@ rules and counts internal steps. Those totals use different units from the
 source inventory.
 
 The [comparison](../../scripts/ecma-import/compare-esmeta.py) matched
-the primary source body for each of our 303 rules. ESMeta 0.7.3
-covers 688 calls with structured nodes. It omits the table referenced
+the primary source body for each of our 304 rules. ESMeta 0.7.3
+covers 694 calls with structured nodes. It omits the table referenced
 by `ToBigInt`, so the call to `StringToBigInt` comes from ecmarkup alone.
 The [bitwise reader](../../scripts/ecma-import/bitwise_tree.py)
 requires exact prose for the loop guard and three single-bit calls
@@ -1839,8 +1846,8 @@ translates the rounding claims separately. A change in quantifier can
 change a theorem even when the algorithm has no edits. See the
 [edition comparison](javascript-safe-integers.md#checking-the-notes-as-claims).
 
-All 272 operation step trees matched. Of the 272 normalized signatures,
-256 matched. ESMeta 0.7.3 reports an integer result for `ToIntegerOrInfinity`,
+All 273 operation step trees matched. Of the 273 normalized signatures,
+257 matched. ESMeta 0.7.3 reports an integer result for `ToIntegerOrInfinity`,
 omitting the two infinities. Both branches are present in its tree.
 It gives a Number for the non-negative integral Number in `ToLength`
 and a math value for the non-negative integer in `ToIndex`,
@@ -1947,7 +1954,7 @@ scripts/ecma-import/compare-esmeta.py "$ESMETA_HOME/logs/extract" --plan IsLoose
 
 ### Finding missing operations
 
-The [call audit](../../scripts/ecma-import/dependencies.py) found 695 call
+The [call audit](../../scripts/ecma-import/dependencies.py) found 701 call
 sites in the selected algorithms, including the conversion table. Each `forEach` rule adds a brand check,
 a callability check and a callback invocation. The earlier selection included 21 calls to
 modeled value algorithms.
@@ -2027,6 +2034,9 @@ for listing keys and looking up a descriptor. Both entry points can
 call this helper. `Object.create` also calls `OrdinaryObjectCreate`.
 The ordinary `[[OwnPropertyKeys]]` method adds one call to
 `OrdinaryOwnPropertyKeys`.
+`Object.getOwnPropertyDescriptors` adds six calls. The two internal
+methods use `?`. The final `!` is a write to the fresh dictionary,
+[proved to succeed](../../examples/javascript/dictionary_store.hthr).
 The reader checks the TypedArray receiver separately
 from the method arguments. In `Set`, the target and the receiver can be
 different objects, even if both view the same bytes.
@@ -2041,15 +2051,25 @@ The read order excludes initialization and the write order admits it.
 The readers check argument counts and completion markers.
 An unknown dependency fails the audit.
 
-Use `--plan NAME` for an abstract operation or method. A concrete method
-needs its receiver, as in `--plan ObjectEnvironmentRecord.HasBinding`.
-The planner follows
+Use `--plan NAME` for an abstract operation, built-in or method.
+Include the receiver for a concrete or internal method. For example,
+`--plan ObjectEnvironmentRecord.HasBinding` and
+`--plan 'OrdinaryObject.[[OwnPropertyKeys]]'` select specific bodies.
+`--plan Object.getOwnPropertyDescriptors` reports both dynamic calls,
+`?[[OwnPropertyKeys]]` and `?[[GetOwnProperty]]`. To explore their
+implementations, select a receiver explicitly. Other useful roots include
+`--plan Reflect.ownKeys` and `--plan 'get Array[Symbol.species]'`.
+
+When names coincide, `--plan Set` selects the abstract operation
+and `--plan INTRINSICS.Set` selects the constructor. The planner follows
 named calls, stops at operations we have already modeled and visits
 recursive callers once. It reports unparsed text, syntax-directed calls,
 method calls and `!` assertions at the operation that uses them.
+Only the initial root can select a built-in or internal method.
 
 | Starting point | Names reached, including the starting point | Some work outside this count |
 |---|---:|---|
+| `Object.getOwnPropertyDescriptors` | 1 | Supply the two internal methods and preserve freshness across lookup effects. |
 | `IsLooselyEqual` | 1 | Check [the host guard and completion assertions](javascript-loose.md) and instantiate the VM and rounding policy. |
 | `GetValue` | 1 | Supply a concrete environment or the visible private scopes. Instantiate numeric formatting. |
 | `PutValue` | 2 | Connect `GetGlobalObject` to the current realm. |

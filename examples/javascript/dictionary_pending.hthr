@@ -1,0 +1,78 @@
+// Invariant for an unprocessed suffix of the original key list. An
+// ordinary source retains all its properties while the result is built.
+import self::dictionary_image;
+
+namespace Dictionary {
+    struct Pending<X>(s: Heap<X>, obj, id: ℕ, keys: List<PropertyKey>) {
+        space: Space(s),
+        source: obj < id,
+        target: id < s.heap.extra.next,
+        ready: s.heap.Building(id),
+        unique: NoDup(keys),
+        live: ∀ k: PropertyKey, Mem(k, keys) → s.heap.own(obj, k).is_some() = true,
+        absent: ∀ k: PropertyKey, Mem(k, keys) → s.heap.own(id, k) = None,
+    }
+
+    theorem present(p: Option<OwnProperty>, live: p.is_some() = true): ∃ x: OwnProperty, p = Some(x) {
+        match p {
+            None => false_elim(impossible_ft(live)),
+            Some(x) => ⟨x, Refl()⟩,
+        }
+    }
+
+    theorem alive<X>(
+        s: Heap<X>, proto, obj, id: ℕ, k: PropertyKey, p: OwnProperty, keys: List<PropertyKey>,
+        now: Pending(s, obj, id, [k, ..keys]),
+    ): ∀ q: PropertyKey, Mem(q, keys) → add(s, proto, id, k, p).heap.own(obj, q).is_some() = true {
+        have earlier := now.target;
+        have first := now.source;
+        have keep := frame(s, proto, id, k, p, obj, by omega, by omega);
+        λ q m => { rw(keep.cells(q)); now.live(q, mem_cons(q, k, keys, m)) }
+    }
+
+    theorem open_tail<X>(
+        s: Heap<X>, proto, obj, id: ℕ, k: PropertyKey, p: OwnProperty, keys: List<PropertyKey>,
+        now: Pending(s, obj, id, [k, ..keys]),
+    ): ∀ q: PropertyKey, Mem(q, keys) → add(s, proto, id, k, p).heap.own(id, q) = None {
+        have unique: (Mem(k, keys) → Empty) × NoDup(keys) := now.unique;
+        λ q m => {
+            have diff: k ≠ q := λ e => unique.fst({ rw(e); m });
+            away(s, proto, id, k, p, q, now.target, diff).trans(now.absent(q, mem_cons(q, k, keys, m)))
+        }
+    }
+
+    theorem tail<X>(
+        s: Heap<X>, proto, obj, id: ℕ, k: PropertyKey, p: OwnProperty, keys: List<PropertyKey>,
+        now: Pending(s, obj, id, [k, ..keys]),
+    ): Pending(add(s, proto, id, k, p), obj, id, keys) {
+        let t := add(s, proto, id, k, p);
+        have unique: (Mem(k, keys) → Empty) × NoDup(keys) := now.unique;
+        have earlier := now.target;
+        have first := now.source;
+        have before: id < add(s, proto, id, k, p).heap.extra.next := { rw(increment(s, proto, id, k, p)); by omega };
+        have room := space(s, proto, id, k, p, now.space, earlier);
+        have ready := building(s, proto, id, k, p, earlier, now.ready);
+        have uniq: NoDup(keys) := unique.snd;
+        @Pending::mk(X, t, obj, id, keys, room, first, before, ready, uniq,
+            alive(s, proto, obj, id, k, p, keys, now), open_tail(s, proto, obj, id, k, p, keys, now))
+    }
+
+    struct Copied<X>(s, t: Heap<X>, proto, obj, id: ℕ, keys: List<PropertyKey>) {
+        space: Space(t),
+        ready: t.heap.Building(id),
+        paths: t.heap.prototypes = s.heap.prototypes,
+        count: t.heap.extra.next = s.heap.extra.next + keys.len(),
+        order: t.created(id) = s.created(id) ++ keys,
+        old: ∀ i: ℕ, i < s.heap.extra.next → i ≠ id → KeyLog::Same(s, t, i),
+        log: ∀ i: ℕ, i < s.heap.extra.next → t.heap.extra.created(i) = s.heap.extra.created(i),
+        keep: ∀ k: PropertyKey, (Mem(k, keys) → Empty) → t.heap.own(id, k) = s.heap.own(id, k),
+        images: ∀ i: ℕ, ∀ k: PropertyKey, keys.get(i) = Some(k) → ∀ p: OwnProperty, s.heap.own(obj, k) = Some(p)
+            → Image(t, proto, id, s.heap.extra.next + i, k, p),
+    }
+
+    theorem none<X>(s: Heap<X>, proto, obj, id: ℕ, now: Pending(s, obj, id, [])): Copied(s, s, proto, obj, id, []) {
+        Copied::mk(now.space, now.ready, Refl(), by omega, append_nil(s.created(id)).symm,
+            λ i _ _ => s.same(i), λ _ _ => Refl(), λ _ _ => Refl(),
+            λ _ _ eq => false_elim(Option::none_ne_some(eq)))
+    }
+}

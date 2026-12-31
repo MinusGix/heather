@@ -1,0 +1,72 @@
+// Share one allocation counter and the actual OrdinaryObjectCreate
+// algorithm across the outer dictionary and every inner descriptor.
+import self::dictionary_space;
+
+namespace Dictionary {
+    fn allocate<X>(parent: Option<ℕ>, additional: Option<List<SlotName>>) → Eval<Heap<X>, ℕ> {
+        apply Eval::mk;
+        λ s => {
+            let (answer, h) := Display::allocate(parent, additional).run(s.heap);
+            (answer, KeyLog::mk(h, s.created))
+        }
+    }
+
+    fn factory<X>(proto: ℕ, call: KeyLog::Hook<CreationHeap<X>>) → DescriptorFactory<Heap<X>> {
+        DescriptorFactory::mk(proto, allocate, KeyLog::ordinary(call))
+    }
+
+    fn publish<X>(s: Heap<X>, parent: Option<ℕ>) → Heap<X> {
+        let h := s.heap;
+        KeyLog::mk(h with { extra = h.extra.insert(CreationHeap::ready(parent, [])) }, s.created)
+    }
+
+    theorem allocated<X>(s: Heap<X>, parent: Option<ℕ>):
+        allocate(parent, None).run(s) = (Ok(s.heap.extra.next), publish(s, parent))
+    {
+        rw(allocate, Display::allocate, CreationHeap::omitted, CreationHeap::create);
+        Refl()
+    }
+
+    theorem advanced<X>(s: Heap<X>, parent: Option<ℕ>, room: Space(s)): Space(publish(s, parent)) {
+        let obj := CreationHeap::ready(parent, []);
+        have inc: ∀ i: ℕ, publish(s, parent).heap.extra.next <= i → s.heap.extra.next <= i := λ i h => {
+            have le: Succ(s.heap.extra.next) <= i := h;
+            by omega
+        };
+        Space::mk(room.valid, s.heap.extra.advance(obj, room.fresh),
+            λ i h => room.open(i, inc(i, h)), λ i h => room.empty(i, inc(i, h)),
+            λ i h => room.unused(i, inc(i, h)))
+    }
+
+    fn display<X>(s: Heap<X>, proto: ℕ, d: PropertyDescriptor) → Heap<X> {
+        KeyLog::fill(d.entries(), s.heap.extra.next, publish(s, Some(proto)))
+    }
+
+    theorem start<X>(s: Heap<X>, room: Space(s)): s.heap.Building(s.heap.extra.next) {
+        let i := s.heap.extra.next;
+        s.heap.building_empty(i, room.open(i, by omega), room.empty(i, by omega))
+    }
+
+    theorem construct<X>(
+        s: Heap<X>, proto: ℕ, call: KeyLog::Hook<CreationHeap<X>>, ops: PropertyOps<Heap<X>>,
+        items: List<DescriptorEntry>,
+        room: Space(s),
+    ): factory(proto, call).build_descriptor(ops, items).run(s) =
+        (Ok(Object(s.heap.extra.next)), KeyLog::fill(items, s.heap.extra.next, publish(s, Some(proto))))
+    {
+        let t := publish(s, Some(proto));
+        let id := s.heap.extra.next;
+        have open: t.heap.Building(id) := start(s, room);
+        KeyLog::built(factory(proto, call), call, ops, items, id, s, t, Refl(), allocated(s, Some(proto)), open)
+    }
+
+    theorem displayed<X>(
+        s: Heap<X>, proto: ℕ, call: KeyLog::Hook<CreationHeap<X>>, ops: PropertyOps<Heap<X>>, d: PropertyDescriptor,
+        room: Space(s),
+    ): factory(proto, call).from_property_descriptor(ops, Some(d)).run(s) =
+        (Ok(Object(s.heap.extra.next)), display(s, proto, d))
+    {
+        rw(DescriptorFactory::from_property_descriptor, display);
+        construct(s, proto, call, ops, d.entries(), room)
+    }
+}

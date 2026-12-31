@@ -1,8 +1,8 @@
-"""Project the two passes over properties from ESMeta's independent tree."""
+"""Project the descriptor loops from ESMeta's independent tree."""
 from batch_emit import signature
 from descriptor_tree import attribute, branch, result
 from reflect_tree import object_guard
-from source import COLLECT_DESCRIPTORS, DEFINE_PROPERTIES, OBJECT_CREATE
+from source import COLLECT_DESCRIPTORS, DEFINE_PROPERTIES, GET_DESCRIPTORS, OBJECT_CREATE
 from structured import block, checked, operation, reference, require, unwrap, variable
 from typed_create_tree import local
 from typed_key_tree import invoke, pair
@@ -141,11 +141,52 @@ def create(args, steps):
     }}"""
 
 
+def descriptors(args, steps):
+    source, = args
+    box, snapshot, make, loop_step, done = steps
+    obj, first = local(box)
+    invoke(checked(first), "ToObject", source)
+    keys, second = local(snapshot)
+    method(second, obj, "OwnPropertyKeys")
+    target, expr = local(make)
+    op, params = operation(expr)
+    parent, = params
+    intrinsic = unwrap(unwrap(parent, "IntrinsicExpression")["intr"], "Intrinsic")
+    require(op == "OrdinaryObjectCreate" and intrinsic == {"base": "Object", "props": ["prototype"]},
+            "expected a new dictionary with Object.prototype")
+    key, body = loop(loop_step, keys)
+    read, render, test = body
+    desc, lookup = local(read)
+    method(lookup, obj, "GetOwnProperty", key)
+    value, call = local(render)
+    invoke(call, "FromPropertyDescriptor", desc)
+    require(len({source, obj, keys, target, key, desc, value}) == 7, "shadowed variable in descriptor copy")
+    guard, perform = branch(test)
+    excludes(guard, value, "UndefinedLiteral")
+    write = unwrap(unwrap(perform, "PerformStep")["expr"], "ReturnIfAbruptExpression")
+    require(write["check"] is False, "expected an asserted normal property creation")
+    invoke(write["expr"], "CreateDataPropertyOrThrow", target, key, value)
+    require(reference(result(done)) == target, "expected the dictionary as the result")
+    return """let source <- vm.ops.to_object(input);
+    let snapshot <- own.keys(source);
+    let output <- factory.create(Some(factory.proto), None);
+    <- Eval::for_each(snapshot, λ k => {
+        let current <- own.lookup(source, k);
+        let child <- factory.from_property_descriptor(vm.ops, current.map(OwnProperty::describe));
+        match child {
+            Undefined => Eval::pure(()),
+            _ => factory.ordinary.create_or_throw(vm.ops, output, k, child),
+        }
+    });
+    Eval::pure(Object(output))"""
+
+
 def witness(rule, body, prose):
     require(not prose, "unparsed step in object property operations")
     args = [name[1:-1] for name, _ in rule.parameters]
-    require(len(set(args)) == 2, "expected distinct inputs")
-    handlers = {COLLECT_DESCRIPTORS: collect, DEFINE_PROPERTIES: define, OBJECT_CREATE: create}
+    require(len(set(args)) == len(args), "expected distinct inputs")
+    handlers = {COLLECT_DESCRIPTORS: collect, DEFINE_PROPERTIES: define, OBJECT_CREATE: create,
+                GET_DESCRIPTORS: descriptors}
     expr = handlers[rule.clause](args, block(body))
     name, parameters, inputs = signature(rule.clause)
     params = ", ".join(parameters)

@@ -1,0 +1,86 @@
+// Make the unallocated tail of the heap explicit. Every identity drawn
+// here has empty storage, no creation history and a fresh allocation slot.
+// Paths for the future objects can be reserved independently of this proof.
+import self::dictionary_store;
+
+namespace KeyLog {
+    struct Same<X>(s, t: KeyLog<X>, id: ℕ) {
+        cells: ∀ k: PropertyKey, t.heap.own(id, k) = s.heap.own(id, k),
+        order: t.created(id) = s.created(id),
+        open: t.heap.extensible(id) = s.heap.extensible(id),
+        path: t.heap.prototypes.parents(id) = s.heap.prototypes.parents(id),
+    }
+
+    theorem same<X>(s: KeyLog<X>, id: ℕ): KeyLog::Same(s, s, id) {
+        Same::mk(λ _ => Refl(), Refl(), Refl(), Refl())
+    }
+
+    theorem Same::chain<X>(
+        s, t, u: KeyLog<X>, id: ℕ,
+        a: KeyLog::Same(s, t, id),
+        b: KeyLog::Same(t, u, id),
+    ): KeyLog::Same(s, u, id) {
+        Same::mk(λ k => b.cells(k).trans(a.cells(k)), b.order.trans(a.order),
+            b.open.trans(a.open), b.path.trans(a.path))
+    }
+
+    theorem elsewhere<X>(
+        s: KeyLog<X>, id: ℕ, k: PropertyKey, p: OwnProperty, i: ℕ,
+        apart: i ≠ id,
+    ): KeyLog::Same(s, s.put(id, k, p), i) {
+        have diff := Reflects::eq_false(_, same_reflects(i, id), apart);
+        Same::mk(λ q => s.heap.frame(id, k, p, i, q, by ground(diff)),
+            s.there(s.heap.install(id, k, p), id, k, true, i, apart), Refl(), Refl())
+    }
+
+    theorem filled_elsewhere<X>(
+        id, i: ℕ,
+        apart: i ≠ id,
+        items: List<DescriptorEntry>,
+    ): ∀ s: KeyLog<X>, KeyLog::Same(s, fill(items, id, s), i) {
+        match items {
+            [] => λ s => s.same(i),
+            [e, ..tail] with (ih) => λ s => {
+                let t := s.enter(id, e.name.key(), e.value);
+                Same::chain(s, t, fill(tail, id, t), i,
+                    s.elsewhere(id, e.name.key(), e.property(), i, apart), ih(t))
+            },
+        }
+    }
+}
+
+namespace Dictionary {
+    fn Heap<X> → Sort { KeyLog<CreationHeap<X>> }
+
+    struct Space<X>(s: Heap<X>) {
+        valid: s.valid(),
+        fresh: s.heap.extra.Fresh(),
+        open: ∀ i: ℕ, s.heap.extra.next <= i → s.heap.extensible(i) = true,
+        empty: ∀ i: ℕ, s.heap.extra.next <= i → ∀ k: PropertyKey, s.heap.own(i, k) = None,
+        unused: ∀ i: ℕ, s.heap.extra.next <= i → s.created(i) = [],
+    }
+
+    theorem step<X>(
+        s: Heap<X>, id: ℕ, k: PropertyKey, p: OwnProperty,
+        room: Space(s),
+        earlier: id < s.heap.extra.next,
+    ): Space(s.put(id, k, p)) {
+        have rest: ∀ i: ℕ, s.heap.extra.next <= i → KeyLog::Same(s, s.put(id, k, p), i) :=
+            λ i _ => s.elsewhere(id, k, p, i, by omega);
+        Space::mk(s.put_valid(id, k, p, room.valid), room.fresh, room.open,
+            λ i h q => rest(i, h).cells(q).trans(room.empty(i, h, q)),
+            λ i h => rest(i, h).order.trans(room.unused(i, h)))
+    }
+
+    theorem filling<X>(id: ℕ, items: List<DescriptorEntry>):
+        ∀ s: Heap<X>, Space(s) → id < s.heap.extra.next → Space(KeyLog::fill(items, id, s))
+    {
+        match items {
+            [] => λ _ room _ => room,
+            [e, .._] with (ih) => λ s room earlier => {
+                let t := s.enter(id, e.name.key(), e.value);
+                ih(t, step(s, id, e.name.key(), e.property(), room, earlier), earlier)
+            },
+        }
+    }
+}

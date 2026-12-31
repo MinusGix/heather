@@ -6,7 +6,7 @@ reviewed: 2026-12-31
 A reader can take a real ECMA-262 rule through regeneration, correct a bad step without editing generated code, and prove a law that accounts for both results and side effects.
 
 ## Evidence
-The [design and feature list](../docs/library/javascript-design.md) follow 303 algorithms. A generated interpreter and congruence proofs support certified simplification of the nine read-only operators. `Host::or_coalesce_iff` characterizes `x || y` versus `x ?? y`. Mutating a rule broke a client proof and a local correction restored it. The two corrections for loose equality below apply to the 2026 release.
+The [design and feature list](../docs/library/javascript-design.md) follow 304 algorithms. A generated interpreter and congruence proofs support certified simplification of the nine read-only operators. `Host::or_coalesce_iff` characterizes `x || y` versus `x ?? y`. Mutating a rule broke a client proof and a local correction restored it. The two corrections for loose equality below apply to the 2026 release.
 
 `ShortCircuit::write_back_iff` characterizes an unconditional store. `PropertyOps::one_key` and `simple_key` distinguish when a computed key is converted. The [assignment comparison](../docs/library/javascript-assignments.md) found 28 distinct disagreements across 220 inputs per engine. Both Rust kernels replayed the 220 matching equations. The fixture uses the generated key conversion and records the method receiver and arguments. See [[literal-pattern-replay-cost]] for a cost measured during replay.
 
@@ -186,6 +186,8 @@ The four [indexed reads](../scripts/ecma-import/compare-access.py) have 586 chec
 
 [DataView getters](../docs/library/javascript-views.md) cover three getters and three witness operations. `ViewWitness::boundary` gives the least required buffer size. `Views::length_change` and `Views::offset_change` characterize the effects of merged #3972, including shared length reads. Five engine runs match the release on all 205 fixtures. QuickJS supports 31 and agrees on all of them.
 
+[All own descriptors](../docs/library/javascript-descriptors.md#where-do-the-descriptors-go) now follow the generated method through allocation, lookup and installation. `Dictionary::execute` proves normal completion for an ordinary source. `Dictionary::at` identifies the exact allocation and every field at each key position. The dependency planner accepts built-ins and internal methods as roots.
+
 The [key-order experiment](../docs/library/javascript-descriptors.md#checking-the-order-against-engines) compares 538 certified sequences with six engines. The four shells passed 560 own-key and 144 descriptor-list Test262 runs.
 
 [Ordinary key order](../docs/library/javascript-descriptors.md#which-keys-move) comes from numeric array indices and the creation histories of the other strings and symbols. `KeyHistory::indistinguishable` characterizes equal enumerations. `KeyLog::recreate_iff` proves exactly when a delete and recreation has no visible effect on order. `KeyLog::frozen` extends the second-pass result to the creation history of every object.
@@ -222,7 +224,7 @@ The caller supplies decimal formatting outside the index specialization, functio
 The memory model covers finite histories of one agent with an empty host order. Extend the validity proof to read-modify-write operations and several agents. Keep the separate membership tests visible until the block condition in the specification is clear.
 
 ## Resume
-Run `scripts/ecma-import/compare-keyorder.py --engine node --replay` and check `examples/javascript/key_recreate.hthr`. Carry the key snapshot through `Object.getOwnPropertyDescriptors`. Check what happens to inherited descriptor fields when a copy is used as input to `Object.create`.
+Check `examples/javascript/dictionary_result.hthr`. Compose it with `Object.create` using one allocation log, including matching prototype paths. Separate the round trip on a clean prototype from inherited fields that cause errors.
 
 Check `examples/javascript/typed_define_effect.hthr` and run `scripts/ecma-import/compare-typeddefine.py --engine node --replay`. Keep the first validity observation separate from the test after conversion.
 

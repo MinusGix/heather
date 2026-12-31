@@ -1,0 +1,84 @@
+// Execute one live read, one nested allocation and one outer write.
+// The caller may supply any accessor hook. It is never consulted.
+import self::dictionary_fields;
+import self::dictionary_call;
+
+namespace Dictionary {
+    fn add<X>(s: Heap<X>, proto, id: ℕ, k: PropertyKey, p: OwnProperty) → Heap<X> {
+        display(s, proto, p.describe()).enter(id, k, Object(s.heap.extra.next))
+    }
+
+    theorem still_building<X>(
+        s: Heap<X>, proto, id: ℕ, d: PropertyDescriptor,
+        earlier: id < s.heap.extra.next,
+        ready: s.heap.Building(id),
+    ): display(s, proto, d).heap.Building(id) {
+        have prior := other(s, proto, d, id, by omega);
+        ⟨prior.open.trans(ready.left), λ k => by rw(prior.cells(k), ready.right(k))⟩
+    }
+
+    theorem one<X>(
+        vm: Calls<Heap<X>>, own: OwnMethods<Heap<X>>, call: KeyLog::Hook<CreationHeap<X>>, proto, obj, id: ℕ,
+        k: PropertyKey, p: OwnProperty, s, t: Heap<X>,
+        read: own.lookup(obj, k).run(s) = (Ok(Some(p)), t),
+        room: Space(t),
+        earlier: id < t.heap.extra.next,
+        ready: t.heap.Building(id),
+    ): own.copy_descriptor(vm, factory(proto, call), obj, id, k).run(s) = (Ok(()), add(t, proto, id, k, p)) {
+        let f := factory(proto, call);
+        let u := display(t, proto, p.describe());
+        let child := t.heap.extra.next;
+        have shown := displayed(t, proto, call, vm.ops, p.describe(), room);
+        have first := found(vm, own, f, obj, id, k, s, t, u, p, child, read, shown);
+        have open := still_building(t, proto, id, p.describe(), earlier, ready);
+        have write := u.create_entry(call, vm.ops, id, k, Object(child), open);
+        first.trans(write)
+    }
+
+    theorem ordinary<X>(
+        vm: Calls<Heap<X>>, call: KeyLog::Hook<CreationHeap<X>>, proto, obj, id: ℕ, k: PropertyKey, p: OwnProperty,
+        s: Heap<X>,
+        present: s.heap.own(obj, k) = Some(p),
+        room: Space(s),
+        earlier: id < s.heap.extra.next,
+        ready: s.heap.Building(id),
+    ): KeyLog::methods.copy_descriptor(vm, factory(proto, call), obj, id, k).run(s) =
+        (Ok(()), add(s, proto, id, k, p))
+    {
+        have read := s.read(obj, k);
+        rw(present) in read;
+        one(vm, KeyLog::methods, call, proto, obj, id, k, p, s, s, read, room, earlier, ready)
+    }
+
+    theorem increment<X>(s: Heap<X>, proto, id: ℕ, k: PropertyKey, p: OwnProperty):
+        add(s, proto, id, k, p).heap.extra.next = Succ(s.heap.extra.next)
+    {
+        let u := display(s, proto, p.describe());
+        have next: u.heap.extra.next = Succ(s.heap.extra.next) := { rw(log); Refl() };
+        next
+    }
+
+    theorem append<X>(
+        s: Heap<X>, proto, id: ℕ, k: PropertyKey, p: OwnProperty,
+        earlier: id < s.heap.extra.next,
+        free: s.heap.own(id, k) = None,
+    ): add(s, proto, id, k, p).created(id) = s.created(id) ++ [k] {
+        let u := display(s, proto, p.describe());
+        let entry := DataProperty(Object(s.heap.extra.next), true, true, true);
+        have prior := other(s, proto, p.describe(), id, by omega);
+        have at := u.here(u.heap.install(id, k, entry), id, k, true);
+        rw(prior.cells(k), free, prior.order) in at;
+        at
+    }
+
+    theorem frame<X>(
+        s: Heap<X>, proto, id: ℕ, k: PropertyKey, p: OwnProperty, i: ℕ,
+        earlier: i < s.heap.extra.next,
+        apart: i ≠ id,
+    ): KeyLog::Same(s, add(s, proto, id, k, p), i) {
+        let u := display(s, proto, p.describe());
+        let entry := DataProperty(Object(s.heap.extra.next), true, true, true);
+        KeyLog::Same::chain(s, u, add(s, proto, id, k, p), i, other(s, proto, p.describe(), i, by omega),
+            u.elsewhere(id, k, entry, i, apart))
+    }
+}
