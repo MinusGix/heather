@@ -353,6 +353,7 @@ and produce a perfectly well-typed definition.
 | `IsDataDescriptor`, `IsAccessorDescriptor`, `IsGenericDescriptor`, `CompletePropertyDescriptor` | Classify partial records and fill omitted attributes |
 | `ValidateAndApplyPropertyDescriptor`, `IsCompatiblePropertyDescriptor`, `OrdinaryDefineOwnProperty` | Check the current descriptor and extensibility, then refuse, succeed without a write or install one property |
 | `IsStrict`, `ScriptIsStrict` and three body queries | [When reprinting a string changes an assignment](javascript-arrays.md#when-does-reprinting-a-string-change-an-assignment) |
+| `LexicalDeclaration` early errors | [Prove when changing the keyword or joining two binding lists changes validity](javascript-functions.md#when-can-let-become-const) |
 | `IsConstantDeclaration` | [Classify declarations and check exactly when an export has a result](javascript-functions.md#can-the-bound-names-tell-us-which-declarations-are-constant) |
 | `BoundNames` | [Recover names in order and prove a trailing comma law](javascript-functions.md#what-does-a-pattern-bind) |
 | `MV` of digits, `HexEscapeSequence` and `Hex4Digits` | [Check braced escapes and prove agreement with the four-digit form](javascript-functions.md#which-hex-escapes-are-equivalent) |
@@ -1630,7 +1631,7 @@ same dependency. Changing the test for a non-configurable proxy key
 breaks the comparison at `classify`.
 
 Comparing the selected clauses caught several changes in [a later draft](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html).
-Of 326 shared clauses, 239 changed. Several variables were renamed,
+Of 327 shared clauses, 240 changed. Several variables were renamed,
 including the parameter of `ToBoolean`. In `CreateListFromArrayLike`,
 `~all~` became `~any~`. The heading determines the accepted spelling
 in the body. The comparison checks the default and the mode that
@@ -1653,7 +1654,9 @@ alternative can change index. It checks six additional alternatives for
 `using` and `await using`. Their names come from the binding list or
 the single for-loop binding. The separate `IsConstantDeclaration` group
 must classify both new declarations as constant. Dropping either group
-or changing either result fails the comparison. The model makes no claim
+or changing either result fails the comparison. Both new name lists must
+have the same restrictions as the release. The `await using` case must
+also retain its cover requirement. The model makes no claim
 about resource disposal.
 
 The draft factors most of `ValidateTypedArray` into `ValidateTypedArrayBounds`.
@@ -1721,7 +1724,7 @@ mode and the error class on the coercing path. That last change leaves
 the Date call unaffected and still fails the helper comparison.
 
 Going back to [ECMAScript 2025](https://github.com/tc39/ecma262/blob/84b38ad852ff426795fa29cebc06949027336c64/spec.html)
-changed 179 of the 326 clauses present in both editions. The two Map
+changed 179 of the 327 clauses present in both editions. The two Map
 insertion methods and `IsGrowableSharedArrayBuffer` have no earlier body. The review tool reports their
 absence only for this exact digest. The following changes deserve particular care.
 
@@ -2295,6 +2298,12 @@ The binding grammar adds 47 explicit calls to `BoundNames` and one to
 `StringValue`. The 49 implicit chain calls have no source step.
 `--uses IsConstantDeclaration` shows the call on `LetOrConst` and ten
 implicit delegations through declaration and export productions.
+The [lexical early errors](../../examples/javascript/README.md#lexical-declaration-early-errors)
+have three more references. The importer checks their receivers and
+return types and shows them under `--uses BoundNames` and
+`--uses IsConstantDeclaration`. They are list items outside the count
+of calls inside algorithms. Use `--show LexicalEarlyErrors` to see
+the generated tests.
 The identifier operations add ten explicit calls and six implicit
 delegations. Use `--uses 'MV[Hex4Digits]'` or `--uses 'MV[CodePoint]'`
 to see the receiver-specific mathematical value interfaces. `--uses MV`

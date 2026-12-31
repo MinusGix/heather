@@ -49,6 +49,7 @@ import identifier_model
 import digit_model
 import identifier_checks
 import reserved_model
+import lexical_model
 import strict_schema
 import strict_model
 import asi_model
@@ -792,6 +793,10 @@ def generate(algorithms, corrections=CORRECTIONS):
         if family:
             generated[model.OUTPUT] = (notice + f"import self::{model.RULES.stem};\n\n"
                                        + model.dispatch(family) + "\n")
+    if any(a.lexical is not None for a in updated):
+        tests = lexical_model.shared(updated)
+        generated[lexical_model.OUTPUT] = (notice + "import self::lexical_inputs;\n\n"
+                                           + lexical_model.functions(tests) + "\n")
     if any(a.restrictions is not None for a in updated):
         tests = reserved_model.shared(updated)
         generated[reserved_model.OUTPUT] = (notice + "import self::reserved_inputs;\n\n"
@@ -845,8 +850,12 @@ def snippets(algorithm, original):
 
 def explain(name, algorithms, corrections, generated):
     if name in ("IdentifierRestrictions", "IdentifierCharacters", "DigitValues", "ParameterEarlyErrors",
-                "AutomaticSemicolonInsertion"):
-        if name == "IdentifierRestrictions":
+                "AutomaticSemicolonInsertion", "LexicalEarlyErrors"):
+        if name == "LexicalEarlyErrors":
+            body = lexical_model.functions(lexical_model.shared(algorithms))
+            path = lexical_model.OUTPUT
+            label = "LexicalDeclaration and LexicalBinding early errors"
+        elif name == "IdentifierRestrictions":
             body = reserved_model.functions(reserved_model.shared(algorithms))
             path = reserved_model.OUTPUT
             label = "ReservedWord and identifier early errors"

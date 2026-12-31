@@ -18,6 +18,7 @@ import identifier_grammar
 import digit_schema
 import identifier_characters
 import reserved_schema
+import lexical_schema
 import bound_draft
 import strict_schema
 import asi_schema
@@ -25,7 +26,7 @@ import early_schema
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "0d83625fdc0cd9a9386413eaa10af0bd294e11873e9d53440e4201fb68fdf805"
+SNAPSHOT_SHA256 = "c664e988d6071502b6f1202aee0807a49ac8f02a908e12e43a54be7047d91260"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -913,6 +914,7 @@ class Algorithm:
     digits: digit_schema.Rules | None = None
     characters: tuple[identifier_characters.Rule, ...] = ()
     restrictions: reserved_schema.Rules | None = None
+    lexical: lexical_schema.Rules | None = None
     semicolons: asi_schema.Rules | None = None
     early: tuple[tuple[early_schema.Site, tuple[early_schema.Rule, ...]], ...] = ()
 
@@ -1119,7 +1121,8 @@ def subtree(clause):
         yield from subtree(child)
 
 
-def clauses(text, wanted=HEADERS | PRODUCTIONS | strict_schema.PROSE | asi_schema.PROSE | early_schema.PROSE | {PRIVATE_TABLE: None, CLASS_TABLE: None}):
+def clauses(text, wanted=HEADERS | PRODUCTIONS | strict_schema.PROSE | asi_schema.PROSE
+            | early_schema.PROSE | lexical_schema.PROSE | {PRIVATE_TABLE: None, CLASS_TABLE: None}):
     # A lookahead finds both parent and child without consuming the
     # child. Require the closing tag at the opening indentation.
     expected = dict.fromkeys(c for root in wanted for c in subtree(root))
@@ -1313,11 +1316,15 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
             bound_draft.check(snapshot)
         else:
             bound_grammar.source(snapshot)
+    lexical = None
     if constant_grammar.CLAUSE in productions:
-        if bound_draft.USING in productions[constant_grammar.CLAUSE]:
-            bound_draft.check(snapshot)
+        extended = bound_draft.USING in productions[constant_grammar.CLAUSE]
+        if extended:
+            if bound_draft.USING not in productions.get(bound_grammar.CLAUSE, {}):
+                bound_draft.check(snapshot)
         else:
             constant_grammar.source(snapshot)
+        lexical = lexical_schema.source(snapshot, extended=extended)[0]
     early = early_schema.source(snapshot)[0] if strict_schema.IS_STRICT in headers else ()
     semicolons = asi_schema.source(snapshot)[2] if strict_schema.IS_STRICT in headers else None
     strictness = None
@@ -1404,6 +1411,8 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
                                          semicolons=semicolons if clause == strict_schema.IS_STRICT else None,
                                          early=early if clause == strict_schema.IS_STRICT else (),
                                          restrictions=restrictions if production.startswith("Identifier : ") else None,
+                                         lexical=lexical if clause == constant_grammar.CLAUSE
+                                         and production == lexical_schema.LEXICAL else None,
                                          characters=characters if clause == "sec-identifiercodepoint" else (),
                                          digits=digits if production.startswith("UnicodeEscapeSequence ::") else None)
             production = ""

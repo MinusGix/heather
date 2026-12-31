@@ -182,6 +182,7 @@
     "sec-conditional-operator-runtime-semantics-evaluation": 20675,
     "sec-assignment-operators-runtime-semantics-evaluation": 20743,
     "sec-comma-operator-runtime-semantics-evaluation": 21290,
+    "sec-let-and-const-declarations-static-semantics-early-errors": 21515,
     "sec-parameter-lists-static-semantics-early-errors": 23291,
     "sec-static-semantics-issimpleparameterlist": 23417,
     "sec-static-semantics-hasinitializer": 23482,
@@ -696,6 +697,38 @@
       29290,
       29291
     ]
+  },
+  "lexical_errors": {
+    "forbidden": {
+      "production": [
+        21517,
+        21517
+      ],
+      "test": [
+        21520,
+        21520
+      ]
+    },
+    "duplicate": {
+      "production": [
+        21517,
+        21517
+      ],
+      "test": [
+        21523,
+        21523
+      ]
+    },
+    "initializer": {
+      "production": [
+        21526,
+        21526
+      ],
+      "test": [
+        21529,
+        21529
+      ]
+    }
   },
   "identifier_grammar": {
     "PrivateIdentifier": [

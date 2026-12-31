@@ -18,13 +18,15 @@ import identifier_characters
 import identifier_checks
 import reserved_schema
 import reserved_model
+import lexical_schema
+import lexical_model
 import strict_schema
 import strict_model
 import asi_schema
 import asi_model
 import early_schema
 import early_model
-from check_calls import check_rule
+from check_calls import check_rule, check_site
 from source import TYPED_ARRAY, table as source_table
 from contracts import catalog
 from source import RECEIVERS, REVISION, SNAPSHOT, clauses, correct, locate_edits, numbered
@@ -71,6 +73,18 @@ def character_tests(rules):
 
 def digit_formulas(info):
     return {key: list(v) for key, v in asdict(info).items()}
+
+
+def lexical_calls(owner, snapshot, locations, interfaces):
+    refs = {}
+    for key, row in locations.items():
+        text, site = lexical_schema.reference(snapshot, row["test"])
+        data = check_site(owner, site, {}, interfaces)
+        result = "Boolean" if key == "initializer" else "List<String>"
+        if data["result"] != result or data["receiver"]["refine"] or interfaces[site.name].inputs:
+            raise ValueError(f"wrong lexical early error contract for {site.name}")
+        refs[key] = {**data, "text": text}
+    return refs
 
 
 def parameter_errors(rules):
@@ -176,6 +190,14 @@ def build(snapshot, declarations, algorithms, corrections, generated, snippets):
     ]}
     grammars = {key: grammar_rows(schema, model, updated, snapshot, interface_index[table], generated)
                 for key, table, schema, model in SDOS}
+    decision, lines = lexical_schema.source(snapshot)
+    if decision != lexical_model.shared(updated):
+        raise ValueError("changed lexical early errors")
+    owner, = (a for a in updated if a.lexical is not None)
+    lexical = {"origins": interface_index["lexical_errors"], "local": lines, "predicates": asdict(decision),
+               "calls": lexical_calls(owner, snapshot, lines, interfaces),
+               "definitions": {n: coordinates(lexical_model.OUTPUT, block, generated)
+                               for n, block in lexical_model.definitions(decision).items()}}
     _, lines, tests = reserved_schema.source(snapshot)
     if tests != reserved_model.shared(updated):
         raise ValueError("changed identifier restrictions")
@@ -213,7 +235,7 @@ def build(snapshot, declarations, algorithms, corrections, generated, snippets):
         })
     return {"revision": REVISION, "source": SNAPSHOT.name, "stats": stats(rules), "elements": elements,
             **grammars, "digits": digits, "identifier_characters": characters,
-            "identifier_restrictions": restrictions,
+            "identifier_restrictions": restrictions, "lexical_errors": lexical,
             "strictness": strictness, "semicolons": semicolons, "early_errors": early,
             "interfaces": {k: asdict(v) for k, v in sorted(interfaces.items())}, "rules": rules}
 
@@ -233,6 +255,18 @@ def verify_upstream(index, source):
                     or row["index"] != alt.index or row["sub"] != alt.sub or row["rhs"] != alt.rhs
                     or row["methods"] != methods or row.get("lhs") != getattr(alt, "lhs", None)):
                 raise ValueError(f"wrong upstream {key} alternative: {alt}")
+    if "lexical_errors" in index:
+        checks, origins = lexical_schema.source(source)
+        info = index["lexical_errors"]
+        if info["origins"] != origins or info["predicates"] != asdict(checks):
+            raise ValueError("wrong lexical early error locations or predicates")
+        if info["calls"].keys() != origins.keys():
+            raise ValueError("wrong number of lexical early error calls")
+        for key, row in origins.items():
+            call = info["calls"][key]
+            text, site = lexical_schema.reference(source, row["test"])
+            if call["text"] != text or call["name"] != site.name or call["receiver"]["text"] != site.base:
+                raise ValueError("wrong lexical early error call or receiver")
     if "identifier_restrictions" in index:
         _, origins, rules = reserved_schema.source(source)
         info = index["identifier_restrictions"]
@@ -331,6 +365,10 @@ def uses(index, name):
             if site and "delegate" in site:
                 result.append(f"  {site['target']}  {index['source']}:{row['line']}  "
                               f"implicit {name} of |{site['delegate']}|")
+    for key, call in index.get("lexical_errors", {}).get("calls", {}).items():
+        if name == call["name"]:
+            first = index["lexical_errors"]["local"][key]["test"][0]
+            result.append(f"  LexicalEarlyErrors.{key}  {index['source']}:{first}  {call['text']}")
     for row in index.get("strictness", {}).get("rows", ()):
         if row["method"] == name and "delegate" in row:
             result.append(f"  {row['target']}  {index['source']}:{row['line']}  "

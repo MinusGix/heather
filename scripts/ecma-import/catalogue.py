@@ -147,6 +147,28 @@ def digit_rows(index):
     yield ""
 
 
+def lexical_rows(index):
+    data = index["lexical_errors"]
+    yield "## Lexical declaration early errors"
+    yield ""
+    check, = definitions({"generated": [data["definitions"]["check"]]})
+    yield f"{check} checks the entire binding list, including each optional initializer."
+    yield ""
+    yield "| Production | Condition | Generated predicate |"
+    yield "|---|---|---|"
+    tests = {"forbidden": ("LexicalDeclaration", "Bound name"),
+             "duplicate": ("LexicalDeclaration", "Duplicate name"),
+             "initializer": ("LexicalBinding", "Initializer and containing declaration")}
+    for key, (production, label) in tests.items():
+        origin = data["origins"][key]
+        lhs = source_link(index, *origin["production"])
+        test = source_link(index, *origin["test"])
+        fns = (key, "binding") if key == "initializer" else (key,)
+        code = ", ".join(definitions({"generated": [data["definitions"][n] for n in fns]}))
+        yield f"| [{production}]({lhs}) | [{label}]({test}) | {code} |"
+    yield ""
+
+
 def early_rows(index):
     data = index["early_errors"]
     yield "## Parameter early errors"
@@ -314,6 +336,7 @@ def render(index):
         "",
         *grammar_rows(index, "bindings", "Binding grammar", bound_grammar.OPS),
         *grammar_rows(index, "constants", "Constant declarations", constant_grammar.OPS),
+        *lexical_rows(index),
         *grammar_rows(index, "identifiers", "Identifier grammar", identifier_grammar.OPS),
         "",
         *strictness_rows(index),

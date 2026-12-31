@@ -1,0 +1,92 @@
+// A comma between two binding lists creates exactly one new
+// obligation when both lists already pass the declaration checks.
+import self::lexical_laws;
+import std::finite::distinct;
+
+namespace Lexical {
+    fn apart(xs, ys: List<JSString>) → Sort {
+        ∀ name: JSString, Mem(name, xs) → ¬Mem(name, ys)
+    }
+
+    theorem separate(xs, ys: List<JSString>): apart(xs, ys) ↔ apart(ys, xs) {
+        ⟨λ h a right left => h(a, left, right), λ h a left right => h(a, right, left)⟩
+    }
+
+    priv theorem prefix(xs, ys: List<JSString>): NoDup(xs ++ ys) → NoDup(xs) {
+        match xs {
+            [] => λ _ => Triv,
+            [_, .._] with (ih) => λ d => ⟨λ m => d.fst(mem_append_l(m)), ih(d.snd)⟩,
+        }
+    }
+
+    theorem distinct(xs, ys: List<JSString>): NoDup(xs ++ ys) ↔ NoDup(xs) ∧ NoDup(ys) ∧ apart(xs, ys) {
+        ⟨
+            λ h => ⟨prefix(xs, ys, h), List::nodup_later(xs, ys, h), λ a => List::nodup_apart(xs, ys, a, h)⟩,
+            λ h => nodup_append(xs, ys, h.right.right, h.left, h.right.left),
+        ⟩
+    }
+
+    theorem clean_append(xs, ys: List<JSString>): clean(xs ++ ys) ↔ clean(xs) ∧ clean(ys) ∧ apart(xs, ys) {
+        ⟨
+            λ h => {
+                let ⟨left, right, disjoint⟩ := distinct(xs, ys).mp(h.right);
+                ⟨⟨λ m => h.left(mem_append_l(m)), left⟩, ⟨λ m => h.left(mem_append_r(m)), right⟩, disjoint⟩
+            },
+            λ h => {
+                let ⟨left, right, disjoint⟩ := h;
+                ⟨
+                    λ m => match mem_append(xs, ys, reserved, m) {
+                        Inl(p) => left.left(p),
+                        Inr(p) => right.left(p),
+                    },
+                    nodup_append(xs, ys, disjoint, left.right, right.right),
+                ⟩
+            },
+        ⟩
+    }
+
+    fn join(xs, ys: Names::BindingList) → Names::BindingList {
+        match ys {
+            OneBinding(b) => AddBinding(xs, b),
+            AddBinding(_, b) with (ih) => AddBinding(ih, b),
+        }
+    }
+
+    theorem names(xs, ys: Names::BindingList):
+        Names::bindings(join(xs, ys)) = Names::bindings(xs) ++ Names::bindings(ys)
+    {
+        match ys {
+            OneBinding(_) => Refl(),
+            AddBinding(bs, b) with (ih) => {
+                rw(join, Names::bindings, Names::bindings_1_0, ih);
+                append_assoc(Names::bindings(xs), Names::bindings(bs), Names::lexical(b))
+            },
+        }
+    }
+
+    theorem ready_join(xs, ys: Names::BindingList): initialized(join(xs, ys)) = (initialized(xs) && initialized(ys)) {
+        match ys {
+            OneBinding(_) => Refl(),
+            AddBinding(bs, b) with (ih) => { rw(join, initialized, ih); by ground },
+        }
+    }
+
+    priv theorem both(a, b: Bool): (a && b: Bool) ↔ a ∧ b { by ground }
+
+    theorem combined(k: Names::LetOrConst, xs, ys: Names::BindingList):
+        valid(k, join(xs, ys)) ↔ valid(k, xs) ∧ valid(k, ys) ∧ apart(Names::bindings(xs), Names::bindings(ys))
+    {
+        rw(exact(k, join(xs, ys)), exact(k, xs), exact(k, ys), names, ready_join, clean_append);
+        ⟨
+            λ h => {
+                let ⟨⟨left, right, disjoint⟩, init⟩ := h;
+                have pair := both(initialized(xs), initialized(ys));
+                ⟨⟨left, λ eq => pair.mp(init(eq)).left⟩, ⟨right, λ eq => pair.mp(init(eq)).right⟩, disjoint⟩
+            },
+            λ h => {
+                let ⟨left, right, disjoint⟩ := h;
+                ⟨⟨left.left, right.left, disjoint⟩, λ eq => both(initialized(xs), initialized(ys)).mpr(⟨left.right(eq), right.right(eq)⟩)⟩
+            },
+        ⟩
+    }
+}

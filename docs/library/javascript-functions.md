@@ -229,6 +229,66 @@ input list, with a defined result. These theorems quantify over
 binding trees. They permit arbitrary strings and duplicate entries
 before identifier restrictions and early errors.
 
+## When can `let` become `const`?
+
+```js
+let a, {k: b} = obj;
+const a, {k: b} = obj;
+```
+
+Read the lines separately. Only the first passes all three
+[lexical declaration early errors](../../examples/javascript/README.md#lexical-declaration-early-errors).
+The second is missing an initializer for `a`. The assignment to the
+object pattern cannot supply it. There is no corresponding pattern
+case to check for a missing initializer. The grammar already requires one.
+
+```sh
+scripts/ecma-import/translate.py --show LexicalEarlyErrors
+scripts/ecma-import/translate.py --uses IsConstantDeclaration
+scripts/capped target/release/heather check examples/javascript/lexical_examples.hthr
+```
+
+The [reader](../../scripts/ecma-import/lexical_schema.py) consumes the
+two entire lists of conditions. It keeps the name literal, the polarity
+of each predicate, the conjunction and the reference to the *containing*
+declaration. [`Lexical::check`](../../examples/javascript/lexical_rules.hthr)
+calculates three separate flags. It obtains the names of the whole list
+from `BoundNames` and applies `IsConstantDeclaration` to the enclosing
+declaration, including for the first name in a long list.
+
+[`Lexical::change`](../../examples/javascript/lexical_laws.hthr) proves that
+the two keywords give different answers exactly when the `let` form
+passes and a binding lacks an initializer. The shared conditions exclude
+`"let"` and repeated names. This makes an interesting boundary case
+possible. In `const {} = obj;` there are no bound names. The
+[empty-list theorem](../../examples/javascript/lexical_empty.hthr)
+shows that **every** such list must already have all its initializers.
+For any nonempty list of names there are trees with and without all
+initializers. `can_change` characterizes the name lists for which an
+example with different answers exists.
+
+[`combined`](../../examples/javascript/lexical_lists.hthr) proves that
+concatenating two binding lists under the same keyword passes exactly
+when both lists pass separately and their bound names are disjoint.
+This is a local syntax result. A surrounding block can also reject
+two separate declarations. These tests alone say nothing about
+assignments after initialization or the effects of executing a rewrite.
+
+### Can all three errors happen together?
+
+```js
+const let, {k: l\u0065t} = {};
+```
+
+In a non-strict script both leaves pass the identifier checks in
+isolation. They spell the same prohibited name and the first lacks
+an initializer. The [source theorem](../../examples/javascript/lexical_source.hthr)
+gives a criterion for each flag for arbitrary accepted spellings in
+that template. The property key `k` does not contribute a name.
+[Eight witnesses](../../examples/javascript/lexical_examples.hthr)
+realize every combination of the flags with different spellings.
+A parser is free to report just one syntax error.
+
 ## When do two spellings bind the same name?
 
 ```js
@@ -465,8 +525,8 @@ checks both names in that context and locates the duplicate caught
 by the proposed parameter check.
 
 The caller supplies the grammar flags, goal and enclosing code.
-Enclosing productions can impose further constraints, such as the
-ban on `let` in the bound names of a lexical declaration. The
+The [lexical declaration checks](#when-can-let-become-const) enforce
+the separate ban on `let` in the list of bound names. The
 surrounding tokenizer and the `SV` of a string literal used as an
 export name are also separate.
 

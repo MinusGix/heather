@@ -1,0 +1,111 @@
+// For an identifier followed by a destructuring binding, characterize
+// all three diagnostics with the decoded source spellings. Both leaves
+// must have passed the identifier grammar in the same context.
+import self::lexical_lists;
+import self::lexical_empty;
+import self::reserved_binding;
+import self::parameter_repair;
+
+namespace Lexical {
+    fn decoded(s: String) → Option<List<JSCodePoint>> {
+        IdentifierText::unescape(IdentifierText::input(s))
+    }
+
+    fn word({ c: IdentifierUse::Context }, { s: String }, x: IdentifierUse::Bound(c, s)) → JSString {
+        Identifiers::value(x.name.result, x.name.fits)
+    }
+
+    theorem same(
+        { c, d: IdentifierUse::Context }, { s, t: String }, x: IdentifierUse::Bound(c, s),
+        y: IdentifierUse::Bound(d, t),
+    ): word(x) = word(y) ↔ decoded(s) = decoded(t) {
+        have a := Identifiers::scalar(x.name.result, IdentifierText::accepted(x.name));
+        have b := Identifiers::scalar(y.name.result, IdentifierText::accepted(y.name));
+        have iff := Identifiers::value_iff(x.name.result, y.name.result, x.name.fits, y.name.fits, a, b);
+        rw(decoded, IdentifierText::value(x.name), IdentifierText::value(y.name));
+        ⟨λ h => cong_fn(Some, iff.mp(h)), λ eq => iff.mpr(Option::some_inj(eq))⟩
+    }
+
+    fn keyword → IdentifierUse::Bound(IdentifierUse::ordinary, "let") {
+        let l := Identifiers::IdentifierName::Begin(Initial(Identifiers::code(108)));
+        let le := Identifiers::IdentifierName::Extend(l, Continuation(Identifiers::code(101)));
+        let t := Identifiers::IdentifierName::Extend(le, Continuation(Identifiers::code(116)));
+        ⟨IdentifierText::checked("let", t, Refl()), Ordinary, Refl()⟩
+    }
+
+    theorem is_let(
+        { c: IdentifierUse::Context }, { s: String }, x: IdentifierUse::Bound(c, s),
+    ): word(x) = reserved ↔ decoded(s) = decoded("let") {
+        same(x, keyword)
+    }
+
+    fn first(x: Names::BindingIdentifier, present: Bool) → Names::LexicalBinding {
+        if present { LexInit(x) } else { LexName(x) }
+    }
+
+    fn keyed(y: Names::BindingIdentifier) → Names::LexicalBinding {
+        LexPattern(ObjectPattern(Properties(OneProperty(Keyed(NameElement(PlainBinding(y)))))))
+    }
+
+    fn pair(x, y: Names::BindingIdentifier, present: Bool) → Names::BindingList {
+        AddBinding(OneBinding(first(x, present)), keyed(y))
+    }
+
+    theorem pair_names(x, y: Names::BindingIdentifier, present: Bool):
+        Names::bindings(pair(x, y, present)) = Names::identifier(x) ++ Names::identifier(y)
+    {
+        match present {
+            _ => Refl(),
+        }
+    }
+
+    theorem pair_init(x, y: Names::BindingIdentifier, present: Bool): initialized(pair(x, y, present)) = present {
+        match present {
+            _ => Refl(),
+        }
+    }
+
+    fn report(
+        { c: IdentifierUse::Context },
+        { s, t: String },
+        k: Names::LetOrConst,
+        x: IdentifierUse::Bound(c, s),
+        y: IdentifierUse::Bound(c, t),
+        present: Bool,
+    ) → Errors {
+        check(LexDecl(k, pair(IdentifierUse::project(x), IdentifierUse::project(y), present)))
+    }
+
+    priv theorem either(x, y: JSString): forbidden([x, y]) ↔ x = reserved ∨ y = reserved {
+        rw(forbidden_iff);
+        ⟨
+            λ h => match h {
+                Inl(e) => Inl(e.symm),
+                Inr(Inl(e)) => Inr(e.symm),
+                Inr(Inr(bad)) => false_elim(bad),
+            },
+            λ h => match h {
+                Inl(e) => Inl(e.symm),
+                Inr(e) => Inr(Inl(e.symm)),
+            },
+        ⟩
+    }
+
+    priv theorem collision(x, y: JSString): duplicate([x, y]) ↔ x = y {
+        rw(duplicate, Early::repeated);
+        Identifiers::twice(x, y)
+    }
+
+    theorem diagnostics(
+        { c: IdentifierUse::Context }, { s, t: String }, k: Names::LetOrConst, x: IdentifierUse::Bound(c, s),
+        y: IdentifierUse::Bound(c, t), present: Bool,
+    ):
+        (report(k, x, y, present).forbidden ↔ decoded(s) = decoded("let") ∨ decoded(t) = decoded("let"))
+            ∧ (report(k, x, y, present).duplicate ↔ decoded(s) = decoded(t))
+            ∧ (report(k, x, y, present).initializer ↔ present = false ∧ k = Const)
+    {
+        rw(report, checked, pair_names, IdentifierUse::names(x), IdentifierUse::names(y), pair_init);
+        rw(-is_let(x), -is_let(y), -same(x, y), -Constant::keyword_iff(k));
+        ⟨either(word(x), word(y)), collision(word(x), word(y)), by ground⟩
+    }
+}

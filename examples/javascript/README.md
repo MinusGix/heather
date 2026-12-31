@@ -230,6 +230,16 @@ The final column gives the generated dispatch on the parsed node.
 | [`ExportDeclaration : export default HoistableDeclaration`](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L29284-L29289) | → `HoistableDeclaration` | [constant_declarations.hthr L71](constant_declarations.hthr#L71-L82) |
 | [`ExportDeclaration : export default ClassDeclaration`](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L29284-L29290) | → `ClassDeclaration` | [constant_declarations.hthr L71](constant_declarations.hthr#L71-L82) |
 | [`ExportDeclaration : export default AssignmentExpression ;`](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L29284-L29291) | [L7693](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L7693-L7693) | [constant_declarations.hthr L71](constant_declarations.hthr#L71-L82) |
+## Lexical declaration early errors
+
+[lexical_rules.hthr L26](lexical_rules.hthr#L26-L34) checks the entire binding list, including each optional initializer.
+
+| Production | Condition | Generated predicate |
+|---|---|---|
+| [LexicalDeclaration](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L21517-L21517) | [Bound name](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L21520-L21520) | [lexical_rules.hthr L6](lexical_rules.hthr#L6-L8) |
+| [LexicalDeclaration](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L21517-L21517) | [Duplicate name](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L21523-L21523) | [lexical_rules.hthr L10](lexical_rules.hthr#L10-L12) |
+| [LexicalBinding](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L21526-L21526) | [Initializer and containing declaration](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L21529-L21529) | [lexical_rules.hthr L14](lexical_rules.hthr#L14-L16), [lexical_rules.hthr L18](lexical_rules.hthr#L18-L24) |
+
 ## Identifier grammar
 
 For a [chain production](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L651-L651), an arrow marks [implicit delegation](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L1034-L1034) to the sole child.

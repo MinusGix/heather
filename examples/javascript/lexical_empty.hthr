@@ -1,0 +1,82 @@
+// A binding list can name nothing. In that special case every
+// binding must be a pattern, so every binding has an initializer.
+import self::lexical_laws;
+import self::constant_independent;
+
+namespace Lexical {
+    priv theorem pattern_only(b: Names::LexicalBinding): Names::lexical(b) = [] → ready(b) {
+        match b {
+            LexName(id) => λ h => {
+                rw(Names::lexical, Names::lexical_0_0, Names::one_name) in h;
+                false_elim(cons_ne_nil(h))
+            },
+            LexInit(_) => λ _ => Refl(),
+            LexPattern(_) => λ _ => Refl(),
+        }
+    }
+
+    theorem empty(xs: Names::BindingList): Names::bindings(xs) = [] → initialized(xs) {
+        match xs {
+            OneBinding(b) => pattern_only(b),
+            AddBinding(ys, b) with (ih) => λ h => {
+                have pair := append_nil_parts(Names::bindings(ys), Names::lexical(b), h);
+                rw(initialized, ih(pair.fst), pattern_only(b, pair.snd));
+                Refl()
+            },
+        }
+    }
+
+    theorem empty_valid(k: Names::LetOrConst, xs: Names::BindingList, h: Names::bindings(xs) = []): valid(k, xs) {
+        exact(k, xs).mpr(⟨{ rw(h); ⟨λ m => m, Triv⟩ }, λ _ => empty(xs, h)⟩)
+    }
+
+    fn unfinished(head: JSString, tail: List<JSString>) → Names::BindingList {
+        AddBinding(OneBinding(LexName(Id(head))), LexPattern(Parsed::pack(tail)))
+    }
+
+    theorem unfilled(head: JSString, tail: List<JSString>):
+        Names::bindings(unfinished(head, tail)) = [head, ..tail] ∧ initialized(unfinished(head, tail)) = false
+    {
+        ⟨cong_fn(λ xs => [head, ..xs], Parsed::unpack(tail)), Refl()⟩
+    }
+
+    // Every other pair of observations occurs. These are binding
+    // trees before applying identifier, declaration or scope checks.
+    theorem possible(ns: List<JSString>, complete: Bool):
+        (∃ xs: Names::BindingList, Names::bindings(xs) = ns ∧ initialized(xs) = complete) ↔ (ns = [] → complete)
+    {
+        ⟨
+            λ h nil => {
+                let ⟨xs, eq, same⟩ := h;
+                rw(-same);
+                empty(xs, eq.trans(nil))
+            },
+            λ h => match complete generalizing (h) {
+                true => ⟨Constant::packed(ns), Parsed::unpack(ns), Refl()⟩,
+                false => match ns generalizing (h) {
+                    [] => { have never := h(Refl()); by ground },
+                    [x, ..tail] => ⟨unfinished(x, tail), unfilled(x, tail)⟩,
+                },
+            },
+        ⟩
+    }
+
+    theorem can_change(ns: List<JSString>):
+        (∃ xs: Names::BindingList, Names::bindings(xs) = ns ∧ valid(Let, xs) ≠ valid(Const, xs)) ↔ clean(ns) ∧ ns ≠ []
+    {
+        ⟨
+            λ h => {
+                let ⟨xs, eq, different⟩ := h;
+                let ⟨ok, absent⟩ := change(xs).mp(different);
+                rw(-eq);
+                ⟨mutable(xs).mp(ok), λ nil => { have all := empty(xs, nil); by ground }⟩
+            },
+            λ h => {
+                let ⟨xs, eq, absent⟩ := possible(ns, false).mpr(λ nil => false_elim(h.right(nil)));
+                have ok := h.left;
+                rw(-eq) in ok;
+                ⟨xs, eq, change(xs).mpr(⟨mutable(xs).mpr(ok), absent⟩)⟩
+            },
+        ⟩
+    }
+}

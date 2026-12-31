@@ -73,6 +73,8 @@ import identifier_characters
 import identifier_checks
 import reserved_schema
 import reserved_model
+import lexical_model
+import lexical_schema
 import unicode_id
 import unicode_updates
 import identifier_editions
@@ -508,7 +510,7 @@ class Import(unittest.TestCase):
                                         DESCRIPTOR_SOURCE, DEFINE_SOURCE, PUBLIC_DEFINE, PUBLIC_LOOKUP, BATCH, ALL_DESCRIPTORS, KEY_ORDER,
                                         ARRAY_OPERATIONS, KEY_ARRAYS, ARRAY_LIKE, PROXY_OWN, ENUMERATION, FUNCTION_PROPERTIES,
                                         parameter_model.RULES, parameter_model.OUTPUT, bound_model.RULES, bound_model.OUTPUT,
-                                        constant_model.RULES, constant_model.OUTPUT,
+                                        constant_model.RULES, constant_model.OUTPUT, lexical_model.OUTPUT,
                                         identifier_model.RULES, identifier_model.OUTPUT, digit_model.OUTPUT,
                                         identifier_checks.OUTPUT, reserved_model.OUTPUT,
                                         strict_model.MODE, strict_model.RULES, strict_model.OUTPUT, asi_model.OUTPUT, early_model.OUTPUT,
@@ -2049,6 +2051,93 @@ class SourceMap(unittest.TestCase):
         wrong = sentence.replace("Hex4Digits", "CodePoint")
         with self.assertRaises(ValueError):
             identifier_tree.witness(rule, alt, parsed(wrong), [wrong])
+
+    def test_lexical_errors_have_productions_receivers_and_origins(self):
+        g, m = lexical_schema, lexical_model
+        rules, local = g.source(SNAPSHOT)
+        self.assertEqual(rules, g.Rules("let", True, True, True, True, True))
+        self.assertEqual(rules, m.shared(self.rules))
+        data = self.index["lexical_errors"]
+        self.assertEqual(data["local"], local)
+        self.assertEqual(data["origins"], json.loads(self.declarations)["lexical_errors"])
+        show = explain("LexicalEarlyErrors", self.rules, CORRECTIONS, self.generated)
+        self.assertIn("lexical_rules.hthr:", show)
+        self.assertIn("let constant := Constant::lex_decl(d)", show)
+        code = self.generated[m.OUTPUT].splitlines()
+        for name, definition in m.definitions(rules).items():
+            pos = data["definitions"][name]
+            self.assertEqual(pos["file"], m.OUTPUT.name)
+            self.assertEqual(code[pos["start"]-1:pos["end"]-1], definition.splitlines())
+        owner, = (a for a in self.rules if a.lexical)
+        page = catalogue.render(self.index)
+        for name, lines in local.items():
+            for lo, hi in data["origins"][name].values():
+                self.assertIn(f"spec.html#L{lo}-L{hi}", page)
+            self.assertIn(" : ", SNAPSHOT.splitlines()[lines["production"][0]-1])
+            hit = data["calls"][name]
+            self.assertIn(hit["text"], SNAPSHOT.splitlines()[lines["test"][0]-1])
+            op, node = (("IsConstantDeclaration", "LexicalDeclaration") if name == "initializer"
+                        else ("BoundNames", "BindingList"))
+            self.assertEqual((hit["name"], hit["receiver"]["inferred"]), (op, node))
+            self.assertIn(f"LexicalEarlyErrors.{name}", source_map.uses(self.index, op))
+            wrong = replace(self.interfaces[op], result="String")
+            with self.assertRaisesRegex(ValueError, "lexical early error contract"):
+                source_map.lexical_calls(owner, SNAPSHOT, local, {**self.interfaces, op: wrong})
+        index = {"rules": [], "lexical_errors": dict(data, origins=local)}
+        source_map.verify_upstream(index, SNAPSHOT)
+        with self.assertRaisesRegex(ValueError, "locations"):
+            source_map.verify_upstream(index, "\n" + SNAPSHOT)
+        changed = json.loads(json.dumps(index))
+        changed["lexical_errors"]["calls"]["initializer"]["receiver"]["text"] = "|LexicalBinding|"
+        with self.assertRaisesRegex(ValueError, "receiver"):
+            source_map.verify_upstream(changed, SNAPSHOT)
+
+    def test_lexical_conditions_are_read_from_the_clause(self):
+        g, m = lexical_schema, lexical_model
+        section = clauses(SNAPSHOT)[g.CLAUSE]
+        rules, local = g.source(SNAPSHOT)
+        index = {"rules": [], "lexical_errors": dict(self.index["lexical_errors"], origins=local)}
+        for before, after, field in (
+            ('*"let"*', '*"var"*', "word"),
+            ('contains *"let"*', 'does not contain *"let"*', "contains"),
+            ("contains any duplicate", "does not contain any duplicate", "duplicates"),
+            ("is not present", "is present", "absent"),
+            ("and IsConstantDeclaration", "or IsConstantDeclaration", "conjunction"),
+            ("is *true*", "is *false*", "constant"),
+        ):
+            with self.subTest(field=field):
+                changed = SNAPSHOT.replace(section, section.replace(before, after))
+                candidate, _ = g.source(changed)
+                self.assertEqual(candidate, replace(rules, **{field: "var" if field == "word" else False}))
+                self.assertNotEqual(m.functions(candidate), m.functions(rules))
+                with self.assertRaisesRegex(ValueError, "predicates"):
+                    source_map.verify_upstream(index, changed)
+        for before, after in (
+            ("LexicalBinding : BindingIdentifier", "LexicalBinding : BindingPattern"),
+            ("|BindingList|", "|BindingIdentifier|"), ("this |LexicalBinding|", "this |BindingList|"),
+            ("is not present", "is never present"), ("any duplicate", "two duplicate"),
+            ("</ul>", "<li>It is a Syntax Error.</li></ul>"), ("<li>", "<li><li>"),
+            ("</emu-clause>", "<p>Another condition.</p></emu-clause>"), ("Initializer?", "Initializer"),
+        ):
+            changed = SNAPSHOT.replace(section, section.replace(before, after))
+            with self.subTest(change=after), self.assertRaises(ValueError):
+                g.source(changed)
+
+    def test_lexical_draft_checks_the_cover_and_both_name_lists(self):
+        g = lexical_schema
+        section = clauses(SNAPSHOT)[g.CLAUSE]
+        start = section.index("<emu-grammar>")
+        end = section.index("</ul>") + len("</ul>")
+        names = section[start:end]
+        extra = (names.replace(g.LEXICAL, g.USING)
+                 + names.replace(g.LEXICAL, g.AWAIT).replace("<ul>", f"<ul><li>{g.COVER}</li>"))
+        extended = section[:end] + extra + section[end:]
+        self.assertEqual(g.source(extended, extended=True)[0], g.source(SNAPSHOT)[0])
+        for wrong in (extended.replace(g.COVER, ""), extended.replace(g.USING, g.AWAIT),
+                      extended.replace(extra, extra.replace('"let"', '"var"')),
+                      extended.replace(extra, extra + extra)):
+            with self.assertRaises(ValueError):
+                g.source(wrong, extended=True)
 
     def test_constant_declaration_domain_and_chains(self):
         g = constant_grammar
@@ -9181,6 +9270,35 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_lexical_laws_need_the_full_list_and_containing_declaration(self):
+        for before, after in (
+            ('JSString::ascii("let")', 'JSString::ascii("var")'),
+            ("Early::duplicates(names)", "false"), ("! present && constant", "! present || constant"),
+            ("LexName(_) => initializer(false, constant)", "LexName(_) => false"),
+            ("LexPattern(_) => false", "LexPattern(_) => constant"),
+            ("Constant::lex_decl(d)", "true"),
+        ):
+            with self.subTest(change=after):
+                self.reject_mutation(lexical_model.OUTPUT, before, after, "lexical_laws.hthr")
+        self.reject_mutation(DIRECTORY / "lexical_inputs.hthr", "previous || test(b)", "test(b)",
+                             "lexical_laws.hthr")
+
+    def test_edition_proof_rejects_a_changed_lexical_error(self):
+        a, = (r for r in read_algorithms(SNAPSHOT) if r.lexical)
+        path = self.directory / "candidate_lexical.hthr"
+
+        def compare(rules):
+            path.write_text("import self::lexical_rules;\n\n" +
+                            lexical_model.comparison([replace(a, lexical=rules)]) + "\n")
+            return self.check(path.name)
+
+        run = compare(a.lexical)
+        self.assertEqual(run.returncode, 0, run.stdout)
+        for changes in (dict(word="var"), dict(duplicates=False), dict(conjunction=False)):
+            run = compare(replace(a.lexical, **changes))
+            self.assertNotEqual(run.returncode, 0, run.stdout)
+            self.assertIn("Lexical::", run.stdout)
 
     def test_constant_classification_needs_the_keyword_and_exact_export_domain(self):
         self.reject_mutation(constant_model.RULES, "keyword_1_0 → Bool { true }",

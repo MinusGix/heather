@@ -1,0 +1,65 @@
+// Each of the eight combinations actually occurs, even with
+// different source spellings and successful identifier checks.
+// Template in a non-strict script: const X [= 0], {k: Y} = {};
+import self::lexical_source;
+
+namespace Lexical {
+    fn alias → IdentifierUse::Bound(IdentifierUse::ordinary, "l\\u0065t") {
+        let l := Identifiers::IdentifierName::Begin(Initial(Identifiers::code(108)));
+        let le := Identifiers::IdentifierName::Extend(l, PartEscape(Four(CodeUnit::literal(101))));
+        let t := Identifiers::IdentifierName::Extend(le, Continuation(Identifiers::code(116)));
+        ⟨IdentifierText::checked("l\\u0065t", t, Refl()), Ordinary, Refl()⟩
+    }
+
+    fn a → IdentifierUse::Bound(IdentifierUse::ordinary, "a") {
+        let t := Identifiers::IdentifierName::Begin(Initial(Identifiers::code(97)));
+        ⟨IdentifierText::checked("a", t, Refl()), Ordinary, Refl()⟩
+    }
+
+    fn escaped → IdentifierUse::Bound(IdentifierUse::ordinary, "\\u{61}") {
+        let t := Identifiers::IdentifierName::Begin(InitialEscape(Braced(Identifiers::code(97))));
+        ⟨IdentifierText::checked("\\u{61}", t, Refl()), Ordinary, Refl()⟩
+    }
+
+    fn b → IdentifierUse::Bound(IdentifierUse::ordinary, "b") {
+        let t := Identifiers::IdentifierName::Begin(Initial(Identifiers::code(98)));
+        ⟨IdentifierText::checked("b", t, Refl()), Ordinary, Refl()⟩
+    }
+
+    theorem escaped_let: report(Const, a, alias, true) = Errors::mk(true, false, false) { Refl() }
+
+    theorem all_three: report(Const, keyword, alias, false) = Errors::mk(true, true, true) { Refl() }
+
+    theorem any_combination(banned, repeated, missing_value: Bool):
+        ∃ s, t: String, ∃ x: IdentifierUse::Bound(IdentifierUse::ordinary, s),
+        ∃ y: IdentifierUse::Bound(IdentifierUse::ordinary, t), s ≠ t
+            ∧ report(Const, x, y, ! missing_value) = Errors::mk(banned, repeated, missing_value)
+    {
+        match banned {
+            true => match repeated {
+                true => ⟨"let", "l\\u0065t", keyword, alias, by decide, {
+                    match missing_value {
+                        _ => Refl(),
+                    }
+                }⟩,
+                false => ⟨"a", "l\\u0065t", a, alias, by decide, {
+                    match missing_value {
+                        _ => Refl(),
+                    }
+                }⟩,
+            },
+            false => match repeated {
+                true => ⟨"a", "\\u{61}", a, escaped, by decide, {
+                    match missing_value {
+                        _ => Refl(),
+                    }
+                }⟩,
+                false => ⟨"a", "b", a, b, by decide, {
+                    match missing_value {
+                        _ => Refl(),
+                    }
+                }⟩,
+            },
+        }
+    }
+}

@@ -1,0 +1,29 @@
+// A declaration can have several early errors. Preserve each answer
+// independently. The missing-initializer check ranges over direct
+// lexical bindings, including the first binding in a long list.
+import self::constant_declarations;
+import self::early_inputs;
+
+namespace Lexical {
+    struct Errors {
+        forbidden: Bool,
+        duplicate: Bool,
+        initializer: Bool,
+    }
+
+    fn Errors::any(e: Errors) → Bool { e.forbidden || e.duplicate || e.initializer }
+
+    fn includes(names: List<JSString>, word: JSString) → Bool {
+        match mem_dec(Restricted::dec_eq, word, names) {
+            Inl(_) => true,
+            Inr(_) => false,
+        }
+    }
+
+    fn any_binding(xs: Names::BindingList, test: Names::LexicalBinding → Bool) → Bool {
+        match xs {
+            OneBinding(b) => test(b),
+            AddBinding(_, b) with (previous) => previous || test(b),
+        }
+    }
+}

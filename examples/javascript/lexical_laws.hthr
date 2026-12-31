@@ -1,0 +1,95 @@
+// Classify all three failures, before checking the enclosing block
+// or the expressions occurring in initializers and property keys.
+import self::lexical_rules;
+import self::constant_laws;
+
+namespace Lexical {
+    fn reserved → JSString { JSString::ascii("let") }
+
+    fn ready(b: Names::LexicalBinding) → Bool {
+        match b {
+            LexName(_) => false,
+            LexInit(_) => true,
+            LexPattern(_) => true,
+        }
+    }
+
+    fn initialized(xs: Names::BindingList) → Bool {
+        match xs {
+            OneBinding(b) => ready(b),
+            AddBinding(_, b) with (ih) => ih && ready(b),
+        }
+    }
+
+    fn valid(k: Names::LetOrConst, xs: Names::BindingList) → Bool { ! check(LexDecl(k, xs)).any() }
+
+    fn clean(ns: List<JSString>) → Sort { ¬Mem(reserved, ns) ∧ NoDup(ns) }
+
+    theorem membership(ns: List<JSString>, word: JSString): includes(ns, word) ↔ Mem(word, ns) {
+        rw(includes);
+        match mem_dec(Restricted::dec_eq, word, ns) {
+            Inl(m) => ⟨λ _ => m, λ _ => Refl()⟩,
+            Inr(no) => ⟨λ h => by ground, λ m => false_elim(no(m))⟩,
+        }
+    }
+
+    theorem forbidden_iff(ns: List<JSString>): forbidden(ns) ↔ Mem(reserved, ns) {
+        membership(ns, reserved)
+    }
+
+    theorem unique(ns: List<JSString>): duplicate(ns) = false ↔ NoDup(ns) {
+        rw(duplicate, Early::duplicates);
+        match nodup_dec(Restricted::dec_eq, ns) {
+            Inl(d) => ⟨λ _ => d, λ _ => Refl()⟩,
+            Inr(u) => ⟨λ h => by ground, λ d => false_elim(not_dup_of_nodup(ns, d, u))⟩,
+        }
+    }
+
+    theorem direct(b: Names::LexicalBinding, c: Bool): binding(b, c) = (! ready(b) && c) {
+        match b {
+            LexName(_) => Refl(),
+            LexInit(_) => Refl(),
+            LexPattern(_) => Refl(),
+        }
+    }
+
+    theorem missing(xs: Names::BindingList, c: Bool): any_binding(xs, λ b => binding(b, c)) = (! initialized(xs) && c) {
+        match xs {
+            OneBinding(b) => direct(b, c),
+            AddBinding(ys, b) with (ih) => { rw(any_binding, ih, direct, initialized); by ground },
+        }
+    }
+
+    theorem checked(k: Names::LetOrConst, xs: Names::BindingList):
+        check(LexDecl(k, xs)) = Errors::mk(forbidden(Names::bindings(xs)), duplicate(Names::bindings(xs)),
+            ! initialized(xs) && Constant::keyword(k))
+    {
+        rw(check, missing);
+        Refl()
+    }
+
+    theorem exact(k: Names::LetOrConst, xs: Names::BindingList):
+        valid(k, xs) ↔ clean(Names::bindings(xs)) ∧ (k = Const → initialized(xs))
+    {
+        rw(valid, checked, Errors::any, clean, -forbidden_iff, -unique, -Constant::keyword_iff(k));
+        by ground
+    }
+
+    theorem mutable(xs: Names::BindingList): valid(Let, xs) ↔ clean(Names::bindings(xs)) {
+        have different: Names::LetOrConst::Let ≠ Const := by ground;
+        ⟨λ h => exact(Let, xs).mp(h).left, λ ok => exact(Let, xs).mpr(⟨ok, λ eq => false_elim(different(eq))⟩)⟩
+    }
+
+    theorem constant(xs: Names::BindingList): valid(Const, xs) ↔ valid(Let, xs) ∧ initialized(xs) {
+        rw(exact, mutable);
+        ⟨λ h => ⟨h.left, h.right(Refl())⟩, λ h => ⟨h.left, λ _ => h.right⟩⟩
+    }
+
+    theorem change(xs: Names::BindingList):
+        valid(Let, xs) ≠ valid(Const, xs) ↔ valid(Let, xs) ∧ initialized(xs) = false
+    {
+        rw(valid, checked(Let, xs), checked(Const, xs), Errors::any, Constant::keyword,
+            Constant::keyword_0_0, Constant::keyword_1_0);
+        by ground
+    }
+}

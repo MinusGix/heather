@@ -1,0 +1,35 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::lexical_inputs;
+
+namespace Lexical {
+    fn forbidden(names: List<JSString>) → Bool {
+        includes(names, JSString::ascii("let"))
+    }
+
+    fn duplicate(names: List<JSString>) → Bool {
+        Early::duplicates(names)
+    }
+
+    fn initializer(present, constant: Bool) → Bool {
+        ! present && constant
+    }
+
+    fn binding(b: Names::LexicalBinding, constant: Bool) → Bool {
+        match b {
+            LexName(_) => initializer(false, constant),
+            LexInit(_) => initializer(true, constant),
+            LexPattern(_) => false,
+        }
+    }
+
+    fn check(d: Names::LexicalDeclaration) → Errors {
+        match d {
+            LexDecl(_, xs) => {
+                let names := Names::bindings(xs);
+                let constant := Constant::lex_decl(d);
+                ⟨forbidden(names), duplicate(names), any_binding(xs, λ b => binding(b, constant))⟩
+            },
+        }
+    }
+}
