@@ -1,0 +1,103 @@
+// Compare two source readings independently of any object, compiler
+// or calling convention. Reuse exactly the same refinement for code.
+export import self::read;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Object::Scalar {
+    struct Input {
+        mode: Source::Scalar::Overflow,
+        declarations: List<Source::Text>,
+        body: Source::Text,
+    }
+
+    namespace Input(s: Input) {
+        fn parse → Option<Source::Scalar::Definition> {
+            Source::Scalar::read(s.declarations, s.body)
+        }
+
+        fn evaluate(a, b: u32) → Option<u32> {
+            let d <- s.parse();
+            let v := d.evaluate(s.mode, a, b);
+            if v.defined { Some(v.bits) } else { None }
+        }
+    }
+
+    struct Total(s: Input, d: Source::Scalar::Definition) {
+        read: s.parse() = Some(d),
+        safe: (a: u32) → (b: u32) → d.evaluate(s.mode, a, b).defined = true,
+    }
+
+    // Two concrete calls rule out both vacuous coverage and a claim
+    // that the original program has a defined value for every input.
+    struct Partial(s: Input, d: Source::Scalar::Definition, x, y, i, j: u32) {
+        read: s.parse() = Some(d),
+        defined: d.evaluate(s.mode, x, y).defined = true,
+        undefined: d.evaluate(s.mode, i, j).defined = false,
+    }
+
+    fn signature(d: Source::Scalar::Definition) → Bool × List<Bool> {
+        (d.unsigned, d.params.map(λ p => p.unsigned))
+    }
+
+    struct Preserves(old, new: Source::Scalar::Value) {
+        safe: old.defined = true → new.defined = true,
+        same: old.defined = true → new.bits = old.bits,
+    }
+
+    struct Refines(s: Input, d: Source::Scalar::Definition, t: Input, e: Source::Scalar::Definition) {
+        before: s.parse() = Some(d),
+        after: t.parse() = Some(e),
+        symbol: d.id = e.id,
+        types: signature(d) = signature(e),
+        step: (a: u32) → (b: u32) → Preserves(d.evaluate(s.mode, a, b), e.evaluate(t.mode, a, b)),
+    }
+
+    namespace Refines({ s: Input }, { d: Source::Scalar::Definition }, { t: Input },
+        { e: Source::Scalar::Definition }, r: Refines(s, d, t, e)) {
+        theorem total(old: Total(s, d)): Total(t, e) {
+            Total::mk(r.after, λ x y => r.step(x, y).safe(old.safe(x, y)))
+        }
+
+        theorem keeps(x, y, z: u32, old: s.evaluate(x, y) = Some(z)): t.evaluate(x, y) = Some(z) {
+            let a := d.evaluate(s.mode, x, y);
+            rw(Input::evaluate, r.before, Option::bind_ret_l) in old;
+            have got: (if a.defined { Some(a.bits) } else { None }) = Some(z) := old;
+            match h: a.defined {
+                false => Option::none_ne_some(got),
+                true => {
+                    have step := r.step(x, y);
+                    rw(Input::evaluate, r.after, Option::bind_ret_l, step.safe(h), step.same(h));
+                    got
+                },
+            }
+        }
+    }
+
+    struct Example(s: Input) {
+        x: u32,
+        y: u32,
+        z: u32,
+        value: s.evaluate(x, y) = Some(z),
+    }
+
+    theorem example(
+        { s: Input }, { d: Source::Scalar::Definition }, x, y: u32,
+        read: s.parse() = Some(d),
+        defined: d.evaluate(s.mode, x, y).defined = true,
+    ): Example(s) {
+        Example::mk(x, y, d.evaluate(s.mode, x, y).bits,
+            { rw(Input::evaluate, read, Option::bind_ret_l, defined); Refl() })
+    }
+
+    theorem Total::example({ s: Input }, { d: Source::Scalar::Definition }, h: Total(s, d)): Example(s) {
+        Scalar::example(0, 0, h.read, h.safe(0, 0))
+    }
+
+    theorem Partial::example(
+        { s: Input }, { d: Source::Scalar::Definition }, { x, y, i, j: u32 },
+        h: Partial(s, d, x, y, i, j),
+    ): Example(s) {
+        Scalar::example(x, y, h.read, h.defined)
+    }
+}

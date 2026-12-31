@@ -7,33 +7,6 @@ import std::data::list::list;
 import x86::Thread::View::{ View };
 
 namespace C::Object::Scalar {
-    struct Example(s: Input) {
-        x: u32,
-        y: u32,
-        z: u32,
-        value: s.evaluate(x, y) = Some(z),
-    }
-
-    theorem example(
-        { s: Input }, { d: Source::Scalar::Definition }, x, y: u32,
-        read: s.parse() = Some(d),
-        defined: d.evaluate(s.mode, x, y).defined = true,
-    ): Example(s) {
-        Example::mk(x, y, d.evaluate(s.mode, x, y).bits,
-            { rw(Input::evaluate, read, Option::bind_ret_l, defined); Refl() })
-    }
-
-    theorem Total::example({ s: Input }, { d: Source::Scalar::Definition }, h: Total(s, d)): Example(s) {
-        Scalar::example(0, 0, h.read, h.safe(0, 0))
-    }
-
-    theorem Partial::example(
-        { s: Input }, { d: Source::Scalar::Definition }, { x, y, i, j: u32 },
-        h: Partial(s, d, x, y, i, j),
-    ): Example(s) {
-        Scalar::example(x, y, h.read, h.defined)
-    }
-
     theorem Linked::replace(
         { s, u: Input }, { d, e: Source::Scalar::Definition }, { t: Target }, { file: List<Byte> },
         { fs: List<Feature> }, { code: Code }, { q: Site },

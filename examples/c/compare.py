@@ -176,18 +176,29 @@ def main():
     cli.add_argument("old", type=Path, help="original --load directory")
     cli.add_argument("new", type=Path, help="replacement --load directory")
     mode = cli.add_mutually_exclusive_group()
-    mode.add_argument("--rule", choices=RULES, default="same-graph")
+    mode.add_argument("--rule", choices=[*RULES, "scalar"], default="same-graph")
     mode.add_argument("--witness", nargs=3, metavar=("ARGUMENTS", "OLD", "NEW"),
                       help="check two different answers on a JSON array of unsigned words or arrays")
     cli.add_argument("--steps", type=int, help="execution budget per witness in graph steps (default 16)")
-    cli.add_argument("--prove-as", choices=["find_byte"], help="also transfer the search proof through split-guard")
+    cli.add_argument("--defined-at", nargs=2, metavar=("X", "Y"),
+                     help="one defined input for --rule scalar, default 0 0")
+    cli.add_argument("--prove-as", choices=["find_byte", "defined"],
+                     help="transfer first match through split-guard or totality through scalar replacement")
     cli.add_argument("--out", type=Path, required=True, help="new directory for the comparison")
     opt = cli.parse_args()
     if Path.cwd() != ROOT or opt.out.exists():
         cli.error("run from the Heather root and choose a new output directory")
     if opt.steps is not None and not opt.witness:
         cli.error("--steps applies only to --witness")
+    if (opt.defined_at or opt.prove_as == "defined") and opt.rule != "scalar":
+        cli.error("--defined-at and --prove-as defined require --rule scalar")
+    if opt.prove_as == "find_byte" and opt.rule != "split-guard":
+        cli.error("--prove-as find_byte requires --rule split-guard")
     try:
+        if opt.rule == "scalar":
+            from scalar_compare import compare_sources
+            compare_sources(opt)
+            return
         compare(opt.old, opt.new, opt.rule, opt.out, witness=opt.witness,
                 steps=16 if opt.steps is None else opt.steps, prove_as=opt.prove_as)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:

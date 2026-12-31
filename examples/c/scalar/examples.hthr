@@ -1,6 +1,6 @@
 // These are complete queries against the reader, including its typing
 // and the domain of the selected subexpressions.
-import self::contract;
+import self::inclusion;
 import std::core::option;
 
 namespace C::Object::Scalar::Checks {

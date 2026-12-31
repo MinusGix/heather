@@ -16,16 +16,16 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
-def heather(*args, seconds=120, capture=False):
+def heather(*args, seconds=120, capture=False, stderr=None):
     return subprocess.run(["scripts/capped", HEATHER, *args], check=True, text=True,
                           env={**os.environ, "CPU_SECONDS": str(seconds)},
-                          stdout=subprocess.PIPE if capture else None).stdout
+                          stdout=subprocess.PIPE if capture else None, stderr=stderr).stdout
 
 
-def check(path, root=".", wire=None, seconds=120, arena_fuel=100_000_000):
+def check(path, root=".", wire=None, seconds=120, arena_fuel=100_000_000, *, stderr=None):
     extra = ["--wire-out", wire] if wire else []
     data = json.loads(heather("check", "--root", root, "--cache", CACHE, "--json", *extra, path,
-                              capture=True, seconds=seconds))
+                              capture=True, seconds=seconds, stderr=stderr))
     require(data["axioms"] == 0, data)
     print(path.name, data["checked_decls"], "declarations, zero axioms", flush=True)
     report = {"declarations": data["checked_decls"], "axioms": data["axioms"]}

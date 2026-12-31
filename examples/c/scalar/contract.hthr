@@ -1,7 +1,7 @@
 // Read an actual definition and locate its matching text symbol.
 // A verified program returns and preserves the frame on every input.
 // Only defined inputs constrain the returned integer.
-export import self::read;
+export import self::inclusion;
 export import examples::c::frame::machine;
 import std::core::option;
 import std::data::list::window;
@@ -25,24 +25,6 @@ namespace C::Object::Scalar {
         })
     }
 
-    struct Input {
-        mode: Source::Scalar::Overflow,
-        declarations: List<Source::Text>,
-        body: Source::Text,
-    }
-
-    namespace Input(s: Input) {
-        fn parse → Option<Source::Scalar::Definition> {
-            Source::Scalar::read(s.declarations, s.body)
-        }
-
-        fn evaluate(a, b: u32) → Option<u32> {
-            let d <- s.parse();
-            let v := d.evaluate(s.mode, a, b);
-            if v.defined { Some(v.bits) } else { None }
-        }
-    }
-
     struct Returned(t: Target, v: View, value: Source::Scalar::Value, w: View) {
         frame: Frame::Returned(t, v, w),
         result: value.defined = true → Act::low(Size::b32, w.gpr.rax) = value.bits,
@@ -56,11 +38,6 @@ namespace C::Object::Scalar {
         run: (own: Rights) → (v: View) → Program(own, v.rip, code)
             → Called(own, v)
             → Eventually(own, Returned(t, v, d.evaluate(s.mode, first(t, v), second(t, v))), v),
-    }
-
-    struct Total(s: Input, d: Source::Scalar::Definition) {
-        read: s.parse() = Some(d),
-        safe: (a: u32) → (b: u32) → d.evaluate(s.mode, a, b).defined = true,
     }
 
     struct Answer(t: Target, v: View, s: Input, w: View) {

@@ -1,0 +1,33 @@
+// A solver's candidate is only a hint. Compute both readings at
+// that input and show why the proposed inclusion cannot hold.
+export import self::inclusion;
+import std::core::option;
+import std::core::bool;
+import std::tactic::bv_decide;
+
+namespace C::Object::Scalar {
+    fn accepts(z: u32, now: Option<u32>) → Bool {
+        match now {
+            None => false,
+            Some(y) => z.eq_bit(y),
+        }
+    }
+
+    struct Counterexample(s, t: Input, x, y: u32) {
+        expected: u32,
+        before: s.evaluate(x, y) = Some(expected),
+        different: accepts(expected, t.evaluate(x, y)) = false,
+    }
+
+    theorem Counterexample::refutes(
+        { s, t: Input }, { x, y: u32 },
+        h: Counterexample(s, t, x, y),
+        { d, e: Source::Scalar::Definition },
+        assumed: Refines(s, d, t, e),
+    ): Empty {
+        have fail := h.different;
+        have eq: (a: u32) → a.eq_bit(a) = true := λ a => by bv_decide;
+        rw(assumed.keeps(x, y, h.expected, h.before), accepts, eq) in fail;
+        impossible_tf(fail)
+    }
+}

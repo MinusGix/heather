@@ -7,37 +7,8 @@ import x86::Thread::View::{ View };
 import x86::Thread::Steps::{ Eventually };
 
 namespace C::Object::Scalar {
-    // Two concrete calls rule out both vacuous coverage and a claim
-    // that the original program has a defined value for every input.
-    struct Partial(s: Input, d: Source::Scalar::Definition, x, y, i, j: u32) {
-        read: s.parse() = Some(d),
-        defined: d.evaluate(s.mode, x, y).defined = true,
-        undefined: d.evaluate(s.mode, i, j).defined = false,
-    }
-
-    fn signature(d: Source::Scalar::Definition) → Bool × List<Bool> {
-        (d.unsigned, d.params.map(λ p => p.unsigned))
-    }
-
-    struct Preserves(old, new: Source::Scalar::Value) {
-        safe: old.defined = true → new.defined = true,
-        same: old.defined = true → new.bits = old.bits,
-    }
-
-    struct Refines(s: Input, d: Source::Scalar::Definition, t: Input, e: Source::Scalar::Definition) {
-        before: s.parse() = Some(d),
-        after: t.parse() = Some(e),
-        symbol: d.id = e.id,
-        types: signature(d) = signature(e),
-        step: (a: u32) → (b: u32) → Preserves(d.evaluate(s.mode, a, b), e.evaluate(t.mode, a, b)),
-    }
-
     namespace Refines({ s: Input }, { d: Source::Scalar::Definition }, { t: Input },
         { e: Source::Scalar::Definition }, r: Refines(s, d, t, e)) {
-        theorem total(old: Total(s, d)): Total(t, e) {
-            Total::mk(r.after, λ x y => r.step(x, y).safe(old.safe(x, y)))
-        }
-
         // The old caller still requests its original definition.
         // It needs the new object's code and CPU features at run time.
         theorem replace(
