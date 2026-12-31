@@ -1,14 +1,25 @@
 {
  "commit": "9ced6fcdb429040c8194d68d66f61900b469055c",
- "date": "2026-12-31T08:39:11Z",
+ "date": "2026-12-31T09:41:57Z",
  "master": true,
- "state": "running",
- "phase": "suite",
- "suite": null,
- "failed": null,
- "failed_targets": [],
- "failures": [],
- "lints": null,
+ "state": "red",
+ "phase": "search",
+ "suite": "== suite: 1603 passed, 1 failed, 11 ignored ==",
+ "failed": 1,
+ "failed_targets": [
+  "crates/k1-cli/tests/library.rs"
+ ],
+ "failures": [
+  {
+   "command": "-p heather-k1-cli --test library",
+   "test": "the_rest_of_std_in_the_small_kernel"
+  },
+  {
+   "command": "--lints",
+   "test": "lints"
+  }
+ ],
+ "lints": "FAILED",
  "reason": null,
  "last_green": {
   "commit": "89a28c84b94662509efc8ab8b4d810ef774fde97",
