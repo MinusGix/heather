@@ -224,6 +224,8 @@ The four [indexed reads](../scripts/ecma-import/compare-access.py) have 586 chec
 
 [Block function objects](../docs/library/javascript-functions.md#deriving-the-observed-length) instantiate the general block proof with the declaration operations. `Functions::selected` locates the winner even when earlier calls also allocate prototypes. `included` preserves earlier objects. `entry` evaluates the winning function’s name, length and prototype for arbitrary parameter lists. `switch_length` proves the Number 2 in the switch example.
 
+[Prototype identity](../docs/library/javascript-functions.md#following-the-constructor-back-to-its-function) tracks every own descriptor of the additional allocation. `separate` proves both results of the two strict comparisons against the selected function and another declaration. `constructible` uses the live function cell. Resolving inherited properties on intrinsic parents remains open.
+
 [The conflict comparison](../docs/library/javascript-functions.md#can-declaration-order-change-the-verdict) checks exact source and parsing goals for 1,140 function bodies and 258 modules. `ScopeCheck::module_swap` proves order independence for the two module checks. `ScopeProbe::shared` relates a catch pattern to eleven function forms. Both QuickJS versions accepted 40 module conflicts in only one order.
 
 [Source spelling](../docs/library/javascript-functions.md#how-does-a-tree-keep-its-spelling) adds 218 grammar constructors that assemble source tokens and projections together. `Syntax::conflict` connects decoded equality with a block's overlap diagnostic for two certified identifier spellings. The printer has 22 explicit categories of grammar fragments supplied by callers. Both Rust kernels and Lean accepted all 6,723 entries through `phrase_laws.hthr`.
@@ -310,6 +312,7 @@ The caller supplies decimal formatting outside the index specialization, functio
 The memory model covers finite histories of one agent with an empty host order. Extend the validity proof to read-modify-write operations and several agents. Keep the separate membership tests visible until the block condition in the specification is clear.
 
 ## Resume
+Check `examples/javascript/block_distinct.hthr` for the two comparisons and `block_reflection.hthr` for live construction and key observations.
 Check `examples/javascript/block_twins.hthr`. Follow `Functions::selected` in `block_winner.hthr` and `Functions::length` in `block_access.hthr`.
 Run `scripts/ecma-import/translate.py --show InstantiateFunctionObject`. Check `examples/javascript/instantiation_public.hthr`.
 Run `scripts/ecma-import/translate.py --show MakeConstructor`. Check `examples/javascript/promotion_laws.hthr`.

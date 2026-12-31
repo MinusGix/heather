@@ -1,0 +1,45 @@
+// These observations inspect the function stored at the resolved
+// address. Constructibility and the presence of an own "prototype"
+// are separate questions.
+import self::block_identity;
+
+namespace BlockInit::Functions {
+    theorem constructible<X>(
+        t: State<Store<X>>, q: Instantiate::Inputs, f: Names::HoistableDeclaration,
+        selected: Winner(t, q, f),
+    ):
+        Value::Object(q.id).is_constructor(can_construct(t.objects)) = Instantiate::constructor(Instantiate::view(f).kind)
+    {
+        have found := selected.right.left;
+        rw(Value::is_constructor, can_construct, found, Instantiate::exact(q, f).symm);
+        Instantiate::observable(q, f).left
+    }
+
+    theorem single_name(k: PropertyKey, is_name: k.other_name() = true): KeyHistory::arrange([k]) = [k] {
+        let ⟨index, _, symbol⟩ := k.name_flags(is_name);
+        rw(KeyHistory::arrange, List::filter, index, is_name, symbol);
+        Refl()
+    }
+
+    theorem prototype_order(back: Bool): KeyHistory::arrange(prototype_keys(back)) = prototype_keys(back) {
+        have c: Promotion::constructor.other_name() = true :=
+            KeyProof::too_high(JSString::ascii("constructor"), CodeUnit::literal(99), Inl(Refl()), by decide);
+        match back {
+            false => Refl(),
+            true => single_name(Promotion::constructor, c),
+        }
+    }
+
+    theorem prototype_own_keys<X>(
+        t: State<Store<X>>, q: Instantiate::Inputs, f: Names::HoistableDeclaration,
+        selected: Winner(t, q, f),
+        has: Instantiate::has_prototype(Instantiate::view(f).kind),
+    ): KeyLog::history.own_keys(q.id + 1).run(scope(t)) =
+        (Ok(prototype_keys(Instantiate::constructor(Instantiate::view(f).kind))), scope(t))
+    {
+        let back := Instantiate::constructor(Instantiate::view(f).kind);
+        have order := cells(t, q, f, selected, has).left;
+        have same := cong_fn(KeyHistory::arrange, order).trans(prototype_order(back));
+        cong_fn(λ (ks: List<PropertyKey>) => ((Ok(ks): Result<List<PropertyKey>, Value>), scope(t)), same)
+    }
+}

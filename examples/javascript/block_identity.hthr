@@ -1,0 +1,108 @@
+// Two independent lookups, two member reads and strict equality.
+// Nothing in the argument requires pure host operations.
+import self::block_access;
+import self::block_comparison;
+
+namespace BlockInit::Functions {
+    theorem objects<S>(
+        left, right: Eval<S, Value>, x: S, a, b: ℕ,
+        first: left.run(x) = (Ok(Object(a)), x),
+        next: right.run(x) = (Ok(Object(b)), x),
+    ): left.as_operand().strict_eq(right.as_operand()).run(x) = (Ok(Boolean(b == a)), x) {
+        have finish: right.as_operand().bind(λ r =>
+            r.get_value().bind(λ v => Eval::pure(Value::Boolean(v.is_strictly_equal(Object(a)))))).run(x) =
+            (Ok(Boolean(b == a)), x) := { rw(Eval::as_operand, Eval::bind, next); Refl() };
+        rw(Operand::strict_eq, Eval::as_operand, Eval::bind, first);
+        finish
+    }
+
+    theorem cells<X>(
+        t: State<Store<X>>, q: Instantiate::Inputs, f: Names::HoistableDeclaration,
+        selected: Winner(t, q, f),
+        has: Instantiate::has_prototype(Instantiate::view(f).kind),
+    ): Row(scope(t), q.id, Instantiate::constructor(Instantiate::view(f).kind)) {
+        let ⟨_, _, _, _, present⟩ := selected;
+        present(has).right
+    }
+
+    theorem constructor_cell<X>(x: KeyLog<X>, id: ℕ, back: Bool, exact: Row(x, id, back)):
+        x.heap.own(id + 1, Promotion::constructor) =
+        if back { Some(DataProperty(Object(id), true, false, true)) } else { None }
+    {
+        have at := exact.right.right(Promotion::constructor);
+        have yes :=
+            Reflects::eq_true(_, PropertyKey.eq_reflects(Promotion::constructor, Promotion::constructor), Refl());
+        rw(at, descriptor, yes);
+        match back {
+            _ => Refl(),
+        }
+    }
+
+    theorem own_constructor<X>(
+        t: State<Store<X>>, q: Instantiate::Inputs, f: Names::HoistableDeclaration,
+        selected: Winner(t, q, f),
+        has: Instantiate::has_prototype(Instantiate::view(f).kind),
+    ): scope(t).heap.own(q.id + 1, Promotion::constructor) =
+        if Instantiate::constructor(Instantiate::view(f).kind) {
+            Some(DataProperty(Object(q.id), true, false, true))
+        } else {
+            None
+        }
+    {
+        constructor_cell(scope(t), q.id, _, cells(t, q, f, selected, has))
+    }
+
+    theorem ordinary_prototype(
+        k: Early::Flavor,
+        construct: Instantiate::constructor(k),
+    ): Instantiate::has_prototype(k) {
+        match k {
+            Ordinary => Refl(),
+            _ => impossible_ft(construct),
+        }
+    }
+
+    theorem round_trip<X>(
+        hooks: Hooks<X>, t: State<Store<X>>, code: Strict::Code, q: Instantiate::Inputs, f: Names::HoistableDeclaration,
+        selected: Winner(t, q, f),
+        construct: Instantiate::constructor(Instantiate::view(f).kind),
+    ): constructor_of(hooks, Names::function_name(f), code).run(scope(t)) = (Ok(Object(q.id)), scope(t)) {
+        let ops := KeyLog::properties(hooks.call, hooks.allocate);
+        let base := access(hooks, Names::function_name(f), JSString::ascii("prototype"), code);
+        have has := ordinary_prototype(Instantiate::view(f).kind, construct);
+        have read := prototype(hooks, t, code, q, f, selected, has);
+        have own := own_constructor(t, q, f, selected, has);
+        rw(construct) in own;
+        have hit := KeyLog::data(scope(t), hooks.call, hooks.allocate, q.id + 1, Promotion::constructor,
+            Object(q.id), true, false, true, own);
+        loaded(ops, base, JSString::ascii("constructor"), code, scope(t), q.id + 1, Object(q.id), read, hit)
+    }
+
+    theorem compare_with<X>(
+        hooks: Hooks<X>, t: State<Store<X>>, code: Strict::Code, q: Instantiate::Inputs, f: Names::HoistableDeclaration,
+        other: JSString, id: ℕ,
+        selected: Winner(t, q, f),
+        construct: Instantiate::constructor(Instantiate::view(f).kind),
+        hit: t.env.entries(other) = ready(id),
+    ): compare(hooks, Names::function_name(f), other, code).run(scope(t)) = (Ok(Boolean(id == q.id)), scope(t)) {
+        let ops := KeyLog::properties(hooks.call, hooks.allocate);
+        have right := LocalRecord::local_value(local, ops, hooks.outside, hooks.outer, other, Strict::is_strict(code),
+            hooks.global, scope(t), Mutable(false), Object(id), hit);
+        have left := round_trip(hooks, t, code, q, f, selected, construct);
+        objects(constructor_of(hooks, Names::function_name(f), code), identifier(hooks, other, code),
+            scope(t), q.id, id, left, right)
+    }
+
+    theorem identity<X>(
+        hooks: Hooks<X>, t: State<Store<X>>, code: Strict::Code, q: Instantiate::Inputs, f: Names::HoistableDeclaration,
+        selected: Winner(t, q, f),
+        construct: Instantiate::constructor(Instantiate::view(f).kind),
+    ): compare(hooks, Names::function_name(f), Names::function_name(f), code).run(scope(t)) =
+        (Ok(Boolean(true)), scope(t))
+    {
+        have read :=
+            compare_with(hooks, t, code, q, f, Names::function_name(f), q.id, selected, construct, selected.left);
+        rw(same_self) in read;
+        read
+    }
+}

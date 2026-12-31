@@ -90,6 +90,7 @@ namespace BlockInit::Functions {
         t: State<Store<X>>, q: Instantiate::Inputs, f: Names::HoistableDeclaration,
         selected: Winner(t, q, f),
     ): KeyLog::history.own_keys(q.id).run(scope(t)) = (Ok(order(Instantiate::view(f).kind)), scope(t)) {
-        keys(scope(t), q.id, Instantiate::view(f).kind, selected.right.right.right)
+        let ⟨_, _, _, order, _⟩ := selected;
+        keys(scope(t), q.id, Instantiate::view(f).kind, order)
     }
 }

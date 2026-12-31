@@ -1,0 +1,71 @@
+// Follow the accompanying allocation through the same block traversal as
+// its function. An async non-generator consumes no prototype address.
+import self::block_prototype;
+
+namespace BlockInit::Functions {
+    fn Companion<X>(h: Store<X>, q: Instantiate::Inputs, k: Early::Flavor) → Sort {
+        Instantiate::has_prototype(k)
+            → (∃ p: Instantiate::Prototype, Instantiate::extra(q, k) = Some(p)
+                ∧ p.id = q.id + 1
+                ∧ h.read(q.id + 1) = Some(PrototypeObject(p.allocation)))
+                ∧ Row(h.public, q.id, Instantiate::constructor(k))
+    }
+
+    theorem second_cell<X>(
+        h: Store<X>, out: Instantiate::Instance, p: Instantiate::Prototype,
+        found: out.prototype = Some(p),
+    ): put(h, out).read(p.id) = Some(PrototypeObject(p.allocation)) {
+        rw(put, found, same_self);
+        Refl()
+    }
+
+    theorem address(q: Instantiate::Inputs, k: Early::Flavor, has: Instantiate::has_prototype(k)):
+        ∃ p: Instantiate::Prototype, Instantiate::extra(q, k) = Some(p) ∧ p.id = q.id + 1
+    {
+        match k {
+            Asynchronous => impossible_ft(has),
+            _ => ⟨_, Refl(), Refl()⟩,
+        }
+    }
+
+    theorem publication<X>(h: Store<X>, obj: Instantiate::Instance):
+        put(h, obj).public = Instantiate::commit(h.public, h.next, obj)
+    {
+        rw(put);
+        match obj.prototype {
+            _ => Refl(),
+        }
+    }
+
+    theorem companion<X>(
+        h: Store<X>, q: Instantiate::Inputs, s: Instantiate::Shape,
+        number: q.id = h.next,
+        free: Free(h),
+    ): Companion(put(h, Instantiate::result(q, s)), q, s.kind) {
+        λ has => {
+            let ⟨p, found, id⟩ := address(q, s.kind, has);
+            let ⟨_, blank, room⟩ := free(q.id + 1, by omega);
+            let obj := Instantiate::result(q, s);
+            have read := second_cell(h, obj, p, found);
+            rw(id) in read;
+            have public: put(h, obj).public = Instantiate::commit(h.public, q.id, obj) := {
+                rw(number);
+                publication(h, obj)
+            };
+            ⟨⟨p, found, id, read⟩, { rw(public); row(h.public, q, s, blank, room, has) }⟩
+        }
+    }
+
+    theorem carried<X>(
+        h, t: Store<X>, q: Instantiate::Inputs, k: Early::Flavor,
+        initial: Companion(h, q, k),
+        keep: Instantiate::has_prototype(k) → Same(h, t, q.id + 1),
+    ): Companion(t, q, k) {
+        λ has => {
+            let ⟨info, before⟩ := initial(has);
+            let ⟨p, found, id, read⟩ := info;
+            let ⟨same, cells⟩ := keep(has);
+            ⟨⟨p, found, id, same.trans(read)⟩, unchanged(h.public, t.public, q.id, _, before, cells)⟩
+        }
+    }
+}

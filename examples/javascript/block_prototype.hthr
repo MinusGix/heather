@@ -1,0 +1,78 @@
+// The fresh prototype is a second allocation. Track its entire own
+// descriptor map, even when it has no own "constructor" property.
+import self::block_order;
+
+namespace BlockInit::Functions {
+    fn prototype_keys(back: Bool) → List<PropertyKey> {
+        if back { [Promotion::constructor] } else { [] }
+    }
+
+    fn descriptor(id: ℕ, back: Bool, k: PropertyKey) → Option<OwnProperty> {
+        if back && k == Promotion::constructor { Some(DataProperty(Object(id), true, false, true)) } else { None }
+    }
+
+    fn Row<X>(x: KeyLog<X>, id: ℕ, back: Bool) → Sort {
+        x.created(id + 1) = prototype_keys(back)
+            ∧ x.heap.extensible(id + 1) = true
+            ∧ ∀ k: PropertyKey, x.heap.own(id + 1, k) = descriptor(id, back, k)
+    }
+
+    theorem unchanged<X>(
+        x, y: KeyLog<X>, id: ℕ, back: Bool,
+        initial: Row(x, id, back),
+        keep: EqualAt(x, y, id + 1),
+    ): Row(y, id, back) {
+        let ⟨order, ext, cells⟩ := initial;
+        let ⟨a, b, c⟩ := keep;
+        ⟨a.trans(order), b.trans(ext), λ k => c(k).trans(cells(k))⟩
+    }
+
+    theorem blank_row<X>(
+        x: KeyLog<X>, id: ℕ, s: Instantiate::Shape,
+        blank: x.created(id + 1) = [],
+        room: Instantiate::Room(x, id + 1),
+    ): Row(Instantiate::both(x, id, s), id, false) {
+        let props := [Closure::length(Instantiate::arity(s.params)), Instantiate::name(Instantiate::label(s))];
+        have before: Row(x, id, false) := ⟨blank, room(Promotion::constructor).left, λ k => room(k).right⟩;
+        unchanged(x, _, id, false, before, saved(props, id, id + 1, by omega, x))
+    }
+
+    theorem one_key<X>(
+        x: KeyLog<X>, id: ℕ, k: PropertyKey, d: OwnProperty, key: PropertyKey,
+        clear: x.heap.own(id, key) = None,
+    ): x.heap.install(id, k, d).own(id, key) = if key == k { Some(d) } else { None } {
+        rw(ObjectHeap::install, same_self, clear);
+        Refl()
+    }
+
+    theorem back_link<X>(x: KeyLog<X>, id: ℕ, clear: Row(x, id, false)):
+        Row(x.put(id + 1, Promotion::constructor, Promotion::back(id, true).cell), id, true)
+    {
+        let ⟨empty, ext, cells⟩ := clear;
+        let p := Promotion::back(id, true);
+        have next := extends(x, id + 1, p, [], empty, cells(p.key));
+        ⟨next, ext, λ k => one_key(x, id + 1, p.key, p.cell, k, cells(k))⟩
+    }
+
+    theorem forward_link<X>(x: KeyLog<X>, id: ℕ, back: Bool, before: Row(x, id, back)):
+        Row(x.put(id, Promotion::prototype, Promotion::forward(id + 1, true).cell), id, back)
+    {
+        let p := Promotion::forward(id + 1, true);
+        unchanged(x, _, id, back, before, saved([p], id, id + 1, by omega, x))
+    }
+
+    theorem row<X>(
+        x: KeyLog<X>, q: Instantiate::Inputs, s: Instantiate::Shape,
+        blank: x.created(q.id + 1) = [],
+        room: Instantiate::Room(x, q.id + 1),
+        has: Instantiate::has_prototype(s.kind),
+    ): Row(Instantiate::commit(x, q.id, Instantiate::result(q, s)), q.id, Instantiate::constructor(s.kind)) {
+        have initial := blank_row(x, q.id, s, blank, room);
+        match s {
+            Instantiate::Shape::mk(Ordinary, id, ps) =>
+                forward_link(_, q.id, true, back_link(_, q.id, initial)),
+            Instantiate::Shape::mk(Asynchronous, _, _) => impossible_ft(has),
+            _ => forward_link(_, q.id, false, initial),
+        }
+    }
+}

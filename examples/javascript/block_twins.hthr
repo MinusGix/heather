@@ -1,7 +1,8 @@
 // Two ordinary declarations in one block or on opposite sides of a
 // switch default. A declaration in an unvisited clause can determine
 // which function an expression reads before the first statement.
-import self::block_access;
+import self::block_distinct;
+import self::block_reflection;
 import self::block_examples;
 
 namespace BlockInit::Functions {
@@ -57,23 +58,36 @@ namespace BlockInit::Functions {
             ∧ t.objects.public.created(h.next) = [FunctionInfo::length_key, FunctionInfo::name_key, Promotion::prototype]
             ∧ KeyLog::history.own_keys(h.next + 2).run(scope(t)) =
         (Ok([FunctionInfo::length_key, FunctionInfo::name_key, Promotion::prototype]), scope(t))
+            ∧ t.objects.public.heap.own(h.next + 1, Promotion::constructor) =
+        Some(DataProperty(Object(h.next), true, false, true))
+            ∧ KeyLog::history.own_keys(h.next + 3).run(scope(t)) = (Ok([Promotion::constructor]), scope(t))
             ∧ ∀ hooks: Hooks<X>,
         access(hooks, x, JSString::ascii("name"), src.code).run(scope(t)) = (Ok(Str(x)), scope(t))
             ∧ access(hooks, x, JSString::ascii("length"), src.code).run(scope(t)) =
         (Ok(Number(Parameters::number(Parameters::leading(Parameters::items(Parsed::group(b)))))), scope(t))
             ∧ access(hooks, x, JSString::ascii("prototype"), src.code).run(scope(t)) =
         (Ok(Object(h.next + 3)), scope(t))
+            ∧ compare(hooks, x, x, src.code).run(scope(t)) = (Ok(Boolean(true)), scope(t))
     {
         let ⟨t, run, _, _, first, final⟩ := twins(src, x, a, b, across_cases, handle, private_env, outer, h, free, sloppy);
         let q := second(src, handle, private_env, h);
         let f := Example::named(x, b);
         have id: q.id + 1 = h.next + 3 := { rw(second); by omega };
-        ⟨t, run, final.left, first.right.right, own_keys(t, q, f, final), λ hooks =>
-            ⟨name(hooks, t, src.code, q, f, final), length(hooks, t, src.code, q, f, final), {
-                have link := prototype(hooks, t, src.code, q, f, final, Refl());
-                rw(id) in link;
-                link
-            }⟩⟩
+        let ⟨_, _, order, present⟩ := first;
+        have old := constructor_cell(t.objects.public, h.next, true, present(Refl()).right);
+        have keys := prototype_own_keys(t, q, f, final, Refl());
+        rw(id) in keys;
+        ⟨t, run, final.left, order, own_keys(t, q, f, final), old, keys, λ hooks =>
+            ⟨
+                name(hooks, t, src.code, q, f, final),
+                length(hooks, t, src.code, q, f, final),
+                {
+                    have link := prototype(hooks, t, src.code, q, f, final, Refl());
+                    rw(id) in link;
+                    link
+                },
+                identity(hooks, t, src.code, q, f, final, Refl()),
+            ⟩⟩
     }
 
     fn two_args(a, b: JSString) → Names::FormalParameters {
@@ -95,7 +109,7 @@ namespace BlockInit::Functions {
         (Ok(Number(Parameters::number(2))), scope(t))
     {
         let args := two_args(JSString::ascii("a"), JSString::ascii("b"));
-        let ⟨t, run, _, _, _, read⟩ := entry(src, JSString::ascii("f"), NoFormals, args, true, handle,
+        let ⟨t, run, _, _, _, _, _, read⟩ := entry(src, JSString::ascii("f"), NoFormals, args, true, handle,
             private_env, outer, empty(first, ()), clear(first, ()), sloppy);
         ⟨t, run, λ hooks => read(hooks).right.left⟩
     }

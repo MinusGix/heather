@@ -10736,6 +10736,19 @@ class Check(unittest.TestCase):
             with self.subTest(change=old):
                 self.reject_mutation(CLOSURES, old, wrong, law + ".hthr")
 
+    def test_block_prototypes_reject_wrong_identity_and_constructibility(self):
+        creator = DIRECTORY / "block_functions.hthr"
+        read = DIRECTORY / "block_comparison.hthr"
+        for file, old, wrong, law in (
+            (creator, "Cell::PrototypeObject(p.allocation)", "Cell::FunctionObject(obj.function)", "block_companion"),
+            (read, 'ascii("constructor")', 'ascii("prototype")', "block_identity"),
+            (read, "identifier(hooks, right,", "identifier(hooks, left,", "block_identity"),
+            (read, "strict_eq(original", "strict_ne(original", "block_identity"),
+            (read, "f.construct.is_some()", "f.own.len() == 3", "block_reflection"),
+        ):
+            with self.subTest(change=old):
+                self.reject_mutation(file, old, wrong, law + ".hthr")
+
     def test_block_creation_rejects_wrong_addresses_and_observations(self):
         creator = DIRECTORY / "block_functions.hthr"
         lookup = DIRECTORY / "block_lookup.hthr"
@@ -10744,7 +10757,7 @@ class Check(unittest.TestCase):
             (creator, "src.site(h.index)", "src.site(h.next)", "block_present"),
             (creator, "h.next, handle, private_env)", "h.next, handle, None)", "block_present"),
             (creator, "(h.next, put(h,", "(h.next + 1, put(h,", "block_winner"),
-            (lookup, "hooks.outer, name,", "hooks.outer, key,", "block_access"),
+            (lookup, "identifier(hooks, name,", "identifier(hooks, key,", "block_access"),
             (lookup, "member(ops, base, key, code)", "member(ops, base, name, code)", "block_access"),
         ):
             with self.subTest(change=old):

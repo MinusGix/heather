@@ -1,0 +1,24 @@
+// Both sides use the live environment. The right-hand identifier is
+// looked up after the two property reads on the left.
+import self::block_lookup;
+
+namespace BlockInit::Functions {
+    fn constructor_of<X>(hooks: Hooks<X>, name: JSString, code: Strict::Code) → Eval<KeyLog<Active<X>>, Value> {
+        let ops := KeyLog::properties(hooks.call, hooks.allocate);
+        let proto := access(hooks, name, JSString::ascii("prototype"), code);
+        member(ops, proto, JSString::ascii("constructor"), code)
+    }
+
+    fn compare<X>(hooks: Hooks<X>, left, right: JSString, code: Strict::Code) → Eval<KeyLog<Active<X>>, Value> {
+        let back := constructor_of(hooks, left, code);
+        let original := identifier(hooks, right, code);
+        back.as_operand().strict_eq(original.as_operand())
+    }
+
+    fn can_construct<X>(h: Store<X>, id: ℕ) → Bool {
+        match h.read(id) {
+            Some(FunctionObject(f)) => f.construct.is_some(),
+            _ => false,
+        }
+    }
+}

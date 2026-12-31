@@ -46,9 +46,14 @@ namespace BlockInit::Functions {
         Eval::pure(read.value)
     }
 
+    fn identifier<X>(hooks: Hooks<X>, name: JSString, code: Strict::Code) → Eval<KeyLog<Active<X>>, Value> {
+        let ops := KeyLog::properties(hooks.call, hooks.allocate);
+        local.lookup(ops, hooks.outside, hooks.outer, name, Strict::is_strict(code), hooks.global)
+    }
+
     fn access<X>(hooks: Hooks<X>, name, key: JSString, code: Strict::Code) → Eval<KeyLog<Active<X>>, Value> {
         let ops := KeyLog::properties(hooks.call, hooks.allocate);
-        let base := local.lookup(ops, hooks.outside, hooks.outer, name, Strict::is_strict(code), hooks.global);
+        let base := identifier(hooks, name, code);
         member(ops, base, key, code)
     }
 }

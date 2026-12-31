@@ -1,25 +1,27 @@
 // Capture the function used by a lexical binding. Publication proves
 // facts about both the function's internal state and its live properties.
-import self::block_order;
+import self::block_companion;
 
 namespace BlockInit::Functions {
     fn Present<X>(h: Store<X>, q: Instantiate::Inputs, s: Instantiate::Shape) → Sort {
         h.read(q.id) = Some(FunctionObject(Instantiate::result(q, s).function))
             ∧ Instantiate::Visible(h.public, q.id, s)
             ∧ h.public.created(q.id) = order(s.kind)
+            ∧ Companion(h, q, s.kind)
     }
 
     theorem retained<X>(
         h, t: Store<X>, q: Instantiate::Inputs, s: Instantiate::Shape,
         there: Present(h, q, s),
         same: Same(h, t, q.id),
+        next: Instantiate::has_prototype(s.kind) → Same(h, t, q.id + 1),
     ): Present(t, q, s) {
-        let ⟨cell, public, keys⟩ := there;
+        let ⟨cell, public, keys, linked⟩ := there;
         let ⟨details, prototype⟩ := public;
         let ⟨read, history, ext, own⟩ := same;
         have len := own(FunctionInfo::length_key).trans(details.left);
         have name := own(FunctionInfo::name_key).trans(details.right);
-        ⟨read.trans(cell), ⟨⟨len, name⟩, own(Promotion::prototype).trans(prototype)⟩, history.trans(keys)⟩
+        ⟨read.trans(cell), ⟨⟨len, name⟩, own(Promotion::prototype).trans(prototype)⟩, history.trans(keys), carried(h, t, q, s.kind, linked, next)⟩
     }
 
     theorem cell<X>(
@@ -34,15 +36,6 @@ namespace BlockInit::Functions {
                 have miss := Reflects::eq_false(_, same_reflects(h.next, p.id), apart);
                 by rw(miss, same_self)
             },
-        }
-    }
-
-    theorem publication<X>(h: Store<X>, obj: Instantiate::Instance):
-        put(h, obj).public = Instantiate::commit(h.public, h.next, obj)
-    {
-        rw(put);
-        match obj.prototype {
-            _ => Refl(),
         }
     }
 
@@ -68,8 +61,7 @@ namespace BlockInit::Functions {
         have seen := Instantiate::visible(h.public, q, s, room);
         have keys := history(h.public, q, s, room, blank);
         apply And::mk(read);
-        rw(store);
-        ⟨seen, keys⟩
+        ⟨{ rw(store); seen }, { rw(store); keys }, companion(h, q, s, number, free)⟩
     }
 
     theorem installed<X>(
@@ -135,8 +127,13 @@ namespace BlockInit::Functions {
         have inc := positive(Instantiate::view(f).kind);
         have lower: h.next < g.next := by omega;
         have keep := traverse(src, web, handle, private_env, post, g).right.right(h.next, Inl(lower));
+        have also: Instantiate::has_prototype(Instantiate::view(f).kind)
+            → Same(g, through(ctx, post, g), h.next + 1) := λ has => {
+                have room: h.next + 1 < g.next := { rw(size, cost, has); by omega };
+                traverse(src, web, handle, private_env, post, g).right.right(h.next + 1, Inl(room))
+            };
         rw(through, placement, hoisted(f).left);
-        retained(g, through(ctx, post, g), inputs(src, handle, private_env, h), Instantiate::view(f), first, keep)
+        retained(g, through(ctx, post, g), inputs(src, handle, private_env, h), Instantiate::view(f), first, keep, also)
     }
 
     // The property read survives *any* suffix. The binding can still

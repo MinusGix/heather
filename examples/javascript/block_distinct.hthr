@@ -1,0 +1,67 @@
+// Two distinct declaration positions allocate disjoint ranges, including
+// any prototype. Turn this into a negative result for strict equality.
+import self::block_identity;
+
+namespace BlockInit::Functions {
+    fn declaration(f: Names::HoistableDeclaration) → Scope::Item { Inner(Part::hoistable(f)) }
+
+    theorem disjoint<X>(
+        src: Source,
+        web: Bool,
+        handle: ℕ, private_env: Option<ℕ>, h: Store<X>, pre, mid: List<Scope::Item>, f: Names::HoistableDeclaration,
+    ): position(src, handle, private_env, h, pre).id + cost(Instantiate::view(f).kind) ≤
+        position(src, handle, private_env, h, pre ++ [declaration(f), ..mid]).id
+    {
+        let ctx: Context<Store<X>> := context(src, web, handle, private_env);
+        let current := through(ctx, pre, h);
+        let later := create(src, f, handle, private_env, current).snd;
+        let k := Instantiate::view(f).kind;
+        have size := step(src, f, handle, private_env, current).left;
+        have rest := traverse(src, web, handle, private_env, mid, later).left;
+        have large: current.next + cost(k) ≤ through(ctx, mid, later).next := by omega;
+        rw(cursor(src, web, handle, private_env, h, pre).symm,
+            cursor(src, web, handle, private_env, h, pre ++ [declaration(f), ..mid]).symm,
+            through_append);
+        have tail: through(ctx, [declaration(f), ..mid], current) = through(ctx, mid, later) := {
+            rw(declaration, through, placement, hoisted(f).left);
+            Refl()
+        };
+        rw(tail);
+        large
+    }
+
+    theorem separate<X>(
+        src: Source, web: Bool, handle: ℕ, private_env: Option<ℕ>, s, t: State<Store<X>>,
+        pre, mid, post: List<Scope::Item>, f, g: Names::HoistableDeclaration,
+        path: Trace(context(src, web, handle, private_env),
+            pre ++ [declaration(f), ..mid ++ [declaration(g), ..post]], s, t),
+        first: ¬Mem(Names::function_name(f), bound(mid ++ [declaration(g), ..post])),
+        last: ¬Mem(Names::function_name(g), bound(post)),
+        free: Free(s.objects), construct: Instantiate::constructor(Instantiate::view(f).kind),
+        hooks: Hooks<X>, code: Strict::Code,
+    ):
+        compare(hooks, Names::function_name(f), Names::function_name(f), code).run(scope(t)) =
+        (Ok(Boolean(true)), scope(t))
+            ∧ compare(hooks, Names::function_name(f), Names::function_name(g), code).run(scope(t)) =
+        (Ok(Boolean(false)), scope(t))
+    {
+        let ctx: Context<Store<X>> := context(src, web, handle, private_env);
+        let front := pre ++ [declaration(f), ..mid];
+        let tail := [declaration(g), ..post];
+        let a := position(src, handle, private_env, s.objects, pre);
+        let b := position(src, handle, private_env, s.objects, front);
+        have split: Trace(ctx, front ++ tail, s, t) := {
+            rw(append_assoc(pre, [declaration(f), ..mid], tail));
+            path
+        };
+        have left := winner(src, web, handle, private_env, s, t, pre, mid ++ tail, f, path, first, free);
+        have right := winner(src, web, handle, private_env, s, t, front, post, g, split, last, free);
+        have gap := disjoint(src, web, handle, private_env, s.objects, pre, mid, f);
+        have inc := positive(Instantiate::view(f).kind);
+        have diff: b.id ≠ a.id := by omega;
+        have no := Reflects::eq_false(_, same_reflects(b.id, a.id), diff);
+        have read := compare_with(hooks, t, code, a, f, Names::function_name(g), b.id, left, construct, right.left);
+        rw(no) in read;
+        ⟨identity(hooks, t, code, a, f, left, construct), read⟩
+    }
+}

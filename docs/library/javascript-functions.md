@@ -994,6 +994,52 @@ entry state. It leaves execution of the switch selector, `console.log`
 and the subsequent Annex B copy into an outer environment to other
 semantics.
 
+## Following the constructor back to its function
+
+Consider the two comparisons at block entry here.
+
+```js
+{
+  f.prototype.constructor === f  // true
+  f.prototype.constructor === g  // false
+  function f() {}
+  async function skipped() {}
+  function* g() {}
+}
+```
+
+[`separate`](../../examples/javascript/block_distinct.hthr) proves both
+results for an ordinary `f` and any later function `g`, in a block trace
+where both declarations provide the final binding of their names.
+Arbitrary declarations may intervene. `disjoint` proves that even
+the last object allocated for `f` precedes `g`. The
+[expression](../../examples/javascript/block_comparison.hthr) resolves
+both identifiers independently and uses the translated `===`. The
+[proof](../../examples/javascript/block_identity.hthr) follows both
+property references. The lookups preserve the state for any hooks.
+
+The [prototype](../../examples/javascript/block_prototype.hthr)
+has a separate property store at the next address. `Row` specifies
+**every** own descriptor there and the key order. It also says the
+object remains extensible. [`Companion`](../../examples/javascript/block_companion.hthr)
+preserves the allocation record and the row across later declarations,
+including another `f`. In the switch example both prototypes retain
+their own links. Looking up `f` selects the second pair.
+
+| Declaration | `IsConstructor` | Own `prototype` | Own keys of that prototype on entry |
+| --- | --- | --- | --- |
+| `function` | true | yes | `["constructor"]` |
+| `function*` | false | yes | `[]` |
+| `async function` | false | no | No such object allocated |
+| `async function*` | false | yes | `[]` |
+
+[`constructible` and `prototype_own_keys`](../../examples/javascript/block_reflection.hthr)
+use the live heap. The ordinary back reference is writable, non-enumerable
+and configurable. The generator rows say nothing about the value of an
+**inherited** `constructor`. Each allocation records its intrinsic
+parent. These proofs only run property reads that hit own data. Linking
+the intrinsic prototype chains for inherited reads is still open.
+
 ## Where does the write go if the variable disappears?
 
 The [example in SetMutableBinding](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L10423-L10442)

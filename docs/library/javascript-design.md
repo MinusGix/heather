@@ -232,6 +232,8 @@ individual explanation of normal completion.
   The [function allocator](../../examples/javascript/block_functions.hthr)
   executes the translated declaration rules. [`switch_length`](../../examples/javascript/block_twins.hthr)
   then evaluates `f.length` using the resulting binding and property store.
+  The [prototype proofs](javascript-functions.md#following-the-constructor-back-to-its-function)
+  use both allocations to evaluate `f.prototype.constructor === g`.
 - `DeclarativeEnvironmentRecord.SetMutableBinding` makes two calls on
   a missing name in sloppy code. The first requires a proof of absence.
   The second requires the exact uninitialized mutable binding created
