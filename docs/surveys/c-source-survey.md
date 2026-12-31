@@ -823,6 +823,15 @@ rightward overlaps in the corpus. If the caller discards the return
 it admits 544 more. Both versions have been exercised on every one of
 those inputs, including the rejected cases where the results differ.
 
+In [libuv's `uv_err_name_r`](c-libuv-errname.md) all 85 copies
+read static literals. The caller itself discharges the replacement
+condition. Starting at the public entry, Heather checks which case
+the original linked machine code selects, the call to the selected
+copy and both returns. The same proof works when the two functions
+come from different compilers. For the remaining input words we
+prove arrival at the formatter with the specified arguments.
+The return theorem on those inputs retains a formatter premise.
+
 The [caller](../../examples/c/copy_find.c) is a separate translation unit.
 Its [import](../../examples/c/store/caller.hthr) includes both prototypes
 and the exact forwarded arguments. The first call writes the destination.

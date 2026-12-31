@@ -140,7 +140,10 @@ provides the missing precondition for a real replacement. Every one of
 its 85 cases passes a read-only literal. The two source versions preserve
 each other's outcomes, including on the default path with an open
 formatter. The numeric inputs agree on just 18 of the names. Across
-eight original images we checked 344 near calls from this function.
+eight original images we checked the public entry, two jump tables,
+344 near calls to the copy and the return paths. For every other input
+we reach the linked formatting destination with the source arguments.
+The return theorem needs a formatter contract only on those inputs.
 
 ## Remaining
 Most functions have no verdict. Three of 159 zlib definitions fit the

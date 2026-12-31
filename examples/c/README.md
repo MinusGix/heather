@@ -35,6 +35,7 @@ For actual library builds, see [zlib](#compare-a-real-library),
 [the libuv inventory](#repeat-the-libuv-experiment),
 [the combined report](#compare-body-proofs-and-frame-proofs),
 [the exact rule for replacing a string copy](#check-an-overlapping-string-copy),
+[a replacement inside a public API](#check-the-public-error-name-caller),
 [Windows jump tables and the Linux result](#check-the-windows-error-switches),
 [one store across compilers](#follow-a-store-through-a-linked-caller),
 [one changed comparison](#change-the-timer-comparison),
@@ -1427,9 +1428,14 @@ python3 examples/c/errname.py target/uv-strings \
 Follow `source_theorem` in `receipt.json` to `names.hthr` for the
 [replacement proof](errname/effects.hthr). [The case proof](errname/answer.hthr)
 gives the writable extent and exact answer. Look under `comparison`
-for the input numbers by target, and under each original link's
-`routes` for the proofs in `routes.hthr`. See [the results](../../docs/surveys/c-libuv-errname.md)
-for the machine boundary and the open formatting call.
+for the input numbers by target. Each original link's `dispatch` names
+the certificate in `printer.hthr`. Its imports work back through
+`miss`, `entry`, `tables`, `arms` and `routes` to the parsed source.
+[The machine theorem](errname/caller.hthr) starts at the public entry.
+It follows the selected copy through both returns, or reaches the
+formatting target with the source arguments. Returning from that target
+requires the explicit [formatter contract](errname/reply.hthr). See
+[the results and limits](../../docs/surveys/c-libuv-errname.md).
 
 ### Compare body proofs and frame proofs
 

@@ -72,20 +72,93 @@ its ABI. Follow the declarations under `C::Source::ErrName`.
   relation including its memory effects. It does not assert that
   formatting succeeds or prove a particular C library.
 
-## At the near call
+## From the public entry to the return
 
 The [linked client](../../examples/c/errname_clients.py) explicitly
 links the caller and provider objects before the caller's archive.
-For each of eight original images `routes.hthr` checks the measured
-near calls, destinations and complete copy bytes against the provider
-proofs. GCC uses 85 call sites per image, Clang shares one. This gives
-344 checked sites. [`Route::on_machine`](../../examples/c/errname/route.hthr)
-starts with the selected literal and ABI arguments at the call. Under
-its layout, rights, processor and execution premises the machine pushes
-a return address, executes the original copy and resumes the caller.
-The resulting store represents a source answer that the edit can match.
-This theorem alone assumes the choice of case and stops at resumption.
-It does not justify how the caller got there or prove the edited binary.
+Each of the four callers has two original images, one for each
+compiler's copy. Start at a link's `dispatch` declaration in
+`printer.hthr`. Use [`Caller::on_machine`](../../examples/c/errname/caller.hthr)
+to relate a run starting at `uv_err_name_r` to
+[the result of the source switch](../../examples/c/errname/completion.hthr).
+For **all 85 named inputs**, it proves the original linked code
+returns the buffer with the source answer. The edited C provider can
+match that answer. This includes calls with different caller and
+callee compilers. It needs no formatter hypothesis on a hit.
+
+For **all other 4,294,967,211 input words**, `Caller::to_formatter`
+proves arrival at the measured formatting destination. The
+[request](../../examples/c/errname/request.hthr) includes the
+registers for `buf`, `buflen`, `"Unknown system error %d"` and the
+low 32 bits of `err`, the System V vector count, the pushed return
+address and the original live C memory. On Linux this destination
+is `snprintf@plt`. MinGW GCC linked two local definitions named
+`snprintf` and Windows Clang linked four. We look up the destination
+of the particular near call and check the spelling at that address.
+Symbol information and the meaning of the destination remain external.
+
+To get a return on a miss, supply `Service`. A provider meeting that
+premise returns with [these effects](../../examples/c/errname/reply.hthr).
+It relates the formatter's low 32 result bits and the resulting memory
+to the same source call. It protects the saved register, outer link and
+ABI state while allowing volatile register changes, including the high
+halves of vector registers. The caller ignores that integer result.
+Heather checks that it actually reloads the buffer and returns. There
+is no claim here that a particular formatter provides the service.
+
+### How is the case chosen?
+
+All four layouts use two sets of signed 32-bit displacements. Each
+cell is relative to its table base. The index is a modular addition
+followed by an unsigned bound check. A signed negative number can
+therefore select a small nonnegative index.
+
+| Range of incoming `int` | Slots | Named | Holes |
+| --- | ---: | ---: | ---: |
+| Linux system, −125 through −1 | 125 | 67 | 58 |
+| Windows system, −4095 through −4022 | 74 | 71 | 3 |
+| Resolver on either target, −3014 through −3000 | 15 | 14 | 1 |
+
+Linux handles the four additional keys −4095, −4094, −4080 and
+−4028 directly. In the GCC layout [the final comparison](../../examples/c/errname/late.hthr)
+is at offset `0x860`, behind most of the cases, and can jump back to
+`0x58`. [The entry proof](../../examples/c/errname_header.py) checks
+each decoded comparison and jump against the captured bytes. It
+follows the flags to one of the indexed loads or a direct destination.
+For a [table load](../../examples/c/errname/indirect.hthr) it checks
+the effective address, read, sign extension, addition and indirect
+jump. The [hit proof](../../examples/c/errname/switch.hthr) covers
+the parsed cases in order. The [miss proof](../../examples/c/errname/miss.hthr)
+inverts the index for every in-range cell, including the holes, and
+handles the complement with the direct comparisons.
+
+| Caller | Measured copy sites | Default block | Copy epilogue | Formatter epilogue |
+| --- | ---: | ---: | ---: | ---: |
+| Linux GCC | 85 | `0x58` | `0x6b` | `0x6b` |
+| Linux Clang | 1 | `0xb2` | `0x45b` | `0xc9` |
+| MinGW GCC | 85 | `0x60` | `0x6f` | `0x6f` |
+| Windows Clang | 1 | `0x425` | `0x41c` | `0x43a` |
+
+Offsets are bytes from the public entry. Each of the 680 named
+paths across the eight images must set up the selected address,
+capacity and buffer at a specific call. The 344 sites in `routes.hthr`
+include the five call bytes and complete original callee bytes.
+[`Route::on_machine`](../../examples/c/errname/route.hthr) is the
+smaller theorem starting at a call. The [whole hit path](../../examples/c/errname/machine.hthr)
+also checks the argument moves, reaches that call, follows the
+resume edge, restores the saved register and executes `ret`.
+
+The entry hypotheses include a C layout that represents the live
+objects, a [separate stack frame](../../examples/c/errname/input.hthr)
+of 16 bytes on System V or 48 on Windows, a valid incoming return,
+code and table bytes available under a common load bias, reachable
+addresses, memory rights and the processor and undisturbed-run
+conditions in the machine theorem. The selected literal's C address
+must agree with its location in the image. The stack alignment result
+requires an initially aligned call. A hit needs rights only through
+the selected prefix and terminator, or the capacity if smaller.
+The edited binaries are tested. The instruction proofs here are for
+the originals.
 
 ## Checks and limits
 
@@ -100,11 +173,25 @@ two caller compilers, two provider compilers and two versions all
 initial C locale. Windows here means MinGW and Wine.
 
 The arena kernel replayed 6,877 entries for the source file and
-32,497 including the linked routes, with zero axioms. Both kernels
-replayed a 1,316-entry closure of the general selection, replacement
-and answer theorems. On each target the checker rejected ten changes
-covering the enumeration, prototype, parameter, case, literal, callee,
-count, `break`, format and return expression.
+36,427 for the final file with all its imports, with zero axioms.
+Both kernels replayed a 1,316-entry closure of the general selection,
+replacement and answer theorems. They also checked the 434 entries
+needed for `Miss::find`. An earlier version of the latter used
+`bv_decide` for disjunction and modular cancellation. Two of its
+858 entries exhausted two billion steps apiece in the small kernel.
+`Bool::or_false_iff` and `BitVec::add_sub_cancel` express the same
+facts directly. Reference replay then took about 96 ms here.
+
+On each target the checker rejected ten changes to the expanded
+caller, eight to named arms and fourteen to dispatch or formatting.
+[Two tests](../../examples/c/errname_refuse.py) direct a hole in
+each table to the address of a real case. A third changes a Clang
+comparison, the proposed operands and the generated branch predicate
+together. The bytes still decode. The new bound admits one index
+past the table. Heather identifies `0` on Linux and `−4021` on
+Windows as counterexamples. The Windows register contains 4,294,963,275,
+the same low word. These are changes to the proof inputs. The original
+executables passed.
 
 The mapping from a compiler invocation to a translation unit, slice
 boundaries, archive and executable identity, addresses in a loaded image,
