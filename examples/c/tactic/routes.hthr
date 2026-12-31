@@ -47,7 +47,7 @@ theorem c_whole(
 }
 
 theorem c_call(
-    { b: C::Object::Reloc::Body }, { p: C::Object::Reloc::Piece }, { e: C::Object::Reloc::Edge }, { name: List<Byte> },
+    { b: C::Object::Reloc::Body }, { p: C::Object::Reloc::Piece }, { e: C::Object::Reloc::Edge }, name: List<Byte>,
     inside: OrSay(Nat::le_bool(e.next, p.fragment.raw.len()) = true, "call falls outside the fragment") := by compute,
     near: OrSay(C::Object::Reloc::instruction(p, e) = true, "expected a relative call to this address") := by compute,
     raw: OrSay(b.r.before.slice(p.offset + (e.next - 5), 5) = Some([232, 0, 0, 0, 0]), "original call bytes differ") := by compute,

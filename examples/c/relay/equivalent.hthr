@@ -1,0 +1,42 @@
+// With an int-valued provider even the reverse inclusion follows.
+// The contract need not be deterministic or promise termination.
+export import self::eval;
+import std::core::option;
+
+namespace C::Source::Relay {
+    fn Context::Integer<A, S>(q: Context<A, S>, f: Text) → Sort {
+        (s: S) → q.Call(f, None, s) → False
+    }
+
+    fn Same<A, S>(q: Context<A, S>, old, new: Text, d: Definition) → Sort {
+        (s: S) → (out: Exit) → (Run(q, old, d, s, out) ↔ Run(q, new, d.plain(), s, out))
+    }
+
+    theorem checked<A, S>(
+        q: Context<A, S>, old: Text, d: Definition, h: Text,
+        before: read(old) = Some(d),
+        guard: d.failure = Some(h),
+        typed: q.Integer(d.call),
+        ok: q.Succeeds(d.call),
+        { s: S }, { out: Exit }, reply: Option<u32>,
+        called: q.Call(d.call, reply, s),
+        done: out = Exit::normal,
+    ): Run(q, old, d, s, out) {
+        match reply {
+            None => false_elim(typed(s, called)),
+            Some(k) => Run::mk(before, Some(k), called, { rw(guard); Inl(⟨ok(k, s, called), done⟩) }),
+        }
+    }
+
+    theorem both<A, S>(
+        q: Context<A, S>, old, new: Text, d: Definition, h: Text,
+        before: read(old) = Some(d),
+        after: read(new) = Some(d.plain()),
+        guard: d.failure = Some(h),
+        typed: q.Integer(d.call),
+    ): Same(q, old, new, d) ↔ q.Succeeds(d.call) {
+        have one := exact(q, old, new, d, h, before, after, guard);
+        ⟨λ same => one.mp(λ s out => same(s, out).mp), λ ok s out =>
+            ⟨one.mpr(ok, s, out), λ r => checked(q, old, d, h, before, guard, typed, ok, r.reply, r.called, r.next)⟩⟩
+    }
+}

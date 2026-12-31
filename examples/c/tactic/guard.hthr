@@ -1,0 +1,36 @@
+// Recognize the checked-status wrapper from the complete C text,
+// decoded call sites and the four pieces of straight-line code.
+export import self::routes;
+export import examples::c::relay::status;
+import std::core::option;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+import x86::Thread::Path;
+
+theorem c_guard(
+    { g: C::Object::Forward::Check }, { src: C::Source::Text }, { d: C::Source::Relay::Definition },
+    { handler: C::Source::Text }, main: C::Object::Reloc::Whole(g.main.body, d.id, g.main.p),
+    error: C::Object::Reloc::Whole(g.error.body, g.section(d.id), g.error.p),
+    provider: C::Object::Reloc::Named(g.main.body, g.main.p, g.main.e, d.call),
+    failure: C::Object::Reloc::Named(g.error.body, g.error.p, g.error.e, handler),
+    parsed: OrSay(C::Source::Relay::read(src) = Some(d), "C text does not parse as this wrapper") := by compute,
+    guarded: OrSay(d.failure = Some(handler), "wrong C error handler") := by compute,
+    object: OrSay(g.error.body.file = g.main.body.file, "error section belongs to a different object") := by compute,
+    abi: OrSay(g.main.body.abi = C::Object::Target::sysv, "expected a System V wrapper") := by compute,
+    other: OrSay(g.error.body.abi = C::Object::Target::sysv, "expected a System V error path") := by compute,
+    basic: OrSay(g.main.body.features = [], "unexpected required features in the main body") := by compute,
+    base: OrSay(g.error.body.features = [], "unexpected required features on failure") := by compute,
+    first: OrSay(g.main.p.code.from(0) = [g.reserve.start(), ..g.main.p.code.drop(1)], "wrong stack reservation") := by compute,
+    origin: OrSay(g.main.e.origin() = g.reserve.start().size(), "provider call must follow stack reservation") := by compute,
+    resume: OrSay(g.branch.at = g.main.e.next, "check must start on return from the provider") := by compute,
+    compare: OrSay(g.main.p.code.from(g.branch.at) = g.branch.sequence(g.main.p.code.from(g.branch.at).drop(2)),
+        "expected TEST EAX and branch on nonzero") := by compute,
+    exit: OrSay(g.main.p.code.from(g.branch.next()) = g.reserve.finish(g.main.p.code.from(g.branch.next()).drop(2)),
+        "expected to release the stack slot and return") := by compute,
+    cold: OrSay(bv(g.main.p.fragment.pc + g.branch.fail(), 64) = bv(g.error.p.fragment.pc + g.error.e.origin(), 64),
+        "branch does not reach the named handler call") := by compute,
+): C::Object::Forward::Guard(g, src, d, handler) {
+    C::Object::Forward::Guard::mk(parsed, guarded, main, error, object, abi, other, basic, base, provider, failure,
+        first, origin, resume, compare, exit, cold)
+}
