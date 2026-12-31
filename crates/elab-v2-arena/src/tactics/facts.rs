@@ -1799,7 +1799,7 @@ struct Problem<'a> {
     laws: &'a NatPrelude,
     env: &'a dyn heather_k1_tactics::KernelEnv,
     signature: Signature,
-    rules: &'a [Rule],
+    rules: &'a [std::sync::Arc<Rule>],
     domains: &'a [E],
     universes: u16,
     unknowns: Vec<Unknown>,
@@ -2828,7 +2828,7 @@ fn is_atomic_nat(signature: Signature, t: &E) -> bool {
 
 impl Elab<'_, '_> {
     /// Prove a goal that needs to know more about its terms than arithmetic.
-    pub(super) fn omega_facts(&mut self, goal: &E) -> Result<E> {
+    pub(super) fn omega_facts(&mut self, goal: &E, domains: &[E]) -> Result<E> {
         self.module.reads.borrow_mut().record_table("omega");
         let ids = self.module.facts();
         self.module.settled()?;
@@ -2839,23 +2839,19 @@ impl Elab<'_, '_> {
             let mut rules = Vec::with_capacity(ids.len());
             for id in ids {
                 if let Some(rule) = cache.get(&id) {
-                    rules.push(rule.clone());
+                    rules.push(std::sync::Arc::clone(rule));
                     continue;
                 }
                 let db = self.module.db.borrow();
                 let ty = db.export(db.decl_type(id)?)?;
                 drop(db);
-                let rule = signature.rule(id, usize::from(self.module.arity(id)), &ty)?;
-                cache.insert(id, rule.clone());
+                let rule = std::sync::Arc::new(signature.rule(id, usize::from(self.module.arity(id)), &ty)?);
+                cache.insert(id, std::sync::Arc::clone(&rule));
                 rules.push(rule);
             }
             rules
         };
-        let domains = {
-            let _s = trace::span("omega:domains", None, String::new);
-            self.domains()?
-        };
-        self.solve_goal(goal, &rules, signature, &domains, 0)
+        self.solve_goal(goal, &rules, signature, domains, 0)
     }
 
     /// Push a local assumption onto both `domains` and `self.ctx` while `f` runs.
@@ -3039,7 +3035,7 @@ impl Elab<'_, '_> {
     #[allow(clippy::too_many_arguments)]
     fn solve_bool_shape(
         &mut self, shape: BitShape, bit: &E, yes: bool, bool_ty: &E,
-        rules: &[Rule], signature: Signature, domains: &[E], depth: usize,
+        rules: &[std::sync::Arc<Rule>], signature: Signature, domains: &[E], depth: usize,
     ) -> Result<E> {
         let tru = signature.bool_const(true).ok_or_else(|| err("omega: missing Bool::true"))?;
         let fls = signature.bool_const(false).ok_or_else(|| err("omega: missing Bool::false"))?;
@@ -3148,7 +3144,7 @@ impl Elab<'_, '_> {
         }
     }
 
-    fn solve_goal(&mut self, goal: &E, rules: &[Rule], signature: Signature, domains: &[E], depth: usize) -> Result<E> {
+    fn solve_goal(&mut self, goal: &E, rules: &[std::sync::Arc<Rule>], signature: Signature, domains: &[E], depth: usize) -> Result<E> {
         if depth >= READ_DEPTH {
             let shown = self.stated(goal, domains)?;
             return self.with_facts(&shown, rules, signature, domains)
@@ -3266,7 +3262,7 @@ impl Elab<'_, '_> {
         })
     }
 
-    fn with_facts(&mut self, goal: &E, rules: &[Rule], signature: Signature, domains: &[E]) -> Result<E> {
+    fn with_facts(&mut self, goal: &E, rules: &[std::sync::Arc<Rule>], signature: Signature, domains: &[E]) -> Result<E> {
         let (mut how, mut more, mut read) = (How::default(), How::default(), None);
         let mut found = self.with_assumptions(goal, rules, signature, domains, how, &mut more, &mut read);
         if self.one_try { return found }
@@ -3299,7 +3295,7 @@ impl Elab<'_, '_> {
     /// `more` says what else could help if this fails. The assumptions are only
     /// read if `read` doesn't have them.
     #[allow(clippy::too_many_arguments)]
-    fn with_assumptions(&mut self, goal: &E, rules: &[Rule], signature: Signature, domains: &[E], how: How, more: &mut How, read: &mut Option<Read>) -> Result<E> {
+    fn with_assumptions(&mut self, goal: &E, rules: &[std::sync::Arc<Rule>], signature: Signature, domains: &[E], how: How, more: &mut How, read: &mut Option<Read>) -> Result<E> {
         let compare = self.module.library("std::num::nat", "le_of_leb");
         let [large_power, power_gap] = ["large_power", "power_gap"].map(|n| self.module.library("std::num::facts", &format!("Nat::{n}")));
         let pow = self.module.library("std::num::nat", "pow");

@@ -187,9 +187,42 @@ impl Elab<'_, '_> {
         self.synchronized()?;
         self.resolve()?;
         self.link_universes()?;
+        if name == "linarith" {
+            if let Some(a) = args.iter().find(|a| a.kind.name.is_some()) {
+                return Err(err("expected positional argument").at(a.span));
+            }
+            if let Some(proof) = self.ordered_linarith(goal, args, d)? {
+                return Ok(proof);
+            }
+        }
+        if name == "ring" {
+            if let Some(a) = args.iter().find(|a| a.kind.name.is_some()) {
+                return Err(err("expected positional argument").at(a.span));
+            }
+            if let Some(proof) = self.relation_ring(goal, args, d)? {
+                return Ok(proof);
+            }
+        }
+        if name == "decide" {
+            if let Some(a) = args.iter().find(|a| a.kind.name.is_some()) {
+                return Err(err("expected positional argument").at(a.span));
+            }
+            if !args.is_empty() {
+                return Err(err("decide takes no arguments"));
+            }
+            let target = self.kernel_term(goal)?;
+            let ctx = self.domains()?;
+            let simp = Simp::in_context(self.module, self.a.levels.tactic_params(), &ctx);
+            let found = simp.decide(&target);
+            if found.is_ok() || self.module.known("Decide").is_none() {
+                let proof = found.map_err(|e| err(format!("decide failed: false or unsupported goal ({e:?})")))?;
+                return self.a.proof(self.module, &proof, &mut Default::default(), d);
+            }
+            return self.proof_by_test(goal, d);
+        }
         if name == "omega" && !self.after.is_empty() {
             let found = self.with_after(goal, d, |el, goal| {
-                let proof = el.tactic(name, goal, args, d)?;
+                let proof = el.tactic_with_native(name, goal, args, d, false)?;
                 el.a.proof(el.module, &proof, &mut Default::default(), d)
             });
             match found {
@@ -198,7 +231,11 @@ impl Elab<'_, '_> {
             }
         }
         // What a rule leaves open would stand in the way of the next try.
-        let result = if name == "rw" { self.tried(|el| el.tactic(name, goal, args, d))? } else { self.tactic(name, goal, args, d) };
+        let result = if name == "rw" {
+            self.tried(|el| el.tactic_with_native(name, goal, args, d, false))?
+        } else {
+            self.tactic_with_native(name, goal, args, d, false)
+        };
         let failed = match result {
             Ok(proof) => {
                 let _s = trace::span("tactic:import", None, String::new);
@@ -214,7 +251,7 @@ impl Elab<'_, '_> {
         if facts.is_empty() { return Err(failed) }
         let goal = self.a.shift(goal, facts.len() as u32)?;
         self.assuming(&facts, None, |el| {
-            let proof = el.tactic(name, goal, args, d)?;
+            let proof = el.tactic_with_native(name, goal, args, d, false)?;
             el.a.proof(el.module, &proof, &mut Default::default(), d)
         })
     }
@@ -746,7 +783,17 @@ impl Elab<'_, '_> {
     }
 
     pub(super) fn domains(&mut self) -> Result<Vec<E>> {
-        (0..self.ctx.len()).map(|i| if self.unread == Some(i) { Ok(Nat.expr()) } else { self.kernel_term(self.ctx[i].1) }).collect()
+        let mut memo = heather_k1::hash::HashMap::default();
+        let mut out = Vec::with_capacity(self.ctx.len());
+        for i in 0..self.ctx.len() {
+            if self.unread == Some(i) {
+                out.push(Nat.expr());
+            } else {
+                let x = self.a.zonk(self.ctx[i].1)?;
+                out.push(self.a.kernel_expr(x, &mut memo, 0)?);
+            }
+        }
+        Ok(out)
     }
 
     fn tactic_ctx(&mut self, goal: &E, proofs: &[E]) -> Result<(Vec<E>,u16)> {
@@ -754,18 +801,22 @@ impl Elab<'_, '_> {
         Ok((context(goal, proofs, &domains)?, self.a.levels.tactic_params()))
     }
 
-    fn tactic(&mut self, name: &str, expected: Local, args: &[Node<Arg>], d: usize) -> Result<E> {
+    pub(super) fn tactic(&mut self, name: &str, expected: Local, args: &[Node<Arg>], d: usize) -> Result<E> {
+        self.tactic_with_native(name, expected, args, d, true)
+    }
+
+    fn tactic_with_native(&mut self, name: &str, expected: Local, args: &[Node<Arg>], d: usize, try_native: bool) -> Result<E> {
         if let Some(a) = args.iter().find(|a|a.kind.name.is_some()) {
             return Err(err("expected positional argument").at(a.span))
         }
         if name == "abel" && !args.is_empty() {
             return Err(err("abel takes no arguments").at(args[0].span));
         }
-        if name == "linarith" && let Some(proof) = self.ordered_linarith(expected, args, d)? {
-            return Ok(proof);
+        if try_native && name == "linarith" && let Some(proof) = self.ordered_linarith(expected, args, d)? {
+            return self.kernel_term(proof);
         }
-        if name == "ring" && let Some(proof) = self.relation_ring(expected, args, d)? {
-            return Ok(proof);
+        if try_native && name == "ring" && let Some(proof) = self.relation_ring(expected, args, d)? {
+            return self.kernel_term(proof);
         }
         if matches!(name, "abel" | "omega" | "linarith" | "ring" | "le_unique" | "cutsat")
             && let Some(proof) = self.carrier_proof(name, expected, args, d)? {
@@ -1037,7 +1088,10 @@ impl Elab<'_, '_> {
     fn solve_omega(&mut self, goal: &E) -> Result<E> {
         // Numbers alone first. Then with what is known about other terms,
         // and with the parts of a hypothesis.
-        let domains = self.domains()?;
+        let domains = {
+            let _s = trace::span("omega:domains", None, String::new);
+            self.domains()?
+        };
         let more = self.module.has_facts() || self.takes_apart(&domains);
         let bool_claim = !more && self.has_bool_claim(&domains, goal);
         let first = {
@@ -1047,13 +1101,13 @@ impl Elab<'_, '_> {
         match first {
             Err(_) if more || bool_claim => {
                 let _s = trace::span("omega:facts", None, String::new);
-                self.omega_facts(goal)
+                self.omega_facts(goal, &domains)
             }
             // The numbers in the goal can still be too large to count up to, or
             // the counterexample can have a product that isn't one.
             Err(first) if self.module.operations().is_some() => {
                 let _s = trace::span("omega:facts", None, String::new);
-                self.omega_facts(goal).map_err(|e| {
+                self.omega_facts(goal, &domains).map_err(|e| {
                     if first.resource || e.message.contains("can't work out") { e } else { first }
                 })
             }

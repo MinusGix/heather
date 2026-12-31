@@ -55,9 +55,16 @@ macro_rules! nodes {
             pub fn kernel_expr(&mut self, x: ExprId, memo: &mut HashMap<ExprId, heather_k1::Expr>, depth: usize) -> Result<heather_k1::Expr> {
                 self.tick(depth)?;
                 if let Some(t) = memo.get(&x) { return Ok(t.clone()) }
+                let alone = self.stands_alone(x);
+                if alone && let Some(t) = self.sent.get(x) {
+                    memo.insert(x, t.clone());
+                    return Ok(t);
+                }
                 let node = self.get(x);
                 for y in node.children() { self.kernel_expr(y, memo, depth + 1)?; }
                 let t = self.kernel_node(node, |y, _| memo[&y].clone())?;
+                let t = self.questions.only(t);
+                if alone { self.sent.insert(x, t.clone()); }
                 memo.insert(x, t.clone());
                 Ok(t)
             }

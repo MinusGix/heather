@@ -14,7 +14,7 @@ pub(super) struct State {
     /// Lazily exported `k1::Entry` views keyed by slot ID.
     pub entries: std::cell::RefCell<HashMap<u32, Arc<k::Entry>>>,
     /// Parsed `@[omega]` rules keyed by slot ID.
-    pub omega_rules: std::cell::RefCell<HashMap<u32, tactics::facts::Rule>>,
+    pub omega_rules: std::cell::RefCell<HashMap<u32, Arc<tactics::facts::Rule>>>,
     /// Installed built-in `Nat` arithmetic prelude (`#nat/0`).
     pub omega: Option<NatPrelude>,
     pub decreases: Option<decreases::Support>,
