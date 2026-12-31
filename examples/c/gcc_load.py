@@ -103,10 +103,12 @@ def select(receipt, expanded, functions, name, target):
         raise Unsupported(f"no unique simple definition at GCC's line {item['gcc']['line']} for {name}")
     start, brace = span
     body = expanded[start:extent(expanded, brace)]
-    if (body.startswith((b"static ", b"static\t")) != item["gcc"]["prototype"].startswith("static ")):
+    prefix = re.match(rb"(?:(?:inline\s+)?static\s+(?:inline\s+)?)", body)
+    if bool(prefix) != item["gcc"]["prototype"].startswith("static "):
         raise Unsupported(f"the selected storage class differs from GCC's for {name}")
     records = declarations(expanded, start, body)
-    return {"function": name, "gcc": item["gcc"], "definition": [start, start + len(body)],
+    storage = {"storage": "static", "inline": b"inline" in prefix[0]} if prefix else {}
+    return {**storage, "function": name, "gcc": item["gcc"], "definition": [start, start + len(body)],
             "definition_sha256": sha256(body),
             "type_source": {"model": "lp64" if target == "linux" else "llp64", "declarations": records}}, body
 
@@ -124,7 +126,8 @@ def fragment(detail, body, mode):
     env = f"Header::{name}.types()"
     if mode == "function":
         ty = "Function"
-        read = source_read(name, detail["imports"], header=env)
+        local = detail.get("inline", False) if detail.get("storage") == "static" else None
+        read = source_read(name, detail["imports"], header=env, local=local)
     else:
         ty, reader = (("Store::Procedure", "read_procedure") if mode == "procedure"
                       else ("Store::WordCopy::Plan", "WordCopy::read"))

@@ -17,6 +17,34 @@ namespace C::Source {
 
     theorem effect: read(b"f", b"size_t f(size_t n) { size_t i=0; return i++; }") = None { Refl() }
 
+    theorem split_operator: read(b"f", b"unsigned f(unsigned n) { if (n > = 4) return 1; return 2; }") = None {
+        Refl()
+    }
+
+    theorem no_field_on_number: read(b"f", b"unsigned f(unsigned x) { return x->value; }") = None { Refl() }
+
+    fn local_text → Text { b"static inline unsigned f(unsigned x) { return x; }" }
+
+    theorem local_function: read_internal(standard, [], true, b"f", local_text).is_some() = true { Refl() }
+
+    theorem storage: read(b"f", local_text) = None { Refl() }
+
+    theorem mismatched_inline: read_internal(standard, [], false, b"f", local_text) = None { Refl() }
+
+    theorem reversed_specifiers:
+        read_internal(standard, [], true, b"f", b"inline static unsigned f(unsigned n) { return n; }").is_some() = true
+    {
+        Refl()
+    }
+
+    theorem external_inline:
+        read_internal(standard, [], true, b"f", b"extern inline unsigned f(unsigned n) { return n; }") = None
+    {
+        Refl()
+    }
+
+    theorem one_arm_open: read(b"f", b"unsigned f(unsigned n) { if (n <= 4) return n; }") = None { Refl() }
+
     theorem promotion: read(b"f", b"uint32_t f(uint16_t n) { return n * n; }") = None { Refl() }
 
     theorem other_builtin: read(b"f", b"unsigned f(unsigned n) { return __builtin_clzll(n); }") = None { Refl() }

@@ -374,11 +374,11 @@ class Body:
             how = "both" if op == "&&" else "either"
             return Call("Test::" + how, (self.test(left), self.test(right)))
         a, b = self.expr(left), self.expr(right)
-        if op not in ("<", "==", "!=") or a.width != b.width:
+        tests = {"<": "less", ">=": "less", ">": "greater", "<=": "greater", "==": "equal", "!=": "equal"}
+        if op not in tests or a.width != b.width:
             refuse(node, f"unsupported comparison or conversions for {op}")
-        how = "less" if op == "<" else "equal"
-        term = Call("Test::" + how, (a.width, a.term, b.term))
-        return Call("Test::neg", (term,)) if op == "!=" else term
+        term = Call("Test::" + tests[op], (a.width, a.term, b.term))
+        return Call("Test::neg", (term,)) if op in ("!=", "<=", ">=") else term
 
     def rhs(self, node):
         """Keep calls as separate steps. No hidden calls in the argument expressions."""
@@ -552,6 +552,8 @@ class Body:
                             "storage": fn.get("storageClass"),
                             "visibility": span(items[-1]) if visibility else None,
                             "dllexport": span(items[-1]) if export else None})
+            if fn.get("inline"):
+                receipt["inline"] = True
         return body, stmt
 
     def procedure(self, name, receipt):
@@ -682,19 +684,22 @@ def source_text(name, data):
     return f"    fn Expanded::{name} → Source::Text {{\n        {lines}\n    }}"
 
 
-def source_read(name, imports=(), types=(), *, header=None):
+def source_read(name, imports=(), types=(), *, header=None, local=None):
     """Derive each imported prototype from the definition checked for that symbol."""
     args = f'b"{name}", Expanded::{name}'
-    if imports or types or header:
+    if imports or types or header or local is not None:
         env = header or environment(types)
         ports = ", ".join(f'Imported::{key}.prototype(b"{key}")' for key in imports)
+        if local is not None:
+            hint = "true" if local else "false"
+            return f"Source::read_internal({env}, [{ports}], {hint}, {args})"
         return f"Source::read_in({env}, [{ports}], {args})"
     return f"Source::read({args})"
 
 
-def source_match(name, imports=(), types=(), alias=None, *, header=None):
+def source_match(name, imports=(), types=(), alias=None, *, header=None, local=None):
     ident = alias or name
-    read = source_read(name, imports, types, header=header)
+    read = source_read(name, imports, types, header=header, local=local)
     return f"    theorem Parsed::{ident}: {read} = Some(Imported::{ident}) {{ Refl() }}"
 
 
@@ -721,7 +726,8 @@ def program_proofs(bodies, receipt, expanded, widths, headers=None):
         if headers:
             proofs.append(headers.header(detail, data))
         proofs.append(source_text(key, data))
-        proofs.append(source_match(key, detail["imports"], header=types_for(detail)))
+        local = detail.get("inline", False) if detail["storage"] == "static" else None
+        proofs.append(source_match(key, detail["imports"], header=types_for(detail), local=local))
     return proofs
 
 

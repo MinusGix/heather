@@ -19,7 +19,7 @@ namespace C::Source {
     fn pair(c, d: u8) → Bool {
         (c == b'+' && (d == b'+' || d == b'='))
                     || (c == b'-' && d == b'>')
-                || ((c == b'!' || c == b'=') && d == b'=')
+                || ((c == b'!' || c == b'=' || c == b'>' || c == b'<') && d == b'=')
             || ((c == b'&' || c == b'|' || c == b'>' || c == b'<') && c == d)
     }
 
@@ -79,6 +79,12 @@ namespace C::Source {
 
     theorem adjacent: tokens.whole(b" xs[i++]!=c && i< n") =
         Ok([b"xs", b"[", b"i", b"++", b"]", b"!=", b"c", b"&&", b"i", b"<", b"n"])
+    {
+        Refl()
+    }
+
+    theorem pairs: tokens.whole(b"p->x<=y && y>=z || x> =y") =
+        Ok([b"p", b"->", b"x", b"<=", b"y", b"&&", b"y", b">=", b"z", b"||", b"x", b">", b"=", b"y"])
     {
         Refl()
     }

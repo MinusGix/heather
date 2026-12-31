@@ -122,6 +122,7 @@ namespace C::Source {
                 Some(Store::Action::seq(x, y))
             },
             block(_) with (body) => body,
+            when(_, _) => λ _ => None,
             choose(x, _, _) with (yes, no) => λ scope => {
                 let t <- x.resolve(d, scope).bind(Part::condition);
                 let a <- yes(scope);

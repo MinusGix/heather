@@ -92,6 +92,35 @@ prevented the import, follow the printed call path. For an unresolved
 external function, the excerpt shows the reference that required it.
 Nothing was checked if selection failed before Heather ran.
 
+The Clang route can follow a local helper into a header. For example,
+the following translation unit contains a macro, a `static inline`
+definition and an early return. Look at `Parsed::clip` and
+`Parsed::job` in the generated `loaded.hthr` and at `dependencies`
+in the receipt.
+
+```sh
+demo=$(mktemp -d)
+cat >"$demo/clip.h" <<'EOF'
+#define LIMIT 3
+static inline unsigned clip(unsigned x) {
+    if (x > LIMIT) return LIMIT;
+    return x;
+}
+EOF
+cat >"$demo/job.c" <<'EOF'
+#include "clip.h"
+unsigned job(unsigned x) { unsigned y = clip(x); return y; }
+EOF
+python3 examples/c/read.py "$demo/job.c" job --load "$demo/proof"
+```
+
+`Source::read_internal` checks the storage class and whether the
+definition explicitly says `inline`. The helper belongs to this
+translation unit. Its successful import makes no promise about a
+callable external symbol, or whether a compiler inlined the call.
+The GCC catalogue route can also select a local definition in its
+main source file. It does not search included headers for helpers.
+
 For an existing build, add `--database build/compile_commands.json`. If the
 source was compiled more than once, pass `--entry N` for the chosen zero-based
 index in that file. Use a trusted database. [The selector](compile_commands.py)
@@ -1364,7 +1393,8 @@ a result. A source hash detects drift. It cannot establish semantic equivalence.
 
 - The fragment covers unsigned integer variables, read-only subscripts, explicit
   width conversions, a few pure arithmetic operations, comparisons, short-circuit
-  tests, assignments to locals, `if`, `while`, simple `for` loops and returns.
+  tests, assignments to locals, `if` with or without `else`, `while`, simple
+  `for` loops and returns. The six comparisons include `<=`, `>` and `>=`.
   A conditional return evaluates only the chosen arm. A promoted byte or short
   fits in nonnegative `int`. So does the result of the one supported
   builtin, `__builtin_popcountll`. A signed left shift must have a
@@ -1378,7 +1408,8 @@ a result. A source hash detects drift. It cannot establish semantic equivalence.
   order. Where both would fault, which fault appears first has no C guarantee.
 - [Linked calls](calls.hthr) use a typed list of implementations. A step
   past a call needs a proof of a callee result. The reader follows direct,
-  acyclic calls in a local assignment or initializer within the same file.
+  acyclic calls in a local assignment or initializer within the same
+  translation unit.
   This read-only mode refuses unmodeled calls, mutable memory, volatile and atomic
   accesses, pointer expressions beyond these subscripts, unsupported attributes,
   array declarators on parameters, bit-fields and many other constructs.

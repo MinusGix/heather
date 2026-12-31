@@ -46,6 +46,7 @@ namespace C::Source {
     inductive Raw {
         number(w: ℕ, signed: Bool, n: ℕ),
         variable(id: Text),
+        member(id: Text, fields: List<Text>),
         load(id: Text, index: Raw),
         cast(w: ℕ, x: Raw),
         popcountll(x: Raw),
@@ -84,11 +85,14 @@ namespace C::Source {
 
     fn reference(env: Types, p: Parser<Text, Raw>) → Parser<Text, Raw> {
         let id <- name(env);
-        let index <- symbol(b"[").then(p).before(symbol(b"]")).optional();
-        Parser::pure(match index {
-            None => Raw::variable(id),
-            Some(i) => Raw::load(id, i),
-        })
+        let item := symbol(b"[").then(p).before(symbol(b"]")).map(Raw::load(id));
+        let field := symbol(b"->").then(name([]));
+        let path: Parser<Text, Raw> := {
+            let first <- field;
+            let rest <- field.many();
+            Parser::pure(Raw::member(id, [first, ..rest]))
+        };
+        item.or(path).or(Parser::pure(Raw::variable(id)))
     }
 
     fn unary(env: Types, p: Parser<Text, Raw>) → Parser<Text, Raw> {
@@ -125,7 +129,7 @@ namespace C::Source {
             let mul := chain(unary(env, p), [b"*", b"/"]);
             let add := chain(mul, [b"+", b"-"]);
             let shift := chain(add, [b">>", b"<<"]);
-            let rel := chain(shift, [b"<"]);
+            let rel := chain(shift, [b"<", b">", b"<=", b">="]);
             let eq := chain(rel, [b"==", b"!="]);
             let xor := chain(eq, [b"^"]);
             let bor := chain(xor, [b"|"]);

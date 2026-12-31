@@ -460,8 +460,8 @@ def import_obstacles(tmp):
     from obstacles import excerpt
 
     include = tmp / "clip limit.h"
-    include.write_text("#define LIMIT 3\nstatic inline unsigned clip(unsigned x) {\n"
-                       "    return x > LIMIT ? LIMIT : x;\n}\n")
+    header = "#define LIMIT 3\nstatic inline unsigned clip(unsigned x) {\n    return x > LIMIT ? LIMIT : x;\n}\n"
+    include.write_text(header.replace("x > LIMIT ? LIMIT : x", "x % LIMIT"))
     unit = tmp / "blocked.c"
     unit.write_text('#include "clip limit.h"\n'
                     'unsigned step(unsigned w) { unsigned t=clip(w); return t; }\n'
@@ -479,13 +479,24 @@ def import_obstacles(tmp):
 
     nested = message("job")
     require("call path job -> step -> clip" in nested and "clip limit.h', line 3)" in nested and
-            "return x > 3 ? 3 : x;" in nested and "byte column 12" in nested and
+            "return x % 3;" in nested and "byte column 12" in nested and
             "procedure:" in nested and "driver:" in nested, nested)
     missing = message("blocked")
     require("call path blocked -> absent" in missing and "found 0" in missing and
             "blocked.c', line 5)" in missing, missing)
     cycle = message("cycle")
     require("call path cycle -> cycle" in cycle and "recursive call to cycle" in cycle, cycle)
+
+    include.write_text(header)
+    tree, expanded = translation_unit(unit)
+    import read
+    graph, detail = read.load(tree, "linux", "job", expanded, "function")
+    helper = detail["dependencies"]["clip"]
+    require(helper["storage"] == "static" and helper["inline"] and "Source::read_internal(" in graph,
+            "lost the header's internal definition")
+    source = tmp / "header.hthr"
+    source.write_text(graph)
+    check(source, wire=tmp / "header.k1", seconds=600)
 
     unit.write_text("int signed_result(void) { return 1; }\n")
     same = message("signed_result")
@@ -566,10 +577,19 @@ unsigned bits(unsigned n) { return ((unsigned int)-1 << n) | 2; }
 unsigned sign_bit(unsigned n) { return 1 << n; }
 unsigned promoted(uint8_t x, unsigned n) { return x << n; }
 unsigned priority(unsigned x) { return x | x ^ x; }
+unsigned remaining(unsigned deadline, unsigned now) {
+    if (now >= deadline) return 0;
+    return deadline - now;
+}
+unsigned boundary(unsigned x, unsigned n) {
+    if (x > n) return 2;
+    return n <= x ? (unsigned)1 : 0;
+}
+unsigned fault_order(unsigned x, const unsigned *p) { return 1 / x > p[0] ? (unsigned)1 : 0; }
 """)
     tree, expanded = translation_unit(test)
     proofs = []
-    for name in ("fields", "bits", "sign_bit", "promoted", "priority"):
+    for name in ("fields", "bits", "sign_bit", "promoted", "priority", "remaining", "boundary", "fault_order"):
         detail = {}
         graphs.append(Reader(tree, "linux").function(name, detail))
         proofs.append(source_proof(name, expanded[slice(*detail["definition"])]))
@@ -608,6 +628,9 @@ unsigned forward(const unsigned *p) {
         ("sign_bit", "(31, ())", "Err(Fault::signed_shift(32, 1, 31))", 1),
         ("promoted", "(255, 24, ())", "Err(Fault::signed_shift(32, 255, 24))", 1),
         ("priority", "(83, ())", "Ok(83)", 1),
+        ("remaining", "(4294967295, 0, ())", "Ok(4294967295)", 2),
+        ("boundary", "(4294967295, 0, ())", "Ok(2)", 2),
+        ("fault_order", "(0, [], ())", "Err(Fault::division_by_zero)", 1),
         ("trim", "(511, ())", "Ok(255)", 1),
         ("either", "(0, ())", "Ok(4)", 2),
         ("shadow", "(9, ())", "Ok(9)", 4),
@@ -622,6 +645,18 @@ unsigned forward(const unsigned *p) {
         text += (f"    theorem {name}: Imported::{name}.Ends({args}, {result}) {{\n"
                  f"        Imported::{name}.by_execution({args}, {steps})\n    }}\n")
     text += """
+    theorem reached: Imported::remaining.Ends((9, 9, ()), Ok(0)) {
+        Imported::remaining.by_execution((9, 9, ()), 2)
+    }
+
+    theorem tied: Imported::boundary.Ends((7, 7, ()), Ok(1)) {
+        Imported::boundary.by_execution((7, 7, ()), 3)
+    }
+
+    theorem smaller: Imported::boundary.Ends((7, 8, ()), Ok(0)) {
+        Imported::boundary.by_execution((7, 8, ()), 3)
+    }
+
     theorem bad_count: Imported::bits.Ends((32, ()), Err(Fault::bad_shift(32, 32))) {
         Imported::bits.by_execution((32, ()), 1)
     }
@@ -805,6 +840,14 @@ def gcc_contracts(tmp, zlib):
         data = prove(folder, path, "find_byte", "find_byte", *database_here(folder, cc, path))
         require(data["gcc"]["line"] == 4 and data["selection"]["main_definitions"] == 1, data)
         require("parse" not in data and "clang_version" not in data, data)
+        local = folder / "local.c"
+        local.write_text("static inline unsigned clip(unsigned x) { if (x >= 3) return 3; return x; }\n")
+        dest = folder / "local"
+        subprocess.run([sys.executable, HERE / "read.py", local, "clip", *database_here(folder, cc, local),
+                        "--load", dest], check=True)
+        meta = json.loads((dest / "receipt.json").read_bytes())
+        require(meta["storage"] == "static" and meta["inline"] and meta["checked"]["arena"]["entries"] > 0,
+                "the GCC reader lost the local definition")
         if zlib:
             path = (zlib / "compress.c").resolve()
             data = prove(folder, path, "compressBound", "compressBound", *database_here(folder, cc, path))

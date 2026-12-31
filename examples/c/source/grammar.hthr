@@ -17,6 +17,7 @@ namespace C::Source {
         ret(x: Raw),
         seq(a, b: Command),
         block(body: Command),
+        when(test: Raw, yes: Command),
         choose(test: Raw, yes, no: Command),
         loop(test: Raw, body: Command),
     }
@@ -80,8 +81,11 @@ namespace C::Source {
     fn branch(env: Types, body: Parser<Text, Command>) → Parser<Text, Command> {
         let x <- symbol(b"if").then(grouped(expression(env)));
         let yes <- body;
-        let no <- symbol(b"else").then(body);
-        Parser::pure(Command::choose(x, yes, no))
+        let other <- symbol(b"else").then(body).optional();
+        Parser::pure(match other {
+            None => Command::when(x, yes),
+            Some(no) => Command::choose(x, yes, no),
+        })
     }
 
     fn while_loop(env: Types, body: Parser<Text, Command>) → Parser<Text, Command> {

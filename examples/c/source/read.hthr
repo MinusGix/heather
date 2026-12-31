@@ -4,7 +4,7 @@
 export import self::invoke;
 
 namespace C::Source {
-    fn Command::elaborate(c: Command, d: Definition) → List<Text> → Option<Statement(d.signature())> {
+    fn Command::update_local(c: Command, d: Definition) → List<Text> → Option<Statement(d.signature())> {
         match c {
             declare(w, id, x) => λ scope => {
                 let i <- locate(d.body.slots(), id);
@@ -14,16 +14,33 @@ namespace C::Source {
                 let i <- d.names().local(scope, id);
                 x.store(d, scope, i)
             },
-            store(_, _, _) => λ _ => None,
             increment(id) => λ scope => {
                 let i <- d.names().local(scope, id);
                 let v := Expr::local(i.kind, i.slot, s := d.signature().scope());
                 let next := Expr::binary(i.kind, Op::add, v, Expr::literal(i.kind, 1));
                 Some(Statement::set(i.kind, i.slot, next))
             },
+            _ => λ _ => None,
+        }
+    }
+
+    // A binding supplies the readable expressions and the effect of an
+    // update in its scope. The same statement rules handle ordinary
+    // parameters and fields read through an immutable record.
+    fn Command::translate(
+        c: Command,
+        s: Signature,
+        refs: List<Text> → References(s.scope()),
+        update: Command → List<Text> → Option<Statement(s)>,
+    ) → List<Text> → Option<Statement(s)> {
+        match c {
+            declare(w, id, x) => update(Command::declare(w, id, x)),
+            assign(id, x) => update(Command::assign(id, x)),
+            store(_, _, _) => λ _ => None,
+            increment(id) => update(Command::increment(id)),
             ret(x) => λ scope => {
-                let v <- x.resolve(d.names(), scope).bind(Part::word);
-                Some(Statement::ret(v.at_width(d.result)))
+                let v <- x.under(refs(scope)).bind(Part::word);
+                Some(Statement::ret(v.at_width(s.result)))
             },
             seq(a, _) with (first, second) => λ scope => {
                 let x <- first(scope);
@@ -31,14 +48,19 @@ namespace C::Source {
                 Some(Statement::seq(x, y))
             },
             block(_) with (body) => body,
+            when(x, _) with (yes) => λ scope => {
+                let test <- x.under(refs(scope)).bind(Part::condition);
+                let a <- yes(scope);
+                Some(Statement::when(test, a))
+            },
             choose(x, _, _) with (yes, no) => λ scope => {
-                let test <- x.resolve(d.names(), scope).bind(Part::condition);
+                let test <- x.under(refs(scope)).bind(Part::condition);
                 let a <- yes(scope);
                 let b <- no(scope);
                 Some(Statement::choose(test, a, b))
             },
             loop(x, _) with (body) => λ scope => {
-                let test <- x.resolve(d.names(), scope).bind(Part::condition);
+                let test <- x.under(refs(scope)).bind(Part::condition);
                 let b <- body(scope);
                 Some(Statement::loop(test, b))
             },
@@ -62,7 +84,7 @@ namespace C::Source {
         let locals := d.body.slots().map(λ p => p.fst);
         let callees := d.imports.map(λ f => f.name);
         if distinct(args ++ locals ++ callees) && distinct([d.id, ..callees]) {
-            d.body.elaborate(d, [])
+            d.body.translate(d.signature(), Names::references(d.names()), λ c => c.update_local(d), [])
         } else {
             None
         }
@@ -86,6 +108,21 @@ namespace C::Source {
 
     fn read_in(env: Types, imports: List<Prototype>, id, input: Text) → Option<Function> {
         analyze_in(env, imports, id, input).map(Body::graph)
+    }
+
+    // Keep a local function distinguishable from an ordinary external
+    // definition, including when the two compute identical graphs. A
+    // caller can use this definition inside its translation unit.
+    fn internal(env: Types, imports: List<Prototype>, inlined: Bool) → Parser<Text, Definition> {
+        let local := symbol(b"static");
+        let hint := symbol(b"inline");
+        let start := if inlined { local.then(hint).or(hint.then(local)) } else { local };
+        start.then(function(env, imports))
+    }
+
+    fn read_internal(env: Types, imports: List<Prototype>, inlined: Bool, id, input: Text) → Option<Function> {
+        let d <- whole_text(internal(env, imports, inlined), input);
+        if d.id == id { d.elaborate().map(Body::graph) } else { None }
     }
 
     fn read(id, input: Text) → Option<Function> { read_in(standard, [], id, input) }

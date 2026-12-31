@@ -76,6 +76,7 @@ namespace C {
 
     inductive Test(s: Scope) {
         less(w: ℕ, a, b: Expr(s, w)),
+        greater(w: ℕ, a, b: Expr(s, w)),
         equal(w: ℕ, a, b: Expr(s, w)),
         neg(t: Test(s)),
         both(left, right: Test(s)),
@@ -216,6 +217,13 @@ namespace C {
                 let x <- a.evaluate(args, env);
                 let y <- b.evaluate(args, env);
                 Ok(x.unsigned_lt_bit(y))
+            },
+            greater(_, a, b) => {
+                // Keep the reader's evaluation order even when either
+                // operand can fault. Only the final comparison is reversed.
+                let x <- a.evaluate(args, env);
+                let y <- b.evaluate(args, env);
+                Ok(y.unsigned_lt_bit(x))
             },
             equal(_, a, b) => {
                 let x <- a.evaluate(args, env);

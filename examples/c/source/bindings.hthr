@@ -13,6 +13,7 @@ namespace C::Source {
             ret(_) => [],
             seq(_, _) with (a, b) => a ++ b,
             block(_) with (sub) => sub,
+            when(_, _) with (yes) => yes,
             choose(_, _, _) with (yes, no) => yes ++ no,
             loop(_, _) with (sub) => sub,
         }
@@ -27,6 +28,7 @@ namespace C::Source {
             ret(_) => [],
             seq(_, _) with (a, b) => a ++ b,
             block(_) => [],
+            when(_, _) => [],
             choose(_, _, _) => [],
             loop(_, _) => [],
         }
