@@ -46,7 +46,7 @@ including those in other allocations. Equality refers to the contents
 of memory and the final cursor, with ordinary nonvolatile memory,
 a conforming library and no concurrent observer of intermediate stores.
 
-[The bulk operation](../../examples/c/move/bulk.hthr) reads the incoming
+[The bulk operation](../../examples/c/store/bulk.hthr) reads the incoming
 state as if through a temporary. This also preserves a complete set of
 [pointer fragments](../../examples/c/move/pointers.hthr) and commutes
 with projection to bytes, independently of how a pointer is encoded.

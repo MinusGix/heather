@@ -1,0 +1,52 @@
+// Concrete library calls. Even when pointers alias, the second byte
+// comes from the state before the first was installed. Uninitialized
+// representation bytes may move without being read as characters.
+import self::returning;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Store::MoveTests {
+    fn scope → Scope { Scope::mk([Param::array(8), Param::array(8)], []) }
+
+    fn copy(n: u64) → Stmt(scope, 8) {
+        Stmt::seq(Stmt::memmove(HList::In::of_get(0), HList::In::of_get(1), Expr::literal(64, n)),
+            Stmt::ret(Effect::pure(8, Expr::literal(8, 1))))
+    }
+
+    fn args(d, s: Pointer) → Arguments(scope) {
+        (Reference::mk(d, Refl()), Reference::mk(s, Refl()), ())
+    }
+
+    fn space → Space { λ _ => Some(Block::mk(4, true)) }
+
+    fn mem → Cells { λ p => b"AB".get(p.snd) }
+
+    fn here(i: ℕ) → Pointer { Some((0, i)) }
+
+    theorem slide: ∃ out: Cells, copy(3).Ends(space, args(here(1), here(0)), mem, Ok((1, out)))
+        ∧ out((0, 0)) = Some(65)
+        ∧ out((0, 1)) = Some(65)
+        ∧ out((0, 2)) = Some(66)
+        ∧ out((0, 3)) = None
+    {
+        let out := Bulk::snapshot(mem, (0, 1), (0, 0), 3);
+        ⟨out, copy(3).by_execution(space, args(here(1), here(0)), mem, 3, _), Refl(), Refl(), Refl(), Refl()⟩
+    }
+
+    theorem outside: copy(3).Ends(space, args(here(0), here(2)), mem, Err(Fault::outside(1, 2))) {
+        copy(3).by_execution(space, args(here(0), here(2)), mem, 2, _)
+    }
+
+    theorem past:
+        ∃ out: Cells, copy(0).Ends(space, args(here(4), here(4)), mem, Ok((1, out))) ∧ (a: Address) → out(a) = mem(a)
+    {
+        let out := Bulk::snapshot(mem, (0, 4), (0, 4), 0);
+        ⟨out, copy(0).by_execution(space, args(here(4), here(4)), mem, 3, _),
+            λ a => Bulk::untouched(mem, (0, 4), (0, 4), 0, a, λ i low => false_elim(nat_succ_not_le_zero(i, low)))⟩
+    }
+
+    theorem null: copy(0).Ends(space, args(None, None), mem, Err(Fault::null_pointer(0))) {
+        copy(0).by_execution(space, args(None, None), mem, 2, _)
+    }
+}

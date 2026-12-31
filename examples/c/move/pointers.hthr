@@ -1,6 +1,6 @@
 // Copy the representation, including the allocation identities on
 // pointer fragments. Recover a value only if all eight fragments agree.
-export import self::bulk;
+export import examples::c::store::bulk;
 export import examples::c::pointer::bytes;
 
 namespace C::Store::Pointers {

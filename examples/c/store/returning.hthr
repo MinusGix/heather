@@ -1,6 +1,6 @@
 // A function may return from inside a loop with a changed memory.
 // The continuation is discarded at the first return or fault.
-export import self::effect;
+export import self::memmove;
 import std::core::result;
 import std::tactic::ground;
 
@@ -8,6 +8,7 @@ namespace C::Store {
     inductive Stmt(s: Scope, w: ℕ) {
         skip,
         eval(k: ℕ, x: Effect(s, k)),
+        memmove(dst, src: HList::In(s.params, Param::array(8)), n: Expr(s, 64)),
         seq(a, b: Stmt(s, w)),
         choose(t: Guard(s), yes, no: Stmt(s, w)),
         loop(t: Guard(s), body: Stmt(s, w)),
@@ -39,6 +40,8 @@ namespace C::Store {
                     [a, ..tail] => match a {
                         skip => Point::active(tail, f),
                         eval(_, x) => continue_with(x.eval(space, args, f), λ r => Point::active(tail, r.snd)),
+                        memmove(dst, src, n) =>
+                            continue_with(Bulk::eval(dst, src, n, space, args, f), Point::active(tail)),
                         seq(x, y) => Point::active([x, y, ..tail], f),
                         choose(t, x, y) => continue_with(t.eval(space, args, f),
                             λ r => Point::active([if r.fst { x } else { y }, ..tail], r.snd)),

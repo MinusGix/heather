@@ -1,0 +1,108 @@
+// A call that discards memmove's result. Check the two ranges before
+// copying the object representation. Zero permits a formed one-past
+// pointer, with the same conservative permissions as Bulk::Move.
+export import self::bulk;
+export import self::effect;
+import std::core::option;
+import std::core::result;
+import std::tactic::ground;
+
+namespace C::Store::Bulk {
+    fn range(space: Space, p: Pointer, arg, n: ℕ, write: Bool) → Result<Address, Fault> {
+        match p {
+            None => Err(Fault::null_pointer(arg)),
+            Some(base) => match space(base.fst) {
+                None => Err(Fault::expired(arg)),
+                Some(block) => if base.snd + n <= block.size.to_nat() {
+                    if write && ! block.writable { Err(Fault::read_only(arg, 0)) } else { Ok(base) }
+                } else {
+                    Err(Fault::outside(arg, n - 1))
+                },
+            },
+        }
+    }
+
+    fn memmove(space: Space, mem: Cells, dst, src: Pointer, d, s, n: ℕ) → Result<Cells, Fault> {
+        let to <- range(space, dst, d, n, true);
+        let from <- range(space, src, s, n, false);
+        Ok(snapshot(mem, to, from, n))
+    }
+
+    theorem valid(space: Space, p: Pointer, arg, n: ℕ, write: Bool, a: Address):
+        range(space, p, arg, n, write) = Ok(a) ↔ p = Some(a) ∧ Region(space, a, n, write)
+    {
+        ⟨
+            λ ok => match p {
+                None => by ground(range, ok),
+                Some(base) => match alive: space(base.fst) {
+                    None => by ground(range, ok, alive),
+                    Some(block) => {
+                        have same: base = a := by ground(range, ok, alive);
+                        have fits: base.snd + n <= block.size.to_nat() := by ground(range, ok, alive);
+                        have can: (write && ! block.writable) = false := by ground(range, ok, alive);
+                        rw(-same);
+                        ⟨Refl(), Region::mk(block, alive, fits, can)⟩
+                    },
+                },
+            },
+            λ h => by ground(range, h.left, h.right.live, h.right.fits, h.right.permitted),
+        ⟩
+    }
+
+    theorem runs(
+        { space: Space }, { dst, src: Address }, { n: ℕ },
+        h: Move(space, dst, src, n),
+        mem: Cells, d, s: ℕ,
+    ): memmove(space, mem, Some(dst), Some(src), d, s, n) = Ok(snapshot(mem, dst, src, n)) {
+        have to := valid(space, Some(dst), d, n, true, dst).mpr(⟨Refl(), h.target⟩);
+        have from := valid(space, Some(src), s, n, false, src).mpr(⟨Refl(), h.source⟩);
+        by ground(memmove, to, from)
+    }
+
+    theorem exact(
+        space: Space, mem: Cells, dst, src: Pointer, d, s, n: ℕ, out: Cells,
+    ): memmove(space, mem, dst, src, d, s, n) = Ok(out)
+        ↔ ∃ to: Address, ∃ from: Address, dst = Some(to)
+            ∧ src = Some(from)
+            ∧ Move(space, to, from, n)
+            ∧ out = snapshot(mem, to, from, n)
+    {
+        ⟨
+            λ ran => {
+                rw(memmove) in ran;
+                match a: range(space, dst, d, n, true) {
+                    Err(e) => by ground(a, ran),
+                    Ok(to) => match b: range(space, src, s, n, false) {
+                        Err(e) => by ground(a, b, ran),
+                        Ok(from) => {
+                            have target := valid(space, dst, d, n, true, to).mp(a);
+                            have source := valid(space, src, s, n, false, from).mp(b);
+                            ⟨to, from, target.left, source.left, Move::mk(source.right, target.right),
+                                by ground(a, b, ran)⟩
+                        },
+                    },
+                }
+            },
+            λ h => {
+                have ⟨to, from, first, second, ok, equal⟩ := h;
+                rw(first, second, equal);
+                runs(ok, mem, d, s)
+            },
+        ⟩
+    }
+
+    fn eval(
+        { scope: Scope },
+        dst, src: HList::In(scope.params, Param::array(8)),
+        n: Expr(scope, 64),
+        space: Space,
+        args: Arguments(scope),
+        f: Frame(scope),
+    ) → Result<Frame(scope), Fault> {
+        let to: Reference(8) := HList::get(F := Passed, dst, args);
+        let from: Reference(8) := HList::get(F := Passed, src, args);
+        let k <- n.evaluate(Store::snapshot(scope, space, f.mem, args), f.env);
+        let out <- memmove(space, f.mem, to.base, from.base, dst.index(), src.index(), k.to_nat());
+        Ok(Frame::mk(f.env, out))
+    }
+}

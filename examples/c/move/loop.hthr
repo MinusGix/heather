@@ -1,7 +1,7 @@
 // A right shift by g bytes, reading in reverse order. There are
 // n source bytes at p. After writing each one, clear its old cell.
 // Each read and both stores use the ordinary checked byte operations.
-export import self::bulk;
+export import examples::c::store::bulk;
 import std::core::option;
 
 namespace C::Store::Shift {
