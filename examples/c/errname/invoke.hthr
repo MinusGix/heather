@@ -70,8 +70,8 @@ namespace C::Object::ErrName {
             have code: Program(q.own, w.rip, b.exit()) := i.exit.program(sound, c.exit, ready.exit);
             have run := back.restore(i.exit.at(bias)).finish(q.call, q.stack, code);
             let result := Returned(b, q, label, after);
-            have done := Eventually::weaken(own := q.own, P := Done(b, q.v, z.mem), Q := result, v := w,
-                run, λ u out => back.result(out));
+            have done := Eventually::weaken(own := q.own, P := Popped(b, q.v, w), Q := result, v := w,
+                run, λ u out => back.result(out.done(back.frame.vec)));
             c.branch.go(sound, ready.next, ready.lands, Q := result, z, back.at, done)
         }
 

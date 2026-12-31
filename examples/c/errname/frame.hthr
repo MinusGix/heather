@@ -84,10 +84,31 @@ namespace C::Object::ErrName {
         memory: w.mem = b.entry(v),
     }
 
+    // The epilogue leaves the vectors as the callee left them.
+    // A copy preserves all of them. A formatter need not.
     struct Restore(b: Build, v, w: View) {
-        frame: Frame(b, v, w),
+        stack: w.gpr.rsp = b.sp(v),
+        saved: w.saved() = b.saved(v),
+        kept: w.kept = v.kept,
+        direction: w.flags.df = v.flags.df,
+        extra: b.Extra(v, w),
         word: w.mem.word(64, 8, v.down()) = b.spill(v),
         link: w.mem.word(64, 8, v.gpr.rsp) = v.returnTo(),
+    }
+
+    fn Other(t: Target, v, z: View) → Sort {
+        match t {
+            sysv => Unit,
+            windows => z.gpr.rsi = v.gpr.rsi ∧ z.gpr.rdi = v.gpr.rdi,
+        }
+    }
+
+    struct Popped(b: Build, v, w, z: View) {
+        back: HasReturned(v, z),
+        extra: Other(b.abi(), v, z),
+        value: z.gpr.rax = b.buf(v),
+        memory: z.mem = w.mem,
+        vec: z.vec = w.vec,
     }
 
     struct Done(b: Build, v: View, m: Bytewise, z: View) {
@@ -96,6 +117,24 @@ namespace C::Object::ErrName {
         value: z.gpr.rax = b.buf(v),
         memory: z.mem = m,
         vec: z.vec = v.vec,
+    }
+
+    theorem Popped::done(
+        { b: Build }, { v, w, z: View },
+        h: Popped(b, v, w, z),
+        vec: w.vec = v.vec,
+    ): Done(b, v, w.mem, z) {
+        have saved := h.vec.trans(vec);
+        have extra: Transfer::Extra(b.abi(), v, z) := {
+            have regs := h.extra;
+            rw(Other) in regs;
+            rw(Transfer::Extra);
+            match b.abi() generalizing (regs) {
+                sysv => (),
+                windows => ⟨regs.left, regs.right, saved⟩,
+            }
+        };
+        ⟨h.back, extra, h.value, h.memory, saved⟩
     }
 
     theorem Frame::pass(

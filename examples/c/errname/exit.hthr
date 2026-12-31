@@ -44,7 +44,7 @@ namespace C::Object::ErrName {
 
     namespace Restore({ b: Build }, { v, w: View }, h: Restore(b, v, w)) {
         theorem saved_at: release(b, w) = v.down() {
-            rw(release, h.frame.stack);
+            rw(release, h.stack);
             match b {
                 gcc => Refl(),
                 clang => Refl(),
@@ -56,7 +56,7 @@ namespace C::Object::ErrName {
         theorem finish(
             { own: Rights },
             initial: Called(own, v), space: own.Writes(b.area(v)), code: Program(own, w.rip, b.exit()),
-        ): Eventually(own, Done(b, v, w.mem), w) {
+        ): Eventually(own, Popped(b, v, w), w) {
             let at := release(b, w);
             let sp := at + bv(8, 64);
             let word := w.mem.word(64, 8, at);
@@ -71,33 +71,32 @@ namespace C::Object::ErrName {
             have low: w.mem.word(64, 8, sp).to_nat() < 2 ^ 47 := { rw(last); initial.lands };
             have up: sp + bv(8, 64) = v.gpr.rsp + bv(8, 64) := { rw(top) };
             have reloaded: word = b.spill(v) := { rw(h.saved_at); h.word };
-            have kept := h.frame.kept;
-            have vec := h.frame.vec;
-            have df := h.frame.direction.trans(initial.up);
-            have loaded := cong_fn(λ (s: Saved) => s.rbx, h.frame.saved);
+            have kept := h.kept;
+            have df := h.direction.trans(initial.up);
+            have loaded := cong_fn(λ (s: Saved) => s.rbx, h.saved);
             have rest: (w.saved() with { rbx = word }) = (b.saved(v) with { rbx = b.spill(v) }) := {
-                rw(reloaded, h.frame.saved)
+                rw(reloaded, h.saved)
             };
-            have saved := h.frame.saved;
-            have win := h.frame.extra;
+            have saved := h.saved;
+            have win := h.extra;
             have here := Linear::plus_zero(w.rip).symm;
             match b {
                 gcc => Program::run(own := own, base := w.rip, lines := Build::gcc.exit(), code, [],
-                    Done(Build::gcc, v, w.mem), 0, w, here, λ us => (pop, (ret, (low,
-                        Done::mk(HasReturned::mk(last, up, rest, kept, df),
-                            (), loaded, Refl(), vec))))),
+                    Popped(Build::gcc, v, w), 0, w, here, λ us => (pop, (ret, (low,
+                        Popped::mk(HasReturned::mk(last, up, rest, kept, df),
+                            (), loaded, Refl(), Refl()))))),
                 clang => Program::run(own := own, base := w.rip, lines := Build::clang.exit(), code, [],
-                    Done(Build::clang, v, w.mem), 0, w, here, λ us => (pop, (ret, (low,
-                        Done::mk(HasReturned::mk(last, up, rest, kept, df),
-                            (), loaded, Refl(), vec))))),
+                    Popped(Build::clang, v, w), 0, w, here, λ us => (pop, (ret, (low,
+                        Popped::mk(HasReturned::mk(last, up, rest, kept, df),
+                            (), loaded, Refl(), Refl()))))),
                 mingw => Program::run(own := own, base := w.rip, lines := Build::mingw.exit(), code, [],
-                    Done(Build::mingw, v, w.mem), 0, w, here, λ us => (pop, (ret, (low,
-                        Done::mk(HasReturned::mk(last, up, rest, kept, df),
-                            ⟨win.right, win.left, vec⟩, loaded, Refl(), vec))))),
+                    Popped(Build::mingw, v, w), 0, w, here, λ us => (pop, (ret, (low,
+                        Popped::mk(HasReturned::mk(last, up, rest, kept, df),
+                            ⟨win.right, win.left⟩, loaded, Refl(), Refl()))))),
                 winclang => Program::run(own := own, base := w.rip, lines := Build::winclang.exit(), code, [],
-                    Done(Build::winclang, v, w.mem), 0, w, here, λ us => (pop, (ret, (low,
-                        Done::mk(HasReturned::mk(last, up, saved, kept, df),
-                            ⟨reloaded, win.left, vec⟩, win.right, Refl(), vec))))),
+                    Popped(Build::winclang, v, w), 0, w, here, λ us => (pop, (ret, (low,
+                        Popped::mk(HasReturned::mk(last, up, saved, kept, df),
+                            ⟨reloaded, win.left⟩, win.right, Refl(), Refl()))))),
             }
         }
     }

@@ -1,0 +1,93 @@
+// What the caller needs of a returning formatter. Allow changes to
+// volatile registers, home space and the formatter's own stack. Link
+// its signed int result and C effects to the post-call machine state.
+export import self::fallback;
+import std::core::option;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Vecs;
+import x86::Thread::Act;
+import x86::Thread::Shows;
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::ErrName {
+    fn Vectors(t: Target, v, w: View) → Sort {
+        match t {
+            sysv => Unit,
+            windows => (x: Xmm) → 6 <= x.number() → w.vec.get(x).low() = v.vec.get(x).low(),
+        }
+    }
+
+    struct Reply(b: Build, q: Input(b), fmt: Source::ErrName::Formatter, z, w: View) {
+        back: HasReturned(z, w),
+        regs: Other(b.abi(), z, w),
+        vectors: Vectors(b.abi(), z, w),
+        word: w.mem.word(64, 8, q.v.down()) = z.mem.word(64, 8, q.v.down()),
+        link: w.mem.word(64, 8, q.v.gpr.rsp) = z.mem.word(64, 8, q.v.gpr.rsp),
+        effects: ∃ after: Store::Cells, fmt(q.a.space, q.a.before, q.a.buf, q.a.count, Some(Literal::start(q.a.id)),
+            q.a.err, Act::low(Size::b32, w.gpr.rax), after)
+            ∧ q.layout.Represents(after, w.mem),
+    }
+
+    struct Formatted(b: Build, q: Input(b), l: Link, fmt: Source::ErrName::Formatter, u: View) {
+        back: HasReturned(q.v, u),
+        regs: Other(b.abi(), q.v, u),
+        vectors: Vectors(b.abi(), q.v, u),
+        value: u.gpr.rax = b.buf(q.v),
+        effects: ∃ after: Store::Cells, l.file.Returns(l.x, fmt, q.a, q.a.buf, after)
+            ∧ l.file.Returns(l.y, fmt, q.a, q.a.buf, after)
+            ∧ q.layout.Represents(after, u.mem),
+    }
+
+    namespace Reply(
+        { b: Build }, { q: Input(b) }, { fmt: Source::ErrName::Formatter }, { z, w: View },
+        r: Reply(b, q, fmt, z, w),
+    ) {
+        theorem restore({ f: Print }, { bias: Linear }, req: Request(b, q, f, bias, z)): Restore(b, q.v, w) {
+            have stack: w.gpr.rsp = b.sp(q.v) := { rw(r.back.rsp, req.stack); Bits::down_up(b.sp(q.v)) };
+            have extra: b.Extra(q.v, w) := {
+                have was := req.extra;
+                have returned := r.regs;
+                rw(Build::Extra) in was;
+                rw(Other) in returned;
+                rw(Build::Extra);
+                match b.abi() generalizing (was, returned) {
+                    sysv => (),
+                    windows => ⟨returned.right.trans(was.left), returned.left.trans(was.right)⟩,
+                }
+            };
+            ⟨stack, r.back.saved.trans(req.saved), r.back.kept.trans(req.kept), r.back.up.trans(q.call.up.symm),
+                extra, r.word.trans(req.word), r.link.trans(req.outer)⟩
+        }
+
+        theorem result(
+            { f: Print }, { bias: Linear },
+            req: Request(b, q, f, bias, z),
+            { l: Link },
+            unknown: Unknown(b, q, l.p), edit: Source::ErrName::Edit(l.file, l.p, l.x, l.y, Strings::error(b.abi())),
+            { u: View },
+            done: Popped(b, q.v, w, u),
+        ): Formatted(b, q, l, fmt, u) {
+            have vectors: Vectors(b.abi(), q.v, u) := {
+                have kept := r.vectors;
+                rw(Vectors) in kept;
+                rw(Vectors);
+                match b.abi() generalizing (kept) {
+                    sysv => (),
+                    windows => λ x i => {
+                        have same := kept(x, i);
+                        rw(req.vec) in same;
+                        rw(done.vec);
+                        same
+                    },
+                }
+            };
+            have ⟨after, effect, mem⟩ := r.effects;
+            have ran: q.a.formats(fmt, after) := ⟨Act::low(Size::b32, w.gpr.rax), effect⟩;
+            have x := edit.original.fallback(fmt, q.a, unknown.miss, q.a.buf, after);
+            have y := edit.edited.fallback(fmt, q.a, unknown.miss, q.a.buf, after);
+            ⟨done.back, done.extra, vectors, done.value, after,
+                x.mpr(⟨Refl(), unknown.held, ran⟩), y.mpr(⟨Refl(), unknown.held, ran⟩), { rw(done.memory); mem }⟩
+        }
+    }
+}

@@ -1,0 +1,100 @@
+// Reuse the same verified epilogue for the returning external call.
+// The only external computation below is an explicit premise on
+// inputs for which the source switch invokes the formatter.
+export import self::reply;
+import std::core::option;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::ErrName {
+    fn Service({ b: Build }, q: Input(b), f: Print, bias: Linear, fmt: Source::ErrName::Formatter) → Sort(1) {
+        (z: View) → Request(b, q, f, bias, z) → Eventually(q.own, Reply(b, q, fmt, z), z)
+    }
+
+    fn Link::Output(l: Link, { b: Build }, q: Input(b), fmt: Source::ErrName::Formatter) → View → Sort {
+        match l.p.pick(q.a.err) {
+            Some(label) => l.Agrees(q, label, fmt),
+            None => Formatted(b, q, l, fmt),
+        }
+    }
+
+    fn Link::Needs(
+        l: Link,
+        { b: Build },
+        q: Input(b),
+        t: Tables,
+        rows: List<Case>,
+        h: Header,
+        f: Print,
+        bias: Linear,
+    ) → Sort {
+        match l.p.pick(q.a.err) {
+            Some(label) => Known(b, q, l.p, label)
+                ∧ CPU::Supports(l.features, q.own)
+                ∧ Resident(q.own, q.v, bias, t, rows)
+                ∧ Placed(q, bias, rows)
+                ∧ q.v.rip = bias + bv(t.pc, 64)
+                ∧ q.v.rip.to_nat() + h.limit < 2 ^ 47
+                ∧ h.Loaded(q.own, bias),
+            None => Unknown(b, q, l.p) ∧ Available(b, q, t, h, f, bias),
+        }
+    }
+
+    namespace Caller(
+        { b: Build }, { l: Link }, { t: Tables }, { rows: List<Case> }, { h: Header }, { f: Print },
+        d: Caller(b, l, t, rows, h, f),
+    ) {
+        theorem resume(
+            { q: Input(b) },
+            unknown: Unknown(b, q, l.p),
+            { bias: Linear },
+            sound: Rights::Sound(q.own),
+            loaded: f.Loaded(q.own, bias),
+            { fmt: Source::ErrName::Formatter }, { z, w: View },
+            req: Request(b, q, f, bias, z),
+            reply: Reply(b, q, fmt, z, w),
+        ): Eventually(q.own, Formatted(b, q, l, fmt), w) {
+            have at := reply.back.rip.trans(req.link);
+            have pg: Program(q.own, w.rip, b.exit()) := {
+                rw(at);
+                f.exit.program(sound, d.formatter.returns, loaded.exit)
+            };
+            have pop := reply.restore(req).finish(q.call, q.stack, pg);
+            Eventually::weaken(own := q.own, P := Popped(b, q.v, w), Q := Formatted(b, q, l, fmt), v := w,
+                pop, λ u done => reply.result(req, l := l, unknown, d.edit, done))
+        }
+
+        theorem formatted(
+            { q: Input(b) },
+            unknown: Unknown(b, q, l.p),
+            { bias: Linear },
+            sound: Rights::Sound(q.own),
+            setup: Available(b, q, t, h, f, bias),
+            fmt: Source::ErrName::Formatter,
+            service: Service(q, f, bias, fmt),
+        ): Eventually(q.own, Formatted(b, q, l, fmt), q.v) {
+            let post := Formatted(b, q, l, fmt);
+            Eventually::then(own := q.own, P := Request(b, q, f, bias), Q := post, v := q.v,
+                d.request(unknown, sound, setup), λ z req =>
+                Eventually::then(own := q.own, P := Reply(b, q, fmt, z), Q := post, v := z,
+                    service(z, req), λ w reply => d.resume(unknown, sound, setup.code, req, reply)))
+        }
+
+        theorem execute(
+            { q: Input(b) }, { bias: Linear }, fmt: Source::ErrName::Formatter,
+            sound: Rights::Sound(q.own),
+            needs: l.Needs(q, t, rows, h, f, bias),
+            serves: l.p.pick(q.a.err) = None → Service(q, f, bias, fmt),
+        ): Eventually(q.own, l.Output(q, fmt), q.v) {
+            rw(Link::Output);
+            rw(Link::Needs) in needs;
+            match which: l.p.pick(q.a.err) generalizing (needs) {
+                Some(label) => {
+                    have ⟨kn, cp, rd, pl, at, lo, hd⟩ := needs;
+                    d.function.named(kn, fmt, sound, cp, rd, pl, at, lo, hd)
+                },
+                None => d.formatted(needs.left, sound, needs.right, fmt, serves(which)),
+            }
+        }
+    }
+}

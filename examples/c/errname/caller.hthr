@@ -1,0 +1,57 @@
+// Two endpoints for the default case. A machine run reaches the
+// measured call destination without needing an implementation.
+// With a returning provider the same run reaches the public return.
+export import self::completion;
+import std::core::option;
+import x86::Base::Lts;
+import x86::Base::Table;
+import x86::Config::Config;
+import x86::Isa;
+import x86::Machine::Machine;
+import x86::Machine::Processor;
+import x86::Thread::Assumptions;
+import x86::Thread::Inside;
+import x86::Thread::Shows;
+import x86::Thread::Theorem;
+import x86::Thread::Theorem::{ Arrives };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::ErrName::Caller(
+    { b: Build }, { l: Link }, { t: Tables }, { rows: List<Case> }, { h: Header }, { f: Print },
+    d: Caller(b, l, t, rows, h, f),
+) {
+    theorem to_formatter(
+        { n: ℕ }, { cfg: Config(n) }, { all: Rights }, { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) },
+        { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { time: ℕ }, { q: Input(b) },
+        unknown: Unknown(b, q, l.p),
+        sub: Rights::Within(q.own, all),
+        at: Stands(n, cfg, all, run, calm, time, q.v),
+        { bias: Linear },
+        sound: Rights::Sound(q.own),
+        setup: Available(b, q, t, h, f, bias),
+    ): Arrives(n, cfg, all, run, calm, Eventually::Keeping(q.own, q.v.mem, Request(b, q, f, bias)), time) {
+        let post := Request(b, q, f, bias);
+        have checked := d.request(unknown, sound, setup);
+        one_thread(cfg, all, run, calm, Eventually::Keeping(q.own, q.v.mem, post), time,
+            at.home, q.v, at.runs, at.ready, at.shows,
+            Eventually::inside(own := q.own, all := all, sub, Q := post, v := q.v, checked))
+    }
+
+    theorem on_machine(
+        { n: ℕ }, { cfg: Config(n) }, { all: Rights }, { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) },
+        { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { time: ℕ }, { q: Input(b) },
+        fmt: Source::ErrName::Formatter,
+        sub: Rights::Within(q.own, all),
+        at: Stands(n, cfg, all, run, calm, time, q.v),
+        { bias: Linear },
+        sound: Rights::Sound(q.own),
+        needs: l.Needs(q, t, rows, h, f, bias),
+        serves: l.p.pick(q.a.err) = None → Service(q, f, bias, fmt),
+    ): Arrives(n, cfg, all, run, calm, Eventually::Keeping(q.own, q.v.mem, l.Output(q, fmt)), time) {
+        let post := l.Output(q, fmt);
+        have checked := d.execute(fmt, sound, needs, serves);
+        one_thread(cfg, all, run, calm, Eventually::Keeping(q.own, q.v.mem, post), time,
+            at.home, q.v, at.runs, at.ready, at.shows,
+            Eventually::inside(own := q.own, all := all, sub, Q := post, v := q.v, checked))
+    }
+}

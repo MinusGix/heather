@@ -84,6 +84,6 @@ def printer(item, provider):
 
 
 def proposal(links, providers):
-    parts = ["import self::miss;\nimport examples::c::errname::fallback;\nimport x86::Thread::Decoded;"]
+    parts = ["import self::miss;\nimport examples::c::errname::caller;\nimport x86::Thread::Decoded;"]
     parts.extend(printer(r, providers[r["copy"]]) for r in links if r["version"] == "forward")
     return "\n\n".join(parts) + "\n"

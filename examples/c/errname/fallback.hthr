@@ -10,7 +10,7 @@ import x86::Thread::Steps::{ Eventually };
 
 namespace C::Object::ErrName {
     struct Caller(b: Build, l: Link, t: Tables, rows: List<Case>, h: Header, f: Print) {
-        named: Function(b, l, t, rows, h),
+        function: Function(b, l, t, rows, h),
         missing: Miss(b, t, l.p),
         formatter: f.Checked(b, t, l.p),
         edit: Source::ErrName::Edit(l.file, l.p, l.x, l.y, Strings::error(b.abi())),
@@ -42,12 +42,12 @@ namespace C::Object::ErrName {
             setup: Available(b, q, t, h, f, bias),
         ): Eventually(q.own, Request(b, q, f, bias), q.v) {
             let post := Request(b, q, f, bias);
-            have prefix := d.named.header(q.own, q.v, bias, sound,
+            have prefix := d.function.header(q.own, q.v, bias, sound,
                 Entry::mk(setup.entry, setup.bound, q.stack, setup.header));
             have ⟨pos, at, target⟩ := d.missing.find(b.key(q.v), { rw(q.key); unknown.miss });
             let branch := Landed(b, q.v, bias, pos);
             have path := Eventually::then(own := q.own, P := t.Stop(b, q.v, bias), Q := branch,
-                v := q.v, prefix, λ w r => d.named.cases.tables.follow(sound, setup.tables, at, r));
+                v := q.v, prefix, λ w r => d.function.cases.tables.follow(sound, setup.tables, at, r));
             let site := Ready(b, q, f.site.at(bias));
             have end := Eventually::then(own := q.own, P := branch, Q := site, v := q.v, path,
                 λ w r => d.formatter.prepare(q := q, sound, setup.code, setup.placed, target, r));

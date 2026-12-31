@@ -30,8 +30,8 @@ namespace C::Object::ErrName {
         { z: View }, back: Back(b, q, label, after, pc, z),
     ) {
         theorem restore(at: Linear): Restore(b, q.v, z.at(at)) {
-            have frame := back.frame.pass(z := z.at(at), Refl(), ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩);
-            ⟨frame, back.memory.word, back.memory.link⟩
+            have f := back.frame.pass(z := z.at(at), Refl(), ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩);
+            ⟨f.stack, f.saved, f.kept, f.direction, f.extra, back.memory.word, back.memory.link⟩
         }
 
         theorem result({ u: View }, done: Done(b, q.v, z.mem, u)): Returned(b, q, label, after, u) {
