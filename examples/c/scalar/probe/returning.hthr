@@ -1,0 +1,79 @@
+// Follow the actual return from the C code to the observation, and
+// the return from the observer back to its caller.
+export import self::stack;
+import std::core::option;
+import std::tactic::bv_decide;
+import x86::State::Regs;
+import x86::Std::BitVec;
+import x86::Syntax::General;
+import x86::Thread::Calls;
+import x86::Thread::Fetch;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Scalar::Probe {
+    fn answer(s: Input, v: View) → Option<u32> {
+        s.evaluate(first(Target::sysv, v), second(Target::sysv, v))
+    }
+
+    struct Paused(s: Input, k: Bool, v, w: View) {
+        returned: Resumed(prepared(v), return_pc(v), w),
+        memory: w.mem = memory(k, v),
+        vectors: w.vec = v.vec,
+        result: (z: u32) → answer(s, v) = Some(z) → Act::low(Size::b32, w.gpr.rax) = z,
+    }
+
+    theorem pause(
+        { a: ℕ }, { v, x, w: View }, { s: Input }, { e: Effect },
+        h: Relay::Reached(entry(a, v), x),
+        good: fits(e),
+        r: Reply(Target::sysv, x, s, e, w),
+    ): Paused(s, saves(e), v, w) {
+        have ret := r.back;
+        have done: HasReturned(entry(a, v), w) := ⟨ret.rip.trans(h.back),
+            { rw(-h.rsp); ret.rsp }, ret.saved.trans(h.saved), ret.kept.trans(h.kept), ret.up⟩;
+        have one: first(Target::sysv, x) = first(Target::sysv, v) :=
+            cong_fn(λ (g: Gprs) => Act::low(Size::b32, g.rdi), h.registers);
+        have two: second(Target::sysv, x) = second(Target::sysv, v) :=
+            cong_fn(λ (g: Gprs) => Act::low(Size::b32, g.rsi), h.registers);
+        Paused::mk(View::resumes(prepared(v), return_pc(v), dest(a, v), w, done),
+            r.memory.trans(Inside::effect(h, e, good)), r.vectors.trans(h.vectors),
+            λ z val => r.correct(z, { rw(one, two); val }))
+    }
+
+    struct Observed(s: Input, k: Bool, v, z: View) {
+        back: HasReturned(v, z),
+        memory: z.mem = memory(k, v),
+        vectors: z.vec = v.vec,
+        result: (y: u32) → answer(s, v) = Some(y) → z.gpr.rax = Bits::zext(64, y),
+        word: z.gpr.rdx = copied(k, v),
+    }
+
+    theorem finish(
+        { own: Rights }, a: ℕ, { s: Input }, { k: Bool }, { v: View },
+        p: Program(own, v.rip, code(a)),
+        g: Called(own, v),
+        room: Room(own, v),
+        w: View,
+        h: Paused(s, k, v, w),
+    ): Eventually(own, Observed(s, k, v), w) {
+        have sp: w.gpr.rsp = Slot::base(v) := h.returned.rsp;
+        have leave: w.gpr.rsp + bv(8, 64) = v.gpr.rsp := { rw(sp); Slot::up(v) };
+        have read: own.Reads(Relay::slot(below(w.gpr.rsp))) :=
+            { rw(sp); λ addr hit => Inr(room.slot(addr, hit)) };
+        have last: own.Reads(Relay::slot(w.gpr.rsp + bv(8, 64))) := { rw(leave); g.readable };
+        have to: w.mem.word(64, 8, w.gpr.rsp + bv(8, 64)) = v.returnTo() := {
+            rw(leave, h.memory);
+            Layout::outer(v, k)
+        };
+        have lands: w.mem.word(64, 8, w.gpr.rsp + bv(8, 64)).to_nat() < 2 ^ 47 := { rw(to); g.lands };
+        have value: w.mem.word(64, 8, below(w.gpr.rsp)) = copied(k, v) := { rw(sp, h.memory); Layout::observe(v, k) };
+        Program::run(own := own, base := v.rip, lines := code(a), p, [], Observed(s, k, v), 18, w, h.returned.rip,
+            λ _ => (Rights::reading(below(w.gpr.rsp), 8, read),
+                (Rights::reading(w.gpr.rsp + bv(8, 64), 8, last), (lands,
+                    Observed::mk(HasReturned::mk(to, cong_fn(λ b => b + bv(8, 64), leave),
+                        h.returned.saved, h.returned.kept, h.returned.up),
+                        h.memory, h.vectors, λ y defined =>
+                        cong_fn(λ i => Bits::zext(64, i), h.result(y, defined)), value)))))
+    }
+}

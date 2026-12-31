@@ -1,0 +1,93 @@
+// A System V caller that observes one word of private stack space.
+// The C interface alone makes no promise about preserving that word.
+export import examples::c::scalar::effect;
+export import examples::c::relay::enter;
+import std::core::option;
+import std::data::bytes;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Fetch;
+import x86::Thread::Follow;
+import x86::Thread::Pieces;
+import x86::Thread::Arith;
+import x86::Thread::Calls;
+
+namespace C::Object::Scalar::Probe {
+    fn code(a: ℕ) → Code {
+        [
+            Frame::line(b"\x48\x83\xec\x08").get(Triv),
+            Frame::line(b"\x48\xc7\x44\x24\xf0\x00\x00\x00\x00").get(Triv),
+            Relay::call(a),
+            Frame::line(b"\x89\xc0").get(Triv),
+            Frame::line(b"\x48\x8b\x54\x24\xf0").get(Triv),
+            Frame::line(b"\x48\x83\xc4\x08").get(Triv),
+            Frame::line(b"\xc3").get(Triv),
+        ]
+    }
+
+    fn below(sp: Linear) → Linear { sp + bv(16, 64).neg() }
+
+    fn slot(v: View) → Linear { below(Slot::base(v)) }
+
+    fn prepared(v: View) → View {
+        v with { gpr = v.gpr with { rsp = Slot::base(v) }, mem = v.mem.write(8, slot(v), bv(0, 64)) }
+    }
+
+    fn before(v: View) → View { prepared(v).at(v.rip + bv(13, 64)) }
+
+    fn return_pc(v: View) → Linear { v.rip + bv(18, 64) }
+
+    fn dest(a: ℕ, v: View) → Linear { return_pc(v) + bv(a, 64) }
+
+    fn entry(a: ℕ, v: View) → View { prepared(v).called(return_pc(v), dest(a, v)) }
+
+    struct Room(own: Rights, v: View) {
+        slot: own.Writes(Relay::slot(Probe::slot(v))),
+        nested: own.Writes(Relay::slot(prepared(v).down())),
+    }
+
+    theorem prepare(
+        { own: Rights }, a: ℕ, v: View,
+        p: Program(own, v.rip, code(a)),
+        room: Room(own, v),
+    ): Eventually(own, Relay::Reached(before(v)), v) {
+        Program::run(own := own, base := v.rip, lines := code(a), p, [13], Relay::Reached(before(v)),
+            0, v, Linear::plus_zero(v.rip).symm, λ _ => (Rights::writing(slot(v), 8, room.slot),
+                Relay::Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl())))
+    }
+
+    theorem enter(
+        { own: Rights }, a: ℕ, v: View,
+        p: Program(own, v.rip, code(a)),
+        room: Room(own, v),
+        low: dest(a, v).to_nat() < 2 ^ 47,
+    ): Eventually(own, Relay::Reached(entry(a, v)), v) {
+        let post := Relay::Reached(entry(a, v));
+        Eventually::then(own := own, P := Relay::Reached(before(v)), Q := post, v := v,
+            prepare(a, v, p, room), λ w h => {
+                have at: w.rip = v.rip + bv(13, 64) := h.rip;
+                have back: w.rip + bv(5, 64) = return_pc(v) := { rw(at, Linear::plus_plus); Refl() };
+                have to: w.rip + bv(5, 64) + bv(a, 64) = dest(a, v) := { rw(back); Refl() };
+                have space: w.down() = prepared(v).down() := { rw(View::down, h.registers); Refl() };
+                have stack: own.Writes(Relay::slot(w.down())) := { rw(space); room.nested };
+                have store := Rights::writing(own := own, w.down(), 8, stack);
+                have go: (w.rip + bv(5, 64) + bv(a, 64)).to_nat() < 2 ^ 47 := { rw(to); low };
+                have arrived: post(w.called(w.rip + bv(5, 64), w.rip + bv(5, 64) + bv(a, 64))) := {
+                    rw(to, back);
+                    apply Relay::Reached::mk;
+                    ?rip := Refl();
+                    ?registers := { rw(View::called, View::pushed, space, h.registers); Refl() };
+                    ?memory := { rw(View::called, View::pushed, space, h.memory); Refl() };
+                    ?up := h.up;
+                    ?kept := h.kept;
+                    ?vectors := h.vectors;
+                };
+                have right := Code::right_from(own.features, code(a), 13, p.right);
+                have here := Code::placed_from(own, v.rip, code(a), 13, p.placed);
+                have call: AsmLine::HereWith(own, w, Relay::call(a)) :=
+                    AsmLine::HereWith::mk(right.fst, { rw(at); here.fst });
+                AsmLine::step_with(own := own, p.sound, Q := post, w, Relay::call(a), call, λ _ =>
+                    ((store, (go, ())), Eventually::now(_, arrived)))
+            })
+    }
+}

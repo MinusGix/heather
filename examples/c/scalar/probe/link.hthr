@@ -1,0 +1,64 @@
+// Identify the whole observer in a linked file, then resolve its
+// only call against the body extracted from the provider object.
+export import self::run;
+import std::data::list::list;
+import std::data::list::window;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::Arith;
+import x86::Thread::Shows;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Scalar::Probe {
+    struct Location {
+        pc: ℕ,
+        target: ℕ,
+        displacement: ℕ,
+        observer: List<Byte>,
+        provider: List<Byte>,
+    }
+
+    struct Linked(q: Location, s: Input, file: List<Byte>, d: Source::Scalar::Definition,
+        fs: List<Feature>, lines: Code, e: Effect) {
+        callee: Body(Target::sysv, file, s, d, fs, lines, e),
+        good: fits(e),
+        decoder: Code::RightWith([], code(q.displacement)),
+        destination: bv(q.pc + (18 + q.displacement), 64) = bv(q.target, 64),
+        caller: q.observer = code(q.displacement).bytes(),
+        body: q.provider = lines.bytes(),
+    }
+
+    struct Loaded(q: Location, own: Rights, bias: Linear, v: View) {
+        at: v.rip = bias + bv(q.pc, 64),
+        observer: own.Holds(v.rip, q.observer),
+        provider: own.Holds(bias + bv(q.target, 64), q.provider),
+        low: (bias + bv(q.target, 64)).to_nat() < 2 ^ 47,
+    }
+
+    namespace Linked({ q: Location }, { s: Input }, { file: List<Byte> }, { d: Source::Scalar::Definition },
+        { fs: List<Feature> }, { lines: Code }, { e: Effect }, l: Linked(q, s, file, d, fs, lines, e)) {
+        theorem call(
+            { own: Rights }, { bias: Linear }, { v: View },
+            sound: Rights::Sound(own), cpu: CPU::Supports(fs, own),
+            loaded: Loaded(q, own, bias, v),
+            called: Called(own, v),
+            room: Room(own, v),
+        ): Eventually(own, Observed(s, saves(e), v), v) {
+            let a := q.displacement;
+            have here: own.Holds(v.rip, code(a).bytes()) := { rw(-l.caller); loaded.observer };
+            have pg := CPU::basic(own, sound, v.rip, code(a), l.decoder, here);
+            have to: dest(a, v) = bias + bv(q.target, 64) := {
+                rw(dest, return_pc, loaded.at, Linear::plus_plus, Linear::plus_plus, l.destination);
+                Refl()
+            };
+            have instruction: own.Holds(dest(a, v), lines.bytes()) := { rw(to, -l.body); loaded.provider };
+            have available: l.callee.Loaded(own, entry(a, v)) := {
+                rw(Body::Loaded, -l.callee.position.bytes.right);
+                instruction
+            };
+            have low: dest(a, v).to_nat() < 2 ^ 47 := { rw(to); loaded.low };
+            run(l.callee, a, v, pg, cpu, available, low, called, room, l.good)
+        }
+    }
+}

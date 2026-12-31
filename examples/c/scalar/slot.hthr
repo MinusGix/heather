@@ -1,0 +1,47 @@
+// A leaf can write the word just below the return address. Give it
+// permission to do that, and track the actual value left behind.
+export import self::contract;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+import std::tactic::bv_decide;
+
+namespace C::Object::Scalar::Slot(v: View) {
+    fn base → Linear { v.gpr.rsp - bv(8, 64) }
+
+    fn release → Linear { base(v) + bv(8, 64) }
+
+    fn area → Range { Range::mk(base(v), 8) }
+
+    fn put(word: Linear) → Bytewise { v.mem.write(8, base(v), word) }
+
+    theorem down: base(v) = v.down() { by bv_decide }
+
+    theorem up: release(v) = v.gpr.rsp { by bv_decide }
+
+    theorem apart: area(v).Apart(v.top()) {
+        have a: ble(8, Bits::toNat(v.gpr.rsp - base(v))) := by bv_decide;
+        have b: ble(8, Bits::toNat(base(v) - v.gpr.rsp)) := by bv_decide;
+        Range::apart(_, _, le_of_leb(a), le_of_leb(b))
+    }
+
+    theorem saved(word: Linear): put(v, word).word(64, 8, release(v)) = v.returnTo() {
+        rw(up);
+        Bytewise::same_word(_, _, 64, 8, v.gpr.rsp,
+            Bytewise::write_elsewhere(v.mem, 8, base(v), word, v.top(), apart(v)))
+    }
+
+    theorem read({ own: Rights }, g: Called(own, v)): own.Reads(Range::mk(release(v), 8)) { rw(up); g.readable }
+
+    theorem lands(word: Linear, { own: Rights }, g: Called(own, v)):
+        put(v, word).word(64, 8, release(v)).to_nat() < 2 ^ 47
+    {
+        rw(saved);
+        g.lands
+    }
+
+    theorem outside(word: Linear, a: Linear, elsewhere: Frame::inside(area(v), a) = false): put(v, word)(a) = v.mem(a) {
+        Bytewise::write_out(v.mem, 8, base(v), word, a, elsewhere)
+    }
+}

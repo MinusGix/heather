@@ -1,0 +1,97 @@
+// Construct a concrete executable layout for every checked pair.
+// The stack includes four words below the incoming call site. The
+// observer enters with RSP 8 modulo 16 and calls C with RSP aligned.
+export import self::link;
+export import examples::c::scalar::invoke;
+import std::core::option;
+import std::data::bitvec::ring;
+import std::data::list::list;
+import std::tactic::bv_decide;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Thread::Image;
+import x86::Thread::Start::{ Stack::has };
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Scalar::Probe {
+    namespace Location(q: Location) {
+        fn caller → Part { Part::mk(q.pc, Use::run, q.observer) }
+
+        fn callee → Part { Part::mk(q.target, Use::run, q.provider) }
+
+        fn parts(forward: Bool) → List<Part> {
+            if forward { [q.caller(), q.callee()] } else { [q.callee(), q.caller()] }
+        }
+
+        theorem has_caller(b: Bool): Mem(q.caller(), q.parts(b)) {
+            match b {
+                true => Inl(Refl()),
+                false => Inr(Inl(Refl())),
+            }
+        }
+
+        theorem has_callee(b: Bool): Mem(q.callee(), q.parts(b)) {
+            match b {
+                true => Inr(Inl(Refl())),
+                false => Inl(Refl()),
+            }
+        }
+
+        fn map → Image { Image::mk(q.pc, q.parts(blt(q.pc, q.target))) }
+
+        fn own(fs: List<Feature>) → Rights { q.map().rights(Space::stack, fs) }
+
+        fn initial(c: Context, x, y: u32) → View {
+            let seed := arguments(Target::sysv, c.seed, x, y);
+            seed with {
+                gpr = seed.gpr with { rsp = Space::sp },
+                mem = Space::memory(q.map(), seed.mem),
+                flags = seed.flags with { df = false }
+            }
+        }
+
+        fn start(c: Context, x, y: u32) → View {
+            q.initial(c, x, y).called(c.pc(), bv(q.pc, 64))
+        }
+
+        theorem supplied(c: Context, x, y: u32):
+            (first(Target::sysv, q.start(c, x, y)) = x) × (second(Target::sysv, q.start(c, x, y)) = y)
+        {
+            (by bv_decide, by bv_decide)
+        }
+
+        theorem called(fs: List<Feature>, c: Context, x, y: u32): Called(q.own(fs), q.start(c, x, y)) {
+            have space: q.own(fs).Writes(Range::mk(bv(Space::below, 64), 8)) :=
+                λ a h => q.map().stack_writes(Space::stack, fs, a, Space::push(a, h));
+            View::calls(own := q.own(fs), q.initial(c, x, y), c.pc(), bv(q.pc, 64), space, c.low, Refl())
+        }
+
+        theorem room(fs: List<Feature>, c: Context, x, y: u32): Room(q.own(fs), q.start(c, x, y)) {
+            let m := Space::stack;
+            apply Room::mk;
+            ?slot := λ a h => q.map().stack_writes(m, fs, a,
+                m.has(Space::low, m.top() - 32, 8, le_of_leb(Refl()), le_of_leb(Refl()), a, h));
+            ?nested := λ a h => q.map().stack_writes(m, fs, a,
+                m.has(Space::low, m.top() - 24, 8, le_of_leb(Refl()), le_of_leb(Refl()), a, h));
+        }
+    }
+
+    struct Placed(q: Location) {
+        order: q.map().ordered(),
+        separate: q.map().ends_by(Space::stack.low),
+        low: bv(q.target, 64).to_nat() < 2 ^ 47,
+    }
+
+    namespace Placed({ q: Location }, p: Placed(q)) {
+        theorem loaded(fs: List<Feature>, c: Context, x, y: u32): Loaded(q, q.own(fs), 0, q.start(c, x, y)) {
+            have apart := q.map().apart(Space::stack, p.separate);
+            let forward := blt(q.pc, q.target);
+            have caller := q.map().runs(Space::stack, fs, p.order, apart, q.caller(), q.has_caller(forward), Refl());
+            have body := q.map().runs(Space::stack, fs, p.order, apart, q.callee(), q.has_callee(forward), Refl());
+            Loaded::mk(BitVec::zero_add(bv(q.pc, 64)).symm, caller, { rw(BitVec::zero_add); body },
+                { rw(BitVec::zero_add); p.low })
+        }
+    }
+}

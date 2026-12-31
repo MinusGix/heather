@@ -1,0 +1,46 @@
+// The caller gets one contract for providers with either stack
+// behavior. A return address is supplied by the actual CALL.
+export import self::returning;
+import std::data::list::list;
+import x86::Thread::Arith;
+import x86::Thread::Calls;
+import x86::Thread::Fetch;
+import x86::Thread::Shows;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Scalar::Probe {
+    theorem called(
+        { own: Rights }, a: ℕ, v: View, { x: View },
+        h: Relay::Reached(entry(a, v), x),
+        p: Program(own, v.rip, code(a)),
+        room: Room(own, v),
+        up: v.flags.df = false,
+    ): Called(own, x) {
+        have lands: return_pc(v).to_nat() < 2 ^ 47 := Program::lands(p, 18, ());
+        have ready := View::calls(own := own, prepared(v), return_pc(v), dest(a, v), room.nested, lands, up);
+        ⟨{ rw(View::top, h.rsp); ready.readable }, { rw(h.back); ready.lands }, h.up.trans(up)⟩
+    }
+
+    theorem run(
+        { file: List<Byte> }, { s: Input }, { d: Source::Scalar::Definition }, { fs: List<Feature> }, { lines: Code },
+        { e: Effect }, f: Body(Target::sysv, file, s, d, fs, lines, e), a: ℕ, v: View, { own: Rights },
+        p: Program(own, v.rip, code(a)),
+        cpu: CPU::Supports(fs, own),
+        available: f.Loaded(own, entry(a, v)),
+        low: dest(a, v).to_nat() < 2 ^ 47,
+        g: Called(own, v),
+        room: Room(own, v),
+        good: fits(e),
+    ): Eventually(own, Observed(s, saves(e), v), v) {
+        let post := Observed(s, saves(e), v);
+        Eventually::then(own := own, P := Relay::Reached(entry(a, v)), Q := post, v := v,
+            enter(a, v, p, room, low), λ x h => {
+                have held: f.Loaded(own, x) := { rw(Body::Loaded, h.rip); available };
+                have call := called(a, v, h, p, room, g.up);
+                have ran := f.implements(own, x, p.sound, cpu, held, call, Inside::grant(h, room, e));
+                Eventually::then(own := own, P := Reply(Target::sysv, x, s, e), Q := post, v := x,
+                    ran, λ w ok => finish(a, p, g, room, w, pause(h, good, ok)))
+            })
+    }
+}

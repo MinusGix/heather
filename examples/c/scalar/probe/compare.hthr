@@ -1,0 +1,81 @@
+// A numerical replacement preserves the C answer. These observers
+// return a second result, so their entire answers can still differ.
+export import self::image;
+import std::core::bool;
+import std::core::option;
+import std::data::list::list;
+import x86::Std::BitVec;
+import x86::Thread::Image;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Scalar::Probe {
+    struct Report(q: Location, s: Input, k: Bool, c: Context, x, y: u32, w: View) {
+        returned: Observed(s, k, q.start(c, x, y), w),
+        result: (z: u32) → s.evaluate(x, y) = Some(z) → w.gpr.rax = Bits::zext(64, z),
+        zero: beq(w.gpr.rdx, bv(0, 64)) = ! k,
+    }
+
+    fn Runs(q: Location, fs: List<Feature>, s: Input, k: Bool) → Sort(1) {
+        (c: Context) → (x, y: u32) → Eventually(q.own(fs), Report(q, s, k, c, x, y), q.start(c, x, y))
+    }
+
+    theorem measured(
+        { q: Location }, { s: Input }, { file: List<Byte> }, { d: Source::Scalar::Definition }, { fs: List<Feature> },
+        { lines: Code }, { e: Effect },
+        l: Linked(q, s, file, d, fs, lines, e),
+        p: Placed(q),
+    ): Runs(q, fs, s, saves(e)) {
+        λ c x y => {
+            have sound := q.map().sound(Space::stack, fs, p.order, Space::low);
+            have run := l.call(sound, λ _ f => f, p.loaded(fs, c, x, y), q.called(fs, c, x, y), q.room(fs, c, x, y));
+            have args := q.supplied(c, x, y);
+            Eventually::weaken(own := q.own(fs), v := q.start(c, x, y),
+                P := Observed(s, saves(e), q.start(c, x, y)), Q := Report(q, s, saves(e), c, x, y), run, λ w r => {
+                    apply Report::mk;
+                    ?returned := r;
+                    ?result := λ z got => r.result(z, { rw(answer, args.fst, args.snd); got });
+                    ?zero := {
+                        rw(r.word);
+                        have rule: (b: Bool) → beq(copied(b, q.start(c, x, y)), bv(0, 64)) = ! b :=
+                            λ b => match b {
+                                true => Refl(),
+                                false => Refl(),
+                            };
+                        rule(saves(e))
+                    };
+                })
+        }
+    }
+
+    struct Difference(a, b: Location, fs, gs: List<Feature>, s: Input, d: Source::Scalar::Definition) {
+        total: Total(s, d),
+        plain: Runs(a, fs, s, false),
+        spill: Runs(b, gs, s, true),
+        answers: (c, k: Context) → (x, y: u32) → (v, w: View)
+            → Report(a, s, false, c, x, y, v)
+                → Report(b, s, true, k, x, y, w)
+                → ((v.gpr.rax = w.gpr.rax) × (v.gpr.rdx = w.gpr.rdx → Empty)),
+    }
+
+    theorem compare(
+        { a, b: Location }, { fs, gs: List<Feature> }, { s: Input }, { d: Source::Scalar::Definition },
+        h: Total(s, d),
+        p: Runs(a, fs, s, false),
+        r: Runs(b, gs, s, true),
+    ): Difference(a, b, fs, gs, s, d) {
+        Difference::mk(h, p, r, λ c k x y v w left right => {
+            let z := d.evaluate(s.mode, x, y).bits;
+            have got: s.evaluate(x, y) = Some(z) := {
+                rw(Input::evaluate, h.read, Option::bind_ret_l, h.safe(x, y));
+                Refl()
+            };
+            have same := left.result(z, got).trans(right.result(z, got).symm);
+            (same, λ eq => {
+                have no := left.zero;
+                rw(eq, right.zero) in no;
+                impossible_ft(no)
+            })
+        })
+    }
+}

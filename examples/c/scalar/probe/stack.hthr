@@ -1,0 +1,102 @@
+// Keep the caller's own return word, the saved return from the inner
+// CALL and the separate initialized word apart. Every statement
+// about the slot below is about the memory after the callee returns.
+export import self::enter;
+export import examples::c::relay::resume;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import std::tactic::bv_decide;
+
+namespace C::Object::Scalar::Probe {
+    fn saves(e: Effect) → Bool {
+        match e {
+            keep => false,
+            save(_) => true,
+        }
+    }
+
+    fn fits(e: Effect) → Sort {
+        match e {
+            keep => Unit,
+            save(f) => (x: View) → f(x) = x.gpr.rsp + bv(8, 64),
+        }
+    }
+
+    fn copied(saved: Bool, v: View) → Linear {
+        if saved { Slot::base(v) } else { bv(0, 64) }
+    }
+
+    fn memory(saved: Bool, v: View) → Bytewise {
+        let m := entry(0, v).mem;
+        if saved { m.write(8, slot(v), Slot::base(v)) } else { m }
+    }
+
+    namespace Layout(v: View) {
+        theorem lower: Relay::slot(slot(v)).Apart(v.top()) {
+            have lo: ble(8, Bits::toNat(v.gpr.rsp - slot(v))) := by bv_decide;
+            have hi: ble(8, Bits::toNat(slot(v) - v.gpr.rsp)) := by bv_decide;
+            Range::apart(_, _, le_of_leb(lo), le_of_leb(hi))
+        }
+
+        theorem middle: Relay::slot(prepared(v).down()).Apart(v.top()) {
+            have lo: ble(8, Bits::toNat(v.gpr.rsp - prepared(v).down())) := by bv_decide;
+            have hi: ble(8, Bits::toNat(prepared(v).down() - v.gpr.rsp)) := by bv_decide;
+            Range::apart(_, _, le_of_leb(lo), le_of_leb(hi))
+        }
+
+        theorem separate: Relay::slot(prepared(v).down()).Apart(Relay::slot(slot(v))) {
+            have lo: ble(8, Bits::toNat(slot(v) - prepared(v).down())) := by bv_decide;
+            have hi: ble(8, Bits::toNat(prepared(v).down() - slot(v))) := by bv_decide;
+            Range::apart(_, _, le_of_leb(lo), le_of_leb(hi))
+        }
+
+        theorem outer(saved: Bool): memory(saved, v).word(64, 8, v.gpr.rsp) = v.returnTo() {
+            have initial := Bytewise::same_word(_, _, 64, 8, v.gpr.rsp,
+                Bytewise::write_elsewhere(v.mem, 8, slot(v), bv(0, 64), v.top(), lower(v)));
+            have push := Bytewise::same_word(_, _, 64, 8, v.gpr.rsp,
+                prepared(v).called_keeps(return_pc(v), dest(0, v), v.top(), middle(v)));
+            have copy := Bytewise::same_word(_, _, 64, 8, v.gpr.rsp,
+                Bytewise::write_elsewhere(entry(0, v).mem, 8, slot(v), Slot::base(v), v.top(), lower(v)));
+            match saved {
+                false => push.trans(initial),
+                true => copy.trans(push).trans(initial),
+            }
+        }
+
+        theorem observe(saved: Bool): memory(saved, v).word(64, 8, slot(v)) = copied(saved, v) {
+            match saved {
+                false => Bytewise::same_word(_, _, 64, 8, slot(v),
+                    prepared(v).called_keeps(return_pc(v), dest(0, v), Relay::slot(slot(v)), separate(v))).trans(
+                    Bytewise::word_kept(v.mem, slot(v), bv(0, 64))
+                ),
+                true => Bytewise::word_kept(entry(0, v).mem, slot(v), Slot::base(v)),
+            }
+        }
+    }
+
+    namespace Inside({ a: ℕ }, { v, x: View }, h: Relay::Reached(entry(a, v), x)) {
+        theorem local: Slot::base(x) = slot(v) { rw(Slot::base, h.rsp); by bv_decide }
+
+        theorem release: x.gpr.rsp + bv(8, 64) = Slot::base(v) { rw(h.rsp); Bits::down_up(_) }
+
+        theorem grant({ own: Rights }, room: Room(own, v), e: Effect): e.granted(own, x) {
+            match e {
+                keep => (),
+                save(_) => { rw(Effect::granted, Slot::area, local(h)); room.slot },
+            }
+        }
+
+        theorem effect(e: Effect, good: fits(e)): e.memory(x) = memory(saves(e), v) {
+            match e {
+                keep => h.memory,
+                save(f) => {
+                    have value: f(x) = Slot::base(v) := good(x).trans(release(h));
+                    rw(Effect::memory, Slot::put, h.memory, local(h), value);
+                    Refl()
+                },
+            }
+        }
+    }
+}
