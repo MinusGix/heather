@@ -1,0 +1,94 @@
+// The platform code has finished setting up the watcher. Both paths
+// enter the same checked store block with the same three logical
+// arguments, although their registers and incoming memory can differ.
+export import self::registration;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work {
+    struct Block {
+        body: Reloc::Body,
+        part: Reloc::Piece,
+        stores: Initializer,
+    }
+
+    struct Verified(b: Block, s: Source::Owner::Site, l: Source::Owner::Layout) {
+        source: Reloc::InBody(b.body, s.reg.init, b.part),
+        abi: b.body.abi = b.stores.abi,
+        extent: b.stores.next = b.part.fragment.raw.len(),
+        geometry: Geometry(b.stores, l),
+        runs: b.stores.Runs(l, b.part.code),
+    }
+
+    // Only the old tail, not the entire memory function, has to
+    // survive the calls before the writes.
+    fn Args::last(q: Args, m: Bytewise) → Linear { m.word(64, 8, q.queue()) }
+
+    struct Writable(i: Initializer, l: Source::Owner::Layout, own: Rights, q: Args, last: Linear) {
+        pointer: own.Writes(q.link(l)),
+        before: Effect::MayWrite(own, i.before(q)),
+        queue: own.Reads(q.tail()),
+        rest: Effect::MayWrite(own, i.finish(q, last)),
+        flags: i.abi = Target::windows → own.Reads(Range::mk(q.status(), 4)),
+        callback: own.Writes(Range::mk(q.saved(l), 8)),
+        apart: Range::mk(last, 8).Apart(q.link(l)),
+    }
+
+    struct Prepared(b: Block, bias: Linear, q: Args, last: Linear, v: View) {
+        pc: v.rip = b.part.fragment.at(bias),
+        values: b.stores.values(v) = q,
+        tail: q.last(v.mem) = last,
+    }
+
+    struct Installed(b: Block, l: Source::Owner::Layout, bias: Linear, q: Args, u: View) {
+        pc: u.rip = b.part.fragment.at(bias) + bv(b.stores.next, 64),
+        slots: Stored(l, q.parent, q.handle, q.callback, u.mem),
+    }
+
+    namespace Verified({ b: Block }, { s: Source::Owner::Site }, { l: Source::Owner::Layout }, e: Verified(b, s, l)) {
+        theorem permits(
+            { own: Rights }, { v: View },
+            member: b.stores.values(v).handle = b.stores.values(v).parent + bv(l.path.member, 64),
+            r: Writable(b.stores, l, own, b.stores.values(v), b.stores.values(v).last(v.mem)),
+        ): Access(b.stores, l, own, v) {
+            have rest: Effect::MayWrite(own, b.stores.rest(l, v)) := {
+                rw(Initializer::rest, e.geometry.tail(member));
+                r.rest
+            };
+            Access::mk(r.pointer, r.before, r.queue, rest, r.flags, r.callback)
+        }
+
+        theorem install(
+            { own: Rights }, { bias: Linear }, { q: Args }, { last: Linear }, { v: View },
+            checked: Source::Owner::Checked(l), sound: Rights::Sound(own),
+            loaded: b.body.Loaded(own, bias),
+            member: q.handle = q.parent + bv(l.path.member, 64),
+            r: Writable(b.stores, l, own, q, last),
+            p: Prepared(b, bias, q, last, v),
+        ): Eventually(own, Installed(b, l, bias, q), v) {
+            have pg: Program(own, v.rip, b.part.code) := {
+                rw(p.pc);
+                e.source.program(own := own, bias := bias, sound, loaded)
+            };
+            have sub: b.stores.values(v).handle = b.stores.values(v).parent + bv(l.path.member, 64) := {
+                rw(p.values);
+                member
+            };
+            have before: Writable(b.stores, l, own, b.stores.values(v), b.stores.values(v).last(v.mem)) := {
+                rw(p.values, p.tail);
+                r
+            };
+            have access := e.permits(sub, before);
+            Eventually::weaken(own := own, P := Written(b.stores, l, v), Q := Installed(b, l, bias, q), v := v,
+                e.runs(own, v, pg, access), λ u wrote => {
+                    have stay := e.geometry.fields(checked.alias, sub, before.apart, wrote);
+                    rw(p.values) in stay;
+                    Installed::mk({ rw(wrote.pc, p.pc); Refl() }, stay)
+                })
+        }
+    }
+}

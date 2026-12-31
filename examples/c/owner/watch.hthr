@@ -1,0 +1,138 @@
+// Linux can enter the store sequence immediately or first register
+// a watcher. Keep both possibilities, including the negative returns
+// at the two error continuations in the actual object.
+export import self::stage;
+export import examples::c::object::call_step;
+export import examples::c::object::whole;
+export import examples::c::tactic::test;
+import std::data::list::list;
+import x86::Thread::Act;
+import x86::Thread::Calls;
+import x86::Thread::Compare;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Work::Linux {
+    struct Watch {
+        part: Reloc::Piece,
+        spills: View → List<Linear>,
+        keep: Saved → Args,
+        event: Reloc::Edge,
+        io: Reloc::Edge,
+        error: ℕ,
+        close: ℕ,
+    }
+
+    fn input(v: View) → Args { args(Target::sysv, v) }
+
+    fn result(w: View) → u32 { Act::low(Size::b32, w.gpr.rax) }
+
+    fn Fresh(v: View) → Sort { v.mem.word(32, 4, input(v).watcher()) = bv(0xffffffff, 32) }
+
+    fn setup(v: View) → Linear { input(v).parent + bv(456, 64) }
+
+    fn writer(v: View) → Linear { input(v).parent + bv(512, 64) }
+
+    fn Watch::stack(p: Watch, v: View) → Stack { begin(v).save(p.spills(v)) }
+
+    fn Watch::slot(p: Watch, v: View) → Linear { p.stack(v).sp }
+
+    struct Room(p: Watch, own: Rights, v: View) {
+        up: v.flags.df = false,
+        writes: begin(v).Writes(own, p.spills(v)),
+        read: own.Reads(Range::mk(input(v).watcher(), 4)),
+        check: begin(v).Away(Range::mk(input(v).watcher(), 4), p.spills(v)),
+        tail: begin(v).Away(input(v).tail(), p.spills(v)),
+        pushes: p.stack(v).slot().Apart(input(v).tail()),
+        event: Returning::At(own, p.event, v.rip, p.slot(v)),
+        io: Returning::At(own, p.io, v.rip, p.slot(v)),
+        write: own.Writes(Range::mk(writer(v), 4)),
+    }
+
+    namespace Room({ p: Watch }, { own: Rights }, { v: View }, g: Room(p, own, v)) {
+        theorem guard: p.stack(v).mem.word(32, 4, input(v).watcher()) = v.mem.word(32, 4, input(v).watcher()) {
+            Bytewise::same_word(_, _, 32, 4, input(v).watcher(), begin(v).keeps(_, p.spills(v), g.check))
+        }
+
+        theorem closed(
+            h: beq(p.stack(v).mem.word(32, 4, input(v).watcher()) - bv(0xffffffff, 32), bv(0, 32)) = true,
+        ): Fresh(v) {
+            g.guard.symm.trans(Compare::equal(_, _, h))
+        }
+
+        theorem opened(
+            h: beq(p.stack(v).mem.word(32, 4, input(v).watcher()) - bv(0xffffffff, 32), bv(0, 32)) = false,
+        ): ¬Fresh(v) {
+            λ fresh => Compare::unequal(_, _, h, g.guard.trans(fresh))
+        }
+
+        theorem last: input(v).last(p.stack(v).mem) = input(v).last(v.mem) {
+            Bytewise::same_word(_, _, 64, 8, input(v).queue(), begin(v).keeps(_, p.spills(v), g.tail))
+        }
+    }
+
+    struct Join(p: Watch, b: Block, v, w: View) {
+        pc: w.rip = v.rip + bv(b.part.offset, 64),
+        sp: w.gpr.rsp = p.slot(v),
+        args: b.stores.values(w) = input(v),
+        tail: input(v).last(w.mem) = input(v).last(v.mem),
+    }
+
+    struct Event(p: Watch, v, z: View) {
+        call: Returning::Enter(p.event, v.rip, p.slot(v), p.stack(v).mem, z),
+        saved: p.keep(z.saved()) = input(v),
+        zero: z.gpr.rdi = bv(0, 64),
+        flags: z.gpr.rsi = bv(0x80800, 64),
+    }
+
+    fn Dispatch(p: Watch, b: Block, v, z: View) → Sort {
+        (Fresh(v) ∧ Returning::Sending(p.event, v.rip, p.slot(v), Event(p, v), z)) ∨ (¬Fresh(v) ∧ Join(p, b, v, z))
+    }
+
+    struct Back(p: Watch, e: Reloc::Edge, v, w: View) {
+        pc: w.rip = e.resume(v.rip),
+        sp: w.gpr.rsp = p.slot(v),
+        saved: p.keep(w.saved()) = input(v),
+        up: w.flags.df = false,
+        tail: input(v).last(w.mem) = input(v).last(v.mem),
+    }
+
+    struct Io(p: Watch, v, w, z: View) {
+        call: Returning::Enter(p.io, v.rip, p.slot(v), w.mem, z),
+        saved: p.keep(z.saved()) = input(v),
+        valid: result(w).sign_bit() = false,
+        loop: z.gpr.rdi = input(v).parent,
+        watcher: z.gpr.rsi = setup(v),
+        tag: z.gpr.rdx = bv(2, 64),
+        fd: z.gpr.rcx = Bits::zext(64, result(w)),
+        events: z.gpr.r8 = bv(1, 64),
+    }
+
+    struct Failed(at: ℕ, v, w, z: View) {
+        pc: z.rip = v.rip + bv(at, 64),
+        negative: result(w).sign_bit() = true,
+        same: result(z) = result(w),
+    }
+
+    fn Request(p: Watch, v, w, z: View) → Sort {
+        Failed(p.error, v, w, z) ∨ Returning::Sending(p.io, v.rip, p.slot(v), Io(p, v, w), z)
+    }
+
+    fn Check(p: Watch, b: Block, v, w, z: View) → Sort {
+        Failed(p.close, v, w, z) ∨ (result(w).sign_bit() = false ∧ Join(p, b, v, z))
+    }
+
+    struct Steps(p: Watch, b: Block) {
+        start: (own: Rights) → (v: View) → Program(own, v.rip, p.part.code)
+            → Room(p, own, v)
+            → Eventually(own, Dispatch(p, b, v), v),
+        next: (own: Rights) → (v: View) → Program(own, v.rip, p.part.code)
+            → Room(p, own, v)
+            → (w: View) → Back(p, p.event, v, w) → Eventually(own, Request(p, v, w), w),
+        finish: (own: Rights) → (v: View) → Program(own, v.rip, p.part.code)
+            → Room(p, own, v)
+            → (w: View) → Back(p, p.io, v, w) → Eventually(own, Check(p, b, v, w), w),
+    }
+}

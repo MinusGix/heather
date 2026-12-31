@@ -1,0 +1,87 @@
+// The two calls before first registration. Contracts are obligations
+// for the relocated addresses. Each may refer to its actual entry
+// and return states. A successful eventfd can therefore supply a
+// resource or an invariant needed by uv__io_init_start.
+export import self::watch;
+export import examples::c::object::perform;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work::Linux {
+    struct Proven(p: Watch, b: Block, s: Source::Owner::Site) {
+        body: Reloc::Whole(b.body, s.reg.init, p.part),
+        entry: p.part.entry = b.part.entry,
+        basic: b.body.features = [],
+        abi: b.body.abi = Target::sysv,
+        event: Reloc::Named(b.body, p.part, p.event, b"eventfd"),
+        io: Reloc::Named(b.body, p.part, p.io, b"uv__io_init_start"),
+        steps: Steps(p, b),
+    }
+
+    struct Policy {
+        event: View → View → Sort,
+        io: View → View → Sort,
+    }
+
+    struct Reports(v: View, claim: View → View → Sort, z, w: View) {
+        tail: input(v).last(w.mem) = input(v).last(z.mem),
+        holds: claim(z, w),
+    }
+
+    struct Opened(p: Watch, rules: Policy, v, w: View) {
+        fresh: Fresh(v),
+        arrive: View,
+        arg: Event(p, v, arrive),
+        back: Back(p, p.event, v, w),
+        returns: rules.event(arrive, w),
+    }
+
+    struct Issued(p: Watch, rules: Policy, v, z: View) {
+        before: View,
+        opened: Opened(p, rules, v, before),
+        io: Io(p, v, before, z),
+    }
+
+    struct Started(p: Watch, rules: Policy, v, w: View) {
+        arrive: View,
+        request: Issued(p, rules, v, arrive),
+        back: Back(p, p.io, v, w),
+        returns: rules.io(arrive, w),
+    }
+
+    fn Needs(p: Watch, v, z: View) → Sort { Fresh(v) ∧ Event(p, v, z) }
+
+    struct Services(p: Watch, rules: Policy, own: Rights, bias: Linear, v: View) {
+        event: Returning::Implements(own, p.event.target(bias), Needs(p, v), Reports(v, rules.event)),
+        io: Returning::Implements(own, p.io.target(bias), Issued(p, rules, v), Reports(v, rules.io)),
+    }
+
+    theorem Room::back(
+        { p: Watch }, { own: Rights }, { v: View },
+        h: Room(p, own, v),
+        { e: Reloc::Edge }, { m: Bytewise }, { z, w: View }, { claim: View → View → Sort },
+        call: Returning::Enter(e, v.rip, p.slot(v), m, z),
+        saved: p.keep(z.saved()) = input(v),
+        last: input(v).last(m) = input(v).last(v.mem),
+        reply: Returning::After(e, v.rip, p.slot(v), Reports(v, claim), z, w),
+    ): Back(p, e, v, w) {
+        have written: input(v).last(z.mem) = input(v).last(m) := {
+            rw(call.bytes);
+            Bytewise::same_word(_, _, 64, 8, input(v).queue(),
+                Bytewise::write_elsewhere(m, 8, p.stack(v).down(), e.resume(v.rip), input(v).tail(), h.pushes))
+        };
+        Back::mk(reply.resumed.pc, reply.resumed.stack, cong_fn(p.keep, reply.resumed.saved).trans(saved),
+            reply.resumed.up, reply.result.tail.trans(written).trans(last))
+    }
+
+    struct Run(p: Watch, b: Block, s: Source::Owner::Site, rules: Policy, own: Rights, bias: Linear, v: View) {
+        proof: Proven(p, b, s),
+        pg: Program(own, v.rip, p.part.code),
+        at: v.rip = p.part.fragment.at(bias),
+        room: Room(p, own, v),
+        calls: Fresh(v) → Services(p, rules, own, bias, v),
+    }
+}

@@ -1,0 +1,92 @@
+// Distinguish a reused watcher, a completed startup and the two
+// distinct failure continuations. The start of a failure path is
+// observable even without a specification for errno or closing.
+export import self::services;
+import x86::Thread::Pieces;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work::Linux {
+    struct Active(p: Watch, rules: Policy, v: View) {
+        done: View,
+        started: Started(p, rules, v, done),
+        good: result(done).sign_bit() = false,
+    }
+
+    struct EventError(p: Watch, rules: Policy, v, z: View) {
+        done: View,
+        opened: Opened(p, rules, v, done),
+        error: Failed(p.error, v, done, z),
+    }
+
+    struct IoError(p: Watch, rules: Policy, v, z: View) {
+        done: View,
+        started: Started(p, rules, v, done),
+        error: Failed(p.close, v, done, z),
+    }
+
+    fn Success(p: Watch, rules: Policy, v: View) → Sort { ¬Fresh(v) ∨ Active(p, rules, v) }
+
+    fn Failure(p: Watch, rules: Policy, v, z: View) → Sort { EventError(p, rules, v, z) ∨ IoError(p, rules, v, z) }
+
+    fn Outcome(p: Watch, b: Block, rules: Policy, v, z: View) → Sort {
+        Failure(p, rules, v, z) ∨ (Success(p, rules, v) ∧ Join(p, b, v, z))
+    }
+
+    namespace Run({ p: Watch }, { b: Block }, { s: Source::Owner::Site }, { rules: Policy },
+        { own: Rights }, { bias: Linear }, { v: View }, r: Run(p, b, s, rules, own, bias, v)) {
+        theorem finish(w: View, started: Started(p, rules, v, w)): Eventually(own, Outcome(p, b, rules, v), w) {
+            Eventually::weaken(own := own, P := Check(p, b, v, w), Q := Outcome(p, b, rules, v), v := w,
+                r.proof.steps.finish(own, v, r.pg, r.room, w, started.back), λ z h => match h {
+                    Inl(no) => Inl(Inr(IoError::mk(w, started, no))),
+                    Inr(yes) => Inr(⟨Inr(Active::mk(w, started, yes.left)), yes.right⟩),
+                })
+        }
+
+        theorem io(
+            { w: View },
+            prior: Opened(p, rules, v, w),
+            { y: View },
+            send: Returning::Sending(p.io, v.rip, p.slot(v), Io(p, v, w), y),
+        ): Eventually(own, Outcome(p, b, rules, v), y) {
+            send.perform(r.proof.io, own := own, bias := bias, r.pg, r.at, r.room.io,
+                requires := Issued(p, rules, v), post := Reports(v, rules.io), r.calls(prior.fresh).io, m := w.mem,
+                λ z arg => arg.call, λ z arg => Issued::mk(w, prior, arg),
+                Q := Outcome(p, b, rules, v), λ z arg u reply => {
+                    have back := r.room.back(claim := rules.io, arg.call, arg.saved, prior.back.tail, reply);
+                    r.finish(u, Started::mk(z, Issued::mk(w, prior, arg), back, reply.result.holds))
+                })
+        }
+
+        theorem after(w: View, prior: Opened(p, rules, v, w)): Eventually(own, Outcome(p, b, rules, v), w) {
+            Eventually::then(own := own, P := Request(p, v, w), Q := Outcome(p, b, rules, v), v := w,
+                r.proof.steps.next(own, v, r.pg, r.room, w, prior.back), λ z h => match h {
+                    Inl(no) => Eventually::now(z, Inl(Inl(EventError::mk(w, prior, no)))),
+                    Inr(yes) => r.io(prior, yes),
+                })
+        }
+
+        theorem event(
+            fresh: Fresh(v),
+            { y: View },
+            send: Returning::Sending(p.event, v.rip, p.slot(v), Event(p, v), y),
+        ): Eventually(own, Outcome(p, b, rules, v), y) {
+            send.perform(r.proof.event, own := own, bias := bias, r.pg, r.at, r.room.event,
+                requires := Needs(p, v), post := Reports(v, rules.event), r.calls(fresh).event, m := p.stack(v).mem,
+                λ z arg => arg.call, λ z arg => ⟨fresh, arg⟩,
+                Q := Outcome(p, b, rules, v), λ z arg u reply => {
+                    have back := r.room.back(claim := rules.event, arg.call, arg.saved, r.room.last, reply);
+                    r.after(u, Opened::mk(fresh, z, arg, back, reply.result.holds))
+                })
+        }
+
+        theorem run: Eventually(own, Outcome(p, b, rules, v), v) {
+            Eventually::then(own := own, P := Dispatch(p, b, v), Q := Outcome(p, b, rules, v), v := v,
+                r.proof.steps.start(own, v, r.pg, r.room), λ y h => match h {
+                    Inl(start) => r.event(start.left, start.right),
+                    Inr(done) => Eventually::now(y, Inr(⟨Inl(done.left), done.right⟩)),
+                })
+        }
+    }
+}
