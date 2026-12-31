@@ -41,6 +41,7 @@ namespace C::Object::Work {
         sp: u.gpr.rsp = c.frame.after(v).sp,
         align: u.gpr.rsp.resize(4) = v.gpr.rsp.resize(4),
         mem: u.mem = c.frame.after(v).mem,
+        up: u.flags.df = v.flags.df,
     }
 
     namespace Linked(
@@ -69,7 +70,7 @@ namespace C::Object::Work {
                 p.runs(own, v, program, g.ready),
                 λ u a => Lock::mk(a.callee.trans(dest),
                     { rw(-p.abi); a.arg.trans(g.start.address(pass)) },
-                    a.returns.trans(after), a.sp, { rw(a.sp); p.frame.alignment(v) }, a.mem))
+                    a.returns.trans(after), a.sp, { rw(a.sp); p.frame.alignment(v) }, a.mem, a.up))
         }
     }
 }

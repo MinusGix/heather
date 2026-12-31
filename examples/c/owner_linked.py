@@ -126,7 +126,7 @@ def prefix(name, row, version):
     if changed:
         req.append("Rights::reading(frame.slot(path, v), 8, q.read(Refl()))")
     req.extend(["Rights::writing(frame.before(v).down(), 8, q.call)", "q.lands",
-                "Arrived::mk(Refl(), Refl(), Refl(), Refl())"])
+                "Arrived::mk(Refl(), Refl(), Refl(), Refl(), Refl())"])
     return f"""{object_code(row, label)}
 
 namespace C::Object::Work::Observed::{name}::{side} {{

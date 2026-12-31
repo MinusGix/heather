@@ -57,6 +57,7 @@ namespace C::Object::Work {
         arg: first(b.abi, w) = b.address(k, v),
         sp: w.gpr.rsp = b.after(v).sp,
         mem: w.mem = b.after(v).mem,
+        up: w.flags.df = v.flags.df,
     }
 
     theorem Arrived::returns(
