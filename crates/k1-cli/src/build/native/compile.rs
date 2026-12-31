@@ -81,7 +81,7 @@ impl Code {
         if wrap_indices.len() != stub_starts.len() {
             return Err(io::Error::other("the compiler gave the wrong number of foreign wrapper stub offsets"));
         }
-        let wrap_start: std::collections::HashMap<u32, u32> = wrap_indices
+        let wrap_start: heather_k1::hash::HashMap<u32, u32> = wrap_indices
             .into_iter()
             .zip(stub_starts.iter().copied())
             .map(|(ext_idx, st)| (ext_idx as u32, st))

@@ -120,8 +120,12 @@ fn a_program_with_a_vector_gets_memory_by_itself() {
     // Its routines are small enough. Another try would take longer than all that a better choice could save.
     // Since its output waits in a page, there are two (issues/start-with-a-page-is-one-large-proof.md).
     let profile: serde_json::Value = serde_json::from_str(&at.read("build.json")).unwrap();
-    let tries: u64 = profile["jobs"].as_array().unwrap().iter().flat_map(|job| job["phases"].as_array().unwrap()).filter(|p| p[0] == "open the library").map(|p| p[2].as_u64().unwrap()).sum();
-    assert!(tries <= 2, "{tries}");
+    let opens = |phase: &str| -> u64 {
+        profile["jobs"].as_array().unwrap().iter().flat_map(|job| job["phases"].as_array().unwrap()).filter(|p| p[0] == phase).map(|p| p[2].as_u64().unwrap()).sum()
+    };
+    let (base_opens, tries) = (opens("open the library"), opens("open choosing round"));
+    assert!(base_opens <= 1, "base_opens={base_opens}");
+    assert!(tries <= 2, "tries={tries}");
     let proof = at.read("proof.hthr");
     // It does what the source says, or the growing heap ran out of room on an allocation it requested.
     for part in ["EndsOn(there, olds, words, o,", "theorem made: whole.MadeSo(promise, file)"] { assert!(proof.contains(part), "{part}") }

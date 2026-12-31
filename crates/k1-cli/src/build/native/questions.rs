@@ -475,6 +475,7 @@ impl Questions {
     /// Open all base (compiler + library + user) modules once, serializing first-time
     /// checking of the compiler across concurrent `heather build` processes.
     pub(super) fn open_base<'a>(&'a self, workspace: &Workspace) -> Result<heather_k1_modules::Opened<'a>, String> {
+        let opening = trace::phase("open the library");
         let shared = self.shared_library_files();
         if heather_k1_modules::unchecked(workspace.caches(), &shared) > 0 {
             // Coordinate concurrent first builds so only one checks the compiler while the rest wait.
@@ -484,15 +485,12 @@ impl Questions {
                 eprintln!("Checking the compiler, which is a part of the library, before its first use. This takes a minute or more, once.");
             }
             if remaining > 0 {
-                let opening = trace::phase("open the library");
                 match workspace.check(&shared, false)? {
                     Ok(_) => {}
                     Err(found) => return Err(found.without(QUESTIONS).report()),
                 }
-                drop(opening);
             }
         }
-        let opening = trace::phase("open the library");
         let base = self.base_files();
         let opened = match workspace.open_checked(base)? {
             Ok(opened) => opened,
@@ -513,7 +511,7 @@ impl Questions {
         answer: impl FnOnce(&Client<'_>) -> io::Result<T>,
     ) -> Result<Result<T, Vec<String>>, String> {
         let extra = &self.files[self.base_count..];
-        let opening = trace::phase("open the library");
+        let opening = trace::phase("open choosing round");
         let extended = match workspace.extend_checked(base, extra) {
             Ok(Ok(extended)) => extended,
             Ok(Err(found)) => {
