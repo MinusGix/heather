@@ -43,6 +43,13 @@ def measure(item):
                 dest=dest, exit=finish, symbol=name, definitions=hits)
 
 
+def missing(program, platform):
+    sparse = "⟨Refl(), Refl(), Refl(), Refl()⟩" if platform == "linux" else "()"
+    return f"""    theorem missing: Miss(build, tables, {program}) {{
+        Miss::mk(Refl(), Refl(), {sparse})
+    }}"""
+
+
 def misses(links):
     parts = ["import self::entry;\nimport examples::c::errname::miss;"]
     seen = set()
@@ -50,31 +57,32 @@ def misses(links):
         i = item["caller"]
         if item["version"] == "forward" and i not in seen:
             seen.add(i)
-            sparse = "⟨Refl(), Refl(), Refl(), Refl()⟩" if item["platform"] == "linux" else "()"
+            program = f"Source::ErrName::Build{i}::program"
             parts.append(f"""namespace C::Object::ErrName::Caller{i} {{
-    theorem missing: Miss(build, tables, Source::ErrName::Build{i}::program) {{
-        Miss::mk(Refl(), Refl(), {sparse})
-    }}
+{missing(program, item["platform"])}
 }}""")
     return "\n\n".join(parts) + "\n"
 
 
-def printer(item, provider):
-    data = item["print"]
-    ns = f"ErrName::Caller{item['caller']}"
-    return f"""namespace {group(item, provider)} {{
-    fn printer → ErrName::Print {{
+def instructions(data, tables, program):
+    return f"""    fn printer → ErrName::Print {{
         ErrName::Print::mk({fragment(data["block"])}, {data["rel"]}, {fragment(data["text"])},
             {fragment(data["site"])}, {data["delta"]}, {data["dest"]}, {fragment(data["exit"])})
     }}
 
-    theorem instructions: ErrName::Print::Checked(caller, {ns}::tables, pair.p, printer) {{
+    theorem instructions: ErrName::Print::Checked(caller, {tables}, {program}, printer) {{
         ErrName::Print::Checked::mk(Refl(),
             {decoded("caller.prepare(printer.rel)")},
             Refl(), Refl(), Refl(),
             {decoded("[Relay::call(printer.delta)]")},
             Refl(), Refl(), Fragment::Checked::mk(Refl(), caller.decoded))
-    }}
+    }}"""
+
+
+def printer(item, provider):
+    ns = f"ErrName::Caller{item['caller']}"
+    return f"""namespace {group(item, provider)} {{
+{instructions(item['print'], ns + '::tables', 'pair.p')}
 
     theorem dispatch: ErrName::Caller(caller, pair, {ns}::tables, rows, {ns}::header, printer) {{
         ErrName::Caller::mk(named, {ns}::missing, instructions,

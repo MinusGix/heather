@@ -52,6 +52,7 @@ def run(opt, providers):
                 folder = opt.out / platform / "controls"
                 row["refused"] = audit.controls(folder, row)
                 row["refused_arms"] = refuse.arms(folder, record["links"], platform)
+                row["refused_dispatch"] = refuse.dispatch(folder, record["links"], platform)
 
     current = clients.providers(opt.strings)
     require(digest(inputs) == record["strings_sha256"] and current == providers, "different provider inputs")

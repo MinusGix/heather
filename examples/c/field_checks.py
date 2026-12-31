@@ -17,7 +17,20 @@ import relay
 
 
 def theorem_lines(text, goal):
-    begin = text.index("{", text.index(f"theorem {goal}:"))
+    # Skip arguments (including implicit ones in braces) before looking
+    # for the body of a generated theorem.
+    match = re.search(r"\btheorem " + re.escape(goal) + r"(?=\(|:)", text)
+    require(match is not None, f"missing theorem {goal}")
+    pos = match.end()
+    if text[pos] == "(":
+        depth = 0
+        for i in range(pos, len(text)):
+            depth += (text[i] == "(") - (text[i] == ")")
+            if not depth:
+                pos = i + 1
+                break
+        require(not depth, f"unclosed arguments of {goal}")
+    begin = text.index("{", pos)
     first = text.count("\n", 0, begin) + 1
     # Generated path proofs can nest branch blocks inside a theorem.
     depth = 0
