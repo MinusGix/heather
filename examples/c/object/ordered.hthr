@@ -1,0 +1,25 @@
+// A linker may receive PC-relative fields in a different order
+// from their positions in the section. Keep the file order as the
+// statement of the theorem and only reorder the calculation.
+export import self::agreement;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::mem;
+import std::order::sorted;
+
+namespace C::Object::Reloc {
+    fn relocate(text: u64, book: Addresses, xs: List<Field>, start: ℕ, before: List<u8>) → Option<List<u8>> {
+        apply_fields(text, book, xs.sort_by(λ r => r.at), start, before)
+    }
+
+    theorem relocated(
+        text: u64, book: Addresses, xs: List<Field>, start: ℕ, before, after: List<u8>,
+        run: relocate(text, book, xs, start, before) = Some(after),
+    ): Agreement(text, book, xs, start, before, after) {
+        let key := λ (r: Field) => r.at;
+        have p := List::perm_sort_by(xs, key);
+        have a := agreement(text, book, xs.sort_by(key), start, before, after, run);
+        ⟨a.size, λ x h => a.addresses(x, Perm::mem(p, h)),
+            λ i h => a.same(i, λ x m => h(x, Perm::mem(Perm::sym(p), m)))⟩
+    }
+}

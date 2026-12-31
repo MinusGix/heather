@@ -1,6 +1,6 @@
 // The same backward call with an explicit ELF addend of -4
 // and an implicit COFF addend of zero. Preserve the last byte.
-import self::agreement;
+import self::ordered;
 import std::core::option;
 import std::data::list::list;
 
@@ -32,6 +32,16 @@ namespace C::Object::Reloc::Tests {
     theorem no_stub: apply_fields(0x1000, lookup([Value::mk(3, false, 0x1000)]), [elf], 0, code) = None { Refl() }
 
     theorem repeated: apply_fields(0x1000, lookup(table), [elf, elf], 0, code) = None { Refl() }
+
+    fn later → Field { Field::mk(7, 3, true, Some(0xfffffffffffffffc)) }
+
+    theorem unsorted: relocate(0x1000, lookup(table), [later, elf], 0, code ++ code)
+        = Some(linked ++ b"\xe8\xf5\xff\xff\xff\xc3")
+    {
+        Refl()
+    }
+
+    theorem collision: relocate(0x1000, lookup(table), [later, elf, later], 0, code ++ code) = None { Refl() }
 
     theorem short: apply_fields(0x1000, lookup(table), [elf], 0, code.take(4)) = None { Refl() }
 

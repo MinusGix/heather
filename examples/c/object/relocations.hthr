@@ -97,8 +97,8 @@ namespace C::Object::Reloc {
         }
     }
 
-    // The order is the order in the file. Reject overlapping and
-    // out-of-order fields in this interval. All other bytes are copied.
+    // Apply fields in address order. Reject overlaps and copy
+    // all other bytes. See relocate for arbitrary file order.
     fn apply_fields(text: u64, book: Addresses, xs: List<Field>, start: ℕ, before: List<u8>) → Option<List<u8>> {
         match xs generalizing (start, before) {
             [] => Some(before),
