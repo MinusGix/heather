@@ -1,0 +1,99 @@
+// Compare the end of one interval against the start of the other.
+// Addresses are unsigned. The live interval must not wrap around zero.
+export import self::clang_test;
+import std::data::bitvec::signed;
+import std::tactic;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Shift::Select::Clang {
+    fn second(t: Target, v: View) → Linear {
+        match t {
+            sysv => v.gpr.r10,
+            windows => v.gpr.rdi,
+        }
+    }
+
+    struct CheckOther(t: Target, p: Linear, g, n: ℕ, v, w: View) {
+        at: w.rip = pc(t, v, Point::other),
+        work: Work(t, n, v, w),
+        from: second(t, w) = p,
+        overlap: g < n,
+    }
+
+    theorem dest(x, n: Linear): x - (n + bv(1, 64)) + bv(17, 64) = x + bv(16, 64) - n { by bv_decide }
+
+    theorem front(x, n: Linear): n - (n + bv(1, 64)) + x + bv(1, 64) = x { by bv_decide }
+
+    theorem plus(p: Linear, n: ℕ, fits: p.to_nat() + n < 2 ^ 64): (p + bv(n, 64)).to_nat() = p.to_nat() + n {
+        rw(BitVec::to_nat_add_mod, BitVec::to_nat_of_nat(64, n, by omega));
+        mod_of_lt(_, _, fits)
+    }
+
+    theorem end_at(t: Target, v: View): start(t, v) + bv(16, 64) = end(t, v) {
+        match t {
+            sysv => Linear::plus_plus(v.gpr.rsp, 16, 16),
+            windows => Linear::plus_plus(v.gpr.rsp, 32, 16),
+        }
+    }
+
+    fn check_left(t: Target, u: View) → Bool {
+        ! Compare::borrow(start(t, u) - u.gpr.rax + bv(17, 64), colon(t, u) + u.gpr.rcx)
+    }
+
+    fn check_right(t: Target, u: View) → Bool {
+        Compare::borrow(u.gpr.rcx - u.gpr.rax + second(t, u) + bv(1, 64), end(t, u))
+    }
+
+    namespace Preserved({ t: Target }, { v, w: View }, x: Preserved(t, v, w)) {
+        theorem base: start(t, w) = start(t, v) {
+            match t {
+                sysv => cong_fn(λ a => a + bv(16, 64), x.stack),
+                windows => cong_fn(λ a => a + bv(32, 64), x.stack),
+            }
+        }
+
+        theorem end: Clang::end(t, w) = Clang::end(t, v) { rw(-end_at(t, w), -end_at(t, v), x.base); Refl() }
+    }
+
+    namespace Ready({ own: Rights }, { t: Target }, { p: Linear }, { g, n: ℕ }, { v: View },
+        h: Ready(own, t, p, g, n, v)) {
+        theorem reaches: end(t, v) - bv(n, 64) = p + bv(g, 64) {
+            rw(-h.span.finish, -Linear::plus_plus(p, g, n));
+            BitVec::add_sub_cancel(_, _)
+        }
+
+        theorem left({ u: View }, x: Work(t, n, v, u)): check_left(t, u) = (! blt(g, n)) {
+            have bound := h.linear;
+            have loc: start(t, u) - u.gpr.rax + bv(17, 64) = p + bv(g, 64) := {
+                rw(x.keep.base, x.next, -Bits::count_up(n), dest, end_at);
+                h.reaches
+            };
+            rw(check_left, loc, x.keep.from, h.from, x.masked, Compare::below64, plus(p, g, by omega), plus(p, n, by omega));
+            by ground
+        }
+
+        // With at least eight bytes still to move, nonoverlap inside
+        // this array forces the unique pair of equal length halves.
+        theorem halves({ u: View }, x: Large(t, n, v, u), branch: check_left(t, u) = true): g = 8 ∧ n = 8 {
+            rw(h.left(x.work)) in branch;
+            have apart: n <= g := by ground(branch);
+            have fits := h.span.room;
+            have low := x.low;
+            ⟨by omega, by omega⟩
+        }
+
+        theorem overlaps({ u: View }, x: Work(t, n, v, u), branch: check_left(t, u) = false): g < n {
+            rw(h.left(x)) in branch;
+            by ground(branch)
+        }
+
+        theorem right({ u: View }, x: CheckOther(t, p, g, n, v, u), branch: check_right(t, u) = false): Empty {
+            rw(check_right, x.work.masked, x.work.next, -Bits::count_up(n), front, x.from, x.work.keep.end,
+                Compare::below64, -h.span.finish, plus(p, g + n, h.linear)) in branch;
+            have wrong: p.to_nat() + (g + n) <= p.to_nat() := by ground(branch);
+            have gap := h.span.positive;
+            by omega
+        }
+    }
+}

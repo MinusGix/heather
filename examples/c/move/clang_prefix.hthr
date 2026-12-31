@@ -1,44 +1,74 @@
 // Clang's count and overlap checks. The branches target separate
 // scalar, eight-byte and vector paths.
 export import examples::c::object::decoded_line;
+import x86::Thread::Asm;
+import x86::Syntax::Operand;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::State::Regs;
+import x86::Base::Address;
 
 namespace C::Object::Shift::Select {
+    fn check_sysv → Code {
+        [
+            hint(b"\x48\x83\xfb\x10", Asm::cmpImm(Size::b64, Gpr::rbx, 0x10), Refl()),
+            hint(b"\x48\x8b\x04\x24", Asm::load(Size::b64, Gpr::rax, Asm::at(Gpr::rsp) with { seg = Seg::ss, disp = bv(0, 64) }), Refl()),
+            hint(b"\x0f\x84\xb4\x02\x00\x00", Asm::jcc(Cond::equal, bv(692, 64)), Refl()),
+            hint(b"\x48\x8d\x14\x1c", Instr::move(Move::lea(Size16Up::b64, Gpr::rdx, Asm::index(Gpr::rsp, Gpr::rbx, Scale::x1) with { seg = Seg::ss, disp = bv(0, 64) })), Refl()),
+            hint(b"\x48\x83\xc2\x10", Asm::aluImm(AluOp::add, Size::b64, Gpr::rdx, 0x10), Refl()),
+            hint(b"\x48\x29\xc2", Asm::alu(AluOp::sub, Size::b64, Gpr::rdx, Gpr::rax), Refl()),
+            hint(b"\x85\xd2", Asm::test(Size::b32, Gpr::rdx, Gpr::rdx), Refl()),
+            hint(b"\x0f\x8e\x85\x02\x00\x00", Asm::jcc(Cond::lessOrEqual, bv(645, 64)), Refl()),
+        ]
+    }
+
+    fn check_windows → Code {
+        [
+            hint(b"\x49\x83\xff\x10", Asm::cmpImm(Size::b64, Gpr::r15, 0x10), Refl()),
+            hint(b"\x0f\x84\x83\x02\x00\x00", Asm::jcc(Cond::equal, bv(643, 64)), Refl()),
+            hint(b"\x4a\x8d\x14\x3c", Instr::move(Move::lea(Size16Up::b64, Gpr::rdx, Asm::index(Gpr::rsp, Gpr::r15, Scale::x1) with { seg = Seg::ss, disp = bv(0, 64) })), Refl()),
+            hint(b"\x48\x83\xc2\x20", Asm::aluImm(AluOp::add, Size::b64, Gpr::rdx, 0x20), Refl()),
+            hint(b"\x48\x29\xfa", Asm::alu(AluOp::sub, Size::b64, Gpr::rdx, Gpr::rdi), Refl()),
+            hint(b"\x85\xd2", Asm::test(Size::b32, Gpr::rdx, Gpr::rdx), Refl()),
+            hint(b"\x0f\x8e\x5a\x02\x00\x00", Asm::jcc(Cond::lessOrEqual, bv(602, 64)), Refl()),
+        ]
+    }
+
+    fn check(t: Target) → Code {
+        match t {
+            sysv => check_sysv,
+            windows => check_windows,
+        }
+    }
+
+    theorem check_decoded(t: Target): Code::AllRight(check(t)) {
+        match t {
+            sysv => Code::decoded(check_sysv, Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+            windows => Code::decoded(check_windows, Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+        }
+    }
+
     fn choose_sysv → Code {
         [
-            line(b"\x48\x83\xfb\x10", Triv), // cmp rbx,0x10
-            line(b"\x48\x8b\x04\x24", Triv), // mov rax,QWORD PTR [rsp]
-            line(b"\x0f\x84\xb4\x02\x00\x00", Triv), // je 101f
-            line(b"\x48\x8d\x14\x1c", Triv), // lea rdx,[rsp+rbx*1]
-            line(b"\x48\x83\xc2\x10", Triv), // add rdx,0x10
-            line(b"\x48\x29\xc2", Triv), // sub rdx,rax
-            line(b"\x85\xd2", Triv), // test edx,edx
-            line(b"\x0f\x8e\x85\x02\x00\x00", Triv), // jle 1003
-            line(b"\x89\xd1", Triv), // mov ecx,edx
-            line(b"\x81\xe1\xff\xff\xff\x7f", Triv), // and ecx,0x7fffffff
-            line(b"\x8d\x42\x01", Triv), // lea eax,[rdx+0x1]
-            line(b"\x48\x8d\x78\xff", Triv), // lea rdi,[rax-0x1]
-            line(b"\xbe\x01\x00\x00\x00", Triv), // mov esi,0x1
-            line(b"\x48\x83\xff\x08", Triv), // cmp rdi,0x8
-            line(b"\x0f\x82\xfe\x01\x00\x00", Triv), // jb f9a
+            hint(b"\x89\xd1", Asm::mov(Size::b32, Gpr::rcx, Gpr::rdx), Refl()),
+            hint(b"\x81\xe1\xff\xff\xff\x7f", Asm::aluImm(AluOp::and, Size::b32, Gpr::rcx, 0x7fffffff), Refl()),
+            hint(b"\x8d\x42\x01", Instr::move(Move::lea(Size16Up::b32, Gpr::rax, Asm::after(Gpr::rdx, 1))), Refl()),
+            hint(b"\x48\x8d\x78\xff", Instr::move(Move::lea(Size16Up::b64, Gpr::rdi, Asm::at(Gpr::rax) with { disp = Asm::back(1) })), Refl()),
+            hint(b"\xbe\x01\x00\x00\x00", Asm::movImm(Size::b32, Gpr::rsi, 0x1), Refl()),
+            hint(b"\x48\x83\xff\x08", Asm::cmpImm(Size::b64, Gpr::rdi, 0x8), Refl()),
+            hint(b"\x0f\x82\xfe\x01\x00\x00", Asm::jcc(Cond::below, bv(510, 64)), Refl()),
         ]
     }
 
     fn choose_windows → Code {
         [
-            line(b"\x49\x83\xff\x10", Triv), // cmp r15,0x10
-            line(b"\x0f\x84\x83\x02\x00\x00", Triv), // je f5f
-            line(b"\x4a\x8d\x14\x3c", Triv), // lea rdx,[rsp+r15*1]
-            line(b"\x48\x83\xc2\x20", Triv), // add rdx,0x20
-            line(b"\x48\x29\xfa", Triv), // sub rdx,rdi
-            line(b"\x85\xd2", Triv), // test edx,edx
-            line(b"\x0f\x8e\x5a\x02\x00\x00", Triv), // jle f49
-            line(b"\x89\xd1", Triv), // mov ecx,edx
-            line(b"\x81\xe1\xff\xff\xff\x7f", Triv), // and ecx,0x7fffffff
-            line(b"\x8d\x42\x01", Triv), // lea eax,[rdx+0x1]
-            line(b"\x4c\x8d\x48\xff", Triv), // lea r9,[rax-0x1]
-            line(b"\x41\xb8\x01\x00\x00\x00", Triv), // mov r8d,0x1
-            line(b"\x49\x83\xf9\x08", Triv), // cmp r9,0x8
-            line(b"\x0f\x82\xdb\x01\x00\x00", Triv), // jb ee9
+            hint(b"\x89\xd1", Asm::mov(Size::b32, Gpr::rcx, Gpr::rdx), Refl()),
+            hint(b"\x81\xe1\xff\xff\xff\x7f", Asm::aluImm(AluOp::and, Size::b32, Gpr::rcx, 0x7fffffff), Refl()),
+            hint(b"\x8d\x42\x01", Instr::move(Move::lea(Size16Up::b32, Gpr::rax, Asm::after(Gpr::rdx, 1))), Refl()),
+            hint(b"\x4c\x8d\x48\xff", Instr::move(Move::lea(Size16Up::b64, Gpr::r9, Asm::at(Gpr::rax) with { disp = Asm::back(1) })), Refl()),
+            hint(b"\x41\xb8\x01\x00\x00\x00", Asm::movImm(Size::b32, Gpr::r8, 0x1), Refl()),
+            hint(b"\x49\x83\xf9\x08", Asm::cmpImm(Size::b64, Gpr::r9, 0x8), Refl()),
+            hint(b"\x0f\x82\xdb\x01\x00\x00", Asm::jcc(Cond::below, bv(475, 64)), Refl()),
         ]
     }
 
@@ -56,40 +86,64 @@ namespace C::Object::Shift::Select {
         }
     }
 
+    fn compare_sysv → Code {
+        [
+            hint(b"\x4c\x8d\x44\x24\x10", Instr::move(Move::lea(Size16Up::b64, Gpr::r8, Asm::at(Gpr::rsp) with { seg = Seg::ss, disp = bv(16, 64) })), Refl()),
+            hint(b"\x49\x29\xc0", Asm::alu(AluOp::sub, Size::b64, Gpr::r8, Gpr::rax), Refl()),
+            hint(b"\x49\x83\xc0\x11", Asm::aluImm(AluOp::add, Size::b64, Gpr::r8, 0x11), Refl()),
+            hint(b"\x4c\x8b\x14\x24", Asm::load(Size::b64, Gpr::r10, Asm::at(Gpr::rsp) with { seg = Seg::ss, disp = bv(0, 64) }), Refl()),
+            hint(b"\x4d\x8d\x0c\x0a", Instr::move(Move::lea(Size16Up::b64, Gpr::r9, Asm::index(Gpr::r10, Gpr::rcx, Scale::x1))), Refl()),
+            hint(b"\x4d\x39\xc8", Asm::cmp(Size::b64, Gpr::r8, Gpr::r9), Refl()),
+            hint(b"\x73\x1a", Asm::jcc(Cond::aboveOrEqual, bv(26, 64)), Refl()),
+        ]
+    }
+
+    fn compare_windows → Code {
+        [
+            hint(b"\x4c\x8d\x54\x24\x20", Instr::move(Move::lea(Size16Up::b64, Gpr::r10, Asm::at(Gpr::rsp) with { seg = Seg::ss, disp = bv(32, 64) })), Refl()),
+            hint(b"\x49\x29\xc2", Asm::alu(AluOp::sub, Size::b64, Gpr::r10, Gpr::rax), Refl()),
+            hint(b"\x49\x83\xc2\x11", Asm::aluImm(AluOp::add, Size::b64, Gpr::r10, 0x11), Refl()),
+            hint(b"\x4c\x8d\x1c\x0f", Instr::move(Move::lea(Size16Up::b64, Gpr::r11, Asm::index(Gpr::rdi, Gpr::rcx, Scale::x1))), Refl()),
+            hint(b"\x4d\x39\xda", Asm::cmp(Size::b64, Gpr::r10, Gpr::r11), Refl()),
+            hint(b"\x73\x1a", Asm::jcc(Cond::aboveOrEqual, bv(26, 64)), Refl()),
+        ]
+    }
+
+    fn compare(t: Target) → Code {
+        match t {
+            sysv => compare_sysv,
+            windows => compare_windows,
+        }
+    }
+
+    theorem compare_decoded(t: Target): Code::AllRight(compare(t)) {
+        match t {
+            sysv => Code::decoded(compare_sysv, Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+            windows => Code::decoded(compare_windows, Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+        }
+    }
+
     fn overlap_sysv → Code {
         [
-            line(b"\x4c\x8d\x44\x24\x10", Triv), // lea r8,[rsp+0x10]
-            line(b"\x49\x29\xc0", Triv), // sub r8,rax
-            line(b"\x49\x83\xc0\x11", Triv), // add r8,0x11
-            line(b"\x4c\x8b\x14\x24", Triv), // mov r10,QWORD PTR [rsp]
-            line(b"\x4d\x8d\x0c\x0a", Triv), // lea r9,[r10+rcx*1]
-            line(b"\x4d\x39\xc8", Triv), // cmp r8,r9
-            line(b"\x73\x1a", Triv), // jae dcf
-            line(b"\x49\x89\xc8", Triv), // mov r8,rcx
-            line(b"\x49\x29\xc0", Triv), // sub r8,rax
-            line(b"\x4d\x01\xd0", Triv), // add r8,r10
-            line(b"\x49\xff\xc0", Triv), // inc r8
-            line(b"\x4c\x8d\x4c\x24\x20", Triv), // lea r9,[rsp+0x20]
-            line(b"\x4d\x39\xc8", Triv), // cmp r8,r9
-            line(b"\x0f\x82\xcb\x01\x00\x00", Triv), // jb f9a
+            hint(b"\x49\x89\xc8", Asm::mov(Size::b64, Gpr::r8, Gpr::rcx), Refl()),
+            hint(b"\x49\x29\xc0", Asm::alu(AluOp::sub, Size::b64, Gpr::r8, Gpr::rax), Refl()),
+            hint(b"\x4d\x01\xd0", Asm::alu(AluOp::add, Size::b64, Gpr::r8, Gpr::r10), Refl()),
+            hint(b"\x49\xff\xc0", Asm::inc(Size::b64, Gpr::r8), Refl()),
+            hint(b"\x4c\x8d\x4c\x24\x20", Instr::move(Move::lea(Size16Up::b64, Gpr::r9, Asm::at(Gpr::rsp) with { seg = Seg::ss, disp = bv(32, 64) })), Refl()),
+            hint(b"\x4d\x39\xc8", Asm::cmp(Size::b64, Gpr::r8, Gpr::r9), Refl()),
+            hint(b"\x0f\x82\xcb\x01\x00\x00", Asm::jcc(Cond::below, bv(459, 64)), Refl()),
         ]
     }
 
     fn overlap_windows → Code {
         [
-            line(b"\x4c\x8d\x54\x24\x20", Triv), // lea r10,[rsp+0x20]
-            line(b"\x49\x29\xc2", Triv), // sub r10,rax
-            line(b"\x49\x83\xc2\x11", Triv), // add r10,0x11
-            line(b"\x4c\x8d\x1c\x0f", Triv), // lea r11,[rdi+rcx*1]
-            line(b"\x4d\x39\xda", Triv), // cmp r10,r11
-            line(b"\x73\x1a", Triv), // jae d3d
-            line(b"\x49\x89\xca", Triv), // mov r10,rcx
-            line(b"\x49\x29\xc2", Triv), // sub r10,rax
-            line(b"\x49\x01\xfa", Triv), // add r10,rdi
-            line(b"\x49\xff\xc2", Triv), // inc r10
-            line(b"\x4c\x8d\x5c\x24\x30", Triv), // lea r11,[rsp+0x30]
-            line(b"\x4d\x39\xda", Triv), // cmp r10,r11
-            line(b"\x0f\x82\xac\x01\x00\x00", Triv), // jb ee9
+            hint(b"\x49\x89\xca", Asm::mov(Size::b64, Gpr::r10, Gpr::rcx), Refl()),
+            hint(b"\x49\x29\xc2", Asm::alu(AluOp::sub, Size::b64, Gpr::r10, Gpr::rax), Refl()),
+            hint(b"\x49\x01\xfa", Asm::alu(AluOp::add, Size::b64, Gpr::r10, Gpr::rdi), Refl()),
+            hint(b"\x49\xff\xc2", Asm::inc(Size::b64, Gpr::r10), Refl()),
+            hint(b"\x4c\x8d\x5c\x24\x30", Instr::move(Move::lea(Size16Up::b64, Gpr::r11, Asm::at(Gpr::rsp) with { seg = Seg::ss, disp = bv(48, 64) })), Refl()),
+            hint(b"\x4d\x39\xda", Asm::cmp(Size::b64, Gpr::r10, Gpr::r11), Refl()),
+            hint(b"\x0f\x82\xac\x01\x00\x00", Asm::jcc(Cond::below, bv(428, 64)), Refl()),
         ]
     }
 
@@ -109,20 +163,20 @@ namespace C::Object::Shift::Select {
 
     fn cutoff_sysv → Code {
         [
-            line(b"\x48\x83\xff\x20", Triv), // cmp rdi,0x20
-            line(b"\x0f\x83\x28\x01\x00\x00", Triv), // jae f01
-            line(b"\x45\x31\xc0", Triv), // xor r8d,r8d
-            line(b"\xe9\x7b\x01\x00\x00", Triv), // jmp f5c
+            hint(b"\x48\x83\xff\x20", Asm::cmpImm(Size::b64, Gpr::rdi, 0x20), Refl()),
+            hint(b"\x0f\x83\x28\x01\x00\x00", Asm::jcc(Cond::aboveOrEqual, bv(296, 64)), Refl()),
+            hint(b"\x45\x31\xc0", Asm::alu(AluOp::xor, Size::b32, Gpr::r8, Gpr::r8), Refl()),
+            hint(b"\xe9\x7b\x01\x00\x00", Asm::jmp(bv(379, 64)), Refl()),
         ]
     }
 
     fn cutoff_windows → Code {
         [
-            line(b"\x49\x89\xf6", Triv), // mov r14,rsi
-            line(b"\x49\x83\xf9\x20", Triv), // cmp r9,0x20
-            line(b"\x0f\x83\x02\x01\x00\x00", Triv), // jae e4c
-            line(b"\x45\x31\xd2", Triv), // xor r10d,r10d
-            line(b"\xe9\x53\x01\x00\x00", Triv), // jmp ea5
+            hint(b"\x49\x89\xf6", Asm::mov(Size::b64, Gpr::r14, Gpr::rsi), Refl()),
+            hint(b"\x49\x83\xf9\x20", Asm::cmpImm(Size::b64, Gpr::r9, 0x20), Refl()),
+            hint(b"\x0f\x83\x02\x01\x00\x00", Asm::jcc(Cond::aboveOrEqual, bv(258, 64)), Refl()),
+            hint(b"\x45\x31\xd2", Asm::alu(AluOp::xor, Size::b32, Gpr::r10, Gpr::r10), Refl()),
+            hint(b"\xe9\x53\x01\x00\x00", Asm::jmp(bv(339, 64)), Refl()),
         ]
     }
 

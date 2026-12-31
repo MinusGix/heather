@@ -1,0 +1,163 @@
+// Locations relative to Clang's check for a full array. The scalar
+// and word paths are not contiguous in the object. Each jump has to
+// establish the location of the next loaded interval.
+export import self::finish;
+export import self::clang_prefix;
+export import self::clang_paths;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Shift::Select::Clang {
+    inductive Point {
+        positive,
+        alias,
+        other,
+        cutoff,
+        word,
+        scalar,
+        even,
+        loop,
+        exit,
+    }
+
+    fn offset(t: Target, q: Point) → ℕ {
+        match t {
+            sysv => match q {
+                positive => 33,
+                alias => 63,
+                other => 88,
+                cutoff => 114,
+                word => 511,
+                scalar => 573,
+                even => 617,
+                loop => 643,
+                exit => 678,
+            },
+            windows => match q {
+                positive => 29,
+                alias => 60,
+                other => 81,
+                cutoff => 107,
+                word => 467,
+                scalar => 535,
+                even => 574,
+                loop => 590,
+                exit => 631,
+            },
+        }
+    }
+
+    fn pc(t: Target, v: View, q: Point) → Linear { v.rip + bv(offset(t, q), 64) }
+
+    fn start(t: Target, v: View) → Linear {
+        match t {
+            sysv => v.gpr.rsp + bv(16, 64),
+            windows => v.gpr.rsp + bv(32, 64),
+        }
+    }
+
+    fn end(t: Target, v: View) → Linear {
+        match t {
+            sysv => v.gpr.rsp + bv(32, 64),
+            windows => v.gpr.rsp + bv(48, 64),
+        }
+    }
+
+    fn cursor(t: Target, v: View) → Linear {
+        match t {
+            sysv => v.gpr.rbx,
+            windows => v.gpr.r15,
+        }
+    }
+
+    fn colon(t: Target, v: View) → Linear {
+        match t {
+            sysv => v.mem.word(64, 8, v.gpr.rsp),
+            windows => v.gpr.rdi,
+        }
+    }
+
+    fn index(t: Target, v: View) → Linear {
+        match t {
+            sysv => v.gpr.rsi,
+            windows => v.gpr.r8,
+        }
+    }
+
+    fn total(t: Target, v: View) → Linear {
+        match t {
+            sysv => v.gpr.rdi,
+            windows => v.gpr.r9,
+        }
+    }
+
+    fn word_index(t: Target, v: View) → Linear {
+        match t {
+            sysv => v.gpr.r8,
+            windows => v.gpr.r10,
+        }
+    }
+
+    fn written(t: Target, v: View) → Linear {
+        let pos := v.gpr.rsp + cursor(t, v);
+        match t {
+            sysv => pos + bv(16, 64),
+            windows => pos + bv(32, 64),
+        }
+    }
+
+    struct Ready(own: Rights, t: Target, p: Linear, g, n: ℕ, v: View) {
+        span: Span(p, end(t, v), g, n),
+        linear: p.to_nat() + (g + n) < 2 ^ 64,
+        even: ∃ k: ℕ, n = k + k,
+        used: cursor(t, v) = bv(16 - g, 64),
+        from: colon(t, v) = p,
+        reads: t = Target::sysv → own.Reads(Range::mk(v.gpr.rsp, 8)),
+        lands: (q: Point) → pc(t, v, q).to_nat() < 2 ^ 47,
+    }
+
+    struct Preserved(t: Target, v, w: View) {
+        stack: w.gpr.rsp = v.gpr.rsp,
+        mem: w.mem = v.mem,
+        from: colon(t, w) = colon(t, v),
+    }
+
+    struct Nonempty(t: Target, n: ℕ, v, w: View) {
+        at: w.rip = pc(t, v, Point::positive),
+        pos: 0 < n,
+        count: w.gpr.rdx = bv(n, 64),
+        keep: Preserved(t, v, w),
+    }
+
+    // Common state after the count check, also present at the
+    // overlap test and at either end of that test.
+    struct Work(t: Target, n: ℕ, v, w: View) {
+        pos: 0 < n,
+        count: w.gpr.rdx = bv(n, 64),
+        next: w.gpr.rax = bv(Succ(n), 64),
+        masked: w.gpr.rcx = bv(n, 64),
+        one: index(t, w) = bv(1, 64),
+        keep: Preserved(t, v, w),
+    }
+
+    struct Large(t: Target, n: ℕ, v, w: View) {
+        at: w.rip = pc(t, v, Point::alias),
+        work: Work(t, n, v, w),
+        amount: total(t, w) = bv(n, 64),
+        low: 8 <= n,
+    }
+
+    struct Pairs(t: Target, g, n: ℕ, v, w: View) {
+        at: w.rip = pc(t, v, Point::scalar),
+        work: Work(t, n, v, w),
+        reason: n < 8 ∨ g < n,
+    }
+
+    struct Eight(t: Target, g, n: ℕ, v, w: View) {
+        at: w.rip = pc(t, v, Point::cutoff),
+        work: Work(t, n, v, w),
+        amount: total(t, w) = bv(n, 64),
+        gap: g = 8,
+        count: n = 8,
+    }
+}

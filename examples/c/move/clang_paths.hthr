@@ -1,50 +1,56 @@
 // The eight-byte path and the blocks setting up an even scalar shift.
 export import examples::c::object::decoded_line;
+import x86::Thread::Asm;
+import x86::Syntax::Operand;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::State::Regs;
+import x86::Base::Address;
 
 namespace C::Object::Shift::Select {
     fn wide_sysv → Code {
         [
-            line(b"\x4c\x8b\x14\x24", Triv), // mov r10,QWORD PTR [rsp]
-            line(b"\x49\x89\xf9", Triv), // mov r9,rdi
-            line(b"\x49\x83\xe1\xf8", Triv), // and r9,0xfffffffffffffff8
-            line(b"\x49\x8d\x71\x01", Triv), // lea rsi,[r9+0x1]
-            line(b"\x49\x01\xca", Triv), // add r10,rcx
-            line(b"\x49\x83\xc2\xf8", Triv), // add r10,0xfffffffffffffff8
-            line(b"\x49\xf7\xd8", Triv), // neg r8
-            line(b"\x4d\x89\xcb", Triv), // mov r11,r9
-            line(b"\x49\xf7\xdb", Triv), // neg r11
-            line(b"\x4b\x8b\x1c\x02", Triv), // mov rbx,QWORD PTR [r10+r8*1]
-            line(b"\x4a\x89\x5c\x04\x18", Triv), // mov QWORD PTR [rsp+r8*1+0x18],rbx
-            line(b"\x4b\xc7\x04\x02\x00\x00\x00\x00", Triv), // mov QWORD PTR [r10+r8*1],0x0
-            line(b"\x49\x83\xc0\xf8", Triv), // add r8,0xfffffffffffffff8
-            line(b"\x4d\x39\xc3", Triv), // cmp r11,r8
-            line(b"\x75\xe6", Triv), // jne f7b
-            line(b"\x4c\x39\xcf", Triv), // cmp rdi,r9
-            line(b"\x74\x69", Triv), // je 1003
+            hint(b"\x4c\x8b\x14\x24", Asm::load(Size::b64, Gpr::r10, Asm::at(Gpr::rsp) with { seg = Seg::ss, disp = bv(0, 64) }), Refl()),
+            hint(b"\x49\x89\xf9", Asm::mov(Size::b64, Gpr::r9, Gpr::rdi), Refl()),
+            hint(b"\x49\x83\xe1\xf8", Asm::aluImm(AluOp::and, Size::b64, Gpr::r9, 0xfffffffffffffff8), Refl()),
+            hint(b"\x49\x8d\x71\x01", Instr::move(Move::lea(Size16Up::b64, Gpr::rsi, Asm::after(Gpr::r9, 1))), Refl()),
+            hint(b"\x49\x01\xca", Asm::alu(AluOp::add, Size::b64, Gpr::r10, Gpr::rcx), Refl()),
+            hint(b"\x49\x83\xc2\xf8", Asm::aluImm(AluOp::add, Size::b64, Gpr::r10, 0xfffffffffffffff8), Refl()),
+            hint(b"\x49\xf7\xd8", Instr::arithmetic(Arithmetic::unary(UnaryOp::neg, Size::b64, Ndd::inPlace(RmwDest::reg(Reg::low(Size::b64, Gpr::r8))), FlagEffect::set)), Refl()),
+            hint(b"\x4d\x89\xcb", Asm::mov(Size::b64, Gpr::r11, Gpr::r9), Refl()),
+            hint(b"\x49\xf7\xdb", Instr::arithmetic(Arithmetic::unary(UnaryOp::neg, Size::b64, Ndd::inPlace(RmwDest::reg(Reg::low(Size::b64, Gpr::r11))), FlagEffect::set)), Refl()),
+            hint(b"\x4b\x8b\x1c\x02", Asm::load(Size::b64, Gpr::rbx, Asm::index(Gpr::r10, Gpr::r8, Scale::x1)), Refl()),
+            hint(b"\x4a\x89\x5c\x04\x18", Asm::store(Size::b64, Asm::index(Gpr::rsp, Gpr::r8, Scale::x1) with { seg = Seg::ss, disp = bv(24, 64) }, Gpr::rbx), Refl()),
+            hint(b"\x4b\xc7\x04\x02\x00\x00\x00\x00", Instr::move(Move::mov(Size::b64, TwoOperands::mem(Asm::index(Gpr::r10, Gpr::r8, Scale::x1), RegImm::imm(bv(0, 64))))), Refl()),
+            hint(b"\x49\x83\xc0\xf8", Asm::aluImm(AluOp::add, Size::b64, Gpr::r8, 0xfffffffffffffff8), Refl()),
+            hint(b"\x4d\x39\xc3", Asm::cmp(Size::b64, Gpr::r11, Gpr::r8), Refl()),
+            hint(b"\x75\xe6", Asm::jcc(Cond::notEqual, Asm::back(26)), Refl()),
+            hint(b"\x4c\x39\xcf", Asm::cmp(Size::b64, Gpr::rdi, Gpr::r9), Refl()),
+            hint(b"\x74\x69", Asm::jcc(Cond::equal, bv(105, 64)), Refl()),
         ]
     }
 
     fn wide_windows → Code {
         [
-            line(b"\x4d\x89\xcb", Triv), // mov r11,r9
-            line(b"\x49\x83\xe3\xf8", Triv), // and r11,0xfffffffffffffff8
-            line(b"\x4d\x8d\x43\x01", Triv), // lea r8,[r11+0x1]
-            line(b"\x49\x89\xff", Triv), // mov r15,rdi
-            line(b"\x48\x8d\x34\x39", Triv), // lea rsi,[rcx+rdi*1]
-            line(b"\x48\x83\xc6\xf8", Triv), // add rsi,0xfffffffffffffff8
-            line(b"\x49\xf7\xda", Triv), // neg r10
-            line(b"\x4c\x89\xdf", Triv), // mov rdi,r11
-            line(b"\x48\xf7\xdf", Triv), // neg rdi
-            line(b"\x4a\x8b\x1c\x16", Triv), // mov rbx,QWORD PTR [rsi+r10*1]
-            line(b"\x4a\x89\x5c\x14\x28", Triv), // mov QWORD PTR [rsp+r10*1+0x28],rbx
-            line(b"\x4a\xc7\x04\x16\x00\x00\x00\x00", Triv), // mov QWORD PTR [rsi+r10*1],0x0
-            line(b"\x49\x83\xc2\xf8", Triv), // add r10,0xfffffffffffffff8
-            line(b"\x4c\x39\xd7", Triv), // cmp rdi,r10
-            line(b"\x75\xe6", Triv), // jne ec4
-            line(b"\x4d\x39\xd9", Triv), // cmp r9,r11
-            line(b"\x4c\x89\xf6", Triv), // mov rsi,r14
-            line(b"\x4c\x89\xff", Triv), // mov rdi,r15
-            line(b"\x74\x60", Triv), // je f49
+            hint(b"\x4d\x89\xcb", Asm::mov(Size::b64, Gpr::r11, Gpr::r9), Refl()),
+            hint(b"\x49\x83\xe3\xf8", Asm::aluImm(AluOp::and, Size::b64, Gpr::r11, 0xfffffffffffffff8), Refl()),
+            hint(b"\x4d\x8d\x43\x01", Instr::move(Move::lea(Size16Up::b64, Gpr::r8, Asm::after(Gpr::r11, 1))), Refl()),
+            hint(b"\x49\x89\xff", Asm::mov(Size::b64, Gpr::r15, Gpr::rdi), Refl()),
+            hint(b"\x48\x8d\x34\x39", Instr::move(Move::lea(Size16Up::b64, Gpr::rsi, Asm::index(Gpr::rcx, Gpr::rdi, Scale::x1))), Refl()),
+            hint(b"\x48\x83\xc6\xf8", Asm::aluImm(AluOp::add, Size::b64, Gpr::rsi, 0xfffffffffffffff8), Refl()),
+            hint(b"\x49\xf7\xda", Instr::arithmetic(Arithmetic::unary(UnaryOp::neg, Size::b64, Ndd::inPlace(RmwDest::reg(Reg::low(Size::b64, Gpr::r10))), FlagEffect::set)), Refl()),
+            hint(b"\x4c\x89\xdf", Asm::mov(Size::b64, Gpr::rdi, Gpr::r11), Refl()),
+            hint(b"\x48\xf7\xdf", Instr::arithmetic(Arithmetic::unary(UnaryOp::neg, Size::b64, Ndd::inPlace(RmwDest::reg(Reg::low(Size::b64, Gpr::rdi))), FlagEffect::set)), Refl()),
+            hint(b"\x4a\x8b\x1c\x16", Asm::load(Size::b64, Gpr::rbx, Asm::index(Gpr::rsi, Gpr::r10, Scale::x1)), Refl()),
+            hint(b"\x4a\x89\x5c\x14\x28", Asm::store(Size::b64, Asm::index(Gpr::rsp, Gpr::r10, Scale::x1) with { seg = Seg::ss, disp = bv(40, 64) }, Gpr::rbx), Refl()),
+            hint(b"\x4a\xc7\x04\x16\x00\x00\x00\x00", Instr::move(Move::mov(Size::b64, TwoOperands::mem(Asm::index(Gpr::rsi, Gpr::r10, Scale::x1), RegImm::imm(bv(0, 64))))), Refl()),
+            hint(b"\x49\x83\xc2\xf8", Asm::aluImm(AluOp::add, Size::b64, Gpr::r10, 0xfffffffffffffff8), Refl()),
+            hint(b"\x4c\x39\xd7", Asm::cmp(Size::b64, Gpr::rdi, Gpr::r10), Refl()),
+            hint(b"\x75\xe6", Asm::jcc(Cond::notEqual, Asm::back(26)), Refl()),
+            hint(b"\x4d\x39\xd9", Asm::cmp(Size::b64, Gpr::r9, Gpr::r11), Refl()),
+            hint(b"\x4c\x89\xf6", Asm::mov(Size::b64, Gpr::rsi, Gpr::r14), Refl()),
+            hint(b"\x4c\x89\xff", Asm::mov(Size::b64, Gpr::rdi, Gpr::r15), Refl()),
+            hint(b"\x74\x60", Asm::jcc(Cond::equal, bv(96, 64)), Refl()),
         ]
     }
 
@@ -64,7 +70,7 @@ namespace C::Object::Shift::Select {
 
     fn parity_sysv → Code {
         [
-            line(b"\x48\x8d\x7e\x01", Triv), // lea rdi,[rsi+0x1]
+            hint(b"\x48\x8d\x7e\x01", Instr::move(Move::lea(Size16Up::b64, Gpr::rdi, Asm::after(Gpr::rsi, 1))), Refl()),
             line(b"\xf6\xc2\x01", Triv), // test dl,0x1
             line(b"\x74\x23", Triv), // je fc6
         ]
@@ -72,7 +78,7 @@ namespace C::Object::Shift::Select {
 
     fn parity_windows → Code {
         [
-            line(b"\x4d\x8d\x48\x01", Triv), // lea r9,[r8+0x1]
+            hint(b"\x4d\x8d\x48\x01", Instr::move(Move::lea(Size16Up::b64, Gpr::r9, Asm::after(Gpr::r8, 1))), Refl()),
             line(b"\xf6\xc2\x01", Triv), // test dl,0x1
             line(b"\x74\x1e", Triv), // je f10
         ]
@@ -94,23 +100,23 @@ namespace C::Object::Shift::Select {
 
     fn setup_sysv → Code {
         [
-            line(b"\x48\x39\xf8", Triv), // cmp rax,rdi
-            line(b"\x48\x8b\x14\x24", Triv), // mov rdx,QWORD PTR [rsp]
-            line(b"\x74\x34", Triv), // je 1003
-            line(b"\x48\x01\xca", Triv), // add rdx,rcx
-            line(b"\x48\xf7\xde", Triv), // neg rsi
-            line(b"\x48\xf7\xd8", Triv), // neg rax
+            hint(b"\x48\x39\xf8", Asm::cmp(Size::b64, Gpr::rax, Gpr::rdi), Refl()),
+            hint(b"\x48\x8b\x14\x24", Asm::load(Size::b64, Gpr::rdx, Asm::at(Gpr::rsp) with { seg = Seg::ss, disp = bv(0, 64) }), Refl()),
+            hint(b"\x74\x34", Asm::jcc(Cond::equal, bv(52, 64)), Refl()),
+            hint(b"\x48\x01\xca", Asm::alu(AluOp::add, Size::b64, Gpr::rdx, Gpr::rcx), Refl()),
+            hint(b"\x48\xf7\xde", Instr::arithmetic(Arithmetic::unary(UnaryOp::neg, Size::b64, Ndd::inPlace(RmwDest::reg(Reg::low(Size::b64, Gpr::rsi))), FlagEffect::set)), Refl()),
+            hint(b"\x48\xf7\xd8", Instr::arithmetic(Arithmetic::unary(UnaryOp::neg, Size::b64, Ndd::inPlace(RmwDest::reg(Reg::low(Size::b64, Gpr::rax))), FlagEffect::set)), Refl()),
             line(b"\x0f\x1f\x84\x00\x00\x00\x00\x00", Triv), // nop DWORD PTR [rax+rax*1+0x0]
         ]
     }
 
     fn setup_windows → Code {
         [
-            line(b"\x4c\x39\xc8", Triv), // cmp rax,r9
-            line(b"\x74\x34", Triv), // je f49
-            line(b"\x48\x01\xcf", Triv), // add rdi,rcx
-            line(b"\x49\xf7\xd8", Triv), // neg r8
-            line(b"\x48\xf7\xd8", Triv), // neg rax
+            hint(b"\x4c\x39\xc8", Asm::cmp(Size::b64, Gpr::rax, Gpr::r9), Refl()),
+            hint(b"\x74\x34", Asm::jcc(Cond::equal, bv(52, 64)), Refl()),
+            hint(b"\x48\x01\xcf", Asm::alu(AluOp::add, Size::b64, Gpr::rdi, Gpr::rcx), Refl()),
+            hint(b"\x49\xf7\xd8", Instr::arithmetic(Arithmetic::unary(UnaryOp::neg, Size::b64, Ndd::inPlace(RmwDest::reg(Reg::low(Size::b64, Gpr::r8))), FlagEffect::set)), Refl()),
+            hint(b"\x48\xf7\xd8", Instr::arithmetic(Arithmetic::unary(UnaryOp::neg, Size::b64, Ndd::inPlace(RmwDest::reg(Reg::low(Size::b64, Gpr::rax))), FlagEffect::set)), Refl()),
             line(b"\x66\x90", Triv), // xchg ax,ax
         ]
     }

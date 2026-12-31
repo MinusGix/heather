@@ -1,0 +1,56 @@
+// From the full-array comparison to the unique successor justified
+// by the length and overlap. No assumption selects a preferred loop.
+export import self::clang_compare;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Shift::Select::Clang {
+    struct Checks(own: Rights, t: Target, v: View) {
+        size: Program(own, v.rip, check(t)),
+        threshold: Program(own, pc(t, v, Point::positive), choose(t)),
+        first: Program(own, pc(t, v, Point::alias), compare(t)),
+        other: Program(own, pc(t, v, Point::other), overlap(t)),
+    }
+
+    inductive Choice(t: Target, p: Linear, g, n: ℕ, v, w: View) {
+        skip(empty: n = 0, done: Finished(pc(t, v, Point::exit), p, g, n, v, w)),
+        pairs(at: Pairs(t, g, n, v, w)),
+        word(at: Eight(t, g, n, v, w)),
+    }
+
+    namespace Checks({ own: Rights }, { t: Target }, { v: View }, code: Checks(own, t, v)) {
+        theorem ranges(
+            { p: Linear }, { g, n: ℕ },
+            h: Ready(own, t, p, g, n, v),
+            u: View,
+            large: Large(t, n, v, u),
+        ): Eventually(own, Choice(t, p, g, n, v), u) {
+            let q := Choice(t, p, g, n, v);
+            Eventually::then(own := own, P := Compared(t, p, g, n, v), Q := q, v := u,
+                Clang::first(t, v, code.first, h, u, large), λ w compared => match compared {
+                    Inl(eight) => Eventually::now(w, Choice::word(eight)),
+                    Inr(later) => Eventually::weaken(own := own, P := Pairs(t, g, n, v), Q := q, v := w,
+                        Clang::other(t, v, code.other, h, w, later), λ _ done => Choice::pairs(done)),
+                })
+        }
+
+        theorem select(
+            { p: Linear }, { g, n: ℕ },
+            h: Ready(own, t, p, g, n, v),
+        ): Eventually(own, Choice(t, p, g, n, v), v) {
+            let q := Choice(t, p, g, n, v);
+            Eventually::then(own := own, P := Tested(t, p, g, n, v), Q := q, v := v,
+                test(t, v, code.size, h), λ u tested => match tested {
+                    Inl(none) => {
+                        have ⟨zero, done⟩ := none;
+                        Eventually::now(u, Choice::skip(zero, done))
+                    },
+                    Inr(go) => Eventually::then(own := own, P := Sized(t, g, n, v), Q := q, v := u,
+                        Clang::threshold(t, v, code.threshold, h, u, go), λ w size => match size {
+                            Inl(short) => Eventually::now(w, Choice::pairs(short)),
+                            Inr(large) => code.ranges(h, w, large),
+                        }),
+                })
+        }
+    }
+}

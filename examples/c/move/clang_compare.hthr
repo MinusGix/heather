@@ -1,0 +1,138 @@
+// Execute both unsigned interval comparisons at the actual branches.
+export import self::overlap;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Shift::Select::Clang {
+    fn Compared(t: Target, p: Linear, g, n: ℕ, v, w: View) → Sort {
+        Eight(t, g, n, v, w) ∨ CheckOther(t, p, g, n, v, w)
+    }
+
+    theorem first_sysv(
+        { own: Rights }, { p: Linear }, { g, n: ℕ }, v: View,
+        program: Program(own, pc(Target::sysv, v, Point::alias), compare(Target::sysv)),
+        h: Ready(own, Target::sysv, p, g, n, v),
+        u: View,
+        x: Large(Target::sysv, n, v, u),
+    ): Eventually(own, Compared(Target::sysv, p, g, n, v), u) {
+        let base := pc(Target::sysv, v, Point::alias);
+        let lo := x.work;
+        have at := x.at.trans(Linear::plus_zero(base).symm);
+        have jump: (base + bv(51, 64)).to_nat() < 2 ^ 47 := {
+            rw(Linear::plus_plus(v.rip, 63, 51));
+            h.lands(Point::cutoff)
+        };
+        have read := Rights::reading(own := own, u.gpr.rsp, 8, { rw(lo.keep.stack); h.reads(Refl()) });
+        Program::run(own := own, base := base, lines := compare(Target::sysv), program,
+            [], Compared(Target::sysv, p, g, n, v), 0, u, at, λ us => (read, (
+                λ apart => {
+                    have ⟨gap, count⟩ := h.halves(x, apart);
+                    (jump, Inl(Eight::mk(Linear::plus_plus(v.rip, 63, 51),
+                        Work::mk(lo.pos, lo.count, lo.next, lo.masked, lo.one, ⟨lo.keep.stack, lo.keep.mem, lo.keep.from⟩),
+                        x.amount, gap, count)))
+                },
+                λ more => Inr(CheckOther::mk(Linear::plus_plus(v.rip, 63, 25),
+                    Work::mk(lo.pos, lo.count, lo.next, lo.masked, lo.one, ⟨lo.keep.stack, lo.keep.mem, lo.keep.from⟩),
+                    lo.keep.from.trans(h.from), h.overlaps(lo, more))),
+            )))
+    }
+
+    theorem first_windows(
+        { own: Rights }, { p: Linear }, { g, n: ℕ }, v: View,
+        program: Program(own, pc(Target::windows, v, Point::alias), compare(Target::windows)),
+        h: Ready(own, Target::windows, p, g, n, v),
+        u: View,
+        x: Large(Target::windows, n, v, u),
+    ): Eventually(own, Compared(Target::windows, p, g, n, v), u) {
+        let base := pc(Target::windows, v, Point::alias);
+        let lo := x.work;
+        have at := x.at.trans(Linear::plus_zero(base).symm);
+        have jump: (base + bv(47, 64)).to_nat() < 2 ^ 47 := {
+            rw(Linear::plus_plus(v.rip, 60, 47));
+            h.lands(Point::cutoff)
+        };
+        Program::run(own := own, base := base, lines := compare(Target::windows), program,
+            [], Compared(Target::windows, p, g, n, v), 0, u, at, λ us => (
+                λ apart => {
+                    have ⟨gap, count⟩ := h.halves(x, apart);
+                    (jump, Inl(Eight::mk(Linear::plus_plus(v.rip, 60, 47),
+                        Work::mk(lo.pos, lo.count, lo.next, lo.masked, lo.one, ⟨lo.keep.stack, lo.keep.mem, lo.keep.from⟩),
+                        x.amount, gap, count)))
+                },
+                λ more => Inr(CheckOther::mk(Linear::plus_plus(v.rip, 60, 21),
+                    Work::mk(lo.pos, lo.count, lo.next, lo.masked, lo.one, ⟨lo.keep.stack, lo.keep.mem, lo.keep.from⟩),
+                    lo.keep.from.trans(h.from), h.overlaps(lo, more))),
+            ))
+    }
+
+    theorem first(
+        { own: Rights }, t: Target, { p: Linear }, { g, n: ℕ }, v: View,
+        program: Program(own, pc(t, v, Point::alias), compare(t)),
+        h: Ready(own, t, p, g, n, v),
+        u: View,
+        x: Large(t, n, v, u),
+    ): Eventually(own, Compared(t, p, g, n, v), u) {
+        match t {
+            sysv => first_sysv(v, program, h, u, x),
+            windows => first_windows(v, program, h, u, x),
+        }
+    }
+
+    theorem other_sysv(
+        { own: Rights }, { p: Linear }, { g, n: ℕ }, v: View,
+        program: Program(own, pc(Target::sysv, v, Point::other), overlap(Target::sysv)),
+        h: Ready(own, Target::sysv, p, g, n, v),
+        u: View,
+        x: CheckOther(Target::sysv, p, g, n, v, u),
+    ): Eventually(own, Pairs(Target::sysv, g, n, v), u) {
+        let base := pc(Target::sysv, v, Point::other);
+        let lo := x.work;
+        have jump: (base + bv(485, 64)).to_nat() < 2 ^ 47 := {
+            rw(Linear::plus_plus(v.rip, 88, 485));
+            h.lands(Point::scalar)
+        };
+        Program::run(own := own, base := base, lines := overlap(Target::sysv), program,
+            [], Pairs(Target::sysv, g, n, v), 0, u, x.at.trans(Linear::plus_zero(base).symm), λ us => (
+                λ inside => (jump, Pairs::mk(Linear::plus_plus(v.rip, 88, 485),
+                    Work::mk(lo.pos, lo.count, lo.next, lo.masked, lo.one, ⟨lo.keep.stack, lo.keep.mem, lo.keep.from⟩),
+                    Inr(x.overlap))),
+                λ outside => false_elim(h.right(x, outside)),
+            ))
+    }
+
+    theorem other_windows(
+        { own: Rights }, { p: Linear }, { g, n: ℕ }, v: View,
+        program: Program(own, pc(Target::windows, v, Point::other), overlap(Target::windows)),
+        h: Ready(own, Target::windows, p, g, n, v),
+        u: View,
+        x: CheckOther(Target::windows, p, g, n, v, u),
+    ): Eventually(own, Pairs(Target::windows, g, n, v), u) {
+        let base := pc(Target::windows, v, Point::other);
+        let lo := x.work;
+        have jump: (base + bv(454, 64)).to_nat() < 2 ^ 47 := {
+            rw(Linear::plus_plus(v.rip, 81, 454));
+            h.lands(Point::scalar)
+        };
+        Program::run(own := own, base := base, lines := overlap(Target::windows), program,
+            [], Pairs(Target::windows, g, n, v), 0, u, x.at.trans(Linear::plus_zero(base).symm), λ us => (
+                λ inside => (jump, Pairs::mk(Linear::plus_plus(v.rip, 81, 454),
+                    Work::mk(lo.pos, lo.count, lo.next, lo.masked, lo.one, ⟨lo.keep.stack, lo.keep.mem, lo.keep.from⟩),
+                    Inr(x.overlap))),
+                λ outside => false_elim(h.right(x, outside)),
+            ))
+    }
+
+    theorem other(
+        { own: Rights }, t: Target, { p: Linear }, { g, n: ℕ }, v: View,
+        program: Program(own, pc(t, v, Point::other), overlap(t)),
+        h: Ready(own, t, p, g, n, v),
+        u: View,
+        x: CheckOther(t, p, g, n, v, u),
+    ): Eventually(own, Pairs(t, g, n, v), u) {
+        match t {
+            sysv => other_sysv(v, program, h, u, x),
+            windows => other_windows(v, program, h, u, x),
+        }
+    }
+}

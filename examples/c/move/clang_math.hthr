@@ -1,0 +1,89 @@
+// Arithmetic behind the two comparisons at the entrance and the
+// threshold for entering the overlap test.
+export import self::clang_layout;
+import std::tactic;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Shift::Select::Clang {
+    theorem sum(
+        sp, used: Linear, pad, g: ℕ,
+        eq: used = bv(16 - g, 64),
+        small: g <= 16,
+    ): sp + used + bv(pad, 64) + bv(g, 64) = sp + bv(pad + 16, 64) {
+        have same: (16 - g + pad) + g = pad + 16 := by omega;
+        rw(eq, Linear::plus_plus(sp, 16 - g, pad), Linear::plus_plus, same);
+        Refl()
+    }
+
+    theorem lt8(n: ℕ, low: n < 16, h: Compare::borrow(bv(n, 64), bv(8, 64)) = true): n < 8 {
+        rw(Compare::below64, BitVec::to_nat_of_nat(64, n, Count::fits(n, low))) in h;
+        by ground(h)
+    }
+
+    theorem ge8(n: ℕ, low: n < 16, h: Compare::borrow(bv(n, 64), bv(8, 64)) = false): 8 <= n {
+        rw(Compare::below64, BitVec::to_nat_of_nat(64, n, Count::fits(n, low))) in h;
+        by ground(h)
+    }
+
+    namespace Ready({ own: Rights }, { t: Target }, { p: Linear }, { g, n: ℕ }, { v: View },
+        h: Ready(own, t, p, g, n, v)) {
+        theorem full(taken: beq(cursor(t, v) - bv(16, 64), bv(0, 64)) = true): Empty {
+            have eq := h.used.symm.trans(Compare::equal(cursor(t, v), bv(16, 64), taken));
+            have small := h.span.positive;
+            have same := Bits::counted(16 - g, bv(16, 64), by omega, eq);
+            by omega
+        }
+
+        theorem total: written(t, v) + bv(g, 64) = end(t, v) {
+            have room := h.span.room;
+            match t {
+                sysv => sum(v.gpr.rsp, v.gpr.rbx, 16, g, h.used, by omega),
+                windows => sum(v.gpr.rsp, v.gpr.r15, 32, g, h.used, by omega),
+            }
+        }
+
+        theorem amount: written(t, v) - colon(t, v) = bv(n, 64) {
+            have at: p + bv(n, 64) + bv(g, 64) = end(t, v) := {
+                have swap: n + g = g + n := by omega;
+                rw(Linear::plus_plus, swap);
+                h.span.finish
+            };
+            have same := BitVec::add_sub_cancel(written(t, v), bv(g, 64)).symm.trans(
+                cong_fn(λ x => x - bv(g, 64), h.total.trans(at.symm))
+            ).trans(
+                BitVec::add_sub_cancel(p + bv(n, 64), bv(g, 64))
+            );
+            rw(h.from);
+            distance(p, written(t, v), n, same)
+        }
+
+        theorem skip(branch: nonpositive(written(t, v) - colon(t, v)) = true): n = 0 {
+            rw(h.amount) in branch;
+            Count::skip(n, h.span.short).mp(branch)
+        }
+
+        theorem pos(branch: nonpositive(written(t, v) - colon(t, v)) = false): 0 < n {
+            rw(h.amount) in branch;
+            Count::positive(n, h.span.short, branch)
+        }
+    }
+
+    namespace Nonempty({ t: Target }, { n: ℕ }, { v, w: View }, x: Nonempty(t, n, v, w)) {
+        theorem amount(low: n < 16): previous(w.gpr.rdx) = bv(n, 64) { rw(x.count); Count::same(n, low) }
+
+        theorem next(low: n < 16): Select::next(w.gpr.rdx) = bv(Succ(n), 64) { rw(x.count); Count::increment(n, low) }
+
+        theorem masked(low: n < 16): Select::masked(w.gpr.rdx) = bv(n, 64) { rw(x.count); Count::mask(n, low) }
+
+        theorem below(low: n < 16, branch: Compare::borrow(previous(w.gpr.rdx), bv(8, 64)) = true): n < 8 {
+            rw(x.amount(low)) in branch;
+            lt8(n, low, branch)
+        }
+
+        theorem above(low: n < 16, branch: Compare::borrow(previous(w.gpr.rdx), bv(8, 64)) = false): 8 <= n {
+            rw(x.amount(low)) in branch;
+            ge8(n, low, branch)
+        }
+    }
+}

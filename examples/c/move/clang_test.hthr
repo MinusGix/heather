@@ -1,0 +1,107 @@
+// The count is zero, too short for a word or worth an overlap check.
+export import self::clang_math;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Shift::Select::Clang {
+    fn Tested(t: Target, p: Linear, g, n: ℕ, v, w: View) → Sort {
+        (n = 0 ∧ Finished(pc(t, v, Point::exit), p, g, n, v, w)) ∨ Nonempty(t, n, v, w)
+    }
+
+    fn Sized(t: Target, g, n: ℕ, v, w: View) → Sort {
+        Pairs(t, g, n, v, w) ∨ Large(t, n, v, w)
+    }
+
+    theorem test_sysv(
+        { own: Rights }, { p: Linear }, { g, n: ℕ }, v: View,
+        program: Program(own, v.rip, check(Target::sysv)),
+        h: Ready(own, Target::sysv, p, g, n, v),
+    ): Eventually(own, Tested(Target::sysv, p, g, n, v), v) {
+        Program::run(own := own, base := v.rip, lines := check(Target::sysv), program,
+            [], Tested(Target::sysv, p, g, n, v), 0, v, Linear::plus_zero(v.rip).symm, λ us =>
+            (Rights::reading(v.gpr.rsp, 8, h.reads(Refl())), (
+                λ full => false_elim(h.full(full)),
+                λ open => (
+                    λ skip => (h.lands(Point::exit), Inl(⟨h.skip(skip), empty(h.skip(skip), Refl(), Refl(), Refl())⟩)),
+                    λ take => Inr(Nonempty::mk(Refl(), h.pos(take), h.amount, ⟨Refl(), Refl(), Refl()⟩)),
+                ),
+            )))
+    }
+
+    theorem test_windows(
+        { own: Rights }, { p: Linear }, { g, n: ℕ }, v: View,
+        program: Program(own, v.rip, check(Target::windows)),
+        h: Ready(own, Target::windows, p, g, n, v),
+    ): Eventually(own, Tested(Target::windows, p, g, n, v), v) {
+        Program::run(own := own, base := v.rip, lines := check(Target::windows), program,
+            [], Tested(Target::windows, p, g, n, v), 0, v, Linear::plus_zero(v.rip).symm, λ us =>
+            (
+                λ full => false_elim(h.full(full)),
+                λ open => (
+                    λ skip => (h.lands(Point::exit), Inl(⟨h.skip(skip), empty(h.skip(skip), Refl(), Refl(), Refl())⟩)),
+                    λ take => Inr(Nonempty::mk(Refl(), h.pos(take), h.amount, ⟨Refl(), Refl(), Refl()⟩)),
+                ),
+            ))
+    }
+
+    theorem test(
+        { own: Rights }, t: Target, { p: Linear }, { g, n: ℕ }, v: View,
+        program: Program(own, v.rip, check(t)),
+        h: Ready(own, t, p, g, n, v),
+    ): Eventually(own, Tested(t, p, g, n, v), v) {
+        match t {
+            sysv => test_sysv(v, program, h),
+            windows => test_windows(v, program, h),
+        }
+    }
+
+    theorem threshold_sysv(
+        { own: Rights }, { p: Linear }, { g, n: ℕ }, v: View,
+        program: Program(own, pc(Target::sysv, v, Point::positive), choose(Target::sysv)),
+        h: Ready(own, Target::sysv, p, g, n, v),
+        u: View,
+        x: Nonempty(Target::sysv, n, v, u),
+    ): Eventually(own, Sized(Target::sysv, g, n, v), u) {
+        have low := h.span.short;
+        Program::run(own := own, base := pc(Target::sysv, v, Point::positive), lines := choose(Target::sysv), program,
+            [], Sized(Target::sysv, g, n, v), 0, u, x.at.trans(Linear::plus_zero(_).symm), λ us => (
+                λ small => ({ rw(Linear::plus_plus(v.rip, 33, 540)); h.lands(Point::scalar) }, Inl(Pairs::mk(Linear::plus_plus(v.rip, 33, 540),
+                    Work::mk(x.pos, x.count, x.next(low), x.masked(low), Refl(), ⟨x.keep.stack, x.keep.mem, x.keep.from⟩),
+                    Inl(x.below(low, small))))),
+                λ large => Inr(Large::mk(Linear::plus_plus(v.rip, 33, 30), Work::mk(x.pos, x.count, x.next(low), x.masked(low), Refl(), ⟨x.keep.stack, x.keep.mem, x.keep.from⟩),
+                    x.amount(low), x.above(low, large))),
+            ))
+    }
+
+    theorem threshold_windows(
+        { own: Rights }, { p: Linear }, { g, n: ℕ }, v: View,
+        program: Program(own, pc(Target::windows, v, Point::positive), choose(Target::windows)),
+        h: Ready(own, Target::windows, p, g, n, v),
+        u: View,
+        x: Nonempty(Target::windows, n, v, u),
+    ): Eventually(own, Sized(Target::windows, g, n, v), u) {
+        have low := h.span.short;
+        Program::run(own := own, base := pc(Target::windows, v, Point::positive), lines := choose(Target::windows), program,
+            [], Sized(Target::windows, g, n, v), 0, u, x.at.trans(Linear::plus_zero(_).symm), λ us => (
+                λ small => ({ rw(Linear::plus_plus(v.rip, 29, 506)); h.lands(Point::scalar) }, Inl(Pairs::mk(Linear::plus_plus(v.rip, 29, 506),
+                    Work::mk(x.pos, x.count, x.next(low), x.masked(low), Refl(), ⟨x.keep.stack, x.keep.mem, x.keep.from⟩),
+                    Inl(x.below(low, small))))),
+                λ large => Inr(Large::mk(Linear::plus_plus(v.rip, 29, 31), Work::mk(x.pos, x.count, x.next(low), x.masked(low), Refl(), ⟨x.keep.stack, x.keep.mem, x.keep.from⟩),
+                    x.amount(low), x.above(low, large))),
+            ))
+    }
+
+    theorem threshold(
+        { own: Rights }, t: Target, { p: Linear }, { g, n: ℕ }, v: View,
+        program: Program(own, pc(t, v, Point::positive), choose(t)),
+        h: Ready(own, t, p, g, n, v),
+        u: View,
+        x: Nonempty(t, n, v, u),
+    ): Eventually(own, Sized(t, g, n, v), u) {
+        match t {
+            sysv => threshold_sysv(v, program, h, u, x),
+            windows => threshold_windows(v, program, h, u, x),
+        }
+    }
+}
