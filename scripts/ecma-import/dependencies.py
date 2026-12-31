@@ -6,6 +6,7 @@ unparsed prose and assertions of normal completion visible at their callers.
 from collections import Counter, deque
 from dataclasses import dataclass, field
 
+import parameter_grammar
 from references import COMPUTED, NAMED
 from source import REFLECT_GET, REFLECT_SET, REFLECT_METHODS
 from source import FROM_DESCRIPTOR, LOOKUP_REFLECT, LOOKUP_OBJECT
@@ -332,7 +333,9 @@ def audit(algorithm, calls, arities):
     """No inferred effect handler or implicit dependency outside the selection."""
     extra = {}
     syntax = set()
-    if algorithm.production:
+    if algorithm.clause in parameter_grammar.METHOD:
+        syntax.update(parameter_grammar.OPS)
+    elif algorithm.production:
         extra["GetValue"] = ("?", 1)
         syntax.add("?Evaluation")
     if algorithm.name in ("==", "!="):

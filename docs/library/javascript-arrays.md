@@ -931,6 +931,78 @@ runs per shell. SpiderMonkey 128 failed the strict and sloppy runs of
 `order-after-define-property-with-function.js` for both `keys` and
 `entries`. Both Node and both QuickJS builds passed all 200.
 
+### Which parameters count?
+
+```js
+(({x = 1}, y) => {}).length      // 2
+(({x} = {}, y) => {}).length     // 0
+((x, [y], ...tail) => {}).length // 2
+((x, y = 1, z) => {}).length     // 1
+```
+
+The first default belongs to a binding inside a pattern. In the second
+line the whole parameter has a default. A rest parameter never
+contributes to the count. A trailing comma has no effect.
+
+The [specification](https://tc39.es/ecma262/2026/#sec-static-semantics-expectedargumentcount)
+works with a left-recursive grammar. A list grows by adding a parameter
+on the right. Each step reads `HasInitializer` on the previous list and
+the new parameter. [`Parameters::fold`](../../examples/javascript/parameter_fold.hthr)
+proves that the three computed attributes agree with independent tests on a
+flat list. The [prefix scan](../../examples/javascript/parameter_prefix.hthr)
+starts on the left and stops at the first outer default.
+
+[`note`](../../examples/javascript/parameter_note.hthr) covers ordinary and
+unique formals, a setter, both shapes of synchronous arrows, and both
+forms used in creating async arrows. A covered grammar is supplied
+already refined. We do not parse source code or check arbitrary early
+errors here. [`includes_all`](../../examples/javascript/parameter_bound.hthr)
+shows when the count equals the number of syntactic parameters, including
+a possible rest parameter in the latter. Exactly those lists without
+rest or outer defaults qualify. Simplicity also forbids patterns, so the
+converse of `simple_full` fails even for a setter with just one parameter.
+
+[`stopping`](../../examples/javascript/parameter_display.hthr) gives the
+same `SetFunctionLength` action for any suffix after the first default.
+[`length`](../../examples/javascript/parameter_display.hthr) proves the
+resulting heap write, including the binary64 conversion and descriptor
+flags, for an extensible ordinary function with no own `length`.
+
+### Can the public Number recover the count?
+
+The [answer](../../examples/javascript/parameter_alias.hthr) holds among
+all abstract parameter shapes. Every natural count can be realized with
+plain parameters. Two shapes may have very different syntax and still
+return the same Number. The count `n` is uniquely determined by that
+Number exactly when
+
+- `n < 2^53`, or
+- `n = 2^53 + 4i + 2` for some natural `i < 2^51`.
+
+For example, 2⁵³ and 2⁵³ + 1 round to the same Number, yet 2⁵³ + 2
+has no other integer mapping to it. The [rounding classification](../../examples/javascript/safe_roundtrip.hthr)
+uses both neighbors before rounding. The reverse direction of
+`identifies` realizes neighboring counts with simple parameter lists.
+These are symbolic trees. The proof assumes no particular engine
+limit on source size or parameter count.
+
+### Trace the rules
+
+```sh
+scripts/ecma-import/translate.py --show ExpectedArgumentCount
+scripts/ecma-import/translate.py --show 'FormalParameters[3,0].ExpectedArgumentCount'
+scripts/ecma-import/translate.py --uses HasInitializer
+target/release/heather check examples/javascript/parameter_alias.hthr
+```
+
+The [generated index](../../examples/javascript/README.md#parameter-grammar)
+shows how the 26 blocks cover 27 explicit cases. Empty and rest-only
+lists share a step. Fifteen more cases use the chain production rule,
+including the trailing comma in the second command. The [mutation test](../../scripts/ecma-import/test.py)
+changes `or` to `and` in the recursive count step. The regenerated
+code type-checks but the prefix proof fails. A correction scoped to
+the production and step restores the proof without editing generated code.
+
 ## Repeat the translation and comparison
 
 ```sh

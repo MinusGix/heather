@@ -30,6 +30,8 @@ import display_tree
 import array_tree
 import enumeration_tree
 import function_tree
+import parameter_grammar
+import parameter_tree
 import entries_tree
 import proxy_tree
 import list_tree
@@ -82,8 +84,9 @@ def compare(directory, roots, *, strict=False):
         raise ValueError(f"expected ESMeta logs for tc39/ecma262@{REVISION}")
     algorithms = read_algorithms(pinned_snapshot())
     verify(generate(algorithms, CORRECTIONS))
-    # Syntax-directed operation names in ESMeta are numbered. Match the raw
-    # step sequence instead, requiring a unique match in this edition.
+    # Evaluation uses unique raw bodies. Static parameter SDOs often
+    # return the same constant, so also index them by grammar target.
+    parameter_targets = {}
     by_steps = defaultdict(list)
     operations = {}
     entries = {}
@@ -98,6 +101,7 @@ def compare(directory, roots, *, strict=False):
     formatting = None
     for file in sorted((directory / "algos-json").glob("*.json")):
         obj = json.loads(file.read_text(encoding="utf-8"))["Algorithm"]
+        parameter_tree.collect(parameter_targets, file.stem, obj["head"], obj)
         if roots:
             for entry in entry_names(obj["head"]):
                 require(entry not in entries, f"duplicate planner entry {entry}")
@@ -123,6 +127,10 @@ def compare(directory, roots, *, strict=False):
     print("Number::toString: decimal index prefix matched including two prose steps (choice and padding)")
     arities = {a.name: len(a.parameters) for a in algorithms if not a.production}
     grammar = (directory / "grammar").read_text(encoding="utf-8")
+    parameter_grammar.validate(grammar)
+    require(parameter_targets.keys() == parameter_grammar.EXPLICIT.keys(), "missing parameter target in ESMeta")
+    parameters = []
+    parameter_blocks = 0
     values = gaps = 0
     sites = Counter()
     table_calls = {}
@@ -140,6 +148,20 @@ def compare(directory, roots, *, strict=False):
     typed_views = []
     arithmetic = []
     for algorithm in algorithms:
+        if op := parameter_grammar.METHOD.get(algorithm.clause):
+            parameter_blocks += 1
+            for alt in parameter_grammar.GROUPS[op][algorithm.production]:
+                parsed = parameter_targets[op, alt]
+                name = alt.target(op)
+                require(any(n == name for n, _ in by_steps[raw(algorithm)]), f"{name}: different raw steps")
+                structured = []
+                calls = scan(parsed["body"], sites=structured)
+                require(not calls.prose, f"{name}: unparsed parameter steps")
+                compare_calls(algorithm, structured)
+                audit(algorithm, calls, arities)
+                sites.update(calls.other)
+                parameters.append(parameter_tree.witness(algorithm, alt, parsed))
+            continue
         matches = receiver_tree.matches(algorithm, by_steps[raw(algorithm)])
         if len(matches) != 1:
             raise ValueError(f"{algorithm.label}: {len(matches)} matches in ESMeta")
@@ -395,12 +417,17 @@ def compare(directory, roots, *, strict=False):
         except (KeyError, ValueError, TypeError) as err:
             raise ValueError(f"{name}: cannot read structured algorithm: {err}") from err
 
-    require(len(evaluations) == sum(bool(a.production) for a in algorithms)
-            and len(evaluations) + values == len(algorithms),
+    require(len(evaluations) + parameter_blocks == sum(bool(a.production) for a in algorithms)
+            and len(parameters) == len(parameter_targets)
+            and len(evaluations) + parameter_blocks + values == len(algorithms),
             "expected one grammar witness per production and one step tree per operation")
     print(f"{len(algorithms)} source bodies matched. {values} operation step trees matched after normalization.")
     print(f"{values - gaps}/{values} normalized operation signatures matched. Reviewed discrepancies: {gaps}.")
     print(f"{len(evaluations)} Evaluation targets matched their grammar productions.")
+    broad = sum(op == parameter_grammar.COUNT for op, _ in parameter_targets)
+    require(not (strict and broad), "ESMeta gives the broader math type for ExpectedArgumentCount")
+    print(f"{len(parameters)} parameter targets matched {parameter_blocks} blocks. "
+          f"ESMeta gives the broader math type for {broad} counts.")
     print(f"{sites.total()} calls audited: " + ", ".join(f"{k} × {n}" for k, n in sorted(sites.items())))
     for name in roots:
         print(plan(name, operations, arities, table_calls, entries=entries))
@@ -410,7 +437,8 @@ def compare(directory, roots, *, strict=False):
     path.parent.mkdir(parents=True, exist_ok=True)
     imports = "import contexts;\nimport super_access;\nimport property_access;\nimport loose;\nimport order;\n\n"
     imports += "import number_predicates;\nimport unbox;\nimport bigint_mod;\nimport bigint_arithmetic;\nimport bigint_partial;\nimport bigint_shifts;\nimport bigint_shift_floor;\nimport bigint_bitwise;\nimport number_width_laws;\nimport math_round_laws;\nimport math_float_laws;\nimport clamp_laws;\nimport radix_method;\nimport typed_array;\nimport raw_codec;\nimport array_buffer;\nimport allocation_laws;\nimport read_latest;\nimport two_observed;\nimport memory_determined;\nimport memory_restrict;\nimport view_getters;\nimport view_methods;\nimport typed_getters;\nimport typed_creation;\nimport typed_elements;\nimport typed_methods;\nimport typed_own;\nimport descriptor_kind;\nimport define_property;\nimport public_define;\nimport public_lookup;\nimport define_properties;\nimport all_descriptors;\nimport property_keys;\nimport array_operations;\nimport key_arrays;\nimport enumeration;\nimport function_properties;\nimport array_like;\nimport proxy_keys;\nimport reflect;\n\n"
-    path.write_text(imports + "\n\n".join(properties + evaluations + predicates + receivers + widths + numbers + rounding + radix + arithmetic + elements + buffers + views + typed_views) + "\n", encoding="utf-8")
+    imports += "import parameter_lists;\n\n"
+    path.write_text(imports + "\n\n".join(properties + evaluations + parameters + predicates + receivers + widths + numbers + rounding + radix + arithmetic + elements + buffers + views + typed_views) + "\n", encoding="utf-8")
     subprocess.run(["scripts/capped", TARGET / "release/heather", "check", "--root", DIRECTORY,
                     "--cache", TARGET / "k1-cache", path], cwd=ROOT, check=True)
     print(f"{len(evaluations)} structured Evaluation bodies provably agree with the generated operators.")

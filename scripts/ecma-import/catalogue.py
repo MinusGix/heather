@@ -61,6 +61,43 @@ def row(index, rule):
     return f"| {source} | {code} | {len(steps)} | {len(calls)} | {checks} |"
 
 
+def parameter_rows(index):
+    from parameter_grammar import OPS
+
+    parameters = index["parameters"]
+    chain = parameters["origins"]["chain"]
+    default = parameters["origins"]["delegation"]
+    yield "## Parameter grammar"
+    yield ""
+    yield ("For a [chain production](" + source_link(index, chain, chain) + "), an arrow marks "
+           "[implicit delegation](" + source_link(index, default, default) + ") to the sole child.")
+    yield "A linked line is an explicit definition. A dash marks an operation outside this selection."
+    yield "The final column gives the generated dispatch on the parsed node."
+    yield ""
+    yield "| Grammar alternative | " + " | ".join(OPS) + " | Dispatch |"
+    yield "|---|---|---|---|---|"
+    rules = {rule["name"]: rule for rule in index["rules"]}
+    for row in parameters["rows"]:
+        node = row["node"]
+        start = parameters["origins"][node][0]
+        line = row["upstream"]
+        # Avoid Markdown delimiters for the punctuation tokens.
+        production = literal(node + " : " + row["rhs"].replace("`", ""))
+        cells = [f"[{production}]({source_link(index, start, line)})"]
+        for op in OPS:
+            site = row["methods"].get(op)
+            if not site:
+                cells.append("—")
+            elif "delegate" in site:
+                cells.append("→ " + literal(site["delegate"]))
+            else:
+                rule = rules[site["rule"]]
+                n = rule["steps"][0]["upstream"]
+                cells.append(f"[L{n}]({source_link(index, n, rule['steps'][-1]['upstream'])})")
+        cells.extend(definitions(row))
+        yield "| " + " | ".join(cells) + " |"
+
+
 def boundary(index):
     """Which operation names lack a single body in this selection?"""
     rules = index["rules"]
@@ -125,6 +162,8 @@ def render(index):
         "| Constructor | Element type | Bytes | Conversion |",
         "|---|---|---:|---|",
         *element_rows(index),
+        "",
+        *parameter_rows(index),
         "",
         "## Finding a rule",
         "",

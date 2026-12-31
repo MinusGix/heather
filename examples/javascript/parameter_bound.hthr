@@ -1,0 +1,55 @@
+// When does the count include every syntactic parameter? This is
+// strictly weaker than being a simple parameter list.
+import self::parameter_note;
+
+namespace Parameters {
+    fn size(g: Group) → ℕ { if rest(g) { 1 + items(g).len() } else { items(g).len() } }
+
+    theorem cutoff(ps: List<Parameter>):
+        leading(ps) <= ps.len() ∧ (leading(ps) = ps.len() ↔ ps.any(defaulted) = false)
+    {
+        match ps {
+            [] => ⟨le_refl(0), ⟨λ _ => Refl(), λ _ => Refl()⟩⟩,
+            [p, ..tail] with (ih) => {
+                rw(leading, len_cons, List::any);
+                match defaulted(p) {
+                    true =>
+                        ⟨by omega, ⟨λ h => false_elim(zero_ne_succ(tail.len(), h)), λ h => false_elim(impossible_tf(h))⟩⟩,
+                    false => ⟨by omega, ⟨λ h => ih.right.mp(by omega), λ h => next_eq(ih.right.mpr(h))⟩⟩,
+                }
+            },
+        }
+    }
+
+    theorem includes_all(site: Site):
+        profile(site).count = size(normal(site))
+            ↔ rest(normal(site)) = false ∧ items(normal(site)).any(defaulted) = false
+    {
+        let g := normal(site);
+        have bound := cutoff(items(g));
+        rw(count, size);
+        match rest(normal(site)) {
+            true => ⟨λ h => false_elim(by omega), λ h => false_elim(impossible_tf(h.left))⟩,
+            false => ⟨λ h => ⟨Refl(), bound.right.mp(h)⟩, λ h => bound.right.mpr(h.right)⟩,
+        }
+    }
+
+    theorem simple_full(site: Site, h: profile(site).simple): profile(site).count = size(normal(site)) {
+        rw(simple) in h;
+        have both := Bool::and_true_iff.mp(h);
+        apply includes_all(site).mpr;
+        ⟨by ground, List::any_false_iff.mpr(λ p m => {
+            have ok := List::all_iff.mp(both.right)(p, m);
+            match p generalizing (ok) {
+                Named(n) => match n generalizing (ok) {
+                    _ => by ground(plain, defaulted),
+                },
+                _ => by ground(plain, defaulted),
+            }
+        })⟩
+    }
+
+    theorem not_converse: ∃ site: Site, profile(site).simple = false ∧ profile(site).count = size(normal(site)) {
+        ⟨PropertySetter(PatternOnly), Refl(), Refl()⟩
+    }
+}

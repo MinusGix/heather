@@ -1,0 +1,55 @@
+// Projections of well-formed parse nodes for the three parameter SDOs.
+// An initializer inside a binding pattern belongs to a nested element.
+// It never supplies the optional Initializer of the enclosing pattern.
+import std::data::list::list;
+
+namespace Parameters {
+    inductive Name {
+        PlainName,
+        DefaultName,
+    }
+
+    inductive Parameter {
+        Named(name: Name),
+        PatternOnly,
+        DefaultPattern,
+    }
+
+    inductive Nonempty {
+        First(p: Parameter),
+        More(before: Nonempty, last: Parameter),
+    }
+
+    inductive Group {
+        EmptyGroup,
+        RestOnly,
+        Regular(ps: Nonempty),
+        TrailingComma(ps: Nonempty),
+        WithRest(ps: Nonempty),
+    }
+
+    // Parentheses supply the covered ArrowFormalParameters when the
+    // cover grammar has been refined successfully.
+    inductive Arrow {
+        Bare,
+        Parenthesized(group: Group),
+    }
+
+    struct Item {
+        simple: Bool,
+        initialized: Bool,
+    }
+
+    struct Series {
+        simple: Bool,
+        initialized: Bool,
+        count: ℕ,
+    }
+
+    struct Profile {
+        simple: Bool,
+        count: ℕ,
+    }
+
+    generate decidable_eq(Profile);
+}

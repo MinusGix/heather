@@ -11,10 +11,11 @@ from textwrap import dedent
 import descriptor_schema
 import key_schema
 import element_table
+import parameter_grammar
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "80a407a19262208006f5b5a85a18d52121dfab20976652728999c66a6137da17"
+SNAPSHOT_SHA256 = "701154d211c3c92e9f1ac7f19c257f88a6ffe38c9057b0ed470bc2eb7492b2d4"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -813,6 +814,7 @@ PRODUCTIONS = {
         "AssignmentExpression : LeftHandSideExpression `||=` AssignmentExpression": "or_assign",
         "AssignmentExpression : LeftHandSideExpression `??=` AssignmentExpression": "coalesce_assign",
     },
+    **parameter_grammar.PRODUCTIONS,
 }
 
 
@@ -911,7 +913,7 @@ class Algorithm:
 
     @property
     def name(self):
-        if self.clause in (MEMBER, RELATIONAL):
+        if self.clause in (MEMBER, RELATIONAL) or self.clause in parameter_grammar.METHOD:
             return PRODUCTIONS[self.clause][self.production]
         if self.production:
             return "".join(re.findall(r"`([^`]+)`", self.production))
@@ -1228,6 +1230,7 @@ def extract(full_source: bytes):
     excerpt.append(truncation(text))
     excerpt.append(integral_number(text))
     excerpt.append(builtin_arguments(text))
+    excerpt.append(parameter_grammar.excerpt(text))
     return notice + "\n" + "\n\n".join(excerpt) + "\n"
 
 
@@ -1265,6 +1268,8 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
         integral_number(snapshot)
     if TO_INTEGER in headers or "sec-math.trunc" in headers:
         truncation(snapshot)
+    if productions.keys() & parameter_grammar.METHOD.keys():
+        parameter_grammar.excerpt(snapshot)
     wanted = headers | productions
     parts = clauses(snapshot, {c: None for root in wanted for c in subtree(root)})
     indices = key_schema.read(snapshot) if headers.keys() & (KEY_HEADERS | ARRAY_METHODS).keys() else None
@@ -1286,6 +1291,10 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
         header = re.search(r"<h1>(.*?)</h1>", text, re.DOTALL)
         actual = " ".join(header[1].split()) if header else ""
         contract = headers.get(clause, "Runtime Semantics: Evaluation")
+        if clause in parameter_grammar.METHOD:
+            if not re.fullmatch(r'<emu-clause id="[^"]+" (?:oldids="[^"]+" )?type="sdo">', text.strip().splitlines()[0]):
+                raise ValueError(f"{clause}: expected syntax-directed operation")
+            contract = parameter_grammar.HEADERS[clause]
         names = PARAMETER.findall(actual)
         if len(names) != len(set(names)) or PARAMETER.sub("_", actual) != PARAMETER.sub("_", contract):
             raise ValueError(f"{clause}: unexpected signature")
@@ -1324,6 +1333,8 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
                 if production:
                     raise ValueError(f"{clause}: no algorithm for {production}")
                 production = unescape(body.strip())
+                if clause in parameter_grammar.METHOD:
+                    production = parameter_grammar.normalize(production)
                 continue
             if production not in expected or production in seen:
                 raise ValueError(f"{clause}: unexpected or duplicate production {production!r}")

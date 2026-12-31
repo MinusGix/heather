@@ -1,0 +1,41 @@
+// The last two operations before returning the function object.
+// Keep the binary64 conversion in SetFunctionLength, even for
+// abstract syntax trees much larger than a practical parser accepts.
+import self::parameter_bound;
+import self::function_store;
+
+namespace Parameters {
+    fn number(n: ℕ) → JSNumber { FunctionInfo::as_number(Arity(n)) }
+
+    fn install<X>(ops: PropertyOps<KeyLog<X>>, id: ℕ, site: Site) → Eval<KeyLog<X>, Unit> {
+        FunctionInfo::set_length(ops, id, Arity(profile(site).count), KeyLog::define)
+    }
+
+    theorem length<X>(
+        ops: PropertyOps<KeyLog<X>>, id: ℕ, site: Site, s: KeyLog<X>,
+        ready: FunctionInfo::Ready(s, id, FunctionInfo::length_key),
+    ):
+        install(ops, id, site).run(s) =
+        (Ok(()), s.put(id, FunctionInfo::length_key, FunctionInfo::cell(Number(number(leading(items(normal(site))))))))
+    {
+        rw(install, FunctionInfo::length(ops, id, Arity(profile(site).count), s, ready), count);
+        Refl()
+    }
+
+    theorem stopping<X>(
+        ops: PropertyOps<KeyLog<X>>, id: ℕ, site: Site, before, after: List<Parameter>, p: Parameter,
+        shape: items(normal(site)) = before ++ [p, ..after],
+        clear: before.any(defaulted) = false, stop: defaulted(p),
+    ): install(ops, id, site) = FunctionInfo::set_length(ops, id, Arity(before.len()), KeyLog::define) {
+        rw(install, count, shape, first_default(before, after, p, clear, stop));
+        Refl()
+    }
+
+    theorem safe(site: Site):
+        Number(number(profile(site).count)).is_safe_integer() ↔ leading(items(normal(site))) < 2 ^ 53
+    {
+        rw(count);
+        let n := leading(items(normal(site)));
+        SafeInteger::safe_result(OfNat(n), number(n), FunctionInfo::conversion(n))
+    }
+}

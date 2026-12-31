@@ -171,6 +171,9 @@
     "sec-conditional-operator-runtime-semantics-evaluation": 20675,
     "sec-assignment-operators-runtime-semantics-evaluation": 20743,
     "sec-comma-operator-runtime-semantics-evaluation": 21290,
+    "sec-static-semantics-issimpleparameterlist": 23417,
+    "sec-static-semantics-hasinitializer": 23482,
+    "sec-static-semantics-expectedargumentcount": 23509,
     "sec-object.create": 30585,
     "sec-object.defineproperties": 30598,
     "sec-objectdefineproperties": 30607,
@@ -309,6 +312,65 @@
   "tables": {
     "table-the-typedarray-constructors": 41474
   },
+  "parameter_grammar": {
+    "BindingElement": [
+      21673,
+      21674,
+      21675
+    ],
+    "SingleNameBinding": [
+      21677,
+      21678
+    ],
+    "UniqueFormalParameters": [
+      23270,
+      23271
+    ],
+    "FormalParameters": [
+      23273,
+      23274,
+      23275,
+      23276,
+      23277,
+      23278
+    ],
+    "FormalParameterList": [
+      23280,
+      23281,
+      23282
+    ],
+    "FormalParameter": [
+      23287,
+      23288
+    ],
+    "ArrowParameters": [
+      23774,
+      23775,
+      23776
+    ],
+    "ArrowFormalParameters": [
+      23792,
+      23793
+    ],
+    "PropertySetParameterList": [
+      23901,
+      23902
+    ],
+    "AsyncArrowBindingIdentifier": [
+      25488,
+      25489
+    ],
+    "CoverCallExpressionAndAsyncArrowHead": [
+      25491,
+      25492
+    ],
+    "AsyncArrowHead": [
+      25502,
+      25503
+    ],
+    "chain": 651,
+    "delegation": 1034
+  },
   "interfaces": {
     "Number::toString": {
       "clause": "sec-numeric-types-number-tostring",
@@ -393,6 +455,24 @@
       "kind": "syntax",
       "line": 21024,
       "header": "DestructuringAssignmentEvaluation ( _value_: an ECMAScript language value, ): either a normal completion containing ~unused~ or an abrupt completion"
+    },
+    "IsSimpleParameterList": {
+      "clause": "sec-static-semantics-issimpleparameterlist",
+      "kind": "syntax",
+      "line": 23418,
+      "header": "IsSimpleParameterList ( ): a Boolean"
+    },
+    "HasInitializer": {
+      "clause": "sec-static-semantics-hasinitializer",
+      "kind": "syntax",
+      "line": 23483,
+      "header": "HasInitializer ( ): a Boolean"
+    },
+    "ExpectedArgumentCount": {
+      "clause": "sec-static-semantics-expectedargumentcount",
+      "kind": "syntax",
+      "line": 23510,
+      "header": "ExpectedArgumentCount ( ): a non-negative integer"
     },
     "[[GetPrototypeOf]]": {
       "clause": "table-essential-internal-methods",

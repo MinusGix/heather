@@ -1,0 +1,78 @@
+// The prose note counts a prefix from the left. The generated
+// algorithms work on a list extended from the right. These tests
+// inspect the outer syntax directly, independently of the SDOs.
+import self::parameter_lists;
+import std::data::list::mem;
+
+namespace Parameters {
+    fn plain(p: Parameter) → Bool {
+        match p {
+            Named(PlainName) => true,
+            _ => false,
+        }
+    }
+
+    fn defaulted(p: Parameter) → Bool {
+        match p {
+            Named(DefaultName) => true,
+            DefaultPattern => true,
+            _ => false,
+        }
+    }
+
+    fn in_order(xs: Nonempty) → List<Parameter> {
+        match xs {
+            First(p) => [p],
+            More(_, p) with (left) => left ++ [p],
+        }
+    }
+
+    fn leading(ps: List<Parameter>) → ℕ {
+        match ps {
+            [] => 0,
+            [p, .._] with (n) => if defaulted(p) { 0 } else { 1 + n },
+        }
+    }
+
+    theorem concat(ps, qs: List<Parameter>):
+        leading(ps ++ qs) =
+        if ps.any(defaulted) { leading(ps) } else { ps.len() + leading(qs) }
+    {
+        match ps {
+            [] => Refl(),
+            [p, ..rest] with (ih) => { rw(List::append, leading, List::any, len_cons, ih); by ground },
+        }
+    }
+
+    theorem full(ps: List<Parameter>, h: ps.any(defaulted) = false): leading(ps) = ps.len() {
+        have done := concat(ps, []);
+        rw(append_nil(ps), h) in done;
+        done.trans(plus_zero_right(ps.len()))
+    }
+
+    theorem first_default(
+        ps, qs: List<Parameter>, p: Parameter,
+        clear: ps.any(defaulted) = false, stop: defaulted(p),
+    ): leading(ps ++ [p, ..qs]) = ps.len() {
+        have done := concat(ps, [p, ..qs]);
+        rw(clear, leading, stop) in done;
+        done.trans(plus_zero_right(ps.len()))
+    }
+
+    theorem append_one(ps: List<Parameter>, p: Parameter):
+        leading(ps ++ [p]) =
+        if ps.any(defaulted) || defaulted(p) { leading(ps) } else { leading(ps) + 1 }
+    {
+        rw(concat, leading);
+        match h: ps.any(defaulted) {
+            true => Refl(),
+            false => {
+                rw(full(ps, h));
+                match defaulted(p) {
+                    true => plus_zero_right(ps.len()),
+                    false => Refl(),
+                }
+            },
+        }
+    }
+}

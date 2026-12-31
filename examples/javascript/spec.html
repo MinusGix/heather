@@ -4151,6 +4151,150 @@
       </emu-note>
     </emu-clause>
 
+    <emu-clause id="sec-static-semantics-issimpleparameterlist" oldids="sec-destructuring-binding-patterns-static-semantics-issimpleparameterlist,sec-function-definitions-static-semantics-issimpleparameterlist,sec-arrow-function-definitions-static-semantics-issimpleparameterlist,sec-async-arrow-function-definitions-static-semantics-IsSimpleParameterList" type="sdo">
+      <h1>Static Semantics: IsSimpleParameterList ( ): a Boolean</h1>
+      <dl class="header">
+      </dl>
+      <emu-grammar>BindingElement : BindingPattern</emu-grammar>
+      <emu-alg>
+        1. Return *false*.
+      </emu-alg>
+      <emu-grammar>BindingElement : BindingPattern Initializer</emu-grammar>
+      <emu-alg>
+        1. Return *false*.
+      </emu-alg>
+      <emu-grammar>SingleNameBinding : BindingIdentifier</emu-grammar>
+      <emu-alg>
+        1. Return *true*.
+      </emu-alg>
+      <emu-grammar>SingleNameBinding : BindingIdentifier Initializer</emu-grammar>
+      <emu-alg>
+        1. Return *false*.
+      </emu-alg>
+      <emu-grammar>FormalParameters : [empty]</emu-grammar>
+      <emu-alg>
+        1. Return *true*.
+      </emu-alg>
+      <emu-grammar>FormalParameters : FunctionRestParameter</emu-grammar>
+      <emu-alg>
+        1. Return *false*.
+      </emu-alg>
+      <emu-grammar>FormalParameters : FormalParameterList `,` FunctionRestParameter</emu-grammar>
+      <emu-alg>
+        1. Return *false*.
+      </emu-alg>
+      <emu-grammar>FormalParameterList : FormalParameterList `,` FormalParameter</emu-grammar>
+      <emu-alg>
+        1. If IsSimpleParameterList of |FormalParameterList| is *false*, return *false*.
+        1. Return IsSimpleParameterList of |FormalParameter|.
+      </emu-alg>
+      <emu-grammar>FormalParameter : BindingElement</emu-grammar>
+      <emu-alg>
+        1. Return IsSimpleParameterList of |BindingElement|.
+      </emu-alg>
+      <emu-grammar>ArrowParameters : BindingIdentifier</emu-grammar>
+      <emu-alg>
+        1. Return *true*.
+      </emu-alg>
+      <emu-grammar>ArrowParameters : CoverParenthesizedExpressionAndArrowParameterList</emu-grammar>
+      <emu-alg>
+        1. Let _formals_ be the |ArrowFormalParameters| that is covered by |CoverParenthesizedExpressionAndArrowParameterList|.
+        1. Return IsSimpleParameterList of _formals_.
+      </emu-alg>
+      <emu-grammar>
+        AsyncArrowBindingIdentifier : BindingIdentifier
+      </emu-grammar>
+      <emu-alg>
+        1. Return *true*.
+      </emu-alg>
+      <emu-grammar>
+        CoverCallExpressionAndAsyncArrowHead : MemberExpression Arguments
+      </emu-grammar>
+      <emu-alg>
+        1. Let _head_ be the |AsyncArrowHead| that is covered by |CoverCallExpressionAndAsyncArrowHead|.
+        1. Return IsSimpleParameterList of _head_.
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-static-semantics-hasinitializer" oldids="sec-destructuring-binding-patterns-static-semantics-hasinitializer,sec-function-definitions-static-semantics-hasinitializer" type="sdo">
+      <h1>Static Semantics: HasInitializer ( ): a Boolean</h1>
+      <dl class="header">
+      </dl>
+      <emu-grammar>BindingElement : BindingPattern</emu-grammar>
+      <emu-alg>
+        1. Return *false*.
+      </emu-alg>
+      <emu-grammar>BindingElement : BindingPattern Initializer</emu-grammar>
+      <emu-alg>
+        1. Return *true*.
+      </emu-alg>
+      <emu-grammar>SingleNameBinding : BindingIdentifier</emu-grammar>
+      <emu-alg>
+        1. Return *false*.
+      </emu-alg>
+      <emu-grammar>SingleNameBinding : BindingIdentifier Initializer</emu-grammar>
+      <emu-alg>
+        1. Return *true*.
+      </emu-alg>
+      <emu-grammar>FormalParameterList : FormalParameterList `,` FormalParameter</emu-grammar>
+      <emu-alg>
+        1. If HasInitializer of |FormalParameterList| is *true*, return *true*.
+        1. Return HasInitializer of |FormalParameter|.
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-static-semantics-expectedargumentcount" oldids="sec-function-definitions-static-semantics-expectedargumentcount,sec-arrow-function-definitions-static-semantics-expectedargumentcount,sec-method-definitions-static-semantics-expectedargumentcount,sec-async-arrow-function-definitions-static-semantics-ExpectedArgumentCount" type="sdo">
+      <h1>Static Semantics: ExpectedArgumentCount ( ): a non-negative integer</h1>
+      <dl class="header">
+      </dl>
+      <emu-grammar>
+        FormalParameters :
+          [empty]
+          FunctionRestParameter
+      </emu-grammar>
+      <emu-alg>
+        1. Return 0.
+      </emu-alg>
+      <emu-grammar>FormalParameters : FormalParameterList `,` FunctionRestParameter</emu-grammar>
+      <emu-alg>
+        1. Return the ExpectedArgumentCount of |FormalParameterList|.
+      </emu-alg>
+      <emu-note>
+        <p>The ExpectedArgumentCount of a |FormalParameterList| is the number of |FormalParameters| to the left of either the rest parameter or the first |FormalParameter| with an Initializer. A |FormalParameter| without an initializer is allowed after the first parameter with an initializer but such parameters are considered to be optional with *undefined* as their default value.</p>
+      </emu-note>
+      <emu-grammar>FormalParameterList : FormalParameter</emu-grammar>
+      <emu-alg>
+        1. If HasInitializer of |FormalParameter| is *true*, return 0.
+        1. Return 1.
+      </emu-alg>
+      <emu-grammar>FormalParameterList : FormalParameterList `,` FormalParameter</emu-grammar>
+      <emu-alg>
+        1. Let _count_ be the ExpectedArgumentCount of |FormalParameterList|.
+        1. If HasInitializer of |FormalParameterList| is *true* or HasInitializer of |FormalParameter| is *true*, return _count_.
+        1. Return _count_ + 1.
+      </emu-alg>
+      <emu-grammar>ArrowParameters : BindingIdentifier</emu-grammar>
+      <emu-alg>
+        1. Return 1.
+      </emu-alg>
+      <emu-grammar>ArrowParameters : CoverParenthesizedExpressionAndArrowParameterList</emu-grammar>
+      <emu-alg>
+        1. Let _formals_ be the |ArrowFormalParameters| that is covered by |CoverParenthesizedExpressionAndArrowParameterList|.
+        1. Return the ExpectedArgumentCount of _formals_.
+      </emu-alg>
+      <emu-grammar>PropertySetParameterList : FormalParameter</emu-grammar>
+      <emu-alg>
+        1. If HasInitializer of |FormalParameter| is *true*, return 0.
+        1. Return 1.
+      </emu-alg>
+      <emu-grammar>
+        AsyncArrowBindingIdentifier : BindingIdentifier
+      </emu-grammar>
+      <emu-alg>
+        1. Return 1.
+      </emu-alg>
+    </emu-clause>
+
       <emu-clause id="sec-object.create" type="built-in function">
         <h1>Object.create ( _O_, _Properties_ )</h1>
         <p>This function creates a new object with a specified prototype.</p>
@@ -6677,3 +6821,130 @@
       <p>When the term <dfn id="integer" oldids="mathematical integer" variants="integers">integer</dfn> is used in this specification, it refers to a mathematical value which is in the set of integers, unless otherwise stated. When the term <dfn id="integral-number" oldids="sec-isintegralnumber,sec-isinteger" variants="integral Numbers">integral Number</dfn> is used in this specification, it refers to a finite Number value whose mathematical value is in the set of integers.</p>
 
   <p>Unless otherwise specified in the description of a particular function, if a built-in function or constructor is given fewer arguments than the function is specified to require, the function or constructor shall behave exactly as if it had been given sufficient additional arguments, each such argument being the *undefined* value. Such missing arguments are considered to be “not present” and may be identified in that manner by specification algorithms. In the description of a particular function, the terms “*this* value” and “NewTarget” have the meanings given in <emu-xref href="#sec-built-in-function-objects"></emu-xref>.</p>
+
+<emu-grammar type="definition">
+        BindingPattern[Yield, Await] :
+          ObjectBindingPattern[?Yield, ?Await]
+          ArrayBindingPattern[?Yield, ?Await]
+
+        ObjectBindingPattern[Yield, Await] :
+          `{` `}`
+          `{` BindingRestProperty[?Yield, ?Await] `}`
+          `{` BindingPropertyList[?Yield, ?Await] `}`
+          `{` BindingPropertyList[?Yield, ?Await] `,` BindingRestProperty[?Yield, ?Await]? `}`
+
+        ArrayBindingPattern[Yield, Await] :
+          `[` Elision? BindingRestElement[?Yield, ?Await]? `]`
+          `[` BindingElementList[?Yield, ?Await] `]`
+          `[` BindingElementList[?Yield, ?Await] `,` Elision? BindingRestElement[?Yield, ?Await]? `]`
+
+        BindingRestProperty[Yield, Await] :
+          `...` BindingIdentifier[?Yield, ?Await]
+
+        BindingPropertyList[Yield, Await] :
+          BindingProperty[?Yield, ?Await]
+          BindingPropertyList[?Yield, ?Await] `,` BindingProperty[?Yield, ?Await]
+
+        BindingElementList[Yield, Await] :
+          BindingElisionElement[?Yield, ?Await]
+          BindingElementList[?Yield, ?Await] `,` BindingElisionElement[?Yield, ?Await]
+
+        BindingElisionElement[Yield, Await] :
+          Elision? BindingElement[?Yield, ?Await]
+
+        BindingProperty[Yield, Await] :
+          SingleNameBinding[?Yield, ?Await]
+          PropertyName[?Yield, ?Await] `:` BindingElement[?Yield, ?Await]
+
+        BindingElement[Yield, Await] :
+          SingleNameBinding[?Yield, ?Await]
+          BindingPattern[?Yield, ?Await] Initializer[+In, ?Yield, ?Await]?
+
+        SingleNameBinding[Yield, Await] :
+          BindingIdentifier[?Yield, ?Await] Initializer[+In, ?Yield, ?Await]?
+
+        BindingRestElement[Yield, Await] :
+          `...` BindingIdentifier[?Yield, ?Await]
+          `...` BindingPattern[?Yield, ?Await]
+      </emu-grammar>
+
+<emu-grammar type="definition">
+      UniqueFormalParameters[Yield, Await] :
+        FormalParameters[?Yield, ?Await]
+
+      FormalParameters[Yield, Await] :
+        [empty]
+        FunctionRestParameter[?Yield, ?Await]
+        FormalParameterList[?Yield, ?Await]
+        FormalParameterList[?Yield, ?Await] `,`
+        FormalParameterList[?Yield, ?Await] `,` FunctionRestParameter[?Yield, ?Await]
+
+      FormalParameterList[Yield, Await] :
+        FormalParameter[?Yield, ?Await]
+        FormalParameterList[?Yield, ?Await] `,` FormalParameter[?Yield, ?Await]
+
+      FunctionRestParameter[Yield, Await] :
+        BindingRestElement[?Yield, ?Await]
+
+      FormalParameter[Yield, Await] :
+        BindingElement[?Yield, ?Await]
+    </emu-grammar>
+
+<emu-grammar type="definition">
+      ArrowFunction[In, Yield, Await] :
+        ArrowParameters[?Yield, ?Await] [no LineTerminator here] `=>` ConciseBody[?In]
+
+      ArrowParameters[Yield, Await] :
+        BindingIdentifier[?Yield, ?Await]
+        CoverParenthesizedExpressionAndArrowParameterList[?Yield, ?Await] #parencover
+
+      ConciseBody[In] :
+        [lookahead != `{`] ExpressionBody[?In, ~Await]
+        `{` FunctionBody[~Yield, ~Await] `}`
+
+      ExpressionBody[In, Await] :
+        AssignmentExpression[?In, ~Yield, ?Await]
+    </emu-grammar>
+
+<emu-grammar type="definition">
+      ArrowFormalParameters[Yield, Await] :
+        `(` UniqueFormalParameters[?Yield, ?Await] `)`
+    </emu-grammar>
+
+<emu-grammar type="definition">
+      MethodDefinition[Yield, Await] :
+        ClassElementName[?Yield, ?Await] `(` UniqueFormalParameters[~Yield, ~Await] `)` `{` FunctionBody[~Yield, ~Await] `}`
+        GeneratorMethod[?Yield, ?Await]
+        AsyncMethod[?Yield, ?Await]
+        AsyncGeneratorMethod[?Yield, ?Await]
+        `get` ClassElementName[?Yield, ?Await] `(` `)` `{` FunctionBody[~Yield, ~Await] `}`
+        `set` ClassElementName[?Yield, ?Await] `(` PropertySetParameterList `)` `{` FunctionBody[~Yield, ~Await] `}`
+
+      PropertySetParameterList :
+        FormalParameter[~Yield, ~Await]
+    </emu-grammar>
+
+<emu-grammar type="definition">
+      AsyncArrowFunction[In, Yield, Await] :
+        `async` [no LineTerminator here] AsyncArrowBindingIdentifier[?Yield] [no LineTerminator here] `=>` AsyncConciseBody[?In]
+        CoverCallExpressionAndAsyncArrowHead[?Yield, ?Await] [no LineTerminator here] `=>` AsyncConciseBody[?In] #callcover
+
+      AsyncConciseBody[In] :
+        [lookahead != `{`] ExpressionBody[?In, +Await]
+        `{` AsyncFunctionBody `}`
+
+      AsyncArrowBindingIdentifier[Yield] :
+        BindingIdentifier[?Yield, +Await]
+
+      CoverCallExpressionAndAsyncArrowHead[Yield, Await] :
+        MemberExpression[?Yield, ?Await] Arguments[?Yield, ?Await]
+    </emu-grammar>
+
+<emu-grammar type="definition">
+      AsyncArrowHead :
+        `async` [no LineTerminator here] ArrowFormalParameters[~Yield, +Await]
+    </emu-grammar>
+
+<p>A <dfn variants="chain productions">chain production</dfn> is a production that has exactly one nonterminal symbol on its right-hand side along with zero or more terminal symbols.</p>
+
+<p>Unless explicitly specified otherwise, all chain productions have an implicit definition for every operation that might be applied to that production's left-hand side nonterminal. The implicit definition simply reapplies the same operation with the same parameters, if any, to the chain production's sole right-hand side nonterminal and then returns the result. For example, assume that some algorithm has a step of the form: “Return Evaluation of |Block|” and that there is a production:</p>

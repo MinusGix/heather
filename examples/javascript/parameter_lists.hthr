@@ -1,0 +1,103 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::parameter_rules;
+
+namespace Parameters {
+    fn single(child: Name) → Item {
+        match child {
+            PlainName => Item::mk(simple_single_0_0, initialized_single_0_0),
+            DefaultName => Item::mk(simple_single_0_1, initialized_single_0_1),
+        }
+    }
+
+    fn element(child: Parameter) → Item {
+        match child {
+            Named(child) => {
+                let part := single(child);
+                Item::mk(part.simple, part.initialized)
+            },
+            PatternOnly => Item::mk(simple_element_1_0, initialized_element_1_0),
+            DefaultPattern => Item::mk(simple_element_1_1, initialized_element_1_1),
+        }
+    }
+
+    fn parameter(child: Parameter) → Item {
+        let part := element(child);
+        Item::mk(simple_parameter_0_0(part.simple), part.initialized)
+    }
+
+    fn series(child: Nonempty) → Series {
+        match child {
+            First(last) => {
+                let part := parameter(last);
+                Series::mk(part.simple, part.initialized, count_series_0_0(part.initialized))
+            },
+            More(_, last) with (prefix) => {
+                let part := parameter(last);
+                Series::mk(
+                    simple_series_1_0(prefix.simple, part.simple),
+                    initialized_series_1_0(prefix.initialized, part.initialized),
+                    count_series_1_0(prefix.count, prefix.initialized, part.initialized),
+                )
+            },
+        }
+    }
+
+    fn group(child: Group) → Profile {
+        match child {
+            EmptyGroup => Profile::mk(simple_group_0_0, count_group_0_0),
+            RestOnly => Profile::mk(simple_group_1_0, count_group_0_0),
+            Regular(child) => {
+                let part := series(child);
+                Profile::mk(part.simple, part.count)
+            },
+            TrailingComma(child) => {
+                let part := series(child);
+                Profile::mk(part.simple, part.count)
+            },
+            WithRest(child) => {
+                let part := series(child);
+                Profile::mk(simple_group_4_0, count_group_4_0(part.count))
+            },
+        }
+    }
+
+    fn unique(child: Group) → Profile {
+        let part := group(child);
+        Profile::mk(part.simple, part.count)
+    }
+
+    fn setter(child: Parameter) → Profile {
+        let part := parameter(child);
+        Profile::mk(part.simple, count_setter_0_0(part.initialized))
+    }
+
+    fn head(child: Group) → Profile {
+        let part := unique(child);
+        Profile::mk(part.simple, part.count)
+    }
+
+    fn arrow(child: Arrow) → Profile {
+        match child {
+            Bare => Profile::mk(simple_arrow_0_0, count_arrow_0_0),
+            Parenthesized(child) => {
+                let part := head(child);
+                Profile::mk(simple_arrow_1_0(part.simple), count_arrow_1_0(part.count))
+            },
+        }
+    }
+
+    fn async_bare → Profile {
+        Profile::mk(simple_async_bare_0_0, count_async_bare_0_0)
+    }
+
+    fn async_head(child: Group) → Bool {
+        let part := head(child);
+        part.simple
+    }
+
+    fn async_cover(child: Group) → Bool {
+        let part := async_head(child);
+        simple_async_cover_0_0(part)
+    }
+}

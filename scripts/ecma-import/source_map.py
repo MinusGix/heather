@@ -4,6 +4,8 @@ import json
 
 import element_table
 import element_model
+import parameter_grammar
+import parameter_model
 from check_calls import check_rule
 from source import TYPED_ARRAY, table as source_table
 from contracts import catalog
@@ -112,13 +114,35 @@ def build(snapshot, declarations, algorithms, corrections, generated, snippets):
         dict(asdict(row), line=start + first - 1, upstream=origin + first - 1, count=last - first + 1)
         for row, (first, last) in zip(rows, element_table.spans(body), strict=True)
     ]}
+    functions = parameter_model.functions([a for a in updated if a.clause in parameter_grammar.METHOD])
+    _, here = parameter_grammar.source(snapshot)
+    upstream = interface_index["parameter_grammar"]
+    parameters = {"origins": upstream, "rows": []}
+    for alt, sites in parameter_model.routes():
+        name, position = alt.node, alt.index + 1
+        parameters["rows"].append({
+            "node": name, "index": alt.index, "sub": alt.sub, "rhs": alt.rhs, "methods": sites,
+            "line": here[name][position], "upstream": upstream[name][position],
+            "generated": [coordinates(parameter_model.OUTPUT, functions[name], generated)],
+        })
     return {"revision": REVISION, "source": SNAPSHOT.name, "stats": stats(rules), "elements": elements,
+            "parameters": parameters,
             "interfaces": {k: asdict(v) for k, v in sorted(interfaces.items())}, "rules": rules}
 
 
 def verify_upstream(index, source):
     """Check source links against the complete unedited release, not the excerpt."""
     lines = source.splitlines()
+    if "parameters" in index:
+        grammar = index["parameters"]
+        _, upstream = parameter_grammar.source(source)
+        if grammar["origins"] != upstream:
+            raise ValueError("wrong upstream grammar locations")
+        for row, (alt, methods) in zip(grammar["rows"], parameter_model.routes(), strict=True):
+            if (row["upstream"] != upstream[alt.node][1 + alt.index] or row["node"] != alt.node
+                    or row["index"] != alt.index or row["sub"] != alt.sub or row["rhs"] != alt.rhs
+                    or row["methods"] != methods):
+                raise ValueError(f"wrong upstream parameter alternative: {alt}")
     if "elements" in index:
         body = source_table(source, element_table.TABLE)
         start = 1 + source.count("\n", 0, source.index(body))
@@ -177,6 +201,11 @@ def uses(index, name):
                 if "no_user_code" in call:
                     evidence = ", ".join(map(address, call["primitive_from"]))
                     result.append(f"    no user code  {call['no_user_code']} by {evidence}")
+    for row in index.get("parameters", {}).get("rows", ()):
+        site = row["methods"].get(name)
+        if site and "delegate" in site:
+            result.append(f"  {site['target']}  {index['source']}:{row['line']}  "
+                          f"implicit {name} of |{site['delegate']}|")
     if len(result) == 1:
         result.append("  No calls in the selected rules.")
     for rule in index["rules"]:

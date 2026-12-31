@@ -26,6 +26,8 @@ import display_model
 import entries_model
 import enumeration_model
 import function_model
+import parameter_grammar
+import parameter_model
 import proxy_model
 import list_model
 from source import LIST_FROM_ARRAY, PROXY_KEYS
@@ -56,7 +58,7 @@ from source import (ARRAY_AT, BIGINT, BITWISE_LOOP, WIDTH_HEADERS, NUMBER_WIDTH_
 # when reasoning about the successful edge of either test.
 OBJECTS = {"PlainObject", "Array", "DataView", "TypedArray", "ArrayBuffer", "PlainFunction", "NonCallableProxy", "CallableProxy"}
 LANGUAGE = {"Undefined", "Null", "Boolean", "String", "Symbol", "Number", "BigInt"} | OBJECTS
-NODES = {
+NODES = set(parameter_model.NODES) | {
     "AssignmentExpression", "Initializer", "Expression", "IdentifierName", "BitwiseORExpression",
     "CoalesceExpressionHead", "EqualityExpression", "LeftHandSideExpression", "LogicalANDExpression",
     "LogicalORExpression", "RelationalExpression", "ShortCircuitExpression", "UnaryExpression",
@@ -926,6 +928,8 @@ def check_rule(rule, catalog):
         return check_typed(rule, catalog, {})
     if rule.clause == LIST_FROM_ARRAY:
         return check_typed(rule, catalog, {}, list_model.read(rule).after)
+    if rule.clause in parameter_grammar.METHOD:
+        return check_typed(rule, catalog, {}, parameter_model.read(rule)[1])
     if rule.clause in FUNCTION_LABELS:
         return check_typed(rule, catalog, {}, function_model.read(rule).after)
     if rule.clause in ENUMERABLE_OPS:

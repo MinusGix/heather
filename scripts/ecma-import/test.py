@@ -58,6 +58,9 @@ import key_order_tree
 import array_tree
 import enumeration_tree
 import function_tree
+import parameter_grammar
+import parameter_model
+import parameter_tree
 import function_model
 import entries_tree
 import list_tree
@@ -468,11 +471,12 @@ class Import(unittest.TestCase):
                                         CANONICAL_SOURCE, TYPED_METHODS, REFLECT, OWN_LOOKUP, TYPED_OWN,
                                         DESCRIPTOR_SOURCE, DEFINE_SOURCE, PUBLIC_DEFINE, PUBLIC_LOOKUP, BATCH, ALL_DESCRIPTORS, KEY_ORDER,
                                         ARRAY_OPERATIONS, KEY_ARRAYS, ARRAY_LIKE, PROXY_OWN, ENUMERATION, FUNCTION_PROPERTIES,
+                                        parameter_model.RULES, parameter_model.OUTPUT,
                                         BIGINT_TEXT, UNBOX})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 320)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 346)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -510,6 +514,9 @@ class Import(unittest.TestCase):
                 elif output == LOOSE_OPERATIONS:
                     self.assertIn("fn Calls::loose", view)
                     self.assertNotIn("traversal.hthr:", view)
+                elif output == parameter_model.RULES:
+                    self.assertIn("fn Parameters::", view)
+                    self.assertNotIn("traversal.hthr:", view)
                 elif algorithm.production:
                     number, proof = view.rsplit("traversal.hthr:", 1)[1].split("\n", 1)
                     self.assertEqual(code[TRAVERSAL].splitlines()[int(number) - 1], proof.splitlines()[0])
@@ -524,8 +531,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (333, 2047))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (321, 1991, 98))
+        self.assertEqual((full["blocks"], full["steps"]), (359, 2082))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (347, 2026, 98))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -1474,6 +1481,128 @@ class SourceMap(unittest.TestCase):
             with self.subTest(before=before):
                 self.assertNotIn(needle, emit(rule)[0])
                 self.assertIn(needle, emit(changed)[0])
+
+    def test_parameter_grammar_covers_explicit_and_implicit_targets(self):
+        g = parameter_grammar
+        blocks = [r for r in self.rules if r.clause in g.METHOD]
+        self.assertEqual((len(blocks), len(g.EXPLICIT)), (26, 27))
+        self.assertEqual(set(g.SHAPES), parameter_model.NODES.keys())
+        self.assertEqual(len({r.name for r in blocks}), 26)
+        show = lambda n: explain(n, self.rules, CORRECTIONS, self.generated)
+        self.assertEqual(show("ExpectedArgumentCount").count("parameter_rules.hthr:"), 8)
+        self.assertEqual(show("FormalParameters[0,0].ExpectedArgumentCount"),
+                         show("FormalParameters[1,0].ExpectedArgumentCount"))
+        self.assertIn("FormalParameters : [empty] / FunctionRestParameter", show("ExpectedArgumentCount"))
+        # Even a production with one child may have a specific definition.
+        branches = {(b.op, b.alt): b for b, _ in map(parameter_model.read, blocks)}
+        for index, explicit in enumerate([True, True, False, False, True]):
+            alt = g.Alternative(g.FORMALS, index)
+            name, deps = parameter_model.resolve(branches, g.COUNT, alt)
+            self.assertEqual(bool(name), explicit)
+            if not explicit:
+                self.assertEqual(deps, [parameter_model.Dependency(g.LIST, g.COUNT)])
+        with self.assertRaises(ValueError):
+            parameter_model.dispatch(blocks[:-1])
+        with self.assertRaises(ValueError):
+            parameter_model.dispatch(blocks + blocks[:1])
+        excerpt = g.excerpt(SNAPSHOT)
+        for old, new in (
+            (" Initializer[+In, ?Yield, ?Await]?", " Initializer[+In, ?Yield, ?Await]"),
+            ("FormalParameterList[?Yield, ?Await] `,`", "FormalParameterList[?Yield, ?Await] `;`"),
+            ("`(` UniqueFormalParameters", "`(` FormalParameters"),
+            ("[no LineTerminator here] ArrowFormalParameters", "ArrowFormalParameters"),
+            ("BindingIdentifier[?Yield, +Await]", "BindingIdentifier[?Yield, ~Await]"),
+            ("exactly one nonterminal", "one or more nonterminals"),
+            ("sole right-hand side", "first right-hand side"),
+        ):
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                g.excerpt(excerpt.replace(old, new))
+        with self.assertRaises(ValueError):
+            g.excerpt(excerpt + excerpt)
+
+    def test_parameter_links_include_chain_defaults_without_counting_extra_steps(self):
+        grammar = self.index["parameters"]
+        rows = grammar["rows"]
+        self.assertEqual(len(rows), 21)
+        entries = [site for row in rows for site in row["methods"].values()]
+        self.assertEqual(len({s["target"] for s in entries}), 42)
+        self.assertEqual(sum("delegate" in s for s in entries), 15)
+        self.assertEqual(len({s["rule"] for s in entries if "rule" in s}), 26)
+        page = catalogue.render(self.index)
+        for row in rows:
+            start = grammar["origins"][row["node"]][0]
+            self.assertIn(f"/spec.html#L{start}-L{row['upstream']})", page)
+            self.assertIn(f"parameter_lists.hthr#L{row['generated'][0]['start']}-", page)
+            for method, site in row["methods"].items():
+                if "delegate" in site:
+                    text = explain(site["target"], self.rules, CORRECTIONS, self.generated)
+                    self.assertIn(f"Implicit delegation to |{site['delegate']}|", text)
+                    self.assertIn(site["target"], source_map.uses(self.index, method))
+        self.assertIn("FormalParameters[3,0].ExpectedArgumentCount",
+                      source_map.uses(self.index, "ExpectedArgumentCount"))
+
+    def test_parameter_calls_are_scoped_to_the_actual_production(self):
+        g = parameter_grammar
+        r = self.named["FormalParameterList[1,0].ExpectedArgumentCount"]
+        case, after = parameter_model.read(r)
+        self.assertEqual(after, {1: {"_count_": "Index"}})
+        self.assertEqual(case.deps, (parameter_model.Dependency(g.LIST, g.COUNT),
+                                    parameter_model.Dependency(g.LIST, g.HAS),
+                                    parameter_model.Dependency(g.PARAM, g.HAS)))
+        checked = check_rule(r, self.interfaces)
+        self.assertEqual([entry["receiver"]["inferred"] for _, entry in checked[(2,)][1]],
+                         [g.LIST, g.PARAM])
+        cover = self.named["ArrowParameters[1,0].ExpectedArgumentCount"]
+        self.assertEqual(parameter_model.read(cover)[1], {1: {"_formals_": g.HEAD}})
+        for rule, old, wrong in (
+            (r, "the ExpectedArgumentCount of |FormalParameterList|", "the ExpectedArgumentCount of |FormalParameter|"),
+            (r, "HasInitializer of |FormalParameter|", "HasInitializer of |BindingElement|"),
+            (r, "HasInitializer of", "the ExpectedArgumentCount of"),
+            (r, " + 1.", " + _other_."),
+            (r, "return _count_", "return _other_"),
+            (cover, "|ArrowFormalParameters|", "|AsyncArrowHead|"),
+            (cover, "of _formals_", "of |ArrowFormalParameters|"),
+            (cover, "of _formals_", "of |CoverParenthesizedExpressionAndArrowParameterList|"),
+        ):
+            bad = replace(rule, steps=tuple(line.replace(old, wrong) for line in rule.steps))
+            with self.subTest(rule=rule.name, old=old, wrong=wrong), self.assertRaises(ValueError):
+                check_rule(bad, self.interfaces)
+        renamed = replace(r, steps=tuple(s.replace("_count_", "_n_") for s in r.steps))
+        self.assertEqual(emit(renamed), emit(r))
+
+    def test_parameter_tree_checks_the_cover_and_resolves_the_numbered_target(self):
+        g = parameter_grammar
+        r = self.named["ArrowParameters[1,0].ExpectedArgumentCount"]
+        alt = g.Alternative(g.ARROW, 1)
+        head = {"target": {"Target": {"lhsName": g.ARROW, "idx": 1, "subIdx": 0}},
+                "methodName": g.COUNT, "isStatic": True, "withParams": [], "retTy": "a math value"}
+
+        def node(name):
+            return {"NonterminalLiteral": {"name": name, "ordinal": None, "flags": [], "hasArticle": False}}
+
+        def tree(refined=g.HEAD, op=g.COUNT, args=None, value="f"):
+            var = {"Variable": {"name": "f", "nt": None}}
+            cover = {"CoveredByExpression": {"code": node("CoverParenthesizedExpressionAndArrowParameterList"),
+                                             "rule": node(refined)}}
+            call = {"InvokeSyntaxDirectedOperationExpression": {
+                "base": {"ReferenceExpression": {"ref": {"Variable": {"name": value, "nt": None}}}},
+                "name": op, "args": [] if args is None else args, "prefix": "the", "tag": {"None": {}}}}
+            steps = [{"LetStep": {"variable": var, "expr": cover}}, {"ReturnStep": {"expr": call}}]
+            subs = [{"SubStep": {"directive": None, "step": step}} for step in steps]
+            return {"body": {"BlockStep": {"block": {"StepBlock": {"steps": subs}}}}}
+
+        found = {}
+        parameter_tree.collect(found, r.name, {"SyntaxDirectedOperationHead": head}, tree())
+        self.assertIn("Parameters::count_arrow_1_0", parameter_tree.witness(r, alt, found[g.COUNT, alt]))
+        with self.assertRaises(ValueError):
+            parameter_tree.collect(found, r.name, {"SyntaxDirectedOperationHead": head}, tree())
+        for data in (dict(head, isStatic=False), dict(head, retTy="a Boolean"),
+                     dict(head, target={"Target": {"lhsName": g.ARROW, "idx": 0, "subIdx": 0}})):
+            with self.assertRaises(ValueError):
+                parameter_tree.collect({}, r.name, {"SyntaxDirectedOperationHead": data}, tree())
+        for changed in (tree(refined=g.ASYNC_HEAD), tree(op=g.HAS), tree(args=[node(g.HEAD)]), tree(value="other")):
+            with self.assertRaises((KeyError, ValueError)):
+                parameter_tree.witness(r, alt, changed)
 
     def test_function_setters_require_the_asserted_target_and_a_complete_fresh_write(self):
         verify({FUNCTION_PROPERTIES: self.generated[FUNCTION_PROPERTIES]})
@@ -3478,7 +3607,7 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 320, "steps": 1991, "tests": 694, "assertions": 98, "calls": 760,
+            "rules": 346, "steps": 2026, "tests": 699, "assertions": 98, "calls": 774,
             "propagate": 416, "normal": 43, "refinements": 121, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
@@ -3546,7 +3675,12 @@ class SourceMap(unittest.TestCase):
 
     def test_interfaces_and_pins(self):
         data = json.loads(self.declarations)
-        self.assertEqual(len(data["interfaces"]), 31)
+        self.assertEqual(len(data["interfaces"]), 34)
+        for name in parameter_grammar.OPS:
+            entry = self.interfaces[name]
+            self.assertEqual((entry.kind, entry.receiver, entry.inputs, entry.completion),
+                             ("syntax", "Node", (), False))
+            self.assertEqual(entry.result, "Index" if name == parameter_grammar.COUNT else "Boolean")
         keys = self.interfaces["[[OwnPropertyKeys]]"]
         self.assertEqual((keys.receiver, keys.inputs, keys.result, keys.completion), ("Object", (), "List<Key>", True))
         batch = self.interfaces["ObjectDefineProperties"]
@@ -7670,6 +7804,48 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_parameter_note_detects_a_typed_change_and_accepts_a_local_repair(self):
+        name = "FormalParameterList[1,0].ExpectedArgumentCount"
+        baseline = read_algorithms(SNAPSHOT)
+        rule, = (r for r in baseline if r.name == name)
+        good = rule.steps[1]
+        wrong = good.replace(" or ", " and ")
+        source = change_step(rule, 2, wrong)
+        rules = read_algorithms(source)
+        fix = Correction(*rule.key, wrong, good, "Stop on either initializer.", (2,))
+        for repaired in (False, True):
+            model = generate(rules, (*CORRECTIONS, fix) if repaired else CORRECTIONS)
+            self.assertIn(" || " if repaired else " && ", model[parameter_model.RULES])
+            self.assertEqual(model[parameter_model.OUTPUT], parameter_model.OUTPUT.read_text())
+            (self.directory / parameter_model.RULES.name).write_text(model[parameter_model.RULES])
+            valid = self.check(parameter_model.OUTPUT.name)
+            self.assertEqual(valid.returncode, 0, valid.stdout)
+            proof = self.check("parameter_fold.hthr")
+            self.assertEqual(proof.returncode == 0, repaired, proof.stdout)
+            if repaired:
+                self.assertIn(fix.reason, model[parameter_model.RULES])
+            else:
+                self.assertIn("parameter_fold.hthr:", proof.stdout)
+        with self.assertRaises(ValueError):
+            correct(baseline, [fix])
+
+    def test_parameter_proofs_require_all_three_rules_and_the_implicit_edges(self):
+        for old, wrong, law in (
+            ("initialized_element_1_0 → Bool { false }", "initialized_element_1_0 → Bool { true }", "parameter_fold"),
+            ("simple_single_0_1 → Bool { false }", "simple_single_0_1 → Bool { true }", "parameter_fold"),
+            ("series_count + 1", "series_count + 2", "parameter_fold"),
+            ("count_group_0_0 → ℕ { 0 }", "count_group_0_0 → ℕ { 1 }", "parameter_note"),
+            ("count_arrow_1_0(head_count: ℕ) → ℕ { head_count }",
+             "count_arrow_1_0(head_count: ℕ) → ℕ { 1 }", "parameter_note"),
+        ):
+            with self.subTest(old=old):
+                self.reject_mutation(parameter_model.RULES, old, wrong, law + ".hthr")
+        self.reject_mutation(parameter_model.OUTPUT, "simple_async_cover_0_0(part)",
+                             "simple_async_cover_0_0(false)", "parameter_note.hthr")
+        self.reject_mutation(parameter_model.OUTPUT, "TrailingComma(child) => {\n                let part := series(child);",
+                             "TrailingComma(child) => {\n                let part := series(First(PatternOnly));",
+                             "parameter_note.hthr")
 
     def test_function_setters_require_exact_spelling_slot_updates_and_attributes(self):
         for old, wrong, law in (

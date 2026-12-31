@@ -1,0 +1,38 @@
+// The shapes used at the OrdinaryFunctionCreate call sites. In a
+// parenthesized async arrow, the parameter node passed to creation is
+// the ArrowFormalParameters obtained from the covered AsyncArrowHead.
+import self::parameter_lists;
+
+namespace Parameters {
+    inductive Site {
+        FunctionFormals(g: Group),
+        UniqueFormals(g: Group),
+        PropertySetter(p: Parameter),
+        ArrowFormals(a: Arrow),
+        AsyncBinding,
+        CoveredFormals(g: Group),
+    }
+
+    fn profile(site: Site) → Profile {
+        match site {
+            FunctionFormals(g) => group(g),
+            UniqueFormals(g) => unique(g),
+            PropertySetter(p) => setter(p),
+            ArrowFormals(a) => arrow(a),
+            AsyncBinding => async_bare,
+            CoveredFormals(g) => head(g),
+        }
+    }
+
+    fn normal(site: Site) → Group {
+        match site {
+            FunctionFormals(g) => g,
+            UniqueFormals(g) => g,
+            PropertySetter(p) => Regular(First(p)),
+            ArrowFormals(Bare) => Regular(First(Named(PlainName))),
+            ArrowFormals(Parenthesized(g)) => g,
+            AsyncBinding => Regular(First(Named(PlainName))),
+            CoveredFormals(g) => g,
+        }
+    }
+}

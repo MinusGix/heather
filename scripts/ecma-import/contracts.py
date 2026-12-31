@@ -9,11 +9,12 @@ import json
 import re
 
 import element_table
+import parameter_grammar
 from call_sites import calls
 from source import DIRECTORY, RAW_WRITE, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses, table as source_table
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "469e05c97f0270db98c25b50122ee50f98326a6bd37f1a68efed4a85c1dad97a"
+PIN = "5750b1a19b3b9fa59a4d7ccefbb43d561ddf6564255e38f1ab23512bb31a37f1"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -78,6 +79,7 @@ def capture(raw, algorithms):
     elements = source_table(text, element_table.TABLE)
     output = {"revision": REVISION, "notice": "© 2026 Ecma International. See LICENSE-ECMA.",
               "origins": origins, "tables": {element_table.TABLE: 1 + text.count("\n", 0, text.index(elements))},
+              "parameter_grammar": parameter_grammar.source(text)[1],
               "interfaces": result}
     return json.dumps(output, ensure_ascii=False, indent=2) + "\n"
 

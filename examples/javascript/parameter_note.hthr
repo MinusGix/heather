@@ -1,0 +1,66 @@
+// ECMA-262, ExpectedArgumentCount. The note excludes the rest
+// parameter as well as the first initialized parameter and its suffix.
+import self::parameter_nodes;
+import self::parameter_fold;
+
+namespace Parameters {
+    fn items(g: Group) → List<Parameter> {
+        match g {
+            EmptyGroup => [],
+            RestOnly => [],
+            Regular(ps) => in_order(ps),
+            TrailingComma(ps) => in_order(ps),
+            WithRest(ps) => in_order(ps),
+        }
+    }
+
+    fn rest(g: Group) → Bool {
+        match g {
+            RestOnly => true,
+            WithRest(_) => true,
+            _ => false,
+        }
+    }
+
+    fn expected(g: Group) → Profile {
+        Profile::mk(! rest(g) && items(g).all(plain), leading(items(g)))
+    }
+
+    theorem group_note(g: Group): group(g) = expected(g) {
+        match g {
+            EmptyGroup => Refl(),
+            RestOnly => Refl(),
+            Regular(ps) => { rw(group, fold(ps)); Refl() },
+            TrailingComma(ps) => { rw(group, fold(ps)); Refl() },
+            WithRest(ps) => { rw(group, fold(ps)); Refl() },
+        }
+    }
+
+    theorem note(site: Site): profile(site) = expected(normal(site)) {
+        match site {
+            FunctionFormals(g) => group_note(g),
+            UniqueFormals(g) => group_note(g),
+            PropertySetter(p) => match p {
+                Named(n) => match n {
+                    _ => Refl(),
+                },
+                _ => Refl(),
+            },
+            ArrowFormals(a) => match a {
+                Bare => Refl(),
+                Parenthesized(g) => group_note(g),
+            },
+            AsyncBinding => Refl(),
+            CoveredFormals(g) => group_note(g),
+        }
+    }
+
+    theorem async_agrees(g: Group): async_cover(g) = profile(CoveredFormals(g)).simple { Refl() }
+
+    theorem count(site: Site): profile(site).count = leading(items(normal(site))) { rw(note); Refl() }
+
+    theorem simple(site: Site): profile(site).simple = (! rest(normal(site)) && items(normal(site)).all(plain)) {
+        rw(note);
+        Refl()
+    }
+}

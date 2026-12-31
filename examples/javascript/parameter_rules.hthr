@@ -1,0 +1,113 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::parameter_inputs;
+
+// ECMA-262 #sec-static-semantics-issimpleparameterlist
+// BindingElement : BindingPattern
+fn Parameters::simple_element_1_0 → Bool { false }
+
+// ECMA-262 #sec-static-semantics-issimpleparameterlist
+// BindingElement : BindingPattern Initializer
+fn Parameters::simple_element_1_1 → Bool { false }
+
+// ECMA-262 #sec-static-semantics-issimpleparameterlist
+// SingleNameBinding : BindingIdentifier
+fn Parameters::simple_single_0_0 → Bool { true }
+
+// ECMA-262 #sec-static-semantics-issimpleparameterlist
+// SingleNameBinding : BindingIdentifier Initializer
+fn Parameters::simple_single_0_1 → Bool { false }
+
+// ECMA-262 #sec-static-semantics-issimpleparameterlist
+// FormalParameters : [empty]
+fn Parameters::simple_group_0_0 → Bool { true }
+
+// ECMA-262 #sec-static-semantics-issimpleparameterlist
+// FormalParameters : FunctionRestParameter
+fn Parameters::simple_group_1_0 → Bool { false }
+
+// ECMA-262 #sec-static-semantics-issimpleparameterlist
+// FormalParameters : FormalParameterList `,` FunctionRestParameter
+fn Parameters::simple_group_4_0 → Bool { false }
+
+// ECMA-262 #sec-static-semantics-issimpleparameterlist
+// FormalParameterList : FormalParameterList `,` FormalParameter
+fn Parameters::simple_series_1_0(series_simple: Bool, parameter_simple: Bool) → Bool {
+    if ! series_simple { false } else { parameter_simple }
+}
+
+// ECMA-262 #sec-static-semantics-issimpleparameterlist
+// FormalParameter : BindingElement
+fn Parameters::simple_parameter_0_0(element_simple: Bool) → Bool { element_simple }
+
+// ECMA-262 #sec-static-semantics-issimpleparameterlist
+// ArrowParameters : BindingIdentifier
+fn Parameters::simple_arrow_0_0 → Bool { true }
+
+// ECMA-262 #sec-static-semantics-issimpleparameterlist
+// ArrowParameters : CoverParenthesizedExpressionAndArrowParameterList
+fn Parameters::simple_arrow_1_0(head_simple: Bool) → Bool { head_simple }
+
+// ECMA-262 #sec-static-semantics-issimpleparameterlist
+// AsyncArrowBindingIdentifier : BindingIdentifier
+fn Parameters::simple_async_bare_0_0 → Bool { true }
+
+// ECMA-262 #sec-static-semantics-issimpleparameterlist
+// CoverCallExpressionAndAsyncArrowHead : MemberExpression Arguments
+fn Parameters::simple_async_cover_0_0(async_head_simple: Bool) → Bool { async_head_simple }
+
+// ECMA-262 #sec-static-semantics-hasinitializer
+// BindingElement : BindingPattern
+fn Parameters::initialized_element_1_0 → Bool { false }
+
+// ECMA-262 #sec-static-semantics-hasinitializer
+// BindingElement : BindingPattern Initializer
+fn Parameters::initialized_element_1_1 → Bool { true }
+
+// ECMA-262 #sec-static-semantics-hasinitializer
+// SingleNameBinding : BindingIdentifier
+fn Parameters::initialized_single_0_0 → Bool { false }
+
+// ECMA-262 #sec-static-semantics-hasinitializer
+// SingleNameBinding : BindingIdentifier Initializer
+fn Parameters::initialized_single_0_1 → Bool { true }
+
+// ECMA-262 #sec-static-semantics-hasinitializer
+// FormalParameterList : FormalParameterList `,` FormalParameter
+fn Parameters::initialized_series_1_0(series_initialized: Bool, parameter_initialized: Bool) → Bool {
+    if series_initialized { true } else { parameter_initialized }
+}
+
+// ECMA-262 #sec-static-semantics-expectedargumentcount
+// FormalParameters : [empty] / FunctionRestParameter
+fn Parameters::count_group_0_0 → ℕ { 0 }
+
+// ECMA-262 #sec-static-semantics-expectedargumentcount
+// FormalParameters : FormalParameterList `,` FunctionRestParameter
+fn Parameters::count_group_4_0(series_count: ℕ) → ℕ { series_count }
+
+// ECMA-262 #sec-static-semantics-expectedargumentcount
+// FormalParameterList : FormalParameter
+fn Parameters::count_series_0_0(parameter_initialized: Bool) → ℕ { if parameter_initialized { 0 } else { 1 } }
+
+// ECMA-262 #sec-static-semantics-expectedargumentcount
+// FormalParameterList : FormalParameterList `,` FormalParameter
+fn Parameters::count_series_1_0(series_count: ℕ, series_initialized: Bool, parameter_initialized: Bool) → ℕ {
+    if series_initialized || parameter_initialized { series_count } else { series_count + 1 }
+}
+
+// ECMA-262 #sec-static-semantics-expectedargumentcount
+// ArrowParameters : BindingIdentifier
+fn Parameters::count_arrow_0_0 → ℕ { 1 }
+
+// ECMA-262 #sec-static-semantics-expectedargumentcount
+// ArrowParameters : CoverParenthesizedExpressionAndArrowParameterList
+fn Parameters::count_arrow_1_0(head_count: ℕ) → ℕ { head_count }
+
+// ECMA-262 #sec-static-semantics-expectedargumentcount
+// PropertySetParameterList : FormalParameter
+fn Parameters::count_setter_0_0(parameter_initialized: Bool) → ℕ { if parameter_initialized { 0 } else { 1 } }
+
+// ECMA-262 #sec-static-semantics-expectedargumentcount
+// AsyncArrowBindingIdentifier : BindingIdentifier
+fn Parameters::count_async_bare_0_0 → ℕ { 1 }

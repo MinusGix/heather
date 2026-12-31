@@ -1,0 +1,101 @@
+// Characterize when the observed Number determines the count, among
+// all parameter shapes. Every natural count can be realized using
+// plain parameters. No actual source strings have to be allocated.
+import self::parameter_display;
+import self::all_integers;
+
+namespace Parameters {
+    fn names(n: ℕ) → Nonempty {
+        match n {
+            0 => First(Named(PlainName)),
+            _ + 1 with (ps) => More(ps, Named(PlainName)),
+        }
+    }
+
+    theorem many(n: ℕ): series(names(n)) = Series::mk(true, false, Succ(n)) {
+        match n {
+            0 => Refl(),
+            k + 1 with (ih) => {
+                rw(names, series, ih);
+                have one: Succ(k) + 1 = Succ(Succ(k)) := by omega;
+                rw(count_series_1_0);
+                by ground
+            },
+        }
+    }
+
+    fn sample(n: ℕ) → Site {
+        match n {
+            0 => FunctionFormals(EmptyGroup),
+            k + 1 => FunctionFormals(Regular(names(k))),
+        }
+    }
+
+    theorem realizes(n: ℕ): profile(sample(n)) = Profile::mk(true, n) {
+        match n {
+            0 => Refl(),
+            k + 1 => { rw(sample, profile, group, many(k)); Refl() },
+        }
+    }
+
+    fn Determines(n: ℕ) → Sort {
+        ∀ other: Site, JSNumber::equal(number(n), number(profile(other).count)) → profile(other).count = n
+    }
+
+    theorem unique(n: ℕ, only: SafeInteger::Unique(OfNat(n))): Determines(n) {
+        λ other same => {
+            let m := profile(other).count;
+            have ⟨r, first, second⟩ := SafeInteger::equal_iff(OfNat(n), OfNat(m)).mp(same);
+            Int::of_nat_inj(m, n, only.right(r, first, OfNat(m), second))
+        }
+    }
+
+    theorem distinguishes(
+        n: ℕ,
+        h: Determines(n),
+        m: ℕ,
+        different: m ≠ n,
+    ): JSNumber::equal(number(n), number(m)) = false {
+        if eq: JSNumber::equal(number(n), number(m)) {
+            have read := h(sample(m));
+            rw(realizes) in read;
+            false_elim(different(read(eq)))
+        } else {
+            Refl()
+        }
+    }
+
+    theorem recover(n: ℕ, h: Determines(n)): SafeInteger::Unique(OfNat(n)) {
+        match n generalizing (h) {
+            0 => SafeInteger::unique_bounded(OfNat(0), by decide),
+            k + 1 => {
+                have left: JSNumber::equal(number(k), number(Succ(k))) = false := {
+                    if eq: JSNumber::equal(number(k), number(Succ(k))) {
+                        have back: JSNumber::equal(number(Succ(k)), number(k)) :=
+                            Value::strict_symm(Number(number(k)), Number(number(Succ(k))), eq);
+                        have no := distinguishes(Succ(k), h, k, by omega);
+                        false_elim(impossible_ft(no.symm.trans(back)))
+                    } else {
+                        Refl()
+                    }
+                };
+                have right := distinguishes(Succ(k), h, Succ(Succ(k)), by omega);
+                apply SafeInteger::unique_iff(OfNat(Succ(k))).mp;
+                have both: (JSNumber::equal(number(k), number(Succ(k)))
+                    || JSNumber::equal(number(Succ(k)), number(Succ(Succ(k))))) = false :=
+                    { rw(left, right); Refl() };
+                both
+            },
+        }
+    }
+
+    theorem identifies(site: Site):
+        Determines(profile(site).count)
+            ↔ leading(items(normal(site))) < 2 ^ 53 ∨ SafeInteger::Exception(leading(items(normal(site))))
+    {
+        rw(count);
+        let n := leading(items(normal(site)));
+        have criterion := SafeInteger::classification(OfNat(n));
+        ⟨λ h => criterion.mp(recover(n, h)), λ ok => unique(n, criterion.mpr(ok))⟩
+    }
+}

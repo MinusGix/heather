@@ -41,6 +41,8 @@ import key_order_emit
 import key_order_model
 import function_emit
 import function_model
+import parameter_grammar
+import parameter_model
 import enumeration_emit
 import enumeration_model
 import entries_emit
@@ -465,6 +467,8 @@ def emit(algorithm):
             return list_emit.definition(list_model.read(algorithm).plan), None
         if algorithm.clause == PROXY_KEYS:
             return proxy_emit.definition(proxy_model.read(algorithm)), None
+        if algorithm.clause in parameter_grammar.METHOD:
+            return parameter_model.read(algorithm)[0].emit(), None
         if algorithm.clause in FUNCTION_LABELS:
             return function_emit.definition(algorithm.clause, function_model.read(algorithm).plan), None
         if algorithm.clause in ENUMERABLE_OPS:
@@ -582,6 +586,8 @@ def destination(algorithm):
         return ARRAY_LIKE
     if algorithm.clause == PROXY_KEYS:
         return PROXY_OWN
+    if algorithm.clause in parameter_grammar.METHOD:
+        return parameter_model.RULES
     if algorithm.clause in FUNCTION_LABELS:
         return FUNCTION_PROPERTIES
     if algorithm.clause in ENUMERABLE_OPS:
@@ -707,7 +713,7 @@ def generate(algorithms, corrections=CORRECTIONS):
               (DESCRIPTOR_SOURCE, "partial_descriptor"), (DEFINE_SOURCE, "define_data"), (PUBLIC_DEFINE, "define_inputs"),
               (PUBLIC_LOOKUP, "display_inputs"), (BATCH, "batch_inputs"), (ALL_DESCRIPTORS, "batch_inputs"),
               (KEY_ORDER, "key_order_inputs"), (ARRAY_OPERATIONS, "array_inputs"),
-              (FUNCTION_PROPERTIES, "function_inputs"),
+              (FUNCTION_PROPERTIES, "function_inputs"), (parameter_model.RULES, "parameter_inputs"),
               (KEY_ARRAYS, "array_factory"), (ENUMERATION, "enum_inputs"),
               (ARRAY_LIKE, "list_inputs"), (PROXY_OWN, "proxy_inputs"),
               (REFLECT, "conversions"), (OWN_LOOKUP, "ordinary_slots"), (TYPED_OWN, "typed_slots"),
@@ -733,7 +739,8 @@ def generate(algorithms, corrections=CORRECTIONS):
     dispatch = False
     assignment_rhs = False
     forms = []
-    for raw, algorithm in zip(algorithms, correct(algorithms, corrections), strict=True):
+    updated = correct(algorithms, corrections)
+    for raw, algorithm in zip(algorithms, updated, strict=True):
         code, form = emit(algorithm)
         if form:
             forms.append(form)
@@ -758,6 +765,10 @@ def generate(algorithms, corrections=CORRECTIONS):
     if forms:
         parts.append(syntax(forms))
     generated = {path: "\n\n".join(blocks) + "\n" for path, blocks in files.items()}
+    parameters = [a for a in updated if a.clause in parameter_grammar.METHOD]
+    if parameters:
+        generated[parameter_model.OUTPUT] = (notice + "import self::parameter_rules;\n\n"
+                                             + parameter_model.dispatch(parameters) + "\n")
     generated[TRAVERSAL] = traversal(forms)
     return generated
 
@@ -784,7 +795,26 @@ def snippets(algorithm, original):
 
 
 def explain(name, algorithms, corrections, generated):
+    if name in parameter_grammar.OPS:
+        return "\n\n".join(explain(a.name, algorithms, corrections, generated) for a in algorithms
+                           if parameter_grammar.METHOD.get(a.clause) == name)
     matches = [a for a in algorithms if a.name == name]
+    if not matches:
+        for alt, sites in parameter_model.routes():
+            for site in sites.values():
+                if name != site["target"]:
+                    continue
+                if "rule" in site:
+                    # A single step can define two grammar alternatives.
+                    return explain(site["rule"], algorithms, corrections, generated)
+                rules = [a for a in algorithms if a.clause in parameter_grammar.METHOD]
+                fixes = [c for c in corrections if c.clause in parameter_grammar.METHOD]
+                parts = parameter_model.functions(correct(rules, fixes))
+                path = parameter_model.OUTPUT
+                body = parts[alt.node]
+                line = 1 + generated[path].count("\n", 0, generated[path].index(body))
+                return (f"{name}\n{alt.node} : {alt.rhs}\n"
+                        f"Implicit delegation to |{site['delegate']}|\n\n{path.name}:{line}\n{body}")
     if len(matches) != 1:
         names = ", ".join(repr(a.name) for a in algorithms)
         raise ValueError(f"expected a unique selected operation or operator, choose from {names}")

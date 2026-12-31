@@ -1,0 +1,39 @@
+// Relate all three generated SDOs to independent tests on a flat
+// list. In particular, the parameters before the first default
+// may include arbitrary destructuring patterns.
+import self::parameter_prefix;
+
+namespace Parameters {
+    fn summary(ps: List<Parameter>) → Series {
+        Series::mk(ps.all(plain), ps.any(defaulted), leading(ps))
+    }
+
+    theorem binding(p: Parameter): parameter(p) = Item::mk(plain(p), defaulted(p)) {
+        match p {
+            Named(n) => match n {
+                _ => Refl(),
+            },
+            _ => Refl(),
+        }
+    }
+
+    theorem start(p: Parameter): series(First(p)) = summary([p]) {
+        match p {
+            Named(n) => match n {
+                _ => Refl(),
+            },
+            _ => Refl(),
+        }
+    }
+
+    theorem fold(xs: Nonempty): series(xs) = summary(in_order(xs)) {
+        match xs {
+            First(p) => start(p),
+            More(before, last) with (ih) => {
+                rw(series, ih, binding(last), in_order, summary, List::all_append, List::any_append,
+                    List::all_one, append_one);
+                by ground(simple_series_1_0, initialized_series_1_0, List::any)
+            },
+        }
+    }
+}
