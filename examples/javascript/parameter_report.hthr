@@ -1,0 +1,113 @@
+// Factor the experiment along the two independent inputs. Each
+// binding tree and each surrounding context needs checking only once.
+import self::parameter_probe;
+import self::bound_arity;
+
+namespace ParameterProbe {
+    struct Info {
+        profile: Parameters::Profile,
+        omitted: Bool,
+        duplicates: Bool,
+    }
+
+    struct Context {
+        local: Bool,
+        mandatory: Bool,
+        formals: Bool,
+    }
+
+    fn info(ps: Names::FormalParameters) → Info {
+        let g := Parsed::group(ps);
+        Info::mk(Parameters::group(g), Early::omitted(g), Early::duplicates(Names::formals(ps)))
+    }
+
+    fn nested(h: Early::Head) → Bool {
+        match h {
+            Setter(_, _) => false,
+            Arrow(Bare, _) => false,
+            AsyncBare(_) => false,
+            _ => true,
+        }
+    }
+
+    fn context(h: Parsed::Head, outer: Strict::Code) → Context {
+        let head := Parsed::outline(h);
+        Context::mk(Early::local(head), Early::mandatory(head, outer), nested(head))
+    }
+
+    fn extra(e: Edition, omitted, simple, dup: Bool) → Bool {
+        match e {
+            Published => ! omitted && (! simple && dup),
+            Proposed => ! simple && dup,
+        }
+    }
+
+    fn report(e: Edition, c: Context, xs: Info) → Observation {
+        let plain := xs.profile.simple;
+        let duplicate := xs.duplicates;
+        let last := if c.formals { extra(e, xs.omitted, plain, duplicate) } else { false };
+        if (c.local && ! plain) || (c.mandatory && duplicate) || last {
+            InvalidSyntax
+        } else {
+            Length(xs.profile.count, false, false, true)
+        }
+    }
+
+    priv fn guard(e: Edition) → Parameters::Group → List<JSString> → Bool {
+        match e {
+            Published => Early::published,
+            Proposed => Early::expanded,
+        }
+    }
+
+    priv theorem grouped(e: Edition, g: Parameters::Group, ns: List<JSString>):
+        guard(e)(g, ns) = extra(e, Early::omitted(g), Parameters::group(g).simple, Early::duplicates(ns))
+    {
+        match e {
+            Published => { rw(guard, Early::exact, Early::recovered); Refl() },
+            Proposed => Early::recovered(g, ns),
+        }
+    }
+
+    priv theorem last(e: Edition, h: Early::Head, ns: List<JSString>):
+        Early::visit(h, guard(e), ns) = if nested(h) {
+            let g := Parameters::normal(Early::site(h));
+            extra(e, Early::omitted(g), Parameters::group(g).simple, Early::duplicates(ns))
+        } else {
+            false
+        }
+    {
+        match h {
+            Function(_, ps, _) => grouped(e, ps, ns),
+            Method(_, ps, _) => grouped(e, ps, ns),
+            Arrow(Parenthesized(ps), _) => grouped(e, ps, ns),
+            AsyncCover(ps, _) => grouped(e, ps, ns),
+            _ => Refl(),
+        }
+    }
+
+    priv theorem combine(e: Edition, h: Parsed::Head, outer: Strict::Code):
+        reject(e, h, outer) =
+        (Early::directive(Parsed::outline(h)) || Early::enforce(Parsed::outline(h), outer, Parsed::names(h))
+            || Early::visit(Parsed::outline(h), guard(e), Parsed::names(h)))
+    {
+        match e {
+            _ => Refl(),
+        }
+    }
+
+    priv theorem normal(site: Parameters::Site):
+        Parameters::profile(site) = Parameters::group(Parameters::normal(site))
+    {
+        Parameters::note(site).trans(Parameters::group_note(Parameters::normal(site)).symm)
+    }
+
+    theorem factor(e: Edition, h: Parsed::Head, outer: Strict::Code):
+        observe(e, h, outer) = report(e, context(h, outer), info(Parsed::normal(h)))
+    {
+        have shape := Parsed::normalizes(h);
+        rw(observe, combine, Early::checked, Early::enforced, last, Early::simple, Parsed::profile,
+            normal, shape.left, shape.right);
+        Refl()
+    }
+}

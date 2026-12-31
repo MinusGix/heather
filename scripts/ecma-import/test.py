@@ -92,6 +92,8 @@ import keyorder_probes
 import ownkey_probes
 import enumeration_probes
 import directive_probes
+import parameter_probes
+import parameter_cases
 import clone_probes
 import shrink_probes
 from source import TO_DESCRIPTOR, DEFINE_OBJECT, DEFINE_REFLECT, DEFINE_THROW, WRITE_ENTRY, PUBLIC_DEFINE
@@ -5245,6 +5247,118 @@ class SharedAllocationTests(unittest.TestCase):
             shared_allocation.review(text, catalog=self.catalog)
         _, plan = self.read(LENGTH.compare(self.release).replace("~seq-cst~", "~unordered~"), True)
         self.assertIn("OrderUnordered, true, block, 0, 8", shared_allocation.emit_allocation(plan))
+
+
+class ParameterTests(unittest.TestCase):
+    def test_parameter_cases_follow_the_grammar_in_source_and_proof(self):
+        p, t = parameter_probes, parameter_cases
+        rows = p.cases()
+        self.assertEqual(len(p.VARIANTS), 78)
+        self.assertEqual(len({ps.source() for ps in p.VARIANTS}), 78)
+        self.assertEqual(len(rows), 1942)
+        self.assertEqual(len({r.input() for r in rows}), len(rows))
+        self.assertEqual(len({p.Reading(c, e).term() for e in p.EDITIONS for c in rows}), 2 * len(rows))
+        self.assertEqual(sum(p.proposal(c, "Published") != p.proposal(c, "Proposed") for c in rows), 230)
+        self.assertEqual(sum(p.proposal(c, "Proposed") == ["syntax"] for c in rows), 897)
+        self.assertEqual({c.context.kind for c in rows}, {"expression", "declaration", "object", "class", "setter",
+                                                          "class-setter", "bare", "arrow", "async-bare", "async-arrow"})
+        # Parameter binding alternatives apart from yield and await,
+        # whose lexical restrictions depend on the containing code.
+        def tags(tree):
+            if not isinstance(tree, t.Tree):
+                return set()
+            return {tree.tag}.union(*(tags(child) for child in tree.children))
+        seen = set().union(*(tags(ps) for ps in p.VARIANTS))
+        self.assertEqual(len(seen), 42)
+        nodes = {t.CASES[tag][0].node for tag in seen}
+        self.assertEqual({tag for tag, (alt, _) in t.CASES.items() if alt.node in nodes} - seen, {"AwaitId", "YieldId"})
+        ps = t.formals(t.item(t.obj(t.key(t.array(t.item("a"), t.make("AfterHoles", t.item("b", True)))),
+                                    end="z")), end=t.array(t.item("w")))
+        self.assertIn(ps, p.VARIANTS)
+        self.assertEqual(ps.source(), "{ key : [ a , , b = 0 ] , ... z } , ... [ w ]")
+        self.assertEqual(list(ps.names()), ["a", "b", "z", "w"])
+        self.assertEqual(p.profile(ps), (False, 1, False))
+        self.assertIn("AfterHoles(", ps.term())
+        for thunk in (lambda: t.make("Formals", t.item("a")), lambda: t.formals(end="x", comma=True),
+                      lambda: t.identifier("a;b").source(), lambda: p.Context("bare").argument(ps),
+                      lambda: p.Context("setter").argument(ps), lambda: p.check(rows[1:], {}, False)):
+            with self.assertRaises(ValueError):
+                thunk()
+
+    def test_parameter_comparison_keeps_local_and_inherited_strictness_separate(self):
+        p, t = parameter_probes, parameter_cases
+        x = t.item("a")
+        ok = ["length", 2, False, False, True]
+        rejected = ["syntax"]
+        plain = t.formals(x, t.item(r"\u0061"), comma=True)
+        other = t.formals(x, t.item("b", True))
+        sloppy = p.Context("expression")
+        inherited = p.Context("expression", strict=True)
+        local = p.Context("expression", body="directive")
+        self.assertIn(r"\u0061", sloppy.script(plain))
+        self.assertEqual(plain.term().count('Id(JSString::ascii("a"))'), 2)
+        for edition in p.EDITIONS:
+            self.assertEqual(p.proposal(p.Case(sloppy, plain), edition), ok)
+            for ctx in (inherited, local, p.Context("object"), p.Context("arrow"), p.Context("async-arrow")):
+                self.assertEqual(p.proposal(p.Case(ctx, plain), edition), rejected)
+            self.assertEqual(p.proposal(p.Case(local, other), edition), rejected)
+            self.assertEqual(p.proposal(p.Case(inherited, other), edition), ["length", 1, False, False, True])
+        rest = p.Case(sloppy, t.formals(x, end="a"))
+        self.assertEqual(p.proposal(rest, "Published"), ["length", 1, False, False, True])
+        self.assertEqual(p.proposal(rest, "Proposed"), rejected)
+        self.assertEqual(p.decode(ok), "Length(2, false, false, true)")
+        self.assertEqual(p.decode(rejected), "InvalidSyntax")
+        for bad in (["syntax", None], ["type"], ["length", 0], ["length", 2, 0, False, True],
+                    *(["length", n, False, False, True] for n in (-1, False, -0.0, 2**53))):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                p.decode(bad)
+
+    def test_parameter_certificates_require_the_context_names_length_and_attributes(self):
+        p, t = parameter_probes, parameter_cases
+        a = t.item("a")
+        sloppy = p.Context("expression")
+        strict = p.Context("expression", strict=True)
+        cases = [
+            p.Case(sloppy, t.formals(a, end="a")),
+            p.Case(strict, t.formals(a, a)),
+            p.Case(p.Context("class-setter"), t.formals(t.item("a", True))),
+            p.Case(p.Context("bare", body="escaped"), t.formals(a)),
+            p.Case(p.Context("async-arrow"), t.formals(a, end=t.array(end="b"))),
+            p.Case(p.Context("object", "AsyncGenerator"), t.formals(a, t.item("b", True), t.item("z"))),
+        ]
+        rows = [(p.Reading(c, e), p.decode(p.proposal(c, e))) for c in cases for e in p.EDITIONS]
+        wrong = [(rows[1][0], rows[0][1]), (rows[0][0], rows[1][1]),
+                 (rows[-1][0], "Length(2, false, false, true)"), (rows[4][0], "Length(0, true, false, true)")]
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            path = Path(tmp) / "length_test.hthr"
+            probe_results.equations(p.PROBE, path, rows, wrong)
+            run = probe_results.check(path)
+            self.assertEqual(run.returncode, 0, run.stdout)
+            source = path.read_text()
+            for old, new in (("Context::mk(false, true, true)", "Context::mk(false, false, true)"),
+                             ("Id(JSString::ascii(\"a\"))", "Id(JSString::ascii(\"b\"))"),
+                             ("Length(1, false, false, true)", "Length(1, false, true, true)")):
+                self.assertIn(old, source)
+                path.write_text(source.replace(old, new, 1))
+                self.assertIn(": error:", probe_results.check(path).stdout)
+            probe_results.equations(p.PROBE, path, rows, [rows[0]])
+            self.assertIn(": error:", probe_results.check(path).stdout)
+
+    def test_parameter_test262_pins_include_async_completion(self):
+        folders = shell_tests.GROUPS["parameters"]
+        self.assertEqual(len(folders), 20)
+        for folder in folders:
+            self.assertIn(folder, shell_tests.PINS)
+            self.assertIn(folder, shell_tests.LABELS)
+            self.assertEqual(shell_tests.SELECT[folder], shell_tests.PARAMETER_CASES)
+            self.assertIn(shell_tests.DONE, shell_tests.HELPERS[folder])
+        source = "/*---\nflags: [generated, async]\n---*/\n$DONE();"
+        self.assertEqual(modes(source), [False, True])
+        with self.assertRaisesRegex(ValueError, "completion handler"):
+            test_source(source, False)
+        self.assertEqual(test_source(source, False, done="handler();"), "handler();" + source)
+        with self.assertRaisesRegex(ValueError, "flags"):
+            modes("flags: [generated, async, module]")
 
 
 class DirectiveTests(unittest.TestCase):

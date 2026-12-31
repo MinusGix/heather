@@ -563,6 +563,10 @@ published grammar separate from a proposed correction to
 [TC39 issue #4068](https://github.com/tc39/ecma262/issues/4068).
 The [repair theorem](../../examples/javascript/early_coverage.hthr)
 gives necessary and sufficient conditions for a new rejection.
+The [engine comparison](javascript-functions.md#comparing-parameter-checks-with-engines)
+uses one grammar tree to produce the JavaScript and the input to
+both versions of the model. All seven engines rejected every one
+of the 230 examples singled out by the theorem.
 
 [Function properties](javascript-arrays.md#how-long-can-a-function-name-be)
 use the same ordinary write and creation log. The

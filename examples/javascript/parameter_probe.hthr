@@ -1,0 +1,66 @@
+// Compare both versions of the parameter checks on the same tree.
+// A successful result describes the function's own length property.
+import self::bound_parameters;
+import self::parameter_display;
+
+namespace ParameterProbe {
+    inductive Edition {
+        Published,
+        Proposed,
+    }
+
+    inductive Observation {
+        InvalidSyntax,
+        Length(count: ℕ, writable: Bool, enumerable: Bool, configurable: Bool),
+    }
+
+    generate decidable_eq(Observation);
+
+    fn reject(e: Edition, h: Parsed::Head, outer: Strict::Code) → Bool {
+        match e {
+            Published => Parsed::current(h, outer),
+            Proposed => Parsed::amended(h, outer),
+        }
+    }
+
+    fn observe(e: Edition, h: Parsed::Head, outer: Strict::Code) → Observation {
+        if reject(e, h, outer) { InvalidSyntax } else { Length(Parsed::profile(h).count, false, false, true) }
+    }
+
+    fn cell(n: ℕ, w, e, c: Bool) → OwnProperty {
+        DataProperty(Number(Parameters::number(n)), w, e, c)
+    }
+
+    fn update<X>(s: KeyLog<X>, id: ℕ, answer: Observation) → KeyLog<X> {
+        match answer {
+            InvalidSyntax => s,
+            Length(n, w, e, c) => s.put(id, FunctionInfo::length_key, cell(n, w, e, c)),
+        }
+    }
+
+    // Relate the count to the actual Number and property attributes
+    // installed on a fresh ordinary function by SetFunctionLength.
+    theorem install<X>(
+        edition: Edition, h: Parsed::Head, outer: Strict::Code, ops: PropertyOps<KeyLog<X>>, id: ℕ, s: KeyLog<X>,
+        ready: FunctionInfo::Ready(s, id, FunctionInfo::length_key),
+        ok: reject(edition, h, outer) = false,
+    ):
+        Parameters::install(ops, id, Early::site(Parsed::outline(h))).run(s) =
+        (Ok(()), update(s, id, observe(edition, h, outer)))
+    {
+        rw(observe, ok, Parameters::install);
+        FunctionInfo::length(ops, id, Arity(Parsed::profile(h).count), s, ready)
+    }
+
+    // Require a safe non-negative integer at the observation boundary.
+    // Equality after binary64 conversion then determines the count.
+    theorem identifies(
+        n, m: ℕ,
+        small: n < 2 ^ 53,
+        same: JSNumber::equal(Parameters::number(n), Parameters::number(m)),
+    ): m = n {
+        have ⟨r, first, second⟩ := SafeInteger::equal_iff(OfNat(n), OfNat(m)).mp(same);
+        have only := SafeInteger::unique_bounded(OfNat(n), small);
+        Int::of_nat_inj(m, n, only.right(r, first, OfNat(m), second))
+    }
+}

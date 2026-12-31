@@ -174,3 +174,60 @@ statements and enclosing code. A string chosen as an identifier value
 need not be lexically possible. Other early errors can reject the
 program, for example when a parameter name conflicts with a lexical
 declaration in the body.
+
+## Comparing parameter checks with engines
+
+```sh
+scripts/ecma-import/compare-parameter.py --engine node --replay
+scripts/ecma-import/compare-parameter.py --engine node --edition proposed --replay
+python3 scripts/ecma-import/shell_tests.py "$TEST262" --engine node --group parameters
+```
+
+The first command compares both versions with the same observations.
+It exits with a failure on **any** disagreement. Use `--diff` to print
+all examples. On Node 24 the second command passes. The third uses a
+[Test262 checkout](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7).
+
+Take `function f(a, ...a) {}`. The published checks miss the
+duplicate. The proposed rule and every engine here reject it. For
+`function f(a, ...b) {}` both rules predict an own `length` of one,
+non-writable, non-enumerable and configurable.
+
+The [generator](../../scripts/ecma-import/parameter_probes.py)
+prints scripts and Heather terms from the same
+[parameter trees](../../scripts/ecma-import/parameter_cases.py).
+It varies inherited and local strictness, directives, function kinds,
+methods, setters and arrows. An outer function keeps declarations
+local. The [observer](../../scripts/ecma-import/parameter-cases.js)
+evaluates the wrapper and inspects the returned function without
+calling it. It records a syntax error or a safe non-negative integer
+and all three descriptor flags. Any other exception aborts the run.
+
+[`ParameterProbe::install`](../../examples/javascript/parameter_probe.hthr)
+connects a successful prediction to `SetFunctionLength` on a fresh
+ordinary function. `identifies` proves uniqueness of the count from
+the Number under the safe bound. The [report proof](../../examples/javascript/parameter_report.hthr)
+lets each tree and each surrounding context be checked separately
+and reused. Python suggests results. Heather checks the equations
+against both sets of early errors and proves each distinct difference
+from the observations. The source printer, engine harness and choice
+of which early errors apply remain part of the experiment.
+
+| Engine builds | Published | Proposed |
+| --- | ---: | ---: |
+| Node 24 and 26, SpiderMonkey 128, Chromium 156, Firefox 153, QuickJS 2026-06-04 | 1,712/1,942 | 1,942/1,942 |
+| QuickJS 2025-04-26 | 1,439/1,942 | 1,669/1,942 |
+
+All seven rejected exactly the 897 cases rejected by the proposed
+checks. The published checks reject 667. QuickJS 2025 also reported
+a length one too large on 273 accepted scripts spanning 13 parameter
+lists. For instance `(function (...[x]) {}).length` returned one.
+The same build returned zero for `(function (...x) {})` and for
+`(function (a = 0, ...[x]) {})`.
+
+Both Rust kernels and the Lean checker accepted 13,518 globals with
+no unfinished proofs. The bundle includes 3,884 predictions and
+776 distinct disagreements, counting the 230 extra syntax errors
+once and the 273 length differences under each rule. The five shells
+each passed all 657 runs over 337 Test262 files in the parameter
+group, including the QuickJS build that differed on rest patterns.

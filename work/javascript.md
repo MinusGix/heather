@@ -188,6 +188,8 @@ The four [indexed reads](../scripts/ecma-import/compare-access.py) have 586 chec
 
 [A disappearing key](../docs/library/javascript-arrays.md#a-getter-that-changes-the-answer) is a checked counterexample to matching the two columns unconditionally. The getter deletes `b` and creates `c`. `ChangingKeys::example` reads two names, one value and one entry via `CreateListFromArrayLike`.
 
+[Comparing parameter checks with engines](../docs/library/javascript-functions.md#comparing-parameter-checks-with-engines) covers 1,942 scripts. All seven builds rejected the same 230 examples missed by the published checks. QuickJS 2025 also differed on 273 own lengths. Both Rust checkers and Lean accepted 3,884 equations and 776 distinct disagreements. All five shells passed 657 pinned Test262 runs each.
+
 [BoundNames](../docs/library/javascript-functions.md#what-does-a-pattern-bind) connects 113 grammar alternatives to 51 imported bodies and the implicit chain rule. `BindingOrder::ordered` proves agreement with a traversal that prepends the leaves. `Parsed::independent` constructs arbitrary arity and binding names together. `Parsed::comma` characterizes the effect of a trailing comma on the published checks.
 
 [Parameter early errors](../docs/library/javascript-functions.md) retain the missing alternatives of TC39 issue #4068 in the published model. `Early::repair` identifies exactly the new rejections under the proposed extension. `Early::wrong_test` diagnoses substituting overall strictness for a local directive.
@@ -264,7 +266,7 @@ The memory model covers finite histories of one agent with an empty host order. 
 ## Resume
 Run `scripts/ecma-import/translate.py --show AutomaticSemicolonInsertion` and check `examples/javascript/directive_split.hthr`. Use `scripts/ecma-import/compare-directive.py --engine node --replay` to check the observations. Extend the parser boundary to other restricted productions.
 
-Run `scripts/ecma-import/translate.py --uses BoundNames` and check `examples/javascript/bound_independent.hthr`. Compare the published and proposed early errors with engines.
+Run `scripts/ecma-import/compare-parameter.py --engine node --edition proposed --replay`. Derive the decoded names at the leaves of `BoundNames` from `IdentifierCodePoints` and `StringValue`.
 
 Run `scripts/ecma-import/translate.py --show ExpectedArgumentCount`. Check `examples/javascript/parameter_note.hthr` and `examples/javascript/parameter_alias.hthr`. Compare inferred lengths and strict directives against engines.
 

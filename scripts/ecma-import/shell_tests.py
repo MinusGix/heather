@@ -214,9 +214,40 @@ BIGINT_OPERATORS = {
         ("unary-minus", "966395b4b4a02425910736c8aa2f1d5285601d2d481408cca3c905c68b711dcc"),
     )
 }
+# Include generated async scripts and the duplicate-parameter parse
+# negatives, in both forms of a function and all four method families.
+PARAMETERS = {
+    "test/language/statements/function": "e3543ef81ca7c7c18d62b375195d5c6087d3c7a341481757a01d467c493fca47",
+    "test/language/statements/generators": "0d1a10160ca1d1603919661cee5d885acdbe1bc03a6ce7694bc90d544c9c212f",
+    "test/language/statements/async-generator": "01ba1c7f857381f474e6b5106b7f2ea5653eeebb7c380ee916d8fe33e940d8b4",
+    "test/language/statements/async-function": "293d73f775831bbe8b6e2e7cdff9ce6f10684fa0d03456cb7ef1c06857b2ff7a",
+    "test/language/statements/class/method": "320ed80bc907d2f9236c272d8ab4059734351663881b7a96b9f91411da81975b",
+    "test/language/statements/class/gen-method": "586bf0b3f42084918ca167c52a59c4d12736d3e76ba61f4f91fcaea010166719",
+    "test/language/statements/class/async-method": "2c91978e27bd29ee81e39cf7c16560c0668a0196315224ca7075ae905d34cbd2",
+    "test/language/statements/class/async-gen-method": "c351fe20fc4bdb71883fc870410956067a59e29f6aa24be7bd24389b4bf2e2e3",
+    "test/language/expressions/function": "9812c208fd414bf13b1522f06b39520efb5dea2d5cfeefe78caa7b4403960605",
+    "test/language/expressions/generators": "9a0c232efd6249f24a81ad0ee05e226a9176ff30ada9922ade92466a7a99cefa",
+    "test/language/expressions/async-generator": "de25b655a08bfde70ec3fa41057b0cb869cbcbc9ff29bbff61b580640f45ff37",
+    "test/language/expressions/async-function": "326dfcb96d172f6611e405acde1c6dde6806bca18f83e4b1a0dfaa91cc0f474d",
+    "test/language/expressions/arrow-function": "fcd32e7134160d700810dd732e33e7e3429ffb0abee3954cdb5f8eefa81fe7e9",
+    "test/language/expressions/arrow-function/syntax/early-errors": "e63b0bfaecf7f5e4c7e7672351643e277965aa25c6eb8ab5021550143f9ba137",
+    "test/language/expressions/async-arrow-function": "b9d063c9cc5e220ed81cfe5942f499e5a0091dbf2fea27173abed888f84e2e59",
+    "test/language/expressions/object/method-definition": "200da9a9d93e4047d277937102b5b14e7ea9700e5f92da684f81c41345e2aa97",
+    "test/language/expressions/class/method": "685589d5ee94269511a3eba28abd329fa51e1ebc98a72124734148343c556897",
+    "test/language/expressions/class/gen-method": "78bf5e39b2e16ed637b9e834f10b540eab9ac64bc1b6c89c49d7f21eb68e4e3a",
+    "test/language/expressions/class/async-method": "b24b5082625095e7a80814771b1aaf554a99a3fa94ccf1538397a2971336bf3e",
+    "test/language/expressions/class/async-gen-method": "ee87150e38d583c0c608c23c511649b907d6208c4ac7c9a2b7a58630f4f7ec22",
+}
+PARAMETER_CASES = (
+    "*params*duplicat*.js", "*param-duplicated*.js", "*params-trailing-comma*.js", "*duplicate-parameters*.js",
+    "*no-duplicates*.js", "*use-strict-with-non-simple-param*.js", "*destructuring-param-strict-body.js",
+    "*rest-param-strict-body.js", "*length-dflt.js", "length-property-descriptor.js",
+)
+
 # SuperCall and most of the class grammar are outside this comparison.
 # Keep related initializers, private operations, proxy and ordering tests.
 SELECT = {
+    **dict.fromkeys(PARAMETERS, PARAMETER_CASES),
     **{folder: ("*bigint*.js",) for folder in BIGINT_OPERATORS},
     SUPER: ("prop-*.js",),
     NONEXTENSIBLE: (
@@ -234,6 +265,7 @@ SELECT = {
 DONE = "doneprintHandle.js"
 TYPED_HELPERS = ("detachArrayBuffer.js", "propertyHelper.js", "testTypedArray.js")
 HELPERS = {
+    **dict.fromkeys(PARAMETERS, (DONE, "propertyHelper.js")),
     "test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty":
         ("byteConversionValues.js", "compareArray.js", "deepEqual.js", "detachArrayBuffer.js",
          "nans.js", "propertyHelper.js", "testTypedArray.js"),
@@ -330,6 +362,7 @@ SYNTAX = {
     "test/language/line-terminators": "c419f5cfd8493af4721c6257cb12f4aac1c732f074243a87ceceb354e6e398a9",
 }
 PINS = {
+    **PARAMETERS,
     **SYNTAX,
     **REFLECT_METHODS,
     **PUBLIC_DEFINE,
@@ -443,10 +476,10 @@ LABELS.update({folder: "Math." + folder.rsplit("/", 1)[1] for folder in MATH_ROU
 LABELS.update({NUMBER_CALL: "Number", BOOLEAN_CALL: "Boolean", BIGINT_CALL: "BigInt"})
 LABELS.update({folder: "BigInt " + folder.rsplit("/", 1)[1] for folder in BIGINT_OPERATORS})
 LABELS[SYMBOL_PRIMITIVE] = "Symbol.prototype[Symbol.toPrimitive]"
-LABELS.update({folder: folder.removeprefix("test/language/") for folder in SYNTAX})
+LABELS.update({folder: folder.removeprefix("test/language/") for folder in SYNTAX | PARAMETERS})
 GROUPS = {"directives": tuple(SYNTAX), "reflect": tuple(REFLECT_METHODS), "typed-own": tuple(TYPED_OWN),
           "typed-define": tuple(TYPED_DEFINE), "public-define": tuple(PUBLIC_DEFINE),
-          "enumeration": tuple(ENUMERATION),
+          "enumeration": tuple(ENUMERATION), "parameters": tuple(PARAMETERS),
           "proxy-keys": tuple(PROXY_KEYS), "own-keys": tuple(OWN_KEYS), "own-descriptors": tuple(OWN_DESCRIPTORS),
           "public-lookup": tuple(PUBLIC_LOOKUP), "define-properties": tuple(BATCH),
           "typed-index": tuple(TYPED_INDEX), "typed-create": tuple(TYPED_CONSTRUCTORS), "typed-views": tuple(TYPED_GETTERS),
@@ -536,7 +569,7 @@ def shell(engine, file):
 
 
 def asynchronous(source):
-    return re.findall(r"^flags: (.+)$", source, re.M) == ["[async]"]
+    return re.findall(r"^flags: (.+)$", source, re.M) in (["[async]"], ["[generated, async]"])
 
 
 def raw_negative(source):
@@ -612,7 +645,7 @@ def modes(source):
         return [True]
     if flags == ["[noStrict]"]:
         return [False]
-    if flags not in ([], ["[generated]"], ["[async]"]):
+    if flags not in ([], ["[generated]"]) and not asynchronous(source):
         raise ValueError(f"unrecognized flags {flags}")
     return [False, True]
 

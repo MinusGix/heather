@@ -943,6 +943,8 @@ runs per shell. SpiderMonkey 128 failed the strict and sloppy runs of
 The first default belongs to a binding inside a pattern. In the second
 line the whole parameter has a default. A rest parameter never
 contributes to the count. A trailing comma has no effect.
+The [parameter comparison](javascript-functions.md#comparing-parameter-checks-with-engines)
+found a difference on `(function (...[x]) {}).length` in QuickJS 2025.
 
 The [specification](https://tc39.es/ecma262/2026/#sec-static-semantics-expectedargumentcount)
 works with a left-recursive grammar. A list grows by adding a parameter
