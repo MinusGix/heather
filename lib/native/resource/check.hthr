@@ -407,6 +407,46 @@ namespace Native::Resource {
                 } else {
                     StepOut::refused(Why::out_of_bounds(src))
                 },
+            absorb(bag, elem) =>
+                if bag < bound {
+                    if elem < bound {
+                        match Nat::eq_bool(bag, elem) {
+                            true => StepOut::refused(Why::duplicate_arg(Origin::reg(bag))),
+                            false => match slot_at(s, bag) {
+                                linear(ob_bag) => match slot_at(s, elem) {
+                                    linear(ob_elem) => match find_dep(s, Origin::reg(elem)) {
+                                        Some(by) => StepOut::refused(Why::still_depended(Origin::reg(elem), by)),
+                                        None => match subset_origins(ob_elem.deps, ob_bag.deps) && subset_origins(ob_elem.pins, ob_bag.pins) {
+                                            true => StepOut::ok(set_slot(s, elem, Slot::plain)),
+                                            false => StepOut::refused(Why::signature_mismatch),
+                                        },
+                                    },
+                                    _ => StepOut::refused(Why::not_live(Origin::reg(elem))),
+                                },
+                                _ => StepOut::refused(Why::not_live(Origin::reg(bag))),
+                            },
+                        }
+                    } else {
+                        StepOut::refused(Why::out_of_bounds(elem))
+                    }
+                } else {
+                    StepOut::refused(Why::out_of_bounds(bag))
+                },
+            extract(bag, dst, elem_ob) =>
+                if bag < bound {
+                    match slot_at(s, bag) {
+                        linear(ob_bag) => match check_can_write(bound, s, dst) {
+                            Some(w) => StepOut::refused(w),
+                            None => match subset_origins(elem_ob.pins, elem_ob.deps) && subset_origins(elem_ob.deps, ob_bag.deps) && subset_origins(elem_ob.pins, ob_bag.pins) {
+                                true => StepOut::ok(set_slot(s, dst, Slot::linear(elem_ob))),
+                                false => StepOut::refused(Why::signature_mismatch),
+                            },
+                        },
+                        _ => StepOut::refused(Why::not_live(Origin::reg(bag))),
+                    }
+                } else {
+                    StepOut::refused(Why::out_of_bounds(bag))
+                },
         }
     }
 
@@ -426,12 +466,10 @@ namespace Native::Resource {
             [] => None,
             [b, .._] with (ih) => match rest_modes {
                 [] => None,
-                [mb, ..ms] =>
-                    if eq_origin(a, b) && ! (ro_a && is_readonly_param(mb)) {
-                        Some(Why::duplicate_arg(a))
-                    } else {
-                        ih(ms)
-                    },
+                [mb, ..ms] => match eq_origin(a, b) && ! (ro_a && is_readonly_param(mb)) {
+                    true => Some(Why::duplicate_arg(a)),
+                    false => ih(ms),
+                },
             },
         }
     }
@@ -733,19 +771,19 @@ namespace Native::Resource {
                 [rm, ..rms] =>
                     if r < bound {
                         match rm {
-                            plain =>
-                                if is_plain_slot(slot_at(cur, r)) { ih(rms, cur) } else { StepOut::refused(Why::signature_mismatch) },
+                            plain => match is_plain_slot(slot_at(cur, r)) {
+                                true => ih(rms, cur),
+                                false => StepOut::refused(Why::signature_mismatch),
+                            },
                             _ => match expected_exit_ob(params, rm) {
                                 None => StepOut::refused(Why::signature_mismatch),
                                 Some(exp_ob) => match slot_at(cur, r) {
                                     linear(ob) => match first_local_in(ob.deps ++ ob.pins) {
                                         Some(j) => StepOut::refused(Why::pin_escapes(r, j)),
-                                        None =>
-                                            if eq_obligation(ob, exp_ob) {
-                                                ih(rms, set_slot(cur, r, Slot::plain))
-                                            } else {
-                                                StepOut::refused(Why::signature_mismatch)
-                                            },
+                                        None => match eq_obligation(ob, exp_ob) {
+                                            true => ih(rms, set_slot(cur, r, Slot::plain)),
+                                            false => StepOut::refused(Why::signature_mismatch),
+                                        },
                                     },
                                     _ => StepOut::refused(Why::not_live(Origin::reg(r))),
                                 },
@@ -761,18 +799,16 @@ namespace Native::Resource {
     fn check_exit(bound: ℕ, sig: Signature, way: ℕ, ret_regs: List<ℕ>, s: Slots) → Option<Why> {
         match sig.ways.get(way) {
             None => Some(Why::signature_mismatch),
-            Some(ws) =>
-                if ! no_dup_nats(ret_regs) {
-                    Some(Why::signature_mismatch)
-                } else {
-                    match consume_exit_returns(bound, sig.params, ret_regs, ws.returns, s) {
-                        refused(w) => Some(w),
-                        ok(rem) => match find_linear(rem) {
-                            Some(leaked_r) => Some(Why::leaked(leaked_r)),
-                            None => None,
-                        },
-                    }
+            Some(ws) => match no_dup_nats(ret_regs) {
+                false => Some(Why::signature_mismatch),
+                true => match consume_exit_returns(bound, sig.params, ret_regs, ws.returns, s) {
+                    refused(w) => Some(w),
+                    ok(rem) => match find_linear(rem) {
+                        Some(leaked_r) => Some(Why::leaked(leaked_r)),
+                        None => None,
+                    },
                 },
+            },
         }
     }
 

@@ -1,0 +1,1026 @@
+// Operational simulation theorem connecting `Native::Goes` (`lib/native/code.hthr`)
+// to `Native::Resource::Runs` (`lib/native/resource/semantics.hthr`), sibling to
+// `lib/native/owning/proofs/outline_right.hthr`.
+//
+// Proves three core results (0 axioms, parameterized over ANY `Pcm<A>`):
+// 1. `erasure_to_goes`: ghost-instrumented execution (`GoesWithPcm`) strictly refines
+//    `Native::Goes`, preserving every concrete value, branch, loop iteration, and exit way.
+// 2. `outline_simulates`: every `GoesWithPcm` execution of `c: Native::Code(outs, ts)`
+//    simulates a `Runs` execution of `outline_code(spec, outs, ts, c)(ls)` landing at the
+//    exact matching label/exit outcome (`MatchLeft`).
+// 3. `native_goes_resource_sound` (and `native_goes_program_sound` with `ComposeProof`):
+//    any `Native::Code` routine passing `check_native_routine` exits every `GoesWithPcm`
+//    run with `Native::Goes` AND `CleanExit` (valid total PCM state, zero leaks, zero
+//    escaping pins) at the exact concrete exit way `left_index(outs)(left_out)`.
+import std::core;
+import std::algebra::pcm;
+import std::algebra::pcm_ticket;
+import std::data::list::list;
+import std::num::nat;
+import std::num::nat::{ Nat::eq_bool };
+import native::table;
+import native::value;
+import native::outside;
+import native::scope;
+import native::op;
+import native::code;
+import self::syntax;
+import self::check;
+import self::semantics;
+import self::sound;
+import self::compose;
+import self::native_bridge;
+
+namespace Native::Resource::Bridge {
+    // ## 1. Pure helpers on `Native::Left`, `LabelKind`, and `transfer_regs`
+
+    // Numeric index (0-based from inside) of the label chosen by a `Native::Left(outs)` value.
+    fn left_index(outs: Native::Ways) → Native::Left(outs) → ℕ {
+        match outs {
+            [] => λ x => false_elim(x),
+            [_, .._] with (ih) => λ x => match x {
+                Inl(_) => 0,
+                Inr(y) => Succ(ih(y)),
+            },
+        }
+    }
+
+    theorem left_index_leave(
+        outs: Native::Ways, us: List<Native::Ty>, l: Native::In<List<Native::Ty>>(outs, us), v: Native::Vals(us),
+    ): left_index(outs)(Native::leave(outs, us, l)(v)) = in_index(outs, us, l) {
+        match l generalizing (v) {
+            here(_, _) => Refl(),
+            there(ts, t, u, x) with (ih) => cong_fn(λ n => Succ(n), ih(v)),
+        }
+    }
+
+    theorem left_index_lt(outs: Native::Ways, x: Native::Left(outs)): left_index(outs)(x) < outs.len() {
+        match outs generalizing (x) {
+            [] => false_elim(x),
+            [_, ..rest] with (ih) => match x {
+                Inl(_) => by omega,
+                Inr(y) => {
+                    have h := ih(y);
+                    by omega
+                },
+            },
+        }
+    }
+
+    theorem in_index_lt<A>(ls: List<A>, l: A, x: Native::In<A>(ls, l)): in_index(ls, l, x) < ls.len() {
+        match x {
+            here(_, _) => by omega,
+            there(_, _, _, _) with (ih) => by omega,
+        }
+    }
+
+    priv theorem list_get_lt<A>(xs: List<A>, idx: ℕ, hlt: idx < xs.len()): ∃ v: A, xs.get(idx) = Some(v) {
+        match xs generalizing (idx, hlt) {
+            [] => false_elim(by omega),
+            [x, ..rest] with (ih) => match idx generalizing (hlt) {
+                0 => ⟨x, Refl()⟩,
+                k + 1 => ih(k, by omega),
+            },
+        }
+    }
+
+    priv theorem shift_labels_len(ls: List<LabelKind>): shift_labels(ls).len() = ls.len() {
+        match ls {
+            [] => Refl(),
+            [_, ..rest] with (ih) => cong_fn(λ n => Succ(n), ih),
+        }
+    }
+
+    priv theorem shift_labels_get(
+        ls: List<LabelKind>, idx: ℕ, k: LabelKind,
+        h: ls.get(idx) = Some(k),
+    ): shift_labels(ls).get(idx) = Some(shift_label(k)) {
+        match ls generalizing (idx, h) {
+            [] => Option::none_ne_some(h),
+            [x, ..rest] with (ih) => match idx generalizing (h) {
+                0 => {
+                    have ex: x = k := Option::some_inj(h);
+                    rw(ex);
+                    Refl()
+                },
+                j + 1 => ih(j, h),
+            },
+        }
+    }
+
+    theorem exit_labels_from_len(n, start: ℕ): exit_labels_from(n, start).len() = n {
+        match n generalizing (start) {
+            0 => Refl(),
+            _ + 1 with (ih) => cong_fn(λ m => Succ(m), ih(Succ(start))),
+        }
+    }
+
+    theorem exit_labels_from_get(n, start, idx: ℕ, hlt: idx < n):
+        exit_labels_from(n, start).get(idx) = Some(LabelKind::exit_way(start + idx))
+    {
+        match n generalizing (start, idx, hlt) {
+            0 => false_elim(by omega),
+            m + 1 with (ih) => match idx generalizing (hlt) {
+                0 => {
+                    have e0: start + 0 = start := by omega;
+                    rw(e0);
+                    Refl()
+                },
+                k + 1 => {
+                    have e1: Succ(start) + k = start + Succ(k) := by omega;
+                    rw(-e1);
+                    ih(Succ(start), k, by omega)
+                },
+            },
+        }
+    }
+
+    // Deterministic PCM environment update corresponding to `transfer_regs`.
+    fn transfer_step_env<A>(unit: A, base: ℕ, flags: List<Bool>, idx, src: ℕ, e: Env<A>) → Env<A> {
+        match Nat::eq_bool(src, base) {
+            true => e,
+            false => match flag_at(flags, idx) {
+                true => Env::mk(set_fn(set_fn(e.regs, src, unit), base, e.regs(src)), e.locals, e.frame),
+                false => Env::mk(set_fn(e.regs, base, unit), e.locals, e.frame),
+            },
+        }
+    }
+
+    fn transfer_env<A>(unit: A, base: ℕ, flags: List<Bool>, idx: ℕ, srcs: List<ℕ>, e: Env<A>) → Env<A> {
+        match srcs generalizing (base, idx, e) {
+            [] => e,
+            [src, ..rest] with (ih) => ih(Succ(base), Succ(idx), transfer_step_env(unit, base, flags, idx, src, e)),
+        }
+    }
+
+    priv theorem transfer_regs_runs<A: Setoid>(
+        { op as ⋄: A → A → A }, { valid: A → Sort }, d: Pcm<A>(op, valid), G: ℕ → Signature,
+        CS: CallSpec<A>(op, valid, d), bound, locals: ℕ, base: ℕ, flags: List<Bool>, idx: ℕ, srcs: List<ℕ>, e: Env<A>,
+    ): Runs(d, G, CS, bound, locals, transfer_regs(base, flags, idx, srcs))(
+        e,
+        Outcome::next(transfer_env(d.unit, base, flags, idx, srcs, e)),
+    )
+    {
+        match srcs generalizing (base, idx, e) {
+            [] => Refl(),
+            [src, ..rest] with (ih) => {
+                rw(transfer_regs, transfer_env);
+                let e1 := transfer_step_env(d.unit, base, flags, idx, src, e);
+                let step :=
+                    if Nat::eq_bool(src, base) {
+                        Code::skip
+                    } else if flag_at(flags, idx) {
+                        Code::op(Op::move_(base, src))
+                    } else {
+                        Code::op(Op::plain(base))
+                    };
+                have step_runs: Runs(d, G, CS, bound, locals, step)(e, Outcome::next(e1)) :=
+                    match eq_sb: Nat::eq_bool(src, base) {
+                        true => Refl(),
+                        false => match fl: flag_at(flags, idx) {
+                            true => ⟨e1, ⟨OpStep::move_(base, src, e), Refl()⟩⟩,
+                            false => ⟨e1, ⟨OpStep::plain(base, e), Refl()⟩⟩,
+                        },
+                    };
+                match rest {
+                    [] => step_runs,
+                    [r2, ..rs2] => Inl(⟨e1, ⟨step_runs, ih(Succ(base), Succ(idx), e1)⟩⟩),
+                }
+            },
+        }
+    }
+
+    // Post-jump ghost PCM environment (`exit_way` leaves `e` untouched; `block_join`/`loop_back` runs `transfer_env`).
+    fn jump_post_env<A>(unit: A, ls: List<LabelKind>, idx: ℕ, srcs: List<ℕ>, e: Env<A>) → Env<A> {
+        match ls.get(idx) {
+            None => e,
+            Some(k) => match k {
+                exit_way(_) => e,
+                block_join(base, flags, _) => transfer_env(unit, base, flags, 0, srcs, e),
+                loop_back(base, flags, _) => transfer_env(unit, base, flags, 0, srcs, e),
+            },
+        }
+    }
+
+    // Resource-IR `Op` outlined for a `Native::Code::set` at register `dst`.
+    fn set_op_of(spec: ResourceSpec, dst: ℕ) → Op {
+        match spec.op_at(dst) {
+            None => Op::plain(dst),
+            Some(ro) => ro,
+        }
+    }
+
+    // ## 2. Ghost-instrumented `Native::Code` execution (`GoesWithPcm`)
+
+    // Lockstep loop rounds pairing `Native::Rounds` with ghost PCM environments.
+    inductive RoundsWithPcm<S, R, A>(round: S → Env<A> → (S ∨ R) → Env<A> → Sort): S → Env<A> → R → Env<A> → Sort {
+        last(s: S, r: R, e_cur, e_end: Env<A>, h: round(s, e_cur, Inr(r), e_end)):
+            RoundsWithPcm(round, s, e_cur, r, e_end),
+        next(
+            s, t: S, r: R, e_cur, e_mid, e_end: Env<A>,
+            h: round(s, e_cur, Inl(t), e_mid),
+            rest: RoundsWithPcm(round, t, e_mid, r, e_end),
+        ): RoundsWithPcm(round, s, e_cur, r, e_end),
+    }
+
+    // Lockstep `Native::Code::call` transition pairing `D` (concrete values & chosen way)
+    // with `CS.runs` (ghost PCM transition on the exact same way 0 or 1 and `call_way_target` registers).
+    fn CallGoesWithPcm<A: Setoid>(
+        { op as ⋄: A → A → A },
+        { valid: A → Sort },
+        d: Pcm<A>(op, valid),
+        D: Native::Does,
+        G: ℕ → Signature,
+        CS: CallSpec<A>(op, valid, d),
+        spec: ResourceSpec,
+        outs: Native::Ways,
+        ts: Native::Scope,
+        name: ℕ,
+        params: List<Native::Ty>,
+        ways: Native::Ways,
+        xs: Native::Places(ts, params),
+        rs: Native::Routes(outs, ways),
+        ls: List<LabelKind>,
+        e_nat: Native::Env(ts),
+        e_res: Env<A>,
+        left_out: Native::Left(outs),
+        e_end: Env<A>,
+    ) → Sort {
+        let arg_origins := place_nums(params)(xs).map(spec.arg_origin);
+        let vs := Native::read(params, e_nat)(xs);
+        match ways generalizing (rs) {
+            [us0] => {
+                let l0 := rs.fst;
+                let dsts0 := call_way_target(ls, ts.size, us0.len(), in_index(outs, us0, l0)).fst;
+                ∃ v0: Native::Vals(us0),
+                    D(Native::Routine::mk(name, params, [us0]), vs, Inl(v0))
+                        ∧ (Native::leave(outs, us0, l0)(v0) = left_out)
+                        ∧ CS.runs(spec.reg_bound, spec.locals, G(name), arg_origins, 0, dsts0, e_res, e_end)
+            },
+            [us0, us1] => {
+                let l0 := rs.fst;
+                let l1 := rs.snd.fst;
+                let dsts0 := call_way_target(ls, ts.size, us0.len(), in_index(outs, us0, l0)).fst;
+                let dsts1 := call_way_target(ls, ts.size, us1.len(), in_index(outs, us1, l1)).fst;
+                (∃ v0: Native::Vals(us0),
+                    D(Native::Routine::mk(name, params, [us0, us1]), vs, Inl(v0))
+                        ∧ (Native::leave(outs, us0, l0)(v0) = left_out)
+                        ∧ CS.runs(spec.reg_bound, spec.locals, G(name), arg_origins, 0, dsts0, e_res, e_end))
+                    ∨ (∃ v1: Native::Vals(us1),
+                        D(Native::Routine::mk(name, params, [us0, us1]), vs, Inr(Inl(v1)))
+                            ∧ (Native::leave(outs, us1, l1)(v1) = left_out)
+                            ∧ CS.runs(spec.reg_bound, spec.locals, G(name), arg_origins, 1, dsts1, e_res, e_end))
+            },
+            _ => Empty,
+        }
+    }
+
+    // Continuation after a `Native::Code::block`'s `first` part, carrying the ghost PCM state `e_mid`.
+    fn AfterWithPcm<V, R, A>(x: V ∨ R, e_mid: Env<A>, then: V → Env<A> → Sort, left_out: R, e_end: Env<A>) → Sort {
+        match x {
+            Inl(v) => then(v, e_mid),
+            Inr(y) => (y = left_out) ∧ (e_mid = e_end),
+        }
+    }
+
+    // Ghost-instrumented big-step execution of `Native::Code`:
+    // follows `Native::Goes` step-for-step while threading erased ghost PCM state `Env<A>`.
+    fn GoesWithPcm<A: Setoid>(
+        { op as ⋄: A → A → A },
+        { valid: A → Sort },
+        d: Pcm<A>(op, valid),
+        D: Native::Does,
+        G: ℕ → Signature,
+        CS: CallSpec<A>(op, valid, d),
+        spec: ResourceSpec,
+        outs: Native::Ways,
+        ts: Native::Scope,
+        c: Native::Code(outs, ts),
+    ) → List<LabelKind> → Native::Env(ts) → Env<A> → Native::Left(outs) → Env<A> → Sort {
+        match c {
+            jump(outs, ts, us, l, xs) => λ ls e_nat e_res left_out e_end =>
+                (Native::leave(outs, us, l)(Native::read(us, e_nat)(xs)) = left_out)
+                    ∧ (e_end = jump_post_env(d.unit, ls, in_index(outs, us, l), place_nums(us)(xs), e_res)),
+            set(outs, ts, o, xs, _) with (rest) => λ ls e_nat e_res left_out e_end => {
+                let vs := Native::read(Native::takes(o), e_nat)(xs);
+                Native::Fine(o)(vs)
+                    × ∃ e_res1: Env<A>,
+                    OpStep(op, valid, d, spec.reg_bound, spec.locals, set_op_of(spec, ts.size), e_res, e_res1)
+                        ∧ rest(ls, Native::push(e_nat, Native::compute(o)(vs)), e_res1, left_out, e_end)
+            },
+            branch(outs, ts, cond, _, _) with (yes, no) => λ ls e_nat e_res left_out e_end =>
+                Native::Taken(
+                    Native::look(e_nat, cond),
+                    yes(ls, e_nat, e_res, left_out, e_end),
+                    no(ls, e_nat, e_res, left_out, e_end),
+                ),
+            block(outs, ts, us, _, _) with (first, then) => λ ls e_nat e_res left_out e_end => {
+                let inner_ls := [LabelKind::block_join(ts.size, spec.linear_join(ts.size), 0), ..shift_labels(ls)];
+                ∃ x: Native::Vals(us) ∨ Native::Left(outs), ∃ e_mid: Env<A>,
+                    first(inner_ls, e_nat, e_res, x, e_mid)
+                        ∧ AfterWithPcm(x, e_mid, λ v em => then(ls, Native::push_vals(us)(ts, e_nat, v), em, left_out, e_end), left_out, e_end)
+            },
+            repeat(outs, ts, us, start, _) with (body) => λ ls e_nat e_res left_out e_end => {
+                let base := ts.size;
+                let flags := spec.linear_join(base);
+                let e_init := transfer_env(d.unit, base, flags, 0, place_nums(us)(start), e_res);
+                let inner_ls := [LabelKind::loop_back(base, flags, 0), ..shift_labels(ls)];
+                RoundsWithPcm::<Native::Vals(us), Native::Left(outs), A>(
+                    λ s e_cur x e_next => body(inner_ls, Native::push_vals(us)(ts, e_nat, s), e_cur, x, e_next),
+                    Native::read(us, e_nat)(start),
+                    e_init,
+                    left_out,
+                    e_end,
+                )
+            },
+            call(outs, ts, f, xs, rs) => λ ls e_nat e_res left_out e_end =>
+                match f generalizing (xs, rs) {
+                    mk(name, params, ways) =>
+                        CallGoesWithPcm(d, D, G, CS, spec, outs, ts, name, params, ways, xs, rs, ls, e_nat, e_res, left_out, e_end),
+                },
+        }
+    }
+
+    // Top-level ghost-instrumented execution of a routine body `c`.
+    fn RoutineGoesWithPcm<A: Setoid>(
+        { op as ⋄: A → A → A },
+        { valid: A → Sort },
+        d: Pcm<A>(op, valid),
+        D: Native::Does,
+        G: ℕ → Signature,
+        CS: CallSpec<A>(op, valid, d),
+        spec: ResourceSpec,
+        outs: Native::Ways,
+        params: List<Native::Ty>,
+        c: Native::Code(outs, Native::Table::of_list(params)),
+        e_nat: Native::Env(Native::Table::of_list(params)),
+        e_res: Env<A>,
+        left_out: Native::Left(outs),
+        e_end: Env<A>,
+    ) → Sort {
+        GoesWithPcm(d, D, G, CS, spec, outs, Native::Table::of_list(params), c)(
+            exit_labels_from(outs.len(), 0),
+            e_nat,
+            e_res,
+            left_out,
+            e_end,
+        )
+    }
+
+    // ## 3. Ghost erasure: `GoesWithPcm` strictly refines `Native::Goes`
+
+    priv theorem rounds_erasure<S, R, A>(
+        round_pcm: S → Env<A> → (S ∨ R) → Env<A> → Sort, round_nat: S → (S ∨ R) → Sort,
+        erase_step: ∀ s: S, ∀ e_cur: Env<A>, ∀ x: S ∨ R, ∀ e_next: Env<A>, round_pcm(s, e_cur, x, e_next) → round_nat(s, x),
+        s: S, e_cur: Env<A>, r: R, e_end: Env<A>,
+        h: RoundsWithPcm(round_pcm, s, e_cur, r, e_end),
+    ): Native::Rounds(round_nat, s, r) {
+        match h {
+            last(s, r, e_cur, e_end, h1) => Native::Rounds::last(s, r, erase_step(s, e_cur, Inr(r), e_end, h1)),
+            next(s, t, r, e_cur, e_mid, e_end, h1, rest) with (ih) =>
+                Native::Rounds::next(s, t, r, erase_step(s, e_cur, Inl(t), e_mid, h1), ih),
+        }
+    }
+
+    priv theorem call_erasure<A: Setoid>(
+        { op as ⋄: A → A → A }, { valid: A → Sort }, d: Pcm<A>(op, valid), D: Native::Does, G: ℕ → Signature,
+        CS: CallSpec<A>(op, valid, d), spec: ResourceSpec, outs: Native::Ways, ts: Native::Scope, name: ℕ,
+        params: List<Native::Ty>, ways: Native::Ways, xs: Native::Places(ts, params), rs: Native::Routes(outs, ways),
+        ls: List<LabelKind>, e_nat: Native::Env(ts), e_res: Env<A>, left_out: Native::Left(outs), e_end: Env<A>,
+        h: CallGoesWithPcm(d, D, G, CS, spec, outs, ts, name, params, ways, xs, rs, ls, e_nat, e_res, left_out, e_end),
+    ):
+        Native::Goes(D, outs, ts, Native::Code::call(outs, ts, Native::Routine::mk(name, params, ways), xs, rs))(e_nat, left_out)
+    {
+        match ways generalizing (rs, h) {
+            [] => false_elim(h),
+            [us0] => {
+                let ⟨v0, ⟨hd, ⟨eq_l, _⟩⟩⟩ := h;
+                ⟨Inl(v0), (hd, eq_l)⟩
+            },
+            [us0, us1] => match h {
+                Inl(h0) => {
+                    let ⟨v0, ⟨hd, ⟨eq_l, _⟩⟩⟩ := h0;
+                    ⟨Inl(v0), (hd, eq_l)⟩
+                },
+                Inr(h1) => {
+                    let ⟨v1, ⟨hd, ⟨eq_l, _⟩⟩⟩ := h1;
+                    ⟨Inr(Inl(v1)), (hd, eq_l)⟩
+                },
+            },
+            [_, _, _, .._] => false_elim(h),
+        }
+    }
+
+    theorem erasure_to_goes<A: Setoid>(
+        { op as ⋄: A → A → A }, { valid: A → Sort }, d: Pcm<A>(op, valid), D: Native::Does, G: ℕ → Signature,
+        CS: CallSpec<A>(op, valid, d), spec: ResourceSpec, outs: Native::Ways, ts: Native::Scope,
+        c: Native::Code(outs, ts),
+    ): ∀ ls: List<LabelKind>, ∀ e_nat: Native::Env(ts), ∀ e_res: Env<A>, ∀ left_out: Native::Left(outs), ∀ e_end: Env<A>,
+        GoesWithPcm(d, D, G, CS, spec, outs, ts, c)(ls, e_nat, e_res, left_out, e_end)
+            → Native::Goes(D, outs, ts, c)(e_nat, left_out)
+    {
+        match c {
+            jump(_, _, _, _, _) => λ _ _ _ _ _ h => h.left,
+            set(_, _, _, _, _) with (rest) => λ ls e_nat e_res left_out e_end h => {
+                let (fine, ⟨e_res1, ⟨_, hr⟩⟩) := h;
+                (fine, rest(ls, _, e_res1, left_out, e_end, hr))
+            },
+            branch(_, _, cond, _, _) with (yes, no) => λ ls e_nat e_res left_out e_end h =>
+                match Native::look(e_nat, cond) generalizing (h) {
+                    true => yes(ls, e_nat, e_res, left_out, e_end, h),
+                    false => no(ls, e_nat, e_res, left_out, e_end, h),
+                },
+            block(outs, ts, us, _, _) with (first, then) => λ ls e_nat e_res left_out e_end h => {
+                let ⟨x, ⟨e_mid, ⟨hf, ha⟩⟩⟩ := h;
+                let inner_ls := [LabelKind::block_join(ts.size, spec.linear_join(ts.size), 0), ..shift_labels(ls)];
+                have g_first := first(inner_ls, e_nat, e_res, x, e_mid, hf);
+                have g_after: Native::After(x, λ v => Native::Goes(D, outs, Native::Table::push_all(us)(ts), _)(Native::push_vals(us)(ts, e_nat, v), left_out), left_out) :=
+                    match x generalizing (ha) {
+                        Inl(v) => then(ls, Native::push_vals(us)(ts, e_nat, v), e_mid, left_out, e_end, ha),
+                        Inr(_) => ha.left,
+                    };
+                ⟨x, (g_first, g_after)⟩
+            },
+            repeat(outs, ts, us, start, _) with (body) => λ ls e_nat e_res left_out e_end h => {
+                let base := ts.size;
+                let flags := spec.linear_join(base);
+                let e_init := transfer_env(d.unit, base, flags, 0, place_nums(us)(start), e_res);
+                let inner_ls := [LabelKind::loop_back(base, flags, 0), ..shift_labels(ls)];
+                rounds_erasure(
+                    λ s e_cur x e_next => GoesWithPcm(d, D, G, CS, spec, [us, ..outs], Native::Table::push_all(us)(ts), _)(inner_ls, Native::push_vals(us)(ts, e_nat, s), e_cur, x, e_next),
+                    λ s x => Native::Goes(D, [us, ..outs], Native::Table::push_all(us)(ts), _)(Native::push_vals(us)(ts, e_nat, s), x),
+                    λ s e_cur x e_next hb => body(inner_ls, Native::push_vals(us)(ts, e_nat, s), e_cur, x, e_next, hb),
+                    Native::read(us, e_nat)(start),
+                    e_init,
+                    left_out,
+                    e_end,
+                    h,
+                )
+            },
+            call(outs, ts, f, xs, rs) => λ ls e_nat e_res left_out e_end h =>
+                match f generalizing (xs, rs, h) {
+                    mk(name, params, ways) =>
+                        call_erasure(d, D, G, CS, spec, outs, ts, name, params, ways, xs, rs, ls, e_nat, e_res, left_out, e_end, h),
+                },
+        }
+    }
+
+    // ## 4. Outcome correspondence & structural simulation theorem (`outline_simulates`)
+
+    // Exact correspondence between a `LabelKind` chosen by `Native::Code` and a `Native::Resource::Outcome`.
+    fn MatchLabel<A>(k: LabelKind, out: Outcome<A>, e_end: Env<A>) → Sort {
+        match k {
+            exit_way(w) => ∃ ret_regs: List<ℕ>, out = Outcome::exited(w, ret_regs, e_end),
+            block_join(_, _, lv) => out = Outcome::left(lv, e_end),
+            loop_back(_, _, lv) => out = Outcome::left(lv, e_end),
+        }
+    }
+
+    // `left_out: Native::Left(outs)` corresponds to `out: Outcome<A>` through label map `ls`.
+    fn MatchLeft<A>(
+        outs: Native::Ways,
+        ls: List<LabelKind>,
+        left_out: Native::Left(outs),
+        out: Outcome<A>,
+        e_end: Env<A>,
+    ) → Sort {
+        ∃ k: LabelKind, (ls.get(left_index(outs)(left_out)) = Some(k)) ∧ MatchLabel(k, out, e_end)
+    }
+
+    // Lifting an outer-label outcome `Inr(y)` through `Code::block` decrements `shift_label` back to `k`.
+    priv theorem lift_shifted_block<A: Setoid>(
+        { op as ⋄: A → A → A }, { valid: A → Sort }, d: Pcm<A>(op, valid), G: ℕ → Signature,
+        CS: CallSpec<A>(op, valid, d), bound, locals: ℕ, body: Code, e_res, e_end: Env<A>, outs: Native::Ways,
+        ls: List<LabelKind>, y: Native::Left(outs), out1: Outcome<A>, head_lbl: LabelKind,
+        llen: ls.len() = outs.len(),
+        r1: Runs(d, G, CS, bound, locals, body)(e_res, out1),
+        m1: MatchLeft([[], ..outs], [head_lbl, ..shift_labels(ls)], Inr(y), out1, e_end),
+    ): ∃ out2: Outcome<A>,
+        Runs(d, G, CS, bound, locals, Code::block(body))(e_res, out2)
+            ∧ MatchLeft(outs, ls, y, out2, e_end)
+    {
+        have hlt: left_index(outs)(y) < ls.len() := {
+            have q := left_index_lt(outs, y);
+            rw(llen);
+            q
+        };
+        let ⟨k, gk⟩ := list_get_lt(ls, left_index(outs)(y), hlt);
+        let ⟨k_sh, ⟨gk_sh, mk_sh⟩⟩ := m1;
+        have g_sh: shift_labels(ls).get(left_index(outs)(y)) = Some(shift_label(k)) :=
+            shift_labels_get(ls, left_index(outs)(y), k, gk);
+        have eq_k: shift_label(k) = k_sh := Option::some_inj(g_sh.symm.trans(gk_sh));
+        rw(-eq_k) in mk_sh;
+        match k generalizing (gk, mk_sh) {
+            exit_way(w) => {
+                let ⟨ret_regs, eq_o1⟩ := mk_sh;
+                rw(eq_o1) in r1;
+                ⟨
+                    Outcome::exited(w, ret_regs, e_end),
+                    ⟨
+                        Inr(Inr(Inr(⟨w, ⟨ret_regs, ⟨e_end, ⟨r1, Refl()⟩⟩⟩⟩))),
+                        ⟨LabelKind::exit_way(w), ⟨gk, ⟨ret_regs, Refl()⟩⟩⟩,
+                    ⟩,
+                ⟩
+            },
+            block_join(b, fl, lv) => {
+                rw(mk_sh) in r1;
+                ⟨
+                    Outcome::left(lv, e_end),
+                    ⟨
+                        Inr(Inr(Inl(⟨lv, ⟨e_end, ⟨r1, Refl()⟩⟩⟩))),
+                        ⟨LabelKind::block_join(b, fl, lv), ⟨gk, Refl()⟩⟩,
+                    ⟩,
+                ⟩
+            },
+            loop_back(b, fl, lv) => {
+                rw(mk_sh) in r1;
+                ⟨
+                    Outcome::left(lv, e_end),
+                    ⟨
+                        Inr(Inr(Inl(⟨lv, ⟨e_end, ⟨r1, Refl()⟩⟩⟩))),
+                        ⟨LabelKind::loop_back(b, fl, lv), ⟨gk, Refl()⟩⟩,
+                    ⟩,
+                ⟩
+            },
+        }
+    }
+
+    // Helper: `MatchLeft` at `Inr(y)` is independent of the head type list `us` of `[us, ..outs]`.
+    priv theorem match_left_inr_cast<A>(
+        us: List<Native::Ty>, outs: Native::Ways, head_lbl: LabelKind, tail_ls: List<LabelKind>, y: Native::Left(outs),
+        out: Outcome<A>, e_end: Env<A>,
+        m: MatchLeft([us, ..outs], [head_lbl, ..tail_ls], Inr(y), out, e_end),
+    ): MatchLeft([[], ..outs], [head_lbl, ..tail_ls], Inr(y), out, e_end) {
+        m
+    }
+
+    // Helper: simulating `call_way_target`'s continuation `k_code` from post-call state `e_end`.
+    priv theorem call_way_k_runs<A: Setoid>(
+        { op as ⋄: A → A → A }, { valid: A → Sort }, d: Pcm<A>(op, valid), G: ℕ → Signature,
+        CS: CallSpec<A>(op, valid, d), bound, locals: ℕ, outs: Native::Ways, ls: List<LabelKind>,
+        fallback_base, arity: ℕ, us: List<Native::Ty>, l: Native::In<List<Native::Ty>>(outs, us), v: Native::Vals(us),
+        left_out: Native::Left(outs), e_end: Env<A>,
+        llen: ls.len() = outs.len(),
+        eq_l: Native::leave(outs, us, l)(v) = left_out,
+    ): ∃ out: Outcome<A>,
+        Runs(d, G, CS, bound, locals, call_way_target(ls, fallback_base, arity, in_index(outs, us, l)).snd)(e_end, out)
+            ∧ MatchLeft(outs, ls, left_out, out, e_end)
+    {
+        have eq_idx: left_index(outs)(left_out) = in_index(outs, us, l) := {
+            rw(-eq_l);
+            left_index_leave(outs, us, l, v)
+        };
+        have hlt: in_index(outs, us, l) < ls.len() := {
+            have q := in_index_lt(outs, us, l);
+            rw(llen);
+            q
+        };
+        let ⟨k, gk⟩ := list_get_lt(ls, in_index(outs, us, l), hlt);
+        have gk_left: ls.get(left_index(outs)(left_out)) = Some(k) := { rw(eq_idx); gk };
+        rw(call_way_target, gk);
+        match k generalizing (gk, gk_left) {
+            exit_way(w) => ⟨
+                Outcome::exited(w, from_on(fallback_base, arity), e_end),
+                ⟨Refl(), ⟨LabelKind::exit_way(w), ⟨gk_left, ⟨from_on(fallback_base, arity), Refl()⟩⟩⟩⟩,
+            ⟩,
+            block_join(b, fl, lv) => ⟨
+                Outcome::left(lv, e_end),
+                ⟨Refl(), ⟨LabelKind::block_join(b, fl, lv), ⟨gk_left, Refl()⟩⟩⟩,
+            ⟩,
+            loop_back(b, fl, lv) => ⟨
+                Outcome::left(lv, e_end),
+                ⟨Refl(), ⟨LabelKind::loop_back(b, fl, lv), ⟨gk_left, Refl()⟩⟩⟩,
+            ⟩,
+        }
+    }
+
+    priv theorem call_simulates<A: Setoid>(
+        { op as ⋄: A → A → A }, { valid: A → Sort }, d: Pcm<A>(op, valid), D: Native::Does, G: ℕ → Signature,
+        CS: CallSpec<A>(op, valid, d), spec: ResourceSpec, outs: Native::Ways, ts: Native::Scope, name: ℕ,
+        params: List<Native::Ty>, ways: Native::Ways, xs: Native::Places(ts, params), rs: Native::Routes(outs, ways),
+        ls: List<LabelKind>, e_nat: Native::Env(ts), e_res: Env<A>, left_out: Native::Left(outs), e_end: Env<A>,
+        llen: ls.len() = outs.len(),
+        h: CallGoesWithPcm(d, D, G, CS, spec, outs, ts, name, params, ways, xs, rs, ls, e_nat, e_res, left_out, e_end),
+    ): ∃ out: Outcome<A>,
+        Runs(
+            d, G, CS, spec.reg_bound, spec.locals,
+            outline_call(spec, ls, ts.size, Native::Routine::mk(name, params, ways), place_nums(params)(xs), route_indices(outs, ways)(rs)),
+        )(e_res, out)
+            ∧ MatchLeft(outs, ls, left_out, out, e_end)
+    {
+        match ways generalizing (rs, h) {
+            [] => false_elim(h),
+            [us0] => {
+                let ⟨v0, ⟨_, ⟨eq_l, h_cs⟩⟩⟩ := h;
+                let ⟨out, ⟨rk, m_out⟩⟩ := call_way_k_runs(d, G, CS, spec.reg_bound, spec.locals, outs, ls, ts.size, us0.len(), us0, rs.fst, v0, left_out, e_end, llen, eq_l);
+                ⟨out, ⟨Inl(⟨e_end, ⟨⟨e_end, ⟨h_cs, Refl()⟩⟩, rk⟩⟩), m_out⟩⟩
+            },
+            [us0, us1] => match h {
+                Inl(h0) => {
+                    let ⟨v0, ⟨_, ⟨eq_l, h_cs⟩⟩⟩ := h0;
+                    let ⟨out, ⟨rk, m_out⟩⟩ := call_way_k_runs(d, G, CS, spec.reg_bound, spec.locals, outs, ls, ts.size, us0.len(), us0, rs.fst, v0, left_out, e_end, llen, eq_l);
+                    ⟨out, ⟨Inl(⟨e_end, ⟨h_cs, rk⟩⟩), m_out⟩⟩
+                },
+                Inr(h1) => {
+                    let ⟨v1, ⟨_, ⟨eq_l, h_cs⟩⟩⟩ := h1;
+                    let ⟨out, ⟨rk, m_out⟩⟩ := call_way_k_runs(d, G, CS, spec.reg_bound, spec.locals, outs, ls, ts.size, us1.len(), us1, rs.snd.fst, v1, left_out, e_end, llen, eq_l);
+                    ⟨out, ⟨Inr(⟨e_end, ⟨h_cs, rk⟩⟩), m_out⟩⟩
+                },
+            },
+            [_, _, _, .._] => false_elim(h),
+        }
+    }
+
+    priv theorem rounds_simulates<A: Setoid>(
+        { op as ⋄: A → A → A }, { valid: A → Sort }, d: Pcm<A>(op, valid), G: ℕ → Signature,
+        CS: CallSpec<A>(op, valid, d), bound, locals: ℕ, outs: Native::Ways, us: List<Native::Ty>, ls: List<LabelKind>,
+        head_lbl: LabelKind, body_code: Code,
+        round_pcm: Native::Vals(us) → Env<A> → (Native::Vals(us) ∨ Native::Left(outs)) → Env<A> → Sort,
+        llen: ls.len() = outs.len(),
+        is_head_zero: match head_lbl {
+            loop_back(_, _, 0) => Unit,
+            _ => Empty,
+        },
+        step_sim: ∀ s: Native::Vals(us), ∀ e_cur: Env<A>, ∀ x: Native::Vals(us) ∨ Native::Left(outs), ∀ e_next: Env<A>,
+        round_pcm(s, e_cur, x, e_next)
+            → ∃ out: Outcome<A>,
+        Runs(d, G, CS, bound, locals, body_code)(e_cur, out)
+            ∧ MatchLeft([us, ..outs], [head_lbl, ..shift_labels(ls)], x, out, e_next),
+        s0: Native::Vals(us), e_cur: Env<A>, left_out: Native::Left(outs), e_end: Env<A>,
+        h: RoundsWithPcm(round_pcm, s0, e_cur, left_out, e_end),
+    ): ∃ out: Outcome<A>,
+        LoopRuns::<A>(Runs(d, G, CS, bound, locals, Code::block(body_code)), e_cur, out)
+            ∧ MatchLeft(outs, ls, left_out, out, e_end)
+    {
+        match h {
+            last(s, r, ec, ee, hb) => {
+                let ⟨out1, ⟨r1, m1⟩⟩ := step_sim(s, ec, Inr(r), ee, hb);
+                let ⟨out2, ⟨r2, m2⟩⟩ := lift_shifted_block(
+                    d, G, CS, bound, locals, body_code, ec, ee, outs, ls, r, out1, head_lbl, llen, r1,
+                    match_left_inr_cast(us, outs, head_lbl, shift_labels(ls), r, out1, ee, m1),
+                );
+                let ⟨k, ⟨gk, m_lbl⟩⟩ := m2;
+                match k generalizing (gk, m_lbl) {
+                    exit_way(w) => {
+                        let ⟨ret_regs, eq_o2⟩ := m_lbl;
+                        rw(eq_o2) in r2;
+                        ⟨
+                            Outcome::exited(w, ret_regs, ee),
+                            ⟨
+                                LoopRuns::done_exit(ec, ee, w, ret_regs, r2),
+                                ⟨LabelKind::exit_way(w), ⟨gk, ⟨ret_regs, Refl()⟩⟩⟩,
+                            ⟩,
+                        ⟩
+                    },
+                    block_join(b, fl, lv) => {
+                        rw(m_lbl) in r2;
+                        ⟨
+                            Outcome::left(lv, ee),
+                            ⟨
+                                LoopRuns::done_left(ec, ee, lv, r2),
+                                ⟨LabelKind::block_join(b, fl, lv), ⟨gk, Refl()⟩⟩,
+                            ⟩,
+                        ⟩
+                    },
+                    loop_back(b, fl, lv) => {
+                        rw(m_lbl) in r2;
+                        ⟨
+                            Outcome::left(lv, ee),
+                            ⟨
+                                LoopRuns::done_left(ec, ee, lv, r2),
+                                ⟨LabelKind::loop_back(b, fl, lv), ⟨gk, Refl()⟩⟩,
+                            ⟩,
+                        ⟩
+                    },
+                }
+            },
+            next(s, t, r, ec, em, ee, hb, rest) with (ih) => {
+                let ⟨out1, ⟨r1, m1⟩⟩ := step_sim(s, ec, Inl(t), em, hb);
+                let ⟨k0, ⟨gk0, mk0⟩⟩ := m1;
+                have eq_k0: head_lbl = k0 := Option::some_inj(gk0);
+                rw(-eq_k0) in mk0;
+                have eq_o1: out1 = Outcome::left(0, em) := match head_lbl generalizing (is_head_zero, mk0) {
+                    loop_back(_, _, 0) => mk0,
+                    loop_back(_, _, _ + 1) => false_elim(is_head_zero),
+                    exit_way(_) => false_elim(is_head_zero),
+                    block_join(_, _, _) => false_elim(is_head_zero),
+                };
+                rw(eq_o1) in r1;
+                have step_next: Runs(d, G, CS, bound, locals, Code::block(body_code))(ec, Outcome::next(em)) :=
+                    Inr(Inl(⟨em, ⟨r1, Refl()⟩⟩));
+                let ⟨out2, ⟨loop_rest, m2⟩⟩ := ih;
+                ⟨out2, ⟨LoopRuns::again(ec, em, out2, step_next, loop_rest), m2⟩⟩
+            },
+        }
+    }
+
+    // **Main structural simulation theorem (`outline_simulates`):**
+    // Every ghost-instrumented execution of `c: Native::Code(outs, ts)` simulates a big-step `Runs`
+    // execution of `outline_code(spec, outs, ts, c)(ls)` landing at the exact matching label outcome!
+    theorem outline_simulates<A: Setoid>(
+        { op as ⋄: A → A → A }, { valid: A → Sort }, d: Pcm<A>(op, valid), D: Native::Does, G: ℕ → Signature,
+        CS: CallSpec<A>(op, valid, d), spec: ResourceSpec, outs: Native::Ways, ts: Native::Scope,
+        c: Native::Code(outs, ts),
+    ): ∀ ls: List<LabelKind>, ls.len() = outs.len()
+        → ∀ e_nat: Native::Env(ts), ∀ e_res: Env<A>, ∀ left_out: Native::Left(outs), ∀ e_end: Env<A>,
+        GoesWithPcm(d, D, G, CS, spec, outs, ts, c)(ls, e_nat, e_res, left_out, e_end)
+            → ∃ out: Outcome<A>,
+        Runs(d, G, CS, spec.reg_bound, spec.locals, outline_code(spec, outs, ts, c)(ls))(e_res, out)
+            ∧ MatchLeft(outs, ls, left_out, out, e_end)
+    {
+        match c {
+            jump(outs, ts, us, l, xs) => λ ls llen e_nat e_res left_out e_end h => {
+                let ⟨eq_l, eq_end⟩ := h;
+                have eq_idx: left_index(outs)(left_out) = in_index(outs, us, l) := {
+                    rw(-eq_l);
+                    left_index_leave(outs, us, l, Native::read(us, e_nat)(xs))
+                };
+                have hlt: in_index(outs, us, l) < ls.len() := {
+                    have q := in_index_lt(outs, us, l);
+                    rw(llen);
+                    q
+                };
+                let ⟨k, gk⟩ := list_get_lt(ls, in_index(outs, us, l), hlt);
+                have gk_left: ls.get(left_index(outs)(left_out)) = Some(k) := { rw(eq_idx); gk };
+                rw(outline_code, outline_jump, gk);
+                rw(jump_post_env, gk) in eq_end;
+                match k generalizing (gk, gk_left, eq_end) {
+                    exit_way(w) => {
+                        rw(eq_end);
+                        ⟨
+                            Outcome::exited(w, place_nums(us)(xs), e_res),
+                                ⟨Refl(), ⟨LabelKind::exit_way(w), ⟨gk_left, ⟨place_nums(us)(xs), Refl()⟩⟩⟩⟩,
+                        ⟩
+                    },
+                    block_join(base, flags, lv) => {
+                        rw(eq_end);
+                        have tr :=
+                            transfer_regs_runs(d, G, CS, spec.reg_bound, spec.locals, base, flags, 0, place_nums(us)(xs), e_res);
+                        ⟨
+                            Outcome::left(lv, transfer_env(d.unit, base, flags, 0, place_nums(us)(xs), e_res)),
+                            ⟨
+                                Inl(⟨transfer_env(d.unit, base, flags, 0, place_nums(us)(xs), e_res), ⟨tr, Refl()⟩⟩),
+                                ⟨LabelKind::block_join(base, flags, lv), ⟨gk_left, Refl()⟩⟩,
+                            ⟩,
+                        ⟩
+                    },
+                    loop_back(base, flags, lv) => {
+                        rw(eq_end);
+                        have tr :=
+                            transfer_regs_runs(d, G, CS, spec.reg_bound, spec.locals, base, flags, 0, place_nums(us)(xs), e_res);
+                        ⟨
+                            Outcome::left(lv, transfer_env(d.unit, base, flags, 0, place_nums(us)(xs), e_res)),
+                            ⟨
+                                Inl(⟨transfer_env(d.unit, base, flags, 0, place_nums(us)(xs), e_res), ⟨tr, Refl()⟩⟩),
+                                ⟨LabelKind::loop_back(base, flags, lv), ⟨gk_left, Refl()⟩⟩,
+                            ⟩,
+                        ⟩
+                    },
+                }
+            },
+            set(outs, ts, o, xs, _) with (rest) => λ ls llen e_nat e_res left_out e_end h => {
+                let (_, ⟨e_res1, ⟨step_op, hr⟩⟩) := h;
+                let ⟨out, ⟨r_rest, m_rest⟩⟩ := rest(ls, llen, _, e_res1, left_out, e_end, hr);
+                ⟨out, ⟨Inl(⟨e_res1, ⟨⟨e_res1, ⟨step_op, Refl()⟩⟩, r_rest⟩⟩), m_rest⟩⟩
+            },
+            branch(outs, ts, cond, _, _) with (yes, no) => λ ls llen e_nat e_res left_out e_end h =>
+                match Native::look(e_nat, cond) generalizing (h) {
+                    true => {
+                        let ⟨out, ⟨ry, my⟩⟩ := yes(ls, llen, e_nat, e_res, left_out, e_end, h);
+                        ⟨out, ⟨Inl(ry), my⟩⟩
+                    },
+                    false => {
+                        let ⟨out, ⟨rn, mn⟩⟩ := no(ls, llen, e_nat, e_res, left_out, e_end, h);
+                        ⟨out, ⟨Inr(rn), mn⟩⟩
+                    },
+                },
+            block(outs, ts, us, first_c, then_c) with (first, then) => λ ls llen e_nat e_res left_out e_end h => {
+                let ⟨x, ⟨e_mid, ⟨hf, ha⟩⟩⟩ := h;
+                let head_lbl := LabelKind::block_join(ts.size, spec.linear_join(ts.size), 0);
+                let inner_ls := [head_lbl, ..shift_labels(ls)];
+                have ilen: inner_ls.len() = ([us, ..outs]).len() :=
+                    cong_fn(λ n => Succ(n), shift_labels_len(ls).trans(llen));
+                let ⟨out1, ⟨r1, m1⟩⟩ := first(inner_ls, ilen, e_nat, e_res, x, e_mid, hf);
+                match x generalizing (ha, m1) {
+                    Inl(v) => {
+                        let ⟨k0, ⟨gk0, mk0⟩⟩ := m1;
+                        have eq_k0: head_lbl = k0 := Option::some_inj(gk0);
+                        rw(-eq_k0) in mk0;
+                        rw(mk0) in r1;
+                        have block_next: Runs(d, G, CS, spec.reg_bound, spec.locals, Code::block(outline_code(spec, [us, ..outs], ts, first_c)(inner_ls)))(e_res, Outcome::next(e_mid)) :=
+                            Inr(Inl(⟨e_mid, ⟨r1, Refl()⟩⟩));
+                        let ⟨out2, ⟨r2, m2⟩⟩ := then(ls, llen, Native::push_vals(us)(ts, e_nat, v), e_mid, left_out, e_end, ha);
+                        ⟨out2, ⟨Inl(⟨e_mid, ⟨block_next, r2⟩⟩), m2⟩⟩
+                    },
+                    Inr(y) => {
+                        let ⟨eq_y, eq_em⟩ := ha;
+                        rw(eq_y, eq_em) in m1;
+                        let ⟨out2, ⟨rb, m2⟩⟩ := lift_shifted_block(
+                            d, G, CS, spec.reg_bound, spec.locals,
+                            outline_code(spec, [us, ..outs], ts, first_c)(inner_ls),
+                            e_res, e_end, outs, ls, left_out, out1, head_lbl, llen, r1,
+                            match_left_inr_cast(us, outs, head_lbl, shift_labels(ls), left_out, out1, e_end, m1),
+                        );
+                        let ⟨k, ⟨gk, m_lbl⟩⟩ := m2;
+                        match k generalizing (gk, m_lbl) {
+                            exit_way(w) => {
+                                let ⟨ret_regs, eq_o2⟩ := m_lbl;
+                                rw(eq_o2) in rb;
+                                ⟨
+                                    Outcome::exited(w, ret_regs, e_end),
+                                    ⟨
+                                        Inr(Inr(⟨w, ⟨ret_regs, ⟨e_end, ⟨rb, Refl()⟩⟩⟩⟩)),
+                                        ⟨LabelKind::exit_way(w), ⟨gk, ⟨ret_regs, Refl()⟩⟩⟩,
+                                    ⟩,
+                                ⟩
+                            },
+                            block_join(b, fl, lv) => {
+                                rw(m_lbl) in rb;
+                                ⟨
+                                    Outcome::left(lv, e_end),
+                                    ⟨
+                                        Inr(Inl(⟨lv, ⟨e_end, ⟨rb, Refl()⟩⟩⟩)),
+                                        ⟨LabelKind::block_join(b, fl, lv), ⟨gk, Refl()⟩⟩,
+                                    ⟩,
+                                ⟩
+                            },
+                            loop_back(b, fl, lv) => {
+                                rw(m_lbl) in rb;
+                                ⟨
+                                    Outcome::left(lv, e_end),
+                                    ⟨
+                                        Inr(Inl(⟨lv, ⟨e_end, ⟨rb, Refl()⟩⟩⟩)),
+                                        ⟨LabelKind::loop_back(b, fl, lv), ⟨gk, Refl()⟩⟩,
+                                    ⟩,
+                                ⟩
+                            },
+                        }
+                    },
+                }
+            },
+            repeat(outs, ts, us, start, body_c) with (body) => λ ls llen e_nat e_res left_out e_end h => {
+                let base := ts.size;
+                let flags := spec.linear_join(base);
+                let e_init := transfer_env(d.unit, base, flags, 0, place_nums(us)(start), e_res);
+                let head_lbl := LabelKind::loop_back(base, flags, 0);
+                let inner_ls := [head_lbl, ..shift_labels(ls)];
+                have ilen: inner_ls.len() = ([us, ..outs]).len() :=
+                    cong_fn(λ n => Succ(n), shift_labels_len(ls).trans(llen));
+                have init_runs :=
+                    transfer_regs_runs(d, G, CS, spec.reg_bound, spec.locals, base, flags, 0, place_nums(us)(start), e_res);
+                let ⟨out, ⟨loop_runs, m_out⟩⟩ := rounds_simulates(
+                    d, G, CS, spec.reg_bound, spec.locals, outs, us, ls, head_lbl,
+                    outline_code(spec, [us, ..outs], Native::Table::push_all(us)(ts), body_c)(inner_ls),
+                    λ s e_cur x e_next => GoesWithPcm(d, D, G, CS, spec, [us, ..outs], Native::Table::push_all(us)(ts), body_c)(inner_ls, Native::push_vals(us)(ts, e_nat, s), e_cur, x, e_next),
+                    llen,
+                    Triv,
+                    λ s e_cur x e_next hb => body(inner_ls, ilen, Native::push_vals(us)(ts, e_nat, s), e_cur, x, e_next, hb),
+                    Native::read(us, e_nat)(start),
+                    e_init,
+                    left_out,
+                    e_end,
+                    h,
+                );
+                ⟨out, ⟨Inl(⟨e_init, ⟨init_runs, loop_runs⟩⟩), m_out⟩⟩
+            },
+            call(outs, ts, f, xs, rs) => λ ls llen e_nat e_res left_out e_end h =>
+                match f generalizing (xs, rs, h) {
+                    mk(name, params, ways) =>
+                        call_simulates(d, D, G, CS, spec, outs, ts, name, params, ways, xs, rs, ls, e_nat, e_res, left_out, e_end, llen, h),
+                },
+        }
+    }
+
+    // ## 5. End-to-end `Native::Goes` resource soundness theorems
+
+    // Any `Native::Code` routine passing `check_native_routine` exits every `RoutineGoesWithPcm`
+    // run with BOTH concrete `Native::Goes` AND `CleanExit` (valid total PCM state, zero leaks,
+    // zero escaping pins) at the exact concrete exit way `left_index(outs)(left_out)`!
+    theorem native_goes_resource_sound<A: Setoid>(
+        { op as ⋄: A → A → A }, { valid: A → Sort }, d: Pcm<A>(op, valid), D: Native::Does, G: ℕ → Signature,
+        CS: CallSpec<A>(op, valid, d), spec: ResourceSpec, outs: Native::Ways, params: List<Native::Ty>,
+        c: Native::Code(outs, Native::Table::of_list(params)),
+        passed: check_native_routine(G, spec, outs, params, c) = RoutineResult::passed,
+        e_nat: Native::Env(Native::Table::of_list(params)), e0: Env<A>,
+        init_plain_unit: ∀ i < spec.reg_bound,
+        slot_at(start_slots(outline_routine(spec, outs, params, c)), i) = Slot::plain → e0.regs(i) ≈ d.unit,
+        init_valid: valid(whole(op, d.unit, spec.reg_bound, spec.locals, e0)),
+        left_out: Native::Left(outs), e_end: Env<A>,
+        run: RoutineGoesWithPcm(d, D, G, CS, spec, outs, params, c, e_nat, e0, left_out, e_end),
+    ): Native::Goes(D, outs, Native::Table::of_list(params), c)(e_nat, left_out)
+        ∧ ∃ ret_regs: List<ℕ>,
+        CleanExit(op, valid, d, spec.reg_bound, spec.locals, spec.sig, left_index(outs)(left_out), ret_regs, e_end)
+    {
+        have goes_nat := erasure_to_goes(
+            d, D, G, CS, spec, outs, Native::Table::of_list(params), c,
+            exit_labels_from(outs.len(), 0), e_nat, e0, left_out, e_end, run,
+        );
+        let ⟨out, ⟨sim_runs, sim_match⟩⟩ := outline_simulates(
+            d, D, G, CS, spec, outs, Native::Table::of_list(params), c,
+            exit_labels_from(outs.len(), 0), exit_labels_from_len(outs.len(), 0),
+            e_nat, e0, left_out, e_end, run,
+        );
+        have sound_res := check_native_sound(
+            d, G, CS, spec, outs, params, c, passed, e0, init_plain_unit, init_valid, out, sim_runs,
+        );
+        let ⟨way, ⟨ret_regs, ⟨e_end2, ⟨eq_out, ce⟩⟩⟩⟩ := sound_res;
+        let ⟨k, ⟨gk, m_lbl⟩⟩ := sim_match;
+        have g_exit: exit_labels_from(outs.len(), 0).get(left_index(outs)(left_out)) = Some(LabelKind::exit_way(left_index(outs)(left_out))) :=
+            exit_labels_from_get(outs.len(), 0, left_index(outs)(left_out), left_index_lt(outs, left_out));
+        have eq_k: LabelKind::exit_way(left_index(outs)(left_out)) = k := Option::some_inj(g_exit.symm.trans(gk));
+        rw(-eq_k) in m_lbl;
+        let ⟨rs_sim, eq_out_sim⟩ := m_lbl;
+        have eq_both: Outcome::exited(left_index(outs)(left_out), rs_sim, e_end) = Outcome::exited(way, ret_regs, e_end2) :=
+            eq_out_sim.symm.trans(eq_out);
+        have eq_way: left_index(outs)(left_out) = way :=
+            cong_fn(
+                λ o => match o {
+                    exited(w, _, _) => w,
+                    _ => way,
+                },
+                eq_both,
+            );
+        have eq_ee: e_end = e_end2 :=
+            cong_fn(
+                λ o => match o {
+                    exited(_, _, en) => en,
+                    _ => e_end2,
+                },
+                eq_both,
+            );
+        rw(-eq_way, -eq_ee) in ce;
+        ⟨goes_nat, ⟨ret_regs, ce⟩⟩
+    }
+
+    // Whole-program composition corollary: combines `native_goes_resource_sound` with
+    // `Compose::ComposeProof::prog_call_spec` so Heather-to-Heather calls (arbitrary depth /
+    // recursion) are discharged automatically, leaving `LeafCS` ONLY on FFI/syscall leaves!
+    theorem native_goes_program_sound<A: Setoid>(
+        { op as ⋄: A → A → A }, { valid: A → Sort }, d: Pcm<A>(op, valid), D: Native::Does, P: Compose::Prog,
+        hc: Compose::ProgChecked(P), LeafCS: CallSpec<A>(op, valid, d), depth: ℕ, spec: ResourceSpec,
+        outs: Native::Ways, params: List<Native::Ty>, c: Native::Code(outs, Native::Table::of_list(params)),
+        passed: check_native_routine(P.sigs, spec, outs, params, c) = RoutineResult::passed,
+        e_nat: Native::Env(Native::Table::of_list(params)), e0: Env<A>,
+        init_plain_unit: ∀ i < spec.reg_bound,
+        slot_at(start_slots(outline_routine(spec, outs, params, c)), i) = Slot::plain → e0.regs(i) ≈ d.unit,
+        init_valid: valid(whole(op, d.unit, spec.reg_bound, spec.locals, e0)),
+        left_out: Native::Left(outs), e_end: Env<A>,
+        run: RoutineGoesWithPcm(
+            d, D, P.sigs, Compose::ComposeProof::prog_call_spec(d, P, hc, LeafCS, depth),
+            spec, outs, params, c, e_nat, e0, left_out, e_end,
+        ),
+    ): Native::Goes(D, outs, Native::Table::of_list(params), c)(e_nat, left_out)
+        ∧ ∃ ret_regs: List<ℕ>,
+        CleanExit(op, valid, d, spec.reg_bound, spec.locals, spec.sig, left_index(outs)(left_out), ret_regs, e_end)
+    {
+        native_goes_resource_sound(
+            d, D, P.sigs, Compose::ComposeProof::prog_call_spec(d, P, hc, LeafCS, depth),
+            spec, outs, params, c, passed, e_nat, e0, init_plain_unit, init_valid, left_out, e_end, run,
+        )
+    }
+
+    // ## 6. Concrete verified `Native::Code` instantiations (Tier 0: `Tickets::pcm`)
+
+    // End-to-end `Native::Goes` soundness for `code_two_files_ok` (two live files, `?` error
+    // cleanup on `f2`, non-LIFO close `f1` then `f2`): concrete `Native::Goes` AND `CleanExit`
+    // at exact exit way `left_index(outs_two_files)(left_out)` (0 = Ok, 1 = Err)!
+    theorem native_two_files_goes_sound(
+        D: Native::Does, CS: CallSpec<Tickets>(Tickets::join, Tickets::Valid, Tickets::pcm),
+        e_nat: Native::Env(Native::Table::of_list(params_two_files)), e0: Env<Tickets>,
+        init_unit: ∀ i < spec_two_files.reg_bound,
+        slot_at(start_slots(outline_routine(spec_two_files, outs_two_files, params_two_files, code_two_files_ok)), i) = Slot::plain
+            → e0.regs(i) ≈ Tickets::empty(),
+        init_valid: Tickets::Valid(whole(Tickets::join, Tickets::empty(), spec_two_files.reg_bound, spec_two_files.locals, e0)),
+        left_out: Native::Left(outs_two_files), e_end: Env<Tickets>,
+        run: RoutineGoesWithPcm(Tickets::pcm, D, G_native, CS, spec_two_files, outs_two_files, params_two_files, code_two_files_ok, e_nat, e0, left_out, e_end),
+    ): Native::Goes(D, outs_two_files, Native::Table::of_list(params_two_files), code_two_files_ok)(e_nat, left_out)
+        ∧ ∃ ret_regs: List<ℕ>,
+        CleanExit(Tickets::join, Tickets::Valid, Tickets::pcm, spec_two_files.reg_bound, spec_two_files.locals, spec_two_files.sig, left_index(outs_two_files)(left_out), ret_regs, e_end)
+    {
+        native_goes_resource_sound(
+            Tickets::pcm, D, G_native, CS, spec_two_files, outs_two_files, params_two_files, code_two_files_ok,
+            native_two_files_passes, e_nat, e0, init_unit, init_valid, left_out, e_end, run,
+        )
+    }
+
+    // End-to-end `Native::Goes` soundness for `code_loop_tx_ok` (`Native::Code::repeat` carrying
+    // linear `tx` hand-over-hand across arbitrary loop rounds until `finish_tx` exits way 0)!
+    theorem native_loop_tx_goes_sound(
+        D: Native::Does, CS: CallSpec<Tickets>(Tickets::join, Tickets::Valid, Tickets::pcm),
+        e_nat: Native::Env(Native::Table::of_list(params_loop_tx)), e0: Env<Tickets>,
+        init_unit: ∀ i < spec_loop_tx.reg_bound,
+        slot_at(start_slots(outline_routine(spec_loop_tx, outs_loop_tx, params_loop_tx, code_loop_tx_ok)), i) = Slot::plain
+            → e0.regs(i) ≈ Tickets::empty(),
+        init_valid: Tickets::Valid(whole(Tickets::join, Tickets::empty(), spec_loop_tx.reg_bound, spec_loop_tx.locals, e0)),
+        left_out: Native::Left(outs_loop_tx), e_end: Env<Tickets>,
+        run: RoutineGoesWithPcm(Tickets::pcm, D, G_native, CS, spec_loop_tx, outs_loop_tx, params_loop_tx, code_loop_tx_ok, e_nat, e0, left_out, e_end),
+    ): Native::Goes(D, outs_loop_tx, Native::Table::of_list(params_loop_tx), code_loop_tx_ok)(e_nat, left_out)
+        ∧ ∃ ret_regs: List<ℕ>,
+        CleanExit(Tickets::join, Tickets::Valid, Tickets::pcm, spec_loop_tx.reg_bound, spec_loop_tx.locals, spec_loop_tx.sig, left_index(outs_loop_tx)(left_out), ret_regs, e_end)
+    {
+        native_goes_resource_sound(
+            Tickets::pcm, D, G_native, CS, spec_loop_tx, outs_loop_tx, params_loop_tx, code_loop_tx_ok,
+            native_loop_tx_passes, e_nat, e0, init_unit, init_valid, left_out, e_end, run,
+        )
+    }
+}
