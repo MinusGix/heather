@@ -202,5 +202,29 @@
     "date": "2026-12-31T18:15:30Z",
     "failed": 1,
     "summary": "Clean master, scripts/test -p heather-k1-cli --test library the_rest_of_std_in_the_small_kernel. One failed, seven filtered out. The same nine std::world::multi_disk declarations as at 9ced6fcdb429 exceed the small-kernel limit among 16,842 declarations."
+  },
+  {
+    "commit": "cf116a2bfba1849ebef2184e209c982a5f137d29",
+    "date": "2026-12-31T20:55:02Z",
+    "failed": 1,
+    "summary": "Clean master, git diff --check a40cdbc7b cf116a2bf. One whitespace check failed on the blank line at the end of docs/language/handles-and-tokens-design.md line 328."
+  },
+  {
+    "commit": "cf116a2bfba1849ebef2184e209c982a5f137d29",
+    "date": "2026-12-31T20:56:14Z",
+    "failed": 1,
+    "summary": "Clean master, scripts/test --lints. One suite failed with the same four denied warnings at crates/k1-arena/src/calls.rs line 70 and crates/k1-cli/src/inspect/elf.rs lines 512, 525 and 551."
+  },
+  {
+    "commit": "cf116a2bfba1849ebef2184e209c982a5f137d29",
+    "date": "2026-12-31T21:06:51Z",
+    "failed": 1,
+    "summary": "Clean master, scripts/test -p heather-k1-cli --test library the_rest_of_std_in_the_small_kernel. One failed, seven filtered out. Thirteen of 16,870 declarations exceed the budget beyond the recorded list. Nine are in std::world::multi_disk, three in open_fd and one in open_fd_list."
+  },
+  {
+    "commit": "cf116a2bfba1849ebef2184e209c982a5f137d29",
+    "date": "2026-12-31T21:12:10Z",
+    "failed": 1,
+    "summary": "Clean master, check --root lib lib/native/resource/native_bridge_sound.hthr --wire-out and replay --json. One supplemental reference replay failed. Two of 6,539 declarations reached 100,000,000 steps and six depended on them. The arena kernel accepted all entries in the byte-identical branch bundle."
   }
 ]
