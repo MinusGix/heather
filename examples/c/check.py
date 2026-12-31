@@ -986,6 +986,9 @@ def compare_imports(tmp, opt):
 
 
 def contracts(tmp, opt):
+    from scalar_checks import source_checks
+
+    source_checks(tmp / "scalar")
     for name in (*NAMES, *ALIASES, "copy_bytes"):
         prove(tmp, source(name), name, ALIASES.get(name, name))
     prove(tmp, HERE / "copy_find.c", "copy_find", "copy_find")

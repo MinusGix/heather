@@ -6,11 +6,74 @@ from copy import deepcopy
 import json
 from pathlib import Path
 import subprocess
+import sys
 
 from field_checks import refuses
-from k1 import ROOT, check, require, verify_replay
+from k1 import HERE, ROOT, check, require, verify_replay
 from scalar_link import load, site
 from scalar_proof import proposal
+
+
+def source_checks(out):
+    """Exercise import, inclusion, checked refutation and inconclusive results separately."""
+    out.mkdir()
+    edge = HERE / "scalar" / "edge.c"
+    maximum = out / "maximum.c"
+    maximum.write_text(edge.read_text().replace("x < y ? x : y", "x > y ? x : y"))
+    limit = "2147483647"
+
+    def run(script, *args, failure=None):
+        r = subprocess.run([sys.executable, HERE / script, *args], capture_output=True, text=True)
+        require(r.returncode == (1 if failure else 0) and (not failure or failure in r.stderr), (r.stdout, r.stderr))
+
+    def read(tag, path, fn, *flags, failure=None):
+        folder = out / tag
+        run("read.py", path, fn, *flags, "--load", folder, failure=failure)
+        r = json.loads((folder / "receipt.json").read_bytes())
+        kind = "contract checked" if "--prove-as" in flags else "import checked"
+        require(r["mode"] == "scalar" and r["status"] == ("unchecked" if failure else kind), r)
+        require(r["overflow"] == ("wrap" if "--wrap" in flags else "strict"), r)
+        if not failure:
+            verify_replay(folder, "loaded", dict(r["checked"], certificate_sha256=r["graph_sha256"],
+                                                  wire_sha256=r["wire_sha256"]))
+        return folder
+
+    ordinary = read("ordinary", edge, "has_successor", "--scalar")
+    wrapped = read("wrapped", edge, "has_successor", "--prove-as", "defined", "--wrap")
+    read("partial", edge, "has_successor", "--prove-as", "defined", failure="Could not prove defined")
+    lesser = read("lesser", edge, "lesser")  # Automatic reader selection
+    larger = read("larger", maximum, "lesser", "--scalar")
+
+    def compare(tag, left, right, *flags, refuted=None, unchecked=False):
+        folder = out / tag
+        error = "Replacement refuted" if refuted else "Could not establish" if unchecked else None
+        run("compare.py", left, right, "--rule", "scalar", "--out", folder, *flags, failure=error)
+        r = json.loads((folder / "receipt.json").read_bytes())
+        if refuted:
+            require(r["status"] == "refuted" and r["reason"] == refuted, r)
+            verify_replay(folder, "counterexample", r["counterexample"])
+            if refuted == "undefined":
+                require(r["arguments"] == [int(limit), 0], r)
+        elif unchecked:
+            require(r["status"] == "unchecked" and "checked" not in r and "counterexample" not in r, r)
+        else:
+            require(r["status"] == "checked" and ("contract" in r) == ("--prove-as" in flags), r)
+            verify_replay(folder, "comparison", r["checked"])
+
+    compare("forward", ordinary, wrapped)
+    compare("reverse", wrapped, ordinary, refuted="undefined")
+    compare("different", lesser, larger, refuted="different result")
+    compare("total", wrapped, wrapped, "--prove-as", "defined")
+    compare("too_strong", ordinary, wrapped, "--prove-as", "defined", unchecked=True)
+    compare("bad_example", ordinary, wrapped, "--defined-at", limit, "0", unchecked=True)
+    stale = out / "stale"
+    stale.mkdir()
+    for file in ("expanded.i", "loaded.hthr", "loaded.k1", "receipt.json"):
+        (stale / file).write_bytes((lesser / file).read_bytes() + (b"\n" if file == "expanded.i" else b""))
+    run("compare.py", stale, larger, "--rule", "scalar", "--out", out / "refused",
+        failure="differs from the recorded input")
+    require(not (out / "refused").exists(), stale)
+    print("Checked scalar inclusions and refutations, refused a stale snapshot and unsupported claims", flush=True)
 
 
 def cases(out, units):
