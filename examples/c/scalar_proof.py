@@ -25,6 +25,10 @@ def domain(f):
     theorem total: Total(input, definition) { Total::mk(parsed, defined) }"""
 
 
+def theorem(unit, i):
+    return f"Unit{unit['entry']}::Entry{i}::accepted"
+
+
 def function(unit, f, i):
     data = Path(unit["expansion"]).read_bytes()
     require(sha256(data) == unit["input_sha256"], "changed scalar input")
@@ -39,7 +43,7 @@ def function(unit, f, i):
     decoder = ("Code::encoded(features, code, Refl())" if plan["cmov"] else
                "Code::right_with([], code, Code::decoded(code, Refl(), λ _ _ => Refl(), λ _ _ => Refl()))")
     extra = "()" if abi == "sysv" else "⟨Refl(), Refl()⟩"
-    f["theorem"] = f"Unit{unit['entry']}::Entry{i}::accepted"
+    f["theorem"] = theorem(unit, i)
     return f"""namespace Entry{i} {{
 {source}
 

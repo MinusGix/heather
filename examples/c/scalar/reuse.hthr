@@ -1,0 +1,45 @@
+// The old proof of the decoded code can travel with those bytes.
+// A source edit can lose defined inputs even when the bytes agree.
+// Retain the old call contract and the counterexample together.
+export import self::pair;
+export import self::counter;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Object::Scalar {
+    theorem reuse(
+        { t: Target }, { s, u: Input }, { d, e: Source::Scalar::Definition }, { file, revised: List<Byte> },
+        { fs, gs: List<Feature> }, { c, k: Code }, { q: Site },
+        old: Certificate(t, file, s, d, fs, c),
+        linked: Linked(t, revised, u, e, gs, k, q),
+        symbol: d.id = e.id,
+        bytes: c.bytes() = k.bytes(),
+    ): Linked(t, revised, s, d, fs, c, q) {
+        have position: Leaf(t, revised, d.id, c.bytes()) := { rw(symbol, bytes); linked.callee.position };
+        have h := Certificate::mk(old.parsed, position, old.decoded, old.run);
+        Linked::mk(h, linked.decoded, linked.branch, linked.site, linked.body.trans(bytes.symm))
+    }
+
+    struct Distinction(s, u: Input, a, b: Invocation, x, y: u32) {
+        source: Counterexample(s, u, x, y),
+        code: a.site.bytes = b.site.bytes,
+        machine: Replacement(s, a, b),
+    }
+
+    theorem distinction(
+        { t: Target }, { s, u: Input }, { d, e: Source::Scalar::Definition }, { file, revised: List<Byte> },
+        { fs, gs: List<Feature> }, { c, k: Code }, { q, r: Site }, { x, y: u32 },
+        a: Linked(t, file, s, d, fs, c, q),
+        b: Linked(t, revised, u, e, gs, k, r),
+        p: Placed(q), v: Placed(r),
+        symbol: d.id = e.id,
+        bytes: c.bytes() = k.bytes(),
+        lost: Counterexample(s, u, x, y),
+    ): Distinction(s, u, Invocation::mk(t, fs, q, Transfer::call), Invocation::mk(t, fs, r, Transfer::call), x, y) {
+        have h := reuse(a.callee, b, symbol, bytes);
+        have good: Example(s) := Example::mk(x, y, lost.expected, lost.before);
+        Distinction::mk(lost, a.body.trans(bytes).trans(b.body.symm),
+            replace(Invocation::mk(t, fs, q, Transfer::call), Invocation::mk(t, fs, r, Transfer::call),
+                Refl(), good, reaches(a, p), reaches(h, v)))
+    }
+}

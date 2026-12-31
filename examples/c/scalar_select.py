@@ -152,6 +152,7 @@ def checked(out, record):
     """Validate the receipt against the original local files before consuming it."""
     from k1 import verify_replay
     from object_tables import coff, elf
+    from scalar_proof import theorem
 
     entries = verify_replay(out, "proof", record["proof"])
     check_builds(record)
@@ -166,7 +167,7 @@ def checked(out, record):
                 "changed scalar ABI or overflow policy")
         start = (elf if abi == "sysv" else coff)(obj)[2]
         for i, f in enumerate(u["functions"]):
-            require(f["theorem"] == f"Unit{u['entry']}::Entry{i}::accepted", "different scalar theorem")
+            require(f["theorem"] == theorem(u, i), "different scalar theorem")
             for key, (a, b) in f["spans"].items():
                 require(0 <= a < b <= len(data) and sha256(data[a:b]) == f["sha256"][key],
                         "different scalar source interval")
