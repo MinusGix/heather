@@ -73,6 +73,7 @@ pub struct Segment {
     pub(super) source: String,
     path: PathBuf,
     registry_hash: Hash,
+    delta_location: Option<store::BodyRef>,
     /// Only declarations and directives published by this unit.
     pub registry_delta: RegistryDelta,
     pub registry_reads: RegistryReads,
@@ -169,19 +170,18 @@ impl Segment {
         })
     }
     pub fn path(&self) -> &Path { &self.path }
-    /// Path to the optional registry delta sidecar alongside this segment.
-    pub fn registry_path(&self) -> PathBuf { delta_path(&self.path, self.registry_hash) }
-    /// Persist a registry delta sidecar atomically beside this segment.
-    pub fn write_registry(&self, delta: &RegistryDelta) -> Result<()> {
-        let (hash, bytes) = encode_delta(delta)?;
-        if self.registry_hash != [0; 32] && hash != self.registry_hash {
-            return Err(invalid("immutable registry"))
-        }
-        write_delta(&self.registry_path(), &bytes)
-    }
-    /// Require a matching delta when the segment header references one.
+    /// Read and verify the inlined registry delta stored in K1DB row 0 of this segment.
     pub fn load_registry(&self) -> Result<RegistryDelta> {
-        load_delta(&self.registry_path(), self.registry_hash)
+        let Some(loc) = &self.delta_location else {
+            return if self.registry_hash == [0; 32] {
+                Ok(RegistryDelta::default())
+            } else {
+                Err(invalid("missing registry"))
+            };
+        };
+        let bytes = loc.read(&mut *self.file.lock().unwrap_or_else(|e| e.into_inner()))?;
+        if digest(&bytes) != self.registry_hash { return Err(invalid("stale registry")) }
+        RegistryDelta::decode(&bytes)
     }
     pub fn imports(&self) -> &[String] { &self.imports }
     pub fn interface(&self) -> Hash { self.interface }
@@ -819,9 +819,9 @@ fn encode_from_arena(
     Ok(parts)
 }
 
-fn join_with_refs(header: &[u8], parts: &[EncodedPart], rows: &[Row]) -> Result<(Vec<u8>, Vec<Option<store::BodyRef>>)> {
+fn join_with_refs(header: &[u8], delta_bytes: &[u8], parts: &[EncodedPart], rows: &[Row]) -> Result<(Vec<u8>, Vec<Option<store::BodyRef>>)> {
     let mut entries = Vec::with_capacity(parts.len() + 1);
-    entries.push(store::Decl { kind: MODULE, flags: 0, interface: header, body: &[] });
+    entries.push(store::Decl { kind: MODULE, flags: 0, interface: header, body: delta_bytes });
     entries.extend(parts.iter().zip(helper_flags(rows)).map(|(part, flags)| store::Decl {
         kind: part.kind,
         flags: flags | if part.may_be_class_alias { CLASS_ALIAS_FLAG } else { 0 },
@@ -847,13 +847,16 @@ pub(super) fn publish(path: &Path, bytes: &[u8]) -> Result<File> {
     result
 }
 
-fn module_header<'a>(db: &store::Segment<'a>) -> Result<(Hash, &'a [u8])> {
+#[allow(clippy::type_complexity)]
+fn module_header<'a>(db: &store::Segment<'a>) -> Result<(Hash, &'a [u8], &'a [u8], Option<store::BodyRef>)> {
     let header = db.get(0).ok_or_else(|| invalid("module header"))?;
     let mut data = header.interface().map_err(invalid)?;
-    if header.kind != MODULE || header.flags != 0 || !header.body().map_err(invalid)?.is_empty() {
+    if header.kind != MODULE || header.flags != 0 {
         return Err(invalid("module header"))
     }
-    Ok((hash(&mut data)?, data))
+    let body = header.body().map_err(invalid)?;
+    let body_ref = header.body_ref().map_err(invalid)?;
+    Ok((hash(&mut data)?, data, body, body_ref))
 }
 
 fn read_segment(file: &mut File) -> Result<Vec<u8>> {
@@ -873,40 +876,18 @@ fn encode_delta(delta: &RegistryDelta) -> Result<(Hash, Vec<u8>)> {
     Ok((digest(&bytes), bytes))
 }
 
-// The unsuffixed path is reserved for optional standalone deltas. Never
-// unlink a digest path: a previous segment may still be open in a reader.
-fn delta_path(path: &Path, expected: Hash) -> PathBuf {
-    if expected == [0; 32] { return path.with_extension("k1r") }
-    let hex: String = expected.iter().map(|b| format!("{b:02x}")).collect();
-    path.with_extension(format!("{hex}.k1r"))
+fn decode_inline_delta(body: &[u8], expected: Hash) -> Result<RegistryDelta> {
+    if expected == [0; 32] {
+        if !body.is_empty() { return Err(invalid("stale registry")) }
+        return Ok(RegistryDelta::default())
+    }
+    if digest(body) != expected { return Err(invalid("stale registry")) }
+    RegistryDelta::decode(body)
 }
 
 /// Where the last result goes when the imports have changed. So an edit that is
 /// undone costs nothing, and neither does going back and forth between two branches.
 fn older(path: &Path) -> PathBuf { path.with_extension("old.k1s") }
-
-fn write_delta(path: &Path, bytes: &[u8]) -> Result<()> {
-    if !bytes.is_empty() { return publish(path, bytes).map(drop) }
-    match fs::remove_file(path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-        result => result,
-    }
-}
-
-fn load_delta(path: &Path, expected: Hash) -> Result<RegistryDelta> {
-    // Cache directories are trusted. Reject links (including dangling ones)
-    // before opening, and never read devices or pipes as registry data.
-    match fs::symlink_metadata(path) {
-        Ok(meta) if !meta.is_file() => return Err(invalid("non-regular registry")),
-        Ok(_) => {}
-        Err(e) if e.kind() == io::ErrorKind::NotFound && expected == [0; 32] =>
-            return Ok(RegistryDelta::default()),
-        Err(e) => return Err(e),
-    }
-    let bytes = read_segment(&mut File::open(path)?)?;
-    if expected != [0; 32] && digest(&bytes) != expected { return Err(invalid("stale registry")) }
-    RegistryDelta::decode(&bytes)
-}
 
 pub(super) fn number(data: &mut &[u8]) -> Result<u32> {
     Ok(u32::from_le_bytes(take(data, 4)?.try_into().unwrap()))
@@ -977,15 +958,6 @@ fn read_reads<'a>(
         return Err(invalid("registry dependency changed"))
     }
     Ok((reads, local_hyps, reads_stamp, (age_pairs, brings_dst)))
-}
-
-fn load_delta_checked(path: &Path, expected: Hash) -> Result<RegistryDelta> {
-    if expected == [0; 32] {
-        write_delta(&delta_path(path, expected), &[])?;
-        Ok(RegistryDelta::default())
-    } else {
-        load_delta(&delta_path(path, expected), expected)
-    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1450,7 +1422,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
     let open = |mut file: File, path: &Path, key: Hash, has_test_reads: bool| -> Result<_> {
         let bytes = read_segment(&mut file)?;
         let db = store::Segment::open(&bytes).map_err(invalid)?;
-        let (actual, mut data) = module_header(&db)?;
+        let (actual, mut data, delta_body, delta_location) = module_header(&db)?;
         if actual != key { return Err(invalid("module header")) }
         let registry_hash = hash(&mut data)?;
         let record = seen::Record::read(&mut data)?;
@@ -1462,7 +1434,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
         } else {
             (None, None)
         };
-        let delta = load_delta_checked(path, registry_hash)?;
+        let delta = decode_inline_delta(delta_body, registry_hash)?;
         let learned = read_learned(&mut data)?;
         let warnings = read_warnings(&mut data)?;
         if heather_elab_v2_arena::strict() && !warnings.is_empty() { return Err(invalid("checked for `scripts/respell`")) }
@@ -1532,7 +1504,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
             let signature = start..signatures.len();
             bodies.push(Body { location, signature, ty: ty_cell, decoded: OnceLock::new(), bytes: OnceLock::new(), constants: Default::default(), written: OnceLock::new(), verified: OnceLock::new(), support_verified: OnceLock::new() });
         }
-        // Check the sidecar against the actual target, even on a warm hit.
+        // Check the inlined registry delta against the actual target, even on a warm hit.
         // The module key also pins the complete source and import interfaces.
         verify_derives(&rows, &delta, &numbered)?;
         let phase = import_phase;
@@ -1545,7 +1517,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
             &imports, &targets, record.asked_strs(),
             eligible, &selection_names,
         )?;
-        Ok(Segment { name: name.into(), private: unit.private.clone(), hydrated: 0, restarts: 0, source: unit.source.into(), path: path.to_path_buf(), registry_hash, file: Mutex::new(file), dependencies: dependencies.clone().into(),
+        Ok(Segment { name: name.into(), private: unit.private.clone(), hydrated: 0, restarts: 0, source: unit.source.into(), path: path.to_path_buf(), registry_hash, delta_location, file: Mutex::new(file), dependencies: dependencies.clone().into(),
             imports: unit.imports.clone(), hidden: Symbols::new(), scope: None, public: OnceLock::new(), rests: OnceLock::new(), numbers: OnceLock::new(), slots: numbered, slot_index: OnceLock::new(), visible: all, rows, blocks, learned, warnings, interface: exported.finish(), signatures,
             bodies, meta, registry_delta: delta, registry_reads, registry_view: Arc::new(RegistryView::default()), own, skip })
     };
@@ -1613,7 +1585,6 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
         row.payload_hash = target(&row.head, schema.iter().position(|own| own.0 == row.head).map(|i| content_hashes[i]))?;
     }
     let (registry_hash, delta_bytes) = encode_delta(&compiled.delta)?;
-    // Keep `registry_hash` immediately after `key` for `prune_registry_sidecars`.
     header.extend(registry_hash);
     if !seen.note(&mut header, &loaded, &compiled.asked) {
         // Whatever is wrong with the record, the module is correct. It's checked again
@@ -1624,10 +1595,9 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
     let test_age = has_test_reads.then(|| reads_header(&mut header, &imports, &compiled.test_reads, &loaded, None).1);
     header.extend(learned_bytes);
     header.extend(compiled.layout);
-    let (bytes, refs) = join_with_refs(&header, &parts, &schema)?;
-    // Publish the dependency first. Keep our own inode even if another
-    // builder immediately replaces this key with a different slot layout.
-    write_delta(&delta_path(path, registry_hash), &delta_bytes)?;
+    let (bytes, refs) = join_with_refs(&header, &delta_bytes, &parts, &schema)?;
+    let mut refs = refs.into_iter();
+    let delta_location = refs.next().flatten();
     if fs::metadata(path).is_ok_and(|m| m.len() != bytes.len() as u64 || fs::read(path).is_ok_and(|old| old != bytes)) {
         let _ = fs::rename(path, older(path));
     }
@@ -1635,7 +1605,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
     drop(bytes);
 
     // Construct the fresh Segment directly from the already-validated in-memory data,
-    // avoiding re-reading the segment/sidecar from disk and re-decoding every signature.
+    // avoiding re-reading the segment from disk and re-decoding every signature.
     let mut exported = visible;
     exported.update(&reads_stamp);
     let instance_ids: BTreeSet<_> = compiled.delta.instances.iter().map(|r| r.decl_id as usize).collect();
@@ -1646,7 +1616,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
     for (i, (((row_name, tag, facts), content), (part, location))) in schema
         .iter()
         .zip(content_hashes)
-        .zip(parts.into_iter().zip(refs.into_iter().skip(1)))
+        .zip(parts.into_iter().zip(refs))
         .enumerate()
     {
         if let Some(block) = part.block {
@@ -1701,6 +1671,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
         source: unit.source.into(),
         path: path.to_path_buf(),
         registry_hash,
+        delta_location,
         file: Mutex::new(file),
         dependencies: dependencies.into(),
         imports: unit.imports.clone(),
@@ -2084,7 +2055,7 @@ impl Build {
 
 /// Offline only. Call with exclusive access to a trusted cache directory
 /// (no builders, pinned readers or filesystem changes during the sweep).
-/// Validate all segment headers before unlinking any digest sidecar.
+/// Validate all segment headers before unlinking any orphaned `.k1r` sidecars.
 pub fn prune_registry_sidecars(cache: &Path) -> Result<usize> {
     fn hex(s: &str) -> bool {
         s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
@@ -2093,7 +2064,6 @@ pub fn prune_registry_sidecars(cache: &Path) -> Result<usize> {
     for path in dir.ancestors().filter(|p| !p.as_os_str().is_empty()) {
         if !fs::symlink_metadata(path)?.is_dir() { return Err(invalid("expected cache directory")) }
     }
-    let mut live = BTreeSet::new();
     let mut candidates = Vec::new();
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
@@ -2106,17 +2076,15 @@ pub fn prune_registry_sidecars(cache: &Path) -> Result<usize> {
         if let Some(key) = name.strip_suffix(".k1s").map(|s| s.strip_suffix(".old").unwrap_or(s)).filter(|s| hex(s)) {
             let bytes = read_segment(&mut File::open(&path)?)?;
             let db = store::Segment::open(&bytes).map_err(invalid)?;
-            let (actual, data) = module_header(&db)?;
+            let (actual, _, _, _) = module_header(&db)?;
             let actual: String = actual.iter().map(|b| format!("{b:02x}")).collect();
             if actual != key { return Err(invalid("module header")) }
-            live.insert(delta_path(&path.with_file_name(key), hash(&mut &*data)?));
         } else if let Some((key, digest)) = name.strip_suffix(".k1r").and_then(|s| s.split_once('.'))
             && hex(key) && hex(digest)
         {
             candidates.push(path);
         }
     }
-    candidates.retain(|p| !live.contains(p));
     for path in &candidates { fs::remove_file(path)? }
     Ok(candidates.len())
 }
@@ -2124,18 +2092,19 @@ pub fn prune_registry_sidecars(cache: &Path) -> Result<usize> {
 #[test]
 fn offline_registry_gc() {
     let root = std::env::temp_dir().join(format!("k1-gc-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
     fs::create_dir(&root).unwrap();
     let b = build(&root, &[("a", "axiom x: Nat; register native x;")]).unwrap();
-    let live = b.modules["a"].registry_path();
+    let segment = b.modules["a"].path().to_path_buf();
+    assert_eq!(b.modules["a"].load_registry().unwrap(), b.modules["a"].registry_delta);
     drop(b);
-    let segment = live.with_extension("").with_extension("k1s");
     let stale = segment.with_extension(format!("{}.k1r", "0".repeat(64)));
     let standalone = segment.with_extension("k1r");
     let orphan = folder(&root).join("segments").join(format!("{0}.{0}.k1r", "a".repeat(64)));
     for p in [&stale, &standalone, &orphan] { fs::write(p, []).unwrap() }
     #[cfg(unix)] {
         let link = folder(&root).join("segments/link");
-        std::os::unix::fs::symlink(&live, &link).unwrap();
+        std::os::unix::fs::symlink(&segment, &link).unwrap();
         assert!(prune_registry_sidecars(&root).is_err());
         assert!(stale.exists());
         fs::remove_file(link).unwrap();
@@ -2146,7 +2115,7 @@ fn offline_registry_gc() {
     assert!(orphan.exists());
     fs::remove_file(broken).unwrap();
     assert_eq!(prune_registry_sidecars(&root).unwrap(), 2);
-    assert!(live.exists() && standalone.exists() && !stale.exists() && !orphan.exists());
+    assert!(segment.exists() && standalone.exists() && !stale.exists() && !orphan.exists());
     assert_eq!(prune_registry_sidecars(&root).unwrap(), 0);
     fs::remove_dir_all(root).unwrap();
 }

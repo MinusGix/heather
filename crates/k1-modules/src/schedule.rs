@@ -505,6 +505,7 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>,
     let layered = LayeredModules { base: base.map(|b| b.1), extra: &done };
     let mut failed: BTreeMap<usize, (std::io::Error, Option<editor::Mistakes>)> = BTreeMap::new();
     let (checked, times) = (&mut build.checked, &mut build.times);
+    let mut written: Vec<usize> = Vec::new();
     thread::scope(|scope| {
         let (send, receive) = mpsc::channel::<(usize, Duration, std::result::Result<Checked, (std::io::Error, Option<editor::Mistakes>)>)>();
         let mut running = 0;
@@ -524,9 +525,8 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>,
                         let folder = folders.of(&project.0[name]);
                         let (segment, checked, tests_checked) = build_one(crew, name, projects, layered, &folder.segments)?;
                         let receipt = imports.map(|imports| {
-                            let _phase = trace::phase("write receipts");
                             let offer = Offer::of(&segment, declared, &imports);
-                            let receipt = Receipt::new(
+                            Receipt::new(
                                 text,
                                 receipt::stamp(name, text, &imports),
                                 offer,
@@ -535,9 +535,8 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>,
                                 tests_checked,
                                 segment.own.clone(),
                                 segment.skip.clone(),
-                            );
-                            receipt.write(&folder.receipts, name).map(|()| receipt)
-                        }).transpose()?;
+                            )
+                        });
                         Ok((segment, checked, receipt))
                     });
                     let outcome = panic::catch_unwind(work)
@@ -571,6 +570,7 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>,
                 let expected = Offer::of(&segment, declared, &graph.offered(i));
                 debug_assert_eq!(Some(expected), graph.offers[i], "Case-B skipped module `{}` changed Offer", graph.order[i]);
             }
+            if receipt.is_some() { written.push(i); }
             times.insert(graph.order[i].to_owned(), time);
             let _ = done.0[graph.order[i]].set(segment);
             let seg_ref = done.0[graph.order[i]].get().expect("just set");
@@ -578,8 +578,32 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>,
             if new { checked.insert(graph.order[i].to_owned()); }
         }
     });
-    if !every && let Some((i, (e, _))) = failed.pop_first() { return Err(render(graph.order[i], e, &projects)) }
+    let flush_receipts = |indices: &[usize]| -> Result<()> {
+        if indices.is_empty() { return Ok(()) }
+        let _phase = trace::phase("write receipts");
+        let mut own_updates = Vec::new();
+        let mut lib_updates = Vec::new();
+        for &i in indices {
+            let name = graph.order[i];
+            let Some(r) = graph.receipts[i].1.as_ref() else { continue };
+            if project.0[name].library && folders.library_receipts().is_some() {
+                lib_updates.push((name, r));
+            } else {
+                own_updates.push((name, r));
+            }
+        }
+        if !own_updates.is_empty() {
+            receipt::ReceiptStore::flush(folders.own_receipts(), &own_updates)?;
+        }
+        if !lib_updates.is_empty() && let Some(lib_dir) = folders.library_receipts() {
+            receipt::ReceiptStore::flush(lib_dir, &lib_updates)?;
+        }
+        Ok(())
+    };
     if !failed.is_empty() {
+        // Persist receipts of modules that succeeded before reporting failure.
+        let _ = flush_receipts(&written);
+        if !every && let Some((i, (e, _))) = failed.pop_first() { return Err(render(graph.order[i], e, &projects)) }
         let mut all = Failures::default();
         for (i, name) in graph.order.iter().enumerate() {
             let file = &project.0[*name];
@@ -596,16 +620,10 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>,
         }
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, all))
     }
-    let dirty: Vec<usize> = (0..graph.order.len()).filter(|&i| graph.case_b_skipped[i]).collect();
-    if !dirty.is_empty() {
-        let _phase = trace::phase("write receipts");
-        let writes = map(&dirty, |&i| {
-            let name = graph.order[i];
-            let folder = folders.of(&project.0[name]);
-            graph.receipts[i].1.as_ref().expect("skipped has receipt").write(&folder.receipts, name)
-        });
-        for r in writes { r?; }
+    for (i, &skipped) in graph.case_b_skipped.iter().enumerate() {
+        if skipped { written.push(i); }
     }
+    flush_receipts(&written)?;
     build.warnings = graph.order.iter().zip(&mut graph.receipts)
         .filter_map(|(name, (_, receipt))| Some(((*name).to_owned(), std::mem::take(&mut receipt.as_mut()?.warnings)))).filter(|w| !w.1.is_empty()).collect();
     build.declared = graph.order.iter().zip(graph.receipts)

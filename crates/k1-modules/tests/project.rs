@@ -795,37 +795,22 @@ fn registry_sidecar_lifecycle_and_diamond_cutoff() {
     ]).unwrap();
     let cold = project("");
     let base = &cold.modules["core"];
-    assert!(base.registry_path().is_file());
+    assert!(base.path().is_file());
     assert_eq!(base.load_registry().unwrap(), base.registry_delta);
     let top = &cold.modules["top"];
-    assert!(!top.registry_path().exists());
-    top.write_registry(&base.registry_delta).unwrap();
+    assert!(top.registry_delta.is_empty());
+    assert_eq!(top.load_registry().unwrap(), top.registry_delta);
     let warm = project("");
     checked(&warm, &[]);
-    assert!(!top.registry_path().exists());
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::symlink;
-        symlink(cache.0.join("missing"), top.registry_path()).unwrap();
-        assert!(top.load_registry().is_err());
-        checked(&project(""), &[]);
-        assert!(fs::symlink_metadata(top.registry_path()).is_err());
-        let target = cache.0.join("saved");
-        fs::rename(base.registry_path(), &target).unwrap();
-        symlink(&target, base.registry_path()).unwrap();
-        assert!(base.load_registry().is_err());
-        checked(&project(""), &["core"]);
-        assert!(fs::symlink_metadata(base.registry_path()).unwrap().is_file());
-    }
     let rows = warm.modules["top"].registry_view.table("native");
     assert_eq!(rows.iter().map(|r| r.head.as_str()).collect::<Vec<_>>(), ["x", "z"]);
     assert_eq!(top.visible(rows[1].decl_id).unwrap().name, "z");
     assert_eq!(warm.modules["top"].registry_view, top.registry_view);
     for corrupt in [false, true] {
-        if corrupt { fs::write(base.registry_path(), b"broken").unwrap() }
-        else { fs::remove_file(base.registry_path()).unwrap() }
+        if corrupt { fs::write(base.path(), b"broken").unwrap() }
+        else { fs::remove_file(base.path()).unwrap() }
         checked(&project(""), &["core"]);
-        assert_eq!(base.load_registry().unwrap(), base.registry_delta);
+        assert_eq!(project("").modules["core"].load_registry().unwrap(), base.registry_delta);
     }
     let changed = project("register grind two_is;");
     checked(&changed, &["core"]);
@@ -859,7 +844,6 @@ fn linked_imports_track_reads_and_relocate_pure_hits() {
     let prior = &cold.modules["pure"];
     assert_eq!(prior.path(), pure.path());
     // No number in it depends on what else its imports have.
-    assert_eq!(prior.registry_path(), pure.registry_path());
     assert_eq!(prior.load_registry().unwrap(), prior.registry_delta);
     assert_eq!(pure.load_registry().unwrap(), pure.registry_delta);
     assert_eq!(pure.id("pure", "two"), Some(pure.registry_delta.entries[0].decl_id));
@@ -928,10 +912,8 @@ fn derivation_sidecars() {
     checked(&warm, &[]);
     warm.verify_segment_arena("app", 100_000_000).unwrap();
     assert_eq!(delta, warm.modules["proof"].registry_delta);
-    let mut bad = delta.clone();
-    bad.entries[0].payload_hash[0] ^= 1;
-    assert!(proof.write_registry(&bad).is_err());
-    fs::write(proof.registry_path(), bad.encode().unwrap()).unwrap();
+    // Corrupting the segment (which carries the inlined delta) triggers a clean recheck.
+    fs::write(proof.path(), b"corrupt").unwrap();
     checked(&compile(src), &["proof"]);
     let changed = compile("struct P { x: Nat, y: Unit }");
     let new = &changed.modules["proof"].registry_delta;

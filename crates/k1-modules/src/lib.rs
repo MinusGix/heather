@@ -41,7 +41,6 @@ pub use answers::{keep, kept};
 pub use sha::digest;
 pub use schedule::map;
 use content::Contents;
-use receipt::Receipt;
 use schedule::Finished;
 use seen::Seen;
 use sha::Sha256;
@@ -1925,9 +1924,11 @@ impl<'a> From<&'a PathBuf> for Caches<'a> {
 
 /// How many of these files a check may have to look at. Imports come first.
 pub fn unchecked(caches: Caches<'_>, files: &[files::Source]) -> usize {
+    let own_store = receipt::ReceiptStore::open(&folder::receipts(caches.own));
+    let lib_store = (caches.own != caches.library).then(|| receipt::ReceiptStore::open(&folder::receipts(caches.library)));
     let receipts = schedule::map(files, |file| {
-        let dir = folder::receipts(if file.library { caches.library } else { caches.own });
-        (digest(file.text.as_bytes()), Receipt::read(&dir, &file.name))
+        let store = lib_store.as_ref().filter(|_| file.library).unwrap_or(&own_store);
+        (digest(file.text.as_bytes()), store.get(&file.name))
     });
     let mut offers = HashMap::default();
     for (file, (text, old)) in files.iter().zip(receipts) {
@@ -1960,9 +1961,10 @@ pub fn check_files<'a>(caches: impl Into<Caches<'a>>, files: &[files::Source]) -
 }
 
 fn project(files: &[files::Source]) -> Result<Project<'_>> {
+    let cwd = files::current_dir_canon();
     let mut project = Project(BTreeMap::new());
     for file in files {
-        let entry = File { label: files::label(&file.path), library: file.library, entry: file.entry, source: &file.text, imports: file.imports.clone(), refused: &file.refused, unit: OnceLock::new() };
+        let entry = File { label: files::label_with_cwd(&file.path, cwd.as_deref()), library: file.library, entry: file.entry, source: &file.text, imports: file.imports.clone(), refused: &file.refused, unit: OnceLock::new() };
         if project.0.insert(file.name.clone(), entry).is_some() {
             return Err(invalid(("duplicate module", &file.path)))
         }
@@ -2008,6 +2010,13 @@ fn build_project_on(caches: Caches<'_>, project: &Project<'_>, base: Option<&Ope
     let blocked: Vec<_> = pending.iter().filter(|(_, n)| **n > 0).collect();
     if !blocked.is_empty() { return Err(invalid(("import cycle blocks", blocked))) }
     let folders = folder::Folders::open(caches)?;
+    let (own_store, lib_store) = {
+        let _reading = trace::phase("read receipts");
+        (
+            receipt::ReceiptStore::open(folders.own_receipts()),
+            folders.library_receipts().map(receipt::ReceiptStore::open),
+        )
+    };
     // A text with a receipt was parsed before. All others are parsed first, on
     // all cores, since a module needs the texts of its imports.
     let files: Vec<_> = project.0.iter().collect();
@@ -2015,7 +2024,8 @@ fn build_project_on(caches: Caches<'_>, project: &Project<'_>, base: Option<&Ope
         let _job = trace::job("parse", || (*name).clone());
         let reading = trace::phase("read receipts");
         let text = digest(file.source.as_bytes());
-        let raw = if trace::rechecks(name) { None } else { Receipt::read(&folders.of(file).receipts, name) };
+        let store = lib_store.as_ref().filter(|_| file.library).unwrap_or(&own_store);
+        let raw = if trace::rechecks(name) { None } else { store.get(name) };
         let (old, previous) = match raw {
             Some(r) if r.text == text && (!file.entry || r.tests_checked) => (Some(r), None),
             other => (None, other),

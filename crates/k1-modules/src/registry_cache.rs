@@ -1406,31 +1406,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn segment_registry_sidecar_round_trip_and_missing_default() {
+    fn segment_registry_inlined_round_trip_and_missing_default() {
         let dir = std::env::temp_dir().join(format!("k1-reg-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let build = super::super::build(&dir, &[("m", "axiom x: Nat;")]).unwrap();
-        let seg = &build.modules["m"];
+        let build = super::super::build(&dir, &[
+            ("empty", "axiom x: Nat;"),
+            ("with_reg", "axiom x: Nat; register native x;"),
+        ]).unwrap();
+        let empty = &build.modules["empty"];
+        assert_eq!(empty.load_registry().unwrap(), RegistryDelta::default());
+        let with_reg = &build.modules["with_reg"];
+        assert_eq!(with_reg.load_registry().unwrap(), with_reg.registry_delta);
+        assert_eq!(with_reg.registry_delta.entries.len(), 1);
+        assert!(!with_reg.path().with_extension("k1r").exists());
 
-        assert_eq!(seg.load_registry().unwrap(), RegistryDelta::default());
-
-        let delta = RegistryDelta {
-            instances: vec![InstanceRow { class_sym: "Eq".into(), heads: vec!["Nat".into()],
-                decl_id: 0, priority: 10, specificity: 2 }],
-            designations: vec![DesignationRow { op: "==".into(), class_sym: "Eq".into(),
-                method_sym: "Eq::eq".into() }],
-            entries: vec![RegistryRow { table: "simp_rule".into(), head: "x".into(),
-                decl_id: 0, priority: 0, payload_hash: [0x11; 32] }],
-        };
-        seg.write_registry(&delta).unwrap();
-        assert_eq!(seg.load_registry().unwrap(), delta);
-
-        // Corrupting the sidecar is rejected cleanly.
-        let mut raw = std::fs::read(seg.registry_path()).unwrap();
+        // Corrupting the segment payload containing the inlined delta is rejected cleanly.
+        let path = with_reg.path().to_path_buf();
+        let mut raw = std::fs::read(&path).unwrap();
         *raw.last_mut().unwrap() ^= 0xff;
-        std::fs::write(seg.registry_path(), raw).unwrap();
-        assert!(seg.load_registry().is_err());
+        std::fs::write(&path, raw).unwrap();
+        drop(build);
+        let reopened = super::super::build(&dir, &[
+            ("empty", "axiom x: Nat;"),
+            ("with_reg", "axiom x: Nat; register native x;"),
+        ]).unwrap();
+        assert_eq!(reopened.modules["with_reg"].load_registry().unwrap(), reopened.modules["with_reg"].registry_delta);
 
         std::fs::remove_dir_all(&dir).unwrap();
     }
