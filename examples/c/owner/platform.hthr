@@ -1,0 +1,131 @@
+// A platform proof connects entry at uv_async_init to the first
+// common write. On Linux it also accounts for the two ways control
+// can turn aside to error handling. Windows takes neither call.
+export import self::startup;
+import std::core::bool;
+import std::tactic::ground;
+import x86::Thread::Pieces;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work {
+    fn Block::at(b: Block, bias: Linear) → Linear { bias + bv(b.part.entry, 64) }
+
+    theorem Verified::join(
+        { b: Block }, { s: Source::Owner::Site }, { l: Source::Owner::Layout },
+        e: Verified(b, s, l),
+        { v: View }, { bias: Linear }, at: v.rip = b.at(bias),
+    ): v.rip + bv(b.part.offset, 64) = b.part.fragment.at(bias) {
+        rw(at, Block::at, Linear::plus_plus, e.source.at);
+        Refl()
+    }
+
+    struct Windows(b: Block) {
+        abi: b.body.abi = Target::windows,
+        at: b.part.offset = 0,
+        values: (v: View) → b.stores.values(v) = args(Target::windows, v),
+    }
+
+    struct Linux::Available(p: Linux::Watch, rules: Linux::Policy, own: Rights, bias: Linear, v: View) {
+        room: Linux::Room(p, own, v),
+        calls: Linux::Fresh(v) → Linux::Services(p, rules, own, bias, v),
+    }
+
+    inductive Platform {
+        windows,
+        linux(p: Linux::Watch, rules: Linux::Policy),
+    }
+
+    namespace Platform {
+        inductive Checked(b: Block, s: Source::Owner::Site): Platform → Sort(1) {
+            windows(win: Windows(b)): Checked(b, s, Platform::windows),
+            linux(p: Linux::Watch, rules: Linux::Policy, ok: Linux::Proven(p, b, s)): Checked(b, s, Platform::linux(p, rules)),
+        }
+
+        inductive Required(own: Rights, bias: Linear, v: View): Platform → Sort(1) {
+            windows: Required(own, bias, v, Platform::windows),
+            linux(p: Linux::Watch, rules: Linux::Policy, ok: Linux::Available(p, rules, own, bias, v)):
+                Required(own, bias, v, Platform::linux(p, rules)),
+        }
+
+        theorem Required::linux_available(
+            { own: Rights }, { bias: Linear }, { v: View }, { p: Linux::Watch }, { rules: Linux::Policy },
+            { d: Platform },
+            needs: Required(own, bias, v, d),
+            is: d = Platform::linux(p, rules),
+        ): Linux::Available(p, rules, own, bias, v) {
+            match needs generalizing (is) {
+                windows => by ground(is),
+                linux(a, q, access) => {
+                    have first: a = p := by ground(is);
+                    have last: q = rules := by ground(is);
+                    rw(first, last) in access;
+                    access
+                },
+            }
+        }
+    }
+
+    namespace Platform(d: Platform) {
+        fn Failed(v, z: View) → Sort {
+            match d {
+                windows => False,
+                linux(p, rules) => Linux::Failure(p, rules, v, z),
+            }
+        }
+
+        fn Used(v: View) → Sort {
+            match d {
+                windows => Unit,
+                linux(p, rules) => Linux::Success(p, rules, v),
+            }
+        }
+
+        fn Ready(b: Block, bias: Linear, v, z: View) → Sort {
+            let q := args(b.body.abi, v);
+            d.Failed(v, z) ∨ (d.Used(v) ∧ Prepared(b, bias, q, q.last(v.mem), z))
+        }
+
+        theorem start(
+            { b: Block }, { s: Source::Owner::Site }, { l: Source::Owner::Layout },
+            block: Verified(b, s, l),
+            checked: Checked(b, s, d),
+            { own: Rights }, { bias: Linear }, { v: View },
+            sound: Rights::Sound(own),
+            loaded: b.body.Loaded(own, bias),
+            here: v.rip = b.at(bias),
+            g: Required(own, bias, v, d),
+        ): Eventually(own, d.Ready(b, bias, v), v) {
+            match checked generalizing (g) {
+                windows(win) => {
+                    have pc := block.join(here);
+                    rw(win.at, Linear::plus_zero) in pc;
+                    have values: b.stores.values(v) = args(b.body.abi, v) := { rw(win.abi); win.values(v) };
+                    Eventually::now(v, Inr(⟨(), Prepared::mk(pc, values, Refl())⟩))
+                },
+                linux(p, rules, ok) => {
+                    have access := Required::linux_available(p := p, rules := rules, g, Refl());
+                    have at: v.rip = p.part.fragment.at(bias) := { rw(Fragment::at, ok.body.base, ok.entry); here };
+                    have pg: Program(own, v.rip, p.part.code) := {
+                        rw(at);
+                        ok.body.basic(own := own, bias := bias, ok.basic, sound, loaded)
+                    };
+                    have run: Linux::Run(p, b, s, rules, own, bias, v) :=
+                        Linux::Run::mk(ok, pg, at, access.room, access.calls);
+                    Eventually::weaken(own := own, P := Linux::Outcome(p, b, rules, v), Q := Platform::linux(p, rules).Ready(b, bias, v),
+                        v := v, run.run, λ z outcome => match outcome {
+                            Inl(no) => Inl(no),
+                            Inr(good) => {
+                                have values: b.stores.values(z) = args(b.body.abi, v) :=
+                                    { rw(ok.abi); good.right.args };
+                                have tail: args(b.body.abi, v).last(z.mem) = args(b.body.abi, v).last(v.mem) :=
+                                    { rw(ok.abi); good.right.tail };
+                                Inr(⟨good.left, Prepared::mk(good.right.pc.trans(block.join(here)), values, tail)⟩)
+                            },
+                        })
+                },
+            }
+        }
+    }
+}

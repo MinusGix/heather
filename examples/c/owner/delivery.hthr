@@ -50,6 +50,7 @@ namespace C::Object::Work {
         function: args(b.abi(), u).callback = b.pointer(v),
         sp: u.gpr.rsp = b.after(v).sp,
         mem: u.mem = b.after(v).mem,
+        df: u.flags.df = v.flags.df,
     }
 
     fn Sender::Runs(b: Sender, l: Source::Owner::Layout) → Sort(1) {
@@ -84,6 +85,7 @@ namespace C::Object::Work {
         function: args(b.abi(), u).callback = b.callback(bias),
         sp: u.gpr.rsp = b.after(v).sp,
         mem: u.mem = b.after(v).mem,
+        df: u.flags.df = v.flags.df,
     }
 
     theorem Delivery::enter(
@@ -109,6 +111,6 @@ namespace C::Object::Work {
         Eventually::weaken(own := own, P := Sent(b, l, v), Q := Entered(b, bias, map.at(a), map.at(h), v), v := v,
             p.send(own, v, program, g.call, { rw(dest); g.lands }),
             λ u q => Entered::mk(q.pc.trans(dest), q.parent.trans(parent), q.child.trans(handle),
-                q.function.trans(callback), q.sp, q.mem))
+                q.function.trans(callback), q.sp, q.mem, q.df))
     }
 }

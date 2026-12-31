@@ -1,0 +1,104 @@
+// Compose the four caller instructions, platform startup and
+// the ordered writes. Carry the actual callback address and the
+// C owner's address through the nested calls.
+export import self::platform;
+import std::data::list::list;
+import x86::Thread::Pieces;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work {
+    struct Chain {
+        caller: Sender,
+        init: Block,
+        platform: Platform,
+        work: Callback,
+    }
+
+    struct Assembly(c: Chain, s: Source::Owner::Site, l: Source::Owner::Layout) {
+        deliver: Delivery(c.caller, b"uv_loop_init", s, l),
+        writes: Verified(c.init, s, l),
+        path: Platform::Checked(c.init, s, c.platform),
+        direct: c.caller.route.dest = c.init.part.entry,
+        indirect: c.caller.work = c.work.route.part.fragment.pc,
+        abi: c.caller.abi() = c.init.body.abi,
+        same: c.caller.abi() = c.work.route.body.abi,
+    }
+
+    fn Chain::params(c: Chain, bias, a, h: Linear) → Args {
+        Args::mk(a, h, c.work.route.pc(bias))
+    }
+
+    struct Supplies(c: Chain, l: Source::Owner::Layout, own: Rights, bias, a, h: Linear, v: View) {
+        call: AtCall(c.caller, own, bias, v),
+        loaded: c.init.body.Loaded(own, bias),
+        platform: (u: View) → Entered(c.caller, bias, a, h, v, u) → Platform::Required(own, bias, u, c.platform),
+        slots: Writable(c.init.stores, l, own, c.params(bias, a, h), c.params(bias, a, h).last(c.caller.after(v).mem)),
+    }
+
+    struct Attempt(c: Chain, l: Source::Owner::Layout, bias, a, h: Linear, v, z: View) {
+        entry: View,
+        arrived: Entered(c.caller, bias, a, h, v, entry),
+        outcome: c.platform.Failed(entry, z)
+            ∨ (c.platform.Used(entry) ∧ Installed(c.init, l, bias, c.params(bias, a, h), z)),
+    }
+
+    theorem Args::parts(x: Args): x = Args::mk(x.parent, x.handle, x.callback) {
+        match x {
+            mk(_, _, _) => Refl(),
+        }
+    }
+
+    namespace Assembly({ c: Chain }, { s: Source::Owner::Site }, { l: Source::Owner::Layout }, g: Assembly(c, s, l)) {
+        theorem values(
+            { bias, a, h: Linear }, { v, u: View },
+            e: Entered(c.caller, bias, a, h, v, u),
+        ): args(c.init.body.abi, u) = c.params(bias, a, h) {
+            rw(-g.abi, Args::parts(args(c.caller.abi(), u)), e.parent, e.child, e.function,
+                Sender::callback, g.indirect);
+            Refl()
+        }
+
+        theorem start(
+            checked: Source::Owner::Checked(l),
+            { own: Rights }, { bias, a, h: Linear }, { v: View },
+            given: Supplies(c, l, own, bias, a, h, v),
+            member: h = a + bv(l.path.member, 64),
+            u: View,
+            e: Entered(c.caller, bias, a, h, v, u),
+        ): Eventually(own, Attempt(c, l, bias, a, h, v), u) {
+            have pc: u.rip = c.init.at(bias) := { rw(e.pc, Reloc::Route::target, g.direct); Refl() };
+            have ready := c.platform.start(g.writes, g.path, own := own, bias := bias, v := u,
+                given.call.sound, given.loaded, pc, given.platform(u, e));
+            Eventually::then(own := own, P := c.platform.Ready(c.init, bias, u), Q := Attempt(c, l, bias, a, h, v), v := u, ready,
+                λ w result => match result {
+                    Inl(watcher_failed) => Eventually::now(w, Attempt::mk(u, e, Inl(watcher_failed))),
+                    Inr(arrival_ok) => {
+                        have conditions := arrival_ok.right;
+                        rw(g.values(e), e.mem) in conditions;
+                        have written := g.writes.install(own := own, bias := bias, q := c.params(bias, a, h), v := w,
+                            checked, given.call.sound, given.loaded, member, given.slots, conditions);
+                        Eventually::weaken(own := own, P := Installed(c.init, l, bias, c.params(bias, a, h)),
+                            Q := Attempt(c, l, bias, a, h, v), v := w, written,
+                            λ z done => Attempt::mk(u, e, Inr(⟨arrival_ok.left, done⟩)))
+                    },
+                })
+        }
+
+        theorem initialize(
+            checked: Source::Owner::Checked(l),
+            { space: Store::Space }, map: Transfer::Layout(space), a, h: Store::Address, { own: Rights },
+            { bias: Linear }, { v: View },
+            given: Supplies(c, l, own, bias, map.at(a), map.at(h), v),
+            parent: c.caller.owner(v) = map.at(a),
+            member: Store::offset(a, l.path.member) = h,
+        ): Eventually(own, Attempt(c, l, bias, map.at(a), map.at(h), v), v) {
+            have called := g.deliver.enter(given.call, map, a, h, parent, member);
+            have at: map.at(h) = map.at(a) + bv(l.path.member, 64) := { rw(-member); map.index(a, l.path.member) };
+            Eventually::then(own := own, P := Entered(c.caller, bias, map.at(a), map.at(h), v),
+                Q := Attempt(c, l, bias, map.at(a), map.at(h), v), v := v,
+                called, g.start(checked, given, at))
+        }
+    }
+}
