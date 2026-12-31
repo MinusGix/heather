@@ -1,0 +1,114 @@
+// The four instructions setting up uv_async_init and transferring
+// control to it. The saved loop comes from a register at the start
+// of the fragment. Track the address of the callback under rebasing.
+export import self::linked;
+import x86::Thread::Pieces;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work {
+    struct Args {
+        parent: Linear,
+        handle: Linear,
+        callback: Linear,
+    }
+
+    fn args(t: Target, v: View) → Args {
+        match t {
+            sysv => Args::mk(v.gpr.rdi, v.gpr.rsi, v.gpr.rdx),
+            windows => Args::mk(v.gpr.rcx, v.gpr.rdx, v.gpr.r8),
+        }
+    }
+
+    struct Sender {
+        route: Reloc::Route,
+        owner: View → Linear,
+        work: ℕ,
+        at: ℕ,
+        disp: ℕ,
+        next: ℕ,
+        delta: ℕ,
+    }
+
+    namespace Sender(b: Sender) {
+        fn abi → Target { b.route.body.abi }
+
+        fn callback(bias: Linear) → Linear { bias + bv(b.work, 64) }
+
+        fn pointer(v: View) → Linear { v.rip + bv(b.at + 7, 64) + bv(b.disp, 64) }
+
+        fn after(v: View) → Stack { begin(v).push(v.rip + bv(b.next, 64)) }
+
+        fn dest(v: View) → Linear { v.rip + bv(b.delta, 64) }
+    }
+
+    struct Sent(b: Sender, l: Source::Owner::Layout, v, u: View) {
+        pc: u.rip = b.dest(v),
+        parent: args(b.abi(), u).parent = b.owner(v),
+        child: args(b.abi(), u).handle = b.owner(v) + bv(l.path.member, 64),
+        function: args(b.abi(), u).callback = b.pointer(v),
+        sp: u.gpr.rsp = b.after(v).sp,
+        mem: u.mem = b.after(v).mem,
+    }
+
+    fn Sender::Runs(b: Sender, l: Source::Owner::Layout) → Sort(1) {
+        (own: Rights) → (v: View) → Program(own, v.rip, b.route.part.code)
+            → own.Writes(begin(v).slot())
+            → b.dest(v).to_nat() < 2 ^ 47
+            → Eventually(own, Sent(b, l, v), v)
+    }
+
+    struct Delivery(b: Sender, name: Source::Text, s: Source::Owner::Site, l: Source::Owner::Layout) {
+        sym: ℕ,
+        index: ℕ,
+        register: Reloc::To(b.route, name, s.reg.init, b.next, b.delta),
+        function: Reloc::Reference(b.route.body, s.reg.work, Reloc::Use::direct,
+            b.route.part.offset + b.at + 3, b.work, sym, index),
+        pointer: bv(b.route.part.fragment.pc + (b.at + 7 + b.disp), 64) = bv(b.work, 64),
+        send: b.Runs(l),
+    }
+
+    struct AtCall(b: Sender, own: Rights, bias: Linear, v: View) {
+        sound: Rights::Sound(own),
+        installed: b.route.body.Loaded(own, bias),
+        here: v.rip = b.route.pc(bias),
+        call: own.Writes(begin(v).slot()),
+        lands: b.route.target(bias).to_nat() < 2 ^ 47,
+    }
+
+    struct Entered(b: Sender, bias, a, h: Linear, v, u: View) {
+        pc: u.rip = b.route.target(bias),
+        parent: args(b.abi(), u).parent = a,
+        child: args(b.abi(), u).handle = h,
+        function: args(b.abi(), u).callback = b.callback(bias),
+        sp: u.gpr.rsp = b.after(v).sp,
+        mem: u.mem = b.after(v).mem,
+    }
+
+    theorem Delivery::enter(
+        { b: Sender }, { name: Source::Text }, { s: Source::Owner::Site }, { l: Source::Owner::Layout },
+        p: Delivery(b, name, s, l),
+        { own: Rights }, { bias: Linear }, { v: View },
+        g: AtCall(b, own, bias, v),
+        { space: Store::Space }, map: Transfer::Layout(space), a, h: Store::Address,
+        parent: b.owner(v) = map.at(a),
+        member: Store::offset(a, l.path.member) = h,
+    ): Eventually(own, Entered(b, bias, map.at(a), map.at(h), v), v) {
+        have program: Program(own, v.rip, b.route.part.code) := {
+            rw(g.here);
+            p.register.segment.program(own := own, bias := bias, g.sound, g.installed)
+        };
+        have callback: b.pointer(v) = b.callback(bias) :=
+            b.route.part.fragment.relative(bias, v.rip, b.at + 7, b.disp, b.work, g.here, p.pointer);
+        have dest: b.dest(v) = b.route.target(bias) := { rw(Sender::dest, g.here); p.register.target(bias) };
+        have handle: b.owner(v) + bv(l.path.member, 64) = map.at(h) := {
+            rw(parent, -member);
+            map.index(a, l.path.member).symm
+        };
+        Eventually::weaken(own := own, P := Sent(b, l, v), Q := Entered(b, bias, map.at(a), map.at(h), v), v := v,
+            p.send(own, v, program, g.call, { rw(dest); g.lands }),
+            λ u q => Entered::mk(q.pc.trans(dest), q.parent.trans(parent), q.child.trans(handle),
+                q.function.trans(callback), q.sp, q.mem))
+    }
+}
