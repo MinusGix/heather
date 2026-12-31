@@ -1,0 +1,70 @@
+// Assignment is an expression. The value it yields can be tested
+// without repeating either its right side or the destination access.
+// Operands here are pure. Separate statements sequence further effects.
+export import self::procedure;
+import std::core::result;
+
+namespace C::Store {
+    struct Frame(s: Scope) {
+        env: s.Env(),
+        mem: Cells,
+    }
+
+    inductive Effect(s: Scope): ℕ → Sort {
+        pure(w: ℕ, x: Expr(s, w)): Effect(s, w),
+        set(w: ℕ, p: HList::In(s.locals, w), x: Expr(s, w)): Effect(s, w),
+        write(k: ℕ, p: HList::In(s.params, Param::array(8)), i: Expr(s, k), x: Expr(s, 8)): Effect(s, 8),
+    }
+
+    fn Effect::eval(
+        { s: Scope },
+        { w: ℕ },
+        e: Effect(s, w),
+        space: Space,
+        args: Arguments(s),
+        f: Frame(s),
+    ) → Result<BitVec(w) × Frame(s), Fault> {
+        let reads := snapshot(s, space, f.mem, args);
+        match e {
+            pure(_, x) => {
+                let v <- x.evaluate(reads, f.env);
+                Ok((v, f))
+            },
+            set(_, p, x) => {
+                let v <- x.evaluate(reads, f.env);
+                Ok((v, Frame::mk(HList::set(F := Local, p, f.env, Some(v)), f.mem)))
+            },
+            write(_, p, i, x) => {
+                let dst: Reference(8) := HList::get(F := Passed, p, args);
+                let j <- i.evaluate(reads, f.env);
+                let v <- x.evaluate(reads, f.env);
+                let after <- store(space, f.mem, dst.base, p.index(), j.to_nat(), v);
+                Ok((v, Frame::mk(f.env, after)))
+            },
+        }
+    }
+
+    inductive Guard(s: Scope) {
+        test(t: Test(s)),
+        equal(w: ℕ, x: Effect(s, w), literal: BitVec(w)),
+    }
+
+    fn Guard::eval(
+        { s: Scope },
+        g: Guard(s),
+        space: Space,
+        args: Arguments(s),
+        f: Frame(s),
+    ) → Result<Bool × Frame(s), Fault> {
+        match g {
+            test(t) => {
+                let b <- t.evaluate(snapshot(s, space, f.mem, args), f.env);
+                Ok((b, f))
+            },
+            equal(_, x, a) => {
+                let r <- x.eval(space, args, f);
+                Ok((r.fst.eq_bit(a), r.snd))
+            },
+        }
+    }
+}

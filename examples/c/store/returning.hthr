@@ -1,0 +1,109 @@
+// A function may return from inside a loop with a changed memory.
+// The continuation is discarded at the first return or fault.
+export import self::effect;
+import std::core::result;
+import std::tactic::ground;
+
+namespace C::Store {
+    inductive Stmt(s: Scope, w: ℕ) {
+        skip,
+        eval(k: ℕ, x: Effect(s, k)),
+        seq(a, b: Stmt(s, w)),
+        choose(t: Guard(s), yes, no: Stmt(s, w)),
+        loop(t: Guard(s), body: Stmt(s, w)),
+        ret(x: Effect(s, w)),
+    }
+
+    namespace Stmt {
+        fn Outcome(w: ℕ) → Sort { Result<BitVec(w) × Cells, Fault> }
+
+        inductive Point(s: Scope, w: ℕ) {
+            active(todo: List<Stmt(s, w)>, f: Frame(s)),
+            stopped(out: Outcome(w)),
+            fell_through(mem: Cells),
+        }
+
+        fn continue_with<A>({ s: Scope }, { w: ℕ }, value: Result<A, Fault>, k: A → Point(s, w)) → Point(s, w) {
+            match value {
+                Err(e) => Point::stopped(Err(e)),
+                Ok(x) => k(x),
+            }
+        }
+
+        fn next({ s: Scope }, { w: ℕ }, space: Space, args: Arguments(s), pc: Point(s, w)) → Option<Point(s, w)> {
+            match pc {
+                stopped(_) => None,
+                fell_through(_) => None,
+                active(todo, f) => Some(match todo {
+                    [] => Point::fell_through(f.mem),
+                    [a, ..tail] => match a {
+                        skip => Point::active(tail, f),
+                        eval(_, x) => continue_with(x.eval(space, args, f), λ r => Point::active(tail, r.snd)),
+                        seq(x, y) => Point::active([x, y, ..tail], f),
+                        choose(t, x, y) => continue_with(t.eval(space, args, f),
+                            λ r => Point::active([if r.fst { x } else { y }, ..tail], r.snd)),
+                        loop(t, body) => continue_with(t.eval(space, args, f),
+                            λ r => Point::active(if r.fst { [body, a, ..tail] } else { tail }, r.snd)),
+                        ret(x) => continue_with(x.eval(space, args, f), λ r => Point::stopped(Ok((r.fst, r.snd.mem)))),
+                    },
+                }),
+            }
+        }
+
+        fn start({ s: Scope }, { w: ℕ }, body: Stmt(s, w), mem: Cells) → Point(s, w) {
+            Point::active([body], Frame::mk(HList::tabulate(F := Local, λ _ => None, s.locals), mem))
+        }
+
+        fn Step({ s: Scope }, { w: ℕ }, space: Space, args: Arguments(s), a, b: Point(s, w)) → Sort {
+            next(space, args, a) = Some(b)
+        }
+
+        fn advance({ s: Scope }, { w: ℕ }, space: Space, args: Arguments(s), pc: Point(s, w), n: ℕ) → Point(s, w) {
+            Execution::run(next(s := s, w := w, space, args), pc, n)
+        }
+    }
+
+    namespace Stmt({ s: Scope }, { w: ℕ }, body: Stmt(s, w), space: Space, args: Arguments(s), before: Cells) {
+        fn Reaches(pc: Point(s, w)) → Sort {
+            Star(Step(s := s, w := w, space, args), start(body, before), pc)
+        }
+
+        fn Ends(out: Outcome(w)) → Sort { body.Reaches(space, args, before, Point::stopped(out)) }
+
+        theorem unique(
+            { a, b: Outcome(w) },
+            p: body.Ends(space, args, before, a), q: body.Ends(space, args, before, b),
+        ): a = b {
+            have same := Execution::last(next(s := s, w := w, space, args), body.start(before),
+                Point::stopped(a), Point::stopped(b), p, q, Refl(), Refl());
+            by ground(same)
+        }
+
+        theorem ran(n: ℕ): body.Reaches(space, args, before, advance(space, args, body.start(before), n)) {
+            Execution::ran(next(s := s, w := w, space, args), body.start(before), n)
+        }
+
+        theorem by_execution(
+            n: ℕ, out: Outcome(w),
+            done: advance(space, args, body.start(before), n) = Point::stopped(out) := by compute,
+        ): body.Ends(space, args, before, out) {
+            have h := body.ran(space, args, before, n);
+            rw(done) in h;
+            h
+        }
+    }
+
+    theorem Stmt::Reaches::more(
+        { s: Scope }, { w: ℕ }, { body: Stmt(s, w) }, { space: Space }, { args: Arguments(s) }, { before: Cells },
+        { a: Stmt::Point(s, w) },
+        ran: body.Reaches(space, args, before, a),
+        n: ℕ, b: Stmt::Point(s, w),
+        move: Stmt::advance(space, args, a, n) = b := by compute,
+    ): body.Reaches(space, args, before, b) {
+        let step := Stmt::Step(s := s, w := w, space, args);
+        have path: Star(step, a, Stmt::advance(space, args, a, n)) :=
+            Execution::ran(Stmt::next(s := s, w := w, space, args), a, n);
+        rw(move) in path;
+        Star::trans(step, body.start(before), a, b, ran, path)
+    }
+}

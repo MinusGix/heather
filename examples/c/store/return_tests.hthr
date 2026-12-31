@@ -1,0 +1,46 @@
+// An assignment can decide a branch. Returning from it skips both
+// the rest of the loop and the statement after the loop.
+import self::returning;
+import std::core::result;
+
+namespace C::Store::ReturnTests {
+    fn scope → Scope { Scope::mk([Param::array(8)], []) }
+
+    fn byte(x: u8) → Expr(scope, 8) { Expr::literal(8, x) }
+
+    fn assign(x: u8) → Effect(scope, 8) {
+        Effect::write(32, HList::In::of_get(0), Expr::literal(32, 0), byte(x))
+    }
+
+    fn result(x: u8) → Stmt(scope, 8) { Stmt::ret(Effect::pure(8, byte(x))) }
+
+    fn body → Stmt(scope, 8) {
+        let stop := Stmt::choose(Guard::equal(8, assign(42), 42), result(7), Stmt::eval(8, assign(9)));
+        Stmt::seq(Stmt::loop(Guard::test(Test::equal(8, byte(0), byte(0))), stop), result(2))
+    }
+
+    fn space(write: Bool) → Space { λ _ => Some(Block::mk(1, write)) }
+
+    fn args → Arguments(scope) { (Reference::mk(Some((0, 0)), Refl()), ()) }
+
+    theorem returned(mem: Cells): body.Ends(space(true), args, mem, Ok((7, put(mem, (0, 0), 42)))) {
+        body.by_execution(space(true), args, mem, 4, _)
+    }
+
+    theorem failed(mem: Cells): body.Ends(space(false), args, mem, Err(Fault::read_only(0, 0))) {
+        body.by_execution(space(false), args, mem, 3, _)
+    }
+
+    theorem no_second_answer(
+        mem, after: Cells, x: u8,
+        h: body.Ends(space(true), args, mem, Ok((x, after))),
+    ): Ok<u8 × Cells, Fault>((x, after)) = Ok((7, put(mem, (0, 0), 42))) {
+        body.unique(space(true), args, mem, h, returned(mem))
+    }
+
+    theorem no_value(mem: Cells):
+        Stmt::advance(space(true), args, Stmt::start(Stmt::skip<scope, 8>, mem), 2) = Stmt::Point::fell_through(mem)
+    {
+        Refl()
+    }
+}
