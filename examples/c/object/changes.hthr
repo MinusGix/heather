@@ -1,0 +1,67 @@
+// Walk both copies once, retaining absolute section offsets.
+// Check equal lengths separately, including both empty tails.
+export import self::patches;
+import std::word;
+import std::data::bitvec;
+import std::data::list::list;
+import std::data::list::mem;
+import std::data::list::window;
+import std::tactic;
+
+namespace C::Object::Patch {
+    fn changes(xs, ys: List<Byte>, at: ℕ) → List<ℕ> {
+        match xs generalizing (ys, at) {
+            [] => [],
+            [x, .._] with (later) => match ys {
+                [] => [],
+                [y, ..zs] => {
+                    let rest := later(zs, at + 1);
+                    if x = y { rest } else { [at, ..rest] }
+                },
+            },
+        }
+    }
+
+    theorem same(
+        xs, ys: List<Byte>, at, i: ℕ,
+        size: xs.len() = ys.len(),
+        no: ¬(at + i ∈ changes(xs, ys, at)),
+    ): xs.get(i) = ys.get(i) {
+        match xs generalizing (ys, at, i, size, no) {
+            [] => match ys {
+                [] => Refl(),
+                [_, .._] => by ground(size),
+            },
+            [x, ..rest] with (ih) => match ys {
+                [] => by ground(size),
+                [y, ..tail] => match i {
+                    0 => {
+                        have eq: x = y := BitVec::to_nat_inj(same_sound(by ground(no, changes)));
+                        rw(eq);
+                        Refl()
+                    },
+                    j + 1 => {
+                        have next: at + Succ(j) = at + 1 + j := by omega;
+                        rw(next) in no;
+                        ih(tail, at + 1, j, by ground(size), by ground(no, changes))
+                    },
+                },
+            },
+        }
+    }
+
+    theorem part(
+        xs, ys: List<Byte>, at, d, n: ℕ,
+        size: xs.len() = ys.len(),
+        room: d + n <= xs.len(),
+        clean: (i: ℕ) → i ∈ changes(xs, ys, at) → at + d <= i → i < at + d + n → Empty,
+    ): xs.drop(d).take(n) = ys.drop(d).take(n) {
+        have size_x := len_take(xs.drop(d), n, by omega);
+        have size_y := len_take(ys.drop(d), n, by omega);
+        ext_nth(_, _, size_x.trans(size_y.symm), λ i low => {
+            have below: i < n := by omega;
+            rw(nth_of_take(xs.drop(d), n, i, below), nth_of_take(ys.drop(d), n, i, below), nth_from, nth_from(ys, d, i));
+            same(xs, ys, at, d + i, size, λ bad => clean(at + (d + i), bad, by omega, by omega))
+        })
+    }
+}

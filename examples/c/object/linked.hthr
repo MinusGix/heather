@@ -1,0 +1,76 @@
+// Compare a linked interval with the original object, then lift
+// the agreement outside patches to every piece of machine code.
+// The linked bytes may be at any load address.
+export import self::changes;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::mem;
+import std::data::list::window;
+import std::tactic;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::Pieces;
+
+namespace C::Object::Patch {
+    theorem held(
+        own: Rights, base: Linear, bytes: List<Byte>,
+        h: own.Holds(base, bytes),
+        d, n: ℕ,
+    ): own.Holds(base + bv(d, 64), bytes.drop(d).take(n)) {
+        match bytes generalizing (base, h, d) {
+            [] => (),
+            [b, ..tail] with (ih) => match d {
+                0 => {
+                    rw(Linear::plus_zero);
+                    let xs := [b, ..tail];
+                    have all: own.Holds(base, xs.take(n) ++ xs.drop(n)) := { rw(take_append_drop); h };
+                    Rights::holds_both(own, base, xs.take(n), xs.drop(n), all).fst
+                },
+                i + 1 => { rw(-Linear::step(base, i)); ih(base + bv(1, 64), h.snd, i) },
+            },
+        }
+    }
+
+    theorem marked(o: Option<Bool>, yes: o.unwrap_or(false) = true): o = Some(true) {
+        match o {
+            None => by ground(yes),
+            Some(b) => cong_fn(Some<Bool>, yes),
+        }
+    }
+}
+
+namespace C::Object::Region({ t: Target }, { file, name: List<Byte> }, { extent: ℕ }, r: Region(t, file, name, extent)) {
+    fn Linked(before, after: List<Byte>, edits: List<ℕ>) → Sort {
+        file.slice(r.tables.text + r.at, extent) = Some(before)
+            ∧ after.len() = extent
+            ∧ Patch::changes(before, after, r.at) = edits
+            ∧ edits.all(λ i => Patch::covered(t, file, r.tables, i).unwrap_or(false)) = true
+    }
+
+    theorem linked(
+        { before, after: List<Byte> }, { edits: List<ℕ> },
+        check: r.Linked(before, after, edits),
+        own: Rights, base: Linear,
+        held: own.Holds(base, after),
+    ): r.Loaded(own, base) {
+        have ⟨found, length, differs, marked⟩ := check;
+        let start := r.tables.text + r.at;
+        have size := List::slice_len(file, start, extent, before, found);
+        have actual := List::slice_some(file, start, extent, before, found).right;
+        λ d n room safe => {
+            have equal := Patch::part(before, after, r.at, d, n, size.trans(length.symm), by omega,
+                λ i in_list low high => {
+                    rw(differs) in in_list;
+                    have here := List::all_iff(xs := edits, p := λ j => Patch::covered(t, file, r.tables, j).unwrap_or(false)).mp(
+                        marked, i, in_list,
+                    );
+                    Patch::impossible(t, file, r.tables, r.at + d, n, i, low, high, safe,
+                        Patch::marked(Patch::covered(t, file, r.tables, i), here))
+                });
+            have plus: start + d = r.tables.text + (r.at + d) := by omega;
+            rw(actual, drop_take, take_take(file.drop(start).drop(d), extent - d, n, by omega), drop_drop, plus) in equal;
+            rw(equal);
+            Patch::held(own, base, after, held, d, n)
+        }
+    }
+}

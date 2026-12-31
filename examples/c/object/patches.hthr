@@ -1,0 +1,81 @@
+// An actual changed byte must be in a four-byte relocation field.
+// For a region of text certified by Tables::clear this is impossible,
+// even when a relocation would straddle the start of the region.
+export import self::region;
+import native::elf::parse;
+import std::core::option;
+import std::core::bool;
+import std::data::bytes;
+import std::data::list::list;
+import std::data::list::mem;
+import std::tactic;
+
+namespace C::Object::Patch {
+    fn hit(at, i: ℕ) → Bool { (at <= i) && (i < at + 4) }
+
+    fn elf(x: Bytes::Row(Elf::Raw::rela_widths)) → ℕ { Elf::Raw::rela_of_row(x).r_offset }
+
+    fn coff(x: Bytes::Row(Coff::relocation)) → ℕ { x.fst }
+
+    fn covers<A>(rows: Option<List<A>>, at: A → ℕ, i: ℕ) → Option<Bool> {
+        let xs <- rows;
+        Some(xs.any(λ x => hit(at(x), i)))
+    }
+
+    fn covered(t: Target, file: List<Byte>, d: Tables, i: ℕ) → Option<Bool> {
+        match t {
+            sysv => covers(Bytes::read_rows(Elf::Raw::rela_widths, d.changes)(file.drop(d.rel)), elf, i),
+            windows => covers(Bytes::read_rows(Coff::relocation, d.changes)(file.drop(d.rel)), coff, i),
+        }
+    }
+
+    theorem misses<A: Sort>(
+        rows: Option<List<A>>, at: A → ℕ, i: ℕ, { p: A → Bool },
+        ok: rows.bind(λ xs => Some(xs.all(p))) = Some(true),
+        found: covers(rows, at, i) = Some(true),
+        no: (x: A) → p(x) = true → hit(at(x), i) = true → Empty,
+    ): Empty {
+        match rows {
+            None => Option::none_ne_some(ok),
+            Some(xs) => {
+                have all :=
+                    List::all_iff(xs := xs, p := p).mp(Option::some_inj(ok));
+                have ⟨x, prior, here⟩ := List::any_iff(xs := xs, p := λ x => hit(at(x), i)).mp(Option::some_inj(found));
+                no(x, all(x, prior), here)
+            },
+        }
+    }
+
+    fn far(at, start, n: ℕ) → Bool { (at + 4 <= start) || (start + n <= at) }
+
+    theorem clash(
+        at, start, n, i: ℕ,
+        low: start <= i,
+        high: i < start + n,
+        away: far(at, start, n) = true,
+        here: hit(at, i) = true,
+    ): Empty {
+        have ⟨a, b⟩ := Bool::and_true_iff.mp(here);
+        have left: at <= i := by ground(a);
+        have right: i < at + 4 := by ground(b);
+        match Bool::or_true_iff.mp(away) {
+            Inl(h) => { have bound: at + 4 <= start := by ground(h); by omega },
+            Inr(h) => { have bound: start + n <= at := by ground(h); by omega },
+        }
+    }
+
+    theorem impossible(
+        t: Target, file: List<Byte>, d: Tables, start, n, i: ℕ,
+        low: start <= i,
+        high: i < start + n,
+        ok: d.clear(t, file, start, n) = Some(true),
+        found: covered(t, file, d, i) = Some(true),
+    ): Empty {
+        match t {
+            sysv => misses(Bytes::read_rows(Elf::Raw::rela_widths, d.changes)(file.drop(d.rel)), elf, i, ok, found,
+                λ x clear => clash(elf(x), start, n, i, low, high, by ground(clear, far, elf))),
+            windows => misses(Bytes::read_rows(Coff::relocation, d.changes)(file.drop(d.rel)), coff, i, ok, found,
+                λ x clear => clash(coff(x), start, n, i, low, high, by ground(clear, far, coff))),
+        }
+    }
+}
