@@ -15,6 +15,7 @@ import subprocess
 from check import targets
 from compile_commands import DIALECTS
 from k1 import ROOT, require
+from scalar_link import check_images
 from scalar_proof import prove
 from scalar_select import collect, direct, existing
 
@@ -119,6 +120,9 @@ def run(opt):
     rows = [f for u in units for f in u["functions"]]
     n = sum("witnesses" in f for f in rows)
     print(len(rows) - n, "total and", n, "partial scalar checks,", len(pairs), "replacement directions")
+    if opt.image:
+        images = [(u["entry"], path) for u, path in zip(units, opt.image, strict=True)]
+        check_images(opt.out, images, opt.caller or "main", opt.out / "linked")
 
 
 def main():
@@ -131,6 +135,9 @@ def main():
     cli.add_argument("--replacement-database", type=Path, action="append",
                      help="use existing objects for --replace with --database, repeat to compare")
     cli.add_argument("--replacement-entry", type=int, help="index in a single --replacement-database")
+    cli.add_argument("--image", type=Path, action="append",
+                     help="also check the linked calls, one executable per database, originals then revisions")
+    cli.add_argument("--caller", help="symbol making the direct calls in --image, default main")
     cli.add_argument("--select", help="select a single global definition by name")
     cli.add_argument("--out", required=True, type=Path, help="new directory for inputs, proof and receipt")
     cli.add_argument("--list", action="store_true", help="inspect candidates without proving them")
@@ -158,6 +165,10 @@ def main():
         cli.error("--entry requires exactly one --database")
     if opt.replacement_entry is not None and len(opt.replacement_database or []) != 1:
         cli.error("--replacement-entry requires exactly one --replacement-database")
+    if opt.image and (opt.list or len(opt.image) != len(opt.database or []) + len(opt.replacement_database or [])):
+        cli.error("use one --image per compilation database without --list")
+    if opt.caller is not None and (not opt.image or not opt.caller):
+        cli.error("--caller requires a name and --image")
     if opt.replacement_wrap and not opt.replace:
         cli.error("--replacement-wrap requires --replace")
     opt.std = opt.std or "c17"

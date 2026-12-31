@@ -43,28 +43,34 @@ namespace C::Object::Scalar {
         Linked::mk(step.replace(h.callee), h.decoded, h.branch, h.site, h.body)
     }
 
+    theorem Tail::replace(
+        { s, u: Input }, { d, e: Source::Scalar::Definition }, { t: Target }, { file: List<Byte> },
+        { fs: List<Feature> }, { code: Code }, { q: Site },
+        h: Tail(t, file, u, e, fs, code, q),
+        step: Refines(s, d, u, e),
+    ): Tail(t, file, s, d, fs, code, q) {
+        Tail::mk(step.replace(h.callee), h.decoded, h.branch, h.body)
+    }
+
     struct Replacement(s: Input, a, b: Invocation) {
         abi: a.abi = b.abi,
         witness: Example(s),
         original: a.Runs(s),
         revised: b.Runs(s),
-        same: (seed, other: View) → (x, y, z: u32) → s.evaluate(x, y) = Some(z)
+        same: (seed, other: Context) → (x, y, z: u32) → s.evaluate(x, y) = Some(z)
             → (v, w: View) → a.outcome(s, seed, x, y, v)
                 → b.outcome(s, other, x, y, w)
                 → answer(v) = answer(w),
     }
 
     theorem replace(
-        { t: Target }, { s, u: Input }, { d, e: Source::Scalar::Definition }, { file, revised: List<Byte> },
-        { fs, gs: List<Feature> }, { c, k: Code }, { q, r: Site },
-        h: Linked(t, file, s, d, fs, c, q),
-        p: Placed(q),
-        next: Linked(t, revised, u, e, gs, k, r),
-        ready: Placed(r),
-        change: Refines(s, d, u, e),
+        { s: Input }, a, b: Invocation,
+        abi: a.abi = b.abi,
         witness: Example(s),
-    ): Replacement(s, Invocation::mk(t, fs, q), Invocation::mk(t, gs, r)) {
-        Replacement::mk(Refl(), witness, reaches(h, p), reaches(next.replace(change), ready),
+        old: a.Runs(s),
+        new: b.Runs(s),
+    ): Replacement(s, a, b) {
+        Replacement::mk(abi, witness, old, new,
             λ _ _ _ _ z defined _ _ left right => left.value(z, defined).trans(right.value(z, defined).symm))
     }
 }

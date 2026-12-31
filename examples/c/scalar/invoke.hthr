@@ -1,35 +1,38 @@
-// Execute both System V and Win64 sites with arbitrary high halves
-// in the argument registers. Start immediately before the near CALL.
-export import self::image;
+// A CALL supplies its own return address. A tail JMP uses the one
+// already in the incoming frame. Every ordinary 47-bit return PC
+// is available for the second case. Only the low halves of the two
+// argument registers are fixed by the C operands.
+export import self::tail;
 import std::core::option;
 import std::data::list::list;
-import std::tactic::bv_decide;
-import x86::Base::Bits;
-import x86::Std::BitVec;
+import std::data::bitvec::resize;
 import x86::Thread::Image;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
 import x86::Thread::View::{ View };
 import x86::Thread::Steps::{ Eventually };
 import x86::Thread::Rules;
 import x86::Syntax::General;
 
 namespace C::Object::Scalar {
-    theorem run_at(
-        { t: Target }, { file: List<Byte> }, { s: Input }, { d: Source::Scalar::Definition }, { fs: List<Feature> },
-        { code: Code }, { q: Site },
-        h: Linked(t, file, s, d, fs, code, q),
-        p: Placed(q),
-        seed: View,
-    ): Eventually(q.own(fs), Back(t, s, q.load(seed)), q.load(seed)) {
-        h.call(q.own(fs), 0, q.load(seed), p.sound(fs), λ _ f => f, p.ready(fs, seed))
+    inductive Transfer {
+        call,
+        tail,
     }
 
-    fn argument(old: Bits(64), x: u32) → Bits(64) { old.slice(32, 32).append(x) }
+    struct Context {
+        seed: View,
+        parent: Bits(47),
+    }
 
-    fn arguments(t: Target, seed: View, x, y: u32) → View {
-        let r := seed.gpr;
-        match t {
-            sysv => seed with { gpr = r with { rdi = argument(r.rdi, x), rsi = argument(r.rsi, y) } },
-            windows => seed with { gpr = r with { rcx = argument(r.rcx, x), rdx = argument(r.rdx, y) } },
+    namespace Context(c: Context) {
+        fn pc → Linear { Bits::zext(64, c.parent) }
+
+        theorem low: c.pc().to_nat() < 2 ^ 47 {
+            have upper: c.pc().to_nat() = c.parent.to_nat() :=
+                BitVec::resize_to_nat(47, 64, le_of_leb(Refl()), c.parent);
+            rw(upper);
+            BitVec::to_nat_lt_pow(c.parent)
         }
     }
 
@@ -37,34 +40,39 @@ namespace C::Object::Scalar {
         abi: Target,
         features: List<Feature>,
         site: Site,
+        kind: Transfer,
     }
 
     fn answer(w: View) → u32 { Act::low(Size::b32, w.gpr.rax) }
 
-    struct Result(t: Target, s: Input, x, y: u32, v, w: View) {
-        call: Back(t, s, v, w),
+    fn Done(k: Transfer, t: Target, s: Input, v, w: View) → Sort {
+        match k {
+            call => Back(t, s, v, w),
+            tail => Answer(t, v, s, w),
+        }
+    }
+
+    struct Result(k: Transfer, t: Target, s: Input, x, y: u32, v, w: View) {
+        returned: Done(k, t, s, v, w),
         value: (z: u32) → s.evaluate(x, y) = Some(z) → answer(w) = z,
     }
 
     namespace Invocation(a: Invocation) {
-        fn start(seed: View, x, y: u32) → View { a.site.load(arguments(a.abi, seed, x, y)) }
+        fn start(c: Context, x, y: u32) → View {
+            let v := a.site.load(arguments(a.abi, c.seed, x, y));
+            match a.kind {
+                call => v,
+                tail => v.called(c.pc(), v.rip),
+            }
+        }
 
-        fn outcome(s: Input, seed: View, x, y: u32, w: View) → Sort {
-            Result(a.abi, s, x, y, a.start(seed, x, y), w)
+        fn outcome(s: Input, c: Context, x, y: u32, w: View) → Sort {
+            Result(a.kind, a.abi, s, x, y, a.start(c, x, y), w)
         }
 
         fn Runs(s: Input) → Sort(1) {
-            (seed: View) → (x, y: u32) → Eventually(a.site.own(a.features),
-                Result(a.abi, s, x, y, a.start(seed, x, y)), a.start(seed, x, y))
-        }
-    }
-
-    theorem supplied(t: Target, q: Site, seed: View, x, y: u32):
-        (first(t, q.load(arguments(t, seed, x, y))) = x) × (second(t, q.load(arguments(t, seed, x, y))) = y)
-    {
-        match t {
-            sysv => (by bv_decide, by bv_decide),
-            windows => (by bv_decide, by bv_decide),
+            (c: Context) → (x, y: u32) → Eventually(a.site.own(a.features),
+                Result(a.kind, a.abi, s, x, y, a.start(c, x, y)), a.start(c, x, y))
         }
     }
 
@@ -73,16 +81,46 @@ namespace C::Object::Scalar {
         { code: Code }, { q: Site },
         h: Linked(t, file, s, d, fs, code, q),
         p: Placed(q),
-    ): Invocation::mk(t, fs, q).Runs(s) {
-        λ seed x y => {
-            let v := q.load(arguments(t, seed, x, y));
-            have input := supplied(t, q, seed, x, y);
-            have run := run_at(h, p, arguments(t, seed, x, y));
-            Eventually::weaken(own := q.own(fs), P := Back(t, s, v), Q := Result(t, s, x, y, v),
+    ): Invocation::mk(t, fs, q, Transfer::call).Runs(s) {
+        λ c x y => {
+            let v := q.load(arguments(t, c.seed, x, y));
+            have input := supplied(t, q, c.seed, x, y);
+            have run := run_at(h, p, arguments(t, c.seed, x, y));
+            Eventually::weaken(own := q.own(fs), P := Back(t, s, v), Q := Result(Transfer::call, t, s, x, y, v),
                 v := v, run, λ w ok => Result::mk(ok, λ z defined => ok.result(z, {
                     rw(input.fst, input.snd);
                     defined
                 })))
+        }
+    }
+
+    theorem tail_input(t: Target, q: Site, c: Context, x, y: u32):
+        let v := q.load(arguments(t, c.seed, x, y));
+        (first(t, v.called(c.pc(), v.rip)) = x) × (second(t, v.called(c.pc(), v.rip)) = y)
+    {
+        match t {
+            sysv => supplied(Target::sysv, q, c.seed, x, y),
+            windows => supplied(Target::windows, q, c.seed, x, y),
+        }
+    }
+
+    theorem returns(
+        { t: Target }, { file: List<Byte> }, { s: Input }, { d: Source::Scalar::Definition }, { fs: List<Feature> },
+        { code: Code }, { q: Site },
+        h: Tail(t, file, s, d, fs, code, q),
+        p: Placed(q),
+    ): Invocation::mk(t, fs, q, Transfer::tail).Runs(s) {
+        λ c x y => {
+            let v := q.load(arguments(t, c.seed, x, y));
+            let entry := v.called(c.pc(), v.rip);
+            have r := p.ready(fs, arguments(t, c.seed, x, y));
+            have room := View::calls(own := q.own(fs), v, c.pc(), v.rip, r.stack, c.low, r.up);
+            have ready: Restored(q.own(fs), 0, entry, q) := Restored::mk(r.at, r.instruction, r.body, r.low, room);
+            have run := h.run(q.own(fs), 0, entry, p.sound(fs), λ _ f => f, ready);
+            have input := tail_input(t, q, c, x, y);
+            Eventually::weaken(own := q.own(fs), P := Answer(t, entry, s),
+                Q := Result(Transfer::tail, t, s, x, y, entry), v := entry, run,
+                λ w ok => Result::mk(ok, λ z defined => ok.correct(z, { rw(input.fst, input.snd); defined })))
         }
     }
 }

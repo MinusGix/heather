@@ -1,0 +1,43 @@
+// Execute both System V and Win64 sites with arbitrary high halves
+// in the argument registers. Loading the image keeps those arguments.
+export import self::image;
+import std::core::option;
+import std::data::list::list;
+import std::tactic::bv_decide;
+import x86::Base::Bits;
+import x86::Std::BitVec;
+import x86::Thread::Image;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Syntax::General;
+
+namespace C::Object::Scalar {
+    theorem run_at(
+        { t: Target }, { file: List<Byte> }, { s: Input }, { d: Source::Scalar::Definition }, { fs: List<Feature> },
+        { code: Code }, { q: Site },
+        h: Linked(t, file, s, d, fs, code, q),
+        p: Placed(q),
+        seed: View,
+    ): Eventually(q.own(fs), Back(t, s, q.load(seed)), q.load(seed)) {
+        h.call(q.own(fs), 0, q.load(seed), p.sound(fs), λ _ f => f, p.ready(fs, seed))
+    }
+
+    fn argument(old: Bits(64), x: u32) → Bits(64) { old.slice(32, 32).append(x) }
+
+    fn arguments(t: Target, seed: View, x, y: u32) → View {
+        let r := seed.gpr;
+        match t {
+            sysv => seed with { gpr = r with { rdi = argument(r.rdi, x), rsi = argument(r.rsi, y) } },
+            windows => seed with { gpr = r with { rcx = argument(r.rcx, x), rdx = argument(r.rdx, y) } },
+        }
+    }
+
+    theorem supplied(t: Target, q: Site, seed: View, x, y: u32):
+        (first(t, q.load(arguments(t, seed, x, y))) = x) × (second(t, q.load(arguments(t, seed, x, y))) = y)
+    {
+        match t {
+            sysv => (by bv_decide, by bv_decide),
+            windows => (by bv_decide, by bv_decide),
+        }
+    }
+}

@@ -1,0 +1,80 @@
+// A direct JMP can transfer a caller's return slot to the callee.
+// Neither the jump nor this register-only callee writes memory.
+export import self::registers;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Image;
+import x86::Thread::Fetch;
+import x86::Thread::Follow;
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Rules;
+import x86::Thread::Asm;
+
+namespace C::Object::Scalar {
+    fn jump(q: Site) → AsmLine { AsmLine::mk(q.instruction, Asm::jmp(bv(q.rel, 64))) }
+
+    fn target(v: View, q: Site) → Linear {
+        v.rip + bv(q.instruction.length(), 64) + bv(q.rel, 64)
+    }
+
+    struct Tail(t: Target, file: List<Byte>, s: Input, d: Source::Scalar::Definition,
+        fs: List<Feature>, code: Code, q: Site) {
+        callee: Certificate(t, file, s, d, fs, code),
+        decoded: AsmLine::Right(jump(q)),
+        branch: bv(q.pc + (q.instruction.length() + q.rel), 64) = bv(q.dest, 64),
+        body: q.bytes = code.bytes(),
+    }
+
+    struct Restored(own: Rights, bias: Linear, v: View, q: Site) {
+        at: v.rip = bias + bv(q.pc, 64),
+        instruction: own.Holds(v.rip, q.instruction),
+        body: own.Holds(bias + bv(q.dest, 64), q.bytes),
+        low: (bias + bv(q.dest, 64)).to_nat() < 2 ^ 47,
+        parent: Called(own, v),
+    }
+
+    theorem original(
+        t: Target, { v, w: View }, { s: Input }, pc: Linear,
+        h: Answer(t, v.at(pc), s, w),
+    ): Answer(t, v, s, w) {
+        have r := h.frame.back;
+        have b := HasReturned::mk(v := v, w := w, r.rip, r.rsp, r.saved, r.kept, r.up);
+        match t {
+            sysv => Answer::mk(Frame::Returned::mk(b, h.frame.memory, h.frame.vectors, h.frame.extra), h.correct),
+            windows => Answer::mk(Frame::Returned::mk(b, h.frame.memory, h.frame.vectors, h.frame.extra), h.correct),
+        }
+    }
+
+    namespace Tail({ t: Target }, { file: List<Byte> }, { s: Input }, { d: Source::Scalar::Definition },
+        { fs: List<Feature> }, { code: Code }, { q: Site },
+        h: Tail(t, file, s, d, fs, code, q)) {
+        theorem run(
+            own: Rights, bias: Linear, v: View,
+            sound: Rights::Sound(own), cpu: CPU::Supports(fs, own),
+            ready: Restored(own, bias, v, q),
+        ): Eventually(own, Answer(t, v, s), v) {
+            let pc := target(v, q);
+            have dest: pc = bias + bv(q.dest, 64) := {
+                rw(target, ready.at, Linear::plus_plus, Linear::plus_plus, h.branch);
+                Refl()
+            };
+            have here: AsmLine::Here(own, v, jump(q)) := AsmLine::Here::mk(h.decoded, ready.instruction);
+            have body: own.Holds(pc, code.bytes()) := { rw(dest, -h.body); ready.body };
+            have loaded: h.callee.Loaded(own, v.at(pc)) := {
+                rw(Certificate::Loaded, -h.callee.position.bytes.right);
+                body
+            };
+            have g := ready.parent;
+            have room: Called(own, v.at(pc)) := Called::mk(g.readable, g.lands, g.up);
+            have run := h.callee.implements(own, v.at(pc), sound, cpu, loaded, room);
+            have done := Eventually::weaken(own := own, P := Answer(t, v.at(pc), s), Q := Answer(t, v, s),
+                v := v.at(pc), run, λ w ans => original(t, v := v, w := w, s := s, pc, ans));
+            have low: pc.to_nat() < 2 ^ 47 := { rw(dest); ready.low };
+            AsmLine::step(own := own, sound, Q := Answer(t, v, s), v, jump(q), here, λ _ => ((low, ()), done))
+        }
+    }
+}
