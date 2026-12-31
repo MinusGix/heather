@@ -157,10 +157,10 @@ case list. The Windows wrapper comparison similarly covers every input.
 
 | Replayed input | Source declarations including imports | Arena entries |
 | --- | ---: | ---: |
-| GCC client, both Windows libraries | 23,258 | 31,116 |
-| Clang client, both Windows libraries | 23,226 | 31,084 |
-| First comparison plus six Linux sites | 23,603 | 31,473 |
-| Second comparison plus six Linux sites | 23,559 | 31,429 |
+| GCC client, both Windows libraries | 23,278 | 31,146 |
+| Clang client, both Windows libraries | 23,246 | 31,114 |
+| First comparison plus six Linux sites | 23,619 | 31,494 |
+| Second comparison plus six Linux sites | 23,575 | 31,450 |
 
 All four replays have zero axioms and no unfinished or dependent
 entries. The comparison imports both the Windows client proof and

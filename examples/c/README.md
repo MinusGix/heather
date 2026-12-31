@@ -27,6 +27,8 @@ answer to an existing implementation that examines blocks of 64 bytes.
 
 For actual library builds, see [zlib](#compare-a-real-library),
 [proving a return expression directly from C and machine code](#compare-32-bit-expressions),
+[changing a C contract without changing the executable](../../docs/surveys/c-identical-objects.md),
+[checking the same text in CompCert and Cerberus](../../docs/surveys/c-libuv-clight.md),
 [replacing the wrapper first](#replace-the-wrapper-first),
 [two inlined SQLite calls](#check-two-inlined-calls-in-sqlite),
 [the libuv inventory](#repeat-the-libuv-experiment),
@@ -54,8 +56,9 @@ the build and the result. A failed check leaves the receipt marked
 `unchecked`. Success establishes the import. Use the graph in a separate
 proof to establish what the function does.
 
-`--load` tries the read-only, byte procedure and forwarding readers. To
-select one explicitly, add `--source-proof`, `--procedure` or `--driver`.
+`--load` tries readers for read-only functions, byte procedures,
+forwarders and 32-bit return expressions. To select one explicitly,
+add `--source-proof`, `--procedure`, `--driver` or `--scalar`.
 The record experiment uses the dedicated zlib command below. To emit
 just a graph and choose your own file names, use the following form.
 
@@ -78,7 +81,7 @@ when names repeat. The expanded file can contain private headers.
 
 To explore a translation unit, pass `--list` in place of the function name.
 Each row gives a candidate and its dependencies or the first obstacle.
-It labels procedure and driver candidates. Check them with `--load` before
+It labels procedure, driver and scalar candidates. Check them with `--load` before
 relying on them.
 
 For a rejected definition, [the diagnostic](obstacles.py) quotes
@@ -569,6 +572,45 @@ for each success. The comparison does not check the value returned
 in RAX. Both `frames.json` and the CSV are indexes. Use the proof
 files to check the individual claims.
 
+### Compare two source expressions
+
+You can load signed arithmetic without building an object or describing
+the result. Start with `x + 1 > x` in [edge.c](scalar/edge.c).
+
+```sh
+src=examples/c/scalar/edge.c
+python3 examples/c/read.py "$src" has_successor --scalar --load target/c-ordinary
+python3 examples/c/read.py "$src" has_successor --wrap --prove-as defined --load target/c-wrap
+python3 examples/c/compare.py target/c-ordinary target/c-wrap --rule scalar --out target/c-forward
+python3 examples/c/compare.py target/c-wrap target/c-ordinary --rule scalar --out target/c-reverse
+```
+
+**The last command should fail.** Look in `target/c-reverse/receipt.json`
+for `status` equal to `refuted` and `reason` equal to `undefined`.
+At `2147483647` the addition in ordinary C overflows. In the other
+direction the [rule](scalar/inclusion.hthr) proves every defined
+result survives. It permits a revision to define more inputs. The two
+snapshots must give the same symbol and integer signature.
+
+`--scalar` uses the build's preprocessor, or takes a `.i` directly.
+It can read a GCC expansion without passing the whole file through
+Clang. Try `--scalar --list` for lexical candidates. Inspect
+`C::Parsed` and `C::Value` in `loaded.hthr` for a checked import.
+Without a compilation database, `--wrap` chooses the wrapping model.
+With a database the command line determines the overflow policy.
+`--prove-as defined` selects this reader and requires a proof of
+totality. This and the comparison use Clang to propose a compact tree
+for each selected expression, then check it against the expanded
+text in Heather.
+
+The comparison requires a defined old result at `0 0`. Supply
+`--defined-at X Y` to choose a different example. Put zero in an
+unused slot. Add `--prove-as defined` to require both sides to be
+total. The result can be `checked`, `refuted` or `unchecked`. A
+refutation has a separately checked `counterexample.k1` proving loss
+of definedness or a different return value. An unmet extra requirement
+or a checker limit alone leaves the comparison unresolved.
+
 ### Compare 32-bit expressions
 
 To check a function on your own, try an ordinary C file with a named
@@ -603,7 +645,9 @@ following uses the same file twice, changing the flags. By default the
 checker requires every input to be defined. To allow a partial function
 give its name, one pair of arguments where it is defined and one where
 it is undefined. Use zero for an unused argument. Both witnesses are
-checked. The result on **all** defined arguments is still required.
+checked. Use `--replacement-partial` with the same arguments for a
+partial revision. The result on **all** originally defined arguments
+is still required.
 
 ```sh
 src=examples/c/scalar/edge.c
@@ -628,6 +672,31 @@ python3 examples/c/scalar.py --inventory target/uv-linux/gcc/extended/inventory.
 python3 examples/c/scalar_clients.py target/uv-ints --libuv "$LIBUV" --out target/uv-int-calls
 ```
 
+To go straight from **existing objects** to **linked replacements**,
+select one definition and supply a trusted compilation database and
+an unstripped image per build. This example uses the two Linux
+clients just built. Check `target/uv-ints/receipt.json` for the
+actual entry numbers if the order of your build commands differs.
+
+```sh
+python3 examples/c/scalar.py "$LIBUV/src/unix/core.c" --select uv_translate_sys_error \
+  --database target/uv-linux/gcc/compile_commands.json \
+  --database target/uv-linux/clang/compile_commands.json \
+  --image target/uv-int-calls/gcc_Build0_13 --image target/uv-int-calls/clang_Build1_13 \
+  --caller main --out target/uv-compare
+```
+
+Use `--entry N` if a single database has several commands for the
+file. Omit the images to check just source and object. To compare
+with a different file, add `--replace FILE --replacement-database DB`,
+with `--replacement-entry N` if needed. List all original images
+before the revised ones. These commands use the database flags,
+read the indicated existing object and re-run preprocessing. They
+do not rebuild your software. A proof relates the observed inputs
+even if the object is stale. It cannot attest to the build history.
+See the [one-line edit](../../docs/surveys/c-identical-objects.md)
+for the difference between substituting a source and reusing bytes.
+
 For your own linked program, use the entry identifier from the first
 command and a caller symbol with direct calls to the selected functions.
 
@@ -636,12 +705,37 @@ python3 examples/c/scalar_link.py target/c-min --image Build0_0 /path/to/executa
   --caller main --out target/c-min-call
 ```
 
+By default `scalar_link.py` checks direct near calls. Add `--compare`
+and supply images for every unit to include direct tail jumps and
+check substitutions across sites. This is also the mode of
+`scalar.py --image`. Inspect `calls.json` and `calls.hthr` under
+`linked/` for the latter. Calls write the continuation. A tail jump
+uses the existing return address. In either case the theorem follows
+the machine through the return. It starts with the arguments in their
+ABI registers and leaves unused high bits arbitrary.
+
 The caller and measured text must be available in an unstripped ELF
-or PE file. The theorem checks the near call through the matching
-return, starting with the actual argument registers. It assumes
+or PE file. The proof assumes
 the supplied memory and code permissions. It relies on the measured
 section and symbol locations. Use these tools with trusted local files
 only. The client harness builds and executes the selected programs.
+
+To reproduce the source edit, the comparison with Clight and the
+assembly observation, keep the Linux build available and run
+
+```sh
+python3 examples/c/error_edit.py "$LIBUV" target/uv-linux --controls --out target/uv-edit
+python3 examples/c/rocq/translate.py "$COMPCERT" target/uv-edit \
+  --cerberus --coqchk --out target/uv-models
+python3 examples/c/observe_slot.py "$COMPCERT" target/uv-edit target/uv-models \
+  --controls --out target/uv-stack
+```
+
+The first command is independent of CompCert. The other two need
+[the source build and proof tools](../../docs/surveys/c-libuv-clight.md#reproduce-the-comparison).
+The final check proves both the number and the [stack word](scalar/probe/compare.hthr)
+for each pair of clients. Those observations have different status
+under the calling convention.
 
 ### Compare flag tests
 
@@ -1769,3 +1863,27 @@ individual proofs and on computations in the second reader. See the
 [measurements](../../issues/small-kernel-c-loops.md) and the
 [survey](../../docs/surveys/c-source-survey.md) for limitations, related
 work and what to build next.
+
+## Replay every C example together
+
+For the checked-in Heather modules, start in the repository root with
+a release build. This includes the imported libraries. It needs no C
+compiler and runs separately from proofs generated for particular builds.
+
+```sh
+python3 - <<'PY'
+from pathlib import Path
+paths = sorted(Path("examples/c").rglob("*.hthr"))
+imports = ("import " + "::".join(p.with_suffix("").parts) + ";\n" for p in paths)
+Path("target/c_combined_examples.hthr").write_text("".join(imports))
+PY
+target/release/heather check --root . --cache target/k1-cache \
+  --wire-out target/c_combined_examples.k1 --json target/c_combined_examples.hthr
+target/release/heather replay --arena --max-nodes 9000000 --fuel 3000000000 \
+  --json target/c_combined_examples.k1
+```
+
+The [node count](../../docs/surveys/c-source-survey.md#replay-measurements)
+is above the default input budget. Raising that limit for this file
+does not relax the kernel's proof requirements. Check that `axioms`
+is zero and both `unfinished` and `dependent` are empty.

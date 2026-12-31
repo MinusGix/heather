@@ -10,7 +10,8 @@ is runnable. The [proposal](../../work/design-c.md) leaves the priority of
 | Use an existing semantics | [CompCert and Rocq](#what-to-reuse), [Cerberus and CN](#an-executable-comparison-for-the-difficult-cases) and [other systems](#other-targets-worth-borrowing-from) |
 | Import or replace a function | [The short example](../../examples/c/README.md#load-a-function), [carry a proof through a source edit](#a-different-loop-and-a-real-counterexample), [how many bytes are required](#when-do-the-searches-have-a-result), [the build](#getting-from-a-checkout-to-a-theorem) and [the replacement rule](#what-a-replacement-theorem-should-mean) |
 | Check many functions without a source proof for each | [Automatic checks of returns and memory access](c-frames.md), [every candidate](c-frames.csv) |
-| Check where a compiler may ignore signed overflow | [A source expression, two overflow policies and a linked call](c-scalar.md) |
+| Check a compiler against an existing build | [A return expression, two overflow policies and linked calls or jumps](c-scalar.md) |
+| See what identical executables can hide | [An edit to libuv](c-identical-objects.md) and [what carries over from Clight](c-libuv-clight.md) |
 | Compare real calls on two operating systems | [Windows jump tables and the Linux result](c-libuv-dispatch.md), [the combined inventory](c-libuv-coverage.csv) and [how to run it](../../examples/c/README.md#compare-body-proofs-and-frame-proofs) |
 | Compare the emitted code | [zlib](c-zlib-functions.md), [the linked client](c-zlib-migration.md), [a store and getter from different compilers](c-libuv-updates.md), [function identity in Windows DLLs](c-windows-identity.md), [libuv on Windows](#can-a-correct-getter-give-a-different-answer), [SQLite](c-sqlite-frames.md) and [libuv through glibc](c-libuv-errno.md) |
 | Decide what to implement | [Wishlist and tests](#where-heather-needs-work), [trusted inputs](#what-was-checked-and-what-is-still-trusted) and [replay costs](#replay-measurements) |
@@ -84,6 +85,21 @@ negation. The proof checks that the result is still right for every
 input, then follows 26 linked calls through their returns. Another
 example demonstrates why one substitution between ordinary C and
 `-fwrapv` builds is valid in only one direction.
+
+In [a one-line edit to libuv](c-identical-objects.md) both GCC and
+Clang produced byte-for-byte identical objects before and after the
+edit. So did all four combinations of library and client at link
+time. The revised C lost exactly one defined input. Heather proves
+both that the proposed source substitution fails and that the
+measured machine calls still meet the original contract. You can
+[check that source question](../../examples/c/README.md#compare-two-source-expressions)
+before compiling either version.
+
+We [gave CompCert and Cerberus the identical expanded definitions](c-libuv-clight.md).
+Cerberus identifies the undefined negation. Rocq proves that both
+Clight functions return the same number on every input. Clight defines
+the negation. A separate machine check shows exactly what an assembly
+observer can still distinguish about the use of stack space.
 
 The [Windows version](c-libuv-dispatch.md) of `uv_translate_sys_error`
 has a hundred explicit cases. Both compilers use three jump tables.
@@ -373,7 +389,7 @@ it contains. The [compiler correctness theorem](https://github.com/AbsInt/CompCe
 has specific source and target semantics and hypotheses. It doesn't certify
 this path from bytes to a printed term, or any GCC, Clang or MSVC build.
 
-The [Rocq proofs](../../examples/c/rocq) exercise that boundary on **34
+The [first set of Rocq proofs](../../examples/c/rocq/check.py) exercises that boundary on **34
 distinct function definitions**. Each execution proof concludes
 [`ClightBigstep.Clight2.eval_funcall`](https://github.com/AbsInt/CompCert/blob/v3.18/cfrontend/ClightBigstep.v)
 on the **exported function itself**, with an empty external event trace
@@ -489,6 +505,12 @@ units. Five more are from a separate experiment with isolated definitions.
   getter in the combined unit resolves to the actual internal definition.
   The smaller environment leaves open whether other declarations, macros
   and options in the original units affect their meaning.
+
+[A further pair of exports](c-libuv-clight.md) takes a single definition
+from the expanded Unix `core.c` and edits one return expression. The
+two proofs of execution in [Translate.v](../../examples/c/rocq/Translate.v)
+quantify over every 32-bit argument and leave the input memory unchanged.
+These two isolated definitions are additional to the 34 above.
 
 We regenerated all these exports, checked the proofs with `coqc` and
 rechecked with `coqchk`. The scripts add no axioms. The single-file
@@ -2688,6 +2710,16 @@ time. A useful review starts with the following evidence.
 | Recheck | A replay file for each main group of claims. The harness demands zero axioms and no unfinished or dependent entries in the arena. | The [trusted base](../trust-base.md) of the checker used. The independent reference checker cannot finish all the same proofs today. |
 
 ### Replay measurements
+
+In the [combined check](../../examples/c/README.md#replay-every-c-example-together)
+we imported all 694 Heather modules under `examples/c` into one file.
+It checked 37,383 declarations including the libraries. Both kernels
+rejected the resulting 8,620,225 nodes at the default 8,000,000 limit,
+even with `--partial`. With an explicit `--max-nodes 9000000` and
+`--fuel 3000000000`, the arena replay finished all 51,861 entries.
+It reported zero axioms, unfinished entries and dependent entries.
+This covers the checked-in modules. The proof files generated from
+particular builds get their own replays.
 
 The [wrapper-first experiment](c-zlib-migration.md) on top of
 `5fcd8dd7a` includes all four executables for each compiler in its

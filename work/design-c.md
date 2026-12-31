@@ -42,6 +42,20 @@ to its caller. A compiler can evaluate a machine negation that would
 overflow if evaluated in C. A source refinement has to preserve every
 defined result. Its converse can fail on one input.
 
+An [edit to libuv](../docs/surveys/c-identical-objects.md) left four
+linked executables byte-for-byte unchanged. The GCC and Clang source
+snapshots both admit a checked refutation of the edit. The original
+proof about the bytes still applies. [Existing builds](../docs/surveys/c-scalar.md#working-with-existing-source-and-binaries)
+can supply the preprocessing commands, objects, linked calls and tail
+jumps for these comparisons.
+
+[CompCert and Cerberus](../docs/surveys/c-libuv-clight.md) take the
+same slices. Both Clight executions give the same number on every
+input. Cerberus exhibits the undefined source intermediate. The
+machine comparison includes two CompCert objects which save the
+stack pointer. An assembly caller observes this difference through
+both returns without changing the C result.
+
 [Returning to the expanded C](../docs/surveys/c-libuv-flags.md) gave
 a proof of the value for five libuv queries in four builds. For
 `uv_udp_using_recvmmsg` we reproduced a platform difference with
@@ -134,6 +148,7 @@ compares source ranges, objects and proofs. The
 [migration run](../examples/c/README.md#replace-the-wrapper-first)
 keeps all four ELF inputs together per compiler and checks their
 relocations and destinations. See
-[[small-kernel-c-loops]] for replay costs. The [Rocq results](../examples/c/rocq)
+[[small-kernel-c-loops]] for replay costs and the [combined example](../examples/c/README.md#replay-every-c-example-together)
+for the explicit wire size limit. The [Rocq results](../examples/c/rocq)
 are independent of Heather. This proposal leaves the priority of
 the binary work unchanged.

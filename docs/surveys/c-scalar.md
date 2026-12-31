@@ -28,6 +28,10 @@ For a comparison with the [Windows switch](c-libuv-dispatch.md), we
 used the same Linux calls. The numeric answers agree exactly on all
 nonpositive inputs and 4094.
 
+[Changing one line](c-identical-objects.md) preserved this machine
+behavior while losing a defined input. That example separates
+replacement of a source function from reuse of a specific executable.
+
 ## From expanded input to the caller's result
 
 [Run the example](../../examples/c/README.md#compare-32-bit-expressions).
@@ -75,10 +79,10 @@ come from the platform headers.
 For each definition either compiler's code can supply the other
 compiler's parsed contract on the same ABI. The check includes the
 symbol and signedness of the result and parameters. All ten directions
-replayed in one file (29,076 entries). In the [client](../../examples/c/scalar/observe.c)
+replayed in one file (29,086 entries). In the [client](../../examples/c/scalar/observe.c)
 GCC emitted eight direct call sites and Clang emitted five. Across
 four links that gave 26 site proofs, replayed with the object
-certificates in 29,205 entries. The four executables made 262,200
+certificates in 29,215 entries. The four executables made 262,200
 calls, including descriptor round trips on an open pipe and eight
 boundary values per translator. Those runs test the build and the
 client. The theorem quantifies over all inputs at each measured site.
@@ -120,13 +124,54 @@ negation. Of 32 bodies in eight objects, 28 are total and four have
 both a checked defined and a checked undefined example. All 32
 directions from ordinary to wrapping builds passed (two compilers
 on each side, two ABIs, four functions). The arena replay checked
-29,548 entries. The [second client](../../examples/c/scalar/boundaries.c)
+29,558 entries. The [second client](../../examples/c/scalar/boundaries.c)
 made 4,194,744 calls across 16 executables. It skipped `INT_MAX` for
 the ordinary `has_successor`. All 64 direct call sites replayed with
-the object proofs in 29,791 entries. The Windows provider builds use
+the object proofs in 29,801 entries. The Windows provider builds use
 MinGW GCC or Clang targeting the MSVC ABI. Both client toolchains
 link with MinGW and run under Wine. All four replays had zero axioms,
 unfinished declarations and dependent declarations.
+
+## Working with existing source and binaries
+
+[Compare two imports](../../examples/c/README.md#compare-two-source-expressions)
+even if there is no object. The [same rule](../../examples/c/scalar/inclusion.hthr)
+serves both source and object proofs. An inclusion carries results from
+the original to the replacement. Its use at an actual call requires
+the reverse step in the proof, applying the revised machine's
+certificate to the original caller's requirement.
+
+When the inclusion fails, the solver may print candidate inputs.
+[A separate check](../../examples/c/scalar/counter.hthr) computes the
+two source evaluations on the proposed words and derives a contradiction
+from the purported refinement. It distinguishes loss of definedness from
+two unequal answers. The comparison requires a concrete defined input
+to avoid vacuous success. A bad example or failure to prove the stronger
+totality claim does not establish a disagreement.
+
+For [a trusted compilation database and a linked image](../../examples/c/README.md#compare-32-bit-expressions)
+we used the existing object from each entry. The [transfer rule](../../examples/c/scalar/invoke.hthr)
+also handles a direct tail jump. A near CALL pushes a fresh continuation.
+A JMP inherits its caller's return slot. The proofs place the measured
+code at the indicated addresses, allow independent starting states and
+high register bits, and quantify over all input words. For a tail jump
+the return address can be any of the low 47-bit addresses. The comparison
+checks each direction across every pair of corresponding transfers.
+
+| Existing inputs | Transfers | Directions checked | Arena entries |
+| --- | --- | ---: | ---: |
+| Linux libuv, GCC and Clang, `uv_translate_sys_error` | Three CALLs | 4 | 29,463 |
+| GCC, `has_successor`, ordinary to wrapping | Two CALLs | 1 | 29,451 |
+| Windows, MinGW GCC and clang-cl, `lesser` | Two CALLs and two tail JMPs | 8 | 29,483 |
+| [Edited libuv](c-identical-objects.md), GCC to Clang, both partial | Three CALLs | 2 | 29,457 |
+
+These four arena replays finished with zero axioms, unfinished or
+dependent entries. In the Windows comparison the same caller source
+returned `lesser(has_successor(x), x)`. With ordinary calls the five
+bytes at the second site were `e8 94 ed ff ff`. With a tail jump they
+were `e9 8f ed ff ff`. Both signed displacements go backwards.
+The proof starts at that second transfer with its arguments ready.
+It does not require the first call to have returned a particular value.
 
 ## Boundary
 
@@ -152,6 +197,6 @@ unfinished declarations and dependent declarations.
   It does not prove the startup code, the selection of arguments by
   `main`, or completeness of the disassembly. Substitution still
   requires the new code to be installed and its CPU features available.
-* The default requires a proof of totality. A failed proof, a skipped
+* The object check requires totality by default. A failed proof, a skipped
   function or equal machine code alone says nothing about compiler
   correctness. The full comparison retains the unproved functions.
