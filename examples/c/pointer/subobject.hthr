@@ -1,0 +1,112 @@
+// A pointer cast to a character pointer retains a byte range. Make the
+// granted range explicit. The arithmetic checks allocation identity and
+// both bounds before subtracting a natural number. It permits one past.
+export import self::heap;
+export import examples::c::store::neighbors;
+import std::core::option;
+import std::tactic::ground;
+
+namespace C::Store::Subobject {
+    struct Range {
+        origin: Address,
+        bytes: ℕ,
+    }
+
+    fn Range::back(r: Range, p: Address, n: ℕ) → Pointer {
+        if p.fst = r.origin.fst {
+            if r.origin.snd + n <= p.snd {
+                if p.snd <= r.origin.snd + r.bytes { Some((p.fst, p.snd - n)) } else { None }
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    }
+
+    theorem reverse(a: Address, n: ℕ): (offset(a, n).fst, offset(a, n).snd - n) = a {
+        match a {
+            (i, j) => {
+                have h: j + n - n = j := by omega;
+                cong_fn(λ k => (i, k), h)
+            },
+        }
+    }
+
+    theorem cancel(a, b: Address, n: ℕ, e: offset(a, n) = offset(b, n)): a = b {
+        reverse(a, n).symm.trans(cong_fn(λ (q: Address) => (q.fst, q.snd - n), e)).trans(reverse(b, n))
+    }
+
+    // Includes enclosing objects at a nonzero offset in a larger block.
+    theorem Range::recover(
+        r: Range, a: Address, n: ℕ,
+        same: a.fst = r.origin.fst,
+        low: r.origin.snd <= a.snd,
+        high: a.snd + n <= r.origin.snd + r.bytes,
+    ): r.back(offset(a, n), n) = Some(a) {
+        have room: r.origin.snd + n <= a.snd + n := by omega;
+        rw(back, Condition::taken(same), Condition::taken(room), Condition::taken(high), reverse);
+        Refl()
+    }
+
+    theorem Range::foreign(r: Range, p: Address, n: ℕ, other: p.fst ≠ r.origin.fst): r.back(p, n) = None {
+        rw(back, Condition::skipped(other));
+        Refl()
+    }
+
+    theorem Range::before(r: Range, p: Address, n: ℕ, low: p.snd < r.origin.snd + n): r.back(p, n) = None {
+        have no: ¬r.origin.snd + n <= p.snd := by omega;
+        if same: p.fst = r.origin.fst {
+            Condition::skipped(no)
+        } else {
+            Refl()
+        }
+    }
+
+    theorem Range::from_start(p: Address, size, n: ℕ, nonzero: 0 < n): Range::mk(p, size).back(p, n) = None {
+        have h: p.snd < p.snd + n := by omega;
+        Range::before(Range::mk(p, size), p, n, h)
+    }
+
+    theorem advance(p: Address, n: ℕ, fits: n <= p.snd): offset((p.fst, p.snd - n), n) = p {
+        match p generalizing (fits) {
+            (i, j) => {
+                have h: j - n + n = j := by omega;
+                cong_fn(λ k => (i, k), h)
+            },
+        }
+    }
+
+    // This is also the entire domain. A numerical coincidence with
+    // another allocation cannot yield a successful inverse.
+    struct Source(r: Range, p: Address, n: ℕ, a: Address) {
+        same: a.fst = r.origin.fst,
+        low: r.origin.snd <= a.snd,
+        high: a.snd + n <= r.origin.snd + r.bytes,
+        member: offset(a, n) = p,
+    }
+
+    theorem Range::exact(r: Range, p: Address, n: ℕ, a: Address): r.back(p, n) = Some(a) ↔ Source(r, p, n, a) {
+        have sound: r.back(p, n) = Some(a) → Source(r, p, n, a) := λ h => {
+            if same: p.fst = r.origin.fst {
+                if low: r.origin.snd + n <= p.snd {
+                    if high: p.snd <= r.origin.snd + r.bytes {
+                        have got: (p.fst, p.snd - n) = a := Option::some_inj(h);
+                        have enough: n <= p.snd := by omega;
+                        have room: r.origin.snd <= p.snd - n := by omega;
+                        have bound: p.snd - n + n <= r.origin.snd + r.bytes := by omega;
+                        rw(got.symm);
+                        Source::mk(same, room, bound, advance(p, n, enough))
+                    } else {
+                        Option::none_ne_some(h)
+                    }
+                } else {
+                    Option::none_ne_some(h)
+                }
+            } else {
+                Option::none_ne_some(h)
+            }
+        };
+        ⟨sound, λ src => { rw(src.member.symm); recover(r, a, n, src.same, src.low, src.high) }⟩
+    }
+}
