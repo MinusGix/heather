@@ -11,6 +11,7 @@ import errname_cover as cover
 import errname_default as fallback
 import errname_header as entry
 import errname_link as links
+import errname_object as mapped
 import errname_proof as proof
 import errname_refuse as refuse
 import errname_tables as tables
@@ -25,6 +26,10 @@ def certificates(record, providers):
         yield key, module.proposal(record["links"], providers)
     yield "miss", fallback.misses(record["links"])
     yield "printer", fallback.proposal(record["links"], providers)
+    if record.get("mapped"):
+        inputs = mapped.inputs(record)
+        require(record.setdefault("intervals", inputs) == inputs, "changed object or address evidence")
+        yield "installed", mapped.proposal(record["links"], providers, inputs)
 
 
 def run(opt, providers):
@@ -32,6 +37,8 @@ def run(opt, providers):
     path = opt.out / "receipt.json"
     inputs = opt.strings / "receipt.json"
     record = dict(status="unchecked", strings=str(inputs), strings_sha256=digest(inputs))
+    if opt.mapped:
+        record["mapped"] = True
 
     def save():
         path.write_text(json.dumps(record, indent=2) + "\n")
@@ -46,13 +53,15 @@ def run(opt, providers):
         record[key] = proof.prove(opt.out, key, text)
         save()
     if opt.controls:
-        for row in rows:
+        for i, row in enumerate(rows):
             if row["driver"] == "gcc":
                 platform = "windows" if row["profile"] == "mingw" else "linux"
                 folder = opt.out / platform / "controls"
                 row["refused"] = audit.controls(folder, row)
                 row["refused_arms"] = refuse.arms(folder, record["links"], platform)
                 row["refused_dispatch"] = refuse.dispatch(folder, record["links"], platform)
+                if opt.mapped:
+                    row["refused_placement"] = refuse.installed(folder, record, i)
 
     current = clients.providers(opt.strings)
     require(digest(inputs) == record["strings_sha256"] and current == providers, "different provider inputs")
@@ -65,6 +74,9 @@ def run(opt, providers):
     calls = sum(link["calls"] for link in record["links"])
     print(len(rows), "callers,", len(record["links"]), "links,", calls, "calls,",
           record["sites"], "original copy sites", flush=True)
+    if opt.mapped:
+        print(len(record["intervals"]), "complete mapped intervals,",
+              sum(len(r["relocation"]["fields"]) for r in record["intervals"]), "relocation fields", flush=True)
     if record["comparison"]:
         print(len(record["comparison"]["shared"]), "shared numbers,",
               len(record["comparison"]["by_name"]), "corresponding names", flush=True)
@@ -76,6 +88,7 @@ def main():
     cli.add_argument("--sysroot", type=Path, help="MinGW sysroot for Windows Clang")
     cli.add_argument("--out", type=Path, required=True, help="fresh directory under the checkout")
     cli.add_argument("--controls", action="store_true", help="require rejection of edits to the caller")
+    cli.add_argument("--mapped", action="store_true", help="also check all original callers against GNU ld maps")
     opt = cli.parse_args()
     opt.strings = opt.strings.resolve()
     opt.out = opt.out.resolve()

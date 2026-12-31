@@ -140,8 +140,13 @@ def build(cfg, index, items, ids, platform, report):
             exe = cc.dest / ("_".join((other["driver"], version)) + cc.suffix)
             # Explicit members precede the archive. Other libuv dependencies
             # come from the caller's own build.
+            extra = []
+            mapped = report.get("mapped") and version == "forward"
+            if mapped:
+                map_file = exe.with_name(exe.name + ".map")
+                extra = ["-Wl,--discard-none", "-Xlinker", "-Map=" + str(map_file)]
             link = [cc.cc, *cc.flags, str(obj), row["object"], v["object"], row["archive"],
-                    *cc.link, *cc.libraries, "-o", str(exe)]
+                    *cc.link, *cc.libraries, *extra, "-o", str(exe)]
             invoke(link)
             picture = observed(exe, platform, other, version)
             answer = responses([*cc.runner, exe], inputs, answers)
@@ -149,9 +154,12 @@ def build(cfg, index, items, ids, platform, report):
                     and digest(Path(row["object"])) == row["object_sha256"]
                     and digest(Path(row["archive"])) == row["archive_sha256"]
                     and digest(Path(v["object"])) == v["object_sha256"], "changed link inputs")
-            report["links"].append(dict(caller=index, copy=j, version=version, platform=platform,
-                                        command=command, client_sha256=client, link=link, image=picture,
-                                        responses_sha256=answer, calls=counts["calls"]))
+            entry = dict(caller=index, copy=j, version=version, platform=platform,
+                         command=command, client_sha256=client, link=link, image=picture,
+                         responses_sha256=answer, calls=counts["calls"])
+            if mapped:
+                entry.update(map=str(map_file), map_sha256=digest(map_file))
+            report["links"].append(entry)
             print(platform, cc.name, other["driver"], version, counts["calls"], "calls,",
                   len(picture["calls"]), "copy sites", flush=True)
 

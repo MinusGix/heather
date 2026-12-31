@@ -5,7 +5,9 @@ from copy import deepcopy
 import errname_cover
 import errname_default
 import errname_header
+import errname_object
 import errname_tables
+from check import bytes_term, literal
 from field_checks import refuses
 from k1 import check, require
 
@@ -153,3 +155,46 @@ def dispatch(out, links, platform):
         bad.append(name)
     print("Rejected", len(bad), "changes to dispatch and formatting", flush=True)
     return bad
+
+
+def installed(out, record, index):
+    """Keep the entire caller and compare independently measured pieces with it."""
+    originals = [link for link in record["links"] if link["version"] == "forward"]
+    item, row = next((link, r) for link, r in zip(originals, record["intervals"], strict=True)
+                     if link["caller"] == index)
+    table = item["paths"]["tables"][0]
+    call = item["image"]["calls"][0]
+    code = bytes.fromhex(row["linked"]["bytes"])
+    pc = row["linked"]["address"]
+
+    def proposal(grid=table, addr=call["pc"], raw=code):
+        return f"""import examples::c::errname::positions;
+import x86::Thread::Decoded;
+namespace C::Object::ErrName::Control {{
+{bytes_term("bytes", bytes(raw))}
+    fn routine → Fragment {{ Fragment::mk({pc}, bytes) }}
+    fn instruction → Fragment {{ Fragment::mk({addr}, {literal(bytes.fromhex(call["instruction"]))}) }}
+    fn build → Build {{ Build::{item["paths"]["build"]} }}
+{errname_tables.grid("system", grid)}
+
+    theorem inside: Grid::Inside(routine, system) {{
+        Grid::Inside::mk({errname_object.PART}, Refl())
+    }}
+
+    theorem included: routine.Part(instruction) {{ {errname_object.PART} }}
+}}"""
+
+    positive = out / "placed.hthr"
+    positive.write_text(proposal())
+    check(positive, seconds=600)
+    # Change a signed entry and its representation together. The
+    # table still agrees with its words but points outside the caller.
+    bad = deepcopy(table)
+    bad["table"]["raw"] = "ffffff7f" + bad["table"]["raw"][8:]
+    refuses(out / "outside.hthr", proposal(grid=bad), "inside")
+    changed = bytearray(code)
+    changed[call["pc"] - pc + 1] ^= 1
+    refuses(out / "displaced.hthr", proposal(raw=changed), "included")
+    refuses(out / "moved.hthr", proposal(addr=call["pc"] + 1), "included")
+    print("Rejected an out-of-range table target and two changes to call placement", flush=True)
+    return ["outside", "displaced", "moved"]
