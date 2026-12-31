@@ -70,7 +70,7 @@ def patches(data, target, directory, at, size):
             raise Unsupported(f"text relocation at {pos:#x} can change the selected instructions")
 
 
-def site(path, data, name, skip, length):
+def site(path, data, name, skip, length, *, relocating=False):
     if not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9.]*", name):
         raise Unsupported("expected an ASCII function name")
     if skip < 0 or (length is not None and length <= 0):
@@ -99,7 +99,8 @@ def site(path, data, name, skip, length):
     n = limit - skip if length is None else length
     if n <= 0 or skip + n > limit:
         raise Unsupported(f"requested interval does not fit the symbol bound of {limit} bytes")
-    patches(data, target, directory, start + skip, n)
+    if not relocating:
+        patches(data, target, directory, start + skip, n)
     exact = target == "linux" and n == limit
     return dict(**place, binding="local" if local else "external", start=start, length=n, bound=limit,
                 offset=directory[2] + start + skip, section=directory[0],
@@ -172,23 +173,28 @@ def profile(text, requested):
     return sorted(features)
 
 
-def read(path, name, skip=0, length=None, image=None, features=()):
+def read(path, name, skip=0, length=None, image=None, features=(), *, mapping=None):
     if any(not re.fullmatch("[a-z][a-zA-Z0-9_]*", key) for key in features):
         raise Unsupported("expected a processor feature name")
     path = path.resolve(strict=True)
     data = path.read_bytes()
-    info = site(path, data, name, skip, length)
+    info = site(path, data, name, skip, length, relocating=mapping is not None)
     at = info["start"] + skip
     body = data[info["offset"]:info["offset"] + info["length"]]
     if len(body) != info["length"]:
         raise Unsupported("truncated object")
-    lines = partition(proposed(path, info), at, body)
+    if mapping is None:
+        lines = partition(proposed(path, info), at, body)
+    else:
+        require(image and Path(image).resolve() == mapping.image.path, "different linked image")
+        at, body = mapping.interval(info, body)
+        lines = partition(mapping.lines, at, body)
     targets, internal = direct(lines, at)
     require(path.read_bytes() == data, "object changed during inspection")
     for r in lines:
         r["features"] = profile(r["hint"], features)
     info.update(lines=lines, bytes_sha256=sha256(body), targets=targets, internal=internal,
                 features=sorted({f for r in lines for f in r["features"]}))
-    if image:
+    if image and mapping is None:
         info["linked"] = linked(image, info, body)
     return info, data

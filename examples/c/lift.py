@@ -6,6 +6,7 @@ from collections import Counter
 import json
 from pathlib import Path
 import re
+import signal
 import struct
 import subprocess
 import sys
@@ -61,9 +62,11 @@ def prove(out, report, data, rows, stem):
         with diagnostic.open("w") as log:
             passed = check(src, wire=wire, seconds=1800, arena_fuel=3_000_000_000, stderr=log)
     except subprocess.CalledProcessError as exc:
-        if exc.returncode != 1 or exc.cmd[2:3] != ["check"]:
+        limit = exc.returncode == -signal.SIGABRT and b"memory allocation of " in diagnostic.read_bytes()
+        if exc.cmd[2:3] != ["check"] or (exc.returncode != 1 and not (limit and len(rows) > 1)):
             raise
-        report["attempts"].append({"file": src.name, "log": diagnostic.name, "symbols": [r["name"] for r in rows]})
+        report["attempts"].append({"file": src.name, "log": diagnostic.name, "symbols": [r["name"] for r in rows],
+                                   "returncode": exc.returncode})
         if len(rows) == 1:
             row, = rows
             row.update(status="no verdict", reason=refusal(src, diagnostic))
@@ -88,6 +91,21 @@ def prove(out, report, data, rows, stem):
     save(out, report)
 
 
+def batches(rows, limit):
+    """Keep a function together. Account for decoder terms, not just the number of symbols."""
+    packet = []
+    count = 0
+    for row in rows:
+        n = len(row["lines"])
+        if packet and count + n > limit:
+            yield packet
+            packet, count = [], 0
+        packet.append(row)
+        count += n
+    if packet:
+        yield packet
+
+
 def inspect(args):
     out, path = args.out, args.object
     out.mkdir(parents=True)
@@ -96,13 +114,19 @@ def inspect(args):
     path = path.resolve(strict=True)
     data = path.read_bytes()
     report.update(file=str(path), sha256=sha256(data))
+    mapping = None
+    if getattr(args, "link_map", None):
+        from relocate import Mapping
+        mapping = Mapping(path, data, args.linked, args.link_map, getattr(args, "map_object", None))
+        report["mapping"] = mapping.identity()
     todo = names(path) if args.all else args.symbols
     if not todo:
         raise Unsupported("no text symbols selected")
     pending = []
     for key in todo:
         try:
-            row, observed = lift_input.read(path, key, args.offset, args.length, args.linked, args.feature)
+            row, observed = lift_input.read(path, key, args.offset, args.length, args.linked, args.feature,
+                                            mapping=mapping)
             require(data == observed, "file changed between symbols")
             row["status"] = "unchecked"
             pending.append(row)
@@ -112,7 +136,20 @@ def inspect(args):
         report["symbols"].append(row)
     save(out, report)
     if pending:
-        prove(out, report, data, pending, "lifted")
+        packets = list(batches(pending, 1200)) if mapping is not None else [pending]
+        for i, packet in enumerate(packets):
+            stem = "lifted" if len(packets) == 1 else f"lifted_{i}"
+            prove(out, report, data, packet, stem)
+    if args.controls and report["proofs"]:
+        if mapping is None:
+            from lift_controls import controls
+        else:
+            from relocate_checks import controls
+        accepted = [r for r in pending if r["status"] == "decoded"]
+        # Exercise a real relocation whenever the batch has one.
+        focus = next((r for r in accepted if r.get("relocation", {}).get("fields")), accepted[0])
+        report["refused"] = controls(out, data, focus)
+        report["control_symbol"] = focus["name"]
     require(path.read_bytes() == data, "object changed during proof")
     for stem, proof in report["proofs"].items():
         members = [r for r in pending if r.get("proof") == stem]
@@ -121,11 +158,10 @@ def inspect(args):
     for r in pending:
         if "linked" in r:
             require(sha256(Path(r["linked"]["image"]).read_bytes()) == r["linked"]["sha256"], "changed executable")
-    if args.controls and report["proofs"]:
-        from lift_controls import controls
-        report["refused"] = controls(out, data, next(r for r in pending if r["status"] == "decoded"))
-    accepted = sum(r["status"] == "decoded" for r in pending)
-    report["status"] = "checked" if accepted == len(todo) else ("partial" if accepted else "no verdict")
+    if mapping is not None:
+        require(mapping.identity() == report["mapping"], "mapping changed")
+    count = sum(r["status"] == "decoded" for r in pending)
+    report["status"] = "checked" if count == len(todo) else ("partial" if count else "no verdict")
     save(out, report)
     return report
 
@@ -142,6 +178,8 @@ def main():
     cli.add_argument("--offset", type=number, default=0, help="byte offset within one named function")
     cli.add_argument("--length", type=number, help="byte length of one interval")
     cli.add_argument("--linked", type=Path, help="also require a matching interval in an unstripped executable")
+    cli.add_argument("--link-map", type=Path, help="check relative relocations using a GNU ld map and --linked")
+    cli.add_argument("--map-object", help="exact object label in the map, defaults to the absolute object path")
     cli.add_argument("--feature", action="append", default=[], help="additional x86 Feature name, repeatable")
     cli.add_argument("--controls", action="store_true", help="also require rejection of altered evidence")
     cli.add_argument("--out", type=Path, required=True, help="new directory under the checkout")
@@ -153,6 +191,10 @@ def main():
         cli.error("select distinct function names or --all")
     if (args.offset or args.length is not None) and len(args.symbols) != 1:
         cli.error("select one named function with --offset or --length")
+    if args.link_map and not args.linked:
+        cli.error("--link-map requires --linked")
+    if args.map_object and not args.link_map:
+        cli.error("--map-object requires --link-map")
     try:
         result = inspect(args)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:

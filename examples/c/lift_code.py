@@ -3,6 +3,7 @@
 from check import bytes_term, literal
 from k1 import require
 import object_tables
+import relocate_code
 from read import sha256
 
 
@@ -19,7 +20,8 @@ import x86::Thread::Image;
 
 def imports(rows):
     encoder = "import x86::Thread::Encoded;\n" if any(r["features"] for r in rows) else ""
-    return IMPORTS + encoder
+    mapped = "import examples::c::object::relocated;\n" if any("relocation" in r for r in rows) else ""
+    return IMPORTS + encoder + mapped
 
 
 def groups(rows):
@@ -94,22 +96,15 @@ def certificate(row, label):
     pos = row["offset"]
     body = b"".join(bytes.fromhex(item["bytes"]) for item in row["lines"])
     require(sha256(body) == row["bytes_sha256"], "different instruction bytes")
-    proof = f"""namespace {label} {{
-    fn name → List<Byte> {{ b"{row["name"]}" }}
+    if "relocation" in row:
+        require(row["linked"]["bytes"] == body.hex(), "different linked instructions")
+        extraction = relocate_code.rebuild(row)
+        program = relocate_code.PROGRAM
+    else:
+        extraction = location(row) + f"""
 
-{bytes_term("bytes", body)}
-
-{location(row)}
-
-    theorem contents: object.slice({pos}, bytes.len()) = Some(bytes) {{ Refl() }}
-
-    fn features → List<Feature> {{ [{", ".join("Feature::" + f for f in row["features"])}] }}
-
-{decode(row["lines"])}
-
-    theorem assembled: lines.bytes() = bytes {{ Refl() }}
-
-    theorem checked: Checked(abi, object, name, site, {pos}, features, lines) {{
+    theorem contents: object.slice({pos}, bytes.len()) = Some(bytes) {{ Refl() }}"""
+        program = f"""    theorem checked: Checked(abi, object, name, site, {pos}, features, lines) {{
         Checked::mk({{ rw(assembled); found }}, {{ rw(assembled); contents }}, decoded)
     }}
 
@@ -119,12 +114,26 @@ def certificate(row, label):
         held: own.Holds(base, object.drop({pos}).take(bytes.len())),
     ): Program(own, base, lines) {{
         checked.program(sound, cpu, {{ rw(assembled); held }})
-    }}
+    }}"""
+    proof = f"""namespace {label} {{
+    fn name → List<Byte> {{ b"{row["name"]}" }}
+
+{bytes_term("bytes", body)}
+
+{extraction}
+
+    fn features → List<Feature> {{ [{", ".join("Feature::" + f for f in row["features"])}] }}
+
+{decode(row["lines"])}
+
+    theorem assembled: lines.bytes() = bytes {{ Refl() }}
+
+{program}
 
     theorem destinations: targets(lines, 0) = {row["targets"]} {{ Refl() }}
 
     theorem branches: internal(lines) = {str(row["internal"]).lower()} {{ rw(internal, destinations); Refl() }}"""
-    if "linked" in row:
+    if "linked" in row and "relocation" not in row:
         linked = bytes.fromhex(row["linked"]["bytes"])
         proof += f"""
 
@@ -153,6 +162,9 @@ def unit(label, data, rows):
              bytes_term("object", data)]
     if any(r["extent"] != "NODUPLICATES contribution" for r in rows):
         terms.append(object_tables.directory(target, data))
+    if any("relocation" in r for r in rows):
+        require(all("relocation" in r for r in rows), "mixed link modes")
+        terms.append(relocate_code.values(rows))
     for row in rows:
         terms.append(certificate(row, symbol(row)))
     terms.append("}")
