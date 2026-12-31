@@ -1,0 +1,94 @@
+// The layout maps live bytes injectively. Its bytes may wrap.
+// A bound on a complete object gives the stronger linear result.
+// A congruence can also be used without a no-wrap hypothesis.
+export import self::separate;
+export import examples::c::transfer::layout;
+import std::data::bitvec::ring;
+import std::num::nat;
+import std::tactic::say;
+import std::text::string;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+
+namespace C::Object::Transfer::Layout({ space: Store::Space }, map: Layout(space)) {
+    theorem separated(
+        { a, b: Store::Address }, { n, m: ℕ }, { r, w: Bool },
+        x: Store::Region(space, a, n, r),
+        y: Store::Region(space, b, m, w),
+    ): Store::Separate(a, n, b, m) ↔ Range::mk(map.at(a), n).Apart(Range::mk(map.at(b), m)) {
+        ⟨
+            λ clear z left right => {
+                let i := Bits::toNat(z - map.at(a));
+                let j := Bits::toNat(z - map.at(b));
+                have same := map.recover(a, z).trans(map.recover(b, z).symm);
+                clear(i, left, j, right, map.distinct(Store::offset(a, i), Store::offset(b, j),
+                    live_at(x, i, left), live_at(y, j, right), same))
+            },
+            λ clear i hi j hj eq => {
+                let z := map.at(Store::offset(a, i));
+                have ilt: i < 2^64 := le_trans(hi, le_trans(le_trans(le_add_r(a.snd, n), x.fits),
+                    le_of_lt(BitVec::to_nat_lt_pow(x.block.size))));
+                have jlt: j < 2^64 := le_trans(hj, le_trans(le_trans(le_add_r(b.snd, m), y.fits),
+                    le_of_lt(BitVec::to_nat_lt_pow(y.block.size))));
+                have first: Bits::toNat(z - map.at(a)) < n := { rw(map.index, Linear::between(map.at(a), i, ilt)); hi };
+                have second: Bits::toNat(z - map.at(b)) < m := {
+                    rw(eq, map.index, Linear::between(map.at(b), j, jlt));
+                    hj
+                };
+                clear(z, first, second)
+            },
+        ⟩
+    }
+
+    theorem number(p: Store::Address, i: ℕ): map.at(Store::offset(p, i)).to_nat() = (map.at(p).to_nat() + i) % 2^64 {
+        rw(map.index);
+        word_rep_add(word_rep(map.at(p)), word_rep_const(64, i))
+    }
+
+    theorem congruent(
+        p: Store::Address, i, n, m: ℕ,
+        base: map.at(p).to_nat() % n = 0,
+        pos: 0 < m,
+        weak: n % m = 0,
+        word: (2^64) % m = 0,
+        step: i % m = 0,
+    ): map.at(Store::offset(p, i)).to_nat() % m = 0 {
+        have small: map.at(p).to_nat() % m = 0 := dvd_trans(m, n, map.at(p).to_nat(), pos, weak, base);
+        rw(map.number, mod_mod_of_dvd(_, 2^64, m, pos, word), add_mod(_, i, m, pos), small, step);
+        mod_of_lt(0, m, pos)
+    }
+
+    theorem extent(
+        p: Store::Address, i, n, m: ℕ,
+        room: map.at(p).to_nat() + n <= 2^64,
+        fits: i + m <= n,
+    ): map.at(Store::offset(p, i)).to_nat() + m <= 2^64 {
+        rw(map.number);
+        have end := add_le_mono_l(map.at(p).to_nat(), i + m, n, fits);
+        rw(-add_assoc) in end;
+        le_trans(add_le_mono_r(m, _, _, mod_le(map.at(p).to_nat() + i, 2^64)), le_trans(end, room))
+    }
+}
+
+theorem c_aligned(
+    { space: C::Store::Space }, { map: C::Object::Transfer::Layout(space) }, { p: C::Store::Address }, { n: ℕ },
+    base: map.at(p).to_nat() % n = 0,
+    { q: C::Store::Address }, { m: ℕ }, inst a: C::Store::Path::At(p, q),
+    pos: OrSay(Nat::le_bool(1, m) = true, "need a positive alignment") := by compute,
+    weak: OrSay(n % m = 0, ("cannot infer field alignment from ", n)) := by compute,
+    word: OrSay((2^64) % m = 0, ("alignment must divide the address space ", m)) := by compute,
+    step: OrSay(a.index % m = 0, ("misaligned field at offset ", a.index)) := by compute,
+): map.at(q).to_nat() % m = 0 {
+    rw(a.at);
+    map.congruent(p, a.index, n, m, base, le_of_leb(pos), weak, word, step)
+}
+
+theorem c_extent(
+    { space: C::Store::Space }, { map: C::Object::Transfer::Layout(space) }, { p: C::Store::Address }, { n: ℕ },
+    room: map.at(p).to_nat() + n <= 2^64,
+    { q: C::Store::Address }, { m: ℕ }, inst a: C::Store::Path::At(p, q),
+    fits: OrSay(Nat::le_bool(a.index + m, n) = true, ("field exceeds object at offset ", a.index)) := by compute,
+): map.at(q).to_nat() + m <= 2^64 {
+    rw(a.at);
+    map.extent(p, a.index, n, m, room, le_of_leb(fits))
+}

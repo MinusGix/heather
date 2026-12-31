@@ -49,15 +49,106 @@ namespace C::Tactic::Refuse {
 """
 
 
+SOURCE = """import examples::c::tactic::cells;
+import examples::c::tactic::layout;
+import examples::c::tactic::test;
+import std::core::option;
+import x86::Init::Basic;
+import x86::Base::Bits;
+
+namespace C::Store::Path::Refuse {
+    theorem readonly(s: Space, p: Address, g: Region(s, p, 48, false)): Region(s, p, 8, true) { by c_region(g) }
+
+    theorem too_far(s: Space, p: Address, g: Region(s, p, 24, true)): Region(s, offset(p, 17), 8, false) {
+        by c_region(g)
+    }
+
+    theorem huge(s: Space, p: Address, g: Region(s, p, 24, true)): Region(s, offset(p, 2^64), 8, false) {
+        by c_region(g)
+    }
+
+    theorem collide(p: Address): Separate(offset(offset(p, 24), 4), 8, offset(p, 35), 1) { by c_disjoint }
+
+    theorem unknown(p, q: Address): Separate(p, 4, q, 8) { by c_disjoint }
+
+    theorem forged(m: Pointers::Heap, p: Address, x: u64): Pointers::Holds(Pointers::scalar(m, p, 8, x), p, Some(p)) {
+        by c_pointer
+    }
+
+    theorem torn(m: Pointers::Heap, p: Address, v: Pointer, x: u8):
+        Pointers::Holds(Pointers::scalar(Pointers::assign(m, p, v), offset(p, 7), 1, x), p, v)
+    {
+        by c_pointer
+    }
+
+    theorem stale(m: Pointers::Heap, p: Address, x, y: u32):
+        Pointers::Scalar(Pointers::scalar(Pointers::scalar(m, p, 4, x), p, 4, y), p, 4, x)
+    {
+        by c_value
+    }
+
+    theorem overlap(m: Pointers::Heap, p: Address, v: Pointer):
+        Pointers::Preserves(m, Pointers::assign(m, offset(p, 3), v), p, 4)
+    {
+        by c_preserve
+    }
+
+    theorem damaged(m: Pointers::Heap, p: Address, v: Pointer, prior: Pointers::Holds(m, p, v), x: u8):
+        Pointers::Holds(Bulk::snapshot(Pointers::scalar(m, p, 1, x), offset(p, 16), p, 8), offset(p, 16), v)
+    {
+        by c_follow(prior)
+    }
+
+    theorem incomplete(
+        m: Pointers::Heap, p: Address, v: Pointer,
+        prior: Pointers::Holds(m, p, v),
+    ): Pointers::Holds(Bulk::snapshot(m, offset(p, 16), p, 7), offset(p, 16), v) {
+        by c_follow(prior)
+    }
+
+    theorem wrong(
+        s: Space, l: Object::Transfer::Layout(s), p: Address,
+        h: l.at(p).to_nat() % 8 = 0,
+    ): l.at(offset(p, 12)).to_nat() % 8 = 0 {
+        by c_aligned(h)
+    }
+
+    theorem stronger(
+        s: Space, l: Object::Transfer::Layout(s), p: Address,
+        h: l.at(p).to_nat() % 4 = 0,
+    ): l.at(offset(p, 8)).to_nat() % 8 = 0 {
+        by c_aligned(h)
+    }
+
+    theorem beyond(
+        s: Space, l: Object::Transfer::Layout(s), p: Address,
+        h: l.at(p).to_nat() + 32 <= 2^64,
+    ): l.at(offset(p, 25)).to_nat() + 8 <= 2^64 {
+        by c_extent(h)
+    }
+
+    theorem sign(x, y: u32, h: Bits::msb(x & y) = true): x.sign_bit() = true { c_sign(h) }
+}
+"""
+
+
 def exercise(tmp):
     source = tmp / "tactics.hthr"
-    source.write_text("import examples::c::tactic::tests;\nimport examples::c::tactic::batches;\n")
+    source.write_text("".join(f"import examples::c::tactic::{name};\n"
+                              for name in ("tests", "batches", "objects", "fields")))
     check(source, wire=source.with_suffix(".k1"), seconds=600, arena_fuel=3_000_000_000)
     names = re.findall(r"theorem (\w+)\(", NEGATIVE)
     refuses(tmp / "tactic_failures.hthr", NEGATIVE, names, "cannot separate byte ranges",
             "there is no instance", "need a full-width write", "a store may modify",
             "a write may overlap", marker="c_apart")
-    print(f"Rejected {len(names)} false or unsupported memory proofs", flush=True)
+    more = re.findall(r"theorem (\w+)\(", SOURCE)
+    refuses(tmp / "bad_objects.hthr", SOURCE, more, "source ranges may overlap",
+            "there is no instance", "a later write may break the pointer",
+            "a later write may change the scalar", "source fragments may have changed",
+            "a write may break the pointer copy", "misaligned field at offset 12",
+            "cannot infer field alignment from 4", "field exceeds object at offset 25",
+            "Bits::msb(x & x)", "Bits::msb(x & y)", marker="insufficient permission or bytes")
+    print(f"Rejected {len(names) + len(more)} false or unsupported proofs", flush=True)
 
 
 if __name__ == "__main__":

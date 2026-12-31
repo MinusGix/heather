@@ -1,0 +1,22 @@
+import self::cells;
+import self::layout;
+import x86::Thread::Ranges;
+import std::core::option;
+
+namespace C::Store::Path::Test::Fields({ s: Space }, l: Object::Transfer::Layout(s), p: Address) {
+    theorem back(h: l.at(p).to_nat() % 8 = 0): l.at(offset(offset(p, 176), 8)).to_nat() % 8 = 0 { by c_aligned(h) }
+
+    theorem flag(h: l.at(p).to_nat() % 8 = 0): l.at(offset(p, 12)).to_nat() % 4 = 0 { by c_aligned(h) }
+
+    theorem callback(h: l.at(p).to_nat() + 472 <= 2^64): l.at(offset(offset(p, 248), 208)).to_nat() + 8 <= 2^64 {
+        by c_extent(h)
+    }
+
+    theorem slots(g: Region(s, p, 472, true)):
+        Range::mk(l.at(offset(offset(p, 248), 8)), 8).Apart(Range::mk(l.at(offset(offset(p, 248), 208)), 8))
+    {
+        have r: Region(s, offset(offset(p, 248), 8), 8, false) := by c_region(g);
+        have w: Region(s, offset(offset(p, 248), 208), 8, true) := by c_region(g);
+        l.separated(r, w).mp(by c_disjoint)
+    }
+}
