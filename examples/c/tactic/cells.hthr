@@ -1,0 +1,89 @@
+// Read the most recent full typed value or copy. Traversing a more
+// recent update requires a proof that its destination misses every
+// requested fragment. Copies look in the pre-state.
+export import self::separate;
+export import examples::c::pointer::update;
+import std::core::bool;
+import std::core::option;
+import std::tactic::say;
+import std::text::string;
+
+namespace C::Store::Pointers {
+    fn pointer(p: Pointer, i: ℕ) → Cell { Cell::part(p, i) }
+
+    fn bytes({ n: ℕ }, x: BitVec(8 * n), i: ℕ) → Cell { Cell::byte(digit(x.to_nat(), i)) }
+
+    fn read(m: Heap, p: Address, i: ℕ) → Cell { m(offset(p, i)) }
+
+    class Known(m: Heap, p: Address, n: ℕ, data: ℕ → Cell) {
+        safe: Bool,
+        proof: safe = true → (i: ℕ) → i < n → m(offset(p, i)) = data(i),
+    }
+
+    inst fn newest({ m: Heap }, { p: Address }, { n: ℕ }, { x: ℕ → Cell }) → Known(Bulk::write(m, p, n, x), p, n, x) {
+        Known::mk(true, λ _ => Bulk::placed(m, p, n, x))
+    }
+
+    inst fn previous(
+        { m: Heap },
+        { p, q: Address },
+        { n, k: ℕ },
+        { x, y: ℕ → Cell },
+        inst d: Path::Check(p, n, q, k),
+        inst prior: Known(m, p, n, x),
+    ) → Known(Bulk::write(m, q, k, y), p, n, x) {
+        Known::mk(d.ok && prior.safe, λ yes i hi => {
+            have ⟨clear, earlier⟩ := Bool::and_true_split(yes);
+            Bulk::frame(m, q, k, y, offset(p, i), d.proof(clear, i, hi)).trans(prior.proof(earlier, i, hi))
+        })
+    }
+
+    inst fn copy(
+        { m: Heap },
+        { p, q: Address },
+        { n: ℕ },
+        { x: ℕ → Cell },
+        inst prior: Known(m, q, n, x),
+    ) → Known(Bulk::snapshot(m, p, q, n), p, n, x) {
+        Known::mk(prior.safe, λ yes i hi =>
+            Bulk::copied(m, p, q, n, i, hi).trans(prior.proof(yes, i, hi)))
+    }
+
+    inst fn before({ m: Heap }, { p: Address }, { n: ℕ }) → Known(m, p, n, read(m, p)) {
+        Known::mk(true, λ _ _ _ => Refl())
+    }
+}
+
+theorem c_pointer(
+    { m: C::Store::Pointers::Heap }, { a: C::Store::Address }, { v: C::Store::Pointer },
+    inst t: C::Store::Pointers::Known(m, a, 8, C::Store::Pointers::pointer(v)),
+    ok: OrSay(t.safe = true, "a later write may break the pointer") := by compute,
+): C::Store::Pointers::Holds(m, a, v) {
+    t.proof(ok)
+}
+
+theorem c_value(
+    { m: C::Store::Pointers::Heap }, { a: C::Store::Address }, { n: ℕ }, { v: BitVec(8 * n) },
+    inst t: C::Store::Pointers::Known(m, a, n, C::Store::Pointers::bytes(n := n, v)),
+    ok: OrSay(t.safe = true, "a later write may change the scalar") := by compute,
+): C::Store::Pointers::Scalar(m, a, n, v) {
+    t.proof(ok)
+}
+
+theorem c_follow(
+    { m: C::Store::Pointers::Heap }, { a: C::Store::Address }, { v: C::Store::Pointer },
+    old: C::Store::Pointers::Holds(m, a, v),
+    { k: C::Store::Pointers::Heap }, { b: C::Store::Address },
+    inst t: C::Store::Pointers::Known(k, b, 8, C::Store::Pointers::read(m, a)),
+    ok: OrSay(t.safe = true, "a write may break the pointer copy") := by compute,
+): C::Store::Pointers::Holds(k, b, v) {
+    λ i h => t.proof(ok, i, h).trans(old(i, h))
+}
+
+theorem c_preserve(
+    { m, k: C::Store::Pointers::Heap }, { a: C::Store::Address }, { n: ℕ },
+    inst t: C::Store::Pointers::Known(k, a, n, C::Store::Pointers::read(m, a)),
+    ok: OrSay(t.safe = true, "source fragments may have changed") := by compute,
+): C::Store::Pointers::Preserves(m, k, a, n) {
+    t.proof(ok)
+}

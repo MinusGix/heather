@@ -1,0 +1,64 @@
+// Bounds in the source heap are natural numbers. Offsets are not
+// reduced modulo a machine word. A derivation can forget write
+// permission, but it cannot invent a longer or a writable object.
+export import examples::c::store::neighbors;
+import examples::c::store::view;
+import std::core::bool;
+import std::tactic::say;
+import std::text::string;
+
+namespace C::Store::Path {
+    class At(base, field: Address) {
+        index: ℕ,
+        at: field = offset(base, index),
+    }
+
+    inst fn root({ p: Address }) → At(p, p) {
+        At::mk(0, zero_offset(p).symm)
+    }
+
+    inst fn field({ p, q: Address }, { n: ℕ }, inst a: At(p, q)) → At(p, offset(q, n)) {
+        At::mk(a.index + n, cong_fn(λ (x: Address) => offset(x, n), a.at).trans(offset_add(p, a.index, n)))
+    }
+
+    theorem permission(
+        { space: Space }, { p: Address }, { n: ℕ }, { granted: Bool },
+        h: Region(space, p, n, granted),
+        write: Bool,
+        ok: (! write || granted) = true,
+    ): Region(space, p, n, write) {
+        match write {
+            false => Region::mk(h.block, h.live, h.fits, Refl()),
+            true => {
+                have needs: granted = true := ok;
+                rw(needs) in h;
+                h
+            },
+        }
+    }
+
+    namespace At({ p, q: Address }, a: At(p, q)) {
+        fn covered(n, m: ℕ, granted, write: Bool) → Bool {
+            Nat::le_bool(a.index + m, n) && (! write || granted)
+        }
+
+        theorem part(
+            { space: Space }, { n, m: ℕ }, { granted, write: Bool },
+            h: Region(space, p, n, granted),
+            ok: a.covered(n, m, granted, write) = true,
+        ): Region(space, q, m, write) {
+            have ⟨bound, allowed⟩ := Bool::and_true_split(ok);
+            rw(a.at);
+            permission(h.part(a.index, m, le_of_leb(bound)), write, allowed)
+        }
+    }
+}
+
+theorem c_region(
+    { space: C::Store::Space }, { p: C::Store::Address }, { n: ℕ }, { granted: Bool },
+    h: C::Store::Region(space, p, n, granted),
+    { q: C::Store::Address }, { m: ℕ }, { write: Bool }, inst a: C::Store::Path::At(p, q),
+    ok: OrSay(a.covered(n, m, granted, write) = true, ("insufficient permission or bytes at offset ", a.index)) := by compute,
+): C::Store::Region(space, q, m, write) {
+    a.part(h, ok)
+}

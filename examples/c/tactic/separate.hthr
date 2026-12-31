@@ -1,0 +1,111 @@
+// Separation in an allocation. Ranges may have different lengths.
+// A fact about distinct allocation identities also suffices. Names
+// of distinct C variables alone say nothing about aliasing.
+export import self::region;
+import std::core::bool;
+import std::num::nat;
+import std::tactic::say;
+import std::text::string;
+
+namespace C::Store {
+    fn Separate(x: Address, n: ℕ, y: Address, m: ℕ) → Sort {
+        (i: ℕ) → i < n → Outside(y, m, offset(x, i))
+    }
+
+    namespace Separate {
+        theorem along(
+            { x, y, a, b: Address }, { n, m: ℕ },
+            left: x = a,
+            right: y = b,
+            h: Separate(a, n, b, m),
+        ): Separate(x, n, y, m) {
+            rw(left, right);
+            h
+        }
+
+        theorem distinct({ x, y: Address }, { n, m: ℕ }, other: x.fst ≠ y.fst): Separate(x, n, y, m) {
+            λ i _ j _ eq => other(cong_fn(λ (a: Address) => a.fst, eq))
+        }
+
+        theorem ordered({ x, y: Address }, { n, m: ℕ }, before: x.snd + n <= y.snd): Separate(x, n, y, m) {
+            λ i hi j _ eq => {
+                have same: x.snd + i = y.snd + j := cong_fn(λ (a: Address) => a.snd, eq);
+                have end: x.snd + n <= x.snd + i := { rw(same); le_trans(before, le_add_l(y.snd, j)) };
+                lt_irrefl(i, le_trans(hi, le_of_add_le_add_l(x.snd, n, i, end)))
+            }
+        }
+
+        theorem swap({ x, y: Address }, { n, m: ℕ }, h: Separate(x, n, y, m)): Separate(y, m, x, n) {
+            λ j hj i hi eq => h(i, hi, j, hj, eq.symm)
+        }
+    }
+
+    namespace Path {
+        class Pair(x, y: Address) {
+            base: Address,
+            a: ℕ,
+            b: ℕ,
+            left: x = offset(base, a),
+            right: y = offset(base, b),
+        }
+
+        inst fn same({ x: Address }) → Pair(x, x) {
+            Pair::mk(x, 0, 0, zero_offset(x).symm, zero_offset(x).symm)
+        }
+
+        theorem further({ x, p: Address }, { i: ℕ }, h: x = offset(p, i), n: ℕ): offset(x, n) = offset(p, i + n) {
+            cong_fn(λ (a: Address) => offset(a, n), h).trans(offset_add(p, i, n))
+        }
+
+        inst fn first({ x, y: Address }, { n: ℕ }, inst f: Pair(x, y)) → Pair(offset(x, n), y) {
+            Pair::mk(f.base, f.a + n, f.b, further(f.left, n), f.right)
+        }
+
+        inst fn second({ x, y: Address }, { n: ℕ }, inst f: Pair(x, y)) → Pair(x, offset(y, n)) {
+            Pair::mk(f.base, f.a, f.b + n, f.left, further(f.right, n))
+        }
+
+        theorem earlier(p: Address, i, j, n, m: ℕ, h: i + n <= j): Separate(offset(p, i), n, offset(p, j), m) {
+            have before: p.snd + i + n <= p.snd + j := { rw(add_assoc); add_le_mono_l(p.snd, i + n, j, h) };
+            Separate::ordered(before)
+        }
+
+        theorem apart(
+            p: Address, i, j, n, m: ℕ,
+            h: (Nat::le_bool(i + n, j) || Nat::le_bool(j + m, i)) = true,
+        ): Separate(offset(p, i), n, offset(p, j), m) {
+            if first: Nat::le_bool(i + n, j) {
+                earlier(p, i, j, n, m, le_of_leb(first))
+            } else {
+                have second: Nat::le_bool(j + m, i) = true := { rw(first) in h; h };
+                Separate::swap(earlier(p, j, i, m, n, le_of_leb(second)))
+            }
+        }
+
+        class Clear(x: Address, n: ℕ, y: Address, m: ℕ) {
+            proof: Separate(x, n, y, m),
+        }
+
+        class Check(x: Address, n: ℕ, y: Address, m: ℕ) {
+            ok: Bool,
+            proof: ok = true → Separate(x, n, y, m),
+        }
+
+        inst fn calculated({ x, y: Address }, { n, m: ℕ }, inst f: Pair(x, y)) → Check(x, n, y, m) {
+            Check::mk(Nat::le_bool(f.a + n, f.b) || Nat::le_bool(f.b + m, f.a), λ yes => {
+                Separate::along(f.left, f.right, apart(f.base, f.a, f.b, n, m, yes))
+            })
+        }
+
+        inst fn supplied({ x, y: Address }, { n, m: ℕ }, inst c: Clear(x, n, y, m)) → Check(x, n, y, m) {
+            Check::mk(true, λ _ => c.proof)
+        }
+    }
+}
+
+theorem c_disjoint(
+    { x: C::Store::Address }, { n: ℕ }, { y: C::Store::Address }, { m: ℕ }, inst p: C::Store::Path::Check(x, n, y, m),
+    ok: OrSay(p.ok = true, ("source ranges may overlap at lengths ", (n, (" and ", m)))) := by compute,
+): C::Store::Separate(x, n, y, m) {
+    p.proof(ok)
+}
