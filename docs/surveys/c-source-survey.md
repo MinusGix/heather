@@ -14,6 +14,7 @@ is runnable. The [proposal](../../work/design-c.md) leaves the priority of
 | Check a compiler against an existing build | [A return expression, two overflow policies and linked calls or jumps](c-scalar.md) |
 | Prove a change safe for one caller | [The precondition, two compiled callers and the exact point where they differ](c-caller-range.md) |
 | Replace part of a function | [An overlapping IPv6 shift, three edits and the original loops in ELF and COFF](c-libuv-shift.md) |
+| Decide if a buffer edit preserves a caller's observations | [An exact test for replacing a loop by a scan and `memmove`](c-libuv-strscpy.md) |
 | See what identical executables can hide | [An edit to libuv](c-identical-objects.md) and [what carries over from Clight](c-libuv-clight.md) |
 | Compare real calls on two operating systems | [Windows jump tables and the Linux result](c-libuv-dispatch.md), [the combined inventory](c-libuv-coverage.csv) and [how to run it](../../examples/c/README.md#compare-body-proofs-and-frame-proofs) |
 | Compare the emitted code | [zlib](c-zlib-functions.md), [the linked client](c-zlib-migration.md), [a store and getter from different compilers](c-libuv-updates.md), [function identity in Windows DLLs](c-windows-identity.md), [libuv on Windows](#can-a-correct-getter-give-a-different-answer), [SQLite](c-sqlite-frames.md) and [libuv through glibc](c-libuv-errno.md) |
@@ -811,6 +812,15 @@ memory relation works on all paths. These results leave the surrounding
 parser open. Across 32 links through the
 public API, 138,816 of 2,744,064 calls changed the address, all from
 the edit that cleared too many bytes.
+
+[The bounded string copy](c-libuv-strscpy.md) shows a different issue.
+The loop may have supplied its own next input byte. Scanning first
+changes what is read. Heather checks the complete original routine
+through return in the ELF and COFF builds. For the edit, it proves an
+exact test in terms of the input bytes. The test admits 5,937 of 8,943
+rightward overlaps in the corpus. If the caller discards the return
+it admits 544 more. Both versions have been exercised on every one of
+those inputs, including the rejected cases where the results differ.
 
 The [caller](../../examples/c/copy_find.c) is a separate translation unit.
 Its [import](../../examples/c/store/caller.hthr) includes both prototypes

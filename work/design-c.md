@@ -128,6 +128,13 @@ The surrounding parser and final output copy have been tested
 through the public caller. The wrong length loses bytes in
 138,816 calls.
 
+[The string copy](../docs/surveys/c-libuv-strscpy.md) has a complete
+machine proof for the four original objects and sixteen linked calls.
+An input-only condition characterizes exactly when scanning first and
+calling `memmove` preserves every cell. The caller's use of the return
+changes that condition. We checked both rules on the two expanded bodies
+and all 602,288 pairs of calls.
+
 ## Remaining
 Most functions have no verdict. Three of 159 zlib definitions fit the
 general read-only importer. We need a broader account of integer

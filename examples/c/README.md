@@ -34,6 +34,7 @@ For actual library builds, see [zlib](#compare-a-real-library),
 [two inlined SQLite calls](#check-two-inlined-calls-in-sqlite),
 [the libuv inventory](#repeat-the-libuv-experiment),
 [the combined report](#compare-body-proofs-and-frame-proofs),
+[the exact rule for replacing a string copy](#check-an-overlapping-string-copy),
 [Windows jump tables and the Linux result](#check-the-windows-error-switches),
 [one store across compilers](#follow-a-store-through-a-linked-caller),
 [one changed comparison](#change-the-timer-comparison),
@@ -1380,6 +1381,33 @@ The other two edits preserve every tested answer. `--controls` also
 requires rejection of eight source changes, 16 changes to objects or
 symbol claims and four changes to linked code per platform. For a source-only example, check
 [the nonzero witness](move/witness.hthr) or [the general comparison](move/compare.hthr).
+
+### Check an overlapping string copy
+
+Use either or both of the `--prove` builds above. Supply the sysroot
+only with `--windows`. The driver checks libuv's `uv__strscpy` against
+its actual ELF and COFF code and tries a source edit in a fresh folder.
+
+```sh
+python3 examples/c/strings.py "$LIBUV" --linux target/uv-linux \
+  --windows target/uv-win --sysroot /usr/x86_64-w64-mingw32 \
+  --out target/uv-strings --controls
+```
+
+In `receipt.json`, follow a provider's `returns`, `replacement`,
+`member` and `routes` to the proofs in `strings.hthr`. The first
+two start with the [reader](strings/read.hthr) and the expanded
+source. [The exact rule](strings/replacement.hthr) says when a scan
+followed by `memmove` has the same effect. Use `keep = false` for
+a caller that discards the signed return. [The small examples](strings/witnesses.hthr)
+exhibit a changed return and a new failed read.
+
+The [object proof](strings/member.hthr) covers the complete original
+function. [The linked proof](strings/machine.hthr) starts before each
+measured near call and returns to its successor. Each platform has four
+original and four edited executables. The [results and assumptions](../../docs/surveys/c-libuv-strscpy.md)
+separate proofs about the original machine code, source-level replacement
+and tests of the edited executable.
 
 ### Compare body proofs and frame proofs
 
