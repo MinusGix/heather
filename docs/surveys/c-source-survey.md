@@ -1,6 +1,6 @@
 # Loading and proving real C in Heather
 
-Investigation, 30 December 2026. The [example](../../examples/c/README.md)
+Investigation, 31 December 2026. The [example](../../examples/c/README.md)
 is runnable. The [proposal](../../work/design-c.md) leaves the priority of
 [replacing Linux code](../../work/linux-replacement.md) unchanged.
 
@@ -10,7 +10,7 @@ is runnable. The [proposal](../../work/design-c.md) leaves the priority of
 | Use an existing semantics | [CompCert and Rocq](#what-to-reuse), [Cerberus and CN](#an-executable-comparison-for-the-difficult-cases) and [other systems](#other-targets-worth-borrowing-from) |
 | Import or replace a function | [The short example](../../examples/c/README.md#load-a-function), [carry a proof through a source edit](#a-different-loop-and-a-real-counterexample), [how many bytes are required](#when-do-the-searches-have-a-result), [the build](#getting-from-a-checkout-to-a-theorem) and [the replacement rule](#what-a-replacement-theorem-should-mean) |
 | Check many functions without a source proof for each | [Automatic checks of returns and memory access](c-frames.md), [every candidate](c-frames.csv) |
-| Compare the emitted code | [zlib](c-zlib-functions.md), [the linked client](c-zlib-migration.md), [function identity in Windows DLLs](c-windows-identity.md), [libuv on Windows](#can-a-correct-getter-give-a-different-answer), [SQLite](c-sqlite-frames.md) and [libuv through glibc](c-libuv-errno.md) |
+| Compare the emitted code | [zlib](c-zlib-functions.md), [the linked client](c-zlib-migration.md), [a store and getter from different compilers](c-libuv-updates.md), [function identity in Windows DLLs](c-windows-identity.md), [libuv on Windows](#can-a-correct-getter-give-a-different-answer), [SQLite](c-sqlite-frames.md) and [libuv through glibc](c-libuv-errno.md) |
 | Decide what to implement | [Wishlist and tests](#where-heather-needs-work), [trusted inputs](#what-was-checked-and-what-is-still-trusted) and [replay costs](#replay-measurements) |
 
 ## Recommendation
@@ -72,6 +72,14 @@ reads eight bytes and Clang reads four for [the same signed
 return](#when-the-machine-reads-half-the-member). Both meet the
 contract. We also [proved agreement between linked clients](#one-caller-two-compilers)
 mixing the two compilers on each target.
+
+We also [put the compilers on opposite sides of a store](c-libuv-updates.md).
+GCC sets a timer's repeat interval, Clang reads it back, or vice versa.
+The wrapper itself can come from either compiler. In all 16 linked
+executables the theorem follows the actual call and tail jump through
+to the return. It says which field changes, which other bytes must stay
+the same and which incoming register supplies the result. The field is
+at the same offset on both platforms. The records have different sizes.
 
 [Five flag tests](c-libuv-flags.md) take the automatic checks all the
 way to the C result. For every word, GCC and Clang agree within each

@@ -1,6 +1,6 @@
 ---
 title: Prove what existing C does and replace one function at a time
-reviewed: 2026-12-30
+reviewed: 2026-12-31
 milestone: hih-foreign-code
 ---
 ## Done when
@@ -41,6 +41,13 @@ a proof of the value for five libuv queries in four builds. For
 `uv_udp_using_recvmmsg` we reproduced a platform difference with
 a public sequence of calls. For `uv_is_active` the theorem describes
 a difference whose reachability needs separate evidence.
+
+[Linking a timer setter to a getter](../docs/surveys/c-libuv-updates.md)
+gives a stronger result for a shared field. We varied the compiler of
+the caller, writer and reader independently. The theorem accounts for
+the spill, two distinct return slots, both calling conventions and the
+updated heap. The distinct compiler choices need no intermediate-state
+assumptions at the call site.
 
 [Four archive members](../docs/surveys/c-libuv-buffer.md) implement the
 same struct constructor. One ABI returns two registers. Another puts the

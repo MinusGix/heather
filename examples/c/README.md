@@ -29,6 +29,7 @@ For actual library builds, see [zlib](#compare-a-real-library),
 [replacing the wrapper first](#replace-the-wrapper-first),
 [two inlined SQLite calls](#check-two-inlined-calls-in-sqlite),
 [the libuv inventory](#repeat-the-libuv-experiment),
+[one store across compilers](#follow-a-store-through-a-linked-caller),
 [allocator callbacks](#follow-allocator-callbacks) and [the two
 Clang targets that disagree](#compare-enum-clients).
 
@@ -971,6 +972,44 @@ comparison. `same` counts identical bytes, `different_size` differing
 lengths and `different_bytes` differences at equal lengths.
 `left` and `right` mean only GCC or only Clang had a symbol. For
 `no_left_range` and `no_right_range` both had the symbol.
+
+### Follow a store through a linked caller
+
+Use the same build outputs. The two inventories of one target go in
+GCC, Clang order. [The reader](updates.py) proposes assignments from
+actual object code, reprocesses the selected C and checks the setter
+against its measured record layout. It also finds getters of that field
+and checks every pairing. The three `void *` stores use their earlier
+pointer certificates.
+
+```sh
+python3 examples/c/updates.py target/uv-linux/gcc/extended/inventory.json \
+  target/uv-linux/clang/extended/inventory.json --out target/uv-stores --controls
+python3 examples/c/update_clients.py "$LIBUV" target/uv-stores \
+  --out target/uv-timers --prove --controls
+```
+
+For Windows give `updates.py` the two `target/uv-win` inventories and
+write into two new directories. Add
+`--windows --sysroot /usr/x86_64-w64-mingw32` to `update_clients.py`.
+
+The [driver](update_clients.py) requires GNU `nm`, `ar`, `objcopy` and
+`objdump`. The two functions are in the same archive member. It gives
+other symbols new names to let the linker take the setter and getter
+from different compilers. It verifies the original section bytes and
+the two linked instruction streams. The [caller](update/roundtrip.c)
+uses the same public names throughout. Each executable runs a
+[client](update/client.c) on 65,543 values. With `--prove` Heather also
+reads the caller's preprocessed definition and checks both branches,
+the return registers, the heap update and the memory frame for arbitrary
+inputs. See [the worked example](../../docs/surveys/c-libuv-updates.md)
+for the assumptions and the disassembly.
+
+`receipt.json` lists the stores, prior pointer proofs, skipped candidates,
+source intervals and comparisons. `clients.json` records the link commands,
+the three code ranges per call, test results and theorem names. The
+`service` theorems in `calls.hthr` import `updates.hthr`. Each run with
+`--controls` must reject the edited claims at the intended declarations.
 
 ### Compare a struct return
 
