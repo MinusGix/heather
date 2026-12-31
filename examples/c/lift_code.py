@@ -37,13 +37,19 @@ def groups(rows):
         yield block
 
 
-def decode(rows):
+def decode(rows, *, expose_bytes=False):
     """Check small groups separately and join their universal decoder proofs."""
+    def instruction(row):
+        raw = literal(bytes.fromhex(row["bytes"]))
+        line = f"candidate(features, {raw}).get(Triv)"
+        # Code.from skips instructions by their size. Expose the bytes of
+        # skipped instructions without normalizing the decoder on each jump.
+        return f"AsmLine::mk({raw}, {line}.instr)" if expose_bytes else line
+
     text, parts = [], []
     for block in groups(rows):
         name = "block" + str(block[0]["offset"])
-        lines = "\n".join(f'        candidate(features, {literal(bytes.fromhex(r["bytes"]))}).get(Triv),'
-                          for r in block)
+        lines = "\n".join(f"        {instruction(r)}," for r in block)
         if block[0]["features"]:
             proof = f"Code::encoded(features, {name}, Refl())"
         else:
@@ -94,7 +100,7 @@ def location(row):
     }}"""
 
 
-def certificate(row, label):
+def certificate(row, label, *, expose_bytes=False):
     pos = row["offset"]
     body = b"".join(bytes.fromhex(item["bytes"]) for item in row["lines"])
     require(sha256(body) == row["bytes_sha256"], "different instruction bytes")
@@ -126,7 +132,7 @@ def certificate(row, label):
 
     fn features → List<Feature> {{ [{", ".join("Feature::" + f for f in row["features"])}] }}
 
-{decode(row["lines"])}
+{decode(row["lines"], expose_bytes=expose_bytes)}
 
     theorem assembled: lines.bytes() = bytes {{ Refl() }}
 
@@ -157,7 +163,7 @@ def symbol(row):
     return "Fn_" + row["name"].replace("_", "__").replace(".", "_dot_")
 
 
-def unit(label, data, rows):
+def unit(label, data, rows, *, expose_bytes=False):
     target = rows[0]["target"]
     require(all(r["target"] == target and r["object_sha256"] == sha256(data) for r in rows), "mixed objects")
     terms = [f"namespace C::Object::Lift::{label} {{", f'    fn abi → Target {{ Target::{rows[0]["abi"]} }}',
@@ -169,6 +175,6 @@ def unit(label, data, rows):
     elif any(r["extent"] != "NODUPLICATES contribution" for r in rows):
         terms.append(object_tables.directory(target, data))
     for row in rows:
-        terms.append(certificate(row, symbol(row)))
+        terms.append(certificate(row, symbol(row), expose_bytes=expose_bytes))
     terms.append("}")
     return "\n\n".join(terms)

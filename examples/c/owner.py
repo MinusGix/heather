@@ -7,8 +7,10 @@ import subprocess
 
 from k1 import ROOT, check, heather, require, verify_replay
 from lift_libuv import digest, save
+import owner_changes
 from owner_evidence import collect
 import owner_linked
+import owner_setup
 import owner_source
 from read import sha256
 
@@ -44,6 +46,22 @@ def linked(args, pairs, record):
         record["altered"] = owner_linked.controls(args.out / "altered", pairs)
 
 
+def handoff(args, pairs, record):
+    """Keep each pair small enough for the standard wire node limit."""
+    record["handoff"] = {}
+    for p in pairs:
+        name = p["name"]
+        key = "registration_" + name
+        proof = prove(args.out, key, owner_setup.proposal([p]))
+        record["handoff"][key] = proof
+        data = record["pairs"][name]
+        data["registration"] = key
+        data["theorems"].append(f"C::Object::Work::Observed::{name}::study")
+        save(args.out / "receipt.json", record)
+    if args.controls:
+        record["registration_changes"] = owner_changes.controls(args.out / "registration_changes", pairs)
+
+
 def run(args):
     fingerprint, pairs = collect(args.clients)
     args.out.mkdir(parents=True)
@@ -60,14 +78,17 @@ def run(args):
     record["source"] = prove(args.out, "source", owner_source.proposal(pairs))
     if args.linked:
         linked(args, pairs, record)
+    if args.handoff:
+        handoff(args, pairs, record)
     if args.controls:
         sample = pairs[0]
         record["control_pair"] = sample["name"]
         record["refused"] = owner_source.controls(args.out / "controls", sample)
     require(collect(args.clients) == (fingerprint, pairs), "inputs changed during proof")
     verify_replay(args.out, "source", record["source"])
-    for key, proof in record.get("linked", {}).items():
-        verify_replay(args.out, key, proof)
+    for group in ("linked", "handoff"):
+        for key, proof in record.get(group, {}).items():
+            verify_replay(args.out, key, proof)
     record["status"] = "checked"
     save(path, record)
     print(len(pairs), "host and callback pairs. See", path)
@@ -78,6 +99,8 @@ def main():
     parser.add_argument("clients", type=Path, help="trusted local result from owner_clients.py")
     parser.add_argument("--out", type=Path, required=True, help="new output directory in the checkout")
     parser.add_argument("--linked", action="store_true", help="also check both linked versions through the lock call")
+    parser.add_argument("--handoff", action="store_true",
+                        help="also prove the registration path and link to both callback prefixes")
     parser.add_argument("--controls", action="store_true", help="require targeted refusals of altered claims")
     args = parser.parse_args()
     args.clients = args.clients.resolve()

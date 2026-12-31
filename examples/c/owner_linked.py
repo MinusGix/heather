@@ -53,8 +53,8 @@ def pair(terms):
     return items[0]
 
 
-def object_code(row, label):
-    return lift_code.unit(label, Path(row["file"]).read_bytes(), [row])
+def object_code(row, label, *, expose_bytes=False):
+    return lift_code.unit(label, Path(row["file"]).read_bytes(), [row], expose_bytes=expose_bytes)
 
 
 def body(row, label):

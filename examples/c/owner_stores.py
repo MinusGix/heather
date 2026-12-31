@@ -68,7 +68,7 @@ def stores(name, row, layout, side):
     parent, child, cb, cursor = regs
     label = name + side + "Async"
     value = f"Source::Owner::Measured::{name}::layout"
-    return f"""{object_code(row, label)}
+    return f"""{object_code(row, label, expose_bytes=True)}
 
 namespace C::Object::Work::Observed::{name}::{side}::Async {{
 {body(row, label)}

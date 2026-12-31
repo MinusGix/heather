@@ -717,6 +717,50 @@ and either the member or load offset. They leave the measured code
 alone. Checking the rest of the callback, the lock and the scheduler
 would need more specifications.
 
+### Start at the call that registers the callback
+
+Use the same uninstrumented links as above. This checks both callback
+versions and also follows the caller and initializer. The two proofs
+share one source edit and one measured layout per pair.
+
+```sh
+python3 examples/c/owner.py target/uv-owner --handoff --controls --out target/uv-registration
+```
+
+Open `registration_LinuxGccClang.hthr` and find `study`. In this pair
+GCC built the caller and initializer. Clang built the old and new
+callbacks. The two arguments to `study` are specifications for the two
+links' external calls. [The call rule](object/perform.hthr) requires
+an implementation proof when the call is reached. See
+[the service obligations](owner/services.hthr) and
+[the platform proof](owner/platform.hthr).
+
+1. Apply [`Comparison::install`](owner/handoff.hthr) at the four
+   instructions ending with the call in `uv_loop_init`. Given the
+   permissions, addresses and successful service results, both links
+   reach the instruction after the callback store. The proof derives
+   the contents of the owner and callback slots from the writes.
+2. For arbitrary service results, use [`Assembly::initialize`](owner/setup.hthr).
+   An existing Linux watcher skips both calls. A new watcher needs
+   `eventfd` and `uv__io_init_start`. A negative result takes the
+   corresponding error path. The proof stops on entry to that handler.
+   On Windows the writes start at the entry of `uv_async_init`.
+3. Apply [`Comparison::lock`](owner/handoff.hthr) at a later invocation
+   through the stored callback. Supply preservation of the typed
+   fragments and the two byte ranges, the live objects and the new
+   stack conditions. Other memory can change. This proves which mutex
+   the two executions pass to `uv_mutex_lock`. The schedule, the
+   intermediate code and continuous lifetime remain obligations.
+
+The additional rejection tests cover each compiler's registration code.
+In separate Linux executables, the following observer checks the first
+and second handles and forces a real `eventfd` failure with a process-local
+file limit. These are observations about the service calls.
+
+```sh
+python3 examples/c/owner_watch.py "$LIBUV" target/uv-linux target/uv-owner --out target/uv-watch
+```
+
 ### Check an object you already have
 
 Use the output of `--load` with an existing x86-64 ELF or COFF object.
