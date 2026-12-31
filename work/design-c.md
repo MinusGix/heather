@@ -81,12 +81,16 @@ conversions, the lifetime of objects and the effects of calls. The
 Windows experiments use Clang, MinGW and Wine. Try Microsoft's compiler
 with its headers on a Windows builder. The independent small kernel
 can check the graphs and the three search outcomes but runs
-out on the full reader. The existing
-`--extern` path expects a private calling contract. A general C import
-needs correct stack alignment at the call site. The zlib leaf proof
-only justifies its specific instructions. With [a 16-byte-aligned local](../docs/surveys/c-zlib-migration.md#what-if-the-callee-needs-stack-alignment)
-the same wrapper preserved every numeric answer and missed the required
-alignment. An ordinary C forwarder satisfied both conditions.
+out on the full reader.
+
+The [typed import](../docs/surveys/c-zlib-migration.md#what-can-the-typed-import-prove)
+produces a caller with an assumption about its C provider. For the zlib
+builds we can check the actual caller and both providers separately
+without that assumption. The [stack test](../docs/surveys/c-zlib-migration.md#what-if-the-callee-needs-stack-alignment)
+found a missed alignment requirement behind a correct numeric result.
+Padding the caller's frame repaired that case. We still need a general
+rule connecting the typed assumption to a proof about C with memory
+effects.
 
 ## Resume
 Start with the [example](../examples/c/README.md) and

@@ -595,10 +595,12 @@ seven options from `-O0` to `-Oz` separately. It needs toolchains
 that accept those options. The default driver names can be set with
 `GCC`, `CLANG` and `MINGW_CC`.
 
-Read `results.json` with `builds.hthr`. A `refusal` records where
-the generator stopped on that function. A `theorem` is only a
-proposal until the group replays and the report changes to
-`checked`. Find the function's namespace and open its `accepted`
+Read `results.json`. The `proof` for each build names `builds.hthr`
+or a numbered file of the same form. Each contains at most fourteen
+objects so that the full comparison fits the checker’s memory limit.
+A `refusal` records where the generator stopped on that function.
+A `theorem` is only a proposal until every file replays and the
+report changes to `checked`. Find the function's namespace and open its `accepted`
 theorem. It mentions both the source and the instructions in this
 object. Follow the referenced `shape` for a proof that can be
 shared by multiple compilers or builds.
@@ -781,23 +783,56 @@ target/release/heather replay --arena --fuel 3000000000 target/rechecked.k1
 
 The [external import proof](external/implementation.hthr) is specific
 to these verified leaf bodies. `--extern` requires Heather's internal
-calling contract. In particular the nested call has
-[unusual stack alignment](external/exercise.hthr). Do not substitute
-an arbitrary C function on the strength of a matching declaration.
+calling contract. The [nested call](external/exercise.hthr) preserves
+the System V entry alignment. The other requirements on the callee
+still need checking.
+
+### Use a typed C import
+
+The [typed version](external/typed.hthr.in) uses the language's
+`extern C fn` with the original zlib symbol. The argument and result
+are each a single word in this LP64 build. With the complete migration
+above, use the same compilers, including any `--extra-gcc` options.
+
+```sh
+python3 examples/c/typed.py target/c-migration --out target/c-typed --controls
+```
+
+There are two ways to inspect this run.
+
+- `typed.hthr` and `conditional.hthr` contain or import **one C axiom**.
+  Read `typed.contract` and `typed.h` for its requirements. A plain
+  check of the declaration must refuse it. To inspect the compiler
+  proof run `target/release/heather check --root target/c-typed --allow-axioms target/c-typed/conditional.hthr`.
+- `concrete.hthr` imports the two **axiom-free** proofs from the
+  migration. It embeds the actual new object and header as byte lists.
+  It checks file equality, the generated declaration in each client's
+  scope and both ways of providing the callee. The driver relinks all
+  three programs that contained the wrapper on each compiler. It
+  requires each executable to match the corresponding checked file
+  byte for byte, including the control. The [comparison](../../docs/surveys/c-zlib-migration.md#what-can-the-typed-import-prove)
+  explains why this works for this object.
+
+To repeat the independent proof, keep `caller.hthr`, `provider.hthr`
+and `second.hthr` beside `concrete.hthr`. Run the two replay commands
+above with `target/c-typed/concrete.hthr` as the input instead of
+`target/c-migration/gcc_link.hthr`. No axiom option is needed. The
+controls change the symbol in the object and the location of the
+prototype in the header. Neither edited input should pass.
 
 ### Check the alignment of a nested C call
 
 `--extern` is a contract for calls to separately proved Heather
 routines. [A particular C leaf can meet it](../../docs/surveys/c-zlib-migration.md#a-separate-check-through-the-heather-compiler).
 The next experiment puts a C function with an aligned array in between.
-It is a diagnostic of the private calling convention. Do not generalize
-the path to unexamined C callees.
+This tests a part of the calling convention the original leaf did
+not exercise.
 
 From the same checkout, using the completed `migrate.py` output and
 the same trusted tools, run
 
 ```sh
-python3 examples/c/align.py target/c-migration --out target/c-align --controls
+python3 examples/c/align.py target/c-migration --out target/c-align --controls --require-aligned
 ```
 
 If the migration used extra GCC versions, pass the same `--extra-gcc`
@@ -815,6 +850,9 @@ includes each expected word and a Boolean telling whether the pointer
 met the parsed C requirement. `--controls` checks changes to the
 declaration, call target, store target and final verdict. It also
 replays a comparison against a hypothetical eight-byte requirement.
+With `--require-aligned` every path must also meet the original
+requirement. To inspect both outcomes on an earlier, unpadded wrapper,
+omit this option. The proof still checks the observed residue.
 
 ## Audit an existing build with GCC and Clang
 

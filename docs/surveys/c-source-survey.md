@@ -48,13 +48,19 @@ In [a separate type check](c-zlib-migration.md#can-both-declarations-have-the-ri
 we kept every width and changed one typedef. All four compilers rejected
 the new declarations. Heather shows why the types now conflict.
 
-There is also a [stack alignment test](c-zlib-migration.md#what-if-the-callee-needs-stack-alignment).
-The zlib leaf meets the internal contract of Heather’s `--extern`.
-Inserting an ordinary C callee that passes a 16-byte-aligned array
-to another function exposed a difference at the next call. In **139,120**
-tests the address was eight bytes off. Every numeric answer was right.
-The machine proof checks the actual argument and the word stored by
-the observer against the alignment recovered from the C.
+We tried Heather’s [`extern C fn`](c-zlib-migration.md#what-can-the-typed-import-prove)
+on the same call. The typed declaration introduces one axiom. The
+resulting object is byte-for-byte identical to the one whose caller
+and providers we proved independently. We could therefore check this
+particular substitution without adding any axiom.
+
+A [stack alignment test](c-zlib-migration.md#what-if-the-callee-needs-stack-alignment)
+went further. An ordinary C callee passes a 16-byte-aligned array to
+another function. In **139,120** calls the address was eight bytes
+off, even though all numeric answers were right. We changed Heather
+to pad the caller’s frame. The same test now gets **zero** misaligned
+addresses. The machine proofs check the actual argument and the word
+stored by the observer against the alignment read from C in both runs.
 
 The [libuv experiment](#where-a-complete-translation-unit-gets-in-the-way)
 discovers short functions by shape, reads their expanded C in Heather
@@ -1234,7 +1240,8 @@ bytes for this comparison.
 * For the replacement, check the generated [`Elf::Exported`](../../lib/native/object/exported.hthr)
   theorem, the actual file and header bytes, and
   [specialize](../../examples/c/direct/call.hthr) to the three-argument call.
-  The export in this build needs five words below its own return address.
+  The export needs six words below its return address. One belongs to
+  the entry frame and five to the computation it calls.
   Both the stack and the buffer obligations are part of the hypotheses.
 * [Project](../../examples/c/direct/returns.hthr) the native compiler's
   result into the same thread model. No buffer may change. The separation
@@ -1321,7 +1328,7 @@ There are three distinct layers of machine evidence for the copy.
 
 Now keep each compiler's caller and copy objects fixed. Replace only
 `find_byte.o` by the native Heather search and link again. Its entry
-is 366 bytes into a 378-byte code section starting at offset 64 in
+is 366 bytes into a 386-byte code section starting at offset 64 in
 the combined text. The tail displacement changes. The
 [entry proof](../../examples/c/caller/entry.hthr) supplies the native
 compiler's precondition at that address. The
@@ -1336,7 +1343,7 @@ and private stack contents the return values agree, the final logical
 heaps agree, and the bytes agree at corresponding initialized live
 addresses. The compiled caller proof requires valid non-null ranges
 even for zero length. The original needs 32 writable bytes below the
-stack pointer. The replacement needs a writable 48-byte interval
+stack pointer. The replacement needs a writable 56-byte interval
 including the return slot, appropriate CPU features and an aligned
 code address in the modeled range. Both need a readable return
 address, clear direction flag, the stated memory permissions and
@@ -2355,9 +2362,15 @@ rule has no account of stack locals. It stops there.
 
 The 96 successful checks needed **25** distinct path proofs. Identical
 code under the same ABI can reuse those proofs. Each use must still
-pass the independent source, symbol, relocation and byte checks. The
-whole group replayed in the arena with 26,584 entries and
-no axioms, unfinished entries or dependent entries.
+pass the independent source, symbol, relocation and byte checks.
+On the newer library a single file exceeded the 8 GiB memory limit.
+Splitting the same 48 accepted objects across four files let us
+check the full set without raising the limit. The replays contained
+25,486, 25,446, 25,486 and 25,190 entries respectively, with shared
+imports counted in each file. All four finished with zero axioms,
+unfinished entries or dependent entries. Every selected source and
+instruction sequence matched the earlier run. Of all 56 objects,
+42 were identical and 14 differed only in the COFF timestamp.
 
 A control changed `38 14 07` to `38 0c 07` in both the object
 and the quoted code. Leaving DL in the proposed disassembly failed
@@ -2540,7 +2553,7 @@ proposals, with no change to the priority of other work.
 | Layout, types and provenance | [Native layouts](../../lib/native/c_abi/layout.hthr), their [correctness proof](../../lib/native/c_abi/sound.hthr), checked record declarations, conditional reads, [field writes](../../examples/c/buffer/heap.hthr), [pointer accessors](../../examples/c/pointer/file.hthr) and [following a stored pointer into a second object](../../examples/c/field/follow.hthr) | Show that a function pointer retained in memory still has a compatible type across translation units. Cover subobjects, padding, bit-fields, unions, effective type, indeterminate bytes, alignment, character access and valid pointer reconstruction. Equality of numeric addresses cannot settle all of these. |
 | Calls, effects and modular proofs | Explicit callee slots, [mutable callbacks](../../examples/c/install/finish.hthr), [failure and error effects](../../examples/c/resize/difference.hthr), [glibc's error getter](c-libuv-errno.md), [world interfaces](../../lib/std/world.hthr) and labelled steps | Extend the size wrapper to multiple translation units and a mutable out-parameter. Prove preconditions, returned ownership, allowed writes and observable events. Verify an allocator behind the import slot through failure, the Windows error getter and the return to C. Exercise `restrict` violations and separate, valid aliasing examples. |
 | Practical ABI and linker support | [System V](../../lib/native/c_abi/sysv.hthr), [a struct result under two ABIs](c-libuv-buffer.md), [ELF](../../lib/native/elf/bridge.hthr), linked executable segments, the COFF reader, [linked PE slices](../../examples/c/install/linkage.hthr), [named DLL exports](c-windows-identity.md) and [x86](../../lib/x86) | Derive the dynamic relocation and provider binding from the files and loader rules. Extend the two-section DLL reader to imported calls and unwind metadata. Add an aggregate parameter and preserve escaping function pointers through folding. On a Windows builder run MSVC, clang-cl and MinGW with their actual headers and runtimes. |
-| A C call from verified code | [An actual C leaf implements an import](c-zlib-migration.md#a-separate-check-through-the-heather-compiler) | Distinguish the internal convention from a C import. Use [the non-leaf comparison](c-zlib-migration.md#what-if-the-callee-needs-stack-alignment) as the acceptance test. Require a conforming stack at the call site, register and memory effects and return to the caller without recompiling the C callee with `-mstackrealign`. |
+| A C call from verified code | [A C leaf implements an import](c-zlib-migration.md#a-separate-check-through-the-heather-compiler), [a typed declaration](c-zlib-migration.md#what-can-the-typed-import-prove) and [a checked nested call](c-zlib-migration.md#what-if-the-callee-needs-stack-alignment) | Connect a typed declaration directly to an independently proved C definition. Follow a non-leaf provider through the whole return, including allowed register and memory effects. Keep the check of the stack address without requiring `-mstackrealign`. |
 | Proof authoring and checking | Typed positions, the statement compiler, [loop rules](../../examples/c/reductions.hthr), the arena checker and the smaller independent kernel | Generate proof obligations per statement, with source locations. Factor word arithmetic from control flow and share computations in conversion. Independently recheck both the small models and the large proofs. |
 | Cross-system reuse | [The K1 trust boundary](../trust-base.md) and the [export proposal](../../work/export-proofs.md) | Begin by aligning a single expression, a load and a loop step in two systems. A portable certificate needs a checked interpreter or sound translation in the receiving system and an assumptions report. An exported Rocq term cannot be cited in Heather today. |
 

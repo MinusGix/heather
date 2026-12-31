@@ -14,7 +14,9 @@ and its alias, and provably bypass them. They gave the same answers in
 every runtime test. This experiment follows two functions from the
 [larger inventory](c-zlib-functions.md) into their callers. The inventory
 counts each definition and build once. [A follow-up test](#what-if-the-callee-needs-stack-alignment)
-shows why the same wrapper cannot take an arbitrary C callee.
+caught a stack alignment error in the original wrapper. We repaired the
+compiler, repeated the test and [tried a typed import](#what-can-the-typed-import-prove)
+against both proved providers.
 
 [Rebuild the experiment](../../examples/c/README.md#replace-the-wrapper-first)
 or start with the [comparison theorem](../../examples/c/external/migrate.hthr)
@@ -162,7 +164,7 @@ object bytes, all four executable files and both generated headers.
 - [Input objects](../../examples/c/external/patch.hthr). Read `main`
   from `.text.startup` or `.text`. Check the two `R_X86_64_PLT32`
   relocations, their names, zero fields and addends of −4. Recompute
-  the 23 linked bytes for each binding. Do the same for the six-byte
+  the 23 linked bytes for each binding. Do the same for the 14-byte
   Heather wrapper and its one relocation. Check the selected leaf
   against the ELF symbol and the exact code its proof expects.
 - [Output files](../../examples/c/external/disk.hthr). Read every
@@ -179,8 +181,9 @@ object bytes, all four executable files and both generated headers.
   Follow both calls and returns. RAX and the saved register hold the
   two C values. RSP is restored and `n` is unchanged. The first and
   second calls write their return addresses to the same eight bytes
-  below RSP. Only a nested call writes the next eight bytes. The
-  postcondition gives the exact memory contents.
+  below RSP. The nested call leaves the next word untouched and
+  writes its own return address 24 bytes below the initial RSP.
+  The postcondition gives the exact memory contents.
 - [Placement](../../examples/c/external/image.hthr). The general
   [path theorem](../../examples/c/external/path.hthr) works under a
   common bias, with execution and stack premises. A separate
@@ -197,7 +200,10 @@ The driver also runs 34,780 pairs per file, including neighborhoods of
 powers of two, the cap and 32,768 seeded random inputs. That makes
 556,480 pairs across the sixteen executables. The tests exercise the real
 loader, headers and surrounding I/O. The universal claims come from
-the proofs.
+the proofs. On the current build each GCC case checked 33,113
+declarations and replayed 44,155 entries. The Clang case checked
+33,112 declarations and replayed 44,154 entries. Each replay finished
+with zero axioms and no unfinished or dependent entries.
 
 ## A separate check through the Heather compiler
 
@@ -215,14 +221,22 @@ link succeeded.
 
 **An external symbol alone does not give a C calling convention.**
 Ordinary x86-64 [System V](https://gitlab.com/x86-psABIs/x86-64-ABI)
-entry here has RSP congruent to 8 modulo 16. The six-byte wrapper is
-`CALL rel32` followed by `RET`. It pushes another word immediately.
-[The inner entry](../../examples/c/external/exercise.hthr) therefore
-has RSP congruent to 0. These particular leaf implementations touch
-only the return word and their proofs require no stronger alignment.
-An arbitrary compiled C callee can depend on ordinary entry alignment.
-A C import facility would need to model the entry stack, scratch and
-preserved registers, effects and function-specific assumptions.
+entry here has RSP congruent to 8 modulo 16. The current wrapper
+reserves a word, makes the call and restores RSP.
+
+```text
+00   48 83 ec 08       sub rsp, 8
+04   e8 00 00 00 00    call compressBound_z
+09   48 83 c4 08       add rsp, 8
+0d   c3                ret
+```
+
+The placeholder starts at offset five. The pushed address is nine
+bytes from the start of the wrapper. [The inner entry](../../examples/c/external/exercise.hthr)
+again has RSP congruent to 8. These particular leaves touch only
+the return word and their proofs did not require that alignment.
+[The next experiment](#what-if-the-callee-needs-stack-alignment)
+shows why a general caller must provide it.
 
 This is evidence about selected code under the modeled x86 semantics.
 The project revision, preprocessing, selected source ranges, completeness
@@ -232,10 +246,64 @@ machine proof covers neither `scanf` nor the loop and print logic.
 The ELF checks select file ranges and validate the relevant relocations.
 They do not prove GNU ld or glibc correct in general.
 
+### What can the typed import prove?
+
+The [typed declaration](../../examples/c/external/typed.hthr.in) is
+enough to build a caller without modeling the callee in advance.
+
+```heather
+import std::word;
+
+extern C fn from_c as "compressBound_z"(n: u64) → u64;
+
+fn checked_bound(n: u64) → u64 { from_c(n) }
+```
+
+**The default checker refuses this declaration.** There is one axiom.
+The generated proof of the caller also has one axiom. The system
+contract and C header state the requirements on the implementation
+behind `compressBound_z`. The signature, calling convention and
+purity requirement leave the zlib arithmetic unspecified.
+
+Here is how [the second check](../../examples/c/typed.py) removes a
+dependency on the axiom for this particular machine-code result.
+
+1. Build the imported version, saving the generated C header, object,
+   contract and conditional proof separately. No optional note goes in
+   either object. Ask each C compiler to check both function types
+   in the presence of the actual zlib declarations.
+2. Compare the **entire 945-byte object** to the earlier `--extern`
+   object. K1 checks equality, including the relocation symbol.
+   The headers differ because the typed header documents the C
+   assumptions. K1 checks the actual typed prototype at its new position
+   in the new header under the saved C declarations for each client.
+3. Use the theorem about the existing concrete bytes with either of
+   the two separately proved providers. The generated `from_object`
+   takes a provider certificate for the C definition. The generated
+   `after_replacement` uses the second Heather object. Both give
+   `Replaced`, the concrete caller observation under the same load
+   and frame assumptions. The proof file imports neither the typed
+   axiom nor the proof which depends on it. Its replay has zero axioms.
+4. Relink the same client with the imported object. The driver compared
+   all bytes of each of the **twelve** new executable files to the
+   respective files already checked in the migration. They matched,
+   including the four controls. All 417,360 pairs of answers passed.
+   This file comparison and the runtime tests are external to K1.
+   The original program contains no wrapper to exchange.
+
+This argument establishes a result about the supplied object files
+and code. It does not assign a definition to `from_c` in Heather's
+logic or make the general declaration safe to trust. Change the
+object or the callee and the application needs fresh evidence. A
+different relocation symbol and a misplaced prototype were each
+rejected in a separate control.
+
+[Repeat the comparison](../../examples/c/README.md#use-a-typed-c-import)
+
 ### What does the object promise?
 
 We also built `checked_bound` separately with `--contract --note`
-and compared the result to `readelf -rW`. The wrapper has six bytes
+and compared the result to `readelf -rW`. The wrapper has 14 bytes
 of code and one relocation. Its addend is −4. The linker needs a
 `R_X86_64_PLT32` call to `compressBound_z`. There is no reference to
 a constant in the object's read-only data.
@@ -269,10 +337,14 @@ target/release/heather replay --arena --fuel 3000000000 --json target/import.k1
 The ELF note describes System V for callers of `checked_bound`.
 It also gives `rela_pc32=0`, `rela_plt32=1`,
 `imports=heather-internal` and `stack:unknown`. The migration links
-use the object without this optional note.
+use the object without this optional note. On the aligned build the
+note and report agree with the relocation at offset five. The object
+with the note is 1,503 bytes. Its certificate checked 31,967 declarations
+and replayed 42,259 entries with no axioms or unfinished entries.
 
-The generated certificate previously imported the Linux executable
-startup proofs even for an unlinked object. In this run that meant
+In the earlier experiment with the six-byte wrapper, the generated
+certificate originally imported the Linux executable startup proofs
+even for an unlinked object. At the time that meant
 8,108,992 nodes, above the command's limit of 8,000,000. Importing the
 object contract on its own brought it down to 7,536,665. The resulting
 **42,235** entries replayed with zero axioms, unfinished entries or
@@ -284,11 +356,11 @@ were identical.
 ## What if the callee needs stack alignment?
 
 We tested the precondition that the zlib leaf proof happened not to
-need. All **834,720** size results were right. In **139,120** calls the
-observer received an address eight bytes away from the alignment required
-by the C declaration. This is the consequence of using a private Heather
-call as though it were a general C import. Neither GCC nor Clang is
-obligated to accommodate that call.
+need. All **834,720** size results were right in each run. Before the
+change to Heather, the observer received an address eight bytes away
+from the required alignment in **139,120** calls. After the change
+**all 834,720** calls met the alignment requirement. We did not have
+to change the C client, the C callee or its build flags.
 
 The [test](../../examples/c/align.py) links a new diagnostic client.
 It keeps `wrapper.o` and `libz.a` from the previous experiment.
@@ -326,7 +398,11 @@ address modulo 16 in **all 139,120** calls on that path, 34,780 per compiler.
 | --- | ---: | ---: |
 | Direct call | 0 | 0 |
 | Through [a C forwarder](../../examples/c/alignment/via.c) | 0 | 0 |
-| Through the Heather `--extern` wrapper | **8** | 0 |
+| Through the original six-byte Heather wrapper | **8** | 0 |
+| Through the corrected 14-byte Heather wrapper | **0** | 0 |
+
+The first two rows are repeated in each run. The last two rows
+show the path that changed.
 
 We kept the C forwarding call with `-fno-optimize-sibling-calls`. GCC
 subtracts eight from RSP. Clang pushes RAX. Both put RSP at a multiple
@@ -334,13 +410,22 @@ of 16 before CALL. The CALL itself pushes eight bytes. Thus `measured`
 starts with RSP congruent to eight. Its `sub rsp,24` puts the array
 at a multiple of 16, and `mov rsi,rsp` passes that address to `observed`.
 
-Heather's six-byte wrapper goes straight to `CALL`, followed by `RET`.
+Heather's original six-byte wrapper went straight to `CALL`, followed by `RET`.
 Its callee starts with RSP congruent to zero. Subtracting 24 now puts
 the array at eight modulo 16. With realignment both compilers save RBP,
 round RSP down with `and rsp,-16` and reserve 16 bytes. This repairs
 the observed alignment in this test. It cannot discharge a general
 import contract. A compiler targeting C calls needs to establish the
 ABI at each call site, including calls to code it does not control.
+
+The repair [allocates an odd number of words](../../lib/native/machine/program.hthr)
+in a routine that calls out, in both stack allocation paths. With
+a return word at the usual entry address, [`aligned_body`](../../lib/native/machine/routine.hthr)
+derives the alignment of the live RSP from the machine invariant.
+A separate [regression test](../../crates/k1-cli/tests/extern_c.rs)
+observes the entry stack and checks the seventh and eighth arguments.
+An aligned call alone gives no guarantee about what the callee does
+with its registers or memory.
 
 ### What the alignment proof establishes
 
@@ -367,9 +452,9 @@ ABI at each call site, including calls to code it does not control.
   numeric residue and whether it meets the declaration are explicit
   in each generated theorem.
 
-The sixteen paths share one replay of 30,138 entries, including
-dependencies. The arena checker reported zero axioms, unfinished
-entries and dependent entries. The driver’s `--controls` mode
+The sixteen paths in each run share one replay of 30,138 entries,
+including dependencies. The arena checker reported zero axioms,
+unfinished entries and dependent entries for both. The driver’s `--controls` mode
 edits one fact at a time. We checked that each edit fails at the
 corresponding theorem.
 
@@ -378,7 +463,7 @@ corresponding theorem.
 | Replace `_Alignas(16)` with `_Alignas(8)` in the expanded C | The parsed request still claimed 16. |
 | Increase the first CALL displacement by one, including its encoded bytes | The instruction no longer reaches the selected callee. |
 | Move the claimed location of `seen` up four bytes | The address disagrees with the observer’s store. |
-| Claim that the eight-byte residue satisfies the original requirement | The conclusion disagrees with the computed alignment. |
+| Reverse whether the computed residue meets the original requirement | The conclusion disagrees with the computed alignment. |
 
 With the first edit we also changed the request and the conclusion to
 match the new declaration. That proof passed. It asks the narrower
@@ -386,7 +471,7 @@ question whether this address meets an eight-byte requirement. We did
 not rebuild the C with this edit. A 16-byte local array can have a
 stronger ABI alignment requirement regardless of that declaration.
 
-The diagnostic deliberately exercises an entry outside the C convention.
+The original diagnostic exercises an entry outside the C convention.
 Its result is a machine observation and proof about these bytes.
 It gives no portable C behavior after violating the precondition.
 The theorem stops at the observer's tail jump. The host tool checks
