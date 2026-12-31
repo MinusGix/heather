@@ -1,9 +1,9 @@
 {
  "commit": "9ced6fcdb429040c8194d68d66f61900b469055c",
- "date": "2026-12-31T09:41:57Z",
+ "date": "2026-12-31T10:11:06Z",
  "master": true,
  "state": "red",
- "phase": "search",
+ "phase": "done",
  "suite": "== suite: 1603 passed, 1 failed, 11 ignored ==",
  "failed": 1,
  "failed_targets": [
@@ -12,11 +12,15 @@
  "failures": [
   {
    "command": "-p heather-k1-cli --test library",
-   "test": "the_rest_of_std_in_the_small_kernel"
+   "test": "the_rest_of_std_in_the_small_kernel",
+   "since": "99090f71e715fc7d8db78a3b6ccf29738470d160",
+   "title": "Merge branch 'perf/scale-bench-and-arch'"
   },
   {
    "command": "--lints",
-   "test": "lints"
+   "test": "lints",
+   "since": "5fcd8dd7a60c21f2f86a976e6cc8071cbf961326",
+   "title": "Merge remote-tracking branch 'origin/master' into std-ergonomics-wave1"
   }
  ],
  "lints": "FAILED",
