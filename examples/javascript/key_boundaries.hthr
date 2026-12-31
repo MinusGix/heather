@@ -1,0 +1,72 @@
+// Place actual boundary words without unfolding the decimal expansions
+// of large powers in the kernel.
+import self::key_literals;
+
+namespace KeyProof {
+    priv theorem room(bits: ℕ, h: bits <= 53, at_least: 4 <= bits): 10 < JSSize::maximum(bits, h).value {
+        have enough := pow_le_pow_r(2, 4, bits, two_positive, at_least);
+        have small: 16 <= 2 ^ bits := enough;
+        have less: ∀ n: ℕ, 16 <= n → 10 < n - 1 := λ n big => by omega;
+        less(2 ^ bits, small)
+    }
+
+    theorem ten: 10 < JSSize::maximum(32).value { room(32, by omega, by omega) }
+
+    priv theorem safe_size(s: JSSize): s.value < 2 ^ 53 { s.valid }
+
+    theorem safe: JSSize::maximum(32).value < 2 ^ 53 { safe_size(JSSize::maximum(32)) }
+
+    theorem small(n: ℕ, h: n <= 10): n < JSSize::maximum(32).value { lt_of_le_lt(h, ten) }
+
+    fn low(n: ℕ, h: ∥n <= 10∥ := by decide) → JSSize {
+        Restricted::mk(n, lt_trans(small(n, h), safe))
+    }
+
+    priv theorem pred(n: ℕ, h: 10 < n): n - 1 < n { by omega }
+
+    fn previous(s: JSSize, h: ∥10 < s.value∥) → JSSize {
+        Restricted::mk(s.value - 1, lt_trans(pred(s.value, h), s.valid))
+    }
+
+    priv theorem lower(s: JSSize, h: 10 < s.value): previous(s, h).value < s.value {
+        pred(s.value, h)
+    }
+
+    priv theorem above_ten(s: JSSize, h: 10 < s.value): 10 <= previous(s, h).value {
+        have ample: ∀ i, j: ℕ, i < j → i <= j - 1 := λ i j p => by omega;
+        ample(10, s.value, h)
+    }
+
+    fn top → JSSize { previous(JSSize::maximum(32), ten) }
+
+    theorem within: previous(JSSize::maximum(32), ten).value < JSSize::maximum(32).value {
+        lower(JSSize::maximum(32), ten)
+    }
+
+    theorem last(n: ℕ, h: n <= 10): n <= previous(JSSize::maximum(32), ten).value {
+        le_trans(h, above_ten(JSSize::maximum(32), ten))
+    }
+
+    priv theorem gap(n: ℕ, room: Succ(n) <= 53): 2 ^ n < 2 ^ 53 {
+        have doubled: ∀ x: ℕ, 0 < x → x < x * 2 := λ x pos => by omega;
+        have bigger: 2 ^ n < 2 ^ Succ(n) := doubled(2 ^ n, pow_two_pos(n));
+        lt_of_lt_of_le(bigger, pow_le_pow_r(2, Succ(n), 53, two_positive, room))
+    }
+
+    theorem above: 2 ^ 32 < 2 ^ 53 { gap(32, by omega) }
+
+    fn successor → JSSize { Restricted::mk(2 ^ 32, above) }
+
+    theorem high: JSSize::maximum(32).value <= JSSize::maximum(53).value {
+        JSSize::upper(JSSize::maximum(32))
+    }
+
+    theorem ordered(
+        x, y: JSSize,
+        a: x.value < JSSize::maximum(32).value, b: y.value < JSSize::maximum(32).value,
+        h: x.value <= y.value,
+    ): numeral(x).rank() <= numeral(y).rank() {
+        rw(accepted(x, a).right, accepted(y, b).right);
+        h
+    }
+}

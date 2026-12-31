@@ -1,0 +1,73 @@
+// Short certificates for proposed outputs of [[OwnPropertyKeys]].
+// A derivation consumes each input key. It can insert an index at
+// any position but has to prove numeric order at the end.
+import self::key_return;
+
+namespace KeyProof {
+    fn Parts(xs, ix, ns, ss: List<PropertyKey>) → Sort {
+        Perm(PropertyKey, xs.filter(PropertyKey::indexed), ix)
+            ∧ KeyHistory::names(xs) = ns
+            ∧ KeyHistory::symbols(xs) = ss
+    }
+
+    theorem empty: Parts([], [], [], []) { ⟨Perm::refl([]), Refl(), Refl()⟩ }
+
+    theorem name(
+        { xs, a, b, c: List<PropertyKey> }, k: PropertyKey,
+        h: k.other_name() = true,
+        rest: Parts(xs, a, b, c),
+    ): Parts([k, ..xs], a, [k, ..b], c) {
+        have f := k.name_flags(h);
+        rw(Parts, KeyHistory::names, KeyHistory::symbols, KeyHistory::skip(k, xs, PropertyKey::indexed, f.left),
+            KeyHistory::keep(k, xs, PropertyKey::other_name, h), KeyHistory::skip(k, xs, PropertyKey::symbol, f.right.right));
+        ⟨rest.left, cong_cons(Refl(), rest.right.left), rest.right.right⟩
+    }
+
+    theorem symbol(
+        { xs, a, b, c: List<PropertyKey> }, k: PropertyKey,
+        h: k.symbol() = true,
+        rest: Parts(xs, a, b, c),
+    ): Parts([k, ..xs], a, b, [k, ..c]) {
+        have f := k.symbol_flags(h);
+        rw(Parts, KeyHistory::names, KeyHistory::symbols, KeyHistory::skip(k, xs, PropertyKey::indexed, f.left),
+            KeyHistory::skip(k, xs, PropertyKey::other_name, f.right.left), KeyHistory::keep(k, xs, PropertyKey::symbol, h));
+        ⟨rest.left, rest.right.left, cong_cons(Refl(), rest.right.right)⟩
+    }
+
+    theorem index(
+        { xs, b, c: List<PropertyKey> }, k: PropertyKey, before, after: List<PropertyKey>,
+        h: k.indexed() = true,
+        rest: Parts(xs, before ++ after, b, c),
+    ): Parts([k, ..xs], before ++ [k, ..after], b, c) {
+        have f := k.index_flags(h);
+        rw(Parts, KeyHistory::names, KeyHistory::symbols, KeyHistory::keep(k, xs, PropertyKey::indexed, h),
+            KeyHistory::skip(k, xs, PropertyKey::other_name, f.right.left),
+            KeyHistory::skip(k, xs, PropertyKey::symbol, f.right.right));
+        have first := Perm::cons(k, _, _, rest.left);
+        ⟨Perm::trans(_, _, _, first, Perm::middle(k, before, after)), rest.right⟩
+    }
+
+    theorem single(x: PropertyKey): InOrder(PropertyKey::rank, [x]) { (λ _ m => false_elim(m), Triv) }
+
+    theorem chain(
+        { tail: List<PropertyKey> }, x, y: PropertyKey,
+        h: x.rank() <= y.rank(),
+        sorted: InOrder(PropertyKey::rank, [y, ..tail]),
+    ): InOrder(PropertyKey::rank, [x, y, ..tail]) {
+        (λ z m => le_trans(h, InOrder::first(sorted, m)), sorted)
+    }
+
+    theorem done(
+        xs, a, b, c: List<PropertyKey>,
+        parts: Parts(xs, a, b, c),
+        order: InOrder(PropertyKey::rank, a),
+    ): KeyHistory::arrange(xs) = a ++ b ++ c {
+        let original := xs.filter(PropertyKey::indexed);
+        have p := Perm::trans(_, _, _, Perm::sym(perm_merge_sort(PropertyKey::rank, original)), parts.left);
+        have sorted := KeyHistory::unique(KeyHistory::indices(xs), a, p, sorted_merge_sort(PropertyKey::rank, original),
+            order, λ k m => KeyHistory::first(xs, k, m).left);
+        have result: KeyHistory::indices(xs) ++ KeyHistory::names(xs) ++ KeyHistory::symbols(xs) = a ++ b ++ c :=
+            by rw(sorted, parts.right.left, parts.right.right);
+        result
+    }
+}

@@ -146,6 +146,14 @@ IN = "test/language/expressions/in"
 NONEXTENSIBLE = "test/language/statements/class"
 ELEMENTS = NONEXTENSIBLE + "/elements"
 OBJECT_EXT = "test/built-ins/Object/isExtensible"
+OWN_KEYS = {
+    "test/built-ins/Reflect/ownKeys": "30686adc0a35c519044496e954e6ca260dd57c0f3b19fca6be1085adbc3e177f",
+    "test/built-ins/Object/getOwnPropertyNames": "0eff2c9352b6a397f3d0a410479adf6cefda9728b83aa0c2bf28010c39b0d11c",
+    "test/built-ins/Object/getOwnPropertySymbols": "a878ceffe2f335beb03b1a080c4c652c39f302503fb09dcd5e0ebbb46dfd0ac0",
+}
+OWN_DESCRIPTORS = {
+    "test/built-ins/Object/getOwnPropertyDescriptors": "7c4812cf330317ecac3fbedfc045f93b3984418fa256f7fabedc5e3471d1e9a8",
+}
 BATCH = {
     "test/built-ins/Object/defineProperties": "a5e57a3a87c8900f2fd637c6de626905337bb80b11aa56e61d7d19ba25e4728a",
     "test/built-ins/Object/create": "37d1fcf2a70748e8714d51a012d09a6314b7b8b2565210ae2d509ed202ac0d91",
@@ -287,6 +295,9 @@ HELPERS = {
     SET_SIZE: ("propertyHelper.js",),
     OBJECT_EXT: ("propertyHelper.js", "isConstructor.js"),
     **{p: ("propertyHelper.js", "isConstructor.js") for p in REFLECT_METHODS},
+    **{p: ("compareArray.js", "isConstructor.js", "propertyHelper.js") for p in OWN_KEYS},
+    "test/built-ins/Object/getOwnPropertyDescriptors":
+        ("compareArray.js", "isConstructor.js", "propertyHelper.js", "proxyTrapsHelper.js"),
     "test/built-ins/Reflect/getOwnPropertyDescriptor": ("propertyHelper.js", "compareArray.js", "isConstructor.js"),
     "test/built-ins/Object/getOwnPropertyDescriptor": ("propertyHelper.js", "isConstructor.js"),
     "test/built-ins/Object/defineProperties":
@@ -305,6 +316,8 @@ HELPERS = {
 PINS = {
     **REFLECT_METHODS,
     **PUBLIC_DEFINE,
+    **OWN_KEYS,
+    **OWN_DESCRIPTORS,
     **BATCH,
     **PUBLIC_LOOKUP,
     **TYPED_GETTERS,
@@ -401,8 +414,9 @@ LABELS = {LT: "<", GT: ">", LE: "<=", GE: ">=",
           DATE: "Date.prototype[Symbol.toPrimitive]", ACCESS: "property accessors",
           DELETE: "delete", WITH: "with", SUPER: "super property", IN: "in", ELEMENTS: "class elements",
           NONEXTENSIBLE: "Stage 3 nonextensible-applies-to-private"}
+DESCRIPTOR_FOLDERS = PUBLIC_DEFINE.keys() | PUBLIC_LOOKUP.keys() | BATCH.keys() | OWN_KEYS.keys() | OWN_DESCRIPTORS.keys()
 LABELS.update({folder: folder.removeprefix("test/built-ins/").replace("/", ".") for folder in PINS
-               if folder in VIEWS or folder in REFLECT_METHODS or folder in PUBLIC_DEFINE or folder in PUBLIC_LOOKUP or folder in BATCH
+               if folder in VIEWS or folder in REFLECT_METHODS or folder in DESCRIPTOR_FOLDERS
                or folder.startswith(("test/built-ins/Map/", "test/built-ins/Set/", "test/built-ins/Number/",
                                      "test/built-ins/String/", "test/built-ins/StringIteratorPrototype/",
                                      "test/built-ins/BigInt/", "test/built-ins/Boolean/", "test/built-ins/Symbol/"))})
@@ -412,6 +426,7 @@ LABELS.update({folder: "BigInt " + folder.rsplit("/", 1)[1] for folder in BIGINT
 LABELS[SYMBOL_PRIMITIVE] = "Symbol.prototype[Symbol.toPrimitive]"
 GROUPS = {"reflect": tuple(REFLECT_METHODS), "typed-own": tuple(TYPED_OWN),
           "typed-define": tuple(TYPED_DEFINE), "public-define": tuple(PUBLIC_DEFINE),
+          "own-keys": tuple(OWN_KEYS), "own-descriptors": tuple(OWN_DESCRIPTORS),
           "public-lookup": tuple(PUBLIC_LOOKUP), "define-properties": tuple(BATCH),
           "typed-index": tuple(TYPED_INDEX), "typed-create": tuple(TYPED_CONSTRUCTORS), "typed-views": tuple(TYPED_GETTERS),
           "views": VIEW_GETTERS, "view-access": tuple(VIEW_METHODS),
@@ -646,7 +661,7 @@ def run_group(engine, folder, scripts, tests):
     unsupported = {}
     count = 0
     with TemporaryDirectory(dir=TARGET) as directory:
-        fresh = folder in PUBLIC_DEFINE or folder in PUBLIC_LOOKUP or folder in BATCH
+        fresh = folder in DESCRIPTOR_FOLDERS
         node = script_mode(engine, directory, fresh=fresh)
         uses_buffers = folder in VIEWS or folder in ("test/built-ins/Object/defineProperty", "test/built-ins/Object/defineProperties")
         features = view_capabilities(engine, directory) if uses_buffers else {}

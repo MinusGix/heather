@@ -1,0 +1,65 @@
+// Prove the classification of a literal once, then reuse its theorem
+// in every order certificate. Boundary names are decimal renderings
+// of exact JSSize values, so no theorem needs to unfold 2^32 or 2^53.
+import self::key_proof;
+
+namespace KeyProof {
+    fn numeral(s: JSSize) → PropertyKey { StringKey(DecimalKey::text(s)) }
+
+    theorem accepted(s: JSSize, small: s.value < JSSize::maximum(32).value):
+        numeral(s).indexed() = true ∧ numeral(s).rank() = s.value
+    {
+        have yes: numeral(s).array_index() = Some(s.value) :=
+            DecimalKey::below_iff(DecimalKey::text(s), JSSize::maximum(32).value, s).mpr(⟨small, Refl()⟩);
+        rw(PropertyKey::indexed, PropertyKey::rank, yes);
+        ⟨Refl(), Refl()⟩
+    }
+
+    theorem rejected(
+        t: JSString,
+        no: ∀ i: ℕ, i < JSSize::maximum(32).value → t.value = i.decimal().map(DecimalKey::code) → Empty,
+    ): StringKey(t).other_name() = true {
+        have absent: StringKey(t).array_index() = None := match h: StringKey(t).array_index() {
+            None => Refl(),
+            Some(i) => {
+                have both := DecimalKey::accepts(t, JSSize::maximum(32).value, i, h);
+                false_elim(no(i, both.left, both.right))
+            },
+        };
+        rw(PropertyKey::other_name, PropertyKey::indexed, absent);
+        Refl()
+    }
+
+    theorem too_big(s: JSSize, big: JSSize::maximum(32).value <= s.value): numeral(s).other_name() = true {
+        rejected(DecimalKey::text(s), λ i small digits => {
+            have original := @List::map_injective(u8, CodeUnit, DecimalKey::code, DecimalKey::code_inj,
+                s.value.decimal(), i.decimal(), digits);
+            have same: s.value = i := decimal::injective(original);
+            rw(-same) in small;
+            lt_irrefl(JSSize::maximum(32).value, lt_of_le_lt(big, small))
+        })
+    }
+
+    theorem non_digit(
+        t: JSString, u: CodeUnit,
+        here: Mem(u, t.value),
+        bad: 48 <= u.value ∧ u.value <= 57 → Empty,
+    ): StringKey(t).other_name() = true {
+        rejected(t, λ i _ written => {
+            rw(written) in here;
+            have ⟨b, witness⟩ := mem_map_inv(i.decimal(), DecimalKey::code, u, here);
+            have digit := List::all_iff.mp(decimal::is_digits(i).right, b, witness.fst);
+            apply bad;
+            rw(-witness.snd);
+            BitVec::is_digit_iff.mp(digit)
+        })
+    }
+
+    theorem too_high(
+        t: JSString, u: CodeUnit,
+        here: Mem(u, t.value),
+        high: 57 < u.value,
+    ): StringKey(t).other_name() = true {
+        non_digit(t, u, here, λ h => lt_irrefl(57, lt_of_lt_of_le(high, h.right)))
+    }
+}

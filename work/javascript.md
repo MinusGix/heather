@@ -186,6 +186,8 @@ The four [indexed reads](../scripts/ecma-import/compare-access.py) have 586 chec
 
 [DataView getters](../docs/library/javascript-views.md) cover three getters and three witness operations. `ViewWitness::boundary` gives the least required buffer size. `Views::length_change` and `Views::offset_change` characterize the effects of merged #3972, including shared length reads. Five engine runs match the release on all 205 fixtures. QuickJS supports 31 and agrees on all of them.
 
+The [key-order experiment](../docs/library/javascript-descriptors.md#checking-the-order-against-engines) compares 538 certified sequences with six engines. The four shells passed 560 own-key and 144 descriptor-list Test262 runs.
+
 [Ordinary key order](../docs/library/javascript-descriptors.md#which-keys-move) comes from numeric array indices and the creation histories of the other strings and symbols. `KeyHistory::indistinguishable` characterizes equal enumerations. `KeyLog::recreate_iff` proves exactly when a delete and recreation has no visible effect on order. `KeyLog::frozen` extends the second-pass result to the creation history of every object.
 
 [A self-definition cycle](../docs/library/javascript-descriptors.md#how-long-can-a-self-definition-cycle-be) uses `Object.defineProperties(o, o)` to walk a finite graph. `SelfDefine::arbitrary_period` proves every initial length and positive period occur. `Graph::necessary` gives the sharp node count in that representation. All six engines agreed with 530 observations each.
@@ -220,7 +222,7 @@ The caller supplies decimal formatting outside the index specialization, functio
 The memory model covers finite histories of one agent with an empty host order. Extend the validity proof to read-modify-write operations and several agents. Keep the separate membership tests visible until the block condition in the specification is clear.
 
 ## Resume
-Check `examples/javascript/key_recreate.hthr` and `examples/javascript/key_frozen.hthr`. Connect these rules to `Reflect.ownKeys` and the two string and symbol projections. Exercise array-index boundaries, aliases, interleaving, deletion and re-creation in real engines.
+Run `scripts/ecma-import/compare-keyorder.py --engine node --replay` and check `examples/javascript/key_recreate.hthr`. Carry the key snapshot through `Object.getOwnPropertyDescriptors`. Check what happens to inherited descriptor fields when a copy is used as input to `Object.create`.
 
 Check `examples/javascript/typed_define_effect.hthr` and run `scripts/ecma-import/compare-typeddefine.py --engine node --replay`. Keep the first validity observation separate from the test after conversion.
 

@@ -1,0 +1,103 @@
+// Concrete spellings used by the engine checks. The two symbol keys
+// stand for distinct symbols even when their descriptions are identical.
+import self::key_boundaries;
+
+namespace KeyProof {
+    fn zero → PropertyKey { numeral(low(0)) }
+
+    fn one → PropertyKey { numeral(low(1)) }
+
+    fn two → PropertyKey { numeral(low(2)) }
+
+    fn dec → PropertyKey { numeral(low(10)) }
+
+    fn final_index → PropertyKey { numeral(top) }
+
+    fn edge → PropertyKey { numeral(JSSize::maximum(32)) }
+
+    fn over → PropertyKey { numeral(successor) }
+
+    fn largest → PropertyKey { numeral(JSSize::maximum(53)) }
+
+    fn word → PropertyKey { StringKey(JSString::ascii("a")) }
+
+    fn proto → PropertyKey { StringKey(JSString::ascii("__proto__")) }
+
+    fn fraction → PropertyKey { StringKey(JSString::ascii("1.0")) }
+
+    fn exponent → PropertyKey { StringKey(JSString::ascii("1e0")) }
+
+    fn negative → PropertyKey { StringKey(JSString::ascii("-0")) }
+
+    fn padded → PropertyKey { StringKey(JSString::ascii("01")) }
+
+    fn blank → PropertyKey { StringKey(JSString::ascii("")) }
+
+    fn low_digit → PropertyKey { StringKey(JSString::units([CodeUnit::literal(304)])) }
+
+    fn lead_unit → CodeUnit { CodeUnit::literal(55296, by omega) }
+
+    fn surrogate → PropertyKey { StringKey(JSString::units([lead_unit])) }
+
+    fn s0 → PropertyKey { SymbolKey(0) }
+
+    fn s1 → PropertyKey { SymbolKey(1) }
+
+    theorem zero_ok: zero.indexed() = true { accepted(low(0), small(0, by omega)).left }
+
+    theorem one_ok: one.indexed() = true { accepted(low(1), small(1, by omega)).left }
+
+    theorem two_ok: two.indexed() = true { accepted(low(2), small(2, by omega)).left }
+
+    theorem dec_ok: dec.indexed() = true { accepted(low(10), small(10, by omega)).left }
+
+    theorem final_index_ok: final_index.indexed() = true { accepted(top, within).left }
+
+    theorem edge_ok: edge.other_name() = true { too_big(JSSize::maximum(32), le_refl(JSSize::maximum(32).value)) }
+
+    theorem over_ok: over.other_name() = true { too_big(successor, le_of_lt(PropertyKey::name_before_symbol)) }
+
+    theorem largest_ok: largest.other_name() = true { too_big(JSSize::maximum(53), high) }
+
+    theorem word_ok: word.other_name() = true {
+        too_high(JSString::ascii("a"), CodeUnit::literal(97), Inl(Refl()), by decide)
+    }
+
+    theorem proto_ok: proto.other_name() = true {
+        too_high(JSString::ascii("__proto__"), CodeUnit::literal(95), Inl(Refl()), by decide)
+    }
+
+    theorem fraction_ok: fraction.other_name() = true {
+        non_digit(JSString::ascii("1.0"), CodeUnit::literal(46), Inr(Inl(Refl())), λ h => by omega)
+    }
+
+    theorem exponent_ok: exponent.other_name() = true {
+        too_high(JSString::ascii("1e0"), CodeUnit::literal(101), Inr(Inl(Refl())), by decide)
+    }
+
+    theorem negative_ok: negative.other_name() = true { Refl() }
+
+    theorem padded_ok: padded.other_name() = true { Refl() }
+
+    theorem blank_ok: blank.other_name() = true { Refl() }
+
+    theorem low_digit_ok: low_digit.other_name() = true {
+        too_high(JSString::units([CodeUnit::literal(304)]), CodeUnit::literal(304), Inl(Refl()), by decide)
+    }
+
+    theorem surrogate_ok: surrogate.other_name() = true {
+        too_high(JSString::units([lead_unit]), lead_unit, Inl(Refl()), by decide)
+    }
+
+    theorem s0_ok: s0.symbol() = true { Refl() }
+
+    theorem s1_ok: s1.symbol() = true { Refl() }
+
+    theorem before_top(i: ℕ, h: i <= 10): numeral(low(i, h)).rank() <= final_index.rank() {
+        ordered(low(i, h), top, small(i, h), within, last(i, h))
+    }
+
+    theorem before(i, j: ℕ, a: i <= 10, b: j <= 10, h: i <= j): numeral(low(i, a)).rank() <= numeral(low(j, b)).rank() {
+        ordered(low(i, a), low(j, b), small(i, a), small(j, b), h)
+    }
+}

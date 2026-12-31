@@ -63,6 +63,7 @@ import write_tree
 import public_define_probes
 import lookup_probes
 import selfdefine_probes
+import keyorder_probes
 from source import TO_DESCRIPTOR, DEFINE_OBJECT, DEFINE_REFLECT, DEFINE_THROW, WRITE_ENTRY, PUBLIC_DEFINE
 from source import (DESC_ACCESS, DESC_DATA, DESC_GENERIC, DESC_COMPLETE, DESCRIPTORS, DESCRIPTOR_SOURCE,
                     COMPATIBLE_DESC, VALIDATE_DESC, DEFINE_ORDINARY, DEFINE_SOURCE)
@@ -4139,6 +4140,47 @@ class DescriptorTests(unittest.TestCase):
                      (key, "input", "HasProperty", False)):
             with self.subTest(args=args), self.assertRaises(ValueError):
                 lookup(*args)
+
+    def test_key_order_probes_preserve_utf16_and_symbol_identity(self):
+        p = keyorder_probes
+        cases = p.cases()
+        self.assertEqual(len(cases), 538)
+        self.assertEqual(len(set(cases)), len(cases))
+        self.assertEqual(len({c.term() for c in cases}), len(cases))
+        self.assertEqual(len({json.dumps(c.input()) for c in cases}), len(cases))
+        self.assertEqual(len(set(p.KEY.values())), 19)
+        self.assertEqual({c.created[c.position] for c in cases if c.drop}, set(p.KEY))
+        base = ("s0", "edge", "s1", "two", "word", "final_index")
+        c = p.Case(base, 1, True)
+        self.assertEqual(c.input(), [[0, "4294967295", 1, "2", "a", "4294967294"], 1, True])
+        self.assertEqual(p.predict(c), c.decode([3, 5, 4, 1, 0, 2]))
+        self.assertEqual(p.predict(replace(c, drop=False)), c.decode([3, 5, 1, 4, 0, 2]))
+        self.assertEqual(p.predict(replace(c, position=0)), c.decode([3, 5, 1, 4, 2, 0]))
+        self.assertEqual(p.predict(replace(c, position=3)), c.decode([3, 5, 1, 4, 0, 2]))
+        special = p.Case(("zero", "low_digit", "surrogate"), 0, False)
+        self.assertEqual(special.input()[0], ["0", "\u0130", "\ud800"])
+        self.assertNotEqual(c.decode([3, 5, 4, 1, 2, 2]), p.predict(c))
+        self.assertNotEqual(c.decode([]), p.predict(c))
+        for bad in (None, 1, "0", [-1], [6], [True], [0.0], ["1"]):
+            with self.subTest(result=bad), self.assertRaises(ValueError):
+                c.decode(bad)
+        with self.assertRaises(ValueError):
+            p.check(cases[:-1], {"shell": []}, False)
+
+    def test_key_order_rejects_wrong_permutations_and_false_disagreements(self):
+        p = keyorder_probes
+        c = p.Case(("s0", "s1"), 0, True)
+        mixed = p.Case(("two", "edge", "s0", "final_index", "word"), 1, True)
+        rows = [(c, p.predict(c)), (mixed, p.predict(mixed))]
+        wrong = [(c, c.decode(row)) for row in ([0, 1], [1, 1], [])]
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            path = Path(tmp) / "key_order.hthr"
+            probe_results.equations(p.PROBE, path, rows, wrong)
+            run = probe_results.check(path)
+            self.assertEqual(run.returncode, 0, run.stdout)
+            for answers, diffs in ((wrong[:1], []), (rows, rows[:1])):
+                probe_results.equations(p.PROBE, path, answers, diffs)
+                self.assertIn(": error:", probe_results.check(path).stdout)
 
     def test_self_definition_checks_all_small_graphs_and_identity(self):
         p = selfdefine_probes

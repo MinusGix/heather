@@ -419,6 +419,46 @@ These laws concern ordinary internal methods. Proxies can supply a
 different order, and integer-indexed exotic objects use their own
 enumeration algorithm.
 
+### Checking the order against engines
+
+```sh
+scripts/ecma-import/compare-keyorder.py --engine node --replay
+scripts/ecma-import/shell_tests.py target/ecma/test262 --group own-keys
+```
+
+The [fixture](../../scripts/ecma-import/keyorder-cases.js) creates an
+ordinary object with an inherited property, defines its own properties,
+then replaces one with a non-enumerable accessor. In half the cases it
+deletes the chosen key first. The getter throws if anything reads its
+value. The result of `Reflect.ownKeys` records the original identity of
+every key, including two symbols that share a description.
+
+The [generator](../../scripts/ecma-import/keyorder_probes.py) covers
+all 120 creation orders of each of two five-key sets, twice. Another
+58 cases edit every position of four longer or shorter lists. One
+list mixes all 19 keys, including a lone surrogate, U+0130 (whose
+low byte is the digit zero), the empty string, `__proto__` and the
+upper ends of both index ranges.
+
+[`KeyProof::agrees`](../../examples/javascript/key_observation.hthr)
+connects the observation to the internal methods on any valid history
+with the indicated split, a configurable property and an extensible
+object. The [certificate checker](../../examples/javascript/key_proof.hthr)
+requires evidence for the category of every input key, a permutation
+of the indices in ascending order, and the exact order of the other
+two groups. The [boundary terms](../../examples/javascript/key_words.hthr)
+use the model's decimal printer directly. The Python proposal and
+the mapping of JavaScript literals to those terms can be inspected
+separately.
+
+QuickJS 2025-04-26, SpiderMonkey 128, Node 24 and 26, Chromium 156 and
+Firefox 153.5.1 matched all 538 equations each. The four shells also
+passed all 140 runs each for the 70 pinned Test262 files covering
+`Reflect.ownKeys`, `Object.getOwnPropertyNames` and
+`Object.getOwnPropertySymbols`. The separate `own-descriptors` group
+covers 18 files for `Object.getOwnPropertyDescriptors` with 36 runs
+per shell. All passed. These Test262 runs check the engines.
+
 ## Which writes survive?
 
 An exception during `Object.defineProperties` can leave the target

@@ -1,0 +1,63 @@
+// In the engine experiment one existing property is replaced with an
+// accessor. The optional deletion is the only edit that can move it.
+import self::key_recreate;
+import self::key_words;
+
+namespace KeyProof {
+    fn observe(left: List<PropertyKey>, key: PropertyKey, right: List<PropertyKey>, drop: Bool) → List<PropertyKey> {
+        KeyHistory::arrange(if drop { (left ++ right) ++ [key] } else { left ++ [key, ..right] })
+    }
+
+    fn edit<X>(
+        hook: KeyLog::Hook<X>,
+        id: ℕ,
+        k: PropertyKey,
+        d: PropertyDescriptor,
+        drop: Bool,
+    ) → Eval<KeyLog<X>, Bool> {
+        if drop { KeyLog::recreate(hook, id, k, d) } else { KeyLog::define(id, k, d) }
+    }
+
+    theorem removed(
+        left: List<PropertyKey>, k: PropertyKey, right: List<PropertyKey>,
+        d: NoDup(left ++ [k, ..right]),
+    ): KeyHistory::reinsert(left ++ [k, ..right], k) = (left ++ right) ++ [k] {
+        have front := Perm::nodup(_, _, Perm::sym(Perm::middle(k, left, right)), d);
+        have no: Mem(k, left ++ right) → Empty := front.fst;
+        rw(KeyHistory::reinsert, filter_append,
+            KeyHistory::skip(k, right, KeyHistory::except(k), KeyHistory::self_drop(k)),
+            KeyHistory::absent(left, k, λ m => no(mem_append_l(m))),
+            KeyHistory::absent(right, k, λ m => no(mem_append_r(m))));
+        Refl()
+    }
+
+    theorem agrees<X>(
+        s: KeyLog<X>, hook: KeyLog::Hook<X>, id: ℕ, left: List<PropertyKey>, k: PropertyKey, right: List<PropertyKey>,
+        d: PropertyDescriptor, old: OwnProperty, drop: Bool,
+        good: s.valid(),
+        initial: s.created(id) = left ++ [k, ..right],
+        found: s.heap.own(id, k) = Some(old),
+        configurable: old.configurable() = true,
+        room: s.heap.extensible(id) = true,
+    ): {
+        let t := edit(hook, id, k, d, drop).run(s).snd;
+        KeyLog::methods.keys(id).run(t) = (Ok(observe(left, k, right, drop)), t)
+    } {
+        let t := edit(hook, id, k, d, drop).run(s).snd;
+        have exact: t.keys(id) = observe(left, k, right, drop) := {
+            rw(KeyLog::keys, observe, edit);
+            match drop {
+                false => { rw(s.redefine(id, k, d, old, found), initial); Refl() },
+                true => {
+                    have unique := good.left(id);
+                    rw(initial) in unique;
+                    rw(s.recreated(hook, id, k, d, old, found, configurable, room),
+                        s.recreated_order(id, k, d.create()), initial, removed(left, k, right, unique));
+                    Refl()
+                },
+            }
+        };
+        rw(t.listed(id), exact);
+        Refl()
+    }
+}
