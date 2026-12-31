@@ -1,0 +1,87 @@
+// Pointer fields and scalar fields share the same update rule.
+// The cell constructor records which sort of assignment supplied
+// each byte. A byte of the right value can still break a pointer.
+export import self::bytes;
+export import examples::c::store::bulk;
+import std::core::option;
+import std::tactic::ground;
+
+namespace C::Store::Pointers {
+    fn scalar(mem: Heap, dst: Address, n: ℕ, x: BitVec(8 * n)) → Heap {
+        Bulk::write(mem, dst, n, λ i => Cell::byte(digit(x.to_nat(), i)))
+    }
+
+    fn Preserves(before, after: Heap, a: Address, n: ℕ) → Sort {
+        (i: ℕ) → i < n → after(offset(a, i)) = before(offset(a, i))
+    }
+
+    fn Scalar(mem: Heap, p: Address, n: ℕ, x: BitVec(8 * n)) → Sort {
+        (i: ℕ) → i < n → mem(offset(p, i)) = Cell::byte(digit(x.to_nat(), i))
+    }
+
+    theorem keeps(
+        mem: Heap, a: Address, n: ℕ, x: BitVec(8 * n), b: Address,
+        other: Outside(a, n, b),
+    ): scalar(mem, a, n, x)(b) = mem(b) {
+        Bulk::frame(mem, a, n, λ i => Cell::byte(digit(x.to_nat(), i)), b, other)
+    }
+
+    theorem wrote(mem: Heap, dst: Address, n: ℕ, x: BitVec(8 * n)): Scalar(scalar(mem, dst, n, x), dst, n, x) {
+        λ i h => Bulk::placed(mem, dst, n, λ j => Cell::byte(digit(x.to_nat(), j)), i, h)
+    }
+
+    // Recover the definition in terms of an assignment to an empty
+    // byte map, including the old typed cell outside the destination.
+    theorem overlay(mem: Heap, a: Address, n: ℕ, x: BitVec(8 * n), b: Address):
+        scalar(mem, a, n, x)(b) = match Store::assign(λ _ => None, a, n, x)(b) {
+            Some(u) => Cell::byte(u),
+            None => mem(b),
+        }
+    {
+        match Bulk::locate(a, n, b) {
+            Inl(hit) => {
+                have ⟨i, h, at⟩ := hit;
+                rw(at, wrote(mem, a, n, x, i, h), Store::placed(λ _ => None, a, n, x, i, h));
+                Refl()
+            },
+            Inr(out) => { rw(keeps(mem, a, n, x, b, out), Store::untouched(λ _ => None, a, n, x, b, out)); Refl() },
+        }
+    }
+
+    theorem changed(
+        mem: Heap, dst: Address, n: ℕ, x: BitVec(8 * n), a: Address, i, j: ℕ,
+        old: i < 8,
+        new: j < n,
+        same: offset(a, i) = offset(dst, j),
+        p: Pointer,
+        h: Holds(scalar(mem, dst, n, x), a, p),
+    ): False {
+        have cell := h(i, old);
+        rw(same, wrote(mem, dst, n, x, j, new)) in cell;
+        by ground(cell)
+    }
+
+    theorem Scalar::digits(
+        { mem: Heap }, { p: Address }, { n: ℕ }, { x: BitVec(8 * n) },
+        stores: Scalar(mem, p, n, x),
+        encode: Pointer → u64,
+    ): Digits(project(encode, mem), p, n, x.to_nat()) {
+        λ i h => { rw(project, stores(i, h)); Refl() }
+    }
+
+    theorem scalar_bytes(encode: Pointer → u64, mem: Heap, dst: Address, n: ℕ, x: BitVec(8 * n), q: Address):
+        project(encode, scalar(mem, dst, n, x))(q) = Store::assign(project(encode, mem), dst, n, x)(q)
+    {
+        match Bulk::locate(dst, n, q) {
+            Inl(hit) => {
+                have ⟨i, inside, at⟩ := hit;
+                rw(at, project, wrote(mem, dst, n, x, i, inside), Store::placed(_, dst, n, x, i, inside));
+                Refl()
+            },
+            Inr(rest) => {
+                rw(Store::untouched(_, dst, n, x, q, rest), project, keeps(mem, dst, n, x, q, rest));
+                Refl()
+            },
+        }
+    }
+}

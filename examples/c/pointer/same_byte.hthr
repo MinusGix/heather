@@ -1,0 +1,50 @@
+// Write the same representation byte back through an integer store.
+// This conservative fragment policy loses the pointer. Equal byte
+// projections alone cannot prove a typed load in this model.
+export import self::update;
+import std::core::option;
+import std::num::nat;
+import std::tactic;
+
+namespace C::Store::Pointers {
+    fn replace_byte(encode: Pointer → u64, mem: Heap, a: Address, p: Pointer, i: ℕ) → Heap {
+        scalar(mem, offset(a, i), 1, digit(encode(p).to_nat(), i))
+    }
+
+    theorem low_byte(x: u8): digit(x.to_nat(), 0) = x { rw(digit, div_one); BitVec::of_nat_to_nat(x) }
+
+    theorem unchanged_bytes(
+        encode: Pointer → u64, mem: Heap, a: Address, p: Pointer, i: ℕ,
+        old: Holds(mem, a, p),
+        inside: i < 8,
+    ): Same(project(encode, replace_byte(encode, mem, a, p, i)), project(encode, mem)) {
+        let b := offset(a, i);
+        let x := digit(encode(p).to_nat(), i);
+        λ q => {
+            rw(replace_byte, scalar_bytes);
+            match Bulk::locate(b, 1, q) {
+                Inl(where_) => {
+                    have ⟨j, h, at⟩ := where_;
+                    have zero: j = 0 := by omega;
+                    have same: q = b := { rw(at, zero, zero_offset); Refl() };
+                    have set: Store::assign(project(encode, mem), b, 1, x)(b) = Some(x) := {
+                        have here := Store::placed(project(encode, mem), b, 1, x, 0, le_refl(1));
+                        rw(zero_offset, low_byte) in here;
+                        here
+                    };
+                    rw(same, set, project, old(i, inside));
+                    Refl()
+                },
+                Inr(skip) => Store::untouched(project(encode, mem), b, 1, x, q, skip),
+            }
+        }
+    }
+
+    theorem no_pointer(
+        encode: Pointer → u64, mem: Heap, a: Address, p: Pointer, i: ℕ,
+        inside: i < 8,
+        q: Pointer,
+    ): ¬Holds(replace_byte(encode, mem, a, p, i), a, q) {
+        changed(mem, offset(a, i), 1, digit(encode(p).to_nat(), i), a, i, 0, inside, le_refl(1), zero_offset(_).symm, q)
+    }
+}

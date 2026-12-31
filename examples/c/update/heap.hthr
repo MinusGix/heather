@@ -4,49 +4,18 @@
 export import examples::c::field::heap;
 export import examples::c::pointer::layout;
 import std::core::option;
-import std::tactic::ground;
+export import examples::c::pointer::update;
 
 namespace C::Store::Pointers {
-    fn scalar(mem: Heap, a: Address, n: ℕ, x: BitVec(8 * n)) → Heap {
-        λ b => match Store::assign(λ _ => None, a, n, x)(b) {
-            Some(u) => Cell::byte(u),
-            None => mem(b),
-        }
-    }
-
-    theorem keeps(
-        mem: Heap, a: Address, n: ℕ, x: BitVec(8 * n), b: Address,
-        other: Outside(a, n, b),
-    ): scalar(mem, a, n, x)(b) = mem(b) {
-        rw(scalar, untouched(λ _ => None, a, n, x, b, other));
-        Refl()
-    }
-
     theorem read_scalar(mem: Heap, a: Address, n: ℕ, x: BitVec(8 * n)):
         integer(Field::plain(scalar(mem, a, n, x)), a, n) = Some(x)
     {
         have stored: Digits(Field::plain(scalar(mem, a, n, x)), a, n, x.to_nat()) := λ i inside => {
-            rw(Field::plain, scalar, Store::placed(λ _ => None, a, n, x, i, inside));
+            rw(Field::plain, wrote(mem, a, n, x, i, inside));
             Refl()
         };
         rw(integer, read_digits(_, a, n, x.to_nat(), BitVec::to_nat_lt_pow(x), stored));
         cong_fn(Some, BitVec::of_nat_to_nat(x))
-    }
-
-    theorem scalar_bytes(encode: Pointer → u64, mem: Heap, a: Address, n: ℕ, x: BitVec(8 * n), b: Address):
-        project(encode, scalar(mem, a, n, x))(b) = Store::assign(project(encode, mem), a, n, x)(b)
-    {
-        let i := b.snd - a.snd;
-        rw(project, scalar, Store::assign);
-        if inside: i < n {
-            if here: b = offset(a, i) {
-                by ground(inside, here)
-            } else {
-                by ground(inside, here)
-            }
-        } else {
-            by ground(inside)
-        }
     }
 }
 
