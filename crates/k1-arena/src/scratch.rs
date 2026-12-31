@@ -110,7 +110,10 @@ impl Arena {
         if result.is_err() {
             for i in base..self.prefix.len() {
                 self.kinds.remove(&(i as u32));
+                self.vm_code.remove(&(i as u32));
             }
+            self.vm_open_code.clear();
+            self.vm_open_max = 0;
             self.prefix.truncate(base);
         }
         result
@@ -170,6 +173,10 @@ impl Arena {
         reset(&mut self.levels, levels);
         self.offsets = offsets;
         reset(&mut self.args, args);
+        if (self.vm_open_max as usize) > start {
+            self.vm_open_code.retain(|&(e, _), _| (e.0 as usize) < start);
+            self.vm_open_max = self.vm_open_code.keys().map(|&(e, _)| e.0 + 1).max().unwrap_or(0);
+        }
         if let Some(map) = &mut self.intern
             && map.capacity() > map.len().saturating_mul(4).max(4096)
         {

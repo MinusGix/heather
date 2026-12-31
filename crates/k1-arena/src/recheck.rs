@@ -87,7 +87,7 @@ impl Checker<'_> {
     }
 
     /// Whether two values are the same, part by part. Nothing here needs a type.
-    fn same_result(&mut self, v: V, w: V, same: &mut HashSet<(T, T)>, same_vals: &mut HashSet<(V, V)>) -> Result<bool> {
+    pub(super) fn same_result(&mut self, v: V, w: V, same: &mut HashSet<(T, T)>, same_vals: &mut HashSet<(V, V)>) -> Result<bool> {
         self.f.tick()?;
         if v == w || same_vals.contains(&(v, w)) { return Ok(true); }
         self.f.enter()?;

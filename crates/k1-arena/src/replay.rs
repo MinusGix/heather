@@ -207,6 +207,9 @@ impl Doubting {
                     // allowing O(1) prefix truncation to match the exact prior-slot view.
                     for thm in theorems.iter().skip(w).step_by(workers).rev() {
                         db.prefix.truncate(thm.slot as usize);
+                        db.vm_code.retain(|&id, _| (id as usize) < thm.slot as usize);
+                        db.vm_open_code.clear();
+                        db.vm_open_max = 0;
                         let cp = db.checkpoint();
                         let res = match &thm.body {
                             DeferredBody::Expr(expr) => db.import(expr).and_then(|body_id| {
@@ -239,6 +242,7 @@ impl Doubting {
             total.calls += d.calls;
             total.computed += d.computed;
             total.unfinished += d.unfinished;
+            total.vm_checks += d.vm_checks;
         }
         Ok(total)
     }

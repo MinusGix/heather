@@ -109,6 +109,8 @@ impl Arena {
         self.checkpoint = None;
         self.prefix.active = active;
         self.prefix.limit = limit;
+        self.vm_open_code.clear();
+        self.vm_open_max = 0;
         Ok(())
     }
 }

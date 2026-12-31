@@ -139,7 +139,7 @@ pub use rewind::Checkpoint;
 /// What was worked out again: types, and calls, some of which nobody had computed.
 /// An unfinished call took more steps than its limit.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Doubts { pub types: u64, pub calls: u64, pub computed: u64, pub unfinished: u64 }
+pub struct Doubts { pub types: u64, pub calls: u64, pub computed: u64, pub unfinished: u64, pub vm_checks: u64 }
 
 #[derive(Default)]
 pub struct Arena {
@@ -161,6 +161,12 @@ pub struct Arena {
     fast: HashMap<u32, check::Op>,
     // Data types that are chains of bits. See `words.rs`.
     words: HashMap<u32, check::WordType>,
+    // Bytecode compiled lazily for closed definitions. See `vm.rs`.
+    vm_code: HashMap<u32, Arc<check::VmDef>>,
+    // Bytecode compiled lazily for open/deferred subexpressions `(expr, kind)`. See `vm.rs`.
+    vm_open_code: HashMap<(ExprId, u8), Arc<check::VmDef>>,
+    // `max(expr.0 + 1)` across entries in `vm_open_code` for O(1) scratch/rewind eviction checks.
+    vm_open_max: u32,
     // A fresh allocation identifies the sole outstanding checkpoint even
     // across arena moves, replacement and regrowth to identical lengths.
     checkpoint: Option<Arc<()>>,
@@ -207,6 +213,9 @@ impl Arena {
             doubts: self.doubts,
             fast: self.fast.clone(),
             words: self.words.clone(),
+            vm_code: self.vm_code.clone(),
+            vm_open_code: self.vm_open_code.clone(),
+            vm_open_max: self.vm_open_max,
             checkpoint: None,
             undo: None,
             skip_hashes: self.skip_hashes,

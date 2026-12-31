@@ -12,7 +12,7 @@ use words::{Want, Word, WordOp};
 pub(super) struct V(u32);
 /// A delayed term.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) struct T(u32);
+pub(super) struct T(pub(super) u32);
 /// An environment. Its newest entry stands for `Var(0)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct N(u32);
@@ -46,7 +46,7 @@ pub(super) enum Val {
 
 /// How to compute a thunk. Kept after evaluation for writing terms back.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Src {
+pub(super) enum Src {
     Term(E, N),
     Node(Tag, [T; 4]),
     Done,
@@ -123,7 +123,7 @@ pub(super) enum State {
 }
 use State::*;
 
-const NONE: T = T(u32::MAX);
+pub(super) const NONE: T = T(u32::MAX);
 const PAD: [T; 4] = [NONE; 4];
 /// Bound the memory of one declaration, counted in table rows.
 const MAX_CELLS: usize = 1 << 26;
@@ -223,6 +223,11 @@ pub(super) struct Values {
     val_keys: HashMap<V, u32>,
     pub(super) unfolded: HashMap<T, T>,
     pub(super) stuck_proj: HashSet<T>,
+    pub(super) in_vm_eval: bool,
+    pub(super) in_vm_recheck: bool,
+    pub(super) vm_bailed: HashSet<E>,
+    pub(super) vm_thunk_bailed: HashSet<T>,
+    pub(super) vm_rt: vm::VmRuntime,
 }
 
 impl Values {
@@ -249,6 +254,9 @@ impl Values {
     }
     pub fn val(&self, v: V) -> Val { self.vals[v.0 as usize] }
     pub fn levels(&self, ls: Ls) -> &[u32] { &self.lists[ls as usize] }
+    pub(super) fn thunk_src(&self, t: T) -> Src { self.thunks[t.0 as usize].src }
+    pub(super) fn env_ls(&self, n: N) -> Ls { self.envs[n.0 as usize].ls }
+    pub(super) fn fresh_thunk_from_src(&mut self, src: Src) -> Result<T> { self.thunk(src, None) }
     pub fn value(&mut self, v: Val) -> Result<V> {
         self.room()?;
         self.vals.push(v);
@@ -314,6 +322,22 @@ impl Values {
     pub fn known(&self, t: T) -> Option<V> { self.thunks[t.0 as usize].val }
     /// Record a value found through an unfolded copy.
     pub fn settle(&mut self, t: T, v: V) { self.thunks[t.0 as usize].val.get_or_insert(v); }
+    /// Look up an already-evaluated closed term `(e, ls)` in the transaction cache.
+    pub(super) fn closed_known(&self, e: E, ls: Ls) -> Option<T> {
+        let &t = self.closed.get(&(e, ls))?;
+        self.known(t).is_some().then_some(t)
+    }
+    /// Record an evaluated closed term `(e, ls) -> v` in the transaction cache.
+    pub(super) fn settle_closed(&mut self, e: E, ls: Ls, v: V) -> Result<()> {
+        if let Some(&t) = self.closed.get(&(e, ls)) {
+            self.settle(t, v);
+            return Ok(());
+        }
+        let root = self.root(ls);
+        let t = self.thunk(Src::Term(e, root), Some(v))?;
+        self.closed.insert((e, ls), t);
+        Ok(())
+    }
     /// Delay a former whose operands are already delayed.
     pub fn node(&mut self, tag: Tag, xs: &[T]) -> Result<T> {
         let mut row = PAD;
@@ -346,7 +370,7 @@ impl Values {
         }
         Ok(n)
     }
-    fn lookup(&self, mut n: N, mut i: u32) -> Result<T> {
+    pub(super) fn lookup(&self, mut n: N, mut i: u32) -> Result<T> {
         loop {
             let e = self.envs[n.0 as usize];
             if e.t == NONE { return Err(Error::Unbound(i)); }
@@ -407,7 +431,7 @@ impl Arena {
         self.parts(e, Var).is_some_and(|[x, ..]| x.0 == i)
     }
     // Recognize the step of addition: λ _ ih. Succ ih.
-    fn succ_step(&self, step: E) -> bool {
+    pub(super) fn succ_step(&self, step: E) -> bool {
         self.parts(step, Lam)
             .and_then(|[_, ih, ..]| self.parts(ih, Lam))
             .and_then(|[_, body, ..]| self.parts(body, Succ))
@@ -429,7 +453,7 @@ impl Arena {
     // Recognize a step that adds a loop-invariant term on every iteration:
     //   λ _ ih. add c ih   or   λ _ ih. ElimNat _ ih (λ _ ih'. Succ ih') c
     // where `add` is syntactic addition and `c` mentions neither binder.
-    fn add_step(&self, step: E) -> Option<E> {
+    pub(super) fn add_step(&self, step: E) -> Option<E> {
         let lam = |e| self.parts(e, Lam).map(|[_, body, ..]| body);
         let body = lam(step).and_then(lam)?;
         let c = if let Some([_, base, inner, target]) = self.parts(body, ElimNat) {
@@ -450,7 +474,7 @@ impl Arena {
     //   λ k ih m. ElimNat M z (λ j _. ih j) m
     // While both numbers are positive only `ih j` survives, whatever the
     // base z is. No unfolding or conversion.
-    fn paired_step(&self, step: E) -> bool {
+    pub(super) fn paired_step(&self, step: E) -> bool {
         let lam = |e| self.parts(e, Lam).map(|[_, body, ..]| body);
         lam(step).and_then(lam).and_then(lam)
             .and_then(|body| self.parts(body, ElimNat))
@@ -467,7 +491,7 @@ impl Checker<'_> {
         self.f.charge(i as usize / 16)?;
         self.vm.lookup(n, i)
     }
-    fn level_in(&mut self, l: u32, ls: Ls) -> Result<u32> {
+    pub(super) fn level_in(&mut self, l: u32, ls: Ls) -> Result<u32> {
         if ls == 0 || self.db.levels[l as usize].const_only() {
             return Ok(l);
         }
@@ -528,12 +552,22 @@ impl Checker<'_> {
     pub(super) fn force(&mut self, t: T) -> Result<V> {
         match self.vm.known(t) {
             Some(v) => Ok(v),
-            None => self.run(Force(t), vec![]),
+            None => {
+                if let Some(v) = self.try_vm_force(t, false)? {
+                    return Ok(v);
+                }
+                self.run(Force(t), vec![])
+            }
         }
     }
 
     /// Force a term and sum any chained `Val::Plus` / `Succ` layers into a single literal.
     pub(super) fn force_nat(&mut self, t: T) -> Result<V> {
+        if self.vm.known(t).is_none()
+            && let Some(v) = self.try_vm_force(t, true)?
+        {
+            return Ok(v);
+        }
         self.run(Force(t), vec![Frame::Total(t, ZERO, t)])
     }
 
@@ -1319,13 +1353,13 @@ impl Checker<'_> {
             _ => Ok(None),
         }
     }
-    fn telescope(&mut self, ls: Ls, xs: &[T]) -> Result<N> {
+    pub(super) fn telescope(&mut self, ls: Ls, xs: &[T]) -> Result<N> {
         xs.iter().try_fold(self.vm.root(ls), |env, &x| self.vm.extend(env, x))
     }
 
     /// λ xs. builder (indices xs) (child xs), for each recursive field of a
     /// constructor, or for a recursive projection of a corecursor.
-    fn templates(&mut self, id: u32) -> Result<Arc<[Option<E>]>> {
+    pub(super) fn templates(&mut self, id: u32) -> Result<Arc<[Option<E>]>> {
         if let Some(t) = self.vm.templates.get(&id) { return Ok(t.clone()); }
         let mut out = vec![];
         match self.db.kinds.get(&id) {

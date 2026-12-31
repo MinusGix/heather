@@ -26,11 +26,13 @@ mod fast;
 mod facts;
 #[path = "words.rs"]
 mod words;
+#[path = "vm.rs"]
+mod vm;
 #[path = "spell.rs"]
 mod spell;
 pub use spell::Speller;
 pub use facts::{CheckedBlock, CheckedEntry};
-pub(super) use {facts::{FactRef, FactScratch}, fast::Op, value::Rows, words::WordType};
+pub(super) use {facts::{FactRef, FactScratch}, fast::Op, value::Rows, vm::VmDef, words::WordType};
 
 #[derive(Clone, Copy, Debug)]
 pub enum Decl {

@@ -25,7 +25,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 FILES = [f"crates/k1/src/{f}.rs" for f in "check reduce nominal level expr lib".split()] + \
-        [f"crates/k1-arena/src/{f}.rs" for f in "arena judge value calls check nominal convert fast words nat slots".split()]
+        [f"crates/k1-arena/src/{f}.rs" for f in "arena judge value calls check nominal convert fast words nat slots vm".split()]
 # These only count work or keep the time down.
 COST = re.compile(r"\.(tick|charge|enter|leave|spend|truncate)\(")
 CONDITION = re.compile(r"^(\s*(?:\} else )?if )(.*?)( \{)(?=\s*$| return (?:Err|Ok\(false\)))")
@@ -89,6 +89,13 @@ CHOSEN = [(SAME, *c) for c in [
     ("arena", "a binder forgets the far variables", BITS, "free |= child.free >> tag.binds(i);"),
     ("arena", "a variable from 64 on takes the bit of a near one", BIT, "1 << (a[0] & 63)"),
     ("arena", "a variable from 64 on has no bit", BIT, "1u64.checked_shl(a[0]).unwrap_or(0)"),
+    # Bytecode VM (`vm.rs`) soundness invariants.
+    ("vm", "VM StructProj extracts wrong field", "let idx = p + usize::from(field);", "let idx = p;"),
+    ("vm", "VM BranchRec picks first arm without matching ctor", "let matched = s.arms.iter().find(|a| a.ctor_id == made && values_len == p + usize::from(a.field_count));", "let matched = s.arms.first();"),
+    ("vm", "VM gate_memo aliases distinct gates", "Some(GateKey::Closure(family, w0 as u32, (w0 >> 32) as u16, w1 as u32))", "Some(GateKey::Closure(family, 0, 0, 0))"),
+    ("vm", "VM FastCall Zip ignores uncomputed gate cases", "if (known_mask & mc) == mc {", "if true {"),
+    ("vm", "VM CallDef fast path drops universe levels", "frame = VmFrame { unit: u_idx, pc: code_start, ls, slot_base: slot_base as u32 };", "frame = VmFrame { unit: u_idx, pc: code_start, ls: 0, slot_base: slot_base as u32 };"),
+    ("vm", "VM PairedStep skips forcing residual thunk", "self.vm.vm_rt.push_switch_nat(mode, motive, base, step, x2)?;", "return self.fire_switch_nat(mode, motive, base, step, x2, x2, cur_val, force_target);"),
 ]]
 
 def chosen(file):

@@ -62,6 +62,10 @@ impl Arena {
         self.levels.truncate(cp.levels);
         self.offsets = cp.offsets;
         self.args.truncate(cp.args);
+        if (self.vm_open_max as usize) > cp.nodes {
+            self.vm_open_code.retain(|&(e, _), _| (e.0 as usize) < cp.nodes);
+            self.vm_open_max = self.vm_open_code.keys().map(|&(e, _)| e.0 + 1).max().unwrap_or(0);
+        }
         Ok(())
     }
 
@@ -112,7 +116,10 @@ impl Arena {
             self.kinds.remove(&id);
             self.fast.remove(&id);
             self.words.remove(&id);
+            self.vm_code.remove(&id);
         }
+        self.vm_open_code.clear();
+        self.vm_open_max = 0;
         let base_u32 = base_prefix as u32;
         for wt in self.words.values_mut() {
             if wt.of_nat.is_some_and(|id| id >= base_u32) {
