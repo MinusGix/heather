@@ -1,0 +1,87 @@
+// GCC places the last direct test among the arms, more than two
+// kilobytes from the first tests. On a miss the jump goes back to
+// the format block. Both exits use the register state at that test.
+export import self::entry;
+import std::tactic::bv_decide;
+import x86::State::Regs;
+import x86::Syntax::Operand;
+import x86::Thread::Asm;
+import x86::Thread::View::{ View };
+import x86::Thread::Shows;
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::ErrName::Late {
+    fn code → Code {
+        [
+            asm([0x81, 0xff, 0x44, 0xf0, 0xff, 0xff], Asm::cmpImm(Size::b32, Gpr::rdi, 0xfffff044)),
+            asm([0x0f, 0x85, 0xec, 0xf7, 0xff, 0xff], Asm::jcc(Cond::notEqual, Asm::back(2068))),
+        ]
+    }
+
+    fn back → ℕ { Path::target(12, Asm::back(2068)) }
+
+    fn remaining(k: u32) → Bool { k.eq_bit(0xfffff044) || ! sparse(k) }
+
+    struct Pending(v, w: View) {
+        state: Context(Build::gcc, v, w),
+        pc: w.rip = v.rip + bv(0x860, 64),
+        size: w.gpr.rdx = v.gpr.rdx,
+        system: Build::gcc.inside(Group::system, Build::gcc.key(v)) = false,
+        resolver: Build::gcc.inside(Group::resolver, Build::gcc.key(v)) = false,
+        left: remaining(Build::gcc.key(v)) = true,
+    }
+
+    fn Result(t: Tables, v: View, bias: Linear, w: View) → Sort {
+        t.Stop(Build::gcc, v, bias, w) ∨ Pending(v, w)
+    }
+
+    theorem branch(
+        { own: Rights }, { v, w: View }, { t: Tables }, { h: Header }, { bias: Linear },
+        e: Entry(Build::gcc, t, h, own, v, bias),
+        bound: 0x58 <= h.limit,
+        pg: Program(own, w.rip, code),
+        wait: Pending(v, w),
+    ): Eventually(own, t.Stop(Build::gcc, v, bias), w) {
+        have next: w.rip + bv(12, 64) = v.rip + bv(0x86c, 64) := { rw(wait.pc); Linear::plus_plus(v.rip, 0x860, 12) };
+        have past: w.rip + bv(back, 64) = v.rip + bv(0x58, 64) := { rw(wait.pc); by bv_decide };
+        have low: (w.rip + bv(back, 64)).to_nat() < 2 ^ 47 := { rw(past); e.low(0x58, bound) };
+        have left := wait.left;
+        have err := wait.state.error;
+        have f := wait.state.staged.frame;
+        have mem := wait.state.staged.memory;
+        have limit := wait.state.limit;
+        Program::run(own := own, base := w.rip, lines := code, pg, [back, 12],
+            t.Stop(Build::gcc, v, bias), 0, w, Linear::plus_zero(w.rip).symm, λ us => (
+                λ other => {
+                    have normal: sparse(Build::gcc.key(v)) = false := by bv_decide;
+                    have to := e.direct(0x58, Build::gcc.ordinary(Build::gcc.key(v), normal));
+                    (low, Inr(⟨wait.system, Inr(⟨wait.resolver, Landed::mk(
+                        ⟨⟨⟨f.stack, f.saved, f.kept, f.vec, f.direction, ()⟩, mem⟩, err, limit⟩,
+                        past.trans(to), wait.size,
+                    )⟩)⟩))
+                },
+                λ found => {
+                    have key: Build::gcc.key(v) = 0xfffff044 := by bv_decide;
+                    have to := e.direct(0x86c, { rw(key); Refl() });
+                    Inr(⟨wait.system, Inr(⟨wait.resolver, Landed::mk(
+                        ⟨⟨⟨f.stack, f.saved, f.kept, f.vec, f.direction, ()⟩, mem⟩, err, limit⟩,
+                        next.trans(to), wait.size,
+                    )⟩)⟩)
+                },
+            ))
+    }
+
+    theorem finish(
+        { own: Rights }, { v: View }, { t: Tables }, { h: Header }, { bias: Linear },
+        e: Entry(Build::gcc, t, h, own, v, bias),
+        bound: 0x58 <= h.limit,
+        pg: Program(own, v.rip + bv(0x860, 64), code),
+        path: Eventually(own, Result(t, v, bias), v),
+    ): Eventually(own, t.Stop(Build::gcc, v, bias), v) {
+        Eventually::then(own := own, P := Result(t, v, bias), Q := t.Stop(Build::gcc, v, bias),
+            v := v, path, λ w out => match out {
+                Inl(done) => Eventually::now(w, done),
+                Inr(wait) => branch(e, bound, w := w, { rw(wait.pc); pg }, wait),
+            })
+    }
+}

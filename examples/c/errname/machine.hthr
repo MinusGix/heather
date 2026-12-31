@@ -1,0 +1,43 @@
+// Start at the public entry with the user's pointer and integer
+// arguments. The postcondition includes the source result, not
+// just a correspondence at an internal basic block.
+export import self::entry;
+import x86::Base::Lts;
+import x86::Base::Table;
+import x86::Config::Config;
+import x86::Isa;
+import x86::Machine::Machine;
+import x86::Machine::Processor;
+import x86::Thread::Assumptions;
+import x86::Thread::Inside;
+import x86::Thread::Shows;
+import x86::Thread::Theorem;
+import x86::Thread::Theorem::{ Arrives };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::ErrName::Function(
+    { b: Build }, { l: Link }, { t: Tables }, { rows: List<Case> }, { h: Header },
+    f: Function(b, l, t, rows, h),
+) {
+    theorem on_machine(
+        { n: ℕ }, { cfg: Config(n) }, { all: Rights }, { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) },
+        { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { time: ℕ }, { q: Input(b) }, { label: Source::Text },
+        k: Known(b, q, l.p, label),
+        fmt: Source::ErrName::Formatter,
+        sub: Rights::Within(q.own, all),
+        at: Stands(n, cfg, all, run, calm, time, q.v),
+        { bias: Linear },
+        sound: Rights::Sound(q.own), cpu: CPU::Supports(l.features, q.own),
+        ready: Resident(q.own, q.v, bias, t, rows),
+        placed: Placed(q, bias, rows),
+        pc: q.v.rip = bias + bv(t.pc, 64),
+        bound: q.v.rip.to_nat() + h.limit < 2 ^ 47,
+        header: h.Loaded(q.own, bias),
+    ): Arrives(n, cfg, all, run, calm, Eventually::Keeping(q.own, q.v.mem, l.Agrees(q, label, fmt)), time) {
+        let post := l.Agrees(q, label, fmt);
+        have checked := f.named(k, fmt, sound, cpu, ready, placed, pc, bound, header);
+        one_thread(cfg, all, run, calm, Eventually::Keeping(q.own, q.v.mem, post), time,
+            at.home, q.v, at.runs, at.ready, at.shows,
+            Eventually::inside(own := q.own, all := all, sub, Q := post, v := q.v, checked))
+    }
+}

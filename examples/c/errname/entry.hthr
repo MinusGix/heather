@@ -1,0 +1,125 @@
+// The control paths in a linked caller can occupy several intervals.
+// A common load bias covers these intervals, both grids, the literals
+// and the callee. Only explicit jump destinations need a bound.
+export import self::switch;
+import std::data::list::hlist;
+import std::data::bitvec::nat;
+import std::data::bitvec::ring;
+import std::tactic::bv_decide;
+import x86::Thread::View::{ View };
+import x86::Thread::Shows;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::ErrName {
+    fn sparse(k: u32) → Bool {
+        k.eq_bit(0xfffff001) || k.eq_bit(0xfffff002) || k.eq_bit(0xfffff010) || k.eq_bit(0xfffff044)
+    }
+
+    theorem Build::ordinary(b: Build, k: u32, other: sparse(k) = false): b.direct(k) = b.fallback() {
+        have a: k.eq_bit(0xfffff001) = false := by bv_decide;
+        have c: k.eq_bit(0xfffff002) = false := by bv_decide;
+        have d: k.eq_bit(0xfffff010) = false := by bv_decide;
+        have e: k.eq_bit(0xfffff044) = false := by bv_decide;
+        match b {
+            gcc => { rw(Build::direct, a, c, d, e); Refl() },
+            clang => { rw(Build::direct, a, c, d, e); Refl() },
+            mingw => Refl(),
+            winclang => Refl(),
+        }
+    }
+
+    struct Header {
+        blocks: List<Fragment>,
+        limit: ℕ,
+    }
+
+    fn Header::Loaded(h: Header, own: Rights, bias: Linear) → Sort {
+        HList(λ (s: Fragment) => s.Loaded(own, bias), h.blocks)
+    }
+
+    struct Entry(b: Build, t: Tables, h: Header, own: Rights, v: View, bias: Linear) {
+        pc: v.rip = bias + bv(t.pc, 64),
+        bound: v.rip.to_nat() + h.limit < 2 ^ 47,
+        stack: own.Writes(b.area(v)),
+        held: h.Loaded(own, bias),
+    }
+
+    namespace Entry({ b: Build }, { t: Tables }, { h: Header }, { own: Rights }, { v: View }, { bias: Linear },
+        e: Entry(b, t, h, own, v, bias)) {
+        theorem push: own.Writes(Relay::slot(v.down())) {
+            Roundtrip::Frame::room(b.form(), v, e.stack).save
+        }
+
+        theorem low(delta: ℕ, le: delta <= h.limit): (v.rip + bv(delta, 64)).to_nat() < 2 ^ 47 {
+            have bound := e.bound;
+            have lt: v.rip.to_nat() + delta < 2 ^ 47 := by omega;
+            have sum: v.rip + bv(delta, 64) = bv(v.rip.to_nat() + delta, 64) := {
+                rw(BitVec::of_nat_add, BitVec::of_nat_to_nat(v.rip));
+                Refl()
+            };
+            rw(sum);
+            have partial := BitVec::to_nat_of_nat_le(64, v.rip.to_nat() + delta);
+            by omega
+        }
+
+        theorem site(
+            delta: ℕ, part: Fragment,
+            position: t.pc + delta = part.pc,
+        ): v.rip + bv(delta, 64) = part.at(bias) {
+            rw(e.pc, Linear::plus_plus, position);
+            Refl()
+        }
+
+        theorem direct(delta: ℕ, select: b.direct(b.key(v)) = delta):
+            v.rip + bv(delta, 64) = bias + t.spare(b, b.key(v)).pc
+        {
+            rw(e.pc, Linear::plus_plus, -select);
+            Refl()
+        }
+
+        theorem first(
+            { part: Fragment }, { code: Code },
+            start: part.pc = t.pc,
+            ok: part.Checked(code),
+            loaded: part.Loaded(own, bias), sound: Rights::Sound(own),
+        ): Program(own, v.rip, code) {
+            have here: v.rip = part.at(bias) := { rw(e.pc, -start); Refl() };
+            rw(here);
+            part.program(sound, ok, loaded)
+        }
+    }
+
+    fn Header::Dispatches(h: Header, b: Build, t: Tables) → Sort(1) {
+        (own: Rights) → (v: View) → (bias: Linear) → Rights::Sound(own)
+            → Entry(b, t, h, own, v, bias)
+            → Eventually(own, t.Stop(b, v, bias), v)
+    }
+
+    struct Function(b: Build, l: Link, t: Tables, rows: List<Case>, h: Header) {
+        header: h.Dispatches(b, t),
+        cases: Switch(b, l, t, rows),
+    }
+
+    namespace Function(
+        { b: Build }, { l: Link }, { t: Tables }, { rows: List<Case> }, { h: Header },
+        f: Function(b, l, t, rows, h),
+    ) {
+        theorem named(
+            { q: Input(b) }, { label: Source::Text },
+            k: Known(b, q, l.p, label),
+            fmt: Source::ErrName::Formatter, { bias: Linear },
+            sound: Rights::Sound(q.own), cpu: CPU::Supports(l.features, q.own),
+            ready: Resident(q.own, q.v, bias, t, rows),
+            placed: Placed(q, bias, rows),
+            pc: q.v.rip = bias + bv(t.pc, 64),
+            bound: q.v.rip.to_nat() + h.limit < 2 ^ 47,
+            header: h.Loaded(q.own, bias),
+        ): Eventually(q.own, l.Agrees(q, label, fmt), q.v) {
+            have run := f.header(q.own, q.v, bias, sound, Entry::mk(pc, bound, q.stack, header));
+            Eventually::then(own := q.own, P := t.Stop(b, q.v, bias), Q := l.Agrees(q, label, fmt),
+                v := q.v, run, λ w stop => f.cases.resume(k, fmt, sound, cpu, ready, placed, w := w, stop))
+        }
+    }
+}
