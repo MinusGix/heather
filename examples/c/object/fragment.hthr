@@ -1,0 +1,45 @@
+// A measured interval of instructions in an executable. The section
+// map is external. Decoding and every relative address are checked
+// for an arbitrary common load bias.
+export import self::features;
+import x86::Thread::Fetch;
+import x86::Thread::Shows;
+
+namespace C::Object {
+    struct Fragment {
+        pc: ℕ,
+        raw: List<Byte>,
+    }
+
+    namespace Fragment(s: Fragment) {
+        fn at(bias: Linear) → Linear { bias + bv(s.pc, 64) }
+
+        fn Loaded(own: Rights, bias: Linear) → Sort { own.Holds(s.at(bias), s.raw) }
+    }
+
+    struct Fragment::Checked(s: Fragment, code: Code) {
+        measured: s.raw = code.bytes(),
+        decoded: Code::AllRight(code),
+    }
+
+    namespace Fragment(s: Fragment) {
+        theorem program(
+            { own: Rights }, { bias: Linear },
+            sound: Rights::Sound(own),
+            { code: Code },
+            check: s.Checked(code),
+            loaded: s.Loaded(own, bias),
+        ): Program(own, s.at(bias), code) {
+            CPU::basic(own, sound, s.at(bias), code, Code::right_with([], code, check.decoded),
+                { rw(-check.measured); loaded })
+        }
+
+        theorem relative(
+            bias: Linear, rip: Linear, n, rel, addr: ℕ,
+            site: rip = s.at(bias),
+            target: bv(s.pc + (n + rel), 64) = bv(addr, 64),
+        ): rip + bv(n, 64) + bv(rel, 64) = bias + bv(addr, 64) {
+            rw(site, at, Linear::plus_plus, Linear::plus_plus, target)
+        }
+    }
+}

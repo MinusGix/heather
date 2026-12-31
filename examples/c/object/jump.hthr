@@ -1,0 +1,82 @@
+// Control can fall through or use a direct jump to a shared block.
+// In all three cases only the instruction pointer changes.
+export import self::fragment;
+export import examples::c::relay::program;
+import x86::Thread::Asm;
+import x86::Thread::Fetch;
+import x86::Thread::Shows;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object {
+    inductive Jump {
+        fall,
+        short(rel: ℕ),
+        near(rel: ℕ),
+    }
+
+    fn short_jump(n: ℕ) → AsmLine { asm([0xeb, n % 256], Asm::jmp(bv(n, 64))) }
+
+    namespace Jump(j: Jump) {
+        fn code → Code {
+            match j {
+                fall => [],
+                short(d) => [short_jump(d)],
+                near(d) => [Relay::jump(d)],
+            }
+        }
+
+        fn change → ℕ {
+            match j {
+                fall => 0,
+                short(d) => 2 + d,
+                near(d) => 5 + d,
+            }
+        }
+    }
+
+    struct Jump::Checked(j: Jump, s: Fragment, to: ℕ) {
+        machine: s.Checked(j.code()),
+        target: bv(s.pc + j.change(), 64) = bv(to, 64),
+    }
+
+    namespace Jump::Checked(
+        { j: Jump }, { s: Fragment }, { to: ℕ }, c: Checked(j, s, to),
+    ) {
+        theorem go(
+            { own: Rights }, { bias: Linear },
+            sound: Rights::Sound(own),
+            loaded: s.Loaded(own, bias),
+            low: (bias + bv(to, 64)).to_nat() < 2 ^ 47,
+            { Q: Views }, v: View, at: v.rip = s.at(bias),
+            more: Eventually(own, Q, v.at(bias + bv(to, 64))),
+        ): Eventually(own, Q, v) {
+            have decoded := c.machine.decoded;
+            have held: own.Holds(v.rip, j.code().bytes()) := { rw(at, -c.machine.measured); loaded };
+            have target := c.target;
+            match j generalizing (decoded, held, target) {
+                fall => {
+                    have loc: v.rip = bias + bv(to, 64) := {
+                        rw(at, Fragment::at, -target, Jump::change, add_comm(s.pc, 0))
+                    };
+                    rw(View::at_rip(v, _, loc)) in more;
+                    more
+                },
+                short(n) => {
+                    have loc := s.relative(bias, v.rip, 2, n, to, at, target);
+                    have here: AsmLine::Here(own, v, short_jump(n)) := ⟨decoded.fst, held⟩;
+                    rw(-loc) in low;
+                    rw(-loc) in more;
+                    AsmLine::step(own := own, sound, Q := Q, v, short_jump(n), here, λ _ => ((low, ()), more))
+                },
+                near(n) => {
+                    have loc := s.relative(bias, v.rip, 5, n, to, at, target);
+                    have here: AsmLine::Here(own, v, Relay::jump(n)) := ⟨decoded.fst, held⟩;
+                    rw(-loc) in low;
+                    rw(-loc) in more;
+                    AsmLine::step(own := own, sound, Q := Q, v, Relay::jump(n), here, λ _ => ((low, ()), more))
+                },
+            }
+        }
+    }
+}

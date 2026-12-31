@@ -1,0 +1,104 @@
+// The copy writes its count to RAX. Each caller overwrites that
+// register with buf, releases any home space and restores its spill.
+export import self::frame;
+import std::tactic::bv_decide;
+import x86::State::Regs;
+import x86::Syntax::General;
+import x86::Thread::Asm;
+import x86::Thread::Calls;
+import x86::Thread::Decoded;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::ErrName {
+    fn Build::exit(b: Build) → Code {
+        let a := Roundtrip::mov(0xd8, Gpr::rax, Gpr::rbx);
+        let s := Roundtrip::mov(0xf0, Gpr::rax, Gpr::rsi);
+        let release := asm([0x48, 0x83, 0xc4, 32], Relay::adjust_stack(AluOp::add, 32));
+        let bx := Roundtrip::pop(0x5b, Gpr::rbx);
+        let si := Roundtrip::pop(0x5e, Gpr::rsi);
+        let ret := asm([0xc3], Asm::ret);
+        match b {
+            mingw => [a, release, bx, ret],
+            winclang => [s, release, si, ret],
+            _ => [a, bx, ret],
+        }
+    }
+
+    theorem Build::decoded(b: Build): Code::AllRight(b.exit()) {
+        match b {
+            gcc => Code::decoded(Build::gcc.exit(), Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+            clang => Code::decoded(Build::clang.exit(), Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+            mingw => Code::decoded(Build::mingw.exit(), Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+            winclang => Code::decoded(Build::winclang.exit(), Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+        }
+    }
+
+    fn release(b: Build, w: View) → Linear {
+        match b.abi() {
+            sysv => w.gpr.rsp,
+            windows => w.gpr.rsp + bv(32, 64),
+        }
+    }
+
+    namespace Restore({ b: Build }, { v, w: View }, h: Restore(b, v, w)) {
+        theorem saved_at: release(b, w) = v.down() {
+            rw(release, h.frame.stack);
+            match b {
+                gcc => Refl(),
+                clang => Refl(),
+                mingw => by bv_decide,
+                winclang => by bv_decide,
+            }
+        }
+
+        theorem finish(
+            { own: Rights },
+            initial: Called(own, v), space: own.Writes(b.area(v)), code: Program(own, w.rip, b.exit()),
+        ): Eventually(own, Done(b, v, w.mem), w) {
+            let at := release(b, w);
+            let sp := at + bv(8, 64);
+            let word := w.mem.word(64, 8, at);
+            have top: sp = v.gpr.rsp := { rw(h.saved_at); Bits::down_up(v.gpr.rsp) };
+            have read: own.Reads(Relay::slot(at)) := {
+                rw(h.saved_at);
+                λ x i => Inr(space(x, Roundtrip::Frame::save(b.form(), v, x, i)))
+            };
+            have pop := Rights::reading(own := own, at, 8, read);
+            have ret := Rights::reading(own := own, sp, 8, { rw(top); initial.readable });
+            have last: w.mem.word(64, 8, sp) = v.returnTo() := { rw(top); h.link };
+            have low: w.mem.word(64, 8, sp).to_nat() < 2 ^ 47 := { rw(last); initial.lands };
+            have up: sp + bv(8, 64) = v.gpr.rsp + bv(8, 64) := { rw(top) };
+            have reloaded: word = b.spill(v) := { rw(h.saved_at); h.word };
+            have kept := h.frame.kept;
+            have vec := h.frame.vec;
+            have df := h.frame.direction.trans(initial.up);
+            have loaded := cong_fn(λ (s: Saved) => s.rbx, h.frame.saved);
+            have rest: (w.saved() with { rbx = word }) = (b.saved(v) with { rbx = b.spill(v) }) := {
+                rw(reloaded, h.frame.saved)
+            };
+            have saved := h.frame.saved;
+            have win := h.frame.extra;
+            have here := Linear::plus_zero(w.rip).symm;
+            match b {
+                gcc => Program::run(own := own, base := w.rip, lines := Build::gcc.exit(), code, [],
+                    Done(Build::gcc, v, w.mem), 0, w, here, λ us => (pop, (ret, (low,
+                        Done::mk(HasReturned::mk(last, up, rest, kept, df),
+                            (), loaded, Refl(), vec))))),
+                clang => Program::run(own := own, base := w.rip, lines := Build::clang.exit(), code, [],
+                    Done(Build::clang, v, w.mem), 0, w, here, λ us => (pop, (ret, (low,
+                        Done::mk(HasReturned::mk(last, up, rest, kept, df),
+                            (), loaded, Refl(), vec))))),
+                mingw => Program::run(own := own, base := w.rip, lines := Build::mingw.exit(), code, [],
+                    Done(Build::mingw, v, w.mem), 0, w, here, λ us => (pop, (ret, (low,
+                        Done::mk(HasReturned::mk(last, up, rest, kept, df),
+                            ⟨win.right, win.left, vec⟩, loaded, Refl(), vec))))),
+                winclang => Program::run(own := own, base := w.rip, lines := Build::winclang.exit(), code, [],
+                    Done(Build::winclang, v, w.mem), 0, w, here, λ us => (pop, (ret, (low,
+                        Done::mk(HasReturned::mk(last, up, saved, kept, df),
+                            ⟨reloaded, win.left, vec⟩, win.right, Refl(), vec))))),
+            }
+        }
+    }
+}

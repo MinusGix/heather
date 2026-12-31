@@ -1,0 +1,120 @@
+// At the public entry the argument registers hold (err, buf, n).
+// Between the prologue and epilogue the caller keeps buf in a
+// nonvolatile register and the old value in its one spill slot.
+export import self::route;
+export import examples::c::roundtrip::stack;
+import x86::Thread::View::{ View };
+import x86::Thread::Act;
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+
+namespace C::Object::ErrName {
+    inductive Build {
+        gcc,
+        clang,
+        mingw,
+        winclang,
+    }
+
+    namespace Build(b: Build) {
+        fn form → Roundtrip::Form {
+            match b {
+                mingw => Roundtrip::Form::shadow_b,
+                winclang => Roundtrip::Form::shadow_s,
+                _ => Roundtrip::Form::sysv,
+            }
+        }
+
+        fn abi → Target { b.form().abi() }
+
+        fn key(v: View) → u32 {
+            match b.abi() {
+                sysv => Act::low(Size::b32, v.gpr.rdi),
+                windows => Act::low(Size::b32, v.gpr.rcx),
+            }
+        }
+
+        fn buf(v: View) → Linear { Transfer::job(b.abi(), v).from }
+
+        fn size(v: View) → u64 { Transfer::job(b.abi(), v).n }
+
+        fn saved(v: View) → Saved {
+            match b {
+                winclang => v.saved(),
+                _ => v.saved() with { rbx = b.buf(v) },
+            }
+        }
+
+        fn si(v: View) → Linear {
+            match b {
+                winclang => b.buf(v),
+                _ => v.gpr.rsi,
+            }
+        }
+
+        fn spill(v: View) → Linear { Roundtrip::spill(b.form(), v) }
+
+        fn sp(v: View) → Linear { Roundtrip::staged(b.form(), v).gpr.rsp }
+
+        fn area(v: View) → Range { Roundtrip::frame(b.form(), v) }
+
+        fn entry(v: View) → Bytewise { v.mem.write(8, v.down(), b.spill(v)) }
+
+        fn slot(v: View) → Range { Range::mk(b.sp(v) + bv(8, 64).neg(), 8) }
+
+        fn Extra(v, w: View) → Sort {
+            match b.abi() {
+                sysv => Unit,
+                windows => w.gpr.rdi = v.gpr.rdi ∧ w.gpr.rsi = b.si(v),
+            }
+        }
+    }
+
+    struct Frame(b: Build, v, w: View) {
+        stack: w.gpr.rsp = b.sp(v),
+        saved: w.saved() = b.saved(v),
+        kept: w.kept = v.kept,
+        vec: w.vec = v.vec,
+        direction: w.flags.df = v.flags.df,
+        extra: b.Extra(v, w),
+    }
+
+    struct Staged(b: Build, v, w: View) {
+        frame: Frame(b, v, w),
+        memory: w.mem = b.entry(v),
+    }
+
+    struct Restore(b: Build, v, w: View) {
+        frame: Frame(b, v, w),
+        word: w.mem.word(64, 8, v.down()) = b.spill(v),
+        link: w.mem.word(64, 8, v.gpr.rsp) = v.returnTo(),
+    }
+
+    struct Done(b: Build, v: View, m: Bytewise, z: View) {
+        back: HasReturned(v, z),
+        extra: Transfer::Extra(b.abi(), v, z),
+        value: z.gpr.rax = b.buf(v),
+        memory: z.mem = m,
+        vec: z.vec = v.vec,
+    }
+
+    theorem Frame::pass(
+        { b: Build }, { v, w: View },
+        f: Frame(b, v, w),
+        { z: View },
+        sp: z.gpr.rsp = w.gpr.rsp,
+        regs: Strings::Preserved(w, z),
+    ): Frame(b, v, z) {
+        have extra: b.Extra(v, z) := {
+            have old := f.extra;
+            rw(Build::Extra) in old;
+            rw(Build::Extra);
+            match b.abi() generalizing (old) {
+                sysv => (),
+                windows => ⟨regs.rdi.trans(old.left), regs.rsi.trans(old.right)⟩,
+            }
+        };
+        ⟨sp.trans(f.stack), regs.saved.trans(f.saved), regs.kept.trans(f.kept),
+            regs.vectors.trans(f.vec), regs.df.trans(f.direction), extra⟩
+    }
+}
