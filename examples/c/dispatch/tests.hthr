@@ -1,0 +1,53 @@
+// Boundary cases for the preprocessed Windows grammar. Use two
+// chunks so that duplicate labels cannot hide at a chunk boundary.
+import self::read;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Dispatch::Tests {
+    fn constants → Text { b"typedef enum { E=(-2), F=(-2) - 1 } Error;" }
+
+    fn opening → Text { b"int lookup(int x) { if (x<=0) {return x;} switch (x) {" }
+
+    fn body(last: Text) → Switch {
+        Switch::mk(opening, [b"case 13l: return E;", last], b"default: return F; }}")
+    }
+
+    fn caller → Text { b"int special(int y){switch(y){case 8L:return E;default:return lookup(y);}}" }
+
+    fn file → SourceFile { SourceFile::mk(constants, body(b"case (10+4):return F;"), caller) }
+
+    theorem accepts: read(file).is_some() = true { Refl() }
+
+    theorem duplicate: read(SourceFile::mk(constants, body(b"case (10+3): return F;"), caller)) = None {
+        Refl()
+    }
+
+    theorem trailing: read(SourceFile::mk(constants, body(b"case 14:return F; x++;"), caller)) = None {
+        Refl()
+    }
+
+    theorem shadow: read(SourceFile::mk(constants, file.main,
+        b"int special(int E){switch(E){case 8L:return E;default:return lookup(E);}}")) = None
+    {
+        Refl()
+    }
+
+    theorem wrong: read(SourceFile::mk(constants, file.main,
+        b"int special(int y){switch(y){case 8L:return E;default:return other(y);}}")) = None
+    {
+        Refl()
+    }
+
+    theorem duplicate_name: read_enum(b"typedef enum { E=(-2), E=(-3) } Error;") = None { Refl() }
+
+    theorem positive_overflow: whole_text(label, b"(2147483647 + 1)") = None { Refl() }
+
+    theorem negative_overflow: read_enum(b"typedef enum { E=(-2147483647) - 2 } Error;") = None { Refl() }
+
+    theorem int_min: read_enum(b"typedef enum { E=(-2147483647) - 1 } Error;") = Some([(b"E", 2147483648)]) {
+        Refl()
+    }
+
+    theorem long: whole_text(label, b"2147483648l") = None { Refl() }
+}

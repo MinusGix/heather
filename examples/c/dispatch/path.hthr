@@ -1,0 +1,25 @@
+// Break long decision trees at conditional jumps. A continuation takes
+// the exact next state and the bit that sent execution down this path.
+// Path::Asks still checks the transition and all instruction needs.
+export import self::stage;
+import x86::Thread::Eager;
+import x86::Thread::Asks;
+import x86::Thread::Act;
+import x86::Thread::Path;
+import x86::Arith::Scalar;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Dispatch {
+    fn after(l: AsmLine, u: Undefined, next: Linear, s: View) → View {
+        match Eager::next(u, l.instr, l.size())(State::of(s)) {
+            Result::mk(_, out, _) => out.at(next).view(),
+        }
+    }
+
+    fn condition(l: AsmLine, s: View) → Bool {
+        match l.instr.flow() {
+            when(c, _) => Cond::holds(s.flags, c),
+            _ => false,
+        }
+    }
+}

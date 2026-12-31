@@ -1,0 +1,57 @@
+// A tail jump reuses the caller's slot on the stack. Neither the
+// search nor a dispatch table load can change any memory.
+export import self::stage;
+import std::core::option;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Rules;
+import x86::Thread::Fetch;
+
+namespace C::Object::Dispatch {
+    namespace Same({ v, w: View }, s: Same(v, w)) {
+        theorem pass({ own: Rights }, g: Called(own, v)): Called(own, w) {
+            Called::mk({ rw(View::top, s.stack); g.readable },
+                { rw(View::returnTo, s.stack, s.memory); g.lands }, s.direction)
+        }
+
+        theorem original({ t: View }, { y: u32 }, r: Returns(w, y, t)): Returns(v, y, t) {
+            have b := r.frame.back;
+            have pc := b.rip;
+            have sp := b.rsp;
+            rw(View::returnTo, s.stack, s.memory) in pc;
+            rw(s.stack) in sp;
+            have back := HasReturned::mk(v := v, w := t, pc, sp, b.saved.trans(s.saved), b.kept.trans(s.kept), b.up);
+            Returns::mk(Frame::Returned::mk(back, r.frame.memory.trans(s.memory), r.frame.vectors.trans(s.vectors),
+                ⟨r.frame.extra.left.trans(s.di), r.frame.extra.right.trans(s.si)⟩), r.value)
+        }
+
+        theorem finish(
+            { own: Rights }, { y: u32 },
+            ran: Eventually(own, Returns(w, y), w),
+        ): Eventually(own, Returns(v, y), w) {
+            Eventually::weaken(own := own, P := Returns(w, y), Q := Returns(v, y), v := w, ran,
+                λ _ r => s.original(r))
+        }
+    }
+
+    // Most destinations overwrite EAX. A bare RET uses the value
+    // saved before entering the table.
+    fn output(write: Option<u32>, w: View) → u32 {
+        match write {
+            None => accumulator(w),
+            Some(x) => x,
+        }
+    }
+
+    struct Exit(code: Code, dest: ℕ, write: Option<u32>) {
+        lands: (own: Rights) → (pc: Linear) → Program(own, pc, code)
+            → (pc + bv(dest, 64)).to_nat() < 2 ^ 47,
+        run: (own: Rights) → (pc: Linear) → (w: View) → Program(own, pc, code)
+            → Called(own, w)
+            → w.rip = pc + bv(dest, 64)
+            → Eventually(own, Returns(w, output(write, w)), w),
+    }
+}

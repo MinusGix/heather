@@ -1,0 +1,52 @@
+// After the variable shift, the remaining comparisons take the low
+// word of RDX and the original error in EAX. Their proof can be
+// shared by every shift count.
+export import self::masks;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Calls;
+import x86::Thread::Fetch;
+import x86::Thread::Act;
+import x86::Thread::Path;
+import x86::Thread::Rules;
+import x86::Syntax::General;
+
+namespace C::Object::Dispatch::BitsTest {
+    fn low(w: View) → u32 { Act::low(Size::b32, w.gpr.rdx) }
+
+    struct Shifted(w: View, pc: Linear, at: ℕ, x, y: u32, t: View) {
+        frame: Same(w, t),
+        here: t.rip = pc + bv(at, 64),
+        original: accumulator(t) = x,
+        mask: low(t) = y,
+    }
+
+    fn Tests(code: Code, at: ℕ, f: u32 → u32 → u32) → Sort {
+        (own: Rights) → (pc: Linear) → (w: View) → Called(own, w)
+            → Program::Leads(own, pc, code, [], Returns(w, f(accumulator(w), low(w))), at, w)
+    }
+
+    theorem assemble(
+        code: Code, t: Source::Dispatch::Table, j: Window, at: ℕ, f: u32 → u32 → u32, i: ℕ, x, y: u32,
+        prefix: (own: Rights) → (pc: Linear) → (w: View) → Called(own, w)
+            → Program::Leads(own, pc, code, [at], Shifted(w, pc, at, x, y),
+                j.offset, set(w, x, bv(i, 32))),
+        tests: Tests(code, at, f),
+        input: j.start + bv(i, 32) = x,
+        output: f(x, y) = hit(t, x),
+    ): Pattern(code, t, j, i) {
+        λ own pc w pg g here => {
+            rw(input);
+            let begin := set(w, x, bv(i, 32));
+            have ran := Program::run(own := own, base := pc, lines := code, pg, [at],
+                Shifted(w, pc, at, x, y), j.offset, begin, here, prefix(own, pc, w, g));
+            Eventually::then(own := own, P := Shifted(w, pc, at, x, y),
+                Q := Returns(w, hit(t, x)), v := begin, ran, λ u s => {
+                    have done := Program::run(own := own, base := pc, lines := code, pg, [],
+                        Returns(u, f(accumulator(u), low(u))), at, u, s.here, tests(own, pc, u, s.frame.pass(g)));
+                    rw(s.original, s.mask, output) in done;
+                    s.frame.finish(done)
+                })
+        }
+    }
+}

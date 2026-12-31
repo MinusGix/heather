@@ -1,0 +1,66 @@
+// A compiler can implement some case labels by indexing a dense
+// table and test the remaining labels directly. Remove a group of
+// labels from the source only after ruling them out for this input.
+export import self::table;
+import std::data::bitvec::nat;
+import std::data::list::list;
+
+namespace C::Source::Dispatch {
+    fn remaining(inside: u32 → Bool, xs: Entries) → Entries {
+        match xs {
+            [] => [],
+            [e, .._] with (rest) => if inside(e.fst) { rest } else { [e, ..rest] },
+        }
+    }
+
+    theorem outside(
+        inside: u32 → Bool, xs: Entries, other, x: u32,
+        skip: inside(x) = false,
+    ): choose(xs, x, other) = choose(remaining(inside, xs), x, other) {
+        match xs {
+            [] => Refl(),
+            [e, ..tail] with (ih) => {
+                match old: inside(e.fst) {
+                    false => {
+                        rw(choose);
+                        have same: choose(tail, x, other) = choose(remaining(inside, tail), x, other) := ih;
+                        match pick: x.eq_bit(e.fst) {
+                            true => Refl(),
+                            false => same,
+                        }
+                    },
+                    true => {
+                        have miss: x.eq_bit(e.fst) = false := match yes: x.eq_bit(e.fst) {
+                            false => Refl(),
+                            true => {
+                                have key := BitVec::eq_of_eq_bit(32, x, e.fst, yes);
+                                rw(key, old) in skip;
+                                false_elim(impossible_tf(skip))
+                            },
+                        };
+                        rw(choose, miss);
+                        ih
+                    },
+                }
+            },
+        }
+    }
+
+    theorem direct(
+        inside: u32 → Bool, t: Table, xs: Entries, x: u32,
+        kept: remaining(inside, t.items) = xs,
+        skip: (x.signed_lt_bit(1) || ! inside(x)) = true,
+    ): t.apply(x) = mapped(xs, t.other, x) {
+        rw(-kept, Table::apply, mapped);
+        match lo: x.signed_lt_bit(1) {
+            true => Refl(),
+            false => {
+                have miss: inside(x) = false := match yes: inside(x) {
+                    false => Refl(),
+                    true => false_elim(impossible_ft(skip)),
+                };
+                outside(inside, t.items, t.other, x, miss)
+            },
+        }
+    }
+}

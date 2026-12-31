@@ -1,0 +1,21 @@
+// Internal padding may use a CS override on a NOP. Where the
+// re-encoder does not choose those bytes, check both decoders directly.
+export import self::exit;
+import std::data::list::list;
+import x86::Thread::Placed;
+import x86::Thread::Path;
+import x86::Syntax::General;
+import x86::Config::Feature;
+
+namespace C::Object::Dispatch {
+    theorem join(
+        features: List<Feature>, xs, ys: Code,
+        a: Code::RightWith(features, xs),
+        b: Code::RightWith(features, ys),
+    ): Code::RightWith(features, xs ++ ys) {
+        match xs {
+            [] => b,
+            [l, ..rest] => (a.fst, join(features, rest, ys, a.snd, b)),
+        }
+    }
+}

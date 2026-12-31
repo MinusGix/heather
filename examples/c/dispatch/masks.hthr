@@ -1,0 +1,95 @@
+// Some small dense ranges compile to a shift and several tests. The
+// first branch proof supplies the bound. Each remaining register-only
+// path can then be checked with that exact shift count. This covers
+// every input in the range, including holes in the source switch.
+export import self::selection;
+import std::num::nat;
+import std::data::bitvec::nat;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Calls;
+import x86::Thread::Fetch;
+import x86::Thread::Path;
+
+namespace C::Object::Dispatch::BitsTest {
+    fn set(w: View, x, index: u32) → View {
+        w with { gpr = w.gpr with { rax = Bits::zext(64, x), rcx = Bits::zext(64, index) } }
+    }
+
+    fn Pattern(code: Code, t: Source::Dispatch::Table, j: Window, i: ℕ) → Sort(1) {
+        let x := j.start + bv(i, 32);
+        (own: Rights) → (pc: Linear) → (w: View) → Program(own, pc, code)
+            → Called(own, w)
+            → w.rip = pc + bv(j.offset, 64)
+            → Eventually(own, Returns(w, hit(t, x)), set(w, x, bv(i, 32)))
+    }
+
+    fn Cases(code: Code, t: Source::Dispatch::Table, j: Window, n: ℕ) → ℕ → Sort(1) {
+        match n {
+            0 => λ _ => Unit.[1],
+            _ + 1 with (rest) => λ start => Pattern(code, t, j, start) × rest(start + 1),
+        }
+    }
+
+    theorem pick(code: Code, t: Source::Dispatch::Table, j: Window, n: ℕ):
+        (start: ℕ) → (i: ℕ) → i < n → Cases(code, t, j, n, start) → Pattern(code, t, j, start + i)
+    {
+        match n {
+            0 => λ _ i small _ => {
+                have no: Empty := by omega;
+                false_elim(no)
+            },
+            n + 1 with (ih) => λ start i small all => {
+                match i generalizing (small) {
+                    0 => {
+                        have same: start + 0 = start := by omega;
+                        rw(same);
+                        all.fst
+                    },
+                    i + 1 => {
+                        have plus: start + Succ(i) = (start + 1) + i := by omega;
+                        rw(plus);
+                        ih(start + 1, i, by omega, all.snd)
+                    },
+                }
+            },
+        }
+    }
+
+    theorem restore(
+        j: Window, v, w: View,
+        rcx: j.index = Index::rcx, eax: j.preset = Preset::original,
+        e: Enter(j, v, w),
+    ): set(w, argument(v), bv(j.key(argument(v)).to_nat(), 32)) = w {
+        have i := e.index;
+        have a := e.preset;
+        rw(Window::placed, rcx) in i;
+        rw(Window::ready, eax) in a;
+        have same: bv(j.key(argument(v)).to_nat(), 32) = j.key(argument(v)) :=
+            BitVec::of_nat_to_nat(j.key(argument(v)));
+        have put: w.gpr.rcx = Bits::zext(64, j.key(argument(v))) := i;
+        have keep: w.gpr.rax = Bits::zext(64, argument(v)) := a;
+        rw(set, same, -put, -keep);
+        Refl()
+    }
+
+    theorem run(
+        j: Window, own: Rights, v, w: View, code: Code, t: Source::Dispatch::Table,
+        pg: Program(own, v.rip, code),
+        call: Called(own, v),
+        rcx: j.index = Index::rcx, eax: j.preset = Preset::original,
+        all: Cases(code, t, j, j.count, 0),
+        e: Enter(j, v, w),
+    ): Eventually(own, Returns(v, t.apply(argument(v))), w) {
+        let i := j.key(argument(v)).to_nat();
+        have small: i < bv(j.count, 32).to_nat() := le_of_leb(e.bound);
+        have below := lt_of_lt_of_le(small, BitVec::to_nat_of_nat_le(32, j.count));
+        have rule := pick(code, t, j, j.count, 0, i, below, all);
+        have idx: 0 + i = i := by omega;
+        rw(idx) in rule;
+        have ran := rule(own, v.rip, w, pg, e.frame.pass(call), e.location);
+        rw(key(j, argument(v)), restore(j, v, w, rcx, eax, e)) in ran;
+        rw(Source::Dispatch::Table::apply, Source::Dispatch::mapped, e.positive);
+        e.frame.finish(ran)
+    }
+}

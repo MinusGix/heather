@@ -1,0 +1,77 @@
+// Windows uses 32-bit long. Accept decimal long constants only where
+// their value also fits the int controlling the switch.
+export import self::table;
+import std::core::option;
+import std::data::list::mem;
+import std::data::bitvec::core;
+
+namespace C::Source::Dispatch {
+    fn natural(s: Text) → Option<ℕ> {
+        match integer(s) {
+            Some(Raw::number(32, true, n)) => Some(n),
+            _ => None,
+        }
+    }
+
+    fn literal(s: Text) → Option<ℕ> {
+        match s.last() {
+            Some(c) => if c == b'l' || c == b'L' { natural(s.take(s.len() - 1)) } else { natural(s) },
+            None => None,
+        }
+    }
+
+    fn num → Parser<Text, ℕ> { Parser::recognize(natural, "a nonnegative int") }
+
+    fn plus → Parser<Text, u32> {
+        let a <- num.before(symbol(b"+"));
+        let b <- num;
+        if a + b < 2 ^ 31 {
+            Parser::pure(BitVec::of_nat(a + b))
+        } else {
+            Parser::fail("addition exceeds INT_MAX")
+        }
+    }
+
+    fn label → Parser<Text, u32> {
+        grouped(plus).or(Parser::recognize(literal, "a case constant").map(λ n => BitVec::of_nat(n)))
+    }
+
+    fn enumerator → Parser<Text, Text × u32> {
+        let id <- name(standard).before(symbol(b"="));
+        let n <- grouped(symbol(b"-").then(num));
+        let offset <- symbol(b"-").then(num).optional();
+        let k := match offset {
+            None => 0,
+            Some(m) => m,
+        };
+        if n + k <= 2 ^ 31 {
+            Parser::pure((id, (0: u32) - BitVec::of_nat(n + k)))
+        } else {
+            Parser::fail("enumerator below INT_MIN")
+        }
+    }
+
+    fn constants → Parser<Text, Flag::Constants> {
+        let _ <- symbol(b"typedef").then(symbol(b"enum")).then(symbol(b"{"));
+        let values <- enumerator.separated(symbol(b",")).before(symbol(b"}"));
+        let alias <- name(standard).before(symbol(b";"));
+        if values.any(λ h => h.fst == alias) {
+            Parser::fail("typedef used as an enumerator")
+        } else {
+            Parser::pure(values)
+        }
+    }
+
+    fn uniques(xs: Flag::Constants) → Bool {
+        match xs {
+            [] => true,
+            [h, ..others] with (rest) => ! others.any(λ item => item.fst == h.fst) && rest,
+        }
+    }
+
+    fn read_enum(text: Text) → Option<Flag::Constants> {
+        let xs <- whole_text(constants, text);
+        <- Option::guard(uniques(xs));
+        Some(xs)
+    }
+}

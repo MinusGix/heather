@@ -1,0 +1,151 @@
+// The code and constant tables can move together. We require the
+// measured bytes at the stated addresses and the necessary permissions.
+export import self::caller;
+export import self::read;
+import std::core::option;
+import std::data::bitvec::ring;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Image;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Fetch;
+import x86::Thread::Path;
+import x86::Thread::Rules;
+import x86::Thread::Shows;
+import x86::Syntax::General;
+
+namespace C::Object::Dispatch {
+    struct Body {
+        pc: ℕ,
+        bytes: List<Byte>,
+        features: List<Feature>,
+        code: Code,
+    }
+
+    fn Body::at(b: Body, bias: Linear) → Linear { bias + bv(b.pc, 64) }
+
+    struct Body::Here(b: Body, own: Rights, bias: Linear) {
+        held: own.Holds(b.at(bias), b.bytes),
+        cpu: CPU::Supports(b.features, own),
+    }
+
+    struct Body::Checked(b: Body) {
+        decoded: Code::RightWith(b.features, b.code),
+        same: b.bytes = b.code.bytes(),
+        begins: (own: Rights) → (base: Linear) → Program(own, base, b.code) → base.to_nat() < 2 ^ 47,
+    }
+
+    theorem Body::Checked::program(
+        { b: Body },
+        ok: b.Checked(),
+        { own: Rights }, { bias: Linear },
+        sound: Rights::Sound(own),
+        placed: b.Here(own, bias),
+    ): Program(own, b.at(bias), b.code) {
+        have held: own.Holds(b.at(bias), b.code.bytes() ++ []) := { rw(append_nil, -ok.same); placed.held };
+        have right := CPU::also_right(b.features, own, placed.cpu, b.code, ok.decoded);
+        Program::mk(sound, right, Code::placed_in(own, b.at(bias), b.code, [], held))
+    }
+
+    inductive Function {
+        general,
+        write,
+    }
+
+    fn evaluate(p: Source::Dispatch::Program, f: Function, x: u32) → u32 {
+        match f {
+            general => p.main.apply(x),
+            write => p.caller.apply(p.main, x),
+        }
+    }
+
+    fn read_result(s: Source::Dispatch::SourceFile, f: Function, x: u32) → Option<u32> {
+        let p <- Source::Dispatch::read(s);
+        Some(evaluate(p, f, x))
+    }
+
+    struct Pair {
+        main: Body,
+        caller: Body,
+        distance: ℕ,
+        plan: Plan,
+        regions: List<Region>,
+    }
+
+    fn Pair::body(i: Pair, f: Function) → Body {
+        match f {
+            general => i.main,
+            write => i.caller,
+        }
+    }
+
+    struct PresentCode(i: Pair, own: Rights, bias: Linear) {
+        main: i.main.Here(own, bias),
+        caller: i.caller.Here(own, bias),
+    }
+
+    struct Proof(s: Source::Dispatch::SourceFile, p: Source::Dispatch::Program, i: Pair) {
+        parsed: Source::Dispatch::read(s) = Some(p),
+        main: i.main.Checked(),
+        caller: i.caller.Checked(),
+        reaches: bv(i.caller.pc, 64) + bv(i.distance, 64) = bv(i.main.pc, 64),
+        general: Search(i.main.code, p.main, i.plan, i.regions),
+        write: Route(i.caller.code, p.caller, i.distance),
+    }
+
+    struct Answer(s: Source::Dispatch::SourceFile, f: Function, v, w: View) {
+        frame: Frame::Returned(Target::windows, v, w),
+        result: read_result(s, f, argument(v)) = Some(accumulator(w)),
+    }
+
+    namespace Proof({ s: Source::Dispatch::SourceFile }, { p: Source::Dispatch::Program },
+        { i: Pair }, h: Proof(s, p, i)) {
+        theorem run(
+            own: Rights, v: View, bias: Linear, f: Function,
+            sound: Rights::Sound(own),
+            placed: PresentCode(i, own, bias),
+            data: Loaded(own, v.mem, i.main.at(bias), i.regions),
+            call: Called(own, v),
+            at: v.rip = i.body(f).at(bias),
+        ): Eventually(own, Returns(v, evaluate(p, f, argument(v))), v) {
+            have main := h.main.program(sound, placed.main);
+            match f {
+                general => {
+                    have pc: v.rip = i.main.at(bias) := at;
+                    rw(-pc) in main;
+                    rw(-pc) in data;
+                    h.general.run(own, v, main, call, data)
+                },
+                write => {
+                    have pc: v.rip = i.caller.at(bias) := at;
+                    have end: v.rip + bv(i.distance, 64) = i.main.at(bias) := {
+                        rw(pc, Body::at, BitVec::add_assoc, h.reaches);
+                        Refl()
+                    };
+                    have prefix := h.caller.program(sound, placed.caller);
+                    rw(-pc) in prefix;
+                    rw(-end) in main;
+                    rw(-end) in data;
+                    have low := h.main.begins(own, v.rip + bv(i.distance, 64), main);
+                    both(own, v, i.main.code, i.caller.code, p.main, p.caller, i.plan, i.regions,
+                        i.distance, h.general, h.write, prefix, main, call, low, data)
+                },
+            }
+        }
+
+        theorem implements(
+            own: Rights, v: View, bias: Linear, f: Function,
+            sound: Rights::Sound(own),
+            placed: PresentCode(i, own, bias),
+            data: Loaded(own, v.mem, i.main.at(bias), i.regions),
+            call: Called(own, v),
+            at: v.rip = i.body(f).at(bias),
+        ): Eventually(own, Answer(s, f, v), v) {
+            have ran := h.run(own, v, bias, f, sound, placed, data, call, at);
+            Eventually::weaken(own := own, P := Returns(v, evaluate(p, f, argument(v))), Q := Answer(s, f, v),
+                v := v, ran, λ w returned =>
+                Answer::mk(returned.frame, { rw(read_result, h.parsed, returned.value); Refl() }))
+        }
+    }
+}

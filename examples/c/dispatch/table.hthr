@@ -1,0 +1,48 @@
+// A switch on a signed 32-bit argument, with named int constants.
+// The first conditional returns the argument for nonpositive inputs.
+export import examples::c::flags::source;
+import std::core::option;
+import std::data::list::list;
+import std::data::bitvec::core;
+
+namespace C::Source::Dispatch {
+    fn Entries → Sort { List<u32 × u32> }
+
+    fn choose(xs: Entries, x, otherwise: u32) → u32 {
+        match xs {
+            [] => otherwise,
+            [h, .._] with (rest) => if x.eq_bit(h.fst) { h.snd } else { rest },
+        }
+    }
+
+    struct Table {
+        id: Text,
+        items: Entries,
+        other: u32,
+    }
+
+    fn mapped(xs: Entries, otherwise, x: u32) → u32 {
+        if x.signed_lt_bit(1) { x } else { choose(xs, x, otherwise) }
+    }
+
+    fn Table::apply(t: Table, x: u32) → u32 { mapped(t.items, t.other, x) }
+
+    // A second switch can intercept specific errors and tail-call
+    // the first function for all other inputs.
+    struct Override {
+        id: Text,
+        items: Entries,
+        base: Text,
+    }
+
+    fn Override::apply(f: Override, t: Table, x: u32) → u32 {
+        choose(f.items, x, t.apply(x))
+    }
+
+    fn distinct(xs: Entries) → Bool {
+        match xs {
+            [] => true,
+            [h, ..others] with (rest) => ! others.any(λ item => item.fst.eq_bit(h.fst)) && rest,
+        }
+    }
+}

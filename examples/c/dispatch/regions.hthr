@@ -1,0 +1,121 @@
+// Different compilers can partition the very same cases into
+// different tables, tests and direct comparisons.
+export import self::jump;
+export import self::masks;
+import std::data::list::list;
+import std::data::list::hlist;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Fetch;
+import x86::Thread::Path;
+import x86::Thread::Rules;
+
+namespace C::Object::Dispatch {
+    inductive Region {
+        array(g: Grid),
+        mask(j: Window),
+    }
+
+    struct ViaTable(g: Grid, code: Code, t: Source::Dispatch::Table) {
+        valid: g.Valid(code, t),
+        runs: g.Runs(code),
+    }
+
+    struct ViaBits(j: Window, code: Code, t: Source::Dispatch::Table) {
+        rcx: j.index = Index::rcx,
+        eax: j.preset = Preset::original,
+        cases: BitsTest::Cases(code, t, j, j.count, 0),
+    }
+
+    fn window(r: Region) → Window {
+        match r {
+            array(g) => g.window,
+            mask(j) => j,
+        }
+    }
+
+    fn Stored(own: Rights, m: Bytewise, pc: Linear, r: Region) → Sort {
+        match r {
+            array(g) => g.At(own, m, pc),
+            mask(_) => Unit,
+        }
+    }
+
+    fn Valid(code: Code, t: Source::Dispatch::Table, r: Region) → Sort(1) {
+        match r {
+            array(g) => ViaTable(g, code, t),
+            mask(j) => ViaBits(j, code, t),
+        }
+    }
+
+    fn Loaded(own: Rights, m: Bytewise, pc: Linear, rs: List<Region>) → Sort {
+        HList(Stored(own, m, pc), rs)
+    }
+
+    theorem region(
+        own: Rights, v, w: View, code: Code, t: Source::Dispatch::Table,
+        pg: Program(own, v.rip, code),
+        call: Called(own, v),
+        r: Region,
+        valid: Valid(code, t, r),
+        data: Stored(own, v.mem, v.rip, r),
+        e: Enter(window(r), v, w),
+    ): Eventually(own, Returns(v, t.apply(argument(v))), w) {
+        match r {
+            array(g) => g.apply(own, v, w, code, t, pg, call, valid.valid, data, valid.runs, e),
+            mask(j) => BitsTest::run(j, own, v, w, code, t, pg, call, valid.rcx, valid.eax, valid.cases, e),
+        }
+    }
+
+    theorem resume(
+        own: Rights, v, w: View, code: Code, t: Source::Dispatch::Table,
+        pg: Program(own, v.rip, code),
+        call: Called(own, v),
+        rs: List<Region>,
+    ):
+        HList(Valid(code, t), rs)
+            → Loaded(own, v.mem, v.rip, rs)
+            → Pending(rs.map(window), v, w)
+            → Eventually(own, Returns(v, t.apply(argument(v))), w)
+    {
+        match rs {
+            [] => λ _ _ pending => false_elim(pending),
+            [r, ..tail] with (ih) => λ ok data pending => {
+                have here: Enter(window(r), v, w) ∨ Pending(tail.map(window), v, w) := pending;
+                match here {
+                    Inl(e) => region(own, v, w, code, t, pg, call, r, ok.fst, data.fst, e),
+                    Inr(later) => ih(ok.snd, data.snd, later),
+                }
+            },
+        }
+    }
+
+    struct Search(code: Code, t: Source::Dispatch::Table, p: Plan, rs: List<Region>) {
+        agreement: p.Agrees(t),
+        windows: p.windows = rs.map(window),
+        verified: HList(Valid(code, t), rs),
+        first: (own: Rights) → (v: View) → Program(own, v.rip, code)
+            → Called(own, v)
+            → Eventually(own, p.Stage(v), v),
+    }
+
+    theorem Search::run(
+        { code: Code }, { t: Source::Dispatch::Table }, { p: Plan }, { rs: List<Region> },
+        s: Search(code, t, p, rs),
+        own: Rights, v: View,
+        pg: Program(own, v.rip, code),
+        call: Called(own, v),
+        loaded: Loaded(own, v.mem, v.rip, rs),
+    ): Eventually(own, Returns(v, t.apply(argument(v))), v) {
+        Eventually::then(own := own, P := p.Stage(v), Q := Returns(v, t.apply(argument(v))), v := v,
+            s.first(own, v, pg, call), λ w stage => match stage {
+                Inl(done) => { rw(p.direct(s.agreement, argument(v), done.left)); Eventually::now(w, done.right) },
+                Inr(pending) => {
+                    rw(s.windows) in pending;
+                    resume(own, v, w, code, t, pg, call, rs, s.verified, loaded, pending)
+                },
+            })
+    }
+}

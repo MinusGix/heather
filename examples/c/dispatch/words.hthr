@@ -1,0 +1,77 @@
+// Keep the signed entries as 32-bit words. Every row must both point
+// to a checked instruction boundary and produce its source case (or
+// the default) for the index of that row.
+export import self::exit;
+import std::core::option;
+import std::data::list::list;
+import std::num::nat;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Fetch;
+import x86::Thread::Path;
+
+namespace C::Object::Dispatch {
+    struct Grid {
+        window: Window,
+        table: ℕ,
+        words: List<u32>,
+    }
+
+    fn hit(t: Source::Dispatch::Table, x: u32) → u32 {
+        Source::Dispatch::choose(t.items, x, t.other)
+    }
+
+    struct Row(g: Grid, code: Code, t: Source::Dispatch::Table, x, word: u32) {
+        dest: ℕ,
+        write: Option<u32>,
+        exit: Exit(code, dest, write),
+        points: bv(g.table, 64) + Bits::sext(64, word) = bv(dest, 64),
+        answer: (match write {
+            Some(y) => Some(y),
+            None => g.window.expected(x),
+        }) = Some(hit(t, x)),
+    }
+
+    fn Rows(g: Grid, code: Code, t: Source::Dispatch::Table, words: List<u32>) → u32 → Sort(1) {
+        match words {
+            [] => λ _ => Unit.[1],
+            [word, .._] with (rest) => λ x => Row(g, code, t, x, word) × rest(x + 1),
+        }
+    }
+
+    struct Load(own: Rights, m: Bytewise, at: Linear, word: u32) {
+        readable: own.Reads(Range::mk(at, 4)),
+        word_at: m.word(32, 4, at) = word,
+    }
+
+    fn Present(own: Rights, m: Bytewise, words: List<u32>) → Linear → Sort {
+        match words {
+            [] => λ _ => Unit,
+            [word, .._] with (rest) => λ at => Load(own, m, at, word) × rest(at + 4),
+        }
+    }
+
+    struct Selected(own: Rights, v: View, g: Grid, code: Code, t: Source::Dispatch::Table, x: u32, at: Linear) {
+        word: u32,
+        load: Load(own, v.mem, at, word),
+        row: Row(g, code, t, x, word),
+    }
+
+    namespace Grid(g: Grid) {
+        fn address(v: View) → Linear { v.rip + bv(g.table, 64) }
+
+        fn At(own: Rights, m: Bytewise, pc: Linear) → Sort {
+            Present(own, m, g.words, pc + bv(g.table, 64))
+        }
+
+        fn Loaded(own: Rights, v: View) → Sort { g.At(own, v.mem, v.rip) }
+    }
+
+    struct Grid::Valid(g: Grid, code: Code, t: Source::Dispatch::Table) {
+        count: g.words.len() = g.window.count,
+        rows: Rows(g, code, t, g.words, g.window.start),
+    }
+}

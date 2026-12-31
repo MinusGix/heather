@@ -1,0 +1,84 @@
+// Index the captured table and the proof of each row together. The
+// code uses an unsigned comparison on the low word. The effective
+// address uses the zero extension of that word.
+export import self::words;
+import std::data::list::list;
+import std::data::bitvec::ring;
+import std::data::bitvec::nat;
+import std::num::nat;
+import std::tactic::bv_decide;
+import x86::Thread::View::{ View };
+import x86::Thread::Fetch;
+import x86::Thread::Path;
+
+namespace C::Object::Dispatch {
+    theorem successor(x: u32, i: ℕ): x + bv(Succ(i), 32) = (x + 1) + bv(i, 32) {
+        have swap: Succ(i) = 1 + i := by omega;
+        have sum: bv(Succ(i), 32) = bv(1, 32) + bv(i, 32) := { rw(swap); BitVec::of_nat_add(32, 1, i) };
+        rw(sum, BitVec::add_assoc);
+        Refl()
+    }
+
+    theorem next_slot(at: Linear, i: ℕ): at + bv(4 * Succ(i), 64) = at + 4 + bv(4 * i, 64) {
+        have swap: 4 * Succ(i) = 4 + 4 * i := by omega;
+        have sum: bv(4 * Succ(i), 64) = bv(4, 64) + bv(4 * i, 64) := { rw(swap); BitVec::of_nat_add(64, 4, 4 * i) };
+        rw(sum, BitVec::add_assoc);
+        Refl()
+    }
+
+    theorem select(own: Rights, v: View, g: Grid, code: Code, t: Source::Dispatch::Table, words: List<u32>):
+        (x: u32)
+            → (at: Linear)
+            → (i: ℕ)
+            → i < words.len()
+            → Rows(g, code, t, words, x)
+            → Present(own, v.mem, words, at)
+            → Selected(own, v, g, code, t, x + bv(i, 32), at + bv(4 * i, 64))
+    {
+        match words {
+            [] => λ x at i small _ _ => {
+                have no: Empty := by omega;
+                false_elim(no)
+            },
+            [word, ..tail] with (ih) => λ x at i small rows loaded => {
+                rw(len_cons) in small;
+                match i generalizing (small) {
+                    0 => { rw(BitVec::add_zero(x), BitVec::add_zero(at)); Selected::mk(word, loaded.fst, rows.fst) },
+                    i + 1 => { rw(successor, next_slot); ih(x + 1, at + 4, i, by omega, rows.snd, loaded.snd) },
+                }
+            },
+        }
+    }
+
+    theorem key(j: Window, x: u32): j.start + bv(j.key(x).to_nat(), 32) = x {
+        have same: bv(j.key(x).to_nat(), 32) = j.key(x) := BitVec::of_nat_to_nat(j.key(x));
+        rw(same);
+        by bv_decide
+    }
+
+    theorem slot(at: Linear, x: u32): at + bv(4 * x.to_nat(), 64) = at + Bits::zext(64, x) * 4 {
+        have prod: bv(4 * x.to_nat(), 64) = bv(4, 64) * bv(x.to_nat(), 64) := BitVec::of_nat_mul(64, 4, x.to_nat());
+        rw(prod, BitVec::mul_comm);
+        Refl()
+    }
+
+    fn selected_address(g: Grid, v: View) → Linear {
+        g.address(v) + Bits::zext(64, g.window.key(argument(v))) * 4
+    }
+
+    theorem fetch(
+        own: Rights, v: View, g: Grid, code: Code, t: Source::Dispatch::Table,
+        valid: g.Valid(code, t),
+        loaded: g.Loaded(own, v),
+        inside: g.window.covers(argument(v)) = true,
+    ): Selected(own, v, g, code, t, argument(v), selected_address(g, v)) {
+        let index := g.window.key(argument(v));
+        have small: index.to_nat() < bv(g.window.count, 32).to_nat() := le_of_leb(inside);
+        have below := lt_of_lt_of_le(small, BitVec::to_nat_of_nat_le(32, g.window.count));
+        rw(-valid.count) in below;
+        have got := select(own, v, g, code, t, g.words, g.window.start, g.address(v),
+            index.to_nat(), below, valid.rows, loaded);
+        rw(key(g.window, argument(v)), slot) in got;
+        got
+    }
+}

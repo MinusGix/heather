@@ -1,0 +1,62 @@
+// A second switch either returns a constant or tail-calls the first.
+// The result on both branches is proved for an arbitrary fallback
+// before instantiating it with the full table.
+export import self::regions;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Fetch;
+import x86::Thread::Path;
+import x86::Thread::Rules;
+
+namespace C::Object::Dispatch {
+    struct Intercept(f: Source::Dispatch::Override, v, w: View) {
+        returned: Frame::Returned(Target::windows, v, w),
+        value: (y: u32) → accumulator(w) = Source::Dispatch::choose(f.items, argument(v), y),
+    }
+
+    struct Forward(f: Source::Dispatch::Override, d: ℕ, v, w: View) {
+        frame: Same(v, w),
+        at: w.rip = v.rip + bv(d, 64),
+        arg: argument(w) = argument(v),
+        defer: (y: u32) → Source::Dispatch::choose(f.items, argument(v), y) = y,
+    }
+
+    fn PathTo(f: Source::Dispatch::Override, d: ℕ, v, w: View) → Sort {
+        Intercept(f, v, w) ∨ Forward(f, d, v, w)
+    }
+
+    fn Route(code: Code, f: Source::Dispatch::Override, d: ℕ) → Sort(1) {
+        (own: Rights) → (v: View) → Program(own, v.rip, code)
+            → Called(own, v)
+            → (v.rip + bv(d, 64)).to_nat() < 2 ^ 47
+            → Eventually(own, PathTo(f, d, v), v)
+    }
+
+    theorem both(
+        own: Rights, v: View, code, prefix: Code, t: Source::Dispatch::Table, f: Source::Dispatch::Override, p: Plan,
+        rs: List<Region>, d: ℕ,
+        search: Search(code, t, p, rs),
+        route: Route(prefix, f, d),
+        first: Program(own, v.rip, prefix),
+        second: Program(own, v.rip + bv(d, 64), code),
+        call: Called(own, v),
+        lands: (v.rip + bv(d, 64)).to_nat() < 2 ^ 47,
+        loaded: Loaded(own, v.mem, v.rip + bv(d, 64), rs),
+    ): Eventually(own, Returns(v, f.apply(t, argument(v))), v) {
+        Eventually::then(own := own, P := PathTo(f, d, v), Q := Returns(v, f.apply(t, argument(v))), v := v,
+            route(own, v, first, call, lands), λ w res => match res {
+                Inl(early) => Eventually::now(w, Returns::mk(early.returned, early.value(t.apply(argument(v))))),
+                Inr(sent) => {
+                    have pg: Program(own, w.rip, code) := { rw(sent.at); second };
+                    have data: Loaded(own, w.mem, w.rip, rs) := { rw(sent.frame.memory, sent.at); loaded };
+                    have run := search.run(own, w, pg, sent.frame.pass(call), data);
+                    rw(sent.arg) in run;
+                    rw(Source::Dispatch::Override::apply, sent.defer);
+                    sent.frame.finish(run)
+                },
+            })
+    }
+}

@@ -1,0 +1,79 @@
+// Jump-table entries are signed displacements from the table, not
+// pointers. The load address and the destination move with the code.
+export import self::selection;
+import std::core::option;
+import std::data::bitvec::ring;
+import std::tactic::bv_decide;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Fetch;
+import x86::Thread::Path;
+
+namespace C::Object::Dispatch {
+    struct Arrived(j: Window, v: View, dest: ℕ, w: View) {
+        frame: Same(v, w),
+        location: w.rip = v.rip + bv(dest, 64),
+        preset: j.ready(argument(v), w),
+    }
+
+    theorem saved(
+        j: Window, x: u32, w: View, y: u32,
+        ready: j.ready(x, w),
+        need: j.expected(x) = Some(y),
+    ): accumulator(w) = y {
+        match j {
+            Window::mk(_, _, _, _, preset) => match preset generalizing (ready, need) {
+                unused => Option::none_ne_some(need),
+                literal(a) => {
+                    have now: accumulator(w) = a := ready;
+                    now.trans(Option::some_inj(need))
+                },
+                original => {
+                    have z: w.gpr.rax = Bits::zext(64, x) := ready;
+                    have now: accumulator(w) = x := by bv_decide;
+                    now.trans(Option::some_inj(need))
+                },
+            },
+        }
+    }
+
+    theorem resolved(
+        write: Option<u32>, j: Window, x: u32, w: View, y: u32,
+        ready: j.ready(x, w),
+        h: (match write {
+            Some(a) => Some(a),
+            None => j.expected(x),
+        }) = Some(y),
+    ): output(write, w) = y {
+        match write {
+            None => saved(j, x, w, y, ready, h),
+            Some(a) => Option::some_inj(h),
+        }
+    }
+
+    namespace Row({ g: Grid }, { code: Code }, { t: Source::Dispatch::Table }, { x, word: u32 },
+        r: Row(g, code, t, x, word)) {
+        theorem target(v: View): Bits::sext(64, word) + g.address(v) = v.rip + bv(r.dest, 64) {
+            rw(BitVec::add_comm, Grid::address, BitVec::add_assoc, r.points);
+            Refl()
+        }
+    }
+
+    theorem finish(
+        { own: Rights }, { v, w: View }, { g: Grid }, { code: Code }, { t: Source::Dispatch::Table }, { word: u32 },
+        r: Row(g, code, t, argument(v), word),
+        pg: Program(own, v.rip, code),
+        call: Called(own, v),
+        pos: argument(v).signed_lt_bit(1) = false,
+        a: Arrived(g.window, v, r.dest, w),
+    ): Eventually(own, Returns(v, t.apply(argument(v))), w) {
+        have done := r.exit.run(own, v.rip, w, pg, a.frame.pass(call), a.location);
+        have result := resolved(r.write, g.window, argument(v), w, hit(t, argument(v)), a.preset, r.answer);
+        rw(result) in done;
+        rw(Source::Dispatch::Table::apply, Source::Dispatch::mapped, pos);
+        a.frame.finish(done)
+    }
+}

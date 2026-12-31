@@ -1,0 +1,127 @@
+// Parse the complete selected functions. A parameter may not hide
+// an enumerator used as a result or a callee used by the default.
+export import self::constants;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Dispatch {
+    fn free(env: Flag::Constants) → Parser<Text, Text> {
+        let id <- name(standard);
+        if env.any(λ item => item.fst == id) {
+            Parser::fail("name of an enumerator")
+        } else {
+            Parser::pure(id)
+        }
+    }
+
+    fn header(env: Flag::Constants) → Parser<Text, Text × Text> {
+        let id <- symbol(b"int").then(free(env));
+        let x <- grouped(symbol(b"int").then(free(env))).before(symbol(b"{"));
+        Parser::pure((id, x))
+    }
+
+    fn open_switch(x: Text) → Parser<Text, Text> {
+        symbol(b"switch").then(grouped(symbol(x))).then(symbol(b"{"))
+    }
+
+    fn returned(env: Flag::Constants) → Parser<Text, u32> {
+        symbol(b"return").then(Parser::recognize(Flag::find(env), "a declared enumerator")).before(symbol(b";"))
+    }
+
+    fn case_label → Parser<Text, u32> { symbol(b"case").then(label).before(symbol(b":")) }
+
+    fn branch(env: Flag::Constants) → Parser<Text, u32 × u32> {
+        let key <- case_label;
+        let answer <- returned(env);
+        Parser::pure((key, answer))
+    }
+
+    fn finish → Parser<Text, Text> { symbol(b"}").then(symbol(b"}")) }
+
+    fn opening(env: Flag::Constants) → Parser<Text, Text> {
+        let (id, x) <- header(env);
+        let test := symbol(x).then(symbol(b"<=")).then(symbol(b"0"));
+        let _ <- symbol(b"if").then(grouped(test)).then(symbol(b"{"));
+        let _ <- symbol(b"return").then(symbol(x)).then(symbol(b";")).then(symbol(b"}"));
+        open_switch(x).map(λ _ => id)
+    }
+
+    fn closing(env: Flag::Constants) → Parser<Text, u32> {
+        symbol(b"default").then(symbol(b":")).then(returned(env)).before(finish)
+    }
+
+    // Split only after an opening brace or a complete statement.
+    // There is no unparsed separator or skipped part between chunks.
+    struct Switch {
+        first: Text,
+        groups: List<Text>,
+        last: Text,
+    }
+
+    fn Switch::text(s: Switch) → Text {
+        s.first ++ s.groups.foldr(λ a b => a ++ b, s.last)
+    }
+
+    fn group(env: Flag::Constants, text: Text) → Option<Entries> {
+        whole_text(branch(env).some(), text)
+    }
+
+    fn groups(env: Flag::Constants, chunks: List<Text>) → Option<Entries> {
+        match chunks {
+            [] => Some([]),
+            [h, .._] with (rest) => {
+                let a <- group(env, h);
+                let b <- rest;
+                Some(a ++ b)
+            },
+        }
+    }
+
+    theorem combine(
+        env: Flag::Constants, h: Text, rest: List<Text>, a, b: Entries,
+        head: group(env, h) = Some(a),
+        tail: groups(env, rest) = Some(b),
+    ): groups(env, [h, ..rest]) = Some(a ++ b) {
+        rw(groups, head, tail);
+        Refl()
+    }
+
+    fn main_switch(env: Flag::Constants, s: Switch) → Option<Table> {
+        let id <- whole_text(opening(env), s.first);
+        let cases <- groups(env, s.groups);
+        let other <- whole_text(closing(env), s.last);
+        <- Option::guard(distinct(cases));
+        Some(Table::mk(id, cases, other))
+    }
+
+    fn override_switch(env: Flag::Constants) → Parser<Text, Override> {
+        let (id, x) <- header(env);
+        let items <- open_switch(x).then(branch(env).some());
+        let _ <- symbol(b"default").then(symbol(b":")).then(symbol(b"return"));
+        let base <- free(env).before(grouped(symbol(x))).before(symbol(b";")).before(finish);
+        if distinct(items) && ! (x == base) && ! (id == base) {
+            Parser::pure(Override::mk(id, items, base))
+        } else {
+            Parser::fail("expected distinct labels and an external callee")
+        }
+    }
+
+    struct SourceFile {
+        constants: Text,
+        main: Switch,
+        caller: Text,
+    }
+
+    struct Program {
+        main: Table,
+        caller: Override,
+    }
+
+    fn read(s: SourceFile) → Option<Program> {
+        let scope <- read_enum(s.constants);
+        let t <- main_switch(scope, s.main);
+        let f <- whole_text(override_switch(scope), s.caller);
+        <- Option::guard(f.base == t.id);
+        Some(Program::mk(t, f))
+    }
+}

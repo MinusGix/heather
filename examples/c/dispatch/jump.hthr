@@ -1,0 +1,87 @@
+// The RIP-relative LEA has a seven-byte encoding. The following
+// MOVSXD indexes by four, reads a little-endian word and sign-extends
+// it before adding the same base and making an indirect jump.
+export import self::arrival;
+import std::tactic::bv_decide;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Act;
+import x86::Thread::Fetch;
+import x86::Thread::Path;
+import x86::Thread::Rules;
+
+namespace C::Object::Dispatch {
+    fn Window::register(j: Window, w: View) → Linear {
+        match j.index {
+            ecx => Bits::zext(64, argument(w)),
+            rcx => w.gpr.rcx,
+            rdx => w.gpr.rdx,
+        }
+    }
+
+    theorem scaled(j: Window, x: u32, w: View, ok: j.placed(x, w)):
+        (j.register(w) << 2) = Bits::zext(64, j.key(x)) * 4
+    {
+        match j {
+            Window::mk(offset, start, count, index, preset) => match index generalizing (ok) {
+                ecx => by bv_decide,
+                rcx => by bv_decide,
+                rdx => by bv_decide,
+            },
+        }
+    }
+
+    namespace Grid(g: Grid) {
+        fn base(w: View) → Linear {
+            w.rip + bv(7, 64) + (bv(g.table, 64) - bv(g.window.offset, 64) - 7)
+        }
+
+        fn cell(w: View) → Linear { g.base(w) + (g.window.register(w) << 2) }
+
+        fn destination(w: View) → Linear { Bits::sext(64, w.mem.word(32, 4, g.cell(w))) + g.base(w) }
+
+        fn Runs(code: Code) → Sort(1) {
+            (own: Rights) → (v: View) → (w: View) → (dest: ℕ) → Program(own, v.rip, code)
+                → Enter(g.window, v, w)
+                → own.Reads(Range::mk(g.cell(w), 4))
+                → g.destination(w).to_nat() < 2 ^ 47
+                → g.destination(w) = v.rip + bv(dest, 64)
+                → Eventually(own, Arrived(g.window, v, dest), w)
+        }
+
+        theorem location({ v, w: View }, e: Enter(g.window, v, w)): g.base(w) = g.address(v) {
+            rw(base, e.location, Grid::address);
+            by bv_decide
+        }
+
+        theorem effective({ v, w: View }, e: Enter(g.window, v, w)): g.cell(w) = selected_address(g, v) {
+            rw(cell, g.location(e), scaled(g.window, argument(v), w, e.index));
+            Refl()
+        }
+
+        theorem apply(
+            own: Rights, v, w: View, code: Code, t: Source::Dispatch::Table,
+            pg: Program(own, v.rip, code),
+            call: Called(own, v),
+            valid: g.Valid(code, t),
+            loaded: g.Loaded(own, v),
+            runs: g.Runs(code),
+            e: Enter(g.window, v, w),
+        ): Eventually(own, Returns(v, t.apply(argument(v))), w) {
+            have chosen := fetch(own, v, g, code, t, valid, loaded, e.bound);
+            have read: own.Reads(Range::mk(g.cell(w), 4)) := { rw(g.effective(e)); chosen.load.readable };
+            have at: g.destination(w) = v.rip + bv(chosen.row.dest, 64) := {
+                rw(destination, e.frame.memory, g.effective(e), chosen.load.word_at, g.location(e));
+                chosen.row.target(v)
+            };
+            have lands: g.destination(w).to_nat() < 2 ^ 47 := { rw(at); chosen.row.exit.lands(own, v.rip, pg) };
+            have ran := runs(own, v, w, chosen.row.dest, pg, e, read, lands, at);
+            Eventually::then(own := own, P := Arrived(g.window, v, chosen.row.dest),
+                Q := Returns(v, t.apply(argument(v))), v := w, ran, λ _ a =>
+                finish(chosen.row, pg, call, e.positive, a))
+        }
+    }
+}

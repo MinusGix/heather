@@ -1,0 +1,133 @@
+// A stop before a table dispatch. At this point no data access has
+// been needed and the bounds check has to justify the complete index.
+export import self::sparse;
+export import examples::c::frame::machine;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Act;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Syntax::General;
+
+namespace C::Object::Dispatch {
+    fn argument(v: View) → u32 { Act::low(Size::b32, v.gpr.rcx) }
+
+    fn accumulator(w: View) → u32 { Act::low(Size::b32, w.gpr.rax) }
+
+    inductive Index {
+        ecx,
+        rcx,
+        rdx,
+    }
+
+    inductive Preset {
+        unused,
+        literal(y: u32),
+        original,
+    }
+
+    struct Window {
+        offset: ℕ,
+        start: u32,
+        count: ℕ,
+        index: Index,
+        preset: Preset,
+    }
+
+    namespace Window(j: Window) {
+        fn key(x: u32) → u32 { x - j.start }
+
+        fn covers(x: u32) → Bool { j.key(x).unsigned_lt_bit(bv(j.count, 32)) }
+
+        fn placed(x: u32, w: View) → Sort {
+            let i := j.key(x);
+            match j.index {
+                ecx => argument(w) = i,
+                rcx => w.gpr.rcx = Bits::zext(64, i),
+                rdx => w.gpr.rdx = Bits::zext(64, i),
+            }
+        }
+
+        fn expected(x: u32) → Option<u32> {
+            match j.preset {
+                unused => None,
+                literal(a) => Some(a),
+                original => Some(x),
+            }
+        }
+
+        fn ready(x: u32, w: View) → Sort {
+            match j.preset {
+                unused => Unit,
+                literal(a) => accumulator(w) = a,
+                original => w.gpr.rax = Bits::zext(64, x),
+            }
+        }
+    }
+
+    struct Same(v, w: View) {
+        stack: w.gpr.rsp = v.gpr.rsp,
+        saved: w.saved() = v.saved(),
+        di: w.gpr.rdi = v.gpr.rdi,
+        si: w.gpr.rsi = v.gpr.rsi,
+        memory: w.mem = v.mem,
+        kept: w.kept = v.kept,
+        vectors: w.vec = v.vec,
+        direction: w.flags.df = false,
+    }
+
+    struct Enter(j: Window, v, w: View) {
+        frame: Same(v, w),
+        location: w.rip = v.rip + bv(j.offset, 64),
+        positive: argument(v).signed_lt_bit(1) = false,
+        bound: j.covers(argument(v)) = true,
+        index: j.placed(argument(v), w),
+        preset: j.ready(argument(v), w),
+    }
+
+    struct Returns(v: View, result: u32, w: View) {
+        frame: Frame::Returned(Target::windows, v, w),
+        value: accumulator(w) = result,
+    }
+
+    fn covered(js: List<Window>, x: u32) → Bool { js.any(λ j => j.covers(x)) }
+
+    fn Pending(js: List<Window>, v, w: View) → Sort {
+        match js {
+            [] => Empty,
+            [j, .._] with (rest) => Enter(j, v, w) ∨ rest,
+        }
+    }
+
+    struct Plan {
+        windows: List<Window>,
+        sparse: Source::Dispatch::Entries,
+        other: u32,
+    }
+
+    struct Plan::Agrees(p: Plan, t: Source::Dispatch::Table) {
+        subset: Source::Dispatch::remaining(covered(p.windows), t.items) = p.sparse,
+        other: p.other = t.other,
+    }
+
+    namespace Plan(p: Plan) {
+        fn Skips(x: u32) → Sort { (x.signed_lt_bit(1) || ! covered(p.windows, x)) = true }
+
+        fn value(x: u32) → u32 { Source::Dispatch::mapped(p.sparse, p.other, x) }
+
+        fn Stage(v, w: View) → Sort {
+            let x := argument(v);
+            (p.Skips(x) ∧ Returns(v, p.value(x), w)) ∨ Pending(p.windows, v, w)
+        }
+
+        theorem direct(
+            { t: Source::Dispatch::Table },
+            ok: p.Agrees(t),
+            x: u32,
+            skip: p.Skips(x),
+        ): t.apply(x) = p.value(x) {
+            rw(value, ok.other);
+            Source::Dispatch::direct(covered(p.windows), t, p.sparse, x, ok.subset, skip)
+        }
+    }
+}
