@@ -1,0 +1,55 @@
+// A projection of the initialized object, retaining precisely the
+// typed pointer assignments. Unknown cells impose no byte constraints.
+// The layout and the source assignments supply identities. Machine
+// loads witness their representation at the time of notification.
+export import self::entry;
+export import self::stored;
+export import examples::c::transfer::observe;
+import std::core::option;
+
+namespace C::Store::Subobject {
+    struct Context(t: Runtime, s: Source::Owner::Site, l: Source::Owner::Layout, a, h: Address) {
+        member: offset(a, l.path.member) = h,
+        typed: t.objects.outer(a),
+        live: Region(t.objects.space, a, l.path.size, false),
+        async: t.objects.inner(h),
+        writable: Region(t.objects.space, h, l.path.width, true),
+        cast: t.allowed(s, h) = true,
+        separate: t.objects.space(t.function(s).fst) = None,
+    }
+
+    fn projected(t: Runtime, s: Source::Owner::Site, l: Source::Owner::Layout, a, h: Address) → Pointers::Heap {
+        let first := Pointers::assign(Pointers::blank, offset(h, l.write), Some(a));
+        Pointers::assign(first, offset(h, l.saved), Some(t.function(s)))
+    }
+
+    namespace Context(
+        { t: Runtime }, { s: Source::Owner::Site }, { l: Source::Owner::Layout },
+        { a, h: Address }, p: Context(t, s, l, a, h),
+    ) {
+        theorem registered: Registration(t, s, l, a, h, projected(t, s, l, a, h)) {
+            Registration::mk(p.member, p.typed, p.live, p.async, p.writable, p.cast, p.separate,
+                Pointers::blank, Pointers::assign(Pointers::blank, offset(h, l.write), Some(a)),
+                λ _ _ => Refl(), λ _ _ => Refl(), λ _ _ => Refl())
+        }
+
+        theorem represented(
+            checked: Source::Owner::Checked(l),
+            { map: Object::Transfer::Layout(t.objects.space) }, { code: Linear }, { m: Bytewise },
+            symbol: map.at(t.function(s)) = code,
+            fields: Object::Work::Stored(l, map.at(a), map.at(h), code, m),
+        ): map.RepresentsPointers(projected(t, s, l, a, h), m) {
+            have ⟨back, callback⟩ := p.registered.slots(checked);
+            have one: m.word(64, 8, map.at(offset(h, l.write))) = map.at(a) := {
+                rw(map.index, checked.alias);
+                fields.back
+            };
+            have two: m.word(64, 8, map.at(offset(h, l.saved))) = map.at(t.function(s)) := {
+                rw(map.index, symbol);
+                fields.callback
+            };
+            have link := map.pointer_at(offset(h, l.write), Some(a), map.blank(m), back, one);
+            map.pointer_at(offset(h, l.saved), Some(t.function(s)), link, callback, two)
+        }
+    }
+}
