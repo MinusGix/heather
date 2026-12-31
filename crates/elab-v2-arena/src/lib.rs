@@ -415,13 +415,19 @@ impl<'a> Elab<'a, '_> {
             Err(e) => return Err(e),
         };
         match first {
-            Err(_) if starved => match self.led_by_goal((i, t), leaves, d, body)? {
-                Ok(x) => Ok(x),
-                Err(_) => {
-                    self.leaves = leaves;
-                    self.check_once(i, t, d, body)
+            Err(_) if starved => {
+                let kept = self.a.allot(500_000);
+                let led = self.led_by_goal((i, t), leaves, d, body);
+                self.a.give_back(kept);
+                match led {
+                    Ok(Ok(x)) => Ok(x),
+                    Err(e) if e.message != "fuel" || self.a.levels.stop.as_ref().is_some_and(Stop::asked) => Err(e),
+                    _ => {
+                        self.leaves = leaves;
+                        self.check_once(i, t, d, body)
+                    }
                 }
-            },
+            }
             Err(e) if self.can_lead(i, t, &e)? => self.led_by_goal((i, t), leaves, d, body)?.map_err(|_| e),
             found => found,
         }

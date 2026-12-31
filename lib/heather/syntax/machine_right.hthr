@@ -197,19 +197,21 @@ namespace Automaton {
     }
 
     theorem piece::loop_is(
-        text: List<u8>, n, from: u64, ends_value: Bool, fits: n.to_nat() <= text.len(), rest: List<Char>,
+        text: List<u8>, n, from: u64,
+        ends_value: Bool,
+        fits: n.to_nat() <= text.len(), rest: List<Char>,
     ): ∀ now: Rules(ℕ), ∀ state: u8, ∀ at: u64, ∀ rule: u8, ∀ end: u64,
         Is(state, now)
             → Rest(text, n, at, rest)
             → UpToDate(now, at, rule, end)
             → Finds(Rules::longest(rest.map(Char::stands_for))(now), rest, at, (rule, end), {
-                let ended := piece::loop(text, n, from, ends_value, fits).run((state, at, rule, end));
+                let ended := piece::loop(text, n, fits).run((state, at, rule, end));
                 (ended.rule, ended.end)
             })
     {
         match rest {
             [] => λ now state at rule end is left up => {
-                rw(piece::loop_eq(text, n, from, ends_value, fits, state, at, rule, end));
+                rw(piece::loop_eq(text, n, fits, state, at, rule, end));
                 have over := left.over(fits);
                 if yes: _ {
                     have inside := yes.left;
@@ -231,7 +233,7 @@ namespace Automaton {
                 }
             },
             [c, ..rest] with (ih) => λ now state at rule end is left up => {
-                rw(piece::loop_eq(text, n, from, ends_value, fits, state, at, rule, end));
+                rw(piece::loop_eq(text, n, fits, state, at, rule, end));
                 have more := left.more(fits);
                 if yes: _ {
                     have ⟨stands, width⟩ := read_is(text, n, at, fits, more, c, rest, left.right);

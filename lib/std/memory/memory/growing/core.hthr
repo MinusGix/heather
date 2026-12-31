@@ -103,7 +103,7 @@ namespace Pages({ count: u64 }) {
         let blank := Pages::clear(Pages::mk(words, room, region), table_words(count), region.words_in);
         let drawn := Loop::run(Pages::new::loop, (0, blank));
         have none: blank.words.len() = words.len() :=
-            Loop::words_keep(Pages::clear::loop(Pages::mk(words, room, region), table_words(count), region.words_in), Refl(), λ s => s.words.len() = words.len(), λ i s low so_far => length_replace.trans(so_far), 0, Pages::mk(words, room, region), Refl());
+            Loop::words_keep(Pages::clear::loop(table_words(count), region.words_in), Refl(), λ s => s.words.len() = words.len(), λ i s low so_far => length_replace.trans(so_far), 0, Pages::mk(words, room, region), Refl());
         have one: blank.KeptBehind(drawn) :=
             Loop::words_rule(Pages::new::loop, Refl(), λ _ s => blank.KeptBehind(s), λ c s low so_far => Pages::kept_both(so_far, s.draw_kept(c, _)), blank, blank.kept_none(_));
         have two: drawn.KeptBehind(Pages::new(words, room, region)) :=

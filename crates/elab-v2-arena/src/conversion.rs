@@ -373,7 +373,15 @@ impl Arena {
                                 Big(_) => true,
                                 _ => false,
                             };
-                            if big_lit {
+                            let recursive = !matches!(
+                                self.get(step),
+                                Lam(_, inner) if matches!(self.get(inner), Lam(_, body) if self.about[body.index()].free & 1 == 0)
+                            );
+                            if big_lit && recursive {
+                                if !asked && self.is_closed(original) && self.unsolved(original)? == 0 {
+                                    asked = true;
+                                    if let Some(res) = self.ask_head(module, original)? { return Ok(res); }
+                                }
                                 large_elim_steps += 1;
                                 if large_elim_steps > 8 {
                                     head = self.put(ElimNat(m, base, step, x))?;

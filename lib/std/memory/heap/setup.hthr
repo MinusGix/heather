@@ -19,7 +19,7 @@ namespace Pages({ count: u64 }) {
         ∀ i, k: ℕ, i < n.to_nat() → Pages::clear(s, n, h).has(i, k) = false
     {
         Loop::words_rule(
-            Pages::clear::loop(s, n, h),
+            Pages::clear::loop(n, h),
             Refl(),
             λ n s => ∀ i, k: ℕ, i < n → s.has(i, k) = false,
             λ i s low zero => λ j k small => if is: j = i.to_nat() {
@@ -256,7 +256,7 @@ namespace Pages({ count: u64 }) {
         have start: Drawing(count, s, C, 0) :=
             Drawing::mk(d.used, d.sets, d.tops, d.done, λ k i more under fits => d.rest(k, i, by omega, under, fits), λ i no => match nat_succ_not_le_zero(_, no) {}, λ i _ fits => d.rest(C, i, by omega, h, fits), mod_of_lt(0, size(C), some));
         Loop::repeat_rule(
-            Pages::draw::loop(s, c, h),
+            Pages::draw::loop(c, h),
             Refl(),
             λ p => Drawing(count, p.fst, C, p.snd.to_nat()),
             λ p => Drawn(count, p.fst, Succ(C)),

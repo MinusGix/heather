@@ -53,20 +53,14 @@ impl<'a> Elab<'a, '_> {
         let mut comparison = if told {
             Ok(())
         } else if capped_fit {
-            let before = self.a.levels.steps();
             let kept = self.a.allot(FIT_TRIAL);
             let res = self.equate(u, t);
             self.a.give_back(kept);
-            let spent = self.a.levels.steps() - before;
             if res.as_ref().is_err_and(|e| e.message == "fuel" && !self.a.levels.stop.as_ref().is_some_and(Stop::asked)) {
                 self.fit_starved = true;
                 return Err(res.unwrap_err());
             }
-            if res.is_err() && spent >= (FIT_TRIAL / 16) as u64 {
-                self.equate(u, t)
-            } else {
-                res
-            }
+            res
         } else {
             self.equate(u, t)
         };

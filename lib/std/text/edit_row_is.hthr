@@ -144,8 +144,8 @@ namespace EditRow {
         short: done.len() + 1 < 0xffffffff, short_y: ys.len() < 0xffffffff,
         x: u8, r: Buffer(u32, Succ(ys.len())), corner, left: u32,
         start: Between(done, x, ys, r, corner, left, 0),
-    ): IsRow(done ++ [x], ys, distance::loop3(row, xs, ys, room, small, x).run((r, (corner, (left, 0)))).r) {
-        Loop::repeat_rule(distance::loop3(row, xs, ys, room, small, x), Refl(),
+    ): IsRow(done ++ [x], ys, distance::loop3(row, ys, room, small, x).run((r, (corner, (left, 0)))).r) {
+        Loop::repeat_rule(distance::loop3(row, ys, room, small, x), Refl(),
             λ s => InRow(done, x, ys, s),
             λ s => IsRow(done ++ [x], ys, s.r),
             λ s h so_far => next_round(done, x, ys, short, short_y, s, _, so_far, h, ⟨Refl(), put_set, entry_get, Refl()⟩),
@@ -191,7 +191,7 @@ namespace EditRow {
         x: u8, rest: List<u8>, r, t: Buffer(u32, Succ(ys.len())), i: u32,
         before: Rows(xs, ys, [x, ..rest], r, i),
         put: Put(r, t, 0, i + 1),
-    ): Rows(xs, ys, rest, distance::loop3(row, xs, ys, room, small, x).run((t, (i, (i + 1, 0)))).r, i + 1) {
+    ): Rows(xs, ys, rest, distance::loop3(row, ys, room, small, x).run((t, (i, (i + 1, 0)))).r, i + 1) {
         let ⟨done, whole, count, is_row⟩ := before;
         have size: (done ++ [x, ..rest]).len() = done.len() + Cons(x, rest).len() := len_append(_, _);
         rw(whole) in size;
@@ -207,8 +207,8 @@ namespace EditRow {
         short: xs.len() < 0xffffffff, short_y: ys.len() < 0xffffffff,
         r: Buffer(u32, Succ(ys.len())),
         start: IsRow([], ys, r),
-    ): IsRow(xs, ys, distance::loop2(row, xs, ys, room, small).run((xs, (r, 0))).r) {
-        have all: Rows(xs, ys, [], distance::loop2(row, xs, ys, room, small).run((xs, (r, 0))).r, distance::loop2(row, xs, ys, room, small).run((xs, (r, 0))).i) := Loop::each_rule(distance::loop2(row, xs, ys, room, small), Refl(),
+    ): IsRow(xs, ys, distance::loop2(row, ys, room, small).run((xs, (r, 0))).r) {
+        have all: Rows(xs, ys, [], distance::loop2(row, ys, room, small).run((xs, (r, 0))).r, distance::loop2(row, ys, room, small).run((xs, (r, 0))).i) := Loop::each_rule(distance::loop2(row, ys, room, small), Refl(),
             λ rest s => Rows(xs, ys, rest, s.r, s.i),
             λ x rest s before => outer_round(row, xs, ys, room, small, short, short_y, x, rest, s.r, _, s.i, before, put_set),
             xs, (r, 0), ⟨[], Refl(), Refl(), start⟩);
@@ -257,10 +257,10 @@ namespace EditRow {
         short_y: ys.len() < 0xffffffff,
         r: Buffer(u32, Succ(ys.len())),
     ):
-        Filled(ys, distance::loop(row, xs, ys, room, small).run((r, 0)).r, distance::loop(row, xs, ys, room, small).run((r, 0)).k)
-            ∧ distance::loop(row, xs, ys, room, small).run((r, 0)).k.to_nat() = ys.len()
+        Filled(ys, distance::loop(row, ys, room, small).run((r, 0)).r, distance::loop(row, ys, room, small).run((r, 0)).k)
+            ∧ distance::loop(row, ys, room, small).run((r, 0)).k.to_nat() = ys.len()
     {
-        Loop::repeat_rule(distance::loop(row, xs, ys, room, small), Refl(),
+        Loop::repeat_rule(distance::loop(row, ys, room, small), Refl(),
             λ s => Filled(ys, s.r, s.k),
             λ s => Filled(ys, s.r, s.k) ∧ s.k.to_nat() = ys.len(),
             λ s h before => fill_round(ys, short_y, s.r, _, s.k, h, before, put_set),
@@ -296,13 +296,13 @@ namespace EditRow {
         short: xs.len() < 0xffffffff, short_y: ys.len() < 0xffffffff,
     ): distance(row, xs, ys, room, small).to_nat() = xs.distance(ys) {
         let ready := fill(row, xs, ys, room, small, short_y, Buffer::mk(row, room));
-        let s := distance::loop(row, xs, ys, room, small).run((Buffer::mk(row, room), 0));
+        let s := distance::loop(row, ys, room, small).run((Buffer::mk(row, room), 0));
         let ⟨filled, end⟩ := ready;
         have in_row: s.k.to_nat() < Succ(ys.len()) := by omega;
         let t := Buffer::set(_, s.r, s.k.to_nat(), s.k.resize(32), in_row);
         have first: IsRow([], ys, t) := first_row(ys, short_y, s.r, _, s.k, end, filled, put_set);
         let rows := outer(row, xs, ys, room, small, short, short_y, t, first);
-        let r := distance::loop2(row, xs, ys, room, small).run((xs, (t, 0))).fst;
+        let r := distance::loop2(row, ys, room, small).run((xs, (t, 0))).fst;
         have answer: Buffer::get(_, r, s.k.to_nat(), in_row).to_nat() = xs.distance(ys) := {
             rw(word_at(r, s.k, in_row), rows(s.k.to_nat(), by omega), end, take_len(ys));
             Refl()

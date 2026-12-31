@@ -92,7 +92,7 @@ namespace LetterPairs {
         xs: List<u8>, n: u64, f, g: u8 → Bool, gap, from: u64, fits: n.to_nat() <= xs.len(),
     ): from.to_nat() <= skip(xs, n, f, g, gap, from, fits).to_nat() {
         rw(skip);
-        apply Loop::repeat_rule(skip::loop(xs, n, f, g, gap, from, fits), Refl(), λ (i: u64) => from.to_nat() <= i.to_nat(), λ (i: u64) => from.to_nat() <= i.to_nat(), start = le_refl(_), done = λ i _ h => h);
+        apply Loop::repeat_rule(skip::loop(xs, n, f, g, gap, fits), Refl(), λ (i: u64) => from.to_nat() <= i.to_nat(), λ (i: u64) => from.to_nat() <= i.to_nat(), start = le_refl(_), done = λ i _ h => h);
         ?keeps := λ i more h => {
             have there: i.to_nat() + gap.to_nat() + 64 <= n.to_nat() :=
                 Condition::yes(Nat::le_decide, Condition::also_left(more));
@@ -108,7 +108,7 @@ namespace LetterPairs {
         shows: Shows(xs, f, g, gap.to_nat(), k),
     ): skip(xs, n, f, g, gap, from, fits).to_nat() <= k {
         rw(skip);
-        apply Loop::repeat_rule(skip::loop(xs, n, f, g, gap, from, fits), Refl(), λ (i: u64) => i.to_nat() <= k, λ (i: u64) => i.to_nat() <= k, start = on, done = λ i _ h => h);
+        apply Loop::repeat_rule(skip::loop(xs, n, f, g, gap, fits), Refl(), λ (i: u64) => i.to_nat() <= k, λ (i: u64) => i.to_nat() <= k, start = on, done = λ i _ h => h);
         ?keeps := λ i more so_far => {
             have there: i.to_nat() + gap.to_nat() + 64 <= n.to_nat() :=
                 Condition::yes(Nat::le_decide, Condition::also_left(more));
