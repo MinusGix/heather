@@ -1,0 +1,116 @@
+// Two disjoint ranges with a common length. The source is cleared.
+// Specify the result by the byte at *any* address, so a word store
+// and many byte stores can be compared without function extensionality.
+export import self::layout;
+import std::tactic;
+import x86::Thread::Pieces;
+
+namespace C::Object::Shift::Blocks {
+    fn Outside(p: Linear, n: ℕ, a: Linear) → Sort { (i: ℕ) → i < n → a ≠ p + bv(i, 64) }
+
+    struct Wrote(src, dst: Linear, n: ℕ, m, result: Bytewise) {
+        cleared: (i: ℕ) → i < n → result(src + bv(i, 64)) = bv(0, 8),
+        copied: (i: ℕ) → i < n → result(dst + bv(i, 64)) = m(src + bv(i, 64)),
+        frame: (a: Linear) → Outside(src, n, a) → Outside(dst, n, a) → result(a) = m(a),
+    }
+
+    theorem Wrote::same(
+        { src, dst: Linear }, { n: ℕ }, { m, a, b: Bytewise },
+        x: Wrote(src, dst, n, m, a),
+        y: Wrote(src, dst, n, m, b),
+        q: Linear,
+    ): a(q) = b(q) {
+        let i := Bits::toNat(q - src);
+        let j := Bits::toNat(q - dst);
+        if here: i < n {
+            rw(-Linear::reach(src, q));
+            x.cleared(i, here).trans(y.cleared(i, here).symm)
+        } else if there: j < n {
+            rw(-Linear::reach(dst, q));
+            x.copied(j, there).trans(y.copied(j, there).symm)
+        } else {
+            have left: Outside(src, n, q) := λ k low eq => {
+                have hit := Range::at(src, n, k, low);
+                rw(-eq) in hit;
+                here(hit)
+            };
+            have right: Outside(dst, n, q) := λ k low eq => {
+                have hit := Range::at(dst, n, k, low);
+                rw(-eq) in hit;
+                there(hit)
+            };
+            x.frame(q, left, right).trans(y.frame(q, left, right).symm)
+        }
+    }
+
+    theorem distinct(p: Linear, i, j: ℕ, low: i < j, bound: j < 2 ^ 64): p + bv(i, 64) ≠ p + bv(j, 64) {
+        λ bad => {
+            have hit := Linear::between(p, i, by omega).symm.trans(
+                cong_fn(λ v => Bits::toNat(v - p), bad)
+            ).trans(Linear::between(p, j, bound));
+            by omega
+        }
+    }
+
+    theorem earlier(p: Linear, k: ℕ, bound: k < 2 ^ 64): Outside(p, k, p + bv(k, 64)) {
+        λ i low eq => distinct(p, i, k, low, bound, eq.symm)
+    }
+
+    theorem aside(m: Bytewise, src, dst, a: Linear, left: a ≠ src, right: a ≠ dst): one(m, src, dst)(a) = m(a) {
+        Bytewise::write_there(m.write(1, dst, m(src)), src, bv(0, 8), a, left).trans(
+            Bytewise::write_there(m, dst, m(src), a, right)
+        )
+    }
+
+    theorem advance(
+        p: Linear, g, k: ℕ, m, out: Bytewise,
+        room: k < g,
+        fit: g + k < 2 ^ 64,
+        h: Wrote(p, p + bv(g, 64), k, one(m, p + bv(k, 64), p + bv(g, 64) + bv(k, 64)), out),
+    ): Wrote(p, p + bv(g, 64), Succ(k), m, out) {
+        let dst := p + bv(g, 64);
+        let src := p + bv(k, 64);
+        let to := dst + bv(k, 64);
+        have before: (i, j: ℕ) → i <= k → j <= k → p + bv(i, 64) ≠ dst + bv(j, 64) :=
+            λ i j lo hi eq => distinct(p, i, g + j, by omega, by omega, eq.trans(Linear::plus_plus(p, g, j)));
+        have left: Outside(dst, k, src) := λ i low => before(k, i, le_refl(_), by omega);
+        have right: Outside(p, k, to) := λ i low eq => before(i, k, by omega, le_refl(_), eq.symm);
+        ⟨
+            λ i low => if at: i = k {
+                rw(at);
+                h.frame(src, earlier(p, k, by omega), left).trans(Bytewise::write_here(m.write(1, to, m(src)), src, bv(0, 8)))
+            } else {
+                h.cleared(i, by omega)
+            },
+            λ i low => if at: i = k {
+                rw(at);
+                h.frame(to, right, earlier(dst, k, by omega)).trans(
+                    Bytewise::write_there(m.write(1, to, m(src)), src, bv(0, 8), to,
+                        λ eq => before(k, k, le_refl(_), le_refl(_), eq.symm))
+                ).trans(Bytewise::write_here(m, to, m(src)))
+            } else {
+                h.copied(i, by omega).trans(aside(m, src, to, p + bv(i, 64),
+                    distinct(p, i, k, by omega, by omega), before(i, k, by omega, le_refl(_))))
+            },
+            λ a l r => h.frame(a, λ i low => l(i, by omega), λ i low => r(i, by omega)).trans(
+                aside(m, src, to, a, l(k, by omega), r(k, by omega))
+            ),
+        ⟩
+    }
+
+    theorem bytes(
+        p: Linear, g, n: ℕ, m: Bytewise,
+        disjoint: n <= g,
+        fits: g + n <= 2 ^ 64,
+    ): Wrote(p, p + bv(g, 64), n, m, slide(p, g, n, m)) {
+        match n generalizing (m, disjoint, fits) {
+            0 => ⟨λ i h => false_elim(by omega), λ i h => false_elim(by omega), λ _ _ _ => Refl()⟩,
+            k + 1 with (ih) => {
+                have prior := ih(one(m, p + bv(k, 64), p + bv(g, 64) + bv(k, 64)), by omega, by omega);
+                have wrote := advance(p, g, k, m, _, disjoint, by omega, prior);
+                rw(Linear::plus_plus(p, g, k)) in wrote;
+                wrote
+            },
+        }
+    }
+}

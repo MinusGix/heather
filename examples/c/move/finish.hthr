@@ -14,6 +14,6 @@ namespace C::Object::Shift::Select {
     ): Eventually(own, Finished(exit, p, g, n, v), u) {
         Eventually::weaken(own := own, v := u, P := Done(b, t, head, p, g, n, u), Q := Finished(exit, p, g, n, v),
             works(b, t, code, buffer, s.turns, s.count, u, s.next, s.position),
-            λ w h => Finished::mk(h.exit.trans(last), { rw(h.memory, s.memory); Refl() }, h.kept.sp.trans(s.stack)))
+            λ w h => Finished::mk(h.exit.trans(last), λ a => { rw(h.memory, s.memory); Refl() }, h.kept.sp.trans(s.stack)))
     }
 }

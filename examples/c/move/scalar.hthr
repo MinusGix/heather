@@ -1,0 +1,149 @@
+// From the branch to the scalar path through the last paired stores.
+export import self::even;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Shift::Select::Clang {
+    theorem aligned_sysv(
+        { own: Rights }, { p: Linear }, { g, n: ℕ }, v: View,
+        program: Program(own, pc(Target::sysv, v, Point::scalar), parity(Target::sysv)),
+        h: Ready(own, Target::sysv, p, g, n, v),
+        u: View,
+        x: Pairs(Target::sysv, g, n, v, u),
+    ): Eventually(own, Even(Target::sysv, n, v), u) {
+        let base := pc(Target::sysv, v, Point::scalar);
+        let lo := x.work;
+        have jump: (base + bv(44, 64)).to_nat() < 2 ^ 47 := {
+            rw(Linear::plus_plus(v.rip, 573, 44));
+            h.lands(Point::even)
+        };
+        have two: index(Target::sysv, u) + bv(1, 64) = bv(2, 64) := { rw(lo.one); Refl() };
+        Program::run(own := own, base := base, lines := parity(Target::sysv), program,
+            [], Even(Target::sysv, n, v), 0, u, x.at.trans(Linear::plus_zero(base).symm), λ us => (
+                λ equal => (jump, Even::mk(Linear::plus_plus(v.rip, 573, 44),
+                    Work::mk(lo.pos, lo.count, lo.next, lo.masked, lo.one, ⟨lo.keep.stack, lo.keep.mem, lo.keep.from⟩),
+                    two)),
+                λ odd => false_elim(h.odd(lo, odd)),
+            ))
+    }
+
+    theorem aligned_windows(
+        { own: Rights }, { p: Linear }, { g, n: ℕ }, v: View,
+        program: Program(own, pc(Target::windows, v, Point::scalar), parity(Target::windows)),
+        h: Ready(own, Target::windows, p, g, n, v),
+        u: View,
+        x: Pairs(Target::windows, g, n, v, u),
+    ): Eventually(own, Even(Target::windows, n, v), u) {
+        let base := pc(Target::windows, v, Point::scalar);
+        let lo := x.work;
+        have jump: (base + bv(39, 64)).to_nat() < 2 ^ 47 := {
+            rw(Linear::plus_plus(v.rip, 535, 39));
+            h.lands(Point::even)
+        };
+        have two: index(Target::windows, u) + bv(1, 64) = bv(2, 64) := { rw(lo.one); Refl() };
+        Program::run(own := own, base := base, lines := parity(Target::windows), program,
+            [], Even(Target::windows, n, v), 0, u, x.at.trans(Linear::plus_zero(base).symm), λ us => (
+                λ equal => (jump, Even::mk(Linear::plus_plus(v.rip, 535, 39),
+                    Work::mk(lo.pos, lo.count, lo.next, lo.masked, lo.one, ⟨lo.keep.stack, lo.keep.mem, lo.keep.from⟩),
+                    two)),
+                λ odd => false_elim(h.odd(lo, odd)),
+            ))
+    }
+
+    theorem aligned(
+        { own: Rights }, t: Target, { p: Linear }, { g, n: ℕ }, v: View,
+        program: Program(own, pc(t, v, Point::scalar), parity(t)),
+        h: Ready(own, t, p, g, n, v),
+        u: View,
+        x: Pairs(t, g, n, v, u),
+    ): Eventually(own, Even(t, n, v), u) {
+        match t {
+            sysv => aligned_sysv(v, program, h, u, x),
+            windows => aligned_windows(v, program, h, u, x),
+        }
+    }
+
+    theorem prepare_sysv(
+        { own: Rights }, { p: Linear }, { g, n: ℕ }, v: View,
+        program: Program(own, pc(Target::sysv, v, Point::even), setup(Target::sysv)),
+        h: Ready(own, Target::sysv, p, g, n, v),
+        u: View,
+        x: Even(Target::sysv, n, v, u),
+    ): Eventually(own, Prepared(Body::pair, Target::sysv, pc(Target::sysv, v, Point::loop), p, g, n, v), u) {
+        let base := pc(Target::sysv, v, Point::even);
+        let q := Prepared(Body::pair, Target::sysv, pc(Target::sysv, v, Point::loop), p, g, n, v);
+        have read := Rights::reading(own := own, u.gpr.rsp, 8, { rw(x.work.keep.stack); h.reads(Refl()) });
+        have to: u.gpr.rsp + index(Target::sysv, u).neg() + bv(32, 64) = end(Target::sysv, u) - bv(1, 64) := {
+            rw(x.work.one);
+            below(u.gpr.rsp, bv(32, 64))
+        };
+        Program::run(own := own, base := base, lines := setup(Target::sysv), program,
+            [], q, 0, u, x.at.trans(Linear::plus_zero(base).symm), λ us => (read, (
+                λ skip => false_elim(h.enough(x, skip)),
+                λ enter => h.prepare(x, _, Refl(), to, Refl(), Linear::plus_plus(v.rip, 617, 26), Refl(), Refl()),
+            )))
+    }
+
+    theorem prepare_windows(
+        { own: Rights }, { p: Linear }, { g, n: ℕ }, v: View,
+        program: Program(own, pc(Target::windows, v, Point::even), setup(Target::windows)),
+        h: Ready(own, Target::windows, p, g, n, v),
+        u: View,
+        x: Even(Target::windows, n, v, u),
+    ): Eventually(own, Prepared(Body::pair, Target::windows, pc(Target::windows, v, Point::loop), p, g, n, v), u) {
+        let base := pc(Target::windows, v, Point::even);
+        let q := Prepared(Body::pair, Target::windows, pc(Target::windows, v, Point::loop), p, g, n, v);
+        have to: u.gpr.rsp + index(Target::windows, u).neg() + bv(48, 64) = end(Target::windows, u) - bv(1, 64) := {
+            rw(x.work.one);
+            below(u.gpr.rsp, bv(48, 64))
+        };
+        Program::run(own := own, base := base, lines := setup(Target::windows), program,
+            [], q, 0, u, x.at.trans(Linear::plus_zero(base).symm), λ us => (
+                λ skip => false_elim(h.enough(x, skip)),
+                λ enter => h.prepare(x, _, Refl(), to, Refl(), Linear::plus_plus(v.rip, 574, 16), Refl(), Refl()),
+            ))
+    }
+
+    theorem prepare(
+        { own: Rights }, t: Target, { p: Linear }, { g, n: ℕ }, v: View,
+        program: Program(own, pc(t, v, Point::even), setup(t)),
+        h: Ready(own, t, p, g, n, v),
+        u: View,
+        x: Even(t, n, v, u),
+    ): Eventually(own, Prepared(Body::pair, t, pc(t, v, Point::loop), p, g, n, v), u) {
+        match t {
+            sysv => prepare_sysv(v, program, h, u, x),
+            windows => prepare_windows(v, program, h, u, x),
+        }
+    }
+
+    theorem last(t: Target, v: View): pc(t, v, Point::loop) + bv(Body::pair.size(t), 64) = pc(t, v, Point::exit) {
+        match t {
+            sysv => Linear::plus_plus(v.rip, 643, 35),
+            windows => Linear::plus_plus(v.rip, 590, 41),
+        }
+    }
+
+    struct Scalar(own: Rights, t: Target, v: View) {
+        test: Program(own, pc(t, v, Point::scalar), parity(t)),
+        entry: Program(own, pc(t, v, Point::even), setup(t)),
+        loop: Program(own, pc(t, v, Point::loop), clang(t)),
+    }
+
+    theorem Scalar::run(
+        { own: Rights }, { t: Target }, { v: View },
+        code: Scalar(own, t, v),
+        { p: Linear }, { g, n: ℕ },
+        h: Ready(own, t, p, g, n, v),
+        buffer: Buffer(own, p, g, n),
+        u: View,
+        x: Pairs(t, g, n, v, u),
+    ): Eventually(own, Finished(pc(t, v, Point::exit), p, g, n, v), u) {
+        let q := Finished(pc(t, v, Point::exit), p, g, n, v);
+        Eventually::then(own := own, P := Even(t, n, v), Q := q, v := u,
+            aligned(t, v, code.test, h, u, x), λ w test =>
+            Eventually::then(own := own, P := Prepared(Body::pair, t, pc(t, v, Point::loop), p, g, n, v), Q := q, v := w,
+                prepare(t, v, code.entry, h, w, test), λ _ ready => ready.finish(last(t, v), code.loop, buffer)))
+    }
+}

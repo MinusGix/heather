@@ -1,0 +1,60 @@
+// A single word load and two word stores implement the same shift
+// as the reverse loop when the ranges are disjoint. Read back one
+// lane at a time, at any width expressed as a whole number of bytes.
+export import self::blocks;
+import std::tactic;
+import x86::Thread::Bytes;
+import x86::Thread::Pieces;
+import x86::Thread::Words;
+
+namespace C::Object::Shift::Blocks {
+    fn packed(m: Bytewise, src, dst: Linear, n: ℕ) → Bytewise {
+        m.write(n, dst, m.word(8 * n, n, src)).write(n, src, bv(0, 8 * n))
+    }
+
+    theorem zero(w, i: ℕ): Bits::lane(bv(0, w), 8, i) = bv(0, 8) {
+        BitVec::ext_bit_at(λ j low =>
+            Bits::lane_bit(bv(0, w), i, j, low).trans(BitVec::bit_at_of_nat_zero(w, 8 * i + j)).trans(
+                Bits::zero_byte(j).symm
+            ))
+    }
+
+    theorem outside({ p, a: Linear }, { n: ℕ }, h: Outside(p, n, a)): blt(Bits::toNat(a - p), n) = false {
+        have not: ¬(Bits::toNat(a - p) < n) := λ hit => h(_, hit, Linear::reach(p, a).symm);
+        by ground(not)
+    }
+
+    theorem word(
+        p: Linear, g, n: ℕ, m: Bytewise,
+        disjoint: n <= g,
+        fits: g + n <= 2 ^ 64,
+    ): Wrote(p, p + bv(g, 64), n, m, packed(m, p, p + bv(g, 64), n)) {
+        let dst := p + bv(g, 64);
+        let x := m.word(8 * n, n, p);
+        let rest := m.write(n, dst, x);
+        let z := bv(0, 8 * n);
+        have small: n <= 2 ^ 64 := by omega;
+        ⟨
+            λ i low => Bytewise::write_in(rest, n, p, z, i, low, small).trans(zero(8 * n, i)),
+            λ i low => {
+                have separate: Outside(p, n, dst + bv(i, 64)) := λ j inside eq =>
+                    distinct(p, j, g + i, by omega, by omega, eq.symm.trans(Linear::plus_plus(p, g, i)));
+                Bytewise::write_out(rest, n, p, z, dst + bv(i, 64), outside(separate)).trans(
+                    Bytewise::write_in(m, n, dst, x, i, low, small)
+                ).trans(Bytewise::word_lane(m, 8 * n, n, p, Refl(), i, low))
+            },
+            λ a left right => Bytewise::write_out(rest, n, p, z, a, outside(left)).trans(
+                Bytewise::write_out(m, n, dst, x, a, outside(right))
+            ),
+        ⟩
+    }
+
+    theorem agrees(
+        p: Linear, g, n: ℕ, m: Bytewise,
+        disjoint: n <= g,
+        fits: g + n <= 2 ^ 64,
+        a: Linear,
+    ): packed(m, p, p + bv(g, 64), n)(a) = slide(p, g, n, m)(a) {
+        word(p, g, n, m, disjoint, fits).same(bytes(p, g, n, m, disjoint, fits), a)
+    }
+}

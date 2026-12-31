@@ -1,0 +1,69 @@
+// An even suffix does not need Clang's odd-byte prologue. The
+// next equality test can skip the scalar loop only at length one.
+export import self::choose;
+import std::tactic;
+import std::core::bool::{ impossible_tf };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Shift::Select::Clang {
+    struct Even(t: Target, n: ℕ, v, u: View) {
+        at: u.rip = pc(t, v, Point::even),
+        work: Work(t, n, v, u),
+        two: Clang::total(t, u) = bv(2, 64),
+    }
+
+    fn even(x: Linear) → Bool { beq(Bits::zext(8, x) & bv(1, 8), bv(0, 8)) }
+
+    theorem twice(x: Linear): even(x + x) = true { rw(even); by bv_decide }
+
+    theorem negative(p, n: Linear): p + n + (n + bv(1, 64)).neg() = p - bv(1, 64) { by bv_decide }
+
+    theorem below(sp, d: Linear): sp + bv(1, 64).neg() + d = sp + d - bv(1, 64) { by bv_decide }
+
+    namespace Ready({ own: Rights }, { t: Target }, { p: Linear }, { g, n: ℕ }, { v: View },
+        h: Ready(own, t, p, g, n, v)) {
+        theorem odd({ u: View }, x: Work(t, n, v, u), take: even(u.gpr.rdx) = false): Empty {
+            have ⟨k, eq⟩ := h.even;
+            have double: bv(k + k, 64) = bv(k, 64) + bv(k, 64) := BitVec::of_nat_add(64, k, k);
+            rw(x.count, eq, double, twice) in take;
+            impossible_tf(take)
+        }
+
+        theorem enough(
+            { u: View },
+            x: Even(t, n, v, u), stop: beq(u.gpr.rax - Clang::total(t, u), bv(0, 64)) = true,
+        ): Empty {
+            have same := Compare::equal(u.gpr.rax, Clang::total(t, u), stop);
+            rw(x.work.next, x.two) in same;
+            have small := h.span.short;
+            have big: 16 < 2 ^ 64 := by ground;
+            have two: Succ(n) = 2 := BitVec::to_nat_of_nat(64, Succ(n), by omega).symm.trans(
+                cong_fn(λ (z: Linear) => z.to_nat(), same)
+            );
+            have ⟨k, eq⟩ := h.even;
+            by omega
+        }
+
+        theorem prepare(
+            { u: View },
+            x: Even(t, n, v, u),
+            w: View,
+            from: Body::pair.src(t, w) = colon(t, u) + u.gpr.rcx + index(t, u).neg(),
+            to: Body::pair.dst(t, w) = end(t, u) - bv(1, 64),
+            sentinel: Body::pair.limit(t, w) = colon(t, u) + u.gpr.rcx + u.gpr.rax.neg(),
+            at: w.rip = pc(t, v, Point::loop),
+            mem: w.mem = u.mem,
+            sp: w.gpr.rsp = u.gpr.rsp,
+        ): Prepared(Body::pair, t, pc(t, v, Point::loop), p, g, n, v, w) {
+            have ⟨k, eq⟩ := h.even;
+            have pos := x.work.pos;
+            let keep := x.work.keep;
+            rw(keep.from, h.from, x.work.masked, x.work.one) in from;
+            rw(keep.end) in to;
+            rw(keep.from, h.from, x.work.masked, x.work.next, -Bits::count_up(n)) in sentinel;
+            Prepared::mk(k - 1, { rw(Body::bytes); by omega },
+                Cursors::mk(from.trans(past(p, bv(n, 64))), to.trans(h.span.last), sentinel.trans(negative(p, bv(n, 64)))),
+                at, mem.trans(keep.mem), sp.trans(keep.stack))
+        }
+    }
+}

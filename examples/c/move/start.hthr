@@ -56,7 +56,7 @@ namespace C::Object::Shift::Select {
 
     struct Finished(exit, p: Linear, g, n: ℕ, v, w: View) {
         next: w.rip = exit,
-        memory: w.mem = slide(p, g, n, v.mem),
+        memory: (a: Linear) → w.mem(a) = slide(p, g, n, v.mem)(a),
         stack: w.gpr.rsp = v.gpr.rsp,
     }
 
@@ -76,6 +76,6 @@ namespace C::Object::Shift::Select {
         mem: w.mem = v.mem,
         stack: w.gpr.rsp = v.gpr.rsp,
     ): Finished(exit, p, g, n, v, w) {
-        Finished::mk(next, { rw(zero); mem }, stack)
+        Finished::mk(next, λ a => { rw(zero, mem); Refl() }, stack)
     }
 }
