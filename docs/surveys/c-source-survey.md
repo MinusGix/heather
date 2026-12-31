@@ -11,6 +11,7 @@ is runnable. The [proposal](../../work/design-c.md) leaves the priority of
 | Import or replace a function | [The short example](../../examples/c/README.md#load-a-function), [carry a proof through a source edit](#a-different-loop-and-a-real-counterexample), [how many bytes are required](#when-do-the-searches-have-a-result), [the build](#getting-from-a-checkout-to-a-theorem) and [the replacement rule](#what-a-replacement-theorem-should-mean) |
 | Check many functions without a source proof for each | [Automatic checks of returns and memory access](c-frames.md), [every candidate](c-frames.csv) |
 | Check where a compiler may ignore signed overflow | [A source expression, two overflow policies and a linked call](c-scalar.md) |
+| Compare real calls on two operating systems | [Windows jump tables and the Linux result](c-libuv-dispatch.md), [the combined inventory](c-libuv-coverage.csv) and [how to run it](../../examples/c/README.md#compare-body-proofs-and-frame-proofs) |
 | Compare the emitted code | [zlib](c-zlib-functions.md), [the linked client](c-zlib-migration.md), [a store and getter from different compilers](c-libuv-updates.md), [function identity in Windows DLLs](c-windows-identity.md), [libuv on Windows](#can-a-correct-getter-give-a-different-answer), [SQLite](c-sqlite-frames.md) and [libuv through glibc](c-libuv-errno.md) |
 | Decide what to implement | [Wishlist and tests](#where-heather-needs-work), [trusted inputs](#what-was-checked-and-what-is-still-trusted) and [replay costs](#replay-measurements) |
 
@@ -65,9 +66,11 @@ stored by the observer against the alignment read from C in both runs.
 
 The [libuv experiment](#where-a-complete-translation-unit-gets-in-the-way)
 discovers short functions by shape, reads their expanded C in Heather
-and checks the object files. In [the function inventory](c-libuv-functions.csv)
-**94 of 2,794** build-specific definitions passed. The other 2,700 have
-no verdict. This worked even when Clang couldn't parse a single Linux
+and checks the object files. In [the first inventory](c-libuv-functions.csv)
+94 of 2,794 build-specific definitions passed. The
+[combined run](c-libuv-coverage.csv) checks **144** bodies from the
+same build inputs. Another **44** have frame proofs only. The other
+2,606 have no verdict. This worked even when Clang couldn't parse a single Linux
 translation unit preprocessed by GCC. For a concrete comparison, GCC
 reads eight bytes and Clang reads four for [the same signed
 return](#when-the-machine-reads-half-the-member). Both meet the
@@ -81,6 +84,15 @@ negation. The proof checks that the result is still right for every
 input, then follows 26 linked calls through their returns. Another
 example demonstrates why one substitution between ordinary C and
 `-fwrapv` builds is valid in only one direction.
+
+The [Windows version](c-libuv-dispatch.md) of `uv_translate_sys_error`
+has a hundred explicit cases. Both compilers use three jump tables.
+They split the cases differently. GCC uses a shift and a bit mask
+for one group. Clang sometimes jumps straight to a return. We checked
+all 828 relocated table entries across the two libraries. On the
+same input, **36 pairs of actual Linux and Windows call sites** give
+the same integer exactly when the input is nonpositive or 4094.
+That last input falls through to the Windows default, `UV_UNKNOWN`.
 
 We also [put the compilers on opposite sides of a store](c-libuv-updates.md).
 GCC sets a timer's repeat interval, Clang reads it back, or vice versa.

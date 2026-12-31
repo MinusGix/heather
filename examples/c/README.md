@@ -30,6 +30,8 @@ For actual library builds, see [zlib](#compare-a-real-library),
 [replacing the wrapper first](#replace-the-wrapper-first),
 [two inlined SQLite calls](#check-two-inlined-calls-in-sqlite),
 [the libuv inventory](#repeat-the-libuv-experiment),
+[the combined report](#compare-body-proofs-and-frame-proofs),
+[Windows jump tables and the Linux result](#check-the-windows-error-switches),
 [one store across compilers](#follow-a-store-through-a-linked-caller),
 [one changed comparison](#change-the-timer-comparison),
 [allocator callbacks](#follow-allocator-callbacks) and [the two
@@ -1117,6 +1119,79 @@ comparison. `same` counts identical bytes, `different_size` differing
 lengths and `different_bytes` differences at equal lengths.
 `left` and `right` mean only GCC or only Clang had a symbol. For
 `no_left_range` and `no_right_range` both had the symbol.
+
+### Compare body proofs and frame proofs
+
+The [combined report](libuv_report.py) uses the same two pairs of
+`libuv.py --prove` outputs. It checks frames, flags, field stores,
+aggregate returns and timer delays. It also checks integer expressions
+on Linux, the two Windows error translators and cross-target comparisons
+when both targets are present. The driver compiles, links and runs
+additional clients, then checks their certificates. Use a trusted build
+and a fresh output directory. For just one platform give just its flag,
+and include `--sysroot` only for Windows.
+
+```sh
+python3 examples/c/libuv_report.py "$LIBUV" \
+  --linux target/uv-linux --windows target/uv-win \
+  --sysroot /usr/x86_64-w64-mingw32 --controls --show-code \
+  --out target/uv-all
+```
+
+Open `target/uv-all/report/index.html`. Select a function for the
+theorem, memory accesses and bytes on each side. With `--show-code`
+the report also includes selected expanded definitions and disassembly.
+Treat it as source code when sharing it. The report hides line markers
+in the displayed switch cases. Proofs keep them. To rebuild just the
+report from local evidence, keep all inputs in place and run
+
+```sh
+python3 examples/c/libuv_report.py "$LIBUV" \
+  --linux target/uv-linux --windows target/uv-win \
+  --reuse target/uv-all --show-code --out target/uv-review
+```
+
+This checks hashes and joins the recorded results. It does not rerun
+the proofs. Our [combined CSV](../../docs/surveys/c-libuv-coverage.csv)
+has **72 rows with two body proofs**. There are 144 checked definitions
+and 44 additional definitions with a frame proof only. There is no
+verdict for the other 2,606 definitions. Two formerly missing Clang
+ranges are now known from the checked correspondence between object
+and linked text. The [initial CSV](../../docs/surveys/c-libuv-functions.csv)
+keeps the original measurements.
+
+### Check the Windows error switches
+
+For just the [switch experiment](../../docs/surveys/c-libuv-dispatch.md)
+start with the Windows build above.
+
+```sh
+python3 examples/c/dispatch.py "$LIBUV" target/uv-win \
+  --sysroot /usr/x86_64-w64-mingw32 --out target/uv-errors/dispatch --controls
+```
+
+In `dispatch.json` each client has two links. In the `gcc` and `clang`
+directories, open `comparison.hthr` for the paired calls at the same
+offset in the same object. Follow its imports to the expanded C,
+branch proofs and rechecked relocations. Each directory holds one
+`comparison.k1` for the full comparison. Keep the neighboring modules
+with the file if you want to repeat the source check.
+
+With both targets the combined driver also runs
+[error_profiles.py](error_profiles.py). To repeat that comparison
+using just the saved proofs and their original local inputs, run
+
+```sh
+python3 examples/c/error_profiles.py target/uv-all/linux target/uv-all/windows \
+  --out target/uv-cross
+```
+
+See `gcc/difference.hthr` and `clang/difference.hthr` in that output
+for 36 pairs of Linux and Windows general calls. Every pair agrees on
+exactly the nonpositive inputs and 4094. The two Windows functions
+differ on exactly 109 and 232. In the combined report select **Try
+the same error number on Linux and Windows**. Input 1101 takes
+different paths through the two Windows binaries.
 
 ### Follow a store through a linked caller
 

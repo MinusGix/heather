@@ -24,6 +24,10 @@ EAX alone. The function returns precisely the value promised by the
 other arm. It is important to model the selected C operand and the
 instruction flags separately.
 
+For a comparison with the [Windows switch](c-libuv-dispatch.md), we
+used the same Linux calls. The numeric answers agree exactly on all
+nonpositive inputs and 4094.
+
 ## From expanded input to the caller's result
 
 [Run the example](../../examples/c/README.md#compare-32-bit-expressions).

@@ -67,7 +67,12 @@ size calculation worked at a call site. Another build had inlined it.
 leaves a C object providing a Heather import. We checked both calls in
 one client across sixteen links. In four controls the replacement had
 the right bytes and alias, but the actual call went to the old code.
-We also checked [94 of 2,794 definitions in libuv](../docs/surveys/c-libuv-functions.csv).
+The [combined libuv run](../docs/surveys/c-libuv-coverage.csv) covers
+144 of 2,794 definitions with a body proof and 44 more with a frame
+proof. For [one Windows switch](../docs/surveys/c-libuv-dispatch.md)
+we checked the client object, 828 relocated table words in two libraries,
+and the complete set of inputs where the result agrees with Linux.
+The set contains exactly one positive input.
 In a client of one getter, [changing Clang's Windows target](../docs/surveys/c-source-survey.md#can-a-correct-getter-give-a-different-answer)
 changed one byte and the answer for every negative limit.
 
