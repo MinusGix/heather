@@ -1,0 +1,63 @@
+// Preserve both the domain of successful calls and their results.
+// Equality of memories here and at the caller is extensional.
+export import self::stable;
+import std::core::option;
+import std::core::result;
+import std::tactic::ground;
+
+namespace C::Store::StringCopy::Call(c: Call) {
+    fn Includes(x, y: Source::Strings::Input) → Sort {
+        (word: u64) → (out: Cells) → c.From(x, Ok((word, out)))
+            → ∃ after: Cells, c.From(y, Ok((word, after))) ∧ Same(out, after)
+    }
+
+    fn Equivalent(x, y: Source::Strings::Input) → Sort {
+        c.Includes(x, y) ∧ c.Includes(y, x)
+    }
+
+    theorem includes(
+        x, y: Source::Strings::Input, err: u64,
+        original: x.read() = Some(Source::Strings::program(err)),
+        rule: c.Rule(x, y),
+        stable: c.Stable(),
+    ): c.Includes(x, y) {
+        λ word out ran => {
+            have ⟨_, _, trace, _⟩ := c.returns(x, err, original, word, out).mp(ran);
+            have safe := trace.safe(stable, true);
+            have ⟨value, after, edit, same, see⟩ := rule(word, out, ran, true).mpr(safe);
+            rw(-see(Refl())) in edit;
+            ⟨after, edit, same⟩
+        }
+    }
+
+    theorem unique_result(
+        x: Source::Strings::Input, word: u64, a, b: Cells,
+        left: c.From(x, Ok((word, a))),
+        right: c.From(x, Ok((word, b))),
+    ): a = b {
+        have ⟨f, first, p⟩ := left;
+        have ⟨g, second, q⟩ := right;
+        rw(Option::some_inj(second.symm.trans(first))) in q;
+        have eq := f.unique(c.space, c.arguments(), c.before, p, q);
+        by ground(eq)
+    }
+
+    theorem equivalent(
+        x, y: Source::Strings::Input, err: u64,
+        neg: err.sign_bit() = true,
+        original: x.read() = Some(Source::Strings::program(err)),
+        edited: y.read() = Some(Source::Strings::edit(err)),
+        stable: c.Stable(),
+    ): c.Equivalent(x, y) {
+        have fwd := c.includes(x, y, err, original, c.replacement(x, y, err, neg, original, edited), stable);
+        ⟨fwd, λ word after ran => {
+            have edit := c.edited_source(y, err, edited, _).mp(ran);
+            have ⟨why, scan, value⟩ := c.scan_returns(err, word, after).mp(edit);
+            have ⟨out, trace⟩ := scan.forward(stable);
+            have old: c.From(x, Ok((word, out))) := { rw(value); c.source(x, err, original, _).mpr(trace.runs(err)) };
+            have ⟨other, again, same⟩ := fwd(word, out, old);
+            rw(c.unique_result(y, word, other, after, again, ran)) in same;
+            ⟨out, old, λ p => same(p).symm⟩
+        }⟩
+    }
+}

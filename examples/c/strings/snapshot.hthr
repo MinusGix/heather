@@ -5,8 +5,6 @@ export import self::agreement;
 import std::core::option;
 
 namespace C::Store::StringCopy {
-    fn Same(a, b: Cells) → Sort { (p: Address) → a(p) = b(p) }
-
     struct Snapshot(before, out: Cells, d, s: Address, n: ℕ) {
         frame: Framed(before, out, d, n),
         bytes: (i: ℕ) → i < n - 1 → out(offset(d, i)) = before(offset(s, i)),

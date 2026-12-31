@@ -1,0 +1,129 @@
+// Recover the original loop from a successful scan when an earlier
+// destination byte cannot supply a later read. A read-only source
+// block suffices, even without a separate proof about the destination.
+export import self::replacement;
+import std::core::condition;
+import std::core::option;
+import std::core::result;
+import std::tactic::ground;
+
+namespace C::Store::StringCopy {
+    fn Call::Stable(c: Call) → Sort { (n: ℕ) → (r: Ranges(c, n)) → gap(r.d, r.s) = 0 ∨ c.n.to_nat() <= gap(r.d, r.s) }
+
+    theorem Call::stable(
+        c: Call, s: Address,
+        src: c.src = Some(s),
+        size: u64,
+        frozen: c.space(s.fst) = Some(Block::mk(size, false)),
+    ): c.Stable() {
+        λ n r => {
+            have addr := Option::some_inj(r.src.symm.trans(src));
+            have apart: r.d.fst ≠ s.fst := λ same => {
+                have live := r.room.target.live;
+                have ok := r.room.target.permitted;
+                by ground(same, live, frozen, ok)
+            };
+            Inl({ rw(addr, gap, Condition::skipped(apart)) })
+        }
+    }
+
+    theorem Call::disjoint(
+        c: Call, d, s: Address,
+        dst: c.dst = Some(d),
+        src: c.src = Some(s),
+        apart: Apart(s, d, c.n.to_nat()),
+    ): c.Stable() {
+        λ n r => {
+            rw(Option::some_inj(r.dst.symm.trans(dst)), Option::some_inj(r.src.symm.trans(src)));
+            if pos: 0 < gap(d, s) {
+                if within: gap(d, s) < c.n.to_nat() {
+                    have eq := previous(d, s, gap(d, s), pos, le_refl(_));
+                    have zero: gap(d, s) - gap(d, s) = 0 := by omega;
+                    rw(zero) in eq;
+                    false_elim(apart(gap(d, s), within, 0, by omega, eq))
+                } else {
+                    Inr(by omega)
+                }
+            } else {
+                Inl(by omega)
+            }
+        }
+    }
+
+    namespace Ranges({ c: Call }, { n: ℕ }, r: Ranges(c, n)) {
+        theorem step(
+            stable: c.Stable(),
+            i: u64, mem: Cells,
+            trace: Prefix(c, i, mem),
+            inside: i.to_nat() < n, low: i < c.n,
+            x: u8,
+            read: c.Read(i, c.before) = Ok(x),
+        ): ∃ out: Cells, c.Read(i, mem) = Ok(x) ∧ c.Write(i, mem, x) = Ok(out) {
+            have got := trace.copied(r.d, r.s, r.dst, r.src).here;
+            have fresh: gap(r.d, r.s) = 0 ∨ i.to_nat() < gap(r.d, r.s) := match stable(n, r) {
+                Inl(zero) => Inl(zero),
+                Inr(high) => Inr(by omega),
+            };
+            rw(identity(r.d, r.s, i.to_nat(), fresh)) in got;
+            have byte := got.trans(c.read_at(r.s, r.src, i, c.before, x, read));
+            ⟨put(mem, offset(r.d, i.to_nat()), x),
+                { rw(Call::Read, r.src); read_byte(r.room.source, mem, 1, _, inside, x, byte) },
+                { rw(Call::Write, r.dst); write_byte(r.room.target, mem, 0, _, inside, x) }⟩
+        }
+
+        theorem replay(
+            stable: c.Stable(),
+            i: u64,
+            seen: Seen(c, i), inside: i.to_nat() <= n,
+        ): ∃ mem: Cells, Prefix(c, i, mem) {
+            match seen generalizing (inside) {
+                start => ⟨c.before, Prefix::start⟩,
+                more(j, x, prev, low, read, nz) with (ih) => {
+                    have ⟨mem, trace⟩ := ih(by omega);
+                    have ⟨out, got, wrote⟩ := r.step(stable, j, mem, trace, by omega, low, x, read);
+                    ⟨out, Prefix::more(j, mem, out, x, trace, low, got, wrote, nz)⟩
+                },
+            }
+        }
+    }
+
+    theorem Scan::forward(
+        { c: Call }, { why: Stop }, { after: Cells },
+        scan: Scan(c, why, after),
+        stable: c.Stable(),
+    ): ∃ out: Cells, Trace(c, why, out) {
+        match scan {
+            empty(zero) => ⟨c.before, Trace::empty(zero)⟩,
+            found(i, prev, low, read, r) => {
+                have ⟨mem, trace⟩ := r.replay(stable, i, prev, by omega);
+                have ⟨out, got, wrote⟩ := r.step(stable, i, mem, trace, by omega, low, 0, read);
+                ⟨out, Trace::found(i, mem, out, trace, low, got, wrote)⟩
+            },
+            truncated(prev, nz, r) => {
+                have ⟨mem, trace⟩ := r.replay(stable, c.n, prev, le_refl(_));
+                have ⟨out, clear⟩ := trace.writable(nz);
+                ⟨out, Trace::truncated(mem, out, trace, nz, clear)⟩
+            },
+        }
+    }
+
+    theorem Trace::safe(
+        { c: Call }, { why: Stop }, { out: Cells },
+        trace: Trace(c, why, out),
+        stable: c.Stable(),
+        keep: Bool,
+    ): c.Safe(keep) {
+        have for_range: (n: ℕ) → Ranges(c, n) → c.Safe(keep) := λ n r => {
+            rw(Call::Safe, r.dst, r.src);
+            match stable(n, r) {
+                Inl(zero) => Inl(zero),
+                Inr(large) => Inr(Inl(large)),
+            }
+        };
+        match trace {
+            empty(zero) => c.safe_empty(keep, zero),
+            found(i, mem, out, prefix, low, read, wrote) => for_range(_, c.touched(i, mem, out, 0, read, wrote)),
+            truncated(mem, out, prefix, nz, clear) => for_range(_, prefix.room(nz)),
+        }
+    }
+}
