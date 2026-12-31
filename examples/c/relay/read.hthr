@@ -1,0 +1,44 @@
+// Parse a complete one-pointer wrapper. The exact argument must be
+// forwarded and the error call, if present, takes no arguments.
+// The build supplies the prototypes and the typedef behind the pointer.
+export import examples::c::strings::header;
+import examples::c::source::bindings;
+import std::core::option;
+
+namespace C::Source::Relay {
+    struct Definition {
+        id: Text,
+        tag: Text,
+        arg: Text,
+        call: Text,
+        failure: Option<Text>,
+    }
+
+    fn statement(arg: Text) → Parser<Text, Text × Option<Text>> {
+        let invoke := name(standard).before(Strings::match_words([b"(", arg, b")"]));
+        let guarded := {
+            let f <- symbol(b"if").then(grouped(invoke));
+            let h <- name(standard).before(Strings::match_words([b"(", b")", b";"]));
+            Parser::pure((f, Some(h)))
+        };
+        guarded.or(invoke.before(symbol(b";")).map(λ f => (f, None)))
+    }
+
+    fn definition → Parser<Text, Definition> {
+        let id <- symbol(b"void").then(name(standard));
+        let ty <- symbol(b"(").then(name(standard));
+        let arg <- symbol(b"*").then(name(standard));
+        let q <- Strings::match_words([b")", b"{"]).then(statement(arg)).before(symbol(b"}"));
+        let more := match q.snd {
+            None => [],
+            Some(h) => [h],
+        };
+        if distinct([id, ty, arg, q.fst, ..more]) {
+            Parser::pure(Definition::mk(id, ty, arg, q.fst, q.snd))
+        } else {
+            Parser::fail("distinct function, typedef and argument names")
+        }
+    }
+
+    fn read(input: Text) → Option<Definition> { whole_text(definition, input) }
+}

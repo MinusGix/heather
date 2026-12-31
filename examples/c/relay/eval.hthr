@@ -1,0 +1,99 @@
+// Observe the return to the caller or the entry of the error
+// procedure. A provider can change state, have different answers in a
+// single state or never return. A void call supplies no integer result.
+export import self::read;
+import std::core::option;
+import std::data::bitvec::nat;
+
+namespace C::Source::Relay {
+    inductive Exit {
+        normal,
+        invoke(handler: Text),
+    }
+
+    fn Follows(failure: Option<Text>, reply: Option<u32>, out: Exit) → Sort {
+        match failure {
+            None => out = Exit::normal,
+            Some(h) => match reply {
+                None => False,
+                Some(k) => (k = 0 ∧ out = Exit::normal) ∨ (k ≠ 0 ∧ out = Exit::invoke(h)),
+            },
+        }
+    }
+
+    struct Context<A, S> {
+        arg: A,
+        start: S,
+        service: Text → A → S → Option<u32> → S → Sort,
+    }
+
+    fn Context::Call<A, S>(q: Context<A, S>, f: Text, reply: Option<u32>, after: S) → Sort {
+        q.service(f, q.arg, q.start, reply, after)
+    }
+
+    struct Run<A, S>(q: Context<A, S>, src: Text, d: Definition, after: S, out: Exit) {
+        parsed: read(src) = Some(d),
+        reply: Option<u32>,
+        called: q.Call(d.call, reply, after),
+        next: Follows(d.failure, reply, out),
+    }
+
+    fn Definition::plain(d: Definition) → Definition { d with { failure = None } }
+
+    fn Context::Succeeds<A, S>(q: Context<A, S>, f: Text) → Sort {
+        (r: u32) → (s: S) → q.Call(f, Some(r), s) → r = 0
+    }
+
+    fn Keeps<A, S>(q: Context<A, S>, old, new: Text, d: Definition) → Sort {
+        (s: S) → (out: Exit) → Run(q, old, d, s, out) → Run(q, new, d.plain(), s, out)
+    }
+
+    theorem different(h: Text, eq: Exit::invoke(h) = Exit::normal): False {
+        let marked := λ (x: Exit) => match x {
+            normal => False,
+            invoke(_) => Unit,
+        };
+        have yes: marked(Exit::invoke(h)) := ();
+        rw(eq) in yes;
+        yes
+    }
+
+    theorem guarded<A, S>(
+        q: Context<A, S>, d: Definition, h: Text,
+        guarded: d.failure = Some(h),
+        { s: S }, { out: Exit }, r: Option<u32>, call: q.Call(d.call, r, s),
+        step: Follows(d.failure, r, out),
+        ok: q.Succeeds(d.call),
+    ): out = Exit::normal {
+        rw(guarded) in step;
+        match r {
+            None => false_elim(step),
+            Some(k) => match step {
+                Inl(good) => good.right,
+                Inr(err) => false_elim(err.left(ok(k, s, call))),
+            },
+        }
+    }
+
+    // Precisely when can the caller discard the status check? Require
+    // preservation of every source outcome, including entry to a handler.
+    theorem exact<A, S>(
+        q: Context<A, S>, old, new: Text, d: Definition, h: Text,
+        before: read(old) = Some(d),
+        after: read(new) = Some(d.plain()),
+        check: d.failure = Some(h),
+    ): Keeps(q, old, new, d) ↔ q.Succeeds(d.call) {
+        ⟨
+            λ keep k s call => match k.eq_dec(0) {
+                Inl(eq) => eq,
+                Inr(ne) => {
+                    have step: Follows(d.failure, Some(k), Exit::invoke(h)) := { rw(check); Inr(⟨ne, Refl()⟩) };
+                    have run := keep(s, Exit::invoke(h), Run::mk(before, Some(k), call, step));
+                    false_elim(different(h, run.next))
+                },
+            },
+            λ ok s out run => Run::mk(after, run.reply, run.called,
+                guarded(q, d, h, check, run.reply, run.called, run.next, ok)),
+        ⟩
+    }
+}
