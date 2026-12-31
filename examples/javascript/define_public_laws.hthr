@@ -1,0 +1,57 @@
+// Replace Object.defineProperty by one Reflect.defineProperty and a
+// postprocessing step. Failure allocates on the *resulting* heap. A throw
+// by the key, an attribute read, or the internal method bypasses that step.
+import self::public_define;
+
+namespace PropertyOps {
+    fn return_target<S>(ops: PropertyOps<S>, target: Value, ok: Bool) → Eval<S, Value> {
+        if ok { Eval::pure(target) } else { ops.error(TypeError) }
+    }
+
+    theorem throwing_result<S>(
+        ops: PropertyOps<S>, target: Value, id: ℕ, key: PropertyKey, d: PropertyDescriptor,
+        method: DefineMethod<S, Bool>, s: S,
+    ):
+        ops.define_property_or_throw(id, key, d, method).map(λ _ => target).run(s) =
+        method(id, key, d).bind(ops.return_target(target)).run(s)
+    {
+        rw(define_property_or_throw, Eval::map, Eval::bind);
+        match method(id, key, d).run(s).fst {
+            Err(_) => Refl(),
+            Ok(b) => match b {
+                _ => Refl(),
+            },
+        }
+    }
+}
+
+namespace Calls {
+    theorem object_via_reflect<S>(
+        vm: Calls<S>, host: Host, symbol: ℕ, digits: DecimalFormat, target, input, attributes: Value,
+        method: DefineMethod<S, Bool>, s: S,
+    ):
+        vm.object_define_property(host, symbol, digits, target, input, attributes, method).run(s) =
+        vm.reflect_define_property(host, symbol, digits, target, input, attributes, method)
+        .bind(vm.ops.return_target(target)).run(s)
+    {
+        match target {
+            Object(id) => {
+                let read := vm.to_property_descriptor(host, attributes);
+                let define := λ (key: PropertyKey) => read.bind(method(id, key));
+                let finish := vm.ops.return_target(Object(id));
+                have first := Eval::sequence(vm.to_property_key(symbol, digits, input), define, finish, s);
+                let apply_one := λ (k: PropertyKey) (d: PropertyDescriptor) =>
+                    vm.ops.define_property_or_throw(id, k, d, method).map(λ _ => Object(id));
+                apply Eq::trans(_, first);
+                apply Eval::then_eq(vm.to_property_key(symbol, digits, input),
+                    λ k => read.bind(apply_one(k)), λ k => define(k).bind(finish), s);
+                λ key t => {
+                    apply Eq::trans(_, Eval::sequence(read, method(id, key), finish, t));
+                    apply Eval::then_eq(read, apply_one(key), λ d => method(id, key, d).bind(finish), t);
+                    λ d u => vm.ops.throwing_result(Object(id), id, key, d, method, u)
+                }
+            },
+            _ => Refl(),
+        }
+    }
+}

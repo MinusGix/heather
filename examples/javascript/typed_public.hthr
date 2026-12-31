@@ -1,0 +1,83 @@
+// Only after ToPropertyDescriptor do we enter the integer-indexed
+// method. A key that can never succeed still permits arbitrary effects
+// from HasProperty, Get and validation of the descriptor.
+import self::define_arguments;
+import self::typed_define_effect;
+
+namespace TypedTarget {
+    fn reflect_define<S>(
+        t: TypedTarget<S>,
+        host: Host,
+        input, attributes: Value,
+        store: PropertyStore<ViewHeap<S>>,
+        nan: Interchange::Choices,
+    ) → Eval<ViewHeap<S>, Option<Bool>> {
+        t.m.vm.reflect_define_property(host, t.symbol, t.digits, Object(t.id), input, attributes,
+            λ _ k d => t.define(k, d, store, nan))
+    }
+
+    theorem at_definition<S>(
+        t: TypedTarget<S>, host: Host, key: PropertyKey, attributes: Value, store: PropertyStore<ViewHeap<S>>,
+        nan: Interchange::Choices,
+    ):
+        t.reflect_define(host, key.value(), attributes, store, nan) =
+        t.m.vm.to_property_descriptor(host, attributes).bind(λ d => t.define(key, d, store, nan))
+    {
+        t.m.vm.define_at_key(host, t.symbol, t.digits, t.id, key, attributes, λ _ k d => t.define(k, d, store, nan))
+    }
+
+    theorem minus_reads<S>(
+        t: TypedTarget<S>, host: Host, attributes: Value, store: PropertyStore<ViewHeap<S>>, nan: Interchange::Choices,
+        s: ViewHeap<S>,
+    ):
+        t.reflect_define(host, Str(JSString::ascii("-0")), attributes, store, nan).run(s) =
+        t.m.vm.to_property_descriptor(host, attributes).map(λ _ => Some(false)).run(s)
+    {
+        let key := StringKey(JSString::ascii("-0"));
+        have step := t.at_definition(host, key, attributes, store, nan);
+        have eq := Eval::then_eq(t.m.vm.to_property_descriptor(host, attributes),
+            λ d => t.define(key, d, store, nan), λ _ => Eval::pure(Some(false)), s,
+            λ d u => t.minus_define(d, store, nan, u));
+        cong_fn(λ (e: Eval<ViewHeap<S>, Option<Bool>>) => e.run(s), step).trans(eq)
+    }
+
+    theorem descriptor_ready<S>(
+        t: TypedTarget<S>, host: Host, text: JSString, attributes: Value, d: PropertyDescriptor,
+        store: PropertyStore<ViewHeap<S>>, nan: Interchange::Choices, s, u: ViewHeap<S>,
+        got: t.m.vm.to_property_descriptor(host, attributes).run(s) = (Ok(d), u),
+    ):
+        t.reflect_define(host, Str(text), attributes, store, nan).run(s) =
+        t.define(StringKey(text), d, store, nan).run(u)
+    {
+        have step := t.at_definition(host, StringKey(text), attributes, store, nan);
+        cong_fn(λ (e: Eval<ViewHeap<S>, Option<Bool>>) => e.run(s), step)
+            .trans(Eval::bind_ok(got, λ desc => t.define(StringKey(text), desc, store, nan)))
+    }
+
+    // The second conversion of the descriptor object may observe
+    // different fields and make further changes. Only index validity in
+    // that later heap determines whether a second value is converted.
+    theorem repeated_definition<S>(
+        t: TypedTarget<S>, host: Host, text: JSString, n: JSNumber, attributes: Value, first, other: PropertyDescriptor,
+        v: Value, num: Numeric, store: PropertyStore<ViewHeap<S>>, nan: Interchange::Choices,
+        s, start, seen, after, again, last: ViewHeap<S>,
+        hit: text.numeric_index(t.policy, t.digits) = Some(n),
+        read: t.m.vm.to_property_descriptor(host, attributes).run(s) = (Ok(first), start),
+        live: t.m.valid_index(t.view, n).run(start) = (Ok(Some(true)), seen),
+        allowed: first.permits_element() = true,
+        value: first.value() = Some(v),
+        converted: t.m.convert_element(t.symbol, t.policy, t.view.name, v).run(seen) = (Ok(num), after),
+        gone: t.m.valid_index(t.view, n).run(after) = (Ok(Some(false)), after),
+        reread: t.m.vm.to_property_descriptor(host, attributes).run(after) = (Ok(other), again),
+        invalid: t.m.valid_index(t.view, n).run(again) = (Ok(Some(false)), last),
+    ):
+        t.reflect_define(host, Str(text), attributes, store, nan).run(s) = (Ok(Some(true)), after)
+            ∧ t.reflect_define(host, Str(text), attributes, store, nan).run(after) = (Ok(Some(false)), last)
+    {
+        have first_run := t.changed_during_definition(text, n, first, v, num, store, nan, start, seen, after,
+            hit, live, allowed, value, converted, gone);
+        have second := t.define_index(text, n, other, store, nan, again, last, Some(false), hit, invalid);
+        ⟨t.descriptor_ready(host, text, attributes, first, store, nan, s, start, read).trans(first_run.left),
+            t.descriptor_ready(host, text, attributes, other, store, nan, after, again, reread).trans(second)⟩
+    }
+}

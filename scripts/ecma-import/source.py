@@ -13,7 +13,7 @@ import element_table
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "a5662247dff047a372283807ab8464609852e7309f0102326da0f209b0c6a8d4"
+SNAPSHOT_SHA256 = "38d102cfdea4d89937e09b92a39689c3b05e68dd40f46052cd058ee9d847e76c"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -139,7 +139,20 @@ DEFINE_RULES = {
     DEFINE_ORDINARY: f"OrdinaryDefineOwnProperty ( {PROPERTY}_Desc_: a Property Descriptor, {MAY_THROW}",
 }
 DEFINE_SOURCE = DIRECTORY / "define_property.hthr"
+PUBLIC_DEFINE = DIRECTORY / "public_define.hthr"
+TO_DESCRIPTOR = "sec-topropertydescriptor"
+DEFINE_THROW = "sec-definepropertyorthrow"
+DEFINE_REFLECT = "sec-reflect.defineproperty"
+DEFINE_OBJECT = "sec-object.defineproperty"
+WRITE_ENTRY = {
+    TO_DESCRIPTOR: ("ToPropertyDescriptor ( _Obj_: an ECMAScript language value, ): "
+                    "either a normal completion containing a Property Descriptor or a throw completion"),
+    DEFINE_THROW: f"DefinePropertyOrThrow ( {PROPERTY}_desc_: a Property Descriptor, {UNUSED}",
+    DEFINE_REFLECT: "Reflect.defineProperty ( _target_, _propertyKey_, _attributes_ )",
+    DEFINE_OBJECT: "Object.defineProperty ( _O_, _P_, _Attributes_ )",
+}
 DESCRIPTORS = DESCRIPTOR_RULES | DEFINE_RULES
+PROPERTY_RULES = DESCRIPTORS | WRITE_ENTRY
 ORDINARY_OWN = "sec-ordinarygetownproperty"
 OWN_LOOKUP = DIRECTORY / "own_lookup.hthr"
 TYPED_OWN = DIRECTORY / "typed_own.hthr"
@@ -642,7 +655,7 @@ HEADERS = {
     **TYPED_CONSTRUCTION,
     **TYPED_ELEMENT_OPS,
     **INDEX_KEYS,
-    **DESCRIPTORS,
+    **PROPERTY_RULES,
     **REFLECT_METHODS,
     **FORMAT_HEADERS,
     **WIDTH_HEADERS,
@@ -1162,7 +1175,7 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
     wanted = headers | productions
     parts = clauses(snapshot, {c: None for root in wanted for c in subtree(root)})
     attributes = None
-    if headers.keys() & DESCRIPTORS.keys():
+    if headers.keys() & PROPERTY_RULES.keys():
         attributes = descriptor_schema.read(descriptor_schema.classification(snapshot),
                                             table(snapshot, descriptor_schema.TABLE))
     elements = element_table.read(table(snapshot, element_table.TABLE)) if headers.keys() & ELEMENT_TABLE_USERS.keys() else ()
@@ -1225,7 +1238,7 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
             seen[production] = Algorithm(clause, production, steps + nested, 1 + snapshot.count("\n", 0, first),
                                          production or actual, params, receiver, conversion=conversion,
                                          elements=elements if clause in ELEMENT_TABLE_USERS else (),
-                                         attributes=attributes if clause in DESCRIPTORS else None)
+                                         attributes=attributes if clause in PROPERTY_RULES else None)
             production = ""
         if production or seen.keys() != expected.keys():
             raise ValueError(f"{clause}: missing algorithm for {production or expected.keys() - seen.keys()}")

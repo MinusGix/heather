@@ -31,6 +31,9 @@ import typed_index
 import descriptor_model
 import define_emit
 import define_model
+import write_model
+import write_emit
+from source import PUBLIC_DEFINE, WRITE_ENTRY
 import typed_key
 import typed_key_emit
 import reflect_model
@@ -434,6 +437,8 @@ def emit(algorithm):
             return radix_model.operation(algorithm), None
         if algorithm.clause in REFLECT_METHODS:
             return reflect_emit.definition(algorithm.clause, reflect_model.read(algorithm)), None
+        if algorithm.clause in WRITE_ENTRY:
+            return write_emit.definition(algorithm.clause, write_model.read(algorithm).plan), None
         if algorithm.clause in DEFINE_RULES:
             return define_emit.definition(algorithm.clause, define_model.read(algorithm).plan), None
         if algorithm.clause in DESCRIPTOR_RULES:
@@ -531,6 +536,8 @@ def destination(algorithm):
         return BIGINT_TEXT
     if algorithm.clause in REFLECT_METHODS:
         return REFLECT
+    if algorithm.clause in WRITE_ENTRY:
+        return PUBLIC_DEFINE
     if algorithm.clause in DEFINE_RULES:
         return DEFINE_SOURCE
     if algorithm.clause in DESCRIPTOR_RULES:
@@ -637,7 +644,7 @@ def generate(algorithms, corrections=CORRECTIONS):
               (VIEW_WITNESS, "view_data"), (VIEW_GETTERS, "view_state"),
               (TYPED_WITNESS, "typed_view"), (TYPED_GETTERS, "view_objects"), (TYPED_CREATION, "typed_creator"),
               (TYPED_ELEMENTS, "typed_storage"), (CANONICAL_SOURCE, "numbers"), (TYPED_METHODS, "typed_target"),
-              (DESCRIPTOR_SOURCE, "partial_descriptor"), (DEFINE_SOURCE, "define_data"),
+              (DESCRIPTOR_SOURCE, "partial_descriptor"), (DEFINE_SOURCE, "define_data"), (PUBLIC_DEFINE, "define_inputs"),
               (REFLECT, "conversions"), (OWN_LOOKUP, "ordinary_slots"), (TYPED_OWN, "typed_slots"),
               (VIEW_IO, "view_store"), (VIEW_BUILTINS, "view_access"),
               (MATH_ROUND, "rounding_data"),

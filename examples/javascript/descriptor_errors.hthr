@@ -1,0 +1,112 @@
+// In particular {value: undefined, get: undefined} is already a conflict.
+// A throwing 'set' read still wins, and the allocator must only run after
+// a normal final read. A non-callable 'get' instead fails immediately.
+import self::descriptor_tail;
+
+theorem DescriptorInput::reject_mixed(d: DescriptorInput, bad: d.mixed() = true): d.checked() = None {
+    have eq := d.classification;
+    rw(bad) in eq;
+    match d.checked() {
+        None => Refl(),
+        Some(_) => false_elim(Option::none_ne_some(eq.symm)),
+    }
+}
+
+namespace Calls {
+    theorem attribute_throws<S>(
+        vm: Calls<S>, host: Host, id: ℕ, s, t: S, ex: Value,
+        thrown: DescriptorInput::scan(host, vm.ops.read_attribute(id), vm.read_accessor(id)).run(s) = (Err(ex), t),
+    ): vm.to_property_descriptor(host, Object(id)).run(s) = (Err(ex), t) {
+        by rw(to_property_descriptor, Eval::bind, read_fields, thrown)
+    }
+
+    theorem attribute_record<S>(
+        vm: Calls<S>, host: Host, id: ℕ, s, t: S, r: DescriptorInput,
+        got: DescriptorInput::scan(host, vm.ops.read_attribute(id), vm.read_accessor(id)).run(s) = (Ok(r), t),
+    ):
+        vm.to_property_descriptor(host, Object(id)).run(s) =
+        match r.checked() {
+            None => vm.ops.error(TypeError).run(t),
+            Some(d) => (Ok(d), t),
+        }
+    {
+        rw(to_property_descriptor, Eval::bind, read_fields, got);
+        match r.checked() {
+            _ => Refl(),
+        }
+    }
+
+    theorem setter_wins<S>(
+        vm: Calls<S>, host: Host, id: ℕ, r: DataReads(vm.ops.read_attribute(id), host), g: Option<Option<ℕ>>, t, u: S,
+        ex: Value,
+        got: vm.read_accessor(id, GetterKey, true, TypeError).run(r.next) = (Ok(g), t),
+        stopped: vm.read_accessor(id, SetterKey, true, TypeError).run(t) = (Err(ex), u),
+    ): vm.to_property_descriptor(host, Object(id)).run(r.start) = (Err(ex), u) {
+        vm.attribute_throws(host, id, r.start, u, ex,
+            DescriptorInput::last_error(host, vm.ops.read_attribute(id), vm.read_accessor(id), r, g, t, u, ex,
+                got, stopped))
+    }
+
+    theorem reject_after_setter<S>(
+        vm: Calls<S>, host: Host, id: ℕ, r: DataReads(vm.ops.read_attribute(id), host), g, p: Option<Option<ℕ>>,
+        t, u: S,
+        got: vm.read_accessor(id, GetterKey, true, TypeError).run(r.next) = (Ok(g), t),
+        put: vm.read_accessor(id, SetterKey, true, TypeError).run(t) = (Ok(p), u),
+        conflict: r.finish(g, p).mixed() = true,
+    ): vm.to_property_descriptor(host, Object(id)).run(r.start) = vm.ops.error(TypeError).run(u) {
+        have all := DescriptorInput::all_fields(host, vm.ops.read_attribute(id), vm.read_accessor(id),
+            r, g, p, t, u, got, put);
+        have eq := vm.attribute_record(host, id, r.start, u, r.finish(g, p), all);
+        rw(r.finish(g, p).reject_mixed(conflict)) in eq;
+        eq
+    }
+}
+
+namespace Calls {
+    theorem absent_method<S>(
+        vm: Calls<S>, id: ℕ, k: DescriptorKey, s, t: S,
+        missing: vm.ops.read_attribute(id, k, true).run(s) = (Ok(None), t),
+    ): vm.read_accessor(id, k, true, TypeError).run(s) = (Ok(None), t) {
+        by rw(read_accessor, Eval::bind, missing)
+    }
+
+    theorem undefined_method<S>(
+        vm: Calls<S>, id: ℕ, k: DescriptorKey, s, t: S,
+        clear: vm.ops.read_attribute(id, k, true).run(s) = (Ok(Some(Undefined)), t),
+    ): vm.read_accessor(id, k, true, TypeError).run(s) = (Ok(Some(None)), t) {
+        by rw(read_accessor, Eval::bind, clear)
+    }
+
+    theorem callable_method<S>(
+        vm: Calls<S>, id: ℕ, k: DescriptorKey, s, t: S, m: ℕ,
+        set: vm.ops.read_attribute(id, k, true).run(s) = (Ok(Some(Object(m))), t),
+        callable: vm.has_call(m) = true,
+    ): vm.read_accessor(id, k, true, TypeError).run(s) = (Ok(Some(Some(m))), t) {
+        have valid: Object(m).is_callable(vm.has_call) = true := callable;
+        by rw(read_accessor, Eval::bind, set, valid)
+    }
+
+    theorem invalid_method<S>(
+        vm: Calls<S>, id: ℕ, k: DescriptorKey, s, t: S, v: Value,
+        read: vm.ops.read_attribute(id, k, true).run(s) = (Ok(Some(v)), t),
+        no: v.is_callable(vm.has_call) = false,
+        defined: (! (v == Undefined)) = true,
+    ): vm.read_accessor(id, k, true, TypeError).run(s) = vm.ops.error(TypeError).run(t) {
+        have reject: (! v.is_callable(vm.has_call) && ! (v == Undefined)) = true := by rw(no, defined);
+        by rw(read_accessor, Eval::bind, read, reject)
+    }
+
+    theorem reject_before_setter<S>(
+        vm: Calls<S>, host: Host, id: ℕ, r: DataReads(vm.ops.read_attribute(id), host), t: S, v: Value,
+        read: vm.ops.read_attribute(id, GetterKey, true).run(r.next) = (Ok(Some(v)), t),
+        no: v.is_callable(vm.has_call) = false,
+        defined: (! (v == Undefined)) = true,
+    ): vm.to_property_descriptor(host, Object(id)).run(r.start) = vm.ops.error(TypeError).run(t) {
+        let err := vm.ops.allocate(TypeError, t);
+        have stopped: vm.read_accessor(id, GetterKey, true, TypeError).run(r.next) =
+            (Err(Object(err.fst)), err.snd) := vm.invalid_method(id, GetterKey, r.next, t, v, read, no, defined);
+        vm.attribute_throws(host, id, r.start, err.snd, Object(err.fst),
+            DescriptorInput::first_error(host, vm.ops.read_attribute(id), vm.read_accessor(id), r,
+                Object(err.fst), err.snd, stopped))
+    }
+}

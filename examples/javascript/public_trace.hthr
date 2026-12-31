@@ -1,0 +1,96 @@
+// Connect a checked sequence of field observations to the public return
+// value, allocation log and final own property of the ordinary target.
+import self::public_probe;
+import self::descriptor_trace;
+
+namespace PublicProbe {
+    fn at(open: Bool, answers: List<Answer>, log: List<Event>, errors: List<Allocation>) → Heap {
+        ObjectHeap::mk(λ _ _ => None, λ _ => open, Prototypes::empty, Tape::mk(answers, log, errors))
+    }
+
+    fn reply(base: Base, reflect, success: Bool) → Eval<Heap, Value> {
+        if reflect { Eval::pure(Boolean(success)) } else { machine(base).ops.return_target(Object(1), success) }
+    }
+
+    fn save(d: PropertyDescriptor) → Eval<Heap, Bool> { ObjectHeap::define_own(1, SymbolKey(3), d) }
+
+    theorem dispatch(base: Base, reflect: Bool, h: Heap):
+        action(base, reflect).run(h) =
+        machine(base).to_property_descriptor(Standard, Object(2)).bind(save).bind(reply(base, reflect)).run(h)
+    {
+        let vm := machine(base);
+        let key := SymbolKey(3);
+        have ready := vm.define_at_key(Standard, 0, base.digits, 1, key, Object(2), ObjectHeap::define_own);
+        have step: vm.reflect_define_property(Standard, 0, base.digits, Object(1), Symbol(3), Object(2),
+            ObjectHeap::define_own) =
+            vm.to_property_descriptor(Standard, Object(2)).bind(save) := ready;
+        match reflect {
+            true => cong_fn(λ (e: Eval<Heap, Bool>) => e.bind(reply(base, true)).run(h), step),
+            false => {
+                have identity := vm.object_via_reflect(Standard, 0, base.digits, Object(1), Symbol(3), Object(2),
+                    ObjectHeap::define_own, h);
+                identity.trans(cong_fn(λ (e: Eval<Heap, Bool>) => e.bind(reply(base, false)).run(h), step))
+            },
+        }
+    }
+
+    // Keep both continuations abstract when propagating the result.
+    // This proof also works if the definition itself throws.
+    fn finish<S>(
+        vm: Calls<S>,
+        write: PropertyDescriptor → Eval<S, Bool>,
+        answer: Bool → Eval<S, Value>,
+        fields: Result<DescriptorInput, Value>,
+        t: S,
+    ) → Result<Value, Value> × S {
+        match fields {
+            Err(ex) => (Err(ex), t),
+            Ok(r) => match r.checked() {
+                None => vm.ops.error(TypeError).run(t),
+                Some(d) => write(d).bind(answer).run(t),
+            },
+        }
+    }
+
+    theorem end_of_read<S>(
+        vm: Calls<S>, write: PropertyDescriptor → Eval<S, Bool>, answer: Bool → Eval<S, Value>, s, t: S,
+        fields: Result<DescriptorInput, Value>, run: vm.read_fields(Standard, 2).run(s) = (fields, t),
+    ):
+        vm.to_property_descriptor(Standard, Object(2)).bind(write).bind(answer).run(s) =
+        finish(vm, write, answer, fields, t)
+    {
+        rw(Eval::bind, Calls::to_property_descriptor, Eval::bind, run);
+        match fields {
+            Err(_) => Refl(),
+            Ok(r) => match r.checked() {
+                _ => Refl(),
+            },
+        }
+    }
+
+    fn verdict(base: Base, reflect: Bool, fields: Result<DescriptorInput, Value>, t: Heap) → Row {
+        observe(finish(machine(base), save, reply(base, reflect), fields, t))
+    }
+
+    theorem via_scan(
+        base: Base, reflect: Bool, s, t: Heap, fields: Result<DescriptorInput, Value>,
+        run: machine(base).read_fields(Standard, 2).run(s) = (fields, t),
+    ): observe(action(base, reflect).run(s)) = verdict(base, reflect, fields, t) {
+        have eq := end_of_read(machine(base), save, reply(base, reflect), s, t, fields, run);
+        cong_fn(observe, dispatch(base, reflect, s).trans(eq))
+    }
+
+    theorem via_trace(
+        base: Base, reflect, open: Bool, answers: List<Answer>, fields: Result<DescriptorInput, Value>, t: Heap,
+        { row: Row },
+        path: DescriptorInput::trace(Standard, machine(base).ops.read_attribute(2), machine(base).read_accessor(2),
+            initial(open, answers), (fields, t)),
+        outcome: verdict(base, reflect, fields, t) = row,
+    ): trial(base, reflect, open, answers) = row {
+        let vm := machine(base);
+        let s := initial(open, answers);
+        have eq := DescriptorInput::checked_trace(Standard, vm.ops.read_attribute(2), vm.read_accessor(2),
+            s, (fields, t), path);
+        via_scan(base, reflect, s, t, fields, eq).trans(outcome)
+    }
+}

@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 
 from references import COMPUTED, NAMED
 from source import REFLECT_GET, REFLECT_SET, REFLECT_METHODS
-from source import DEFINE_ORDINARY, DEFINE_RULES
+from source import DEFINE_ORDINARY, DEFINE_RULES, DEFINE_REFLECT, DEFINE_OBJECT, DEFINE_THROW, TO_DESCRIPTOR
 from source import CANONICAL, INDEX_GET, INDEX_HAS, INDEX_SET, INDEX_DELETE, INDEX_DEFINE, INDEX_OWN
 from source import TYPED_ACCESSORS, TYPED_GET, TYPED_INIT, TYPED_SET, TYPED_VALIDATE
 from source import (ASSIGNMENT, BINDING_HEADERS, COLLECTION_BUILTINS, VIEW_ACCESSORS, VIEW_METHODS, VIEW_VALUES, VIEW_WRITE, DATE, DELETE, MAKE_SUPER, MEMBER, OBJECT_HEADERS, ORDER_OPERATORS, RELATIONAL,
@@ -199,9 +199,12 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
         if name == "RequireInternalSlot" and p["name"] == "internalSlot":
             require(p["ty"] == "a String", "unexpected slot name representation")
             return "an internal slot name"
-        object_rule = ("sec-" + name.lower() in (OBJECT_HEADERS | DEFINE_RULES) or name == "OrdinaryGetOwnProperty"
-                       or name in ("Get", "Set", "HasProperty", "GetV", "GetMethod", "CreateDataPropertyOrThrow")
-                       or kind == "InternalMethodHead")
+        object_rule = (
+            "sec-" + name.lower() in (OBJECT_HEADERS | DEFINE_RULES)
+            or name in ("DefinePropertyOrThrow", "OrdinaryGetOwnProperty", "Get", "Set", "HasProperty",
+                        "GetV", "GetMethod", "CreateDataPropertyOrThrow")
+            or kind == "InternalMethodHead"
+        )
         if object_rule and p["ty"] == "a Symbol or a String":
             return "a property key"
         if name in ("GetValue", "PutValue") and p["ty"] == "an ECMAScript language value or a Reference Record":
@@ -342,6 +345,15 @@ def audit(algorithm, calls, arities):
         require(calls.other["InvokeMethodExpression"] == 1, "expected one internal dispatch")
     if algorithm.clause == CANONICAL:
         extra.update({"ToNumber": ("!", 1), "ToString": ("!", 1)})
+    if algorithm.clause == TO_DESCRIPTOR:
+        extra.update({"Get": ("?", 2), "HasProperty": ("?", 2)})
+    if algorithm.clause in (DEFINE_REFLECT, DEFINE_OBJECT):
+        extra.update({"ToPropertyKey": ("?", 1), "ToPropertyDescriptor": ("?", 1)})
+    if algorithm.clause == DEFINE_OBJECT:
+        extra["DefinePropertyOrThrow"] = ("?", 3)
+    if algorithm.clause in (DEFINE_REFLECT, DEFINE_THROW):
+        syntax.add("InvokeMethodExpression")
+        require(calls.other["InvokeMethodExpression"] == 1, "expected one internal definition")
     if algorithm.clause == DEFINE_ORDINARY:
         extra["IsExtensible"] = ("?", 1)
         syntax.add("InvokeMethodExpression")

@@ -1,0 +1,126 @@
+// On the first Get, the getter installs the next getter on its receiver.
+// The second HasProperty starts from that changed heap. Even when the
+// second getter throws, the new property on the descriptor survives.
+import self::descriptor_pair;
+
+namespace Calls {
+    theorem configurable_next<S>(
+        vm: Calls<S>, host: Host, obj: ℕ, s, u, t: S, first: Option<Value>, ex: Value,
+        fetched: vm.ops.read_attribute(obj, EnumerableKey, true).run(s) = (Ok(first), u),
+        thrown: vm.ops.read_attribute(obj, ConfigurableKey, true).run(u) = (Err(ex), t),
+    ): vm.to_property_descriptor(host, Object(obj)).run(s) = (Err(ex), t) {
+        let read := vm.ops.read_attribute(obj);
+        let flag := λ (x: Option<Value>) => x.map(host.to_boolean);
+        have start: read(EnumerableKey, true).map(flag).run(s) = (Ok(flag(first)), u) :=
+            by rw(Eval::map, Eval::bind, fetched);
+        have stop: read(ConfigurableKey, true).map(flag).run(u) = (Err(ex), t) :=
+            by rw(Eval::map, Eval::bind, thrown);
+        have path: DescriptorInput::trace(host, read, vm.read_accessor(obj), s, (Err(ex), t)) :=
+            Inl(⟨flag(first), u, start, Inr(⟨ex, t, stop, Refl()⟩)⟩);
+        vm.attribute_throws(host, obj, s, t, ex,
+            DescriptorInput::checked_trace(host, read, vm.read_accessor(obj), s, (Err(ex), t), path))
+    }
+}
+
+namespace DescriptorPair {
+    fn single(inherited: Bool) → Heap {
+        blank(inherited).install(owner(inherited), enumerable, accessor(5))
+    }
+
+    fn second → PropertyDescriptor {
+        PropertyDescriptor::mk(GetterField(Some(6), None), Some(true), Some(true))
+    }
+
+    fn added(inherited: Bool) → Heap {
+        record(single(inherited), 5, Object(2), []).install(2, configurable, accessor(6))
+    }
+
+    fn stopped(inherited: Bool) → Heap { record(added(inherited), 6, Object(2), []) }
+
+    fn adding(ex: Value, id: ℕ, receiver: Value, args: List<Value>) → Eval<Heap, Value> {
+        let _ <- Eval::modify(λ (h: Heap) => record(h, id, receiver, args));
+        if id == 5 {
+            match receiver {
+                Object(i) => ObjectHeap::define_own(i, configurable, second).map(Boolean),
+                _ => Eval::pure(Boolean(false)),
+            }
+        } else {
+            Eval::mk(λ h => (Err(ex), h))
+        }
+    }
+
+    fn changing(base: Base, ex: Value) → Calls<Heap> {
+        Calls::mk(ObjectHeap::properties(adding(ex), base.allocate), callable, base.invoke)
+    }
+
+    theorem first_present(inherited: Bool): single(inherited).find(2, enumerable) = Some(accessor(5)) {
+        have found := blank(inherited).installed(owner(inherited), enumerable, accessor(5));
+        match inherited {
+            false => by rw(ObjectHeap::find, ObjectHeap::first, found),
+            true => {
+                have parent := single(true).inherited(2, 3, [], enumerable, Refl(), Refl());
+                by rw(parent, ObjectHeap::find, ObjectHeap::first, found)
+            },
+        }
+    }
+
+    theorem not_yet(inherited: Bool): single(inherited).own(2, configurable) = None {
+        have apart: (2 == owner(inherited) && configurable == enumerable) = false := match inherited {
+            _ => by decide,
+        };
+        blank(inherited).frame(owner(inherited), enumerable, accessor(5), 2, configurable, apart)
+    }
+
+    theorem created(inherited: Bool):
+        ObjectHeap::define_own(2, configurable, second).run(record(single(inherited), 5, Object(2), [])) =
+        (Ok(true), added(inherited))
+    {
+        let h := record(single(inherited), 5, Object(2), []);
+        have empty: h.own(2, configurable) = None := not_yet(inherited);
+        rw(ObjectHeap::apply_definition, empty);
+        Refl()
+    }
+
+    theorem first_call(inherited: Bool, ex: Value):
+        adding(ex, 5, Object(2), []).run(single(inherited)) = (Ok(Boolean(true)), added(inherited))
+    {
+        have actual := created(inherited);
+        Eval::bind_ok(e = ObjectHeap::define_own(2, configurable, second),
+            s = record(single(inherited), 5, Object(2), []), actual, λ b => Eval::pure(Boolean(b)))
+    }
+
+    theorem new_exception(base: Base, ex: Value, inherited: Bool):
+        changing(base, ex).to_property_descriptor(Standard, Object(2)).run(single(inherited)) =
+        (Err(ex), stopped(inherited))
+    {
+        let m := changing(base, ex);
+        let h := single(inherited);
+        let u := added(inherited);
+        have one :=
+            h.attribute_found(adding(ex), base.allocate, 2, EnumerableKey, accessor(5), first_present(inherited));
+        have fetched: m.ops.read_attribute(2, EnumerableKey, true).run(h) = (Ok(Some(Boolean(true))), u) :=
+            {
+                have visit := first_call(inherited, ex);
+                one.trans(Eval::bind_ok(e = adding(ex, 5, Object(2), []), s = h, visit, λ v => Eval::pure(Some(v))))
+            };
+        have here := record(h, 5, Object(2), []).installed(2, configurable, accessor(6));
+        have present: u.find(2, configurable) = Some(accessor(6)) :=
+            {
+                have own: u.own(2, configurable) = Some(accessor(6)) := here;
+                by rw(ObjectHeap::find, ObjectHeap::first, own)
+            };
+        have fail := u.field_getter_throws(adding(ex), base.allocate, 2, ConfigurableKey, 6, None, true, true, ex,
+            stopped(inherited), present, Refl());
+        m.configurable_next(Standard, 2, h, u, stopped(inherited), Some(Boolean(true)), ex, fetched, fail)
+    }
+
+    theorem newly_installed(base: Base, ex: Value, inherited: Bool, key: PropertyKey):
+        changing(base, ex).reflect_define_property(Standard, 0, base.digits, Object(1), key.value(), Object(2),
+            ObjectHeap::define_own).run(single(inherited)) = (Err(ex), stopped(inherited))
+            ∧ changing(base, ex).object_define_property(Standard, 0, base.digits, Object(1), key.value(), Object(2),
+                ObjectHeap::define_own).run(single(inherited)) = (Err(ex), stopped(inherited))
+    {
+        changing(base, ex).attributes_abort(Standard, 0, base.digits, 1, key, Object(2), ObjectHeap::define_own,
+            single(inherited), stopped(inherited), ex, new_exception(base, ex, inherited))
+    }
+}

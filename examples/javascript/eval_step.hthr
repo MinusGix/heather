@@ -1,0 +1,32 @@
+// A compositional run certificate. Give the intermediate state reached
+// by a single action. A normal step needs evidence for the continuation,
+// a throw closes the whole run at that very state.
+import self::evaluation;
+
+namespace Eval {
+    fn step<S, A, B>(e: Eval<S, A>, start: S, out: Result<B, Value> × S, rest: A → S → Sort) → Sort {
+        (∃ x: A, ∃ t: S, e.run(start) = (Ok(x), t) ∧ rest(x, t))
+            ∨ (∃ ex: Value, ∃ t: S, e.run(start) = (Err(ex), t) ∧ (Err(ex), t) = out)
+    }
+
+    theorem follow<S, A, B>(
+        e: Eval<S, A>, next: A → Eval<S, B>, start: S, out: Result<B, Value> × S, { rest: A → S → Sort },
+        path: e.step(start, out, rest),
+        later: ∀ x: A, ∀ t: S, rest(x, t) → next(x).run(t) = out,
+    ): e.bind(next).run(start) = out {
+        match path {
+            Inl(⟨x, t, ok, more⟩) => Eval::bind_ok(ok, next).trans(later(x, t, more)),
+            Inr(⟨ex, t, err, done⟩) => Eval::bind_err(err, next).trans(done),
+        }
+    }
+
+    theorem step_of_run<S, A, B>(
+        e: Eval<S, A>, next: A → Eval<S, B>, start: S, out: Result<B, Value> × S,
+        done: e.bind(next).run(start) = out,
+    ): e.step(start, out, λ x t => next(x).run(t) = out) {
+        match h: e.run(start) {
+            (Ok(x), t) => { rw(Eval::bind, h) in done; Inl(⟨x, t, h, done⟩) },
+            (Err(v), t) => { rw(Eval::bind, h) in done; Inr(⟨v, t, h, done⟩) },
+        }
+    }
+}

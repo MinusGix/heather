@@ -1,0 +1,50 @@
+// The six reads of ToPropertyDescriptor are lossless whenever they can
+// form a descriptor. Mixed input is rejected even when a field contained
+// undefined, or a Boolean field converted to false.
+import self::public_define;
+
+namespace PropertyDescriptor {
+    theorem input_round_trip(d: PropertyDescriptor): d.input().checked() = Some(d) {
+        match d {
+            PropertyDescriptor::mk(f, _, _) => match f {
+                _ => Refl(),
+            },
+        }
+    }
+
+    theorem input_injective(d, other: PropertyDescriptor, eq: d.input() = other.input()): d = other {
+        have h := cong_fn(DescriptorInput::checked, eq);
+        Option::some_inj(d.input_round_trip.symm.trans(h).trans(other.input_round_trip))
+    }
+}
+
+namespace DescriptorInput {
+    fn mixed(d: DescriptorInput) → Bool {
+        (d.value.is_some() || d.writable.is_some()) && (d.getter.is_some() || d.setter.is_some())
+    }
+
+    theorem classification(d: DescriptorInput):
+        d.checked().map(PropertyDescriptor::input) = if d.mixed() { None } else { Some(d) }
+    {
+        match d {
+            DescriptorInput::mk(v, w, g, p, _, _) => match v {
+                _ => match w {
+                    _ => match g {
+                        _ => match p {
+                            _ => Refl(),
+                        },
+                    },
+                },
+            },
+        }
+    }
+
+    theorem supplied(d: DescriptorInput, desc: PropertyDescriptor, ok: d.checked() = Some(desc)): d = desc.input() {
+        have eq := d.classification;
+        rw(ok) in eq;
+        match d.mixed() {
+            false => Option::some_inj(eq).symm,
+            true => false_elim(Option::none_ne_some(eq.symm)),
+        }
+    }
+}

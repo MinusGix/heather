@@ -1,0 +1,60 @@
+// Certify a trace of descriptor reads without re-running the first
+// accessor for every projection of the last state.
+import self::descriptor_errors;
+import self::eval_step;
+
+namespace DescriptorInput {
+    fn trace<S>(
+        host: Host,
+        read: FieldRead<S>,
+        method: MethodRead<S>,
+        start: S,
+        out: Result<DescriptorInput, Value> × S,
+    ) → Sort {
+        read(EnumerableKey, true).map(λ x => x.map(host.to_boolean)).step(start, out, λ e s1 =>
+            read(ConfigurableKey, true).map(λ x => x.map(host.to_boolean)).step(s1, out, λ c s2 =>
+                read(ValueKey, true).step(s2, out, λ v s3 =>
+                    read(WritableKey, true).map(λ x => x.map(host.to_boolean)).step(s3, out, λ w s4 =>
+                        method(GetterKey, true, TypeError).step(s4, out, λ g s5 =>
+                            method(SetterKey, true, TypeError).step(s5, out, λ p s6 =>
+                                (Ok(DescriptorInput::mk(v, w, g, p, e, c)), s6) = out))))))
+    }
+
+    theorem checked_trace<S>(
+        host: Host, read: FieldRead<S>, method: MethodRead<S>, start: S, out: Result<DescriptorInput, Value> × S,
+        cert: trace(host, read, method, start, out),
+    ): scan(host, read, method).run(start) = out {
+        rw(trace) in cert;
+        let flag := λ (x: Option<Value>) => x.map(host.to_boolean);
+        let a := read(EnumerableKey, true).map(flag);
+        let b := read(ConfigurableKey, true).map(flag);
+        let c := read(ValueKey, true);
+        let d := read(WritableKey, true).map(flag);
+        let g := method(GetterKey, true, TypeError);
+        let p := method(SetterKey, true, TypeError);
+        let finish := λ (e: Option<Bool>) (f: Option<Bool>) (v: Option<Value>) (w: Option<Bool>)
+            (x: Option<Option<ℕ>>) (y: Option<Option<ℕ>>) =>
+            Eval::pure<S>(DescriptorInput::mk(v, w, x, y, e, f));
+        let put := λ (e: Option<Bool>) (f: Option<Bool>) (v: Option<Value>) (w: Option<Bool>)
+            (x: Option<Option<ℕ>>) => p.bind(finish(e, f, v, w, x));
+        let get := λ (e: Option<Bool>) (f: Option<Bool>) (v: Option<Value>) (w: Option<Bool>) =>
+            g.bind(put(e, f, v, w));
+        let allow := λ (e: Option<Bool>) (f: Option<Bool>) (v: Option<Value>) => d.bind(get(e, f, v));
+        let value := λ (e: Option<Bool>) (f: Option<Bool>) => c.bind(allow(e, f));
+        let config := λ (e: Option<Bool>) => b.bind(value(e));
+        apply a.follow(config, start, out, cert);
+        λ e s1 h1 => {
+            apply b.follow(value(e), s1, out, h1);
+            λ f s2 h2 => {
+                apply c.follow(allow(e, f), s2, out, h2);
+                λ v s3 h3 => {
+                    apply d.follow(get(e, f, v), s3, out, h3);
+                    λ w s4 h4 => {
+                        apply g.follow(put(e, f, v, w), s4, out, h4);
+                        λ x s5 h5 => p.follow(finish(e, f, v, w, x), s5, out, h5, λ y s6 done => done)
+                    }
+                }
+            }
+        }
+    }
+}

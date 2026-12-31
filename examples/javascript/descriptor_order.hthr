@@ -1,0 +1,83 @@
+// HasProperty and Get can both execute user code. Only the reads that
+// precede an abrupt completion may contribute effects. Keep the state at
+// each step independent, including the state between HasProperty and Get.
+import self::descriptor_inputs;
+
+// These four actions are fixed; their results, effects and the
+// continuation can all depend on the evolving state.
+priv theorem four_reads<S, A, B, C, D, R>(
+    a: Eval<S, A>, b: Eval<S, B>, c: Eval<S, C>, d: Eval<S, D>, k: A → B → C → D → Eval<S, R>, { s, t, u, v, w: S },
+    { x: A }, { y: B }, { z: C }, { p: D },
+    one: a.run(s) = (Ok(x), t),
+    two: b.run(t) = (Ok(y), u),
+    three: c.run(u) = (Ok(z), v),
+    four: d.run(v) = (Ok(p), w),
+): a.bind(λ i => b.bind(λ j => c.bind(λ l => d.bind(k(i, j, l))))).run(s) = k(x, y, z, p).run(w) {
+    let after := λ (i: A) (j: B) (l: C) => d.bind(k(i, j, l));
+    let next := λ (i: A) (j: B) => c.bind(after(i, j));
+    Eval::bind_ok(one, λ i => b.bind(next(i))).trans(Eval::bind_ok(two, next(x)))
+        .trans(Eval::bind_ok(three, after(x, y))).trans(Eval::bind_ok(four, k(x, y, z)))
+}
+
+namespace PropertyOps {
+    theorem absent_field<S>(
+        ops: PropertyOps<S>, id: ℕ, k: DescriptorKey, s, t: S,
+        missing: ops.has(id, k.key()).run(s) = (Ok(false), t),
+    ): ops.read_attribute(id, k, true).run(s) = (Ok(None), t) {
+        by rw(read_attribute, Eval::bind, has_property, missing)
+    }
+
+    theorem present_field<S>(
+        ops: PropertyOps<S>, id: ℕ, k: DescriptorKey, s, t: S,
+        found: ops.has(id, k.key()).run(s) = (Ok(true), t),
+    ):
+        ops.read_attribute(id, k, true).run(s) =
+        ops.get(id, k.key(), Object(id)).map(λ v => Some(v)).run(t)
+    {
+        by rw(read_attribute, Eval::bind, has_property, found)
+    }
+}
+
+// A trace of the first four fields. The methods are deliberately left
+// open: whether ToPropertyDescriptor will finish is still undetermined.
+struct DataReads<S>(read: FieldRead<S>, host: Host) {
+    start: S,
+    after_enum: S,
+    after_config: S,
+    after_value: S,
+    next: S,
+    enumerable: Option<Bool>,
+    configurable: Option<Bool>,
+    value: Option<Value>,
+    writable: Option<Bool>,
+    one: read(EnumerableKey, true).map(λ v => v.map(host.to_boolean)).run(start) = (Ok(enumerable), after_enum),
+    two: read(ConfigurableKey, true).map(λ v => v.map(host.to_boolean)).run(after_enum) = (Ok(configurable), after_config),
+    three: read(ValueKey, true).run(after_config) = (Ok(value), after_value),
+    four: read(WritableKey, true).map(λ v => v.map(host.to_boolean)).run(after_value) = (Ok(writable), next),
+}
+
+fn DataReads::finish<S>(
+    { read: FieldRead<S> },
+    { host: Host },
+    r: DataReads(read, host),
+    g, p: Option<Option<ℕ>>,
+) → DescriptorInput {
+    DescriptorInput::mk(r.value, r.writable, g, p,
+        r.enumerable, r.configurable)
+}
+
+namespace DescriptorInput {
+    theorem after_data<S>(host: Host, read: FieldRead<S>, method: MethodRead<S>, r: DataReads(read, host)):
+        scan(host, read, method).run(r.start) =
+        method(GetterKey, true, TypeError).bind(λ g =>
+            method(SetterKey, true, TypeError).map(λ p => r.finish(g, p))).run(r.next)
+    {
+        let flag := λ (x: Option<Value>) => x.map(host.to_boolean);
+        let rest := λ (e: Option<Bool>) (c: Option<Bool>) (v: Option<Value>) (w: Option<Bool>) =>
+            method(GetterKey, true, TypeError).bind(λ g =>
+                method(SetterKey, true, TypeError).bind(λ p =>
+                    Eval::pure(DescriptorInput::mk(v, w, g, p, e, c))));
+        four_reads(read(EnumerableKey, true).map(flag), read(ConfigurableKey, true).map(flag),
+            read(ValueKey, true), read(WritableKey, true).map(flag), rest, r.one, r.two, r.three, r.four)
+    }
+}

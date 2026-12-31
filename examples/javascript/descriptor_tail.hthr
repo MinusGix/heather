@@ -1,0 +1,40 @@
+import self::descriptor_order;
+
+// A failure before the field has been saved suppresses all later reads.
+// The last action may itself fail, even when 'get' and 'value' are present.
+namespace DescriptorInput {
+    theorem first_error<S>(
+        host: Host, read: FieldRead<S>, method: MethodRead<S>, r: DataReads(read, host), ex: Value, t: S,
+        stopped: method(GetterKey, true, TypeError).run(r.next) = (Err(ex), t),
+    ): scan(host, read, method).run(r.start) = (Err(ex), t) {
+        by rw(after_data(host, read, method, r), Eval::bind, stopped)
+    }
+
+    theorem final_action<S>(
+        host: Host, read: FieldRead<S>, method: MethodRead<S>, r: DataReads(read, host), g: Option<Option<ℕ>>, t: S,
+        got: method(GetterKey, true, TypeError).run(r.next) = (Ok(g), t),
+    ):
+        scan(host, read, method).run(r.start) =
+        method(SetterKey, true, TypeError).map(r.finish(g)).run(t)
+    {
+        by rw(after_data(host, read, method, r), Eval::bind, got)
+    }
+
+    theorem last_error<S>(
+        host: Host, read: FieldRead<S>, method: MethodRead<S>, r: DataReads(read, host), g: Option<Option<ℕ>>, t, u: S,
+        ex: Value,
+        got: method(GetterKey, true, TypeError).run(r.next) = (Ok(g), t),
+        stopped: method(SetterKey, true, TypeError).run(t) = (Err(ex), u),
+    ): scan(host, read, method).run(r.start) = (Err(ex), u) {
+        by rw(final_action(host, read, method, r, g, t, got), Eval::map, Eval::bind, stopped)
+    }
+
+    theorem all_fields<S>(
+        host: Host, read: FieldRead<S>, method: MethodRead<S>, r: DataReads(read, host), g, p: Option<Option<ℕ>>,
+        t, u: S,
+        got: method(GetterKey, true, TypeError).run(r.next) = (Ok(g), t),
+        put: method(SetterKey, true, TypeError).run(t) = (Ok(p), u),
+    ): scan(host, read, method).run(r.start) = (Ok(r.finish(g, p)), u) {
+        by rw(final_action(host, read, method, r, g, t, got), Eval::map, Eval::bind, put)
+    }
+}

@@ -1,0 +1,78 @@
+// A descriptor need not own its fields. HasProperty consults the
+// prototype chain and a getter receives the original descriptor object.
+import self::descriptor_trace;
+import self::define_arguments;
+import self::store_laws;
+import self::locations;
+
+namespace ObjectHeap {
+    theorem attribute_found<X>(
+        h: ObjectHeap<X>, call: Accessor<X>, allocate: Allocation → ObjectHeap<X> → (ℕ × ObjectHeap<X>), obj: ℕ,
+        k: DescriptorKey, p: OwnProperty,
+        found: h.find(obj, k.key()) = Some(p),
+    ):
+        properties(call, allocate).read_attribute(obj, k, true).run(h) =
+        read_first(call, Object(obj), Some(p)).map(λ v => Some(v)).run(h)
+    {
+        have seen := h.has_find(call, obj, k.key());
+        have read := h.get_find(call, obj, k.key(), Object(obj));
+        rw(found) in seen;
+        rw(found) in read;
+        have start := properties(call, allocate).present_field(obj, k, h, h, seen);
+        start.trans(Eval::map_eq(get(call, obj, k.key(), Object(obj)), read_first(call, Object(obj), Some(p)),
+            λ v => Some(v), h, read))
+    }
+
+    theorem attribute_missing<X>(
+        h: ObjectHeap<X>, call: Accessor<X>, allocate: Allocation → ObjectHeap<X> → (ℕ × ObjectHeap<X>), obj: ℕ,
+        k: DescriptorKey,
+        none: h.find(obj, k.key()) = None,
+    ): properties(call, allocate).read_attribute(obj, k, true).run(h) = (Ok(None), h) {
+        have seen := h.has_find(call, obj, k.key());
+        rw(none) in seen;
+        properties(call, allocate).absent_field(obj, k, h, h, seen)
+    }
+
+    theorem field_getter_throws<X>(
+        h: ObjectHeap<X>, call: Accessor<X>, allocate: Allocation → ObjectHeap<X> → (ℕ × ObjectHeap<X>), obj: ℕ,
+        k: DescriptorKey, f: ℕ, setter: Option<ℕ>, e, c: Bool, ex: Value, t: ObjectHeap<X>,
+        found: h.find(obj, k.key()) = Some(AccessorProperty(Some(f), setter, e, c)),
+        thrown: call(f, Object(obj), []).run(h) = (Err(ex), t),
+    ): properties(call, allocate).read_attribute(obj, k, true).run(h) = (Err(ex), t) {
+        have first := h.attribute_found(call, allocate, obj, k, AccessorProperty(Some(f), setter, e, c), found);
+        first.trans(Eval::bind_err(thrown, λ v => Eval::pure(Some(v))))
+    }
+}
+
+namespace Calls {
+    theorem enumerable_first<S>(
+        vm: Calls<S>, host: Host, obj: ℕ, s, t: S, ex: Value,
+        thrown: vm.ops.read_attribute(obj, EnumerableKey, true).run(s) = (Err(ex), t),
+    ): vm.to_property_descriptor(host, Object(obj)).run(s) = (Err(ex), t) {
+        let read := vm.ops.read_attribute(obj);
+        let flag := λ (x: Option<Value>) => x.map(host.to_boolean);
+        have stop: read(EnumerableKey, true).map(flag).run(s) = (Err(ex), t) :=
+            by rw(Eval::map, Eval::bind, thrown);
+        have path: DescriptorInput::trace(host, read, vm.read_accessor(obj), s, (Err(ex), t)) :=
+            Inr(⟨ex, t, stop, Refl()⟩);
+        vm.attribute_throws(host, obj, s, t, ex,
+            DescriptorInput::checked_trace(host, read, vm.read_accessor(obj), s, (Err(ex), t), path))
+    }
+
+    theorem attributes_abort<S>(
+        vm: Calls<S>, host: Host, symbol: ℕ, digits: DecimalFormat, id: ℕ, key: PropertyKey, attributes: Value,
+        method: DefineMethod<S, Bool>, s, t: S, ex: Value,
+        stopped: vm.to_property_descriptor(host, attributes).run(s) = (Err(ex), t),
+    ):
+        vm.reflect_define_property(host, symbol, digits, Object(id), key.value(), attributes, method).run(s) = (Err(ex), t)
+            ∧ vm.object_define_property(host, symbol, digits, Object(id), key.value(), attributes, method).run(s) =
+        (Err(ex), t)
+    {
+        have ref: vm.reflect_define_property(host, symbol, digits, Object(id), key.value(), attributes, method).run(s) =
+            (Err(ex), t) := {
+                by rw(define_at_key, Eval::bind, stopped)
+            };
+        have obj := vm.object_via_reflect(host, symbol, digits, Object(id), key.value(), attributes, method, s);
+        ⟨ref, by rw(obj, Eval::bind, ref)⟩
+    }
+}

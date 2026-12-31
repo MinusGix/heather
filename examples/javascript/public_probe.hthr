@@ -1,0 +1,110 @@
+// A descriptor object with observable HasProperty and Get actions. Each
+// HasProperty starts one response. A positive test leaves the response for
+// Get. The keys in the log come from the model, never from the responses.
+// The target is an ordinary initially empty object, open or non-extensible.
+import self::define_arguments;
+import self::define_cells;
+
+namespace PublicProbe {
+    inductive Answer {
+        SkipField,
+        Supply(v: Value),
+        ThrowOnHas,
+        ThrowOnGet,
+    }
+
+    inductive Event {
+        Tested(key: PropertyKey),
+        Fetched(key: PropertyKey, receiver: Value),
+    }
+
+    struct Tape {
+        pending: List<Answer>,
+        log: List<Event>,
+        errors: List<Allocation>,
+    }
+
+    fn Heap → Sort { ObjectHeap<Tape> }
+
+    fn callable(id: ℕ) → Bool { id == 5 || id == 6 }
+
+    // All observations quantify over any operations outside the
+    // descriptor object, including the bodies of its supplied functions.
+    struct Base {
+        other: PropertyOps<Heap>,
+        digits: DecimalFormat,
+        call: ∀ id: ℕ, ∥callable(id)∥ → Value → List<Value> → Eval<Heap, Value>,
+    }
+
+    fn note(h: Heap, event: Event, rest: List<Answer>) → Heap {
+        h with { extra = Tape::mk(rest, [event, ..h.extra.log], h.extra.errors) }
+    }
+
+    fn has(base: Base, id: ℕ, key: PropertyKey) → Eval<Heap, Bool> {
+        if id != 2 {
+            return base.other.has(id, key);
+        }
+        apply Eval::mk;
+        λ h => {
+            let event := Tested(key);
+            match h.extra.pending {
+                [SkipField, ..rest] => (Ok(false), note(h, event, rest)),
+                [ThrowOnHas, ..rest] => (Err(Null), note(h, event, rest)),
+                [] => (Ok(false), note(h, event, [])),
+                _ => (Ok(true), note(h, event, h.extra.pending)),
+            }
+        }
+    }
+
+    fn get(base: Base, id: ℕ, key: PropertyKey, receiver: Value) → Eval<Heap, Value> {
+        if id != 2 {
+            return base.other.get(id, key, receiver);
+        }
+        apply Eval::mk;
+        λ h => {
+            let event := Fetched(key, receiver);
+            match h.extra.pending {
+                [Supply(v), ..rest] => (Ok(v), note(h, event, rest)),
+                [ThrowOnGet, ..rest] => (Err(Boolean(false)), note(h, event, rest)),
+                [_, ..rest] => (Ok(Undefined), note(h, event, rest)),
+                [] => (Ok(Undefined), note(h, event, [])),
+            }
+        }
+    }
+
+    fn allocate(kind: Allocation, h: Heap) → ℕ × Heap {
+        let st := h.extra;
+        (7 + st.errors.len(), h with { extra = st with { errors = [kind, ..st.errors] } })
+    }
+
+    fn machine(base: Base) → Calls<Heap> {
+        let ops := PropertyOps::mk(has(base), get(base), base.other.set, allocate);
+        Calls::mk(ops, callable, base.call)
+    }
+
+    fn initial(open: Bool, answers: List<Answer>) → Heap {
+        ObjectHeap::mk(λ _ _ => None, λ _ => open, Prototypes::empty, Tape::mk(answers, [], []))
+    }
+
+    fn Row → Sort { Result<Value, Value> × Option<OwnProperty> × List<Allocation> × List<Event> }
+
+    fn observe(out: Result<Value, Value> × Heap) → Row {
+        let (result, h) := out;
+        (result, h.own(1, SymbolKey(3)), h.extra.errors, h.extra.log)
+    }
+
+    fn action(base: Base, reflect: Bool) → Eval<Heap, Value> {
+        let vm := machine(base);
+        if reflect {
+            vm.reflect_define_property(Standard, 0, base.digits, Object(1), Symbol(3), Object(2),
+                ObjectHeap::define_own).map(λ b => Boolean(b))
+        } else {
+            vm.object_define_property(Standard, 0, base.digits, Object(1), Symbol(3), Object(2),
+                ObjectHeap::define_own)
+        }
+    }
+
+    fn trial(base: Base, reflect, open: Bool, answers: List<Answer>) → Row {
+        observe(action(base, reflect).run(initial(open, answers)))
+    }
+}

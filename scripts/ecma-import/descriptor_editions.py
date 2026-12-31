@@ -6,24 +6,25 @@ import sys
 import define_model
 import descriptor_model
 import descriptor_schema
-from source import (DEFINE_RULES, DESCRIPTORS, DESCRIPTOR_CLASS, DESC_COMPLETE, DIRECTORY, VALIDATE_DESC,
+import write_model
+from source import (DEFINE_RULES, PROPERTY_RULES, DESCRIPTOR_CLASS, DESC_COMPLETE, DIRECTORY, VALIDATE_DESC, WRITE_ENTRY,
                     clauses, pinned_snapshot, read_algorithms, table)
 from structured import require
 from tc39_proposal import pins, read_pin, regenerate
 
 
 PINS = pins("descriptor",
-            "d55d77bba3eb7f486e5a254d3192133a238a8a7d95e49e1554429a920715f041",
-            "b51276ad2142694ad3289cd0420fdfa40535e3951cdead710a248ea15b09f7a1",
-            "7eea09093f71938ff0cfd9b5000cfb14c18afedc5dcc70696e9951f3449037aa")
+            "2b01b71a69f1749b68e392d3cddfe6d391d9aad5963888c7a5dd6cc89513c251",
+            "2f0b9f1dd58e028f32a239d7ade3e0d144e108c46d37fa949ebf4f9661599de3",
+            "81a0d377d525f9910b3ddec1ade690278f49831dc6312dc775f5fddca024c260")
 VERSIONS = DIRECTORY / "descriptor_versions.hthr"
 
 
 def excerpt(text, revision):
     notice = f"<!-- Excerpts from tc39/ecma262@{revision}, spec.html. © Ecma International. See LICENSE-ECMA. -->"
-    parts = clauses(text, DESCRIPTORS)
+    parts = clauses(text, PROPERTY_RULES)
     return "\n\n".join([notice, descriptor_schema.classification(text), table(text, descriptor_schema.TABLE),
-                         *(parts[k] for k in DESCRIPTORS)]) + "\n"
+                         *(parts[k] for k in PROPERTY_RULES)]) + "\n"
 
 
 def snapshot(path, raw=None):
@@ -31,9 +32,10 @@ def snapshot(path, raw=None):
 
 
 def plans(text, earlier=False):
-    headers = descriptor_model.earlier_headers(DESCRIPTORS) if earlier else DESCRIPTORS
+    headers = descriptor_model.earlier_headers(PROPERTY_RULES) if earlier else PROPERTY_RULES
     rules = read_algorithms(text, headers=headers, productions={})
     result = {r.clause: (define_model.read(r, earlier).plan if r.clause in DEFINE_RULES
+                         else write_model.read(r).plan if r.clause in WRITE_ENTRY
                          else descriptor_model.read(r, earlier)) for r in rules}
     require(result[VALIDATE_DESC].defaults == result[DESC_COMPLETE].defaults,
             "the default record and attribute table disagree")

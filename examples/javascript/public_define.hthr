@@ -1,0 +1,130 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::define_inputs;
+
+// ECMA-262 #sec-topropertydescriptor
+fn PropertyOps::read_attribute<S>(
+    ops: PropertyOps<S>,
+    obj: ℕ,
+    name: DescriptorKey,
+    when: Bool,
+) → Eval<S, Option<Value>> {
+    let present <- ops.has_property(obj, name.key());
+    if present == when { ops.get_object(obj, name.key()).map(λ v => Some(v)) } else { Eval::pure(None) }
+}
+
+fn Calls::read_accessor<S>(
+    vm: Calls<S>,
+    obj: ℕ,
+    name: DescriptorKey,
+    when: Bool,
+    failure: Allocation,
+) → Eval<S, Option<Option<ℕ>>> {
+    let field <- vm.ops.read_attribute(obj, name, when);
+    match field {
+        None => Eval::pure(None),
+        Some(v) => {
+            if ! v.is_callable(vm.has_call) && ! (v == Undefined) {
+                return vm.ops.error(failure);
+            }
+            let method := match v {
+                Object(id) => Some(id),
+                _ => None,
+            };
+            Eval::pure(Some(method))
+        },
+    }
+}
+
+fn DescriptorInput::checked(d: DescriptorInput) → Option<PropertyDescriptor> {
+    if d.getter.is_some() || d.setter.is_some() {
+        if d.value.is_some() || d.writable.is_some() {
+            return None;
+        }
+    }
+    let fields := match (d.value, d.writable, d.getter, d.setter) {
+        (Some(v), w, _, _) => ValueField(v, w),
+        (_, Some(w), _, _) => WritableField(w),
+        (_, _, Some(g), p) => GetterField(g, p),
+        (_, _, _, Some(p)) => SetterField(p),
+        _ => GenericFields,
+    };
+    Some(PropertyDescriptor::mk(fields, d.enumerable, d.configurable))
+}
+
+fn DescriptorInput::scan<S>(host: Host, attribute: FieldRead<S>, method: MethodRead<S>) → Eval<S, DescriptorInput> {
+    let enumerable <- attribute(EnumerableKey, true).map(λ v => v.map(host.to_boolean));
+    let configurable <- attribute(ConfigurableKey, true).map(λ v => v.map(host.to_boolean));
+    let value <- attribute(ValueKey, true);
+    let writable <- attribute(WritableKey, true).map(λ v => v.map(host.to_boolean));
+    let getter <- method(GetterKey, true, TypeError);
+    let setter <- method(SetterKey, true, TypeError);
+    Eval::pure(DescriptorInput::mk(value, writable, getter, setter, enumerable, configurable))
+}
+
+fn Calls::read_fields<S>(vm: Calls<S>, host: Host, obj: ℕ) → Eval<S, DescriptorInput> {
+    DescriptorInput::scan(host, vm.ops.read_attribute(obj), vm.read_accessor(obj))
+}
+
+fn Calls::to_property_descriptor<S>(vm: Calls<S>, host: Host, input: Value) → Eval<S, PropertyDescriptor> {
+    match input {
+        Object(obj) => {
+            let fields <- vm.read_fields(host, obj);
+            match fields.checked() {
+                None => vm.ops.error(TypeError),
+                Some(d) => Eval::pure(d),
+            }
+        },
+        _ => vm.ops.error(TypeError),
+    }
+}
+
+// ECMA-262 #sec-definepropertyorthrow
+fn PropertyOps::define_property_or_throw<S>(
+    ops: PropertyOps<S>,
+    obj: ℕ,
+    key: PropertyKey,
+    desc: PropertyDescriptor,
+    method: DefineMethod<S, Bool>,
+) → Eval<S, Unit> {
+    let success <- method(obj, key, desc);
+    if success == false { ops.error(TypeError) } else { Eval::pure(()) }
+}
+
+// ECMA-262 #sec-reflect.defineproperty
+fn Calls::reflect_define_property<S, A>(
+    vm: Calls<S>,
+    host: Host,
+    symbol: ℕ,
+    digits: DecimalFormat,
+    target, input, attributes: Value,
+    method: DefineMethod<S, A>,
+) → Eval<S, A> {
+    match target {
+        Object(obj) => {
+            let key <- vm.to_property_key(symbol, digits, input);
+            let desc <- vm.to_property_descriptor(host, attributes);
+            method(obj, key, desc)
+        },
+        _ => vm.ops.error(TypeError),
+    }
+}
+
+// ECMA-262 #sec-object.defineproperty
+fn Calls::object_define_property<S>(
+    vm: Calls<S>,
+    host: Host,
+    symbol: ℕ,
+    digits: DecimalFormat,
+    target, input, attributes: Value,
+    method: DefineMethod<S, Bool>,
+) → Eval<S, Value> {
+    match target {
+        Object(obj) => {
+            let key <- vm.to_property_key(symbol, digits, input);
+            let desc <- vm.to_property_descriptor(host, attributes);
+            vm.ops.define_property_or_throw(obj, key, desc, method).map(λ _ => target)
+        },
+        _ => vm.ops.error(TypeError),
+    }
+}

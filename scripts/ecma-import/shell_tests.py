@@ -146,6 +146,10 @@ IN = "test/language/expressions/in"
 NONEXTENSIBLE = "test/language/statements/class"
 ELEMENTS = NONEXTENSIBLE + "/elements"
 OBJECT_EXT = "test/built-ins/Object/isExtensible"
+PUBLIC_DEFINE = {
+    "test/built-ins/Reflect/defineProperty": "c20df00dda03d9e4020dd1a2c9e053c12ab6dd0223a4683293d7afff0d26a09b",
+    "test/built-ins/Object/defineProperty": "9301246c79d451b9114d2bca1aa790f2b5235d29166b5de55a296bbffb11a248",
+}
 REFLECT_METHODS = {
     "test/built-ins/Reflect/deleteProperty": "7658fb3a1020c404688ebf6f1e85348a5d841e2a01751225a7eb5b49a59af5b9",
     "test/built-ins/Reflect/get": "4f550c2d21c020f2fca24fa65c579ef1a87f1aefd0be61da9c6c48904348ddf2",
@@ -275,6 +279,9 @@ HELPERS = {
     SET_SIZE: ("propertyHelper.js",),
     OBJECT_EXT: ("propertyHelper.js", "isConstructor.js"),
     **{p: ("propertyHelper.js", "isConstructor.js") for p in REFLECT_METHODS},
+    "test/built-ins/Reflect/defineProperty": ("propertyHelper.js", "isConstructor.js"),
+    "test/built-ins/Object/defineProperty":
+        ("propertyHelper.js", "isConstructor.js", "compareArray.js", "resizableArrayBufferUtils.js"),
     REFLECT_EXT: ("propertyHelper.js", "isConstructor.js"),
     IN: (DONE,),
     ELEMENTS: ("compareArray.js", "propertyHelper.js"),
@@ -284,6 +291,7 @@ HELPERS = {
 }
 PINS = {
     **REFLECT_METHODS,
+    **PUBLIC_DEFINE,
     **TYPED_GETTERS,
     **TYPED_CONSTRUCTORS,
     **TYPED_INDEX,
@@ -379,7 +387,7 @@ LABELS = {LT: "<", GT: ">", LE: "<=", GE: ">=",
           DELETE: "delete", WITH: "with", SUPER: "super property", IN: "in", ELEMENTS: "class elements",
           NONEXTENSIBLE: "Stage 3 nonextensible-applies-to-private"}
 LABELS.update({folder: folder.removeprefix("test/built-ins/").replace("/", ".") for folder in PINS
-               if folder in VIEWS or folder in REFLECT_METHODS or folder.startswith(("test/built-ins/Map/", "test/built-ins/Set/", "test/built-ins/Number/",
+               if folder in VIEWS or folder in REFLECT_METHODS or folder in PUBLIC_DEFINE or folder.startswith(("test/built-ins/Map/", "test/built-ins/Set/", "test/built-ins/Number/",
                                      "test/built-ins/String/", "test/built-ins/StringIteratorPrototype/",
                                      "test/built-ins/BigInt/", "test/built-ins/Boolean/", "test/built-ins/Symbol/"))})
 LABELS.update({folder: "Math." + folder.rsplit("/", 1)[1] for folder in MATH_ROUNDING | MATH_CASTS})
@@ -387,7 +395,7 @@ LABELS.update({NUMBER_CALL: "Number", BOOLEAN_CALL: "Boolean", BIGINT_CALL: "Big
 LABELS.update({folder: "BigInt " + folder.rsplit("/", 1)[1] for folder in BIGINT_OPERATORS})
 LABELS[SYMBOL_PRIMITIVE] = "Symbol.prototype[Symbol.toPrimitive]"
 GROUPS = {"reflect": tuple(REFLECT_METHODS), "typed-own": tuple(TYPED_OWN),
-          "typed-define": tuple(TYPED_DEFINE),
+          "typed-define": tuple(TYPED_DEFINE), "public-define": tuple(PUBLIC_DEFINE),
           "typed-index": tuple(TYPED_INDEX), "typed-create": tuple(TYPED_CONSTRUCTORS), "typed-views": tuple(TYPED_GETTERS),
           "views": VIEW_GETTERS, "view-access": tuple(VIEW_METHODS),
           "collections": (MAP_GET, MAP_HAS, MAP_SET, MAP_DELETE, MAP_CLEAR, MAP_SIZE,
@@ -478,7 +486,7 @@ def asynchronous(source):
     return re.findall(r"^flags: (.+)$", source, re.M) == ["[async]"]
 
 
-def test_source(source, strict, *, node=False, harness="", done=None):
+def test_source(source, strict, *, node=False, harness="", done=None, fresh=False):
     """Run positive tests as Scripts. Eval would make a global var deletable.
 
     Use indirect eval to observe the SyntaxError in a parse-negative test.
@@ -499,6 +507,12 @@ def test_source(source, strict, *, node=False, harness="", done=None):
     elif not negative:
         program = directive + harness + source + '\n;(typeof print === "function" ? print : console.log)("ok");\n'
     if not negative:
+        if node and fresh:
+            # Some descriptor tests install inherited fields on Object.prototype
+            # or make Array.prototype[0] non-writable. Sharing those objects
+            # with Node can break stdout or async_hooks after the assertions.
+            context = "{__proto__: null, print: console.log}"
+            return f'require("node:vm").runInNewContext({json.dumps(program)}, {context});\n'
         return f'require("node:vm").runInThisContext({json.dumps(program)});\n' if node else program
     return harness + f"""
 (function () {{
@@ -524,7 +538,7 @@ def modes(source):
     return [False, True]
 
 
-def script_mode(engine, directory):
+def script_mode(engine, directory, *, fresh=False):
     # Don't infer a shell's capabilities from the executable's filename.
     probe = Path(directory) / "script-mode.js"
     probe.write_text("""
@@ -539,7 +553,7 @@ else if (this === globalThis) write("script");
     # Both indirect eval and a module wrapper can silently give a test
     # different deletion semantics. Check our runner before scoring it.
     check = "var scriptGlobal = 1; if (this !== globalThis || this.scriptGlobal !== 1 || delete scriptGlobal) throw 0;"
-    probe.write_text(test_source(check, False, node=node), encoding="utf-8")
+    probe.write_text(test_source(check, False, node=node, fresh=fresh), encoding="utf-8")
     if shell(engine, probe) != "ok":
         raise ValueError(f"global variable check failed for {engine}")
     return node
@@ -615,12 +629,14 @@ def run_group(engine, folder, scripts, tests):
     unsupported = {}
     count = 0
     with TemporaryDirectory(dir=TARGET) as directory:
-        node = script_mode(engine, directory)
-        features = view_capabilities(engine, directory) if folder in VIEWS else {}
+        fresh = folder in PUBLIC_DEFINE
+        node = script_mode(engine, directory, fresh=fresh)
+        uses_buffers = folder in VIEWS or folder == "test/built-ins/Object/defineProperty"
+        features = view_capabilities(engine, directory) if uses_buffers else {}
         for name, source in tests.items():
             extra = includes(source, scripts, folder)
             prelude = ""
-            needs = view_requirements(folder, source) if folder in VIEWS else ()
+            needs = view_requirements(folder, source) if uses_buffers else ()
             missing = ", ".join(key for key in needs if not features[key])
             if missing:
                 unsupported[name] = len(modes(source)), f"buffer or view capability {missing}"
@@ -640,7 +656,8 @@ def run_group(engine, folder, scripts, tests):
             expected = "Test262:AsyncTestComplete" if asynchronous(source) else "ok"
             for strict in modes(source):
                 path = Path(directory) / name
-                program = test_source(source, strict, node=node, harness=harness + extra, done=scripts.get(DONE))
+                program = test_source(source, strict, node=node, harness=harness + extra,
+                                      done=scripts.get(DONE), fresh=fresh)
                 path.write_text(prelude + program, encoding="utf-8")
                 r = subprocess.run([engine, str(path)], capture_output=True, text=True, timeout=20)
                 if r.returncode < 0:

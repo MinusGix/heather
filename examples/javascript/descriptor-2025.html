@@ -271,3 +271,89 @@
           1. Return ValidateAndApplyPropertyDescriptor(_O_, _P_, _extensible_, _Desc_, _current_).
         </emu-alg>
       </emu-clause>
+
+      <emu-clause id="sec-topropertydescriptor" type="abstract operation">
+        <h1>
+          ToPropertyDescriptor (
+            _Obj_: an ECMAScript language value,
+          ): either a normal completion containing a Property Descriptor or a throw completion
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. If _Obj_ is not an Object, throw a *TypeError* exception.
+          1. Let _desc_ be a new Property Descriptor that initially has no fields.
+          1. Let _hasEnumerable_ be ? HasProperty(_Obj_, *"enumerable"*).
+          1. If _hasEnumerable_ is *true*, then
+            1. Let _enumerable_ be ToBoolean(? Get(_Obj_, *"enumerable"*)).
+            1. Set _desc_.[[Enumerable]] to _enumerable_.
+          1. Let _hasConfigurable_ be ? HasProperty(_Obj_, *"configurable"*).
+          1. If _hasConfigurable_ is *true*, then
+            1. Let _configurable_ be ToBoolean(? Get(_Obj_, *"configurable"*)).
+            1. Set _desc_.[[Configurable]] to _configurable_.
+          1. Let _hasValue_ be ? HasProperty(_Obj_, *"value"*).
+          1. If _hasValue_ is *true*, then
+            1. Let _value_ be ? Get(_Obj_, *"value"*).
+            1. Set _desc_.[[Value]] to _value_.
+          1. Let _hasWritable_ be ? HasProperty(_Obj_, *"writable"*).
+          1. If _hasWritable_ is *true*, then
+            1. Let _writable_ be ToBoolean(? Get(_Obj_, *"writable"*)).
+            1. Set _desc_.[[Writable]] to _writable_.
+          1. Let _hasGet_ be ? HasProperty(_Obj_, *"get"*).
+          1. If _hasGet_ is *true*, then
+            1. Let _getter_ be ? Get(_Obj_, *"get"*).
+            1. If IsCallable(_getter_) is *false* and _getter_ is not *undefined*, throw a *TypeError* exception.
+            1. Set _desc_.[[Get]] to _getter_.
+          1. Let _hasSet_ be ? HasProperty(_Obj_, *"set"*).
+          1. If _hasSet_ is *true*, then
+            1. Let _setter_ be ? Get(_Obj_, *"set"*).
+            1. If IsCallable(_setter_) is *false* and _setter_ is not *undefined*, throw a *TypeError* exception.
+            1. Set _desc_.[[Set]] to _setter_.
+          1. If _desc_ has a [[Get]] field or _desc_ has a [[Set]] field, then
+            1. If _desc_ has a [[Value]] field or _desc_ has a [[Writable]] field, throw a *TypeError* exception.
+          1. Return _desc_.
+        </emu-alg>
+      </emu-clause>
+
+    <emu-clause id="sec-definepropertyorthrow" type="abstract operation">
+      <h1>
+        DefinePropertyOrThrow (
+          _O_: an Object,
+          _P_: a property key,
+          _desc_: a Property Descriptor,
+        ): either a normal completion containing ~unused~ or a throw completion
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It is used to call the [[DefineOwnProperty]] internal method of an object in a manner that will throw a *TypeError* exception if the requested property update cannot be performed.</dd>
+      </dl>
+      <emu-alg>
+        1. Let _success_ be ? <emu-meta effects="user-code">_O_.[[DefineOwnProperty]]</emu-meta>(_P_, _desc_).
+        1. If _success_ is *false*, throw a *TypeError* exception.
+        1. Return ~unused~.
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-reflect.defineproperty">
+      <h1>Reflect.defineProperty ( _target_, _propertyKey_, _attributes_ )</h1>
+      <p>This function performs the following steps when called:</p>
+      <emu-alg>
+        1. If _target_ is not an Object, throw a *TypeError* exception.
+        1. Let _key_ be ? ToPropertyKey(_propertyKey_).
+        1. Let _desc_ be ? ToPropertyDescriptor(_attributes_).
+        1. Return ? <emu-meta effects="user-code">_target_.[[DefineOwnProperty]]</emu-meta>(_key_, _desc_).
+      </emu-alg>
+    </emu-clause>
+
+      <emu-clause id="sec-object.defineproperty">
+        <h1>Object.defineProperty ( _O_, _P_, _Attributes_ )</h1>
+        <p>This function adds an own property and/or updates the attributes of an existing own property of an object.</p>
+        <p>It performs the following steps when called:</p>
+        <emu-alg>
+          1. If _O_ is not an Object, throw a *TypeError* exception.
+          1. Let _key_ be ? ToPropertyKey(_P_).
+          1. Let _desc_ be ? ToPropertyDescriptor(_Attributes_).
+          1. Perform ? DefinePropertyOrThrow(_O_, _key_, _desc_).
+          1. Return _O_.
+        </emu-alg>
+      </emu-clause>

@@ -1,0 +1,51 @@
+// Reduction rules for public callers. The descriptor and the definition
+// each start in the state left by the preceding conversion.
+import self::define_public_laws;
+import self::key_laws;
+
+namespace Calls {
+    theorem define_primitives<S>(
+        vm: Calls<S>, host: Host, symbol: ℕ, digits: DecimalFormat, target: Primitive, input, attributes: Value,
+        method: DefineMethod<S, Bool>,
+    ):
+        vm.reflect_define_property(host, symbol, digits, target.value(), input, attributes, method) = vm.ops.error(TypeError)
+            ∧ vm.object_define_property(host, symbol, digits, target.value(), input, attributes, method) = vm.ops.error(TypeError)
+            ∧ vm.to_property_descriptor(host, target.value()) = vm.ops.error(TypeError)
+    {
+        match target {
+            Plain(v) => match v {
+                _ => ⟨Refl(), Refl(), Refl()⟩,
+            },
+            SymbolId(_) => ⟨Refl(), Refl(), Refl()⟩,
+        }
+    }
+
+    theorem define_key_abrupt<S, A>(
+        vm: Calls<S>, host: Host, symbol: ℕ, digits: DecimalFormat, id: ℕ, input, attributes: Value,
+        method: DefineMethod<S, A>, s, t: S, ex: Value,
+        thrown: vm.to_property_key(symbol, digits, input).run(s) = (Err(ex), t),
+    ): vm.reflect_define_property(host, symbol, digits, Object(id), input, attributes, method).run(s) = (Err(ex), t) {
+        by rw(reflect_define_property, Eval::bind, thrown)
+    }
+
+    theorem define_converted<S, A>(
+        vm: Calls<S>, host: Host, symbol: ℕ, digits: DecimalFormat, id: ℕ, input, attributes: Value,
+        method: DefineMethod<S, A>, s, t: S, key: PropertyKey,
+        converted: vm.to_property_key(symbol, digits, input).run(s) = (Ok(key), t),
+    ):
+        vm.reflect_define_property(host, symbol, digits, Object(id), input, attributes, method).run(s) =
+        vm.to_property_descriptor(host, attributes).bind(method(id, key)).run(t)
+    {
+        by rw(reflect_define_property, Eval::bind, converted)
+    }
+
+    theorem define_at_key<S, A>(
+        vm: Calls<S>, host: Host, symbol: ℕ, digits: DecimalFormat, id: ℕ, key: PropertyKey, attributes: Value,
+        method: DefineMethod<S, A>,
+    ):
+        vm.reflect_define_property(host, symbol, digits, Object(id), key.value(), attributes, method) =
+        vm.to_property_descriptor(host, attributes).bind(method(id, key))
+    {
+        by rw(reflect_define_property, key_identity)
+    }
+}

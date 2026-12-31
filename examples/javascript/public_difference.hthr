@@ -1,0 +1,27 @@
+// The log is stored in reverse order. Disagreeing on the first test
+// already separates two observations, regardless of later reads.
+import self::public_trace;
+
+namespace PublicProbe {
+    fn earliest(log: List<Event>) → Option<PropertyKey> {
+        match log {
+            [] => None,
+            [Tested(k)] => Some(k),
+            [_, ..rest] => earliest(rest),
+        }
+    }
+
+    fn first_check(row: Row) → Option<PropertyKey> { earliest(row.snd.snd.snd) }
+
+    theorem distinct_order: DescriptorKey::key(EnumerableKey) ≠ DescriptorKey::key(ConfigurableKey) {
+        by decide
+    }
+
+    theorem first_difference(
+        { a, b: Row },
+        one: first_check(a) = Some(DescriptorKey::key(EnumerableKey)),
+        two: first_check(b) = Some(DescriptorKey::key(ConfigurableKey)),
+    ): a ≠ b {
+        λ eq => distinct_order(Option::some_inj(one.symm.trans(cong_fn(first_check, eq)).trans(two)))
+    }
+}

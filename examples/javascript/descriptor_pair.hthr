@@ -1,0 +1,103 @@
+// Two ordinary throwing getters distinguish the mandated order from an
+// implementation that checks configurable first. The enumerable getter
+// can also live on the prototype of the descriptor object.
+import self::descriptor_getter;
+import self::define_cells;
+
+namespace DescriptorPair {
+    struct Visit {
+        id: ℕ,
+        receiver: Value,
+        arguments: List<Value>,
+    }
+
+    fn Heap → Sort { ObjectHeap<List<Visit>> }
+
+    fn callable(i: ℕ) → Bool { i == 5 || i == 6 }
+
+    struct Base {
+        digits: DecimalFormat,
+        allocate: Allocation → Heap → (ℕ × Heap),
+        invoke: ∀ i: ℕ, ∥callable(i)∥ → Value → List<Value> → Eval<Heap, Value>,
+    }
+
+    fn enumerable → PropertyKey { DescriptorKey::key(EnumerableKey) }
+
+    fn configurable → PropertyKey { DescriptorKey::key(ConfigurableKey) }
+
+    fn accessor(i: ℕ) → OwnProperty { AccessorProperty(Some(i), None, true, true) }
+
+    fn owner(inherited: Bool) → ℕ { if inherited { 3 } else { 2 } }
+
+    fn blank(inherited: Bool) → Heap {
+        let path := if inherited { Prototypes::single(2, 3) } else { Prototypes::empty };
+        ObjectHeap::mk(λ _ _ => None, λ _ => true, path, [])
+    }
+
+    fn before(inherited: Bool) → Heap {
+        blank(inherited).install(2, configurable, accessor(6))
+    }
+
+    fn start(inherited: Bool) → Heap {
+        before(inherited).install(owner(inherited), enumerable, accessor(5))
+    }
+
+    fn record(h: Heap, id: ℕ, receiver: Value, args: List<Value>) → Heap {
+        h with { extra = [Visit::mk(id, receiver, args), ..h.extra] }
+    }
+
+    fn raises(a, b: Value, id: ℕ, receiver: Value, args: List<Value>) → Eval<Heap, Value> {
+        Eval::mk(λ h => (Err(if id == 5 { a } else { b }), record(h, id, receiver, args)))
+    }
+
+    fn vm(base: Base, a, b: Value) → Calls<Heap> {
+        Calls::mk(ObjectHeap::properties(raises(a, b), base.allocate), callable, base.invoke)
+    }
+
+    theorem earlier(inherited: Bool): start(inherited).find(2, enumerable) = Some(accessor(5)) {
+        have found := before(inherited).installed(owner(inherited), enumerable, accessor(5));
+        match inherited {
+            false => by rw(ObjectHeap::find, ObjectHeap::first, found),
+            true => {
+                have parent := start(true).inherited(2, 3, [], enumerable, Refl(), Refl());
+                by rw(parent, ObjectHeap::find, ObjectHeap::first, found)
+            },
+        }
+    }
+
+    theorem later(inherited: Bool): start(inherited).find(2, configurable) = Some(accessor(6)) {
+        have apart: (2 == owner(inherited) && configurable == enumerable) = false := match inherited {
+            _ => by decide,
+        };
+        have same := before(inherited).frame(owner(inherited), enumerable, accessor(5), 2, configurable, apart);
+        have previous := blank(inherited).installed(2, configurable, accessor(6));
+        have here: start(inherited).own(2, configurable) = Some(accessor(6)) := same.trans(previous);
+        by rw(ObjectHeap::find, ObjectHeap::first, here)
+    }
+
+    theorem different_getters(base: Base, a, b: Value, inherited: Bool):
+        vm(base, a, b).ops.read_attribute(2, EnumerableKey, true).run(start(inherited)) =
+        (Err(a), record(start(inherited), 5, Object(2), []))
+            ∧ vm(base, a, b).ops.read_attribute(2, ConfigurableKey, true).run(start(inherited)) =
+        (Err(b), record(start(inherited), 6, Object(2), []))
+    {
+        let h := start(inherited);
+        ⟨h.field_getter_throws(raises(a, b), base.allocate, 2, EnumerableKey, 5, None, true, true, a,
+            record(h, 5, Object(2), []), earlier(inherited), Refl()),
+            h.field_getter_throws(raises(a, b), base.allocate, 2, ConfigurableKey, 6, None, true, true, b,
+                record(h, 6, Object(2), []), later(inherited), Refl())⟩
+    }
+
+    theorem first_exception(base: Base, a, b: Value, inherited: Bool, key: PropertyKey):
+        vm(base, a, b).reflect_define_property(Standard, 0, base.digits, Object(1), key.value(), Object(2),
+            ObjectHeap::define_own).run(start(inherited)) = (Err(a), record(start(inherited), 5, Object(2), []))
+            ∧ vm(base, a, b).object_define_property(Standard, 0, base.digits, Object(1), key.value(), Object(2),
+                ObjectHeap::define_own).run(start(inherited)) = (Err(a), record(start(inherited), 5, Object(2), []))
+    {
+        let m := vm(base, a, b);
+        let h := start(inherited);
+        let t := record(h, 5, Object(2), []);
+        have gone := m.enumerable_first(Standard, 2, h, t, a, different_getters(base, a, b, inherited).left);
+        m.attributes_abort(Standard, 0, base.digits, 1, key, Object(2), ObjectHeap::define_own, h, t, a, gone)
+    }
+}

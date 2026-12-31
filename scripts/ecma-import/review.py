@@ -29,6 +29,9 @@ import descriptor_model
 import descriptor_editions
 import define_emit
 import define_model
+import write_model
+import write_emit
+from source import WRITE_ENTRY
 import typed_key
 import typed_key_emit
 import reflect_model
@@ -256,6 +259,7 @@ import typed_methods;
 import typed_own;
 import descriptor_kind;
 import define_property;
+import public_define;
 import reflect;
 import bigint_text;
 import bigint_arithmetic;
@@ -434,6 +438,9 @@ import references;"""]
             continue
         if rule.clause in REFLECT_METHODS:
             parts.append(reflect_emit.compare(rule, reflect_model.read(rule)))
+            continue
+        if rule.clause in WRITE_ENTRY:
+            parts.append(write_emit.compare(rule, write_model.read(rule).plan))
             continue
         if rule.clause in DEFINE_RULES:
             parts.append(define_emit.compare(rule, define_model.read(rule, earlier=digest == ES2025).plan))

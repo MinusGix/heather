@@ -1,0 +1,64 @@
+// The result, actual getter calls, target property and second getter
+// on the attributes object are all observable outside defineProperty.
+import self::descriptor_install;
+
+namespace DescriptorPair {
+    fn tag(earlier: Bool) → Value {
+        if earlier { Str(JSString::ascii("e")) } else { Str(JSString::ascii("c")) }
+    }
+
+    fn key → PropertyKey { StringKey(JSString::ascii("x")) }
+
+    fn Observation → Sort { Result<Value, Value> × List<Visit> × Option<OwnProperty> × Option<OwnProperty> }
+
+    fn observe(out: Result<Value, Value> × Heap) → Observation {
+        let h := out.snd;
+        (out.fst, h.extra, h.own(1, key), h.own(2, configurable))
+    }
+
+    fn run(base: Base, reflect, inherited, install: Bool) → Observation {
+        let m := if install { changing(base, tag(false)) } else { vm(base, tag(true), tag(false)) };
+        let h := if install { single(inherited) } else { start(inherited) };
+        if reflect {
+            observe(m.reflect_define_property(Standard, 0, base.digits, Object(1), key.value(), Object(2),
+                ObjectHeap::define_own).map(λ b => Boolean(b)).run(h))
+        } else {
+            observe(m.object_define_property(Standard, 0, base.digits, Object(1), key.value(), Object(2),
+                ObjectHeap::define_own).run(h))
+        }
+    }
+
+    fn expected(install: Bool) → Observation {
+        let first := Visit::mk(5, Object(2), []);
+        let next := Visit::mk(6, Object(2), []);
+        let calls := if install { [next, first] } else { [first] };
+        (Err(tag(! install)), calls, None, Some(accessor(6)))
+    }
+
+    theorem order(base: Base, reflect, inherited: Bool): run(base, reflect, inherited, false) = expected(false) {
+        let t := record(start(inherited), 5, Object(2), []);
+        have first := first_exception(base, tag(true), tag(false), inherited, key);
+        have outcome: observe((Err(tag(true)), t)) = expected(false) := match inherited {
+            _ => Refl(),
+        };
+        match reflect {
+            false => cong_fn(observe, first.right).trans(outcome),
+            true => { rw(run, Eval::map, Eval::bind, first.left); outcome },
+        }
+    }
+
+    theorem changed(base: Base, reflect, inherited: Bool): run(base, reflect, inherited, true) = expected(true) {
+        have second := newly_installed(base, tag(false), inherited, key);
+        have outcome: observe((Err(tag(false)), stopped(inherited))) = expected(true) := match inherited {
+            _ => Refl(),
+        };
+        match reflect {
+            false => cong_fn(observe, second.right).trans(outcome),
+            true => { rw(run, Eval::map, Eval::bind, second.left); outcome },
+        }
+    }
+
+    theorem distinct({ x, y: Observation }, diff: x.fst ≠ y.fst): x ≠ y {
+        λ eq => diff(cong_fn(λ (r: Observation) => r.fst, eq))
+    }
+}

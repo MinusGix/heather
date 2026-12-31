@@ -123,6 +123,138 @@ algorithm for any current property, including an accessor. It equates
 the actual commands. [`ObjectHeap::assignment`](../../examples/javascript/define_cells.hthr)
 then equates the result and state on the ordinary heap.
 
+## Which getter wins?
+
+An object passed as the third argument to `Object.defineProperty` or
+`Reflect.defineProperty` is itself a little program. Here two ordinary
+getters throw different values.
+
+```js
+const attrs = {
+    get enumerable() { throw "e" },
+    get configurable() { throw "c" }
+}
+Reflect.defineProperty({}, "x", attrs)
+```
+
+The [specified order](https://tc39.es/ecma262/2026/#sec-topropertydescriptor)
+is `enumerable`, `configurable`, `value`, `writable`, `get`, `set`.
+For each name, `HasProperty` can find an inherited field. Only a positive
+answer leads to `Get`, with the original attributes object as the receiver.
+The first getter throws `"e"`. Moving it to the prototype leaves both
+the exception and the receiver unchanged. [`first_exception`](../../examples/javascript/descriptor_pair.hthr)
+proves this for arbitrary thrown values and property keys, with the exact
+resulting heap, including the call log. The second getter never runs.
+
+Now let the first getter **install** the second.
+
+```js
+const target = {}
+const desc = {
+    get enumerable() {
+        return Reflect.defineProperty(this, "configurable", {
+            configurable: true,
+            enumerable: true,
+            get() { throw "c" }
+        })
+    }
+}
+try {
+    Reflect.defineProperty(target, "x", desc)
+} catch (reason) {
+    // reason === "c"
+}
+Object.hasOwn(desc, "configurable") // true
+Object.hasOwn(target, "x")         // false
+```
+
+[`newly_installed`](../../examples/javascript/descriptor_install.hthr)
+proves the two public calls stop in the heap left by the new getter.
+The [observation](../../examples/javascript/descriptor_observation.hthr)
+checks the thrown value, both receivers, empty argument lists, absence of
+`x` and the surviving accessor on `desc`. The getter body uses the ordinary
+definition method with the inner literal already represented as a record.
+The outer descriptor comes from actual lookups. A snapshot of its keys
+at the start would miss the exception.
+
+### Where the checks happen
+
+1. [Convert the key](../../examples/javascript/define_arguments.hthr)
+   after checking the target. If this throws, no descriptor fields have
+   been read. Otherwise read them in the state left by conversion.
+2. [Read the attributes](../../examples/javascript/public_define.hthr).
+   `get` and `set` must be callable or `undefined` when present.
+   [`reject_before_setter`](../../examples/javascript/descriptor_errors.hthr)
+   shows that a bad `get` stops the scan before `set`. But
+   `{ value: undefined, get: undefined }` passes the callability check.
+   A throwing `set` read still wins over the eventual mixed-record error.
+3. Test whether the six results form a descriptor. The
+   [record laws](../../examples/javascript/descriptor_inputs.hthr)
+   show that exactly the mixed inputs fail and all supplied fields
+   survive success. Representing an already valid descriptor as six
+   options and checking it recovers the same record, including omissions.
+4. Call the target method. [`object_via_reflect`](../../examples/javascript/define_public_laws.hthr)
+   relates the two public APIs for any method. A true answer returns
+   the original target from `Object.defineProperty`. A false answer
+   allocates a TypeError on the heap **after** the call. An abrupt
+   completion passes through unchanged, including the state.
+
+Even a [TypedArray](javascript-views.md#can-a-successful-definition-leave-no-element)
+index known to be invalid cannot bypass step 2.
+[`TypedTarget::minus_reads`](../../examples/javascript/typed_public.hthr)
+reduces a Reflect definition at the string `"-0"` to converting
+the descriptor, then returning false on normal completion.
+`repeated_definition` accounts for both descriptor reads if value
+conversion on the first call makes an element disappear. The second
+read can return a different record. The theorem needs the index to
+remain invalid through this second read.
+
+### Comparing the order
+
+```sh
+scripts/ecma-import/compare-publicdefine.py --engine node --replay
+scripts/ecma-import/compare-publicdefine.py --engine qjs --pair-only --replay
+```
+
+[Eight ordinary cases](../../scripts/ecma-import/descriptorpair-cases.js)
+vary the entry point, own or inherited first getter, and whether it
+throws or installs the other getter. [Another 224](../../scripts/ecma-import/publicdefine-cases.js)
+use a proxy for the attributes object. Each test supplies a **sequence**
+of answers. The proxy logs the actual keys and receivers requested by
+the engine. Per entry point there are 64 presence masks, 28 non-mixed
+masks on a non-extensible target, twelve throw points, six invalid
+accessor cases and two additional payloads. The target starts empty.
+The model supplies the proxy's responses through `HasProperty` and `Get`.
+The ordinary examples need no proxy semantics.
+
+The [generator](../../scripts/ecma-import/public_define_probes.py)
+proposes intermediate heaps and results. [`Eval::step`](../../examples/javascript/eval_step.hthr)
+and [`checked_trace`](../../examples/javascript/descriptor_trace.hthr)
+check each step against the translated operation. On a throw the
+certificate must close at exactly that state. A disagreement also
+requires a proof that the observed result differs from the checked one.
+A nonzero exit status reports disagreements or a failed check.
+
+QuickJS 2025-04-26 read `configurable` before `enumerable`.
+It threw `"c"` in the first example. In the second it returned
+success and created a non-writable, enumerable, non-configurable data
+property with value `undefined`. All eight ordinary cases differed.
+Across the 224 proxy cases the access log always differed. In 48 cases
+the result or exception also differed. In 62 the installed property
+differed. Both changed in 26, so 84 differences were visible without
+inspecting the log. Chromium 156, Firefox 153.5.1, SpiderMonkey 128
+and both Node builds agreed on all 232 observations each.
+
+The `public-define` group in [the Test262 runner](../../scripts/ecma-import/shell_tests.py)
+covers [1,131 Object files](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7/test/built-ins/Object/defineProperty)
+and [12 Reflect files](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7/test/built-ins/Reflect/defineProperty).
+The runner checks the hashes of the scripts and their helpers. On Node
+it runs each test in a fresh realm because these tests can modify the
+prototypes used by the host's own I/O. QuickJS passed 2,268 runs and
+lacked resizable buffers for six. SpiderMonkey and both Node builds
+passed all 2,274 runs each. These counts describe those directories
+at the pinned revision. A pass there does not settle getter order.
+
 ## Reviewing another edition
 
 Run the following from the repository root.

@@ -1,0 +1,49 @@
+// A descriptor object may have attributes no valid Property Descriptor
+// can combine. Keep those reads, including explicit undefined, until the
+// final consistency check. Each callable method is represented by its id.
+import self::partial_descriptor;
+import self::conversions;
+
+struct DescriptorInput {
+    value: Option<Value>,
+    writable: Option<Bool>,
+    getter: Option<Option<ℕ>>,
+    setter: Option<Option<ℕ>>,
+    enumerable: Option<Bool>,
+    configurable: Option<Bool>,
+}
+
+fn PropertyDescriptor::input(d: PropertyDescriptor) → DescriptorInput {
+    DescriptorInput::mk(d.value(), d.writable(), d.getter(), d.setter(), d.enumerable, d.configurable)
+}
+
+// Reuse the same keys for reading and, separately, materializing a record.
+inductive DescriptorKey {
+    EnumerableKey,
+    ConfigurableKey,
+    ValueKey,
+    WritableKey,
+    GetterKey,
+    SetterKey,
+}
+
+fn DescriptorKey::key(k: DescriptorKey) → PropertyKey {
+    match k {
+        EnumerableKey => StringKey(JSString::ascii("enumerable")),
+        ConfigurableKey => StringKey(JSString::ascii("configurable")),
+        ValueKey => StringKey(JSString::ascii("value")),
+        WritableKey => StringKey(JSString::ascii("writable")),
+        GetterKey => StringKey(JSString::ascii("get")),
+        SetterKey => StringKey(JSString::ascii("set")),
+    }
+}
+
+// Each read receives the state left by its predecessor. Naming these
+// actions lets ordering proofs quantify over arbitrary callbacks.
+fn FieldRead<S> → Sort { DescriptorKey → Bool → Eval<S, Option<Value>> }
+
+fn MethodRead<S> → Sort { DescriptorKey → Bool → Allocation → Eval<S, Option<Option<ℕ>>> }
+
+// The ordinary method returns a Bool. A specialized method can retain
+// the extra information needed to interpret a buffer observation.
+fn DefineMethod<S, A> → Sort { ℕ → PropertyKey → PropertyDescriptor → Eval<S, A> }
