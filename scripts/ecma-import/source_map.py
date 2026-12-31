@@ -8,6 +8,8 @@ import parameter_grammar
 import parameter_model
 import bound_grammar
 import bound_model
+import constant_grammar
+import constant_model
 import identifier_grammar
 import identifier_model
 import digit_schema
@@ -82,6 +84,7 @@ def insertion_rules(info):
 
 SDOS = (("parameters", "parameter_grammar", parameter_grammar, parameter_model),
         ("bindings", "bound_grammar", bound_grammar, bound_model),
+        ("constants", "constant_grammar", constant_grammar, constant_model),
         ("identifiers", "identifier_grammar", identifier_grammar, identifier_model))
 
 

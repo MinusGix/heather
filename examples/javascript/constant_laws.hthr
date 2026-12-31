@@ -1,0 +1,116 @@
+// The keyword and the names are projections of one syntax tree.
+// This describes the syntactic classification, before early errors.
+import self::constant_declarations;
+import self::bound_default;
+
+namespace Constant {
+    theorem keyword_iff(k: Names::LetOrConst): keyword(k) ↔ k = Const {
+        match k {
+            Let => { rw(keyword, keyword_0_0); by ground },
+            Const => ⟨λ _ => Refl(), λ _ => Refl()⟩,
+        }
+    }
+
+    theorem hoisted(h: Names::HoistableDeclaration): hoistable(h) = false {
+        match h {
+            HoistFunction(NamedFunction(_, _)) => Refl(),
+            HoistFunction(UnnamedFunction(_)) => Refl(),
+            HoistGenerator(NamedGenerator(_, _)) => Refl(),
+            HoistGenerator(UnnamedGenerator(_)) => Refl(),
+            HoistAsync(NamedAsync(_, _)) => Refl(),
+            HoistAsync(UnnamedAsync(_)) => Refl(),
+            HoistAsyncGen(NamedAsyncGen(_, _)) => Refl(),
+            HoistAsyncGen(UnnamedAsyncGen(_)) => Refl(),
+        }
+    }
+
+    theorem class_value(c: Names::ClassDeclaration): class_decl(c) = false {
+        match c {
+            _ => Refl(),
+        }
+    }
+
+    theorem exact(d: Names::Declaration):
+        declaration(d) ↔ ∃ xs: Names::BindingList, d = DeclareLexical(LexDecl(Const, xs))
+    {
+        ⟨
+            λ h => match d generalizing (h) {
+                DeclareHoistable(f) => { rw(declaration, hoisted) in h; by ground },
+                DeclareClass(c) => { rw(declaration, class_value) in h; by ground },
+                DeclareLexical(LexDecl(k, xs)) => {
+                    have eq := keyword_iff(k).mp(h);
+                    rw(eq);
+                    ⟨xs, Refl()⟩
+                },
+            },
+            λ r => {
+                let ⟨xs, e⟩ := r;
+                rw(e);
+                Refl()
+            },
+        ⟩
+    }
+
+    // Some(false) is an answer. Absence is a different result.
+    theorem absent(e: Names::ExportDeclaration):
+        export_decl(e) = None ↔ e = ExportWith ∨ ∃ v: Names::VariableStatement, e = ExportVar(v)
+    {
+        ⟨
+            λ h => match e generalizing (h) {
+                ExportWith => Inl(Refl()),
+                ExportVar(v) => Inr(⟨v, Refl()⟩),
+                ExportFrom => Option::none_ne_some(h.symm),
+                ExportNamed => Option::none_ne_some(h.symm),
+                ExportDecl(_) => Option::none_ne_some(h.symm),
+                DefaultHoistable(_) => Option::none_ne_some(h.symm),
+                DefaultClass(_) => Option::none_ne_some(h.symm),
+                DefaultExpression => Option::none_ne_some(h.symm),
+            },
+            λ r => match r {
+                Inl(eq) => { rw(eq); Refl() },
+                Inr(has) => {
+                    let ⟨v, eq⟩ := has;
+                    rw(eq);
+                    Refl()
+                },
+            },
+        ⟩
+    }
+
+    fn exported(k: Names::LetOrConst, xs: Names::BindingList) → Names::ExportDeclaration {
+        ExportDecl(DeclareLexical(LexDecl(k, xs)))
+    }
+
+    theorem exported_names(k: Names::LetOrConst, xs: Names::BindingList):
+        Names::export_decl(exported(k, xs)) = Names::bindings(xs)
+    {
+        Refl()
+    }
+
+    theorem export_exact(e: Names::ExportDeclaration):
+        export_decl(e) = Some(true)
+            ↔ ∃ xs: Names::BindingList, e = exported(Const, xs) ∧ Names::export_decl(e) = Names::bindings(xs)
+    {
+        ⟨
+            λ h => match e generalizing (h) {
+                ExportWith => Option::none_ne_some(h),
+                ExportVar(_) => Option::none_ne_some(h),
+                ExportFrom => { rw(export_decl, export_decl_0_0) in h; by ground },
+                ExportNamed => { rw(export_decl, export_decl_0_0) in h; by ground },
+                ExportDecl(d) => {
+                    let ⟨xs, eq⟩ := exact(d).mp(Option::some_inj(h));
+                    rw(eq);
+                    ⟨xs, Refl(), exported_names(Const, xs)⟩
+                },
+                DefaultHoistable(f) => { rw(export_decl, hoisted) in h; by ground },
+                DefaultClass(c) => { rw(export_decl, class_value) in h; by ground },
+                DefaultExpression => { rw(export_decl, export_decl_0_0) in h; by ground },
+            },
+            λ r => {
+                let ⟨xs, eq, names⟩ := r;
+                rw(eq);
+                Refl()
+            },
+        ⟩
+    }
+}

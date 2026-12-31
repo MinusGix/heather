@@ -1,0 +1,83 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::constant_rules;
+
+namespace Constant {
+    fn keyword(tree: Names::LetOrConst) → Bool {
+        match tree {
+            Let => keyword_0_0,
+            Const => keyword_1_0,
+        }
+    }
+
+    fn function_decl(tree: Names::FunctionDeclaration) → Bool {
+        match tree {
+            NamedFunction(_, _) => function_decl_0_0,
+            UnnamedFunction(_) => function_decl_0_0,
+        }
+    }
+
+    fn generator(tree: Names::GeneratorDeclaration) → Bool {
+        match tree {
+            NamedGenerator(_, _) => function_decl_0_0,
+            UnnamedGenerator(_) => function_decl_0_0,
+        }
+    }
+
+    fn async_generator(tree: Names::AsyncGeneratorDeclaration) → Bool {
+        match tree {
+            NamedAsyncGen(_, _) => function_decl_0_0,
+            UnnamedAsyncGen(_) => function_decl_0_0,
+        }
+    }
+
+    fn async_decl(tree: Names::AsyncFunctionDeclaration) → Bool {
+        match tree {
+            NamedAsync(_, _) => function_decl_0_0,
+            UnnamedAsync(_) => function_decl_0_0,
+        }
+    }
+
+    fn class_decl(tree: Names::ClassDeclaration) → Bool {
+        match tree {
+            NamedClass(_) => class_decl_0_0,
+            UnnamedClass => class_decl_0_0,
+        }
+    }
+
+    fn hoistable(tree: Names::HoistableDeclaration) → Bool {
+        match tree {
+            HoistFunction(x) => function_decl(x),
+            HoistGenerator(x) => generator(x),
+            HoistAsync(x) => async_decl(x),
+            HoistAsyncGen(x) => async_generator(x),
+        }
+    }
+
+    fn lex_decl(tree: Names::LexicalDeclaration) → Bool {
+        match tree {
+            LexDecl(x, _) => lex_decl_0_0(keyword(x)),
+        }
+    }
+
+    fn declaration(tree: Names::Declaration) → Bool {
+        match tree {
+            DeclareHoistable(x) => hoistable(x),
+            DeclareClass(x) => class_decl(x),
+            DeclareLexical(x) => lex_decl(x),
+        }
+    }
+
+    fn export_decl(tree: Names::ExportDeclaration) → Option<Bool> {
+        match tree {
+            ExportFrom => Some(export_decl_0_0),
+            ExportWith => None,
+            ExportNamed => Some(export_decl_0_0),
+            ExportVar(_) => None,
+            ExportDecl(x) => Some(declaration(x)),
+            DefaultHoistable(x) => Some(hoistable(x)),
+            DefaultClass(x) => Some(class_decl(x)),
+            DefaultExpression => Some(export_decl_0_0),
+        }
+    }
+}

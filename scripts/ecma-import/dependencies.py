@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 
 import parameter_grammar
 import bound_grammar
+import constant_grammar
 import identifier_grammar
 import strict_schema
 from references import COMPUTED, NAMED
@@ -340,6 +341,8 @@ def audit(algorithm, calls, arities):
         syntax.add(strict_schema.BODY)
     elif algorithm.clause in identifier_grammar.METHOD:
         syntax.update((*identifier_grammar.OPS, "SV"))
+    elif algorithm.clause == constant_grammar.CLAUSE:
+        syntax.add(constant_grammar.OP)
     elif algorithm.clause == bound_grammar.CLAUSE:
         syntax.update({bound_grammar.OP, "StringValue"})
     elif algorithm.clause in parameter_grammar.METHOD:

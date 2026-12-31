@@ -100,7 +100,12 @@ SHAPES = {
 }
 
 
+KEYWORDS = {"LetOrConst": ("`let`", "`const`")}
+
+
 def definition(node):
+    if node in KEYWORDS:
+        return node + " :"
     if node in params.SHAPES:
         return params.definition(node)
     if node in IMPORTS:
@@ -113,7 +118,9 @@ def definition(node):
 
 
 def source(text):
-    return syntax_grammar.source(text, SHAPES, definition)
+    blocks, lines = syntax_grammar.source(text, {**SHAPES, **KEYWORDS}, definition)
+    # Record the keyword lines under IsConstantDeclaration, not BoundNames.
+    return blocks, {n: lines[n] for n in SHAPES}
 
 
 def validate(grammar):
@@ -121,7 +128,7 @@ def validate(grammar):
     notation = LOOKAHEAD.replace("∉ { ", "<! {").replace(" }]", "}]")
     adjusted = tuple(rhs.replace(LOOKAHEAD, notation) for rhs in SHAPES["ExportDeclaration"])
     syntax_grammar.definitions(enumerate(grammar.splitlines(), 1),
-                               {**SHAPES, "ExportDeclaration": adjusted}, definition)
+                               {**SHAPES, **KEYWORDS, "ExportDeclaration": adjusted}, definition)
 
 
 @dataclass(frozen=True)

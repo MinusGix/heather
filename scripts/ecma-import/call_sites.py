@@ -155,3 +155,44 @@ def compare_calls(rule, structured):
             raise ValueError(f"{rule.label}: call {i}: ecmarkup {left}, ESMeta {right}")
     if len(expected) != len(structured):
         raise ValueError(f"{rule.label}: {len(expected)} ecmarkup calls but {len(structured)} in ESMeta")
+
+
+def coverage(algorithms, targets, audited):
+    """Count each source call once, before adding prose or table witnesses.
+
+    A single block can define several concrete targets. Keep the original
+    invocation sequences even when a later pass inserts recovered calls.
+    compare_calls still checks the complete order after those insertions.
+    """
+    expected = {a.key: a for a in algorithms}
+    if len(expected) != len(algorithms) or expected.keys() != targets.keys():
+        raise ValueError("missing, duplicate or extra source body in call coverage")
+    total = structured = repeated = 0
+    gaps = []
+    for key, rule in expected.items():
+        cases = targets[key]
+        if not cases or any(case != cases[0] for case in cases[1:]):
+            raise ValueError(f"{rule.name}: inconsistent structured calls across grammar targets")
+        raw = cases[0]
+        structured += len(raw)
+        repeated += len(raw) * (len(cases) - 1)
+        seen = 0
+        absent = []
+        for line in rule.steps:
+            for site in calls(line):
+                total += 1
+                if seen < len(raw) and site.identity == raw[seen]:
+                    seen += 1
+                else:
+                    absent.append(site.marker + site.interface)
+        if seen != len(raw):
+            raise ValueError(f"{rule.name}: unexpected or reordered structured call")
+        if absent:
+            gaps.append(f"{rule.name} ({', '.join(absent)})")
+    if structured + repeated != audited:
+        raise ValueError("structured call count differs from the invocation audit")
+    result = (f"{structured}/{total} source calls have structured invocations. "
+              f"Expanding grammar alternatives adds {repeated} comparisons.")
+    if gaps:
+        result += "\nCalls accounted for outside the invocation tree — " + ", ".join(gaps)
+    return result

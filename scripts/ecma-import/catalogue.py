@@ -261,6 +261,7 @@ def element_rows(index):
 def render(index):
     import parameter_grammar
     import bound_grammar
+    import constant_grammar
     import identifier_grammar
 
     stats = index["stats"]
@@ -312,6 +313,7 @@ def render(index):
         *grammar_rows(index, "parameters", "Parameter grammar", parameter_grammar.OPS),
         "",
         *grammar_rows(index, "bindings", "Binding grammar", bound_grammar.OPS),
+        *grammar_rows(index, "constants", "Constant declarations", constant_grammar.OPS),
         *grammar_rows(index, "identifiers", "Identifier grammar", identifier_grammar.OPS),
         "",
         *strictness_rows(index),

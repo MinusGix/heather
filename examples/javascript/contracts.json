@@ -101,6 +101,7 @@
     "sec-definefield": 6799,
     "sec-initializeinstanceelements": 6824,
     "sec-static-semantics-boundnames": 7361,
+    "sec-static-semantics-isconstantdeclaration": 7642,
     "sec-object-environment-records-hasbinding-n": 10576,
     "sec-object-environment-records-setmutablebinding-n-v-s": 10654,
     "sec-object-environment-records-getbindingvalue-n-s": 10678,
@@ -394,24 +395,66 @@
     "delegation": 1034
   },
   "bound_grammar": {
+    "SingleNameBinding": [
+      21677,
+      21678
+    ],
+    "BindingElement": [
+      21673,
+      21674,
+      21675
+    ],
+    "FormalParameter": [
+      23287,
+      23288
+    ],
+    "FormalParameterList": [
+      23280,
+      23281,
+      23282
+    ],
+    "FormalParameters": [
+      23273,
+      23274,
+      23275,
+      23276,
+      23277,
+      23278
+    ],
+    "UniqueFormalParameters": [
+      23270,
+      23271
+    ],
+    "PropertySetParameterList": [
+      23901,
+      23902
+    ],
+    "ArrowFormalParameters": [
+      23792,
+      23793
+    ],
+    "ArrowParameters": [
+      23774,
+      23775,
+      23776
+    ],
+    "AsyncArrowBindingIdentifier": [
+      25488,
+      25489
+    ],
+    "AsyncArrowHead": [
+      25502,
+      25503
+    ],
+    "CoverCallExpressionAndAsyncArrowHead": [
+      25491,
+      25492
+    ],
     "BindingIdentifier": [
       18148,
       18149,
       18150,
       18151
-    ],
-    "Declaration": [
-      21326,
-      21327,
-      21328,
-      21329
-    ],
-    "HoistableDeclaration": [
-      21331,
-      21332,
-      21333,
-      21334,
-      21335
     ],
     "LexicalDeclaration": [
       21499,
@@ -463,6 +506,11 @@
       21655,
       21656
     ],
+    "BindingRestElement": [
+      21680,
+      21681,
+      21682
+    ],
     "BindingPropertyList": [
       21658,
       21659,
@@ -482,20 +530,6 @@
       21670,
       21671
     ],
-    "BindingElement": [
-      21673,
-      21674,
-      21675
-    ],
-    "SingleNameBinding": [
-      21677,
-      21678
-    ],
-    "BindingRestElement": [
-      21680,
-      21681,
-      21682
-    ],
     "ForDeclaration": [
       22170,
       22171
@@ -510,53 +544,37 @@
       23153,
       23154
     ],
-    "UniqueFormalParameters": [
-      23270,
-      23271
-    ],
-    "FormalParameters": [
-      23273,
-      23274,
-      23275,
-      23276,
-      23277,
-      23278
-    ],
-    "FormalParameterList": [
-      23280,
-      23281,
-      23282
-    ],
     "FunctionRestParameter": [
       23284,
       23285
     ],
-    "FormalParameter": [
-      23287,
-      23288
+    "Declaration": [
+      21326,
+      21327,
+      21328,
+      21329
+    ],
+    "HoistableDeclaration": [
+      21331,
+      21332,
+      21333,
+      21334,
+      21335
     ],
     "FunctionDeclaration": [
       23566,
       23567,
       23568
     ],
-    "ArrowParameters": [
-      23774,
-      23775,
-      23776
-    ],
-    "ArrowFormalParameters": [
-      23792,
-      23793
-    ],
-    "PropertySetParameterList": [
-      23901,
-      23902
-    ],
     "GeneratorDeclaration": [
       24107,
       24108,
       24109
+    ],
+    "AsyncFunctionDeclaration": [
+      25295,
+      25296,
+      25297
     ],
     "AsyncGeneratorDeclaration": [
       24366,
@@ -567,23 +585,6 @@
       24537,
       24538,
       24539
-    ],
-    "AsyncFunctionDeclaration": [
-      25295,
-      25296,
-      25297
-    ],
-    "AsyncArrowBindingIdentifier": [
-      25488,
-      25489
-    ],
-    "CoverCallExpressionAndAsyncArrowHead": [
-      25491,
-      25492
-    ],
-    "AsyncArrowHead": [
-      25502,
-      25503
     ],
     "ImportDeclaration": [
       29083,
@@ -625,6 +626,65 @@
     "ImportedBinding": [
       29119,
       29120
+    ],
+    "ExportDeclaration": [
+      29284,
+      29285,
+      29286,
+      29287,
+      29288,
+      29289,
+      29290,
+      29291
+    ]
+  },
+  "constant_grammar": {
+    "Declaration": [
+      21326,
+      21327,
+      21328,
+      21329
+    ],
+    "HoistableDeclaration": [
+      21331,
+      21332,
+      21333,
+      21334,
+      21335
+    ],
+    "LexicalDeclaration": [
+      21499,
+      21500
+    ],
+    "LetOrConst": [
+      21502,
+      21503,
+      21504
+    ],
+    "FunctionDeclaration": [
+      23566,
+      23567,
+      23568
+    ],
+    "GeneratorDeclaration": [
+      24107,
+      24108,
+      24109
+    ],
+    "AsyncGeneratorDeclaration": [
+      24366,
+      24367,
+      24368
+    ],
+    "ClassDeclaration": [
+      24537,
+      24538,
+      24539
+    ],
+    "AsyncFunctionDeclaration": [
+      25295,
+      25296,
+      25297
     ],
     "ExportDeclaration": [
       29284,
@@ -1622,6 +1682,12 @@
       "kind": "syntax",
       "line": 7362,
       "header": "BoundNames ( ): a List of Strings"
+    },
+    "IsConstantDeclaration": {
+      "clause": "sec-static-semantics-isconstantdeclaration",
+      "kind": "syntax",
+      "line": 7643,
+      "header": "IsConstantDeclaration ( ): a Boolean"
     },
     "IsAnonymousFunctionDefinition": {
       "clause": "sec-isanonymousfunctiondefinition",

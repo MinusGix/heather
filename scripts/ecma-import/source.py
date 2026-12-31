@@ -13,6 +13,7 @@ import key_schema
 import element_table
 import parameter_grammar
 import bound_grammar
+import constant_grammar
 import identifier_grammar
 import digit_schema
 import identifier_characters
@@ -24,7 +25,7 @@ import early_schema
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "e043afa2a818ccebeabb125cdeda4ea68e062d9b634df4279842dabce3fe426d"
+SNAPSHOT_SHA256 = "0d83625fdc0cd9a9386413eaa10af0bd294e11873e9d53440e4201fb68fdf805"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -827,10 +828,12 @@ PRODUCTIONS = {
     },
     **parameter_grammar.PRODUCTIONS,
     **bound_grammar.PRODUCTIONS,
+    **constant_grammar.PRODUCTIONS,
     **identifier_grammar.PRODUCTIONS,
     **strict_schema.PRODUCTIONS,
 }
-STATIC_SDO = parameter_grammar.HEADERS | strict_schema.HEADERS | bound_grammar.HEADERS | identifier_grammar.HEADERS
+STATIC_SDO = (parameter_grammar.HEADERS | strict_schema.HEADERS | bound_grammar.HEADERS
+              | constant_grammar.HEADERS | identifier_grammar.HEADERS)
 
 
 @dataclass(frozen=True)
@@ -1256,7 +1259,7 @@ def extract(full_source: bytes):
     excerpt.append(asi_schema.source(text)[0])
     # Some of the grammar lives in the blocks already selected for
     # IsSimpleParameterList and the body SDOs. Keep one copy only.
-    for grammar in (bound_grammar, identifier_grammar, digit_schema, identifier_characters, reserved_schema):
+    for grammar in (bound_grammar, constant_grammar, identifier_grammar, digit_schema, identifier_characters, reserved_schema):
         selected = "\n\n".join(excerpt)
         excerpt.extend(block for block in grammar.source(text)[0] if block not in selected)
     return notice + "\n" + "\n\n".join(excerpt) + "\n"
@@ -1310,6 +1313,11 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
             bound_draft.check(snapshot)
         else:
             bound_grammar.source(snapshot)
+    if constant_grammar.CLAUSE in productions:
+        if bound_draft.USING in productions[constant_grammar.CLAUSE]:
+            bound_draft.check(snapshot)
+        else:
+            constant_grammar.source(snapshot)
     early = early_schema.source(snapshot)[0] if strict_schema.IS_STRICT in headers else ()
     semicolons = asi_schema.source(snapshot)[2] if strict_schema.IS_STRICT in headers else None
     strictness = None

@@ -58,7 +58,7 @@ def definition(node):
 
 
 def check(text):
-    syntax_grammar.source(text, SHAPES, definition)
+    syntax_grammar.source(text, {**SHAPES, **g.KEYWORDS}, definition)
     common = {(n, alt.rhs) for n in g.SHAPES for _, alt in g.variants(n)}
     actual = [(n, alt.rhs) for n, shapes in SHAPES.items()
               for _, alt in g.variants(n, [rhs.replace(LOOK, "") for rhs in shapes])]
@@ -66,13 +66,14 @@ def check(text):
         raise ValueError("unexpected draft BoundNames dispatch")
 
 
-def extension(clause):
+def extension(clause, op=g.OP):
     groups = [m for m in re.finditer(r"<emu-grammar>(.*?)</emu-grammar>\s*<emu-alg>(.*?)</emu-alg>",
                                      clause, re.S) if normalize(m[1]) == USING]
     if not groups:
         return False
-    if len(groups) != 1 or groups[0][2].strip() != "1. Return the BoundNames of |BindingList|.":
-        raise ValueError("changed BoundNames of using declarations")
+    result = {g.OP: "the BoundNames of |BindingList|", "IsConstantDeclaration": "*true*"}[op]
+    if len(groups) != 1 or groups[0][2].strip() != f"1. Return {result}.":
+        raise ValueError(f"changed {op} of using declarations")
     return True
 
 
@@ -81,4 +82,6 @@ def extension(clause):
 PROOF = """// BoundNames checked on common trees and six additional alternatives.
 theorem candidate_using(xs: List<JSString>): xs = Names::lex_decl_0_0(xs) { Refl() }
 
-theorem candidate_using_for(xs: List<JSString>): xs = Names::for_decl_0_0(xs) { Refl() }"""
+theorem candidate_using_for(xs: List<JSString>): xs = Names::for_decl_0_0(xs) { Refl() }
+
+theorem candidate_using_constant: true = Constant::keyword_1_0 { Refl() }"""

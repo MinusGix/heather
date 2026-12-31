@@ -1,0 +1,39 @@
+// At the level of binding trees, classification and BoundNames
+// are independent. Reuse the nested rest pattern from the arity proof.
+import self::constant_laws;
+import self::bound_independent;
+
+namespace Constant {
+    fn packed(xs: List<JSString>) → Names::BindingList {
+        OneBinding(LexPattern(Parsed::pack(xs)))
+    }
+
+    fn realize(xs: List<JSString>, answer: Option<Bool>) → Names::ExportDeclaration {
+        match answer {
+            None => ExportVar(VarStatement(OneVariable(VarPattern(Parsed::pack(xs))))),
+            Some(true) => exported(Const, packed(xs)),
+            Some(false) => exported(Let, packed(xs)),
+        }
+    }
+
+    theorem independent(xs: List<JSString>, answer: Option<Bool>):
+        Names::export_decl(realize(xs, answer)) = xs ∧ export_decl(realize(xs, answer)) = answer
+    {
+        match answer {
+            None => ⟨Parsed::unpack(xs), Refl()⟩,
+            Some(true) => ⟨Parsed::unpack(xs), Refl()⟩,
+            Some(false) => ⟨Parsed::unpack(xs), Refl()⟩,
+        }
+    }
+
+    // Even restricting to exports with a defined Boolean answer, a
+    // proposed classifier using only names fails on every name list.
+    theorem impossible(f: List<JSString> → Bool, xs: List<JSString>):
+        ∃ e: Names::ExportDeclaration, Names::export_decl(e) = xs
+            ∧ export_decl(e) = Some(! f(Names::export_decl(e)))
+    {
+        let answer := Some(! f(xs));
+        let h := independent(xs, answer);
+        ⟨realize(xs, answer), h.left, { rw(h.left); h.right }⟩
+    }
+}

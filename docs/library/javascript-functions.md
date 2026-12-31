@@ -182,6 +182,53 @@ need not be lexically possible. Other early errors can reject the
 program, for example when a parameter name conflicts with a lexical
 declaration in the body.
 
+## Can the bound names tell us which declarations are constant?
+
+Consider these two declarations in separate modules.
+
+```js
+export let   { value: x } = object;
+export const { value: x } = object;
+```
+
+Both bind the list `["x"]`. The first creates a mutable binding and the
+second an immutable one. `IsConstantDeclaration` looks at the keyword.
+The distinction says nothing about mutation of an object stored in `x`.
+
+```sh
+scripts/ecma-import/translate.py --show 'Declaration[2,0].IsConstantDeclaration'
+scripts/ecma-import/translate.py --show 'ExportDeclaration[0,1].IsConstantDeclaration'
+scripts/ecma-import/translate.py --uses IsConstantDeclaration
+scripts/capped target/release/heather check examples/javascript/constant_independent.hthr
+```
+
+[Six blocks](../../examples/javascript/constant_rules.hthr) give 16
+[explicit answers](../../examples/javascript/README.md#constant-declarations).
+Ten alternatives delegate to the only child. The
+[dispatcher](../../examples/javascript/constant_declarations.hthr)
+takes the same trees as `BoundNames`. Each lexical declaration now
+retains its keyword. A change to that keyword leaves its name list alone.
+
+[`Constant::exact`](../../examples/javascript/constant_laws.hthr) proves that
+a declaration is constant exactly when it is a lexical declaration
+headed by `const`. `export_exact` gives the corresponding result for
+an export and recovers the entire ordered binding list. In particular,
+`export default` with an expression has an explicit `false` answer.
+`absent` identifies the two forms with no answer in the selected rules.
+One exports a variable statement. The other re-exports from a module
+with a `WithClause`. The explicit re-export rule matches only the
+alternative without that clause. Returning `None` here says nothing
+about whether the syntax is legal.
+
+[`Constant::independent`](../../examples/javascript/constant_independent.hthr)
+constructs an export with **any** prescribed list of names and any of
+the three answers. The construction uses a nested array pattern, even
+for the empty list. For every proposed Boolean classifier that can
+inspect only the names, `impossible` gives a counterexample on every
+input list, with a defined result. These theorems quantify over
+binding trees. They permit arbitrary strings and duplicate entries
+before identifier restrictions and early errors.
+
 ## When do two spellings bind the same name?
 
 ```js

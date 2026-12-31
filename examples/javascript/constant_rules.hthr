@@ -1,0 +1,27 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::bound_names;
+
+// ECMA-262 #sec-static-semantics-isconstantdeclaration
+// LexicalDeclaration : LetOrConst BindingList `;`
+fn Constant::lex_decl_0_0(is_constant: Bool) → Bool { is_constant }
+
+// ECMA-262 #sec-static-semantics-isconstantdeclaration
+// LetOrConst : `let`
+fn Constant::keyword_0_0 → Bool { false }
+
+// ECMA-262 #sec-static-semantics-isconstantdeclaration
+// LetOrConst : `const`
+fn Constant::keyword_1_0 → Bool { true }
+
+// ECMA-262 #sec-static-semantics-isconstantdeclaration
+// FunctionDeclaration : `function` BindingIdentifier `(` FormalParameters `)` `{` FunctionBody `}` / `function` `(` FormalParameters `)` `{` FunctionBody `}` / GeneratorDeclaration : / `function` `*` BindingIdentifier `(` FormalParameters `)` `{` GeneratorBody `}` / `function` `*` `(` FormalParameters `)` `{` GeneratorBody `}` / AsyncGeneratorDeclaration : / `async` `function` `*` BindingIdentifier `(` FormalParameters `)` `{` AsyncGeneratorBody `}` / `async` `function` `*` `(` FormalParameters `)` `{` AsyncGeneratorBody `}` / AsyncFunctionDeclaration : / `async` `function` BindingIdentifier `(` FormalParameters `)` `{` AsyncFunctionBody `}` / `async` `function` `(` FormalParameters `)` `{` AsyncFunctionBody `}`
+fn Constant::function_decl_0_0 → Bool { false }
+
+// ECMA-262 #sec-static-semantics-isconstantdeclaration
+// ClassDeclaration : `class` BindingIdentifier ClassTail / `class` ClassTail
+fn Constant::class_decl_0_0 → Bool { false }
+
+// ECMA-262 #sec-static-semantics-isconstantdeclaration
+// ExportDeclaration : `export` ExportFromClause FromClause `;` / `export` NamedExports `;` / `export` `default` AssignmentExpression `;`
+fn Constant::export_decl_0_0 → Bool { false }

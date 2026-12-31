@@ -11,6 +11,7 @@ import re
 import element_table
 import parameter_grammar
 import bound_grammar
+import constant_grammar
 import identifier_grammar
 import digit_schema
 import identifier_characters
@@ -22,7 +23,7 @@ from call_sites import calls
 from source import DIRECTORY, RAW_WRITE, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses, table as source_table
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "7486bfa127d1d1ca43c7718eafc1ff534f65e9528191b0da5d39ec6411ac9f0e"
+PIN = "2906558d8477b01befd423f0c4e5aedaf274165a2a5d13b7e218a0d7def430fd"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -104,6 +105,7 @@ def capture(raw, algorithms):
               "origins": origins, "tables": {element_table.TABLE: 1 + text.count("\n", 0, text.index(elements))},
               "parameter_grammar": parameter_grammar.source(text)[1],
               "bound_grammar": bound_grammar.source(text)[1],
+              "constant_grammar": constant_grammar.source(text)[1],
               "identifier_grammar": identifier_grammar.source(text)[1],
               "digits": digit_schema.source(text)[1],
               "identifier_characters": identifier_characters.source(text)[1],

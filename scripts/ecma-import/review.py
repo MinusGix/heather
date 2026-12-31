@@ -45,6 +45,8 @@ import parameter_grammar
 import parameter_model
 import bound_grammar
 import bound_model
+import constant_grammar
+import constant_model
 import identifier_grammar
 import identifier_model
 import digit_model
@@ -309,6 +311,7 @@ import enumeration;
 import function_initial;
 import parameter_lists;
 import bound_names;
+import constant_declarations;
 import identifiers;
 import directives;
 import array_like;
@@ -372,11 +375,16 @@ import references;"""]
     headers = list_model.headers(text, headers)
     productions = PRODUCTIONS
     clause = bound_grammar.CLAUSE
-    extended = bound_draft.extension(clauses(text, {clause: None})[clause])
+    constant = constant_grammar.CLAUSE
+    sections = clauses(text, {clause: None, constant: None})
+    extended = bound_draft.extension(sections[clause])
+    if extended != bound_draft.extension(sections[constant], constant_grammar.OP):
+        raise ValueError("inconsistent using declaration extension")
     if extended:
         # Consume the separately checked group without counting it as a
         # released algorithm. Every other source block is still required.
-        productions = {**PRODUCTIONS, clause: {**PRODUCTIONS[clause], bound_draft.USING: None}}
+        productions = {**PRODUCTIONS, **{op: {**PRODUCTIONS[op], bound_draft.USING: None}
+                                         for op in (clause, constant)}}
     rules = read_algorithms(text, headers=headers, productions=productions)
     view_plans = {r.clause: view_model.read(r, earlier=digest == ES2025).plan
                   for r in rules if r.clause in view_editions.HEADERS}
@@ -448,6 +456,9 @@ import references;"""]
     names = identifier_model.dispatch([r for r in rules if r.clause in identifier_grammar.METHOD])
     if not identifier_model.OUTPUT.read_text(encoding="utf-8").endswith("\n" + names + "\n"):
         raise ValueError("different identifier dispatch or child arguments")
+    constants = constant_model.dispatch([r for r in rules if r.clause == constant_grammar.CLAUSE])
+    if not constant_model.OUTPUT.read_text(encoding="utf-8").endswith("\n" + constants + "\n"):
+        raise ValueError("different IsConstantDeclaration dispatch or child arguments")
     bindings = bound_model.dispatch([r for r in rules if r.clause == bound_grammar.CLAUSE])
     if not bound_model.OUTPUT.read_text(encoding="utf-8").endswith("\n" + bindings + "\n"):
         raise ValueError("different BoundNames dispatch or child arguments")

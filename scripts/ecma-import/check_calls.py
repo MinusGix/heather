@@ -30,6 +30,8 @@ import parameter_grammar
 import parameter_model
 import bound_grammar
 import bound_model
+import constant_grammar
+import constant_model
 import identifier_grammar
 import identifier_model
 import strict_schema
@@ -64,7 +66,7 @@ from source import (ARRAY_AT, BIGINT, BITWISE_LOOP, WIDTH_HEADERS, NUMBER_WIDTH_
 # when reasoning about the successful edge of either test.
 OBJECTS = {"PlainObject", "Array", "DataView", "TypedArray", "ArrayBuffer", "PlainFunction", "NonCallableProxy", "CallableProxy"}
 LANGUAGE = {"Undefined", "Null", "Boolean", "String", "Symbol", "Number", "BigInt"} | OBJECTS
-NODES = set(parameter_model.NODES) | set(strict_schema.SHAPES) | set(bound_grammar.SHAPES)
+NODES = set(parameter_model.NODES) | set(strict_schema.SHAPES) | set(bound_grammar.SHAPES) | set(constant_grammar.SHAPES)
 NODES |= set(identifier_grammar.SHAPES) | {node_type(n) for n in identifier_model.LEAVES} | {
     "AssignmentExpression", "Initializer", "Expression", "BitwiseORExpression",
     "CoalesceExpressionHead", "EqualityExpression", "LeftHandSideExpression", "LogicalANDExpression",
@@ -940,6 +942,8 @@ def check_rule(rule, catalog):
         return check_typed(rule, catalog, {})
     if rule.clause in identifier_grammar.METHOD:
         return check_typed(rule, catalog, {}, identifier_model.read(rule)[1])
+    if rule.clause == constant_grammar.CLAUSE:
+        return check_typed(rule, catalog, {}, constant_model.read(rule)[1])
     if rule.clause == bound_grammar.CLAUSE:
         return check_typed(rule, catalog, {}, bound_model.read(rule)[1])
     if rule.clause in parameter_grammar.METHOD:

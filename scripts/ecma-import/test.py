@@ -64,6 +64,9 @@ import parameter_grammar
 import parameter_model
 import bound_grammar
 import bound_model
+import constant_grammar
+import constant_model
+import constant_tree
 import bound_tree
 import identifier_grammar
 import identifier_characters
@@ -205,7 +208,7 @@ from assignment_probes import ASSIGNMENTS, Case, cases, observation
 from probe_results import classify
 from shell_tests import LOGICAL, WITH, includes, inputs, modes, test_source
 from assignment_tree import guard as assignment_guard
-from call_sites import calls, compare_calls
+from call_sites import calls, compare_calls, coverage
 from check_calls import check_rule
 from conversions import WRAPPERS, expand_table
 from dependencies import Call, Calls, audit, check_header, entry_names, operation_name, plan, scan, signature
@@ -505,6 +508,7 @@ class Import(unittest.TestCase):
                                         DESCRIPTOR_SOURCE, DEFINE_SOURCE, PUBLIC_DEFINE, PUBLIC_LOOKUP, BATCH, ALL_DESCRIPTORS, KEY_ORDER,
                                         ARRAY_OPERATIONS, KEY_ARRAYS, ARRAY_LIKE, PROXY_OWN, ENUMERATION, FUNCTION_PROPERTIES,
                                         parameter_model.RULES, parameter_model.OUTPUT, bound_model.RULES, bound_model.OUTPUT,
+                                        constant_model.RULES, constant_model.OUTPUT,
                                         identifier_model.RULES, identifier_model.OUTPUT, digit_model.OUTPUT,
                                         identifier_checks.OUTPUT, reserved_model.OUTPUT,
                                         strict_model.MODE, strict_model.RULES, strict_model.OUTPUT, asi_model.OUTPUT, early_model.OUTPUT,
@@ -512,7 +516,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 416)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 422)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -553,6 +557,9 @@ class Import(unittest.TestCase):
                 elif output == identifier_model.RULES:
                     self.assertIn("fn Identifiers::", view)
                     self.assertNotIn("traversal.hthr:", view)
+                elif output == constant_model.RULES:
+                    self.assertIn("fn Constant::", view)
+                    self.assertNotIn("traversal.hthr:", view)
                 elif output == bound_model.RULES:
                     self.assertIn("fn Names::", view)
                     self.assertNotIn("traversal.hthr:", view)
@@ -578,8 +585,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (429, 2187))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (417, 2131, 98))
+        self.assertEqual((full["blocks"], full["steps"]), (435, 2193))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (423, 2137, 98))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -2043,6 +2050,95 @@ class SourceMap(unittest.TestCase):
         with self.assertRaises(ValueError):
             identifier_tree.witness(rule, alt, parsed(wrong), [wrong])
 
+    def test_constant_declaration_domain_and_chains(self):
+        g = constant_grammar
+        rules = [r for r in self.rules if r.clause == g.CLAUSE]
+        self.assertEqual((len(rules), len(g.EXPLICIT), len(g.SHAPES)), (6, 16, 10))
+        index = self.index["constants"]
+        rows = index["rows"]
+        self.assertEqual(index["origins"], json.loads(self.declarations)["constant_grammar"])
+        self.assertEqual(len(rows), 28)
+        sites = [r["methods"][g.OP] for r in rows if r["methods"]]
+        self.assertEqual(len({s["target"] for s in sites}), 26)
+        self.assertEqual({s["rule"] for s in sites if "rule" in s}, {r.name for r in rules})
+        uses = source_map.uses(self.index, g.OP)
+        self.assertEqual(uses.count("implicit IsConstantDeclaration of"), 10)
+        self.assertIn("IsConstantDeclaration of |LetOrConst|", uses)
+        show = lambda n: explain(n, self.rules, CORRECTIONS, self.generated)
+        self.assertEqual(show(g.OP).count("constant_rules.hthr:"), 6)
+        page = catalogue.render(self.index)
+        local = SNAPSHOT.splitlines()
+        missing = set()
+        for row in rows:
+            node, i, sub = row["node"], row["index"], row["sub"]
+            target = f"{node}[{i},{sub}].{g.OP}"
+            self.assertEqual(unescape(local[row["line"] - 1].strip()), g.SHAPES[node][i])
+            self.assertIn(f"constant_declarations.hthr#L{row['generated'][0]['start']}-", page)
+            if not row["methods"]:
+                missing.add((node, i, sub))
+                self.assertIn("No explicit definition", show(target))
+            elif "delegate" in (site := row["methods"][g.OP]):
+                self.assertIn(f"Implicit delegation to |{site['delegate']}|", show(target))
+                self.assertIn(target, uses)
+            else:
+                self.assertEqual(show(target), show(site["rule"]))
+        self.assertEqual(missing, {("ExportDeclaration", 0, 1), ("ExportDeclaration", 2, 0)})
+        for malformed in (rules[:-1], rules + rules[:1]):
+            with self.assertRaises(ValueError):
+                constant_model.dispatch(malformed)
+        local = {"origins": g.source(SNAPSHOT)[1], "rows": [dict(row, upstream=row["line"]) for row in rows]}
+        example = {"constants": local, "rules": []}
+        source_map.verify_upstream(example, SNAPSHOT)
+        next(row for row in local["rows"] if not row["methods"])["methods"] = rows[0]["methods"]
+        with self.assertRaisesRegex(ValueError, "wrong upstream constants alternative"):
+            source_map.verify_upstream(example, SNAPSHOT)
+
+    def test_constant_declaration_bodies_and_keyword(self):
+        rule = self.named["LexicalDeclaration[0,0].IsConstantDeclaration"]
+        child = constant_model.read(rule)[0]
+        self.assertEqual(child.child, "LetOrConst")
+        for wrong in (("1. Return IsConstantDeclaration of |Declaration|.",),
+                      ("1. Return IsConstantDeclaration of |BindingList|.",),
+                      ("1. Return *true* or *false*.",), rule.steps * 2):
+            with self.assertRaises(ValueError):
+                constant_model.read(replace(rule, steps=wrong))
+        for schema in (bound_grammar, constant_grammar):
+            with self.assertRaisesRegex(ValueError, "LetOrConst"):
+                schema.source(SNAPSHOT.replace("`const`", "`let`"))
+        self.assertIn("LexDecl(x: LetOrConst, y: BindingList)", self.generated[bound_model.OUTPUT])
+        self.assertIn("LexDecl(_, y) => lex_decl_0_0(bindings(y))", self.generated[bound_model.OUTPUT])
+        self.assertIn("LexDecl(x, _) => lex_decl_0_0(keyword(x))", self.generated[constant_model.OUTPUT])
+
+    def test_constant_declaration_json_targets_and_children(self):
+        g = constant_grammar
+        rule = self.named["LexicalDeclaration[0,0].IsConstantDeclaration"]
+        alt, = g.GROUPS[rule.production]
+        head = {"target": {"Target": {"lhsName": alt.node, "idx": 0, "subIdx": 0}},
+                "methodName": g.OP, "isStatic": True, "withParams": [], "retTy": "a Boolean"}
+        found = {}
+        constant_tree.collect(found, rule.name, {"SyntaxDirectedOperationHead": head}, {})
+        for bad in (head, dict(head, retTy="a String"), dict(head, isStatic=False)):
+            with self.assertRaises(ValueError):
+                constant_tree.collect(found, rule.name, {"SyntaxDirectedOperationHead": bad}, {})
+        absent = {"Target": {"lhsName": "ExportDeclaration", "idx": 0, "subIdx": 1}}
+        with self.assertRaises(ValueError):
+            constant_tree.collect({}, "ExportDeclaration[0,1].IsConstantDeclaration",
+                                  {"SyntaxDirectedOperationHead": dict(head, target=absent)}, {})
+        node = {"NonterminalLiteral": {"name": "LetOrConst", "ordinal": None, "flags": [], "hasArticle": False}}
+        call = {"base": node, "name": g.OP, "args": [], "prefix": None, "tag": {"None": {}}}
+
+        def check(data):
+            expr = {"InvokeSyntaxDirectedOperationExpression": data}
+            return constant_tree.witness(rule, alt, {"body": {"ReturnStep": {"expr": expr}}})
+
+        self.assertIn("Constant::lex_decl_0_0(b) = b", check(call))
+        for bad in (dict(call, name="BoundNames"), dict(call, args=[node]), dict(call, prefix="the")):
+            with self.assertRaises(ValueError):
+                check(bad)
+        for bad in (dict(name="BindingList"), dict(flags=["Yield"]), dict(ordinal=0)):
+            with self.assertRaises(ValueError):
+                check(dict(call, base={"NonterminalLiteral": {**node["NonterminalLiteral"], **bad}}))
+
     def test_bound_names_dispatch_and_optional_children(self):
         g = bound_grammar
         rules = [r for r in self.rules if r.clause == g.CLAUSE]
@@ -2165,6 +2261,10 @@ class SourceMap(unittest.TestCase):
           1. Return the BoundNames of |BindingList|.
         </emu-alg>"""
         self.assertTrue(bound_draft.extension(group))
+        constant = group.replace("the BoundNames of |BindingList|", "*true*")
+        self.assertTrue(bound_draft.extension(constant, constant_grammar.OP))
+        with self.assertRaisesRegex(ValueError, "IsConstantDeclaration"):
+            bound_draft.extension(constant.replace("*true*", "*false*"), constant_grammar.OP)
         self.assertFalse(bound_draft.extension(clauses(SNAPSHOT)[bound_grammar.CLAUSE]))
         for wrong in (group + group, group.replace("|BindingList|", "|Identifier|")):
             with self.assertRaises(ValueError):
@@ -4297,7 +4397,7 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 416, "steps": 2131, "tests": 704, "assertions": 98, "calls": 834,
+            "rules": 422, "steps": 2137, "tests": 704, "assertions": 98, "calls": 835,
             "propagate": 416, "normal": 43, "refinements": 121, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
@@ -4365,7 +4465,10 @@ class SourceMap(unittest.TestCase):
 
     def test_interfaces_and_pins(self):
         data = json.loads(self.declarations)
-        self.assertEqual(len(data["interfaces"]), 40)
+        self.assertEqual(len(data["interfaces"]), 41)
+        constant = self.interfaces[constant_grammar.OP]
+        self.assertEqual((constant.kind, constant.receiver, constant.inputs, constant.result, constant.completion),
+                         ("syntax", "Node", (), "Boolean", False))
         names = self.interfaces["BoundNames"]
         self.assertEqual((names.kind, names.receiver, names.inputs, names.result, names.completion),
                          ("syntax", "Node", (), "List<String>", False))
@@ -4453,6 +4556,25 @@ class SourceMap(unittest.TestCase):
         for wrong in (list(reversed(actual)), actual[:-1], [*actual, actual[0]]):
             with self.assertRaisesRegex(ValueError, "call"):
                 compare_calls(rule, wrong)
+
+    def test_structured_call_coverage_counts_sites_and_targets_separately(self):
+        rule = self.named["HasBinding"]
+        actual = tuple(c.identity for line in rule.steps for c in calls(line))
+        n = len(actual)
+        self.assertGreater(n, 1)
+        def report(*args, checked=n):
+            return coverage([rule], {rule.key: args}, checked)
+
+        self.assertIn(f"{n}/{n} source calls", report(actual))
+        self.assertIn(f"adds {n} comparisons", report(actual, actual, checked=2*n))
+        gap = report(actual[1:], checked=n-1)
+        self.assertIn(f"{n-1}/{n} source calls", gap)
+        self.assertIn(f"HasBinding ({actual[0][2]}{actual[0][1]})", gap)
+        for cases in ((), (actual, actual[1:]), (tuple(reversed(actual)),), (actual + actual,), (actual, actual)):
+            with self.assertRaises(ValueError):
+                report(*cases)
+        with self.assertRaisesRegex(ValueError, "source body"):
+            coverage([rule], {}, 0)
 
     def test_internal_method_implementations_and_postconditions(self):
         usage = source_map.uses(self.index, "[[IsExtensible]]")
@@ -9059,6 +9181,16 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_constant_classification_needs_the_keyword_and_exact_export_domain(self):
+        self.reject_mutation(constant_model.RULES, "keyword_1_0 → Bool { true }",
+                             "keyword_1_0 → Bool { false }", "constant_laws.hthr")
+        for old, wrong in (("ExportWith => None", "ExportWith => Some(false)"),
+                           ("ExportVar(_) => None", "ExportVar(_) => Some(true)"),
+                           ("DefaultExpression => Some(export_decl_0_0)", "DefaultExpression => Some(true)"),
+                           ("ExportDecl(x) => Some(declaration(x))", "ExportDecl(_) => Some(false)"),
+                           ("LexDecl(x, _) => lex_decl_0_0(keyword(x))", "LexDecl(_, _) => true")):
+            self.reject_mutation(constant_model.OUTPUT, old, wrong, "constant_laws.hthr")
 
     def test_identifier_upgrades_depend_on_the_controls_and_additions(self):
         self.reject_mutation(identifier_editions.GENERATED, "n == 8204 || n == 8205", "n == 8205",

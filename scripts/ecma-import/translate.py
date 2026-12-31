@@ -44,6 +44,7 @@ import function_model
 import parameter_grammar
 import parameter_model
 import bound_model
+import constant_model
 import identifier_model
 import digit_model
 import identifier_checks
@@ -730,7 +731,8 @@ def generate(algorithms, corrections=CORRECTIONS):
               (PUBLIC_LOOKUP, "display_inputs"), (BATCH, "batch_inputs"), (ALL_DESCRIPTORS, "batch_inputs"),
               (KEY_ORDER, "key_order_inputs"), (ARRAY_OPERATIONS, "array_inputs"),
               (FUNCTION_PROPERTIES, "function_inputs"), (parameter_model.RULES, "parameter_inputs"),
-              (bound_model.RULES, "bound_inputs"), (identifier_model.RULES, "encoding"),
+              (bound_model.RULES, "bound_inputs"), (constant_model.RULES, "bound_names"),
+              (identifier_model.RULES, "encoding"),
               (strict_model.RULES, "strict_code"),
               (KEY_ARRAYS, "array_factory"), (ENUMERATION, "enum_inputs"),
               (ARRAY_LIKE, "list_inputs"), (PROXY_OWN, "proxy_inputs"),
@@ -890,6 +892,9 @@ def explain(name, algorithms, corrections, generated):
     matches = [a for a in algorithms if a.name == name]
     if not matches:
         for alt, sites in model.routes():
+            if model is constant_model and name == alt.target and not sites:
+                return (f"{name}\n{alt.node} : {alt.rhs}\n"
+                        "No explicit definition or applicable chain in the selected grammar.")
             for site in sites.values():
                 if name != site["target"]:
                     continue

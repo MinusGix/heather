@@ -3,6 +3,11 @@
 import self::bound_rules;
 
 namespace Names {
+    inductive LetOrConst {
+        Let,
+        Const,
+    }
+
     inductive BindingIdentifier {
         Id(x: JSString),
         YieldId,
@@ -390,12 +395,12 @@ namespace Names {
     }
 
     inductive ForDeclaration {
-        ForDecl(x: ForBinding),
+        ForDecl(x: LetOrConst, y: ForBinding),
     }
 
     fn for_decl(tree: ForDeclaration) → List<JSString> {
         match tree {
-            ForDecl(x) => for_decl_0_0(for_binding(x)),
+            ForDecl(_, y) => for_decl_0_0(for_binding(y)),
         }
     }
 
@@ -424,12 +429,12 @@ namespace Names {
     }
 
     inductive LexicalDeclaration {
-        LexDecl(x: BindingList),
+        LexDecl(x: LetOrConst, y: BindingList),
     }
 
     fn lex_decl(tree: LexicalDeclaration) → List<JSString> {
         match tree {
-            LexDecl(x) => lex_decl_0_0(bindings(x)),
+            LexDecl(_, y) => lex_decl_0_0(bindings(y)),
         }
     }
 

@@ -6,7 +6,7 @@ reviewed: 2026-12-31
 A reader can take a real ECMA-262 rule through regeneration, correct a bad step without editing generated code, and prove a law that accounts for both results and side effects.
 
 ## Evidence
-The [design and feature list](../docs/library/javascript-design.md) follow 416 algorithms. A generated interpreter and congruence proofs support certified simplification of the nine read-only operators. `Host::or_coalesce_iff` characterizes `x || y` versus `x ?? y`. Mutating a rule broke a client proof and a local correction restored it. The two corrections for loose equality below apply to the 2026 release.
+The [design and feature list](../docs/library/javascript-design.md) follow 422 algorithms. A generated interpreter and congruence proofs support certified simplification of the nine read-only operators. `Host::or_coalesce_iff` characterizes `x || y` versus `x ?? y`. Mutating a rule broke a client proof and a local correction restored it. The two corrections for loose equality below apply to the 2026 release.
 
 `ShortCircuit::write_back_iff` characterizes an unconditional store. `PropertyOps::one_key` and `simple_key` distinguish when a computed key is converted. The [assignment comparison](../docs/library/javascript-assignments.md) found 28 distinct disagreements across 220 inputs per engine. Both Rust kernels replayed the 220 matching equations. The fixture uses the generated key conversion and records the method receiver and arguments. See [[literal-pattern-replay-cost]] for a cost measured during replay.
 
@@ -38,7 +38,7 @@ The [moving super comparison](../docs/library/javascript-assignments.md#which-pr
 
 `PropertyOps::expand_iff` characterizes expanding a logical assignment into a short circuit and simple assignment, including all right-hand effects. In the [scope experiment](../docs/library/javascript-assignments.md#which-binding-receives-the-write), `same_answer_wrong_object` shows the expressions can return the same symbol while updating different objects. The four shells returned 812 distinct traces for 360 inputs. Both Rust kernels and the checker proved in Lean accepted all 5,401 entries, including the intermediate heaps, 360 final equations and 452 disagreements, at the default per-proof limit.
 
-The [typed call index](../docs/library/javascript-design.md#which-rule-made-this-call) joins 2,131 steps to 704 tests, 834 calls and their generated definitions. It follows 121 narrowed arguments or receivers and marks eight that use explicit assertions. ESMeta agrees on ordered calls outside the BigInt table, which it omits. `MethodScope::base_cases` and the three null-base laws complete the successful-index cases for `super`.
+The [typed call index](../docs/library/javascript-design.md#which-rule-made-this-call) joins 2,137 steps to 704 tests, 835 calls and their generated definitions. It follows 121 narrowed arguments or receivers and marks eight that use explicit assertions. ESMeta agrees on ordered calls outside the BigInt table, which it omits. `MethodScope::base_cases` and the three null-base laws complete the successful-index cases for `super`.
 
 [Private elements](../docs/library/javascript-private.md) have per-object storage and the HTML host check. `Calls::install_during_assignment` proves that the right operand of `=` can install the very field it writes. `missing_before_rhs` rules this out for logical assignment. Both Rust kernels and the checker in Lean replayed 4,497 entries, including accessor, independence, duplicate and host stability laws.
 
@@ -205,6 +205,8 @@ The four [indexed reads](../scripts/ecma-import/compare-access.py) have 586 chec
 [Identifier decoding](../docs/library/javascript-functions.md#when-do-two-spellings-bind-the-same-name) translates three syntax-directed operations from 12 blocks. `Identifiers::literal_iff` proves equality exactly when replacing the escapes gives identical literal trees, assuming scalar code points. `collision` turns that into a condition for the early error correction with a rest parameter.
 
 [Comparing parameter checks with engines](../docs/library/javascript-functions.md#comparing-parameter-checks-with-engines) covers 1,942 scripts. All seven builds rejected the same 230 examples missed by the published checks. QuickJS 2025 also differed on 273 own lengths. Both Rust checkers and Lean accepted 3,884 equations and 776 distinct disagreements. All five shells passed 657 pinned Test262 runs each.
+
+[Constant declarations](../docs/library/javascript-functions.md#can-the-bound-names-tell-us-which-declarations-are-constant) share binding trees with `BoundNames`. Six blocks classify 16 alternatives, ten delegate and two have no answer. `Constant::impossible` constructs a counterexample to any classifier using only bound names, on every list. ESMeta now reports structured calls separately from repeated targets and names the ten source calls checked outside its invocation trees.
 
 [BoundNames](../docs/library/javascript-functions.md#what-does-a-pattern-bind) connects 113 grammar alternatives to 51 imported bodies and the implicit chain rule. `BindingOrder::ordered` proves agreement with a traversal that prepends the leaves. `Parsed::independent` constructs arbitrary arity and binding names together. `Parsed::comma` characterizes the effect of a trailing comma on the published checks.
 

@@ -73,11 +73,12 @@ def function(node):
 
 def children(alt):
     """Keep every child with BoundNames, including parameters of a
-    declaration. A cover carries its successfully refined production.
+    declaration, and the keyword shared with IsConstantDeclaration.
+    A cover carries its successfully refined production.
     """
     if alt.node in REFINED:
         return (REFINED[alt.node],)
-    return tuple(REFINED.get(c, c) for c in alt.children if c in LAYOUT or c in REFINED or c == IDENT)
+    return tuple(REFINED.get(c, c) for c in alt.children if c in LAYOUT or c in REFINED or c in g.KEYWORDS or c == IDENT)
 
 
 def apply(name, args):
@@ -203,7 +204,7 @@ def components():
     strongly connected components in child-before-parent order.
     """
     require(LAYOUT.keys() == g.SHAPES.keys(), "incomplete binding syntax")
-    reach = {node: {node} | {t for _, _, fields in constructors(node) for t in fields.values() if t != IDENT}
+    reach = {node: {node} | {t for _, _, fields in constructors(node) for t in fields.values() if t in LAYOUT}
              for node in LAYOUT}
     for via in LAYOUT:
         for deps in reach.values():
@@ -262,7 +263,7 @@ def functions(rules):
 
 def dispatch(rules):
     fns = functions(rules)
-    parts = []
+    parts = [indent("inductive LetOrConst {\n    Let,\n    Const,\n}")]
     for group in components():
         types = "\n\n".join(datatype(n) for n in group)
         if len(group) > 1:
