@@ -3,7 +3,7 @@
 // A congruence can also be used without a no-wrap hypothesis.
 export import self::separate;
 import self::padding;
-export import examples::c::transfer::layout;
+export import examples::c::transfer::locations;
 import std::data::bitvec::ring;
 import std::num::nat;
 import std::tactic::say;
