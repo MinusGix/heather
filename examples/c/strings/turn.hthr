@@ -33,15 +33,16 @@ namespace C::Store::StringCopy::Call(c: Call) {
         ], Frame::mk((Some(i), ()), mem))
     }
 
-    theorem answer(err, i: u64, mem: Cells):
-        Stmt::advance(c.space, c.arguments(), c.after_zero(err, i, mem), 2)
+    theorem conditional(err, i: u64, mem: Cells, tail: List<Source::Strings::Code>):
+        Stmt::advance(c.space, c.arguments(), Stmt::Point::active(
+            [Source::Strings::found(err), ..tail], Frame::mk((Some(i), ()), mem),
+        ), 2)
         = Stmt::Point::stopped(Ok((Stop::at_zero(i).value(err), mem)))
     {
         let selected :=
             λ (wide: Bool) => if wide { Source::Strings::failed(err) } else { Source::Strings::ret(Source::Strings::index) };
         let pc := λ (wide: Bool) => Stmt::Point::active([
-            selected(wide), Source::Strings::change(Op::add), Source::Strings::scan(err),
-            Source::Strings::check_zero, Source::Strings::clear, Source::Strings::failed(err),
+            selected(wide), ..tail
         ], Frame::mk((Some(i), ()), mem));
         have finish: (wide: Bool) → Stmt::advance(c.space, c.arguments(), pc(wide), 1)
             = Stmt::Point::stopped(Ok((if wide { err } else { i }, mem))) := λ wide => match wide {
@@ -49,6 +50,14 @@ namespace C::Store::StringCopy::Call(c: Call) {
                 true => Refl(),
             };
         finish(Source::Strings::max_result.unsigned_lt_bit(i))
+    }
+
+    theorem answer(err, i: u64, mem: Cells):
+        Stmt::advance(c.space, c.arguments(), c.after_zero(err, i, mem), 2)
+        = Stmt::Point::stopped(Ok((Stop::at_zero(i).value(err), mem)))
+    {
+        c.conditional(err, i, mem, [Source::Strings::change(Op::add), Source::Strings::scan(err),
+            Source::Strings::check_zero, Source::Strings::clear, Source::Strings::failed(err)])
     }
 
     theorem found(

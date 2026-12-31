@@ -1,0 +1,75 @@
+// The edit does not store while it scans. At a hit it moves i + 1
+// bytes, including the terminator. A full scan moves n bytes before
+// clearing the last one. Model both the reads and the library call.
+export import self::edit;
+export import self::agreement;
+import std::core::option;
+import std::core::result;
+import std::tactic::ground;
+
+namespace C::Store::StringCopy::Call(c: Call) {
+    fn Edited(err: u64, out: Stmt::Outcome(64)) → Sort {
+        Source::Strings::edit(err).Ends(c.space, c.arguments(), c.before, out)
+    }
+
+    fn Moved(n: ℕ) → Result<Cells, Fault> {
+        Bulk::memmove(c.space, c.before, c.dst, c.src, 0, 1, n)
+    }
+
+    fn check(err, i: u64) → Stmt::Point(Source::Strings::scope, 64) {
+        Stmt::Point::active(
+            [Source::Strings::search(err), Source::Strings::check_zero, Source::Strings::move(Source::Strings::index),
+                Source::Strings::clear, Source::Strings::failed(err)],
+            Frame::mk((Some(i), ()), c.before),
+        )
+    }
+
+    fn Scanning(err, i: u64) → Sort {
+        Source::Strings::edit(err).Reaches(c.space, c.arguments(), c.before, c.check(err, i))
+    }
+
+    theorem begin(err: u64): c.Scanning(err, 0) {
+        Source::Strings::edit(err).ran(c.space, c.arguments(), c.before, 6)
+    }
+
+    theorem no_bytes(err: u64, zero: c.n = 0): c.Edited(err, Ok((0, c.before))) {
+        have go: Stmt::advance(c.space, c.arguments(), c.check(err, 0), 3) =
+            Stmt::Point::stopped(Ok((0, c.before))) := { rw(arguments, zero); Refl() };
+        Stmt::Reaches::more(c.begin(err), 3, _, go)
+    }
+
+    theorem next_byte(
+        err, i: u64,
+        at: c.Scanning(err, i),
+        low: i < c.n,
+        x: u8,
+        read: c.Read(i, c.before) = Ok(x),
+        nz: x ≠ 0,
+    ): c.Scanning(err, i + 1) {
+        have more: i.unsigned_lt_bit(c.n) = true := leb_true(low);
+        have nonzero: x.eq_bit(0) = false := Decide::bit_of_not(BitVec::eq_decide, nz);
+        rw(Read) in read;
+        have go: Stmt::advance(c.space, c.arguments(), c.check(err, i), 5) = c.check(err, i + 1) :=
+            by ground(check, arguments, Source::Strings::args, Source::Strings::search, Source::Strings::inspect,
+                Source::Strings::load, Source::Strings::change, Source::Strings::set, Stmt::advance, Execution::run,
+                Stmt::next, Stmt::continue_with, Guard::eval, Effect::eval, Test::evaluate, Expr::evaluate, snapshot,
+                Op::apply, more, read, nonzero);
+        Stmt::Reaches::more(at, 5, _, go)
+    }
+
+    theorem failed_scan(
+        err, i: u64,
+        at: c.Scanning(err, i),
+        low: i < c.n,
+        e: Fault,
+        read: c.Read(i, c.before) = Err(e),
+    ): c.Edited(err, Err(e)) {
+        have more: i.unsigned_lt_bit(c.n) = true := leb_true(low);
+        rw(Read) in read;
+        have go: Stmt::advance(c.space, c.arguments(), c.check(err, i), 3) = Stmt::Point::stopped(Err(e)) :=
+            by ground(check, arguments, Source::Strings::args, Source::Strings::search, Source::Strings::inspect,
+                Source::Strings::load, Stmt::advance, Execution::run, Stmt::next, Stmt::continue_with, Guard::eval,
+                Effect::eval, Test::evaluate, Expr::evaluate, snapshot, more, read);
+        Stmt::Reaches::more(at, 3, _, go)
+    }
+}

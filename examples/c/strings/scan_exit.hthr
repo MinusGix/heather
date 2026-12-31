@@ -1,0 +1,79 @@
+// Both exits transfer a positive number of bytes. A failed move
+// stops without issuing the subsequent return or clearing store.
+export import self::scan_steps;
+import std::core::option;
+import std::core::result;
+import std::tactic::ground;
+
+namespace C::Store::StringCopy::Call(c: Call) {
+    fn tail(err: u64) → List<Source::Strings::Code> {
+        [Source::Strings::change(Op::add), Source::Strings::search(err), Source::Strings::check_zero,
+            Source::Strings::move(Source::Strings::index), Source::Strings::clear, Source::Strings::failed(err)]
+    }
+
+    fn return_point(err, i: u64, result: Result<Cells, Fault>) → Stmt::Point(Source::Strings::scope, 64) {
+        match result {
+            Err(e) => Stmt::Point::stopped(Err(e)),
+            Ok(out) => Stmt::Point::active(
+                [Source::Strings::found(err), ..c.tail(err)], Frame::mk((Some(i), ()), out),
+            ),
+        }
+    }
+
+    theorem hit(
+        err, i: u64,
+        at: c.Scanning(err, i),
+        low: i < c.n, read: c.Read(i, c.before) = Ok(0),
+    ): Source::Strings::edit(err).Reaches(c.space, c.arguments(), c.before,
+        c.return_point(err, i, c.Moved(i.to_nat() + 1)))
+    {
+        have more: i.unsigned_lt_bit(c.n) = true := leb_true(low);
+        have width: (i + 1).to_nat() = i.to_nat() + 1 := by omega;
+        rw(Read) in read;
+        have go: Stmt::advance(c.space, c.arguments(), c.check(err, i), 5)
+            = c.return_point(err, i, c.Moved(i.to_nat() + 1)) := {
+                rw(Moved);
+                by ground(return_point, tail, check, arguments, Source::Strings::args, Source::Strings::search,
+                    Source::Strings::inspect, Source::Strings::success, Source::Strings::move,
+                    Source::Strings::inclusive, Source::Strings::load, Stmt::advance, Execution::run, Stmt::next,
+                    Stmt::continue_with, Guard::eval, Effect::eval, Test::evaluate, Expr::evaluate, snapshot, Bulk::eval,
+                    Op::apply, more, read, width)
+            };
+        Stmt::Reaches::more(at, 5, _, go)
+    }
+
+    fn clear_point(err: u64, result: Result<Cells, Fault>) → Stmt::Point(Source::Strings::scope, 64) {
+        match result {
+            Err(e) => Stmt::Point::stopped(Err(e)),
+            Ok(out) => Stmt::Point::active([Source::Strings::clear, Source::Strings::failed(err)],
+                Frame::mk((Some(c.n), ()), out)),
+        }
+    }
+
+    theorem full(err: u64, at: c.Scanning(err, c.n), positive: c.n ≠ 0):
+        Source::Strings::edit(err).Reaches(c.space, c.arguments(), c.before, c.clear_point(err, c.Moved(c.n.to_nat())))
+    {
+        have end: c.n.unsigned_lt_bit(c.n) = false := leb_false(by omega);
+        have nz: c.n.eq_bit(0) = false := Decide::bit_of_not(BitVec::eq_decide, positive);
+        have go: Stmt::advance(c.space, c.arguments(), c.check(err, c.n), 4)
+            = c.clear_point(err, c.Moved(c.n.to_nat())) := {
+                rw(Moved);
+                by ground(clear_point, check, arguments, Source::Strings::args, Source::Strings::search, Source::Strings::move, Stmt::advance,
+                    Execution::run, Stmt::next, Stmt::continue_with, Guard::eval, Test::evaluate, Expr::evaluate, snapshot,
+                    Bulk::eval, end, nz)
+            };
+        Stmt::Reaches::more(at, 4, _, go)
+    }
+
+    theorem clear(
+        err: u64, mem, out: Cells,
+        at: Source::Strings::edit(err).Reaches(c.space, c.arguments(), c.before, c.clear_point(err, Ok(mem))),
+        wrote: c.Write(c.n - 1, mem, 0) = Ok(out),
+    ): c.Edited(err, Ok((err, out))) {
+        rw(Write) in wrote;
+        have go: Stmt::advance(c.space, c.arguments(), c.clear_point(err, Ok(mem)), 4) =
+            Stmt::Point::stopped(Ok((err, out))) := by ground(clear_point, arguments, Source::Strings::args, Stmt::advance,
+                Execution::run, Stmt::next, Stmt::continue_with, Effect::eval, Expr::evaluate, snapshot, Op::apply, wrote);
+        Stmt::Reaches::more(at, 4, _, go)
+    }
+}

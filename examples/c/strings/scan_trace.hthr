@@ -1,0 +1,80 @@
+// A successful move gives two live ranges, even though it may not
+// change any bytes. Keep the starting addresses with the range proof.
+export import self::scan_exit;
+import std::core::option;
+import std::core::result;
+import std::tactic::ground;
+
+namespace C::Store::StringCopy {
+    struct Ranges(c: Call, n: ℕ) {
+        d: Address,
+        s: Address,
+        dst: c.dst = Some(d),
+        src: c.src = Some(s),
+        room: Bulk::Move(c.space, d, s, n),
+    }
+
+    namespace Ranges({ c: Call }, { n: ℕ }, r: Ranges(c, n)) {
+        fn image → Cells { Bulk::snapshot(c.before, r.d, r.s, n) }
+
+        fn cleared → Cells { put(r.image(), offset(r.d, n - 1), 0) }
+
+        theorem moved: c.Moved(n) = Ok(r.image()) { rw(Call::Moved, r.dst, r.src); Bulk::runs(r.room, c.before, 0, 1) }
+
+        theorem clear_last(nonempty: c.n ≠ 0, full: n = c.n.to_nat()):
+            c.Write(c.n - 1, r.image(), 0) = Ok(r.cleared())
+        {
+            have index: (c.n - 1).to_nat() = n - 1 := by omega;
+            rw(Call::Write, r.dst, index);
+            write_byte(r.room.target, r.image(), 0, n - 1, by omega, 0)
+        }
+    }
+
+    theorem Call::ranges(c: Call, n: ℕ, out: Cells, moved: c.Moved(n) = Ok(out)): ∃ r: Ranges(c, n), out = r.image() {
+        have ⟨d, s, dst, src, valid, equal⟩ :=
+            Bulk::exact(c.space, c.before, c.dst, c.src, 0, 1, n, out).mp(moved);
+        ⟨Ranges::mk(d, s, dst, src, valid), equal⟩
+    }
+
+    inductive Seen(c: Call): u64 → Sort {
+        start: Seen(c, 0),
+        more(i: u64, x: u8, prev: Seen(c, i), low: i < c.n,
+            read: c.Read(i, c.before) = Ok(x), nz: x ≠ 0): Seen(c, i + 1),
+    }
+
+    theorem Seen::head({ c: Call }, { i: u64 }, h: Seen(c, i), err: u64): c.Scanning(err, i) {
+        match h {
+            start => c.begin(err),
+            more(j, x, _, low, read, nz) with (ih) => c.next_byte(err, j, ih, low, x, read, nz),
+        }
+    }
+
+    inductive Scan(c: Call): Stop → Cells → Sort {
+        empty(zero: c.n = 0): Scan(c, Stop::empty, c.before),
+        found(i: u64, prev: Seen(c, i), low: i < c.n,
+            read: c.Read(i, c.before) = Ok(0),
+            r: Ranges(c, i.to_nat() + 1)): Scan(c, Stop::at_zero(i), r.image()),
+        truncated(prev: Seen(c, c.n), positive: c.n ≠ 0,
+            r: Ranges(c, c.n.to_nat())): Scan(c, Stop::truncated, r.cleared()),
+    }
+
+    theorem Scan::runs(
+        { c: Call }, { why: Stop }, { mem: Cells },
+        h: Scan(c, why, mem),
+        err: u64,
+    ): c.Edited(err, Ok((why.value(err), mem))) {
+        match h {
+            empty(zero) => c.no_bytes(err, zero),
+            found(i, prev, low, read, r) => {
+                have ran := c.hit(err, i, prev.head(err), low, read);
+                rw(r.moved) in ran;
+                Stmt::Reaches::more(ran, 2, _, c.conditional(err, i, r.image(), c.tail(err)))
+            },
+            truncated(prev, positive, r) => {
+                have ran := c.full(err, prev.head(err), positive);
+                rw(r.moved) in ran;
+                c.clear(err, r.image(), r.cleared(), ran, r.clear_last(positive, Refl()))
+            },
+        }
+    }
+}

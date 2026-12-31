@@ -1,0 +1,115 @@
+// No postcondition is assigned to an invalid read or failed move.
+// These faults are derivable from the edited C statements as well.
+export import self::scan_trace;
+import std::core::loop;
+import std::core::option;
+import std::core::result;
+import std::tactic::ground;
+
+namespace C::Store::StringCopy::Call(c: Call) {
+    fn ScanSuccess → Sort { ∃ why: Stop, ∃ out: Cells, Scan(c, why, out) }
+
+    fn ScanFailure → Sort { ∃ e: Fault, (err: u64) → c.Edited(err, Err(e)) }
+
+    fn Scanned → Sort { c.ScanSuccess() ∨ c.ScanFailure() }
+
+    theorem scan_end(path: Seen(c, c.n)): c.Scanned() {
+        if zero: c.n = 0 {
+            Inl(⟨Stop::empty, c.before, Scan::empty(zero)⟩)
+        } else {
+            match moved: c.Moved(c.n.to_nat()) {
+                Err(e) => Inr(⟨e, λ err => {
+                    have failed := c.full(err, path.head(err), zero);
+                    rw(moved) in failed;
+                    failed
+                }⟩),
+                Ok(mem) => {
+                    have ⟨r, _⟩ := c.ranges(c.n.to_nat(), mem, moved);
+                    Inl(⟨Stop::truncated, r.cleared(), Scan::truncated(path, zero, r)⟩)
+                },
+            }
+        }
+    }
+
+    theorem scan_hit(i: u64, path: Seen(c, i), low: i < c.n, read: c.Read(i, c.before) = Ok(0)): c.Scanned() {
+        match moved: c.Moved(i.to_nat() + 1) {
+            Err(e) => Inr(⟨e, λ err => {
+                have failed := c.hit(err, i, path.head(err), low, read);
+                rw(moved) in failed;
+                failed
+            }⟩),
+            Ok(mem) => {
+                have ⟨r, _⟩ := c.ranges(i.to_nat() + 1, mem, moved);
+                Inl(⟨Stop::at_zero(i), r.image(), Scan::found(i, path, low, read, r)⟩)
+            },
+        }
+    }
+
+    theorem scan_terminates: c.Scanned() {
+        let measure := λ (i: u64) => c.n.to_nat() - i.to_nat();
+        let inv := λ (i: u64) => i.to_nat() <= c.n.to_nat() → Seen(c, i) → c.Scanned();
+        have step: (i: u64) → ((j: u64) → measure(j) < measure(i) → inv(j)) → inv(i) := λ i ih bound path => {
+            if low: i < c.n {
+                match read: c.Read(i, c.before) {
+                    Err(e) => Inr(⟨e, λ err => c.failed_scan(err, i, path.head(err), low, e, read)⟩),
+                    Ok(x) => if hit: x = 0 {
+                        rw(hit) in read;
+                        c.scan_hit(i, path, low, read)
+                    } else {
+                        have less: c.n.to_nat() - (i + 1).to_nat() < c.n.to_nat() - i.to_nat() := by omega;
+                        ih(i + 1, less, by omega, Seen::more(i, x, path, low, read, hit))
+                    },
+                }
+            } else {
+                have last: i = c.n := BitVec::to_nat_inj(by omega);
+                rw(last) in path;
+                c.scan_end(path)
+            }
+        };
+        have room: c.n.to_nat() - 0 < c.n.to_nat() + 1 := by omega;
+        measure_induction(measure, inv, step, c.n.to_nat() + 1, 0, room, by omega, Seen::start)
+    }
+
+    theorem edited_source(
+        input: Source::Strings::Input, err: u64,
+        parsed: input.read() = Some(Source::Strings::edit(err)),
+        out: Stmt::Outcome(64),
+    ): c.From(input, out) ↔ c.Edited(err, out) {
+        ⟨
+            λ h => {
+                have ⟨code, read, ran⟩ := h;
+                have eq := Option::some_inj(read.symm.trans(parsed));
+                rw(eq) in ran;
+                ran
+            },
+            λ h => ⟨Source::Strings::edit(err), parsed, h⟩,
+        ⟩
+    }
+
+    theorem scan_returns(err, word: u64, mem: Cells):
+        c.Edited(err, Ok((word, mem))) ↔ ∃ why: Stop, Scan(c, why, mem) ∧ word = why.value(err)
+    {
+        ⟨
+            λ ran => match c.scan_terminates {
+                Inl(ok) => {
+                    have ⟨why, after, trace⟩ := ok;
+                    have eq :=
+                        Source::Strings::edit(err).unique(c.space, c.arguments(), c.before, ran, trace.runs(err));
+                    have same: word = why.value(err) ∧ mem = after := by ground(eq);
+                    rw(-same.right) in trace;
+                    ⟨why, trace, same.left⟩
+                },
+                Inr(bad) => {
+                    have ⟨e, failed⟩ := bad;
+                    have clash := Source::Strings::edit(err).unique(c.space, c.arguments(), c.before, ran, failed(err));
+                    by ground(clash)
+                },
+            },
+            λ h => {
+                have ⟨why, path, eq⟩ := h;
+                rw(eq);
+                path.runs(err)
+            },
+        ⟩
+    }
+}
