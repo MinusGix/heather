@@ -165,7 +165,7 @@ def uses(index, name):
                 if target:
                     result.append(f"    conversion column for ~{target}~")
                 for arg in arguments(call):
-                    if arg["refine"]:
+                    if "refined" in arg:
                         evidence = ", ".join(map(address, arg["evidence"]))
                         if "assertions" in arg:
                             evidence += " (assertions " + ", ".join(map(address, arg["assertions"])) + ")"

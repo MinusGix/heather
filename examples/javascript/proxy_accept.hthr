@@ -1,0 +1,59 @@
+// Both directions, including the final state. The quantified keys
+// below describe observations, with no heap stability assumption.
+import self::proxy_check;
+
+namespace ProxyKeys {
+    fn Accepted<S>(ext: Extensibility<S>, m: OwnMethods<S>, id: ℕ, offered: List<PropertyKey>, s, t: S) → Sort {
+        NoDup(offered) ∧ (∃ open: Bool, ∃ u, v: S, ∃ rows: List<Seen>,
+            ext.is_extensible(id).run(s) = (Ok(open), u)
+                ∧ m.keys(id).run(u) = (Ok(names(rows)), v)
+                ∧ Reads(m, id, rows, v, t)
+                ∧ Allows(open, rows, offered))
+    }
+
+    theorem clean_result<S>(
+        ops: PropertyOps<S>, ext: Extensibility<S>, m: OwnMethods<S>, id: ℕ, offered, xs: List<PropertyKey>, s, t: S,
+        ok: check(ops, ext, m, id, offered).run(s) = (Ok(xs), t),
+    ): NoDup(offered) {
+        match h: duplicate(offered) {
+            false => unique(offered).mp(h),
+            true => { rw(check, h) in ok; by ground(ok, PropertyOps::error) },
+        }
+    }
+
+    theorem sound<S>(
+        ops: PropertyOps<S>, ext: Extensibility<S>, m: OwnMethods<S>, id: ℕ, offered, xs: List<PropertyKey>, s, t: S,
+        ok: check(ops, ext, m, id, offered).run(s) = (Ok(xs), t),
+    ): xs = offered ∧ Accepted(ext, m, id, offered, s, t) {
+        have clean := clean_result(ops, ext, m, id, offered, xs, s, t, ok);
+        rw(distinct(ops, ext, m, id, offered, clean)) in ok;
+        have ⟨open, u, tested, second⟩ :=
+            Eval::split_ok(ext.is_extensible(id), query(ops, m, id, offered), s, t, xs, ok);
+        have ⟨keys, v, listed, third⟩ :=
+            Eval::split_ok(m.keys(id), compare(ops, m, id, offered, open), u, t, xs, second);
+        have ⟨g, w, ran, returned⟩ := Eval::split_ok(inspect(m, id, keys), finish(ops, offered, open), v, t, xs, third);
+        have ⟨rows, same, parts, read⟩ := observed(m, id, keys, v, w, g, ran);
+        rw(-same) in listed;
+        rw(-parts) in returned;
+        have answer := finish_ok(ops, offered, xs, open, rows, w, t, clean).mp(returned);
+        rw(answer.right.right) in read;
+        ⟨answer.right.left, clean, open, u, v, rows, tested, listed, read, answer.left⟩
+    }
+
+    theorem accept<S>(
+        ops: PropertyOps<S>, ext: Extensibility<S>, m: OwnMethods<S>, id: ℕ, offered: List<PropertyKey>, s, t: S,
+        permitted: Accepted(ext, m, id, offered, s, t),
+    ): check(ops, ext, m, id, offered).run(s) = (Ok(offered), t) {
+        have ⟨open, u, v, rows, tested, listed, read, allowed⟩ := permitted.right;
+        have first :=
+            after_reads(ops, ext, m, id, offered, open, rows, s, u, v, t, permitted.left, tested, listed, read);
+        first.trans(finish_ok(ops, offered, offered, open, rows, t, t, permitted.left).mpr(⟨allowed, Refl(), Refl()⟩))
+    }
+
+    theorem checked<S>(
+        ops: PropertyOps<S>, ext: Extensibility<S>, m: OwnMethods<S>, id: ℕ, offered, xs: List<PropertyKey>, s, t: S,
+    ): check(ops, ext, m, id, offered).run(s) = (Ok(xs), t) ↔ xs = offered ∧ Accepted(ext, m, id, offered, s, t) {
+        ⟨sound(ops, ext, m, id, offered, xs, s, t),
+            λ h => { rw(h.left); accept(ops, ext, m, id, offered, s, t, h.right) }⟩
+    }
+}

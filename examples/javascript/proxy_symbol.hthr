@@ -1,0 +1,57 @@
+// Two keys suffice to break the names-then-symbols identity on a
+// proxy. The target may even be non-extensible with both keys fixed.
+// Compare the three public methods from the same initial state, then
+// read the arrays they actually return via CreateListFromArrayLike.
+import self::proxy_layer;
+import self::list_observe;
+
+namespace ProxyKeys {
+    fn answers<X: Sort>(
+        f: JSArray::Factory<X>,
+        id: ℕ,
+        l: ProxyLink,
+        descriptors: OwnLookup<JSArray::Heap<X>>,
+        s: JSArray::Heap<X>,
+    ) → KeyArrays::Answers<X> {
+        KeyArrays::compare(f, layer(default_target(f), id, λ _ => Live(l), descriptors), id, s)
+    }
+
+    theorem observable<X: Sort>(
+        f: JSArray::Factory<X>, id: ℕ, l: ProxyLink, descriptors: OwnLookup<JSArray::Heap<X>>, trap: ℕ, a: Value,
+        keys: List<PropertyKey>, s, u, v, t: JSArray::Heap<X>,
+        got: lookup(default_target(f), l).run(s) = (Ok(Some(trap)), u),
+        called: invoke(default_target(f), l, trap).run(u) = (Ok(a), v),
+        seen: read(default_target(f), a).run(v) = (Ok(keys), t),
+        room: Dictionary::Space(t), small: keys.len() <= 2 ^ 53,
+        order: Perm(PropertyKey, t.keys(l.target), keys),
+    ): KeyArrays::Snapshot(f, keys, answers(f, id, l, descriptors, s), t, t, t) {
+        have reply := permuted(f, l, trap, a, keys, s, u, v, t, got, called, seen, room.valid, order);
+        outputs(f, default_target(f), id, λ _ => Live(l), descriptors, keys, s, t, reply, room, small)
+    }
+
+    theorem symbol_first<X: Sort>(
+        f: JSArray::Factory<X>, id: ℕ, l: ProxyLink, descriptors: OwnLookup<JSArray::Heap<X>>, trap: ℕ, a: Value,
+        sym: ℕ, name: JSString, s, u, v, t: JSArray::Heap<X>,
+        got: lookup(default_target(f), l).run(s) = (Ok(Some(trap)), u),
+        called: invoke(default_target(f), l, trap).run(u) = (Ok(a), v),
+        seen: read(default_target(f), a).run(v) = (Ok([SymbolKey(sym), StringKey(name)]), t),
+        room: Dictionary::Space(t),
+        keys: t.keys(l.target) = [StringKey(name), SymbolKey(sym)],
+    ):
+        KeyArrays::Snapshot(f, [SymbolKey(sym), StringKey(name)], answers(f, id, l, descriptors, s), t, t, t)
+            ∧ ¬KeyArrays::Combines(KeyArrays::Read(f), answers(f, id, l, descriptors, s))
+    {
+        let xs := [SymbolKey(sym), StringKey(name)];
+        let out := answers(f, id, l, descriptors, s);
+        have swap: Perm(PropertyKey, t.keys(l.target), xs) := {
+            rw(keys);
+            Perm::swap(StringKey(name), SymbolKey(sym), [])
+        };
+        have two: 2 <= 2 ^ 53 := by decide;
+        have post := observable(f, id, l, descriptors, trap, a, xs, s, u, v, t, got, called, seen, room, two, swap);
+        ⟨post, λ combines => {
+            have sorted := KeyArrays::operational(f, xs, out, t, t, t, post).mp(combines).left;
+            KeyArrays::interleaved(sym, name, KeyArrays::recover(xs, sorted))
+        }⟩
+    }
+}

@@ -24,8 +24,9 @@ import define_model
 import write_model
 import display_model
 import entries_model
+import proxy_model
 import list_model
-from source import LIST_FROM_ARRAY
+from source import LIST_FROM_ARRAY, PROXY_KEYS
 from source import ARRAY_FROM_LIST, OWN_NAMES, OWN_SYMBOLS, PUBLIC_KEYS, REFLECT_KEYS
 import array_model
 import batch_model
@@ -483,6 +484,10 @@ class Flow:
         if arg["refine"]:
             if not members(ty) <= members(arg["expected"]):
                 raise ValueError(f"cannot refine {arg['text']} from {ty} to {arg['expected']}")
+        # Preserve a known stronger type even for a broad formal
+        # parameter. GetMethod accepts any Value, for example, but a
+        # proxy passes its handler only after the Object assertion.
+        if arg["refine"] or (why and members(ty) < members(arg["inferred"])):
             arg.update(refined=ty, evidence=sorted(why))
 
     def assign(self, name, expr, catalog, path, *, new):
@@ -580,6 +585,11 @@ class Flow:
             # The translated operation has a stronger codomain than its
             # ecmarkup header. No successful path returns an object.
             ty = "Primitive"
+        if re.fullmatch(rf"\? CreateListFromArrayLike\({VAR}, ~property-key~\)", expr):
+            # ArrayLike::restricted and key_success witness this refinement.
+            if ty != "List<Value>":
+                raise ValueError("unexpected array-like list result")
+            ty = "List<Key>"
         self.facts[name] = ty, why | {path}
 
     def check_suppressed(self, site, data, catalog):
@@ -894,6 +904,8 @@ def check_rule(rule, catalog):
     """Visit both branches, including the effects of early return and throw."""
     if rule.clause in REFLECT_METHODS:
         reflect_model.read(rule)
+    if rule.clause == PROXY_KEYS:
+        proxy_model.read(rule)
     if rule.clause in KEY_HEADERS:
         key_order_model.read(rule)
         return check_typed(rule, catalog, {})
@@ -1072,7 +1084,8 @@ def check_rule(rule, catalog):
                 target, _ = flow.fact(m[2], catalog)
                 actual, _ = flow.fact(m[1], catalog)
                 need = {"List<MapEntry>": "MapEntry", "List<SetCell>": "Value",
-                        "List<PrivateElement>": "PrivateElement", "List<CodePoint>": "CodePoint"}.get(target)
+                        "List<PrivateElement>": "PrivateElement", "List<Key>": "Key",
+                        "List<CodePoint>": "CodePoint"}.get(target)
                 if not need or not members(actual) <= members(need):
                     raise ValueError(f"cannot append {actual} to {target}")
             elif m := re.fullmatch(rf"Return 𝔽\(({VAR})\)\.", text):
@@ -1080,6 +1093,17 @@ def check_rule(rule, catalog):
                     raise ValueError("expected a non-negative count")
                 flow = None
             elif m := re.fullmatch(rf"Let ({VAR}) be (.+)\.", text):
+                if rule.clause == PROXY_KEYS and m[2] == "a new empty List":
+                    # The reader binds fresh lists, and each Append
+                    # below must type-check against this element type.
+                    flow.declared[m[1]] = "List<Key>"
+                    continue
+                if rule.clause == PROXY_KEYS and (copy := re.fullmatch(
+                        rf"a List whose elements are the elements of ({VAR})", m[2])):
+                    if flow.fact(copy[1], catalog)[0] != "List<Key>":
+                        raise ValueError("expected a verified key list")
+                    flow.declared[m[1]] = "List<Key>"
+                    continue
                 flow.assign(m[1], m[2], catalog, path, new=True)
                 # ValidateNonRevokedProxy implies a non-null target at
                 # this point. Carry the fact onto the immediate local

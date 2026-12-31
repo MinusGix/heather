@@ -1,0 +1,64 @@
+// Every successful removal witnesses a single pick. A failed search
+// certifies absence, even in an input that contains repetitions.
+import self::proxy_keys;
+
+namespace ProxyKeys {
+    theorem unique(xs: List<PropertyKey>): duplicate(xs) = false ↔ NoDup(xs) {
+        rw(duplicate);
+        match nodup_dec(PropertyKey::decidable_eq, xs) {
+            Inl(d) => ⟨λ _ => d, λ _ => Refl()⟩,
+            Inr(u) => ⟨λ bad => by ground, λ d => false_elim(not_dup_of_nodup(xs, d, u))⟩,
+        }
+    }
+
+    fn Removal(k: PropertyKey, xs: List<PropertyKey>, out: Option<List<PropertyKey>>) → Sort {
+        match out {
+            None => Mem(k, xs) → Empty,
+            Some(rest) => Picks(PropertyKey, k, xs, rest),
+        }
+    }
+
+    theorem removal(k: PropertyKey, xs: List<PropertyKey>): Removal(k, xs, remove(k, xs)) {
+        match xs {
+            [] => λ bad => bad,
+            [x, ..tail] with (ih) => if same: x = k {
+                rw(same);
+                Picks::head(k, tail)
+            } else {
+                match remove(k, tail) {
+                    None => {
+                        λ m => match m {
+                            Inl(eq) => same(eq.symm),
+                            Inr(n) => ih(n),
+                        }
+                    },
+                    Some(rest) => {
+                        Picks::later(k, x, tail, rest, ih)
+                    },
+                }
+            },
+        }
+    }
+
+    theorem picked(
+        k: PropertyKey, xs, rest: List<PropertyKey>,
+        done: remove(k, xs) = Some(rest),
+    ): Picks(PropertyKey, k, xs, rest) {
+        have cert := removal(k, xs);
+        rw(done) in cert;
+        cert
+    }
+
+    theorem choose(k: PropertyKey, xs: List<PropertyKey>, m: Mem(k, xs)):
+        ∃ rest: List<PropertyKey>, remove(k, xs) = Some(rest)
+    {
+        match hit: remove(k, xs) {
+            Some(rest) => ⟨rest, hit⟩,
+            None => {
+                have cert := removal(k, xs);
+                rw(hit) in cert;
+                false_elim(cert(m))
+            },
+        }
+    }
+}

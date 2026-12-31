@@ -1,0 +1,86 @@
+// The slots are captured before GetMethod. The branch without a trap
+// delegates from the state left by the getter. Otherwise the handler
+// receives the target as its only argument and itself as this.
+import self::proxy_accept;
+import self::list_keys;
+
+namespace ProxyKeys {
+    struct Context<S> {
+        vm: Calls<S>,
+        symbol: ℕ,
+        digits: DecimalFormat,
+        policy: NumericText::Policy,
+        ext: Extensibility<S>,
+        target: OwnMethods<S>,
+    }
+
+    fn own<S>(c: Context<S>, proxy: ProxyStatus) → Eval<S, List<PropertyKey>> {
+        proxy.own_keys(c.vm, c.symbol, c.digits, c.policy, c.ext, c.target)
+    }
+
+    fn lookup<S>(c: Context<S>, l: ProxyLink) → Eval<S, Option<ℕ>> {
+        c.vm.get_method(Object(l.handler), StringKey(JSString::ascii("ownKeys")))
+    }
+
+    fn invoke<S>(c: Context<S>, l: ProxyLink, trap: ℕ) → Eval<S, Value> {
+        c.vm.call(Object(trap), Object(l.handler), Some([Object(l.target)]))
+    }
+
+    fn read<S>(c: Context<S>, v: Value) → Eval<S, List<PropertyKey>> {
+        ArrayLike::keys(c.vm, c.symbol, c.digits, c.policy, v)
+    }
+
+    fn validate<S>(c: Context<S>, l: ProxyLink, xs: List<PropertyKey>) → Eval<S, List<PropertyKey>> {
+        check(c.vm.ops, c.ext, c.target, l.target, xs)
+    }
+
+    fn list<S>(c: Context<S>, l: ProxyLink, v: Value) → Eval<S, List<PropertyKey>> {
+        read(c, v).bind(validate(c, l))
+    }
+
+    fn route<S>(c: Context<S>, l: ProxyLink, trap: Option<ℕ>) → Eval<S, List<PropertyKey>> {
+        match trap {
+            None => c.target.keys(l.target),
+            Some(id) => invoke(c, l, id).bind(list(c, l)),
+        }
+    }
+
+    theorem revoked<S>(c: Context<S>, s: S): own(c, Revoked).run(s) = c.vm.ops.error(TypeError).run(s) {
+        Refl()
+    }
+
+    theorem live<S>(c: Context<S>, l: ProxyLink, s: S): own(c, Live(l)).run(s) = lookup(c, l).bind(route(c, l)).run(s) {
+        Refl()
+    }
+
+    theorem delegating<S>(
+        c: Context<S>, l: ProxyLink, s, t: S,
+        absent: lookup(c, l).run(s) = (Ok(None), t),
+    ): own(c, Live(l)).run(s) = c.target.keys(l.target).run(t) {
+        live(c, l, s).trans(Eval::bind_ok(e = lookup(c, l), s = s, absent, route(c, l)))
+    }
+
+    theorem handler<S>(
+        c: Context<S>, l: ProxyLink, trap: ℕ, s, t: S,
+        got: lookup(c, l).run(s) = (Ok(Some(trap)), t),
+    ): own(c, Live(l)).run(s) = invoke(c, l, trap).bind(list(c, l)).run(t) {
+        live(c, l, s).trans(Eval::bind_ok(e = lookup(c, l), s = s, got, route(c, l)))
+    }
+
+    theorem reply<S>(
+        c: Context<S>, l: ProxyLink, trap: ℕ, a: Value, s, t, u: S,
+        got: lookup(c, l).run(s) = (Ok(Some(trap)), t),
+        called: invoke(c, l, trap).run(t) = (Ok(a), u),
+    ): own(c, Live(l)).run(s) = list(c, l, a).run(u) {
+        handler(c, l, trap, s, t, got).trans(Eval::bind_ok(e = invoke(c, l, trap), s = t, called, list(c, l)))
+    }
+
+    theorem result<S>(
+        c: Context<S>, l: ProxyLink, trap: ℕ, a: Value, xs: List<PropertyKey>, s, t, u, v: S,
+        got: lookup(c, l).run(s) = (Ok(Some(trap)), t),
+        called: invoke(c, l, trap).run(t) = (Ok(a), u),
+        read_all: read(c, a).run(u) = (Ok(xs), v),
+    ): own(c, Live(l)).run(s) = validate(c, l, xs).run(v) {
+        reply(c, l, trap, a, s, t, u, got, called).trans(Eval::bind_ok(e = read(c, a), s = u, read_all, validate(c, l)))
+    }
+}

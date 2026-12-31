@@ -1,0 +1,89 @@
+// A duplicate is a property of the completed list. Even a prefix
+// containing duplicates cannot mask a later throw. A non-key instead
+// terminates the read immediately, before any subsequent getter.
+import self::proxy_path;
+
+namespace ProxyKeys {
+    theorem failed_lookup<S>(
+        c: Context<S>, l: ProxyLink, s, t: S, e: Value,
+        bad: lookup(c, l).run(s) = (Err(e), t),
+    ): own(c, Live(l)).run(s) = (Err(e), t) {
+        live(c, l, s).trans(Eval::bind_err(e = lookup(c, l), s = s, bad, route(c, l)))
+    }
+
+    theorem failed_call<S>(
+        c: Context<S>, l: ProxyLink, trap: ℕ, s, t, u: S, e: Value,
+        got: lookup(c, l).run(s) = (Ok(Some(trap)), t),
+        bad: invoke(c, l, trap).run(t) = (Err(e), u),
+    ): own(c, Live(l)).run(s) = (Err(e), u) {
+        handler(c, l, trap, s, t, got).trans(Eval::bind_err(e = invoke(c, l, trap), s = t, bad, list(c, l)))
+    }
+
+    theorem failed_read<S>(
+        c: Context<S>, l: ProxyLink, trap: ℕ, a: Value, s, t, u, v: S, e: Value,
+        got: lookup(c, l).run(s) = (Ok(Some(trap)), t),
+        called: invoke(c, l, trap).run(t) = (Ok(a), u),
+        bad: read(c, a).run(u) = (Err(e), v),
+    ): own(c, Live(l)).run(s) = (Err(e), v) {
+        reply(c, l, trap, a, s, t, u, got, called).trans(Eval::bind_err(e = read(c, a), s = u, bad, validate(c, l)))
+    }
+
+    fn Prefix<S>(c: Context<S>, l: ProxyLink, trap, obj: ℕ, len: JSSize, xs: List<PropertyKey>, s, w: S) → Sort {
+        ∃ t, u, v: S, lookup(c, l).run(s) = (Ok(Some(trap)), t)
+            ∧ invoke(c, l, trap).run(t) = (Ok(Object(obj)), u)
+            ∧ c.vm.length_of_array_like(c.symbol, c.policy, obj).run(u) = (Ok(len), v)
+            ∧ Eval::Reads(ArrayLike::item(c.vm, c.symbol, c.digits, obj, ArrayLike::as_key), xs, 0, v, w)
+    }
+
+    theorem interrupted_list<S>(
+        c: Context<S>, l: ProxyLink, trap, obj: ℕ, len: JSSize, xs: List<PropertyKey>, s, w, z: S, e: Value,
+        seen: Prefix(c, l, trap, obj, len, xs, s, w),
+        inside: xs.len() < len.value,
+        bad: ArrayLike::item(c.vm, c.symbol, c.digits, obj, ArrayLike::as_key, xs.len()).run(w) = (Err(e), z),
+    ): own(c, Live(l)).run(s) = (Err(e), z) {
+        have ⟨t, u, v, got, called, measured, prefix⟩ := seen;
+        have fail := ArrayLike::failure(c.vm, c.symbol, c.digits, c.policy, obj, ArrayLike::as_key,
+            len, u, v, w, z, xs, e, measured, prefix, inside, bad);
+        failed_read(c, l, trap, Object(obj), s, t, u, z, e, got, called, fail)
+    }
+
+    theorem thrown_getter<S>(
+        c: Context<S>, l: ProxyLink, trap, obj: ℕ, len, i: JSSize, xs: List<PropertyKey>, s, w, z: S, e: Value,
+        seen: Prefix(c, l, trap, obj, len, xs, s, w),
+        inside: xs.len() < len.value,
+        at: xs.len() = i.value,
+        bad: c.vm.ops.get_object(obj, StringKey(DecimalKey::text(i))).run(w) = (Err(e), z),
+    ): own(c, Live(l)).run(s) = (Err(e), z) {
+        apply interrupted_list(c, l, trap, obj, len, xs, s, w, z, e, seen, inside);
+        rw(at);
+        ArrayLike::threw(c.vm, c.symbol, c.digits, obj, ArrayLike::as_key, i, w, z, e, bad)
+    }
+
+    theorem non_key<S>(
+        c: Context<S>, l: ProxyLink, trap, obj: ℕ, len, i: JSSize, xs: List<PropertyKey>, s, w, z: S, x: Value,
+        seen: Prefix(c, l, trap, obj, len, xs, s, w),
+        inside: xs.len() < len.value,
+        at: xs.len() = i.value,
+        hit: c.vm.ops.get_object(obj, StringKey(DecimalKey::text(i))).run(w) = (Ok(x), z),
+        bad: ArrayLike::as_key(x) = None,
+    ): own(c, Live(l)).run(s) = c.vm.ops.error(TypeError).run(z) {
+        let err := c.vm.ops.allocate(TypeError, z);
+        apply interrupted_list(c, l, trap, obj, len, xs, s, w, err.snd, Object(err.fst), seen, inside);
+        rw(at);
+        ArrayLike::rejected(c.vm, c.symbol, c.digits, obj, ArrayLike::as_key, i, w, z, x, hit, bad)
+    }
+
+    theorem duplicate_list<S>(
+        c: Context<S>, l: ProxyLink, trap, obj: ℕ, len: JSSize, xs: List<PropertyKey>, s, w: S,
+        seen: Prefix(c, l, trap, obj, len, xs, s, w),
+        all: xs.len() = len.value,
+        dup: Dup(xs),
+    ): own(c, Live(l)).run(s) = c.vm.ops.error(TypeError).run(w) {
+        have ⟨t, u, v, got, called, measured, prefix⟩ := seen;
+        have done := ArrayLike::success(c.vm, c.symbol, c.digits, c.policy, obj, ArrayLike::as_key,
+            len, u, v, w, xs, measured).mpr(⟨all, prefix⟩);
+        rw(result(c, l, trap, Object(obj), xs, s, t, u, w, got, called, done), validate,
+            duplicates(c.vm.ops, c.ext, c.target, l.target, xs, λ d => not_dup_of_nodup(xs, d, dup)));
+        Refl()
+    }
+}

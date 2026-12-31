@@ -1,0 +1,72 @@
+// Each descriptor lookup sees the state left by the preceding one.
+// Neither the initial heap nor the final heap need contain all of
+// these descriptors simultaneously.
+import self::proxy_seen;
+
+namespace ProxyKeys {
+    fn Reads<S>(m: OwnMethods<S>, id: ℕ, rows: List<Seen>) → S → S → Sort {
+        match rows {
+            [] => λ s t => s = t,
+            [r, .._] with (rest) => λ s t => ∃ u: S, m.lookup(id, r.key).run(s) = (Ok(r.desc), u) ∧ rest(u, t),
+        }
+    }
+
+    theorem observed<S>(m: OwnMethods<S>, id: ℕ, keys: List<PropertyKey>):
+        ∀ s, t: S, ∀ g: Groups, inspect(m, id, keys).run(s) = (Ok(g), t)
+            → ∃ rows: List<Seen>, names(rows) = keys ∧ groups(rows) = g ∧ Reads(m, id, rows, s, t)
+    {
+        match keys {
+            [] => λ s t g done => {
+                have eq := Eval::ok_unique(inspect(m, id, []), s, s, t, groups([]), g, Refl(), done);
+                ⟨[], Refl(), eq.left, eq.right⟩
+            },
+            [k, ..tail] with (ih) => λ s t g done => {
+                let rest := inspect(m, id, tail);
+                let next := λ (d: Option<OwnProperty>) => rest.map(classify(k, d));
+                have ⟨d, u, read, later⟩ := Eval::split_ok(m.lookup(id, k), next, s, t, g, done);
+                have ⟨gs, v, check, last⟩ := Eval::split_ok(rest, λ a => Eval::pure(classify(k, d, a)), u, t, g, later);
+                have end :=
+                    Eval::ok_unique(Eval::pure(classify(k, d, gs)), v, v, t, classify(k, d, gs), g, Refl(), last);
+                have ⟨rs, keys, parts, trace⟩ := ih(u, v, gs, check);
+                rw(-end.right, -end.left, -parts);
+                ⟨[Seen::mk(k, d), ..rs], cong_cons(Refl(), keys), Refl(), u, read, trace⟩
+            },
+        }
+    }
+
+    theorem replay<S>(m: OwnMethods<S>, id: ℕ, rows: List<Seen>):
+        ∀ s, t: S, Reads(m, id, rows, s, t) → inspect(m, id, names(rows)).run(s) = (Ok(groups(rows)), t)
+    {
+        match rows {
+            [] => λ s t eq => { rw(eq); Refl() },
+            [r, ..tail] with (ih) => λ s t trace => {
+                have ⟨u, hit, more⟩ := trace;
+                let rest := inspect(m, id, names(tail));
+                let next := λ (d: Option<OwnProperty>) => rest.map(classify(r.key, d));
+                have step := Eval::bind_ok(e = m.lookup(id, r.key), s = s, hit, next);
+                step.trans(Eval::bind_ok(e = rest, s = u, ih(u, t, more), λ g => Eval::pure(classify(r.key, r.desc, g))))
+            },
+        }
+    }
+
+    theorem interrupted<S>(m: OwnMethods<S>, id: ℕ, prefix: List<Seen>, k: PropertyKey, tail: List<PropertyKey>):
+        ∀ s, u, t: S, ∀ e: Value, Reads(m, id, prefix, s, u)
+            → m.lookup(id, k).run(u) = (Err(e), t)
+            → inspect(m, id, names(prefix) ++ [k, ..tail]).run(s) = (Err(e), t)
+    {
+        match prefix {
+            [] => λ s u t e eq bad => {
+                rw(eq);
+                Eval::bind_err(e = m.lookup(id, k), s = u, bad, λ d => inspect(m, id, tail).map(classify(k, d)))
+            },
+            [r, ..rs] with (ih) => λ s u t e trace bad => {
+                have ⟨v, hit, more⟩ := trace;
+                let rest := inspect(m, id, names(rs) ++ [k, ..tail]);
+                let next := λ (d: Option<OwnProperty>) => rest.map(classify(r.key, d));
+                have step := Eval::bind_ok(e = m.lookup(id, r.key), s = s, hit, next);
+                step.trans(Eval::bind_err(e = rest, s = v, ih(v, u, t, e, more, bad),
+                    λ g => Eval::pure(classify(r.key, r.desc, g))))
+            },
+        }
+    }
+}

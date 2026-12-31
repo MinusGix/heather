@@ -1,0 +1,102 @@
+// Extensible targets require coverage of the keys seen to be fixed.
+// A non-extensible target requires exactly the captured keys, even
+// when a descriptor subsequently disappears. Order is unconstrained.
+import self::proxy_consume;
+
+namespace ProxyKeys {
+    fn Required(open: Bool, fixed, keys, offered: List<PropertyKey>) → Sort {
+        if open { NoDup(fixed) ∧ Included(fixed, offered) } else { Perm(PropertyKey, keys, offered) }
+    }
+
+    fn Decision(rule: Sort, result: Option<Allocation>) → Sort {
+        match result {
+            None => rule,
+            Some(kind) => kind = TypeError ∧ (rule → Empty),
+        }
+    }
+
+    theorem prefix<A>(xs, ys: List<A>): NoDup(xs ++ ys) → NoDup(xs) {
+        match xs {
+            [] => λ _ => Triv,
+            [x, ..tail] with (ih) => λ d => (λ m => d.fst(mem_append_l(m)), ih(d.snd)),
+        }
+    }
+
+    theorem fixed_unique(
+        fixed, offered, rest: List<PropertyKey>,
+        clean: NoDup(offered),
+        done: consume(fixed, offered) = Some(rest),
+    ): NoDup(fixed) {
+        prefix(fixed, rest, Perm::nodup(offered, _, Perm::sym(consumed(fixed, offered, rest, done)), clean))
+    }
+
+    theorem partial(fixed, other, offered: List<PropertyKey>, clean: NoDup(offered)):
+        Decision(NoDup(fixed) ∧ Included(fixed, offered), verdict(true, Groups::mk(fixed, other), offered))
+    {
+        match fixed {
+            [] => ⟨Triv, λ _ bad => false_elim(bad)⟩,
+            [k, ..tail] => {
+                rw(verdict);
+                match cut: consume([k, ..tail], offered) {
+                    None => ⟨Refl(), λ sub => {
+                        have ⟨rest, done⟩ := available([k, ..tail], sub.left, offered, sub.right);
+                        rw(cut) in done;
+                        impossible_ft(cong_fn(Option::is_some, done))
+                    }⟩,
+                    Some(rest) =>
+                        ⟨fixed_unique([k, ..tail], offered, rest, clean, cut), subset([k, ..tail], offered, rest, cut)⟩,
+                }
+            },
+        }
+    }
+
+    fn leftover(rest: Option<List<PropertyKey>>) → Option<Allocation> {
+        match rest {
+            Some([]) => None,
+            _ => Some(TypeError),
+        }
+    }
+
+    theorem closed(g: Groups, offered: List<PropertyKey>):
+        verdict(false, g, offered) = leftover(consume(g.fixed ++ g.other, offered))
+    {
+        rw(both);
+        match consume(g.fixed, offered) {
+            None => Refl(),
+            Some(rest) => Refl(),
+        }
+    }
+
+    theorem complete(
+        g: Groups, keys, offered: List<PropertyKey>,
+        partition: Perm(PropertyKey, keys, g.fixed ++ g.other),
+    ): Decision(Perm(PropertyKey, keys, offered), verdict(false, g, offered)) {
+        rw(closed);
+        have yes: Perm(PropertyKey, keys, offered) → consume(g.fixed ++ g.other, offered) = Some([]) :=
+            λ p => exhausted(_, offered, Perm::trans(_, keys, offered, Perm::sym(partition), p));
+        match cut: consume(g.fixed ++ g.other, offered) {
+            None => ⟨Refl(), λ p => impossible_ft(cong_fn(Option::is_some, yes(p)))⟩,
+            Some([]) => Perm::trans(keys, _, offered, partition, exact(_, offered).mp(cut)),
+            Some([x, ..tail]) => ⟨Refl(), λ p => {
+                have bad := Option::some_inj(yes(p));
+                by ground(bad)
+            }⟩,
+        }
+    }
+
+    theorem decision(
+        open: Bool, g: Groups, keys, offered: List<PropertyKey>,
+        partition: Perm(PropertyKey, keys, g.fixed ++ g.other),
+        clean: NoDup(offered),
+    ): Decision(Required(open, g.fixed, keys, offered), verdict(open, g, offered)) {
+        match open {
+            false => complete(g, keys, offered, partition),
+            true => {
+                have pass := partial(g.fixed, g.other, offered, clean);
+                match g {
+                    _ => pass,
+                }
+            },
+        }
+    }
+}

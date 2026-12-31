@@ -1,0 +1,61 @@
+// Install one proxy dispatch on an existing object table. Other
+// receivers retain their own key methods. Each call observes status
+// anew, including a revocation by an earlier trap. The lookup table
+// is supplied separately, as these three APIs never consult it.
+import self::proxy_target;
+import self::key_identity;
+
+namespace ProxyKeys {
+    fn layer<S>(c: Context<S>, id: ℕ, status: S → ProxyStatus, descriptors: OwnLookup<S>) → OwnMethods<S> {
+        OwnMethods::mk(
+            λ obj => if obj == id {
+                Eval::mk(λ s => own(c, status(s)).run(s))
+            } else {
+                c.target.keys(obj)
+            },
+            descriptors,
+        )
+    }
+
+    theorem at_proxy<S>(
+        c: Context<S>, id: ℕ, status: S → ProxyStatus, descriptors: OwnLookup<S>, s: S,
+    ): layer(c, id, status, descriptors).keys(id).run(s) = own(c, status(s)).run(s) {
+        rw(layer, same_self(id));
+        Refl()
+    }
+
+    theorem elsewhere<S>(
+        c: Context<S>, id: ℕ, status: S → ProxyStatus, descriptors: OwnLookup<S>, obj: ℕ,
+        other: obj ≠ id,
+    ): layer(c, id, status, descriptors).keys(obj) = c.target.keys(obj) {
+        rw(layer, Reflects::eq_false(_, same_reflects(obj, id), other));
+        Refl()
+    }
+
+    fn default_target<X: Sort>(f: JSArray::Factory<X>) → Context<JSArray::Heap<X>> {
+        Context::mk(f.vm, f.symbol, f.digits, f.policy, ordinary, KeyLog::methods)
+    }
+
+    theorem permuted<X: Sort>(
+        f: JSArray::Factory<X>, l: ProxyLink, trap: ℕ, a: Value, keys: List<PropertyKey>, s, u, v, t: JSArray::Heap<X>,
+        got: lookup(default_target(f), l).run(s) = (Ok(Some(trap)), u),
+        called: invoke(default_target(f), l, trap).run(u) = (Ok(a), v),
+        seen: read(default_target(f), a).run(v) = (Ok(keys), t),
+        good: t.valid(),
+        order: Perm(PropertyKey, t.keys(l.target), keys),
+    ): own(default_target(f), Live(l)).run(s) = (Ok(keys), t) {
+        have first := result(default_target(f), l, trap, a, keys, s, u, v, t, got, called, seen);
+        first.trans(arbitrary_order(f.vm.ops, t, l.target, keys, good, order))
+    }
+
+    theorem outputs<X: Sort>(
+        f: JSArray::Factory<X>, c: Context<JSArray::Heap<X>>, id: ℕ, status: JSArray::Heap<X> → ProxyStatus,
+        descriptors: OwnLookup<JSArray::Heap<X>>, keys: List<PropertyKey>, s, t: JSArray::Heap<X>,
+        seen: own(c, status(s)).run(s) = (Ok(keys), t),
+        room: Dictionary::Space(t), small: keys.len() <= 2 ^ 53,
+    ): KeyArrays::Snapshot(f, keys, KeyArrays::compare(f, layer(c, id, status, descriptors), id, s), t, t, t) {
+        have answer := at_proxy(c, id, status, descriptors, s).trans(seen);
+        KeyArrays::parallel(f, layer(c, id, status, descriptors), id, keys, s, t, answer, room,
+            JSArray::safe_names(f.digits, f.policy, keys.len(), small))
+    }
+}

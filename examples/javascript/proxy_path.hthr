@@ -1,0 +1,84 @@
+// A complete success criterion for a live proxy. Equality includes
+// key order and the state after all user code. The non-trap path
+// makes no validation calls of its own.
+import self::proxy_route;
+
+namespace ProxyKeys {
+    fn Returned<S>(c: Context<S>, l: ProxyLink, xs: List<PropertyKey>, s, t: S) → Sort {
+        (∃ u: S, lookup(c, l).run(s) = (Ok(None), u) ∧ c.target.keys(l.target).run(u) = (Ok(xs), t))
+            ∨ (∃ trap: ℕ, ∃ a: Value, ∃ u, v, w: S,
+                lookup(c, l).run(s) = (Ok(Some(trap)), u)
+                    ∧ invoke(c, l, trap).run(u) = (Ok(a), v)
+                    ∧ read(c, a).run(v) = (Ok(xs), w)
+                    ∧ Accepted(c.ext, c.target, l.target, xs, w, t))
+    }
+
+    theorem path<S>(
+        c: Context<S>, l: ProxyLink, xs: List<PropertyKey>, s, t: S,
+        ok: own(c, Live(l)).run(s) = (Ok(xs), t),
+    ): Returned(c, l, xs, s, t) {
+        rw(live) in ok;
+        have ⟨opt, u, got, next⟩ := Eval::split_ok(lookup(c, l), route(c, l), s, t, xs, ok);
+        match opt {
+            None => Inl(⟨u, got, next⟩),
+            Some(trap) => {
+                have ⟨a, v, called, listed⟩ := Eval::split_ok(invoke(c, l, trap), list(c, l), u, t, xs, next);
+                have ⟨ys, w, seen, done⟩ := Eval::split_ok(read(c, a), validate(c, l), v, t, xs, listed);
+                have post := sound(c.vm.ops, c.ext, c.target, l.target, ys, xs, w, t, done);
+                rw(post.left);
+                Inr(⟨trap, a, u, v, w, got, called, seen, post.right⟩)
+            },
+        }
+    }
+
+    theorem success<S>(c: Context<S>, l: ProxyLink, xs: List<PropertyKey>, s, t: S):
+        own(c, Live(l)).run(s) = (Ok(xs), t) ↔ Returned(c, l, xs, s, t)
+    {
+        ⟨path(c, l, xs, s, t), λ r => match r {
+            Inl(⟨u, got, done⟩) => delegating(c, l, s, u, got).trans(done),
+            Inr(⟨trap, a, u, v, w, got, called, seen, allowed⟩) =>
+                result(c, l, trap, a, xs, s, u, v, w, got, called, seen).trans(
+                    accept(c.vm.ops, c.ext, c.target, l.target, xs, w, t, allowed)
+                ),
+        }⟩
+    }
+
+    theorem invariant<S>(
+        c: Context<S>, l: ProxyLink, xs: List<PropertyKey>, s, t: S,
+        target: ∀ u: S, c.target.keys(l.target).run(u) = (Ok(xs), t) → NoDup(xs),
+        ok: own(c, Live(l)).run(s) = (Ok(xs), t),
+    ): NoDup(xs) {
+        match path(c, l, xs, s, t, ok) {
+            Inl(⟨u, _, done⟩) => target(u, done),
+            Inr(⟨_, _, _, _, _, _, _, _, allowed⟩) => allowed.left,
+        }
+    }
+
+    theorem trapped<S>(
+        c: Context<S>, l: ProxyLink, trap, obj: ℕ, xs: List<PropertyKey>, s, t, u, v: S,
+        got: lookup(c, l).run(s) = (Ok(Some(trap)), u),
+        called: invoke(c, l, trap).run(u) = (Ok(Object(obj)), v),
+    ): own(c, Live(l)).run(s) = (Ok(xs), t)
+        ↔ (∃ w: S, c.vm.list_from_array_like(c.symbol, c.digits, c.policy, Object(obj), None).run(v)
+            = (Ok(xs.map(PropertyKey::value)), w) ∧ Accepted(c.ext, c.target, l.target, xs, w, t))
+    {
+        rw(reply(c, l, trap, Object(obj), s, u, v, got, called));
+        let keys := read(c, Object(obj));
+        let agree := λ (w: S) => ArrayLike::key_success(c.vm, c.symbol, c.digits, c.policy, obj, v, w, xs);
+        ⟨
+            λ done => {
+                have ⟨ys, w, seen, valid⟩ := Eval::split_ok(keys, validate(c, l), v, t, xs, done);
+                have post := sound(c.vm.ops, c.ext, c.target, l.target, ys, xs, w, t, valid);
+                rw(-post.left) in seen;
+                have allowed := post.right;
+                rw(-post.left) in allowed;
+                ⟨w, agree(w).mp(seen), allowed⟩
+            },
+            λ p => {
+                have ⟨w, seen, allowed⟩ := p;
+                have first := Eval::bind_ok(e = keys, s = v, agree(w).mpr(seen), validate(c, l));
+                first.trans(accept(c.vm.ops, c.ext, c.target, l.target, xs, w, t, allowed))
+            },
+        ⟩
+    }
+}

@@ -39,9 +39,11 @@ import key_order_emit
 import key_order_model
 import entries_emit
 import entries_model
+import proxy_emit
+import proxy_model
 import list_model
 import list_emit
-from source import LIST_FROM_ARRAY
+from source import LIST_FROM_ARRAY, PROXY_KEYS
 from source import PUBLIC_KEYS
 import array_emit
 import array_model
@@ -283,6 +285,7 @@ import property_keys;
 import array_operations;
 import key_arrays;
 import array_like;
+import proxy_keys;
 import reflect;
 import bigint_text;
 import bigint_arithmetic;
@@ -465,6 +468,9 @@ import references;"""]
             continue
         if rule.clause == LIST_FROM_ARRAY:
             parts.append(list_emit.compare(rule, list_model.read(rule).plan))
+            continue
+        if rule.clause == PROXY_KEYS:
+            parts.append(proxy_emit.compare(rule, proxy_model.read(rule)))
             continue
         if rule.clause in PUBLIC_KEYS:
             parts.append(entries_emit.compare(rule, entries_model.read(rule).plan))

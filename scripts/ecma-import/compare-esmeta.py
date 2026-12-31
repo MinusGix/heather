@@ -29,8 +29,9 @@ import write_tree
 import display_tree
 import array_tree
 import entries_tree
+import proxy_tree
 import list_tree
-from source import LIST_FROM_ARRAY
+from source import LIST_FROM_ARRAY, PROXY_KEYS
 from source import ARRAY_METHODS, PUBLIC_KEYS
 import batch_tree
 import key_order_tree
@@ -224,6 +225,10 @@ def compare(directory, roots, *, strict=False):
                     properties.append(list_tree.witness(parsed["body"], calls.prose))
                     values += 1
                     continue
+                if algorithm.clause == PROXY_KEYS:
+                    properties.append(proxy_tree.witness(parsed["body"], calls.prose))
+                    values += 1
+                    continue
                 if algorithm.clause in PUBLIC_KEYS:
                     properties.append(entries_tree.witness(algorithm, parsed["body"], calls.prose))
                     values += 1
@@ -394,7 +399,7 @@ def compare(directory, roots, *, strict=False):
     path = TARGET / "ecma/esmeta.hthr"
     path.parent.mkdir(parents=True, exist_ok=True)
     imports = "import contexts;\nimport super_access;\nimport property_access;\nimport loose;\nimport order;\n\n"
-    imports += "import number_predicates;\nimport unbox;\nimport bigint_mod;\nimport bigint_arithmetic;\nimport bigint_partial;\nimport bigint_shifts;\nimport bigint_shift_floor;\nimport bigint_bitwise;\nimport number_width_laws;\nimport math_round_laws;\nimport math_float_laws;\nimport clamp_laws;\nimport radix_method;\nimport typed_array;\nimport raw_codec;\nimport array_buffer;\nimport allocation_laws;\nimport read_latest;\nimport two_observed;\nimport memory_determined;\nimport memory_restrict;\nimport view_getters;\nimport view_methods;\nimport typed_getters;\nimport typed_creation;\nimport typed_elements;\nimport typed_methods;\nimport typed_own;\nimport descriptor_kind;\nimport define_property;\nimport public_define;\nimport public_lookup;\nimport define_properties;\nimport all_descriptors;\nimport property_keys;\nimport array_operations;\nimport key_arrays;\nimport array_like;\nimport reflect;\n\n"
+    imports += "import number_predicates;\nimport unbox;\nimport bigint_mod;\nimport bigint_arithmetic;\nimport bigint_partial;\nimport bigint_shifts;\nimport bigint_shift_floor;\nimport bigint_bitwise;\nimport number_width_laws;\nimport math_round_laws;\nimport math_float_laws;\nimport clamp_laws;\nimport radix_method;\nimport typed_array;\nimport raw_codec;\nimport array_buffer;\nimport allocation_laws;\nimport read_latest;\nimport two_observed;\nimport memory_determined;\nimport memory_restrict;\nimport view_getters;\nimport view_methods;\nimport typed_getters;\nimport typed_creation;\nimport typed_elements;\nimport typed_methods;\nimport typed_own;\nimport descriptor_kind;\nimport define_property;\nimport public_define;\nimport public_lookup;\nimport define_properties;\nimport all_descriptors;\nimport property_keys;\nimport array_operations;\nimport key_arrays;\nimport array_like;\nimport proxy_keys;\nimport reflect;\n\n"
     path.write_text(imports + "\n\n".join(properties + evaluations + predicates + receivers + widths + numbers + rounding + radix + arithmetic + elements + buffers + views + typed_views) + "\n", encoding="utf-8")
     subprocess.run(["scripts/capped", TARGET / "release/heather", "check", "--root", DIRECTORY,
                     "--cache", TARGET / "k1-cache", path], cwd=ROOT, check=True)

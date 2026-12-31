@@ -1,0 +1,94 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::proxy_inputs;
+
+// ECMA-262 #sec-proxy-object-internal-methods-and-internal-slots-ownpropertykeys
+namespace ProxyKeys {
+    fn classify(k: PropertyKey, desc: Option<OwnProperty>, tail: Groups) → Groups {
+        let locked := match desc {
+            None => false,
+            Some(p) => ! p.configurable(),
+        };
+        if locked { tail with { fixed = [k, ..tail.fixed] } } else { tail with { other = [k, ..tail.other] } }
+    }
+
+    fn inspect<S>(m: OwnMethods<S>, id: ℕ, keys: List<PropertyKey>) → Eval<S, Groups> {
+        match keys {
+            [] => Eval::pure(Groups::mk([], [])),
+            [k, .._] with (rest) => {
+                let desc <- m.lookup(id, k);
+                let tail <- rest;
+                Eval::pure(classify(k, desc, tail))
+            },
+        }
+    }
+
+    fn consume(required: List<PropertyKey>) → List<PropertyKey> → Option<List<PropertyKey>> {
+        match required {
+            [] => λ xs => Some(xs),
+            [k, .._] with (next) => λ xs => match remove(k, xs) {
+                None => None,
+                Some(rest) => next(rest),
+            },
+        }
+    }
+
+    fn verdict(open: Bool, g: Groups, offered: List<PropertyKey>) → Option<Allocation> {
+        if open && g.fixed.is_nil() {
+            return None;
+        }
+        match consume(g.fixed, offered) {
+            None => Some(TypeError),
+            Some(rest) => if open {
+                None
+            } else {
+                match consume(g.other, rest) {
+                    Some([]) => None,
+                    None => Some(TypeError),
+                    Some([_, .._]) => Some(TypeError),
+                }
+            },
+        }
+    }
+
+    fn check<S>(
+        ops: PropertyOps<S>,
+        ext: Extensibility<S>,
+        m: OwnMethods<S>,
+        target: ℕ,
+        offered: List<PropertyKey>,
+    ) → Eval<S, List<PropertyKey>> {
+        if duplicate(offered) {
+            return ops.error(TypeError);
+        }
+        let open <- ext.is_extensible(target);
+        let keys <- m.keys(target);
+        let g <- inspect(m, target, keys);
+        match verdict(open, g, offered) {
+            None => Eval::pure(offered),
+            Some(kind) => ops.error(kind),
+        }
+    }
+}
+
+fn ProxyStatus::own_keys<S>(
+    proxy: ProxyStatus,
+    vm: Calls<S>,
+    symbol: ℕ,
+    d: DecimalFormat,
+    policy: NumericText::Policy,
+    ext: Extensibility<S>,
+    m: OwnMethods<S>,
+) → Eval<S, List<PropertyKey>> {
+    let link <- proxy.validated(vm.ops);
+    let handler := Object(link.handler);
+    let trap <- vm.get_method(handler, StringKey(JSString::ascii("ownKeys")));
+    match trap {
+        None => m.keys(link.target),
+        Some(id) => {
+            let array <- vm.call(Object(id), handler, Some([Object(link.target)]));
+            let offered <- ArrayLike::keys(vm, symbol, d, policy, array);
+            ProxyKeys::check(vm.ops, ext, m, link.target, offered)
+        },
+    }
+}

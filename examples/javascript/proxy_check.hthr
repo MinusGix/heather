@@ -1,0 +1,100 @@
+// The trap result has already been read. Duplicate detection precedes
+// the first target effect. Validation against the captured keys waits
+// for the last descriptor lookup, even when a missing key is obvious.
+import self::proxy_decision;
+
+namespace ProxyKeys {
+    fn compare<S>(
+        ops: PropertyOps<S>,
+        m: OwnMethods<S>,
+        id: ℕ,
+        offered: List<PropertyKey>,
+        open: Bool,
+        keys: List<PropertyKey>,
+    ) → Eval<S, List<PropertyKey>> {
+        inspect(m, id, keys).bind(finish(ops, offered, open))
+    }
+
+    fn query<S>(
+        ops: PropertyOps<S>,
+        m: OwnMethods<S>,
+        id: ℕ,
+        offered: List<PropertyKey>,
+        open: Bool,
+    ) → Eval<S, List<PropertyKey>> {
+        m.keys(id).bind(compare(ops, m, id, offered, open))
+    }
+
+    theorem duplicates<S>(
+        ops: PropertyOps<S>, ext: Extensibility<S>, m: OwnMethods<S>, id: ℕ, offered: List<PropertyKey>,
+        dup: NoDup(offered) → Empty,
+    ): check(ops, ext, m, id, offered) = ops.error(TypeError) {
+        rw(check);
+        match bit: duplicate(offered) {
+            true => Refl(),
+            false => false_elim(dup(unique(offered).mp(bit))),
+        }
+    }
+
+    theorem distinct<S>(
+        ops: PropertyOps<S>, ext: Extensibility<S>, m: OwnMethods<S>, id: ℕ, offered: List<PropertyKey>,
+        clean: NoDup(offered),
+    ): check(ops, ext, m, id, offered) = ext.is_extensible(id).bind(query(ops, m, id, offered)) {
+        rw(check, unique(offered).mpr(clean));
+        Refl()
+    }
+
+    theorem after_keys<S>(
+        ops: PropertyOps<S>, ext: Extensibility<S>, m: OwnMethods<S>, id: ℕ, offered, keys: List<PropertyKey>,
+        open: Bool, s, u, v: S,
+        clean: NoDup(offered),
+        tested: ext.is_extensible(id).run(s) = (Ok(open), u),
+        listed: m.keys(id).run(u) = (Ok(keys), v),
+    ): check(ops, ext, m, id, offered).run(s) = compare(ops, m, id, offered, open, keys).run(v) {
+        rw(distinct(ops, ext, m, id, offered, clean));
+        have first := Eval::bind_ok(e = ext.is_extensible(id), s = s, tested, query(ops, m, id, offered));
+        first.trans(Eval::bind_ok(e = m.keys(id), s = u, listed, compare(ops, m, id, offered, open)))
+    }
+
+    theorem after_reads<S>(
+        ops: PropertyOps<S>, ext: Extensibility<S>, m: OwnMethods<S>, id: ℕ, offered: List<PropertyKey>, open: Bool,
+        rows: List<Seen>, s, u, v, t: S,
+        clean: NoDup(offered),
+        tested: ext.is_extensible(id).run(s) = (Ok(open), u),
+        listed: m.keys(id).run(u) = (Ok(names(rows)), v),
+        read: Reads(m, id, rows, v, t),
+    ): check(ops, ext, m, id, offered).run(s) = finish(ops, offered, open, groups(rows)).run(t) {
+        have first := after_keys(ops, ext, m, id, offered, names(rows), open, s, u, v, clean, tested, listed);
+        first.trans(Eval::bind_ok(e = inspect(m, id, names(rows)), s = v, replay(m, id, rows, v, t, read),
+            finish(ops, offered, open)))
+    }
+
+    theorem first_throw<S>(
+        ops: PropertyOps<S>, ext: Extensibility<S>, m: OwnMethods<S>, id: ℕ, offered: List<PropertyKey>, open: Bool,
+        prefix: List<Seen>, k: PropertyKey, tail: List<PropertyKey>, s, u, v, w, t: S, e: Value,
+        clean: NoDup(offered),
+        tested: ext.is_extensible(id).run(s) = (Ok(open), u),
+        listed: m.keys(id).run(u) = (Ok(names(prefix) ++ [k, ..tail]), v),
+        read: Reads(m, id, prefix, v, w),
+        bad: m.lookup(id, k).run(w) = (Err(e), t),
+    ): check(ops, ext, m, id, offered).run(s) = (Err(e), t) {
+        let keys := names(prefix) ++ [k, ..tail];
+        have first := after_keys(ops, ext, m, id, offered, keys, open, s, u, v, clean, tested, listed);
+        have stop := interrupted(m, id, prefix, k, tail, v, w, t, e, read, bad);
+        first.trans(Eval::bind_err(e = inspect(m, id, keys), s = v, stop, finish(ops, offered, open)))
+    }
+
+    theorem invalid<S>(
+        ops: PropertyOps<S>, ext: Extensibility<S>, m: OwnMethods<S>, id: ℕ, offered: List<PropertyKey>, open: Bool,
+        rows: List<Seen>, s, u, v, t: S,
+        clean: NoDup(offered),
+        tested: ext.is_extensible(id).run(s) = (Ok(open), u),
+        listed: m.keys(id).run(u) = (Ok(names(rows)), v),
+        read: Reads(m, id, rows, v, t),
+        bad: Allows(open, rows, offered) → Empty,
+    ): check(ops, ext, m, id, offered).run(s) = ops.error(TypeError).run(t) {
+        have first := after_reads(ops, ext, m, id, offered, open, rows, s, u, v, t, clean, tested, listed, read);
+        have no := rejected(ops, offered, _, _, ruling(open, rows, offered, clean), bad);
+        first.trans(cong_fn(λ (a: Eval<S, List<PropertyKey>>) => a.run(t), no))
+    }
+}

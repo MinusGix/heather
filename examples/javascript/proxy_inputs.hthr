@@ -1,0 +1,29 @@
+// The two private lists in a proxy's [[OwnPropertyKeys]] validation.
+// Removal combines a membership test with deleting one occurrence.
+// Equality here is UTF-16 sequence equality or Symbol identity.
+import self::list_read;
+import self::extensibility;
+import self::batch_inputs;
+import std::core::perm;
+import std::data::list::list;
+
+namespace ProxyKeys {
+    struct Groups {
+        fixed: List<PropertyKey>,
+        other: List<PropertyKey>,
+    }
+
+    fn duplicate(xs: List<PropertyKey>) → Bool {
+        match nodup_dec(PropertyKey::decidable_eq, xs) {
+            Inl(_) => false,
+            Inr(_) => true,
+        }
+    }
+
+    fn remove(k: PropertyKey, xs: List<PropertyKey>) → Option<List<PropertyKey>> {
+        match xs {
+            [] => None,
+            [x, ..t] with (rest) => if x == k { Some(t) } else { rest.map(λ ys => [x, ..ys]) },
+        }
+    }
+}

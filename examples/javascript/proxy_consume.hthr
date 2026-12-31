@@ -1,0 +1,100 @@
+// The two passes over uncheckedResultKeys are cancellation of
+// occurrences. A closed target demands a permutation, even before the
+// target's own uniqueness invariant is used.
+import self::proxy_remove;
+
+namespace ProxyKeys {
+    theorem step(
+        k: PropertyKey, tail, xs, rest: List<PropertyKey>,
+        cut: remove(k, xs) = Some(rest),
+    ): consume([k, ..tail], xs) = consume(tail, rest) {
+        rw(consume, cut);
+        Refl()
+    }
+
+    theorem consumed(required: List<PropertyKey>):
+        ∀ xs, rest: List<PropertyKey>, consume(required, xs) = Some(rest) → Perm(PropertyKey, required ++ rest, xs)
+    {
+        match required {
+            [] => λ xs rest h => Perm::of_eq(Option::some_inj(h).symm),
+            [k, ..tail] with (ih) => λ xs rest h => match cut: remove(k, xs) {
+                None => { rw(consume, cut) in h; by ground },
+                Some(ys) => {
+                    have p := Perm::of_picks(k, xs, ys, picked(k, xs, ys, cut));
+                    rw(step(k, tail, xs, ys, cut)) in h;
+                    Perm::trans(_, _, xs, Perm::cons(k, _, ys, ih(ys, rest, h)), p)
+                },
+            },
+        }
+    }
+
+    theorem exhausted(required: List<PropertyKey>):
+        ∀ xs: List<PropertyKey>, Perm(PropertyKey, required, xs) → consume(required, xs) = Some([])
+    {
+        match required {
+            [] => λ xs p => match xs {
+                [] => Refl(),
+                [x, ..tail] => false_elim(Perm::mem(Perm::sym(p), mem_head(x, tail))),
+            },
+            [k, ..tail] with (ih) => λ xs p => {
+                have ⟨ys, cut⟩ := choose(k, xs, Perm::mem(p, mem_head(k, tail)));
+                have front := Perm::of_picks(k, xs, ys, picked(k, xs, ys, cut));
+                have rest := Perm::cons_inv(k, tail, ys, Perm::trans(_, xs, _, p, Perm::sym(front)));
+                step(k, tail, xs, ys, cut).trans(ih(ys, rest))
+            },
+        }
+    }
+
+    theorem exact(required, xs: List<PropertyKey>): consume(required, xs) = Some([]) ↔ Perm(PropertyKey, required, xs) {
+        ⟨
+            λ h => {
+                have p := consumed(required, xs, [], h);
+                rw(append_nil) in p;
+                p
+            },
+            exhausted(required, xs),
+        ⟩
+    }
+
+    theorem available(required: List<PropertyKey>):
+        NoDup(required) → ∀ xs: List<PropertyKey>, Included(required, xs)
+            → ∃ rest: List<PropertyKey>, consume(required, xs) = Some(rest)
+    {
+        match required {
+            [] => λ _ xs _ => ⟨xs, Refl()⟩,
+            [k, ..tail] with (ih) => λ d xs incl => {
+                have ⟨ys, cut⟩ := choose(k, xs, incl(k, mem_head(k, tail)));
+                have p := picked(k, xs, ys, cut);
+                have sub: Included(tail, ys) := λ q m => match Picks::mem_split(k, q, xs, ys, p, incl(q, Inr(m))) {
+                    Inl(eq) => false_elim(d.fst({ rw(-eq); m })),
+                    Inr(n) => n,
+                };
+                rw(step(k, tail, xs, ys, cut));
+                ih(d.snd, ys, sub)
+            },
+        }
+    }
+
+    theorem subset(
+        required, xs, rest: List<PropertyKey>,
+        h: consume(required, xs) = Some(rest),
+    ): Included(required, xs) {
+        λ k m => Perm::mem(consumed(required, xs, rest, h), mem_append_l(m))
+    }
+
+    theorem both(first, second: List<PropertyKey>):
+        ∀ xs: List<PropertyKey>, consume(first ++ second, xs)
+        = match consume(first, xs) {
+            None => None,
+            Some(ys) => consume(second, ys),
+        }
+    {
+        match first {
+            [] => λ _ => Refl(),
+            [k, ..tail] with (ih) => λ xs => match remove(k, xs) {
+                None => Refl(),
+                Some(ys) => ih(ys),
+            },
+        }
+    }
+}

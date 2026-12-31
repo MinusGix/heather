@@ -146,6 +146,7 @@
     "sec-typedarraysetelement": 15062,
     "sec-isarraybufferviewoutofbounds": 15088,
     "sec-proxy-object-internal-methods-and-internal-slots-isextensible": 15615,
+    "sec-proxy-object-internal-methods-and-internal-slots-ownpropertykeys": 15978,
     "sec-validatenonrevokedproxy": 16107,
     "sec-utf16encodecodepoint": 16169,
     "sec-codepointstostring": 16186,

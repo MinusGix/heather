@@ -1,0 +1,107 @@
+// Record the answers actually observed, in target key order. A key
+// whose descriptor vanishes still counts toward the closed check.
+import self::proxy_verdict;
+
+namespace ProxyKeys {
+    struct Seen {
+        key: PropertyKey,
+        desc: Option<OwnProperty>,
+    }
+
+    fn names(rows: List<Seen>) → List<PropertyKey> { rows.map(λ r => r.key) }
+
+    fn groups(rows: List<Seen>) → Groups {
+        match rows {
+            [] => Groups::mk([], []),
+            [r, .._] with (rest) => classify(r.key, r.desc, rest),
+        }
+    }
+
+    theorem placed(k: PropertyKey, d: Option<OwnProperty>, g: Groups):
+        Perm(PropertyKey, [k, ..g.fixed ++ g.other], classify(k, d, g).fixed ++ classify(k, d, g).other)
+    {
+        rw(classify);
+        match d {
+            None => Perm::middle(k, g.fixed, g.other),
+            Some(p) => match p.configurable() {
+                true => Perm::middle(k, g.fixed, g.other),
+                false => Perm::refl(_),
+            },
+        }
+    }
+
+    theorem partition(rows: List<Seen>): Perm(PropertyKey, names(rows), groups(rows).fixed ++ groups(rows).other) {
+        match rows {
+            [] => Perm::refl([]),
+            [r, ..tail] with (ih) =>
+                Perm::trans(_, _, _, Perm::cons(r.key, names(tail), _, ih), placed(r.key, r.desc, groups(tail))),
+        }
+    }
+
+    fn Covers(rows: List<Seen>, offered: List<PropertyKey>) → Sort {
+        ∀ k: PropertyKey, ∀ p: OwnProperty, Mem(Seen::mk(k, Some(p)), rows)
+            → p.configurable() = false
+            → Mem(k, offered)
+    }
+
+    theorem contains_head(
+        k: PropertyKey, p: OwnProperty, g: Groups,
+        lock: p.configurable() = false,
+    ): Mem(k, classify(k, Some(p), g).fixed) {
+        rw(classify, lock);
+        mem_head(k, g.fixed)
+    }
+
+    theorem retains(k: PropertyKey, d: Option<OwnProperty>, g: Groups): Included(g.fixed, classify(k, d, g).fixed) {
+        rw(classify);
+        match d {
+            None => λ _ m => m,
+            Some(p) => match p.configurable() {
+                true => λ _ m => m,
+                false => λ _ m => Inr(m),
+            },
+        }
+    }
+
+    theorem necessary(rows: List<Seen>, offered: List<PropertyKey>):
+        Included(groups(rows).fixed, offered) → Covers(rows, offered)
+    {
+        match rows {
+            [] => λ _ _ _ bad _ => false_elim(bad),
+            [r, ..tail] with (ih) => λ sub k p m lock => match m {
+                Inl(eq) => {
+                    apply sub(k);
+                    rw(-eq);
+                    contains_head(k, p, groups(tail), lock)
+                },
+                Inr(n) => ih(λ a h => sub(a, retains(r.key, r.desc, groups(tail), a, h)), k, p, n, lock),
+            },
+        }
+    }
+
+    theorem sufficient(rows: List<Seen>, offered: List<PropertyKey>):
+        Covers(rows, offered) → Included(groups(rows).fixed, offered)
+    {
+        match rows {
+            [] => λ _ _ bad => false_elim(bad),
+            [r, ..tail] with (ih) => λ cover => {
+                have rest := ih(λ k p m => cover(k, p, Inr(m)));
+                match r {
+                    Seen::mk(k, d) => {
+                        rw(groups, classify);
+                        match d {
+                            None => rest,
+                            Some(p) => match flag: p.configurable() {
+                                true => rest,
+                                false => λ a h => match h {
+                                    Inl(eq) => { rw(eq); cover(k, p, Inl(Refl()), flag) },
+                                    Inr(m) => rest(a, m),
+                                },
+                            },
+                        }
+                    },
+                }
+            },
+        }
+    }
+}

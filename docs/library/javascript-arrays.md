@@ -484,6 +484,90 @@ scripts/ecma-import/translate.py --show CreateListFromArrayLike
 scripts/capped target/release/heather check examples/javascript/list_observe.hthr
 ```
 
+## Which ownKeys traps can succeed?
+
+A proxy can report a different order even if no property can be
+deleted or reconfigured. Two keys suffice to distinguish the methods.
+
+```js
+const tag = Symbol("tag");
+const target = Object.freeze({ a: 1, [tag]: 2 });
+const p = new Proxy(target, { ownKeys() { return [tag, "a"]; } });
+
+Reflect.ownKeys(p); // [tag, "a"]
+Object.getOwnPropertyNames(p).concat(Object.getOwnPropertySymbols(p)); // ["a", tag]
+```
+
+[`ProxyKeys::symbol_first`](../../examples/javascript/proxy_symbol.hthr)
+derives this difference for an arbitrary String and Symbol. The
+hypotheses give the handler lookup, call and array-like read, the
+target's two keys in the resulting heap, and space for fresh objects.
+The theorem derives acceptance by the proxy and reads back the three
+returned arrays. Each public method starts from the same input state.
+Three successive calls can observe three different trap results.
+
+### Reading the trap result
+
+A duplicate can coexist with a more urgent error.
+
+```js
+const sentinel = {};
+const result = { length: 3, 0: "a", 1: "a", get 2() { throw sentinel; } };
+const p = new Proxy({}, { ownKeys: () => result });
+try { Reflect.ownKeys(p); } catch (e) { console.log(e === sentinel); } // true
+
+result[1] = 42;
+try { Reflect.ownKeys(p); } catch (e) { console.log(e instanceof TypeError); } // true
+```
+
+[`ProxyKeys::thrown_getter` and `non_key`](../../examples/javascript/proxy_priority.hthr)
+allow an arbitrary prefix of keys, including duplicates. The first
+execution propagates the identity of the thrown object and the getter's
+final state. The second allocates a TypeError immediately after reading
+`42`. No later element or target method runs. If every element is a
+key, `duplicate_list` places duplicate rejection after the last read and
+before the first target query. Key equality compares UTF-16 sequences
+and Symbol identities. Two different Symbols with the same description
+are allowed.
+
+### Inspecting the target
+
+[The generated method](../../examples/javascript/proxy_keys.hthr)
+validates the proxy and saves its target and handler before consulting
+the handler. With no trap it delegates directly from the state left by
+the getter. With a trap, after the list tests it queries extensibility,
+requests one key snapshot and looks up each descriptor in that order.
+
+* On an extensible target, the list must include every key observed
+  with a non-configurable descriptor. Other keys may be omitted or added.
+* On a non-extensible target, the list must be a permutation of the
+  captured keys. A later lookup that returns `undefined` still leaves
+  that key in the required set.
+* A later descriptor lookup can throw even if an earlier observation
+  already implies that the trap result will be rejected. The
+  [first throw](../../examples/javascript/proxy_check.hthr) preserves
+  its exact exception and state.
+
+[`ProxyKeys::success`](../../examples/javascript/proxy_path.hthr)
+characterizes the returned list and final state in both directions.
+Each [observation](../../examples/javascript/proxy_trace.hthr) is tied
+to its own lookup. The resulting descriptors need never have coexisted.
+The two passes over unchecked keys [cancel occurrences](../../examples/javascript/proxy_consume.hthr).
+Exhausting the entire list is equivalent to permutation, including on
+lists with repeated elements. The separate duplicate guard rules those
+out for successful trap results.
+
+The specification asserts that the target itself returns distinct keys.
+[`ProxyKeys::admitted`](../../examples/javascript/proxy_decision.hthr)
+uses this invariant to discharge uniqueness of the fixed group. For
+[ordinary targets](../../examples/javascript/proxy_target.hthr) the
+invariant follows from validity of the creation log. The entire
+validation then either returns the proposed order without changing
+the heap or allocates TypeError in the heap left by the array-like read.
+[`ProxyKeys::layer`](../../examples/javascript/proxy_layer.hthr)
+installs one proxy dispatch with a state-dependent status. Descriptor
+lookup remains a separate method supplied by the object table.
+
 ## Repeat the translation and comparison
 
 ```sh

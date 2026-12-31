@@ -1,0 +1,95 @@
+// Even for arbitrary callbacks, including a buggy target returning
+// repeated keys, acceptance has an exact criterion. The spec assertion
+// on the target discharges the extra uniqueness condition below.
+import self::proxy_trace;
+
+namespace ProxyKeys {
+    fn Allows(open: Bool, rows: List<Seen>, offered: List<PropertyKey>) → Sort {
+        if open { NoDup(groups(rows).fixed) ∧ Covers(rows, offered) } else { Perm(PropertyKey, names(rows), offered) }
+    }
+
+    theorem admitted(open: Bool, rows: List<Seen>, offered: List<PropertyKey>, clean: NoDup(names(rows))):
+        Allows(open, rows, offered)
+            ↔ (if open { Covers(rows, offered) } else { Perm(PropertyKey, names(rows), offered) })
+    {
+        match open {
+            false => ⟨λ p => p, λ p => p⟩,
+            true => {
+                have d := Perm::nodup(_, _, partition(rows), clean);
+                ⟨λ p => p.right, λ covers => ⟨prefix(groups(rows).fixed, groups(rows).other, d), covers⟩⟩
+            },
+        }
+    }
+
+    theorem transfer(P, Q: Sort, v: Option<Allocation>, same: P ↔ Q, result: Decision(P, v)): Decision(Q, v) {
+        match v {
+            None => same.mp(result),
+            Some(_) => ⟨result.left, λ q => result.right(same.mpr(q))⟩,
+        }
+    }
+
+    theorem ruling(
+        open: Bool, rows: List<Seen>, offered: List<PropertyKey>,
+        clean: NoDup(offered),
+    ): Decision(Allows(open, rows, offered), verdict(open, groups(rows), offered)) {
+        have same: Required(open, groups(rows).fixed, names(rows), offered) ↔ Allows(open, rows, offered) :=
+            match open {
+                false => ⟨λ p => p, λ p => p⟩,
+                true => ⟨λ p => ⟨p.left, necessary(rows, offered, p.right)⟩,
+                    λ q => ⟨q.left, sufficient(rows, offered, q.right)⟩⟩,
+            };
+        transfer(_, _, _, same, decision(open, groups(rows), names(rows), offered, partition(rows), clean))
+    }
+
+    fn respond<S>(
+        ops: PropertyOps<S>,
+        offered: List<PropertyKey>,
+        flag: Option<Allocation>,
+    ) → Eval<S, List<PropertyKey>> {
+        match flag {
+            None => Eval::pure(offered),
+            Some(kind) => ops.error(kind),
+        }
+    }
+
+    theorem response<S>(
+        ops: PropertyOps<S>, offered, xs: List<PropertyKey>, v: Option<Allocation>, P: Sort, s, t: S,
+        law: Decision(P, v),
+    ): respond(ops, offered, v).run(s) = (Ok(xs), t) ↔ P ∧ xs = offered ∧ s = t {
+        match v {
+            None => ⟨
+                λ done => {
+                    have eq := Eval::ok_unique(Eval::pure(offered), s, s, t, offered, xs, Refl(), done);
+                    ⟨law, eq.left.symm, eq.right⟩
+                },
+                λ h => { rw(h.right.left, h.right.right); Refl() },
+            ⟩,
+            Some(_) => ⟨λ bad => by ground(bad, respond, PropertyOps::error), λ h => false_elim(law.right(h.left))⟩,
+        }
+    }
+
+    theorem rejected<S>(
+        ops: PropertyOps<S>, offered: List<PropertyKey>, v: Option<Allocation>, P: Sort,
+        law: Decision(P, v),
+        no: P → Empty,
+    ): respond(ops, offered, v) = ops.error(TypeError) {
+        match v {
+            None => false_elim(no(law)),
+            Some(_) => { rw(law.left); Refl() },
+        }
+    }
+
+    fn finish<S>(ops: PropertyOps<S>, offered: List<PropertyKey>, open: Bool, g: Groups) → Eval<S, List<PropertyKey>> {
+        respond(ops, offered, verdict(open, g, offered))
+    }
+
+    theorem finish_ok<S>(
+        ops: PropertyOps<S>, offered, xs: List<PropertyKey>, open: Bool, rows: List<Seen>, s, t: S,
+        clean: NoDup(offered),
+    ):
+        finish(ops, offered, open, groups(rows)).run(s) = (Ok(xs), t)
+            ↔ Allows(open, rows, offered) ∧ xs = offered ∧ s = t
+    {
+        response(ops, offered, xs, _, _, s, t, ruling(open, rows, offered, clean))
+    }
+}

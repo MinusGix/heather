@@ -58,7 +58,8 @@ import key_order_tree
 import array_tree
 import entries_tree
 import list_tree
-from source import ARRAY_LIKE
+import proxy_tree
+from source import ARRAY_LIKE, PROXY_OWN
 from source import ARRAY_FROM_LIST, GET_KEYS, KEY_ARRAYS, OWN_NAMES, OWN_SYMBOLS, PUBLIC_KEYS, REFLECT_KEYS
 from source import ARRAY_CREATE, ARRAY_DEFINE, ARRAY_METHODS, ARRAY_OPERATIONS, ARRAY_SET_LENGTH
 from source import KEY_HEADERS, KEY_ORDER, LIST_KEYS, SORT_KEYS
@@ -461,11 +462,11 @@ class Import(unittest.TestCase):
                                         TYPED_WITNESS, TYPED_GETTERS, TYPED_CREATION, TYPED_ELEMENTS,
                                         CANONICAL_SOURCE, TYPED_METHODS, REFLECT, OWN_LOOKUP, TYPED_OWN,
                                         DESCRIPTOR_SOURCE, DEFINE_SOURCE, PUBLIC_DEFINE, PUBLIC_LOOKUP, BATCH, ALL_DESCRIPTORS, KEY_ORDER,
-                                        ARRAY_OPERATIONS, KEY_ARRAYS, ARRAY_LIKE, BIGINT_TEXT, UNBOX})
+                                        ARRAY_OPERATIONS, KEY_ARRAYS, ARRAY_LIKE, PROXY_OWN, BIGINT_TEXT, UNBOX})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 313)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 314)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -517,8 +518,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (326, 1968))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (314, 1912, 92))
+        self.assertEqual((full["blocks"], full["steps"]), (327, 2002))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (315, 1946, 95))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -1467,6 +1468,100 @@ class SourceMap(unittest.TestCase):
             with self.subTest(before=before):
                 self.assertNotIn(needle, emit(rule)[0])
                 self.assertIn(needle, emit(changed)[0])
+
+    def test_proxy_key_protocol_and_loop_scopes(self):
+        verify({PROXY_OWN: self.generated[PROXY_OWN]})
+        r = self.named["ProxyExoticObject.[[OwnPropertyKeys]]"]
+        for old, new in (
+            ("? ValidateNonRevokedProxy", "! ValidateNonRevokedProxy"),
+            ("_O_.[[ProxyTarget]]", "_O_.[[ProxyHandler]]"),
+            ("_handler_ is an Object", "_target_ is an Object"),
+            ("GetMethod(_handler_", "GetMethod(_target_"),
+            ("_trap_ is *undefined*", "_trap_ is *null*"),
+            ("_target_.[[OwnPropertyKeys]]", "_handler_.[[OwnPropertyKeys]]"),
+            ("Call(_trap_, _handler_", "Call(_trap_, _target_"),
+            ("« _target_ »", "« _handler_ »"),
+            ("~property-key~", "~all~"),
+            ("_trapResult_ contains any", "_trapResult_ contains no"),
+            ("_targetKeys_ contains no", "_targetKeys_ contains any"),
+            ("of _targetKeys_, do", "of _trapResult_, do"),
+            ("_desc_ be", "_key_ be"),
+            ("_desc_ is not", "_desc_ is"),
+            ("[[Configurable]]", "[[Writable]]"),
+            ("Append _key_ to _targetConfigurableKeys_", "Append _key_ to _targetNonconfigurableKeys_"),
+            ("and _targetNonconfigurableKeys_ is empty", "and _targetConfigurableKeys_ is empty"),
+            ("elements of _trapResult_", "elements of _targetKeys_"),
+            ("does not contain _key_", "contains _key_"),
+            ("Remove _key_", "Remove _target_"),
+            ("from _uncheckedResultKeys_", "from _trapResult_"),
+            ("_uncheckedResultKeys_ is not empty", "_uncheckedResultKeys_ is empty"),
+            ("Return _trapResult_", "Return _targetKeys_"),
+        ):
+            changed = replace(r, steps=tuple(s.replace(old, new) for s in r.steps))
+            with self.subTest(old=old):
+                self.assertNotEqual(r.steps, changed.steps)
+                with self.assertRaises(ValueError):
+                    emit(changed)
+                with self.assertRaises(ValueError):
+                    check_rule(changed, self.interfaces)
+        for i, j in ((1, 2), (9, 10), (10, 11), (19, 21), (26, 27), (25, 29)):
+            steps = list(r.steps)
+            steps[i], steps[j] = steps[j], steps[i]
+            with self.subTest(i=i), self.assertRaises(ValueError):
+                emit(replace(r, steps=tuple(steps)))
+        steps = list(r.steps)
+        for i in range(25, 28):
+            steps[i] = steps[i].replace("_key_", "_item_")
+        renamed = replace(r, steps=tuple(s.replace("_desc_", "_propertyDesc_") for s in steps))
+        check_rule(renamed, self.interfaces)
+        self.assertEqual(emit(renamed), emit(r))
+
+    def test_proxy_keys_preserve_reaching_slot_and_trap_checks(self):
+        r = next(r for r in self.index["rules"] if r["name"] == "ProxyExoticObject.[[OwnPropertyKeys]]")
+        calls = [c for s in r["steps"] for c in s["calls"]]
+        self.assertEqual([(c["marker"], c["name"]) for c in calls],
+                         [("?", n) for n in ("ValidateNonRevokedProxy", "GetMethod", "[[OwnPropertyKeys]]",
+                                              "Call", "CreateListFromArrayLike", "IsExtensible",
+                                              "[[OwnPropertyKeys]]", "[[GetOwnProperty]]")])
+        for c in (calls[2], calls[6], calls[7]):
+            self.assertEqual(c["receiver"]["evidence"], [(1,), (2,)])
+        self.assertEqual(calls[1]["arguments"][0]["assertions"], [(4,)])
+        fn, handler, args = calls[3]["arguments"]
+        self.assertEqual((fn["refined"], fn["evidence"]), ("Function", [(5,), (6,)]))
+        self.assertEqual((handler["refined"], handler["evidence"]), ("Object", [(3,), (4,)]))
+        self.assertEqual(args["items"][0]["evidence"], [(1,), (2,)])
+        self.assertEqual(calls[4]["arguments"][1]["inferred"], "PropertyKeyTag")
+
+    def test_proxy_conditions_and_each_error_control_the_output(self):
+        r = self.named["ProxyExoticObject.[[OwnPropertyKeys]]"]
+        for i, old, new in (
+            (4, '"ownKeys"', '"get"'), (9, "TypeError", "RangeError"),
+            (18, "*false*", "*true*"), (22, "*true*", "*false*"),
+            (26, "TypeError", "RangeError"), (28, "*true*", "*false*"),
+            (30, "TypeError", "RangeError"), (32, "TypeError", "RangeError"),
+        ):
+            with self.subTest(step=i):
+                steps = list(r.steps)
+                steps[i] = steps[i].replace(old, new)
+                changed = replace(r, steps=tuple(steps))
+                check_rule(changed, self.interfaces)
+                self.assertNotEqual(emit(r), emit(changed))
+
+    def test_proxy_key_tree_checks_arguments_and_each_removal(self):
+        raw = json.dumps(proxy_tree.pattern(), default=lambda choice: choice.cases[-1][0])
+        self.assertIn("! v.configurable()", proxy_tree.witness(json.loads(raw), []))
+        self.assertIn("Some(RangeError)", proxy_tree.witness(json.loads(raw.replace("TypeError", "RangeError")), []))
+        with self.assertRaises(ValueError):
+            proxy_tree.witness(json.loads(raw), ["unknown"])
+        for old, new in (("ownKeys", "keys"), ("AfterCall", "None"), ("ProxyTarget", "ProxyHandler"),
+                         ("property-key", "all"), ('"check": true', '"check": false'), ("Duplicated", "Empty"),
+                         ("GetOwnProperty", "Get"), ("Configurable", "Writable"), ("ListCopyExpression", "ListExpression"),
+                         ('"forward": true', '"forward": false'), ("ContainsCondition", "IsAreCondition"),
+                         ("RemoveStep", "AppendStep"), ('"from"', '"to"')):
+            with self.subTest(old=old):
+                self.assertIn(old, raw)
+                with self.assertRaises(ValueError):
+                    proxy_tree.witness(json.loads(raw.replace(old, new, 1)), [])
 
     def test_array_like_reads_bind_the_old_length_and_one_checked_value(self):
         verify({ARRAY_LIKE: self.generated[ARRAY_LIKE]})
@@ -3182,8 +3277,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 313, "steps": 1912, "tests": 670, "assertions": 92, "calls": 737,
-            "propagate": 399, "normal": 41, "refinements": 117, "from_assertions": 8, "suppressed": 4,
+            "rules": 314, "steps": 1946, "tests": 681, "assertions": 95, "calls": 745,
+            "propagate": 407, "normal": 41, "refinements": 121, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -3335,7 +3430,9 @@ class SourceMap(unittest.TestCase):
         usage = source_map.uses(self.index, "[[IsExtensible]]")
         self.assertIn("for an ordinary object: OrdinaryObject.[[IsExtensible]]", usage)
         self.assertIn("for a Proxy exotic object: ProxyExoticObject.[[IsExtensible]]", usage)
-        self.assertEqual(source_map.uses(self.index, "IsExtensible").count("_target_  Object|Null → Object by 1, 2"), 2)
+        queries = source_map.uses(self.index, "IsExtensible")
+        self.assertIn("ProxyExoticObject.[[OwnPropertyKeys]] step 10", queries)
+        self.assertEqual(queries.count("_target_  Object|Null → Object by 1, 2"), 3)
         rule = self.named["ProxyExoticObject.[[IsExtensible]]"]
         # A second call before copying the slot invalidates the reasoning
         # from validation. It could have revoked the proxy.
@@ -7267,6 +7364,21 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_proxy_laws_reject_bad_key_protocols(self):
+        for old, wrong, law in (
+            ("! p.configurable()", "p.configurable()", "proxy_seen"),
+            ("m.lookup(id, k)", "m.lookup(Succ(id), k)", "proxy_trace"),
+            ("next(rest)", "next(xs)", "proxy_consume"),
+            ("if open &&", "if ! open &&", "proxy_verdict"),
+            ("consume(g.other, rest)", "consume(g.other, offered)", "proxy_verdict"),
+            ("duplicate(offered)", "! duplicate(offered)", "proxy_check"),
+            ("m.keys(target)", "m.keys(Succ(target))", "proxy_check"),
+            ('ascii("ownKeys")', 'ascii("keys")', "proxy_route"),
+            ("Some([Object(link.target)])", "Some([handler])", "proxy_route"),
+        ):
+            with self.subTest(old=old):
+                self.reject_mutation(PROXY_OWN, old, wrong, law + ".hthr")
 
     def test_list_reader_laws_require_the_checked_item_and_saved_count(self):
         for old, wrong, law in (

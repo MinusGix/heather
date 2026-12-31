@@ -10,7 +10,7 @@ from references import COMPUTED, NAMED
 from source import REFLECT_GET, REFLECT_SET, REFLECT_METHODS
 from source import FROM_DESCRIPTOR, LOOKUP_REFLECT, LOOKUP_OBJECT
 from source import ARRAY_CREATE, ARRAY_SET_LENGTH, ARRAY_DEFINE
-from source import LIST_FROM_ARRAY, ARRAY_FROM_LIST, GET_KEYS, OWN_NAMES, OWN_SYMBOLS, REFLECT_KEYS
+from source import PROXY_KEYS, LIST_FROM_ARRAY, ARRAY_FROM_LIST, GET_KEYS, OWN_NAMES, OWN_SYMBOLS, REFLECT_KEYS
 from source import COLLECT_DESCRIPTORS, DEFINE_PROPERTIES, GET_DESCRIPTORS, OBJECT_CREATE
 from source import DEFINE_ORDINARY, DEFINE_RULES, DEFINE_REFLECT, DEFINE_OBJECT, DEFINE_THROW, TO_DESCRIPTOR
 from source import CANONICAL, INDEX_GET, INDEX_HAS, INDEX_SET, INDEX_DELETE, INDEX_DEFINE, INDEX_OWN
@@ -280,7 +280,8 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
         result = "a PrivateElement or ~empty~"
     if name in ("OrdinaryOwnPropertyKeys", "[[OwnPropertyKeys]]"):
         result = result.replace("a List of either Symbols or Strings", "a List of property keys")
-    if name == "GetOwnPropertyKeys":
+    if name in ("[[OwnPropertyKeys]]", "GetOwnPropertyKeys"):
+        result = result.replace("a List of property keys, or a throw", "a List of property keys or a throw")
         result = result.replace("a List of either Symbols or Strings, or a throw", "a List of property keys or a throw")
     if name == "ToPropertyKey":
         result = result.replace("either a Symbol or a String, or a throw", "a property key or a throw")
@@ -396,6 +397,13 @@ def audit(algorithm, calls, arities):
         extra["ObjectDefineProperties"] = ("?", 2)
         if algorithm.clause == OBJECT_CREATE:
             extra["OrdinaryObjectCreate"] = ("", 1)
+    if algorithm.clause == PROXY_KEYS:
+        extra.update({"ValidateNonRevokedProxy": ("?", 1), "GetMethod": ("?", 2), "Call": ("?", 3),
+                      "CreateListFromArrayLike": ("?", 2), "IsExtensible": ("?", 1)})
+        syntax.add("InvokeMethodExpression")
+        require(calls.other["InvokeMethodExpression"] == 3 and
+                calls.methods == {"?[[OwnPropertyKeys]]": 2, "?[[GetOwnProperty]]": 1},
+                "expected delegation, validation snapshot and descriptor lookup")
     if algorithm.clause == LIST_FROM_ARRAY:
         extra.update({"LengthOfArrayLike": ("?", 1), "ToString": ("!", 1), "Get": ("?", 2)})
     if algorithm.clause == ARRAY_FROM_LIST:

@@ -10,10 +10,11 @@ import write_model
 import display_model
 import array_model
 import entries_model
+import proxy_model
 import batch_model
 import key_order_model
 import key_schema
-from source import ARRAY_METHODS, PUBLIC_KEYS, LOOKUP_ENTRY, BATCH_ENTRY, CHILDREN, KEY_HEADERS
+from source import ARRAY_METHODS, PROXY_KEYS, PUBLIC_KEYS, LOOKUP_ENTRY, BATCH_ENTRY, CHILDREN, KEY_HEADERS
 from source import (DEFINE_RULES, PROPERTY_RULES, DESCRIPTOR_CLASS, DESC_COMPLETE, DIRECTORY, VALIDATE_DESC, WRITE_ENTRY,
                     clauses, pinned_snapshot, read_algorithms, table)
 from structured import require
@@ -21,9 +22,9 @@ from tc39_proposal import pins, read_pin, regenerate
 
 
 PINS = pins("descriptor",
-            "f24c7d3ad6527b3043c5e95b3b6678dff98b47c319aca16c3439fa13bb448237",
-            "671c7ac008bdd7850c1d31472a204b5dd619713f9e2c331c3a6c362b83728fab",
-            "acbce09452aed7f8e2a106e10a8373127bcfa3e1828bbf144d2f267e5d07dcd7")
+            "7a79f75bc580dd89a5162b988bdae489b143520e00a55387155006be4cec273f",
+            "ab042342754192b8bcafab02005331eaa926a86b35802039428b9dc782f109db",
+            "833ff631eaca1bf9acd323a2c160f55c38d912d34bc573311c103e844e595281")
 VERSIONS = DIRECTORY / "descriptor_versions.hthr"
 
 
@@ -45,6 +46,7 @@ def plans(text, earlier=False):
     result = {r.clause: (define_model.read(r, earlier).plan if r.clause in DEFINE_RULES
                          else write_model.read(r).plan if r.clause in WRITE_ENTRY
                          else display_model.read(r).plan if r.clause in LOOKUP_ENTRY
+                         else proxy_model.read(r) if r.clause == PROXY_KEYS
                          else entries_model.read(r).plan if r.clause in PUBLIC_KEYS
                          else array_model.read(r, earlier).plan if r.clause in ARRAY_METHODS
                          else batch_model.read(r).plan if r.clause in BATCH_ENTRY
@@ -84,7 +86,7 @@ def verify():
 if __name__ == "__main__":
     try:
         regenerate(__doc__, PINS, snapshot, checked)
-        print("Compared descriptor classification, defaults, definition, lookup, key order, key projections and array writes in ES2025, ES2026 and the draft.")
+        print("Compared descriptor classification, defaults, definition, lookup, key order, proxy traps, key projections and array writes in ES2025, ES2026 and the draft.")
         print("Only the ES2025 classifiers also accept undefined. All three return false for that input.")
     except (OSError, ValueError) as error:
         sys.exit(str(error))

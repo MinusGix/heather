@@ -1,0 +1,89 @@
+// No post-trap callback assumptions remain for ordinary targets.
+// Every successful validation preserves the heap and the trap order.
+// Rejection allocates TypeError at precisely the validation state.
+import self::proxy_ordinary;
+
+namespace ProxyKeys {
+    fn on_heap<X: Sort>(
+        ops: PropertyOps<KeyLog<X>>,
+        id: ℕ,
+        xs: List<PropertyKey>,
+    ) → Eval<KeyLog<X>, List<PropertyKey>> {
+        check(ops, ordinary, KeyLog::methods, id, xs)
+    }
+
+    theorem reading<X: Sort>(ops: PropertyOps<KeyLog<X>>, s: KeyLog<X>, id: ℕ, xs: List<PropertyKey>, clean: NoDup(xs)):
+        on_heap(ops, id, xs).run(s) = finish(ops, xs, s.heap.extensible(id), groups(snapshot(s, id))).run(s)
+    {
+        have keys: KeyLog::methods.keys(id).run(s) = (Ok(names(snapshot(s, id))), s) :=
+            { rw(listed); s.listed(id) };
+        after_reads(ops, ordinary, KeyLog::methods, id, xs, s.heap.extensible(id), snapshot(s, id),
+            s, s, s, s, clean, Refl(), keys, recorded(s, id, s.keys(id)).right)
+    }
+
+    theorem target<X: Sort>(
+        ops: PropertyOps<KeyLog<X>>, s: KeyLog<X>, id: ℕ, xs, ys: List<PropertyKey>, t: KeyLog<X>,
+        good: s.valid(),
+    ): on_heap(ops, id, xs).run(s) = (Ok(ys), t) ↔ Legal(s, id, xs) ∧ ys = xs ∧ s = t {
+        let open := s.heap.extensible(id);
+        let rows := snapshot(s, id);
+        ⟨
+            λ ok => {
+                have clean := clean_result(ops, ordinary, KeyLog::methods, id, xs, ys, s, t, ok);
+                rw(reading(ops, s, id, xs, clean)) in ok;
+                have h := finish_ok(ops, xs, ys, open, rows, s, t, clean).mp(ok);
+                ⟨ordinary_rule(s, id, xs, good, clean).mp(h.left), h.right⟩
+            },
+            λ law => {
+                have clean := law.left.left;
+                rw(reading(ops, s, id, xs, clean));
+                finish_ok(ops, xs, ys, open, rows, s, t, clean).mpr(
+                    ⟨ordinary_rule(s, id, xs, good, clean).mpr(law.left), law.right⟩
+                )
+            },
+        ⟩
+    }
+
+    theorem denied<X: Sort>(
+        ops: PropertyOps<KeyLog<X>>, s: KeyLog<X>, id: ℕ, xs: List<PropertyKey>,
+        good: s.valid(),
+        bad: Legal(s, id, xs) → Empty,
+    ): on_heap(ops, id, xs).run(s) = ops.error(TypeError).run(s) {
+        match nodup_dec(PropertyKey::decidable_eq, xs) {
+            Inr(dups) => {
+                rw(on_heap, duplicates(ops, ordinary, KeyLog::methods, id, xs, λ d => not_dup_of_nodup(xs, d, dups)));
+                Refl()
+            },
+            Inl(clean) => {
+                have rule := ruling(s.heap.extensible(id), snapshot(s, id), xs, clean);
+                have no := rejected(ops, xs, _, _, rule, λ ok => bad(ordinary_rule(s, id, xs, good, clean).mp(ok)));
+                rw(reading(ops, s, id, xs, clean), finish, no);
+                Refl()
+            },
+        }
+    }
+
+    theorem reorder<X: Sort>(
+        s: KeyLog<X>, id: ℕ, xs: List<PropertyKey>,
+        good: s.valid(),
+        perm: Perm(PropertyKey, s.keys(id), xs),
+    ): Legal(s, id, xs) {
+        have clean := Perm::nodup(_, _, perm, s.unique(id, good));
+        rw(Legal);
+        match s.heap.extensible(id) {
+            false => ⟨clean, perm⟩,
+            true => ⟨clean, λ k p hit _ => {
+                have m := s.exactly(id, k, good).mpr({ rw(hit); Refl() });
+                Perm::mem(perm, m)
+            }⟩,
+        }
+    }
+
+    theorem arbitrary_order<X: Sort>(
+        ops: PropertyOps<KeyLog<X>>, s: KeyLog<X>, id: ℕ, xs: List<PropertyKey>,
+        good: s.valid(),
+        perm: Perm(PropertyKey, s.keys(id), xs),
+    ): on_heap(ops, id, xs).run(s) = (Ok(xs), s) {
+        target(ops, s, id, xs, xs, s, good).mpr(⟨reorder(s, id, xs, good, perm), Refl(), Refl()⟩)
+    }
+}

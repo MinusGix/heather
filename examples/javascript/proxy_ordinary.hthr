@@ -1,0 +1,76 @@
+// The ordinary target supplies its own uniqueness proof. Descriptors
+// and extensibility are read from the heap after the last array-like
+// getter, including any changes the trap or its result has made.
+import self::proxy_path;
+import self::key_snapshot;
+
+namespace ProxyKeys {
+    fn ordinary<X> → Extensibility<KeyLog<X>> {
+        Extensibility::mk(λ id => Eval::mk(λ s => (Ok(s.heap.ordinary_is_extensible(id)), s)))
+    }
+
+    fn image<X: Sort>(s: KeyLog<X>, id: ℕ, k: PropertyKey) → Seen { Seen::mk(k, s.heap.own(id, k)) }
+
+    fn snapshot<X: Sort>(s: KeyLog<X>, id: ℕ) → List<Seen> { s.keys(id).map(image(s, id)) }
+
+    theorem recorded<X: Sort>(s: KeyLog<X>, id: ℕ, keys: List<PropertyKey>):
+        names(keys.map(image(s, id))) = keys ∧ Reads(KeyLog::methods, id, keys.map(image(s, id)), s, s)
+    {
+        match keys {
+            [] => ⟨Refl(), Refl()⟩,
+            [k, ..tail] with (ih) => ⟨cong_cons(Refl(), ih.left), s, s.read(id, k), ih.right⟩,
+        }
+    }
+
+    theorem listed<X: Sort>(s: KeyLog<X>, id: ℕ): names(snapshot(s, id)) = s.keys(id) {
+        recorded(s, id, s.keys(id)).left
+    }
+
+    fn Protected<X: Sort>(s: KeyLog<X>, id: ℕ, xs: List<PropertyKey>) → Sort {
+        ∀ k: PropertyKey, ∀ p: OwnProperty, s.heap.own(id, k) = Some(p) → p.configurable() = false → Mem(k, xs)
+    }
+
+    theorem coverage<X: Sort>(
+        s: KeyLog<X>, id: ℕ, xs: List<PropertyKey>,
+        good: s.valid(),
+    ): Covers(snapshot(s, id), xs) ↔ Protected(s, id, xs) {
+        ⟨
+            λ cover k p hit locked => {
+                have m := s.exactly(id, k, good).mpr({ rw(hit); Refl() });
+                have row := mem_map(k, s.keys(id), image(s, id), m);
+                have same: image(s, id, k) = Seen::mk(k, Some(p)) := by rw(image, hit);
+                rw(same) in row;
+                cover(k, p, row, locked)
+            },
+            λ safe k p row locked => {
+                have ⟨q, member⟩ := mem_map_inv(s.keys(id), image(s, id), Seen::mk(k, Some(p)), row);
+                have eq := member.snd;
+                have same: q = k := cong_fn(λ (r: Seen) => r.key, eq);
+                have hit: s.heap.own(id, q) = Some(p) := cong_fn(λ (r: Seen) => r.desc, eq);
+                rw(same) in hit;
+                safe(k, p, hit, locked)
+            },
+        ⟩
+    }
+
+    fn Legal<X: Sort>(s: KeyLog<X>, id: ℕ, xs: List<PropertyKey>) → Sort {
+        NoDup(xs) ∧ (if s.heap.extensible(id) { Protected(s, id, xs) } else { Perm(PropertyKey, s.keys(id), xs) })
+    }
+
+    theorem ordinary_rule<X: Sort>(
+        s: KeyLog<X>, id: ℕ, xs: List<PropertyKey>,
+        good: s.valid(), clean: NoDup(xs),
+    ): Allows(s.heap.extensible(id), snapshot(s, id), xs) ↔ Legal(s, id, xs) {
+        have d: NoDup(names(snapshot(s, id))) := { rw(listed); s.unique(id, good) };
+        have rule := admitted(s.heap.extensible(id), snapshot(s, id), xs, d);
+        rw(listed) in rule;
+        rw(Legal);
+        match s.heap.extensible(id) {
+            true => {
+                have pass := rule.trans(coverage(s, id, xs, good));
+                ⟨λ a => ⟨clean, pass.mp(a)⟩, λ l => pass.mpr(l.right)⟩
+            },
+            false => ⟨λ a => ⟨clean, rule.mp(a)⟩, λ l => rule.mpr(l.right)⟩,
+        }
+    }
+}
