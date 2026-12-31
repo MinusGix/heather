@@ -572,6 +572,34 @@ object, image and map. A fresh run also replays the proof. Large
 sets of functions are checked in separate files, each with a full
 replay. Follow the `proof` column for each one.
 
+### Decode every object in one libuv build
+
+After [building libuv](#repeat-the-libuv-experiment), select one
+`audit/inventory.json`. This uses every translation unit, including
+platform files. The linker receives each object explicitly so even
+functions unused by the client have addresses. This is a **new link**
+of the audited objects. It does not run the resulting application.
+
+```sh
+inventory=target/uv-linux/gcc/audit/inventory.json
+out=target/linked-linux-gcc
+python3 examples/c/lift_libuv.py "$LIBUV" "$inventory" --out "$out" --link-only
+python3 examples/c/lift_libuv.py "$LIBUV" "$inventory" --out "$out" --resume
+```
+
+The first command alone makes `whole` (`whole.exe` on Windows) and
+`whole.map` for use with `lift.py`. Windows Clang needs the same
+`--sysroot` as the build. Omit `--link-only` for a single command
+with a fresh output path. Checking all the symbols can take hours.
+
+Inspect `objects.json` for empty and partial units, `symbols.csv`
+for each verdict and `objects/` for proof sources, logs and receipts.
+A fresh run checks saved inputs and replays each accepted proof before
+discarding the large `.k1` files. Use `--keep-wires` to retain them.
+`--resume` trusts earlier local receipts, checks the saved file hashes
+and reuses completed units, including partial ones. Use a new directory
+for a fresh check. A decode establishes no C behavior by itself.
+
 ### Check an object you already have
 
 Use the output of `--load` with an existing x86-64 ELF or COFF object.

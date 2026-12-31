@@ -16,7 +16,7 @@ from k1 import HERE, ROOT
 
 
 class Build:
-    def __init__(self, opt, clang):
+    def __init__(self, opt, clang, *, link_only=False):
         self.source = opt.libuv.resolve()
         self.name = "clang" if clang else "gcc"
         self.dest = opt.out.resolve() / self.name
@@ -31,7 +31,8 @@ class Build:
         self.libraries = ["-lpthread", "-ldl", "-lrt"]
         self.inventory = ["--gcc-info", "--check-clang"] if not clang else []
         if opt.windows:
-            self.runner = [program("WINE", "wine")]
+            if not link_only:
+                self.runner = [program("WINE", "wine")]
             self.suffix, self.object = ".exe", ".obj"
             self.project = ["-DCMAKE_SYSTEM_NAME=Windows", "-DCMAKE_C_FLAGS=-Wno-error=incompatible-pointer-types"]
             self.flags = ["-D_WIN32_WINNT=0x0A00"]
@@ -44,10 +45,11 @@ class Build:
                     raise ValueError("cannot find libgcc for the Windows build")
                 self.flags += [f"--target={target}", f"--sysroot={opt.sysroot.resolve()}"]
                 self.link = [f"-L{Path(lib).parent}"]
-                self.project += [f"-DCMAKE_C_COMPILER_TARGET={target}", f"-DCMAKE_SYSROOT={opt.sysroot.resolve()}",
-                                 "-DCMAKE_AR=" + program("MINGW_AR", "x86_64-w64-mingw32-ar"),
-                                 "-DCMAKE_RANLIB=" + program("MINGW_RANLIB", "x86_64-w64-mingw32-ranlib"),
-                                 "-DCMAKE_EXE_LINKER_FLAGS=" + self.link[0]]
+                if not link_only:
+                    self.project += [f"-DCMAKE_C_COMPILER_TARGET={target}", f"-DCMAKE_SYSROOT={opt.sysroot.resolve()}",
+                                     "-DCMAKE_AR=" + program("MINGW_AR", "x86_64-w64-mingw32-ar"),
+                                     "-DCMAKE_RANLIB=" + program("MINGW_RANLIB", "x86_64-w64-mingw32-ranlib"),
+                                     "-DCMAKE_EXE_LINKER_FLAGS=" + self.link[0]]
                 self.inventory = ["--build-warnings"]
         self.report = self.dest / "audit"
         self.extended = self.dest / "extended"
