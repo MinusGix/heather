@@ -1,0 +1,96 @@
+// Each leaf carries a proof of decoding and of the reusable keyword
+// tests. Reuse is sound in any grammar context, including module code.
+import self::identifier_certificates;
+import self::lexical_laws;
+
+namespace IdentifierProbe {
+    struct Leaf {
+        raw: List<JSCodePoint>,
+        value: JSString,
+        summary: IdentifierUse::Facts,
+        read: spelling(raw) = Some(IdentifierUse::codes(value.value)),
+        facts: IdentifierUse::facts(IdentifierUse::codes(value.value)) = summary,
+    }
+
+    // A missing, extra or reordered name cannot pass this equality.
+    struct ListSource {
+        tree: Names::BindingList,
+        leaves: List<Leaf>,
+        complete: Names::bindings(tree) = leaves.map(λ x => x.value),
+    }
+
+    fn legal(c: IdentifierUse::Context, x: Leaf) → Bool {
+        ! IdentifierUse::name_error(c, Binding, x.summary)
+    }
+
+    theorem decoded(c: IdentifierUse::Context, x: Leaf):
+        IdentifierUse::read(c, Binding, x.raw) = if legal(c, x) { Some(x.value.value) } else { None }
+    {
+        have eq := x.read;
+        rw(IdentifierUse::decoded, legal, -x.facts);
+        rw(spelling) in eq;
+        match IdentifierText::unescape(x.raw) generalizing (eq) {
+            None => Option::none_ne_some(eq),
+            Some(cs) => {
+                have same := IdentifierUse::compared(UTF16::encode_all(cs), x.value.value, Option::some_inj(eq));
+                rw(same);
+                Refl()
+            },
+        }
+    }
+
+    fn declare(c: IdentifierUse::Context, k: Names::LetOrConst, d: ListSource) → Observation {
+        let ok := d.leaves.all(λ x => IdentifierUse::read(c, Binding, x.raw).is_some());
+        if ok && Lexical::valid(k, d.tree) { Compiled } else { SyntaxError }
+    }
+
+    priv theorem eligible(c: IdentifierUse::Context, xs: List<Leaf>):
+        xs.all(λ x => IdentifierUse::read(c, Binding, x.raw).is_some()) = xs.all(λ x => legal(c, x))
+    {
+        match xs {
+            [] => Refl(),
+            [x, ..tail] with (ih) => {
+                rw(List::all, decoded, ih);
+                match legal(c, x) {
+                    _ => Refl(),
+                }
+            },
+        }
+    }
+
+    theorem declaration(
+        c: IdentifierUse::Context, k: Names::LetOrConst, d: ListSource, { valid: Bool },
+        checked: Lexical::valid(k, d.tree) = valid,
+    ): declare(c, k, d) = if d.leaves.all(λ x => legal(c, x)) && valid { Compiled } else { SyntaxError } {
+        rw(declare, eligible, checked);
+        Refl()
+    }
+
+    priv theorem reads(c: IdentifierUse::Context, xs: List<Leaf>):
+        xs.all(λ x => legal(c, x))
+            → xs.traverse_option(λ x => IdentifierUse::read(c, Binding, x.raw)) = Some(xs.map(λ x => x.value.value))
+    {
+        match xs {
+            [] => λ _ => Refl(),
+            [x, ..tail] with (ih) => λ h => {
+                let ⟨ok, rest⟩ := Bool::and_true_iff.mp(h);
+                rw(List::traverse_option, decoded, ok, ih(rest));
+                Refl()
+            },
+        }
+    }
+
+    // Recover the ordered UTF-16 list by running the parser in the
+    // actual binding context, without reading the proposed values.
+    theorem compiled(c: IdentifierUse::Context, k: Names::LetOrConst, d: ListSource, ok: declare(c, k, d) = Compiled):
+        d.leaves.traverse_option(λ x => IdentifierUse::read(c, Binding, x.raw))
+        = Some(Names::bindings(d.tree).map(λ x => x.value))
+            ∧ Lexical::valid(k, d.tree)
+    {
+        have check: ∀ a, b: Bool, (if a && b { Observation::Compiled } else { SyntaxError }) = Compiled → a ∧ b :=
+            by ground;
+        rw(declare, eligible) in ok;
+        have h := check(d.leaves.all(λ x => legal(c, x)), Lexical::valid(k, d.tree), ok);
+        ⟨{ rw(d.complete, map_map); reads(c, d.leaves, h.left) }, h.right⟩
+    }
+}

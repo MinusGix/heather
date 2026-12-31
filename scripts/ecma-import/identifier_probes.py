@@ -27,14 +27,18 @@ def label(word):
     return "flags_" + word.encode("utf-8").hex()
 
 
+def facts(word):
+    flags = (word == "yield", word == "await", word in RULES.reserved,
+             word in RULES.strict, word in RULES.binding)
+    return "IdentifierUse::Facts::mk(" + ", ".join(map(bit, flags)) + ")"
+
+
 def prelude(rows):
     # Prove decoding once per spelling, then classify once per distinct
     # decoded name. No decision depends on the engines agreeing.
     yield from certificates(rows)
     for word in dict.fromkeys(case.spelling.decoded for case in rows if case.use):
-        flags = (word == "yield", word == "await", word in RULES.reserved,
-                 word in RULES.strict, word in RULES.binding)
-        rhs = "IdentifierUse::Facts::mk(" + ", ".join(map(bit, flags)) + ")"
+        rhs = facts(word)
         yield f"    theorem {label(word)}: IdentifierUse::facts({list(utf16(word))}) = {rhs} {{ Refl() }}"
 
 
@@ -60,6 +64,10 @@ def observe_modules(engine, prefix, inputs, decode_row):
     make the same dynamic import work in QuickJS, SpiderMonkey and Node."""
     if prefix != MODULE.prefix or inputs != cases(True):
         raise ValueError("expected the generated identifier modules")
+    return compile_modules(engine, inputs, decode_row)
+
+
+def compile_modules(engine, inputs, decode_row):
     sources = []
     for case in inputs:
         kind, body = case.input()

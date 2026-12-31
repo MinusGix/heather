@@ -289,6 +289,86 @@ that template. The property key `k` does not contribute a name.
 realize every combination of the flags with different spellings.
 A parser is free to report just one syntax error.
 
+### Can a different binding pattern hide the same error?
+
+```js
+"use strict";
+const { key: [ , ... argu\u{6d}ents ] } = 0;
+```
+
+The restriction on `arguments` is a test of the decoded binding, even
+under a property key and an array rest element. The initializer is
+irrelevant to this syntax error. The two declarations below also
+agree on all the checks here, despite their different shapes.
+
+```js
+let a, b;
+let { k: \u0062, a } = 0;
+```
+
+Consider each line separately. The second passes the same checks
+after changing `let` to `const`. The first fails that change.
+Neither the meaning of the initializer nor the evaluation order
+can be inferred from this comparison.
+
+[Each binding list](../../examples/javascript/lexical_probe.hthr)
+comes with the raw identifier leaves in order. A proof relates each
+spelling to its decoded UTF-16 and each keyword test to those units.
+Another proof equates the sequence of values to `BoundNames` on the
+whole tree. Even a repeated name has to occur the right number of
+times. The [following laws](../../examples/javascript/lexical_spelling.hthr)
+hold for arbitrary certified lists and binding contexts.
+
+* `compiled_iff` recovers the exact ordered sequence by reading all
+  the raw names in context. Success requires that reading and all
+  three declaration checks, and those conditions suffice.
+* `rearrange` allows any permutation of the bound names, including
+  a different grouping into patterns and a different spelling of
+  each name. For `const` the two lists also have to agree on whether
+  every binding has an initializer.
+* `strengthen` characterizes which of these `let` declarations pass
+  as `const` while keeping the source names and the context fixed.
+
+```sh
+scripts/capped target/release/heather check examples/javascript/lexical_spelling.hthr
+scripts/ecma-import/compare-lexical.py --engine node --replay --diff
+scripts/ecma-import/compare-lexical.py --engine node --modules --replay
+python3 scripts/ecma-import/shell_tests.py "$TEST262" --engine node --group lexical
+```
+
+The [generator](../../scripts/ecma-import/lexical_cases.py) renders
+279 binding lists using the checked productions and both keywords.
+The [comparison](../../scripts/ecma-import/lexical_probes.py) uses
+the same compilation and module drivers as the
+[identifier checks](#which-identifier-checks-differ-between-engines).
+The enclosing source, projection from text to the chosen binding
+tree and engine observations remain outside Heather. Initializers
+are literals. No pattern runs and no surrounding declaration can
+conflict with the tested names in these blocks.
+
+| Engine | Function bodies agreeing | Modules agreeing | Test262 passes |
+|---|---:|---:|---:|
+| QuickJS 2025-04-26 | 1,928 | 784 | 558 |
+| SpiderMonkey 128.14.0 | 1,900 | 770 | 558 |
+| Node 24.22.3 | 1,908 | 750 | 558 |
+| Node 26.15.1 and QuickJS 2026-06-04, each | 1,956 | 798 | 558 |
+| Chromium 156 and Firefox 153, each | 1,956 | 798 | — |
+| **Total per engine** | **1,956** | **798** | **558** |
+
+Node 24 accepted escaped `eval` and `arguments` inside nested
+strict functions, 24 cases per word in each comparison. This
+includes direct bindings, property values and array rest elements.
+Every other difference involved U+088F or U+1C89. QuickJS 2025
+rejected the former and SpiderMonkey 128 rejected both. Both Rust
+kernels accepted all predictions and the 104 and 76 distinct
+differences. A proved difference makes the command exit nonzero.
+
+The six pinned `let` and `const` directories at Test262 `3bdf15a6`
+supply 281 files. Four test a global access before initialization.
+They run as Scripts in fresh processes. Each must reach a marker
+and then exit unsuccessfully with an uncaught `ReferenceError`.
+These runs test engines separately from the static model.
+
 ## When do two spellings bind the same name?
 
 ```js

@@ -2304,6 +2304,9 @@ return types and shows them under `--uses BoundNames` and
 `--uses IsConstantDeclaration`. They are list items outside the count
 of calls inside algorithms. Use `--show LexicalEarlyErrors` to see
 the generated tests.
+The [binding list proofs](javascript-functions.md#can-a-different-binding-pattern-hide-the-same-error)
+connect these tests to the raw identifier reader and permit regrouping and
+reordering under an explicit initializer condition.
 The identifier operations add ten explicit calls and six implicit
 delegations. Use `--uses 'MV[Hex4Digits]'` or `--uses 'MV[CodePoint]'`
 to see the receiver-specific mathematical value interfaces. `--uses MV`

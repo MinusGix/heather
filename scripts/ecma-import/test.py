@@ -73,6 +73,8 @@ import identifier_characters
 import identifier_checks
 import reserved_schema
 import reserved_model
+import lexical_cases
+import lexical_probes
 import lexical_model
 import lexical_schema
 import unicode_id
@@ -6082,6 +6084,102 @@ class IdentifierTests(unittest.TestCase):
                 self.assertIn("names.hthr:", result.stdout)
 
 
+class LexicalTests(unittest.TestCase):
+    def test_lexical_declaration_inputs_share_the_binding_grammar(self):
+        p = lexical_cases
+        a, b = p.cases(), p.cases(True)
+        self.assertEqual(len(p.TREES), len(list(p.lists())))
+        self.assertEqual((len(p.TREES), len(a), len(b)), (279, 1956, 798))
+        self.assertEqual((sum(c.proposed() for c in a), sum(c.proposed() for c in b)), (879, 232))
+        self.assertEqual({c.tree for c in a}, {c.tree for c in b})
+        self.assertEqual({c.keyword.source() for c in a + b}, {"let", "const"})
+        self.assertTrue(all(c.use.module and c.use.strict for c in b))
+        data = {c.input(): c.proposed() for c in a + b}
+        self.assertEqual(len(data), len(a) + len(b))
+        for k in ("let", "const"):
+            for pattern in ("[ , ]", "{ key : [ ] }"):
+                self.assertTrue(data["function", f"{k} {pattern} = 0 , {pattern} = 0 ;"])
+            self.assertFalse(data["function", k + r" a = 0 , [ \u0061 ] = 0 ;"])
+            self.assertFalse(data["function", k + r" l\u{65}t = 0 ;"])
+            self.assertTrue(data["function", k + " é = 0 , e\u0301 = 0 ;"])
+            self.assertTrue(data["function", k + " a = 0 , A = 0 ;"])
+            self.assertTrue(data["function", k + " await = 0 ;"])
+            self.assertFalse(data["module", "if (false) { " + k + " await = 0 ; }"])
+            self.assertTrue(data["function", k + r" ev\u{61}l = 0 ;"])
+            self.assertFalse(data["nested", 'function f() { "use strict"; ' + k + r" ev\u{61}l = 0 ; }"])
+            self.assertEqual(data["function", k + " a , b = 0 , c = 0 ;"], k == "let")
+        with self.assertRaises(ValueError):
+            replace(a[0], use=replace(a[0].use, role="Label"))
+        with self.assertRaises(ValueError):
+            replace(a[0], tree=p.bare("a"))
+        with self.assertRaises(ValueError):
+            p.Keyword(-1)
+
+    def test_lexical_probes_require_compilation_results(self):
+        p = lexical_probes
+        self.assertTrue(p.decode(["compiled"]))
+        self.assertFalse(p.decode(["syntax"]))
+        for answer in (["key", [1]], ["syntax", 1], ["error"], "compiled", True, None):
+            with self.assertRaises(ValueError):
+                p.decode(answer)
+        for cases, observations in ((p.cases(True), {"js": []}), (p.cases(), {}), (p.cases(), {"js": [["syntax"]]})):
+            with self.assertRaises(ValueError):
+                p.check(cases, observations, False)
+        with self.assertRaises(ValueError):
+            p.observe_modules("node", p.MODULE.prefix, p.cases(), p.decode)
+
+    def test_global_lexical_uses_before_initialization_really_execute(self):
+        p = shell_tests
+        folders = p.GROUPS["lexical"]
+        self.assertEqual(len(folders), 6)
+        self.assertTrue(set(folders) <= p.PINS.keys() & p.LABELS.keys())
+        header = "/*---\nnegative:\n  phase: runtime\n  type: ReferenceError\n---*/\n"
+        for statement in ("x; let x;", "x; const x = 1;", "let x = x + 1;", "const x = x + 1;"):
+            script = p.test_source(header + statement, True)
+            self.assertTrue(script.startswith('"use strict";'))
+            self.assertLess(script.index('("running")'), script.index(header))
+            self.assertTrue(script.endswith(statement))
+            self.assertNotIn("eval", script)
+            self.assertIn("runInThisContext", p.test_source(header + statement, False, node=True))
+        with self.assertRaisesRegex(ValueError, "unreviewed"):
+            p.test_source(header + "missing;", False)
+        message = "ReferenceError: cannot access before initialization"
+        for prefix in ("", "path/run.js:12:7 "):
+            self.assertEqual(p.reference_result(1, "running\n", prefix + message), "ok")
+        for status, output, diagnostic in ((0, "running", message), (-9, "running", message),
+                                           (2, "", message), (1, "running\nok", message),
+                                           (3, "running", "TypeError: ReferenceError: no"),
+                                           (3, "running", "SyntaxError: unexpected\n" + message)):
+            self.assertNotEqual(p.reference_result(status, output, diagnostic), "ok")
+
+    def test_lexical_certificates_check_order_spelling_validity_and_context(self):
+        p = lexical_probes
+        data = {c.input(): c for c in p.cases() + p.cases(True)}
+        sample = [data[k] for k in (("function", "let a = 0 , A = 0 ;"), ("function", "const a , b = 0 , c = 0 ;"),
+                                    ("module", "if (false) { let await = 0 ; }"),
+                                    ("function", r"let a = 0 , [ \u0061 ] = 0 ;"),
+                                    ("nested", r'function f() { "use strict"; const ev\u{61}l = 0 ; }'))]
+        rows = [(c, "Compiled" if c.proposed() else "SyntaxError") for c in sample]
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            path = Path(tmp) / "lexical.hthr"
+            probe_results.equations(p.PROBE, path, rows, [(sample[-1], "Compiled")])
+            result = probe_results.check(path)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            original = path.read_text()
+            leaves = "[leaf_text_61, leaf_text_41]"
+            for old, new in ((leaves, "[leaf_text_41, leaf_text_61]"), (leaves, "[leaf_text_61]"),
+                             (r'input("\\u0061")', r'input("\\u0062")'),
+                             ("false, true), text_6576", "false, false), text_6576"),
+                             ("LexName(", "LexInit("),
+                             ("in_module(false, true)", "script(DynamicCode(Some([])), false, false)"),
+                             (r'"\"use strict\""', r'"\"be strict\""')):
+                self.assertIn(old, original)
+                path.write_text(original.replace(old, new))
+                result = probe_results.check(path)
+                self.assertNotEqual(result.returncode, 0, old)
+                self.assertIn("lexical.hthr:", result.stdout)
+
+
 class ParameterTests(unittest.TestCase):
     def test_parameter_cases_follow_the_grammar_in_source_and_proof(self):
         p, t = parameter_probes, parameter_cases
@@ -9270,6 +9368,20 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_lexical_rearrangement_uses_the_binding_role_and_initializers(self):
+        path = self.directory / "lexical_spelling.hthr"
+        good = self.check(path.name)
+        self.assertEqual(good.returncode, 0, good.stdout)
+        original = path.read_text()
+        for old, new in (("! IdentifierUse::name_error(c, Binding,", "! IdentifierUse::name_error(c, Reference,"),
+                         ("init: k = Const", "init: k = Let"),
+                         ("Names::bindings(e.tree)),", "Names::bindings(d.tree)),")):
+            self.assertEqual(original.count(old), 1, old)
+            path.write_text(original.replace(old, new))
+            result = self.check(path.name)
+            self.assertNotEqual(result.returncode, 0, old)
+            self.assertIn(path.name + ":", result.stdout)
 
     def test_lexical_laws_need_the_full_list_and_containing_declaration(self):
         for before, after in (

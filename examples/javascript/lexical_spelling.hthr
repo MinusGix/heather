@@ -1,0 +1,87 @@
+// Changing the order, grouping or escape spelling of the bound names
+// preserves these static checks. Initializers only matter for const.
+// This does not relate evaluation order or the values being bound.
+import self::lexical_probe;
+import std::core::perm;
+
+namespace IdentifierProbe {
+    theorem compiled_iff(c: IdentifierUse::Context, k: Names::LetOrConst, d: ListSource):
+        declare(c, k, d) = Compiled
+            ↔ d.leaves.traverse_option(λ x => IdentifierUse::read(c, Binding, x.raw))
+        = Some(Names::bindings(d.tree).map(λ x => x.value))
+                ∧ Lexical::valid(k, d.tree)
+    {
+        ⟨compiled(c, k, d), λ h => {
+            have all := List::traverse_option_is_some(d.leaves, λ x => IdentifierUse::read(c, Binding, x.raw));
+            rw(h.left) in all;
+            rw(declare, -all, h.right);
+            Refl()
+        }⟩
+    }
+
+    fn allowed(c: IdentifierUse::Context, x: JSString) → Bool {
+        ! IdentifierUse::name_error(c, Binding, IdentifierUse::facts(IdentifierUse::codes(x.value)))
+    }
+
+    priv theorem values(c: IdentifierUse::Context, xs: List<Leaf>):
+        xs.all(λ x => IdentifierUse::read(c, Binding, x.raw).is_some())
+        = xs.map(λ x => x.value).all(allowed(c))
+    {
+        match xs {
+            [] => Refl(),
+            [x, ..tail] with (ih) => {
+                rw(List::all, decoded, ih, List::map, List::all, allowed, x.facts, legal);
+                match IdentifierUse::name_error(c, Binding, x.summary) {
+                    _ => Refl(),
+                }
+            },
+        }
+    }
+
+    priv theorem accepts(a, b: Bool): (if a && b { Observation::Compiled } else { SyntaxError }) = Compiled ↔ a ∧ b {
+        by ground
+    }
+
+    theorem criteria(c: IdentifierUse::Context, k: Names::LetOrConst, d: ListSource):
+        declare(c, k, d) = Compiled
+            ↔ Names::bindings(d.tree).all(allowed(c))
+                ∧ Lexical::clean(Names::bindings(d.tree))
+                ∧ (k = Const → Lexical::initialized(d.tree))
+    {
+        rw(declare, values, -d.complete, -Lexical::exact);
+        accepts(_, _)
+    }
+
+    priv theorem permute<A>(p: A → Bool, xs, ys: List<A>, h: Perm(A, xs, ys)): xs.all(p) = ys.all(p) {
+        match h {
+            PNil => Refl(),
+            PCons(x, t, u, _) with (ih) => { rw(List::all, ih); Refl() },
+            PSwap(x, y, t) => by ground(List::all),
+            PTrans(t, u, v, _, _) with (ih, jh) => ih.trans(jh),
+        }
+    }
+
+    priv theorem carry(xs, ys: List<JSString>, p: Perm(JSString, xs, ys)): Lexical::clean(xs) → Lexical::clean(ys) {
+        λ h => ⟨λ m => h.left(Perm::mem(Perm::sym(p), m)), Perm::nodup(xs, ys, p, h.right)⟩
+    }
+
+    theorem rearrange(
+        c: IdentifierUse::Context, k: Names::LetOrConst, d, e: ListSource,
+        p: Perm(JSString, Names::bindings(d.tree), Names::bindings(e.tree)),
+        init: k = Const → Lexical::initialized(d.tree) = Lexical::initialized(e.tree),
+    ): declare(c, k, d) = Compiled ↔ declare(c, k, e) = Compiled {
+        rw(criteria, criteria, permute(allowed(c), _, _, p));
+        ⟨
+            λ h => ⟨h.left, carry(_, _, p, h.right.left), λ k' => { rw(-init(k')); h.right.right(k') }⟩,
+                λ h => ⟨h.left, carry(_, _, Perm::sym(p), h.right.left), λ k' => { rw(init(k')); h.right.right(k') }⟩,
+        ⟩
+    }
+
+    theorem strengthen(c: IdentifierUse::Context, d: ListSource):
+        declare(c, Const, d) = Compiled ↔ declare(c, Let, d) = Compiled ∧ Lexical::initialized(d.tree)
+    {
+        rw(compiled_iff, compiled_iff, Lexical::constant);
+        ⟨λ h => ⟨⟨h.left, h.right.left⟩, h.right.right⟩,
+            λ h => ⟨h.left.left, h.left.right, h.right⟩⟩
+    }
+}

@@ -214,6 +214,14 @@ BIGINT_OPERATORS = {
         ("unary-minus", "966395b4b4a02425910736c8aa2f1d5285601d2d481408cca3c905c68b711dcc"),
     )
 }
+LEXICAL = {
+    "test/language/statements/const": "a37b88ea6d908286db4f696658325dcd8e8aecece7ac188c184d20eb9f344518",
+    "test/language/statements/const/syntax": "97c6ee192c148318cdbc0b1b5e60e59f8bf9fc7463c8b4eda04d73e2e3ed5cbf",
+    "test/language/statements/const/dstr": "8fda1d56e8c46a099445423ac69a27c6a7c34fbe674f18a9ec41d2195b84f1c7",
+    "test/language/statements/let": "1df580b0b62f4fcf997492c9682c4809fd290ee369185e02ea4fa1320190bfbf",
+    "test/language/statements/let/syntax": "d53024b1a73dab82d29643493dd7e783c2d2bb64a4162b70700b2e19aa17dd10",
+    "test/language/statements/let/dstr": "db1a4779e36eb2a95b31043cfc3d876218663e796bc084303cb1f37d01079396",
+}
 IDENTIFIERS = {
     "test/language/identifiers": "8883666fe296f22c7ce86024334577e0f707589c7b40afb31876cd17c661751a",
     "test/language/reserved-words": "b5b01bb87282a9ca045bb96bde552bfc56254a222a7e74a6b806a10343ae1b56",
@@ -272,6 +280,8 @@ SELECT = {
 DONE = "doneprintHandle.js"
 TYPED_HELPERS = ("detachArrayBuffer.js", "propertyHelper.js", "testTypedArray.js")
 HELPERS = {
+    **{folder: ("propertyHelper.js", "compareArray.js") if folder.endswith("/dstr") else ("propertyHelper.js",)
+       for folder in LEXICAL if not folder.endswith("/syntax")},
     **dict.fromkeys(PARAMETERS, (DONE, "propertyHelper.js")),
     "test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty":
         ("byteConversionValues.js", "compareArray.js", "deepEqual.js", "detachArrayBuffer.js",
@@ -370,6 +380,7 @@ SYNTAX = {
 }
 PINS = {
     **IDENTIFIERS,
+    **LEXICAL,
     **PARAMETERS,
     **SYNTAX,
     **REFLECT_METHODS,
@@ -484,8 +495,8 @@ LABELS.update({folder: "Math." + folder.rsplit("/", 1)[1] for folder in MATH_ROU
 LABELS.update({NUMBER_CALL: "Number", BOOLEAN_CALL: "Boolean", BIGINT_CALL: "BigInt"})
 LABELS.update({folder: "BigInt " + folder.rsplit("/", 1)[1] for folder in BIGINT_OPERATORS})
 LABELS[SYMBOL_PRIMITIVE] = "Symbol.prototype[Symbol.toPrimitive]"
-LABELS.update({folder: folder.removeprefix("test/language/") for folder in SYNTAX | PARAMETERS | IDENTIFIERS})
-GROUPS = {"identifiers": tuple(IDENTIFIERS),
+LABELS.update({folder: folder.removeprefix("test/language/") for folder in SYNTAX | PARAMETERS | IDENTIFIERS | LEXICAL})
+GROUPS = {"identifiers": tuple(IDENTIFIERS), "lexical": tuple(LEXICAL),
           "directives": tuple(SYNTAX), "reflect": tuple(REFLECT_METHODS), "typed-own": tuple(TYPED_OWN),
           "typed-define": tuple(TYPED_DEFINE), "public-define": tuple(PUBLIC_DEFINE),
           "enumeration": tuple(ENUMERATION), "parameters": tuple(PARAMETERS),
@@ -628,10 +639,31 @@ def raw_negative(source):
     return True
 
 
+def global_reference_error(source):
+    # The four global temporal dead zone tests must remain Scripts.
+    if "negative:\n  phase: runtime\n  type: ReferenceError" not in source:
+        return False
+    statement = source.partition("---*/")[2].strip()
+    if statement not in ("x; let x;", "x; const x = 1;", "let x = x + 1;", "const x = x + 1;"):
+        raise ValueError("unreviewed global ReferenceError test")
+    return True
+
+
+def reference_result(status, stdout, stderr):
+    # A parse error cannot reach the marker. Require the uncaught
+    # exception's class in the diagnostic, including a shell's location.
+    errors = re.findall(r"^(?:.*:\d+:\d+ )?([a-zA-Z]*Error):", stderr, re.M)
+    if status > 0 and stdout.strip() == "running" and errors == ["ReferenceError"]:
+        return "ok"
+    detail = (stderr or stdout)[-400:].strip()
+    return f"expected a runtime ReferenceError, exit {status}: {detail}"
+
+
 def test_source(source, strict, *, node=False, harness="", done=None, fresh=False):
     """Run positive tests as Scripts. Eval would make a global var deletable.
 
-    Negative tests use indirect eval to catch the expected exception.
+    The global lexical tests use a separate process to catch a runtime
+    ReferenceError. Other negatives use indirect eval to catch the exception.
     Parse negatives have a sentinel which fails if execution starts.
     The line terminator tests instead require a runtime Test262Error.
     """
@@ -644,7 +676,8 @@ def test_source(source, strict, *, node=False, harness="", done=None, fresh=Fals
         harness = ""
     parse = "negative:\n  phase: parse\n  type: SyntaxError" in source
     runtime = "negative:\n  phase: runtime\n  type: Test262Error" in source
-    negative = parse or runtime
+    reference = global_reference_error(source)
+    negative = parse or runtime or reference
     if (source.count("negative:") != int(negative) or (parse and not raw and "$DONOTEVALUATE();" not in source)
             or (runtime and "throw new Test262Error();" not in source)):
         raise ValueError("unrecognized negative test")
@@ -658,9 +691,12 @@ def test_source(source, strict, *, node=False, harness="", done=None, fresh=Fals
         if node:
             harness += "globalThis.print = text => console.log(text);\n"
         program = directive + harness + done + source
+    elif reference:
+        started = ';(typeof print === "function" ? print : console.log)("running");\n'
+        program = directive + harness + started + source
     elif not negative:
         program = directive + harness + source + '\n;(typeof print === "function" ? print : console.log)("ok");\n'
-    if not negative:
+    if not negative or reference:
         if node and fresh:
             # Some descriptor tests install inherited fields on Object.prototype
             # or make Array.prototype[0] non-writable. Sharing those objects
@@ -828,7 +864,9 @@ def run_group(engine, folder, scripts, tests):
                 if r.returncode < 0:
                     raise ValueError(f"{engine} received signal {-r.returncode} in {name}")
                 result = r.stdout.strip()
-                if r.returncode:
+                if global_reference_error(source):
+                    result = reference_result(r.returncode, r.stdout, r.stderr)
+                elif r.returncode:
                     result = f"exit {r.returncode}: " + (r.stderr or r.stdout)[-600:].strip()
                 count += 1
                 if result != expected:

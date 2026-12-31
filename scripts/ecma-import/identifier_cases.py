@@ -69,14 +69,17 @@ class Use:
                 "Label": spelling + ": ;"}[self.role]
 
     def source(self, spelling):
+        return self.enclose(self.body(spelling))
+
+    def enclose(self, statement):
         prefix = ("async " if self.asynchronous else "") + ("function*" if self.generator else "function")
         if self.module:
             # Test top-level grammar flags in an unreachable block.
             # Never evaluate a reference, and never call the function.
             head = prefix + " f()" if self.nested else "if (false)"
-            return "module", head + " { " + self.body(spelling) + " }"
+            return "module", head + " { " + statement + " }"
         strict = '"use strict"; ' if self.strict else ""
-        body = strict + self.body(spelling)
+        body = strict + statement
         if self.nested:
             return "nested", prefix + " f() { " + body + " }"
         return prefix, body
