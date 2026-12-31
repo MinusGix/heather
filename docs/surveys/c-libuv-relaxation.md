@@ -107,3 +107,21 @@ for relocation arithmetic and the linker optimizations in Appendix B.
 The reader covers this particular form of GOT optimization. Other
 opcodes, unresolved bindings or ambiguous slot choices can leave the
 driver without a verdict.
+
+## What if the slot is still there?
+
+In a separate queue client we linked the Clang loop object with
+GCC's `threadpool.c.o`. Both the default link and `--no-relax`
+have a `.got` entry at `0x29fc0` with a `RELATIVE` relocation for
+`uv__work_done` at `0x83b0`. Yet at `uv_loop_init + 624` in the
+default link, `48 8d 15 d9 37 ff ff` computes the address directly.
+The other link loads the slot with `48 8b 15 e9 53 01 00`.
+
+The first reader treated the existence of a slot as decisive for
+every reference to a symbol. It refused this link at `0x14bd1`.
+The [reader](../../examples/c/relocate.py) now uses the proposed
+opcode to choose between these two rules at each relocation. It
+still derives the destination from the symbol table or dynamic
+relocation independently of the displacement. The same paired proof
+checks both equations, the other bytes and the register result. Its
+arena replay had 28,263 entries and zero axioms.

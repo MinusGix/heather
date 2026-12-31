@@ -126,10 +126,6 @@ def locals_by_file(image, symbols):
     return found
 
 
-class NoSlot(Unsupported):
-    """No proposed pointer slot for this reference."""
-
-
 def local_slot(image, name, dest, start, size):
     """Find the local address via RELATIVE in .rela.dyn, independent of the text displacement."""
     data = image.read_bytes()
@@ -143,7 +139,7 @@ def local_slot(image, name, dest, start, size):
         if start <= at and at + 8 <= start + size and (kind, symbol, addend) == (8, 0, dest):
             matches.append((at, dict(offset=i, raw=data[i:i + 24].hex(), addend=addend)))
     if not matches:
-        raise NoSlot("no dynamic GOT slot for " + name)
+        raise Unsupported("no dynamic GOT slot for " + name)
     return unique(matches, "RELATIVE slot for " + name)
 
 
@@ -166,7 +162,7 @@ def got_slot(image, name, definitions):
     elif len(definitions) == 1:
         slot, loader = local_slot(image, name, definitions[0], start, size)
     else:
-        raise NoSlot(f"no GLOB_DAT slot for {name}")
+        raise Unsupported(f"no GLOB_DAT slot for {name}")
     if not (slot % 8 == 0 and start <= slot and slot + 8 <= start + size):
         raise Unsupported("expected an aligned GOT slot")
     return slot, loader
@@ -292,23 +288,20 @@ class Mapping:
                 raise Unsupported("partial or overlapping relocation")
             touched.update(range(at, at + 4))
             i = at - start
+            # A different use can keep a GOT slot alive for the very
+            # symbol relaxed here. Select the proposed form by opcode,
+            # never by decoding a destination from the displacement.
+            if (record["kind"] == 42 and add == 2**64 - 4 and i >= 3
+                    and before[i - 3] in (0x48, 0x4C) and before[i - 2] == 0x8B
+                    and before[i - 1] & 0xC7 == 5 and linked[i - 2] == 0x8D
+                    and all(r["at"] + 7 <= at or r["at"] >= at for r in patches)):
+                via = "direct"
+                record = dict(record, via=via)
+                proposed[i - 2] = 0x8D
+                relaxed.append(at)
             key = symbol, via
             if key not in values:
-                try:
-                    values[key] = self.resolve(symbol, via)
-                except NoSlot:
-                    # GNU ld may bind a pointer load directly in the executable.
-                    # Propose this using the *input* opcode and symbol definition.
-                    if not (record["kind"] == 42 and add == 2**64 - 4 and i >= 3
-                            and before[i - 3] in (0x48, 0x4C) and before[i - 2] == 0x8B
-                            and before[i - 1] & 0xC7 == 5
-                            and all(r["at"] + 7 <= at or r["at"] >= at for r in patches)):
-                        raise
-                    key = symbol, "direct"
-                    record = dict(record, via="direct")
-                    values[key] = self.resolve(*key)
-                    proposed[i - 2] = 0x8D
-                    relaxed.append(at)
+                values[key] = self.resolve(symbol, via)
             a = int.from_bytes(before[i:i + 4], "little", signed=True) - 4 if add is None else add
             word = (values[key]["address"] + a - (text + at)) % 2**64
             if 2**31 <= word < 2**64 - 2**31:
