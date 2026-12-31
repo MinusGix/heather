@@ -1,0 +1,12 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::instantiation_rules;
+
+fn Instantiate::declare(q: Instantiate::Inputs, tree: Names::HoistableDeclaration) → Instantiate::Instance {
+    match tree {
+        HoistFunction(x) => Instantiate::function_decl(q, x),
+        HoistGenerator(x) => Instantiate::generator(q, x),
+        HoistAsync(x) => Instantiate::async_decl(q, x),
+        HoistAsyncGen(x) => Instantiate::async_generator(q, x),
+    }
+}

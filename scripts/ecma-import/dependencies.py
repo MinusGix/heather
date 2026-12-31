@@ -7,6 +7,7 @@ from collections import Counter, deque
 from dataclasses import dataclass, field
 
 import syntax_families
+import instantiation_grammar
 import strict_schema
 from references import COMPUTED, NAMED
 from source import REFLECT_GET, REFLECT_SET, REFLECT_METHODS
@@ -541,6 +542,9 @@ def audit(algorithm, calls, arities):
                       "Number::toString": ("", 2), "BigInt::toString": ("", 2)})
     if algorithm.name == "ToPropertyKey":
         extra.update({"ToPrimitive": ("?", 2), "ToString": ("!", 1)})
+    if algorithm.clause in instantiation_grammar.METHOD:
+        extra.update({"SetFunctionName": ("", 2), "MakeConstructor": ("", 1),
+                      "OrdinaryObjectCreate": ("", 1), "DefinePropertyOrThrow": ("!", 3)})
     if algorithm.name == "MakeConstructor":
         extra.update({"IsConstructor": ("", 1), "OrdinaryObjectCreate": ("", 1), "DefinePropertyOrThrow": ("!", 3)})
     if algorithm.name == "OrdinaryFunctionCreate":
@@ -650,6 +654,9 @@ def audit(algorithm, calls, arities):
                 "Array.[[DefineOwnProperty]]": 3, "ArrayCreate": 1, "CreateArrayFromList": 3, "CreateListFromArrayLike": 1,
                 "SetFunctionLength": 1, "SetFunctionName": 1, "DeclarativeEnvironmentRecord.SetMutableBinding": 2,
                 "BlockDeclarationInstantiation": 7, "MakeConstructor": 2}
+    if instantiation_grammar.METHOD.get(algorithm.clause) in (
+            "InstantiateGeneratorFunctionObject", "InstantiateAsyncGeneratorFunctionObject"):
+        expected[algorithm.name] = 1
     require(calls.assertions == expected.get(algorithm.name, 0),
             "unexpected ! assertion of normal completion")
 

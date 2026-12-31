@@ -1,0 +1,175 @@
+// Connect the immutable Instance snapshot to real key writes. The caller
+// reserves room for the function and any new prototype. The descriptor
+// definitions run in spec order, with no assumption that a ! call succeeds.
+import self::instantiation_laws;
+import self::closure_publish;
+
+namespace Instantiate {
+    fn first<X>(x: KeyLog<X>, id: ℕ, ps: Names::FormalParameters) → KeyLog<X> {
+        x.put(id, FunctionInfo::length_key, Closure::length(arity(ps)).cell)
+    }
+
+    fn both<X>(x: KeyLog<X>, id: ℕ, s: Shape) → KeyLog<X> {
+        first(x, id, s.params).put(id, FunctionInfo::name_key, name(label(s)).cell)
+    }
+
+    fn Room<X>(x: KeyLog<X>, id: ℕ) → Sort {
+        ∀ k: PropertyKey, FunctionInfo::Ready(x, id, k)
+    }
+
+    theorem other_key<X>(
+        x: KeyLog<X>, id: ℕ, p: Closure::Property, k: PropertyKey,
+        apart: ((k == p.key): Bool) = false,
+    ): x.put(id, p.key, p.cell).heap.own(id, k) = x.heap.own(id, k) {
+        x.heap.frame(id, p.key, p.cell, id, k, by ground(apart))
+    }
+
+    theorem still<X>(
+        x: KeyLog<X>, id: ℕ, p: Closure::Property, k: PropertyKey,
+        different: ((k == p.key): Bool) = false,
+        ready: FunctionInfo::Ready(x, id, k),
+    ): FunctionInfo::Ready(x.put(id, p.key, p.cell), id, k) {
+        ⟨ready.left, other_key(x, id, p, k, different).trans(ready.right)⟩
+    }
+
+    theorem prepared<X>(x: KeyLog<X>, id: ℕ, s: Shape, room: Room(x, id)):
+        FunctionInfo::Ready(both(x, id, s), id, Promotion::prototype)
+    {
+        let k := Promotion::prototype;
+        have available := still(x, id, Closure::length(arity(s.params)), k, Refl(), room(k));
+        still(first(x, id, s.params), id, name(label(s)), k, Refl(), available)
+    }
+
+    // No prefix, no [[InitialName]] slot. Even the implementation choice
+    // about overwriting that slot has no effect on this public name.
+    fn initialize<X>(
+        ops: PropertyOps<KeyLog<X>>,
+        id: ℕ,
+        s: Shape,
+        descriptions: FunctionInfo::Descriptions,
+        choice: Bool,
+    ) → Option<Eval<KeyLog<X>, Unit>> {
+        let write <- FunctionInfo::set_name(ops, id, PublicName(StringKey(label(s))), None, descriptions,
+            NoInitial, choice, KeyLog::define);
+        Some(Parameters::install(ops, id, FunctionFormals(Parsed::group(s.params))).bind(λ _ => write))
+    }
+
+    theorem start<X>(
+        ops: PropertyOps<KeyLog<X>>, x: KeyLog<X>, id: ℕ, s: Shape, descriptions: FunctionInfo::Descriptions,
+        choice: Bool,
+        room: Room(x, id),
+    ):
+        ∃ action: Eval<KeyLog<X>, Unit>, initialize(ops, id, s, descriptions, choice) = Some(action)
+            ∧ action.run(x) = (Ok(()), both(x, id, s))
+    {
+        let count := Parameters::install(ops, id, FunctionFormals(Parsed::group(s.params)));
+        let y := first(x, id, s.params);
+        have length: count.run(x) = (Ok(()), y) :=
+            FunctionInfo::length(ops, id, Arity(arity(s.params)), x, room(FunctionInfo::length_key));
+        let k := FunctionInfo::name_key;
+        have available := still(x, id, Closure::length(arity(s.params)), k, Refl(), room(k));
+        let out: FunctionInfo::Label<KeyLog<X>> := FunctionInfo::Label::mk(label(s), λ z => z);
+        let ⟨write, found, done⟩ := FunctionInfo::name(ops, id, PublicName(StringKey(label(s))), None,
+            descriptions, NoInitial, choice, y, out, Refl(), available);
+        rw(initialize, found);
+        ⟨count.bind(λ _ => write), Refl(), { rw(Eval::bind, length); done }⟩
+    }
+
+    theorem generator_write<X>(ops: PropertyOps<KeyLog<X>>, x: KeyLog<X>, id: ℕ, s: Shape, room: Room(x, id)):
+        Promotion::write(ops, id, Promotion::forward(id + 1, true)).run(both(x, id, s)) =
+        (Ok(()), Closure::commit([Closure::length(arity(s.params)), name(label(s)),
+            Promotion::forward(id + 1, true)], id, x))
+    {
+        Promotion::fresh(ops, both(x, id, s), id, Promotion::forward(id + 1, true), prepared(x, id, s, room))
+    }
+
+    fn change(q: Inputs, s: Shape) → Promotion::Change {
+        let args := request(q, FunctionPrototype, s.params, outer(q, s));
+        let f := named(Closure::create(q.realm.runtime, args), label(s));
+        Promotion::make(target(q.id, f), None, None, q.id + 1, q.realm.intrinsic(ObjectPrototype), ⟨Refl(), Refl(), Refl()⟩)
+    }
+
+    // The constructor backlink is installed on the second allocation,
+    // after the name write and before the final prototype write.
+    theorem links<X>(
+        ops: PropertyOps<KeyLog<X>>, x: KeyLog<X>, q: Inputs, s: Shape,
+        room: Room(x, q.id),
+        next: FunctionInfo::Ready(x, q.id + 1, Promotion::constructor),
+    ):
+        Promotion::perform(ops, change(q, s)).run(both(x, q.id, s)) =
+        (Ok(()), Promotion::installed(both(x, q.id, s), change(q, s)))
+    {
+        let id := q.id;
+        let k := Promotion::constructor;
+        have diff: id + 1 ≠ id := by omega;
+        have count := Promotion::away(x, id + 1, id, Closure::length(arity(s.params)), k, diff);
+        have text := Promotion::away(first(x, id, s.params), id + 1, id, name(label(s)), k, diff);
+        have vacant: FunctionInfo::Ready(both(x, id, s), id + 1, k) :=
+            ⟨next.left, text.trans(count).trans(next.right)⟩;
+        have apart: id ≠ id + 1 := by omega;
+        Promotion::install(ops, both(x, id, s), change(q, s), ⟨apart, vacant⟩, prepared(x, id, s, room))
+    }
+
+    fn finish<X>(ops: PropertyOps<KeyLog<X>>, q: Inputs, s: Shape) → Eval<KeyLog<X>, Unit> {
+        match s.kind {
+            Ordinary => Promotion::perform(ops, change(q, s)),
+            Asynchronous => Eval::pure(()),
+            _ => Promotion::write(ops, q.id, Promotion::forward(q.id + 1, true)),
+        }
+    }
+
+    fn publish<X>(
+        ops: PropertyOps<KeyLog<X>>,
+        q: Inputs,
+        tree: Names::HoistableDeclaration,
+        d: FunctionInfo::Descriptions,
+        choice: Bool,
+    ) → Option<Eval<KeyLog<X>, Unit>> {
+        let s := view(tree);
+        let write <- initialize(ops, q.id, s, d, choice);
+        Some(write.bind(λ _ => finish(ops, q, s)))
+    }
+
+    // Read the public definitions from the result in their actual order.
+    fn commit<X>(x: KeyLog<X>, id: ℕ, out: Instance) → KeyLog<X> {
+        let props := out.function.own;
+        let y := Closure::commit(props.take(2), id, x);
+        let z := match out.prototype {
+            None => y,
+            Some(a) => Closure::commit(a.own, a.id, y),
+        };
+        Closure::commit(props.drop(2), id, z)
+    }
+
+    fn Reserved<X>(x: KeyLog<X>, q: Inputs, s: Shape) → Sort {
+        Room(x, q.id) ∧ (s.kind = Early::Flavor::Ordinary → FunctionInfo::Ready(x, q.id + 1, Promotion::constructor))
+    }
+
+    theorem complete<X>(
+        ops: PropertyOps<KeyLog<X>>, x: KeyLog<X>, q: Inputs, s: Shape,
+        free: Reserved(x, q, s),
+    ): finish(ops, q, s).run(both(x, q.id, s)) = (Ok(()), commit(x, q.id, result(q, s))) {
+        match s {
+            Shape::mk(Ordinary, id, ps) =>
+                links(ops, x, q, Shape::mk(Early::Flavor::Ordinary, id, ps), free.left, free.right(Refl())),
+            Shape::mk(Generator, id, ps) => generator_write(ops, x, q.id, Shape::mk(Generator, id, ps), free.left),
+            Shape::mk(Asynchronous, _, _) => Refl(),
+            Shape::mk(AsyncGenerator, id, ps) =>
+                generator_write(ops, x, q.id, Shape::mk(AsyncGenerator, id, ps), free.left),
+        }
+    }
+
+    theorem published<X>(
+        ops: PropertyOps<KeyLog<X>>, x: KeyLog<X>, q: Inputs, tree: Names::HoistableDeclaration,
+        d: FunctionInfo::Descriptions, choice: Bool,
+        free: Reserved(x, q, view(tree)),
+    ):
+        ∃ action: Eval<KeyLog<X>, Unit>, publish(ops, q, tree, d, choice) = Some(action)
+            ∧ action.run(x) = (Ok(()), commit(x, q.id, declare(q, tree)))
+    {
+        let s := view(tree);
+        let ⟨write, found, done⟩ := start(ops, x, q.id, s, d, choice, free.left);
+        rw(publish, found, exact);
+        ⟨write.bind(λ _ => finish(ops, q, s)), Refl(), { rw(Eval::bind, done); complete(ops, x, q, s, free) }⟩
+    }
+}

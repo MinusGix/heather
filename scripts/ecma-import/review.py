@@ -49,6 +49,7 @@ from source import PROMOTE
 import closure_schema
 from source import BLOCK_INIT, NEW_DECLARATIVE
 import syntax_families
+import instantiation_grammar
 import bound_grammar
 import constant_grammar
 import digit_model
@@ -391,7 +392,8 @@ import references;"""]
         # released algorithm. Every other source block is still required.
         productions = {**PRODUCTIONS, **{op: {**PRODUCTIONS[op], bound_draft.USING: None}
                                          for op in (clause, constant)}}
-    rules = read_algorithms(text, headers=headers, productions=productions, earlier=digest == ES2025)
+    aligned = instantiation_grammar.align(text)
+    rules = read_algorithms(aligned, headers=headers, productions=productions, earlier=digest == ES2025)
     view_plans = {r.clause: view_model.read(r, earlier=digest == ES2025).plan
                   for r in rules if r.clause in view_editions.HEADERS}
     view_editions.callers(view_plans)
@@ -538,7 +540,7 @@ import references;"""]
                 parts.append("// HomeObject includes undefined in the candidate. Both creation bodies store undefined.")
             continue
         if rule.clause == BLOCK_INIT:
-            renamed = "sec-runtime-semantics-instantiatefunctiondeclaration" in text
+            renamed = aligned != text
             parts.append(block_model.compare(rule, text, old=digest == ES2025, draft=renamed))
             if renamed and restrictions is not None:
                 restrictions.append("BlockDeclarationInstantiation agrees on the shared declarations for the same "
@@ -690,16 +692,21 @@ def review(candidate, diff, *, replay=False):
     for clause, name in inlined.items():
         print(f"Replaced by single-bit operations in BigIntBitwiseOp: {name} (#{clause}).")
         del before[clause]
-    after = clauses(text, before)
+    # Compare the original clauses, including their actual names. Align
+    # the reviewed aliases only when generating the agreement proofs.
+    aliases = instantiation_grammar.aliases(text)
+    keys = {k: aliases.get(k, k) for k in before}
+    sections = clauses(text, dict.fromkeys(keys.values()))
+    after = {k: sections[v] for k, v in keys.items()}
     changed = [k for k in before if before[k] != after[k]]
     print(f"{len(changed)} of {len(before)} selected clauses changed, including prose.")
     for clause in changed:
         if diff:
             for line in unified_diff(before[clause].splitlines(), after[clause].splitlines(),
-                                     "release/" + clause, "candidate/" + clause, lineterm=""):
+                                     "release/" + clause, "candidate/" + keys[clause], lineterm=""):
                 print(line)
         else:
-            print(f"  {clause}")
+            print(f"  {clause}" + (f" → {keys[clause]}" if clause in aliases else ""))
 
     restrictions = []
     changes = []

@@ -99,7 +99,7 @@ def compare(directory, roots, *, strict=False, replay=False):
         raise ValueError(f"expected ESMeta logs for tc39/ecma262@{REVISION}")
     algorithms = read_algorithms(pinned_snapshot())
     verify(generate(algorithms, CORRECTIONS))
-    # Static bodies can have identical source text on distinct targets.
+    # Syntax-directed bodies can have identical source text on distinct targets.
     syntax = {f.key: Evidence(f) for f in syntax_families.FAMILIES}
     body_targets = {}
     by_steps = defaultdict(list)
@@ -174,7 +174,7 @@ def compare(directory, roots, *, strict=False, replay=False):
     views = []
     typed_views = []
     arithmetic = []
-    def static(rule, name, parsed):
+    def syntax_body(rule, name, parsed):
         require(any(n == name for n, _ in by_steps[raw(rule)]), f"{name}: different raw steps")
         structured = []
         calls = scan(parsed["body"], sites=structured)
@@ -188,13 +188,13 @@ def compare(directory, roots, *, strict=False, replay=False):
 
     for algorithm in algorithms:
         if group := syntax_families.BY_CLAUSE.get(algorithm.clause):
-            syntax[group.key].compare(algorithm, static, strict)
+            syntax[group.key].compare(algorithm, syntax_body, strict)
             continue
         if op := strict_schema.METHOD.get(algorithm.clause):
             directive_blocks += 1
             for name in strict_schema.targets(op, algorithm.production):
                 parsed = body_targets[name]
-                prose = static(algorithm, name, parsed)
+                prose = syntax_body(algorithm, name, parsed)
                 directives.append(strict_tree.witness(algorithm, name, parsed["body"], prose))
             continue
         matches = receiver_tree.matches(algorithm, by_steps[raw(algorithm)])

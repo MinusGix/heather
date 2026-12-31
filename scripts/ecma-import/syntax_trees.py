@@ -1,4 +1,4 @@
-"""Index independent ESMeta witnesses by their exact static grammar targets."""
+"""Index independent ESMeta witnesses by their exact grammar targets."""
 from dataclasses import dataclass, field, replace
 
 import parameter_grammar

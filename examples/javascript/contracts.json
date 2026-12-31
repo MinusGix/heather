@@ -112,6 +112,7 @@
     "sec-static-semantics-toplevellexicallyscopeddeclarations": 8421,
     "sec-static-semantics-toplevelvardeclarednames": 8443,
     "sec-static-semantics-toplevelvarscopeddeclarations": 8482,
+    "sec-runtime-semantics-instantiatefunctionobject": 9595,
     "sec-declarative-environment-records-hasbinding-n": 10324,
     "sec-declarative-environment-records-createmutablebinding-n-d": 10343,
     "sec-declarative-environment-records-createimmutablebinding-n-s": 10364,
@@ -219,13 +220,17 @@
     "sec-static-semantics-expectedargumentcount": 23509,
     "sec-function-definitions-static-semantics-early-errors": 23580,
     "sec-static-semantics-functionbodycontainsusestrict": 23639,
+    "sec-runtime-semantics-instantiateordinaryfunctionobject": 23668,
     "sec-arrow-function-definitions-static-semantics-early-errors": 23796,
     "sec-static-semantics-concisebodycontainsusestrict": 23821,
     "sec-method-definitions-static-semantics-early-errors": 23905,
     "sec-generator-function-definitions-static-semantics-early-errors": 24135,
+    "sec-runtime-semantics-instantiategeneratorfunctionobject": 24211,
     "sec-async-generator-function-definitions-static-semantics-early-errors": 24386,
+    "sec-runtime-semantics-instantiateasyncgeneratorfunctionobject": 24440,
     "sec-class-definitions-static-semantics-early-errors": 24585,
     "sec-async-function-definitions-static-semantics-early-errors": 25330,
+    "sec-runtime-semantics-instantiateasyncfunctionobject": 25362,
     "sec-async-arrow-function-definitions-static-semantics-early-errors": 25506,
     "sec-static-semantics-asyncconcisebodycontainsusestrict": 25526,
     "sec-scripts-static-semantics-early-errors": 26005,
@@ -1038,6 +1043,35 @@
       26293,
       26294,
       26295
+    ]
+  },
+  "instantiation_grammar": {
+    "HoistableDeclaration": [
+      21331,
+      21332,
+      21333,
+      21334,
+      21335
+    ],
+    "FunctionDeclaration": [
+      23566,
+      23567,
+      23568
+    ],
+    "GeneratorDeclaration": [
+      24107,
+      24108,
+      24109
+    ],
+    "AsyncGeneratorDeclaration": [
+      24366,
+      24367,
+      24368
+    ],
+    "AsyncFunctionDeclaration": [
+      25295,
+      25296,
+      25297
     ]
   },
   "lexical_errors": {
@@ -2857,6 +2891,30 @@
       "kind": "syntax",
       "line": 23640,
       "header": "FunctionBodyContainsUseStrict ( ): a Boolean"
+    },
+    "InstantiateOrdinaryFunctionObject": {
+      "clause": "sec-runtime-semantics-instantiateordinaryfunctionobject",
+      "kind": "syntax",
+      "line": 23669,
+      "header": "InstantiateOrdinaryFunctionObject ( _env_: an Environment Record, _privateEnv_: a PrivateEnvironment Record or *null*, ): an ECMAScript function object"
+    },
+    "InstantiateGeneratorFunctionObject": {
+      "clause": "sec-runtime-semantics-instantiategeneratorfunctionobject",
+      "kind": "syntax",
+      "line": 24212,
+      "header": "InstantiateGeneratorFunctionObject ( _env_: an Environment Record, _privateEnv_: a PrivateEnvironment Record or *null*, ): an ECMAScript function object"
+    },
+    "InstantiateAsyncGeneratorFunctionObject": {
+      "clause": "sec-runtime-semantics-instantiateasyncgeneratorfunctionobject",
+      "kind": "syntax",
+      "line": 24441,
+      "header": "InstantiateAsyncGeneratorFunctionObject ( _env_: an Environment Record, _privateEnv_: a PrivateEnvironment Record or *null*, ): an ECMAScript function object"
+    },
+    "InstantiateAsyncFunctionObject": {
+      "clause": "sec-runtime-semantics-instantiateasyncfunctionobject",
+      "kind": "syntax",
+      "line": 25363,
+      "header": "InstantiateAsyncFunctionObject ( _env_: an Environment Record, _privateEnv_: a PrivateEnvironment Record or *null*, ): an ECMAScript function object"
     },
     "[[GetPrototypeOf]]": {
       "clause": "table-essential-internal-methods",

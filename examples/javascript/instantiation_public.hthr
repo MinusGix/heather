@@ -1,0 +1,96 @@
+// The snapshot and the actual property store agree on all three keys.
+// In particular the two later definitions cannot change the arity.
+import self::instantiation_store;
+
+namespace Instantiate {
+    fn Details<X>(x: KeyLog<X>, id: ℕ, s: Shape) → Sort {
+        x.heap.own(id, FunctionInfo::length_key) =
+            Some(DataProperty(Number(Parameters::number(arity(s.params))), false, false, true))
+            ∧ x.heap.own(id, FunctionInfo::name_key) = Some(DataProperty(Str(label(s)), false, false, true))
+    }
+
+    theorem details<X>(x: KeyLog<X>, id: ℕ, s: Shape): Details(both(x, id, s), id, s) {
+        let y := first(x, id, s.params);
+        let k := FunctionInfo::length_key;
+        have first_write := x.heap.installed(id, k, Closure::length(arity(s.params)).cell);
+        have frame := other_key(y, id, name(label(s)), k, Refl());
+        ⟨frame.trans(first_write), y.heap.installed(id, FunctionInfo::name_key, name(label(s)).cell)⟩
+    }
+
+    fn Visible<X>(x: KeyLog<X>, id: ℕ, s: Shape) → Sort {
+        Details(x, id, s) ∧ x.heap.own(id, Promotion::prototype) =
+            if has_prototype(s.kind) { Some(DataProperty(Object(id + 1), true, false, false)) } else { None }
+    }
+
+    theorem forward<X>(x: KeyLog<X>, id: ℕ, s: Shape, h: Details(x, id, s), yes: has_prototype(s.kind)):
+        Visible(x.put(id, Promotion::prototype, Promotion::forward(id + 1, true).cell), id, s)
+    {
+        let p := Promotion::forward(id + 1, true);
+        have length := other_key(x, id, p, FunctionInfo::length_key, Refl());
+        have text := other_key(x, id, p, FunctionInfo::name_key, Refl());
+        rw(Visible, yes);
+        ⟨⟨length.trans(h.left), text.trans(h.right)⟩, x.heap.installed(id, Promotion::prototype, p.cell)⟩
+    }
+
+    theorem back<X>(x: KeyLog<X>, id: ℕ, s: Shape, h: Details(x, id, s)):
+        Details(x.put(id + 1, Promotion::constructor, Promotion::back(id, true).cell), id, s)
+    {
+        have diff: id ≠ id + 1 := by omega;
+        let p := Promotion::back(id, true);
+        have a := Promotion::away(x, id, id + 1, p, FunctionInfo::length_key, diff);
+        have b := Promotion::away(x, id, id + 1, p, FunctionInfo::name_key, diff);
+        ⟨a.trans(h.left), b.trans(h.right)⟩
+    }
+
+    theorem visible<X>(
+        x: KeyLog<X>, q: Inputs, s: Shape,
+        room: Room(x, q.id),
+    ): Visible(commit(x, q.id, result(q, s)), q.id, s) {
+        let id := q.id;
+        let ord := Early::Flavor::Ordinary;
+        match s {
+            Shape::mk(Ordinary, name, ps) => {
+                let data := Shape::mk(ord, name, ps);
+                forward(_, id, data, back(both(x, id, data), id, data, details(x, id, data)), Refl())
+            },
+            Shape::mk(Asynchronous, name, ps) => {
+                let data := Shape::mk(Asynchronous, name, ps);
+                ⟨details(x, id, data), prepared(x, id, data, room).right⟩
+            },
+            Shape::mk(Generator, name, ps) => {
+                let data := Shape::mk(Generator, name, ps);
+                forward(_, id, data, details(x, id, data), Refl())
+            },
+            Shape::mk(AsyncGenerator, name, ps) => {
+                let data := Shape::mk(AsyncGenerator, name, ps);
+                forward(_, id, data, details(x, id, data), Refl())
+            },
+        }
+    }
+
+    theorem observed<X>(
+        ops: PropertyOps<KeyLog<X>>, x: KeyLog<X>, q: Inputs, tree: Names::HoistableDeclaration,
+        d: FunctionInfo::Descriptions, choice: Bool,
+        free: Reserved(x, q, view(tree)),
+    ):
+        ∃ action: Eval<KeyLog<X>, Unit>, ∃ y: KeyLog<X>, publish(ops, q, tree, d, choice) = Some(action)
+            ∧ action.run(x) = (Ok(()), y)
+            ∧ Visible(y, q.id, view(tree))
+    {
+        let ⟨action, found, done⟩ := published(ops, x, q, tree, d, choice, free);
+        rw(exact) in done;
+        ⟨action, commit(x, q.id, result(q, view(tree))), found, done, visible(x, q, view(tree), free.left)⟩
+    }
+
+    theorem from_empty<X>(
+        ops: PropertyOps<KeyLog<X>>, initial: X, q: Inputs, tree: Names::HoistableDeclaration,
+        d: FunctionInfo::Descriptions, choice: Bool,
+    ):
+        ∃ action: Eval<KeyLog<X>, Unit>, ∃ y: KeyLog<X>, publish(ops, q, tree, d, choice) = Some(action)
+            ∧ action.run(KeyLog::empty(initial)) = (Ok(()), y)
+            ∧ Visible(y, q.id, view(tree))
+    {
+        observed(ops, KeyLog::empty(initial), q, tree, d, choice,
+            ⟨λ _ => ⟨Refl(), Refl()⟩, λ _ => ⟨Refl(), Refl()⟩⟩)
+    }
+}

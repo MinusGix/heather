@@ -34,6 +34,8 @@ import promotion_model
 from source import PROMOTE
 from source import BLOCK_INIT, DECLARATIVE_HEADERS, DECLARATIVE_METHODS
 import syntax_families
+import instantiation_grammar
+import instantiation_model
 import identifier_model
 import strict_schema
 import strict_model
@@ -139,7 +141,8 @@ CONSTANTS = {
     "~all~": "AllTag", "~property-key~": "PropertyKeyTag",
     "~string~": "StringTag", "~number~": "NumberTag", "~symbol~": "SymbolTag",
     "%Symbol.toPrimitive%": "Symbol", "%Symbol.unscopables%": "Symbol",
-    "%Object.prototype%": "Object",
+    "%Object.prototype%": "Object", **dict.fromkeys(instantiation_model.INTRINSICS, "Object"),
+    "~non-lexical-this~": "ThisKind",
     "*this* value": "Value", "the *this* value": "Value", "the running execution context's LexicalEnvironment": "Environment",
     "the running execution context's PrivateEnvironment": "PrivateEnvironment|Null",
     "the |AssignmentPattern| that is covered by |LeftHandSideExpression|": "AssignmentPattern",
@@ -273,6 +276,8 @@ def infer(expr, variables, catalog):
                          r"\[\[Writable\]\]: \*(?:true|false)\*, \[\[Enumerable\]\]: \*(?:true|false)\*, "
                          r"\[\[Configurable\]\]: \*(?:true|false)\* \}", expr):
         expected = "Number" if size.NUMBER.fullmatch(m[1]) else "String"
+        if variables.get(m[1]) == "Object":
+            expected = "Object"
         if argument(m[1], expected, variables, catalog)["refine"]:
             raise ValueError(f"unrefined value in {expr}")
         return "Descriptor"
@@ -298,6 +303,13 @@ def infer(expr, variables, catalog):
 
 
 def initial(rule, catalog):
+    if rule.clause in instantiation_grammar.METHOD:
+        decl = catalog[instantiation_grammar.METHOD[rule.clause]]
+        if (decl.kind != "syntax" or decl.receiver != "Node" or decl.clause != rule.clause
+                or decl.completion or decl.result != "PlainFunction" or decl.required != 2
+                or decl.inputs != ("Environment", "PrivateEnvironment|Null")):
+            raise ValueError(f"{rule.name}: wrong function declaration contract")
+        return {name: ty for (name, _), ty in zip(rule.parameters, decl.inputs, strict=True)}
     if rule.production:
         return {}
     if rule.clause in (IS_VIEW, DEFINE_REFLECT, DEFINE_OBJECT, LOOKUP_REFLECT, LOOKUP_OBJECT,
@@ -352,6 +364,10 @@ def check_site(rule, site, variables, catalog):
         if site.marker != "!" or not size.NUMBER.fullmatch(site.args[0]):
             raise ValueError("expected ! ToString on the argument index")
         data["normal"] = "list_read.hthr / ArrayLike::numeric_name on a Number"
+    elif rule.clause in instantiation_grammar.METHOD and site.name == "DefinePropertyOrThrow":
+        if site.marker != "!":
+            raise ValueError("expected normal prototype definition on generator")
+        data["normal"] = "instantiation_store.hthr / Instantiate::generator_write on the newly named function"
     elif rule.clause == PROMOTE and site.name == "DefinePropertyOrThrow":
         if site.marker != "!":
             raise ValueError("expected a normal definition on the new prototype or its constructor")
@@ -904,6 +920,8 @@ def check_typed(rule, catalog, local_types, after=None, before=None):
                 if counter not in origins:
                     raise ValueError(f"{rule.label}: missing counter for the numeric key")
                 data["normal_from"] = [origins[counter]]
+            if rule.clause in instantiation_grammar.METHOD and site.name == "DefinePropertyOrThrow":
+                data["normal_from"] = [origins[site.args[0]]]
             if rule.clause == PROMOTE and site.name == "DefinePropertyOrThrow":
                 if site.args[0] == rule.parameters[2][0]:
                     data["normal_from"] = [origins[site.args[0]]]
@@ -1020,7 +1038,13 @@ def check_rule(rule, catalog):
         strict_model.definition(rule)
         return check_typed(rule, catalog, {})
     if family := syntax_families.BY_CLAUSE.get(rule.clause):
-        return check_typed(rule, catalog, {}, family.model.read(rule)[1])
+        checked = check_typed(rule, catalog, {}, family.model.read(rule)[1])
+        if rule.clause in instantiation_grammar.METHOD:
+            for _, sites in checked.values():
+                for site, data in sites:
+                    if data["result"] != instantiation_model.RESULTS[site.name] or data.get("receiver", {}).get("refine"):
+                        raise ValueError(f"wrong instantiation result or receiver for {site.name}")
+        return checked
     if rule.clause in FUNCTION_LABELS:
         return check_typed(rule, catalog, {}, function_model.read(rule).after)
     if rule.clause in ENUMERABLE_OPS:

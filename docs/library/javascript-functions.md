@@ -811,6 +811,67 @@ until construction behavior is added. `GetActiveScriptOrModule` may
 return `null` on an abstract stack. Whether a particular call site
 always has an owning script or module is a further obligation.
 
+## Which functions can you call with new?
+
+```js
+function* g(a, { b }, c = 0, ...rest) {}
+g.length                            // 2
+Object.hasOwn(g, "prototype")       // true
+Object.hasOwn(g.prototype, "constructor")  // false
+new g()                             // throws TypeError
+```
+
+A generator needs a prototype for its **results**. Whether the function
+itself supports `new` depends on its internal `[[Construct]]` method.
+[`Instantiate::generators`](../../examples/javascript/instantiation_laws.hthr)
+proves the exact distinction for function declarations. A fresh function
+has its own `prototype` yet lacks `[[Construct]]` exactly when the
+declaration is a generator or an async generator.
+
+| Declaration | Function inherits from | Own `prototype` inherits from | Own backlink on that object | Supports `new` |
+|---|---|---|---|---|
+| `function` | `%Function.prototype%` | `%Object.prototype%` | Yes | Yes |
+| `function*` | `%GeneratorFunction.prototype%` | `%GeneratorPrototype%` | No | No |
+| `async function` | `%AsyncFunction.prototype%` | No own property | — | No |
+| `async function*` | `%AsyncGeneratorFunction.prototype%` | `%AsyncGeneratorPrototype%` | No | No |
+
+The [grammar](../../scripts/ecma-import/instantiation_grammar.py) reuses
+the eight named and anonymous alternatives from `BoundNames`. The
+[reader](../../scripts/ecma-import/instantiation_model.py) follows the
+matched source, parameter node, distinct body node and both environment
+handles through `OrdinaryFunctionCreate`. The [generated cases](../../examples/javascript/instantiation_rules.hthr)
+then apply `SetFunctionName` and the appropriate last steps in order.
+An anonymous declaration can only be a default export. Its function
+gets `"default"` as its public name and inherits module strictness.
+[`anonymous`](../../examples/javascript/instantiation_laws.hthr) proves
+both facts and distinguishes the internal `"*default*"` binding.
+
+```sh
+scripts/ecma-import/translate.py --show InstantiateFunctionObject
+scripts/ecma-import/translate.py --show 'GeneratorDeclaration[1,0].InstantiateGeneratorFunctionObject'
+scripts/capped target/release/heather check examples/javascript/instantiation_public.hthr
+```
+
+[`exact`](../../examples/javascript/instantiation_laws.hthr) describes the
+complete instance for arbitrary declarations and runtime inputs. Arity
+comes from the formal parameter tree, including the rule to stop at the
+first top-level default. The [store proof](../../examples/javascript/instantiation_store.hthr)
+uses the translated setters and ordinary property definitions. A fresh
+function needs space for its own keys. The ordinary case also needs room
+for the backlink on the new object. The public `prototype` is writable,
+non-enumerable and non-configurable. Both `length` and `name` are
+non-writable, non-enumerable and configurable.
+
+[`observed`](../../examples/javascript/instantiation_public.hthr) reads
+these descriptors from the resulting store. It holds for every store
+meeting the freshness conditions. `from_empty` discharges them directly.
+The [input](../../examples/javascript/instantiation_inputs.hthr) supplies
+the realm intrinsics, matched source, parse identities and directive
+projection for this occurrence. The function receives the current
+allocation number and any new prototype receives the next one. The
+result describes creation. Calling a function, running its body and
+advancing a generator require separate semantics.
+
 ## Which function is visible before the first statement?
 
 The two declarations below are in different case clauses. In a non-strict

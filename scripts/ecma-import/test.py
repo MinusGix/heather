@@ -27,6 +27,9 @@ import predicate_model
 import predicate_tree
 import receiver_tree
 import declarative
+import instantiation_grammar
+import instantiation_model
+import instantiation_tree
 import promotion_model
 import promotion_tree
 from source import PROMOTION, IS_CTOR, PROMOTE
@@ -540,6 +543,7 @@ class Import(unittest.TestCase):
                                         ARRAY_OPERATIONS, KEY_ARRAYS, ARRAY_LIKE, PROXY_OWN, ENUMERATION, FUNCTION_PROPERTIES,
                                         parameter_model.RULES, parameter_model.OUTPUT, bound_model.RULES, bound_model.OUTPUT,
                                         constant_model.RULES, constant_model.OUTPUT, lexical_model.OUTPUT,
+                                        instantiation_model.RULES, instantiation_model.OUTPUT,
                                         part_model.RULES, part_model.OUTPUT,
                                         scope_model.RULES, scope_model.OUTPUT, conflict_model.OUTPUT, syntax_forms.OUTPUT,
                                         identifier_model.RULES, identifier_model.OUTPUT, digit_model.OUTPUT,
@@ -549,7 +553,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 591)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 603)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -624,8 +628,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (605, 2560))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (592, 2501, 107))
+        self.assertEqual((full["blocks"], full["steps"]), (617, 2610))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (604, 2551, 107))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -1247,6 +1251,118 @@ class SourceMap(unittest.TestCase):
         cls.interfaces = contracts.catalog(cls.declarations, cls.rules)
         cls.generated = generate(cls.rules)
         cls.index = source_map.build(SNAPSHOT, cls.declarations, cls.rules, CORRECTIONS, cls.generated, snippets)
+
+    def test_instantiation_receivers_parameters_and_chains(self):
+        g = instantiation_grammar
+        family = syntax_families.BY_METHOD[g.CREATE]
+        rules = [r for r in self.rules if r.clause in g.METHOD]
+        rows = family.routes()
+        self.assertEqual((len(rows), len(rules), len(g.EXPLICIT), sum(len(r.steps) for r in rules)), (12, 12, 16, 50))
+        self.assertEqual(sum("delegate" in edge for _, sites in rows for edge in sites.values()), 4)
+        self.assertEqual(self.generated[instantiation_model.OUTPUT].split("import self::instantiation_rules;\n\n")[1],
+                         instantiation_model.dispatch(rules[::-1]) + "\n")
+        for alt, sites in rows:
+            name = sites[g.CREATE]["target"]
+            body = explain(name, self.rules, CORRECTIONS, self.generated)
+            if alt.node == g.HOIST:
+                self.assertIn(f"Implicit delegation to |{alt.children[0]}|", body)
+            else:
+                self.assertIn(f"Return {g.IMPLEMENT[alt.node]} of |{alt.node}|", body)
+        writes = []
+        for r in rules:
+            decl = self.interfaces[g.METHOD[r.clause]]
+            self.assertEqual((decl.receiver, decl.inputs, decl.result, decl.required, decl.completion),
+                             ("Node", ("Environment", "PrivateEnvironment|Null"), "PlainFunction", 2, False))
+            for _, sites in check_rule(r, self.interfaces).values():
+                for call, data in sites:
+                    self.assertFalse(any(a["refine"] for a in data["arguments"]))
+                    if call.name == "OrdinaryFunctionCreate":
+                        args = [a["inferred"] for a in data["arguments"]]
+                        self.assertEqual(args, ["Object", "List<CodePoint>", "FormalParameters",
+                                                instantiation_model.KINDS[r.production.split()[0]][1],
+                                                "ThisKind", *decl.inputs])
+                    if call.marker:
+                        self.assertEqual((call.marker, call.name), ("!", "DefinePropertyOrThrow"))
+                        self.assertIn("Instantiate::generator_write", data["normal"])
+                        writes.append(data["normal_from"])
+        self.assertEqual(writes, [[(3,)], [(2,)], [(3,)], [(2,)]])
+
+    def test_instantiation_binds_source_body_name_and_brand(self):
+        g = instantiation_grammar
+        r = self.named["GeneratorDeclaration[0,0].InstantiateGeneratorFunctionObject"]
+        def edit(r, a, b):
+            lines = tuple(s.replace(a, b) for s in r.steps)
+            self.assertNotEqual(lines, r.steps)
+            return replace(r, steps=lines)
+
+        for a, b in (("StringValue", "BoundNames"), ("|GeneratorDeclaration|", "|GeneratorBody|"),
+                     ("%GeneratorFunction.prototype%", "%Function.prototype%"),
+                     ("|FormalParameters|, |GeneratorBody|", "|GeneratorBody|, |FormalParameters|"),
+                     ("~non-lexical-this~", "~lexical-this~"), ("_env_, _privateEnv_", "_privateEnv_, _env_"),
+                     ("_name_)", "_sourceText_)"), ("%GeneratorPrototype%", "%GeneratorFunction.prototype%"),
+                     ("_F_, *\"prototype\"*", "_prototype_, *\"prototype\"*"),
+                     ("! DefinePropertyOrThrow", "? DefinePropertyOrThrow"), ("[[Value]]: _prototype_", "[[Value]]: _F_"),
+                     ("Return _F_", "Return _prototype_"), ("_name_", "_env_")):
+            with self.subTest(step=a), self.assertRaises(ValueError):
+                check_rule(edit(r, a, b), self.interfaces)
+        self.assertIn("GeneratorPrototype, false, false, false", emit(edit(r, "*true*", "*false*"))[0])
+        default = self.named["GeneratorDeclaration[1,0].InstantiateGeneratorFunctionObject"]
+        with self.assertRaises(ValueError):
+            emit(edit(default, '"default"', '"*default*"'))
+        dispatch = self.named["GeneratorDeclaration[0,0].InstantiateFunctionObject"]
+        with self.assertRaises(ValueError):
+            emit(edit(dispatch, "InstantiateGenerator", "InstantiateAsyncGenerator"))
+        for method in (g.CREATE, g.IMPLEMENT["GeneratorDeclaration"], "OrdinaryFunctionCreate"):
+            changed = replace(self.interfaces[method], result="Object")
+            with self.assertRaises(ValueError):
+                check_rule(dispatch if method in g.OPS else r, {**self.interfaces, method: changed})
+
+    def test_instantiation_aliases_are_scoped_to_whole_clauses(self):
+        g = instantiation_grammar
+        sections = clauses(SNAPSHOT, g.HEADERS)
+        draft = SNAPSHOT
+        for key, name in g.ALIASES.items():
+            moved = re.sub(r'<emu-clause [^>]*>', f'<emu-clause id="{name}" oldids="{key}" type="sdo">',
+                           sections[key], count=1)
+            for op, alias in g.RENAME.items():
+                moved = moved.replace(op, alias)
+            draft = draft.replace(sections[key], moved)
+        aligned = g.align(draft)
+        self.assertEqual(clauses(aligned, {BLOCK_INIT: None}), clauses(SNAPSHOT, {BLOCK_INIT: None}))
+        rows = read_algorithms(aligned, headers={}, productions=g.PRODUCTIONS)
+        for rule in rows:
+            self.assertEqual(emit(rule), emit(self.named[rule.name]))
+        for text in (draft.replace("oldids=", "obsolete="),
+                     draft.replace("Return InstantiateGeneratorDeclaration", "Return InstantiateGeneratorFunctionObject"),
+                     draft + "\n" + sections[next(iter(g.METHOD))]):
+            with self.assertRaises(ValueError):
+                g.align(text)
+
+    def test_instantiation_tree_requires_both_handles_and_exact_descriptors(self):
+        g, tree = instantiation_grammar, instantiation_tree
+        for clause, op in g.METHOD.items():
+            for prod, group in g.GROUPS[op].items():
+                r = self.named[g.PRODUCTIONS[clause][prod]]
+                for alt in group:
+                    head = tree.heading(alt)
+                    raw = json.dumps(tree.pattern(alt), default=lambda c: c.cases[int(c.label != "w")][0])
+                    obj = {"head": head, "body": json.loads(raw)}
+                    found = {}
+                    tree.collect(found, alt.target, head, obj)
+                    self.assertIs(found[alt.target], obj)
+                    self.assertIn(alt.target, tree.witness(r, alt, obj))
+                    for a, b in (('"isStatic": false', '"isStatic": true'), ('"name": "env"', '"name": "privateEnv"'),
+                                 ('"subIdx": 0', '"subIdx": 1'), ('"idx": 0', '"idx": false')):
+                        if a in json.dumps(head):
+                            with self.assertRaises(ValueError):
+                                tree.collect({}, alt.target, json.loads(json.dumps(head).replace(a, b)), obj)
+                    for a, b in (('"name": "env"', '"name": "privateEnv"'), ('"s": "default"', '"s": "*default*"'),
+                                 ('"name": "FormalParameters"', '"name": "GeneratorBody"'),
+                                 ('"check": false', '"check": true'), ('"name": "Value"', '"name": "Get"'),
+                                 ('"base": "GeneratorPrototype"', '"base": "Object"')):
+                        if a in raw:
+                            with self.assertRaises(ValueError):
+                                tree.witness(r, alt, {"body": json.loads(raw.replace(a, b, 1))})
 
     def test_constructor_kind_and_prototype_definitions(self):
         from check_calls import argument
@@ -5497,8 +5613,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 591, "steps": 2501, "tests": 765, "assertions": 107, "calls": 997,
-            "propagate": 416, "normal": 54, "refinements": 121, "from_assertions": 8, "suppressed": 4,
+            "rules": 603, "steps": 2551, "tests": 765, "assertions": 107, "calls": 1031,
+            "propagate": 416, "normal": 58, "refinements": 121, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -5565,7 +5681,7 @@ class SourceMap(unittest.TestCase):
 
     def test_interfaces_and_pins(self):
         data = json.loads(self.declarations)
-        self.assertEqual(len(data["interfaces"]), 55)
+        self.assertEqual(len(data["interfaces"]), 59)
         for op in scope_grammar.OPS:
             contract = self.interfaces[op]
             result = "List<String>" if op.endswith("Names") else "List<Node>"
@@ -10581,6 +10697,20 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_instantiation_laws_reject_wrong_function_objects(self):
+        source = instantiation_model.RULES
+        env = DIRECTORY / "instantiation_inputs.hthr"
+        for file, old, wrong in (
+            (source, "q, FunctionPrototype, ps, q.site.outer", "q, GeneratorFunctionPrototype, ps, q.site.outer"),
+            (source, "q, AsyncFunctionPrototype, ps, ModuleCode", "q, AsyncFunctionPrototype, ps, q.site.outer"),
+            (env, "false, q.environment, q.private_env", "false, q.environment, None"),
+            (env, "FunctionFormals(Parsed::group(ps))", "FunctionFormals(EmptyGroup)"),
+            (env, "writable, enumerable, configurable));", "writable, enumerable, true));"),
+            (env, "q.realm.intrinsic(ObjectPrototype)", "q.realm.intrinsic(GeneratorPrototype)"),
+        ):
+            with self.subTest(change=old):
+                self.reject_mutation(file, old, wrong, "instantiation_laws.hthr")
 
     def test_constructor_proofs_reject_changed_links_and_installation(self):
         for old, wrong in (

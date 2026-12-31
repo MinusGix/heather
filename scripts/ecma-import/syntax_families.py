@@ -15,6 +15,7 @@ import constant_grammar
 import part_grammar
 import scope_grammar
 import identifier_grammar
+import instantiation_grammar
 
 
 @dataclass(frozen=True)
@@ -52,6 +53,7 @@ FAMILIES = (
     Family("parts", "Declaration parts", part_grammar, "part_inputs"),
     Family("scopes", "Scope queries", scope_grammar, "scope_inputs", ("BoundNames", "DeclarationPart")),
     Family("identifiers", "Identifier grammar", identifier_grammar, "encoding", ("SV",)),
+    Family("instantiations", "Function declarations", instantiation_grammar, "instantiation_inputs", ("StringValue",)),
 )
 
 

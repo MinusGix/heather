@@ -30,7 +30,7 @@ import closure_schema
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "95911980b2dc1e4bfadc6cd6a2178b98b41d00c63027800a59fd43bea5f05e2d"
+SNAPSHOT_SHA256 = "03208c79598c30a8b46efc0da5eeec0682d4c5ce8d8df8b392816143ac79e6ba"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -871,8 +871,8 @@ PRODUCTIONS = {
     **{clause: family.grammar.PRODUCTIONS[clause] for clause, family in syntax_families.BY_CLAUSE.items()},
     **strict_schema.PRODUCTIONS,
 }
-STATIC_SDO = {clause: family.grammar.HEADERS[clause] for clause, family in syntax_families.BY_CLAUSE.items()}
-STATIC_SDO.update(strict_schema.HEADERS)
+SDO_HEADERS = {clause: family.grammar.HEADERS[clause] for clause, family in syntax_families.BY_CLAUSE.items()}
+SDO_HEADERS.update(strict_schema.HEADERS)
 
 
 @dataclass(frozen=True)
@@ -979,7 +979,7 @@ class Algorithm:
 
     @property
     def name(self):
-        if self.clause in (MEMBER, RELATIONAL) or self.clause in STATIC_SDO:
+        if self.clause in (MEMBER, RELATIONAL) or self.clause in SDO_HEADERS:
             return PRODUCTIONS[self.clause][self.production]
         if self.production:
             return "".join(re.findall(r"`([^`]+)`", self.production))
@@ -1396,10 +1396,10 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS, earli
         header = re.search(r"<h1>(.*?)</h1>", text, re.DOTALL)
         actual = " ".join(header[1].split()) if header else ""
         contract = headers.get(clause, "Runtime Semantics: Evaluation")
-        if clause in STATIC_SDO:
+        if clause in SDO_HEADERS:
             if not re.fullmatch(r'<emu-clause id="[^"]+" (?:oldids="[^"]+" )?type="sdo">', text.strip().splitlines()[0]):
                 raise ValueError(f"{clause}: expected syntax-directed operation")
-            contract = STATIC_SDO[clause]
+            contract = SDO_HEADERS[clause]
         names = PARAMETER.findall(actual)
         if len(names) != len(set(names)) or PARAMETER.sub("_", actual) != PARAMETER.sub("_", contract):
             raise ValueError(f"{clause}: unexpected signature")
@@ -1446,7 +1446,7 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS, earli
                 production = unescape(body.strip())
                 if clause in identifier_grammar.METHOD:
                     production = identifier_grammar.normalize(production)
-                elif clause in STATIC_SDO:
+                elif clause in SDO_HEADERS:
                     production = parameter_grammar.normalize(production)
                 continue
             if production not in expected or production in seen:

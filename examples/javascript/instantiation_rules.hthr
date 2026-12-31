@@ -1,0 +1,122 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::instantiation_inputs;
+
+// ECMA-262 #sec-runtime-semantics-instantiateordinaryfunctionobject
+// FunctionDeclaration : `function` BindingIdentifier `(` FormalParameters `)` `{` FunctionBody `}`
+fn Instantiate::function_decl_named(
+    q: Instantiate::Inputs,
+    id: Names::BindingIdentifier,
+    ps: Names::FormalParameters,
+) → Instantiate::Instance {
+    let args := Instantiate::request(q, FunctionPrototype, ps, q.site.outer);
+    let f := Instantiate::named(Closure::create(q.realm.runtime, args), Names::spelling(id));
+    Instantiate::promote(q, f, ⟨Refl(), Refl(), Refl()⟩)
+}
+
+// ECMA-262 #sec-runtime-semantics-instantiateordinaryfunctionobject
+// FunctionDeclaration : `function` `(` FormalParameters `)` `{` FunctionBody `}`
+fn Instantiate::function_decl_default(q: Instantiate::Inputs, ps: Names::FormalParameters) → Instantiate::Instance {
+    let args := Instantiate::request(q, FunctionPrototype, ps, ModuleCode);
+    let f := Instantiate::named(Closure::create(q.realm.runtime, args), JSString::ascii("default"));
+    Instantiate::promote(q, f, ⟨Refl(), Refl(), Refl()⟩)
+}
+
+// ECMA-262 #sec-runtime-semantics-instantiategeneratorfunctionobject
+// GeneratorDeclaration : `function` `*` BindingIdentifier `(` FormalParameters `)` `{` GeneratorBody `}`
+fn Instantiate::generator_named(
+    q: Instantiate::Inputs,
+    id: Names::BindingIdentifier,
+    ps: Names::FormalParameters,
+) → Instantiate::Instance {
+    let args := Instantiate::request(q, GeneratorFunctionPrototype, ps, q.site.outer);
+    let f := Instantiate::named(Closure::create(q.realm.runtime, args), Names::spelling(id));
+    Instantiate::attach(q, f, GeneratorPrototype, true, false, false)
+}
+
+// ECMA-262 #sec-runtime-semantics-instantiategeneratorfunctionobject
+// GeneratorDeclaration : `function` `*` `(` FormalParameters `)` `{` GeneratorBody `}`
+fn Instantiate::generator_default(q: Instantiate::Inputs, ps: Names::FormalParameters) → Instantiate::Instance {
+    let args := Instantiate::request(q, GeneratorFunctionPrototype, ps, ModuleCode);
+    let f := Instantiate::named(Closure::create(q.realm.runtime, args), JSString::ascii("default"));
+    Instantiate::attach(q, f, GeneratorPrototype, true, false, false)
+}
+
+// ECMA-262 #sec-runtime-semantics-instantiateasyncgeneratorfunctionobject
+// AsyncGeneratorDeclaration : `async` `function` `*` BindingIdentifier `(` FormalParameters `)` `{` AsyncGeneratorBody `}`
+fn Instantiate::async_generator_named(
+    q: Instantiate::Inputs,
+    id: Names::BindingIdentifier,
+    ps: Names::FormalParameters,
+) → Instantiate::Instance {
+    let args := Instantiate::request(q, AsyncGeneratorFunctionPrototype, ps, q.site.outer);
+    let f := Instantiate::named(Closure::create(q.realm.runtime, args), Names::spelling(id));
+    Instantiate::attach(q, f, AsyncGeneratorPrototype, true, false, false)
+}
+
+// ECMA-262 #sec-runtime-semantics-instantiateasyncgeneratorfunctionobject
+// AsyncGeneratorDeclaration : `async` `function` `*` `(` FormalParameters `)` `{` AsyncGeneratorBody `}`
+fn Instantiate::async_generator_default(q: Instantiate::Inputs, ps: Names::FormalParameters) → Instantiate::Instance {
+    let args := Instantiate::request(q, AsyncGeneratorFunctionPrototype, ps, ModuleCode);
+    let f := Instantiate::named(Closure::create(q.realm.runtime, args), JSString::ascii("default"));
+    Instantiate::attach(q, f, AsyncGeneratorPrototype, true, false, false)
+}
+
+// ECMA-262 #sec-runtime-semantics-instantiateasyncfunctionobject
+// AsyncFunctionDeclaration : `async` `function` BindingIdentifier `(` FormalParameters `)` `{` AsyncFunctionBody `}`
+fn Instantiate::async_decl_named(
+    q: Instantiate::Inputs,
+    id: Names::BindingIdentifier,
+    ps: Names::FormalParameters,
+) → Instantiate::Instance {
+    let args := Instantiate::request(q, AsyncFunctionPrototype, ps, q.site.outer);
+    let f := Instantiate::named(Closure::create(q.realm.runtime, args), Names::spelling(id));
+    Instantiate::Instance::mk(f, None)
+}
+
+// ECMA-262 #sec-runtime-semantics-instantiateasyncfunctionobject
+// AsyncFunctionDeclaration : `async` `function` `(` FormalParameters `)` `{` AsyncFunctionBody `}`
+fn Instantiate::async_decl_default(q: Instantiate::Inputs, ps: Names::FormalParameters) → Instantiate::Instance {
+    let args := Instantiate::request(q, AsyncFunctionPrototype, ps, ModuleCode);
+    let f := Instantiate::named(Closure::create(q.realm.runtime, args), JSString::ascii("default"));
+    Instantiate::Instance::mk(f, None)
+}
+
+// ECMA-262 #sec-runtime-semantics-instantiatefunctionobject
+// FunctionDeclaration : `function` BindingIdentifier `(` FormalParameters `)` `{` FunctionBody `}` / `function` `(` FormalParameters `)` `{` FunctionBody `}`
+fn Instantiate::function_decl(q: Instantiate::Inputs, tree: Names::FunctionDeclaration) → Instantiate::Instance {
+    match tree {
+        NamedFunction(x, y) => Instantiate::function_decl_named(q, x, y),
+        UnnamedFunction(x) => Instantiate::function_decl_default(q, x),
+    }
+}
+
+// ECMA-262 #sec-runtime-semantics-instantiatefunctionobject
+// GeneratorDeclaration : `function` `*` BindingIdentifier `(` FormalParameters `)` `{` GeneratorBody `}` / `function` `*` `(` FormalParameters `)` `{` GeneratorBody `}`
+fn Instantiate::generator(q: Instantiate::Inputs, tree: Names::GeneratorDeclaration) → Instantiate::Instance {
+    match tree {
+        NamedGenerator(x, y) => Instantiate::generator_named(q, x, y),
+        UnnamedGenerator(x) => Instantiate::generator_default(q, x),
+    }
+}
+
+// ECMA-262 #sec-runtime-semantics-instantiatefunctionobject
+// AsyncGeneratorDeclaration : `async` `function` `*` BindingIdentifier `(` FormalParameters `)` `{` AsyncGeneratorBody `}` / `async` `function` `*` `(` FormalParameters `)` `{` AsyncGeneratorBody `}`
+fn Instantiate::async_generator(
+    q: Instantiate::Inputs,
+    tree: Names::AsyncGeneratorDeclaration,
+) → Instantiate::Instance {
+    match tree {
+        NamedAsyncGen(x, y) => Instantiate::async_generator_named(q, x, y),
+        UnnamedAsyncGen(x) => Instantiate::async_generator_default(q, x),
+    }
+}
+
+// ECMA-262 #sec-runtime-semantics-instantiatefunctionobject
+// AsyncFunctionDeclaration : `async` `function` BindingIdentifier `(` FormalParameters `)` `{` AsyncFunctionBody `}` / `async` `function` `(` FormalParameters `)` `{` AsyncFunctionBody `}`
+fn Instantiate::async_decl(q: Instantiate::Inputs, tree: Names::AsyncFunctionDeclaration) → Instantiate::Instance {
+    match tree {
+        NamedAsync(x, y) => Instantiate::async_decl_named(q, x, y),
+        UnnamedAsync(x) => Instantiate::async_decl_default(q, x),
+    }
+}

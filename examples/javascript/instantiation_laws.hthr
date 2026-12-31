@@ -1,0 +1,206 @@
+// A uniform contract for all eight alternatives. Describe the completed
+// object independently of the sequence of allocation and definition steps.
+import self::function_objects;
+import self::promotion_laws;
+import self::closure_laws;
+
+namespace Instantiate {
+    struct Shape {
+        kind: Early::Flavor,
+        ident: Option<Names::BindingIdentifier>,
+        params: Names::FormalParameters,
+    }
+
+    fn view(tree: Names::HoistableDeclaration) → Shape {
+        match tree {
+            HoistFunction(NamedFunction(id, ps)) => Shape::mk(Early::Flavor::Ordinary, Some(id), ps),
+            HoistFunction(UnnamedFunction(ps)) => Shape::mk(Early::Flavor::Ordinary, None, ps),
+            HoistGenerator(NamedGenerator(id, ps)) => Shape::mk(Generator, Some(id), ps),
+            HoistGenerator(UnnamedGenerator(ps)) => Shape::mk(Generator, None, ps),
+            HoistAsync(NamedAsync(id, ps)) => Shape::mk(Asynchronous, Some(id), ps),
+            HoistAsync(UnnamedAsync(ps)) => Shape::mk(Asynchronous, None, ps),
+            HoistAsyncGen(NamedAsyncGen(id, ps)) => Shape::mk(AsyncGenerator, Some(id), ps),
+            HoistAsyncGen(UnnamedAsyncGen(ps)) => Shape::mk(AsyncGenerator, None, ps),
+        }
+    }
+
+    fn label(s: Shape) → JSString {
+        match s.ident {
+            Some(id) => Names::spelling(id),
+            None => JSString::ascii("default"),
+        }
+    }
+
+    fn arity(ps: Names::FormalParameters) → ℕ {
+        Parameters::profile(FunctionFormals(Parsed::group(ps))).count
+    }
+
+    fn parent(kind: Early::Flavor) → Intrinsic {
+        match kind {
+            Ordinary => FunctionPrototype,
+            Generator => GeneratorFunctionPrototype,
+            Asynchronous => AsyncFunctionPrototype,
+            AsyncGenerator => AsyncGeneratorFunctionPrototype,
+        }
+    }
+
+    fn constructor(kind: Early::Flavor) → Bool {
+        match kind {
+            Ordinary => true,
+            _ => false,
+        }
+    }
+
+    fn has_prototype(kind: Early::Flavor) → Bool {
+        match kind {
+            Asynchronous => false,
+            _ => true,
+        }
+    }
+
+    fn extra(q: Inputs, kind: Early::Flavor) → Option<Prototype> {
+        let fresh := λ (p: Intrinsic) => CreationHeap::ready(Some(q.realm.intrinsic(p)), []);
+        let next := q.id + 1;
+        match kind {
+            Ordinary => Some(Prototype::mk(next, fresh(ObjectPrototype), [Promotion::back(q.id, true)])),
+            Generator => Some(Prototype::mk(next, fresh(GeneratorPrototype), [])),
+            Asynchronous => None,
+            AsyncGenerator => Some(Prototype::mk(next, fresh(AsyncGeneratorPrototype), [])),
+        }
+    }
+
+    fn outer(q: Inputs, s: Shape) → Strict::Code {
+        match s.ident {
+            None => ModuleCode,
+            Some(_) => q.site.outer,
+        }
+    }
+
+    fn properties(id: ℕ, s: Shape) → List<Closure::Property> {
+        let tail := if has_prototype(s.kind) { [Promotion::forward(id + 1, true)] } else { [] };
+        let key := Closure::Property::mk(FunctionInfo::name_key, DataProperty(Str(label(s)), false, false, true));
+        [Closure::length(arity(s.params)), key, ..tail]
+    }
+
+    fn result(q: Inputs, s: Shape) → Instance {
+        let initial := CreationHeap::ready(Some(q.realm.intrinsic(parent(s.kind))), Closure::layout);
+        let args := Closure::Params::mk(q.site.parameters, FunctionFormals(Parsed::group(s.params)));
+        let body := Closure::Body::mk(q.site.body, FunctionCode(q.site.statements, outer(q, s)));
+        let rt := q.realm.runtime;
+        let strict := Strict::is_strict(body.code);
+        let mode := if strict { Closure::Mode::StrictThis } else { Closure::Mode::GlobalThis };
+        let kind := if constructor(s.kind) { Some(Closure::ConstructorKind::BaseConstructor) } else { None };
+        let slots := Closure::Slots::mk(q.environment, q.private_env, args, body, kind, rt.realm, Closure::active(rt.stack),
+            mode, strict, None, q.site.source, [], [], None, false);
+        let method := if constructor(s.kind) { Some(Closure::Construct::ECMAScriptConstruct) } else { None };
+        let f := Closure::Product::mk(initial, ECMAScriptCall, method, slots, properties(q.id, s));
+        Instance::mk(f, extra(q, s.kind))
+    }
+
+    theorem exact(q: Inputs, tree: Names::HoistableDeclaration): declare(q, tree) = result(q, view(tree)) {
+        match tree {
+            HoistFunction(f) => match f {
+                _ => Refl(),
+            },
+            HoistGenerator(f) => match f {
+                _ => Refl(),
+            },
+            HoistAsync(f) => match f {
+                _ => Refl(),
+            },
+            HoistAsyncGen(f) => match f {
+                _ => Refl(),
+            },
+        }
+    }
+
+    theorem binding(tree: Names::HoistableDeclaration):
+        Names::function_name(tree) = match view(tree).ident {
+            Some(id) => Names::spelling(id),
+            None => Names::marker,
+        }
+    {
+        match tree {
+            HoistFunction(f) => match f {
+                _ => Refl(),
+            },
+            HoistGenerator(f) => match f {
+                _ => Refl(),
+            },
+            HoistAsync(f) => match f {
+                _ => Refl(),
+            },
+            HoistAsyncGen(f) => match f {
+                _ => Refl(),
+            },
+        }
+    }
+
+    theorem anonymous(q: Inputs, tree: Names::HoistableDeclaration, absent: view(tree).ident = None):
+        Names::hoistable(tree) = [Names::marker]
+            ∧ label(view(tree)) = JSString::ascii("default")
+            ∧ label(view(tree)) ≠ Names::marker
+            ∧ declare(q, tree).function.slots.strict = true
+    {
+        have mode: declare(q, tree).function.slots.strict =
+            Strict::is_strict(FunctionCode(q.site.statements, outer(q, view(tree)))) := by rw(exact);
+        rw(Names::one_function, binding, label, mode, outer, absent);
+        ⟨Refl(), Refl(), by decide, Refl()⟩
+    }
+
+    theorem public_prototype(id: ℕ, s: Shape):
+        existing(properties(id, s)) =
+        if has_prototype(s.kind) { Some(DataProperty(Object(id + 1), true, false, false)) } else { None }
+    {
+        rw(properties);
+        match has_prototype(s.kind) {
+            _ => Refl(),
+        }
+    }
+
+    theorem observable(q: Inputs, tree: Names::HoistableDeclaration):
+        Value::Object(q.id).is_constructor(λ _ => declare(q, tree).function.construct.is_some()) =
+        constructor(view(tree).kind)
+            ∧ existing(declare(q, tree).function.own).is_some() = has_prototype(view(tree).kind)
+            ∧ declare(q, tree).prototype.is_some() = has_prototype(view(tree).kind)
+    {
+        rw(exact, result);
+        let s := view(tree);
+        have method: ∀ b: Bool,
+            (if b { Some(Closure::Construct::ECMAScriptConstruct) } else { None }).is_some() = b :=
+            λ b => match b {
+                _ => Refl(),
+            };
+        have visible: existing(properties(q.id, s)).is_some() = has_prototype(s.kind) := {
+            rw(public_prototype);
+            match has_prototype(s.kind) {
+                _ => Refl(),
+            }
+        };
+        have fresh: ∀ k: Early::Flavor, extra(q, k).is_some() = has_prototype(k) :=
+            λ k => match k {
+                _ => Refl(),
+            };
+        ⟨method(constructor(s.kind)), visible, fresh(s.kind)⟩
+    }
+
+    // A public prototype without [[Construct]] characterizes precisely
+    // the two generator declarations in this grammar.
+    theorem generators(q: Inputs, tree: Names::HoistableDeclaration):
+        (existing(declare(q, tree).function.own).is_some()
+            ∧ Value::Object(q.id).is_constructor(λ _ => declare(q, tree).function.construct.is_some()) = false)
+            ↔ (view(tree).kind = Generator ∨ view(tree).kind = AsyncGenerator)
+    {
+        have h := observable(q, tree);
+        rw(h.left, h.right.left);
+        match view(tree).kind {
+            _ => by ground(has_prototype, constructor),
+        }
+    }
+
+    theorem arity_before_defaults(ps: Names::FormalParameters):
+        arity(ps) = Parameters::leading(Parameters::items(Parsed::group(ps)))
+    {
+        Parameters::count(FunctionFormals(Parsed::group(ps)))
+    }
+}

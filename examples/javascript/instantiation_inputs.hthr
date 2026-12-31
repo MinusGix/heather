@@ -1,0 +1,97 @@
+// A declaration carries its binding syntax, including the parameters.
+// Its occurrence supplies the matched source text, parse-node identities,
+// directive projection and outer code. These can differ even for two
+// declarations with identical BoundNames trees.
+import self::bound_parameters;
+import self::bound_default;
+import self::promotion;
+
+namespace Instantiate {
+    inductive Intrinsic {
+        FunctionPrototype,
+        GeneratorFunctionPrototype,
+        AsyncFunctionPrototype,
+        AsyncGeneratorFunctionPrototype,
+        ObjectPrototype,
+        GeneratorPrototype,
+        AsyncGeneratorPrototype,
+    }
+
+    struct Realm {
+        runtime: Closure::Runtime,
+        intrinsic: Intrinsic → ℕ,
+    }
+
+    struct Site {
+        source: List<JSCodePoint>,
+        parameters: ℕ,
+        body: ℕ,
+        statements: List<Strict::Item>,
+        outer: Strict::Code,
+    }
+
+    struct Inputs {
+        realm: Realm,
+        site: Site,
+        id: ℕ,
+        environment: ℕ,
+        private_env: Option<ℕ>,
+    }
+
+    struct Prototype {
+        id: ℕ,
+        allocation: NewOrdinary,
+        own: List<Closure::Property>,
+    }
+
+    struct Instance {
+        function: Closure::Product,
+        prototype: Option<Prototype>,
+    }
+
+    fn request(q: Inputs, proto: Intrinsic, ps: Names::FormalParameters, outer: Strict::Code) → Closure::Request {
+        let params := Closure::Params::mk(q.site.parameters, FunctionFormals(Parsed::group(ps)));
+        let body := Closure::Body::mk(q.site.body, FunctionCode(q.site.statements, outer));
+        Closure::Request::mk(q.realm.intrinsic(proto), q.site.source, params, body, false, q.environment, q.private_env)
+    }
+
+    fn name(label: JSString) → Closure::Property {
+        Closure::Property::mk(FunctionInfo::name_key, FunctionInfo::cell(Str(label)))
+    }
+
+    fn named(f: Closure::Product, label: JSString) → Closure::Product {
+        f with { own = f.own ++ [name(label)] }
+    }
+
+    fn existing(props: List<Closure::Property>) → Option<OwnProperty> {
+        match props {
+            [] => None,
+            [p, .._] with (rest) => if p.key == Promotion::prototype { Some(p.cell) } else { rest },
+        }
+    }
+
+    fn target(id: ℕ, f: Closure::Product) → Promotion::Target {
+        let open := match f.allocation.read(ExtensibleName) {
+            Some(Data(Boolean(b))) => b,
+            _ => false,
+        };
+        Promotion::Target::mk(id, f.call, f.construct, open, existing(f.own))
+    }
+
+    fn promote(q: Inputs, f: Closure::Product, h: Promotion::Premises(target(q.id, f))) → Instance {
+        let c := Promotion::make(target(q.id, f), None, None, q.id + 1, q.realm.intrinsic(ObjectPrototype), h);
+        let proto := match c.created {
+            None => None,
+            Some(a) => Some(Prototype::mk(a.id, a.initial, [a.back])),
+        };
+        Instance::mk(Promotion::update(f, c), proto)
+    }
+
+    fn attach(q: Inputs, f: Closure::Product, parent: Intrinsic, writable, enumerable, configurable: Bool) → Instance {
+        let id := q.id + 1;
+        let obj := CreationHeap::ready(Some(q.realm.intrinsic(parent)), []);
+        let prop :=
+            Closure::Property::mk(Promotion::prototype, DataProperty(Object(id), writable, enumerable, configurable));
+        Instance::mk(f with { own = f.own ++ [prop] }, Some(Prototype::mk(id, obj, [])))
+    }
+}
