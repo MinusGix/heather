@@ -409,6 +409,22 @@ def interpret(test, outcome, flags=(), location=None):
     print("Cerberus", test.name, outcome, flush=True)
 
 
+def owners_in_cerberus():
+    """A detached handle and a stale back pointer fail in different versions."""
+    same = 'Defined {value: "Specified(11)"'
+    for windows in (0, 1):
+        for case, outcomes in enumerate([
+            (same, same),
+            (same, 'Defined {value: "Specified(22)"'),
+            (same, 'Undefined {ub: "UB_CERB004_unspecified__memberofptr"'),
+            ('Undefined {ub: "UB_CERB002a_out_of_bound_load"', same),
+            (same, 'Undefined {ub: "UB010_pointer_to_dead_object"'),
+        ]):
+            for stored, expected in enumerate(outcomes):
+                interpret(HERE / "owner/subobject.c", expected,
+                          [f"-DCASE={case}", f"-DSTORED={stored}", f"-DWINDOWS_OFFSETS={windows}"])
+
+
 def offsets_in_cerberus(tmp, zlib):
     """Execute the real gzlib.c in the model. Construct the state, bypassing zlib's stream API."""
     require(sha256((zlib / "gzlib.c").read_bytes()) == GZLIB_SOURCE, "expected zlib 1.3.2 gzlib.c")
@@ -1625,7 +1641,7 @@ def main():
     cli.add_argument("--zlib", type=Path, help="also reproduce the zlib graph from a 1.3.2 source tree")
     cli.add_argument("--drivers", action="store_true", help="also read GCC and MinGW preprocessor output")
     cli.add_argument("--contracts", action="store_true", help="exercise every applicable --prove-as contract")
-    cli.add_argument("--cerberus", action="store_true", help="interpret search cases and, with --zlib, signed offsets")
+    cli.add_argument("--cerberus", action="store_true", help="interpret searches, owner recovery and, with --zlib, signed offsets")
     cli.add_argument("--objects", action="store_true", help="prove -Os loops and -O3 Linux copy links, COFF with --drivers")
     cli.add_argument("--native", action="store_true", help="build and link on Linux x86-64")
     cli.add_argument("--wine", action="store_true", help="run the checked COFF files under Wine (implies --drivers --objects)")
@@ -1652,6 +1668,8 @@ def main():
             compare_imports(tmp, opt)
         memory_controls(tmp)
         controls(tmp, opt.cerberus)
+        if opt.cerberus:
+            owners_in_cerberus()
         if opt.cerberus and opt.zlib:
             offsets_in_cerberus(tmp, opt.zlib)
         claims = tmp / "claims.hthr"

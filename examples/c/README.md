@@ -622,6 +622,46 @@ in `uv_loop_init` changes how the callback pointer reaches RDX. To
 compare both instruction forms, repeat the Linux link with `--no-relax`
 and give `relax_link.py` both images and maps.
 
+### Replace the enclosing-loop calculation in a callback
+
+In [libuv](#repeat-the-libuv-experiment), `uv_loop_init` passes
+`&loop->wq_async` to `uv_async_init`. On notification, `uv__work_done`
+subtracts the field offset to recover the loop. Would reading
+`handle->loop` instead reach the same mutex?
+
+```sh
+python3 examples/c/owner_clients.py "$LIBUV" --linux target/uv-linux \
+  --windows target/uv-win --sysroot /usr/x86_64-w64-mingw32 \
+  --out target/uv-owner
+```
+
+Omit `--windows` and `--sysroot` for Linux alone. This runs trusted
+build commands and executables. [The input reader](owner_inputs.py)
+checks three expansions against each build, compiles layout probes,
+rebuilds all three units and compares `.text` with the audited objects.
+It changes just the expanded assignment in `threadpool.c`. The original
+links use the audited object itself. The driver keeps the link maps,
+instructions, relocations, expanded C and both sets of executables.
+
+Look in `receipt.json` for two observations per link.
+
+- [The ordinary client](owner/client.c) queues 256 requests on each
+  of two live loops and checks all 512 completions. It checks the
+  installed callback and back pointer before and after the run and
+  on every completion. Concurrent notifications can coalesce.
+- A separate executable intercepts `uv_mutex_lock` and calls the
+  real lock. It starts no workers. With empty queues it directly
+  invokes the installed callback for the four combinations of
+  enclosing loop and stored pointer, `00 01 10 11`, restoring the
+  pointer after each call. The two off-diagonal inputs deliberately
+  violate libuv's invariant. The original chooses `0011` and the
+  replacement `0101`. No wrapped code enters the ordinary link.
+
+`check.py --cerberus` interprets [a smaller control](owner/subobject.c)
+at both placements, including uninitialized, detached and expired
+cases. These inputs belong in the interpreter. The client tests and
+layout probes alone establish no source or instruction theorem.
+
 ### Check an object you already have
 
 Use the output of `--load` with an existing x86-64 ELF or COFF object.
