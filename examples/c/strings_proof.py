@@ -1,0 +1,131 @@
+"""Check source bytes, all build pairs and the archive member for each build."""
+
+from itertools import combinations
+from pathlib import Path
+
+from field_checks import refuses
+from flag_clients import digest
+from k1 import HERE, check, heather, require
+import lift_code
+from read import sha256
+from strings_input import ranges, revise, source
+
+
+BASE = """import examples::c::strings::agreement;
+import std::core::option;
+import std::core::result;
+"""
+
+
+def fragments(row):
+    texts = {}
+    for name, v in row["versions"].items():
+        data = Path(v["expansion"]).read_bytes()
+        require(sha256(data) == v["input_sha256"] and ranges(data) == v["ranges"], "different expansion")
+        require(digest(Path(v["object"])) == v["object_sha256"], "changed object file")
+        texts[name] = data
+    spans = row["versions"]["forward"]["ranges"]
+    require(revise(texts["forward"], spans) == texts["scan"], "changed scan and move edit")
+    return texts["forward"], spans, row["profile"] == "mingw"
+
+
+def object_data(row):
+    p = Path(row["versions"]["forward"]["object"])
+    data = p.read_bytes()
+    require(sha256(data) == row["function"]["object_sha256"], "different original object")
+    return data
+
+
+def confirm(report):
+    rows = []
+    for platform, run in report["runs"].items():
+        providers = {r["driver"]: r for r in run["providers"]}
+        require(set(providers) == {"gcc", "clang"} and len(run["providers"]) == 2, "missing or extra provider")
+        needed = {(a, b, v) for a in providers for b in providers for v in ("forward", "scan")}
+        for item in run["clients"]:
+            k = (item["caller"], item["provider"], item["version"])
+            require(k in needed, "duplicate or unexpected client")
+            needed.remove(k)
+            row = providers[k[1]]
+            observed = item["observed"]
+            require(digest(HERE / "strings/client.c") == item["source_sha256"] and
+                    digest(Path(observed["image"])) == observed["sha256"], "changed client")
+            require(item["result_sha256"] == run["expected"][k[2]] and item["calls"] == run["summary"]["calls"],
+                    "client results changed")
+            if k[2] == "forward":
+                info = observed["loaded"]
+                require(info["address"] == observed["address"] and info["sha256"] == observed["sha256"]
+                        and sha256(bytes.fromhex(info["bytes"])) == row["function"]["bytes_sha256"],
+                        "image and member disagree")
+        require(not needed, "missing links")
+        for row in providers.values():
+            require(row["function"]["target"] == platform, "unexpected target")
+            for key in ("source", "inventory", "archive"):
+                require(digest(Path(row[key])) == row[key + "_sha256"], "changed " + key)
+            rows.append(row)
+    require(len({r["source_sha256"] for r in rows}) == 1, "builds used different source files")
+    require(len({r["inputs_sha256"] for r in report["runs"].values()}) == 1, "different test cases")
+    return rows
+
+
+def proposal(rows):
+    functions = [row["function"] for row in rows]
+    text = [BASE.rstrip().replace("import std::core::option;\n", "") + "\n" + lift_code.imports(functions)]
+    for i, row in enumerate(rows):
+        text.append(f"namespace C::Source::Strings::Build{i} {{")
+        text.append(source(*fragments(row)))
+        text.append(f"""    theorem returns(c: Store::StringCopy::Call, word: u64, mem: Store::Cells):
+        c.From(input, Ok((word, mem))) ↔ c.Outcome(err, Ok((word, mem)))
+    {{
+        c.returns(input, err, parsed, word, mem)
+    }}
+}}""")
+        text.append(lift_code.unit(f"Strings{i}", object_data(row), [row["function"]]))
+    text.append("namespace C::Source::Strings {")
+    for a, b in combinations(range(len(rows)), 2):
+        args = f"Build{a}::input, Build{b}::input, Build{a}::err, Build{b}::err"
+        text.append(f"""    theorem pair_{a}_{b}(c: Store::StringCopy::Call):
+        c.Together({args})
+    {{
+        c.together({args}, Build{a}::parsed, Build{b}::parsed)
+    }}""")
+    text.append("}\n")
+    return "\n\n".join(text)
+
+
+def prove(out, rows):
+    proposed = proposal(rows)
+    path = out / "strings.hthr"
+    wire = path.with_suffix(".k1")
+    path.write_text(proposed)
+    heather("fmt", "--write", "--quiet", path, seconds=300)
+    checked = check(path, wire=wire, seconds=1200, arena_fuel=3_000_000_000)
+    for i, row in enumerate(rows):
+        row["returns"] = f"C::Source::Strings::Build{i}::returns"
+        row["program"] = f"C::Object::Lift::Strings{i}::{lift_code.symbol(row['function'])}::program"
+    pairs = [f"C::Source::Strings::pair_{a}_{b}" for a, b in combinations(range(len(rows)), 2)]
+    return {**checked, "pairs": pairs, "proposal_sha256": sha256(proposed.encode()), "sha256": digest(path),
+            "wire_sha256": digest(wire)}
+
+
+def controls(out, row):
+    out.mkdir()
+    args = fragments(row)
+    changes = {
+        "size": ("sizes0", b"unsigned", b"signed"),
+        "result": ("results0", b"long", b"unsigned long"),
+        "error": ("error", b"-", b"+"),
+        "condition": ("body", b"i < n", b"i > n"),
+        "store": ("body", b"d[i] = s[i]", b"d[0] = s[i]"),
+        "read": ("body", b"d[i] = s[i]", b"d[i] = s[0]"),
+        "stop": ("body", b"i > ", b"i < "),
+        "capacity": ("body", b"i == 0", b"i != 0"),
+        "terminator": ("body", b"d[--i]", b"d[i]"),
+        "enum": ("body", b"return UV_E2BIG;", b"return 0;"),
+    }
+    for name, change in changes.items():
+        candidate = source(*args, change=change)
+        text = BASE + "namespace C::Source::Strings::Control {\n" + candidate + "\n}\n"
+        refuses(out / (name + ".hthr"), text, "parsed")
+    print("Rejected", len(changes), "changes to the source proof", flush=True)
+    return list(changes)

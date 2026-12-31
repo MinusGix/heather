@@ -18,17 +18,37 @@ def ranges(data):
     sizes = [list(m.span()) for m in re.finditer(alias + rb"size_t;", data, re.M)]
     results = [list(m.span()) for m in re.finditer(alias + rb"(?:__)?ssize_t;", data, re.M)]
     error = one(rb"^typedef enum \{\s+UV_E2BIG\s*=[^,;{}]*,")
-    body = one(rb"^ssize_t uv__strscpy\([^;{]*\) \{[^{}]*\}")
+    body = one(rb"^ssize_t uv__strscpy\([^;{]*\) \{(?:[^{}]|\{[^{}]*\})*\}")
     require(sizes and results and all(hi <= body[0] for lo, hi in [*sizes, *results, error]),
             "missing declarations before uv__strscpy")
     return dict(sizes=sizes, results=results, error=error, body=body)
 
 
-def source(data, spans, windows):
+def revise(data, spans):
+    """Scan to the first null before moving the prefix. Keep the original conditional return."""
+    start, end = spans["body"]
+    body = data[start:end]
+    require(body.count(b"if ('\\0' == (d[i] = s[i]))") == body.count(b"d[--i]")
+            == body.count(b"(ssize_t) i;") == 1, "unexpected copy loop")
+    declaration = b""
+    if not re.search(rb"\bmemmove\s*\(", data[:start]):
+        declaration = b"extern void *memmove(void *, const void *, size_t);\n"
+    edited = body.replace(b"if ('\\0' == (d[i] = s[i]))", b"if ('\\0' == s[i]) {\n      memmove(d, s, i + 1);")
+    edited = edited.replace(b"(ssize_t) i;", b"(ssize_t) i;\n    }")
+    edited = edited.replace(b"d[--i]", b"memmove(d, s, i);\n  d[--i]")
+    return data[:start] + declaration + edited + data[end:]
+
+
+def source(data, spans, windows, *, change=None):
     parts = []
 
     def add(key, span):
-        parts.append(source_text(key, data[slice(*span)]))
+        text = data[slice(*span)]
+        if change and change[0] == key:
+            _, old, new = change
+            require(old in text, f"missing {old!r} in {key}")
+            text = text.replace(old, new, 1)
+        parts.append(source_text(key, text))
         return "Expanded::" + key
 
     def group(key):
