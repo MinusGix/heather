@@ -416,7 +416,9 @@ impl Module {
                     all.extend(std::mem::take(self.warnings.get_mut()));
                     *self.warnings.get_mut() = all;
                 }
-                if !prev_remarks.is_empty() {
+                if result.is_err() || self.lacks_import() {
+                    *self.remarks.get_mut() = prev_remarks;
+                } else if !prev_remarks.is_empty() {
                     let mut all = prev_remarks;
                     all.extend(std::mem::take(self.remarks.get_mut()));
                     *self.remarks.get_mut() = all;
@@ -428,12 +430,15 @@ impl Module {
                 return result.map_err(|e| *e);
             }
             if staged.is_empty() {
+                let lacks = candidate.lacks_import();
                 self.told_less.set(self.told_less.get() || candidate.told_less.get());
                 self.asked.set(self.asked.get() || candidate.asked.get());
                 if let (Some(dst), Some(src)) = (&mut self.holes, candidate.holes) { dst.get_mut().extend(src.into_inner()); }
                 self.info.get_mut().extend(candidate.info.into_inner());
                 self.warnings.get_mut().extend(candidate.warnings.into_inner());
-                self.remarks.get_mut().extend(candidate.remarks.into_inner());
+                if result.is_ok() && !lacks {
+                    self.remarks.get_mut().extend(candidate.remarks.into_inner());
+                }
                 let reads = candidate.reads.into_inner();
                 self.reads.get_mut().classes.extend(reads.classes);
                 self.reads.get_mut().tables.extend(reads.tables);
@@ -593,13 +598,37 @@ impl Module {
     pub(crate) fn elaborated(&mut self, ast: &s::Ast<'_>, root: s::DeclId, accept: &mut impl FnMut(Checked), scratch: &mut Scratch) -> Result<()> {
         let started = if let Err(e) = self.fresh_parts(ast, root) { Err(e) } else if self.begins_with_tactics(ast, root) { Err(hooks::SYNC.into()) } else { self.item(ast, root, accept, scratch) };
         let result = started
-            .or_else(|e| self.retry_tactics(ast, root, accept, scratch, e))
-            .or_else(|e| if self.cant_read(&e) { Err(e) } else { self.retry_forward(ast, root, accept, scratch, e) })
-            .or_else(|e| if self.cant_read(&e) { Err(e) } else { self.retry_certain(ast, root, accept, scratch, e) })
-            .or_else(|e| if self.cant_read(&e) { Err(e) } else { self.retry_kept(ast, root, accept, scratch, e) })
-            .or_else(|e| self.explain(ast, root, accept, scratch, e));
+            .or_else(|e| if self.lacks_import() { Err(e) } else { self.retry_tactics(ast, root, accept, scratch, e) })
+            .or_else(|e| {
+                if self.cant_read(&e) || self.lacks_import() { return Err(e) }
+                let hit_fuel = e.message == "fuel";
+                let res = self.retry_forward(ast, root, accept, scratch, e);
+                if hit_fuel && res.is_ok() { self.note_fuel_retry(ast, root, "forward"); }
+                res
+            })
+            .or_else(|e| {
+                if self.cant_read(&e) || self.lacks_import() { return Err(e) }
+                let hit_fuel = e.message == "fuel";
+                let res = self.retry_certain(ast, root, accept, scratch, e);
+                if hit_fuel && res.is_ok() { self.note_fuel_retry(ast, root, "certain"); }
+                res
+            })
+            .or_else(|e| if self.cant_read(&e) || self.lacks_import() { Err(e) } else { self.retry_kept(ast, root, accept, scratch, e) })
+            .or_else(|e| if self.lacks_import() { Err(e) } else { self.explain(ast, root, accept, scratch, e) });
         self.forget_kept();
         result
+    }
+
+    #[cold]
+    fn note_fuel_retry(&self, ast: &s::Ast<'_>, root: s::DeclId, via: &str) {
+        static WARN_BURN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let title = self.title(ast, root);
+        let _phase = trace::phase_of("elab fuel retry", &title);
+        if *WARN_BURN.get_or_init(|| {
+            std::env::var("HEATHER_WARN_BURN").ok().is_some_and(|s| matches!(s.as_str(), "1" | "true" | "yes"))
+        }) {
+            eprintln!("warning: silent elaborator fuel burn in `{title}` (first pass hit `fuel`, succeeded via retry_{via})");
+        }
     }
 
     /// What `read` says about the loops that it could have made better code for, and why it didn't.

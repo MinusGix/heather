@@ -64,14 +64,18 @@ pub(super) struct Questions {
     answers: HashMap<Question, Answer>,
     /// Declaration-local cache for closed/ground operator and literal resolution.
     pub(super) operators: declared::OpCache,
+    /// Declaration-local cache for closed, local-independent instance search results
+    /// (`Some((term, used_ids))` on hit, `None` on cycle-free failure).
+    pub(super) instances: HashMap<k::Expr, Option<(k::Expr, Vec<u32>)>>,
 }
 impl Questions {
     pub(super) fn clear(&mut self) {
         self.answers.clear();
         self.terms.clear();
         self.operators.clear();
+        self.instances.clear();
     }
-    fn only(&mut self, t: k::Expr) -> k::Expr {
+    pub(crate) fn only(&mut self, t: k::Expr) -> k::Expr {
         if let Some(t) = self.terms.get(&t) { return t.clone() }
         self.terms.insert(t.clone());
         t

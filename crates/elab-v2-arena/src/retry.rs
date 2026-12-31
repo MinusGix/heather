@@ -46,7 +46,24 @@ impl<'a> Elab<'a, '_> {
             ensure(el.instances_of_sides(u, t)?, "nothing new")?;
             el.equate(u, t)
         })?.is_ok();
-        let mut comparison = if told { Ok(()) } else { self.equate(u, t) };
+        const FIT_TRIAL: usize = 500_000;
+        let capped_fit = !told && self.cap_fit == Some(i) && self.led != Some(i)
+            && !self.module.forward.get() && !self.waiting
+            && self.a.levels.fuel > FIT_TRIAL * 2;
+        let mut comparison = if told {
+            Ok(())
+        } else if capped_fit {
+            let kept = self.a.allot(FIT_TRIAL);
+            let res = self.equate(u, t);
+            self.a.give_back(kept);
+            if res.as_ref().is_err_and(|e| e.message == "fuel" && !self.a.levels.stop.as_ref().is_some_and(Stop::asked)) {
+                self.fit_starved = true;
+                return Err(res.unwrap_err());
+            }
+            res
+        } else {
+            self.equate(u, t)
+        };
         if comparison.as_ref().is_err_and(|e| e.message == "type mismatch") && self.resolve_known()? {
             comparison = self.equate(u, t);
         }

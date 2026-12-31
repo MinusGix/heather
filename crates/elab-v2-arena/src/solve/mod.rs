@@ -105,24 +105,16 @@ macro_rules! nodes {
                 Ok(x)
             }
             pub fn is_ground(&self, root: ExprId) -> bool {
-                if self.about[root.index()].holes { return false; }
-                let mut todo = vec![root];
-                let mut seen = HashSet::default();
-                while let Some(x) = todo.pop() {
-                    if !seen.insert(x) { continue; }
-                    if seen.len() > 4096 { return false; }
-                    match self.get(x) {
-                        Meta(_) => return false,
-                        Var(_) | Lit(_) | Big(_) | Global(..) | Rec(..) $(| $atom)* $(| $level(_))* => {}
-                        $($tag($($x),+) => { $(todo.push($x);)+ })*
-                    }
-                }
-                true
+                !self.about[root.index()].holes
             }
             /// How many unsolved variables a term has left.
-            pub fn unsolved(&mut self, root: ExprId) -> Result<usize> { Ok(self.open_holes(root)?.len()) }
+            pub fn unsolved(&mut self, root: ExprId) -> Result<usize> {
+                if !self.about[root.index()].holes { return Ok(0); }
+                Ok(self.open_holes(root)?.len())
+            }
             /// The holes that nothing filled.
             pub fn open_holes(&mut self, root: ExprId) -> Result<Vec<MetaId>> {
+                if !self.about[root.index()].holes { return Ok(vec![]); }
                 // A solution can mention more than the term it stands for.
                 let mut todo = vec![self.zonk(root)?];
                 let mut seen = std::mem::take(&mut self.seen);
@@ -138,6 +130,52 @@ macro_rules! nodes {
                 }
                 self.seen = seen;
                 Ok(found)
+            }
+            /// Export a closed, hole-free, level-resolved small term as a kernel `Expr` cache key/value.
+            pub(super) fn closed_kernel_expr(&mut self, x: ExprId) -> Result<Option<heather_k1::Expr>> {
+                let x = if self.stands_alone(x) {
+                    if let Some(t) = self.sent.get(x) { return Ok(Some(t)); }
+                    x
+                } else {
+                    let z = self.zonk(x)?;
+                    if !self.is_closed(z) || !self.is_ground(z) { return Ok(None); }
+                    if let Some(t) = self.sent.get(z) { return Ok(Some(t)); }
+                    z
+                };
+                if let Global(id, 0) = self.get(x) {
+                    let t = self.questions.only(heather_k1::Node::Const(id, vec![]).expr());
+                    self.sent.insert(x, t.clone());
+                    return Ok(Some(t));
+                }
+                let mut sent: HashMap<ExprId, heather_k1::Expr> = HashMap::default();
+                let mut todo = vec![(x, false)];
+                let mut visited = 0usize;
+                while let Some((cur, ready)) = todo.pop() {
+                    if sent.contains_key(&cur) { continue; }
+                    let alone = self.stands_alone(cur);
+                    if alone && let Some(t) = self.sent.get(cur) {
+                        sent.insert(cur, t);
+                        continue;
+                    }
+                    let node = self.get(cur);
+                    if ready {
+                        let t = match self.kernel_node(node, |y, _| sent[&y].clone()) {
+                            Ok(t) => t,
+                            Err(e) if e.is_resource_error() => return Err(e),
+                            Err(_) => return Ok(None),
+                        };
+                        let t = self.questions.only(t);
+                        if alone { self.sent.insert(cur, t.clone()); }
+                        sent.insert(cur, t);
+                    } else {
+                        visited += 1;
+                        if visited > 256 { return Ok(None); }
+                        self.tick(0)?;
+                        todo.push((cur, true));
+                        node.map(|y, _| { todo.push((y, false)); Ok(y) })?;
+                    }
+                }
+                Ok(Some(sent[&x].clone()))
             }
             /// A key for a zonked term, with every child node and the resolved
             /// universe levels. Unsolved metas and levels are numbered in order, so
@@ -479,6 +517,16 @@ impl Arena {
             [self.moved.order.len(), self.imported.order.len(), self.heads.order.len(), self.sent.order.len()],
         )
     }
+    /// Snapshot of arena growth/trail counters for pruning rollback-safe declaration-local caches.
+    pub(crate) fn arena_stamp(&self) -> (usize, usize, usize, usize, usize, usize) {
+        let (le, ls, lt, _, ll) = self.levels.mark();
+        (self.nodes.len(), self.trail.len(), le, ls, lt, ll)
+    }
+    /// Whether any meta or level slot created before `(meta_slots, level_slots)` was assigned.
+    pub(crate) fn touched_before(&self, meta_slots: usize, meta_trail: usize, level_slots: usize, level_trail: usize) -> bool {
+        self.trail[meta_trail..].iter().any(|m| (m.0 as usize) < meta_slots)
+            || self.levels.touched_before(level_slots, level_trail)
+    }
     /// Whether the term is still there, after a [Self::rollback].
     pub(crate) fn holds(&self, x: ExprId) -> bool { x.index() < self.nodes.len() }
     pub fn rollback(&mut self, Mark(n, s, t, levels, waiting, (renamed, links), found): Mark) {
@@ -504,6 +552,7 @@ impl Arena {
         self.parts.clear();
         self.normal.undone();
         self.forget(found);
+        self.questions.operators.prune(n, t, levels.0, levels.1, levels.2, levels.4);
         // These name nodes and depend on solutions.
         self.decided.clear();
         self.abandoned.clear();

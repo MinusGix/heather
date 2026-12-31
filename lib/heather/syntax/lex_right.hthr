@@ -232,17 +232,19 @@ namespace Automaton {
     }
 
     theorem lex::loop_is(
-        text: List<u8>, n: u64, old: Buffer(u64, n.to_nat() + 1), fits: n.to_nat() <= text.len(),
+        text: List<u8>, n: u64,
+        old: Buffer(u64, n.to_nat() + 1),
+        fits: n.to_nat() <= text.len(),
         small: n.to_nat() < 2 ^ 56,
         chars: List<Char>, values: Values(), out: Buffer(u64, n.to_nat() + 1), now: Now,
         left: Rest(text, n, now.from, chars),
         is: now.nest.Is(values),
         room: now.nest.depth <= 64, few: now.count <= now.from,
     ):
-        Writes(lex::loop(text, n, old, fits).run((out, now)), out.items.take(now.count.to_nat()).map(entry) ++ starts(now.from.to_nat(), pieces(chars, values)), values, pieces(chars, values))
+        Writes(lex::loop(text, n, fits).run((out, now)), out.items.take(now.count.to_nat()).map(entry) ++ starts(now.from.to_nat(), pieces(chars, values)), values, pieces(chars, values))
         decreases n.to_nat() - now.from.to_nat()
     {
-        rw(lex::loop_eq(text, n, old, fits, out, now));
+        rw(lex::loop_eq(text, n, fits, out, now));
         if more: _ {
             have here: now.from < n := by omega;
             have made :=
@@ -313,7 +315,7 @@ namespace Automaton {
             cong_fn(λ xs => xs.map(entry), take_zero(out.items));
         rw(nothing) in found;
         rw(lex);
-        match lex::loop(Utf8::encode(text), n, out, fits).run((out, Now { from: 0, nest: Nest { bits: 0, depth: 0 }, count: 0 })) {
+        match lex::loop(Utf8::encode(text), n, fits).run((out, Now { from: 0, nest: Nest { bits: 0, depth: 0 }, count: 0 })) {
             Leave(answer) => match answer {
                 (None, _) => found.right,
                 (Some(_), _) => by ground(found.left),

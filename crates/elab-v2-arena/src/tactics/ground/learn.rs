@@ -595,7 +595,7 @@ impl Ground<'_, '_, '_> {
 
     /// `whole` after a step of a call in it that no rule fits, though one looks for its function.
     pub(super) fn computing(&mut self, whole: Local) -> Result<Option<Local>> {
-        if self.kept.is_empty() { return Ok(None) }
+        if self.shallow || self.kept.is_empty() { return Ok(None) }
         let mut todo = vec![whole];
         let mut seen = self.walks.start();
         while let Some(x) = todo.pop() {
@@ -617,7 +617,7 @@ impl Ground<'_, '_, '_> {
     /// where the call itself doesn't show it. The second term is its body.
     /// Rewriting can put the call back, so the `done` ones don't count.
     pub(super) fn unlocked(&mut self, s: &State, x: Local, done: &HashSet<Local>) -> Result<Option<(Local, Local)>> {
-        if s.equations.is_empty() { return Ok(None) }
+        if self.shallow || s.equations.is_empty() { return Ok(None) }
         self.unlocked_in(s, x, done, &mut HashMap::default(), &mut HashSet::default())
     }
 

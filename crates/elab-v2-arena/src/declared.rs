@@ -62,11 +62,19 @@ pub(super) enum LiteralLimit {
     Bound(Vec<u64>),
 }
 
+type ArenaStamp = (usize, usize, usize, usize, usize, usize);
+type LocalDeclaredKey = (String, usize, Vec<(usize, E)>);
+type LocalDeclaredEntry = (ArenaStamp, Option<(usize, E, E, Option<(u32, usize)>, Vec<u32>)>);
+type InverseProofKey = (String, [u64; 2], Vec<E>);
+type InverseProofEntry = (ArenaStamp, E, E);
+
 /// Declaration-local cache for closed/ground operator and literal lookups when
 /// no local instances or operator shadows are in scope.
 #[derive(Default)]
 pub(super) struct OpCache {
     pub declared: HashMap<(String, Option<String>, k::Expr), Option<CachedMeaning>>,
+    pub local_declared: HashMap<LocalDeclaredKey, LocalDeclaredEntry>,
+    pub inverse_proofs: HashMap<InverseProofKey, InverseProofEntry>,
     pub meanings: HashMap<(String, k::Expr), Option<CachedMeaning>>,
     pub limits: HashMap<k::Expr, LiteralLimit>,
     pub operator_methods: HashMap<(String, String, k::Expr), Option<k::Expr>>,
@@ -75,9 +83,21 @@ pub(super) struct OpCache {
 impl OpCache {
     pub(super) fn clear(&mut self) {
         self.declared.clear();
+        self.local_declared.clear();
+        self.inverse_proofs.clear();
         self.meanings.clear();
         self.limits.clear();
         self.operator_methods.clear();
+    }
+
+    pub(super) fn prune(&mut self, n: usize, t: usize, le: usize, ls: usize, lt: usize, ll: usize) {
+        let valid = |s: &ArenaStamp| s.0 <= n && s.1 <= t && s.2 <= le && s.3 <= ls && s.4 <= lt && s.5 <= ll;
+        if !self.local_declared.is_empty() {
+            self.local_declared.retain(|_, v| valid(&v.0));
+        }
+        if !self.inverse_proofs.is_empty() {
+            self.inverse_proofs.retain(|_, v| valid(&v.0));
+        }
     }
 }
 
@@ -243,8 +263,71 @@ impl Elab<'_, '_> {
             let i = (self.ctx.len() - 1 - at) as u32;
             return Ok(Some(Meaning { f: self.a.put(Var(i))?, ty: self.a.shift(self.ctx[at].1, i + 1)?, field: None, by: vec![] }))
         }
-        if let Some(found) = self.declared_here(op, carrier)? { return Ok(Some(found)) }
-        self.declared_instance(op, carrier, None)
+        let local_key = if self.signs.is_empty() && self.symbols.is_empty() && !self.module.lacks_import()
+            && let Var(v) = self.a.get(carrier)
+            && let Some(var_level) = self.ctx.len().checked_sub(1 + v as usize)
+        {
+            self.local_declared_key(op, var_level)
+        } else { None };
+        if let Some(ref key) = local_key
+            && let Some((_, cached)) = self.a.questions.operators.local_declared.get(key).cloned()
+        {
+            return cached.map(|(base_len, f, ty, field, by)| {
+                let shift = (self.ctx.len() - base_len) as u32;
+                let (f, ty) = if shift > 0 {
+                    (self.a.shift(f, shift)?, self.a.shift(ty, shift)?)
+                } else { (f, ty) };
+                Ok(Meaning { f, ty, field, by })
+            }).transpose()
+        }
+        let meta_slots_before = self.a.slots.len();
+        let stamp_before = self.a.arena_stamp();
+        let found = match self.declared_here(op, carrier)? {
+            Some(found) => Some(found),
+            None => self.declared_instance(op, carrier, None)?,
+        };
+        if let Some(key) = local_key && !self.module.lacks_import()
+            && !self.a.touched_before(meta_slots_before, stamp_before.1, stamp_before.3, stamp_before.4)
+        {
+            let base_len = key.2.last().map_or(key.1 + 1, |&(lvl, _)| (lvl + 1).max(key.1 + 1));
+            match &found {
+                None => {
+                    let stamp = self.a.arena_stamp();
+                    self.a.questions.operators.local_declared.insert(key, (stamp, None));
+                }
+                Some(m) if self.a.is_ground(m.f) && self.a.is_ground(m.ty) => {
+                    let shift = (self.ctx.len() - base_len) as u32;
+                    if !self.a.has_free_below(m.f, shift)? && !self.a.has_free_below(m.ty, shift)? {
+                        let (mut f, mut ty) = (m.f, m.ty);
+                        if shift > 0 {
+                            let zero = self.a.put(Zero)?;
+                            for _ in 0..shift {
+                                f = self.a.sub(f, zero)?;
+                                ty = self.a.sub(ty, zero)?;
+                            }
+                        }
+                        let stamp = self.a.arena_stamp();
+                        self.a.questions.operators.local_declared.insert(key, (stamp, Some((base_len, f, ty, m.field, m.by.clone()))));
+                    }
+                }
+                Some(_) => {}
+            }
+        }
+        Ok(found)
+    }
+
+    fn local_declared_key(&self, op: &str, var_level: usize) -> Option<LocalDeclaredKey> {
+        let mut entries = Vec::new();
+        for lvl in 0..self.ctx.len() {
+            let ty = self.ctx[lvl].1;
+            let keep = lvl == var_level
+                || self.locals.contains(&lvl)
+                || matches!(self.a.head_of(ty), Global(id, _) if self.module.families.get(&id).is_some_and(|f| f.class));
+            if !keep { continue }
+            if !self.a.is_ground(ty) { return None }
+            entries.push((lvl, ty));
+        }
+        Some((op.to_owned(), var_level, entries))
     }
 
     /// The function from `Nat` that gives this numeral. One of a class that also
@@ -297,16 +380,7 @@ impl Elab<'_, '_> {
 
     /// Export a closed, ground, level-closed term for declaration-local operator caching.
     pub(super) fn closed_term(&mut self, x: E) -> Result<Option<k::Expr>> {
-        let x = self.a.zonk(x)?;
-        if let Global(id, 0) = self.a.get(x) { return Ok(Some(k::Node::Const(id, vec![]).expr())) }
-        if !self.a.is_closed(x) || !self.a.is_ground(x) { return Ok(None) }
-        if !self.a.knows_levels(x)? { return Ok(None) }
-        if self.a.parts(x, 256)?.is_none() { return Ok(None) }
-        match self.a.kernel_expr(x, &mut HashMap::default(), 0) {
-            Ok(expr) => Ok(Some(expr)),
-            Err(e) if e.is_resource_error() => Err(e),
-            Err(_) => Ok(None),
-        }
+        self.a.closed_kernel_expr(x)
     }
 
     fn cache_meaning(&mut self, m: &Meaning) -> Result<Option<CachedMeaning>> {
@@ -543,7 +617,33 @@ impl Elab<'_, '_> {
                 Some(tactic) if self.a.unsolved(claim)? > 0 => self.proved_later(at, (claim, rest.into()), tactic.into())?,
                 Some(tactic) => {
                     self.module.asked.set(true);
-                    self.by_call(tactic, &[], claim, d).map_err(|e| if e.is_resource_error() { e } else { e.at(self.ast[at].span) })?
+                    let proof_key = if self.lets.is_empty() && self.signs.is_empty() && self.symbols.is_empty()
+                        && !self.module.lacks_import() && self.ctx.len() <= 32
+                        && self.a.is_ground(claim)
+                        && self.ctx.iter().all(|&(_, cty)| self.a.is_ground(cty))
+                    {
+                        let fp = self.a.fingerprint(claim, &mut HashMap::default(), 0)?;
+                        let ctx_tys: Vec<E> = self.ctx.iter().map(|&(_, cty)| cty).collect();
+                        Some((tactic.to_owned(), fp, ctx_tys))
+                    } else { None };
+                    if let Some(ref key) = proof_key
+                        && let Some((_, cached_claim, cached_proof)) = self.a.questions.operators.inverse_proofs.get(key).copied()
+                        && self.a.alike(claim, cached_claim)?
+                    {
+                        cached_proof
+                    } else {
+                        let meta_slots_before = self.a.slots.len();
+                        let stamp_before = self.a.arena_stamp();
+                        let p = self.by_call(tactic, &[], claim, d).map_err(|e| if e.is_resource_error() { e } else { e.at(self.ast[at].span) })?;
+                        if let Some(key) = proof_key && !self.module.lacks_import()
+                            && self.a.is_ground(p)
+                            && !self.a.touched_before(meta_slots_before, stamp_before.1, stamp_before.3, stamp_before.4)
+                        {
+                            let stamp_after = self.a.arena_stamp();
+                            self.a.questions.operators.inverse_proofs.insert(key, (stamp_after, claim, p));
+                        }
+                        p
+                    }
                 }
             };
             (f, t) = self.apply_declared(f, t, &[proof])?;

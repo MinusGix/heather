@@ -108,7 +108,7 @@ fn copied(m: Nat, xs: List<u8>, out: Buffer(u8, m), p: m <= xs.len()) → Pair<B
 }
 
 theorem copied_found(m: Nat, xs: List<u8>, out: Buffer(u8, m), p: m <= xs.len(), fits: m < pow(2, 64)):
-    ∃ fast: Buffer(u8, m) × u8, Loop::run(copied::loop(m, xs, out, p), (0, (out, 0))) = fast
+    ∃ fast: Buffer(u8, m) × u8, Loop::run(copied::loop(m, xs, p), (0, (out, 0))) = fast
 {
     ⟨_, count_rounds(16, m, by omega, fits)⟩
 }
@@ -184,7 +184,7 @@ fn masked_sum(m: Nat, key: u32, out: Buffer(u32, m), xs: List<u32>, p: m <= xs.l
 }
 
 theorem masked_sum_found(m: Nat, key: u32, out: Buffer(u32, m), xs: List<u32>, p: m <= xs.len(), fits: m < pow(2, 64)):
-    ∃ fast: Buffer(u32, m) × u32, Loop::run(masked_sum::loop(m, key, out, xs, p), (0, (out, 0))) = fast
+    ∃ fast: Buffer(u32, m) × u32, Loop::run(masked_sum::loop(m, key, xs, p), (0, (out, 0))) = fast
 {
     ⟨_, count_rounds(4, m, by omega, fits)⟩
 }
