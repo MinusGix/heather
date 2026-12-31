@@ -1216,6 +1216,7 @@ impl Elaborated<'_> {
     /// How many declarations the source has.
     #[allow(clippy::len_without_is_empty)]
     pub fn len(&self) -> usize { self.output.len() }
+    pub fn module(&self) -> &Module { &self.module }
 
     /// The declaration with this name, if any.
     pub fn find(&self, name: &str) -> Option<usize> {

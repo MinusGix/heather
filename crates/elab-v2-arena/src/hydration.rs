@@ -100,6 +100,7 @@ pub struct Form {
     /// How many of them are generic. Dictionaries for bounds follow those.
     pub generic: usize,
     pub lends: Option<Lends>,
+    pub resources: Option<ResourceSig>,
     pub instance: bool,
     /// Whether it is `priv`.
     pub private: bool,
@@ -145,6 +146,7 @@ struct MemberForm {
     params: Vec<(Mode, String)>,
     class: bool,
     prop: bool,
+    linear: bool,
     /// See [Module::type_sign].
     sign: Option<String>,
     parents: usize,
@@ -178,7 +180,7 @@ impl BlockForm {
                 name: format!("{scope}{own}"),
                 generic: h.params.partition_point(|p| p.kind.generic),
                 params: h.params.iter().map(|p| (p.kind.mode, ast[p.kind.name.kind].to_owned())).collect(),
-                class: nominal::is_class(ast, h), prop: nominal::is_prop(ast, h), sign: Module::notation_of(ast, h), parents: 0, ctors: vec![], projections: vec![], lends: vec![],
+                class: nominal::is_class(ast, h), prop: nominal::is_prop(ast, h), linear: nominal::is_linear(ast, h), sign: Module::notation_of(ast, h), parents: 0, ctors: vec![], projections: vec![], lends: vec![],
                 operators: vec![], hidden: vec![], called: vec![], prop_fields: vec![],
             };
             match item {
@@ -441,6 +443,7 @@ impl Module {
         if form.private { self.private.insert(id); }
         if let Some(symbol) = &form.notation { self.import_notation(symbol, id); }
         if let Some(lends) = &form.lends { self.lends.insert(id, lends.clone()); }
+        if let Some(res) = &form.resources { self.resource_sigs.insert(id, res.clone()); }
         if let Some(called) = form.called { self.called.insert(id, called); }
         if let Some(after) = form.equation { self.equations.insert(id, id + after); }
         Ok(())
@@ -479,7 +482,7 @@ impl Module {
             };
             ctor += decl.ctors.len() as u32;
             members.push(Member {
-                name: f.name.clone(), class: f.class, prop: f.prop, parents, projections: f.projections.clone(),
+                name: f.name.clone(), class: f.class, prop: f.prop, linear: f.linear, parents, projections: f.projections.clone(),
                 modes: params.iter().map(|p| if p.0 == Mode::Inst { Mode::Inst } else { Mode::Explicit }).collect(),
                 labels: params.into_iter().map(|p| p.1).collect(),
                 ctors: f.ctors.iter().zip(&decl.ctors).map(|(f, c)| (f.published.clone(), Shape {
@@ -524,7 +527,7 @@ impl Module {
         let first = range.start;
         self.import_defaults(first, params.iter().map(|p| p.1.as_str()), learned(0), global)?;
         self.register_coind(range, b, Member {
-            name: f.name.clone(), class: false, prop: false, parents: vec![], projections: f.projections.clone(),
+            name: f.name.clone(), class: false, prop: false, linear: false, parents: vec![], projections: f.projections.clone(),
             modes: params.iter().map(|p| if p.0 == Mode::Inst { Mode::Inst } else { Mode::Explicit }).collect(),
             labels: params.into_iter().map(|p| p.1).collect(),
             ctors: vec![], defaults: vec![], field_defaults: vec![], operators: vec![], hidden: vec![], called: vec![],

@@ -136,7 +136,9 @@ impl Elab<'_, '_> {
                     scopes.entry(p.kind.name.kind).or_default().push(self.ast[*body].span);
                 },
                 X::Block(stmts, _) => for &stmt in stmts {
-                    match self.ast[stmt].kind {
+                    let mut cur = stmt;
+                    while let s::Stmt::Defer(inner) = self.ast[cur].kind { cur = inner; }
+                    match self.ast[cur].kind {
                         s::Stmt::Bind { name, value, .. } => scopes.entry(name.kind).or_default()
                             .push(Span { start: self.ast[value].span.end, end: node.span.end }),
                         s::Stmt::For { capture, body, .. } => scopes.entry(capture.kind).or_default()

@@ -6,7 +6,7 @@
 //! Cache integrity assumes local writers: checksums detect damage, not forgery.
 use heather_trace as trace;
 use heather_k1::hash::{HashMap, HashSet};
-use heather_elab_v2_arena::{Called, Wrong, strict, Access, BlockForm, Form, Learned, LeftOut, Module, Lends, default_tactic, derive_wire};
+use heather_elab_v2_arena::{Called, Wrong, strict, Access, BlockForm, Form, Learned, LeftOut, Module, Lends, ResourceSig, default_tactic, derive_wire};
 use heather_k1::{self as k, Decl, Expr, Node, wire};
 use heather_syntax_v2::{self as s, Item};
 use std::{collections::{BTreeMap, BTreeSet}, fs, io::{self, Result}, path::{Path, PathBuf}, sync::{Arc, OnceLock}, time::Duration};
@@ -436,7 +436,7 @@ impl<'a> Unit<'a> {
         let defaults: HashMap<_, _> = ast.defaults.iter().copied().collect();
         // What callers see of a header besides the type, as in the name and the
         // default of a parameter.
-        let headed = |tag: u8, public: bool, instance: bool, hidden: bool, opaque: bool, h: &s::Header, lends: Option<&Lends>, extern_fn: Option<(s::Name, Option<s::Name>)>| {
+        let headed = |tag: u8, public: bool, instance: bool, hidden: bool, opaque: bool, h: &s::Header, lends: Option<&Lends>, resources: Option<&ResourceSig>, extern_fn: Option<(s::Name, Option<s::Name>)>| {
             let mut facts = vec![tag, public as u8, instance as u8, hidden as u8, opaque as u8];
             // Defaults refer to universes by name, callers supply them by position.
             facts.extend((h.universes.len() as u64).to_le_bytes());
@@ -455,6 +455,10 @@ impl<'a> Unit<'a> {
                 } else { facts.push(0); }
             }
             if let Some(lends) = lends { field(&mut facts, &lends.facts()); }
+            if let Some(res) = resources {
+                facts.push(1);
+                field(&mut facts, &res.facts());
+            } else { facts.push(0); }
             if let Some((abi, sym)) = extern_fn {
                 facts.push(1);
                 field(&mut facts, ast[abi.kind].as_bytes());
@@ -465,9 +469,9 @@ impl<'a> Unit<'a> {
             digest(&facts)
         };
         let given = |h: &s::Header| -> Vec<s::ExprId> { h.params.iter().filter_map(|p| defaults.get(&p.kind.ty).copied()).collect() };
-        let form_of = |h: &s::Header, function: bool, lends, instance, private, opaque| {
+        let form_of = |h: &s::Header, function: bool, lends, resources, instance, private, opaque| {
             let params = h.params.iter().map(|p| (p.kind.mode, ast[p.kind.name.kind].to_owned())).collect();
-            Form { params, generic: h.params.partition_point(|p| p.kind.generic), lends, instance, private, opaque, equation: None, notation: Module::notation_of(&ast, h), called: function.then(|| Called::of(&ast, h)) }
+            Form { params, generic: h.params.partition_point(|p| p.kind.generic), lends, resources, instance, private, opaque, equation: None, notation: Module::notation_of(&ast, h), called: function.then(|| Called::of(&ast, h)) }
         };
         for &id in &ast.roots {
             let (scope, id) = leaf(&ast, id);
@@ -529,16 +533,16 @@ impl<'a> Unit<'a> {
                         let (decl, modifier) = (&ast[id], Module::modifier(&ast, id));
                         if ast.is_opaque(id) { return Err(refuse(decl.span, "`opaque fn` cannot have `decreases`")) }
                         let hidden = modifier == Some("priv");
-                        let (h, tag, lends) = match &decl.kind.item {
-                            Item::Fn(h, result, _) => (h, if modifier == Some("interface") { MODULE_OPAQUE } else { 1 }, Lends::of(&ast, &h.params, *result)),
-                            Item::Theorem(h, ..) => (h, 2, None),
+                        let (h, tag, lends, resources) = match &decl.kind.item {
+                            Item::Fn(h, result, _) => (h, if modifier == Some("interface") { MODULE_OPAQUE } else { 1 }, Lends::of(&ast, &h.params, *result), ResourceSig::of(&ast, id, &h.params)),
+                            Item::Theorem(h, ..) => (h, 2, None, None),
                             _ => return Err(refuse(decl.span, "unsupported declaration")),
                         };
-                        let facts = headed(tag, decl.kind.public, false, hidden, false, h, lends.as_ref(), None);
+                        let facts = headed(tag, decl.kind.public, false, hidden, false, h, lends.as_ref(), resources.as_ref(), None);
                         let tactics: Vec<_> = given(h).into_iter().filter_map(|x| Some(default_tactic(&ast, x)?.to_owned())).collect();
                         if !tactics.is_empty() { runs.push((ast[h.name.kind], tactics)); }
                         let own: String = Module::qualifier(&ast, id).iter().map(|n| format!("{}::", ast[n.kind])).collect();
-                        members.push((format!("{scope}{own}{}", ast[h.name.kind]), tag, facts, form_of(h, matches!(decl.kind.item, Item::Fn(..)), lends, false, hidden, false)));
+                        members.push((format!("{scope}{own}{}", ast[h.name.kind]), tag, facts, form_of(h, matches!(decl.kind.item, Item::Fn(..)), lends, resources, false, hidden, false)));
                     }
                     let (theorem, count) = (members[0].1 == 2, members.len() as u32);
                     // What they share is hidden if all of them are.
@@ -622,6 +626,11 @@ impl<'a> Unit<'a> {
                 Item::Axiom(h, result) if extern_fn.is_some() => Lends::of(&ast, &h.params, *result),
                 _ => None,
             };
+            let resources = if is_fn && !decl.kind.instance {
+                ResourceSig::of(&ast, id, &h.params)
+            } else {
+                None
+            };
             let name = if decl.kind.instance && ast[h.name.kind] == "instance"
                 && ast.syntax.iter().any(|s| matches!(s, s::Surface::Instance(root) if *root == id)) {
                 // Another declaration before it is no reason for another name.
@@ -633,7 +642,7 @@ impl<'a> Unit<'a> {
                 return Err(refuse(decl.span, "`opaque fn` cannot have `decreases`"));
             }
             if hidden { private.insert(name.clone()); }
-            let facts = headed(tag, decl.kind.public, decl.kind.instance, hidden, opaque, h, lends.as_ref(), extern_fn);
+            let facts = headed(tag, decl.kind.public, decl.kind.instance, hidden, opaque, h, lends.as_ref(), resources.as_ref(), extern_fn);
             // The loops in a function are declarations of their own.
             let before = rows.len();
             if let Item::Fn(_, _, body) = &decl.kind.item && !decl.kind.instance {
@@ -651,7 +660,7 @@ impl<'a> Unit<'a> {
                 else if opaque { TermsKind::Opaque }
                 else if extern_len { TermsKind::ExternLen }
                 else { TermsKind::Plain };
-            forms.insert(widths.len(), Shape::Terms(form_of(h, is_fn, lends, decl.kind.instance, hidden, opaque || extern_len), kind));
+            forms.insert(widths.len(), Shape::Terms(form_of(h, is_fn, lends, resources, decl.kind.instance, hidden, opaque || extern_len), kind));
             if measured {
                 if hidden || tag == MODULE_OPAQUE {
                     private.insert(format!("{name}#step"));

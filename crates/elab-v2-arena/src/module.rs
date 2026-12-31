@@ -30,6 +30,8 @@ pub struct Module {
     pub(crate) defaults: HashMap<u32, Vec<defaults::DefaultArg>>,
     /// The functions and fields that take something as `&mut`.
     pub(crate) lends: HashMap<u32, Lends>,
+    /// Option B resource signature modes declared on functions and extern fns.
+    pub(crate) resource_sigs: HashMap<u32, ResourceSig>,
     /// How to call each function that has a declaration in a source.
     pub(crate) called: HashMap<u32, Called>,
     pub(crate) warnings: std::cell::RefCell<Vec<Warning>>,
@@ -154,6 +156,7 @@ impl Module {
             scope: String::new(),
             defaults: HashMap::default(),
             lends: HashMap::default(),
+            resource_sigs: HashMap::default(),
             called: HashMap::default(),
             warnings: Default::default(),
             equations: HashMap::default(),
@@ -787,6 +790,14 @@ impl Module {
             _ => return Err("unsupported declaration".into()),
         };
         let extern_fn = ast.extern_fn(root);
+        if matches!(item, Item::Fn(..)) || extern_fn.is_some() {
+            ResourceSig::validate(ast, root, h)?;
+        }
+        let resource_sig = if matches!(item, Item::Fn(..)) || extern_fn.is_some() {
+            ResourceSig::of(ast, root, &h.params)
+        } else {
+            None
+        };
         if let Some((abi, symbol)) = extern_fn {
             if ast[abi.kind] != "C" {
                 return Err(Box::new(Error {
@@ -923,8 +934,9 @@ impl Module {
         let mut body = body.map(|x| arena.zonk(x)).transpose()?;
         if !named.is_empty() {
             let same = &mut loops::Settled::default();
-            for loops::Named { found, .. } in &mut named {
+            for loops::Named { found, aliases, .. } in &mut named {
                 for x in [&mut found.term, &mut found.ty, &mut found.equation.0, &mut found.equation.1] { *x = arena.settled(*x, same, 0)? }
+                for x in aliases.iter_mut() { *x = arena.settled(*x, same, 0)?; }
             }
             body = body.map(|x| arena.settled(x, same, 0)).transpose()?;
         }
@@ -950,7 +962,7 @@ impl Module {
                     .map(|i| self.db.get_mut().intern_level(&k::LevelExpr::param(i)))
                     .collect::<k::Result<Vec<_>>>()
                     .map_err(|_| "level")?;
-                for (idx, loops::Named { name: loop_name, found, .. }) in named.iter().enumerate() {
+                for (idx, loops::Named { name: loop_name, found, aliases, .. }) in named.iter().enumerate() {
                     let (l_ty, l_term) = (arena.export(self, found.ty, memo, 0)?, arena.export(self, found.term, memo, 0)?);
                     lifter.set_next_id(first + before.len() as u32);
                     let outer_uses = found.uses.len() + found.calls.len();
@@ -963,7 +975,13 @@ impl Module {
                     let loop_id = first + before.len() as u32;
                     lifter.note_type(loop_id, l_ty);
                     loop_meta.push((loop_id, idx));
-                    memo[found.term.index()] = Some(self.db.get_mut().constant(loop_id, &levels).map_err(|_| "arena overflow")?);
+                    let constant = self.db.get_mut().constant(loop_id, &levels).map_err(|_| "arena overflow")?;
+                    memo[found.term.index()] = Some(constant);
+                    for &alias in aliases {
+                        if alias.index() < memo.len() {
+                            memo[alias.index()] = Some(constant);
+                        }
+                    }
                     let (eq_proof, eq_ty) = (arena.export(self, found.equation.0, memo, 0)?, arena.export(self, found.equation.1, memo, 0)?);
                     let (eq_ty, eq_proof) = lifter.reuse_loop_eq(self, eq_ty, eq_proof)?;
                     lifter.note_type(loop_id + 1, eq_ty);
@@ -994,6 +1012,9 @@ impl Module {
                 }
             }
             doms.reverse();
+            if resource_sig.is_some() {
+                self.validate_resource_types(ast, root, h, &doms, raw_ty, lends.as_ref())?;
+            }
             if let (Some(lifter), Some(b)) = (&mut lifter, body) {
                 lifter.set_next_id(first + before.len() as u32);
                 let (b_lifted, body_lifted) = lifter.lift_fn_body(self, &name, b, doms.len())?;
@@ -1209,6 +1230,7 @@ impl Module {
             self.declare_notation(ast, h, f_id)?;
             if !defaults.is_empty() { self.defaults.insert(f_id, defaults); }
             if let Some(lends) = lends { self.lends.insert(f_id, lends); }
+            if let Some(res) = resource_sig { self.resource_sigs.insert(f_id, res); }
             self.called.insert(f_id, Called::of(ast, h));
             self.register(&format!("{name}_len"), len_id, modes);
             accept(checked);
@@ -1253,6 +1275,7 @@ impl Module {
             self.declare_notation(ast, h, f_id)?;
             if !defaults.is_empty() { self.defaults.insert(f_id, defaults); }
             if let Some(lends) = lends { self.lends.insert(f_id, lends); }
+            if let Some(res) = resource_sig { self.resource_sigs.insert(f_id, res); }
             self.called.insert(f_id, Called::of(ast, h));
             self.register(&format!("{name}_eq"), eq_id, modes);
             self.equations.insert(f_id, eq_id);
@@ -1296,6 +1319,7 @@ impl Module {
         self.declare_notation(ast, h, id)?;
         if !defaults.is_empty() { self.defaults.insert(id, defaults); }
         if let Some(lends) = lends { self.lends.insert(id, lends); }
+        if let Some(res) = resource_sig { self.resource_sigs.insert(id, res); }
         if function { self.called.insert(id, Called::of(ast, h)); }
         accept(checked);
         Ok(())

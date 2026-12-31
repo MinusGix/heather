@@ -1138,7 +1138,11 @@ fn find_local_binder(ast: &Ast<'_>, pos: u32, target: &str) -> Option<(Span, Spa
             }
             Expr::Block(stmts, tail) => {
                 for &sid in stmts {
-                    let st = &ast[sid];
+                    let mut cur = sid;
+                    while let Stmt::Defer(inner) = ast[cur].kind {
+                        cur = inner;
+                    }
+                    let st = &ast[cur];
                     match &st.kind {
                         Stmt::Bind { name, ty, value, .. } => {
                             if let Some(t) = ty {
@@ -1171,7 +1175,7 @@ fn find_local_binder(ast: &Ast<'_>, pos: u32, target: &str) -> Option<(Span, Spa
                                 find_in_expr(ast, *body, pos, target, best, scope_span);
                             }
                         }
-                        Stmt::Return(None) => {}
+                        Stmt::Return(None) | Stmt::Defer(_) => {}
                     }
                 }
                 if let Some(t) = tail {

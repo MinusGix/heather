@@ -9,6 +9,8 @@ mod loops;
 mod kept;
 mod lend;
 pub use lend::Lends;
+mod resource;
+pub use resource::{ResourceParamMode, ResourceReturnMode, ResourceSig};
 mod bridge;
 pub mod derive_wire;
 mod derive_show;
@@ -208,6 +210,8 @@ struct Elab<'a, 'b> {
     // What this place can leave: the function, and the loops in it that can
     // end early. Nothing in a function without `return` or `?`.
     targets: Vec<leave::Target>,
+    // Deferred statements in the active blocks, innermost last.
+    defers: Vec<s::StmtId>,
     // Where a match put a variable that it generalized, by context position.
     moved: Vec<(usize, usize)>,
     // The names of the equations in `match h: x { … }` around this place.
@@ -305,6 +309,7 @@ impl<'a, 'b> Elab<'a, 'b> {
             open: vec![],
             ends: vec![],
             targets: vec![],
+            defers: vec![],
             moved: vec![],
             equations: vec![],
             arms: vec![],
@@ -752,7 +757,7 @@ impl<'a> Elab<'a, '_> {
     ) -> Result<std::result::Result<T, Box<Error>>> {
         let mark = self.a.mark();
         // `f` can take entries off these, as well as add some.
-        let kept = (self.pending.clone(), self.inferred.clone(), self.late.clone(), self.unfilled.clone(), self.guesses.clone(), self.targets.clone(), self.ordered.clone(), self.values.clone());
+        let kept = (self.pending.clone(), self.inferred.clone(), self.late.clone(), self.unfilled.clone(), self.guesses.clone(), self.targets.clone(), self.defers.clone(), self.ordered.clone(), self.values.clone());
         let sizes = [self.ctx.len(), self.lets.len(), self.locals.len(), self.children.len(), self.loops.len(), self.choices.len(),
             self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guessed.len(), self.starts.len(), self.splits.len(), self.notes.len(), self.equations.len(), self.arms.len(), self.passed.len(), self.facts.len(), self.kept_at.len(), self.after.len(),
             self.results.len(), self.points.len(), self.below.len(), self.symbols.len(), self.signs.len(), self.ctx_spans.len(), self.let_spans.len()];
@@ -773,7 +778,7 @@ impl<'a> Elab<'a, '_> {
         }
         let resource = result.as_ref().is_err_and(|e| e.is_resource_error());
         if undone || resource {
-            (self.pending, self.inferred, self.late, self.unfilled, self.guesses, self.targets, self.ordered, self.values) = kept;
+            (self.pending, self.inferred, self.late, self.unfilled, self.guesses, self.targets, self.defers, self.ordered, self.values) = kept;
             self.ctx.truncate(sizes[0]);
             self.lets.truncate(sizes[1]);
             self.locals.truncate(sizes[2]);

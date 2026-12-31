@@ -134,34 +134,45 @@ impl Elab<'_, '_> {
     pub(super) fn local_block(&mut self, ss: &[s::StmtId], tail: Option<Index>, goal: Option<E>,
         own: &[usize], d: usize) -> Result<(E, E)>
     {
-        let (start, guesses) = (self.lets.len(), self.guessed.len());
+        let (start, guesses, defer_base) = (self.lets.len(), self.guessed.len(), self.defers.len());
         let mut slots = own.iter().map(|&j| self.variable(j)).collect::<Result<Vec<_>>>()?;
         // After a `have`, its name is a variable. A tactic would otherwise copy
         // the whole proof into each place that uses the name.
         let fact = ss.iter().position(|&id| matches!(self.ast[id].kind, Stmt::Bind { binding: s::Binding::Have, .. }));
-        if let Some(at) = fact && slots.is_empty() {
-            self.statements(&ss[..at], &mut slots, None, d)?;
-            if slots.is_empty() {
-                let (x, ty) = self.after_fact(&ss[at..], tail, goal, d)?;
-                self.guessed.truncate(guesses);
-                return self.close_block(start, (x, ty))
+        let result = (|| -> Result<(E, E)> {
+            if let Some(at) = fact && slots.is_empty() {
+                self.statements(&ss[..at], &mut slots, None, d)?;
+                if slots.is_empty() && self.defers.len() == defer_base {
+                    return self.after_fact(&ss[at..], tail, goal, d)
+                }
+                self.statements(&ss[at..], &mut slots, tail.zip(goal), d)?;
+            } else { self.statements(ss, &mut slots, tail.zip(goal), d)?; }
+            let mut ran_defers = false;
+            let (x, ty) = match (tail, goal) {
+                (Some(i), Some(t)) if !self.assigned(vec![i], &slots)?.is_empty() => {
+                    ran_defers = true;
+                    let end = Ending { slots: slots.clone(), count: 0, answers: true, inside: true, stays: None, defer_base };
+                    (self.ending(i, t, &end, d)?, t)
+                }
+                (Some(i), Some(t)) => (self.check(i, t, d)?, t),
+                (Some(i), None) => self.lending(i, &mut slots, d, |el, _| el.infer(i, d))?,
+                (None, _) => {
+                    let unit = self.a.put(Unit(0))?;
+                    if let Some(t) = goal { self.a.attempt(self.module, unit, t, true)?; }
+                    (self.a.put(Triv(0))?, unit)
+                }
+            };
+            if !ran_defers && self.defers.len() > defer_base {
+                if tail.is_some() && !matches!(self.a.get(x), Triv(_)) {
+                    self.lets.push((None, self.ctx.len(), x, ty));
+                }
+                self.run_defers(defer_base, &mut slots, d)?;
             }
-            self.statements(&ss[at..], &mut slots, tail.zip(goal), d)?;
-        } else { self.statements(ss, &mut slots, tail.zip(goal), d)?; }
-        let (x, ty) = match (tail, goal) {
-            (Some(i), Some(t)) if !self.assigned(vec![i], &slots)?.is_empty() => {
-                let end = Ending { slots, count: 0, answers: true, inside: true, stays: None };
-                (self.ending(i, t, &end, d)?, t)
-            }
-            (Some(i), Some(t)) => (self.check(i, t, d)?, t),
-            (Some(i), None) => self.lending(i, &mut slots, d, |el, _| el.infer(i, d))?,
-            (None, _) => {
-                let unit = self.a.put(Unit(0))?;
-                if let Some(t) = goal { self.a.attempt(self.module, unit, t, true)?; }
-                (self.a.put(Triv(0))?, unit)
-            }
-        };
+            Ok((x, ty))
+        })();
+        self.defers.truncate(defer_base);
         self.guessed.truncate(guesses);
+        let (x, ty) = result?;
         self.close_block(start, (x, ty))
     }
 
@@ -346,11 +357,46 @@ impl Elab<'_, '_> {
                             .and_then(|head| el.library_loop(id, head, body, inner, None, d + 1))
                             .map_err(|e| e.at(stmt.span))))?;
                 }
+                Stmt::Defer(inner) => {
+                    if let Some((word, span)) = super::leave::defer_exit(self.ast, inner) {
+                        return Err(tactics::err(format!("`{word}` is not allowed inside `defer`")).at(span))
+                    }
+                    self.defers.push(inner);
+                }
                 Stmt::Eval(i) => {
                     self.stays_here(i)?;
                     self.effect(i, slots, false, d)?;
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// Run deferred statements from `from` in LIFO order, updating `slots` and
+    /// propagating slot changes to active leaving targets.
+    pub(super) fn run_defers(&mut self, from: usize, slots: &mut [usize], d: usize) -> Result<()> {
+        if self.defers.len() <= from { return Ok(()) }
+        let to_run: Vec<s::StmtId> = self.defers[from..].iter().rev().copied().collect();
+        let saved_defers = std::mem::take(&mut self.defers);
+        let orig_slots = slots.to_vec();
+        let mut active = slots.to_vec();
+        // Also expose currently visible `let mut` local slots so deferred statements
+        // can mutate local mutable variables (e.g. `pop(&mut files)`).
+        for id in (0..self.lets.len()).rev() {
+            if let Some(name) = self.lets[id].0
+                && self.vars.contains(&name)
+                && self.shown(id)
+                && !active.contains(&id)
+            {
+                active.push(id);
+            }
+        }
+        let res = self.outside(|el| el.statements(&to_run, &mut active, None, d));
+        self.defers = saved_defers;
+        res?;
+        slots.copy_from_slice(&active[..orig_slots.len()]);
+        for (&old, &new) in orig_slots.iter().zip(slots.iter()) {
+            if old != new { self.now(old, new) }
         }
         Ok(())
     }
@@ -502,6 +548,6 @@ impl Elab<'_, '_> {
         };
         let c = self.condition(cond, d)?;
         self.choose(&c, ty, [yes, no], capture,
-            &mut |el, b, goal| el.ending(if b { yes } else { no }, goal, &Ending::state(slots), d), d)
+            &mut |el, b, goal| el.ending(if b { yes } else { no }, goal, &Ending::state(slots, el.defers.len()), d), d)
     }
 }

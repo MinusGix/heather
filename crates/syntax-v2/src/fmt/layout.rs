@@ -279,7 +279,7 @@ fn inline_blocks(ast: &Ast<'_>) -> HashMap<usize, usize> {
     for (n, expr) in ast.exprs.iter().enumerate() {
         let Expr::Block(stmts, Some(_)) = &expr.kind else { continue };
         if stmts.len() > 1 || fills.contains(&ExprId(n as u32)) { continue }
-        if let [s] = stmts.as_slice() && matches!(ast[*s].kind, Stmt::While(..) | Stmt::For { .. }) { continue }
+        if let [s] = stmts.as_slice() && matches!(ast[*s].kind, Stmt::While(..) | Stmt::For { .. } | Stmt::Defer(_)) { continue }
         let open = index(expr.span.start);
         let end = index(expr.span.end);
         if end < open + 4 || tokens[open].kind != LBrace || tokens[end - 1].kind != RBrace { continue }
@@ -355,7 +355,12 @@ fn source_layout(source: &str, ast: &Ast<'_>, inline: &HashMap<usize, usize>, ru
             for [claim, _] in steps.as_chunks::<2>().0 { mark(claim.span, 1); }
         }
     }
-    for stmt in &ast.stmts {
+    let deferred: HashSet<StmtId> = ast.stmts.iter().filter_map(|s| match s.kind {
+        Stmt::Defer(inner) => Some(inner),
+        _ => None,
+    }).collect();
+    for (idx, stmt) in ast.stmts.iter().enumerate() {
+        if deferred.contains(&StmtId(idx as u32)) { continue }
         // What stands below an `apply` that can be left isn't a statement in the source.
         if matches!(stmt.kind, Stmt::Bind { name, .. } if ast[name.kind] == PART) { continue }
         // `(e: T)` is a `let` with a colon for a name. It begins a line only

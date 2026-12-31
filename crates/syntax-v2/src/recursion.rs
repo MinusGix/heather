@@ -96,7 +96,11 @@ impl Ast<'_> {
     fn binds(&self, x: ExprId, name: SymId) -> bool {
         match &self[x].kind {
             Expr::Lambda(params, _) => params.iter().any(|p| p.kind.name.kind == name),
-            Expr::Block(ss, _) => ss.iter().any(|&s| matches!(&self[s].kind, Stmt::For { capture, .. } if capture.kind == name)),
+            Expr::Block(ss, _) => ss.iter().any(|&s| {
+                let mut cur = s;
+                while let Stmt::Defer(inner) = self[cur].kind { cur = inner; }
+                matches!(&self[cur].kind, Stmt::For { capture, .. } if capture.kind == name)
+            }),
             _ => false,
         }
     }
@@ -117,7 +121,9 @@ impl<'a, 's> Body<'a, 's> {
                 }
             },
             Expr::Block(ss, _) => for &s in ss {
-                match &self.ast[s].kind {
+                let mut cur = s;
+                while let Stmt::Defer(inner) = self.ast[cur].kind { cur = inner; }
+                match &self.ast[cur].kind {
                     Stmt::Bind { name, value, .. } => self.bound.entry(name.kind).or_default().push(Bound::Same(*value)),
                     Stmt::Assign(place, value) => if let Expr::Path(p) = &self.ast[*place].kind && let [name] = &p[..] {
                         self.bound.entry(name.kind).or_default().push(Bound::Same(*value));

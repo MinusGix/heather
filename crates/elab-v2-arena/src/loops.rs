@@ -30,6 +30,7 @@ pub(super) struct Found {
 pub(super) struct Named {
     pub name: String,
     pub found: Found,
+    pub aliases: Vec<E>,
     pub modes: [Vec<Parameter>; 2],
 }
 
@@ -100,8 +101,22 @@ impl Module {
         names(ast, body).into_iter().map(|(stmt, short)| {
             let at = found.iter().position(|f| f.stmt == stmt)
                 .ok_or_else(|| Box::<Error>::from("this loop can't run").at(ast[stmt].span))?;
-            let mut found = found.remove(at);
-            for x in [&mut found.term, &mut found.ty, &mut found.equation.0, &mut found.equation.1] { *x = a.zonk(*x)? }
+            let mut primary = found.remove(at);
+            for x in [&mut primary.term, &mut primary.ty, &mut primary.equation.0, &mut primary.equation.1] { *x = a.zonk(*x)? }
+            let mut aliases = vec![];
+            let mut idx = 0;
+            while idx < found.len() {
+                if found[idx].stmt == stmt {
+                    let extra = found.remove(idx);
+                    let extra_term = a.zonk(extra.term)?;
+                    if extra_term == primary.term {
+                        if !aliases.contains(&extra.term) { aliases.push(extra.term); }
+                        if !aliases.contains(&extra_term) { aliases.push(extra_term); }
+                    }
+                } else {
+                    idx += 1;
+                }
+            }
             let name = format!("{name}::{short}");
             for name in [name.clone(), format!("{name}_eq")] {
                 if self.written.borrow().is_some() { break }
@@ -116,12 +131,12 @@ impl Module {
                 None => Parameter { mode, name: None },
             };
             let mut modes = [vec![], vec![]];
-            if found.uses.iter().any(|&(i, _)| mode(i) != Mode::Explicit) {
-                for m in &mut modes { m.extend(found.uses.iter().map(|&(i, name)| named(mode(i), name))) }
-                for m in &mut modes { m.extend(found.calls.iter().map(|_| named(Mode::Explicit, None))) }
-                modes[1].extend(found.inputs.iter().map(|&name| named(Mode::Explicit, name)));
+            if primary.uses.iter().any(|&(i, _)| mode(i) != Mode::Explicit) {
+                for m in &mut modes { m.extend(primary.uses.iter().map(|&(i, name)| named(mode(i), name))) }
+                for m in &mut modes { m.extend(primary.calls.iter().map(|_| named(Mode::Explicit, None))) }
+                modes[1].extend(primary.inputs.iter().map(|&name| named(Mode::Explicit, name)));
             }
-            Ok(Named { name, found, modes })
+            Ok(Named { name, found: primary, aliases, modes })
         }).collect()
     }
 
@@ -133,10 +148,16 @@ impl Module {
         let first = self.staged_len() as u32;
         let levels = (0..params).map(|i| self.db.get_mut().intern_level(&k::LevelExpr::param(i))).collect::<k::Result<Vec<_>>>()
             .map_err(|_| "level")?;
-        for Named { found, .. } in loops {
+        for Named { found, aliases, .. } in loops {
             let (ty, term) = (a.export(self, found.ty, memo, 0)?, a.export(self, found.term, memo, 0)?);
             let id = first + out.len() as u32;
-            memo[found.term.index()] = Some(self.db.get_mut().constant(id, &levels).map_err(|_| "arena overflow")?);
+            let constant = self.db.get_mut().constant(id, &levels).map_err(|_| "arena overflow")?;
+            memo[found.term.index()] = Some(constant);
+            for &alias in aliases {
+                if alias.index() < memo.len() {
+                    memo[alias.index()] = Some(constant);
+                }
+            }
             let (proof, eq) = (a.export(self, found.equation.0, memo, 0)?, a.export(self, found.equation.1, memo, 0)?);
             out.extend([Decl::Def(ty, term), Decl::Theorem(eq, proof)]);
         }
@@ -292,10 +313,15 @@ impl Elab<'_, '_> {
     fn round(&mut self, body: Index, state: &State, input: &[usize], progress: Option<&mut Progress>, d: usize) -> Result<[E; 4]> {
         self.a.tick(d)?;
         let X::Block(ss, tail) = &self.ast[body].kind else { return Err("expected a block".into()) };
-        let (start, guesses) = (self.lets.len(), self.guessed.len());
+        let (start, guesses, defer_base) = (self.lets.len(), self.guessed.len(), self.defers.len());
         let mut slots = input.to_vec();
-        self.statements(ss, &mut slots, None, d)?;
-        if let Some(i) = tail { self.effect(*i, &mut slots, true, d)?; }
+        let ran = (|| -> Result<()> {
+            self.statements(ss, &mut slots, None, d)?;
+            if let Some(i) = tail { self.effect(*i, &mut slots, true, d)?; }
+            self.run_defers(defer_base, &mut slots, d)
+        })();
+        self.defers.truncate(defer_base);
+        ran?;
         let (mut next, mut ty) = self.pack_named(&slots[..input.len()])?;
         self.resolve()?;
         let (mut goal, mut less) = (E::NAT, E::NAT);

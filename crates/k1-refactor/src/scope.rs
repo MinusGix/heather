@@ -471,7 +471,11 @@ impl LocalScopes {
                 Expr::Block(stmts, tail) => {
                     let end = tail.map_or(e.span.end, |t| ast[t].span.end).max(e.span.end);
                     for &s in stmts {
-                        match &ast[s].kind {
+                        let mut cur = s;
+                        while let Stmt::Defer(inner) = ast[cur].kind {
+                            cur = inner;
+                        }
+                        match &ast[cur].kind {
                             Stmt::Bind { name, value, .. } => {
                                 names.push((*name, ast[*value].span.end, end));
                             }

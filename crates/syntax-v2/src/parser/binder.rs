@@ -37,7 +37,11 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             let grouped = !rest.is_empty();
             let names = std::iter::once(first).chain(rest);
             self.need(Colon, "shared parameter type after `:`")?;
+            let param_res = if header { self.param_resource()? } else { None };
             let ty = self.type_expr()?;
+            if let Some(res) = param_res {
+                self.ast.syntax.push(Surface::ParamResource(ty, res));
+            }
             if self.kind() == Define {
                 if !header || mode != Mode::Explicit || grouped {
                     return self.error("default only on a single explicit declaration parameter");
@@ -54,6 +58,75 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             self.need(Comma, "comma or closing delimiter")?;
         }
         Ok(())
+    }
+
+    pub(super) fn starts_type_at(&self, at: TokId) -> bool {
+        let Some(tok) = self.ast.tokens.get(at.0 as usize) else { return false };
+        match tok.kind {
+            Ident => !matches!(
+                &self.source[tok.span],
+                "decreases" | "decreasing" | "where" | "requires" | "in" | "as" | "with" | "else"
+            ),
+            Sort | LBracket | Exists => true,
+            Invalid => &self.source[tok.span] == "&",
+            LParen => at.0 > 0 && self.ast[TokId(at.0 - 1)].span.end < tok.span.start,
+            _ => false,
+        }
+    }
+
+    pub(super) fn param_resource(&mut self) -> Parsed<Option<ResourceParam>> {
+        if self.kind() != Ident { return Ok(None); }
+        let p = self.pos.0;
+        match self.word() {
+            "merge"
+                if self.ast.tokens.get(p as usize + 1).is_some_and(|t| t.kind == LParen)
+                    && self.ast.tokens.get(p as usize + 2).is_some_and(|t| t.kind == Ident)
+                    && self.ast.tokens.get(p as usize + 3).is_some_and(|t| t.kind == RParen)
+                    && self.starts_type_at(TokId(p + 4)) =>
+            {
+                self.bump();
+                self.bump();
+                let parent = self.symbol();
+                self.bump();
+                Ok(Some(ResourceParam::Merge(parent)))
+            }
+            "unpin" if self.starts_type_at(TokId(p + 1)) => {
+                self.bump();
+                Ok(Some(ResourceParam::Unpin))
+            }
+            "forward" if self.starts_type_at(TokId(p + 1)) => {
+                self.bump();
+                Ok(Some(ResourceParam::Forward))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    pub(super) fn return_resource(&mut self) -> Parsed<Option<ResourceReturn>> {
+        if self.kind() != Ident { return Ok(None); }
+        let p = self.pos.0;
+        if !(self.ast.tokens.get(p as usize + 1).is_some_and(|t| t.kind == LParen)
+            && self.ast.tokens.get(p as usize + 2).is_some_and(|t| t.kind == Ident)
+            && self.ast.tokens.get(p as usize + 3).is_some_and(|t| t.kind == RParen)
+            && self.starts_type_at(TokId(p + 4)))
+        {
+            return Ok(None);
+        }
+        let kind = match self.word() {
+            "split" => 0u8,
+            "pin" => 1u8,
+            "forward" => 2u8,
+            _ => return Ok(None),
+        };
+        self.bump();
+        self.bump();
+        let target = self.symbol();
+        self.bump();
+        Ok(Some(match kind {
+            0 => ResourceReturn::Split(target),
+            1 => ResourceReturn::Pin(target),
+            _ => ResourceReturn::Forward(target),
+        }))
     }
 
     pub(super) fn inferred_param(&mut self, params: &mut Vec<Node<Param>>, name: Name) {

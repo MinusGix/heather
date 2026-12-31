@@ -55,6 +55,16 @@ fn f { f((<- a), (<- b)) }
 fn f { calc { a = b := p, <= c := q } }
 fn f { rw(h, sym(_, _, g)); apply k(?a, ?b); ?a := x; ?b: P := y; }
 fn f { "text" = b"bytes" ∨ 'c' = 0x1f }
+linear struct OpenFile { fd: Nat }
+priv linear inductive Handle { Mk(fd: Nat) }
+mutual { linear inductive LA { A } linear inductive LB { B } }
+fn open(d: &mut Disk, p: Nat) → split(d) OpenFile { f }
+fn close(d: &mut Disk, f: merge(d) OpenFile) → Unit { u }
+fn pin_buf(b: &mut steady Buf) → pin(b) Guard { g }
+fn unpin_buf(g: unpin Guard) → Unit { u }
+fn pass(x: forward OpenFile) → forward(x) OpenFile { x }
+extern C fn c_open(d: &mut Disk, p: Nat) → split(d) OpenFile;
+fn use_defer(d: &mut Disk) → Unit { defer close(d, f); defer let _ := close(d, f); defer for x in xs { close(d, x); } u }
 "#;
 
 fn snapshot(source: &str) -> Option<Vec<String>> { parse_decl(source).ok().map(|ast| shape::snapshot(&ast)) }

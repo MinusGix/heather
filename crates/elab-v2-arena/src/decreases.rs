@@ -566,6 +566,9 @@ impl Module {
         let _phase = crate::trace::phase_of("elab", "decreases");
         ensure(!ast[root].kind.instance, "instance decreases is not supported")?;
         let theorem = matches!(ast[root].kind.item, s::Item::Theorem(..));
+        if !theorem {
+            crate::ResourceSig::validate(ast, root, h)?;
+        }
         let name = self.measured_name(ast, h, theorem)?;
         let step_name = format!("{name}#step");
         if !theorem { self.fresh(&step_name).map_err(|e| e.at(h.name.span))?; }
@@ -590,7 +593,12 @@ impl Module {
         self.register(&format!("{name}_eq"), fn_id + 2, modes.clone());
         self.register(&name, fn_id, modes);
         self.equations.insert(fn_id, fn_id + 2);
-        if let Some(lends) = Lends::of(ast, &h.params, ret_expr) { self.lends.insert(fn_id, lends); }
+        let lends = Lends::of(ast, &h.params, ret_expr);
+        if let Some(res) = crate::ResourceSig::of(ast, root, &h.params) {
+            self.validate_resource_decl(ast, root, h, fn_id, lends.as_ref())?;
+            self.resource_sigs.insert(fn_id, res);
+        }
+        if let Some(lends) = lends { self.lends.insert(fn_id, lends); }
         self.called.insert(fn_id, crate::Called::of(ast, h));
         self.declare_notation(ast, h, fn_id)
     }

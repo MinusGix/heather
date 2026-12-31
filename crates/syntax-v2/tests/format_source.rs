@@ -647,6 +647,101 @@ struct HasPropField {
 }
 
 #[test]
+fn linear_resource_modes_and_defer_parse_unread_and_format() {
+    let source = r#"linear struct SplitFile {
+    fd: Nat,
+}
+
+linear inductive Handle {
+    Open(fd: Nat),
+}
+
+priv linear struct HiddenFile {
+    fd: Nat,
+}
+
+mutual {
+    linear inductive LeftH {
+        L(fd: Nat),
+    }
+
+    linear inductive RightH {
+        R(fd: Nat),
+    }
+}
+
+fn open(disk: &mut Disk, path: Nat) → split(disk) SplitFile {
+    SplitFile { fd: path }
+}
+
+fn close(disk: &mut Disk, file: merge(disk) SplitFile) → Unit {
+    ()
+}
+
+fn register(buf: &mut steady Buf) → pin(buf) Guard {
+    Guard::mk
+}
+
+fn unregister(guard: unpin Guard) → Unit {
+    ()
+}
+
+fn passthrough(file: forward SplitFile) → forward(file) SplitFile {
+    file
+}
+
+extern C fn c_open(disk: &mut Disk, path: Nat) → split(disk) SplitFile;
+
+fn with_defer(disk: &mut Disk) → Unit {
+    let f := open(&mut disk, 0);
+    defer close(&mut disk, f);
+    defer let _ := close(&mut disk, f);
+    defer for item in items {
+        close(&mut disk, item);
+    }
+    ()
+}
+
+// Contextual keywords still work as ordinary identifiers and `defer()` tactic holes.
+fn linear(steady: Nat, split: Nat, merge: Nat, forward: Nat, defer: Nat) → Nat {
+    defer()
+}
+"#;
+    let ast = parse_file(source);
+    assert!(ast.errors.is_empty(), "{:?}", ast.errors);
+    assert!(ast.unread().is_empty(), "{:?}", ast.unread());
+    assert_eq!(ast.syntax.iter().filter(|s| matches!(s, Surface::Linear(_))).count(), 5);
+    assert_eq!(ast.syntax.iter().filter(|s| matches!(s, Surface::ParamResource(..))).count(), 4);
+    assert_eq!(ast.syntax.iter().filter(|s| matches!(s, Surface::ReturnResource(..))).count(), 4);
+    assert_eq!(ast.stmts.iter().filter(|s| matches!(s.kind, Stmt::Defer(_))).count(), 3);
+
+    let formatted = format_source(source).unwrap();
+    assert_eq!(formatted, source);
+    assert_eq!(format_source(&formatted).unwrap(), formatted);
+
+    let printed = format_ast(&ast);
+    let reparsed = parse_file(&printed);
+    assert!(reparsed.errors.is_empty(), "{printed}\n{:?}", reparsed.errors);
+    assert!(reparsed.unread().is_empty(), "{printed}\n{:?}", reparsed.unread());
+    assert_eq!(normalized(&ast), normalized(&reparsed));
+
+    for bad in [
+        "linear fn f(x: Nat) → Nat { x }",
+        "linear prop struct S { x: Nat }",
+        "prop linear struct S { x: Nat }",
+        "fn f() → Unit { defer return (); () }",
+    ] {
+        let ast = parse_file(bad);
+        assert!(!ast.errors.is_empty(), "expected parse error for `{bad}`");
+    }
+
+    // `&mut steady` outside a declaration parameter type is caught by `unread()`.
+    let bad_steady = parse_file("fn f(x: &mut Nat) → Unit { let y := &mut steady x; () }");
+    assert!(bad_steady.errors.is_empty(), "{:?}", bad_steady.errors);
+    assert!(!bad_steady.unread().is_empty(), "expected unread error for `&mut steady` in expression");
+}
+
+#[test]
 fn nested_namespaces_collapse() {
     let check = |src: &str, expected: &str| {
         let out = format_source(src).unwrap_or_else(|e| panic!("{src}: {e:?}"));
