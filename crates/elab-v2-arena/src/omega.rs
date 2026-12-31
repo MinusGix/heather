@@ -791,6 +791,8 @@ pub(super) struct Atoms<'a> {
     fuel: k::Fuel,
     /// Cached classification for `pred` (1) and `sub` (2) constants.
     pred_kind: heather_k1::hash::HashMap<u32, u8>,
+    /// Cached bitmask of transitively proof-irrelevant parameter positions per `Def`.
+    irrel_masks: std::cell::RefCell<heather_k1::hash::HashMap<u32, u64>>,
     /// Each reduced term, and how it was first written.
     found: Vec<(k::Expr, k::Expr)>,
 }
@@ -874,7 +876,7 @@ const FIRST: u32 = u32::MAX;
 
 impl<'a> Atoms<'a> {
     pub fn new(env: &'a dyn KernelEnv, laws: &'a NatPrelude, universes: u16, ctx: &'a [k::Expr]) -> Self {
-        Self { env, laws, universes, ctx, fuel: k::Fuel::new(GAS), pred_kind: Default::default(), found: vec![] }
+        Self { env, laws, universes, ctx, fuel: k::Fuel::new(GAS), pred_kind: Default::default(), irrel_masks: Default::default(), found: vec![] }
     }
 
     pub fn relation(&mut self, t: &k::Expr) -> k::Result<k::Expr> {
@@ -945,7 +947,7 @@ impl<'a> Atoms<'a> {
             if !expr_eq_dag(r.spine().0, head) { return false }
             let mut fuel = k::Fuel::new(4_000);
             let mut saw_squash = false;
-            match def_eq_dag(self.env, r, t, &mut fuel, &mut saw_squash, false) {
+            match def_eq_dag(self.env, r, t, &mut fuel, &mut saw_squash, false, Some(&mut *self.irrel_masks.borrow_mut())) {
                 Ok(true) => return true,
                 Ok(false) if !saw_squash => return false,
                 Err(k::Error::Fuel | k::Error::Depth) => return false,

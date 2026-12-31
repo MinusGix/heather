@@ -417,13 +417,13 @@ pub(crate) fn classify_pred(
                 let sub = nat_sub(Var(0).expr(), NatLit(1).expr());
                 let mut fuel = k::Fuel::new(10_000);
                 let mut s = false;
-                u8::from(def_eq_dag(env, f, &Lam(Nat.expr(), sub).expr(), &mut fuel, &mut s, true).unwrap_or(false))
+                u8::from(def_eq_dag(env, f, &Lam(Nat.expr(), sub).expr(), &mut fuel, &mut s, true, None).unwrap_or(false))
             }
             k::Kind::Def(body) if matches!(&**body, Lam(_, b) if matches!(&**b, Lam(_, b) if matches!(&**b, App(f, _) if matches!(**f, ElimNat(..))))) => {
                 let sub = nat_sub(Var(1).expr(), Var(0).expr());
                 let mut fuel = k::Fuel::new(10_000);
                 let mut s = false;
-                if def_eq_dag(env, f, &Lam(Nat.expr(), Lam(Nat.expr(), sub).expr()).expr(), &mut fuel, &mut s, true).unwrap_or(false) { 2 } else { 0 }
+                if def_eq_dag(env, f, &Lam(Nat.expr(), Lam(Nat.expr(), sub).expr()).expr(), &mut fuel, &mut s, true, None).unwrap_or(false) { 2 } else { 0 }
             }
             _ => 0,
         },
@@ -990,9 +990,152 @@ fn same_head_def_can_reduce(env: &dyn heather_k1_tactics::KernelEnv, id: u32, ar
     }
 }
 
+/// Shift a 64-bit relevant-variable mask down past `d` binders while keeping `u64::MAX`
+/// as the conservative "all variables relevant" sentinel.
+fn shift_rel_mask(m: u64, d: u32) -> u64 {
+    if m == u64::MAX { u64::MAX } else if d >= 64 { 0 } else { m >> d }
+}
+
+/// Bitmask of free de Bruijn variables `v < 64` that appear in computationally relevant
+/// positions in `e` (excluding `MkSquash` proof payloads, `Lam` domains, `Pair`/`Refl`
+/// type annotations, unused `let` bindings, and transitively irrelevant `Def` arguments).
+/// Returns `u64::MAX` conservatively if any variable `>= 64` may be referenced.
+fn rel_vars(
+    env: &dyn heather_k1_tactics::KernelEnv,
+    cache: &mut heather_k1::hash::HashMap<u32, u64>,
+    e: &E,
+    depth: usize,
+    memo: &mut heather_k1::hash::HashMap<*const k::Node, u64>,
+) -> u64 {
+    if e.loose_bvars() == 0 { return 0 }
+    if e.loose_bvars() > 64 { return u64::MAX }
+    let ptr = std::ptr::from_ref(&**e);
+    if let Some(&hit) = memo.get(&ptr) { return hit }
+    let out = match &**e {
+        Var(v) => if *v < 64 { 1u64 << v } else { u64::MAX },
+        Const(..) | Sort(..) | Unit(..) | Triv(..) | Empty(..) | SEmpty(..)
+        | Nat | Zero | NatLit(..) | NatBig(..) => 0,
+        Lam(_, b) => shift_rel_mask(rel_vars(env, cache, b, depth, memo), 1),
+        Pi(a, b) | Sigma(a, b) =>
+            rel_vars(env, cache, a, depth, memo) | shift_rel_mask(rel_vars(env, cache, b, depth, memo), 1),
+        Pair(_, a, b) => rel_vars(env, cache, a, depth, memo) | rel_vars(env, cache, b, depth, memo),
+        Fst(x) | Snd(x) | Squash(x) | UnsquashEmpty(x) | Succ(x) | Refl(_, x) =>
+            rel_vars(env, cache, x, depth, memo),
+        MkSquash(ty, _) => rel_vars(env, cache, ty, depth, memo),
+        ElimEmpty(m, t) | ElimSEmpty(m, t) | SRefl(m, t) =>
+            rel_vars(env, cache, m, depth, memo) | rel_vars(env, cache, t, depth, memo),
+        Id(t, a, b) | SEq(t, a, b) | J(t, a, b) | ElimSquash(t, a, b) =>
+            rel_vars(env, cache, t, depth, memo)
+                | rel_vars(env, cache, a, depth, memo)
+                | rel_vars(env, cache, b, depth, memo),
+        ElimNat(m, z, s, n) =>
+            rel_vars(env, cache, m, depth, memo)
+                | rel_vars(env, cache, z, depth, memo)
+                | rel_vars(env, cache, s, depth, memo)
+                | rel_vars(env, cache, n, depth, memo),
+        App(..) => {
+            let (head, args) = e.spine();
+            match &**head {
+                Const(gid, _) => {
+                    let mask = def_irrel_mask(env, cache, *gid, depth);
+                    let mut acc = 0u64;
+                    for (j, arg) in args.iter().enumerate() {
+                        if j < 64 && (mask & (1u64 << j)) != 0 { continue }
+                        acc |= rel_vars(env, cache, arg, depth, memo);
+                        if acc == u64::MAX { break }
+                    }
+                    acc
+                }
+                Lam(_, _) => {
+                    let mut body = head;
+                    let mut m = 0usize;
+                    while m < args.len() && m < 64 && let Lam(_, b) = &**body {
+                        body = b;
+                        m += 1;
+                    }
+                    let rb = rel_vars(env, cache, body, depth, memo);
+                    if rb == u64::MAX {
+                        u64::MAX
+                    } else {
+                        let mut acc = shift_rel_mask(rb, m as u32);
+                        for (j, arg) in args.iter().take(m).enumerate() {
+                            let var_idx = (m - 1 - j) as u32;
+                            if (rb & (1u64 << var_idx)) != 0 {
+                                acc |= rel_vars(env, cache, arg, depth, memo);
+                                if acc == u64::MAX { break }
+                            }
+                        }
+                        if acc != u64::MAX {
+                            for arg in args.iter().skip(m) {
+                                acc |= rel_vars(env, cache, arg, depth, memo);
+                                if acc == u64::MAX { break }
+                            }
+                        }
+                        acc
+                    }
+                }
+                _ => {
+                    let mut acc = rel_vars(env, cache, head, depth, memo);
+                    for arg in &args {
+                        if acc == u64::MAX { break }
+                        acc |= rel_vars(env, cache, arg, depth, memo);
+                    }
+                    acc
+                }
+            }
+        }
+    };
+    memo.insert(ptr, out);
+    out
+}
+
+/// Bitmask of leading `Lam` parameter positions `< 64` of `Def` `id` that only ever
+/// flow into proof-irrelevant or ignored positions (transitively across `Def` callees).
+/// Cached in `cache` so each `Def` is analyzed at most once per tactic call.
+fn def_irrel_mask(
+    env: &dyn heather_k1_tactics::KernelEnv,
+    cache: &mut heather_k1::hash::HashMap<u32, u64>,
+    id: u32,
+    depth: usize,
+) -> u64 {
+    if let Some(&mask) = cache.get(&id) { return mask }
+    if depth == 0 { return 0 }
+    let Ok(entry) = env.decl(id) else {
+        cache.insert(id, 0);
+        return 0
+    };
+    let k::Kind::Def(body) = &entry.kind else {
+        cache.insert(id, 0);
+        return 0
+    };
+    let mut inner = body;
+    let mut n_lams = 0usize;
+    while n_lams < 64 && let Lam(_, b) = &**inner {
+        inner = b;
+        n_lams += 1;
+    }
+    if n_lams == 0 {
+        cache.insert(id, 0);
+        return 0
+    }
+    let used = rel_vars(env, cache, inner, depth - 1, &mut Default::default());
+    let mut irrel = 0u64;
+    if used != u64::MAX {
+        for i in 0..n_lams {
+            if (used & (1u64 << (n_lams - 1 - i))) == 0 {
+                irrel |= 1u64 << i;
+            }
+        }
+    }
+    cache.insert(id, irrel);
+    irrel
+}
+
 /// Unchecked DAG-memoized conversion check with lazy delta unfolding, skipping `MkSquash` proof payloads.
-/// Sets `saw_squash_mismatch` if a `MkSquash` meets a non-`MkSquash` (e.g. a variable of `Squash` type)
-/// and no non-squash argument already disagreed, so the caller can fall back to the kernel only on that rare case.
+/// Sets `saw_squash_mismatch` if a `MkSquash` meets a non-`MkSquash` (or a `Def` differs only in
+/// transitively proof-irrelevant arguments) and no relevant argument already disagreed, so the caller
+/// can fall back to the kernel only on that rare case.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn def_eq_dag(
     env: &dyn heather_k1_tactics::KernelEnv,
     a: &E,
@@ -1000,13 +1143,16 @@ pub(crate) fn def_eq_dag(
     fuel: &mut k::Fuel,
     saw_squash_mismatch: &mut bool,
     unfold_same_head: bool,
+    irrel_cache: Option<&mut heather_k1::hash::HashMap<u32, u64>>,
 ) -> k::Result<bool> {
+    #[allow(clippy::too_many_arguments)]
     fn go(
         env: &dyn heather_k1_tactics::KernelEnv,
         a: &E,
         b: &E,
         fuel: &mut k::Fuel,
         seen: &mut heather_k1::hash::HashMap<(*const k::Node, *const k::Node), (E, E, bool)>,
+        irrel_cache: &mut Option<&mut heather_k1::hash::HashMap<u32, u64>>,
         saw_squash_mismatch: &mut bool,
         unfold_same_head: bool,
     ) -> k::Result<bool> {
@@ -1018,7 +1164,7 @@ pub(crate) fn def_eq_dag(
         let res = (|| -> k::Result<bool> {
             fuel.tick()?;
             if let (MkSquash(ta, _), MkSquash(tb, _)) = (&**a, &**b) {
-                return go(env, ta, tb, fuel, seen, saw_squash_mismatch, unfold_same_head)
+                return go(env, ta, tb, fuel, seen, irrel_cache, saw_squash_mismatch, unfold_same_head)
             }
             let mut ra = whnf_core(env, a, fuel)?;
             let mut rb = whnf_core(env, b, fuel)?;
@@ -1030,7 +1176,7 @@ pub(crate) fn def_eq_dag(
                     return Ok(true)
                 }
                 if let (MkSquash(ta, _), MkSquash(tb, _)) = (&*ra, &*rb) {
-                    return go(env, ta, tb, fuel, seen, saw_squash_mismatch, unfold_same_head)
+                    return go(env, ta, tb, fuel, seen, irrel_cache, saw_squash_mismatch, unfold_same_head)
                 }
                 if matches!(&*ra, MkSquash(..) | ElimSquash(..)) || matches!(&*rb, MkSquash(..) | ElimSquash(..)) {
                     *saw_squash_mismatch = true;
@@ -1040,17 +1186,25 @@ pub(crate) fn def_eq_dag(
                 let (hrb, arb) = rb.spine();
                 // Fast congruence on identical Const heads BEFORE unfolding Defs.
                 // Check constructors left-to-right (shallow fields before recursive tails) and
-                // other calls right-to-left (value args before type/instance dictionaries), without
-                // letting a squash mismatch on one argument mask a hard mismatch on another.
+                // other calls right-to-left (relevant value args first, skipping transitively
+                // proof-irrelevant Def args on hard value mismatches), without letting a squash
+                // mismatch on one argument mask a hard mismatch on another.
                 if let (Const(id1, l1), Const(id2, l2)) = (&**hra, &**hrb)
                     && id1 == id2 && l1 == l2 && ara.len() == arb.len()
                 {
                     let is_ctor = env.decl(*id1).is_ok_and(|d| matches!(d.kind, k::Kind::Ctor { .. }));
+                    let irrel_mask = if !is_ctor && !unfold_same_head
+                        && let Some(cache) = irrel_cache.as_deref_mut()
+                    {
+                        def_irrel_mask(env, cache, *id1, 32)
+                    } else {
+                        0
+                    };
                     let mut all_same = true;
                     let mut only_squash = true;
                     let mut check_pair = |x: &E, y: &E| -> k::Result<bool> {
                         let mut arg_squash = false;
-                        if !go(env, x, y, fuel, seen, &mut arg_squash, unfold_same_head)? {
+                        if !go(env, x, y, fuel, seen, irrel_cache, &mut arg_squash, unfold_same_head)? {
                             all_same = false;
                             if !arg_squash {
                                 only_squash = false;
@@ -1064,8 +1218,21 @@ pub(crate) fn def_eq_dag(
                             if !check_pair(x, y)? { break }
                         }
                     } else {
-                        for (x, y) in ara.iter().zip(&arb).rev() {
+                        let is_irrel = |j: usize| j < 64 && (irrel_mask & (1u64 << j)) != 0;
+                        for (j, (x, y)) in ara.iter().zip(&arb).enumerate().rev() {
+                            if is_irrel(j) { continue }
                             if !check_pair(x, y)? { break }
+                        }
+                        if only_squash && irrel_mask != 0 {
+                            for (j, (x, y)) in ara.iter().zip(&arb).enumerate() {
+                                if !is_irrel(j) { continue }
+                                if std::ptr::from_ref(&**x) == std::ptr::from_ref(&**y)
+                                    || (expr_hash(x) == expr_hash(y) && expr_eq_dag(x, y))
+                                {
+                                    continue
+                                }
+                                all_same = false;
+                            }
                         }
                     }
                     if all_same { return Ok(true) }
@@ -1117,37 +1284,37 @@ pub(crate) fn def_eq_dag(
             // Handle Lam / Pair eta before spine comparison.
             if let Lam(_, a2) = &*ra {
                 if let Lam(_, b2) = &*rb {
-                    return go(env, a2, b2, fuel, seen, saw_squash_mismatch, unfold_same_head)
+                    return go(env, a2, b2, fuel, seen, irrel_cache, saw_squash_mismatch, unfold_same_head)
                 }
                 let applied = shift_dag(fuel, &rb, 1, 0)?.app(Var(0).expr());
-                return go(env, a2, &applied, fuel, seen, saw_squash_mismatch, unfold_same_head)
+                return go(env, a2, &applied, fuel, seen, irrel_cache, saw_squash_mismatch, unfold_same_head)
             }
             if let Lam(_, b2) = &*rb {
                 let applied = shift_dag(fuel, &ra, 1, 0)?.app(Var(0).expr());
-                return go(env, &applied, b2, fuel, seen, saw_squash_mismatch, unfold_same_head)
+                return go(env, &applied, b2, fuel, seen, irrel_cache, saw_squash_mismatch, unfold_same_head)
             }
             if let Pair(_, a1, a2) = &*ra {
                 if let Pair(_, b1, b2) = &*rb {
-                    return Ok(go(env, a1, b1, fuel, seen, saw_squash_mismatch, unfold_same_head)?
-                        && go(env, a2, b2, fuel, seen, saw_squash_mismatch, unfold_same_head)?)
+                    return Ok(go(env, a1, b1, fuel, seen, irrel_cache, saw_squash_mismatch, unfold_same_head)?
+                        && go(env, a2, b2, fuel, seen, irrel_cache, saw_squash_mismatch, unfold_same_head)?)
                 }
-                return Ok(go(env, a1, &Fst(rb.clone()).expr(), fuel, seen, saw_squash_mismatch, unfold_same_head)?
-                    && go(env, a2, &Snd(rb.clone()).expr(), fuel, seen, saw_squash_mismatch, unfold_same_head)?)
+                return Ok(go(env, a1, &Fst(rb.clone()).expr(), fuel, seen, irrel_cache, saw_squash_mismatch, unfold_same_head)?
+                    && go(env, a2, &Snd(rb.clone()).expr(), fuel, seen, irrel_cache, saw_squash_mismatch, unfold_same_head)?)
             }
             if let Pair(_, b1, b2) = &*rb {
-                return Ok(go(env, &Fst(ra.clone()).expr(), b1, fuel, seen, saw_squash_mismatch, unfold_same_head)?
-                    && go(env, &Snd(ra.clone()).expr(), b2, fuel, seen, saw_squash_mismatch, unfold_same_head)?)
+                return Ok(go(env, &Fst(ra.clone()).expr(), b1, fuel, seen, irrel_cache, saw_squash_mismatch, unfold_same_head)?
+                    && go(env, &Snd(ra.clone()).expr(), b2, fuel, seen, irrel_cache, saw_squash_mismatch, unfold_same_head)?)
             }
             let (hra, ara) = ra.spine();
             let (hrb, arb) = rb.spine();
             if !ara.is_empty() || !arb.is_empty() {
                 if ara.len() != arb.len() { return Ok(false) }
-                if !go(env, hra, hrb, fuel, seen, saw_squash_mismatch, unfold_same_head)? { return Ok(false) }
+                if !go(env, hra, hrb, fuel, seen, irrel_cache, saw_squash_mismatch, unfold_same_head)? { return Ok(false) }
                 let mut all_same = true;
                 let mut only_squash = true;
                 for (x, y) in ara.iter().zip(&arb).rev() {
                     let mut arg_squash = false;
-                    if !go(env, x, y, fuel, seen, &mut arg_squash, unfold_same_head)? {
+                    if !go(env, x, y, fuel, seen, irrel_cache, &mut arg_squash, unfold_same_head)? {
                         all_same = false;
                         if !arg_squash {
                             only_squash = false;
@@ -1168,31 +1335,31 @@ pub(crate) fn def_eq_dag(
                 (Zero, NatLit(0)) | (NatLit(0), Zero) => true,
                 (NatLit(x), NatLit(y)) => x == y,
                 (NatBig(x), NatBig(y)) => x == y,
-                (Succ(x), Succ(y)) => go(env, x, y, fuel, seen, saw_squash_mismatch, unfold_same_head)?,
+                (Succ(x), Succ(y)) => go(env, x, y, fuel, seen, irrel_cache, saw_squash_mismatch, unfold_same_head)?,
                 (Succ(x), NatLit(n)) | (NatLit(n), Succ(x)) if *n > 0 =>
-                    go(env, x, &NatLit(n - 1).expr(), fuel, seen, saw_squash_mismatch, unfold_same_head)?,
+                    go(env, x, &NatLit(n - 1).expr(), fuel, seen, irrel_cache, saw_squash_mismatch, unfold_same_head)?,
                 (Fst(x), Fst(y)) | (Snd(x), Snd(y)) | (Squash(x), Squash(y))
-                | (UnsquashEmpty(x), UnsquashEmpty(y)) => go(env, x, y, fuel, seen, saw_squash_mismatch, unfold_same_head)?,
+                | (UnsquashEmpty(x), UnsquashEmpty(y)) => go(env, x, y, fuel, seen, irrel_cache, saw_squash_mismatch, unfold_same_head)?,
                 (Pi(a1, a2), Pi(b1, b2)) | (Sigma(a1, a2), Sigma(b1, b2)) =>
-                    go(env, a1, b1, fuel, seen, saw_squash_mismatch, unfold_same_head)? && go(env, a2, b2, fuel, seen, saw_squash_mismatch, unfold_same_head)?,
+                    go(env, a1, b1, fuel, seen, irrel_cache, saw_squash_mismatch, unfold_same_head)? && go(env, a2, b2, fuel, seen, irrel_cache, saw_squash_mismatch, unfold_same_head)?,
                 (Refl(_, x), Refl(_, y)) | (SRefl(_, x), SRefl(_, y)) =>
-                    go(env, x, y, fuel, seen, saw_squash_mismatch, unfold_same_head)?,
+                    go(env, x, y, fuel, seen, irrel_cache, saw_squash_mismatch, unfold_same_head)?,
                 (Id(t1, a1, a2), Id(t2, b1, b2)) | (SEq(t1, a1, a2), SEq(t2, b1, b2)) =>
-                    go(env, t1, t2, fuel, seen, saw_squash_mismatch, unfold_same_head)?
-                        && go(env, a1, b1, fuel, seen, saw_squash_mismatch, unfold_same_head)?
-                        && go(env, a2, b2, fuel, seen, saw_squash_mismatch, unfold_same_head)?,
+                    go(env, t1, t2, fuel, seen, irrel_cache, saw_squash_mismatch, unfold_same_head)?
+                        && go(env, a1, b1, fuel, seen, irrel_cache, saw_squash_mismatch, unfold_same_head)?
+                        && go(env, a2, b2, fuel, seen, irrel_cache, saw_squash_mismatch, unfold_same_head)?,
                 (ElimEmpty(m1, x1), ElimEmpty(m2, x2)) | (ElimSEmpty(m1, x1), ElimSEmpty(m2, x2)) =>
-                    go(env, m1, m2, fuel, seen, saw_squash_mismatch, unfold_same_head)?
-                        && go(env, x1, x2, fuel, seen, saw_squash_mismatch, unfold_same_head)?,
+                    go(env, m1, m2, fuel, seen, irrel_cache, saw_squash_mismatch, unfold_same_head)?
+                        && go(env, x1, x2, fuel, seen, irrel_cache, saw_squash_mismatch, unfold_same_head)?,
                 (J(m1, b1, e1), J(m2, b2, e2)) =>
-                    go(env, m1, m2, fuel, seen, saw_squash_mismatch, unfold_same_head)?
-                        && go(env, b1, b2, fuel, seen, saw_squash_mismatch, unfold_same_head)?
-                        && go(env, e1, e2, fuel, seen, saw_squash_mismatch, unfold_same_head)?,
+                    go(env, m1, m2, fuel, seen, irrel_cache, saw_squash_mismatch, unfold_same_head)?
+                        && go(env, b1, b2, fuel, seen, irrel_cache, saw_squash_mismatch, unfold_same_head)?
+                        && go(env, e1, e2, fuel, seen, irrel_cache, saw_squash_mismatch, unfold_same_head)?,
                 (ElimNat(m1, b1, s1, n1), ElimNat(m2, b2, s2, n2)) =>
-                    go(env, m1, m2, fuel, seen, saw_squash_mismatch, unfold_same_head)?
-                        && go(env, b1, b2, fuel, seen, saw_squash_mismatch, unfold_same_head)?
-                        && go(env, s1, s2, fuel, seen, saw_squash_mismatch, unfold_same_head)?
-                        && go(env, n1, n2, fuel, seen, saw_squash_mismatch, unfold_same_head)?,
+                    go(env, m1, m2, fuel, seen, irrel_cache, saw_squash_mismatch, unfold_same_head)?
+                        && go(env, b1, b2, fuel, seen, irrel_cache, saw_squash_mismatch, unfold_same_head)?
+                        && go(env, s1, s2, fuel, seen, irrel_cache, saw_squash_mismatch, unfold_same_head)?
+                        && go(env, n1, n2, fuel, seen, irrel_cache, saw_squash_mismatch, unfold_same_head)?,
                 _ => false,
             })
         })();
@@ -1205,7 +1372,8 @@ pub(crate) fn def_eq_dag(
         }
         Ok(ans)
     }
-    go(env, a, b, fuel, &mut Default::default(), saw_squash_mismatch, unfold_same_head)
+    let mut irrel_cache = irrel_cache;
+    go(env, a, b, fuel, &mut Default::default(), &mut irrel_cache, saw_squash_mismatch, unfold_same_head)
 }
 
 /// Collect free de Bruijn levels of `t` (at `scope_len`) ignoring inside `MkSquash` proofs.
@@ -1638,6 +1806,7 @@ struct Problem<'a> {
     by_stripped: heather_k1::hash::HashMap<DagExpr, usize>,
     by_head: heather_k1::hash::HashMap<u32, Vec<usize>>,
     pred_kind: heather_k1::hash::HashMap<u32, u8>,
+    irrel_masks: std::cell::RefCell<heather_k1::hash::HashMap<u32, u64>>,
     pending_empty: bool,
     values: Vec<Value>,
     module: &'a super::super::Module,
@@ -1732,7 +1901,7 @@ impl Problem<'_> {
                 if constant(x) != Some(head) { return false }
                 let mut fuel = k::Fuel::new(4_000);
                 let mut saw_squash = false;
-                match def_eq_dag(self.env, x, t, &mut fuel, &mut saw_squash, false) {
+                match def_eq_dag(self.env, x, t, &mut fuel, &mut saw_squash, false, Some(&mut *self.irrel_masks.borrow_mut())) {
                     Ok(true) => return true,
                     Ok(false) if !saw_squash => return false,
                     Err(k::Error::Fuel | k::Error::Depth) => return false,
@@ -3154,7 +3323,7 @@ impl Elab<'_, '_> {
         let mut p = Problem {
             laws, env, signature, rules, domains, universes,
             unknowns: vec![], by_stripped: Default::default(), by_head: Default::default(),
-            pred_kind: Default::default(), pending_empty,
+            pred_kind: Default::default(), irrel_masks: Default::default(), pending_empty,
             values: vec![], module, fields, cases: 0, how, goal_level: None, saw_bool: false,
         };
         let unsupported = || err("omega: unsupported goal or hypothesis (expected linear Nat arithmetic)");
