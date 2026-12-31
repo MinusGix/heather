@@ -1,0 +1,70 @@
+// A linked revision may define more inputs. Require at least one
+// defined input to the old call, and agreement on every such input.
+// Each side has its own address space, processor features and seed.
+export import self::invoke;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Scalar {
+    struct Example(s: Input) {
+        x: u32,
+        y: u32,
+        z: u32,
+        value: s.evaluate(x, y) = Some(z),
+    }
+
+    theorem example(
+        { s: Input }, { d: Source::Scalar::Definition }, x, y: u32,
+        read: s.parse() = Some(d),
+        defined: d.evaluate(s.mode, x, y).defined = true,
+    ): Example(s) {
+        Example::mk(x, y, d.evaluate(s.mode, x, y).bits,
+            { rw(Input::evaluate, read, Option::bind_ret_l, defined); Refl() })
+    }
+
+    theorem Total::example({ s: Input }, { d: Source::Scalar::Definition }, h: Total(s, d)): Example(s) {
+        Scalar::example(0, 0, h.read, h.safe(0, 0))
+    }
+
+    theorem Partial::example(
+        { s: Input }, { d: Source::Scalar::Definition }, { x, y, i, j: u32 },
+        h: Partial(s, d, x, y, i, j),
+    ): Example(s) {
+        Scalar::example(x, y, h.read, h.defined)
+    }
+
+    theorem Linked::replace(
+        { s, u: Input }, { d, e: Source::Scalar::Definition }, { t: Target }, { file: List<Byte> },
+        { fs: List<Feature> }, { code: Code }, { q: Site },
+        h: Linked(t, file, u, e, fs, code, q),
+        step: Refines(s, d, u, e),
+    ): Linked(t, file, s, d, fs, code, q) {
+        Linked::mk(step.replace(h.callee), h.decoded, h.branch, h.site, h.body)
+    }
+
+    struct Replacement(s: Input, a, b: Invocation) {
+        abi: a.abi = b.abi,
+        witness: Example(s),
+        original: a.Runs(s),
+        revised: b.Runs(s),
+        same: (seed, other: View) → (x, y, z: u32) → s.evaluate(x, y) = Some(z)
+            → (v, w: View) → a.outcome(s, seed, x, y, v)
+                → b.outcome(s, other, x, y, w)
+                → answer(v) = answer(w),
+    }
+
+    theorem replace(
+        { t: Target }, { s, u: Input }, { d, e: Source::Scalar::Definition }, { file, revised: List<Byte> },
+        { fs, gs: List<Feature> }, { c, k: Code }, { q, r: Site },
+        h: Linked(t, file, s, d, fs, c, q),
+        p: Placed(q),
+        next: Linked(t, revised, u, e, gs, k, r),
+        ready: Placed(r),
+        change: Refines(s, d, u, e),
+        witness: Example(s),
+    ): Replacement(s, Invocation::mk(t, fs, q), Invocation::mk(t, gs, r)) {
+        Replacement::mk(Refl(), witness, reaches(h, p), reaches(next.replace(change), ready),
+            λ _ _ _ _ z defined _ _ left right => left.value(z, defined).trans(right.value(z, defined).symm))
+    }
+}

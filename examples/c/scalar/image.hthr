@@ -1,0 +1,103 @@
+// Map the call and the body at their link addresses, in either order.
+// A push at this stack pointer leaves an eight-byte return slot and
+// more than the Win64 home area. The caller's stack is 16-byte aligned.
+export import self::site;
+import std::core::option;
+import std::data::list::list;
+import std::data::bitvec::ring;
+import x86::Thread::Image;
+import x86::Thread::Arith;
+import x86::Thread::Start::{ Stack::has };
+import x86::Thread::Fetch;
+import x86::Thread::Ranges;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+import x86::Std::List;
+import x86::Std::Nat;
+
+namespace C::Object::Scalar {
+    namespace Space {
+        fn stack → Stack { Stack::mk(0x700000000000, 4096, 4096) }
+
+        fn sp → Linear { bv(stack.top(), 64) }
+
+        fn below → ℕ { stack.top() - 8 }
+
+        theorem low: stack.end() <= 2 ^ 47 { le_of_leb(Refl()) }
+
+        theorem push(a: Linear, h: Range::mk(bv(below, 64), 8).Has(a)): stack.covers(a) {
+            stack.has(low, below, 8, le_of_leb(Refl()), le_of_leb(Refl()), a, h)
+        }
+
+        fn memory(image: Image, m: Bytewise) → Bytewise {
+            λ a => match image.at(a) {
+                Some((_, b)) => b,
+                None => m(a),
+            }
+        }
+
+        fn load(image: Image, q: Site, seed: View) → View {
+            seed with {
+                rip = bv(q.pc, 64),
+                mem = memory(image, seed.mem),
+                gpr = seed.gpr with { rsp = sp },
+                flags = seed.flags with { df = false }
+            }
+        }
+    }
+
+    namespace Site(q: Site) {
+        fn call_part → Part { Part::mk(q.pc, Use::run, q.instruction) }
+
+        fn callee → Part { Part::mk(q.dest, Use::run, q.bytes) }
+
+        fn parts(forward: Bool) → List<Part> {
+            if forward { [q.call_part(), q.callee()] } else { [q.callee(), q.call_part()] }
+        }
+
+        theorem has_call(forward: Bool): Mem(q.call_part(), q.parts(forward)) {
+            match forward {
+                true => Inl(Refl()),
+                false => Inr(Inl(Refl())),
+            }
+        }
+
+        theorem has_body(forward: Bool): Mem(q.callee(), q.parts(forward)) {
+            match forward {
+                true => Inr(Inl(Refl())),
+                false => Inl(Refl()),
+            }
+        }
+
+        fn image → Image { Image::mk(q.pc, q.parts(blt(q.pc, q.dest))) }
+
+        fn own(fs: List<Feature>) → Rights { q.image().rights(Space::stack, fs) }
+
+        fn load(seed: View) → View { Space::load(q.image(), q, seed) }
+    }
+
+    struct Placed(q: Site) {
+        order: q.image().ordered(),
+        separate: q.image().ends_by(Space::stack.low),
+        dest: bv(q.dest, 64).to_nat() < 2 ^ 47,
+        next: (bv(q.pc, 64) + bv(5, 64)).to_nat() < 2 ^ 47,
+    }
+
+    namespace Placed({ q: Site }, p: Placed(q)) {
+        theorem sound(fs: List<Feature>): Rights::Sound(q.own(fs)) {
+            q.image().sound(Space::stack, fs, p.order, Space::low)
+        }
+
+        theorem ready(fs: List<Feature>, seed: View): Ready(q.own(fs), 0, q.load(seed), q) {
+            have apart := q.image().apart(Space::stack, p.separate);
+            let forward := blt(q.pc, q.dest);
+            have call := q.image().runs(Space::stack, fs, p.order, apart, q.call_part(), q.has_call(forward), Refl());
+            have code := q.image().runs(Space::stack, fs, p.order, apart, q.callee(), q.has_body(forward), Refl());
+            have room: q.own(fs).Writes(Range::mk(bv(Space::below, 64), 8)) :=
+                λ a h => q.image().stack_writes(Space::stack, fs, a, Space::push(a, h));
+            Ready::mk(BitVec::zero_add(bv(q.pc, 64)).symm, call, { rw(BitVec::zero_add); code }, room,
+                { rw(BitVec::zero_add); p.dest }, p.next, Refl())
+        }
+    }
+}
