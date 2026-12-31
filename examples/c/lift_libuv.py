@@ -119,6 +119,23 @@ def trusted(folder, file, obj, unit, image_hash, map_hash):
     return summary, rows
 
 
+def retry(args, folder, file, obj, unit, image, mapping):
+    """Finish the new attempt before moving the previous receipt out of the index."""
+    attempt = Path(tempfile.mkdtemp(prefix="retry-", dir=args.out))
+    fresh = attempt / "fresh"
+    result = certify(fresh, file, obj, unit, image, mapping, args.keep_wires)
+    old = attempt / "previous" / file
+    old.parent.mkdir(parents=True)
+    folder.rename(old)
+    try:
+        fresh.rename(folder)
+    except OSError:
+        old.rename(folder)
+        raise
+    print("  previous attempt", old, flush=True)
+    return result
+
+
 def run(args):
     profile, group, selected = inputs(args.libuv, args.inventory)
     image, mapping = link(args, profile, group, [obj for _, (obj, _) in selected])
@@ -133,7 +150,11 @@ def run(args):
         if folder.exists():
             require(args.resume, f"found an earlier proof in {folder}")
             info, rows = trusted(folder, file, obj, unit, *images)
-            print("  reused trusted receipt", info["counts"], flush=True)
+            if args.retry_incomplete and info["status"] != "checked":
+                print("  retrying", info["counts"], flush=True)
+                info, rows = retry(args, folder, file, obj, unit, image, mapping)
+            else:
+                print("  reused trusted receipt", info["counts"], flush=True)
         elif not lift.names(obj):
             info = dict(file=file, sha256=unit["object_sha256"], status="no text names", counts={}, proofs=0)
             rows = []
@@ -160,7 +181,11 @@ def main():
     cli.add_argument("--no-relax", action="store_true", help="disable GNU ld relaxations in the ELF link")
     cli.add_argument("--keep-wires", action="store_true", help="keep the large .k1 files after checking and replay")
     cli.add_argument("--resume", action="store_true", help="use this trusted link and earlier completed receipts")
+    cli.add_argument("--retry-incomplete", action="store_true",
+                     help="with --resume, recheck units with missing verdicts and retain the previous attempts")
     args = cli.parse_args()
+    if args.retry_incomplete and (not args.resume or args.link_only):
+        cli.error("--retry-incomplete requires --resume without --link-only")
     args.out = args.out.resolve()
     if Path.cwd() != ROOT or not args.out.is_relative_to(ROOT) or args.out.exists() != args.resume:
         cli.error("run at the checkout root with a new output directory, or --resume a trusted earlier run")

@@ -614,8 +614,11 @@ for each verdict and `objects/` for proof sources, logs and receipts.
 A fresh run checks saved inputs and replays each accepted proof before
 discarding the large `.k1` files. Use `--keep-wires` to retain them.
 `--resume` trusts earlier local receipts, checks the saved file hashes
-and reuses completed units, including partial ones. Use a new directory
-for a fresh check. A decode establishes no C behavior by itself.
+and reuses completed units, including partial ones. Add
+`--retry-incomplete` to check every symbol again in units with at least
+one missing verdict. The previous receipts move to `retry-*/previous/`
+after each new attempt. Use a new directory for a fresh check of all
+units. A decode establishes no C behavior by itself.
 
 An [actual linker rewrite](../../docs/surveys/c-libuv-relaxation.md)
 in `uv_loop_init` changes how the callback pointer reaches RDX. To
