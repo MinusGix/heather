@@ -61,6 +61,29 @@ def row(index, rule):
     return f"| {source} | {code} | {len(steps)} | {len(calls)} | {checks} |"
 
 
+def early_rows(index):
+    data = index["early_errors"]
+    yield "## Parameter early errors"
+    yield ""
+    yield f"{next(definitions(data))} checks uniqueness and local use strict directives."
+    yield "Each condition links to its own list item. The last column counts the other"
+    yield "conditions at that production, including checks on names and nested expressions."
+    yield ""
+    yield "| Production | Checked conditions | Other conditions |"
+    yield "|---|---|---:|"
+    tests = {"complex": "non-simple list", "strict": "strict formals", "directive": "local directive",
+             "duplicates": "duplicate bindings"}
+    for site, row in data["origins"].items():
+        url = source_link(index, *row["lines"])
+        name = row["production"].split(" :")[0]
+        if name.endswith("Declaration"):
+            name = name.removesuffix("Declaration") + " declaration or expression"
+        if name == "MethodDefinition" or name == "AsyncArrowFunction":
+            name += " (" + site.split("(")[0] + ")"
+        checked = [f"[{tests[test]}]({source_link(index, lo, hi)})" for lo, hi, test in row["items"] if test]
+        yield f"| [{name}]({url}) | {', '.join(checked) or '—'} | {len(row['items']) - len(checked)} |"
+
+
 def strictness_rows(index):
     data = index["strictness"]
     origins = data["origins"]
@@ -201,6 +224,8 @@ def render(index):
         *parameter_rows(index),
         "",
         *strictness_rows(index),
+        "",
+        *early_rows(index),
         "",
         "## Finding a rule",
         "",

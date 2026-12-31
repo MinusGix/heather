@@ -1,0 +1,204 @@
+// Only the selected early errors are in scope here. Other failures,
+// including invalid cover grammars and name collisions with the body,
+// can independently reject the same source.
+import self::early_local;
+import self::parameter_repair;
+
+namespace Early {
+    // Descend only where FormalParameters occurs in the parse tree.
+    fn visit(h: Head, guard: Parameters::Group → List<JSString> → Bool, names: List<JSString>) → Bool {
+        match h {
+            Function(_, ps, _) => guard(ps, names),
+            Method(_, ps, _) => guard(ps, names),
+            Arrow(Parenthesized(ps), _) => guard(ps, names),
+            AsyncCover(ps, _) => guard(ps, names),
+            _ => false,
+        }
+    }
+
+    fn current(h: Head, outer: Strict::Code, names: List<JSString>) → Bool {
+        directive(h) || enforce(h, outer, names) || visit(h, published, names)
+    }
+
+    fn amended(h: Head, outer: Strict::Code, names: List<JSString>) → Bool {
+        directive(h) || enforce(h, outer, names) || visit(h, expanded, names)
+    }
+
+    fn affected(h: Head) → Bool {
+        match h {
+            Function(_, ps, _) => omitted(ps),
+            _ => false,
+        }
+    }
+
+    fn strict(h: Head, outer: Strict::Code) → Bool {
+        Strict::is_strict(code(h, outer))
+    }
+
+    // A bare arrow parameter already has exactly one binding. In
+    // ordinary parameter lists the extra check depends on strictness.
+    // Parenthesized arrow heads and methods require unique bindings
+    // even with simple parameters and a non-strict enclosing context.
+    fn mandatory(h: Head, outer: Strict::Code) → Bool {
+        match h {
+            Function(_, _, _) => strict(h, outer),
+            Arrow(Bare, _) => false,
+            AsyncBare(_) => false,
+            _ => true,
+        }
+    }
+
+    theorem enforced(h: Head, outer: Strict::Code, names: List<JSString>):
+        enforce(h, outer, names) = (mandatory(h, outer) && duplicates(names))
+    {
+        match h {
+            Function(kind, _, _) => match kind {
+                _ => Refl(),
+            },
+            Method(kind, _, _) => match kind {
+                _ => Refl(),
+            },
+            Arrow(a, _) => match a {
+                _ => Refl(),
+            },
+            _ => Refl(),
+        }
+    }
+
+    priv theorem mask(d, parent, s, missing, dup: Bool):
+        ((d && ! s) || ((parent || d) && dup) || (! missing && (! s && dup))) ≠
+        ((d && ! s) || ((parent || d) && dup) || (! s && dup))
+            ↔ missing ∧ (parent || d) = false ∧ s = false ∧ dup
+    {
+        by ground
+    }
+
+    priv theorem function(
+        k: Flavor, g: Parameters::Group, xs: List<Strict::Item>, outer: Strict::Code, names: List<JSString>,
+    ):
+        current(Function(k, g, xs), outer, names) ≠ amended(Function(k, g, xs), outer, names)
+            ↔ omitted(g) ∧ strict(Function(k, g, xs), outer) = false ∧ Parameters::group(g).simple = false ∧ Dup(names)
+    {
+        let h := Function(k, g, xs);
+        have gate: enforce(h, outer, names) = (strict(h, outer) && duplicates(names)) := {
+            match k {
+                _ => Refl(),
+            }
+        };
+        rw(current, amended, gate, visit, exact, recovered, -repeated(names), checked, strict, inherited);
+        mask(local(h), Strict::is_strict(outer), Parameters::group(g).simple, omitted(g), duplicates(names))
+    }
+
+    priv theorem subsumed(d, simple, missing, dup: Bool):
+        (d || dup || (! missing && (! simple && dup))) = (d || dup || (! simple && dup))
+    {
+        by ground
+    }
+
+    priv theorem unique_head(
+        h: Head, outer: Strict::Code, names: List<JSString>, g: Parameters::Group,
+        automatic: enforce(h, outer, names) = duplicates(names),
+        before: visit(h, published, names) = published(g, names),
+        after: visit(h, expanded, names) = expanded(g, names),
+        outside: affected(h) = false,
+    ):
+        current(h, outer, names) ≠ amended(h, outer, names)
+            ↔ affected(h) ∧ strict(h, outer) = false ∧ simple(h) = false ∧ Dup(names)
+    {
+        have agree: current(h, outer, names) = amended(h, outer, names) := {
+            rw(current, amended, automatic, before, after, exact, recovered);
+            subsumed(directive(h), Parameters::group(g).simple, omitted(g), duplicates(names))
+        };
+        rw(agree, outside);
+        ⟨λ h => false_elim(h(Refl())), λ h => false_elim(impossible_ft(h.left))⟩
+    }
+
+    theorem gap(h: Head, outer: Strict::Code, names: List<JSString>):
+        current(h, outer, names) ≠ amended(h, outer, names)
+            ↔ affected(h) ∧ strict(h, outer) = false ∧ simple(h) = false ∧ Dup(names)
+    {
+        match h {
+            Function(k, g, xs) => function(k, g, xs, outer, names),
+            Method(k, g, xs) => unique_head(
+                Method(k, g, xs),
+                outer,
+                names,
+                g,
+                match k {
+                    _ => Refl(),
+                },
+                Refl(),
+                Refl(),
+                Refl(),
+            ),
+            AsyncCover(g, xs) => unique_head(AsyncCover(g, xs), outer, names, g, Refl(), Refl(), Refl(), Refl()),
+            Arrow(Parenthesized(g), xs) => unique_head(Arrow(Parenthesized(g), xs), outer, names, g,
+                Refl(), Refl(), Refl(), Refl()),
+            _ => ⟨λ h => false_elim(h(Refl())), λ h => false_elim(impossible_ft(h.left))⟩,
+        }
+    }
+
+    priv theorem extend(a, b, x, y: Bool, step: x → y): (a || b || x: Bool) → (a || b || y: Bool) {
+        by ground
+    }
+
+    theorem preserves(
+        h: Head, outer: Strict::Code, names: List<JSString>,
+    ): current(h, outer, names) → amended(h, outer, names) {
+        have step: ∀ g: Parameters::Group, published(g, names) → expanded(g, names) := λ g => {
+            rw(exact);
+            λ ok => Bool::and_true_iff.mp(ok).right
+        };
+        have more: visit(h, published, names) → visit(h, expanded, names) := {
+            match h {
+                Function(_, ps, _) => step(ps),
+                Method(_, ps, _) => step(ps),
+                AsyncCover(ps, _) => step(ps),
+                Arrow(Parenthesized(ps), _) => step(ps),
+                _ => λ p => p,
+            }
+        };
+        extend(directive(h), enforce(h, outer, names), visit(h, published, names), visit(h, expanded, names), more)
+    }
+
+    priv theorem changed(a, b: Bool, grows: a → b): (a = false ∧ b) ↔ a ≠ b {
+        by ground
+    }
+
+    theorem repair(h: Head, outer: Strict::Code, names: List<JSString>):
+        current(h, outer, names) = false ∧ amended(h, outer, names)
+            ↔ affected(h) ∧ strict(h, outer) = false ∧ simple(h) = false ∧ Dup(names)
+    {
+        have weaker := preserves(h, outer, names);
+        rw(-gap(h, outer, names));
+        changed(current(h, outer, names), amended(h, outer, names), weaker)
+    }
+
+    priv theorem factor(d, strict, simple, dup: Bool):
+        (d || (strict && dup) || (! simple && dup)) = (d || ((strict || ! simple) && dup))
+    {
+        by ground
+    }
+
+    priv theorem automatic(d, simple, dup: Bool): (d || (true && dup) || false) = (d || ((true || ! simple) && dup)) {
+        by ground
+    }
+
+    theorem criterion(h: Head, outer: Strict::Code, names: List<JSString>):
+        amended(h, outer, names) =
+        ((local(h) && ! simple(h)) || ((mandatory(h, outer) || ! simple(h)) && duplicates(names)))
+    {
+        rw(amended, checked, enforced);
+        let d := local(h) && ! simple(h);
+        have grouped := factor(d, mandatory(h, outer), simple(h), duplicates(names));
+        match h generalizing (grouped) {
+            Function(_, _, _) => { rw(visit, recovered); grouped },
+            Method(_, _, _) => { rw(visit, recovered); grouped },
+            Arrow(Parenthesized(_), _) => { rw(visit, recovered); grouped },
+            AsyncCover(_, _) => { rw(visit, recovered); grouped },
+            Setter(p, xs) => automatic(local(Setter(p, xs)) && ! simple(Setter(p, xs)),
+                simple(Setter(p, xs)), duplicates(names)),
+            _ => grouped,
+        }
+    }
+}

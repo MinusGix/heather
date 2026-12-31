@@ -65,6 +65,8 @@ import strict_schema
 import strict_model
 import asi_schema
 import asi_model
+import early_schema
+import early_model
 import strict_tree
 import function_model
 import entries_tree
@@ -478,7 +480,7 @@ class Import(unittest.TestCase):
                                         DESCRIPTOR_SOURCE, DEFINE_SOURCE, PUBLIC_DEFINE, PUBLIC_LOOKUP, BATCH, ALL_DESCRIPTORS, KEY_ORDER,
                                         ARRAY_OPERATIONS, KEY_ARRAYS, ARRAY_LIKE, PROXY_OWN, ENUMERATION, FUNCTION_PROPERTIES,
                                         parameter_model.RULES, parameter_model.OUTPUT,
-                                        strict_model.MODE, strict_model.RULES, strict_model.OUTPUT, asi_model.OUTPUT,
+                                        strict_model.MODE, strict_model.RULES, strict_model.OUTPUT, asi_model.OUTPUT, early_model.OUTPUT,
                                         BIGINT_TEXT, UNBOX})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
@@ -1530,6 +1532,66 @@ class SourceMap(unittest.TestCase):
         self.assertIn("esmeta_directive_prose", strict_tree.function_body(opaque, [text]))
         with self.assertRaises(ValueError):
             strict_tree.function_body(opaque, [])
+
+    def test_parameter_early_errors_keep_their_own_productions(self):
+        rules, spans = early_schema.source(SNAPSHOT)
+        data = self.index["early_errors"]
+        self.assertEqual(data["local"], spans)
+        self.assertEqual(data["origins"], json.loads(self.declarations)["early_errors"])
+        self.assertEqual(len(rules), 16)
+        self.assertEqual(sum(len(v["items"]) for v in spans.values()), 72)
+        self.assertEqual(sum(len(entries) for _, entries in rules), 18)
+        self.assertEqual([site.pattern for site, entries in rules if any(r.test == "complex" for r in entries)],
+                         ["Regular"])
+        self.assertEqual(spans["Regular"]["production"], "FormalParameters : FormalParameterList")
+        self.assertEqual(spans["Unique"]["production"], "UniqueFormalParameters : FormalParameters")
+        for site, entries in rules:
+            self.assertEqual(sum(r.test == "directive" for r in entries), int(site.unique not in ("", "one")))
+            self.assertEqual(sum(r.test == "strict" for r in entries), int(site.unique == "strict"))
+        show = explain("ParameterEarlyErrors", self.rules, CORRECTIONS, self.generated)
+        self.assertIn(early_model.decisions(rules), show)
+        page = catalogue.render(self.index)
+        self.assertIn("early_rules.hthr#L", page)
+        for name, row in data["origins"].items():
+            for first, last, kind in row["items"]:
+                if kind:
+                    self.assertIn(f"/spec.html#L{first}-L{last}", page, name)
+        idx = {"early_errors": dict(data, origins=spans), "rules": []}
+        source_map.verify_upstream(idx, SNAPSHOT)
+        spans["Regular"]["items"][0][0] += 1
+        with self.assertRaisesRegex(ValueError, "wrong upstream parameter early errors"):
+            source_map.verify_upstream(idx, SNAPSHOT)
+
+    def test_early_error_edits_require_a_supported_condition_at_the_right_site(self):
+        s = early_schema
+        regular = f"<emu-grammar>{s.REGULAR}</emu-grammar>"
+        direct = "FunctionBodyContainsUseStrict of |FunctionBody| is *true* and IsSimpleParameterList"
+        guard = "If IsStrict(|FormalParameters|) is *true*, the Early Error"
+        for old, new in (
+            (regular, regular.replace("FormalParameterList", "FormalParameterList `,`")),
+            (regular, "<emu-grammar>" + s.UNIQUE + "</emu-grammar>"),
+            (guard, guard.replace("FormalParameters", "FunctionBody")),
+            (direct, direct.replace("FunctionBody|", "GeneratorBody|")),
+            ("of |PropertySetParameterList| is *false*.", "of |UniqueFormalParameters| is *false*."),
+            ("of |FormalParameterList| contains any duplicate elements.",
+             "of |FormalParameters| contains any duplicate elements."),
+            ("of |FormalParameters| contains any duplicate elements.",
+             "of |FormalParameters| contains any duplicate entries."),
+            ("<li>|CoverCallExpressionAndAsyncArrowHead| must cover", "<p>|CoverCallExpressionAndAsyncArrowHead| must cover"),
+        ):
+            with self.subTest(old=old):
+                self.assertIn(old, SNAPSHOT)
+                with self.assertRaises(ValueError):
+                    s.source(SNAPSHOT.replace(old, new))
+        rules, spans = s.source(SNAPSHOT)
+        idx = {"early_errors": dict(self.index["early_errors"], origins=spans), "rules": []}
+        for old, new in ((direct, direct.replace(" and ", " or ")), (guard, guard.replace("true", "false"))):
+            other = SNAPSHOT.replace(old, new)
+            changed, here = s.source(other)
+            self.assertEqual(spans, here)
+            self.assertNotEqual(early_model.decisions(rules), early_model.decisions(changed))
+            with self.assertRaisesRegex(ValueError, "wrong upstream"):
+                source_map.verify_upstream(idx, other)
 
     def test_insertion_uses_lexical_grammar_and_prose(self):
         statement, local, info = asi_schema.source(SNAPSHOT)
@@ -8096,6 +8158,38 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_early_error_proofs_require_the_guard_and_its_scope(self):
+        for old, new, law in (
+            ("Regular(ps) =>", "TrailingComma(ps) =>", "parameter_repair"),
+            ("! Parameters::series(ps).simple", "Parameters::series(ps).simple", "parameter_repair"),
+            ("! Parameters::setter(ps).simple", "Parameters::setter(ps).simple", "early_local"),
+            ("! Parameters::async_cover(ps)", "Parameters::async_cover(ps)", "early_local"),
+            ("Setter(_, _) => duplicates(names)", "Setter(_, _) => false", "early_coverage"),
+            ("Function(Generator, _, _) => Strict::is_strict", "Function(Generator, _, _) => ! Strict::is_strict",
+             "early_coverage"),
+        ):
+            with self.subTest(old=old):
+                self.reject_mutation(early_model.OUTPUT, old, new, law + ".hthr")
+
+    def test_edition_proof_rejects_changed_early_error_conditions(self):
+        rule, = (r for r in read_algorithms(SNAPSHOT) if r.clause == strict_schema.IS_STRICT)
+        path = self.directory / "candidate_head.hthr"
+
+        def compare(candidate):
+            path.write_text("import self::early_rules;\n\n" + early_model.comparison(candidate) + "\n")
+            return self.check(path.name)
+
+        run = compare(rule)
+        self.assertEqual(run.returncode, 0, run.stdout)
+        for target, name in (("strict", "enforce"), ("complex", "published"), ("directive", "directive")):
+            changed = tuple((site, tuple(replace(r, first=not r.first) if r.test == target else r for r in entries))
+                            for site, entries in rule.early)
+            other = replace(rule, early=changed)
+            self.assertEqual(emit(rule), emit(other))
+            failed = compare(other)
+            self.assertNotEqual(failed.returncode, 0, failed.stdout)
+            self.assertIn("Early::" + name, failed.stdout)
 
     def test_insertion_and_continuation_proofs_reject_mutations(self):
         for before, after in (("c == 8233", "c == 133"), ("paren && loop_end", "paren || loop_end"),

@@ -1,0 +1,59 @@
+// TC39/ecma262#4068. The published non-simple-list guard is attached
+// only to FormalParameters : FormalParameterList. Keep that exact
+// predicate when checking the proposed extension to the other three
+// nonempty alternatives. Names are the BoundNames of the whole head.
+import self::early_rules;
+
+namespace Early {
+    fn omitted(group: Parameters::Group) → Bool {
+        match group {
+            RestOnly => true,
+            TrailingComma(_) => true,
+            WithRest(_) => true,
+            _ => false,
+        }
+    }
+
+    fn expanded(group: Parameters::Group, names: List<JSString>) → Bool {
+        if omitted(group) {
+            ! Parameters::group(group).simple && duplicates(names)
+        } else {
+            published(group, names)
+        }
+    }
+
+    theorem repeated(names: List<JSString>): duplicates(names) ↔ Dup(names) {
+        rw(duplicates);
+        match nodup_dec(Restricted::dec_eq, names) {
+            Inl(d) => ⟨λ bad => by ground, λ u => false_elim(not_dup_of_nodup(names, d, u))⟩,
+            Inr(u) => ⟨λ _ => u, λ _ => Refl()⟩,
+        }
+    }
+
+    theorem recovered(g: Parameters::Group, names: List<JSString>):
+        expanded(g, names) = (! Parameters::group(g).simple && duplicates(names))
+    {
+        match g {
+            _ => Refl(),
+        }
+    }
+
+    theorem exact(g: Parameters::Group, names: List<JSString>):
+        published(g, names) = (! omitted(g) && expanded(g, names))
+    {
+        match g {
+            _ => Refl(),
+        }
+    }
+
+    priv theorem mismatch(a, b, c: Bool): (! a && (! b && c)) ≠ (! b && c) ↔ a ∧ b = false ∧ c {
+        by ground
+    }
+
+    theorem lost(g: Parameters::Group, names: List<JSString>):
+        published(g, names) ≠ expanded(g, names) ↔ omitted(g) ∧ Parameters::group(g).simple = false ∧ Dup(names)
+    {
+        rw(exact, recovered, -repeated(names));
+        mismatch(omitted(g), Parameters::group(g).simple, duplicates(names))
+    }
+}

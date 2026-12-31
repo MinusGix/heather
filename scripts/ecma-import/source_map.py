@@ -10,6 +10,8 @@ import strict_schema
 import strict_model
 import asi_schema
 import asi_model
+import early_schema
+import early_model
 from check_calls import check_rule
 from source import TYPED_ARRAY, table as source_table
 from contracts import catalog
@@ -45,6 +47,10 @@ def stats(rules):
         "suppressed": sum("no_user_code" in site for site in calls),
         "from_assertions": sum("assertions" in a for a in narrowed),
     }
+
+
+def parameter_errors(rules):
+    return {site.pattern: [asdict(rule) for rule in entries] for site, entries in rules}
 
 
 def insertion_rules(info):
@@ -134,6 +140,9 @@ def build(snapshot, declarations, algorithms, corrections, generated, snippets):
             "line": here[name][position], "upstream": upstream[name][position],
             "generated": [coordinates(parameter_model.OUTPUT, functions[name], generated)],
         })
+    entries, local = early_schema.source(snapshot)
+    early = {"origins": interface_index["early_errors"], "local": local, "predicates": parameter_errors(entries),
+             "generated": [coordinates(early_model.OUTPUT, early_model.decisions(entries), generated)]}
     _, local, decision = asi_schema.source(snapshot)
     semicolons = {"origins": interface_index["semicolons"], "local": local,
                   "predicates": insertion_rules(decision),
@@ -147,7 +156,7 @@ def build(snapshot, declarations, algorithms, corrections, generated, snippets):
             "node": node, "index": i, "line": here[node][1 + i], "upstream": upstream[node][1 + i], **site,
         })
     return {"revision": REVISION, "source": SNAPSHOT.name, "stats": stats(rules), "elements": elements,
-            "parameters": parameters, "strictness": strictness, "semicolons": semicolons,
+            "parameters": parameters, "strictness": strictness, "semicolons": semicolons, "early_errors": early,
             "interfaces": {k: asdict(v) for k, v in sorted(interfaces.items())}, "rules": rules}
 
 
@@ -164,6 +173,11 @@ def verify_upstream(index, source):
                     or row["index"] != alt.index or row["sub"] != alt.sub or row["rhs"] != alt.rhs
                     or row["methods"] != methods):
                 raise ValueError(f"wrong upstream parameter alternative: {alt}")
+    if "early_errors" in index:
+        rules, upstream = early_schema.source(source)
+        if (index["early_errors"]["origins"] != upstream
+                or index["early_errors"]["predicates"] != parameter_errors(rules)):
+            raise ValueError("wrong upstream parameter early errors")
     if "semicolons" in index:
         _, upstream, info = asi_schema.source(source)
         if index["semicolons"]["predicates"] != insertion_rules(info):

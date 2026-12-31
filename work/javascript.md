@@ -188,6 +188,8 @@ The four [indexed reads](../scripts/ecma-import/compare-access.py) have 586 chec
 
 [A disappearing key](../docs/library/javascript-arrays.md#a-getter-that-changes-the-answer) is a checked counterexample to matching the two columns unconditionally. The getter deletes `b` and creates `c`. `ChangingKeys::example` reads two names, one value and one entry via `CreateListFromArrayLike`.
 
+[Parameter early errors](../docs/library/javascript-functions.md) retain the missing alternatives of TC39 issue #4068 in the published model. `Early::repair` identifies exactly the new rejections under the proposed extension. `Early::wrong_test` diagnoses substituting overall strictness for a local directive.
+
 The [directive comparison](../docs/library/javascript-arrays.md#which-token-follows-the-directive) found 90 differences shared by two QuickJS builds. `DirectiveProbe::sufficient` shows why the locked write separates all three parser outcomes. All five shells passed 348 independent Test262 runs each.
 
 [Automatic semicolon insertion](../docs/library/javascript-arrays.md#can-a-semicolon-turn-indexing-into-a-directive) uses the parser's token classification and the raw gap. `ASI::changes` characterizes whitespace and comment edits. `ASI::split` proves when splitting an expression at a string token changes a later property write.
@@ -260,7 +262,7 @@ The memory model covers finite histories of one agent with an empty host order. 
 ## Resume
 Run `scripts/ecma-import/translate.py --show AutomaticSemicolonInsertion` and check `examples/javascript/directive_split.hthr`. Use `scripts/ecma-import/compare-directive.py --engine node --replay` to check the observations. Extend the parser boundary to other restricted productions.
 
-Run `scripts/ecma-import/translate.py --show IsStrict` and check `examples/javascript/directive_write.hthr`. Connect the directive and parameter rules to their early errors.
+Run `scripts/ecma-import/translate.py --show ParameterEarlyErrors` and check `examples/javascript/early_coverage.hthr`. Derive the list of bound names from parameter syntax and compare the two versions on engines.
 
 Run `scripts/ecma-import/translate.py --show ExpectedArgumentCount`. Check `examples/javascript/parameter_note.hthr` and `examples/javascript/parameter_alias.hthr`. Compare inferred lengths and strict directives against engines.
 

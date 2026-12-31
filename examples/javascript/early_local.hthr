@@ -1,0 +1,75 @@
+// The presence of a use strict directive in this body is a different
+// test from the strictness of its code. An enclosing class can impose
+// strictness without any directive in the function itself.
+import self::early_rules;
+import self::parameter_note;
+import self::directive_scope;
+
+namespace Early {
+    fn local(h: Head) → Bool {
+        Strict::contains(statements(body(h)))
+    }
+
+    fn simple(h: Head) → Bool {
+        Parameters::profile(site(h)).simple
+    }
+
+    priv theorem block(xs: List<Strict::Item>): Strict::function_body(xs) = Strict::contains(xs) {
+        rw(Strict::function_body);
+        by ground
+    }
+
+    theorem checked(h: Head): directive(h) = (local(h) && ! simple(h)) {
+        match h {
+            Function(kind, ps, xs) => match kind {
+                _ => { rw(directive, block); Refl() },
+            },
+            Method(kind, ps, xs) => match kind {
+                _ => { rw(directive, block); Refl() },
+            },
+            Setter(_, xs) => { rw(directive, block); Refl() },
+            Arrow(_, b) => match b {
+                ExpressionBody => Refl(),
+                BlockBody(xs) => { rw(directive, Strict::arrow, Strict::arrow_block, block); Refl() },
+            },
+            AsyncCover(_, b) => match b {
+                ExpressionBody => Refl(),
+                BlockBody(xs) => { rw(directive, Strict::async_arrow, Strict::async_arrow_block, block); Refl() },
+            },
+            AsyncBare(b) => by ground(directive, simple, site, Parameters::profile, Parameters::async_bare),
+        }
+    }
+
+    theorem inherited(h: Head, outer: Strict::Code):
+        Strict::is_strict(code(h, outer)) = (Strict::is_strict(outer) || local(h))
+    {
+        rw(code, Strict::closure);
+        Refl()
+    }
+
+    priv theorem conflict(d, rest, plain: Bool): (d && ! (! rest && plain): Bool) ↔ d ∧ (rest ∨ plain = false) {
+        by ground
+    }
+
+    theorem reason(h: Head):
+        directive(h)
+            ↔ (Mem(Strict::double, Strict::prologue(statements(body(h))))
+                ∨ Mem(Strict::single, Strict::prologue(statements(body(h)))))
+                ∧ (Parameters::rest(Parameters::normal(site(h)))
+                    ∨ Parameters::items(Parameters::normal(site(h))).all(Parameters::plain) = false)
+    {
+        let g := Parameters::normal(site(h));
+        rw(checked, simple, Parameters::simple, -Strict::contains_iff(statements(body(h))));
+        conflict(local(h), Parameters::rest(g), Parameters::items(g).all(Parameters::plain))
+    }
+
+    // Substituting IsStrict for the local test would reject a valid
+    // parameter/body combination in precisely this situation.
+    theorem wrong_test(h: Head, outer: Strict::Code):
+        directive(h) ≠ (Strict::is_strict(code(h, outer)) && ! simple(h))
+            ↔ Strict::is_strict(outer) ∧ local(h) = false ∧ simple(h) = false
+    {
+        rw(checked, inherited);
+        by ground
+    }
+}

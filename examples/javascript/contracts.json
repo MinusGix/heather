@@ -177,11 +177,19 @@
     "sec-conditional-operator-runtime-semantics-evaluation": 20675,
     "sec-assignment-operators-runtime-semantics-evaluation": 20743,
     "sec-comma-operator-runtime-semantics-evaluation": 21290,
+    "sec-parameter-lists-static-semantics-early-errors": 23291,
     "sec-static-semantics-issimpleparameterlist": 23417,
     "sec-static-semantics-hasinitializer": 23482,
     "sec-static-semantics-expectedargumentcount": 23509,
+    "sec-function-definitions-static-semantics-early-errors": 23580,
     "sec-static-semantics-functionbodycontainsusestrict": 23639,
+    "sec-arrow-function-definitions-static-semantics-early-errors": 23796,
     "sec-static-semantics-concisebodycontainsusestrict": 23821,
+    "sec-method-definitions-static-semantics-early-errors": 23905,
+    "sec-generator-function-definitions-static-semantics-early-errors": 24135,
+    "sec-async-generator-function-definitions-static-semantics-early-errors": 24386,
+    "sec-async-function-definitions-static-semantics-early-errors": 25330,
+    "sec-async-arrow-function-definitions-static-semantics-early-errors": 25506,
     "sec-static-semantics-asyncconcisebodycontainsusestrict": 25526,
     "sec-scriptisstrict": 26039,
     "sec-object.create": 30585,
@@ -496,6 +504,528 @@
       16548,
       16608
     ]
+  },
+  "early_errors": {
+    "Unique": {
+      "clause": "sec-parameter-lists-static-semantics-early-errors",
+      "production": "UniqueFormalParameters : FormalParameters",
+      "lines": [
+        23293,
+        23293
+      ],
+      "items": [
+        [
+          23295,
+          23297,
+          "duplicates"
+        ]
+      ]
+    },
+    "Regular": {
+      "clause": "sec-parameter-lists-static-semantics-early-errors",
+      "production": "FormalParameters : FormalParameterList",
+      "lines": [
+        23299,
+        23299
+      ],
+      "items": [
+        [
+          23301,
+          23303,
+          "complex"
+        ]
+      ]
+    },
+    "Function(Ordinary, ps, xs)": {
+      "clause": "sec-function-definitions-static-semantics-early-errors",
+      "production": "FunctionDeclaration : `function` BindingIdentifier `(` FormalParameters `)` `{` FunctionBody `}` `function` `(` FormalParameters `)` `{` FunctionBody `}` FunctionExpression : `function` BindingIdentifier? `(` FormalParameters `)` `{` FunctionBody `}`",
+      "lines": [
+        23582,
+        23589
+      ],
+      "items": [
+        [
+          23591,
+          23593,
+          "strict"
+        ],
+        [
+          23594,
+          23596,
+          null
+        ],
+        [
+          23597,
+          23599,
+          "directive"
+        ],
+        [
+          23600,
+          23602,
+          null
+        ],
+        [
+          23603,
+          23605,
+          null
+        ],
+        [
+          23606,
+          23608,
+          null
+        ],
+        [
+          23609,
+          23611,
+          null
+        ],
+        [
+          23612,
+          23614,
+          null
+        ]
+      ]
+    },
+    "FunctionBody": {
+      "clause": "sec-function-definitions-static-semantics-early-errors",
+      "production": "FunctionBody : FunctionStatementList",
+      "lines": [
+        23619,
+        23619
+      ],
+      "items": [
+        [
+          23621,
+          23623,
+          null
+        ],
+        [
+          23624,
+          23626,
+          null
+        ],
+        [
+          23627,
+          23629,
+          null
+        ],
+        [
+          23630,
+          23632,
+          null
+        ],
+        [
+          23633,
+          23635,
+          null
+        ]
+      ]
+    },
+    "Arrow(ps, xs)": {
+      "clause": "sec-arrow-function-definitions-static-semantics-early-errors",
+      "production": "ArrowFunction : ArrowParameters `=>` ConciseBody",
+      "lines": [
+        23798,
+        23798
+      ],
+      "items": [
+        [
+          23800,
+          23802,
+          null
+        ],
+        [
+          23803,
+          23805,
+          null
+        ],
+        [
+          23806,
+          23808,
+          "directive"
+        ],
+        [
+          23809,
+          23811,
+          null
+        ]
+      ]
+    },
+    "ArrowParameters": {
+      "clause": "sec-arrow-function-definitions-static-semantics-early-errors",
+      "production": "ArrowParameters : CoverParenthesizedExpressionAndArrowParameterList",
+      "lines": [
+        23813,
+        23813
+      ],
+      "items": [
+        [
+          23815,
+          23817,
+          null
+        ]
+      ]
+    },
+    "Method(Ordinary, ps, xs)": {
+      "clause": "sec-method-definitions-static-semantics-early-errors",
+      "production": "MethodDefinition : ClassElementName `(` UniqueFormalParameters `)` `{` FunctionBody `}`",
+      "lines": [
+        23907,
+        23907
+      ],
+      "items": [
+        [
+          23909,
+          23911,
+          "directive"
+        ],
+        [
+          23912,
+          23914,
+          null
+        ]
+      ]
+    },
+    "Setter(ps, xs)": {
+      "clause": "sec-method-definitions-static-semantics-early-errors",
+      "production": "MethodDefinition : `set` ClassElementName `(` PropertySetParameterList `)` `{` FunctionBody `}`",
+      "lines": [
+        23916,
+        23916
+      ],
+      "items": [
+        [
+          23918,
+          23920,
+          "duplicates"
+        ],
+        [
+          23921,
+          23923,
+          "directive"
+        ],
+        [
+          23924,
+          23926,
+          null
+        ]
+      ]
+    },
+    "Method(Generator, ps, xs)": {
+      "clause": "sec-generator-function-definitions-static-semantics-early-errors",
+      "production": "GeneratorMethod : `*` ClassElementName `(` UniqueFormalParameters `)` `{` GeneratorBody `}`",
+      "lines": [
+        24137,
+        24137
+      ],
+      "items": [
+        [
+          24139,
+          24141,
+          null
+        ],
+        [
+          24142,
+          24144,
+          null
+        ],
+        [
+          24145,
+          24147,
+          "directive"
+        ],
+        [
+          24148,
+          24150,
+          null
+        ]
+      ]
+    },
+    "Function(Generator, ps, xs)": {
+      "clause": "sec-generator-function-definitions-static-semantics-early-errors",
+      "production": "GeneratorDeclaration : `function` `*` BindingIdentifier `(` FormalParameters `)` `{` GeneratorBody `}` `function` `*` `(` FormalParameters `)` `{` GeneratorBody `}` GeneratorExpression : `function` `*` BindingIdentifier? `(` FormalParameters `)` `{` GeneratorBody `}`",
+      "lines": [
+        24152,
+        24159
+      ],
+      "items": [
+        [
+          24161,
+          24163,
+          "strict"
+        ],
+        [
+          24164,
+          24166,
+          null
+        ],
+        [
+          24167,
+          24169,
+          "directive"
+        ],
+        [
+          24170,
+          24172,
+          null
+        ],
+        [
+          24173,
+          24175,
+          null
+        ],
+        [
+          24176,
+          24178,
+          null
+        ],
+        [
+          24179,
+          24181,
+          null
+        ],
+        [
+          24182,
+          24184,
+          null
+        ],
+        [
+          24185,
+          24187,
+          null
+        ]
+      ]
+    },
+    "Method(AsyncGenerator, ps, xs)": {
+      "clause": "sec-async-generator-function-definitions-static-semantics-early-errors",
+      "production": "AsyncGeneratorMethod : `async` `*` ClassElementName `(` UniqueFormalParameters `)` `{` AsyncGeneratorBody `}`",
+      "lines": [
+        24388,
+        24388
+      ],
+      "items": [
+        [
+          24390,
+          24390,
+          null
+        ],
+        [
+          24391,
+          24391,
+          null
+        ],
+        [
+          24392,
+          24392,
+          null
+        ],
+        [
+          24393,
+          24393,
+          "directive"
+        ],
+        [
+          24394,
+          24394,
+          null
+        ]
+      ]
+    },
+    "Function(AsyncGenerator, ps, xs)": {
+      "clause": "sec-async-generator-function-definitions-static-semantics-early-errors",
+      "production": "AsyncGeneratorDeclaration : `async` `function` `*` BindingIdentifier `(` FormalParameters `)` `{` AsyncGeneratorBody `}` `async` `function` `*` `(` FormalParameters `)` `{` AsyncGeneratorBody `}` AsyncGeneratorExpression : `async` `function` `*` BindingIdentifier? `(` FormalParameters `)` `{` AsyncGeneratorBody `}`",
+      "lines": [
+        24396,
+        24403
+      ],
+      "items": [
+        [
+          24405,
+          24405,
+          "strict"
+        ],
+        [
+          24406,
+          24406,
+          null
+        ],
+        [
+          24407,
+          24407,
+          "directive"
+        ],
+        [
+          24408,
+          24408,
+          null
+        ],
+        [
+          24409,
+          24409,
+          null
+        ],
+        [
+          24410,
+          24410,
+          null
+        ],
+        [
+          24411,
+          24411,
+          null
+        ],
+        [
+          24412,
+          24412,
+          null
+        ],
+        [
+          24413,
+          24413,
+          null
+        ],
+        [
+          24414,
+          24414,
+          null
+        ]
+      ]
+    },
+    "Method(Asynchronous, ps, xs)": {
+      "clause": "sec-async-function-definitions-static-semantics-early-errors",
+      "production": "AsyncMethod : `async` ClassElementName `(` UniqueFormalParameters `)` `{` AsyncFunctionBody `}`",
+      "lines": [
+        25332,
+        25334
+      ],
+      "items": [
+        [
+          25336,
+          25336,
+          "directive"
+        ],
+        [
+          25337,
+          25337,
+          null
+        ],
+        [
+          25338,
+          25338,
+          null
+        ],
+        [
+          25339,
+          25339,
+          null
+        ]
+      ]
+    },
+    "Function(Asynchronous, ps, xs)": {
+      "clause": "sec-async-function-definitions-static-semantics-early-errors",
+      "production": "AsyncFunctionDeclaration : `async` `function` BindingIdentifier `(` FormalParameters `)` `{` AsyncFunctionBody `}` `async` `function` `(` FormalParameters `)` `{` AsyncFunctionBody `}` AsyncFunctionExpression : `async` `function` BindingIdentifier? `(` FormalParameters `)` `{` AsyncFunctionBody `}`",
+      "lines": [
+        25341,
+        25348
+      ],
+      "items": [
+        [
+          25350,
+          25350,
+          "directive"
+        ],
+        [
+          25351,
+          25351,
+          null
+        ],
+        [
+          25352,
+          25352,
+          "strict"
+        ],
+        [
+          25353,
+          25353,
+          null
+        ],
+        [
+          25354,
+          25354,
+          null
+        ],
+        [
+          25355,
+          25355,
+          null
+        ],
+        [
+          25356,
+          25356,
+          null
+        ],
+        [
+          25357,
+          25357,
+          null
+        ],
+        [
+          25358,
+          25358,
+          null
+        ]
+      ]
+    },
+    "AsyncBare(xs)": {
+      "clause": "sec-async-arrow-function-definitions-static-semantics-early-errors",
+      "production": "AsyncArrowFunction : `async` AsyncArrowBindingIdentifier `=>` AsyncConciseBody",
+      "lines": [
+        25508,
+        25510
+      ],
+      "items": [
+        [
+          25512,
+          25512,
+          null
+        ]
+      ]
+    },
+    "AsyncCover(ps, xs)": {
+      "clause": "sec-async-arrow-function-definitions-static-semantics-early-errors",
+      "production": "AsyncArrowFunction : CoverCallExpressionAndAsyncArrowHead `=>` AsyncConciseBody",
+      "lines": [
+        25514,
+        25516
+      ],
+      "items": [
+        [
+          25518,
+          25518,
+          null
+        ],
+        [
+          25519,
+          25519,
+          null
+        ],
+        [
+          25520,
+          25520,
+          null
+        ],
+        [
+          25521,
+          25521,
+          null
+        ],
+        [
+          25522,
+          25522,
+          "directive"
+        ]
+      ]
+    }
   },
   "interfaces": {
     "Number::toString": {

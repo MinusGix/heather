@@ -1,0 +1,51 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::early_inputs;
+
+namespace Early {
+    fn unique(names: List<JSString>) → Bool {
+        duplicates(names)
+    }
+
+    fn published(g: Parameters::Group, names: List<JSString>) → Bool {
+        match g {
+            Regular(ps) => ! Parameters::series(ps).simple && duplicates(names),
+            _ => false,
+        }
+    }
+
+    fn directive(h: Head) → Bool {
+        match h {
+            Arrow(ps, xs) => Strict::arrow(xs) && ! Parameters::arrow(ps).simple,
+            Setter(ps, xs) => Strict::function_body(xs) && ! Parameters::setter(ps).simple,
+            AsyncBare(_) => false,
+            AsyncCover(ps, xs) => Strict::async_arrow(xs) && ! Parameters::async_cover(ps),
+            Function(Ordinary, ps, xs) => Strict::function_body(xs) && ! Parameters::group(ps).simple,
+            Method(Ordinary, ps, xs) => Strict::function_body(xs) && ! Parameters::unique(ps).simple,
+            Function(Generator, ps, xs) => Strict::function_body(xs) && ! Parameters::group(ps).simple,
+            Method(Generator, ps, xs) => Strict::function_body(xs) && ! Parameters::unique(ps).simple,
+            Function(AsyncGenerator, ps, xs) => Strict::function_body(xs) && ! Parameters::group(ps).simple,
+            Method(AsyncGenerator, ps, xs) => Strict::function_body(xs) && ! Parameters::unique(ps).simple,
+            Function(Asynchronous, ps, xs) => Strict::function_body(xs) && ! Parameters::group(ps).simple,
+            Method(Asynchronous, ps, xs) => Strict::function_body(xs) && ! Parameters::unique(ps).simple,
+        }
+    }
+
+    fn enforce(h: Head, outer: Strict::Code, names: List<JSString>) → Bool {
+        match h {
+            Arrow(Bare, _) => false,
+            Arrow(Parenthesized(_), _) => unique(names),
+            Setter(_, _) => duplicates(names),
+            AsyncBare(_) => false,
+            AsyncCover(_, _) => unique(names),
+            Function(Ordinary, _, _) => Strict::is_strict(code(h, outer)) && unique(names),
+            Method(Ordinary, _, _) => unique(names),
+            Function(Generator, _, _) => Strict::is_strict(code(h, outer)) && unique(names),
+            Method(Generator, _, _) => unique(names),
+            Function(AsyncGenerator, _, _) => Strict::is_strict(code(h, outer)) && unique(names),
+            Method(AsyncGenerator, _, _) => unique(names),
+            Function(Asynchronous, _, _) => Strict::is_strict(code(h, outer)) && unique(names),
+            Method(Asynchronous, _, _) => unique(names),
+        }
+    }
+}

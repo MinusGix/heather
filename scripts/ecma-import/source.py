@@ -14,10 +14,11 @@ import element_table
 import parameter_grammar
 import strict_schema
 import asi_schema
+import early_schema
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "74cc06b189b0de49fb1396d67c42400ceaf3dfe8060946188d980907e4821983"
+SNAPSHOT_SHA256 = "1ae6cfebc7c4e8873f733c47659a1649ccf5d114e9aed4ec79e3f9644bfdb30e"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -899,6 +900,7 @@ class Algorithm:
     indices: key_schema.Bounds | None = None
     strictness: strict_schema.Rules | None = None
     semicolons: asi_schema.Rules | None = None
+    early: tuple[tuple[early_schema.Site, tuple[early_schema.Rule, ...]], ...] = ()
 
     def line(self, index):
         if self.conversion and index >= self.conversion.steps_before:
@@ -1103,7 +1105,7 @@ def subtree(clause):
         yield from subtree(child)
 
 
-def clauses(text, wanted=HEADERS | PRODUCTIONS | strict_schema.PROSE | asi_schema.PROSE | {PRIVATE_TABLE: None, CLASS_TABLE: None}):
+def clauses(text, wanted=HEADERS | PRODUCTIONS | strict_schema.PROSE | asi_schema.PROSE | early_schema.PROSE | {PRIVATE_TABLE: None, CLASS_TABLE: None}):
     # A lookahead finds both parent and child without consuming the
     # child. Require the closing tag at the opening indentation.
     expected = dict.fromkeys(c for root in wanted for c in subtree(root))
@@ -1280,6 +1282,7 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
         truncation(snapshot)
     if productions.keys() & parameter_grammar.METHOD.keys():
         parameter_grammar.excerpt(snapshot)
+    early = early_schema.source(snapshot)[0] if strict_schema.IS_STRICT in headers else ()
     semicolons = asi_schema.source(snapshot)[2] if strict_schema.IS_STRICT in headers else None
     strictness = None
     if strict_schema.IS_STRICT in headers or productions.keys() & strict_schema.METHOD.keys():
@@ -1360,7 +1363,8 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
                                          attributes=attributes if clause in PROPERTY_RULES else None,
                                          indices=indices if clause in KEY_HEADERS or clause in ARRAY_METHODS else None,
                                          strictness=strictness if clause == strict_schema.IS_STRICT else None,
-                                         semicolons=semicolons if clause == strict_schema.IS_STRICT else None)
+                                         semicolons=semicolons if clause == strict_schema.IS_STRICT else None,
+                                         early=early if clause == strict_schema.IS_STRICT else ())
             production = ""
         if production or seen.keys() != expected.keys():
             raise ValueError(f"{clause}: missing algorithm for {production or expected.keys() - seen.keys()}")

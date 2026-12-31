@@ -550,6 +550,13 @@ It needs no initializer expressions or contents of binding patterns.
 The [prefix theorem](javascript-arrays.md#which-parameters-count) checks
 its behavior independently of the parser for specification steps.
 
+[Parameter early errors](javascript-functions.md) combine the generated
+body and parameter operations. The two checked versions keep the
+published grammar separate from a proposed correction to
+[TC39 issue #4068](https://github.com/tc39/ecma262/issues/4068).
+The [repair theorem](../../examples/javascript/early_coverage.hthr)
+gives necessary and sufficient conditions for a new rejection.
+
 [Function properties](javascript-arrays.md#how-long-can-a-function-name-be)
 use the same ordinary write and creation log. The
 [reader](../../scripts/ecma-import/function_model.py) binds locals in

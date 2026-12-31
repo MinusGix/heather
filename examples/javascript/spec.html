@@ -4449,6 +4449,25 @@
       </emu-note>
     </emu-clause>
 
+    <emu-clause id="sec-parameter-lists-static-semantics-early-errors">
+      <h1>Static Semantics: Early Errors</h1>
+      <emu-grammar>UniqueFormalParameters : FormalParameters</emu-grammar>
+      <ul>
+        <li>
+          It is a Syntax Error if the BoundNames of |FormalParameters| contains any duplicate elements.
+        </li>
+      </ul>
+      <emu-grammar>FormalParameters : FormalParameterList</emu-grammar>
+      <ul>
+        <li>
+          It is a Syntax Error if IsSimpleParameterList of |FormalParameterList| is *false* and the BoundNames of |FormalParameterList| contains any duplicate elements.
+        </li>
+      </ul>
+      <emu-note>
+        <p>Multiple occurrences of the same |BindingIdentifier| in a |FormalParameterList| is only allowed for functions which have simple parameter lists and which are not defined in strict mode code.</p>
+      </emu-note>
+    </emu-clause>
+
     <emu-clause id="sec-static-semantics-issimpleparameterlist" oldids="sec-destructuring-binding-patterns-static-semantics-issimpleparameterlist,sec-function-definitions-static-semantics-issimpleparameterlist,sec-arrow-function-definitions-static-semantics-issimpleparameterlist,sec-async-arrow-function-definitions-static-semantics-IsSimpleParameterList" type="sdo">
       <h1>Static Semantics: IsSimpleParameterList ( ): a Boolean</h1>
       <dl class="header">
@@ -4593,6 +4612,65 @@
       </emu-alg>
     </emu-clause>
 
+    <emu-clause id="sec-function-definitions-static-semantics-early-errors">
+      <h1>Static Semantics: Early Errors</h1>
+      <emu-grammar>
+        FunctionDeclaration :
+          `function` BindingIdentifier `(` FormalParameters `)` `{` FunctionBody `}`
+          `function` `(` FormalParameters `)` `{` FunctionBody `}`
+
+        FunctionExpression :
+          `function` BindingIdentifier? `(` FormalParameters `)` `{` FunctionBody `}`
+      </emu-grammar>
+      <ul>
+        <li>
+          If IsStrict(|FormalParameters|) is *true*, the Early Error rules for <emu-grammar>UniqueFormalParameters : FormalParameters</emu-grammar> are applied.
+        </li>
+        <li>
+          If |BindingIdentifier| is present and IsStrict(|BindingIdentifier|) is *true*, it is a Syntax Error if the StringValue of |BindingIdentifier| is either *"eval"* or *"arguments"*.
+        </li>
+        <li>
+          It is a Syntax Error if FunctionBodyContainsUseStrict of |FunctionBody| is *true* and IsSimpleParameterList of |FormalParameters| is *false*.
+        </li>
+        <li>
+          It is a Syntax Error if any element of the BoundNames of |FormalParameters| also occurs in the LexicallyDeclaredNames of |FunctionBody|.
+        </li>
+        <li>
+          It is a Syntax Error if |FormalParameters| Contains |SuperProperty| is *true*.
+        </li>
+        <li>
+          It is a Syntax Error if |FunctionBody| Contains |SuperProperty| is *true*.
+        </li>
+        <li>
+          It is a Syntax Error if |FormalParameters| Contains |SuperCall| is *true*.
+        </li>
+        <li>
+          It is a Syntax Error if |FunctionBody| Contains |SuperCall| is *true*.
+        </li>
+      </ul>
+      <emu-note>
+        <p>The LexicallyDeclaredNames of a |FunctionBody| does not include identifiers bound using var or function declarations.</p>
+      </emu-note>
+      <emu-grammar>FunctionBody : FunctionStatementList</emu-grammar>
+      <ul>
+        <li>
+          It is a Syntax Error if the LexicallyDeclaredNames of |FunctionStatementList| contains any duplicate entries.
+        </li>
+        <li>
+          It is a Syntax Error if any element of the LexicallyDeclaredNames of |FunctionStatementList| also occurs in the VarDeclaredNames of |FunctionStatementList|.
+        </li>
+        <li>
+          It is a Syntax Error if ContainsDuplicateLabels of |FunctionStatementList| with argument « » is *true*.
+        </li>
+        <li>
+          It is a Syntax Error if ContainsUndefinedBreakTarget of |FunctionStatementList| with argument « » is *true*.
+        </li>
+        <li>
+          It is a Syntax Error if ContainsUndefinedContinueTarget of |FunctionStatementList| with arguments « » and « » is *true*.
+        </li>
+      </ul>
+    </emu-clause>
+
     <emu-clause id="sec-static-semantics-functionbodycontainsusestrict" oldids="sec-function-definitions-static-semantics-containsusestrict" type="sdo">
       <h1>Static Semantics: FunctionBodyContainsUseStrict ( ): a Boolean</h1>
       <dl class="header">
@@ -4602,6 +4680,31 @@
         1. If the Directive Prologue of |FunctionBody| contains a Use Strict Directive, return *true*.
         1. Return *false*.
       </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-arrow-function-definitions-static-semantics-early-errors">
+      <h1>Static Semantics: Early Errors</h1>
+      <emu-grammar>ArrowFunction : ArrowParameters `=>` ConciseBody</emu-grammar>
+      <ul>
+        <li>
+          It is a Syntax Error if |ArrowParameters| Contains |YieldExpression| is *true*.
+        </li>
+        <li>
+          It is a Syntax Error if |ArrowParameters| Contains |AwaitExpression| is *true*.
+        </li>
+        <li>
+          It is a Syntax Error if ConciseBodyContainsUseStrict of |ConciseBody| is *true* and IsSimpleParameterList of |ArrowParameters| is *false*.
+        </li>
+        <li>
+          It is a Syntax Error if any element of the BoundNames of |ArrowParameters| also occurs in the LexicallyDeclaredNames of |ConciseBody|.
+        </li>
+      </ul>
+      <emu-grammar>ArrowParameters : CoverParenthesizedExpressionAndArrowParameterList</emu-grammar>
+      <ul>
+        <li>
+          |CoverParenthesizedExpressionAndArrowParameterList| must cover an |ArrowFormalParameters|.
+        </li>
+      </ul>
     </emu-clause>
 
     <emu-clause id="sec-static-semantics-concisebodycontainsusestrict" oldids="sec-arrow-function-definitions-static-semantics-containsusestrict" type="sdo">
@@ -4616,6 +4719,171 @@
       <emu-alg>
         1. Return FunctionBodyContainsUseStrict of |FunctionBody|.
       </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-method-definitions-static-semantics-early-errors">
+      <h1>Static Semantics: Early Errors</h1>
+      <emu-grammar>MethodDefinition : ClassElementName `(` UniqueFormalParameters `)` `{` FunctionBody `}`</emu-grammar>
+      <ul>
+        <li>
+          It is a Syntax Error if FunctionBodyContainsUseStrict of |FunctionBody| is *true* and IsSimpleParameterList of |UniqueFormalParameters| is *false*.
+        </li>
+        <li>
+          It is a Syntax Error if any element of the BoundNames of |UniqueFormalParameters| also occurs in the LexicallyDeclaredNames of |FunctionBody|.
+        </li>
+      </ul>
+      <emu-grammar>MethodDefinition : `set` ClassElementName `(` PropertySetParameterList `)` `{` FunctionBody `}`</emu-grammar>
+      <ul>
+        <li>
+          It is a Syntax Error if the BoundNames of |PropertySetParameterList| contains any duplicate elements.
+        </li>
+        <li>
+          It is a Syntax Error if FunctionBodyContainsUseStrict of |FunctionBody| is *true* and IsSimpleParameterList of |PropertySetParameterList| is *false*.
+        </li>
+        <li>
+          It is a Syntax Error if any element of the BoundNames of |PropertySetParameterList| also occurs in the LexicallyDeclaredNames of |FunctionBody|.
+        </li>
+      </ul>
+    </emu-clause>
+
+    <emu-clause id="sec-generator-function-definitions-static-semantics-early-errors">
+      <h1>Static Semantics: Early Errors</h1>
+      <emu-grammar>GeneratorMethod : `*` ClassElementName `(` UniqueFormalParameters `)` `{` GeneratorBody `}`</emu-grammar>
+      <ul>
+        <li>
+          It is a Syntax Error if HasDirectSuper of |GeneratorMethod| is *true*.
+        </li>
+        <li>
+          It is a Syntax Error if |UniqueFormalParameters| Contains |YieldExpression| is *true*.
+        </li>
+        <li>
+          It is a Syntax Error if FunctionBodyContainsUseStrict of |GeneratorBody| is *true* and IsSimpleParameterList of |UniqueFormalParameters| is *false*.
+        </li>
+        <li>
+          It is a Syntax Error if any element of the BoundNames of |UniqueFormalParameters| also occurs in the LexicallyDeclaredNames of |GeneratorBody|.
+        </li>
+      </ul>
+      <emu-grammar>
+        GeneratorDeclaration :
+          `function` `*` BindingIdentifier `(` FormalParameters `)` `{` GeneratorBody `}`
+          `function` `*` `(` FormalParameters `)` `{` GeneratorBody `}`
+
+        GeneratorExpression :
+          `function` `*` BindingIdentifier? `(` FormalParameters `)` `{` GeneratorBody `}`
+      </emu-grammar>
+      <ul>
+        <li>
+          If IsStrict(|FormalParameters|) is *true*, the Early Error rules for <emu-grammar>UniqueFormalParameters : FormalParameters</emu-grammar> are applied.
+        </li>
+        <li>
+          If |BindingIdentifier| is present and IsStrict(|BindingIdentifier|) is *true*, it is a Syntax Error if the StringValue of |BindingIdentifier| is either *"eval"* or *"arguments"*.
+        </li>
+        <li>
+          It is a Syntax Error if FunctionBodyContainsUseStrict of |GeneratorBody| is *true* and IsSimpleParameterList of |FormalParameters| is *false*.
+        </li>
+        <li>
+          It is a Syntax Error if any element of the BoundNames of |FormalParameters| also occurs in the LexicallyDeclaredNames of |GeneratorBody|.
+        </li>
+        <li>
+          It is a Syntax Error if |FormalParameters| Contains |YieldExpression| is *true*.
+        </li>
+        <li>
+          It is a Syntax Error if |FormalParameters| Contains |SuperProperty| is *true*.
+        </li>
+        <li>
+          It is a Syntax Error if |GeneratorBody| Contains |SuperProperty| is *true*.
+        </li>
+        <li>
+          It is a Syntax Error if |FormalParameters| Contains |SuperCall| is *true*.
+        </li>
+        <li>
+          It is a Syntax Error if |GeneratorBody| Contains |SuperCall| is *true*.
+        </li>
+      </ul>
+    </emu-clause>
+
+    <emu-clause id="sec-async-generator-function-definitions-static-semantics-early-errors">
+      <h1>Static Semantics: Early Errors</h1>
+      <emu-grammar>AsyncGeneratorMethod : `async` `*` ClassElementName `(` UniqueFormalParameters `)` `{` AsyncGeneratorBody `}`</emu-grammar>
+      <ul>
+        <li>It is a Syntax Error if HasDirectSuper of |AsyncGeneratorMethod| is *true*.</li>
+        <li>It is a Syntax Error if |UniqueFormalParameters| Contains |YieldExpression| is *true*.</li>
+        <li>It is a Syntax Error if |UniqueFormalParameters| Contains |AwaitExpression| is *true*.</li>
+        <li>It is a Syntax Error if FunctionBodyContainsUseStrict of |AsyncGeneratorBody| is *true* and IsSimpleParameterList of |UniqueFormalParameters| is *false*.</li>
+        <li>It is a Syntax Error if any element of the BoundNames of |UniqueFormalParameters| also occurs in the LexicallyDeclaredNames of |AsyncGeneratorBody|.</li>
+      </ul>
+      <emu-grammar>
+        AsyncGeneratorDeclaration :
+          `async` `function` `*` BindingIdentifier `(` FormalParameters `)` `{` AsyncGeneratorBody `}`
+          `async` `function` `*` `(` FormalParameters `)` `{` AsyncGeneratorBody `}`
+
+        AsyncGeneratorExpression :
+          `async` `function` `*` BindingIdentifier? `(` FormalParameters `)` `{` AsyncGeneratorBody `}`
+      </emu-grammar>
+      <ul>
+        <li>If IsStrict(|FormalParameters|) is *true*, the Early Error rules for <emu-grammar>UniqueFormalParameters : FormalParameters</emu-grammar> are applied.</li>
+        <li>If |BindingIdentifier| is present and IsStrict(|BindingIdentifier|) is *true*, it is a Syntax Error if the StringValue of |BindingIdentifier| is either *"eval"* or *"arguments"*.</li>
+        <li>It is a Syntax Error if FunctionBodyContainsUseStrict of |AsyncGeneratorBody| is *true* and IsSimpleParameterList of |FormalParameters| is *false*.</li>
+        <li>It is a Syntax Error if any element of the BoundNames of |FormalParameters| also occurs in the LexicallyDeclaredNames of |AsyncGeneratorBody|.</li>
+        <li>It is a Syntax Error if |FormalParameters| Contains |YieldExpression| is *true*.</li>
+        <li>It is a Syntax Error if |FormalParameters| Contains |AwaitExpression| is *true*.</li>
+        <li>It is a Syntax Error if |FormalParameters| Contains |SuperProperty| is *true*.</li>
+        <li>It is a Syntax Error if |AsyncGeneratorBody| Contains |SuperProperty| is *true*.</li>
+        <li>It is a Syntax Error if |FormalParameters| Contains |SuperCall| is *true*.</li>
+        <li>It is a Syntax Error if |AsyncGeneratorBody| Contains |SuperCall| is *true*.</li>
+      </ul>
+    </emu-clause>
+
+    <emu-clause id="sec-async-function-definitions-static-semantics-early-errors">
+      <h1>Static Semantics: Early Errors</h1>
+      <emu-grammar>
+        AsyncMethod : `async` ClassElementName `(` UniqueFormalParameters `)` `{` AsyncFunctionBody `}`
+      </emu-grammar>
+      <ul>
+        <li>It is a Syntax Error if FunctionBodyContainsUseStrict of |AsyncFunctionBody| is *true* and IsSimpleParameterList of |UniqueFormalParameters| is *false*.</li>
+        <li>It is a Syntax Error if HasDirectSuper of |AsyncMethod| is *true*.</li>
+        <li>It is a Syntax Error if |UniqueFormalParameters| Contains |AwaitExpression| is *true*.</li>
+        <li>It is a Syntax Error if any element of the BoundNames of |UniqueFormalParameters| also occurs in the LexicallyDeclaredNames of |AsyncFunctionBody|.</li>
+      </ul>
+      <emu-grammar>
+        AsyncFunctionDeclaration :
+          `async` `function` BindingIdentifier `(` FormalParameters `)` `{` AsyncFunctionBody `}`
+          `async` `function` `(` FormalParameters `)` `{` AsyncFunctionBody `}`
+
+        AsyncFunctionExpression :
+          `async` `function` BindingIdentifier? `(` FormalParameters `)` `{` AsyncFunctionBody `}`
+      </emu-grammar>
+      <ul>
+        <li>It is a Syntax Error if FunctionBodyContainsUseStrict of |AsyncFunctionBody| is *true* and IsSimpleParameterList of |FormalParameters| is *false*.</li>
+        <li>It is a Syntax Error if |FormalParameters| Contains |AwaitExpression| is *true*.</li>
+        <li>If IsStrict(|FormalParameters|) is *true*, the Early Error rules for <emu-grammar>UniqueFormalParameters : FormalParameters</emu-grammar> are applied.</li>
+        <li>If |BindingIdentifier| is present and IsStrict(|BindingIdentifier|) is *true*, it is a Syntax Error if the StringValue of |BindingIdentifier| is either *"eval"* or *"arguments"*.</li>
+        <li>It is a Syntax Error if any element of the BoundNames of |FormalParameters| also occurs in the LexicallyDeclaredNames of |AsyncFunctionBody|.</li>
+        <li>It is a Syntax Error if |FormalParameters| Contains |SuperProperty| is *true*.</li>
+        <li>It is a Syntax Error if |AsyncFunctionBody| Contains |SuperProperty| is *true*.</li>
+        <li>It is a Syntax Error if |FormalParameters| Contains |SuperCall| is *true*.</li>
+        <li>It is a Syntax Error if |AsyncFunctionBody| Contains |SuperCall| is *true*.</li>
+      </ul>
+    </emu-clause>
+
+    <emu-clause id="sec-async-arrow-function-definitions-static-semantics-early-errors">
+      <h1>Static Semantics: Early Errors</h1>
+      <emu-grammar>
+        AsyncArrowFunction : `async` AsyncArrowBindingIdentifier `=>` AsyncConciseBody
+      </emu-grammar>
+      <ul>
+        <li>It is a Syntax Error if any element of the BoundNames of |AsyncArrowBindingIdentifier| also occurs in the LexicallyDeclaredNames of |AsyncConciseBody|.</li>
+      </ul>
+      <emu-grammar>
+        AsyncArrowFunction : CoverCallExpressionAndAsyncArrowHead `=>` AsyncConciseBody
+      </emu-grammar>
+      <ul>
+        <li>|CoverCallExpressionAndAsyncArrowHead| must cover an |AsyncArrowHead|.</li>
+        <li>It is a Syntax Error if |CoverCallExpressionAndAsyncArrowHead| Contains |YieldExpression| is *true*.</li>
+        <li>It is a Syntax Error if |CoverCallExpressionAndAsyncArrowHead| Contains |AwaitExpression| is *true*.</li>
+        <li>It is a Syntax Error if any element of the BoundNames of |CoverCallExpressionAndAsyncArrowHead| also occurs in the LexicallyDeclaredNames of |AsyncConciseBody|.</li>
+        <li>It is a Syntax Error if AsyncConciseBodyContainsUseStrict of |AsyncConciseBody| is *true* and IsSimpleParameterList of |CoverCallExpressionAndAsyncArrowHead| is *false*.</li>
+      </ul>
     </emu-clause>
 
     <emu-clause id="sec-static-semantics-asyncconcisebodycontainsusestrict" oldids="sec-async-arrow-function-definitions-static-semantics-containsusestrict" type="sdo">

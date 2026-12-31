@@ -94,6 +94,31 @@ An arrow in the last column marks delegation to the sole child.
 | [`AsyncGeneratorBody[0,0].FunctionBodyContainsUseStrict`](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L24376-L24377) | → `FunctionBody` |
 | [`AsyncFunctionBody[0,0].FunctionBodyContainsUseStrict`](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L25305-L25306) | → `FunctionBody` |
 
+## Parameter early errors
+
+[early_rules.hthr L5](early_rules.hthr#L5-L51) checks uniqueness and local use strict directives.
+Each condition links to its own list item. The last column counts the other
+conditions at that production, including checks on names and nested expressions.
+
+| Production | Checked conditions | Other conditions |
+|---|---|---:|
+| [UniqueFormalParameters](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L23293-L23293) | [duplicate bindings](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L23295-L23297) | 0 |
+| [FormalParameters](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L23299-L23299) | [non-simple list](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L23301-L23303) | 0 |
+| [Function declaration or expression](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L23582-L23589) | [strict formals](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L23591-L23593), [local directive](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L23597-L23599) | 6 |
+| [FunctionBody](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L23619-L23619) | — | 5 |
+| [ArrowFunction](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L23798-L23798) | [local directive](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L23806-L23808) | 3 |
+| [ArrowParameters](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L23813-L23813) | — | 1 |
+| [MethodDefinition (Method)](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L23907-L23907) | [local directive](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L23909-L23911) | 1 |
+| [MethodDefinition (Setter)](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L23916-L23916) | [duplicate bindings](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L23918-L23920), [local directive](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L23921-L23923) | 1 |
+| [GeneratorMethod](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L24137-L24137) | [local directive](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L24145-L24147) | 3 |
+| [Generator declaration or expression](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L24152-L24159) | [strict formals](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L24161-L24163), [local directive](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L24167-L24169) | 7 |
+| [AsyncGeneratorMethod](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L24388-L24388) | [local directive](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L24393-L24393) | 4 |
+| [AsyncGenerator declaration or expression](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L24396-L24403) | [strict formals](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L24405-L24405), [local directive](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L24407-L24407) | 8 |
+| [AsyncMethod](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L25332-L25334) | [local directive](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L25336-L25336) | 3 |
+| [AsyncFunction declaration or expression](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L25341-L25348) | [local directive](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L25350-L25350), [strict formals](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L25352-L25352) | 7 |
+| [AsyncArrowFunction (AsyncBare)](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L25508-L25510) | — | 1 |
+| [AsyncArrowFunction (AsyncCover)](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L25514-L25516) | [local directive](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L25522-L25522) | 4 |
+
 ## Finding a rule
 
 The first column opens the exact lines at the pinned TC39 revision.

@@ -955,8 +955,8 @@ starts on the left and stops at the first outer default.
 [`note`](../../examples/javascript/parameter_note.hthr) covers ordinary and
 unique formals, a setter, both shapes of synchronous arrows, and both
 forms used in creating async arrows. A covered grammar is supplied
-already refined. We do not parse source code or check arbitrary early
-errors here. [`includes_all`](../../examples/javascript/parameter_bound.hthr)
+already refined. The [parameter early errors](javascript-functions.md)
+check local directives and duplicate bindings separately. [`includes_all`](../../examples/javascript/parameter_bound.hthr)
 shows when the count equals the number of syntactic parameters, including
 a possible rest parameter in the latter. Exactly those lists without
 rest or outer defaults qualify. Simplicity also forbids patterns, so the

@@ -1,0 +1,64 @@
+// The parse-node projections used by the parameter early errors.
+// Function and method bodies are blocks. A concise body can also be
+// a single expression. The ordinary arrow form covers a bare name
+// and a parenthesized head. The async forms have separate productions.
+import self::parameter_nodes;
+import self::directives;
+
+namespace Early {
+    inductive Flavor {
+        Ordinary,
+        Generator,
+        Asynchronous,
+        AsyncGenerator,
+    }
+
+    inductive Head {
+        Function(kind: Flavor, params: Parameters::Group, body: List<Strict::Item>),
+        Method(kind: Flavor, params: Parameters::Group, body: List<Strict::Item>),
+        Setter(param: Parameters::Parameter, body: List<Strict::Item>),
+        Arrow(params: Parameters::Arrow, body: Strict::Concise),
+        AsyncBare(body: Strict::Concise),
+        AsyncCover(params: Parameters::Group, body: Strict::Concise),
+    }
+
+    fn site(h: Head) → Parameters::Site {
+        match h {
+            Function(_, ps, _) => FunctionFormals(ps),
+            Method(_, ps, _) => UniqueFormals(ps),
+            Setter(p, _) => PropertySetter(p),
+            Arrow(a, _) => ArrowFormals(a),
+            AsyncBare(_) => AsyncBinding,
+            AsyncCover(ps, _) => CoveredFormals(ps),
+        }
+    }
+
+    fn body(h: Head) → Strict::Concise {
+        match h {
+            Function(_, _, xs) => BlockBody(xs),
+            Method(_, _, xs) => BlockBody(xs),
+            Setter(_, xs) => BlockBody(xs),
+            Arrow(_, b) => b,
+            AsyncBare(b) => b,
+            AsyncCover(_, b) => b,
+        }
+    }
+
+    fn statements(b: Strict::Concise) → List<Strict::Item> {
+        match b {
+            ExpressionBody => [],
+            BlockBody(xs) => xs,
+        }
+    }
+
+    fn code(h: Head, outer: Strict::Code) → Strict::Code {
+        FunctionCode(statements(body(h)), outer)
+    }
+
+    fn duplicates(names: List<JSString>) → Bool {
+        match nodup_dec(Restricted::dec_eq, names) {
+            Inl(_) => false,
+            Inr(_) => true,
+        }
+    }
+}
