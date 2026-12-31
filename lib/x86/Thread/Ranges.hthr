@@ -3,7 +3,8 @@
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop::{ chain, flip };
 import std::num;
-import std::tactic::bv_decide;
+import std::data::bitvec::ring;
+import std::data::bitvec::signed;
 import x86::Base::Bits;
 import x86::Init::Basic;
 import x86::Std::BitVec;
@@ -27,21 +28,58 @@ theorem some_below(a, n: ℕ, h: a < n): 0 < n { by omega }
 
 theorem at_most_below(a, b, c: ℕ, h: a <= b, g: b < c): a < c { by omega }
 
-// A place `d` before `y` can't be close after both starts.
+// A sum below its first summand has crossed the modulus.
+priv theorem crossed(d, q, m: ℕ, h: (d + q) % m < d): blt(q, BitVec::diff(0, m, d) % m) = false {
+    have small := mod_le(m - d, m);
+    have bound: (m - d) % m < Succ(q) := if fits: d + q < m {
+        rw(mod_of_lt(d + q, m, fits)) in h;
+        by omega
+    } else {
+        by omega
+    };
+    leb_false(bound)
+}
+
 theorem one_near(
     d, q: Bits(64),
     h: blt((d + q).to_nat(), d.to_nat()),
 ): blt(q.to_nat(), Bits::toNat(bv(0, 64) - d)) = false {
-    by bv_decide
+    have less: (d + q).to_nat() < d.to_nat() := le_of_leb(h);
+    rw(BitVec::to_nat_add_mod) in less;
+    have eq: Bits::toNat(bv(0, 64) - d) = BitVec::diff(0, 2 ^ 64, d.to_nat()) % 2 ^ 64 := {
+        have reduced := BitVec::to_nat_sub_mod(bv(0, 64), d);
+        rw(BitVec::to_nat_of_nat(64, 0, pow_two_pos(64))) in reduced;
+        reduced
+    };
+    rw(eq);
+    crossed(d.to_nat(), q.to_nat(), 2 ^ 64, less)
 }
 
-theorem one_away(a, x: Bits(64), h: blt((x - a).to_nat(), 1)): x = a { by bv_decide }
+theorem one_away(a, x: Bits(64), h: blt((x - a).to_nat(), 1)): x = a {
+    have less: (x - a).to_nat() < 1 := le_of_leb(h);
+    have number: (x - a).to_nat() = 0 := by omega;
+    have zero: x - a = bv(0, 64) := BitVec::to_nat_inj(number);
+    have cancel := BitVec::sub_add_cancel(x, a);
+    rw(zero, BitVec::zero_add) in cancel;
+    cancel.symm
+}
 
-theorem nothing_away(a: Bits(64)): bv(0, 64) = a - a { by bv_decide }
+theorem nothing_away(a: Bits(64)): bv(0, 64) = a - a {
+    BitVec::add_sub_cancel(bv(0, 64), a).symm.trans(cong_fn(λ (v: Linear) => v - a, BitVec::zero_add(a)))
+}
 
-theorem by_way(a, x, y: Bits(64)): a - x = (y - x) + (a - y) { by bv_decide }
+theorem by_way(a, x, y: Bits(64)): a - x = (y - x) + (a - y) {
+    have back: (y - x) + (a - y) + x = a := {
+        rw(BitVec::add_comm(y - x, a - y), BitVec::add_assoc, BitVec::sub_add_cancel, BitVec::sub_add_cancel);
+        Refl()
+    };
+    cong_fn(λ (v: Linear) => v - x, back.symm).trans(BitVec::add_sub_cancel(_, _))
+}
 
-theorem way_back(x, y: Bits(64)): x - y = bv(0, 64) - (y - x) { by bv_decide }
+theorem way_back(x, y: Bits(64)): x - y = bv(0, 64) - (y - x) {
+    have back: bv(0, 64) = (x - y) + (y - x) := nothing_away(y).trans(by_way(y, y, x));
+    cong_fn(λ (v: Linear) => v - (y - x), back).trans(BitVec::add_sub_cancel(_, _)).symm
+}
 
 theorem either_far(
     a, x, y: Bits(64),
