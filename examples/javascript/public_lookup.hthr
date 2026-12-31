@@ -1,0 +1,63 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::display_inputs;
+
+// ECMA-262 #sec-frompropertydescriptor
+fn PropertyDescriptor::entries(d: PropertyDescriptor) → List<DescriptorEntry> {
+    DescriptorEntry::collect(d, [ValueKey, WritableKey, GetterKey, SetterKey, EnumerableKey, ConfigurableKey])
+}
+
+fn DescriptorFactory::build_descriptor<S>(
+    factory: DescriptorFactory<S>,
+    ops: PropertyOps<S>,
+    items: List<DescriptorEntry>,
+) → Eval<S, Value> {
+    let obj <- factory.create(Some(factory.proto), None);
+    <- Eval::for_each(items, λ e => factory.ordinary.create_or_throw(ops, obj, e.name.key(), e.value));
+    Eval::pure(Object(obj))
+}
+
+fn DescriptorFactory::from_property_descriptor<S>(
+    factory: DescriptorFactory<S>,
+    ops: PropertyOps<S>,
+    input: Option<PropertyDescriptor>,
+) → Eval<S, Value> {
+    match input {
+        None => Eval::pure(Undefined),
+        Some(d) => factory.build_descriptor(ops, d.entries()),
+    }
+}
+
+// ECMA-262 #sec-reflect.getownpropertydescriptor
+fn Calls::reflect_get_own_property_descriptor<S>(
+    vm: Calls<S>,
+    symbol: ℕ,
+    digits: DecimalFormat,
+    target, input: Value,
+    method: OwnLookup<S>,
+    factory: DescriptorFactory<S>,
+) → Eval<S, Value> {
+    match target {
+        Object(obj) => {
+            let k <- vm.to_property_key(symbol, digits, input);
+            let desc <- method(obj, k);
+            factory.from_property_descriptor(vm.ops, desc.map(OwnProperty::describe))
+        },
+        _ => vm.ops.error(TypeError),
+    }
+}
+
+// ECMA-262 #sec-object.getownpropertydescriptor
+fn Calls::object_get_own_property_descriptor<S>(
+    vm: Calls<S>,
+    symbol: ℕ,
+    digits: DecimalFormat,
+    target, input: Value,
+    method: OwnLookup<S>,
+    factory: DescriptorFactory<S>,
+) → Eval<S, Value> {
+    let obj <- vm.ops.to_object(target);
+    let k <- vm.to_property_key(symbol, digits, input);
+    let desc <- method(obj, k);
+    factory.from_property_descriptor(vm.ops, desc.map(OwnProperty::describe))
+}

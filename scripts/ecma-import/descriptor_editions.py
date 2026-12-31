@@ -7,6 +7,8 @@ import define_model
 import descriptor_model
 import descriptor_schema
 import write_model
+import display_model
+from source import LOOKUP_ENTRY
 from source import (DEFINE_RULES, PROPERTY_RULES, DESCRIPTOR_CLASS, DESC_COMPLETE, DIRECTORY, VALIDATE_DESC, WRITE_ENTRY,
                     clauses, pinned_snapshot, read_algorithms, table)
 from structured import require
@@ -14,9 +16,9 @@ from tc39_proposal import pins, read_pin, regenerate
 
 
 PINS = pins("descriptor",
-            "2b01b71a69f1749b68e392d3cddfe6d391d9aad5963888c7a5dd6cc89513c251",
-            "2f0b9f1dd58e028f32a239d7ade3e0d144e108c46d37fa949ebf4f9661599de3",
-            "81a0d377d525f9910b3ddec1ade690278f49831dc6312dc775f5fddca024c260")
+            "b8e9bb71d91da7b9fa1ecf04cda03474c17decd570e62f12a4cb755f819badb5",
+            "98cc9c0679debf5ea9bb919cdcc84e01030972599c424eb28cd508906b5baae9",
+            "1a3357b011fe51acdc9f683d8db42908342072e172c90c5e5a4c63e0a7461100")
 VERSIONS = DIRECTORY / "descriptor_versions.hthr"
 
 
@@ -36,6 +38,7 @@ def plans(text, earlier=False):
     rules = read_algorithms(text, headers=headers, productions={})
     result = {r.clause: (define_model.read(r, earlier).plan if r.clause in DEFINE_RULES
                          else write_model.read(r).plan if r.clause in WRITE_ENTRY
+                         else display_model.read(r).plan if r.clause in LOOKUP_ENTRY
                          else descriptor_model.read(r, earlier)) for r in rules}
     require(result[VALIDATE_DESC].defaults == result[DESC_COMPLETE].defaults,
             "the default record and attribute table disagree")
@@ -71,7 +74,7 @@ def verify():
 if __name__ == "__main__":
     try:
         regenerate(__doc__, PINS, snapshot, checked)
-        print("Compared descriptor classification, defaults and definition in ES2025, ES2026 and the draft.")
+        print("Compared descriptor classification, defaults, definition and lookup in ES2025, ES2026 and the draft.")
         print("Only the ES2025 classifiers also accept undefined. All three return false for that input.")
     except (OSError, ValueError) as error:
         sys.exit(str(error))

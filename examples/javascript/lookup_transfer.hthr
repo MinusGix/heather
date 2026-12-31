@@ -1,0 +1,103 @@
+// Follow an object from getOwnPropertyDescriptor into defineProperty.
+// Both public calls and the ordinary definition run in the same heap.
+import self::display_switch;
+import self::define_twice;
+import self::descriptor_omission;
+
+namespace Display {
+    fn read<S>(
+        reflect: Bool,
+        vm: Calls<S>,
+        symbol: ℕ,
+        digits: DecimalFormat,
+        id: ℕ,
+        k: PropertyKey,
+        method: OwnLookup<S>,
+        f: DescriptorFactory<S>,
+    ) → Eval<S, Value> {
+        if reflect {
+            vm.reflect_get_own_property_descriptor(symbol, digits, Object(id), k.value(), method, f)
+        } else {
+            vm.object_get_own_property_descriptor(symbol, digits, Object(id), k.value(), method, f)
+        }
+    }
+
+    fn transfer<S>(
+        reflect: Bool,
+        vm: Calls<S>,
+        host: Host,
+        symbol: ℕ,
+        digits: DecimalFormat,
+        from, to: ℕ,
+        k, key: PropertyKey,
+        method: OwnLookup<S>,
+        f: DescriptorFactory<S>,
+        define: DefineMethod<S, Bool>,
+    ) → Eval<S, Bool> {
+        let obj <- read(reflect, vm, symbol, digits, from, k, method, f);
+        vm.reflect_define_property(host, symbol, digits, Object(to), key.value(), obj, define)
+    }
+
+    theorem bind_transfer<S>(
+        reflect: Bool, vm: Calls<S>, host: Host, symbol: ℕ, digits: DecimalFormat, from, to: ℕ, k, key: PropertyKey,
+        method: OwnLookup<S>, f: DescriptorFactory<S>, define: DefineMethod<S, Bool>, s: S,
+    ): transfer(reflect, vm, host, symbol, digits, from, to, k, key, method, f, define).run(s) =
+        inspect(vm, host, symbol, digits, Object(from), k.value(), method, f).bind(define(to, key)).run(s)
+    {
+        let get := read(reflect, vm, symbol, digits, from, k, method, f);
+        let object := vm.object_get_own_property_descriptor(symbol, digits, Object(from), k.value(), method, f);
+        let write :=
+            λ (a: Value) => vm.reflect_define_property(host, symbol, digits, Object(to), key.value(), a, define);
+        let use := λ (a: Value) => vm.to_property_descriptor(host, a).bind(define(to, key));
+        have same: get.run(s) = object.run(s) := match reflect {
+            true => vm.lookup_agreement(symbol, digits, from, k.value(), method, f, s).symm,
+            false => Refl(),
+        };
+        have next: ∀ a: Value, ∀ t: S, write(a).run(t) = use(a).run(t) := λ a t => {
+            have eq := vm.define_at_key(host, symbol, digits, to, key, a, define);
+            cong_fn(λ (e: Eval<S, Bool>) => e.run(t), eq)
+        };
+        Eval::bind_eq(get, object, write, use, s, same, next).trans(
+            Eval::sequence(object, vm.to_property_descriptor(host), define(to, key), s)
+        )
+    }
+
+    theorem copied<X>(
+        h: Heap<X>, proto: ℕ, site: Site(h, proto), vm: Calls<Heap<X>>, host: Host, symbol: ℕ, digits: DecimalFormat,
+        id, to: ℕ, k, key: PropertyKey, call: Accessor<CreationHeap<X>>, p: OwnProperty,
+        other: id ≠ h.extra.next,
+        own: h.own(id, k) = Some(p),
+        reflect: Bool, d: PropertyDescriptor, t: Heap<X>,
+        converted: convert(vm, host, factory(proto, call), p.describe()).run(reserve(h, proto, site)) = (Ok(d), t),
+    ): transfer(reflect, vm, host, symbol, digits, id, to, k, key, ObjectHeap::lookup_method, factory(proto, call),
+        ObjectHeap::define_own).run(reserve(h, proto, site)) = ObjectHeap::define_own(to, key, d).run(t)
+    {
+        let f := factory(proto, call);
+        let start := reserve(h, proto, site);
+        let see := inspect(vm, host, symbol, digits, Object(id), k.value(), ObjectHeap::lookup_method, f);
+        have observed := inspect_own(h, proto, site, vm, host, symbol, digits, id, k, call, p, other, own);
+        have pair := bind_transfer(reflect, vm, host, symbol, digits, id, to, k, key,
+            ObjectHeap::lookup_method, f, ObjectHeap::define_own, start);
+        pair.trans(Eval::bind_ok(e = see, s = start, observed.trans(converted), ObjectHeap::define_own(to, key)))
+    }
+
+    theorem clean_copy<X>(
+        h: Heap<X>, proto: ℕ, site: Site(h, proto), vm: Calls<Heap<X>>, host: Host, symbol: ℕ, digits: DecimalFormat,
+        id, to: ℕ, k, key: PropertyKey, call: Accessor<CreationHeap<X>>, p: OwnProperty,
+        other: id ≠ h.extra.next,
+        own: h.own(id, k) = Some(p),
+        reflect: Bool, alloc: Allocation → Heap<X> → (ℕ × Heap<X>),
+        ordinary: vm.ops = ObjectHeap::properties(call, alloc),
+        legal: p.describe().Legal(vm.has_call),
+        clear: Missing(h, proto, p),
+    ): transfer(reflect, vm, host, symbol, digits, id, to, k, key, ObjectHeap::lookup_method, factory(proto, call),
+        ObjectHeap::define_own).run(reserve(h, proto, site)) =
+        ObjectHeap::define_own(to, key, p.describe()).run(result(h, proto, site, p.describe()))
+    {
+        let d := p.describe();
+        let t := result(h, proto, site, d);
+        have round := exact(h, proto, site, d, vm, host, call, alloc, ordinary, legal, t);
+        copied(h, proto, site, vm, host, symbol, digits, id, to, k, key, call, p, other, own, reflect,
+            d, t, round.mpr(⟨criterion(h, proto, p).mpr(clear), Refl()⟩))
+    }
+}

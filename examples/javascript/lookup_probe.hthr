@@ -1,0 +1,106 @@
+// The source has one own symbol property. The destination starts
+// empty. Object.prototype may provide a getter that edits the descriptor
+// object. Source methods and all unrelated host choices stay arbitrary.
+import self::display_clash;
+
+namespace LookupProbe {
+    fn Heap → Sort { Display::Heap<Unit> }
+
+    fn key → PropertyKey { SymbolKey(1) }
+
+    struct Base {
+        host: Host,
+        digits: DecimalFormat,
+        call: Accessor<CreationHeap<Unit>>,
+        alloc: Allocation → Heap → (ℕ × Heap),
+        frame: ∀ h: Heap, alloc(TypeError, h).snd.own(2, key) = h.own(2, key),
+    }
+
+    // 0 is Object.prototype, 1 and 2 are the two objects, 4 and 5
+    // are the source accessor pair, 6 the inherited getter. 7 is fresh.
+    fn callable(i: ℕ) → Bool { i == 4 || i == 5 || i == 6 }
+
+    fn trap(p: OwnProperty) → PropertyKey {
+        match p {
+            DataProperty(_, _, _, _) => GetterKey.key(),
+            AccessorProperty(_, _, _, _) => ValueKey.key(),
+        }
+    }
+
+    fn method(base: Base, p: OwnProperty) → Accessor<CreationHeap<Unit>> {
+        match p {
+            DataProperty(_, _, _, _) => ObjectHeap::reverse_eraser(base.call, 6),
+            AccessorProperty(_, _, _, _) => ObjectHeap::eraser(base.call, 6, Null),
+        }
+    }
+
+    fn calls(base: Base, p: OwnProperty) → Calls<Heap> {
+        let call := method(base, p);
+        Calls::mk(ObjectHeap::properties(call, base.alloc), callable, λ i _ => call(i))
+    }
+
+    fn before(p: OwnProperty, inherited: Bool) → Heap {
+        ObjectHeap::mk(
+            λ i k => match i {
+                0 => if inherited && k == trap(p) { Some(AccessorProperty(Some(6), None, false, true)) } else { None },
+                1 => if k == key { Some(p) } else { None },
+                _ => None,
+            },
+            λ _ => true,
+            Prototypes::empty,
+            CreationHeap::start(7, ()),
+        )
+    }
+
+    fn site(p: OwnProperty, inherited: Bool) → Display::Site(before(p, inherited), 0) {
+        Display::Site::mk(CreationHeap::initial(7, ()), λ _ _ _ bad => by ground(before, Prototypes::empty),
+            by decide)
+    }
+
+    fn start(p: OwnProperty, inherited: Bool) → Heap {
+        Display::reserve(before(p, inherited), 0, site(p, inherited))
+    }
+
+    fn published(p: OwnProperty, inherited: Bool) → Heap {
+        Display::result(before(p, inherited), 0, site(p, inherited), p.describe())
+    }
+
+    fn read(base: Base, p: OwnProperty, reflect: Bool) → Eval<Heap, Value> {
+        Display::read(reflect, calls(base, p), 0, base.digits, 1, key, ObjectHeap::lookup_method,
+            Display::factory(0, method(base, p)))
+    }
+
+    fn copy(base: Base, p: OwnProperty, reflect: Bool) → Eval<Heap, Bool> {
+        Display::transfer(reflect, calls(base, p), base.host, 0, base.digits, 1, 2, key, key, ObjectHeap::lookup_method,
+            Display::factory(0, method(base, p)), ObjectHeap::define_own)
+    }
+
+    theorem seen(base: Base, p: OwnProperty, inherited, reflect: Bool):
+        read(base, p, reflect).run(start(p, inherited)) = (Ok(Object(7)), published(p, inherited))
+    {
+        let vm := calls(base, p);
+        let f := Display::factory(0, method(base, p));
+        have looked := Display::present(before(p, inherited), 0, site(p, inherited), vm, 0, base.digits,
+            1, key, method(base, p), p, by decide, Refl());
+        match reflect {
+            true => looked,
+            false => vm.lookup_agreement(0, base.digits, 1, key.value(), ObjectHeap::lookup_method, f,
+                start(p, inherited)).trans(looked),
+        }
+    }
+
+    theorem free(p: OwnProperty, inherited: Bool): published(p, inherited).own(2, key) = None {
+        Display::old(before(p, inherited), 0, site(p, inherited), p.describe(), 2, key, by decide)
+    }
+
+    theorem open(p: OwnProperty, inherited: Bool): published(p, inherited).extensible(2) = true {
+        let h := before(p, inherited);
+        let reserved := site(p, inherited);
+        let init := Display::publish(start(p, inherited), 0);
+        have stable := DescriptorEntry::untouched(7, p.describe().entries(), init);
+        have old := Published::fresh(Some(0), []).old(h, 7, reserved.free, reserved.other, key, 2, by decide);
+        have eq: published(p, inherited).extensible = init.extensible := stable.left;
+        rw(eq);
+        old.right.left
+    }
+}

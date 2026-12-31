@@ -1,0 +1,117 @@
+// Reserve a fresh identity and its prototype path in the ordinary heap.
+// Creation publishes precisely that identity in the allocation log. No
+// property is visible at it until FromPropertyDescriptor writes the fields.
+import self::display_cells;
+import self::creation_store;
+
+namespace DescriptorFactory {
+    theorem build<S>(
+        f: DescriptorFactory<S>, ops: PropertyOps<S>, items: List<DescriptorEntry>, s, t, end: S, id: ℕ,
+        born: f.create(Some(f.proto), None).run(s) = (Ok(id), t),
+        written: Eval::for_each(items, λ e => f.ordinary.create_or_throw(ops, id, e.name.key(), e.value)).run(t)
+            = (Ok(()), end),
+    ): f.build_descriptor(ops, items).run(s) = (Ok(Object(id)), end) {
+        let fill := λ (i: ℕ) =>
+            Eval::for_each(items, λ e => f.ordinary.create_or_throw(ops, i, e.name.key(), e.value));
+        let make := λ (i: ℕ) => fill(i).bind(λ _ => Eval::pure(Object(i)));
+        have first := Eval::bind_ok(e = f.create(Some(f.proto), None), s = s, born, make);
+        first.trans(Eval::bind_ok(e = fill(id), s = t, written, λ _ => Eval::pure(Object(id))))
+    }
+
+    theorem absent<S>(factory: DescriptorFactory<S>, ops: PropertyOps<S>):
+        factory.from_property_descriptor(ops, None) = Eval::pure(Undefined)
+    {
+        Refl()
+    }
+}
+
+namespace ObjectHeap {
+    fn populated<X>(h: ObjectHeap<X>, id: ℕ, d: PropertyDescriptor) → ObjectHeap<X> {
+        DescriptorEntry::place(d.entries(), id, h)
+    }
+
+    theorem after_list<X>(
+        h, fresh: ObjectHeap<X>, call: Accessor<X>, ops: PropertyOps<ObjectHeap<X>>,
+        f: DescriptorFactory<ObjectHeap<X>>, id: ℕ, items: List<DescriptorEntry>,
+        method: f.ordinary = ordinary(call),
+        born: f.create(Some(f.proto), None).run(h) = (Ok(id), fresh),
+        open: fresh.extensible(id) = true,
+        empty: ∀ k: PropertyKey, fresh.own(id, k) = None,
+    ):
+        f.build_descriptor(ops, items).run(h) =
+        (Ok(Object(id)), DescriptorEntry::place(items, id, fresh))
+    {
+        have ready := fresh.building_empty(id, open, empty);
+        apply f.build(ops, items, h, fresh, DescriptorEntry::place(items, id, fresh), id, born);
+        rw(method);
+        write_entries(call, ops, id, items, fresh, ready)
+    }
+
+    // This reduction is independent of the particular allocation policy.
+    theorem after_creation<X>(
+        h, fresh: ObjectHeap<X>, call: Accessor<X>, ops: PropertyOps<ObjectHeap<X>>, proto, id: ℕ,
+        create: Option<ℕ> → Option<List<SlotName>> → Eval<ObjectHeap<X>, ℕ>, d: PropertyDescriptor,
+        born: create(Some(proto), None).run(h) = (Ok(id), fresh),
+        open: fresh.extensible(id) = true,
+        empty: ∀ k: PropertyKey, fresh.own(id, k) = None,
+    ):
+        DescriptorFactory::mk(proto, create, ordinary(call)).from_property_descriptor(ops, Some(d)).run(h) =
+        (Ok(Object(id)), fresh.populated(id, d))
+    {
+        h.after_list(fresh, call, ops, DescriptorFactory::mk(proto, create, ordinary(call)), id,
+            d.entries(), Refl(), born, open, empty)
+    }
+
+    theorem displayed<X>(
+        h: ObjectHeap<X>, id: ℕ, d: PropertyDescriptor, k: DescriptorKey,
+        empty: h.own(id, k.key()) = None,
+    ): h.populated(id, d).own(id, k.key()) = d.rendered(k) {
+        d.at_name(h, id, k, empty)
+    }
+
+    theorem elsewhere<X>(
+        h: ObjectHeap<X>, id: ℕ, d: PropertyDescriptor, k: PropertyKey, i: ℕ,
+        apart: i ≠ id,
+    ): h.populated(id, d).own(i, k) = h.own(i, k) {
+        DescriptorEntry::other(id, i, k, d.entries(), apart, h)
+    }
+}
+
+namespace Display {
+    fn Heap<X> → Sort { ObjectHeap<CreationHeap<X>> }
+
+    fn allocate<X>(parent: Option<ℕ>, additional: Option<List<SlotName>>) → Eval<Heap<X>, ℕ> {
+        apply Eval::mk;
+        λ h => {
+            let (result, log) := CreationHeap::ordinary_object_create(parent, additional).run(h.extra);
+            (result, h with { extra = log })
+        }
+    }
+
+    fn factory<X>(proto: ℕ, call: Accessor<CreationHeap<X>>) → DescriptorFactory<Heap<X>> {
+        DescriptorFactory::mk(proto, allocate, ObjectHeap::ordinary(call))
+    }
+
+    fn publish<X>(h: Heap<X>, proto: ℕ) → Heap<X> {
+        h with { extra = h.extra.insert(CreationHeap::ready(Some(proto), [])) }
+    }
+
+    theorem created<X>(h: Heap<X>, proto: ℕ):
+        allocate(Some(proto), None).run(h) = (Ok(h.extra.next), publish(h, proto))
+    {
+        rw(allocate, CreationHeap::omitted, CreationHeap::create);
+        Refl()
+    }
+
+    theorem display<X>(
+        h: Heap<X>, proto: ℕ, call: Accessor<CreationHeap<X>>, ops: PropertyOps<Heap<X>>, d: PropertyDescriptor,
+        open: h.extensible(h.extra.next) = true,
+        empty: ∀ k: PropertyKey, h.own(h.extra.next, k) = None,
+    ):
+        factory(proto, call).from_property_descriptor(ops, Some(d)).run(h) =
+        (Ok(Object(h.extra.next)), publish(h, proto).populated(h.extra.next, d))
+    {
+        h.after_creation(publish(h, proto), call, ops, proto, h.extra.next, allocate, d,
+            created(h, proto), open, empty)
+    }
+}

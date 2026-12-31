@@ -1,0 +1,112 @@
+// Invert success, retaining every intermediate state. This lets later
+// proofs reason about a descriptor whose getters may execute arbitrary code.
+import self::descriptor_trace;
+
+namespace Eval {
+    theorem split_ok<S, A, B>(
+        a: Eval<S, A>, b: A → Eval<S, B>, s, t: S, y: B,
+        done: a.bind(b).run(s) = (Ok(y), t),
+    ): ∃ x: A, ∃ u: S, a.run(s) = (Ok(x), u) ∧ b(x).run(u) = (Ok(y), t) {
+        match h: a.run(s) {
+            (Ok(x), u) => { rw(bind, h) in done; ⟨x, u, h, done⟩ },
+            (Err(_), _) => { rw(bind, h) in done; by ground },
+        }
+    }
+
+    theorem ok_unique<S, A>(
+        a: Eval<S, A>, s, t, u: S, x, y: A,
+        left: a.run(s) = (Ok(x), t),
+        right: a.run(s) = (Ok(y), u),
+    ): x = y ∧ t = u {
+        have same := left.symm.trans(right);
+        by ground
+    }
+}
+
+namespace Calls {
+    theorem fields_of_result<S>(
+        vm: Calls<S>, host: Host, id: ℕ, s, t: S, d: PropertyDescriptor,
+        ok: vm.to_property_descriptor(host, Object(id)).run(s) = (Ok(d), t),
+    ): DescriptorInput::scan(host, vm.ops.read_attribute(id), vm.read_accessor(id)).run(s) =
+        (Ok(d.input()), t)
+    {
+        let finish := λ (r: DescriptorInput) => match r.checked() {
+            None => vm.ops.error(TypeError),
+            Some(a) => Eval::pure(a),
+        };
+        let ⟨r, u, scanned, done⟩ := vm.read_fields(host, id).split_ok(finish, s, t, d, ok);
+        match eq: r.checked() {
+            None => {
+                by ground(PropertyOps::error)
+            },
+            Some(a) => {
+                have same: a = d ∧ u = t := by ground(Eval::pure);
+                rw(r.supplied(a, eq), same.left, same.right) in scanned;
+                scanned
+            },
+        }
+    }
+}
+
+// Reading a descriptor successfully determines all six intermediate
+// answers, including the distinction between a missing and a present field.
+namespace DescriptorInput {
+    fn Sequence<S>(r: DescriptorInput, host: Host, read: FieldRead<S>, method: MethodRead<S>, s, t: S) → Sort {
+        let flag := λ (x: Option<Value>) => x.map(host.to_boolean);
+        ∃ s1, s2, s3, s4, s5: S,
+            read(EnumerableKey, true).map(flag).run(s) = (Ok(r.enumerable), s1)
+                ∧ read(ConfigurableKey, true).map(flag).run(s1) = (Ok(r.configurable), s2)
+                ∧ read(ValueKey, true).run(s2) = (Ok(r.value), s3)
+                ∧ read(WritableKey, true).map(flag).run(s3) = (Ok(r.writable), s4)
+                ∧ method(GetterKey, true, TypeError).run(s4) = (Ok(r.getter), s5)
+                ∧ method(SetterKey, true, TypeError).run(s5) = (Ok(r.setter), t)
+    }
+
+    priv theorem conclude<S>(
+        r: DescriptorInput, host: Host, read: FieldRead<S>, method: MethodRead<S>,
+        start, end, s1, s2, s3, s4, s5, s6: S, e, f: Option<Bool>, v: Option<Value>, w: Option<Bool>,
+        x, y: Option<Option<ℕ>>,
+        one: read(EnumerableKey, true).map(λ z => z.map(host.to_boolean)).run(start) = (Ok(e), s1),
+        two: read(ConfigurableKey, true).map(λ z => z.map(host.to_boolean)).run(s1) = (Ok(f), s2),
+        three: read(ValueKey, true).run(s2) = (Ok(v), s3),
+        four: read(WritableKey, true).map(λ z => z.map(host.to_boolean)).run(s3) = (Ok(w), s4),
+        five: method(GetterKey, true, TypeError).run(s4) = (Ok(x), s5),
+        six: method(SetterKey, true, TypeError).run(s5) = (Ok(y), s6),
+        done: (Ok<DescriptorInput, Value>(DescriptorInput::mk(v, w, x, y, e, f)), s6) = (Ok(r), end),
+    ): r.Sequence(host, read, method, start, end) {
+        have same: DescriptorInput::mk(v, w, x, y, e, f) = r ∧ s6 = end := by ground;
+        rw(same.left.symm, same.right.symm);
+        ⟨s1, s2, s3, s4, s5, one, two, three, four, five, six⟩
+    }
+
+    theorem answers<S>(
+        r: DescriptorInput, host: Host, read: FieldRead<S>, method: MethodRead<S>, start, end: S,
+        ok: scan(host, read, method).run(start) = (Ok(r), end),
+    ): r.Sequence(host, read, method, start, end) {
+        let flag := λ (x: Option<Value>) => x.map(host.to_boolean);
+        let a := read(EnumerableKey, true).map(flag);
+        let b := read(ConfigurableKey, true).map(flag);
+        let c := read(ValueKey, true);
+        let d := read(WritableKey, true).map(flag);
+        let g := method(GetterKey, true, TypeError);
+        let p := method(SetterKey, true, TypeError);
+        let finish := λ (e: Option<Bool>) (f: Option<Bool>) (v: Option<Value>) (w: Option<Bool>)
+            (x: Option<Option<ℕ>>) (y: Option<Option<ℕ>>) =>
+            Eval::pure<S>(DescriptorInput::mk(v, w, x, y, e, f));
+        let put := λ (e: Option<Bool>) (f: Option<Bool>) (v: Option<Value>) (w: Option<Bool>)
+            (x: Option<Option<ℕ>>) => p.bind(finish(e, f, v, w, x));
+        let get := λ (e: Option<Bool>) (f: Option<Bool>) (v: Option<Value>) (w: Option<Bool>) =>
+            g.bind(put(e, f, v, w));
+        let allow := λ (e: Option<Bool>) (f: Option<Bool>) (v: Option<Value>) => d.bind(get(e, f, v));
+        let value := λ (e: Option<Bool>) (f: Option<Bool>) => c.bind(allow(e, f));
+        let config := λ (e: Option<Bool>) => b.bind(value(e));
+        let ⟨e, s1, one, m1⟩ := a.split_ok(config, start, end, r, ok);
+        let ⟨f, s2, two, m2⟩ := b.split_ok(value(e), s1, end, r, m1);
+        let ⟨v, s3, three, m3⟩ := c.split_ok(allow(e, f), s2, end, r, m2);
+        let ⟨w, s4, four, m4⟩ := d.split_ok(get(e, f, v), s3, end, r, m3);
+        let ⟨x, s5, five, m5⟩ := g.split_ok(put(e, f, v, w), s4, end, r, m4);
+        let ⟨y, s6, six, done⟩ := p.split_ok(finish(e, f, v, w, x), s5, end, r, m5);
+        conclude(r, host, read, method, start, end, s1, s2, s3, s4, s5, s6, e, f, v, w, x, y,
+            one, two, three, four, five, six, done)
+    }
+}

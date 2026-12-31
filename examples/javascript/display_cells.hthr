@@ -1,0 +1,98 @@
+// Read the result without executing the installation loop. The
+// computation below keeps the old property when a field is absent.
+// Nothing else in the heap changes, including the prototype paths.
+import self::display_store;
+
+namespace DescriptorEntry {
+    fn override_field(v: Option<Value>, previous: Option<OwnProperty>) → Option<OwnProperty> {
+        match v {
+            None => previous,
+            Some(x) => Some(DataProperty(x, true, true, true)),
+        }
+    }
+
+    fn cell(
+        d: PropertyDescriptor,
+        k: PropertyKey,
+        order: List<DescriptorKey>,
+    ) → Option<OwnProperty> → Option<OwnProperty> {
+        match order {
+            [] => λ p => p,
+            [a, .._] with (rest) => λ p =>
+                rest(if k == a.key() { override_field(a.expose(d), p) } else { p }),
+        }
+    }
+
+    priv theorem one<X>(h: ObjectHeap<X>, id: ℕ, k: PropertyKey, a: DescriptorKey, x: Value):
+        DescriptorEntry::mk(a, x).put(id, h).own(id, k) =
+        if k == a.key() { Some(DataProperty(x, true, true, true)) } else { h.own(id, k) }
+    {
+        have same := Reflects::eq_true(_, same_reflects(id, id), Refl());
+        rw(put, ObjectHeap::install, same);
+        Refl()
+    }
+
+    theorem selected<X>(d: PropertyDescriptor, k: PropertyKey, id: ℕ, order: List<DescriptorKey>):
+        ∀ h: ObjectHeap<X>,
+        place(collect(d, order), id, h).own(id, k) = cell(d, k, order, h.own(id, k))
+    {
+        match order {
+            [] => λ _ => Refl(),
+            [a, ..tail] with (ih) => λ h => {
+                rw(collect, cell);
+                match a.expose(d) {
+                    None => match (k == a.key(): Bool) {
+                        _ => ih(h),
+                    },
+                    Some(x) => {
+                        let e := DescriptorEntry::mk(a, x);
+                        have same := ih(e.put(id, h));
+                        rw(one(h, id, k, a, x)) in same;
+                        same
+                    },
+                }
+            },
+        }
+    }
+
+    theorem other<X>(
+        id, i: ℕ, k: PropertyKey, items: List<DescriptorEntry>,
+        apart: i ≠ id,
+    ): ∀ h: ObjectHeap<X>, place(items, id, h).own(i, k) = h.own(i, k) {
+        match items {
+            [] => λ _ => Refl(),
+            [a, .._] with (ih) => λ h => {
+                have rest := ih(a.put(id, h));
+                have diff := Reflects::eq_false(_, same_reflects(i, id), apart);
+                rest.trans(h.frame(id, a.name.key(), a.property(), i, k, by rw(diff)))
+            },
+        }
+    }
+
+    theorem untouched<X>(id: ℕ, items: List<DescriptorEntry>):
+        ∀ h: ObjectHeap<X>, place(items, id, h).extensible = h.extensible
+            ∧ place(items, id, h).prototypes = h.prototypes
+            ∧ place(items, id, h).extra = h.extra
+    {
+        match items {
+            [] => λ _ => ⟨Refl(), Refl(), Refl()⟩,
+            [a, .._] with (ih) => λ h => ih(a.put(id, h)),
+        }
+    }
+}
+
+namespace PropertyDescriptor {
+    fn rendered(d: PropertyDescriptor, k: DescriptorKey) → Option<OwnProperty> {
+        DescriptorEntry::override_field(k.expose(d), None)
+    }
+
+    theorem at_name<X>(
+        d: PropertyDescriptor, h: ObjectHeap<X>, id: ℕ, k: DescriptorKey,
+        empty: h.own(id, k.key()) = None,
+    ): DescriptorEntry::place(d.entries(), id, h).own(id, k.key()) = d.rendered(k) {
+        rw(entries, DescriptorEntry::selected, empty);
+        match k {
+            _ => Refl(),
+        }
+    }
+}

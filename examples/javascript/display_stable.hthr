@@ -1,0 +1,81 @@
+// In an ordinary descriptor object, every provided field reads back
+// as its encoded value. A genuinely absent read has no effects. No
+// hypothesis about the code at an inherited field is needed.
+import self::display_inverse;
+import self::display_presence;
+
+namespace PropertyDescriptor {
+    fn Reads<S>(d: PropertyDescriptor, ops: PropertyOps<S>, id: ℕ, s: S, k: DescriptorKey) → Sort {
+        ops.read_attribute(id, k, true).run(s) = (Ok(k.expose(d)), s)
+    }
+
+    fn Plain<S>(d: PropertyDescriptor, ops: PropertyOps<S>, id: ℕ, s: S) → Sort {
+        ∀ k: DescriptorKey, ∀ t: S,
+            (k.expose(d) = None → ops.read_attribute(id, k, true).run(s) = (Ok(None), t))
+                → d.Reads(ops, id, s, k)
+    }
+
+    theorem flag_return<S>(
+        d: PropertyDescriptor, ops: PropertyOps<S>, host: Host, id: ℕ, s, t: S,
+        base: d.Plain(ops, id, s),
+        k: DescriptorKey, b: Option<Bool>,
+        eq: k.expose(d) = b.map(Boolean),
+        ok: ops.read_attribute(id, k, true).map(λ v => v.map(host.to_boolean)).run(s) = (Ok(b), t),
+    ): d.Reads(ops, id, s, k) ∧ t = s {
+        let action := ops.read_attribute(id, k, true);
+        have same: d.Reads(ops, id, s, k) := {
+            apply base(k, t);
+            λ none => {
+                have empty: b = None := match b {
+                    None => Refl(),
+                    Some(_) => by ground,
+                };
+                rw(empty) in ok;
+                action.absent_flag(host, s, t, ok)
+            }
+        };
+        have encoded: action.run(s) = (Ok(b.map(Boolean)), s) := { rw(-eq); same };
+        let cast := action.map(λ v => v.map(host.to_boolean));
+        ⟨same, cast.ok_unique(s, t, s, b, b, ok, flag(host, action, s, b, encoded)).right⟩
+    }
+
+    theorem method_return<S>(
+        d: PropertyDescriptor, vm: Calls<S>, id: ℕ, s, t: S,
+        base: d.Plain(vm.ops, id, s),
+        k: DescriptorKey, field: Option<Option<ℕ>>,
+        eq: k.expose(d) = field.map(DescriptorKey::method_value),
+        valid: legal_method(vm.has_call, field),
+        ok: vm.read_accessor(id, k, true, TypeError).run(s) = (Ok(field), t),
+    ): d.Reads(vm.ops, id, s, k) ∧ t = s {
+        have same: d.Reads(vm.ops, id, s, k) := {
+            apply base(k, t);
+            λ none => {
+                have empty: field = None := match field {
+                    None => Refl(),
+                    Some(_) => by ground,
+                };
+                rw(empty) in ok;
+                vm.absent_accessor(id, k, s, t, ok)
+            }
+        };
+        have encoded: vm.ops.read_attribute(id, k, true).run(s) =
+            (Ok(field.map(DescriptorKey::method_value)), s) := { rw(-eq); same };
+        let action := vm.read_accessor(id, k, true, TypeError);
+        have exact := method(vm, id, s, k, field, encoded, valid);
+        ⟨same, action.ok_unique(s, t, s, field, field, ok, exact).right⟩
+    }
+
+    theorem value_return<S>(
+        d: PropertyDescriptor, ops: PropertyOps<S>, id: ℕ, s, t: S,
+        base: d.Plain(ops, id, s),
+        ok: ops.read_attribute(id, ValueKey, true).run(s) = (Ok(d.value()), t),
+    ): d.Reads(ops, id, s, ValueKey) ∧ t = s {
+        have same := base(ValueKey, t, λ none => {
+            have empty: d.value() = None := none;
+            rw(empty) in ok;
+            ok
+        });
+        let read := ops.read_attribute(id, ValueKey, true);
+        ⟨same, read.ok_unique(s, t, s, d.value(), d.value(), ok, same).right⟩
+    }
+}

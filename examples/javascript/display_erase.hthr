@@ -1,0 +1,124 @@
+// A getter for an inherited "value" field can erase an accessor
+// descriptor's methods before ToPropertyDescriptor reaches "get".
+import self::display_data;
+import self::ordinary_delete_laws;
+
+namespace ObjectHeap {
+    priv theorem false_tail(a, b: Bool, f: b = false): (a && b) = false { by ground }
+
+    theorem remove_elsewhere<X>(
+        h: ObjectHeap<X>, id: ℕ, erased, k: PropertyKey,
+        different: (k == erased: Bool) = false,
+        path: List<ℕ>,
+    ): h.remove(id, erased).first(k, path) = h.first(k, path) {
+        match path {
+            [] => Refl(),
+            [i, ..rest] with (ih) => {
+                have frame := h.remove_frame(id, erased, i, k, false_tail(_, _, different));
+                rw(first, frame);
+                match h.own(i, k) {
+                    None => ih,
+                    Some(_) => Refl(),
+                }
+            },
+        }
+    }
+
+    fn removed_pair<X>(h: ObjectHeap<X>, id: ℕ, a, b: DescriptorKey) → ObjectHeap<X> {
+        h.remove(id, a.key()).remove(id, b.key())
+    }
+
+    fn erase_pair<X>(call: Accessor<X>, id: ℕ, v: Value, a, b: DescriptorKey) → Eval<ObjectHeap<X>, Value> {
+        <- delete(call, id, a.key());
+        <- delete(call, id, b.key());
+        Eval::pure(v)
+    }
+
+    fn erase_on_get<X>(call: Accessor<X>, m: ℕ, v: Value, a, b: DescriptorKey) → Accessor<X> {
+        λ method receiver args => match receiver {
+            Object(id) => if method == m { erase_pair(call, id, v, a, b) } else { call(method, receiver, args) },
+            _ => call(method, receiver, args),
+        }
+    }
+
+    // Both deletes are calls of the translated ordinary method. Even
+    // non-configurable source properties produce configurable fields.
+    theorem erase_pair_ok<X>(
+        h: ObjectHeap<X>, id: ℕ, call: Accessor<X>, v, g, p: Value, a, b: DescriptorKey,
+        diff: (b.key() == a.key(): Bool) = false,
+        get: h.own(id, a.key()) = Some(DataProperty(g, true, true, true)),
+        set: h.own(id, b.key()) = Some(DataProperty(p, true, true, true)),
+    ): erase_pair(call, id, v, a, b).run(h) = (Ok(v), h.removed_pair(id, a, b)) {
+        let mid := h.remove(id, a.key());
+        have frame := h.remove_frame(id, a.key(), id, b.key(), false_tail(_, _, diff));
+        have first := h.delete_own(call, id, a.key());
+        have second := mid.delete_own(call, id, b.key());
+        rw(get) in first;
+        have property: mid.own(id, b.key()) = Some(DataProperty(p, true, true, true)) := frame.trans(set);
+        rw(property) in second;
+        rw(erase_pair, Eval::bind, first, second);
+        Refl()
+    }
+
+    theorem erase_calls<X>(h: ObjectHeap<X>, id, m: ℕ, call: Accessor<X>, v: Value, a, b: DescriptorKey):
+        erase_on_get(call, m, v, a, b, m, Object(id), []).run(h) = erase_pair(call, id, v, a, b).run(h)
+    {
+        have same := Reflects::eq_true(_, same_reflects(m, m), Refl());
+        rw(erase_on_get, same);
+        Refl()
+    }
+
+    fn stripped<X>(h: ObjectHeap<X>, id: ℕ) → ObjectHeap<X> {
+        h.removed_pair(id, GetterKey, SetterKey)
+    }
+
+    fn eraser<X>(base: Accessor<X>, m: ℕ, v: Value) → Accessor<X> {
+        erase_on_get(base, m, v, GetterKey, SetterKey)
+    }
+
+    theorem erase_read<X>(
+        h: ObjectHeap<X>, id, m: ℕ, v: Value, base: Accessor<X>,
+        alloc: Allocation → ObjectHeap<X> → (ℕ × ObjectHeap<X>), k, a, b: DescriptorKey,
+        diff: (b.key() == a.key(): Bool) = false,
+        x, y: Value,
+        found: h.find(id, k.key()) = Some(AccessorProperty(Some(m), None, false, true)),
+        first: h.own(id, a.key()) = Some(DataProperty(x, true, true, true)),
+        last: h.own(id, b.key()) = Some(DataProperty(y, true, true, true)),
+    ): properties(erase_on_get(base, m, v, a, b), alloc).read_attribute(id, k, true).run(h) =
+        (Ok(Some(v)), h.removed_pair(id, a, b))
+    {
+        let call := erase_on_get(base, m, v, a, b);
+        have read := h.attribute_found(call, alloc, id, k, AccessorProperty(Some(m), None, false, true), found);
+        have effect := h.erase_calls(id, m, base, v, a, b).trans(
+            h.erase_pair_ok(id, base, v, x, y, a, b, diff, first, last)
+        );
+        apply Eq::trans(read, _);
+        Eval::bind_ok(e = call(m, Object(id), []), s = h, effect, λ z => Eval::pure(Some(z)))
+    }
+
+    theorem stripped_get<X>(h: ObjectHeap<X>, id: ℕ):
+        h.stripped(id).find(id, GetterKey.key()) = h.first(GetterKey.key(), h.prototypes.parents(id))
+    {
+        let mid := h.remove(id, GetterKey.key());
+        have keep := mid.remove_elsewhere(id, SetterKey.key(), GetterKey.key(), Refl(),
+            [id, ..h.prototypes.parents(id)]);
+        keep.trans(h.exposed(id, GetterKey.key()))
+    }
+
+    theorem stripped_set<X>(h: ObjectHeap<X>, id: ℕ):
+        h.stripped(id).find(id, SetterKey.key()) = h.first(SetterKey.key(), h.prototypes.parents(id))
+    {
+        let mid := h.remove(id, GetterKey.key());
+        mid.exposed(id, SetterKey.key()).trans(h.remove_elsewhere(id, GetterKey.key(), SetterKey.key(), Refl(),
+            h.prototypes.parents(id)))
+    }
+
+    theorem stripped_write<X>(h: ObjectHeap<X>, id: ℕ):
+        h.stripped(id).find(id, WritableKey.key()) = h.find(id, WritableKey.key())
+    {
+        let mid := h.remove(id, GetterKey.key());
+        let path := [id, ..h.prototypes.parents(id)];
+        mid.remove_elsewhere(id, SetterKey.key(), WritableKey.key(), Refl(), path)
+            .trans(h.remove_elsewhere(id, GetterKey.key(), WritableKey.key(), Refl(), path))
+    }
+}

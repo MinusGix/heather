@@ -1,0 +1,83 @@
+// An exact characterization, including arbitrary accessors on the
+// prototype. The observing getter may throw, allocate, or change any
+// property. If the original descriptor comes back, none of that happened.
+import self::descriptor_return;
+import self::display_read;
+
+namespace Display {
+    theorem ordinary_fields<X>(
+        h: Heap<X>, proto: ℕ, site: Site(h, proto), d: PropertyDescriptor, call: Accessor<CreationHeap<X>>,
+        alloc: Allocation → Heap<X> → (ℕ × Heap<X>),
+    ): d.Plain(ObjectHeap::properties(call, alloc), h.extra.next, result(h, proto, site, d)) {
+        let end := result(h, proto, site, d);
+        λ k t absent => {
+            rw(PropertyDescriptor::Reads);
+            apply end.data_read(call, alloc, h.extra.next, k, k.expose(d));
+            have found := lookup(h, proto, site, d, k);
+            match k.expose(d) {
+                None => end.missing_of_absent(t, call, alloc, h.extra.next, k, absent(Refl())),
+                Some(_) => found,
+            }
+        }
+    }
+
+    theorem clear_of_seen<X>(
+        h: Heap<X>, proto: ℕ, site: Site(h, proto), d: PropertyDescriptor, call: Accessor<CreationHeap<X>>,
+        alloc: Allocation → Heap<X> → (ℕ × Heap<X>),
+        seen: d.Seen(ObjectHeap::properties(call, alloc), h.extra.next, result(h, proto, site, d)),
+    ): Clear(h, proto, d) {
+        let end := result(h, proto, site, d);
+        λ k absent => {
+            have exact := seen(k);
+            have found := lookup(h, proto, site, d, k);
+            rw(absent) in exact;
+            rw(absent) in found;
+            found.symm.trans(end.missing_of_absent(end, call, alloc, h.extra.next, k, exact))
+        }
+    }
+
+    theorem necessary<X>(
+        h: Heap<X>, proto: ℕ, site: Site(h, proto), d: PropertyDescriptor, vm: Calls<Heap<X>>, host: Host,
+        call: Accessor<CreationHeap<X>>, alloc: Allocation → Heap<X> → (ℕ × Heap<X>),
+        ordinary: vm.ops = ObjectHeap::properties(call, alloc),
+        ok: d.Legal(vm.has_call),
+        t: Heap<X>,
+        returned: vm.to_property_descriptor(host, Object(h.extra.next)).run(result(h, proto, site, d)) =
+            (Ok(d), t),
+    ): Clear(h, proto, d) ∧ t = result(h, proto, site, d) {
+        let end := result(h, proto, site, d);
+        have plain: d.Plain(vm.ops, h.extra.next, end) := {
+            rw(ordinary);
+            ordinary_fields(h, proto, site, d, call, alloc)
+        };
+        have ⟨seen, stable⟩ := d.necessary(vm, host, h.extra.next, end, t, plain, ok, returned);
+        rw(ordinary) in seen;
+        ⟨clear_of_seen(h, proto, site, d, call, alloc, seen), stable⟩
+    }
+
+    fn convert<S>(
+        vm: Calls<S>,
+        host: Host,
+        factory: DescriptorFactory<S>,
+        d: PropertyDescriptor,
+    ) → Eval<S, PropertyDescriptor> {
+        let obj <- factory.from_property_descriptor(vm.ops, Some(d));
+        vm.to_property_descriptor(host, obj)
+    }
+
+    theorem exact<X>(
+        h: Heap<X>, proto: ℕ, site: Site(h, proto), d: PropertyDescriptor, vm: Calls<Heap<X>>, host: Host,
+        call: Accessor<CreationHeap<X>>, alloc: Allocation → Heap<X> → (ℕ × Heap<X>),
+        ordinary: vm.ops = ObjectHeap::properties(call, alloc),
+        ok: d.Legal(vm.has_call),
+        t: Heap<X>,
+    ):
+        convert(vm, host, factory(proto, call), d).run(reserve(h, proto, site)) = (Ok(d), t)
+            ↔ (Clear(h, proto, d) ∧ t = result(h, proto, site, d))
+    {
+        have made := run(h, proto, site, d, call, vm.ops);
+        rw(convert, Eval::bind, made);
+        ⟨necessary(h, proto, site, d, vm, host, call, alloc, ordinary, ok, t),
+            λ good => { rw(good.right); read_back(h, proto, site, d, vm, host, call, alloc, ordinary, ok, good.left) }⟩
+    }
+}

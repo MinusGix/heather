@@ -619,6 +619,34 @@
         </emu-alg>
       </emu-clause>
 
+      <emu-clause id="sec-frompropertydescriptor" type="abstract operation">
+        <h1>
+          FromPropertyDescriptor (
+            _Desc_: a Property Descriptor or *undefined*,
+          ): an Object or *undefined*
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. If _Desc_ is *undefined*, return *undefined*.
+          1. Let _obj_ be OrdinaryObjectCreate(%Object.prototype%).
+          1. Assert: _obj_ is an extensible ordinary object with no own properties.
+          1. If _Desc_ has a [[Value]] field, then
+            1. Perform ! CreateDataPropertyOrThrow(_obj_, *"value"*, _Desc_.[[Value]]).
+          1. If _Desc_ has a [[Writable]] field, then
+            1. Perform ! CreateDataPropertyOrThrow(_obj_, *"writable"*, _Desc_.[[Writable]]).
+          1. If _Desc_ has a [[Get]] field, then
+            1. Perform ! CreateDataPropertyOrThrow(_obj_, *"get"*, _Desc_.[[Get]]).
+          1. If _Desc_ has a [[Set]] field, then
+            1. Perform ! CreateDataPropertyOrThrow(_obj_, *"set"*, _Desc_.[[Set]]).
+          1. If _Desc_ has an [[Enumerable]] field, then
+            1. Perform ! CreateDataPropertyOrThrow(_obj_, *"enumerable"*, _Desc_.[[Enumerable]]).
+          1. If _Desc_ has a [[Configurable]] field, then
+            1. Perform ! CreateDataPropertyOrThrow(_obj_, *"configurable"*, _Desc_.[[Configurable]]).
+          1. Return _obj_.
+        </emu-alg>
+      </emu-clause>
+
       <emu-clause id="sec-topropertydescriptor" type="abstract operation">
         <h1>
           ToPropertyDescriptor (
@@ -3808,6 +3836,17 @@
         </emu-alg>
       </emu-clause>
 
+      <emu-clause id="sec-object.getownpropertydescriptor" type="built-in function">
+        <h1>Object.getOwnPropertyDescriptor ( _O_, _P_ )</h1>
+        <p>This function performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _obj_ be ? ToObject(_O_).
+          1. Let _key_ be ? ToPropertyKey(_P_).
+          1. Let _desc_ be ? <emu-meta effects="user-code">_obj_.[[GetOwnProperty]](_key_)</emu-meta>.
+          1. Return FromPropertyDescriptor(_desc_).
+        </emu-alg>
+      </emu-clause>
+
       <emu-clause id="sec-object.is" type="built-in function">
         <h1>Object.is ( _value1_, _value2_ )</h1>
         <p>This function performs the following steps when called:</p>
@@ -5574,6 +5613,17 @@
         1. If _receiver_ is not present, then
           1. Set _receiver_ to _target_.
         1. Return ? <emu-meta effects="user-code">_target_.[[Get]](_key_, _receiver_)</emu-meta>.
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-reflect.getownpropertydescriptor" type="built-in function">
+      <h1>Reflect.getOwnPropertyDescriptor ( _target_, _propertyKey_ )</h1>
+      <p>This function performs the following steps when called:</p>
+      <emu-alg>
+        1. If _target_ is not an Object, throw a *TypeError* exception.
+        1. Let _key_ be ? ToPropertyKey(_propertyKey_).
+        1. Let _desc_ be ? <emu-meta effects="user-code">_target_.[[GetOwnProperty]](_key_)</emu-meta>.
+        1. Return FromPropertyDescriptor(_desc_).
       </emu-alg>
     </emu-clause>
 

@@ -1,0 +1,53 @@
+// A fresh ordinary object receives one new data property for each
+// present field. Each method is either an object id or explicit undefined.
+// Neither an absent field nor its position can be recovered from a default.
+import self::define_inputs;
+import self::instances;
+import self::creation;
+
+struct DescriptorEntry {
+    name: DescriptorKey,
+    value: Value,
+}
+
+fn DescriptorKey::method_value(id: Option<ℕ>) → Value {
+    match id {
+        None => Undefined,
+        Some(i) => Object(i),
+    }
+}
+
+fn DescriptorKey::expose(name: DescriptorKey, d: PropertyDescriptor) → Option<Value> {
+    match name {
+        ValueKey => d.value(),
+        WritableKey => d.writable().map(Boolean),
+        GetterKey => d.getter().map(method_value),
+        SetterKey => d.setter().map(method_value),
+        EnumerableKey => d.enumerable.map(Boolean),
+        ConfigurableKey => d.configurable.map(Boolean),
+    }
+}
+
+namespace DescriptorEntry {
+    fn collect(d: PropertyDescriptor, order: List<DescriptorKey>) → List<DescriptorEntry> {
+        match order {
+            [] => [],
+            [k, ..ks] => {
+                let rest := collect(d, ks);
+                match k.expose(d) {
+                    None => rest,
+                    Some(value) => [DescriptorEntry::mk(k, value), ..rest],
+                }
+            },
+        }
+    }
+}
+
+// A present [[GetOwnProperty]] result is a complete descriptor. The public algorithms also accept an absent result.
+fn OwnLookup<S> → Sort { ℕ → PropertyKey → Eval<S, Option<OwnProperty>> }
+
+struct DescriptorFactory<S> {
+    proto: ℕ,
+    create: Option<ℕ> → Option<List<SlotName>> → Eval<S, ℕ>,
+    ordinary: Ordinary<S>,
+}

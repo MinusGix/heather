@@ -1,0 +1,37 @@
+// Changing the state during a read cannot hide the first extra
+// inherited field. At every step success with the original answer
+// implies that step left the state unchanged.
+import self::display_stable;
+
+namespace PropertyDescriptor {
+    theorem necessary<S>(
+        d: PropertyDescriptor, vm: Calls<S>, host: Host, id: ℕ, s, t: S,
+        plain: d.Plain(vm.ops, id, s),
+        valid: d.Legal(vm.has_call),
+        returned: vm.to_property_descriptor(host, Object(id)).run(s) = (Ok(d), t),
+    ): d.Seen(vm.ops, id, s) ∧ t = s {
+        have scanned := vm.fields_of_result(host, id, s, t, d, returned);
+        have path := d.input().answers(host, vm.ops.read_attribute(id), vm.read_accessor(id), s, t, scanned);
+        let ⟨s1, s2, s3, s4, s5, one, two, three, four, five, six⟩ := path;
+        have e := d.flag_return(vm.ops, host, id, s, s1, plain, EnumerableKey, d.enumerable, Refl(), one);
+        rw(e.right) in two;
+        have c := d.flag_return(vm.ops, host, id, s, s2, plain, ConfigurableKey, d.configurable, Refl(), two);
+        rw(c.right) in three;
+        have v := d.value_return(vm.ops, id, s, s3, plain, three);
+        rw(v.right) in four;
+        have w := d.flag_return(vm.ops, host, id, s, s4, plain, WritableKey, d.writable(), Refl(), four);
+        rw(w.right) in five;
+        have g := d.method_return(vm, id, s, s5, plain, GetterKey, d.getter(), Refl(), valid.left, five);
+        rw(g.right) in six;
+        have p := d.method_return(vm, id, s, t, plain, SetterKey, d.setter(), Refl(), valid.right, six);
+        apply And::mk(_, p.right);
+        λ k => match k {
+            EnumerableKey => e.left,
+            ConfigurableKey => c.left,
+            ValueKey => v.left,
+            WritableKey => w.left,
+            GetterKey => g.left,
+            SetterKey => p.left,
+        }
+    }
+}

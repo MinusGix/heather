@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 
 from references import COMPUTED, NAMED
 from source import REFLECT_GET, REFLECT_SET, REFLECT_METHODS
+from source import FROM_DESCRIPTOR, LOOKUP_REFLECT, LOOKUP_OBJECT
 from source import DEFINE_ORDINARY, DEFINE_RULES, DEFINE_REFLECT, DEFINE_OBJECT, DEFINE_THROW, TO_DESCRIPTOR
 from source import CANONICAL, INDEX_GET, INDEX_HAS, INDEX_SET, INDEX_DELETE, INDEX_DEFINE, INDEX_OWN
 from source import TYPED_ACCESSORS, TYPED_GET, TYPED_INIT, TYPED_SET, TYPED_VALIDATE
@@ -345,6 +346,14 @@ def audit(algorithm, calls, arities):
         require(calls.other["InvokeMethodExpression"] == 1, "expected one internal dispatch")
     if algorithm.clause == CANONICAL:
         extra.update({"ToNumber": ("!", 1), "ToString": ("!", 1)})
+    if algorithm.clause == FROM_DESCRIPTOR:
+        extra.update({"OrdinaryObjectCreate": ("", 1), "CreateDataPropertyOrThrow": ("!", 3)})
+    if algorithm.clause in (LOOKUP_REFLECT, LOOKUP_OBJECT):
+        extra["ToPropertyKey"] = ("?", 1)
+        if algorithm.clause == LOOKUP_OBJECT:
+            extra["ToObject"] = ("?", 1)
+        syntax.add("InvokeMethodExpression")
+        require(calls.other["InvokeMethodExpression"] == 1, "expected one descriptor lookup")
     if algorithm.clause == TO_DESCRIPTOR:
         extra.update({"Get": ("?", 2), "HasProperty": ("?", 2)})
     if algorithm.clause in (DEFINE_REFLECT, DEFINE_OBJECT):
@@ -491,7 +500,7 @@ def audit(algorithm, calls, arities):
         require(name in syntax, f"unexpected call or node {name}")
     expected = {"ToPropertyKey": 1, "GetSuperBase": 1, "IsLooselyEqual": 12, "Array.prototype.at": 1,
                 "NumericToRawBytes": 1, "CanonicalNumericIndexString": 2, "TypedArray.[[Delete]]": 1,
-                "TypedArray.[[DefineOwnProperty]]": 1}
+                "TypedArray.[[DefineOwnProperty]]": 1, "FromPropertyDescriptor": 6}
     require(calls.assertions == expected.get(algorithm.name, 0),
             "unexpected ! assertion of normal completion")
 

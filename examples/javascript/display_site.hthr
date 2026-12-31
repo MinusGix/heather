@@ -1,0 +1,76 @@
+// Reserve the next unallocated identity, not merely one that happens to
+// have no properties. Published.fresh connects the two internal slots to the
+// prototype path and the extensibility flag of the ordinary property store.
+import self::display_fresh;
+
+namespace Display {
+    struct Site<X>(h: Heap<X>, proto: ℕ) {
+        fresh: h.extra.Fresh(),
+        free: h.prototypes.Available(h.extra.next),
+        other: Some(proto) ≠ Some(h.extra.next),
+    }
+
+    fn reserve<X>(h: Heap<X>, proto: ℕ, site: Site(h, proto)) → Heap<X> {
+        Published::fresh(Some(proto), []).mount(h, h.extra.next, site.free, site.other)
+    }
+
+    fn result<X>(h: Heap<X>, proto: ℕ, site: Site(h, proto), d: PropertyDescriptor) → Heap<X> {
+        publish(reserve(h, proto, site), proto).populated(h.extra.next, d)
+    }
+
+    theorem empty<X>(h: Heap<X>, proto: ℕ, site: Site(h, proto), k: PropertyKey):
+        let r := reserve(h, proto, site);
+        r.own(h.extra.next, k) = None
+            ∧ r.extensible(h.extra.next) = true
+            ∧ r.prototypes.parents(h.extra.next) = [proto, ..h.prototypes.parents(proto)]
+    {
+        Published::fresh(Some(proto), []).mounted(h, h.extra.next, site.free, site.other, k)
+    }
+
+    theorem run<X>(
+        h: Heap<X>, proto: ℕ, site: Site(h, proto), d: PropertyDescriptor, call: Accessor<CreationHeap<X>>,
+        ops: PropertyOps<Heap<X>>,
+    ): factory(proto, call).from_property_descriptor(ops, Some(d)).run(reserve(h, proto, site)) =
+        (Ok(Object(h.extra.next)), result(h, proto, site, d))
+    {
+        display(reserve(h, proto, site), proto, call, ops, d, empty(h, proto, site, ValueKey.key()).right.left,
+            λ k => empty(h, proto, site, k).left)
+    }
+
+    theorem fields<X>(
+        h: Heap<X>, proto: ℕ, site: Site(h, proto), d: PropertyDescriptor, k: DescriptorKey,
+    ): result(h, proto, site, d).own(h.extra.next, k.key()) = d.rendered(k) {
+        publish(reserve(h, proto, site), proto).displayed(h.extra.next, d, k, empty(h, proto, site, k.key()).left)
+    }
+
+    theorem old<X>(
+        h: Heap<X>, proto: ℕ, site: Site(h, proto), d: PropertyDescriptor, i: ℕ, k: PropertyKey,
+        apart: i ≠ h.extra.next,
+    ): result(h, proto, site, d).own(i, k) = h.own(i, k) {
+        have before := Published::fresh(Some(proto), []).old(h, h.extra.next, site.free, site.other, k, i, apart);
+        publish(reserve(h, proto, site), proto).elsewhere(h.extra.next, d, k, i, apart).trans(before.left)
+    }
+
+    theorem parent<X>(h: Heap<X>, proto: ℕ, site: Site(h, proto), d: PropertyDescriptor):
+        result(h, proto, site, d).prototypes.parents(h.extra.next) = [proto, ..h.prototypes.parents(proto)]
+    {
+        let initial := publish(reserve(h, proto, site), proto);
+        have stable := DescriptorEntry::untouched(h.extra.next, d.entries(), initial);
+        rw(result, ObjectHeap::populated, stable.right.left);
+        empty(h, proto, site, ValueKey.key()).right.right
+    }
+
+    theorem allocation<X>(h: Heap<X>, proto: ℕ, site: Site(h, proto), d: PropertyDescriptor):
+        let s := result(h, proto, site, d).extra;
+        h.extra.created(h.extra.next) = None
+            ∧ s.Fresh()
+            ∧ s.next = Succ(h.extra.next)
+            ∧ s.created(h.extra.next) = Some(CreationHeap::ready(Some(proto), []))
+    {
+        let initial := publish(reserve(h, proto, site), proto);
+        have stable := DescriptorEntry::untouched(h.extra.next, d.entries(), initial);
+        let o := CreationHeap::ready(Some(proto), []);
+        rw(result, ObjectHeap::populated, stable.right.right);
+        ⟨site.fresh(h.extra.next, by omega), h.extra.advance(o, site.fresh), Refl(), h.extra.current(o)⟩
+    }
+}

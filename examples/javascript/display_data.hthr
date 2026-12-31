@@ -1,0 +1,118 @@
+// An ordinary descriptor of a data property is read before either
+// method is queried. No successful conversion can change its value,
+// flags, or kind, even if a later inherited getter deletes all four.
+import self::lookup_ordinary;
+
+namespace PropertyDescriptor {
+    priv theorem determined(
+        d: PropertyDescriptor, v: Value, w, e, c: Bool,
+        value: d.value() = Some(v),
+        write: d.writable() = Some(w),
+        enumerable: d.enumerable = Some(e),
+        configurable: d.configurable = Some(c),
+    ): d = DataProperty(v, w, e, c).describe() {
+        match d {
+            PropertyDescriptor::mk(f, _, _) => match f {
+                ValueField(_, _) => by ground(PropertyDescriptor::value, writable, OwnProperty::describe),
+                _ => by ground(PropertyDescriptor::value),
+            },
+        }
+    }
+
+    priv theorem supplied_flag<S>(
+        ops: PropertyOps<S>, host: Host, id: ℕ, k: DescriptorKey, s, t: S, b: Bool, answer: Option<Bool>,
+        known: ops.read_attribute(id, k, true).run(s) = (Ok(Some(Boolean(b))), s),
+        observed: ops.read_attribute(id, k, true).map(λ v => v.map(host.to_boolean)).run(s) = (Ok(answer), t),
+    ): answer = Some(b) ∧ t = s {
+        let action := ops.read_attribute(id, k, true);
+        let cast := action.map(λ v => v.map(host.to_boolean));
+        cast.ok_unique(s, t, s, answer, Some(b), observed, flag(host, action, s, Some(b), known))
+    }
+
+    theorem data_result<S>(
+        vm: Calls<S>, host: Host, id: ℕ, s, t: S, v: Value, w, e, c: Bool,
+        plain: DataProperty(v, w, e, c).describe().Plain(vm.ops, id, s),
+        d: PropertyDescriptor,
+        got: vm.to_property_descriptor(host, Object(id)).run(s) = (Ok(d), t),
+    ): d = DataProperty(v, w, e, c).describe() {
+        have scanned := vm.fields_of_result(host, id, s, t, d, got);
+        have path := d.input().answers(host, vm.ops.read_attribute(id), vm.read_accessor(id), s, t, scanned);
+        let ⟨s1, s2, s3, s4, _, one, two, three, four, _, _⟩ := path;
+        have enum := supplied_flag(vm.ops, host, id, EnumerableKey, s, s1, e, d.enumerable,
+            plain(EnumerableKey, s, λ no => by ground(DescriptorKey::expose, OwnProperty::describe)), one);
+        rw(enum.right) in two;
+        have conf := supplied_flag(vm.ops, host, id, ConfigurableKey, s, s2, c, d.configurable,
+            plain(ConfigurableKey, s, λ no => by ground(DescriptorKey::expose, OwnProperty::describe)), two);
+        rw(conf.right) in three;
+        have stored := vm.ops.read_attribute(id, ValueKey, true).ok_unique(s, s3, s, d.value(), Some(v), three,
+            plain(ValueKey, s, λ no => by ground(DescriptorKey::expose, OwnProperty::describe, value)));
+        rw(stored.right) in four;
+        have write := supplied_flag(vm.ops, host, id, WritableKey, s, s4, w, d.writable(),
+            plain(WritableKey, s, λ no => by ground(DescriptorKey::expose, OwnProperty::describe, writable)), four);
+        d.determined(v, w, e, c, stored.left, write.left, enum.left, conf.left)
+    }
+}
+
+namespace Display {
+    // These are the only missing fields on complete descriptors.
+    fn Missing<X>(h: Heap<X>, proto: ℕ, p: OwnProperty) → Sort {
+        match p {
+            DataProperty(_, _, _, _) =>
+                h.find(proto, GetterKey.key()) = None ∧ h.find(proto, SetterKey.key()) = None,
+            AccessorProperty(_, _, _, _) =>
+                h.find(proto, ValueKey.key()) = None ∧ h.find(proto, WritableKey.key()) = None,
+        }
+    }
+
+    theorem criterion<X>(h: Heap<X>, proto: ℕ, p: OwnProperty): Clear(h, proto, p.describe()) ↔ Missing(h, proto, p) {
+        match p {
+            DataProperty(_, _, _, _) =>
+                ⟨λ clear => ⟨clear(GetterKey, Refl()), clear(SetterKey, Refl())⟩,
+                    λ none k absent => match k {
+                        GetterKey => none.left,
+                        SetterKey => none.right,
+                        _ => by ground(DescriptorKey::expose, OwnProperty::describe, PropertyDescriptor::value,
+                            PropertyDescriptor::writable),
+                    }⟩,
+            AccessorProperty(_, _, _, _) =>
+                ⟨λ clear => ⟨clear(ValueKey, Refl()), clear(WritableKey, Refl())⟩,
+                    λ none k absent => match k {
+                        ValueKey => none.left,
+                        WritableKey => none.right,
+                        _ => by ground(DescriptorKey::expose, OwnProperty::describe, PropertyDescriptor::getter,
+                            PropertyDescriptor::setter),
+                    }⟩,
+        }
+    }
+
+    theorem data_success<X>(
+        h: Heap<X>, proto: ℕ, site: Site(h, proto), vm: Calls<Heap<X>>, host: Host, call: Accessor<CreationHeap<X>>,
+        alloc: Allocation → Heap<X> → (ℕ × Heap<X>),
+        ordinary: vm.ops = ObjectHeap::properties(call, alloc),
+        v: Value, w, e, c: Bool, d: PropertyDescriptor, t: Heap<X>,
+    ): let p := DataProperty(v, w, e, c);
+        convert(vm, host, factory(proto, call), p.describe()).run(reserve(h, proto, site)) = (Ok(d), t)
+            ↔ (d = p.describe() ∧ Missing(h, proto, p) ∧ t = result(h, proto, site, p.describe()))
+    {
+        let p := DataProperty(v, w, e, c);
+        let end := result(h, proto, site, p.describe());
+        have valid: p.describe().Legal(vm.has_call) := ⟨(), ()⟩;
+        have iff := exact(h, proto, site, p.describe(), vm, host, call, alloc, ordinary, valid, t);
+        have sides := criterion(h, proto, p);
+        ⟨
+            λ got => {
+                have seen: p.describe().Plain(vm.ops, h.extra.next, end) := {
+                    rw(ordinary);
+                    ordinary_fields(h, proto, site, p.describe(), call, alloc)
+                };
+                have made := run(h, proto, site, p.describe(), call, vm.ops);
+                rw(convert, Eval::bind, made) in got;
+                have eq := PropertyDescriptor::data_result(vm, host, h.extra.next, end, t, v, w, e, c, seen, d, got);
+                rw(eq) in got;
+                have needed := necessary(h, proto, site, p.describe(), vm, host, call, alloc, ordinary, valid, t, got);
+                ⟨eq, sides.mp(needed.left), needed.right⟩
+            },
+            λ ok => { rw(ok.left); iff.mpr(⟨sides.mpr(ok.right.left), ok.right.right⟩) },
+        ⟩
+    }
+}

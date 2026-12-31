@@ -1,0 +1,96 @@
+// Check both the completion and the descriptor actually installed by
+// Reflect.defineProperty. The type of the error is established by
+// Display.reverse, separately from preserving the empty destination.
+import self::lookup_probe;
+
+namespace LookupProbe {
+    fn Outcome → Sort { Option<Bool> × Option<OwnProperty> }
+
+    fn after(step: Result<Bool, Value> × Heap) → Outcome {
+        let (result, h) := step;
+        (
+            match result {
+                Err(_) => None,
+                Ok(b) => Some(b),
+            },
+            h.own(2, key),
+        )
+    }
+
+    theorem install(
+        h: Heap, d: PropertyDescriptor,
+        open: h.extensible(2) = true, empty: h.own(2, key) = None,
+    ): after(ObjectHeap::define_own(2, key, d).run(h)) = (Some(true), Some(d.complete())) {
+        have defined := h.apply_definition(2, key, d);
+        rw(open, empty, PropertyDescriptor::validate, PropertyDescriptor::defaults) in defined;
+        rw(defined);
+        cong_fn(λ (p: Option<OwnProperty>) => (Some(true), p), h.installed(2, key, d.complete()))
+    }
+
+    theorem isolated(
+        base: Base, p: OwnProperty, reflect: Bool,
+        valid: p.describe().Legal(callable),
+    ): after(copy(base, p, reflect).run(start(p, false))) = (Some(true), Some(p)) {
+        have clean: Display::Missing(before(p, false), 0, p) := match p {
+            _ => ⟨Refl(), Refl()⟩,
+        };
+        let vm := calls(base, p);
+        have result := Display::clean_copy(before(p, false), 0, site(p, false), vm, base.host, 0, base.digits,
+            1, 2, key, key, method(base, p), p, by decide, Refl(), reflect, base.alloc, Refl(), valid, clean);
+        have stored := install(published(p, false), p.describe(), open(p, false), free(p, false));
+        rw(OwnProperty::round_trip) in stored;
+        cong_fn(after, result).trans(stored)
+    }
+
+    theorem elsewhere(h: Heap, a, b: DescriptorKey): h.removed_pair(7, a, b).own(2, key) = h.own(2, key) {
+        let mid := h.remove(7, a.key());
+        mid.remove_frame(7, b.key(), 2, key, Refl()).trans(h.remove_frame(7, a.key(), 2, key, Refl()))
+    }
+
+    theorem switched(base: Base, g, p: Option<ℕ>, e, c, reflect: Bool):
+        let src := AccessorProperty(g, p, e, c);
+        after(copy(base, src, reflect).run(start(src, true))) = (Some(true), Some(DataProperty(Null, false, e, c)))
+    {
+        let src := AccessorProperty(g, p, e, c);
+        let h := before(src, true);
+        let s := site(src, true);
+        let vm := calls(base, src);
+        let changed := PropertyDescriptor::mk(ValueField(Null, None), Some(e), Some(c));
+        let t := published(src, true).stripped(7);
+        have flipped := Display::switch(h, 0, s, vm, base.host, base.call, base.alloc, 6, Null,
+            Refl(), g, p, e, c, Refl(), Refl(), Refl(), Refl());
+        have result := Display::copied(h, 0, s, vm, base.host, 0, base.digits, 1, 2, key, key, method(base, src),
+            src, by decide, Refl(), reflect, changed, t, flipped);
+        have none := elsewhere(published(src, true), GetterKey, SetterKey).trans(free(src, true));
+        cong_fn(after, result).trans(install(t, changed, open(src, true), none))
+    }
+
+    theorem rejected(base: Base, v: Value, w, e, c, reflect: Bool):
+        let src := DataProperty(v, w, e, c);
+        after(copy(base, src, reflect).run(start(src, true))) = (None, None)
+    {
+        let src := DataProperty(v, w, e, c);
+        let h := before(src, true);
+        let s := site(src, true);
+        let vm := calls(base, src);
+        let call := method(base, src);
+        let f := Display::factory(0, call);
+        let t := published(src, true).removed_pair(7, ValueKey, WritableKey);
+        have fails :=
+            Display::reverse(h, 0, s, vm, base.host, base.call, base.alloc, 6, Refl(), v, w, e, c, Refl(), Refl());
+        have read := Display::inspect_own(h, 0, s, vm, base.host, 0, base.digits, 1, key, call, src, by decide, Refl());
+        let see :=
+            Display::inspect(vm, base.host, 0, base.digits, Object(1), key.value(), ObjectHeap::lookup_method, f);
+        have failed: see.run(start(src, true)) =
+            (Err(Object(base.alloc(TypeError, t).fst)), base.alloc(TypeError, t).snd) := read.trans(fails);
+        have pair := Display::bind_transfer(reflect, vm, base.host, 0, base.digits, 1, 2, key, key,
+            ObjectHeap::lookup_method, f, ObjectHeap::define_own, start(src, true));
+        have result :=
+            pair.trans(Eval::bind_err(e = see, s = start(src, true), failed, ObjectHeap::define_own(2, key)));
+        have none := elsewhere(published(src, true), ValueKey, WritableKey).trans(free(src, true));
+        have final := base.frame(t).trans(none);
+        have empty: after((Err(Object(base.alloc(TypeError, t).fst)), base.alloc(TypeError, t).snd)) =
+            (None, None) := by rw(after, final);
+        cong_fn(after, result).trans(empty)
+    }
+}

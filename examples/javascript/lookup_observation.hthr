@@ -1,0 +1,56 @@
+// Observe the descriptor object immediately on return, before the
+// destination reads it. For these non-index names, the order in the
+// fixture is the insertion order of the generated list of writes.
+import self::lookup_result;
+
+namespace LookupProbe {
+    fn Field → Sort { DescriptorKey × Option<OwnProperty> }
+
+    fn Row → Sort { Result<Value, Value> × List<Field> × Outcome }
+
+    fn capture(items: List<DescriptorEntry>, h: Heap) → List<Field> {
+        match items {
+            [] => [],
+            [a, .._] with (rest) => [(a.name, h.own(7, a.name.key())), ..rest],
+        }
+    }
+
+    fn view(p: OwnProperty, r: Result<Value, Value> × Heap, outcome: Outcome) → Row {
+        (r.fst, capture(p.describe().entries(), r.snd), outcome)
+    }
+
+    fn run(base: Base, p: OwnProperty, inherited, reflect: Bool) → Row {
+        let h := start(p, inherited);
+        view(p, read(base, p, reflect).run(h), after(copy(base, p, reflect).run(h)))
+    }
+
+    fn expected(items: List<DescriptorEntry>, d: PropertyDescriptor) → List<Field> {
+        match items {
+            [] => [],
+            [a, .._] with (rest) => [(a.name, d.rendered(a.name)), ..rest],
+        }
+    }
+
+    theorem captured(p: OwnProperty, inherited: Bool, items: List<DescriptorEntry>):
+        capture(items, published(p, inherited)) = expected(items, p.describe())
+    {
+        match items {
+            [] => Refl(),
+            [a, ..rest] with (ih) => {
+                have field: published(p, inherited).own(7, a.name.key()) = p.describe().rendered(a.name) :=
+                    Display::fields(before(p, inherited), 0, site(p, inherited), p.describe(), a.name);
+                by rw(capture, expected, field, ih)
+            },
+        }
+    }
+
+    theorem report(
+        base: Base, p: OwnProperty, inherited, reflect: Bool, outcome: Outcome,
+        installed: after(copy(base, p, reflect).run(start(p, inherited))) = outcome,
+    ): run(base, p, inherited, reflect) =
+        (Ok(Object(7)), expected(p.describe().entries(), p.describe()), outcome)
+    {
+        rw(run, seen(base, p, inherited, reflect), installed, view, captured);
+        Refl()
+    }
+}

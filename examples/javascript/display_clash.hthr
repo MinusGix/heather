@@ -1,0 +1,98 @@
+// Try the reverse change. An inherited "get" deletes both data fields
+// and returns undefined. Both fields have already been read. The generated
+// mixed-descriptor rejection must now allocate TypeError on the edited heap.
+import self::lookup_transfer;
+
+namespace Calls {
+    theorem clash<S>(
+        vm: Calls<S>, host: Host, id: ℕ, s, t: S, v: Value, w, e, c: Bool,
+        enumerable: vm.ops.read_attribute(id, EnumerableKey, true).run(s) = (Ok(Some(Boolean(e))), s),
+        configurable: vm.ops.read_attribute(id, ConfigurableKey, true).run(s) = (Ok(Some(Boolean(c))), s),
+        value: vm.ops.read_attribute(id, ValueKey, true).run(s) = (Ok(Some(v)), s),
+        writable: vm.ops.read_attribute(id, WritableKey, true).run(s) = (Ok(Some(Boolean(w))), s),
+        get: vm.ops.read_attribute(id, GetterKey, true).run(s) = (Ok(Some(Undefined)), t),
+        set: vm.ops.read_attribute(id, SetterKey, true).run(t) = (Ok(None), t),
+    ): vm.to_property_descriptor(host, Object(id)).run(s) = vm.ops.error(TypeError).run(t) {
+        let read := vm.ops.read_attribute(id);
+        let r: DataReads(read, host) := DataReads::mk(s, s, s, s, s, Some(e), Some(c), Some(v), Some(w),
+            PropertyDescriptor::flag(host, read(EnumerableKey, true), s, Some(e), enumerable),
+            PropertyDescriptor::flag(host, read(ConfigurableKey, true), s, Some(c), configurable),
+            value, PropertyDescriptor::flag(host, read(WritableKey, true), s, Some(w), writable));
+        vm.reject_after_setter(host, id, r, Some(None), None, t, t,
+            vm.undefined_method(id, GetterKey, s, t, get), vm.absent_method(id, SetterKey, t, t, set), Refl())
+    }
+}
+
+namespace ObjectHeap {
+    fn reverse_eraser<X>(base: Accessor<X>, m: ℕ) → Accessor<X> {
+        erase_on_get(base, m, Undefined, ValueKey, WritableKey)
+    }
+
+    theorem still_missing<X>(h: ObjectHeap<X>, id: ℕ, no_set: h.find(id, SetterKey.key()) = None):
+        h.removed_pair(id, ValueKey, WritableKey).find(id, SetterKey.key()) = None
+    {
+        let path := [id, ..h.prototypes.parents(id)];
+        let mid := h.remove(id, ValueKey.key());
+        mid.remove_elsewhere(id, WritableKey.key(), SetterKey.key(), Refl(), path)
+            .trans(h.remove_elsewhere(id, ValueKey.key(), SetterKey.key(), Refl(), path)).trans(no_set)
+    }
+
+    theorem clash<X>(
+        h: ObjectHeap<X>, id, m: ℕ, v: Value, w, e, c: Bool, base: Accessor<X>,
+        alloc: Allocation → ObjectHeap<X> → (ℕ × ObjectHeap<X>), vm: Calls<ObjectHeap<X>>, host: Host,
+        ops: vm.ops = properties(reverse_eraser(base, m), alloc),
+        value: h.own(id, ValueKey.key()) = Some(DataProperty(v, true, true, true)),
+        writable: h.own(id, WritableKey.key()) = Some(DataProperty(Boolean(w), true, true, true)),
+        en: h.find(id, EnumerableKey.key()) = Some(DataProperty(Boolean(e), true, true, true)),
+        conf: h.find(id, ConfigurableKey.key()) = Some(DataProperty(Boolean(c), true, true, true)),
+        get: h.find(id, GetterKey.key()) = Some(AccessorProperty(Some(m), None, false, true)),
+        no_set: h.find(id, SetterKey.key()) = None,
+    ): vm.to_property_descriptor(host, Object(id)).run(h) =
+        vm.ops.error(TypeError).run(h.removed_pair(id, ValueKey, WritableKey))
+    {
+        let call := reverse_eraser(base, m);
+        let t := h.removed_pair(id, ValueKey, WritableKey);
+        vm.clash(
+            host,
+            id,
+            h,
+            t,
+            v,
+            w,
+            e,
+            c,
+            { rw(ops); h.data_read(call, alloc, id, EnumerableKey, Some(Boolean(e)), en) },
+            { rw(ops); h.data_read(call, alloc, id, ConfigurableKey, Some(Boolean(c)), conf) },
+            { rw(ops); h.data_read(call, alloc, id, ValueKey, Some(v), by rw(find, first, value)) },
+            { rw(ops); h.data_read(call, alloc, id, WritableKey, Some(Boolean(w)), by rw(find, first, writable)) },
+            {
+                rw(ops);
+                h.erase_read(id, m, Undefined, base, alloc, GetterKey, ValueKey, WritableKey, Refl(),
+                    v, Boolean(w), get, value, writable)
+            },
+            { rw(ops); t.attribute_missing(call, alloc, id, SetterKey, h.still_missing(id, no_set)) },
+        )
+    }
+}
+
+namespace Display {
+    theorem reverse<X>(
+        h: Heap<X>, proto: ℕ, site: Site(h, proto), vm: Calls<Heap<X>>, host: Host, base: Accessor<CreationHeap<X>>,
+        alloc: Allocation → Heap<X> → (ℕ × Heap<X>), m: ℕ,
+        ops: vm.ops = ObjectHeap::properties(ObjectHeap::reverse_eraser(base, m), alloc), v: Value, w, e, c: Bool,
+        getter: h.find(proto, GetterKey.key()) = Some(AccessorProperty(Some(m), None, false, true)),
+        no_set: h.find(proto, SetterKey.key()) = None,
+    ): let d := DataProperty(v, w, e, c).describe();
+        convert(vm, host, factory(proto, ObjectHeap::reverse_eraser(base, m)), d).run(reserve(h, proto, site)) =
+        vm.ops.error(TypeError).run(result(h, proto, site, d).removed_pair(h.extra.next, ValueKey, WritableKey))
+    {
+        let d := DataProperty(v, w, e, c).describe();
+        let s := result(h, proto, site, d);
+        have made := run(h, proto, site, d, ObjectHeap::reverse_eraser(base, m), vm.ops);
+        rw(convert, Eval::bind, made);
+        s.clash(h.extra.next, m, v, w, e, c, base, alloc, vm, host, ops,
+            fields(h, proto, site, d, ValueKey), fields(h, proto, site, d, WritableKey),
+            lookup(h, proto, site, d, EnumerableKey), lookup(h, proto, site, d, ConfigurableKey),
+            lookup(h, proto, site, d, GetterKey).trans(getter), lookup(h, proto, site, d, SetterKey).trans(no_set))
+    }
+}

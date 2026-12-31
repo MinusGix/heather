@@ -1,0 +1,74 @@
+// FromPropertyDescriptor encodes flags as Booleans and an explicit
+// undefined accessor as an own data property. Prove the converse even
+// for partial descriptors and an arbitrary host.
+import self::display_inputs;
+import self::descriptor_errors;
+
+namespace PropertyDescriptor {
+    fn legal_method(has_call: ℕ → Bool, field: Option<Option<ℕ>>) → Sort {
+        match field {
+            Some(Some(m)) => has_call(m) = true,
+            _ => Unit,
+        }
+    }
+
+    fn Legal(d: PropertyDescriptor, has_call: ℕ → Bool) → Sort {
+        legal_method(has_call, d.getter()) ∧ legal_method(has_call, d.setter())
+    }
+
+    fn Seen<S>(d: PropertyDescriptor, ops: PropertyOps<S>, id: ℕ, s: S) → Sort {
+        ∀ k: DescriptorKey, ops.read_attribute(id, k, true).run(s) = (Ok(k.expose(d)), s)
+    }
+
+    theorem flag<S>(
+        host: Host, action: Eval<S, Option<Value>>, s: S, b: Option<Bool>,
+        read: action.run(s) = (Ok(b.map(Boolean)), s),
+    ): action.map(λ v => v.map(host.to_boolean)).run(s) = (Ok(b), s) {
+        rw(Eval::map, Eval::bind, read);
+        match b {
+            _ => Refl(),
+        }
+    }
+
+    fn prefix<S>(
+        d: PropertyDescriptor,
+        ops: PropertyOps<S>,
+        id: ℕ,
+        s: S,
+        host: Host,
+        seen: d.Seen(ops, id, s),
+    ) → DataReads(ops.read_attribute(id), host) {
+        DataReads::mk(s, s, s, s, s, d.enumerable, d.configurable, d.value(), d.writable(),
+            flag(host, ops.read_attribute(id, EnumerableKey, true), s, d.enumerable, seen(EnumerableKey)),
+            flag(host, ops.read_attribute(id, ConfigurableKey, true), s, d.configurable, seen(ConfigurableKey)),
+            seen(ValueKey),
+            flag(host, ops.read_attribute(id, WritableKey, true), s, d.writable(), seen(WritableKey)))
+    }
+
+    theorem method<S>(
+        vm: Calls<S>, id: ℕ, s: S, k: DescriptorKey, field: Option<Option<ℕ>>,
+        read: vm.ops.read_attribute(id, k, true).run(s) = (Ok(field.map(DescriptorKey::method_value)), s),
+        ok: legal_method(vm.has_call, field),
+    ): vm.read_accessor(id, k, true, TypeError).run(s) = (Ok(field), s) {
+        match field {
+            None => vm.absent_method(id, k, s, s, read),
+            Some(None) => vm.undefined_method(id, k, s, s, read),
+            Some(Some(m)) => vm.callable_method(id, k, s, s, m, read, ok),
+        }
+    }
+
+    theorem read_back<S>(
+        d: PropertyDescriptor, vm: Calls<S>, host: Host, id: ℕ, s: S,
+        ok: d.Legal(vm.has_call),
+        seen: d.Seen(vm.ops, id, s),
+    ): vm.to_property_descriptor(host, Object(id)).run(s) = (Ok(d), s) {
+        let r := d.prefix(vm.ops, id, s, host, seen);
+        have g := method(vm, id, s, GetterKey, d.getter(), seen(GetterKey), ok.left);
+        have p := method(vm, id, s, SetterKey, d.setter(), seen(SetterKey), ok.right);
+        have scanned := DescriptorInput::all_fields(host, vm.ops.read_attribute(id), vm.read_accessor(id), r,
+            d.getter(), d.setter(), s, s, g, p);
+        have result := vm.attribute_record(host, id, s, s, d.input(), scanned);
+        rw(d.input_round_trip) in result;
+        result
+    }
+}

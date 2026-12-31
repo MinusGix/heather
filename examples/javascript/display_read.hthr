@@ -1,0 +1,88 @@
+// Read the result through ordinary HasProperty / Get, including
+// inherited attributes. New cells cannot intercept any old prototype path.
+import self::display_site;
+import self::display_inverse;
+import self::descriptor_getter;
+
+namespace ObjectHeap {
+    theorem same_ancestors<X>(
+        h, end: ObjectHeap<X>, id: ℕ,
+        free: h.prototypes.Available(id),
+        keep: ∀ i: ℕ, ∀ k: PropertyKey, i ≠ id → end.own(i, k) = h.own(i, k),
+        k: PropertyKey, path: List<ℕ>,
+    ): ∀ i: ℕ, h.prototypes.parents(i) = path → end.first(k, path) = h.first(k, path) {
+        match path {
+            [] => λ _ _ => Refl(),
+            [j, ..rest] with (ih) => λ i parents => {
+                have earlier := keep(j, k, free(i, j, rest, parents));
+                have tail := ih(j, h.prototypes.consistent(i, j, rest, parents));
+                by rw(first, earlier, tail)
+            },
+        }
+    }
+
+    theorem data_read<X>(
+        h: ObjectHeap<X>, call: Accessor<X>, allocate: Allocation → ObjectHeap<X> → (ℕ × ObjectHeap<X>), id: ℕ,
+        k: DescriptorKey, v: Option<Value>,
+        found: h.find(id, k.key()) = DescriptorEntry::override_field(v, None),
+    ): properties(call, allocate).read_attribute(id, k, true).run(h) = (Ok(v), h) {
+        match v {
+            None => h.attribute_missing(call, allocate, id, k, found),
+            Some(x) => h.attribute_found(call, allocate, id, k, DataProperty(x, true, true, true), found),
+        }
+    }
+}
+
+namespace Display {
+    theorem inherited<X>(h: Heap<X>, proto: ℕ, site: Site(h, proto), d: PropertyDescriptor, k: PropertyKey):
+        let end := result(h, proto, site, d);
+        end.first(k, end.prototypes.parents(h.extra.next)) = h.find(proto, k)
+    {
+        let end := result(h, proto, site, d);
+        have earlier := old(h, proto, site, d, proto, k, λ eq => site.other(cong_fn(Some, eq)));
+        have tail := h.same_ancestors(end, h.extra.next, site.free, old(h, proto, site, d),
+            k, h.prototypes.parents(proto), proto, Refl());
+        by rw(parent(h, proto, site, d), ObjectHeap::find, ObjectHeap::first, earlier, tail)
+    }
+
+    theorem lookup<X>(h: Heap<X>, proto: ℕ, site: Site(h, proto), d: PropertyDescriptor, k: DescriptorKey):
+        result(h, proto, site, d).find(h.extra.next, k.key()) =
+        DescriptorEntry::override_field(k.expose(d), h.find(proto, k.key()))
+    {
+        rw(ObjectHeap::find, ObjectHeap::first, fields(h, proto, site, d, k),
+            inherited(h, proto, site, d, k.key()), PropertyDescriptor::rendered);
+        match k.expose(d) {
+            _ => Refl(),
+        }
+    }
+
+    fn Clear<X>(h: Heap<X>, proto: ℕ, d: PropertyDescriptor) → Sort {
+        ∀ k: DescriptorKey, k.expose(d) = None → h.find(proto, k.key()) = None
+    }
+
+    theorem clean<X>(
+        h: Heap<X>, proto: ℕ, site: Site(h, proto), d: PropertyDescriptor, k: DescriptorKey,
+        clear: Clear(h, proto, d),
+    ): result(h, proto, site, d).find(h.extra.next, k.key()) = d.rendered(k) {
+        rw(lookup(h, proto, site, d, k), PropertyDescriptor::rendered);
+        match e: k.expose(d) {
+            None => clear(k, e),
+            Some(_) => Refl(),
+        }
+    }
+
+    theorem read_back<X>(
+        h: Heap<X>, proto: ℕ, site: Site(h, proto), d: PropertyDescriptor, vm: Calls<Heap<X>>, host: Host,
+        call: Accessor<CreationHeap<X>>, alloc: Allocation → Heap<X> → (ℕ × Heap<X>),
+        ordinary: vm.ops = ObjectHeap::properties(call, alloc),
+        ok: d.Legal(vm.has_call),
+        clear: Clear(h, proto, d),
+    ): vm.to_property_descriptor(host, Object(h.extra.next)).run(result(h, proto, site, d)) =
+        (Ok(d), result(h, proto, site, d))
+    {
+        let end := result(h, proto, site, d);
+        apply d.read_back(vm, host, h.extra.next, end, ok);
+        rw(ordinary);
+        λ k => end.data_read(call, alloc, h.extra.next, k, k.expose(d), clean(h, proto, site, d, k, clear))
+    }
+}

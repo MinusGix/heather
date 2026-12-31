@@ -22,6 +22,8 @@ import typed_index
 import descriptor_model
 import define_model
 import write_model
+import display_model
+from source import LOOKUP_ENTRY, LOOKUP_OBJECT, LOOKUP_REFLECT, FROM_DESCRIPTOR
 import typed_key
 import reflect_model
 from source import DESCRIPTOR_RULES, DEFINE_RULES, DEFINE_REFLECT, DEFINE_OBJECT, WRITE_ENTRY
@@ -104,6 +106,7 @@ CONSTANTS = {
     "|StringNumericLiteral|": "GrammarGoal", "|StringIntegerLiteral|": "GrammarGoal",
     "*false*": "Boolean", "*true*": "Boolean", "*null*": "Null", "*undefined*": "Undefined",
     "~string~": "Hint", "~number~": "Hint", "%Symbol.toPrimitive%": "Symbol", "%Symbol.unscopables%": "Symbol",
+    "%Object.prototype%": "Object",
     "*this* value": "Value", "the *this* value": "Value", "the running execution context's LexicalEnvironment": "Environment",
     "the running execution context's PrivateEnvironment": "PrivateEnvironment|Null",
     "the |AssignmentPattern| that is covered by |LeftHandSideExpression|": "AssignmentPattern",
@@ -147,6 +150,8 @@ def argument(text, expected, variables, catalog):
 
 def slot_type(owner, field):
     # Key and Value are also used by other record types.
+    if owner == "Descriptor" and field in ("Enumerable", "Configurable", "Writable"):
+        return "Descriptor", "Boolean"
     if owner == "MapEntry" and field in ("Key", "Value"):
         return "MapEntry", "Value|Empty"
     if field not in SLOTS:
@@ -245,7 +250,7 @@ def infer(expr, variables, catalog):
 def initial(rule, catalog):
     if rule.production:
         return {}
-    if rule.clause in (IS_VIEW, DEFINE_REFLECT, DEFINE_OBJECT) or rule.clause in REFLECT_METHODS or rule.clause in (TYPED_ACCESSORS | VIEW_ACCESSORS | VIEW_METHODS | COLLECTION_BUILTINS | STRING_BUILTINS | INDEX_BUILTINS | PREDICATE_HEADERS | MATH_BUILTINS | UNBOX_BUILTINS | CONSTRUCTOR_HEADERS) or rule.name in (
+    if rule.clause in (IS_VIEW, DEFINE_REFLECT, DEFINE_OBJECT, LOOKUP_REFLECT, LOOKUP_OBJECT) or rule.clause in REFLECT_METHODS or rule.clause in (TYPED_ACCESSORS | VIEW_ACCESSORS | VIEW_METHODS | COLLECTION_BUILTINS | STRING_BUILTINS | INDEX_BUILTINS | PREDICATE_HEADERS | MATH_BUILTINS | UNBOX_BUILTINS | CONSTRUCTOR_HEADERS) or rule.name in (
             "Array.prototype.at", "BigInt.prototype.toString", "BigInt", "BigInt.asIntN", "BigInt.asUintN", "Object.is", "Date.prototype[Symbol.toPrimitive]", "Object.isExtensible", "Reflect.isExtensible"):
         # The headings for these builtins give names but no parameter types.
         types = ["Value"] * len(rule.parameters)
@@ -289,6 +294,12 @@ def check_site(rule, site, variables, catalog):
         if site.marker != "!" or not size.NUMBER.fullmatch(site.args[0]):
             raise ValueError("expected ! ToString on a Number index")
         data["normal"] = "size_laws.hthr / JSSize::normal_key on a bounded index"
+    elif rule.clause == FROM_DESCRIPTOR and site.name == "CreateDataPropertyOrThrow":
+        # display_model checks the fresh object's binding, all six guards,
+        # matching property names, value sources and the ! marker.
+        if site.marker != "!":
+            raise ValueError("expected a normal write on a fresh descriptor object")
+        data["normal"] = "display_store.hthr / ObjectHeap::write_entries on a fresh extensible object"
     elif site.marker == "!" or normal:
         if not normal or site.marker != "!" or normal[:2] != (site.base, site.args):
             raise ValueError(f"unreviewed normal completion assertion for {site.name}")
@@ -801,8 +812,8 @@ def check_rule(rule, catalog):
     """Visit both branches, including the effects of early return and throw."""
     if rule.clause in REFLECT_METHODS:
         reflect_model.read(rule)
-    if rule.clause in WRITE_ENTRY:
-        reader = write_model.read(rule)
+    if rule.clause in WRITE_ENTRY or rule.clause in LOOKUP_ENTRY:
+        reader = (write_model if rule.clause in WRITE_ENTRY else display_model).read(rule)
         return check_typed(rule, catalog, {}, reader.after)
     if rule.clause in DEFINE_RULES:
         reader = define_model.read(rule)

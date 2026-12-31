@@ -1,0 +1,95 @@
+// CreateDataPropertyOrThrow cannot fail on a fresh descriptor object.
+// A prefix of writes leaves it extensible with only configurable data
+// properties. This also covers a repeated key in an arbitrary input list.
+import self::public_lookup;
+import self::object_cells;
+
+namespace DescriptorEntry {
+    fn property(e: DescriptorEntry) → OwnProperty { DataProperty(e.value, true, true, true) }
+
+    fn put<X>(e: DescriptorEntry, id: ℕ, h: ObjectHeap<X>) → ObjectHeap<X> {
+        h.install(id, e.name.key(), e.property())
+    }
+
+    fn place<X>(items: List<DescriptorEntry>, id: ℕ) → ObjectHeap<X> → ObjectHeap<X> {
+        match items {
+            [] => λ h => h,
+            [a, .._] with (rest) => λ h => rest(a.put(id, h)),
+        }
+    }
+}
+
+namespace ObjectHeap {
+    fn plain(p: Option<OwnProperty>) → Bool {
+        match p {
+            None => true,
+            Some(DataProperty(_, true, true, true)) => true,
+            _ => false,
+        }
+    }
+
+    fn Building<X>(h: ObjectHeap<X>, id: ℕ) → Sort {
+        h.extensible(id) = true ∧ ∀ k: PropertyKey, plain(h.own(id, k)) = true
+    }
+
+    theorem building_empty<X>(
+        h: ObjectHeap<X>, id: ℕ,
+        open: h.extensible(id) = true,
+        empty: ∀ k: PropertyKey, h.own(id, k) = None,
+    ): h.Building(id) {
+        ⟨open, λ k => by rw(empty(k))⟩
+    }
+
+    theorem building_step<X>(
+        h: ObjectHeap<X>, id: ℕ, e: DescriptorEntry,
+        ready: h.Building(id),
+    ): e.put(id, h).Building(id) {
+        apply And::mk(ready.left);
+        λ k => {
+            rw(DescriptorEntry::put, install);
+            match id == id && k == e.name.key() {
+                true => Refl(),
+                false => ready.right(k),
+            }
+        }
+    }
+
+    priv theorem change(p: Option<OwnProperty>, v: Value, ok: plain(p) = true):
+        NewData(v, true, true, true).apply_to(true, p) = Install(DataProperty(v, true, true, true))
+    {
+        match p {
+            None => Refl(),
+            Some(DataProperty(_, true, true, true)) => Refl(),
+            _ => by ground(plain),
+        }
+    }
+
+    theorem create_entry<X>(
+        h: ObjectHeap<X>, call: Accessor<X>, ops: PropertyOps<ObjectHeap<X>>, id: ℕ, e: DescriptorEntry,
+        ready: h.Building(id),
+    ): ordinary(call).create_or_throw(ops, id, e.name.key(), e.value).run(h) = (Ok(()), e.put(id, h)) {
+        let k := e.name.key();
+        have written: define(id, k, NewData(e.value, true, true, true)).run(h) = (Ok(true), e.put(id, h)) := {
+            rw(define, ready.left, change(h.own(id, k), e.value, ready.right(k)));
+            Refl()
+        };
+        rw(Ordinary::create_or_throw, Ordinary::create_data_property, ordinary, Eval::bind, written);
+        Refl()
+    }
+
+    theorem write_entries<X>(call: Accessor<X>, ops: PropertyOps<ObjectHeap<X>>, id: ℕ, items: List<DescriptorEntry>):
+        ∀ h: ObjectHeap<X>, h.Building(id)
+            → Eval::for_each(items, λ e => ordinary(call).create_or_throw(ops, id, e.name.key(), e.value)).run(h) =
+        (Ok(()), DescriptorEntry::place(items, id, h))
+    {
+        match items {
+            [] => λ _ _ => Refl(),
+            [e, ..tail] with (ih) => λ h ready => {
+                let write := λ (a: DescriptorEntry) => ordinary(call).create_or_throw(ops, id, a.name.key(), a.value);
+                have one := h.create_entry(call, ops, id, e, ready);
+                Eval::bind_ok(e = write(e), s = h, one, λ _ => Eval::for_each(tail, write))
+                    .trans(ih(e.put(id, h), h.building_step(id, e, ready)))
+            },
+        }
+    }
+}

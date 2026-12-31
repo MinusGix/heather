@@ -1,0 +1,122 @@
+// Object first boxes a primitive. On every Object the two public
+// operations have the same result and effects, including all throws.
+import self::public_lookup;
+import self::key_laws;
+import self::define_cells;
+
+namespace Calls {
+    theorem lookup_agreement<S>(
+        vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, id: ℕ, input: Value, method: OwnLookup<S>,
+        factory: DescriptorFactory<S>, s: S,
+    ): vm.object_get_own_property_descriptor(symbol, digits, Object(id), input, method, factory).run(s) =
+        vm.reflect_get_own_property_descriptor(symbol, digits, Object(id), input, method, factory).run(s)
+    {
+        Refl()
+    }
+
+    theorem lookup_reject<S>(
+        vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, p: Primitive, input: Value, method: OwnLookup<S>,
+        factory: DescriptorFactory<S>,
+    ): vm.reflect_get_own_property_descriptor(symbol, digits, p.value(), input, method, factory) =
+        vm.ops.error(TypeError)
+    {
+        match p {
+            Plain(v) => match v {
+                _ => Refl(),
+            },
+            SymbolId(_) => Refl(),
+        }
+    }
+
+    theorem lookup_boxed<S>(
+        vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, target, input: Value, method: OwnLookup<S>,
+        factory: DescriptorFactory<S>, s, t: S, id: ℕ,
+        boxed: vm.ops.to_object(target).run(s) = (Ok(id), t),
+    ): vm.object_get_own_property_descriptor(symbol, digits, target, input, method, factory).run(s) =
+        vm.reflect_get_own_property_descriptor(symbol, digits, Object(id), input, method, factory).run(t)
+    {
+        by rw(object_get_own_property_descriptor, Eval::bind, boxed)
+    }
+
+    theorem lookup_box_error<S>(
+        vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, target, input: Value, method: OwnLookup<S>,
+        factory: DescriptorFactory<S>, s, t: S, ex: Value,
+        thrown: vm.ops.to_object(target).run(s) = (Err(ex), t),
+    ): vm.object_get_own_property_descriptor(symbol, digits, target, input, method, factory).run(s) = (Err(ex), t) {
+        by rw(object_get_own_property_descriptor, Eval::bind, thrown)
+    }
+
+    theorem lookup_key_error<S>(
+        vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, id: ℕ, input: Value, method: OwnLookup<S>,
+        factory: DescriptorFactory<S>, s, t: S, ex: Value,
+        thrown: vm.to_property_key(symbol, digits, input).run(s) = (Err(ex), t),
+    ):
+        vm.reflect_get_own_property_descriptor(symbol, digits, Object(id), input, method, factory).run(s) = (Err(ex), t)
+    {
+        by rw(reflect_get_own_property_descriptor, Eval::bind, thrown)
+    }
+
+    theorem lookup_key<S>(
+        vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, id: ℕ, input: Value, method: OwnLookup<S>,
+        factory: DescriptorFactory<S>, s, t: S, k: PropertyKey,
+        key: vm.to_property_key(symbol, digits, input).run(s) = (Ok(k), t),
+    ): vm.reflect_get_own_property_descriptor(symbol, digits, Object(id), input, method, factory).run(s) =
+        method(id, k).bind(λ p => factory.from_property_descriptor(vm.ops, p.map(OwnProperty::describe))).run(t)
+    {
+        by rw(reflect_get_own_property_descriptor, Eval::bind, key)
+    }
+
+    theorem lookup_error<S>(
+        vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, id: ℕ, input: Value, method: OwnLookup<S>,
+        factory: DescriptorFactory<S>, s, t, u: S, k: PropertyKey, ex: Value,
+        key: vm.to_property_key(symbol, digits, input).run(s) = (Ok(k), t),
+        thrown: method(id, k).run(t) = (Err(ex), u),
+    ):
+        vm.reflect_get_own_property_descriptor(symbol, digits, Object(id), input, method, factory).run(s) = (Err(ex), u)
+    {
+        rw(lookup_key(vm, symbol, digits, id, input, method, factory, s, t, k, key));
+        by rw(Eval::bind, thrown)
+    }
+
+    theorem lookup_property<S>(
+        vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, id: ℕ, input: Value, method: OwnLookup<S>,
+        factory: DescriptorFactory<S>, s, t, u: S, k: PropertyKey, p: Option<OwnProperty>,
+        key: vm.to_property_key(symbol, digits, input).run(s) = (Ok(k), t),
+        observed: method(id, k).run(t) = (Ok(p), u),
+    ): vm.reflect_get_own_property_descriptor(symbol, digits, Object(id), input, method, factory).run(s) =
+        factory.from_property_descriptor(vm.ops, p.map(OwnProperty::describe)).run(u)
+    {
+        rw(lookup_key(vm, symbol, digits, id, input, method, factory, s, t, k, key));
+        by rw(Eval::bind, observed)
+    }
+}
+
+namespace ObjectHeap {
+    fn lookup_method<X> → OwnLookup<ObjectHeap<X>> { property_store.ops().own }
+
+    theorem observe<X>(h: ObjectHeap<X>, id: ℕ, k: PropertyKey): lookup_method(id, k).run(h) = (Ok(h.own(id, k)), h) {
+        by rw(lookup_method, PropertyStore::ops, OrdinarySlots::exact, property_store)
+    }
+
+    // Even an accessor on the target is copied as a record. Only key
+    // conversion may have changed the descriptor before it was observed.
+    theorem lookup_after_key<X>(
+        h, later: ObjectHeap<X>, vm: Calls<ObjectHeap<X>>, symbol: ℕ, digits: DecimalFormat, id: ℕ, input: Value,
+        factory: DescriptorFactory<ObjectHeap<X>>, k: PropertyKey,
+        key: vm.to_property_key(symbol, digits, input).run(h) = (Ok(k), later),
+    ): vm.reflect_get_own_property_descriptor(symbol, digits, Object(id), input, lookup_method, factory).run(h) =
+        factory.from_property_descriptor(vm.ops, later.own(id, k).map(OwnProperty::describe)).run(later)
+    {
+        vm.lookup_property(symbol, digits, id, input, lookup_method, factory, h, later, later, k,
+            later.own(id, k), key, later.observe(id, k))
+    }
+
+    theorem ordinary_lookup<X>(
+        h: ObjectHeap<X>, vm: Calls<ObjectHeap<X>>, symbol: ℕ, digits: DecimalFormat, id: ℕ, k: PropertyKey,
+        factory: DescriptorFactory<ObjectHeap<X>>,
+    ): vm.reflect_get_own_property_descriptor(symbol, digits, Object(id), k.value(), lookup_method, factory).run(h) =
+        factory.from_property_descriptor(vm.ops, h.own(id, k).map(OwnProperty::describe)).run(h)
+    {
+        h.lookup_after_key(h, vm, symbol, digits, id, k.value(), factory, k, by rw(Calls::key_identity))
+    }
+}

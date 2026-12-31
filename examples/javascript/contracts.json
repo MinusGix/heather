@@ -38,6 +38,7 @@
     "sec-isaccessordescriptor": 4565,
     "sec-isdatadescriptor": 4580,
     "sec-isgenericdescriptor": 4595,
+    "sec-frompropertydescriptor": 4610,
     "sec-topropertydescriptor": 4638,
     "sec-completepropertydescriptor": 4681,
     "sec-privateelement-specification-type": 4812,
@@ -160,6 +161,7 @@
     "sec-assignment-operators-runtime-semantics-evaluation": 20743,
     "sec-comma-operator-runtime-semantics-evaluation": 21290,
     "sec-object.defineproperty": 30633,
+    "sec-object.getownpropertydescriptor": 30686,
     "sec-object.is": 30785,
     "sec-object.isextensible": 30793,
     "sec-boolean-constructor-boolean-value": 31429,
@@ -277,6 +279,7 @@
     "sec-reflect.defineproperty": 51404,
     "sec-reflect.deleteproperty": 51415,
     "sec-reflect.get": 51425,
+    "sec-reflect.getownpropertydescriptor": 51437,
     "sec-reflect.has": 51457,
     "sec-reflect.isextensible": 51467,
     "sec-reflect.set": 51495

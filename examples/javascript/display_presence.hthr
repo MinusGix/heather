@@ -1,0 +1,78 @@
+// Every successful read whose answer is absent started from an absent
+// property. In particular an inherited getter returning undefined cannot
+// imitate absence, even if it deletes itself during the call.
+import self::descriptor_result;
+import self::descriptor_getter;
+
+namespace Eval {
+    theorem absent_flag<S>(
+        e: Eval<S, Option<Value>>, host: Host, s, t: S,
+        ok: e.map(λ v => v.map(host.to_boolean)).run(s) = (Ok(None), t),
+    ): e.run(s) = (Ok(None), t) {
+        rw(map, bind) in ok;
+        match e.run(s) {
+            (Ok(None), _) => by ground(pure),
+            _ => by ground(pure),
+        }
+    }
+
+    theorem cannot_hide<S>(e: Eval<S, Value>, s, t: S, ok: e.map(λ v => Some(v)).run(s) = (Ok(None), t)): False {
+        rw(map, bind) in ok;
+        match e.run(s) {
+            (Ok(_), _) => by ground(pure),
+            (Err(_), _) => by ground,
+        }
+    }
+}
+
+priv theorem absent_method_read<S>(
+    ops: PropertyOps<S>, action: Eval<S, Option<Value>>, invalid: Value → Bool, decode: Value → Option<ℕ>, s, t: S,
+    ok: action.bind(λ field => match field {
+        None => Eval::pure(None),
+        Some(v) => if invalid(v) { ops.error(TypeError) } else { Eval::pure(Some(decode(v))) },
+    }).run(s) = (Ok(None), t),
+): action.run(s) = (Ok(None), t) {
+    rw(Eval::bind) in ok;
+    match action.run(s) {
+        (Ok(None), _) => by ground(Eval::pure),
+        (Ok(Some(v)), _) => match invalid(v) {
+            true => by ground(PropertyOps::error),
+            false => by ground(Eval::pure),
+        },
+        (Err(_), _) => by ground,
+    }
+}
+
+theorem Calls::absent_accessor<S>(
+    vm: Calls<S>, id: ℕ, k: DescriptorKey, s, t: S,
+    ok: vm.read_accessor(id, k, true, TypeError).run(s) = (Ok(None), t),
+): vm.ops.read_attribute(id, k, true).run(s) = (Ok(None), t) {
+    absent_method_read(
+        vm.ops,
+        vm.ops.read_attribute(id, k, true),
+        λ v => ! v.is_callable(vm.has_call) && ! (v == Undefined),
+        λ v => match v {
+            Object(i) => Some(i),
+            _ => None,
+        },
+        s,
+        t,
+        ok,
+    )
+}
+
+namespace ObjectHeap {
+    theorem missing_of_absent<X>(
+        h, t: ObjectHeap<X>, call: Accessor<X>, allocate: Allocation → ObjectHeap<X> → (ℕ × ObjectHeap<X>), id: ℕ,
+        k: DescriptorKey,
+        ok: properties(call, allocate).read_attribute(id, k, true).run(h) = (Ok(None), t),
+    ): h.find(id, k.key()) = None {
+        match found: h.find(id, k.key()) {
+            None => Refl(),
+            Some(p) => {
+                have read := h.attribute_found(call, allocate, id, k, p, found);
+                false_elim(read_first(call, Object(id), Some(p)).cannot_hide(h, t, read.symm.trans(ok)))
+            },
+        }
+    }
+}

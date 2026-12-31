@@ -1,0 +1,88 @@
+// A successful change of kind. The descriptor's own flags are read
+// first. Its inherited value getter calls two ordinary deletes on the
+// receiver, leaving neither method visible.
+import self::display_erase;
+
+namespace Calls {
+    theorem read_changed<S>(
+        vm: Calls<S>, host: Host, id: ℕ, s, t: S, v: Value, e, c: Bool,
+        enumerable: vm.ops.read_attribute(id, EnumerableKey, true).run(s) = (Ok(Some(Boolean(e))), s),
+        configurable: vm.ops.read_attribute(id, ConfigurableKey, true).run(s) = (Ok(Some(Boolean(c))), s),
+        getter: vm.ops.read_attribute(id, ValueKey, true).run(s) = (Ok(Some(v)), t),
+        writable: vm.ops.read_attribute(id, WritableKey, true).run(t) = (Ok(None), t),
+        get: vm.ops.read_attribute(id, GetterKey, true).run(t) = (Ok(None), t),
+        set: vm.ops.read_attribute(id, SetterKey, true).run(t) = (Ok(None), t),
+    ): vm.to_property_descriptor(host, Object(id)).run(s) =
+        (Ok(PropertyDescriptor::mk(ValueField(v, None), Some(e), Some(c))), t)
+    {
+        let read := vm.ops.read_attribute(id);
+        let r: DataReads(read, host) := DataReads::mk(s, s, s, t, t, Some(e), Some(c), Some(v), None,
+            PropertyDescriptor::flag(host, read(EnumerableKey, true), s, Some(e), enumerable),
+            PropertyDescriptor::flag(host, read(ConfigurableKey, true), s, Some(c), configurable),
+            getter, PropertyDescriptor::flag(host, read(WritableKey, true), t, None, writable));
+        have got := vm.absent_method(id, GetterKey, t, t, get);
+        have put := vm.absent_method(id, SetterKey, t, t, set);
+        have all := DescriptorInput::all_fields(host, read, vm.read_accessor(id), r, None, None, t, t, got, put);
+        vm.attribute_record(host, id, s, t, r.finish(None, None), all)
+    }
+}
+
+namespace ObjectHeap {
+    theorem change_kind<X>(
+        h: ObjectHeap<X>, id, m: ℕ, v: Value, e, c: Bool, base: Accessor<X>,
+        alloc: Allocation → ObjectHeap<X> → (ℕ × ObjectHeap<X>), vm: Calls<ObjectHeap<X>>, host: Host,
+        ops: vm.ops = properties(eraser(base, m, v), alloc),
+        g, p: Value,
+        get: h.own(id, GetterKey.key()) = Some(DataProperty(g, true, true, true)),
+        set: h.own(id, SetterKey.key()) = Some(DataProperty(p, true, true, true)),
+        en: h.find(id, EnumerableKey.key()) = Some(DataProperty(Boolean(e), true, true, true)),
+        conf: h.find(id, ConfigurableKey.key()) = Some(DataProperty(Boolean(c), true, true, true)),
+        value: h.find(id, ValueKey.key()) = Some(AccessorProperty(Some(m), None, false, true)),
+        write: h.find(id, WritableKey.key()) = None,
+        no_get: h.first(GetterKey.key(), h.prototypes.parents(id)) = None,
+        no_set: h.first(SetterKey.key(), h.prototypes.parents(id)) = None,
+    ): vm.to_property_descriptor(host, Object(id)).run(h) =
+        (Ok(PropertyDescriptor::mk(ValueField(v, None), Some(e), Some(c))), h.stripped(id))
+    {
+        let call := eraser(base, m, v);
+        let t := h.stripped(id);
+        vm.read_changed(host, id, h, t, v, e, c,
+            { rw(ops); h.data_read(call, alloc, id, EnumerableKey, Some(Boolean(e)), en) },
+            { rw(ops); h.data_read(call, alloc, id, ConfigurableKey, Some(Boolean(c)), conf) },
+            { rw(ops); h.erase_read(id, m, v, base, alloc, ValueKey, GetterKey, SetterKey, Refl(), g, p, value, get, set) },
+            { rw(ops); t.attribute_missing(call, alloc, id, WritableKey, h.stripped_write(id).trans(write)) },
+            { rw(ops); t.attribute_missing(call, alloc, id, GetterKey, h.stripped_get(id).trans(no_get)) },
+            { rw(ops); t.attribute_missing(call, alloc, id, SetterKey, h.stripped_set(id).trans(no_set)) })
+    }
+}
+
+namespace Display {
+    // The wrapper observes an arbitrary invocation implementing the
+    // inherited getter. The accessor pair being described is never run.
+    theorem switch<X>(
+        h: Heap<X>, proto: ℕ, site: Site(h, proto), vm: Calls<Heap<X>>, host: Host, base: Accessor<CreationHeap<X>>,
+        alloc: Allocation → Heap<X> → (ℕ × Heap<X>), m: ℕ, v: Value,
+        ops: vm.ops = ObjectHeap::properties(ObjectHeap::eraser(base, m, v), alloc),
+        g, p: Option<ℕ>, e, c: Bool,
+        inherited_value: h.find(proto, ValueKey.key()) = Some(AccessorProperty(Some(m), None, false, true)),
+        no_write: h.find(proto, WritableKey.key()) = None,
+        no_get: h.find(proto, GetterKey.key()) = None,
+        no_set: h.find(proto, SetterKey.key()) = None,
+    ): let d := AccessorProperty(g, p, e, c).describe();
+        convert(vm, host, factory(proto, ObjectHeap::eraser(base, m, v)), d).run(reserve(h, proto, site)) =
+        (Ok(PropertyDescriptor::mk(ValueField(v, None), Some(e), Some(c))),
+            result(h, proto, site, d).stripped(h.extra.next))
+    {
+        let d := AccessorProperty(g, p, e, c).describe();
+        let s := result(h, proto, site, d);
+        have made := run(h, proto, site, d, ObjectHeap::eraser(base, m, v), vm.ops);
+        rw(convert, Eval::bind, made);
+        s.change_kind(h.extra.next, m, v, e, c, base, alloc, vm, host, ops, DescriptorKey::method_value(g),
+            DescriptorKey::method_value(p), fields(h, proto, site, d, GetterKey), fields(h, proto, site, d, SetterKey),
+            lookup(h, proto, site, d, EnumerableKey), lookup(h, proto, site, d, ConfigurableKey),
+            lookup(h, proto, site, d, ValueKey).trans(inherited_value),
+            lookup(h, proto, site, d, WritableKey).trans(no_write),
+            inherited(h, proto, site, d, GetterKey.key()).trans(no_get),
+            inherited(h, proto, site, d, SetterKey.key()).trans(no_set))
+    }
+}

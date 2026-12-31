@@ -52,9 +52,12 @@ import typed_index_tree
 import typed_key_tree
 import descriptor_editions
 import descriptor_tree
+import display_tree
+from source import LOOKUP_ENTRY, FROM_DESCRIPTOR, LOOKUP_OBJECT, LOOKUP_REFLECT, PUBLIC_LOOKUP
 import define_tree
 import write_tree
 import public_define_probes
+import lookup_probes
 from source import TO_DESCRIPTOR, DEFINE_OBJECT, DEFINE_REFLECT, DEFINE_THROW, WRITE_ENTRY, PUBLIC_DEFINE
 from source import (DESC_ACCESS, DESC_DATA, DESC_GENERIC, DESC_COMPLETE, DESCRIPTORS, DESCRIPTOR_SOURCE,
                     COMPATIBLE_DESC, VALIDATE_DESC, DEFINE_ORDINARY, DEFINE_SOURCE)
@@ -443,11 +446,11 @@ class Import(unittest.TestCase):
                                         CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, TYPED_ARRAY, RAW_BYTES, BUFFER, VIEW_WITNESS, VIEW_GETTERS, VIEW_IO, VIEW_BUILTINS,
                                         TYPED_WITNESS, TYPED_GETTERS, TYPED_CREATION, TYPED_ELEMENTS,
                                         CANONICAL_SOURCE, TYPED_METHODS, REFLECT, OWN_LOOKUP, TYPED_OWN,
-                                        DESCRIPTOR_SOURCE, DEFINE_SOURCE, PUBLIC_DEFINE, BIGINT_TEXT, UNBOX})
+                                        DESCRIPTOR_SOURCE, DEFINE_SOURCE, PUBLIC_DEFINE, PUBLIC_LOOKUP, BIGINT_TEXT, UNBOX})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 295)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 298)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -499,8 +502,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (308, 1819))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (296, 1763, 82))
+        self.assertEqual((full["blocks"], full["steps"]), (311, 1843))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (299, 1787, 83))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -1183,6 +1186,48 @@ class SourceMap(unittest.TestCase):
             with self.subTest(key=k, before=before):
                 self.assertNotIn(needle, emit(rule)[0])
                 self.assertIn(needle, emit(changed)[0])
+
+    def test_descriptor_creation_and_lookup_preserve_order_and_effects(self):
+        rules = {r.clause: r for r in self.rules if r.clause in LOOKUP_ENTRY}
+        self.assertEqual(set(rules), LOOKUP_ENTRY.keys())
+        for k, old, new in (
+            (FROM_DESCRIPTOR, "return *undefined*", "return *null*"),
+            (FROM_DESCRIPTOR, "%Object.prototype%", "%Array.prototype%"),
+            (FROM_DESCRIPTOR, "no own properties", "no enumerable own properties"),
+            (FROM_DESCRIPTOR, "an [[Enumerable]]", "a [[Enumerable]]"),
+            (FROM_DESCRIPTOR, "has a [[Get]]", "has a [[Set]]"),
+            (FROM_DESCRIPTOR, '*"value"*', '*"writable"*'),
+            (FROM_DESCRIPTOR, "! CreateDataPropertyOrThrow", "? CreateDataPropertyOrThrow"),
+            (FROM_DESCRIPTOR, "_Desc_.[[Configurable]]", "_Desc_.[[Enumerable]]"),
+            (FROM_DESCRIPTOR, "Return _obj_", "Return _Desc_"),
+            (LOOKUP_REFLECT, "ToPropertyKey(_propertyKey_)", "ToPropertyKey(_target_)"),
+            (LOOKUP_REFLECT, "_target_.[[GetOwnProperty]]", "_key_.[[GetOwnProperty]]"),
+            (LOOKUP_REFLECT, 'effects="user-code"', 'effects="other"'),
+            (LOOKUP_REFLECT, "[[GetOwnProperty]](_key_)", "[[GetOwnProperty]](_propertyKey_)"),
+            (LOOKUP_OBJECT, "? ToObject", "! ToObject"),
+            (LOOKUP_OBJECT, "ToPropertyKey(_P_)", "ToPropertyKey(_O_)"),
+            (LOOKUP_OBJECT, "? <emu-meta", "! <emu-meta"),
+            (LOOKUP_OBJECT, "FromPropertyDescriptor(_desc_)", "FromPropertyDescriptor(_obj_)"),
+        ):
+            original = rules[k]
+            edited = replace(original, steps=tuple(s.replace(old, new) for s in original.steps))
+            with self.subTest(clause=k, old=old):
+                self.assertNotEqual(original.steps, edited.steps)
+                with self.assertRaises(ValueError):
+                    emit(edited)
+                with self.assertRaises(ValueError):
+                    check_rule(edited, self.interfaces)
+        rule = rules[FROM_DESCRIPTOR]
+        renamed = replace(rule, steps=tuple(s.replace("_obj_", "_fresh_") for s in rule.steps))
+        check_rule(renamed, self.interfaces)
+        self.assertEqual(emit(rule), emit(renamed))
+        moved = replace(rule, steps=rule.steps[:3] + rule.steps[5:7] + rule.steps[3:5] + rule.steps[7:])
+        check_rule(moved, self.interfaces)
+        self.assertIn("ValueKey, WritableKey", emit(rule)[0])
+        self.assertIn("WritableKey, ValueKey", emit(moved)[0])
+        reflect = rules[LOOKUP_REFLECT]
+        changed = replace(reflect, steps=tuple(s.replace("*TypeError*", "*RangeError*") for s in reflect.steps))
+        self.assertIn("vm.ops.error(RangeError)", emit(changed)[0])
 
     def test_public_definition_arguments_polarity_and_order(self):
         rules = {r.clause: r for r in self.rules if r.clause in WRITE_ENTRY}
@@ -2680,8 +2725,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 295, "steps": 1763, "tests": 621, "assertions": 82, "calls": 671,
-            "propagate": 372, "normal": 18, "refinements": 117, "from_assertions": 8, "suppressed": 4,
+            "rules": 298, "steps": 1787, "tests": 630, "assertions": 83, "calls": 685,
+            "propagate": 377, "normal": 24, "refinements": 117, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -3936,6 +3981,37 @@ class DescriptorTests(unittest.TestCase):
             with self.subTest(args=args), self.assertRaises(ValueError):
                 lookup(*args)
 
+    def test_returned_descriptors_check_identity_order_and_the_installed_property(self):
+        p = lookup_probes
+        cases = p.cases()
+        self.assertEqual(len(set(cases)), 128)
+        self.assertEqual(len({c.term() for c in cases}), 128)
+        for case in cases:
+            self.assertTrue(p.proof(case))
+            self.assertIn("EnumerableKey", p.predict(case))
+        case = p.Case(True, True, True, True, False, True, False)
+        fields = [[k, ["data", v, True, True, True]] for k, v in
+                  (("get", "getter"), ("set", "undefined"), ("enumerable", True), ("configurable", False))]
+        slot = ["data", "null", False, True, False]
+        row = [True, fields, True, slot, [[True, 0]], 0]
+        self.assertEqual(case.decode(row), p.predict(case))
+        for index, change in ((1, fields[::-1]), (1, fields[:-1]), (2, False), (2, "TypeError"), (3, None),
+                              (3, case.record()), (3, ["data", "undefined", False, True, False])):
+            with self.subTest(change=change):
+                self.assertNotEqual(case.decode(row[:index] + [change] + row[index + 1:]), p.predict(case))
+        for index, bad in ((0, 1), (0, False), (1, fields * 2), (1, [["extra", slot]]), (1, [["get"]]),
+                           (1, None), (2, 1), (2, "RangeError"), (3, ["data", "getter", 0, False, True]),
+                           (3, ["accessor", "null", "getter", True, True]), (3, ["data", "other", True, True, True]),
+                           (4, []), (4, [[False, 0]]), (4, [[True, False]]), (4, [[True, 1]]), (5, False), (5, 1)):
+            with self.subTest(index=index, bad=bad), self.assertRaises(ValueError):
+                case.decode(row[:index] + [bad] + row[index + 1:])
+        with self.assertRaises(ValueError):
+            p.check(cases, {}, False)
+        with self.assertRaises(ValueError):
+            p.check(cases, {"shell": []}, False)
+        with self.assertRaises(ValueError):
+            p.check(cases[1:], {"shell": []}, False)
+
     def test_public_definition_observations_require_result_slot_and_receiver(self):
         p = public_define_probes
         cases = p.cases()
@@ -3986,6 +4062,9 @@ class DescriptorTests(unittest.TestCase):
         for index, before, after in (
             (0, "is *undefined*, return *false*", "is *undefined*, return *true*"),
             (0, "For each field of", "For the first field of"),
+            (0, "an extensible ordinary object with no own properties", "an ordinary object"),
+            (1, "_Desc_.[[Get]])", "_Desc_.[[Set]])"),
+            (2, 'CreateDataPropertyOrThrow(_', 'CreateDataProperty(_'),
             (1, "may not be both", "may be both"),
             (1, "it must be a function object", "it may be any object"),
             (1, "data property or accessor property", "data property"),
@@ -4002,6 +4081,31 @@ class DescriptorTests(unittest.TestCase):
                 versions[index] = versions[index].replace(before, after, 1)
                 with self.assertRaises(ValueError):
                     descriptor_editions.checked(versions)
+
+    def test_reification_follows_three_references_in_the_tree(self):
+        def variable(name):
+            return {"Variable": {"name": name, "nt": None}}
+
+        def ref(base):
+            return {"ReferenceExpression": {"ref": base}}
+
+        def step(key="get", name="Get", target="obj", source="D", check=False):
+            cond = {"HasFieldCondition": {"ref": variable("D"), "negation": False, "tyOpt": None,
+                                          "field": [{"FieldLiteral": {"name": "Get"}}], "form": {"Field": {}}}}
+            value = {"Access": {"base": variable(source), "name": name, "kind": {"Field": {}}, "form": {"Dot": {}}}}
+            literal = {"StringLiteral": {"s": key, "form": {"SyntaxLiteral": {}}}}
+            op = {"InvokeAbstractOperationExpression": {"name": "CreateDataPropertyOrThrow", "tag": {"None": {}},
+                                                        "args": [ref(variable(target)), literal, ref(value)]}}
+            call = {"ReturnIfAbruptExpression": {"expr": op, "check": check}}
+            sub = {"SubStep": {"directive": None, "step": {"PerformStep": {"expr": call}}}}
+            block = {"BlockStep": {"block": {"StepBlock": {"steps": [sub]}}}}
+            config = {"ElseConfig": {"newLine": True, "keyword": "else", "comma": True}}
+            return {"IfStep": {"cond": cond, "thenStep": block, "elseStep": None, "elseConfig": config}}
+
+        self.assertEqual(display_tree.insertion(step(), "D", "obj"), "GetterKey")
+        for edit in (dict(key="set"), dict(name="Set"), dict(target="D"), dict(source="obj"), dict(check=True)):
+            with self.subTest(edit=edit), self.assertRaises(ValueError):
+                display_tree.insertion(step(**edit), "D", "obj")
 
     def test_has_field_is_neither_a_slot_nor_a_truth_test(self):
         var = {"Variable": {"name": "D", "nt": None}}
@@ -6517,6 +6621,21 @@ class Check(unittest.TestCase):
         self.reject_mutation(VIEW_GETTERS, "Object(view.buffer)", "Object(view.offset)", "view_dispatch.hthr")
         self.reject_mutation(DIRECTORY / "view_state.hthr", "events = pair.snd", "events = state.events",
                              "view_changes.hthr")
+
+    def test_returned_descriptors_require_the_right_keys_order_and_creation(self):
+        self.reject_mutation(PUBLIC_LOOKUP, "let obj <- vm.ops.to_object(target)", "let obj <- vm.ops.to_object(input)",
+                             "lookup_laws.hthr")
+        self.reject_mutation(PUBLIC_LOOKUP, "_ => vm.ops.error(TypeError)", "_ => Eval::pure(Undefined)",
+                             "lookup_laws.hthr")
+        self.reject_mutation(PUBLIC_LOOKUP, "None => Eval::pure(Undefined)", "None => Eval::pure(Null)",
+                             "display_fresh.hthr")
+        self.reject_mutation(PUBLIC_LOOKUP, "factory.create(Some(factory.proto), None)",
+                             "factory.create(None, None)", "display_fresh.hthr")
+        for old, new in (("ValueKey, WritableKey", "WritableKey, ValueKey"),
+                         ("GetterKey, SetterKey", "SetterKey, GetterKey"),
+                         ("EnumerableKey, ConfigurableKey", "ConfigurableKey, EnumerableKey")):
+            with self.subTest(change=new):
+                self.reject_mutation(PUBLIC_LOOKUP, old, new, "display_order.hthr")
 
     def test_public_definitions_require_read_order_validation_and_failure_polarity(self):
         self.reject_mutation(PUBLIC_DEFINE, "attribute(EnumerableKey, true)", "attribute(ConfigurableKey, true)",

@@ -1,0 +1,49 @@
+// The translated sequence of creates fixes the insertion order of the
+// four own names in a complete descriptor. Show separately that no
+// other keys (including symbols) are introduced, even for partial input.
+import self::display_site;
+
+namespace DescriptorEntry {
+    theorem data_order(v: Value, w, e, c: Bool):
+        DataProperty(v, w, e, c).describe().entries() =
+        [DescriptorEntry::mk(ValueKey, v), DescriptorEntry::mk(WritableKey, Boolean(w)),
+            DescriptorEntry::mk(EnumerableKey, Boolean(e)), DescriptorEntry::mk(ConfigurableKey, Boolean(c))]
+    {
+        Refl()
+    }
+
+    theorem accessor_order(g, p: Option<ℕ>, e, c: Bool):
+        AccessorProperty(g, p, e, c).describe().entries() =
+        [DescriptorEntry::mk(GetterKey, DescriptorKey::method_value(g)),
+            DescriptorEntry::mk(SetterKey, DescriptorKey::method_value(p)),
+            DescriptorEntry::mk(EnumerableKey, Boolean(e)), DescriptorEntry::mk(ConfigurableKey, Boolean(c))]
+    {
+        Refl()
+    }
+
+    theorem unrelated(
+        d: PropertyDescriptor, k: PropertyKey, order: List<DescriptorKey>,
+        other: ∀ n: DescriptorKey, k ≠ n.key(),
+    ): ∀ p: Option<OwnProperty>, cell(d, k, order, p) = p {
+        match order {
+            [] => λ _ => Refl(),
+            [a, .._] with (ih) => λ p => {
+                have diff := Reflects::eq_false(_, PropertyKey.eq_reflects(k, a.key()), other(a));
+                rw(cell, diff);
+                ih(p)
+            },
+        }
+    }
+}
+
+namespace Display {
+    theorem only_fields<X>(
+        h: Heap<X>, proto: ℕ, site: Site(h, proto), d: PropertyDescriptor, k: PropertyKey,
+        other: ∀ n: DescriptorKey, k ≠ n.key(),
+    ): result(h, proto, site, d).own(h.extra.next, k) = None {
+        rw(result, ObjectHeap::populated, PropertyDescriptor::entries, DescriptorEntry::selected);
+        have clear: publish(reserve(h, proto, site), proto).own(h.extra.next, k) = None :=
+            empty(h, proto, site, k).left;
+        rw(DescriptorEntry::unrelated(d, k, _, other), clear)
+    }
+}

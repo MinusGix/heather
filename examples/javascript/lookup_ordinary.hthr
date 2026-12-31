@@ -1,0 +1,87 @@
+// Public reads on a concrete ordinary object. Missing ignores even
+// an inherited accessor. Success allocates one descriptor object, never
+// calls a getter on the target, and leaves the target and old cells alone.
+import self::display_round_trip;
+import self::lookup_laws;
+
+namespace Display {
+    theorem missing<X>(
+        h: ObjectHeap<X>, vm: Calls<ObjectHeap<X>>, symbol: ℕ, digits: DecimalFormat, id: ℕ, k: PropertyKey,
+        f: DescriptorFactory<ObjectHeap<X>>,
+        absent: h.own(id, k) = None,
+    ): vm.object_get_own_property_descriptor(symbol, digits, Object(id), k.value(), ObjectHeap::lookup_method, f).run(h)
+        = (Ok(Undefined), h)
+    {
+        have same := vm.lookup_agreement(symbol, digits, id, k.value(), ObjectHeap::lookup_method, f, h);
+        have read := h.ordinary_lookup(vm, symbol, digits, id, k, f);
+        rw(absent) in read;
+        same.trans(read)
+    }
+
+    theorem present<X>(
+        h: Heap<X>, proto: ℕ, site: Site(h, proto), vm: Calls<Heap<X>>, symbol: ℕ, digits: DecimalFormat, id: ℕ,
+        k: PropertyKey, call: Accessor<CreationHeap<X>>, p: OwnProperty,
+        other: id ≠ h.extra.next,
+        own: h.own(id, k) = Some(p),
+    ): vm.reflect_get_own_property_descriptor(symbol, digits, Object(id), k.value(), ObjectHeap::lookup_method,
+        factory(proto, call)).run(reserve(h, proto, site)) =
+        (Ok(Object(h.extra.next)), result(h, proto, site, p.describe()))
+    {
+        have old := Published::fresh(Some(proto), []).old(h, h.extra.next, site.free, site.other, k, id, other);
+        have actual: reserve(h, proto, site).own(id, k) = Some(p) := old.left.trans(own);
+        rw(ObjectHeap::ordinary_lookup, actual);
+        run(h, proto, site, p.describe(), call, vm.ops)
+    }
+
+    fn inspect<S>(
+        vm: Calls<S>,
+        host: Host,
+        symbol: ℕ,
+        digits: DecimalFormat,
+        target, key: Value,
+        method: OwnLookup<S>,
+        f: DescriptorFactory<S>,
+    ) → Eval<S, PropertyDescriptor> {
+        let obj <- vm.object_get_own_property_descriptor(symbol, digits, target, key, method, f);
+        vm.to_property_descriptor(host, obj)
+    }
+
+    theorem inspect_own<X>(
+        h: Heap<X>, proto: ℕ, site: Site(h, proto), vm: Calls<Heap<X>>, host: Host, symbol: ℕ, digits: DecimalFormat,
+        id: ℕ, k: PropertyKey, call: Accessor<CreationHeap<X>>, p: OwnProperty,
+        other: id ≠ h.extra.next,
+        own: h.own(id, k) = Some(p),
+    ): inspect(vm, host, symbol, digits, Object(id), k.value(), ObjectHeap::lookup_method, factory(proto, call))
+        .run(reserve(h, proto, site)) =
+        convert(vm, host, factory(proto, call), p.describe()).run(reserve(h, proto, site))
+    {
+        have made := present(h, proto, site, vm, symbol, digits, id, k, call, p, other, own);
+        let f := factory(proto, call);
+        let s := reserve(h, proto, site);
+        let read := vm.object_get_own_property_descriptor(symbol, digits, Object(id), k.value(),
+            ObjectHeap::lookup_method, f);
+        let write := f.from_property_descriptor(vm.ops, Some(p.describe()));
+        have same := vm.lookup_agreement(symbol, digits, id, k.value(), ObjectHeap::lookup_method, f, s);
+        have a := Eval::bind_ok(e = read, s = s, same.trans(made), vm.to_property_descriptor(host));
+        have b := Eval::bind_ok(e = write, s = s, run(h, proto, site, p.describe(), call, vm.ops),
+            vm.to_property_descriptor(host));
+        a.trans(b.symm)
+    }
+
+    theorem round_trip<X>(
+        h: Heap<X>, proto: ℕ, site: Site(h, proto), vm: Calls<Heap<X>>, host: Host, symbol: ℕ, digits: DecimalFormat,
+        id: ℕ, k: PropertyKey, call: Accessor<CreationHeap<X>>, p: OwnProperty,
+        other: id ≠ h.extra.next,
+        own: h.own(id, k) = Some(p),
+        alloc: Allocation → Heap<X> → (ℕ × Heap<X>),
+        ordinary: vm.ops = ObjectHeap::properties(call, alloc),
+        ok: p.describe().Legal(vm.has_call),
+        t: Heap<X>,
+    ): inspect(vm, host, symbol, digits, Object(id), k.value(), ObjectHeap::lookup_method, factory(proto, call))
+        .run(reserve(h, proto, site)) = (Ok(p.describe()), t)
+        ↔ (Clear(h, proto, p.describe()) ∧ t = result(h, proto, site, p.describe()))
+    {
+        rw(inspect_own(h, proto, site, vm, host, symbol, digits, id, k, call, p, other, own));
+        exact(h, proto, site, p.describe(), vm, host, call, alloc, ordinary, ok, t)
+    }
+}

@@ -255,6 +255,99 @@ lacked resizable buffers for six. SpiderMonkey and both Node builds
 passed all 2,274 runs each. These counts describe those directories
 at the pinned revision. A pass there does not settle getter order.
 
+## When does a descriptor round trip?
+
+A common way to preserve a property, including its flags, is to copy its
+descriptor. Take two ordinary objects, a Symbol key, and a source that
+owns the key. Suppose the destination is extensible and has no such key.
+
+```js
+const d = Object.getOwnPropertyDescriptor(source, key);
+Reflect.defineProperty(destination, key, d);
+```
+
+The object `d` has four own properties. Each is a writable, enumerable,
+configurable **data** property. Even `d.get` holds a value. Reading the
+source descriptor never invokes the getter it describes. The second
+line reads up to six names, including inherited ones.
+
+| Source | Own names on `d` in creation order | Names that must be absent from its prototype chain for exact readback |
+|---|---|---|
+| Data | `value`, `writable`, `enumerable`, `configurable` | `get`, `set` |
+| Accessor | `get`, `set`, `enumerable`, `configurable` | `value`, `writable` |
+
+That last column is **necessary and sufficient**. It concerns the chain
+of the new descriptor object starting at `%Object.prototype%`, even
+when the source and destination have null prototypes. An inherited
+field shadowed by an own property is harmless. Public lookup of an
+absent key returns `undefined` without creating this object.
+
+[`Display::exact`](../../examples/javascript/display_round_trip.hthr)
+also covers partial internal records. Assume ordinary property methods,
+a fresh allocation and callable methods for supplied functions. For
+every omitted field, lookup starting at the prototype must find
+nothing. This is equivalent to recovering the record with precisely
+the heap left by construction. Getting back the record alone already
+forces that heap. The [necessity proof](../../examples/javascript/display_presence.hthr)
+uses the distinction between a missing field and a present field whose
+getter returns `undefined`. Even deleting the field inside the getter
+cannot undo the successful presence test.
+
+[`Display::round_trip`](../../examples/javascript/lookup_ordinary.hthr)
+applies the result to `Object.getOwnPropertyDescriptor`. The
+[two public APIs agree on objects](../../examples/javascript/lookup_laws.hthr),
+including the effects of converting the key before lookup. For a
+primitive target, Reflect rejects it before converting the key, while
+Object first attempts `ToObject`. The
+[creation proof](../../examples/javascript/display_site.hthr) tracks
+the fresh identity, parent, allocation record and every old cell. The
+[order proof](../../examples/javascript/display_order.hthr) concerns
+the sequence of creates on that object. The heap itself stores
+properties by key and has no general enumeration operation.
+
+### Can a getter change the kind?
+
+Yes, in one direction. Give `%Object.prototype%` a `value` getter
+that deletes `this.get` and `this.set` and returns `null`. If the
+source has an accessor property, `this` is the new descriptor object.
+Its own `get` and `set` are configurable even when the source
+property is locked. By the time `ToPropertyDescriptor` looks for them
+they are gone. The destination receives a data property with value
+`null`, writable flag false and the original enumerable and configurable
+flags. [`Display::switch`](../../examples/javascript/display_switch.hthr)
+allows any returned value.
+
+Try the opposite. A getter for `get` deletes `this.value` and
+`this.writable` and returns `undefined`. Both data fields were already
+read. A present `get` now mixes the two kinds, so conversion throws
+`TypeError` [after the two deletions](../../examples/javascript/display_clash.hthr).
+More generally [`Display::data_success`](../../examples/javascript/display_data.hthr)
+shows that every successful conversion of a complete data descriptor
+recovers it unchanged, for arbitrary inherited getter behavior.
+
+```sh
+scripts/ecma-import/compare-publiclookup.py --engine node --replay
+scripts/ecma-import/translate.py --show FromPropertyDescriptor
+```
+
+[The probe](../../scripts/ecma-import/publiclookup-cases.js) uses a
+fresh Symbol and null-prototype source and destination. It checks the
+prototype and extensibility of `d`, the order and attributes of its
+fields, the receiver and arguments of the inherited getter, and that
+neither source method ran. It removes the temporary hook in a `finally`
+block. [Heather checks](../../examples/javascript/lookup_observation.hthr)
+equations for the returned identity, ordered field snapshot, completion
+and installed destination cell. The error case assumes allocating a
+TypeError preserves that destination cell. The proof of the error
+kind is separate from the projection to a failed completion.
+Receiver and invocation counts are additional checks in JavaScript.
+
+All 128 inputs matched on QuickJS, SpiderMonkey, both Node builds,
+Chromium and Firefox. In the separate `public-lookup` group, the four
+shells each passed 646 runs over [310 Object files](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7/test/built-ins/Object/getOwnPropertyDescriptor)
+and [13 Reflect files](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7/test/built-ins/Reflect/getOwnPropertyDescriptor)
+at the pinned Test262 revision.
+
 ## Reviewing another edition
 
 Run the following from the repository root.

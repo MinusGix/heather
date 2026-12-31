@@ -13,7 +13,7 @@ import element_table
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "38d102cfdea4d89937e09b92a39689c3b05e68dd40f46052cd058ee9d847e76c"
+SNAPSHOT_SHA256 = "dec25748cd2ee5b375539fe4d0844b11950e3c4649edea61e4e537ca2807765e"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -152,7 +152,17 @@ WRITE_ENTRY = {
     DEFINE_OBJECT: "Object.defineProperty ( _O_, _P_, _Attributes_ )",
 }
 DESCRIPTORS = DESCRIPTOR_RULES | DEFINE_RULES
-PROPERTY_RULES = DESCRIPTORS | WRITE_ENTRY
+PUBLIC_LOOKUP = DIRECTORY / "public_lookup.hthr"
+FROM_DESCRIPTOR = "sec-frompropertydescriptor"
+LOOKUP_REFLECT = "sec-reflect.getownpropertydescriptor"
+LOOKUP_OBJECT = "sec-object.getownpropertydescriptor"
+LOOKUP_ENTRY = {
+    FROM_DESCRIPTOR: ("FromPropertyDescriptor ( _Desc_: a Property Descriptor or *undefined*, ): "
+                      "an Object or *undefined*"),
+    LOOKUP_REFLECT: "Reflect.getOwnPropertyDescriptor ( _target_, _propertyKey_ )",
+    LOOKUP_OBJECT: "Object.getOwnPropertyDescriptor ( _O_, _P_ )",
+}
+PROPERTY_RULES = DESCRIPTORS | WRITE_ENTRY | LOOKUP_ENTRY
 ORDINARY_OWN = "sec-ordinarygetownproperty"
 OWN_LOOKUP = DIRECTORY / "own_lookup.hthr"
 TYPED_OWN = DIRECTORY / "typed_own.hthr"

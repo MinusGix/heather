@@ -6,7 +6,7 @@ reviewed: 2026-12-31
 A reader can take a real ECMA-262 rule through regeneration, correct a bad step without editing generated code, and prove a law that accounts for both results and side effects.
 
 ## Evidence
-The [design and feature list](../docs/library/javascript-design.md) follow 295 algorithms. A generated interpreter and congruence proofs support certified simplification of the nine read-only operators. `Host::or_coalesce_iff` characterizes `x || y` versus `x ?? y`. Mutating a rule broke a client proof and a local correction restored it. The two corrections for loose equality below apply to the 2026 release.
+The [design and feature list](../docs/library/javascript-design.md) follow 298 algorithms. A generated interpreter and congruence proofs support certified simplification of the nine read-only operators. `Host::or_coalesce_iff` characterizes `x || y` versus `x ?? y`. Mutating a rule broke a client proof and a local correction restored it. The two corrections for loose equality below apply to the 2026 release.
 
 `ShortCircuit::write_back_iff` characterizes an unconditional store. `PropertyOps::one_key` and `simple_key` distinguish when a computed key is converted. The [assignment comparison](../docs/library/javascript-assignments.md) found 28 distinct disagreements across 220 inputs per engine. Both Rust kernels replayed the 220 matching equations. The fixture uses the generated key conversion and records the method receiver and arguments. See [[literal-pattern-replay-cost]] for a cost measured during replay.
 
@@ -38,7 +38,7 @@ The [moving super comparison](../docs/library/javascript-assignments.md#which-pr
 
 `PropertyOps::expand_iff` characterizes expanding a logical assignment into a short circuit and simple assignment, including all right-hand effects. In the [scope experiment](../docs/library/javascript-assignments.md#which-binding-receives-the-write), `same_answer_wrong_object` shows the expressions can return the same symbol while updating different objects. The four shells returned 812 distinct traces for 360 inputs. Both Rust kernels and the checker proved in Lean accepted all 5,401 entries, including the intermediate heaps, 360 final equations and 452 disagreements, at the default per-proof limit.
 
-The [typed call index](../docs/library/javascript-design.md#which-rule-made-this-call) joins 1,763 steps to 621 tests, 671 calls and their generated definitions. It follows 117 narrowed arguments or receivers and marks eight that use explicit assertions. ESMeta agrees on ordered calls outside the BigInt table, which it omits. `MethodScope::base_cases` and the three null-base laws complete the successful-index cases for `super`.
+The [typed call index](../docs/library/javascript-design.md#which-rule-made-this-call) joins 1,787 steps to 630 tests, 685 calls and their generated definitions. It follows 117 narrowed arguments or receivers and marks eight that use explicit assertions. ESMeta agrees on ordered calls outside the BigInt table, which it omits. `MethodScope::base_cases` and the three null-base laws complete the successful-index cases for `super`.
 
 [Private elements](../docs/library/javascript-private.md) have per-object storage and the HTML host check. `Calls::install_during_assignment` proves that the right operand of `=` can install the very field it writes. `missing_before_rhs` rules this out for logical assignment. Both Rust kernels and the checker in Lean replayed 4,497 entries, including accessor, independence, duplicate and host stability laws.
 
@@ -186,6 +186,8 @@ The four [indexed reads](../scripts/ecma-import/compare-access.py) have 586 chec
 
 [DataView getters](../docs/library/javascript-views.md) cover three getters and three witness operations. `ViewWitness::boundary` gives the least required buffer size. `Views::length_change` and `Views::offset_change` characterize the effects of merged #3972, including shared length reads. Five engine runs match the release on all 205 fixtures. QuickJS supports 31 and agrees on all of them.
 
+[Public descriptor lookup](../docs/library/javascript-descriptors.md#when-does-a-descriptor-round-trip) reifies exactly the supplied fields. `Display::exact` proves an ordinary round trip succeeds unchanged iff the prototype chain provides none of the omitted fields. `data_success` rules out changing a data descriptor on success. `switch` turns an accessor into data with a getter that deletes two fields. The six engines matched all 128 transfers each. The four shells each passed 646 runs in the `public-lookup` Test262 group.
+
 [Public definition](../docs/library/javascript-descriptors.md#which-getter-wins) reads the descriptor after converting the key. `DescriptorPair::newly_installed` proves that a getter installed by the previous getter runs and throws. Its installation survives. In [eight ordinary cases](../scripts/ecma-import/descriptorpair-cases.js) and [224 proxy cases](../scripts/ecma-import/publicdefine-cases.js) five engines agreed. QuickJS 2025-04-26 read configurable first. The two Rust kernels checked both the predictions and the differences.
 
 [Indexed definition](../docs/library/javascript-views.md#can-a-successful-definition-leave-no-element) can succeed, then refuse the same descriptor after the value hook invalidates the index. `changed_during_definition` identifies the exact heap on both calls. The 156 fixtures include both successful and throwing callbacks, absent fields and seven ways to avoid a conversion.
@@ -212,7 +214,7 @@ The caller supplies decimal formatting outside the index specialization, functio
 The memory model covers finite histories of one agent with an empty host order. Extend the validity proof to read-modify-write operations and several agents. Keep the separate membership tests visible until the block condition in the specification is clear.
 
 ## Resume
-Run `scripts/ecma-import/compare-publicdefine.py --engine node --replay`. Read `examples/javascript/descriptor_install.hthr` for an effect between successive fields. Follow the reverse path from an internal descriptor to a new ordinary object. Check omission, key order and inherited fields when converting back.
+Run `scripts/ecma-import/compare-publiclookup.py --engine node --replay` and read `examples/javascript/lookup_result.hthr`. For `Object.defineProperties`, distinguish the effectful pass that collects descriptors from the pass that applies them. Check both sorts of failure and the keys left on the target.
 
 Check `examples/javascript/typed_define_effect.hthr` and run `scripts/ecma-import/compare-typeddefine.py --engine node --replay`. Keep the first validity observation separate from the test after conversion.
 
