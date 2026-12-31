@@ -12,10 +12,11 @@ import descriptor_schema
 import key_schema
 import element_table
 import parameter_grammar
+import strict_schema
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "701154d211c3c92e9f1ac7f19c257f88a6ffe38c9057b0ed470bc2eb7492b2d4"
+SNAPSHOT_SHA256 = "d64ef3f299d32be833616e7ba1cd49c661adb57e02a29e12cf09d28b71b7ba23"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -636,6 +637,7 @@ ORDER_HEADERS = {
 STRING_GRAMMAR = "sec-tonumber-applied-to-the-string-type"
 INTEGER_MV = "sec-runtime-semantics-mv-for-stringintegerliteral"
 CHILDREN = {
+    strict_schema.PARENT: (strict_schema.IS_STRICT,),
     OWN_SYMBOLS: (GET_KEYS,),
     LIST_KEYS: (SORT_KEYS,),
     DEFINE_PROPERTIES: (COLLECT_DESCRIPTORS,),
@@ -748,6 +750,7 @@ HEADERS = {
     **INDEX_KEYS,
     **PROPERTY_RULES,
     **FUNCTION_LABELS,
+    strict_schema.IS_STRICT: strict_schema.IS_HEADER,
     **REFLECT_METHODS,
     **FORMAT_HEADERS,
     **WIDTH_HEADERS,
@@ -815,7 +818,9 @@ PRODUCTIONS = {
         "AssignmentExpression : LeftHandSideExpression `??=` AssignmentExpression": "coalesce_assign",
     },
     **parameter_grammar.PRODUCTIONS,
+    **strict_schema.PRODUCTIONS,
 }
+STATIC_SDO = parameter_grammar.HEADERS | strict_schema.HEADERS
 
 
 @dataclass(frozen=True)
@@ -891,6 +896,7 @@ class Algorithm:
     elements: tuple[element_table.Row, ...] = ()
     attributes: descriptor_schema.Attributes | None = None
     indices: key_schema.Bounds | None = None
+    strictness: strict_schema.Rules | None = None
 
     def line(self, index):
         if self.conversion and index >= self.conversion.steps_before:
@@ -913,7 +919,7 @@ class Algorithm:
 
     @property
     def name(self):
-        if self.clause in (MEMBER, RELATIONAL) or self.clause in parameter_grammar.METHOD:
+        if self.clause in (MEMBER, RELATIONAL) or self.clause in STATIC_SDO:
             return PRODUCTIONS[self.clause][self.production]
         if self.production:
             return "".join(re.findall(r"`([^`]+)`", self.production))
@@ -1095,7 +1101,7 @@ def subtree(clause):
         yield from subtree(child)
 
 
-def clauses(text, wanted=HEADERS | PRODUCTIONS | {PRIVATE_TABLE: None, CLASS_TABLE: None}):
+def clauses(text, wanted=HEADERS | PRODUCTIONS | strict_schema.PROSE | {PRIVATE_TABLE: None, CLASS_TABLE: None}):
     # A lookahead finds both parent and child without consuming the
     # child. Require the closing tag at the opening indentation.
     expected = dict.fromkeys(c for root in wanted for c in subtree(root))
@@ -1231,6 +1237,7 @@ def extract(full_source: bytes):
     excerpt.append(integral_number(text))
     excerpt.append(builtin_arguments(text))
     excerpt.append(parameter_grammar.excerpt(text))
+    excerpt.append(strict_schema.source(text)[0])
     return notice + "\n" + "\n\n".join(excerpt) + "\n"
 
 
@@ -1270,6 +1277,9 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
         truncation(snapshot)
     if productions.keys() & parameter_grammar.METHOD.keys():
         parameter_grammar.excerpt(snapshot)
+    strictness = None
+    if strict_schema.IS_STRICT in headers or productions.keys() & strict_schema.METHOD.keys():
+        strictness = strict_schema.source(snapshot)[2]
     wanted = headers | productions
     parts = clauses(snapshot, {c: None for root in wanted for c in subtree(root)})
     indices = key_schema.read(snapshot) if headers.keys() & (KEY_HEADERS | ARRAY_METHODS).keys() else None
@@ -1291,10 +1301,10 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
         header = re.search(r"<h1>(.*?)</h1>", text, re.DOTALL)
         actual = " ".join(header[1].split()) if header else ""
         contract = headers.get(clause, "Runtime Semantics: Evaluation")
-        if clause in parameter_grammar.METHOD:
+        if clause in STATIC_SDO:
             if not re.fullmatch(r'<emu-clause id="[^"]+" (?:oldids="[^"]+" )?type="sdo">', text.strip().splitlines()[0]):
                 raise ValueError(f"{clause}: expected syntax-directed operation")
-            contract = parameter_grammar.HEADERS[clause]
+            contract = STATIC_SDO[clause]
         names = PARAMETER.findall(actual)
         if len(names) != len(set(names)) or PARAMETER.sub("_", actual) != PARAMETER.sub("_", contract):
             raise ValueError(f"{clause}: unexpected signature")
@@ -1333,7 +1343,7 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
                 if production:
                     raise ValueError(f"{clause}: no algorithm for {production}")
                 production = unescape(body.strip())
-                if clause in parameter_grammar.METHOD:
+                if clause in STATIC_SDO:
                     production = parameter_grammar.normalize(production)
                 continue
             if production not in expected or production in seen:
@@ -1344,7 +1354,8 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
                                          production or actual, params, receiver, conversion=conversion,
                                          elements=elements if clause in ELEMENT_TABLE_USERS else (),
                                          attributes=attributes if clause in PROPERTY_RULES else None,
-                                         indices=indices if clause in KEY_HEADERS or clause in ARRAY_METHODS else None)
+                                         indices=indices if clause in KEY_HEADERS or clause in ARRAY_METHODS else None,
+                                         strictness=strictness if clause == strict_schema.IS_STRICT else None)
             production = ""
         if production or seen.keys() != expected.keys():
             raise ValueError(f"{clause}: missing algorithm for {production or expected.keys() - seen.keys()}")

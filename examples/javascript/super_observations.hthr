@@ -203,9 +203,10 @@ namespace SuperProbe {
             _ => Initialized(Object(6)),
         };
         let ctx := SuperContext::method<State>(binding, 5);
+        let code: Strict::Code := FunctionCode([], if strict { ModuleCode } else { GlobalCode([]) });
         let field := match form {
-            Named => ctx.named(ops, label, strict),
-            _ => ctx.computed(ops, index(scene, form), strict, vm.to_property_key(0, digits)),
+            Named => ctx.named(ops, label, code),
+            _ => ctx.computed(ops, index(scene, form), code, vm.to_property_key(0, digits)),
         };
         let target := SuperContext::left(field);
         let action := match op {

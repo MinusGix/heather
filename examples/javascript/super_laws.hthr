@@ -87,17 +87,17 @@ namespace SuperContext {
     // The receiver is fixed at s. The home object and its prototype are
     // queried at t, after GetValue on the index has had its effects.
     theorem computed_at<S>(
-        ctx: SuperContext<S>, ops: PropertyOps<S>, index: Operand<S>, strict: Bool,
+        ctx: SuperContext<S>, ops: PropertyOps<S>, index: Operand<S>, code: Strict::Code,
         convert: Value → Eval<S, PropertyKey>, receiver, value: Value, s, t: S,
         ready: ctx.scope(s).current().binding = Some(Initialized(receiver)),
         read: index.read().run(s) = (Ok(value), t),
     ):
-        ctx.computed(ops, index, strict, convert).run(s) =
-        (Ok(ctx.make(receiver, PropertyName::of_value(value, convert), strict, t)), t)
+        ctx.computed(ops, index, code, convert).run(s) =
+        (Ok(ctx.make(receiver, PropertyName::of_value(value, convert), Strict::is_strict(code), t)), t)
     {
         have recv := ctx.initialized(ops, receiver, s, ready);
         let make_ref := λ (v: Value) => Eval::mk<S, Property<PropertyName<S>>>(
-            λ u => (Ok(ctx.make(receiver, PropertyName::of_value(v, convert), strict, u)), u)
+            λ u => (Ok(ctx.make(receiver, PropertyName::of_value(v, convert), Strict::is_strict(code), u)), u)
         );
         have access := index.bind_read(make_ref, s);
         rw(Eval::bind, read) in access;
@@ -108,10 +108,10 @@ namespace SuperContext {
     // Deleting a super reference can run the index and its getter.
     // It cannot run ToPropertyKey or [[Delete]], even on a null base.
     theorem delete_computed<S>(
-        ctx: SuperContext<S>, ops: PropertyOps<S>, remove: Deletion<S>, index: Operand<S>, strict: Bool,
+        ctx: SuperContext<S>, ops: PropertyOps<S>, remove: Deletion<S>, index: Operand<S>, code: Strict::Code,
         convert: Value → Eval<S, PropertyKey>, s: S,
     ):
-        ops.delete(remove, ctx.computed(ops, index, strict, convert).map(Member)).run(s) = {
+        ops.delete(remove, ctx.computed(ops, index, code, convert).map(Member)).run(s) = {
             <- ctx.this_value(ops);
             <- index.read();
             ops.error(ReferenceError)
@@ -121,15 +121,15 @@ namespace SuperContext {
     }
 
     theorem delete_uninitialized<S>(
-        ctx: SuperContext<S>, ops: PropertyOps<S>, remove: Deletion<S>, index: Operand<S>, strict: Bool,
+        ctx: SuperContext<S>, ops: PropertyOps<S>, remove: Deletion<S>, index: Operand<S>, code: Strict::Code,
         convert: Value → Eval<S, PropertyKey>, s: S,
         waiting: ctx.scope(s).current().binding = Some(Uninitialized),
     ):
-        ops.delete(remove, ctx.computed(ops, index, strict, convert).map(Member)).run(s) =
+        ops.delete(remove, ctx.computed(ops, index, code, convert).map(Member)).run(s) =
         ops.error(ReferenceError).run(s)
     {
         have no := ctx.uninitialized(ops, s, waiting);
-        rw(ctx.delete_computed(ops, remove, index, strict, convert, s), Eval::bind, no);
+        rw(ctx.delete_computed(ops, remove, index, code, convert, s), Eval::bind, no);
         Refl()
     }
 }
@@ -148,23 +148,23 @@ theorem Eval::forget_saved<S, K, R>(resolve: Eval<S, K>, get: K → Eval<S, Valu
 }
 
 theorem SuperContext::read_at<S>(
-    ctx: SuperContext<S>, ops: PropertyOps<S>, index: Operand<S>, strict: Bool, convert: Value → Eval<S, PropertyKey>,
-    receiver, value: Value, obj: ℕ, s, t: S,
+    ctx: SuperContext<S>, ops: PropertyOps<S>, index: Operand<S>, code: Strict::Code,
+    convert: Value → Eval<S, PropertyKey>, receiver, value: Value, obj: ℕ, s, t: S,
     ready: ctx.scope(s).current().binding = Some(Initialized(receiver)),
     read: index.read().run(s) = (Ok(value), t),
     base: ctx.scope(t).current().get_super_base(ctx.parent(t)) = Object(obj),
 ):
-    ops.assignments().operand(left(ctx.computed(ops, index, strict, convert))).read().run(s) = {
+    ops.assignments().operand(left(ctx.computed(ops, index, code, convert))).read().run(s) = {
         let key <- PropertyName::of_value(value, convert).resolve();
         ops.get(obj, key, receiver)
     }.run(t)
 {
-    have evaluated := ctx.computed_at(ops, index, strict, convert, receiver, value, s, t, ready, read);
+    have evaluated := ctx.computed_at(ops, index, code, convert, receiver, value, s, t, ready, read);
     rw(make, base) in evaluated;
-    rw(ops.assignments().read(left(ctx.computed(ops, index, strict, convert)), s));
+    rw(ops.assignments().read(left(ctx.computed(ops, index, code, convert)), s));
     rw(AssignmentOps::fetch, left, Eval::map, Eval::bind, evaluated);
     let saved :=
-        λ (k: PropertyKey) => Located<S, PropertyKey>(Public(Property::mk(Object(obj), k, strict, Some(receiver))));
+        λ (k: PropertyKey) => Located<S, PropertyKey>(Public(Property::mk(Object(obj), k, Strict::is_strict(code), Some(receiver))));
     Eval::forget_saved(PropertyName::of_value(value, convert).resolve(), λ k => ops.get(obj, k, receiver), saved, t)
 }
 
@@ -172,50 +172,50 @@ theorem SuperContext::read_at<S>(
 // object. Neither the right operand nor key conversion gets a second
 // chance to choose it, even if they mutate the chain again.
 theorem SuperContext::assign_at<S>(
-    ctx: SuperContext<S>, ops: PropertyOps<S>, index: Operand<S>, strict: Bool, convert: Value → Eval<S, PropertyKey>,
-    right: RightHand<S>, receiver, value: Value, obj: ℕ, s, t: S,
-    ready: ctx.scope(s).current().binding = Some(Initialized(receiver)),
-    read: index.read().run(s) = (Ok(value), t),
-    base: ctx.scope(t).current().get_super_base(ctx.parent(t)) = Object(obj),
-):
-    ops.simple_assign(Single(left(ctx.computed(ops, index, strict, convert)), false), right).run(s) = {
-        let v <- right.for_target(None);
-        let key <- PropertyName::of_value(value, convert).resolve();
-        ops.save(obj, key, receiver, strict, v)
-    }.run(t)
-{
-    have evaluated := ctx.computed_at(ops, index, strict, convert, receiver, value, s, t, ready, read);
-    rw(make, base) in evaluated;
-    rw(PropertyOps::simple_assign, left, Eval::map, Eval::bind, evaluated);
-    ops.simple_key(obj, PropertyName::of_value(value, convert), strict, Some(receiver), right, t)
-}
-
-// Even a key conversion, getter or RHS that changes the home object's
-// prototype cannot redirect a logical write to a new base or receiver.
-theorem SuperContext::logical_at<S>(
-    ctx: SuperContext<S>, ops: PropertyOps<S>, op: ShortCircuit, host: Host, index: Operand<S>, strict: Bool,
+    ctx: SuperContext<S>, ops: PropertyOps<S>, index: Operand<S>, code: Strict::Code,
     convert: Value → Eval<S, PropertyKey>, right: RightHand<S>, receiver, value: Value, obj: ℕ, s, t: S,
     ready: ctx.scope(s).current().binding = Some(Initialized(receiver)),
     read: index.read().run(s) = (Ok(value), t),
     base: ctx.scope(t).current().get_super_base(ctx.parent(t)) = Object(obj),
 ):
-    ops.assign(op, host, left(ctx.computed(ops, index, strict, convert)), right).run(s) =
+    ops.simple_assign(Single(left(ctx.computed(ops, index, code, convert)), false), right).run(s) = {
+        let v <- right.for_target(None);
+        let key <- PropertyName::of_value(value, convert).resolve();
+        ops.save(obj, key, receiver, Strict::is_strict(code), v)
+    }.run(t)
+{
+    have evaluated := ctx.computed_at(ops, index, code, convert, receiver, value, s, t, ready, read);
+    rw(make, base) in evaluated;
+    rw(PropertyOps::simple_assign, left, Eval::map, Eval::bind, evaluated);
+    ops.simple_key(obj, PropertyName::of_value(value, convert), Strict::is_strict(code), Some(receiver), right, t)
+}
+
+// Even a key conversion, getter or RHS that changes the home object's
+// prototype cannot redirect a logical write to a new base or receiver.
+theorem SuperContext::logical_at<S>(
+    ctx: SuperContext<S>, ops: PropertyOps<S>, op: ShortCircuit, host: Host, index: Operand<S>, code: Strict::Code,
+    convert: Value → Eval<S, PropertyKey>, right: RightHand<S>, receiver, value: Value, obj: ℕ, s, t: S,
+    ready: ctx.scope(s).current().binding = Some(Initialized(receiver)),
+    read: index.read().run(s) = (Ok(value), t),
+    base: ctx.scope(t).current().get_super_base(ctx.parent(t)) = Object(obj),
+):
+    ops.assign(op, host, left(ctx.computed(ops, index, code, convert)), right).run(s) =
     PropertyName::of_value(value, convert).resolve().bind(
-        λ k => ops.at_key(op, host, obj, k, strict, Some(receiver), right)
+        λ k => ops.at_key(op, host, obj, k, Strict::is_strict(code), Some(receiver), right)
     ).run(t)
 {
-    let target := left(ctx.computed(ops, index, strict, convert));
+    let target := left(ctx.computed(ops, index, code, convert));
     let name := PropertyName::of_value(value, convert);
-    have formed := ctx.computed_at(ops, index, strict, convert, receiver, value, s, t, ready, read);
+    have formed := ctx.computed_at(ops, index, code, convert, receiver, value, s, t, ready, read);
     rw(make, base) in formed;
     have evaluated: target.evaluate.run(s) =
-        (Ok(Located(Public(Property::mk(Object(obj), name, strict, Some(receiver))))), t) := {
+        (Ok(Located(Public(Property::mk(Object(obj), name, Strict::is_strict(code), Some(receiver))))), t) := {
             rw(left, Eval::map, Eval::bind, formed);
             Refl()
         };
     have step := op.left_step(host, ops.assignments(), target, right, s);
     rw(evaluated) in step;
-    step.trans(ops.one_key(op, host, obj, name, strict, Some(receiver), right, t))
+    step.trans(ops.one_key(op, host, obj, name, Strict::is_strict(code), Some(receiver), right, t))
 }
 
 // The ! GetPrototypeOf in GetSuperBase is interpreted by a pure
@@ -243,48 +243,46 @@ theorem MethodScope::base_cases(
 // attempting any key conversion. Simple assignment runs its RHS first.
 namespace SuperContext {
     theorem read_null<S>(
-        ctx: SuperContext<S>, ops: PropertyOps<S>, index: Operand<S>, strict: Bool,
+        ctx: SuperContext<S>, ops: PropertyOps<S>, index: Operand<S>, code: Strict::Code,
         convert: Value → Eval<S, PropertyKey>, receiver, value: Value, s, t: S,
         ready: ctx.scope(s).current().binding = Some(Initialized(receiver)),
         read: index.read().run(s) = (Ok(value), t),
         base: ctx.scope(t).current().get_super_base(ctx.parent(t)) = Null,
     ):
-        ops.assignments().operand(left(ctx.computed(ops, index, strict, convert))).read().run(s) =
+        ops.assignments().operand(left(ctx.computed(ops, index, code, convert))).read().run(s) =
         ops.error(TypeError).run(t)
     {
-        have formed := ctx.computed_at(ops, index, strict, convert, receiver, value, s, t, ready, read);
+        have formed := ctx.computed_at(ops, index, code, convert, receiver, value, s, t, ready, read);
         rw(make, base) in formed;
-        rw(ops.assignments().read(left(ctx.computed(ops, index, strict, convert)), s));
+        rw(ops.assignments().read(left(ctx.computed(ops, index, code, convert)), s));
         rw(AssignmentOps::fetch, left, Eval::map, Eval::bind, formed);
         Refl()
     }
 
     theorem assign_null<S>(
-        ctx: SuperContext<S>, ops: PropertyOps<S>, index: Operand<S>, strict: Bool,
+        ctx: SuperContext<S>, ops: PropertyOps<S>, index: Operand<S>, code: Strict::Code,
         convert: Value → Eval<S, PropertyKey>, right: RightHand<S>, receiver, value: Value, s, t: S,
         ready: ctx.scope(s).current().binding = Some(Initialized(receiver)),
         read: index.read().run(s) = (Ok(value), t),
         base: ctx.scope(t).current().get_super_base(ctx.parent(t)) = Null,
     ):
-        ops.simple_assign(Single(left(ctx.computed(ops, index, strict, convert)), false), right).run(s) =
+        ops.simple_assign(Single(left(ctx.computed(ops, index, code, convert)), false), right).run(s) =
         right.for_target(None).bind(λ _ => ops.error(TypeError)).run(t)
     {
-        have formed := ctx.computed_at(ops, index, strict, convert, receiver, value, s, t, ready, read);
+        have formed := ctx.computed_at(ops, index, code, convert, receiver, value, s, t, ready, read);
         rw(make, base) in formed;
         rw(PropertyOps::simple_assign, left, Eval::map, Eval::bind, formed);
         Refl()
     }
 
     theorem logical_null<S>(
-        ctx: SuperContext<S>, ops: PropertyOps<S>, op: ShortCircuit, host: Host, index: Operand<S>, strict: Bool,
+        ctx: SuperContext<S>, ops: PropertyOps<S>, op: ShortCircuit, host: Host, index: Operand<S>, code: Strict::Code,
         convert: Value → Eval<S, PropertyKey>, right: RightHand<S>, receiver, value: Value, s, t: S,
         ready: ctx.scope(s).current().binding = Some(Initialized(receiver)),
         read: index.read().run(s) = (Ok(value), t),
         base: ctx.scope(t).current().get_super_base(ctx.parent(t)) = Null,
-    ):
-        ops.assign(op, host, left(ctx.computed(ops, index, strict, convert)), right).run(s) = ops.error(TypeError).run(t)
-    {
-        have formed := ctx.computed_at(ops, index, strict, convert, receiver, value, s, t, ready, read);
+    ): ops.assign(op, host, left(ctx.computed(ops, index, code, convert)), right).run(s) = ops.error(TypeError).run(t) {
+        have formed := ctx.computed_at(ops, index, code, convert, receiver, value, s, t, ready, read);
         rw(make, base) in formed;
         rw(PropertyOps::assign, ShortCircuit::left_step, left, Eval::map, Eval::bind, formed);
         match op {

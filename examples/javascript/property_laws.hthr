@@ -308,11 +308,13 @@ namespace PrivateIdentifier {
     }
 }
 
-theorem Target::member_agrees<S>(base, index: Operand<S>, strict: Bool, convert: Value → Eval<S, PropertyKey>, s: S):
-    Target::left(RefRecord::member_computed(base, index, strict, convert)).evaluate.run(s) =
-    Target::computed(base, index, strict, convert).evaluate.run(s)
+theorem Target::member_agrees<S>(
+    base, index: Operand<S>, code: Strict::Code, convert: Value → Eval<S, PropertyKey>, s: S,
+):
+    Target::left(RefRecord::member_computed(base, index, code, convert)).evaluate.run(s) =
+    Target::computed(base, index, Strict::is_strict(code), convert).evaluate.run(s)
 {
-    let form := λ (v: Value) => RefRecord::computed(v, index, strict, convert);
-    Eval::map_eq(RefRecord::member_computed(base, index, strict, convert),
+    let form := λ (v: Value) => RefRecord::computed(v, index, Strict::is_strict(code), convert);
+    Eval::map_eq(RefRecord::member_computed(base, index, code, convert),
         base.read().bind(form), Located, s, base.bind_read(form, s))
 }

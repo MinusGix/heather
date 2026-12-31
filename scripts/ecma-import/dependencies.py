@@ -7,6 +7,7 @@ from collections import Counter, deque
 from dataclasses import dataclass, field
 
 import parameter_grammar
+import strict_schema
 from references import COMPUTED, NAMED
 from source import REFLECT_GET, REFLECT_SET, REFLECT_METHODS
 from source import FROM_DESCRIPTOR, LOOKUP_REFLECT, LOOKUP_OBJECT
@@ -294,7 +295,7 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
     if name == "GetSuperBase" and result == "an Object, *undefined*, or *null*":
         result = "an Object, *null*, or *undefined*"
     # AbstractOperationHead omits the Static Semantics prefix.
-    static = any(h.startswith(f"Static Semantics: {name} (") for h in (*UTF16_HEADERS.values(), *POINT_HEADERS.values()))
+    static = any(h.startswith(f"Static Semantics: {name} (") for h in (*UTF16_HEADERS.values(), *POINT_HEADERS.values(), strict_schema.IS_HEADER))
     return ("Static Semantics: " if static else "") + f"{name} ( {args}): {result}"
 
 
@@ -333,7 +334,9 @@ def audit(algorithm, calls, arities):
     """No inferred effect handler or implicit dependency outside the selection."""
     extra = {}
     syntax = set()
-    if algorithm.clause in parameter_grammar.METHOD:
+    if algorithm.clause in strict_schema.METHOD:
+        syntax.add(strict_schema.BODY)
+    elif algorithm.clause in parameter_grammar.METHOD:
         syntax.update(parameter_grammar.OPS)
     elif algorithm.production:
         extra["GetValue"] = ("?", 1)

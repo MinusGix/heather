@@ -1,0 +1,37 @@
+// Compare the original code points, including both quotes. Equality
+// of the String values after interpreting escapes would be too weak.
+import self::directives;
+import std::data::list::flatten;
+
+namespace Strict {
+    fn token(text: String) → List<JSCodePoint> { text.chars.map(UTF16::character) }
+
+    fn double → List<JSCodePoint> { token("\"use strict\"") }
+
+    fn single → List<JSCodePoint> { token("'use strict'") }
+
+    priv theorem compared<A: DecEq>(x, y: A): (x == y: Bool) ↔ x = y {
+        reflects_true_iff(_, A.eq_reflects(x, y))
+    }
+
+    theorem same(x, y: List<JSCodePoint>): (codes(x) == codes(y): Bool) ↔ x = y {
+        have test := compared(codes(x), codes(y));
+        ⟨λ h => @List::map_injective(JSCodePoint, ℕ, λ c => c.value,
+            project_inj(λ n => n < 0x110000), x, y, test.mp(h)), λ eq => test.mpr(cong_fn(codes, eq))⟩
+    }
+
+    theorem spelling(x: List<JSCodePoint>): directive(x) ↔ x = double ∨ x = single {
+        have eq: directive(x) = ((codes(x) == codes(double)) || (codes(x) == codes(single))) := Refl();
+        rw(eq);
+        ⟨
+            λ h => match Bool::or_true_iff.mp(h) {
+                Inl(a) => Inl(same(x, double).mp(a)),
+                Inr(b) => Inr(same(x, single).mp(b)),
+            },
+            λ h => Bool::or_true_iff.mpr(match h {
+                Inl(a) => Inl(same(x, double).mpr(a)),
+                Inr(b) => Inr(same(x, single).mpr(b)),
+            }),
+        ⟩
+    }
+}

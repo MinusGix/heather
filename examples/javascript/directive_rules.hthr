@@ -1,0 +1,36 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::strict_code;
+
+// ECMA-262 #sec-isstrict
+fn Strict::is_strict(node: Strict::Code) → Bool {
+    if Strict::mode(node) { true } else { false }
+}
+
+// ECMA-262 #sec-static-semantics-functionbodycontainsusestrict
+// FunctionBody : FunctionStatementList
+fn Strict::function_body(body: List<Strict::Item>) → Bool {
+    if Strict::contains(body) { true } else { false }
+}
+
+// ECMA-262 #sec-static-semantics-concisebodycontainsusestrict
+// ConciseBody : ExpressionBody
+fn Strict::arrow_expression → Bool { false }
+
+// ECMA-262 #sec-static-semantics-concisebodycontainsusestrict
+// ConciseBody : `{` FunctionBody `}`
+fn Strict::arrow_block(body: List<Strict::Item>) → Bool { Strict::function_body(body) }
+
+// ECMA-262 #sec-static-semantics-asyncconcisebodycontainsusestrict
+// AsyncConciseBody : ExpressionBody
+fn Strict::async_arrow_expression → Bool { false }
+
+// ECMA-262 #sec-static-semantics-asyncconcisebodycontainsusestrict
+// AsyncConciseBody : `{` AsyncFunctionBody `}`
+fn Strict::async_arrow_block(body: List<Strict::Item>) → Bool { Strict::function_body(body) }
+
+// ECMA-262 #sec-scriptisstrict
+// Script : ScriptBody?
+fn Strict::script(body: Option<List<Strict::Item>>) → Bool {
+    if Strict::specified(body) { true } else { false }
+}

@@ -1,6 +1,7 @@
 // Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
 // © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
 import self::private_scope;
+import self::directive_rules;
 
 // ECMA-262 #sec-makeprivatereference
 fn PrivateIdentifier::make<X>(
@@ -17,19 +18,25 @@ fn PrivateIdentifier::make<X>(
 // MemberExpression : MemberExpression `[` Expression `]`
 fn RefRecord::member_computed<S>(
     base, index: Operand<S>,
-    strict: Bool,
+    code: Strict::Code,
     convert: Value → Eval<S, PropertyKey>,
 ) → Eval<S, RefRecord<S, PropertyName<S>>> {
     let ref <- base;
     let value <- ref.get_value();
+    let strict := Strict::is_strict(code);
     RefRecord::computed(value, index, strict, convert)
 }
 
 // ECMA-262 #sec-property-accessors-runtime-semantics-evaluation
 // MemberExpression : MemberExpression `.` IdentifierName
-fn RefRecord::member_named<S>(base: Operand<S>, name: JSString, strict: Bool) → Eval<S, RefRecord<S, PropertyName<S>>> {
+fn RefRecord::member_named<S>(
+    base: Operand<S>,
+    name: JSString,
+    code: Strict::Code,
+) → Eval<S, RefRecord<S, PropertyName<S>>> {
     let ref <- base;
     let value <- ref.get_value();
+    let strict := Strict::is_strict(code);
     Eval::pure(RefRecord::named(value, name, strict))
 }
 
@@ -49,19 +56,25 @@ fn PrivateIdentifier::member_private<X>(
 // CallExpression : CallExpression `[` Expression `]`
 fn RefRecord::call_computed<S>(
     base, index: Operand<S>,
-    strict: Bool,
+    code: Strict::Code,
     convert: Value → Eval<S, PropertyKey>,
 ) → Eval<S, RefRecord<S, PropertyName<S>>> {
     let ref <- base;
     let value <- ref.get_value();
+    let strict := Strict::is_strict(code);
     RefRecord::computed(value, index, strict, convert)
 }
 
 // ECMA-262 #sec-property-accessors-runtime-semantics-evaluation
 // CallExpression : CallExpression `.` IdentifierName
-fn RefRecord::call_named<S>(base: Operand<S>, name: JSString, strict: Bool) → Eval<S, RefRecord<S, PropertyName<S>>> {
+fn RefRecord::call_named<S>(
+    base: Operand<S>,
+    name: JSString,
+    code: Strict::Code,
+) → Eval<S, RefRecord<S, PropertyName<S>>> {
     let ref <- base;
     let value <- ref.get_value();
+    let strict := Strict::is_strict(code);
     Eval::pure(RefRecord::named(value, name, strict))
 }
 

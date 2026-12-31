@@ -1,6 +1,7 @@
 // Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
 // © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
 import self::super_scope;
+import self::directive_rules;
 
 // ECMA-262 #sec-makesuperpropertyreference
 fn SuperContext::make<S>(
@@ -21,12 +22,13 @@ fn SuperContext::computed<S>(
     ctx: SuperContext<S>,
     ops: PropertyOps<S>,
     index: Operand<S>,
-    strict: Bool,
+    code: Strict::Code,
     convert: Value → Eval<S, PropertyKey>,
 ) → Eval<S, Property<PropertyName<S>>> {
     let receiver <- ctx.this_value(ops);
     let ref <- index;
     let v <- ref.get_value();
+    let strict := Strict::is_strict(code);
     Eval::mk(λ s => (Ok(ctx.make(receiver, PropertyName::of_value(v, convert), strict, s)), s))
 }
 
@@ -36,8 +38,9 @@ fn SuperContext::named<S>(
     ctx: SuperContext<S>,
     ops: PropertyOps<S>,
     name: JSString,
-    strict: Bool,
+    code: Strict::Code,
 ) → Eval<S, Property<PropertyName<S>>> {
     let receiver <- ctx.this_value(ops);
+    let strict := Strict::is_strict(code);
     Eval::mk(λ s => (Ok(ctx.make(receiver, Key(StringKey(name)), strict, s)), s))
 }

@@ -3642,6 +3642,56 @@
       </emu-alg>
     </emu-clause>
 
+    <emu-clause id="sec-directive-prologues-and-the-use-strict-directive">
+      <h1>Directive Prologues and the Use Strict Directive</h1>
+      <p>A <dfn id="directive-prologue" variants="Directive Prologues">Directive Prologue</dfn> is the longest sequence of |ExpressionStatement|s occurring as the initial |StatementListItem|s or |ModuleItem|s of a |FunctionBody|, a |ScriptBody|, or a |ModuleBody| and where each |ExpressionStatement| in the sequence consists entirely of a |StringLiteral| token followed by a semicolon. The semicolon may appear explicitly or may be inserted by automatic semicolon insertion (<emu-xref href="#sec-automatic-semicolon-insertion"></emu-xref>). A Directive Prologue may be an empty sequence.</p>
+      <p>A <dfn id="use-strict-directive" variants="Use Strict Directives">Use Strict Directive</dfn> is an |ExpressionStatement| in a Directive Prologue whose |StringLiteral| is either of the exact code point sequences `"use strict"` or `'use strict'`. A Use Strict Directive may not contain an |EscapeSequence| or |LineContinuation|.</p>
+      <p>A Directive Prologue may contain more than one Use Strict Directive. However, an implementation may issue a warning if this occurs.</p>
+      <emu-note>
+        <p>The |ExpressionStatement|s of a Directive Prologue are evaluated normally during evaluation of the containing production. Implementations may define implementation specific meanings for |ExpressionStatement|s which are not a Use Strict Directive and which occur in a Directive Prologue. If an appropriate notification mechanism exists, an implementation should issue a warning if it encounters in a Directive Prologue an |ExpressionStatement| that is not a Use Strict Directive and which does not have a meaning defined by the implementation.</p>
+      </emu-note>
+    </emu-clause>
+
+    <emu-clause id="sec-strict-mode-code">
+      <h1>Strict Mode Code</h1>
+      <p>An ECMAScript syntactic unit may be processed using either unrestricted or strict mode syntax and semantics (<emu-xref href="#sec-strict-variant-of-ecmascript"></emu-xref>). Code is interpreted as <dfn>strict mode code</dfn> in the following situations:</p>
+      <ul>
+        <li>
+          Global code is strict mode code if it begins with a Directive Prologue that contains a Use Strict Directive.
+        </li>
+        <li>
+          Module code is always strict mode code.
+        </li>
+        <li>
+          All parts of a |ClassDeclaration| or a |ClassExpression| are strict mode code.
+        </li>
+        <li>
+          Eval code is strict mode code if it begins with a Directive Prologue that contains a Use Strict Directive or if the call to `eval` is a direct eval that is contained in strict mode code.
+        </li>
+        <li>
+          Function code is strict mode code if the associated |FunctionDeclaration|, |FunctionExpression|, |GeneratorDeclaration|, |GeneratorExpression|, |AsyncFunctionDeclaration|, |AsyncFunctionExpression|, |AsyncGeneratorDeclaration|, |AsyncGeneratorExpression|, |MethodDefinition|, |ArrowFunction|, or |AsyncArrowFunction| is contained in strict mode code or if the code that produces the value of the function's [[ECMAScriptCode]] internal slot begins with a Directive Prologue that contains a Use Strict Directive.
+        </li>
+        <li>
+          Function code that is supplied as the arguments to the built-in Function, Generator, AsyncFunction, and AsyncGenerator constructors is strict mode code if the last argument is a String that when processed is a |FunctionBody| that begins with a Directive Prologue that contains a Use Strict Directive.
+        </li>
+      </ul>
+      <p>ECMAScript code that is not strict mode code is called <dfn id="non-strict-code">non-strict code</dfn>.</p>
+
+      <emu-clause id="sec-isstrict" type="abstract operation">
+        <h1>
+          Static Semantics: IsStrict (
+            _node_: a Parse Node,
+          ): a Boolean
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. If the source text matched by _node_ is strict mode code, return *true*.
+          1. Return *false*.
+        </emu-alg>
+      </emu-clause>
+    </emu-clause>
+
       <emu-clause id="sec-property-accessors-runtime-semantics-evaluation" type="sdo">
         <h1>Runtime Semantics: Evaluation</h1>
         <emu-grammar>MemberExpression : MemberExpression `[` Expression `]`</emu-grammar>
@@ -4292,6 +4342,56 @@
       </emu-grammar>
       <emu-alg>
         1. Return 1.
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-static-semantics-functionbodycontainsusestrict" oldids="sec-function-definitions-static-semantics-containsusestrict" type="sdo">
+      <h1>Static Semantics: FunctionBodyContainsUseStrict ( ): a Boolean</h1>
+      <dl class="header">
+      </dl>
+      <emu-grammar>FunctionBody : FunctionStatementList</emu-grammar>
+      <emu-alg>
+        1. If the Directive Prologue of |FunctionBody| contains a Use Strict Directive, return *true*.
+        1. Return *false*.
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-static-semantics-concisebodycontainsusestrict" oldids="sec-arrow-function-definitions-static-semantics-containsusestrict" type="sdo">
+      <h1>Static Semantics: ConciseBodyContainsUseStrict ( ): a Boolean</h1>
+      <dl class="header">
+      </dl>
+      <emu-grammar>ConciseBody : ExpressionBody</emu-grammar>
+      <emu-alg>
+        1. Return *false*.
+      </emu-alg>
+      <emu-grammar>ConciseBody : `{` FunctionBody `}`</emu-grammar>
+      <emu-alg>
+        1. Return FunctionBodyContainsUseStrict of |FunctionBody|.
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-static-semantics-asyncconcisebodycontainsusestrict" oldids="sec-async-arrow-function-definitions-static-semantics-containsusestrict" type="sdo">
+      <h1>Static Semantics: AsyncConciseBodyContainsUseStrict ( ): a Boolean</h1>
+      <dl class="header">
+      </dl>
+      <emu-grammar>AsyncConciseBody : ExpressionBody</emu-grammar>
+      <emu-alg>
+        1. Return *false*.
+      </emu-alg>
+      <emu-grammar>AsyncConciseBody : `{` AsyncFunctionBody `}`</emu-grammar>
+      <emu-alg>
+        1. Return FunctionBodyContainsUseStrict of |AsyncFunctionBody|.
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-scriptisstrict" oldids="sec-static-semantics-isstrict" type="sdo">
+      <h1>Static Semantics: ScriptIsStrict ( ): a Boolean</h1>
+      <dl class="header">
+      </dl>
+      <emu-grammar>Script : ScriptBody?</emu-grammar>
+      <emu-alg>
+        1. If |ScriptBody| is present and the Directive Prologue of |ScriptBody| contains a Use Strict Directive, return *true*.
+        1. Return *false*.
       </emu-alg>
     </emu-clause>
 
@@ -6948,3 +7048,79 @@
 <p>A <dfn variants="chain productions">chain production</dfn> is a production that has exactly one nonterminal symbol on its right-hand side along with zero or more terminal symbols.</p>
 
 <p>Unless explicitly specified otherwise, all chain productions have an implicit definition for every operation that might be applied to that production's left-hand side nonterminal. The implicit definition simply reapplies the same operation with the same parameters, if any, to the chain production's sole right-hand side nonterminal and then returns the result. For example, assume that some algorithm has a step of the form: “Return Evaluation of |Block|” and that there is a production:</p>
+
+<emu-grammar type="definition">
+      FunctionDeclaration[Yield, Await, Default] :
+        `function` BindingIdentifier[?Yield, ?Await] `(` FormalParameters[~Yield, ~Await] `)` `{` FunctionBody[~Yield, ~Await] `}`
+        [+Default] `function` `(` FormalParameters[~Yield, ~Await] `)` `{` FunctionBody[~Yield, ~Await] `}`
+
+      FunctionExpression :
+        `function` BindingIdentifier[~Yield, ~Await]? `(` FormalParameters[~Yield, ~Await] `)` `{` FunctionBody[~Yield, ~Await] `}`
+
+      FunctionBody[Yield, Await] :
+        FunctionStatementList[?Yield, ?Await]
+
+      FunctionStatementList[Yield, Await] :
+        StatementList[?Yield, ?Await, +Return]?
+    </emu-grammar>
+
+<emu-grammar type="definition">
+      GeneratorDeclaration[Yield, Await, Default] :
+        `function` `*` BindingIdentifier[?Yield, ?Await] `(` FormalParameters[+Yield, ~Await] `)` `{` GeneratorBody `}`
+        [+Default] `function` `*` `(` FormalParameters[+Yield, ~Await] `)` `{` GeneratorBody `}`
+
+      GeneratorExpression :
+        `function` `*` BindingIdentifier[+Yield, ~Await]? `(` FormalParameters[+Yield, ~Await] `)` `{` GeneratorBody `}`
+
+      GeneratorMethod[Yield, Await] :
+        `*` ClassElementName[?Yield, ?Await] `(` UniqueFormalParameters[+Yield, ~Await] `)` `{` GeneratorBody `}`
+
+      GeneratorBody :
+        FunctionBody[+Yield, ~Await]
+
+      YieldExpression[In, Await] :
+        `yield`
+        `yield` [no LineTerminator here] AssignmentExpression[?In, +Yield, ?Await]
+        `yield` [no LineTerminator here] `*` AssignmentExpression[?In, +Yield, ?Await]
+    </emu-grammar>
+
+<emu-grammar type="definition">
+      AsyncGeneratorDeclaration[Yield, Await, Default] :
+        `async` [no LineTerminator here] `function` `*` BindingIdentifier[?Yield, ?Await] `(` FormalParameters[+Yield, +Await] `)` `{` AsyncGeneratorBody `}`
+        [+Default] `async` [no LineTerminator here] `function` `*` `(` FormalParameters[+Yield, +Await] `)` `{` AsyncGeneratorBody `}`
+
+      AsyncGeneratorExpression :
+        `async` [no LineTerminator here] `function` `*` BindingIdentifier[+Yield, +Await]? `(` FormalParameters[+Yield, +Await] `)` `{` AsyncGeneratorBody `}`
+
+      AsyncGeneratorMethod[Yield, Await] :
+        `async` [no LineTerminator here] `*` ClassElementName[?Yield, ?Await] `(` UniqueFormalParameters[+Yield, +Await] `)` `{` AsyncGeneratorBody `}`
+
+      AsyncGeneratorBody :
+        FunctionBody[+Yield, +Await]
+    </emu-grammar>
+
+<emu-grammar type="definition">
+      AsyncFunctionDeclaration[Yield, Await, Default] :
+        `async` [no LineTerminator here] `function` BindingIdentifier[?Yield, ?Await] `(` FormalParameters[~Yield, +Await] `)` `{` AsyncFunctionBody `}`
+        [+Default] `async` [no LineTerminator here] `function` `(` FormalParameters[~Yield, +Await] `)` `{` AsyncFunctionBody `}`
+
+      AsyncFunctionExpression :
+        `async` [no LineTerminator here] `function` BindingIdentifier[~Yield, +Await]? `(` FormalParameters[~Yield, +Await] `)` `{` AsyncFunctionBody `}`
+
+      AsyncMethod[Yield, Await] :
+        `async` [no LineTerminator here] ClassElementName[?Yield, ?Await] `(` UniqueFormalParameters[~Yield, +Await] `)` `{` AsyncFunctionBody `}`
+
+      AsyncFunctionBody :
+        FunctionBody[~Yield, +Await]
+
+      AwaitExpression[Yield] :
+        `await` UnaryExpression[?Yield, +Await]
+    </emu-grammar>
+
+<emu-grammar type="definition">
+      Script :
+        ScriptBody?
+
+      ScriptBody :
+        StatementList[~Yield, ~Await, ~Return]
+    </emu-grammar>

@@ -1,0 +1,74 @@
+// Identify the directive prologue by a factorization. The suffix
+// must be empty or begin with something other than a bare literal.
+import self::directive_exact;
+
+namespace Strict {
+    fn prologue(xs: List<Item>) → List<List<JSCodePoint>> {
+        match xs {
+            [] => [],
+            [OtherStatement, .._] => [],
+            [LiteralStatement(x), .._] with (rest) => [x, ..rest],
+        }
+    }
+
+    fn suffix(xs: List<Item>) → List<Item> {
+        match xs {
+            [] => [],
+            [OtherStatement, ..tail] => [OtherStatement, ..tail],
+            [LiteralStatement(_), .._] with (rest) => rest,
+        }
+    }
+
+    fn stopped(xs: List<Item>) → Bool {
+        match xs {
+            [LiteralStatement(_), .._] => false,
+            _ => true,
+        }
+    }
+
+    theorem split(xs: List<Item>): prologue(xs).map(LiteralStatement) ++ suffix(xs) = xs ∧ stopped(suffix(xs)) {
+        match xs {
+            [] => ⟨Refl(), Refl()⟩,
+            [OtherStatement, .._] => ⟨Refl(), Refl()⟩,
+            [LiteralStatement(_), .._] with (ih) => ⟨cong_cons(Refl(), ih.left), ih.right⟩,
+        }
+    }
+
+    theorem longest(
+        ts: List<List<JSCodePoint>>, rest: List<Item>,
+        stop: stopped(rest),
+    ): prologue(ts.map(LiteralStatement) ++ rest) = ts {
+        match ts {
+            [] => match rest generalizing (stop) {
+                [] => Refl(),
+                [OtherStatement, .._] => Refl(),
+                [LiteralStatement(_), .._] => false_elim(impossible_ft(stop)),
+            },
+            [_, .._] with (ih) => cong_cons(Refl(), ih),
+        }
+    }
+
+    theorem contains_iff(xs: List<Item>): contains(xs) ↔ Mem(double, prologue(xs)) ∨ Mem(single, prologue(xs)) {
+        have agree: contains(xs) = prologue(xs).any(directive) := {
+            match xs {
+                [] => Refl(),
+                [OtherStatement, .._] => Refl(),
+                [LiteralStatement(_), .._] with (ih) => { rw(contains, ih); Refl() },
+            }
+        };
+        rw(agree);
+        ⟨
+            λ h => {
+                have ⟨x, member, hits⟩ := List::any_iff.mp(h);
+                match spelling(x).mp(hits) {
+                    Inl(first) => Inl({ rw(-first); member }),
+                    Inr(second) => Inr({ rw(-second); member }),
+                }
+            },
+            λ h => List::any_iff.mpr(match h {
+                Inl(first) => ⟨double, first, spelling(double).mpr(Inl(Refl()))⟩,
+                Inr(second) => ⟨single, second, spelling(single).mpr(Inr(Refl()))⟩,
+            }),
+        ⟩
+    }
+}

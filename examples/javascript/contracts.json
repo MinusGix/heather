@@ -156,6 +156,9 @@
     "sec-utf16decodesurrogatepair": 16204,
     "sec-codepointat": 16222,
     "sec-stringtocodepoints": 16250,
+    "sec-directive-prologues-and-the-use-strict-directive": 16328,
+    "sec-strict-mode-code": 16338,
+    "sec-isstrict": 16363,
     "sec-property-accessors-runtime-semantics-evaluation": 19287,
     "sec-evaluate-property-access-with-expression-key": 19334,
     "sec-evaluate-property-access-with-identifier-key": 19352,
@@ -174,6 +177,10 @@
     "sec-static-semantics-issimpleparameterlist": 23417,
     "sec-static-semantics-hasinitializer": 23482,
     "sec-static-semantics-expectedargumentcount": 23509,
+    "sec-static-semantics-functionbodycontainsusestrict": 23639,
+    "sec-static-semantics-concisebodycontainsusestrict": 23821,
+    "sec-static-semantics-asyncconcisebodycontainsusestrict": 25526,
+    "sec-scriptisstrict": 26039,
     "sec-object.create": 30585,
     "sec-object.defineproperties": 30598,
     "sec-objectdefineproperties": 30607,
@@ -371,6 +378,50 @@
     "chain": 651,
     "delegation": 1034
   },
+  "strictness": {
+    "FunctionBody": [
+      23573,
+      23574
+    ],
+    "ConciseBody": [
+      23778,
+      23779,
+      23780
+    ],
+    "GeneratorBody": [
+      24117,
+      24118
+    ],
+    "AsyncGeneratorBody": [
+      24376,
+      24377
+    ],
+    "AsyncFunctionBody": [
+      25305,
+      25306
+    ],
+    "AsyncConciseBody": [
+      25484,
+      25485,
+      25486
+    ],
+    "Script": [
+      25998,
+      25999
+    ],
+    "directive-prologue": [
+      16330,
+      16330
+    ],
+    "use-strict-directive": [
+      16331,
+      16331
+    ],
+    "strict-mode": [
+      16341,
+      16360
+    ]
+  },
   "interfaces": {
     "Number::toString": {
       "clause": "sec-numeric-types-number-tostring",
@@ -438,12 +489,6 @@
       "line": 16273,
       "header": "ParseText ( _sourceText_: a String or a sequence of Unicode code points, _goalSymbol_: a nonterminal in one of the ECMAScript grammars, ): a Parse Node or a non-empty List of *SyntaxError* objects"
     },
-    "IsStrict": {
-      "clause": "sec-isstrict",
-      "kind": "operation",
-      "line": 16364,
-      "header": "IsStrict ( _node_: a Parse Node, ): a Boolean"
-    },
     "StringValue": {
       "clause": "sec-static-semantics-stringvalue",
       "kind": "syntax",
@@ -473,6 +518,12 @@
       "kind": "syntax",
       "line": 23510,
       "header": "ExpectedArgumentCount ( ): a non-negative integer"
+    },
+    "FunctionBodyContainsUseStrict": {
+      "clause": "sec-static-semantics-functionbodycontainsusestrict",
+      "kind": "syntax",
+      "line": 23640,
+      "header": "FunctionBodyContainsUseStrict ( ): a Boolean"
     },
     "[[GetPrototypeOf]]": {
       "clause": "table-essential-internal-methods",

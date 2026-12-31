@@ -1,0 +1,45 @@
+// ESMeta 0.7.3, lang/util/Parser.scala, specialCond. The Script
+// test for a use strict directive is intentionally assumed true.
+// Keep the assumption separate from the translated ECMAScript rule.
+import self::directive_prefix;
+
+namespace Strict {
+    fn assumed(body: Option<List<Item>>) → Bool {
+        match body {
+            None => false,
+            Some(_) => true,
+        }
+    }
+
+    theorem script_body(xs: List<Item>): script(Some(xs)) = contains(xs) { rw(script, specified); by ground }
+
+    theorem no_script: script(None) = false { Refl() }
+
+    theorem local(xs: List<Item>): function_body(xs) = contains(xs) { rw(function_body); by ground }
+
+    theorem disagrees(body: Option<List<Item>>):
+        assumed(body) ≠ script(body) ↔ ∃ xs: List<Item>, body = Some(xs) ∧ contains(xs) = false
+    {
+        match body {
+            None => ⟨λ h => false_elim(h(Refl())), λ h => {
+                have ⟨xs, eq, _⟩ := h;
+                by ground
+            }⟩,
+            Some(xs) => {
+                rw(script_body);
+                ⟨
+                    λ different => ⟨xs, Refl(), by ground(assumed)⟩,
+                        λ h => {
+                            have ⟨ys, eq, misses⟩ := h;
+                            rw(Option::some_inj(eq), misses);
+                            impossible_tf
+                        },
+                ⟩
+            },
+        }
+    }
+
+    theorem plain_statement: assumed(Some([OtherStatement])) ≠ script(Some([OtherStatement])) {
+        disagrees(Some([OtherStatement])).mpr(⟨[OtherStatement], Refl(), Refl()⟩)
+    }
+}

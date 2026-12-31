@@ -96,15 +96,16 @@ def member(r, rule):
         r.expect(f"Return ? {COMPUTED}({value}, |Expression|, {strict}).")
         return f"""fn RefRecord::{prefix}_computed<S>(
     base, index: Operand<S>,
-    strict: Bool,
+    code: Strict::Code,
     convert: Value → Eval<S, PropertyKey>,
 ) → Eval<S, RefRecord<S, PropertyName<S>>> {{
     let ref <- base;
     let value <- ref.get_value();
+    let strict := Strict::is_strict(code);
     RefRecord::computed(value, index, strict, convert)
 }}"""
     r.expect(f"Return {NAMED}({value}, |IdentifierName|, {strict}).")
-    parameters = "base: Operand<S>, name: JSString, strict: Bool"
+    parameters = "base: Operand<S>, name: JSString, code: Strict::Code"
     function = f"fn RefRecord::{prefix}_named<S>"
     result = "Eval<S, RefRecord<S, PropertyName<S>>>"
     if len(f"{function}({parameters}) → {result} {{") > 120:
@@ -112,6 +113,7 @@ def member(r, rule):
     return f"""{function}({parameters}) → {result} {{
     let ref <- base;
     let value <- ref.get_value();
+    let strict := Strict::is_strict(code);
     Eval::pure(RefRecord::named(value, name, strict))
 }}"""
 

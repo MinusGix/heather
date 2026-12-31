@@ -61,6 +61,9 @@ import function_tree
 import parameter_grammar
 import parameter_model
 import parameter_tree
+import strict_schema
+import strict_model
+import strict_tree
 import function_model
 import entries_tree
 import list_tree
@@ -472,11 +475,12 @@ class Import(unittest.TestCase):
                                         DESCRIPTOR_SOURCE, DEFINE_SOURCE, PUBLIC_DEFINE, PUBLIC_LOOKUP, BATCH, ALL_DESCRIPTORS, KEY_ORDER,
                                         ARRAY_OPERATIONS, KEY_ARRAYS, ARRAY_LIKE, PROXY_OWN, ENUMERATION, FUNCTION_PROPERTIES,
                                         parameter_model.RULES, parameter_model.OUTPUT,
+                                        strict_model.MODE, strict_model.RULES, strict_model.OUTPUT,
                                         BIGINT_TEXT, UNBOX})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 346)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 353)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -517,6 +521,11 @@ class Import(unittest.TestCase):
                 elif output == parameter_model.RULES:
                     self.assertIn("fn Parameters::", view)
                     self.assertNotIn("traversal.hthr:", view)
+                elif output == strict_model.RULES:
+                    self.assertIn("fn Strict::", view)
+                    self.assertNotIn("traversal.hthr:", view)
+                    if algorithm.name == "IsStrict":
+                        self.assertIn("fn mode(code: Code)", view)
                 elif algorithm.production:
                     number, proof = view.rsplit("traversal.hthr:", 1)[1].split("\n", 1)
                     self.assertEqual(code[TRAVERSAL].splitlines()[int(number) - 1], proof.splitlines()[0])
@@ -531,8 +540,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (359, 2082))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (347, 2026, 98))
+        self.assertEqual((full["blocks"], full["steps"]), (366, 2092))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (354, 2036, 98))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -1481,6 +1490,120 @@ class SourceMap(unittest.TestCase):
             with self.subTest(before=before):
                 self.assertNotIn(needle, emit(rule)[0])
                 self.assertIn(needle, emit(changed)[0])
+
+    def test_script_tree_checks_the_assumption_in_its_original_guard(self):
+        s = strict_schema
+        name = "Script[0,1].ScriptIsStrict"
+        goal = {"Target": {"lhsName": "Script", "idx": 0, "subIdx": 1}}
+        data = {"target": goal, "isStatic": True, "methodName": s.SCRIPT, "withParams": [], "retTy": "a Boolean"}
+        head = {"SyntaxDirectedOperationHead": data}
+        found = {}
+        strict_tree.collect(found, name, head, {})
+        with self.assertRaises(ValueError):
+            strict_tree.collect(found, name, head, {})
+        for wrong in (dict(data, retTy="a Number"), dict(data, isStatic=False), dict(data, withParams=["n"]),
+                      dict(data, target={"Target": dict(goal["Target"], subIdx=0)}),
+                      dict(data, target={"Target": dict(goal["Target"], subIdx="1")})):
+            with self.assertRaises(ValueError):
+                strict_tree.collect({}, name, {"SyntaxDirectedOperationHead": wrong}, {})
+
+        def script(node="ScriptBody", op="And", assumed="True", negation=False):
+            subject = {"NonterminalLiteral": {"name": node, "ordinal": None, "flags": [], "hasArticle": False}}
+            present = {"PredicateCondition": {"expr": subject, "op": {"Present": {}}, "negation": negation}}
+            test = {"ExpressionCondition": {"expr": {assumed + "Literal": {}}}}
+            cond = {"CompoundCondition": {"left": present, "op": {op: {}}, "right": test}}
+            yes = {"ReturnStep": {"expr": {"TrueLiteral": {}}}}
+            guard = {"IfStep": {"cond": cond, "thenStep": yes, "elseStep": None}}
+            return [guard, {"ReturnStep": {"expr": {"FalseLiteral": {}}}}]
+
+        self.assertIn("Strict::assumed(Some(body))", strict_tree.script(name, script()))
+        self.assertIn("Strict::assumed(None)", strict_tree.script("Script[0,0].ScriptIsStrict", script()))
+        for steps in (script(node="Script"), script(op="Or"), script(assumed="False"), script(negation=True)):
+            with self.assertRaises(ValueError):
+                strict_tree.script(name, steps)
+        text = strict_tree.TEST
+        yet = {"YetStep": {"expr": {"YetExpression": {"str": text, "block": None}}}}
+        opaque = [yet, script()[-1]]
+        self.assertIn("esmeta_directive_prose", strict_tree.function_body(opaque, [text]))
+        with self.assertRaises(ValueError):
+            strict_tree.function_body(opaque, [])
+
+    def test_strictness_targets_link_the_prose_and_both_script_shapes(self):
+        s = strict_schema
+        rules = [r for r in self.rules if r.clause in s.METHOD]
+        self.assertEqual((len(rules), len(s.TARGETS)), (6, 7))
+        for subset in (rules[1:], rules + rules[:1]):
+            with self.assertRaises(ValueError):
+                strict_model.dispatch(subset)
+        data = self.index["strictness"]
+        self.assertEqual(data["origins"], json.loads(self.declarations)["strictness"])
+        rows = data["rows"]
+        self.assertEqual(len(rows), 10)
+        self.assertEqual({r["target"] for r in rows if "rule" in r}, s.TARGETS)
+        self.assertEqual({r["node"] for r in rows if "delegate" in r},
+                         {"GeneratorBody", "AsyncGeneratorBody", "AsyncFunctionBody"})
+        show = lambda name: explain(name, self.rules, CORRECTIONS, self.generated)
+        self.assertEqual(show("Script[0,0].ScriptIsStrict"), show("Script[0,1].ScriptIsStrict"))
+        self.assertEqual(show(s.ARROW).count("directive_rules.hthr:"), 2)
+        page = catalogue.render(self.index)
+        lines = SNAPSHOT.splitlines()
+        for r in rows:
+            self.assertIn(r["target"], page)
+            self.assertIn(r["node"], lines[data["local"][r["node"]][0] - 1])
+            if "delegate" in r:
+                self.assertIn("Implicit delegation to |FunctionBody|", show(r["target"]))
+                self.assertIn(r["target"], source_map.uses(self.index, s.BODY))
+        for section in ("directive-prologue", "use-strict-directive", "strict-mode"):
+            first, last = data["origins"][section]
+            self.assertIn(f"/spec.html#L{first}-L{last}", page)
+        self.assertIn("directives.hthr#L", page)
+        self.assertEqual((data["predicates"]["double"], data["predicates"]["single"]),
+                         ('"use strict"', "'use strict'"))
+
+    def test_strictness_prose_and_grammar_are_inputs_to_the_translation(self):
+        s = strict_schema
+        _, locations, info = s.source(SNAPSHOT)
+        idx = {"strictness": dict(self.index["strictness"], origins=locations), "rules": []}
+        rows = [dict(r, upstream=r["line"]) for r in idx["strictness"]["rows"]]
+        idx["strictness"]["rows"] = rows
+        source_map.verify_upstream(idx, SNAPSHOT)
+        rows[0]["upstream"] += 1
+        with self.assertRaisesRegex(ValueError, "wrong upstream strictness target"):
+            source_map.verify_upstream(idx, SNAPSHOT)
+        for old, new in (
+            ("the longest sequence of |ExpressionStatement|s", "a sequence of |ExpressionStatement|s"),
+            ("or |LineContinuation|.", "or a blank."),
+            ("a direct eval that is contained", "an eval that is contained"),
+            ("Module code is always strict", "Module code is sometimes strict"),
+            (s.PARENT + '"', 'different-clause"'),
+            ("[lookahead != `{`] ExpressionBody", "ExpressionBody"),
+            ("AsyncGeneratorBody :\n", "AsyncGeneratorBody[Await] :\n"),
+            ("ScriptBody?\n", "ScriptBody\n"),
+        ):
+            with self.subTest(old=old):
+                self.assertIn(old, SNAPSHOT)
+                with self.assertRaises(ValueError):
+                    s.source(SNAPSHOT.replace(old, new))
+        for old, new, field in (("or if the call to `eval`", "and if the call to `eval`", "eval_join"),
+                                ("or if the code that produces", "and if the code that produces", "function_join")):
+            _, _, different = s.source(SNAPSHOT.replace(old, new))
+            self.assertEqual(different, replace(info, **{field: "&&"}))
+            self.assertNotEqual(strict_model.mode(info), strict_model.mode(different))
+
+    def test_is_strict_flows_to_all_six_public_references(self):
+        calls = [(r["name"], c) for r in self.index["rules"] for step in r["steps"]
+                 for c in step["calls"] if c["name"] == "IsStrict"]
+        self.assertEqual(len(calls), 6)
+        self.assertEqual(self.generated[PROPERTY_ACCESS].count("let strict := Strict::is_strict(code);"), 4)
+        self.assertEqual(self.generated[SUPER_ACCESS].count("let strict := Strict::is_strict(code);"), 2)
+        self.assertEqual(self.interfaces["IsStrict"].clause, strict_schema.IS_STRICT)
+        for name, call in calls:
+            self.assertEqual(call["marker"], "")
+            self.assertIn("code: Strict::Code", emit(self.named[name])[0])
+        selected = {a.name for a in self.rules if strict_model.selected(a)}
+        sites = [c["name"] for r in self.index["rules"] if r["name"] in selected
+                 for step in r["steps"] for c in step["calls"]]
+        self.assertEqual(sites, [strict_schema.BODY, strict_schema.BODY])
 
     def test_parameter_grammar_covers_explicit_and_implicit_targets(self):
         g = parameter_grammar
@@ -3607,7 +3730,7 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 346, "steps": 2026, "tests": 699, "assertions": 98, "calls": 774,
+            "rules": 353, "steps": 2036, "tests": 702, "assertions": 98, "calls": 776,
             "propagate": 416, "normal": 43, "refinements": 121, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
@@ -7804,6 +7927,42 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_directive_proofs_detect_prose_and_step_mutations(self):
+        self.reject_mutation(strict_model.MODE, "direct && caller", "direct || caller", "directive_scope.hthr")
+        self.reject_mutation(strict_model.MODE, "OtherStatement, .._] => false",
+                             "OtherStatement, .._] => true", "directive_prefix.hthr")
+        self.reject_mutation(strict_model.RULES, "if Strict::mode(node) { true }",
+                             "if Strict::mode(node) { false }", "directive_scope.hthr")
+        member = PROPERTY_ACCESS.read_text().split("// CallExpression :", 1)[0]
+        self.assertIn("RefRecord::named(value, name, strict)", member)
+        path = self.directory / PROPERTY_ACCESS.name
+        path.write_text(PROPERTY_ACCESS.read_text().replace("RefRecord::named(value, name, strict)",
+                                                           "RefRecord::named(value, name, false)", 1))
+        self.assertEqual(self.check(path.name).returncode, 0)
+        run = self.check("directive_write.hthr")
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("directive_write.hthr:", run.stdout)
+
+    def test_edition_replay_needs_the_new_predicates_even_if_operation_steps_agree(self):
+        rule, = (r for r in read_algorithms(SNAPSHOT) if r.clause == strict_schema.IS_STRICT)
+        path = self.directory / "mode.hthr"
+
+        def compare(candidate):
+            proof = strict_model.comparison(candidate)
+            path.write_text("import self::strict_code;\n\n" + proof + "\n")
+            return self.check(path.name)
+
+        run = compare(rule)
+        self.assertEqual(run.returncode, 0, run.stdout)
+        for change, name in (({"double": '"use sloppy"'}, "directive"),
+                             ({"function_join": "&&"}, "mode")):
+            other = replace(rule, strictness=replace(rule.strictness, **change))
+            self.assertEqual(emit(rule), emit(other))
+            run = compare(other)
+            self.assertNotEqual(run.returncode, 0, run.stdout)
+            self.assertIn("Strict::" + name, run.stdout)
+            self.assertIn("`Refl()` proves an equality only", run.stdout)
 
     def test_parameter_note_detects_a_typed_change_and_accepts_a_local_repair(self):
         name = "FormalParameterList[1,0].ExpectedArgumentCount"

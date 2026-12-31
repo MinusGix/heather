@@ -43,6 +43,8 @@ import function_emit
 import function_model
 import parameter_grammar
 import parameter_model
+import strict_model
+import strict_schema
 import enumeration_emit
 import enumeration_model
 import entries_emit
@@ -296,6 +298,7 @@ import key_arrays;
 import enumeration;
 import function_initial;
 import parameter_lists;
+import directives;
 import array_like;
 import proxy_keys;
 import reflect;
@@ -409,6 +412,10 @@ import references;"""]
         parts.append("import draft_radix_laws;")
         rules.extend(read_algorithms(text, headers=radix_draft.HELPER, productions={}))
     rules = correct(rules, corrections)
+    strict, = (r for r in rules if r.clause == strict_schema.IS_STRICT)
+    parts.append(strict_model.comparison(strict))
+    if not strict_model.OUTPUT.read_text(encoding="utf-8").endswith("\n" + strict_model.dispatch(rules) + "\n"):
+        raise ValueError("changed strictness body dispatch")
     # The lemmas compare branches on arbitrary child results. They
     # compose only if both folds pass the same results in the same order.
     wiring = parameter_model.dispatch([r for r in rules if r.clause in parameter_grammar.METHOD])

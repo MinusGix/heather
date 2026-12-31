@@ -53,26 +53,26 @@ def super_witness(algorithm, parsed, grammar):
             "unexpected super reference construction")
     if not computed:
         return f"""// {production}
-theorem super_named_json<S>(ctx: SuperContext<S>, ops: PropertyOps<S>, name: JSString, strict: Bool):
-    ctx.named(ops, name, strict) = ctx.this_value(ops).bind(
-        λ receiver => Eval::mk(λ s => (Ok(ctx.make(receiver, Key(StringKey(name)), strict, s)), s))
+theorem super_named_json<S>(ctx: SuperContext<S>, ops: PropertyOps<S>, name: JSString, code: Strict::Code):
+    ctx.named(ops, name, code) = ctx.this_value(ops).bind(
+        λ receiver => Eval::mk(λ s => (Ok(ctx.make(receiver, Key(StringKey(name)), Strict::is_strict(code), s)), s))
     )
 {{
     Refl()
 }}"""
     return f"""// {production}
 theorem super_computed_json<S>(
-    ctx: SuperContext<S>, ops: PropertyOps<S>, index: Operand<S>, strict: Bool,
+    ctx: SuperContext<S>, ops: PropertyOps<S>, index: Operand<S>, code: Strict::Code,
     convert: Value → Eval<S, PropertyKey>, s: S,
 ):
-    ctx.computed(ops, index, strict, convert).run(s) = {{
+    ctx.computed(ops, index, code, convert).run(s) = {{
         let receiver <- ctx.this_value(ops);
         let value <- index.read();
-        Eval::mk(λ t => (Ok(ctx.make(receiver, PropertyName::of_value(value, convert), strict, t)), t))
+        Eval::mk(λ t => (Ok(ctx.make(receiver, PropertyName::of_value(value, convert), Strict::is_strict(code), t)), t))
     }}.run(s)
 {{
     let make := λ (receiver, value: Value) => Eval::mk<S, Property<PropertyName<S>>>(
-        λ t => (Ok(ctx.make(receiver, PropertyName::of_value(value, convert), strict, t)), t)
+        λ t => (Ok(ctx.make(receiver, PropertyName::of_value(value, convert), Strict::is_strict(code), t)), t)
     );
     apply Eval::then_eq(
         ctx.this_value(ops),

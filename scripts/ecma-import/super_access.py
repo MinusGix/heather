@@ -124,13 +124,13 @@ def property_access(r, computed):
         ref = r.bind("? Evaluation of |Expression|")
         name = r.bind(f"? GetValue({ref})")
         method = "computed"
-        extra = "index: Operand<S>,\n    strict: Bool,\n    convert: Value → Eval<S, PropertyKey>,"
+        extra = "index: Operand<S>,\n    code: Strict::Code,\n    convert: Value → Eval<S, PropertyKey>,"
         steps = "    let ref <- index;\n    let v <- ref.get_value();\n"
         key = "PropertyName::of_value(v, convert)"
     else:
         name = r.bind("the StringValue of |IdentifierName|")
         method = "named"
-        extra = "name: JSString,\n    strict: Bool,"
+        extra = "name: JSString,\n    code: Strict::Code,"
         steps = ""
         key = "Key(StringKey(name))"
     strict = r.bind("IsStrict(this |SuperProperty|)")
@@ -143,7 +143,8 @@ def property_access(r, computed):
     {extra}
 ) → Eval<S, Property<PropertyName<S>>> {{
     let receiver <- ctx.this_value(ops);
-{steps}    Eval::mk(λ s => (Ok(ctx.make(receiver, {key}, strict, s)), s))
+{steps}    let strict := Strict::is_strict(code);
+    Eval::mk(λ s => (Ok(ctx.make(receiver, {key}, strict, s)), s))
 }}"""
 
 

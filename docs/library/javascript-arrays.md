@@ -1003,6 +1003,80 @@ changes `or` to `and` in the recursive count step. The regenerated
 code type-checks but the prefix proof fails. A correction scoped to
 the production and step restores the proof without editing generated code.
 
+## When does reprinting a string change an assignment?
+
+Try each of these as the first statement of a separate script.
+
+```js
+"\x75se strict";
+Object.freeze({}).x = 7;
+```
+
+```js
+"use strict";
+Object.freeze({}).x = 7;
+```
+
+The two literals have the same String value. In the first script the
+write is refused and the expression evaluates to `7`. The second script
+throws a `TypeError`. A printer that decodes escapes before choosing a
+spelling can introduce a directive.
+
+The [input](../../examples/javascript/directive_inputs.hthr) is a
+projection of parsed statements after automatic semicolon insertion.
+A bare StringLiteral statement retains both quotes and every code point.
+A parenthesized expression, a template literal or a string participating
+in a larger expression ends the prologue. Comments and whitespace
+between statements contribute no items. The input assumes a correct
+parse and the placement of semicolons. It does not evaluate expressions.
+
+The [generated test](../../examples/javascript/strict_code.hthr) reads
+the longest initial run of these literal statements.
+[`Strict::spelling`](../../examples/javascript/directive_exact.hthr)
+identifies both accepted code point sequences.
+[`split` and `longest`](../../examples/javascript/directive_prefix.hthr)
+characterize the factorization into prologue and remainder. `contains_iff`
+proves that at least one of the raw tokens in this prefix must match.
+
+[`reaches`](../../examples/javascript/directive_scope.hthr) follows
+strictness through any finite nesting of functions, eval calls, classes
+and dynamically constructed code. An enclosing change reaches a site
+exactly when the two outer modes differ and each intervening layer is
+a function or direct eval without a directive of its own. An indirect
+eval starts afresh. A class is always strict.
+
+[`unescape`](../../examples/javascript/directive_write.hthr) gives the
+precise condition for a difference in the result or final state of the
+named write `obj.key = rhs`. Keep the object, initial state, right operand
+action and property operations fixed. All three conditions must hold.
+
+1. The rest of the prologue contains no use strict directive.
+2. Every intervening layer passes along the change in strictness.
+3. The right operand returns normally and the write returns `false`.
+
+The proof uses the generated member, assignment and `PutValue` rules.
+Effects before the refusal survive both outcomes. If the right operand
+or the write itself throws, its exception wins in both runs. These
+claims concern that write, with the same behavior for the supplied
+actions. They do not justify changing the rest of the program.
+
+```sh
+scripts/ecma-import/translate.py --show IsStrict
+scripts/ecma-import/translate.py --show 'AsyncFunctionBody[0,0].FunctionBodyContainsUseStrict'
+scripts/ecma-import/translate.py --uses FunctionBodyContainsUseStrict
+target/release/heather check examples/javascript/directive_write.hthr
+```
+
+The [index](../../examples/javascript/README.md#directives-and-strict-mode)
+links the prose and the seven explicit directive targets. The same three
+chain productions that carry ordinary function bodies through generator,
+async and async generator syntax delegate their query to `FunctionBody`.
+The [ESMeta comparison](../../examples/javascript/strict_assumption.hthr)
+records a separate issue. In [ESMeta 0.7.3](https://github.com/es-meta/esmeta/blob/9066adf1edefd5d7e8dbc6eaa878242bb591cc2b/src/main/scala/esmeta/lang/util/Parser.scala#L1113)
+the script predicate assumes a directive whenever a ScriptBody is
+present. `disagrees` proves that the two tests differ exactly on present
+bodies without a directive. An empty script is represented by absence.
+
 ## Repeat the translation and comparison
 
 ```sh

@@ -70,19 +70,19 @@ def member(reader, lhs, suffix):
     if computed:
         require(op == "EvaluatePropertyAccessWithExpressionKey", "expected computed access")
         return f"""theorem {name}_computed_json<S>(
-    base, index: Operand<S>, strict: Bool, convert: Value → Eval<S, PropertyKey>, s: S,
+    base, index: Operand<S>, code: Strict::Code, convert: Value → Eval<S, PropertyKey>, s: S,
 ):
-    RefRecord::{name}_computed(base, index, strict, convert).run(s) =
-    base.read().bind(λ v => RefRecord::computed(v, index, strict, convert)).run(s)
+    RefRecord::{name}_computed(base, index, code, convert).run(s) =
+    base.read().bind(λ v => RefRecord::computed(v, index, Strict::is_strict(code), convert)).run(s)
 {{
-    base.bind_read(λ v => RefRecord::computed(v, index, strict, convert), s)
+    base.bind_read(λ v => RefRecord::computed(v, index, Strict::is_strict(code), convert), s)
 }}"""
     require(op == "EvaluatePropertyAccessWithIdentifierKey", "expected named access")
-    return f"""theorem {name}_named_json<S>(base: Operand<S>, key: JSString, strict: Bool, s: S):
-    RefRecord::{name}_named(base, key, strict).run(s) =
-    base.read().map(λ v => RefRecord::named(v, key, strict)).run(s)
+    return f"""theorem {name}_named_json<S>(base: Operand<S>, key: JSString, code: Strict::Code, s: S):
+    RefRecord::{name}_named(base, key, code).run(s) =
+    base.read().map(λ v => RefRecord::named(v, key, Strict::is_strict(code))).run(s)
 {{
-    base.bind_read(λ v => Eval::pure(RefRecord::named<S>(v, key, strict)), s)
+    base.bind_read(λ v => Eval::pure(RefRecord::named<S>(v, key, Strict::is_strict(code))), s)
 }}"""
 
 

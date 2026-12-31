@@ -1,0 +1,19 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::directive_rules;
+
+namespace Strict {
+    fn arrow(body: Concise) → Bool {
+        match body {
+            ExpressionBody => arrow_expression,
+            BlockBody(items) => arrow_block(items),
+        }
+    }
+
+    fn async_arrow(body: Concise) → Bool {
+        match body {
+            ExpressionBody => async_arrow_expression,
+            BlockBody(items) => async_arrow_block(items),
+        }
+    }
+}

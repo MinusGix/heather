@@ -61,6 +61,34 @@ def row(index, rule):
     return f"| {source} | {code} | {len(steps)} | {len(calls)} | {checks} |"
 
 
+def strictness_rows(index):
+    data = index["strictness"]
+    origins = data["origins"]
+    yield "## Directives and strict mode"
+    yield ""
+    links = [f"[{label}]({source_link(index, *origins[section])})" for label, section in (
+        ("directive prologue", "directive-prologue"), ("token spellings", "use-strict-directive"),
+        ("strict mode code", "strict-mode"),
+    )]
+    rules = {rule["name"]: rule for rule in index["rules"]}
+    mode, _ = definitions(rules["IsStrict"])
+    yield f"The {mode} predicates come from the {links[0]}, {links[1]} and {links[2]} definitions."
+    yield f"Both arrow forms use the generated dispatch in {next(definitions(data))}."
+    yield "An arrow in the last column marks delegation to the sole child."
+    yield ""
+    yield "| Grammar target | Definition |"
+    yield "|---|---|"
+    for row in data["rows"]:
+        location = source_link(index, origins[row["node"]][0], row["upstream"])
+        if "delegate" in row:
+            result = "→ " + literal(row["delegate"])
+        else:
+            rule = rules[row["rule"]]
+            first, last = rule["steps"][0]["upstream"], rule["steps"][-1]["upstream"]
+            result = f"[L{first}]({source_link(index, first, last)}) · " + next(definitions(rule))
+        yield f"| [{literal(row['target'])}]({location}) | {result} |"
+
+
 def parameter_rows(index):
     from parameter_grammar import OPS
 
@@ -164,6 +192,8 @@ def render(index):
         *element_rows(index),
         "",
         *parameter_rows(index),
+        "",
+        *strictness_rows(index),
         "",
         "## Finding a rule",
         "",

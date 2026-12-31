@@ -1,0 +1,37 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::directive_inputs;
+
+namespace Strict {
+    fn directive(token: List<JSCodePoint>) → Bool {
+        let value := codes(token);
+        value == [34, 117, 115, 101, 32, 115, 116, 114, 105, 99, 116, 34]
+            || value == [39, 117, 115, 101, 32, 115, 116, 114, 105, 99, 116, 39]
+    }
+
+    fn contains(body: List<Item>) → Bool {
+        match body {
+            [] => false,
+            [OtherStatement, .._] => false,
+            [LiteralStatement(raw), .._] with (rest) => directive(raw) || rest,
+        }
+    }
+
+    fn specified(body: Option<List<Item>>) → Bool {
+        match body {
+            None => false,
+            Some(items) => contains(items),
+        }
+    }
+
+    fn mode(code: Code) → Bool {
+        match code {
+            GlobalCode(body) => contains(body),
+            ModuleCode => true,
+            ClassCode => true,
+            EvalCode(body, direct, _) with (caller) => contains(body) || (direct && caller),
+            FunctionCode(body, _) with (outer) => outer || contains(body),
+            DynamicCode(body) => specified(body),
+        }
+    }
+}

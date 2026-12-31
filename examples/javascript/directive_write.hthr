@@ -1,0 +1,100 @@
+// obj.key = rhs on an existing object. Separate the common effectful
+// prefix (including the write) from the treatment of a refused write.
+import self::directive_scope;
+import self::property_laws;
+import self::simple_laws;
+
+namespace Strict {
+    fn assign<S>(ops: PropertyOps<S>, obj: ℕ, key: JSString, right: RightHand<S>, code: Code) → Eval<S, Value> {
+        let ref := RefRecord::member_named(Operand::literal(Object(obj)), key, code);
+        ops.simple_assign(Single(Target::left(ref), false), right)
+    }
+
+    fn attempt<S>(ops: PropertyOps<S>, obj: ℕ, key: JSString, right: RightHand<S>) → Eval<S, Value × Bool> {
+        let v <- right.for_target(None);
+        let ok <- ops.set(obj, StringKey(key), v, Object(obj));
+        Eval::pure((v, ok))
+    }
+
+    fn finish<S>(
+        ops: PropertyOps<S>,
+        strict: Bool,
+        answer: Result<Value × Bool, Value>,
+        after: S,
+    ) → Result<Value, Value> × S {
+        match answer {
+            Err(e) => (Err(e), after),
+            Ok(p) => if p.snd || ! strict { (Ok(p.fst), after) } else { ops.error(TypeError).run(after) },
+        }
+    }
+
+    priv theorem timing<S>(ops: PropertyOps<S>, strict: Bool, rhs: Eval<S, Value>, set: Value → Eval<S, Bool>, s: S):
+        rhs.bind(λ v => set(v).bind(λ ok =>
+            if ok || ! strict { Eval::pure(v) } else { ops.error(TypeError) })).run(s) =
+        finish(ops, strict, rhs.bind(λ v => set(v).map(λ ok => (v, ok))).run(s).fst,
+            rhs.bind(λ v => set(v).map(λ ok => (v, ok))).run(s).snd)
+    {
+        by ground(finish, Eval::bind, Eval::map, Eval::pure)
+    }
+
+    theorem execution<S>(ops: PropertyOps<S>, obj: ℕ, key: JSString, right: RightHand<S>, code: Code, s: S):
+        assign(ops, obj, key, right, code).run(s) =
+        finish(ops, is_strict(code), attempt(ops, obj, key, right).run(s).fst, attempt(ops, obj, key, right).run(s).snd)
+    {
+        have step: assign(ops, obj, key, right, code).run(s) =
+            right.for_target(None).bind(λ v => ops.save(obj, StringKey(key), Object(obj), is_strict(code), v)).run(s)
+            := ops.simple_key(obj, Key(StringKey(key)), is_strict(code), None, right, s);
+        step.trans(timing(ops, is_strict(code), right.for_target(None), λ v => ops.set(obj, StringKey(key), v, Object(obj)), s))
+    }
+
+    fn refused(answer: Result<Value × Bool, Value>) → Bool {
+        match answer {
+            Err(_) => false,
+            Ok(p) => ! p.snd,
+        }
+    }
+
+    theorem distinguishes<S>(ops: PropertyOps<S>, answer: Result<Value × Bool, Value>, t: S, a, b: Bool):
+        finish(ops, a, answer, t) ≠ finish(ops, b, answer, t) ↔ refused(answer) ∧ a ≠ b
+    {
+        match answer {
+            Err(_) => by ground(finish, refused),
+            Ok(_) => by ground(finish, refused, PropertyOps::error),
+        }
+    }
+
+    theorem observable<S>(
+        ops: PropertyOps<S>, obj: ℕ, key: JSString, right: RightHand<S>, path: List<Layer>, a, b: Code, s: S,
+    ):
+        assign(ops, obj, key, right, nest(path, a)).run(s) ≠ assign(ops, obj, key, right, nest(path, b)).run(s)
+            ↔ refused(attempt(ops, obj, key, right).run(s).fst) ∧ path.all(inherits) ∧ is_strict(a) ≠ is_strict(b)
+    {
+        let result := attempt(ops, obj, key, right).run(s);
+        rw(execution(ops, obj, key, right, nest(path, a), s), execution(ops, obj, key, right, nest(path, b), s),
+            distinguishes(ops, result.fst, result.snd, is_strict(nest(path, a)), is_strict(nest(path, b))), reaches);
+        ⟨λ h => h, λ h => h⟩
+    }
+
+    // Reprinting "\x75se strict" as "use strict" preserves the String
+    // value but can turn a silent failure into a TypeError. A later
+    // directive in the same prologue can mask even this difference.
+    fn escaped → Item { literal("\"\\x75se strict\"") }
+
+    theorem escaped_head(xs: List<Item>): is_strict(GlobalCode([escaped, ..xs])) = contains(xs) { rw(decision); Refl() }
+
+    theorem exact_head(xs: List<Item>): is_strict(GlobalCode([LiteralStatement(double), ..xs])) = true {
+        Refl()
+    }
+
+    theorem unescape<S>(
+        ops: PropertyOps<S>, obj: ℕ, key: JSString, right: RightHand<S>, path: List<Layer>, xs: List<Item>, s: S,
+    ):
+        assign(ops, obj, key, right, nest(path, GlobalCode([escaped, ..xs]))).run(s) ≠
+        assign(ops, obj, key, right, nest(path, GlobalCode([LiteralStatement(double), ..xs]))).run(s)
+            ↔ refused(attempt(ops, obj, key, right).run(s).fst) ∧ path.all(inherits) ∧ contains(xs) = false
+    {
+        rw(observable(ops, obj, key, right, path, GlobalCode([escaped, ..xs]),
+            GlobalCode([LiteralStatement(double), ..xs]), s), escaped_head, exact_head);
+        by ground
+    }
+}

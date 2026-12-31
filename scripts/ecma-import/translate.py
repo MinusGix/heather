@@ -43,6 +43,8 @@ import function_emit
 import function_model
 import parameter_grammar
 import parameter_model
+import strict_schema
+import strict_model
 import enumeration_emit
 import enumeration_model
 import entries_emit
@@ -445,6 +447,8 @@ def translate(snapshot, corrections=CORRECTIONS):
 
 def emit(algorithm):
     try:
+        if strict_model.selected(algorithm):
+            return strict_model.definition(algorithm), None
         if algorithm.clause in REALM_HEADERS:
             return realm_model.operation(algorithm), None
         if algorithm.clause in CREATION_HEADERS:
@@ -570,6 +574,8 @@ def emit(algorithm):
 
 
 def destination(algorithm):
+    if strict_model.selected(algorithm):
+        return strict_model.RULES
     if algorithm.clause in BITWISE_HEADERS:
         return BIGINT_BITWISE
     if algorithm.clause in SHIFT_HEADERS:
@@ -714,6 +720,7 @@ def generate(algorithms, corrections=CORRECTIONS):
               (PUBLIC_LOOKUP, "display_inputs"), (BATCH, "batch_inputs"), (ALL_DESCRIPTORS, "batch_inputs"),
               (KEY_ORDER, "key_order_inputs"), (ARRAY_OPERATIONS, "array_inputs"),
               (FUNCTION_PROPERTIES, "function_inputs"), (parameter_model.RULES, "parameter_inputs"),
+              (strict_model.RULES, "strict_code"),
               (KEY_ARRAYS, "array_factory"), (ENUMERATION, "enum_inputs"),
               (ARRAY_LIKE, "list_inputs"), (PROXY_OWN, "proxy_inputs"),
               (REFLECT, "conversions"), (OWN_LOOKUP, "ordinary_slots"), (TYPED_OWN, "typed_slots"),
@@ -726,6 +733,8 @@ def generate(algorithms, corrections=CORRECTIONS):
               (ORDER, "numbers"), (COLLECTIONS, "collection_data"), (VISITS, "traversal_data"),
               (PRIVATE_ELEMENTS, "private_data"), (PRIVATE_LOOKUP, "private_data"),
               (PROPERTY_ACCESS, "private_scope"), (INSTANCES, "class_data"), (EXTENSIBILITY, "proxy_data"))}
+    for path in (PROPERTY_ACCESS, SUPER_ACCESS):
+        files[path][0] += "\nimport self::directive_rules;"
     files[TYPED_OWN][0] += "\nimport self::property_store;"
     files[BIGINT_PARTIAL][0] += "\nimport self::truncation;"
     files[BIGINT_CONVERSIONS][0] += "\nimport self::integral_number;"
@@ -769,6 +778,13 @@ def generate(algorithms, corrections=CORRECTIONS):
     if parameters:
         generated[parameter_model.OUTPUT] = (notice + "import self::parameter_rules;\n\n"
                                              + parameter_model.dispatch(parameters) + "\n")
+    modes = [a for a in updated if a.clause == strict_schema.IS_STRICT]
+    if modes:
+        mode, = modes
+        generated[strict_model.MODE] = (notice + "import self::directive_inputs;\n\n"
+                                        + strict_model.mode(mode.strictness) + "\n")
+        generated[strict_model.OUTPUT] = (notice + "import self::directive_rules;\n\n"
+                                          + strict_model.dispatch(updated) + "\n")
     generated[TRAVERSAL] = traversal(forms)
     return generated
 
@@ -785,6 +801,8 @@ def snippets(algorithm, original):
         yield OUTPUT, DISPATCH
     if algorithm.clause == ASSIGNMENT:
         yield OUTPUT, RIGHT
+    if algorithm.clause == strict_schema.IS_STRICT:
+        yield strict_model.MODE, strict_model.mode(algorithm.strictness)
     yield destination(algorithm), body
     if algorithm.name == unicode_model.REPAIR:
         yield WELL_FORMED, unicode_model.clean()
@@ -795,6 +813,19 @@ def snippets(algorithm, original):
 
 
 def explain(name, algorithms, corrections, generated):
+    if name in strict_schema.ALTERNATIVES:
+        return "\n\n".join(explain(a.name, algorithms, corrections, generated) for a in algorithms
+                           if strict_schema.METHOD.get(a.clause) == name)
+    for node, i, site in strict_schema.routes():
+        if site["target"] != name:
+            continue
+        if "delegate" in site:
+            body = strict_schema.SHAPES[node][i]
+            target = site["delegate"] + "[0,0]." + site["method"]
+            return (f"{name}\n{node} : {body}\nImplicit delegation to |{site['delegate']}|\n\n"
+                    + explain(target, algorithms, corrections, generated))
+        name = site["rule"]
+        break
     if name in parameter_grammar.OPS:
         return "\n\n".join(explain(a.name, algorithms, corrections, generated) for a in algorithms
                            if parameter_grammar.METHOD.get(a.clause) == name)

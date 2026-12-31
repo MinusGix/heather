@@ -6,8 +6,9 @@ Indices in ESMeta refer to the *defining* grammar, not the order of cases in
 a semantics clause. Keep every implicit edge, even through parentheses.
 """
 from dataclasses import dataclass
-from html import unescape
 import re
+
+import syntax_grammar
 
 
 SIMPLE = "IsSimpleParameterList"
@@ -131,45 +132,12 @@ def definition(node):
 
 def validate(grammar):
     """Require the same alternatives, order, flags and optionality in either grammar."""
-    definitions(enumerate(grammar.splitlines(), 1))
-
-
-def definitions(lines):
-    found = {}
-    origins = {}
-    current = None
-    for number, raw in lines:
-        line = " ".join(raw.split())
-        if not line or line.startswith("//"):
-            continue
-        if m := re.match(r"([A-Za-z]+)(?:\[.*?\])? :+", line):
-            current = None
-            if (node := m[1]) in SHAPES:
-                if line != definition(node) or node in found:
-                    raise ValueError(f"duplicate or changed definition of {node}")
-                current = node
-                found[node] = []
-                origins[node] = [number]
-        elif current:
-            found[current].append(line)
-            origins[current].append(number)
-    for node, expected in SHAPES.items():
-        if tuple(found.get(node, ())) != expected:
-            raise ValueError(f"{node}: missing or changed grammar alternatives")
-    return origins
+    syntax_grammar.definitions(enumerate(grammar.splitlines(), 1), SHAPES, definition)
 
 
 def source(text):
     """Select complete grammar blocks so an omitted alternative cannot become a default."""
-    blocks = []
-    lines = []
-    wanted = re.compile(r"^ *(?:" + "|".join(SHAPES) + r")(?:\[.*?\])? :", re.M)
-    for match in re.finditer(r'<emu-grammar type="definition">(.+?)</emu-grammar>', text, re.S):
-        if wanted.search(match[1]):
-            blocks.append(match[0])
-            start = 1 + text.count("\n", 0, match.start(1))
-            lines.extend(enumerate(unescape(match[1]).splitlines(), start))
-    origins = definitions(lines)
+    blocks, origins = syntax_grammar.source(text, SHAPES, definition)
     for name, rule in (("chain", CHAIN), ("delegation", DELEGATION)):
         paras = list(re.finditer(r"<p>" + re.escape(rule) + r".*?</p>", text))
         if len(paras) != 1:

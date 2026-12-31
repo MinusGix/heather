@@ -1,0 +1,32 @@
+// A projection of parsed source after automatic semicolon insertion.
+// Only a stand-alone StringLiteral with its terminator qualifies.
+// Retain both quotes, all escapes and all line continuations.
+import self::scalars;
+
+namespace Strict {
+    inductive Item {
+        LiteralStatement(token: List<JSCodePoint>),
+        OtherStatement,
+    }
+
+    fn literal(text: String) → Item { LiteralStatement(text.chars.map(UTF16::character)) }
+
+    fn codes(token: List<JSCodePoint>) → List<ℕ> { token.map(λ c => c.value) }
+
+    inductive Concise {
+        ExpressionBody,
+        BlockBody(body: List<Item>),
+    }
+
+    // Record the containing code only where strictness can depend on
+    // it. The dynamic case supplies the processed last String argument,
+    // if present. The code of a class is strict throughout.
+    inductive Code {
+        GlobalCode(body: List<Item>),
+        ModuleCode,
+        ClassCode,
+        EvalCode(body: List<Item>, direct: Bool, caller: Code),
+        FunctionCode(body: List<Item>, outer: Code),
+        DynamicCode(body: Option<List<Item>>),
+    }
+}

@@ -1,0 +1,96 @@
+// All layers from a nested site out to a hole in the surrounding
+// program. Direct eval may import its caller's strictness. Neither an
+// indirect eval nor a dynamically constructed function does so.
+import self::directive_prefix;
+
+namespace Strict {
+    inductive Layer {
+        Closure(body: List<Item>),
+        Evaluate(body: List<Item>, direct: Bool),
+        Construct(body: Option<List<Item>>),
+        InClass,
+    }
+
+    fn wrap(layer: Layer, outer: Code) → Code {
+        match layer {
+            Closure(body) => FunctionCode(body, outer),
+            Evaluate(body, direct) => EvalCode(body, direct, outer),
+            Construct(body) => DynamicCode(body),
+            InClass => ClassCode,
+        }
+    }
+
+    fn nest(path: List<Layer>, outer: Code) → Code {
+        match path {
+            [] => outer,
+            [layer, .._] with (rest) => wrap(layer, rest),
+        }
+    }
+
+    fn inherits(layer: Layer) → Bool {
+        match layer {
+            Closure(body) => ! contains(body),
+            Evaluate(body, direct) => direct && ! contains(body),
+            _ => false,
+        }
+    }
+
+    theorem decision(c: Code): is_strict(c) = mode(c) { rw(is_strict); by ground }
+
+    theorem closure(body: List<Item>, outer: Code):
+        is_strict(FunctionCode(body, outer)) = (is_strict(outer) || contains(body))
+    {
+        rw(decision, decision);
+        Refl()
+    }
+
+    theorem evaluate(body: List<Item>, direct: Bool, caller: Code):
+        is_strict(EvalCode(body, direct, caller)) = (contains(body) || (direct && is_strict(caller)))
+    {
+        rw(decision, decision);
+        Refl()
+    }
+
+    theorem constructed(body: Option<List<Item>>): is_strict(DynamicCode(body)) = specified(body) {
+        rw(decision);
+        Refl()
+    }
+
+    theorem change(layer: Layer, a, b: Code):
+        is_strict(wrap(layer, a)) ≠ is_strict(wrap(layer, b)) ↔ inherits(layer) ∧ is_strict(a) ≠ is_strict(b)
+    {
+        match layer {
+            Closure(_) => by ground(wrap, closure, inherits),
+            Evaluate(_, _) => by ground(wrap, evaluate, inherits),
+            _ => by ground(wrap, inherits),
+        }
+    }
+
+    // Replacing the enclosing code can change strictness here exactly
+    // when the two enclosing modes differ and no boundary masks them.
+    theorem reaches(path: List<Layer>, a, b: Code):
+        is_strict(nest(path, a)) ≠ is_strict(nest(path, b)) ↔ path.all(inherits) ∧ is_strict(a) ≠ is_strict(b)
+    {
+        match path {
+            [] => ⟨λ h => ⟨Refl(), h⟩, λ h => h.right⟩,
+            [layer, ..rest] with (ih) => {
+                rw(nest, change, ih, List::all);
+                ⟨
+                    λ h => ⟨Bool::and_true_iff.mpr(⟨h.left, h.right.left⟩), h.right.right⟩,
+                        λ h => {
+                            have step := Bool::and_true_iff.mp(h.left);
+                            ⟨step.left, step.right, h.right⟩
+                        },
+                ⟩
+            },
+        }
+    }
+
+    theorem direct_matters(path: List<Layer>, body: List<Item>, caller: Code):
+        is_strict(nest(path, EvalCode(body, true, caller))) ≠ is_strict(nest(path, EvalCode(body, false, caller)))
+            ↔ path.all(inherits) ∧ contains(body) = false ∧ is_strict(caller)
+    {
+        rw(reaches, evaluate, evaluate);
+        by ground
+    }
+}

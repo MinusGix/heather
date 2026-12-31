@@ -34,6 +34,8 @@ import enumeration_tree
 import function_tree
 import parameter_grammar
 import parameter_tree
+import strict_schema
+import strict_tree
 import entries_tree
 import proxy_tree
 import list_tree
@@ -89,6 +91,7 @@ def compare(directory, roots, *, strict=False, replay=False):
     # Evaluation uses unique raw bodies. Static parameter SDOs often
     # return the same constant, so also index them by grammar target.
     parameter_targets = {}
+    body_targets = {}
     by_steps = defaultdict(list)
     operations = {}
     entries = {}
@@ -104,6 +107,7 @@ def compare(directory, roots, *, strict=False, replay=False):
     for file in sorted((directory / "algos-json").glob("*.json")):
         obj = json.loads(file.read_text(encoding="utf-8"))["Algorithm"]
         parameter_tree.collect(parameter_targets, file.stem, obj["head"], obj)
+        strict_tree.collect(body_targets, file.stem, obj["head"], obj)
         if roots:
             for entry in entry_names(obj["head"]):
                 require(entry not in entries, f"duplicate planner entry {entry}")
@@ -130,6 +134,10 @@ def compare(directory, roots, *, strict=False, replay=False):
     arities = {a.name: len(a.parameters) for a in algorithms if not a.production}
     grammar = (directory / "grammar").read_text(encoding="utf-8")
     parameter_grammar.validate(grammar)
+    strict_schema.validate(grammar)
+    require(body_targets.keys() == strict_schema.TARGETS, "missing directive target in ESMeta")
+    directives = []
+    directive_blocks = 0
     require(parameter_targets.keys() == parameter_grammar.EXPLICIT.keys(), "missing parameter target in ESMeta")
     parameters = []
     parameter_blocks = 0
@@ -149,20 +157,30 @@ def compare(directory, roots, *, strict=False, replay=False):
     views = []
     typed_views = []
     arithmetic = []
+    def static(rule, name, parsed):
+        require(any(n == name for n, _ in by_steps[raw(rule)]), f"{name}: different raw steps")
+        structured = []
+        calls = scan(parsed["body"], sites=structured)
+        compare_calls(rule, structured)
+        audit(rule, calls, arities)
+        sites.update(calls.other)
+        return calls.prose
+
     for algorithm in algorithms:
         if op := parameter_grammar.METHOD.get(algorithm.clause):
             parameter_blocks += 1
             for alt in parameter_grammar.GROUPS[op][algorithm.production]:
                 parsed = parameter_targets[op, alt]
                 name = alt.target(op)
-                require(any(n == name for n, _ in by_steps[raw(algorithm)]), f"{name}: different raw steps")
-                structured = []
-                calls = scan(parsed["body"], sites=structured)
-                require(not calls.prose, f"{name}: unparsed parameter steps")
-                compare_calls(algorithm, structured)
-                audit(algorithm, calls, arities)
-                sites.update(calls.other)
+                require(not static(algorithm, name, parsed), f"{name}: unparsed parameter steps")
                 parameters.append(parameter_tree.witness(algorithm, alt, parsed))
+            continue
+        if op := strict_schema.METHOD.get(algorithm.clause):
+            directive_blocks += 1
+            for name in strict_schema.targets(op, algorithm.production):
+                parsed = body_targets[name]
+                prose = static(algorithm, name, parsed)
+                directives.append(strict_tree.witness(algorithm, name, parsed["body"], prose))
             continue
         matches = receiver_tree.matches(algorithm, by_steps[raw(algorithm)])
         if len(matches) != 1:
@@ -217,6 +235,10 @@ def compare(directory, roots, *, strict=False, replay=False):
                 if gap := check_header(algorithm, header, strict=strict):
                     print(f"{name}: {gap}")
                     gaps += 1
+                if algorithm.clause == strict_schema.IS_STRICT:
+                    properties.append(strict_tree.strict(parsed["body"], calls.prose))
+                    values += 1
+                    continue
                 if algorithm.clause in (CREATION_HEADERS | CONSTRUCTOR_HEADERS | BIGINT_HEADERS):
                     actual = creation_tree.steps(parsed["body"], calls.prose)
                     for i, (a, b) in enumerate(zip(actual, primary, strict=True), 1):
@@ -419,9 +441,10 @@ def compare(directory, roots, *, strict=False, replay=False):
         except (KeyError, ValueError, TypeError) as err:
             raise ValueError(f"{name}: cannot read structured algorithm: {err}") from err
 
-    require(len(evaluations) + parameter_blocks == sum(bool(a.production) for a in algorithms)
-            and len(parameters) == len(parameter_targets)
-            and len(evaluations) + parameter_blocks + values == len(algorithms),
+    syntax_blocks = len(evaluations) + parameter_blocks + directive_blocks
+    require(syntax_blocks == sum(bool(a.production) for a in algorithms)
+            and len(parameters) == len(parameter_targets) and len(directives) == len(body_targets)
+            and syntax_blocks + values == len(algorithms),
             "expected one grammar witness per production and one step tree per operation")
     print(f"{len(algorithms)} source bodies matched. {values} operation step trees matched after normalization.")
     print(f"{values - gaps}/{values} normalized operation signatures matched. Reviewed discrepancies: {gaps}.")
@@ -430,6 +453,9 @@ def compare(directory, roots, *, strict=False, replay=False):
     require(not (strict and broad), "ESMeta gives the broader math type for ExpectedArgumentCount")
     print(f"{len(parameters)} parameter targets matched {parameter_blocks} blocks. "
           f"ESMeta gives the broader math type for {broad} counts.")
+    print(f"{len(directives)} directive targets in {directive_blocks} blocks. "
+          "Four structured arrow cases, one prose test and two ScriptIsStrict targets assuming strict code. "
+          "See Strict::disagrees for the exact difference.")
     print(f"{sites.total()} calls audited: " + ", ".join(f"{k} × {n}" for k, n in sorted(sites.items())))
     for name in roots:
         print(plan(name, operations, arities, table_calls, entries=entries))
@@ -439,8 +465,8 @@ def compare(directory, roots, *, strict=False, replay=False):
     path.parent.mkdir(parents=True, exist_ok=True)
     imports = "import contexts;\nimport super_access;\nimport property_access;\nimport loose;\nimport order;\n\n"
     imports += "import number_predicates;\nimport unbox;\nimport bigint_mod;\nimport bigint_arithmetic;\nimport bigint_partial;\nimport bigint_shifts;\nimport bigint_shift_floor;\nimport bigint_bitwise;\nimport number_width_laws;\nimport math_round_laws;\nimport math_float_laws;\nimport clamp_laws;\nimport radix_method;\nimport typed_array;\nimport raw_codec;\nimport array_buffer;\nimport allocation_laws;\nimport read_latest;\nimport two_observed;\nimport memory_determined;\nimport memory_restrict;\nimport view_getters;\nimport view_methods;\nimport typed_getters;\nimport typed_creation;\nimport typed_elements;\nimport typed_methods;\nimport typed_own;\nimport descriptor_kind;\nimport define_property;\nimport public_define;\nimport public_lookup;\nimport define_properties;\nimport all_descriptors;\nimport property_keys;\nimport array_operations;\nimport key_arrays;\nimport enumeration;\nimport function_properties;\nimport array_like;\nimport proxy_keys;\nimport reflect;\n\n"
-    imports += "import parameter_lists;\n\n"
-    path.write_text(imports + "\n\n".join(properties + evaluations + parameters + predicates + receivers + widths + numbers + rounding + radix + arithmetic + elements + buffers + views + typed_views) + "\n", encoding="utf-8")
+    imports += "import parameter_lists;\nimport strict_assumption;\n\n"
+    path.write_text(imports + "\n\n".join(properties + evaluations + parameters + directives + predicates + receivers + widths + numbers + rounding + radix + arithmetic + elements + buffers + views + typed_views) + "\n", encoding="utf-8")
     check_bundle(path, replay)
     print(f"{len(evaluations)} structured Evaluation bodies provably agree with the generated operators.")
     print(f"{len(properties)} property operations agree with independent projections.")

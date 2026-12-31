@@ -92,6 +92,11 @@ def calls(line):
                 markers.add(match.start("marker"))
             start = match.start("base" if base and pattern == DIRECT else "name")
             if pattern == SYNTAX:
+                # The Directive Prologue is an initial subsequence, not an SDO.
+                if (name == "Prologue" and base in ("|ScriptBody|", "|FunctionBody|")
+                        and line[:match.start()].endswith("the Directive ")
+                        and line[match.end():].startswith(" contains a Use Strict Directive,")):
+                    continue
                 # This selects a record by agent signifier. The actual
                 # call is AgentSignifier() later on the same line.
                 if (name == "Record" and line[:match.start("name")].endswith("the Agent Events ")

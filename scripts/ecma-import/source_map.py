@@ -6,6 +6,8 @@ import element_table
 import element_model
 import parameter_grammar
 import parameter_model
+import strict_schema
+import strict_model
 from check_calls import check_rule
 from source import TYPED_ARRAY, table as source_table
 from contracts import catalog
@@ -125,8 +127,16 @@ def build(snapshot, declarations, algorithms, corrections, generated, snippets):
             "line": here[name][position], "upstream": upstream[name][position],
             "generated": [coordinates(parameter_model.OUTPUT, functions[name], generated)],
         })
+    _, here, mode = strict_schema.source(snapshot)
+    upstream = interface_index["strictness"]
+    strictness = {"origins": upstream, "local": here, "predicates": asdict(mode), "rows": [],
+                  "generated": [coordinates(strict_model.OUTPUT, strict_model.dispatch(updated), generated)]}
+    for node, i, site in strict_schema.routes():
+        strictness["rows"].append({
+            "node": node, "index": i, "line": here[node][1 + i], "upstream": upstream[node][1 + i], **site,
+        })
     return {"revision": REVISION, "source": SNAPSHOT.name, "stats": stats(rules), "elements": elements,
-            "parameters": parameters,
+            "parameters": parameters, "strictness": strictness,
             "interfaces": {k: asdict(v) for k, v in sorted(interfaces.items())}, "rules": rules}
 
 
@@ -143,6 +153,15 @@ def verify_upstream(index, source):
                     or row["index"] != alt.index or row["sub"] != alt.sub or row["rhs"] != alt.rhs
                     or row["methods"] != methods):
                 raise ValueError(f"wrong upstream parameter alternative: {alt}")
+    if "strictness" in index:
+        strictness = index["strictness"]
+        _, upstream, mode = strict_schema.source(source)
+        if strictness["origins"] != upstream or strictness["predicates"] != asdict(mode):
+            raise ValueError("wrong upstream strictness grammar or definitions")
+        for row, (node, i, site) in zip(strictness["rows"], strict_schema.routes(), strict=True):
+            expected = {"node": node, "index": i, "upstream": upstream[node][1 + i], **site}
+            if {k: v for k, v in row.items() if k != "line"} != expected:
+                raise ValueError(f"wrong upstream strictness target for {node}")
     if "elements" in index:
         body = source_table(source, element_table.TABLE)
         start = 1 + source.count("\n", 0, source.index(body))
@@ -206,6 +225,10 @@ def uses(index, name):
         if site and "delegate" in site:
             result.append(f"  {site['target']}  {index['source']}:{row['line']}  "
                           f"implicit {name} of |{site['delegate']}|")
+    for row in index.get("strictness", {}).get("rows", ()):
+        if row["method"] == name and "delegate" in row:
+            result.append(f"  {row['target']}  {index['source']}:{row['line']}  "
+                          f"implicit {name} of |{row['delegate']}|")
     if len(result) == 1:
         result.append("  No calls in the selected rules.")
     for rule in index["rules"]:
