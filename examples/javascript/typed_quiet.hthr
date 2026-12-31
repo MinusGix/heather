@@ -1,0 +1,24 @@
+// On a valid index even a quiet definition can record a shared length
+// observation. It has no further effects if it is refused or has no value.
+import self::typed_definition;
+
+namespace TypedTarget {
+    theorem quiet_definition<S>(
+        t: TypedTarget<S>, text: JSString, n: JSNumber, d: PropertyDescriptor, store: PropertyStore<ViewHeap<S>>,
+        nan: Interchange::Choices, s, seen: ViewHeap<S>,
+        hit: text.numeric_index(t.policy, t.digits) = Some(n),
+        live: t.m.valid_index(t.view, n).run(s) = (Ok(Some(true)), seen),
+        quiet: d.permits_element() = false ∨ d.value() = None,
+    ): t.define(StringKey(text), d, store, nan).run(s) = (Ok(Some(d.permits_element())), seen) {
+        have step := t.define_index(text, n, d, store, nan, s, seen, Some(true), hit, live);
+        match quiet {
+            Inl(no) => by rw(step, no),
+            Inr(absent) => {
+                rw(step, absent);
+                match d.permits_element() {
+                    _ => Refl(),
+                }
+            },
+        }
+    }
+}

@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import re
 
 from descriptor_schema import FIELDS, vocabulary
-from source import ORDINARY_OWN, INDEX_OWN, INDEX_DELETE, CANONICAL, INDEX_GET, INDEX_HAS, INDEX_SET
+from source import ORDINARY_OWN, INDEX_OWN, INDEX_DEFINE, INDEX_DELETE, CANONICAL, INDEX_GET, INDEX_HAS, INDEX_SET
 from structured import require
 from view_model import ViewReader
 
@@ -46,6 +46,13 @@ class Deletion(Branch):
     test: str
     result: str
     other: str
+
+
+@dataclass(frozen=True)
+class Definition(Branch):
+    valid: tuple[str, str]
+    limits: tuple[tuple[str, str, str], ...]
+    success: str
 
 
 ATTRIBUTE_KINDS = {field: group for group in (("Value",), ("Writable", "Enumerable", "Configurable"), ("Get", "Set"))
@@ -108,6 +115,26 @@ class KeyReader(ViewReader):
         self.expect(f"Return ! OrdinaryDelete({obj}, {key}).")
         return Deletion("valid_index", "delete", test, yes, no)
 
+    def definition(self, obj, key, index, valid):
+        desc = self.param("Desc")
+
+        def guard(test):
+            return self.match(re.escape("If " + test + " is ") + rf"{BIT}, return {BIT}\.", 2)
+
+        validity = guard(valid)
+        limits = []
+        for field in ("Configurable", "Enumerable", "Accessor", "Writable"):
+            article = "an" if field == "Enumerable" else "a"
+            test = (f"IsAccessorDescriptor({desc})" if field == "Accessor" else
+                    f"{desc} has {article} [[{field}]] field and {desc}.[[{field}]]")
+            limits.append((field, *guard(test)))
+        self.expect(f"If {desc} has a [[Value]] field, perform ? TypedArraySetElement("
+                    f"{obj}, {index}, {desc}.[[Value]]).", 2)
+        self.arm_types[9] = {index: "Number"}
+        success, = self.match(rf"Return {BIT}\.", 2)
+        self.expect(f"Return ! OrdinaryDefineOwnProperty({obj}, {key}, {desc}).")
+        return Definition("set_element", "define_own", validity, tuple(limits), success)
+
     def method_plan(self):
         key, obj = self.param("P"), self.rule.receiver
         self.expect(f"If {key} is a String, then")
@@ -126,6 +153,8 @@ class KeyReader(ViewReader):
         self.arm_types[4] = {index: "Number"}
         if clause == INDEX_OWN:
             return self.own(obj, key, index)
+        if clause == INDEX_DEFINE:
+            return self.definition(obj, key, index, valid)
         if clause == INDEX_DELETE:
             return self.deletion(obj, key, valid)
         receiver = self.param("Receiver")

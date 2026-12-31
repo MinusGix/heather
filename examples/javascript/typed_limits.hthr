@@ -1,0 +1,51 @@
+// Only the flags explicitly requested by the caller constrain an element.
+// Completing an empty descriptor before this test would reject it.
+import self::typed_own;
+import self::descriptor_laws;
+
+namespace PropertyDescriptor {
+    fn permits_element(d: PropertyDescriptor) → Bool {
+        d.configurable.unwrap_or(true) && d.enumerable.unwrap_or(true)
+            && ! d.is_accessor() && d.writable().unwrap_or(true)
+    }
+
+    priv theorem requests_false(x: Option<Bool>): (x.is_some() && ! x.unwrap_or(false)) = ! x.unwrap_or(true) {
+        match x {
+            None => Refl(),
+            Some(_) => Refl(),
+        }
+    }
+
+    priv theorem decisions(c, e, a, w: Bool):
+        (if ! c { Some(false) } else if ! e { Some(false) } else if a { Some(false) } else if ! w { Some(false) } else { None }) =
+        (if c && e && ! a && w { None } else { Some(false) })
+    {
+        match c {
+            false => Refl(),
+            true => match e {
+                false => Refl(),
+                true => match a {
+                    true => Refl(),
+                    false => match w {
+                        _ => Refl(),
+                    },
+                },
+            },
+        }
+    }
+
+    theorem element_limits(d: PropertyDescriptor):
+        d.element_return() = (if d.permits_element() { None } else { Some(false) })
+    {
+        rw(element_return, requests_false(d.configurable), requests_false(d.enumerable),
+            requests_false(d.writable()), permits_element);
+        decisions(d.configurable.unwrap_or(true), d.enumerable.unwrap_or(true), d.is_accessor(), d.writable().unwrap_or(true))
+    }
+
+    theorem no_accessor(d: PropertyDescriptor, access: d.is_accessor() = true): d.permits_element() = false {
+        rw(permits_element, access);
+        match d.configurable.unwrap_or(true) && d.enumerable.unwrap_or(true) {
+            _ => Refl(),
+        }
+    }
+}

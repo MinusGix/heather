@@ -4,7 +4,8 @@ The String-to-Number and Number-to-String calls in this clause assert
 normal completion. Keep these nodes separate from effectful ? calls.
 """
 from creation_tree import steps
-from source import ORDINARY_OWN, INDEX_OWN, INDEX_DELETE, CANONICAL, INDEX_GET, INDEX_HAS, INDEX_SET
+from descriptor_tree import attribute, invocation, present
+from source import ORDINARY_OWN, INDEX_OWN, INDEX_DEFINE, INDEX_DELETE, CANONICAL, INDEX_GET, INDEX_HAS, INDEX_SET
 from structured import block, checked, operation, reference, require, unwrap, variable
 from typed_create_tree import local
 from typed_index_tree import negative_zero
@@ -174,6 +175,61 @@ def deletion(step, obj, index):
     }}"""
 
 
+def definition(step, obj, index, desc):
+    valid, config, enum, access, write, assign, finish = block(step)
+    check_valid, stop = branch(valid)
+    test, expected = pair(check_valid)
+    invoke(test, "IsValidIntegerIndex", obj, index)
+    invalid = bit(expected)
+    success = bit(result(finish))
+
+    def field(expr):
+        return attribute(unwrap(expr, "ReferenceExpression")["ref"], desc)
+
+    def limit(node, name):
+        condition, action = branch(node)
+        if name == "Accessor":
+            flag, value = "desc.is_accessor()", invocation(condition, "IsAccessorDescriptor", desc)
+            has = ""
+        else:
+            both = unwrap(condition, "CompoundCondition")
+            left, right = pair(both["right"])
+            require(both["op"] == {"And": {}} and present(both["left"], desc) == field(left) == name,
+                    f"expected a guarded read of {name}")
+            src = {"Configurable": "configurable", "Enumerable": "enumerable", "Writable": "writable()"}[name]
+            has, flag, value = f"desc.{src}.is_some() && ", f"desc.{src}.unwrap_or(false)", bit(right)
+        expr = ("" if value == "true" else "! ") + flag
+        return f"if {has}{expr} {{ Some({bit(result(action))}) }} else "
+
+    limits = (limit(config, "Configurable") + limit(enum, "Enumerable") + limit(access, "Accessor")
+              + limit(write, "Writable") + "{ None }")
+    has, effect = branch(assign)
+    name, args = operation(checked(unwrap(effect, "PerformStep")["expr"]))
+    target, key, assigned = args
+    require(name == "TypedArraySetElement" and reference(target) == obj and reference(key) == index
+            and present(has, desc) == field(assigned) == "Value", "expected guarded element assignment")
+    return f"""match number {{
+        None => store.ops().define_own(t.id, key, desc).map(λ accepted => Some(accepted)),
+        Some(i) => {{
+            let current <- t.m.valid_index(t.view, i);
+            match current {{
+                None => Eval::pure(None),
+                Some({invalid}) => Eval::pure(Some({bit(result(stop))})),
+                Some({"false" if invalid == "true" else "true"}) => {{
+                    let first := {limits};
+                    match first {{
+                        Some(r) => Eval::pure(Some(r)),
+                        None => match desc.value() {{
+                            None => Eval::pure(Some({success})),
+                            Some(value) => t.m.set_element(t.symbol, t.policy, t.view, i, value, nan).map(λ x => x.map(λ _ => {success})),
+                        }},
+                    }}
+                }},
+            }}
+        }},
+    }}"""
+
+
 def method(nodes, rule):
     guard, ordinary = nodes
     obj = rule.receiver[1:-1]
@@ -197,6 +253,9 @@ def method(nodes, rule):
     if rule.clause == INDEX_OWN:
         invoke(result(ordinary), "OrdinaryGetOwnProperty", obj, key)
         return split + own(step, obj, name)
+    if rule.clause == INDEX_DEFINE:
+        normal(result(ordinary), "OrdinaryDefineOwnProperty", obj, key, *args)
+        return split + definition(step, obj, name, *args)
     if rule.clause == INDEX_DELETE:
         normal(result(ordinary), "OrdinaryDelete", obj, key)
         return split + deletion(step, obj, name)

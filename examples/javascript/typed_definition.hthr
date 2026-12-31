@@ -1,0 +1,60 @@
+// The first validity test determines whether any descriptor field is
+// consulted. For a value write the ordinary [[Set]] path with the target
+// itself as receiver performs exactly the remaining work.
+import self::typed_limits;
+import self::typed_copies;
+
+namespace TypedTarget {
+    theorem ordinary_define<S>(
+        t: TypedTarget<S>, key: PropertyKey, d: PropertyDescriptor, store: PropertyStore<ViewHeap<S>>,
+        nan: Interchange::Choices, s: ViewHeap<S>,
+        plain: t.ordinary_key(key),
+    ):
+        t.define(key, d, store, nan).run(s) =
+        (Ok(Some(store.define(t.id, key, d, s).fst)), store.define(t.id, key, d, s).snd)
+    {
+        have next: t.define(key, d, store, nan) = store.ops().define_own(t.id, key, d).map(λ b => Some(b)) := match key {
+            StringKey(text) => {
+                have no: text.numeric_index(t.policy, t.digits) = None := plain;
+                by rw(define, no)
+            },
+            SymbolKey(_) => Refl(),
+        };
+        by rw(next, Eval::map, Eval::bind, store.normal)
+    }
+
+    theorem define_index<S>(
+        t: TypedTarget<S>, text: JSString, n: JSNumber, d: PropertyDescriptor, store: PropertyStore<ViewHeap<S>>,
+        nan: Interchange::Choices, s, seen: ViewHeap<S>, member: Option<Bool>,
+        hit: text.numeric_index(t.policy, t.digits) = Some(n),
+        test: t.m.valid_index(t.view, n).run(s) = (Ok(member), seen),
+    ):
+        t.define(StringKey(text), d, store, nan).run(s) =
+        match member {
+            None => (Ok(None), seen),
+            Some(false) => (Ok(Some(false)), seen),
+            Some(true) => if d.permits_element() {
+                match d.value() {
+                    None => (Ok(Some(true)), seen),
+                    Some(v) => t.set(StringKey(text), v, Object(t.id), nan).run(seen),
+                }
+            } else {
+                (Ok(Some(false)), seen)
+            },
+        }
+    {
+        have step: t.define(StringKey(text), d, store, nan) = t.define_element(n, d, nan) := by rw(define, hit);
+        rw(step, define_element, Eval::bind, test, PropertyDescriptor::element_limits);
+        match member {
+            None => Refl(),
+            Some(false) => Refl(),
+            Some(true) => match d.permits_element() {
+                false => Refl(),
+                true => match d.value() {
+                    None => Refl(),
+                    Some(v) => by rw(t.own_set(text, n, v, nan, hit)),
+                },
+            },
+        }
+    }
+}

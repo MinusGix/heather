@@ -1,0 +1,41 @@
+// Run the two calls on successive heaps. A thrown null is caught by
+// the caller. Neither a caught exception nor a false result rolls
+// back an edit made inside the conversion hook.
+import self::typed_define_call;
+
+namespace DefineProbe {
+    fn desc → PropertyDescriptor { PropertyDescriptor::mk(ValueField(Object(5), None), None, None) }
+
+    fn Reply → Sort { Result<Option<Bool>, Value> }
+
+    fn first(abrupt: Bool) → Reply { if abrupt { Err(Null) } else { Ok(Some(true)) } }
+
+    theorem twice(
+        t: Target, store: PropertyStore<Heap>, nan: Interchange::Choices, text: JSString, n: JSNumber, s, out: Heap,
+        abrupt: Bool, num: Numeric,
+        hit: text.numeric_index(t.policy, t.digits) = Some(n),
+        live: t.m.valid_index(t.view, n).run(s) = (Ok(Some(true)), s),
+        converted: t.m.convert_element(t.symbol, t.policy, t.view.name, Object(5)).run(s) =
+            (if abrupt { Err(Null) } else { Ok(num) }, out),
+        gone: t.m.valid_index(t.view, n).run(out) = (Ok(Some(false)), out),
+    ):
+        t.define(StringKey(text), desc, store, nan).run(s) = (first(abrupt), out)
+            ∧ t.define(StringKey(text), desc, store, nan).run(out) = (Ok(Some(false)), out)
+            ∧ t.reflect_has(Str(text)).run(out) = (Ok(Some(false)), out)
+    {
+        have last := t.membership(store.slots, text, n, out, out, false, hit, gone).left;
+        match abrupt generalizing (converted) {
+            false => {
+                have ok := t.changed_during_definition(text, n, desc, Object(5), num, store, nan, s, s, out,
+                    hit, live, Refl(), Refl(), converted, gone);
+                ⟨ok.left, ok.right, last⟩
+            },
+            true => {
+                have use := t.accepted_value(text, n, desc, Object(5), store, nan, s, s, hit, live, Refl(), Refl());
+                have bad := t.own_throw(text, n, Object(5), Null, nan, s, out, hit, converted);
+                have next := t.define_index(text, n, desc, store, nan, out, out, Some(false), hit, gone);
+                ⟨use.trans(bad), next, last⟩
+            },
+        }
+    }
+}

@@ -1,6 +1,6 @@
 """Compile canonical indexing and ordinary delegation over one ViewHeap."""
 from typed_key import FIELDS
-from source import ORDINARY_OWN, INDEX_OWN, INDEX_DELETE, CANONICAL, INDEX_GET, INDEX_HAS, INDEX_SET
+from source import ORDINARY_OWN, INDEX_OWN, INDEX_DEFINE, INDEX_DELETE, CANONICAL, INDEX_GET, INDEX_HAS, INDEX_SET
 
 
 def signature(key):
@@ -10,6 +10,10 @@ def signature(key):
     if key == ORDINARY_OWN:
         return ("OrdinarySlots", "get_own", "slots: OrdinarySlots<S>, id: ℕ, key: PropertyKey, s: S",
                 "slots, id, key, s", "Option<OwnProperty>")
+    if key == INDEX_DEFINE:
+        params = ("\n    t: TypedTarget<S>,\n    key: PropertyKey,\n    desc: PropertyDescriptor,\n"
+                  "    store: PropertyStore<ViewHeap<S>>,\n    nan: Interchange::Choices,\n")
+        return "TypedTarget", "define", params, "t, key, desc, store, nan", "Eval<ViewHeap<S>, Option<Bool>>"
     if key in (INDEX_OWN, INDEX_DELETE):
         params = "\n    t: TypedTarget<S>,\n    key: PropertyKey,\n    slots: OrdinarySlots<ViewHeap<S>>,\n"
         name, result = ("get_own", "Option<OwnProperty>") if key == INDEX_OWN else ("delete", "Bool")
@@ -35,7 +39,50 @@ def copy_fields(plan):
     }}"""
 
 
-def body(key, plan):
+def element_definition(plan, prefix):
+    tests = []
+    for field, test, result in plan.limits:
+        negate = "" if test == "true" else "! "
+        if field == "Accessor":
+            cond = negate + "d.is_accessor()"
+        else:
+            value = "d." + field.lower() + ("()" if field == "Writable" else "")
+            cond = f"{value}.is_some() && {negate}{value}.unwrap_or(false)"
+        tests.append(f"if {cond} {{\n        Some({result})\n    }} else ")
+    test, reply = plan.valid
+    other = "false" if test == "true" else "true"
+    return f"""fn PropertyDescriptor::{prefix}element_return(d: PropertyDescriptor) → Option<Bool> {{
+    {''.join(tests)}{{
+        None
+    }}
+}}
+
+fn TypedTarget::{prefix}define_element<S>(
+    t: TypedTarget<S>,
+    n: JSNumber,
+    desc: PropertyDescriptor,
+    nan: Interchange::Choices,
+) → Eval<ViewHeap<S>, Option<Bool>> {{
+    let valid <- t.m.valid_index(t.view, n);
+    match valid {{
+        None => Eval::pure(None),
+        Some({test}) => Eval::pure(Some({reply})),
+        Some({other}) => match desc.{prefix}element_return() {{
+            Some(b) => Eval::pure(Some(b)),
+            None => match desc.value() {{
+                None => Eval::pure(Some({plan.success})),
+                Some(v) => {{
+                    t.m.{plan.indexed}(t.symbol, t.policy, t.view, n, v, nan).map(λ done => done.map(λ _ => {plan.success}))
+                }},
+            }},
+        }},
+    }}
+}}
+
+"""
+
+
+def body(key, plan, prefix):
     if key == ORDINARY_OWN:
         return copy_fields(plan)
     if key == CANONICAL:
@@ -61,6 +108,12 @@ def body(key, plan):
                 _ => Some(DataProperty(v, {flags})),
             }}))
         }},
+    }}"""
+    if key == INDEX_DEFINE:
+        return f"""{dispatch}
+    match index {{
+        None => store.ops().{plan.ordinary}(t.id, key, desc).map(λ b => Some(b)),
+        Some(n) => t.{prefix}define_element(n, desc, nan),
     }}"""
     if key == INDEX_DELETE:
         yes, no = (plan.result, plan.other) if plan.test == "true" else (plan.other, plan.result)
@@ -101,8 +154,9 @@ def body(key, plan):
 def definition(key, plan, prefix=""):
     owner, name, params, _, result = signature(key)
     generic = "" if key == CANONICAL else "<S>"
-    return f"""fn {owner}::{prefix}{name}{generic}({params}) → {result} {{
-    {body(key, plan)}
+    extra = element_definition(plan, prefix) if key == INDEX_DEFINE else ""
+    return extra + f"""fn {owner}::{prefix}{name}{generic}({params}) → {result} {{
+    {body(key, plan, prefix)}
 }}"""
 
 

@@ -72,7 +72,11 @@ TYPED_OWN = {
     "test/built-ins/TypedArrayConstructors/internals/Delete": "8660c5ce43b9d9893d5b5298db258d53aca66cb35a65eeb2076ecd0ed891d6e0",
     "test/built-ins/TypedArrayConstructors/internals/Delete/BigInt": "9575c0674593e7ee1e0bd2bde787f1fe90aefdce843edb206a16dda6b4766188",
 }
-VIEWS = (*VIEW_GETTERS, *VIEW_METHODS, *TYPED_GETTERS, *TYPED_CONSTRUCTORS, *TYPED_INDEX, *TYPED_OWN)
+TYPED_DEFINE = {
+    "test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty": "b182a5c9ec88e6eee6b55a0eab328208a96406fcc6a5b9aceeb0f29405a982c3",
+    "test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/BigInt": "997e8aa745453334c9205587417970918c7453c474f8e96e09bf73527a5aab7c",
+}
+VIEWS = (*VIEW_GETTERS, *VIEW_METHODS, *TYPED_GETTERS, *TYPED_CONSTRUCTORS, *TYPED_INDEX, *TYPED_OWN, *TYPED_DEFINE)
 STRING_IS_WELL_FORMED = "test/built-ins/String/prototype/isWellFormed"
 STRING_TO_WELL_FORMED = "test/built-ins/String/prototype/toWellFormed"
 NUMBER_FINITE = "test/built-ins/Number/isFinite"
@@ -202,6 +206,10 @@ SELECT = {
 DONE = "doneprintHandle.js"
 TYPED_HELPERS = ("detachArrayBuffer.js", "propertyHelper.js", "testTypedArray.js")
 HELPERS = {
+    "test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty":
+        ("byteConversionValues.js", "compareArray.js", "deepEqual.js", "detachArrayBuffer.js",
+         "nans.js", "propertyHelper.js", "testTypedArray.js"),
+    "test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/BigInt": TYPED_HELPERS,
     **{p: ("detachArrayBuffer.js", "testTypedArray.js") for p in (*TYPED_INDEX, *TYPED_OWN)
        if not p.endswith(("/Set", "/GetOwnProperty"))},
     "test/built-ins/TypedArrayConstructors/internals/GetOwnProperty":
@@ -280,6 +288,7 @@ PINS = {
     **TYPED_CONSTRUCTORS,
     **TYPED_INDEX,
     **TYPED_OWN,
+    **TYPED_DEFINE,
     **VIEW_METHODS,
     VIEW_GETTERS[0]: "7e36346bbfd609296c545168ce6c2688683263a275c6fe0a08b6c55397fdcce2",
     VIEW_GETTERS[1]: "bd926eb1728c5e64d26469dd22c7afd384e013d2256c855a70183c7b83dd61ad",
@@ -378,6 +387,7 @@ LABELS.update({NUMBER_CALL: "Number", BOOLEAN_CALL: "Boolean", BIGINT_CALL: "Big
 LABELS.update({folder: "BigInt " + folder.rsplit("/", 1)[1] for folder in BIGINT_OPERATORS})
 LABELS[SYMBOL_PRIMITIVE] = "Symbol.prototype[Symbol.toPrimitive]"
 GROUPS = {"reflect": tuple(REFLECT_METHODS), "typed-own": tuple(TYPED_OWN),
+          "typed-define": tuple(TYPED_DEFINE),
           "typed-index": tuple(TYPED_INDEX), "typed-create": tuple(TYPED_CONSTRUCTORS), "typed-views": tuple(TYPED_GETTERS),
           "views": VIEW_GETTERS, "view-access": tuple(VIEW_METHODS),
           "collections": (MAP_GET, MAP_HAS, MAP_SET, MAP_DELETE, MAP_CLEAR, MAP_SIZE,

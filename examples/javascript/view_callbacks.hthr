@@ -10,7 +10,7 @@ namespace AccessProbe {
 
     fn index_reply(change: Edit, i: JSSize) → Reply { Reply::mk(change, Ok(Number(i.number()))) }
 
-    priv theorem ready<S>(
+    theorem ready<S>(
         vm: Calls<S>, id: ℕ, s: S,
         found: vm.get_method(Object(id), SymbolKey(0)) = Eval::pure(Some(8)),
     ): vm.to_primitive(0, Object(id), Some(NumberHint)).run(s) =

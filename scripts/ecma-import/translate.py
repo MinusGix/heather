@@ -36,7 +36,7 @@ import typed_key_emit
 import reflect_model
 import reflect_emit
 from source import DESCRIPTOR_RULES, DESCRIPTOR_SOURCE, DEFINE_RULES, DEFINE_SOURCE
-from source import REFLECT, REFLECT_METHODS, ORDINARY_OWN, OWN_LOOKUP, TYPED_OWN, INDEX_OWN, INDEX_DELETE
+from source import REFLECT, REFLECT_METHODS, ORDINARY_OWN, OWN_LOOKUP, TYPED_OWN, INDEX_OWN, INDEX_DEFINE, INDEX_DELETE
 import typed_index_emit
 from source import CANONICAL, CANONICAL_SOURCE, INDEX_KEYS, TYPED_ELEMENTS, TYPED_ELEMENT_OPS, TYPED_METHODS
 from source import TYPED_CONSTRUCTION, TYPED_CREATION
@@ -537,7 +537,7 @@ def destination(algorithm):
         return DESCRIPTOR_SOURCE
     if algorithm.clause == ORDINARY_OWN:
         return OWN_LOOKUP
-    if algorithm.clause in (INDEX_OWN, INDEX_DELETE):
+    if algorithm.clause in (INDEX_OWN, INDEX_DEFINE, INDEX_DELETE):
         return TYPED_OWN
     if algorithm.clause in INDEX_KEYS:
         return CANONICAL_SOURCE if algorithm.clause == CANONICAL else TYPED_METHODS
@@ -648,6 +648,7 @@ def generate(algorithms, corrections=CORRECTIONS):
               (ORDER, "numbers"), (COLLECTIONS, "collection_data"), (VISITS, "traversal_data"),
               (PRIVATE_ELEMENTS, "private_data"), (PRIVATE_LOOKUP, "private_data"),
               (PROPERTY_ACCESS, "private_scope"), (INSTANCES, "class_data"), (EXTENSIBILITY, "proxy_data"))}
+    files[TYPED_OWN][0] += "\nimport self::property_store;"
     files[BIGINT_PARTIAL][0] += "\nimport self::truncation;"
     files[BIGINT_CONVERSIONS][0] += "\nimport self::integral_number;"
     files[WELL_FORMED][0] += "\nimport self::repair_laws;"

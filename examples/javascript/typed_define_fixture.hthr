@@ -1,0 +1,98 @@
+// All three fixtures begin with one full element after the byte offset.
+// A successful callback returns false, which both ToNumber and ToBigInt
+// accept. The throwing variant makes the same buffer change first.
+import self::typed_define_effect;
+import self::typed_copy_fixture;
+import self::view_hooks;
+
+namespace DefineProbe {
+    fn Heap → Sort { AccessProbe::Heap }
+
+    fn Target → Sort { TypedTarget<AccessProbe::Tape> }
+
+    struct Base {
+        target: Target,
+        store: PropertyStore<Heap>,
+        nan: Interchange::Choices,
+    }
+
+    fn reply(layout: TwinProbe::Layout, abrupt: Bool) → AccessProbe::Reply {
+        let edit: AccessProbe::Edit := match layout {
+            FixedCell => Detach,
+            _ => Shrink,
+        };
+        AccessProbe::Reply::mk(edit, if abrupt { Err(Null) } else { Ok(Boolean(false)) })
+    }
+
+    fn target(base: Base, name: TypedArrayName, k: TwinProbe::Layout, abrupt: Bool) → Target {
+        let view := TwinProbe::shape(name, k);
+        let table := λ (i: ℕ) => if i == 1 { ViewSlot(WithElements(view)) } else { NoBufferSlot };
+        let b := base.target;
+        let vm := AccessProbe::callbacks(b.m.vm.ops, AccessProbe::Reply::mk(Keep, Err(Null)), reply(k, abrupt));
+        let m := b.m with { vm = vm, table = table };
+        TypedTarget::mk(m, 1, view, Refl(), 0, b.policy, DecimalKey::extend(b.digits), b.ordinary, b.prototype)
+    }
+
+    fn initial(name: TypedArrayName, k: TwinProbe::Layout) → Heap {
+        let b := LocalBuffer(List::replicate(TwinProbe::size(name, k), 0), TwinProbe::limit(name, k));
+        ViewHeap::mk(λ _ => b, CandidateExecution::initial, AccessProbe::Tape::mk([], None))
+    }
+
+    fn after(name: TypedArrayName, k: TwinProbe::Layout) → Heap {
+        let b := match k {
+            FixedCell => DetachedBuffer(None),
+            _ => LocalBuffer([], TwinProbe::limit(name, k)),
+        };
+        initial(name, k).replace(0, b) with { other = AccessProbe::Tape::mk([AccessProbe::event(5)], None) }
+    }
+
+    fn zero → JSNumber { JSNumber::zero(false) }
+
+    theorem inside(base: Base, name: TypedArrayName, k: TwinProbe::Layout, abrupt: Bool): {
+        let t := target(base, name, k, abrupt);
+        let s := initial(name, k);
+        t.m.valid_index(t.view, zero).run(s) = (Ok(Some(true)), s)
+    } {
+        let t := target(base, name, k, abrupt);
+        let v := TwinProbe::shape(name, k);
+        let s := initial(name, k);
+        let data: List<u8> := List::replicate(TwinProbe::size(name, k), 0);
+        have seen := t.m.local_test(s, v, zero, 0, data, TwinProbe::limit(name, k), Refl(), Refl());
+        rw(TwinProbe::fits) in seen;
+        seen
+    }
+
+    theorem shrunken(v: TypedView, limit: Option<ℕ>, off: 0 < v.offset): v.local([], limit).allows(0) = Some(false) {
+        let w := v.local([], limit);
+        have test: w.out_of_bounds() = Some(0 < v.offset || 0 < w.stop(0)) := Refl();
+        have before: Nat::le_bool(Succ(0), v.offset) = true := leb_true(off);
+        rw(TypedWitness::allows, test, before);
+        Refl()
+    }
+
+    theorem outside(base: Base, name: TypedArrayName, k: TwinProbe::Layout, abrupt: Bool): {
+        let t := target(base, name, k, abrupt);
+        let s := after(name, k);
+        t.m.valid_index(t.view, zero).run(s) = (Ok(Some(false)), s)
+    } {
+        let t := target(base, name, k, abrupt);
+        let v := TwinProbe::shape(name, k);
+        let s := after(name, k);
+        let limit := TwinProbe::limit(name, k);
+        have test: s.buffers(v.buffer) = LocalBuffer([], limit)
+            → t.m.valid_index(v, zero).run(s) = (Ok(Some(false)), s) := λ backing => {
+                have off: 0 < v.offset := match k {
+                    _ => name.positive,
+                };
+                have seen := t.m.local_test(s, v, zero, 0, [], limit, Refl(), backing);
+                by rw(seen, shrunken(v, limit, off))
+            };
+        match k generalizing (test) {
+            FixedCell => {
+                let fixed := target(base, name, FixedCell, abrupt);
+                fixed.m.detached_index(fixed.view, zero, after(name, FixedCell), Refl())
+            },
+            _ => test(Refl()),
+        }
+    }
+}

@@ -1,0 +1,84 @@
+// Follow the actual GetMethod, Call and primitive conversion. The
+// callback edits the store and records the receiver and argument list.
+import self::typed_define_fixture;
+import self::view_callbacks;
+
+namespace DefineProbe {
+    fn converted_zero(name: TypedArrayName) → Numeric {
+        if name.element_type().is_bigint() { AsBigInt(0) } else { AsNumber(zero) }
+    }
+
+    priv theorem hook(
+        ops: PropertyOps<Heap>, index: AccessProbe::Reply, edit: AccessProbe::Edit, abrupt: Bool, s: Heap,
+    ): {
+        let answer := AccessProbe::Reply::mk(edit, if abrupt { Err(Null) } else { Ok(Boolean(false)) });
+        let vm := AccessProbe::callbacks(ops, index, answer);
+        vm.to_primitive(0, Object(5), Some(NumberHint)).run(s) =
+            (if abrupt { Err(Null) } else { Ok(Plain(PBool(false))) }, AccessProbe::step(s, 5, edit))
+    } {
+        let answer := AccessProbe::Reply::mk(edit, if abrupt { Err(Null) } else { Ok(Boolean(false)) });
+        let vm := AccessProbe::callbacks(ops, index, answer);
+        have found: vm.get_method(Object(5), SymbolKey(0)) = Eval::pure(Some(8)) := Refl();
+        have run: vm.call(Object(8), Object(5), Some([Hint::argument(Some(NumberHint))])).run(s) =
+            (answer.answer, AccessProbe::step(s, 5, edit)) := Refl();
+        rw(AccessProbe::ready(vm, 5, s, found), Eval::bind, run);
+        match abrupt {
+            _ => Refl(),
+        }
+    }
+
+    priv theorem as_element(
+        m: ViewObjects<AccessProbe::Tape>, policy: NumericText::Policy, name: TypedArrayName, s, out: Heap,
+        abrupt: Bool,
+        method: m.vm.to_primitive(0, Object(5), Some(NumberHint)).run(s) =
+            (if abrupt { Err(Null) } else { Ok(Plain(PBool(false))) }, out),
+    ): m.convert_element(0, policy, name, Object(5)).run(s) =
+        (if abrupt { Err(Null) } else { Ok(converted_zero(name)) }, out)
+    {
+        have big: m.vm.to_bigint(0, Object(5)).run(s) =
+            (if abrupt { Err(Null) } else { Ok(0) }, out) := {
+                rw(Calls::to_bigint, Eval::bind, method);
+                match abrupt {
+                    _ => Refl(),
+                }
+            };
+        have small: m.vm.to_number(0, policy, Object(5)).run(s) =
+            (if abrupt { Err(Null) } else { Ok(zero) }, out) := {
+                rw(Calls::to_number, Value::split, Eval::bind, method);
+                match abrupt {
+                    _ => Refl(),
+                }
+            };
+        rw(ViewObjects::convert_element, converted_zero);
+        match name.element_type().is_bigint() {
+            true => {
+                rw(Eval::map, Eval::bind, big);
+                match abrupt {
+                    _ => Refl(),
+                }
+            },
+            false => {
+                rw(Eval::map, Eval::bind, small);
+                match abrupt {
+                    _ => Refl(),
+                }
+            },
+        }
+    }
+
+    theorem converted(base: Base, name: TypedArrayName, k: TwinProbe::Layout, abrupt: Bool): {
+        let t := target(base, name, k, abrupt);
+        t.m.convert_element(t.symbol, t.policy, name, Object(5)).run(initial(name, k)) =
+            (if abrupt { Err(Null) } else { Ok(converted_zero(name)) }, after(name, k))
+    } {
+        let t := target(base, name, k, abrupt);
+        let edit := reply(k, abrupt).edit;
+        have effect: AccessProbe::step(initial(name, k), 5, edit) = after(name, k) := match k {
+            _ => Refl(),
+        };
+        have done :=
+            hook(base.target.m.vm.ops, AccessProbe::Reply::mk(Keep, Err(Null)), edit, abrupt, initial(name, k));
+        rw(effect) in done;
+        as_element(t.m, t.policy, name, initial(name, k), after(name, k), abrupt, done)
+    }
+}

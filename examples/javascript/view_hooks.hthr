@@ -81,7 +81,7 @@ namespace AccessProbe {
         base with { views = base.views with { table = table }, host = Web(λ id => id == 7), symbol = 0 }
     }
 
-    fn machine(base: Machine, index, value: Reply) → Machine {
+    fn callbacks(original: PropertyOps<Heap>, index, value: Reply) → Calls<Heap> {
         let allocate :=
             λ (kind: Allocation, s: Heap) => (9, s with { other = s.other with { exception = Some(kind) } });
         let get := λ (id: ℕ, key: PropertyKey, receiver: Value) => match key {
@@ -93,8 +93,12 @@ namespace AccessProbe {
             },
             _ => Eval::pure(Undefined),
         };
-        let ops := base.views.vm.ops with { allocate = allocate, get = get };
-        let vm := Calls::mk(ops, λ id => id == 8, λ _ _ => call(index, value));
+        let ops := original with { allocate = allocate, get = get };
+        Calls::mk(ops, λ id => id == 8, λ _ _ => call(index, value))
+    }
+
+    fn machine(base: Machine, index, value: Reply) → Machine {
+        let vm := callbacks(base.views.vm.ops, index, value);
         let p := reader(base);
         p with { views = p.views with { vm = vm } }
     }

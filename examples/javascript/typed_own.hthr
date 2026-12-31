@@ -1,6 +1,7 @@
 // Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
 // © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
 import self::typed_slots;
+import self::property_store;
 
 // ECMA-262 #sec-typedarray-getownproperty
 fn TypedTarget::get_own<S>(
@@ -20,6 +21,60 @@ fn TypedTarget::get_own<S>(
                 _ => Some(DataProperty(v, true, true, true)),
             }))
         },
+    }
+}
+
+// ECMA-262 #sec-typedarray-defineownproperty
+fn PropertyDescriptor::element_return(d: PropertyDescriptor) → Option<Bool> {
+    if d.configurable.is_some() && ! d.configurable.unwrap_or(false) {
+        Some(false)
+    } else if d.enumerable.is_some() && ! d.enumerable.unwrap_or(false) {
+        Some(false)
+    } else if d.is_accessor() {
+        Some(false)
+    } else if d.writable().is_some() && ! d.writable().unwrap_or(false) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+fn TypedTarget::define_element<S>(
+    t: TypedTarget<S>,
+    n: JSNumber,
+    desc: PropertyDescriptor,
+    nan: Interchange::Choices,
+) → Eval<ViewHeap<S>, Option<Bool>> {
+    let valid <- t.m.valid_index(t.view, n);
+    match valid {
+        None => Eval::pure(None),
+        Some(false) => Eval::pure(Some(false)),
+        Some(true) => match desc.element_return() {
+            Some(b) => Eval::pure(Some(b)),
+            None => match desc.value() {
+                None => Eval::pure(Some(true)),
+                Some(v) => {
+                    t.m.set_element(t.symbol, t.policy, t.view, n, v, nan).map(λ done => done.map(λ _ => true))
+                },
+            },
+        },
+    }
+}
+
+fn TypedTarget::define<S>(
+    t: TypedTarget<S>,
+    key: PropertyKey,
+    desc: PropertyDescriptor,
+    store: PropertyStore<ViewHeap<S>>,
+    nan: Interchange::Choices,
+) → Eval<ViewHeap<S>, Option<Bool>> {
+    let index := match key {
+        StringKey(text) => text.numeric_index(t.policy, t.digits),
+        SymbolKey(_) => None,
+    };
+    match index {
+        None => store.ops().define_own(t.id, key, desc).map(λ b => Some(b)),
+        Some(n) => t.define_element(n, desc, nan),
     }
 }
 

@@ -1,0 +1,53 @@
+// When conversion invalidates the index the first definition can report
+// success without writing anything. The same request, made again after
+// conversion, can be rejected before the callback gets another turn.
+import self::typed_definition;
+import self::typed_receiver;
+
+namespace TypedTarget {
+    theorem accepted_value<S>(
+        t: TypedTarget<S>, text: JSString, n: JSNumber, d: PropertyDescriptor, v: Value,
+        store: PropertyStore<ViewHeap<S>>, nan: Interchange::Choices, s, seen: ViewHeap<S>,
+        hit: text.numeric_index(t.policy, t.digits) = Some(n),
+        test: t.m.valid_index(t.view, n).run(s) = (Ok(Some(true)), seen),
+        allowed: d.permits_element() = true,
+        value: d.value() = Some(v),
+    ):
+        t.define(StringKey(text), d, store, nan).run(s) =
+        t.set(StringKey(text), v, Object(t.id), nan).run(seen)
+    {
+        have start := t.define_index(text, n, d, store, nan, s, seen, Some(true), hit, test);
+        rw(allowed, value) in start;
+        start
+    }
+
+    theorem changed_during_definition<S>(
+        t: TypedTarget<S>, text: JSString, n: JSNumber, d: PropertyDescriptor, v: Value, num: Numeric,
+        store: PropertyStore<ViewHeap<S>>, nan: Interchange::Choices, s, seen, after: ViewHeap<S>,
+        hit: text.numeric_index(t.policy, t.digits) = Some(n),
+        live: t.m.valid_index(t.view, n).run(s) = (Ok(Some(true)), seen),
+        allowed: d.permits_element() = true,
+        value: d.value() = Some(v),
+        converted: t.m.convert_element(t.symbol, t.policy, t.view.name, v).run(seen) = (Ok(num), after),
+        gone: t.m.valid_index(t.view, n).run(after) = (Ok(Some(false)), after),
+    ):
+        t.define(StringKey(text), d, store, nan).run(s) = (Ok(Some(true)), after)
+            ∧ t.define(StringKey(text), d, store, nan).run(after) = (Ok(Some(false)), after)
+    {
+        have first := t.accepted_value(text, n, d, v, store, nan, s, seen, hit, live, allowed, value);
+        have check := t.m.after_value(t.symbol, t.policy, t.view, n, v, nan, seen, after, num, converted);
+        have skip := t.m.miss_index(t.view, n, num, nan, after, after, gone).right;
+        have second := t.define_index(text, n, d, store, nan, after, after, Some(false), hit, gone);
+        ⟨by rw(first, t.own_set(text, n, v, nan, hit), Eval::map, Eval::bind, check, skip), second⟩
+    }
+
+    theorem minus_define<S>(
+        t: TypedTarget<S>, d: PropertyDescriptor, store: PropertyStore<ViewHeap<S>>, nan: Interchange::Choices,
+        s: ViewHeap<S>,
+    ): t.define(StringKey(JSString::ascii("-0")), d, store, nan).run(s) = (Ok(Some(false)), s) {
+        let n := JSNumber::zero(true);
+        have hit := JSString::signed_key(t.policy, t.digits);
+        have miss := t.m.bad_index(t.view, n, s, JSNumber::minus_zero_rejected);
+        t.define_index(JSString::ascii("-0"), n, d, store, nan, s, s, Some(false), hit, miss)
+    }
+}

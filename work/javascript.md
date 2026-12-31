@@ -6,7 +6,7 @@ reviewed: 2026-12-31
 A reader can take a real ECMA-262 rule through regeneration, correct a bad step without editing generated code, and prove a law that accounts for both results and side effects.
 
 ## Evidence
-The [design and feature list](../docs/library/javascript-design.md) follow 290 algorithms. A generated interpreter and congruence proofs support certified simplification of the nine read-only operators. `Host::or_coalesce_iff` characterizes `x || y` versus `x ?? y`. Mutating a rule broke a client proof and a local correction restored it. The two corrections for loose equality below apply to the 2026 release.
+The [design and feature list](../docs/library/javascript-design.md) follow 291 algorithms. A generated interpreter and congruence proofs support certified simplification of the nine read-only operators. `Host::or_coalesce_iff` characterizes `x || y` versus `x ?? y`. Mutating a rule broke a client proof and a local correction restored it. The two corrections for loose equality below apply to the 2026 release.
 
 `ShortCircuit::write_back_iff` characterizes an unconditional store. `PropertyOps::one_key` and `simple_key` distinguish when a computed key is converted. The [assignment comparison](../docs/library/javascript-assignments.md) found 28 distinct disagreements across 220 inputs per engine. Both Rust kernels replayed the 220 matching equations. The fixture uses the generated key conversion and records the method receiver and arguments. See [[literal-pattern-replay-cost]] for a cost measured during replay.
 
@@ -38,7 +38,7 @@ The [moving super comparison](../docs/library/javascript-assignments.md#which-pr
 
 `PropertyOps::expand_iff` characterizes expanding a logical assignment into a short circuit and simple assignment, including all right-hand effects. In the [scope experiment](../docs/library/javascript-assignments.md#which-binding-receives-the-write), `same_answer_wrong_object` shows the expressions can return the same symbol while updating different objects. The four shells returned 812 distinct traces for 360 inputs. Both Rust kernels and the checker proved in Lean accepted all 5,401 entries, including the intermediate heaps, 360 final equations and 452 disagreements, at the default per-proof limit.
 
-The [typed call index](../docs/library/javascript-design.md#which-rule-made-this-call) joins 1,709 steps to 599 tests, 642 calls and their generated definitions. It follows 117 narrowed arguments or receivers and marks eight that use explicit assertions. ESMeta agrees on ordered calls outside the BigInt table, which it omits. `MethodScope::base_cases` and the three null-base laws complete the successful-index cases for `super`.
+The [typed call index](../docs/library/javascript-design.md#which-rule-made-this-call) joins 1,720 steps to 607 tests, 647 calls and their generated definitions. It follows 117 narrowed arguments or receivers and marks eight that use explicit assertions. ESMeta agrees on ordered calls outside the BigInt table, which it omits. `MethodScope::base_cases` and the three null-base laws complete the successful-index cases for `super`.
 
 [Private elements](../docs/library/javascript-private.md) have per-object storage and the HTML host check. `Calls::install_during_assignment` proves that the right operand of `=` can install the very field it writes. `missing_before_rhs` rules this out for logical assignment. Both Rust kernels and the checker in Lean replayed 4,497 entries, including accessor, independence, duplicate and host stability laws.
 
@@ -186,6 +186,8 @@ The four [indexed reads](../scripts/ecma-import/compare-access.py) have 586 chec
 
 [DataView getters](../docs/library/javascript-views.md) cover three getters and three witness operations. `ViewWitness::boundary` gives the least required buffer size. `Views::length_change` and `Views::offset_change` characterize the effects of merged #3972, including shared length reads. Five engine runs match the release on all 205 fixtures. QuickJS supports 31 and agrees on all of them.
 
+[Indexed definition](../docs/library/javascript-views.md#can-a-successful-definition-leave-no-element) can succeed, then refuse the same descriptor after the value hook invalidates the index. `changed_during_definition` identifies the exact heap on both calls. The 156 fixtures include both successful and throwing callbacks, absent fields and seven ways to avoid a conversion.
+
 [Ordinary definition](../docs/library/javascript-descriptors.md) checks all six attributes, omitted fields, locked properties and kind changes. `ObjectHeap::assignment` relates the two assignment edits to the general validator. `ObjectHeap::define_twice` proves the second definition gives the same result and heap observations as the first. The three editions agree on shared inputs. The older classifiers also accept an absent record.
 
 [Own descriptors](../docs/library/javascript-views.md#what-can-a-descriptor-tell-us-about-deletion) cover ordinary cells, indexed TypedArray properties and `Reflect.deleteProperty`. `TypedTarget::same_descriptor` proves a numeric element can resist deletion while its identical copy disappears. The [fixture](../scripts/ecma-import/typedcopy-cases.js) has 108 predictions across all twelve element types. The `typed-own` group adds 64 Test262 files.
@@ -208,6 +210,8 @@ The caller supplies decimal formatting outside the index specialization, functio
 The memory model covers finite histories of one agent with an empty host order. Extend the validity proof to read-modify-write operations and several agents. Keep the separate membership tests visible until the block condition in the specification is clear.
 
 ## Resume
+Check `examples/javascript/typed_define_effect.hthr` and run `scripts/ecma-import/compare-typeddefine.py --engine node --replay`. Keep the first validity observation separate from the test after conversion.
+
 Run `scripts/ecma-import/descriptor_editions.py` and check `examples/javascript/define_twice.hthr`. For observable definitions keep effects of reading the descriptor object separate from checking the resulting record. Include a getter that changes the next descriptor field.
 
 Check `examples/javascript/typed_twins.hthr` and `examples/javascript/typed_delete_effect.hthr`. Run `scripts/ecma-import/compare-typedcopy.py --engine node --replay`. Follow indexed own-property definition through the attribute restrictions and the two possible validity tests. Distinguish rejection before value conversion from a successful call that writes no bytes.

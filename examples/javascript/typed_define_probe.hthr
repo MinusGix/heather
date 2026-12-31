@@ -1,0 +1,106 @@
+// Compare both results, the number of calls, their receiver and hint,
+// and whether the element still exists after the second definition.
+import self::typed_define_twice;
+
+namespace DefineProbe {
+    inductive Response {
+        Returned(ok: Bool),
+        ThrewNull,
+        ThrewOther,
+        Blocked,
+    }
+
+    fn response(r: Reply) → Response {
+        match r {
+            Ok(Some(b)) => Returned(b),
+            Ok(None) => Blocked,
+            Err(Null) => ThrewNull,
+            Err(_) => ThrewOther,
+        }
+    }
+
+    fn exact(e: AccessProbe::Event) → Bool {
+        match e.arguments {
+            [hint] => e.receiver == Object(5) && hint == Str(JSString::ascii("number")),
+            _ => false,
+        }
+    }
+
+    fn Row → Sort { Response × Response × ℕ × Bool × Reply }
+
+    fn sequence(s: Heap, act, has: Eval<Heap, Option<Bool>>) → Row {
+        let (a, mid) := act.run(s);
+        let (b, end) := act.run(mid);
+        let calls := end.other.calls;
+        (response(a), response(b), calls.len(), calls.all(exact), has.run(end).fst)
+    }
+
+    theorem observations(
+        s, out: Heap, act, has: Eval<Heap, Option<Bool>>, a, b, member: Reply, calls: List<AccessProbe::Event>,
+        begin: act.run(s) = (a, out),
+        again: act.run(out) = (b, out),
+        last: has.run(out) = (member, out),
+        seen: out.other.calls = calls,
+    ): sequence(s, act, has) = (response(a), response(b), calls.len(), calls.all(exact), member) {
+        by rw(sequence, begin, again, last, seen)
+    }
+
+    theorem recorded: exact(AccessProbe::event(5)) = true { Refl() }
+
+    theorem replies(abrupt: Bool): response(first(abrupt)) = (if abrupt { ThrewNull } else { Returned(true) }) {
+        match abrupt {
+            _ => Refl(),
+        }
+    }
+
+    fn run(base: Base, t: Target, text: JSString, d: PropertyDescriptor, s: Heap) → Row {
+        let act := t.define(StringKey(text), d, base.store, base.nan);
+        sequence(s, act, t.reflect_has(Str(text)))
+    }
+
+    theorem changed(
+        base: Base, t: Target, text: JSString, n: JSNumber, s, out: Heap, abrupt: Bool, num: Numeric,
+        hit: text.numeric_index(t.policy, t.digits) = Some(n),
+        live: t.m.valid_index(t.view, n).run(s) = (Ok(Some(true)), s),
+        done: t.m.convert_element(t.symbol, t.policy, t.view.name, Object(5)).run(s) =
+            (if abrupt { Err(Null) } else { Ok(num) }, out),
+        gone: t.m.valid_index(t.view, n).run(out) = (Ok(Some(false)), out),
+        record: out.other.calls = [AccessProbe::event(5)],
+    ):
+        run(base, t, text, desc, s) =
+        (if abrupt { ThrewNull } else { Returned(true) }, Returned(false), 1, true, Ok(Some(false)))
+    {
+        have ⟨a, b, member⟩ := twice(t, base.store, base.nan, text, n, s, out, abrupt, num, hit, live, done, gone);
+        let act := t.define(StringKey(text), desc, base.store, base.nan);
+        let has := t.reflect_has(Str(text));
+        have result := observations(s, out, act, has, first(abrupt), Ok(Some(false)), Ok(Some(false)),
+            [AccessProbe::event(5)], a, b, member, record);
+        have checked: [AccessProbe::event(5)].all(exact) = true := { rw(List::all, recorded); Refl() };
+        rw(checked, replies) in result;
+        result
+    }
+
+    fn trial(base: Base, name: TypedArrayName, k: TwinProbe::Layout, abrupt: Bool) → Row {
+        run(base, target(base, name, k, abrupt), JSString::ascii("0"), desc, initial(name, k))
+    }
+
+    theorem witness(base: Base, name: TypedArrayName, k: TwinProbe::Layout, abrupt: Bool):
+        trial(base, name, k, abrupt) =
+        (if abrupt { ThrewNull } else { Returned(true) }, Returned(false), 1, true, Ok(Some(false)))
+    {
+        let t := target(base, name, k, abrupt);
+        let s := initial(name, k);
+        let out := after(name, k);
+        have same: t.view.name = name := match k {
+            _ => Refl(),
+        };
+        have input: t.m.convert_element(t.symbol, t.policy, t.view.name, Object(5)).run(s) =
+            (if abrupt { Err(Null) } else { Ok(converted_zero(name)) }, out) := {
+                rw(same);
+                converted(base, name, k, abrupt)
+            };
+        have hit := JSString::zero_key(t.policy, t.digits, DecimalKey::prints_zero(base.target.digits));
+        changed(base, t, JSString::ascii("0"), zero, s, out, abrupt, converted_zero(name), hit,
+            inside(base, name, k, abrupt), input, outside(base, name, k, abrupt), Refl())
+    }
+}

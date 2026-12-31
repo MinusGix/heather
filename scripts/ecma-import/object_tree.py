@@ -68,7 +68,7 @@ def expression(node):
     if kind == "ReturnIfAbruptExpression":
         if data["check"] is False:
             name, _ = operation(data["expr"])
-            require(name == "OrdinaryDelete", "expected ? before an effectful call")
+            require(name in ("OrdinaryDelete", "OrdinaryDefineOwnProperty"), "expected ? before an effectful call")
             return "! " + expression(data["expr"])
         return "? " + expression(checked(node))
     if kind == "ThisLiteral":
@@ -171,6 +171,12 @@ def condition(node):
         require(any(all(k in c for c in (left, right)) for k in ("PredicateCondition", "IsAreCondition", "BinaryCondition")),
                 "unexpected disjunction")
         return condition(left) + " or " + condition(right)
+    if kind == "HasFieldCondition" and data["form"] == {"Field": {}}:
+        require(data["negation"] is False and data["tyOpt"] is None, "expected field presence")
+        field, = data["field"]
+        name = unwrap(field, "FieldLiteral")["name"]
+        article = "an" if name.startswith(("A", "E", "I", "O", "U")) else "a"
+        return f"_{variable(data['ref'])}_ has {article} [[{name}]] field"
     if kind == "HasFieldCondition":
         require(type(data["negation"]) is bool and data["form"] == {"InternalSlot": {}} and data["tyOpt"] is None,
                 "expected an internal slot check")

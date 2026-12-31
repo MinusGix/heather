@@ -13,7 +13,7 @@ import element_table
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "ee54049b55db46e6148894a69d1cf00cc8b9f0f2d416e630ce27ac0f3e3bd8c8"
+SNAPSHOT_SHA256 = "a5662247dff047a372283807ab8464609852e7309f0102326da0f209b0c6a8d4"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -144,6 +144,7 @@ ORDINARY_OWN = "sec-ordinarygetownproperty"
 OWN_LOOKUP = DIRECTORY / "own_lookup.hthr"
 TYPED_OWN = DIRECTORY / "typed_own.hthr"
 INDEX_OWN = "sec-typedarray-getownproperty"
+INDEX_DEFINE = "sec-typedarray-defineownproperty"
 INDEX_DELETE = "sec-typedarray-delete"
 INDEX_HAS = "sec-typedarray-hasproperty"
 INDEX_GET = "sec-typedarray-get"
@@ -151,6 +152,7 @@ INDEX_SET = "sec-typedarray-set"
 INDEX_METHODS = {
     INDEX_OWN: (f"[[GetOwnProperty]] ( {KEY}): a normal completion containing "
                 "either a Property Descriptor or *undefined*"),
+    INDEX_DEFINE: f"[[DefineOwnProperty]] ( {KEY}_Desc_: a Property Descriptor, {MAY_THROW}",
     INDEX_DELETE: f"[[Delete]] ( {KEY}): a normal completion containing a Boolean",
     INDEX_HAS: f"[[HasProperty]] ( {KEY}{MAY_THROW}",
     INDEX_GET: f"[[Get]] ( {KEY}{RECEIVER}{VALUE_RESULT}",

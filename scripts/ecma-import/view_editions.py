@@ -49,9 +49,9 @@ def excerpt(text, revision):
 
 
 PINS = pins("view",
-            "0daa4468f2ca6be46ea562d23b5b7d3212daaf6ae7ec06bed31bb34232d4d781",
-            "276066fefaef7faea6e1998acbaed280eb3bd1529e5f2d9ba42bc6e2c10070dc",
-            "bc76cea379237e4575e7516a29610d6116b330adea7d198582dc821e2bbdd682")
+            "741494bfd32d8b307a9ffe5b44f4517382d69f69cf0bea5da955d329a43f8354",
+            "0bd9c37b88f3f88920ff7aa4235a6693b559870e5e2dcdb32d1f8b81eeb905f7",
+            "ae48bfb155f505b77372298bad6bcad63f49a3e7db1ba415a97f45a0529f878b")
 
 
 def snapshot(path, raw=None):

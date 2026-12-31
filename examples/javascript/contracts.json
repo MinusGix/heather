@@ -123,6 +123,7 @@
     "sec-requireinternalslot": 13125,
     "sec-typedarray-getownproperty": 14695,
     "sec-typedarray-hasproperty": 14716,
+    "sec-typedarray-defineownproperty": 14734,
     "sec-typedarray-get": 14760,
     "sec-typedarray-set": 14780,
     "sec-typedarray-delete": 14804,

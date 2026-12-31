@@ -46,6 +46,7 @@ import typed_create_probes
 import typed_receiver_probes
 import reflect_id_probes
 import typed_copy_probes
+import typed_define_probes
 import typed_create_tree
 import typed_index_tree
 import typed_key_tree
@@ -55,7 +56,7 @@ import define_tree
 from source import (DESC_ACCESS, DESC_DATA, DESC_GENERIC, DESC_COMPLETE, DESCRIPTORS, DESCRIPTOR_SOURCE,
                     COMPATIBLE_DESC, VALIDATE_DESC, DEFINE_ORDINARY, DEFINE_SOURCE)
 import reflect_tree
-from source import ORDINARY_OWN, OWN_LOOKUP, INDEX_OWN, INDEX_DELETE, TYPED_OWN, REFLECT_DELETE
+from source import ORDINARY_OWN, OWN_LOOKUP, INDEX_OWN, INDEX_DEFINE, INDEX_DELETE, TYPED_OWN, REFLECT_DELETE
 from source import REFLECT, REFLECT_SET, REFLECT_HAS, REFLECT_GET, REFLECT_METHODS
 from source import CANONICAL, CANONICAL_SOURCE, INDEX_GET, INDEX_HAS, INDEX_KEYS, INDEX_SET, TYPED_METHODS
 from source import TYPED_ELEMENT_OPS, TYPED_ELEMENTS, TYPED_GET, TYPED_SET, VALID_INDEX
@@ -443,7 +444,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 290)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 291)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -495,8 +496,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (303, 1765))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (291, 1709, 82))
+        self.assertEqual((full["blocks"], full["steps"]), (304, 1776))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (292, 1720, 82))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -1177,6 +1178,43 @@ class SourceMap(unittest.TestCase):
             rule = rules[k]
             changed = replace(rule, steps=tuple(s.replace(before, after) for s in rule.steps))
             with self.subTest(key=k, before=before):
+                self.assertNotIn(needle, emit(rule)[0])
+                self.assertIn(needle, emit(changed)[0])
+
+    def test_index_definition_requires_stages_and_validates_effects(self):
+        rule, = (r for r in self.rules if r.clause == INDEX_DEFINE)
+        for before, after in (
+            ("IsValidIntegerIndex(_O_, _numericIndex_)", "IsValidIntegerIndex(_O_, _P_)"),
+            ("has a [[Configurable]]", "has a [[Writable]]"),
+            ("and _Desc_.[[Enumerable]]", "and _Desc_.[[Configurable]]"),
+            ("IsAccessorDescriptor(_Desc_)", "IsDataDescriptor(_Desc_)"),
+            ("_Desc_.[[Writable]]", "_O_.[[Writable]]"),
+            ("has a [[Value]]", "does not have a [[Value]]"),
+            ("_numericIndex_, _Desc_.[[Value]]", "_P_, _Desc_.[[Value]]"),
+            ("_Desc_.[[Value]]", "_Desc_.[[Writable]]"),
+            ("? TypedArraySetElement", "! TypedArraySetElement"),
+            ("! OrdinaryDefineOwnProperty", "? OrdinaryDefineOwnProperty"),
+            ("_O_, _P_, _Desc_", "_O_, _numericIndex_, _Desc_"),
+        ):
+            changed = replace(rule, steps=tuple(s.replace(before, after) for s in rule.steps))
+            with self.subTest(before=before):
+                self.assertNotEqual(rule.steps, changed.steps)
+                with self.assertRaises(ValueError):
+                    emit(changed)
+                with self.assertRaises(ValueError):
+                    check_rule(changed, self.interfaces)
+        for before, after, needle in (
+            ("_numericIndex_) is *false*", "_numericIndex_) is *true*", "Some(true) => Eval::pure(Some(false))"),
+            ("_Desc_.[[Configurable]] is *false*", "_Desc_.[[Configurable]] is *true*",
+             "&& d.configurable.unwrap_or(false)"),
+            ("_Desc_.[[Enumerable]] is *false*", "_Desc_.[[Enumerable]] is *true*",
+             "&& d.enumerable.unwrap_or(false)"),
+            ("is *true*, return", "is *false*, return", "if ! d.is_accessor()"),
+            ("_Desc_.[[Writable]] is *false*", "_Desc_.[[Writable]] is *true*", "&& d.writable().unwrap_or(false)"),
+            ("Return *true*", "Return *false*", "done.map(λ _ => false)"),
+        ):
+            changed = replace(rule, steps=tuple(s.replace(before, after) for s in rule.steps))
+            with self.subTest(before=before):
                 self.assertNotIn(needle, emit(rule)[0])
                 self.assertIn(needle, emit(changed)[0])
 
@@ -2584,8 +2622,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 290, "steps": 1709, "tests": 599, "assertions": 82, "calls": 642,
-            "propagate": 352, "normal": 17, "refinements": 117, "from_assertions": 8, "suppressed": 4,
+            "rules": 291, "steps": 1720, "tests": 607, "assertions": 82, "calls": 647,
+            "propagate": 353, "normal": 18, "refinements": 117, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -3857,6 +3895,35 @@ class DescriptorTests(unittest.TestCase):
 
 
 class TypedViewTests(unittest.TestCase):
+    def test_repeated_definition_records_both_calls_and_the_final_index(self):
+        p = typed_define_probes
+        rows = p.cases()
+        self.assertEqual(len(rows), 156)
+        self.assertEqual(len(set(c.term() for c in rows)), len(rows))
+        self.assertEqual(len(set(tuple(c.input()) for c in rows)), len(rows))
+        self.assertEqual(len({p.predict(c) for c in rows}), 4)
+        for case in rows:
+            if case.kind in p.QUIET:
+                same = case.kind in ("SameFlags", "EmptyEdit")
+                given = [same, same, 0, True, True]
+            else:
+                given = ["null" if case.abrupt else True, False, 1, True, False]
+            self.assertEqual(case.proposal(p.answer(given)), p.predict(case))
+            for i, other in enumerate(("other", not given[1], 1 - given[2], False, not given[4])):
+                changed = given.copy()
+                changed[i] = other
+                self.assertNotEqual(case.proposal(p.answer(changed)), p.predict(case))
+        for wrong in ([1, False, 1, True, False], ["throw", True, 1, True, False], [False] * 5,
+                      [True, False, -1, True, False], [True, False, 1, 1, False], [False] * 4, "no BigInt"):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                p.answer(wrong)
+        observed = ["no resize" if "no resize" in c.features() else p.answer([True, False, 1, True, False])
+                    for c in rows]
+        self.assertEqual(p.available(rows, {"shell": observed})["shell"].count(None), 48)
+        observed[next(i for i, c in enumerate(rows) if "no resize" in c.features())] = "no detach"
+        with self.assertRaises(ValueError):
+            p.available(rows, {"shell": observed})
+
     def test_copied_property_observations_preserve_outcomes_and_skip_order(self):
         p = typed_copy_probes
         rows = p.cases()
@@ -6318,6 +6385,15 @@ class Check(unittest.TestCase):
                              "d.value().map(λ v => v.is_strictly_equal(x))", "descriptor_allowed.hthr")
         self.reject_mutation(DEFINE_SOURCE, "Some(ops.put(id))", "Some(ops.put(id + 1))",
                              "property_store.hthr")
+
+    def test_define_on_an_element_needs_the_first_test_and_converts_the_given_value(self):
+        self.reject_mutation(TYPED_OWN, "! d.enumerable.unwrap_or(false)", "d.enumerable.unwrap_or(false)",
+                             "typed_limits.hthr")
+        self.reject_mutation(TYPED_OWN, "Some(false) => Eval::pure(Some(false))",
+                             "Some(false) => Eval::pure(Some(true))", "typed_definition.hthr")
+        self.reject_mutation(TYPED_OWN, "n, v, nan)", "n, Undefined, nan)", "typed_definition.hthr")
+        self.reject_mutation(TYPED_OWN, "define_own(t.id, key, desc)", "define_own(t.id + 1, key, desc)",
+                             "typed_definition.hthr")
 
     def test_descriptor_proofs_require_the_flags_and_both_deletion_results(self):
         self.reject_mutation(OWN_LOOKUP, "=> Some(AccessorProperty(g, p, e, c))",

@@ -758,6 +758,93 @@ for 40 runs and all four shells lacked immutable buffers for eight runs
 combined. The `reflect` group also includes the 11 `Reflect.deleteProperty`
 files. Both modes of all 50 Reflect files passed on all four shells.
 
+## Can a successful definition leave no element?
+
+An ordinary property [can be defined twice](javascript-descriptors.md)
+with the same internal descriptor. Both calls return the same Boolean
+and the second leaves every lookup unchanged. Try this with an indexed
+element instead.
+
+```js
+const b = new ArrayBuffer(1, { maxByteLength: 1 })
+const a = new Uint8Array(b)
+let calls = 0
+const d = {
+    value: {
+        [Symbol.toPrimitive]() {
+            calls++
+            b.resize(0)
+            return false
+        }
+    }
+}
+
+const first = Reflect.defineProperty(a, "0", d)
+const second = Reflect.defineProperty(a, "0", d)
+// [first, second, calls, Reflect.has(a, "0")] is [true, false, 1, false]
+```
+
+1. The [generated definition](../../examples/javascript/typed_own.hthr)
+   checks the index while the view still has one element. It accepts
+   the descriptor and calls `TypedArraySetElement` with the value object.
+2. Converting that object shrinks the buffer. The assignment helper
+   checks the index **again** on the resulting heap. It finds no element
+   to write and returns normally. The definition returns `true`.
+3. The second definition finds no element on its **first** check.
+   It returns `false` without calling the hook.
+
+[`changed_during_definition`](../../examples/javascript/typed_define_effect.hthr)
+proves this pair of results for every accepted value descriptor whose
+conversion ends with an invalid index and an effect-free validity check.
+The heap after each call is exactly the one left by conversion. That
+rules out a stray write to an ordinary property as well as a byte write.
+The [more general rule](../../examples/javascript/typed_definition.hthr)
+passes the state of the first check to the assignment. A shared buffer
+can record a length read there.
+
+A rejection can happen even with a live index. The element reports
+`configurable: true`. Asking to set it to `false` is forbidden. The same
+goes for `writable` and `enumerable`. An accessor field also suffices to
+reject, even `get: undefined`. The [flag proof](../../examples/javascript/typed_limits.hthr)
+explains why omitting all three flags works. If a definition is refused
+or supplies no value, [no value conversion runs](../../examples/javascript/typed_quiet.hthr).
+A Symbol or a noncanonical numeric spelling goes to
+[ordinary definition](../../examples/javascript/property_store.hthr).
+
+### Reproduce the two definitions
+
+```sh
+python3 scripts/ecma-import/compare-typeddefine.py --engine node --replay
+python3 scripts/ecma-import/shell_tests.py target/ecma/test262 --engine node --group typed-define
+```
+
+The [fixture](../../scripts/ecma-import/typeddefine-cases.js) uses all
+twelve element types. It detaches a fixed buffer or shrinks a resizable
+buffer under a tracking or fixed-length view. The callback either
+returns `false`, convertible to both `0` and `0n`, or throws `null`
+after the same edit. The caller catches the exception before trying
+again. Seven more descriptors per type exercise [the paths that need
+no conversion](../../examples/javascript/typed_define_quiet.hthr).
+
+[The observation proof](../../examples/javascript/typed_define_probe.hthr)
+checks both outcomes, the call count, the receiver and number hint,
+and membership after the second attempt. It follows the actual
+[primitive conversion](../../examples/javascript/typed_define_call.hthr).
+The fixture supplies the callback's buffer edit and the plain descriptor
+as an internal record. The theorem begins after reading the descriptor
+object. A getter on that object could run even on the second attempt.
+
+Both Rust kernels checked all 156 predictions. Chromium 156, Firefox
+153.5.1 and both Node versions matched all 156 each. SpiderMonkey
+128 matched 143 and QuickJS matched 77. The latter two shells lacked
+Float16, and QuickJS also lacked detachment and resizing. All 844
+supported observations agreed. At least one engine exercised each
+case.
+
+The `typed-define` group covers 55 pinned [Test262 files](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7/test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty).
+Across the four shells 416 runs passed. QuickJS lacked detachment for
+16 runs. All four shells lacked immutable buffers for eight runs combined.
+
 ## Writing through a second view
 
 A setter can finish successfully even when its index callback has just

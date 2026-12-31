@@ -1,0 +1,69 @@
+// Definitions which cannot call the conversion hook. These checks work
+// on fixed buffers even when the host offers no way to detach or resize.
+import self::typed_define_probe;
+import self::typed_quiet;
+
+namespace DefineProbe {
+    inductive Edit {
+        EmptyEdit,
+        SameFlags,
+        LockConfigurable,
+        LockEnumerable,
+        LockWritable,
+        ClearGetter,
+        ClearSetter,
+    }
+
+    fn edit(e: Edit) → PropertyDescriptor {
+        match e {
+            EmptyEdit => PropertyDescriptor::empty,
+            SameFlags => PropertyDescriptor::mk(WritableField(true), Some(true), Some(true)),
+            LockConfigurable => desc with { configurable = Some(false) },
+            LockEnumerable => desc with { enumerable = Some(false) },
+            LockWritable => PropertyDescriptor::mk(ValueField(Object(5), Some(false)), None, None),
+            ClearGetter => PropertyDescriptor::mk(GetterField(None, None), None, None),
+            ClearSetter => PropertyDescriptor::mk(SetterField(None), None, None),
+        }
+    }
+
+    theorem quiet(e: Edit): edit(e).permits_element() = false ∨ edit(e).value() = None {
+        match e {
+            EmptyEdit => Inr(Refl()),
+            SameFlags => Inr(Refl()),
+            _ => Inl(Refl()),
+        }
+    }
+
+    theorem unchanged(
+        base: Base, t: Target, text: JSString, n: JSNumber, s: Heap, e: Edit,
+        hit: text.numeric_index(t.policy, t.digits) = Some(n),
+        live: t.m.valid_index(t.view, n).run(s) = (Ok(Some(true)), s),
+        empty: s.other.calls = [],
+    ):
+        run(base, t, text, edit(e), s) =
+        (Returned(edit(e).permits_element()), Returned(edit(e).permits_element()), 0, true, Ok(Some(true)))
+    {
+        have ok := t.quiet_definition(text, n, edit(e), base.store, base.nan, s, s, hit, live, quiet(e));
+        have last := t.membership(base.store.slots, text, n, s, s, true, hit, live).left;
+        let act := t.define(StringKey(text), edit(e), base.store, base.nan);
+        let has := t.reflect_has(Str(text));
+        let result: Reply := Ok(Some(edit(e).permits_element()));
+        observations(s, s, act, has, result, result, Ok(Some(true)), [], ok, ok, last, empty)
+    }
+
+    fn dry(base: Base, name: TypedArrayName, e: Edit) → Row {
+        run(base, target(base, name, FixedCell, true), JSString::ascii("0"), edit(e), initial(name, FixedCell))
+    }
+
+    theorem still_present(base: Base, name: TypedArrayName, e: Edit):
+        dry(base, name, e) =
+        (Returned(edit(e).permits_element()), Returned(edit(e).permits_element()), 0, true, Ok(Some(true)))
+    {
+        let t := target(base, name, FixedCell, true);
+        let s := initial(name, FixedCell);
+        let text := JSString::ascii("0");
+        have hit := JSString::zero_key(t.policy, t.digits, DecimalKey::prints_zero(base.target.digits));
+        have live := inside(base, name, FixedCell, true);
+        unchanged(base, t, text, zero, s, e, hit, live, Refl())
+    }
+}

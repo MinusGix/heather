@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from references import COMPUTED, NAMED
 from source import REFLECT_GET, REFLECT_SET, REFLECT_METHODS
 from source import DEFINE_ORDINARY, DEFINE_RULES
-from source import CANONICAL, INDEX_GET, INDEX_HAS, INDEX_SET, INDEX_DELETE, INDEX_OWN
+from source import CANONICAL, INDEX_GET, INDEX_HAS, INDEX_SET, INDEX_DELETE, INDEX_DEFINE, INDEX_OWN
 from source import TYPED_ACCESSORS, TYPED_GET, TYPED_INIT, TYPED_SET, TYPED_VALIDATE
 from source import (ASSIGNMENT, BINDING_HEADERS, COLLECTION_BUILTINS, VIEW_ACCESSORS, VIEW_METHODS, VIEW_VALUES, VIEW_WRITE, DATE, DELETE, MAKE_SUPER, MEMBER, OBJECT_HEADERS, ORDER_OPERATORS, RELATIONAL,
                     INDEX_BUILTINS, INTEGER_RANGE, NUMBER_WIDTH_HEADERS, ROUNDING_HEADERS, POINT_HEADERS, STRING_BUILTINS, TO_INTEGER, SUPER, THIS_HEADERS, UTF16_HEADERS,
@@ -348,6 +348,9 @@ def audit(algorithm, calls, arities):
         require(calls.other["InvokeMethodExpression"] == 1, "expected one descriptor lookup")
     if algorithm.clause == INDEX_OWN:
         extra["OrdinaryGetOwnProperty"] = ("", 2)
+    if algorithm.clause == INDEX_DEFINE:
+        extra.update({"IsAccessorDescriptor": ("", 1), "TypedArraySetElement": ("?", 3),
+                      "OrdinaryDefineOwnProperty": ("!", 3)})
     if algorithm.clause == INDEX_DELETE:
         extra["OrdinaryDelete"] = ("!", 2)
     if algorithm.clause == INDEX_GET:
@@ -475,7 +478,8 @@ def audit(algorithm, calls, arities):
     for name in calls.other:
         require(name in syntax, f"unexpected call or node {name}")
     expected = {"ToPropertyKey": 1, "GetSuperBase": 1, "IsLooselyEqual": 12, "Array.prototype.at": 1,
-                "NumericToRawBytes": 1, "CanonicalNumericIndexString": 2, "TypedArray.[[Delete]]": 1}
+                "NumericToRawBytes": 1, "CanonicalNumericIndexString": 2, "TypedArray.[[Delete]]": 1,
+                "TypedArray.[[DefineOwnProperty]]": 1}
     require(calls.assertions == expected.get(algorithm.name, 0),
             "unexpected ! assertion of normal completion")
 

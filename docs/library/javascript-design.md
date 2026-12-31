@@ -20,7 +20,7 @@ both directions of the general claim. For necessity, give the two operators
 a right operand that throws. If just one reads it, one result is a value
 and the other is a throw.
 
-The [generated index](../../examples/javascript/README.md) links all 290 algorithms to
+The [generated index](../../examples/javascript/README.md) links all 291 algorithms to
 source lines in the pinned standard and to the definitions and proofs
 they generate. The experiment uses the
 [2026 edition of ECMA-262](https://github.com/tc39/ecma262/tree/0248456c758431e4bb8e5d26333ff1865123c9cd).
@@ -200,15 +200,19 @@ which definition implements a method. Each implementation's parameters
 and result must match the common table signature.
 
 The [call checker](../../scripts/ecma-import/check_calls.py) visits
-the 1,709 numbered steps and indexes 517 conditions and 82 assertions.
+the 1,720 numbered steps and indexes 525 conditions and 82 assertions.
 It checks the kind of call, receiver, arity including optional arguments,
-input types and completion markers at 642 sites. Of these calls 352
-propagate an abrupt completion with `?`. The seventeen `!` sites each require an
+input types and completion markers at 647 sites. Of these calls 353
+propagate an abrupt completion with `?`. The eighteen `!` sites each require an
 individual explanation of normal completion.
 
 - `ToPropertyKey` has a primitive by the result type of the translated
   `ToPrimitive`. It returns Symbols directly. The remaining case is
   [`Calls::normal_string`](../../examples/javascript/key_laws.hthr).
+- TypedArray definition calls `OrdinaryDefineOwnProperty` at a Symbol or
+  a String with no canonical numeric index. For this case
+  [`TypedTarget::ordinary_define`](../../examples/javascript/typed_definition.hthr)
+  uses [normal completion on a property store](../../examples/javascript/property_store.hthr).
 - TypedArray deletion calls `OrdinaryDelete` only for a nonnumeric
   name or a Symbol. At those keys, own lookup reads ordinary storage.
   [`OrdinarySlots::normal_delete`](../../examples/javascript/typed_own_laws.hthr)
@@ -317,6 +321,7 @@ and produce a perfectly well-typed definition.
 | `Date.prototype[Symbol.toPrimitive]` | Check the receiver and hint before selecting the ordinary method order |
 | `IsDataDescriptor`, `IsAccessorDescriptor`, `IsGenericDescriptor`, `CompletePropertyDescriptor` | Classify partial records and fill omitted attributes |
 | `ValidateAndApplyPropertyDescriptor`, `IsCompatiblePropertyDescriptor`, `OrdinaryDefineOwnProperty` | Check the current descriptor and extensibility, then refuse, succeed without a write or install one property |
+| TypedArray `[[DefineOwnProperty]]` | [Prove when conversion can erase an element during a successful definition](javascript-views.md#can-a-successful-definition-leave-no-element) |
 | `OrdinaryDelete` and Evaluation of `delete` | Check configurability, remove one own property and turn a strict refusal into a throw |
 | `IsCallable` and Evaluation of `typeof` | Test for a `[[Call]]` internal method, distinguish an unresolvable reference and apply the optional web rule |
 | `IsLooselyEqual`, `==`, `!=` | [Loose equality](javascript-loose.md), with user code, web compatibility and exact mixed numeric comparisons |
@@ -449,7 +454,8 @@ callers interpret the resulting command with or without a writer.
 proves that `ObjectHeap::define` agrees with this translation on both
 edits issued by `OrdinarySet`. [`ObjectHeap::define_twice`](../../examples/javascript/define_twice.hthr)
 shows why repeating any one descriptor preserves the Boolean result
-and every lookup in the heap.
+and every lookup in the heap. An [indexed element](javascript-views.md#can-a-successful-definition-leave-no-element)
+can give a different answer on the second request.
 
 The optional `extra` state belongs to
 the caller. An accessor can update both the store and that state, and
@@ -1401,7 +1407,7 @@ adds an alternative set of rules from a Stage 3 proposal. Run
 `scripts/ecma-import/nonextensible.py --edits` to see the deletions
 and insertions next to their generated definitions. Its separate
 namespace lets a theorem quantify over both versions at once. The
-290-rule count covers the released algorithms only.
+291-rule count covers the released algorithms only.
 
 ### Reviewing another edition
 
@@ -1422,7 +1428,7 @@ prompt to investigate. Equivalent algorithms can use different control
 flow.
 
 This caught several changes in [a later draft](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html).
-Of 270 shared clauses, 202 changed. Several variables were renamed,
+Of 271 shared clauses, 203 changed. Several variables were renamed,
 including the parameter of `ToBoolean`. `SameValueNonNumber` split its
 Boolean test into two cases. The reader verifies that exactly the two
 equal pairs return true before translating this table to Boolean equality.
@@ -1430,7 +1436,7 @@ The reader accepts `[[Getter]]` and `[[Setter]]` as the new spellings of
 the accessor fields. For private elements these names must agree with
 the field table of that edition. The draft already uses both corrected
 steps of loose equality and folds the finiteness check into the mixed
-numeric guard. Of the 287 surviving rules, 284 agreed directly, including the additional
+numeric guard. Of the 288 surviving rules, 285 agreed directly, including the additional
 definitions for loop iteration, hint strings and the pure part of
 `ToString`. Changing `null` to `+0` in the test above breaks the
 agreement proof for `??`.
@@ -1494,7 +1500,7 @@ mode and the error class on the coercing path. That last change leaves
 the Date call unaffected and still fails the helper comparison.
 
 Going back to [ECMAScript 2025](https://github.com/tc39/ecma262/blob/84b38ad852ff426795fa29cebc06949027336c64/spec.html)
-changed 155 of the 270 clauses present in both editions. The two Map
+changed 155 of the 271 clauses present in both editions. The two Map
 insertion methods and `IsGrowableSharedArrayBuffer` have no earlier body. The review tool reports their
 absence only for this exact digest. The following changes deserve particular care.
 
@@ -1571,7 +1577,7 @@ absence only for this exact digest. The following changes deserve particular car
   in ES2025 also accept an absent descriptor. Each returns false for
   that case. On present records all three agree with the release.
 
-The review reports 279 direct comparisons after corrections and eight
+The review reports 280 direct comparisons after corrections and eight
 qualified ones.
 
 The result compares **translations**. It cannot validate the translator
@@ -1623,16 +1629,16 @@ by merged [#3806](https://github.com/tc39/ecma262/pull/3806).
 
 The full-file inventory counts 2,218 `emu-alg` blocks after omitting
 blocks marked `example`, and 14,170 numbered lines. The selection covers
-291 blocks and 1,709 lines. The extra block is inside the String row
+292 blocks and 1,720 lines. The extra block is inside the String row
 of `ToBigInt`. Block, line, production and operation counts
 differ. A single line can contain an entire conditional return. These
 counts describe the input syntax and say nothing about conformance.
 
 | Leading word after a step annotation | Selected | Full file | What still needs work |
 |---|---:|---:|---|
-| Let | 527 | 4,836 | Type inference for records, closures and more result kinds |
-| If | 502 | 2,935 | Generalize the refinements and branch joins |
-| Return | 348 | 2,599 | Completion Records, including empty values |
+| Let | 528 | 4,836 | Type inference for records, closures and more result kinds |
+| If | 510 | 2,935 | Generalize the refinements and branch joins |
+| Return | 350 | 2,599 | Completion Records, including empty values |
 | Set | 73 | 947 | Generalize local updates and Reference Record edits to internal slots |
 | Append | 10 | 146 | Model list identity across aliased references |
 | Remove | 1 | 32 | Extend own-property removal to list and record operations |
@@ -1651,8 +1657,8 @@ rules and counts internal steps. Those totals use different units from the
 source inventory.
 
 The [comparison](../../scripts/ecma-import/compare-esmeta.py) matched
-the primary source body for each of our 290 rules. ESMeta 0.7.3
-covers 635 calls with structured nodes. It omits the table referenced
+the primary source body for each of our 291 rules. ESMeta 0.7.3
+covers 640 calls with structured nodes. It omits the table referenced
 by `ToBigInt`, so the call to `StringToBigInt` comes from ecmarkup alone.
 The [bitwise reader](../../scripts/ecma-import/bitwise_tree.py)
 requires exact prose for the loop guard and three single-bit calls
@@ -1769,8 +1775,8 @@ translates the rounding claims separately. A change in quantifier can
 change a theorem even when the algorithm has no edits. See the
 [edition comparison](javascript-safe-integers.md#checking-the-notes-as-claims).
 
-All 259 operation step trees matched. Of the 259 normalized signatures,
-243 matched. ESMeta 0.7.3 reports an integer result for `ToIntegerOrInfinity`,
+All 260 operation step trees matched. Of the 260 normalized signatures,
+244 matched. ESMeta 0.7.3 reports an integer result for `ToIntegerOrInfinity`,
 omitting the two infinities. Both branches are present in its tree.
 It gives a Number for the non-negative integral Number in `ToLength`
 and a math value for the non-negative integer in `ToIndex`,
@@ -1876,7 +1882,7 @@ scripts/ecma-import/compare-esmeta.py "$ESMETA_HOME/logs/extract" --plan IsLoose
 
 ### Finding missing operations
 
-The [call audit](../../scripts/ecma-import/dependencies.py) found 642 call
+The [call audit](../../scripts/ecma-import/dependencies.py) found 647 call
 sites in the selected algorithms, including the conversion table. Each `forEach` rule adds a brand check,
 a callability check and a callback invocation. The earlier selection included 21 calls to
 modeled value algorithms.
@@ -1940,7 +1946,10 @@ before checking the index on the resulting heap.
 [Canonical keys, membership, reads and writes](../../scripts/ecma-import/typed_key.py)
 add thirteen calls. Own descriptor lookup and deletion on that path
 add six, including the assertion of normal completion on ordinary
-deletion. Classification, completion and ordinary property definition
+deletion. [TypedArray definition](javascript-views.md#can-a-successful-definition-leave-no-element)
+adds five calls, including the asserted ordinary fallback and the
+guarded, potentially throwing write of a supplied value.
+Classification, completion and ordinary property definition
 add twenty sites, including both ways into `ValidateAndApplyPropertyDescriptor`.
 The reader checks the TypedArray receiver separately
 from the method arguments. In `Set`, the target and the receiver can be

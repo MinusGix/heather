@@ -110,6 +110,8 @@ CONSTANTS = {
 # Each ! needs an individual review even when the called operation can
 # normally throw. Never treat it like ? or infer it from the result type.
 NORMAL = {
+    ("TypedArray.[[DefineOwnProperty]]", "OrdinaryDefineOwnProperty"):
+        ("", ("_O_", "_P_", "_Desc_"), "property_store.hthr / PropertyStore::normal"),
     ("TypedArray.[[Delete]]", "OrdinaryDelete"): ("", ("_O_", "_P_"), "typed_own_laws.hthr / OrdinarySlots::normal_delete"),
     ("ToPropertyKey", "ToString"): ("", ("_key_",), "key_laws.hthr / Calls::normal_string on non-Symbol primitives"),
     ("GetSuperBase", "[[GetPrototypeOf]]"): (
@@ -298,7 +300,7 @@ def check_site(rule, site, variables, catalog):
 
 def guard(text):
     if text.startswith(("If ", "Else if ")):
-        match = re.match(r"(?:If |Else if )(.+?), (?:then$|(?:return|throw|set|let|reverse) )", text)
+        match = re.match(r"(?:If |Else if )(.+?), (?:then$|(?:return|throw|set|let|reverse|perform) )", text)
         if not match:
             raise ValueError(f"unsupported test {text!r}")
         return "condition", match[1]
