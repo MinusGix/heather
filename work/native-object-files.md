@@ -23,7 +23,7 @@ Prioritized next work in the ELF / native-boundary area (see [docs/native/elf-de
 6. **Cleanup & deferred items:** Stage 2 reorganization of `executable/format.hthr` under `lib/native/elf/`; optional hint-free `mmap(NULL, …)` fallback and opt-in `SIGPIPE` (`SIG_IGN`); dynamic linking (`.so`/`PT_INTERP`) deferred until driven by a real caller; cross-arch codegen deferred to [arm-design.md](../docs/native/arm-design.md); independent fast-kernel replay tracked in [k1-self-hosting-plan.md](../docs/kernel/k1-self-hosting-plan.md).
 
 ## Decision
-- **Opaque handles & state tokens for `extern C fn` (for discussion):** Minus wants opaque handles and linear/borrowed state tokens for stateful C libraries (`FILE*`, `sqlite3*`, SDL handles, etc.; see [[runtime-extern-c-abi]]). Needs a dedicated design discussion before implementing (pointer ownership/aliasing model, `&mut Token` vs linear handles, drop/close discipline, and how C header/Rust bindings represent them).
+- **Handles, state tokens & resource linearity (design analysis recorded):** analysis of Heather's Linux `Thing`/prophecy model, user-definable (erased and content-carrying) state tokens, token-owned handles vs. dynamic splitting/lifetimes, the inspectable-to-opaque handle spectrum, pinning, compiler-proved linearity outside K1, and the FFI/axiom surface is documented in [docs/language/handles-and-tokens-design.md](../docs/language/handles-and-tokens-design.md) (see also [[runtime-extern-c-abi]], [[defer-and-results-that-nobody-looks-at]]).
 - Numbers in ℕ kept in words [wait](../docs/native/numbers-in-words.md) until a real program asks for them.
 
 ## Resume

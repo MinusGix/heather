@@ -339,7 +339,7 @@ With `heather inspect` and automatic zero-axiom foreign x86-64 `.o` auditing lan
 
 ### Tier 3 — Driven by real callers & open design discussions
 
-- **Opaque handles & state tokens for `extern C fn` *(open for discussion — [`runtime-extern-c-abi.md`](../../issues/runtime-extern-c-abi.md))*:** supporting stateful C APIs (`FILE*`, `sqlite3*`, handles) via opaque pointer types and linear/borrowed state tokens, plus >6-arg stack-passed C calls.
+- **Opaque/inspectable handles & state tokens for `extern C fn` *(design analysis recorded in [`handles-and-tokens-design.md`](../language/handles-and-tokens-design.md); see [`runtime-extern-c-abi.md`](../../issues/runtime-extern-c-abi.md))*:** supporting stateful C APIs (`FILE*`, `sqlite3*`, inspectable/semi-opaque `#[repr(C)]` structs, pinning) via user-definable (erased or content-carrying) state tokens, token-owned handles vs. dynamic splitting/lifetimes, and compiler-proved resource linearity, plus >6-arg stack-passed C calls.
 - **Dynamic linking (`.so`, `PT_INTERP`, `.got`/`.plt`, `PT_GNU_RELRO`):** defer until a real caller needs shared libraries or libc-linked standalone binaries.
 - **Cross-arch codegen & self-hosting `lib/k1/kernel`:** wire `Elf::Arch` to [`arm-design.md`](arm-design.md) once an A64 processor model lands, and exercise the full static-PIE/multi-`.o`/contract stack on [`k1-self-hosting-plan.md`](../kernel/k1-self-hosting-plan.md).
 

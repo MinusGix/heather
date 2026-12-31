@@ -4,7 +4,7 @@ status: open
 labels: [compiler,abi,design]
 area: heather-in-heather
 created: 2026-09-07
-updated: 2026-12-24
+updated: 2026-12-30
 milestone: [nc-programs]
 ---
 
@@ -26,7 +26,8 @@ theorem pid_positive: 0 < getpid()  assumed "Linux";     // a belief with a name
 - **Linking proves nothing.** What one believes of the function is an assumption with a name, and
   every theorem that uses it shows it ([[axioms-behind-a-theorem]]).
 - What the function may read and write is said in terms of what is lent to it, as for
-  [things](../docs/language/outside-world-design.md). A function that gives another answer each time takes
+  [things](../docs/language/outside-world-design.md) and
+  [handles, state tokens, and resource linearity](../docs/language/handles-and-tokens-design.md). A function that gives another answer each time takes
   something with `&mut` and isn't a mathematical function.
 - Heather's own functions keep a convention of their own among themselves. C's rules are for the edge.
 - Functions with any number of arguments, callbacks and thread-local data come later.
