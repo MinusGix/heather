@@ -1,0 +1,74 @@
+// A later notification is a second execution. The typed pointer
+// fragments must still belong to the live objects. The machine
+// frame separately preserves the bytes of those two fields. Neither
+// premise constrains the rest of the queue.
+export import self::setup;
+export import self::versions;
+import std::core::option;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Store::Subobject {
+    struct Stable(t: Runtime, s: Source::Owner::Site, l: Source::Owner::Layout,
+        a, h: Address, now: Pointers::Heap) {
+        objects: Context(t, s, l, a, h),
+        back: Keeps(projected(t, s, l, a, h), now, offset(h, l.write)),
+        function: Keeps(projected(t, s, l, a, h), now, offset(h, l.saved)),
+    }
+
+    theorem Stable::registration(
+        { t: Runtime }, { s: Source::Owner::Site }, { l: Source::Owner::Layout }, { a, h: Address },
+        { now: Pointers::Heap },
+        p: Stable(t, s, l, a, h, now),
+    ): Registration(t, s, l, a, h, now) {
+        have g := p.objects;
+        Registration::mk(g.member, g.typed, g.live, g.async, g.writable, g.cast, g.separate,
+            Pointers::blank, Pointers::assign(Pointers::blank, offset(h, l.write), Some(a)),
+            λ _ _ => Refl(), p.back, p.function)
+    }
+}
+
+namespace C::Object::Work {
+    struct Preserved(l: Source::Owner::Layout, h: Linear, initial, later: Bytewise) {
+        back: later.Agree(initial, Range::mk(h + bv(l.path.back, 64), 8)),
+        callback: later.Agree(initial, Range::mk(h + bv(l.saved, 64), 8)),
+    }
+
+    theorem Stored::still(
+        { l: Source::Owner::Layout }, { a, h, code: Linear }, { initial, later: Bytewise },
+        stored: Stored(l, a, h, code, initial),
+        kept: Preserved(l, h, initial, later),
+    ): Stored(l, a, h, code, later) {
+        Stored::mk(Bytewise::same_word(_, _, 64, 8, h + bv(l.path.back, 64), kept.back).trans(stored.back),
+            Bytewise::same_word(_, _, 64, 8, h + bv(l.saved, 64), kept.callback).trans(stored.callback))
+    }
+
+    struct Notification(c: Callback, l: Source::Owner::Layout, h: Linear,
+        bias: Linear, own: Rights, initial: Bytewise, v: View) {
+        sound: Rights::Sound(own),
+        loaded: c.route.body.Loaded(own, bias),
+        ready: Ready(c.frame, l.path, own, v),
+        call: v.rip = v.mem.word(64, 8, h + bv(l.saved, 64)),
+        arg: first(c.frame.abi, v) = h,
+        bytes: Preserved(l, h, initial, v.mem),
+        spills: c.frame.method = Store::Subobject::Method::stored
+            → begin(v).Away(Range::mk(h + bv(l.path.back, 64), 8), c.frame.spills(v)),
+    }
+
+    theorem Notification::given(
+        { c: Chain }, { s: Source::Owner::Site }, { l: Source::Owner::Layout }, { t: Store::Subobject::Runtime },
+        { a, h: Store::Address }, { map: Transfer::Layout(t.objects.space) }, { bias: Linear }, { own: Rights },
+        { z, v: View },
+        n: Notification(c.work, l, map.at(h), bias, own, z.mem, v),
+        checked: Source::Owner::Checked(l),
+        sources: Store::Subobject::Context(t, s, l, a, h),
+        symbol: map.at(t.function(s)) = c.work.route.pc(bias),
+        done: Installed(c.init, l, bias, c.params(bias, map.at(a), map.at(h)), z),
+    ): Given(c.work, l, t.objects, h, Store::Subobject::projected(t, s, l, a, h), map, own, bias, v) {
+        have slots: Stored(l, map.at(a), map.at(h), c.work.route.pc(bias), v.mem) := done.slots.still(n.bytes);
+        have bytes := sources.represented(checked, map := map, symbol, slots);
+        Given::mk(n.sound, n.loaded, n.call.trans(slots.callback), n.ready,
+            Start::mk(n.arg, λ _ => bytes, λ loaded => { rw(map.index); n.spills(loaded) }))
+    }
+}

@@ -1,0 +1,112 @@
+// Totality is conditional on the two service results. A loop
+// whose watcher is already open does not need either service.
+export import self::setup;
+import std::core::bool;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work::Linux {
+    fn Sign(post: View → View → Sort, negative: Bool) → Sort {
+        (z, w: View) → post(z, w) → result(w).sign_bit() = negative
+    }
+
+    fn AvailableResults(p: Policy, v: View) → Sort {
+        ¬Fresh(v) ∨ (Sign(p.event, false) ∧ Sign(p.io, false))
+    }
+
+    theorem accepted(
+        { p: Watch }, { rules: Policy }, { v, z: View },
+        available: AvailableResults(rules, v),
+        failed: Failure(p, rules, v, z),
+    ): False {
+        match failed {
+            Inl(event) => match available {
+                Inl(opened) => opened(event.opened.fresh),
+                Inr(both) => impossible_tf(event.error.negative.symm.trans(both.left(_, _, event.opened.returns))),
+            },
+            Inr(io) => match available {
+                Inl(opened) => opened(io.started.request.opened.fresh),
+                Inr(both) => impossible_tf(io.error.negative.symm.trans(both.right(_, _, io.started.returns))),
+            },
+        }
+    }
+
+    // A failed descriptor creation on a fresh loop reaches the
+    // errno continuation, skipping both watcher setup and insertion.
+    theorem Run::denied(
+        { p: Watch }, { b: Block }, { s: Source::Owner::Site }, { rules: Policy }, { own: Rights }, { bias: Linear },
+        { v: View },
+        r: Run(p, b, s, rules, own, bias, v),
+        fresh: Fresh(v), negative: Sign(rules.event, true),
+    ): Eventually(own, EventError(p, rules, v), v) {
+        have bad: (i: View) → Started(p, rules, v, i) → False := λ i k =>
+            impossible_tf(negative(_, _, k.request.opened.returns).symm.trans(k.request.io.valid));
+        Eventually::weaken(own := own, P := Outcome(p, b, rules, v), Q := EventError(p, rules, v), v := v, r.run,
+            λ z result => match result {
+                Inl(failed) => match failed {
+                    Inl(err) => err,
+                    Inr(late) => false_elim(bad(late.done, late.started)),
+                },
+                Inr(joined) => match joined.left {
+                    Inl(already) => false_elim(already(fresh)),
+                    Inr(good) => false_elim(bad(good.done, good.started)),
+                },
+            })
+    }
+}
+
+namespace C::Object::Work {
+    fn Platform::Allows(d: Platform, v: View) → Sort {
+        match d {
+            windows => Unit,
+            linux(_, rules) => Linux::AvailableResults(rules, v),
+        }
+    }
+
+    theorem Platform::accept(d: Platform, v, z: View, h: d.Allows(v), failed: d.Failed(v, z)): False {
+        match d {
+            windows => failed,
+            linux(p, rules) => Linux::accepted(p := p, rules := rules, v := v, z := z, h, failed),
+        }
+    }
+
+    struct Registered(c: Chain, l: Source::Owner::Layout, bias, a, h: Linear, v, z: View) {
+        entry: View,
+        arrived: Entered(c.caller, bias, a, h, v, entry),
+        used: c.platform.Used(entry),
+        fields: Installed(c.init, l, bias, c.params(bias, a, h), z),
+    }
+
+    fn Allows(c: Chain, bias, a, h: Linear, v: View) → Sort {
+        (u: View) → Entered(c.caller, bias, a, h, v, u) → c.platform.Allows(u)
+    }
+
+    theorem Attempt::succeeded(
+        { c: Chain }, { l: Source::Owner::Layout }, { bias, a, h: Linear }, { v, z: View },
+        q: Attempt(c, l, bias, a, h, v, z),
+        available: Allows(c, bias, a, h, v),
+    ): Registered(c, l, bias, a, h, v, z) {
+        match q.outcome {
+            Inl(blocked_registration) =>
+                false_elim(c.platform.accept(q.entry, z, available(q.entry, q.arrived), blocked_registration)),
+            Inr(installed) => Registered::mk(q.entry, q.arrived, installed.left, installed.right),
+        }
+    }
+
+    theorem Assembly::register(
+        { c: Chain }, { s: Source::Owner::Site }, { l: Source::Owner::Layout },
+        g: Assembly(c, s, l),
+        checked: Source::Owner::Checked(l),
+        { space: Store::Space }, map: Transfer::Layout(space), a, h: Store::Address, { own: Rights }, { bias: Linear },
+        { v: View },
+        given: Supplies(c, l, own, bias, map.at(a), map.at(h), v),
+        parent: c.caller.owner(v) = map.at(a),
+        member: Store::offset(a, l.path.member) = h,
+        available: Allows(c, bias, map.at(a), map.at(h), v),
+    ): Eventually(own, Registered(c, l, bias, map.at(a), map.at(h), v), v) {
+        Eventually::weaken(own := own, P := Attempt(c, l, bias, map.at(a), map.at(h), v),
+            Q := Registered(c, l, bias, map.at(a), map.at(h), v), v := v,
+            g.initialize(checked, map, a, h, given, parent, member), λ z result => result.succeeded(available))
+    }
+}

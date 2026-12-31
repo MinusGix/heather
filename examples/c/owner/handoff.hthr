@@ -1,0 +1,71 @@
+// Two links can have different bases, stacks, live handles and
+// permissions. A later callback can run on a different stack. The
+// projected C identities are the same across these two simulations.
+export import self::success;
+export import self::notification;
+import x86::Thread::Pieces;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work {
+    struct Comparison(x: Source::Owner::Slices, s: Source::Owner::Site, values: List<ℕ>,
+        l: Source::Owner::Layout, old, new: Chain) {
+        first: Assembly(old, s, l),
+        second: Assembly(new, s, l),
+        versions: Versions(x, s, values, l, old.work, new.work),
+    }
+
+    struct StartAt(c: Chain, l: Source::Owner::Layout, space: Store::Space, map: Transfer::Layout(space),
+        a, h: Store::Address, bias: Linear, own: Rights, v: View) {
+        supplies: Supplies(c, l, own, bias, map.at(a), map.at(h), v),
+        parent: c.caller.owner(v) = map.at(a),
+        allows: Allows(c, bias, map.at(a), map.at(h), v),
+    }
+
+    struct Handoff(c: Chain, s: Source::Owner::Site, l: Source::Owner::Layout,
+        t: Store::Subobject::Runtime, map: Transfer::Layout(t.objects.space), a, h: Store::Address,
+        bias: Linear, own: Rights, v, z, w: View) {
+        stored: Registered(c, l, bias, map.at(a), map.at(h), v, z),
+        symbol: map.at(t.function(s)) = c.work.route.pc(bias),
+        notified: Notification(c.work, l, map.at(h), bias, own, z.mem, w),
+    }
+
+    namespace Comparison({ x: Source::Owner::Slices }, { s: Source::Owner::Site }, { values: List<ℕ> },
+        { l: Source::Owner::Layout }, { old, new: Chain }, g: Comparison(x, s, values, l, old, new)) {
+        theorem install(
+            { t: Store::Subobject::Runtime }, { a, h: Store::Address },
+            heap: Store::Subobject::Context(t, s, l, a, h),
+            { f, k: Transfer::Layout(t.objects.space) }, { i, j: Linear }, { left, right: Rights }, { v, u: View },
+            before: StartAt(old, l, t.objects.space, f, a, h, i, left, v),
+            after: StartAt(new, l, t.objects.space, k, a, h, j, right, u),
+        ):
+            Eventually(left, Registered(old, l, i, f.at(a), f.at(h), v), v)
+                ∧ Eventually(right, Registered(new, l, j, k.at(a), k.at(h), u), u)
+        {
+            let checked := g.versions.edit.checked;
+            ⟨g.first.register(checked, f, a, h, before.supplies, before.parent, heap.member, before.allows),
+                g.second.register(checked, k, a, h, after.supplies, after.parent, heap.member, after.allows)⟩
+        }
+
+        theorem lock(
+            { t: Store::Subobject::Runtime }, { a, h: Store::Address }, { now: Store::Pointers::Heap },
+            stable: Store::Subobject::Stable(t, s, l, a, h, now),
+            { f, k: Transfer::Layout(t.objects.space) }, { i, j: Linear }, { left, right: Rights },
+            { v, u, z, y, w, r: View },
+            before: Handoff(old, s, l, t, f, a, h, i, left, v, z, w),
+            after: Handoff(new, s, l, t, k, a, h, j, right, u, y, r),
+        ):
+            Store::Subobject::Entry(x, s, l, t, a, h, now)
+                ∧ Eventually(left, Lock(old.work, i, f.at(Store::offset(a, l.path.target)), w), w)
+                ∧ Eventually(right, Lock(new.work, j, k.at(Store::offset(a, l.path.target)), r), r)
+        {
+            let edit := g.versions.edit;
+            have one := Notification::given(c := old, map := f, z := z, before.notified,
+                edit.checked, stable.objects, before.symbol, before.stored.fields);
+            have two := Notification::given(c := new, map := k, z := y, after.notified,
+                edit.checked, stable.objects, after.symbol, after.stored.fields);
+            have both := g.versions.both(stable.objects.registered, one, two);
+            ⟨Store::Subobject::enter(edit, stable.registration), both.right⟩
+        }
+    }
+}
