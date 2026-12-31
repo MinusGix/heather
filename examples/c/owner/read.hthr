@@ -1,0 +1,180 @@
+// Read a callback registration, the two initialization stores and the
+// callback prefix through its first call. Each selected range is a whole
+// token sequence. The preprocessor and the choice of ranges are external.
+export import examples::c::strings::header;
+export import examples::c::pointer::owner;
+import examples::c::source::bindings;
+import std::core::option;
+import std::data::list::equal;
+
+namespace C::Source::Owner {
+    struct Header {
+        outer: Text,
+        inner: Text,
+        base: Text,
+        callback: Text,
+        member: Text,
+        mutex: Text,
+        link: Text,
+        alias: Text,
+        saved: Text,
+    }
+
+    struct Names {
+        outer: Text,
+        inner: Text,
+        base: Text,
+        callback: Text,
+        lock: Text,
+        member: Text,
+        mutex: Text,
+        link: Text,
+        saved: Text,
+    }
+
+    fn record → Parser<Text, Text × Text> {
+        let tag <- Strings::match_words([b"typedef", b"struct"]).then(name(standard));
+        let alias <- name(standard).before(symbol(b";"));
+        Parser::pure((tag, alias))
+    }
+
+    fn callback(inner: Text) → Parser<Text, Text> {
+        let id <- Strings::match_words([b"typedef", b"void", b"(", b"*"]).then(name(standard));
+        let _ <- Strings::match_words([b")", b"(", inner, b"*"]).then(name(standard));
+        Strings::match_words([b")", b";"]).map(λ _ => id)
+    }
+
+    fn field(prefix: List<Text>) → Parser<Text, Text> {
+        Strings::match_words(prefix).then(name(standard)).before(symbol(b";"))
+    }
+
+    fn record_field → Parser<Text, Text × Text> {
+        let ty <- name(standard);
+        let id <- name(standard).before(symbol(b";"));
+        Parser::pure((ty, id))
+    }
+
+    fn Header::read(x: Header) → Option<Names> {
+        let a <- whole_text(record, x.outer);
+        let b <- whole_text(record, x.inner);
+        let c <- whole_text(record, x.base);
+        let cb <- whole_text(callback(b.snd), x.callback);
+        let m <- whole_text(field([b.snd]), x.member);
+        let lock <- whole_text(record_field, x.mutex);
+        let link <- whole_text(field([a.snd, b"*"]), x.link);
+        let _ <- whole_text(Strings::match_words([a.snd, b"*", link, b";"]), x.alias);
+        let saved <- whole_text(field([cb]), x.saved);
+        <- Option::guard(distinct([a.fst, b.fst, c.fst]) && distinct([a.snd, b.snd, c.snd, cb, lock.fst])
+            && m != lock.snd && link != saved);
+        Some(Names::mk(a.snd, b.snd, c.snd, cb, lock.fst, m, lock.snd, link, saved))
+    }
+
+    struct Setup {
+        call: Text,
+        signature: Text,
+        write: Text,
+        install: Text,
+    }
+
+    struct Registration {
+        init: Text,
+        work: Text,
+    }
+
+    struct Parameters {
+        outer: Text,
+        handle: Text,
+        callback: Text,
+    }
+
+    namespace Names(n: Names) {
+        fn register → Parser<Text, Registration> {
+            let err <- name(standard);
+            let init <- symbol(b"=").then(name(standard));
+            let arg <- symbol(b"(").then(name(standard));
+            let work <- Strings::match_words([b",", b"&", arg, b"->", n.member, b","]).then(name(standard));
+            if distinct([init, work, err, arg, n.outer, n.inner, n.base, n.callback, n.lock]) {
+                Strings::match_words([b")", b";"]).map(λ _ => Registration::mk(init, work))
+            } else {
+                Parser::fail("distinct function and local names")
+            }
+        }
+
+        fn parameters(r: Registration) → Parser<Text, Parameters> {
+            let a <- Strings::match_words([b"int", r.init, b"(", n.outer, b"*"]).then(name(standard));
+            let b <- Strings::match_words([b",", n.inner, b"*"]).then(name(standard));
+            let c <- Strings::match_words([b",", n.callback]).then(name(standard));
+            if distinct([a, b, c, n.outer, n.inner, n.base, n.callback, n.lock, r.init, r.work]) {
+                Strings::match_words([b")", b"{"]).map(λ _ => Parameters::mk(a, b, c))
+            } else {
+                Parser::fail("distinct parameter and type names")
+            }
+        }
+
+        fn setup(s: Setup) → Option<Registration> {
+            let r <- whole_text(n.register(), s.call);
+            let p <- whole_text(n.parameters(r), s.signature);
+            let write := [b"(", b"(", n.base, b"*", b")", p.handle, b")", b"->", n.link,
+                b"=", b"(", p.outer, b")", b";"];
+            let save := [p.handle, b"->", n.saved, b"=", p.callback, b";"];
+            let _ <- whole_text(Strings::match_words(write), s.write);
+            let _ <- whole_text(Strings::match_words(save), s.install);
+            Some(r)
+        }
+
+        fn owner(h: Text) → Parser<Text, Store::Subobject::Method> {
+            let arithmetic := [b"(", b"(", n.outer, b"*", b")", b"(", b"(", b"char", b"*", b")", b"(", h,
+                b")", b"-", b"__builtin_offsetof", b"(", n.outer, b",", n.member, b")", b")", b")"];
+            let direct := [h, b"->", n.link];
+            Strings::match_words(arithmetic).map(λ _ => Store::Subobject::Method::subtract)
+                .or(Strings::match_words(direct).map(λ _ => Store::Subobject::Method::stored))
+        }
+    }
+
+    struct Stop {
+        method: Store::Subobject::Method,
+        lock: Text,
+    }
+
+    // The local declarations preceding the calculation introduce no
+    // initializers. Check both uses of the chosen owner variable.
+    fn Names::prefix(n: Names, r: Registration) → Parser<Text, Stop> {
+        let handle <- Strings::match_words([b"void", r.work, b"(", n.inner, b"*"]).then(name(standard));
+        let _ <- Strings::match_words([b")", b"{", b"struct"]).then(name(standard));
+        let w <- field([b"*"]);
+        let root <- field([n.outer, b"*"]);
+        let tag <- symbol(b"struct").then(name(standard));
+        let ptr <- field([b"*"]);
+        let head <- field([b"struct", tag]);
+        let err <- field([b"int"]);
+        let count <- field([b"int"]);
+        let method <- Strings::match_words([root, b"="]).then(n.owner(handle)).before(symbol(b";"));
+        let callee <- name(standard);
+        let _ <- Strings::match_words([b"(", b"&", root, b"->", n.mutex, b")", b";"]);
+        if distinct([handle, w, root, ptr, head, err, count, n.outer, n.inner,
+            n.lock, n.base, n.callback, r.work, r.init, callee, b"__builtin_offsetof"]) {
+            Parser::pure(Stop::mk(method, callee))
+        } else {
+            Parser::fail("distinct local names")
+        }
+    }
+
+    struct Input {
+        header: Header,
+        setup: Setup,
+        body: Text,
+    }
+
+    struct Program {
+        names: Names,
+        registration: Registration,
+        stop: Stop,
+    }
+
+    fn Input::read(x: Input) → Option<Program> {
+        let n <- x.header.read();
+        let r <- n.setup(x.setup);
+        let stop <- whole_text(n.prefix(r), x.body);
+        Some(Program::mk(n, r, stop))
+    }
+}
