@@ -1,0 +1,77 @@
+// Match the bytes of an ordinary text symbol to a linked interval.
+// Section placement and symbol resolution are inputs. The object
+// records, rewrites, all intervening bytes and decodes are checked.
+export import self::ordered;
+export import self::lift;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::window;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+
+namespace C::Object::Reloc {
+    struct Interval {
+        binding: Binding,
+        start: ℕ,
+        skip: ℕ,
+        exact: Bool,
+        at: ℕ,
+        length: ℕ,
+        text: u64,
+        pc: u64,
+        before: List<u8>,
+        image: List<u8>,
+        rows: List<Field>,
+    }
+
+    fn Interval::index(r: Interval) → ℕ { r.start + r.skip }
+
+    struct Rebuilt(t: Target, file, name: List<u8>, r: Interval, book: Addresses) {
+        tables: Tables,
+        offsets: Tables::read(t, file, tables.index) = Some(tables),
+        named: file.slice(tables.label, 6) = Some(b".text\x00"),
+        position: tables.interval(t, file, name, r.binding, r.start, r.index(), r.length, r.exact) = Some(true),
+        location: r.at = tables.text + r.index(),
+        address: r.pc = r.text + bv(r.index(), 64),
+        contents: file.slice(r.at, r.length) = Some(r.before),
+        records: fields(t, tables, file, r.index(), r.length) = Some(r.rows),
+        linked: relocate(r.text, book, r.rows, r.index(), r.before) = Some(r.image),
+    }
+
+    namespace Rebuilt(
+        { t: Target }, { file, name: List<u8> }, { r: Interval }, { book: Addresses },
+        checked: Rebuilt(t, file, name, r, book),
+    ) {
+        theorem changes: Agreement(r.text, book, r.rows, r.index(), r.before, r.image) {
+            relocated(r.text, book, r.rows, r.index(), r.before, r.image, checked.linked)
+        }
+
+        theorem length: r.image.len() = r.length {
+            checked.changes.size.trans(List::slice_len(file, r.at, r.length, r.before, checked.contents))
+        }
+
+        theorem original: r.at + r.length <= file.len() ∧ r.before = file.drop(r.at).take(r.length) {
+            List::slice_some(file, r.at, r.length, r.before, checked.contents)
+        }
+    }
+
+    struct Decoded(t: Target, file, name: List<u8>, r: Interval, book: Addresses, features: List<Feature>, code: Code) {
+        rebuilt: Rebuilt(t, file, name, r, book),
+        assembled: code.bytes() = r.image,
+        decoded: Code::RightWith(features, code),
+    }
+
+    theorem Decoded::program(
+        { t: Target }, { file, name: List<u8> }, { r: Interval }, { book: Addresses }, { features: List<Feature> },
+        { code: Code },
+        h: Decoded(t, file, name, r, book, features, code),
+        { own: Rights }, { bias: Linear },
+        sound: Rights::Sound(own),
+        cpu: CPU::Supports(features, own),
+        held: own.Holds(bias + r.pc, r.image),
+    ): Program(own, bias + r.pc, code) {
+        have ready: own.Holds(bias + r.pc, code.bytes() ++ []) := { rw(append_nil, h.assembled); held };
+        Program::mk(sound, CPU::also_right(features, own, cpu, code, h.decoded),
+            Code::placed_in(own, bias + r.pc, code, [], ready))
+    }
+}
