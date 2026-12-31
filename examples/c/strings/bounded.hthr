@@ -1,0 +1,99 @@
+// For a source with a known first zero, either implementation
+// needs exactly min(capacity, length + 1) writable bytes. This can
+// be smaller than either the declared capacity or the whole string.
+export import self::equivalent;
+import std::core::option;
+import std::core::result;
+
+namespace C::Store::StringCopy {
+    fn Call::needed(c: Call, len: ℕ) → ℕ { Nat::min(c.n.to_nat(), len + 1) }
+
+    fn Call::SpaceFor(c: Call, len: ℕ) → Sort {
+        c.n = 0 ∨ ∃ d: Address, c.dst = Some(d) ∧ Region(c.space, d, c.needed(len), true)
+    }
+
+    struct Terminated(c: Call, len: ℕ) {
+        s: Address,
+        src: c.src = Some(s),
+        live: Region(c.space, s, len + 1, false),
+        first: (i: ℕ) → i < len → ∃ x: u8, x ≠ 0 ∧ c.before(offset(s, i)) = Some(x),
+        last: c.before(offset(s, len)) = Some(0),
+    }
+
+    namespace Terminated({ c: Call }, { len: ℕ }, t: Terminated(c, len)) {
+        theorem ranges(
+            n: ℕ, d: Address,
+            dst: c.dst = Some(d),
+            space: Region(c.space, d, n, true),
+            inside: n <= len + 1,
+        ): Ranges(c, n) {
+            have bound := t.live.fits;
+            have range: Region(c.space, t.s, n, false) :=
+                Region::mk(t.live.block, t.live.live, by omega, Refl());
+            Ranges::mk(d, t.s, dst, t.src, Bulk::Move::mk(range, space))
+        }
+
+        theorem prefix(
+            { n: ℕ },
+            r: Ranges(c, n),
+            i: u64,
+            fits: i.to_nat() <= n,
+            bound: i.to_nat() <= c.n.to_nat(),
+            early: i.to_nat() <= len,
+        ): Seen(c, i) {
+            r.prefix(i, fits, bound, λ j low => { rw(Option::some_inj(r.src.symm.trans(t.src))); t.first(j, by omega) })
+        }
+
+        theorem start(room: c.SpaceFor(len)): c.ScanSuccess() {
+            if zero: c.n = 0 {
+                ⟨Stop::empty, c.before, Scan::empty(zero)⟩
+            } else {
+                match room {
+                    Inl(empty) => false_elim(zero(empty)),
+                    Inr(ok) => {
+                        have ⟨d, dst, space⟩ := ok;
+                        rw(Call::needed) in space;
+                        if short: c.n.to_nat() <= len {
+                            rw(min_eq_l(c.n.to_nat(), len + 1, by omega)) in space;
+                            let r := t.ranges(c.n.to_nat(), d, dst, space, by omega);
+                            have prev := t.prefix(r, c.n, le_refl(_), le_refl(_), short);
+                            ⟨Stop::truncated, r.cleared(), Scan::truncated(prev, zero, r)⟩
+                        } else {
+                            rw(min_eq_r(c.n.to_nat(), len + 1, by omega)) in space;
+                            let r := t.ranges(len + 1, d, dst, space, le_refl(_));
+                            let i: u64 := BitVec::of_nat(len);
+                            have index: i.to_nat() = len := BitVec::to_nat_of_nat(64, len,
+                                lt_of_lt_of_le(by omega, le_of_lt(BitVec::to_nat_lt_pow(c.n))));
+                            have prev := t.prefix(r, i, by omega, by omega, by omega);
+                            have read := r.read(i, by omega, 0, {
+                                rw(index, Option::some_inj(r.src.symm.trans(t.src)));
+                                t.last
+                            });
+                            ⟨Stop::at_zero(i), r.image(), r.hit(i, prev, by omega, read, by omega)⟩
+                        }
+                    },
+                }
+            }
+        }
+
+        theorem limit({ i: u64 }, prev: Seen(c, i)): i.to_nat() <= len {
+            if inside: i.to_nat() <= len {
+                inside
+            } else {
+                have ⟨x, nz, byte⟩ := prev.initial(t.s, t.src, len, by omega);
+                false_elim(nz(Option::some_inj(byte.symm.trans(t.last))))
+            }
+        }
+
+        theorem found(i: u64, prev: Seen(c, i), read: c.Read(i, c.before) = Ok(0)): i.to_nat() = len {
+            have bound := t.limit(prev);
+            if low: i.to_nat() < len {
+                have ⟨x, nz, byte⟩ := t.first(i.to_nat(), low);
+                have zero := c.read_at(t.s, t.src, i, c.before, 0, read);
+                false_elim(nz(Option::some_inj(byte.symm.trans(zero))))
+            } else {
+                by omega
+            }
+        }
+    }
+}

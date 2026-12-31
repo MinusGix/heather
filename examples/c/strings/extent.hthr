@@ -1,0 +1,129 @@
+// A specification at the caller boundary. The public buffer ends
+// in zero and agrees with the input up to (but excluding) that byte.
+// Keep the extent even when the signed return alone cannot tell it.
+export import self::bounded;
+import std::core::option;
+import std::core::result;
+
+namespace C::Store::StringCopy {
+    fn Call::Filled(c: Call, s: Address, len: ℕ, out: Cells) → Sort {
+        (c.n = 0 ∧ Same(out, c.before))
+            ∨ (c.n ≠ 0 ∧ ∃ d: Address, c.dst = Some(d)
+                ∧ Snapshot(c.before, out, d, s, c.needed(len)))
+    }
+
+    theorem Call::congruent(
+        c: Call, s: Address, len: ℕ, a, b: Cells,
+        same: Same(a, b),
+        filled: c.Filled(s, len, a),
+    ): c.Filled(s, len, b) {
+        match filled {
+            Inl(empty) => Inl(⟨empty.left, λ p => same(p).symm.trans(empty.right(p))⟩),
+            Inr(wrote) => {
+                have ⟨nz, d, dst, shape⟩ := wrote;
+                Inr(⟨nz, d, dst, Snapshot::mk(
+                    λ p outside => same(p).symm.trans(shape.frame(p, outside)),
+                    λ j low => same(offset(d, j)).symm.trans(shape.bytes(j, low)),
+                    λ pos => same(offset(d, c.needed(len) - 1)).symm.trans(shape.terminated(pos)),
+                )⟩)
+            },
+        }
+    }
+
+    namespace Terminated({ c: Call }, { len: ℕ }, t: Terminated(c, len)) {
+        theorem complete(
+            { n: ℕ }, r: Ranges(c, n),
+            nz: c.n ≠ 0, fits: c.needed(len) = n,
+            { out: Cells },
+            shape: Snapshot(c.before, out, r.d, r.s, n),
+        ): c.SpaceFor(len) ∧ c.Filled(t.s, len, out) {
+            rw(Call::SpaceFor, Call::Filled, fits, Option::some_inj(t.src.symm.trans(r.src)));
+            ⟨Inr(⟨r.d, r.dst, r.room.target⟩), Inr(⟨nz, r.d, r.dst, shape⟩)⟩
+        }
+
+        theorem extent(
+            { why: Stop }, { out: Cells },
+            trace: Scan(c, why, out),
+        ): c.SpaceFor(len) ∧ c.Filled(t.s, len, out) {
+            match trace {
+                empty(zero) => ⟨Inl(zero), Inl(⟨zero, λ _ => Refl()⟩)⟩,
+                found(i, prev, low, read, r) => {
+                    have index := t.found(i, prev, read);
+                    have size: c.needed(len) = i.to_nat() + 1 := {
+                        rw(Call::needed, min_eq_r(c.n.to_nat(), len + 1, by omega), index)
+                    };
+                    have last: i.to_nat() + 1 - 1 = i.to_nat() := by omega;
+                    t.complete(r, by omega, size, r.image_snapshot({
+                        rw(last);
+                        c.read_at(r.s, r.src, i, c.before, 0, read)
+                    }))
+                },
+                truncated(prev, nz, r) => {
+                    have low := t.limit(prev);
+                    t.complete(r, nz, min_eq_l(c.n.to_nat(), len + 1, by omega), r.cleared_snapshot(by omega))
+                },
+            }
+        }
+    }
+
+    namespace Call(c: Call) {
+        fn Success(x: Source::Strings::Input) → Sort {
+            ∃ word: u64, ∃ out: Cells, c.From(x, Ok((word, out)))
+        }
+
+        fn Bounded(x: Source::Strings::Input, s: Address, len: ℕ) → Sort {
+            (c.Success(x) ↔ c.SpaceFor(len))
+                ∧ (word: u64) → (out: Cells) → c.From(x, Ok((word, out))) → c.Filled(s, len, out)
+        }
+
+        theorem transfer(
+            x, y: Source::Strings::Input, s: Address, len: ℕ,
+            pair: c.Equivalent(x, y),
+            short: c.Bounded(y, s, len),
+        ): c.Bounded(x, s, len) {
+            ⟨
+                ⟨
+                    λ h => {
+                        have ⟨value, out, ran⟩ := h;
+                        have ⟨after, forward, _⟩ := pair.left(value, out, ran);
+                        short.left.mp(⟨value, after, forward⟩)
+                    },
+                    λ room => {
+                        have ⟨value, after, ran⟩ := short.left.mpr(room);
+                        have ⟨out, reverse, _⟩ := pair.right(value, after, ran);
+                        ⟨value, out, reverse⟩
+                    },
+                ⟩,
+                λ value out ran => {
+                    have ⟨after, forward, same⟩ := pair.left(value, out, ran);
+                    c.congruent(s, len, after, out, λ p => same(p).symm, short.right(value, after, forward))
+                },
+            ⟩
+        }
+    }
+
+    theorem Terminated::bounded(
+        { c: Call }, { len: ℕ }, t: Terminated(c, len), y: Source::Strings::Input, err: u64,
+        edited: y.read() = Some(Source::Strings::edit(err)),
+    ): c.Bounded(y, t.s, len) {
+        have after: (word: u64) → (out: Cells) → c.From(y, Ok((word, out)))
+            → c.SpaceFor(len) ∧ c.Filled(t.s, len, out) := λ word out ran => {
+                have edit := c.edited_source(y, err, edited, _).mp(ran);
+                have ⟨why, scan, _⟩ := c.scan_returns(err, word, out).mp(edit);
+                t.extent(scan)
+            };
+        ⟨
+            ⟨
+                λ h => {
+                    have ⟨word, out, ran⟩ := h;
+                    after(word, out, ran).left
+                },
+                λ room => {
+                    have ⟨why, out, trace⟩ := t.start(room);
+                    ⟨why.value(err), out, c.edited_source(y, err, edited, _).mpr(trace.runs(err))⟩
+                },
+            ⟩,
+            λ word out ran => after(word, out, ran).right,
+        ⟩
+    }
+}
