@@ -148,5 +148,17 @@
     "date": "2026-12-30T23:47:43Z",
     "failed": 1,
     "summary": "One reduced check on clean master panicked in Elab::standing after a failed nested match in a wildcard arm. The example with std::core used a missing name under a pair and an Option split. See issues/a-failed-wildcard-arm-leaves-splits-in-the-next-case.md for an import-free version."
+  },
+  {
+    "commit": "a5b58e56da8ca707242b1e9de450d85efbc35eea",
+    "date": "2026-12-31T03:19:03Z",
+    "failed": 1,
+    "summary": "One failure on clean master with scripts/test --isolate heather-k1-cli library the_rest_of_std_in_the_small_kernel. Only std::memory::heap::setup::word_stop newly exceeds the five-million-step limit. See issues/omega-word-stop-fuel.md."
+  },
+  {
+    "commit": "1504c6b05abd0858fcf4ad6e2f9416cc0bda7788",
+    "date": "2026-12-31T03:56:21Z",
+    "failed": 1,
+    "summary": "On the newer clean master, the isolated the_rest_of_std_in_the_small_kernel test again fails on std::memory::heap::setup::word_stop. One new unfinished declaration out of 16,770. See issues/omega-word-stop-fuel.md."
   }
 ]
