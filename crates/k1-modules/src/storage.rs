@@ -1,7 +1,7 @@
 use super::*;
 use heather_k1_store as store;
-use std::{fs::File, io::{Cursor, Read, Seek, Write}, path::PathBuf,
-    sync::{Mutex, OnceLock, atomic::{AtomicU64, Ordering}}};
+use std::{fs::File, io::{Read, Seek, Write}, path::PathBuf,
+    sync::{OnceLock, atomic::{AtomicU64, Ordering}}};
 
 /// Process-local verified import snapshot captured after `Contents::check`,
 /// allowing subsequent importers to bypass wire decoding, `FactTable` lookup,
@@ -15,9 +15,64 @@ pub(super) struct VerifiedImport {
     pub parent_keys: Option<heather_elab_v2_arena::CachedParentKeys>,
 }
 
+/// Lock-free location of a packed body slice (either inline in `seg-*.k1p` or
+/// lazily opened from `proof-*.k1p` only when an opaque proof is requested).
+#[derive(Debug)]
+enum BodyLoc {
+    Hot {
+        file: Arc<pack::PackFile>,
+        offset: u64,
+        len: u32,
+        checksum: u64,
+    },
+    Cold {
+        store: Arc<pack::PackStore>,
+        pack_id: u64,
+        offset: u64,
+        len: u32,
+        checksum: u64,
+    },
+}
+
+impl BodyLoc {
+    fn read(&self) -> Result<Vec<u8>> {
+        match self {
+            BodyLoc::Hot { file, offset, len, checksum } => file.read_checked(*offset, *len, *checksum),
+            BodyLoc::Cold { store, pack_id, offset, len, checksum } => {
+                let pf = store.open_cold(*pack_id)?;
+                pf.read_checked(*offset, *len, *checksum)
+            }
+        }
+    }
+
+    fn read_from_snapshots<'a>(
+        &self,
+        hot_base: u64,
+        hot: &'a [u8],
+        cold_base: u64,
+        cold: Option<&'a [u8]>,
+    ) -> Result<&'a [u8]> {
+        let (slice, checksum) = match *self {
+            BodyLoc::Hot { offset, len, checksum, .. } => {
+                let rel = usize::try_from(offset.checked_sub(hot_base).ok_or_else(|| invalid("body bounds"))?).map_err(invalid)?;
+                let end = rel.checked_add(len as usize).ok_or_else(|| invalid("body bounds"))?;
+                (hot.get(rel..end).ok_or_else(|| invalid("body bounds"))?, checksum)
+            }
+            BodyLoc::Cold { offset, len, checksum, .. } => {
+                let cold = cold.ok_or_else(|| invalid("missing cold snapshot"))?;
+                let rel = usize::try_from(offset.checked_sub(cold_base).ok_or_else(|| invalid("body bounds"))?).map_err(invalid)?;
+                let end = rel.checked_add(len as usize).ok_or_else(|| invalid("body bounds"))?;
+                (cold.get(rel..end).ok_or_else(|| invalid("body bounds"))?, checksum)
+            }
+        };
+        if store::checksum(slice) != checksum { return Err(invalid("pack checksum")) }
+        Ok(slice)
+    }
+}
+
 #[derive(Debug)]
 struct Body {
-    location: Option<store::BodyRef>,
+    location: Option<BodyLoc>,
     signature: std::ops::Range<usize>,
     ty: OnceLock<Expr>,
     decoded: OnceLock<Decl>,
@@ -71,16 +126,22 @@ pub struct Segment {
     /// How often that elaboration began again from the first declaration.
     pub restarts: usize,
     pub(super) source: String,
-    path: PathBuf,
+    key: Hash,
+    pack: Arc<pack::PackStore>,
+    hot_file: Arc<pack::PackFile>,
+    hot_off: u64,
+    hot_len: u32,
+    cold_pack: u64,
+    cold_off: u64,
+    cold_len: u32,
     registry_hash: Hash,
-    delta_location: Option<store::BodyRef>,
+    delta_location: Option<BodyLoc>,
     /// Only declarations and directives published by this unit.
     pub registry_delta: RegistryDelta,
     pub registry_reads: RegistryReads,
     /// Deduplicated transitive imports in this segment's slot numbering.
     /// With the numbers that [Self::visible] takes.
     pub registry_view: Arc<RegistryView>,
-    file: Mutex<File>,
     pub(super) dependencies: Arc<[String]>,
     imports: Vec<String>,
     /// The declarations that a number in here stands for: the imports that it
@@ -169,7 +230,53 @@ impl Segment {
             all
         })
     }
-    pub fn path(&self) -> &Path { &self.path }
+    /// Content-addressed cache key for this checked module.
+    pub fn key(&self) -> Hash { self.key }
+    /// Path of the hot pack file (`seg-*.k1p`) holding this segment.
+    pub fn path(&self) -> &Path { &self.hot_file.path }
+    /// Total packed bytes stored on disk for this segment (hot + cold tiers).
+    pub fn disk_bytes(&self) -> u64 { u64::from(self.hot_len) + u64::from(self.cold_len) }
+    /// Pack file path and byte range of this segment's hot K1DB slice.
+    pub fn hot_slice(&self) -> (&Path, u64, u32) { (&self.hot_file.path, self.hot_off, self.hot_len) }
+    /// Pack file path and byte range of this segment's cold proof blob, if any.
+    pub fn cold_slice(&self) -> Option<(PathBuf, u64, u32)> {
+        (self.cold_len > 0 && self.cold_pack != 0)
+            .then(|| (pack::cold_pack_path(self.pack.dir(), self.cold_pack), self.cold_off, self.cold_len))
+    }
+    /// Read this segment as a standalone K1DB buffer, rehydrating any cold
+    /// opaque proof rows from `proof-*.k1p`.
+    pub fn read_k1db(&self) -> Result<Vec<u8>> {
+        let hot = self.hot_file.read_exact_at(self.hot_off, self.hot_len)?;
+        let db = store::Segment::open(&hot).map_err(invalid)?;
+        let mut owned_bodies: Vec<Vec<u8>> = Vec::with_capacity(db.len());
+        let mut metas: Vec<(u16, u16, Vec<u8>)> = Vec::with_capacity(db.len());
+        for i in 0..db.len() {
+            let e = db.get(i).ok_or_else(|| invalid("row"))?;
+            let iface = e.interface().map_err(invalid)?.to_vec();
+            if i > 0 && (e.flags & COLD_BODY_FLAG) != 0 {
+                let (rel_off, len, sum) = decode_cold_stub(e.body().map_err(invalid)?)?;
+                let pf = self.pack.open_cold(self.cold_pack)?;
+                let body = pf.read_checked(self.cold_off + u64::from(rel_off), len, sum)?;
+                metas.push((e.kind, e.flags & !COLD_BODY_FLAG, iface));
+                owned_bodies.push(body);
+            } else {
+                metas.push((e.kind, e.flags, iface));
+                owned_bodies.push(e.body().map_err(invalid)?.to_vec());
+            }
+        }
+        let decls: Vec<_> = metas.iter().zip(&owned_bodies).map(|((kind, flags, iface), body)| {
+            store::Decl { kind: *kind, flags: *flags, interface: iface, body }
+        }).collect();
+        store::encode(&decls).map_err(invalid)
+    }
+    /// Overwrite this segment's cache entry `(key, 0)` with standalone K1DB bytes.
+    pub fn overwrite_k1db(&self, bytes: &[u8]) -> Result<()> {
+        self.pack.overwrite_key(self.key, bytes, &[])
+    }
+    /// Remove this segment's cache entry from `segments.idx`.
+    pub fn remove_from_cache(&self) -> Result<()> {
+        self.pack.remove_key(self.key)
+    }
     /// Read and verify the inlined registry delta stored in K1DB row 0 of this segment.
     pub fn load_registry(&self) -> Result<RegistryDelta> {
         let Some(loc) = &self.delta_location else {
@@ -179,7 +286,7 @@ impl Segment {
                 Err(invalid("missing registry"))
             };
         };
-        let bytes = loc.read(&mut *self.file.lock().unwrap_or_else(|e| e.into_inner()))?;
+        let bytes = loc.read()?;
         if digest(&bytes) != self.registry_hash { return Err(invalid("stale registry")) }
         RegistryDelta::decode(&bytes)
     }
@@ -218,9 +325,7 @@ impl Segment {
         let b = self.bodies.get(i).ok_or_else(|| invalid(("not local", id)))?;
         if b.location.is_none() { return Ok(None) }
         if let Some(d) = b.decoded.get() { return Ok(Some(d)) }
-        let mut file = self.file.lock().map_err(|_| invalid("file lock"))?;
-        if let Some(d) = b.decoded.get() { return Ok(Some(d)) }
-        let bytes = b.read(&mut *file)?;
+        let bytes = b.read()?;
         let decl = self.check_body(i, &bytes)?;
         Ok(Some(b.decoded.get_or_init(|| decl)))
     }
@@ -245,7 +350,7 @@ impl Segment {
     pub(super) fn body_bytes(&self, i: usize) -> Result<&[u8]> {
         let b = &self.bodies[i];
         if let Some(bytes) = b.bytes.get() { return Ok(bytes) }
-        let bytes = b.read(&mut *self.file.lock().map_err(|_| invalid("file lock"))?)?;
+        let bytes = b.read()?;
         self.check_body(i, &bytes)?;
         Ok(b.bytes.get_or_init(|| bytes))
     }
@@ -334,8 +439,8 @@ fn wire_constants(mut data: &[u8], out: &mut BTreeSet<u32>) -> Result<()> {
 }
 
 impl Body {
-    fn read(&self, file: &mut (impl Read + Seek)) -> Result<Vec<u8>> {
-        self.location.as_ref().ok_or_else(|| invalid("missing body"))?.read(file)
+    fn read(&self) -> Result<Vec<u8>> {
+        self.location.as_ref().ok_or_else(|| invalid("missing body"))?.read()
     }
 }
 
@@ -477,6 +582,23 @@ fn too_deep(unit: &Unit<'_>, rows: &[Row], i: usize) -> std::io::Error {
 }
 
 const CLASS_ALIAS_FLAG: u16 = 4;
+const COLD_BODY_FLAG: u16 = 8;
+
+fn encode_cold_stub(rel_off: u32, len: u32, checksum: u64) -> [u8; 16] {
+    let mut out = [0u8; 16];
+    out[0..4].copy_from_slice(&rel_off.to_le_bytes());
+    out[4..8].copy_from_slice(&len.to_le_bytes());
+    out[8..16].copy_from_slice(&checksum.to_le_bytes());
+    out
+}
+
+fn decode_cold_stub(bytes: &[u8]) -> Result<(u32, u32, u64)> {
+    if bytes.len() != 16 { return Err(invalid("cold body stub")) }
+    let rel_off = u32::from_le_bytes(bytes[0..4].try_into().unwrap());
+    let len = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
+    let checksum = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
+    Ok((rel_off, len, checksum))
+}
 
 /// Encoded row bytes alongside metadata for in-memory Segment construction.
 #[derive(Debug)]
@@ -819,16 +941,52 @@ fn encode_from_arena(
     Ok(parts)
 }
 
-fn join_with_refs(header: &[u8], delta_bytes: &[u8], parts: &[EncodedPart], rows: &[Row]) -> Result<(Vec<u8>, Vec<Option<store::BodyRef>>)> {
+#[allow(clippy::type_complexity)]
+fn join_tiered(
+    header: &[u8],
+    delta_bytes: &[u8],
+    parts: &[EncodedPart],
+    rows: &[Row],
+) -> Result<(Vec<u8>, Vec<u8>, Vec<Option<store::BodyRef>>, Vec<Option<(u32, u32, u64)>>)> {
+    let mut cold = Vec::new();
+    let mut stubs: Vec<Option<[u8; 16]>> = Vec::with_capacity(parts.len());
+    let mut cold_locs: Vec<Option<(u32, u32, u64)>> = Vec::with_capacity(parts.len());
+    for part in parts {
+        let is_opaque = part.kind == 2 || part.kind == u16::from(MODULE_OPAQUE);
+        if is_opaque && !part.stored.is_empty() {
+            let rel_off = u32::try_from(cold.len()).map_err(|_| invalid("segment size"))?;
+            let len = u32::try_from(part.stored.len()).map_err(|_| invalid("segment size"))?;
+            let sum = store::checksum(&part.stored);
+            cold.extend_from_slice(&part.stored);
+            stubs.push(Some(encode_cold_stub(rel_off, len, sum)));
+            cold_locs.push(Some((rel_off, len, sum)));
+        } else {
+            stubs.push(None);
+            cold_locs.push(None);
+        }
+    }
     let mut entries = Vec::with_capacity(parts.len() + 1);
     entries.push(store::Decl { kind: MODULE, flags: 0, interface: header, body: delta_bytes });
-    entries.extend(parts.iter().zip(helper_flags(rows)).map(|(part, flags)| store::Decl {
-        kind: part.kind,
-        flags: flags | if part.may_be_class_alias { CLASS_ALIAS_FLAG } else { 0 },
-        interface: &part.interface,
-        body: &part.stored,
-    }));
-    store::encode_with_refs(&entries).map_err(invalid)
+    for ((part, flags), stub) in parts.iter().zip(helper_flags(rows)).zip(&stubs) {
+        let mut row_flags = flags | if part.may_be_class_alias { CLASS_ALIAS_FLAG } else { 0 };
+        let body: &[u8] = if let Some(s) = stub {
+            row_flags |= COLD_BODY_FLAG;
+            s
+        } else {
+            &part.stored
+        };
+        entries.push(store::Decl {
+            kind: part.kind,
+            flags: row_flags,
+            interface: &part.interface,
+            body,
+        });
+    }
+    let (hot, refs) = store::encode_with_refs(&entries).map_err(invalid)?;
+    if hot.len() as u64 + cold.len() as u64 > MAX_BYTES {
+        return Err(invalid("segment size"));
+    }
+    Ok((hot, cold, refs, cold_locs))
 }
 
 pub(super) fn publish(path: &Path, bytes: &[u8]) -> Result<File> {
@@ -884,10 +1042,6 @@ fn decode_inline_delta(body: &[u8], expected: Hash) -> Result<RegistryDelta> {
     if digest(body) != expected { return Err(invalid("stale registry")) }
     RegistryDelta::decode(body)
 }
-
-/// Where the last result goes when the imports have changed. So an edit that is
-/// undone costs nothing, and neither does going back and forth between two branches.
-fn older(path: &Path) -> PathBuf { path.with_extension("old.k1s") }
 
 pub(super) fn number(data: &mut &[u8]) -> Result<u32> {
     Ok(u32::from_le_bytes(take(data, 4)?.try_into().unwrap()))
@@ -1364,7 +1518,7 @@ fn build_segment_meta(
 /// `context` is all that the module depends on whatever it asks for, and `forwarded` what
 /// its imports offer. With `whole`, it depends on all of that plus `whole_behind`.
 #[allow(clippy::type_complexity)]
-pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
+pub(super) fn materialize(pack: &Arc<pack::PackStore>, name: &str, unit: &Unit<'_>,
     (context, forwarded, whole_behind, whole, test_context, check_tests): (Vec<u8>, Vec<u8>, Vec<u8>, bool, Option<(Vec<u8>, bool)>, bool),
     (contents, slot_ids, scope, selection_names): (&Contents<'_>, Arc<Slots>, Option<&Symbols>, Vec<String>),
     (dependencies, imports, targets, import_phase): (Vec<String>, registry_cache::Imports, BTreeMap<String, Hash>, u8),
@@ -1385,11 +1539,6 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
     }
     input_notest.update(&unit.tokens);
     let key_notest = input_notest.finish();
-    let path_of = |key: Hash| {
-        let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
-        dir.join(format!("{hex}.k1s"))
-    };
-    let path_notest = path_of(key_notest);
     let whole_with_tests = test_context.as_ref().is_some_and(|t| t.1);
     let withtest = test_context.map(|(extra, whole_with_tests)| {
         let mut input = visible.clone();
@@ -1400,8 +1549,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
         input.update(&unit.tokens);
         input.update(b"with-tests/v1");
         input.update(&extra);
-        let key = input.finish();
-        (key, path_of(key))
+        input.finish()
     });
     visible.update(&forwarded);
     drop((context, forwarded, whole_behind));
@@ -1419,11 +1567,22 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
         }
         Ok(())
     };
-    let open = |mut file: File, path: &Path, key: Hash, has_test_reads: bool| -> Result<_> {
-        let bytes = read_segment(&mut file)?;
+    let open = |pack_entry: pack::PackEntry, key: Hash, has_test_reads: bool| -> Result<_> {
+        let (hot_file, bytes) = pack.read_hot(&pack_entry)?;
+        if pack_entry.cold_len > 0 {
+            let cold_end = pack_entry.cold_off.checked_add(u64::from(pack_entry.cold_len))
+                .ok_or_else(|| invalid("cold bounds"))?;
+            pack.check_cold_bounds(pack_entry.cold_pack, cold_end)?;
+        }
         let db = store::Segment::open(&bytes).map_err(invalid)?;
-        let (actual, mut data, delta_body, delta_location) = module_header(&db)?;
+        let (actual, mut data, delta_body, delta_ref) = module_header(&db)?;
         if actual != key { return Err(invalid("module header")) }
+        let delta_location = delta_ref.map(|r| BodyLoc::Hot {
+            file: Arc::clone(&hot_file),
+            offset: pack_entry.hot_off + u64::from(r.offset()),
+            len: r.len(),
+            checksum: r.checksum(),
+        });
         let registry_hash = hash(&mut data)?;
         let record = seen::Record::read(&mut data)?;
         let loaded = seen.again(&record)?;
@@ -1453,17 +1612,39 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
         for (i, ((name, tag, facts), flags)) in schema.iter().zip(helper_flags(&schema)).enumerate() {
             let entry = db.get(i + 1).unwrap();
             let mut data = entry.interface().map_err(invalid)?;
-            if entry.kind != u16::from(*tag) || (entry.flags & !CLASS_ALIAS_FLAG) != flags || hash(&mut data)? != *facts {
+            if entry.kind != u16::from(*tag) || (entry.flags & !(CLASS_ALIAS_FLAG | COLD_BODY_FLAG)) != flags || hash(&mut data)? != *facts {
                 return Err(invalid("frontend facts"))
             }
             let may_be_class_alias = (entry.flags & CLASS_ALIAS_FLAG) != 0;
+            let is_cold = (entry.flags & COLD_BODY_FLAG) != 0;
             if !matches!(*tag, 0 | 1 | 2 | MODULE_OPAQUE | nominal::IND | nominal::COIND | nominal::GENERATED) {
                 return Err(invalid("declaration kind"))
             }
-            // Detect corrupt proofs on warm hits without decoding them.
-            let location = entry.body_ref().map_err(invalid)?;
             let has_body = matches!(*tag, 1 | 2 | MODULE_OPAQUE);
-            if location.is_some() != has_body { return Err(invalid("body presence")) }
+            let location = if is_cold {
+                if !matches!(*tag, 2 | MODULE_OPAQUE) { return Err(invalid("body presence")) }
+                let (rel_off, len, checksum) = decode_cold_stub(entry.body().map_err(invalid)?)?;
+                let end = u64::from(rel_off).checked_add(u64::from(len)).ok_or_else(|| invalid("cold body bounds"))?;
+                if len == 0 || pack_entry.cold_pack == 0 || end > u64::from(pack_entry.cold_len) {
+                    return Err(invalid("cold body bounds"))
+                }
+                Some(BodyLoc::Cold {
+                    store: Arc::clone(pack),
+                    pack_id: pack_entry.cold_pack,
+                    offset: pack_entry.cold_off + u64::from(rel_off),
+                    len,
+                    checksum,
+                })
+            } else {
+                let body_ref = entry.body_ref().map_err(invalid)?;
+                if body_ref.is_some() != has_body { return Err(invalid("body presence")) }
+                body_ref.map(|r| BodyLoc::Hot {
+                    file: Arc::clone(&hot_file),
+                    offset: pack_entry.hot_off + u64::from(r.offset()),
+                    len: r.len(),
+                    checksum: r.checksum(),
+                })
+            };
             let content = hash(&mut data)?;
             let value = if has_body { hash(&mut data)? } else { [0; 32] };
             if (i < block_end) != (*tag == nominal::GENERATED) {
@@ -1517,35 +1698,41 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
             &imports, &targets, record.asked_strs(),
             eligible, &selection_names,
         )?;
-        Ok(Segment { name: name.into(), private: unit.private.clone(), hydrated: 0, restarts: 0, source: unit.source.into(), path: path.to_path_buf(), registry_hash, delta_location, file: Mutex::new(file), dependencies: dependencies.clone().into(),
+        Ok(Segment { name: name.into(), private: unit.private.clone(), hydrated: 0, restarts: 0, source: unit.source.into(),
+            key, pack: Arc::clone(pack), hot_file, hot_off: pack_entry.hot_off, hot_len: pack_entry.hot_len,
+            cold_pack: pack_entry.cold_pack, cold_off: pack_entry.cold_off, cold_len: pack_entry.cold_len,
+            registry_hash, delta_location, dependencies: dependencies.clone().into(),
             imports: unit.imports.clone(), hidden: Symbols::new(), scope: None, public: OnceLock::new(), rests: OnceLock::new(), numbers: OnceLock::new(), slots: numbered, slot_index: OnceLock::new(), visible: all, rows, blocks, learned, warnings, interface: exported.finish(), signatures,
             bodies, meta, registry_delta: delta, registry_reads, registry_view: Arc::new(RegistryView::default()), own, skip })
     };
-    let try_open = |p: &Path, k: Hash, has_test_reads: bool| {
-        let one = |fp: &Path| open(File::open(fp)?, p, k, has_test_reads);
-        one(p).or_else(|_| one(&older(p)))
+    let try_open = |k: Hash, has_test_reads: bool| {
+        let one = |slot: u8| {
+            let entry = pack.lookup(k, slot).ok_or_else(|| invalid("cache miss"))?;
+            open(entry, k, has_test_reads)
+        };
+        one(0).or_else(|_| one(1))
     };
     let kept = if trace::rechecks(name) {
         Err(invalid("watched"))
-    } else if let Some((key_wt, ref path_wt)) = withtest {
+    } else if let Some(key_wt) = withtest {
         if check_tests {
-            try_open(path_wt, key_wt, true).map(|seg| (seg, true))
+            try_open(key_wt, true).map(|seg| (seg, true))
         } else {
-            try_open(path_wt, key_wt, true).map(|seg| (seg, true))
-                .or_else(|_| try_open(&path_notest, key_notest, false).map(|seg| (seg, false)))
+            try_open(key_wt, true).map(|seg| (seg, true))
+                .or_else(|_| try_open(key_notest, false).map(|seg| (seg, false)))
         }
     } else {
-        try_open(&path_notest, key_notest, false).map(|seg| (seg, true))
+        try_open(key_notest, false).map(|seg| (seg, true))
     };
     if let Ok((mut seg, tests_checked)) = kept {
         seg.registry_view = imports.view;
         return Ok((seg, false, tests_checked))
     }
     drop(reading);
-    let (key, path, has_test_reads, tests_checked) = match &withtest {
-        Some((k, p)) if check_tests => (*k, p.as_path(), true, true),
-        Some(_) => (key_notest, path_notest.as_path(), false, false),
-        None => (key_notest, path_notest.as_path(), false, true),
+    let (key, has_test_reads, tests_checked) = match withtest {
+        Some(k) if check_tests => (k, true, true),
+        Some(_) => (key_notest, false, false),
+        None => (key_notest, false, true),
     };
     let (mut compiled, module) = compile(slots, &slot_ids, &imports.view, has_test_reads)?;
     let _writing = trace::phase("write cache");
@@ -1595,14 +1782,16 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
     let test_age = has_test_reads.then(|| reads_header(&mut header, &imports, &compiled.test_reads, &loaded, None).1);
     header.extend(learned_bytes);
     header.extend(compiled.layout);
-    let (bytes, refs) = join_with_refs(&header, &delta_bytes, &parts, &schema)?;
+    let (hot_bytes, cold_bytes, refs, cold_locs) = join_tiered(&header, &delta_bytes, &parts, &schema)?;
+    let (pack_entry, hot_file) = pack.append(key, &hot_bytes, &cold_bytes)?;
+    drop((hot_bytes, cold_bytes));
     let mut refs = refs.into_iter();
-    let delta_location = refs.next().flatten();
-    if fs::metadata(path).is_ok_and(|m| m.len() != bytes.len() as u64 || fs::read(path).is_ok_and(|old| old != bytes)) {
-        let _ = fs::rename(path, older(path));
-    }
-    let file = publish(path, &bytes)?;
-    drop(bytes);
+    let delta_location = refs.next().flatten().map(|r| BodyLoc::Hot {
+        file: Arc::clone(&hot_file),
+        offset: pack_entry.hot_off + u64::from(r.offset()),
+        len: r.len(),
+        checksum: r.checksum(),
+    });
 
     // Construct the fresh Segment directly from the already-validated in-memory data,
     // avoiding re-reading the segment from disk and re-decoding every signature.
@@ -1613,10 +1802,10 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
     let mut signatures = Vec::new();
     let mut blocks = BTreeMap::new();
     let mut bodies = Vec::with_capacity(schema.len());
-    for (i, (((row_name, tag, facts), content), (part, location))) in schema
+    for (i, (((row_name, tag, facts), content), ((part, body_ref), cold_loc))) in schema
         .iter()
         .zip(content_hashes)
-        .zip(parts.into_iter().zip(refs))
+        .zip(parts.into_iter().zip(refs).zip(cold_locs))
         .enumerate()
     {
         if let Some(block) = part.block {
@@ -1647,6 +1836,22 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
         let start = signatures.len();
         signatures.extend_from_slice(&part.interface[part.sig_offset..]);
         let signature = start..signatures.len();
+        let location = if let Some((rel_off, len, checksum)) = cold_loc {
+            Some(BodyLoc::Cold {
+                store: Arc::clone(pack),
+                pack_id: pack_entry.cold_pack,
+                offset: pack_entry.cold_off + u64::from(rel_off),
+                len,
+                checksum,
+            })
+        } else {
+            body_ref.map(|r| BodyLoc::Hot {
+                file: Arc::clone(&hot_file),
+                offset: pack_entry.hot_off + u64::from(r.offset()),
+                len: r.len(),
+                checksum: r.checksum(),
+            })
+        };
         // Retain reducible definition bytes in memory so downstream importers in the
         // same build skip disk seeks and body re-decoding; drop opaque proof bytes.
         let cached_bytes = if *tag == 1 { OnceLock::from(part.stored) } else { OnceLock::new() };
@@ -1669,10 +1874,16 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
         hydrated: loaded.len(),
         restarts: compiled.restarts,
         source: unit.source.into(),
-        path: path.to_path_buf(),
+        key,
+        pack: Arc::clone(pack),
+        hot_file,
+        hot_off: pack_entry.hot_off,
+        hot_len: pack_entry.hot_len,
+        cold_pack: pack_entry.cold_pack,
+        cold_off: pack_entry.cold_off,
+        cold_len: pack_entry.cold_len,
         registry_hash,
         delta_location,
-        file: Mutex::new(file),
         dependencies: dependencies.into(),
         imports: unit.imports.clone(),
         hidden: Symbols::new(),
@@ -2005,11 +2216,13 @@ impl Build {
             let slots: Arc<[u32]> = slots.into();
             let identity = slots.iter().copied().eq(0..end);
             let local = target.is_none_or(|t| t == name);
-            let mut file = owner.file.lock().map_err(|_| invalid("file lock"))?;
-            // A full pass needs every body. Amortize file seeks across a
-            // segment while still checking each originally pinned BodyRef.
-            // Imported segments keep sparse reads to skip opaque proofs.
-            let mut snapshot = local.then(|| read_segment(&mut file).map(Cursor::new)).transpose()?;
+            // A full pass needs every body. Amortize pack reads into one hot
+            // and one cold read per local segment while checking each pinned
+            // checksum. Imported segments keep sparse hot reads to skip opaque proofs.
+            let hot_snapshot = local.then(|| owner.hot_file.read_exact_at(owner.hot_off, owner.hot_len)).transpose()?;
+            let cold_snapshot = (local && owner.cold_len > 0)
+                .then(|| owner.pack.open_cold(owner.cold_pack)?.read_exact_at(owner.cold_off, owner.cold_len))
+                .transpose()?;
             let mut i = 0;
             while i < owner.rows.len() {
                 let sig = &owner.rows[i];
@@ -2023,15 +2236,23 @@ impl Build {
                     block = Some(&linked);
                 }
                 let width = block.and_then(nominal::layout).map_or(1, |(_, n)| n);
-                let bytes = match &mut snapshot {
-                    Some(data) if body.location.is_some() => Some(body.read(data)?),
-                    None if sig.reducible() => Some(body.read(&mut *file)?),
-                    _ => None,
+                let owned_body;
+                let bytes: Option<&[u8]> = if let Some(hot) = hot_snapshot.as_deref() {
+                    if let Some(loc) = &body.location {
+                        Some(loc.read_from_snapshots(owner.hot_off, hot, owner.cold_off, cold_snapshot.as_deref())?)
+                    } else {
+                        None
+                    }
+                } else if sig.reducible() {
+                    owned_body = body.read()?;
+                    Some(owned_body.as_slice())
+                } else {
+                    None
                 };
                 if slots[slots.len() - owner.rows.len() + i] < next {
                     // The canonical copy was checked already. Check the pinned
                     // duplicate body against its canonical fingerprint too.
-                    if let Some(data) = bytes.as_deref() {
+                    if let Some(data) = bytes {
                         owner.check_body(i, data)?;
                     }
                     i += 1;
@@ -2039,7 +2260,7 @@ impl Build {
                 }
                 let signature = &owner.signatures[body.signature.clone()];
                 let rows = &owner.rows[i..i + width];
-                let id = add(ReplayRow { module: name, owner, row_start: i, block, rows, signature, body: bytes.as_deref(), slots: &slots, identity })
+                let id = add(ReplayRow { module: name, owner, row_start: i, block, rows, signature, body: bytes, slots: &slots, identity })
                     .map_err(|e| invalid((name, &sig.name, e)))?;
                 if id != (next..next + width as u32) { return Err(invalid("declaration order")) }
                 next = id.end;
@@ -2055,7 +2276,8 @@ impl Build {
 
 /// Offline only. Call with exclusive access to a trusted cache directory
 /// (no builders, pinned readers or filesystem changes during the sweep).
-/// Validate all segment headers before unlinking any orphaned `.k1r` sidecars.
+/// Validate `segments.idx` and any legacy segment headers before unlinking
+/// orphaned `.k1r` sidecars or unreferenced `.k1p` pack files.
 pub fn prune_registry_sidecars(cache: &Path) -> Result<usize> {
     fn hex(s: &str) -> bool {
         s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
@@ -2064,8 +2286,9 @@ pub fn prune_registry_sidecars(cache: &Path) -> Result<usize> {
     for path in dir.ancestors().filter(|p| !p.as_os_str().is_empty()) {
         if !fs::symlink_metadata(path)?.is_dir() { return Err(invalid("expected cache directory")) }
     }
+    let (live_hot, live_cold) = pack::live_packs(&dir)?;
     let mut candidates = Vec::new();
-    for entry in fs::read_dir(dir)? {
+    for entry in fs::read_dir(&dir)? {
         let entry = entry?;
         let kind = entry.file_type()?;
         if kind.is_symlink() { return Err(invalid("cache symlink")) }
@@ -2083,6 +2306,9 @@ pub fn prune_registry_sidecars(cache: &Path) -> Result<usize> {
             && hex(key) && hex(digest)
         {
             candidates.push(path);
+        } else if let Some((is_hot, id)) = pack::parse_pack_filename(name) {
+            let live = if is_hot { live_hot.contains(&id) } else { live_cold.contains(&id) };
+            if !live { candidates.push(path); }
         }
     }
     for path in &candidates { fs::remove_file(path)? }
@@ -2094,19 +2320,24 @@ fn offline_registry_gc() {
     let root = std::env::temp_dir().join(format!("k1-gc-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir(&root).unwrap();
-    let b = build(&root, &[("a", "axiom x: Nat; register native x;")]).unwrap();
-    let segment = b.modules["a"].path().to_path_buf();
+    let b = build(&root, &[("a", "axiom x: Nat; register native x; theorem t: Nat { x }")]).unwrap();
+    let hot_pack = b.modules["a"].path().to_path_buf();
+    let (cold_pack, _, _) = b.modules["a"].cold_slice().unwrap();
     assert_eq!(b.modules["a"].load_registry().unwrap(), b.modules["a"].registry_delta);
     drop(b);
-    let stale = segment.with_extension(format!("{}.k1r", "0".repeat(64)));
-    let standalone = segment.with_extension("k1r");
-    let orphan = folder(&root).join("segments").join(format!("{0}.{0}.k1r", "a".repeat(64)));
-    for p in [&stale, &standalone, &orphan] { fs::write(p, []).unwrap() }
+    let seg_dir = folder(&root).join("segments");
+    let key_hex = "b".repeat(64);
+    let stale = seg_dir.join(format!("{key_hex}.{}.k1r", "0".repeat(64)));
+    let standalone = seg_dir.join(format!("{key_hex}.k1r"));
+    let orphan = seg_dir.join(format!("{0}.{0}.k1r", "a".repeat(64)));
+    let dead_hot = seg_dir.join(format!("seg-{}.k1p", "f".repeat(16)));
+    let dead_cold = seg_dir.join(format!("proof-{}.k1p", "e".repeat(16)));
+    for p in [&stale, &standalone, &orphan, &dead_hot, &dead_cold] { fs::write(p, []).unwrap() }
     #[cfg(unix)] {
-        let link = folder(&root).join("segments/link");
-        std::os::unix::fs::symlink(&segment, &link).unwrap();
+        let link = seg_dir.join("link");
+        std::os::unix::fs::symlink(&hot_pack, &link).unwrap();
         assert!(prune_registry_sidecars(&root).is_err());
-        assert!(stale.exists());
+        assert!(stale.exists() && dead_hot.exists());
         fs::remove_file(link).unwrap();
     }
     let broken = orphan.with_extension("").with_extension("k1s");
@@ -2114,8 +2345,9 @@ fn offline_registry_gc() {
     assert!(prune_registry_sidecars(&root).is_err());
     assert!(orphan.exists());
     fs::remove_file(broken).unwrap();
-    assert_eq!(prune_registry_sidecars(&root).unwrap(), 2);
-    assert!(segment.exists() && standalone.exists() && !stale.exists() && !orphan.exists());
+    assert_eq!(prune_registry_sidecars(&root).unwrap(), 4);
+    assert!(hot_pack.exists() && cold_pack.exists() && standalone.exists());
+    assert!(!stale.exists() && !orphan.exists() && !dead_hot.exists() && !dead_cold.exists());
     assert_eq!(prune_registry_sidecars(&root).unwrap(), 0);
     fs::remove_dir_all(root).unwrap();
 }

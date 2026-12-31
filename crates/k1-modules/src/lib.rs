@@ -29,6 +29,7 @@ mod registry_cache;
 use heather_elab_v2_arena::sha;
 mod reference;
 pub use reference::{Report, reference, reference_where};
+mod pack;
 mod receipt;
 mod schedule;
 mod seen;
@@ -1709,7 +1710,7 @@ fn import_plan<'a>(order: &[String], project: &'a impl Sources, done: &'a impl F
 
 /// Check one module, or find it in the cache. Tells whether it was checked
 /// and whether its `test theorem`s were verified (always true when none exist).
-fn build_one(crew: &Crew, name: &str, project: &impl Sources, done: &impl Finished, dir: &Path) -> Result<(Segment, bool, bool)> {
+fn build_one(crew: &Crew, name: &str, project: &impl Sources, done: &impl Finished, pack: &Arc<pack::PackStore>) -> Result<(Segment, bool, bool)> {
     let planning = trace::phase("plan imports");
     let check_tests = project.entry(name);
     let unit = project.unit(name);
@@ -1808,7 +1809,7 @@ fn build_one(crew: &Crew, name: &str, project: &impl Sources, done: &impl Finish
     }
     drop(planning);
     let (mut seg, checked, tests_checked) = storage::materialize(
-        dir, name, unit,
+        pack, name, unit,
         (context, forwarded, whole_behind, whole, test_context, check_tests),
         (&Contents::new(&deps, &slots), slot_ids, scope.as_ref(), selection_names),
         (order, registry, targets, import_phase),

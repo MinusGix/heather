@@ -523,7 +523,7 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>,
                     let work = panic::AssertUnwindSafe(|| {
                         let declared = &project.0[name].parse()?.declared;
                         let folder = folders.of(&project.0[name]);
-                        let (segment, checked, tests_checked) = build_one(crew, name, projects, layered, &folder.segments)?;
+                        let (segment, checked, tests_checked) = build_one(crew, name, projects, layered, folder.pack())?;
                         let receipt = imports.map(|imports| {
                             let offer = Offer::of(&segment, declared, &imports);
                             Receipt::new(
@@ -601,7 +601,8 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>,
         Ok(())
     };
     if !failed.is_empty() {
-        // Persist receipts of modules that succeeded before reporting failure.
+        // Persist packed segment indices and receipts of modules that succeeded before reporting failure.
+        let _ = folders.flush_packs();
         let _ = flush_receipts(&written);
         if !every && let Some((i, (e, _))) = failed.pop_first() { return Err(render(graph.order[i], e, &projects)) }
         let mut all = Failures::default();
@@ -619,6 +620,10 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>,
             }
         }
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, all))
+    }
+    {
+        let _phase = trace::phase("write cache");
+        folders.flush_packs()?;
     }
     for (i, &skipped) in graph.case_b_skipped.iter().enumerate() {
         if skipped { written.push(i); }

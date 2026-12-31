@@ -1288,8 +1288,7 @@ fn run_imported_case(
                     let seg_bytes = ext
                         .modules
                         .get(&mod_name)
-                        .and_then(|s| fs::metadata(s.path()).ok())
-                        .map_or(0, |m| m.len() as usize);
+                        .map_or(0, |s| s.disk_bytes() as usize);
                     if work < best_work {
                         best_work = work;
                         best_import = imp;

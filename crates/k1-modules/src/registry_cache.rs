@@ -1421,16 +1421,18 @@ mod tests {
         assert_eq!(with_reg.registry_delta.entries.len(), 1);
         assert!(!with_reg.path().with_extension("k1r").exists());
 
-        // Corrupting the segment payload containing the inlined delta is rejected cleanly.
-        let path = with_reg.path().to_path_buf();
+        // Corrupting the hot slice containing the inlined delta is rejected cleanly.
+        let (path, off, len) = with_reg.hot_slice();
+        let path = path.to_path_buf();
         let mut raw = std::fs::read(&path).unwrap();
-        *raw.last_mut().unwrap() ^= 0xff;
+        raw[(off as usize) + (len as usize) - 1] ^= 0xff;
         std::fs::write(&path, raw).unwrap();
         drop(build);
         let reopened = super::super::build(&dir, &[
             ("empty", "axiom x: Nat;"),
             ("with_reg", "axiom x: Nat; register native x;"),
         ]).unwrap();
+        assert_eq!(reopened.checked, BTreeSet::from(["with_reg".into()]));
         assert_eq!(reopened.modules["with_reg"].load_registry().unwrap(), reopened.modules["with_reg"].registry_delta);
 
         std::fs::remove_dir_all(&dir).unwrap();
