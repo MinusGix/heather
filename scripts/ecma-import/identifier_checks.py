@@ -7,6 +7,11 @@ from source import DIRECTORY
 OUTPUT = DIRECTORY / "identifier_checks.hthr"
 
 
+def types():
+    tags = "\n".join(f"        {name}," for name in g.delimiters())
+    return "namespace Identifiers {\n    inductive Mark {\n" + tags + "\n    }\n}"
+
+
 def shared(rules):
     values = {r.characters for r in rules if r.characters}
     if len(values) != 1:
@@ -17,9 +22,11 @@ def shared(rules):
 def definitions(rules, prefix=""):
     out = {}
 
-    def fn(name, args, body):
-        out[name] = indent(f"fn {prefix}{name}({args}) → Bool {{\n{indent(body)}\n}}")
+    def fn(name, args, body, ty="Bool"):
+        out[name] = indent(f"fn {prefix}{name}({args}) → {ty} {{\n{indent(body)}\n}}")
 
+    terminals = "\n".join(f"    {name} => {n}," for name, n in g.delimiters().items())
+    fn("punctuation", "mark: Mark", "match mark {\n" + terminals + "\n}", "ℕ")
     for node, rule in zip(g.NODES, rules, strict=True):
         if node != rule.node:
             raise ValueError("misplaced identifier rule")

@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 import re
 
+import digit_schema
 import identifier_grammar as g
 
 CLAUSE = "sec-identifier-names-static-semantics-early-errors"
@@ -15,6 +16,28 @@ class Rule:
     extras: tuple[int, ...]
     match: str
     negative: bool
+
+
+def delimiters():
+    def literal(s):
+        if len(s) < 3 or s[0] != "`" or s[-1] != "`" or "`" in s[1:-1]:
+            raise ValueError("expected an identifier terminal")
+        return s[1:-1]
+
+    slash, escape = g.LEXICAL["IdentifierStart"][1].split()
+    fixed, brace = g.LEXICAL[escape]
+    u, digits = fixed.split()
+    opening, point, closing = brace.split()
+    prefix = literal(u)
+    if (g.LEXICAL["IdentifierPart"][1] != f"{slash} {escape}" or digits != "Hex4Digits"
+            or point != "CodePoint" or not literal(opening).startswith(prefix)):
+        raise ValueError("inconsistent identifier escape alternatives")
+    keys = {"Backslash": literal(slash), "Indicator": prefix,
+            "Opening": literal(opening)[len(prefix):], "Closing": literal(closing),
+            "Separator": literal(digit_schema.SHAPES["NumericLiteralSeparator"][0])}
+    if len(set(keys.values())) != len(keys) or any(len(c) != 1 for c in keys.values()):
+        raise ValueError("expected distinct single character escape delimiters")
+    return {k: ord(c) for k, c in keys.items()}
 
 
 def characters(node):

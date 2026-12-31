@@ -7,7 +7,7 @@ distinct disagreement must be checked before reporting scores.
 from dataclasses import dataclass
 import json
 
-from parameter_cases import Tree, elements, examples, formals, item
+from parameter_cases import Identifier, Tree, elements, examples, formals, item
 from probe_results import Probe, bit, prove
 
 
@@ -60,12 +60,12 @@ class Context:
         if self.kind.endswith("setter"):
             if ps.tag != "Formals" or ps.children[0].tag != "OneFormal":
                 raise ValueError("expected one setter parameter")
-            return ps.children[0].children[0].term()
+            return ps.children[0].children[0].term(Identifier.label)
         if self.kind.endswith("bare"):
             if ps != formals(item("a")):
                 raise ValueError("expected one bare binding")
             element, = elements(ps)
-            return element.children[0].children[0].term()
+            return element.children[0].children[0].term(Identifier.label)
         return name(ps)
 
     def normal(self, arg):
@@ -232,12 +232,15 @@ class Reading:
 
 
 def prelude(readings):
-    for ps in dict.fromkeys(r.case.params for r in readings):
+    params = dict.fromkeys(r.case.params for r in readings)
+    for word in dict.fromkeys(w for ps in params for w in ps.bindings()):
+        yield f"    fn {word.label()} → Names::BindingIdentifier {{ {word.term()} }}"
+    for ps in params:
         simple, count, dup = profile(ps)
         omitted = ps.tag in ("JustRest", "CommaFormals", "FormalsRest")
         summary = f"Info::mk(Parameters::Profile::mk({bit(simple)}, {count}), {bit(omitted)}, {bit(dup)})"
         label = name(ps)
-        yield f"    fn {label} → Names::FormalParameters {{ {ps.term()} }}"
+        yield f"    fn {label} → Names::FormalParameters {{ {ps.term(Identifier.label)} }}"
         yield f"    theorem facts_{label}: info({label}) = {summary} {{ Refl() }}"
     for c in dict.fromkeys(r.case.context for r in readings):
         param = "p: " + c.argument_type()

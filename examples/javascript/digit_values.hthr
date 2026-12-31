@@ -43,6 +43,39 @@ namespace DigitValue {
 }
 
 namespace DigitValue {
+    fn symbol(d: Glyph) → ℕ {
+        match d {
+            D0 => 48,
+            D1 => 49,
+            D2 => 50,
+            D3 => 51,
+            D4 => 52,
+            D5 => 53,
+            D6 => 54,
+            D7 => 55,
+            D8 => 56,
+            D9 => 57,
+            LowerA => 97,
+            LowerB => 98,
+            LowerC => 99,
+            LowerD => 100,
+            LowerE => 101,
+            LowerF => 102,
+            UpperA => 65,
+            UpperB => 66,
+            UpperC => 67,
+            UpperD => 68,
+            UpperE => 69,
+            UpperF => 70,
+        }
+    }
+
+    fn recognize(n: ℕ) → Option<Glyph> {
+        let letters: List<Glyph> :=
+            [D0, D1, D2, D3, D4, D5, D6, D7, D8, D9, LowerA, LowerB, LowerC, LowerD, LowerE, LowerF, UpperA, UpperB, UpperC, UpperD, UpperE, UpperF];
+        letters.find(λ d => symbol(d) == n)
+    }
+
     fn base(r: Radix) → ℕ {
         match r {
             Binary => 2,

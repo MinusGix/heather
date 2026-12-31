@@ -1,0 +1,95 @@
+// Source characters are ECMAScript code points. A spelling keeps the
+// case and number of the digits, including every leading zero.
+import self::hex_glyphs;
+import self::escape_limit;
+import self::identifier_checks;
+
+namespace IdentifierText {
+    fn mark(k: Identifiers::Mark) → JSCodePoint {
+        Restricted::mk(Identifiers::punctuation(k), match k {
+            _ => by decide,
+        })
+    }
+
+    fn seen(c: JSCodePoint, k: Identifiers::Mark) → Bool { c.value == Identifiers::punctuation(k) }
+
+    theorem marked(k: Identifiers::Mark): seen(mark(k), k) {
+        match k {
+            _ => Refl(),
+        }
+    }
+
+    theorem known(c: JSCodePoint, k: Identifiers::Mark, ok: seen(c, k)): c = mark(k) {
+        rw(seen) in ok;
+        have eq: c.value = Identifiers::punctuation(k) := by ground;
+        project_inj(_, _, _, eq)
+    }
+
+    theorem no_open(d: DigitValue::Glyph): seen(DigitValue::letter(d), Opening) = false {
+        match d {
+            _ => Refl(),
+        }
+    }
+
+    theorem no_close(d: DigitValue::Glyph): seen(DigitValue::letter(d), Closing) = false {
+        match d {
+            _ => Refl(),
+        }
+    }
+
+    fn digits(ds: DigitValue::Digits) → List<JSCodePoint> → List<JSCodePoint> {
+        match ds {
+            One(d) => λ rest => [DigitValue::letter(d), ..rest],
+            Next(_, d) with (earlier) => λ rest => earlier([DigitValue::letter(d), ..rest]),
+            Separated(_, d) with (earlier) => λ rest => earlier([mark(Separator), DigitValue::letter(d), ..rest]),
+        }
+    }
+
+    fn hex(ds: DigitValue::Digits) → List<JSCodePoint> { digits(ds, []) }
+
+    theorem trailing(ds: DigitValue::Digits): ∀ tail: List<JSCodePoint>, digits(ds, tail) = hex(ds) ++ tail {
+        match ds {
+            One(_) => λ _ => Refl(),
+            Next(t, d) with (ih) => λ tail => {
+                rw(hex, digits, ih([DigitValue::letter(d)]), append_assoc);
+                ih([DigitValue::letter(d), ..tail])
+            },
+            Separated(t, d) with (ih) => λ tail => {
+                rw(hex, digits, ih([mark(Separator), DigitValue::letter(d)]), append_assoc);
+                ih([mark(Separator), DigitValue::letter(d), ..tail])
+            },
+        }
+    }
+
+    inductive Piece {
+        Bare(c: JSCodePoint),
+        Fixed(a, b, c, d: DigitValue::Glyph),
+        Braces(ds: DigitValue::Digits),
+    }
+
+    fn clean(t: Piece) → Bool {
+        match t {
+            Bare(c) => ! seen(c, Backslash),
+            Fixed(_, _, _, _) => true,
+            Braces(ds) => DigitValue::plain(ds),
+        }
+    }
+
+    fn print_one(t: Piece) → List<JSCodePoint> {
+        match t {
+            Bare(c) => [c],
+            Fixed(a, b, c, d) => [mark(Backslash), mark(Indicator),
+                DigitValue::letter(a), DigitValue::letter(b), DigitValue::letter(c), DigitValue::letter(d)],
+            Braces(ds) => [mark(Backslash), mark(Indicator), mark(Opening), ..digits(ds, [mark(Closing)])],
+        }
+    }
+
+    fn spell(ts: List<Piece>) → List<JSCodePoint> {
+        match ts {
+            [] => [],
+            [p, ..rest] with (tail) => print_one(p) ++ tail,
+        }
+    }
+
+    fn input(s: String) → List<JSCodePoint> { s.chars.map(UTF16::character) }
+}

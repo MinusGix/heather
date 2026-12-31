@@ -188,6 +188,8 @@ The four [indexed reads](../scripts/ecma-import/compare-access.py) have 586 chec
 
 [A disappearing key](../docs/library/javascript-arrays.md#a-getter-that-changes-the-answer) is a checked counterexample to matching the two columns unconditionally. The getter deletes `b` and creates `c`. `ChangingKeys::example` reads two names, one value and one entry via `CreateListFromArrayLike`.
 
+[Reading identifier source](../docs/library/javascript-functions.md#reading-a-name-from-source-text) proves exact spelling recovery, unique parsing and idempotence of escape replacement. Heather checks every identifier leaf in the parameter comparison against the original spelling.
+
 [Unicode identifiers](../docs/library/javascript-functions.md#which-characters-can-occur-in-a-name) check the two escape early errors against Unicode 17.0.0. A complete scan of both properties agrees with the emitted tree at every code point. Heather proves the lookup, scalar and subset laws, preservation under concatenation and that a legal name always differs from the default export marker.
 
 [Escape values](../docs/library/javascript-functions.md#which-hex-escapes-are-equivalent) use the same mathematical values as numeric strings. Heather proves that the two hexadecimal escape forms agree on four digits and checks the exact range of the braced form after leading zeroes. The parameter comparison now hands Heather the actual escape digits.
@@ -272,7 +274,7 @@ The memory model covers finite histories of one agent with an empty host order. 
 ## Resume
 Run `scripts/ecma-import/translate.py --show AutomaticSemicolonInsertion` and check `examples/javascript/directive_split.hthr`. Use `scripts/ecma-import/compare-directive.py --engine node --replay` to check the observations. Extend the parser boundary to other restricted productions.
 
-Run `scripts/ecma-import/unicode_id.py --point U+200C` and check `examples/javascript/identifier_exports.hthr`. Parse raw spellings, compare identifier acceptance with engines and check the reserved-word restrictions.
+Run `scripts/capped target/release/heather check examples/javascript/identifier_parse_examples.hthr`. Import reserved words, compare their context restrictions with engines and prove which restrictions survive escape replacement.
 
 Run `scripts/ecma-import/translate.py --show ExpectedArgumentCount`. Check `examples/javascript/parameter_note.hthr` and `examples/javascript/parameter_alias.hthr`. Compare inferred lengths and strict directives against engines.
 

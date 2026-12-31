@@ -44,7 +44,12 @@ def definitions(info, prefix=""):
     table = zip(tags, info.digits, strict=True)
     bases = zip(g.KINDS, info.bases, strict=True)
     valid = [(name, allowed(chars)) for name, chars in g.ALPHABETS.items()]
+    alphabet = ", ".join(tags)
+    scan = (f"let letters: List<Glyph> :=\n    [{alphabet}];\n"
+            f"letters.find(λ d => {prefix}symbol(d) == n)")
     blocks = [
+        fn("symbol(d: Glyph) → ℕ", cases("d", zip(tags, map(ord, g.GLYPHS), strict=True))),
+        fn("recognize(n: ℕ) → Option<Glyph>", scan),
         fn("base(r: Radix) → ℕ", cases("r", bases)),
         fn("digit(d: Glyph) → ℕ", cases("d", table)),
         fn("allowed(r: Radix, d: Glyph) → Bool", cases("r", valid)),

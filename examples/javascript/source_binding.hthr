@@ -1,0 +1,51 @@
+// Keep the input spelling in the type. A proposed tree is useful
+// for fast evaluation only after the parser has certified it.
+import self::identifier_literal;
+import self::identifier_exports;
+
+namespace IdentifierText {
+    struct Name(text: String) {
+        result: Identifiers::IdentifierName,
+        read: parse_text(text) = Some(result),
+        fits: ∥Identifiers::units(result).len() < 2 ^ 53∥,
+    }
+
+    fn checked(
+        text: String,
+        t: Identifiers::IdentifierName,
+        parsed: parse_text(text) = Some(t),
+        room: ∥Identifiers::units(t).len() < 2 ^ 53∥ := by decide,
+    ) → Name(text) {
+        ⟨t, parsed, room⟩
+    }
+
+    fn binding({ s: String }, x: Name(s)) → Names::BindingIdentifier {
+        Identifiers::name(x.result, x.fits)
+    }
+
+    theorem accepted({ s: String }, x: Name(s)): Identifiers::admitted(x.result) {
+        valid(input(s), x.result, x.read)
+    }
+
+    theorem value({ s: String }, x: Name(s)): unescape(input(s)) = Some(Identifiers::points(x.result)) {
+        have eq: parse(input(s)) = Some(x.result) := x.read;
+        rw(unescape, eq);
+        Refl()
+    }
+
+    theorem binds({ s: String }, x: Name(s)): Names::identifier(binding(x)) = [Identifiers::value(x.result, x.fits)] {
+        Identifiers::one(Identifiers::BindingIdentifier::BindId(Identifiers::Identifier::AsIdentifier(x.result)), x.fits)
+    }
+
+    theorem collision({ s, t: String }, x: Name(s), y: Name(t)):
+        Parsed::current(Identifiers::rest(binding(x), binding(y)), GlobalCode([])) = false
+                ∧ Parsed::amended(Identifiers::rest(binding(x), binding(y)), GlobalCode([]))
+            ↔ unescape(input(s)) = unescape(input(t))
+    {
+        have sx := Identifiers::scalar(x.result, accepted(x));
+        have sy := Identifiers::scalar(y.result, accepted(y));
+        have criterion := Identifiers::collision(x.result, y.result, x.fits, y.fits, sx, sy);
+        rw(value(x), value(y));
+        ⟨λ h => cong_fn(Some, criterion.mp(h)), λ eq => criterion.mpr(Option::some_inj(eq))⟩
+    }
+}

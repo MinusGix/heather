@@ -1,0 +1,83 @@
+// A deterministic reader for the two forms of UnicodeEscapeSequence.
+// One transition consumes one source character. Range and identifier
+// checks come after recognizing the shape of the spelling.
+import self::identifier_spelling;
+
+namespace IdentifierText {
+    inductive State {
+        Ready,
+        Slash,
+        AfterU,
+        First(a: DigitValue::Glyph),
+        Second(a, b: DigitValue::Glyph),
+        Third(a, b, c: DigitValue::Glyph),
+        Open,
+        Inside(ds: DigitValue::Digits),
+    }
+
+    inductive Move {
+        Stop,
+        More(s: State),
+        Emit(t: Piece),
+    }
+
+    fn need(c: JSCodePoint, k: DigitValue::Glyph → Move) → Move {
+        match DigitValue::read(c) {
+            None => Stop,
+            Some(d) => k(d),
+        }
+    }
+
+    fn step(s: State, c: JSCodePoint) → Move {
+        match s {
+            Ready => if seen(c, Backslash) { More(Slash) } else { Emit(Bare(c)) },
+            Slash => if seen(c, Indicator) { More(AfterU) } else { Stop },
+            AfterU =>
+                if seen(c, Opening) { More(Open) } else { need(c, λ a => More(First(a))) },
+            First(a) => need(c, λ b => More(Second(a, b))),
+            Second(a, b) => need(c, λ d => More(Third(a, b, d))),
+            Third(a, b, d) => need(c, λ e => Emit(Fixed(a, b, d, e))),
+            Open => need(c, λ d => More(Inside(DigitValue::Digits::One(d)))),
+            Inside(ds) => if seen(c, Closing) {
+                if DigitValue::plain(ds) { Emit(Braces(ds)) } else { Stop }
+            } else {
+                need(c, λ d => More(Inside(DigitValue::Digits::Next(ds, d))))
+            },
+        }
+    }
+
+    fn resume(m: Move, next: State → Option<List<Piece>>) → Option<List<Piece>> {
+        match m {
+            Stop => None,
+            More(s) => next(s),
+            Emit(t) => next(Ready).map(λ ts => [t, ..ts]),
+        }
+    }
+
+    fn scan(cs: List<JSCodePoint>) → State → Option<List<Piece>> {
+        match cs {
+            [] => λ s => match s {
+                Ready => Some([]),
+                _ => None,
+            },
+            [c, .._] with (next) => λ s => resume(step(s, c), next),
+        }
+    }
+
+    fn pieces(cs: List<JSCodePoint>) → Option<List<Piece>> { scan(cs, Ready) }
+
+    // Characters already consumed in the current escape.
+    fn pending(s: State) → List<JSCodePoint> {
+        match s {
+            Ready => [],
+            Slash => [mark(Backslash)],
+            AfterU => [mark(Backslash), mark(Indicator)],
+            First(a) => [mark(Backslash), mark(Indicator), DigitValue::letter(a)],
+            Second(a, b) => [mark(Backslash), mark(Indicator), DigitValue::letter(a), DigitValue::letter(b)],
+            Third(a, b, c) => [mark(Backslash), mark(Indicator), DigitValue::letter(a),
+                DigitValue::letter(b), DigitValue::letter(c)],
+            Open => [mark(Backslash), mark(Indicator), mark(Opening)],
+            Inside(ds) => [mark(Backslash), mark(Indicator), mark(Opening), ..hex(ds)],
+        }
+    }
+}

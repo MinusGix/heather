@@ -1,0 +1,109 @@
+// Conversely every clean spelling is accepted in any surrounding
+// sequence of pieces. No end-of-input lookahead is needed.
+import self::identifier_scan;
+
+namespace IdentifierText {
+    priv theorem more(
+        s, t: State, c: JSCodePoint, cs: List<JSCodePoint>,
+        h: step(s, c) = More(t),
+    ): scan([c, ..cs], s) = scan(cs, t) {
+        rw(scan, h);
+        Refl()
+    }
+
+    priv theorem emit(
+        s: State, t: Piece, c: JSCodePoint, cs: List<JSCodePoint>,
+        h: step(s, c) = Emit(t),
+    ): scan([c, ..cs], s) = pieces(cs).map(λ ts => [t, ..ts]) {
+        rw(scan, h);
+        Refl()
+    }
+
+    priv theorem hex_step(d: DigitValue::Glyph, k: DigitValue::Glyph → Move): need(DigitValue::letter(d), k) = k(d) {
+        rw(need, DigitValue::written);
+        Refl()
+    }
+
+    theorem all_digits(
+        ds: DigitValue::Digits, cs: List<JSCodePoint>,
+        ok: DigitValue::plain(ds),
+    ): scan(digits(ds, cs), Open) = scan(cs, Inside(ds)) {
+        match ds generalizing (cs, ok) {
+            One(d) => more(Open, Inside(DigitValue::Digits::One(d)), DigitValue::letter(d), cs,
+                hex_step(d, λ n => More(Inside(DigitValue::Digits::One(n))))),
+            Next(t, d) with (ih) => {
+                have hop: step(Inside(t), DigitValue::letter(d)) = More(Inside(DigitValue::Digits::Next(t, d))) := {
+                    rw(step, no_close, hex_step);
+                    Refl()
+                };
+                rw(digits, ih([DigitValue::letter(d), ..cs], ok));
+                more(_, _, _, cs, hop)
+            },
+            Separated(_, _) => by ground,
+        }
+    }
+
+    theorem fixed(a, b, c, d: DigitValue::Glyph, cs: List<JSCodePoint>):
+        pieces(print_one(Fixed(a, b, c, d)) ++ cs)
+        = pieces(cs).map(λ ts => [Fixed(a, b, c, d), ..ts])
+    {
+        have x: step(AfterU, DigitValue::letter(a)) = More(First(a)) := { rw(step, no_open, hex_step); Refl() };
+        have y: step(First(a), DigitValue::letter(b)) = More(Second(a, b)) := { rw(step, hex_step); Refl() };
+        have z: step(Second(a, b), DigitValue::letter(c)) = More(Third(a, b, c)) := { rw(step, hex_step); Refl() };
+        have w: step(Third(a, b, c), DigitValue::letter(d)) = Emit(Fixed(a, b, c, d)) := { rw(step, hex_step); Refl() };
+        have final := emit(_, _, _, cs, w);
+        have third := more(_, _, _, [DigitValue::letter(d), ..cs], z);
+        have second := more(_, _, _, [DigitValue::letter(c), DigitValue::letter(d), ..cs], y);
+        have first := more(_, _, _, [DigitValue::letter(b), DigitValue::letter(c), DigitValue::letter(d), ..cs], x);
+        first.trans(second.trans(third.trans(final)))
+    }
+
+    theorem braces(ds: DigitValue::Digits, cs: List<JSCodePoint>, ok: DigitValue::plain(ds)):
+        pieces(print_one(Braces(ds)) ++ cs) = pieces(cs).map(λ ts => [Braces(ds), ..ts])
+    {
+        have put: step(Inside(ds), mark(Closing)) = Emit(Braces(ds)) := { rw(step, marked, ok); Refl() };
+        have start: digits(ds, [mark(Closing)]) ++ cs = digits(ds, [mark(Closing), ..cs]) := {
+            rw(trailing, append_assoc, trailing(ds, [mark(Closing), ..cs]));
+            Refl()
+        };
+        have same: pieces(print_one(Braces(ds)) ++ cs)
+            = scan(digits(ds, [mark(Closing)]) ++ cs, Open) := Refl();
+        rw(same, start, all_digits(ds, _, ok));
+        emit(_, _, _, cs, put)
+    }
+
+    theorem as_prefix(t: Piece, cs: List<JSCodePoint>, ok: clean(t)):
+        pieces(print_one(t) ++ cs) = pieces(cs).map(λ ts => [t, ..ts])
+    {
+        match t generalizing (ok) {
+            Bare(c) => {
+                have no: seen(c, Backslash) = false := by ground(clean);
+                have move: step(Ready, c) = Emit(Bare(c)) := { rw(step, no); Refl() };
+                emit(Ready, Bare(c), c, cs, move)
+            },
+            Fixed(a, b, c, d) => fixed(a, b, c, d, cs),
+            Braces(ds) => braces(ds, cs, ok),
+        }
+    }
+
+    theorem printed(ts: List<Piece>, ok: ts.all(clean)): pieces(spell(ts)) = Some(ts) {
+        match ts generalizing (ok) {
+            [] => Refl(),
+            [t, ..tail] with (ih) => {
+                have both: clean(t) ∧ tail.all(clean) := by ground(List::all);
+                rw(spell, as_prefix(t, _, both.left), ih(both.right));
+                Refl()
+            },
+        }
+    }
+
+    theorem read_iff(cs: List<JSCodePoint>, ts: List<Piece>): pieces(cs) = Some(ts) ↔ ts.all(clean) ∧ spell(ts) = cs {
+        ⟨λ h => round_trip(cs, ts, h), λ h => { rw(-h.right); printed(ts, h.left) }⟩
+    }
+
+    theorem unique(a, b: List<Piece>, x: a.all(clean), y: b.all(clean), same: spell(a) = spell(b)): a = b {
+        have eq := cong_fn(pieces, same);
+        rw(printed(a, x), printed(b, y)) in eq;
+        Option::some_inj(eq)
+    }
+}

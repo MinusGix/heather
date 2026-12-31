@@ -792,6 +792,7 @@ def generate(algorithms, corrections=CORRECTIONS):
     if any(a.characters for a in updated):
         chars = identifier_checks.shared(updated)
         generated[identifier_checks.OUTPUT] = (notice + "import self::identifiers;\nimport self::identifier_unicode;\n\n"
+                                              + identifier_checks.types() + "\n\n"
                                               + identifier_checks.functions(chars) + "\n")
     if any(a.digits for a in updated):
         digits = digit_model.shared(updated)

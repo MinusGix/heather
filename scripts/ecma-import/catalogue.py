@@ -66,6 +66,12 @@ def character_rows(index):
     yield "## Identifier characters"
     yield ""
     yield "Use the [Unicode 17.0.0 tables](identifier_unicode.hthr) for both literal characters and escapes."
+    origin = index["identifiers"]["origins"]
+    link = lambda key: source_link(index, origin[key][0], origin[key][-1])
+    marks, = definitions({"generated": [chars["definitions"]["punctuation"]]})
+    sep = index["digits"]["origins"]["grammar"]["NumericLiteralSeparator"]
+    yield (f"The [backslash]({link('IdentifierStart')}), [escape delimiters]({link('UnicodeEscapeSequence')}) "
+           f"and [separator]({source_link(index, sep[0], sep[-1])}) are read in {marks}.")
     yield ""
     yield "| Source | Character test | Escape error |"
     yield "|---|---|---|"
@@ -102,6 +108,7 @@ def digit_rows(index):
     yield "| Source | Definition |"
     yield "|---|---|"
     yield row("Digit values", lines["digits"], "digit")
+    yield row("Hexadecimal alphabet", lines["grammar"]["HexDigit"], "symbol", "recognize")
     for kind, positions in lines["steps"].items():
         grammar = lines["grammar"]
         yield row(kind + " grammar", grammar[kind + "Digit"] + grammar[kind + "Digits"], "allowed", "accepts")

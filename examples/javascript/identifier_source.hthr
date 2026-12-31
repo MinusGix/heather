@@ -1,0 +1,98 @@
+// Declarative relation between a spelling and a checked parse tree.
+// The alternatives use the mathematical CodePoint bound, independent
+// of the significant-digit test used by the executable parser.
+import self::identifier_parse;
+
+namespace IdentifierText {
+    fn Spells(t: Piece, x: Identifiers::IdentifierStart) → Sort {
+        match t {
+            Bare(c) => Identifiers::IdentifierStart::Initial(c) = x,
+            Fixed(a, b, c, d) =>
+                Identifiers::IdentifierStart::InitialEscape(DigitValue::short(a, b, c, d)) = x,
+            Braces(ds) => ∃ e: Identifiers::UnicodeEscapeSequence,
+                DigitValue::parse(ds) = Some(e) ∧ Identifiers::IdentifierStart::InitialEscape(e) = x,
+        }
+    }
+
+    theorem spell_iff(t: Piece, x: Identifiers::IdentifierStart): decode(t) = Some(x) ↔ Spells(t, x) {
+        match t {
+            Bare(_) => ⟨λ h => Option::some_inj(h), λ eq => cong_fn(Some, eq)⟩,
+            Fixed(_, _, _, _) => ⟨λ h => Option::some_inj(h), λ eq => cong_fn(Some, eq)⟩,
+            Braces(ds) => {
+                rw(Spells, decode, DigitValue::agrees);
+                ⟨Option::map_split(_, _, _), λ pair => {
+                    let ⟨e, ok, same⟩ := pair;
+                    rw(ok, -same);
+                    Refl()
+                }⟩
+            },
+        }
+    }
+
+    theorem sequence_iff(
+        ts: List<Piece>, xs: List<Identifiers::IdentifierStart>,
+    ): sequence(ts) = Some(xs) ↔ Forall2(Spells, ts, xs) {
+        rw(sequence, List::traverse_option_some_iff);
+        ⟨λ h => Forall2::mono(h, λ t x => spell_iff(t, x).mp),
+            λ h => Forall2::mono(h, λ t x => spell_iff(t, x).mpr)⟩
+    }
+
+    fn Derives(raw: List<JSCodePoint>, t: Identifiers::IdentifierName) → Sort {
+        ∃ ts: List<Piece>, ∃ x: Identifiers::IdentifierStart, ∃ xs: List<Identifiers::IdentifierStart>,
+            ts.all(clean)
+                ∧ spell(ts) = raw
+                ∧ Forall2(Spells, ts, [x, ..xs])
+                ∧ tree(x, xs) = t
+                ∧ Identifiers::matches([x, ..xs].map(Identifiers::start))
+    }
+
+    theorem validate_iff(
+        x: Identifiers::IdentifierStart, xs: List<Identifiers::IdentifierStart>, t: Identifiers::IdentifierName,
+    ): validate([x, ..xs]) = Some(t) ↔ tree(x, xs) = t ∧ Identifiers::matches([x, ..xs].map(Identifiers::start)) {
+        rw(validate, Identifiers::checked, tree_points);
+        if ok: Identifiers::matches([x, ..xs].map(Identifiers::start)) {
+            ⟨λ eq => ⟨Option::some_inj(eq), ok⟩, λ pair => cong_fn(Some, pair.left)⟩
+        } else {
+            ⟨λ eq => Option::none_ne_some(eq), λ h => by ground⟩
+        }
+    }
+
+    theorem exact(raw: List<JSCodePoint>, t: Identifiers::IdentifierName): parse(raw) = Some(t) ↔ Derives(raw, t) {
+        rw(parse);
+        ⟨
+            λ hit => {
+                let ⟨chars, assembled, ok⟩ := Option::bind_split(_, _, _, hit);
+                let ⟨ts, took, read⟩ := Option::bind_split(_, _, _, assembled);
+                let ⟨legal, eq⟩ := round_trip(raw, ts, took);
+                match chars generalizing (ok, read) {
+                    [] => Option::none_ne_some(ok),
+                    [x, ..xs] => ⟨ts, x, xs, legal, eq, sequence_iff(_, _).mp(read), validate_iff(_, _, _).mp(ok)⟩,
+                }
+            },
+            λ h => {
+                let ⟨ts, x, xs, ok, eq, pairs, rest⟩ := h;
+                have first := read_iff(raw, ts).mpr(⟨ok, eq⟩);
+                have second := sequence_iff(ts, [x, ..xs]).mpr(pairs);
+                rw(first, Option::bind_ret_l, second, Option::bind_ret_l);
+                validate_iff(x, xs, t).mpr(rest)
+            },
+        ⟩
+    }
+
+    theorem valid(
+        raw: List<JSCodePoint>, t: Identifiers::IdentifierName,
+        hit: parse(raw) = Some(t),
+    ): Identifiers::admitted(t) {
+        let ⟨_, x, xs, _, _, _, same, ok⟩ := exact(raw, t).mp(hit);
+        rw(-same, Identifiers::checked, tree_points);
+        ok
+    }
+
+    theorem deterministic(
+        raw: List<JSCodePoint>, a, b: Identifiers::IdentifierName,
+        x: Derives(raw, a),
+        y: Derives(raw, b),
+    ): a = b {
+        Option::some_inj(exact(raw, a).mpr(x).symm.trans(exact(raw, b).mpr(y)))
+    }
+}

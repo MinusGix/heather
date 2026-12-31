@@ -1,0 +1,115 @@
+// Erasing valid escapes gives a legal, unescaped IdentifierName.
+// Keyword restrictions are a separate question.
+import self::identifier_source;
+
+namespace IdentifierText {
+    fn direct(c: JSCodePoint) → Piece { Bare(c) }
+
+    fn initial(c: JSCodePoint) → Identifiers::IdentifierStart { Initial(c) }
+
+    theorem bare(cs: List<JSCodePoint>): spell(cs.map(direct)) = cs {
+        match cs {
+            [] => Refl(),
+            [c, ..t] with (ih) => { rw(List::map, spell, ih); Refl() },
+        }
+    }
+
+    theorem direct_chars(cs: List<JSCodePoint>): sequence(cs.map(direct)) = Some(cs.map(initial)) {
+        rw(sequence, List::traverse_option_map);
+        List::traverse_option_some_fun(cs, initial)
+    }
+
+    theorem initial_points(cs: List<JSCodePoint>): cs.map(initial).map(Identifiers::start) = cs {
+        rw(map_map);
+        map_id(cs)
+    }
+
+    theorem no_slash(c: JSCodePoint, ok: Identifiers::part_char(c)): clean(direct(c)) {
+        have bad: Identifiers::part_char(mark(Backslash)) = false := by decide;
+        rw(direct, clean);
+        if slash: seen(c, Backslash) {
+            rw(known(c, Backslash, slash), bad) in ok;
+            by ground
+        } else {
+            by ground
+        }
+    }
+
+    priv theorem rest(cs: List<JSCodePoint>, ok: cs.all(Identifiers::part_char)): cs.map(direct).all(clean) {
+        match cs generalizing (ok) {
+            [] => Refl(),
+            [x, ..xs] with (ih) => {
+                have both: Identifiers::part_char(x) ∧ xs.all(Identifiers::part_char) := by ground(List::all);
+                rw(List::map, List::all, no_slash(x, both.left), ih(both.right));
+                Refl()
+            },
+        }
+    }
+
+    theorem direct_ok(cs: List<JSCodePoint>, ok: Identifiers::matches(cs)): cs.map(direct).all(clean) {
+        match cs generalizing (ok) {
+            [] => Refl(),
+            [c, ..t] => {
+                rw(Identifiers::matches) in ok;
+                have both: Identifiers::start_char(c) ∧ t.all(Identifiers::part_char) := by ground;
+                have legal := no_slash(c, Identifiers::start_is_part(c, both.left));
+                rw(List::map, List::all, legal, rest(t, both.right));
+                Refl()
+            },
+        }
+    }
+
+    theorem grow_literal(cs: List<JSCodePoint>, t: Identifiers::IdentifierName):
+        Identifiers::literal(grow(cs.map(initial), t)) = grow(cs.map(initial), Identifiers::literal(t))
+    {
+        match cs generalizing (t) {
+            [] => Refl(),
+            [c, ..tail] with (ih) => { rw(List::map, grow, ih); Refl() },
+        }
+    }
+
+    theorem literal_result(cs: List<JSCodePoint>, ok: Identifiers::matches(cs)):
+        ∃ t: Identifiers::IdentifierName, parse(cs) = Some(t)
+            ∧ Identifiers::points(t) = cs
+            ∧ Identifiers::literal(t) = t
+    {
+        match cs generalizing (ok) {
+            [] => by ground,
+            [c, ..tail] => {
+                let raw := [c, ..tail];
+                let x := initial(c);
+                let xs := tail.map(initial);
+                let name := tree(x, xs);
+                have eq: [x, ..xs].map(Identifiers::start) = raw := initial_points(raw);
+                have read: parse(raw) = Some(name) := {
+                    apply exact(raw, name).mpr;
+                    have shape: sequence(raw.map(direct)) = Some([x, ..xs]) := direct_chars(raw);
+                    ⟨raw.map(direct), x, xs, direct_ok(raw, ok), bare(raw), sequence_iff(_, _).mp(shape), Refl(),
+                        { rw(eq); ok }⟩
+                };
+                ⟨name, read, tree_points(x, xs).trans(eq), grow_literal(tail, Identifiers::IdentifierName::Begin(x))⟩
+            },
+        }
+    }
+
+    theorem literal_read(t: Identifiers::IdentifierName, ok: Identifiers::admitted(t)):
+        parse(Identifiers::points(t)) = Some(Identifiers::literal(t))
+    {
+        rw(Identifiers::checked) in ok;
+        let ⟨u, hit, eq, plain⟩ := literal_result(Identifiers::points(t), ok);
+        have same := Identifiers::unique(u, t, eq);
+        rw(plain) in same;
+        hit.trans(cong_fn(Some, same))
+    }
+
+    fn unescape(raw: List<JSCodePoint>) → Option<List<JSCodePoint>> { parse(raw).map(Identifiers::points) }
+
+    theorem stable(
+        raw: List<JSCodePoint>, cs: List<JSCodePoint>,
+        ok: unescape(raw) = Some(cs),
+    ): unescape(cs) = Some(cs) {
+        let ⟨t, hit, eq⟩ := Option::map_split(parse(raw), Identifiers::points, cs, ok);
+        rw(-eq, unescape, literal_read(t, valid(raw, t, hit)), Option::map, Identifiers::erase);
+        Refl()
+    }
+}

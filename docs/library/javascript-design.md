@@ -355,6 +355,7 @@ and produce a perfectly well-typed definition.
 | `IsStrict`, `ScriptIsStrict` and three body queries | [When reprinting a string changes an assignment](javascript-arrays.md#when-does-reprinting-a-string-change-an-assignment) |
 | `BoundNames` | [Recover names in order and prove a trailing comma law](javascript-functions.md#what-does-a-pattern-bind) |
 | `MV` of digits, `HexEscapeSequence` and `Hex4Digits` | [Check braced escapes and prove agreement with the four-digit form](javascript-functions.md#which-hex-escapes-are-equivalent) |
+| `IdentifierName` source text | [Read one spelling and prove both directions](javascript-functions.md#reading-a-name-from-source-text) |
 | `IdentifierStartChar`, `IdentifierPartChar` and the two escape early errors | [Which characters can occur in a name?](javascript-functions.md#which-characters-can-occur-in-a-name) |
 | `StringValue` | [When do two spellings bind the same name?](javascript-functions.md#when-do-two-spellings-bind-the-same-name) |
 | `ExpectedArgumentCount`, `HasInitializer` and `IsSimpleParameterList` | [Count a prefix and recover it from the public Number](javascript-arrays.md#which-parameters-count) |
@@ -2296,6 +2297,15 @@ from the 834 calls inside algorithm blocks. Source comparisons check
 the predicates with the Unicode version held fixed. Run
 `scripts/ecma-import/unicode_id.py --point U+2118` to see the
 property interval containing a code point and a Heather proof term.
+
+The [identifier reader in Heather](../../examples/javascript/identifier_parse.hthr)
+takes raw source characters. The importer emits the hex character
+table and the escape punctuation. The scanner and the parser are
+handwritten. A [two-way theorem](../../examples/javascript/identifier_source.hthr)
+relates the executable parser to a grammar using the two source
+forms, the mathematical bound on braced escapes and the tests on
+decoded characters. The parameter experiment checks each proposed
+leaf against this parser before using its name in a proof.
 The parameter blocks have fourteen explicit syntax-directed calls.
 The fifteen implicit delegations appear separately in `--uses` so the
 call count still measures the sites in the source text.

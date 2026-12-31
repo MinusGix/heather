@@ -1,0 +1,26 @@
+import self::identifier_literal;
+import self::identifier_examples;
+
+namespace IdentifierText {
+    theorem read_a: parse_text("a") = Some(Identifiers::a) { Refl() }
+
+    theorem escaped_a: parse_text("\\u0061") = Some(Identifiers::escaped_a) { Refl() }
+
+    theorem braces_a: parse_text("\\u{061}") = Some(Identifiers::single(Identifiers::code(0x61))) { Refl() }
+
+    theorem mixed: unescape(input("a\\u{62}\\u0030")) = Some(input("ab0")) { Refl() }
+
+    theorem empty: parse_text("") = None { Refl() }
+
+    theorem unfinished: parse_text("\\u006") = None { Refl() }
+
+    theorem no_digits: parse_text("\\u{}") = None { Refl() }
+
+    theorem no_separator: parse_text("\\u{6_1}") = None { Refl() }
+
+    theorem range: parse_text("\\u{110000}") = None { Refl() }
+
+    theorem initial_digit: parse_text("\\u0030a") = None { Refl() }
+
+    theorem dollar: unescape(input("\\u0024_")) = Some(input("$_")) { Refl() }
+}

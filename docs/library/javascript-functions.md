@@ -324,10 +324,50 @@ For example, a single [proof](../../examples/javascript/identifier_class_example
 covers all 26 Sidetic letters added in Unicode 17. An incorrect path,
 range or property flag fails to type check.
 
-The character checks take projected parse trees. A literal supplies
-its matched code point. The caller still supplies the grammar context,
-checks reserved words and supplies the `SV` of a string literal used
-as an export name.
+## Reading a name from source text
+
+`IdentifierText::parse_text` consumes exactly one `IdentifierName`.
+For a sequence of source code points, including possible surrogates,
+use `parse` instead. Here are two of the
+[checked examples](../../examples/javascript/identifier_parse_examples.hthr).
+Each pair of backslashes in a Heather string represents one in the
+JavaScript source.
+
+```heather
+theorem mixed: unescape(input("a\\u{62}\\u0030")) = Some(input("ab0")) { Refl() }
+
+theorem no_separator: parse_text("\\u{6_1}") = None { Refl() }
+```
+
+There are two useful notions of a round trip.
+
+* **Preserve the spelling.** The [scanner](../../examples/javascript/identifier_lexer.hthr)
+  reads a sequence of literal characters, fixed escapes and braced
+  escapes. [`read_iff`](../../examples/javascript/identifier_print.hthr)
+  proves that a successful scan prints back to the exact input and
+  every clean sequence of pieces reads back to itself. A clean
+  spelling never treats a backslash as a literal or uses a numeric
+  separator in braces. This step preserves case and leading zeroes.
+* **Preserve the name.** The [parser](../../examples/javascript/identifier_parse.hthr)
+  checks the range of every escape, requires at least one character
+  and applies the character rules. [`exact`](../../examples/javascript/identifier_source.hthr)
+  proves success exactly when the pieces form such a derivation. It
+  uses the mathematical value bound in the statement. The parser
+  tests significant digits before constructing the number.
+  [`literal_read` and `stable`](../../examples/javascript/identifier_literal.hthr)
+  prove that replacing escapes by decoded characters gives a valid
+  spelling of the same name, and a second pass leaves it alone.
+
+The [hex glyph checks](../../examples/javascript/hex_glyphs.hthr)
+tie the recognized values to the three ASCII ranges. The two
+round trips alone would miss a reader and a printer agreeing on
+the same wrong digit. A test deliberately changes a glyph code,
+another permutes two places in a fixed escape and a third removes
+the character check. Each change breaks a client proof.
+
+This is a reader for a single name. The surrounding tokenizer,
+grammar context, reserved words and the `SV` of a string literal
+used as an export name remain separate.
 
 ## Comparing parameter checks with engines
 
@@ -362,7 +402,11 @@ connects a successful prediction to `SetFunctionLength` on a fresh
 ordinary function. `identifies` proves uniqueness of the count from
 the Number under the safe bound. The [report proof](../../examples/javascript/parameter_report.hthr)
 lets each tree and each surrounding context be checked separately
-and reused. Python suggests results. Heather checks the equations
+and reused. Each of the seven distinct spelling leaves has a
+[certificate](../../examples/javascript/source_binding.hthr) that the
+parser returns the proposed tree on that exact spelling. Changing
+the string or just the proposed tree breaks the certificate.
+Python suggests results. Heather checks the equations
 against both sets of early errors and proves each distinct difference
 from the observations. The source printer, engine harness and choice
 of which early errors apply remain part of the experiment.
@@ -379,7 +423,7 @@ lists. For instance `(function (...[x]) {}).length` returned one.
 The same build returned zero for `(function (...x) {})` and for
 `(function (a = 0, ...[x]) {})`.
 
-Both Rust kernels and the Lean checker accepted 13,718 globals with
+Both Rust kernels and the Lean checker accepted 14,111 globals with
 no unfinished proofs. The bundle includes 3,884 predictions and
 776 distinct disagreements, counting the 230 extra syntax errors
 once and the 273 length differences under each rule. The five shells

@@ -1751,6 +1751,22 @@ class SourceMap(unittest.TestCase):
                  for step in r["steps"] for c in step["calls"]]
         self.assertEqual(sites, [strict_schema.BODY, strict_schema.BODY])
 
+    def test_reader_uses_the_terminals_of_the_lexical_productions(self):
+        marks = identifier_characters.delimiters()
+        self.assertEqual(marks, dict(Backslash=92, Indicator=117, Opening=123, Closing=125, Separator=95))
+        text = self.generated[digit_model.OUTPUT]
+        self.assertEqual(len(set(digit_schema.GLYPHS)), 22)
+        for c in digit_schema.GLYPHS:
+            self.assertIn(f"            {digit_model.glyph(c)} => {ord(c)},", text)
+        self.assertIn("fn recognize(", text)
+        rows = self.index["identifier_characters"]["definitions"]
+        self.assertEqual(rows["punctuation"]["file"], "identifier_checks.hthr")
+        for before, after in (("`u{` CodePoint `}`", "`U{` CodePoint `}`"),
+                              ("`u` Hex4Digits", "`U` Hex4Digits"),
+                              ("`\\` UnicodeEscapeSequence", "`/` UnicodeEscapeSequence")):
+            with self.subTest(change=after), self.assertRaises(ValueError):
+                identifier_characters.source(SNAPSHOT.replace(before, after))
+
     def test_character_tests_include_the_two_escape_early_errors(self):
         g, m = identifier_characters, identifier_checks
         _, lines, rules = g.source(SNAPSHOT)
@@ -5569,7 +5585,9 @@ class ParameterTests(unittest.TestCase):
         inherited = p.Context("expression", strict=True)
         local = p.Context("expression", body="directive")
         self.assertIn(r"\u0061", sloppy.script(plain))
-        self.assertEqual(plain.term().count("Identifiers::name("), 2)
+        self.assertEqual(plain.term().count("IdentifierText::checked("), 2)
+        self.assertIn('IdentifierText::checked("\\\\u0061",', plain.term())
+        self.assertEqual([x.source() for x in plain.bindings()], ["a", r"\u0061"])
         self.assertIn("Initial(Identifiers::code(97))", plain.term())
         self.assertIn("InitialEscape(DigitValue::short(D0, D0, D6, D1))", plain.term())
         self.assertIn("DigitValue::braced(Next(Next(Next(Next(One(D0), D0), D0), D7), UpperA))",
@@ -5601,6 +5619,7 @@ class ParameterTests(unittest.TestCase):
         cases = [
             p.Case(sloppy, t.formals(a, end="a")),
             p.Case(strict, t.formals(a, a)),
+            p.Case(sloppy, t.formals(t.item(r"\u0061"), end=r"\u{61}")),
             p.Case(p.Context("class-setter"), t.formals(t.item("a", True))),
             p.Case(p.Context("bare", body="escaped"), t.formals(a)),
             p.Case(p.Context("async-arrow"), t.formals(a, end=t.array(end="b"))),
@@ -5616,6 +5635,8 @@ class ParameterTests(unittest.TestCase):
             self.assertEqual(run.returncode, 0, run.stdout)
             source = path.read_text()
             for old, new in (("Context::mk(false, true, true)", "Context::mk(false, false, true)"),
+                             ('IdentifierText::checked("a",', 'IdentifierText::checked("z",'),
+                             (r'checked("\\u0061",', r'checked("\\u0062",'),
                              ("Initial(Identifiers::code(97))", "Initial(Identifiers::code(98))"),
                              ("Length(1, false, false, true)", "Length(1, false, true, true)")):
                 self.assertIn(old, source)
@@ -8705,6 +8726,17 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_lexing_needs_the_alphabet_order_and_character_check(self):
+        self.reject_mutation(digit_model.OUTPUT, "letters.find(λ d => symbol(d) == n)",
+                             "letters.find(λ d => symbol(d) == n + 1)", "hex_glyphs.hthr")
+        self.reject_mutation(digit_model.OUTPUT, "UpperA => 65,", "UpperA => 71,", "hex_glyphs.hthr")
+        self.reject_mutation(DIRECTORY / "identifier_lexer.hthr", "Emit(Fixed(a, b, d, e))",
+                             "Emit(Fixed(a, b, e, d))", "identifier_scan.hthr")
+        self.reject_mutation(DIRECTORY / "identifier_lexer.hthr", "More(Inside(DigitValue::Digits::Next(ds, d)))",
+                             "More(Inside(ds))", "identifier_scan.hthr")
+        self.reject_mutation(DIRECTORY / "identifier_parse.hthr", "if Identifiers::admitted(name)",
+                             "if true", "identifier_source.hthr")
 
     def test_escaped_identifier_checks_need_the_right_class_and_polarity(self):
         self.reject_mutation(identifier_checks.OUTPUT, "! start_char(escape(e))",

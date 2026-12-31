@@ -1,0 +1,51 @@
+// Read one complete IdentifierName. The parser has no surrounding
+// tokenizer and makes no decision about reserved words.
+import self::identifier_decode;
+
+namespace IdentifierText {
+    fn grow(xs: List<Identifiers::IdentifierStart>) → Identifiers::IdentifierName → Identifiers::IdentifierName {
+        match xs {
+            [] => λ t => t,
+            [x, .._] with (tail) => λ t => tail(Identifiers::IdentifierName::Extend(t, Identifiers::demote(x))),
+        }
+    }
+
+    fn tree(x: Identifiers::IdentifierStart, xs: List<Identifiers::IdentifierStart>) → Identifiers::IdentifierName {
+        grow(xs, Identifiers::IdentifierName::Begin(x))
+    }
+
+    theorem grow_points(xs: List<Identifiers::IdentifierStart>, t: Identifiers::IdentifierName):
+        Identifiers::points(grow(xs, t)) = Identifiers::points(t) ++ xs.map(Identifiers::start)
+    {
+        match xs generalizing (t) {
+            [] => { rw(grow, List::map, append_nil); Refl() },
+            [x, ..tail] with (ih) => {
+                rw(grow, ih, Identifiers::points, Identifiers::points_1, Identifiers::same_point, append_assoc);
+                Refl()
+            },
+        }
+    }
+
+    theorem tree_points(
+        x: Identifiers::IdentifierStart, xs: List<Identifiers::IdentifierStart>,
+    ): Identifiers::points(tree(x, xs)) = [x, ..xs].map(Identifiers::start) {
+        rw(tree, grow_points);
+        Refl()
+    }
+
+    fn validate(xs: List<Identifiers::IdentifierStart>) → Option<Identifiers::IdentifierName> {
+        match xs {
+            [] => None,
+            [x, ..tail] => {
+                let name := tree(x, tail);
+                if Identifiers::admitted(name) { Some(name) } else { None }
+            },
+        }
+    }
+
+    fn parse(cs: List<JSCodePoint>) → Option<Identifiers::IdentifierName> {
+        pieces(cs).bind(sequence).bind(validate)
+    }
+
+    fn parse_text(text: String) → Option<Identifiers::IdentifierName> { parse(input(text)) }
+}

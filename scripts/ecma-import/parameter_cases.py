@@ -5,6 +5,7 @@ Identifier spelling, Elision, Initializer and PropertyName are the
 leaves chosen here. The initializer is always a single literal.
 """
 from dataclasses import dataclass
+import json
 import re
 
 from bound_model import LAYOUT, apply, constructors
@@ -36,7 +37,7 @@ class Identifier:
         # Only proposes a duplicate flag. The proof uses the grammar.
         return chr(self.parse()[1])
 
-    def term(self):
+    def proposed_tree(self):
         kind, n, text = self.parse()
         if kind == 1:
             return f"Begin(Initial(Identifiers::code({n})))"
@@ -55,8 +56,13 @@ class Identifier:
         self.value()
         return self.spelling
 
-    def names(self):
-        yield self.value()
+    def term(self):
+        # Keep the exact spelling in the proof, including the backslash.
+        source = json.dumps(self.source())
+        return f"IdentifierText::binding(IdentifierText::checked({source}, {self.proposed_tree()}, Refl()))"
+
+    def label(self):
+        return "word_" + self.source().encode("ascii").hex()
 
 
 @dataclass(frozen=True)
@@ -72,10 +78,10 @@ class Tree:
     def node(self):
         return CASES[self.tag][0].node
 
-    def term(self):
+    def term(self, leaf=Identifier.term):
         if self.tag == "Id":
-            return f"Identifiers::name({self.children[0].term()})"
-        return apply(self.tag, [x.term() for x in self.children])
+            return leaf(self.children[0])
+        return apply(self.tag, [x.term(leaf) for x in self.children])
 
     def source(self):
         alt, _ = CASES[self.tag]
@@ -97,10 +103,17 @@ class Tree:
             raise ValueError("unprinted binding child")
         return " ".join(tokens)
 
+    def bindings(self):
+        if self.tag == "Id":
+            yield self.children[0]
+        else:
+            for node in self.children:
+                yield from node.bindings()
+
     def names(self):
         # Only used as a conjecture for the parameter projections below.
-        for node in self.children:
-            yield from node.names()
+        for word in self.bindings():
+            yield word.value()
 
 
 def make(tag, *children):

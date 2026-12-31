@@ -1,0 +1,137 @@
+// A successful read never drops or invents characters.
+import self::identifier_lexer;
+
+namespace IdentifierText {
+    fn Consumed(raw: List<JSCodePoint>, m: Move) → Sort {
+        match m {
+            Stop => Unit,
+            More(s) => pending(s) = raw,
+            Emit(t) => clean(t) ∧ print_one(t) = raw,
+        }
+    }
+
+    priv theorem take_digit(
+        s: State, c: JSCodePoint, k: DigitValue::Glyph → Move,
+        ok: ∀ d: DigitValue::Glyph, Consumed(pending(s) ++ [DigitValue::letter(d)], k(d)),
+    ): Consumed(pending(s) ++ [c], need(c, k)) {
+        rw(need);
+        match hit: DigitValue::read(c) {
+            None => Triv,
+            Some(d) => { rw(-DigitValue::parsed(c, d, hit)); ok(d) },
+        }
+    }
+
+    theorem consume(s: State, c: JSCodePoint): Consumed(pending(s) ++ [c], step(s, c)) {
+        match s {
+            Ready => {
+                rw(step);
+                if yes: seen(c, Backslash) {
+                    rw(known(c, Backslash, yes));
+                    Refl()
+                } else {
+                    have ok: clean(Bare(c)) := { rw(clean); by ground };
+                    ⟨ok, Refl()⟩
+                }
+            },
+            Slash => {
+                rw(step);
+                if yes: seen(c, Indicator) {
+                    rw(known(c, Indicator, yes));
+                    Refl()
+                } else {
+                    Triv
+                }
+            },
+            AfterU => {
+                rw(step);
+                if yes: seen(c, Opening) {
+                    rw(known(c, Opening, yes));
+                    Refl()
+                } else {
+                    take_digit(AfterU, c, λ a => More(First(a)), λ _ => Refl())
+                }
+            },
+            First(a) => take_digit(First(a), c, λ b => More(Second(a, b)), λ _ => Refl()),
+            Second(a, b) => take_digit(Second(a, b), c, λ d => More(Third(a, b, d)), λ _ => Refl()),
+            Third(a, b, d) => take_digit(Third(a, b, d), c, λ e => Emit(Fixed(a, b, d, e)), λ _ => ⟨Refl(), Refl()⟩),
+            Open => take_digit(Open, c, λ d => More(Inside(DigitValue::Digits::One(d))), λ _ => Refl()),
+            Inside(ds) => {
+                rw(step);
+                if yes: seen(c, Closing) {
+                    if clean: DigitValue::plain(ds) {
+                        rw(known(c, Closing, yes));
+                        have last := trailing(ds, [mark(Closing)]);
+                        ⟨clean, { rw(print_one, last); Refl() }⟩
+                    } else {
+                        Triv
+                    }
+                } else {
+                    take_digit(Inside(ds), c, λ d => More(Inside(DigitValue::Digits::Next(ds, d))), λ d => {
+                        have snoc: hex(DigitValue::Digits::Next(ds, d)) = hex(ds) ++ [DigitValue::letter(d)] :=
+                            trailing(ds, [DigitValue::letter(d)]);
+                        rw(Consumed, pending, snoc);
+                        Refl()
+                    })
+                }
+            },
+        }
+    }
+
+    fn Reads(cs: List<JSCodePoint>, f: State → Option<List<Piece>>) → Sort {
+        ∀ s: State, ∀ ts: List<Piece>, f(s) = Some(ts) → ts.all(clean) ∧ spell(ts) = pending(s) ++ cs
+    }
+
+    priv theorem follow(
+        used, cs: List<JSCodePoint>, m: Move, next: State → Option<List<Piece>>, ts: List<Piece>,
+        one: Consumed(used, m),
+        rest: Reads(cs, next),
+        hit: resume(m, next) = Some(ts),
+    ): ts.all(clean) ∧ spell(ts) = used ++ cs {
+        match m generalizing (one, hit) {
+            Stop => Option::none_ne_some(hit),
+            More(t) => {
+                have eq: pending(t) = used := one;
+                rw(-eq);
+                rest(t, ts, hit)
+            },
+            Emit(t) => {
+                let ⟨ok, chars⟩ := one;
+                rw(resume) in hit;
+                match found: next(Ready) generalizing (hit) {
+                    None => Option::none_ne_some(hit),
+                    Some(xs) => {
+                        have same: [t, ..xs] = ts := Option::some_inj(hit);
+                        let ⟨all, printed⟩ := rest(Ready, xs, found);
+                        rw(-same, List::all, ok, all, spell, chars, printed);
+                        ⟨Refl(), Refl()⟩
+                    },
+                }
+            },
+        }
+    }
+
+    theorem faithful(cs: List<JSCodePoint>): Reads(cs, scan(cs)) {
+        match cs {
+            [] => λ s ts hit => match s generalizing (hit) {
+                Ready => {
+                    have eq: [] = ts := Option::some_inj(hit);
+                    rw(-eq);
+                    ⟨Refl(), Refl()⟩
+                },
+                _ => Option::none_ne_some(hit),
+            },
+            [c, ..tail] with (ih) => λ s ts hit => {
+                have ok := follow(pending(s) ++ [c], tail, step(s, c), scan(tail), ts, consume(s, c), ih, hit);
+                rw(append_assoc) in ok;
+                ok
+            },
+        }
+    }
+
+    theorem round_trip(
+        cs: List<JSCodePoint>, ts: List<Piece>,
+        hit: pieces(cs) = Some(ts),
+    ): ts.all(clean) ∧ spell(ts) = cs {
+        faithful(cs)(Ready, ts, hit)
+    }
+}

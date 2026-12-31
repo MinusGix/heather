@@ -1,0 +1,62 @@
+// Every recognized source character identifies exactly one hex glyph.
+import self::digit_values;
+import self::string_types;
+
+namespace DigitValue {
+    theorem bounded(d: Glyph): symbol(d) < 0x110000 {
+        match d {
+            _ => by decide,
+        }
+    }
+
+    fn letter(d: Glyph) → JSCodePoint { Restricted::mk(symbol(d), bounded(d)) }
+
+    fn read(c: JSCodePoint) → Option<Glyph> { recognize(c.value) }
+
+    theorem written(d: Glyph): read(letter(d)) = Some(d) {
+        match d {
+            _ => Refl(),
+        }
+    }
+
+    priv theorem found(xs: List<Glyph>, d: Glyph, n: ℕ, h: xs.find(λ g => symbol(g) == n) = Some(d)): symbol(d) = n {
+        have seen := List::find_sound(xs, λ g => symbol(g) == n, d, h).snd;
+        by ground
+    }
+
+    theorem parsed(c: JSCodePoint, d: Glyph, h: read(c) = Some(d)): letter(d) = c {
+        apply project_inj;
+        rw(read, recognize) in h;
+        found(_, d, c.value, h)
+    }
+
+    theorem inverse(c: JSCodePoint, d: Glyph): read(c) = Some(d) ↔ letter(d) = c {
+        ⟨λ h => parsed(c, d, h), λ eq => { rw(-eq); written(d) }⟩
+    }
+
+    // Check the imported symbol and value tables against each other
+    // and against the three ASCII ranges. Swapping two glyph labels
+    // consistently in the reader and writer cannot evade this check.
+    fn ascii(n: ℕ) → Option<ℕ> {
+        if 0x30 <= n && n <= 0x39 {
+            Some(n - 0x30)
+        } else if 0x41 <= n && n <= 0x46 {
+            Some(n - 0x41 + 10)
+        } else if 0x61 <= n && n <= 0x66 {
+            Some(n - 0x61 + 10)
+        } else {
+            None
+        }
+    }
+
+    theorem interpretation(d: Glyph): ascii(symbol(d)) = Some(digit(d)) {
+        match d {
+            _ => Refl(),
+        }
+    }
+
+    theorem read_value(c: JSCodePoint, d: Glyph, h: read(c) = Some(d)): ascii(c.value) = Some(digit(d)) {
+        rw(-parsed(c, d, h));
+        interpretation(d)
+    }
+}

@@ -4,6 +4,26 @@ import self::identifiers;
 import self::identifier_unicode;
 
 namespace Identifiers {
+    inductive Mark {
+        Backslash,
+        Indicator,
+        Opening,
+        Closing,
+        Separator,
+    }
+}
+
+namespace Identifiers {
+    fn punctuation(mark: Mark) → ℕ {
+        match mark {
+            Backslash => 92,
+            Indicator => 117,
+            Opening => 123,
+            Closing => 125,
+            Separator => 95,
+        }
+    }
+
     fn start_char(c: JSCodePoint) → Bool {
         c.value == 36 || c.value == 95 || UnicodeID::member(UnicodeID::data, true, c.value)
     }

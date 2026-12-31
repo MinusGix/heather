@@ -248,11 +248,12 @@ An arrow in the last column marks delegation to the sole child.
 ## Identifier characters
 
 Use the [Unicode 17.0.0 tables](identifier_unicode.hthr) for both literal characters and escapes.
+The [backslash](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L16711-L16713), [escape delimiters](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L17296-L17298) and [separator](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L16927-L16928) are read in [identifier_checks.hthr L17](identifier_checks.hthr#L17-L25).
 
 | Source | Character test | Escape error |
 |---|---|---|
-| [IdentifierStartChar](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L16719-L16722) and [ID_Start](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L16733-L16734) | [identifier_checks.hthr L7](identifier_checks.hthr#L7-L9), [identifier_checks.hthr L15](identifier_checks.hthr#L15-L20) | [L16757](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L16754-L16757) and [identifier_checks.hthr L22](identifier_checks.hthr#L22-L27) |
-| [IdentifierPartChar](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L16724-L16726) and [ID_Continue](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L16736-L16737) | [identifier_checks.hthr L11](identifier_checks.hthr#L11-L13), [identifier_checks.hthr L29](identifier_checks.hthr#L29-L34) | [L16763](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L16760-L16763) and [identifier_checks.hthr L36](identifier_checks.hthr#L36-L41) |
+| [IdentifierStartChar](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L16719-L16722) and [ID_Start](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L16733-L16734) | [identifier_checks.hthr L27](identifier_checks.hthr#L27-L29), [identifier_checks.hthr L35](identifier_checks.hthr#L35-L40) | [L16757](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L16754-L16757) and [identifier_checks.hthr L42](identifier_checks.hthr#L42-L47) |
+| [IdentifierPartChar](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L16724-L16726) and [ID_Continue](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L16736-L16737) | [identifier_checks.hthr L31](identifier_checks.hthr#L31-L33), [identifier_checks.hthr L49](identifier_checks.hthr#L49-L54) | [L16763](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L16760-L16763) and [identifier_checks.hthr L56](identifier_checks.hthr#L56-L61) |
 
 ## Mathematical values of digits
 
@@ -261,17 +262,18 @@ These definitions come from list items outside the numbered algorithm blocks.
 
 | Source | Definition |
 |---|---|
-| [Digit values](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L17095-L17140) | [digit_values.hthr L55](digit_values.hthr#L55-L80) |
-| [Binary grammar](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L16987-L16993) | [digit_values.hthr L82](digit_values.hthr#L82-L115), [digit_values.hthr L117](digit_values.hthr#L117-L123) |
-| [Binary positions](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L17143-L17146) | [digit_values.hthr L46](digit_values.hthr#L46-L53), [digit_values.hthr L125](digit_values.hthr#L125-L131) |
-| [Octal grammar](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L16999-L17018) | [digit_values.hthr L82](digit_values.hthr#L82-L115), [digit_values.hthr L117](digit_values.hthr#L117-L123) |
-| [Octal positions](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L17149-L17152) | [digit_values.hthr L46](digit_values.hthr#L46-L53), [digit_values.hthr L125](digit_values.hthr#L125-L131) |
-| [Decimal grammar](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L16961-L16967) | [digit_values.hthr L82](digit_values.hthr#L82-L115), [digit_values.hthr L117](digit_values.hthr#L117-L123) |
-| [Decimal positions](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L17083-L17086) | [digit_values.hthr L46](digit_values.hthr#L46-L53), [digit_values.hthr L125](digit_values.hthr#L125-L131) |
-| [Hex grammar](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L17027-L17034) | [digit_values.hthr L82](digit_values.hthr#L82-L115), [digit_values.hthr L117](digit_values.hthr#L117-L123) |
-| [Hex positions](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L17167-L17170) | [digit_values.hthr L46](digit_values.hthr#L46-L53), [digit_values.hthr L125](digit_values.hthr#L125-L131) |
-| [HexEscapeSequence](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L17590-L17590) | [digit_values.hthr L133](digit_values.hthr#L133-L135) |
-| [Hex4Digits](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L17593-L17593) | [digit_values.hthr L137](digit_values.hthr#L137-L139) |
+| [Digit values](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L17095-L17140) | [digit_values.hthr L88](digit_values.hthr#L88-L113) |
+| [Hexadecimal alphabet](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L17033-L17034) | [digit_values.hthr L46](digit_values.hthr#L46-L71), [digit_values.hthr L73](digit_values.hthr#L73-L77) |
+| [Binary grammar](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L16987-L16993) | [digit_values.hthr L115](digit_values.hthr#L115-L148), [digit_values.hthr L150](digit_values.hthr#L150-L156) |
+| [Binary positions](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L17143-L17146) | [digit_values.hthr L79](digit_values.hthr#L79-L86), [digit_values.hthr L158](digit_values.hthr#L158-L164) |
+| [Octal grammar](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L16999-L17018) | [digit_values.hthr L115](digit_values.hthr#L115-L148), [digit_values.hthr L150](digit_values.hthr#L150-L156) |
+| [Octal positions](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L17149-L17152) | [digit_values.hthr L79](digit_values.hthr#L79-L86), [digit_values.hthr L158](digit_values.hthr#L158-L164) |
+| [Decimal grammar](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L16961-L16967) | [digit_values.hthr L115](digit_values.hthr#L115-L148), [digit_values.hthr L150](digit_values.hthr#L150-L156) |
+| [Decimal positions](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L17083-L17086) | [digit_values.hthr L79](digit_values.hthr#L79-L86), [digit_values.hthr L158](digit_values.hthr#L158-L164) |
+| [Hex grammar](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L17027-L17034) | [digit_values.hthr L115](digit_values.hthr#L115-L148), [digit_values.hthr L150](digit_values.hthr#L150-L156) |
+| [Hex positions](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L17167-L17170) | [digit_values.hthr L79](digit_values.hthr#L79-L86), [digit_values.hthr L158](digit_values.hthr#L158-L164) |
+| [HexEscapeSequence](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L17590-L17590) | [digit_values.hthr L166](digit_values.hthr#L166-L168) |
+| [Hex4Digits](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L17593-L17593) | [digit_values.hthr L170](digit_values.hthr#L170-L172) |
 
 ## Parameter early errors
 

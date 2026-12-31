@@ -1,0 +1,79 @@
+// Test the significant digits before constructing a number. This
+// rejects an arbitrarily large out-of-range escape at the grammar step.
+import self::identifier_print;
+import self::identifier_join;
+import std::data::list::traverse;
+
+namespace DigitValue {
+    priv theorem bound(xs: Digits, ok: fits(xs)): value(Hex, xs) < 0x110000 {
+        have top := fits_iff(xs).mp(ok);
+        by omega
+    }
+
+    fn checked_brace(xs: Digits) → Option<Identifiers::UnicodeEscapeSequence> {
+        if simple: plain(xs) {
+            if small: fits(xs) { Some(braced(xs, simple, bound(xs, small))) } else { None }
+        } else {
+            None
+        }
+    }
+
+    theorem agrees(xs: Digits): checked_brace(xs) = parse(xs) {
+        rw(checked_brace, parse);
+        if simple: plain(xs) {
+            if small: fits(xs) {
+                rw(bound(xs, small));
+                Refl()
+            } else if ok: value(Hex, xs) < 0x110000 {
+                have yes := fits_iff(xs).mpr(by omega);
+                by ground
+            } else {
+                Refl()
+            }
+        } else {
+            Refl()
+        }
+    }
+}
+
+namespace IdentifierText {
+    fn decode(t: Piece) → Option<Identifiers::IdentifierStart> {
+        match t {
+            Bare(c) => Some(Initial(c)),
+            Fixed(a, b, c, d) => Some(InitialEscape(DigitValue::short(a, b, c, d))),
+            Braces(ds) => DigitValue::checked_brace(ds).map(λ e => Identifiers::IdentifierStart::InitialEscape(e)),
+        }
+    }
+
+    fn within(t: Piece) → Bool {
+        match t {
+            Braces(ds) => DigitValue::plain(ds) && DigitValue::fits(ds),
+            _ => true,
+        }
+    }
+
+    theorem decoded_iff(t: Piece): decode(t).is_some() = within(t) {
+        match t {
+            Bare(_) => Refl(),
+            Fixed(_, _, _, _) => Refl(),
+            Braces(ds) => {
+                rw(decode, within, DigitValue::checked_brace);
+                if simple: DigitValue::plain(ds) {
+                    if small: DigitValue::fits(ds) { rw(simple, small); Refl() } else { by ground }
+                } else {
+                    by ground
+                }
+            },
+        }
+    }
+
+    fn sequence(ts: List<Piece>) → Option<List<Identifiers::IdentifierStart>> { ts.traverse_option(decode) }
+
+    theorem decoded_all(ts: List<Piece>): sequence(ts).is_some() = ts.all(within) {
+        rw(sequence, List::traverse_option_is_some);
+        match ts {
+            [] => Refl(),
+            [t, ..tail] with (ih) => { rw(List::all, decoded_iff(t), ih); Refl() },
+        }
+    }
+}
