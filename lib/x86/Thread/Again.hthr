@@ -805,6 +805,7 @@ namespace Again {
             stack(_) => impossible_ft(saves),
             branch(_) => impossible_ft(saves),
             string(_) => impossible_ft(saves),
+            cet(_) => impossible_ft(saves),
             _ => dispatched(i.unit(), i.recipe(), fits, saves),
         }
     }

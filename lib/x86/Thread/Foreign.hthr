@@ -1,0 +1,1794 @@
+// Verification foundation for foreign x86-64 machine code (object files compiled from C or
+// assembly): streaming disassembly & Act-support queries, feature-aware decoding certificates,
+// bounded partial safety with cutpoint induction and full multicore soundness, and reusable ABI
+// and write-frame lemmas. This file is ours.
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop::{ chain, flip };
+import std::num;
+import std::tactic::bv_decide;
+import x86::Arith::Scalar;
+import x86::Base::Bits;
+import x86::Base::Lts;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Base::Table;
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Config::Vmx;
+import x86::Decode::Decoder;
+import x86::Decode::Encodable;
+import x86::Decode::Line;
+import x86::Decode::Parser;
+import x86::Encode::Encoder;
+import x86::Encode::Form;
+import x86::Encode::Operands::{ Operands };
+import x86::Encode::Portable;
+import x86::Init::Basic;
+import x86::Isa;
+import x86::Machine::Machine;
+import x86::Machine::Processor;
+import x86::Machine::Prog;
+import x86::Machine::Step;
+import x86::State::Mode;
+import x86::State::Mxcsr;
+import x86::State::Regs;
+import x86::State::Tiles;
+import x86::State::X87;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Std::Option;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::System;
+import x86::Thread::Act;
+import x86::Thread::Act::{ Need };
+import x86::Thread::Again;
+import x86::Thread::Arith;
+import x86::Thread::Asks;
+import x86::Thread::Assumptions;
+import x86::Thread::Calls;
+import x86::Thread::Compare;
+import x86::Thread::Count;
+import x86::Thread::Decoded;
+import x86::Thread::Encoded;
+import x86::Thread::Ends;
+import x86::Thread::Ends::{ Views };
+import x86::Thread::Features;
+import x86::Thread::Fetch;
+import x86::Thread::Fetch::{ Decodes };
+import x86::Thread::Follow;
+import x86::Thread::Follows::{ Meets, Undefined::some };
+import x86::Thread::Insn::Run;
+import x86::Thread::Insn::StringSteps;
+import x86::Thread::Instruction;
+import x86::Thread::Leads;
+import x86::Thread::Locate;
+import x86::Thread::Machine::Arith;
+import x86::Thread::Machine::Journey;
+import x86::Thread::Machine::Moment;
+import x86::Thread::Machine::Progress::{ Gets, Reached };
+import x86::Thread::Machine::Turn;
+import x86::Thread::Machine::Turn::{ At };
+import x86::Thread::Next;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Placed;
+import x86::Thread::Program;
+import x86::Thread::Ranges;
+import x86::Thread::Rules;
+import x86::Thread::Shows;
+import x86::Thread::Single;
+import x86::Thread::Steady;
+import x86::Thread::Steps::{ Eventually, Steps };
+import x86::Thread::Theorem;
+import x86::Thread::Theorem::{ Arrives };
+import x86::Thread::Tree;
+import x86::Thread::Vecs;
+import x86::Thread::View;
+import x86::Thread::View::{ View };
+import x86::Thread::Words;
+
+// ============================================================================
+// Part 1: Streaming decoder, Act support query, and feature-aware certificates
+// ============================================================================
+
+namespace Foreign {
+    // Why decoding a byte stream failed at an offset.
+    inductive DecodeErr {
+        invalid,
+        tooLong,
+        unmodelled,
+        mayReject,
+        reserved,
+        truncated,
+        vendorMismatch,
+    }
+
+    namespace DecodeErr {
+        fn position(e: DecodeErr) → ℕ {
+            match e {
+                invalid => 0,
+                tooLong => 1,
+                unmodelled => 2,
+                mayReject => 3,
+                reserved => 4,
+                truncated => 5,
+                vendorMismatch => 6,
+            }
+        }
+    }
+
+    // Outcome of streaming disassembly of a byte buffer.
+    inductive DecodeStatus {
+        ok,
+        err(offset: ℕ, reason: DecodeErr),
+    }
+
+    // One decoded instruction together with its Intel/AMD decodings, `Act` support status,
+    // and required CPU features.
+    record DecodedLine {
+        offset: ℕ,
+        bytes: List<Byte>,
+        instr: Instr,
+        amd_instr: Instr,
+        act_ok: Bool,
+        act_features: List<Feature>,
+        decode_features: List<Feature>,
+        needed_features: List<Feature>,
+    }
+
+    // Full streaming disassembly result for a foreign code buffer.
+    record DecodeOut {
+        lines: List<DecodedLine>,
+        status: DecodeStatus,
+        all_act_ok: Bool,
+        required_features: List<Feature>,
+    }
+
+    // A 64-bit dialect for vendor `v` with exactly the listed CPU features (APX off, flat segments).
+    fn dialect(v: Vendor, features: List<Feature>) → Dialect {
+        let base := Portable::baseline(Mode::long64, features);
+        base with { cpu = base.cpu with { vendor = v } }
+    }
+
+    // A 64-bit dialect for vendor `v` with every modelled CPU feature enabled (APX off,
+    // flat segments, AVX10 capped at v2 so `hasLaterAvx10 = false`).
+    fn all_features_dialect(v: Vendor) → Dialect {
+        Dialect(cpu = CpuModel(vendor = v, cpuid = λ _ _ => CpuidResult(eax = bv(0, 32), ebx = bv(0, 32), ecx = bv(0, 32), edx = bv(0, 32)), result = λ _ n _ => bv(0, n), lacksMsr = λ _ => true, features = λ _ => true, vmx = VmxSupport::absent), mode = Mode::long64, apxEnabled = false, allSegments = false)
+    }
+
+    // Deduplicate a list of features while preserving first-seen order.
+    fn add_feature(fs: List<Feature>, f: Feature) → List<Feature> {
+        if fs.contains(f) { fs } else { fs ++ [f] }
+    }
+
+    fn merge_features(xs, ys: List<Feature>) → List<Feature> { List::foldl(ys, add_feature, xs) }
+
+    fn dedup_features(xs: List<Feature>) → List<Feature> { merge_features([], xs) }
+
+    // A dummy concrete view used to inspect static `Act::run` needs (`Need::never` and `Need::uses`).
+    // Every `Need::never` and `Need::uses` emitted by `Act::run` depends only on the static instruction.
+    fn probe_view → View {
+        let one := bv(1, 64);
+        let z := Ymm::whole(bv(0, 256));
+        View(gpr = Gprs(rax = one, rcx = one, rdx = one, rbx = one, rsp = bv(0x10000, 64), rbp = bv(0x10000, 64), rsi = one, rdi = one, r8 = one, r9 = one, r10 = one, r11 = one, r12 = one, r13 = one, r14 = one, r15 = one), flags = Flags::ofBits(bv(0, 64)), rip = bv(0x1000, 64), mem = λ _ => bv(0, 8), vec = Vecs(y0 = z, y1 = z, y2 = z, y3 = z, y4 = z, y5 = z, y6 = z, y7 = z, y8 = z, y9 = z, y10 = z, y11 = z, y12 = z, y13 = z, y14 = z, y15 = z), kept = Kept(fsBase = bv(0, 64), gsBase = bv(0, 64), mask = Table::const_(bv(0, 64)), x87 = X87(reg = Table::const_(bv(0, 80)), inUse = Table::const_(false), control = X87Control::ofBits(bv(0x037F, 16)), status = X87Status::ofBits(bv(0, 16)), lastOpcode = bv(0, 11), lastIp = bv(0, 64), lastData = bv(0, 64), lastCs = bv(0, 16), lastDs = bv(0, 16)), mxcsr = Mxcsr::initial, tiles = Tiles::initial))
+    }
+
+    fn is_never(n: Need) → Bool {
+        match n {
+            never => true,
+            _ => false,
+        }
+    }
+
+    fn need_uses(n: Need) → List<Feature> {
+        match n {
+            uses(f) => [f],
+            _ => [],
+        }
+    }
+
+    // Whether `Act::run` supports `instr` without emitting `Need::never`.
+    fn act_ok(instr: Instr) → Bool {
+        let ns := Act::run(Undefined::zeros, instr)(probe_view).needs;
+        ! ns.any(is_never)
+    }
+
+    // The CPU features requested by `Act::run` via `Need::uses`.
+    fn act_features(instr: Instr) → List<Feature> {
+        let ns := Act::run(Undefined::zeros, instr)(probe_view).needs;
+        dedup_features(List::flatMap(need_uses, ns))
+    }
+
+    fn when_features(w: When) → List<Feature> {
+        match w {
+            has(f) => [f],
+            hasUnless512(f) => [f],
+            avx10v2 => [Feature::avx10, Feature::avx10v2],
+            avx10Aux => [Feature::avx10, Feature::avx10v2],
+            _ => [],
+        }
+    }
+
+    fn op_need_features(n: x86::Encode::Operands::Need) → List<Feature> {
+        match n {
+            holds(c) => when_features(c),
+            either(c1, c2) => merge_features(when_features(c1), when_features(c2)),
+            _ => [],
+        }
+    }
+
+    fn form_features(f: Form) → List<Feature> {
+        let from_cond := List::flatMap(when_features, f.variant.conditions);
+        let from_ops := List::flatMap(op_need_features, f.operands.needs);
+        dedup_features(from_cond ++ from_ops)
+    }
+
+    // Determine minimal decode features needed to certify `bytes` as `instr` under `Code::decoded_with`.
+    fn decode_features(instr: Instr, bytes: List<Byte>) → List<Feature> {
+        let line := AsmLine::mk(bytes, instr);
+        let cands := [[], ..List::map(Portable::lastingForms(instr), form_features)];
+        match List::find_opt(λ fs => AsmLine::encoded(fs, line), cands) {
+            Some(fs) => fs,
+            None =>
+                if Parser::run(Decoder::decode(dialect(Vendor::intel, [])), bytes).isSome() && Parser::run(Decoder::decode(dialect(Vendor::amd, [])), bytes).isSome() { [] } else { dedup_features(List::flatMap(form_features, Encoder::forms(instr))) },
+        }
+    }
+
+    inductive StepRes {
+        ok(instr: Instr, consumed: List<Byte>, remaining: List<Byte>),
+        err(reason: DecodeErr),
+    }
+
+    // Run a single-instruction parser greedily against the head of `rest`.
+    fn step_parser(rest: List<Byte>, p: Parser<Instr>, acc: List<Byte>) → StepRes {
+        match p {
+            ret(i) => StepRes::ok(i, acc.rev(), rest),
+            invalid => StepRes::err(DecodeErr::invalid),
+            tooLong => StepRes::err(DecodeErr::tooLong),
+            unmodelled => StepRes::err(DecodeErr::unmodelled),
+            mayReject(_, _) => StepRes::err(DecodeErr::mayReject),
+            reserved(_, _) => StepRes::err(DecodeErr::reserved),
+            next(k) => match rest {
+                [] => StepRes::err(DecodeErr::truncated),
+                [b, ..bs] => step_parser(bs, k(b), [b, ..acc]),
+            },
+        }
+    }
+
+    fn decode_stream_go(
+        d_intel, d_amd: Dialect,
+        fuel, off: ℕ,
+        rest: List<Byte>,
+        acc: List<DecodedLine>,
+        all_ok: Bool,
+        reqs: List<Feature>,
+    ) → DecodeOut {
+        match rest {
+            [] =>
+                DecodeOut(lines = acc.rev(), status = DecodeStatus::ok, all_act_ok = all_ok, required_features = reqs),
+            [_, .._] => match fuel {
+                0 =>
+                    DecodeOut(lines = acc.rev(), status = DecodeStatus::err(off, DecodeErr::invalid), all_act_ok = false, required_features = reqs),
+                fuel' + 1 => match step_parser(rest, Decoder::decode(d_intel), []) {
+                    err(r) =>
+                        DecodeOut(lines = acc.rev(), status = DecodeStatus::err(off, r), all_act_ok = false, required_features = reqs),
+                    ok(i_intel, bytes_i, rem_i) => match step_parser(rest, Decoder::decode(d_amd), []) {
+                        err(r) =>
+                            DecodeOut(lines = acc.rev(), status = DecodeStatus::err(off, r), all_act_ok = false, required_features = reqs),
+                        ok(i_amd, bytes_a, _) =>
+                            if beq(bytes_i.length(), bytes_a.length()) {
+                                let ok_act := act_ok(i_intel);
+                                let f_act := act_features(i_intel);
+                                let f_dec := decode_features(i_intel, bytes_i);
+                                let f_need := merge_features(f_dec, f_act);
+                                let line :=
+                                    DecodedLine(offset = off, bytes = bytes_i, instr = i_intel, amd_instr = i_amd, act_ok = ok_act, act_features = f_act, decode_features = f_dec, needed_features = f_need);
+                                decode_stream_go(d_intel, d_amd, fuel', off + bytes_i.length(), rem_i, [line, ..acc], all_ok && ok_act, merge_features(reqs, f_need))
+                            } else {
+                                DecodeOut(lines = acc.rev(), status = DecodeStatus::err(off, DecodeErr::vendorMismatch), all_act_ok = false, required_features = reqs)
+                            },
+                    },
+                },
+            },
+        }
+    }
+
+    // Stream-decode a byte sequence under a specific CPU feature set (Intel & AMD long64).
+    fn decode_stream_with(features: List<Feature>, bytes: List<Byte>) → DecodeOut {
+        decode_stream_go(dialect(Vendor::intel, features), dialect(Vendor::amd, features), bytes.length(), 0, bytes, [], true, [])
+    }
+
+    // Stream-decode a byte sequence with all modelled x86-64 features enabled (Intel & AMD long64),
+    // reporting per-instruction `Act` support and minimal required CPU features.
+    fn decode_stream(bytes: List<Byte>) → DecodeOut {
+        decode_stream_go(all_features_dialect(Vendor::intel), all_features_dialect(Vendor::amd), bytes.length(), 0, bytes, [], true, [])
+    }
+
+    // Extract the `Code` list from decoded lines.
+    fn to_code(lines: List<DecodedLine>) → Code {
+        List::map(lines, λ l => AsmLine::mk(l.bytes, l.instr))
+    }
+
+    fn decode_code_go(d: Dialect, fuel: ℕ, rest: List<Byte>, acc: Code) → Code {
+        match rest {
+            [] => acc.rev(),
+            [_, .._] => match fuel {
+                0 => acc.rev(),
+                fuel' + 1 => match step_parser(rest, Decoder::decode(d), []) {
+                    err(_) => acc.rev(),
+                    ok(instr, consumed, rem) => decode_code_go(d, fuel', rem, [AsmLine::mk(consumed, instr), ..acc]),
+                },
+            },
+        }
+    }
+
+    // Fast untrusted disassembly from raw bytes to `Code` (certified afterwards by `Code::decoded_with`).
+    fn decode_code(bytes: List<Byte>) → Code {
+        decode_code_go(all_features_dialect(Vendor::intel), bytes.length(), bytes, [])
+    }
+}
+
+instance DecidableEq<Foreign::DecodeErr> {
+    beq := λ a b => beq(a.position(), b.position()),
+}
+
+namespace AsmLine {
+    // Check a line under `features`: for feature-gated code, accept either a portable encoder
+    // certificate (handling `cmov`, `sse2`, `popcnt`, `bmi1`, `avx`, `avx2`, etc.) or direct
+    // baseline decoding (handling non-canonical GCC encodings such as multi-byte NOPs).
+    fn check_with(features: List<Feature>, v: Vendor, cpu: CpuModel, apx: Bool, l: AsmLine) → Option<Instr> {
+        match features {
+            [] => AsmLine::read(v, cpu, apx, l),
+            [_, .._] => if AsmLine::encoded(features, l) { Some(l.instr) } else { AsmLine::read(v, cpu, apx, l) },
+        }
+    }
+}
+
+namespace Code {
+    theorem line_decoded_with(
+        features: List<Feature>, l: AsmLine,
+        some: AsmLine::someBytes(l) = true,
+        intel: (cpu: CpuModel, apx: Bool) → AsmLine::check_with(features, Vendor::intel, cpu, apx, l) = Some(l.instr),
+        amd: (cpu: CpuModel, apx: Bool) → AsmLine::check_with(features, Vendor::amd, cpu, apx, l) = Some(l.instr),
+    ): AsmLine::RightWith(features, l) {
+        match features generalizing (intel, amd) {
+            [] => {
+                have here: (v: Vendor, cpu: CpuModel, apx: Bool) → AsmLine::read(v, cpu, apx, l) = Some(l.instr) := λ v cpu apx => match v {
+                    intel => intel(cpu, apx),
+                    amd => amd(cpu, apx),
+                };
+                have decodes: Decodes(l.bytes, l.instr) := λ cpu apx => match cpu {
+                    CpuModel::mk(v, cpuid, result, lacksMsr, fs, vmx) =>
+                        here(v, CpuModel::mk(v, cpuid, result, lacksMsr, fs, vmx), apx),
+                };
+                AsmLine::RightWith::of([], l, AsmLine::Right::mk(le_of_leb(some), decodes))
+            },
+            [f, ..fs] => {
+                let feats := [f, ..fs];
+                have split: (b: Bool) → AsmLine::encoded(feats, l) = b → ((cpu: CpuModel, apx: Bool) → (if b { Some(l.instr) } else { AsmLine::read(Vendor::intel, cpu, apx, l) }) = Some(l.instr)) → ((cpu: CpuModel, apx: Bool) → (if b { Some(l.instr) } else { AsmLine::read(Vendor::amd, cpu, apx, l) }) = Some(l.instr)) → AsmLine::RightWith(feats, l) := λ b => match b {
+                    true => λ enc _ _ => AsmLine::encoded_right(feats, l, enc),
+                    false => λ _ hi ha => {
+                        have here: (v: Vendor, cpu: CpuModel, apx: Bool) → AsmLine::read(v, cpu, apx, l) = Some(l.instr) := λ v cpu apx => match v {
+                            intel => hi(cpu, apx),
+                            amd => ha(cpu, apx),
+                        };
+                        have decodes: Decodes(l.bytes, l.instr) := λ cpu apx => match cpu {
+                            CpuModel::mk(v, cpuid, result, lacksMsr, mfs, vmx) =>
+                                here(v, CpuModel::mk(v, cpuid, result, lacksMsr, mfs, vmx), apx),
+                        };
+                        AsmLine::RightWith::of(feats, l, AsmLine::Right::mk(le_of_leb(some), decodes))
+                    },
+                };
+                split(AsmLine::encoded(feats, l), Refl(), intel, amd)
+            },
+        }
+    }
+
+    // Certify any list of instructions under `features`. For concrete machine code, each proof
+    // obligation is discharged by `Refl()`.
+    theorem decoded_with(
+        features: List<Feature>, lines: List<AsmLine>,
+        some: List::map(lines, AsmLine::someBytes) = List::map(lines, λ _ => true),
+        intel: (cpu: CpuModel, apx: Bool) → List::map(lines, AsmLine::check_with(features, Vendor::intel, cpu, apx)) = List::map(lines, AsmLine::meant),
+        amd: (cpu: CpuModel, apx: Bool) → List::map(lines, AsmLine::check_with(features, Vendor::amd, cpu, apx)) = List::map(lines, AsmLine::meant),
+    ): RightWith(features, lines) {
+        match lines {
+            [] => (),
+            [l, ..rest] =>
+                (line_decoded_with(features, l, cong_fn(headOr(false), some), λ cpu apx => cong_fn(headOr(None), intel(cpu, apx)), λ cpu apx => cong_fn(headOr(None), amd(cpu, apx))), decoded_with(features, rest, cong_fn(others, some), λ cpu apx => cong_fn(others, intel(cpu, apx)), λ cpu apx => cong_fn(others, amd(cpu, apx)))),
+        }
+    }
+}
+
+// ============================================================================
+// Part 2: Bounded partial safety `Safe`, `Progress`, `Safe::induct`, `Safe::one_thread`
+// ============================================================================
+
+// The thread runs safely for at least `k` instructions from `v`, or reaches `Q` sooner.
+inductive Safe(own: Rights, Q: Views): ℕ → View → Sort(1) {
+    zero(v: View): Safe(own, Q, 0, v),
+    now(k: ℕ, v: View, holds: Q(v)): Safe(own, Q, k, v),
+    step(k: ℕ, v: View, I, K: Views, here: I(v), steps: (w: View) → I(w) → Steps(own, w, I, K), next: (w: View) → K(w) → Safe(own, Q, k, w)): Safe(own, Q, Succ(k), v),
+}
+
+// At least one instruction step from `v`, followed by `Eventually(own, P, _)`.
+inductive Progress(own: Rights, P: Views): View → Sort(1) {
+    step(v: View, I, K: Views, here: I(v), steps: (w: View) → I(w) → Steps(own, w, I, K), next: (w: View) → K(w) → Eventually(own, P, w)): Progress(own, P, v),
+}
+
+namespace Safe {
+    theorem along(
+        { own: Rights }, { Q: Views }, { k: ℕ }, { v, w: View },
+        e: v = w,
+        h: Safe(own, Q, k, v),
+    ): Safe(own, Q, k, w) {
+        J(λ (w: View, _: v = w) => Safe(own, Q, k, w), h, e)
+    }
+
+    theorem down(
+        { own: Rights }, { Q: Views }, { j, k: ℕ }, { v: View },
+        le: j <= k,
+        h: Safe(own, Q, k, v),
+    ): Safe(own, Q, j, v) {
+        match h generalizing (j, le) {
+            zero(v) => eq_subst_r(λ (n: ℕ) => Safe(own, Q, n, v), by omega, Safe::zero(v)),
+            now(k, v, holds) => Safe::now(j, v, holds),
+            step(k, v, I, K, here, steps, _) with (rec) => match j generalizing (le) {
+                0 => Safe::zero(v),
+                j' + 1 => Safe::step(j', v, I, K, here, steps, λ w kw => rec(w, kw, j', by omega)),
+            },
+        }
+    }
+
+    theorem weaken(
+        { own: Rights }, { P, Q: Views }, { k: ℕ }, { v: View },
+        implies: (w: View) → P(w) → Q(w),
+        h: Safe(own, P, k, v),
+    ): Safe(own, Q, k, v) {
+        match h {
+            zero(v) => Safe::zero(v),
+            now(k, v, holds) => Safe::now(k, v, implies(v, holds)),
+            step(k, v, I, K, here, steps, _) with (rec) => Safe::step(k, v, I, K, here, steps, rec),
+        }
+    }
+
+    theorem from_eventually(
+        { own: Rights }, { Q: Views }, { v: View },
+        h: Eventually(own, Q, v),
+        k: ℕ,
+    ): Safe(own, Q, k, v) {
+        match h generalizing (k) {
+            now(v, holds) => Safe::now(k, v, holds),
+            step(v, I, K, here, steps, _) with (rec) => match k {
+                0 => Safe::zero(v),
+                k' + 1 => Safe::step(k', v, I, K, here, steps, λ w kw => rec(w, kw, k')),
+            },
+        }
+    }
+
+    // Step-bounded sequential composition: `Eventually` into `Safe` at a fixed bound `k`.
+    theorem then_k(
+        { own: Rights }, { P, Q: Views }, { v: View },
+        first: Eventually(own, P, v),
+        k: ℕ,
+        next: (w: View) → P(w) → Safe(own, Q, k, w),
+    ): Safe(own, Q, k, v) {
+        match first generalizing (k, next) {
+            now(v, holds) => next(v, holds),
+            step(v, I, K, here, steps, _) with (rec) => match k generalizing (next) {
+                0 => Safe::zero(v),
+                k' + 1 =>
+                    Safe::step(k', v, I, K, here, steps, λ w kw => rec(w, kw, k', λ u pu => down(own := own, Q := Q, by omega, next(u, pu)))),
+            },
+        }
+    }
+
+    // Unbounded-horizon sequential composition: `Eventually` into `∀ k, Safe`.
+    theorem then(
+        { own: Rights }, { P, Q: Views }, { v: View },
+        first: Eventually(own, P, v),
+        next: (w: View) → P(w) → (k: ℕ) → Safe(own, Q, k, w),
+        k: ℕ,
+    ): Safe(own, Q, k, v) {
+        then_k(own := own, P := P, Q := Q, v := v, first, k, λ w pw => next(w, pw, k))
+    }
+
+    // Cutpoint induction for partial safety: if an invariant `Inv` takes at least one step
+    // (`Progress`) to reach `Q ∨ Inv`, then any `Inv` state is safe for arbitrarily many steps `k`.
+    theorem induct(
+        { own: Rights }, Inv, Q: Views,
+        step: (v: View) → Inv(v) → Progress(own, λ w => Q(w) ∨ Inv(w), v),
+        k: ℕ, v: View,
+        start: Inv(v),
+    ): Safe(own, Q, k, v) {
+        match k generalizing (v, start) {
+            0 => Safe::zero(v),
+            k' + 1 => match step(v, start) {
+                Progress::step(v, I, K, here, steps, next) =>
+                    Safe::step(k', v, I, K, here, steps, λ w kw => then_k(own := own, P := λ u => Q(u) ∨ Inv(u), Q := Q, v := w, next(w, kw), k', λ u res => match res {
+                        Inl(q) => Safe::now(k', u, q),
+                        Inr(inv) => induct(own := own, Inv, Q, step, k', u, inv),
+                    })),
+            },
+        }
+    }
+}
+
+namespace Progress {
+    theorem along(
+        { own: Rights }, { P: Views }, { v, w: View },
+        e: v = w,
+        h: Progress(own, P, v),
+    ): Progress(own, P, w) {
+        J(λ (w: View, _: v = w) => Progress(own, P, w), h, e)
+    }
+
+    theorem weaken(
+        { own: Rights }, { P, Q: Views }, { v: View },
+        implies: (w: View) → P(w) → Q(w),
+        h: Progress(own, P, v),
+    ): Progress(own, Q, v) {
+        match h {
+            step(v, I, K, here, steps, next) =>
+                Progress::step(v, I, K, here, steps, λ w kw => Eventually::weaken(own := own, P := P, Q := Q, v := w, next(w, kw), implies)),
+        }
+    }
+
+    theorem to_eventually({ own: Rights }, { P: Views }, { v: View }, h: Progress(own, P, v)): Eventually(own, P, v) {
+        match h {
+            step(v, I, K, here, steps, next) => Eventually::step(v, I, K, here, steps, next),
+        }
+    }
+
+    theorem whole_instr(
+        { own: Rights },
+        sound: Rights::Sound(own),
+        { Q: Views }, v: View, bytes: List<Byte>, i: Instr,
+        whole: i.resumes() = false,
+        decodes: DecodesWith(own.features, bytes, i),
+        here: own.Holds(v.rip, bytes),
+        met: (u: Undefined) → Meets(own, Act::next(u, i, bytes.length())(v).needs),
+        then: (u: Undefined) → Eventually(own, Q, Act::next(u, i, bytes.length())(v).view),
+    ): Progress(own, Q, v) {
+        let n := bytes.length();
+        Progress::step(v, λ w => View::Restarts(own, v, i, n, w), v.Next(i, n), View::restarts_here(own, v, i, n), λ w again => InstrAt::steps(own, sound, v, i, whole, bytes, decodes, here, met, w, again), λ w k => Eventually::along(own := own, Q := Q, k.snd, then(k.fst)))
+    }
+
+    theorem strings_instr(
+        { own: Rights },
+        sound: Rights::Sound(own),
+        { Q: Views }, v: View, bytes: List<Byte>, s: StringInstr,
+        decodes: DecodesWith(own.features, bytes, Instr::string(s)),
+        here: own.Holds(v.rip, bytes),
+        met: Meets(own, Act::string(s)(v with { rip = v.rip + bv(bytes.length(), 64) }).needs),
+        then: Eventually(own, Q, Act::string(s)(v with { rip = v.rip + bv(bytes.length(), 64) }).view),
+    ): Progress(own, Q, v) {
+        match s {
+            StringInstr::mk(op, sz, width) => match width {
+                b64 => {
+                    let end := v.rip + bv(bytes.length(), 64);
+                    let h := Strings::shown(own, sound, op, sz, v with { rip = end }, met);
+                    let ready := Strings::ready_at(end, h.ready);
+                    let done := Eventually::along(own := own, Q := Q, h.view, then);
+                    Progress::step(v, Strings::Stage(op, sz, v, 0), Strings::Later(op, sz, v, end, 0), Strings::starts(op, sz, v), Strings::steps(own, sound, op, sz, v, bytes, decodes, here, ready, 0), λ w' later => match later {
+                        Inl(e) => Eventually::along(own := own, Q := Q, e, done),
+                        Inr(more) => match Strings::total(op, v) {
+                            0 =>
+                                false_elim(not_past(0, more.snd.d, 0, more.snd.low, more.snd.high, le_refl(0))),
+                            k + 1 =>
+                                Strings::gets_there(own := own, sound, Q := Q, op, sz, v, bytes, decodes, here, ready, done, k, Succ(0), by omega, w', more.snd),
+                        },
+                    })
+                },
+                _ => false_elim(met.fst),
+            },
+        }
+    }
+
+    theorem instr_with(
+        { own: Rights },
+        sound: Rights::Sound(own),
+        { Q: Views }, v: View, bytes: List<Byte>, i: Instr,
+        decodes: DecodesWith(own.features, bytes, i),
+        here: own.Holds(v.rip, bytes),
+        met: (u: Undefined) → Meets(own, Act::next(u, i, bytes.length())(v).needs),
+        then: (u: Undefined) → Eventually(own, Q, Act::next(u, i, bytes.length())(v).view),
+    ): Progress(own, Q, v) {
+        match i {
+            string(s) =>
+                strings_instr(own := own, sound, Q := Q, v, bytes, s, decodes, here, met(Undefined::some), then(Undefined::some)),
+            _ => whole_instr(own := own, sound, Q := Q, v, bytes, i, Refl(), decodes, here, met, then),
+        }
+    }
+
+    theorem step_with(
+        { own: Rights },
+        sound: Rights::Sound(own),
+        { Q: Views }, v: View, l: AsmLine,
+        here: AsmLine::HereWith(own, v, l),
+        all: (u: Undefined) → Meets(own, l.after(v, u).needs) × Eventually(own, Q, l.after(v, u).view),
+    ): Progress(own, Q, v) {
+        instr_with(own := own, sound, Q := Q, v, l.bytes, l.instr, here.right.decodes, here.held, λ u => all(u).fst, λ u => all(u).snd)
+    }
+
+    theorem on(
+        own: Rights,
+        sound: Rights::Sound(own),
+        base: Linear, lines: Code, stops: List<ℕ>, Q: Views, More: (ℕ → Undefined) → ℕ → Code → View → Sort,
+        more: Path::Rest(own, base, Q, More),
+        end: ℕ, rest: Code, v: View, l: AsmLine,
+        a: Path::Around(own, base, lines, end, rest, v, l),
+        plain: l.instr.branches() = false,
+        h: (u: Undefined, us: ℕ → Undefined) → Needing(own, l.after(v, u).needs, Path::Onward(stops, base, Q, More(us), end, rest, l.after(v, u).view)),
+    ): Progress(own, Q, v) {
+        step_with(own := own, sound, Q := Q, v, l, a.here, λ u => {
+            let o := l.after(v, u);
+            let parts :=
+                λ (us: ℕ → Undefined) => Needing::split(own, o.needs, P := Path::Onward(stops, base, Q, More(us), end, rest, o.view), h(u, us));
+            have there: o.view.rip = base + bv(end, 64) :=
+                Steady::instr(u, l.instr, plain)(v with { rip = v.rip + bv(l.size(), 64) }).trans(a.ends);
+            (parts(λ _ => Undefined::zeros).fst, Eventually::along(own := own, Q := Q, View::at_rip(o.view, _, there), Path::onward(own, stops, base, Q, More, more, end, rest, a.rest, o.view, λ us => parts(us).snd)))
+        })
+    }
+
+    theorem when(
+        own: Rights,
+        sound: Rights::Sound(own),
+        base: Linear, lines: Code, stops: List<ℕ>, Q: Views, More: (ℕ → Undefined) → ℕ → Code → View → Sort,
+        more: Path::Rest(own, base, Q, More),
+        end: ℕ, rest: Code, v: View, bytes: List<Byte>, cond: Cond, by': Bits(64),
+        a: Path::Around(own, base, lines, end, rest, v, AsmLine::mk(bytes, Instr::branch(Branch::jcc(cond, Size16Up::b64, by')))),
+        h: (us: ℕ → Undefined) → Sigma(λ (taken: Cond::holds(v.flags, cond) → Path::Jump(own, lines, stops, base, Q, More(us), Path::target(end, by'), v)) => Cond::holds(v.flags, cond) = false → Path::Onward(stops, base, Q, More(us), end, rest, v)),
+    ): Progress(own, Q, v) {
+        let l := AsmLine::mk(bytes, Instr::branch(Branch::jcc(cond, Size16Up::b64, by')));
+        let pc := v.rip + bv(bytes.length(), 64);
+        let o := λ (c: Bool) => (Act::flags.bind(λ _ => Path::turn(by', c)))(v.at(pc));
+        have either: (c: Bool) → Cond::holds(v.flags, cond) = c → Meets(own, o(c).needs) × Eventually(own, Q, o(c).view) := λ c => match c {
+            true => λ e => {
+                let r :=
+                    Path::hop(own, sound, base, lines, a.whole, stops, Q, More, more, Path::target(end, by'), v, pc + by', Path::target_at(base, end, pc, by', a.ends), λ us => h(us).fst(e));
+                ((r.fst, ()), r.snd)
+            },
+            false =>
+                λ e => ((), Eventually::along(own := own, Q := Q, cong_fn(v.at(), a.ends), Path::onward(own, stops, base, Q, More, more, end, rest, a.rest, v, λ us => h(us).snd(e)))),
+        };
+        step_with(own := own, sound, Q := Q, v, l, a.here, λ _ => either(Cond::holds(v.flags, cond), Refl()))
+    }
+
+    theorem to(
+        own: Rights,
+        sound: Rights::Sound(own),
+        base: Linear, lines: Code, stops: List<ℕ>, Q: Views, More: (ℕ → Undefined) → ℕ → Code → View → Sort,
+        more: Path::Rest(own, base, Q, More),
+        end: ℕ, rest: Code, v: View, bytes: List<Byte>, by': Bits(64),
+        a: Path::Around(own, base, lines, end, rest, v, AsmLine::mk(bytes, Instr::branch(Branch::jmp(Size16Up::b64, by')))),
+        h: (us: ℕ → Undefined) → Path::Jump(own, lines, stops, base, Q, More(us), Path::target(end, by'), v),
+    ): Progress(own, Q, v) {
+        let pc := v.rip + bv(bytes.length(), 64);
+        let r :=
+            Path::hop(own, sound, base, lines, a.whole, stops, Q, More, more, Path::target(end, by'), v, pc + by', Path::target_at(base, end, pc, by', a.ends), h);
+        step_with(own := own, sound, Q := Q, v, AsmLine::mk(bytes, Instr::branch(Branch::jmp(Size16Up::b64, by'))), a.here, λ _ => ((r.fst, ()), r.snd))
+    }
+
+    theorem call(
+        own: Rights,
+        sound: Rights::Sound(own),
+        base: Linear, lines: Code, stops: List<ℕ>, Q: Views, More: (ℕ → Undefined) → ℕ → Code → View → Sort,
+        more: Path::Rest(own, base, Q, More),
+        end: ℕ, rest: Code, v: View, bytes: List<Byte>, by': Bits(64),
+        a: Path::Around(own, base, lines, end, rest, v, AsmLine::mk(bytes, Instr::branch(Branch::call(Size16Up::b64, by')))),
+        h: (us: ℕ → Undefined) → Needing(own, Act::push(Size::b64, base + bv(end, 64))(v).needs, Path::Jump(own, lines, stops, base, Q, More(us), Path::target(end, by'), Act::push(Size::b64, base + bv(end, 64))(v).view)),
+    ): Progress(own, Q, v) {
+        let here := base + bv(end, 64);
+        let pc := v.rip + bv(bytes.length(), 64);
+        let o := λ (pc: Linear) => Act::push(Size::b64, pc)(v);
+        let All :=
+            λ (pc: Linear) => (Meets(own, o(pc).needs) × Need::Met(own, Need::lands(pc + by'))) × Eventually(own, Q, o(pc).view.at(pc + by'));
+        let parts :=
+            λ (us: ℕ → Undefined) => Needing::split(own, o(here).needs, P := Path::Jump(own, lines, stops, base, Q, More(us), Path::target(end, by'), o(here).view), h(us));
+        let r :=
+            Path::hop(own, sound, base, lines, a.whole, stops, Q, More, more, Path::target(end, by'), o(here).view, here + by', Path::target_at(base, end, here, by', Refl()), λ us => parts(us).snd);
+        have all: All(pc) :=
+            J(λ (pc: Linear, _: here = pc) => All(pc), ((parts(λ _ => Undefined::zeros).fst, r.fst), r.snd), a.ends.symm);
+        step_with(own := own, sound, Q := Q, v, AsmLine::mk(bytes, Instr::branch(Branch::call(Size16Up::b64, by'))), a.here, λ _ => ((all.fst.fst.fst, (all.fst.snd, ())), all.snd))
+    }
+
+    theorem away(
+        { own: Rights },
+        sound: Rights::Sound(own),
+        { Q: Views }, v: View, l: AsmLine,
+        here: AsmLine::HereWith(own, v, l),
+        h: (u: Undefined) → Needing(own, l.after(v, u).needs, Q(l.after(v, u).view)),
+    ): Progress(own, Q, v) {
+        step_with(own := own, sound, Q := Q, v, l, here, λ u => {
+            let o := l.after(v, u);
+            let r := Needing::split(own, o.needs, P := Q(o.view), h(u));
+            (r.fst, Eventually::now(o.view, r.snd))
+        })
+    }
+
+    theorem line(
+        own: Rights,
+        sound: Rights::Sound(own),
+        base: Linear, lines: Code, stops: List<ℕ>, Q: Views, More: (ℕ → Undefined) → ℕ → Code → View → Sort,
+        more: Path::Rest(own, base, Q, More),
+        end: ℕ, rest: Code, v: View, l: AsmLine,
+        a: Path::Around(own, base, lines, end, rest, v, l),
+        h: (u: Undefined, us: ℕ → Undefined) → Path::Step(own, lines, stops, base, Q, More(us), l.instr.flow(), l.after(v, u), end, rest, v),
+    ): Progress(own, Q, v) {
+        let zeros: ℕ → Undefined := λ _ => Undefined::zeros;
+        match l {
+            AsmLine::mk(bytes, i) => match i {
+                branch(b) => match b {
+                    jcc(cond, size, by') => match size generalizing (by', a, h) {
+                        b64 =>
+                            when(own, sound, base, lines, stops, Q, More, more, end, rest, v, bytes, cond, by', a, λ us => h(Undefined::zeros, us)),
+                        _ => away(own := own, sound, Q := Q, v, _, a.here, λ u => h(u, zeros)),
+                    },
+                    jmp(size, by') => match size generalizing (by', a, h) {
+                        b64 =>
+                            to(own, sound, base, lines, stops, Q, More, more, end, rest, v, bytes, by', a, λ us => h(Undefined::zeros, us)),
+                        _ => away(own := own, sound, Q := Q, v, _, a.here, λ u => h(u, zeros)),
+                    },
+                    call(size, by') => match size generalizing (by', a, h) {
+                        b64 =>
+                            call(own, sound, base, lines, stops, Q, More, more, end, rest, v, bytes, by', a, λ us => h(Undefined::zeros, us)),
+                        _ => away(own := own, sound, Q := Q, v, _, a.here, λ u => h(u, zeros)),
+                    },
+                    _ => away(own := own, sound, Q := Q, v, _, a.here, λ u => h(u, zeros)),
+                },
+                _ => on(own, sound, base, lines, stops, Q, More, more, end, rest, v, _, a, Refl(), h),
+            },
+        }
+    }
+
+    // Turn any `Program::Leads` proof at a valid instruction offset `k` directly into a 1+ step
+    // `Progress(own, Q, v)` for use with `Safe::induct`. For concrete programs and cutpoints,
+    // `non_empty` is `Refl()`.
+    theorem program_run(
+        { own: Rights }, { base: Linear }, { lines: Code },
+        p: Program(own, base, lines),
+        stops: List<ℕ>, Q: Views, k: ℕ, v: View,
+        here: v.rip = base + bv(k, 64),
+        non_empty: lines.from(k).isEmpty() = false,
+        h: Program::Leads(own, base, lines, stops, Q, k, v),
+    ): Progress(own, Q, v) {
+        let whole: Code::Set(own, base, 0, lines) :=
+            Code::Set::mk(p.right, eq_subst_r(λ (a: Linear) => Code::Placed(own, a, lines), Linear::plus_zero(base), p.placed));
+        let set_k: Code::Set(own, base, k, lines.from(k)) :=
+            Code::Set::mk(Code::right_from(own.features, lines, k, p.right), Code::placed_from(own, base, lines, k, p.placed));
+        let leads_k: (us: ℕ → Undefined) → Path::Leads(own, lines, stops, base, Q, lines.length(), us, k, lines.from(k), v) :=
+            λ us => eq_subst_r(λ (v: View) => Path::Leads(own, lines, stops, base, Q, lines.length(), us, k, lines.from(k), v), State::view_of(v), Path::asks(own, lines, stops, base, Q, lines.length(), k, lines.from(k), State::of(v), h, us));
+        have step_from: (fuel: ℕ, rest: Code) → lines.length() = Succ(fuel) → rest = lines.from(k) → rest.isEmpty() = false → Code::Set(own, base, k, rest) → ((us: ℕ → Undefined) → Path::Leads(own, lines, stops, base, Q, Succ(fuel), us, k, rest, v)) → Progress(own, Q, v) := λ fuel rest _ _ ne set h_leads => match rest generalizing (ne, set, h_leads) {
+            [] => impossible_tf(ne),
+            [l, ..tail] => {
+                let n := l.size();
+                let More :=
+                    λ (us: ℕ → Undefined, to: ℕ, r: Code, w: View) => Path::Leads(own, lines, stops, base, Q, fuel, us, to, r, w);
+                have more: Path::Rest(own, base, Q, More) :=
+                    λ to r w hrip s hl => Path::leads(own, p.sound, base, lines, whole, stops, Q, fuel, to, r, w, hrip, s, hl);
+                have placed: Code::Placed(own, base + bv(k + n, 64), tail) :=
+                    eq_subst_r(λ (a: Linear) => Code::Placed(own, a, tail), Linear::plus_plus(base, k, n), set.placed.snd);
+                have held: own.Holds(v.rip, l.bytes) :=
+                    eq_subst_r(λ (a: Linear) => own.Holds(a, l.bytes), here, set.placed.fst);
+                have ends: v.rip + bv(n, 64) = base + bv(k + n, 64) :=
+                    cong_fn(λ (a: Linear) => a + bv(n, 64), here).trans(Linear::plus_plus(base, k, n));
+                line(own, p.sound, base, lines, stops, Q, More, more, k + n, tail, v, l, Path::Around::mk(whole, Code::Set::mk(set.right.snd, placed), AsmLine::HereWith::mk(set.right.fst, held), ends), λ u us => h_leads(u.first(us)))
+            },
+        };
+        have go: (len: ℕ) → lines.length() = len → ((us: ℕ → Undefined) → Path::Leads(own, lines, stops, base, Q, len, us, k, lines.from(k), v)) → Progress(own, Q, v) := λ len eq_len hl => match len generalizing (eq_len, hl) {
+            0 => match lines generalizing (eq_len, non_empty) {
+                [] => impossible_tf(non_empty),
+                [_, .._] => false_elim(by omega),
+            },
+            fuel + 1 => step_from(fuel, lines.from(k), eq_len, Refl(), non_empty, set_k, hl),
+        };
+        go(lines.length(), Refl(), leads_k)
+    }
+}
+
+// The thread runs cleanly on the full multicore machine up to `time`, never halting,
+// faulting outside permitted page faults, or leaving user mode, and stands at `view`.
+record RunsFor(n: ℕ, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)), calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), t: ℕ) {
+    time: ℕ,
+    later: t <= time,
+    view: View,
+    stands: Stands(_, cfg, own, run, calm, time, view),
+    going: (x: ℕ, k: Home(n)) → (t <= x) → (x < time) → calm.runs(x) = Some(k) → run.state(x).processors.get(k.processor).status.runnable(),
+    no_leave: (x: ℕ, k: Home(n)) → (t <= x) → (x < time) → calm.runs(x) = Some(k) → ¬LeavesUser(k.processor, run.label(x)),
+}
+
+// Either the thread reaches `Q` cleanly, or it runs cleanly for `k` instructions and stands at a
+// valid view on the full multicore machine.
+inductive SafeFor(n: ℕ, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)), calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), k: ℕ, Q: Views, t: ℕ) {
+    arrived(h: Arrives(_, cfg, own, run, calm, Q, t)),
+    running(h: RunsFor(_, cfg, own, run, calm, t)),
+}
+
+namespace Safe {
+    theorem gets_to(
+        { n: ℕ }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) },
+        calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), Q: Views, k: ℕ, v: View,
+        safe: Safe(own, Q, k, v),
+        t: ℕ, j: Home(n),
+        runs: calm.runs(t) = Some(j),
+        ready': statusAt(run.state(t), j.processor) = Status::ready,
+        shows: Shows(_, cfg, own, run.state(t), j, v),
+    ):
+        Reached(_, Isa::x86Isa, cfg, own, run, calm, Q, t)
+            ∨ Reached(_, Isa::x86Isa, cfg, own, run, calm, λ _ => Unit, t)
+    {
+        match safe generalizing (t, j, runs, ready', shows) {
+            zero(v) =>
+                Inr(Reached(until = t, from = le_refl(t), safe = λ x k from before runs => false_elim(no_time(from, before)), back = Back(home = j, runs = runs, at = At(view = v, backed = shows.backed, regs = shows.regs, holds = ()), ready = ready'))),
+            now(k, v, holds) =>
+                Inl(Reached(until = t, from = le_refl(t), safe = λ x k from before runs => false_elim(no_time(from, before)), back = Back(home = j, runs = runs, at = At(view = v, backed = shows.backed, regs = shows.regs, holds = holds), ready = ready'))),
+            step(k, v, I, K, here, steps, _) with (rec) => {
+                let start :=
+                    Back(home = j, runs = runs, at = At(view = v, backed = shows.backed, regs = shows.regs, holds = here), ready = ready');
+                let r :=
+                    Undisturbed::settled(Undisturbed::instruction(calm, I, K, λ _ => Empty, λ j v f r holds regs offers apart => Prog::runs_mono(own := own, λ _ _ _ h => SysCall::Comes::stops(h), λ _ _ _ h => h, Isa::x86Isa(cfg.cpu(j.processor), r, EntryPoint::instruction), r, v.mem, steps(v, holds)(cfg.cpu(j.processor), f, r, regs, offers, apart)), t, start));
+                let w := r.back.at;
+                match rec(w.view, w.holds, r.until, r.back.home, r.back.runs, r.back.ready, Shows(backed = w.backed, regs = w.regs)) {
+                    Inl(done) => Inl(Undisturbed::in_turn(calm, r, done)),
+                    Inr(still) => Inr(Undisturbed::in_turn(calm, r, still)),
+                }
+            },
+        }
+    }
+
+    // Full multicore soundness of bounded partial safety: if `Safe(own, Q, k, v)` holds from `v`,
+    // then on any undisturbed multicore `X86Machine` run starting at `v`, either the thread reaches
+    // `Q` cleanly or it executes `k` instructions cleanly (never halting, faulting outside `own`,
+    // leaving user mode, or writing outside `own.writes`) and lands in a valid `Stands`.
+    theorem one_thread(
+        { n: ℕ }, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)),
+        calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), k: ℕ, Q: Views, t: ℕ, h: Home(n), v: View,
+        runs: calm.runs(t) = Some(h),
+        ready': run.state(t).processors.get(h.processor).status = Status::ready,
+        shows: Shows(_, cfg, own, run.state(t), h, v),
+        safe: Safe(own, Q, k, v),
+    ): SafeFor(_, cfg, own, run, calm, k, Q, t) {
+        match gets_to(calm, Q, k, v, safe, t, h, runs, ready', shows) {
+            Inl(r) => {
+                let w := r.back.at;
+                SafeFor::arrived(Arrives(time = r.until, later = r.from, home = r.back.home, runs = r.back.runs, ready = r.back.ready, view = w.view, shows = Shows(backed = w.backed, regs = w.regs), reached = w.holds, going = λ x k from before runs => r.safe(x, k, from, before, runs).fst))
+            },
+            Inr(r) => {
+                let w := r.back.at;
+                SafeFor::running(RunsFor(time = r.until, later = r.from, view = w.view, stands = Stands(home = r.back.home, runs = r.back.runs, ready = r.back.ready, shows = Shows(backed = w.backed, regs = w.regs)), going = λ x k from before runs => r.safe(x, k, from, before, runs).fst, no_leave = λ x k from before runs => r.safe(x, k, from, before, runs).snd))
+            },
+        }
+    }
+}
+
+// ============================================================================
+// Part 3: Reusable ABI & write-frame predicates and stack/buffer helper lemmas
+// ============================================================================
+
+// Every range in `rs` is disjoint from `r`.
+fn AllApart(rs: List<Range>, r: Range) → Sort {
+    match rs {
+        [] => Unit,
+        [x, ..xs] => x.Apart(r) × AllApart(xs, r),
+    }
+}
+
+// `r` is contained in at least one range of `rs`.
+fn SomeInside(r: Range, rs: List<Range>) → Sort {
+    match rs {
+        [] => Empty,
+        [x, ..xs] => r.Inside(x) ∨ SomeInside(r, xs),
+    }
+}
+
+namespace SomeInside {
+    theorem here(r, x: Range, xs: List<Range>, inside: r.Inside(x)): SomeInside(r, [x, ..xs]) { Inl(inside) }
+
+    theorem there(r, x: Range, xs: List<Range>, later: SomeInside(r, xs)): SomeInside(r, [x, ..xs]) { Inr(later) }
+}
+
+namespace AllApart {
+    theorem nil(r: Range): AllApart([], r) { () }
+
+    theorem cons(x: Range, xs: List<Range>, r: Range, h: x.Apart(r), rest: AllApart(xs, r)): AllApart([x, ..xs], r) {
+        (h, rest)
+    }
+
+    theorem append(xs, ys: List<Range>, r: Range, hx: AllApart(xs, r), hy: AllApart(ys, r)): AllApart(xs ++ ys, r) {
+        match xs {
+            [] => hy,
+            [x, ..xs'] => (hx.fst, append(xs', ys, r, hx.snd, hy)),
+        }
+    }
+
+    theorem split(xs, ys: List<Range>, r: Range, h: AllApart(xs ++ ys, r)): AllApart(xs, r) × AllApart(ys, r) {
+        match xs {
+            [] => ((), h),
+            [x, ..xs'] => {
+                let p := split(xs', ys, r, h.snd);
+                ((h.fst, p.fst), p.snd)
+            },
+        }
+    }
+
+    theorem apart_of_inside(
+        rs: List<Range>, s, r: Range,
+        in_rs: SomeInside(s, rs),
+        apart: AllApart(rs, r),
+    ): s.Apart(r) {
+        match rs generalizing (in_rs, apart) {
+            [] => false_elim(in_rs),
+            [x, ..xs] => match in_rs {
+                Inl(inside) => λ a hs hr => apart.fst(a, inside(a, hs), hr),
+                Inr(later) => apart_of_inside(xs, s, r, later, apart.snd),
+            },
+        }
+    }
+
+    theorem inside_r(rs: List<Range>, r, s: Range, sub: r.Inside(s), apart: AllApart(rs, s)): AllApart(rs, r) {
+        match rs {
+            [] => (),
+            [x, ..xs] => (λ a hx hr => apart.fst(a, hx, sub(a, hr)), inside_r(xs, r, s, sub, apart.snd)),
+        }
+    }
+}
+
+// `w`'s memory agrees with `v`'s memory on every range disjoint from `allowed`.
+fn OnlyWrites(allowed: List<Range>, v, w: View) → Sort { (r: Range) → AllApart(allowed, r) → w.mem.Agree(v.mem, r) }
+
+namespace OnlyWrites {
+    theorem refl(allowed: List<Range>, v: View): OnlyWrites(allowed, v, v) { λ _ _ _ _ => Refl() }
+
+    theorem same(allowed: List<Range>, v, w: View, e: w.mem = v.mem): OnlyWrites(allowed, v, w) {
+        λ _ _ a _ => cong_fn(λ (m: Bytewise) => m(a), e)
+    }
+
+    theorem compose(
+        allowed: List<Range>, v, u, w: View,
+        h1: OnlyWrites(allowed, v, u),
+        h2: OnlyWrites(allowed, u, w),
+    ): OnlyWrites(allowed, v, w) {
+        λ r ap a ha => h2(r, ap, a, ha).trans(h1(r, ap, a, ha))
+    }
+
+    theorem write_step(
+        allowed: List<Range>, v, w, w': View, { width: ℕ }, sz: ℕ, addr: Linear, val: Bits(width),
+        h: OnlyWrites(allowed, v, w),
+        in_allowed: SomeInside(Range::mk(addr, sz), allowed),
+        mem_eq: w'.mem = w.mem.write(sz, addr, val),
+    ): OnlyWrites(allowed, v, w') {
+        λ r ap a ha => {
+            have write_agrees: w.mem.write(sz, addr, val)(a) = w.mem(a) :=
+                Bytewise::write_elsewhere(w.mem, sz, addr, val, r, AllApart::apart_of_inside(allowed, Range::mk(addr, sz), r, in_allowed, ap), a, ha);
+            cong_fn(λ (m: Bytewise) => m(a), mem_eq).trans(write_agrees.trans(h(r, ap, a, ha)))
+        }
+    }
+
+    theorem write_mem(
+        allowed: List<Range>, v, w: View, { width: ℕ }, sz: ℕ, addr: Linear, val: Bits(width),
+        h: OnlyWrites(allowed, v, w),
+        in_allowed: SomeInside(Range::mk(addr, sz), allowed),
+    ): OnlyWrites(allowed, v, w with { mem = w.mem.write(sz, addr, val) }) {
+        write_step(allowed, v, w, w with { mem = w.mem.write(sz, addr, val) }, sz, addr, val, h, in_allowed, Refl())
+    }
+
+    theorem weaken(
+        xs, ys: List<Range>, v, w: View,
+        sub: (r: Range) → AllApart(ys, r) → AllApart(xs, r),
+        h: OnlyWrites(xs, v, w),
+    ): OnlyWrites(ys, v, w) {
+        λ r ap => h(r, sub(r, ap))
+    }
+
+    theorem byte_same(
+        allowed: List<Range>, v, w: View, a: Linear,
+        h: OnlyWrites(allowed, v, w),
+        ap: AllApart(allowed, Range::mk(a, 1)),
+    ): w.mem(a) = v.mem(a) {
+        h(Range::mk(a, 1), ap, a, Range::itself(a))
+    }
+
+    theorem word_same(
+        allowed: List<Range>, v, w: View, bits, sz: ℕ, a: Linear,
+        h: OnlyWrites(allowed, v, w),
+        ap: AllApart(allowed, Range::mk(a, sz)),
+    ): w.mem.word(bits, sz, a) = v.mem.word(bits, sz, a) {
+        Bytewise::same_word(w.mem, v.mem, bits, sz, a, h(Range::mk(a, sz), ap))
+    }
+
+    // Implicit-argument chaining helper for multi-write memory expressions from `Eager`.
+    theorem step_mem(
+        { allowed: List<Range> }, { m0, m: Bytewise }, { width, sz: ℕ }, { addr: Linear }, { val: Bits(width) },
+        h: (r: Range) → AllApart(allowed, r) → m.Agree(m0, r),
+        in_allowed: SomeInside(Range::mk(addr, sz), allowed),
+    ): (r: Range) → AllApart(allowed, r) → m.write(sz, addr, val).Agree(m0, r) {
+        λ r ap a ha => Bytewise::write_elsewhere(m, sz, addr, val, r, AllApart::apart_of_inside(allowed, Range::mk(addr, sz), r, in_allowed, ap), a, ha).trans(h(r, ap, a, ha))
+    }
+}
+
+// A foreign function has returned per System V ABI (with DF = false) and modified memory only
+// within `allowed`.
+record AbiDone(allowed: List<Range>, v, w: View) {
+    returned: HasReturned(v, w),
+    memory: OnlyWrites(allowed, v, w),
+}
+
+// A foreign function has returned per System V ABI, preserving a clear DF (`v.flags.df = false →
+// w.flags.df = false`), and modified memory only within `allowed`. This matches `Home::up`
+// (`StillUp`) on arbitrary caller frames.
+record AbiReturn(allowed: List<Range>, v, w: View) {
+    rip: w.rip = v.returnTo(),
+    rsp: w.gpr.rsp = v.gpr.rsp + bv(8, 64),
+    saved: w.saved() = v.saved(),
+    kept: w.kept = v.kept,
+    up: v.flags.df = false → w.flags.df = false,
+    memory: OnlyWrites(allowed, v, w),
+}
+
+namespace AbiDone {
+    theorem to_return(allowed: List<Range>, v, w: View, h: AbiDone(allowed, v, w)): AbiReturn(allowed, v, w) {
+        AbiReturn(rip = h.returned.rip, rsp = h.returned.rsp, saved = h.returned.saved, kept = h.returned.kept, up = λ _ => h.returned.up, memory = h.memory)
+    }
+}
+
+namespace AbiReturn {
+    theorem to_done(
+        allowed: List<Range>, v, w: View,
+        h: AbiReturn(allowed, v, w),
+        df_clear: v.flags.df = false,
+    ): AbiDone(allowed, v, w) {
+        AbiDone(returned = HasReturned(rip = h.rip, rsp = h.rsp, saved = h.saved, kept = h.kept, up = h.up(df_clear)), memory = h.memory)
+    }
+}
+
+namespace WordKept {
+    // Writing `sz` bytes at `a` leaves any disjoint 8-byte word at `b` unchanged.
+    theorem write_apart(
+        { width: ℕ }, m: Bytewise, sz: ℕ, a: Linear, x: Bits(width), b: Linear,
+        apart: Range::mk(a, sz).Apart(Range::mk(b, 8)),
+    ): m.write(sz, a, x).word(64, 8, b) = m.word(64, 8, b) {
+        Bytewise::same_word(m.write(sz, a, x), m, 64, 8, b, Bytewise::write_elsewhere(m, sz, a, x, Range::mk(b, 8), apart))
+    }
+
+    // Writing `sz` bytes at `a` leaves any disjoint `rsz`-byte word at `b` unchanged.
+    theorem write_apart_sized(
+        { width: ℕ }, m: Bytewise, sz: ℕ, a: Linear, x: Bits(width), bits, rsz: ℕ, b: Linear,
+        apart: Range::mk(a, sz).Apart(Range::mk(b, rsz)),
+    ): m.write(sz, a, x).word(bits, rsz, b) = m.word(bits, rsz, b) {
+        Bytewise::same_word(m.write(sz, a, x), m, bits, rsz, b, Bytewise::write_elsewhere(m, sz, a, x, Range::mk(b, rsz), apart))
+    }
+
+    // Implicit-argument chaining helper for skipping disjoint writes before a word read.
+    theorem skip(
+        { width: ℕ }, { m: Bytewise }, { sz: ℕ }, { a: Linear }, { x: Bits(width) }, { b, target: Linear },
+        apart: Range::mk(a, sz).Apart(Range::mk(b, 8)),
+        rest: m.word(64, 8, b) = target,
+    ): m.write(sz, a, x).word(64, 8, b) = target {
+        write_apart(m, sz, a, x, b, apart).trans(rest)
+    }
+
+    // Implicit-argument helper for reading back an 8-byte word written at the same address.
+    theorem kept({ m: Bytewise }, { a: Linear }, { x: Bits(64) }): m.write(8, a, x).word(64, 8, a) = x {
+        Bytewise::word_kept(m, a, x)
+    }
+
+    // Implicit-argument helper rewriting the address of a word read before applying `rest`.
+    theorem at_addr(
+        { m: Bytewise }, { a, b, target: Linear },
+        eq: a = b,
+        rest: m.word(64, 8, b) = target,
+    ): m.word(64, 8, a) = target {
+        cong_fn(λ (p: Linear) => m.word(64, 8, p), eq).trans(rest)
+    }
+}
+
+namespace Range {
+    theorem inside_trans(r, s, t: Range, h1: r.Inside(s), h2: s.Inside(t)): r.Inside(t) { λ a ha => h2(a, h1(a, ha)) }
+
+    theorem apart_of_inside(r', r, s', s: Range, hr: r'.Inside(r), hs: s'.Inside(s), ap: r.Apart(s)): r'.Apart(s') {
+        λ a ha hb => ap(a, hr(a, ha), hs(a, hb))
+    }
+
+    theorem apart_of_inside_l(r', r, s: Range, hr: r'.Inside(r), ap: r.Apart(s)): r'.Apart(s) {
+        λ a ha hb => ap(a, hr(a, ha), hb)
+    }
+
+    theorem apart_of_inside_r(r, s', s: Range, hs: s'.Inside(s), ap: r.Apart(s)): r.Apart(s') {
+        λ a ha hb => ap(a, ha, hs(a, hb))
+    }
+
+    theorem empty_apart(la: Linear, s: Range): Range::mk(la, 0).Apart(s) { λ _ ha _ => false_elim(by omega) }
+
+    theorem sub_add_sub(sp, a, b: Bits(64)): (sp - (a + b)) + a = sp - b { by bv_decide }
+
+    theorem sub_sub_cancel(la, x: Bits(64)): la - (la - x) = x { by bv_decide }
+
+    theorem sub_cancel_left(la, x: Bits(64)): (la - x) - la = bv(0, 64) - x { by bv_decide }
+
+    theorem sub_sub_assoc(sp, a, b: Bits(64)): sp - (a + b) = (sp - b) - a { by bv_decide }
+
+    theorem zero_sub_of_sum(a, b: Bits(64), h: a + b = bv(0, 64)): bv(0, 64) - b = a {
+        have step: (a + b) - b = a := by bv_decide;
+        cong_fn(λ (z: Bits(64)) => z - b, h.symm).trans(step)
+    }
+
+    theorem of_nat_two_pow_64: bv(2 ^ 64, 64) = bv(0, 64) { Refl() }
+
+    // A stack slot `[sp - off, +sz)` lies inside the stack frame `[sp - depth, +depth)`
+    // whenever `sz <= off` and `off <= depth`.
+    theorem in_stack(sp: Linear, depth, off, sz: ℕ, h_sz: sz <= off, h_off: off <= depth):
+        Range::mk(sp - bv(off, 64), sz).Inside(Range::mk(sp - bv(depth, 64), depth))
+    {
+        let k := depth - off;
+        have sum_eq: k + off = depth := by omega;
+        have bv_depth: bv(depth, 64) = bv(k, 64) + bv(off, 64) :=
+            cong_fn(λ (n: ℕ) => bv(n, 64), sum_eq.symm).trans(BitVec::of_nat_add(64, k, off));
+        have addr_eq: (sp - bv(depth, 64)) + bv(k, 64) = sp - bv(off, 64) :=
+            cong_fn(λ (x: Bits(64)) => (sp - x) + bv(k, 64), bv_depth).trans(sub_add_sub(sp, bv(k, 64), bv(off, 64)));
+        eq_subst_r(λ (a: Linear) => Range::mk(a, sz).Inside(Range::mk(sp - bv(depth, 64), depth)), addr_eq, Range::part(sp - bv(depth, 64), depth, k, sz, by omega))
+    }
+
+    // `[la - off, +sz1)` is disjoint from `[la, +sz2)` whenever `sz1 <= off` and `off + sz2 <= 2 ^ 64`.
+    theorem below_apart(
+        la: Linear, off, sz1, sz2: ℕ,
+        h1: sz1 <= off,
+        h2: off + sz2 <= 2 ^ 64,
+    ): Range::mk(la - bv(off, 64), sz1).Apart(Range::mk(la, sz2)) {
+        match sz2 generalizing (h2) {
+            0 =>
+                Range::swap(Range::mk(la, 0), Range::mk(la - bv(off, 64), sz1), empty_apart(la, Range::mk(la - bv(off, 64), sz1))),
+            sz2' + 1 => match off generalizing (h1, h2) {
+                0 =>
+                    eq_subst_r(λ (n: ℕ) => Range::mk(la - bv(0, 64), n).Apart(Range::mk(la, Succ(sz2'))), by omega, empty_apart(la - bv(0, 64), Range::mk(la, Succ(sz2')))),
+                off' + 1 => {
+                    let off_n := Succ(off');
+                    let rem := 2 ^ 64 - off_n;
+                    have d1: la - (la - bv(off_n, 64)) = bv(off_n, 64) := sub_sub_cancel(la, bv(off_n, 64));
+                    have d1_nat: Bits::toNat(la - (la - bv(off_n, 64))) = off_n :=
+                        cong_fn(Bits::toNat, d1).trans(BitVec::to_nat_of_nat(64, off_n, by omega));
+                    have rem_sum: rem + off_n = 2 ^ 64 := by omega;
+                    have rem_add: bv(rem, 64) + bv(off_n, 64) = bv(0, 64) :=
+                        BitVec::of_nat_add(64, rem, off_n).symm.trans(cong_fn(λ (n: ℕ) => bv(n, 64), rem_sum).trans(of_nat_two_pow_64));
+                    have d2: (la - bv(off_n, 64)) - la = bv(rem, 64) :=
+                        sub_cancel_left(la, bv(off_n, 64)).trans(zero_sub_of_sum(bv(rem, 64), bv(off_n, 64), rem_add));
+                    have d2_nat: Bits::toNat((la - bv(off_n, 64)) - la) = rem :=
+                        cong_fn(Bits::toNat, d2).trans(BitVec::to_nat_of_nat(64, rem, by omega));
+                    Range::apart(Range::mk(la - bv(off_n, 64), sz1), Range::mk(la, Succ(sz2')), eq_subst_r(λ (n: ℕ) => sz1 <= n, d1_nat.symm, h1), eq_subst_r(λ (n: ℕ) => Succ(sz2') <= n, d2_nat.symm, by omega))
+                },
+            },
+        }
+    }
+
+    // Any stack slot `[sp - off, +sz)` below `sp` is disjoint from the return address `[sp, +8)`.
+    theorem stack_apart_top(
+        sp: Linear, off, sz: ℕ,
+        h_sz: sz <= off,
+        h_bound: off + 8 <= 2 ^ 64,
+    ): Range::mk(sp - bv(off, 64), sz).Apart(Range::mk(sp, 8)) {
+        below_apart(sp, off, sz, 8, h_sz, h_bound)
+    }
+
+    // Two non-overlapping stack slots `[sp - off1, +sz1)` (lower) and `[sp - off2, +sz2)` (higher)
+    // are disjoint whenever `off2 + sz1 <= off1` and `(off1 - off2) + sz2 <= 2 ^ 64`.
+    theorem stack_slots_apart(
+        sp: Linear, off1, sz1, off2, sz2: ℕ,
+        h_order: off2 + sz1 <= off1,
+        h_bound: (off1 - off2) + sz2 <= 2 ^ 64,
+    ): Range::mk(sp - bv(off1, 64), sz1).Apart(Range::mk(sp - bv(off2, 64), sz2)) {
+        let d := off1 - off2;
+        have sum_eq: d + off2 = off1 := by omega;
+        have bv_off1: bv(off1, 64) = bv(d, 64) + bv(off2, 64) :=
+            cong_fn(λ (n: ℕ) => bv(n, 64), sum_eq.symm).trans(BitVec::of_nat_add(64, d, off2));
+        have addr_eq: (sp - bv(off2, 64)) - bv(d, 64) = sp - bv(off1, 64) :=
+            sub_sub_assoc(sp, bv(d, 64), bv(off2, 64)).symm.trans(cong_fn(λ (x: Bits(64)) => sp - x, bv_off1.symm));
+        eq_subst_r(λ (a: Linear) => Range::mk(a, sz1).Apart(Range::mk(sp - bv(off2, 64), sz2)), addr_eq, below_apart(sp - bv(off2, 64), d, sz1, sz2, by omega, h_bound))
+    }
+
+    // Symmetric version when `[sp - off2, +sz2)` is lower than `[sp - off1, +sz1)`.
+    theorem stack_slots_apart_sym(
+        sp: Linear, off1, sz1, off2, sz2: ℕ,
+        h_order: off1 + sz2 <= off2,
+        h_bound: (off2 - off1) + sz1 <= 2 ^ 64,
+    ): Range::mk(sp - bv(off1, 64), sz1).Apart(Range::mk(sp - bv(off2, 64), sz2)) {
+        Range::swap(Range::mk(sp - bv(off2, 64), sz2), Range::mk(sp - bv(off1, 64), sz1), stack_slots_apart(sp, off2, sz2, off1, sz1, h_order, h_bound))
+    }
+}
+
+namespace Rights {
+    theorem writes_inside(own: Rights, r, s: Range, sub: r.Inside(s), h: own.Writes(s)): own.Writes(r) {
+        λ a ha => h(a, sub(a, ha))
+    }
+
+    theorem reads_inside(own: Rights, r, s: Range, sub: r.Inside(s), h: own.Reads(s)): own.Reads(r) {
+        λ a ha => h(a, sub(a, ha))
+    }
+
+    theorem reads_of_writes(own: Rights, r: Range, h: own.Writes(r)): own.Reads(r) { λ a ha => Inr(h(a, ha)) }
+}
+
+// ============================================================================
+// Buffer-loop and branch condition helper lemmas for automated foreign proofs
+// ============================================================================
+
+namespace Foreign {
+    theorem test_self_zero_iff(x: Bits(64)): beq(x & x, bv(0, 64)) = beq(x, bv(0, 64)) { by bv_decide }
+
+    theorem test_nonzero(x: Bits(64), h: beq(x & x, bv(0, 64)) = false): 0 < x.to_nat() {
+        have hnz: beq(x, bv(0, 64)) = false := test_self_zero_iff(x).symm.trans(h);
+        have neq: x = bv(0, 64) → False := λ e => { rw(e) in hnz; impossible_tf(hnz) };
+        have ne_nat: x.to_nat() = 0 → False := λ e => neq(BitVec::to_nat_inj(e.trans(BitVec::to_nat_zero(64).symm)));
+        by omega
+    }
+
+    theorem and1_32_lsb(x: Bits(64)): beq(Bits::zext(32, x) & bv(1, 32), bv(0, 32)) = beq(x & bv(1, 64), bv(0, 64)) {
+        by bv_decide
+    }
+
+    theorem and1_decomp(x: Bits(64)): x = bv(2, 64) * (x >> 1) + (x & bv(1, 64)) { by bv_decide }
+
+    theorem and1_le_one(x: Bits(64)): (x & bv(1, 64)) <= bv(1, 64) { by bv_decide }
+
+    theorem shr1_lt_half(x: Bits(64)): (x >> 1) < bv(2 ^ 63, 64) { by bv_decide }
+
+    theorem bv_and1_mod2(x: Bits(64)): (x & bv(1, 64)).to_nat() = x.to_nat() % 2 {
+        let q := (x >> 1).to_nat();
+        let r := (x & bv(1, 64)).to_nat();
+        have hr: r <= 1 := eq_subst_r(λ (k: ℕ) => r <= k, BitVec::to_nat_of_nat(64, 1, by omega), and1_le_one(x));
+        have hq: q < 2 ^ 63 :=
+            eq_subst_r(λ (k: ℕ) => q < k, BitVec::to_nat_of_nat(64, 2 ^ 63, by omega), shr1_lt_half(x));
+        have eq_bv: bv(2 * q + r, 64) = x :=
+            BitVec::of_nat_add(64, 2 * q, r).trans(cong_args(λ (a, b: Bits(64)) => a + b, BitVec::of_nat_mul(64, 2, q).trans(cong_fn(λ (y: Bits(64)) => bv(2, 64) * y, BitVec::of_nat_to_nat(x >> 1))), BitVec::of_nat_to_nat(x & bv(1, 64))).trans(and1_decomp(x).symm));
+        have eq_nat: 2 * q + r = x.to_nat() :=
+            BitVec::to_nat_of_nat(64, 2 * q + r, by omega).symm.trans(cong_fn(Bits::toNat, eq_bv));
+        by omega
+    }
+
+    theorem and1_even(x: Bits(64), h: beq(Bits::zext(32, x) & bv(1, 32), bv(0, 32)) = true): x.to_nat() % 2 = 0 {
+        have h1: beq(x & bv(1, 64), bv(0, 64)) = true := and1_32_lsb(x).symm.trans(h);
+        have h2: (x & bv(1, 64)).to_nat() = 0 := same_sound(h1).trans(BitVec::to_nat_zero(64));
+        bv_and1_mod2(x).symm.trans(h2)
+    }
+
+    theorem and1_odd(x: Bits(64), h: beq(Bits::zext(32, x) & bv(1, 32), bv(0, 32)) = false): x.to_nat() % 2 = 1 {
+        have h1: beq(x & bv(1, 64), bv(0, 64)) = false := and1_32_lsb(x).symm.trans(h);
+        have ne0: (x & bv(1, 64)).to_nat() = 0 → False := λ e => {
+            have h0: beq(x & bv(1, 64), bv(0, 64)) = true :=
+                eq_subst_r(λ (a: Bits(64)) => beq(a, bv(0, 64)) = true, BitVec::to_nat_inj(e.trans(BitVec::to_nat_zero(64).symm)).symm, Refl());
+            impossible_tf(h0.symm.trans(h1))
+        };
+        have hmod: x.to_nat() % 2 = (x & bv(1, 64)).to_nat() := bv_and1_mod2(x).symm;
+        by omega
+    }
+
+    theorem ptr_step_eq(base: Linear, scale, i, s: ℕ):
+        (base + bv(scale * i, 64)) + bv(scale * s, 64) = base + bv(scale * (i + s), 64)
+    {
+        have mul_add: scale * i + scale * s = scale * (i + s) := mul_add_distr(scale, i, s).symm;
+        have assoc: (base + bv(scale * i, 64)) + bv(scale * s, 64) = base + (bv(scale * i, 64) + bv(scale * s, 64)) :=
+            BitVec::add_assoc(base, bv(scale * i, 64), bv(scale * s, 64));
+        assoc.trans(cong_fn(λ (x: Bits(64)) => base + x, BitVec::of_nat_add(64, scale * i, scale * s).symm.trans(cong_fn(λ (n: ℕ) => bv(n, 64), mul_add))))
+    }
+
+    theorem ptr_ne_implies_index_ne(
+        base: Linear, scale, i, n: ℕ,
+        pos: 0 < scale,
+        bound: scale * n < 2 ^ 64,
+        hi: i <= n,
+        h: beq((base + bv(scale * i, 64)) - (base + bv(scale * n, 64)), bv(0, 64)) = false,
+        eq: i = n,
+    ): False {
+        Compare::unequal(base + bv(scale * i, 64), base + bv(scale * n, 64), h, cong_fn(λ (k: ℕ) => base + bv(scale * k, 64), eq))
+    }
+
+    theorem add_left_cancel_64(a, x, y: Bits(64), h: a + x = a + y): x = y {
+        have lx: (a + x) - a = x := by bv_decide;
+        have ly: (a + y) - a = y := by bv_decide;
+        lx.symm.trans(cong_fn(λ (z: Bits(64)) => z - a, h).trans(ly))
+    }
+
+    theorem ptr_eq_implies_index_eq(
+        base: Linear, scale, i, n: ℕ,
+        pos: 0 < scale,
+        bound: scale * n < 2 ^ 64,
+        hi: i <= n,
+        h: beq((base + bv(scale * i, 64)) - (base + bv(scale * n, 64)), bv(0, 64)) = true,
+    ): i = n {
+        have eq_p: base + bv(scale * i, 64) = base + bv(scale * n, 64) :=
+            Compare::equal(base + bv(scale * i, 64), base + bv(scale * n, 64), h);
+        have eq_off: bv(scale * i, 64) = bv(scale * n, 64) :=
+            add_left_cancel_64(base, bv(scale * i, 64), bv(scale * n, 64), eq_p);
+        have h_le: scale * i <= scale * n := mul_le_mono_l(scale, i, n, hi);
+        have h_si: scale * i < 2 ^ 64 := by omega;
+        have eq_nat: scale * i = scale * n :=
+            BitVec::to_nat_of_nat(64, scale * i, h_si).symm.trans(cong_fn(Bits::toNat, eq_off).trans(BitVec::to_nat_of_nat(64, scale * n, bound)));
+        have not_lt: i < n → False := λ hlt => {
+            have h1: scale * (i + 1) <= scale * n := mul_le_mono_l(scale, i + 1, n, by omega);
+            have h2: scale * (i + 1) = scale * i + scale :=
+                mul_add_distr(scale, i, 1).trans(cong_fn(λ (k: ℕ) => scale * i + k, unit_product(scale)));
+            have h3: scale * i + scale <= scale * n := eq_subst_r(λ (k: ℕ) => k <= scale * n, h2, h1);
+            by omega
+        };
+        by omega
+    }
+
+    theorem scaled_x1(n: Bits(64)): Act::scaled(n, Scale::x1) = bv(1 * n.to_nat(), 64) {
+        have eq1: 1 * n.to_nat() = n.to_nat() := by omega;
+        BitVec::of_nat_to_nat(n).symm.trans(cong_fn(λ (k: ℕ) => bv(k, 64), eq1.symm))
+    }
+
+    theorem scaled_x2(n: Bits(64)): Act::scaled(n, Scale::x2) = bv(2 * n.to_nat(), 64) {
+        have sh: (n << 1) = bv(2, 64) * n := by bv_decide;
+        sh.trans(cong_fn(λ (x: Bits(64)) => bv(2, 64) * x, BitVec::of_nat_to_nat(n).symm).trans(BitVec::of_nat_mul(64, 2, n.to_nat()).symm))
+    }
+
+    theorem scaled_x4(n: Bits(64)): Act::scaled(n, Scale::x4) = bv(4 * n.to_nat(), 64) {
+        have sh: (n << 2) = bv(4, 64) * n := by bv_decide;
+        sh.trans(cong_fn(λ (x: Bits(64)) => bv(4, 64) * x, BitVec::of_nat_to_nat(n).symm).trans(BitVec::of_nat_mul(64, 4, n.to_nat()).symm))
+    }
+
+    theorem scaled_x8(n: Bits(64)): Act::scaled(n, Scale::x8) = bv(8 * n.to_nat(), 64) {
+        Bits::times8(n).trans(cong_fn(λ (x: Bits(64)) => bv(8, 64) * x, BitVec::of_nat_to_nat(n).symm).trans(BitVec::of_nat_mul(64, 8, n.to_nat()).symm))
+    }
+
+    theorem buf_elem_inside(base: Linear, elem_sz, n, idx: ℕ, h: idx < n):
+        Range::mk(base + bv(elem_sz * idx, 64), elem_sz).Inside(Range::mk(base, elem_sz * n))
+    {
+        have h1: elem_sz * (idx + 1) <= elem_sz * n := mul_le_mono_l(elem_sz, idx + 1, n, by omega);
+        have h2: elem_sz * (idx + 1) = elem_sz * idx + elem_sz :=
+            mul_add_distr(elem_sz, idx, 1).trans(cong_fn(λ (k: ℕ) => elem_sz * idx + k, unit_product(elem_sz)));
+        Range::part(base, elem_sz * n, elem_sz * idx, elem_sz, eq_subst_r(λ (k: ℕ) => k <= elem_sz * n, h2, h1))
+    }
+
+    theorem base_plus_zero(base: Linear): base = base + bv(0, 64) { Linear::plus_zero(base).symm }
+
+    theorem not_true_eq_false(b: Bool, h: (! b) = true): b = false {
+        match b generalizing (h) {
+            false => Refl(),
+            true => impossible_ft(h),
+        }
+    }
+
+    theorem not_false_eq_true(b: Bool, h: (! b) = false): b = true {
+        match b generalizing (h) {
+            true => Refl(),
+            false => impossible_tf(h),
+        }
+    }
+
+    theorem cmp_sub_comm(a, b: Bits(64)): beq(b - a, bv(0, 64)) = beq(a - b, bv(0, 64)) { by bv_decide }
+
+    theorem add_comm_scaled_1(base, n: Bits(64)): n + base = base + bv(1 * n.to_nat(), 64) {
+        (by bv_decide: n + base = base + n).trans(cong_fn(λ (x: Bits(64)) => base + x, scaled_x1(n)))
+    }
+
+    theorem ptr_step_disp_eq(
+        base: Linear, scale, i, s, d: ℕ, disp: Bits(64),
+        h_disp: bv(scale * s, 64) + disp = bv(scale * d, 64),
+    ): ((base + bv(scale * i, 64)) + bv(scale * s, 64)) + disp = base + bv(scale * (i + d), 64) {
+        BitVec::add_assoc(base + bv(scale * i, 64), bv(scale * s, 64), disp).trans(
+            cong_fn(λ (x: Bits(64)) => (base + bv(scale * i, 64)) + x, h_disp).trans(ptr_step_eq(base, scale, i, d))
+        )
+    }
+
+    theorem ptr_step_ne_implies_index_ne(
+        base: Linear, scale, i, s, n: ℕ,
+        pos: 0 < scale,
+        bound: scale * n < 2 ^ 64,
+        hi: i + s <= n,
+        h: beq(((base + bv(scale * i, 64)) + bv(scale * s, 64)) - (base + bv(scale * n, 64)), bv(0, 64)) = false,
+        eq: i + s = n,
+    ): False {
+        have h': beq((base + bv(scale * (i + s), 64)) - (base + bv(scale * n, 64)), bv(0, 64)) = false :=
+            eq_subst_r(
+                λ (a: Linear) => beq(a - (base + bv(scale * n, 64)), bv(0, 64)) = false,
+                ptr_step_eq(base, scale, i, s),
+                h,
+            );
+        ptr_ne_implies_index_ne(base, scale, i + s, n, pos, bound, hi, h', eq)
+    }
+
+    // ========================================================================
+    // Stack-frame, spill-restoration, and buffer-access proof combinators
+    // ========================================================================
+
+    theorem stack_write_ok(
+        { own: Rights }, { addr: Linear }, sp: Linear, depth, off, sz: ℕ,
+        h_stack: own.Writes(Range::mk(sp - bv(depth, 64), depth)),
+        h_eq: addr = sp - bv(off, 64),
+        h_sz: sz <= off,
+        h_off: off <= depth,
+    ): Need::Met(own, Need::writes(addr, sz)) {
+        eq_subst_r(
+            λ (a: Linear) => Need::Met(own, Need::writes(a, sz)),
+            h_eq.symm,
+            Rights::writing(
+                sp - bv(off, 64),
+                sz,
+                Rights::writes_inside(
+                    own,
+                    Range::mk(sp - bv(off, 64), sz),
+                    Range::mk(sp - bv(depth, 64), depth),
+                    Range::in_stack(sp, depth, off, sz, h_sz, h_off),
+                    h_stack,
+                ),
+            ),
+        )
+    }
+
+    theorem stack_read_ok(
+        { own: Rights }, { addr: Linear }, sp: Linear, depth, off, sz: ℕ,
+        h_stack: own.Writes(Range::mk(sp - bv(depth, 64), depth)),
+        h_eq: addr = sp - bv(off, 64),
+        h_sz: sz <= off,
+        h_off: off <= depth,
+    ): Need::Met(own, Need::reads(addr, sz)) {
+        eq_subst_r(
+            λ (a: Linear) => Need::Met(own, Need::reads(a, sz)),
+            h_eq.symm,
+            Rights::reading(
+                sp - bv(off, 64),
+                sz,
+                Rights::reads_of_writes(
+                    own,
+                    Range::mk(sp - bv(off, 64), sz),
+                    Rights::writes_inside(
+                        own,
+                        Range::mk(sp - bv(off, 64), sz),
+                        Range::mk(sp - bv(depth, 64), depth),
+                        Range::in_stack(sp, depth, off, sz, h_sz, h_off),
+                        h_stack,
+                    ),
+                ),
+            ),
+        )
+    }
+
+    theorem ret_read_ok(
+        { own: Rights }, { addr: Linear }, sp: Linear,
+        h_ret: own.Reads(Range::mk(sp, 8)),
+        h_eq: addr = sp,
+    ): Need::Met(own, Need::reads(addr, 8)) {
+        eq_subst_r(λ (a: Linear) => Need::Met(own, Need::reads(a, 8)), h_eq.symm, Rights::reading(sp, 8, h_ret))
+    }
+
+    theorem ret_lands_ok({ a, b: Linear }, h_eq: a = b, h_lands: b.to_nat() < 2 ^ 47): a.to_nat() < 2 ^ 47 {
+        eq_subst_r(λ (x: Linear) => x.to_nat() < 2 ^ 47, h_eq.symm, h_lands)
+    }
+
+    theorem ret_ok(
+        { own: Rights }, { a: Linear }, { m: Bytewise }, { Q: Sort }, v_ret: Linear,
+        h_read: Need::Met(own, Need::reads(a, 8)),
+        h_lands: v_ret.to_nat() < 2 ^ 47,
+        h_eq: m.word(64, 8, a) = v_ret,
+        rest: m.word(64, 8, a) = v_ret → Q,
+    ): Needing(own, [Need::reads(a, 8), Need::lands(m.word(64, 8, a))], Q) {
+        (h_read, (ret_lands_ok(h_eq, h_lands), rest(h_eq)))
+    }
+
+    // O(1) algebraic stack-address normalization (avoids repeated `bv_decide` SAT calls in frames).
+    theorem sp_zero(sp: Linear): sp = sp - bv(0, 64) { by bv_decide }
+
+    theorem sp_add(
+        { sp, p: Linear }, a, b: ℕ, { d: Bits(64) },
+        hp: p = sp - bv(a, 64),
+        hd: bv(a, 64) - d = bv(b, 64),
+    ): p + d = sp - bv(b, 64) {
+        have assoc: (sp - bv(a, 64)) + d = sp - (bv(a, 64) - d) := by bv_decide;
+        cong_fn(λ (x: Linear) => x + d, hp).trans(assoc.trans(cong_fn(λ (x: Bits(64)) => sp - x, hd)))
+    }
+
+    theorem sp_sub(
+        { sp, p: Linear }, a, b: ℕ, { d: Bits(64) },
+        hp: p = sp - bv(a, 64),
+        hd: bv(a, 64) + d = bv(b, 64),
+    ): p - d = sp - bv(b, 64) {
+        have assoc: (sp - bv(a, 64)) - d = sp - (bv(a, 64) + d) := by bv_decide;
+        cong_fn(λ (x: Linear) => x - d, hp).trans(assoc.trans(cong_fn(λ (x: Bits(64)) => sp - x, hd)))
+    }
+
+    theorem sp_eq_sp({ sp, p: Linear }, hp: p = sp - bv(0, 64)): p = sp { hp.trans(sp_zero(sp).symm) }
+
+    theorem sp_ret_rsp({ sp, p: Linear }, hp: p = sp - bv(0, 64)): p + bv(8, 64) = sp + bv(8, 64) {
+        cong_fn(λ (x: Linear) => x + bv(8, 64), sp_eq_sp(hp))
+    }
+
+    theorem only_write_stack(
+        { m0, m: Bytewise }, { width, sz: ℕ }, { addr: Linear }, { val: Bits(width) }, { rest: List<Range> },
+        sp: Linear, depth, off: ℕ,
+        h: (r: Range) → AllApart([Range::mk(sp - bv(depth, 64), depth), ..rest], r) → m.Agree(m0, r),
+        h_eq: addr = sp - bv(off, 64),
+        h_sz: sz <= off,
+        h_off: off <= depth,
+    ): (r: Range) → AllApart([Range::mk(sp - bv(depth, 64), depth), ..rest], r) → m.write(sz, addr, val).Agree(m0, r) {
+        OnlyWrites::step_mem(
+            h,
+            eq_subst_r(
+                λ (a: Linear) => SomeInside(Range::mk(a, sz), [Range::mk(sp - bv(depth, 64), depth), ..rest]),
+                h_eq.symm,
+                SomeInside::here(
+                    Range::mk(sp - bv(off, 64), sz),
+                    Range::mk(sp - bv(depth, 64), depth),
+                    rest,
+                    Range::in_stack(sp, depth, off, sz, h_sz, h_off),
+                ),
+            ),
+        )
+    }
+
+    theorem skip_stack_top(
+        { width, sz: ℕ }, { m: Bytewise }, { a: Linear }, { x: Bits(width) }, { target: Linear }, sp: Linear, off: ℕ,
+        h_eq: a = sp - bv(off, 64),
+        h_sz: sz <= off,
+        h_bound: off + 8 <= 2 ^ 64,
+        rest: m.word(64, 8, sp) = target,
+    ): m.write(sz, a, x).word(64, 8, sp) = target {
+        WordKept::skip(
+            eq_subst_r(
+                λ (p: Linear) => Range::mk(p, sz).Apart(Range::mk(sp, 8)),
+                h_eq.symm,
+                Range::stack_apart_top(sp, off, sz, h_sz, h_bound),
+            ),
+            rest,
+        )
+    }
+
+    theorem skip_stack_slot_lo(
+        { width, sz: ℕ }, { m: Bytewise }, { a: Linear }, { x: Bits(width) }, { target: Bits(64) }, sp: Linear,
+        off1, off2: ℕ,
+        h_eq: a = sp - bv(off1, 64),
+        h_order: off2 + sz <= off1,
+        h_bound: (off1 - off2) + 8 <= 2 ^ 64,
+        rest: m.word(64, 8, sp - bv(off2, 64)) = target,
+    ): m.write(sz, a, x).word(64, 8, sp - bv(off2, 64)) = target {
+        WordKept::skip(
+            eq_subst_r(
+                λ (p: Linear) => Range::mk(p, sz).Apart(Range::mk(sp - bv(off2, 64), 8)),
+                h_eq.symm,
+                Range::stack_slots_apart(sp, off1, sz, off2, 8, h_order, h_bound),
+            ),
+            rest,
+        )
+    }
+
+    theorem skip_stack_slot_hi(
+        { width, sz: ℕ }, { m: Bytewise }, { a: Linear }, { x: Bits(width) }, { target: Bits(64) }, sp: Linear,
+        off1, off2: ℕ,
+        h_eq: a = sp - bv(off1, 64),
+        h_order: off1 + 8 <= off2,
+        h_bound: (off2 - off1) + sz <= 2 ^ 64,
+        rest: m.word(64, 8, sp - bv(off2, 64)) = target,
+    ): m.write(sz, a, x).word(64, 8, sp - bv(off2, 64)) = target {
+        WordKept::skip(
+            eq_subst_r(
+                λ (p: Linear) => Range::mk(p, sz).Apart(Range::mk(sp - bv(off2, 64), 8)),
+                h_eq.symm,
+                Range::stack_slots_apart_sym(sp, off1, sz, off2, 8, h_order, h_bound),
+            ),
+            rest,
+        )
+    }
+
+    theorem hit_stack_slot(
+        { m: Bytewise }, { a: Linear }, { x: Bits(64) }, sp: Linear, off: ℕ,
+        h_eq: a = sp - bv(off, 64),
+    ): m.write(8, a, x).word(64, 8, sp - bv(off, 64)) = x {
+        eq_subst_r(
+            λ (p: Linear) => m.write(8, p, x).word(64, 8, sp - bv(off, 64)) = x,
+            h_eq.symm,
+            WordKept::kept,
+        )
+    }
+
+    theorem saved_eq(
+        { a1, b1, a2, b2, a3, b3, a4, b4, a5, b5, a6, b6: Bits(64) },
+        h1: a1 = b1,
+        h2: a2 = b2,
+        h3: a3 = b3,
+        h4: a4 = b4,
+        h5: a5 = b5,
+        h6: a6 = b6,
+    ):
+        Saved(rbx = a1, rbp = a2, r12 = a3, r13 = a4, r14 = a5, r15 = a6) = Saved(rbx = b1, rbp = b2, r12 = b3, r13 = b4, r14 = b5, r15 = b6)
+    {
+        rw(h1);
+        rw(h2);
+        rw(h3);
+        rw(h4);
+        rw(h5);
+        rw(h6);
+        Refl()
+    }
+
+    theorem buf_read_ok(
+        { own: Rights }, { addr: Linear }, base: Linear, elem_sz, n, idx: ℕ,
+        h_buf: own.Reads(Range::mk(base, elem_sz * n)),
+        h_eq: addr = base + bv(elem_sz * idx, 64),
+        h_lt: idx < n,
+    ): Need::Met(own, Need::reads(addr, elem_sz)) {
+        eq_subst_r(
+            λ (a: Linear) => Need::Met(own, Need::reads(a, elem_sz)),
+            h_eq.symm,
+            Rights::reading(
+                base + bv(elem_sz * idx, 64),
+                elem_sz,
+                Rights::reads_inside(
+                    own,
+                    Range::mk(base + bv(elem_sz * idx, 64), elem_sz),
+                    Range::mk(base, elem_sz * n),
+                    buf_elem_inside(base, elem_sz, n, idx, h_lt),
+                    h_buf,
+                ),
+            ),
+        )
+    }
+
+    theorem buf_read_from_writes_ok(
+        { own: Rights }, { addr: Linear }, base: Linear, elem_sz, n, idx: ℕ,
+        h_buf: own.Writes(Range::mk(base, elem_sz * n)),
+        h_eq: addr = base + bv(elem_sz * idx, 64),
+        h_lt: idx < n,
+    ): Need::Met(own, Need::reads(addr, elem_sz)) {
+        buf_read_ok(base, elem_sz, n, idx, Rights::reads_of_writes(own, Range::mk(base, elem_sz * n), h_buf), h_eq, h_lt)
+    }
+
+    theorem buf_write_ok(
+        { own: Rights }, { addr: Linear }, base: Linear, elem_sz, n, idx: ℕ,
+        h_buf: own.Writes(Range::mk(base, elem_sz * n)),
+        h_eq: addr = base + bv(elem_sz * idx, 64),
+        h_lt: idx < n,
+    ): Need::Met(own, Need::writes(addr, elem_sz)) {
+        eq_subst_r(
+            λ (a: Linear) => Need::Met(own, Need::writes(a, elem_sz)),
+            h_eq.symm,
+            Rights::writing(
+                base + bv(elem_sz * idx, 64),
+                elem_sz,
+                Rights::writes_inside(
+                    own,
+                    Range::mk(base + bv(elem_sz * idx, 64), elem_sz),
+                    Range::mk(base, elem_sz * n),
+                    buf_elem_inside(base, elem_sz, n, idx, h_lt),
+                    h_buf,
+                ),
+            ),
+        )
+    }
+
+    theorem only_write_buf_0(
+        { m0, m: Bytewise }, { width: ℕ }, { addr: Linear }, { val: Bits(width) }, base: Linear, elem_sz, n, idx: ℕ,
+        h: (r: Range) → AllApart([Range::mk(base, elem_sz * n)], r) → m.Agree(m0, r),
+        h_eq: addr = base + bv(elem_sz * idx, 64),
+        h_lt: idx < n,
+    ): (r: Range) → AllApart([Range::mk(base, elem_sz * n)], r) → m.write(elem_sz, addr, val).Agree(m0, r) {
+        OnlyWrites::step_mem(
+            h,
+            eq_subst_r(
+                λ (a: Linear) => SomeInside(Range::mk(a, elem_sz), [Range::mk(base, elem_sz * n)]),
+                h_eq.symm,
+                SomeInside::here(
+                    Range::mk(base + bv(elem_sz * idx, 64), elem_sz),
+                    Range::mk(base, elem_sz * n),
+                    [],
+                    buf_elem_inside(base, elem_sz, n, idx, h_lt),
+                ),
+            ),
+        )
+    }
+
+    theorem only_write_buf_1(
+        { m0, m: Bytewise }, { width: ℕ }, { addr: Linear }, { val: Bits(width) }, first: Range, base: Linear,
+        elem_sz, n, idx: ℕ,
+        h: (r: Range) → AllApart([first, Range::mk(base, elem_sz * n)], r) → m.Agree(m0, r),
+        h_eq: addr = base + bv(elem_sz * idx, 64),
+        h_lt: idx < n,
+    ): (r: Range) → AllApart([first, Range::mk(base, elem_sz * n)], r) → m.write(elem_sz, addr, val).Agree(m0, r) {
+        OnlyWrites::step_mem(
+            h,
+            eq_subst_r(
+                λ (a: Linear) => SomeInside(Range::mk(a, elem_sz), [first, Range::mk(base, elem_sz * n)]),
+                h_eq.symm,
+                SomeInside::there(
+                    Range::mk(base + bv(elem_sz * idx, 64), elem_sz),
+                    first,
+                    [Range::mk(base, elem_sz * n)],
+                    SomeInside::here(
+                        Range::mk(base + bv(elem_sz * idx, 64), elem_sz),
+                        Range::mk(base, elem_sz * n),
+                        [],
+                        buf_elem_inside(base, elem_sz, n, idx, h_lt),
+                    ),
+                ),
+            ),
+        )
+    }
+
+    theorem only_writes_word_kept(
+        allowed: List<Range>, v0: View, mem: Bytewise, sp: Linear,
+        h_ow: OnlyWrites(allowed, v0, v0 with { mem = mem }),
+        h_ap: AllApart(allowed, Range::mk(sp, 8)),
+    ): mem.word(64, 8, sp) = v0.mem.word(64, 8, sp) {
+        OnlyWrites::word_same(allowed, v0, v0 with { mem = mem }, 64, 8, sp, h_ow, h_ap)
+    }
+}
+
+// ============================================================================
+// Self-tests for streaming decoder and `Code::decoded_with`
+// ============================================================================
+
+namespace Foreign {
+    // endbr64; pause; leave; ret
+    fn sample_bytes → List<Byte> {
+        [bv(0xF3, 8), bv(0x0F, 8), bv(0x1E, 8), bv(0xFA, 8), bv(0xF3, 8), bv(0x90, 8), bv(0xC9, 8), bv(0xC3, 8)]
+    }
+
+    theorem sample_decodes_ok: decode_stream(sample_bytes).status = DecodeStatus::ok { Refl() }
+
+    theorem sample_all_act_ok: decode_stream(sample_bytes).all_act_ok = true { Refl() }
+
+    theorem sample_no_extra_features: decode_stream(sample_bytes).required_features = [] { Refl() }
+
+    // 5-byte NOP (non-canonical baseline) + cmovne rax, rdx (feature-gated) + endbr64 + ret
+    fn mixed_lines → List<AsmLine> {
+        [AsmLine::mk([bv(0x0F, 8), bv(0x1F, 8), bv(0x44, 8), bv(0x00, 8), bv(0x00, 8)], Instr::move(Move::nop)), AsmLine::mk([bv(0x48, 8), bv(0x0F, 8), bv(0x45, 8), bv(0xC2, 8)], Instr::move(Move::cmovcc(Cond::notEqual, Size16Up::b64, Ndd::inPlace(Gpr::rax), RegMem::reg(Reg::low(Size::b64, Gpr::rdx))))), AsmLine::mk([bv(0xF3, 8), bv(0x0F, 8), bv(0x1E, 8), bv(0xFA, 8)], Instr::cet(CetInstr::endbr64)), AsmLine::mk([bv(0xC3, 8)], Instr::branch(Branch::ret(Size16Up::b64, bv(0, 16))))]
+    }
+
+    theorem mixed_certified: Code::RightWith([Feature::cmov], mixed_lines) {
+        Code::decoded_with([Feature::cmov], mixed_lines, Refl(), λ _ _ => Refl(), λ _ _ => Refl())
+    }
+
+    // 5-byte nop; cmovne rax, rdx; popcnt rax, rdi; ret
+    fn feat_bytes → List<Byte> {
+        [bv(0x0F, 8), bv(0x1F, 8), bv(0x44, 8), bv(0x00, 8), bv(0x00, 8), bv(0x48, 8), bv(0x0F, 8), bv(0x45, 8), bv(0xC2, 8), bv(0xF3, 8), bv(0x48, 8), bv(0x0F, 8), bv(0xB8, 8), bv(0xC7, 8), bv(0xC3, 8)]
+    }
+
+    theorem feat_decodes_ok: decode_stream(feat_bytes).status = DecodeStatus::ok { Refl() }
+
+    theorem feat_all_act_ok: decode_stream(feat_bytes).all_act_ok = true { Refl() }
+
+    theorem feat_detected: decode_stream(feat_bytes).required_features = [Feature::cmov, Feature::popcnt] { Refl() }
+
+    // `pause; jmp -4` — exercises `CacheInstr::pause`, `Progress::program_run`, `Safe::induct`,
+    // and full multicore soundness `Safe::one_thread` on a non-terminating loop.
+    fn spin_lines → List<AsmLine> {
+        [
+            AsmLine::mk([bv(0xF3, 8), bv(0x90, 8)], Instr::cache(CacheInstr::pause)),
+            AsmLine::mk([bv(0xEB, 8), bv(0xFC, 8)], Instr::branch(Branch::jmp(Size16Up::b64, bv(0xFFFFFFFFFFFFFFFC, 64)))),
+        ]
+    }
+
+    theorem spin_all_right: Code::AllRight(spin_lines) {
+        Code::decoded(spin_lines, Refl(), λ _ _ => Refl(), λ _ _ => Refl())
+    }
+
+    theorem spin_safe(
+        own: Rights,
+        sound: Rights::Sound(own),
+        base: Linear,
+        placed: Code::Placed(own, base, spin_lines),
+        k: ℕ, v: View,
+        at_base: v.rip = base + bv(0, 64),
+    ): Safe(own, λ _ => Empty, k, v) {
+        let p :=
+            Program(sound = sound, right = Code::right_with(own.features, spin_lines, spin_all_right), placed = placed);
+        let Inv: Views := λ w => w.rip = base + bv(0, 64);
+        Safe::induct(Inv, λ _ => Empty, λ w here => Progress::program_run(p, [0], λ u => Empty ∨ Inv(u), 0, w, here, Refl(), λ _ => Inr(Refl())), k, v, at_base)
+    }
+
+    theorem spin_one_thread(
+        { n: ℕ }, cfg: Config(n), own: Rights,
+        sound: Rights::Sound(own),
+        base: Linear,
+        placed: Code::Placed(own, base, spin_lines),
+        run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)), calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), k, t: ℕ,
+        h: Home(n), v: View,
+        runs: calm.runs(t) = Some(h),
+        ready': run.state(t).processors.get(h.processor).status = Status::ready,
+        shows: Shows(_, cfg, own, run.state(t), h, v),
+        at_base: v.rip = base + bv(0, 64),
+    ): SafeFor(_, cfg, own, run, calm, k, λ _ => Empty, t) {
+        Safe::one_thread(cfg, own, run, calm, k, λ _ => Empty, t, h, v, runs, ready', shows, spin_safe(own, sound, base, placed, k, v, at_base))
+    }
+}

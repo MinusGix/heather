@@ -57,7 +57,9 @@ import x86::Thread::Update;
 import x86::Thread::View::{ View };
 import x86::Thread::Insn::Common;
 import x86::Insn::Instr;
+import x86::Insn::System::CetInstr;
 import x86::Syntax::Instr;
+import x86::Syntax::System;
 import x86::Thread::Insn::Arithmetic;
 import x86::Thread::Insn::Bits;
 import x86::Thread::Insn::Branches;
@@ -121,6 +123,21 @@ namespace Follows {
         }
     }
 
+    theorem endbr64_tidy: Tidy(CetInstr::endbr64.run()) {
+        λ env => by_cet(λ r => CetInstr::endbr64.run()(env, r) = Prog::ret(((), r)), λ c q => match c {
+            true => Refl(),
+            false => Refl(),
+        })
+    }
+
+    theorem cet(cx: Running, i: CetInstr): Follows(cx, false, true, i.run(), λ _ => Act::cet(i)) {
+        match i {
+            endbr64 =>
+                later(cx := cx, a := false, code := CetInstr::endbr64.run(), x := λ _ => Act::pure(()), nothing(cx, b := false, CetInstr::endbr64.run(), endbr64_tidy)),
+            _ => never(cx := cx, a := false, b := true, i.run(), ()),
+        }
+    }
+
     theorem run(
         cx: Running, i: Instr, v: View,
         whole: i.resumes() = false,
@@ -138,6 +155,7 @@ namespace Follows {
             flag(i) =>
                 described(cx, i.run(), i.recipe(), FlagInstr::recipe_runs(i), Instr::recipe_fits(Instr::flag(i)), v, keeps),
             string(_) => impossible_tf(whole),
+            cet(i) => cet(cx, i)(v),
             _ =>
                 dispatched(cx, i.unit(), i.exec(), i.recipe(), Instr::recipe_runs(i), Instr::recipe_fits(i), v, keeps),
         }

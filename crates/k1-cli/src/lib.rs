@@ -5,6 +5,7 @@ mod build;
 mod check;
 mod gc;
 mod help;
+mod inspect;
 mod library;
 mod lsp;
 mod new;
@@ -134,6 +135,14 @@ fn dispatch(command: &str, rest: &[&str]) -> Result<(), String> {
     let usage = |message: String| help::hint(command, &message);
     match command {
         "build" => build::run(rest),
+        "inspect" => inspect::run(
+            &Args::parse(
+                rest,
+                &["--json", "--notes", "--strict", "--allow-axioms", "--replay", "--audit"],
+                &["--proof", "--audit-fn", "--emit-proof", "--root", "--cache"],
+            )
+            .map_err(usage)?,
+        ),
         "new" => match Args::parse(rest, &[], &[]).map_err(usage)?.paths[..] {
             [path] => new::new(path),
             _ => Err(usage("expected one name for the project, as in `heather new hello`".into())),

@@ -29,6 +29,7 @@ import x86::Syntax::Instr;
 import x86::Syntax::LaneSize;
 import x86::Syntax::Operand;
 import x86::Syntax::Simd;
+import x86::Syntax::System;
 import x86::Syntax::VecShape;
 import x86::Thread::FloatSteps;
 import x86::Thread::LoadStore;
@@ -705,10 +706,15 @@ namespace Eager {
         gpr(Gpr::rsp).bind(λ sp => load(sz, sp).bind(λ x => setGpr(Gpr::rsp, sp + Bits::ofNat(64, sz.bytes())).bind(λ _ => pure(x))))
     }
 
+    fn leave(sz: Size) → Eager(Unit) {
+        gpr(Gpr::rbp).bind(λ bp => setGpr(Gpr::rsp, bp).bind(λ _ => pop(sz).bind(writeGpr(sz, Gpr::rbp))))
+    }
+
     fn stack(i: StackInstr) → Eager(Unit) {
         match i {
             push(size, src) => readRegMemImm(src).bind(push(size.size())),
             pop(size, reg(r)) => pop(size.size()).bind(writeReg(r)),
+            leave(size) => leave(size.size()),
             _ => never(()),
         }
     }
@@ -759,6 +765,13 @@ namespace Eager {
         }
     }
 
+    fn cet(i: CetInstr) → Eager(Unit) {
+        match i {
+            endbr64 => pure(()),
+            _ => never(()),
+        }
+    }
+
     // What the instruction does once the instruction pointer has moved past it.
     fn run(u: Undefined, i: Instr) → Eager(Unit) {
         match i {
@@ -771,6 +784,7 @@ namespace Eager {
             exchange(i) => described(u, i.recipe()),
             flag(i) => described(u, i.recipe()),
             string(i) => string(i),
+            cet(i) => cet(i),
             _ => dispatched(u, i.unit(), i.recipe()),
         }
     }
@@ -1504,6 +1518,10 @@ namespace Mirrors {
         bind(gpr(Gpr::rsp), λ sp => bind(load(sz, sp), λ x => bind(setGpr(Gpr::rsp, sp + Bits::ofNat(64, sz.bytes())), λ _ => pure(x))))
     }
 
+    theorem leave(sz: Size): Mirrors(_, Eager::leave(sz), Act::leave(sz)) {
+        bind(gpr(Gpr::rbp), λ bp => bind(setGpr(Gpr::rsp, bp), λ _ => bind(pop(sz), writeGpr(sz, Gpr::rbp))))
+    }
+
     theorem stack(i: StackInstr): Mirrors(_, Eager::stack(i), Act::stack(i)) {
         match i {
             push(size, src) => {
@@ -1517,6 +1535,7 @@ namespace Mirrors {
                 },
                 mem(a) => never(()),
             },
+            leave(size) => leave(size.size()),
             _ => never(()),
         }
     }
@@ -1592,6 +1611,13 @@ namespace Mirrors {
         }
     }
 
+    theorem cet(i: CetInstr): Mirrors(_, Eager::cet(i), Act::cet(i)) {
+        match i {
+            endbr64 => pure(()),
+            _ => never(()),
+        }
+    }
+
     theorem run(u: Undefined, i: Instr): Mirrors(_, Eager::run(u, i), Act::run(u, i)) {
         match i {
             move(i) => move(u, i),
@@ -1603,6 +1629,7 @@ namespace Mirrors {
             exchange(i) => described(u, i.recipe()),
             flag(i) => described(u, i.recipe()),
             string(i) => string(i),
+            cet(i) => cet(i),
             _ => dispatched(u, i.unit(), i.recipe()),
         }
     }
