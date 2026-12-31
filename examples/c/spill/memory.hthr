@@ -1,0 +1,81 @@
+// A store changes one slot. Transfer the other slot facts and
+// the memory frame separately, without constructing a symbolic heap.
+export import self::area;
+import x86::Thread::View::{ View };
+import x86::Thread::Pieces;
+
+namespace C::Object::Spill {
+    struct Lent(d: Area, own: Rights, v: View, p: Linear, q: Query) {
+        input: Prefix(own, v, p, q),
+        writable: (x: Linear) → d.Has(v, x) → own.writes(x),
+        apart: (x: Linear) → Range::mk(p, input.count).Has(x) → d.Has(v, x) → Empty,
+    }
+
+    namespace Lent(
+        { d: Area }, { own: Rights }, { v: View }, { p: Linear }, { q: Query }, g: Lent(d, own, v, p, q)
+    ) {
+        theorem writes({ n: ℕ }, s: Slot(v, n), ok: s.inside(d) = true): Need::Met(own, Need::writes(s.addr, n)) {
+            Rights::writing(s.addr, n, λ x h => g.writable(x, s.covered(d, ok, x, h)))
+        }
+
+        theorem reads({ n: ℕ }, s: Slot(v, n), ok: s.inside(d) = true): Need::Met(own, Need::reads(s.addr, n)) {
+            Rights::reading(s.addr, n, λ x h => Inr(g.writable(x, s.covered(d, ok, x, h))))
+        }
+
+        theorem load(
+            { m: Bytewise },
+            same: d.Keeps(v, m),
+            i: ℕ,
+            at: History(q, bv(i, 64)), inside: i < q.n.to_nat(),
+        ): m.word(8, 1, p + bv(i, 64)) = v.mem.word(8, 1, p + bv(i, 64)) {
+            have here := Range::at(p, g.input.count, i, g.input.within(i, at, inside));
+            rw(Bytewise::one_byte, Bytewise::one_byte);
+            same(_, g.apart(_, here))
+        }
+
+        theorem allowed(
+            i: ℕ,
+            at: History(q, bv(i, 64)), inside: i < q.n.to_nat(),
+        ): Need::Met(own, Need::reads(p + bv(i, 64), 1)) {
+            Rights::reading(_, 1, g.input.allowed(i, at, inside))
+        }
+    }
+
+    namespace Slot({ v: View }, { n: ℕ }, s: Slot(v, n)) {
+        fn get(m: Bytewise) → Bits(8 * n) { m.word(8 * n, n, s.addr) }
+
+        fn put(m: Bytewise, x: Bits(8 * n)) → Bytewise { m.write(n, s.addr, x) }
+
+        theorem last(m: Bytewise, x: Bits(8 * n)): s.get(s.put(m, x)) = x {
+            have bound := s.fits;
+            Bytewise::word_written(m, _, n, s.addr, x, Refl(), by omega)
+        }
+
+        theorem other(
+            { k: ℕ }, t: Slot(v, k),
+            ok: s.apart(t) = true,
+            m: Bytewise, x: Bits(8 * n),
+        ): t.get(s.put(m, x)) = t.get(m) {
+            Bytewise::same_word(_, _, _, k, t.addr,
+                Bytewise::write_elsewhere(m, n, s.addr, x, t.range(), s.separate(t, ok)))
+        }
+
+        theorem keeps(
+            { d: Area },
+            ok: s.inside(d) = true,
+            { m: Bytewise },
+            old: d.Keeps(v, m),
+            x: Bits(8 * n),
+        ): d.Keeps(v, s.put(m, x)) {
+            λ i away => {
+                have separate: s.range().Apart(Range::mk(i, 1)) := λ j in_slot same => {
+                    have here := s.covered(d, ok, j, in_slot);
+                    rw(Range::only(i, j, same)) in here;
+                    away(here)
+                };
+                have untouched := Bytewise::write_elsewhere(m, n, s.addr, x, _, separate, i, Range::itself(i));
+                untouched.trans(old(i, away))
+            }
+        }
+    }
+}

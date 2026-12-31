@@ -1,0 +1,84 @@
+// Separate facts about the two comparisons from the proof of the path.
+// The bounds check reads the saved index and length before either branch.
+export import self::loop;
+import examples::c::validation::tests;
+import std::tactic::bv_decide;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Spill {
+    theorem inverted(a, b: Bool, h: a = b): (! a) = (! b) { by rw(h) }
+
+    namespace State({ l: Loop }, { v: View }, { q: Query }, { i: ℕ }, { m: Bytewise }, s: State(l, v, q, i, m)) {
+        theorem end(
+            k: ℕ,
+            left: i + k = q.n.to_nat(), at: History(q, bv(i, 64)),
+            h: (! Compare::borrow(l.slots(v).index.get(m), l.slots(v).length.get(m))) = true,
+        ): q.Answer(bv(i, 64)) {
+            rw(s.index, s.length) in h;
+            Walk::index(q, i, bv(i, 64), Refl(), at, Walk::reached(i, k, q.n, _, left, Refl(), h))
+        }
+
+        theorem more(
+            k: ℕ,
+            left: i + k = q.n.to_nat(),
+            h: (! Compare::borrow(l.slots(v).index.get(m), l.slots(v).length.get(m))) = false,
+        ): i < q.n.to_nat() {
+            rw(s.index, s.length) in h;
+            Walk::under(i, k, q.n, bv(i, 64), left, Refl(), h)
+        }
+
+        theorem indexed: l.slots(v).pointer.get(m) + l.slots(v).index.get(m) = l.t.pointer(v) + bv(i, 64) {
+            by rw(s.pointer, s.index)
+        }
+
+        theorem swapped: l.slots(v).index.get(m) + l.slots(v).pointer.get(m) = l.t.pointer(v) + bv(i, 64) {
+            BitVec::add_comm(_, _).trans(s.indexed)
+        }
+
+        theorem incremented: l.slots(v).index.get(m) + bv(1, 64) = bv(Succ(i), 64) { rw(s.index); Bits::count_up(i) }
+    }
+
+    // A reload must address the original, still-live input. Having permission
+    // to read something else (for example the caller's stack) does not suffice.
+    struct Read(own: Rights, v: View, p: Linear, i: ℕ, m: Bytewise, a: Linear) {
+        allowed: Need::Met(own, Need::reads(a, 1)),
+        value: m.word(8, 1, a) = v.mem.word(8, 1, p + bv(i, 64)),
+    }
+
+    theorem read(
+        { l: Loop }, { v: View }, { q: Query }, { i: ℕ }, { m: Bytewise }, { own: Rights },
+        g: Lent(l.area, own, v, l.t.pointer(v), q),
+        s: State(l, v, q, i, m),
+        at: History(q, bv(i, 64)),
+        inside: i < q.n.to_nat(),
+        a: Linear,
+        eq: a = l.t.pointer(v) + bv(i, 64),
+    ): Read(own, v, l.t.pointer(v), i, m, a) {
+        rw(eq);
+        Read::mk(g.allowed(i, at, inside), g.load(s.frame, i, at, inside))
+    }
+
+    fn extend(x: Byte) → Bits(64) { Bits::zext(64, Bits::zext(32, x)) }
+
+    theorem low(x: Byte): Bits::zext(8, extend(x)) = x { by bv_decide }
+
+    fn wide(x: Byte) → Bits(32) { Bits::zext(32, extend(x)) }
+
+    theorem compared(x, y: Byte): beq(wide(x) - wide(y), bv(0, 32)) = beq(x - y, bv(0, 8)) { by bv_decide }
+
+    fn cleared(x: Linear) → Linear { Bits::zext(64, Bits::zext(32, x) ⊕ Bits::zext(32, x)) }
+
+    theorem clear_low(x: Linear): Bits::zext(8, cleared(x)) = Bits::ofBool(8, false) { by bv_decide }
+
+    // Clang spills false before the bound check, overwrites it with
+    // SETNE on a valid index, then tests the low bit of the reload.
+    theorem tested(x: Linear, t: Byte, b: Bool, eq: t = Bits::ofBool(8, b)):
+        (! beq(Bits::zext(8, x.splice(0, t)) & bv(1, 8), bv(0, 8))) = b
+    {
+        rw(Bits::low8, eq);
+        match b {
+            true => Refl(),
+            false => Refl(),
+        }
+    }
+}

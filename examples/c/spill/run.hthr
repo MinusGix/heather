@@ -1,0 +1,36 @@
+// Each edge back to the bound check consumes one byte. Stop by the
+// original bound even on a first call with an empty range.
+export import self::loop;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Spill::Paths({ l: Loop }, proof: Paths(l)) {
+    theorem next(
+        { own: Rights }, v: View, xs: List<Byte>,
+        p: Program(own, v.rip, l.code),
+        g: Lent(l.area, own, v, l.t.pointer(v), l.t.query(v, xs)),
+        k: ℕ, w: View,
+        before: Before(l, v, l.t.query(v, xs), k, w),
+    ): Eventually(own, l.Again(v, l.t.query(v, xs), k), w) {
+        let post := l.Again(v, l.t.query(v, xs), k);
+        have path := proof.step(own, v, xs, g, k, w, before);
+        have ran := Program::run(own := own, base := v.rip, lines := l.code, p, [l.head], post,
+            l.head, l.point(v, w), Refl(), path);
+        Eventually::along(own := own, Q := post, before.position.symm, ran)
+    }
+
+    theorem run(
+        { own: Rights }, v: View, xs: List<Byte>,
+        p: Program(own, v.rip, l.code),
+        g: Lent(l.area, own, v, l.t.pointer(v), l.t.query(v, xs)),
+    ): Eventually(own, Returned(l.area, v, l.t.query(v, xs)), v) {
+        let q := l.t.query(v, xs);
+        let inv := Before(l, v, q);
+        let exit := Returned(l.area, v, q);
+        have start := Program::run(own := own, base := v.rip, lines := l.code, p, [l.head],
+            inv(q.n.to_nat()), 0, v, Linear::plus_zero(v.rip).symm, proof.entry(own, v, xs, g));
+        Eventually::then(own := own, P := inv(q.n.to_nat()), Q := exit, v := v, start, λ w initial =>
+            Eventually::loop(own := own, inv, Q := exit, λ k z b => proof.next(v, xs, p, g, k, z, b),
+                q.n.to_nat(), w, initial))
+    }
+}

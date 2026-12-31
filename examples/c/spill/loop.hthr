@@ -1,0 +1,114 @@
+// Cut an unoptimized search at its bound check. The induction also
+// covers an empty prefix. At the cut the volatile registers and flags
+// other than DF can vary, as can scratch bytes not used on the next turn.
+export import self::memory;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Spill {
+    inductive Setup {
+        push,
+        push_and_sub(n: ℕ),
+        sub(n: ℕ),
+    }
+
+    namespace Setup(b: Setup) {
+        fn bp(v: View) → Linear {
+            match b {
+                sub(_) => v.gpr.rbp,
+                _ => v.down(),
+            }
+        }
+
+        fn sp(v: View) → Linear {
+            match b {
+                push => v.down(),
+                push_and_sub(n) => v.down() - bv(n, 64),
+                sub(n) => v.gpr.rsp - bv(n, 64),
+            }
+        }
+
+        fn restore(v: View, m: Bytewise) → Linear {
+            match b {
+                sub(_) => v.gpr.rbp,
+                _ => m.word(64, 8, v.down()),
+            }
+        }
+    }
+
+    struct Locals(v: View) {
+        pointer: Slot(v, 8),
+        length: Slot(v, 8),
+        needle: Slot(v, 1),
+        index: Slot(v, 8),
+    }
+
+    struct Loop {
+        t: Target,
+        code: Code,
+        head: ℕ,
+        setup: Setup,
+        area: Area,
+        slots: (v: View) → Locals(v),
+    }
+
+    namespace Loop(l: Loop) {
+        fn point(v, w: View) → View {
+            let g := v.gpr with {
+                rax = w.gpr.rax, rcx = w.gpr.rcx, rdx = w.gpr.rdx,
+                rbp = l.setup.bp(v), rsp = l.setup.sp(v),
+            };
+            v with { gpr = g, mem = w.mem, flags = w.flags, rip = v.rip + bv(l.head, 64) }
+        }
+    }
+
+    struct State(l: Loop, v: View, q: Query, i: ℕ, m: Bytewise) {
+        pointer: l.slots(v).pointer.get(m) = l.t.pointer(v),
+        length: l.slots(v).length.get(m) = q.n,
+        needle: l.slots(v).needle.get(m) = q.c,
+        index: l.slots(v).index.get(m) = bv(i, 64),
+        saved: l.setup.restore(v, m) = v.gpr.rbp,
+        frame: l.area.Keeps(v, m),
+    }
+
+    struct Before(l: Loop, v: View, q: Query, k: ℕ, w: View) {
+        i: ℕ,
+        left: i + k = q.n.to_nat(),
+        position: w = l.point(v, w),
+        up: w.flags.df = false,
+        source: History(q, bv(i, 64)),
+        locals: State(l, v, q, i, w.mem),
+    }
+
+    struct Returned(d: Area, v: View, q: Query, w: View) {
+        back: HasReturned(v, w),
+        frame: d.Keeps(v, w.mem),
+        vectors: w.vec = v.vec,
+        registers: w.gpr = v.gpr with { rax = w.gpr.rax, rcx = w.gpr.rcx, rdx = w.gpr.rdx, rsp = w.gpr.rsp },
+        answer: q.Answer(w.gpr.rax),
+    }
+
+    namespace Loop(l: Loop) {
+        fn Again(v: View, q: Query, k: ℕ) → Views {
+            Eventually::Around(Before(l, v, q), Returned(l.area, v, q), k)
+        }
+
+        fn Entry → Sort {
+            (own: Rights) → (v: View) → (xs: List<Byte>) → Lent(l.area, own, v, l.t.pointer(v), l.t.query(v, xs))
+                → Program::Leads(own, v.rip, l.code, [l.head],
+                    Before(l, v, l.t.query(v, xs), l.t.query(v, xs).n.to_nat()), 0, v)
+        }
+
+        fn Step → Sort {
+            (own: Rights) → (v: View) → (xs: List<Byte>) → Lent(l.area, own, v, l.t.pointer(v), l.t.query(v, xs))
+                → (k: ℕ) → (w: View) → Before(l, v, l.t.query(v, xs), k, w)
+                    → Program::Leads(own, v.rip, l.code, [l.head], l.Again(v, l.t.query(v, xs), k), l.head, l.point(v, w))
+        }
+    }
+
+    struct Paths(l: Loop) {
+        decodes: Code::AllRight(l.code),
+        entry: l.Entry(),
+        step: l.Step(),
+    }
+}

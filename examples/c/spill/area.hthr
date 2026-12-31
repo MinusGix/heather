@@ -1,0 +1,109 @@
+// Address slots by their actual machine expression and a checked
+// offset from RSP - 128. The return word occupies coordinates [128,136).
+// This accounts for the System V red zone and Windows home space with
+// the same arithmetic, including wraparound in the effective address.
+export import examples::c::object::prefix;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+import std::core::bool;
+import std::tactic::bv_decide;
+
+namespace C::Object::Spill {
+    fn base(v: View) → Linear { v.gpr.rsp - bv(128, 64) }
+
+    fn coord(v: View, a: Linear) → ℕ { Bits::toNat(a - base(v)) }
+
+    struct Area {
+        below: ℕ,
+        above: ℕ,
+    }
+
+    namespace Area(d: Area, v: View) {
+        fn Has(a: Linear) → Sort {
+            (128 <= d.below + coord(v, a) ∧ coord(v, a) < 128)
+                ∨ (136 <= coord(v, a) ∧ coord(v, a) < 136 + d.above)
+        }
+
+        fn Keeps(m: Bytewise) → Sort { (x: Linear) → (d.Has(v, x) → Empty) → m(x) = v.mem(x) }
+
+        theorem initial: d.Keeps(v, v.mem) { λ _ _ => Refl() }
+    }
+
+    struct Slot(v: View, n: ℕ) {
+        addr: Linear,
+        pos: ℕ,
+        at: addr = base(v) + bv(pos, 64),
+        fits: pos + n <= 2 ^ 64,
+    }
+
+    namespace Slot({ v: View }, { n: ℕ }, s: Slot(v, n)) {
+        fn range → Range { Range::mk(s.addr, n) }
+
+        fn inside(d: Area) → Bool {
+            (ble(128, d.below + s.pos) && ble(s.pos + n, 128))
+                || (ble(136, s.pos) && ble(s.pos + n, 136 + d.above))
+        }
+
+        fn apart({ k: ℕ }, t: Slot(v, k)) → Bool {
+            ble(s.pos + n, t.pos) || ble(t.pos + k, s.pos)
+        }
+
+        theorem location(x: Linear, h: s.range().Has(x)): s.pos <= coord(v, x) ∧ coord(v, x) < s.pos + n {
+            let i := Bits::toNat(x - s.addr);
+            have small: i < n := h;
+            have enough := s.fits;
+            have exact: base(v) + bv(s.pos + i, 64) = x := { rw(-Linear::plus_plus, -s.at); Linear::reach(s.addr, x) };
+            have result := Linear::between(base(v), s.pos + i, by omega);
+            rw(exact) in result;
+            have c: coord(v, x) = s.pos + i := result;
+            by omega
+        }
+
+        theorem covered(d: Area, good: s.inside(d) = true, x: Linear, h: s.range().Has(x)): d.Has(v, x) {
+            have ⟨lo, hi⟩ := s.location(x, h);
+            match Bool::or_true_iff.mp(good) {
+                Inl(left) => {
+                    have ⟨a, b⟩ := Bool::and_true_iff.mp(left);
+                    have low := le_of_leb(a);
+                    have high := le_of_leb(b);
+                    Inl(⟨by omega, by omega⟩)
+                },
+                Inr(right) => {
+                    have ⟨a, b⟩ := Bool::and_true_iff.mp(right);
+                    have low := le_of_leb(a);
+                    have high := le_of_leb(b);
+                    Inr(⟨by omega, by omega⟩)
+                },
+            }
+        }
+
+        theorem separate({ k: ℕ }, t: Slot(v, k), ok: s.apart(t) = true): s.range().Apart(t.range()) {
+            λ x h g => {
+                have ⟨a, b⟩ := s.location(x, h);
+                have ⟨c, e⟩ := t.location(x, g);
+                match Bool::or_true_iff.mp(ok) {
+                    Inl(left) => { have l := le_of_leb(left); by omega },
+                    Inr(right) => { have r := le_of_leb(right); by omega },
+                }
+            }
+        }
+    }
+
+    fn return_slot(v: View) → Slot(v, 8) { Slot::mk(v.gpr.rsp, 128, by bv_decide, by omega) }
+
+    namespace Area(d: Area, v: View) {
+        theorem top: (x: Linear) → v.top().Has(x) → d.Has(v, x) → Empty {
+            λ x hit used => {
+                have ⟨lo, hi⟩ := return_slot(v).location(x, hit);
+                match used {
+                    Inl(first) => { have h := first.right; by omega },
+                    Inr(second) => { have h := second.left; by omega },
+                }
+            }
+        }
+
+        theorem back({ m: Bytewise }, fr: d.Keeps(v, m)): m.word(64, 8, v.gpr.rsp) = v.returnTo() {
+            Bytewise::same_word(_, _, 64, 8, v.gpr.rsp, λ x hit => fr(x, d.top(v, x, hit)))
+        }
+    }
+}

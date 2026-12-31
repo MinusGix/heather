@@ -1,0 +1,55 @@
+// A return can use a stack-homed result or the index slot directly.
+// The frame proof supplies the old return address for both paths.
+export import self::run;
+import x86::Thread::View::{ View };
+import std::tactic::bv_decide;
+
+namespace C::Object::Spill {
+    struct Exit(d: Area, own: Rights, v: View, m: Bytewise, sp, bp: Linear) {
+        frame: d.Keeps(v, m),
+        stack: sp = v.gpr.rsp,
+        base: bp = v.gpr.rbp,
+        popped: Need::Met(own, Need::reads(sp, 8)),
+        target: m.word(64, 8, sp) = v.returnTo(),
+        lands: m.word(64, 8, sp).to_nat() < 2 ^ 47,
+    }
+
+    theorem leave(
+        { d: Area }, { own: Rights }, { v: View }, { p: Linear }, { q: Query },
+        g: Lent(d, own, v, p, q),
+        m: Bytewise,
+        frame: d.Keeps(v, m),
+        sp, bp: Linear,
+        stack: sp = v.gpr.rsp,
+        restored: bp = v.gpr.rbp,
+    ): Exit(d, own, v, m, sp, bp) {
+        have addr: m.word(64, 8, sp) = v.returnTo() := { rw(stack); d.back(v, frame) };
+        ⟨frame, stack, restored, { rw(stack); Rights::reading(_, _, g.input.call.readable) },
+            addr, { rw(addr); g.input.call.lands }⟩
+    }
+
+    theorem Exit::result(
+        { d: Area }, { own: Rights }, { v: View }, { m: Bytewise }, { sp, bp: Linear },
+        e: Exit(d, own, v, m, sp, bp),
+        q: Query, x: Linear,
+        h: q.Answer(x),
+        { w: View },
+        pc: w.rip = m.word(64, 8, sp),
+        r: w.gpr = v.gpr with { rax = x, rcx = w.gpr.rcx, rdx = w.gpr.rdx, rbp = bp, rsp = sp + bv(8, 64) },
+        memory: w.mem = m,
+        vectors: w.vec = v.vec,
+        kept: w.kept = v.kept,
+        up: w.flags.df = false,
+    ): Returned(d, v, q, w) {
+        rw(e.stack, e.base) in r;
+        have ax: w.gpr.rax = x := { rw(r); Refl() };
+        have stack: w.gpr.rsp = v.gpr.rsp + bv(8, 64) := { rw(r); Refl() };
+        have saved: w.saved() = v.saved() := { rw(View::saved, r); Refl() };
+        apply Returned::mk;
+        ?back := HasReturned::mk(pc.trans(e.target), stack, saved, kept, up);
+        ?frame := { rw(memory); e.frame };
+        ?vectors := vectors;
+        ?registers := { rw(ax, stack); r };
+        ?answer := { rw(ax); h };
+    }
+}
