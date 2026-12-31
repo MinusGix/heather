@@ -1,0 +1,59 @@
+// Apartness of two translated byte intervals. Both address differences
+// are modular, so the proof applies even across the address-space edge.
+export import self::initial;
+import std::data::bitvec::ring;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work {
+    theorem cancel(base, i, j: Linear): (base + i) - (base + j) = i - j {
+        have same: (i - j) + (base + j) = base + i := {
+            rw(BitVec::add_comm(base, j), -BitVec::add_assoc, BitVec::sub_add_cancel, BitVec::add_comm);
+            Refl()
+        };
+        rw(-same);
+        BitVec::add_sub_cancel(_, _)
+    }
+
+    theorem aside(
+        base: Linear, i, n, j, m: ℕ,
+        left: Nat::le_bool(n, (bv(j, 64) - bv(i, 64)).to_nat()) = true,
+        right: Nat::le_bool(m, (bv(i, 64) - bv(j, 64)).to_nat()) = true,
+    ): Range::mk(base + bv(i, 64), n).Apart(Range::mk(base + bv(j, 64), m)) {
+        Range::apart(_, _, { rw(cancel); le_of_leb(left) }, { rw(cancel); le_of_leb(right) })
+    }
+
+    namespace Args(q: Args) {
+        fn link(l: Source::Owner::Layout) → Range { Range::mk(q.owner(l), 8) }
+
+        fn tail → Range { Range::mk(q.queue(), 8) }
+
+        theorem outside(
+            l: Source::Owner::Layout, i, n: ℕ,
+            sub: q.handle = q.parent + bv(l.path.member, 64),
+            left: Nat::le_bool(n, (bv(24, 64) - bv(l.path.member + i, 64)).to_nat()) = true,
+            right: Nat::le_bool(8, (bv(l.path.member + i, 64) - bv(24, 64)).to_nat()) = true,
+        ): Range::mk(q.handle + bv(i, 64), n).Apart(q.tail()) {
+            rw(sub, Linear::plus_plus);
+            aside(q.parent, l.path.member + i, n, 24, 8, left, right)
+        }
+    }
+
+    // Static offsets rule out overlap with the two fields of
+    // interest. Only the indirect store depends on the old queue.
+    struct Geometry(b: Initializer, l: Source::Owner::Layout) {
+        save: (q: Args) → Range::mk(q.saved(l), 8).Apart(q.link(l)),
+        pre: (q: Args) → Away(q.link(l), b.before(q)),
+        child: (q: Args) → q.handle = q.parent + bv(l.path.member, 64)
+            → q.link(l).Apart(q.tail()) ∧ Away(q.tail(), b.before(q)),
+        post: (q: Args) → (last: Linear) → q.handle = q.parent + bv(l.path.member, 64)
+            → Range::mk(last, 8).Apart(q.link(l))
+            → Away(q.link(l), b.finish(q, last)),
+    }
+
+    struct Separate(b: Initializer, l: Source::Owner::Layout, v: View) {
+        stack: begin(v).Away(b.values(v).tail(), b.spills(v)),
+        tail: Range::mk(v.mem.word(64, 8, b.values(v).queue()), 8).Apart(b.values(v).link(l)),
+    }
+}

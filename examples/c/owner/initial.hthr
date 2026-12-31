@@ -1,0 +1,112 @@
+// Start at the real initializer entry. Stop immediately after the
+// callback store. Account for the queue insertion between the two
+// pointer stores, including the indirect write through the old tail.
+export import self::delivery;
+export import self::writes;
+import std::data::bitvec::ring;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work {
+    struct Initializer {
+        abi: Target,
+        spills: View → List<Linear>,
+        before: Args → List<Put>,
+        finish: Args → Linear → List<Put>,
+        next: ℕ,
+    }
+
+    namespace Args(q: Args) {
+        fn owner(l: Source::Owner::Layout) → Linear { q.handle + bv(l.write, 64) }
+
+        fn saved(l: Source::Owner::Layout) → Linear { q.handle + bv(l.saved, 64) }
+
+        fn queue → Linear { q.parent + bv(24, 64) }
+
+        fn watcher → Linear { q.parent + bv(504, 64) }
+
+        fn status → Linear { q.handle + bv(88, 64) }
+    }
+
+    namespace Initializer(b: Initializer) {
+        fn values(v: View) → Args { args(b.abi, v) }
+
+        fn stack(v: View) → Stack { begin(v).save(b.spills(v)) }
+
+        fn link(l: Source::Owner::Layout, v: View) → Bytewise {
+            let q := b.values(v);
+            b.stack(v).mem.write(8, q.owner(l), q.parent)
+        }
+
+        fn mid(l: Source::Owner::Layout, v: View) → Bytewise {
+            apply(b.link(l, v), b.before(b.values(v)))
+        }
+
+        fn tail(l: Source::Owner::Layout, v: View) → Linear {
+            b.mid(l, v).word(64, 8, b.values(v).queue())
+        }
+
+        fn rest(l: Source::Owner::Layout, v: View) → List<Put> {
+            b.finish(b.values(v), b.tail(l, v))
+        }
+
+        fn insert(l: Source::Owner::Layout, v: View) → Bytewise {
+            apply(b.mid(l, v), b.rest(l, v))
+        }
+
+        fn done(l: Source::Owner::Layout, v: View) → Bytewise {
+            let q := b.values(v);
+            b.insert(l, v).write(8, q.saved(l), q.callback)
+        }
+    }
+
+    struct Started(b: Initializer, own: Rights, v: View) {
+        readable: own.Reads(Range::mk(b.values(v).watcher(), 4)),
+        away: begin(v).Away(Range::mk(b.values(v).watcher(), 4), b.spills(v)),
+        open: v.mem.word(32, 4, b.values(v).watcher()) ≠ bv(0xffffffff, 32),
+    }
+
+    theorem Started::skip(
+        { b: Initializer }, { own: Rights }, { v: View },
+        q: Started(b, own, v),
+        zero: beq(b.stack(v).mem.word(32, 4, b.values(v).watcher()) - bv(0xffffffff, 32), bv(0, 32)) = true,
+    ): Empty {
+        let at := b.values(v).watcher();
+        let d := bv(0xffffffff, 32);
+        let x := b.stack(v).mem.word(32, 4, at);
+        have read: x = v.mem.word(32, 4, at) :=
+            Bytewise::same_word(_, _, 32, 4, at, begin(v).keeps(Range::mk(at, 4), b.spills(v), q.away));
+        have same: x - d = bv(0, 32) := BitVec::to_nat_inj(same_sound(zero));
+        have eq: x = d := {
+            have h := BitVec::sub_add_cancel(x, d);
+            rw(same, BitVec::zero_add) in h;
+            h.symm
+        };
+        q.open(read.symm.trans(eq))
+    }
+
+    struct Access(b: Initializer, l: Source::Owner::Layout, own: Rights, v: View) {
+        spills: begin(v).Writes(own, b.spills(v)),
+        started: b.abi = Target::sysv → Started(b, own, v),
+        pointer: own.Writes(Range::mk(b.values(v).owner(l), 8)),
+        before: MayWrite(own, b.before(b.values(v))),
+        queue: own.Reads(Range::mk(b.values(v).queue(), 8)),
+        rest: MayWrite(own, b.rest(l, v)),
+        flags: b.abi = Target::windows → own.Reads(Range::mk(b.values(v).status(), 4)),
+        callback: own.Writes(Range::mk(b.values(v).saved(l), 8)),
+    }
+
+    struct Written(b: Initializer, l: Source::Owner::Layout, v, u: View) {
+        pc: u.rip = v.rip + bv(b.next, 64),
+        sp: u.gpr.rsp = b.stack(v).sp,
+        mem: u.mem = b.done(l, v),
+    }
+
+    fn Initializer::Runs(b: Initializer, l: Source::Owner::Layout, code: Code) → Sort(1) {
+        (own: Rights) → (v: View) → Program(own, v.rip, code)
+            → Access(b, l, own, v)
+            → Eventually(own, Written(b, l, v), v)
+    }
+}

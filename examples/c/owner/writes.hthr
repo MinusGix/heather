@@ -1,0 +1,56 @@
+// Finite, ordered write effects. Store widths belong to each value.
+// Only stores after the one that sets a field need to avoid it.
+export import self::stack;
+import std::data::list::list;
+import x86::Thread::Ranges;
+
+namespace C::Object::Work {
+    struct Put {
+        at: Linear,
+        n: ℕ,
+        value: BitVec(8 * n),
+    }
+
+    namespace Put(p: Put) {
+        fn range → Range { Range::mk(p.at, p.n) }
+
+        fn in_mem(m: Bytewise) → Bytewise { m.write(p.n, p.at, p.value) }
+    }
+
+    fn apply(m: Bytewise, xs: List<Put>) → Bytewise {
+        match xs generalizing (m) {
+            [] => m,
+            [p, .._] with (rest) => rest(p.in_mem(m)),
+        }
+    }
+
+    fn MayWrite(own: Rights, xs: List<Put>) → Sort {
+        match xs {
+            [] => Unit,
+            [p, .._] with (rest) => Need::Met(own, Need::writes(p.at, p.n)) ∧ rest,
+        }
+    }
+
+    fn Away(r: Range, xs: List<Put>) → Sort {
+        match xs {
+            [] => Unit,
+            [p, .._] with (rest) => p.range().Apart(r) ∧ rest,
+        }
+    }
+
+    theorem keeps(m: Bytewise, r: Range, xs: List<Put>, disjoint: Away(r, xs)): apply(m, xs).Agree(m, r) {
+        match xs generalizing (m, disjoint) {
+            [] => λ a _ => Refl(),
+            [p, .._] with (ih) => λ a h => ih(p.in_mem(m), disjoint.right, a, h).trans(
+                Bytewise::write_elsewhere(m, p.n, p.at, p.value, r, disjoint.left, a, h)
+            ),
+        }
+    }
+
+    theorem remembers(
+        m: Bytewise, a: Linear, xs: List<Put>,
+        ok: Away(Range::mk(a, 8), xs),
+    ): apply(m, xs).word(64, 8, a) = m.word(64, 8, a) {
+        Bytewise::same_word(_, _, 64, 8, a, keeps(m, Range::mk(a, 8), xs, ok))
+    }
+}

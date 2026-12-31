@@ -1,0 +1,59 @@
+// Derive the two fields from the actual writes. If the queue tail
+// points back into the back pointer, the indirect update can change
+// the answer and this theorem deliberately does not apply.
+export import self::geometry;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work {
+    struct Stored(l: Source::Owner::Layout, a, h, code: Linear, m: Bytewise) {
+        back: m.word(64, 8, h + bv(l.path.back, 64)) = a,
+        callback: m.word(64, 8, h + bv(l.saved, 64)) = code,
+    }
+
+    namespace Geometry(
+        { b: Initializer }, { l: Source::Owner::Layout }, g: Geometry(b, l),
+    ) {
+        theorem tail(
+            { v: View },
+            space: Separate(b, l, v), embedded: b.values(v).handle = b.values(v).parent + bv(l.path.member, 64),
+        ): b.tail(l, v) = v.mem.word(64, 8, b.values(v).queue()) {
+            let q := b.values(v);
+            have ⟨apart, clear⟩ := g.child(q, embedded);
+            have pre := remembers(b.link(l, v), q.queue(), b.before(q), clear);
+            have first := Bytewise::write_elsewhere(b.stack(v).mem, 8, q.owner(l), q.parent, q.tail(), apart);
+            have earlier := begin(v).keeps(q.tail(), b.spills(v), space.stack);
+            pre.trans(Bytewise::same_word(_, _, 64, 8, q.queue(), first)).trans(
+                Bytewise::same_word(_, _, 64, 8, q.queue(), earlier)
+            )
+        }
+
+        theorem survives(
+            { v: View },
+            space: Separate(b, l, v), embedded: b.values(v).handle = b.values(v).parent + bv(l.path.member, 64),
+        ): b.done(l, v).word(64, 8, b.values(v).owner(l)) = b.values(v).parent {
+            let q := b.values(v);
+            have final := Bytewise::write_elsewhere(b.insert(l, v), 8, q.saved(l), q.callback, q.link(l), g.save(q));
+            have before := remembers(b.link(l, v), q.owner(l), b.before(q), g.pre(q));
+            have post := remembers(b.mid(l, v), q.owner(l), b.rest(l, v),
+                g.post(q, b.tail(l, v), embedded, { rw(g.tail(space, embedded)); space.tail }));
+            Bytewise::same_word(_, _, 64, 8, q.owner(l), final).trans(post).trans(before).trans(
+                Bytewise::word_kept(b.stack(v).mem, q.owner(l), q.parent)
+            )
+        }
+
+        theorem fields(
+            match_offset: l.write = l.path.back,
+            { v, u: View },
+            space: Separate(b, l, v), embedded: b.values(v).handle = b.values(v).parent + bv(l.path.member, 64),
+            stores: Written(b, l, v, u),
+        ): Stored(l, b.values(v).parent, b.values(v).handle, b.values(v).callback, u.mem) {
+            let q := b.values(v);
+            rw(stores.mem);
+            Stored::mk({ rw(-match_offset); g.survives(space, embedded) },
+                Bytewise::word_kept(b.insert(l, v), q.saved(l), q.callback))
+        }
+    }
+}
