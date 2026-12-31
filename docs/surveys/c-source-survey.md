@@ -12,6 +12,7 @@ is runnable. The [proposal](../../work/design-c.md) leaves the priority of
 | Check many functions without a source proof for each | [Automatic checks of returns and memory access](c-frames.md), [every candidate](c-frames.csv) |
 | Check a compiler against an existing build | [A return expression, two overflow policies and linked calls or jumps](c-scalar.md) |
 | Prove a change safe for one caller | [The precondition, two compiled callers and the exact point where they differ](c-caller-range.md) |
+| Replace part of a function | [An overlapping IPv6 shift, three edits and the original loops in ELF and COFF](c-libuv-shift.md) |
 | See what identical executables can hide | [An edit to libuv](c-identical-objects.md) and [what carries over from Clight](c-libuv-clight.md) |
 | Compare real calls on two operating systems | [Windows jump tables and the Linux result](c-libuv-dispatch.md), [the combined inventory](c-libuv-coverage.csv) and [how to run it](../../examples/c/README.md#compare-body-proofs-and-frame-proofs) |
 | Compare the emitted code | [zlib](c-zlib-functions.md), [the linked client](c-zlib-migration.md), [a store and getter from different compilers](c-libuv-updates.md), [function identity in Windows DLLs](c-windows-identity.md), [libuv on Windows](#can-a-correct-getter-give-a-different-answer), [SQLite](c-sqlite-frames.md) and [libuv through glibc](c-libuv-errno.md) |
@@ -795,6 +796,17 @@ from position 0 to position 1 in `[1,2,3,4]`. The result is `[1,1,1,1]`.
 The second and third loads see prior stores. The controls also exercise
 expired storage, missing initialization and an attempted read one past
 the end.
+
+[A real overlapping loop](c-libuv-shift.md) in libuv expands `::`
+in an IPv6 address. Heather reads the loop and three alternatives
+from the expanded translation unit. It proves when each edit preserves
+the whole buffer. A [second check](../../examples/c/move/file.hthr)
+uses the local symbol and relocations of each original file. GCC
+moves one byte per turn, Clang moves two on the scalar path. The same
+memory relation works for both. These results start at loop entry
+and leave the surrounding parser open. Across 32 links through the
+public API, 138,816 of 2,744,064 calls changed the address, all from
+the edit that cleared too many bytes.
 
 The [caller](../../examples/c/copy_find.c) is a separate translation unit.
 Its [import](../../examples/c/store/caller.hthr) includes both prototypes
@@ -2671,7 +2683,7 @@ proposals, with no change to the priority of other work.
 | Investment | What is already useful | Test of a real improvement |
 | --- | --- | --- |
 | Signed integers, promotions and result types | [Words](../../lib/std/word.hthr), [checked signed addition](../../examples/c/position/arithmetic.hthr), [left shift](../../examples/c/shift.hthr), [integer returns](../../examples/c/convert/source.hthr), [enum promotions](../../examples/c/enums/conversion.hthr) and the signed record reader | Bring signed results and `_Bool` into the general expression language. Distinguish the signed type of a promoted byte product from its unsigned destination. Include minimum divided by −1, negative right shift and implementation-defined narrowing. |
-| Object identity, lifetimes and stores | [Shared allocations](../../examples/c/store), [pointer fragments](../../examples/c/pointer/heap.hthr), [a stale pointer](../../examples/c/pointer/controls.hthr), [resize, failure and release](c-libuv-resize.md) and [an allocator with its own storage](c-libuv-pool.md) | Support multiple live blocks sharing an arena. Preserve provenance across permitted byte copies. Distinguish `memcpy`, `memmove` and an ordinary forward loop on overlap. Exercise one-past pointers and zero-length calls separately. |
+| Object identity, lifetimes and stores | [Shared allocations](../../examples/c/store), [an overlapping move and its representation](c-libuv-shift.md), [a stale pointer](../../examples/c/pointer/controls.hthr), [resize, failure and release](c-libuv-resize.md) and [an allocator with its own storage](c-libuv-pool.md) | Support multiple live blocks sharing an arena. Track partial pointer copies through subsequent ordinary stores. Derive disjointness, one-past and zero-length obligations from the library contract at each call. |
 | Layout, types and provenance | [Native layouts](../../lib/native/c_abi/layout.hthr), their [correctness proof](../../lib/native/c_abi/sound.hthr), checked record declarations, conditional reads, [field writes](../../examples/c/buffer/heap.hthr), [pointer accessors](../../examples/c/pointer/file.hthr) and [following a stored pointer into a second object](../../examples/c/field/follow.hthr) | Show that a function pointer retained in memory still has a compatible type across translation units. Cover subobjects, padding, bit-fields, unions, effective type, indeterminate bytes, alignment, character access and valid pointer reconstruction. Equality of numeric addresses cannot settle all of these. |
 | Calls, effects and modular proofs | Explicit callee slots, [mutable callbacks](../../examples/c/install/finish.hthr), [failure and error effects](../../examples/c/resize/difference.hthr), [glibc's error getter](c-libuv-errno.md), [world interfaces](../../lib/std/world.hthr) and labelled steps | Extend the size wrapper to multiple translation units and a mutable out-parameter. Prove preconditions, returned ownership, allowed writes and observable events. Verify an allocator behind the import slot through failure, the Windows error getter and the return to C. Exercise `restrict` violations and separate, valid aliasing examples. |
 | Practical ABI and linker support | [System V](../../lib/native/c_abi/sysv.hthr), [a struct result under two ABIs](c-libuv-buffer.md), [ELF](../../lib/native/elf/bridge.hthr), linked executable segments, the COFF reader, [linked PE slices](../../examples/c/install/linkage.hthr), [named DLL exports](c-windows-identity.md) and [x86](../../lib/x86) | Derive the dynamic relocation and provider binding from the files and loader rules. Extend the two-section DLL reader to imported calls and unwind metadata. Add an aggregate parameter and preserve escaping function pointers through folding. On a Windows builder run MSVC, clang-cl and MinGW with their actual headers and runtimes. |

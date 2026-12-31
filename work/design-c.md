@@ -112,6 +112,14 @@ changes the number of lookups. Both strategies check through the return
 from `uv__free` given the handler contract. On Linux we also proved
 the resolved jump and glibc's access to thread-local storage.
 
+[The IPv6 shift](../docs/surveys/c-libuv-shift.md) compares a loop
+in libuv with three substitutions that call `memmove` and `memset`.
+It proves the exact precondition for each length, checks all four
+original scalar loops against their archive objects and runs the
+public caller with every edit. The wrong length loses bytes in
+138,816 calls. Entry to the scalar loop is a separate obligation
+from the effect of the loop on its buffer.
+
 ## Remaining
 Most functions have no verdict. Three of 159 zlib definitions fit the
 general read-only importer. We need a broader account of integer

@@ -1271,6 +1271,38 @@ lengths and `different_bytes` differences at equal lengths.
 `left` and `right` mean only GCC or only Clang had a symbol. For
 `no_left_range` and `no_right_range` both had the symbol.
 
+### Replace an overlapping byte shift
+
+Use the matching `--prove` builds above. Keep both build trees and
+libuv's source in place. This driver checks the original archive members
+against the recorded translation units and recompiles scratch edits of
+the expanded `src/inet.c`. It leaves the checkout and archives alone.
+
+```sh
+python3 examples/c/move.py "$LIBUV" target/uv-linux --controls \
+  --out target/ipv6-linux
+python3 examples/c/move.py "$LIBUV" target/uv-win --controls \
+  --windows --sysroot /usr/x86_64-w64-mingw32 --out target/ipv6-win
+```
+
+Open `receipt.json` in each new directory. Each provider's `window`
+records a local symbol, file and section offsets, bytes, and the name
+of its theorem in `shift.hthr`. [The reader](move/source.hthr) checks
+the three selected intervals of expanded C for all four versions.
+[The machine proof](move/file.hthr) uses the **original** object from
+each provider, including the symbol and relocation tables. Given a
+valid scalar loop entry, it proves termination and compares the final
+state with all four source runs. It does not assume disjoint ranges.
+
+The [public client](move/client.c) checks the surrounding function
+and the edited builds by execution. The original loop works. The edit
+that clears the number of bytes moved changes 17,352 answers per link,
+exactly as [the source proof predicts](../../docs/surveys/c-libuv-shift.md).
+The other two edits preserve every tested answer. `--controls` also
+requires rejection of eight source changes and five object or symbol
+changes per provider. For a source-only example, check
+[the nonzero witness](move/witness.hthr) or [the general comparison](move/compare.hthr).
+
 ### Compare body proofs and frame proofs
 
 The [combined report](libuv_report.py) uses the same two pairs of
