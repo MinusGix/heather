@@ -1,0 +1,62 @@
+// Read the own cells at every safe integer name. A missing cell and
+// a cell containing undefined are different observations. This observer
+// uses neither the length property nor the original list length.
+import self::array_contents;
+
+namespace JSArray {
+    fn at_name<X>(r: Reply<X>, i: JSSize) → Option<OwnProperty> {
+        match r.fst {
+            Ok(Some(id)) => r.snd.heap.own(id, StringKey(DecimalKey::text(i))),
+            _ => None,
+        }
+    }
+
+    struct Records<X>(r: Reply<X>, xs: List<Value>) {
+        success: ∃ id: ℕ, r.fst = Ok(Some(id)),
+        bound: xs.len() <= 2 ^ 53,
+        entries: ∀ i: JSSize, at_name(r, i) = xs.get(i.value).map(element),
+    }
+
+    theorem records_list<X>(
+        f: Factory<X>, s: Heap<X>, xs: List<Value>, r: Reply<X>,
+        ok: Returns(f, s, xs, r),
+        small: xs.len() <= 2 ^ 53,
+    ): Records(r, xs) {
+        Records::mk(⟨s.heap.extra.next, ok.done⟩, small, λ i => { rw(at_name, ok.done); ok.entries(i) })
+    }
+
+    theorem same_position<X>(
+        r: Reply<X>, xs, ys: List<Value>,
+        left: Records(r, xs),
+        right: Records(r, ys),
+        i: ℕ,
+        safe: i < 2 ^ 53,
+    ): xs.get(i) = ys.get(i) {
+        let j: JSSize := Restricted::mk(i, safe);
+        have agree := left.entries(j).symm.trans(right.entries(j));
+        unpacked(xs.get(i)).symm.trans(cong_fn(unpack, agree)).trans(unpacked(ys.get(i)))
+    }
+
+    theorem no_shorter<X>(
+        r: Reply<X>, xs, ys: List<Value>,
+        left: Records(r, xs),
+        right: Records(r, ys),
+    ): xs.len() <= ys.len() {
+        if ok: xs.len() <= ys.len() {
+            ok
+        } else {
+            have inside := lt_of_not_le(ys.len(), xs.len(), ok);
+            have safe := lt_of_lt_of_le(inside, left.bound);
+            have hit :=
+                same_position(r, xs, ys, left, right, ys.len(), safe).trans(nth_past_end(ys, ys.len(), le_refl(_)));
+            have ⟨v, found⟩ := nth_present(xs, ys.len(), inside);
+            rw(found) in hit;
+            impossible_ft(cong_fn(Option::is_some, hit.symm))
+        }
+    }
+
+    theorem recover_list<X>(r: Reply<X>, xs, ys: List<Value>, left: Records(r, xs), right: Records(r, ys)): xs = ys {
+        have eq := le_antisym(no_shorter(r, xs, ys, left, right), no_shorter(r, ys, xs, right, left));
+        ext_nth(xs, ys, eq, λ i inside => same_position(r, xs, ys, left, right, i, lt_of_lt_of_le(inside, left.bound)))
+    }
+}

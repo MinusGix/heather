@@ -25,29 +25,38 @@ namespace KeyArrays {
         JSArray::determined(r.snd, j, xs, ys, left, right)
     }
 
-    fn Reassembles<X>(out: Answers<X>) → Sort {
-        ∃ ns, ss: List<Value>, Shows(out.names, ns) ∧ Shows(out.symbols, ss) ∧ Shows(out.all, ns ++ ss)
+    fn Combines<X>(read: JSArray::Reply<X> → List<Value> → Sort, out: Answers<X>) → Sort {
+        ∃ ns, ss: List<Value>, read(out.names, ns) ∧ read(out.symbols, ss) ∧ read(out.all, ns ++ ss)
     }
+
+    theorem combines<X>(
+        read: JSArray::Reply<X> → List<Value> → Sort, out: Answers<X>, ns, ss, all: List<Value>,
+        single: ∀ r: JSArray::Reply<X>, ∀ a, b: List<Value>, read(r, a) → read(r, b) → a = b,
+        names: read(out.names, ns),
+        symbols: read(out.symbols, ss),
+        keys: read(out.all, all),
+    ): Combines(read, out) ↔ ns ++ ss = all {
+        ⟨
+            λ assembled => {
+                have ⟨left, ⟨right, ⟨a, ⟨b, both⟩⟩⟩⟩ := assembled;
+                rw(single(out.names, left, ns, a, names), single(out.symbols, right, ss, b, symbols)) in both;
+                single(out.all, ns ++ ss, all, both, keys)
+            },
+            λ eq => ⟨ns, ⟨ss, ⟨names, ⟨symbols, { rw(eq); keys }⟩⟩⟩⟩,
+        ⟩
+    }
+
+    fn Reassembles<X>(out: Answers<X>) → Sort { Combines(Shows, out) }
 
     theorem identity<X>(
         f: JSArray::Factory<X>, keys: List<PropertyKey>, out: Answers<X>, a, b, c: JSArray::Heap<X>,
         checked: Snapshot(f, keys, out, a, b, c),
     ): Reassembles(out) ↔ Grouped(keys) ∧ Fits(keys) {
-        let left := view(project(KeepStrings, keys));
-        let right := view(project(KeepSymbols, keys));
-        have names := shows(f, b, project(KeepStrings, keys), out.names, checked.names);
-        have symbols := shows(f, c, project(KeepSymbols, keys), out.symbols, checked.symbols);
+        let left := project(KeepStrings, keys);
+        let right := project(KeepSymbols, keys);
+        have names := shows(f, b, left, out.names, checked.names);
+        have symbols := shows(f, c, right, out.symbols, checked.symbols);
         have all := shows(f, a, keys, out.all, checked.all);
-        ⟨
-            λ assembled => {
-                have ⟨ns, ⟨ss, ⟨first, ⟨second, both⟩⟩⟩⟩ := assembled;
-                rw(unique(out.names, ns, left, first, names), unique(out.symbols, ss, right, second, symbols)) in both;
-                criterion(keys).mp(unique(out.all, left ++ right, view(keys), both, all))
-            },
-            λ good => {
-                have eq: left ++ right = view(keys) := criterion(keys).mpr(good);
-                ⟨left, ⟨right, ⟨names, ⟨symbols, { rw(eq); all }⟩⟩⟩⟩
-            },
-        ⟩
+        combines(Shows, out, view(left), view(right), view(keys), unique, names, symbols, all).trans(criterion(keys))
     }
 }

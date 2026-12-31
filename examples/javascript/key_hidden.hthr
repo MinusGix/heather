@@ -1,0 +1,127 @@
+// The hidden value is present. Establish its position from the
+// creation log rather than assuming a particular return order.
+import self::array_symbol;
+import self::key_recovery;
+
+namespace KeyArrays {
+    theorem no_symbols<X>(
+        f: JSArray::Factory<X>, s: JSArray::Heap<X>, xs: List<Value>,
+        room: Dictionary::Space(s),
+        log: JSArray::result(f, s, xs).valid(),
+    ): KeyHistory::symbols(JSArray::result(f, s, xs).created(s.heap.extra.next)) = [] {
+        let t := JSArray::result(f, s, xs);
+        let id := s.heap.extra.next;
+        apply filter_none(t.created(id), PropertyKey::symbol);
+        λ k m => match k {
+            StringKey(_) => Refl(),
+            SymbolKey(j) => {
+                have live := log.right(id, SymbolKey(j)).mp(m);
+                rw(JSArray::absence(f, s, xs, j, room)) in live;
+                impossible_ft(live)
+            },
+        }
+    }
+
+    theorem just_one<X>(
+        f: JSArray::Factory<X>, s: JSArray::Heap<X>, xs: List<Value>, sym: ℕ,
+        room: Dictionary::Space(s),
+        log: JSArray::result(f, s, xs).valid(),
+    ): {
+        let id := s.heap.extra.next;
+        let u := JSArray::result(f, s, xs).enter(id, SymbolKey(sym), Undefined);
+        project(KeepSymbols, u.keys(id)) = [SymbolKey(sym)]
+    } {
+        let id := s.heap.extra.next;
+        let t := JSArray::result(f, s, xs);
+        let k := SymbolKey(sym);
+        have inserted := t.here(t.heap.install(id, k, JSArray::element(Undefined)), id, k, true);
+        rw(JSArray::absence(f, s, xs, sym, room)) in inserted;
+        have fresh: t.enter(id, k, Undefined).created(id) = t.created(id) ++ [k] := inserted;
+        have no := no_symbols(f, s, xs, room, log);
+        rw(KeyHistory::symbols) in no;
+        rw(KeyLog::keys, symbols, fresh, KeyHistory::symbols, filter_append, no);
+        Refl()
+    }
+
+    priv theorem first_length(
+        keys: List<PropertyKey>, n, sym: ℕ,
+        count: keys.len() = Succ(n),
+        only: project(KeepSymbols, keys) = [SymbolKey(sym)],
+    ): project(KeepStrings, keys).len() = n {
+        have sizes := counts(keys);
+        rw(only, List::len, count) in sizes;
+        by omega
+    }
+
+    theorem final_key(
+        keys: List<PropertyKey>, n, sym: ℕ,
+        ordered: split(keys) = keys,
+        size: keys.len() = Succ(n),
+        only: project(KeepSymbols, keys) = [SymbolKey(sym)],
+    ): values(keys).get(n) = Some(Symbol(sym)) {
+        let names := project(KeepStrings, keys);
+        have at_end := first_length(keys, n, sym, size, only);
+        have tail: names ++ [SymbolKey(sym)] = keys := { rw(split, only) in ordered; ordered };
+        have end: keys.get(n) = Some(SymbolKey(sym)) := {
+            rw(-tail, -at_end);
+            List::nth_snoc_here(names, SymbolKey(sym))
+        };
+        rw(values, nth_map, end);
+        Refl()
+    }
+
+    fn HasLength<X>(r: JSArray::Reply<X>, n: ℕ) → Sort {
+        ∃ xs: List<Value>, Shows(r, xs) ∧ xs.len() = n
+    }
+
+    struct Beyond<X>(out: Answers<X>, sym: ℕ) {
+        combined: HasLength(out.all, JSSize::maximum(32).value),
+        strings: HasLength(out.names, JSSize::maximum(32).value),
+        symbol: Shows(out.symbols, [Symbol(sym)]),
+        extra: JSArray::at_name(out.all, JSSize::maximum(32)) = Some(JSArray::element(Symbol(sym))),
+        separate: JSArray::at_name(out.names, JSSize::maximum(32)) = None,
+        recover: Recoverable(out),
+    }
+
+    priv theorem positive(n: ℕ, big: 2 <= n): 1 <= n - 1 { by omega }
+
+    priv theorem safe(s: JSSize): Succ(s.value) <= 2 ^ 53 {
+        have lt: s.value < 2 ^ 53 := s.valid;
+        lt
+    }
+
+    theorem beyond<X>(
+        f: JSArray::Factory<X>, keys: List<PropertyKey>, out: Answers<X>, a, b, c: JSArray::Heap<X>, sym: ℕ,
+        checked: Snapshot(f, keys, out, a, b, c),
+        ordered: split(keys) = keys, count: keys.len() = Succ(JSSize::maximum(32).value),
+        only: project(KeepSymbols, keys) = [SymbolKey(sym)],
+    ): Beyond(out, sym) {
+        let cap := JSSize::maximum(32);
+        let names := project(KeepStrings, keys);
+        have full := first_length(keys, cap.value, sym, count, only);
+        have small: keys.len() <= 2 ^ 53 := { rw(count); safe(cap) };
+        have recovered := recoverable(f, keys, out, a, b, c, checked, small).mpr(exact(keys).mp(ordered));
+        have group := checked.symbols;
+        rw(only) in group;
+        have single := shows(f, c, [SymbolKey(sym)], out.symbols, group);
+        have one: [SymbolKey(sym)].len() <= cap.value := positive(2 ^ 32, PropertyKey::array_big);
+        rw(within([SymbolKey(sym)], one)) in single;
+        have all := shows(f, a, keys, out.all, checked.all);
+        have first := shows(f, b, names, out.names, checked.names);
+        have combined: HasLength(out.all, cap.value) := ⟨view(keys), ⟨all, {
+            rw(size, count);
+            min_eq_r(_, _, self_succ(cap.value))
+        }⟩⟩;
+        have strings: HasLength(out.names, cap.value) := ⟨view(names), ⟨first, {
+            rw(size, full);
+            min_eq_l(_, _, le_refl(_))
+        }⟩⟩;
+        have hit := final_key(keys, cap.value, sym, ordered, count, only);
+        have extra := records(f, a, keys, out.all, checked.all, small).entries(cap);
+        rw(hit) in extra;
+        have separate := checked.names.entries(cap);
+        have fits: values(names).len() <= cap.value := { rw(values, len_map, full); le_refl(_) };
+        rw(nth_past_end(values(names), cap.value, fits)) in separate;
+        Beyond::mk(combined, strings, single, extra, { rw(JSArray::at_name, checked.names.done); separate }, recovered)
+    }
+}

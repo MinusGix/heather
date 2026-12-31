@@ -1,0 +1,48 @@
+// For lists of at most 2^53 keys the headers can saturate, yet all
+// values survive at distinct decimal names. Only order matters now.
+import self::array_recover;
+import self::key_sequence;
+
+namespace KeyArrays {
+    fn Recoverable<X>(out: Answers<X>) → Sort { Combines(λ r xs => JSArray::Records(r, xs), out) }
+
+    theorem records<X>(
+        f: JSArray::Factory<X>, s: JSArray::Heap<X>, keys: List<PropertyKey>, r: JSArray::Reply<X>,
+        post: JSArray::Returns(f, s, values(keys), r),
+        small: keys.len() <= 2 ^ 53,
+    ): JSArray::Records(r, values(keys)) {
+        apply JSArray::records_list(f, s, values(keys), r, post);
+        rw(values, len_map);
+        small
+    }
+
+    theorem recoverable<X>(
+        f: JSArray::Factory<X>, keys: List<PropertyKey>, out: Answers<X>, a, b, c: JSArray::Heap<X>,
+        checked: Snapshot(f, keys, out, a, b, c),
+        small: keys.len() <= 2 ^ 53,
+    ): Recoverable(out) ↔ Grouped(keys) {
+        let left := project(KeepStrings, keys);
+        let right := project(KeepSymbols, keys);
+        have l := le_trans(len_filter(keys, KeyKind::keep(KeepStrings)), small);
+        have r := le_trans(len_filter(keys, KeyKind::keep(KeepSymbols)), small);
+        have names := records(f, b, left, out.names, checked.names, l);
+        have symbols := records(f, c, right, out.symbols, checked.symbols, r);
+        have all := records(f, a, keys, out.all, checked.all, small);
+        combines(λ r xs => JSArray::Records(r, xs), out, values(left), values(right), values(keys), JSArray::recover_list,
+            names, symbols, all).trans(reconstruct(keys))
+    }
+
+    theorem recover_sequence<X>(
+        f: JSArray::Factory<X>, obj: ℕ, s: JSArray::Heap<X>,
+        live: obj < s.heap.extra.next,
+        room: Dictionary::Space(s),
+        small: s.keys(obj).len() <= 2 ^ 53,
+    ): Recoverable(sequence(f, obj, s)) {
+        let keys := s.keys(obj);
+        let out := sequence(f, obj, s);
+        have names := JSArray::safe_names(f.digits, f.policy, keys.len(), small);
+        have checked := sequential(f, obj, s, live, room, names);
+        have group: Grouped(keys) := exact(keys).mp(ordinary(s.created(obj)));
+        recoverable(f, keys, out, s, out.all.snd, out.names.snd, checked, small).mpr(group)
+    }
+}

@@ -3,7 +3,7 @@
 // contributes exactly 2^32 - 1 String keys including length. Add one
 // symbol. The combined result has length 2^32 - 1 but the two visible
 // sequences together have 2^32 entries.
-import self::array_symbol;
+import self::key_hidden;
 
 namespace KeyArrays {
     theorem mixed(
@@ -53,6 +53,7 @@ namespace KeyArrays {
         size: u.keys(s.heap.extra.next).len() = Succ(JSSize::maximum(32).value),
         arrays: Snapshot(f, u.keys(s.heap.extra.next), sequence(f, s.heap.extra.next, u), u,
             sequence(f, s.heap.extra.next, u).all.snd, sequence(f, s.heap.extra.next, u).names.snd),
+        hidden: Beyond(sequence(f, s.heap.extra.next, u), sym),
         different: ¬Reassembles(sequence(f, s.heap.extra.next, u)),
     }
 
@@ -73,9 +74,13 @@ namespace KeyArrays {
         rw(full) in size;
         have hit := t.heap.installed(id, SymbolKey(sym), JSArray::element(Undefined));
         have distinct := fails(f, u, id, xs.len(), sym, b.right, size, hit);
+        let out := sequence(f, id, u);
+        have tail := just_one(f, s, xs, sym, room, a.right.right.log);
+        have hidden := beyond(f, u.keys(id), out, u, out.all.snd, out.names.snd, sym, distinct.left,
+            ordinary(u.created(id)), size, tail);
         have valid := b.right.right;
         rw(JSArray::span, min_eq_l(_, _, fits)) in valid;
-        ⟨t, ⟨u, Example::mk(a.left, b.left, valid, size, distinct.left, distinct.right)⟩⟩
+        ⟨t, ⟨u, Example::mk(a.left, b.left, valid, size, distinct.left, hidden, distinct.right)⟩⟩
     }
 
     priv theorem one_short(n: ℕ, big: 2 <= n): Succ(List::replicate(n - 2, Undefined).len()) = n - 1 {

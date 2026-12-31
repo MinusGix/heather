@@ -360,8 +360,27 @@ The visible sequences have lengths 2³² − 1, 2³² − 1 and 1 respectively.
 
 The algorithm still writes the last value. The name `"4294967295"`
 is an ordinary String key, so writing it cannot increase the length.
-This is a proof about the specification. It needs no allocation of
-billions of objects on a particular machine.
+[`KeyArrays::beyond`](../../examples/javascript/key_hidden.hthr)
+pins down the missing symbol. At that name the combined array has a
+writable, enumerable, configurable data property containing exactly
+the symbol at index 0 of the symbols array. The names array has no
+own property at that name. The proof needs no allocation of billions
+of elements on a particular machine.
+
+### Reading beyond length
+
+Compare the own descriptors at all decimal names from `"0"` through
+`"9007199254740991"`. Distinguish absence from a data property whose
+value is `undefined`. For any input list of at most 2⁵³ elements these
+observations [uniquely determine the list](../../examples/javascript/array_recover.hthr)
+without knowing its length. If one candidate is shorter, the first
+missing property separates the two.
+
+With this observation, [`KeyArrays::recoverable`](../../examples/javascript/key_recovery.hthr)
+proves that only the order condition remains. On an ordinary object
+the two groups always reconstruct the original list up to this bound,
+including the counterexample above. This argument uses own property
+descriptors. A plain read at an absent key might find an inherited value.
 
 ### What CreateArrayFromList guarantees
 
