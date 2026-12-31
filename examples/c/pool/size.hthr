@@ -1,0 +1,37 @@
+// The capacity bound is on the request, before any address arithmetic.
+// The compilers turn the two C tests into one unsigned comparison.
+export import examples::c::resize::hooks;
+import x86::Thread::Compare;
+import std::core::bool;
+import std::tactic::bv_decide;
+import std::num::nat;
+
+namespace C::Store::Dynamic::Bank {
+    fn invalid(n: u64) → Bool { n.eq_bit(0) || bv(256, 64).unsigned_lt_bit(n) }
+
+    fn busy(used: u64) → Bool { ! used.eq_bit(0) }
+
+    fn rejects(n, used: u64) → Bool { invalid(n) || busy(used) }
+
+    theorem valid(n: u64, ok: invalid(n) = false): 0 < n.to_nat() ∧ n.to_nat() <= 256 {
+        have pair := Bool::or_false_parts(n.eq_bit(0), bv(256, 64).unsigned_lt_bit(n), ok);
+        have nz: n ≠ 0 := Decide::bit_false(BitVec::eq_decide, pair.left);
+        have fit: ¬(256 < n.to_nat()) := not_le_of_leb(pair.right);
+        by omega
+    }
+
+    fn gcc(n: u64) → Bool {
+        let x := n + 18446744073709551615;
+        ! (Compare::borrow(x, bv(255, 64)) || beq(x - 255, bv(0, 64)))
+    }
+
+    fn clang(n: u64) → Bool {
+        Compare::borrow(n + 18446744073709551359, bv(18446744073709551360, 64))
+    }
+
+    theorem gcc_guard(n: u64): gcc(n) = invalid(n) { by bv_decide }
+
+    theorem clang_guard(n: u64): clang(n) = invalid(n) { by bv_decide }
+
+    theorem occupied(used: u64): ! beq(used - 0, bv(0, 64)) = busy(used) { by bv_decide }
+}

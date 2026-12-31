@@ -1,0 +1,84 @@
+// A caller can reuse the same return word, table and backing storage
+// across calls. The live pool, current front and memory may change.
+export import self::instance;
+import x86::Thread::Image;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import x86::State::Control;
+import std::data::bitvec::ring;
+
+namespace C::Store::Dynamic::Bank::Machine::Example {
+    struct Supplied(q: Pair, encode: Pointer → u64, h: Storage, s: Thread, m: Bytewise) {
+        data: Resident(q.own(), q.location(encode), h, s.error, m),
+        pool: Represents(s.pool, h),
+        handler: word(m, q.slot_address()) = bv(q.hooks.malloc, 64),
+        stack: word(m, sp) = back,
+    }
+
+    theorem Placed::initial(
+        { q: Pair },
+        p: Placed(q),
+        encode: Pointer → u64, m: Bytewise,
+    ): Supplied(q, encode, storage, state(q.memory(m)), q.memory(m)) {
+        have seen := ready(q.mapped(m), q.initial(), p.words);
+        ⟨p.resident(encode, m), origin, seen.right.right.right.left, seen.right.right.right.right.left⟩
+    }
+
+    fn invoke(target: Object::Target, seed: View, m: Bytewise, pc, input: Linear) → View {
+        seed with {
+            rip = pc,
+            gpr = Resize::Machine::Example::args(target, seed.gpr, input) with { rsp = sp },
+            flags = seed.flags with { df = false },
+            mem = m,
+        }
+    }
+
+    theorem argument(
+        target: Object::Target, seed: View, m: Bytewise, pc, input: Linear,
+    ): target.first(invoke(target, seed, m, pc, input)) = input {
+        match target {
+            sysv => Refl(),
+            windows => Refl(),
+        }
+    }
+
+    namespace Supplied(
+        { q: Pair }, { encode: Pointer → u64 }, { h: Storage }, { s: Thread }, { m: Bytewise },
+        g: Supplied(q, encode, h, s, m)
+    ) {
+        theorem call(
+            target: Object::Target, seed: View, pc, input: Linear,
+        ): Called(q.own(), invoke(target, seed, m, pc, input)) {
+            have lo: word(m, sp).to_nat() < 2 ^ 47 := { rw(g.stack); le_of_leb(Refl()) };
+            ⟨readable(q), lo, Refl()⟩
+        }
+
+        theorem wrapper(p: Placed(q), f: Resize::Machine::Form, seed: View, n: u64):
+            Resize::Machine::Entry(f, q.wrapper, 0, q.hooks.handler(0), q.own(), invoke(f.target(), seed, m, q.entry(), n))
+        {
+            ⟨BitVec::zero_add(q.entry()).symm, p.runs, g.call(f.target(), seed, q.entry(), n), λ _ => {
+                rw(Banks::Site::handler, BitVec::zero_add, BitVec::zero_add);
+                ⟨p.installed, g.handler, p.lands⟩
+            }⟩
+        }
+
+        theorem provider(p: Placed(q), f: Resize::Machine::Form, seed: View, n: u64):
+            Installed(q.hooks, 0, q.own(), invoke(f.target(), seed, m, q.entry(), n), q.location(encode), h, s)
+        {
+            ⟨{ rw(Banks::Site::handler, BitVec::zero_add); p.handler },
+                BitVec::zero_add(q.used()).symm, apart(_, _, 8, p.top), g.data, g.pool⟩
+        }
+
+        theorem release(p: Placed(q), plan: Banks::Plan, seed: View, arg: Pointer, valid: s.pool.Accepts(arg)):
+            FreeCall(plan, q.hooks, 0, q.own(),
+                invoke(plan.target(), seed, m, bv(q.hooks.release, 64), address(h, arg)), q.location(encode), h, s, arg)
+        {
+            let pc := bv(q.hooks.release, 64);
+            ⟨g.call(plan.target(), seed, pc, address(h, arg)), BitVec::zero_add(pc).symm, p.free,
+                BitVec::zero_add(q.used()).symm, apart(_, _, 8, p.top), g.data, g.pool,
+                argument(plan.target(), seed, m, pc, address(h, arg)), valid⟩
+        }
+    }
+}

@@ -1,0 +1,72 @@
+// Populate disjoint 64-bit words without making assumptions about
+// the rest of the incoming memory. Use the same write as execution.
+export import self::machine;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import std::core::bool;
+
+namespace C::Store::Dynamic::Bank::Machine::Example {
+    fn Words → Sort { List<Linear × u64> }
+
+    fn disjoint(a, b: Linear, width: ℕ) → Bool {
+        ble(8, Bits::toNat(b - a)) && ble(width, Bits::toNat(a - b))
+    }
+
+    theorem apart(a, b: Linear, width: ℕ, ok: disjoint(a, b, width) = true): slot(a).Apart(Range::mk(b, width)) {
+        have pair := Bool::and_true_split(ok);
+        Range::apart(_, _, le_of_leb(pair.left), le_of_leb(pair.right))
+    }
+
+    fn clear(a: Linear, ws: Words) → Bool {
+        match ws {
+            [] => true,
+            [w, .._] with (rest) => disjoint(a, w.fst, 8) && rest,
+        }
+    }
+
+    fn ordered(ws: Words) → Bool {
+        match ws {
+            [] => true,
+            [w, ..tail] with (rest) => clear(w.fst, tail) && rest,
+        }
+    }
+
+    fn read(m: Bytewise, ws: Words) → Sort {
+        match ws {
+            [] => Unit,
+            [w, .._] with (rest) => word(m, w.fst) = w.snd ∧ rest,
+        }
+    }
+
+    fn write(m: Bytewise, ws: Words) → Bytewise {
+        match ws {
+            [] => m,
+            [w, .._] with (rest) => after(rest, w.fst, w.snd),
+        }
+    }
+
+    theorem intact(
+        m: Bytewise, a, x: Linear, ws: Words,
+        free: clear(a, ws) = true,
+        prior: read(m, ws),
+    ): read(after(m, a, x), ws) {
+        match ws generalizing (free, prior) {
+            [] => (),
+            [w, ..tail] with (ih) => {
+                have pair := Bool::and_true_split(free);
+                ⟨kept(m, a, x, w.fst, apart(a, w.fst, 8, pair.left)).trans(prior.left), ih(pair.right, prior.right)⟩
+            },
+        }
+    }
+
+    theorem ready(m: Bytewise, ws: Words, fits: ordered(ws) = true): read(write(m, ws), ws) {
+        match ws generalizing (fits) {
+            [] => (),
+            [w, ..tail] with (ih) => {
+                have pair := Bool::and_true_split(fits);
+                ⟨Bytewise::word_written(write(m, tail), 64, 8, w.fst, w.snd, Refl(), le_of_leb(Refl())),
+                    intact(write(m, tail), w.fst, w.snd, tail, pair.left, ih(pair.right))⟩
+            },
+        }
+    }
+}

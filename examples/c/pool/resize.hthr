@@ -1,0 +1,105 @@
+// For the live input, the two exits precede any copy. The successful
+// execution uses the checked minimum as the length for memcpy.
+export import self::allocate;
+import std::core::option;
+import std::num::nat;
+import std::tactic::ground;
+
+namespace C::Store::Dynamic::Bank::Body {
+    fn initial(h: Storage, n: u64) → Frame { enter(h, Some(Point::first), Some(n)) }
+
+    fn transfer_size(h: Storage, n: u64) → u64 {
+        if n.to_nat() < h.used.to_nat() { n } else { h.used }
+    }
+
+    theorem limit(h: Storage, n: u64, ok: invalid(n) = false): transfer_size(h, n).to_nat() <= 256 {
+        have fits := valid(n, ok).right;
+        if less: n.to_nat() < h.used.to_nat() {
+            fits
+        } else {
+            have fits_old: h.used.to_nat() <= 256 := by omega;
+            fits_old
+        }
+    }
+
+    fn rest → Program {
+        [
+            statement(Action::memcpy(Ptr::out, Ptr::argument, Word::length)),
+            statement(Action::set_spare(Ptr::argument)),
+            statement(Action::set_front(Ptr::out)),
+            assign,
+            statement(Action::ret(Ptr::out)),
+        ]
+    }
+
+    fn ready(h: Storage, n, count: u64) → Frame {
+        initial(h, n) with { length = Some(count), out = Some(Point::second) }
+    }
+
+    fn complete(h: Storage, n, count: u64) → Option<Output> {
+        result(run(code.links(), rest, ready(h, n, count)))
+    }
+
+    theorem locals(h: Storage, n: u64):
+        result(run(code.links(), move, initial(h, n))) = complete(h, n, transfer_size(h, n))
+    {
+        let pick := if n.to_nat() < h.used.to_nat() { Word::request } else { Word::used };
+        have size: initial(h, n).number(pick) = Some(transfer_size(h, n)) := {
+            if less: n.to_nat() < h.used.to_nat() { Refl() } else { Refl() }
+        };
+        cong_fn(λ q => result(Option::bind(q, λ k => run(code.links(), rest, ready(h, n, k)))), size)
+    }
+
+    theorem transfer_to_spare(h: Storage, n: u64, ok: invalid(n) = false):
+        complete(h, n, transfer_size(h, n)) = Some(granted(h.copy(n)))
+    {
+        have small := limit(h, n, ok);
+        let k := transfer_size(h, n);
+        let f := ready(h, n, k);
+        have moved: f.copy(Point::second, Point::first, k) = Some(f with { second = transfer(h.spare, h.front, k) }) := {
+            rw(Frame::copy);
+            by ground(small)
+        };
+        cong_fn(λ after => result(Option::bind(after, run(code.links(), rest.drop(1)))), moved)
+    }
+
+    theorem one(b: Bool): (if b { Some(true) } else { Some(false) }) = Some(b) {
+        match b {
+            true => Refl(),
+            false => Refl(),
+        }
+    }
+
+    fn zero_case → Clause { Clause::mk(Some([empty]), [Action::free(Ptr::argument), refuse]) }
+
+    theorem zero_request(h: Storage, a: Address): code.realloc(h, Some(a), 0) = Some(denied(h.clear())) {
+        Refl()
+    }
+
+    theorem small(
+        h: Storage, a: Address, n: u64,
+        ok: invalid(n) = false,
+    ): code.realloc(h, Some(a), n) = Some(granted(h.copy(n))) {
+        have tests := Bool::or_false_parts(n.eq_bit(0), (256: u64).unsigned_lt_bit(n), ok);
+        let f := initial(h, n);
+        let step := branch(large, refuse);
+        have nz: f.enabled(zero_case) = Some(false) := one(n.eq_bit(0)).trans(cong_fn(Some, tests.left));
+        have le: f.enabled(step) = Some(false) := one((256: u64).unsigned_lt_bit(n)).trans(cong_fn(Some, tests.right));
+        have first := skip(code.links(), zero_case, [step, ..move], f, nz);
+        have last := skip(code.links(), step, move, f, le);
+        cong_fn(result, first.trans(last)).trans(locals(h, n)).trans(transfer_to_spare(h, n, ok))
+    }
+
+    theorem large_request(
+        h: Storage, a: Address, n: u64,
+        nz: n.eq_bit(0) = false, huge: (256: u64).unsigned_lt_bit(n) = true,
+    ): code.realloc(h, Some(a), n) = Some(denied(h)) {
+        let f := initial(h, n);
+        let step := branch(large, refuse);
+        have pos: f.enabled(zero_case) = Some(false) := one(n.eq_bit(0)).trans(cong_fn(Some, nz));
+        have big: f.enabled(step) = Some(true) := one((256: u64).unsigned_lt_bit(n)).trans(cong_fn(Some, huge));
+        have first := skip(code.links(), zero_case, [step, ..move], f, pos);
+        have last := take(code.links(), step, move, f, big);
+        cong_fn(result, first.trans(last))
+    }
+}

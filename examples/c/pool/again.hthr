@@ -1,0 +1,113 @@
+// Keep the installed callback and the caller's bytes across allocation
+// and release. The invariant after one call suffices for another.
+export import self::call;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import x86::Thread::Steps::{ Eventually };
+import std::core::option;
+
+namespace C::Store::Dynamic::Bank::Machine::Example {
+    struct Next(q: Pair, encode: Pointer → u64, h: Storage, s: Thread, n: u64, v, w: View) {
+        answer: Answer,
+        source: Resize::Library::Linked::allocate(policy.hooks(), s, n) = Some(answer),
+        done: Outcome(q.own(), v, q.location(encode), h, s, n, answer, w),
+        supplied: Supplied(q, encode, claim(h, n).storage, answer.state, w.mem),
+    }
+
+    struct Returned(q: Pair, encode: Pointer → u64, h: Storage, s: Thread, arg: Pointer, v, w: View) {
+        done: Deallocated(q.own(), v, q.location(encode), h, s, arg, w),
+        supplied: Supplied(q, encode, dispose(h, arg), released(s, arg), w.mem),
+    }
+
+    theorem release_keeps(
+        m: Bytewise, used, a: Linear, arg: Pointer,
+        away: slot(used).Apart(slot(a)),
+    ): word(release_memory(m, used, arg), a) = word(m, a) {
+        match arg {
+            None => Refl(),
+            Some(_) => kept(m, used, 0, a, away),
+        }
+    }
+
+    theorem after_alloc(
+        { q: Pair }, { encode: Pointer → u64 }, { h: Storage }, { s: Thread }, { n: u64 }, { v, w: View },
+        p: Placed(q),
+        g: Supplied(q, encode, h, s, v.mem),
+        a: Answer,
+        ran: Resize::Library::Linked::allocate(policy.hooks(), s, n) = Some(a),
+        done: Outcome(q.own(), v, q.location(encode), h, s, n, a, w),
+    ): Next(q, encode, h, s, n, v, w) {
+        have slot_ok := done.outside(slot(q.slot_address()), apart(_, _, 8, p.slot));
+        have ret := done.outside(slot(sp), apart(_, _, 8, p.top));
+        ⟨a, ran, done, ⟨done.data, done.state.represented,
+            Bytewise::same_word(_, _, 64, 8, q.slot_address(), slot_ok).trans(g.handler),
+            Bytewise::same_word(_, _, 64, 8, sp, ret).trans(g.stack)⟩⟩
+    }
+
+    theorem after_free(
+        { q: Pair }, { encode: Pointer → u64 }, { h: Storage }, { s: Thread }, { arg: Pointer }, { v, w: View },
+        p: Placed(q),
+        g: Supplied(q, encode, h, s, v.mem),
+        done: Deallocated(q.own(), v, q.location(encode), h, s, arg, w),
+    ): Returned(q, encode, h, s, arg, v, w) {
+        have slot_ok := release_keeps(v.mem, q.used(), q.slot_address(), arg, apart(_, _, 8, p.slot));
+        have ret := release_keeps(v.mem, q.used(), sp, arg, apart(_, _, 8, p.top));
+        ⟨done, ⟨done.data, done.pool, { rw(done.memory); slot_ok.trans(g.handler) },
+            { rw(done.memory); ret.trans(g.stack) }⟩⟩
+    }
+
+    namespace Pair(q: Pair) {
+        fn allocate(f: Resize::Machine::Form, seed: View, m: Bytewise, n: u64) → View {
+            invoke(f.target(), seed, m, q.entry(), n)
+        }
+
+        fn release(plan: Banks::Plan, seed: View, m: Bytewise, h: Storage, arg: Pointer) → View {
+            invoke(plan.target(), seed, m, bv(q.hooks.release, 64), address(h, arg))
+        }
+    }
+
+    struct Checked(texts: Resize::Library::Texts, input: Source::Text, f: Resize::Machine::Form, plan: Banks::Plan, q: Pair) {
+        certificate: Certificate(texts, input, f, q.wrapper, plan, q.hooks),
+        placed: Placed(q),
+    }
+
+    namespace Checked(
+        { texts: Resize::Library::Texts }, { input: Source::Text }, { f: Resize::Machine::Form },
+        { plan: Banks::Plan }, { q: Pair },
+        c: Checked(texts, input, f, plan, q)
+    ) {
+        theorem allocate(
+            { encode: Pointer → u64 }, { h: Storage }, { s: Thread }, { m: Bytewise },
+            g: Supplied(q, encode, h, s, m),
+            seed: View, n: u64,
+        ): Eventually(q.own(), Next(q, encode, h, s, n, q.allocate(f, seed, m, n)), q.allocate(f, seed, m, n)) {
+            let v := q.allocate(f, seed, m, n);
+            have eq: f.target().first(v) = n := argument(f.target(), seed, m, q.entry(), n);
+            have ran :=
+                c.certificate.run(g.wrapper(c.placed, f, seed, n), g.provider(c.placed, f, seed, n), c.placed.sound);
+            Eventually::weaken(own := q.own(), P := Done(f, q.own(), v, q.location(encode), h, s),
+                Q := Next(q, encode, h, s, n, v), v := v, ran, λ w result => {
+                    have ⟨a, given, finish⟩ := result;
+                    rw(eq) in given;
+                    rw(eq) in finish;
+                    after_alloc(v := v, c.placed, g, a, given, finish)
+                })
+        }
+
+        theorem release(
+            { encode: Pointer → u64 }, { h: Storage }, { s: Thread }, { m: Bytewise },
+            g: Supplied(q, encode, h, s, m),
+            seed: View, arg: Pointer,
+            ok: s.pool.Accepts(arg),
+        ): Eventually(q.own(), Returned(q, encode, h, s, arg, q.release(plan, seed, m, h, arg)),
+            q.release(plan, seed, m, h, arg))
+        {
+            let v := q.release(plan, seed, m, h, arg);
+            have ran := Machine::release(c.certificate.code, g.release(c.placed, plan, seed, arg, ok), c.placed.sound);
+            Eventually::weaken(own := q.own(), P := Deallocated(q.own(), v, q.location(encode), h, s, arg),
+                Q := Returned(q, encode, h, s, arg, v), v := v, ran, λ _ out => after_free(v := v, c.placed, g, out))
+        }
+    }
+}

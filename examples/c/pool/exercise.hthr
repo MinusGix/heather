@@ -1,0 +1,95 @@
+// Exercise the proof for every initial request without assuming the
+// image, permissions or storage invariant can be realized. After a
+// success, the same caller may invoke the allocation and release rules
+// on the returned state. The old region is unavailable until release.
+export import self::again;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import std::core::bool;
+import std::core::option;
+import std::tactic::ground;
+
+namespace C::Store::Dynamic::Bank::Machine::Example {
+    namespace Checked(
+        { texts: Resize::Library::Texts }, { input: Source::Text }, { f: Resize::Machine::Form },
+        { plan: Banks::Plan }, { q: Pair },
+        c: Checked(texts, input, f, plan, q)
+    ) {
+        theorem first(encode: Pointer → u64, seed: View, n: u64):
+            Eventually(q.own(),
+                Next(q, encode, storage, state(q.memory(seed.mem)), n, q.allocate(f, seed, q.memory(seed.mem), n)),
+                q.allocate(f, seed, q.memory(seed.mem), n))
+        {
+            c.allocate(c.placed.initial(encode, seed.mem), seed, n)
+        }
+    }
+
+    namespace Next(
+        { q: Pair }, { encode: Pointer → u64 }, { h: Storage }, { s: Thread }, { n: u64 }, { v, w: View },
+        step: Next(q, encode, h, s, n, v, w)
+    ) {
+        theorem positive_request(r: Represents(s.pool, h), pos: positive(n) = true):
+            step.answer = ask(s, None, n, Event::malloc(n), Choice::mk(! rejects(n, h.used), s.error))
+        {
+            have eq: request(s, n) = Choice::mk(! rejects(n, h.used), s.error) := {
+                rw(request, rejects, r.occupancy);
+                Refl()
+            };
+            have ran: Resize::Library::Linked::allocate(policy.hooks(), s, n) =
+                Some(ask(s, None, n, Event::malloc(n), request(s, n))) := policy.give(s, n, pos);
+            rw(eq) in ran;
+            Option::some_inj(step.source.symm.trans(ran))
+        }
+
+        theorem granted(r: Represents(s.pool, h), yes: rejects(n, h.used) = false):
+            w.gpr.rax = h.front.address
+                ∧ step.answer.value = base(s.pool.next)
+                ∧ step.answer.state.pool.Owns(s.pool.next, n)
+                ∧ ((m: u64) → rejects(m, claim(h, n).storage.used) = true)
+        {
+            have ok := Bool::or_false_parts(invalid(n), busy(h.used), yes);
+            have tests := Bool::or_false_parts(n.eq_bit(0), (256: u64).unsigned_lt_bit(n), ok.left);
+            have pos: positive(n) = true := { rw(positive_test, tests.left); Refl() };
+            have eq := step.positive_request(r, pos);
+            rw(yes) in eq;
+            have value := step.done.result;
+            rw(claim, yes) in value;
+            have busy_again: (m: u64) → rejects(m, n) = true := λ m => {
+                rw(rejects, busy, tests.left);
+                match invalid(m) {
+                    true => Refl(),
+                    false => Refl(),
+                }
+            };
+            ⟨value, { rw(eq); Refl() }, { rw(eq); s.pool.active(None, n) },
+                { rw(claim, yes); busy_again }⟩
+        }
+
+        theorem failed(r: Represents(s.pool, h), no: rejects(n, h.used) = true):
+            w.gpr.rax = 0 ∧ w.mem = v.mem ∧ step.answer.value = None ∧ step.answer.state.pool = s.pool
+        {
+            have value := step.done.result;
+            have kept := step.done.effect;
+            rw(claim, no) in value;
+            rw(memory, no) in kept;
+            have why: step.answer.value = None ∧ step.answer.state.pool = s.pool := {
+                match pos: positive(n) {
+                    false => {
+                        have eq := Option::some_inj(step.source.symm.trans(
+                            Resize::Library::Linked::zero(policy.hooks(), s, n, pos)
+                        ));
+                        rw(eq);
+                        ⟨Refl(), Refl()⟩
+                    },
+                    true => {
+                        have eq := step.positive_request(r, pos);
+                        rw(no) in eq;
+                        rw(eq);
+                        ⟨Refl(), Refl()⟩
+                    },
+                }
+            };
+            ⟨value, kept, why⟩
+        }
+    }
+}

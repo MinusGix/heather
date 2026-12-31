@@ -1,0 +1,122 @@
+// Reserving the front after release and copying into the spare on
+// resize both refine the same fresh allocation operation.
+export import self::storage;
+import std::core::option;
+import std::num::nat;
+import std::tactic::ground;
+
+namespace C::Store::Dynamic::Bank {
+    namespace Storage(h: Storage) {
+        fn reserve(n: u64) → Storage { h with { used = n } }
+
+        fn clear → Storage { h.reserve(0) }
+
+        fn copy(n: u64) → Storage {
+            let length := if n.to_nat() < h.used.to_nat() { n } else { h.used };
+            let out := h.spare with {
+                data = λ i => if i < length.to_nat() { h.front.data(i) } else { h.spare.data(i) },
+            };
+            Storage::mk(n, out, h.front)
+        }
+
+        theorem copied(
+            n: u64, i: ℕ,
+            was: i < h.used.to_nat(),
+            kept: i < n.to_nat(),
+        ): h.copy(n).front.data(i) = h.front.data(i) {
+            if smaller: n.to_nat() < h.used.to_nat() {
+                by ground(copy, smaller, kept)
+            } else {
+                by ground(copy, smaller, was)
+            }
+        }
+    }
+
+    theorem unique(
+        s: Pool, n: u64, fill: ℕ → Pointers::Cell,
+        free: Idle(s),
+        id: ℕ, m: u64,
+        live: s.allocate(n, fill).Owns(id, m),
+    ): id = s.next ∧ m = n {
+        if same: id = s.next {
+            have given := live.left;
+            rw(same) in given;
+            have eq := Option::some_inj(given.symm.trans(s.created(n, fill).left));
+            ⟨same, cong_fn(λ z => z.size, eq)⟩
+        } else {
+            have before: s.Owns(id, m) := ⟨
+                Eq::trans(Eq::symm(Condition::skipped(same)), live.left),
+                Eq::trans(Eq::symm(Condition::skipped(same)), live.right),
+            ⟩;
+            false_elim(free(id, m, before))
+        }
+    }
+
+    theorem make(
+        s: Pool, p: Pointer, n: u64, a, b: Region,
+        apart: Disjoint(a.address, b.address),
+        bound: s.Bounded(),
+        free: Idle(s.release(p)),
+        ok: invalid(n) = false,
+        content: (i: ℕ) → i < n.to_nat()
+            → s.resized(p, n).cells((s.next, i)) ≠ Pointers::Cell::unknown
+            → a.data(i) = s.resized(p, n).cells((s.next, i)),
+    ): Represents(s.resized(p, n), Storage::mk(n, a, b)) {
+        have next: s.resized(p, n).next = Succ(s.next) :=
+            { rw(Pool::resized, Pool::allocate, Pool::next_release); Refl() };
+        have only: (id: ℕ) → (m: u64) → s.resized(p, n).Owns(id, m) → id = s.next ∧ m = n := λ id m live => {
+            have eq := unique(s.release(p), n, s.old(p), free, id, m, live);
+            rw(Pool::next_release) in eq;
+            eq
+        };
+        have active: occupied_by_pool(s.resized(p, n)) = busy(n) := {
+            have eq := Bool::or_false_parts(n.eq_bit(0), (256: u64).unsigned_lt_bit(n), ok);
+            rw(occupied_by_pool, next, busy, eq.left);
+            eligible(s.resized(p, n), base(s.next), ⟨Refl(), n, s.active(p, n)⟩)
+        };
+        ⟨
+            s.resized_bounded(p, n, bound),
+            apart,
+            active,
+            Inr(ok),
+            λ id m live => {
+                have eq := only(id, m, live);
+                ⟨{ rw(eq.left); next.symm }, eq.right⟩
+            },
+            λ id m live => {
+                have eq := only(id, m, live);
+                rw(eq.left, eq.right);
+                content
+            },
+        ⟩
+    }
+
+    namespace Represents({ s: Pool }, { h: Storage }, r: Represents(s, h)) {
+        theorem release(id: ℕ, n: u64, own: s.Owns(id, n)): Represents(s.release(base(id)), h.clear()) {
+            start(s.release(base(id)), h.front, h.spare, r.separate, s.release_bounded(base(id), r.bounded),
+                r.drop(id, n, own))
+        }
+
+        theorem reserve(n: u64, ok: rejects(n, h.used) = false): Represents(s.resized(None, n), h.reserve(n)) {
+            have pair := Bool::or_false_parts(invalid(n), busy(h.used), ok);
+            make(s, None, n, h.front, h.spare, r.separate, r.bounded, r.idle(pair.right), pair.left,
+                λ i inside known => false_elim(known(s.content(None, n, i, inside))))
+        }
+
+        theorem copy(
+            id: ℕ, old, n: u64,
+            own: s.Owns(id, old),
+            ok: invalid(n) = false,
+        ): Represents(s.resized(base(id), n), h.copy(n)) {
+            make(s, base(id), n, h.copy(n).front, h.front, r.separate.swap, r.bounded, r.drop(id, old, own), ok,
+                λ i inside known => if was: i < old.to_nat() {
+                    have prefix := s.prefix(id, old, n, own, i, was, inside);
+                    have data := r.bytes(id, old, own, i, was, λ e => known(prefix.trans(e)));
+                    have before: i < h.used.to_nat() := { rw(-r.recent(id, old, own).right); was };
+                    h.copied(n, i, before, inside).trans(data).trans(prefix.symm)
+                } else {
+                    false_elim(known(s.tail(id, old, n, own, i, by omega, inside)))
+                })
+        }
+    }
+}

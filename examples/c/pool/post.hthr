@@ -1,0 +1,79 @@
+// A read and a write of used, a read of front after the write, and
+// the return word. No instruction in the allocator touches the backing
+// storage. Account for the exact write, even on the path through RET.
+export import self::code;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Compare;
+import std::core::bool;
+
+namespace C::Store::Dynamic::Bank::Machine {
+    fn slot(a: Linear) → Range { Range::mk(a, 8) }
+
+    fn word(m: Bytewise, a: Linear) → u64 { m.word(64, 8, a) }
+
+    fn after(m: Bytewise, a: Linear, n: u64) → Bytewise { m.write(8, a, n) }
+
+    struct Back(v, w: View) {
+        returned: HasReturned(v, w),
+        vectors: w.vec = v.vec,
+        registers: w.gpr = v.gpr with { rax = w.gpr.rax, rcx = w.gpr.rcx, rdx = w.gpr.rdx, rsp = w.gpr.rsp },
+    }
+
+    struct Returned(v: View, h: Storage, n: u64, save: Linear, w: View) {
+        back: Back(v, w),
+        effect: (rejects(n, h.used) = true ∧ w.gpr.rax = 0 ∧ w.mem = v.mem)
+            ∨ (rejects(n, h.used) = false ∧ w.gpr.rax = h.front.address ∧ w.mem = after(v.mem, save, n)),
+    }
+
+    struct CanWrite(own: Rights, v: View, a: Linear) {
+        writes: own.Writes(slot(a)),
+        apart: slot(a).Apart(v.top()),
+    }
+
+    theorem kept(m: Bytewise, a, x, b: Linear, h: slot(a).Apart(slot(b))): word(after(m, a, x), b) = word(m, b) {
+        Bytewise::same_word(_, _, 64, 8, b, m.write_elsewhere(8, a, x, slot(b), h))
+    }
+
+    namespace CanWrite({ own: Rights }, { v: View }, { a: Linear }, ok: CanWrite(own, v, a)) {
+        theorem ret(n: u64): word(after(v.mem, a, n), v.gpr.rsp) = v.returnTo() {
+            kept(v.mem, a, n, v.gpr.rsp, ok.apart)
+        }
+
+        theorem lands(c: Called(own, v), n: u64): word(after(v.mem, a, n), v.gpr.rsp).to_nat() < 2 ^ 47 {
+            rw(ok.ret(n));
+            c.lands
+        }
+    }
+
+    struct Access(f: Banks::Plan, own: Rights, v: View, h: Storage) {
+        call: Called(own, v),
+        read: own.Reads(slot(f.check_at(v.rip))),
+        used: word(v.mem, f.check_at(v.rip)) = h.used,
+        store: CanWrite(own, v, f.save_at(v.rip)),
+        load: own.Reads(slot(f.front_at(v.rip))),
+        front: (n: u64) → word(after(v.mem, f.save_at(v.rip), n), f.front_at(v.rip)) = h.front.address,
+    }
+
+    fn occupied_at(f: Banks::Plan, v: View) → Bool {
+        ! beq(word(v.mem, f.check_at(v.rip)) - 0, bv(0, 64))
+    }
+
+    theorem too_large(n, used: u64, no: invalid(n) = true): rejects(n, used) = true { rw(rejects, no); Refl() }
+
+    theorem checked(
+        { f: Banks::Plan }, { own: Rights }, { v: View }, { h: Storage },
+        g: Access(f, own, v, h),
+        n: u64,
+        ok: invalid(n) = false,
+    ): rejects(n, h.used) = occupied_at(f, v) {
+        rw(rejects, ok, occupied_at, g.used, occupied);
+        Refl()
+    }
+
+    fn Goal(f: Banks::Plan, v: View, h: Storage) → View → Sort {
+        Returned(v, h, f.target().first(v), f.save_at(v.rip))
+    }
+}

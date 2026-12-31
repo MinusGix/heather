@@ -275,8 +275,7 @@ default budget. We did not use it to certify the x86 results. The
 inputs, wire digests, trials and linked ranges against trusted build
 outputs before rendering. To check proofs again, rerun the experiment.
 
-A useful next extension would connect a small, real allocator's storage
-invariant to the policy. A bump allocator with no release would supply
-too little evidence for these callers. Choose one that can fail, copy
-a retained prefix and release an old block. Keep the source failure
-distinction, the same indirect calls and the existing caller contracts.
+[A bounded allocator](c-libuv-pool.md) now supplies the proof for the
+indirect call in `uv__malloc`. It can fail, copy the retained prefix
+and release an old block. The two failure policies have different
+effects on the very same storage.

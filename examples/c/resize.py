@@ -50,25 +50,28 @@ def definitions(out, row):
     return body
 
 
-def dispatch(row):
+def dispatch(row, *, exercise=True):
     key = tag(row)
     windows = str(row["profile"] == "mingw").lower()
     padding = str(row["driver"] == "gcc").lower()
     code = literal(bytes.fromhex(row["bytes"]))
     form, site = f"{key}_form", f"{key}_site"
-    handler = f"bv({row['handler']:#x}, 64)"
     args = f"Library::{key}, {form}, {site}"
-    return [
+    entries = [
         f"    fn {form} → Form {{ Form::mk({windows}, {padding}, {row['relative']:#x}) }}",
         f"    fn {site} → Site {{ Site::mk({row['entry']:#x}, {row['address']:#x}, {code}) }}",
         f"    theorem {key}_match: Matched({form}, {site}) {{\n"
         f"        ⟨Refl(), Refl(), Code::decoded({form}.code(), Refl(), λ _ _ => Refl(), λ _ _ => Refl())⟩\n    }}",
         f"    theorem {key}_wrapper: Certificate({args}) {{\n"
         f"        issue({args}, Library::{key}_proof, {key}_match)\n    }}",
-        f"    theorem {key}_all: Example::Test({form}, {site}, {handler}) {{\n"
-        f"        Example::exercise({args}, {handler}, {key}_wrapper,\n"
-        f"            ⟨Refl(), Refl(), le_of_leb(Refl()), le_of_leb(Refl())⟩, le_of_leb(Refl()))\n    }}",
     ]
+    if exercise:
+        handler = f"bv({row['handler']:#x}, 64)"
+        entries.append(
+            f"    theorem {key}_all: Example::Test({form}, {site}, {handler}) {{\n"
+            f"        Example::exercise({args}, {handler}, {key}_wrapper,\n"
+            f"            ⟨Refl(), Refl(), le_of_leb(Refl()), le_of_leb(Refl())⟩, le_of_leb(Refl()))\n    }}")
+    return entries
 
 
 def module(rows, out, machine):

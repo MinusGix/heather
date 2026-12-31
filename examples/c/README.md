@@ -1192,6 +1192,27 @@ and `errno.csv` give the exact byte ranges. The report checks the
 saved inputs and digests against the trusted run. Rebuild to check
 the proofs again.
 
+### Run a bounded allocator
+
+To supply the callback proof above, link libuv with a C allocator
+with one live request and two backing regions. Keep the same trusted
+libuv build outputs and use fresh output directories.
+
+```sh
+python3 examples/c/pool.py "$LIBUV" target/uv-linux --out target/pool-linux --controls
+python3 examples/c/pool.py "$LIBUV" target/uv-win --out target/pool-win --controls \
+  --windows --sysroot /usr/x86_64-w64-mingw32
+```
+
+Each invocation runs four linked clients. `allocator.json` records
+the source intervals, build commands, executable slices and results.
+`allocator.hthr` has both compilers' definitions and one `client`
+theorem per pair. The [machine proof](pool/machine.hthr) covers
+`uv__malloc` through its return and the `bank_free` callback.
+The [source proof](pool/verified.hthr) includes resizing and the
+two failure policies. See [the allocator study](../../docs/surveys/c-libuv-pool.md)
+for the entry conditions and scope of the execution tests.
+
 ### Compare enum clients
 
 For the smallest experiment run the first command without `--build`

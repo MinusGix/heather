@@ -1,0 +1,73 @@
+// A single load bias covers both the code and its data. A certificate
+// for this linked image supplies the allocator execution to a caller.
+export import self::link;
+export import self::gcc;
+export import self::clang;
+import x86::Thread::Image;
+import x86::Thread::Shows;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+
+namespace C::Store::Dynamic::Bank::Machine {
+    theorem leads(
+        f: Banks::Plan, own: Rights, v: View, h: Storage,
+        g: Access(f, own, v, h),
+    ): Program::Leads(own, v.rip, f.malloc(), [], Goal(f, v, h), 0, v) {
+        match f generalizing (g) {
+            mk(win, opt, t, s, r, d) => match win generalizing (g) {
+                false => match opt generalizing (g) {
+                    false => gcc_linux(own, v, h, t, s, r, d, g),
+                    true => clang_linux(own, v, h, t, s, r, d, g),
+                },
+                true => match opt generalizing (g) {
+                    false => gcc_windows(own, v, h, t, s, r, d, g),
+                    true => clang_windows(own, v, h, t, s, r, d, g),
+                },
+            },
+        }
+    }
+
+    struct Start(site: Banks::Site, bias: Linear, own: Rights, v: View, p: Location, h: Storage, e: u32) {
+        call: Called(own, v),
+        entry: v.rip = site.handler(bias),
+        held: own.Holds(v.rip, site.allocate),
+        base: p.used = site.used(bias),
+        data: Resident(own, p, h, e, v.mem),
+        apart: slot(p.used).Apart(v.top()),
+    }
+
+    namespace Start(
+        { site: Banks::Site }, { bias: Linear }, { own: Rights }, { v: View }, { p: Location }, { h: Storage }, { e: u32 },
+        a: Start(site, bias, own, v, p, h, e)
+    ) {
+        theorem access({ f: Banks::Plan }, m: Banks::Match(f, site)): Access(f, own, v, h) {
+            have check := m.test_at(bias, v.rip, a.entry).trans(a.base.symm);
+            have save := m.write_at(bias, v.rip, a.entry).trans(a.base.symm);
+            have front: f.front_at(v.rip) = p.front() := {
+                rw(Location::front, a.base);
+                m.load_at(bias, v.rip, a.entry)
+            };
+            ⟨a.call,
+                { rw(check); λ x at => Inr(a.data.writes(x, at)) },
+                { rw(check); a.data.used },
+                { rw(save); ⟨a.data.writes, a.apart⟩ },
+                { rw(front); a.data.read },
+                { rw(save, front); a.data.load }⟩
+        }
+
+        theorem run(
+            { f: Banks::Plan },
+            m: Banks::Match(f, site), sound: Rights::Sound(own),
+        ): Eventually(own, Returned(v, h, f.target().first(v), p.used), v) {
+            have code := Banks::lines(own, sound, v.rip, site.allocate, f.malloc(), m.first, m.malloc, a.held);
+            have right := Program::run(own := own, base := v.rip, lines := f.malloc(), code, [], Goal(f, v, h),
+                0, v, Linear::plus_zero(v.rip).symm, leads(f, own, v, h, a.access(m)));
+            have at := m.write_at(bias, v.rip, a.entry).trans(a.base.symm);
+            rw(Goal, at) in right;
+            right
+        }
+    }
+}

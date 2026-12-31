@@ -24,6 +24,7 @@ namespace C::Resize::Machine {
         memory: w.mem = v.mem,
         vectors: w.vec = v.vec,
         direction: w.flags.df = v.flags.df,
+        kept: w.kept = v.kept,
     }
 
     fn Stop(f: Form, v, w: View) → Sort {
@@ -51,7 +52,7 @@ namespace C::Resize::Machine {
                         have pos := take(v.gpr.rdi, nz);
                         have target := g.slot(pos);
                         (Rights::reading(Form::mk(false, false, d).slot(v), 8, target.reads),
-                            (target.lands, Inr(⟨pos, Tail::mk(Refl(), Refl(), Refl(), Refl(), Refl())⟩)))
+                            (target.lands, Inr(⟨pos, Tail::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl())⟩)))
                     },
                 ),
                 true => λ us => (
@@ -62,7 +63,7 @@ namespace C::Resize::Machine {
                         have pos := take(v.gpr.rdi, nz);
                         have target := g.slot(pos);
                         (Rights::reading(Form::mk(false, true, d).slot(v), 8, target.reads),
-                            (target.lands, Inr(⟨pos, Tail::mk(Refl(), Refl(), Refl(), Refl(), Refl())⟩)))
+                            (target.lands, Inr(⟨pos, Tail::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl())⟩)))
                     },
                 ),
             },
@@ -75,7 +76,7 @@ namespace C::Resize::Machine {
                         have pos := take(v.gpr.rcx, nz);
                         have target := g.slot(pos);
                         (Rights::reading(Form::mk(true, false, d).slot(v), 8, target.reads),
-                            (target.lands, Inr(⟨pos, Tail::mk(Refl(), Refl(), Refl(), Refl(), Refl())⟩)))
+                            (target.lands, Inr(⟨pos, Tail::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl())⟩)))
                     },
                 ),
                 true => λ us => (
@@ -86,7 +87,7 @@ namespace C::Resize::Machine {
                         have pos := take(v.gpr.rcx, nz);
                         have target := g.slot(pos);
                         (Rights::reading(Form::mk(true, true, d).slot(v), 8, target.reads),
-                            (target.lands, Inr(⟨pos, Tail::mk(Refl(), Refl(), Refl(), Refl(), Refl())⟩)))
+                            (target.lands, Inr(⟨pos, Tail::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl())⟩)))
                     },
                 ),
             },

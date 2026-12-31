@@ -1,0 +1,53 @@
+// Apply a linked result to a running x86 thread. The allocation theorem
+// starts at libuv's entry. The release theorem starts at the callback.
+export import self::release;
+import x86::Base::Lts;
+import x86::Base::Table;
+import x86::Config::Config;
+import x86::Isa;
+import x86::Machine::Machine;
+import x86::Machine::Processor;
+import x86::Thread::Assumptions;
+import x86::Thread::Inside;
+import x86::Thread::Shows;
+import x86::Thread::Theorem;
+import x86::Thread::Theorem::{ Arrives };
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Store::Dynamic::Bank::Machine::Certificate(
+    { q: Resize::Library::Texts }, { input: Source::Text }, { f: Resize::Machine::Form },
+    { entry: Resize::Machine::Site }, { plan: Banks::Plan }, { site: Banks::Site },
+    c: Certificate(q, input, f, entry, plan, site)
+) {
+    theorem on_machine(
+        { n: ℕ }, { cfg: Config(n) }, { all: Rights }, { trace: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) },
+        { calm: Undisturbed(_, Isa::x86Isa, cfg, all, trace) }, { t: ℕ }, { v: View },
+        start: Stands(n, cfg, all, trace, calm, t, v),
+        { bias: Linear }, { own: Rights }, { p: Location }, { h: Storage }, { s: Thread },
+        call: Resize::Machine::Entry(f, entry, bias, site.handler(bias), own, v),
+        hooks: Installed(site, bias, own, v, p, h, s),
+        sub: Rights::Within(own, all),
+        sound: Rights::Sound(own),
+    ): Arrives(n, cfg, all, trace, calm, Eventually::Keeping(own, v.mem, Done(f, own, v, p, h, s)), t) {
+        let goal := Done(f, own, v, p, h, s);
+        one_thread(cfg, all, trace, calm, Eventually::Keeping(own, v.mem, goal), t, start.home, v, start.runs,
+            start.ready, start.shows, Eventually::inside(own := own, all := all, sub, Q := goal, v := v,
+                c.run(call, hooks, sound)))
+    }
+
+    theorem free_on_machine(
+        { n: ℕ }, { cfg: Config(n) }, { all: Rights }, { trace: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) },
+        { calm: Undisturbed(_, Isa::x86Isa, cfg, all, trace) }, { t: ℕ }, { v: View },
+        start: Stands(n, cfg, all, trace, calm, t, v),
+        { bias: Linear }, { own: Rights }, { p: Location }, { h: Storage }, { s: Thread }, { arg: Pointer },
+        call: FreeCall(plan, site, bias, own, v, p, h, s, arg),
+        sub: Rights::Within(own, all),
+        sound: Rights::Sound(own),
+    ): Arrives(n, cfg, all, trace, calm, Eventually::Keeping(own, v.mem, Deallocated(own, v, p, h, s, arg)), t) {
+        let goal := Deallocated(own, v, p, h, s, arg);
+        one_thread(cfg, all, trace, calm, Eventually::Keeping(own, v.mem, goal), t, start.home, v, start.runs,
+            start.ready, start.shows, Eventually::inside(own := own, all := all, sub, Q := goal, v := v,
+                release(c.code, call, sound)))
+    }
+}

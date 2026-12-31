@@ -1,0 +1,122 @@
+// A witness in the linked address space. Include a real stack grant
+// and distinct storage for both backing regions and the error slot.
+export import self::initialize;
+export import examples::c::resize::exercise;
+import x86::Thread::Image;
+import x86::Thread::Arith;
+import x86::Thread::Start::{ Stack::has };
+import x86::Thread::Pieces;
+import x86::Thread::Fetch;
+import x86::Thread::Shows;
+import x86::Thread::Ranges;
+import std::core::option;
+
+namespace C::Store::Dynamic::Bank::Machine::Example {
+    struct Pair {
+        wrapper: Resize::Machine::Site,
+        hooks: Banks::Site,
+    }
+
+    fn stack → Stack { Resize::Machine::Example::stack }
+
+    fn sp → Linear { Resize::Machine::Example::sp }
+
+    fn back → Linear { Resize::Machine::Example::back }
+
+    fn left → ℕ { 0x400000000000 }
+
+    fn right → ℕ { left + 256 }
+
+    fn error → ℕ { right + 256 }
+
+    fn raw(base, count: ℕ) → Part { Part::mk(base, Use::write, List::replicate(count, bv(0, 8))) }
+
+    fn region(n: ℕ) → Region { Region::mk(bv(n, 64), λ _ => Pointers::Cell::unknown) }
+
+    fn storage → Storage { Storage::mk(0, region(left), region(right)) }
+
+    namespace Pair(q: Pair) {
+        fn entry → Linear { bv(q.wrapper.entry, 64) }
+
+        fn slot_address → Linear { bv(q.wrapper.address, 64) }
+
+        fn used → Linear { bv(q.hooks.data, 64) }
+
+        fn location(encode: Pointer → u64) → Location { Location::mk(q.used(), bv(error, 64), encode) }
+
+        fn malloc → Part { Part::mk(q.hooks.malloc, Use::run, q.hooks.allocate) }
+
+        fn free → Part { Part::mk(q.hooks.release, Use::run, q.hooks.clear) }
+
+        fn call → Part { Resize::Machine::Example::text(q.wrapper) }
+
+        fn image → Image {
+            Image::mk(q.wrapper.entry, [
+                q.malloc(), q.free(), q.call(), raw(q.wrapper.address, 32),
+                raw(q.hooks.data, 8), raw(q.hooks.data + 8, 8), raw(q.hooks.data + 16, 8),
+                raw(left, 256), raw(right, 256), raw(error, 4),
+            ])
+        }
+
+        fn own → Rights { q.image().rights(stack, []) }
+
+        fn initial → Words {
+            [(q.used(), 0), (q.used() + 8, bv(left, 64)), (q.used() + 16, bv(right, 64)),
+                (q.slot_address(), bv(q.hooks.malloc, 64)), (sp, back)]
+        }
+
+        fn mapped(m: Bytewise) → Bytewise {
+            λ a => match q.image().at(a) {
+                Some((_, b)) => b,
+                None => m(a),
+            }
+        }
+
+        fn memory(m: Bytewise) → Bytewise { write(q.mapped(m), q.initial()) }
+    }
+
+    struct Placed(q: Pair) {
+        order: q.image().ordered(),
+        away: q.image().ends_by(stack.low),
+        words: ordered(q.initial()) = true,
+        slot: disjoint(q.used(), q.slot_address(), 8) = true,
+        top: disjoint(q.used(), sp, 8) = true,
+        front: disjoint(q.used(), bv(left, 64), 256) = true,
+        spare: disjoint(q.used(), bv(right, 64), 256) = true,
+        errno: disjoint(q.used(), bv(error, 64), 4) = true,
+        lands: bv(q.hooks.malloc, 64).to_nat() < 2 ^ 47,
+    }
+
+    namespace Placed({ q: Pair }, p: Placed(q)) {
+        theorem sound: Rights::Sound(q.own()) {
+            q.image().sound(stack, [], p.order, Resize::Machine::Example::low_stack)
+        }
+
+        theorem runs: q.own().Holds(q.entry(), q.wrapper.bytes) {
+            q.image().runs(stack, [], p.order, q.image().apart(stack, p.away), q.call(), Inr(Inr(Inl(Refl()))), Refl())
+        }
+
+        theorem handler: q.own().Holds(bv(q.hooks.malloc, 64), q.hooks.allocate) {
+            q.image().runs(stack, [], p.order, q.image().apart(stack, p.away), q.malloc(), Inl(Refl()), Refl())
+        }
+
+        theorem free: q.own().Holds(bv(q.hooks.release, 64), q.hooks.clear) {
+            q.image().runs(stack, [], p.order, q.image().apart(stack, p.away), q.free(), Inr(Inl(Refl())), Refl())
+        }
+
+        theorem writes(
+            base, n: ℕ,
+            mem: Mem(raw(base, n), q.image().parts),
+            size: raw(base, n).bytes.length() = n,
+        ): q.own().Writes(Range::mk(bv(base, 64), n)) {
+            λ a h => {
+                let i := Bits::toNat(a - bv(base, 64));
+                have below: i < raw(base, n).bytes.length() := { rw(size); h };
+                have ⟨b, at⟩ := Resize::Machine::Example::cell(raw(base, n).bytes, i, below);
+                have here := q.image().byte_at(p.order, raw(base, n), mem, i, b, at);
+                have actual: q.image().at(a) = Some((Use::write, b)) := { rw(-Linear::reach(bv(base, 64), a)); here };
+                q.image().writes(stack, [], a, b, actual)
+            }
+        }
+    }
+}

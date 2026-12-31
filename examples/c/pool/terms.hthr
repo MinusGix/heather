@@ -1,0 +1,152 @@
+// C expressions for the two-region allocator. Track pointer assignment
+// separately from memory. Swapping two addresses does not copy any data.
+export import self::changes;
+import std::core::option;
+
+namespace C::Store::Dynamic::Bank::Body {
+    inductive Word {
+        request,
+        used,
+        length,
+        literal(x: u64),
+    }
+
+    inductive Ptr {
+        argument,
+        front,
+        spare,
+        out,
+        null,
+    }
+
+    inductive Test {
+        is_null(p: Ptr),
+        non_null(p: Ptr),
+        equal(a, b: Word),
+        different(a, b: Word),
+        above(a, b: Word),
+    }
+
+    inductive Action {
+        ret(p: Ptr),
+        malloc(n: Word),
+        free(p: Ptr),
+        set_used(n: Word),
+        set_front(p: Ptr),
+        set_spare(p: Ptr),
+        declare_out(p: Ptr),
+        select(a, b, yes, no: Word),
+        memcpy(dst, src: Ptr, n: Word),
+    }
+
+    // A disjunction of tests guarding a straight-line block. None
+    // denotes an unconditional statement.
+    struct Clause {
+        guard: Option<List<Test>>,
+        actions: List<Action>,
+    }
+
+    fn Program → Sort { List<Clause> }
+
+    struct Functions {
+        allocate: Program,
+        release: Program,
+        resize: Program,
+    }
+
+    // first and second denote physical blocks, independent of the
+    // contents of the two pointer fields at any point in a call.
+    inductive Point {
+        first,
+        second,
+        null,
+    }
+
+    struct Frame {
+        first: Region,
+        second: Region,
+        used: u64,
+        front: Point,
+        spare: Point,
+        p: Option<Point>,
+        n: Option<u64>,
+        length: Option<u64>,
+        out: Option<Point>,
+    }
+
+    fn enter(h: Storage, p: Option<Point>, n: Option<u64>) → Frame {
+        Frame::mk(h.front, h.spare, h.used, Point::first, Point::second, p, n, None, None)
+    }
+
+    namespace Frame(f: Frame) {
+        fn number(x: Word) → Option<u64> {
+            match x {
+                request => f.n,
+                used => Some(f.used),
+                length => f.length,
+                literal(n) => Some(n),
+            }
+        }
+
+        fn pointer(x: Ptr) → Option<Point> {
+            match x {
+                argument => f.p,
+                front => Some(f.front),
+                spare => Some(f.spare),
+                out => f.out,
+                null => Some(Point::null),
+            }
+        }
+
+        fn test(t: Test) → Option<Bool> {
+            match t {
+                is_null(p) => {
+                    let v <- f.pointer(p);
+                    Some(match v {
+                        null => true,
+                        _ => false,
+                    })
+                },
+                non_null(p) => {
+                    let v <- f.pointer(p);
+                    Some(match v {
+                        null => false,
+                        _ => true,
+                    })
+                },
+                equal(a, b) => {
+                    let x <- f.number(a);
+                    let y <- f.number(b);
+                    Some(x.eq_bit(y))
+                },
+                different(a, b) => {
+                    let x <- f.number(a);
+                    let y <- f.number(b);
+                    Some(! x.eq_bit(y))
+                },
+                above(a, b) => {
+                    let x <- f.number(a);
+                    let y <- f.number(b);
+                    Some(y.unsigned_lt_bit(x))
+                },
+            }
+        }
+
+        fn either(ts: List<Test>) → Option<Bool> {
+            match ts {
+                [] => Some(false),
+                [t, .._] with (rest) => {
+                    let b <- f.test(t);
+                    if b { Some(true) } else { rest }
+                },
+            }
+        }
+
+        fn enabled(c: Clause) → Option<Bool> {
+            match c.guard {
+                None => Some(true),
+                Some(ts) => f.either(ts),
+            }
+        }
+    }
+}

@@ -1,0 +1,101 @@
+// Fixed local names for this family. Parse every statement between
+// the declaration of storage and the end of bank_realloc. The public
+// header fixes the storage and size_t types for the translation unit.
+export import self::result;
+export import examples::c::source::expressions;
+import std::core::option;
+
+namespace C::Store::Dynamic::Bank::Body {
+    fn field(id: Source::Text) → Parser<Source::Text, Source::Text> {
+        Source::symbol(b"storage").then(Source::symbol(b".")).then(Source::symbol(id))
+    }
+
+    fn literal(text: Source::Text) → Option<Word> {
+        let term <- Source::integer(text);
+        match term {
+            number(_, _, n) => Some(Word::literal(BitVec::of_nat(n))),
+            _ => None,
+        }
+    }
+
+    fn number → Parser<Source::Text, Word> {
+        let n := Source::symbol(b"n").map(λ _ => Word::request);
+        let used := field(b"used").map(λ _ => Word::used);
+        let size := Source::symbol(b"length").map(λ _ => Word::length);
+        n.or(size).or(used.attempt()).or(Parser::recognize(literal, "a size"))
+    }
+
+    fn pointer → Parser<Source::Text, Ptr> {
+        let p := Source::symbol(b"p").map(λ _ => Ptr::argument);
+        let out := Source::symbol(b"out").map(λ _ => Ptr::out);
+        let front := field(b"front").map(λ _ => Ptr::front);
+        let spare := field(b"spare").map(λ _ => Ptr::spare);
+        p.or(out).or(front.attempt()).or(spare.attempt()).or(Source::symbol(b"0").map(λ _ => Ptr::null))
+    }
+
+    fn test → Parser<Source::Text, Test> {
+        let check: Parser<Source::Text, Test> := {
+            let p <- pointer;
+            let eq := Source::symbol(b"==").map(λ _ => Test::is_null(p));
+            let ne := Source::symbol(b"!=").map(λ _ => Test::non_null(p));
+            eq.or(ne).before(Source::symbol(b"0"))
+        };
+        let cmp: Parser<Source::Text, Test> := {
+            let a <- number;
+            let eq := Source::symbol(b"==").then(number).map(Test::equal(a));
+            let ne := Source::symbol(b"!=").then(number).map(Test::different(a));
+            eq.or(ne).or(Source::symbol(b">").then(number).map(Test::above(a)))
+        };
+        check.attempt().or(cmp)
+    }
+
+    fn length → Parser<Source::Text, Action> {
+        let a <- Source::symbol(b"size_t").then(Source::symbol(b"length")).then(Source::symbol(b"=")).then(number);
+        let b <- Source::symbol(b"<").then(number);
+        let yes <- Source::symbol(b"?").then(number);
+        let no <- Source::symbol(b":").then(number);
+        Parser::pure(Action::select(a, b, yes, no))
+    }
+
+    fn copy → Parser<Source::Text, Action> {
+        let d <- Source::symbol(b"memcpy").then(Source::symbol(b"(")).then(pointer);
+        let s <- Source::symbol(b",").then(pointer);
+        let n <- Source::symbol(b",").then(number).before(Source::symbol(b")"));
+        Parser::pure(Action::memcpy(d, s, n))
+    }
+
+    fn star → Parser<Source::Text, Source::Text> { Source::symbol(b"void").then(Source::symbol(b"*")) }
+
+    fn action → Parser<Source::Text, Action> {
+        let malloc := Source::symbol(b"bank_malloc").then(Source::grouped(number)).map(Action::malloc);
+        let ret := Source::symbol(b"return").then(malloc.or(pointer.map(Action::ret)));
+        let free := Source::symbol(b"bank_free").then(Source::grouped(pointer)).map(Action::free);
+        let out := star.then(Source::symbol(b"out")).then(Source::symbol(b"=")).then(pointer).map(Action::declare_out);
+        let used := field(b"used").then(Source::symbol(b"=")).then(number).map(Action::set_used);
+        let front := field(b"front").then(Source::symbol(b"=")).then(pointer).map(Action::set_front);
+        let spare := field(b"spare").then(Source::symbol(b"=")).then(pointer).map(Action::set_spare);
+        ret.or(free).or(length).or(out).or(copy).or(used.attempt()).or(front.attempt()).or(spare).before(Source::symbol(b";"))
+    }
+
+    fn clause → Parser<Source::Text, Clause> {
+        let first <- Source::symbol(b"if").then(Source::grouped(test.separated(Source::symbol(b"||")))).optional();
+        let body := Source::symbol(b"{").then(action.some()).before(Source::symbol(b"}"));
+        let actions <- body.or(action.map(λ a => [a]));
+        Parser::pure(Clause::mk(first, actions))
+    }
+
+    fn program → Parser<Source::Text, Program> { Source::symbol(b"{").then(clause.some()).before(Source::symbol(b"}")) }
+
+    fn functions → Parser<Source::Text, Functions> {
+        let n := Source::symbol(b"size_t").then(Source::symbol(b"n"));
+        let p := star.then(Source::symbol(b"p"));
+        let _ <- Source::symbol(b"struct").then(Source::symbol(b"banks")).then(Source::symbol(b"storage")).then(Source::symbol(b";"));
+        let allocate <- star.then(Source::symbol(b"bank_malloc")).then(Source::grouped(n)).then(program);
+        let release <- Source::symbol(b"void").then(Source::symbol(b"bank_free")).then(Source::grouped(p)).then(program);
+        let args := Source::grouped(p.then(Source::symbol(b",")).then(n));
+        let resize <- star.then(Source::symbol(b"bank_realloc")).then(args).then(program);
+        Parser::pure(Functions::mk(allocate, release, resize))
+    }
+
+    fn read(q: Source::Text) → Option<Functions> { Source::whole_text(functions, q) }
+}

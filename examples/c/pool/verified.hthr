@@ -1,0 +1,107 @@
+// Whole-call refinement. Both C resize definitions can use the same
+// storage invariant. A failed positive request separates their effects.
+export import self::trial;
+import std::core::option;
+import std::core::bool;
+import std::num::nat;
+import std::tactic::ground;
+
+namespace C::Store::Dynamic::Bank {
+    namespace Trial(s: Thread, h: Storage, n: u64, r: Represents(s.pool, h)) {
+        theorem fresh(pos: positive(n) = true): Trial(Body::code, s, h, None, n) {
+            have eq: request(s, n) = Choice::mk(! rejects(n, h.used), s.error) := {
+                rw(request, rejects, r.occupancy);
+                Refl()
+            };
+            have ran := Body::fresh(h, n);
+            rw(claim) in ran;
+            match test: rejects(n, h.used) {
+                true => {
+                    refused(s, h, None, n, r, (), pos, eq, ran)
+                },
+                false => {
+                    given(s, h, None, n, (), pos, eq, h.reserve(n), ran, r.reserve(n, test))
+                },
+            }
+        }
+
+        theorem live(
+            id: ℕ, old: u64,
+            owns: s.pool.Owns(id, old),
+            pos: positive(n) = true,
+        ): Trial(Body::code, s, h, base(id), n) {
+            have input: s.pool.Accepts(base(id)) := ⟨Refl(), old, owns⟩;
+            have nz := nonzero(n, pos);
+            match test: (256: u64).unsigned_lt_bit(n) {
+                true => {
+                    have no: policy.realloc(s, base(id), n) = Choice::mk(false, s.error) := {
+                        by ground(policy, change, base, invalid, nz, test)
+                    };
+                    refused(s, h, base(id), n, r, input, pos, no, Body::large_request(h, (id, 0), n, nz, test))
+                },
+                false => {
+                    have ok: invalid(n) = false :=
+                        Bool::or_false_of(n.eq_bit(0), (256: u64).unsigned_lt_bit(n), nz, test);
+                    have yes: policy.realloc(s, base(id), n) = Choice::mk(true, s.error) := {
+                        by ground(policy, change, base, ok)
+                    };
+                    given(s, h, base(id), n, input, pos, yes, h.copy(n),
+                        Body::small(h, (id, 0), n, ok), r.copy(id, old, n, owns, ok))
+                },
+            }
+        }
+
+        theorem run(p: Pointer, input: s.pool.Accepts(p)): Trial(Body::code, s, h, p, n) {
+            match pos: positive(n) {
+                false => zero(s, h, p, n, r, input, pos),
+                true => match p generalizing (input) {
+                    None => fresh(s, h, n, r, pos),
+                    Some(a) => {
+                        have ⟨at, old, owns⟩ := input;
+                        have eq: a = (a.fst, 0) := { rw(-at); Refl() };
+                        rw(eq);
+                        live(s, h, n, r, a.fst, old, owns, pos)
+                    },
+                },
+            }
+        }
+    }
+
+    theorem oversize(
+        s: Thread, h: Storage, id: ℕ, old, n: u64,
+        r: Represents(s.pool, h),
+        live: s.pool.Owns(id, old),
+        high: 256 < n.to_nat(),
+    ): Split(policy.hooks(), s, id, old, n, s.error) {
+        have pos: positive(n) = true := { have le: 0 < n.to_nat() := by omega; by ground(positive, le) };
+        have big: (256: u64).unsigned_lt_bit(n) = true := Bool::eq_true_of_not_false(λ no => not_le_of_leb(no, high));
+        have no: policy.realloc(s, base(id), n) = Choice::mk(false, s.error) := {
+            by ground(policy, change, base, invalid, nonzero(n, pos), big)
+        };
+        policy.split(s, r.bounded, id, old, n, s.error, live, pos, no)
+    }
+
+    struct Certified(q: Resize::Library::Texts, input: Source::Text) {
+        parsed: Body::Imported(input),
+        wrappers: Checked(q),
+        malloc: (h: Storage) → (n: u64) → Body::code.malloc(h, n) = Some(claim(h, n)),
+        state: (s: Thread) → (h: Storage) → Represents(s.pool, h) → (n: u64) →
+            Mirrors(s, ask(s, None, n, Event::malloc(n), policy.malloc(s, n)), claim(h, n)),
+        release: (s: Thread) → (h: Storage) → Represents(s.pool, h) → (p: Pointer) → s.pool.Accepts(p)
+            → Body::code.free(h, p) = Some(dispose(h, p)) ∧ Represents(released(s, p).pool, dispose(h, p)),
+        both: (s: Thread) → (h: Storage) → (n: u64) → Represents(s.pool, h) → (p: Pointer) → s.pool.Accepts(p)
+            → Trial(Body::code, s, h, p, n),
+        split: (s: Thread) → (h: Storage) → (id: ℕ) → (old, n: u64) → Represents(s.pool, h)
+            → s.pool.Owns(id, old)
+            → 256 < n.to_nat()
+            → Split(policy.hooks(), s, id, old, n, s.error),
+    }
+
+    theorem certify(
+        q: Resize::Library::Texts, input: Source::Text,
+        parsed: Body::Imported(input), wrappers: Checked(q),
+    ): Certified(q, input) {
+        ⟨parsed, wrappers, Body::malloc, λ _ _ r n => Mirrors::reserve(r, n, Event::malloc(n)),
+            λ _ h r p input => ⟨Body::free(h, p), Mirrors::release(r, p, input)⟩, Trial::run, oversize⟩
+    }
+}

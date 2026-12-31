@@ -1,0 +1,119 @@
+// Two raw regions, one current logical allocation at most. The content
+// of an uninitialised cell imposes no condition on the old physical bytes.
+export import self::size;
+import std::core::option;
+import std::num::nat;
+import std::tactic::ground;
+
+namespace C::Store::Dynamic::Bank {
+    struct Region {
+        address: u64,
+        data: ℕ → Pointers::Cell,
+    }
+
+    struct Storage {
+        used: u64,
+        front: Region,
+        spare: Region,
+    }
+
+    struct Disjoint(p, q: u64) {
+        p_start: p ≠ 0,
+        q_start: q ≠ 0,
+        p_end: p.to_nat() + 256 <= 2 ^ 64,
+        q_end: q.to_nat() + 256 <= 2 ^ 64,
+        apart: p.to_nat() + 256 <= q.to_nat() ∨ q.to_nat() + 256 <= p.to_nat(),
+    }
+
+    theorem Disjoint::swap({ p, q: u64 }, h: Disjoint(p, q)): Disjoint(q, p) {
+        ⟨h.q_start, h.p_start, h.q_end, h.p_end, match h.apart {
+            Inl(a) => Inr(a),
+            Inr(a) => Inl(a),
+        }⟩
+    }
+
+    fn occupied_by_pool(s: Pool) → Bool { s.eligible(base(s.next - 1)) }
+
+    // Old identities can never go live again. Only the most recently
+    // issued identity can denote the current front. Other objects can
+    // coexist in this space without being owned by this allocator.
+    struct Represents(s: Pool, h: Storage) {
+        bounded: s.Bounded(),
+        separate: Disjoint(h.front.address, h.spare.address),
+        occupancy: occupied_by_pool(s) = busy(h.used),
+        extent: h.used = 0 ∨ invalid(h.used) = false,
+        recent: (id: ℕ) → (n: u64) → s.Owns(id, n) → Succ(id) = s.next ∧ n = h.used,
+        bytes: (id: ℕ) → (n: u64) → s.Owns(id, n) → (i: ℕ) → i < n.to_nat()
+            → s.cells((id, i)) ≠ Pointers::Cell::unknown
+            → h.front.data(i) = s.cells((id, i)),
+    }
+
+    fn Idle(s: Pool) → Sort { (id: ℕ) → (n: u64) → s.Owns(id, n) → Empty }
+
+    namespace Represents({ s: Pool }, { h: Storage }, r: Represents(s, h)) {
+        theorem filled(id: ℕ, n: u64, live: s.Owns(id, n)): busy(h.used) = true {
+            have old: id = s.next - 1 := { have e := r.recent(id, n, live).left; by omega };
+            rw(-r.occupancy, occupied_by_pool, -old);
+            eligible(s, base(id), ⟨Refl(), n, live⟩)
+        }
+
+        theorem idle(free: busy(h.used) = false): Idle(s) {
+            λ id n own => impossible_ft(free.symm.trans(r.filled(id, n, own)))
+        }
+
+        theorem capacity(id: ℕ, n: u64, own: s.Owns(id, n)): 0 < n.to_nat() ∧ n.to_nat() <= 256 {
+            match r.extent {
+                Inl(z) => {
+                    have active := r.filled(id, n, own);
+                    rw(z) in active;
+                    impossible_ft(active)
+                },
+                Inr(ok) => { rw(r.recent(id, n, own).right); valid(h.used, ok) },
+            }
+        }
+
+        theorem drop(id: ℕ, n: u64, own: s.Owns(id, n)): Idle(s.release(base(id))) {
+            λ j m after => if eq: j = id {
+                have gone: s.release(base(id)).space(j) = None := { rw(eq); s.retired((id, 0)) };
+                Option::none_ne_some(gone.symm.trans(after.left))
+            } else {
+                have kept := s.released(base(id), j, eq);
+                have prior: s.Owns(j, m) := ⟨kept.space.symm.trans(after.left), kept.managed.symm.trans(after.right)⟩;
+                have a := r.recent(id, n, own).left;
+                have b := r.recent(j, m, prior).left;
+                eq(by omega)
+            }
+        }
+    }
+
+    theorem vacant(s: Pool, idle: Idle(s)): occupied_by_pool(s) = false {
+        let id := s.next - 1;
+        have test: s.eligible(base(id)) = false := {
+            rw(Pool::eligible, base);
+            match live: s.space(id) {
+                None => Refl(),
+                Some(b) => {
+                    match b generalizing (live) {
+                        mk(n, w) => match w generalizing (live) {
+                            false => by ground,
+                            true => match owned: s.managed(id) {
+                                false => Refl(),
+                                true => false_elim(idle(id, n, ⟨live, owned⟩)),
+                            },
+                        },
+                    }
+                },
+            }
+        };
+        test
+    }
+
+    theorem start(
+        s: Pool, a, b: Region,
+        apart: Disjoint(a.address, b.address),
+        bound: s.Bounded(), idle: Idle(s),
+    ): Represents(s, Storage::mk(0, a, b)) {
+        ⟨bound, apart, vacant(s, idle), Inl(Refl()), λ id n own => false_elim(idle(id, n, own)),
+            λ id n own => false_elim(idle(id, n, own))⟩
+    }
+}

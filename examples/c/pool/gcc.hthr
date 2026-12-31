@@ -1,0 +1,76 @@
+// The branches use the flags produced by the decoded instructions.
+export import self::post;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Compare;
+import std::core::bool;
+
+namespace C::Store::Dynamic::Bank::Machine {
+    theorem gcc_linux(
+        own: Rights, v: View, h: Storage, t, s, r, d: ℕ,
+        g: Access(Banks::Plan::mk(false, false, t, s, r, d), own, v, h),
+    ): Program::Leads(own, v.rip, Banks::Plan::mk(false, false, t, s, r, d).malloc(), [],
+        Goal(Banks::Plan::mk(false, false, t, s, r, d), v, h), 0, v)
+    {
+        let f := Banks::Plan::mk(false, false, t, s, r, d);
+        let n := v.gpr.rdi;
+        let ret := Rights::reading(v.gpr.rsp, 8, g.call.readable);
+        let read := Rights::reading(f.check_at(v.rip), 8, g.read);
+        let write := Rights::writing(f.save_at(v.rip), 8, g.store.writes);
+        let load := Rights::reading(f.front_at(v.rip), 8, g.load);
+        λ _ => (
+            λ bad => (ret, (g.call.lands, Returned::mk(
+                Back::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.call.up), Refl(), Refl()),
+                Inl(⟨too_large(n, h.used, gcc_guard(n).symm.trans(bad)), Bits::cleared(v.gpr.rax), Refl()⟩),
+            ))),
+            λ ok => {
+                have eq := checked(g, n, gcc_guard(n).symm.trans(ok));
+                (read, (
+                    λ full => (ret, (g.call.lands, Returned::mk(
+                        Back::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.call.up), Refl(), Refl()),
+                        Inl(⟨eq.trans(full), Bits::cleared(v.gpr.rax), Refl()⟩),
+                    ))),
+                    λ free => (write, (load, (ret, (g.store.lands(g.call, n), Returned::mk(
+                        Back::mk(HasReturned::mk(g.store.ret(n), Refl(), Refl(), Refl(), g.call.up), Refl(), Refl()),
+                        Inr(⟨eq.trans(free), g.front(n), Refl()⟩),
+                    ))))),
+                ))
+            },
+        )
+    }
+
+    theorem gcc_windows(
+        own: Rights, v: View, h: Storage, t, s, r, d: ℕ,
+        g: Access(Banks::Plan::mk(true, false, t, s, r, d), own, v, h),
+    ): Program::Leads(own, v.rip, Banks::Plan::mk(true, false, t, s, r, d).malloc(), [],
+        Goal(Banks::Plan::mk(true, false, t, s, r, d), v, h), 0, v)
+    {
+        let f := Banks::Plan::mk(true, false, t, s, r, d);
+        let n := v.gpr.rcx;
+        let ret := Rights::reading(v.gpr.rsp, 8, g.call.readable);
+        let read := Rights::reading(f.check_at(v.rip), 8, g.read);
+        let write := Rights::writing(f.save_at(v.rip), 8, g.store.writes);
+        let load := Rights::reading(f.front_at(v.rip), 8, g.load);
+        λ _ => (
+            λ bad => (ret, (g.call.lands, Returned::mk(
+                Back::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.call.up), Refl(), Refl()),
+                Inl(⟨too_large(n, h.used, gcc_guard(n).symm.trans(bad)), Bits::cleared(v.gpr.rax), Refl()⟩),
+            ))),
+            λ ok => {
+                have eq := checked(g, n, gcc_guard(n).symm.trans(ok));
+                (read, (
+                    λ full => (ret, (g.call.lands, Returned::mk(
+                        Back::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.call.up), Refl(), Refl()),
+                        Inl(⟨eq.trans(full), Bits::cleared(v.gpr.rax), Refl()⟩),
+                    ))),
+                    λ free => (write, (load, (ret, (g.store.lands(g.call, n), Returned::mk(
+                        Back::mk(HasReturned::mk(g.store.ret(n), Refl(), Refl(), Refl(), g.call.up), Refl(), Refl()),
+                        Inr(⟨eq.trans(free), g.front(n), Refl()⟩),
+                    ))))),
+                ))
+            },
+        )
+    }
+}

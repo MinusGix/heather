@@ -1,0 +1,71 @@
+// Realize all data permissions together, including the ABI return
+// word, allocator table, both regions and the metadata. Allow any
+// encoding of pointer fragments. No cell is initialized at entry.
+export import self::image;
+import x86::Thread::Image;
+import x86::Thread::Start::{ Stack::has };
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+import std::core::option;
+
+namespace C::Store::Dynamic::Bank::Machine::Example {
+    fn initial_pool → Pool { Pool::mk(λ _ => None, λ _ => false, λ _ => Pointers::Cell::unknown, 0) }
+
+    fn state(m: Bytewise) → Thread { Thread::mk(initial_pool, m.word(32, 4, bv(error, 64)), []) }
+
+    theorem origin: Represents(initial_pool, storage) {
+        have apart: Disjoint(bv(left, 64), bv(right, 64)) := ⟨
+            BitVec::ne_of_eq_bit(64, _, _, Refl()), BitVec::ne_of_eq_bit(64, _, _, Refl()),
+            le_of_leb(Refl()), le_of_leb(Refl()), Inl(le_of_leb(Refl())),
+        ⟩;
+        start(initial_pool, region(left), region(right), apart, λ _ _ => Refl(),
+            λ _ _ live => Option::none_ne_some(live.left))
+    }
+
+    theorem uninitialized(n: ℕ, encode: Pointer → u64, m: Bytewise): content(encode, region(n), m) {
+        λ _ _ _ got => false_elim(Option::none_ne_some(got))
+    }
+
+    theorem readable(q: Pair): q.own().Reads(slot(sp)) {
+        λ a h => Inr(q.image().stack_writes(stack, [], a,
+            stack.has(Resize::Machine::Example::low_stack, stack.top(), 8, le_of_leb(Refl()), le_of_leb(Refl()), a, h)))
+    }
+
+    namespace Placed({ q: Pair }, p: Placed(q)) {
+        theorem installed: q.own().Reads(slot(q.slot_address())) {
+            have table := p.writes(q.wrapper.address, 32, Inr(Inr(Inr(Inl(Refl())))), Refl());
+            λ a h => Inr(table(a, lt_of_lt_of_le(h, le_of_leb(Refl()))))
+        }
+
+        theorem metadata: q.own().Writes(slot(q.used())) {
+            p.writes(q.hooks.data, 8, Inr(Inr(Inr(Inr(Inl(Refl()))))), Refl())
+        }
+
+        theorem front_read: q.own().Reads(slot(q.used() + bv(8, 64))) {
+            have writes := p.writes(q.hooks.data + 8, 8, Inr(Inr(Inr(Inr(Inr(Inl(Refl())))))), Refl());
+            have add: bv(q.hooks.data + 8, 64) = q.used() + bv(8, 64) := BitVec::of_nat_add(64, q.hooks.data, 8);
+            rw(-add);
+            λ a h => Inr(writes(a, h))
+        }
+
+        theorem first: q.own().Writes(bytes(storage.front)) {
+            p.writes(left, 256, Inr(Inr(Inr(Inr(Inr(Inr(Inr(Inl(Refl())))))))), Refl())
+        }
+
+        theorem second: q.own().Writes(bytes(storage.spare)) {
+            p.writes(right, 256, Inr(Inr(Inr(Inr(Inr(Inr(Inr(Inr(Inl(Refl()))))))))), Refl())
+        }
+
+        theorem resident(encode: Pointer → u64, m: Bytewise):
+            Resident(q.own(), q.location(encode), storage, state(q.memory(m)).error, q.memory(m))
+        {
+            have init := ready(q.mapped(m), q.initial(), p.words);
+            ⟨p.metadata, p.front_read, init.left, init.right.left, init.right.right.left,
+                ⟨p.first, apart(_, _, 256, p.front), uninitialized(left, encode, q.memory(m))⟩,
+                ⟨p.second, apart(_, _, 256, p.spare), uninitialized(right, encode, q.memory(m))⟩,
+                apart(_, _, 4, p.errno), Refl()⟩
+        }
+    }
+}

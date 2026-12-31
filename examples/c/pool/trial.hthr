@@ -1,0 +1,73 @@
+// Run the library with its two failure policies. Record each concrete
+// hook call. On the positive failure path reallocf calls free with the
+// original argument, using the allocator state after the failed request.
+export import self::policy;
+import std::core::option;
+import std::tactic::ground;
+
+namespace C::Store::Dynamic::Bank {
+    fn Freed(g: Body::Functions, h: Storage, p: Pointer, out: Output) → Sort {
+        g.free(h, p) = Some(out.storage) ∧ out.value = 0
+    }
+
+    fn First(g: Body::Functions, h: Storage, p: Pointer, n: u64, out: Output) → Sort {
+        if positive(n) { g.realloc(h, p, n) = Some(out) } else { Freed(g, h, p, out) }
+    }
+
+    fn Last(g: Body::Functions, p: Pointer, n: u64, out, final: Output) → Sort {
+        if positive(n) && out.value.eq_bit(0) { Freed(g, out.storage, p, final) } else { final = out }
+    }
+
+    struct Trial(g: Body::Functions, s: Thread, h: Storage, p: Pointer, n: u64) {
+        plain: Answer,
+        cleanup: Answer,
+        wrappers: Both(policy.hooks(), s, p, n, plain, cleanup),
+        first: Output,
+        last: Output,
+        primary: First(g, h, p, n, first),
+        subsequent: Last(g, p, n, first, last),
+        returned: Mirrors(s, plain, first),
+        cleaned: Mirrors(s, cleanup, last),
+    }
+
+    namespace Trial(s: Thread, h: Storage, p: Pointer, n: u64) {
+        theorem zero(
+            r: Represents(s.pool, h), input: s.pool.Accepts(p), empty: positive(n) = false,
+        ): Trial(Body::code, s, h, p, n) {
+            let a := Answer::mk(released(s, p), None);
+            let out := denied(dispose(h, p));
+            have done: Mirrors(s, a, out) :=
+                ⟨Mirrors::release(r, p, input), (), Refl(), Refl(), s.pool.release_advance(p)⟩;
+            ⟨a, a, policy.zero(s, p, n, input, empty), out, out,
+                { rw(First, empty); ⟨Body::free(h, p), Refl()⟩ }, { rw(Last, empty); Refl() }, done, done⟩
+        }
+
+        theorem refused(
+            r: Represents(s.pool, h), input: s.pool.Accepts(p), pos: positive(n) = true,
+            no: policy.realloc(s, p, n) = Choice::mk(false, s.error),
+            ran: Body::code.realloc(h, p, n) = Some(denied(h)),
+        ): Trial(Body::code, s, h, p, n) {
+            let t := failure(s, p, n, s.error);
+            let u := released(t, p);
+            ⟨Answer::mk(t, None), Answer::mk(u, None), policy.fails(s, p, n, input, pos, s.error, no),
+                denied(h), denied(dispose(h, p)),
+                { rw(First, pos); ran }, { rw(Last, pos); ⟨Body::free(h, p), Refl()⟩ },
+                ⟨r, (), Refl(), Refl(), Advance::refl(s.pool)⟩,
+                ⟨Mirrors::release(r, p, input), (), Refl(), Refl(), s.pool.release_advance(p)⟩⟩
+        }
+
+        theorem given(
+            input: s.pool.Accepts(p), pos: positive(n) = true, yes: policy.realloc(s, p, n) = Choice::mk(true, s.error),
+            out: Storage,
+            ran: Body::code.realloc(h, p, n) = Some(granted(out)), after: Represents(s.pool.resized(p, n), out),
+        ): Trial(Body::code, s, h, p, n) {
+            let a := success(s, p, n, s.error);
+            have done: Mirrors(s, a, granted(out)) :=
+                ⟨after, ⟨Refl(), n, s.pool.active(p, n)⟩, Refl(), Refl(), s.pool.resized_advance(p, n)⟩;
+            have nz: granted(out).value.eq_bit(0) = false :=
+                Decide::bit_of_not(BitVec::eq_decide, after.separate.p_start);
+            ⟨a, a, policy.succeeds(s, p, n, input, pos, s.error, yes), granted(out), granted(out),
+                { rw(First, pos); ran }, { rw(Last, pos, nz); Refl() }, done, done⟩
+        }
+    }
+}

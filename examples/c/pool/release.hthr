@@ -1,0 +1,95 @@
+// The release callback implements the source effect for null and for
+// the current allocation, with a frame on every other machine byte.
+export import self::compose;
+export import self::free;
+import x86::Thread::Image;
+import x86::Thread::Shows;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import std::core::option;
+import std::core::bool;
+
+namespace C::Store::Dynamic::Bank::Machine {
+    fn release_memory(m: Bytewise, at: Linear, arg: Pointer) → Bytewise {
+        match arg {
+            None => m,
+            Some(_) => after(m, at, 0),
+        }
+    }
+
+    struct Deallocated(own: Rights, v: View, p: Location, h: Storage, s: Thread, arg: Pointer, w: View) {
+        back: Back(v, w),
+        ran: Body::code.free(h, arg) = Some(dispose(h, arg)),
+        memory: w.mem = release_memory(v.mem, p.used, arg),
+        pool: Represents(released(s, arg).pool, dispose(h, arg)),
+        data: Resident(own, p, dispose(h, arg), s.error, w.mem),
+        advance: Advance(s.pool, released(s, arg).pool),
+    }
+
+    theorem release_result(
+        { own: Rights }, { v: View }, { p: Location }, { h: Storage }, { s: Thread }, { arg: Pointer }, { w: View },
+        valid: s.pool.Accepts(arg),
+        r: Represents(s.pool, h),
+        data: Resident(own, p, h, s.error, v.mem),
+        machine: Released(v, address(h, arg), p.used, w),
+    ): Deallocated(own, v, p, h, s, arg, w) {
+        have memory: w.mem = release_memory(v.mem, p.used, arg) := {
+            match arg generalizing (machine) {
+                None => match machine.effect {
+                    Inl(z) => z.right,
+                    Inr(bad) => impossible_tf(bad.left),
+                },
+                Some(_) => match machine.effect {
+                    Inl(bad) => {
+                        have nz: h.front.address.eq_bit(0) = false :=
+                            Decide::bit_of_not(BitVec::eq_decide, r.separate.p_start);
+                        impossible_ft(nz.symm.trans(bad.left))
+                    },
+                    Inr(free) => free.right,
+                },
+            }
+        };
+        have present: Resident(own, p, dispose(h, arg), s.error, w.mem) := {
+            rw(memory);
+            match arg {
+                None => data,
+                Some(_) => data.update(0),
+            }
+        };
+        ⟨machine.back, Body::free(h, arg), memory, Mirrors::release(r, arg, valid), present,
+            s.pool.release_advance(arg)⟩
+    }
+
+    struct FreeCall(plan: Banks::Plan, site: Banks::Site, bias: Linear, own: Rights, v: View,
+        p: Location, h: Storage, s: Thread, arg: Pointer) {
+        call: Called(own, v),
+        entry: v.rip = site.other(bias),
+        held: own.Holds(v.rip, site.clear),
+        base: p.used = site.used(bias),
+        apart: slot(p.used).Apart(v.top()),
+        data: Resident(own, p, h, s.error, v.mem),
+        pool: Represents(s.pool, h),
+        pointer: plan.target().first(v) = address(h, arg),
+        valid: s.pool.Accepts(arg),
+    }
+
+    theorem release(
+        { plan: Banks::Plan }, { site: Banks::Site }, { bias: Linear }, { own: Rights }, { v: View }, { p: Location },
+        { h: Storage }, { s: Thread }, { arg: Pointer },
+        code: Banks::Match(plan, site),
+        g: FreeCall(plan, site, bias, own, v, p, h, s, arg),
+        sound: Rights::Sound(own),
+    ): Eventually(own, Deallocated(own, v, p, h, s, arg), v) {
+        have program := Banks::lines(own, sound, v.rip, site.clear, plan.release(), code.second, code.release, g.held);
+        have at := code.zero_at(bias, v.rip, g.entry).trans(g.base.symm);
+        have good: CanWrite(own, v, plan.free_at(v.rip)) := { rw(at); ⟨g.data.writes, g.apart⟩ };
+        have out := Program::run(own := own, base := v.rip, lines := plan.release(), program, [], Free(plan, v), 0, v,
+            Linear::plus_zero(v.rip).symm, freed(plan, own, v, g.call, good));
+        rw(Free, g.pointer, at) in out;
+        Eventually::weaken(own := own, P := Released(v, address(h, arg), p.used),
+            Q := Deallocated(own, v, p, h, s, arg), v := v, out, λ _ got => release_result(g.valid, g.pool, g.data, got))
+    }
+}

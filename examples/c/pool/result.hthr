@@ -1,0 +1,77 @@
+// Close a call, projecting the final pointers onto the two physical
+// regions. Internally, null is a pointer case, never a raw array.
+export import self::execute;
+import std::core::option;
+
+namespace C::Store::Dynamic::Bank {
+    struct Output {
+        storage: Storage,
+        value: u64,
+    }
+
+    namespace Body::Frame(f: Body::Frame) {
+        fn region(p: Point) → Option<Region> {
+            match p {
+                first => Some(f.first),
+                second => Some(f.second),
+                null => None,
+            }
+        }
+
+        fn address(p: Point) → u64 {
+            match p {
+                first => f.first.address,
+                second => f.second.address,
+                null => 0,
+            }
+        }
+
+        fn storage → Option<Storage> {
+            let a <- f.region(f.front);
+            let b <- f.region(f.spare);
+            Some(Storage::mk(f.used, a, b))
+        }
+    }
+
+    namespace Body {
+        fn result(exit: Option<Exit>) → Option<Output> {
+            let x <- exit;
+            let p <- x.value;
+            let h <- x.frame.storage();
+            Some(Output::mk(h, x.frame.address(p)))
+        }
+
+        fn procedure(exit: Option<Exit>) → Option<Storage> {
+            let x <- exit;
+            match x.value {
+                None => x.frame.storage(),
+                Some(_) => None,
+            }
+        }
+
+        fn argument(p: Pointer) → Point {
+            match p {
+                None => Point::null,
+                Some(_) => Point::first,
+            }
+        }
+
+        namespace Functions(g: Functions) {
+            fn links → Links { Links::mk(Some(run(leaves, g.allocate)), Some(run(leaves, g.release))) }
+
+            fn malloc(h: Storage, n: u64) → Option<Output> {
+                result(run(leaves, g.allocate, enter(h, None, Some(n))))
+            }
+
+            // The caller must justify that p is null or the beginning
+            // of the unique live block represented by the front.
+            fn free(h: Storage, p: Pointer) → Option<Storage> {
+                procedure(run(leaves, g.release, enter(h, Some(argument(p)), None)))
+            }
+
+            fn realloc(h: Storage, p: Pointer, n: u64) → Option<Output> {
+                result(run(g.links(), g.resize, enter(h, Some(argument(p)), Some(n))))
+            }
+        }
+    }
+}

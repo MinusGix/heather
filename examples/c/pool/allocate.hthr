@@ -1,0 +1,88 @@
+// Evaluate the imported definitions. A failed request changes neither
+// the metadata nor either region, including when another block is live.
+export import self::functions;
+import std::core::option;
+import std::core::bool;
+
+namespace C::Store::Dynamic::Bank {
+    fn denied(h: Storage) → Output { Output::mk(h, 0) }
+
+    fn granted(h: Storage) → Output { Output::mk(h, h.front.address) }
+
+    fn claim(h: Storage, n: u64) → Output {
+        if rejects(n, h.used) { denied(h) } else { granted(h.reserve(n)) }
+    }
+
+    fn dispose(h: Storage, p: Pointer) → Storage {
+        match p {
+            None => h,
+            Some(_) => h.clear(),
+        }
+    }
+
+    namespace Body {
+        theorem take(
+            link: Links, c: Clause, rest: Program, f: Frame,
+            guard: f.enabled(c) = Some(true),
+        ): run(link, [c, ..rest], f) = block(link, c.actions, run(link, rest), f) {
+            rw(run, guard);
+            Refl()
+        }
+
+        theorem skip(
+            link: Links, c: Clause, rest: Program, f: Frame,
+            guard: f.enabled(c) = Some(false),
+        ): run(link, [c, ..rest], f) = run(link, rest, f) {
+            rw(run, guard);
+            Refl()
+        }
+
+        fn short(a, b, c: Bool) → Option<Bool> {
+            if a { Some(true) } else if b { Some(true) } else if c { Some(true) } else { Some(false) }
+        }
+
+        theorem tests(a, b, c: Bool): short(a, b, c) = Some((a || b) || c) {
+            match a {
+                true => Refl(),
+                false => match b {
+                    true => Refl(),
+                    false => match c {
+                        true => Refl(),
+                        false => Refl(),
+                    },
+                },
+            }
+        }
+
+        fn guard → Clause { Clause::mk(Some([empty, large, Test::different(Word::used, zero)]), [refuse]) }
+
+        fn accept → Program { [assign, statement(Action::ret(Ptr::front))] }
+
+        theorem malloc(h: Storage, n: u64): code.malloc(h, n) = Some(claim(h, n)) {
+            let f := enter(h, None, Some(n));
+            have check: f.enabled(guard) = Some(rejects(n, h.used)) :=
+                tests(n.eq_bit(0), (256: u64).unsigned_lt_bit(n), busy(h.used));
+            match test: rejects(n, h.used) {
+                true => {
+                    have yes := check.trans(cong_fn(Some, test));
+                    have ran := take(leaves, guard, accept, f, yes);
+                    cong_fn(result, ran)
+                },
+                false => {
+                    have no := check.trans(cong_fn(Some, test));
+                    have ran := skip(leaves, guard, accept, f, no);
+                    cong_fn(result, ran)
+                },
+            }
+        }
+
+        theorem free(h: Storage, p: Pointer): code.free(h, p) = Some(dispose(h, p)) {
+            match p {
+                None => Refl(),
+                Some(_) => Refl(),
+            }
+        }
+
+        theorem fresh(h: Storage, n: u64): code.realloc(h, None, n) = Some(claim(h, n)) { malloc(h, n) }
+    }
+}

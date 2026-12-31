@@ -1,0 +1,82 @@
+// The only mutable metadata for malloc and free is storage.used. Keep
+// the raw blocks, the caller's error slot and both pointer fields, even
+// if no byte of a block has been initialized by the caller.
+export import self::post;
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+import std::core::option;
+import std::tactic::bv_decide;
+
+namespace C::Store::Dynamic::Bank::Machine {
+    fn bytes(block: Region) → Range { Range::mk(block.address, 256) }
+
+    fn content(encode: Pointer → u64, block: Region, m: Bytewise) → Sort {
+        let cells := Pointers::project(encode, λ a => block.data(a.snd));
+        (i: ℕ) → i < 256 → (x: u8) → cells((0, i)) = Some(x) → m(block.address + bv(i, 64)) = x
+    }
+
+    struct Backing(own: Rights, at: Linear, block: Region, encode: Pointer → u64, m: Bytewise) {
+        writes: own.Writes(bytes(block)),
+        apart: slot(at).Apart(bytes(block)),
+        present: content(encode, block, m),
+    }
+
+    struct Location {
+        used: Linear,
+        error: Linear,
+        encode: Pointer → u64,
+    }
+
+    namespace Location(p: Location) {
+        fn front → Linear { p.used + bv(8, 64) }
+
+        fn spare → Linear { p.used + bv(16, 64) }
+
+        fn errno → Range { Range::mk(p.error, 4) }
+
+        theorem before: slot(p.used).Apart(slot(p.front())) {
+            Range::apart(_, _, by bv_decide, by bv_decide)
+        }
+
+        theorem last: slot(p.used).Apart(slot(p.spare())) {
+            Range::apart(_, _, by bv_decide, by bv_decide)
+        }
+    }
+
+    struct Resident(own: Rights, p: Location, h: Storage, e: u32, m: Bytewise) {
+        writes: own.Writes(slot(p.used)),
+        read: own.Reads(slot(p.front())),
+        used: word(m, p.used) = h.used,
+        front: word(m, p.front()) = h.front.address,
+        spare: word(m, p.spare()) = h.spare.address,
+        one: Backing(own, p.used, h.front, p.encode, m),
+        two: Backing(own, p.used, h.spare, p.encode, m),
+        separate: slot(p.used).Apart(p.errno()),
+        error: m.word(32, 4, p.error) = e,
+    }
+
+    theorem Backing::same(
+        { own: Rights }, { at: Linear }, { block: Region }, { encode: Pointer → u64 }, { m: Bytewise },
+        b: Backing(own, at, block, encode, m),
+        n: u64,
+    ): Backing(own, at, block, encode, after(m, at, n)) {
+        have same := m.write_elsewhere(8, at, n, bytes(block), b.apart);
+        ⟨b.writes, b.apart, λ i inside x part =>
+            same(_, Range::at(block.address, 256, i, inside)).trans(b.present(i, inside, x, part))⟩
+    }
+
+    namespace Resident({ own: Rights }, { p: Location }, { h: Storage }, { e: u32 }, { m: Bytewise },
+        data: Resident(own, p, h, e, m)) {
+        theorem load(n: u64): word(after(m, p.used, n), p.front()) = h.front.address {
+            kept(m, p.used, n, p.front(), p.before).trans(data.front)
+        }
+
+        theorem update(n: u64): Resident(own, p, h.reserve(n), e, after(m, p.used, n)) {
+            ⟨data.writes, data.read, m.word_written(64, 8, p.used, n, Refl(), le_of_leb(Refl())), data.load(n),
+                kept(m, p.used, n, p.spare(), p.last).trans(data.spare), data.one.same(n), data.two.same(n), data.separate,
+                Bytewise::same_word(_, _, 32, 4, p.error, m.write_elsewhere(8, p.used, n, p.errno(), data.separate)).trans(data.error)⟩
+        }
+    }
+}

@@ -1,0 +1,57 @@
+// The machine and the storage proofs below share these typed bodies.
+// Check the proposed terms against a full read of the expansion.
+export import self::read;
+import std::core::option;
+
+namespace C::Store::Dynamic::Bank::Body {
+    fn statement(a: Action) → Clause { Clause::mk(None, [a]) }
+
+    fn branch(t: Test, a: Action) → Clause { Clause::mk(Some([t]), [a]) }
+
+    fn zero → Word { Word::literal(0) }
+
+    fn large → Test { Test::above(Word::request, Word::literal(256)) }
+
+    fn empty → Test { Test::equal(Word::request, zero) }
+
+    fn refuse → Action { Action::ret(Ptr::null) }
+
+    fn assign → Clause { statement(Action::set_used(Word::request)) }
+
+    fn allocate → Program {
+        [
+            Clause::mk(Some([empty, large, Test::different(Word::used, zero)]), [refuse]),
+            assign,
+            statement(Action::ret(Ptr::front)),
+        ]
+    }
+
+    fn release → Program {
+        [branch(Test::non_null(Ptr::argument), Action::set_used(zero))]
+    }
+
+    fn move → Program {
+        [
+            statement(Action::select(Word::request, Word::used, Word::request, Word::used)),
+            statement(Action::declare_out(Ptr::spare)),
+            statement(Action::memcpy(Ptr::out, Ptr::argument, Word::length)),
+            statement(Action::set_spare(Ptr::argument)),
+            statement(Action::set_front(Ptr::out)),
+            assign,
+            statement(Action::ret(Ptr::out)),
+        ]
+    }
+
+    fn resize → Program {
+        [
+            branch(Test::is_null(Ptr::argument), Action::malloc(Word::request)),
+            Clause::mk(Some([empty]), [Action::free(Ptr::argument), refuse]),
+            branch(large, refuse),
+            ..move
+        ]
+    }
+
+    fn code → Functions { Functions::mk(allocate, release, resize) }
+
+    fn Imported(input: Source::Text) → Sort { read(input) = Some(code) }
+}

@@ -1,0 +1,105 @@
+// Encodings in the linked clients. Keep all RIP-relative operands
+// separate until each has been checked against the data symbol.
+export import self::verified;
+export import examples::c::resize::compose;
+import x86::Thread::Asm;
+import x86::Thread::Act;
+import x86::Thread::Image;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+import x86::Thread::Operands;
+
+namespace C::Banks {
+    fn digits(d: ℕ) → List<ℕ> { [d % 256, (d / 256) % 256, (d / 65536) % 256, (d / 16777216) % 256] }
+
+    fn rip(d: ℕ) → Address {
+        Address(seg = Seg::ds, origin = AddrOrigin::rip, disp = bv(d, 64), addressSize = Size16Up::b64)
+    }
+
+    fn relative(pc: Linear, offset, size, d: ℕ) → Linear {
+        Act::moved(pc + bv(offset, 64) + bv(size, 64), bv(d, 64))
+    }
+
+    fn clear → AsmLine { asm([0x31, 0xc0], Asm::alu(AluOp::xor, Size::b32, Gpr::rax, Gpr::rax)) }
+
+    fn back → AsmLine { asm([0xc3], Asm::ret) }
+
+    struct Plan {
+        windows: Bool,
+        clang: Bool,
+        test: ℕ,
+        save: ℕ,
+        read: ℕ,
+        free: ℕ,
+    }
+
+    namespace Plan(f: Plan) {
+        fn target → Object::Target { if f.windows { Object::Target::windows } else { Object::Target::sysv } }
+
+        fn input → Gpr { if f.windows { Gpr::rcx } else { Gpr::rdi } }
+
+        fn start → ℕ { if f.clang { 18 } else { 15 } }
+
+        fn check_at(pc: Linear) → Linear { relative(pc, f.start(), 8, f.test) }
+
+        fn save_at(pc: Linear) → Linear { relative(pc, f.start() + 10, 7, f.save) }
+
+        fn front_at(pc: Linear) → Linear { relative(pc, f.start() + 17, 7, f.read) }
+
+        fn free_at(pc: Linear) → Linear {
+            if f.clang { relative(pc, 5, 11, f.free) } else { relative(pc, 7, 7, f.free) }
+        }
+
+        fn gcc → Code {
+            let load := asm([0x48, 0x8d, if f.windows { 0x51 } else { 0x57 }, 0xff],
+                Instr::move(Move::lea(Size16Up::b64, Gpr::rdx, Asm::after(f.input(), 18446744073709551615))));
+            let prefix := if f.windows { [clear, load] } else { [load, clear] };
+            prefix ++ [
+                asm([0x48, 0x81, 0xfa, 0xff, 0, 0, 0], Asm::cmpImm(Size::b64, Gpr::rdx, 255)),
+                asm([0x77, 0x18], Asm::jcc(Cond::above, bv(24, 64))),
+            ]
+        }
+
+        fn llvm → Code {
+            let d := if f.windows { Gpr::rdx } else { Gpr::rcx };
+            [
+                asm([0x48, 0x8d, if f.windows { 0x91 } else { 0x8f }, 0xff, 0xfe, 0xff, 0xff],
+                    Instr::move(Move::lea(Size16Up::b64, d, Asm::after(f.input(), 18446744073709551359)))),
+                asm([0x31, 0xc0], Asm::alu(AluOp::xor, Size::b32, Gpr::rax, Gpr::rax)),
+                asm([0x48, 0x81, if f.windows { 0xfa } else { 0xf9 }, 0, 0xff, 0xff, 0xff],
+                    Asm::cmpImm(Size::b64, d, 18446744073709551360)),
+                asm([0x72, 0x18], Asm::jcc(Cond::below, bv(24, 64))),
+            ]
+        }
+
+        fn malloc → Code {
+            let start := if f.clang { f.llvm() } else { f.gcc() };
+            start ++ [
+                asm([0x48, 0x83, 0x3d, ..digits(f.test)] ++ [0],
+                    Instr::arithmetic(Arithmetic::cmp(Size::b64, TwoOperands::mem(rip(f.test), RegImm::imm(bv(0, 64)))))),
+                asm([0x75, 0x0e], Asm::jcc(Cond::notEqual, bv(14, 64))),
+                asm([0x48, 0x89, if f.windows { 0x0d } else { 0x3d }, ..digits(f.save)],
+                    Asm::store(Size::b64, rip(f.save), f.input())),
+                asm([0x48, 0x8b, 0x05, ..digits(f.read)], Asm::load(Size::b64, Gpr::rax, rip(f.read))),
+                back,
+            ]
+        }
+
+        fn release → Code {
+            let r := f.input();
+            let skip := if f.clang { 11 } else { 9 };
+            let finish := if f.clang {
+                [asm([0x48, 0xc7, 0x05, ..digits(f.free)] ++ [0, 0, 0, 0],
+                    Instr::move(Move::mov(Size::b64, TwoOperands::mem(rip(f.free), RegImm::imm(bv(0, 64))))))]
+            } else {
+                [clear, asm([0x48, 0x89, 0x05, ..digits(f.free)], Asm::store(Size::b64, rip(f.free), Gpr::rax))]
+            };
+            [
+                asm([0x48, 0x85, if f.windows { 0xc9 } else { 0xff }], Asm::test(Size::b64, r, r)),
+                asm([0x74, skip], Asm::jcc(Cond::equal, bv(skip, 64))),
+            ] ++ finish ++ [back]
+        }
+    }
+}

@@ -1,0 +1,122 @@
+// Execution stops on a bad read, a failed local link, a return of the
+// wrong kind, or a bulk copy outside two distinct raw regions. The
+// initial Storage is subject to the Disjoint invariant.
+export import self::terms;
+import std::core::option;
+
+namespace C::Store::Dynamic::Bank::Body {
+    struct Exit {
+        frame: Frame,
+        value: Option<Point>,
+    }
+
+    fn Continuation → Sort { Frame → Option<Exit> }
+
+    struct Links {
+        allocate: Option<Continuation>,
+        release: Option<Continuation>,
+    }
+
+    fn leaves → Links { Links::mk(None, None) }
+
+    fn transfer(dst, src: Region, n: u64) → Region {
+        dst with { data = λ i => if i < n.to_nat() { src.data(i) } else { dst.data(i) } }
+    }
+
+    namespace Frame(f: Frame) {
+        fn copy(d, s: Point, n: u64) → Option<Frame> {
+            if n.to_nat() <= 256 {
+                match d {
+                    first => match s {
+                        second => Some(f with { first = transfer(f.first, f.second, n) }),
+                        _ => None,
+                    },
+                    second => match s {
+                        first => Some(f with { second = transfer(f.second, f.first, n) }),
+                        _ => None,
+                    },
+                    null => None,
+                }
+            } else {
+                None
+            }
+        }
+
+        fn local(p: Option<Point>, n: Option<u64>) → Frame {
+            f with { p = p, n = n, length = None, out = None }
+        }
+
+        fn restore(after: Frame) → Frame {
+            after with { p = f.p, n = f.n, length = f.length, out = f.out }
+        }
+
+        fn act(link: Links, a: Action, next: Continuation) → Option<Exit> {
+            match a {
+                ret(p) => {
+                    let v <- f.pointer(p);
+                    Some(Exit::mk(f, Some(v)))
+                },
+                malloc(x) => {
+                    let n <- f.number(x);
+                    let call <- link.allocate;
+                    call(f.local(None, Some(n)))
+                },
+                free(x) => {
+                    let p <- f.pointer(x);
+                    let call <- link.release;
+                    let after <- call(f.local(Some(p), None));
+                    match after.value {
+                        None => next(f.restore(after.frame)),
+                        Some(_) => None,
+                    }
+                },
+                set_used(x) => {
+                    let n <- f.number(x);
+                    next(f with { used = n })
+                },
+                set_front(x) => {
+                    let p <- f.pointer(x);
+                    next(f with { front = p })
+                },
+                set_spare(x) => {
+                    let p <- f.pointer(x);
+                    next(f with { spare = p })
+                },
+                declare_out(x) => {
+                    let p <- f.pointer(x);
+                    if f.out.is_some() { None } else { next(f with { out = Some(p) }) }
+                },
+                select(a, b, yes, no) => {
+                    let x <- f.number(a);
+                    let y <- f.number(b);
+                    let v <- f.number(if x.to_nat() < y.to_nat() { yes } else { no });
+                    if f.length.is_some() { None } else { next(f with { length = Some(v) }) }
+                },
+                memcpy(dst, src, x) => {
+                    let d <- f.pointer(dst);
+                    let s <- f.pointer(src);
+                    let n <- f.number(x);
+                    let after <- f.copy(d, s, n);
+                    next(after)
+                },
+            }
+        }
+    }
+
+    fn block(link: Links, code: List<Action>, next: Continuation) → Continuation {
+        match code {
+            [] => next,
+            [a, .._] with (rest) => λ f => f.act(link, a, rest),
+        }
+    }
+
+    fn run(link: Links, code: Program) → Continuation {
+        match code {
+            [] => λ f => Some(Exit::mk(f, None)),
+            [c, .._] with (rest) => λ f => {
+                let yes <- f.enabled(c);
+                if yes { block(link, c.actions, rest, f) } else { rest(f) }
+            },
+        }
+    }
+}

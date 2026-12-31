@@ -1,0 +1,93 @@
+// Instantiate the libuv hook contract. Decisions use only the logical
+// pool. The representation theorem links them to the C metadata tests.
+export import self::resize;
+export import examples::c::resize::verified;
+import std::core::bool;
+import std::core::option;
+import std::tactic::bv_decide;
+
+namespace C::Store::Dynamic::Bank {
+    fn request(s: Thread, n: u64) → Choice {
+        Choice::mk(! (invalid(n) || occupied_by_pool(s.pool)), s.error)
+    }
+
+    fn change(s: Thread, p: Pointer, n: u64) → Choice {
+        match p {
+            None => request(s, n),
+            Some(_) => Choice::mk(! invalid(n), s.error),
+        }
+    }
+
+    fn policy → Policy { Policy::mk(request, change, λ s _ => s.error) }
+
+    // This address function is only used on null or a current live
+    // allocation. A dead identity has no right to use its old address.
+    fn address(h: Storage, p: Pointer) → u64 {
+        match p {
+            None => 0,
+            Some(_) => h.front.address,
+        }
+    }
+
+    struct Mirrors(s: Thread, a: Answer, y: Output) {
+        represented: Represents(a.state.pool, y.storage),
+        current: a.state.pool.Accepts(a.value),
+        value: y.value = address(y.storage, a.value),
+        error: a.state.error = s.error,
+        advance: Advance(s.pool, a.state.pool),
+    }
+
+    theorem positive_test(n: u64): positive(n) = ! n.eq_bit(0) { by bv_decide }
+
+    theorem nonzero(n: u64, pos: positive(n) = true): n.eq_bit(0) = false {
+        rw(positive_test) in pos;
+        Bool::not_true_split(pos)
+    }
+
+    namespace Mirrors({ s: Thread }, { h: Storage }) {
+        theorem idle(r: Represents(s.pool, h)): Mirrors(s, Answer::mk(s, None), denied(h)) {
+            ⟨r, (), Refl(), Refl(), Advance::refl(s.pool)⟩
+        }
+
+        theorem reserve(r: Represents(s.pool, h), n: u64, e: Event):
+            Mirrors(s, ask(s, None, n, e, request(s, n)), claim(h, n))
+        {
+            have eq: request(s, n) = Choice::mk(! rejects(n, h.used), s.error) := {
+                rw(request, rejects, r.occupancy);
+                Refl()
+            };
+            rw(eq, ask, claim);
+            match test: rejects(n, h.used) {
+                true => ⟨r, (), Refl(), Refl(), Advance::refl(s.pool)⟩,
+                false => ⟨r.reserve(n, test), ⟨Refl(), n, s.pool.active(None, n)⟩, Refl(), Refl(),
+                    s.pool.resized_advance(None, n)⟩,
+            }
+        }
+
+        theorem release(
+            r: Represents(s.pool, h),
+            p: Pointer,
+            input: s.pool.Accepts(p),
+        ): Represents(released(s, p).pool, dispose(h, p)) {
+            match p generalizing (input) {
+                None => r,
+                Some(a) => {
+                    have ⟨at, n, live⟩ := input;
+                    have eq: a = (a.fst, 0) := { rw(-at); Refl() };
+                    rw(eq);
+                    r.release(a.fst, n, live)
+                },
+            }
+        }
+
+        theorem copy(
+            r: Represents(s.pool, h),
+            id: ℕ, old, n: u64,
+            live: s.pool.Owns(id, old),
+            ok: invalid(n) = false,
+        ): Mirrors(s, success(s, base(id), n, s.error), granted(h.copy(n))) {
+            ⟨r.copy(id, old, n, live, ok), ⟨Refl(), n, s.pool.active(base(id), n)⟩, Refl(), Refl(),
+                s.pool.resized_advance(base(id), n)⟩
+        }
+    }
+}

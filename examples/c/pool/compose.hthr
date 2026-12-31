@@ -1,0 +1,101 @@
+// Supply the implementation required by the existing indirect-call
+// contract. Follow the original return word through both functions.
+export import self::outcome;
+import x86::Thread::Image;
+import x86::Thread::Shows;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import std::core::option;
+
+namespace C::Store::Dynamic::Bank::Machine {
+    struct Installed(site: Banks::Site, bias: Linear, own: Rights, v: View, p: Location, h: Storage, s: Thread) {
+        held: own.Holds(site.handler(bias), site.allocate),
+        base: p.used = site.used(bias),
+        apart: slot(p.used).Apart(v.top()),
+        data: Resident(own, p, h, s.error, v.mem),
+        pool: Represents(s.pool, h),
+    }
+
+    theorem returned_to_caller(
+        { f: Resize::Machine::Form }, { v, w, t: View }, { h: Storage }, { n, save: u64 },
+        tail: Resize::Machine::Tail(f, v, w),
+        r: Returned(w, h, n, save, t),
+    ): Returned(v, h, n, save, t) {
+        have effect := r.effect;
+        rw(tail.memory) in effect;
+        ⟨transfer(tail, r.back), effect⟩
+    }
+
+    namespace Installed(
+        { site: Banks::Site }, { bias: Linear }, { own: Rights }, { v: View }, { p: Location }, { h: Storage }, { s: Thread },
+        g: Installed(site, bias, own, v, p, h, s)
+    ) {
+        theorem at_handler(
+            { f: Resize::Machine::Form }, { a: Answer }, { w: View },
+            go: Resize::Machine::Forward(f, own, v, site.handler(bias), policy, s, a, w),
+        ): Start(site, bias, own, w, p, h, s.error) {
+            ⟨go.called, go.pc, { rw(go.pc); g.held }, g.base,
+                { rw(go.exact.memory); g.data }, { rw(View::top, go.exact.gpr); g.apart }⟩
+        }
+
+        theorem source(
+            { f: Resize::Machine::Form }, { a: Answer }, { w: View },
+            go: Resize::Machine::Forward(f, own, v, site.handler(bias), policy, s, a, w),
+        ): Mirrors(s, a, claim(h, f.target().first(v))) {
+            let n := f.target().first(v);
+            have hook := go.hook;
+            rw(Policy::hooks, go.positive) in hook;
+            have eq: ask(s, None, n, Event::malloc(n), request(s, n)) = a := Option::some_inj(hook);
+            rw(-eq);
+            Mirrors::reserve(g.pool, n, Event::malloc(n))
+        }
+
+        theorem contract(
+            f: Resize::Machine::Form, { plan: Banks::Plan },
+            code: Banks::Match(plan, site),
+            abi: plan.target() = f.target(),
+            sound: Rights::Sound(own),
+        ): Resize::Machine::Contract(f, own, v, site.handler(bias), policy, s,
+            Outcome(own, v, p, h, s, f.target().first(v)))
+        {
+            let n := f.target().first(v);
+            ⟨λ _ zero back => Outcome::zero(g.data, g.pool, zero, back), λ w a go => {
+                have ran := g.at_handler(go).run(code, sound);
+                rw(abi, go.size) in ran;
+                Eventually::weaken(own := own, P := Returned(w, h, n, p.used),
+                    Q := Outcome(own, v, p, h, s, n, a), v := w, ran, λ _ done =>
+                    Outcome::finish(g.data, g.source(go), returned_to_caller(go.exact, done)))
+            }⟩
+        }
+    }
+
+    fn Done(f: Resize::Machine::Form, own: Rights, v: View, p: Location, h: Storage, s: Thread, w: View) → Sort {
+        Resize::Machine::Completed(f, v, policy, s, Outcome(own, v, p, h, s, f.target().first(v)), w)
+    }
+
+    struct Certificate(q: Resize::Library::Texts, input: Source::Text, f: Resize::Machine::Form,
+        entry: Resize::Machine::Site, plan: Banks::Plan, site: Banks::Site) {
+        source: Certified(q, input),
+        wrapper: Resize::Machine::Certificate(q, f, entry),
+        code: Banks::Match(plan, site),
+        abi: plan.target() = f.target(),
+    }
+
+    namespace Certificate(
+        { q: Resize::Library::Texts }, { input: Source::Text }, { f: Resize::Machine::Form },
+        { entry: Resize::Machine::Site }, { plan: Banks::Plan }, { site: Banks::Site },
+        c: Certificate(q, input, f, entry, plan, site)
+    ) {
+        theorem run(
+            { bias: Linear }, { own: Rights }, { v: View }, { p: Location }, { h: Storage }, { s: Thread },
+            start: Resize::Machine::Entry(f, entry, bias, site.handler(bias), own, v),
+            hooks: Installed(site, bias, own, v, p, h, s),
+            sound: Rights::Sound(own),
+        ): Eventually(own, Done(f, own, v, p, h, s), v) {
+            c.wrapper.complete(bias, site.handler(bias), own, v, start, sound, policy, s,
+                Outcome(own, v, p, h, s, f.target().first(v)), hooks.contract(f, c.code, c.abi, sound))
+        }
+    }
+}

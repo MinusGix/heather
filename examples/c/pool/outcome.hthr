@@ -1,0 +1,93 @@
+// From the register and byte effect to the typed storage invariant.
+export import self::run;
+import x86::Thread::Calls;
+import x86::Thread::View::{ View };
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import std::core::bool;
+
+namespace C::Store::Dynamic::Bank::Machine {
+    fn memory(v: View, h: Storage, n: u64, at: Linear) → Bytewise {
+        if rejects(n, h.used) { v.mem } else { after(v.mem, at, n) }
+    }
+
+    struct Outcome(own: Rights, v: View, p: Location, h: Storage, s: Thread, n: u64, a: Answer, w: View) {
+        back: Back(v, w),
+        effect: w.mem = memory(v, h, n, p.used),
+        result: w.gpr.rax = claim(h, n).value,
+        state: Mirrors(s, a, claim(h, n)),
+        data: Resident(own, p, claim(h, n).storage, a.state.error, w.mem),
+    }
+
+    theorem empty(n, used: u64, zero: positive(n) = false): rejects(n, used) = true {
+        rw(positive_test) in zero;
+        have eq := Bool::not_false_split(zero);
+        rw(rejects, invalid, eq);
+        Refl()
+    }
+
+    namespace Outcome {
+        theorem zero(
+            { own: Rights }, { v: View }, { p: Location }, { h: Storage }, { s: Thread }, { n: u64 }, { w: View },
+            data: Resident(own, p, h, s.error, v.mem),
+            r: Represents(s.pool, h),
+            skip: positive(n) = false,
+            done: ZObject::Returned(v, 0, w),
+        ): Outcome(own, v, p, h, s, n, Answer::mk(s, None), w) {
+            have no := empty(n, h.used, skip);
+            have value: claim(h, n) = denied(h) := { rw(claim, no); Refl() };
+            ⟨⟨done.back, done.vectors, done.registers⟩, { rw(memory, no); done.memory },
+                { rw(value); done.result }, { rw(value); Mirrors::idle(r) },
+                { rw(value, done.memory); data }⟩
+        }
+
+        theorem finish(
+            { own: Rights }, { v: View }, { p: Location }, { h: Storage }, { s: Thread }, { n: u64 }, { a: Answer },
+            { w: View },
+            before: Resident(own, p, h, s.error, v.mem),
+            r: Mirrors(s, a, claim(h, n)),
+            result: Returned(v, h, n, p.used, w),
+        ): Outcome(own, v, p, h, s, n, a, w) {
+            match result.effect {
+                Inl(no) => {
+                    have value: claim(h, n) = denied(h) := { rw(claim, no.left); Refl() };
+                    ⟨result.back, { rw(memory, no.left); no.right.right }, { rw(value); no.right.left }, r,
+                        { rw(value, r.error, no.right.right); before }⟩
+                },
+                Inr(yes) => {
+                    have value: claim(h, n) = granted(h.reserve(n)) := { rw(claim, yes.left); Refl() };
+                    ⟨result.back, { rw(memory, yes.left); yes.right.right }, { rw(value); yes.right.left }, r,
+                        { rw(value, r.error, yes.right.right); before.update(n) }⟩
+                },
+            }
+        }
+
+        theorem outside(
+            { own: Rights }, { v: View }, { p: Location }, { h: Storage }, { s: Thread }, { n: u64 }, { a: Answer },
+            { w: View },
+            done: Outcome(own, v, p, h, s, n, a, w),
+            region: Range,
+            away: slot(p.used).Apart(region),
+        ): w.mem.Agree(v.mem, region) {
+            rw(done.effect, memory);
+            match rejects(n, h.used) {
+                true => λ _ _ => Refl(),
+                false => v.mem.write_elsewhere(8, p.used, n, region, away),
+            }
+        }
+    }
+
+    theorem transfer(
+        { f: Resize::Machine::Form }, { v, w, t: View },
+        tail: Resize::Machine::Tail(f, v, w),
+        back: Back(w, t),
+    ): Back(v, t) {
+        have rip: w.returnTo() = v.returnTo() := { rw(View::returnTo, tail.memory, tail.gpr); Refl() };
+        have rsp: w.gpr.rsp = v.gpr.rsp := { rw(tail.gpr); Refl() };
+        have saved: w.saved() = v.saved() := { rw(View::saved, tail.gpr); Refl() };
+        have regs := back.registers;
+        rw(tail.gpr) in regs;
+        ⟨⟨back.returned.rip.trans(rip), { rw(-rsp); back.returned.rsp }, back.returned.saved.trans(saved),
+            back.returned.kept.trans(tail.kept), back.returned.up⟩, back.vectors.trans(tail.vectors), regs⟩
+    }
+}

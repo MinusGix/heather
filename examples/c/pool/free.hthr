@@ -1,0 +1,108 @@
+// Both compilers test the argument for null. GCC clears RAX before
+// writing it. Clang stores an immediate zero with the same effect.
+export import self::outcome;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Compare;
+import std::core::bool;
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Store::Dynamic::Bank::Machine {
+    fn erased(v: View) → u64 {
+        let x := Bits::zext(32, v.gpr.rax);
+        Bits::zext(64, x ⊕ x)
+    }
+
+    struct Released(v: View, input, at: u64, w: View) {
+        back: Back(v, w),
+        effect: (input.eq_bit(0) = true ∧ w.mem = v.mem)
+            ∨ (input.eq_bit(0) = false ∧ w.mem = after(v.mem, at, 0)),
+    }
+
+    fn Free(f: Banks::Plan, v: View) → View → Sort {
+        Released(v, f.target().first(v), f.free_at(v.rip))
+    }
+
+    theorem test(x: u64): x.eq_bit(0) = Resize::Machine::tested(x) {
+        rw(-Bool::not_not(x.eq_bit(0)), -positive_test(x), Resize::Machine::meaning);
+        Bool::not_not(Resize::Machine::tested(x))
+    }
+
+    theorem cleared(v: View, at: Linear): after(v.mem, at, erased(v)) = after(v.mem, at, 0) {
+        cong_fn(after(v.mem, at), Bits::cleared(v.gpr.rax))
+    }
+
+    theorem freed(
+        f: Banks::Plan, own: Rights, v: View,
+        call: Called(own, v),
+        save: CanWrite(own, v, f.free_at(v.rip)),
+    ): Program::Leads(own, v.rip, f.release(), [], Free(f, v), 0, v) {
+        let ret := Rights::reading(v.gpr.rsp, 8, call.readable);
+        match f generalizing (save) {
+            mk(win, opt, t, s, r, d) => match win generalizing (save) {
+                false => match opt generalizing (save) {
+                    false => λ _ => {
+                        let n := v.gpr.rdi;
+                        let at := Banks::Plan::mk(false, false, t, s, r, d).free_at(v.rip);
+                        let x: u64 := erased(v);
+                        let write := Rights::writing(at, 8, save.writes);
+                        (λ z => (ret, (call.lands, Released::mk(
+                            Back::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), call.up), Refl(), Refl()),
+                            Inl(⟨test(n).trans(z), Refl()⟩),
+                        ))),
+                            λ nz => (write, (ret, (save.lands(call, x), Released::mk(
+                                Back::mk(HasReturned::mk(save.ret(x), Refl(), Refl(), Refl(), call.up), Refl(), Refl()),
+                                Inr(⟨test(n).trans(nz), cleared(v, at)⟩),
+                            )))))
+                    },
+                    true => λ _ => {
+                        let n := v.gpr.rdi;
+                        let at := Banks::Plan::mk(false, true, t, s, r, d).free_at(v.rip);
+                        let x: u64 := 0;
+                        let write := Rights::writing(at, 8, save.writes);
+                        (λ z => (ret, (call.lands, Released::mk(
+                            Back::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), call.up), Refl(), Refl()),
+                            Inl(⟨test(n).trans(z), Refl()⟩),
+                        ))),
+                            λ nz => (write, (ret, (save.lands(call, x), Released::mk(
+                                Back::mk(HasReturned::mk(save.ret(x), Refl(), Refl(), Refl(), call.up), Refl(), Refl()),
+                                Inr(⟨test(n).trans(nz), Refl()⟩),
+                            )))))
+                    },
+                },
+                true => match opt generalizing (save) {
+                    false => λ _ => {
+                        let n := v.gpr.rcx;
+                        let at := Banks::Plan::mk(true, false, t, s, r, d).free_at(v.rip);
+                        let x: u64 := erased(v);
+                        let write := Rights::writing(at, 8, save.writes);
+                        (λ z => (ret, (call.lands, Released::mk(
+                            Back::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), call.up), Refl(), Refl()),
+                            Inl(⟨test(n).trans(z), Refl()⟩),
+                        ))),
+                            λ nz => (write, (ret, (save.lands(call, x), Released::mk(
+                                Back::mk(HasReturned::mk(save.ret(x), Refl(), Refl(), Refl(), call.up), Refl(), Refl()),
+                                Inr(⟨test(n).trans(nz), cleared(v, at)⟩),
+                            )))))
+                    },
+                    true => λ _ => {
+                        let n := v.gpr.rcx;
+                        let at := Banks::Plan::mk(true, true, t, s, r, d).free_at(v.rip);
+                        let x: u64 := 0;
+                        let write := Rights::writing(at, 8, save.writes);
+                        (λ z => (ret, (call.lands, Released::mk(
+                            Back::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), call.up), Refl(), Refl()),
+                            Inl(⟨test(n).trans(z), Refl()⟩),
+                        ))),
+                            λ nz => (write, (ret, (save.lands(call, x), Released::mk(
+                                Back::mk(HasReturned::mk(save.ret(x), Refl(), Refl(), Refl(), call.up), Refl(), Refl()),
+                                Inr(⟨test(n).trans(nz), Refl()⟩),
+                            )))))
+                    },
+                },
+            },
+        }
+    }
+}

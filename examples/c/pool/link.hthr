@@ -1,0 +1,86 @@
+// Check each linked displacement and preserve all checks when a single
+// bias is added to the code and data symbols of the image.
+export import self::resident;
+import x86::Thread::Image;
+import x86::Thread::Shows;
+import x86::Thread::Operands;
+import std::data::bitvec::ring;
+
+namespace C::Banks {
+    struct Site {
+        data: ℕ,
+        malloc: ℕ,
+        release: ℕ,
+        allocate: List<Byte>,
+        clear: List<Byte>,
+    }
+
+    namespace Site(s: Site, bias: Linear) {
+        fn handler → Linear { bias + bv(s.malloc, 64) }
+
+        fn other → Linear { bias + bv(s.release, 64) }
+
+        fn used → Linear { bias + bv(s.data, 64) }
+    }
+
+    struct Match(f: Plan, s: Site) {
+        malloc: s.allocate = f.malloc().bytes(),
+        release: s.clear = f.release().bytes(),
+        first: Code::AllRight(f.malloc()),
+        second: Code::AllRight(f.release()),
+        check: f.check_at(bv(s.malloc, 64)) = bv(s.data, 64),
+        save: f.save_at(bv(s.malloc, 64)) = bv(s.data, 64),
+        read: f.front_at(bv(s.malloc, 64)) = bv(s.data, 64) + bv(8, 64),
+        clear: f.free_at(bv(s.release, 64)) = bv(s.data, 64),
+    }
+
+    theorem shifted(bias, pc: Linear, offset, size, d: ℕ):
+        relative(bias + pc, offset, size, d) = bias + relative(pc, offset, size, d)
+    {
+        rw(relative, -Follows::moved_sum, -Follows::moved_sum);
+        rw(BitVec::add_assoc(bias, pc), BitVec::add_assoc(bias), BitVec::add_assoc(bias));
+        Refl()
+    }
+
+    theorem free_shift(f: Plan, bias, pc: Linear): f.free_at(bias + pc) = bias + f.free_at(pc) {
+        rw(Plan::free_at);
+        match f.clang {
+            true => shifted(bias, pc, 5, 11, f.free),
+            false => shifted(bias, pc, 7, 7, f.free),
+        }
+    }
+
+    theorem lines(
+        own: Rights,
+        sound: Rights::Sound(own),
+        pc: Linear, data: List<Byte>, code: Code,
+        typed: Code::AllRight(code),
+        bytes: data = code.bytes(),
+        present: own.Holds(pc, data),
+    ): Program(own, pc, code) {
+        have same: own.Holds(pc, code.bytes() ++ []) := { rw(append_nil, -bytes); present };
+        Program::mk(sound, Code::right_with(own.features, code, typed), Code::placed_in(own, pc, code, [], same))
+    }
+
+    namespace Match({ f: Plan }, { s: Site }, m: Match(f, s), bias, pc: Linear) {
+        theorem test_at(entry: pc = s.handler(bias)): f.check_at(pc) = s.used(bias) {
+            rw(entry, Site::handler, Plan::check_at, shifted);
+            cong_fn(λ a => bias + a, m.check)
+        }
+
+        theorem write_at(entry: pc = s.handler(bias)): f.save_at(pc) = s.used(bias) {
+            rw(entry, Site::handler, Plan::save_at, shifted);
+            cong_fn(λ a => bias + a, m.save)
+        }
+
+        theorem load_at(entry: pc = s.handler(bias)): f.front_at(pc) = s.used(bias) + bv(8, 64) {
+            rw(entry, Site::handler, Plan::front_at, shifted, Site::used, BitVec::add_assoc(bias));
+            cong_fn(λ a => bias + a, m.read)
+        }
+
+        theorem zero_at(entry: pc = s.other(bias)): f.free_at(pc) = s.used(bias) {
+            rw(entry, Site::other, free_shift, m.clear);
+            Refl()
+        }
+    }
+}
