@@ -12,7 +12,7 @@ namespace C::Source::Strings::Tests {
 
     fn parse(text: Text) → Option<Code> {
         let prefix := b"ssize_t run(char* out, const char* in, size_t cap) {size_t k;";
-        Input::mk(DataModel::lp64, header, b"run", prefix ++ text ++ b"}").read()
+        Input::mk(DataModel::lp64, header, b"run", prefix ++ text ++ b"}", None).read()
     }
 
     theorem different_loop:
@@ -45,4 +45,43 @@ namespace C::Source::Strings::Tests {
     theorem space: parse(b"out[- -k] = '\\0'; return 0;") = None { Refl() }
 
     theorem prefix: parse(b"return 0; extra") = None { Refl() }
+
+    theorem undeclared: parse(b"memmove(out,in,cap); return 0;") = None { Refl() }
+
+    theorem unnamed: declared(DataModel::lp64, Some(b"void *memmove(void *,const void *,size_t);")) = Some(true) {
+        Refl()
+    }
+
+    theorem collision: declared(DataModel::lp64, Some(b"void *memmove(void *a,const void *a,size_t);")) = None {
+        Refl()
+    }
+
+    theorem bad_count: declared(DataModel::llp64, Some(b"void *memmove(void *,const void *,unsigned long);")) = None {
+        Refl()
+    }
+
+    theorem other_convention:
+        declared(DataModel::lp64, Some(b"void *__attribute__((__cdecl__)) memmove(void *,const void *,size_t);")) = None
+    {
+        Refl()
+    }
+
+    theorem restricted:
+        declared(DataModel::lp64, Some(b"void *memmove(void *restrict a,const void *b,size_t n);")) = None
+    {
+        Refl()
+    }
+
+    theorem extension:
+        declared(DataModel::llp64, Some(b"void *memmove(void *__restrict,const void *,size_t);")) = None
+    {
+        Refl()
+    }
+
+    theorem hidden: Input::mk(DataModel::lp64, header, b"run",
+        b"ssize_t run(char* memmove,const char* in,size_t n){size_t i;memmove(memmove,in,n);return 1;}",
+        Some(b"void *memmove(void *,const void *,size_t);")).read() = None
+    {
+        Refl()
+    }
 }

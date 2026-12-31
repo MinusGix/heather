@@ -1,0 +1,27 @@
+// A second statement tree for the same interface. Read characters
+// until the first zero or the bound. Use one library call on either
+// nonempty exit, and clear the final byte after a truncation.
+export import self::program;
+
+namespace C::Source::Strings {
+    fn move(n: Index) → Code {
+        Store::Stmt::memmove(HList::In::of_get(0), HList::In::of_get(1), n)
+    }
+
+    fn inclusive → Index { Expr::binary(64, Op::add, index, Expr::literal(64, 1)) }
+
+    fn inspect → Condition { Store::Guard::equal(8, Store::Effect::pure(8, load(index)), 0) }
+
+    fn success(err: u64) → Code { Store::Stmt::seq(move(inclusive), found(err)) }
+
+    fn search(err: u64) → Code {
+        let branch := Store::Stmt::choose(inspect, success(err), Store::Stmt::skip);
+        Store::Stmt::loop(below, Store::Stmt::seq(branch, change(Op::add)))
+    }
+
+    fn edit(err: u64) → Code {
+        let initial := Store::Stmt::seq(set(Expr::literal(64, 0)), search(err));
+        let full := Store::Stmt::seq(Store::Stmt::seq(initial, check_zero), move(index));
+        Store::Stmt::seq(Store::Stmt::seq(full, clear), failed(err))
+    }
+}

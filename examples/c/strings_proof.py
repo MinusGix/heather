@@ -12,7 +12,7 @@ from strings_input import ranges, revise, source
 import strings_links
 
 
-BASE = """import examples::c::strings::agreement;
+BASE = """import examples::c::strings::edit;
 import std::core::option;
 import std::core::result;
 """
@@ -27,7 +27,7 @@ def fragments(row):
         texts[name] = data
     spans = row["versions"]["forward"]["ranges"]
     require(revise(texts["forward"], spans) == texts["scan"], "changed scan and move edit")
-    return texts["forward"], spans, row["profile"] == "mingw"
+    return {k: (text, row["versions"][k]["ranges"], row["profile"] == "mingw") for k, text in texts.items()}
 
 
 def object_data(row):
@@ -76,10 +76,13 @@ def confirm(report):
 
 def proposal(rows):
     functions = [row["function"] for row in rows]
-    text = ["import examples::c::strings::machine;\nimport std::core::result;\n" + lift_code.imports(functions)]
+    text = ["import examples::c::strings::machine;\nimport examples::c::strings::edit;\n"
+            "import std::core::result;\n" + lift_code.imports(functions)]
     for i, row in enumerate(rows):
         text.append(f"namespace C::Source::Strings::Build{i} {{")
-        text.append(source(*fragments(row)))
+        parts = fragments(row)
+        text.append(source(*parts["forward"]))
+        text.append("namespace Edited {\n" + source(*parts["scan"], edited=True) + "\n}")
         text.append(f"""    theorem returns(c: Store::StringCopy::Call, word: u64, mem: Store::Cells):
         c.From(input, Ok((word, mem))) ↔ c.Outcome(err, Ok((word, mem)))
     {{
@@ -132,9 +135,16 @@ def controls(out, row):
         "terminator": ("body", b"d[--i]", b"d[i]"),
         "enum": ("body", b"return UV_E2BIG;", b"return 0;"),
     }
-    for name, change in changes.items():
-        candidate = source(*args, change=change)
+    edits = {
+        "prototype": ("prototype", b"const void", b"const char"),
+        "call": ("body", b"memmove(d, s, i + 1)", b"memcpy(d, s, i + 1)"),
+        "short": ("body", b"i + 1", b"i"),
+        "reverse": ("body", b"memmove(d, s, i)", b"memmove(s, d, i)"),
+    }
+    for name, change in {**changes, **edits}.items():
+        edited = name in edits
+        candidate = source(*args["scan" if edited else "forward"], edited=edited, change=change)
         text = BASE + "namespace C::Source::Strings::Control {\n" + candidate + "\n}\n"
         refuses(out / (name + ".hthr"), text, "parsed")
-    print("Rejected", len(changes), "changes to the source proof", flush=True)
-    return list(changes) + strings_links.controls(out, row)
+    print("Rejected", len(changes) + len(edits), "changes to the source proof", flush=True)
+    return [*changes, *edits] + strings_links.controls(out, row)

@@ -13,6 +13,19 @@ namespace C::Source::Strings {
     }
 
     namespace Names(b: Names) {
+        fn transfer → Parser<Text, Code> {
+            if b.moves {
+                let count := symbol(b.local).map(λ _ => index).or(symbol(b.capacity).map(λ _ => limit));
+                let call := match_words([b"memmove", b"(", b.dst, b",", b.src, b","]);
+                let n <- call.then(count);
+                let plus <- match_words([b"+", b"1"]).optional().before(symbol(b")"));
+                let k := if plus.is_some() { Expr::binary(64, Op::add, n, Expr::literal(64, 1)) } else { n };
+                Parser::pure(Store::Stmt::memmove(HList::In::of_get(0), HList::In::of_get(1), k))
+            } else {
+                Parser::fail("a declaration of memmove")
+            }
+        }
+
         fn update → Parser<Text, Code> {
             let add := symbol(b"++").map(λ _ => change(Op::add));
             let sub := symbol(b"--").map(λ _ => change(Op::sub));
@@ -51,13 +64,13 @@ namespace C::Source::Strings {
         fn statements → Parser<Text, Code> {
             items(Parser::recursive(λ sub => {
                 let block := symbol(b"{").then(items(sub)).before(symbol(b"}"));
-                let simple := b.store_stmt().or(b.update()).before(symbol(b";"));
+                let simple := b.store_stmt().or(b.update()).or(b.transfer()).before(symbol(b";"));
                 block.or(b.returning()).or(b.branch(sub)).or(b.while_loop(sub)).or(b.loop(sub)).or(simple)
             }))
         }
     }
 
-    fn definition(m: DataModel, err: Constant, id: Text) → Parser<Text, Code> {
+    fn definition(m: DataModel, err: Constant, id: Text, moves: Bool) → Parser<Text, Code> {
         let fresh := name(standard);
         let _ <- symbol(b"ssize_t");
         let f <- fresh;
@@ -65,8 +78,9 @@ namespace C::Source::Strings {
         let s <- match_words([b",", b"const", b"char", b"*"]).then(fresh);
         let n <- match_words([b",", b"size_t"]).then(fresh);
         let i <- match_words([b")", b"{", b"size_t"]).then(fresh).before(symbol(b";"));
-        if f == id && distinct([f, d, s, n, i, err.id, b"ssize_t"]) {
-            Names::mk(m, err, d, s, n, i).statements().before(symbol(b"}"))
+        let names := [f, d, s, n, i, err.id, b"ssize_t"];
+        if f == id && distinct(if moves { [b"memmove", ..names] } else { names }) {
+            Names::mk(m, err, moves, d, s, n, i).statements().before(symbol(b"}"))
         } else {
             Parser::fail("expected function name and distinct parameters, local and constants")
         }
@@ -77,10 +91,12 @@ namespace C::Source::Strings {
         header: Header,
         name: Text,
         source: Text,
+        library: Option<Text>,
     }
 
     fn Input::read(x: Input) → Option<Code> {
         let err <- x.header.read(x.model);
-        ByteText::read(definition(x.model, err, x.name), x.source)
+        let moves <- declared(x.model, x.library);
+        ByteText::read(definition(x.model, err, x.name, moves), x.source)
     }
 }

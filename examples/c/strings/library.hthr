@@ -1,0 +1,41 @@
+// The scan-and-move candidate imports a single library operation.
+// Accept the plain C prototype and the MinGW spelling for Windows x64.
+// Decide its availability from the declaration, before parsing calls.
+export import self::header;
+import examples::c::source::bindings;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Strings {
+    fn cdecl(m: DataModel) → Parser<Text, Unit> {
+        match m {
+            lp64 => Parser::pure(()),
+            llp64 => match_words([b"__attribute__", b"(", b"(", b"__cdecl__", b")", b")"])
+                .optional().map(λ _ => ()),
+        }
+    }
+
+    fn declaration(m: DataModel) → Parser<Text, Unit> {
+        let id := name(standard).optional();
+        let _ <- symbol(b"extern").optional().then(match_words([b"void", b"*"])).then(cdecl(m));
+        let d <- match_words([b"memmove", b"(", b"void", b"*"]).then(id);
+        let s <- match_words([b",", b"const", b"void", b"*"]).then(id);
+        let n <- match_words([b",", b"size_t"]).then(id).before(match_words([b")", b";"]));
+        let named := λ (p: Option<Text>) => p.map(λ a => [a]).unwrap_or([]);
+        // Do not mistake an extension such as __restrict for an
+        // omitted parameter's name in a compiler header.
+        let names := named(d) ++ named(s) ++ named(n);
+        if distinct(names) && names.all(λ a => a.take(2) != b"__") {
+            Parser::pure(())
+        } else {
+            Parser::fail("distinct parameter names")
+        }
+    }
+
+    fn declared(m: DataModel, text: Option<Text>) → Option<Bool> {
+        match text {
+            None => Some(false),
+            Some(s) => whole_text(declaration(m), s).map(λ _ => true),
+        }
+    }
+}

@@ -2,7 +2,7 @@
 // capacity and a local size_t. A plain char is copied as its 8 bits.
 // The only character comparison is equality to zero, unchanged by
 // the promotion of either a signed or an unsigned char.
-export import self::header;
+export import self::library;
 export import examples::c::store::returning;
 import std::core::option;
 
@@ -36,6 +36,7 @@ namespace C::Source::Strings {
     struct Names {
         model: DataModel,
         err: Constant,
+        moves: Bool,
         dst: Text,
         src: Text,
         capacity: Text,
