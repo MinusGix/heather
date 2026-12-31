@@ -1,0 +1,58 @@
+// The last write may change the byte just copied. Prove separately
+// that the return address remains intact after the clear.
+export import self::answer;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Strings {
+    theorem keep_return(v: View, a: Linear, x: Byte, separate: ¬v.top().Has(a)):
+        v.mem.write(1, a, x).word(64, 8, v.gpr.rsp) = v.returnTo()
+    {
+        Bytewise::same_word(v.mem.write(1, a, x), v.mem, 64, 8, v.gpr.rsp,
+            λ b top => Bytewise::write_there(v.mem, a, x, b, λ eq => separate({ rw(-eq); top })))
+    }
+
+    theorem truncate(
+        { own: Rights }, { pc: Linear }, f: Form, t: Target,
+        p: Program(own, pc, f.code(t)),
+        v: View,
+        here: v.rip = pc + bv(f.last(t), 64),
+        call: Called(own, v),
+        writes: own.Writes(Range::mk(f.clear_at(t, v), 1)),
+        separate: ¬v.top().Has(f.clear_at(t, v)),
+    ): Eventually(own, Exit(v, error(t), v.mem.write(1, f.clear_at(t, v), bv(0, 8))), v) {
+        have write := Rights::writing(own := own, f.clear_at(t, v), 1, writes);
+        have ret := Rights::reading(own := own, v.gpr.rsp, 8, call.readable);
+        have target := keep_return(v, f.clear_at(t, v), 0, separate);
+        have lands: v.mem.write(1, f.clear_at(t, v), bv(0, 8)).word(64, 8, v.gpr.rsp).to_nat() < 2 ^ 47 := {
+            rw(target);
+            call.lands
+        };
+        match f {
+            gcc => match t {
+                sysv => Program::run(own := own, base := pc, lines := gcc_code(Target::sysv), p, [],
+                    Exit(v, error(Target::sysv), v.mem.write(1, Form::gcc.clear_at(Target::sysv, v), bv(0, 8))),
+                    64, v, here, λ us => (write, (ret, (lands,
+                        Exit::mk(HasReturned::mk(target, Refl(), Refl(), Refl(), call.up),
+                            ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, Refl(), Refl()))))),
+                windows => Program::run(own := own, base := pc, lines := gcc_code(Target::windows), p, [],
+                    Exit(v, error(Target::windows), v.mem.write(1, Form::gcc.clear_at(Target::windows, v), bv(0, 8))),
+                    64, v, here, λ us => (write, (ret, (lands,
+                        Exit::mk(HasReturned::mk(target, Refl(), Refl(), Refl(), call.up),
+                            ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, Refl(), Refl()))))),
+            },
+            clang => match t {
+                sysv => Program::run(own := own, base := pc, lines := clang_code(Target::sysv), p, [],
+                    Exit(v, error(Target::sysv), v.mem.write(1, Form::clang.clear_at(Target::sysv, v), bv(0, 8))),
+                    35, v, here, λ us => (write, (ret, (lands,
+                        Exit::mk(HasReturned::mk(target, Refl(), Refl(), Refl(), call.up),
+                            ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, Refl(), Refl()))))),
+                windows => Program::run(own := own, base := pc, lines := clang_code(Target::windows), p, [],
+                    Exit(v, error(Target::windows), v.mem.write(1, Form::clang.clear_at(Target::windows, v), bv(0, 8))),
+                    37, v, here, λ us => (write, (ret, (lands,
+                        Exit::mk(HasReturned::mk(target, Refl(), Refl(), Refl(), call.up),
+                            ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, Refl(), Refl()))))),
+            },
+        }
+    }
+}

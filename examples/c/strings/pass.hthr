@@ -1,0 +1,74 @@
+// A byte test happens after the store. Its condition depends on the
+// value loaded from the incoming memory, including any preceding writes.
+export import self::entry;
+import std::data::bitvec::bits;
+import std::core::bool::{ impossible_tf };
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import std::tactic::bv_decide;
+
+namespace C::Object::Strings {
+    fn loaded(m: Bytewise, a: Linear) → Byte {
+        Bits::zext(8, Bits::zext(64, Bits::zext(32, m.word(8, 1, a))))
+    }
+
+    theorem low_byte(x: Byte): Bits::zext(8, Bits::zext(64, Bits::zext(32, x))) = x { by bv_decide }
+
+    theorem fetched(m: Bytewise, a: Linear): loaded(m, a) = m(a) {
+        low_byte(m.word(8, 1, a)).trans(Bytewise::one_byte(m, a))
+    }
+
+    theorem transfer(
+        { own: Rights }, { pc: Linear }, f: Form, t: Target,
+        p: Program(own, pc, f.code(t)),
+        v: View,
+        here: v.rip = pc + bv(f.head(), 64),
+        reads: own.Reads(Range::mk(Transfer::job(t, v).from + f.index(t, v), 1)),
+        writes: own.Writes(Range::mk(Transfer::job(t, v).to + f.index(t, v), 1)),
+    ): Eventually(own, Pass(f, t, pc, v), v) {
+        let src := Transfer::job(t, v).from + f.index(t, v);
+        let dst := Transfer::job(t, v).to + f.index(t, v);
+        have read := Rights::reading(own := own, src, 1, reads);
+        have write := Rights::writing(own := own, dst, 1, writes);
+        have same := fetched(v.mem, src);
+        have memory := cong_fn(λ x => v.mem.write(1, dst, x), same);
+        have zero := λ (h: beq(loaded(v.mem, src) & loaded(v.mem, src), bv(0, 8)) = true) =>
+            same.symm.trans(tested_zero(loaded(v.mem, src), h));
+        have nz: beq(loaded(v.mem, src) & loaded(v.mem, src), bv(0, 8)) = false → v.mem(src) ≠ 0 :=
+            λ h e => tested_nonzero(loaded(v.mem, src), h, same.trans(e));
+        match f {
+            gcc => match t {
+                sysv => Program::run(own := own, base := pc, lines := gcc_code(Target::sysv), p, [55, 32],
+                    Pass(Form::gcc, Target::sysv, pc, v), 44, v, here, λ us => (read, (write, (
+                        λ more => Pass::mk(⟨⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, Refl(), Refl()⟩, Refl(), memory,
+                            Inr(⟨nz(Compare::negated(_, true, more)), Refl()⟩)),
+                        λ end => Pass::mk(⟨⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, Refl(), Refl()⟩, Refl(), memory,
+                            Inl(⟨zero(Compare::negated(_, false, end)), Refl()⟩)),
+                    )))),
+                windows => Program::run(own := own, base := pc, lines := gcc_code(Target::windows), p, [58, 32],
+                    Pass(Form::gcc, Target::windows, pc, v), 44, v, here, λ us => (read, (write, (
+                        λ more => Pass::mk(⟨⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, Refl(), Refl()⟩, Refl(), memory,
+                            Inr(⟨nz(Compare::negated(_, true, more)), Refl()⟩)),
+                        λ end => Pass::mk(⟨⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, Refl(), Refl()⟩, Refl(), memory,
+                            Inl(⟨zero(Compare::negated(_, false, end)), Refl()⟩)),
+                    )))),
+            },
+            clang => match t {
+                sysv => Program::run(own := own, base := pc, lines := clang_code(Target::sysv), p, [51, 27],
+                    Pass(Form::clang, Target::sysv, pc, v), 16, v, here, λ us => (read, (write, (
+                        λ end => Pass::mk(⟨⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, Refl(), Refl()⟩, Refl(), memory,
+                            Inl(⟨zero(end), Refl()⟩)),
+                        λ more => Pass::mk(⟨⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, Refl(), Refl()⟩, Refl(), memory,
+                            Inr(⟨nz(more), Refl()⟩)),
+                    )))),
+                windows => Program::run(own := own, base := pc, lines := clang_code(Target::windows), p, [54, 29],
+                    Pass(Form::clang, Target::windows, pc, v), 16, v, here, λ us => (read, (write, (
+                        λ end => Pass::mk(⟨⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, Refl(), Refl()⟩, Refl(), memory,
+                            Inl(⟨zero(end), Refl()⟩)),
+                        λ more => Pass::mk(⟨⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, Refl(), Refl()⟩, Refl(), memory,
+                            Inr(⟨nz(more), Refl()⟩)),
+                    )))),
+            },
+        }
+    }
+}

@@ -1,0 +1,150 @@
+// One proof interface for the four complete functions. Stop at the
+// load, the byte test's destinations and the last clear. These boundaries
+// let the source determine how much memory a call must actually supply.
+export import self::code;
+export import self::agreement;
+export import examples::c::transfer::layout;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Strings {
+    inductive Form {
+        gcc,
+        clang,
+    }
+
+    fn error(t: Target) → u64 {
+        match t {
+            sysv => 0 - 7,
+            windows => 0 - 4093,
+        }
+    }
+
+    namespace Form(f: Form) {
+        fn code(t: Target) → Code {
+            match f {
+                gcc => gcc_code(t),
+                clang => clang_code(t),
+            }
+        }
+
+        fn index(t: Target, v: View) → u64 {
+            match f {
+                gcc => v.gpr.rax,
+                clang => match t {
+                    sysv => v.gpr.rcx,
+                    windows => v.gpr.r9,
+                },
+            }
+        }
+
+        fn head → ℕ {
+            match f {
+                gcc => 44,
+                clang => 16,
+            }
+        }
+
+        fn hit(t: Target) → ℕ {
+            match f {
+                gcc => match t {
+                    sysv => 55,
+                    windows => 58,
+                },
+                clang => match t {
+                    sysv => 51,
+                    windows => 54,
+                },
+            }
+        }
+
+        fn more(t: Target) → ℕ {
+            match f {
+                gcc => 32,
+                clang => match t {
+                    sysv => 27,
+                    windows => 29,
+                },
+            }
+        }
+
+        fn last(t: Target) → ℕ {
+            match f {
+                gcc => 64,
+                clang => match t {
+                    sysv => 35,
+                    windows => 37,
+                },
+            }
+        }
+
+        // Clang uses the capacity register for the final store. GCC
+        // keeps the old index in RAX and tests a temporary instead.
+        fn clear_at(t: Target, v: View) → Linear {
+            let q := Transfer::job(t, v);
+            match f {
+                gcc => q.to + v.gpr.rax,
+                clang => q.to + q.n + bv(0xffffffffffffffff, 64),
+            }
+        }
+    }
+
+    struct Preserved(v, w: View) {
+        saved: w.saved() = v.saved(),
+        kept: w.kept = v.kept,
+        rsi: w.gpr.rsi = v.gpr.rsi,
+        rdi: w.gpr.rdi = v.gpr.rdi,
+        vectors: w.vec = v.vec,
+        df: w.flags.df = v.flags.df,
+    }
+
+    struct Same(t: Target, v, w: View) {
+        regs: Preserved(v, w),
+        sp: w.gpr.rsp = v.gpr.rsp,
+        args: Transfer::job(t, w) = Transfer::job(t, v),
+    }
+
+    struct Exit(v: View, value: u64, mem: Bytewise, w: View) {
+        returned: HasReturned(v, w),
+        regs: Preserved(v, w),
+        result: w.gpr.rax = value,
+        memory: w.mem = mem,
+    }
+
+    struct Ready(f: Form, t: Target, pc: Linear, v: View, i: u64, w: View) {
+        same: Same(t, v, w),
+        memory: w.mem = v.mem,
+        at: w.rip = pc + bv(f.head(), 64),
+        index: f.index(t, w) = i,
+    }
+
+    fn Started(f: Form, t: Target, pc: Linear, v, w: View) → Sort {
+        let n := Transfer::job(t, v).n;
+        (n = 0 ∧ Exit(v, 0, v.mem, w)) ∨ (n ≠ 0 ∧ Ready(f, t, pc, v, 0, w))
+    }
+
+    struct Pass(f: Form, t: Target, pc: Linear, v, w: View) {
+        same: Same(t, v, w),
+        index: f.index(t, w) = f.index(t, v),
+        memory: w.mem = v.mem.write(1, Transfer::job(t, v).to + f.index(t, v),
+            v.mem(Transfer::job(t, v).from + f.index(t, v))),
+        branch: (v.mem(Transfer::job(t, v).from + f.index(t, v)) = 0 ∧ w.rip = pc + bv(f.hit(t), 64))
+            ∨ (v.mem(Transfer::job(t, v).from + f.index(t, v)) ≠ 0 ∧ w.rip = pc + bv(f.more(t), 64)),
+    }
+
+    struct Last(f: Form, t: Target, pc: Linear, v, w: View) {
+        same: Same(t, v, w),
+        memory: w.mem = v.mem,
+        at: w.rip = pc + bv(f.last(t), 64),
+        address: f.clear_at(t, w) = Transfer::job(t, v).to + f.index(t, v),
+    }
+
+    fn Advanced(f: Form, t: Target, pc: Linear, v, w: View) → Sort {
+        let n := Transfer::job(t, v).n;
+        let next := f.index(t, v) + 1;
+        (n = next ∧ Last(f, t, pc, v, w)) ∨ (n ≠ next ∧ Ready(f, t, pc, v, next, w))
+    }
+
+    fn counted(f: Form, t: Target, v: View) → u64 {
+        Store::StringCopy::Stop::at_zero(f.index(t, v)).value(error(t))
+    }
+}

@@ -1,0 +1,71 @@
+// Both comparisons are equality tests on the next index. If the
+// capacity is reached, each clearing address selects the last store.
+export import self::pass;
+import std::data::bitvec::bits;
+import std::core::bool::{ impossible_tf };
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import std::tactic::bv_decide;
+
+namespace C::Object::Strings {
+    theorem before_end(d, i: Linear): d + (i + 1) + bv(0xffffffffffffffff, 64) = d + i { by bv_decide }
+
+    theorem last_byte(d, n, i: Linear, end: n = i + 1): d + n + bv(0xffffffffffffffff, 64) = d + i {
+        rw(end);
+        before_end(d, i)
+    }
+
+    theorem advance(
+        { own: Rights }, { pc: Linear }, f: Form, t: Target,
+        p: Program(own, pc, f.code(t)),
+        v: View,
+        here: v.rip = pc + bv(f.more(t), 64),
+    ): Eventually(own, Advanced(f, t, pc, v), v) {
+        match f {
+            gcc => match t {
+                sysv => Program::run(own := own, base := pc, lines := gcc_code(Target::sysv), p, [64, 44],
+                    Advanced(Form::gcc, Target::sysv, pc, v), 32, v, here, λ us => (
+                        λ end => {
+                            have eq := Compare::equal(v.gpr.rdx, v.gpr.rax + 1, end);
+                            Inl(⟨eq, Last::mk(⟨⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, Refl(), Refl()⟩, Refl(), Refl(),
+                                Refl())⟩)
+                        },
+                        λ more => Inr(⟨λ eq => Compare::unequal(v.gpr.rdx, v.gpr.rax + 1, more, eq),
+                            Ready::mk(⟨⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, Refl(), Refl()⟩, Refl(), Refl(), Refl())⟩),
+                    )),
+                windows => Program::run(own := own, base := pc, lines := gcc_code(Target::windows), p, [64, 44],
+                    Advanced(Form::gcc, Target::windows, pc, v), 32, v, here, λ us => (
+                        λ end => {
+                            have eq := Compare::equal(v.gpr.r8, v.gpr.rax + 1, end);
+                            Inl(⟨eq, Last::mk(⟨⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, Refl(), Refl()⟩, Refl(), Refl(),
+                                Refl())⟩)
+                        },
+                        λ more => Inr(⟨λ eq => Compare::unequal(v.gpr.r8, v.gpr.rax + 1, more, eq),
+                            Ready::mk(⟨⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, Refl(), Refl()⟩, Refl(), Refl(), Refl())⟩),
+                    )),
+            },
+            clang => match t {
+                sysv => Program::run(own := own, base := pc, lines := clang_code(Target::sysv), p, [35, 16],
+                    Advanced(Form::clang, Target::sysv, pc, v), 27, v, here, λ us => (
+                        λ more => Inr(⟨λ eq => Compare::unequal(v.gpr.rdx, v.gpr.rcx + 1, Compare::negated(_, true, more), eq),
+                            Ready::mk(⟨⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, Refl(), Refl()⟩, Refl(), Refl(), Refl())⟩),
+                        λ end => {
+                            have eq := Compare::equal(v.gpr.rdx, v.gpr.rcx + 1, Compare::negated(_, false, end));
+                            Inl(⟨eq, Last::mk(⟨⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, Refl(), Refl()⟩, Refl(), Refl(),
+                                last_byte(v.gpr.rdi, v.gpr.rdx, v.gpr.rcx, eq))⟩)
+                        },
+                    )),
+                windows => Program::run(own := own, base := pc, lines := clang_code(Target::windows), p, [37, 16],
+                    Advanced(Form::clang, Target::windows, pc, v), 29, v, here, λ us => (
+                        λ more => Inr(⟨λ eq => Compare::unequal(v.gpr.r8, v.gpr.r9 + 1, Compare::negated(_, true, more), eq),
+                            Ready::mk(⟨⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, Refl(), Refl()⟩, Refl(), Refl(), Refl())⟩),
+                        λ end => {
+                            have eq := Compare::equal(v.gpr.r8, v.gpr.r9 + 1, Compare::negated(_, false, end));
+                            Inl(⟨eq, Last::mk(⟨⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, Refl(), Refl()⟩, Refl(), Refl(),
+                                last_byte(v.gpr.rcx, v.gpr.r8, v.gpr.r9, eq))⟩)
+                        },
+                    )),
+            },
+        }
+    }
+}

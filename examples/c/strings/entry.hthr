@@ -1,0 +1,66 @@
+// All four entries test the capacity before touching either array.
+// On Windows GCC jumps to one return shared with the normal count.
+export import self::paths;
+import std::data::bitvec::bits;
+import std::core::bool::{ impossible_tf };
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Strings {
+    theorem tested_zero({ n: ℕ }, a: Bits(n), h: beq(a & a, bv(0, n)) = true): a = bv(0, n) {
+        BitVec::band_self(n, a).symm.trans(BitVec::to_nat_inj(same_sound(h)))
+    }
+
+    theorem tested_nonzero({ n: ℕ }, a: Bits(n), h: beq(a & a, bv(0, n)) = false): a ≠ bv(0, n) {
+        λ e => { rw(BitVec::band_self(n, a), e, Compare::same_zero(n)) in h; impossible_tf(h) }
+    }
+
+    theorem start(
+        { own: Rights }, { pc: Linear }, f: Form, t: Target,
+        p: Program(own, pc, f.code(t)),
+        v: View,
+        call: Called(own, v),
+        here: v.rip = pc,
+    ): Eventually(own, Started(f, t, pc, v), v) {
+        let place := here.trans(Linear::plus_zero(pc).symm);
+        have ret := Rights::reading(own := own, v.gpr.rsp, 8, call.readable);
+        match f {
+            gcc => match t {
+                sysv => Program::run(own := own, base := pc, lines := gcc_code(Target::sysv), p, [44],
+                    Started(Form::gcc, Target::sysv, pc, v), 0, v, place, λ us => (
+                        λ more => Inr(⟨tested_nonzero(v.gpr.rdx, Compare::negated(_, true, more)),
+                            Ready::mk(⟨⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, Refl(), Refl()⟩, Refl(), Refl(), Bits::cleared(v.gpr.rax))⟩),
+                        λ end => (ret, (call.lands, Inl(⟨tested_zero(v.gpr.rdx, Compare::negated(_, false, end)),
+                            Exit::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), call.up),
+                                ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, Bits::cleared(v.gpr.rax), Refl())⟩))),
+                    )),
+                windows => Program::run(own := own, base := pc, lines := gcc_code(Target::windows), p, [44],
+                    Started(Form::gcc, Target::windows, pc, v), 0, v, place, λ us => (
+                        λ more => Inr(⟨tested_nonzero(v.gpr.r8, Compare::negated(_, true, more)),
+                            Ready::mk(⟨⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, Refl(), Refl()⟩, Refl(), Refl(), Bits::cleared(v.gpr.rax))⟩),
+                        λ end => (ret, (call.lands, Inl(⟨tested_zero(v.gpr.r8, Compare::negated(_, false, end)),
+                            Exit::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), call.up),
+                                ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, Bits::cleared(v.gpr.rax), Refl())⟩))),
+                    )),
+            },
+            clang => match t {
+                sysv => Program::run(own := own, base := pc, lines := clang_code(Target::sysv), p, [16],
+                    Started(Form::clang, Target::sysv, pc, v), 0, v, place, λ us => (
+                        λ end => (ret, (call.lands, Inl(⟨tested_zero(v.gpr.rdx, end),
+                            Exit::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), call.up),
+                                ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, Bits::cleared(v.gpr.rax), Refl())⟩))),
+                        λ more => Inr(⟨tested_nonzero(v.gpr.rdx, more),
+                            Ready::mk(⟨⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, Refl(), Refl()⟩, Refl(), Refl(), Bits::cleared(v.gpr.rcx))⟩),
+                    )),
+                windows => Program::run(own := own, base := pc, lines := clang_code(Target::windows), p, [16],
+                    Started(Form::clang, Target::windows, pc, v), 0, v, place, λ us => (
+                        λ end => (ret, (call.lands, Inl(⟨tested_zero(v.gpr.r8, end),
+                            Exit::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), call.up),
+                                ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, Bits::cleared(v.gpr.rax), Refl())⟩))),
+                        λ more => Inr(⟨tested_nonzero(v.gpr.r8, more),
+                            Ready::mk(⟨⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, Refl(), Refl()⟩, Refl(), Refl(), Bits::cleared(v.gpr.r9))⟩),
+                    )),
+            },
+        }
+    }
+}

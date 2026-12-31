@@ -1,0 +1,70 @@
+// GCC branches on SF. Clang loads the error word, then uses CMOVNS.
+// Both implement the same unsigned size_t check before the signed cast.
+export import self::advance;
+import std::data::bitvec::bits;
+import std::core::bool::{ impossible_tf };
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Strings {
+    theorem sign(i: u64): Bits::msb(i & i) = Source::Strings::max_result.unsigned_lt_bit(i) {
+        rw(BitVec::band_self(64, i), Store::StringCopy::wide_sign(i));
+        Refl()
+    }
+
+    theorem big(i, err: u64, h: Bits::msb(i & i) = true): err = Store::StringCopy::Stop::at_zero(i).value(err) {
+        rw(Store::StringCopy::Stop::value, -sign(i), h)
+    }
+
+    theorem small(i, err: u64, h: Bits::msb(i & i) = false): i = Store::StringCopy::Stop::at_zero(i).value(err) {
+        rw(Store::StringCopy::Stop::value, -sign(i), h)
+    }
+
+    theorem select(i, err: u64):
+        (if Bits::msb(i & i).not() { i } else { err }) = Store::StringCopy::Stop::at_zero(i).value(err)
+    {
+        rw(Store::StringCopy::Stop::value, -sign(i));
+        match Bits::msb(i & i) {
+            false => Refl(),
+            true => Refl(),
+        }
+    }
+
+    theorem answer(
+        { own: Rights }, { pc: Linear }, f: Form, t: Target,
+        p: Program(own, pc, f.code(t)),
+        v: View,
+        here: v.rip = pc + bv(f.hit(t), 64),
+        call: Called(own, v),
+    ): Eventually(own, Exit(v, counted(f, t, v), v.mem), v) {
+        have ret := Rights::reading(own := own, v.gpr.rsp, 8, call.readable);
+        match f {
+            gcc => match t {
+                sysv => Program::run(own := own, base := pc, lines := gcc_code(Target::sysv), p, [],
+                    Exit(v, counted(Form::gcc, Target::sysv, v), v.mem), 55, v, here, λ us => (
+                        λ wide => (ret, (call.lands, Exit::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), call.up),
+                            ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, big(v.gpr.rax, error(Target::sysv), wide), Refl()))),
+                        λ low => (ret, (call.lands, Exit::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), call.up),
+                            ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, small(v.gpr.rax, error(Target::sysv), low), Refl()))),
+                    )),
+                windows => Program::run(own := own, base := pc, lines := gcc_code(Target::windows), p, [],
+                    Exit(v, counted(Form::gcc, Target::windows, v), v.mem), 58, v, here, λ us => (
+                        λ wide => (ret, (call.lands, Exit::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), call.up),
+                            ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, big(v.gpr.rax, error(Target::windows), wide), Refl()))),
+                        λ low => (ret, (call.lands, Exit::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), call.up),
+                            ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, small(v.gpr.rax, error(Target::windows), low), Refl()))),
+                    )),
+            },
+            clang => match t {
+                sysv => Program::run(own := own, base := pc, lines := clang_code(Target::sysv), p, [],
+                    Exit(v, counted(Form::clang, Target::sysv, v), v.mem), 51, v, here, λ us => (ret, (call.lands,
+                        Exit::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), call.up),
+                            ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, select(v.gpr.rcx, error(Target::sysv)), Refl())))),
+                windows => Program::run(own := own, base := pc, lines := clang_code(Target::windows), p, [],
+                    Exit(v, counted(Form::clang, Target::windows, v), v.mem), 54, v, here, λ us => (ret, (call.lands,
+                        Exit::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), call.up),
+                            ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, select(v.gpr.r9, error(Target::windows)), Refl())))),
+            },
+        }
+    }
+}

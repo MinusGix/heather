@@ -1,0 +1,124 @@
+// Candidate normal forms for four complete object intervals. The
+// loader checks the instructions against a fresh decode, including
+// unreachable alignment bytes and the padding after the COFF symbol.
+export import examples::c::object::program;
+import examples::c::spill::asm;
+import std::data::list::tabulate;
+import x86::Base::Address;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+import x86::Thread::Asm;
+import x86::Thread::Decoded;
+
+namespace C::Object::Strings {
+    fn clear(a: Address) → Instr {
+        Instr::move(Move::mov(Size::b8, TwoOperands::mem(a, RegImm::imm(bv(0, 8)))))
+    }
+
+    fn positive(i: Gpr) → Instr {
+        Instr::move(Move::cmovcc(Cond::nonNegative, Size16Up::b64, Ndd::inPlace(Gpr::rax), RegMem::reg(Reg::low(Size::b64, i))))
+    }
+
+    fn gcc_code(t: Target) → Code {
+        match t {
+            sysv => [
+                asm([0x31, 0xc0], Asm::alu(AluOp::xor, Size::b32, Gpr::rax, Gpr::rax)),
+                asm([0x48, 0x85, 0xd2], Asm::test(Size::b64, Gpr::rdx, Gpr::rdx)),
+                asm([0x75, 0x25], Asm::jcc(Cond::notEqual, bv(37, 64))),
+                asm([0xc3], Asm::ret),
+                asm([0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00], Instr::move(Move::nop)),
+                asm([0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00], Instr::move(Move::nop)),
+                asm([0x66, 0x90], Instr::move(Move::nop)),
+                asm([0x48, 0x8d, 0x48, 0x01], Instr::move(Move::lea(Size16Up::b64, Gpr::rcx, Asm::after(Gpr::rax, 1)))),
+                asm([0x48, 0x39, 0xca], Asm::cmp(Size::b64, Gpr::rdx, Gpr::rcx)),
+                asm([0x74, 0x17], Asm::jcc(Cond::equal, bv(23, 64))),
+                asm([0x48, 0x89, 0xc8], Asm::mov(Size::b64, Gpr::rax, Gpr::rcx)),
+                asm([0x0f, 0xb6, 0x0c, 0x06], Spill::read_byte(Gpr::rcx, Asm::index(Gpr::rsi, Gpr::rax, Scale::x1))),
+                asm([0x88, 0x0c, 0x07], Asm::store(Size::b8, Asm::index(Gpr::rdi, Gpr::rax, Scale::x1), Gpr::rcx)),
+                asm([0x84, 0xc9], Asm::test(Size::b8, Gpr::rcx, Gpr::rcx)),
+                asm([0x75, 0xe9], Asm::jcc(Cond::notEqual, Asm::back(23))),
+                asm([0x48, 0x85, 0xc0], Asm::test(Size::b64, Gpr::rax, Gpr::rax)),
+                asm([0x78, 0x08], Asm::jcc(Cond::negative, bv(8, 64))),
+                asm([0xc3], Asm::ret),
+                asm([0x0f, 0x1f, 0x00], Instr::move(Move::nop)),
+                asm([0xc6, 0x04, 0x07, 0x00], clear(Asm::index(Gpr::rdi, Gpr::rax, Scale::x1))),
+                asm([0x48, 0xc7, 0xc0, 0xf9, 0xff, 0xff, 0xff], Asm::movImm(Size::b64, Gpr::rax, 0xfffffffffffffff9)),
+                asm([0xc3], Asm::ret),
+            ],
+            windows => [
+                asm([0x31, 0xc0], Asm::alu(AluOp::xor, Size::b32, Gpr::rax, Gpr::rax)),
+                asm([0x4d, 0x85, 0xc0], Asm::test(Size::b64, Gpr::r8, Gpr::r8)),
+                asm([0x75, 0x25], Asm::jcc(Cond::notEqual, bv(37, 64))),
+                asm([0xeb, 0x36], Asm::jmp(bv(54, 64))),
+                asm([0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00], Instr::move(Move::nop)),
+                asm([0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00], Instr::move(Move::nop)),
+                asm([0x90], Instr::move(Move::nop)),
+                asm([0x4c, 0x8d, 0x48, 0x01], Instr::move(Move::lea(Size16Up::b64, Gpr::r9, Asm::after(Gpr::rax, 1)))),
+                asm([0x4d, 0x39, 0xc8], Asm::cmp(Size::b64, Gpr::r8, Gpr::r9)),
+                asm([0x74, 0x17], Asm::jcc(Cond::equal, bv(23, 64))),
+                asm([0x4c, 0x89, 0xc8], Asm::mov(Size::b64, Gpr::rax, Gpr::r9)),
+                asm([0x44, 0x0f, 0xb6, 0x0c, 0x02], Spill::read_byte(Gpr::r9, Asm::index(Gpr::rdx, Gpr::rax, Scale::x1))),
+                asm([0x44, 0x88, 0x0c, 0x01], Asm::store(Size::b8, Asm::index(Gpr::rcx, Gpr::rax, Scale::x1), Gpr::r9)),
+                asm([0x45, 0x84, 0xc9], Asm::test(Size::b8, Gpr::r9, Gpr::r9)),
+                asm([0x75, 0xe6], Asm::jcc(Cond::notEqual, Asm::back(26))),
+                asm([0x48, 0x85, 0xc0], Asm::test(Size::b64, Gpr::rax, Gpr::rax)),
+                asm([0x78, 0x05], Asm::jcc(Cond::negative, bv(5, 64))),
+                asm([0xc3], Asm::ret),
+                asm([0xc6, 0x04, 0x01, 0x00], clear(Asm::index(Gpr::rcx, Gpr::rax, Scale::x1))),
+                asm([0x48, 0xc7, 0xc0, 0x03, 0xf0, 0xff, 0xff], Asm::movImm(Size::b64, Gpr::rax, 0xfffffffffffff003)),
+                asm([0xc3], Asm::ret),
+            ] ++ List::tabulate(20, λ _ => asm([0x90], Instr::move(Move::nop))),
+        }
+    }
+
+    fn clang_code(t: Target) → Code {
+        match t {
+            sysv => [
+                asm([0x48, 0x85, 0xd2], Asm::test(Size::b64, Gpr::rdx, Gpr::rdx)),
+                asm([0x74, 0x2b], Asm::jcc(Cond::equal, bv(43, 64))),
+                asm([0x31, 0xc9], Asm::alu(AluOp::xor, Size::b32, Gpr::rcx, Gpr::rcx)),
+                asm([0x66, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00], Instr::move(Move::nop)),
+                asm([0x0f, 0xb6, 0x04, 0x0e], Spill::read_byte(Gpr::rax, Asm::index(Gpr::rsi, Gpr::rcx, Scale::x1))),
+                asm([0x88, 0x04, 0x0f], Asm::store(Size::b8, Asm::index(Gpr::rdi, Gpr::rcx, Scale::x1), Gpr::rax)),
+                asm([0x84, 0xc0], Asm::test(Size::b8, Gpr::rax, Gpr::rax)),
+                asm([0x74, 0x18], Asm::jcc(Cond::equal, bv(24, 64))),
+                asm([0x48, 0xff, 0xc1], Asm::inc(Size::b64, Gpr::rcx)),
+                asm([0x48, 0x39, 0xca], Asm::cmp(Size::b64, Gpr::rdx, Gpr::rcx)),
+                asm([0x75, 0xed], Asm::jcc(Cond::notEqual, Asm::back(19))),
+                asm([0xc6, 0x44, 0x17, 0xff, 0x00], clear(Asm::index(Gpr::rdi, Gpr::rdx, Scale::x1) with { disp = Asm::back(1) })),
+                asm([0x48, 0xc7, 0xc0, 0xf9, 0xff, 0xff, 0xff], Asm::movImm(Size::b64, Gpr::rax, 0xfffffffffffffff9)),
+                asm([0xc3], Asm::ret),
+                asm([0x31, 0xc0], Asm::alu(AluOp::xor, Size::b32, Gpr::rax, Gpr::rax)),
+                asm([0xc3], Asm::ret),
+                asm([0x48, 0x85, 0xc9], Asm::test(Size::b64, Gpr::rcx, Gpr::rcx)),
+                asm([0x48, 0xc7, 0xc0, 0xf9, 0xff, 0xff, 0xff], Asm::movImm(Size::b64, Gpr::rax, 0xfffffffffffffff9)),
+                asm([0x48, 0x0f, 0x49, 0xc1], positive(Gpr::rcx)),
+                asm([0xc3], Asm::ret),
+            ],
+            windows => [
+                asm([0x4d, 0x85, 0xc0], Asm::test(Size::b64, Gpr::r8, Gpr::r8)),
+                asm([0x74, 0x2e], Asm::jcc(Cond::equal, bv(46, 64))),
+                asm([0x45, 0x31, 0xc9], Asm::alu(AluOp::xor, Size::b32, Gpr::r9, Gpr::r9)),
+                asm([0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00], Instr::move(Move::nop)),
+                asm([0x42, 0x0f, 0xb6, 0x04, 0x0a], Spill::read_byte(Gpr::rax, Asm::index(Gpr::rdx, Gpr::r9, Scale::x1))),
+                asm([0x42, 0x88, 0x04, 0x09], Asm::store(Size::b8, Asm::index(Gpr::rcx, Gpr::r9, Scale::x1), Gpr::rax)),
+                asm([0x84, 0xc0], Asm::test(Size::b8, Gpr::rax, Gpr::rax)),
+                asm([0x74, 0x19], Asm::jcc(Cond::equal, bv(25, 64))),
+                asm([0x49, 0xff, 0xc1], Asm::inc(Size::b64, Gpr::r9)),
+                asm([0x4d, 0x39, 0xc8], Asm::cmp(Size::b64, Gpr::r8, Gpr::r9)),
+                asm([0x75, 0xeb], Asm::jcc(Cond::notEqual, Asm::back(21))),
+                asm([0x42, 0xc6, 0x44, 0x01, 0xff, 0x00], clear(Asm::index(Gpr::rcx, Gpr::r8, Scale::x1) with { disp = Asm::back(1) })),
+                asm([0x48, 0xc7, 0xc0, 0x03, 0xf0, 0xff, 0xff], Asm::movImm(Size::b64, Gpr::rax, 0xfffffffffffff003)),
+                asm([0xc3], Asm::ret),
+                asm([0x31, 0xc0], Asm::alu(AluOp::xor, Size::b32, Gpr::rax, Gpr::rax)),
+                asm([0xc3], Asm::ret),
+                asm([0x4d, 0x85, 0xc9], Asm::test(Size::b64, Gpr::r9, Gpr::r9)),
+                asm([0x48, 0xc7, 0xc0, 0x03, 0xf0, 0xff, 0xff], Asm::movImm(Size::b64, Gpr::rax, 0xfffffffffffff003)),
+                asm([0x49, 0x0f, 0x49, 0xc1], positive(Gpr::r9)),
+                asm([0xc3], Asm::ret),
+            ],
+        }
+    }
+}
