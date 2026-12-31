@@ -10,6 +10,7 @@ import errname_clients as clients
 import errname_cover as cover
 import errname_link as links
 import errname_proof as proof
+import errname_refuse as refuse
 from flag_clients import digest
 from k1 import ROOT, require, verify_replay
 from read import sha256
@@ -38,7 +39,9 @@ def run(opt, providers):
         for row in rows:
             if row["driver"] == "gcc":
                 platform = "windows" if row["profile"] == "mingw" else "linux"
-                row["refused"] = audit.controls(opt.out / platform / "controls", row)
+                folder = opt.out / platform / "controls"
+                row["refused"] = audit.controls(folder, row)
+                row["refused_arms"] = refuse.arms(folder, record["links"], platform)
 
     current = clients.providers(opt.strings)
     require(digest(inputs) == record["strings_sha256"] and current == providers, "different provider inputs")
