@@ -1,0 +1,66 @@
+// RSP on entry to the nested callee, including the return slot.
+// The alignment result is modular. It gives no lifetime or permission
+// to write the home area.
+export import self::prologue;
+import std::data::bitvec::resize;
+import std::data::bitvec::ring;
+import std::tactic::bv_decide;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work {
+    fn saved(xs: List<Linear>) → ℕ {
+        match xs {
+            [] => 0,
+            [_, .._] with (rest) => rest + 8,
+        }
+    }
+
+    theorem Stack::one(s: Stack, x: Linear): s.push(x).sp + bv(8, 64) = s.sp {
+        BitVec::add_assoc(s.sp, bv(8, 64).neg(), bv(8, 64)).trans({ rw(BitVec::neg_add); BitVec::add_zero(_) })
+    }
+
+    theorem Stack::all(s: Stack, xs: List<Linear>): s.save(xs).sp + bv(saved(xs), 64) = s.sp {
+        match xs generalizing (s) {
+            [] => BitVec::add_zero(_),
+            [x, ..tail] with (ih) => {
+                have step: s.push(x).save(tail).sp + bv(saved(tail) + 8, 64) = s.sp := {
+                    rw(-Linear::plus_plus, ih(s.push(x)));
+                    s.one(x)
+                };
+                step
+            },
+        }
+    }
+
+    fn home(abi: Target) → ℕ {
+        match abi {
+            sysv => 0,
+            windows => 32,
+        }
+    }
+
+    fn Prologue::depth(b: Prologue, v: View) → ℕ { 8 + b.reserve + saved(b.spills(v)) }
+
+    theorem Prologue::distance(b: Prologue, v: View): b.after(v).sp + bv(b.depth(v), 64) = v.gpr.rsp {
+        let xs := b.spills(v);
+        have reserve: b.before(v).sp + bv(b.reserve, 64) = begin(v).save(xs).sp :=
+            BitVec::sub_add_cancel(begin(v).save(xs).sp, bv(b.reserve, 64));
+        rw(depth, -Linear::plus_plus(b.after(v).sp, 8 + b.reserve, saved(xs)),
+            -Linear::plus_plus(b.after(v).sp, 8, b.reserve), b.before(v).one(b.resume(v)), reserve);
+        begin(v).all(xs)
+    }
+
+    struct Frame(b: Prologue) {
+        space: home(b.abi) <= b.reserve,
+        aligned: (v: View) → bv(b.depth(v), 64).resize(4) = bv(0, 4),
+    }
+
+    theorem low_add(x, y: Linear): (x + y).resize(4) = x.resize(4) + y.resize(4) { by bv_decide }
+
+    theorem Frame::alignment({ b: Prologue }, ok: Frame(b), v: View): b.after(v).sp.resize(4) = v.gpr.rsp.resize(4) {
+        have d := cong_fn(λ (x: Linear) => x.resize(4), b.distance(v));
+        rw(low_add, ok.aligned(v), BitVec::add_zero) in d;
+        d
+    }
+}

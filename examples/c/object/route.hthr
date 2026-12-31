@@ -1,0 +1,57 @@
+// A call leaving a particular slice of an object. Account for both
+// the address supplied by the linker and the relative displacement
+// actually used by the processor. The bias stays arbitrary.
+export import self::reference;
+import std::core::bool;
+import std::data::list::list;
+import x86::Thread::Image;
+import x86::Thread::Path;
+
+namespace C::Object::Reloc {
+    struct Route {
+        body: Body,
+        part: Piece,
+        dest: ℕ,
+        sym: ℕ,
+        index: ℕ,
+    }
+
+    namespace Route(r: Route) {
+        fn pc(bias: Linear) → Linear { r.part.fragment.at(bias) }
+
+        fn target(bias: Linear) → Linear { bias + bv(r.dest, 64) }
+
+        fn resume(bias: Linear, next: ℕ) → Linear { bias + bv(r.part.fragment.pc + next, 64) }
+    }
+
+    fn last_call(code: Code, next, delta: ℕ) → Bool {
+        match code.from(next - 5) {
+            [line] => match line.instr.flow() {
+                call(d) => (5 <= next) && (line.size() == 5) && (Path::target(next, d) == delta),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    struct To(r: Route, caller, callee: List<Byte>, next, delta: ℕ) {
+        segment: InBody(r.body, caller, r.part),
+        length: next = r.part.fragment.raw.len(),
+        last: last_call(r.part.code, next, delta) = true,
+        call: Call(r.body, callee, r.part.offset + (next - 5), r.dest, r.sym, r.index),
+        lands: bv(r.part.fragment.pc + delta, 64) = bv(r.dest, 64),
+    }
+
+    theorem To::target(
+        { r: Route }, { caller, callee: List<Byte> }, { next, delta: ℕ },
+        p: To(r, caller, callee, next, delta),
+        bias: Linear,
+    ): r.pc(bias) + bv(delta, 64) = r.target(bias) {
+        rw(Route::pc, Fragment::at, Linear::plus_plus, p.lands);
+        Refl()
+    }
+
+    theorem Route::returns(r: Route, bias: Linear, next: ℕ): r.pc(bias) + bv(next, 64) = r.resume(bias, next) {
+        Linear::plus_plus(_, _, _)
+    }
+}

@@ -1,0 +1,75 @@
+// From the actual selected callback and loaded object to the state
+// just inside the mutex call. The loader supplies section placement,
+// symbol addresses and a common load bias.
+export import self::address;
+export import self::alignment;
+export import examples::c::object::route;
+import std::core::option;
+import x86::Thread::Calls;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work {
+    struct Callback {
+        route: Reloc::Route,
+        frame: Prologue,
+    }
+
+    struct Linked(x: Source::Owner::Input, s: Source::Owner::Site, l: Source::Owner::Layout, c: Callback) {
+        read: x.read() = Some(s.program(c.frame.method)),
+        lock: Reloc::To(c.route, s.reg.work, s.lock, c.frame.next, c.frame.delta),
+        entry: c.route.part.offset = 0,
+        abi: c.frame.abi = c.route.body.abi,
+        frame: Frame(c.frame),
+        runs: c.frame.Runs(l.path, c.route.part.code),
+    }
+
+    struct Given(c: Callback, l: Source::Owner::Layout, w: Store::Subobject::Objects, h: Store::Address,
+        mem: Store::Pointers::Heap, map: Transfer::Layout(w.space), own: Rights, bias: Linear, v: View) {
+        sound: Rights::Sound(own),
+        installed: c.route.body.Loaded(own, bias),
+        at: v.rip = c.route.pc(bias),
+        ready: Ready(c.frame, l.path, own, v),
+        start: Start(c.frame, l.path, w, h, mem, v, map),
+    }
+
+    struct Lock(c: Callback, bias, arg: Linear, v, u: View) {
+        callee: u.rip = c.route.target(bias),
+        mutex: first(c.route.body.abi, u) = arg,
+        resume: u.returnTo() = c.route.resume(bias, c.frame.next),
+        sp: u.gpr.rsp = c.frame.after(v).sp,
+        align: u.gpr.rsp.resize(4) = v.gpr.rsp.resize(4),
+        mem: u.mem = c.frame.after(v).mem,
+    }
+
+    namespace Linked(
+        { x: Source::Owner::Input }, { s: Source::Owner::Site },
+        { l: Source::Owner::Layout }, { c: Callback }, p: Linked(x, s, l, c),
+    ) {
+        theorem reaches(
+            { w: Store::Subobject::Objects }, { r: Store::Subobject::Range }, { h: Store::Address },
+            { mem: Store::Pointers::Heap }, { arg: Store::Address },
+            call: Source::Owner::Calls(x, s, l, w, r, h, mem, arg),
+            { map: Transfer::Layout(w.space) }, { own: Rights }, { bias: Linear }, { v: View },
+            g: Given(c, l, w, h, mem, map, own, bias, v),
+        ): Eventually(own, Lock(c, bias, map.at(arg), v), v) {
+            let pass := Source::Owner::as_read(p.read, l, w, r, h, mem, arg).mp(call);
+            have program: Program(own, v.rip, c.route.part.code) := {
+                rw(g.at);
+                p.lock.segment.program(own := own, bias := bias, g.sound, g.installed)
+            };
+            have dest: c.frame.to(v) = c.route.target(bias) := { rw(Prologue::to, g.at); p.lock.target(bias) };
+            have after: c.frame.resume(v) = c.route.resume(bias, c.frame.next) := {
+                rw(Prologue::resume, g.at);
+                c.route.returns(bias, c.frame.next)
+            };
+            Eventually::weaken(own := own, P := Arrived(c.frame, l.path, v),
+                Q := Lock(c, bias, map.at(arg), v), v := v,
+                p.runs(own, v, program, g.ready),
+                λ u a => Lock::mk(a.callee.trans(dest),
+                    { rw(-p.abi); a.arg.trans(g.start.address(pass)) },
+                    a.returns.trans(after), a.sp, { rw(a.sp); p.frame.alignment(v) }, a.mem))
+        }
+    }
+}
