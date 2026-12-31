@@ -190,5 +190,17 @@
     "date": "2026-12-31T17:55:43Z",
     "failed": 1,
     "summary": "One whitespace check failed. git diff --check a40cdbc7b^ a40cdbc7b reports an extra blank line at EOF in docs/language/handles-and-tokens-design.md at line 328. Both Rust kernels accepted all 6511 entries from native_bridge_sound.hthr on the merged branch."
+  },
+  {
+    "commit": "a40cdbc7bcc8453df59fc7396fabeec988d27451",
+    "date": "2026-12-31T18:12:09Z",
+    "failed": 1,
+    "summary": "Clean master, scripts/test --lints. One suite failed with the same four denied warnings at crates/k1-arena/src/calls.rs line 70 and crates/k1-cli/src/inspect/elf.rs lines 512, 525 and 551."
+  },
+  {
+    "commit": "a40cdbc7bcc8453df59fc7396fabeec988d27451",
+    "date": "2026-12-31T18:15:30Z",
+    "failed": 1,
+    "summary": "Clean master, scripts/test -p heather-k1-cli --test library the_rest_of_std_in_the_small_kernel. One failed, seven filtered out. The same nine std::world::multi_disk declarations as at 9ced6fcdb429 exceed the small-kernel limit among 16,842 declarations."
   }
 ]
