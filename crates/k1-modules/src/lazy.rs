@@ -1125,7 +1125,14 @@ impl Client<'_> {
     }
 
     fn unit<'s>(&self, source: &'s str) -> Result<Unit<'s>> {
-        let unit = Unit::parse_in(source, self.index.slots)?;
+        let mut unit = Unit::parse_in(source, self.index.slots)?;
+        // Reuse the original resolution for each unchanged path. Looking
+        // it up again might select a different file during the session.
+        if let Some(written) = &self.original.written_imports {
+            for ((path, original), resolved) in unit.imports.iter_mut().zip(written).zip(&self.original.imports) {
+                if path == original { path.clone_from(resolved) }
+            }
+        }
         if unit.imports != self.original.imports || unit.filters != self.original.filters {
             return Err(invalid("imports changed"))
         }

@@ -200,3 +200,45 @@ fn edits_recheck_late_loaded_arithmetic() {
         Ok(())
     }).unwrap();
 }
+
+// File discovery resolves each path once, including the directory of
+// the template. Editing the buffer must keep that binding without
+// having to load or resolve the file again.
+#[test]
+fn edits_keep_relative_imports_bound_to_the_snapshot() {
+    use heather_k1::wire;
+    use heather_k1_modules::open_files;
+    let tmp = TempDir::new("edit-relative");
+    let folder = tmp.0.join("proofs/group");
+    fs::create_dir_all(&folder).unwrap();
+    let base = folder.join("value.hthr");
+    let other = tmp.0.join("proofs/value.hthr");
+    let path = folder.join("client.hthr");
+    let source = "import self::value::{ one }; import super::value;
+        theorem answer: one + two == 3 { Refl() }";
+    fs::write(&base, "fn one -> Nat { 1 } fn three -> Nat { 3 }").unwrap();
+    fs::write(&other, "fn two -> Nat { 2 }").unwrap();
+    fs::write(&path, source).unwrap();
+    let files = files::discover_all(&[&path], &tmp.0).unwrap();
+    let opened = open_files(&tmp.0.join("cache"), &files).unwrap();
+    let normal = opened.link(files.iter().map(|f| f.name.as_str())).unwrap();
+    let expected = wire::encode(&normal.decls).unwrap();
+    fs::write(&base, "fn one -> Nat { 2 }").unwrap();
+    fs::remove_file(&other).unwrap();
+    opened.with_edits("proofs::group::client", wire::Limits::default(), |session| {
+        assert_eq!(session.check(source)?.wire()?, expected);
+        for bad in [
+            source.replace("self::", "super::"),
+            source.replace("super::", "self::"),
+            source.replace("{ one }", "{ one, three }"),
+            source.replace("import self", "export import self"),
+            source.replace("== 3", "== 4"),
+        ] {
+            assert!(session.check(&bad).is_err(), "{bad}");
+            assert_eq!(session.check(source)?.wire()?, expected);
+        }
+        let absolute = source.replace("self::", "proofs::group::").replace("super::", "proofs::");
+        assert_eq!(session.check(&absolute)?.wire()?, expected);
+        Ok(())
+    }).unwrap();
+}

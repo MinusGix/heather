@@ -293,6 +293,9 @@ struct Unit<'a> {
     /// Names occurring outside `test theorem` declarations, for non-test cache keys.
     non_test_symbols: Vec<&'a str>,
     imports: Vec<String>,
+    /// Original module paths if file discovery resolved any of them
+    /// differently, e.g. `self::base` in a subdirectory.
+    written_imports: Option<Box<[String]>>,
     // Name, kind and frontend facts (including named/implicit parameters).
     rows: Vec<Row>,
     widths: Vec<usize>,
@@ -718,7 +721,7 @@ impl<'a> Unit<'a> {
         };
         Ok(Self {
             label: String::new(), declared: Declared::of(&ast), import_spans, source,
-            symbols: ast.symbols, non_test_symbols, imports, filters, private, rows, widths,
+            symbols: ast.symbols, non_test_symbols, imports, written_imports: None, filters, private, rows, widths,
             forms, test_spans, tokens, test_tokens, derives, runs,
         })
     }
@@ -1428,7 +1431,9 @@ impl<'a> File<'a> {
         let _phase = trace::phase("parse");
         if let Some((span, message)) = self.refused.first() { return Err(invalid_at(&self.label, self.source, *span, message)) }
         let mut unit = parse_unit(&self.label, self.source)?;
-        unit.imports.clone_from(&self.imports);
+        if unit.imports != self.imports {
+            unit.written_imports = Some(std::mem::replace(&mut unit.imports, self.imports.clone()).into_boxed_slice());
+        }
         Ok(self.unit.get_or_init(|| unit))
     }
 }
