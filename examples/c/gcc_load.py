@@ -8,6 +8,7 @@ import re
 
 from compile_commands import Unsupported
 from contracts import CONTRACTS
+from file_scope import preceding
 from gcc_info import catalogue
 from leaves import definition, offsets
 from read import render, sha256, source_read, source_text
@@ -15,62 +16,16 @@ from typedefs import lines
 
 
 IDENTIFIER = rb"[A-Za-z_][A-Za-z_0-9]*"
-ALIAS = re.compile(rb"(?m)^[ \t]*(?P<decl>(?:__extension__[ \t]+)?typedef[ \t]+(?P<base>(?:" + IDENTIFIER +
+ALIAS = re.compile(rb"(?m)(?P<decl>(?:__extension__[ \t]+)?typedef[ \t]+(?P<base>(?:" + IDENTIFIER +
                    rb"[ \t]+)+)(?P<name>" + IDENTIFIER + rb")[ \t]*;)[ \t]*\r?$")
 BODY_TOKENS = re.compile(rb'(?m)^#.*|[{}"\'\\]')
-PREFIX = re.compile(rb'''(?mx)
-    ^\#.* | "(?:[^"\\\n]|\\.)*" | '(?:[^'\\\n]|\\.)*'
-  | <% | %> | [^\s;{}()[\]"'\\<>%]+ | \S
-''')
-
-
-def file_starts(expanded, start):
-    """Check declaration boundaries up to the proposed first token, including in headers.
-
-    A line break alone cannot separate a function from a qualifier, or
-    tell whether a typedef came from inside a different function.
-    """
-    closing = {b"(": b")", b"{": b"}", b"[": b"]"}
-    stack, starts, boundary = [], set(), True
-    for match in PREFIX.finditer(expanded, 0, start):
-        token = match[0]
-        if token.startswith(b"#"):
-            continue
-        if token in (b'"', b"'", b"\\", b"<%", b"%>"):
-            raise Unsupported(f"unsupported token before the definition at byte {match.start()}")
-        if boundary:
-            starts.add(match.start())
-        if token in closing:
-            stack.append(closing[token])
-        if token in closing.values() and (not stack or stack.pop() != token):
-            raise Unsupported(f"unbalanced input at byte {match.start()}")
-        boundary = not stack and token in (b";", b"}")
-    if not boundary:
-        raise Unsupported(f"no file-scope declaration boundary at byte {start}")
-    return starts
 
 
 def declarations(expanded, start, body):
     """Collect simple aliases by spelling. Don't guess a missing width."""
-    starts = file_starts(expanded, start)
-    named = {}
-    for match in ALIAS.finditer(expanded, 0, start):
-        if match.start("decl") in starts:
-            named.setdefault(match["name"], []).append(match)
-    found = {}
-    pending = set(re.findall(IDENTIFIER, re.sub(rb"(?m)^#.*", b"", body))) & named.keys()
-    while pending:
-        name = pending.pop()
-        if name in found:
-            continue
-        if len(named[name]) != 1:
-            raise Unsupported(f"ambiguous earlier typedef for {name.decode()}")
-        match, = named[name]
-        text = match["decl"]
-        found[name] = {"name": name.decode(), "text": text.decode(), "span": list(match.span("decl")),
-                       "sha256": sha256(text)}
-        pending.update(set(match["base"].split()) & named.keys())
-    return sorted(found.values(), key=lambda item: item["span"][0])
+    names = re.findall(IDENTIFIER, re.sub(rb"(?m)^#.*", b"", body))
+    return [{"name": m["name"].decode(), "text": m["decl"].decode(), "span": list(m.span("decl")),
+             "sha256": sha256(m["decl"])} for m in preceding(expanded, start, ALIAS, names)]
 
 
 def extent(data, pos):

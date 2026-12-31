@@ -5,6 +5,7 @@ import re
 
 from accessors import ID
 from compile_commands import Unsupported, profile
+from file_scope import preceding
 from leaves import offsets
 from read import render, sha256, source_text
 
@@ -15,7 +16,7 @@ PARAMS = rb"(?:void|" + PARAM + rb"(?:\s*,\s*" + PARAM + rb")?)"
 FUNCTION = re.compile(rb"(?P<result>" + TYPE + rb")\s+(?P<name>" + ID + rb")\s*\(\s*"
                       rb"(?P<params>" + PARAMS + rb")\s*\)\s*"
                       rb"\{[^;{}]*?\breturn\b[^;{}]*;[^;{}]*\}")
-ALIAS = re.compile(rb"(?m)^[ \t]*(typedef\s+" + INT + rb"\s+(" + ID + rb")\s*;)")
+ALIAS = re.compile(rb"typedef\s+(?P<base>" + TYPE + rb")\s+(?P<name>" + ID + rb")\s*;")
 
 
 def overflow(args):
@@ -48,17 +49,16 @@ def intervals(data, span, name):
     if m["params"] != b"void":
         types.extend(p.rsplit(None, 1)[0].strip() for p in m["params"].split(b","))
     needed = {ty for ty in types if not re.fullmatch(INT, ty)}
-    found = {}
-    if needed:
-        for decl in ALIAS.finditer(data, 0, start):
-            if decl[2] not in needed:
-                continue
-            if decl[2] in found:
-                raise Unsupported("repeated typedef")
-            found[decl[2]] = decl.span(1)
-        if needed != found.keys():
-            raise Unsupported("expected int, unsigned int or a simple typedef")
-    spans = {f"alias{i}": pair for i, pair in enumerate(found.values())}
+    decls = preceding(data, start, ALIAS, needed)
+    known = set()
+    for d in decls:
+        if not re.fullmatch(INT, d["base"]) and d["base"] not in known:
+            raise Unsupported(f"expected an earlier int typedef for {d['base'].decode()}")
+        known.add(d["name"])
+    if needed - known:
+        missing = min(needed - known).decode()
+        raise Unsupported(f"expected int, unsigned int or a typedef of either, found {missing}")
+    spans = {f"alias{i}": d.span() for i, d in enumerate(decls)}
     spans["body"] = span
     return spans
 

@@ -14,8 +14,34 @@ from scalar_link import load, site
 from scalar_proof import proposal
 
 
+def check_declarations():
+    """Keep types at their declaration sites, even without a Clang tree."""
+    from compile_commands import Unsupported
+    from scalar_source import intervals
+
+    body = b"Count f(Count x, Word y) { return x - y; }"
+    base = b"typedef unsigned int Word;"
+    alias = b"typedef Word Count;"
+    local = b'void g(void) { const char *s = "}";\ntypedef int Word;\n}\n'
+
+    def parts(prefix):
+        data = prefix + body + b"\ntypedef Word Count;\n"
+        spans = intervals(data, (len(prefix), len(prefix) + len(body)), "f")
+        return [data[slice(*pair)] for pair in spans.values()]
+
+    require(parts(local + base + b" " + alias + b"\n") == [base, alias, body], "alias chain or scope")
+    for prefix in (local + alias, alias + base, base + base + alias,
+                   base + alias + b"\nstatic\n", b"typedef long Word;" + alias):
+        try:
+            parts(prefix)
+        except Unsupported:
+            continue
+        raise RuntimeError(f"invalid declaration selection after {prefix!r}")
+
+
 def source_checks(out):
     """Exercise import, inclusion, checked refutation and inconclusive results separately."""
+    check_declarations()
     out.mkdir()
     edge = HERE / "scalar" / "edge.c"
     maximum = out / "maximum.c"
