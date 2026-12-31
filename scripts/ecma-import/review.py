@@ -41,6 +41,8 @@ import key_order_emit
 import key_order_model
 import function_emit
 import function_model
+import declarative
+from source import NEW_DECLARATIVE
 import syntax_families
 import bound_grammar
 import constant_grammar
@@ -277,6 +279,7 @@ import instances;
 import extensibility;
 import property_access;
 import bindings;
+import declarative;
 import super_access;
 import conversions;
 import numbers;
@@ -518,6 +521,12 @@ import references;"""]
                 print(f"#{annex} replaces #{insertion} under the optional web rule")
                 print(resolved.steps[rule.steps.index(note) + 1])
             rule = resolved
+        if rule.clause == NEW_DECLARATIVE and len(rule.steps) == 4:
+            parts.append(declarative.compare_stack(rule))
+            if restrictions is not None:
+                restrictions.append("NewDeclarativeEnvironment agrees on the common record and additionally "
+                                    "initializes [[DisposableResourceStack]] to an empty List.")
+            continue
         if rule.clause == DATE and helper:
             parts.append(draft.comparison(helper, rule))
             continue

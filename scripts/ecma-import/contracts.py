@@ -19,10 +19,10 @@ import asi_schema
 import early_schema
 import conflict_schema
 from call_sites import calls
-from source import DIRECTORY, RAW_WRITE, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses, table as source_table
+from source import DECLARATIVE_METHODS, DIRECTORY, RAW_WRITE, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses, table as source_table
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "cb48e9da828e52163c727de36a8f2f1446fda6ccd804801818ee51f3a223a0bb"
+PIN = "4f96b2067e1ae2dc6955096d69ceeb4c524d950f680e216ffc90de9b5302dc9e"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -49,7 +49,9 @@ def needed(algorithms):
     # step. Preserve its actual signature even if every call is implicit.
     syntax = {f.grammar.METHOD[r.clause] for r in algorithms
               if (f := syntax_families.BY_CLAUSE.get(r.clause))}
-    return (named | targets | syntax) - local
+    # Even uncalled concrete methods must refine their abstract contracts.
+    methods = {r.header.partition(" (")[0] for r in algorithms if r.clause in DECLARATIVE_METHODS}
+    return (named | targets | syntax | methods) - local
 
 
 def capture(raw, algorithms):
@@ -177,6 +179,7 @@ TYPES = {
     "either a Property Descriptor or *undefined*": "Descriptor|Undefined",
     "a Property Descriptor or *undefined*": "Descriptor|Undefined",
     "a Property Descriptor": "Descriptor", "a List of ECMAScript language values": "List<Value>",
+    "a Declarative Environment Record": "DeclarativeEnvironment", "*false*": "Boolean",
     "an Environment Record": "Environment", "an Environment Record or *null*": "Environment|Null",
     "a Realm Record": "Realm", "a Function Environment Record": "FunctionEnvironment", "a PrivateEnvironment Record": "PrivateEnvironment",
     "an integer in the inclusive interval from 2 to 36": "Radix",
@@ -257,7 +260,7 @@ def contract(name, kind, clause, header):
             raise ValueError("expected the numeric value of StringNumericLiteral")
         receiver = "StringNumericLiteral"
     checked = re.fullmatch(r"either a normal completion containing (.*?),? or (?:a throw|an abrupt) completion", out)
-    if not checked and clause in INTERNAL_RECEIVERS:
+    if not checked and (clause in INTERNAL_RECEIVERS or clause in DECLARATIVE_METHODS):
         checked = re.fullmatch(r"a normal completion containing (.+)", out)
     if out == "a throw completion":
         result, completion = "Never", True
@@ -292,6 +295,19 @@ def catalog(data, algorithms):
                     raise ValueError(f"{rule.name}: incompatible internal method declaration")
                 result[rule.name] = Contract("method", TYPES[INTERNAL_RECEIVERS[rule.clause]], specific.inputs,
                                              specific.required, specific.result, True, rule.clause)
+            elif rule.clause in DECLARATIVE_METHODS:
+                method = rule.header.partition(" (")[0]
+                specific = contract(method, "method", rule.clause, rule.header)
+                expected = result[method]
+                # A normal-only method refines the possibility of a throw.
+                # WithBaseObject returns only undefined on this receiver.
+                if (expected.kind != "method" or expected.clause != ENVIRONMENTS
+                        or specific.inputs != expected.inputs or specific.required != expected.required
+                        or specific.completion != expected.completion
+                        or not set(specific.result.split("|")) <= set(expected.result.split("|"))):
+                    raise ValueError(f"{rule.name}: incompatible declarative method declaration")
+                result[rule.name] = Contract("method", "DeclarativeEnvironment", specific.inputs,
+                                             specific.required, specific.result, specific.completion, rule.clause)
             elif rule.receiver:
                 # The current concrete method declarations even retain the
                 # parameter names in the abstract method table.

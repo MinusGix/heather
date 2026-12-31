@@ -629,6 +629,79 @@ object. Both Nodes and SpiderMonkey instead failed
 function's value, 2, where the test expects the outer one's 1. These
 two runtime outcomes are outside the static comparison.
 
+## When can a successful assignment leave the old value?
+
+```js
+(function f() {
+    const written = (f = 42);
+    return [written, typeof f];
+})()
+```
+
+In a non-strict Script this returns `[42, "function"]`. The name of a
+named function expression has an immutable, non-strict binding. A sloppy
+write to it succeeds without changing its value. A `const` binding is
+immutable and strict even in a sloppy Script. Writing to it throws.
+The binding's own strictness and the strictness of the reference are
+separate inputs.
+
+```sh
+scripts/ecma-import/translate.py --show DeclarativeEnvironmentRecord.SetMutableBinding
+scripts/ecma-import/translate.py --uses InitializeBinding
+scripts/capped target/release/heather check examples/javascript/declarative_scope.hthr
+```
+
+The [reader](../../scripts/ecma-import/declarative.py) consumes 39 steps
+in `NewDeclarativeEnvironment` and ten concrete methods. It binds the
+receiver separately from the parameters. The prefix above distinguishes
+the declarative method from the older object method named `SetMutableBinding`
+in the index. The [generated code](../../examples/javascript/declarative.hthr)
+uses three distinct states for a name.
+
+| Entry | Resolves here | Local read |
+|---|---|---|
+| `None` | No | Outside the method's domain |
+| `Some(LocalBinding::mk(mode, None))` | Yes | Throws `ReferenceError` |
+| `Some(LocalBinding::mk(mode, Some(v)))` | Yes | Returns `v`, including `Undefined` |
+
+The [input types](../../examples/javascript/declarative_inputs.hthr)
+pair deletion permission with mutable bindings and the strict flag with
+immutable bindings. The snapshot holds a map from exact UTF-16 names and
+an outer handle. The caller owns the fresh identity and links a finite
+chain of records. The constructor creates the empty snapshot.
+
+Each `Assert` about the previous entry becomes a proof argument. For
+example, the missing-name branch of a sloppy write first proves
+vacancy. Calling `InitializeBinding` then requires the precise binding
+just reserved. Reversing the deletion flag in the generated creation
+method breaks the proof at this call. The [binding laws](../../examples/javascript/declarative_laws.hthr)
+show that the recreated binding reads back as the new value and can
+be deleted again. The `frame` lemma preserves all other names.
+
+The [scope proofs](../../examples/javascript/declarative_scope.hthr)
+compose those methods with `GetIdentifierReference`, `GetValue` and
+simple assignment. `LocalRecord` loads and saves the same location
+throughout evaluation. `EnvironmentMethods` requires a total action even
+for a direct read or delete of a missing name. `OutsideBindingDomain`
+leaves those actions universally quantified. The proofs for resolved
+names hold for **every** choice. No JavaScript exception is assigned to
+a failed specification premise.
+
+- `temporal_dead_zone` shows why looking up a local before initialization
+  throws even when an outer record could answer.
+- `write_read` and `silent_assignment` give the two possible successful
+  behaviors of a write to an initialized local.
+- `deleted_binding` considers a right operand that removed the selected
+  binding. The reference retains its original location. A strict write
+  throws and a sloppy write recreates the binding there.
+- `const_assignment` throws in the state reached after the right operand.
+  If that operand itself throws, `abrupt_rhs` preserves the exception
+  and its state, even when the target is immutable.
+
+The example assumes the binding mode supplied by named function
+instantiation. These proofs start at an environment and a right operand.
+They do not yet derive either from an executable function body.
+
 ## Can the bound names tell us which declarations are constant?
 
 Consider these two declarations in separate modules.

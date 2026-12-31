@@ -1,0 +1,164 @@
+// A missing binding, an uninitialized binding, and a binding whose
+// value is undefined are three distinct states. Only the second throws
+// on a local read. None marks a call outside GetBindingValue's domain.
+import self::declarative;
+
+namespace DeclarativeEnvironment {
+    fn inspect(env: DeclarativeEnvironment, name: JSString, strict: Bool) → Option<Result<Value, Allocation>> {
+        env.visit(name, λ _ => None, λ cell hit => Some(env.get_binding_value(name, strict, cell, hit)))
+    }
+
+    theorem fresh(outer: Option<ℕ>, name: JSString): new(outer).outer = outer ∧ new(outer).entries(name) = None {
+        ⟨Refl(), Refl()⟩
+    }
+
+    theorem frame(
+        env: DeclarativeEnvironment, name, other: JSString, cell: Option<LocalBinding>,
+        distinct: ¬(other = name),
+    ): env.replace_entry(name, cell).entries(other) = env.entries(other) {
+        have apart := Reflects::eq_false(_, JSString.eq_reflects(other, name), distinct);
+        rw(replace_entry, apart);
+        Refl()
+    }
+
+    theorem absent(
+        env: DeclarativeEnvironment, name: JSString, strict: Bool,
+        miss: env.entries(name) = None,
+    ): env.has_binding(name) = false ∧ env.inspect(name, strict) = None {
+        ⟨by rw(has_binding, miss), by rw(inspect, env.observed(name, _, miss))⟩
+    }
+
+    theorem waiting(
+        env: DeclarativeEnvironment, name: JSString, mode: BindingMode, strict: Bool, v: Value,
+        hit: env.entries(name) = Some(LocalBinding::mk(mode, None)),
+    ):
+        env.has_binding(name) = true
+            ∧ env.inspect(name, strict) = Some(Err(ReferenceError))
+            ∧ env.set_mutable_binding(name, v, strict) = Err(ReferenceError)
+    {
+        ⟨by rw(has_binding, hit), by rw(inspect, env.observed(name, _, hit)),
+            by rw(set_mutable_binding, env.observed(name, _, hit))⟩
+    }
+
+    // Reserve a name without initializing it. Both constructors agree
+    // about the initial state, including for a strict immutable binding.
+    fn reserve(
+        env: DeclarativeEnvironment,
+        name: JSString,
+        mode: BindingMode,
+        miss: env.entries(name) = None,
+    ) → DeclarativeEnvironment {
+        match mode {
+            Mutable(d) => env.create_mutable_binding(name, d, miss),
+            Immutable(s) => env.create_immutable_binding(name, s, miss),
+        }
+    }
+
+    theorem reserved(
+        env: DeclarativeEnvironment, name: JSString, mode: BindingMode, miss: env.entries(name) = None,
+    ): env.reserve(name, mode, miss).entries(name) = Some(LocalBinding::mk(mode, None)) {
+        match mode {
+            Mutable(d) => env.stored(name, Some(LocalBinding::mk(Mutable(d), None))),
+            Immutable(s) => env.stored(name, Some(LocalBinding::mk(Immutable(s), None))),
+        }
+    }
+
+    fn declare(
+        env: DeclarativeEnvironment,
+        name: JSString,
+        mode: BindingMode,
+        v: Value,
+        miss: env.entries(name) = None,
+    ) → DeclarativeEnvironment {
+        env.reserve(name, mode, miss).initialize_binding(name, v, mode, env.reserved(name, mode, miss))
+    }
+
+    theorem declared(
+        env: DeclarativeEnvironment, name: JSString, mode: BindingMode, v: Value, miss: env.entries(name) = None,
+    ): env.declare(name, mode, v, miss).entries(name) = Some(LocalBinding::mk(mode, Some(v))) {
+        env.reserve(name, mode, miss).stored(name, Some(LocalBinding::mk(mode, Some(v))))
+    }
+
+    theorem read(
+        env: DeclarativeEnvironment, name: JSString, mode: BindingMode, strict: Bool, v: Value,
+        hit: env.entries(name) = Some(LocalBinding::mk(mode, Some(v))),
+    ): env.inspect(name, strict) = Some(Ok(v)) {
+        by rw(inspect, env.observed(name, _, hit))
+    }
+
+    theorem initialized(
+        env: DeclarativeEnvironment, name: JSString, mode: BindingMode, strict: Bool, v: Value,
+        hit: env.entries(name) = Some(LocalBinding::mk(mode, None)),
+    ): env.initialize_binding(name, v, mode, hit).inspect(name, strict) = Some(Ok(v)) {
+        env.initialize_binding(name, v, mode, hit).read(name, mode, strict, v, env.stored(name, _))
+    }
+
+    // A reference can outlive a deletable binding. Assignment through
+    // that reference recreates a deletable binding in sloppy code only.
+    theorem recreated(env: DeclarativeEnvironment, name: JSString, v: Value, miss: env.entries(name) = None):
+        env.set_mutable_binding(name, v, false) = Ok(env.declare(name, Mutable(true), v, miss))
+    {
+        by rw(set_mutable_binding, env.observed(name, _, miss))
+    }
+
+    theorem missing_strict(
+        env: DeclarativeEnvironment, name: JSString, v: Value,
+        miss: env.entries(name) = None,
+    ): env.set_mutable_binding(name, v, true) = Err(ReferenceError) {
+        by rw(set_mutable_binding, env.observed(name, _, miss))
+    }
+
+    theorem changed(
+        env: DeclarativeEnvironment, name: JSString, d, strict: Bool, old, v: Value,
+        hit: env.entries(name) = Some(LocalBinding::mk(Mutable(d), Some(old))),
+    ):
+        env.set_mutable_binding(name, v, strict) =
+        Ok(env.replace_entry(name, Some(LocalBinding::mk(Mutable(d), Some(v)))))
+    {
+        by rw(set_mutable_binding, env.observed(name, _, hit))
+    }
+
+    theorem fixed(
+        env: DeclarativeEnvironment, name: JSString, forced, strict: Bool, old, v: Value,
+        hit: env.entries(name) = Some(LocalBinding::mk(Immutable(forced), Some(old))),
+    ): env.set_mutable_binding(name, v, strict) = if forced || strict { Err(TypeError) } else { Ok(env) } {
+        rw(set_mutable_binding, env.observed(name, _, hit));
+        match strict {
+            true => by ground(BindingMode::strict),
+            false => by ground(BindingMode::strict),
+        }
+    }
+
+    fn erase(env: DeclarativeEnvironment, name: JSString) → Option<Bool × DeclarativeEnvironment> {
+        env.visit(name, λ _ => None, λ cell hit => Some(env.delete_binding(name, cell, hit)))
+    }
+
+    theorem removed(
+        env: DeclarativeEnvironment, name: JSString, value: Option<Value>,
+        hit: env.entries(name) = Some(LocalBinding::mk(Mutable(true), value)),
+    ): env.erase(name) = Some((true, env.replace_entry(name, None))) {
+        by rw(erase, env.observed(name, _, hit))
+    }
+
+    theorem retained(
+        env: DeclarativeEnvironment, name: JSString, cell: LocalBinding,
+        hit: env.entries(name) = Some(cell),
+        permanent: cell.mode.deletable() = false,
+    ): env.erase(name) = Some((false, env)) {
+        rw(erase, env.observed(name, _, hit), case_at, delete_binding, permanent);
+        Refl()
+    }
+
+    theorem recreate_and_delete(
+        env: DeclarativeEnvironment, name: JSString, v: Value, after: DeclarativeEnvironment,
+        miss: env.entries(name) = None,
+        wrote: env.set_mutable_binding(name, v, false) = Ok(after),
+    ): after.inspect(name, true) = Some(Ok(v)) ∧ after.erase(name) = Some((true, after.replace_entry(name, None))) {
+        rw(env.recreated(name, v, miss)) in wrote;
+        have which: after = env.declare(name, Mutable(true), v, miss) := by ground;
+        have hit := env.declared(name, Mutable(true), v, miss);
+        rw(which);
+        let now := env.declare(name, Mutable(true), v, miss);
+        ⟨now.read(name, _, true, v, hit), now.removed(name, _, hit)⟩
+    }
+}

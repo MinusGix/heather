@@ -26,6 +26,9 @@ from tc39_proposal import HOST, LENGTH, RACES
 import predicate_model
 import predicate_tree
 import receiver_tree
+import declarative
+import declarative_tree
+from source import DECLARATIVE, DECLARATIVE_HEADERS, DECLARATIVE_METHODS, NEW_DECLARATIVE
 import visit_model
 import unicode_probes
 import access_probes
@@ -517,7 +520,7 @@ class Web(unittest.TestCase):
 class Import(unittest.TestCase):
     def test_exact_regeneration(self):
         model = generate(read_algorithms(SNAPSHOT), CORRECTIONS)
-        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, COLLECTIONS, VISITS, CONVERSIONS,
+        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, DECLARATIVE, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
                                         CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, TYPED_ARRAY, RAW_BYTES, BUFFER, VIEW_WITNESS, VIEW_GETTERS, VIEW_IO, VIEW_BUILTINS,
@@ -536,7 +539,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 575)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 586)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -611,8 +614,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (589, 2454))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (576, 2395, 98))
+        self.assertEqual((full["blocks"], full["steps"]), (600, 2493))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (587, 2434, 104))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -1234,6 +1237,141 @@ class SourceMap(unittest.TestCase):
         cls.interfaces = contracts.catalog(cls.declarations, cls.rules)
         cls.generated = generate(cls.rules)
         cls.index = source_map.build(SNAPSHOT, cls.declarations, cls.rules, CORRECTIONS, cls.generated, snippets)
+
+    def test_local_binding_contracts_and_call_sites(self):
+        rules = [r for r in self.rules if r.clause in DECLARATIVE_HEADERS]
+        self.assertEqual({r.clause for r in rules}, DECLARATIVE_HEADERS.keys())
+        self.assertEqual(sum(len(r.steps) for r in rules), 39)
+        verify({DECLARATIVE: self.generated[DECLARATIVE]})
+        for rule in rules:
+            self.assertEqual(destination(rule), DECLARATIVE)
+            view = explain(rule.name, self.rules, CORRECTIONS, self.generated)
+            self.assertIn(rule.clause, view)
+            if rule.clause in DECLARATIVE_METHODS:
+                self.assertIn("for a Declarative Environment Record", view)
+                self.assertEqual(self.interfaces[rule.name].receiver, "DeclarativeEnvironment")
+        owner = "DeclarativeEnvironmentRecord."
+        self.assertEqual(self.interfaces[owner + "WithBaseObject"].result, "Undefined")
+        self.assertEqual(self.interfaces["WithBaseObject"].result, "Object|Undefined")
+        self.assertEqual(self.interfaces["NewDeclarativeEnvironment"].inputs, ("Environment|Null",))
+        for method, step, evidence in (("CreateMutableBinding", "1.2", "1, 1.1"), ("InitializeBinding", "1.3", "1, 1.1, 1.2")):
+            uses = source_map.uses(self.index, method)
+            self.assertIn(owner + "SetMutableBinding step " + step + " ", uses)
+            self.assertIn("DeclarativeEnvironment::recreated by " + evidence + "\n", uses)
+            self.assertIn("a Declarative Environment Record: " + owner + method, uses)
+        self.assertIn("an Object Environment Record: HasBinding", source_map.uses(self.index, "HasBinding"))
+        for name, before, after in (("CreateMutableBinding", "a Boolean", "a String"),
+                                    ("WithBaseObject", "an Object or *undefined*", "an Object"),
+                                    ("HasThisBinding", "a Boolean", "either a normal completion containing a Boolean or a throw completion")):
+            data = json.loads(self.declarations)
+            item = data["interfaces"][name]
+            item["header"] = item["header"].replace(before, after)
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "incompatible .*method declaration"):
+                contracts.catalog(json.dumps(data), self.rules)
+
+    def test_local_binding_steps_and_receiver(self):
+        rules = {r.header.partition(" (")[0]: r for r in self.rules if r.clause in DECLARATIVE_HEADERS}
+        for name, position, old, wrong in (
+            ("HasBinding", 1, "has a binding", "has an initialized binding"),
+            ("CreateMutableBinding", 1, "does not already have", "has"),
+            ("CreateImmutableBinding", 2, "uninitialized", "initialized"),
+            ("InitializeBinding", 1, "uninitialized", "immutable"),
+            ("InitializeBinding", 2, "_V_", "_N_"),
+            ("GetBindingValue", 2, "_envRec_", "_outer_"),
+            ("SetMutableBinding", 2, "_S_", "_D_"),
+            ("SetMutableBinding", 3, "_envRec_", "_other_"),
+            ("SetMutableBinding", 4, "Perform !", "Perform ?"),
+            ("SetMutableBinding", 4, "_V_", "_N_"),
+            ("SetMutableBinding", 6, "strict binding", "mutable binding"),
+            ("SetMutableBinding", 7, "not yet been", "been"),
+            ("SetMutableBinding", 10, "  1.", "1."),
+            ("SetMutableBinding", 13, "_S_", "_V_"),
+            ("DeleteBinding", 3, "_N_", "_S_"),
+            ("HasSuperBinding", 1, "*false*", "*true*"),
+            ("WithBaseObject", 1, "*undefined*", "*null*"),
+            ("NewDeclarativeEnvironment", 1, "no bindings", "the outer bindings"),
+            ("NewDeclarativeEnvironment", 2, "_E_", "_env_"),
+        ):
+            r = rules[name]
+            steps = list(r.steps)
+            self.assertIn(old, steps[position - 1])
+            steps[position - 1] = steps[position - 1].replace(old, wrong)
+            bad = replace(r, steps=tuple(steps))
+            with self.subTest(name=name, position=position, old=old):
+                with self.assertRaisesRegex(ValueError, r.clause):
+                    emit(bad)
+                with self.assertRaises(ValueError):
+                    check_rule(bad, self.interfaces)
+        for r in rules.values():
+            for i in range(len(r.steps)):
+                with self.subTest(name=r.name, removed=i + 1), self.assertRaises(ValueError):
+                    emit(replace(r, steps=(*r.steps[:i], *r.steps[i + 1:])))
+        for old in ("a Declarative Environment Record _envRec_", "_envRec_.CreateMutableBinding(_N_, *true*)"):
+            self.assertIn(old, SNAPSHOT)
+        altered = SNAPSHOT.replace("a Declarative Environment Record _envRec_", "a Function Environment Record _envRec_", 1)
+        with self.assertRaisesRegex(ValueError, "expected a Declarative Environment Record receiver"):
+            read_algorithms(altered)
+
+    def test_local_binding_editions_and_choices(self):
+        renamed = SNAPSHOT.replace("_envRec_", "_record_").replace("_N_", "_name_")
+        methods = read_algorithms(renamed, headers=DECLARATIVE_HEADERS, productions={})
+        self.assertEqual(generate(methods, ())[DECLARATIVE], self.generated[DECLARATIVE])
+        write = self.named["DeclarativeEnvironmentRecord.SetMutableBinding"]
+        for i, before, after, expected in (
+            (3, "*true*", "*false*", "create_mutable_binding(name, false"),
+            (6, "*true*", "*false*", "if cell.mode.strict() { false }"),
+            (8, "ReferenceError", "TypeError", "None => Err(TypeError)"),
+            (13, "TypeError", "ReferenceError", "if checked { Err(ReferenceError)"),
+        ):
+            steps = list(write.steps)
+            steps[i - 1] = steps[i - 1].replace(before, after)
+            with self.subTest(step=i):
+                self.assertNotIn(expected, emit(write)[0])
+                self.assertIn(expected, emit(replace(write, steps=tuple(steps)))[0])
+        new = self.named["NewDeclarativeEnvironment"]
+        extra = "1. Set _env_.[[DisposableResourceStack]] to a new empty List."
+        new = replace(new, steps=(*new.steps[:2], extra, new.steps[2]))
+        self.assertIn("candidate_declarative_stack_agrees", declarative.compare_stack(new))
+        with self.assertRaises(ValueError):
+            emit(new)
+        with self.assertRaises(ValueError):
+            declarative.compare_stack(replace(new, steps=tuple(s.replace("_env_", "_E_") for s in new.steps)))
+
+    def test_local_binding_esmeta_identity_and_calls(self):
+        name = "DeclarativeEnvironmentRecord.HasThisBinding"
+        rule = self.named[name]
+
+        def candidate(receiver, method):
+            head = {"concMethodName": method, "receiver": {"Param": {"ty": receiver}}}
+            return method, {"head": {"ConcreteMethodHead": head}}
+
+        good = candidate("a Declarative Environment Record", "HasThisBinding")
+        wrong = [candidate("a Function Environment Record", "HasThisBinding"),
+                 candidate("a Declarative Environment Record", "HasSuperBinding")]
+        self.assertEqual(receiver_tree.matches(rule, wrong + [good]), [good])
+        env = declarative_tree.var("envRec")
+        args = [declarative_tree.ref(declarative_tree.var("N")), {"TrueLiteral": {}}]
+        site = {"access": {"Access": {"name": "CreateMutableBinding", "base": env, "form": {"Dot": {}},
+                                      "kind": {"Component": {"hasPostfix": False}}}}, "args": args, "tag": {"None": {}}}
+
+        def call(data, check=False):
+            test = {"expr": {"InvokeMethodExpression": data}, "check": check}
+            return {"PerformStep": {"expr": {"ReturnIfAbruptExpression": test}}}
+
+        self.assertEqual(declarative_tree.normal(call(site), env, "CreateMutableBinding"), tuple(args))
+        for node in (call(site, True), call(dict(site, args=args[:1])), call(dict(site, tag={"Host": {}}))):
+            with self.assertRaises(ValueError):
+                declarative_tree.normal(node, env, "CreateMutableBinding")
+        with self.assertRaises(ValueError):
+            declarative_tree.normal(call(site), declarative_tree.var("outer"), "CreateMutableBinding")
+        new = self.named["DeclarativeEnvironmentRecord.GetBindingValue"]
+        tree = declarative_tree.Tree(new, {"YetStep": {}}, [])
+        expected = new.steps[1][3:]
+        fragment = {"str": expected, "block": None}
+        tree.unparsed({"YetStep": {"expr": {"YetExpression": fragment}}}, 2)
+        for bad in (dict(fragment, block={}), dict(fragment, str=expected.replace("uninitialized", "initialized"))):
+            with self.assertRaises(ValueError):
+                tree.unparsed({"YetStep": {"expr": {"YetExpression": bad}}}, 2)
 
     def test_descriptors_check_default_sources_target_and_current(self):
         verify({p: self.generated[p] for p in (DESCRIPTOR_SOURCE, DEFINE_SOURCE)})
@@ -4998,8 +5136,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 575, "steps": 2395, "tests": 733, "assertions": 98, "calls": 974,
-            "propagate": 416, "normal": 43, "refinements": 121, "from_assertions": 8, "suppressed": 4,
+            "rules": 586, "steps": 2434, "tests": 747, "assertions": 104, "calls": 976,
+            "propagate": 416, "normal": 45, "refinements": 121, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -5066,7 +5204,7 @@ class SourceMap(unittest.TestCase):
 
     def test_interfaces_and_pins(self):
         data = json.loads(self.declarations)
-        self.assertEqual(len(data["interfaces"]), 50)
+        self.assertEqual(len(data["interfaces"]), 54)
         for op in scope_grammar.OPS:
             contract = self.interfaces[op]
             result = "List<String>" if op.endswith("Names") else "List<Node>"
@@ -9995,6 +10133,36 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_local_binding_laws_reject_reordered_effects_and_wrong_flags(self):
+        # The initialization call itself requires evidence of the precise
+        # newly reserved mode. Flipping the flag already breaks this proof.
+        path = self.directory / DECLARATIVE.name
+        original = path.read_text()
+        self.assertEqual(original.count("Mutable(deletable), None"), 1)
+        path.write_text(original.replace("Mutable(deletable), None", "Mutable(! deletable), None"))
+        rejected = self.check(path.name)
+        self.assertNotEqual(rejected.returncode, 0, rejected.stdout)
+        self.assertIn("fresh.initialize_binding", rejected.stdout)
+        path.write_text(original)
+        for old, new in (("Immutable(strict), None", "Immutable(! strict), None"),
+                         ("if cell.mode.strict() { true }", "if cell.mode.strict() { false }"),
+                         ("None => Err(ReferenceError),\n        Some(v)", "None => Ok(Undefined),\n        Some(v)"),
+                         ("if checked { Err(TypeError) }", "if checked { Err(ReferenceError) }"),
+                         ("(true, env.replace_entry(name, None))", "(true, env)")):
+            with self.subTest(change=old):
+                self.reject_mutation(DECLARATIVE, old, new, "declarative_laws.hthr")
+        path = self.directory / "declarative_scope.hthr"
+        good = self.check(path.name)
+        self.assertEqual(good.returncode, 0, good.stdout)
+        source = path.read_text()
+        last = "match p.load(t).set_mutable_binding"
+        self.assertEqual(source.count(last), 1)
+        # A retained reference must consult the state after the RHS.
+        path.write_text(source.replace(last, "match p.load(s).set_mutable_binding"))
+        rejected = self.check(path.name)
+        self.assertNotEqual(rejected.returncode, 0, rejected.stdout)
+        self.assertIn(path.name + ":", rejected.stdout)
 
     def test_lexical_rearrangement_uses_the_binding_role_and_initializers(self):
         path = self.directory / "lexical_spelling.hthr"

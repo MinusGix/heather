@@ -91,6 +91,8 @@ import contracts
 import source_map
 from assignment import RIGHT, assignment
 from bindings import binding
+import declarative
+from source import DECLARATIVE, DECLARATIVE_HEADERS
 from conversions import conversion
 from extensibility import extensibility
 from instances import instance_operation
@@ -571,6 +573,8 @@ def emit(algorithm):
             return conversion(algorithm), None
         if algorithm.clause in REFERENCE_HEADERS:
             return reference(algorithm), None
+        if algorithm.clause in DECLARATIVE_HEADERS:
+            return declarative.emit(algorithm), None
         if algorithm.clause in BINDING_HEADERS:
             return binding(algorithm), None
         steps = parse(algorithm.bind_parameters())
@@ -704,6 +708,8 @@ def destination(algorithm):
         return REFERENCES if algorithm.name in ("ToObject", "GetV") else CONVERSIONS
     if algorithm.clause in REFERENCE_HEADERS or algorithm.clause in (TYPEOF, DELETE):
         return REFERENCES
+    if algorithm.clause in DECLARATIVE_HEADERS:
+        return DECLARATIVE
     if algorithm.clause in BINDING_HEADERS:
         return BINDINGS
     return OUTPUT
@@ -715,6 +721,7 @@ def generate(algorithms, corrections=CORRECTIONS):
 """
     files = {path: [notice + "import self::" + module + ";"] for path, module in
              ((OUTPUT, "references"), (ORDINARY, "descriptors"), (REFERENCES, "records"),
+              (DECLARATIVE, "declarative_inputs"),
               (BINDINGS, "algorithms"), (CONVERSIONS, "coercion"), (NUMBER_OPERATIONS, "number_data"),
               (SUPER_ACCESS, "super_scope"), (LOOSE_OPERATIONS, "loose_data"), (LOOSE_UNFOLD, "loose_spec"),
               (REALMS, "realm_data"), (CREATION, "creation_data"), (CONSTRUCTORS, "constructor_data"), (BIGINT_CONVERSIONS, "order"),

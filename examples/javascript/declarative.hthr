@@ -1,0 +1,114 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::declarative_inputs;
+
+// ECMA-262 #sec-declarative-environment-records-hasbinding-n
+fn DeclarativeEnvironment::has_binding(env: DeclarativeEnvironment, name: JSString) → Bool {
+    match env.entries(name) {
+        Some(_) => true,
+        None => false,
+    }
+}
+
+// ECMA-262 #sec-declarative-environment-records-createmutablebinding-n-d
+fn DeclarativeEnvironment::create_mutable_binding(
+    env: DeclarativeEnvironment,
+    name: JSString,
+    deletable: Bool,
+    vacant: env.entries(name) = None,
+) → DeclarativeEnvironment {
+    env.replace_entry(name, Some(LocalBinding::mk(Mutable(deletable), None)))
+}
+
+// ECMA-262 #sec-declarative-environment-records-createimmutablebinding-n-s
+fn DeclarativeEnvironment::create_immutable_binding(
+    env: DeclarativeEnvironment,
+    name: JSString,
+    strict: Bool,
+    vacant: env.entries(name) = None,
+) → DeclarativeEnvironment {
+    env.replace_entry(name, Some(LocalBinding::mk(Immutable(strict), None)))
+}
+
+// ECMA-262 #sec-declarative-environment-records-initializebinding-n-v
+fn DeclarativeEnvironment::initialize_binding(
+    env: DeclarativeEnvironment,
+    name: JSString,
+    v: Value,
+    mode: BindingMode,
+    waiting: env.entries(name) = Some(LocalBinding::mk(mode, None)),
+) → DeclarativeEnvironment {
+    env.replace_entry(name, Some(LocalBinding::mk(mode, Some(v))))
+}
+
+// ECMA-262 #sec-declarative-environment-records-setmutablebinding-n-v-s
+fn DeclarativeEnvironment::set_mutable_binding(
+    env: DeclarativeEnvironment,
+    name: JSString,
+    v: Value,
+    strict: Bool,
+) → Result<DeclarativeEnvironment, Allocation> {
+    env.visit(
+        name,
+        λ found => {
+            if strict {
+                Err(ReferenceError)
+            } else {
+                let fresh := env.create_mutable_binding(name, true, found);
+                Ok(fresh.initialize_binding(name, v, Mutable(true), env.stored(name, _)))
+            }
+        },
+        λ cell _ => {
+            let checked := if cell.mode.strict() { true } else { strict };
+            match cell.value {
+                None => Err(ReferenceError),
+                Some(_) => match cell.mode {
+                    Mutable(_) => Ok(env.replace_entry(name, Some(LocalBinding::mk(cell.mode, Some(v))))),
+                    Immutable(_) => if checked { Err(TypeError) } else { Ok(env) },
+                },
+            }
+        },
+    )
+}
+
+// ECMA-262 #sec-declarative-environment-records-getbindingvalue-n-s
+fn DeclarativeEnvironment::get_binding_value(
+    env: DeclarativeEnvironment,
+    name: JSString,
+    strict: Bool,
+    cell: LocalBinding,
+    found: env.entries(name) = Some(cell),
+) → Result<Value, Allocation> {
+    match cell.value {
+        None => Err(ReferenceError),
+        Some(v) => Ok(v),
+    }
+}
+
+// ECMA-262 #sec-declarative-environment-records-deletebinding-n
+fn DeclarativeEnvironment::delete_binding(
+    env: DeclarativeEnvironment,
+    name: JSString,
+    cell: LocalBinding,
+    found: env.entries(name) = Some(cell),
+) → Bool × DeclarativeEnvironment {
+    if ! cell.mode.deletable() {
+        (false, env)
+    } else {
+        (true, env.replace_entry(name, None))
+    }
+}
+
+// ECMA-262 #sec-declarative-environment-records-hasthisbinding
+fn DeclarativeEnvironment::has_this_binding(env: DeclarativeEnvironment) → Bool { false }
+
+// ECMA-262 #sec-declarative-environment-records-hassuperbinding
+fn DeclarativeEnvironment::has_super_binding(env: DeclarativeEnvironment) → Bool { false }
+
+// ECMA-262 #sec-declarative-environment-records-withbaseobject
+fn DeclarativeEnvironment::with_base_object(env: DeclarativeEnvironment) → Value { Undefined }
+
+// ECMA-262 #sec-newdeclarativeenvironment
+fn DeclarativeEnvironment::new(outer: Option<ℕ>) → DeclarativeEnvironment {
+    DeclarativeEnvironment::mk(outer, λ _ => None)
+}

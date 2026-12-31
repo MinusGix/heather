@@ -29,7 +29,7 @@ import conflict_schema
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "73d1de20aed742770f21dce98c951ab942d24055842f3740791ccf3c0aaba33b"
+SNAPSHOT_SHA256 = "e0d3cf10cca0f87df35d17b2226d06674647d27b20165c8027b6bad4d9c0d854"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -39,6 +39,7 @@ TRAVERSAL = DIRECTORY / "traversal.hthr"
 ORDINARY = DIRECTORY / "ordinary.hthr"
 REFERENCES = DIRECTORY / "references.hthr"
 BINDINGS = DIRECTORY / "bindings.hthr"
+DECLARATIVE = DIRECTORY / "declarative.hthr"
 SUPER_ACCESS = DIRECTORY / "super_access.hthr"
 CONVERSIONS = DIRECTORY / "conversions.hthr"
 PRIVATE_ELEMENTS = DIRECTORY / "private_elements.hthr"
@@ -695,6 +696,29 @@ BINDING_HEADERS = {
         "GetIdentifierReference ( _env_: an Environment Record or *null*, _name_: a String, "
         f"_strict_: a Boolean, {OP_RESULT}a Reference Record or a throw completion"),
 }
+DECLARATIVE_RECORD = "sec-declarative-environment-records-"
+NEW_DECLARATIVE = "sec-newdeclarativeenvironment"
+DECLARATIVE_METHODS = {
+    DECLARATIVE_RECORD + "hasbinding-n": "HasBinding ( _N_: a String, ): a normal completion containing a Boolean",
+    DECLARATIVE_RECORD + "createmutablebinding-n-d": (
+        "CreateMutableBinding ( _N_: a String, _D_: a Boolean, ): a normal completion containing ~unused~"),
+    DECLARATIVE_RECORD + "createimmutablebinding-n-s": (
+        "CreateImmutableBinding ( _N_: a String, _S_: a Boolean, ): a normal completion containing ~unused~"),
+    DECLARATIVE_RECORD + "initializebinding-n-v": (
+        f"InitializeBinding ( _N_: a String, {ASSIGNED}): a normal completion containing ~unused~"),
+    DECLARATIVE_RECORD + "setmutablebinding-n-v-s": METHOD_HEADERS[OBJECT_RECORD + "setmutablebinding-n-v-s"],
+    DECLARATIVE_RECORD + "getbindingvalue-n-s": METHOD_HEADERS[OBJECT_RECORD + "getbindingvalue-n-s"],
+    DECLARATIVE_RECORD + "deletebinding-n": (
+        "DeleteBinding ( _N_: a String, ): a normal completion containing a Boolean"),
+    DECLARATIVE_RECORD + "hasthisbinding": "HasThisBinding ( ): *false*",
+    DECLARATIVE_RECORD + "hassuperbinding": "HasSuperBinding ( ): *false*",
+    DECLARATIVE_RECORD + "withbaseobject": "WithBaseObject ( ): *undefined*",
+}
+DECLARATIVE_HEADERS = {
+    **DECLARATIVE_METHODS,
+    NEW_DECLARATIVE: ("NewDeclarativeEnvironment ( _E_: an Environment Record or *null*, "
+                      "): a Declarative Environment Record"),
+}
 FUNCTION_RECORD = "sec-function-environment-records-"
 FUNCTION_METHODS = {
     FUNCTION_RECORD + "hasthisbinding": "HasThisBinding ( ): a Boolean",
@@ -702,6 +726,7 @@ FUNCTION_METHODS = {
     FUNCTION_RECORD + "hassuperbinding": "HasSuperBinding ( ): a Boolean",
 }
 RECEIVERS = {**dict.fromkeys(METHOD_HEADERS, "an Object Environment Record"),
+             **dict.fromkeys(DECLARATIVE_METHODS, "a Declarative Environment Record"),
              **dict.fromkeys(FUNCTION_METHODS, "a Function Environment Record"), **INTERNAL_RECEIVERS}
 THIS_HEADERS = {
     **FUNCTION_METHODS,
@@ -773,6 +798,7 @@ HEADERS = {
     **BITWISE_HEADERS,
     **REFERENCE_HEADERS,
     **BINDING_HEADERS,
+    **DECLARATIVE_HEADERS,
     **THIS_HEADERS,
     MAKE_SUPER: ("MakeSuperPropertyReference ( _actualThis_: an ECMAScript language value, "
                  "_propertyKey_: an ECMAScript language value, _strict_: a Boolean, ): a Super Reference Record"),
@@ -945,6 +971,8 @@ class Algorithm:
         if self.production:
             return "".join(re.findall(r"`([^`]+)`", self.production))
         name = self.header.removeprefix("Static Semantics: ").partition(" (")[0]
+        if self.clause in DECLARATIVE_METHODS:
+            return "DeclarativeEnvironmentRecord." + name
         if self.clause in INTERNAL_RECEIVERS:
             owner = ["Array"] if self.clause == ARRAY_DEFINE else INTERNAL_RECEIVERS[self.clause].split()[1:]
             return "".join(part[0].upper() + part[1:] for part in owner) + "." + name

@@ -111,6 +111,16 @@
     "sec-static-semantics-toplevellexicallyscopeddeclarations": 8421,
     "sec-static-semantics-toplevelvardeclarednames": 8443,
     "sec-static-semantics-toplevelvarscopeddeclarations": 8482,
+    "sec-declarative-environment-records-hasbinding-n": 10324,
+    "sec-declarative-environment-records-createmutablebinding-n-d": 10343,
+    "sec-declarative-environment-records-createimmutablebinding-n-s": 10364,
+    "sec-declarative-environment-records-initializebinding-n-v": 10385,
+    "sec-declarative-environment-records-setmutablebinding-n-v-s": 10407,
+    "sec-declarative-environment-records-getbindingvalue-n-s": 10444,
+    "sec-declarative-environment-records-deletebinding-n": 10465,
+    "sec-declarative-environment-records-hasthisbinding": 10486,
+    "sec-declarative-environment-records-hassuperbinding": 10505,
+    "sec-declarative-environment-records-withbaseobject": 10519,
     "sec-object-environment-records-hasbinding-n": 10576,
     "sec-object-environment-records-setmutablebinding-n-v-s": 10654,
     "sec-object-environment-records-getbindingvalue-n-s": 10678,
@@ -120,6 +130,7 @@
     "sec-function-environment-records-hassuperbinding": 10879,
     "sec-getsuperbase": 10892,
     "sec-getidentifierreference": 11411,
+    "sec-newdeclarativeenvironment": 11432,
     "sec-resolve-private-identifier": 11586,
     "sec-getthisenvironment": 11933,
     "sec-agentsignifier": 12264,
@@ -2902,6 +2913,24 @@
       "line": 10173,
       "header": "HasBinding ( _N_: a String, ): either a normal completion containing a Boolean or a throw completion"
     },
+    "CreateMutableBinding": {
+      "clause": "table-abstract-methods-of-environment-records",
+      "kind": "method",
+      "line": 10187,
+      "header": "CreateMutableBinding ( _N_: a String, _D_: a Boolean, ): either a normal completion containing ~unused~ or a throw completion"
+    },
+    "CreateImmutableBinding": {
+      "clause": "table-abstract-methods-of-environment-records",
+      "kind": "method",
+      "line": 10202,
+      "header": "CreateImmutableBinding ( _N_: a String, _S_: a Boolean, ): either a normal completion containing ~unused~ or a throw completion"
+    },
+    "InitializeBinding": {
+      "clause": "table-abstract-methods-of-environment-records",
+      "kind": "method",
+      "line": 10217,
+      "header": "InitializeBinding ( _N_: a String, _V_: an ECMAScript language value, ): either a normal completion containing ~unused~ or a throw completion"
+    },
     "SetMutableBinding": {
       "clause": "table-abstract-methods-of-environment-records",
       "kind": "method",
@@ -2937,6 +2966,12 @@
       "kind": "method",
       "line": 10297,
       "header": "HasSuperBinding ( ): a Boolean"
+    },
+    "WithBaseObject": {
+      "clause": "table-abstract-methods-of-environment-records",
+      "kind": "method",
+      "line": 10307,
+      "header": "WithBaseObject ( ): an Object or *undefined*"
     }
   }
 }

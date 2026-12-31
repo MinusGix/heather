@@ -537,6 +537,11 @@ def audit(algorithm, calls, arities):
                       "Number::toString": ("", 2), "BigInt::toString": ("", 2)})
     if algorithm.name == "ToPropertyKey":
         extra.update({"ToPrimitive": ("?", 2), "ToString": ("!", 1)})
+    if algorithm.name == "DeclarativeEnvironmentRecord.SetMutableBinding":
+        syntax.add("InvokeMethodExpression")
+        require(calls.other["InvokeMethodExpression"] == 2
+                and calls.methods == {"!CreateMutableBinding": 1, "!InitializeBinding": 1},
+                "expected a new, initialized binding")
     if algorithm.clause in BINDING_HEADERS:
         for name in ("Get", "Set", "HasProperty", "GetIdentifierReference"):
             extra[name] = ("?", arities[name])
@@ -624,7 +629,7 @@ def audit(algorithm, calls, arities):
                 "TypedArray.[[DefineOwnProperty]]": 1, "FromPropertyDescriptor": 6,
                 "Object.getOwnPropertyDescriptors": 1, "ArraySetLength": 8,
                 "Array.[[DefineOwnProperty]]": 3, "ArrayCreate": 1, "CreateArrayFromList": 3, "CreateListFromArrayLike": 1,
-                "SetFunctionLength": 1, "SetFunctionName": 1}
+                "SetFunctionLength": 1, "SetFunctionName": 1, "DeclarativeEnvironmentRecord.SetMutableBinding": 2}
     require(calls.assertions == expected.get(algorithm.name, 0),
             "unexpected ! assertion of normal completion")
 

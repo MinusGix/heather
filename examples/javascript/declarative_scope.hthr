@@ -1,0 +1,263 @@
+// EnvironmentMethods has a total action for every name and state.
+// The spec has two partial actions. Keep the extensions arbitrary and
+// prove that no resolved read, delete or assignment depends on them.
+import self::declarative_laws;
+import self::binding_laws;
+
+struct OutsideBindingDomain<S> {
+    read: JSString → Bool → Eval<S, Value>,
+    erase: JSString → Eval<S, Bool>,
+}
+
+// Save and load the same location throughout evaluation of a reference.
+struct LocalRecord<S> {
+    load: S → DeclarativeEnvironment,
+    save: DeclarativeEnvironment → S → S,
+    saved: ∀ env: DeclarativeEnvironment, ∀ s: S, load(save(env, s)) = env,
+    unchanged: ∀ s: S, save(load(s), s) = s,
+    last: ∀ a: DeclarativeEnvironment, ∀ b: DeclarativeEnvironment, ∀ s: S, save(b, save(a, s)) = save(b, s),
+}
+
+namespace LocalRecord {
+    fn single → LocalRecord<DeclarativeEnvironment> {
+        LocalRecord::mk(λ s => s, λ env _ => env, λ _ _ => Refl(), λ _ => Refl(), λ _ _ _ => Refl())
+    }
+
+    fn get<S>(
+        p: LocalRecord<S>,
+        ops: PropertyOps<S>,
+        outside: OutsideBindingDomain<S>,
+        name: JSString,
+        strict: Bool,
+    ) → Eval<S, Value> {
+        apply Eval::mk;
+        λ s => match p.load(s).inspect(name, strict) {
+            None => outside.read(name, strict).run(s),
+            Some(Err(e)) => ops.error(e).run(s),
+            Some(Ok(v)) => (Ok(v), s),
+        }
+    }
+
+    fn put<S>(p: LocalRecord<S>, ops: PropertyOps<S>, name: JSString, v: Value, strict: Bool) → Eval<S, Unit> {
+        apply Eval::mk;
+        λ s => match p.load(s).set_mutable_binding(name, v, strict) {
+            Err(e) => ops.error(e).run(s),
+            Ok(env) => (Ok(()), p.save(env, s)),
+        }
+    }
+
+    fn remove<S>(p: LocalRecord<S>, outside: OutsideBindingDomain<S>, name: JSString) → Eval<S, Bool> {
+        apply Eval::mk;
+        λ s => match p.load(s).erase(name) {
+            None => outside.erase(name).run(s),
+            Some((b, env)) => (Ok(b), p.save(env, s)),
+        }
+    }
+
+    fn methods<S>(p: LocalRecord<S>, ops: PropertyOps<S>, outside: OutsideBindingDomain<S>) → EnvironmentMethods<S> {
+        EnvironmentMethods::mk(
+            λ name => Eval::mk(λ s => (Ok(p.load(s).has_binding(name)), s)),
+            p.get(ops, outside), p.put(ops), p.remove(outside),
+        )
+    }
+
+    fn lookup<S>(
+        p: LocalRecord<S>,
+        ops: PropertyOps<S>,
+        outside: OutsideBindingDomain<S>,
+        outer: List<EnvironmentMethods<S>>,
+        name: JSString,
+        strict: Bool,
+        global: S → ℕ,
+    ) → Eval<S, Value> {
+        let ref <- RefRecord::identifier([p.methods(ops, outside), ..outer], name, strict, global);
+        let read <- ops.get_value(Located(ref));
+        Eval::pure(read.value)
+    }
+
+    theorem selected<S>(
+        p: LocalRecord<S>, ops: PropertyOps<S>, outside: OutsideBindingDomain<S>, outer: List<EnvironmentMethods<S>>,
+        name: JSString, strict: Bool, global: S → ℕ, s: S,
+        hit: p.load(s).has_binding(name) = true,
+    ):
+        RefRecord::identifier([p.methods(ops, outside), ..outer], name, strict, global).run(s)
+        = (Ok(Binding(p.methods(ops, outside), name, strict)), s)
+    {
+        apply RefRecord::here;
+        rw(methods, hit);
+        Refl()
+    }
+
+    priv theorem read_value<S>(ops: PropertyOps<S>, env: EnvironmentMethods<S>, name: JSString, strict: Bool, s: S):
+        {
+            let read <- ops.get_value(Located(Binding(env, name, strict)));
+            Eval::pure(read.value)
+        }.run(s) = env.get_binding_value(name, strict).run(s)
+    {
+        by ground(PropertyOps::get_value, Eval::bind, Eval::pure)
+    }
+
+    theorem shadow<S>(
+        p: LocalRecord<S>, ops: PropertyOps<S>, outside: OutsideBindingDomain<S>, outer: List<EnvironmentMethods<S>>,
+        name: JSString, strict: Bool, global: S → ℕ, s: S,
+        hit: p.load(s).has_binding(name) = true,
+    ): p.lookup(ops, outside, outer, name, strict, global).run(s) = p.get(ops, outside, name, strict).run(s) {
+        rw(lookup, Eval::bind, p.selected(ops, outside, outer, name, strict, global, s, hit));
+        read_value(ops, p.methods(ops, outside), name, strict, s)
+    }
+
+    // A temporal dead zone terminates lookup, whatever the outer
+    // environments would have returned and irrespective of strictness.
+    theorem temporal_dead_zone<S>(
+        p: LocalRecord<S>, ops: PropertyOps<S>, outside: OutsideBindingDomain<S>, outer: List<EnvironmentMethods<S>>,
+        name: JSString, strict: Bool, global: S → ℕ, s: S, mode: BindingMode,
+        hit: p.load(s).entries(name) = Some(LocalBinding::mk(mode, None)),
+    ): p.lookup(ops, outside, outer, name, strict, global).run(s) = ops.error(ReferenceError).run(s) {
+        have facts := p.load(s).waiting(name, mode, strict, Undefined, hit);
+        rw(p.shadow(ops, outside, outer, name, strict, global, s, facts.left), get, facts.right.left);
+        Refl()
+    }
+
+    theorem local_value<S>(
+        p: LocalRecord<S>, ops: PropertyOps<S>, outside: OutsideBindingDomain<S>, outer: List<EnvironmentMethods<S>>,
+        name: JSString, strict: Bool, global: S → ℕ, s: S, mode: BindingMode, v: Value,
+        hit: p.load(s).entries(name) = Some(LocalBinding::mk(mode, Some(v))),
+    ): p.lookup(ops, outside, outer, name, strict, global).run(s) = (Ok(v), s) {
+        have bound: p.load(s).has_binding(name) = true := by rw(DeclarativeEnvironment::has_binding, hit);
+        rw(p.shadow(ops, outside, outer, name, strict, global, s, bound), get, p.load(s).read(name, mode, strict, v, hit));
+        Refl()
+    }
+
+    theorem delete_value<S>(
+        p: LocalRecord<S>, outside: OutsideBindingDomain<S>, name: JSString, s: S, cell: LocalBinding,
+        hit: p.load(s).entries(name) = Some(cell),
+    ):
+        p.remove(outside, name).run(s) =
+        if cell.mode.deletable() { (Ok(true), p.save(p.load(s).replace_entry(name, None), s)) } else { (Ok(false), s) }
+    {
+        have actual: p.load(s).erase(name) = Some(p.load(s).delete_binding(name, cell, hit)) :=
+            by rw(DeclarativeEnvironment::erase, p.load(s).observed(name, _, hit));
+        rw(DeclarativeEnvironment::delete_binding) in actual;
+        rw(remove, actual);
+        match cell.mode.deletable() {
+            true => Refl(),
+            false => cong_fn(λ t => (Ok<Bool, Value>(false), t), p.unchanged(s)),
+        }
+    }
+
+    // Evaluate the RHS once, using the reference selected before it ran.
+    // Commit to the store returned by the RHS, preserving its side effects.
+    theorem assignment<S>(
+        p: LocalRecord<S>, ops: PropertyOps<S>, outside: OutsideBindingDomain<S>, outer: List<EnvironmentMethods<S>>,
+        name: JSString, strict: Bool, global: S → ℕ, right: RightHand<S>, s, t: S, v: Value,
+        hit: p.load(s).has_binding(name) = true,
+        evaluated: right.for_target(Some(name)).run(s) = (Ok(v), t),
+    ):
+        ops.simple_assign(Single(Target::identifier([p.methods(ops, outside), ..outer], name, strict, global), false), right).run(s)
+        = match p.load(t).set_mutable_binding(name, v, strict) {
+            Err(e) => ops.error(e).run(t),
+            Ok(env) => (Ok(v), p.save(env, t)),
+        }
+    {
+        let env := p.methods(ops, outside);
+        have selected := p.selected(ops, outside, outer, name, strict, global, s, hit);
+        rw(ops.bound([env, ..outer], name, strict, global, env, right, s, s, selected), Eval::bind, evaluated, methods);
+        by ground(Eval::bind, Eval::pure, put, PropertyOps::error)
+    }
+
+    theorem deleted_binding<S>(
+        p: LocalRecord<S>, ops: PropertyOps<S>, outside: OutsideBindingDomain<S>, outer: List<EnvironmentMethods<S>>,
+        name: JSString, strict: Bool, global: S → ℕ, right: RightHand<S>, s, t: S, v: Value,
+        hit: p.load(s).has_binding(name) = true,
+        evaluated: right.for_target(Some(name)).run(s) = (Ok(v), t),
+        gone: p.load(t).entries(name) = None,
+    ):
+        ops.simple_assign(Single(Target::identifier([p.methods(ops, outside), ..outer], name, strict, global), false), right).run(s)
+        = if strict {
+            ops.error(ReferenceError).run(t)
+        } else {
+            (Ok(v), p.save(p.load(t).declare(name, Mutable(true), v, gone), t))
+        }
+    {
+        rw(p.assignment(ops, outside, outer, name, strict, global, right, s, t, v, hit, evaluated));
+        match strict {
+            true => by rw(p.load(t).missing_strict(name, v, gone)),
+            false => by rw(p.load(t).recreated(name, v, gone)),
+        }
+    }
+
+    // A successful assignment expression can return v even though
+    // reading its target still returns the old value. A non-strict
+    // immutable binding occurs e.g. in a named function expression.
+    theorem silent_assignment<S>(
+        p: LocalRecord<S>, ops: PropertyOps<S>, outside: OutsideBindingDomain<S>, outer: List<EnvironmentMethods<S>>,
+        name: JSString, global: S → ℕ, right: RightHand<S>, s, t: S, old, v: Value,
+        hit: p.load(s).has_binding(name) = true,
+        evaluated: right.for_target(Some(name)).run(s) = (Ok(v), t),
+        fixed: p.load(t).entries(name) = Some(LocalBinding::mk(Immutable(false), Some(old))),
+    ):
+        ops.simple_assign(Single(Target::identifier([p.methods(ops, outside), ..outer], name, false, global), false), right).run(s)
+        = (Ok(v), t)
+            ∧ p.lookup(ops, outside, outer, name, false, global).run(t) = (Ok(old), t)
+    {
+        ⟨
+            {
+                rw(p.assignment(ops, outside, outer, name, false, global, right, s, t, v, hit, evaluated),
+                    p.load(t).fixed(name, false, false, old, v, fixed));
+                cong_fn(λ u => (Ok<Value, Value>(v), u), p.unchanged(t))
+            },
+            p.local_value(ops, outside, outer, name, false, global, t, _, old, fixed),
+        ⟩
+    }
+
+    theorem write_read<S>(
+        p: LocalRecord<S>, ops: PropertyOps<S>, outside: OutsideBindingDomain<S>, outer: List<EnvironmentMethods<S>>,
+        name: JSString, strict: Bool, global: S → ℕ, right: RightHand<S>, s, t, u: S, old, v: Value, d: Bool,
+        hit: p.load(s).has_binding(name) = true,
+        evaluated: right.for_target(Some(name)).run(s) = (Ok(v), t),
+        mutable: p.load(t).entries(name) = Some(LocalBinding::mk(Mutable(d), Some(old))),
+        assigned: ops.simple_assign(Single(Target::identifier([p.methods(ops, outside), ..outer], name, strict, global), false), right).run(s)
+            = (Ok(v), u),
+    ): p.lookup(ops, outside, outer, name, strict, global).run(u) = (Ok(v), u) {
+        rw(p.assignment(ops, outside, outer, name, strict, global, right, s, t, v, hit, evaluated),
+            p.load(t).changed(name, d, strict, old, v, mutable)) in assigned;
+        let cell := Some(LocalBinding::mk(Mutable(d), Some(v)));
+        let now := p.load(t).replace_entry(name, cell);
+        have current: u = p.save(now, t) :=
+            cong_fn(λ (pair: Result<Value, Value> × S) => pair.snd, assigned.symm);
+        have value: p.load(u).entries(name) = cell := { rw(current, p.saved(now, t)); p.load(t).stored(name, cell) };
+        p.local_value(ops, outside, outer, name, strict, global, u, Mutable(d), v, value)
+    }
+
+    // A write to an immutable binding may throw only after the RHS
+    // finishes normally. An exception from the RHS wins, even here.
+    theorem abrupt_rhs<S>(
+        p: LocalRecord<S>, ops: PropertyOps<S>, outside: OutsideBindingDomain<S>, outer: List<EnvironmentMethods<S>>,
+        name: JSString, strict: Bool, global: S → ℕ, right: RightHand<S>, s, t: S, thrown: Value,
+        hit: p.load(s).has_binding(name) = true,
+        stopped: right.for_target(Some(name)).run(s) = (Err(thrown), t),
+    ):
+        ops.simple_assign(Single(Target::identifier([p.methods(ops, outside), ..outer], name, strict, global), false), right).run(s)
+        = (Err(thrown), t)
+    {
+        let env := p.methods(ops, outside);
+        have selected := p.selected(ops, outside, outer, name, strict, global, s, hit);
+        rw(ops.bound([env, ..outer], name, strict, global, env, right, s, s, selected), Eval::bind, stopped);
+        Refl()
+    }
+
+    theorem const_assignment<S>(
+        p: LocalRecord<S>, ops: PropertyOps<S>, outside: OutsideBindingDomain<S>, outer: List<EnvironmentMethods<S>>,
+        name: JSString, strict: Bool, global: S → ℕ, right: RightHand<S>, s, t: S, old, v: Value,
+        hit: p.load(s).has_binding(name) = true,
+        evaluated: right.for_target(Some(name)).run(s) = (Ok(v), t),
+        fixed: p.load(t).entries(name) = Some(LocalBinding::mk(Immutable(true), Some(old))),
+    ):
+        ops.simple_assign(Single(Target::identifier([p.methods(ops, outside), ..outer], name, strict, global), false), right).run(s)
+        = ops.error(TypeError).run(t)
+    {
+        rw(p.assignment(ops, outside, outer, name, strict, global, right, s, t, v, hit, evaluated),
+            p.load(t).fixed(name, true, strict, old, v, fixed));
+        Refl()
+    }
+}

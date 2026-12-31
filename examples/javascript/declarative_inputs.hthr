@@ -1,0 +1,87 @@
+// A snapshot of one declarative record. Its owner assigns the fresh
+// identity. OuterEnv is either null or a handle, never an enclosing copy.
+// A binding may be uninitialized even when its name resolves here.
+import self::records;
+
+inductive BindingMode {
+    Mutable(deletable: Bool),
+    Immutable(strict: Bool),
+}
+
+namespace BindingMode {
+    fn deletable(mode: BindingMode) → Bool {
+        match mode {
+            Mutable(d) => d,
+            Immutable(_) => false,
+        }
+    }
+
+    fn strict(mode: BindingMode) → Bool {
+        match mode {
+            Mutable(_) => false,
+            Immutable(s) => s,
+        }
+    }
+}
+
+struct LocalBinding {
+    mode: BindingMode,
+    value: Option<Value>,
+}
+
+struct DeclarativeEnvironment {
+    outer: Option<ℕ>,
+    entries: JSString → Option<LocalBinding>,
+}
+
+namespace DeclarativeEnvironment {
+    fn replace_entry(
+        env: DeclarativeEnvironment,
+        name: JSString,
+        value: Option<LocalBinding>,
+    ) → DeclarativeEnvironment {
+        env with { entries = λ k => if k == name { value } else { env.entries(k) } }
+    }
+
+    theorem stored(
+        env: DeclarativeEnvironment, name: JSString, cell: Option<LocalBinding>,
+    ): env.replace_entry(name, cell).entries(name) = cell {
+        have same := Reflects::eq_true(_, JSString.eq_reflects(name, name), Refl());
+        rw(replace_entry, same);
+        Refl()
+    }
+
+    // Keep the lookup equation with each branch. A single equality
+    // elimination lets a client rewrite a lookup even when the branch
+    // supplies that equation as a specification premise.
+    fn case_at<A>(
+        env: DeclarativeEnvironment,
+        name: JSString,
+        missing: env.entries(name) = None → A,
+        present: ∀ b: LocalBinding, env.entries(name) = Some(b) → A,
+        answer: Option<LocalBinding>,
+    ) → env.entries(name) = answer → A {
+        match answer {
+            None => missing,
+            Some(b) => present(b),
+        }
+    }
+
+    fn visit<A>(
+        env: DeclarativeEnvironment,
+        name: JSString,
+        missing: env.entries(name) = None → A,
+        present: ∀ b: LocalBinding, env.entries(name) = Some(b) → A,
+    ) → A {
+        env.case_at(name, missing, present, env.entries(name), Refl())
+    }
+
+    theorem observed<A>(
+        env: DeclarativeEnvironment, name: JSString, { missing: env.entries(name) = None → A },
+        { present: ∀ b: LocalBinding, env.entries(name) = Some(b) → A }, answer: Option<LocalBinding>,
+        seen: env.entries(name) = answer,
+    ): env.visit(name, missing, present) = env.case_at(name, missing, present, answer, seen) {
+        J(λ (x: Option<LocalBinding>, h: env.entries(name) = x) =>
+            env.visit(name, missing, present) = env.case_at(name, missing, present, x, h), Refl(), seen)
+    }
+}

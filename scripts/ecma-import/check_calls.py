@@ -26,6 +26,8 @@ import display_model
 import entries_model
 import enumeration_model
 import function_model
+import declarative
+from source import DECLARATIVE_HEADERS, DECLARATIVE_METHODS
 import syntax_families
 import identifier_model
 import strict_schema
@@ -81,7 +83,7 @@ MEMBERS = {
     "ListDomain": {"AllTag", "PropertyKeyTag"},
     "Hint": {"StringTag", "NumberTag"}, "KeyKind": {"StringTag", "SymbolTag"},
     "Key": {"String", "Symbol"}, "Reference": {"Reference", "SuperReference"}, "Node": NODES,
-    "Environment": {"Environment", "FunctionEnvironment", "ObjectEnvironment"},
+    "Environment": {"Environment", "FunctionEnvironment", "ObjectEnvironment", "DeclarativeEnvironment"},
 }
 PRIMITIVE_DATA = {kind + "Data": kind for kind in PRIMITIVES}
 DATA_SLOTS = {"MapData": "List<MapEntry>", "SetData": "List<SetCell>"}
@@ -301,6 +303,8 @@ def initial(rule, catalog):
         bindings["NewTarget"] = "Function|Undefined"
     if rule.clause in INTERNAL_RECEIVERS:
         bindings[rule.receiver] = TYPES[INTERNAL_RECEIVERS[rule.clause]]
+    elif rule.clause in DECLARATIVE_METHODS:
+        bindings[rule.receiver] = "DeclarativeEnvironment"
     elif rule.receiver:
         bindings[rule.receiver] = "FunctionEnvironment" if rule.clause in FUNCTION_METHODS else "ObjectEnvironment"
     return bindings
@@ -378,6 +382,13 @@ def check_site(rule, site, variables, catalog):
         if site.marker != "!":
             raise ValueError("expected a normal write on a fresh descriptor object")
         data["normal"] = "display_store.hthr / ObjectHeap::write_entries on a fresh extensible object"
+    elif rule.clause in DECLARATIVE_METHODS:
+        # The reader checks that these follow the missing-name guard
+        # and the strict early exit, on the same receiver and name.
+        if (rule.name != "DeclarativeEnvironmentRecord.SetMutableBinding" or site.marker != "!"
+                or site.name not in ("CreateMutableBinding", "InitializeBinding")):
+            raise ValueError(f"unreviewed declarative method call {site.name}")
+        data["normal"] = "declarative_laws.hthr / DeclarativeEnvironment::recreated"
     elif site.marker == "!" or normal:
         if not normal or site.marker != "!" or normal[:2] != (site.base, site.args):
             raise ValueError(f"unreviewed normal completion assertion for {site.name}")
@@ -871,6 +882,10 @@ def check_typed(rule, catalog, local_types, after=None, before=None):
                 if counter not in origins:
                     raise ValueError(f"{rule.label}: missing counter for the numeric key")
                 data["normal_from"] = [origins[counter]]
+            if rule.clause in DECLARATIVE_METHODS:
+                data["normal_from"] = [(1,), (1, 1)]
+                if site.name == "InitializeBinding":
+                    data["normal_from"].append((1, 2))
             sites.append((site, data))
         checked[path] = guard(raw.strip().removeprefix("1. ")), sites
         if after and i in after:
@@ -924,6 +939,9 @@ def check_rule(rule, catalog):
     """Visit both branches, including the effects of early return and throw."""
     if rule.clause in REFLECT_METHODS:
         reflect_model.read(rule)
+    if rule.clause in DECLARATIVE_HEADERS:
+        declarative.read(rule)
+        return check_typed(rule, catalog, {})
     if rule.clause == PROXY_KEYS:
         proxy_model.read(rule)
     if rule.clause in KEY_HEADERS:

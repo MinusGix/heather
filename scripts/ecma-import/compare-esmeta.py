@@ -15,6 +15,8 @@ from textwrap import dedent
 import format_tree
 import predicate_tree
 import receiver_tree
+import declarative_tree
+from source import DECLARATIVE_HEADERS
 import number_width_tree
 import radix_tree
 import rounding_tree
@@ -154,6 +156,7 @@ def compare(directory, roots, *, strict=False, replay=False):
     properties = []
     predicates = []
     receivers = []
+    local_bindings = []
     widths = []
     numbers = []
     radix = []
@@ -240,6 +243,12 @@ def compare(directory, roots, *, strict=False, replay=False):
                 if gap := check_header(algorithm, header, strict=strict):
                     print(f"{name}: {gap}")
                     gaps += 1
+                if algorithm.clause in DECLARATIVE_HEADERS:
+                    local_bindings.append(declarative_tree.witness(algorithm, parsed["body"], calls.prose))
+                    if calls.prose:
+                        print(f"{name}: checked {len(calls.prose)} unparsed binding fragments against the source")
+                    values += 1
+                    continue
                 if algorithm.clause == strict_schema.IS_STRICT:
                     properties.append(strict_tree.strict(parsed["body"], calls.prose))
                     values += 1
@@ -472,11 +481,12 @@ def compare(directory, roots, *, strict=False, replay=False):
     imports = "import contexts;\nimport super_access;\nimport property_access;\nimport loose;\nimport order;\n\n"
     imports += "import number_predicates;\nimport unbox;\nimport bigint_mod;\nimport bigint_arithmetic;\nimport bigint_partial;\nimport bigint_shifts;\nimport bigint_shift_floor;\nimport bigint_bitwise;\nimport number_width_laws;\nimport math_round_laws;\nimport math_float_laws;\nimport clamp_laws;\nimport radix_method;\nimport typed_array;\nimport raw_codec;\nimport array_buffer;\nimport allocation_laws;\nimport read_latest;\nimport two_observed;\nimport memory_determined;\nimport memory_restrict;\nimport view_getters;\nimport view_methods;\nimport typed_getters;\nimport typed_creation;\nimport typed_elements;\nimport typed_methods;\nimport typed_own;\nimport descriptor_kind;\nimport define_property;\nimport public_define;\nimport public_lookup;\nimport define_properties;\nimport all_descriptors;\nimport property_keys;\nimport array_operations;\nimport key_arrays;\nimport enumeration;\nimport function_properties;\nimport array_like;\nimport proxy_keys;\nimport reflect;\n\n"
     imports += "".join(f"import {f.model.OUTPUT.stem};\n" for f in syntax_families.FAMILIES)
-    imports += "import strict_assumption;\n\n"
-    path.write_text(imports + "\n\n".join(properties + evaluations + proofs + directives + predicates + receivers + widths + numbers + rounding + radix + arithmetic + elements + buffers + views + typed_views) + "\n", encoding="utf-8")
+    imports += "import declarative;\nimport strict_assumption;\n\n"
+    path.write_text(imports + "\n\n".join(properties + evaluations + proofs + directives + predicates + receivers + widths + numbers + rounding + radix + arithmetic + elements + buffers + views + typed_views + local_bindings) + "\n", encoding="utf-8")
     check_bundle(path, replay)
     print(f"{len(evaluations)} structured Evaluation bodies provably agree with the generated operators.")
     print(f"{len(properties)} property operations agree with independent projections.")
+    print(f"{len(local_bindings)} declarative operations agree with the tree projections.")
     print(f"{len(arithmetic)} BigInt and digit methods agree with independent expression trees.")
     print(f"{len(radix)} BigInt formatting rules checked, including one unparsed representation step.")
     print(f"{len(typed_views)} buffer and TypedArray operations agree with the tree projections.")
