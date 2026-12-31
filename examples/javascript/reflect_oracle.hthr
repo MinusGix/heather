@@ -1,0 +1,58 @@
+// At the negative-zero String, neither membership nor lookup reaches a
+// prototype. The set operation can still detect receiver identity.
+import self::reflect_identity;
+
+fn Reflect::minus_key → JSString { JSString::ascii("-0") }
+
+namespace TypedTarget {
+    theorem read_missing<S>(
+        t: TypedTarget<S>, text: JSString, x: JSNumber, receiver: Option<Value>,
+        nan: Interchange::Choices,
+        s: ViewHeap<S>,
+        hit: text.numeric_index(t.policy, t.digits) = Some(x),
+        bad: x.element_index() = None,
+    ):
+        t.reflect_has(Str(text)).run(s) = (Ok(Some(false)), s)
+            ∧ t.reflect_get(Str(text), receiver).run(s) = (Ok(Some(Undefined)), s)
+    {
+        let r := Reflect::select(Object(t.id), receiver);
+        have entry := t.from_key(StringKey(text), Undefined, receiver, nan);
+        have key := t.indexed(text, x, r, hit);
+        have test := t.m.bad_index(t.view, x, s, bad);
+        have miss := t.m.miss_index(t.view, x, AsBigInt(0), nan, s, s, test).left;
+        ⟨cong_fn(λ action => action.run(s), entry.left.trans(key.left)).trans(test),
+            cong_fn(λ action => action.run(s), entry.right.left.trans(key.right)).trans(miss)⟩
+    }
+
+    theorem minus_missing<S>(t: TypedTarget<S>, receiver: Option<Value>, nan: Interchange::Choices, s: ViewHeap<S>):
+        t.reflect_has(Str(Reflect::minus_key)).run(s) = (Ok(Some(false)), s)
+            ∧ t.reflect_get(Str(Reflect::minus_key), receiver).run(s) = (Ok(Some(Undefined)), s)
+    {
+        t.read_missing(Reflect::minus_key, JSNumber::zero(true), receiver, nan, s, Refl(), JSNumber::minus_zero_rejected)
+    }
+
+    theorem detect<S>(t: TypedTarget<S>, receiver: Option<Value>, value: ℕ, nan: Interchange::Choices, s: ViewHeap<S>):
+        (∃ ex: Value, ∃ after: ViewHeap<S>, t.identify(value, receiver, nan).run(s) = (Err(ex), after))
+            ↔ Object(t.id) = Reflect::select(Object(t.id), receiver)
+    {
+        let r := Reflect::select(Object(t.id), receiver);
+        have test := t.identity_test(value, receiver, nan, s);
+        have iff := Value::object_is_iff(Object(t.id), r);
+        if same: Object(t.id).object_is(r) {
+            let pair := t.m.vm.ops.allocate(TypeError, s);
+            have result := iff.mp(same);
+            rw(same) in test;
+            ⟨λ _ => result, λ _ => ⟨Object(pair.fst), pair.snd, test⟩⟩
+        } else {
+            rw(same) in test;
+            ⟨
+                λ ex => {
+                    have ⟨v, after, raised⟩ := ex;
+                    have no: (Ok(Some(true)), s) = (Err(v), after) := test.symm.trans(raised);
+                    by ground(no)
+                },
+                λ h => { have yes := iff.mpr(h); by ground(same, yes) },
+            ⟩
+        }
+    }
+}

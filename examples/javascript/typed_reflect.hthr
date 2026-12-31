@@ -1,0 +1,35 @@
+// The public Reflect procedures take their final internal method
+// explicitly. Here their target is known and its slots are certified.
+import self::reflect_laws;
+import self::typed_receiver;
+
+namespace TypedTarget {
+    fn reflect_has<S>(t: TypedTarget<S>, input: Value) → Eval<ViewHeap<S>, Option<Bool>> {
+        t.m.vm.dispatch_has(t.symbol, t.digits, Object(t.id), input, λ _ k => t.has(k))
+    }
+
+    fn reflect_get<S>(t: TypedTarget<S>, input: Value, receiver: Option<Value>) → Eval<ViewHeap<S>, Option<Value>> {
+        t.m.vm.dispatch_get(t.symbol, t.digits, Object(t.id), input, receiver, λ _ k r => t.get(k, r))
+    }
+
+    fn reflect_set<S>(
+        t: TypedTarget<S>,
+        input, value: Value,
+        receiver: Option<Value>,
+        nan: Interchange::Choices,
+    ) → Eval<ViewHeap<S>, Option<Bool>> {
+        t.m.vm.dispatch_set(t.symbol, t.digits, Object(t.id), input, value, receiver, λ _ k v r => t.set(k, v, r, nan))
+    }
+
+    theorem from_key<S>(
+        t: TypedTarget<S>, key: PropertyKey, value: Value, receiver: Option<Value>, nan: Interchange::Choices,
+    ):
+        t.reflect_has(key.value()) = t.has(key)
+            ∧ t.reflect_get(key.value(), receiver) = t.get(key, Reflect::select(Object(t.id), receiver))
+            ∧ t.reflect_set(key.value(), value, receiver, nan) =
+        t.set(key, value, Reflect::select(Object(t.id), receiver), nan)
+    {
+        t.m.vm.dispatch_key(t.symbol, t.digits, t.id, key, value, receiver,
+            λ _ k => t.has(k), λ _ k r => t.get(k, r), λ _ k v r => t.set(k, v, r, nan))
+    }
+}

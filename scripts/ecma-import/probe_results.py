@@ -138,11 +138,18 @@ def compare(probe, inputs, observations, replay, predict=None):
 
     With a prediction for each input we can prove disagreements too,
     including cases where no engine supplied a correct observation.
+    With a complete predictor, a validated unsupported case may use None.
     """
     OUT.mkdir(parents=True, exist_ok=True)
     results = defaultdict(list)
+    omitted = defaultdict(int)
     for engine, answers in observations.items():
         for row in zip(inputs, answers, strict=True):
+            if row[1] is None:
+                if not predict:
+                    raise ValueError("omitted observations need a complete predictor")
+                omitted[engine] += 1
+                continue
             results[row].append(engine)
     print(f"Checking {len(results)} distinct observations for {len(inputs)} inputs per engine.", flush=True)
     if predict:
@@ -168,7 +175,9 @@ def compare(probe, inputs, observations, replay, predict=None):
         print(f"Proved {len(proofs)} distinct differences. Inputs with no matching engine: {uncovered}.", flush=True)
     for engine in observations:
         misses = [row for row, group in results.items() if engine in group and row in rejected]
-        print(f"{engine}: {len(inputs) - len(misses)}/{len(inputs)} observations agree", flush=True)
+        count = len(inputs) - omitted[engine]
+        note = f", {omitted[engine]} unsupported" if omitted[engine] else ""
+        print(f"{engine}: {count - len(misses)}/{count} observations agree{note}", flush=True)
         for case, actual in misses:
             print(f"  FAIL {case}: {actual}")
     equations(probe, OUT / f"{probe.prefix}-disagreements.hthr", [r for r in results if r in rejected])

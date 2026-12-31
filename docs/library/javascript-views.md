@@ -569,9 +569,9 @@ the constructor (`Uint8Array` or `BigInt64Array`), the sign of the
 zero string, whether the receiver is extensible and whether `valueOf`
 throws null. It records the completion, conversion count and final
 own-property flag. The [model observation](../../examples/javascript/typed_receiver_probe.hthr)
-starts at the internal method with that String key. The prediction is
-independent of how the value and receiver objects implement their
-methods. The engine enters through `Reflect.set`.
+uses the generated `Reflect.set` just as the engine does. The prediction
+is independent of how the value and receiver objects implement their
+methods.
 
 Chromium 156, Firefox 153.5.1, Node 26.15.1 and QuickJS 2025-04-26
 agreed on all 16 inputs each. Node 24.22.3 and SpiderMonkey 128.14
@@ -581,6 +581,96 @@ receivers and returned false on the others. The runner proves the
 16 predictions and an inequality for each of the 32 distinct
 disagreements, then exits unsuccessfully if there is any disagreement.
 These are separate from the Test262 counts above.
+
+## Can one write identify an object?
+
+Let `a` be any TypedArray and `r` any JavaScript value. This test uses
+one public method, even when `a` is empty, detached, out of bounds or
+backed by shared memory.
+
+```js
+function sameReceiver(a, r) {
+  try {
+    Reflect.set(a, "-0", Symbol(), r)
+    return false
+  } catch (e) {
+    if (!(e instanceof TypeError)) throw e
+    return true
+  }
+}
+```
+
+Use the standard intrinsics. [`TypedTarget::detect`](../../examples/javascript/reflect_oracle.hthr)
+proves that the call throws **if and only if** `r` is `a`. The stronger
+[`identity_test`](../../examples/javascript/reflect_identity.hthr)
+describes the result and heap in both branches.
+
+* The same receiver triggers conversion of the Symbol before testing
+  the index. Both `ToNumber` and `ToBigInt` throw a TypeError. The heap
+  is exactly the one returned by the error allocator.
+* A different receiver forces an index check first. Negative zero is
+  invalid for every length. The write returns `true` and leaves the
+  entire heap alone. Even a revoked proxy works here because there is
+  no attempt to inspect or mutate the other receiver.
+
+The **String** `"-0"` is essential. A numeric `-0` turns into the key
+`"0"` and can select a real element. An omitted final argument to
+`Reflect.set` defaults to `a`. Explicit `undefined` stays distinct.
+The wrapper above always supplies a fourth argument, even when the
+caller omits `r`. The theorem is about the operation, without the
+wrapper's lookup of globals or its `instanceof` check.
+
+The three [generated procedures](../../examples/javascript/reflect.hthr)
+first reject a primitive target. For an object target, a key conversion
+can execute arbitrary code. [The dispatch proofs](../../examples/javascript/reflect_laws.hthr)
+show that a successful conversion passes its resulting heap, key and
+the selected receiver to the internal method. A throw propagates the
+same exception and heap. The method never runs in that case. For the
+literal String in this test, `Reflect.has` returns `false` and
+`Reflect.get` returns `undefined`. Neither touches a prototype.
+[`read_missing`](../../examples/javascript/reflect_oracle.hthr) proves
+this for any canonical numeric key whose Number cannot be an index.
+
+### Reproduce the identity test
+
+```sh
+python3 scripts/ecma-import/compare-reflectid.py --engine node --replay
+python3 scripts/ecma-import/shell_tests.py target/ecma/test262 --engine node --group reflect
+```
+
+The [JavaScript probe](../../scripts/ecma-import/reflectid-cases.js)
+crosses two element kinds with six view states and eleven receiver
+choices. The [Heather probe](../../examples/javascript/reflect_id_probe.hthr)
+starts after construction, detachment or resizing. It checks identity,
+membership, a missing read, the write completion and whether the fresh
+plain receiver gained a property. A sibling view over the same buffer
+is a different object. The [sequence proof](../../examples/javascript/reflect_seen.hthr)
+threads the state through all three operations. The error identity
+comes from the supplied allocator. The probe treats the JavaScript
+TypeError as that allocation and records an own property only for
+the plain object where the fixture inspects it.
+
+| Engine | Agree | Disagree | Unsupported |
+| --- | ---: | ---: | ---: |
+| Chromium 156 | 132 | 0 | 0 |
+| Firefox 153.5.1 | 132 | 0 | 0 |
+| Node 26.15.1 | 132 | 0 | 0 |
+| QuickJS 2025-04-26 | 66 | 0 | 66 |
+| Node 24.22.3 | 24 | 108 | 0 |
+| SpiderMonkey 128.14 | 24 | 108 | 0 |
+
+QuickJS lacked resizing and detachment in this run. Node 24 threw a
+TypeError for all distinct receivers. SpiderMonkey 128 returned false
+in 84 cases, created an own `"-0"` property in 12 and threw a TypeError
+for the 12 revoked proxies. The older engines agree on those last 12
+exceptions. That leaves 204 distinct alternative observations.
+The runner checks all 132 predictions and proves each alternative
+unequal to its prediction before reporting an engine disagreement.
+An unsupported case never counts as agreement.
+
+The four shells also passed both modes of all 39 pinned Test262 files
+for [Reflect.get, Reflect.has and Reflect.set](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7/test/built-ins/Reflect).
+Those 312 runs exercise the engines separately from the Heather proofs.
 
 ## Writing through a second view
 

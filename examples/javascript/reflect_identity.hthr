@@ -1,0 +1,71 @@
+// A Symbol as the value and the String "-0" as the key turn a single
+// Reflect.set on any TypedArray into an exact object identity test.
+// The target may be detached, out of bounds or backed by shared memory.
+import self::typed_reflect;
+
+theorem ViewObjects::symbol_refused<S>(
+    m: ViewObjects<S>, name: TypedArrayName, symbol, value: ℕ, policy: NumericText::Policy, s: ViewHeap<S>, id: ℕ,
+    after: ViewHeap<S>,
+    allocated: m.vm.ops.allocate(TypeError, s) = (id, after),
+): m.convert_element(symbol, policy, name, Symbol(value)).run(s) = (Err(Object(id)), after) {
+    have bad_number: m.vm.to_number(symbol, policy, Symbol(value)) = m.vm.ops.error(TypeError) := Refl();
+    have bad_bigint: m.vm.to_bigint(symbol, Symbol(value)) = m.vm.ops.error(TypeError) := Refl();
+    rw(convert_element, bad_number, bad_bigint);
+    match name.element_type().is_bigint() {
+        true => by rw(Eval::map, Eval::bind, PropertyOps::error, allocated),
+        false => by rw(Eval::map, Eval::bind, PropertyOps::error, allocated),
+    }
+}
+
+namespace TypedTarget {
+    fn identify<S>(
+        t: TypedTarget<S>,
+        value: ℕ,
+        receiver: Option<Value>,
+        nan: Interchange::Choices,
+    ) → Eval<ViewHeap<S>, Option<Bool>> {
+        t.reflect_set(Str(JSString::ascii("-0")), Symbol(value), receiver, nan)
+    }
+
+    theorem same_symbol<S>(t: TypedTarget<S>, value: ℕ, nan: Interchange::Choices, s: ViewHeap<S>):
+        t.set(StringKey(JSString::ascii("-0")), Symbol(value), Object(t.id), nan).run(s) =
+        t.m.vm.ops.error(TypeError).run(s)
+    {
+        match made: t.m.vm.ops.allocate(TypeError, s) {
+            (id, after) => {
+                have bad := t.m.symbol_refused(t.view.name, t.symbol, value, t.policy, s, id, after, made);
+                have hit := JSString::signed_key(t.policy, t.digits);
+                have answer := t.own_throw(_, _, Symbol(value), Object(id), nan, s, after, hit, bad);
+                by rw(answer, PropertyOps::error, made)
+            },
+        }
+    }
+
+    theorem identity_test<S>(
+        t: TypedTarget<S>, value: ℕ, receiver: Option<Value>, nan: Interchange::Choices, s: ViewHeap<S>,
+    ):
+        t.identify(value, receiver, nan).run(s) =
+        if Object(t.id).object_is(Reflect::select(Object(t.id), receiver)) {
+            t.m.vm.ops.error(TypeError).run(s)
+        } else {
+            (Ok(Some(true)), s)
+        }
+    {
+        let r := Reflect::select(Object(t.id), receiver);
+        let key := StringKey(JSString::ascii("-0"));
+        have use := t.from_key(key, Symbol(value), receiver, nan).right.right;
+        have dispatch: t.identify(value, receiver, nan).run(s) = t.set(key, Symbol(value), r, nan).run(s) :=
+            cong_fn(λ action => action.run(s), use);
+        if same: Object(t.id).object_is(r) {
+            have eq := Value::object_is_iff(Object(t.id), r).mp(same);
+            rw(-eq) in dispatch;
+            dispatch.trans(t.same_symbol(value, nan, s))
+        } else {
+            have other: Object(t.id) ≠ r := λ eq => {
+                have yes := Value::object_is_iff(Object(t.id), r).mpr(eq);
+                by ground(same, yes)
+            };
+            dispatch.trans(t.minus_other(Symbol(value), r, nan, s, other))
+        }
+    }
+}

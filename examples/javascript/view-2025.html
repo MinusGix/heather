@@ -779,6 +779,40 @@
         </emu-alg>
       </emu-clause>
 
+    <emu-clause id="sec-reflect.has">
+      <h1>Reflect.has ( _target_, _propertyKey_ )</h1>
+      <p>This function performs the following steps when called:</p>
+      <emu-alg>
+        1. If _target_ is not an Object, throw a *TypeError* exception.
+        1. Let _key_ be ? ToPropertyKey(_propertyKey_).
+        1. Return ? <emu-meta effects="user-code">_target_.[[HasProperty]]</emu-meta>(_key_).
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-reflect.get">
+      <h1>Reflect.get ( _target_, _propertyKey_ [ , _receiver_ ] )</h1>
+      <p>This function performs the following steps when called:</p>
+      <emu-alg>
+        1. If _target_ is not an Object, throw a *TypeError* exception.
+        1. Let _key_ be ? ToPropertyKey(_propertyKey_).
+        1. If _receiver_ is not present, then
+          1. Set _receiver_ to _target_.
+        1. Return ? <emu-meta effects="user-code">_target_.[[Get]]</emu-meta>(_key_, _receiver_).
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-reflect.set">
+      <h1>Reflect.set ( _target_, _propertyKey_, _V_ [ , _receiver_ ] )</h1>
+      <p>This function performs the following steps when called:</p>
+      <emu-alg>
+        1. If _target_ is not an Object, throw a *TypeError* exception.
+        1. Let _key_ be ? ToPropertyKey(_propertyKey_).
+        1. If _receiver_ is not present, then
+          1. Set _receiver_ to _target_.
+        1. Return ? <emu-meta effects="user-code">_target_.[[Set]]</emu-meta>(_key_, _V_, _receiver_).
+      </emu-alg>
+    </emu-clause>
+
     <emu-table id="table-the-typedarray-constructors" caption="The TypedArray Constructors" oldids="table-49">
       <table>
         <thead>

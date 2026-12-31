@@ -20,6 +20,8 @@ import typed_views
 import typed_create
 import typed_index
 import typed_key
+import reflect_model
+from source import REFLECT_METHODS
 from source import CANONICAL, INDEX_METHODS, TYPED_CONSTRUCTION, TYPED_ELEMENT_OPS, IS_VIEW, TYPED_ACCESSORS, TYPED_VIEWS
 import element_table
 from source import VIEW_METHODS
@@ -236,7 +238,7 @@ def infer(expr, variables, catalog):
 def initial(rule, catalog):
     if rule.production:
         return {}
-    if rule.clause == IS_VIEW or rule.clause in (TYPED_ACCESSORS | VIEW_ACCESSORS | VIEW_METHODS | COLLECTION_BUILTINS | STRING_BUILTINS | INDEX_BUILTINS | PREDICATE_HEADERS | MATH_BUILTINS | UNBOX_BUILTINS | CONSTRUCTOR_HEADERS) or rule.name in (
+    if rule.clause == IS_VIEW or rule.clause in REFLECT_METHODS or rule.clause in (TYPED_ACCESSORS | VIEW_ACCESSORS | VIEW_METHODS | COLLECTION_BUILTINS | STRING_BUILTINS | INDEX_BUILTINS | PREDICATE_HEADERS | MATH_BUILTINS | UNBOX_BUILTINS | CONSTRUCTOR_HEADERS) or rule.name in (
             "Array.prototype.at", "BigInt.prototype.toString", "BigInt", "BigInt.asIntN", "BigInt.asUintN", "Object.is", "Date.prototype[Symbol.toPrimitive]", "Object.isExtensible", "Reflect.isExtensible"):
         # The headings for these builtins give names but no parameter types.
         types = ["Value"] * len(rule.parameters)
@@ -789,6 +791,8 @@ def check_bytes(rule, catalog):
 
 def check_rule(rule, catalog):
     """Visit both branches, including the effects of early return and throw."""
+    if rule.clause in REFLECT_METHODS:
+        reflect_model.read(rule)
     if rule.clause == CANONICAL:
         # Also run ordinary flow analysis to record the parameter type
         # and the reaching definition for both normal completions.

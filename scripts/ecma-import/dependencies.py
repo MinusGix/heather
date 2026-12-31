@@ -7,6 +7,7 @@ from collections import Counter, deque
 from dataclasses import dataclass, field
 
 from references import COMPUTED, NAMED
+from source import REFLECT_GET, REFLECT_SET, REFLECT_METHODS
 from source import CANONICAL, INDEX_GET, INDEX_HAS, INDEX_SET
 from source import TYPED_ACCESSORS, TYPED_GET, TYPED_INIT, TYPED_SET, TYPED_VALIDATE
 from source import (ASSIGNMENT, BINDING_HEADERS, COLLECTION_BUILTINS, VIEW_ACCESSORS, VIEW_METHODS, VIEW_VALUES, VIEW_WRITE, DATE, DELETE, MAKE_SUPER, MEMBER, OBJECT_HEADERS, ORDER_OPERATORS, RELATIONAL,
@@ -126,6 +127,9 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
     if kind == "BuiltinHead" and "Getter" not in op["path"]:
         path = builtin_path(op["path"])
         key = "sec-" + path.lower()
+        if key in (REFLECT_GET, REFLECT_SET):
+            optional = 3 if key == REFLECT_SET else 2
+            require(len(params) == optional + 1, "expected optional receiver")
         if key in VIEW_METHODS and "_littleEndian_" in VIEW_METHODS[key]:
             optional = 2 if path.startswith("DataView.prototype.set") else 1
             require(len(params) == optional + 1, "expected optional byte order")
@@ -331,6 +335,10 @@ def audit(algorithm, calls, arities):
             extra["SetViewValue"] = ("?", 5)
         else:
             extra["GetViewValue"] = ("?", 4)
+    if algorithm.clause in REFLECT_METHODS:
+        extra["ToPropertyKey"] = ("?", 1)
+        syntax.add("InvokeMethodExpression")
+        require(calls.other["InvokeMethodExpression"] == 1, "expected one internal dispatch")
     if algorithm.clause == CANONICAL:
         extra.update({"ToNumber": ("!", 1), "ToString": ("!", 1)})
     if algorithm.clause == INDEX_GET:

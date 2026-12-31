@@ -1,0 +1,91 @@
+// A probe sequences the public calls. The tape's last bit tracks
+// creation of a "-0" property on the initially empty plain receiver.
+import self::reflect_oracle;
+import self::typed_receiver_probe;
+
+namespace ReflectProbe {
+    fn State → Sort { ViewHeap<ℕ × Bool> }
+
+    fn Reply → Sort { Result<Option<Bool>, Value> }
+
+    fn Row → Sort { Option<Bool × Bool × Bool × Reply × Bool> }
+
+    fn report(watch, same: Bool, has: Reply, get: Result<Option<Value>, Value>, set: Reply × ViewHeap<ℕ × Bool>) → Row {
+        match (has, get) {
+            (Ok(Some(found)), Ok(Some(read))) =>
+                Some((same, found, read == Undefined, set.fst, watch && set.snd.other.snd)),
+            _ => None,
+        }
+    }
+
+    fn calls(
+        s: ViewHeap<ℕ × Bool>,
+        watch, same: Bool,
+        has: Eval<ViewHeap<ℕ × Bool>, Option<Bool>>,
+        get: Eval<ViewHeap<ℕ × Bool>, Option<Value>>,
+        set: Eval<ViewHeap<ℕ × Bool>, Option<Bool>>,
+    ) → Row {
+        let (found, first) := has.run(s);
+        let (read, second) := get.run(first);
+        report(watch, same, found, read, set.run(second))
+    }
+
+    theorem sequence(
+        s: ViewHeap<ℕ × Bool>, watch, id, same: Bool, has: Eval<ViewHeap<ℕ × Bool>, Option<Bool>>,
+        get: Eval<ViewHeap<ℕ × Bool>, Option<Value>>, set: Eval<ViewHeap<ℕ × Bool>, Option<Bool>>,
+        ops: PropertyOps<ViewHeap<ℕ × Bool>>,
+        identity: id = same,
+        absent: has.run(s) = (Ok(Some(false)), s),
+        missing: get.run(s) = (Ok(Some(Undefined)), s),
+        reply: set.run(s) = if id { ops.error(TypeError).run(s) } else { (Ok(Some(true)), s) },
+        fresh: s.other.snd = false,
+        distinct: (same && watch) = false,
+    ):
+        calls(s, watch, id, has, get, set) =
+        Some((same, false, true, if same { Err(Object(ops.allocate(TypeError, s).fst)) } else { Ok(Some(true)) }, false))
+    {
+        rw(identity) in reply;
+        rw(calls, identity, absent, missing, reply);
+        match same {
+            true => {
+                have off: watch = false := distinct;
+                by rw(report, off)
+            },
+            false => match watch {
+                true => by rw(report, fresh),
+                false => Refl(),
+            },
+        }
+    }
+
+    fn run(
+        t: TypedTarget<ℕ × Bool>,
+        s: ViewHeap<ℕ × Bool>,
+        watch: Bool,
+        receiver: Option<Value>,
+        nan: Interchange::Choices,
+    ) → Row {
+        calls(s, watch, Object(t.id).object_is(Reflect::select(Object(t.id), receiver)),
+            t.reflect_has(Str(Reflect::minus_key)), t.reflect_get(Str(Reflect::minus_key), receiver),
+            t.identify(1, receiver, nan))
+    }
+
+    theorem observed(
+        t: TypedTarget<ℕ × Bool>, s: ViewHeap<ℕ × Bool>, watch: Bool, receiver: Option<Value>,
+        nan: Interchange::Choices, same: Bool,
+        identity: Object(t.id).object_is(Reflect::select(Object(t.id), receiver)) = same,
+        fresh: s.other.snd = false,
+        distinct: (same && watch) = false,
+    ):
+        calls(s, watch, Object(t.id).object_is(Reflect::select(Object(t.id), receiver)),
+            t.reflect_has(Str(Reflect::minus_key)), t.reflect_get(Str(Reflect::minus_key), receiver),
+            t.identify(1, receiver, nan)) =
+        Some((same, false, true, if same { Err(Object(t.m.vm.ops.allocate(TypeError, s).fst)) } else { Ok(Some(true)) }, false))
+    {
+        sequence(s, watch, Object(t.id).object_is(Reflect::select(Object(t.id), receiver)), same,
+            t.reflect_has(Str(Reflect::minus_key)), t.reflect_get(Str(Reflect::minus_key), receiver),
+            t.identify(1, receiver, nan), t.m.vm.ops, identity,
+            t.minus_missing(receiver, nan, s).left, t.minus_missing(receiver, nan, s).right,
+            t.identity_test(1, receiver, nan, s), fresh, distinct)
+    }
+}

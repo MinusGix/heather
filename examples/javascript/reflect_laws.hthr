@@ -1,0 +1,88 @@
+// The generic tail argument supports internal methods whose models can
+// additionally decline an observation. The public versions apply the
+// same code to PropertyOps, without changing the result type.
+import self::reflect;
+import self::key_laws;
+
+namespace Reflect {
+    fn select(target: Value, receiver: Option<Value>) → Value {
+        match receiver {
+            None => target,
+            Some(given) => given,
+        }
+    }
+}
+
+namespace Calls {
+    theorem reflect_primitives<S>(
+        vm: Calls<S>, symbol: ℕ, d: DecimalFormat, target: Primitive, input, value: Value, receiver: Option<Value>,
+    ):
+        vm.reflect_has(symbol, d, target.value(), input) = vm.ops.error(TypeError)
+            ∧ vm.reflect_get(symbol, d, target.value(), input, receiver) = vm.ops.error(TypeError)
+            ∧ vm.reflect_set(symbol, d, target.value(), input, value, receiver) = vm.ops.error(TypeError)
+    {
+        match target {
+            Plain(v) => match v {
+                _ => ⟨Refl(), Refl(), Refl()⟩,
+            },
+            SymbolId(_) => ⟨Refl(), Refl(), Refl()⟩,
+        }
+    }
+
+    theorem reflect_conversion<S, A, B, C>(
+        vm: Calls<S>, symbol: ℕ, d: DecimalFormat, id: ℕ, input, value: Value, receiver: Option<Value>,
+        has: ℕ → PropertyKey → Eval<S, A>, get: ℕ → PropertyKey → Value → Eval<S, B>,
+        set: ℕ → PropertyKey → Value → Value → Eval<S, C>, s, after: S, key: PropertyKey,
+        converted: vm.to_property_key(symbol, d, input).run(s) = (Ok(key), after),
+    ):
+        vm.dispatch_has(symbol, d, Object(id), input, has).run(s) = has(id, key).run(after)
+            ∧ vm.dispatch_get(symbol, d, Object(id), input, receiver, get).run(s) =
+        get(id, key, Reflect::select(Object(id), receiver)).run(after)
+            ∧ vm.dispatch_set(symbol, d, Object(id), input, value, receiver, set).run(s) =
+        set(id, key, value, Reflect::select(Object(id), receiver)).run(after)
+    {
+        ⟨by rw(dispatch_has, Eval::bind, converted), by rw(Reflect::select, dispatch_get, Eval::bind, converted),
+            by rw(Reflect::select, dispatch_set, Eval::bind, converted)⟩
+    }
+
+    theorem reflect_abrupt<S, A, B, C>(
+        vm: Calls<S>, symbol: ℕ, d: DecimalFormat, id: ℕ, input, value: Value, receiver: Option<Value>,
+        has: ℕ → PropertyKey → Eval<S, A>, get: ℕ → PropertyKey → Value → Eval<S, B>,
+        set: ℕ → PropertyKey → Value → Value → Eval<S, C>, s, after: S, ex: Value,
+        thrown: vm.to_property_key(symbol, d, input).run(s) = (Err(ex), after),
+    ):
+        vm.dispatch_has(symbol, d, Object(id), input, has).run(s) = (Err(ex), after)
+            ∧ vm.dispatch_get(symbol, d, Object(id), input, receiver, get).run(s) = (Err(ex), after)
+            ∧ vm.dispatch_set(symbol, d, Object(id), input, value, receiver, set).run(s) = (Err(ex), after)
+    {
+        ⟨by rw(dispatch_has, Eval::bind, thrown), by rw(dispatch_get, Eval::bind, thrown),
+            by rw(dispatch_set, Eval::bind, thrown)⟩
+    }
+
+    theorem dispatch_key<S, A, B, C>(
+        vm: Calls<S>, symbol: ℕ, d: DecimalFormat, id: ℕ, key: PropertyKey, value: Value, receiver: Option<Value>,
+        has: ℕ → PropertyKey → Eval<S, A>, get: ℕ → PropertyKey → Value → Eval<S, B>,
+        set: ℕ → PropertyKey → Value → Value → Eval<S, C>,
+    ):
+        vm.dispatch_has(symbol, d, Object(id), key.value(), has) = has(id, key)
+            ∧ vm.dispatch_get(symbol, d, Object(id), key.value(), receiver, get) =
+        get(id, key, Reflect::select(Object(id), receiver))
+            ∧ vm.dispatch_set(symbol, d, Object(id), key.value(), value, receiver, set) =
+        set(id, key, value, Reflect::select(Object(id), receiver))
+    {
+        have pure := vm.key_identity(symbol, d, key);
+        ⟨by rw(dispatch_has, pure), by rw(dispatch_get, pure), by rw(dispatch_set, pure)⟩
+    }
+
+    theorem reflect_key<S>(
+        vm: Calls<S>, symbol: ℕ, d: DecimalFormat, id: ℕ, key: PropertyKey, value: Value, receiver: Option<Value>,
+    ):
+        vm.reflect_has(symbol, d, Object(id), key.value()) = vm.ops.has(id, key)
+            ∧ vm.reflect_get(symbol, d, Object(id), key.value(), receiver) =
+        vm.ops.get(id, key, Reflect::select(Object(id), receiver))
+            ∧ vm.reflect_set(symbol, d, Object(id), key.value(), value, receiver) =
+        vm.ops.set(id, key, value, Reflect::select(Object(id), receiver))
+    {
+        vm.dispatch_key(symbol, d, id, key, value, receiver, vm.ops.has, vm.ops.get, vm.ops.set)
+    }
+}

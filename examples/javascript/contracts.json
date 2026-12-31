@@ -260,7 +260,10 @@
     "sec-dataview.prototype.setuint8": 46375,
     "sec-dataview.prototype.setuint16": 46384,
     "sec-dataview.prototype.setuint32": 46394,
-    "sec-reflect.isextensible": 51467
+    "sec-reflect.get": 51425,
+    "sec-reflect.has": 51457,
+    "sec-reflect.isextensible": 51467,
+    "sec-reflect.set": 51495
   },
   "tables": {
     "table-the-typedarray-constructors": 41474

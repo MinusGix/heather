@@ -1,0 +1,70 @@
+// Six post-construction states. The sibling and the revoked proxy have
+// independent identities. A missing read or distinct write cannot dispatch
+// to either of them, regardless of the operations installed by the host.
+import self::reflect_seen;
+
+namespace ReflectProbe {
+    inductive Frame {
+        EmptyFrame,
+        FixedFrame,
+        SharedFrame,
+        ShrunkFrame,
+        TrackingFrame,
+        DetachedFrame,
+    }
+
+    fn view(name: TypedArrayName, frame: Frame) → TypedView {
+        let length := match frame {
+            EmptyFrame => Some(0),
+            TrackingFrame => None,
+            _ => Some(1),
+        };
+        TypedView::mk(0, name, 0, length, length.map(λ k => k * name.element_size()))
+    }
+
+    fn initial(name: TypedArrayName, frame: Frame) → State {
+        let n := name.element_size();
+        let buffer := match frame {
+            EmptyFrame => LocalBuffer([], None),
+            FixedFrame => LocalBuffer(List::replicate(n, 0), None),
+            SharedFrame => SharedBuffer(SharedBlock::mk(0, n), None),
+            ShrunkFrame => LocalBuffer([], Some(n)),
+            TrackingFrame => LocalBuffer([], Some(n)),
+            DetachedFrame => DetachedBuffer(None),
+        };
+        ViewHeap::mk(λ _ => buffer, CandidateExecution::initial, (0, false))
+    }
+
+    fn scene(base: ReceiverProbe::Base, name: TypedArrayName, frame: Frame) → TypedTarget<ℕ × Bool> {
+        let array := view(name, frame);
+        let table := λ (id: ℕ) => if id == 1 { ViewSlot(WithElements(array)) } else { NoBufferSlot };
+        let m := ViewObjects::mk(base.vm, table, base.agent, base.pick);
+        TypedTarget::mk(m, 1, array, Refl(), base.symbol, base.policy, base.digits, base.ordinary, base.prototype)
+    }
+
+    fn ticket(base: ReceiverProbe::Base, name: TypedArrayName, frame: Frame) → ℕ {
+        base.vm.ops.allocate(TypeError, initial(name, frame)).fst
+    }
+
+    fn trial(
+        base: ReceiverProbe::Base,
+        name: TypedArrayName,
+        frame: Frame,
+        watch: Bool,
+        receiver: Option<Value>,
+    ) → Row {
+        run(scene(base, name, frame), initial(name, frame), watch, receiver, base.nan)
+    }
+
+    theorem predict(
+        base: ReceiverProbe::Base, name: TypedArrayName, frame: Frame, watch: Bool, receiver: Option<Value>, same: Bool,
+        identity: Object(1).object_is(Reflect::select(Object(1), receiver)) = same,
+        distinct: (same && watch) = false,
+    ):
+        trial(base, name, frame, watch, receiver) = Some((same, false, true,
+            if same { Err(Object(ticket(base, name, frame))) } else { Ok(Some(true)) }, false))
+    {
+        rw(trial);
+        observed(scene(base, name, frame), initial(name, frame), watch, receiver, base.nan, same, identity, Refl(), distinct)
+    }
+}

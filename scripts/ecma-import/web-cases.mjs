@@ -128,7 +128,7 @@ try {
   for await (const chunk of process.stdin.setEncoding("utf8")) batch += chunk;
   const inputs = JSON.parse(batch);
   const html = "<!DOCTYPE html><title>Heather web comparison</title><body></body>";
-  if (["memory", "views", "typedcreate"].includes(inputs.fixture)) {
+  if (["memory", "views", "typedcreate", "reflectid"].includes(inputs.fixture)) {
     // A secure, isolated context for SharedArrayBuffer, still offline.
     // Fulfil the single document request here. No web server is needed.
     const url = "https://heather.invalid/";
@@ -155,7 +155,7 @@ try {
   }
   if (inputs.cases) {
     const name = inputs.fixture;
-    if (!["private", "stage", "numeric", "round", "webint", "key", "collection", "unicode", "access", "integer", "bigwidth", "bigentry", "bigdivision", "bigshift", "biglogic", "numberword", "mathround", "radix", "decgap", "wrapper", "encoding", "opaque", "form", "element", "cast", "castsearch", "endian", "wideorder", "memory", "views", "viewcopy", "typedcreate", "typedreceiver"].includes(name)) throw new Error("Unknown fixture");
+    if (!["private", "stage", "numeric", "round", "webint", "key", "collection", "unicode", "access", "integer", "bigwidth", "bigentry", "bigdivision", "bigshift", "biglogic", "numberword", "mathround", "radix", "decgap", "wrapper", "encoding", "opaque", "form", "element", "cast", "castsearch", "endian", "wideorder", "memory", "views", "viewcopy", "typedcreate", "typedreceiver", "reflectid"].includes(name)) throw new Error("Unknown fixture");
     inputs.source = readFileSync(new URL(name + "-cases.js", import.meta.url), "utf8") + "\nreturn " + name + "Case;";
   }
   const observations = await page.evaluate(run, inputs);

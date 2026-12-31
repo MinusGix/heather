@@ -30,6 +30,9 @@ import typed_create_emit
 import typed_index
 import typed_key
 import typed_key_emit
+import reflect_model
+import reflect_emit
+from source import REFLECT, REFLECT_METHODS
 import typed_index_emit
 from source import CANONICAL, CANONICAL_SOURCE, INDEX_KEYS, TYPED_ELEMENTS, TYPED_ELEMENT_OPS, TYPED_METHODS
 from source import TYPED_CONSTRUCTION, TYPED_CREATION
@@ -425,6 +428,8 @@ def emit(algorithm):
             return arithmetic_model.operation(algorithm), None
         if algorithm.clause in FORMAT_HEADERS:
             return radix_model.operation(algorithm), None
+        if algorithm.clause in REFLECT_METHODS:
+            return reflect_emit.definition(algorithm.clause, reflect_model.read(algorithm)), None
         if algorithm.clause in INDEX_KEYS:
             return typed_key_emit.definition(algorithm.clause, typed_key.read(algorithm).plan), None
         if algorithm.clause in TYPED_ELEMENT_OPS:
@@ -516,6 +521,8 @@ def destination(algorithm):
         return BIGINT_ARITHMETIC
     if algorithm.clause in FORMAT_HEADERS:
         return BIGINT_TEXT
+    if algorithm.clause in REFLECT_METHODS:
+        return REFLECT
     if algorithm.clause in INDEX_KEYS:
         return CANONICAL_SOURCE if algorithm.clause == CANONICAL else TYPED_METHODS
     if algorithm.clause in TYPED_ELEMENT_OPS:
@@ -614,6 +621,7 @@ def generate(algorithms, corrections=CORRECTIONS):
               (VIEW_WITNESS, "view_data"), (VIEW_GETTERS, "view_state"),
               (TYPED_WITNESS, "typed_view"), (TYPED_GETTERS, "view_objects"), (TYPED_CREATION, "typed_creator"),
               (TYPED_ELEMENTS, "typed_storage"), (CANONICAL_SOURCE, "numbers"), (TYPED_METHODS, "typed_target"),
+              (REFLECT, "conversions"),
               (VIEW_IO, "view_store"), (VIEW_BUILTINS, "view_access"),
               (MATH_ROUND, "rounding_data"),
               (NUMBER_WIDTH, "number_bits"), (BIGINT_WIDTH, "bigint_bits"),

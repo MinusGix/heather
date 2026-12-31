@@ -27,6 +27,9 @@ import typed_create_emit
 import typed_index
 import typed_key
 import typed_key_emit
+import reflect_model
+import reflect_emit
+from source import REFLECT_METHODS
 import typed_index_emit
 from source import INDEX_KEYS, TYPED_ELEMENT_OPS
 from source import TYPED_CONSTRUCTION, TYPED_VALIDATE
@@ -245,6 +248,7 @@ import typed_dispatch;
 import typed_creation;
 import typed_elements;
 import typed_methods;
+import reflect;
 import bigint_text;
 import bigint_arithmetic;
 import bigint_partial;
@@ -417,6 +421,9 @@ import references;"""]
             rule = resolved
         if rule.clause == DATE and helper:
             parts.append(draft.comparison(helper, rule))
+            continue
+        if rule.clause in REFLECT_METHODS:
+            parts.append(reflect_emit.compare(rule, reflect_model.read(rule)))
             continue
         if rule.clause in INDEX_KEYS:
             parts.append(typed_key_emit.compare(rule, typed_key.read(rule).plan))

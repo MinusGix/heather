@@ -1,0 +1,88 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::conversions;
+
+// ECMA-262 #sec-reflect.has
+fn Calls::dispatch_has<S, A>(
+    vm: Calls<S>,
+    symbol: ℕ,
+    digits: DecimalFormat,
+    target, input: Value,
+    method: ℕ → PropertyKey → Eval<S, A>,
+) → Eval<S, A> {
+    match target {
+        Object(id) => {
+            let key <- vm.to_property_key(symbol, digits, input);
+            method(id, key)
+        },
+        _ => vm.ops.error(TypeError),
+    }
+}
+
+fn Calls::reflect_has<S>(vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, target, input: Value) → Eval<S, Bool> {
+    Calls::dispatch_has(vm, symbol, digits, target, input, vm.ops.has)
+}
+
+// ECMA-262 #sec-reflect.get
+fn Calls::dispatch_get<S, A>(
+    vm: Calls<S>,
+    symbol: ℕ,
+    digits: DecimalFormat,
+    target, input: Value,
+    receiver: Option<Value>,
+    method: ℕ → PropertyKey → Value → Eval<S, A>,
+) → Eval<S, A> {
+    match target {
+        Object(id) => {
+            let key <- vm.to_property_key(symbol, digits, input);
+            let receiver := match receiver {
+                None => target,
+                Some(given) => given,
+            };
+            method(id, key, receiver)
+        },
+        _ => vm.ops.error(TypeError),
+    }
+}
+
+fn Calls::reflect_get<S>(
+    vm: Calls<S>,
+    symbol: ℕ,
+    digits: DecimalFormat,
+    target, input: Value,
+    receiver: Option<Value>,
+) → Eval<S, Value> {
+    Calls::dispatch_get(vm, symbol, digits, target, input, receiver, vm.ops.get)
+}
+
+// ECMA-262 #sec-reflect.set
+fn Calls::dispatch_set<S, A>(
+    vm: Calls<S>,
+    symbol: ℕ,
+    digits: DecimalFormat,
+    target, input, value: Value,
+    receiver: Option<Value>,
+    method: ℕ → PropertyKey → Value → Value → Eval<S, A>,
+) → Eval<S, A> {
+    match target {
+        Object(id) => {
+            let key <- vm.to_property_key(symbol, digits, input);
+            let receiver := match receiver {
+                None => target,
+                Some(given) => given,
+            };
+            method(id, key, value, receiver)
+        },
+        _ => vm.ops.error(TypeError),
+    }
+}
+
+fn Calls::reflect_set<S>(
+    vm: Calls<S>,
+    symbol: ℕ,
+    digits: DecimalFormat,
+    target, input, value: Value,
+    receiver: Option<Value>,
+) → Eval<S, Bool> {
+    Calls::dispatch_set(vm, symbol, digits, target, input, value, receiver, vm.ops.set)
+}

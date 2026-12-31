@@ -12,7 +12,7 @@ import element_table
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "5954f0c6baddcf4e1f155cea050cbbc4b789a50b5f8b787f25e8c8ddab787c45"
+SNAPSHOT_SHA256 = "928b6055616a13ce604be924690dfb279034cb5df74105781a6d7b9b04e2d0ad"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -98,6 +98,15 @@ CONVERSION_HEADERS = {
 # owns its own algorithms, never those belonging to a subclause.
 ORDINARY_EXT = "sec-ordinary-object-internal-methods-and-internal-slots-isextensible"
 PROXY_EXT = "sec-proxy-object-internal-methods-and-internal-slots-isextensible"
+REFLECT = DIRECTORY / "reflect.hthr"
+REFLECT_HAS = "sec-reflect.has"
+REFLECT_GET = "sec-reflect.get"
+REFLECT_SET = "sec-reflect.set"
+REFLECT_METHODS = {
+    REFLECT_HAS: "Reflect.has ( _target_, _propertyKey_ )",
+    REFLECT_GET: "Reflect.get ( _target_, _propertyKey_ [ , _receiver_ ] )",
+    REFLECT_SET: "Reflect.set ( _target_, _propertyKey_, _V_ [ , _receiver_ ] )",
+}
 CANONICAL = "sec-canonicalnumericindexstring"
 CANONICAL_SOURCE = DIRECTORY / "canonical.hthr"
 TYPED_METHODS = DIRECTORY / "typed_methods.hthr"
@@ -592,6 +601,7 @@ HEADERS = {
     **TYPED_CONSTRUCTION,
     **TYPED_ELEMENT_OPS,
     **INDEX_KEYS,
+    **REFLECT_METHODS,
     **FORMAT_HEADERS,
     **WIDTH_HEADERS,
     **ARITHMETIC_HEADERS,

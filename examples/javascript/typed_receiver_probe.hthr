@@ -1,7 +1,7 @@
 // Instrument both possible side effects with one tape. The prediction
 // quantifies over all callback, receiver and prototype implementations.
 // It therefore covers both a throwing valueOf and a frozen receiver.
-import self::typed_receiver;
+import self::typed_reflect;
 
 namespace ReceiverProbe {
     fn Heap → Sort { ViewHeap<ℕ × Bool> }
@@ -40,14 +40,16 @@ namespace ReceiverProbe {
         receiver, value: ℕ,
         nan: Interchange::Choices,
     ) → Result<Option<Bool>, Value> × ℕ × Bool {
-        report(t.set(StringKey(key), Object(value), Object(receiver), nan).run(initial))
+        report(t.reflect_set(Str(key), Object(value), Some(Object(receiver)), nan).run(initial))
     }
 
     theorem observe(
         t: TypedTarget<ℕ × Bool>, key: JSString, receiver, value: ℕ, nan: Interchange::Choices,
         ok: t.set(StringKey(key), Object(value), Object(receiver), nan).run(initial) = (Ok(Some(true)), initial),
     ): attempt(t, key, receiver, value, nan) = (Ok(Some(true)), 0, false) {
-        cong_fn(report, ok)
+        have call := t.from_key(StringKey(key), Object(value), Some(Object(receiver)), nan).right.right;
+        have step := cong_fn(λ action => action.run(initial), call);
+        cong_fn(report, step.trans(ok))
     }
 
     theorem positive(

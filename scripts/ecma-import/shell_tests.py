@@ -136,6 +136,11 @@ IN = "test/language/expressions/in"
 NONEXTENSIBLE = "test/language/statements/class"
 ELEMENTS = NONEXTENSIBLE + "/elements"
 OBJECT_EXT = "test/built-ins/Object/isExtensible"
+REFLECT_METHODS = {
+    "test/built-ins/Reflect/get": "4f550c2d21c020f2fca24fa65c579ef1a87f1aefd0be61da9c6c48904348ddf2",
+    "test/built-ins/Reflect/has": "59d6e6df7e610a7de2afe7ee1aa5789ebdfd07c96b34c21d922dba252ac0d2cb",
+    "test/built-ins/Reflect/set": "042711190852369cac4b61cbc1372b2bc2341d6d73e5d559bba19aa3ffb7309f",
+}
 REFLECT_EXT = "test/built-ins/Reflect/isExtensible"
 PROXY_EXT = "test/built-ins/Proxy/isExtensible"
 # BigInt cases in each binary or unary operator folder, including
@@ -251,6 +256,7 @@ HELPERS = {
     SET_FOREACH: ("isConstructor.js", "propertyHelper.js"),
     SET_SIZE: ("propertyHelper.js",),
     OBJECT_EXT: ("propertyHelper.js", "isConstructor.js"),
+    **{p: ("propertyHelper.js", "isConstructor.js") for p in REFLECT_METHODS},
     REFLECT_EXT: ("propertyHelper.js", "isConstructor.js"),
     IN: (DONE,),
     ELEMENTS: ("compareArray.js", "propertyHelper.js"),
@@ -259,6 +265,7 @@ HELPERS = {
     WITH: ("propertyHelper.js", "compareArray.js", "proxyTrapsHelper.js"),
 }
 PINS = {
+    **REFLECT_METHODS,
     **TYPED_GETTERS,
     **TYPED_CONSTRUCTORS,
     **TYPED_INDEX,
@@ -352,14 +359,14 @@ LABELS = {LT: "<", GT: ">", LE: "<=", GE: ">=",
           DELETE: "delete", WITH: "with", SUPER: "super property", IN: "in", ELEMENTS: "class elements",
           NONEXTENSIBLE: "Stage 3 nonextensible-applies-to-private"}
 LABELS.update({folder: folder.removeprefix("test/built-ins/").replace("/", ".") for folder in PINS
-               if folder in VIEWS or folder.startswith(("test/built-ins/Map/", "test/built-ins/Set/", "test/built-ins/Number/",
+               if folder in VIEWS or folder in REFLECT_METHODS or folder.startswith(("test/built-ins/Map/", "test/built-ins/Set/", "test/built-ins/Number/",
                                      "test/built-ins/String/", "test/built-ins/StringIteratorPrototype/",
                                      "test/built-ins/BigInt/", "test/built-ins/Boolean/", "test/built-ins/Symbol/"))})
 LABELS.update({folder: "Math." + folder.rsplit("/", 1)[1] for folder in MATH_ROUNDING | MATH_CASTS})
 LABELS.update({NUMBER_CALL: "Number", BOOLEAN_CALL: "Boolean", BIGINT_CALL: "BigInt"})
 LABELS.update({folder: "BigInt " + folder.rsplit("/", 1)[1] for folder in BIGINT_OPERATORS})
 LABELS[SYMBOL_PRIMITIVE] = "Symbol.prototype[Symbol.toPrimitive]"
-GROUPS = {"typed-index": tuple(TYPED_INDEX), "typed-create": tuple(TYPED_CONSTRUCTORS), "typed-views": tuple(TYPED_GETTERS),
+GROUPS = {"reflect": tuple(REFLECT_METHODS), "typed-index": tuple(TYPED_INDEX), "typed-create": tuple(TYPED_CONSTRUCTORS), "typed-views": tuple(TYPED_GETTERS),
           "views": VIEW_GETTERS, "view-access": tuple(VIEW_METHODS),
           "collections": (MAP_GET, MAP_HAS, MAP_SET, MAP_DELETE, MAP_CLEAR, MAP_SIZE,
                           SET_HAS, SET_ADD, SET_DELETE, SET_CLEAR, SET_SIZE),

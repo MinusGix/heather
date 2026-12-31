@@ -44,9 +44,12 @@ import shell_tests
 import typed_view_probes
 import typed_create_probes
 import typed_receiver_probes
+import reflect_id_probes
 import typed_create_tree
 import typed_index_tree
 import typed_key_tree
+import reflect_tree
+from source import REFLECT, REFLECT_SET, REFLECT_HAS, REFLECT_GET, REFLECT_METHODS
 from source import CANONICAL, CANONICAL_SOURCE, INDEX_GET, INDEX_HAS, INDEX_KEYS, INDEX_SET, TYPED_METHODS
 from source import TYPED_ELEMENT_OPS, TYPED_ELEMENTS, TYPED_GET, TYPED_SET, VALID_INDEX
 from source import TYPED_CONSTRUCTION, TYPED_CREATION, TYPED_INIT, TYPED_VALIDATE, TYPED_BOUNDS
@@ -428,12 +431,12 @@ class Import(unittest.TestCase):
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
                                         CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, TYPED_ARRAY, RAW_BYTES, BUFFER, VIEW_WITNESS, VIEW_GETTERS, VIEW_IO, VIEW_BUILTINS,
                                         TYPED_WITNESS, TYPED_GETTERS, TYPED_CREATION, TYPED_ELEMENTS,
-                                        CANONICAL_SOURCE, TYPED_METHODS,
+                                        CANONICAL_SOURCE, TYPED_METHODS, REFLECT,
                                         BIGINT_TEXT, UNBOX})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 276)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 279)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -485,8 +488,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (289, 1666))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (277, 1610, 79))
+        self.assertEqual((full["blocks"], full["steps"]), (292, 1679))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (280, 1623, 79))
 
     def test_proxy_validation_trap_and_consistency(self):
         rules = {a.name: a for a in read_algorithms(SNAPSHOT)}
@@ -1095,6 +1098,45 @@ class SourceMap(unittest.TestCase):
         cls.interfaces = contracts.catalog(cls.declarations, cls.rules)
         cls.generated = generate(cls.rules)
         cls.index = source_map.build(SNAPSHOT, cls.declarations, cls.rules, CORRECTIONS, cls.generated, snippets)
+
+    def test_reflect_methods_check_arity_default_and_user_code(self):
+        verify({REFLECT: self.generated[REFLECT]})
+        rules = {r.clause: r for r in self.rules if r.clause in REFLECT_METHODS}
+        self.assertEqual(set(rules), set(REFLECT_METHODS))
+        for key, before, after in (
+            (REFLECT_HAS, "_target_ is not", "_propertyKey_ is not"),
+            (REFLECT_GET, "? ToPropertyKey", "! ToPropertyKey"),
+            (REFLECT_SET, "ToPropertyKey(_propertyKey_)", "ToPropertyKey(_V_)"),
+            (REFLECT_SET, "is not present", "is *undefined*"),
+            (REFLECT_GET, "Set _receiver_", "Set _target_"),
+            (REFLECT_SET, "Set _receiver_ to _target_", "Set _receiver_ to _key_"),
+            (REFLECT_HAS, "[[HasProperty]]", "[[Get]]"),
+            (REFLECT_GET, "Return ?", "Return !"),
+            (REFLECT_GET, "effects=\"user-code\"", "effects=\"none\""),
+            (REFLECT_GET, "[[Get]](_key_, _receiver_)", "[[Get]](_key_)"),
+            (REFLECT_SET, "_target_.[[Set]]", "_receiver_.[[Set]]"),
+            (REFLECT_SET, "[[Set]](_key_, _V_, _receiver_)", "[[Set]](_key_, _receiver_, _V_)"),
+        ):
+            rule = rules[key]
+            changed = replace(rule, steps=tuple(s.replace(before, after) for s in rule.steps))
+            with self.subTest(key=key, before=before):
+                self.assertNotEqual(rule.steps, changed.steps)
+                with self.assertRaises(ValueError):
+                    emit(changed)
+                with self.assertRaises(ValueError):
+                    check_rule(changed, self.interfaces)
+
+    def test_reflect_effects_are_read_from_the_source(self):
+        for rule in (r for r in self.rules if r.clause in REFLECT_METHODS):
+            rename = replace(rule, steps=tuple(s.replace("_key_", "_fresh_") for s in rule.steps))
+            self.assertEqual(emit(rename)[0], emit(rule)[0])
+            check_rule(rename, self.interfaces)
+            changed = replace(rule, steps=tuple(s.replace("*TypeError*", "*RangeError*") for s in rule.steps))
+            self.assertIn("ops.error(RangeError)", emit(changed)[0])
+            if rule.clause != REFLECT_HAS:
+                changed = replace(rule, steps=tuple(s.replace("to _target_.", "to _propertyKey_.") for s in rule.steps))
+                self.assertNotIn("None => input,", emit(rule)[0])
+                self.assertIn("None => input,", emit(changed)[0])
 
     def test_index_keys_require_a_string_round_trip_and_the_original_receiver(self):
         verify({f: self.generated[f] for f in (CANONICAL_SOURCE, TYPED_METHODS)})
@@ -2408,8 +2450,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 276, "steps": 1610, "tests": 547, "assertions": 79, "calls": 608,
-            "propagate": 342, "normal": 16, "refinements": 113, "from_assertions": 8, "suppressed": 4,
+            "rules": 279, "steps": 1623, "tests": 552, "assertions": 79, "calls": 614,
+            "propagate": 348, "normal": 16, "refinements": 116, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -3623,6 +3665,33 @@ class SharedAllocationTests(unittest.TestCase):
 
 
 class TypedViewTests(unittest.TestCase):
+    def test_reflect_probes_separate_absence_identity_and_creation(self):
+        p = reflect_id_probes
+        rows = p.cases()
+        self.assertEqual(len(rows), 132)
+        self.assertEqual(len(set(c.term() for c in rows)), len(rows))
+        self.assertEqual(len(set(tuple(c.input()) for c in rows)), len(rows))
+        self.assertEqual(sum(c.same() for c in rows), 24)
+        lookup = {c.other: p.predict(c) for c in rows}
+        self.assertIn("Err(Object(ticket(", lookup["omitted"])
+        self.assertEqual(lookup["self"], lookup["omitted"])
+        self.assertEqual(lookup["absentValue"], "Some((false, false, true, Ok(Some(true)), false))")
+        for malformed in ([1, False, True, True, False], [False, False, True, 1, False],
+                          [False, False, True, "RangeError", False], [False] * 4, "no features"):
+            with self.subTest(malformed=malformed), self.assertRaises(ValueError):
+                p.answer(malformed)
+        values = [p.answer([False, False, True, True, True])] * len(rows)
+        results = ["no resize" if c.kind in ("shrunk", "tracking") else v for c, v in zip(rows, values, strict=True)]
+        mapped = p.observations(rows, {"shell": results})["shell"]
+        self.assertEqual(mapped.count(None), 44)
+        self.assertIn("true))", mapped[0])
+        self.assertNotEqual(mapped[0], lookup["absentValue"])
+        for wrong in (values[1:], ["no shared"] + values[1:], values[:-1] + ["no detach"]):
+            with self.assertRaises(ValueError):
+                p.observations(rows, {"shell": wrong})
+        with self.assertRaises(ValueError):
+            p.observations(rows, {})
+
     def test_receiver_fixture_keeps_truth_conversion_and_creation_separate(self):
         p = typed_receiver_probes
         rows = p.cases()
@@ -3637,6 +3706,34 @@ class TypedViewTests(unittest.TestCase):
                       ["TypeError", 1, False], [True, -1, False]):
             with self.subTest(wrong=wrong), self.assertRaises(ValueError):
                 p.answer(wrong)
+
+    def test_reflect_tree_requires_the_effectful_internal_method(self):
+        from unittest.mock import patch
+
+        def name(v):
+            return {"Variable": {"name": v, "nt": None}}
+
+        def arg(v):
+            return {"ReferenceExpression": {"ref": name(v)}}
+
+        cond = {"negation": True, "ty": ["an Object"], "expr": arg("target")}
+        guard = {"IfStep": {"cond": {"TypeCheckCondition": cond}, "thenStep": {"ThrowStep": {"name": "TypeError"}},
+                            "elseStep": None}}
+        self.assertEqual(reflect_tree.object_guard(guard, "target"), "TypeError")
+        cond["negation"] = False
+        with self.assertRaises(ValueError):
+            reflect_tree.object_guard(guard, "target")
+        args = ["key", "V", "receiver"]
+        access = {"name": "Set", "kind": {"Field": {}}, "form": {"Dot": {}}, "base": name("target")}
+        call = {"access": {"Access": access}, "args": list(map(arg, args)), "tag": {"AfterCall": {"c": "effects"}}}
+        expr = {"expr": {"InvokeMethodExpression": call}, "check": True}
+        tail = {"ReturnStep": {"expr": {"ReturnIfAbruptExpression": expr}}}
+        reflect_tree.dispatch(tail, "target", "Set", args)
+        for obj, field, wrong in ((expr, "check", False), (call, "tag", {"None": {}}),
+                                  (access, "base", name("receiver")), (access, "name", "Get"),
+                                  (call, "args", list(map(arg, ["key", "receiver", "V"])))):
+            with self.subTest(field=field), patch.dict(obj, {field: wrong}), self.assertRaises(ValueError):
+                reflect_tree.dispatch(tail, "target", "Set", args)
 
     def test_key_tree_distinguishes_normal_assertions_and_propagation(self):
         arg = {"ReferenceExpression": {"ref": {"Variable": {"name": "text", "nt": None}}}}
@@ -5990,6 +6087,16 @@ class Check(unittest.TestCase):
         self.reject_mutation(VIEW_GETTERS, "Object(view.buffer)", "Object(view.offset)", "view_dispatch.hthr")
         self.reject_mutation(DIRECTORY / "view_state.hthr", "events = pair.snd", "events = state.events",
                              "view_changes.hthr")
+
+    def test_reflect_proofs_require_the_actual_method_receiver_and_argument_order(self):
+        self.reject_mutation(REFLECT, "method(id, key, value, receiver)",
+                             "method(id, key, receiver, value)", "reflect_laws.hthr")
+        default = "None => target,\n                Some(given) => given,\n            };\n            method(id, key, receiver)"
+        self.reject_mutation(REFLECT, default, default.replace("target", "Undefined"), "reflect_laws.hthr")
+        self.reject_mutation(REFLECT, "value, receiver, vm.ops.set)",
+                             "input, receiver, vm.ops.set)", "reflect_laws.hthr")
+        self.reject_mutation(REFLECT, "method(id, key)\n        },\n        _ => vm.ops.error(TypeError)",
+                             "method(id, key)\n        },\n        _ => vm.ops.error(RangeError)", "reflect_laws.hthr")
 
     def test_canonical_and_receiver_proofs_require_signed_zero_and_distinct_receivers(self):
         self.reject_mutation(CANONICAL_SOURCE, "JSNumber::zero(true)", "JSNumber::zero(false)",
