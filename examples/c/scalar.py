@@ -15,6 +15,8 @@ import subprocess
 from check import targets
 from compile_commands import DIALECTS
 from k1 import ROOT, require
+from scalar_compare import read_condition
+from scalar_condition import options
 from scalar_link import check_images
 from scalar_proof import prove
 from scalar_select import collect, direct, existing
@@ -79,6 +81,7 @@ def annotate(units, requested, group):
 
 def run(opt):
     require(Path.cwd() == ROOT, "run in the Heather checkout")
+    condition = read_condition(opt) if opt.when else None
     opt.out = opt.out.resolve()
     opt.out.mkdir(parents=True)
     if opt.inventory:
@@ -98,6 +101,8 @@ def run(opt):
     annotate(units, opt.replacement_partial, "revision")
     changes = bool(opt.replace)
     pairs = list(calling_pairs(units, changes))
+    if condition:
+        record["condition"] = condition.receipt()
     path = opt.out / "receipt.json"
 
     def save():
@@ -113,7 +118,7 @@ def run(opt):
     if changes:
         require(pairs and all(any(a is f for a, _ in pairs) for u in units if u["group"] == "original"
                               for f in u["functions"]), "missing replacement with the same ABI and symbol")
-    proof = prove(opt.out, units, pairs)
+    proof = prove(opt.out, units, pairs, condition=condition)
     record["proof"] = proof
     record["replacements"] = [
         dict(before=a["theorem"], after=b["theorem"], theorem=f"C::Object::Scalar::Change{i}::supplies")
@@ -122,6 +127,9 @@ def run(opt):
     rows = [f for u in units for f in u["functions"]]
     n = sum("witnesses" in f for f in rows)
     print(len(rows) - n, "total and", n, "partial scalar checks,", len(pairs), "replacement directions")
+    if condition:
+        label = "exact domain of agreement" if condition.exact else "sufficient condition"
+        print("Conditional replacements only.", condition.facts["function"], "is a checked", label)
     if opt.image:
         images = [(u["entry"], path) for u, path in zip(units, opt.image, strict=True)]
         check_images(opt.out, images, opt.caller or "main", opt.out / "linked")
@@ -151,11 +159,12 @@ def main():
     cli.add_argument("--wrap", action="store_true", help="compile the first file with -fwrapv and use wrap semantics")
     cli.add_argument("--replace", type=Path, help="compile a revision and check that it supplies the original contract")
     cli.add_argument("--replacement-wrap", action="store_true", help="compile the revision with -fwrapv")
+    options(cli)
     cli.add_argument("--partial", nargs=5, action="append", default=[], metavar=("NAME", "X", "Y", "I", "J"),
                      help="the original is defined at (X,Y) and undefined at (I,J), use zero for unused arguments")
     cli.add_argument("--replacement-partial", nargs=5, action="append", default=[],
                      metavar=("NAME", "X", "Y", "I", "J"),
-                     help="like --partial for the revision, still require every previously defined result")
+                     help="like --partial for the revision. The replacement contract still applies")
     opt = cli.parse_args()
     if bool(opt.inventory) == bool(opt.source):
         cli.error("choose one source file or one or more --inventory paths")
@@ -178,6 +187,10 @@ def main():
         cli.error("--replacement-wrap requires --replace")
     if opt.replacement_partial and not opt.replace:
         cli.error("--replacement-partial requires --replace")
+    if opt.when and (not opt.replace or not opt.select):
+        cli.error("--when requires --replace and --select NAME")
+    if (opt.exact or opt.defined_at) and not opt.when:
+        cli.error("--exact and --defined-at require --when DIR")
     opt.std = opt.std or "c17"
     opt.opt = opt.opt or "O2"
     try:

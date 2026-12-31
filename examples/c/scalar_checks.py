@@ -75,7 +75,8 @@ def source_checks(out):
 
     def compare(tag, left, right, *flags, refuted=None, unchecked=False):
         folder = out / tag
-        error = "Replacement refuted" if refuted else "Could not establish" if unchecked else None
+        error = ("Exactness refuted" if refuted == "excluded agreement" else "Replacement refuted"
+                 if refuted else "Could not establish" if unchecked else None)
         run("compare.py", left, right, "--rule", "scalar", "--out", folder, *flags, failure=error)
         r = json.loads((folder / "receipt.json").read_bytes())
         if refuted:
@@ -88,6 +89,9 @@ def source_checks(out):
         else:
             require(r["status"] == "checked" and ("contract" in r) == ("--prove-as" in flags), r)
             verify_replay(folder, "comparison", r["checked"])
+        if "--when" in flags:
+            require(r["condition"]["exact"] == ("--exact" in flags), r)
+        return r
 
     compare("forward", ordinary, wrapped)
     compare("reverse", wrapped, ordinary, refuted="undefined")
@@ -95,6 +99,19 @@ def source_checks(out):
     compare("total", wrapped, wrapped, "--prove-as", "defined")
     compare("too_strong", ordinary, wrapped, "--prove-as", "defined", unchecked=True)
     compare("bad_example", ordinary, wrapped, "--defined-at", limit, "0", unchecked=True)
+    root = HERE / "scalar"
+    initial = read("index", root / "index.c", "in_range", "--scalar")
+    short = read("shorter", root / "shorter.c", "in_range", "--scalar")
+    small, larger_bound, agreement = (read(n, root / "limits.c", n, "--scalar")
+                                      for n in ("small", "one_more", "agreement"))
+    compare("bound", initial, short, "--when", small)
+    compare("sharp", initial, short, "--when", agreement, "--exact")
+    compare("not_exact", initial, short, "--when", small, "--exact", refuted="excluded agreement")
+    big = compare("length", initial, short, "--when", larger_bound, refuted="different result")
+    require(big["arguments"] == [2 ** 31, 2 ** 31 + 1], big)
+    compare("not_admitted", initial, short, "--when", small, "--defined-at", "0", "4294967295", unchecked=True)
+    compare("wrong_type", initial, short, "--when", lesser, unchecked=True)
+    compare("partial_predicate", ordinary, wrapped, "--when", ordinary, unchecked=True)
     stale = out / "stale"
     stale.mkdir()
     for file in ("expanded.i", "loaded.hthr", "loaded.k1", "receipt.json"):

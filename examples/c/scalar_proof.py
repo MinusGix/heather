@@ -103,8 +103,10 @@ def part(unit, emit=function):
                         *(emit(unit, f, i) for i, f in enumerate(unit["functions"])), "}\n"])
 
 
-def comparison(i, old, new):
+def comparison(i, old, new, condition=None):
     a, b = (r["theorem"].removesuffix("::accepted") for r in (old, new))
+    if condition:
+        return condition.objects(i, a, b)
     module = b.split("::")[0]
     return f"""namespace C::Object::Scalar::Change{i} {{
     theorem included: Refines({a}::input, {a}::definition, {b}::input, {b}::definition) {{
@@ -119,14 +121,17 @@ def comparison(i, old, new):
 }}"""
 
 
-def proposal(units, pairs=()):
+def proposal(units, pairs=(), *, condition=None):
     blocks = [IMPORTS, *map(part, units)]
-    blocks.extend(comparison(i, l, r) for i, (l, r) in enumerate(pairs))
+    if condition:
+        blocks.insert(0, "import examples::c::scalar::conditional;")
+        blocks.append("namespace C::Object::Scalar {\n" + condition.definitions() + "\n}")
+    blocks.extend(comparison(i, l, r, condition) for i, (l, r) in enumerate(pairs))
     return "\n\n".join(blocks)
 
 
-def prove(out, units, pairs=()):
-    text = proposal(units, pairs)
+def prove(out, units, pairs=(), *, condition=None):
+    text = proposal(units, pairs, condition=condition)
     src = out / "proof.hthr"
     wire = src.with_suffix(".k1")
     src.write_text(text)

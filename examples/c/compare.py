@@ -180,8 +180,8 @@ def main():
     mode.add_argument("--witness", nargs=3, metavar=("ARGUMENTS", "OLD", "NEW"),
                       help="check two different answers on a JSON array of unsigned words or arrays")
     cli.add_argument("--steps", type=int, help="execution budget per witness in graph steps (default 16)")
-    cli.add_argument("--defined-at", nargs=2, metavar=("X", "Y"),
-                     help="one defined input for --rule scalar, default 0 0")
+    from scalar_condition import options
+    options(cli, source=True)
     cli.add_argument("--prove-as", choices=["find_byte", "defined"],
                      help="transfer first match through split-guard or totality through scalar replacement")
     cli.add_argument("--out", type=Path, required=True, help="new directory for the comparison")
@@ -190,8 +190,12 @@ def main():
         cli.error("run from the Heather root and choose a new output directory")
     if opt.steps is not None and not opt.witness:
         cli.error("--steps applies only to --witness")
-    if (opt.defined_at or opt.prove_as == "defined") and opt.rule != "scalar":
-        cli.error("--defined-at and --prove-as defined require --rule scalar")
+    if (opt.defined_at or opt.when or opt.prove_as == "defined") and opt.rule != "scalar":
+        cli.error("--when, --defined-at and --prove-as defined require --rule scalar")
+    if opt.exact and not opt.when:
+        cli.error("--exact requires --when DIR")
+    if opt.when and opt.prove_as:
+        cli.error("--when proves definedness on the admitted calls. Omit --prove-as.")
     if opt.prove_as == "find_byte" and opt.rule != "split-guard":
         cli.error("--prove-as find_byte requires --rule split-guard")
     try:

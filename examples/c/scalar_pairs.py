@@ -38,6 +38,18 @@ def exchange(i, a, b, j, original, after):
 }}"""
 
 
+def restricted(i, a, b, j, old, new):
+    x, y = (name.removesuffix("::accepted") for name in (old, new))
+    return f"""namespace C::Object::Scalar::Exchange{i} {{
+    theorem keeps: Restricted({x}::input, {y}::input, Gate::input,
+        Route{a}::invocation, Route{b}::invocation)
+    {{
+        restrict(Change{j}::included, Route{a}::invocation, Route{b}::invocation, Refl(),
+            Route{a}::returns, Route{b}::returns)
+    }}
+}}"""
+
+
 def compare(folder, receipt, sites):
     """A proof for each direction and each pair of matching direct calls."""
     data = (folder / "receipt.json").read_bytes()
@@ -56,7 +68,10 @@ def compare(folder, receipt, sites):
         old, new = row["before"], row["after"]
         for a, b in itertools.product(indices[old], indices[new]):
             i = len(pairs)
-            terms.append(exchange(i, a, b, j, definitions[old], sites[b]))
+            if "condition" in record:
+                terms.append(restricted(i, a, b, j, old, new))
+            else:
+                terms.append(exchange(i, a, b, j, definitions[old], sites[b]))
             pairs.append(dict(before=sites[a]["linked"], after=sites[b]["linked"], change=row["theorem"],
                               theorem=f"C::Object::Scalar::Exchange{i}::keeps"))
-    return terms, pairs
+    return terms, pairs, record.get("condition")

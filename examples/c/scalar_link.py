@@ -93,7 +93,7 @@ def prove(folder, rows, out, source, pair):
     parts = ["import examples::c::scalar::site;", text, *(site(i, s) for i, s in enumerate(sites))]
     if pair:
         parts[0] = "import examples::c::scalar::pair;"
-        comparisons, pairs = compare(folder, source, sites)
+        comparisons, pairs, condition = compare(folder, source, sites)
         parts.extend(comparisons)
     path.write_text("\n\n".join(parts) + "\n")
     heather("fmt", "--write", "--quiet", path, seconds=600)
@@ -104,6 +104,9 @@ def prove(folder, rows, out, source, pair):
     result = dict(receipt_sha256=source, images=rows, proof=proof)
     if pair:
         result["replacements"] = pairs
+        if condition:
+            result["condition"] = condition
+            print("Conditional replacements only. The caller must satisfy", condition["predicate"]["function"])
         print(len(pairs), "linked replacement directions across these sites")
     return result
 
