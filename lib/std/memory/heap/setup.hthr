@@ -180,7 +180,10 @@ theorem word_stop(
     small: size.to_nat() <= 512,
     off: ¬(j <= 512 - size),
 ): 512 < j.to_nat() + size.to_nat() {
-    by omega
+    match lt_or_ge(512, j.to_nat() + size.to_nat()) {
+        Inl(h) => h,
+        Inr(le) => false_elim(off(by omega)),
+    }
 }
 
 namespace Pages({ count: u64 }) {
