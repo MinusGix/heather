@@ -1,0 +1,111 @@
+// Execute the load and both stores, then rule out two possible
+// successors, another word iteration and a scalar remainder.
+export import self::word_effect;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Shift::Select::Clang {
+    theorem move_word_sysv(
+        { own: Rights }, { p: Linear }, v: View,
+        program: Program(own, pc(Target::sysv, v, Point::word) + bv(31, 64), transfer(Target::sysv)),
+        h: Span(p, end(Target::sysv, v), 8, 8),
+        b: Buffer(own, p, 8, 8),
+        u: View,
+        x: Chosen(Target::sysv, p, v, u),
+    ): Eventually(own, Moved(Target::sysv, p, v), u) {
+        have ⟨read, write, clear⟩ := x.access(h, b);
+        Program::run(own := own, base := pc(Target::sysv, v, Point::word) + bv(31, 64), lines := transfer(Target::sysv), program,
+            [0], Moved(Target::sysv, p, v), 0, u, x.at.trans(Linear::plus_zero(_).symm), λ us =>
+            (Rights::reading(src(Target::sysv, u), 8, read),
+                (Rights::writing(dst(Target::sysv, u), 8, write),
+                    (Rights::writing(src(Target::sysv, u), 8, clear), (
+                        λ repeat => false_elim(x.back(repeat)),
+                        λ stop => Moved::mk(Linear::plus_plus(pc(Target::sysv, v, Point::word), 31, 26), x.length, x.total, x.stack, x.wrote(h)),
+                    )))))
+    }
+
+    theorem move_word_windows(
+        { own: Rights }, { p: Linear }, v: View,
+        program: Program(own, pc(Target::windows, v, Point::word) + bv(31, 64), transfer(Target::windows)),
+        h: Span(p, end(Target::windows, v), 8, 8),
+        b: Buffer(own, p, 8, 8),
+        u: View,
+        x: Chosen(Target::windows, p, v, u),
+    ): Eventually(own, Moved(Target::windows, p, v), u) {
+        have ⟨read, write, clear⟩ := x.access(h, b);
+        Program::run(own := own, base := pc(Target::windows, v, Point::word) + bv(31, 64), lines := transfer(Target::windows), program,
+            [0], Moved(Target::windows, p, v), 0, u, x.at.trans(Linear::plus_zero(_).symm), λ us =>
+            (Rights::reading(src(Target::windows, u), 8, read),
+                (Rights::writing(dst(Target::windows, u), 8, write),
+                    (Rights::writing(src(Target::windows, u), 8, clear), (
+                        λ repeat => false_elim(x.back(repeat)),
+                        λ stop => Moved::mk(Linear::plus_plus(pc(Target::windows, v, Point::word), 31, 26), x.length, x.total, x.stack, x.wrote(h)),
+                    )))))
+    }
+
+    theorem move_word(
+        { own: Rights }, t: Target, { p: Linear }, v: View,
+        program: Program(own, pc(t, v, Point::word) + bv(31, 64), transfer(t)),
+        h: Span(p, end(t, v), 8, 8),
+        b: Buffer(own, p, 8, 8),
+        u: View,
+        x: Chosen(t, p, v, u),
+    ): Eventually(own, Moved(t, p, v), u) {
+        match t {
+            sysv => move_word_sysv(v, program, h, b, u, x),
+            windows => move_word_windows(v, program, h, b, u, x),
+        }
+    }
+
+    theorem leave_sysv(
+        { own: Rights }, { p: Linear }, v: View,
+        program: Program(own, pc(Target::sysv, v, Point::word) + bv(57, 64), finish_word(Target::sysv)),
+        lands: pc(Target::sysv, v, Point::exit).to_nat() < 2 ^ 47,
+        u: View,
+        x: Moved(Target::sysv, p, v, u),
+    ): Eventually(own, Finished(pc(Target::sysv, v, Point::exit), p, 8, 8, v), u) {
+        let base := pc(Target::sysv, v, Point::word) + bv(57, 64);
+        have jump: (base + bv(110, 64)).to_nat() < 2 ^ 47 := {
+            rw(Linear::plus_plus(pc(Target::sysv, v, Point::word), 57, 110), Linear::plus_plus(v.rip, 511, 167));
+            lands
+        };
+        Program::run(own := own, base := base, lines := finish_word(Target::sysv), program,
+            [], Finished(pc(Target::sysv, v, Point::exit), p, 8, 8, v), 0, u, x.at.trans(Linear::plus_zero(_).symm), λ us => (
+                λ done => (jump, Finished::mk(Linear::plus_plus(pc(Target::sysv, v, Point::word), 57, 110).trans(Linear::plus_plus(v.rip, 511, 167)), x.same, x.stack)),
+                λ more => false_elim(x.again(more)),
+            ))
+    }
+
+    theorem leave_windows(
+        { own: Rights }, { p: Linear }, v: View,
+        program: Program(own, pc(Target::windows, v, Point::word) + bv(57, 64), finish_word(Target::windows)),
+        lands: pc(Target::windows, v, Point::exit).to_nat() < 2 ^ 47,
+        u: View,
+        x: Moved(Target::windows, p, v, u),
+    ): Eventually(own, Finished(pc(Target::windows, v, Point::exit), p, 8, 8, v), u) {
+        let base := pc(Target::windows, v, Point::word) + bv(57, 64);
+        have jump: (base + bv(107, 64)).to_nat() < 2 ^ 47 := {
+            rw(Linear::plus_plus(pc(Target::windows, v, Point::word), 57, 107), Linear::plus_plus(v.rip, 467, 164));
+            lands
+        };
+        Program::run(own := own, base := base, lines := finish_word(Target::windows), program,
+            [], Finished(pc(Target::windows, v, Point::exit), p, 8, 8, v), 0, u, x.at.trans(Linear::plus_zero(_).symm), λ us => (
+                λ done => (jump, Finished::mk(Linear::plus_plus(pc(Target::windows, v, Point::word), 57, 107).trans(Linear::plus_plus(v.rip, 467, 164)), x.same, x.stack)),
+                λ more => false_elim(x.again(more)),
+            ))
+    }
+
+    theorem leave(
+        { own: Rights }, t: Target, { p: Linear }, v: View,
+        program: Program(own, pc(t, v, Point::word) + bv(57, 64), finish_word(t)),
+        lands: pc(t, v, Point::exit).to_nat() < 2 ^ 47,
+        u: View,
+        x: Moved(t, p, v, u),
+    ): Eventually(own, Finished(pc(t, v, Point::exit), p, 8, 8, v), u) {
+        match t {
+            sysv => leave_sysv(v, program, lands, u, x),
+            windows => leave_windows(v, program, lands, u, x),
+        }
+    }
+}

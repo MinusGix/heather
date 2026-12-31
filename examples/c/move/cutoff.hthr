@@ -1,0 +1,83 @@
+// The only remaining non-scalar input has two disjoint eight-byte
+// halves. The comparison against 32 therefore rules out the vector path.
+export import self::choose;
+import std::core::bool::{ impossible_ft };
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Shift::Select::Clang {
+    struct Word(t: Target, g, n: ℕ, v, w: View) {
+        at: w.rip = pc(t, v, Point::word),
+        keep: Preserved(t, v, w),
+        gap: g = 8,
+        count: n = 8,
+        total: Clang::total(t, w) = bv(8, 64),
+        amount: w.gpr.rcx = bv(8, 64),
+        index: word_index(t, w) = bv(0, 64),
+    }
+
+    theorem no_vector(x: Linear, small: x = bv(8, 64), take: (! Compare::borrow(x, bv(32, 64))) = true): Empty {
+        rw(small) in take;
+        impossible_ft(take)
+    }
+
+    theorem select_word_sysv(
+        { own: Rights }, { p: Linear }, { g, n: ℕ }, v: View,
+        program: Program(own, pc(Target::sysv, v, Point::cutoff), Select::cutoff(Target::sysv)),
+        h: Ready(own, Target::sysv, p, g, n, v),
+        u: View,
+        x: Eight(Target::sysv, g, n, v, u),
+    ): Eventually(own, Word(Target::sysv, g, n, v), u) {
+        let base := pc(Target::sysv, v, Point::cutoff);
+        let keep := x.work.keep;
+        have to := x.amount.trans(cong_fn(λ z => bv(z, 64), x.count));
+        have n8 := x.work.masked.trans(cong_fn(λ z => bv(z, 64), x.count));
+        have jump: (base + bv(397, 64)).to_nat() < 2 ^ 47 := {
+            rw(Linear::plus_plus(v.rip, 114, 397));
+            h.lands(Point::word)
+        };
+        Program::run(own := own, base := base, lines := Select::cutoff(Target::sysv), program, [], Word(Target::sysv, g, n, v), 0, u,
+            x.at.trans(Linear::plus_zero(base).symm), λ us => (
+                λ vector => false_elim(no_vector(total(Target::sysv, u), to, vector)),
+                λ short => (jump, Word::mk(Linear::plus_plus(v.rip, 114, 397),
+                    ⟨keep.stack, keep.mem, keep.from⟩, x.gap, x.count, to, n8, Bits::cleared(word_index(Target::sysv, u)))),
+            ))
+    }
+
+    theorem select_word_windows(
+        { own: Rights }, { p: Linear }, { g, n: ℕ }, v: View,
+        program: Program(own, pc(Target::windows, v, Point::cutoff), Select::cutoff(Target::windows)),
+        h: Ready(own, Target::windows, p, g, n, v),
+        u: View,
+        x: Eight(Target::windows, g, n, v, u),
+    ): Eventually(own, Word(Target::windows, g, n, v), u) {
+        let base := pc(Target::windows, v, Point::cutoff);
+        let keep := x.work.keep;
+        have to := x.amount.trans(cong_fn(λ z => bv(z, 64), x.count));
+        have n8 := x.work.masked.trans(cong_fn(λ z => bv(z, 64), x.count));
+        have jump: (base + bv(360, 64)).to_nat() < 2 ^ 47 := {
+            rw(Linear::plus_plus(v.rip, 107, 360));
+            h.lands(Point::word)
+        };
+        Program::run(own := own, base := base, lines := Select::cutoff(Target::windows), program, [], Word(Target::windows, g, n, v), 0, u,
+            x.at.trans(Linear::plus_zero(base).symm), λ us => (
+                λ vector => false_elim(no_vector(total(Target::windows, u), to, vector)),
+                λ short => (jump, Word::mk(Linear::plus_plus(v.rip, 107, 360),
+                    ⟨keep.stack, keep.mem, keep.from⟩, x.gap, x.count, to, n8, Bits::cleared(word_index(Target::windows, u)))),
+            ))
+    }
+
+    theorem select_word(
+        { own: Rights }, t: Target, { p: Linear }, { g, n: ℕ }, v: View,
+        program: Program(own, pc(t, v, Point::cutoff), Select::cutoff(t)),
+        h: Ready(own, t, p, g, n, v),
+        u: View,
+        x: Eight(t, g, n, v, u),
+    ): Eventually(own, Word(t, g, n, v), u) {
+        match t {
+            sysv => select_word_sysv(v, program, h, u, x),
+            windows => select_word_windows(v, program, h, u, x),
+        }
+    }
+}

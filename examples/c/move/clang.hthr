@@ -1,0 +1,71 @@
+// The full decision has three outcomes. A nonempty interval either
+// runs the scalar loop or takes a single, disjoint word step.
+export import self::scalar;
+export import self::word;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Shift::Select::Clang {
+    struct Wide(own: Rights, t: Target, v: View) {
+        cutoff: Program(own, pc(t, v, Point::cutoff), Select::cutoff(t)),
+        start: Program(own, pc(t, v, Point::word), wide(t)),
+        move: Program(own, pc(t, v, Point::word) + bv(31, 64), transfer(t)),
+        finish: Program(own, pc(t, v, Point::word) + bv(57, 64), finish_word(t)),
+    }
+
+    namespace Wide({ own: Rights }, { t: Target }, { v: View }, code: Wide(own, t, v)) {
+        theorem copy(
+            { p: Linear }, { g, n: ℕ },
+            h: Ready(own, t, p, g, n, v),
+            buffer: Buffer(own, p, g, n),
+            u: View,
+            x: Chosen(t, p, v, u),
+            gap: g = 8, count: n = 8,
+        ): Eventually(own, Finished(pc(t, v, Point::exit), p, g, n, v), u) {
+            have span := h.span;
+            rw(gap, count) in span;
+            rw(gap, count) in buffer;
+            rw(gap, count);
+            Eventually::then(own := own, P := Moved(t, p, v),
+                Q := Finished(pc(t, v, Point::exit), p, 8, 8, v), v := u,
+                move_word(t, v, code.move, span, buffer, u, x),
+                λ w done => leave(t, v, code.finish, h.lands(Point::exit), w, done))
+        }
+
+        theorem run(
+            { p: Linear }, { g, n: ℕ },
+            h: Ready(own, t, p, g, n, v),
+            buffer: Buffer(own, p, g, n),
+            u: View,
+            x: Eight(t, g, n, v, u),
+        ): Eventually(own, Finished(pc(t, v, Point::exit), p, g, n, v), u) {
+            let q := Finished(pc(t, v, Point::exit), p, g, n, v);
+            Eventually::then(own := own, P := Word(t, g, n, v), Q := q, v := u,
+                select_word(t, v, code.cutoff, h, u, x), λ w word =>
+                Eventually::then(own := own, P := Chosen(t, p, v), Q := q, v := w,
+                    word_start(t, v, code.start, h, w, word), λ z chosen => code.copy(h, buffer, z, chosen, word.gap, word.count)))
+        }
+    }
+
+    struct Paths(own: Rights, t: Target, v: View) {
+        compare: Checks(own, t, v),
+        word: Wide(own, t, v),
+        scalar: Scalar(own, t, v),
+    }
+
+    theorem Paths::run(
+        { own: Rights }, { t: Target }, { v: View },
+        code: Paths(own, t, v),
+        { p: Linear }, { g, n: ℕ },
+        h: Ready(own, t, p, g, n, v),
+        buffer: Buffer(own, p, g, n),
+    ): Eventually(own, Finished(pc(t, v, Point::exit), p, g, n, v), v) {
+        Eventually::then(own := own, P := Choice(t, p, g, n, v),
+            Q := Finished(pc(t, v, Point::exit), p, g, n, v), v := v,
+            code.compare.select(h), λ w which => match which {
+                skip(_, done) => Eventually::now(w, done),
+                pairs(start) => code.scalar.run(h, buffer, w, start),
+                word(start) => code.word.run(h, buffer, w, start),
+            })
+    }
+}

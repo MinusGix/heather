@@ -1,0 +1,89 @@
+// The single 64-bit load precedes both stores. The second branch
+// lands at the copy because the entire count has now been consumed.
+export import self::word_start;
+export import self::packed;
+import std::tactic;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Shift::Select::Clang {
+    fn src(t: Target, u: View) → Linear { word_base(t, u) + word_index(t, u) }
+
+    fn dst(t: Target, u: View) → Linear {
+        let a := u.gpr.rsp + word_index(t, u);
+        match t {
+            sysv => a + bv(24, 64),
+            windows => a + bv(40, 64),
+        }
+    }
+
+    fn stored(m: Bytewise, p, q: Linear) → Bytewise { m.write(8, q, m.word(64, 8, p)).write(8, p, bv(0, 64)) }
+
+    struct Moved(t: Target, p: Linear, v, w: View) {
+        at: w.rip = pc(t, v, Point::word) + bv(57, 64),
+        length: word_length(t, w) = bv(8, 64),
+        total: Clang::total(t, w) = bv(8, 64),
+        stack: w.gpr.rsp = v.gpr.rsp,
+        memory: w.mem = Blocks::packed(v.mem, p, p + bv(8, 64), 8),
+    }
+
+    theorem eight_before(sp: Linear, i: ℕ): sp + bv(i, 64) = sp + bv(i + 8, 64) - bv(8, 64) {
+        have hit := Linear::plus_plus(sp, i, 8);
+        BitVec::add_sub_cancel(sp + bv(i, 64), bv(8, 64)).symm.trans(cong_fn(λ v => v - bv(8, 64), hit))
+    }
+
+    namespace Chosen({ t: Target }, { p: Linear }, { v, u: View }, x: Chosen(t, p, v, u)) {
+        theorem from: src(t, u) = p { rw(src, x.source, x.zero); Linear::plus_zero(p) }
+
+        theorem before: dst(t, u) = end(t, v) - bv(8, 64) {
+            match t {
+                sysv => { rw(dst, x.zero, Linear::plus_zero, x.stack); eight_before(v.gpr.rsp, 24) },
+                windows => { rw(dst, x.zero, Linear::plus_zero, x.stack); eight_before(v.gpr.rsp, 40) },
+            }
+        }
+
+        theorem to(h: Span(p, end(t, v), 8, 8)): dst(t, u) = p + bv(8, 64) {
+            rw(x.before, -h.finish, -Linear::plus_plus(p, 8, 8));
+            BitVec::add_sub_cancel(_, _)
+        }
+
+        theorem access({ own: Rights }, h: Span(p, end(t, v), 8, 8), b: Buffer(own, p, 8, 8)):
+            own.Reads(Range::mk(src(t, u), 8))
+                ∧ own.Writes(Range::mk(dst(t, u), 8))
+                ∧ own.Writes(Range::mk(src(t, u), 8))
+        {
+            rw(x.from, x.to(h));
+            ⟨b.reads,
+                λ a hit => b.writes(a, Range::part(p, 8 + 8, 8, 8, le_refl(_), a, hit)),
+                λ a hit => b.writes(a, {
+                    rw(Range::Has) in hit;
+                    rw(Range::Has);
+                    by omega
+                })⟩
+        }
+
+        theorem back(taken: beq(word_limit(t, u) - (word_index(t, u) + delta), bv(0, 64)).not() = true): Empty {
+            have bad := minus(word_limit(t, u), word_index(t, u) + delta, taken);
+            rw(x.bound, x.zero, BitVec::zero_add(delta)) in bad;
+            bad(Refl())
+        }
+
+        theorem wrote(h: Span(p, end(t, v), 8, 8)):
+            stored(u.mem, src(t, u), dst(t, u)) = Blocks::packed(v.mem, p, p + bv(8, 64), 8)
+        {
+            rw(x.mem, x.from, x.to(h));
+            Refl()
+        }
+    }
+
+    namespace Moved({ t: Target }, { p: Linear }, { v, u: View }, x: Moved(t, p, v, u)) {
+        theorem again(more: beq(Clang::total(t, u) - word_length(t, u), bv(0, 64)) = false): Empty {
+            Compare::unequal(Clang::total(t, u), word_length(t, u), more, x.total.trans(x.length.symm))
+        }
+
+        theorem same(a: Linear): u.mem(a) = slide(p, 8, 8, v.mem)(a) {
+            rw(x.memory);
+            Blocks::agrees(p, 8, 8, v.mem, le_refl(_), by ground, a)
+        }
+    }
+}

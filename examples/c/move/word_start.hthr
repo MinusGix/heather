@@ -1,0 +1,83 @@
+// The word loop begins at byte 31 on both targets, with a zero
+// index and a sentinel one word below zero. The Windows setup saves
+// the source base before using its register for the sentinel.
+export import self::cutoff;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Shift::Select::Clang {
+    fn delta → Linear { bv(0xfffffffffffffff8, 64) }
+
+    fn word_base(t: Target, u: View) → Linear {
+        match t {
+            sysv => u.gpr.r10,
+            windows => u.gpr.rsi,
+        }
+    }
+
+    fn word_limit(t: Target, u: View) → Linear {
+        match t {
+            sysv => u.gpr.r11,
+            windows => u.gpr.rdi,
+        }
+    }
+
+    fn word_length(t: Target, u: View) → Linear {
+        match t {
+            sysv => u.gpr.r9,
+            windows => u.gpr.r11,
+        }
+    }
+
+    struct Chosen(t: Target, p: Linear, v, w: View) {
+        at: w.rip = pc(t, v, Point::word) + bv(31, 64),
+        source: word_base(t, w) = p,
+        zero: word_index(t, w) = bv(0, 64),
+        bound: word_limit(t, w) = delta,
+        length: word_length(t, w) = bv(8, 64),
+        total: Clang::total(t, w) = bv(8, 64),
+        stack: w.gpr.rsp = v.gpr.rsp,
+        mem: w.mem = v.mem,
+    }
+
+    namespace Word({ t: Target }, { g, n: ℕ }, { v, u: View }, x: Word(t, g, n, v, u)) {
+        theorem base: colon(t, u) + u.gpr.rcx + delta = colon(t, v) {
+            rw(x.keep.from, x.amount);
+            BitVec::add_add_neg(_, bv(8, 64))
+        }
+
+        theorem zero: word_index(t, u).neg() = bv(0, 64) { rw(x.index); Refl() }
+
+        theorem length: (Clang::total(t, u) & delta) = bv(8, 64) { rw(x.total); Refl() }
+
+        theorem bound: (Clang::total(t, u) & delta).neg() = delta { rw(x.total); Refl() }
+    }
+
+    theorem word_start(
+        { own: Rights }, t: Target, { p: Linear }, { g, n: ℕ }, v: View,
+        program: Program(own, pc(t, v, Point::word), wide(t)),
+        h: Ready(own, t, p, g, n, v),
+        u: View,
+        x: Word(t, g, n, v, u),
+    ): Eventually(own, Chosen(t, p, v), u) {
+        match t {
+            sysv => {
+                let base := pc(Target::sysv, v, Point::word);
+                have source := x.base.trans(h.from);
+                have read := Rights::reading(own := own, u.gpr.rsp, 8, { rw(x.keep.stack); h.reads(Refl()) });
+                Program::run(own := own, base := base, lines := wide(Target::sysv), program,
+                    [31], Chosen(Target::sysv, p, v), 0, u, x.at.trans(Linear::plus_zero(base).symm), λ us =>
+                    (read, Chosen::mk(Refl(), source, x.zero, x.bound, x.length, x.total, x.keep.stack, x.keep.mem)))
+            },
+            windows => {
+                let base := pc(Target::windows, v, Point::word);
+                have source := x.base.trans(h.from);
+                have other: u.gpr.rcx + u.gpr.rdi + delta = p := { rw(BitVec::add_comm(u.gpr.rcx, u.gpr.rdi)); source };
+                Program::run(own := own, base := base, lines := wide(Target::windows), program,
+                    [31], Chosen(Target::windows, p, v), 0, u, x.at.trans(Linear::plus_zero(base).symm), λ us =>
+                    Chosen::mk(Refl(), other, x.zero, x.bound, x.length, x.total, x.keep.stack, x.keep.mem))
+            },
+        }
+    }
+}

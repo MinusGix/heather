@@ -1,4 +1,4 @@
-// The eight-byte path and the blocks setting up an even scalar shift.
+// Clang's word loop and the blocks setting up an even scalar shift.
 export import examples::c::object::decoded_line;
 import x86::Thread::Asm;
 import x86::Syntax::Operand;
@@ -19,14 +19,6 @@ namespace C::Object::Shift::Select {
             hint(b"\x49\xf7\xd8", Instr::arithmetic(Arithmetic::unary(UnaryOp::neg, Size::b64, Ndd::inPlace(RmwDest::reg(Reg::low(Size::b64, Gpr::r8))), FlagEffect::set)), Refl()),
             hint(b"\x4d\x89\xcb", Asm::mov(Size::b64, Gpr::r11, Gpr::r9), Refl()),
             hint(b"\x49\xf7\xdb", Instr::arithmetic(Arithmetic::unary(UnaryOp::neg, Size::b64, Ndd::inPlace(RmwDest::reg(Reg::low(Size::b64, Gpr::r11))), FlagEffect::set)), Refl()),
-            hint(b"\x4b\x8b\x1c\x02", Asm::load(Size::b64, Gpr::rbx, Asm::index(Gpr::r10, Gpr::r8, Scale::x1)), Refl()),
-            hint(b"\x4a\x89\x5c\x04\x18", Asm::store(Size::b64, Asm::index(Gpr::rsp, Gpr::r8, Scale::x1) with { seg = Seg::ss, disp = bv(24, 64) }, Gpr::rbx), Refl()),
-            hint(b"\x4b\xc7\x04\x02\x00\x00\x00\x00", Instr::move(Move::mov(Size::b64, TwoOperands::mem(Asm::index(Gpr::r10, Gpr::r8, Scale::x1), RegImm::imm(bv(0, 64))))), Refl()),
-            hint(b"\x49\x83\xc0\xf8", Asm::aluImm(AluOp::add, Size::b64, Gpr::r8, 0xfffffffffffffff8), Refl()),
-            hint(b"\x4d\x39\xc3", Asm::cmp(Size::b64, Gpr::r11, Gpr::r8), Refl()),
-            hint(b"\x75\xe6", Asm::jcc(Cond::notEqual, Asm::back(26)), Refl()),
-            hint(b"\x4c\x39\xcf", Asm::cmp(Size::b64, Gpr::rdi, Gpr::r9), Refl()),
-            hint(b"\x74\x69", Asm::jcc(Cond::equal, bv(105, 64)), Refl()),
         ]
     }
 
@@ -41,16 +33,6 @@ namespace C::Object::Shift::Select {
             hint(b"\x49\xf7\xda", Instr::arithmetic(Arithmetic::unary(UnaryOp::neg, Size::b64, Ndd::inPlace(RmwDest::reg(Reg::low(Size::b64, Gpr::r10))), FlagEffect::set)), Refl()),
             hint(b"\x4c\x89\xdf", Asm::mov(Size::b64, Gpr::rdi, Gpr::r11), Refl()),
             hint(b"\x48\xf7\xdf", Instr::arithmetic(Arithmetic::unary(UnaryOp::neg, Size::b64, Ndd::inPlace(RmwDest::reg(Reg::low(Size::b64, Gpr::rdi))), FlagEffect::set)), Refl()),
-            hint(b"\x4a\x8b\x1c\x16", Asm::load(Size::b64, Gpr::rbx, Asm::index(Gpr::rsi, Gpr::r10, Scale::x1)), Refl()),
-            hint(b"\x4a\x89\x5c\x14\x28", Asm::store(Size::b64, Asm::index(Gpr::rsp, Gpr::r10, Scale::x1) with { seg = Seg::ss, disp = bv(40, 64) }, Gpr::rbx), Refl()),
-            hint(b"\x4a\xc7\x04\x16\x00\x00\x00\x00", Instr::move(Move::mov(Size::b64, TwoOperands::mem(Asm::index(Gpr::rsi, Gpr::r10, Scale::x1), RegImm::imm(bv(0, 64))))), Refl()),
-            hint(b"\x49\x83\xc2\xf8", Asm::aluImm(AluOp::add, Size::b64, Gpr::r10, 0xfffffffffffffff8), Refl()),
-            hint(b"\x4c\x39\xd7", Asm::cmp(Size::b64, Gpr::rdi, Gpr::r10), Refl()),
-            hint(b"\x75\xe6", Asm::jcc(Cond::notEqual, Asm::back(26)), Refl()),
-            hint(b"\x4d\x39\xd9", Asm::cmp(Size::b64, Gpr::r9, Gpr::r11), Refl()),
-            hint(b"\x4c\x89\xf6", Asm::mov(Size::b64, Gpr::rsi, Gpr::r14), Refl()),
-            hint(b"\x4c\x89\xff", Asm::mov(Size::b64, Gpr::rdi, Gpr::r15), Refl()),
-            hint(b"\x74\x60", Asm::jcc(Cond::equal, bv(96, 64)), Refl()),
         ]
     }
 
@@ -65,6 +47,72 @@ namespace C::Object::Shift::Select {
         match t {
             sysv => Code::decoded(wide_sysv, Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
             windows => Code::decoded(wide_windows, Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+        }
+    }
+
+    fn transfer_sysv → Code {
+        [
+            hint(b"\x4b\x8b\x1c\x02", Asm::load(Size::b64, Gpr::rbx, Asm::index(Gpr::r10, Gpr::r8, Scale::x1)), Refl()),
+            hint(b"\x4a\x89\x5c\x04\x18", Asm::store(Size::b64, Asm::index(Gpr::rsp, Gpr::r8, Scale::x1) with { seg = Seg::ss, disp = bv(24, 64) }, Gpr::rbx), Refl()),
+            hint(b"\x4b\xc7\x04\x02\x00\x00\x00\x00", Instr::move(Move::mov(Size::b64, TwoOperands::mem(Asm::index(Gpr::r10, Gpr::r8, Scale::x1), RegImm::imm(bv(0, 64))))), Refl()),
+            hint(b"\x49\x83\xc0\xf8", Asm::aluImm(AluOp::add, Size::b64, Gpr::r8, 0xfffffffffffffff8), Refl()),
+            hint(b"\x4d\x39\xc3", Asm::cmp(Size::b64, Gpr::r11, Gpr::r8), Refl()),
+            hint(b"\x75\xe6", Asm::jcc(Cond::notEqual, Asm::back(26)), Refl()),
+        ]
+    }
+
+    fn transfer_windows → Code {
+        [
+            hint(b"\x4a\x8b\x1c\x16", Asm::load(Size::b64, Gpr::rbx, Asm::index(Gpr::rsi, Gpr::r10, Scale::x1)), Refl()),
+            hint(b"\x4a\x89\x5c\x14\x28", Asm::store(Size::b64, Asm::index(Gpr::rsp, Gpr::r10, Scale::x1) with { seg = Seg::ss, disp = bv(40, 64) }, Gpr::rbx), Refl()),
+            hint(b"\x4a\xc7\x04\x16\x00\x00\x00\x00", Instr::move(Move::mov(Size::b64, TwoOperands::mem(Asm::index(Gpr::rsi, Gpr::r10, Scale::x1), RegImm::imm(bv(0, 64))))), Refl()),
+            hint(b"\x49\x83\xc2\xf8", Asm::aluImm(AluOp::add, Size::b64, Gpr::r10, 0xfffffffffffffff8), Refl()),
+            hint(b"\x4c\x39\xd7", Asm::cmp(Size::b64, Gpr::rdi, Gpr::r10), Refl()),
+            hint(b"\x75\xe6", Asm::jcc(Cond::notEqual, Asm::back(26)), Refl()),
+        ]
+    }
+
+    fn transfer(t: Target) → Code {
+        match t {
+            sysv => transfer_sysv,
+            windows => transfer_windows,
+        }
+    }
+
+    theorem transfer_decoded(t: Target): Code::AllRight(transfer(t)) {
+        match t {
+            sysv => Code::decoded(transfer_sysv, Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+            windows => Code::decoded(transfer_windows, Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+        }
+    }
+
+    fn finish_word_sysv → Code {
+        [
+            hint(b"\x4c\x39\xcf", Asm::cmp(Size::b64, Gpr::rdi, Gpr::r9), Refl()),
+            hint(b"\x74\x69", Asm::jcc(Cond::equal, bv(105, 64)), Refl()),
+        ]
+    }
+
+    fn finish_word_windows → Code {
+        [
+            hint(b"\x4d\x39\xd9", Asm::cmp(Size::b64, Gpr::r9, Gpr::r11), Refl()),
+            hint(b"\x4c\x89\xf6", Asm::mov(Size::b64, Gpr::rsi, Gpr::r14), Refl()),
+            hint(b"\x4c\x89\xff", Asm::mov(Size::b64, Gpr::rdi, Gpr::r15), Refl()),
+            hint(b"\x74\x60", Asm::jcc(Cond::equal, bv(96, 64)), Refl()),
+        ]
+    }
+
+    fn finish_word(t: Target) → Code {
+        match t {
+            sysv => finish_word_sysv,
+            windows => finish_word_windows,
+        }
+    }
+
+    theorem finish_word_decoded(t: Target): Code::AllRight(finish_word(t)) {
+        match t {
+            sysv => Code::decoded(finish_word_sysv, Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+            windows => Code::decoded(finish_word_windows, Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
         }
     }
 
