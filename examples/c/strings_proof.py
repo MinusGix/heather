@@ -137,4 +137,4 @@ def controls(out, row):
         text = BASE + "namespace C::Source::Strings::Control {\n" + candidate + "\n}\n"
         refuses(out / (name + ".hthr"), text, "parsed")
     print("Rejected", len(changes), "changes to the source proof", flush=True)
-    return list(changes)
+    return list(changes) + strings_links.controls(out, row)

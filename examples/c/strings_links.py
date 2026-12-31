@@ -3,7 +3,8 @@
 from pathlib import Path
 
 from check import literal
-from k1 import require
+from field_checks import refuses
+from k1 import check, require
 from lift_code import symbol
 from strings_clients import sites
 
@@ -40,13 +41,12 @@ def member(i, row):
 }}"""
 
 
-def route(i, row, j, site):
+def measured(row, site):
     f = "Strings::Form::" + row["driver"]
     rel = int.from_bytes(bytes.fromhex(site["instruction"])[1:], "little", signed=True) % 2 ** 64
     call = literal(bytes.fromhex(site["instruction"]))
     body = literal(bytes.fromhex(site["body"]))
-    return f"""namespace C::Object::Lift::{name(i, row)}::Route{j} {{
-    fn link → Strings::Site {{
+    return f"""    fn link → Strings::Site {{
         Strings::Site::mk({site["pc"]}, {site["dest"]}, {rel}, {call}, {body})
     }}
 
@@ -58,9 +58,48 @@ def route(i, row, j, site):
 
     theorem measured: link.instruction = Relay::call(link.rel).bytes {{ Refl() }}
 
-    theorem function: link.bytes = {f}.code(abi).bytes() {{ Refl() }}
+    theorem function: link.bytes = {f}.code(abi).bytes() {{ Refl() }}"""
+
+
+def route(i, row, j, site):
+    f = "Strings::Form::" + row["driver"]
+    return f"""namespace C::Object::Lift::{name(i, row)}::Route{j} {{
+{measured(row, site)}
 
     theorem linked: Strings::Linked(abi, {f}, Source::Strings::Build{i}::input, object, features, link) {{
         Strings::Linked::mk(member, instruction, branch, measured, function)
     }}
 }}"""
+
+
+def controls(out, row):
+    site = row["routes"][0]
+
+    def proposal(**changes):
+        return f"""import examples::c::strings::link;
+import x86::Thread::Image;
+import x86::Thread::Fetch;
+namespace C::Object::Lift::Control {{
+    fn abi → Target {{ Target::{row["function"]["abi"]} }}
+
+{measured(row, {**site, **changes})}
+}}
+"""
+
+    positive = out / "unchanged.hthr"
+    positive.write_text(proposal())
+    check(positive, seconds=600)
+    retargeted = bytearray.fromhex(site["instruction"])
+    retargeted[1] ^= 1
+    result = []
+    for key, field, changed, theorem in [
+        ("target", "dest", site["dest"] + 1, "branch"),
+        ("opcode", "instruction", "e9" + site["instruction"][2:], "measured"),
+        ("displacement", "instruction", retargeted.hex(), "branch"),
+        ("callee", "body", "c3" + site["body"][2:], "function"),
+    ]:
+        require(changed != site[field], "unchanged link control")
+        refuses(out / (key + ".hthr"), proposal(**{field: changed}), theorem)
+        result.append(key)
+    print("Rejected", len(result), "changes to the linked call", flush=True)
+    return result
