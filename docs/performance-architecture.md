@@ -413,13 +413,163 @@ Each phase is independently verifiable, preserves [the trust base](trust-base.md
 
 ---
 
-## 8. Guardrails for Future Performance Work
+## 8. Broad Narrow-Part Measurement Sweep & Prioritization (2026-12-31, `master`)
 
-1. **Always benchmark before and after** using the 8-second scoreboard and profile audit:
+Captured on `master` after merging Phase 4 (`45d42694`), landing all five CI fixes (`b80ecba1`..`77cb81b1`, including `Simp` DAG context compaction in `k1-tactics`), adding 9 coarse `elab:*` sub-phase trace probes (`lift`, `instances`, `loops`, `decreases`, `inductive`, `finish`, `retry_forward`, `retry_certain`, `retry_kept`), and expanding `heather-k1-bench` to **21 pure-Rust microbenchmarks, 36 narrow-part end-to-end scaling benchmarks, and 6 multi-module project benchmarks** (`--limit 250`).
+
+### 8.1 Full-Library Phase Breakdown (`lib/`, 1,863 files, 59,134 decls + 70 tests, clean cold)
+
+*Note: `origin/master` commit `5c053af0` added 5,061 lines to `lib/native/elf/{parse,sound_deep}.hthr` (`native::elf::sound_deep` alone is now 11.38 s, #1 slowest module), so total cold CPU is **393.53 s** non-wait (**390.42 s** module CPU, **100.30 s** wall, **36.06 s** longest import chain, **598.8 ms** warm across 1,862 cache hits — `0.44 s` `read receipts` + `0.43 s` `read files` — and **374 MB / 4,025 files** in `target/k1-cache`, **0 errors**).*
+
+| Narrow Phase | Own CPU-s | Share | Total CPU-s | Calls | `µs/call` | Top-10 mod share | Top hotspot modules |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| `kernel:declarations` | **97.52 s** | 24.8% | 97.52 s | 59,219 | 1,646.7 | 25.6% | `native::examples::optimized` (3.18 s), `elf_parse` (3.11 s), `recipe_right` (2.98 s) |
+| `elaborate` (core expr + proof body)* | **95.59 s** | 24.3% | 322.20 s | 65,074 | 1,468.9 | ~19.5% | `native::elf::sound_deep` (4.11 s), `Map0F` (1.46 s), `Started` (1.21 s) |
+| `tactic:ground` | **31.29 s** | 8.0% | 31.48 s | 5,353 | 5,845.6 | **56.5%** | `x86::Proofs::Encode::Sound` (3.41 s), `operations_drawn` (2.37 s), `Complete` (2.29 s) |
+| `tactic:omega` | **28.65 s** | 7.3% | 29.46 s | 14,325 | 1,999.7 | 36.4% | `native::elf::sound_deep` (4.87 s), `std::cost::lower_bound` (0.89 s), `elf::parse` (0.71 s) |
+| `kernel:questions` | **18.27 s** | 4.6% | 18.27 s | 129,670 | 140.9 | **41.2%** | `native::optimize::standard` (3.53 s), `Insn::Elements` (0.61 s), `sound_deep` (0.60 s) |
+| `kernel:imports` | **17.59 s** | 4.5% | 17.59 s | 2,732,148 | 6.4 | 5.2% (flat) | `native::cli::runner` (0.11 s), `native::whole` (0.10 s), `compose` (0.10 s) |
+| `write cache` | **14.55 s** | 3.7% | 14.55 s | 1,863 | 7,810.7 | 5.9% (flat) | `native::elf::sound_deep` (0.13 s), `recipe_right` (0.13 s), `native::cli` (0.10 s) |
+| `load imports` (+`later`) | **14.30 s** | 3.6% | 32.10 s | 68,861 | 207.7 | 4.8% (flat) | `native::cli::runner` (0.09 s), `compose` (0.08 s), `optimized` (0.07 s) |
+| `other` (module setup/teardown) | **11.65 s** | 3.0% | — | 3,789 | 3,074.0 | 11.4% | `main` (0.47 s), `native::optimize::standard` (0.24 s), `sound_deep` (0.14 s) |
+| **`elab:lift`** (`lift.rs`) | **10.84 s** | **2.8%** | 10.84 s | 25,238 | **429.6** | 33.6% | `native::examples::lanes` (0.61 s), `examples::loops` (0.55 s), `native::cli` (0.36 s) |
+| `tactic:read` | **9.23 s** | 2.3% | 9.37 s | 473 | **19,510.4** | **62.4%** | `native::cli` (1.31 s), `examples::plain_loops` (1.26 s), `lanes` (0.55 s) |
+| `export` (`bridge.rs` net of `lift`) | **6.97 s** | 1.8% | 17.82 s | 56,045 | 124.4 | 17.7% | `native::elf::sound_deep` (0.27 s), `recipe_right` (0.17 s), `standard` (0.16 s) |
+| `plan imports` | **5.39 s** | 1.4% | 5.39 s | 1,863 | 2,892.2 | 4.1% (flat) | flat across deep import DAGs |
+| `tactic:linarith` | **4.57 s** | 1.2% | 5.12 s | 1,753 | 2,609.6 | 41.7% | `std::float::round::real` (0.25 s), `analysis::functions::pi` (0.23 s), `float::eft` (0.22 s) |
+| `elab:instances` | **3.97 s** | 1.0% | 4.12 s | 254,937 | **15.6** | 33.3% | `std::memory::table` (0.31 s), `sound_deep` (0.22 s), `object::reloc` (0.20 s) |
+| `index imports` | **3.36 s** | 0.9% | 3.36 s | 1,863 | 1,802.9 | 4.2% (flat) | flat across all modules |
+| `tactic:rule` | **3.23 s** | 0.8% | 6.81 s | 208 | **15,517.7** | **100.0%** | `native::optimize::standard` (3.18 s), `examples::rules` (0.05 s) |
+| `tactic:bv_decide` | **2.79 s** | 0.7% | 2.86 s | 734 | 3,794.8 | **66.8%** | `recipe_right` (0.47 s), `machine::facts` (0.30 s), `machine::ones` (0.25 s) |
+| `tactic:ring` | **2.26 s** | 0.6% | 2.36 s | 1,147 | 1,970.2 | 55.3% | `std::linear::determinant` (0.49 s), `algebra::hurwitz` (0.15 s), `sin_cos` (0.12 s) |
+| `tactic:rw` | **1.93 s** | 0.5% | 2.19 s | 1,415 | 1,361.7 | 35.4% | `std::linear::determinant` (0.13 s), `heap::right` (0.10 s), `heap::away` (0.07 s) |
+| `parse` | **1.62 s** | 0.4% | 1.62 s | 1,863 | 868.2 | 7.6% | 28.8 MB total |
+| `elab:loops` | **1.44 s** | 0.4% | 5.71 s | 441 | 3,266.6 | 44.8% | `std::text::edit_row` (0.09 s), `lower_bound` (0.08 s), `examples::loops` (0.08 s) |
+| `compare imports` | **1.21 s** | 0.3% | 1.21 s | 1,925 | 631.1 | 12.9% | `native::examples::optimized` (0.06 s) |
+| `tactic:positivity` | **1.09 s** | 0.3% | 1.14 s | 362 | 3,009.0 | **80.8%** | `analysis::functions::log` (0.26 s), `sqrt` (0.23 s), `derivative` (0.10 s) |
+| `elab:decreases` | **1.06 s** | 0.3% | 2.03 s | 310 | 3,430.3 | **62.4%** | `std::cost::merge_sort` (0.16 s), `syntax::count_right` (0.08 s), `world::write` (0.08 s) |
+| `elab:inductive` | **0.62 s** | 0.2% | 0.98 s | 3,356 | 185.2 | 11.6% | `store::rows` (0.01 s), `x86::Machine::Accept` (0.01 s) |
+| `elab:retry_forward` / `certain` / `kept` | **0.69 s** | 0.2% | 4.41 s | 368+ | — | 48–64% | `Started` (0.08 s), `MemchrAvx` (0.03 s) |
+| `write receipts` / `read cache` / `read receipts` | **0.93 s** | 0.2% | 0.93 s | 5,589 | — | — | cold cache metadata |
+| `read files` | **0.44 s** | 0.1% | 0.44 s | 1 | — | — | 1,863 `.hthr` files (dominates warm check alongside `read receipts`) |
+| `elab:finish` (generalize + zonk + settled) | **0.31 s** | 0.1% | 0.31 s | 58,166 | **5.4** | 14.5% | negligible |
+| `tactic:decide` + `tactic:abel` | **0.08 s** | 0.0% | 0.12 s | 18+ | — | 100% | `std::cost::processor::choices` (0.04 s) |
+
+*\*A temporary `cases_at` probe measured `44.50 s` inside `match` arms vs `51.09 s` outside `match` arms; because `elab/match exhaustiveness` proved pattern-matrix compilation itself takes only `8.6 µs/ctor` (slope `0.94`), almost all of that `44.50 s` is ordinary proof-body elaboration inside `match` arms rather than pattern compilation.*
+
+**By library directory:** `native` **180.05 s (45.8%, 8.68 ms/decl)** (`native::machine` 50.6 s, `native::examples` 35.5 s, `native::owning` 34.5 s, `native::elf` 17.5 s in 5 mods, `native::optimize` 16.3 s), `std` **100.01 s (25.4%, 3.99 ms/decl)** (`std::memory` 20.9 s, `std::text` 13.7 s, `std::data` 13.0 s, `std::cost` 10.8 s), `x86` **97.57 s (24.8%, 5.38 ms/decl)** (`x86::Proofs` 48.3 s, `x86::Thread` 31.2 s), `heather` **12.09 s (3.1%, 31.49 ms/decl — highest per-decl cost)**, `k1` **0.66 s (0.2%, 0.90 ms/decl)**.
+
+### 8.2 Expanded Narrow-Part Microbenchmark Breadth Matrix (`heather-k1-bench --limit 250`)
+
+#### Pure-Rust Subsystem Microbenchmarks (21 cases, zero stdlib startup)
+
+| Subsystem / Benchmark | `max_n` | Time | `µs/unit` | `B/unit` | `MB/s` | Slope | Flags |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| `micro/k1-store segment encode+open` | 1600 | 166.0 µs | **0.10** | 132 | **1,213.3** | 0.99 | OK |
+| `micro/k1-arena wire_v2 encode+remap` | 1600 | 260.7 µs | **0.16** | 100 | **585.2** | 1.01 | OK |
+| `micro/k1-arena Arena::copy` | 1600 | 15.0 µs | **0.01** | — | — | — | OK |
+| `micro/k1-arena checkpoint+rewind` | 1600 | 477 ns | **0.00** | — | — | — | OK (true O(1)) |
+| `micro/k1-arena check large proof` | 256 | 56.5 µs | **0.22** | — | — | 0.94 | OK |
+| `micro/k1-arena import+export` | 1600 | 410.7 µs | **0.26** | — | — | 1.00 | OK |
+| `micro/k1-arena checked export+import` | 1600 | 433.2 µs | **0.27** | — | — | 1.01 | OK |
+| `micro/k1-arena def_eq delta chain` | 256 | 110.7 µs | **0.43** | — | — | 0.96 | OK |
+| `micro/k1-arena fact transfer` | 1600 | 721.0 µs | **0.45** | — | — | 1.19 | OK |
+| `micro/wire encode+remap+decode` | 1600 | 1.2 ms | **0.76** | 39 | 48.7 | 1.09 | OK |
+| `micro/k1-arena decode+check` | 1600 | 2.1 ms | **1.31** | 39 | 28.4 | 1.05 | OK |
+| `micro/syntax-v2 parse` | 800 | 1.2 ms | **1.45** | 63 | **41.2** | 1.02 | OK |
+| `micro/k1-arena closed Nat add` | 16384 | 1.8 µs | **0.00** | — | — | — | OK |
+| `micro/k1-arena unary ElimNat` | 4096 | 6.8 ms | **1.65** | — | — | 1.18 | **HIGH_US** |
+| `micro/k1-arena List::rec spine` | 256 | 433.6 µs | **1.69** | — | — | 0.96 | OK |
+| `micro/k1-arena struct proj+eta` | 64 | 112.1 µs | **1.75** | — | — | 0.93 | OK |
+| `micro/k1-arena def_eq open DAG` | 64 | 156.7 µs | **2.45** | — | — | 0.97 | OK ($2^{64}$ tree paths!) |
+| `micro/k1-tactics Simp rw chain` | 64 | 1.2 ms | **18.41** | — | — | 1.03 | OK |
+| `micro/k1-omega shared DAG` | 64 | 1.6 ms | **25.48** | 689 | 25.8 | 0.98 | OK |
+| `micro/k1-omega linear chain` | 32 | 986.2 µs | **30.82** | **1,469** | 45.5 | 1.10 | **CLIFF** (`n=64: Fuel`) |
+| `micro/k1-tactics Simp grind paths` | 24 | 1.2 ms | **48.31** | — | — | 1.21 | OK (`grind.rs` caps at 32 nodes) |
+
+#### End-to-End Narrow-Part Scaling Cases (36 cases, stdlib load 0.07 s)
+
+| Case | `max_n` | Work | `µs/n` | `steps/n` | `B/n` | Top phase | Slope | Flags |
+| --- | ---: | ---: | ---: | ---: | ---: | --- | ---: | --- |
+| `elab/decreases wf recursion` | 16 | **328.4 ms** | **20,526.7** | **106,244** | **13,328** | elab 90% | **1.79** | **HIGH_US** (near-QUAD) |
+| `tactics/bv_decide carries` | 64 | **206.9 ms** | **3,232.6** | **104,185** | **4,702** | kernel 85% | 1.43 | **HIGH_US, HIGH_B** |
+| `elab/while loop state` | 16 | **50.2 ms** | **3,135.2** | **20,423** | **3,755** | elab 58% | 0.36 | **HIGH_US** |
+| `tactics/omega div+mod` | 16 | **35.4 ms** | **2,214.4** | **15,580** | **10,617** | tactic 63% | 1.13 | **CLIFF** (`n=32: fuel`), **HIGH_US** |
+| `omega/distinct bitvec atoms` | 12 | 15.6 ms | 1,298.4 | 4,790 | 1,237 | tactic 61% | 1.05 | OK |
+| `omega/bv resize unary cliff` | 20 | 24.3 ms | 1,213.0 | 22,536 | 3,642 | kernel 54% | 0.50 | **HIGH_US** |
+| `omega/after sequential loops` | 16 | 13.5 ms | 846.3 | 11,708 | 2,911 | elab 81% | 0.59 | OK |
+| `tactics/positivity quotients` | 32 | 23.6 ms | 738.4 | 7,604 | 349 | tactic 85% | 0.57 | OK |
+| `tactics/bv_decide bitwise` | 64 | 46.8 ms | 730.9 | 25,777 | **2,433** | kernel 75% | 1.04 | **HIGH_B** |
+| `tactics/linarith chain` | 32 | 16.1 ms | 501.7 | 7,861 | 787 | tactic 67% | 1.21 | OK |
+| `tactics/rw below binder` | 32 | 14.3 ms | 446.6 | 4,823 | 410 | elab 96% | 0.72 | OK |
+| `dag/omega let-chain` | 20 | 7.4 ms | 367.7 | 1,964 | 592 | elab 62% | 0.17 | OK |
+| `tactics/decide closed` | 64 | 13.7 ms | 214.4 | 2,007 | 342 | elab 83% | 0.29 | OK |
+| `ground/small fn bitvec eq` | 8 | 1.6 ms | 204.8 | 1,408 | 1,352 | elab 75% | 0.33 | OK |
+| `tactics/rw flat chain` | 64 | 11.1 ms | **173.9** | 1,258 | 153 | tactic 94% | **1.56** | **SUPERLIN** (9.4× bare `Simp::rw`!) |
+| `tactics/simp rules` | 64 | 9.9 ms | **154.1** | 912 | 53 | tactic 95% | **1.81** | **QUAD** |
+| `dag/elab let-chain with proofs` | 128 | 18.9 ms | 147.7 | 1,586 | 1,265 | kernel 48% | **2.19** | **QUAD** (de Bruijn binders) |
+| `tactics/ring polynomials` | 32 | 4.2 ms | 132.8 | 7,135 | 299 | tactic 74% | 0.27 | OK |
+| `kernel/bitvec arith+bitwise` | 128 | 15.3 ms | 119.3 | 878 | 147 | elab 75% | 0.58 | OK |
+| `omega/irrelevant hyps` | 60 | 7.1 ms | 119.2 | 878 | 264 | elab 79% | 0.15 | OK |
+| `elab/operator dispatch` | 128 | 13.4 ms | 104.7 | 557 | 80 | elab 91% | 0.42 | OK |
+| `elab/deep ctx bind_some` | 128 | 11.3 ms | 88.0 | 966 | 97 | elab 91% | 0.71 | OK |
+| `ground/bitvec equalities` | 60 | 5.3 ms | 87.9 | 737 | 307 | tactic 48% | 0.46 | OK |
+| `elab/ifs with mut + word` | 128 | 10.7 ms | 83.7 | 553 | 170 | elab 81% | 0.55 | OK |
+| `elab/method chain with implicits` | 128 | 9.5 ms | 73.8 | 1,314 | 28 | elab 94% | 1.00 | OK |
+| `tactics/grind congruence` | 24 | 1.4 ms | 59.3 | 510 | 172 | tactic 85% | 1.18 | OK (`grind.rs` caps at 32 nodes) |
+| `ground/struct field updates` | 64 | 3.5 ms | 54.8 | 354 | 363 | elab 53% | 0.28 | OK |
+| `omega/instance fn hyps` | 60 | 2.8 ms | 47.3 | 226 | 319 | elab 67% | 0.50 | OK |
+| `kernel/nat div+mod` | 128 | 5.4 ms | 42.1 | 169 | 172 | elab 93% | **1.42** | **SUPERLIN** |
+| `tactics/omega case splits` | 60 | 2.5 ms | 40.9 | 316 | 136 | elab 60% | 0.57 | OK |
+| `dag/rw let-chain` | 48 | 1.8 ms | 37.5 | 516 | 117 | elab 92% | **1.39** | **SUPERLIN** |
+| `elab/conversion unary elimnat` | 24 | 681.5 µs | 28.4 | 31 | 150 | elab 88% | -0.07 | OK |
+| `elab/instances of one class` | 320 | 8.8 ms | 27.6 | 172 | 107 | elab 68% | 0.81 | OK |
+| `kernel/deep struct proj chain` | 64 | 877.1 µs | 13.7 | 77 | 92 | elab 71% | 0.96 | OK |
+| `elab/plain defs` | 800 | 9.1 ms | 11.4 | 33 | 39 | elab 76% | 1.00 | OK |
+| `kernel/inductive list rec` | 256 | 2.3 ms | 9.1 | 122 | 15 | elab 79% | 0.69 | OK |
+| `elab/match exhaustiveness` | 128 | 1.1 ms | 8.6 | 86 | 23 | elab 72% | 0.94 | OK |
+| `elab/struct with update` | 64 | 377.7 µs | 5.9 | 42 | 45 | elab 71% | 0.79 | OK |
+| `elab/have chain` | 128 | 445.5 µs | 3.5 | 45 | 45 | elab 70% | 0.99 | OK |
+| `kernel/closed bitvec loop` | 16384 | 58.0 ms | **3.5** | 95 | 0 | kernel 94% | 0.94 | OK |
+| `omega/nat literal magnitude` | 16384 | 5.1 ms | 0.3 | 2 | 1 | elab 52% | 0.01 | OK |
+
+#### Multi-Module Project Benchmarks (6 cases)
+
+| Project | `max_M` | Cold | Warm | Root edit | `plan%` | `load%` | `wrt%` | `KB/M` | Slope | Flags |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| `proj/chain` | 128 | 165.8 ms | 57.2 ms | 85.1 ms | 15.7% | 19.4% | **31.7%** | 3.9 | 1.23 | OK |
+| `proj/fan-in` | 128 | 49.0 ms | 20.6 ms | 29.8 ms | 5.3% | 3.3% | **41.6%** | 2.3 | 0.95 | OK |
+| `proj/instances-across-modules` | 64 | 90.6 ms | 26.2 ms | 42.5 ms | 11.1% | 9.7% | **37.7%** | 3.0 | 1.08 | OK |
+| `proj/tactic-in-leaf` | 64 | 72.4 ms | 22.5 ms | 33.0 ms | 12.0% | 12.9% | **31.5%** | 3.6 | 1.04 | OK |
+| `proj/fan-out-unchanged` | 128 | 43.1 ms | 19.4 ms | 26.6 ms | 5.5% | 3.3% | **43.7%** | 2.3 | 0.89 | OK |
+| `proj/wide-decls` | 32 | 19.5 ms | 7.6 ms | 8.6 ms | 2.2% | 1.1% | **26.8%** | 6.5 | 0.85 | OK |
+
+### 8.3 Ranked Priority List of Next Highest-Value Targets
+
+Cross-referencing the full-library phase profile with all 63 narrow-part benchmarks reveals **ten sharp, concrete targets** (including several newly exposed bottlenecks):
+
+| Rank | Target | Measured Evidence | Why It Matters & Next Action |
+| ---: | --- | --- | --- |
+| **1** | **Safe-Rust Bytecode VM in `k1-arena` + `bv_decide` certificate compaction** | **115.8 s (29.4%)** #1 bucket (`kernel:declarations` 97.5 s + `kernel:questions` 18.3 s; 1,022 kernel-dominated decls = 63.7 s); `kernel/closed bitvec loop` **3.5 µs/iter** (`94% kernel`), `bv_decide carries` **207 ms / 4.7 KB/bit / 85% kernel**, 8 `Aes`/`Gcm` unary warnings | Largest remaining macro bucket; flat stack VM (`Arena::doubts` differentially verified) speeds up closed word/LRAT/native-compiler checks 50×–200×. |
+| **2** | **Shared `World` Slab (`GlobalId`) + Packed Cache/Receipts** | **57.3 s (14.6%)** flat tax (`kernel:imports` 17.6 s + `write cache` 14.6 s + `load imports` 14.3 s + `plan+index` 8.8 s); `proj/*` spends **27–44%** in `write cache` even though raw `k1-store` runs at **1,213 MB/s** (`0.10 µs/decl`) and `wire_v2` at **585 MB/s** (`0.16 µs/decl`); warm check is **599 ms** (`read receipts` 440 ms + `read files` 430 ms); cache **374 MB / 4,025 files** | Eliminates 2.73M cross-module declaration copies and 4,025 per-module cache/receipt files; cuts cold plumbing 10×+ and warm checks **599 ms → ~50 ms**. |
+| **3** | **Clear the 79 Silent Elaborator `[NEAR-GAS!]` Cliffs** | `scripts/perf audit` flags **79 decls `>= 2M` elab steps = 33.25 s** (10+ hitting **10.0M–15.0M** steps with only `4–92 ms` kernel time: `Pattern::looks_alike` 1.41 s, `Spread::half_right` 744 ms, `Aes::cipher_by` 741 ms, `Started::begins_empty` 737 ms, `Bytewise::loaded` 725 ms, `Spread::lies_in` 798 ms, `Sees::copied` 957 ms, `Spread::halves_right` 865 ms, `Native::both_slots` 845 ms) | **Highest-ROI quick win:** 10–25 s recoverable with targeted `scripts/perf why` fixes on a handful of unifying/conversion fuel-burn patterns. |
+| **4** | **`tactic:ground` Non-Step Rust Loop & Demand-Driven Projection Congruence** | **31.3 s (8.0%)**, `56.5%` in top 10 modules; `#1` slowest decl in entire repo is `Native::Owning::Outline::step_right` (**2.21 s**, `kern 3.5 ms`, **2.1 µs/step non-step Rust loop**); `x86::Proofs::Encode::Sound` **3.41 s**, `Encode::Complete` **2.29 s** | High concentration + fast ROI: inspect `ground.rs`'s non-step Rust loop (`Outline::step_right`) and replace eager struct saturation with demand-driven field projection congruence. |
+| **5** | **`tactic:omega` Remaining Hotspots & `div`/`mod` / Farkas Compaction** | **28.7 s (7.3%)** (`native::elf::sound_deep` **4.87 s** alone!); `tactics/omega div+mod` hits **`CLIFF` at `n=32`** (`10.6 KB/term`), `micro/k1-omega linear chain` hits **`CLIFF` at `n=64`** (`1.47 KB/bound`) | Compact Farkas reflection certificates + iterative `lower.rs` + shared `div`/`mod` quotient bounds remove both cliffs and shrink `sound_deep` proof size. |
+| **6** | **`elab:lift` (`crates/elab-v2-arena/src/lift.rs`) — Newly Exposed!** | **10.84 s (2.8%, 60.9% of all `export`!)** across `25,238` calls (`430 µs/call`, vs only `6.97 s` for actual `bridge.rs::export`!); top modules `native::examples::lanes` (0.61 s), `loops` (0.55 s), `native::cli` (0.36 s) | Brand-new finding from sub-phase probes: cache proof-free subtrees (`has_proof` bit) and avoid repeated full-term walks / type re-inference in `lift.rs`. |
+| **7** | **Core Elaborator Floor + `decreases` & `while` Narrow Cliffs** | **95.6 s (24.3%)** core `elaborate` (`1.62 ms/decl` vs `11.4 µs/decl` plain defs); `elab/decreases wf recursion` = **328 ms at `n=16` (`20.5 ms/arm`, `13.3 KB/arm`, slope `1.79`)**; `elab/while loop state` = **50.2 ms at `n=16` (`3.1 ms/var`, `3.8 KB/var`)**; `kernel/nat div+mod` is `93% elab` (`slope 1.42`) | Fix the quadratic `decreases` branch explosion and `while` packed-state cost, and add inner `elaborate` sub-probes (`conversion` / `unify` / `call`) to attack the `1.62 ms/decl` floor. |
+| **8** | **Retire `k1::Expr` Tactic Wrapper (`rw`/`simp`/`grind`)** | Bare `micro/k1-tactics Simp rw chain` = **18.4 µs/step (slope `1.03`)**, whereas end-to-end `tactics/rw flat chain` = **173.9 µs/step (slope `1.56`, 9.4× slower!)**; `tactics/simp rules` = **slope `1.81 QUAD`**; `Simp::grind` (`grind.rs:56,94`) is linear up to `n=24` (`48.3 µs/eq`, slope `1.21`) but hard-caps BFS at 32 nodes | Unify `k1-tactics` directly onto `TermStore` (removing the 9.4× elaborator wrapper + `6.97 s` `bridge.rs::export`) and make `Simp::grind`'s BFS limit configurable/higher if needed. |
+| **9** | **`tactic:read` (`9.23 s`) & `tactic:rule` (`3.23 s` own / `6.81 s` total)** | `tactic:read` averages **19.5 ms/call** (`62.4%` in top 10 modules); `tactic:rule` is **100% in `native::optimize::standard`** (`3.18 s` own + `3.53 s` `kernel:questions` = `6.7 s`!) | Focused optimization of `native::optimize::standard`'s rule-verification loop and remaining `read` checks. |
+| **10** | **Untraced `other` Module Job Overhead (`11.65 s`, ~6 ms/module)** | **11.65 s (3.0%)** across 1,863 modules outside all named phases (`10.84 s` inside module jobs + `0.47 s` main + `0.34 s` proofs) | Profile/instrument `Module` construction, drop/deallocation, and declaration loop boilerplate to recover ~5–10 s of flat tax. |
+
+---
+
+## 9. Guardrails for Future Performance Work
+
+1. **Always benchmark before and after** using the ~12-second breadth scoreboard and profile audit:
    ```sh
    cargo build --release -p heather-k1-bench
    MEMORY_GIB=16 CPU_SECONDS=120 scripts/capped \
-     target/release/heather-k1-bench --suite micro,scale,projects --table --limit 150
+     target/release/heather-k1-bench --suite micro,scale,projects --table --limit 250
    scripts/perf audit target/library-profile.json
    ```
 2. **Surface hidden fuel burns & unary cliffs automatically**: Run with `HEATHER_WARN_BURN=1` to flag elaboration fuel retries/silent-GAS burns and `HEATHER_WARN_UNARY=1` / `HEATHER_DENY_UNARY=1` to catch accidental unary `Nat` countdowns.
