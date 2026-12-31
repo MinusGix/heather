@@ -1,0 +1,82 @@
+// A right shift by g bytes, reading in reverse order. There are
+// n source bytes at p. After writing each one, clear its old cell.
+// Each read and both stores use the ordinary checked byte operations.
+export import self::bulk;
+import std::core::option;
+
+namespace C::Store::Shift {
+    fn move_one(space: Space, p: Address, k, dst: ℕ, mem: Cells) → Result<Cells, Fault> {
+        let x <- load(space, mem, Some(p), 0, k);
+        let written <- store(space, mem, Some(p), 0, dst, x);
+        store(space, written, Some(p), 0, k, 0)
+    }
+
+    fn iteration(space: Space, p: Address, g, k: ℕ) → Cells → Result<Cells, Fault> {
+        move_one(space, p, k, g + k)
+    }
+
+    fn backward(space: Space, p: Address, g, n: ℕ) → Cells → Result<Cells, Fault> {
+        match n {
+            0 => λ mem => Ok(mem),
+            k + 1 with (run) => λ mem => iteration(space, p, g, k, mem).bind(run),
+        }
+    }
+
+    struct Room(space: Space, p: Address, g, n: ℕ) {
+        positive: 0 < g,
+        input: Region(space, p, n, false),
+        buffer: Region(space, p, g + n, true),
+    }
+
+    fn Initialized(mem: Cells, p: Address, n: ℕ) → Sort {
+        (k: ℕ) → k < n → ∃ x: u8, mem(offset(p, k)) = Some(x)
+    }
+
+    fn step(mem: Cells, p: Address, g, k: ℕ, x: u8) → Cells {
+        put(put(mem, offset(p, g + k), x), offset(p, k), 0)
+    }
+
+    theorem remains(
+        mem: Cells, p: Address, g, k: ℕ, x: u8, b: Address,
+        src: b ≠ offset(p, k),
+        dst: b ≠ offset(p, g + k),
+    ): step(mem, p, g, k, x)(b) = mem(b) {
+        put_elsewhere(put(mem, offset(p, g + k), x), offset(p, k), 0, b, src).trans(
+            put_elsewhere(mem, offset(p, g + k), x, b, dst)
+        )
+    }
+
+    theorem earlier(
+        mem: Cells, p: Address, g, k: ℕ, x: u8, i: ℕ,
+        low: i < k,
+    ): step(mem, p, g, k, x)(offset(p, i)) = mem(offset(p, i)) {
+        remains(mem, p, g, k, x, offset(p, i),
+            λ same => { have bad := offset_inj(p, i, k, same); by omega },
+            λ same => { have bad := offset_inj(p, i, g + k, same); by omega })
+    }
+
+    namespace Room({ space: Space }, { p: Address }, { g, k: ℕ }, r: Room(space, p, g, Succ(k))) {
+        theorem previous: Room(space, p, g, k) {
+            have a := r.input.fits;
+            have b := r.buffer.fits;
+            Room::mk(r.positive,
+                Region::mk(r.input.block, r.input.live, by omega, r.input.permitted),
+                Region::mk(r.buffer.block, r.buffer.live, by omega, r.buffer.permitted))
+        }
+
+        theorem run(mem: Cells, x: u8, found: mem(offset(p, k)) = Some(x)):
+            backward(space, p, g, Succ(k), mem) = backward(space, p, g, k, step(mem, p, g, k, x))
+        {
+            have read := read_byte(r.input, mem, 0, k, by omega, x, found);
+            have write := write_byte(r.buffer, mem, 0, g + k, by omega, x);
+            have clear := write_byte(r.buffer, put(mem, offset(p, g + k), x), 0, k, by omega, 0);
+            have one: iteration(space, p, g, k, mem) = Ok(step(mem, p, g, k, x)) := {
+                rw(iteration, move_one, read, Result::bind_ret_l, write, Result::bind_ret_l, clear);
+                Refl()
+            };
+            have result: iteration(space, p, g, k, mem).bind(backward(space, p, g, k)) =
+                backward(space, p, g, k, step(mem, p, g, k, x)) := { rw(one); Refl() };
+            result
+        }
+    }
+}

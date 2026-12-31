@@ -1,0 +1,121 @@
+// Denotation of the selected statements on entry to the non-null
+// colon branch. The enclosing C function supplies its live array,
+// current cursor and end. Equal cursor and end exits with UV_EINVAL.
+export import self::index;
+export import self::source;
+import std::core::option;
+import std::num::nat;
+
+namespace C::Store::Shift {
+    fn amount(m: Source::Shift::Length, g, n: ℕ) → ℕ {
+        match m {
+            count => n,
+            gap => g,
+            shorter => Nat::min(n, g),
+        }
+    }
+
+    fn valid(action: Source::Shift::Plan, space: Space, p: Address, g, n: ℕ) → Sort {
+        match action {
+            loop => Room(space, p, g, n),
+            move(m) => Bulk::Move(space, offset(p, g), p, n) ∧ Region(space, p, amount(m, g, n), true),
+            copy(m) => Bulk::Copy(space, offset(p, g), p, n) ∧ Region(space, p, amount(m, g, n), true),
+        }
+    }
+
+    // A snapshot of zero bytes is the identity. The library variants
+    // skip the transfer for n = 0 and still execute the final memset.
+    theorem skip(mem: Cells, dst, src: Address): Same(Bulk::snapshot(mem, dst, src, 0), mem) {
+        λ b => Bulk::untouched(mem, dst, src, 0, b, λ i low => false_elim(below_zero(i, low)))
+    }
+
+    fn action(plan: Source::Shift::Plan, space: Space, p: Address, g, n: ℕ, mem: Cells) → Result<Cells, Fault> {
+        match plan {
+            loop => ascend(space, p, g + n, n, n, 1, mem),
+            move(m) => Ok(rearrange(mem, p, g, n, amount(m, g, n))),
+            copy(m) => Ok(rearrange(mem, p, g, n, amount(m, g, n))),
+        }
+    }
+
+    // The final cursor is expressed as an offset relative to p.
+    // Each accepted variant assigns the end pointer to the cursor.
+    struct Runs(x: Source::Shift::Input, space: Space, p: Address, g, n: ℕ, mem, out: Cells, cursor: ℕ) {
+        plan: Source::Shift::Plan,
+        parsed: x.read() = Some(plan),
+        sizes: Bounds(g + n, n),
+        legal: valid(plan, space, p, g, n),
+        result: action(plan, space, p, g, n, mem) = Ok(out),
+        done: cursor = g + n,
+    }
+
+    fn initial(before: Cells, base: Address) → Cells {
+        Bulk::write(before, base, 16, λ _ => Some(0))
+    }
+
+    // From initialization to this branch the parser has produced a
+    // prefix of length a + n. Only its n suffix bytes are read here.
+    struct Entry(space: Space, base: Address, a, g, n: ℕ, mem: Cells) {
+        whole: Region(space, base, 16, true),
+        size: a + n + g = 16,
+        gap: 0 < g,
+        known: Initialized(mem, offset(base, a), n),
+        before: Cells,
+        unused: (j: ℕ) → a + n <= j → j < 16 → mem(offset(base, j)) = initial(before, base)(offset(base, j)),
+    }
+
+    namespace Entry({ space: Space }, { base: Address }, { a, g, n: ℕ }, { mem: Cells },
+        e: Entry(space, base, a, g, n, mem)) {
+        theorem bounds: Bounds(g + n, n) {
+            have fits := e.size;
+            have positive := e.gap;
+            ⟨by omega, by omega, by omega⟩
+        }
+
+        theorem room: Room(space, offset(base, a), g, n) {
+            have fits := e.size;
+            have total := e.whole.fits;
+            Room::mk(e.gap,
+                Region::mk(e.whole.block, e.whole.live, { rw(offset); by omega }, Refl()),
+                Region::mk(e.whole.block, e.whole.live, { rw(offset); by omega }, e.whole.permitted))
+        }
+
+        theorem zeros: TailZero(mem, offset(base, a), g, n) {
+            λ i lo hi => {
+                have fits := e.size;
+                rw(offset_add);
+                e.unused(a + i, by omega, by omega).trans(Bulk::placed(e.before, base, 16, λ _ => Some(0), a + i, by omega))
+            }
+        }
+
+        theorem original(
+            x: Source::Shift::Input,
+            parsed: x.read() = Some(Source::Shift::Plan::loop),
+        ): ∃ out: Cells, Runs(x, space, offset(base, a), g, n, mem, out, g + n)
+            ∧ Shifted(mem, out, offset(base, a), g, n)
+        {
+            have ⟨out, ran, post⟩ := execute(space, offset(base, a), g, n, mem, e.room, e.known);
+            have same := descending(space, offset(base, a), g, n, n, 1, by omega);
+            have result := cong_fn(λ (f: Cells → Result<Cells, Fault>) => f(mem), same).trans(ran);
+            ⟨out, Runs::mk(Source::Shift::Plan::loop, parsed, e.bounds, e.room, result, Refl()), post⟩
+        }
+
+        theorem replacement(
+            x: Source::Shift::Input, m: Source::Shift::Length,
+            parsed: x.read() = Some(Source::Shift::Plan::move(m)),
+        ): Runs(x, space, offset(base, a), g, n, mem,
+            rearrange(mem, offset(base, a), g, n, amount(m, g, n)), g + n)
+        {
+            have low: amount(m, g, n) <= g + n := match m {
+                count => { rw(amount); by omega },
+                gap => { rw(amount); by omega },
+                shorter => {
+                    have small := min_le_l(n, g);
+                    rw(amount);
+                    by omega
+                },
+            };
+            Runs::mk(Source::Shift::Plan::move(m), parsed, e.bounds,
+                ⟨e.room.move, e.room.clear(amount(m, g, n), low)⟩, Refl(), Refl())
+        }
+    }
+}

@@ -1,0 +1,109 @@
+// The source bytes for a move come from the incoming state. Each
+// address is a block identity and an offset. The payload can be a
+// character, an indeterminate cell or part of an object representation.
+export import examples::c::store::frame;
+export import examples::c::store::neighbors;
+import std::tactic::ground;
+
+namespace C::Store::Bulk {
+    fn write<A>(mem: Address → A, dst: Address, n: ℕ, data: ℕ → A) → Address → A {
+        λ b => {
+            let i := b.snd - dst.snd;
+            if i < n {
+                if b = offset(dst, i) { data(i) } else { mem(b) }
+            } else {
+                mem(b)
+            }
+        }
+    }
+
+    fn snapshot<A>(mem: Address → A, dst, src: Address, n: ℕ) → Address → A {
+        write(mem, dst, n, λ i => mem(offset(src, i)))
+    }
+
+    theorem placed<A>(
+        mem: Address → A, p: Address, n: ℕ, data: ℕ → A, i: ℕ,
+        inside: i < n,
+    ): write(mem, p, n, data)(offset(p, i)) = data(i) {
+        have eq: offset(p, i).snd - p.snd = i := { rw(offset); by omega };
+        rw(write, eq);
+        by ground(inside)
+    }
+
+    theorem frame<A>(
+        mem: Address → A, p: Address, n: ℕ, data: ℕ → A, b: Address,
+        outside: Outside(p, n, b),
+    ): write(mem, p, n, data)(b) = mem(b) {
+        let i := b.snd - p.snd;
+        rw(write);
+        if h: i < n {
+            have other: (if b = offset(p, i) { data(i) } else { mem(b) }) = mem(b) :=
+                Condition::skipped(outside(i, h));
+            rw(other);
+            by ground(h)
+        } else {
+            by ground(h)
+        }
+    }
+
+    theorem copied<A>(mem: Address → A, dst, src: Address, n, i: ℕ, inside: i < n):
+        snapshot(mem, dst, src, n)(offset(dst, i)) = mem(offset(src, i))
+    {
+        placed(mem, dst, n, λ j => mem(offset(src, j)), i, inside)
+    }
+
+    theorem locate(p: Address, n: ℕ, b: Address): (∃ i: ℕ, i < n ∧ b = offset(p, i)) ∨ Outside(p, n, b) {
+        let i := b.snd - p.snd;
+        have index: (j: ℕ) → b = offset(p, j) → i = j := λ j eq => {
+            have at: b.snd = p.snd + j := cong_fn(λ (r: Address) => r.snd, eq);
+            by omega
+        };
+        if low: i < n {
+            if here: b = offset(p, i) {
+                Inl(⟨i, low, here⟩)
+            } else {
+                Inr(λ j h eq => {
+                    have at := index(j, eq);
+                    rw(at) in here;
+                    here(eq)
+                })
+            }
+        } else {
+            Inr(λ j h eq => { have at := index(j, eq); by omega })
+        }
+    }
+
+    theorem untouched<A>(
+        mem: Address → A, dst, src: Address, n: ℕ, b: Address,
+        outside: Outside(dst, n, b),
+    ): snapshot(mem, dst, src, n)(b) = mem(b) {
+        frame(mem, dst, n, λ i => mem(offset(src, i)), b, outside)
+    }
+
+    theorem apart(p: Address, n, gap: ℕ): Apart(p, offset(p, gap), n) ↔ n <= gap {
+        ⟨
+            λ h => {
+                if enough: n <= gap {
+                    enough
+                } else {
+                    have here := h(gap, by omega, 0, by omega);
+                    false_elim(here({ rw(zero_offset); Refl() }))
+                }
+            },
+            λ h => disjoint(p, offset(p, gap), n, Inr(Inl({ rw(offset); by omega }))),
+        ⟩
+    }
+
+    // A conservative library contract even at length zero. The
+    // zero-length case may use formed one-past pointers. Callers can
+    // also skip the call, requiring no pointers on that path.
+    struct Move(space: Space, dst, src: Address, n: ℕ) {
+        source: Region(space, src, n, false),
+        target: Region(space, dst, n, true),
+    }
+
+    struct Copy(space: Space, dst, src: Address, n: ℕ) {
+        valid: Move(space, dst, src, n),
+        disjoint: Apart(src, dst, n),
+    }
+}

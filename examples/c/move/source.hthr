@@ -1,0 +1,123 @@
+// A reader for a compressed suffix in an unsigned char array. The
+// producer selects the declaration, initialization and shift as three
+// intervals. The local names in all three have to agree. The interval
+// between initialization and the shift is a separate proof obligation.
+export import examples::c::source::bindings;
+import examples::c::literal::source;
+import std::core::option;
+import std::core::result;
+import std::data::list::equal;
+
+namespace C::Source::Shift {
+    struct Names {
+        array: Text,
+        cursor: Text,
+        limit: Text,
+        start: Text,
+    }
+
+    struct Input {
+        declaration: Text,
+        initialize: Text,
+        suffix: Text,
+    }
+
+    inductive Length {
+        count,
+        gap,
+        shorter,
+    }
+
+    inductive Plan {
+        loop,
+        move(m: Length),
+        copy(m: Length),
+    }
+
+    fn spell(words: List<Text>) → Parser<Text, Unit> {
+        match words {
+            [] => Parser::pure(()),
+            [x, .._] with (rest) => symbol(x).then(rest),
+        }
+    }
+
+    fn declaration → Parser<Text, Names> {
+        let a <- spell([b"unsigned", b"char"]).then(name(standard));
+        let _ <- spell([b"[", b"sizeof", b"(", b"struct", b"in6_addr", b")", b"]"]);
+        let ptr := spell([b",", b"*"]).then(name(standard));
+        let t <- ptr;
+        let e <- ptr;
+        let p <- ptr.before(symbol(b";"));
+        Parser::pure(Names::mk(a, t, e, p))
+    }
+
+    fn words(xs: List<Text>) → Parser<u8, Unit> {
+        match xs {
+            [] => Parser::pure(()),
+            [x, .._] with (rest) => Literal::word(x).then(rest),
+        }
+    }
+
+    // Whitespace is significant inside the character literal.
+    fn Names::init(s: Names) → Parser<u8, Unit> {
+        let quote: Parser<u8, u8> := Parser::exact(39, "single quote");
+        let zero := quote.then(Parser::exact(92, "escape")).then(Parser::exact(48, "zero")).then(quote);
+        let _ <- Literal::gap.then(words([b"memset", b"(", b"(", s.cursor, b"=", s.array, b")", b","]));
+        let _ <- zero.before(Literal::gap);
+        words([b",", b"sizeof", s.array, b")", b";", s.limit, b"=", s.cursor, b"+", b"sizeof", s.array, b";"])
+    }
+
+    fn Names::guard(s: Names) → Parser<Text, Unit> {
+        spell([b"if", b"(", s.cursor, b"==", s.limit, b")", b"return", b"UV_EINVAL", b";"])
+    }
+
+    fn Names::loop(s: Names, n: Text) → Parser<Text, Plan> {
+        let i <- symbol(b"int").then(name(standard)).before(symbol(b";"));
+        let _ <- s.guard();
+        let _ <- spell([b"for", b"(", i, b"=", b"1", b";", i, b"<=", n, b";", i, b"++", b")", b"{"]);
+        let _ <- spell([s.limit, b"[", b"-", i, b"]", b"=", s.start, b"[", n, b"-", i, b"]", b";"]);
+        let _ <- spell([s.start, b"[", n, b"-", i, b"]", b"=", b"0", b";", b"}"]);
+        if distinct([i, n, s.array, s.cursor, s.limit, s.start, b"UV_EINVAL"]) {
+            Parser::pure(Plan::loop)
+        } else {
+            Parser::fail("a separate loop counter")
+        }
+    }
+
+    fn Names::length(s: Names, n: Text) → Parser<Text, Length> {
+        let gap := spell([s.limit, b"-", s.cursor]);
+        let rest := spell([b"<", s.limit, b"-", s.cursor, b"?", n, b":"]).then(gap);
+        let count := symbol(n).then(rest.map(λ _ => Length::shorter).or(Parser::pure(Length::count)));
+        count.or(gap.map(λ _ => Length::gap))
+    }
+
+    fn Names::library(s: Names, n: Text) → Parser<Text, Plan> {
+        let _ <- s.guard();
+        let _ <- spell([b"if", b"(", n, b"!=", b"0", b")"]);
+        let call <- symbol(b"memmove").map(λ _ => Plan::move).or(symbol(b"memcpy").map(λ _ => Plan::copy));
+        let _ <- spell([b"(", s.limit, b"-", n, b",", s.start, b",", b"(", b"size_t", b")", n, b")", b";"]);
+        let _ <- spell([b"memset", b"(", s.start, b",", b"0", b",", b"(", b"size_t", b")"]);
+        let m <- grouped(s.length(n)).before(spell([b")", b";"]));
+        Parser::pure(call(m))
+    }
+
+    fn Names::shift(s: Names) → Parser<Text, Plan> {
+        let n <- spell([b"const", b"int"]).then(name(standard));
+        let _ <- spell([b"=", s.cursor, b"-", s.start, b";"]);
+        let plan <- s.loop(n).or(s.library(n));
+        let _ <- spell([s.cursor, b"=", s.limit, b";"]);
+        if distinct([s.array, s.cursor, s.limit, s.start, n, b"memmove", b"memcpy", b"memset", b"UV_EINVAL"]) {
+            Parser::pure(plan)
+        } else {
+            Parser::fail("distinct variables and library names")
+        }
+    }
+
+    fn Input::read(x: Input) → Option<Plan> {
+        let vars <- whole_text(declaration, x.declaration);
+        match vars.init().whole(x.initialize) {
+            Err(_) => None,
+            Ok(_) => whole_text(vars.shift(), x.suffix),
+        }
+    }
+}

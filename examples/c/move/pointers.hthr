@@ -1,0 +1,40 @@
+// Copy the representation, including the allocation identities on
+// pointer fragments. Recover a value only if all eight fragments agree.
+export import self::bulk;
+export import examples::c::pointer::bytes;
+
+namespace C::Store::Pointers {
+    theorem copied(
+        mem: Heap, to, from: Address, n, at: ℕ, p: Pointer,
+        inside: at + 8 <= n,
+        held: Holds(mem, offset(from, at), p),
+    ): Holds(Bulk::snapshot(mem, to, from, n), offset(to, at), p) {
+        λ i hi => {
+            have at_source := held(i, hi);
+            rw(offset_add) in at_source;
+            rw(offset_add);
+            Bulk::copied(mem, to, from, n, at + i, by omega).trans(at_source)
+        }
+    }
+
+    // The same transition explains the byte view, even with overlapping
+    // source and destination or intervening indeterminate cells.
+    theorem projection(encode: Pointer → u64, mem: Heap, to, from: Address, n: ℕ):
+        Same(project(encode, Bulk::snapshot(mem, to, from, n)),
+            Bulk::snapshot(project(encode, mem), to, from, n))
+    {
+        λ b => match Bulk::locate(to, n, b) {
+            Inl(hit) => {
+                have ⟨i, inside, here⟩ := hit;
+                rw(here, Bulk::copied(project(encode, mem), to, from, n, i, inside));
+                rw(project, Bulk::copied(mem, to, from, n, i, inside));
+                Refl()
+            },
+            Inr(outside) => {
+                rw(Bulk::untouched(project(encode, mem), to, from, n, b, outside));
+                rw(project, Bulk::untouched(mem, to, from, n, b, outside));
+                Refl()
+            },
+        }
+    }
+}

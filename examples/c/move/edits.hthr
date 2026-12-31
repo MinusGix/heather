@@ -1,0 +1,63 @@
+// Exact preconditions in terms of the *incoming* memory. The two
+// intervals below are disjoint. For equal lengths both are empty.
+export import self::criterion;
+import std::core::option;
+import std::num::nat;
+
+namespace C::Store::Shift {
+    fn TailZero(mem: Cells, p: Address, g, n: ℕ) → Sort {
+        (i: ℕ) → n <= i → i < g → mem(offset(p, i)) = Some(0)
+    }
+
+    fn FrontZero(mem: Cells, p: Address, g, n: ℕ) → Sort {
+        (i: ℕ) → g + i < n → mem(offset(p, i)) = Some(0)
+    }
+
+    namespace Shifted({ mem, out: Cells }, { p: Address }, { g, n: ℕ }, h: Shifted(mem, out, p, g, n)) {
+        theorem gap: Same(out, rearrange(mem, p, g, n, g)) ↔ TailZero(mem, p, g, n) {
+            have exact := h.exact(g, λ _ _ front => front);
+            ⟨λ same i beyond low => h.rest(i, beyond, low).symm.trans(exact.mp(same, i, low)),
+                λ init => exact.mpr(λ i low => if short: i < n {
+                    h.cleared(i, short, low)
+                } else {
+                    h.rest(i, by omega, low).trans(init(i, by omega, low))
+                })⟩
+        }
+
+        theorem count: Same(out, rearrange(mem, p, g, n, n)) ↔ FrontZero(mem, p, g, n) {
+            have exact := h.exact(n, λ _ old _ => old);
+            ⟨λ same i low => h.moved(i, by omega).symm.trans(exact.mp(same, g + i, low)),
+                λ init => exact.mpr(λ i low => if short: i < g {
+                    h.cleared(i, low, short)
+                } else {
+                    have at: i = g + (i - g) := by omega;
+                    cong_fn(out, cong_fn(offset(p), at)).trans(h.moved(i - g, by omega)).trans(init(i - g, by omega))
+                })⟩
+        }
+
+        theorem shorter: Same(out, rearrange(mem, p, g, n, Nat::min(n, g))) {
+            have front := min_le_r(n, g);
+            have old := min_le_l(n, g);
+            h.exact(Nat::min(n, g), λ i a b => le_min(n, g, Succ(i), a, b)).mpr(
+                λ i low => h.cleared(i, by omega, by omega)
+            )
+        }
+    }
+
+    namespace Room({ space: Space }, { p: Address }, { g, n: ℕ }, r: Room(space, p, g, n)) {
+        theorem move: Bulk::Move(space, offset(p, g), p, n) {
+            have fits := r.buffer.fits;
+            Bulk::Move::mk(r.input, Region::mk(r.buffer.block, r.buffer.live, { rw(offset); by omega }, r.buffer.permitted))
+        }
+
+        theorem copy: Bulk::Copy(space, offset(p, g), p, n) ↔ n <= g {
+            ⟨λ ok => Bulk::apart(p, n, g).mp(ok.disjoint),
+                λ low => Bulk::Copy::mk(r.move, Bulk::apart(p, n, g).mpr(low))⟩
+        }
+
+        theorem clear(m: ℕ, inside: m <= g + n): Region(space, p, m, true) {
+            have fits := r.buffer.fits;
+            Region::mk(r.buffer.block, r.buffer.live, by omega, r.buffer.permitted)
+        }
+    }
+}

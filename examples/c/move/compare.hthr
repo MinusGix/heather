@@ -1,0 +1,62 @@
+// The result of running all four fragments under the same initial
+// state. Include the successful return of the negative control to rule
+// out vacuous failures caused by missing permissions.
+export import self::program;
+import std::core::option;
+
+namespace C::Store::Shift {
+    struct Fragments {
+        original: Source::Shift::Input,
+        gap: Source::Shift::Input,
+        count: Source::Shift::Input,
+        shorter: Source::Shift::Input,
+    }
+
+    struct Read(x: Fragments) {
+        original: x.original.read() = Some(Source::Shift::Plan::loop),
+        gap: x.gap.read() = Some(Source::Shift::Plan::move(Source::Shift::Length::gap)),
+        count: x.count.read() = Some(Source::Shift::Plan::move(Source::Shift::Length::count)),
+        shorter: x.shorter.read() = Some(Source::Shift::Plan::move(Source::Shift::Length::shorter)),
+    }
+
+    struct Comparison(x: Fragments, space: Space, p: Address, g, n: ℕ, mem: Cells) {
+        out: Cells,
+        gap: Cells,
+        count: Cells,
+        shorter: Cells,
+        original: Runs(x.original, space, p, g, n, mem, out, g + n),
+        first: Runs(x.gap, space, p, g, n, mem, gap, g + n),
+        second: Runs(x.count, space, p, g, n, mem, count, g + n),
+        third: Runs(x.shorter, space, p, g, n, mem, shorter, g + n),
+        shifted: Shifted(mem, out, p, g, n),
+        preserves: Same(out, gap),
+        when: Same(out, count) ↔ FrontZero(mem, p, g, n),
+        always: Same(out, shorter),
+        disjoint: Bulk::Copy(space, offset(p, g), p, n) ↔ n <= g,
+    }
+
+    theorem compare(
+        { x: Fragments }, { space: Space }, { base: Address }, { a, g, n: ℕ }, { mem: Cells },
+        h: Read(x),
+        ok: Entry(space, base, a, g, n, mem),
+    ): Comparison(x, space, offset(base, a), g, n, mem) {
+        have ⟨out, ran, post⟩ := ok.original(x.original, h.original);
+        let p := offset(base, a);
+        Comparison::mk(out, rearrange(mem, p, g, n, g), rearrange(mem, p, g, n, n),
+            rearrange(mem, p, g, n, Nat::min(n, g)), ran,
+            ok.replacement(x.gap, Source::Shift::Length::gap, h.gap),
+            ok.replacement(x.count, Source::Shift::Length::count, h.count),
+            ok.replacement(x.shorter, Source::Shift::Length::shorter, h.shorter),
+            post, post.gap.mpr(ok.zeros), post.count, post.shorter, ok.room.copy)
+    }
+
+    // A changed byte anywhere in the first n - g source bytes suffices.
+    theorem changed(
+        { x: Fragments }, { space: Space }, { p: Address }, { g, n: ℕ }, { mem: Cells },
+        c: Comparison(x, space, p, g, n, mem), i: ℕ,
+        low: g + i < n,
+        nonzero: mem(offset(p, i)) ≠ Some(0),
+    ): ¬Same(c.out, c.count) {
+        λ eq => nonzero(c.when.mp(eq, i, low))
+    }
+}

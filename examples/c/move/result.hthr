@@ -1,0 +1,79 @@
+// Describe the whole state, including the region a short loop does
+// not touch. No initial zeros are assumed here.
+export import self::loop;
+import std::core::option;
+
+namespace C::Store::Shift {
+    struct Shifted(before, out: Cells, p: Address, g, n: ℕ) {
+        moved: (i: ℕ) → i < n → out(offset(p, g + i)) = before(offset(p, i)),
+        cleared: (i: ℕ) → i < n → i < g → out(offset(p, i)) = Some(0),
+        rest: (i: ℕ) → n <= i → i < g → out(offset(p, i)) = before(offset(p, i)),
+        frame: Framed(before, out, p, g + n),
+    }
+
+    theorem carried(
+        mem: Cells, p: Address, g, k: ℕ, x: u8,
+        positive: 0 < g,
+    ): step(mem, p, g, k, x)(offset(p, g + k)) = Some(x) {
+        have other: offset(p, g + k) ≠ offset(p, k) :=
+            λ same => { have bad := offset_inj(p, g + k, k, same); by omega };
+        put_elsewhere(put(mem, offset(p, g + k), x), offset(p, k), 0, offset(p, g + k), other).trans(
+            put_here(mem, offset(p, g + k), x)
+        )
+    }
+
+    theorem advance(
+        mem, out: Cells, p: Address, g, k: ℕ, x: u8,
+        positive: 0 < g,
+        at: mem(offset(p, k)) = Some(x),
+        tail: Shifted(step(mem, p, g, k, x), out, p, g, k),
+    ): Shifted(mem, out, p, g, Succ(k)) {
+        ⟨
+            λ i low => if here: i = k {
+                rw(here);
+                have far: Outside(p, g + k, offset(p, g + k)) := λ j hj same => {
+                    have bad := offset_inj(p, g + k, j, same);
+                    by omega
+                };
+                tail.frame(offset(p, g + k), far).trans(carried(mem, p, g, k, x, positive)).trans(at.symm)
+            } else {
+                tail.moved(i, by omega).trans(earlier(mem, p, g, k, x, i, by omega))
+            },
+            λ i low front => if here: i = k {
+                rw(here);
+                tail.rest(k, le_refl(_), by omega).trans(put_here(put(mem, offset(p, g + k), x), offset(p, k), 0))
+            } else {
+                tail.cleared(i, by omega, front)
+            },
+            λ i beyond front => {
+                have unchanged := remains(mem, p, g, k, x, offset(p, i),
+                    λ same => { have bad := offset_inj(p, i, k, same); by omega },
+                    λ same => { have bad := offset_inj(p, i, g + k, same); by omega });
+                tail.rest(i, by omega, front).trans(unchanged)
+            },
+            λ b outside => tail.frame(b, λ j hj => outside(j, by omega)).trans(
+                remains(mem, p, g, k, x, b, outside(k, by omega), outside(g + k, by omega))
+            ),
+        ⟩
+    }
+
+    theorem execute(
+        space: Space, p: Address, g, n: ℕ, mem: Cells,
+        r: Room(space, p, g, n),
+        init: Initialized(mem, p, n),
+    ): ∃ out: Cells, backward(space, p, g, n, mem) = Ok(out) ∧ Shifted(mem, out, p, g, n) {
+        match n generalizing (mem, r, init) {
+            0 => ⟨mem, Refl(), ⟨λ i h => false_elim(below_zero(i, h)),
+                λ i h _ => false_elim(below_zero(i, h)), λ _ _ _ => Refl(), λ _ _ => Refl()⟩⟩,
+            k + 1 with (ih) => {
+                have ⟨x, at⟩ := init(k, by omega);
+                have rest: Initialized(step(mem, p, g, k, x), p, k) := λ i low => {
+                    have ⟨y, known⟩ := init(i, by omega);
+                    ⟨y, earlier(mem, p, g, k, x, i, low).trans(known)⟩
+                };
+                have ⟨out, ran, post⟩ := ih(step(mem, p, g, k, x), r.previous, rest);
+                ⟨out, r.run(mem, x, at).trans(ran), advance(mem, out, p, g, k, x, r.positive, at, post)⟩
+            },
+        }
+    }
+}

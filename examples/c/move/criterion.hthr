@@ -1,0 +1,77 @@
+// Replace the loop with memmove followed by a zero fill of length m.
+// When m covers the part cleared by the loop, the replacement is exact
+// iff every cell covered by the fill already ends up zero in the loop.
+export import self::result;
+import std::core::option;
+
+namespace C::Store::Shift {
+    fn rearrange(mem: Cells, p: Address, g, n, m: ℕ) → Cells {
+        Bulk::write(Bulk::snapshot(mem, offset(p, g), p, n), p, m, λ _ => Some(0))
+    }
+
+    fn Zero(out: Cells, p: Address, m: ℕ) → Sort {
+        (i: ℕ) → i < m → out(offset(p, i)) = Some(0)
+    }
+
+    theorem filled(mem: Cells, p: Address, g, n, m: ℕ): Zero(rearrange(mem, p, g, n, m), p, m) {
+        λ i h => Bulk::placed(Bulk::snapshot(mem, offset(p, g), p, n), p, m, λ _ => Some(0), i, h)
+    }
+
+    namespace Shifted({ mem, out: Cells }, { p: Address }, { g, n: ℕ }, h: Shifted(mem, out, p, g, n)) {
+        theorem snapshot(
+            b: Address,
+            uncopied: Outside(offset(p, g), n, b),
+            not_cleared: (i: ℕ) → i < n → i < g → b ≠ offset(p, i),
+        ): out(b) = mem(b) {
+            match Bulk::locate(p, g + n, b) {
+                Inr(frame) => h.frame(b, frame),
+                Inl(hit) => {
+                    have ⟨i, inside, here⟩ := hit;
+                    if low: i < g {
+                        if old: i < n {
+                            false_elim(not_cleared(i, old, low, here))
+                        } else {
+                            rw(here);
+                            h.rest(i, by omega, low)
+                        }
+                    } else {
+                        have at: b = offset(offset(p, g), i - g) := {
+                            rw(offset_add);
+                            have eq: i = g + (i - g) := by omega;
+                            here.trans(cong_fn(offset(p), eq))
+                        };
+                        false_elim(uncopied(i - g, by omega, at))
+                    }
+                },
+            }
+        }
+
+        theorem exact(m: ℕ, covers: (i: ℕ) → i < n → i < g → i < m):
+            Same(out, rearrange(mem, p, g, n, m)) ↔ Zero(out, p, m)
+        {
+            let moved := Bulk::snapshot(mem, offset(p, g), p, n);
+            ⟨λ same i low => same(offset(p, i)).trans(filled(mem, p, g, n, m, i, low)),
+                λ clear b => match Bulk::locate(p, m, b) {
+                    Inl(hit) => {
+                        have ⟨i, low, here⟩ := hit;
+                        rw(here);
+                        clear(i, low).trans(filled(mem, p, g, n, m, i, low).symm)
+                    },
+                    Inr(outside) => {
+                        have cell: out(b) = moved(b) := match Bulk::locate(offset(p, g), n, b) {
+                            Inl(hit) => {
+                                have ⟨i, low, here⟩ := hit;
+                                rw(here);
+                                have copied := Bulk::copied(mem, offset(p, g), p, n, i, low);
+                                cong_fn(out, offset_add(p, g, i)).trans(h.moved(i, low)).trans(copied.symm)
+                            },
+                            Inr(other) => h.snapshot(b, other, λ i old front => outside(i, covers(i, old, front))).trans(
+                                Bulk::untouched(mem, offset(p, g), p, n, b, other).symm
+                            ),
+                        };
+                        cell.trans(Bulk::frame(moved, p, m, λ _ => Some(0), b, outside).symm)
+                    },
+                }⟩
+        }
+    }
+}
