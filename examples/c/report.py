@@ -16,6 +16,7 @@ from pathlib import Path
 import audit
 import matrix
 from read import sha256
+from supplements import Supplements, show_code
 
 
 @lru_cache(maxsize=None)
@@ -28,7 +29,8 @@ def evidence(fn):
     attempt = fn["attempt"]
     check = cert["verification"]
     arena = check["arena"]
-    if check["axioms"] or arena["axioms"] or arena["unfinished"] or arena["dependent"]:
+    if (check["axioms"] or arena["axioms"] or arena["unfinished"] or arena["dependent"]
+            or arena["entries"] <= 0):
         raise ValueError(f"incomplete proof for {fn['function']}")
     if "proof" in attempt:
         wire = Path(attempt["proof"]).with_suffix(".k1")
@@ -77,7 +79,7 @@ def describe(unit, fn):
     return item
 
 
-def rows(root, gcc, clang):
+def rows(root, gcc, clang, extra=None):
     left, right = (matrix.indexed(json.loads(path.read_bytes())) for path in (gcc, clang))
     targets = {u["profile"] for side in (left, right) for u, _ in side.values()}
     if len(targets) != 1:
@@ -91,14 +93,23 @@ def rows(root, gcc, clang):
         for name in sorted(one.keys() | two.keys()):
             f, g = one.get(name), two.get(name)
             match = matrix.classify(f["symbol"], g["symbol"]) if f and g else "absent"
-            yield {"target": target, "source": str(Path(path).relative_to(root)), "function": name,
+            row = {"target": target, "source": str(Path(path).relative_to(root)), "function": name,
                    "comparison": match, "gcc": describe(a, f), "clang": describe(b, g)}
+            if extra:
+                for unit, fn, side in ((a, f, "gcc"), (b, g, "clang")):
+                    if fn:
+                        extra.attach(unit, fn, row[side])
+                        if extra.show and ("theorem" in row[side] or "frame" in row[side]):
+                            show_code(unit, fn, row[side])
+            yield row
 
 
 def write(out, title, cases):
     out.mkdir(parents=True)
     headings = ["target", "source", "function", "comparison"]
     keys = ["status", "range", "basis", "code", "theorem"]
+    if any("frame" in c[side] for c in cases for side in ("gcc", "clang")):
+        keys += ["operation", "frame", "frame_code", "frame_file", "frame_theorem"]
     with (out / "functions.csv").open("w", newline="") as fp:
         writer = csv.writer(fp, lineterminator="\n")
         writer.writerow(headings + [side + "_" + k for side in ("gcc", "clang") for k in keys])
@@ -112,6 +123,11 @@ def write(out, title, cases):
         lines = [c for c in cases if c["target"] == platform]
         proofs = [sum("theorem" in row[side] for row in lines) for side in ("gcc", "clang")]
         print(platform, len(lines), "rows, checked", *proofs, Counter(c["comparison"] for c in lines))
+        if "frame" in keys:
+            counts = Counter(("both" if "frame" in s else "body") if "theorem" in s
+                             else ("frame" if "frame" in s else "neither")
+                             for row in lines for s in (row["gcc"], row["clang"]) if s["range"] != "Absent")
+            print(platform, "body proof and separate frame proof per definition", dict(counts))
 
 
 def main():
@@ -120,14 +136,22 @@ def main():
                      metavar=("GCC", "CLANG"), help="two inventory.json files for one target")
     cli.add_argument("--source-root", type=Path, required=True)
     cli.add_argument("--title", default="C function comparison")
+    cli.add_argument("--frames", type=Path, action="append", default=[], help="frames.json from the same objects")
+    cli.add_argument("--flags", type=Path, action="append", default=[], help="flags.py receipt for these frames")
+    cli.add_argument("--aggregate", type=Path, action="append", default=[], help="aggregate.py receipt")
+    cli.add_argument("--updates", type=Path, action="append", default=[], help="updates.py receipt for these frames")
+    cli.add_argument("--show-code", action="store_true",
+                     help="include checked C definitions and objdump readings in the offline page")
     cli.add_argument("--out", type=Path, required=True, help="new directory for functions.csv and index.html")
     opt = cli.parse_args()
     try:
-        cases = [row for pair in opt.pair for row in rows(opt.source_root.resolve(), *pair)]
+        extra = Supplements(opt.frames, opt.flags, opt.aggregate, opt.show_code, opt.updates)
+        cases = [row for pair in opt.pair for row in rows(opt.source_root.resolve(), *pair, extra)]
+        extra.complete()
         if not cases or len({(c["target"], c["source"], c["function"]) for c in cases}) != len(cases):
             raise ValueError("expected nonempty, unique target, path and function combinations")
         write(opt.out, opt.title, cases)
-    except (OSError, KeyError, ValueError) as exc:
+    except (OSError, RuntimeError, KeyError, TypeError, ValueError) as exc:
         cli.error(str(exc))
 
 

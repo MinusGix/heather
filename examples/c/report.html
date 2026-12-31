@@ -16,8 +16,8 @@ button,select,summary { cursor:pointer }
 button:hover { color:white; background:#146659 }
 :focus-visible { outline:3px solid #c97528; outline-offset:2px }
 button:disabled { opacity:.4; pointer-events:none }
-form { margin:2rem 0 .8rem; display:grid; grid-template-columns:2fr 1fr 1.15fr 1.5fr auto; align-items:end; gap:.7rem }
-label { display:grid; gap:.28rem; font-size:.92rem; font-weight:550 }
+form { margin:2rem 0 .8rem; display:grid; grid-template-columns:1.6fr 1fr 1.4fr 1.4fr auto; align-items:end; gap:.7rem }
+label { display:grid; min-width:0; gap:.28rem; font-size:.92rem; font-weight:550 }
 input,select { font-weight:400 }
 nav { display:flex; align-items:center; gap:.55rem; flex-wrap:wrap; margin:1rem 0 }
 output { margin-right:auto; font-weight:620 }
@@ -34,14 +34,17 @@ td button:hover,td button[aria-expanded=true] { background:none; color:#974400; 
 td small { display:block; margin-top:.16rem }
 .checked { color:#0c6856; font-weight:650 }
 .detail { display:grid; gap:.75rem; grid-template-columns:1fr 1fr; padding:.5rem 0 }
-.detail div { border-left:3px solid #72b8a5; padding-left:1rem }
+.detail div { min-width:0; border-left:3px solid #72b8a5; padding-left:1rem }
+.detail h3 { margin:.7rem 0 .1rem; font-size:1em }
+.frame { color:#67548e; font-weight:650 }
 .detail span,code { display:block; white-space:normal; overflow-wrap:anywhere }
 code { font-size:.87rem; margin-top:.45rem; color:#834313 }
+pre { font-size:.87rem; margin:.3rem 0 .6rem; white-space:pre-wrap; overflow-wrap:anywhere; tab-size:4 }
 details { margin-top:1rem; padding:1rem; border-left:3px solid #81a79f; background:#eef4f2 }
 summary { font-weight:560 }
 details p { margin:.65rem 0 0 }
-@media(max-width:850px) { form { grid-template-columns:1fr 1fr } label:first-child { grid-column:span 2 } }
-@media(max-width:650px) {
+@media(max-width:980px) { form { grid-template-columns:1fr 1fr } label:first-child { grid-column:span 2 } }
+@media(max-width:860px) {
   body { padding:1.25rem .75rem }
   nav button { padding:.32rem .55rem }
   .detail { grid-template-columns:1fr }
@@ -50,11 +53,15 @@ details p { margin:.65rem 0 0 }
   thead { display:none }
   table,tbody { display:block }
   tr:not([hidden]) { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); padding:.5rem; border-top:1px solid #c9d6d5 }
-  td { display:block; padding:.35rem; border:none }
+  td,td:nth-child(n+3) { display:block; white-space:normal; overflow-wrap:anywhere; padding:.35rem; border:none }
   td:first-child,td:nth-child(2),td:nth-child(5) { min-width:0; grid-column:span 2 }
   td:nth-child(3):before { content:"GCC · " }
   td:nth-child(4):before { content:"Clang · " }
   td:nth-child(3):before,td:nth-child(4):before { font-weight:600 }
+}
+@media(max-width:460px) {
+  form { grid-template-columns:1fr }
+  form label:first-child,form label:nth-child(4),form button { grid-column:auto }
 }
 </style>
 <header><span>HEATHER &nbsp; / &nbsp; C AND X86-64</span><small>GCC and Clang &nbsp;·&nbsp; Unlinked objects</small></header>
@@ -62,6 +69,8 @@ details p { margin:.65rem 0 0 }
 <p id="summary"></p>
 <details>
 <summary>What counts as a proof?</summary>
+<p id="frame-info" hidden>A body proof relates C to a machine result. A separate frame proof checks termination, return, preserved registers and memory access under its own assumptions. It leaves the return value open. Expand a row to compare the accesses. Only proofs for the same object and symbol are paired.</p>
+<p id="code-info" hidden>The selected C comes from each compiler's expanded input. Assembly text comes from objdump. The machine proof uses its own decoder on the actual bytes. An unlinked instruction can still need a relocation.</p>
 <p>Each checked body has a Heather certificate under its own source, ABI, memory and loading assumptions. The recorded arena replay completed with zero axioms. Layout probes, preprocessing and selection of source intervals remain external. String results also use the observed linked image.</p>
 <p>Equal bytes alone prove nothing about the two calls. Relocations can change their meaning. Different bytes can implement the same source behavior. Proofs on both sides do not by themselves prove the two source inputs identical.</p>
 <p>Sizes are in bytes. ELF uses the function symbol. On Windows a range comes from the unwind table, a checked leaf, or both. A range can cover part of a function. “No range” means a symbol exists but an extent is missing. “No symbol” means no text symbol with that name. Inlining, removal and renaming can all cause this.</p>
@@ -70,7 +79,7 @@ details p { margin:.65rem 0 0 }
 <form id="filter">
 <label>Function or file<input type="search" id="query" placeholder="Try uv_fs_get_system_error" autocomplete="off"></label>
 <label>Target<select id="target"><option value="">All targets</option></select></label>
-<label>Proofs<select id="proof"><option value="">All rows</option><option value="2">Both checked</option><option value="1">One checked</option><option value="0">Neither checked</option></select></label>
+<label>Proofs<select id="proof"><option value="">All rows</option><option value="2">Two bodies</option><option value="1">One body</option><option value="0">No body proof</option></select></label>
 <label>Object comparison<select id="match"><option value="">All observations</option></select></label>
 <button type="reset">Clear</button>
 </form>
@@ -94,7 +103,9 @@ const labels = {
   neither_range:"Neither range", absent:"One definition only"
 };
 const count = row => Number(!!row.gcc.theorem) + Number(!!row.clang.theorem);
-const rows = data.rows.sort((a,b) => count(b) - count(a) || a.function.localeCompare(b.function) || a.target.localeCompare(b.target));
+const frames = row => Number(!!row.gcc.frame) + Number(!!row.clang.frame);
+const rows = data.rows.sort((a,b) => count(b) - count(a) || frames(b) - frames(a) ||
+  a.function.localeCompare(b.function) || a.target.localeCompare(b.target));
 const targets = [...new Set(rows.map(row => row.target))].sort();
 const modes = new Set(rows.map(row => row.comparison));
 for (const t of targets) $("target").add(new Option(t,t));
@@ -103,6 +114,24 @@ document.title = $("title").textContent = data.title;
 const total = rows.reduce((n,r) => n+count(r),0);
 const present = rows.reduce((n,r) => n+2-(r.comparison==="absent"),0);
 $("summary").textContent = total.toLocaleString("en")+" of "+present.toLocaleString("en")+" compiled definitions have a checked body. Each row pairs a file and function on one target.";
+const cells = rows.flatMap(r => [r.gcc,r.clang]);
+const withFrames = cells.filter(s => s.frame);
+$("code-info").hidden = !cells.some(s => s.definition || s.assembly);
+if (withFrames.length) {
+  const also = withFrames.filter(s => s.theorem).length;
+  $("frame-info").hidden=false;
+  $("summary").textContent += " Of the "+withFrames.length+" definitions with a separate frame proof, "+
+    also+" also have a body proof. The other "+(withFrames.length-also)+" have a frame proof alone.";
+  $("proof").add(new Option("Frame only on a side","frame"));
+  $("proof").add(new Option("Different accesses","differ"));
+  $("proof").add(new Option("No proofs","none"));
+}
+function satisfies(r,mode) {
+  if (mode==="frame") return [r.gcc,r.clang].some(s => s.frame && !s.theorem);
+  if (mode==="differ") return frames(r)===2 && r.gcc.frame!==r.clang.frame;
+  if (mode==="none") return frames(r)+count(r)===0;
+  return !mode || mode===String(count(r));
+}
 function add(node,tag,text) {
   const result = document.createElement(tag);
   if (text !== undefined) result.textContent = text;
@@ -115,9 +144,24 @@ function inspect(div,label,v) {
   if (v.basis) add(block,"span","Range from "+v.basis);
   if (v.member) add(block,"span",v.member);
   if (v.operation) add(block,"span",v.operation);
+  if (v.definition) {
+    add(block,"h3","Expanded C");
+    add(block,"pre",v.definition);
+  }
+  if (v.assembly) {
+    add(block,"h3","Object code · objdump");
+    add(block,"pre",v.assembly);
+  }
   if (v.code) add(block,"code",v.code);
+  if (v.linked) add(block,"code","Linked · "+v.linked);
   if (v.theorem) add(block,"code",v.theorem+" · "+v.entries.toLocaleString("en")+" arena entries");
   if (v.reason) add(block,"span",v.reason);
+  if (v.frame) {
+    add(block,"h3","Frame proof");
+    add(block,"span",v.frame);
+    if (v.frame_code!==v.code) add(block,"code",v.frame_code);
+    add(block,"code",v.frame_file+" · "+v.frame_theorem+" · "+v.frame_entries.toLocaleString("en")+" arena entries");
+  }
 }
 function renderRow(r) {
   const row = add($("cases"),"tr");
@@ -128,8 +172,10 @@ function renderRow(r) {
   add(row,"td",r.target);
   for (const side of [r.gcc,r.clang]) {
     const cell = add(row,"td",side.range);
-    const mark = add(cell,"small",side.theorem ? "Checked" : "No proof");
+    const mark = add(cell,"small",side.theorem ? (side.frame ? "Body + frame" : "Body") :
+      side.frame ? "Frame only" : side.range==="Absent" ? "No definition" : "No proof");
     if (side.theorem) mark.className="checked";
+    else if (side.frame) mark.className="frame";
   }
   add(row,"td",labels[r.comparison]);
   const info = add($("cases"),"tr");
@@ -153,7 +199,7 @@ function update(pos=0) {
   const q=$("query").value.toLowerCase().trim();
   const subset=rows.filter(r => (r.function+" "+r.source).toLowerCase().includes(q)
     && (!$("target").value || $("target").value===r.target)
-    && (!$("proof").value || $("proof").value===String(count(r)))
+    && satisfies(r,$("proof").value)
     && (!$("match").value || $("match").value===r.comparison));
   start=pos;
   const end=Math.min(pos+page,subset.length);
