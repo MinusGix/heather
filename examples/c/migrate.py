@@ -71,15 +71,18 @@ def commands(cc, out, private, build, archive):
     client.parent.mkdir()
     compile_args = [cc, "-Wall", "-Wextra", "-Werror", "-O2", "-std=c17", "-fPIE", "-save-temps=obj", "-I", out,
                     "-I", build, "-I", private, "-c", HERE / "zlib_caller.c", "-o", client]
+    return client, compile_args, stages(out / "wrapper.o", out / "size.o", archive)
+
+
+def stages(wrapper, provider, archive):
     # compressBound and compressBound_z are in the same archive member.
     # Redirect references from main without renaming either original definition.
-    redirect = [out / "wrapper.o", "-Wl,--wrap=compressBound,--defsym=__wrap_compressBound=checked_bound"]
+    redirect = [wrapper, "-Wl,--wrap=compressBound,--defsym=__wrap_compressBound=checked_bound"]
     # The control has the same two definitions and a visible alias.
     # Without --wrap it still runs the old inlined calculation.
-    links = [("original", [archive]), ("mixed", [*redirect, archive]),
-             ("replaced", [*redirect, out / "size.o"]),
-             ("control", [out / "wrapper.o", "-Wl,--defsym=__wrap_compressBound=checked_bound", archive])]
-    return client, compile_args, links
+    return [("original", [archive]), ("mixed", [*redirect, archive]),
+            ("replaced", [*redirect, provider]),
+            ("control", [wrapper, "-Wl,--defsym=__wrap_compressBound=checked_bound", archive])]
 
 
 def trial(label, kind, cc, out, private, data):

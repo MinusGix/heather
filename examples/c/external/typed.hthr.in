@@ -1,0 +1,7 @@
+// This declaration assumes a total, read-only function of one word.
+// The separate proof checks a particular linked provider.
+import std::word;
+
+extern C fn from_c as "compressBound_z"(n: u64) → u64;
+
+fn checked_bound(n: u64) → u64 { from_c(n) }
