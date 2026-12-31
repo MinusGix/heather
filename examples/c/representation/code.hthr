@@ -1,0 +1,78 @@
+// Connect a checked function and a named, relocation-free load and
+// return. No concrete stack slot for the source parameter is required.
+export import self::eval;
+export import examples::c::field::code;
+export import examples::c::pointer::layout;
+export import examples::c::object::leaf;
+import x86::Thread::Compare;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::Shows;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import std::core::option;
+
+namespace C::Source::Representation {
+    fn world({ s: Store::Space }, l: Object::Transfer::Layout(s), typed: Store::Address → Sort) → World {
+        World::mk(s, l.encode, λ p =>
+            typed(p) ∧ l.at(p) ≠ 0 ∧ l.at(p).to_nat() % 4 = 0 ∧ l.at(p).to_nat() + 4 <= 2^64,
+            λ p q x y same => {
+                have id := l.distinct(Store::offset(p, 0), Store::offset(q, 0),
+                    Object::Transfer::live_at(x, 0, le_of_leb(Refl())), Object::Transfer::live_at(y, 0, le_of_leb(Refl())),
+                    { rw(Store::zero_offset, Store::zero_offset); same });
+                rw(Store::zero_offset, Store::zero_offset) in id;
+                id
+            })
+    }
+
+    fn code(t: Object::Target) → Code { Field::code(Field::Op::dword, t, 0) }
+
+    struct Certificate(t: Object::Target, file: List<Byte>, src: Text, d: Definition) {
+        input: Checked(src, d),
+        body: Object::Leaf(t, file, d.id, code(t).bytes()),
+        decoded: Code::RightWith([], code(t)),
+    }
+
+    // The machine result is unconditional on a policy. The source
+    // result agrees exactly when that policy admits the indirection.
+    struct Answer(src: Text, d: Definition, w: World, mem: Store::Pointers::Heap, slot, p: Store::Address,
+        x: u32, v, z: View)
+        {
+            done: ZObject::Returned(v, Bits::zext(64, x), z),
+            exact: (k: Policy) → (y: u32) →
+                (Returns(src, w, k, mem, slot, p, y) ↔ (d.permitted(w, k, p) ∧ y = Bits::zext(32, z.gpr.rax))),
+        }
+
+    theorem Certificate::run(
+        { t: Object::Target }, { file: List<Byte> }, { src: Text }, { d: Definition },
+        c: Certificate(t, file, src, d),
+        { s: Store::Space }, l: Object::Transfer::Layout(s), typed: Store::Address → Sort, mem: Store::Pointers::Heap,
+        slot, p: Store::Address, x: u32,
+        g: Argument(world(l, typed), mem, slot, p, x),
+        own: Rights,
+        sound: Rights::Sound(own),
+        v: View,
+        call: Called(own, v),
+        loaded: own.Holds(v.rip, code(t).bytes()),
+        arg: t.pointer(v) = l.at(p),
+        access: own.Reads(Range::mk(l.at(p), 4)),
+        repr: l.RepresentsPointers(mem, v.mem),
+    ): Eventually(own, Answer(src, d, world(l, typed), mem, slot, p, x, v), v) {
+        let op := Field::Op::dword;
+        have raw := l.little(Store::Pointers::project(l.encode, mem), v.mem, repr, p, 4, x.to_nat(),
+            g.target, Store::read_digits(_, p, 4, x.to_nat(), BitVec::to_nat_lt_pow(x),
+                Store::Pointers::Scalar::digits(g.initial, l.encode)));
+        have data: v.mem.word(32, 4, l.at(p)) = x :=
+            cong_fn(λ (n: ℕ) => BitVec::of_nat(n, n := 32), raw).trans(BitVec::of_nat_to_nat(x));
+        have same: t.pointer(v) + bv(0, 64) = l.at(p) := Linear::plus_zero(t.pointer(v)).trans(arg);
+        have allow: op.Allows(own, t.pointer(v) + bv(0, 64)) := { rw(same); access };
+        have program := CPU::basic(own, sound, v.rip, code(t), c.decoded, loaded);
+        have ran := Field::execute(own := own, v := v, op, t, 0, program, call, allow);
+        have value: op.effect(v, t.pointer(v) + bv(0, 64)) = Bits::zext(64, x) :=
+            { rw(same, Field::Op::effect, data); Refl() };
+        rw(value) in ran;
+        Eventually::weaken(own := own, P := ZObject::Returned(v, Bits::zext(64, x)),
+            Q := Answer(src, d, world(l, typed), mem, slot, p, x, v), v := v, ran, λ z h =>
+            Answer::mk(h, λ k y => { rw(h.result, Bits::low32(x)); c.input.exact(g, k, y) }))
+    }
+}
