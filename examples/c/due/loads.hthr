@@ -1,0 +1,136 @@
+// A machine with permission to read the return address and the three
+// selected words. The nested address is computed from the first load.
+export import self::heap;
+export import examples::c::field::file;
+export import examples::c::frame::contract;
+import x86::Thread::View::{ View };
+import x86::Thread::Compare;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::Shows;
+import x86::Thread::Steps::{ Eventually };
+import std::core::bool;
+
+namespace C::Object::Due {
+    fn span(p: Linear, offset: ℕ) → Range { Range::mk(p + bv(offset, 64), 8) }
+
+    fn word(v: View, field: Range) → u64 { v.mem.word(64, 8, field.start) }
+
+    fn pointer(t: Target, s: Source::Fields::Shape, v: View) → Range {
+        span(t.pointer(v), s.link.offset)
+    }
+
+    fn direct(t: Target, s: Source::Fields::Shape, v: View) → Range {
+        span(t.pointer(v), s.direct.offset)
+    }
+
+    fn nested(t: Target, s: Source::Fields::Shape, v: View) → Range {
+        span(word(v, pointer(t, s, v)), s.nested.offset)
+    }
+
+    struct Allows(own: Rights, t: Target, s: Source::Fields::Shape, v: View) {
+        link: own.Reads(pointer(t, s, v)),
+        x: own.Reads(direct(t, s, v)),
+        y: own.Reads(nested(t, s, v)),
+    }
+
+    fn grant(t: Target, s: Source::Fields::Shape, v: View, text: Linear → Option<Byte>) → Rights {
+        Rights(reads = λ a => (Frame::inside(v.top(), a) || Frame::inside(pointer(t, s, v), a))
+            || (Frame::inside(direct(t, s, v), a) || Frame::inside(nested(t, s, v), a)),
+            writes = λ _ => false, code = text, features = [Feature::cmov])
+    }
+
+    theorem permissions(t: Target, s: Source::Fields::Shape, v: View, text: Linear → Option<Byte>):
+        (grant(t, s, v, text).Reads(v.top()) ∧ Allows(grant(t, s, v, text), t, s, v))
+    {
+        let access := λ (a: Linear) => Bool::or_true_iff(
+            a := Frame::inside(v.top(), a) || Frame::inside(pointer(t, s, v), a),
+            b := Frame::inside(direct(t, s, v), a) || Frame::inside(nested(t, s, v), a),
+        );
+        let initial :=
+            λ (a: Linear) => Bool::or_true_iff(a := Frame::inside(v.top(), a), b := Frame::inside(pointer(t, s, v), a));
+        let fields :=
+            λ (a: Linear) => Bool::or_true_iff(a := Frame::inside(direct(t, s, v), a), b := Frame::inside(nested(t, s, v), a));
+        ⟨λ a h => Inl(access(a).mpr(Inl(initial(a).mpr(Inl(leb_true(h)))))),
+            Allows::mk(
+                λ a h => Inl(access(a).mpr(Inl(initial(a).mpr(Inr(leb_true(h)))))),
+                λ a h => Inl(access(a).mpr(Inr(fields(a).mpr(Inl(leb_true(h)))))),
+                λ a h => Inl(access(a).mpr(Inr(fields(a).mpr(Inr(leb_true(h)))))),
+            )⟩
+    }
+
+    struct At(
+        t: Target, s: Source::Fields::Shape, space: Store::Space, mem: Store::Pointers::Heap,
+        p, q: Store::Address, layout: Transfer::Layout(space), v: View,
+    ) {
+        memory: layout.RepresentsPointers(mem, v.mem),
+        here: layout.at(p) = t.pointer(v),
+        outer: layout.at(p) ≠ 0,
+        inner: layout.at(q) ≠ 0,
+        aligned: layout.at(p).to_nat() % s.direct.align = 0,
+        next_aligned: layout.at(q).to_nat() % s.nested.align = 0,
+        extent: layout.at(p).to_nat() + s.direct.size <= 2 ^ 64,
+        next_extent: layout.at(q).to_nat() + s.nested.size <= 2 ^ 64,
+    }
+
+    theorem loads(
+        t: Target, s: Source::Fields::Shape, space: Store::Space, mem: Store::Pointers::Heap, p, q: Store::Address,
+        x, y: u64, layout: Transfer::Layout(space), v: View, at: At(t, s, space, mem, p, q, layout, v),
+        snap: Source::Fields::Snapshot(s, space, mem, p, q, x, y),
+    ): word(v, pointer(t, s, v)) = layout.at(q) ∧ word(v, direct(t, s, v)) = x ∧ word(v, nested(t, s, v)) = y {
+        have direct_width: 8 <= s.direct.extent := s.direct.enough;
+        have pointer_width: 8 <= s.link.extent := s.link.enough;
+        have nested_width: 8 <= s.nested.extent := s.nested.enough;
+        have direct_fit := s.direct.fits;
+        have pointer_fit := s.link.fits;
+        rw(s.outer_size) in pointer_fit;
+        have nested_fit := s.nested.fits;
+        have link := layout.read_pointer(mem, v.mem, Store::offset(p, s.link.offset), Some(q),
+            snap.outer.part(s.link.offset, 8, by omega), at.memory, snap.link);
+        have a := Field::raw(layout, mem, v.mem, at.memory, Store::offset(p, s.direct.offset), 8,
+            snap.outer.part(s.direct.offset, 8, by omega), x, snap.direct);
+        have b := Field::raw(layout, mem, v.mem, at.memory, Store::offset(q, s.nested.offset), 8,
+            snap.inner.part(s.nested.offset, 8, by omega), y, snap.nested);
+        rw(layout.index(p, s.link.offset), at.here) in link;
+        rw(layout.index(p, s.direct.offset), at.here) in a;
+        rw(layout.index(q, s.nested.offset)) in b;
+        have target: word(v, pointer(t, s, v)) = layout.at(q) := link;
+        ⟨target, a, { rw(nested, target); b }⟩
+    }
+
+    // GCC compares now against the deadline explicitly. Clang uses
+    // the carry from deadline - now and keeps the difference on a tie.
+    fn gcc(x, y: u64) → u64 { if ! Compare::borrow(y, x) { 0 } else { x - y } }
+
+    fn clang(x, y: u64) → u64 { if ! Compare::borrow(x, y) { x - y } else { 0 } }
+
+    theorem comparison(x, y: u64): gcc(x, y) = Source::Fields::remaining(x, y) {
+        rw(gcc, Compare::below64(y, x));
+        Refl()
+    }
+
+    theorem subtraction(x, y: u64): clang(x, y) = Source::Fields::remaining(x, y) {
+        have a: Compare::borrow(x, y) = x.unsigned_lt_bit(y) := Compare::below64(x, y);
+        have b: clang(x, y) = Source::Fields::result(x.unsigned_lt_bit(y), x, y) := {
+            rw(clang, a, Source::Fields::result);
+            match x.unsigned_lt_bit(y) {
+                true => Refl(),
+                false => Refl(),
+            }
+        };
+        b.trans(Source::Fields::strict(x, y))
+    }
+
+    struct Returned(t: Target, v: View, answer: u64, w: View) {
+        frame: Frame::Returned(t, v, w),
+        result: w.gpr.rax = answer,
+    }
+
+    fn Execution(t: Target, s: Source::Fields::Shape, code: Code) → Sort(1) {
+        (own: Rights) → (v: View) → Program(own, v.rip, code)
+            → Called(own, v)
+            → Allows(own, t, s, v)
+            → Eventually(own, Returned(t, v, Source::Fields::remaining(word(v, direct(t, s, v)),
+                word(v, nested(t, s, v)))), v)
+    }
+}

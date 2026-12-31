@@ -1,0 +1,93 @@
+// The two guards differ at equality. Both return exactly the natural
+// number difference, even with the high bit of either word set.
+export import self::source;
+export import examples::c::flow::agreement;
+import std::data::bitvec::signed;
+import std::core::result;
+import std::core::relation::transition;
+import std::tactic::ground;
+import std::tactic::bv_decide;
+
+namespace C::Source::Fields {
+    fn delay(t: Test(values.scope())) → Statement(values) {
+        let zero := Expr::convert(32, 64, Expr::literal(32, 0), s := values.scope());
+        let difference := Expr::binary(64, Op::sub, first, second);
+        Statement::seq(Statement::when(t, Statement::ret(zero)), Statement::ret(difference))
+    }
+
+    fn due → Test(values.scope()) { Test::neg(Test::less(64, second, first)) }
+
+    fn past → Test(values.scope()) { Test::greater(64, second, first) }
+
+    fn result(done: Bool, x, y: u64) → u64 { if done { 0 } else { x - y } }
+
+    fn remaining(x, y: u64) → u64 { result(! y.unsigned_lt_bit(x), x, y) }
+
+    theorem strict(x, y: u64): result(x.unsigned_lt_bit(y), x, y) = remaining(x, y) {
+        rw(remaining, result);
+        by bv_decide
+    }
+
+    theorem amount(x, y: u64): remaining(x, y).to_nat() = x.to_nat() - y.to_nat() {
+        rw(remaining, result);
+        match before: y.unsigned_lt_bit(x) {
+            false => {
+                have le: ¬(y.to_nat() < x.to_nat()) := not_le_of_leb(before);
+                have eq: x.to_nat() - y.to_nat() = 0 := by omega;
+                eq.symm
+            },
+            true => {
+                have lt: y.to_nat() < x.to_nat() := le_of_leb(before);
+                have fits := BitVec::to_nat_lt_pow(x);
+                let diff := x.to_nat() - y.to_nat();
+                have step: BitVec::diff(x.to_nat(), 2 ^ 64, y.to_nat()) = diff + 2 ^ 64 := {
+                    rw(BitVec::diff);
+                    by omega
+                };
+                BitVec::to_nat_sub_mod(x, y).trans(cong_fn(λ n => n % (2 ^ 64), step))
+                    .trans(BitVec::reduce_one(diff, 2 ^ 64, by omega)).trans(mod_of_lt(diff, 2 ^ 64, by omega))
+            },
+        }
+    }
+
+    fn Only(stmt: Statement(values), x, y, answer: u64) → Sort {
+        (out: Result<u64, Fault>) → (Flow::Runs(stmt, (), (x, y, ()), out) ↔ out = Ok(answer))
+    }
+
+    theorem execution(
+        t: Test(values.scope()), x, y: u64, done: Bool,
+        test: t.eval((x, y, ()), ()) = Ok(done),
+    ): Only(delay(t), x, y, result(done, x, y)) {
+        let f := Function::of_body(values, delay(t), Refl());
+        let args: Args(values) := (x, y, ());
+        let value := result(done, x, y);
+        let answer: Result<u64, Fault> := Ok(value);
+        have start_here: f.Reaches(args, start(values)) := Star::refl(f.Step(args), start(values));
+        have first_step: f.Step(args, start(values), State::running(if done { 1 } else { 2 }, ())) := {
+            by ground(Function::Step, Function::next, Function::of_body, delay, start, test)
+        };
+        have reached := start_here.step(State::running(if done { 1 } else { 2 }, ()), first_step);
+        have finished: f.Ends(args, answer) := {
+            match done generalizing (reached) {
+                true => reached.step(State::stopped(Ok(0)), Refl()),
+                false => reached.step(State::stopped(Ok(x - y)), Refl()),
+            }
+        };
+        have ran := Flow::link(f, (), args, answer, finished);
+        let agree := Flow::agrees(delay(t), Refl(), (), args);
+        λ out => ⟨
+            λ other => f.linked_unique((), args, agree(out).mp(other), ran),
+            λ eq => { rw(eq); agree(answer).mpr(ran) },
+        ⟩
+    }
+
+    theorem original(x, y: u64): Only(delay(due), x, y, remaining(x, y)) {
+        execution(due, x, y, ! y.unsigned_lt_bit(x), Refl())
+    }
+
+    theorem changed(x, y: u64): Only(delay(past), x, y, remaining(x, y)) {
+        have ran := execution(past, x, y, x.unsigned_lt_bit(y), Refl());
+        rw(strict(x, y)) in ran;
+        ran
+    }
+}

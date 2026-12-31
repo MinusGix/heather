@@ -1,0 +1,110 @@
+// The source state is one heap. Both loads of the pointer refer to
+// the same live object. Two adjacent records with unrelated lifetimes
+// cannot be substituted for one another solely by matching address bits.
+export import self::delay;
+export import examples::c::field::heap;
+import std::core::option;
+import std::core::result;
+
+namespace C::Source::Fields {
+    fn scalar → Field::Kind { Field::Kind::word64(false) }
+
+    struct Shape {
+        direct: Field::Selection(scalar),
+        link: Field::Selection(Field::Kind::pointer),
+        nested: Field::Selection(scalar),
+        outer_size: link.size = direct.size,
+        outer_align: link.align = direct.align,
+        apart: link.offset + 8 <= direct.offset ∨ direct.offset + 8 <= link.offset,
+    }
+
+    struct Measured(s: Shape, direct, link, nested: List<ℕ>) {
+        x: s.direct.matches(direct) = true,
+        next: s.link.matches(link) = true,
+        y: s.nested.matches(nested) = true,
+    }
+
+    struct Snapshot(
+        s: Shape, space: Store::Space, mem: Store::Pointers::Heap, p, q: Store::Address, x, y: u64,
+    ) {
+        outer: Store::Region(space, p, s.direct.size, false),
+        inner: Store::Region(space, q, s.nested.size, false),
+        link: Store::Pointers::Holds(mem, Store::offset(p, s.link.offset), Some(q)),
+        direct: Store::integer(Field::plain(mem), Store::offset(p, s.direct.offset), 8) = Some(x),
+        nested: Store::integer(Field::plain(mem), Store::offset(q, s.nested.offset), 8) = Some(y),
+    }
+
+    theorem Snapshot::agrees(
+        { s: Shape }, { space: Store::Space }, { mem: Store::Pointers::Heap }, { p, q: Store::Address }, { x, y: u64 },
+        a: Snapshot(s, space, mem, p, q, x, y),
+        { r: Store::Address }, { u, v: u64 },
+        b: Snapshot(s, space, mem, p, r, u, v),
+    ): r = q ∧ u = x ∧ v = y {
+        have same := Option::some_inj(Store::Pointers::unique(b.link, a.link));
+        have other := b.nested;
+        rw(same) in other;
+        ⟨same, Option::some_inj(b.direct.symm.trans(a.direct)), Option::some_inj(other.symm.trans(a.nested))⟩
+    }
+
+    // This is a partial semantics on initialized immutable records.
+    // The reads are required even when an early return skips a use.
+    fn Input::Runs(
+        src: Input,
+        names: Names,
+        s: Shape,
+        space: Store::Space,
+        mem: Store::Pointers::Heap,
+        p: Store::Address,
+        out: Result<u64, Fault>,
+        after: Store::Pointers::Heap,
+    ) → Sort {
+        ∃ stmt: Statement(values), ∃ q: Store::Address, ∃ x: u64, ∃ y: u64,
+            src.read(names) = Some(stmt)
+                ∧ Snapshot(s, space, mem, p, q, x, y)
+                ∧ Flow::Runs(stmt, (), (x, y, ()), out)
+                ∧ after = mem
+    }
+
+    theorem Input::answer(
+        src: Input, names: Names, stmt: Statement(values),
+        parsed: src.read(names) = Some(stmt),
+        { s: Shape }, { space: Store::Space }, { mem: Store::Pointers::Heap }, { p, q: Store::Address }, { x, y: u64 },
+        snap: Snapshot(s, space, mem, p, q, x, y),
+        z: u64,
+        correct: Only(stmt, x, y, z),
+        out: Result<u64, Fault>, after: Store::Pointers::Heap,
+    ): src.Runs(names, s, space, mem, p, out, after) ↔ (out = Ok(z) ∧ after = mem) {
+        ⟨
+            λ h => {
+                have ⟨tree, r, u, v, read, other, ran, same⟩ := h;
+                have ⟨_, a, b⟩ := snap.agrees(other);
+                rw(Option::some_inj(read.symm.trans(parsed)), a, b) in ran;
+                ⟨correct(out).mp(ran), same⟩
+            },
+            λ h => ⟨stmt, q, x, y, parsed, snap, correct(out).mpr(h.left), h.right⟩,
+        ⟩
+    }
+
+    theorem replacement(
+        src, edit: Input, names: Names, s: Shape,
+        old: src.read(names) = Some(delay(due)),
+        new: edit.read(names) = Some(delay(past)),
+        space: Store::Space, mem: Store::Pointers::Heap, p: Store::Address, out: Result<u64, Fault>,
+        after: Store::Pointers::Heap,
+    ): src.Runs(names, s, space, mem, p, out, after) ↔ edit.Runs(names, s, space, mem, p, out, after) {
+        ⟨
+            λ h => {
+                have ⟨_, _, x, y, _, snap, _, _⟩ := h;
+                edit.answer(names, delay(past), new, snap, remaining(x, y), changed(x, y), out, after).mpr(
+                    src.answer(names, delay(due), old, snap, remaining(x, y), original(x, y), out, after).mp(h)
+                )
+            },
+            λ h => {
+                have ⟨_, _, x, y, _, snap, _, _⟩ := h;
+                src.answer(names, delay(due), old, snap, remaining(x, y), original(x, y), out, after).mpr(
+                    edit.answer(names, delay(past), new, snap, remaining(x, y), changed(x, y), out, after).mp(h)
+                )
+            },
+        ⟩
+    }
+}

@@ -1,0 +1,80 @@
+// Bind a parsed definition, layout observations and a relocatable file
+// to the effect on the caller. No result, read order or code generation
+// hypothesis about the selected C compiler occurs in the machine theorem.
+export import self::loads;
+import std::core::result::{ Result };
+import std::data::list::list;
+import std::data::list::window;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::Shows;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Due {
+    struct SourceProof(src: Source::Fields::Input, names: Source::Fields::Names) {
+        body: Statement(Source::Fields::values),
+        parsed: src.read(names) = Some(body),
+        evaluated: (x, y: u64) → Source::Fields::Only(body, x, y, Source::Fields::remaining(x, y)),
+    }
+
+    struct Certificate(
+        t: Target, file: List<Byte>, src: Source::Fields::Input, names: Source::Fields::Names,
+        s: Source::Fields::Shape, x, p, y: List<ℕ>, code: Code,
+    ) {
+        source: SourceProof(src, names),
+        measured: Source::Fields::Measured(s, x, p, y),
+        symbol: Leaf(t, file, names.function, code.bytes()),
+        decoded: Code::RightWith([Feature::cmov], code),
+        run: Execution(t, s, code),
+    }
+
+    struct Agrees(
+        t: Target, src: Source::Fields::Input, names: Source::Fields::Names,
+        s: Source::Fields::Shape, space: Store::Space, mem: Store::Pointers::Heap, a: Store::Address,
+        x, y: u64, v, w: View,
+    ) {
+        frame: Frame::Returned(t, v, w),
+        amount: w.gpr.rax.to_nat() = x.to_nat() - y.to_nat(),
+        only: (out: std::core::result::Result<u64, Fault>) → (after: Store::Pointers::Heap) →
+            (src.Runs(names, s, space, mem, a, out, after) ↔ (out = Ok(w.gpr.rax) ∧ after = mem)),
+    }
+
+    namespace Certificate(
+        { t: Target }, { file: List<Byte> }, { src: Source::Fields::Input }, { names: Source::Fields::Names },
+        { s: Source::Fields::Shape }, { first, link, second: List<ℕ> }, { code: Code },
+        cert: Certificate(t, file, src, names, s, first, link, second, code),
+    ) {
+        fn Loaded(v: View, text: Linear → Option<Byte>) → Sort {
+            let k := cert.symbol.tables.text + cert.symbol.start;
+            grant(t, s, v, text).Holds(v.rip, file.drop(k).take(code.bytes().len()))
+        }
+
+        theorem implements(
+            space: Store::Space, mem: Store::Pointers::Heap, a, b: Store::Address, x, y: u64,
+            layout: Transfer::Layout(space), v: View,
+            defined: Source::Fields::Snapshot(s, space, mem, a, b, x, y),
+            at: At(t, s, space, mem, a, b, layout, v),
+            text: Linear → Option<Byte>,
+            loaded: cert.Loaded(v, text),
+            sound: Rights::Sound(grant(t, s, v, text)),
+            lands: v.returnTo().to_nat() < 2 ^ 47, up: v.flags.df = false,
+        ): Eventually(grant(t, s, v, text), Agrees(t, src, names, s, space, mem, a, x, y, v), v) {
+            let own := grant(t, s, v, text);
+            have held: own.Holds(v.rip, code.bytes()) := { rw(cert.symbol.bytes.right); loaded };
+            have ready: own.Holds(v.rip, code.bytes() ++ []) := { rw(append_nil); held };
+            have pg := Program::mk(sound, cert.decoded, Code::placed_in(own, v.rip, code, [], ready));
+            have ⟨stack, available⟩ := permissions(t, s, v, text);
+            have ran := cert.run(own, v, pg, Called::mk(stack, lands, up), available);
+            have ⟨_, direct, nested⟩ := loads(t, s, space, mem, a, b, x, y, layout, v, at, defined);
+            rw(direct, nested) in ran;
+            Eventually::weaken(own := own, P := Returned(t, v, Source::Fields::remaining(x, y)),
+                Q := Agrees(t, src, names, s, space, mem, a, x, y, v), v := v, ran, λ w h =>
+                Agrees::mk(h.frame, { rw(h.result); Source::Fields::amount(x, y) }, λ out after => {
+                    rw(h.result);
+                    src.answer(names, cert.source.body, cert.source.parsed, defined, Source::Fields::remaining(x, y),
+                        cert.source.evaluated(x, y), out, after)
+                }))
+        }
+    }
+}

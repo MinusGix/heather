@@ -1,0 +1,45 @@
+// The surrounding machine can own other data and code. For this
+// execution we prove a return using only the smaller read-only grant.
+export import self::file;
+import x86::Base::Lts;
+import x86::Base::Table;
+import x86::Config::Config;
+import x86::Isa;
+import x86::Machine::Machine;
+import x86::Machine::Processor;
+import x86::Thread::Assumptions;
+import x86::Thread::Inside;
+import x86::Thread::Shows;
+import x86::Thread::Theorem;
+import x86::Thread::Theorem::{ Arrives };
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Due::Certificate(
+    { target: Target }, { file: List<Byte> }, { src: Source::Fields::Input }, { names: Source::Fields::Names },
+    { s: Source::Fields::Shape }, { first, link, second: List<ℕ> }, { code: Code },
+    cert: Certificate(target, file, src, names, s, first, link, second, code),
+) {
+    theorem on_machine(
+        { n: ℕ }, { cfg: Config(n) }, { all: Rights }, { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) },
+        { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { t: ℕ }, { v: View },
+        start: Stands(n, cfg, all, run, calm, t, v),
+        space: Store::Space, mem: Store::Pointers::Heap, a, b: Store::Address, x, y: u64,
+        layout: Transfer::Layout(space),
+        defined: Source::Fields::Snapshot(s, space, mem, a, b, x, y),
+        at: At(target, s, space, mem, a, b, layout, v),
+        text: Linear → Option<Byte>,
+        loaded: cert.Loaded(v, text),
+        sub: Rights::Within(grant(target, s, v, text), all),
+        sound: Rights::Sound(grant(target, s, v, text)),
+        lands: v.returnTo().to_nat() < 2 ^ 47, up: v.flags.df = false,
+    ): Arrives(n, cfg, all, run, calm,
+        Eventually::Keeping(grant(target, s, v, text), v.mem, Agrees(target, src, names, s, space, mem, a, x, y, v)), t)
+    {
+        let own := grant(target, s, v, text);
+        let post := Agrees(target, src, names, s, space, mem, a, x, y, v);
+        have proof := cert.implements(space, mem, a, b, x, y, layout, v, defined, at, text, loaded, sound, lands, up);
+        one_thread(cfg, all, run, calm, Eventually::Keeping(own, v.mem, post), t, start.home, v, start.runs, start.ready,
+            start.shows, Eventually::inside(own := own, all := all, sub, Q := post, v := v, proof))
+    }
+}

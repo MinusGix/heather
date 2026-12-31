@@ -1,0 +1,40 @@
+// Small parser controls. Real declarations and definitions are selected
+// by byte interval from each translation unit in due.py.
+import self::delay;
+
+namespace C::Source::Fields::Checks {
+    fn names → Names { Names::mk(b"f", b"A", b"B", b"x", b"link", b"y") }
+
+    fn input(link, body: Text) → Input {
+        Input::mk(b"typedef struct a A;", b"typedef struct b B;", b"uint64_t x;", link, b"uint64_t y;", body)
+    }
+
+    fn body → Text {
+        b"uint64_t f(const A* p) { if (p->link->y>=p->x) return 0; return p->x-p->link->y; }"
+    }
+
+    theorem equality: input(b"B* link;", body).read(names) = Some(delay(due)) { Refl() }
+
+    theorem equivalent_tree:
+        input(b"B *link;", b"uint64_t f(const A* q) { if (q->link->y > q->x) {return 0;} return q->x-q->link->y; }")
+        .read(names) = Some(delay(past))
+    {
+        Refl()
+    }
+
+    theorem type_error: input(b"A* link;", body).read(names) = None { Refl() }
+
+    theorem volatile_member: input(b"B* volatile link;", body).read(names) = None { Refl() }
+
+    theorem wrong_path: input(b"B *link;", b"uint64_t f(const A* p) { return p->link->x; }").read(names) = None {
+        Refl()
+    }
+
+    theorem bare_parameter: input(b"B *link;", b"uint64_t f(const A* p) { return p; }").read(names) = None {
+        Refl()
+    }
+
+    theorem effect: input(b"B *link;", b"uint64_t f(const A* p) { p->link->y++; return p->x; }").read(names) = None {
+        Refl()
+    }
+}

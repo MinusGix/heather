@@ -1,0 +1,75 @@
+// Read two ordinary uint64_t fields. One belongs to the parameter
+// and one is reached through its pointer member. Keep these as reads of
+// an immutable heap throughout the call, including repeated occurrences.
+export import examples::c::source::read;
+export import examples::c::pointer::source;
+import std::core::option;
+import std::data::list::equal;
+
+namespace C::Source::Fields {
+    struct Input {
+        outer_type: Text,
+        inner_type: Text,
+        direct: Text,
+        link: Text,
+        nested: Text,
+        body: Text,
+    }
+
+    struct Names {
+        function: Text,
+        outer: Text,
+        inner: Text,
+        direct: Text,
+        link: Text,
+        nested: Text,
+    }
+
+    // These two slots hold the values read from memory. The C function
+    // takes one pointer. Its machine argument never supplies either slot.
+    fn values → Signature { Signature::mk([Param::word(64), Param::word(64)], [], 64, []) }
+
+    fn first → Expr(values.scope(), 64) { Expr::param(64, HList::In::of_get(0)) }
+
+    fn second → Expr(values.scope(), 64) { Expr::param(64, HList::In::of_get(1)) }
+
+    fn references(n: Names, p: Text) → References(values.scope()) {
+        References::mk(λ _ => None, λ id path =>
+            if id != p { None } else if path == [n.direct] { Some(Value::mk(64, false, first)) } else if path == [n.link, n.nested] { Some(Value::mk(64, false, second)) } else { None }, λ _ _ => None)
+    }
+
+    fn function(n: Names) → Parser<Text, Text × Command> {
+        let id <- symbol(b"uint64_t").then(name(standard)).before(symbol(b"("));
+        let p <- symbol(b"const").then(symbol(n.outer)).then(symbol(b"*")).then(name(standard)).before(symbol(b")"));
+        let body <- compound(standard, command(standard));
+        if id == n.function { Parser::pure((p, body)) } else { Parser::fail("unexpected function name") }
+    }
+
+    fn member → Parser<Text, Text> {
+        symbol(b"uint64_t").then(name([])).before(symbol(b";"))
+    }
+
+    fn pointer(ty: Text) → Parser<Text, Text> {
+        symbol(ty).then(symbol(b"*")).then(name([])).before(symbol(b";"))
+    }
+
+    // The enclosing record of each selected declaration and the meaning
+    // of uint64_t are checked separately against the translation unit.
+    fn Input::read(q: Input, n: Names) → Option<Statement(values)> {
+        let outer <- whole_text(Accessor::typedef_name, q.outer_type);
+        let inner <- whole_text(Accessor::typedef_name, q.inner_type);
+        let x <- whole_text(member, q.direct);
+        let next <- whole_text(pointer(inner.snd), q.link);
+        let y <- whole_text(member, q.nested);
+        let pair <- whole_text(function(n), q.body);
+        if outer.fst != inner.fst && outer.snd == n.outer && inner.snd == n.inner
+                        && distinct([n.function, n.outer, n.inner, b"uint64_t"])
+                    && width(standard, n.outer).is_none() && width(standard, n.inner).is_none()
+                && pair.fst != n.outer && pair.fst != n.inner && x != next
+            && x == n.direct && next == n.link && y == n.nested {
+                pair.snd.translate(values, λ _ => references(n, pair.fst), λ _ _ => None, [])
+            } else {
+                None
+            }
+    }
+}
