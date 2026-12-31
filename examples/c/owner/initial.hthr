@@ -1,9 +1,8 @@
-// Start at the real initializer entry. Stop immediately after the
-// callback store. Account for the queue insertion between the two
-// pointer stores, including the indirect write through the old tail.
+// Start at the first store sequence, after any platform-specific
+// calls. Preserve the caller's argument identities independently of
+// the registers that hold those arguments at this program point.
 export import self::delivery;
 export import examples::c::transfer::writes;
-import std::data::bitvec::ring;
 import x86::Thread::Pieces;
 import x86::Thread::Ranges;
 import x86::Thread::Steps::{ Eventually };
@@ -12,7 +11,7 @@ import x86::Thread::View::{ View };
 namespace C::Object::Work {
     struct Initializer {
         abi: Target,
-        spills: View → List<Linear>,
+        values: View → Args,
         before: Args → List<Effect::Put>,
         finish: Args → Linear → List<Effect::Put>,
         next: ℕ,
@@ -31,13 +30,9 @@ namespace C::Object::Work {
     }
 
     namespace Initializer(b: Initializer) {
-        fn values(v: View) → Args { args(b.abi, v) }
-
-        fn stack(v: View) → Stack { begin(v).save(b.spills(v)) }
-
         fn link(l: Source::Owner::Layout, v: View) → Bytewise {
             let q := b.values(v);
-            b.stack(v).mem.write(8, q.owner(l), q.parent)
+            v.mem.write(8, q.owner(l), q.parent)
         }
 
         fn mid(l: Source::Owner::Layout, v: View) → Bytewise {
@@ -62,34 +57,7 @@ namespace C::Object::Work {
         }
     }
 
-    struct Started(b: Initializer, own: Rights, v: View) {
-        readable: own.Reads(Range::mk(b.values(v).watcher(), 4)),
-        away: begin(v).Away(Range::mk(b.values(v).watcher(), 4), b.spills(v)),
-        open: v.mem.word(32, 4, b.values(v).watcher()) ≠ bv(0xffffffff, 32),
-    }
-
-    theorem Started::skip(
-        { b: Initializer }, { own: Rights }, { v: View },
-        q: Started(b, own, v),
-        zero: beq(b.stack(v).mem.word(32, 4, b.values(v).watcher()) - bv(0xffffffff, 32), bv(0, 32)) = true,
-    ): Empty {
-        let at := b.values(v).watcher();
-        let d := bv(0xffffffff, 32);
-        let x := b.stack(v).mem.word(32, 4, at);
-        have read: x = v.mem.word(32, 4, at) :=
-            Bytewise::same_word(_, _, 32, 4, at, begin(v).keeps(Range::mk(at, 4), b.spills(v), q.away));
-        have same: x - d = bv(0, 32) := BitVec::to_nat_inj(same_sound(zero));
-        have eq: x = d := {
-            have h := BitVec::sub_add_cancel(x, d);
-            rw(same, BitVec::zero_add) in h;
-            h.symm
-        };
-        q.open(read.symm.trans(eq))
-    }
-
     struct Access(b: Initializer, l: Source::Owner::Layout, own: Rights, v: View) {
-        spills: begin(v).Writes(own, b.spills(v)),
-        started: b.abi = Target::sysv → Started(b, own, v),
         pointer: own.Writes(Range::mk(b.values(v).owner(l), 8)),
         before: Effect::MayWrite(own, b.before(b.values(v))),
         queue: own.Reads(Range::mk(b.values(v).queue(), 8)),
@@ -100,7 +68,7 @@ namespace C::Object::Work {
 
     struct Written(b: Initializer, l: Source::Owner::Layout, v, u: View) {
         pc: u.rip = v.rip + bv(b.next, 64),
-        sp: u.gpr.rsp = b.stack(v).sp,
+        sp: u.gpr.rsp = v.gpr.rsp,
         mem: u.mem = b.done(l, v),
     }
 

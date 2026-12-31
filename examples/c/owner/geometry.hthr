@@ -2,7 +2,6 @@
 // that the caller must supply when the queue contains other objects.
 export import self::initial;
 import x86::Thread::Ranges;
-import x86::Thread::View::{ View };
 
 namespace C::Object::Work {
     namespace Args(q: Args) {
@@ -43,10 +42,5 @@ namespace C::Object::Work {
                 g(a, f)
             },
         }
-    }
-
-    struct Separate(b: Initializer, l: Source::Owner::Layout, v: View) {
-        stack: begin(v).Away(b.values(v).tail(), b.spills(v)),
-        tail: Range::mk(v.mem.word(64, 8, b.values(v).queue()), 8).Apart(b.values(v).link(l)),
     }
 }

@@ -18,42 +18,41 @@ namespace C::Object::Work {
     ) {
         theorem tail(
             { v: View },
-            space: Separate(b, l, v), embedded: b.values(v).handle = b.values(v).parent + bv(l.path.member, 64),
+            embedded: b.values(v).handle = b.values(v).parent + bv(l.path.member, 64),
         ): b.tail(l, v) = v.mem.word(64, 8, b.values(v).queue()) {
             let q := b.values(v);
             let slots := g.slots(q, embedded);
             have pre := Effect::remembers(b.link(l, v), q.queue(), b.before(q), slots.queue);
-            have first := Bytewise::write_elsewhere(b.stack(v).mem, 8, q.owner(l), q.parent, q.tail(), slots.child);
-            have earlier := begin(v).keeps(q.tail(), b.spills(v), space.stack);
-            pre.trans(Bytewise::same_word(_, _, 64, 8, q.queue(), first)).trans(
-                Bytewise::same_word(_, _, 64, 8, q.queue(), earlier)
-            )
+            have first := Bytewise::write_elsewhere(v.mem, 8, q.owner(l), q.parent, q.tail(), slots.child);
+            pre.trans(Bytewise::same_word(_, _, 64, 8, q.queue(), first))
         }
 
         theorem survives(
             { v: View },
-            space: Separate(b, l, v), embedded: b.values(v).handle = b.values(v).parent + bv(l.path.member, 64),
+            embedded: b.values(v).handle = b.values(v).parent + bv(l.path.member, 64),
+            apart: Range::mk(v.mem.word(64, 8, b.values(v).queue()), 8).Apart(b.values(v).link(l)),
         ): b.done(l, v).word(64, 8, b.values(v).owner(l)) = b.values(v).parent {
             let q := b.values(v);
             let slots := g.slots(q, embedded);
             have final := Bytewise::write_elsewhere(b.insert(l, v), 8, q.saved(l), q.callback, q.link(l), slots.save);
             have before := Effect::remembers(b.link(l, v), q.owner(l), b.before(q), slots.pre);
             have post := Effect::remembers(b.mid(l, v), q.owner(l), b.rest(l, v),
-                slots.post(b.tail(l, v), { rw(g.tail(space, embedded)); space.tail }));
+                slots.post(b.tail(l, v), { rw(g.tail(embedded)); apart }));
             Bytewise::same_word(_, _, 64, 8, q.owner(l), final).trans(post).trans(before).trans(
-                Bytewise::word_kept(b.stack(v).mem, q.owner(l), q.parent)
+                Bytewise::word_kept(v.mem, q.owner(l), q.parent)
             )
         }
 
         theorem fields(
             match_offset: l.write = l.path.back,
             { v, u: View },
-            space: Separate(b, l, v), embedded: b.values(v).handle = b.values(v).parent + bv(l.path.member, 64),
+            embedded: b.values(v).handle = b.values(v).parent + bv(l.path.member, 64),
+            apart: Range::mk(v.mem.word(64, 8, b.values(v).queue()), 8).Apart(b.values(v).link(l)),
             stores: Written(b, l, v, u),
         ): Stored(l, b.values(v).parent, b.values(v).handle, b.values(v).callback, u.mem) {
             let q := b.values(v);
             rw(stores.mem);
-            Stored::mk({ rw(-match_offset); g.survives(space, embedded) },
+            Stored::mk({ rw(-match_offset); g.survives(embedded, apart) },
                 Bytewise::word_kept(b.insert(l, v), q.saved(l), q.callback))
         }
     }
