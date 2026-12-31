@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import errname_clients as clients
+import errname_arms
 import errname_input as names
 import errname_link
 import errname_proof
@@ -45,6 +46,9 @@ def confirm(report, items):
         item["source_theorem"] = f"C::Source::ErrName::Caller{i}Copy{j}::equivalent"
         if version == "forward":
             item["routes"] = [errname_link.label(item, items[j], k) + "::returns" for k in range(len(image["calls"]))]
+            measured = errname_arms.inspect(item, row, image)
+            require(item.setdefault("paths", measured) == measured, "changed error-name interval")
+            item["cases"] = errname_link.group(item, items[j]) + "::covered"
     require(not expected, "missing client")
     return sum(len(link.get("routes", [])) for link in report["links"])
 

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import errname_checks as audit
 import errname_clients as clients
+import errname_cover as cover
 import errname_link as links
 import errname_proof as proof
 from flag_clients import digest
@@ -31,6 +32,7 @@ def run(opt, providers):
     save()
     record["names"] = proof.prove(opt.out, "names", proof.proposal(rows, providers))
     record["routes"] = proof.prove(opt.out, "routes", links.proposal(record["links"], providers))
+    record["arms"] = proof.prove(opt.out, "arms", cover.proposal(record["links"], providers))
     save()
     if opt.controls:
         for row in rows:
@@ -41,7 +43,8 @@ def run(opt, providers):
     current = clients.providers(opt.strings)
     require(digest(inputs) == record["strings_sha256"] and current == providers, "different provider inputs")
     require(audit.confirm(record, current) == record["sites"], "changed call sites")
-    for key, text in [("names", proof.proposal(rows, current)), ("routes", links.proposal(record["links"], current))]:
+    for key, text in [("names", proof.proposal(rows, current)), ("routes", links.proposal(record["links"], current)),
+                      ("arms", cover.proposal(record["links"], current))]:
         require(sha256(text.encode()) == record[key]["proposal_sha256"], "changed proposal")
         verify_replay(opt.out, key, record[key])
     record["status"] = "checked"

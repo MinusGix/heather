@@ -1,0 +1,96 @@
+// Clang's branches and the late GCC moves can all share the same
+// call proof. The address of the argument-setting instruction, the
+// fallthrough and the call are checked independently of the label.
+export import self::address;
+import x86::Thread::View::{ View };
+import x86::Thread::Shows;
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::ErrName {
+    struct AtCall(b: Build, q: Input(b), pc: Linear, w: View) {
+        here: w.rip = pc,
+        ready: Prepared(b, q, w),
+    }
+
+    theorem set_buffer(
+        { b: Build }, { q: Input(b) }, { w: View },
+        pg: Program(q.own, w.rip, setup(b, false)),
+        s: Staged(b, q.v, w),
+        args: pending(b, false, w) = q.args(),
+    ): Eventually(q.own, AtCall(b, q, w.rip + bv(3, 64)), w) {
+        have f := s.frame;
+        have place := Linear::plus_zero(w.rip).symm;
+        match b {
+            gcc => Program::run(own := q.own, base := w.rip, lines := setup(Build::gcc, false), pg,
+                [3], AtCall(Build::gcc, q, w.rip + bv(3, 64)), 0, w, place, λ us =>
+                AtCall::mk(Refl(), ⟨⟨⟨f.stack, f.saved, f.kept, f.vec, f.direction, ()⟩, s.memory⟩, args⟩)),
+            clang => Program::run(own := q.own, base := w.rip, lines := setup(Build::clang, false), pg,
+                [3], AtCall(Build::clang, q, w.rip + bv(3, 64)), 0, w, place, λ us =>
+                AtCall::mk(Refl(), ⟨⟨⟨f.stack, f.saved, f.kept, f.vec, f.direction, ()⟩, s.memory⟩, args⟩)),
+            mingw => Program::run(own := q.own, base := w.rip, lines := setup(Build::mingw, false), pg,
+                [3], AtCall(Build::mingw, q, w.rip + bv(3, 64)), 0, w, place, λ us =>
+                AtCall::mk(Refl(), ⟨⟨⟨f.stack, f.saved, f.kept, f.vec, f.direction, ⟨f.extra.left, f.extra.right⟩⟩, s.memory⟩, args⟩)),
+            winclang => Program::run(own := q.own, base := w.rip, lines := setup(Build::winclang, false), pg,
+                [3], AtCall(Build::winclang, q, w.rip + bv(3, 64)), 0, w, place, λ us =>
+                AtCall::mk(Refl(), ⟨⟨⟨f.stack, f.saved, f.kept, f.vec, f.direction, ⟨f.extra.left, f.extra.right⟩⟩, s.memory⟩, args⟩)),
+        }
+    }
+
+    namespace Addressed(
+        { b: Build }, { q: Input(b) }, { restore: Bool }, { pc: Linear }, { w: View },
+        state: Addressed(b, q, restore, pc, w),
+    ) {
+        theorem reach(to: Linear, pg: Program(q.own, to, setup(b, restore))):
+            Eventually(q.own, AtCall(b, q, to + bv(if restore { 0 } else { 3 }, 64)), w.at(to))
+        {
+            let z := w.at(to);
+            have f := state.staged.frame.pass(z := z, Refl(), ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩);
+            have s: Staged(b, q.v, z) := ⟨f, state.staged.memory⟩;
+            have args := state.args;
+            match restore {
+                true => {
+                    have at: z.rip = to + bv(0, 64) := Linear::plus_zero(to).symm;
+                    have equal: Transfer::job(b.abi(), z) = Transfer::job(b.abi(), w) := {
+                        rw(Transfer::job);
+                        match b.abi() {
+                            sysv => Refl(),
+                            windows => Refl(),
+                        }
+                    };
+                    Eventually::now(z, AtCall::mk(at, ⟨s, equal.trans(args)⟩))
+                },
+                false => {
+                    have same: pending(b, false, z) = pending(b, false, w) := match b {
+                        gcc => Refl(),
+                        clang => Refl(),
+                        mingw => Refl(),
+                        winclang => Refl(),
+                    };
+                    set_buffer(q := q, w := z, pg, s, same.trans(args))
+                },
+            }
+        }
+    }
+
+    namespace Arm::Checked({ b: Build }, { label: Source::Text }, { a: Arm }, c: Checked(b, label, a)) {
+        theorem arrive(
+            { q: Input(b) }, { bias: Linear },
+            sound: Rights::Sound(q.own),
+            ready: a.Loaded(q.own, bias),
+            placed: q.literal() = a.text.at(bias),
+            { w: View },
+            e: Entered(b, q.v, a, bias, w),
+        ): Eventually(q.own, AtCall(b, q, bias + bv(a.call(), 64)), w) {
+            have pg := a.setup.program(sound, c.final, ready.setup);
+            let post := AtCall(b, q, bias + bv(a.call(), 64));
+            Eventually::then(own := q.own, P := Addressed(b, q, a.restore, a.next.at(bias)), Q := post, v := w,
+                c.load(q := q, sound, ready, placed, e), λ z state => {
+                    have run := state.reach(a.setup.at(bias), pg);
+                    have to: a.setup.at(bias) + bv(if a.restore { 0 } else { 3 }, 64) = bias + bv(a.call(), 64) :=
+                        Linear::plus_plus(bias, a.setup.pc, _);
+                    rw(to) in run;
+                    c.branch.go(sound, ready.next, ready.low, Q := post, z, state.here, run)
+                })
+        }
+    }
+}

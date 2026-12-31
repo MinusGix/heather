@@ -8,9 +8,13 @@ from strings_links import member, name
 from strings_proof import object_data
 
 
-def label(item, provider, index):
+def group(item, provider):
     prefix = name(item["copy"], provider)
-    return f"C::Object::Lift::{prefix}::Caller{item['caller']}::Site{index}"
+    return f"C::Object::Lift::{prefix}::Caller{item['caller']}"
+
+
+def label(item, provider, index):
+    return f"{group(item, provider)}::Site{index}"
 
 
 def sites(item, caller, provider):

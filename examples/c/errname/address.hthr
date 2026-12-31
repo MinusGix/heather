@@ -1,0 +1,120 @@
+// Check the RIP-relative argument under relocation. The source
+// layout may share identical literals. It must put this one at
+// the address computed by the code.
+export import self::arm;
+import x86::Thread::Operands;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::ErrName {
+    fn pending(b: Build, restore: Bool, w: View) → Transfer::Job {
+        let j := Transfer::job(b.abi(), w);
+        if restore { j } else { j with { to = holder(b, w) } }
+    }
+
+    struct Addressed(b: Build, q: Input(b), restore: Bool, pc: Linear, w: View) {
+        staged: Staged(b, q.v, w),
+        here: w.rip = pc,
+        args: pending(b, restore, w) = q.args(),
+    }
+
+    theorem job_eq({ a, b: Transfer::Job }, to: a.to = b.to, from: a.from = b.from, n: a.n = b.n): a = b {
+        match a {
+            Transfer::Job::mk(d, s, k) => match b {
+                Transfer::Job::mk(e, t, l) => {
+                    have x: d = e := to;
+                    have y: s = t := from;
+                    have z: k = l := n;
+                    rw(x, y, z)
+                },
+            },
+        }
+    }
+
+    theorem before_jump(
+        { b: Build }, { q: Input(b) }, { w: View }, rel: ℕ, restore: Bool,
+        pg: Program(q.own, w.rip, head(b, restore, rel)),
+        s: Staged(b, q.v, w),
+        n: count(b, restore, w) = b.size(q.v),
+        pc: Linear,
+        next: w.rip + bv(if restore { 13 } else { 7 }, 64) = pc,
+        text: Act::moved((if restore { w.rip + bv(6, 64) } else { w.rip }) + bv(7, 64), bv(rel, 64)) = q.literal(),
+    ): Eventually(q.own, Addressed(b, q, restore, pc), w) {
+        have f := s.frame;
+        have buf := f.buffer;
+        have place := Linear::plus_zero(w.rip).symm;
+        match b {
+            gcc => match restore {
+                true => Program::run(own := q.own, base := w.rip, lines := head(Build::gcc, true, rel),
+                    pg, [13], Addressed(Build::gcc, q, true, pc), 0, w, place, λ us =>
+                    Addressed::mk(⟨⟨f.stack, f.saved, f.kept, f.vec, f.direction, ()⟩, s.memory⟩,
+                        next, job_eq(buf, text, n))),
+                false => Program::run(own := q.own, base := w.rip, lines := head(Build::gcc, false, rel),
+                    pg, [7], Addressed(Build::gcc, q, false, pc), 0, w, place, λ us =>
+                    Addressed::mk(⟨⟨f.stack, f.saved, f.kept, f.vec, f.direction, ()⟩, s.memory⟩,
+                        next, job_eq(buf, text, n))),
+            },
+            clang => match restore {
+                true => Program::run(own := q.own, base := w.rip, lines := head(Build::clang, true, rel),
+                    pg, [13], Addressed(Build::clang, q, true, pc), 0, w, place, λ us =>
+                    Addressed::mk(⟨⟨f.stack, f.saved, f.kept, f.vec, f.direction, ()⟩, s.memory⟩,
+                        next, job_eq(buf, text, n))),
+                false => Program::run(own := q.own, base := w.rip, lines := head(Build::clang, false, rel),
+                    pg, [7], Addressed(Build::clang, q, false, pc), 0, w, place, λ us =>
+                    Addressed::mk(⟨⟨f.stack, f.saved, f.kept, f.vec, f.direction, ()⟩, s.memory⟩,
+                        next, job_eq(buf, text, n))),
+            },
+            mingw => match restore {
+                true => Program::run(own := q.own, base := w.rip, lines := head(Build::mingw, true, rel),
+                    pg, [13], Addressed(Build::mingw, q, true, pc), 0, w, place, λ us =>
+                    Addressed::mk(⟨⟨f.stack, f.saved, f.kept, f.vec, f.direction, ⟨f.extra.left, f.extra.right⟩⟩, s.memory⟩,
+                        next, job_eq(buf, text, n))),
+                false => Program::run(own := q.own, base := w.rip, lines := head(Build::mingw, false, rel),
+                    pg, [7], Addressed(Build::mingw, q, false, pc), 0, w, place, λ us =>
+                    Addressed::mk(⟨⟨f.stack, f.saved, f.kept, f.vec, f.direction, ⟨f.extra.left, f.extra.right⟩⟩, s.memory⟩,
+                        next, job_eq(buf, text, n))),
+            },
+            winclang => match restore {
+                true => Program::run(own := q.own, base := w.rip, lines := head(Build::winclang, true, rel),
+                    pg, [13], Addressed(Build::winclang, q, true, pc), 0, w, place, λ us =>
+                    Addressed::mk(⟨⟨f.stack, f.saved, f.kept, f.vec, f.direction, ⟨f.extra.left, f.extra.right⟩⟩, s.memory⟩,
+                        next, job_eq(buf, text, n))),
+                false => Program::run(own := q.own, base := w.rip, lines := head(Build::winclang, false, rel),
+                    pg, [7], Addressed(Build::winclang, q, false, pc), 0, w, place, λ us =>
+                    Addressed::mk(⟨⟨f.stack, f.saved, f.kept, f.vec, f.direction, ⟨f.extra.left, f.extra.right⟩⟩, s.memory⟩,
+                        next, job_eq(buf, text, n))),
+            },
+        }
+    }
+
+    namespace Arm::Checked({ b: Build }, { label: Source::Text }, { a: Arm }, c: Checked(b, label, a)) {
+        theorem load(
+            { q: Input(b) }, { bias: Linear },
+            sound: Rights::Sound(q.own),
+            ready: a.Loaded(q.own, bias),
+            placed: q.literal() = a.text.at(bias),
+            { w: View },
+            e: Entered(b, q.v, a, bias, w),
+        ): Eventually(q.own, Addressed(b, q, a.restore, a.next.at(bias)), w) {
+            have pg: Program(q.own, w.rip, head(b, a.restore, a.rel)) := {
+                rw(e.here);
+                a.code.program(sound, c.prefix, ready.code)
+            };
+            have at: w.rip + bv(a.length(), 64) = a.next.at(bias) := {
+                rw(e.here, Fragment::at, Linear::plus_plus, c.following);
+                Refl()
+            };
+            have loc := a.code.relative(bias, w.rip, a.length(), a.rel, a.text.pc, e.here, c.address);
+            rw(at, Follows::moved_sum) in loc;
+            have end: (if a.restore { w.rip + bv(6, 64) } else { w.rip }) + bv(7, 64) = w.rip + bv(a.length(), 64) := {
+                rw(Arm::length);
+                match a.restore {
+                    true => Linear::plus_plus(w.rip, 6, 7),
+                    false => Refl(),
+                }
+            };
+            before_jump(q := q, a.rel, a.restore, pg, e.staged, e.size, a.next.at(bias), at,
+                { rw(end, at); loc.trans(placed.symm) })
+        }
+    }
+}
