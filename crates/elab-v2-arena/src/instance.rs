@@ -721,6 +721,7 @@ impl Elab<'_, '_> {
     /// Find the instances whose classes are known already. A comparison may
     /// need the operations they supply. Tells whether there were any.
     pub fn resolve_known(&mut self) -> Result<bool> {
+        let _phase = trace::phase_of("elab", "instances");
         let mut found = false;
         loop {
             let (mut ready, mut waiting) = (vec![], vec![]);
@@ -884,6 +885,7 @@ impl Elab<'_, '_> {
     }
 
     pub fn resolve(&mut self) -> Result<()> {
+        let _phase = trace::phase_of("elab", "instances");
         let (mut found, mut goals) = (vec![], std::collections::VecDeque::from(std::mem::take(&mut self.pending)));
         let mut reads = vec![];
         let mut all_settled = false;

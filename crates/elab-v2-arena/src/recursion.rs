@@ -87,6 +87,7 @@ impl Module {
         &mut self, ast: &mut Cow<'_, s::Ast<'_>>, root: s::DeclId,
         accept: &mut impl FnMut(Checked), scratch: &mut Scratch, original: Option<Box<Error>>,
     ) -> Result<()> {
+        let _phase = trace::phase_of("elab", "decreases");
         let theorem = matches!(ast[root].kind.item, Item::Theorem(..));
         let first = ast.needs_measure(root);
         let (Item::Fn(h, ..) | Item::Theorem(h, ..)) = &ast[root].kind.item else { return Err("expected a function".into()) };

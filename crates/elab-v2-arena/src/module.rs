@@ -650,6 +650,7 @@ impl Module {
         accept: &mut impl FnMut(Checked), scratch: &mut Scratch, original: Box<Error>,
     ) -> Result<()> {
         if self.forward.get() || original.is_lost() || !original.stating && !matches!(ast[root].kind.item, Item::Theorem(..) | Item::Fn(..)) { return Err(original) }
+        let _phase = trace::phase_of("elab", "retry_forward");
         (*self.forward.get_mut(), self.restate) = (true, original.stating);
         let result = self.item(ast, root, accept, scratch)
             .or_else(|e| self.retry_tactics(ast, root, accept, scratch, e));
@@ -666,6 +667,7 @@ impl Module {
     ) -> Result<()> {
         if !self.presumed.get() || matches!(ast[root].kind.item, Item::Namespace(..))
             || original.resource && original.message == LONG_CERTIFICATE { return Err(original) }
+        let _phase = trace::phase_of("elab", "retry_certain");
         (*self.certain.get_mut(), self.restate) = (true, original.stating);
         let result = self.item(ast, root, accept, scratch)
             .or_else(|e| self.retry_tactics(ast, root, accept, scratch, e));
@@ -903,6 +905,7 @@ impl Module {
             let found = std::mem::take(&mut el.loops);
             Ok((ty, body, lends, key, found))
         })?;
+        let finishing = trace::phase_of("elab", "finish");
         let univ_params = arena.levels.generalize()?;
         if matches!(item, Item::Theorem(..)) { arena.settle_proof(ty)?; }
         arena.finish()?;
@@ -926,6 +929,7 @@ impl Module {
             body = body.map(|x| arena.settled(x, same, 0)).transpose()?;
         }
         self.settled()?;
+        drop(finishing);
         let cp = self.db.get_mut().checkpoint();
         let exporting = trace::phase("export");
         let lift_enabled = matches!(item, Item::Fn(..))

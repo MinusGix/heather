@@ -263,6 +263,7 @@ impl Module {
     /// Declare functions, or theorems, that call each other.
     #[cold]
     pub(in crate) fn together(&mut self, ast: &s::Ast<'_>, ids: &[s::DeclId], accept: &mut impl FnMut(Checked), scratch: &mut Scratch) -> Result<()> {
+        let _phase = crate::trace::phase_of("elab", "decreases");
         let theorem = matches!(ast[ids[0]].kind.item, s::Item::Theorem(..));
         let mut names = vec![];
         for &id in ids {

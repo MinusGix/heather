@@ -73,6 +73,8 @@ dependencies = [
  "heather-k1-arena",
  "heather-k1-modules",
  "heather-k1-omega",
+ "heather-k1-store",
+ "heather-k1-tactics",
  "heather-syntax-v2",
  "heather-trace",
 ]
