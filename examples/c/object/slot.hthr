@@ -1,0 +1,70 @@
+// The loader must put the relocation's addend plus the load
+// bias at the offset in its R_X86_64_RELATIVE record. This is a
+// condition on memory. No execution of a loader is assumed here.
+export import self::materialize;
+import native::elf::parse;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Fetch;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Materialize {
+    fn Initializes(row: List<Byte>, bias: Linear, x: View) → Sort {
+        ∃ at: ℕ, ∃ addend: ℕ,
+            Elf::Raw::parse_rela_entry(row) = Some(Elf::Raw::Rela::mk(at, 8, 0, addend))
+                ∧ x.mem.word(64, 8, bias + bv(at, 64)) = bias + bv(addend, 64)
+    }
+
+    struct Pair(a, b: Fragment, da, db, slot, dest: ℕ, row: List<Byte>) {
+        load: Checked(true, a, da, slot),
+        lea: Checked(false, b, db, dest),
+        site: a.pc = b.pc,
+        size: row.len() = 24,
+        fixup: Elf::Raw::parse_rela_entry(row) = Some(Elf::Raw::Rela::mk(slot, 8, 0, dest)),
+    }
+
+    namespace Pair(
+        { a, b: Fragment }, { da, db, slot, dest: ℕ }, { row: List<Byte> },
+        p: Pair(a, b, da, db, slot, dest, row),
+    ) {
+        theorem exact(x, y: View, bias: Linear, initial: Same(x, y)):
+            Same(after(x, x.mem.word(64, 8, bias + bv(slot, 64))), after(y, bias + bv(dest, 64)))
+                ↔ Initializes(row, bias, x)
+        {
+            have iff := criterion(x, y, bias, slot, dest, initial);
+            ⟨λ eq => ⟨slot, dest, p.fixup, iff.mp(eq)⟩, λ ready => {
+                have ⟨at, addend, tagged, contents⟩ := ready;
+                have record := Option::some_inj(tagged.symm.trans(p.fixup));
+                have loc := cong_fn(λ (r: Elf::Raw::Rela) => r.r_offset, record);
+                have val := cong_fn(λ (r: Elf::Raw::Rela) => r.r_addend, record);
+                have place: at = slot := loc;
+                have value: addend = dest := val;
+                rw(place, value) in contents;
+                iff.mpr(contents)
+            }⟩
+        }
+
+        theorem both(
+            { left, right: Rights }, { x, y: View }, { bias: Linear },
+            l: Rights::Sound(left), r: Rights::Sound(right),
+            before: a.Loaded(left, bias),
+            after_link: b.Loaded(right, bias),
+            initial: Same(x, y),
+            start: x.rip = a.at(bias),
+            read: left.Reads(Range::mk(bias + bv(slot, 64), 8)),
+        ): Eventually(left, Done(x, x.mem.word(64, 8, bias + bv(slot, 64))), x)
+            ∧ Eventually(right, Done(y, bias + bv(dest, 64)), y)
+            ∧ (Same(after(x, x.mem.word(64, 8, bias + bv(slot, 64))), after(y, bias + bv(dest, 64)))
+                ↔ Initializes(row, bias, x))
+        {
+            have eq: (x with { mem = y.mem }) = y := initial;
+            have pc: x.rip = y.rip := cong_fn(λ (v: View) => v.rip, eq);
+            have at: y.rip = b.at(bias) := { rw(-pc, start, Fragment::at, p.site); Refl() };
+            ⟨p.load.step(l, before, start, λ _ => read),
+                p.lea.step(r, after_link, at, λ bad => false_elim(impossible_ft(bad))),
+                p.exact(x, y, bias, initial)⟩
+        }
+    }
+}

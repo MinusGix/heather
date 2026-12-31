@@ -1,0 +1,102 @@
+// Two ways the linker can materialize a function pointer in RDX.
+// Neither writes memory or flags. Only the load through the slot
+// requires eight readable bytes with the resolved pointer in them.
+export import self::embedded;
+import std::word;
+import x86::Thread::Fetch;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+import x86::Thread::Asm;
+import x86::Thread::Operands;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Ranges;
+
+namespace C::Object::Materialize {
+    fn code(load: Bool, d: ℕ) → Code {
+        let src := Address(seg = Seg::ds, origin = AddrOrigin::rip, disp = bv(d, 64), addressSize = Size16Up::b64);
+        let op := if load {
+            Asm::load(Size::b64, Gpr::rdx, src)
+        } else {
+            Instr::move(Move::lea(Size16Up::b64, Gpr::rdx, src))
+        };
+        [asm([0x48, if load { 0x8b } else { 0x8d }, 0x15,
+            d % 256, (d / 256) % 256, (d / 65536) % 256, (d / 16777216) % 256], op)]
+    }
+
+    fn after(v: View, answer: Linear) → View {
+        v with { gpr = v.gpr with { rdx = answer }, rip = v.rip + bv(7, 64) }
+    }
+
+    fn Done(v: View, answer: Linear, w: View) → Sort { w = after(v, answer) }
+
+    fn address(v: View, d: ℕ) → Linear { Act::moved(v.rip + bv(7, 64), bv(d, 64)) }
+
+    theorem direct(
+        { own: Rights }, v: View, d: ℕ,
+        pg: Program(own, v.rip, code(false, d)),
+    ): Eventually(own, Done(v, address(v, d)), v) {
+        Program::run(own := own, base := v.rip, lines := code(false, d), pg, [7],
+            Done(v, address(v, d)), 0, v, Linear::plus_zero(v.rip).symm, λ us => Refl())
+    }
+
+    theorem indirect(
+        { own: Rights }, v: View, d: ℕ,
+        pg: Program(own, v.rip, code(true, d)),
+        live: own.Reads(Range::mk(address(v, d), 8)),
+    ): Eventually(own, Done(v, v.mem.word(64, 8, address(v, d))), v) {
+        Program::run(own := own, base := v.rip, lines := code(true, d), pg, [7],
+            Done(v, v.mem.word(64, 8, address(v, d))), 0, v, Linear::plus_zero(v.rip).symm,
+            λ us => (Rights::reading(address(v, d), 8, live), Refl()))
+    }
+
+    // Code and data can occupy different memory in the two images.
+    // Compare the non-memory part of each view. Each step preserves
+    // all of its own initial memory, including the unmodified slot.
+    fn Same(x, y: View) → Sort { (x with { mem = y.mem }) = y }
+
+    theorem same(x, y: View, a, b: Linear, initial: Same(x, y)): Same(after(x, a), after(y, b)) ↔ a = b {
+        have prior: (x with { mem = y.mem }) = y := initial;
+        ⟨λ h => cong_fn(λ (v: View) => v.gpr.rdx, h), λ eq => { rw(-prior, eq); Refl() }⟩
+    }
+
+    struct Checked(load: Bool, s: Fragment, d, dest: ℕ) {
+        syntax: s.Checked(code(load, d)),
+        target: bv(s.pc + (7 + d), 64) = bv(dest, 64),
+    }
+
+    fn value(load: Bool, v: View, base: Linear) → Linear {
+        if load { v.mem.word(64, 8, base) } else { base }
+    }
+
+    theorem Checked::step(
+        { load: Bool }, { s: Fragment }, { d, dest: ℕ },
+        c: Checked(load, s, d, dest),
+        { own: Rights }, { v: View }, { bias: Linear },
+        sound: Rights::Sound(own),
+        held: s.Loaded(own, bias),
+        start: v.rip = s.at(bias),
+        read: load = true → own.Reads(Range::mk(bias + bv(dest, 64), 8)),
+    ): Eventually(own, Done(v, value(load, v, bias + bv(dest, 64))), v) {
+        have pg: Program(own, v.rip, code(load, d)) := { rw(start); s.program(sound, c.syntax, held) };
+        have there := s.relative(bias, v.rip, 7, d, dest, start, c.target);
+        rw(Follows::moved_sum) in there;
+        have addr: address(v, d) = bias + bv(dest, 64) := there;
+        rw(-addr) in read;
+        rw(-addr);
+        match load generalizing (pg, read) {
+            true => indirect(v, d, pg, read(Refl())),
+            false => direct(v, d, pg),
+        }
+    }
+
+    theorem criterion(x, y: View, bias: Linear, slot, dest: ℕ, initial: Same(x, y)):
+        Same(after(x, value(true, x, bias + bv(slot, 64))), after(y, value(false, y, bias + bv(dest, 64))))
+            ↔ x.mem.word(64, 8, bias + bv(slot, 64)) = bias + bv(dest, 64)
+    {
+        same(x, y, x.mem.word(64, 8, bias + bv(slot, 64)), bias + bv(dest, 64), initial)
+    }
+}
