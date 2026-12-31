@@ -863,7 +863,7 @@ def module(functions, proofs=(), imported=None, request=None, *, headers=False):
                   uses, [*functions, *proofs], request)
 
 
-def load(tree, target, name, expanded, mode, contract=None):
+def load(tree, target, name, expanded, mode, contract=None, *, scalar_policy=None):
     """Require a checked reading of the selected bytes in every mode."""
     if contract:
         if mode and mode != CONTRACTS[contract].mode:
@@ -884,6 +884,12 @@ def load(tree, target, name, expanded, mode, contract=None):
         try:
             return reader.memory(name, expanded)
         except Attempts as other:
+            if scalar_policy:
+                import scalar_source
+                try:
+                    return scalar_source.module(expanded, name, span(reader.select(name)), scalar_policy)
+                except Unsupported:
+                    pass  # Keep the more specific diagnostics of the other readers.
             raise Attempts([("function", Obstacle.snapshot(refused)), *other.errors]) from None
 
 
@@ -932,7 +938,7 @@ def main():
     cli.add_argument("--list", action="store_true", help="show candidates and the first obstacle for each refusal")
     cli.add_argument("--load", type=Path, metavar="DIR",
                      help="check one import and arena replay, save the inputs and evidence in a new directory")
-    cli.add_argument("--prove-as", choices=CONTRACTS,
+    cli.add_argument("--prove-as", choices=[*CONTRACTS, "defined"],
                      help="with --load, require a proof of this source contract on the imported definition")
     cli.add_argument("--target", choices=TARGETS, help="default: linux")
     cli.add_argument("--std", choices=DIALECTS, help="default: c17")
@@ -952,6 +958,9 @@ def main():
                         help="read a void procedure over byte arrays and check its definition bytes")
     memory.add_argument("--driver", action="store_true",
                         help="read a straight-line caller and the external prototypes it uses")
+    memory.add_argument("--scalar", action="store_true",
+                        help="let Heather read one int or unsigned return expression directly after preprocessing")
+    cli.add_argument("--wrap", action="store_true", help="use signed wraparound for --scalar without a database")
     cli.add_argument("-I", dest="includes", action="append", default=[])
     cli.add_argument("-D", dest="defines", action="append", default=[])
     args = cli.parse_args()
@@ -963,6 +972,15 @@ def main():
         cli.error("--load takes a function and already saves its receipt and expanded input")
     if args.prove_as and not args.load:
         cli.error("--prove-as requires --load DIR")
+    if args.prove_as == "defined":
+        if args.procedure or args.driver:
+            cli.error("defined needs the scalar reader")
+        args.scalar = True
+    if args.scalar and (args.gcc_info or args.build_warnings or args.source_proof or
+                        args.prove_as not in (None, "defined")):
+        cli.error("--scalar reads the expanded text directly and supports --prove-as defined")
+    if args.wrap and (not args.scalar or args.database):
+        cli.error("--wrap requires --scalar without a database")
     if args.gcc_info:
         if not args.load or not args.database:
             cli.error("--gcc-info requires --database and --load DIR")
@@ -989,12 +1007,17 @@ def main():
             if args.target or args.std or flags:
                 raise Unsupported("do not override flags or the target from a compilation database")
             build = Compilation.select(args.database, args.source, args.entry)
-            target, std = profile(invoke(build.probe, b"", build.directory))
+            probe = invoke(build.probe, b"", build.directory)
+            if args.scalar:
+                from scalar_source import integer_profile
+                target, std = integer_profile(probe)
+            else:
+                target, std = profile(probe)
         elif args.entry is not None:
             raise Unsupported("--entry requires --database")
-        receipt = {} if args.receipt or args.source_proof or args.procedure or args.driver or args.load else None
         mode = ("procedure" if args.procedure else "driver" if args.driver else
                 "function" if args.source_proof else None)
+        receipt = {} if args.receipt or args.load or mode or args.scalar else None
         if args.gcc_info:
             import gcc_load
             graph, expanded = gcc_load.load(args.source, build, target, std, args.function, mode, args.prove_as, receipt)
@@ -1002,22 +1025,50 @@ def main():
                 print(receipt["parse_diagnostics"], file=sys.stderr)
             save_checked(args.load, graph, expanded, receipt)
             return
-        with tempfile.TemporaryFile() as dump:
-            tree, expanded = translation_unit(args.source, target, std, flags, receipt, args.save_input, build,
-                                              build_warnings=args.build_warnings, dump=dump)
-            if args.build_warnings and receipt.get("parse_diagnostics"):
-                print(receipt["parse_diagnostics"], file=sys.stderr)
-            if args.load or args.source_proof or args.driver or args.procedure:
-                graph, detail = load(tree, target, args.function, expanded, mode, args.prove_as)
+        if args.scalar:
+            import scalar_source
+            if args.wrap and args.source.suffix != ".i":
+                flags.append("-fwrapv")
+            _, expanded = preprocess(args.source, target, std, flags, receipt, build)
+            if receipt["preprocess"] and not build:
+                program = receipt["preprocess"][0]
+                receipt["clang_version"] = invoke([program, "--version"]).decode().splitlines()[0]
+            if args.save_input:
+                args.save_input.write_bytes(expanded)
+            rows = scalar_source.candidates(receipt, expanded)
+            if not args.list:
+                loc = scalar_source.location(rows, args.function)
+                policy = scalar_source.overflow(build.argv) if build else "wrap" if args.wrap else "strict"
+                proof = (target, std) if args.prove_as == "defined" else None
+                graph, detail = scalar_source.module(expanded, args.function, loc, policy, proof)
                 receipt.update(detail)
-            elif args.list:
-                rows = Reader(tree, target).inventory(expanded)
-            else:
-                bodies = Reader(tree, target).program(args.function, receipt)
-                graph = module(bodies.values())
-            if receipt is not None:
-                receipt["selection"] = {"function": args.function, "declarations": len(tree.ranges),
-                                        "reads": tree.reads}
+        else:
+            with tempfile.TemporaryFile() as dump:
+                tree, expanded = translation_unit(args.source, target, std, flags, receipt, args.save_input, build,
+                                                  build_warnings=args.build_warnings, dump=dump)
+                if args.build_warnings and receipt.get("parse_diagnostics"):
+                    print(receipt["parse_diagnostics"], file=sys.stderr)
+                if args.load or mode:
+                    from scalar_source import overflow
+                    policy = overflow(build.argv) if build else "strict"
+                    graph, detail = load(tree, target, args.function, expanded, mode, args.prove_as, scalar_policy=policy)
+                    receipt.update(detail)
+                elif args.list:
+                    rows = Reader(tree, target).inventory(expanded)
+                    from scalar_source import intervals
+                    for row in rows:
+                        if "outside" in row and "mode" not in row:
+                            try:
+                                intervals(expanded, row["definition"], row["function"])
+                                row["mode"] = "scalar"
+                            except Unsupported:
+                                pass
+                else:
+                    bodies = Reader(tree, target).program(args.function, receipt)
+                    graph = module(bodies.values())
+                if receipt is not None:
+                    receipt["selection"] = {"function": args.function, "declarations": len(tree.ranges),
+                                            "reads": tree.reads}
         if args.load:
             save_checked(args.load, graph, expanded, receipt)
             return

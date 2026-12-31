@@ -4,19 +4,14 @@ import json
 from pathlib import Path
 
 from audit import output_file, symbols
-from compile_commands import Compilation, arguments, profile
+from compile_commands import Compilation, arguments
 from frame import proposals
 from k1 import require
 from leaves import definition, offsets
 from matrix import indexed
 from read import Unsupported, invoke, preprocess, sha256
-from scalar_ast import FUNCTION, select
-
-
-def overflow(args):
-    if any(a in ("-ftrapv", "-fno-wrapv", "-fstrict-overflow") for a in args):
-        raise Unsupported("use one overflow policy per compilation")
-    return "wrap" if any(a in ("-fwrapv", "-fno-strict-overflow") for a in args) else "strict"
+from scalar_ast import select
+from scalar_source import FUNCTION, integer_profile, overflow
 
 
 def find(unit, label, out, skipped, selected=None, *, expanded=None):
@@ -76,15 +71,6 @@ def collect(paths, out, selected=None):
                 if found:
                     units.append(found)
     return dict(units=units, builds=builds, skipped=skipped)
-
-
-def integer_profile(macros):
-    sizes = (line.split() for line in macros.splitlines()
-             if line.startswith((b"#define __INT_MAX__ ", b"#define __SIZEOF_INT__ ")))
-    values = {key: int(n, 0) for _, key, n in sizes}
-    require(values == {b"__INT_MAX__": 2 ** 31 - 1, b"__SIZEOF_INT__": 4},
-            "expected 32-bit int")
-    return profile(macros)
 
 
 def locate(unit, data, obj, index, out, selected, skipped):

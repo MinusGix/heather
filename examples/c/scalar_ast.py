@@ -7,21 +7,14 @@ operator precedence, selected branches and the domain of definition.
 import json
 import re
 
-from accessors import ID
 from read import Reader, Unsupported, clang_command, frontend_args, invoke, sha256, spelling
+from scalar_source import ID, intervals
 
 UNARY = {"+": "plus", "-": "negate", "~": "invert", "!": "logical"}
 BINARY = {"+": "add", "-": "sub", "<": "less", ">": "greater", "<=": "at_most", ">=": "at_least",
           "==": "equal", "!=": "different", "&": "band", "|": "bor", "^": "xor", "&&": "both", "||": "either"}
 SC = "Source::Scalar::"
 EX = SC + "Expr::"
-INT = rb"(?:(?:signed|unsigned)(?:\s+int)?|int(?:\s+(?:signed|unsigned))?)"
-TYPE = rb"(?:" + INT + b"|" + ID + rb")"
-PARAM = TYPE + rb"\s+" + ID
-PARAMS = rb"(?:void|" + PARAM + rb"(?:\s*,\s*" + PARAM + rb")?)"
-FUNCTION = re.compile(TYPE + rb"\s+(?P<name>" + ID + rb")\s*\(\s*" + PARAMS + rb"\s*\)\s*"
-                      rb"\{[^;{}]*?\breturn\b[^;{}]*;[^;{}]*\}")
-ALIAS = re.compile(rb"(?m)^[ \t]*(typedef\s+" + INT + rb"\s+(" + ID + rb")\s*;)")
 
 
 def kind(name):
@@ -54,9 +47,13 @@ def expression(node, params):
     raise Unsupported(f"outside the scalar expression language at {tag} {op or ''}".rstrip())
 
 
-def witness(name, fragments, target, std):
+def witness(name, fragments, target, std, *, record=None):
     cmd = frontend_args(clang_command(target, std), warnings=("-Werror", "-Wno-unused-parameter"))
-    tree = json.loads(invoke(cmd, b"\n".join(fragments.values()) + b"\n"))
+    source = b"\n".join(fragments.values()) + b"\n"
+    if record is not None:
+        record["proposal"] = dict(arguments=cmd, version=invoke([cmd[0], "--version"]).decode().splitlines()[0],
+                                  sha256=sha256(source))
+    tree = json.loads(invoke(cmd, source))
     reader = Reader(tree, target)
     fn = reader.select(name)
     aliases = {d["name"]: spelling(d["type"]) for d in reader.decls
@@ -82,22 +79,7 @@ def witness(name, fragments, target, std):
 
 
 def select(data, span, name, target, std):
-    if not span:
-        raise Unsupported("no unique scalar definition")
-    start, end = span
-    body = data[start:end]
-    m = FUNCTION.fullmatch(body)
-    if not m or m["name"] != name.encode():
-        raise Unsupported("expected one scalar return statement")
-    types = set(re.findall(ID, body.split(b"{", 1)[0]))
-    found = {}
-    for decl in ALIAS.finditer(data, 0, start):
-        if decl[2] in types:
-            if decl[2] in found:
-                raise Unsupported("repeated typedef")
-            found[decl[2]] = decl.span(1)
-    spans = {f"alias{i}": pair for i, pair in enumerate(found.values())}
-    spans["body"] = span
+    spans = intervals(data, span, name)
     fields = {k: data[slice(*v)] for k, v in spans.items()}
     ast = witness(name, fields, target, std)
     return dict(id=name, spans=spans, ast=ast, sha256={k: sha256(v) for k, v in fields.items()})
