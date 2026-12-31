@@ -184,5 +184,11 @@
     "date": "2026-12-31T14:42:17Z",
     "failed": 1,
     "summary": "On clean master, taskset -c 0,1 scripts/test -p heather-k1-cli --test lsp passed three times, then had 25 passes and one failure. lsp_exact_references_prepare_rename_and_namespace_move read unknown name `bump` at lsp.rs line 1582. The old caller can publish diagnostics between the two edits. The same test passed in 80 focused runs and six other LSP runs."
+  },
+  {
+    "commit": "a40cdbc7bcc8453df59fc7396fabeec988d27451",
+    "date": "2026-12-31T17:55:43Z",
+    "failed": 1,
+    "summary": "One whitespace check failed. git diff --check a40cdbc7b^ a40cdbc7b reports an extra blank line at EOF in docs/language/handles-and-tokens-design.md at line 328. Both Rust kernels accepted all 6511 entries from native_bridge_sound.hthr on the merged branch."
   }
 ]
