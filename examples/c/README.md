@@ -505,7 +505,7 @@ You can add `--linked PATH` for an unstripped ELF or PE executable.
 bytes. This relies on the executable's symbol and section map from
 binutils. A relocation that can affect the selected instructions, a
 different linked byte or an unsupported relocation kind stops this
-route. For a relocation inside a larger region see [the linked shift](../../docs/surveys/c-libuv-shift.md).
+route. Add `--link-map` as described below to check relative relocations.
 Use `--feature NAME` to propose additional CPU requirements from
 [`Feature`](../../lib/x86/Config/Feature.hthr). The features recorded
 need not be minimal.
@@ -515,8 +515,8 @@ those starting with `.` or `$`. If a batch fails to elaborate, it
 splits the batch. Success requires a checked proof and a full arena
 replay. A partial inventory exits successfully only with `--all`.
 Check `status` and the individual reasons in `symbols`. An interrupted
-run stays `unchecked`. `--controls` tests changes to the first decoded
-function, including a wrong instruction, symbol and target. No command
+run stays `unchecked`. `--controls` tests changes to one decoded
+function, preferring one with relocations. No command
 here executes the object. These theorems leave the behavior open.
 For a proof of what the loop returns, continue below.
 
@@ -526,6 +526,51 @@ run `python3 examples/c/lift_build.py target/my-audit/inventory.json /path/to/sr
 The [libuv results](../../docs/surveys/c-libuv-decoded.md) show how to
 pair the rows with proofs of behavior. Keep the inputs unchanged
 and use a trusted inventory with one build per file.
+
+### Decode a linked function with relative relocations
+
+Keep the linker's map and local symbols. This Linux example has an
+ordinary call followed by a tail call on GCC 14. Neither function
+needs annotations.
+
+```sh
+p=target/two-calls
+mkdir -p "$p"
+printf '%s\n' 'extern int next(int);' \
+  'int twice(int n) { return next(next(n)); }' \
+  'int nonzero(int n) { return n != 0; }' > "$p"/unit.c
+printf '%s\n' 'extern int twice(int);' \
+  'int next(int n) { return n + 1; }' \
+  'int main(void) { return twice(1) != 3; }' > "$p"/main.c
+gcc -std=c17 -O2 -c "$p"/unit.c -o "$p"/unit.o
+gcc "$PWD/$p"/unit.o "$p"/main.c -Wl,--discard-none,-Map,"$p"/unit.map -o "$p"/client
+python3 examples/c/lift.py "$p"/unit.o --all --linked "$p"/client \
+  --link-map "$p"/unit.map --controls --out "$p"/mapped
+```
+
+Look for `twice` in `mapped/receipt.json`. Compare `relocation.before`,
+`relocation.fields`, `relocation.values` and `linked.bytes`. The
+[reader](relocate.py) derives proposed addresses independently of
+the displacements under test. The object label must match the map.
+Use `--map-object 'path/from/the.map'` for a relative path or an
+archive member. Keep the actual input object as the first argument.
+
+In a mapped proof, `matched` [checks](object/relocated.hthr) the
+original bytes, symbol, every applicable relocation field, the address
+calculation and the entire reconstructed interval. `matched.changes`
+gives the signed displacement equation at any common bias and equality
+elsewhere. `checked` adds the decode. `program` uses the bytes at
+that bias. Section placement, symbol resolution and reading the
+executable are external inputs. This does not check a linker, a
+dynamic loader or the behavior of `next`.
+
+For `lift_build.py` use the same two options and name all selected
+objects by absolute path at link time. The new columns in `symbols.csv`
+include field and changed-byte counts. Pass the same two options to
+`--reuse`. It checks the saved proof inputs and hashes against the
+object, image and map. A fresh run also replays the proof. Large
+sets of functions are checked in separate files, each with a full
+replay. Follow the `proof` column for each one.
 
 ### Check an object you already have
 
