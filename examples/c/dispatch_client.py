@@ -42,7 +42,7 @@ def client(label, image, calls):
         definitions.append(f"""    fn call{i} → Scalar::Site {{
         Scalar::Site::mk({at}, {call["dest"]}, {disp}, {literal(raw)}, {body}.bytes)
     }}""")
-        parts[at] = f"Map::site(call{i})"
+        parts[at] = f"call{i}.call_part()"
     require(len(parts) == 2 + len(calls) + sum("slots" in w for w in image["windows"]),
             "overlapping mapped addresses")
     ordered = ",\n        ".join(parts[addr] for addr in sorted(parts))

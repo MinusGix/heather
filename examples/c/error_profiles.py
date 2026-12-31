@@ -72,7 +72,7 @@ def generate(rows, client):
         unix({s}::total, λ x y => by bv_decide)
     }}""")
         parts.append(f"""    theorem live{i}: Linux::Runs({s}::input, {r}::site, {s}::features) {{
-        Linux::reaches({r}::linked, Linux::Placed::mk(Refl(), Refl(), le_of_leb(Refl()), le_of_leb(Refl())))
+        Linux::reaches({r}::linked, Scalar::Placed::mk(Refl(), Refl(), le_of_leb(Refl()), le_of_leb(Refl())))
     }}""")
         for image, side in zip(client["images"], ("before", "after"), strict=True):
             for j, call in enumerate(image["sites"]):

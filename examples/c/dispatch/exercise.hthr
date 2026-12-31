@@ -49,7 +49,7 @@ namespace C::Object::Dispatch::Map {
     }
 
     struct Placed(image: Image, q: Scalar::Site) {
-        client: Mem(site(q), image.parts),
+        client: Mem(q.call_part(), image.parts),
         dest: bv(q.dest, 64).to_nat() < 2 ^ 47,
         next: (bv(q.pc, 64) + bv(5, 64)).to_nat() < 2 ^ 47,
     }
@@ -73,9 +73,10 @@ namespace C::Object::Dispatch::Map {
         body: q.bytes = i.body(f).bytes,
         seed: View, x: u32,
     ): Scalar::Ready(own(image, i), 0, start(image, q, seed, x), q) {
-        have instruction := image.runs(stack, i.main.features, l.order, l.apart, site(q), p.client, Refl());
-        have stack_room: own(image, i).Writes(Range::mk(bv(below, 64), 8)) :=
-            λ a h => image.stack_writes(stack, i.main.features, a, push(a, h));
+        have instruction :=
+            image.runs(Scalar::Space::stack, i.main.features, l.order, l.apart, q.call_part(), p.client, Refl());
+        have stack_room: own(image, i).Writes(Range::mk(bv(Scalar::Space::below, 64), 8)) :=
+            λ a h => image.stack_writes(Scalar::Space::stack, i.main.features, a, Scalar::Space::push(a, h));
         Scalar::Ready::mk(BitVec::zero_add(bv(q.pc, 64)).symm, instruction,
             { rw(at, body); for_body(i, f, _, l.code) }, stack_room, { rw(BitVec::zero_add); p.dest },
             p.next, Refl())

@@ -38,7 +38,7 @@ def claims(images):
         "symbol": (f"Rel32::request(clientObject, {pos}) = Some(Source::Dispatch::Cases::{{}}.id)",
                    "main", "caller"),
         "address": (f"Rel32::relocated({call}.pc, {{}}) = Some({call}.instruction)", dest, dest + 1),
-        "stack": ("Gcc::Client::mapped.ends_by({}) = true", "Map::stack.low", "Gcc::generalBody.pc"),
+        "stack": ("Gcc::Client::mapped.ends_by({}) = true", "Scalar::Space::stack.low", "Gcc::generalBody.pc"),
     }
 
 

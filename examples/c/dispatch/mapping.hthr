@@ -3,6 +3,7 @@
 // has room for the return slot and 32 bytes of home space.
 export import self::call;
 export import self::resident;
+export import examples::c::scalar::registers;
 import std::core::option;
 import std::core::bool;
 import std::data::list::hlist;
@@ -10,7 +11,6 @@ import std::data::list::list;
 import std::data::bitvec::ring;
 import x86::Thread::Image;
 import x86::Thread::Arith;
-import x86::Thread::Start::{ Stack::has };
 import x86::Thread::Fetch;
 import x86::Thread::Ranges;
 import x86::Thread::Calls;
@@ -22,17 +22,7 @@ import x86::Std::List;
 import x86::Std::Nat;
 
 namespace C::Object::Dispatch::Map {
-    fn stack → Stack { Stack::mk(0x700000000000, 4096, 4096) }
-
-    fn sp → Linear { bv(stack.top(), 64) }
-
-    fn below → ℕ { stack.top() - 8 }
-
-    theorem low: stack.end() <= 2 ^ 47 { le_of_leb(Refl()) }
-
     fn body(b: Body) → Part { Part::mk(b.pc, Use::run, b.bytes) }
-
-    fn site(q: Scalar::Site) → Part { Part::mk(q.pc, Use::run, q.instruction) }
 
     fn data(pc: ℕ, g: Grid) → Part { Part::mk(pc + g.table, Use::read, bytes(g.words)) }
 
@@ -43,44 +33,33 @@ namespace C::Object::Dispatch::Map {
         }
     }
 
-    fn memory(image: Image, m: Bytewise) → Bytewise {
-        λ a => match image.at(a) {
-            Some((_, b)) => b,
-            None => m(a),
-        }
-    }
-
-    fn own(image: Image, i: Pair) → Rights { image.rights(stack, i.main.features) }
+    fn own(image: Image, i: Pair) → Rights { image.rights(Scalar::Space::stack, i.main.features) }
 
     fn start(image: Image, q: Scalar::Site, seed: View, x: u32) → View {
-        seed with {
-            rip = bv(q.pc, 64), mem = memory(image, seed.mem),
-            gpr = seed.gpr with { rsp = sp, rcx = Bits::zext(64, x) },
-            flags = seed.flags with { df = false }
-        }
+        let v := seed with { gpr = seed.gpr with { rcx = Scalar::argument(seed.gpr.rcx, x) } };
+        Scalar::Space::load(image, q, v)
     }
 
     struct Layout(image: Image, i: Pair) {
         order: image.ordered(),
-        below_stack: image.ends_by(stack.low),
+        below_stack: image.ends_by(Scalar::Space::stack.low),
         main: Mem(body(i.main), image.parts),
         caller: Mem(body(i.caller), image.parts),
         plain: i.caller.features = [],
         tables: HList(PartOf(image, i.main.pc), i.regions),
     }
 
-    theorem push(a: Linear, h: Range::mk(bv(below, 64), 8).Has(a)): stack.covers(a) {
-        stack.has(low, below, 8, le_of_leb(Refl()), le_of_leb(Refl()), a, h)
-    }
-
     namespace Layout({ image: Image }, { i: Pair }, l: Layout(image, i)) {
-        theorem sound: Rights::Sound(own(image, i)) { image.sound(stack, i.main.features, l.order, low) }
+        theorem sound: Rights::Sound(own(image, i)) {
+            image.sound(Scalar::Space::stack, i.main.features, l.order, Scalar::Space::low)
+        }
 
-        theorem apart: image.Apart(stack) { image.apart(stack, l.below_stack) }
+        theorem apart: image.Apart(Scalar::Space::stack) { image.apart(Scalar::Space::stack, l.below_stack) }
 
         theorem code: PresentCode(i, own(image, i), 0) {
-            have a := image.runs(stack, i.main.features, l.order, l.apart, body(i.main), l.main, Refl());
-            have b := image.runs(stack, i.main.features, l.order, l.apart, body(i.caller), l.caller, Refl());
+            have a := image.runs(Scalar::Space::stack, i.main.features, l.order, l.apart, body(i.main), l.main, Refl());
+            have b :=
+                image.runs(Scalar::Space::stack, i.main.features, l.order, l.apart, body(i.caller), l.caller, Refl());
             have main: i.main.Here(own(image, i), 0) :=
                 ⟨{ rw(Body::at, BitVec::zero_add); a }, λ _ h => h⟩;
             have simple: CPU::Supports(i.caller.features, own(image, i)) := { rw(l.plain); λ _ h => impossible_ft(h) };
@@ -91,11 +70,11 @@ namespace C::Object::Dispatch::Map {
             q: Scalar::Site, seed: View, x: u32, a: Linear, u: Use, b: Byte,
             at: image.at(a) = Some((u, b)),
         ): pushed(start(image, q, seed, x))(a) = b {
-            have outside: blt(Bits::toNat(a - bv(below, 64)), 8) = false :=
-                Bool::eq_false_of_not_true(λ yes => Option::none_ne_some(l.apart(a, push(a, le_of_leb(yes))).symm.trans(at)));
-            have result := Bytewise::write_out(memory(image, seed.mem), 8, bv(below, 64),
+            have outside: blt(Bits::toNat(a - bv(Scalar::Space::below, 64)), 8) = false :=
+                Bool::eq_false_of_not_true(λ yes => Option::none_ne_some(l.apart(a, Scalar::Space::push(a, le_of_leb(yes))).symm.trans(at)));
+            have result := Bytewise::write_out(Scalar::Space::memory(image, seed.mem), 8, bv(Scalar::Space::below, 64),
                 Scalar::back(start(image, q, seed, x)), a, outside);
-            have old: memory(image, seed.mem)(a) = b := { rw(memory, at); Refl() };
+            have old: Scalar::Space::memory(image, seed.mem)(a) = b := { rw(Scalar::Space::memory, at); Refl() };
             result.trans(old)
         }
 
@@ -105,7 +84,7 @@ namespace C::Object::Dispatch::Map {
             λ j b found => {
                 let a := bv(p.start, 64) + bv(j, 64);
                 have at := image.byte_at(l.order, p, part, j, b, found);
-                ⟨image.reads(stack, i.main.features, a, (p.use, b), at),
+                ⟨image.reads(Scalar::Space::stack, i.main.features, a, (p.use, b), at),
                     l.untouched(q, seed, x, a, p.use, b, at)⟩
             }
         }
