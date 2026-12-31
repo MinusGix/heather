@@ -12,7 +12,7 @@ from move_clients import run_builds, select
 from read import sha256, source_text
 
 
-IMPORTS = """import examples::c::move::file;
+IMPORTS = """import examples::c::move::segments;
 import examples::c::move::witness;
 import std::core::option;
 import std::data::list::list;
@@ -83,6 +83,7 @@ def prove(out, rows):
     for i, row in enumerate(rows):
         row["theorem"] = f"C::Store::Shift::Build{i}::result"
         row["window"]["theorem"] = f"C::Store::Shift::Build{i}::run"
+        row["window"]["guarded"] = f"C::Store::Shift::Build{i}::guarded"
     return {**checked, "proposal_sha256": sha256(proposed.encode()), "sha256": sha256(path.read_bytes()),
             "wire_sha256": sha256(wire.read_bytes())}
 

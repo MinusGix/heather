@@ -6,6 +6,7 @@ import struct
 from check import bytes_term
 from field_checks import refuses
 from k1 import require
+import move_region
 import object_tables
 from read import invoke, sha256
 
@@ -46,7 +47,8 @@ def locate(row):
     jump = bytes([0x75, 256 - size])
     (at,) = [i for i in range(start, n - size + 1)
              if code.startswith(bytes.fromhex(load), i) and code.startswith(jump, i + size - 2)]
-    return dict(shape=shape, target="sysv" if name == "linux" else "windows", symbol="inet_pton6",
+    target = "sysv" if name == "linux" else "windows"
+    return dict(shape=shape, target=target, symbol="inet_pton6", region=move_region.locate(shape, target, at, size),
                 start=start, at=at, file_offset=pos + at, length=size, bytes=code[at:at + size].hex(),
                 text_relocations=changes)
 
@@ -78,7 +80,8 @@ def window(row, data):
 
 
 def theorem(row):
-    require(locate(row) == {k: v for k, v in row["window"].items() if k != "theorem"}, "changed symbol or loop")
+    proposed = {k: v for k, v in row["window"].items() if k not in ("theorem", "guarded")}
+    require(locate(row) == proposed, "changed symbol or block")
     return window(row, member(row)) + """
 
     theorem certified: Object::Shift::Certificate(body, abi, object, group) {
@@ -91,7 +94,39 @@ def theorem(row):
         data: Object::Shift::Input(own, body, abi, v),
     ): Eventually(own, Object::Shift::Refines(own, body, abi, v, data, group), v) {
         certified.implements(own, v, sound, loaded, data)
-    }"""
+    }""" + "\n\n" + move_region.proof(proposed)
+
+
+def changes(row, data, rel):
+    """Damage the guarded paths while leaving the scalar body intact."""
+    case = row["window"]
+    group = case["region"]
+    offsets = group["offsets"]
+    first = case["file_offset"] - case["at"] + group["at"]
+    before = data[first:case["file_offset"]]
+    if case["shape"] == "single":
+        head = "before"
+        guard = before.index(b"\x85\xc9\x7e") + 3
+    else:
+        head = "check"
+        guard = offsets["choose"] - 4
+        require(before[guard - 2:guard] == b"\x0f\x8e", "expected the zero-count branch")
+        # Forward jump past the intervening IPv4 code to the word path.
+        opcode = before.index(b"\xe9", offsets["cutoff"], offsets["wide"])
+        require(opcode + 5 + int.from_bytes(before[opcode + 1:opcode + 5], "little") == offsets["wide"],
+                "expected the forward jump")
+        word = offsets["transfer"] + 13
+        require(before[word - 3] == 0xc7 and before[word:word + 4] == bytes(4), "expected a word clear")
+        for key, name, offset in [("forward", "cutoff", opcode + 1), ("word", "transfer", word)]:
+            changed = bytearray(data)
+            changed[first + offset] ^= 1
+            yield key, name, bytes(changed)
+    changed = bytearray(data)
+    changed[first + guard] ^= 1
+    yield "guard", head, bytes(changed)
+    changed = bytearray(data)
+    struct.pack_into("<Q" if row["profile"] == "linux" else "<I", changed, rel, group["at"] - 1)
+    yield "straddle", head, bytes(changed)
 
 
 def negative(out, rows, imports):
@@ -131,6 +166,12 @@ def negative(out, rows, imports):
             key = row["driver"] + "_" + label
             test = imports + "\nnamespace C::Store::Shift::Control {\n" + text + "\n}\n"
             refuses(out / (key + ".hthr"), test, expected)
+            tested.append(key)
+        for label, name, changed in changes(row, data, rel):
+            key = row["driver"] + "_" + label
+            selected = [window(row, changed), move_region.region(case), move_region.piece(case, name)]
+            test = imports + "\nnamespace C::Store::Shift::Control {\n" + "\n\n".join(selected) + "\n}\n"
+            refuses(out / (key + ".hthr"), test, "part_" + name)
             tested.append(key)
     print("Rejected", len(tested), "object changes and incorrect symbol claims", flush=True)
     return tested
