@@ -1,0 +1,116 @@
+// Project one function into declaration syntax, its parameter tree
+// and the local directive prologue. The wrapper is never executed.
+import self::scope_probe;
+
+namespace ScopeProbe {
+    inductive Head {
+        Regular(flavor: Early::Flavor, ps: Syntax::Phrase<Names::FormalParameters>),
+        Method(flavor: Early::Flavor, ps: Syntax::Phrase<Names::UniqueFormalParameters>),
+        Setter(ps: Syntax::Phrase<Names::PropertySetParameterList>),
+        Arrow(ps: Syntax::Phrase<Names::ArrowParameters>),
+        Bare(ps: Syntax::Phrase<Names::AsyncArrowBindingIdentifier>),
+        Covered(ps: Syntax::Phrase<Names::CoverCallExpressionAndAsyncArrowHead>),
+    }
+
+    fn lines(local: Bool, i: Syntax::Phrase<Scope::Tree(Scope::Kind::StatementListItem)>) → Parsed::Source::Lines {
+        let last := Parsed::Source::Line::Other(i.tree);
+        if local {
+            Then(Start(Literal(directive.chars.map(UTF16::character))), last)
+        } else {
+            Start(last)
+        }
+    }
+
+    fn body(
+        local: Bool,
+        i: Syntax::Phrase<Scope::Tree(Scope::Kind::StatementListItem)>,
+    ) → Syntax::Phrase<Scope::Tree(Scope::Kind::FunctionBody)> {
+        let l := Syntax::make_stmt(Syntax::make_expression(⟨[directive, ";"]⟩));
+        let xs := if local { Syntax::make_add(Syntax::make_one(l), i) } else { Syntax::make_one(i) };
+        Syntax::make_function(Syntax::make_body(xs))
+    }
+
+    theorem projections(local: Bool, i: Syntax::Phrase<Scope::Tree(Scope::Kind::StatementListItem)>):
+        body(local, i).tree = Parsed::Source::block(Some(lines(local, i)))
+            ∧ body(local, i).tokens = wrap(local, i.tokens)
+    {
+        match local {
+            true => ⟨Refl(), Refl()⟩,
+            false => ⟨Refl(), Refl()⟩,
+        }
+    }
+
+    fn projected(h: Head, xs: Parsed::Source::Lines) → Parsed::Source::Function {
+        match h {
+            Regular(k, ps) => Regular(k, ps.tree, Some(xs)),
+            Method(k, ps) => Method(k, ps.tree, Some(xs)),
+            Setter(ps) => Setter(ps.tree, Some(xs)),
+            Arrow(ps) => Arrow(ps.tree, Braces(Some(xs))),
+            Bare(ps) => BareAsync(ps.tree, Braces(Some(xs))),
+            Covered(ps) => Call(ps.tree, Braces(Some(xs))),
+        }
+    }
+
+    fn label → Syntax::Phrase<Names::BindingIdentifier> {
+        Syntax::make_id(IdentifierText::checked("f", Begin(Initial(Identifiers::code(102))), Refl()))
+    }
+
+    fn regular(
+        k: Early::Flavor,
+        ps: Syntax::Phrase<Names::FormalParameters>,
+        b: Syntax::Phrase<Scope::Tree(Scope::Kind::FunctionBody)>,
+    ) → List<String> {
+        match k {
+            Ordinary => Syntax::make_named_function(label, ps, b).tokens,
+            Generator => Syntax::make_named_generator(label, ps, Syntax::make_generator(b)).tokens,
+            Asynchronous => Syntax::make_named_async(label, ps, Syntax::make_async_function(b)).tokens,
+            AsyncGenerator => Syntax::make_named_async_gen(label, ps, Syntax::make_async_generator(b)).tokens,
+        }
+    }
+
+    fn prefix(k: Early::Flavor) → List<String> {
+        match k {
+            Ordinary => [],
+            Generator => ["*"],
+            Asynchronous => ["async"],
+            AsyncGenerator => ["async", "*"],
+        }
+    }
+
+    fn method(modifiers, args, ts: List<String>) → List<String> {
+        ["(", "{", ..modifiers ++ ["m", "(", ..args ++ [")", "{", ..ts ++ ["}", "}", ")", ";"]]]]
+    }
+
+    fn spell(h: Head, b: Syntax::Phrase<Scope::Tree(Scope::Kind::FunctionBody)>) → List<String> {
+        match h {
+            Regular(k, ps) => regular(k, ps, b),
+            Method(k, ps) => method(prefix(k), ps.tokens, b.tokens),
+            Setter(ps) => method(["set"], ps.tokens, b.tokens),
+            Arrow(ps) => ps.tokens ++ ["=>", ..Syntax::make_arrow_block(b).tokens ++ [";"]],
+            Bare(ps) =>
+                ["async", ..ps.tokens ++ ["=>", ..Syntax::make_async_block(Syntax::make_async_function(b)).tokens ++ [";"]]],
+            Covered(ps) =>
+                ps.tokens ++ ["=>", ..Syntax::make_async_block(Syntax::make_async_function(b)).tokens ++ [";"]],
+        }
+    }
+
+    fn function(strict, local: Bool, h: Head, i: Syntax::Phrase<Scope::Tree(Scope::Kind::StatementListItem)>) → Sample {
+        let f := projected(h, lines(local, i));
+        let ts := spell(h, body(local, i));
+        ⟨FunctionCode, wrap(strict, ts), λ p => if p.repair {
+            Parsed::Source::repaired(f, code(strict))
+        } else {
+            Parsed::Source::published(f, code(strict))
+        }⟩
+    }
+
+    theorem repair(strict, local: Bool, h: Head, i: Syntax::Phrase<Scope::Tree(Scope::Kind::StatementListItem)>):
+        (function(strict, local, h, i).accept(web) ∧ function(strict, local, h, i).accept(amended) = false)
+            ↔ (Parsed::Source::published(projected(h, lines(local, i)), code(strict)) = false
+                ∧ Parsed::Source::repaired(projected(h, lines(local, i)), code(strict)))
+    {
+        have separate: ∀ a: Bool, ∀ b: Bool, ((! a: Bool) ∧ (! b) = false) ↔ (a = false ∧ b) := λ a b => by ground;
+        separate(Parsed::Source::published(projected(h, lines(local, i)), code(strict)),
+            Parsed::Source::repaired(projected(h, lines(local, i)), code(strict)))
+    }
+}

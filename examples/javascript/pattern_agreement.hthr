@@ -1,0 +1,135 @@
+// Compare catch parameters with the eleven function forms that can
+// take the same binding pattern. A bare async-arrow head cannot.
+import self::scope_function_probe;
+import self::phrase_laws;
+
+namespace ScopeProbe {
+    inductive Form {
+        Declaration(k: Early::Flavor),
+        Member(k: Early::Flavor),
+        Property,
+        Parens,
+        CallHead,
+    }
+
+    fn head(form: Form, p: Syntax::Phrase<Names::BindingPattern>) → Head {
+        let arg := Syntax::make_formal(Syntax::make_pattern_element(p));
+        let ps := Syntax::make_formals(Syntax::make_one_formal(arg));
+        let group := Syntax::make_parens(Syntax::make_unique(ps));
+        match form {
+            Declaration(k) => Regular(k, ps),
+            Member(k) => Method(k, Syntax::make_unique(ps)),
+            Property => Setter(Syntax::make_set_parameter(arg)),
+            Parens => Arrow(Syntax::make_arrow_group(group)),
+            CallHead => Covered(Syntax::make_refined_call(Syntax::make_async_head(group))),
+        }
+    }
+
+    fn lexical(
+        d: Syntax::Phrase<Names::LexicalDeclaration>,
+    ) → Syntax::Phrase<Scope::Tree(Scope::Kind::StatementListItem)> {
+        Syntax::make_decl(Syntax::make_declare_lexical(d))
+    }
+
+    fn clause(
+        p: Syntax::Phrase<Names::BindingPattern>,
+        d: Syntax::Phrase<Names::LexicalDeclaration>,
+        web: Bool,
+    ) → ScopeCheck::Handler {
+        let block := Syntax::make_nonempty_block(Syntax::make_one(lexical(d)));
+        ScopeCheck::handler(web, Syntax::make_catch_pattern(p).tree, block.tree)
+    }
+
+    fn declared(
+        form: Form,
+        p: Syntax::Phrase<Names::BindingPattern>,
+        d: Syntax::Phrase<Names::LexicalDeclaration>,
+    ) → Parsed::Source::Function {
+        projected(head(form, p), lines(false, lexical(d)))
+    }
+
+    theorem same_names(
+        form: Form, p: Syntax::Phrase<Names::BindingPattern>, d: Syntax::Phrase<Names::LexicalDeclaration>,
+    ):
+        Parsed::names(Parsed::Source::head(declared(form, p, d))) = Names::pattern(p.tree)
+            ∧ Parsed::Source::region(Parsed::Source::body(declared(form, p, d))).lexical.names = Names::lex_decl(d.tree)
+    {
+        match form {
+            _ => ⟨Refl(), Refl()⟩,
+        }
+    }
+
+    theorem shared(
+        form: Form, p: Syntax::Phrase<Names::BindingPattern>, d: Syntax::Phrase<Names::LexicalDeclaration>, web: Bool,
+    ): Parsed::Source::clash(declared(form, p, d)) = clause(p, d, web).lexical {
+        have pair := same_names(form, p, d);
+        rw(Parsed::Source::collision, pair.left, pair.right);
+        Refl()
+    }
+
+    fn array({ s: String }, x: IdentifierText::Name(s)) → Syntax::Phrase<Names::BindingPattern> {
+        let element := Syntax::make_name_element(Syntax::make_plain_binding(Syntax::make_id(x)));
+        Syntax::make_array_pattern(Syntax::make_elements(Syntax::make_one_element(Syntax::make_at_index(element))))
+    }
+
+    fn bind({ t: String }, y: IdentifierText::Name(t)) → Syntax::Phrase<Names::LexicalDeclaration> {
+        Syntax::make_lex_decl(Syntax::make_let, Syntax::make_one_binding(Syntax::make_lex_name(Syntax::make_id(y))))
+    }
+
+    theorem inputs({ s, t: String }, x: IdentifierText::Name(s), y: IdentifierText::Name(t)):
+        handler(false, Syntax::make_catch_pattern(array(x)), Syntax::make_nonempty_block(Syntax::make_one(lexical(bind(y))))).input()
+        = ("function", "try { } catch ( [ " ++ (s ++ (" ] ) { let " ++ (t ++ " ; }"))))
+            ∧ function(false, false, head(Declaration(Ordinary), array(x)), lexical(bind(y))).input()
+        = ("function", "function f ( [ " ++ (s ++ (" ] ) { let " ++ (t ++ " ; }"))))
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    theorem catch_alias({ s, t: String }, x: IdentifierText::Name(s), y: IdentifierText::Name(t), web: Bool):
+        clause(array(x), bind(y), web).lexical
+            ↔ IdentifierText::unescape(IdentifierText::input(s)) = IdentifierText::unescape(IdentifierText::input(t))
+    {
+        have left: Names::pattern(array(x).tree) = [Identifiers::value(x.result, x.fits)] := IdentifierText::binds(x);
+        have right: Names::lex_decl(bind(y).tree) = [Identifiers::value(y.result, y.fits)] := IdentifierText::binds(y);
+        have same: clause(array(x), bind(y), web).lexical =
+            ScopeCheck::overlap(Names::pattern(array(x).tree), Names::lex_decl(bind(y).tree)) := Refl();
+        rw(same, left, right);
+        Syntax::singleton(Identifiers::value(x.result, x.fits), Identifiers::value(y.result, y.fits)).trans(Syntax::aliases(x, y))
+    }
+
+    theorem function_alias({ s, t: String }, form: Form, x: IdentifierText::Name(s), y: IdentifierText::Name(t)):
+        Parsed::Source::clash(declared(form, array(x), bind(y)))
+            ↔ IdentifierText::unescape(IdentifierText::input(s)) = IdentifierText::unescape(IdentifierText::input(t))
+    {
+        rw(shared(form, array(x), bind(y), false));
+        catch_alias(x, y, false)
+    }
+
+    priv theorem blocks(
+        f: Parsed::Source::Function, outer: Strict::Code,
+        h: Parsed::Source::clash(f),
+    ): Parsed::Source::published(f, outer) ∧ Parsed::Source::repaired(f, outer) {
+        have force: ∀ a: Bool, ∀ b: Bool, ∀ c: Bool, c → (a || (b || c): Bool) := λ a b c ok => by ground;
+        let conflict := Parsed::Source::conflicts(Parsed::Source::body(f));
+        let head := Parsed::Source::head(f);
+        ⟨force(Parsed::current(head, outer), conflict, Parsed::Source::clash(f), h),
+            force(Parsed::amended(head, outer), conflict, Parsed::Source::clash(f), h)⟩
+    }
+
+    theorem reject(
+        { s, t: String }, form: Form, x: IdentifierText::Name(s), y: IdentifierText::Name(t), strict: Bool,
+        policy: Policy,
+        eq: IdentifierText::unescape(IdentifierText::input(s)) = IdentifierText::unescape(IdentifierText::input(t)),
+    ):
+        handler(strict, Syntax::make_catch_pattern(array(x)), Syntax::make_nonempty_block(Syntax::make_one(lexical(bind(y))))).accept(policy) = false
+            ∧ function(strict, false, head(form, array(x)), lexical(bind(y))).accept(policy) = false
+    {
+        have stop: ∀ d: ScopeCheck::Handler, d.lexical → (! d.any(): Bool) = false :=
+            λ d h => by ground(ScopeCheck::Handler::any);
+        have no := blocks(declared(form, array(x), bind(y)), code(strict), function_alias(form, x, y).mpr(eq));
+        have both: ∀ a: Bool, ∀ b: Bool, ∀ r: Bool, a ∧ b → (! (if r { b } else { a }): Bool) = false :=
+            λ a b r ab => by ground;
+        ⟨stop(clause(array(x), bind(y), policy.catches), catch_alias(x, y, policy.catches).mpr(eq)),
+            both(_, _, policy.repair, no)⟩
+    }
+}

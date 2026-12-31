@@ -210,6 +210,8 @@ The four [indexed reads](../scripts/ecma-import/compare-access.py) have 586 chec
 
 [Lexical declarations](../docs/library/javascript-functions.md#when-can-let-become-const) check all three early errors with typed references to the binding list and its enclosing declaration. `Lexical::combined` proves the exact disjointness condition for concatenation. `can_change` characterizes the lists on which the keyword can matter. Eight examples realize every combination of failures with certified identifier spellings.
 
+[The conflict comparison](../docs/library/javascript-functions.md#can-declaration-order-change-the-verdict) checks exact source and parsing goals for 1,140 function bodies and 258 modules. `ScopeCheck::module_swap` proves order independence for the two module checks. `ScopeProbe::shared` relates a catch pattern to eleven function forms. Both QuickJS versions accepted 40 module conflicts in only one order.
+
 [Source spelling](../docs/library/javascript-functions.md#how-does-a-tree-keep-its-spelling) adds 218 grammar constructors that assemble source tokens and projections together. `Syntax::conflict` connects decoded equality with a block's overlap diagnostic for two certified identifier spellings. The printer has 22 explicit categories of grammar fragments supplied by callers. Both Rust kernels and Lean accepted all 6,723 entries through `phrase_laws.hthr`.
 
 [Declaration conflicts](../docs/library/javascript-functions.md#which-declarations-conflict) cover 31 tests on 21 production groups. `web_join` gives the exact cross-scope condition in non-strict web blocks. `Parsed::Source::difference` shows when the proposed parameter correction still matters after checking body declarations. Both Rust kernels and Lean accepted all 5,549 entries through `conflict_examples.hthr`. The three editions agree on all 21 predicates, including the older web alternatives.
@@ -294,6 +296,7 @@ The caller supplies decimal formatting outside the index specialization, functio
 The memory model covers finite histories of one agent with an empty host order. Extend the validity proof to read-modify-write operations and several agents. Keep the separate membership tests visible until the block condition in the specification is clear.
 
 ## Resume
+Run `scripts/ecma-import/compare-conflicts.py --engine node --replay`. Repeat with `--modules`. Use `--group scope` in `shell_tests.py` for the independent Test262 run.
 Run `scripts/ecma-import/translate.py --show 'CaseBlock[1,1].Source'` and check `examples/javascript/phrase_laws.hthr`.
 Run `scripts/ecma-import/translate.py --show ScopeEarlyErrors` and check `examples/javascript/conflict_examples.hthr`. Compare declaration conflicts, including both web exceptions and the effect of changing a parameter list, with engines.
 

@@ -214,6 +214,18 @@ BIGINT_OPERATORS = {
         ("unary-minus", "966395b4b4a02425910736c8aa2f1d5285601d2d481408cca3c905c68b711dcc"),
     )
 }
+SCOPE = {
+    "test/language/statements/block": "7007bad5a5c146773c51752ae63dfd4a485f3bf5d21be2215a9423be04cc8dec",
+    "test/language/statements/switch/syntax/redeclaration": "41fbeedf2bab998f8290a33a4aa33b3bcaf3b418fd38eab4e6767258e0898621",
+    "test/language/statements/try": "0e53d62554332cfbb1debeba4af030b636def534989e2b4ce86043539d18ce4b",
+    "test/annexB/language/statements/try": "a8f6d4af6bd3a18203b97a6a91e54612cc2d5be00bf4e33c0f0c59f7380ea377",
+    "test/language/statements/for": "879213713e577572e8a67e24a44b18cd6a6f65612e52c84b8955a76951ff084d",
+    "test/language/statements/for-in": "a38f05fbebbb51bc3b0eb9112866191a4bae16dd96f51bd3d1e5bed751bc7060",
+    "test/language/statements/for-of": "f42e7f144383d71a8cc3cfa1c21534486c99b783b3a8e288f41c911edb914024",
+    "test/annexB/language/function-code": "9e609ccca49009355ab84408939718835ec122ee9549b1cc08ef9600ba998328",
+    "test/annexB/language/global-code": "a85b42217fb6bc91aed66b0a989c7aa491c46aa067e2ef3a284c7f1d79855d13",
+    "test/language/module-code": "fd0642c3a22888d89c4b8b1996de98827aff6d4793aac974612e8f09d038edb2",
+}
 LEXICAL = {
     "test/language/statements/const": "a37b88ea6d908286db4f696658325dcd8e8aecece7ac188c184d20eb9f344518",
     "test/language/statements/const/syntax": "97c6ee192c148318cdbc0b1b5e60e59f8bf9fc7463c8b4eda04d73e2e3ed5cbf",
@@ -261,7 +273,14 @@ PARAMETER_CASES = (
 
 # SuperCall and most of the class grammar are outside this comparison.
 # Keep related initializers, private operations, proxy and ordering tests.
+LOOP_BINDINGS = ("head-const-bound-names-*.js", "head-let-bound-names-*.js", "head-var-bound-names-*.js")
 SELECT = {
+    "test/language/statements/block": ("scope-*.js",),
+    "test/language/statements/try": ("early-catch-*.js", "catch-parameter-boundnames-*.js"),
+    **{"test/language/statements/" + loop: LOOP_BINDINGS for loop in ("for", "for-in", "for-of")},
+    "test/annexB/language/function-code": ("block-decl-*.js", "switch-*.js", "function-redeclaration-*.js"),
+    "test/annexB/language/global-code": ("block-decl-*.js", "switch-*.js"),
+    "test/language/module-code": ("early-dup-top-function*.js", "early-dup-lex.js", "early-lex-and-var.js"),
     **dict.fromkeys(PARAMETERS, PARAMETER_CASES),
     **{folder: ("*bigint*.js",) for folder in BIGINT_OPERATORS},
     SUPER: ("prop-*.js",),
@@ -280,6 +299,7 @@ SELECT = {
 DONE = "doneprintHandle.js"
 TYPED_HELPERS = ("detachArrayBuffer.js", "propertyHelper.js", "testTypedArray.js")
 HELPERS = {
+    "test/annexB/language/global-code": ("fnGlobalObject.js", "propertyHelper.js"),
     **{folder: ("propertyHelper.js", "compareArray.js") if folder.endswith("/dstr") else ("propertyHelper.js",)
        for folder in LEXICAL if not folder.endswith("/syntax")},
     **dict.fromkeys(PARAMETERS, (DONE, "propertyHelper.js")),
@@ -381,6 +401,7 @@ SYNTAX = {
 PINS = {
     **IDENTIFIERS,
     **LEXICAL,
+    **SCOPE,
     **PARAMETERS,
     **SYNTAX,
     **REFLECT_METHODS,
@@ -496,7 +517,8 @@ LABELS.update({NUMBER_CALL: "Number", BOOLEAN_CALL: "Boolean", BIGINT_CALL: "Big
 LABELS.update({folder: "BigInt " + folder.rsplit("/", 1)[1] for folder in BIGINT_OPERATORS})
 LABELS[SYMBOL_PRIMITIVE] = "Symbol.prototype[Symbol.toPrimitive]"
 LABELS.update({folder: folder.removeprefix("test/language/") for folder in SYNTAX | PARAMETERS | IDENTIFIERS | LEXICAL})
-GROUPS = {"identifiers": tuple(IDENTIFIERS), "lexical": tuple(LEXICAL),
+LABELS.update({p: p.removeprefix("test/").replace("language/", "") for p in SCOPE})
+GROUPS = {"scope": tuple(SCOPE), "identifiers": tuple(IDENTIFIERS), "lexical": tuple(LEXICAL),
           "directives": tuple(SYNTAX), "reflect": tuple(REFLECT_METHODS), "typed-own": tuple(TYPED_OWN),
           "typed-define": tuple(TYPED_DEFINE), "public-define": tuple(PUBLIC_DEFINE),
           "enumeration": tuple(ENUMERATION), "parameters": tuple(PARAMETERS),
@@ -581,8 +603,8 @@ def inputs(root, folder):
     return scripts, dict(zip((p.name for p in tests), data[len(helpers):], strict=True))
 
 
-def shell(engine, file):
-    r = subprocess.run([engine, str(file)], capture_output=True, text=True, timeout=20)
+def shell(engine, file, flags=()):
+    r = subprocess.run([engine, *flags, str(file)], capture_output=True, text=True, timeout=20)
     if r.returncode:
         raise ValueError(f"{engine} exited {r.returncode} running {file.name}: {(r.stderr or r.stdout)[:600]}")
     return r.stdout.strip()
@@ -590,7 +612,7 @@ def shell(engine, file):
 
 def module_results(engine, sources):
     """Use actual module source files for the generated identifier tests
-    and the pinned parse negative. None of these modules has imports or
+    and pinned parse negatives. None of these modules has imports or
     a body that can throw a runtime SyntaxError."""
     fixture = Path(__file__).with_name("identifiermodule-cases.js").read_text(encoding="utf-8")
     answers = []
@@ -724,9 +746,9 @@ def modes(source):
     flags = re.findall(r"^flags: (.+)$", source, re.M)
     if flags == ["[raw]"] and raw_negative(source):
         return [False]
-    if flags == ["[onlyStrict]"]:
+    if flags in (["[onlyStrict]"], ["[generated, onlyStrict]"]):
         return [True]
-    if flags == ["[noStrict]"]:
+    if flags in (["[noStrict]"], ["[generated, noStrict]"]):
         return [False]
     if flags not in ([], ["[generated]"]) and not asynchronous(source):
         raise ValueError(f"unrecognized flags {flags}")
@@ -764,6 +786,40 @@ def includes(source, scripts, folder):
     if len(set(names)) != len(names) or not set(names) <= set(HELPERS.get(folder, ())):
         raise ValueError(f"unrecognized helpers {names}")
     return "".join(scripts[name] for name in names)
+
+
+def script_hook(engine, directory, node):
+    """Run successive Test262 scripts in the same global environment.
+
+    These cases inspect a pre-existing global descriptor. Indirect eval
+    would create deletable var bindings and a fresh lexical environment.
+    """
+    flags = []
+    probe = Path(directory) / "script-hook.js"
+    if node:
+        call = 'require("node:vm").runInThisContext(text)'
+    else:
+        probe.write_text("""
+(typeof print === "function" ? print : console.log)(
+  typeof evaluate === "function" ? "evaluate" : typeof __loadScript === "function" ? "loader" : "unknown");
+""", encoding="utf-8")
+        mode = shell(engine, probe)
+        if mode == "evaluate":
+            call = "evaluate(text)"
+        elif mode == "loader":
+            flags = ["--std"]
+            call = "std.evalScript(text)"
+        else:
+            return None
+    hook = "globalThis.$262 = { evalScript(text) { return " + call + "; } };\n"
+    check = """
+$262.evalScript("var fromScript = 3; let kept = fromScript + 1;");
+if ($262.evalScript("kept + 1") !== 5 || globalThis.fromScript !== 3 || delete fromScript) throw 0;
+"""
+    probe.write_text(hook + test_source(check, False, node=node), encoding="utf-8")
+    if shell(engine, probe, flags) != "ok":
+        raise ValueError(f"global script hook check failed for {engine}")
+    return hook, flags
 
 
 def realm_prelude(engine, directory, node, *, fresh=False):
@@ -828,6 +884,7 @@ def run_group(engine, folder, scripts, tests):
         node = script_mode(engine, directory, fresh=fresh)
         uses_buffers = folder in VIEWS or folder in ("test/built-ins/Object/defineProperty", "test/built-ins/Object/defineProperties")
         features = view_capabilities(engine, directory) if uses_buffers else {}
+        hook = script_hook(engine, directory, node) if any("$262.evalScript(" in t for t in tests.values()) else None
         for name, source in tests.items():
             if module_negative(source):
                 result, = module_results(engine, [source])
@@ -837,6 +894,14 @@ def run_group(engine, folder, scripts, tests):
                 continue
             extra = includes(source, scripts, folder)
             prelude = ""
+            flags = []
+            if "$262.evalScript(" in source:
+                if folder != "test/annexB/language/global-code":
+                    raise ValueError("review this use of evalScript")
+                if hook is None:
+                    unsupported[name] = len(modes(source)), "evaluation of successive global scripts"
+                    continue
+                prelude, flags = hook
             needs = view_requirements(folder, source) if uses_buffers else ()
             missing = ", ".join(key for key in needs if not features[key])
             if missing:
@@ -860,7 +925,7 @@ def run_group(engine, folder, scripts, tests):
                 program = test_source(source, strict, node=node, harness=harness + extra,
                                       done=scripts.get(DONE), fresh=fresh)
                 path.write_text(prelude + program, encoding="utf-8")
-                r = subprocess.run([engine, str(path)], capture_output=True, text=True, timeout=20)
+                r = subprocess.run([engine, *flags, str(path)], capture_output=True, text=True, timeout=20)
                 if r.returncode < 0:
                     raise ValueError(f"{engine} received signal {-r.returncode} in {name}")
                 result = r.stdout.strip()

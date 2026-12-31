@@ -355,6 +355,7 @@ and produce a perfectly well-typed definition.
 | `IsStrict`, `ScriptIsStrict` and three body queries | [When reprinting a string changes an assignment](javascript-arrays.md#when-does-reprinting-a-string-change-an-assignment) |
 | `LexicalDeclaration` early errors | [Prove when changing the keyword or joining two binding lists changes validity](javascript-functions.md#when-can-let-become-const) |
 | Grammar and source spelling | [Assemble tokens and a typed tree and check two spellings for a conflict](javascript-functions.md#how-does-a-tree-keep-its-spelling) |
+| Engine comparisons for declaration conflicts | [Prove the test source, parsing goal and answers under three policies](javascript-functions.md#can-declaration-order-change-the-verdict) |
 | Declaration conflicts | [Prove when two statement lists can share a scope and when the web exceptions apply](javascript-functions.md#which-declarations-conflict) |
 | Lexical and variable names and declarations | [Check eight scope queries, preserve order and account for extra module names](javascript-functions.md#what-does-a-scope-bind) |
 | `DeclarationPart` | [Recover the original declaration from its inner node and preserve both static queries](javascript-functions.md#what-information-survives-extracting-the-declaration) |

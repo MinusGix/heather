@@ -1,0 +1,113 @@
+// Modules never use the compatibility exception for block functions.
+// Bindings from imports, exports and local declarations all contribute
+// to the two name lists in the generated fold.
+import self::conflict_merge;
+import self::phrase_laws;
+
+namespace Scope {
+    fn concatenate(xs, ys: Tree(ModuleItemList)) → Tree(ModuleItemList) {
+        match ys {
+            OneModuleItem(x) => AddModuleItem(xs, x),
+            AddModuleItem(_, x) with (ih, _) => AddModuleItem(ih, x),
+        }
+    }
+
+    theorem module_order(xs, ys: Tree(ModuleItemList)): fold(concatenate(xs, ys)) = fold(xs).followed(fold(ys)) {
+        match ys {
+            OneModuleItem(_) => Refl(),
+            AddModuleItem(rest, item) with (ih, _) => {
+                have eq := Both::assoc(fold(xs), fold(rest), fold(item));
+                cong_fn(λ a => Both::followed(a, fold(item)), ih).trans(eq)
+            },
+        }
+    }
+}
+
+namespace ScopeCheck {
+    theorem module_join(xs, ys: Scope::Tree(Scope::Kind::ModuleItemList)):
+        module_body(Scope::concatenate(xs, ys)).any() = false
+            ↔ module_body(xs).any() = false
+                ∧ module_body(ys).any() = false
+                ∧ Cross(Scope::fold(xs), Scope::fold(ys))
+    {
+        rw(modules(Scope::concatenate(xs, ys)), modules(xs), modules(ys), Scope::module_order);
+        merge(Scope::fold(xs), Scope::fold(ys))
+    }
+
+    theorem module_swap(xs, ys: Scope::Tree(Scope::Kind::ModuleItemList)):
+        module_body(Scope::concatenate(xs, ys)).any() = false ↔ module_body(Scope::concatenate(ys, xs)).any() = false
+    {
+        rw(modules(Scope::concatenate(xs, ys)), modules(Scope::concatenate(ys, xs)),
+            Scope::module_order(xs, ys), Scope::module_order(ys, xs));
+        swap(Scope::fold(xs), Scope::fold(ys))
+    }
+}
+
+namespace Syntax {
+    fn hoisted({ s: String }, k: Early::Flavor, x: IdentifierText::Name(s)) → Phrase<Names::HoistableDeclaration> {
+        let b := make_function(make_empty_body);
+        let n := make_id(x);
+        match k {
+            Ordinary => make_hoist_function(make_named_function(n, make_no_formals, b)),
+            Generator => make_hoist_generator(make_named_generator(n, make_no_formals, make_generator(b))),
+            Asynchronous => make_hoist_async(make_named_async(n, make_no_formals, make_async_function(b))),
+            AsyncGenerator => make_hoist_async_gen(make_named_async_gen(n, make_no_formals, make_async_generator(b))),
+        }
+    }
+
+    fn module_function(
+        { s: String },
+        k: Early::Flavor,
+        x: IdentifierText::Name(s),
+    ) → Phrase<Scope::Tree(Scope::Kind::ModuleItem)> {
+        make_local(make_decl(make_declare_hoistable(hoisted(k, x))))
+    }
+
+    fn module_var({ t: String }, y: IdentifierText::Name(t)) → Phrase<Scope::Tree(Scope::Kind::ModuleItem)> {
+        make_local(make_stmt(make_as_variable(make_var_statement(make_one_variable(make_var_name(make_id(y)))))))
+    }
+
+    fn sequence(a, b: Phrase<Scope::Tree(Scope::Kind::ModuleItem)>) → Phrase<Scope::Tree(Scope::Kind::ModuleItemList)> {
+        make_add_module_item(make_one_module_item(a), b)
+    }
+
+    theorem swap(a, b: Phrase<Scope::Tree(Scope::Kind::ModuleItem)>):
+        ScopeCheck::module_body(sequence(a, b).tree).any() = false
+            ↔ ScopeCheck::module_body(sequence(b, a).tree).any() = false
+    {
+        ScopeCheck::module_swap(Scope::Tree::OneModuleItem(a.tree), Scope::Tree::OneModuleItem(b.tree))
+    }
+
+    theorem module_names({ s, t: String }, k: Early::Flavor, x: IdentifierText::Name(s), y: IdentifierText::Name(t)):
+        Scope::fold(sequence(module_function(k, x), module_var(y)).tree).lexical.names = [Identifiers::value(x.result, x.fits)]
+            ∧ Scope::fold(sequence(module_function(k, x), module_var(y)).tree).variable.names = [Identifiers::value(y.result, y.fits)]
+    {
+        match k {
+            Ordinary => ⟨IdentifierText::binds(x), IdentifierText::binds(y)⟩,
+            Generator => ⟨IdentifierText::binds(x), IdentifierText::binds(y)⟩,
+            Asynchronous => ⟨IdentifierText::binds(x), IdentifierText::binds(y)⟩,
+            AsyncGenerator => ⟨IdentifierText::binds(x), IdentifierText::binds(y)⟩,
+        }
+    }
+
+    theorem module_conflict(
+        { s, t: String }, k: Early::Flavor, x: IdentifierText::Name(s), y: IdentifierText::Name(t),
+    ):
+        ScopeCheck::module_body(sequence(module_function(k, x), module_var(y)).tree).any()
+            ↔ IdentifierText::unescape(IdentifierText::input(s)) = IdentifierText::unescape(IdentifierText::input(t))
+    {
+        have p := module_names(k, x, y);
+        rw(ScopeCheck::module_body, p.left, p.right);
+        singleton(Identifiers::value(x.result, x.fits), Identifiers::value(y.result, y.fits)).trans(aliases(x, y))
+    }
+
+    theorem module_conflict_reversed(
+        { s, t: String }, k: Early::Flavor, x: IdentifierText::Name(s), y: IdentifierText::Name(t),
+    ):
+        ScopeCheck::module_body(sequence(module_var(y), module_function(k, x)).tree).any()
+            ↔ IdentifierText::unescape(IdentifierText::input(s)) = IdentifierText::unescape(IdentifierText::input(t))
+    {
+        have same: ∀ a: Bool, ∀ b: Bool, (a = false ↔ b = false) → (a ↔ b) := λ a b h => by ground;
+        same(_, _, swap(module_var(y), module_function(k, x))).trans(module_conflict(k, x, y))
+    }
+}

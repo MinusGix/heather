@@ -84,6 +84,8 @@ import reserved_schema
 import reserved_model
 import lexical_cases
 import lexical_probes
+import conflict_cases
+import conflict_probes
 import lexical_model
 import conflict_schema
 import conflict_model
@@ -6598,6 +6600,106 @@ class IdentifierTests(unittest.TestCase):
                 result = probe_results.check(path)
                 self.assertNotEqual(result.returncode, 0, old)
                 self.assertIn("names.hthr:", result.stdout)
+
+
+class ConflictProbeTests(unittest.TestCase):
+    def test_policy_predictions_keep_all_parsing_goals_and_orders(self):
+        p = conflict_cases
+        bodies, modules = p.cases(), p.cases(True)
+        self.assertEqual((len(bodies), len(modules)), (1140, 258))
+        self.assertEqual([sum(c.proposed(k) for c in bodies) for k in p.POLICIES], [491, 499, 475])
+        self.assertEqual([sum(c.proposed(k) for c in modules) for k in p.POLICIES], [117, 117, 117])
+        data = {c.input(): tuple(c.proposed(k) for k in p.POLICIES) for c in bodies + modules}
+        self.assertEqual(len(data), len(bodies) + len(modules))
+        self.assertEqual({goal for goal, _ in data}, {"function", "async function", "module"})
+        self.assertEqual(sum(g == "async function" for g, _ in data), 24)
+        self.assertEqual(sum(v[0] != v[1] for v in data.values()), 8)
+        self.assertEqual(sum(v[1] != v[2] for v in data.values()), 24)
+        fn = "function x ( ) { }"
+        self.assertEqual(data["function", f"{{ {fn} {fn} }}"], (False, True, True))
+        self.assertEqual(data["function", f'"use strict" ; {{ {fn} {fn} }}'], (False,) * 3)
+        self.assertEqual(data["function", r'try { } catch ( x ) { var \u0078 ; }'], (False, True, True))
+        self.assertEqual(data["function", r'try { } catch ( [ x ] ) { var \u0078 ; }'], (False,) * 3)
+        self.assertEqual(data["function", r'function f ( [ x ] , \u{078} , ) { var x ; }'], (True, True, False))
+        self.assertEqual(data["function", r'function f ( [ x ] , \u{078} , ) { let \u0078 ; }'], (False,) * 3)
+        for k, a, b in product(("function", "function *", "async function", "async function *"), p.SPELLINGS, p.SPELLINGS):
+            fun, var = k + " " + a + " ( ) { }", "var " + b + " ;"
+            expected = (a == "y") != (b == "y")
+            for first, second in ((fun, var), (var, fun)):
+                self.assertEqual(data["module", first + " " + second], (expected,) * 3)
+
+    def test_scope_inputs_are_typed_and_observations_complete(self):
+        p = conflict_probes
+        with self.assertRaises(ValueError):
+            conflict_cases.make("NonemptyBlock", conflict_cases.name("x"))
+        with self.assertRaises(ValueError):
+            conflict_cases.Fragment("StatementList", (";",))
+        with self.assertRaises(ValueError):
+            conflict_cases.Fragment("Expression", ())
+        with self.assertRaises(ValueError):
+            conflict_cases.Fragment("Expression", ("",))
+        with self.assertRaises(ValueError):
+            conflict_cases.make("Id", "x")
+        with self.assertRaises(ValueError):
+            conflict_cases.Case("each", (), conflict_cases.OK, mode="other")
+        with self.assertRaises(ValueError):
+            conflict_cases.Case("function", (), conflict_cases.OK, mode="Bare", flavor="Generator")
+        a, b = p.cases()[:2]
+        with self.assertRaises(ValueError):
+            replace(a, category="unknown")
+        with self.assertRaises(ValueError):
+            a.proposed("auto")
+        with self.assertRaises(ValueError):
+            list(p.prelude([p.Reading(1, a, "web"), p.Reading(1, b, "core")]))
+        for rows in ({}, {"engine": []}, {"engine": [["syntax"]]}, {"engine": [["bad"]]}):
+            with self.assertRaises(ValueError):
+                p.check(p.cases(True), rows, False, module=True)
+        with self.assertRaises(ValueError):
+            p.observe_modules("node", p.MODULE.prefix, [a], p.decode)
+
+    def test_scope_test262_switches_keep_the_requested_mode(self):
+        p = shell_tests
+        folders = p.GROUPS["scope"]
+        self.assertEqual(len(folders), 10)
+        self.assertTrue(set(folders) <= p.LABELS.keys() & p.PINS.keys())
+        self.assertEqual(p.modes("flags: [generated, onlyStrict]"), [True])
+        self.assertEqual(p.modes("flags: [generated, noStrict]"), [False])
+        with self.assertRaises(ValueError):
+            p.modes("flags: [generated, noStrict, onlyStrict]")
+
+    def test_scope_certificates_bind_the_goal_spelling_tree_policy_and_claim(self):
+        p = conflict_probes
+        data = {c.input(): c for c in p.cases() + p.cases(True)}
+        rows = [
+            data["function", "{ function x ( ) { } function x ( ) { } }"],
+            data["function", r"try { } catch ( [ x ] ) { let \u0078 ; }"],
+            data["function", r"function f ( [ x ] , \u{078} , ) { var x ; }"],
+            data["async function", r"for await ( let [ x ] of [ ] ) { var \u{078} ; }"],
+            data["module", "function x ( ) { } var x ;"],
+        ]
+        expected = p.predictions(rows)
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            path = Path(tmp) / "scope.hthr"
+            probe_results.equations(p.PROBE, path, [(r, p.bit(y)) for r, y in expected.items()],
+                                    [(p.Reading(5, rows[4], "web"), "true")])
+            result = probe_results.check(path)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            original = path.read_text()
+            self.assertEqual(original.count("theorem input_"), len(rows))
+            self.assertEqual(original.count("theorem observation_"), 3 * len(rows))
+            for before, after in (
+                ('("async function", "for await', '("function", "for await'),
+                (r'let \\u0078 ;', r'let x ;'),
+                ('checked("x",', 'checked("y",'),
+                ("block(false,", "block(true,"),
+                ("sample_3.accept(amended)", "sample_3.accept(web)"),
+                ("sample_5.accept(web) ≠\n        true", "sample_5.accept(web) ≠\n        false"),
+            ):
+                self.assertIn(before, original)
+                path.write_text(original.replace(before, after))
+                result = probe_results.check(path)
+                self.assertNotEqual(result.returncode, 0, before)
+                self.assertIn("scope.hthr:", result.stdout)
 
 
 class LexicalTests(unittest.TestCase):

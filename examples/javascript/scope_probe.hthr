@@ -1,0 +1,123 @@
+// Source witnesses for the selected declaration checks. The host's
+// two compatibility options are separate from the proposed change
+// to the non-simple parameter rule.
+import self::syntax_forms;
+import self::conflict_parameters;
+import self::lexical_rules;
+
+namespace ScopeProbe {
+    struct Policy {
+        functions: Bool,
+        catches: Bool,
+        repair: Bool,
+    }
+
+    fn core → Policy { ⟨false, false, false⟩ }
+
+    fn web → Policy { ⟨true, true, false⟩ }
+
+    fn amended → Policy { ⟨true, true, true⟩ }
+
+    inductive Goal {
+        FunctionCode,
+        AsyncCode,
+        ModuleCode,
+    }
+
+    struct Sample {
+        goal: Goal,
+        tokens: List<String>,
+        reject: Policy → Bool,
+    }
+
+    fn Sample::accept(s: Sample, p: Policy) → Bool { ! s.reject(p) }
+
+    fn directive → String { "\"use strict\"" }
+
+    fn statements(strict: Bool) → List<Strict::Item> {
+        if strict { [Strict::literal(directive)] } else { [] }
+    }
+
+    fn code(strict: Bool) → Strict::Code { Strict::Code::FunctionCode(statements(strict), GlobalCode([])) }
+
+    fn wrap(strict: Bool, ts: List<String>) → List<String> {
+        if strict { [directive, ";", ..ts] } else { ts }
+    }
+
+    fn block(strict: Bool, xs: Syntax::Phrase<Scope::Tree(Scope::Kind::StatementList)>) → Sample {
+        ⟨FunctionCode, wrap(strict, Syntax::make_nonempty_block(xs).tokens),
+            λ p => ScopeCheck::block(p.functions, code(strict), xs.tree).any()⟩
+    }
+
+    fn cases(strict: Bool, xs: Syntax::Phrase<Scope::Tree(Scope::Kind::CaseBlock)>) → Sample {
+        ⟨FunctionCode, wrap(strict, Syntax::make_on(⟨["0"]⟩, xs).tokens),
+            λ p => ScopeCheck::cases(p.functions, code(strict), xs.tree).any()⟩
+    }
+
+    fn top(strict: Bool, xs: Syntax::Phrase<Scope::Tree(Scope::Kind::StatementList)>) → Sample {
+        ⟨FunctionCode, wrap(strict, xs.tokens), λ _ => ScopeCheck::function_body(Syntax::make_body(xs).tree).any()⟩
+    }
+
+    fn class_body(xs: Syntax::Phrase<Scope::Tree(Scope::Kind::StatementList)>) → Sample {
+        let body := Syntax::make_static(xs);
+        let ts := ["class", "C", "{", "static", "{", ..body.tokens ++ ["}", "}"]];
+        ⟨FunctionCode, ts, λ _ => ScopeCheck::static_body(body.tree).any()⟩
+    }
+
+    fn module_items(xs: Syntax::Phrase<Scope::Tree(Scope::Kind::ModuleItemList)>) → Sample {
+        ⟨ModuleCode, xs.tokens, λ _ => ScopeCheck::module_body(xs.tree).any()⟩
+    }
+
+    fn parser(g: Goal) → String {
+        match g {
+            FunctionCode => "function",
+            AsyncCode => "async function",
+            ModuleCode => "module",
+        }
+    }
+
+    fn Sample::input(s: Sample) → String × String { (parser(s.goal), Syntax::text(s.tokens)) }
+
+    fn handler(
+        strict: Bool,
+        param: Syntax::Phrase<Names::CatchParameter>,
+        b: Syntax::Phrase<Scope::Tree(Scope::Kind::Block)>,
+    ) → Sample {
+        let clause := Syntax::make_catch_with(param, b);
+        let t := Syntax::make_try_catch(Syntax::make_empty_block, clause);
+        ⟨FunctionCode, wrap(strict, t.tokens), λ p => ScopeCheck::handler(p.catches, param.tree, b.tree).any()⟩
+    }
+
+    fn classic(
+        strict: Bool,
+        d: Syntax::Phrase<Names::LexicalDeclaration>,
+        body: Syntax::Phrase<Scope::Tree(Scope::Kind::Statement)>,
+    ) → Sample {
+        let t := Syntax::make_for_lex(d, body);
+        ⟨FunctionCode, wrap(strict, t.tokens), λ _ => Lexical::check(d.tree).any() || ScopeCheck::loop(d.tree, body.tree)⟩
+    }
+
+    inductive Mode {
+        Enumerate,
+        Iterate,
+        Await,
+    }
+
+    fn each(
+        strict: Bool,
+        kind: Mode,
+        d: Syntax::Phrase<Names::ForDeclaration>,
+        body: Syntax::Phrase<Scope::Tree(Scope::Kind::Statement)>,
+    ) → Sample {
+        let form := match kind {
+            Enumerate => Syntax::make_lex_in(d, ⟨["0"]⟩, body),
+            Iterate => Syntax::make_lex_of(d, ⟨["[", "]"]⟩, body),
+            Await => Syntax::make_await_lex_of(d, ⟨["[", "]"]⟩, body),
+        };
+        let goal: Goal := match kind {
+            Await => AsyncCode,
+            _ => FunctionCode,
+        };
+        ⟨goal, wrap(strict, form.tokens), λ _ => ScopeCheck::each(d.tree, body.tree).any()⟩
+    }
+}

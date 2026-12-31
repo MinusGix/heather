@@ -521,6 +521,114 @@ parse source, traverse every nested function, check all early errors
 or implement the runtime web declarations. In particular, a passing
 module can still have missing or duplicate exports.
 
+## Can declaration order change the verdict?
+
+Compare these two *modules*. In a script both can declare the same
+variable. In a module the function binds a lexical name, so each
+module has a lexical name that is also declared by `var`.
+
+```js
+function x() {} var \u0078;
+```
+
+```js
+var \u0078; function x() {}
+```
+
+[`ScopeCheck::module_join`](../../examples/javascript/module_laws.hthr)
+characterizes passing the two declaration checks for any concatenation
+of module item lists. Both pieces must pass separately and satisfy
+the cross checks in [`merge`](#when-can-two-valid-lists-share-a-scope).
+`module_swap` follows even when imports contribute names without
+declarations. The order of the actual name lists can change.
+`Syntax::module_conflict` and `module_conflict_reversed` specialize
+the result to a function and a variable. For all four function kinds
+and two certified name spellings, the conflict holds exactly when
+the decoded code point lists coincide. This says nothing about
+other module errors, linking or the effects of reordering evaluation.
+
+A second pair illustrates a conflict shared by different productions.
+
+```js
+try {} catch ([x]) { let \u0078; }
+function f([x]) { let \u0078; }
+```
+
+[`ScopeProbe::shared`](../../examples/javascript/pattern_agreement.hthr)
+allows **any** binding pattern and lexical declaration. The lexical
+conflict of a catch clause is exactly the parameter-to-body conflict
+in eleven function forms, covering regular functions, methods,
+setters and arrows. A bare async arrow cannot take a pattern.
+`inputs` spells out the two examples for arbitrary names. `catch_alias`
+and `function_alias` again reduce the comparison to decoding. When the
+names agree, `reject` rules out accepting either program under any
+of the three policy switches, regardless of inherited strictness.
+
+### What does the engine comparison check?
+
+```sh
+scripts/ecma-import/compare-conflicts.py --engine node --replay
+scripts/ecma-import/compare-conflicts.py --engine node --modules --replay
+scripts/ecma-import/compare-conflicts.py --engine qjs --policy web --diff
+scripts/ecma-import/shell_tests.py target/ecma/test262 --engine node --group scope
+```
+
+The [case generator](../../scripts/ecma-import/conflict_cases.py)
+chooses typed derivations. The [serializer](../../scripts/ecma-import/source_terms.py)
+shares common subtrees and presents proposed identifier parses for
+Heather to check. A [sample](../../examples/javascript/scope_probe.hthr)
+packages tokens, a parsing goal and a policy-dependent check.
+For a [function](../../examples/javascript/scope_function_probe.hthr),
+`projections` relates the statement list to the directive prologue
+and its tokens. For **every** input the [driver](../../scripts/ecma-import/conflict_probes.py)
+requires a theorem equating the sample's goal and printed source with
+the pair sent to the engine. It then checks three compilation predictions.
+
+* `core` applies the published checks without either web exception.
+* `web` enables the block and switch exception and the catch exception.
+* `amended` additionally applies the local non-simple parameter repair.
+
+All three are scored. The exit status reflects the policy selected by
+`--policy`, defaulting to `amended`. Each distinct disagreement between
+a policy and an observed result gets an inequality. A shared result
+from several engines only needs one such proof. The sources use fixed
+expression fragments, explicit delimiters, spaces and no line breaks.
+The equations check printing. They do not show that a general parser
+recovers the chosen tree or that every other early error has been
+excluded. The engine reports themselves are empirical.
+
+| Engines, each | Core bodies | Web bodies | Amended bodies | Modules, all policies |
+|---|---:|---:|---:|---:|
+| Node 24.22.3 and 26.15.1, SpiderMonkey 128.14.0, Chromium 156, Firefox 153 | 1,108 | 1,116 | 1,140 | 258 |
+| QuickJS 2025-04-26 and 2026-06-04 | 1,082 | 1,090 | 1,114 | 218 |
+| **Inputs per engine** | **1,140** | **1,140** | **1,140** | **258** |
+
+The bodies compile via `Function` or `AsyncFunction` without invocation.
+They include blocks, switches, class static blocks, loop heads, catch
+parameters and nested functions. Eight inputs separate core and web,
+four of them catches. Twenty-four further inputs isolate the parameter
+repair. The 26 remaining QuickJS differences are accepted collisions
+with an array pattern, four in catches and 22 in functions.
+The module tests use self-contained files or browser blobs without
+imports. Both QuickJS releases accepted 40 collisions when a function
+preceded a matching `var`. Each rejected the same 40 pairs in reverse
+order. Both Rust kernels accepted the source and prediction equations
+and 134 body and 120 module inequalities across the three policies.
+
+[The Test262 selection](../../scripts/ecma-import/shell_tests.py)
+at `3bdf15a6` pins 231 files and their harnesses, including the entire
+`switch/syntax/redeclaration` directory. Each of the five shells passed
+323 of 324 runs. Six Annex B cases require `$262.evalScript`. The driver
+checks that a later Script can see an earlier lexical binding and that
+the new global variable cannot be deleted. All five passed these cases.
+
+The two QuickJS versions failed `block-decl-func-skip-arguments.js`.
+After a block function named `arguments`, they retained the arguments
+object. Both Nodes and SpiderMonkey instead failed
+`block-decl-nested-blocks-with-fun-decl.js`. They returned the inner
+function's value, 2, where the test expects the outer one's 1. These
+two runtime outcomes are outside the static comparison.
+
 ## Can the bound names tell us which declarations are constant?
 
 Consider these two declarations in separate modules.
