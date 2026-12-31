@@ -1,0 +1,123 @@
+# Fast proofs about C
+
+Start with the shape of the claim. A store to a neighbor should be routine.
+Calling two arbitrary pointers neighbors needs a proof. The same distinction
+matters when the compiler uses two registers whose values might be equal.
+
+For example, this client in [objects.hthr](objects.hthr) copies a pointer's
+eight fragments and then overwrites half the **old** slot.
+
+```hthr
+theorem owner(p, q: Address, m: Pointers::Heap,
+    prior: Pointers::Holds(m, p, Some(q)), flag: u32):
+    Pointers::Holds(Pointers::scalar(Bulk::snapshot(m, offset(p, 16), p, 8), p, 4, flag),
+        offset(p, 16), Some(q))
+{
+    by c_follow(prior)
+}
+```
+
+The proof uses the value **before** the copy. Overwriting part of the new
+slot instead breaks this argument, even if the concrete bits happen to
+agree. This is a fact about a heap update. Live regions, write permission
+and which C operation performs the copy are distinct obligations.
+
+## Pick a rule
+
+These are ordinary Heather theorems. Instance search builds a proof for
+the given goal. You can inspect its premises, use the rule as a term or
+supply a missing fact explicitly. No generated assertion is trusted.
+
+| Goal | Proof | Worked examples and boundary |
+| --- | --- | --- |
+| A field or nested field is live and in bounds | `by c_region(g)` | [Read and write](objects.hthr) from a containing grant `g`. Cannot upgrade a read grant to write. |
+| Two object ranges are separate | `by c_disjoint` | [Both orders](objects.hthr) from offsets or a supplied `Clear` witness for independent bases. |
+| Follow the last store to a typed slot | `by c_pointer`, `by c_value` | [Mixed stores](objects.hthr) distinguish pointer fragments and integer bytes. |
+| Recover an older pointer through intervening writes and snapshot copies | `by c_follow(prior)` | [Owner example](objects.hthr) starts from a proof of the old slot. |
+| Preserve an untouched region | `by c_preserve` | [Frame](objects.hthr) accounts for the entire width. |
+| Alignment and no wrap | `by c_aligned(h)`, `by c_extent(h)` | [Linux and Windows offsets](fields.hthr). The alignment must divide the word modulus. The extent needs a bound on the containing object. |
+| Transfer disjointness in **both** directions | `l.separated(r, w)` | [Live layout](layout.hthr) requires both regions, and the map is injective only on live bytes. |
+| Two machine ranges are apart | `by c_apart` | [Offsets and stack](tests.hthr) use modular 64-bit addresses. |
+| A machine update preserves a range, or a load recovers a value | `by c_frame`, `by c_load` | [Write chains](tests.hthr) and [batches](batches.hthr). An unknown destination requires evidence. |
+| A list of effects misses a range | `by c_away` | [Queue insertion](batches.hthr) with an explicit premise for the link through another pointer. |
+| Interpret an x86 test of a word against itself | `c_sign`, `c_zero`, `c_nonzero` | [Flag rules](test.hthr) apply to the word tested, e.g. EAX even if the upper half of RAX is unknown. |
+| Defined expression returns the same byte | `by c_identity` | [Structural proof](normalize.hthr) establishes a stronger word result for a variable, neutral operations and repeated comparisons. |
+| The identity holds only after narrowing | `λ i => by c_byte(i)` | [Bit-vector proof](bytes.hthr) also checks definedness. Handles `x + 256` on a promoted byte. |
+
+An equality of bits does not settle whether a pointer assembled from
+those bits is usable. The [pointer representation example](../representation/eval.hthr)
+makes that extra step explicit.
+
+## Edit a proof
+
+From the repository root, build once and open a non-exporting client.
+
+```sh
+cargo build --release -p heather-k1-cli
+cargo build --release -p heather-k1-modules --example proof_edit --example proof_slice
+target/release/examples/proof_edit examples/c/tactic/objects.hthr
+```
+
+After `ready`, enter a file path such as `examples/c/tactic/objects.hthr`
+on each line. Edit the file and enter its path again. Each reply gives the
+request number, number of new slots and microseconds for the whole edit.
+An error rejects that request and the session continues. End input to
+finish. A session with any rejected requests exits unsuccessfully.
+Use `--out NEW_DIRECTORY` after the template to also export a complete
+standalone `.k1` file for each accepted request.
+
+The [edit session](../../../crates/k1-modules/src/lazy/edits.rs) pins the
+imports and checks their linked proof in the arena kernel once. Each
+replacement goes through elaboration, linking and kernel checking.
+The session rolls back on success and failure. No edit becomes a premise
+of the next. An axiom or a changed import list is rejected. **Restart if
+an imported file changes.** The template determines the module and imports,
+including resolution of relative paths. Use a separate process to replay
+the export if you want a fresh check.
+
+## Measure the same statement two ways
+
+```sh
+python3 examples/c/rapid.py --out target/c-times --rounds 15
+```
+
+[The driver](../rapid.py) holds the seven word goals fixed and changes
+only the proof terms. It alternates order, excludes one warm-up per
+variant, and times whole edits with export off. For each repeated client
+it separately exports a standalone proof, compares every byte with an
+ordinary check, replays the full file in the arena, then extracts the exact
+dependency closure of the named theorems for replay in both kernels.
+`report.json` contains all samples, digests and unfinished slot names.
+
+| Complete buffer | Theorems | Import slots | Open once | Median edit | Slice slots | Arena / reference replay of slice |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Structural byte identities | 7 | 5,821 | 3.61 s | 16.1 ms | 413 | 50 / 175 ms |
+| Same identities with bit vectors | 7 | same | same session | 86.0 ms | 820 | 73 ms / 7 unfinished |
+| Source regions, copies and stores | 13 | 5,459 | 1.96 s | 32.8 ms | 281 | 12 / 207 ms |
+| Layout and alignment | 4 | 12,232 | 5.52 s | 34.6 ms | 451 | 75 / 615 ms |
+| Machine ranges, stores and loads | 7 | 11,656 | 2.60 s | 93.3 ms | 500 | 56 / 630 ms |
+| A batch of three writes | 3 | 11,679 | 3.50 s | 114.0 ms | 507 | 35 / 364 ms |
+
+This run used release binaries in a shared Linux workspace with other
+checks running. The word medians differed by a factor of 5.4. Individual
+structural edits ranged from 12 to 153 ms, bit-vector edits from 47 to
+639 ms. The reference run at 200 million fuel left precisely the seven
+bit-vector proofs unfinished. All arena runs finished with zero axioms.
+The timings exclude editor I/O, compiler invocation and certificate export.
+
+The layout row is a follow-up measurement. The original version also
+imported the compiled copy routines and their instruction semantics.
+Opening 23,670 slots took 26.70 s with a 38.3 ms median edit. Moving the
+[live address map](../transfer/locations.hthr) into its own file removed
+11,438 slots from setup. The extracted 451-slot proof is byte-identical
+in both runs, as is the full proof for [word stores](../transfer/assign.hthr)
+that still import the copy contract.
+
+To avoid measuring the same input repeatedly, add `--byte-study DIRECTORY`
+pointing at a run of [byte_study.py](../byte_study.py). One five-target
+run had 480 optimized builds, with 245 different pairs of expanded text
+and complete object bytes. The driver submitted a fresh proof for each
+distinct pair. Opening 28,960 imports took 42.66 s once. All 245 edits
+checked in a total of 33.58 s, with a 105 ms median and a 93–135 ms
+interquartile range. The [aggregate proof](../byte_proof.py) is the
+separate, exportable check of those pairs.

@@ -2,6 +2,9 @@
 
 See [what Heather can check](../../docs/surveys/c-features.md) for the
 feature tables, compiler comparisons, current coverage and open problems.
+For short proof examples, a [guide to the C tactics](tactic/README.md)
+shows how to follow a pointer through a copy, discharge common memory
+goals, and recheck a whole proof buffer against fixed imports.
 
 Try this from the root of the checkout. You need Python 3.11 or later, Clang,
 GNU binutils and a Linux x86-64 development environment. Set `CLANG` to the
