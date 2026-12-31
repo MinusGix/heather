@@ -65,78 +65,65 @@ namespace OpenFdList {
         }
     }
 
-    // Read one line from every open file in `self` simultaneously, joining them with `\t`
-    // and terminating with `\n` (POSIX `paste` semantics). Returns `Ok(true)` if at least
-    // one file contributed a line, or `Ok(false)` once every open file has reached EOF.
-    fn paste_round(self: &mut OpenFdList, disk: &mut StandardDisk, out: &mut Output) → Result<Bool, Error> {
+    priv fn tabs(out: &mut Output, count: u64) → Result<Unit, Error> {
+        for _ in count {
+            out.write(b"\t")?;
+        }
+        Ok(())
+    }
+
+    // Delay leading tabs until the first line, so a round at EOF writes nothing.
+    priv fn column(disk: &mut StandardDisk, fd, i: u64, any: Bool, out: &mut Output) → Result<Bool, Error> {
+        match disk.read_raw_line_len(fd)? {
+            None => {
+                if any {
+                    out.write(b"\t")?;
+                }
+                Ok(any)
+            },
+            Some(len) => {
+                tabs(&mut out, if any { 1 } else { i })?;
+                if fits: len.to_nat() <= disk.page.len() {
+                    out.write(disk.page.take(len.to_nat()))?;
+                }
+                Ok(true)
+            },
+        }
+    }
+
+    // Thread the list through the loop as well as the disk and output.
+    // Check against its current length, since the loop bound is the initial length.
+    priv fn descriptor(self: &mut OpenFdList, i: u64) → Result<u64, Error> {
+        if fits: i < self.fds.len {
+            Ok(self.fds.at(i, fits))
+        } else {
+            Err(Error::no_sense)
+        }
+    }
+
+    // Keep the IO of a single column separate from the proof of the loop equation.
+    priv fn columns(
+        self: &mut OpenFdList,
+        disk: &mut StandardDisk,
+        out: &mut Output,
+        send: StandardDisk → u64 → u64 → Bool → Output → Result<Bool, Error> × (StandardDisk × Output),
+    ) → Result<Bool, Error> {
         let mut any := false;
-        let mut pending_tabs: u64 := 0;
-        let mut failed: Option<Error> := None;
         let count := self.fds.len;
         for i in count {
-            let fd := self.fds.at(i, by omega);
-            match disk.read_raw_line_len(fd) {
-                Err(e) => {
-                    failed := Some(e);
-                    break;
-                },
-                Ok(None) => {
-                    if any {
-                        match out.write(b"\t") {
-                            Ok(_) => {},
-                            Err(e) => {
-                                failed := Some(e);
-                                break;
-                            },
-                        }
-                    } else {
-                        pending_tabs := pending_tabs + 1;
-                    }
-                },
-                Ok(Some(len)) => {
-                    if ! any {
-                        let mut tab_err := false;
-                        for _ in pending_tabs {
-                            match out.write(b"\t") {
-                                Ok(_) => {},
-                                Err(e) => {
-                                    failed := Some(e);
-                                    tab_err := true;
-                                    break;
-                                },
-                            }
-                        }
-                        if tab_err {
-                            break;
-                        }
-                        any := true;
-                    } else {
-                        match out.write(b"\t") {
-                            Ok(_) => {},
-                            Err(e) => {
-                                failed := Some(e);
-                                break;
-                            },
-                        }
-                    }
-                    if fits: len.to_nat() <= disk.page.len() {
-                        match out.write(disk.page.take(len.to_nat())) {
-                            Ok(_) => {},
-                            Err(e) => {
-                                failed := Some(e);
-                                break;
-                            },
-                        }
-                    }
-                },
-            }
+            let fd := self.descriptor(i)?;
+            let (result, (d, o)) := send(disk, fd, i, any, out);
+            disk := d;
+            out := o;
+            any := result?;
         }
-        match failed {
-            Some(e) =>
-            return Err(e),
-            None => {},
-        }
-        if ! any {
+        Ok(any)
+    }
+
+    // Join one line per file, preserving empty columns. Return false
+    // once every open file has reached EOF.
+    fn paste_round(self: &mut OpenFdList, disk: &mut StandardDisk, out: &mut Output) → Result<Bool, Error> {
+        if ! self.columns(&mut disk, &mut out, column)? {
             return Ok(false);
         }
         out.write(b"\n")?;

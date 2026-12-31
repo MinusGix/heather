@@ -268,6 +268,17 @@ fn paste_dynamic_open_fd_list_with_defer_and_drain() {
     assert_eq!(out.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(String::from_utf8_lossy(&out.stdout), "a1\tb1\tc1\na2\tb2\t\n\tb3\t\n");
 
+    // Two leading empty columns, a blank line, then an unterminated final line.
+    at.write("empty", "");
+    at.write("last", "\nend");
+    let blank = Command::new(at.0.join("paste"))
+        .args(["empty", "empty", "last", "empty"])
+        .current_dir(&at.0)
+        .output()
+        .unwrap();
+    assert_eq!(blank.status.code(), Some(0));
+    assert_eq!(blank.stdout, b"\t\t\t\n\t\tend\t\n");
+
     // 0 files -> empty stdout, exit 0.
     let empty_out = Command::new(at.0.join("paste"))
         .current_dir(&at.0)

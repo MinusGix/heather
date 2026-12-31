@@ -16,6 +16,7 @@ import self::text;
 import self::thing;
 import self::write;
 import std::core::result;
+import std::data::bitvec::ring;
 import std::data::list::list;
 import std::num;
 import std::word;
@@ -26,6 +27,14 @@ linear struct OpenFd {
 }
 
 namespace StandardDisk {
+    // LinuxDisk::wrong is -EINVAL. Resolve the negation before
+    // testing whether the register contains -EINTR.
+    priv theorem bad_number(disk: StandardDisk): Answer::Less(left, disk, (Answer::of(LinuxDisk::wrong), disk)) {
+        have positive: -LinuxDisk::wrong = (22: u64) := BitVec::neg_neg(22);
+        rw(Answer::of, positive);
+        ()
+    }
+
     // Ask Linux to read 1 byte from `fd` into `self.page[at]`.
     fn ask_read_byte_at(fd, at: u64, self: &mut StandardDisk) → Answer<u64> {
         if fits: at.to_nat() + (1: u64).to_nat() <= self.page.len() {
@@ -50,7 +59,7 @@ namespace StandardDisk {
                         _,
                         Thing::asked_less(disk.raw.thing, _),
                     ),
-                false => (),
+                false => bad_number(disk),
             }
         } else {
             ()
@@ -75,40 +84,57 @@ namespace StandardDisk {
                     _,
                     Thing::asked_less(disk.raw.thing, _),
                 ),
-            false => (),
+            false => bad_number(disk),
         }
     }
 
-    // Read one line (excluding any trailing `\n`) from raw descriptor `fd` into `self.page[0..pos]`.
-    // Returns `Ok(None)` at EOF, or `Ok(Some(len))` when a line of `len` bytes was read.
-    fn read_raw_line_len(self: &mut StandardDisk, fd: u64) → Result<Option<u64>, Error> {
-        let mut pos: u64 := 0;
-        let mut got_any := false;
-        for _ in (65536: u64) {
-            if fits: pos.to_nat() + (1: u64).to_nat() <= self.page.len() {
-                let (ans, after) := insist(
-                    StandardDisk::left,
-                    λ d => ask_read_byte_at(fd, pos, d),
-                    ask_read_byte_at_less(fd, pos),
-                    self,
-                );
-                self := after;
-                let n := ans?;
-                if n = 0 {
+    // None means that no byte was stored, Some(true) that it was LF.
+    priv fn next_byte(self: &mut StandardDisk, fd, pos: u64) → Result<Option<Bool>, Error> {
+        if fits: pos.to_nat() + (1: u64).to_nat() <= self.page.len() {
+            let (ans, after) := insist(
+                StandardDisk::left,
+                λ d => ask_read_byte_at(fd, pos, d),
+                ask_read_byte_at_less(fd, pos),
+                self,
+            );
+            self := after;
+            let n := ans?;
+            if n = 0 {
+                return Ok(None);
+            }
+            if in_bounds: pos.to_nat() < self.page.len() {
+                if self.page[pos.to_nat()] = 10 {
+                    return Ok(Some(true));
+                }
+            }
+            Ok(Some(false))
+        } else {
+            Ok(None)
+        }
+    }
+
+    // Store one byte per position. A leading LF gives Some(0), even
+    // though EOF at the same position would give None.
+    priv fn read_until_lf(self: &mut StandardDisk, fd, limit: u64) → Result<Option<u64>, Error> {
+        let mut len: Option<u64> := None;
+        for pos in limit {
+            match self.next_byte(fd, pos)? {
+                None => break,
+                Some(true) => {
+                    len := Some(pos);
                     break;
-                }
-                got_any := true;
-                if in_bounds: pos.to_nat() < self.page.len() {
-                    if self.page[pos.to_nat()] = 10 {
-                        break;
-                    }
-                }
-                pos := pos + 1;
-            } else {
-                break;
+                },
+                Some(false) => {
+                    len := Some(pos + 1);
+                },
             }
         }
-        if got_any { Ok(Some(pos)) } else { Ok(None) }
+        Ok(len)
+    }
+
+    // Read up to one page, excluding the LF. Only EOF before the first byte gives None.
+    fn read_raw_line_len(self: &mut StandardDisk, fd: u64) → Result<Option<u64>, Error> {
+        self.read_until_lf(fd, 65536)
     }
 
     // Read one line (excluding trailing `\n`) from raw `fd` and write it directly to `out`.
