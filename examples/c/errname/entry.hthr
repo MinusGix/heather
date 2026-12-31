@@ -5,7 +5,7 @@ export import self::switch;
 import std::data::list::hlist;
 import std::data::bitvec::nat;
 import std::data::bitvec::ring;
-import std::tactic::bv_decide;
+import std::core::bool;
 import x86::Thread::View::{ View };
 import x86::Thread::Shows;
 import x86::Thread::Ranges;
@@ -18,10 +18,10 @@ namespace C::Object::ErrName {
     }
 
     theorem Build::ordinary(b: Build, k: u32, other: sparse(k) = false): b.direct(k) = b.fallback() {
-        have a: k.eq_bit(0xfffff001) = false := by bv_decide;
-        have c: k.eq_bit(0xfffff002) = false := by bv_decide;
-        have d: k.eq_bit(0xfffff010) = false := by bv_decide;
-        have e: k.eq_bit(0xfffff044) = false := by bv_decide;
+        rw(sparse) in other;
+        have ⟨abc, e⟩ := Bool::or_false_iff(_, _).mp(other);
+        have ⟨ab, d⟩ := Bool::or_false_iff(_, _).mp(abc);
+        have ⟨a, c⟩ := Bool::or_false_iff(_, _).mp(ab);
         match b {
             gcc => { rw(Build::direct, a, c, d, e); Refl() },
             clang => { rw(Build::direct, a, c, d, e); Refl() },

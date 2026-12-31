@@ -7,7 +7,7 @@ import std::data::bitvec::nat;
 import std::data::list::mem;
 import std::data::list::tabulate;
 import std::tactic::ground;
-import std::tactic::bv_decide;
+import std::data::bitvec::ring;
 
 namespace C::Object::ErrName {
     fn hole(p: Source::ErrName::Program, target: Linear, key: u32, dest: Option<Place>) → Bool {
@@ -45,7 +45,7 @@ namespace C::Object::ErrName {
             have back: bv(i.to_nat(), 32) - b.shift(g) = k := {
                 have same: bv(i.to_nat(), 32) = i := BitVec::of_nat_to_nat(i);
                 rw(same);
-                by bv_decide
+                BitVec::add_sub_cancel(k, b.shift(g))
             };
             rw(test, back, hole, absent) in ok;
             match got: t.select(b, g, k) generalizing (ok) {
