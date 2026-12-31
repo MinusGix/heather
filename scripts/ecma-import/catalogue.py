@@ -73,6 +73,13 @@ def strictness_rows(index):
     rules = {rule["name"]: rule for rule in index["rules"]}
     mode, _ = definitions(rules["IsStrict"])
     yield f"The {mode} predicates come from the {links[0]}, {links[1]} and {links[2]} definitions."
+    asi = index["semicolons"]
+    links = [f"[{label}]({source_link(index, *asi['origins'][key])})" for label, key in (
+        ("line terminator table", "terminators"), ("comment rules", "comments"), ("insertion rules", "insertion"),
+        ("expression statement", "ExpressionStatement"),
+    )]
+    yield f"The {links[0]}, {links[1]} and {links[2]} govern the terminator of an {links[3]}."
+    yield f"See {next(definitions(asi))} for the decision at a parser-supplied boundary."
     yield f"Both arrow forms use the generated dispatch in {next(definitions(data))}."
     yield "An arrow in the last column marks delegation to the sole child."
     yield ""

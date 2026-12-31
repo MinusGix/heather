@@ -1,0 +1,98 @@
+// A newline before [0] continues a string expression. A semicolon
+// before [0] can instead make the string a use strict directive.
+// The same argument applies whenever the suffix is a full nonliteral
+// statement in its own right. Assume the remainder of the parse and
+// the effects supplied at the write site are fixed.
+import self::directive_terminators;
+import self::directive_write;
+
+namespace ASI {
+    fn prepend_literals(prefix: List<List<JSCodePoint>>, body: List<Strict::Item>) → List<Strict::Item> {
+        prefix.map(Strict::LiteralStatement) ++ body
+    }
+
+    theorem earlier(prefix: List<List<JSCodePoint>>, body: List<Strict::Item>):
+        Strict::contains(prepend_literals(prefix, body)) = (prefix.any(Strict::directive) || Strict::contains(body))
+    {
+        match prefix {
+            [] => Refl(),
+            [x, ..xs] with (ih) => {
+                have head: Strict::contains(prepend_literals([x, ..xs], body)) =
+                    (Strict::directive(x) || Strict::contains(prepend_literals(xs, body))) := Refl();
+                rw(head, ih, List::any);
+                by ground
+            },
+        }
+    }
+
+    fn script(prefix: List<List<JSCodePoint>>, body: List<Strict::Item>) → Strict::Code {
+        GlobalCode(prepend_literals(prefix, body))
+    }
+
+    theorem mode(prefix: List<List<JSCodePoint>>, body: List<Strict::Item>):
+        Strict::is_strict(script(prefix, body)) = (prefix.any(Strict::directive) || Strict::contains(body))
+    {
+        rw(Strict::decision, script, Strict::mode, earlier);
+        Refl()
+    }
+
+    theorem differs(prefix: List<List<JSCodePoint>>, raw: List<JSCodePoint>, tail: List<Strict::Item>):
+        Strict::is_strict(script(prefix, [OtherStatement, ..tail])) ≠
+        Strict::is_strict(script(prefix, [LiteralStatement(raw), OtherStatement, ..tail]))
+            ↔ prefix.any(Strict::directive) = false ∧ (raw = Strict::double ∨ raw = Strict::single)
+    {
+        rw(mode, mode, -Strict::spelling(raw));
+        have stop: Strict::contains([OtherStatement, ..tail]) = false := Refl();
+        have one: Strict::contains([LiteralStatement(raw), OtherStatement, ..tail]) =
+            (Strict::directive(raw) || false) := Refl();
+        rw(one, stop);
+        by ground
+    }
+
+    fn write<S>(
+        ops: PropertyOps<S>,
+        obj: ℕ,
+        key: JSString,
+        right: RightHand<S>,
+        path: List<Strict::Layer>,
+        prefix: List<List<JSCodePoint>>,
+        input: List<Part>,
+        s: S,
+    ) → Option<Result<Value, Value> × S> {
+        project(input, false).map(λ items =>
+            Strict::assign(ops, obj, key, right, Strict::nest(path, script(prefix, items))).run(s))
+    }
+
+    theorem split<S>(
+        ops: PropertyOps<S>, obj: ℕ, key: JSString, right: RightHand<S>, path: List<Strict::Layer>,
+        prefix: List<List<JSCodePoint>>, raw, gap: List<JSCodePoint>, tail: List<Part>, s: S,
+    ):
+        write(ops, obj, key, right, path, prefix, [Continued(raw, gap), ..tail], s) ≠
+        write(ops, obj, key, right, path, prefix, [Written(raw), NonLiteral, ..tail], s)
+            ↔ valid(tail)
+                ∧ Strict::refused(Strict::attempt(ops, obj, key, right).run(s).fst)
+                ∧ path.all(Strict::inherits)
+                ∧ prefix.any(Strict::directive) = false
+                ∧ (raw = Strict::double ∨ raw = Strict::single)
+    {
+        rw(write, projection, projection, valid);
+        match valid(tail) {
+            false => by ground(legal),
+            true => {
+                let xs := tail.map(normalized);
+                let a := script(prefix, [OtherStatement, ..xs]);
+                let b := script(prefix, [LiteralStatement(raw), OtherStatement, ..xs]);
+                have diff := Strict::observable(ops, obj, key, right, path, a, b, s);
+                have strict := differs(prefix, raw, xs);
+                ⟨
+                    λ h => {
+                        have d := diff.mp(λ eq => h(cong_fn(Some, eq)));
+                        ⟨Refl(), d.left, d.right.left, strict.mp(d.right.right)⟩
+                    },
+                    λ h eq => diff.mpr(⟨h.right.left, h.right.right.left,
+                        strict.mpr(h.right.right.right)⟩, Option::some_inj(eq)),
+                ⟩
+            },
+        }
+    }
+}

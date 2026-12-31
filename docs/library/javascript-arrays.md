@@ -1027,8 +1027,9 @@ projection of parsed statements after automatic semicolon insertion.
 A bare StringLiteral statement retains both quotes and every code point.
 A parenthesized expression, a template literal or a string participating
 in a larger expression ends the prologue. Comments and whitespace
-between statements contribute no items. The input assumes a correct
-parse and the placement of semicolons. It does not evaluate expressions.
+between statements contribute no items. The [boundary model](#can-a-semicolon-turn-indexing-into-a-directive)
+calculates this projection from classified expressions and raw gaps.
+Evaluation of the expressions is separate.
 
 The [generated test](../../examples/javascript/strict_code.hthr) reads
 the longest initial run of these literal statements.
@@ -1076,6 +1077,59 @@ records a separate issue. In [ESMeta 0.7.3](https://github.com/es-meta/esmeta/bl
 the script predicate assumes a directive whenever a ScriptBody is
 present. `disagrees` proves that the two tests differ exactly on present
 bodies without a directive. An empty script is represented by absence.
+
+## Can a semicolon turn indexing into a directive?
+
+```js
+"use strict"
+[0];
+Object.freeze({}).x = 7;
+```
+
+This script completes with `7`. The first two lines form one expression.
+A newline before `[` lets indexing continue. Adding a semicolon after
+the string makes it a directive. The next line now constructs an array
+and the final write throws a `TypeError`.
+
+The [boundary input](../../examples/javascript/semicolon_inputs.hthr)
+comes from a parser. It supplies the token classification under the current
+lexical goal, the exact intervening code points, and whether insertion
+would create an empty statement or a separator in a `for` header.
+The [generated decision](../../examples/javascript/semicolon_rules.hthr)
+covers offending tokens, end of input, restricted tokens and both overrides.
+A closing brace and the end of a `do`–`while` loop have special rules.
+
+[`ASI::exact` and `changes`](../../examples/javascript/semicolon_laws.hthr)
+characterize the effect of editing the gap while holding those parser facts
+fixed. Only LF, CR, U+2028 and U+2029 break a line. A break inside a block
+comment counts. A line continuation inside a string belongs to the token,
+outside the gap. The main comment grammar is checked separately from
+the web legacy alternatives in Annex B.
+
+[`ASI::project`](../../examples/javascript/directive_asi.hthr) handles
+the literal statements of a possible directive prologue. A following
+statement that needs a separator on the same line gives `None`. A legal
+continuation gives an ordinary expression statement, even after a line
+break. At the end, the decision uses either a closing brace or end of input.
+[`ASI::agrees`](../../examples/javascript/directive_terminators.hthr)
+proves that supplying every missing terminator preserves the projection
+exactly when the original boundaries are valid. This transformation leaves
+legal continuations alone.
+
+[`ASI::split`](../../examples/javascript/directive_split.hthr) instead
+cuts a continuation into two statements. It covers any number of preceding
+literal statements and any nesting of the write site. The outcome changes
+exactly when the remaining boundaries are valid, the new literal has the
+exact directive spelling, no earlier literal has it, every intervening layer
+inherits strictness and the write is refused. The suffix must already be a
+valid nonliteral statement on its own. The theorem compares the write with
+fixed operands, operations and input state. It assumes no change to those
+inputs from evaluating the preceding expressions.
+
+```sh
+scripts/ecma-import/translate.py --show AutomaticSemicolonInsertion
+scripts/capped target/release/heather check examples/javascript/directive_split.hthr
+```
 
 ## Repeat the translation and comparison
 

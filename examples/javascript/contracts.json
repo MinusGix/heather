@@ -159,6 +159,9 @@
     "sec-directive-prologues-and-the-use-strict-directive": 16328,
     "sec-strict-mode-code": 16338,
     "sec-isstrict": 16363,
+    "sec-line-terminators": 16542,
+    "sec-comments": 16627,
+    "sec-rules-of-automatic-semicolon-insertion": 17905,
     "sec-property-accessors-runtime-semantics-evaluation": 19287,
     "sec-evaluate-property-access-with-expression-key": 19334,
     "sec-evaluate-property-access-with-identifier-key": 19352,
@@ -420,6 +423,78 @@
     "strict-mode": [
       16341,
       16360
+    ]
+  },
+  "semicolons": {
+    "ExpressionStatement": [
+      21798,
+      21799
+    ],
+    "Comment": [
+      16634,
+      16635,
+      16636
+    ],
+    "MultiLineComment": [
+      16638,
+      16639
+    ],
+    "MultiLineCommentChars": [
+      16641,
+      16642,
+      16643
+    ],
+    "PostAsteriskCommentChars": [
+      16645,
+      16646,
+      16647
+    ],
+    "MultiLineNotAsteriskChar": [
+      16649,
+      16650
+    ],
+    "MultiLineNotForwardSlashOrAsteriskChar": [
+      16652,
+      16653
+    ],
+    "SingleLineComment": [
+      16655,
+      16656
+    ],
+    "SingleLineCommentChars": [
+      16658,
+      16659
+    ],
+    "SingleLineCommentChar": [
+      16661,
+      16662
+    ],
+    "LineTerminator": [
+      16612,
+      16613,
+      16614,
+      16615,
+      16616
+    ],
+    "LineTerminatorSequence": [
+      16618,
+      16619,
+      16620,
+      16621,
+      16622,
+      16623
+    ],
+    "insertion": [
+      17906,
+      17931
+    ],
+    "comments": [
+      16628,
+      16632
+    ],
+    "terminators": [
+      16548,
+      16608
     ]
   },
   "interfaces": {

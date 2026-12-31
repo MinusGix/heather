@@ -3692,6 +3692,254 @@
       </emu-clause>
     </emu-clause>
 
+  <emu-clause id="sec-line-terminators">
+    <h1>Line Terminators</h1>
+    <p>Like white space code points, line terminator code points are used to improve source text readability and to separate tokens (indivisible lexical units) from each other. However, unlike white space code points, line terminators have some influence over the behaviour of the syntactic grammar. In general, line terminators may occur between any two tokens, but there are a few places where they are forbidden by the syntactic grammar. Line terminators also affect the process of automatic semicolon insertion (<emu-xref href="#sec-automatic-semicolon-insertion"></emu-xref>). A line terminator cannot occur within any token except a |StringLiteral|, |Template|, or |TemplateSubstitutionTail|. &lt;LF> and &lt;CR> line terminators cannot occur within a |StringLiteral| token except as part of a |LineContinuation|.</p>
+    <p>A line terminator can occur within a |MultiLineComment| but cannot occur within a |SingleLineComment|.</p>
+    <p>Line terminators are included in the set of white space code points that are matched by the `\\s` class in regular expressions.</p>
+    <p>The ECMAScript line terminator code points are listed in <emu-xref href="#table-line-terminator-code-points"></emu-xref>.</p>
+    <emu-table id="table-line-terminator-code-points" caption="Line Terminator Code Points" oldids="table-33">
+      <table>
+        <thead>
+          <tr>
+            <th>
+              Code Point
+            </th>
+            <th>
+              Unicode Name
+            </th>
+            <th>
+              Abbreviation
+            </th>
+          </tr>
+        </thead>
+        <tr>
+          <td>
+            `U+000A`
+          </td>
+          <td>
+            LINE FEED (LF)
+          </td>
+          <td>
+            &lt;LF>
+          </td>
+        </tr>
+        <tr>
+          <td>
+            `U+000D`
+          </td>
+          <td>
+            CARRIAGE RETURN (CR)
+          </td>
+          <td>
+            &lt;CR>
+          </td>
+        </tr>
+        <tr>
+          <td>
+            `U+2028`
+          </td>
+          <td>
+            LINE SEPARATOR
+          </td>
+          <td>
+            &lt;LS>
+          </td>
+        </tr>
+        <tr>
+          <td>
+            `U+2029`
+          </td>
+          <td>
+            PARAGRAPH SEPARATOR
+          </td>
+          <td>
+            &lt;PS>
+          </td>
+        </tr>
+      </table>
+    </emu-table>
+    <p>Only the Unicode code points in <emu-xref href="#table-line-terminator-code-points"></emu-xref> are treated as line terminators. Other new line or line breaking Unicode code points are not treated as line terminators but are treated as white space if they meet the requirements listed in <emu-xref href="#table-white-space-code-points"></emu-xref>. The sequence &lt;CR>&lt;LF> is commonly used as a line terminator. It should be considered a single |SourceCharacter| for the purpose of reporting line numbers.</p>
+    <h2>Syntax</h2>
+    <emu-grammar type="definition">
+      LineTerminator ::
+        &lt;LF&gt;
+        &lt;CR&gt;
+        &lt;LS&gt;
+        &lt;PS&gt;
+
+      LineTerminatorSequence ::
+        &lt;LF&gt;
+        &lt;CR&gt; [lookahead != &lt;LF&gt;]
+        &lt;LS&gt;
+        &lt;PS&gt;
+        &lt;CR&gt; &lt;LF&gt;
+    </emu-grammar>
+  </emu-clause>
+
+  <emu-clause id="sec-comments">
+    <h1>Comments</h1>
+    <p>Comments can be either single or multi-line. Multi-line comments cannot nest.</p>
+    <p>Because a single-line comment can contain any Unicode code point except a |LineTerminator| code point, and because of the general rule that a token is always as long as possible, a single-line comment always consists of all code points from the `//` marker to the end of the line. However, the |LineTerminator| at the end of the line is not considered to be part of the single-line comment; it is recognized separately by the lexical grammar and becomes part of the stream of input elements for the syntactic grammar. This point is very important, because it implies that the presence or absence of single-line comments does not affect the process of automatic semicolon insertion (see <emu-xref href="#sec-automatic-semicolon-insertion"></emu-xref>).</p>
+    <p>Comments behave like white space and are discarded except that, if a |MultiLineComment| contains a line terminator code point, then the entire comment is considered to be a |LineTerminator| for purposes of parsing by the syntactic grammar.</p>
+    <h2>Syntax</h2>
+    <emu-grammar type="definition">
+      Comment ::
+        MultiLineComment
+        SingleLineComment
+
+      MultiLineComment ::
+        `/*` MultiLineCommentChars? `*/`
+
+      MultiLineCommentChars ::
+        MultiLineNotAsteriskChar MultiLineCommentChars?
+        `*` PostAsteriskCommentChars?
+
+      PostAsteriskCommentChars ::
+        MultiLineNotForwardSlashOrAsteriskChar MultiLineCommentChars?
+        `*` PostAsteriskCommentChars?
+
+      MultiLineNotAsteriskChar ::
+        SourceCharacter but not `*`
+
+      MultiLineNotForwardSlashOrAsteriskChar ::
+        SourceCharacter but not one of `/` or `*`
+
+      SingleLineComment ::
+        `//` SingleLineCommentChars?
+
+      SingleLineCommentChars ::
+        SingleLineCommentChar SingleLineCommentChars?
+
+      SingleLineCommentChar ::
+        SourceCharacter but not LineTerminator
+    </emu-grammar>
+    <p>A number of productions in this section are given alternative definitions in section <emu-xref href="#sec-html-like-comments"></emu-xref></p>
+  </emu-clause>
+
+    <emu-clause id="sec-rules-of-automatic-semicolon-insertion" namespace="asi-rules">
+      <h1>Rules of Automatic Semicolon Insertion</h1>
+      <p>In the following rules, “token” means the actual recognized lexical token determined using the current lexical goal symbol as described in clause <emu-xref href="#sec-ecmascript-language-lexical-grammar"></emu-xref>.</p>
+      <p>There are three basic rules of semicolon insertion:</p>
+      <ol>
+        <li>
+          <p>When, as the source text is parsed from left to right, a token (called the <em>offending token</em>) is encountered that is not allowed by any production of the grammar, then a semicolon is automatically inserted before the offending token if one or more of the following conditions is true:</p>
+          <ul>
+            <li>
+              The offending token is separated from the previous token by at least one |LineTerminator|.
+            </li>
+            <li>
+              The offending token is `}`.
+            </li>
+            <li>
+              The previous token is `)` and the inserted semicolon would then be parsed as the terminating semicolon of a do-while statement (<emu-xref href="#sec-do-while-statement"></emu-xref>).
+            </li>
+          </ul>
+        </li>
+        <li>
+          When, as the source text is parsed from left to right, the end of the input stream of tokens is encountered and the parser is unable to parse the input token stream as a single instance of the goal nonterminal, then a semicolon is automatically inserted at the end of the input stream.
+        </li>
+        <li>
+          When, as the source text is parsed from left to right, a token is encountered that is allowed by some production of the grammar, but the production is a <em>restricted production</em> and the token would be the first token for a terminal or nonterminal immediately following the annotation “[no |LineTerminator| here]” within the restricted production (and therefore such a token is called a restricted token), and the restricted token is separated from the previous token by at least one |LineTerminator|, then a semicolon is automatically inserted before the restricted token.
+        </li>
+      </ol>
+      <p>However, there is an additional overriding condition on the preceding rules: a semicolon is never inserted automatically if the semicolon would then be parsed as an empty statement or if that semicolon would become one of the two semicolons in the header of a `for` statement (see <emu-xref href="#sec-for-statement"></emu-xref>).</p>
+      <emu-note>
+        <p>The following are the only restricted productions in the grammar:</p>
+        <emu-grammar>
+          UpdateExpression[Yield, Await] :
+            LeftHandSideExpression[?Yield, ?Await] [no LineTerminator here] `++`
+            LeftHandSideExpression[?Yield, ?Await] [no LineTerminator here] `--`
+
+          ContinueStatement[Yield, Await] :
+            `continue` `;`
+            `continue` [no LineTerminator here] LabelIdentifier[?Yield, ?Await] `;`
+
+          BreakStatement[Yield, Await] :
+            `break` `;`
+            `break` [no LineTerminator here] LabelIdentifier[?Yield, ?Await] `;`
+
+          ReturnStatement[Yield, Await] :
+            `return` `;`
+            `return` [no LineTerminator here] Expression[+In, ?Yield, ?Await] `;`
+
+          ThrowStatement[Yield, Await] :
+            `throw` [no LineTerminator here] Expression[+In, ?Yield, ?Await] `;`
+
+          YieldExpression[In, Await] :
+            `yield`
+            `yield` [no LineTerminator here] AssignmentExpression[?In, +Yield, ?Await]
+            `yield` [no LineTerminator here] `*` AssignmentExpression[?In, +Yield, ?Await]
+
+          ArrowFunction[In, Yield, Await] :
+            ArrowParameters[?Yield, ?Await] [no LineTerminator here] `=>` ConciseBody[?In]
+
+          AsyncFunctionDeclaration[Yield, Await, Default] :
+            `async` [no LineTerminator here] `function` BindingIdentifier[?Yield, ?Await] `(` FormalParameters[~Yield, +Await] `)` `{` AsyncFunctionBody `}`
+            [+Default] `async` [no LineTerminator here] `function` `(` FormalParameters[~Yield, +Await] `)` `{` AsyncFunctionBody `}`
+
+          AsyncFunctionExpression :
+            `async` [no LineTerminator here] `function` BindingIdentifier[~Yield, +Await]? `(` FormalParameters[~Yield, +Await] `)` `{` AsyncFunctionBody `}`
+
+          AsyncMethod[Yield, Await] :
+            `async` [no LineTerminator here] ClassElementName[?Yield, ?Await] `(` UniqueFormalParameters[~Yield, +Await] `)` `{` AsyncFunctionBody `}`
+
+          AsyncGeneratorDeclaration[Yield, Await, Default] :
+            `async` [no LineTerminator here] `function` `*` BindingIdentifier[?Yield, ?Await] `(` FormalParameters[+Yield, +Await] `)` `{` AsyncGeneratorBody `}`
+            [+Default] `async` [no LineTerminator here] `function` `*` `(` FormalParameters[+Yield, +Await] `)` `{` AsyncGeneratorBody `}`
+
+          AsyncGeneratorExpression :
+            `async` [no LineTerminator here] `function` `*` BindingIdentifier[+Yield, +Await]? `(` FormalParameters[+Yield, +Await] `)` `{` AsyncGeneratorBody `}`
+
+          AsyncGeneratorMethod[Yield, Await] :
+            `async` [no LineTerminator here] `*` ClassElementName[?Yield, ?Await] `(` UniqueFormalParameters[+Yield, +Await] `)` `{` AsyncGeneratorBody `}`
+
+          AsyncArrowFunction[In, Yield, Await] :
+            `async` [no LineTerminator here] AsyncArrowBindingIdentifier[?Yield] [no LineTerminator here] `=>` AsyncConciseBody[?In]
+            CoverCallExpressionAndAsyncArrowHead[?Yield, ?Await] [no LineTerminator here] `=>` AsyncConciseBody[?In] #callcover
+
+          AsyncArrowHead :
+            `async` [no LineTerminator here] ArrowFormalParameters[~Yield, +Await]
+        </emu-grammar>
+        <p>The practical effect of these restricted productions is as follows:</p>
+        <ul>
+          <li>
+            When a `++` or `--` token is encountered where the parser would treat it as a postfix operator, and at least one |LineTerminator| occurred between the preceding token and the `++` or `--` token, then a semicolon is automatically inserted before the `++` or `--` token.
+          </li>
+          <li>
+            When a `continue`, `break`, `return`, `throw`, or `yield` token is encountered and a |LineTerminator| is encountered before the next token, a semicolon is automatically inserted after the `continue`, `break`, `return`, `throw`, or `yield` token.
+          </li>
+          <li>
+            When arrow function parameter(s) are followed by a |LineTerminator| before a `=>` token, a semicolon is automatically inserted and the punctuator causes a syntax error.
+          </li>
+          <li>
+            When an `async` token is followed by a |LineTerminator| before a `function` or |IdentifierName| or `(` token, a semicolon is automatically inserted and the `async` token is not treated as part of the same expression or class element as the following tokens.
+          </li>
+          <li>
+            When an `async` token is followed by a |LineTerminator| before a `*` token, a semicolon is automatically inserted and the punctuator causes a syntax error.
+          </li>
+        </ul>
+        <p>The resulting practical advice to ECMAScript programmers is:</p>
+        <ul>
+          <li>
+            A postfix `++` or `--` operator should be on the same line as its operand.
+          </li>
+          <li>
+            An |Expression| in a `return` or `throw` statement or an |AssignmentExpression| in a `yield` expression should start on the same line as the `return`, `throw`, or `yield` token.
+          </li>
+          <li>
+            A |LabelIdentifier| in a `break` or `continue` statement should be on the same line as the `break` or `continue` token.
+          </li>
+          <li>
+            The end of an arrow function's parameter(s) and its `=>` should be on the same line.
+          </li>
+          <li>
+            The `async` token preceding an asynchronous function or method should be on the same line as the immediately following token.
+          </li>
+        </ul>
+      </emu-note>
+    </emu-clause>
+
       <emu-clause id="sec-property-accessors-runtime-semantics-evaluation" type="sdo">
         <h1>Runtime Semantics: Evaluation</h1>
         <emu-grammar>MemberExpression : MemberExpression `[` Expression `]`</emu-grammar>
@@ -7123,4 +7371,9 @@
 
       ScriptBody :
         StatementList[~Yield, ~Await, ~Return]
+    </emu-grammar>
+
+<emu-grammar type="definition">
+      ExpressionStatement[Yield, Await] :
+        [lookahead &notin; { `{`, `function`, `async` [no LineTerminator here] `function`, `class`, `let` `[` }] Expression[+In, ?Yield, ?Await] `;`
     </emu-grammar>

@@ -1,0 +1,101 @@
+// Check just the terminators. All other syntactic facts, including
+// which expressions continue a literal, come from the parser.
+import self::directive_asi;
+import self::semicolon_laws;
+
+namespace ASI {
+    fn normalized(part: Part) → Strict::Item {
+        match part {
+            Written(raw) => LiteralStatement(raw),
+            Unmarked(raw, _) => LiteralStatement(raw),
+            _ => OtherStatement,
+        }
+    }
+
+    fn legal(part: Part, rest: List<Part>) → Bool {
+        match part {
+            Unmarked(_, gap) => match rest {
+                [] => true,
+                [_, .._] => separated(gap),
+            },
+            _ => true,
+        }
+    }
+
+    fn valid(input: List<Part>) → Bool {
+        match input {
+            [] => true,
+            [p, ..xs] with (more) => legal(p, xs) && more,
+        }
+    }
+
+    theorem boundary(part: Part, rest: List<Part>, block: Bool):
+        statement(part, next(rest, block)) =
+        if legal(part, rest) { Some(normalized(part)) } else { None }
+    {
+        match part {
+            NonLiteral => Refl(),
+            Written(_) => Refl(),
+            Continued(_, gap) => { rw(statement, allowed); Refl() },
+            Unmarked(_, gap) => match rest {
+                [] => match block {
+                    false => Refl(),
+                    true => match separated(gap) {
+                        _ => by ground(statement, next, insert, required, legal, normalized),
+                    },
+                },
+                [_, .._] => by ground(statement, next, insert, required, legal, normalized),
+            },
+        }
+    }
+
+    theorem projection(input: List<Part>, block: Bool):
+        project(input, block) = if valid(input) { Some(input.map(normalized)) } else { None }
+    {
+        match input {
+            [] => Refl(),
+            [p, ..xs] with (ih) => {
+                rw(project, boundary, ih, valid, List::map);
+                match legal(p, xs) {
+                    _ => match valid(xs) {
+                        _ => Refl(),
+                    },
+                }
+            },
+        }
+    }
+
+    fn terminate(part: Part) → Part {
+        match part {
+            Unmarked(raw, _) => Written(raw),
+            _ => part,
+        }
+    }
+
+    theorem explicit(input: List<Part>, block: Bool):
+        project(input.map(terminate), block) = Some(input.map(normalized))
+    {
+        match input {
+            [] => Refl(),
+            [p, .._] with (ih) => {
+                rw(List::map, project, ih);
+                match p {
+                    Continued(_, gap) => { rw(terminate, statement, allowed); Refl() },
+                    _ => Refl(),
+                }
+            },
+        }
+    }
+
+    // A valid sequence can always be printed with explicit terminators.
+    // In particular validation cannot be bypassed by checking the
+    // successful case of an implication about a failed parse.
+    theorem agrees(input: List<Part>, block: Bool):
+        project(input, block) = project(input.map(terminate), block) ↔ valid(input)
+    {
+        rw(explicit, projection);
+        match valid(input) {
+            _ => by ground,
+        }
+    }
+}

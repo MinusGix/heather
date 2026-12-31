@@ -76,6 +76,8 @@ The final column gives the generated dispatch on the parsed node.
 ## Directives and strict mode
 
 The [strict_code.hthr L5](strict_code.hthr#L5-L37) predicates come from the [directive prologue](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L16330-L16330), [token spellings](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L16331-L16331) and [strict mode code](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L16341-L16360) definitions.
+The [line terminator table](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L16548-L16608), [comment rules](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L16628-L16632) and [insertion rules](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L17906-L17931) govern the terminator of an [expression statement](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L21798-L21799).
+See [semicolon_rules.hthr L5](semicolon_rules.hthr#L5-L29) for the decision at a parser-supplied boundary.
 Both arrow forms use the generated dispatch in [directives.hthr L5](directives.hthr#L5-L19).
 An arrow in the last column marks delegation to the sole child.
 

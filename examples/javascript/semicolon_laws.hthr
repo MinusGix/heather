@@ -1,0 +1,81 @@
+// The decision depends on a single bit of the gap, even for a line
+// terminator hidden in a long block comment.
+import self::semicolon_rules;
+
+namespace ASI {
+    theorem terminator(n: ℕ): line(n) ↔ (n = 10 ∨ n = 13 ∨ n = 8232 ∨ n = 8233) { rw(line); by ground }
+
+    theorem exact(gap: List<JSCodePoint>):
+        separated(gap) ↔ ∃ c: JSCodePoint, Mem(c, gap) ∧ (c.value = 10 ∨ c.value = 13 ∨ c.value = 8232 ∨ c.value = 8233)
+    {
+        have same: separated(gap) = gap.any(λ c => line(c.value)) := {
+            match gap {
+                [] => Refl(),
+                [_, .._] with (ih) => { rw(separated, ih); Refl() },
+            }
+        };
+        rw(same);
+        ⟨
+            λ h => {
+                have ⟨c, member, hits⟩ := List::any_iff.mp(h);
+                ⟨c, member, terminator(c.value).mp(hits)⟩
+            },
+            λ h => {
+                have ⟨c, member, hits⟩ := h;
+                List::any_iff.mpr(⟨c, member, terminator(c.value).mpr(hits)⟩)
+            },
+        ⟩
+    }
+
+    theorem join(left, right: List<JSCodePoint>): separated(left ++ right) = (separated(left) || separated(right)) {
+        match left {
+            [] => Refl(),
+            [c, ..more] with (ih) => {
+                have first: separated([c, ..more] ++ right) = (line(c.value) || separated(more ++ right)) := Refl();
+                rw(first, ih, separated);
+                by ground
+            },
+        }
+    }
+
+    theorem offending(brace, paren, loop_end: Bool, gap: List<JSCodePoint>, empty, header: Bool):
+        insert(OffendingToken(brace, paren, loop_end), gap, empty, header)
+            ↔ empty = false ∧ header = false ∧ (separated(gap) ∨ brace ∨ (paren ∧ loop_end))
+    {
+        by ground(insert, required)
+    }
+
+    theorem end(complete: Bool, gap: List<JSCodePoint>, empty, header: Bool):
+        insert(EndOfInput(complete), gap, empty, header) ↔ empty = false ∧ header = false ∧ complete = false
+    {
+        by ground(insert, required)
+    }
+
+    theorem restricted(gap: List<JSCodePoint>, empty, header: Bool):
+        insert(RestrictedToken, gap, empty, header) ↔ empty = false ∧ header = false ∧ separated(gap)
+    {
+        by ground(insert, required)
+    }
+
+    theorem allowed(gap: List<JSCodePoint>, empty, header: Bool): insert(AllowedToken, gap, empty, header) = false {
+        by ground(insert, required)
+    }
+
+    // In the remaining cases the decision is independent of all trivia.
+    fn sensitive(site: Site) → Bool {
+        match site {
+            OffendingToken(brace, paren, loop_end) => if brace || (paren && loop_end) { false } else { true },
+            RestrictedToken => true,
+            _ => false,
+        }
+    }
+
+    theorem changes(site: Site, a, b: List<JSCodePoint>, empty, header: Bool):
+        insert(site, a, empty, header) ≠ insert(site, b, empty, header)
+            ↔ empty = false ∧ header = false ∧ sensitive(site) ∧ separated(a) ≠ separated(b)
+    {
+        match site {
+            _ => by ground(insert, required, sensitive),
+        }
+    }
+}

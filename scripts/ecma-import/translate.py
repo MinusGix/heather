@@ -45,6 +45,8 @@ import parameter_grammar
 import parameter_model
 import strict_schema
 import strict_model
+import asi_model
+import asi_schema
 import enumeration_emit
 import enumeration_model
 import entries_emit
@@ -781,6 +783,8 @@ def generate(algorithms, corrections=CORRECTIONS):
     modes = [a for a in updated if a.clause == strict_schema.IS_STRICT]
     if modes:
         mode, = modes
+        generated[asi_model.OUTPUT] = (notice + "import self::semicolon_inputs;\n\n"
+                                       + asi_model.decisions(mode.semicolons) + "\n")
         generated[strict_model.MODE] = (notice + "import self::directive_inputs;\n\n"
                                         + strict_model.mode(mode.strictness) + "\n")
         generated[strict_model.OUTPUT] = (notice + "import self::directive_rules;\n\n"
@@ -813,6 +817,12 @@ def snippets(algorithm, original):
 
 
 def explain(name, algorithms, corrections, generated):
+    if name == "AutomaticSemicolonInsertion":
+        strict, = (a for a in algorithms if a.clause == strict_schema.IS_STRICT)
+        body = asi_model.decisions(strict.semicolons)
+        path = asi_model.OUTPUT
+        line = 1 + generated[path].count("\n", 0, generated[path].index(body))
+        return f"#{asi_schema.INSERT}\n\n{path.name}:{line}\n{body}"
     if name in strict_schema.ALTERNATIVES:
         return "\n\n".join(explain(a.name, algorithms, corrections, generated) for a in algorithms
                            if strict_schema.METHOD.get(a.clause) == name)

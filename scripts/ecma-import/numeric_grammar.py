@@ -9,7 +9,8 @@ import re
 import sys
 
 import numeric_semantics
-from source import DIRECTORY, REVISION, SPEC_SHA256, table
+import syntax_grammar
+from source import DIRECTORY, REVISION, SPEC_SHA256
 from translate import verify
 
 UCD = "243a758f24ad7d9a900235c580d3ac97de8668e8"
@@ -98,17 +99,7 @@ def reachable(all_rules):
 
 
 def whitespace(text):
-    result = {}
-    for kind in ("white-space", "line-terminator"):
-        rows = table(text, f"table-{kind}-code-points")
-        for row in re.findall(r"<tr>(.*?)</tr>", rows, re.S):
-            if "<td>" not in row:
-                continue
-            values = re.findall(r"<td>\s*(.*?)\s*</td>", row, re.S)
-            if len(values) != 3 or unescape(values[2]) in result:
-                raise ValueError("unexpected whitespace table row")
-            result[unescape(values[2])] = values[0]
-    return result
+    return syntax_grammar.code_points(text, "white-space", "line-terminator")
 
 
 def extract(source, unicode):

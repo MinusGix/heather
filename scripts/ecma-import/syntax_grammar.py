@@ -39,3 +39,20 @@ def source(text, shapes, definition):
             start = 1 + text.count("\n", 0, match.start(1))
             lines.extend(enumerate(unescape(match[1]).splitlines(), start))
     return blocks, definitions(lines, shapes, definition)
+
+
+def code_points(text, *kinds):
+    """Names and values from ECMA-262’s tables of lexical input elements."""
+    from source import table
+
+    result = {}
+    for kind in kinds:
+        rows = table(text, f"table-{kind}-code-points")
+        for row in re.findall(r"<tr>(.*?)</tr>", rows, re.S):
+            if "<td>" not in row:
+                continue
+            values = re.findall(r"<td>\s*(.*?)\s*</td>", row, re.S)
+            if len(values) != 3 or unescape(values[2]) in result:
+                raise ValueError("unexpected whitespace table row")
+            result[unescape(values[2])] = values[0]
+    return result

@@ -44,6 +44,7 @@ import function_model
 import parameter_grammar
 import parameter_model
 import strict_model
+import asi_model
 import strict_schema
 import enumeration_emit
 import enumeration_model
@@ -413,6 +414,7 @@ import references;"""]
         rules.extend(read_algorithms(text, headers=radix_draft.HELPER, productions={}))
     rules = correct(rules, corrections)
     strict, = (r for r in rules if r.clause == strict_schema.IS_STRICT)
+    parts.append("import semicolon_rules;\n" + asi_model.comparison(strict))
     parts.append(strict_model.comparison(strict))
     if not strict_model.OUTPUT.read_text(encoding="utf-8").endswith("\n" + strict_model.dispatch(rules) + "\n"):
         raise ValueError("changed strictness body dispatch")

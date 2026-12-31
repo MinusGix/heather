@@ -1,0 +1,15 @@
+// Supply the parser's classification at one boundary, under its
+// current lexical goal. A restricted token is the first token after
+// [no LineTerminator here] in an otherwise matching production.
+// The gap is the exact sequence of intervening code points. Include
+// comments. Do not include any part of either token.
+import self::scalars;
+
+namespace ASI {
+    inductive Site {
+        OffendingToken(close_brace: Bool, previous_paren: Bool, ends_do_while: Bool),
+        EndOfInput(complete: Bool),
+        RestrictedToken,
+        AllowedToken,
+    }
+}

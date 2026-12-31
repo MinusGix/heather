@@ -63,6 +63,8 @@ import parameter_model
 import parameter_tree
 import strict_schema
 import strict_model
+import asi_schema
+import asi_model
 import strict_tree
 import function_model
 import entries_tree
@@ -475,7 +477,7 @@ class Import(unittest.TestCase):
                                         DESCRIPTOR_SOURCE, DEFINE_SOURCE, PUBLIC_DEFINE, PUBLIC_LOOKUP, BATCH, ALL_DESCRIPTORS, KEY_ORDER,
                                         ARRAY_OPERATIONS, KEY_ARRAYS, ARRAY_LIKE, PROXY_OWN, ENUMERATION, FUNCTION_PROPERTIES,
                                         parameter_model.RULES, parameter_model.OUTPUT,
-                                        strict_model.MODE, strict_model.RULES, strict_model.OUTPUT,
+                                        strict_model.MODE, strict_model.RULES, strict_model.OUTPUT, asi_model.OUTPUT,
                                         BIGINT_TEXT, UNBOX})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
@@ -1527,6 +1529,63 @@ class SourceMap(unittest.TestCase):
         self.assertIn("esmeta_directive_prose", strict_tree.function_body(opaque, [text]))
         with self.assertRaises(ValueError):
             strict_tree.function_body(opaque, [])
+
+    def test_insertion_uses_lexical_grammar_and_prose(self):
+        statement, local, info = asi_schema.source(SNAPSHOT)
+        self.assertEqual(info.terms, (10, 13, 0x2028, 0x2029))
+        self.assertEqual(info.offending, ("newline", "brace", "loop"))
+        self.assertIn("ExpressionStatement[Yield, Await]", statement)
+        self.assertEqual((info.alternatives, info.exceptions), ("||", "||"))
+        rule, = (r for r in self.rules if r.clause == strict_schema.IS_STRICT)
+        self.assertEqual(info, rule.semicolons)
+        changed = (("`U+000A`", "`U+000B`", {"terms": (11, 13, 0x2028, 0x2029)}),
+                   ("one or more of the following conditions is true", "all of the following conditions is true",
+                    {"alternatives": "&&"}),
+                   ("or if that semicolon", "and if that semicolon", {"exceptions": "&&"}))
+        for old, new, field in changed:
+            with self.subTest(old=old):
+                _, _, parsed = asi_schema.source(SNAPSHOT.replace(old, new))
+                self.assertEqual(parsed, replace(info, **field))
+                self.assertNotEqual(asi_model.decisions(info), asi_model.decisions(parsed))
+        show = explain("AutomaticSemicolonInsertion", self.rules, CORRECTIONS, self.generated)
+        self.assertIn("#" + asi_schema.INSERT, show)
+        self.assertIn("semicolon_rules.hthr:", show)
+        self.assertIn(asi_model.decisions(info), show)
+        data = self.index["semicolons"]
+        self.assertEqual(local, data["local"])
+        self.assertEqual(data["origins"], json.loads(self.declarations)["semicolons"])
+        page = catalogue.render(self.index)
+        self.assertIn("semicolon_rules.hthr#L", page)
+        for name in ("terminators", "comments", "insertion", "ExpressionStatement"):
+            first, last = data["origins"][name]
+            self.assertIn(f"/spec.html#L{first}-L{last}", page)
+        idx = {"semicolons": dict(data, origins=local), "rules": []}
+        source_map.verify_upstream(idx, SNAPSHOT)
+        with self.assertRaisesRegex(ValueError, "changed upstream insertion"):
+            source_map.verify_upstream(idx, SNAPSHOT.replace("or if that semicolon", "and if that semicolon"))
+        local["insertion"][0] += 1
+        with self.assertRaisesRegex(ValueError, "wrong upstream semicolon"):
+            source_map.verify_upstream(idx, SNAPSHOT)
+
+    def test_insertion_rejects_unreviewed_boundaries(self):
+        for old, new in (
+            ("the current lexical goal symbol", "another lexical goal symbol"),
+            ("the entire comment is considered", "no part of the comment is considered"),
+            ("SourceCharacter but not LineTerminator", "SourceCharacter"),
+            ("`U+2029`", "`U+2028`"),
+            ("Only the Unicode code points", "At least the Unicode code points"),
+            ("Expression[+In, ?Yield, ?Await] `;`", "Expression[+In, ?Yield, ?Await]"),
+            ("The offending token is `}`.", "The offending token is `)`."),
+            ("the terminating semicolon of a do-while", "the terminating semicolon of a while"),
+            ("parser is unable to parse", "parser is able to parse"),
+            ("before the restricted token.", "after the restricted token."),
+            ("parsed as an empty statement or if", "parsed as a statement or if"),
+            ("header of a `for` statement", "body of a `for` statement"),
+        ):
+            with self.subTest(old=old):
+                self.assertIn(old, SNAPSHOT)
+                with self.assertRaises(ValueError):
+                    asi_schema.source(SNAPSHOT.replace(old, new))
 
     def test_strictness_targets_link_the_prose_and_both_script_shapes(self):
         s = strict_schema
@@ -7927,6 +7986,33 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_insertion_and_continuation_proofs_reject_mutations(self):
+        for before, after in (("c == 8233", "c == 133"), ("paren && loop_end", "paren || loop_end"),
+                              ("empty || header", "empty && header"), ("AllowedToken => false", "AllowedToken => true")):
+            with self.subTest(before=before):
+                self.reject_mutation(asi_model.OUTPUT, before, after, "semicolon_laws.hthr")
+        self.reject_mutation(DIRECTORY / "directive_asi.hthr", "insert(AllowedToken", "insert(RestrictedToken",
+                             "directive_terminators.hthr")
+
+    def test_insertion_replay_checks_predicates_even_if_is_strict_agrees(self):
+        rule, = (r for r in read_algorithms(SNAPSHOT) if r.clause == strict_schema.IS_STRICT)
+        path = self.directory / "insertion.hthr"
+
+        def compare(candidate):
+            proof = asi_model.comparison(candidate)
+            path.write_text("import self::semicolon_rules;\n\n" + proof + "\n")
+            return self.check(path.name)
+
+        run = compare(rule)
+        self.assertEqual(run.returncode, 0, run.stdout)
+        for change, name in (({"terms": (10, 13, 8232, 133)}, "line"),
+                             ({"alternatives": "&&"}, "required"), ({"exceptions": "&&"}, "insert")):
+            other = replace(rule, semicolons=replace(rule.semicolons, **change))
+            self.assertEqual(emit(rule), emit(other))
+            run = compare(other)
+            self.assertNotEqual(run.returncode, 0, run.stdout)
+            self.assertIn("ASI::" + name, run.stdout)
 
     def test_directive_proofs_detect_prose_and_step_mutations(self):
         self.reject_mutation(strict_model.MODE, "direct && caller", "direct || caller", "directive_scope.hthr")

@@ -527,6 +527,13 @@ retain their unconditional strict flag. The [write theorem](../../examples/javas
 accounts for a refused write, a throw and the state after the right operand.
 It assumes both executions use the same operand and property operations.
 
+The [semicolon reader](../../scripts/ecma-import/asi_schema.py) checks
+the line terminator table, the comment and expression statement grammars,
+and all three insertion rules with both overrides. It compiles prose,
+so the algorithm count stays the same. The parser still supplies the
+current goal's token classification. [Splitting a continuation](javascript-arrays.md#can-a-semicolon-turn-indexing-into-a-directive)
+can change a later assignment even across a newline.
+
 [Parameter grammar](../../examples/javascript/README.md#parameter-grammar)
 links 21 expanded alternatives to definitions and generated dispatch.
 The [reader](../../scripts/ecma-import/parameter_grammar.py) checks the
@@ -2383,7 +2390,8 @@ an operation explicitly requests scalar values.
 
 **5. Programs and conformance.** Connect a source parser to the tree
 generated from grammar productions. Check grammar parameters,
-lookahead, automatic semicolon insertion and early errors. Start by
+lookahead, the inputs to the [insertion decision](../../examples/javascript/semicolon_rules.hthr)
+and early errors. Start by
 distinguishing `a ?? b || c` from `(a ?? b) || c`. Run selected [Test262](https://github.com/tc39/test262)
 cases with their harness, strictness, feature metadata and expected error
 phase. Report unsupported cases separately. Expand to realms, jobs,

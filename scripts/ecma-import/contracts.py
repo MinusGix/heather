@@ -11,11 +11,12 @@ import re
 import element_table
 import parameter_grammar
 import strict_schema
+import asi_schema
 from call_sites import calls
 from source import DIRECTORY, RAW_WRITE, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses, table as source_table
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "c33b7586574126dbc78afb203d40e2946aa7eb2d84d7589ac6c5c334a510888e"
+PIN = "c67dc5bca0890be2a43ae005330a466535fe073df563cb6b2d9d6e273a3aa547"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -82,6 +83,7 @@ def capture(raw, algorithms):
               "origins": origins, "tables": {element_table.TABLE: 1 + text.count("\n", 0, text.index(elements))},
               "parameter_grammar": parameter_grammar.source(text)[1],
               "strictness": strict_schema.source(text)[1],
+              "semicolons": asi_schema.source(text)[1],
               "interfaces": result}
     return json.dumps(output, ensure_ascii=False, indent=2) + "\n"
 

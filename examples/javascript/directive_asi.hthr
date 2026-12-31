@@ -1,0 +1,47 @@
+// A finite sequence of parsed statements. For a statement beginning
+// with a StringLiteral retain whether the next token can continue it,
+// is a written semicolon, or must begin the next statement. At the end
+// use the closing brace of a block, or the end of the input stream.
+// The gap omits the literal itself, including any line continuations.
+import self::semicolon_rules;
+import self::directive_exact;
+
+namespace ASI {
+    inductive Part {
+        NonLiteral,
+        Written(token: List<JSCodePoint>),
+        Continued(token: List<JSCodePoint>, gap: List<JSCodePoint>),
+        Unmarked(token: List<JSCodePoint>, gap: List<JSCodePoint>),
+    }
+
+    fn next(rest: List<Part>, block: Bool) → Site {
+        match rest {
+            [] => if block { OffendingToken(true, false, false) } else { EndOfInput(false) },
+            [_, .._] => OffendingToken(false, false, false),
+        }
+    }
+
+    fn statement(part: Part, site: Site) → Option<Strict::Item> {
+        match part {
+            NonLiteral => Some(OtherStatement),
+            Written(raw) => Some(LiteralStatement(raw)),
+            Continued(raw, gap) =>
+                if insert(AllowedToken, gap, false, false) { Some(LiteralStatement(raw)) } else { Some(OtherStatement) },
+            Unmarked(raw, gap) => if insert(site, gap, false, false) { Some(LiteralStatement(raw)) } else { None },
+        }
+    }
+
+    fn prepend(item: Option<Strict::Item>, items: Option<List<Strict::Item>>) → Option<List<Strict::Item>> {
+        match item {
+            None => None,
+            Some(x) => items.map(λ xs => [x, ..xs]),
+        }
+    }
+
+    fn project(input: List<Part>, block: Bool) → Option<List<Strict::Item>> {
+        match input {
+            [] => Some([]),
+            [part, ..rest] with (more) => prepend(statement(part, next(rest, block)), more),
+        }
+    }
+}

@@ -1,0 +1,29 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::semicolon_inputs;
+
+namespace ASI {
+    fn line(c: ℕ) → Bool {
+        c == 10 || c == 13 || c == 8232 || c == 8233
+    }
+
+    fn separated(gap: List<JSCodePoint>) → Bool {
+        match gap {
+            [] => false,
+            [c, .._] with (rest) => line(c.value) || rest,
+        }
+    }
+
+    fn required(site: Site, gap: List<JSCodePoint>) → Bool {
+        match site {
+            OffendingToken(brace, paren, loop_end) => separated(gap) || brace || (paren && loop_end),
+            EndOfInput(complete) => if complete { false } else { true },
+            RestrictedToken => separated(gap),
+            AllowedToken => false,
+        }
+    }
+
+    fn insert(site: Site, gap: List<JSCodePoint>, empty: Bool, header: Bool) → Bool {
+        if empty || header { false } else { required(site, gap) }
+    }
+}

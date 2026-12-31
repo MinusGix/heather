@@ -35,6 +35,7 @@ import function_tree
 import parameter_grammar
 import parameter_tree
 import strict_schema
+import asi_schema
 import strict_tree
 import entries_tree
 import proxy_tree
@@ -135,6 +136,7 @@ def compare(directory, roots, *, strict=False, replay=False):
     grammar = (directory / "grammar").read_text(encoding="utf-8")
     parameter_grammar.validate(grammar)
     strict_schema.validate(grammar)
+    asi_schema.validate(grammar)
     require(body_targets.keys() == strict_schema.TARGETS, "missing directive target in ESMeta")
     directives = []
     directive_blocks = 0
