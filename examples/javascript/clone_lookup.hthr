@@ -1,0 +1,62 @@
+// Make the nested descriptor observable through ordinary lookup in
+// the state from which ObjectDefineProperties will read it. Every
+// missing field falls through to the original Object.prototype.
+import self::clone_site;
+
+namespace Clone {
+    struct Field<X>(s, t: Dictionary::Heap<X>, proto: ℕ, k: PropertyKey, p: OwnProperty) {
+        child: ℕ,
+        link: t.heap.own(s.heap.extra.next, k) = Some(DataProperty(Object(child), true, true, true)),
+        lookup: ∀ a: DescriptorKey, t.heap.find(child, a.key()) =
+            DescriptorEntry::override_field(a.expose(p.describe()), s.heap.own(proto, a.key())),
+    }
+
+    struct Staged<X>(s, t: Dictionary::Heap<X>, proto, obj: ℕ) {
+        order: t.keys(s.heap.extra.next) = s.keys(obj),
+        field: ∀ k: PropertyKey, ∀ p: OwnProperty, s.heap.own(obj, k) = Some(p) → Field(s, t, proto, k, p),
+    }
+
+    theorem inherited<X>(
+        s, t: Dictionary::Heap<X>, proto, id, i: ℕ, k: PropertyKey, p: OwnProperty,
+        image: Dictionary::Image(t, proto, id, i, k, p),
+        path: t.heap.prototypes.parents(i) = [proto],
+        prior: ∀ q: PropertyKey, t.heap.own(proto, q) = s.heap.own(proto, q),
+        a: DescriptorKey,
+    ): t.heap.find(i, a.key()) =
+        DescriptorEntry::override_field(a.expose(p.describe()), s.heap.own(proto, a.key()))
+    {
+        rw(ObjectHeap::find, path, ObjectHeap::first, image.fields(a), PropertyDescriptor::rendered);
+        match a.expose(p.describe()) {
+            None => {
+                rw(prior(a.key()));
+                match s.heap.own(proto, a.key()) {
+                    _ => Refl(),
+                }
+            },
+            Some(_) => Refl(),
+        }
+    }
+
+    theorem stage<X>(
+        s, t: Dictionary::Heap<X>, proto, obj: ℕ, parent: Option<ℕ>, site: Site(s, proto, obj, parent),
+        out: Dictionary::Snapshot(reserve(s, proto, obj, parent, site), t, proto, obj),
+    ): Staged(s, Dictionary::publish(t, parent), proto, obj) {
+        let u := reserve(s, proto, obj, parent, site);
+        have space := room(s, proto, obj, parent, site);
+        have same := Dictionary::before(u, t, proto, obj, proto, out, site.base).left;
+        have order := Dictionary::order(u, t, proto, obj, space, out);
+        @Staged::mk(X, s, Dictionary::publish(t, parent), proto, obj, order, λ k p live => {
+            have ⟨j, below, key, image⟩ := Dictionary::each(u, t, proto, obj, k, p, space, out, live);
+            let i := Succ(s.heap.extra.next) + j;
+            have bound: j < s.keys(obj).len() := below;
+            have within: i < top(s, obj) := { rw(top); by omega };
+            have path: t.heap.prototypes.parents(i) = [proto] := {
+                have paths: t.heap.prototypes = u.heap.prototypes := out.paths;
+                rw(paths);
+                children(s, proto, obj, parent, site, i, by omega, within)
+            };
+            @Field::mk(X, s, Dictionary::publish(t, parent), proto, k, p, i, image.link,
+                inherited(s, t, proto, s.heap.extra.next, i, k, p, image, path, same.cells))
+        })
+    }
+}

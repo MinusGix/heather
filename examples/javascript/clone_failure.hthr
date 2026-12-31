@@ -1,0 +1,80 @@
+// A conflict at any selected key aborts the first pass. Detection
+// depends only on field presence, even when a method is non-callable.
+import self::clone_conflict;
+
+namespace Clone {
+    fn bad<X>(s: Dictionary::Heap<X>, proto, obj: ℕ, k: PropertyKey) → Bool {
+        match s.heap.own(obj, k) {
+            None => false,
+            Some(p) => conflict(base(s, proto), p),
+        }
+    }
+
+    fn rejects<X>(s: Dictionary::Heap<X>, proto, obj: ℕ) → Bool {
+        s.keys(obj).any(bad(s, proto, obj))
+    }
+
+    fn Stable<X>(s: Dictionary::Heap<X>, proto, obj: ℕ, has_call: ℕ → Bool) → Sort {
+        ∀ k: PropertyKey, ∀ p: OwnProperty, s.heap.own(obj, k) = Some(p)
+            → p.describe().Legal(has_call) ∧ Still(base(s, proto), p)
+    }
+
+    priv theorem never(keys: List<PropertyKey>, test: PropertyKey → Bool):
+        keys.any(test) = false → ∀ k: PropertyKey, Mem(k, keys) → test(k) = false
+    {
+        match keys {
+            [] => λ _ _ m => false_elim(m),
+            [q, ..ks] with (ih) => λ none k m => {
+                have no: (test(q) || ks.any(test)) = false := none;
+                match m {
+                    Inl(h) => { rw(h); by ground },
+                    Inr(there) => ih(by ground, k, there),
+                }
+            },
+        }
+    }
+
+    theorem safe<X>(
+        s: Dictionary::Heap<X>, proto, obj: ℕ, has_call: ℕ → Bool,
+        good: s.valid(),
+        stable: Stable(s, proto, obj, has_call),
+        passed: rejects(s, proto, obj) = false,
+    ): Safe(s, proto, obj, has_call) {
+        λ k p live => {
+            have there := s.exactly(obj, k, good).mpr({ rw(live); Refl() });
+            have ok := never(s.keys(obj), bad(s, proto, obj), passed, k, there);
+            rw(bad, live) in ok;
+            ⟨stable(k, p, live).left, clear_iff(s, proto, p).mpr(ok)⟩
+        }
+    }
+
+    theorem rejected_record<S>(
+        vm: Calls<S>, host: Host, k: PropertyKey, id: ℕ, s: S,
+        error: vm.to_property_descriptor(host, Object(id)).run(s) = vm.ops.error(TypeError).run(s),
+    ): OwnMethods::record(vm, host, k, Object(id)).run(s) = vm.ops.error(TypeError).run(s) {
+        rw(OwnMethods::record, Eval::map, Eval::bind, error, PropertyOps::error);
+        Refl()
+    }
+
+    theorem fail<X>(
+        s, t: Dictionary::Heap<X>, proto, obj: ℕ, k: PropertyKey, p: OwnProperty,
+        staged: Staged(s, t, proto, obj),
+        vm: Calls<Dictionary::Heap<X>>, host: Host, call: KeyLog::Hook<CreationHeap<X>>,
+        alloc: Allocation → Dictionary::Heap<X> → (ℕ × Dictionary::Heap<X>),
+        ordinary: vm.ops = KeyLog::properties(call, alloc),
+        stable: Still(base(s, proto), p),
+        stored: s.heap.own(obj, k) = Some(p),
+        no: conflict(base(s, proto), p) = true,
+    ): KeyLog::methods.read_update(vm, host, s.heap.extra.next, k).run(t) = vm.ops.error(TypeError).run(t) {
+        let field := staged.field(k, p, stored);
+        let f := answers(base(s, proto), p, stable);
+        have first := fetch(s, t, proto, k, p, field, vm, host, call, alloc, ordinary);
+        have seen: StableFields::Recorded(vm.ops, field.child, t, f) := {
+            rw(ordinary);
+            recorded(s, t, proto, k, p, field, call, alloc, stable)
+        };
+        have clash := mixed(base(s, proto), p, stable).trans(no);
+        have error := StableFields::rejected(vm, host, field.child, t, f, seen, clash);
+        first.trans(rejected_record(vm, host, k, field.child, t, error))
+    }
+}

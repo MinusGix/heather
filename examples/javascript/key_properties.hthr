@@ -1,0 +1,44 @@
+// Complete the ordinary methods on an ordered heap. Traversal is
+// shared with ObjectHeap. A getter may change both the cells and the
+// creation histories before the next operation reads its path.
+import self::key_store;
+import self::store_laws;
+import self::locations;
+
+namespace KeyLog {
+    fn properties<X>(call: Hook<X>, allocate: Allocation → KeyLog<X> → (ℕ × KeyLog<X>)) → PropertyOps<KeyLog<X>> {
+        let vm := ordinary(call);
+        let parent := λ (id: ℕ) (s: KeyLog<X>) => Eval::pure(vm.chain(s.heap.prototypes.parents(id)));
+        PropertyOps::mk(
+            λ id k => Eval::mk(λ s => vm.has(id, k, parent(id, s)).run(s)),
+            λ id k r => Eval::mk(λ s => vm.get(id, k, r, parent(id, s)).run(s)),
+            λ id k v r => Eval::mk(λ s => vm.set(id, k, v, r, parent(id, s)).run(s)),
+            allocate,
+        )
+    }
+
+    theorem has_find<X>(
+        s: KeyLog<X>, call: Hook<X>, allocate: Allocation → KeyLog<X> → (ℕ × KeyLog<X>), id: ℕ, k: PropertyKey,
+    ): properties(call, allocate).has(id, k).run(s) = (Ok(s.heap.find(id, k).is_some()), s) {
+        s.heap.has_path(s, ordinary(call), k, [id, ..s.heap.prototypes.parents(id)], λ i => s.read(i, k))
+    }
+
+    theorem get_find<X>(
+        s: KeyLog<X>, call: Hook<X>, allocate: Allocation → KeyLog<X> → (ℕ × KeyLog<X>), id: ℕ, k: PropertyKey,
+        receiver: Value,
+    ): properties(call, allocate).get(id, k, receiver).run(s) =
+        ObjectHeap::read_first(call, receiver, s.heap.find(id, k)).run(s)
+    {
+        s.heap.get_path(s, ordinary(call), k, receiver, [id, ..s.heap.prototypes.parents(id)], λ i => s.read(i, k))
+    }
+
+    theorem data<X>(
+        s: KeyLog<X>, call: Hook<X>, allocate: Allocation → KeyLog<X> → (ℕ × KeyLog<X>), id: ℕ, k: PropertyKey,
+        v: Value, w, e, c: Bool,
+        own: s.heap.own(id, k) = Some(DataProperty(v, w, e, c)),
+    ): properties(call, allocate).get_object(id, k).run(s) = (Ok(v), s) {
+        have found := s.get_find(call, allocate, id, k, Object(id));
+        rw(ObjectHeap::find, ObjectHeap::first, own) in found;
+        found
+    }
+}

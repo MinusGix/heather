@@ -1,0 +1,93 @@
+// What survives a descriptor copy. A new ordinary object obtains its
+// own properties from the source, including attributes and key order.
+// Its prototype comes from the caller. Extensibility starts at true.
+import self::clone_create;
+
+namespace Clone {
+    struct Replica<X>(s, u: Dictionary::Heap<X>, obj: ℕ, parent: Option<ℕ>) {
+        room: Dictionary::Space(u),
+        next: u.heap.extra.next = Succ(top(s, obj)),
+        allocated: u.heap.extra.created(top(s, obj)) = Some(CreationHeap::ready(parent, [])),
+        path: u.heap.prototypes.parents(top(s, obj)) = s.heap.prototypes.ancestry(parent),
+        open: u.heap.extensible(top(s, obj)) = true,
+        cells: ∀ k: PropertyKey, u.heap.own(top(s, obj), k) = s.heap.own(obj, k),
+        order: u.keys(top(s, obj)) = s.keys(obj),
+        old: ∀ i: ℕ, i < s.heap.extra.next
+            → KeyLog::Same(s, u, i) ∧ u.heap.extra.created(i) = s.heap.extra.created(i),
+    }
+
+    theorem same_cells<X>(
+        s, t, u: Dictionary::Heap<X>, obj: ℕ, parent: Option<ℕ>,
+        valid: s.valid(), space: Dictionary::Space(t),
+        placed: Placed(s, Dictionary::publish(t, parent), u, obj, t.heap.extra.next, s.keys(obj)),
+    ): ∀ k: PropertyKey, u.heap.own(t.heap.extra.next, k) = s.heap.own(obj, k) {
+        let id := t.heap.extra.next;
+        λ k => match stored: s.heap.own(obj, k) {
+            None => {
+                have absent: Mem(k, s.keys(obj)) → Empty := λ m => {
+                    have yes := s.exactly(obj, k, valid).mp(m);
+                    rw(stored) in yes;
+                    impossible_ft(yes)
+                };
+                placed.rest(k, absent).trans(space.empty(id, by omega, k))
+            },
+            Some(p) => {
+                have there := s.exactly(obj, k, valid).mpr({ rw(stored); Refl() });
+                placed.copied(k, there).trans(stored)
+            },
+        }
+    }
+
+    theorem same_order<X>(
+        s, t, u: Dictionary::Heap<X>, obj: ℕ, parent: Option<ℕ>,
+        space: Dictionary::Space(t),
+        placed: Placed(s, Dictionary::publish(t, parent), u, obj, t.heap.extra.next, s.keys(obj)),
+    ): u.keys(t.heap.extra.next) = s.keys(obj) {
+        let id := t.heap.extra.next;
+        have created: u.created(id) = t.created(id) ++ s.keys(obj) := placed.order;
+        rw(space.unused(id, by omega)) in created;
+        rw(KeyLog::keys, created);
+        KeyHistory::twice(s.created(obj))
+    }
+
+    theorem old<X>(
+        s, t, u: Dictionary::Heap<X>, proto, obj: ℕ, parent: Option<ℕ>, site: Site(s, proto, obj, parent),
+        out: Dictionary::Snapshot(reserve(s, proto, obj, parent, site), t, proto, obj),
+        placed: Placed(s, Dictionary::publish(t, parent), u, obj, t.heap.extra.next, s.keys(obj)),
+        i: ℕ,
+        before: i < s.heap.extra.next,
+    ): KeyLog::Same(s, u, i) ∧ u.heap.extra.created(i) = s.heap.extra.created(i) {
+        let r := reserve(s, proto, obj, parent, site);
+        let w := Dictionary::publish(t, parent);
+        have first := earlier(s, proto, obj, parent, site, i, before);
+        have ⟨same, log⟩ := Dictionary::before(r, t, proto, obj, i, out, before);
+        have total: t.heap.extra.next = Succ(s.heap.extra.next) + s.keys(obj).len() :=
+            Dictionary::count(r, t, proto, obj, out);
+        have prior: i < t.heap.extra.next := by omega;
+        have a := KeyLog::Same::chain(s, r, t, i, first, same);
+        have made: KeyLog::Same(t, w, i) := KeyLog::Same::mk(λ _ => Refl(), Refl(), Refl(), Refl());
+        have b := KeyLog::Same::chain(t, w, u, i, made, placed.old(i, by omega));
+        have prev: w.heap.extra.created(i) = t.heap.extra.created(i) :=
+            t.heap.extra.previous(CreationHeap::ready(parent, []), i, prior);
+        ⟨KeyLog::Same::chain(s, t, u, i, a, b), { rw(placed.log); prev.trans(log) }⟩
+    }
+
+    theorem replica<X>(
+        s, t, u: Dictionary::Heap<X>, proto, obj: ℕ, parent: Option<ℕ>, site: Site(s, proto, obj, parent),
+        out: Dictionary::Snapshot(reserve(s, proto, obj, parent, site), t, proto, obj),
+        placed: Placed(s, Dictionary::publish(t, parent), u, obj, t.heap.extra.next, s.keys(obj)),
+    ): Replica(s, u, obj, parent) {
+        let r := reserve(s, proto, obj, parent, site);
+        have id: t.heap.extra.next = top(s, obj) := Dictionary::count(r, t, proto, obj, out);
+        have log: u.heap.extra = t.heap.extra.insert(CreationHeap::ready(parent, [])) := placed.log;
+        have paths: u.heap.prototypes = r.heap.prototypes := placed.paths.trans(out.paths);
+        Replica::mk(placed.room,
+            { rw(log, -id); Refl() },
+            { rw(log, -id); t.heap.extra.current(CreationHeap::ready(parent, [])) },
+            { rw(paths); last(s, proto, obj, parent, site) },
+            { rw(-id); placed.open },
+            { rw(-id); same_cells(s, t, u, obj, parent, site.room.valid, out.space, placed) },
+            { rw(-id); same_order(s, t, u, obj, parent, out.space, placed) },
+            old(s, t, u, proto, obj, parent, site, out, placed))
+    }
+}

@@ -1,0 +1,50 @@
+// Read a descriptor through the actual HasProperty and Get algorithms.
+// Only an accessor on the selected path may invoke user code.
+import self::key_properties;
+import self::display_read;
+
+namespace KeyLog {
+    theorem attribute<X>(
+        s: KeyLog<X>, call: Hook<X>, allocate: Allocation → KeyLog<X> → (ℕ × KeyLog<X>), id: ℕ, k: DescriptorKey,
+        p: OwnProperty,
+        found: s.heap.find(id, k.key()) = Some(p),
+    ): properties(call, allocate).read_attribute(id, k, true).run(s) =
+        ObjectHeap::read_first(call, Object(id), Some(p)).map(λ v => Some(v)).run(s)
+    {
+        let ops := properties(call, allocate);
+        have seen := s.has_find(call, allocate, id, k.key());
+        have read := s.get_find(call, allocate, id, k.key(), Object(id));
+        rw(found) in seen;
+        rw(found) in read;
+        have start := ops.present_field(id, k, s, s, seen);
+        start.trans(Eval::map_eq(ops.get(id, k.key(), Object(id)),
+            ObjectHeap::read_first(call, Object(id), Some(p)), λ v => Some(v), s, read))
+    }
+
+    theorem field<X>(
+        s: KeyLog<X>, call: Hook<X>, allocate: Allocation → KeyLog<X> → (ℕ × KeyLog<X>), id: ℕ, k: DescriptorKey,
+        value: Option<Value>,
+        found: s.heap.find(id, k.key()) = DescriptorEntry::override_field(value, None),
+    ): properties(call, allocate).read_attribute(id, k, true).run(s) = (Ok(value), s) {
+        match value {
+            None => {
+                have seen := s.has_find(call, allocate, id, k.key());
+                rw(found) in seen;
+                properties(call, allocate).absent_field(id, k, s, s, seen)
+            },
+            Some(v) => s.attribute(call, allocate, id, k, DataProperty(v, true, true, true), found),
+        }
+    }
+
+    theorem reads<X>(
+        s: KeyLog<X>, call: Hook<X>, allocate: Allocation → KeyLog<X> → (ℕ × KeyLog<X>), id: ℕ, d: PropertyDescriptor,
+        vm: Calls<KeyLog<X>>, host: Host,
+        ordinary: vm.ops = properties(call, allocate),
+        legal: d.Legal(vm.has_call),
+        found: ∀ k: DescriptorKey, s.heap.find(id, k.key()) = d.rendered(k),
+    ): vm.to_property_descriptor(host, Object(id)).run(s) = (Ok(d), s) {
+        apply d.read_back(vm, host, id, s, legal);
+        rw(ordinary);
+        λ k => s.field(call, allocate, id, k, k.expose(d), found(k))
+    }
+}

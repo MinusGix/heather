@@ -25,15 +25,6 @@ namespace KeyLog {
         if ok { define(id, k, d) } else { Eval::pure(false) }
     }
 
-    theorem fresh<X>(
-        s: KeyLog<X>, id: ℕ, k: PropertyKey, d: PropertyDescriptor,
-        room: s.heap.extensible(id) = true,
-        free: s.heap.own(id, k) = None,
-    ): define(id, k, d).run(s) = (Ok(true), s.put(id, k, d.create())) {
-        rw(s.definition(id, k, d), free, room);
-        Refl()
-    }
-
     theorem recreated<X>(
         s: KeyLog<X>, call: Hook<X>, id: ℕ, k: PropertyKey, d: PropertyDescriptor, p: OwnProperty,
         found: s.heap.own(id, k) = Some(p),

@@ -1,0 +1,68 @@
+// What has to be true of Object.prototype depends on the source.
+// A complete data property shadows value and writable. An accessor
+// shadows get and set, including those set to undefined.
+import self::clone_lookup;
+import self::key_attributes;
+
+namespace Clone {
+    fn Clear<X>(s: Dictionary::Heap<X>, proto: ℕ, p: OwnProperty) → Sort {
+        ∀ a: DescriptorKey, a.expose(p.describe()) = None → s.heap.own(proto, a.key()) = None
+    }
+
+    fn Safe<X>(s: Dictionary::Heap<X>, proto, obj: ℕ, has_call: ℕ → Bool) → Sort {
+        ∀ k: PropertyKey, ∀ p: OwnProperty, s.heap.own(obj, k) = Some(p)
+            → p.describe().Legal(has_call) ∧ Clear(s, proto, p)
+    }
+
+    theorem clear<X>(
+        s, t: Dictionary::Heap<X>, proto: ℕ, k: PropertyKey, p: OwnProperty, field: Field(s, t, proto, k, p),
+        clean: Clear(s, proto, p),
+        a: DescriptorKey,
+    ): t.heap.find(field.child, a.key()) = p.describe().rendered(a) {
+        rw(field.lookup(a), PropertyDescriptor::rendered);
+        match e: a.expose(p.describe()) {
+            None => clean(a, e),
+            Some(_) => Refl(),
+        }
+    }
+
+    fn update(k: PropertyKey, p: OwnProperty) → PropertyUpdate { PropertyUpdate::mk(k, p.describe()) }
+
+    theorem fetch<X>(
+        s, t: Dictionary::Heap<X>, proto: ℕ, k: PropertyKey, p: OwnProperty, field: Field(s, t, proto, k, p),
+        vm: Calls<Dictionary::Heap<X>>, host: Host, call: KeyLog::Hook<CreationHeap<X>>,
+        alloc: Allocation → Dictionary::Heap<X> → (ℕ × Dictionary::Heap<X>),
+        ordinary: vm.ops = KeyLog::properties(call, alloc),
+    ): KeyLog::methods.read_update(vm, host, s.heap.extra.next, k).run(t) =
+        OwnMethods::record(vm, host, k, Object(field.child)).run(t)
+    {
+        let id := s.heap.extra.next;
+        let v := Object(field.child);
+        let entry := DataProperty(v, true, true, true);
+        have desc := t.read(id, k);
+        rw(field.link) in desc;
+        have got: vm.ops.get_object(id, k).run(t) = (Ok(v), t) := {
+            rw(ordinary);
+            t.data(call, alloc, id, k, v, true, true, true, field.link)
+        };
+        KeyLog::methods.fetched(vm, host, id, k, entry, t, t, t, v, desc, Refl(), got)
+    }
+
+    theorem read<X>(
+        s, t: Dictionary::Heap<X>, proto, obj: ℕ, k: PropertyKey, p: OwnProperty,
+        staged: Staged(s, t, proto, obj),
+        vm: Calls<Dictionary::Heap<X>>, host: Host, call: KeyLog::Hook<CreationHeap<X>>,
+        alloc: Allocation → Dictionary::Heap<X> → (ℕ × Dictionary::Heap<X>),
+        ordinary: vm.ops = KeyLog::properties(call, alloc),
+        ok: p.describe().Legal(vm.has_call),
+        clean: Clear(s, proto, p),
+        live: s.heap.own(obj, k) = Some(p),
+    ): KeyLog::methods.read_update(vm, host, s.heap.extra.next, k).run(t) = (Ok(Some(update(k, p))), t) {
+        let pic := staged.field(k, p, live);
+        have first := fetch(s, t, proto, k, p, pic, vm, host, call, alloc, ordinary);
+        have sees := clear(s, t, proto, k, p, pic, clean);
+        have converted := t.reads(call, alloc, pic.child, p.describe(), vm, host, ordinary, ok, sees);
+        rw(first, OwnMethods::record, Eval::map, Eval::bind, converted);
+        Refl()
+    }
+}

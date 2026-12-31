@@ -1,0 +1,76 @@
+// Mixing data and accessor fields always causes a TypeError when
+// all six potential field reads are stable. A non-callable method can
+// cause an earlier rejection. No assumption about callability is needed.
+import self::descriptor_errors;
+
+namespace StableFields {
+    fn Answers → Sort { DescriptorKey → Option<Value> }
+
+    fn Recorded<S>(ops: PropertyOps<S>, id: ℕ, s: S, f: Answers) → Sort {
+        ∀ k: DescriptorKey, ops.read_attribute(id, k, true).run(s) = (Ok(f(k)), s)
+    }
+
+    fn mixed(f: Answers) → Bool {
+        (f(ValueKey).is_some() || f(WritableKey).is_some())
+            && (f(GetterKey).is_some() || f(SetterKey).is_some())
+    }
+
+    theorem method<S>(
+        vm: Calls<S>, id: ℕ, s: S, k: DescriptorKey, v: Option<Value>,
+        read: vm.ops.read_attribute(id, k, true).run(s) = (Ok(v), s),
+    ): (∃ m: Option<Option<ℕ>>, m.is_some() = v.is_some()
+        ∧ vm.read_accessor(id, k, true, TypeError).run(s) = (Ok(m), s))
+        ∨ vm.read_accessor(id, k, true, TypeError).run(s) = vm.ops.error(TypeError).run(s)
+    {
+        match v {
+            None => Inl(⟨None, Refl(), vm.absent_method(id, k, s, s, read)⟩),
+            Some(x) => match x {
+                Undefined => Inl(⟨Some(None), Refl(), vm.undefined_method(id, k, s, s, read)⟩),
+                Object(j) => match h: vm.has_call(j) {
+                    true => Inl(⟨Some(Some(j)), Refl(), vm.callable_method(id, k, s, s, j, read, h)⟩),
+                    false => Inr(vm.invalid_method(id, k, s, s, Object(j), read, h, Refl())),
+                },
+                _ => Inr(by rw(Calls::read_accessor, Eval::bind, read)),
+            },
+        }
+    }
+
+    theorem flag<S>(
+        host: Host, s: S, e: Eval<S, Option<Value>>, v: Option<Value>,
+        read: e.run(s) = (Ok(v), s),
+    ): e.map(λ x => x.map(host.to_boolean)).run(s) = (Ok(v.map(host.to_boolean)), s) {
+        rw(Eval::map, Eval::bind, read);
+        Refl()
+    }
+
+    fn prefix<S>(
+        ops: PropertyOps<S>,
+        host: Host,
+        id: ℕ,
+        s: S,
+        f: Answers,
+        observed: Recorded(ops, id, s, f),
+    ) → DataReads(ops.read_attribute(id), host) {
+        let read := ops.read_attribute(id);
+        DataReads::mk(s, s, s, s, s, f(EnumerableKey).map(host.to_boolean), f(ConfigurableKey).map(host.to_boolean),
+            f(ValueKey), f(WritableKey).map(host.to_boolean),
+            flag(host, s, read(EnumerableKey, true), f(EnumerableKey), observed(EnumerableKey)),
+            flag(host, s, read(ConfigurableKey, true), f(ConfigurableKey), observed(ConfigurableKey)),
+            observed(ValueKey), flag(host, s, read(WritableKey, true), f(WritableKey), observed(WritableKey)))
+    }
+
+    theorem conflict<S>(
+        ops: PropertyOps<S>, host: Host, id: ℕ, s: S, f: Answers, observed: Recorded(ops, id, s, f),
+        g, p: Option<Option<ℕ>>,
+        getter: g.is_some() = f(GetterKey).is_some(),
+        setter: p.is_some() = f(SetterKey).is_some(),
+        bad: mixed(f) = true,
+    ): prefix(ops, host, id, s, f, observed).finish(g, p).mixed() = true {
+        have flag: f(WritableKey).map(host.to_boolean).is_some() = f(WritableKey).is_some() :=
+            match f(WritableKey) {
+                _ => Refl(),
+            };
+        rw(prefix, DataReads::finish, DescriptorInput::mixed, getter, setter, flag);
+        bad
+    }
+}

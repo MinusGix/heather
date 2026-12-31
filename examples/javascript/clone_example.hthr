@@ -1,0 +1,88 @@
+// A null target prototype does not insulate the intermediate
+// descriptors. One non-enumerable own data property and an inherited
+// get whose value is undefined suffice. No callback is needed.
+import self::clone_start;
+import self::clone_exact;
+
+namespace CloneExample {
+    fn empty → Dictionary::Heap<Unit> { KeyLog::empty(CreationHeap::start(2, ())) }
+
+    fn marker → OwnProperty { DataProperty(Undefined, false, false, true) }
+
+    fn cell → OwnProperty { DataProperty(Null, false, false, false) }
+
+    fn name → PropertyKey { SymbolKey(0) }
+
+    fn proto → Dictionary::Heap<Unit> { empty.put(0, GetterKey.key(), marker) }
+
+    fn sample → Dictionary::Heap<Unit> { proto.put(1, name, cell) }
+
+    theorem site: Clone::Site(sample, 0, 1, None) {
+        have init := Clone::initial((), 2, 0, 1, None, by decide, by decide, ());
+        have added := Clone::put(empty, 0, 1, None, init, 0, GetterKey.key(), marker, by decide);
+        Clone::put(proto, 0, 1, None, added, 1, name, cell, by decide)
+    }
+
+    theorem property: sample.heap.own(1, name) = Some(cell) {
+        proto.heap.installed(1, name, cell)
+    }
+
+    theorem base(k: PropertyKey): sample.heap.own(0, k) =
+        if k == GetterKey.key() { Some(marker) } else { None }
+    {
+        have before := proto.elsewhere(1, name, cell, 0, by decide);
+        rw(sample, before.cells(k), proto, KeyLog::put, KeyLog::record, ObjectHeap::install);
+        Refl()
+    }
+
+    theorem stable(has_call: ℕ → Bool): Clone::Stable(sample, 0, 1, has_call) {
+        λ k p live => {
+            have shape: sample.heap.own(1, k) = if k == name { Some(cell) } else { None } := {
+                rw(sample, KeyLog::put, KeyLog::record, ObjectHeap::install);
+                Refl()
+            };
+            rw(shape) in live;
+            have eq: cell = p := match (k == name: Bool) {
+                false => false_elim(Option::none_ne_some(live)),
+                true => Option::some_inj(live),
+            };
+            rw(-eq);
+            apply And::mk(⟨(), ()⟩);
+            λ a _ => {
+                rw(Clone::base, base(a.key()));
+                match (a.key() == GetterKey.key(): Bool) {
+                    _ => Refl(),
+                }
+            }
+        }
+    }
+
+    theorem bad: Clone::rejects(sample, 0, 1) = true {
+        have marked: sample.heap.own(0, GetterKey.key()) = Some(marker) := {
+            rw(base(GetterKey.key()), Reflects::eq_true(_, PropertyKey.eq_reflects(GetterKey.key(), GetterKey.key()), Refl()));
+            Refl()
+        };
+        have hit: Clone::bad(sample, 0, 1, name) = true := {
+            have present: (sample.heap.own(0, GetterKey.key()).is_some()
+                || sample.heap.own(0, SetterKey.key()).is_some()) = true := { rw(marked); Refl() };
+            rw(Clone::bad, property);
+            present
+        };
+        have there := sample.exactly(1, name, site.room.valid).mpr({ rw(property); Refl() });
+        have yes: ∥sample.keys(1).any(Clone::bad(sample, 0, 1))∥ :=
+            List::any_iff.mpr(⟨name, there, by rw(hit)⟩);
+        by ground(Clone::rejects)
+    }
+
+    theorem error(
+        vm: Calls<Dictionary::Heap<Unit>>, host: Host, call: KeyLog::Hook<CreationHeap<Unit>>,
+        alloc: Allocation → Dictionary::Heap<Unit> → (ℕ × Dictionary::Heap<Unit>),
+        ordinary: vm.ops = KeyLog::properties(call, alloc),
+    ): ∃ t: Dictionary::Heap<Unit>,
+        Dictionary::Snapshot(Clone::reserve(sample, 0, 1, None, site), t, 0, 1)
+            ∧ Clone::duplicate(vm, host, call, 0, 1, None).run(Clone::reserve(sample, 0, 1, None, site)) =
+        vm.ops.error(TypeError).run(Dictionary::publish(t, None))
+    {
+        Clone::fails(sample, 0, 1, None, site, vm, host, call, alloc, ordinary, stable(vm.has_call), bad)
+    }
+}

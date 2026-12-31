@@ -1,0 +1,69 @@
+// Describe the exact frozen list passed to the second phase. We
+// build this list directly from the original store without ever
+// reading the value of an accessor.
+import self::clone_read;
+
+namespace Clone {
+    fn plan<X>(s: KeyLog<X>, obj: ℕ, keys: List<PropertyKey>) → List<PropertyUpdate> {
+        match keys {
+            [] => [],
+            [k, .._] with (rest) => match s.heap.own(obj, k) {
+                None => rest,
+                Some(p) => [update(k, p), ..rest],
+            },
+        }
+    }
+
+    fn Live<X>(s: KeyLog<X>, obj: ℕ, keys: List<PropertyKey>) → Sort {
+        ∀ k: PropertyKey, Mem(k, keys) → s.heap.own(obj, k).is_some() = true
+    }
+
+    theorem live<X>(s: KeyLog<X>, obj: ℕ, good: s.valid()): Live(s, obj, s.keys(obj)) {
+        λ k => s.exactly(obj, k, good).mp
+    }
+
+    theorem collect<X>(
+        s, t: Dictionary::Heap<X>, proto, obj: ℕ,
+        staged: Staged(s, t, proto, obj),
+        vm: Calls<Dictionary::Heap<X>>, host: Host, call: KeyLog::Hook<CreationHeap<X>>,
+        alloc: Allocation → Dictionary::Heap<X> → (ℕ × Dictionary::Heap<X>),
+        ordinary: vm.ops = KeyLog::properties(call, alloc),
+        safe: Safe(s, proto, obj, vm.has_call),
+        keys: List<PropertyKey>,
+    ): Live(s, obj, keys)
+        → Eval::gather(keys, KeyLog::methods.read_update(vm, host, s.heap.extra.next)).run(t) =
+        (Ok(plan(s, obj, keys)), t)
+    {
+        let visit := KeyLog::methods.read_update(vm, host, s.heap.extra.next);
+        match keys {
+            [] => λ _ => Refl(),
+            [k, ..ks] with (ih) => λ full => {
+                have ⟨p, stored⟩ := Dictionary::present(s.heap.own(obj, k), full(k, mem_head(k, ks)));
+                have ⟨ok, clean⟩ := safe(k, p, stored);
+                have one := read(s, t, proto, obj, k, p, staged, vm, host, call, alloc, ordinary, ok, clean, stored);
+                have first := Eval::gather_one(k, visit, t, t, Some(update(k, p)), one);
+                have rest := ih(λ q m => full(q, mem_cons(q, k, ks, m)));
+                have all := Eval::gather_append([k], ks, visit, [update(k, p)], plan(s, obj, ks), t, t, t, first, rest);
+                rw(plan, stored);
+                all
+            },
+        }
+    }
+
+    theorem prepared<X>(
+        s, t: Dictionary::Heap<X>, proto, obj: ℕ,
+        staged: Staged(s, t, proto, obj),
+        vm: Calls<Dictionary::Heap<X>>, host: Host, call: KeyLog::Hook<CreationHeap<X>>,
+        alloc: Allocation → Dictionary::Heap<X> → (ℕ × Dictionary::Heap<X>),
+        ordinary: vm.ops = KeyLog::properties(call, alloc),
+        safe: Safe(s, proto, obj, vm.has_call),
+        good: s.valid(),
+    ): KeyLog::methods.prepare(vm, host, Object(s.heap.extra.next)).run(t) = (Ok(plan(s, obj, s.keys(obj))), t) {
+        let id := s.heap.extra.next;
+        have listed := t.listed(id);
+        rw(staged.order) in listed;
+        have start := KeyLog::methods.snapshot(vm, host, Object(id), id, s.keys(obj), t, t, t, Refl(), listed);
+        start.trans(collect(s, t, proto, obj, staged, vm, host, call, alloc, ordinary, safe, s.keys(obj),
+            live(s, obj, good)))
+    }
+}

@@ -1,0 +1,43 @@
+// Exact criterion, including the state before a failing allocation.
+// With stable lookups, any successful execution copies every own cell.
+import self::clone_profile;
+
+namespace Clone {
+    priv theorem impossible<S>(
+        ops: PropertyOps<S>, s, u: S, v: Value,
+        both: ops.error(TypeError).run(s) = (Ok(v), u),
+    ): Empty {
+        by ground(PropertyOps::error)
+    }
+
+    theorem exact<X>(
+        s: Dictionary::Heap<X>, proto, obj: ℕ, parent: Option<ℕ>, site: Site(s, proto, obj, parent),
+        vm: Calls<Dictionary::Heap<X>>, host: Host, call: KeyLog::Hook<CreationHeap<X>>,
+        alloc: Allocation → Dictionary::Heap<X> → (ℕ × Dictionary::Heap<X>),
+        ordinary: vm.ops = KeyLog::properties(call, alloc),
+        stable: Stable(s, proto, obj, vm.has_call),
+    ): (∃ v: Value, ∃ u: Dictionary::Heap<X>,
+        duplicate(vm, host, call, proto, obj, parent).run(reserve(s, proto, obj, parent, site)) = (Ok(v), u))
+        ↔ profile(s, proto, obj) = false
+    {
+        rw(-criterion(s, proto, obj));
+        ⟨
+            λ success => {
+                have ⟨v, u, done⟩ := success;
+                match h: rejects(s, proto, obj) {
+                    false => Refl(),
+                    true => {
+                        have ⟨t, out, refused⟩ :=
+                            fails(s, proto, obj, parent, site, vm, host, call, alloc, ordinary, stable, h);
+                        false_elim(impossible(vm.ops, Dictionary::publish(t, parent), u, v, refused.symm.trans(done)))
+                    },
+                }
+            },
+            λ passed => {
+                have clear := safe(s, proto, obj, vm.has_call, site.room.valid, stable, passed);
+                have ⟨u, run, copy⟩ := round_trip(s, proto, obj, parent, site, vm, host, call, alloc, ordinary, clear);
+                ⟨Object(top(s, obj)), u, run⟩
+            },
+        ⟩
+    }
+}

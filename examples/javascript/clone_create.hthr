@@ -1,0 +1,75 @@
+// Compose the public operations. The second allocation takes place
+// after materializing every descriptor and before reading any of them.
+import self::clone_install;
+import self::batch_create;
+
+namespace Clone {
+    fn build<X>(
+        vm: Calls<Dictionary::Heap<X>>,
+        host: Host,
+        parent: Option<ℕ>,
+        input: Value,
+    ) → Eval<Dictionary::Heap<X>, Value> {
+        vm.object_create(host, Calls::parent_value(parent), input, KeyLog::methods, KeyLog::define, Dictionary::allocate)
+    }
+
+    fn duplicate<X>(
+        vm: Calls<Dictionary::Heap<X>>,
+        host: Host,
+        call: KeyLog::Hook<CreationHeap<X>>,
+        proto, obj: ℕ,
+        parent: Option<ℕ>,
+    ) → Eval<Dictionary::Heap<X>, Value> {
+        let props <- vm.object_get_own_property_descriptors(Object(obj), KeyLog::methods,
+            Dictionary::factory(proto, call));
+        build(vm, host, parent, props)
+    }
+
+    theorem begin<X>(
+        t: Dictionary::Heap<X>, vm: Calls<Dictionary::Heap<X>>, host: Host, parent: Option<ℕ>, input: ℕ,
+    ): build(vm, host, parent, Object(input)).run(t) =
+        vm.object_define_properties(host, Object(t.heap.extra.next), Object(input), KeyLog::methods, KeyLog::define)
+        .run(Dictionary::publish(t, parent))
+    {
+        let after := vm.initialize(host, Object(input), KeyLog::methods, KeyLog::define);
+        rw(build, Calls::begins);
+        Eval::bind_ok(e = Dictionary::allocate(parent, None), s = t, Dictionary::allocated(t, parent), after)
+    }
+
+    theorem available<X>(
+        t: Dictionary::Heap<X>, parent: Option<ℕ>,
+        room: Dictionary::Space(t),
+        keys: List<PropertyKey>,
+        unique: NoDup(keys),
+    ): Vacant(Dictionary::publish(t, parent), t.heap.extra.next, keys) {
+        let id := t.heap.extra.next;
+        have old: id < Succ(id) := by omega;
+        @Vacant::mk(X, Dictionary::publish(t, parent), id, keys, Dictionary::advanced(t, parent, room),
+            old, room.open(id, by omega), unique, λ k _ => room.empty(id, by omega, k))
+    }
+
+    theorem built<X>(
+        s, t: Dictionary::Heap<X>, proto, obj: ℕ, parent: Option<ℕ>, site: Site(s, proto, obj, parent),
+        vm: Calls<Dictionary::Heap<X>>, host: Host, call: KeyLog::Hook<CreationHeap<X>>,
+        alloc: Allocation → Dictionary::Heap<X> → (ℕ × Dictionary::Heap<X>),
+        ordinary: vm.ops = KeyLog::properties(call, alloc),
+        safe: Safe(s, proto, obj, vm.has_call),
+        out: Dictionary::Snapshot(reserve(s, proto, obj, parent, site), t, proto, obj),
+    ): ∃ u: Dictionary::Heap<X>,
+        build(vm, host, parent, Object(s.heap.extra.next)).run(t) = (Ok(Object(t.heap.extra.next)), u)
+            ∧ Placed(s, Dictionary::publish(t, parent), u, obj, t.heap.extra.next, s.keys(obj))
+    {
+        let props := s.heap.extra.next;
+        let id := t.heap.extra.next;
+        let w := Dictionary::publish(t, parent);
+        have staged := stage(s, t, proto, obj, parent, site, out);
+        have good := site.room.valid;
+        have ready := prepared(s, w, proto, obj, staged, vm, host, call, alloc, ordinary, safe, good);
+        have prefix := begin(t, vm, host, parent, props);
+        have first := vm.prepared(host, id, Object(props), KeyLog::methods, KeyLog::define, w, w,
+            plan(s, obj, s.keys(obj)), ready);
+        have vacant := available(t, parent, out.space, s.keys(obj), s.unique(obj, good));
+        have ⟨u, done, placed⟩ := install(s, obj, id, vm, s.keys(obj), live(s, obj, good), w, vacant);
+        ⟨u, prefix.trans(first).trans(done), placed⟩
+    }
+}

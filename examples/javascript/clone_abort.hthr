@@ -1,0 +1,68 @@
+// There can be a long prefix of readable entries. A later conflict
+// still reaches TypeError before any property is defined on the clone.
+import self::clone_failure;
+import self::clone_collect;
+
+namespace Clone {
+    priv theorem stop<S, A, B>(
+        ops: PropertyOps<S>, f: A → Eval<S, Option<B>>, a: A, tail: List<A>, s: S,
+        error: f(a).run(s) = ops.error(TypeError).run(s),
+    ): Eval::gather([a, ..tail], f).run(s) = ops.error(TypeError).run(s) {
+        rw(Eval::gather, Eval::bind, error, PropertyOps::error);
+        Refl()
+    }
+
+    priv theorem later<S, A, B>(
+        ops: PropertyOps<S>, f: A → Eval<S, Option<B>>, a: A, tail: List<A>, s: S, x: B,
+        ok: f(a).run(s) = (Ok(Some(x)), s),
+        error: Eval::gather(tail, f).run(s) = ops.error(TypeError).run(s),
+    ): Eval::gather([a, ..tail], f).run(s) = ops.error(TypeError).run(s) {
+        have rest: Eval::gather(tail, f).map(λ xs => [x, ..xs]).run(s) = ops.error(TypeError).run(s) := {
+            rw(Eval::map, Eval::bind, error, PropertyOps::error);
+            Refl()
+        };
+        rw(Eval::gather, Eval::bind, ok);
+        rest
+    }
+
+    theorem abort<X>(
+        s, t: Dictionary::Heap<X>, proto, obj: ℕ,
+        staged: Staged(s, t, proto, obj),
+        vm: Calls<Dictionary::Heap<X>>, host: Host, call: KeyLog::Hook<CreationHeap<X>>,
+        alloc: Allocation → Dictionary::Heap<X> → (ℕ × Dictionary::Heap<X>),
+        ordinary: vm.ops = KeyLog::properties(call, alloc),
+        stable: Stable(s, proto, obj, vm.has_call),
+        keys: List<PropertyKey>,
+    ): Live(s, obj, keys)
+        → keys.any(bad(s, proto, obj)) = true
+        → Eval::gather(keys, KeyLog::methods.read_update(vm, host, s.heap.extra.next)).run(t) =
+        vm.ops.error(TypeError).run(t)
+    {
+        let visit := KeyLog::methods.read_update(vm, host, s.heap.extra.next);
+        match keys {
+            [] => λ _ h => false_elim(impossible_ft(h)),
+            [k, ..ks] with (ih) => λ full clash => {
+                have ⟨p, stored⟩ := Dictionary::present(s.heap.own(obj, k), full(k, mem_head(k, ks)));
+                have ⟨ok, still⟩ := stable(k, p, stored);
+                let check := bad(s, proto, obj);
+                have no: (check(k) || ks.any(check)) = true := clash;
+                have eq: check(k) = conflict(base(s, proto), p) := { rw(bad, stored); Refl() };
+                match hit: conflict(base(s, proto), p) {
+                    true => {
+                        have result := fail(s, t, proto, obj, k, p, staged, vm, host, call, alloc,
+                            ordinary, still, stored, hit);
+                        stop(vm.ops, visit, k, ks, t, result)
+                    },
+                    false => {
+                        have clean := clear_iff(s, proto, p).mpr(hit);
+                        have copied := read(s, t, proto, obj, k, p, staged, vm, host, call, alloc, ordinary, ok,
+                            clean, stored);
+                        have more: ks.any(check) = true := { rw(eq) in no; no };
+                        have result := ih(λ q m => full(q, mem_cons(q, k, ks, m)), more);
+                        later(vm.ops, visit, k, ks, t, update(k, p), copied, result)
+                    },
+                }
+            },
+        }
+    }
+}

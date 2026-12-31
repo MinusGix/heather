@@ -17,7 +17,11 @@ namespace ObjectHeap {
         heap.first(key, [obj, ..heap.prototypes.parents(obj)])
     }
 
-    fn read_first<X>(call: Accessor<X>, receiver: Value, d: Option<OwnProperty>) → Eval<ObjectHeap<X>, Value> {
+    fn read_first<S>(
+        call: ℕ → Value → List<Value> → Eval<S, Value>,
+        receiver: Value,
+        d: Option<OwnProperty>,
+    ) → Eval<S, Value> {
         match d {
             Some(DataProperty(v, _, _, _)) => Eval::pure(v),
             Some(AccessorProperty(Some(f), _, _, _)) => call(f, receiver, []),
@@ -80,26 +84,33 @@ namespace ObjectHeap {
         }
     }
 
-    theorem has_step<X>(
-        heap: ObjectHeap<X>, call: Accessor<X>, key: PropertyKey, obj: ℕ,
-        parent: Option<InternalMethods<ObjectHeap<X>>>,
+    // Tracking creation order adds state to the ordinary heap. All the
+    // delegation proof needs is that each own lookup reads the same view
+    // without effects. The eventual getter is allowed arbitrary effects.
+    theorem has_step<X, S>(
+        heap: ObjectHeap<X>, s: S, vm: Ordinary<S>, key: PropertyKey, obj: ℕ, parent: Option<InternalMethods<S>>,
+        read: vm.own(obj, key).run(s) = (Ok(heap.own(obj, key)), s),
     ):
-        ordinary(call).has(obj, key, Eval::pure(parent)).run(heap) =
+        vm.has(obj, key, Eval::pure(parent)).run(s) =
         match heap.own(obj, key) {
-            None => has_parent(parent, key).run(heap),
-            Some(_) => (Ok(true), heap),
+            None => has_parent(parent, key).run(s),
+            Some(_) => (Ok(true), s),
         }
     {
-        by ground(Ordinary::has, ordinary, Eval::bind, Eval::pure, has_parent)
+        rw(Ordinary::has, Eval::bind, read);
+        match heap.own(obj, key) {
+            _ => Refl(),
+        }
     }
 
-    theorem has_path<X>(heap: ObjectHeap<X>, call: Accessor<X>, key: PropertyKey, path: List<ℕ>):
-        has_parent(ordinary(call).chain(path), key).run(heap) = (Ok(heap.first(key, path).is_some()), heap)
-    {
+    theorem has_path<X, S>(
+        heap: ObjectHeap<X>, s: S, vm: Ordinary<S>, key: PropertyKey, path: List<ℕ>,
+        read: ∀ obj: ℕ, vm.own(obj, key).run(s) = (Ok(heap.own(obj, key)), s),
+    ): has_parent(vm.chain(path), key).run(s) = (Ok(heap.first(key, path).is_some()), s) {
         match path {
             [] => Refl(),
             [obj, ..rest] with (ih) => {
-                have step := heap.has_step(call, key, obj, ordinary(call).chain(rest));
+                have step := heap.has_step(s, vm, key, obj, vm.chain(rest), read(obj));
                 rw(step, first);
                 match heap.own(obj, key) {
                     None => ih,
@@ -113,7 +124,7 @@ namespace ObjectHeap {
     theorem has_find<X>(heap: ObjectHeap<X>, call: Accessor<X>, obj: ℕ, key: PropertyKey):
         has(call, obj, key).run(heap) = (Ok(heap.find(obj, key).is_some()), heap)
     {
-        heap.has_path(call, key, [obj, ..heap.prototypes.parents(obj)])
+        heap.has_path(heap, ordinary(call), key, [obj, ..heap.prototypes.parents(obj)], λ _ => Refl())
     }
 
     fn from_parent<S>(parent: Option<InternalMethods<S>>, key: PropertyKey, receiver: Value) → Eval<S, Value> {
@@ -123,27 +134,37 @@ namespace ObjectHeap {
         }
     }
 
-    theorem get_step<X>(
-        heap: ObjectHeap<X>, call: Accessor<X>, key: PropertyKey, receiver: Value, obj: ℕ,
-        parent: Option<InternalMethods<ObjectHeap<X>>>,
+    theorem get_step<X, S>(
+        heap: ObjectHeap<X>, s: S, vm: Ordinary<S>, key: PropertyKey, receiver: Value, obj: ℕ,
+        parent: Option<InternalMethods<S>>,
+        read: vm.own(obj, key).run(s) = (Ok(heap.own(obj, key)), s),
     ):
-        ordinary(call).get(obj, key, receiver, Eval::pure(parent)).run(heap) =
+        vm.get(obj, key, receiver, Eval::pure(parent)).run(s) =
         match heap.own(obj, key) {
-            None => from_parent(parent, key, receiver).run(heap),
-            Some(d) => read_first(call, receiver, Some(d)).run(heap),
+            None => from_parent(parent, key, receiver).run(s),
+            Some(d) => read_first(vm.call, receiver, Some(d)).run(s),
         }
     {
-        by ground(Ordinary::get, ordinary, Eval::bind, Eval::pure, from_parent, read_first)
+        rw(Ordinary::get, Eval::bind, read);
+        match heap.own(obj, key) {
+            None => Refl(),
+            Some(DataProperty(_, _, _, _)) => Refl(),
+            Some(AccessorProperty(g, _, _, _)) => match g {
+                _ => Refl(),
+            },
+        }
     }
 
-    theorem get_path<X>(heap: ObjectHeap<X>, call: Accessor<X>, key: PropertyKey, receiver: Value, path: List<ℕ>):
-        from_parent(ordinary(call).chain(path), key, receiver).run(heap) =
-        read_first(call, receiver, heap.first(key, path)).run(heap)
+    theorem get_path<X, S>(
+        heap: ObjectHeap<X>, s: S, vm: Ordinary<S>, key: PropertyKey, receiver: Value, path: List<ℕ>,
+        read: ∀ obj: ℕ, vm.own(obj, key).run(s) = (Ok(heap.own(obj, key)), s),
+    ): from_parent(vm.chain(path), key, receiver).run(s) =
+        read_first(vm.call, receiver, heap.first(key, path)).run(s)
     {
         match path {
             [] => Refl(),
             [obj, ..rest] with (ih) => {
-                have step := heap.get_step(call, key, receiver, obj, ordinary(call).chain(rest));
+                have step := heap.get_step(s, vm, key, receiver, obj, vm.chain(rest), read(obj));
                 rw(step, first);
                 match heap.own(obj, key) {
                     None => ih,
@@ -157,7 +178,7 @@ namespace ObjectHeap {
         get(call, obj, key, receiver).run(heap) =
         read_first(call, receiver, heap.find(obj, key)).run(heap)
     {
-        heap.get_path(call, key, receiver, [obj, ..heap.prototypes.parents(obj)])
+        heap.get_path(heap, ordinary(call), key, receiver, [obj, ..heap.prototypes.parents(obj)], λ _ => Refl())
     }
 
     fn set_parent<X>(

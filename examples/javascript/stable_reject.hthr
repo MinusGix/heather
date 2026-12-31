@@ -1,0 +1,32 @@
+// The first invalid method, or the final consistency check, allocates
+// exactly one TypeError with the same input state.
+import self::stable_fields;
+
+namespace StableFields {
+    theorem rejected<S>(
+        vm: Calls<S>, host: Host, id: ℕ, s: S, f: Answers,
+        observed: Recorded(vm.ops, id, s, f),
+        bad: mixed(f) = true,
+    ): vm.to_property_descriptor(host, Object(id)).run(s) = vm.ops.error(TypeError).run(s) {
+        let r := prefix(vm.ops, host, id, s, f, observed);
+        let err := vm.ops.allocate(TypeError, s);
+        match method(vm, id, s, GetterKey, f(GetterKey), observed(GetterKey)) {
+            Inr(stopped) => {
+                have fail := DescriptorInput::first_error(host, vm.ops.read_attribute(id), vm.read_accessor(id),
+                    r, Object(err.fst), err.snd, stopped);
+                vm.attribute_throws(host, id, s, err.snd, Object(err.fst), fail)
+            },
+            Inl(ok) => {
+                have ⟨g, getter, got⟩ := ok;
+                match method(vm, id, s, SetterKey, f(SetterKey), observed(SetterKey)) {
+                    Inr(stopped) => vm.setter_wins(host, id, r, g, s, err.snd, Object(err.fst), got, stopped),
+                    Inl(valid) => {
+                        have ⟨p, setter, put⟩ := valid;
+                        have both := conflict(vm.ops, host, id, s, f, observed, g, p, getter, setter, bad);
+                        vm.reject_after_setter(host, id, r, g, p, s, s, got, put, both)
+                    },
+                }
+            },
+        }
+    }
+}

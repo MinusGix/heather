@@ -64,6 +64,7 @@ import public_define_probes
 import lookup_probes
 import selfdefine_probes
 import keyorder_probes
+import clone_probes
 from source import TO_DESCRIPTOR, DEFINE_OBJECT, DEFINE_REFLECT, DEFINE_THROW, WRITE_ENTRY, PUBLIC_DEFINE
 from source import (DESC_ACCESS, DESC_DATA, DESC_GENERIC, DESC_COMPLETE, DESCRIPTORS, DESCRIPTOR_SOURCE,
                     COMPATIBLE_DESC, VALIDATE_DESC, DEFINE_ORDINARY, DEFINE_SOURCE)
@@ -4188,6 +4189,44 @@ class DescriptorTests(unittest.TestCase):
                      (key, "input", "HasProperty", False)):
             with self.subTest(args=args), self.assertRaises(ValueError):
                 lookup(*args)
+
+    def test_descriptor_clone_profiles_and_inherited_fields(self):
+        p = clone_probes
+        cases = p.cases()
+        self.assertEqual(len(set(cases)), 1024)
+        self.assertEqual(len({json.dumps(c.input()) for c in cases}), len(cases))
+        self.assertEqual(len({c.term() for c in cases}), 64)
+        self.assertEqual(sum(p.predict(c) == "true" for c in cases), 624)
+        c = p.Case(True, False, False, False, True, False, "undefined", False, False)
+        self.assertEqual(c.input(), [True, False, False, False, True, False, "undefined", False, False])
+        for variant in p.VARIANTS:
+            for inherit in (False, True):
+                for shadow in (False, True):
+                    case = replace(c, variant=variant, shadow=shadow, inherit=inherit)
+                    self.assertEqual(p.predict(case), "true")
+                    self.assertEqual(p.predict(replace(case, data=False, accessor=True)), "false")
+                    self.assertEqual(p.predict(replace(case, data=False, accessor=True, writable=True)), "true")
+                    self.assertEqual(p.predict(replace(case, getter=False, value=True)), "false")
+                    self.assertEqual(p.predict(replace(case, data=False, value=True, writable=True)), "false")
+        for inputs, rows in ((cases[:-1], {"shell": []}), (cases, {}), (cases, {"shell": [0]}),
+                             (cases, {"shell": [False]}), (cases, {"shell": [None]})):
+            with self.assertRaises(ValueError):
+                p.check(inputs, rows, False)
+
+    def test_clone_profiles_reject_reversed_predictions(self):
+        p = clone_probes
+        data = p.Case(True, False, True, True, False, False, "setterOnly", True, True)
+        method = replace(data, accessor=True)
+        rows = [(data, "false"), (method, "true")]
+        wrong = [(data, "true"), (method, "false")]
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            path = Path(tmp) / "copy.hthr"
+            probe_results.equations(p.PROBE, path, rows, wrong)
+            run = probe_results.check(path)
+            self.assertEqual(run.returncode, 0, run.stdout)
+            for answers, diffs in ((wrong, []), (rows, rows[:1])):
+                probe_results.equations(p.PROBE, path, answers, diffs)
+                self.assertIn(": error:", probe_results.check(path).stdout)
 
     def test_key_order_probes_preserve_utf16_and_symbol_identity(self):
         p = keyorder_probes

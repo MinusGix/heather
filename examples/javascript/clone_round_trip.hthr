@@ -1,0 +1,69 @@
+// Object.create(parent, Object.getOwnPropertyDescriptors(obj))
+// copies own properties, not inherited values. This holds for every
+// legal getter or setter, including ones that could mutate the heap.
+import self::clone_replica;
+
+namespace Clone {
+    theorem after_get<X>(
+        vm: Calls<Dictionary::Heap<X>>, host: Host, call: KeyLog::Hook<CreationHeap<X>>, proto, obj: ℕ,
+        parent: Option<ℕ>, s, t: Dictionary::Heap<X>, id: ℕ,
+        ok: vm.object_get_own_property_descriptors(Object(obj), KeyLog::methods, Dictionary::factory(proto, call))
+            .run(s) = (Ok(Object(id)), t),
+    ): duplicate(vm, host, call, proto, obj, parent).run(s) = build(vm, host, parent, Object(id)).run(t) {
+        let get :=
+            vm.object_get_own_property_descriptors(Object(obj), KeyLog::methods, Dictionary::factory(proto, call));
+        Eval::bind_ok(e = get, s = s, ok, build(vm, host, parent))
+    }
+
+    theorem round_trip<X>(
+        s: Dictionary::Heap<X>, proto, obj: ℕ, parent: Option<ℕ>, site: Site(s, proto, obj, parent),
+        vm: Calls<Dictionary::Heap<X>>, host: Host, call: KeyLog::Hook<CreationHeap<X>>,
+        alloc: Allocation → Dictionary::Heap<X> → (ℕ × Dictionary::Heap<X>),
+        ordinary: vm.ops = KeyLog::properties(call, alloc),
+        safe: Safe(s, proto, obj, vm.has_call),
+    ): ∃ u: Dictionary::Heap<X>,
+        duplicate(vm, host, call, proto, obj, parent).run(reserve(s, proto, obj, parent, site)) =
+        (Ok(Object(top(s, obj))), u)
+            ∧ Replica(s, u, obj, parent)
+    {
+        let r := reserve(s, proto, obj, parent, site);
+        have ⟨t, run, out⟩ :=
+            Dictionary::execute(vm, call, proto, obj, r, room(s, proto, obj, parent, site), site.before);
+        have start := after_get(vm, host, call, proto, obj, parent, r, t, s.heap.extra.next, run);
+        have ⟨u, finish, placed⟩ := built(s, t, proto, obj, parent, site, vm, host, call, alloc, ordinary, safe, out);
+        have id: t.heap.extra.next = top(s, obj) := Dictionary::count(r, t, proto, obj, out);
+        rw(id) in finish;
+        ⟨u, start.trans(finish), replica(s, t, u, proto, obj, parent, site, out, placed)⟩
+    }
+
+    // A sufficient condition independent of the mix of property kinds.
+    // The prototype may still own enumerable and configurable fields.
+    theorem clean<X>(
+        s: Dictionary::Heap<X>, proto, obj: ℕ, has_call: ℕ → Bool,
+        legal: ∀ k: PropertyKey, ∀ p: OwnProperty, s.heap.own(obj, k) = Some(p) → p.describe().Legal(has_call),
+        value: s.heap.own(proto, ValueKey.key()) = None,
+        writable: s.heap.own(proto, WritableKey.key()) = None,
+        get: s.heap.own(proto, GetterKey.key()) = None,
+        set: s.heap.own(proto, SetterKey.key()) = None,
+    ): Safe(s, proto, obj, has_call) {
+        λ k p h => {
+            have complete: ∀ b: Bool, Some(Boolean(b)) = None → Empty := λ b eq =>
+                Option::none_ne_some(eq.symm);
+            have e: EnumerableKey.expose(p.describe()) = Some(Boolean(p.enumerable())) := match p {
+                _ => Refl(),
+            };
+            have c: ConfigurableKey.expose(p.describe()) = Some(Boolean(p.configurable())) := match p {
+                _ => Refl(),
+            };
+            apply And::mk(legal(k, p, h));
+            λ a => match a {
+                ValueKey => λ _ => value,
+                WritableKey => λ _ => writable,
+                GetterKey => λ _ => get,
+                SetterKey => λ _ => set,
+                EnumerableKey => λ no => false_elim(complete(_, e.symm.trans(no))),
+                ConfigurableKey => λ no => false_elim(complete(_, c.symm.trans(no))),
+            }
+        }
+    }
+}

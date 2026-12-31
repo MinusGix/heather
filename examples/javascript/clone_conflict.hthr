@@ -1,0 +1,73 @@
+// Only the opposite pair can conflict. Enumerable and configurable
+// are always present. A completely absent property is different from
+// a property whose value is undefined.
+import self::clone_quiet;
+
+namespace Clone {
+    fn conflict(b: Base, p: OwnProperty) → Bool {
+        match p {
+            DataProperty(_, _, _, _) => b(GetterKey).is_some() || b(SetterKey).is_some(),
+            AccessorProperty(_, _, _, _) => b(ValueKey).is_some() || b(WritableKey).is_some(),
+        }
+    }
+
+    theorem mixed(b: Base, p: OwnProperty, stable: Still(b, p)):
+        StableFields::mixed(answers(b, p, stable)) = conflict(b, p)
+    {
+        rw(StableFields::mixed, answers, presence, presence, presence, presence);
+        match p {
+            DataProperty(_, _, _, _) => Refl(),
+            AccessorProperty(_, _, _, _) => {
+                have yes: ∀ x: Bool, (x && true) = x := λ x => by ground;
+                yes(b(ValueKey).is_some() || b(WritableKey).is_some())
+            },
+        }
+    }
+
+    priv theorem neither(x, y: Option<OwnProperty>, no: (x.is_some() || y.is_some()) = false): x = None ∧ y = None {
+        match x {
+            Some(_) => false_elim(impossible_tf(no)),
+            None => match y {
+                None => ⟨Refl(), Refl()⟩,
+                Some(_) => false_elim(impossible_tf(no)),
+            },
+        }
+    }
+
+    theorem clear_iff<X>(s: Dictionary::Heap<X>, proto: ℕ, p: OwnProperty):
+        Clear(s, proto, p) ↔ conflict(base(s, proto), p) = false
+    {
+        let b := base(s, proto);
+        have absent: ∀ v: Value, Some(v) = None → Empty := λ v eq => Option::none_ne_some(eq.symm);
+        match p {
+            DataProperty(v, w, e, c) => ⟨
+                λ clear => { rw(conflict, base, clear(GetterKey, Refl()), clear(SetterKey, Refl())); Refl() },
+                λ no => {
+                    have ⟨g, f⟩ := neither(b(GetterKey), b(SetterKey), no);
+                    λ a => match a {
+                        GetterKey => λ _ => g,
+                        SetterKey => λ _ => f,
+                        ValueKey => λ h => false_elim(absent(v, h)),
+                        WritableKey => λ h => false_elim(absent(Boolean(w), h)),
+                        EnumerableKey => λ h => false_elim(absent(Boolean(e), h)),
+                        ConfigurableKey => λ h => false_elim(absent(Boolean(c), h)),
+                    }
+                },
+            ⟩,
+            AccessorProperty(g, f, e, c) => ⟨
+                λ clear => { rw(conflict, base, clear(ValueKey, Refl()), clear(WritableKey, Refl())); Refl() },
+                λ no => {
+                    have ⟨v, w⟩ := neither(b(ValueKey), b(WritableKey), no);
+                    λ a => match a {
+                        ValueKey => λ _ => v,
+                        WritableKey => λ _ => w,
+                        GetterKey => λ h => false_elim(absent(DescriptorKey::method_value(g), h)),
+                        SetterKey => λ h => false_elim(absent(DescriptorKey::method_value(f), h)),
+                        EnumerableKey => λ h => false_elim(absent(Boolean(e), h)),
+                        ConfigurableKey => λ h => false_elim(absent(Boolean(c), h)),
+                    }
+                },
+            ⟩,
+        }
+    }
+}

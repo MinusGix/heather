@@ -1,0 +1,77 @@
+// The success criterion has six Boolean inputs. The prototype chosen
+// for the result is deliberately absent. It is the intermediate
+// descriptors that inherit from Object.prototype.
+import self::clone_refusal;
+
+namespace Clone {
+    fn clash(data, accessor, value, writable, getter, setter: Bool) → Bool {
+        (data && (getter || setter)) || (accessor && (value || writable))
+    }
+
+    fn data<X>(s: Dictionary::Heap<X>, obj: ℕ, k: PropertyKey) → Bool {
+        match s.heap.own(obj, k) {
+            Some(DataProperty(_, _, _, _)) => true,
+            _ => false,
+        }
+    }
+
+    fn accessor<X>(s: Dictionary::Heap<X>, obj: ℕ, k: PropertyKey) → Bool {
+        match s.heap.own(obj, k) {
+            Some(AccessorProperty(_, _, _, _)) => true,
+            _ => false,
+        }
+    }
+
+    fn profile<X>(s: Dictionary::Heap<X>, proto, obj: ℕ) → Bool {
+        let keys := s.keys(obj);
+        let b := base(s, proto);
+        clash(keys.any(data(s, obj)), keys.any(accessor(s, obj)),
+            b(ValueKey).is_some(), b(WritableKey).is_some(), b(GetterKey).is_some(), b(SetterKey).is_some())
+    }
+
+    priv theorem distribute(a, b, c, d, x, y: Bool):
+        (((a && x) || (b && y)) || ((c && x) || (d && y))) =
+        (((a || c) && x) || ((b || d) && y))
+    {
+        by ground
+    }
+
+    theorem one<X>(s: Dictionary::Heap<X>, proto, obj: ℕ, k: PropertyKey):
+        let b := base(s, proto);
+        bad(s, proto, obj, k) =
+        ((data(s, obj, k) && (b(GetterKey).is_some() || b(SetterKey).is_some()))
+            || (accessor(s, obj, k) && (b(ValueKey).is_some() || b(WritableKey).is_some())))
+    {
+        rw(bad, data, accessor);
+        match s.heap.own(obj, k) {
+            None => Refl(),
+            Some(DataProperty(_, _, _, _)) => {
+                have h: ∀ x: Bool, x = (x || false) := λ x => by ground;
+                h(base(s, proto, GetterKey).is_some() || base(s, proto, SetterKey).is_some())
+            },
+            Some(AccessorProperty(_, _, _, _)) => Refl(),
+        }
+    }
+
+    theorem test<X>(s: Dictionary::Heap<X>, proto, obj: ℕ, keys: List<PropertyKey>):
+        let b := base(s, proto);
+        keys.any(bad(s, proto, obj)) =
+        ((keys.any(data(s, obj)) && (b(GetterKey).is_some() || b(SetterKey).is_some()))
+            || (keys.any(accessor(s, obj)) && (b(ValueKey).is_some() || b(WritableKey).is_some())))
+    {
+        let b := base(s, proto);
+        let x := b(GetterKey).is_some() || b(SetterKey).is_some();
+        let y := b(ValueKey).is_some() || b(WritableKey).is_some();
+        match keys {
+            [] => Refl(),
+            [k, ..ks] with (ih) => {
+                rw(List::any, one(s, proto, obj, k), ih);
+                distribute(data(s, obj, k), accessor(s, obj, k), ks.any(data(s, obj)), ks.any(accessor(s, obj)), x, y)
+            },
+        }
+    }
+
+    theorem criterion<X>(s: Dictionary::Heap<X>, proto, obj: ℕ): rejects(s, proto, obj) = profile(s, proto, obj) {
+        test(s, proto, obj, s.keys(obj))
+    }
+}

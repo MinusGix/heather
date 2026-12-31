@@ -1,0 +1,87 @@
+// On a stable prototype a data property contributes its value. An
+// accessor without a getter still contributes an explicit undefined.
+// No restriction is placed on a name hidden by the displayed fields.
+import self::clone_read;
+import self::stable_reject;
+
+namespace Clone {
+    fn quiet(p: Option<OwnProperty>) → Bool {
+        match p {
+            Some(AccessorProperty(Some(_), _, _, _)) => false,
+            _ => true,
+        }
+    }
+
+    fn peek(p: Option<OwnProperty>, stable: quiet(p) = true) → Option<Value> {
+        match p {
+            None => None,
+            Some(DataProperty(v, _, _, _)) => Some(v),
+            Some(AccessorProperty(None, _, _, _)) => Some(Undefined),
+            Some(AccessorProperty(Some(_), _, _, _)) => false_elim(impossible_ft(stable)),
+        }
+    }
+
+    theorem presence(p: Option<OwnProperty>, stable: quiet(p) = true): peek(p, stable).is_some() = p.is_some() {
+        match p {
+            None => Refl(),
+            Some(DataProperty(_, _, _, _)) => Refl(),
+            Some(AccessorProperty(None, _, _, _)) => Refl(),
+            Some(AccessorProperty(Some(_), _, _, _)) => false_elim(impossible_ft(stable)),
+        }
+    }
+
+    theorem observe<X>(
+        t: KeyLog<X>, id: ℕ, k: DescriptorKey, p: Option<OwnProperty>, call: KeyLog::Hook<X>,
+        alloc: Allocation → KeyLog<X> → (ℕ × KeyLog<X>), stable: quiet(p) = true,
+        found: t.heap.find(id, k.key()) = p,
+    ): KeyLog::properties(call, alloc).read_attribute(id, k, true).run(t) = (Ok(peek(p, stable)), t) {
+        match p {
+            None => t.field(call, alloc, id, k, None, found),
+            Some(x) => match x {
+                DataProperty(v, w, e, c) => t.attribute(call, alloc, id, k, DataProperty(v, w, e, c), found),
+                AccessorProperty(None, m, e, c) =>
+                    t.attribute(call, alloc, id, k, AccessorProperty(None, m, e, c), found),
+                AccessorProperty(Some(_), _, _, _) => false_elim(impossible_ft(stable)),
+            },
+        }
+    }
+
+    fn Base → Sort { DescriptorKey → Option<OwnProperty> }
+
+    fn base<X>(s: Dictionary::Heap<X>, proto: ℕ, a: DescriptorKey) → Option<OwnProperty> {
+        s.heap.own(proto, a.key())
+    }
+
+    fn Still(b: Base, p: OwnProperty) → Sort {
+        ∀ a: DescriptorKey, a.expose(p.describe()) = None → quiet(b(a)) = true
+    }
+
+    fn visible(b: Base, p: OwnProperty, a: DescriptorKey) → Option<OwnProperty> {
+        DescriptorEntry::override_field(a.expose(p.describe()), b(a))
+    }
+
+    theorem quiet_field(
+        b: Base, p: OwnProperty,
+        stable: Still(b, p),
+        a: DescriptorKey,
+    ): quiet(visible(b, p, a)) = true {
+        rw(visible);
+        match e: a.expose(p.describe()) {
+            None => stable(a, e),
+            Some(_) => Refl(),
+        }
+    }
+
+    fn answers(b: Base, p: OwnProperty, stable: Still(b, p), a: DescriptorKey) → Option<Value> {
+        peek(visible(b, p, a), quiet_field(b, p, stable, a))
+    }
+
+    theorem recorded<X>(
+        s, t: Dictionary::Heap<X>, proto: ℕ, k: PropertyKey, p: OwnProperty, field: Field(s, t, proto, k, p),
+        call: KeyLog::Hook<CreationHeap<X>>, alloc: Allocation → Dictionary::Heap<X> → (ℕ × Dictionary::Heap<X>),
+        stable: Still(base(s, proto), p),
+    ): StableFields::Recorded(KeyLog::properties(call, alloc), field.child, t, answers(base(s, proto), p, stable)) {
+        λ a => observe(t, field.child, a, visible(base(s, proto), p, a), call, alloc,
+            quiet_field(base(s, proto), p, stable, a), field.lookup(a))
+    }
+}

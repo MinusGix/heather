@@ -1,0 +1,56 @@
+// Apply the frozen list through DefinePropertyOrThrow. A fresh
+// installation of a complete descriptor recovers the exact stored
+// representation, including the identity of a getter or setter.
+import self::clone_slot;
+
+namespace Clone {
+    theorem cons<X>(
+        s, t, u: Dictionary::Heap<X>, obj, id: ℕ, k: PropertyKey, p: OwnProperty, keys: List<PropertyKey>,
+        vacant: Vacant(t, id, [k, ..keys]),
+        live: s.heap.own(obj, k) = Some(p),
+        later: Placed(s, t.put(id, k, p), u, obj, id, keys),
+    ): Placed(s, t, u, obj, id, [k, ..keys]) {
+        let v := t.put(id, k, p);
+        have unique: (Mem(k, keys) → Empty) × NoDup(keys) := vacant.unique;
+        have order: u.created(id) = t.created(id) ++ [k, ..keys] := {
+            have step := t.here(t.heap.install(id, k, p), id, k, true);
+            rw(vacant.free(k, mem_head(k, keys))) in step;
+            have new: v.created(id) = t.created(id) ++ [k] := step;
+            rw(later.order, new);
+            append_assoc(t.created(id), [k], keys)
+        };
+        have head := later.rest(k, unique.fst).trans(t.heap.installed(id, k, p)).trans(live.symm);
+        have copied: ∀ q: PropertyKey, Mem(q, [k, ..keys]) → u.heap.own(id, q) = s.heap.own(obj, q) :=
+            λ q m => match m {
+                Inl(eq) => { rw(eq); head },
+                Inr(tail) => later.copied(q, tail),
+            };
+        have rest: ∀ q: PropertyKey, (Mem(q, [k, ..keys]) → Empty) → u.heap.own(id, q) = t.heap.own(id, q) :=
+            λ q h => {
+                have diff: k ≠ q := λ eq => h(Inl(eq.symm));
+                later.rest(q, λ m => h(mem_cons(q, k, keys, m))).trans(untouched(t, id, k, p, q, diff))
+            };
+        Placed::mk(later.room, later.log, later.paths, later.open, order,
+            λ i h => KeyLog::Same::chain(t, v, u, i, t.elsewhere(id, k, p, i, h), later.old(i, h)), copied, rest)
+    }
+
+    theorem install<X>(
+        s: Dictionary::Heap<X>, obj, id: ℕ, vm: Calls<Dictionary::Heap<X>>, keys: List<PropertyKey>,
+    ): Live(s, obj, keys) → ∀ t: Dictionary::Heap<X>, Vacant(t, id, keys)
+        → ∃ u: Dictionary::Heap<X>, vm.apply_all(id, KeyLog::define, plan(s, obj, keys)).run(t) = (Ok(Object(id)), u)
+            ∧ Placed(s, t, u, obj, id, keys)
+    {
+        match keys {
+            [] => λ _ t vacant => ⟨t, Refl(), empty(s, t, obj, id, vacant)⟩,
+            [k, ..ks] with (ih) => λ full t vacant => {
+                have ⟨p, cell⟩ := Dictionary::present(s.heap.own(obj, k), full(k, mem_head(k, ks)));
+                let v := t.put(id, k, p);
+                have started := write(t, id, k, p, ks, vacant);
+                have done := vm.write_one(id, KeyLog::define, update(k, p), plan(s, obj, ks), t, v, started);
+                have remain: Live(s, obj, ks) := λ q m => full(q, mem_cons(q, k, ks, m));
+                have ⟨u, result, placed⟩ := ih(remain, v, next(t, id, k, p, ks, vacant));
+                ⟨u, { rw(plan, cell); done.trans(result) }, cons(s, t, u, obj, id, k, p, ks, vacant, cell, placed)⟩
+            },
+        }
+    }
+}

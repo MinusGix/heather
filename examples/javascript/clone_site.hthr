@@ -1,0 +1,84 @@
+// The descriptor dictionary and every nested descriptor inherit from
+// %Object.prototype%. The later Object.create accepts a different parent.
+// Reserve their paths in the same persistent property store.
+import self::dictionary_result;
+import self::clone_paths;
+
+namespace Clone {
+    fn top<X>(s: Dictionary::Heap<X>, obj: ℕ) → ℕ { Succ(s.heap.extra.next) + s.keys(obj).len() }
+
+    fn route(proto, end: ℕ, parent: Option<ℕ>, i: ℕ) → Option<ℕ> {
+        if i < end { Some(proto) } else { parent }
+    }
+
+    struct Site<X>(s: Dictionary::Heap<X>, proto, obj: ℕ, parent: Option<ℕ>) {
+        room: Dictionary::Space(s),
+        before: obj < s.heap.extra.next,
+        base: proto < s.heap.extra.next,
+        root: s.heap.prototypes.parents(proto) = [],
+        earlier: Prototypes::Earlier(parent, s.heap.extra.next),
+        closed: s.heap.prototypes.Closed(s.heap.extra.next),
+    }
+
+    theorem allowed<X>(
+        s: Dictionary::Heap<X>, proto, obj: ℕ, parent: Option<ℕ>,
+        site: Site(s, proto, obj, parent),
+    ): ∀ i: ℕ, s.heap.extra.next <= i
+        → Prototypes::Earlier(route(proto, top(s, obj), parent, i), s.heap.extra.next)
+    {
+        λ i _ => if early: i < top(s, obj) { site.base } else { site.earlier }
+    }
+
+    fn reserve<X>(
+        s: Dictionary::Heap<X>,
+        proto, obj: ℕ,
+        parent: Option<ℕ>,
+        site: Site(s, proto, obj, parent),
+    ) → Dictionary::Heap<X> {
+        let h := s.heap;
+        let paths := h.prototypes.reserve(h.extra.next, route(proto, top(s, obj), parent),
+            site.closed, allowed(s, proto, obj, parent, site));
+        KeyLog::mk(h with { prototypes = paths }, s.created)
+    }
+
+    theorem room<X>(
+        s: Dictionary::Heap<X>, proto, obj: ℕ, parent: Option<ℕ>, site: Site(s, proto, obj, parent),
+    ): Dictionary::Space(reserve(s, proto, obj, parent, site)) {
+        let r := site.room;
+        Dictionary::Space::mk(r.valid, r.fresh, r.open, r.empty, r.unused)
+    }
+
+    theorem earlier<X>(
+        s: Dictionary::Heap<X>, proto, obj: ℕ, parent: Option<ℕ>, site: Site(s, proto, obj, parent), i: ℕ,
+        old: i < s.heap.extra.next,
+    ): KeyLog::Same(s, reserve(s, proto, obj, parent, site), i) {
+        have same := s.heap.prototypes.retained(s.heap.extra.next, route(proto, top(s, obj), parent),
+            site.closed, allowed(s, proto, obj, parent, site), i, old);
+        KeyLog::Same::mk(λ _ => Refl(), Refl(), Refl(), same)
+    }
+
+    theorem children<X>(
+        s: Dictionary::Heap<X>, proto, obj: ℕ, parent: Option<ℕ>, site: Site(s, proto, obj, parent), i: ℕ,
+        fresh: s.heap.extra.next <= i,
+        within: i < top(s, obj),
+    ): reserve(s, proto, obj, parent, site).heap.prototypes.parents(i) = [proto] {
+        have eq := s.heap.prototypes.reserved(s.heap.extra.next, route(proto, top(s, obj), parent),
+            site.closed, allowed(s, proto, obj, parent, site), i, fresh);
+        have choice: route(proto, top(s, obj), parent, i) = Some(proto) := by ground(route);
+        rw(choice, Prototypes::ancestry, site.root) in eq;
+        eq
+    }
+
+    theorem last<X>(s: Dictionary::Heap<X>, proto, obj: ℕ, parent: Option<ℕ>, site: Site(s, proto, obj, parent)):
+        reserve(s, proto, obj, parent, site).heap.prototypes.parents(top(s, obj)) = s.heap.prototypes.ancestry(parent)
+    {
+        let i := top(s, obj);
+        have fresh: s.heap.extra.next <= i := { rw(top); by omega };
+        have eq := s.heap.prototypes.reserved(s.heap.extra.next, route(proto, i, parent),
+            site.closed, allowed(s, proto, obj, parent, site), i, fresh);
+        have no: ¬(i < i) := by omega;
+        have choice: route(proto, i, parent, i) = parent := by ground(route);
+        rw(choice) in eq;
+        eq
+    }
+}

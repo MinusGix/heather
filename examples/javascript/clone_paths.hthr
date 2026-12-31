@@ -1,0 +1,71 @@
+// Reserve paths for any number of future ordinary objects in one
+// operation. Their parents are old identities or null. An existing
+// object can have an arbitrary finite path within the old heap.
+import self::creation_store;
+
+namespace Prototypes {
+    fn Closed(p: Prototypes, n: ℕ) → Sort {
+        ∀ i, j: ℕ, ∀ rest: List<ℕ>, i < n → p.parents(i) = [j, ..rest] → j < n
+    }
+
+    fn Earlier(parent: Option<ℕ>, n: ℕ) → Sort {
+        match parent {
+            None => Unit,
+            Some(id) => id < n,
+        }
+    }
+
+    priv theorem future(
+        p: Prototypes, n: ℕ, parent: Option<ℕ>, j: ℕ, rest: List<ℕ>,
+        earlier: Earlier(parent, n),
+        step: p.ancestry(parent) = [j, ..rest],
+    ): j < n ∧ p.parents(j) = rest {
+        match parent {
+            None => by ground(ancestry),
+            Some(id) => {
+                have lt: id < n := earlier;
+                by ground(ancestry)
+            },
+        }
+    }
+
+    fn reserve(
+        p: Prototypes,
+        n: ℕ,
+        parent: ℕ → Option<ℕ>,
+        closed: p.Closed(n),
+        earlier: ∀ i: ℕ, n <= i → Earlier(parent(i), n),
+    ) → Prototypes {
+        let path := λ (i: ℕ) => if i < n { p.parents(i) } else { p.ancestry(parent(i)) };
+        apply Prototypes::mk(path);
+        λ i j rest next => {
+            have seen: j < n ∧ p.parents(j) = rest := if before: i < n {
+                have step: p.parents(i) = [j, ..rest] := by ground(path);
+                ⟨closed(i, j, rest, before, step), p.consistent(i, j, rest, step)⟩
+            } else {
+                have step: p.ancestry(parent(i)) = [j, ..rest] := by ground(path);
+                future(p, n, parent(i), j, rest, earlier(i, by omega), step)
+            };
+            have before := seen.left;
+            have tail := seen.right;
+            by ground(path)
+        }
+    }
+
+    theorem retained(
+        p: Prototypes, n: ℕ, parent: ℕ → Option<ℕ>, closed: p.Closed(n),
+        earlier: ∀ i: ℕ, n <= i → Earlier(parent(i), n), i: ℕ,
+        old: i < n,
+    ): p.reserve(n, parent, closed, earlier).parents(i) = p.parents(i) {
+        by ground(reserve)
+    }
+
+    theorem reserved(
+        p: Prototypes, n: ℕ, parent: ℕ → Option<ℕ>, closed: p.Closed(n),
+        earlier: ∀ i: ℕ, n <= i → Earlier(parent(i), n), i: ℕ,
+        fresh: n <= i,
+    ): p.reserve(n, parent, closed, earlier).parents(i) = p.ancestry(parent(i)) {
+        have no: ¬(i < n) := by omega;
+        by ground(reserve)
+    }
+}

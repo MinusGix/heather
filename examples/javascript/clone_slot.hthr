@@ -1,0 +1,60 @@
+// The second pass writes to a previously empty object. Individual
+// writes may make properties non-configurable. Distinctness of the
+// remaining keys is enough to keep subsequent writes possible.
+import self::clone_collect;
+import self::descriptor_stability;
+
+namespace Clone {
+    struct Vacant<X>(t: Dictionary::Heap<X>, id: ℕ, keys: List<PropertyKey>) {
+        room: Dictionary::Space(t),
+        earlier: id < t.heap.extra.next,
+        open: t.heap.extensible(id) = true,
+        unique: NoDup(keys),
+        free: ∀ k: PropertyKey, Mem(k, keys) → t.heap.own(id, k) = None,
+    }
+
+    theorem write<X>(
+        t: Dictionary::Heap<X>, id: ℕ, k: PropertyKey, p: OwnProperty, keys: List<PropertyKey>,
+        vacant: Vacant(t, id, [k, ..keys]),
+    ): KeyLog::define(id, k, p.describe()).run(t) = (Ok(true), t.put(id, k, p)) {
+        have ok := t.fresh(id, k, p.describe(), vacant.open, vacant.free(k, mem_head(k, keys)));
+        rw(PropertyDescriptor::defaults, p.round_trip) in ok;
+        ok
+    }
+
+    theorem untouched<X>(
+        t: KeyLog<X>, id: ℕ, k: PropertyKey, p: OwnProperty, q: PropertyKey,
+        diff: k ≠ q,
+    ): t.put(id, k, p).heap.own(id, q) = t.heap.own(id, q) {
+        have no := Reflects::eq_false(_, PropertyKey.eq_reflects(q, k), λ eq => diff(eq.symm));
+        t.heap.frame(id, k, p, id, q, by ground(no))
+    }
+
+    theorem next<X>(
+        t: Dictionary::Heap<X>, id: ℕ, k: PropertyKey, p: OwnProperty, keys: List<PropertyKey>,
+        vacant: Vacant(t, id, [k, ..keys]),
+    ): Vacant(t.put(id, k, p), id, keys) {
+        have unique: (Mem(k, keys) → Empty) × NoDup(keys) := vacant.unique;
+        have space := Dictionary::step(t, id, k, p, vacant.room, vacant.earlier);
+        @Vacant::mk(X, t.put(id, k, p), id, keys, space, vacant.earlier, vacant.open, unique.snd, λ q m => {
+            have diff: k ≠ q := λ e => unique.fst({ rw(e); m });
+            untouched(t, id, k, p, q, diff).trans(vacant.free(q, mem_cons(q, k, keys, m)))
+        })
+    }
+
+    struct Placed<X>(s, t, u: Dictionary::Heap<X>, obj, id: ℕ, keys: List<PropertyKey>) {
+        room: Dictionary::Space(u),
+        log: u.heap.extra = t.heap.extra,
+        paths: u.heap.prototypes = t.heap.prototypes,
+        open: u.heap.extensible(id) = true,
+        order: u.created(id) = t.created(id) ++ keys,
+        old: ∀ i: ℕ, i ≠ id → KeyLog::Same(t, u, i),
+        copied: ∀ k: PropertyKey, Mem(k, keys) → u.heap.own(id, k) = s.heap.own(obj, k),
+        rest: ∀ k: PropertyKey, (Mem(k, keys) → Empty) → u.heap.own(id, k) = t.heap.own(id, k),
+    }
+
+    theorem empty<X>(s, t: Dictionary::Heap<X>, obj, id: ℕ, vacant: Vacant(t, id, [])): Placed(s, t, t, obj, id, []) {
+        Placed::mk(vacant.room, Refl(), Refl(), vacant.open, append_nil(t.created(id)).symm,
+            λ i _ => t.same(i), λ _ m => false_elim(m), λ _ _ => Refl())
+    }
+}

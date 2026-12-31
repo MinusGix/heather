@@ -186,6 +186,8 @@ The four [indexed reads](../scripts/ecma-import/compare-access.py) have 586 chec
 
 [DataView getters](../docs/library/javascript-views.md) cover three getters and three witness operations. `ViewWitness::boundary` gives the least required buffer size. `Views::length_change` and `Views::offset_change` characterize the effects of merged #3972, including shared length reads. Five engine runs match the release on all 205 fixtures. QuickJS supports 31 and agrees on all of them.
 
+[Copying with descriptors](../docs/library/javascript-descriptors.md#when-can-copying-an-object-throw) has a six-bit success criterion for stable ordinary lookups. `Clone::exact` and `Clone::round_trip` prove it from both translated calls. `CloneExample::error` constructs a counterexample even with a null result prototype. Six engines agreed on 1,024 cases each.
+
 [All own descriptors](../docs/library/javascript-descriptors.md#where-do-the-descriptors-go) now follow the generated method through allocation, lookup and installation. `Dictionary::execute` proves normal completion for an ordinary source. `Dictionary::at` identifies the exact allocation and every field at each key position. The dependency planner accepts built-ins and internal methods as roots.
 
 The [key-order experiment](../docs/library/javascript-descriptors.md#checking-the-order-against-engines) compares 538 certified sequences with six engines. The four shells passed 560 own-key and 144 descriptor-list Test262 runs.
@@ -224,7 +226,7 @@ The caller supplies decimal formatting outside the index specialization, functio
 The memory model covers finite histories of one agent with an empty host order. Extend the validity proof to read-modify-write operations and several agents. Keep the separate membership tests visible until the block condition in the specification is clear.
 
 ## Resume
-Check `examples/javascript/dictionary_result.hthr`. Compose it with `Object.create` using one allocation log, including matching prototype paths. Separate the round trip on a clean prototype from inherited fields that cause errors.
+Run `scripts/ecma-import/compare-clone.py --engine node --replay` and check `examples/javascript/clone_example.hthr`. Continue from `--plan Reflect.ownKeys`. Derive the string and symbol projections of the same key list, and account for the actual result array and its length.
 
 Check `examples/javascript/typed_define_effect.hthr` and run `scripts/ecma-import/compare-typeddefine.py --engine node --replay`. Keep the first validity observation separate from the test after conversion.
 

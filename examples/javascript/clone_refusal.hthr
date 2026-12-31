@@ -1,0 +1,54 @@
+// Classification for a fixed ordinary store. An invalid descriptor
+// stops the collecting phase after allocating the target. No update
+// has been applied to that target when TypeError allocation starts.
+import self::clone_round_trip;
+import self::clone_abort;
+
+namespace Clone {
+    theorem refused<X>(
+        s, t: Dictionary::Heap<X>, proto, obj: ℕ, parent: Option<ℕ>, site: Site(s, proto, obj, parent),
+        vm: Calls<Dictionary::Heap<X>>, host: Host, call: KeyLog::Hook<CreationHeap<X>>,
+        alloc: Allocation → Dictionary::Heap<X> → (ℕ × Dictionary::Heap<X>),
+        ordinary: vm.ops = KeyLog::properties(call, alloc),
+        stable: Stable(s, proto, obj, vm.has_call),
+        out: Dictionary::Snapshot(reserve(s, proto, obj, parent, site), t, proto, obj),
+        no: rejects(s, proto, obj) = true,
+    ): build(vm, host, parent, Object(s.heap.extra.next)).run(t) =
+        vm.ops.error(TypeError).run(Dictionary::publish(t, parent))
+    {
+        let w := Dictionary::publish(t, parent);
+        let props := s.heap.extra.next;
+        let target := t.heap.extra.next;
+        let keys := s.keys(obj);
+        have staged := stage(s, t, proto, obj, parent, site, out);
+        have error := abort(s, w, proto, obj, staged, vm, host, call, alloc, ordinary, stable, keys,
+            live(s, obj, site.room.valid), no);
+        have listed := w.listed(props);
+        rw(staged.order) in listed;
+        have first := KeyLog::methods.snapshot(vm, host, Object(props), props, keys, w, w, w, Refl(), listed);
+        let err := vm.ops.allocate(TypeError, w);
+        have failed := vm.prepare_error(host, target, Object(props), KeyLog::methods, KeyLog::define, w, err.snd,
+            Object(err.fst), first.trans(error));
+        begin(t, vm, host, parent, props).trans(failed)
+    }
+
+    theorem fails<X>(
+        s: Dictionary::Heap<X>, proto, obj: ℕ, parent: Option<ℕ>, site: Site(s, proto, obj, parent),
+        vm: Calls<Dictionary::Heap<X>>, host: Host, call: KeyLog::Hook<CreationHeap<X>>,
+        alloc: Allocation → Dictionary::Heap<X> → (ℕ × Dictionary::Heap<X>),
+        ordinary: vm.ops = KeyLog::properties(call, alloc),
+        stable: Stable(s, proto, obj, vm.has_call),
+        no: rejects(s, proto, obj) = true,
+    ): ∃ t: Dictionary::Heap<X>,
+        Dictionary::Snapshot(reserve(s, proto, obj, parent, site), t, proto, obj)
+            ∧ duplicate(vm, host, call, proto, obj, parent).run(reserve(s, proto, obj, parent, site)) =
+        vm.ops.error(TypeError).run(Dictionary::publish(t, parent))
+    {
+        let r := reserve(s, proto, obj, parent, site);
+        have ⟨t, run, out⟩ :=
+            Dictionary::execute(vm, call, proto, obj, r, room(s, proto, obj, parent, site), site.before);
+        have start := after_get(vm, host, call, proto, obj, parent, r, t, s.heap.extra.next, run);
+        have end := refused(s, t, proto, obj, parent, site, vm, host, call, alloc, ordinary, stable, out, no);
+        ⟨t, out, start.trans(end)⟩
+    }
+}

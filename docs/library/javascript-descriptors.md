@@ -625,6 +625,119 @@ QuickJS 2025-04-26 passed 1,902. Two require resizable buffers,
 which this version lacks. These runs exercise the engines. Heather
 checks the laws above separately.
 
+## When can copying an object throw?
+
+Consider the expression below for an ordinary object `x`.
+
+```js
+function copy(parent, x) {
+  return Object.create(parent, Object.getOwnPropertyDescriptors(x))
+}
+```
+
+With the usual `Object.prototype` it preserves own property descriptors
+and their enumeration order. This is a shallow copy. For example, a
+method keeps its identity. The result is extensible even if `x` is
+frozen. Its prototype is `parent`, which can be `null`.
+
+The two calls use *different* prototypes. The intermediate descriptors
+inherit from `Object.prototype` regardless of `parent`. During the second
+call `ToPropertyDescriptor` looks up fields on that chain. Here is a
+counterexample in a fresh Node realm.
+
+```js
+const { runInNewContext } = require("node:vm")
+const result = runInNewContext(`
+  const x = Object.create(null)
+  Object.defineProperty(x, Symbol(), { value: null })
+  Object.defineProperty(Object.prototype, "get", { value: undefined })
+  try {
+    Object.create(null, Object.getOwnPropertyDescriptors(x))
+    "returned"
+  } catch (e) {
+    if (!(e instanceof TypeError)) throw e
+    "TypeError"
+  }
+`)
+console.log(result) // "TypeError"
+```
+
+The descriptor for the symbol has its own `value` field and an
+inherited `get`. Merely *having* both fields makes the descriptor
+invalid. [`CloneExample::error`](../../examples/javascript/clone_example.hthr)
+constructs this two-object heap and proves the result using the public
+algorithms, including the state passed to the error allocator.
+
+### The six inputs
+
+Suppose the source has legal getters and setters. For every missing
+field on a displayed descriptor, assume that looking up the field on
+`Object.prototype` cannot invoke a getter. Absence, data properties of
+any value and accessors without a getter all qualify. A field hidden
+by an own property can have an arbitrary getter.
+
+[`Clone::exact`](../../examples/javascript/clone_exact.hthr) proves that
+the copy succeeds **if and only if neither row applies**.
+
+| The source owns at least one | `Object.prototype` owns at least one of |
+|---|---|
+| Data property | `get`, `set` |
+| Accessor property | `value`, `writable` |
+
+[`Clone::criterion`](../../examples/javascript/clone_profile.hthr)
+reduces the test for an arbitrary key list to these six presence bits.
+A source with no own properties always succeeds. The other two descriptor
+names, `enumerable` and `configurable`, are supplied by every complete
+descriptor. A non-callable method can cause an earlier TypeError.
+[The rejection proof](../../examples/javascript/stable_reject.hthr)
+covers both that check and the final consistency check.
+
+If the test passes, [`Clone::round_trip`](../../examples/javascript/clone_round_trip.hthr)
+gives a [`Replica`](../../examples/javascript/clone_replica.hthr). It
+specifies the allocation log, prototype path, attributes at *every* key,
+order, and preservation of older objects. If the test fails,
+[`Clone::fails`](../../examples/javascript/clone_refusal.hthr) gives the
+state immediately before allocating the TypeError. The target already
+exists but no definitions have run. Even a conflicting key at the end of
+the list prevents every write.
+
+[`Clone::Site`](../../examples/javascript/clone_site.hthr) requires
+space for allocations, bounded old paths, a root `Object.prototype`,
+a live source and an old or null target parent. The
+[path reservation](../../examples/javascript/clone_paths.hthr) constructs
+the paths needed for all intermediate objects and the result.
+[`Clone::initial` and `Clone::put`](../../examples/javascript/clone_start.hthr)
+build such sites. The model uses ordinary methods throughout, with
+arbitrary callbacks and a separate error allocator. See also
+[what a getter can change](#can-a-getter-change-the-kind) if the
+assumption about inherited fields is dropped.
+
+### Checking the six inputs
+
+```sh
+heather check --root examples/javascript examples/javascript/clone_example.hthr
+scripts/ecma-import/compare-clone.py --engine node --replay
+```
+
+The [fixture](../../scripts/ecma-import/clone-cases.js) exercises all
+64 profiles. For each it varies the inherited values (undefined, a
+number, a function, or a setter-only property), the parent (null or
+the source), and whether `enumerable` and `configurable` have throwing
+getters. It restores the prototype in a `finally` block. The source is
+non-extensible. Cases include hidden properties, two symbols with the
+same description, `__proto__`, a shared object, NaN and negative zero.
+
+The [driver](../../scripts/ecma-import/clone_probes.py) checks each
+predicted outcome in Heather against the six-input function. The
+fixture independently checks keys, allocation identities, flags, values
+and unexpected calls. Its setup and observations are JavaScript tests.
+The proof connects the criterion to both translated calls under the
+stated assumptions.
+
+QuickJS 2025-04-26, SpiderMonkey 128, Node 24 and 26, Chromium 156
+and Firefox 153.5.1 each agreed on all 1,024 cases, with 400 copies
+and 624 TypeErrors per engine.
+
 ## How long can a self-definition cycle be?
 
 What changes if we call the method again instead of reusing the

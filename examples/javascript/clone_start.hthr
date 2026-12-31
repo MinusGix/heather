@@ -1,0 +1,32 @@
+// Build a real initial site, including the entire unused tail. Objects
+// below n may have been supplied by the host. They start here with no
+// properties or ancestors.
+import self::clone_site;
+
+namespace Dictionary {
+    theorem available<X>(n: ℕ, x: X): Space(KeyLog::empty(CreationHeap::start(n, x))) {
+        Space::mk(KeyLog::initial(CreationHeap::start(n, x)), CreationHeap::initial(n, x),
+            λ _ _ => Refl(), λ _ _ _ => Refl(), λ _ _ => Refl())
+    }
+}
+
+namespace Clone {
+    theorem initial<X>(
+        x: X, n, proto, obj: ℕ, parent: Option<ℕ>,
+        base: proto < n,
+        before: obj < n,
+        earlier: Prototypes::Earlier(parent, n),
+    ): Site(KeyLog::empty(CreationHeap::start(n, x)), proto, obj, parent) {
+        have closed: Prototypes::empty.Closed(n) := λ _ _ _ _ h => by ground(Prototypes::empty);
+        Site::mk(Dictionary::available(n, x), before, base, Refl(), earlier, closed)
+    }
+
+    theorem put<X>(
+        s: Dictionary::Heap<X>, proto, obj: ℕ, parent: Option<ℕ>,
+        site: Site(s, proto, obj, parent),
+        i: ℕ, k: PropertyKey, p: OwnProperty,
+        old: i < s.heap.extra.next,
+    ): Site(s.put(i, k, p), proto, obj, parent) {
+        Site::mk(Dictionary::step(s, i, k, p, site.room, old), site.before, site.base, site.root, site.earlier, site.closed)
+    }
+}

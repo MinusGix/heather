@@ -473,6 +473,11 @@ it reaches the key. The ordinary case preserves the original object
 and allocates one descriptor per key. A separate proof covers absent
 and throwing lookups on exotic objects.
 
+[Composing the two public calls](javascript-descriptors.md#when-can-copying-an-object-throw)
+gives an exact criterion for copying an ordinary object when inherited
+field lookups are stable. Even a null result prototype leaves the
+intermediate descriptors exposed to fields on `Object.prototype`.
+
 [Defining several properties](javascript-descriptors.md#which-writes-survive)
 takes one snapshot of the keys and reads each descriptor when its
 turn comes. A getter can hide a later key. After the reads finish,
