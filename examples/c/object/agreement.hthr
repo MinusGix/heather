@@ -1,0 +1,143 @@
+// One equation for the measured bytes entails one address equation
+// per field and byte-for-byte identity everywhere outside the fields.
+export import self::fixup;
+import std::core::option;
+import std::core::condition;
+import std::num::nat;
+import std::data::list::list;
+import std::data::list::mem;
+import std::data::list::window;
+import std::data::list::facts;
+import std::tactic::ground;
+
+namespace C::Object::Reloc {
+    fn Unchanged(xs: List<Field>, i: ℕ) → Sort {
+        ∀ x ∈ xs, i < x.at ∨ x.at + 4 <= i
+    }
+
+    struct Agreement(text: u64, book: Addresses, xs: List<Field>, start: ℕ, before, after: List<u8>) {
+        size: after.len() = before.len(),
+        addresses: ∀ x ∈ xs, x.Connects(text, book, start, before, after),
+        same: (i: ℕ) → Unchanged(xs, start + i) → after.get(i) = before.get(i),
+    }
+
+    theorem offset(
+        xs: List<u8>, start, step, at: ℕ,
+        lo: start <= step,
+        hi: step <= at,
+    ): xs.drop(step - start).slice(at - step, 4) = xs.slice(at - start, 4) {
+        let i := step - start;
+        let j := at - step;
+        have plus: i + j = at - start := by omega;
+        have fit: Nat::le_bool(j + 4, xs.drop(i).len()) = Nat::le_bool(at - start + 4, xs.len()) := {
+            rw(len_drop);
+            if h: at - start + 4 <= xs.len() {
+                Eq::trans(leb_true(by omega), leb_true(h).symm)
+            } else {
+                have out: xs.len() < at - start + 4 := by omega;
+                Eq::trans(leb_false(by omega), leb_false(out).symm)
+            }
+        };
+        rw(List::slice, fit, drop_drop, plus);
+        Refl()
+    }
+
+    theorem Field::prefix(
+        { x: Field }, { text: u64 }, { book: Addresses }, { start, step: ℕ }, { before, after: List<u8> },
+        lo: start <= step,
+        rest: x.Connects(text, book, step, before.drop(step - start), after.drop(step - start)),
+    ): x.Connects(text, book, start, before, after) {
+        have ⟨hi, block, pair, w, dest, got, read, new, found, relative⟩ := rest;
+        rw(offset(before, start, step, x.at, lo, hi)) in got;
+        rw(offset(after, start, step, x.at, lo, hi)) in new;
+        ⟨by omega, block, pair, w, dest, got, read, new, found, relative⟩
+    }
+
+    namespace Changed(
+        { text: u64 }, { book: Addresses }, { x: Field }, { xs: List<Field> }, { start: ℕ }, { before, after: List<u8> },
+        c: Changed(text, book, x, xs, start, before, after),
+    ) {
+        theorem tail: after.drop(x.at - start + 4) = c.rest {
+            let gap := x.at - start;
+            have room := c.room;
+            have end := window_drop_prefix(c.changed, c.rest);
+            rw(c.four) in end;
+            have cut := cong_fn(λ (v: List<u8>) => v.drop(gap + 4), c.shape);
+            have front := drop_len_take(before, gap, c.changed ++ c.rest, by omega);
+            have r := cong_fn(λ (v: List<u8>) => v.drop(4), front);
+            rw(drop_drop) in r;
+            cut.trans(r).trans(end)
+        }
+
+        theorem safe(
+            cont: Agreement(text, book, xs, x.at + 4, before.drop(x.at - start + 4), c.rest),
+            i: ℕ,
+            clear: Unchanged([x, ..xs], start + i),
+        ): after.get(i) = before.get(i) {
+            have room := c.room;
+            have order := c.order;
+            let gap := x.at - start;
+            have sides: start + i < x.at ∨ x.at + 4 <= start + i := clear(x, Inl(Refl()));
+            match sides {
+                Inl(before_patch) => {
+                    rw(c.shape, nth_append_lt(before.take(gap), _, i, by omega), nth_of_take(before, gap, i, by omega));
+                    Refl()
+                },
+                Inr(after_patch) => {
+                    let j := i - (gap + 4);
+                    have untouched: Unchanged(xs, x.at + 4 + j) := λ f inside => {
+                        have here: x.at + 4 + j = start + i := by omega;
+                        rw(here);
+                        clear(f, Inr(inside))
+                    };
+                    have same := cont.same(j, untouched);
+                    have cut: gap + 4 + j = i := by omega;
+                    rw(-c.tail, nth_from, nth_from(before, gap + 4, j), cut) in same;
+                    same
+                },
+            }
+        }
+
+        theorem extend(
+            cont: Agreement(text, book, xs, x.at + 4, before.drop(x.at - start + 4), c.rest),
+        ): Agreement(text, book, [x, ..xs], start, before, after) {
+            have room := c.room;
+            have order := c.order;
+            have size: after.len() = before.len() := {
+                have len := cont.size;
+                have four := c.four;
+                rw(c.shape);
+                by omega
+            };
+            have addresses: ∀ f ∈ [x, ..xs], f.Connects(text, book, start, before, after) := λ f which => {
+                match which {
+                    Inl(eq) => { rw(eq); c.here },
+                    Inr(inside) => {
+                        have yes := cont.addresses(f, inside);
+                        have same: x.at - start + 4 = x.at + 4 - start := by omega;
+                        rw(-c.tail, same) in yes;
+                        Field::prefix(step := x.at + 4, by omega, yes)
+                    },
+                }
+            };
+            ⟨size, addresses, c.safe(cont)⟩
+        }
+    }
+
+    theorem agreement(
+        text: u64, book: Addresses, xs: List<Field>, start: ℕ, before, after: List<u8>,
+        run: apply_fields(text, book, xs, start, before) = Some(after),
+    ): Agreement(text, book, xs, start, before, after) {
+        match xs generalizing (start, before, after, run) {
+            [] => {
+                have same: before = after := Option::some_inj(run);
+                rw(same);
+                ⟨Refl(), λ x absurd => false_elim(absurd), λ i _ => Refl()⟩
+            },
+            [x, ..rest] with (ih) => {
+                have one := split(text, book, x, rest, start, before, after, run);
+                one.extend(ih(_, _, _, one.more))
+            },
+        }
+    }
+}

@@ -1,0 +1,43 @@
+// The same backward call with an explicit ELF addend of -4
+// and an implicit COFF addend of zero. Preserve the last byte.
+import self::agreement;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Object::Reloc::Tests {
+    fn elf → Field { Field::mk(1, 3, true, Some(0xfffffffffffffffc)) }
+
+    fn coff → Field { Field::mk(1, 3, false, None) }
+
+    fn code → List<u8> { b"\xe8\x00\x00\x00\x00\xc3" }
+
+    fn linked → List<u8> { b"\xe8\xfb\xff\xff\xff\xc3" }
+
+    fn table → List<Value> { [Value::mk(3, true, 0x1000), Value::mk(3, false, 0x2000)] }
+
+    theorem elf_call: apply_fields(0x1000, lookup(table), [elf], 0, code) = Some(linked) { Refl() }
+
+    theorem coff_call: apply_fields(0x2000, lookup(table), [coff], 0, code) = Some(linked) { Refl() }
+
+    theorem negative: coff.word(0x2000, lookup(table), 0xfffffffb) = Some(0xfffffff6) { Refl() }
+
+    theorem max: coff.word(0x2000, λ _ _ => Some(0x80002004), 0) = Some(0x7fffffff) { Refl() }
+
+    theorem min: coff.word(0x80002000, λ _ _ => Some(0x2005), 0) = Some(0x80000000) { Refl() }
+
+    theorem too_far: coff.word(0x2000, λ _ _ => Some(0x80002005), 0) = None { Refl() }
+
+    theorem too_early: coff.word(0x80002000, λ _ _ => Some(0x2004), 0) = None { Refl() }
+
+    theorem no_stub: apply_fields(0x1000, lookup([Value::mk(3, false, 0x1000)]), [elf], 0, code) = None { Refl() }
+
+    theorem repeated: apply_fields(0x1000, lookup(table), [elf, elf], 0, code) = None { Refl() }
+
+    theorem short: apply_fields(0x1000, lookup(table), [elf], 0, code.take(4)) = None { Refl() }
+
+    theorem left: whole(2, 6, 1) = false { Refl() }
+
+    theorem right: whole(0, 4, 1) = false { Refl() }
+
+    theorem adjacent: overlap(5, 6, 1) = false { Refl() }
+}

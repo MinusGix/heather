@@ -1,0 +1,94 @@
+// For a matched field, the signed word in the image really does
+// recover the selected definition plus the format-specific addend.
+// All addresses are words. The equation is invariant under a common
+// load bias on the source and destination.
+export import self::relocations;
+import std::core::option;
+import std::data::bitvec::ring;
+import std::data::bitvec::nat;
+import std::data::bytes;
+import std::data::list::list;
+import std::data::list::window;
+import std::tactic::ground;
+import x86::Base::Bits;
+
+namespace C::Object::Reloc {
+    namespace Field(f: Field) {
+        fn Relative(text, dest: u64, old: ℕ, w: u32) → Sort {
+            (bias: u64) → (bias + f.place(text)) + Bits::sext(64, w) = (bias + dest) + f.adjustment(old)
+        }
+
+        theorem addressed(
+            text: u64, book: Addresses, old: ℕ, w: u32,
+            ok: f.word(text, book, old) = Some(w),
+        ): ∃ dest: u64, book(f.symbol, f.plt) = Some(dest) ∧ f.Relative(text, dest, old, w) {
+            rw(word) in ok;
+            have ⟨dest, found, check⟩ := Option::bind_split(_, _, _, ok);
+            let diff := f.displacement(text, dest, old);
+            let low := Bits::zext(32, diff);
+            match exact: diff.eq_bit(Bits::sext(64, low)) generalizing (check) {
+                false => by ground(check),
+                true => {
+                    have same: low = w := Option::some_inj(check);
+                    have sign := BitVec::eq_of_eq_bit(64, diff, Bits::sext(64, low), exact);
+                    have target: f.place(text) + Bits::sext(64, w) = dest + f.adjustment(old) := {
+                        rw(-same, -sign, BitVec::add_comm);
+                        BitVec::sub_add_cancel(dest + f.adjustment(old), f.place(text))
+                    };
+                    ⟨dest, found, λ bias => {
+                        rw(BitVec::add_assoc(bias, f.place(text), _), target, BitVec::add_assoc(bias, dest, _));
+                        Refl()
+                    }⟩
+                },
+            }
+        }
+
+        fn Connects(text: u64, book: Addresses, start: ℕ, before, after: List<u8>) → Sort {
+            start <= f.at ∧ ∃ block: List<u8>, ∃ pair: ℕ × List<u8>, ∃ w: u32, ∃ dest: u64,
+                before.slice(f.at - start, 4) = Some(block)
+                    ∧ Bytes::read_le(4)(block) = Some(pair)
+                    ∧ after.slice(f.at - start, 4) = Some(Bytes::write_le(4)(w.to_nat()))
+                    ∧ book(f.symbol, f.plt) = Some(dest)
+                    ∧ f.Relative(text, dest, pair.fst, w)
+        }
+    }
+
+    // Open one successful recursive call, keeping the exact two
+    // intervals consumed at its head.
+    struct Changed(text: u64, book: Addresses, x: Field, xs: List<Field>, start: ℕ, before, after: List<u8>) {
+        order: start <= x.at,
+        room: x.at - start + 4 <= before.len(),
+        rest: List<u8>,
+        more: apply_fields(text, book, xs, x.at + 4, before.drop(x.at - start + 4)) = Some(rest),
+        changed: List<u8>,
+        four: changed.len() = 4,
+        shape: after = before.take(x.at - start) ++ (changed ++ rest),
+        here: x.Connects(text, book, start, before, after),
+    }
+
+    theorem split(
+        text: u64, book: Addresses, x: Field, xs: List<Field>, start: ℕ, before, after: List<u8>,
+        run: apply_fields(text, book, [x, ..xs], start, before) = Some(after),
+    ): Changed(text, book, x, xs, start, before, after) {
+        rw(apply_fields) in run;
+        have ⟨order, step⟩ := Option::bind_guard_some(_, _, after, run);
+        have ⟨block, got, parsed⟩ := Option::bind_split(_, _, after, step);
+        have ⟨pair, read, written⟩ := Option::bind_split(_, _, after, parsed);
+        have ⟨w, ok, later⟩ := Option::bind_split(_, _, after, written);
+        have ⟨rest, more, final⟩ := Option::bind_split(_, _, after, later);
+        have ⟨dest, found, relative⟩ := x.addressed(text, book, pair.fst, w, ok);
+        have here: start <= x.at := le_of_leb(order);
+        let gap := x.at - start;
+        have room := List::slice_some(before, gap, 4, block, got).left;
+        let changed := Bytes::write_le(4)(w.to_nat());
+        have four := Bytes::write_le_len(4, w.to_nat());
+        have shape: after = before.take(gap) ++ (changed ++ rest) := Option::some_inj(final).symm;
+        have new: after.slice(gap, 4) = Some(changed) := {
+            have middle := List::slice_middle(before.take(gap), changed, rest);
+            rw(len_take(before, gap, by omega), four, -shape) in middle;
+            middle
+        };
+        Changed::mk(here, room, rest, more, changed, four, shape,
+            ⟨here, block, pair, w, dest, got, read, new, found, relative⟩)
+    }
+}

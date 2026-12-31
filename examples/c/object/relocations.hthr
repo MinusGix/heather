@@ -1,0 +1,116 @@
+// Interpret the text relocation records for a selected interval.
+// Refuse fields that straddle an endpoint, unknown formats and x86
+// relaxations which can also rewrite bytes before a displacement.
+export import self::inside;
+import native::elf::parse;
+import std::word;
+import std::core::option;
+import std::data::bytes;
+import std::data::list::list;
+import std::data::list::mem;
+import std::data::list::window;
+import x86::Base::Bits;
+
+namespace C::Object::Reloc {
+    struct Field {
+        at: ℕ,
+        symbol: ℕ,
+        plt: Bool,
+        addend: Option<u64>,
+    }
+
+    fn overlap(start, n, at: ℕ) → Bool { (start < at + 4) && (at < start + n) }
+
+    fn whole(start, n, at: ℕ) → Bool {
+        ! overlap(start, n, at) || ((start <= at) && (at + 4 <= start + n))
+    }
+
+    fn valid(d: Tables, start, n: ℕ, r: Elf::Raw::Rela) → Bool {
+        let at := r.r_offset;
+        (at + 4 <= d.size) && (r.r_sym < d.count) && whole(start, n, at)
+            && ((r.r_type == 2) || (r.r_type == 4)
+                || ((r.r_type == 42) && ((at + 4 <= start) || (start + n + 15 <= at))))
+    }
+
+    fn fields(t: Target, d: Tables, file: List<u8>, start, n: ℕ) → Option<List<Field>> {
+        <- Option::guard(start + n <= d.size);
+        match t {
+            sysv => {
+                let rows <- Bytes::read_rows(Elf::Raw::rela_widths, d.changes)(file.drop(d.rel));
+                let entries := rows.map(Elf::Raw::rela_of_row);
+                <- Option::guard(entries.all(valid(d, start, n)));
+                let inside := entries.fold_filter(λ r => overlap(start, n, r.r_offset));
+                Some(inside.map(λ r => Field::mk(r.r_offset, r.r_sym, r.r_type == 4, Some(bv(r.r_addend, 64)))))
+            },
+            windows => {
+                let rows <- Bytes::read_rows(Coff::relocation, d.changes)(file.drop(d.rel));
+                <- Option::guard(rows.all(λ row => {
+                    let (at, index, kind, _) := row;
+                    (at + 4 <= d.size) && (index < d.count) && (kind == 4) && whole(start, n, at)
+                }));
+                let inside := rows.fold_filter(λ r => overlap(start, n, r.fst));
+                Some(inside.map(λ r => Field::mk(r.fst, r.snd.fst, false, None)))
+            },
+        }
+    }
+
+    // An ordinary definition and its linkage stub can have different
+    // addresses. Within a class a symbol has one value throughout.
+    fn Addresses → Sort { ℕ → Bool → Option<u64> }
+
+    struct Value {
+        symbol: ℕ,
+        plt: Bool,
+        address: u64,
+    }
+
+    fn lookup(values: List<Value>, symbol: ℕ, plt: Bool) → Option<u64> {
+        match values {
+            [] => None,
+            [v, .._] with (rest) =>
+                if (v.symbol == symbol) && (v.plt == plt) { Some(v.address) } else { rest },
+        }
+    }
+
+    namespace Field(f: Field) {
+        fn place(text: u64) → u64 { text + bv(f.at, 64) }
+
+        // ELF supplies the signed addend explicitly. For AMD64 COFF
+        // REL32 the old word is the addend and the origin is P + 4.
+        // For a negative old word subtract both 2^32 and 4.
+        fn adjustment(old: ℕ) → u64 {
+            match f.addend {
+                Some(a) => a,
+                None => if old < 0x80000000 { bv(old, 64) - 4 } else { bv(old, 64) - 0x100000004 },
+            }
+        }
+
+        fn displacement(text, dest: u64, old: ℕ) → u64 {
+            dest + f.adjustment(old) - f.place(text)
+        }
+
+        fn word(text: u64, book: Addresses, old: ℕ) → Option<u32> {
+            let dest <- book(f.symbol, f.plt);
+            let diff := f.displacement(text, dest, old);
+            let low := Bits::zext(32, diff);
+            if diff.eq_bit(Bits::sext(64, low)) { Some(low) } else { None }
+        }
+    }
+
+    // The order is the order in the file. Reject overlapping and
+    // out-of-order fields in this interval. All other bytes are copied.
+    fn apply_fields(text: u64, book: Addresses, xs: List<Field>, start: ℕ, before: List<u8>) → Option<List<u8>> {
+        match xs generalizing (start, before) {
+            [] => Some(before),
+            [x, .._] with (rest) => {
+                <- Option::guard(start <= x.at);
+                let gap := x.at - start;
+                let bytes <- before.slice(gap, 4);
+                let old <- Bytes::read_le(4)(bytes);
+                let w <- x.word(text, book, old.fst);
+                let after <- rest(x.at + 4, before.drop(gap + 4));
+                Some(before.take(gap) ++ (Bytes::write_le(4)(w.to_nat()) ++ after))
+            },
+        }
+    }
+}
