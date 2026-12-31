@@ -336,6 +336,12 @@ scripts/ecma-import/compare-lexical.py --engine node --modules --replay
 python3 scripts/ecma-import/shell_tests.py "$TEST262" --engine node --group lexical
 ```
 
+For duplicates the generator supplies the two positions to
+[`collision`](../../examples/javascript/lexical_probe.hthr). Heather
+checks the same decoded name occurs at those positions and derives
+failure from `Lexical::exact`. This avoids running a full equality
+decision on two identical surrogate pairs for every pattern.
+
 The [generator](../../scripts/ecma-import/lexical_cases.py) renders
 279 binding lists using the checked productions and both keywords.
 The [comparison](../../scripts/ecma-import/lexical_probes.py) uses

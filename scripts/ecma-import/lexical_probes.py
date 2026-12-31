@@ -17,6 +17,19 @@ def validity(case):
     return f"valid_{case.keyword.term()}_{label(case.tree)}"
 
 
+def repeat(tree):
+    """Give the kernel the two positions of a collision. Every Inr skips
+    one binding, first in Dup and then in the tail's membership proof."""
+    seen = {}
+    for i, name in enumerate(tree.names()):
+        if name in seen:
+            first = seen[name]
+            tail = "Inr(" * (i - first - 1) + "Inl(Refl())" + ")" * (i - first - 1)
+            return "Inr(" * first + f"Inl({tail})" + ")" * first
+        seen[name] = i
+    return None
+
+
 def prelude(rows):
     words = dict.fromkeys(x for case in rows for x in case.tree.bindings())
     yield from names([NameCase(word.spelling, rows[0].use) for word in words])
@@ -40,7 +53,10 @@ def prelude(rows):
         if key not in emitted:
             emitted.add(key)
             check = f"Lexical::valid({case.keyword.term()}, {label(case.tree)}.tree)"
-            yield f"    theorem {key}: {check} = {bit(case.valid())} {{ Refl() }}"
+            proof = "Refl()"
+            if witness := repeat(case.tree):
+                proof = f"collision({case.keyword.term()}, {label(case.tree)}, {witness})"
+            yield f"    theorem {key}: {check} = {bit(case.valid())} {{ {proof} }}"
 
 
 def certificate(case):

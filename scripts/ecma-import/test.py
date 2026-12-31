@@ -6115,6 +6115,14 @@ class LexicalTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             p.Keyword(-1)
 
+    def test_lexical_duplicate_positions(self):
+        g = lexical_cases
+        a, escaped = g.spellings("𐐀")
+        b, c = g.spellings("b")[0], g.spellings("c")[0]
+        tree = g.bindings(*(g.bare(n) for n in "wxyz"), w=b, x=a, y=c, z=escaped)
+        self.assertEqual(lexical_probes.repeat(tree), "Inr(Inl(Inr(Inl(Refl()))))")
+        self.assertIsNone(lexical_probes.repeat(g.bindings(g.bare("x"), g.bare("y"), x=a, y=b)))
+
     def test_lexical_probes_require_compilation_results(self):
         p = lexical_probes
         self.assertTrue(p.decode(["compiled"]))
@@ -6168,6 +6176,7 @@ class LexicalTests(unittest.TestCase):
             original = path.read_text()
             leaves = "[leaf_text_61, leaf_text_41]"
             for old, new in ((leaves, "[leaf_text_41, leaf_text_61]"), (leaves, "[leaf_text_61]"),
+                             ("Inl(Inl(Refl()))", "Inr(Inl(Inl(Refl())))"),
                              (r'input("\\u0061")', r'input("\\u0062")'),
                              ("false, true), text_6576", "false, false), text_6576"),
                              ("LexName(", "LexInit("),

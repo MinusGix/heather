@@ -93,4 +93,15 @@ namespace IdentifierProbe {
         have h := check(d.leaves.all(λ x => legal(c, x)), Lexical::valid(k, d.tree), ok);
         ⟨{ rw(d.complete, map_map); reads(c, d.leaves, h.left) }, h.right⟩
     }
+
+    // A pair of positions with equal values refutes validity without
+    // computing a second equality test on their UTF-16 units.
+    theorem collision(
+        k: Names::LetOrConst, d: ListSource,
+        twice: Dup(d.leaves.map(λ x => x.value)),
+    ): Lexical::valid(k, d.tree) = false {
+        rw(-d.complete) in twice;
+        Bool::eq_false_of_not_true(λ h =>
+            not_dup_of_nodup(Names::bindings(d.tree), Lexical::exact(k, d.tree).mp(h).left.right, twice))
+    }
 }
