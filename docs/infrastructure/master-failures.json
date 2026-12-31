@@ -166,5 +166,11 @@
     "date": "2026-12-31T05:15:42Z",
     "failed": 1,
     "summary": "Clean master, scripts/test --isolate heather-k1-cli library the_rest_of_std_in_the_small_kernel. One test failed and seven were filtered out. Nine new declarations in std::world::multi_disk exceeded five million steps, including the three less proofs, the two ask_preserves_tickets proofs, copy_preserves_ticket, copy_two_open_files_conserves, open_step_ok and demo_spec. Both corpus suites (damage and growth) passed all 20 tests."
+  },
+  {
+    "commit": "9ced6fcdb429040c8194d68d66f61900b469055c",
+    "date": "2026-12-31T06:48:52Z",
+    "failed": 1,
+    "summary": "One supplemental check on clean master failed. After checking lib/std/world/multi_disk.hthr with --root lib and --wire-out, the default reference replay ran out of fuel on 14 declarations, leaving 43 dependents. Eight are in std::text::utf8, two in std::world::error, one in std::world::write, and three in multi_disk (copy_two_open_files_conserves, open_step_ok and demo_spec). The last three replay on 12c172bc8. The isolated library test uses the arena kernel and passes on that commit."
   }
 ]
