@@ -1,0 +1,74 @@
+// The caller starts at byte zero of the named external function.
+// Its fetched bytes follow from installing the rebuilt object at
+// the chosen bias. Data tables are still read from the entry state.
+export import self::placement;
+export import examples::c::object::placed;
+import std::core::option;
+import x86::Base::Lts;
+import x86::Base::Table;
+import x86::Config::Config;
+import x86::Isa;
+import x86::Machine::Machine;
+import x86::Machine::Processor;
+import x86::Thread::Assumptions;
+import x86::Thread::Shows;
+import x86::Thread::Inside;
+import x86::Thread::Theorem;
+import x86::Thread::Theorem::{ Arrives };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::ErrName {
+    struct Relocated(
+        b: Build, l: Link, t: Tables, rows: List<Case>, h: Header, f: Print,
+        file: List<Byte>, r: Reloc::Interval, book: Reloc::Addresses, provider: Fragment,
+    ) {
+        caller: Caller(b, l, t, rows, h, f),
+        object: Reloc::Rebuilt(b.abi(), file, b"uv_err_name_r", r, book),
+        global: r.binding = Binding::external,
+        start: r.skip = 0,
+        pc: r.pc = bv(t.pc, 64),
+        placement: Placement(Fragment::mk(t.pc, r.image), provider, t, rows, h, f),
+    }
+
+    namespace Relocated(
+        { b: Build }, { l: Link }, { t: Tables }, { rows: List<Case> }, { h: Header }, { f: Print },
+        { file: List<Byte> }, { r: Reloc::Interval }, { book: Reloc::Addresses }, { provider: Fragment },
+        d: Relocated(b, l, t, rows, h, f, file, r, book, provider),
+    ) {
+        fn State(q: Input(b), bias: Linear) → Sort {
+            q.v.rip = (bias + r.text) + bv(r.start, 64)
+                ∧ q.v.rip.to_nat() + r.length < 2 ^ 47
+                ∧ Reloc::Installed(b.abi(), d.object.tables, file, r.start, r.length, r.text, book, q.own, bias)
+                ∧ Grid::Data(q.own, q.v, bias, t.system)
+                ∧ Grid::Data(q.own, q.v, bias, t.resolver)
+                ∧ l.Arguments(q, bias, provider, rows, f)
+        }
+
+        theorem requirements(
+            { q: Input(b) }, { bias: Linear },
+            state: d.State(q, bias),
+        ): l.Needs(q, t, rows, h, f, bias) {
+            have ⟨rip, room, loaded, first, second, args⟩ := state;
+            have index: r.index() = r.start := { rw(Reloc::Interval::index, d.start); by omega };
+            have entry: q.v.rip = bias + r.pc := { rw(d.object.address, index, -BitVec::add_assoc); rip };
+            have live := d.object.present(own := q.own, bias := bias, t.pc, d.pc,
+                { rw(index); loaded }, { rw(-entry); room });
+            have beginning: q.v.rip = bias + bv(t.pc, 64) := { rw(-d.pc); entry };
+            d.placement.needs(Memory::mk(beginning, live, first, second), args)
+        }
+
+        theorem on_machine(
+            { n: ℕ }, { cfg: Config(n) }, { all: Rights }, { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) },
+            { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { time: ℕ }, { q: Input(b) },
+            fmt: Source::ErrName::Formatter,
+            sub: Rights::Within(q.own, all),
+            at: Stands(n, cfg, all, run, calm, time, q.v),
+            { bias: Linear },
+            sound: Rights::Sound(q.own),
+            state: d.State(q, bias),
+            serves: l.p.pick(q.a.err) = None → Service(q, f, bias, fmt),
+        ): Arrives(n, cfg, all, run, calm, Eventually::Keeping(q.own, q.v.mem, l.Output(q, fmt)), time) {
+            d.caller.on_machine(fmt, sub, at, sound, d.requirements(state), serves)
+        }
+    }
+}

@@ -1,0 +1,82 @@
+// Read the selected contents and every relocation from the object.
+// The loading premise mentions only this calculation, not a second
+// copy of the image, a proposed list of instructions or a disassembly.
+export import self::relocated;
+export import self::embedded;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::window;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::Pieces;
+
+namespace C::Object::Reloc {
+    fn rebuild(
+        t: Target,
+        d: Tables,
+        file: List<Byte>,
+        start, length: ℕ,
+        text: u64,
+        book: Addresses,
+    ) → Option<List<Byte>> {
+        let before <- file.slice(d.text + start, length);
+        let rows <- fields(t, d, file, start, length);
+        relocate(text, book, rows, start, before)
+    }
+
+    fn Installed(
+        t: Target,
+        d: Tables,
+        file: List<Byte>,
+        start, length: ℕ,
+        text: u64,
+        book: Addresses,
+        own: Rights,
+        bias: Linear,
+    ) → Sort {
+        ∃ bytes: List<Byte>, rebuild(t, d, file, start, length, text, book) = Some(bytes)
+            ∧ own.Holds((bias + text) + bv(start, 64), bytes)
+    }
+
+    namespace Rebuilt(
+        { t: Target }, { file, name: List<Byte> }, { r: Interval }, { book: Addresses },
+        h: Rebuilt(t, file, name, r, book),
+    ) {
+        theorem computation: rebuild(t, h.tables, file, r.index(), r.length, r.text, book) = Some(r.image) {
+            rw(rebuild, -h.location, h.contents, h.records);
+            h.linked
+        }
+
+        theorem held(
+            { own: Rights }, { bias: Linear },
+            loaded: Installed(t, h.tables, file, r.index(), r.length, r.text, book, own, bias),
+        ): own.Holds(bias + r.pc, r.image) {
+            have ⟨bytes, built, at⟩ := loaded;
+            have same := Option::some_inj(h.computation.symm.trans(built));
+            rw(same, h.address, -BitVec::add_assoc);
+            at
+        }
+
+        theorem present(
+            { own: Rights }, { bias: Linear }, pc: ℕ,
+            position: r.pc = bv(pc, 64),
+            loaded: Installed(t, h.tables, file, r.index(), r.length, r.text, book, own, bias),
+            bound: (bias + r.pc).to_nat() + r.length < 2 ^ 47,
+        ): Fragment::mk(pc, r.image).Present(own, bias) {
+            have held := h.held(loaded);
+            rw(position) in held;
+            rw(position, -h.length) in bound;
+            Fragment::Present::mk(held, bound)
+        }
+    }
+
+    theorem Decoded::from_object(
+        { t: Target }, { file, name: List<Byte> }, { r: Interval }, { book: Addresses }, { features: List<Feature> },
+        { code: Code }, h: Decoded(t, file, name, r, book, features, code), { own: Rights }, { bias: Linear },
+        sound: Rights::Sound(own),
+        cpu: CPU::Supports(features, own),
+        loaded: Installed(t, h.rebuilt.tables, file, r.index(), r.length, r.text, book, own, bias),
+    ): Program(own, bias + r.pc, code) {
+        h.program(sound, cpu, h.rebuilt.held(loaded))
+    }
+}

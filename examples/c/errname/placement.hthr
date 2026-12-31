@@ -1,0 +1,84 @@
+// One load for the caller and one for its provider. The table
+// reads, stack separation and source layout remain input facts.
+// The formatter is still open, and only needed on the miss arm.
+export import self::positions;
+import std::core::option;
+import std::data::list::hlist;
+import std::data::list::list;
+import x86::Thread::Shows;
+import x86::Thread::View::{ View };
+
+namespace C::Object::ErrName {
+    struct Placement(body, provider: Fragment, t: Tables, rows: List<Case>, h: Header, f: Print) {
+        at: body.pc = t.pc,
+        limit: Nat::le_bool(h.limit, body.raw.len()) = true,
+        lead: HList(Fragment::Part(body), h.blocks),
+        system: Grid::Inside(body, t.system),
+        resolver: Grid::Inside(body, t.resolver),
+        named: HList(Case::Inside(body, provider), rows),
+        fallback: Print::Inside(body, f),
+    }
+
+    struct Memory(own: Rights, v: View, bias: Linear, body: Fragment, t: Tables) {
+        entry: v.rip = body.at(bias),
+        code: body.Present(own, bias),
+        system: Grid::Data(own, v, bias, t.system),
+        resolver: Grid::Data(own, v, bias, t.resolver),
+    }
+
+    fn Link::Arguments(
+        l: Link,
+        { b: Build },
+        q: Input(b),
+        bias: Linear,
+        provider: Fragment,
+        rows: List<Case>,
+        f: Print,
+    ) → Sort {
+        match l.p.pick(q.a.err) {
+            Some(label) => Known(b, q, l.p, label)
+                ∧ CPU::Supports(l.features, q.own)
+                ∧ provider.Present(q.own, bias)
+                ∧ Placed(q, bias, rows),
+            None => Unknown(b, q, l.p)
+                ∧ q.literal() = f.text.at(bias)
+                ∧ (bias + bv(f.dest, 64)).to_nat() < 2 ^ 47,
+        }
+    }
+
+    namespace Placement(
+        { body, provider: Fragment }, { t: Tables }, { rows: List<Case> }, { h: Header }, { f: Print },
+        c: Placement(body, provider, t, rows, h, f),
+    ) {
+        theorem needs(
+            { b: Build }, { l: Link }, { q: Input(b) }, { bias: Linear },
+            memory: Memory(q.own, q.v, bias, body, t),
+            args: l.Arguments(q, bias, provider, rows, f),
+        ): l.Needs(q, t, rows, h, f, bias) {
+            have entry: q.v.rip = bias + bv(t.pc, 64) := { rw(-c.at); memory.entry };
+            have bound: q.v.rip.to_nat() + h.limit < 2 ^ 47 := {
+                have ok := memory.code.bound;
+                have fits := le_of_leb(c.limit);
+                rw(memory.entry);
+                by omega
+            };
+            have header: h.Loaded(q.own, bias) := Fragment::parts(memory.code.held, c.lead);
+            have tables := Tables::Loaded::mk(c.system.loaded(memory.code, memory.system),
+                c.resolver.loaded(memory.code, memory.resolver));
+            rw(Link::Needs);
+            rw(Link::Arguments) in args;
+            match l.p.pick(q.a.err) generalizing (args) {
+                Some(label) => {
+                    have ⟨known, cpu, ready, texts⟩ := args;
+                    have cases: HList(Case::Loaded(q.own, bias), rows) :=
+                        HList::map(λ _ inside => inside.loaded(memory.code, ready), c.named);
+                    ⟨known, cpu, Resident::mk(tables, cases), texts, entry, bound, header⟩
+                },
+                None => {
+                    have ⟨missing_input, located, destination⟩ := args;
+                    ⟨missing_input, Available::mk(entry, bound, header, tables, c.fallback.loaded(memory.code, destination), located)⟩
+                },
+            }
+        }
+    }
+}

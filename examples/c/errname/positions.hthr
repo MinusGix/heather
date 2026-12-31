@@ -1,0 +1,96 @@
+// Relate all the instruction fragments of the dispatch to a
+// single linked interval at the public symbol. The displacement
+// tables themselves live in separate, readable data.
+export import self::caller;
+export import examples::c::object::embedded;
+import std::core::option;
+import std::data::list::hlist;
+import std::data::list::list;
+import std::data::list::mem;
+import std::tactic::ground;
+import x86::Thread::View::{ View };
+import x86::Thread::Shows;
+import x86::Thread::Ranges;
+import x86::Thread::Calls;
+
+namespace C::Object::ErrName {
+    namespace Grid(t: Grid) {
+        fn target(w: u32) → Linear { bv(t.data.pc, 64) + Bits::sext(64, w) }
+
+        fn inside(body: Fragment, w: u32) → Bool {
+            let pc := t.target(w).to_nat();
+            (body.pc <= pc) && (pc < body.pc + body.raw.len())
+        }
+    }
+
+    struct Grid::Inside(body: Fragment, t: Grid) {
+        program: body.Part(t.code),
+        targets: t.words.all(t.inside(body)) = true,
+    }
+
+    struct Grid::Data(own: Rights, v: View, bias: Linear, t: Grid) {
+        held: Dispatch::Map::Contains(own, v.mem, t.data.at(bias), t.data.raw),
+        separate: Relay::slot(v.down()).Apart(Range::mk(t.data.at(bias), t.data.raw.len())),
+    }
+
+    theorem Grid::Inside::loaded(
+        { body: Fragment }, { t: Grid },
+        c: Inside(body, t),
+        { own: Rights }, { v: View }, { bias: Linear },
+        p: body.Present(own, bias),
+        data: Data(own, v, bias, t),
+    ): Loaded(own, v, bias, t) {
+        have all := List::all_iff(xs := t.words, p := t.inside(body)).mp(c.targets);
+        Loaded::mk(c.program.held(p.held), data.held, data.separate, λ w m => {
+            have valid := all(w, m);
+            let pc := t.target(w).to_nat();
+            have lo: Nat::le_bool(body.pc, pc) = true := by ground(inside, valid);
+            have hi: Nat::le_bool(Succ(pc), body.pc + body.raw.len()) = true := by ground(inside, valid);
+            p.target(t.target(w), le_of_leb(lo), le_of_leb(hi))
+        })
+    }
+
+    struct Case::Inside(body, provider: Fragment, r: Case) {
+        arm: body.Part(r.arm.code),
+        next: body.Part(r.arm.next),
+        setup: body.Part(r.arm.setup),
+        call: body.Part(Fragment::mk(r.copy.site.pc, r.copy.site.instruction)),
+        dest: provider.pc = r.copy.site.dest,
+        bytes: provider.raw = r.copy.site.bytes,
+        back: body.Part(r.copy.next),
+        exit: body.Part(r.copy.exit),
+    }
+
+    theorem Case::Inside::loaded(
+        { body, provider: Fragment }, { r: Case },
+        c: Inside(body, provider, r),
+        { own: Rights }, { bias: Linear },
+        p: body.Present(own, bias),
+        q: provider.Present(own, bias),
+    ): Loaded(own, bias, r) {
+        have arm := Arm::Loaded::mk(c.arm.held(p.held), c.next.held(p.held), c.setup.held(p.held), c.setup.low(p));
+        have low := q.offset(0, by omega);
+        have held := q.held;
+        rw(Linear::plus_zero, Fragment::at, c.dest) in low;
+        rw(Fragment::Loaded, Fragment::at, c.dest, c.bytes) in held;
+        have copy := Invoke::Loaded::mk(c.call.held(p.held), held, low, c.back.held(p.held), c.back.low(p),
+            c.exit.held(p.held), c.exit.low(p));
+        Loaded::mk(arm, copy)
+    }
+
+    struct Print::Inside(body: Fragment, f: Print) {
+        block: body.Part(f.block),
+        site: body.Part(f.site),
+        exit: body.Part(f.exit),
+    }
+
+    theorem Print::Inside::loaded(
+        { body: Fragment }, { f: Print },
+        c: Inside(body, f),
+        { own: Rights }, { bias: Linear },
+        p: body.Present(own, bias),
+        low: (bias + bv(f.dest, 64)).to_nat() < 2 ^ 47,
+    ): f.Loaded(own, bias) {
+        Loaded::mk(c.block.held(p.held), c.site.held(p.held), c.exit.held(p.held), low, c.exit.low(p))
+    }
+}
