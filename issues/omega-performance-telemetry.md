@@ -4,9 +4,23 @@ status: open
 labels: [proofs,performance,arithmetic,testing]
 area: tactics
 created: 2026-08-27
-updated: 2026-12-24
+updated: 2026-12-31
 milestone: [tac-arith]
 ---
+
+### A small example over words for the cost measurements
+
+On 31 December, clean master `99090f71e715fc7d8db78a3b6ccf29738470d160`
+failed `scripts/test -p heather-k1-cli --test library
+the_rest_of_std_in_the_small_kernel -- --exact` (0 passed, 1 failed,
+7 filtered out). Out of 16,770 declarations, `word_stop` in
+[heap setup](../lib/std/memory/heap/setup.hthr) was the only addition
+to the unfinished list. It asks `by omega` to turn a negated word
+comparison with `512 - size` into a strict bound on the sum of two
+natural numbers, given `size.to_nat() <= 512`. The adjacent `word_step`
+uses the positive comparison. Compare the certificates and their replay
+costs under the same five million step limit. This measures replay,
+independently of the time spent finding the certificates.
 
 Keep an eye on what one `omega` costs as a goal grows. Nobody measures these families today:
 

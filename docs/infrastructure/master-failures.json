@@ -106,5 +106,11 @@
     "date": "2026-12-31T01:19:39Z",
     "failed": 1,
     "summary": "scripts/test --isolate heather-k1-cli executables_with_memory a_program_with_a_vector_gets_memory_by_itself. 0 passed and 10 filtered out. Four opens of the library in the build profile exceed the limit of two at executables_with_memory.rs:124."
+  },
+  {
+    "commit": "99090f71e715fc7d8db78a3b6ccf29738470d160",
+    "date": "2026-12-31T02:42:17Z",
+    "failed": 1,
+    "summary": "scripts/test -p heather-k1-cli --test library the_rest_of_std_in_the_small_kernel -- --exact. 0 passed and 7 filtered out. std::memory::heap::setup::word_stop is the only new unfinished proof at 5000000 steps. 446 of 459 already on the list are unfinished."
   }
 ]
