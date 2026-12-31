@@ -1,0 +1,85 @@
+// Use the actual continuation after executing the initialization.
+// The source has the same behavior across builds up to the error
+// code. Keep that word separate from the inputs and memory.
+export import self::program;
+import std::core::option;
+import std::core::result;
+import std::tactic::ground;
+
+namespace C::Store::StringCopy {
+    struct Call {
+        space: Space,
+        dst: Pointer,
+        src: Pointer,
+        n: u64,
+        before: Cells,
+    }
+
+    inductive Stop {
+        empty,
+        at_zero(i: u64),
+        truncated,
+    }
+
+    fn Stop::value(why: Stop, err: u64) → u64 {
+        match why {
+            empty => 0,
+            at_zero(i) => if (0x7fffffffffffffff: u64).unsigned_lt_bit(i) { err } else { i },
+            truncated => err,
+        }
+    }
+
+    fn head(err, i: u64, mem: Cells) → Stmt::Point(Source::Strings::scope, 64) {
+        Stmt::Point::active(
+            [Source::Strings::scan(err), Source::Strings::check_zero,
+                Source::Strings::clear, Source::Strings::failed(err)],
+            Frame::mk((Some(i), ()), mem),
+        )
+    }
+
+    namespace Call(c: Call) {
+        fn arguments → Arguments(Source::Strings::scope) { Source::Strings::args(c.dst, c.src, c.n) }
+
+        fn Read(i: u64, mem: Cells) → Result<u8, Fault> {
+            load(c.space, mem, c.src, 1, i.to_nat())
+        }
+
+        fn Write(i: u64, mem: Cells, x: u8) → Result<Cells, Fault> {
+            store(c.space, mem, c.dst, 0, i.to_nat(), x)
+        }
+
+        fn At(err, i: u64, mem: Cells) → Sort {
+            Source::Strings::program(err).Reaches(c.space, c.arguments(), c.before, head(err, i, mem))
+        }
+
+        fn Ran(err: u64, out: Stmt::Outcome(64)) → Sort {
+            Source::Strings::program(err).Ends(c.space, c.arguments(), c.before, out)
+        }
+
+        theorem initial(err: u64): c.At(err, 0, c.before) {
+            Source::Strings::program(err).ran(c.space, c.arguments(), c.before, 5)
+        }
+
+        theorem zero(err: u64, zero: c.n = 0): c.Ran(err, Ok((0, c.before))) {
+            have move: Stmt::advance(c.space, c.arguments(), head(err, 0, c.before), 3)
+                = Stmt::Point::stopped(Ok((0, c.before))) := { rw(arguments, zero); Refl() };
+            Stmt::Reaches::more(c.initial(err), 3, _, move)
+        }
+
+        theorem truncate(
+            err: u64, mem, after: Cells,
+            at: c.At(err, c.n, mem),
+            positive: c.n ≠ 0,
+            wrote: c.Write(c.n - 1, mem, 0) = Ok(after),
+        ): c.Ran(err, Ok((err, after))) {
+            have end: c.n.unsigned_lt_bit(c.n) = false := leb_false(by omega);
+            have nz: c.n.eq_bit(0) = false := Decide::bit_of_not(BitVec::eq_decide, positive);
+            rw(Write) in wrote;
+            have move: Stmt::advance(c.space, c.arguments(), head(err, c.n, mem), 7)
+                = Stmt::Point::stopped(Ok((err, after))) := by ground(head, arguments, Source::Strings::args,
+                    Stmt::advance, Execution::run, Stmt::next, Stmt::continue_with, Effect::eval, Guard::eval,
+                    Test::evaluate, Expr::evaluate, snapshot, Op::apply, end, nz, wrote);
+            Stmt::Reaches::more(at, 7, _, move)
+        }
+    }
+}

@@ -1,0 +1,96 @@
+// Termination on all inputs of the fragment. A fault at a subscript
+// or assignment is distinguished from truncation, which is a normal
+// C return with an updated buffer.
+export import self::trace;
+import std::core::loop;
+import std::core::result;
+import std::core::option;
+import std::tactic::ground;
+
+namespace C::Store::StringCopy::Call(c: Call) {
+    fn Success → Sort { ∃ why: Stop, ∃ after: Cells, Trace(c, why, after) }
+
+    fn Failure → Sort { ∃ e: Fault, (err: u64) → c.Ran(err, Err(e)) }
+
+    fn Complete → Sort { c.Success() ∨ c.Failure() }
+
+    theorem finish(mem: Cells, path: Prefix(c, c.n, mem)): c.Success() {
+        if zero: c.n = 0 {
+            ⟨Stop::empty, c.before, Trace::empty(zero)⟩
+        } else {
+            have ⟨after, clear⟩ := path.writable(zero);
+            ⟨Stop::truncated, after, Trace::truncated(mem, after, path, zero, clear)⟩
+        }
+    }
+
+    theorem one(
+        i: u64, mem: Cells,
+        path: Prefix(c, i, mem),
+        low: i < c.n,
+    ): c.Complete() ∨ ∃ after: Cells, Prefix(c, i + 1, after) {
+        match read: c.Read(i, mem) {
+            Err(e) => Inl(Inr(⟨e, λ err => c.failed_read(err, i, mem, e, path.head(err), low, read)⟩)),
+            Ok(x) => match wrote: c.Write(i, mem, x) {
+                Err(e) => Inl(Inr(⟨e, λ err => c.failed_write(err, i, mem, x, e, path.head(err), low, read, wrote)⟩)),
+                Ok(after) => if hit: x = 0 {
+                    rw(hit) in read;
+                    rw(hit) in wrote;
+                    Inl(Inl(⟨Stop::at_zero(i), after, Trace::found(i, mem, after, path, low, read, wrote)⟩))
+                } else {
+                    Inr(⟨after, Prefix::more(i, mem, after, x, path, low, read, wrote, hit)⟩)
+                },
+            },
+        }
+    }
+
+    theorem terminates: c.Complete() {
+        let measure := λ (i: u64) => c.n.to_nat() - i.to_nat();
+        let inv := λ (i: u64) => i.to_nat() <= c.n.to_nat() → (mem: Cells) → Prefix(c, i, mem) → c.Complete();
+        have step: (i: u64) → ((j: u64) → measure(j) < measure(i) → inv(j)) → inv(i) :=
+            λ i ih bound mem path => {
+                if low: i < c.n {
+                    match c.one(i, mem, path, low) {
+                        Inl(done) => done,
+                        Inr(more) => {
+                            have ⟨after, prefix⟩ := more;
+                            have less: c.n.to_nat() - (i + 1).to_nat() < c.n.to_nat() - i.to_nat() := by omega;
+                            ih(i + 1, less, by omega, after, prefix)
+                        },
+                    }
+                } else {
+                    have end: i = c.n := BitVec::to_nat_inj(by omega);
+                    rw(end) in path;
+                    Inl(c.finish(mem, path))
+                }
+            };
+        have room: c.n.to_nat() - 0 < c.n.to_nat() + 1 := by omega;
+        measure_induction(measure, inv, step, c.n.to_nat() + 1, 0, room, by omega, c.before, Prefix::start)
+    }
+
+    fn Outcome(err: u64, out: Stmt::Outcome(64)) → Sort {
+        ∃ why: Stop, ∃ after: Cells, Trace(c, why, after) ∧ out = Ok((why.value(err), after))
+    }
+
+    theorem exact(err, word: u64, mem: Cells): c.Ran(err, Ok((word, mem))) ↔ c.Outcome(err, Ok((word, mem))) {
+        ⟨
+            λ ran => match c.terminates {
+                Inl(yes) => {
+                    have ⟨why, after, path⟩ := yes;
+                    have same :=
+                        Source::Strings::program(err).unique(c.space, c.arguments(), c.before, ran, path.runs(err));
+                    ⟨why, after, path, same⟩
+                },
+                Inr(no) => {
+                    have ⟨e, bad⟩ := no;
+                    have clash := Source::Strings::program(err).unique(c.space, c.arguments(), c.before, ran, bad(err));
+                    by ground(clash)
+                },
+            },
+            λ yes => {
+                have ⟨why, after, path, eq⟩ := yes;
+                rw(eq);
+                path.runs(err)
+            },
+        ⟩
+    }
+}

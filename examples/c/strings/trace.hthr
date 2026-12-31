@@ -1,0 +1,68 @@
+// An execution trace can describe both aliasing and separate arrays.
+// A read observes the memory left by all earlier writes. No suffix
+// after a copied null and no initial destination byte is demanded.
+export import self::turn;
+import std::core::option;
+import std::core::result;
+import std::tactic::ground;
+
+namespace C::Store::StringCopy {
+    inductive Prefix(c: Call): u64 → Cells → Sort {
+        start: Prefix(c, 0, c.before),
+        more(i: u64, mem, after: Cells, x: u8,
+            previous: Prefix(c, i, mem),
+            low: i < c.n,
+            read: c.Read(i, mem) = Ok(x),
+            wrote: c.Write(i, mem, x) = Ok(after),
+            nz: x ≠ 0): Prefix(c, i + 1, after),
+    }
+
+    inductive Trace(c: Call): Stop → Cells → Sort {
+        empty(zero: c.n = 0): Trace(c, Stop::empty, c.before),
+        found(i: u64, mem, after: Cells,
+            prefix: Prefix(c, i, mem),
+            low: i < c.n,
+            read: c.Read(i, mem) = Ok(0),
+            wrote: c.Write(i, mem, 0) = Ok(after)): Trace(c, Stop::at_zero(i), after),
+        truncated(mem, after: Cells,
+            prefix: Prefix(c, c.n, mem),
+            positive: c.n ≠ 0,
+            cleared: c.Write(c.n - 1, mem, 0) = Ok(after)): Trace(c, Stop::truncated, after),
+    }
+
+    namespace Prefix({ c: Call }, { i: u64 }, { mem: Cells }, path: Prefix(c, i, mem)) {
+        theorem head(err: u64): c.At(err, i, mem) {
+            match path {
+                start => c.initial(err),
+                more(j, before, after, x, _, low, read, wrote, nz) with (ih) =>
+                    c.advance(err, j, before, after, x, ih, low, read, wrote, nz),
+            }
+        }
+
+        // A completed last store gives permission to clear that cell.
+        theorem writable(positive: i ≠ 0): ∃ after: Cells, c.Write(i - 1, mem, 0) = Ok(after) {
+            match path generalizing (positive) {
+                start => false_elim(positive(Refl())),
+                more(j, before, after, x, _, low, read, wrote, nz) => {
+                    have cancel: j + 1 - 1 = j := by omega;
+                    rw(cancel);
+                    rw(Call::Write, store) in wrote;
+                    match ok: access(c.space, c.dst, 0, j.to_nat(), true) {
+                        Err(e) => by ground(wrote, ok),
+                        Ok(a) => ⟨put(after, a, 0), by ground(Call::Write, store, ok)⟩,
+                    }
+                },
+            }
+        }
+    }
+
+    namespace Trace({ c: Call }, { why: Stop }, { after: Cells }, path: Trace(c, why, after)) {
+        theorem runs(err: u64): c.Ran(err, Ok((why.value(err), after))) {
+            match path {
+                empty(zero) => c.zero(err, zero),
+                found(i, m, a, before, low, read, wrote) => c.found(err, i, m, a, before.head(err), low, read, wrote),
+                truncated(m, a, before, nz, clear) => c.truncate(err, m, a, before.head(err), nz, clear),
+            }
+        }
+    }
+}

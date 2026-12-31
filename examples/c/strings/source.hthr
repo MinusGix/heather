@@ -1,0 +1,62 @@
+// Connect the trace to the stored preprocessed source. A fault also
+// follows from the same input bytes, with no edit to the program.
+export import self::domain;
+import std::core::option;
+import std::core::result;
+
+namespace C::Store::StringCopy::Call(c: Call) {
+    fn From(x: Source::Strings::Input, out: Stmt::Outcome(64)) → Sort {
+        x.Returns(c.space, c.dst, c.src, c.n, c.before, out)
+    }
+
+    theorem source(
+        x: Source::Strings::Input, err: u64,
+        read: x.read() = Some(Source::Strings::program(err)),
+        out: Stmt::Outcome(64),
+    ): c.From(x, out) ↔ c.Ran(err, out) {
+        ⟨
+            λ source => {
+                have ⟨code, parsed, finished⟩ := source;
+                have same := Option::some_inj(parsed.symm.trans(read));
+                rw(same) in finished;
+                finished
+            },
+            λ run => ⟨Source::Strings::program(err), read, run⟩,
+        ⟩
+    }
+
+    theorem returns(
+        x: Source::Strings::Input, err: u64,
+        read: x.read() = Some(Source::Strings::program(err)),
+        word: u64, mem: Cells,
+    ): c.From(x, Ok((word, mem))) ↔ c.Outcome(err, Ok((word, mem))) {
+        have a := c.source(x, err, read, Ok((word, mem)));
+        have b := c.exact(err, word, mem);
+        ⟨λ h => b.mp(a.mp(h)), λ h => a.mpr(b.mpr(h))⟩
+    }
+
+    // Two translation units can use different constants. Their
+    // definedness, public memory and reason for stopping agree.
+    theorem compare(
+        x, y: Source::Strings::Input, left, right: u64,
+        a: x.read() = Some(Source::Strings::program(left)),
+        b: y.read() = Some(Source::Strings::program(right)),
+    ): (∃ reason: Stop, ∃ after: Cells, Trace(c, reason, after)
+        ∧ c.From(x, Ok((reason.value(left), after)))
+        ∧ c.From(y, Ok((reason.value(right), after))))
+        ∨ ∃ e: Fault, c.From(x, Err(e)) ∧ c.From(y, Err(e))
+    {
+        match c.terminates {
+            Inl(yes) => {
+                have ⟨reason, after, trace⟩ := yes;
+                Inl(⟨reason, after, trace,
+                    c.source(x, left, a, _).mpr(trace.runs(left)),
+                    c.source(y, right, b, _).mpr(trace.runs(right))⟩)
+            },
+            Inr(no) => {
+                have ⟨e, failed⟩ := no;
+                Inr(⟨e, c.source(x, left, a, _).mpr(failed(left)), c.source(y, right, b, _).mpr(failed(right))⟩)
+            },
+        }
+    }
+}

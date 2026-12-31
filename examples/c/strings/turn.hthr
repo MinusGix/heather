@@ -1,0 +1,108 @@
+// In the loop the access, assignment, comparison and increment are
+// separate facts. In particular a zero byte still has to be written.
+export import self::steps;
+import std::core::result;
+import std::tactic::ground;
+
+namespace C::Store::StringCopy::Call(c: Call) {
+    theorem advance(
+        err, i: u64, mem, after: Cells, x: u8,
+        at: c.At(err, i, mem),
+        low: i < c.n,
+        read: c.Read(i, mem) = Ok(x),
+        wrote: c.Write(i, mem, x) = Ok(after),
+        more: x ≠ 0,
+    ): c.At(err, i + 1, after) {
+        have go: i.unsigned_lt_bit(c.n) = true := leb_true(low);
+        have nz: x.eq_bit(0) = false := Decide::bit_of_not(BitVec::eq_decide, more);
+        rw(Read) in read;
+        rw(Write) in wrote;
+        have move: Stmt::advance(c.space, c.arguments(), head(err, i, mem), 5)
+            = head(err, i + 1, after) := by ground(Source::Strings::iteration, Source::Strings::hit,
+                Source::Strings::load, Source::Strings::write, Source::Strings::change, Source::Strings::set,
+                head, arguments, Source::Strings::args, Stmt::advance, Execution::run, Stmt::next,
+                Stmt::continue_with, Effect::eval, Guard::eval, Test::evaluate, Expr::evaluate, snapshot, Op::apply,
+                go, read, BitVec::resize_self(8, x), wrote, nz);
+        Stmt::Reaches::more(at, 5, _, move)
+    }
+
+    fn after_zero(err, i: u64, mem: Cells) → Stmt::Point(Source::Strings::scope, 64) {
+        Stmt::Point::active([
+            Source::Strings::found(err), Source::Strings::change(Op::add), Source::Strings::scan(err),
+            Source::Strings::check_zero, Source::Strings::clear, Source::Strings::failed(err),
+        ], Frame::mk((Some(i), ()), mem))
+    }
+
+    theorem answer(err, i: u64, mem: Cells):
+        Stmt::advance(c.space, c.arguments(), c.after_zero(err, i, mem), 2)
+        = Stmt::Point::stopped(Ok((Stop::at_zero(i).value(err), mem)))
+    {
+        let selected :=
+            λ (wide: Bool) => if wide { Source::Strings::failed(err) } else { Source::Strings::ret(Source::Strings::index) };
+        let pc := λ (wide: Bool) => Stmt::Point::active([
+            selected(wide), Source::Strings::change(Op::add), Source::Strings::scan(err),
+            Source::Strings::check_zero, Source::Strings::clear, Source::Strings::failed(err),
+        ], Frame::mk((Some(i), ()), mem));
+        have finish: (wide: Bool) → Stmt::advance(c.space, c.arguments(), pc(wide), 1)
+            = Stmt::Point::stopped(Ok((if wide { err } else { i }, mem))) := λ wide => match wide {
+                false => Refl(),
+                true => Refl(),
+            };
+        finish((0x7fffffffffffffff: u64).unsigned_lt_bit(i))
+    }
+
+    theorem found(
+        err, i: u64, mem, after: Cells,
+        at: c.At(err, i, mem),
+        low: i < c.n,
+        read: c.Read(i, mem) = Ok(0),
+        wrote: c.Write(i, mem, 0) = Ok(after),
+    ): c.Ran(err, Ok((Stop::at_zero(i).value(err), after))) {
+        have go: i.unsigned_lt_bit(c.n) = true := leb_true(low);
+        rw(Read) in read;
+        rw(Write) in wrote;
+        have move: Stmt::advance(c.space, c.arguments(), head(err, i, mem), 3)
+            = c.after_zero(err, i, after) := by ground(after_zero, Source::Strings::iteration, Source::Strings::hit,
+                Source::Strings::load, Source::Strings::write, head, arguments, Source::Strings::args, Stmt::advance,
+                Execution::run, Stmt::next, Stmt::continue_with, Effect::eval, Guard::eval, Test::evaluate, Expr::evaluate,
+                snapshot, go, read, wrote);
+        have yes := Stmt::Reaches::more(at, 3, _, move);
+        Stmt::Reaches::more(yes, 2, _, c.answer(err, i, after))
+    }
+
+    theorem failed_read(
+        err, i: u64, mem: Cells, e: Fault,
+        at: c.At(err, i, mem),
+        low: i < c.n,
+        failed: c.Read(i, mem) = Err(e),
+    ): c.Ran(err, Err(e)) {
+        have go: i.unsigned_lt_bit(c.n) = true := leb_true(low);
+        rw(Read) in failed;
+        have move: Stmt::advance(c.space, c.arguments(), head(err, i, mem), 3)
+            = Stmt::Point::stopped(Err(e)) := by ground(Source::Strings::iteration, Source::Strings::hit,
+                Source::Strings::load, Source::Strings::write, Source::Strings::change, Source::Strings::set,
+                head, arguments, Source::Strings::args, Stmt::advance, Execution::run, Stmt::next,
+                Stmt::continue_with, Effect::eval, Guard::eval, Test::evaluate, Expr::evaluate, snapshot,
+                go, failed);
+        Stmt::Reaches::more(at, 3, _, move)
+    }
+
+    theorem failed_write(
+        err, i: u64, mem: Cells, x: u8, e: Fault,
+        at: c.At(err, i, mem),
+        low: i < c.n,
+        read: c.Read(i, mem) = Ok(x),
+        failed: c.Write(i, mem, x) = Err(e),
+    ): c.Ran(err, Err(e)) {
+        have go: i.unsigned_lt_bit(c.n) = true := leb_true(low);
+        rw(Read) in read;
+        rw(Write) in failed;
+        have move: Stmt::advance(c.space, c.arguments(), head(err, i, mem), 3)
+            = Stmt::Point::stopped(Err(e)) := by ground(Source::Strings::iteration, Source::Strings::hit,
+                Source::Strings::load, Source::Strings::write, Source::Strings::change, Source::Strings::set,
+                head, arguments, Source::Strings::args, Stmt::advance, Execution::run, Stmt::next,
+                Stmt::continue_with, Effect::eval, Guard::eval, Test::evaluate, Expr::evaluate, snapshot, Op::apply,
+                go, read, BitVec::resize_self(8, x), failed);
+        Stmt::Reaches::more(at, 3, _, move)
+    }
+}
