@@ -112,5 +112,11 @@
     "date": "2026-12-31T02:42:17Z",
     "failed": 1,
     "summary": "scripts/test -p heather-k1-cli --test library the_rest_of_std_in_the_small_kernel -- --exact. 0 passed and 7 filtered out. std::memory::heap::setup::word_stop is the only new unfinished proof at 5000000 steps. 446 of 459 already on the list are unfinished."
+  },
+  {
+    "commit": "99090f71e715fc7d8db78a3b6ccf29738470d160",
+    "date": "2026-12-31T03:49:48Z",
+    "failed": 1,
+    "summary": "scripts/test -p heather-k1-modules --test read_back native_reads_back -- --exact. 0 passed and 4 filtered out. 9948 of 9950 statements read back. Native::Cli::goes_parse_buffer and Native::Cli::raw_outcome_cons fail in lib/native/cli/runner.hthr."
   }
 ]
