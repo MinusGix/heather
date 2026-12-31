@@ -24,6 +24,7 @@ def certificates(record, providers):
     for key, module in (("routes", links), ("arms", cover), ("tables", tables), ("entry", entry)):
         yield key, module.proposal(record["links"], providers)
     yield "miss", fallback.misses(record["links"])
+    yield "printer", fallback.proposal(record["links"], providers)
 
 
 def run(opt, providers):

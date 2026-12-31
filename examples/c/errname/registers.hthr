@@ -1,0 +1,71 @@
+// Finish the argument shuffles after either kind of miss. No
+// constraints on the unspecified high half of the int argument.
+export import self::format;
+import std::tactic::bv_decide;
+import x86::Thread::View::{ View };
+import x86::Thread::Operands;
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::ErrName {
+    theorem shuffle(
+        { b: Build }, { q: Input(b) }, { w: View }, rel: ℕ,
+        pg: Program(q.own, w.rip, b.prepare(rel)),
+        context: Context(b, q.v, w),
+        pc: Linear,
+        next: w.rip + bv(b.before_call(), 64) = pc,
+        text: Act::moved(w.rip + bv(b.lea_end(), 64), bv(rel, 64)) = q.literal(),
+    ): Eventually(q.own, Ready(b, q, pc), w) {
+        have s := context.staged;
+        have f := s.frame;
+        have buf := f.buffer;
+        have n := context.limit.trans(q.size);
+        have err := context.error.trans(q.key);
+        have here := Linear::plus_zero(w.rip).symm;
+        match b {
+            gcc => {
+                have loaded: Act::moved(w.rip + bv(2, 64) + bv(7, 64), bv(rel, 64)) = q.literal() := {
+                    rw(Linear::plus_plus);
+                    text
+                };
+                Program::run(own := q.own, base := w.rip, lines := Build::gcc.prepare(rel), pg,
+                    [14], Ready(Build::gcc, q, pc), 0, w, here, λ us =>
+                    Ready::mk(⟨⟨f.stack, f.saved, f.kept, f.vec, f.direction, ()⟩, s.memory⟩, next,
+                        ⟨buf, n, loaded, by bv_decide, by bv_decide⟩))
+            },
+            clang => Program::run(own := q.own, base := w.rip, lines := Build::clang.prepare(rel), pg,
+                [18], Ready(Build::clang, q, pc), 0, w, here, λ us =>
+                Ready::mk(⟨⟨f.stack, f.saved, f.kept, f.vec, f.direction, ()⟩, s.memory⟩, next,
+                    ⟨buf, n, text, err, by bv_decide⟩)),
+            mingw => Program::run(own := q.own, base := w.rip, lines := Build::mingw.prepare(rel), pg,
+                [10], Ready(Build::mingw, q, pc), 0, w, here, λ us =>
+                Ready::mk(⟨⟨f.stack, f.saved, f.kept, f.vec, f.direction, ⟨f.extra.left, f.extra.right⟩⟩, s.memory⟩,
+                    next, ⟨buf, n, text, err⟩)),
+            winclang => Program::run(own := q.own, base := w.rip, lines := Build::winclang.prepare(rel), pg,
+                [16], Ready(Build::winclang, q, pc), 0, w, here, λ us =>
+                Ready::mk(⟨⟨f.stack, f.saved, f.kept, f.vec, f.direction, ⟨f.extra.left, f.extra.right⟩⟩, s.memory⟩,
+                    next, ⟨buf, n, text, err⟩)),
+        }
+    }
+
+    theorem Print::Checked::prepare(
+        { b: Build }, { t: Tables }, { p: Source::ErrName::Program }, { f: Print },
+        c: Checked(b, t, p, f),
+        { q: Input(b) }, { bias: Linear },
+        sound: Rights::Sound(q.own),
+        ready: f.Loaded(q.own, bias),
+        placed: q.literal() = f.text.at(bias),
+        { w: View }, { pos: Place },
+        target: pos.pc = t.target(b),
+        stopped: Landed(b, q.v, bias, pos, w),
+    ): Eventually(q.own, Ready(b, q, f.site.at(bias)), w) {
+        have at: w.rip = f.block.at(bias) := { rw(stopped.pc, target, Fragment::at, c.start); Refl() };
+        have pg: Program(q.own, w.rip, b.prepare(f.rel)) := { rw(at); f.block.program(sound, c.prefix, ready.block) };
+        have after: w.rip + bv(b.before_call(), 64) = f.site.at(bias) := {
+            rw(at, Fragment::at, Linear::plus_plus, c.following);
+            Refl()
+        };
+        have address := f.block.relative(bias, w.rip, b.lea_end(), f.rel, f.text.pc, at, c.address);
+        rw(Follows::moved_sum) in address;
+        shuffle(q := q, f.rel, pg, stopped.state, f.site.at(bias), after, address.trans(placed.symm))
+    }
+}

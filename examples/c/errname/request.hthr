@@ -1,0 +1,137 @@
+// Stop at the measured destination of the near call. Include the
+// pushed link, the live C heap and the exact argument registers.
+// No knowledge of the formatter's implementation is needed here.
+export import self::registers;
+import std::data::bitvec::resize;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import x86::Thread::Fetch;
+import x86::Thread::Shows;
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::ErrName {
+    struct Request(b: Build, q: Input(b), f: Print, bias: Linear, z: View) {
+        pc: z.rip = bias + bv(f.dest, 64),
+        call: Called(q.own, z),
+        link: z.returnTo() = f.exit.at(bias),
+        args: Arguments(b, q, z),
+        memory: q.layout.Represents(q.a.before, z.mem),
+        stack: z.gpr.rsp = b.slot(q.v).start,
+        saved: z.saved() = b.saved(q.v),
+        kept: z.kept = q.v.kept,
+        vec: z.vec = q.v.vec,
+        extra: b.Extra(q.v, z),
+        word: z.mem.word(64, 8, q.v.down()) = b.spill(q.v),
+        outer: z.mem.word(64, 8, q.v.gpr.rsp) = q.v.returnTo(),
+    }
+
+    theorem Request::aligned(
+        { b: Build }, { q: Input(b) }, { f: Print }, { bias: Linear }, { z: View },
+        r: Request(b, q, f, bias, z),
+        initial: q.v.gpr.rsp.resize(4) = bv(8, 4),
+    ): z.gpr.rsp.resize(4) = bv(8, 4) {
+        rw(r.stack);
+        q.aligned(initial).right
+    }
+
+    namespace Ready({ b: Build }, { q: Input(b) }, { pc: Linear }, { w: View }, r: Ready(b, q, pc, w)) {
+        theorem slot: w.down() = b.slot(q.v).start { rw(View::down, r.staged.frame.stack); Refl() }
+
+        theorem room: q.own.Writes(Strings::slot(w)) {
+            rw(Strings::slot, slot(r));
+            Roundtrip::Frame::room(b.form(), q.v, q.stack).nested
+        }
+
+        theorem ask(
+            f: Print, bias: Linear, back: Strings::back(w) = f.exit.at(bias),
+            low: Strings::back(w).to_nat() < 2 ^ 47,
+        ): Request(b, q, f, bias, w.called(Strings::back(w), bias + bv(f.dest, 64))) {
+            let to := bias + bv(f.dest, 64);
+            let z := w.called(Strings::back(w), to);
+            have frame := r.staged.frame;
+            have call := w.calls(own := q.own, Strings::back(w), to, r.room, low, frame.direction.trans(q.call.up));
+            have inside: Strings::slot(w).Inside(b.area(q.v)) := {
+                rw(Strings::slot, r.slot);
+                Roundtrip::Frame::nested(b.form(), q.v)
+            };
+            have memory: q.layout.Represents(q.a.before, z.mem) := λ a live x at => {
+                have away: ¬Strings::slot(w).Has(q.layout.at(a)) := λ i => q.free(a, live).left(inside(_, i));
+                have same := Strings::pushed(w, q.layout.at(a), away);
+                same.trans({ rw(r.staged.memory); q.initial(a, live, x, at) })
+            };
+            have first := w.called_keeps(Strings::back(w), to, Relay::slot(q.v.down()),
+                { rw(r.slot); Roundtrip::Frame::separate(b.form(), q.v) });
+            have word: z.mem.word(64, 8, q.v.down()) = b.spill(q.v) := {
+                have read := Bytewise::same_word(z.mem, w.mem, 64, 8, q.v.down(), first);
+                rw(read, r.staged.memory);
+                Bytewise::word_kept(q.v.mem, q.v.down(), b.spill(q.v))
+            };
+            have apart := Roundtrip::Frame::apart(b.form(), q.v);
+            have outer: z.mem.word(64, 8, q.v.gpr.rsp) = q.v.returnTo() :=
+                Bytewise::same_word(z.mem, q.v.mem, 64, 8, q.v.gpr.rsp, λ a i => {
+                    have away: ¬b.area(q.v).Has(a) := λ j => apart(a, j, i);
+                    have same := Strings::pushed(w, a, λ h => away(inside(a, h)));
+                    have far: ¬Relay::slot(q.v.down()).Has(a) :=
+                        λ h => away(Roundtrip::Frame::save(b.form(), q.v, a, h));
+                    same.trans({
+                        rw(r.staged.memory);
+                        Bytewise::write_out(q.v.mem, 8, q.v.down(), b.spill(q.v), a,
+                            Decide::bit_of_not(Nat::le_decide, far))
+                    })
+                });
+            have args: Arguments(b, q, z) := {
+                have data := r.args;
+                rw(Arguments) in data;
+                rw(Arguments);
+                match b.abi() generalizing (data) {
+                    sysv => data,
+                    windows => data,
+                }
+            };
+            have extra: b.Extra(q.v, z) := {
+                have regs := frame.extra;
+                rw(Build::Extra) in regs;
+                rw(Build::Extra);
+                match b.abi() generalizing (regs) {
+                    sysv => (),
+                    windows => regs,
+                }
+            };
+            ⟨Refl(), call, w.called_returns(Strings::back(w), to).trans(back), args, memory,
+                r.slot, frame.saved, frame.kept, frame.vec, extra, word, outer⟩
+        }
+    }
+
+    theorem Print::Checked::call(
+        { b: Build }, { t: Tables }, { p: Source::ErrName::Program }, { f: Print },
+        c: Checked(b, t, p, f),
+        { q: Input(b) }, { bias: Linear },
+        sound: Rights::Sound(q.own),
+        loaded: f.Loaded(q.own, bias),
+        { w: View },
+        r: Ready(b, q, f.site.at(bias), w),
+    ): Eventually(q.own, Request(b, q, f, bias), w) {
+        have back: Strings::back(w) = f.exit.at(bias) := {
+            rw(Strings::back, r.here, Fragment::at, Linear::plus_plus, c.resume);
+            Refl()
+        };
+        have low: Strings::back(w).to_nat() < 2 ^ 47 := { rw(back); loaded.back };
+        have to := f.site.relative(bias, w.rip, 5, f.delta, f.dest, r.here, c.branch);
+        have go: (Strings::back(w) + bv(f.delta, 64)).to_nat() < 2 ^ 47 := { rw(Strings::back, to); loaded.low };
+        have arrived := r.ask(f, bias, back, low);
+        rw(-to) in arrived;
+        have instr := c.instruction;
+        have here: AsmLine::Here(q.own, w, Relay::call(f.delta)) :=
+            AsmLine::Here::mk(instr.decoded.fst, {
+                rw(r.here);
+                have held := loaded.site;
+                rw(Fragment::Loaded, instr.measured) in held;
+                held
+            });
+        have store := Rights::writing(own := q.own, w.down(), 8, r.room);
+        AsmLine::step(own := q.own, sound, Q := Request(b, q, f, bias), w, Relay::call(f.delta), here,
+            λ _ => ((store, (go, ())), Eventually::now(_, arrived)))
+    }
+}

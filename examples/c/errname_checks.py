@@ -4,6 +4,7 @@ from pathlib import Path
 
 import errname_clients as clients
 import errname_arms
+import errname_default
 import errname_header
 import errname_input as names
 import errname_link
@@ -51,7 +52,10 @@ def confirm(report, items):
             require(item.setdefault("paths", measured) == measured, "changed error-name interval")
             header = errname_header.measure(item)
             require(item.setdefault("header", header) == header, "changed error-name entry")
+            formatter = errname_default.measure(item)
+            require(item.setdefault("print", formatter) == formatter, "changed formatting call")
             item["named"] = errname_link.group(item, items[j]) + "::named"
+            item["dispatch"] = errname_link.group(item, items[j]) + "::dispatch"
             item["cases"] = errname_link.group(item, items[j]) + "::covered"
             item["destinations"] = errname_link.group(item, items[j]) + "::destinations"
     require(not expected, "missing client")

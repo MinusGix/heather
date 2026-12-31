@@ -1,0 +1,58 @@
+// Combine the checked entry, tables, cases and formatting path.
+// The miss theorem reaches the specific linked formatter. It is
+// independent of any hypothesis about whether that call returns.
+export import self::request;
+export import self::machine;
+import std::core::option;
+import x86::Thread::View::{ View };
+import x86::Thread::Shows;
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::ErrName {
+    struct Caller(b: Build, l: Link, t: Tables, rows: List<Case>, h: Header, f: Print) {
+        named: Function(b, l, t, rows, h),
+        missing: Miss(b, t, l.p),
+        formatter: f.Checked(b, t, l.p),
+        edit: Source::ErrName::Edit(l.file, l.p, l.x, l.y, Strings::error(b.abi())),
+    }
+
+    struct Unknown(b: Build, q: Input(b), p: Source::ErrName::Program) {
+        miss: p.pick(q.a.err) = None,
+        held: q.a.Holds(p.format),
+    }
+
+    struct Available(b: Build, q: Input(b), t: Tables, h: Header, f: Print, bias: Linear) {
+        entry: q.v.rip = bias + bv(t.pc, 64),
+        bound: q.v.rip.to_nat() + h.limit < 2 ^ 47,
+        header: h.Loaded(q.own, bias),
+        tables: t.Loaded(q.own, q.v, bias),
+        code: f.Loaded(q.own, bias),
+        placed: q.literal() = f.text.at(bias),
+    }
+
+    namespace Caller(
+        { b: Build }, { l: Link }, { t: Tables }, { rows: List<Case> }, { h: Header }, { f: Print },
+        d: Caller(b, l, t, rows, h, f),
+    ) {
+        theorem request(
+            { q: Input(b) },
+            unknown: Unknown(b, q, l.p),
+            { bias: Linear },
+            sound: Rights::Sound(q.own),
+            setup: Available(b, q, t, h, f, bias),
+        ): Eventually(q.own, Request(b, q, f, bias), q.v) {
+            let post := Request(b, q, f, bias);
+            have prefix := d.named.header(q.own, q.v, bias, sound,
+                Entry::mk(setup.entry, setup.bound, q.stack, setup.header));
+            have ⟨pos, at, target⟩ := d.missing.find(b.key(q.v), { rw(q.key); unknown.miss });
+            let branch := Landed(b, q.v, bias, pos);
+            have path := Eventually::then(own := q.own, P := t.Stop(b, q.v, bias), Q := branch,
+                v := q.v, prefix, λ w r => d.named.cases.tables.follow(sound, setup.tables, at, r));
+            let site := Ready(b, q, f.site.at(bias));
+            have end := Eventually::then(own := q.own, P := branch, Q := site, v := q.v, path,
+                λ w r => d.formatter.prepare(q := q, sound, setup.code, setup.placed, target, r));
+            Eventually::then(own := q.own, P := site, Q := post, v := q.v, end,
+                λ w r => d.formatter.call(sound, setup.code, r))
+        }
+    }
+}
