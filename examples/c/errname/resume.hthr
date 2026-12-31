@@ -1,0 +1,91 @@
+// When the copy returns, only its own return slot and the bytes in
+// the answer can differ from the state at the call instruction.
+export import self::prepare;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+
+namespace C::Object::ErrName {
+    struct Stores(b: Build, q: Input(b), label: Source::Text, after: Store::Cells, m: Bytewise) {
+        result: q.layout.Represents(after, m),
+        frame: (x: Linear) → ¬b.area(q.v).Has(x) → ¬q.written(label).Has(x) → m(x) = q.v.mem(x),
+        word: m.word(64, 8, q.v.down()) = b.spill(q.v),
+        link: m.word(64, 8, q.v.gpr.rsp) = q.v.returnTo(),
+    }
+
+    struct Returned(b: Build, q: Input(b), label: Source::Text, after: Store::Cells, z: View) {
+        done: Done(b, q.v, z.mem, z),
+        stores: Stores(b, q, label, after, z.mem),
+    }
+
+    struct Back(b: Build, q: Input(b), label: Source::Text, after: Store::Cells, pc: Linear, z: View) {
+        frame: Frame(b, q.v, z),
+        memory: Stores(b, q, label, after, z.mem),
+        at: z.rip = pc,
+    }
+
+    namespace Back(
+        { b: Build }, { q: Input(b) }, { label: Source::Text }, { after: Store::Cells }, { pc: Linear },
+        { z: View }, back: Back(b, q, label, after, pc, z),
+    ) {
+        theorem restore: Restore(b, q.v, z) {
+            ⟨back.frame, back.memory.word, back.memory.link⟩
+        }
+
+        theorem result({ u: View }, done: Done(b, q.v, z.mem, u)): Returned(b, q, label, after, u) {
+            ⟨Done::mk(done.back, done.extra, done.value, Refl(), done.vec), { rw(done.memory); back.memory }⟩
+        }
+    }
+
+    namespace Prepared({ b: Build }, { q: Input(b) }, { w: View }, h: Prepared(b, q, w)) {
+        theorem outside(
+            { label: Source::Text }, { m: Bytewise },
+            frame: (x: Linear) → ¬Strings::slot(w).Has(x) → ¬q.written(label).Has(x) → m(x) = w.mem(x),
+            x: Linear,
+            away: ¬b.area(q.v).Has(x),
+            other: ¬q.written(label).Has(x),
+        ): m(x) = q.v.mem(x) {
+            have free: ¬Strings::slot(w).Has(x) := {
+                rw(h.slot);
+                λ i => away(Roundtrip::Frame::nested(b.form(), q.v, x, i))
+            };
+            have far: ¬Relay::slot(q.v.down()).Has(x) :=
+                λ i => away(Roundtrip::Frame::save(b.form(), q.v, x, i));
+            rw(frame(x, free, other), h.staged.memory);
+            Bytewise::write_out(q.v.mem, 8, q.v.down(), b.spill(q.v), x, Decide::bit_of_not(Nat::le_decide, far))
+        }
+
+        theorem resume(
+            pc: Linear, low: Strings::back(w).to_nat() < 2 ^ 47, { p: Source::ErrName::Program },
+            { label: Source::Text },
+            k: Known(b, q, p, label),
+            valid: p.valid() = true,
+            { x: Source::Strings::Input }, { value: u64 }, { after: Store::Cells }, { z: View },
+            post: h.client(low).Post(x, pc, value, after, z),
+        ): Back(b, q, label, after, Strings::back(w), z) {
+            have ⟨r, _, why, trace, _, out, _, same⟩ := post;
+            have size: why.extent(h.client(low).c.n) = q.a.extent(label) := k.extent(valid, trace);
+            rw(size, h.written(pc, low, label)) in same;
+            have outside := h.outside(label := label, m := z.mem, same);
+            have saved: z.mem.word(64, 8, q.v.down()) = b.spill(q.v) := {
+                have eq := Bytewise::same_word(z.mem, w.mem, 64, 8, q.v.down(), λ x i => {
+                    have free: ¬Strings::slot(w).Has(x) := {
+                        rw(h.slot);
+                        λ hit => Roundtrip::Frame::separate(b.form(), q.v, x, hit, i)
+                    };
+                    same(x, free, λ hit => k.clear(x, hit).left(Roundtrip::Frame::save(b.form(), q.v, x, i)))
+                });
+                rw(eq, h.staged.memory);
+                Bytewise::word_kept(q.v.mem, q.v.down(), b.spill(q.v))
+            };
+            have link: z.mem.word(64, 8, q.v.gpr.rsp) = q.v.returnTo() :=
+                Bytewise::same_word(z.mem, q.v.mem, 64, 8, q.v.gpr.rsp,
+                    λ a i => outside(a, λ hit => Roundtrip::Frame::apart(b.form(), q.v, a, hit, i),
+                        λ hit => k.clear(a, hit).right(i)));
+            have regs: Strings::Preserved(w, z) :=
+                ⟨r.saved, r.kept, out.regs.rsi, out.regs.rdi, out.regs.vectors, out.regs.df⟩;
+            ⟨h.staged.frame.pass(z := z, r.rsp, regs), Stores::mk(out.represents, outside, saved, link), r.rip⟩
+        }
+    }
+}

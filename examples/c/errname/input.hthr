@@ -1,0 +1,94 @@
+// Keep the mapping from the C heap separate from the stack frame.
+// Capacity can be SIZE_MAX. Rights for the selected string use only
+// the bytes the successful source trace can actually visit.
+export import self::exit;
+export import examples::c::strings::footprint;
+import std::core::option;
+import std::data::bitvec::resize;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+
+namespace C::Object::ErrName {
+    struct Input(b: Build) {
+        own: Rights,
+        v: View,
+        a: Source::ErrName::Args,
+        layout: Transfer::Layout(a.space),
+        call: Called(own, v),
+        stack: own.Writes(b.area(v)),
+        key: b.key(v) = a.err,
+        buf: layout.address(a.buf, b.buf(v)),
+        size: b.size(v) = a.count,
+        represents: layout.Represents(a.before, v.mem),
+        free: (p: Store::Address) → Transfer::Live(a.space, p)
+            → ¬b.area(v).Has(layout.at(p)) ∧ ¬v.top().Has(layout.at(p)),
+    }
+
+    namespace Input({ b: Build }, q: Input(b)) {
+        fn literal → Linear { q.layout.at(Literal::start(q.a.id)) }
+
+        fn written(label: Source::Text) → Range { Range::mk(b.buf(q.v), q.a.extent(label)) }
+
+        fn args → Transfer::Job { Transfer::Job::mk(b.buf(q.v), q.literal(), b.size(q.v)) }
+
+        theorem initial: q.layout.Represents(q.a.before, b.entry(q.v)) {
+            λ p live x at => {
+                have fresh := q.free(p, live).left;
+                have far: ¬Relay::slot(q.v.down()).Has(q.layout.at(p)) :=
+                    λ h => fresh(Roundtrip::Frame::save(b.form(), q.v, _, h));
+                Bytewise::write_out(q.v.mem, 8, q.v.down(), b.spill(q.v), q.layout.at(p),
+                    Decide::bit_of_not(Nat::le_decide, far)).trans(q.represents(p, live, x, at))
+            }
+        }
+
+        theorem aligned(initial: q.v.gpr.rsp.resize(4) = bv(8, 4)):
+            b.sp(q.v).resize(4) = bv(0, 4) ∧ b.slot(q.v).start.resize(4) = bv(8, 4)
+        {
+            Roundtrip::Frame::aligned(b.form(), q.v, initial)
+        }
+    }
+
+    struct Known(b: Build, q: Input(b), p: Source::ErrName::Program, label: Source::Text) {
+        hit: p.pick(q.a.err) = Some(label),
+        held: q.a.Holds(label),
+        room: q.a.job().SpaceFor(label.len()),
+        reads: q.own.Reads(Range::mk(q.literal(), q.a.extent(label))),
+        writes: q.own.Writes(q.written(label)),
+    }
+
+    namespace Known({ b: Build }, { q: Input(b) }, { p: Source::ErrName::Program }, { label: Source::Text },
+        k: Known(b, q, p, label)) {
+        theorem extent(
+            valid: p.valid() = true,
+            { why: Store::StringCopy::Stop }, { after: Store::Cells },
+            trace: Store::StringCopy::Trace(q.a.job(), why, after),
+        ): why.extent(q.a.count) = q.a.extent(label) {
+            have term := q.a.string(label, k.held, p.nonzero(valid, q.a.err, label, k.hit));
+            term.footprint(q.a.readonly(label, k.held), trace)
+        }
+
+        theorem clear(x: Linear, touched: q.written(label).Has(x)): ¬b.area(q.v).Has(x) ∧ ¬q.v.top().Has(x) {
+            match k.room {
+                Inl(empty) => {
+                    have zero: q.a.count = 0 := empty;
+                    have low: Bits::toNat(x - b.buf(q.v)) < Nat::min(q.a.count.to_nat(), label.len() + 1) := touched;
+                    have le := min_le_l(q.a.count.to_nat(), label.len() + 1);
+                    false_elim(by omega)
+                },
+                Inr(pos) => {
+                    have ⟨d, dst, region⟩ := pos;
+                    have ptr := q.buf;
+                    have at: q.a.buf = Some(d) := dst;
+                    rw(at) in ptr;
+                    have addr: q.layout.at(d) = b.buf(q.v) := ptr;
+                    have low: Bits::toNat(x - q.layout.at(d)) < q.a.extent(label) := { rw(addr); touched };
+                    have free := q.free(_, Transfer::live_at(region, _, low));
+                    rw(q.layout.recover(d, x)) in free;
+                    free
+                },
+            }
+        }
+    }
+}

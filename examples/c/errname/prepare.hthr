@@ -1,0 +1,70 @@
+// Turn the measured argument registers into a client of the copy
+// proof. Its return address goes in a private part of this frame.
+export import self::input;
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Object::ErrName {
+    struct Prepared(b: Build, q: Input(b), w: View) {
+        staged: Staged(b, q.v, w),
+        args: Transfer::job(b.abi(), w) = q.args(),
+    }
+
+    namespace Prepared({ b: Build }, { q: Input(b) }, { w: View }, h: Prepared(b, q, w)) {
+        theorem slot: Strings::slot(w) = b.slot(q.v) { rw(Strings::slot, View::down, h.staged.frame.stack); Refl() }
+
+        fn client(low: Strings::back(w).to_nat() < 2 ^ 47) → Strings::Client(b.abi()) {
+            Strings::Client::mk(
+                q.own,
+                w,
+                q.a.job(),
+                q.layout,
+                { rw(h.args); q.buf },
+                { rw(h.args); Refl() },
+                { rw(h.args); q.size },
+                { rw(h.staged.memory); q.initial },
+                λ p live inside => {
+                    rw(h.slot) in inside;
+                    q.free(p, live).left(Roundtrip::Frame::nested(b.form(), q.v, _, inside))
+                },
+                { rw(h.slot); Roundtrip::Frame::room(b.form(), q.v, q.stack).nested },
+                low,
+                h.staged.frame.direction.trans(q.call.up),
+            )
+        }
+
+        theorem written(
+            pc: Linear, low: Strings::back(w).to_nat() < 2 ^ 47, label: Source::Text,
+        ): h.client(low).entry(pc).written(q.a.extent(label)) = q.written(label) {
+            rw(Strings::Input::written, Strings::Input::dest);
+            have same := Strings::arguments(b.abi(), w, pc).trans(h.args);
+            have dest: h.client(low).entry(pc).dest() = b.buf(q.v) := cong_fn(λ (j: Transfer::Job) => j.to, same);
+            rw(Strings::Input::dest) in dest;
+            rw(dest);
+            Refl()
+        }
+
+        theorem permitted(
+            pc: Linear, low: Strings::back(w).to_nat() < 2 ^ 47, { p: Source::ErrName::Program },
+            { label: Source::Text },
+            k: Known(b, q, p, label),
+            valid: p.valid() = true,
+        ): h.client(low).entry(pc).Permitted() {
+            let i := h.client(low).entry(pc);
+            have source: i.source() = q.literal() :=
+                cong_fn(λ (j: Transfer::Job) => j.from, Strings::arguments(b.abi(), w, pc).trans(h.args));
+            λ why after trace => {
+                have length: why.extent(i.c.n) = q.a.extent(label) := k.extent(valid, trace);
+                have area: i.written(why.extent(i.c.n)) = q.written(label) := { rw(length); h.written(pc, low, label) };
+                have top: i.v.top() = b.slot(q.v) := h.slot;
+                Strings::Budget::mk({ rw(source, length); k.reads }, { rw(area); k.writes },
+                    {
+                        rw(top, area);
+                        λ x here inside => k.clear(x, inside).left(Roundtrip::Frame::nested(b.form(), q.v, x, here))
+                    })
+            }
+        }
+    }
+}
