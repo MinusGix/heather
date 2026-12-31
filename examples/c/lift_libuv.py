@@ -52,6 +52,9 @@ def link(args, profile, group, objects):
     client = HERE / "errname/client.c"
     trusted = dict(inventory=digest(args.inventory), client=digest(client), profile=profile, group=group,
                    objects=list(map(str, objects)))
+    if args.no_relax:
+        require(not windows, "--no-relax is for the ELF comparison")
+        trusted["relax"] = False
     if not args.resume:
         if windows and clang:
             require(args.sysroot and args.sysroot.is_dir(), "Windows Clang needs --sysroot")
@@ -60,7 +63,8 @@ def link(args, profile, group, objects):
         cc.dest.mkdir(parents=True)
         obj = cc.dest / ("client" + cc.object)
         cc.run(cc.cc, *cc.flags, "-std=gnu11", "-O2", "-I", cc.source / "include", "-c", client, "-o", obj)
-        cc.run(cc.cc, *cc.flags, obj, *objects, *cc.link, *cc.libraries,
+        options = ["-Wl,--no-relax"] if args.no_relax else []
+        cc.run(cc.cc, *cc.flags, obj, *objects, *cc.link, *cc.libraries, *options,
                "-Wl,--discard-none", "-Xlinker", "-Map=" + str(mapping), "-o", image)
     record = dict(**trusted, image=digest(image), map=digest(mapping))
     path = out / "link.json"
@@ -153,6 +157,7 @@ def main():
     cli.add_argument("--out", type=Path, required=True, help="new directory under the checkout")
     cli.add_argument("--sysroot", type=Path, help="MinGW-w64 sysroot for linking with Windows Clang")
     cli.add_argument("--link-only", action="store_true", help="write an image and link map for individual lift.py runs")
+    cli.add_argument("--no-relax", action="store_true", help="disable GNU ld relaxations in the ELF link")
     cli.add_argument("--keep-wires", action="store_true", help="keep the large .k1 files after checking and replay")
     cli.add_argument("--resume", action="store_true", help="use this trusted link and earlier completed receipts")
     args = cli.parse_args()

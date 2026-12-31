@@ -11,6 +11,7 @@ is runnable. The [proposal](../../work/design-c.md) leaves the priority of
 | Import or replace a function | [The short example](../../examples/c/README.md#load-a-function), [carry a proof through a source edit](#a-different-loop-and-a-real-counterexample), [how many bytes are required](#when-do-the-searches-have-a-result), [the build](#getting-from-a-checkout-to-a-theorem) and [the replacement rule](#what-a-replacement-theorem-should-mean) |
 | Check many functions without a source proof for each | [Automatic checks of returns and memory access](c-frames.md), [every candidate](c-frames.csv) |
 | Load arbitrary named code from objects | [The command](../../examples/c/README.md#decode-an-existing-function), [four builds of twelve libuv files](c-libuv-decoded.md) and [all 571 symbols](c-libuv-decoded.csv) |
+| Check a linker optimization | [When the load and direct address in two real ELF links are interchangeable](c-libuv-relaxation.md) |
 | Check a compiler against an existing build | [A return expression, two overflow policies and linked calls or jumps](c-scalar.md) |
 | Prove a change safe for one caller | [The precondition, two compiled callers and the exact point where they differ](c-caller-range.md) |
 | Replace part of a function | [An overlapping IPv6 shift, three edits and the original loops in ELF and COFF](c-libuv-shift.md) |

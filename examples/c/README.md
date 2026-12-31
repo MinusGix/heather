@@ -558,9 +558,11 @@ archive member. Keep the actual input object as the first argument.
 In a mapped proof, `matched` [checks](object/relocated.hthr) the
 original bytes, symbol, every applicable relocation field, the address
 calculation and the entire reconstructed interval. `matched.changes`
-gives the signed displacement equation at any common bias and equality
-elsewhere. `checked` adds the decode. `program` uses the bytes at
-that bias. Section placement, symbol resolution and reading the
+gives the signed displacement equation at any common bias. `matched.same`
+proves equality outside the fields and any checked opcode changes.
+`checked` adds the decode. `program` uses the bytes at that bias.
+`installed` derives them from loading the reconstructed object.
+Section placement, symbol resolution and reading the
 executable are external inputs. This does not check a linker, a
 dynamic loader or the behavior of `next`.
 
@@ -599,6 +601,11 @@ discarding the large `.k1` files. Use `--keep-wires` to retain them.
 `--resume` trusts earlier local receipts, checks the saved file hashes
 and reuses completed units, including partial ones. Use a new directory
 for a fresh check. A decode establishes no C behavior by itself.
+
+An [actual linker rewrite](../../docs/surveys/c-libuv-relaxation.md)
+in `uv_loop_init` changes how the callback pointer reaches RDX. To
+compare both instruction forms, repeat the Linux link with `--no-relax`
+and give `relax_link.py` both images and maps.
 
 ### Check an object you already have
 

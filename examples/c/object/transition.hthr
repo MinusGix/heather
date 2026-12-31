@@ -1,0 +1,105 @@
+// Attach a pointer load and its replacement to two complete links
+// of the same ELF function. The rewriter changes one opcode and the
+// four bytes of its displacement. Check the instruction start too.
+export import self::slot;
+export import self::placed;
+import self::changes;
+import native::elf::parse;
+import std::data::list::mem;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Materialize {
+    struct Link {
+        interval: Reloc::Interval,
+        book: Reloc::Addresses,
+        features: List<Feature>,
+        lines: Code,
+    }
+
+    namespace Link(l: Link) {
+        fn Installed(file: List<Byte>, own: Rights, bias: Linear) → Sort {
+            let r := l.interval;
+            Reloc::Installed(Target::sysv, file, r.section, r.label, r.index(), r.length, r.text, l.book,
+                r.relaxed, own, bias)
+        }
+
+        fn whole(pc: ℕ) → Fragment { Fragment::mk(pc, l.interval.image) }
+    }
+
+    struct Site(file, name: List<Byte>, l: Link, pc, offset: ℕ, op: Fragment, load: Bool, d: ℕ) {
+        decoded: Reloc::Decoded(Target::sysv, file, name, l.interval, l.book, l.features, l.lines),
+        entire: l.interval.exact = true,
+        entry: l.interval.pc = bv(pc, 64),
+        part: l.whole(pc).Part(op),
+        at: pc + offset = op.pc,
+        aligned: l.lines.from(offset).take(1) = code(load, d),
+    }
+
+    theorem Site::live(
+        { file, name: List<Byte> }, { l: Link }, { pc, offset: ℕ }, { op: Fragment }, { load: Bool }, { d: ℕ },
+        s: Site(file, name, l, pc, offset, op, load, d),
+        { own: Rights }, { bias: Linear },
+        h: l.Installed(file, own, bias),
+    ): op.Loaded(own, bias) {
+        have whole := s.decoded.rebuilt.held(own := own, bias := bias, h);
+        rw(s.entry) in whole;
+        s.part.held(own := own, bias := bias, whole)
+    }
+
+    fn imported(file: List<Byte>, i: ℕ) → Option<List<Byte>> {
+        let e <- Elf::Raw::parse_elf(file);
+        let t <- Symbol::single(e.shdrs.fold_filter(λ s => s.sh_type == Elf::Raw::SHT_SYMTAB));
+        let symbols <- Elf::Raw::parse_symtab(file, t);
+        let s <- symbols.get(i);
+        <- Option::guard((s.st_shndx == Elf::Raw::SHN_UNDEF) && (s.bind() == Elf::Raw::STB_GLOBAL));
+        e.sym_name(file, t, s)
+    }
+
+    struct Rewrite(
+        file, name, callee: List<Byte>, old, new: Link, pc, offset, sym, index: ℕ,
+        a, b: Fragment, da, db, slot, dest: ℕ, row: List<Byte>,
+    ) {
+        left: Site(file, name, old, pc, offset, a, true, da),
+        right: Site(file, name, new, pc, offset, b, false, db),
+        global: imported(file, sym) = Some(callee),
+        common: old.interval.before = new.interval.before,
+        original: old.interval.relaxed = [],
+        selected: new.interval.relaxed = [new.interval.index() + offset + 3],
+        indirect: old.interval.rows.get(index) = Some(Reloc::Field::mk(old.interval.index() + offset + 3,
+            sym, Reloc::Use::got, Some(0xfffffffffffffffc))),
+        direct: new.interval.rows.get(index) = Some(Reloc::Field::mk(new.interval.index() + offset + 3,
+            sym, Reloc::Use::direct, Some(0xfffffffffffffffc))),
+        cell: old.book(sym, Reloc::Use::got) = Some(bv(slot, 64)),
+        function: new.book(sym, Reloc::Use::direct) = Some(bv(dest, 64)),
+        length: old.interval.length = new.interval.length,
+        changes: Patch::changes(old.interval.image, new.interval.image, 0)
+            = [offset + 1, offset + 3, offset + 4, offset + 5, offset + 6],
+        steps: Pair(a, b, da, db, slot, dest, row),
+    }
+
+    theorem Rewrite::execute(
+        { file, name, callee: List<Byte> }, { old, new: Link }, { pc, offset, sym, index: ℕ }, { a, b: Fragment },
+        { da, db, slot, dest: ℕ }, { row: List<Byte> },
+        h: Rewrite(file, name, callee, old, new, pc, offset, sym, index, a, b, da, db, slot, dest, row),
+        { left, right: Rights }, { x, y: View }, { bias: Linear },
+        l: Rights::Sound(left), r: Rights::Sound(right),
+        before: old.Installed(file, left, bias),
+        now: new.Installed(file, right, bias),
+        initial: Same(x, y),
+        start: x.rip = bias + bv(pc + offset, 64),
+        read: left.Reads(Range::mk(bias + bv(slot, 64), 8)),
+    ): Eventually(left, Done(x, x.mem.word(64, 8, bias + bv(slot, 64))), x)
+        ∧ Eventually(right, Done(y, bias + bv(dest, 64)), y)
+        ∧ (Same(after(x, x.mem.word(64, 8, bias + bv(slot, 64))), after(y, bias + bv(dest, 64)))
+            ↔ Initializes(row, bias, x))
+    {
+        rw(h.left.at) in start;
+        h.steps.both(l, r, h.left.live(before), h.right.live(now), initial, start, read)
+    }
+}
