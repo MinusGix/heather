@@ -1,0 +1,56 @@
+// Verify a group of instructions at several offsets in a local
+// function. Relocations may fall in intervening, unused bytes.
+// All the PCs are relative to the same address in the loaded text.
+export import self::inside;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::window;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::Pieces;
+
+namespace C::Object {
+    struct Region(t: Target, file, name: List<Byte>, extent: ℕ) {
+        tables: Tables,
+        start: ℕ,
+        at: ℕ,
+        offsets: Tables::read(t, file, tables.index) = Some(tables),
+        named: file.slice(tables.label, 6) = Some(b".text\x00"),
+        local: tables.inside(t, file, name, start, at, extent) = Some(true),
+    }
+
+    namespace Region({ t: Target }, { file, name: List<Byte> }, { extent: ℕ }, r: Region(t, file, name, extent)) {
+        fn Piece(d: ℕ, code: Code) → Sort {
+            let bytes := code.bytes();
+            let n := bytes.len();
+            (d + n <= extent)
+                ∧ r.tables.clear(t, file, r.at + d, n) = Some(true)
+                ∧ file.slice(r.tables.text + (r.at + d), n) = Some(bytes)
+        }
+
+        // A loader need only preserve intervals outside the patches.
+        fn Loaded(own: Rights, base: Linear) → Sort {
+            (d, n: ℕ) → d + n <= extent
+                → r.tables.clear(t, file, r.at + d, n) = Some(true)
+                → own.Holds(base + bv(d, 64), file.drop(r.tables.text + (r.at + d)).take(n))
+        }
+
+        theorem program(
+            { own: Rights }, { base: Linear },
+            sound: Rights::Sound(own),
+            loaded: r.Loaded(own, base),
+            d: ℕ, code: Code, pc: Linear,
+            position: base + bv(d, 64) = pc,
+            piece: r.Piece(d, code),
+            right: Code::AllRight(code),
+        ): Program(own, pc, code) {
+            have bytes :=
+                List::slice_some(file, r.tables.text + (r.at + d), code.bytes().len(), code.bytes(), piece.right.right).right;
+            have held := loaded(d, code.bytes().len(), piece.left, piece.right.left);
+            rw(position, bytes.symm) in held;
+            have ready: own.Holds(pc, code.bytes() ++ []) := { rw(append_nil); held };
+            Program::mk(sound, Code::right_with(own.features, code, right),
+                Code::placed_in(own, pc, code, [], ready))
+        }
+    }
+}

@@ -1,0 +1,66 @@
+// From each original file, at one address for the entire shift.
+// A path can jump past code whose bytes need relocation. Every
+// interval used for execution has to be preserved at its own offset.
+export import self::file;
+export import self::gcc;
+export import self::clang;
+export import examples::c::object::region;
+import std::data::list::list;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Shift::Select {
+    struct Conforms(own: Rights, v: View, data: Initial(own, v), x: Store::Shift::Fragments, exit: Linear, w: View) {
+        machine: Finished(exit, data.addr(), data.g, data.n, v, w),
+        result: Effect(own, v, data, x, w),
+    }
+
+    theorem finish(
+        { own: Rights }, { v: View }, data: Initial(own, v), { x: Store::Shift::Fragments },
+        h: Store::Shift::Read(x),
+        exit: Linear,
+        ran: Eventually(own, Finished(exit, data.addr(), data.g, data.n, v), v),
+    ): Eventually(own, Conforms(own, v, data, x, exit), v) {
+        Eventually::weaken(own := own, v := v,
+            P := Finished(exit, data.addr(), data.g, data.n, v), Q := Conforms(own, v, data, x, exit), ran,
+            λ w done => Conforms::mk(done, agree(data, h, w, done.memory)))
+    }
+
+    namespace Gcc {
+        fn head(t: Target) → ℕ {
+            match t {
+                sysv => 65,
+                windows => 52,
+            }
+        }
+
+        fn extent(t: Target) → ℕ { head(t) + Body::single.size(t) }
+
+        struct Segments(t: Target, file: List<Byte>, r: Region(t, file, b"inet_pton6", extent(t))) {
+            test: r.Piece(0, before(t)),
+            loop: r.Piece(head(t), gcc(t)),
+        }
+
+        theorem Segments::implements(
+            { t: Target }, { file: List<Byte> }, { r: Region(t, file, b"inet_pton6", extent(t)) },
+            s: Segments(t, file, r),
+            own: Rights, v: View,
+            sound: Rights::Sound(own),
+            loaded: r.Loaded(own, v.rip),
+            data: Initial(own, v),
+            ready: Ready(own, t, data.addr(), data.g, data.n, v),
+            { x: Store::Shift::Fragments },
+            h: Store::Shift::Read(x),
+        ): Eventually(own, Conforms(own, v, data, x, exit(t, v.rip)), v) {
+            have at: v.rip + bv(head(t), 64) = entry(t, v.rip) := match t {
+                sysv => Refl(),
+                windows => Refl(),
+            };
+            have test :=
+                r.program(sound, loaded, 0, before(t), v.rip, Linear::plus_zero(v.rip), s.test, before_decoded(t));
+            have loop := r.program(sound, loaded, head(t), gcc(t), entry(t, v.rip), at, s.loop, gcc_decoded(t));
+            finish(data, h, exit(t, v.rip), run(t, v, test, loop, ready, data.buffer))
+        }
+    }
+}

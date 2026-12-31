@@ -1,0 +1,65 @@
+// Eleven intervals in the same original file. The locations of
+// the body and tail of the word loop are relative to its setup.
+export import self::capture;
+import std::data::list::list;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Shift::Select::Clang {
+    struct Segments(t: Target, file: List<Byte>, r: Region(t, file, b"inet_pton6", offset(t, Point::exit))) {
+        test: r.Piece(0, check(t)),
+        size: r.Piece(offset(t, Point::positive), choose(t)),
+        first: r.Piece(offset(t, Point::alias), compare(t)),
+        second: r.Piece(offset(t, Point::other), overlap(t)),
+        which: r.Piece(offset(t, Point::cutoff), Select::cutoff(t)),
+        start: r.Piece(offset(t, Point::word), wide(t)),
+        step: r.Piece(offset(t, Point::word) + 31, transfer(t)),
+        end: r.Piece(offset(t, Point::word) + 57, finish_word(t)),
+        even: r.Piece(offset(t, Point::scalar), parity(t)),
+        prepare: r.Piece(offset(t, Point::even), setup(t)),
+        loop: r.Piece(offset(t, Point::loop), clang(t)),
+    }
+
+    namespace Segments({ t: Target }, { file: List<Byte> }, { r: Region(t, file, b"inet_pton6", offset(t, Point::exit)) },
+        s: Segments(t, file, r), own: Rights, v: View, sound: Rights::Sound(own), loaded: r.Loaded(own, v.rip)) {
+        theorem checks: Checks(own, t, v) {
+            Checks::mk(
+                r.program(sound, loaded, 0, check(t), v.rip, Linear::plus_zero(v.rip), s.test, check_decoded(t)),
+                r.program(sound, loaded, offset(t, Point::positive), choose(t), pc(t, v, Point::positive), Refl(), s.size, choose_decoded(t)),
+                r.program(sound, loaded, offset(t, Point::alias), compare(t), pc(t, v, Point::alias), Refl(), s.first, compare_decoded(t)),
+                r.program(sound, loaded, offset(t, Point::other), overlap(t), pc(t, v, Point::other), Refl(), s.second, overlap_decoded(t)),
+            )
+        }
+
+        theorem word: Wide(own, t, v) {
+            let d := offset(t, Point::word);
+            let at := pc(t, v, Point::word);
+            Wide::mk(
+                r.program(sound, loaded, offset(t, Point::cutoff), Select::cutoff(t), pc(t, v, Point::cutoff), Refl(), s.which, cutoff_decoded(t)),
+                r.program(sound, loaded, d, wide(t), at, Refl(), s.start, wide_decoded(t)),
+                r.program(sound, loaded, d + 31, transfer(t), at + bv(31, 64), Linear::plus_plus(v.rip, d, 31).symm, s.step, transfer_decoded(t)),
+                r.program(sound, loaded, d + 57, finish_word(t), at + bv(57, 64), Linear::plus_plus(v.rip, d, 57).symm, s.end, finish_word_decoded(t)),
+            )
+        }
+
+        theorem pairs: Scalar(own, t, v) {
+            Scalar::mk(
+                r.program(sound, loaded, offset(t, Point::scalar), parity(t), pc(t, v, Point::scalar), Refl(), s.even, parity_decoded(t)),
+                r.program(sound, loaded, offset(t, Point::even), setup(t), pc(t, v, Point::even), Refl(), s.prepare, setup_decoded(t)),
+                r.program(sound, loaded, offset(t, Point::loop), clang(t), pc(t, v, Point::loop), Refl(), s.loop, clang_decoded(t)),
+            )
+        }
+
+        theorem implements(
+            data: Initial(own, v),
+            ready: Ready(own, t, data.addr(), data.g, data.n, v),
+            { x: Store::Shift::Fragments },
+            h: Store::Shift::Read(x),
+        ): Eventually(own, Conforms(own, v, data, x, pc(t, v, Point::exit)), v) {
+            have paths :=
+                Paths::mk(s.checks(own, v, sound, loaded), s.word(own, v, sound, loaded), s.pairs(own, v, sound, loaded));
+            finish(data, h, pc(t, v, Point::exit), paths.run(ready, data.buffer))
+        }
+    }
+}

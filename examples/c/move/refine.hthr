@@ -34,7 +34,7 @@ namespace C::Store::Shift {
 }
 
 namespace C::Object::Shift {
-    struct Input(own: Rights, b: Body, t: Target, v: View) {
+    struct Initial(own: Rights, v: View) {
         space: Store::Space,
         layout: Transfer::Layout(space),
         base: Store::Address,
@@ -46,12 +46,9 @@ namespace C::Object::Shift {
         before: layout.Represents(mem, v.mem),
         reads: own.Reads(Range::mk(layout.at(Store::offset(base, a)), n)),
         writes: own.Writes(Range::mk(layout.at(Store::offset(base, a)), g + n)),
-        k: ℕ,
-        count: b.bytes(Succ(k)) = n,
-        cursors: Cursors(b, t, layout.at(Store::offset(base, a)), g, n, v),
     }
 
-    namespace Input({ own: Rights }, { b: Body }, { t: Target }, { v: View }, data: Input(own, b, t, v)) {
+    namespace Initial({ own: Rights }, { v: View }, data: Initial(own, v)) {
         fn p → Store::Address { Store::offset(data.base, data.a) }
 
         fn addr → Linear { data.layout.at(data.p()) }
@@ -63,9 +60,7 @@ namespace C::Object::Shift {
         }
     }
 
-    struct Refines(own: Rights, b: Body, t: Target, v: View, data: Input(own, b, t, v),
-        x: Store::Shift::Fragments, w: View) {
-        machine: Done(b, t, v.rip, data.addr(), data.g, data.n, v, w),
+    struct Effect(own: Rights, v: View, data: Initial(own, v), x: Store::Shift::Fragments, w: View) {
         source: Store::Shift::Comparison(x, data.space, data.p(), data.g, data.n, data.mem),
         represents: data.layout.Represents(source.out, w.mem),
         gap: data.layout.Represents(source.gap, w.mem),
@@ -73,18 +68,17 @@ namespace C::Object::Shift {
         count: data.layout.Represents(source.count, w.mem) ↔ Store::Shift::FrontZero(data.mem, data.p(), data.g, data.n),
     }
 
-    theorem relate(
-        { own: Rights }, { b: Body }, { t: Target }, { v: View }, data: Input(own, b, t, v),
-        { x: Store::Shift::Fragments },
+    theorem agree(
+        { own: Rights }, { v: View }, data: Initial(own, v), { x: Store::Shift::Fragments },
         h: Store::Shift::Read(x),
         w: View,
-        done: Done(b, t, v.rip, data.addr(), data.g, data.n, v, w),
-    ): Refines(own, b, t, v, data, x, w) {
+        memory: (a: Linear) → w.mem(a) = slide(data.addr(), data.g, data.n, v.mem)(a),
+    ): Effect(own, v, data, x, w) {
         let c := Store::Shift::compare(h, data.entry);
         have rep: data.layout.Represents(c.out, w.mem) := {
-            rw(done.memory);
-            Map::all(data.layout, data.p(), data.g, data.n, data.mem, c.out, v.mem,
-                data.entry.room, data.entry.known, data.before, c.ran(h))
+            have post := Map::all(data.layout, data.p(), data.g, data.n, data.mem, c.out, v.mem,
+                data.entry.room, data.entry.known, data.before, c.ran(h));
+            λ q live y at => memory(data.layout.at(q)).trans(post(q, live, y, at))
         };
         have same: (other: Store::Cells) → Store::Same(c.out, other) → data.layout.Represents(other, w.mem) :=
             λ other eq a live y at => rep(a, live, y, eq(a).trans(at));
@@ -100,19 +94,33 @@ namespace C::Object::Shift {
                 rw(zero) in known;
                 known
             };
-        Refines::mk(done, c, rep, same(c.gap, c.preserves), same(c.shorter, c.always),
+        Effect::mk(c, rep, same(c.gap, c.preserves), same(c.shorter, c.always),
             ⟨count, λ ok => same(c.count, c.when.mpr(ok))⟩)
+    }
+
+    struct Input(own: Rights, b: Body, t: Target, v: View) {
+        data: Initial(own, v),
+        k: ℕ,
+        count: b.bytes(Succ(k)) = data.n,
+        cursors: Cursors(b, t, data.addr(), data.g, data.n, v),
+    }
+
+    struct Refines(own: Rights, b: Body, t: Target, v: View, start: Input(own, b, t, v),
+        x: Store::Shift::Fragments, w: View) {
+        machine: Done(b, t, v.rip, start.data.addr(), start.data.g, start.data.n, v, w),
+        result: Effect(own, v, start.data, x, w),
     }
 
     theorem refines(
         { own: Rights }, { b: Body }, { t: Target }, { v: View },
         program: Program(own, v.rip, b.code(t)),
-        data: Input(own, b, t, v), { x: Store::Shift::Fragments },
+        start: Input(own, b, t, v), { x: Store::Shift::Fragments },
         h: Store::Shift::Read(x),
-    ): Eventually(own, Refines(own, b, t, v, data, x), v) {
+    ): Eventually(own, Refines(own, b, t, v, start, x), v) {
+        let data := start.data;
         Eventually::weaken(own := own, P := Done(b, t, v.rip, data.addr(), data.g, data.n, v),
-            Q := Refines(own, b, t, v, data, x), v := v,
-            works(b, t, program, data.buffer, data.k, data.count, v, Refl(), data.cursors),
-            relate(data, h))
+            Q := Refines(own, b, t, v, start, x), v := v,
+            works(b, t, program, start.data.buffer, start.k, start.count, v, Refl(), start.cursors),
+            λ w done => Refines::mk(done, agree(start.data, h, w, λ a => cong_fn(λ (m: Bytewise) => m(a), done.memory))))
     }
 }
