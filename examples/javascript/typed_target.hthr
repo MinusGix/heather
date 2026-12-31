@@ -1,0 +1,18 @@
+// A TypedArray internal method already has a branded target. Its object
+// identity and its buffer identity need not coincide. Ordinary property
+// access uses the same heap, including the original receiver on fallback.
+import self::canonical;
+import self::typed_elements;
+import self::ordinary;
+
+struct TypedTarget<S> {
+    m: ViewObjects<S>,
+    id: ℕ,
+    view: TypedView,
+    brand: m.table(id).typed() = Some(view),
+    symbol: ℕ,
+    policy: NumericText::Policy,
+    digits: DecimalFormat,
+    ordinary: Ordinary<ViewHeap<S>>,
+    prototype: Eval<ViewHeap<S>, Option<InternalMethods<ViewHeap<S>>>>,
+}

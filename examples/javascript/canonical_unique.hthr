@@ -1,0 +1,73 @@
+// The inverse direction quantifies over arbitrary UTF-16 input, not
+// merely the strings produced by the printer. Signed zero is significant.
+import self::canonical_laws;
+
+namespace JSSize {
+    theorem sole_index(s: JSSize, n: JSNumber): n.element_index() = Some(s.value) ↔ n = s.number() {
+        have unique: n.element_index() = Some(s.value) → n = s.number() := match n {
+            Inf(_, _) => λ h => by ground(JSNumber::element_index, Value::integral_number, h),
+            NaN(_) => λ h => by ground(JSNumber::element_index, Value::integral_number, h),
+            FFin(f) => λ h => {
+                have facts := JSNumber::finite_element_iff(f, s.value).mp(h);
+                let g := JSNumber::whole(s.value, s.valid);
+                have near: fval(binary64, f) ≈ fval(binary64, g) := by linarith(facts.left, s.exact);
+                have test := JSNumber::finite_equal(f, g).mpr(near);
+                match JSNumber::equal_cases(FFin(f), s.number(), test) {
+                    Inl(eq) => eq,
+                    Inr(Inl(bad)) => false_elim(JSNumber::not_negative(s.value, s.valid, bad.right)),
+                    Inr(Inr(bad)) => false_elim(facts.right(bad.left)),
+                }
+            },
+        };
+        ⟨unique, λ h => { rw(h); s.usable }⟩
+    }
+}
+
+theorem JSString::classification(key: JSString, policy: NumericText::Policy, d: DecimalFormat):
+    let n := key.to_number(policy);
+    let result := key.numeric_index(policy, d);
+    (key = JSString::ascii("-0") ∧ result = Some(JSNumber::zero(true)))
+        ∨ (PNumber(n).to_string(d) = key ∧ result = Some(n))
+        ∨ result = None
+{
+    rw(numeric_index);
+    if sign: key == JSString::ascii("-0") {
+        Inl(⟨sign, Refl()⟩)
+    } else {
+        if equal: PNumber(key.to_number(policy)).to_string(d) == key {
+            Inr(Inl(⟨equal, Refl()⟩))
+        } else {
+            Inr(Inr(Refl()))
+        }
+    }
+}
+
+namespace DecimalKey {
+    theorem unique_name(
+        s: JSSize, key: JSString, policy: NumericText::Policy, d: DecimalFormat, n: JSNumber,
+        index: n.element_index() = Some(s.value),
+    ): key.numeric_index(policy, extend(d)) = Some(n) → key = text(s) {
+        have exact := s.sole_index(n).mp(index);
+        λ named => match key.classification(policy, extend(d)) {
+            Inl(negative) => {
+                have bad := Option::some_inj(negative.right.symm.trans(named)).trans(exact);
+                false_elim(JSNumber::not_negative(s.value, s.valid, bad.symm))
+            },
+            Inr(Inl(plain)) => {
+                have eq := Option::some_inj(plain.right.symm.trans(named)).trans(exact);
+                have shown := plain.left;
+                rw(eq, spelled) in shown;
+                shown.symm
+            },
+            Inr(Inr(absent)) => false_elim(Option::none_ne_some(absent.symm.trans(named))),
+        }
+    }
+
+    theorem key_iff(s: JSSize, key: JSString, policy: NumericText::Policy, d: DecimalFormat):
+        (∃ n: JSNumber, key.numeric_index(policy, extend(d)) = Some(n)
+            ∧ n.element_index() = Some(s.value)) ↔ key = text(s)
+    {
+        ⟨λ h => { have ⟨n, given, hit⟩ := h; unique_name(s, key, policy, d, n, hit, given) },
+            λ h => { rw(h); ⟨s.number(), canonical(s, policy, d), s.usable⟩ }⟩
+    }
+}

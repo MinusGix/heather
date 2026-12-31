@@ -1,0 +1,84 @@
+// Reflect.set(a, "0", value, receiver) on a zero-length TypedArray.
+// If receiver is distinct, no coercion, property creation, or other
+// observable change can occur on a local buffer.
+import self::typed_keys;
+import self::canonical_laws;
+
+namespace JSString {
+    theorem zero_key(
+        policy: NumericText::Policy, d: DecimalFormat,
+        digits: d.number(JSNumber::zero(false)) = ascii("0"),
+    ): ascii("0").numeric_index(policy, d) = Some(JSNumber::zero(false)) {
+        rw(numeric_index, read_zero, Stringable::to_string, digits);
+        Refl()
+    }
+}
+
+theorem DecimalKey::prints_zero(d: DecimalFormat): extend(d).number(JSNumber::zero(false)) = JSString::ascii("0") {
+    have chars: text(JSSize::zero) = JSString::ascii("0") := {
+        apply project_inj;
+        zero_case(JSSize::zero, Refl()).right
+    };
+    spelled(JSSize::zero, d).trans(chars)
+}
+
+theorem TypedView::empty_window(
+    v: TypedView, data: List<u8>, limit: Option<ℕ>,
+    empty: v.length = Some(0),
+): v.local(data, limit).allows(0) = Some(false) {
+    let w := v.local(data, limit);
+    have complete: ∃ b: Bool, w.out_of_bounds() = Some(b) :=
+        ⟨data.len() < v.offset || data.len() < w.stop(data.len()), Refl()⟩;
+    have ⟨bad, eq⟩ := complete;
+    match bad {
+        true => by rw(TypedWitness::allows, eq),
+        false => by rw(TypedWitness::allows, eq, w.fixed(0, eq, empty)),
+    }
+}
+
+namespace TypedTarget {
+    theorem empty_other<S>(
+        t: TypedTarget<S>, value, receiver: Value, nan: Interchange::Choices, s: ViewHeap<S>, data: List<u8>,
+        limit: Option<ℕ>,
+        digits: t.digits.number(JSNumber::zero(false)) = JSString::ascii("0"), empty: t.view.length = Some(0),
+        backing: s.buffers(t.view.buffer) = LocalBuffer(data, limit),
+        other: Object(t.id) ≠ receiver,
+    ): t.set(StringKey(JSString::ascii("0")), value, receiver, nan).run(s) = (Ok(Some(true)), s) {
+        let n := JSNumber::zero(false);
+        have test := t.m.local_test(s, t.view, n, 0, data, limit, JSSize::zero.usable, backing);
+        rw(t.view.empty_window(data, limit, empty)) in test;
+        t.other_miss(_, n, value, receiver, nan, s, s, JSString::zero_key(t.policy, t.digits, digits), other, test)
+    }
+
+    theorem minus_other<S>(
+        t: TypedTarget<S>, value, receiver: Value, nan: Interchange::Choices, s: ViewHeap<S>,
+        other: Object(t.id) ≠ receiver,
+    ): t.set(StringKey(JSString::ascii("-0")), value, receiver, nan).run(s) = (Ok(Some(true)), s) {
+        let n := JSNumber::zero(true);
+        t.other_miss(_, n, value, receiver, nan, s, s, JSString::signed_key(t.policy, t.digits), other,
+            t.m.bad_index(t.view, n, s, JSNumber::minus_zero_rejected))
+    }
+
+    theorem own_throw<S>(
+        t: TypedTarget<S>, text: JSString, n: JSNumber, value, ex: Value, nan: Interchange::Choices,
+        s, after: ViewHeap<S>,
+        hit: text.numeric_index(t.policy, t.digits) = Some(n),
+        thrown: t.m.convert_element(t.symbol, t.policy, t.view.name, value).run(s) = (Err(ex), after),
+    ): t.set(StringKey(text), value, Object(t.id), nan).run(s) = (Err(ex), after) {
+        have fail := t.m.value_abrupt(t.symbol, t.policy, t.view, n, value, ex, nan, s, after, thrown);
+        by rw(own_set(t, text, n, value, nan, hit), Eval::map, Eval::bind, fail)
+    }
+
+    theorem minus_own<S>(
+        t: TypedTarget<S>, value: Value, nan: Interchange::Choices, num: Numeric, s, after: ViewHeap<S>,
+        converted: t.m.convert_element(t.symbol, t.policy, t.view.name, value).run(s) = (Ok(num), after),
+    ): t.set(StringKey(JSString::ascii("-0")), value, Object(t.id), nan).run(s) = (Ok(Some(true)), after) {
+        let n := JSNumber::zero(true);
+        have hit := JSString::signed_key(t.policy, t.digits);
+        have miss := t.m.bad_index(t.view, n, after, JSNumber::minus_zero_rejected);
+        have nothing := t.m.miss_index(t.view, n, num, nan, after, after, miss).right;
+        have result :=
+            t.m.after_value(t.symbol, t.policy, t.view, n, value, nan, s, after, num, converted).trans(nothing);
+        by rw(own_set(t, _, n, value, nan, hit), Eval::map, Eval::bind, result)
+    }
+}

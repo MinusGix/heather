@@ -20,7 +20,7 @@ both directions of the general claim. For necessity, give the two operators
 a right operand that throws. If just one reads it, one result is a value
 and the other is a throw.
 
-The [generated index](../../examples/javascript/README.md) links all 272 algorithms to
+The [generated index](../../examples/javascript/README.md) links all 276 algorithms to
 source lines in the pinned standard and to the definitions and proofs
 they generate. The experiment uses the
 [2026 edition of ECMA-262](https://github.com/tc39/ecma262/tree/0248456c758431e4bb8e5d26333ff1865123c9cd).
@@ -36,6 +36,10 @@ The [indexing proof](javascript-indices.md) shows which calls to
 the draft rewrite of `String.prototype.at` in the presence of effects.
 The [array example](javascript-arrays.md) shows how converting an index
 can remove the very property `at` will read.
+The [key proof](javascript-views.md#which-string-selects-an-element)
+characterizes the unique UTF-16 spelling of each safe index. The
+receiver proof explains a three-way split between engines on an
+invalid write.
 The [index proof](javascript-views.md#which-indices-survive-a-resize)
 characterizes when two views accept exactly the same indices. The
 criterion preserves reads and writes through value conversion, including
@@ -193,15 +197,19 @@ which definition implements a method. Each implementation's parameters
 and result must match the common table signature.
 
 The [call checker](../../scripts/ecma-import/check_calls.py) visits
-the 1,589 numbered steps and indexes 458 conditions and 79 assertions.
+the 1,610 numbered steps and indexes 468 conditions and 79 assertions.
 It checks the kind of call, receiver, arity including optional arguments,
-input types and completion markers at 595 sites. Of these calls 338
-propagate an abrupt completion with `?`. The fourteen `!` sites each require an
+input types and completion markers at 608 sites. Of these calls 342
+propagate an abrupt completion with `?`. The sixteen `!` sites each require an
 individual explanation of normal completion.
 
 - `ToPropertyKey` has a primitive by the result type of the translated
   `ToPrimitive`. It returns Symbols directly. The remaining case is
   [`Calls::normal_string`](../../examples/javascript/key_laws.hthr).
+- `CanonicalNumericIndexString` only calls `ToNumber` with a String.
+  It passes the resulting Number to `ToString`. Neither call can enter
+  user code. [`JSString::index_calls`](../../examples/javascript/canonical_laws.hthr)
+  gives both pure results.
 - `Array.prototype.at` has an in-range integer when it calls `ToString`.
   [`JSSize::normal_key`](../../examples/javascript/size_laws.hthr)
   justifies the assertion for the corresponding Number.
@@ -1376,7 +1384,7 @@ adds an alternative set of rules from a Stage 3 proposal. Run
 `scripts/ecma-import/nonextensible.py --edits` to see the deletions
 and insertions next to their generated definitions. Its separate
 namespace lets a theorem quantify over both versions at once. The
-272-rule count covers the released algorithms only.
+276-rule count covers the released algorithms only.
 
 ### Reviewing another edition
 
@@ -1397,7 +1405,7 @@ prompt to investigate. Equivalent algorithms can use different control
 flow.
 
 This caught several changes in [a later draft](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html).
-Of 252 shared clauses, 184 changed. Several variables were renamed,
+Of 256 shared clauses, 188 changed. Several variables were renamed,
 including the parameter of `ToBoolean`. `SameValueNonNumber` split its
 Boolean test into two cases. The reader verifies that exactly the two
 equal pairs return true before translating this table to Boolean equality.
@@ -1405,7 +1413,7 @@ The reader accepts `[[Getter]]` and `[[Setter]]` as the new spellings of
 the accessor fields. For private elements these names must agree with
 the field table of that edition. The draft already uses both corrected
 steps of loose equality and folds the finiteness check into the mixed
-numeric guard. Of the 269 surviving rules, 266 agreed directly, including the additional
+numeric guard. Of the 273 surviving rules, 270 agreed directly, including the additional
 definitions for loop iteration, hint strings and the pure part of
 `ToString`. Changing `null` to `+0` in the test above breaks the
 agreement proof for `??`.
@@ -1469,7 +1477,7 @@ mode and the error class on the coercing path. That last change leaves
 the Date call unaffected and still fails the helper comparison.
 
 Going back to [ECMAScript 2025](https://github.com/tc39/ecma262/blob/84b38ad852ff426795fa29cebc06949027336c64/spec.html)
-changed 144 of the 252 clauses present in both editions. The two Map
+changed 145 of the 256 clauses present in both editions. The two Map
 insertion methods and `IsGrowableSharedArrayBuffer` have no earlier body. The review tool reports their
 absence only for this exact digest. The following changes deserve particular care.
 
@@ -1542,7 +1550,7 @@ absence only for this exact digest. The following changes deserve particular car
   domain if the two length slots are consistent. The public getters
   agree under the slot condition alone.
 
-The review reports 264 direct comparisons after corrections and five
+The review reports 268 direct comparisons after corrections and five
 qualified ones.
 
 The result compares **translations**. It cannot validate the translator
@@ -1594,21 +1602,21 @@ by merged [#3806](https://github.com/tc39/ecma262/pull/3806).
 
 The full-file inventory counts 2,218 `emu-alg` blocks after omitting
 blocks marked `example`, and 14,170 numbered lines. The selection covers
-273 blocks and 1,589 lines. The extra block is inside the String row
+277 blocks and 1,610 lines. The extra block is inside the String row
 of `ToBigInt`. Block, line, production and operation counts
 differ. A single line can contain an entire conditional return. These
 counts describe the input syntax and say nothing about conformance.
 
 | Leading word after a step annotation | Selected | Full file | What still needs work |
 |---|---:|---:|---|
-| Let | 511 | 4,836 | Type inference for records, closures and more result kinds |
-| If | 445 | 2,935 | Generalize the refinements and branch joins |
-| Return | 325 | 2,599 | Completion Records, including empty values |
+| Let | 515 | 4,836 | Type inference for records, closures and more result kinds |
+| If | 455 | 2,935 | Generalize the refinements and branch joins |
+| Return | 331 | 2,599 | Completion Records, including empty values |
 | Set | 65 | 947 | Generalize local updates and Reference Record edits to internal slots |
 | Append | 10 | 146 | Model list identity across aliased references |
 | Remove | 1 | 32 | Extend own-property removal to list and record operations |
 | Store | 1 | 3 | Generalize the checked byte-window update |
-| Perform | 56 | 822 | Operations that can call back into user code |
+| Perform | 57 | 822 | Operations that can call back into user code |
 | Assert | 79 | 595 | Derive preconditions and show the undischarged ones at their call sites |
 | Else | 39 | 533 | Generalize the branch join from named evaluation |
 | For and Repeat | 28 | 390 | Generalize [the callback loop](javascript-iteration.md) to more loop shapes |
@@ -1622,8 +1630,8 @@ rules and counts internal steps. Those totals use different units from the
 source inventory.
 
 The [comparison](../../scripts/ecma-import/compare-esmeta.py) matched
-the primary source body for each of our 272 rules. ESMeta 0.7.3
-covers 588 calls with structured nodes. It omits the table referenced
+the primary source body for each of our 276 rules. ESMeta 0.7.3
+covers 601 calls with structured nodes. It omits the table referenced
 by `ToBigInt`, so the call to `StringToBigInt` comes from ecmarkup alone.
 The [bitwise reader](../../scripts/ecma-import/bitwise_tree.py)
 requires exact prose for the loop guard and three single-bit calls
@@ -1722,8 +1730,8 @@ translates the rounding claims separately. A change in quantifier can
 change a theorem even when the algorithm has no edits. See the
 [edition comparison](javascript-safe-integers.md#checking-the-notes-as-claims).
 
-All 241 operation step trees matched. Of the 241 normalized signatures,
-225 matched. ESMeta 0.7.3 reports an integer result for `ToIntegerOrInfinity`,
+All 245 operation step trees matched. Of the 245 normalized signatures,
+229 matched. ESMeta 0.7.3 reports an integer result for `ToIntegerOrInfinity`,
 omitting the two infinities. Both branches are present in its tree.
 It gives a Number for the non-negative integral Number in `ToLength`
 and a math value for the non-negative integer in `ToIndex`,
@@ -1829,7 +1837,7 @@ scripts/ecma-import/compare-esmeta.py "$ESMETA_HOME/logs/extract" --plan IsLoose
 
 ### Finding missing operations
 
-The [call audit](../../scripts/ecma-import/dependencies.py) found 595 call
+The [call audit](../../scripts/ecma-import/dependencies.py) found 608 call
 sites in the selected algorithms, including the conversion table. Each `forEach` rule adds a brand check,
 a callability check and a callback invocation. The earlier selection included 21 calls to
 modeled value algorithms.
@@ -1890,6 +1898,10 @@ add nine calls. Both `ToIndex` calls and the brand check propagate errors.
 [Indexed access](../../scripts/ecma-import/typed_index.py) adds fourteen
 calls. The write converts the value with `? ToNumber` or `? ToBigInt`
 before checking the index on the resulting heap.
+[Canonical keys and three internal methods](../../scripts/ecma-import/typed_key.py)
+add thirteen calls. The reader checks the TypedArray receiver separately
+from the method arguments. In `Set`, the target and the receiver can be
+different objects, even if both view the same bytes.
 The read order excludes initialization and the write order admits it.
 The readers check argument counts and completion markers.
 An unknown dependency fails the audit.
@@ -1988,9 +2000,11 @@ its source locations to subexpressions inside tests and assignments.
 Turn the flow checker's evidence into proofs against the Heather types.
 For example, require an explicit witness that a successful call returning
 a key supplies a String or Symbol, then carry it through an update to a
-Reference Record. Extend the signature checks for `[[IsExtensible]]` to other internal
-methods. Prove their behavioral invariants and identify the assumptions
-needed about arbitrary callbacks. Require an interpretation for every unknown
+Reference Record. The signature checks now cover `[[IsExtensible]]` and
+the TypedArray `[[Get]]`, `[[HasProperty]]` and `[[Set]]` methods.
+Extend them to own-property descriptors. Prove which attributes a
+successful indexed write preserves, including when conversion runs a
+callback. Require an interpretation for every unknown
 node. Keep the existing proofs and mutation tests as acceptance tests.
 
 Extend the generated one-step lemmas beyond expression evaluation.

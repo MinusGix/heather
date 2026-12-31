@@ -43,8 +43,11 @@ import buffer_model
 import shell_tests
 import typed_view_probes
 import typed_create_probes
+import typed_receiver_probes
 import typed_create_tree
 import typed_index_tree
+import typed_key_tree
+from source import CANONICAL, CANONICAL_SOURCE, INDEX_GET, INDEX_HAS, INDEX_KEYS, INDEX_SET, TYPED_METHODS
 from source import TYPED_ELEMENT_OPS, TYPED_ELEMENTS, TYPED_GET, TYPED_SET, VALID_INDEX
 from source import TYPED_CONSTRUCTION, TYPED_CREATION, TYPED_INIT, TYPED_VALIDATE, TYPED_BOUNDS
 import view_editions
@@ -425,11 +428,12 @@ class Import(unittest.TestCase):
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
                                         CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, TYPED_ARRAY, RAW_BYTES, BUFFER, VIEW_WITNESS, VIEW_GETTERS, VIEW_IO, VIEW_BUILTINS,
                                         TYPED_WITNESS, TYPED_GETTERS, TYPED_CREATION, TYPED_ELEMENTS,
+                                        CANONICAL_SOURCE, TYPED_METHODS,
                                         BIGINT_TEXT, UNBOX})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 272)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 276)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -481,8 +485,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (285, 1645))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (273, 1589, 79))
+        self.assertEqual((full["blocks"], full["steps"]), (289, 1666))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (277, 1610, 79))
 
     def test_proxy_validation_trap_and_consistency(self):
         rules = {a.name: a for a in read_algorithms(SNAPSHOT)}
@@ -1091,6 +1095,52 @@ class SourceMap(unittest.TestCase):
         cls.interfaces = contracts.catalog(cls.declarations, cls.rules)
         cls.generated = generate(cls.rules)
         cls.index = source_map.build(SNAPSHOT, cls.declarations, cls.rules, CORRECTIONS, cls.generated, snippets)
+
+    def test_index_keys_require_a_string_round_trip_and_the_original_receiver(self):
+        verify({f: self.generated[f] for f in (CANONICAL_SOURCE, TYPED_METHODS)})
+        rules = {r.clause: r for r in self.rules if r.clause in INDEX_KEYS}
+        for key, before, after in (
+            (CANONICAL, '"-0"', '"0"'),
+            (CANONICAL, "! ToNumber", "? ToNumber"),
+            (CANONICAL, "! ToString(_n_)", "ToString(_n_)"),
+            (CANONICAL, "return _n_.", "return _argument_."),
+            (INDEX_GET, "a String", "a Symbol"),
+            (INDEX_GET, "TypedArrayGetElement(_O_, _numericIndex_)", "TypedArrayGetElement(_Receiver_, _P_)"),
+            (INDEX_HAS, "is not *undefined*", "is *undefined*"),
+            (INDEX_HAS, "OrdinaryHasProperty(_O_, _P_)", "OrdinaryHasProperty(_O_, _numericIndex_)"),
+            (INDEX_SET, "SameValue(_O_, _Receiver_)", "SameValue(_O_, _V_)"),
+            (INDEX_SET, "Perform ? TypedArraySetElement", "Perform ! TypedArraySetElement"),
+            (INDEX_SET, "IsValidIntegerIndex(_O_, _numericIndex_)", "IsValidIntegerIndex(_O_, _P_)"),
+            (INDEX_SET, "OrdinarySet(_O_, _P_, _V_, _Receiver_)", "OrdinarySet(_O_, _P_, _Receiver_, _V_)"),
+        ):
+            rule = rules[key]
+            changed = replace(rule, steps=tuple(s.replace(before, after) for s in rule.steps))
+            with self.subTest(key=key, before=before):
+                self.assertNotEqual(rule.steps, changed.steps)
+                with self.assertRaises(ValueError):
+                    emit(changed)
+                with self.assertRaises(ValueError):
+                    check_rule(changed, self.interfaces)
+
+    def test_index_key_effects_follow_the_read_branches(self):
+        rules = {r.clause: r for r in self.rules if r.clause in INDEX_KEYS}
+        for key, before, after, expected in (
+            (CANONICAL, "return *-0*", "return *+0*", "JSNumber::zero(false)"),
+            (INDEX_SET, "is *true*, then", "is *false*, then", "if ! Object(t.id).same_value(receiver)"),
+            (INDEX_SET, "Return *true*", "Return *false*", "done.map(λ _ => false)"),
+            (INDEX_SET, "is *false*, return", "is *true*, return", "Some(false) => ordinary"),
+            (INDEX_SET, "return *true*", "return *false*", "Some(false) => Eval::pure(Some(false))"),
+        ):
+            rule = rules[key]
+            changed = replace(rule, steps=tuple(s.replace(before, after) for s in rule.steps))
+            with self.subTest(key=key, before=before):
+                self.assertNotIn(expected, emit(rule)[0])
+                self.assertIn(expected, emit(changed)[0])
+        for rule in rules.values():
+            renamed = replace(rule, steps=tuple(s.replace("_numericIndex_", "_idx_").replace("_n_", "_number_")
+                                               for s in rule.steps))
+            self.assertEqual(emit(rule)[0], emit(renamed)[0])
+            check_rule(renamed, self.interfaces)
 
     def test_element_access_keeps_both_units_negative_zero_and_the_call_order(self):
         verify({TYPED_ELEMENTS: self.generated[TYPED_ELEMENTS]})
@@ -2358,8 +2408,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 272, "steps": 1589, "tests": 537, "assertions": 79, "calls": 595,
-            "propagate": 338, "normal": 14, "refinements": 113, "from_assertions": 8, "suppressed": 4,
+            "rules": 276, "steps": 1610, "tests": 547, "assertions": 79, "calls": 608,
+            "propagate": 342, "normal": 16, "refinements": 113, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -2385,6 +2435,8 @@ class SourceMap(unittest.TestCase):
                          [LOOSE_OPERATIONS.name, LOOSE_UNFOLD.name])
         self.assertIn("assertions 4.1", source_map.uses(self.index, "[[Delete]]"))
         self.assertIn("normal_string", source_map.uses(self.index, "ToString"))
+        self.assertIn("JSString::index_calls by 2", source_map.uses(self.index, "ToString"))
+        self.assertIn("JSString::index_calls", source_map.uses(self.index, "ToNumber"))
         with self.assertRaisesRegex(ValueError, "unknown interface"):
             source_map.uses(self.index, "Unreviewed")
 
@@ -3571,6 +3623,35 @@ class SharedAllocationTests(unittest.TestCase):
 
 
 class TypedViewTests(unittest.TestCase):
+    def test_receiver_fixture_keeps_truth_conversion_and_creation_separate(self):
+        p = typed_receiver_probes
+        rows = p.cases()
+        self.assertEqual(len(rows), 16)
+        self.assertEqual(len({c.term() for c in rows}), len(rows))
+        self.assertEqual(len({tuple(c.input()) for c in rows}), len(rows))
+        self.assertEqual({c.key for c in rows}, {"0", "-0"})
+        self.assertEqual({p.predict(c) for c in rows}, {"(Ok(Some(true)), 0, false)"})
+        alternatives = ([True, 0, True], [False, 0, False], [True, 1, False], ["throw null", 1, False])
+        self.assertEqual(len({p.answer(row) for row in alternatives} | {p.predict(rows[0])}), 5)
+        for wrong in ([1, 0, False], [True, False, False], [True, 0, 1], [True, 0],
+                      ["TypeError", 1, False], [True, -1, False]):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                p.answer(wrong)
+
+    def test_key_tree_distinguishes_normal_assertions_and_propagation(self):
+        arg = {"ReferenceExpression": {"ref": {"Variable": {"name": "text", "nt": None}}}}
+        call = {"InvokeAbstractOperationExpression": {"name": "ToNumber", "args": [arg], "tag": {"None": {}}}}
+        expr = {"ReturnIfAbruptExpression": {"expr": call, "check": False}}
+        typed_key_tree.normal(expr, "ToNumber", "text")
+        with self.assertRaises(ValueError):
+            typed_key_tree.normal(expr, "ToNumber", "value")
+        expr["ReturnIfAbruptExpression"]["check"] = True
+        with self.assertRaises(ValueError):
+            typed_key_tree.normal(expr, "ToNumber", "text")
+        for invalid in ({"TrueLiteral": {"x": 1}}, {"TrueLiteral": {}, "FalseLiteral": {}}):
+            with self.assertRaises(ValueError):
+                typed_key_tree.bit(invalid)
+
     def test_index_tree_rejects_positive_zero_and_a_reassociated_address(self):
         def ref(name):
             return {"ReferenceExpression": {"ref": {"Variable": {"name": name, "nt": None}}}}
@@ -5909,6 +5990,18 @@ class Check(unittest.TestCase):
         self.reject_mutation(VIEW_GETTERS, "Object(view.buffer)", "Object(view.offset)", "view_dispatch.hthr")
         self.reject_mutation(DIRECTORY / "view_state.hthr", "events = pair.snd", "events = state.events",
                              "view_changes.hthr")
+
+    def test_canonical_and_receiver_proofs_require_signed_zero_and_distinct_receivers(self):
+        self.reject_mutation(CANONICAL_SOURCE, "JSNumber::zero(true)", "JSNumber::zero(false)",
+                             "canonical_laws.hthr")
+        self.reject_mutation(CANONICAL_SOURCE, "to_string(digits) == text", "to_string(digits) != text",
+                             "canonical_laws.hthr")
+        self.reject_mutation(TYPED_METHODS, "if Object(t.id).same_value(receiver)",
+                             "if ! Object(t.id).same_value(receiver)", "typed_keys.hthr")
+        self.reject_mutation(TYPED_METHODS, "Some(false) => Eval::pure(Some(true))",
+                             "Some(false) => ordinary", "typed_keys.hthr")
+        self.reject_mutation(TYPED_METHODS, "t.id, key, value, receiver,", "t.id, key, receiver, value,",
+                             "typed_keys.hthr")
 
     def test_element_proofs_need_signed_zero_bound_width_and_call_order(self):
         self.reject_mutation(TYPED_ELEMENTS, "index == JSNumber::zero(true)", "index == JSNumber::zero(false)",

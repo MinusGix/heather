@@ -12,7 +12,7 @@ import element_table
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "f388003408f66b96c1e93cd33640dd60591afe1d5ab95903502613f01c4b18e0"
+SNAPSHOT_SHA256 = "5954f0c6baddcf4e1f155cea050cbbc4b789a50b5f8b787f25e8c8ddab787c45"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -98,7 +98,23 @@ CONVERSION_HEADERS = {
 # owns its own algorithms, never those belonging to a subclause.
 ORDINARY_EXT = "sec-ordinary-object-internal-methods-and-internal-slots-isextensible"
 PROXY_EXT = "sec-proxy-object-internal-methods-and-internal-slots-isextensible"
-INTERNAL_RECEIVERS = {ORDINARY_EXT: "an ordinary object", PROXY_EXT: "a Proxy exotic object"}
+CANONICAL = "sec-canonicalnumericindexstring"
+CANONICAL_SOURCE = DIRECTORY / "canonical.hthr"
+TYPED_METHODS = DIRECTORY / "typed_methods.hthr"
+INDEX_HAS = "sec-typedarray-hasproperty"
+INDEX_GET = "sec-typedarray-get"
+INDEX_SET = "sec-typedarray-set"
+INDEX_METHODS = {
+    INDEX_HAS: f"[[HasProperty]] ( {KEY}{MAY_THROW}",
+    INDEX_GET: f"[[Get]] ( {KEY}{RECEIVER}{VALUE_RESULT}",
+    INDEX_SET: f"[[Set]] ( {KEY}{ASSIGNED}{RECEIVER}{MAY_THROW}",
+}
+INDEX_KEYS = {
+    CANONICAL: "CanonicalNumericIndexString ( _argument_: a String, ): a Number or *undefined*",
+    **INDEX_METHODS,
+}
+INTERNAL_RECEIVERS = {ORDINARY_EXT: "an ordinary object", PROXY_EXT: "a Proxy exotic object",
+                      **dict.fromkeys(INDEX_METHODS, "a TypedArray")}
 EXT_HEADERS = {
     "sec-isextensible-o": f"IsExtensible ( _O_: an Object, {MAY_THROW}",
     "sec-ordinaryisextensible": "OrdinaryIsExtensible ( _O_: an Object, ): a Boolean",
@@ -575,6 +591,7 @@ HEADERS = {
     **TYPED_VIEWS,
     **TYPED_CONSTRUCTION,
     **TYPED_ELEMENT_OPS,
+    **INDEX_KEYS,
     **FORMAT_HEADERS,
     **WIDTH_HEADERS,
     **ARITHMETIC_HEADERS,
@@ -1116,7 +1133,8 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
             # method header, never by an argument of the call.
             bound = re.findall(r"<dt>for</dt>\s*<dd>([^<]*)</dd>", text)
             kind = "internal" if clause in INTERNAL_RECEIVERS else "concrete"
-            if (not text.lstrip().startswith(f'<emu-clause id="{clause}" type="{kind} method">')
+            opening = rf'<emu-clause id="{re.escape(clause)}" (?:oldids="[^"\n]+" )?type="{kind} method">'
+            if (not re.match(opening, text.lstrip())
                     or text.count("<dt>for</dt>") != 1 or len(bound) != 1
                     or not re.fullmatch(RECEIVERS[clause] + " " + PARAMETER.pattern, bound[0])):
                 raise ValueError(f"{clause}: expected {RECEIVERS[clause]} receiver")

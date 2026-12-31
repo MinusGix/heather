@@ -1,0 +1,13 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::numbers;
+
+// ECMA-262 #sec-canonicalnumericindexstring
+fn JSString::numeric_index(text: JSString, policy: NumericText::Policy, digits: DecimalFormat) → Option<JSNumber> {
+    if text == JSString::ascii("-0") {
+        Some(JSNumber::zero(true))
+    } else {
+        let n := text.to_number(policy);
+        if PNumber(n).to_string(digits) == text { Some(n) } else { None }
+    }
+}

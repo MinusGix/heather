@@ -11,14 +11,15 @@ from structured import require
 from tc39_proposal import pins, read_pin, regenerate
 import typed_create
 import typed_index
-from source import TYPED_CONSTRUCTION, TYPED_ELEMENT_OPS, TYPED_HELPER, TYPED_BYTES, TYPED_OUT, TYPED_SIZE, TYPED_VIEWS
+import typed_key
+from source import INDEX_KEYS, TYPED_CONSTRUCTION, TYPED_ELEMENT_OPS, TYPED_HELPER, TYPED_BYTES, TYPED_OUT, TYPED_SIZE, TYPED_VIEWS
 import typed_views
 import typed_emit
 import view_emit
 import view_model
 
 HEADERS = VIEW_HEADERS
-SELECTED = HEADERS | TYPED_VIEWS | TYPED_CONSTRUCTION | TYPED_ELEMENT_OPS
+SELECTED = HEADERS | TYPED_VIEWS | TYPED_CONSTRUCTION | TYPED_ELEMENT_OPS | INDEX_KEYS
 TYPED_OUTPUT = DIRECTORY / "typed_versions.hthr"
 SETTERS = tuple(k for k, header in VIEW_METHODS.items() if "_value_" in header)
 CALLERS = DIRECTORY / "view_setters.hthr"
@@ -47,9 +48,9 @@ def excerpt(text, revision):
 
 
 PINS = pins("view",
-            "8e116ea7d5927c02fb65e8b83a65e7eafc52ea83cee92988f48ff111e692dfb0",
-            "7469a2fabc98701a47434f980c556a77190862a084bcd1719355a7e67655ad17",
-            "ea1508c7c21461a3dc7fc1eb16bdd6faf9f0b3e44d295068c6b20a7f2dc3bfdb")
+            "c218a1d3e171d0e3ab68ebdd66a2609ece26225528702d4b886d88709b2c7144",
+            "175387099ccaa2ee1808fe14a16e75b60fdc037015cf1e3f28c5b39126a2192d",
+            "f086251bf339af559bcfe33bc518b5855948abd48b9c8a4ace1c44cee34ff878")
 
 
 def snapshot(path, raw=None):
@@ -110,7 +111,14 @@ def elements(text, earlier=False):
     return {r.clause: typed_index.read(r, earlier).plan for r in rules}
 
 
+def keys(text):
+    rules = read_algorithms(text, headers=INDEX_KEYS, productions={})
+    return {r.clause: typed_key.read(r).plan for r in rules}
+
+
 def typed_versions(first, middle, last):
+    require(keys(first) == keys(middle) == keys(pinned_snapshot()) == keys(last),
+            "review canonical numeric keys and TypedArray internal methods")
     require(elements(first, True) == elements(middle) == elements(pinned_snapshot()) == elements(last),
             "review TypedArray element access")
     require(construction(first) == construction(middle) == construction(pinned_snapshot()) ==
@@ -168,7 +176,7 @@ if __name__ == "__main__":
         regenerate(__doc__, PINS, snapshot, checked)
         print("Compared three DataView editions. Both out-of-bounds getters change from TypeError to +0 in the draft.")
         print("Compared TypedArray bounds and the byte length returned by the helper and its getter.")
-        print("Compared TypedArray initialization, validation and indexed reads and writes.")
+        print("Compared TypedArray initialization, validation, indexed reads and writes, and canonical key dispatch.")
         print("SetViewValue now returns ~unused~. Check view_setters.hthr for all 11 callers.")
     except (OSError, ValueError) as error:
         sys.exit(str(error))

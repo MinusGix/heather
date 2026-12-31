@@ -1,0 +1,94 @@
+// Primitive conversion cannot throw or run a user callback at either !.
+import self::canonical;
+import self::key_laws;
+import self::short_integer;
+import self::radix_index;
+import self::typed_indices;
+
+namespace JSString {
+    theorem index_calls<S>(text: JSString, policy: NumericText::Policy, d: DecimalFormat, symbol: ℕ, vm: Calls<S>):
+        vm.to_number(symbol, policy, Str(text)) = Eval::pure(text.to_number(policy))
+            ∧ vm.to_string(symbol, d, Number(text.to_number(policy))) =
+        Eval::pure(PNumber(text.to_number(policy)).to_string(d))
+    {
+        ⟨Refl(), vm.normal_string(symbol, d, PNumber(text.to_number(policy)))⟩
+    }
+
+    theorem signed_key(policy: NumericText::Policy, d: DecimalFormat):
+        ascii("-0").numeric_index(policy, d) = Some(JSNumber::zero(true))
+    {
+        Refl()
+    }
+
+    theorem read_minus(policy: NumericText::Policy): ascii("-0").to_number(policy) = JSNumber::zero(true) {
+        Refl()
+    }
+
+    theorem read_zero(policy: NumericText::Policy): ascii("0").to_number(policy) = JSNumber::zero(false) {
+        Refl()
+    }
+}
+
+namespace DecimalKey {
+    theorem as_input(s: JSSize, policy: NumericText::Policy):
+        SafeInteger::NumberFor(OfNat(s.value), text(s).to_number(policy))
+    {
+        have parsed := IntegerText::read(OfNat(s.value), text(s), JSRadix::index(s), policy);
+        have small := lt_of_lt_of_le(s.valid, ceiling);
+        have bounded := JSRadix::length_iff(JSRadix::decimal, s.value, 16, by omega).mpr(small);
+        have len: IntegerText::units(s.value).len() <= 20 := le_trans(bounded, by omega);
+        rw(IntegerText::signed_exact(OfNat(s.value), IntegerText::short(s.value, len), policy)) in parsed;
+        parsed
+    }
+
+    theorem as_number(s: JSSize): SafeInteger::NumberFor(OfNat(s.value), s.number()) {
+        let f := JSNumber::whole(s.value, s.valid);
+        ⟨fval(binary64, f), s.exact, rounds_exact(binary64, NearestEven, f)⟩
+    }
+
+    theorem recognized(s: JSSize, policy: NumericText::Policy): text(s).to_number(policy) = s.number() {
+        if z: s.value == 0 {
+            have hit: text(s) = JSString::ascii("0") := { apply project_inj; zero_case(s, z).right };
+            have eq: s = JSSize::zero := JSSize::same(s, JSSize::zero, z);
+            rw(hit, JSString::read_zero, eq, JSSize::zero_number);
+            Refl()
+        } else {
+            let n := text(s).to_number(policy);
+            have same := SafeInteger::determinate(OfNat(s.value), n, s.number(), as_input(s, policy), as_number(s));
+            have eq := SafeInteger::strict_iff(_, _).mpr(same);
+            match JSNumber::equal_cases(n, s.number(), eq) {
+                Inl(yes) => yes,
+                Inr(Inl(no)) => false_elim(JSNumber::not_negative(s.value, s.valid, no.right)),
+                Inr(Inr(no)) => {
+                    have some := s.usable;
+                    rw(no.right) in some;
+                    have e: Some(0) = Some(s.value) := some;
+                    false_elim(z(Option::some_inj(e).symm))
+                },
+            }
+        }
+    }
+
+    theorem spelled(s: JSSize, d: DecimalFormat): PNumber(s.number()).to_string(extend(d)) = text(s) {
+        have a: match_index(s.number(), d.number) = text(s) := {
+            rw(match_index, JSSize::recover, JSSize::index_fixed);
+            have yes: s.number().fields() = s.number().fields() := Refl();
+            Condition::taken(yes)
+        };
+        a
+    }
+
+    theorem canonical(s: JSSize, policy: NumericText::Policy, d: DecimalFormat):
+        text(s).numeric_index(policy, extend(d)) = Some(s.number())
+    {
+        rw(JSString::numeric_index);
+        if signed: text(s) == JSString::ascii("-0") {
+            have h := recognized(s, policy);
+            rw(signed, JSString::read_minus) in h;
+            false_elim(JSNumber::not_negative(s.value, s.valid, h.symm))
+        } else {
+            rw(recognized, spelled);
+            if eq: text(s) == text(s) { Refl() } else { false_elim(eq(Refl())) }
+        }
+    }
+}

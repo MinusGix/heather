@@ -172,7 +172,8 @@ def uses(index, name):
                         result.append(f"    {arg['text']}  {arg['inferred']} → {arg['refined']} by {evidence}")
                 if "normal" in call:
                     evidence = ", ".join(map(address, call["normal_from"]))
-                    result.append(f"    !  {call['normal']} by {evidence}")
+                    detail = f" by {evidence}" if evidence else ""
+                    result.append(f"    !  {call['normal']}{detail}")
                 if "no_user_code" in call:
                     evidence = ", ".join(map(address, call["primitive_from"]))
                     result.append(f"    no user code  {call['no_user_code']} by {evidence}")

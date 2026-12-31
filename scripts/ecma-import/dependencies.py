@@ -7,6 +7,7 @@ from collections import Counter, deque
 from dataclasses import dataclass, field
 
 from references import COMPUTED, NAMED
+from source import CANONICAL, INDEX_GET, INDEX_HAS, INDEX_SET
 from source import TYPED_ACCESSORS, TYPED_GET, TYPED_INIT, TYPED_SET, TYPED_VALIDATE
 from source import (ASSIGNMENT, BINDING_HEADERS, COLLECTION_BUILTINS, VIEW_ACCESSORS, VIEW_METHODS, VIEW_VALUES, VIEW_WRITE, DATE, DELETE, MAKE_SUPER, MEMBER, OBJECT_HEADERS, ORDER_OPERATORS, RELATIONAL,
                     INDEX_BUILTINS, INTEGER_RANGE, NUMBER_WIDTH_HEADERS, ROUNDING_HEADERS, POINT_HEADERS, STRING_BUILTINS, TO_INTEGER, SUPER, THIS_HEADERS, UTF16_HEADERS,
@@ -150,12 +151,13 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
             return f"{name} ( {required} [ , _{params[optional]['name']}_ ] )"
         return name + " ( " + ", ".join(f"_{p['name']}_" for p in params) + " )"
     if kind == "InternalMethodHead":
-        spelling = {"a Proxy exotic object": "a Proxy Exotic Object", "an ordinary object": "an Ordinary Object"}
-        require(receiver and not params and receiver_type in spelling, "unexpected internal method receiver or arguments")
+        spelling = {"a Proxy exotic object": "a Proxy Exotic Object", "an ordinary object": "an Ordinary Object",
+                    "a TypedArray": "a Typed Array"}
+        require(receiver and receiver_type in spelling, "unexpected internal method receiver or arguments")
         require(unwrap(op["receiver"], "Param") == {"name": receiver[1:-1], "kind": {"Normal": {}},
                                                     "ty": spelling[receiver_type]}, "unexpected internal receiver")
-        return f"[[{op['methodName']}]] ( ): {op['retTy']}"
-    if receiver or kind == "ConcreteMethodHead":
+        name = f"[[{op['methodName']}]]"
+    elif receiver or kind == "ConcreteMethodHead":
         require(kind == "ConcreteMethodHead", "expected a concrete method")
         require(bool(receiver), "missing receiver")
         require(unwrap(op["receiver"], "Param") == {"name": receiver[1:-1], "kind": {"Normal": {}},
@@ -193,7 +195,8 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
             require(p["ty"] == "a String", "unexpected slot name representation")
             return "an internal slot name"
         object_rule = ("sec-" + name.lower() in OBJECT_HEADERS
-                       or name in ("Get", "Set", "HasProperty", "GetV", "GetMethod", "CreateDataPropertyOrThrow"))
+                       or name in ("Get", "Set", "HasProperty", "GetV", "GetMethod", "CreateDataPropertyOrThrow")
+                       or kind == "InternalMethodHead")
         if object_rule and p["ty"] == "a Symbol or a String":
             return "a property key"
         if name in ("GetValue", "PutValue") and p["ty"] == "an ECMAScript language value or a Reference Record":
@@ -328,6 +331,14 @@ def audit(algorithm, calls, arities):
             extra["SetViewValue"] = ("?", 5)
         else:
             extra["GetViewValue"] = ("?", 4)
+    if algorithm.clause == CANONICAL:
+        extra.update({"ToNumber": ("!", 1), "ToString": ("!", 1)})
+    if algorithm.clause == INDEX_GET:
+        extra["OrdinaryGet"] = ("?", 3)
+    if algorithm.clause == INDEX_HAS:
+        extra["OrdinaryHasProperty"] = ("?", 2)
+    if algorithm.clause == INDEX_SET:
+        extra.update({"TypedArraySetElement": ("?", 3), "OrdinarySet": ("?", 4)})
     if algorithm.clause == TYPED_INIT:
         extra["ToIndex"] = ("?", 1)
     if algorithm.clause == TYPED_VALIDATE:
@@ -447,7 +458,7 @@ def audit(algorithm, calls, arities):
     for name in calls.other:
         require(name in syntax, f"unexpected call or node {name}")
     expected = {"ToPropertyKey": 1, "GetSuperBase": 1, "IsLooselyEqual": 12, "Array.prototype.at": 1,
-                "NumericToRawBytes": 1}
+                "NumericToRawBytes": 1, "CanonicalNumericIndexString": 2}
     require(calls.assertions == expected.get(algorithm.name, 0),
             "unexpected ! assertion of normal completion")
 

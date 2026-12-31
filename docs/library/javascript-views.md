@@ -466,6 +466,59 @@ connects a successful write to a read through another in-bounds view
 of the same local bytes and element type. It accounts for rounding and
 preserves the bytes outside the write.
 
+## Which string selects an element?
+
+The string `"0"` selects element zero. Four other spellings illustrate
+why it takes two tests to decide where a lookup goes.
+
+| Key | Canonical numeric key | Possible element | Where lookup goes |
+|---|---|---|---|
+| `"0"` | +0 | 0 | Indexed access |
+| `"-0"` | −0 | None | Indexed access |
+| `"NaN"` | NaN | None | Indexed access |
+| `"00"` | No | None | Ordinary property |
+| `"0.0"` | No | None | Ordinary property |
+
+[`CanonicalNumericIndexString`](../../examples/javascript/canonical.hthr)
+handles `"-0"` first. It then parses the string as a Number, prints
+that Number, and compares the UTF-16 code units with the input. A
+canonical string stays on the indexed path even if the Number could
+never identify an element. For example, a prototype property named
+`"-0"` cannot rescue a miss. A Symbol goes directly to the ordinary path.
+
+[`DecimalKey::key_iff`](../../examples/javascript/canonical_unique.hthr)
+quantifies over **every JS string** and **every natural number below
+2⁵³**. Parsing the string as a canonical numeric key and accepting
+that Number as index `i` succeeds exactly when the input equals the
+decimal spelling of `i`. This covers the key itself. The length check
+still has to pass.
+
+The forward direction uses the [inverse for exact binary64
+integers](../../examples/javascript/typed_indices.hthr), including
+the exclusion of negative zero. The other direction uses the
+[decimal BigInt spelling](../../examples/javascript/radix_decimal.hthr)
+to follow the actual string parser and its rounding rule. No allowed
+choice beyond the twentieth significant digit can affect a safe index.
+The result holds for every parsing policy and every extension of
+[the index formatter](../../examples/javascript/decimal_keys.hthr)
+to the other Numbers. The table describes ECMAScript's usual decimal
+spelling. The theorem does not require a total implementation of that
+formatter for unrelated Numbers.
+
+[The three internal methods](../../examples/javascript/typed_methods.hthr)
+use a [target](../../examples/javascript/typed_target.hthr) with a
+proof that its identity selects these slots. For an indexed key,
+`HasProperty` and `Get` ignore the prototype. `Set` with the target
+as receiver calls `TypedArraySetElement` even if the index will be
+invalid. With a different receiver the order changes. First test
+validity. On a miss, return true. On a hit, call `OrdinarySet` with the
+**original receiver**, starting from the state after the check.
+[The proofs](../../examples/javascript/typed_keys.hthr) keep that
+state because even a failed check can read a shared length.
+Ordinary fallback uses the translated [ordinary
+methods](../../examples/javascript/ordinary.hthr) with the caller's
+own-property operations and prototype chain.
+
 ### An engine difference with a second receiver
 
 The [Test262 runner](../../scripts/ecma-import/shell_tests.py) exercises
@@ -498,9 +551,36 @@ console.log(result, calls, Object.hasOwn(receiver, "0"))
 | SpiderMonkey 128.14 | 212 | 12 | 4 | `true 0 true` |
 | QuickJS 2025-04-26 | 160 | 0 | 68 | `true 0 false` |
 
-The pinned Set method returns true here before converting the value
-or creating a property on the receiver. With the array itself as
-receiver, Set calls `TypedArraySetElement` and conversion runs.
+[`TypedTarget::empty_other`](../../examples/javascript/typed_receiver.hthr)
+proves that the result on `"0"` is true and the **entire heap** is
+unchanged, for every element type on a local buffer, any value and
+any distinct receiver. The only formatting premise is that positive
+zero prints as `"0"`. `minus_other` proves the same conclusion on
+`"-0"` without a length, memory or formatting premise. The array itself
+as receiver still runs the value conversion. `own_throw` and
+`minus_own` preserve its exception or the state it leaves behind.
+
+```sh
+python3 scripts/ecma-import/compare-typedreceiver.py --engine node --replay
+```
+
+The [fixture](../../scripts/ecma-import/typedreceiver-cases.js) varies
+the constructor (`Uint8Array` or `BigInt64Array`), the sign of the
+zero string, whether the receiver is extensible and whether `valueOf`
+throws null. It records the completion, conversion count and final
+own-property flag. The [model observation](../../examples/javascript/typed_receiver_probe.hthr)
+starts at the internal method with that String key. The prediction is
+independent of how the value and receiver objects implement their
+methods. The engine enters through `Reflect.set`.
+
+Chromium 156, Firefox 153.5.1, Node 26.15.1 and QuickJS 2025-04-26
+agreed on all 16 inputs each. Node 24.22.3 and SpiderMonkey 128.14
+each differed on all 16. Node called `valueOf` and propagated the
+throw in eight cases. SpiderMonkey created the property on extensible
+receivers and returned false on the others. The runner proves the
+16 predictions and an inequality for each of the 32 distinct
+disagreements, then exits unsuccessfully if there is any disagreement.
+These are separate from the Test262 counts above.
 
 ## Writing through a second view
 

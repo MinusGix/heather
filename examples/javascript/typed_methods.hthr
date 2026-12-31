@@ -1,0 +1,56 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::typed_target;
+
+// ECMA-262 #sec-typedarray-hasproperty
+fn TypedTarget::has<S>(t: TypedTarget<S>, key: PropertyKey) → Eval<ViewHeap<S>, Option<Bool>> {
+    let index := match key {
+        StringKey(text) => text.numeric_index(t.policy, t.digits),
+        SymbolKey(_) => None,
+    };
+    match index {
+        None => t.ordinary.has(t.id, key, t.prototype).map(λ b => Some(b)),
+        Some(n) => t.m.valid_index(t.view, n),
+    }
+}
+
+// ECMA-262 #sec-typedarray-get
+fn TypedTarget::get<S>(t: TypedTarget<S>, key: PropertyKey, receiver: Value) → Eval<ViewHeap<S>, Option<Value>> {
+    let index := match key {
+        StringKey(text) => text.numeric_index(t.policy, t.digits),
+        SymbolKey(_) => None,
+    };
+    match index {
+        None => t.ordinary.get(t.id, key, receiver, t.prototype).map(λ v => Some(v)),
+        Some(n) => t.m.get_element(t.view, n),
+    }
+}
+
+// ECMA-262 #sec-typedarray-set
+fn TypedTarget::set<S>(
+    t: TypedTarget<S>,
+    key: PropertyKey,
+    value, receiver: Value,
+    nan: Interchange::Choices,
+) → Eval<ViewHeap<S>, Option<Bool>> {
+    let index := match key {
+        StringKey(text) => text.numeric_index(t.policy, t.digits),
+        SymbolKey(_) => None,
+    };
+    let ordinary := t.ordinary.set(t.id, key, value, receiver, t.prototype).map(λ b => Some(b));
+    match index {
+        None => ordinary,
+        Some(n) => {
+            if Object(t.id).same_value(receiver) {
+                t.m.set_element(t.symbol, t.policy, t.view, n, value, nan).map(λ done => done.map(λ _ => true))
+            } else {
+                let valid <- t.m.valid_index(t.view, n);
+                match valid {
+                    None => Eval::pure(None),
+                    Some(false) => Eval::pure(Some(true)),
+                    Some(true) => ordinary,
+                }
+            }
+        },
+    }
+}

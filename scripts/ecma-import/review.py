@@ -25,8 +25,10 @@ import view_editions
 import typed_create
 import typed_create_emit
 import typed_index
+import typed_key
+import typed_key_emit
 import typed_index_emit
-from source import TYPED_ELEMENT_OPS
+from source import INDEX_KEYS, TYPED_ELEMENT_OPS
 from source import TYPED_CONSTRUCTION, TYPED_VALIDATE
 import typed_emit
 import typed_views
@@ -242,6 +244,7 @@ import view_setters;
 import typed_dispatch;
 import typed_creation;
 import typed_elements;
+import typed_methods;
 import bigint_text;
 import bigint_arithmetic;
 import bigint_partial;
@@ -414,6 +417,9 @@ import references;"""]
             rule = resolved
         if rule.clause == DATE and helper:
             parts.append(draft.comparison(helper, rule))
+            continue
+        if rule.clause in INDEX_KEYS:
+            parts.append(typed_key_emit.compare(rule, typed_key.read(rule).plan))
             continue
         if rule.clause in TYPED_ELEMENT_OPS:
             parts.append(typed_index_emit.compare(rule, typed_index.read(rule, earlier=digest == ES2025).plan))

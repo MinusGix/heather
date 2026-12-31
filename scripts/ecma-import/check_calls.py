@@ -19,7 +19,8 @@ import view_model
 import typed_views
 import typed_create
 import typed_index
-from source import TYPED_CONSTRUCTION, TYPED_ELEMENT_OPS, IS_VIEW, TYPED_ACCESSORS, TYPED_VIEWS
+import typed_key
+from source import CANONICAL, INDEX_METHODS, TYPED_CONSTRUCTION, TYPED_ELEMENT_OPS, IS_VIEW, TYPED_ACCESSORS, TYPED_VIEWS
 import element_table
 from source import VIEW_METHODS
 import predicate_model
@@ -261,7 +262,14 @@ def check_site(rule, site, variables, catalog):
         raise ValueError(f"wrong completion marker for {site.name}")
     data = {"name": site.name, "kind": site.kind, "marker": site.marker, "result": decl.result}
     normal = NORMAL.get((rule.name, site.name))
-    if rule.name == "IsLooselyEqual" and site.name in ("ToNumber", "IsLooselyEqual"):
+    if rule.name == "CanonicalNumericIndexString":
+        # KeyReader has followed the reaching definition of the Number.
+        required = {"ToNumber": "String", "ToString": "Number"}.get(site.name)
+        if (not required or site.marker != "!" or len(site.args) != 1
+                or variables.get(site.args[0]) != required):
+            raise ValueError("expected ! ToNumber on the String or ! ToString on its Number")
+        data["normal"] = "canonical_laws.hthr / JSString::index_calls"
+    elif rule.name == "IsLooselyEqual" and site.name in ("ToNumber", "IsLooselyEqual"):
         if site.name == "ToNumber":
             if site.marker != "!":
                 raise ValueError("expected ! ToNumber on a Boolean or String")
@@ -691,7 +699,9 @@ def width_step(rule, flow, text, path, catalog):
 def check_view(rule, catalog):
     # A getter can use the slots only after its brand check. The view
     # union also narrows on the two arms of the DataView slot test.
-    if rule.clause in TYPED_ELEMENT_OPS:
+    if rule.clause in INDEX_METHODS:
+        reader = typed_key.read(rule)
+    elif rule.clause in TYPED_ELEMENT_OPS:
         reader = typed_index.read(rule)
     elif rule.clause in TYPED_CONSTRUCTION:
         reader = typed_create.read(rule)
@@ -779,8 +789,12 @@ def check_bytes(rule, catalog):
 
 def check_rule(rule, catalog):
     """Visit both branches, including the effects of early return and throw."""
+    if rule.clause == CANONICAL:
+        # Also run ordinary flow analysis to record the parameter type
+        # and the reaching definition for both normal completions.
+        typed_key.read(rule)
     if (rule.clause in VIEW_HEADERS or rule.clause in TYPED_VIEWS or rule.clause in TYPED_CONSTRUCTION
-            or rule.clause in TYPED_ELEMENT_OPS):
+            or rule.clause in TYPED_ELEMENT_OPS or rule.clause in INDEX_METHODS):
         return check_view(rule, catalog)
     if rule.clause in BUFFER_HEADERS:
         return check_buffer(rule, catalog)

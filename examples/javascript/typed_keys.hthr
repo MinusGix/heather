@@ -1,0 +1,92 @@
+// A canonical numeric key never falls through to the prototype on a
+// read, including when the Number is NaN or negative zero.
+import self::typed_methods;
+import self::typed_local;
+import self::equality;
+
+namespace TypedTarget {
+    theorem indexed<S>(
+        t: TypedTarget<S>, text: JSString, n: JSNumber, receiver: Value,
+        hit: text.numeric_index(t.policy, t.digits) = Some(n),
+    ):
+        t.has(StringKey(text)) = t.m.valid_index(t.view, n)
+            ∧ t.get(StringKey(text), receiver) = t.m.get_element(t.view, n)
+    {
+        ⟨by rw(has, hit), by rw(get, hit)⟩
+    }
+
+    theorem own_set<S>(
+        t: TypedTarget<S>, text: JSString, n: JSNumber, value: Value, nan: Interchange::Choices,
+        hit: text.numeric_index(t.policy, t.digits) = Some(n),
+    ):
+        t.set(StringKey(text), value, Object(t.id), nan) =
+        t.m.set_element(t.symbol, t.policy, t.view, n, value, nan).map(λ done => done.map(λ _ => true))
+    {
+        have same: Object(t.id).same_value(Object(t.id)) :=
+            Value::object_is_iff(Object(t.id), Object(t.id)).mpr(Refl());
+        by rw(set, hit, same)
+    }
+
+    theorem other_set<S>(
+        t: TypedTarget<S>, text: JSString, n: JSNumber, value, receiver: Value, nan: Interchange::Choices,
+        hit: text.numeric_index(t.policy, t.digits) = Some(n),
+        other: Object(t.id) ≠ receiver,
+    ):
+        t.set(StringKey(text), value, receiver, nan) =
+        t.m.valid_index(t.view, n).bind(λ valid => match valid {
+            None => Eval::pure(None),
+            Some(false) => Eval::pure(Some(true)),
+            Some(true) => t.ordinary.set(t.id, StringKey(text), value, receiver, t.prototype).map(λ b => Some(b)),
+        })
+    {
+        have no: Object(t.id).same_value(receiver) = false :=
+            Bool::eq_false_of_not_true(λ ok => other(Value::object_is_iff(Object(t.id), receiver).mp(ok)));
+        by rw(set, hit, no)
+    }
+
+    theorem other_miss<S>(
+        t: TypedTarget<S>, text: JSString, n: JSNumber, value, receiver: Value, nan: Interchange::Choices,
+        s, after: ViewHeap<S>,
+        hit: text.numeric_index(t.policy, t.digits) = Some(n),
+        other: Object(t.id) ≠ receiver,
+        miss: t.m.valid_index(t.view, n).run(s) = (Ok(Some(false)), after),
+    ): t.set(StringKey(text), value, receiver, nan).run(s) = (Ok(Some(true)), after) {
+        by rw(other_set(t, text, n, value, receiver, nan, hit, other), Eval::bind, miss)
+    }
+
+    theorem other_hit<S>(
+        t: TypedTarget<S>, text: JSString, n: JSNumber, value, receiver: Value, nan: Interchange::Choices,
+        s, after: ViewHeap<S>,
+        hit: text.numeric_index(t.policy, t.digits) = Some(n),
+        other: Object(t.id) ≠ receiver,
+        yes: t.m.valid_index(t.view, n).run(s) = (Ok(Some(true)), after),
+    ):
+        t.set(StringKey(text), value, receiver, nan).run(s) =
+        t.ordinary.set(t.id, StringKey(text), value, receiver, t.prototype).map(λ b => Some(b)).run(after)
+    {
+        by rw(other_set(t, text, n, value, receiver, nan, hit, other), Eval::bind, yes)
+    }
+
+    theorem named<S>(
+        t: TypedTarget<S>, text: JSString, value, receiver: Value, nan: Interchange::Choices,
+        plain: text.numeric_index(t.policy, t.digits) = None,
+    ):
+        t.has(StringKey(text)) = t.ordinary.has(t.id, StringKey(text), t.prototype).map(λ b => Some(b))
+            ∧ t.get(StringKey(text), receiver) =
+        t.ordinary.get(t.id, StringKey(text), receiver, t.prototype).map(λ v => Some(v))
+            ∧ t.set(StringKey(text), value, receiver, nan) =
+        t.ordinary.set(t.id, StringKey(text), value, receiver, t.prototype).map(λ b => Some(b))
+    {
+        ⟨by rw(has, plain), by rw(get, plain), by rw(set, plain)⟩
+    }
+
+    theorem symbol_key<S>(t: TypedTarget<S>, id: ℕ, value, receiver: Value, nan: Interchange::Choices):
+        t.has(SymbolKey(id)) = t.ordinary.has(t.id, SymbolKey(id), t.prototype).map(λ b => Some(b))
+            ∧ t.get(SymbolKey(id), receiver) =
+        t.ordinary.get(t.id, SymbolKey(id), receiver, t.prototype).map(λ v => Some(v))
+            ∧ t.set(SymbolKey(id), value, receiver, nan) =
+        t.ordinary.set(t.id, SymbolKey(id), value, receiver, t.prototype).map(λ b => Some(b))
+    {
+        ⟨Refl(), Refl(), Refl()⟩
+    }
+}

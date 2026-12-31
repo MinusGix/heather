@@ -21,7 +21,7 @@ namespace JSNumber {
         }
     }
 
-    theorem finite_index(f: Finite(binary64), i: ℕ):
+    theorem finite_element_iff(f: Finite(binary64), i: ℕ):
         element_index(FFin(f)) = Some(i) ↔ fval(binary64, f) ≈ Rat::of_int(OfNat(i)) ∧ FFin(f) ≠ zero(true)
     {
         have rule := index_iff(FFin(f), i);
@@ -48,7 +48,7 @@ namespace JSNumber {
 }
 
 theorem JSSize::usable(i: JSSize): i.number().element_index() = Some(i.value) {
-    JSNumber::finite_index(JSNumber::whole(i.value, i.valid), i.value).mpr(
+    JSNumber::finite_element_iff(JSNumber::whole(i.value, i.valid), i.value).mpr(
         ⟨i.exact, JSNumber::not_negative(i.value, i.valid)⟩
     )
 }

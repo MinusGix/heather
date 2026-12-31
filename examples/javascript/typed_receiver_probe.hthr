@@ -1,0 +1,95 @@
+// Instrument both possible side effects with one tape. The prediction
+// quantifies over all callback, receiver and prototype implementations.
+// It therefore covers both a throwing valueOf and a frozen receiver.
+import self::typed_receiver;
+
+namespace ReceiverProbe {
+    fn Heap → Sort { ViewHeap<ℕ × Bool> }
+
+    struct Base {
+        vm: Calls<Heap>,
+        ordinary: Ordinary<Heap>,
+        prototype: Eval<Heap, Option<InternalMethods<Heap>>>,
+        symbol: ℕ,
+        policy: NumericText::Policy,
+        digits: DecimalFormat,
+        agent: BufferAgent,
+        pick: ReadSource,
+        nan: Interchange::Choices,
+    }
+
+    fn target(base: Base, name: TypedArrayName) → TypedTarget<ℕ × Bool> {
+        let view := TypedView::mk(0, name, 0, Some(0), Some(0));
+        let table := λ (id: ℕ) => if id == 1 { ViewSlot(WithElements(view)) } else { NoBufferSlot };
+        let m := ViewObjects::mk(base.vm, table, base.agent, base.pick);
+        TypedTarget::mk(m, 1, view, Refl(), base.symbol, base.policy, DecimalKey::extend(base.digits),
+            base.ordinary, base.prototype)
+    }
+
+    fn initial → Heap {
+        ViewHeap::mk(λ _ => LocalBuffer([], None), CandidateExecution::initial, (0, false))
+    }
+
+    fn report(pair: Result<Option<Bool>, Value> × Heap) → Result<Option<Bool>, Value> × ℕ × Bool {
+        (pair.fst, pair.snd.other)
+    }
+
+    fn attempt(
+        t: TypedTarget<ℕ × Bool>,
+        key: JSString,
+        receiver, value: ℕ,
+        nan: Interchange::Choices,
+    ) → Result<Option<Bool>, Value> × ℕ × Bool {
+        report(t.set(StringKey(key), Object(value), Object(receiver), nan).run(initial))
+    }
+
+    theorem observe(
+        t: TypedTarget<ℕ × Bool>, key: JSString, receiver, value: ℕ, nan: Interchange::Choices,
+        ok: t.set(StringKey(key), Object(value), Object(receiver), nan).run(initial) = (Ok(Some(true)), initial),
+    ): attempt(t, key, receiver, value, nan) = (Ok(Some(true)), 0, false) {
+        cong_fn(report, ok)
+    }
+
+    theorem positive(
+        t: TypedTarget<ℕ × Bool>, receiver, value: ℕ, nan: Interchange::Choices, d: DecimalFormat,
+        format: t.digits = DecimalKey::extend(d),
+        empty: t.view.length = Some(0),
+        different: Object(t.id) ≠ Object(receiver),
+    ): attempt(t, JSString::ascii("0"), receiver, value, nan) = (Ok(Some(true)), 0, false) {
+        have zero: t.digits.number(JSNumber::zero(false)) = JSString::ascii("0") := {
+            rw(format);
+            DecimalKey::prints_zero(d)
+        };
+        observe(t, JSString::ascii("0"), receiver, value, nan, t.empty_other(
+            Object(value), Object(receiver), nan, initial, [], None, zero, empty, Refl(), different,
+        ))
+    }
+
+    theorem negative(
+        t: TypedTarget<ℕ × Bool>, receiver, value: ℕ, nan: Interchange::Choices,
+        different: Object(t.id) ≠ Object(receiver),
+    ): attempt(t, JSString::ascii("-0"), receiver, value, nan) = (Ok(Some(true)), 0, false) {
+        observe(t, JSString::ascii("-0"), receiver, value, nan,
+            t.minus_other(Object(value), Object(receiver), nan, initial, different))
+    }
+
+    fn run(
+        base: Base,
+        name: TypedArrayName,
+        key: JSString,
+        receiver, value: ℕ,
+    ) → Result<Option<Bool>, Value> × ℕ × Bool {
+        attempt(target(base, name), key, receiver, value, base.nan)
+    }
+
+    theorem no_effect(
+        base: Base, name: TypedArrayName, key: JSString, receiver, value: ℕ,
+        spelling: key = JSString::ascii("0") ∨ key = JSString::ascii("-0"), different: Object(1) ≠ Object(receiver),
+    ): run(base, name, key, receiver, value) = (Ok(Some(true)), 0, false) {
+        let t := target(base, name);
+        match spelling {
+            Inl(plus) => { rw(plus); positive(t, receiver, value, base.nan, base.digits, Refl(), Refl(), different) },
+            Inr(minus) => { rw(minus); negative(t, receiver, value, base.nan, different) },
+        }
+    }
+}
