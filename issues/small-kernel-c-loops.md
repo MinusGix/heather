@@ -4,7 +4,7 @@ status: open
 labels: [kernel,performance]
 area: kernel
 created: 2026-12-29
-updated: 2026-12-30
+updated: 2026-12-31
 ---
 
 The model and the imported bodies in [the C example](../examples/c/README.md)
@@ -209,6 +209,38 @@ of each declaration. Numbering starts at zero.
   header and parse of the two functions. All thirteen names agree
   between the two targets. The two writer cases also have identical
   lists of seven. These counts are per proof file.
+
+## Which limits follow the theorem?
+
+Using [named extraction](../examples/c/README.md#replay-one-named-theorem)
+on the examples at `7f29a7281`, the reference kernel checked all
+689 slots for `C::First::exact` and 784 for the pair `Within::fails`
+and `Exact::allows`. In the latter project the full 5,900 entries
+include two unfinished lexer tests, `adjacent` and `pairs`. Neither
+is needed by the rule. Extraction retains types, proofs and opaque
+dependencies and adds no assumptions.
+
+Repeat with the [libuv edit](../docs/surveys/c-identical-objects.md)
+and [compiled callers](../docs/surveys/c-caller-range.md). Each row
+selects names below `C::Object::Scalar`. Each arena replay completed
+with zero axioms. These numbers count slots starting at zero.
+
+| Wire | Roots | Entries | Reference at 100 million steps per declaration |
+| --- | --- | ---: | --- |
+| libuv counterexample | `Edit::refutes` | 762 | 1 unfinished, 1 dependent |
+| libuv exact condition | `Edit::exhaustive` and `Edit::keeps` | 1,342 | 7 unfinished, 1 dependent |
+| index counterexample | `Edit::refutes` | 800 | 2 unfinished, 1 dependent |
+| compiled caller comparison | `Forward::compare` | 12,919 | Hit the 8 GiB address space limit |
+| one Windows comparison | `Forward::Pair63::answers` | 16,439 | Arena only |
+
+For the first row, the failure remained at `--fuel 5000000000`.
+Slot 760 is `Edit::different` and 761 is `Edit::refutes`. The two
+standalone `parsed` lemmas are absent from this slice. Testing the
+witness itself invokes the source reader by conversion. In the second
+row all three `parsed` proofs reached the limit, as did `tested`,
+`admitted`, `included` and `exhaustive`. In the third row `different`
+and `inside` ran out. The failing computations are still required by
+the selected results. Reducing import size alone cannot finish them.
 
 ## Done when
 

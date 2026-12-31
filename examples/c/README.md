@@ -1944,3 +1944,44 @@ The [node count](../../docs/surveys/c-source-survey.md#replay-measurements)
 is above the default input budget. Raising that limit for this file
 does not relax the kernel's proof requirements. Check that `axioms`
 is zero and both `unfinished` and `dependent` are empty.
+
+### Replay one named theorem
+
+To check just the theorem characterizing the first match or an invalid
+read, use the full file from the preceding step. For the source
+replacement rule alone, start at the second example.
+
+```sh
+cargo build --release -p heather-k1-modules --example proof_slice
+slice=target/release/examples/proof_slice
+h=target/release/heather
+f=target/c_combined_examples
+"$slice" "$f.hthr" "$f.k1" target/search-only C::First::exact
+"$h" replay --json target/search-only/proof.k1
+"$h" replay --arena --json target/search-only/proof.k1
+```
+
+```sh
+cargo build --release -p heather-k1-modules --example proof_slice
+h=target/release/heather
+s=examples/c/scalar/within.hthr
+"$h" check --root . --cache target/k1-cache --wire-out target/within.k1 "$s"
+target/release/examples/proof_slice "$s" target/within.k1 target/within-only \
+  C::Object::Scalar::Within::fails C::Object::Scalar::Exact::allows
+"$h" replay --json target/within-only/proof.k1
+"$h" replay --arena --json target/within-only/proof.k1
+```
+
+Omit the output directory and names to list the original slot numbers,
+modules and declarations. The [extractor](../../crates/k1-modules/examples/proof_slice.rs)
+relinks the source and checks its serialization against the supplied
+wire. It follows references in types and proofs, keeps entire inductive
+blocks, rejects dependencies on axioms and renumbers the selection.
+Decoding and restoring the original numbers must reproduce the selected
+declarations byte for byte. Inspect `slots.tsv` next to `proof.k1`.
+Use a new directory for each selection.
+
+Both kernels checked 689 entries for `C::First::exact` and 784 for
+the two replacement lemmas. This verifies the generic rules. A claim
+about an individual build also needs its concrete import and execution
+proofs. [Some still exceed the reference kernel's resources](../../issues/small-kernel-c-loops.md).
