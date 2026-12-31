@@ -106,6 +106,7 @@ fn exits(ast: &s::Ast<'_>, i: Index) -> [Option<(&'static str, s::Span)>; 2] {
     let (mut found, mut todo) = ([None; 2], vec![(i, true)]);
     let jumps = |i: Index, own| if own { jump(ast, i).map(|way| (way.word(), ast[i].span)) } else { None };
     while let Some((i, own)) = todo.pop() {
+        found[1] = found[1].or(jumps(i, own));
         match &ast[i].kind {
             // What a function does when it is called is its own.
             X::Lambda(..) | X::By(_) => continue,
@@ -180,7 +181,7 @@ fn goes_on(ast: &s::Ast<'_>, i: Index) -> bool {
         X::Call(..) if let Some(block) = ast.names_first(i) => goes_on(ast, block),
         &X::If { yes, no, .. } => goes_on(ast, yes) || goes_on(ast, no),
         X::Match(_, _, _, arms) => arms.is_empty() || arms.iter().any(|a| goes_on(ast, a.kind.body)),
-        _ => true,
+        _ => jump(ast, i).is_none(),
     }
 }
 

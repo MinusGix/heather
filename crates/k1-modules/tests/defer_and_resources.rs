@@ -216,8 +216,8 @@ fn linear_and_resource_sigs_hydrate_and_invalidate_module_cache() {
         fn close(d: &mut Disk, f: merge(d) File) -> Unit { d = Disk::mk(f.fd); }
     "#;
     let rechecked = open(&cache.0, &[("std::core::pair", pair_mod), ("reslib", lib_v2), ("app", app)]).unwrap();
-    assert!(rechecked.checked.contains(&"reslib".to_string()));
-    assert!(rechecked.checked.contains(&"app".to_string()));
+    assert!(rechecked.checked.contains("reslib"));
+    assert!(rechecked.checked.contains("app"));
     rechecked.with_client("app", |client| {
         let elab = client.elaborate("import reslib; fn probe(d: &mut Disk) -> Unit { let f := open(&mut d); close(&mut d, f); }")?;
         let m = elab.module();
@@ -235,6 +235,6 @@ fn linear_and_resource_sigs_hydrate_and_invalidate_module_cache() {
         fn open(d: &mut Disk) -> split(d) File { File::mk(d.id) }
         fn close(d: &mut Disk, f: merge(d) File) -> Unit { d = Disk::mk(f.fd); }
     "#;
-    let err = build(&cache.0, &[("std::core::pair", pair_mod), ("reslib", lib_v3), ("app", app)]).err().expect("non-linear split(d) File must fail");
+    let err = build(&cache.0, &[("std::core::pair", pair_mod), ("reslib", lib_v3), ("app", app)]).expect_err("non-linear split(d) File must fail");
     assert!(err.to_string().contains("expects a linear return type"), "{err}");
 }

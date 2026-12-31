@@ -189,7 +189,7 @@ pub(super) fn units(files: &[files::Source], chosen: &[Chosen]) -> Vec<files::So
                 "native::text" => has_text,
                 "native::lines" => has_lines,
                 "native::arguments" => has_args,
-                "native::growing" | "native::room_vec" => has_memory,
+                "native::slots" | "native::growing" | "native::room_vec" => has_memory,
                 s if s.starts_with("native::owning::") => has_memory,
                 _ => false,
             };
@@ -470,7 +470,7 @@ fn upfront_choice(q: &Questions, discovered: &[ReachableCall], useless: &[String
             if let [only] = &direct[..] {
                 let single_caller = callers_of.get(only).is_some_and(|cs| cs.iter().all(|&caller| caller == exp.as_str()));
                 let modest = fns.at(only).is_some_and(|i| fns.whole_size(i, &[]) <= THIN_CALLEE_SIZE);
-                if single_caller && modest && !q.is_extern_path(only) { skip_thin.insert(*only); }
+                if single_caller && modest && !q.is_extern_path(only) && !q.resource_info.is_boundary_fn(only) { skip_thin.insert(*only); }
             }
         }
     }
@@ -536,6 +536,18 @@ fn upfront_choice(q: &Questions, discovered: &[ReachableCall], useless: &[String
             }
         } else if fns.at(&ext.path).is_none_or(|i| !fns.1.contains(&i)) {
             unprobed_externs.push(ext);
+        }
+    }
+
+    // Always select every eligible linear-resource / Option B boundary function so `by read`
+    // emits `Native::Code::call` boundaries for `Native::Resource::Bridge` verification.
+    if !q.resource_info.is_empty() {
+        for c in discovered {
+            if eligible(c) && q.resource_info.is_boundary_fn(&c.path) {
+                selected
+                    .entry(c.path.clone())
+                    .or_insert((c, "it is a linear resource boundary".to_owned()));
+            }
         }
     }
 

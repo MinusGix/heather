@@ -461,6 +461,7 @@ impl Module {
         if !fam.eta || fam.co { return None }
         let params_len = fam.params.len();
         if args.len() <= params_len { return None }
+        let is_pair = self.global_name(family).rsplit("::").next() == Some("Pair");
         let ctor = fam.first_constructor();
         let mut recv = args[params_len].clone();
         let mut fuel = Fuel::new(200_000);
@@ -480,6 +481,16 @@ impl Module {
                     return Some(out);
                 }
                 Node::Const(cid, clevels) => {
+                    // Never unfold `&mut` / Option B runtime functions or `Pair`-returning calls
+                    // through a projection (doing so skips them in the call graph and inlines
+                    // linear resource boundaries like `OpenFdList::new`/`push` and `read_fd_line`).
+                    if is_pair
+                        || self.lends.contains_key(cid)
+                        || self.resource_sigs.contains_key(cid)
+                        || self.is_linear_family(family)
+                    {
+                        return None;
+                    }
                     if let Some(&Some(body)) = self.definitions.get(*cid as usize) {
                         let Ok(mut next) = fuel.levels(&self.db.borrow().export(body).ok()?, clevels) else { return None };
                         let mut applied = 0;
@@ -548,7 +559,7 @@ impl Module {
             let name = self.global_name(*cid);
             if matches!(name.as_str(), "Operator::Order::le" | "Operator::Order::lt") { return true }
             let short = name.rsplit("::").next().unwrap_or(&name);
-            if matches!(short, "And" | "Or" | "Iff" | "Not" | "Exists" | "Eq" | "False" | "True" | "Le" | "Lt") {
+            if matches!(short, "And" | "Or" | "Iff" | "Not" | "Exists" | "Eq" | "False" | "True" | "Le" | "Lt" | "IsTrue" | "Written") {
                 return true;
             }
             let next = self.unfold_type_once(&cur);
@@ -772,7 +783,7 @@ impl Module {
                     "BitVec" => {
                         return args.first().is_some_and(|w| matches!(nat_value(&self.unfold_type(w, 4)), Some(8 | 16 | 32 | 64)));
                     }
-                    "List" => {
+                    "List" | "Slots" => {
                         return args.first().is_some_and(|elem| {
                             let elem = self.unfold_type(elem, 8);
                             let (eh, eargs) = elem.spine();

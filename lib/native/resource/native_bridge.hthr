@@ -66,19 +66,25 @@ namespace Native::Resource::Bridge {
         sig: Signature,
         locals: ℕ,
         reg_bound: ℕ,
-        // Optional resource-IR operation override for a `Native::Code::set` defining register `dst = ts.size`.
+        // Optional resource-IR operation override for a `Native::Code::set` at preorder node `id`.
         // `None` means a pure scalar computation (`Op::plain(dst)`).
         op_at: ℕ → Option<Op>,
-        // Maps a `Native::Code` scope register number `r` to a resource `Origin` (default `Origin::reg(r)`,
-        // or `Origin::local(j)` for stack-allocated local owners).
-        arg_origin: ℕ → Origin,
-        // For each `block` or `repeat` starting at scope size `base`, which joined/loop-carried values
+        // Maps `(call_node_id, r)` for a `Native::Code::call` at preorder node `call_id` to a
+        // resource `Origin` (default `λ _ r => Origin::reg(r)`).
+        arg_origin: ℕ → ℕ → Origin,
+        // For each `block` or `repeat` at preorder node `id`, which joined/loop-carried values
         // are linear (`true` → transfer via `Op::move_`) vs plain (`false` → `Op::plain`).
         linear_join: ℕ → List<Bool>,
+        // Optional per-arm resource ops (`yes_op`, `no_op`) run at entry to the two arms of a
+        // `Native::Code::branch` at preorder node `id` (e.g. `Op::unpack` on a `Kept` `Result`/`Option`).
+        branch_at: ℕ → Option<Op × Op>,
+        // Optional resource-IR op run immediately before `outline_jump` at a `Native::Code::jump`
+        // preorder node `id` (e.g. `Op::pack` on a `Kept` sum or loop `Leaving` block join).
+        jump_at: ℕ → Option<Op>,
     }
 
     fn ResourceSpec::plain(sig: Signature, locals, reg_bound: ℕ) → ResourceSpec {
-        ResourceSpec::mk(sig, locals, reg_bound, λ _ => None, Origin::reg, λ _ => [])
+        ResourceSpec::mk(sig, locals, reg_bound, λ _ => None, λ _ r => Origin::reg(r), λ _ => [], λ _ => None, λ _ => None)
     }
 
     // ## Extracting register numbers and labels from `Native::Code`
@@ -132,13 +138,48 @@ namespace Native::Resource::Bridge {
         }
     }
 
-    fn outline_jump(ls: List<LabelKind>, idx: ℕ, srcs: List<ℕ>) → Code {
+    fn is_linear_return(rm: ReturnMode) → Bool {
+        match rm {
+            plain => false,
+            _ => true,
+        }
+    }
+
+    fn exit_linear_flags(sig: Signature, way: ℕ) → List<Bool> {
+        match sig.ways.get(way) {
+            None => [],
+            Some(ws) => ws.returns.map(is_linear_return),
+        }
+    }
+
+    fn max_nat(a, b: ℕ) → ℕ { if a < b { b } else { a } }
+
+    // Two-phase register transfer through fresh scratch registers `tmp .. tmp + srcs.len() - 1`
+    // so parallel permutations or overlaps between `srcs` and `base .. base + srcs.len() - 1`
+    // never collide while still refusing genuine leaks or duplicate linear moves.
+    fn stage_transfer(tmp, base: ℕ, flags: List<Bool>, srcs: List<ℕ>) → Code {
+        Code::seq(
+            transfer_regs(tmp, flags, 0, srcs),
+            transfer_regs(base, flags, 0, from_on(tmp, srcs.len())),
+        )
+    }
+
+    fn outline_jump(sig: Signature, scope_size: ℕ, ls: List<LabelKind>, idx: ℕ, srcs: List<ℕ>) → Code {
         match ls.get(idx) {
             None => Code::skip,
             Some(k) => match k {
-                exit_way(w) => Code::exit(w, srcs),
-                block_join(base, flags, lv) => Code::seq(transfer_regs(base, flags, 0, srcs), Code::leave(lv)),
-                loop_back(base, flags, lv) => Code::seq(transfer_regs(base, flags, 0, srcs), Code::leave(lv)),
+                exit_way(w) => Code::seq(
+                    transfer_regs(scope_size, exit_linear_flags(sig, w), 0, srcs),
+                    Code::exit(w, from_on(scope_size, srcs.len())),
+                ),
+                block_join(base, flags, lv) => Code::seq(
+                    stage_transfer(max_nat(scope_size, base + srcs.len()), base, flags, srcs),
+                    Code::leave(lv),
+                ),
+                loop_back(base, flags, lv) => Code::seq(
+                    stage_transfer(max_nat(scope_size, base + srcs.len()), base, flags, srcs),
+                    Code::leave(lv),
+                ),
             },
         }
     }
@@ -160,13 +201,14 @@ namespace Native::Resource::Bridge {
 
     fn outline_call(
         spec: ResourceSpec,
+        call_id: ℕ,
         ls: List<LabelKind>,
         scope_size: ℕ,
         f: Native::Routine,
         arg_regs: List<ℕ>,
         lbls: List<ℕ>,
     ) → Code {
-        let c := Call::mk(f.name, arg_regs.map(spec.arg_origin));
+        let c := Call::mk(f.name, arg_regs.map(spec.arg_origin(call_id)));
         match (f.ways, lbls) {
             ([us0], [l0]) => {
                 let (dsts0, k0) := call_way_target(ls, scope_size, us0.len(), l0);
@@ -181,41 +223,107 @@ namespace Native::Resource::Bridge {
         }
     }
 
+    // ## Constant-bit tracking for dead-branch elimination during outlining
+
+    fn op_const_bit(o: Native::Op) → Option<Bool> {
+        match o {
+            flag(b) => Some(b),
+            _ => None,
+        }
+    }
+
+    fn set_bit(bits: ℕ → Option<Bool>, r: ℕ, v: Option<Bool>) → ℕ → Option<Bool> {
+        λ k => if Nat::eq_bool(k, r) { v } else { bits(k) }
+    }
+
+    fn mask_bits(bits: ℕ → Option<Bool>, limit: ℕ) → ℕ → Option<Bool> {
+        λ k => if k < limit { bits(k) } else { None }
+    }
+
     // ## Structural outline from `Native::Code` to `Native::Resource::Code`
+
+    fn outline_code_at(
+        spec: ResourceSpec,
+        outs: Native::Ways,
+        ts: Native::Scope,
+        c: Native::Code(outs, ts),
+    ) → List<LabelKind> → (ℕ → Option<Bool>) → ℕ → Code × ℕ {
+        match c {
+            jump(outs, ts, us, l, xs) => λ ls _ id => {
+                let base := outline_jump(spec.sig, ts.size, ls, in_index(outs, us, l), place_nums(us)(xs));
+                let body := match spec.jump_at(id) {
+                    None => base,
+                    Some(jop) => Code::seq(Code::op(jop), base),
+                };
+                (body, Succ(id))
+            },
+            set(_, ts, o, _, _) with (rest) => λ ls bits id => {
+                let dst := ts.size;
+                let step := match spec.op_at(id) {
+                    None => Op::plain(dst),
+                    Some(ro) => ro,
+                };
+                let r := rest(ls, set_bit(bits, dst, op_const_bit(o)), Succ(id));
+                (Code::seq(Code::op(step), r.fst), r.snd)
+            },
+            branch(_, _, cond, _, _) with (yes, no) => λ ls bits id => match bits(cond.n) {
+                None => {
+                    let y := yes(ls, bits, Succ(id));
+                    let n := no(ls, bits, y.snd);
+                    let body := match spec.branch_at(id) {
+                        None => Code::branch(y.fst, n.fst),
+                        Some(ops) => Code::branch(
+                            Code::seq(Code::op(ops.fst), y.fst),
+                            Code::seq(Code::op(ops.snd), n.fst),
+                        ),
+                    };
+                    (body, n.snd)
+                },
+                Some(true) => {
+                    let y := yes(ls, bits, Succ(id));
+                    let body := match spec.branch_at(id) {
+                        None => y.fst,
+                        Some(ops) => Code::seq(Code::op(ops.fst), y.fst),
+                    };
+                    (body, y.snd)
+                },
+                Some(false) => {
+                    let n := no(ls, bits, Succ(id));
+                    let body := match spec.branch_at(id) {
+                        None => n.fst,
+                        Some(ops) => Code::seq(Code::op(ops.snd), n.fst),
+                    };
+                    (body, n.snd)
+                },
+            },
+            block(_, ts, _, _, _) with (first, then) => λ ls bits id => {
+                let base := ts.size;
+                let flags := spec.linear_join(id);
+                let inner_ls := [LabelKind::block_join(base, flags, 0), ..shift_labels(ls)];
+                let f := first(inner_ls, bits, Succ(id));
+                let t := then(ls, mask_bits(bits, base), f.snd);
+                (Code::seq(Code::block(f.fst), t.fst), t.snd)
+            },
+            repeat(_, ts, us, start, _) with (body) => λ ls bits id => {
+                let base := ts.size;
+                let flags := spec.linear_join(id);
+                let init := transfer_regs(base, flags, 0, place_nums(us)(start));
+                let inner_ls := [LabelKind::loop_back(base, flags, 0), ..shift_labels(ls)];
+                let b := body(inner_ls, mask_bits(bits, base), Succ(id));
+                (Code::seq(init, Code::repeat(Code::block(b.fst))), b.snd)
+            },
+            call(outs, ts, f, xs, rs) => λ ls _ id =>
+                (outline_call(spec, id, ls, ts.size, f, place_nums(f.params)(xs), route_indices(outs, f.ways)(rs)), Succ(id)),
+        }
+    }
 
     fn outline_code(
         spec: ResourceSpec,
         outs: Native::Ways,
         ts: Native::Scope,
         c: Native::Code(outs, ts),
-    ) → List<LabelKind> → Code {
-        match c {
-            jump(outs, ts, us, l, xs) => λ ls => outline_jump(ls, in_index(outs, us, l), place_nums(us)(xs)),
-            set(_, ts, _, _, _) with (rest) => λ ls => {
-                let dst := ts.size;
-                let step := match spec.op_at(dst) {
-                    None => Op::plain(dst),
-                    Some(o) => o,
-                };
-                Code::seq(Code::op(step), rest(ls))
-            },
-            branch(_, _, _, _, _) with (yes, no) => λ ls => Code::branch(yes(ls), no(ls)),
-            block(_, ts, _, _, _) with (first, then) => λ ls => {
-                let base := ts.size;
-                let flags := spec.linear_join(base);
-                let inner_ls := [LabelKind::block_join(base, flags, 0), ..shift_labels(ls)];
-                Code::seq(Code::block(first(inner_ls)), then(ls))
-            },
-            repeat(_, ts, us, start, _) with (body) => λ ls => {
-                let base := ts.size;
-                let flags := spec.linear_join(base);
-                let init := transfer_regs(base, flags, 0, place_nums(us)(start));
-                let inner_ls := [LabelKind::loop_back(base, flags, 0), ..shift_labels(ls)];
-                Code::seq(init, Code::repeat(Code::block(body(inner_ls))))
-            },
-            call(outs, ts, f, xs, rs) => λ ls =>
-                outline_call(spec, ls, ts.size, f, place_nums(f.params)(xs), route_indices(outs, f.ways)(rs)),
-        }
+    ) → List<LabelKind> → (ℕ → Option<Bool>) → ℕ → Code {
+        λ ls bits id => outline_code_at(spec, outs, ts, c)(ls, bits, id).fst
     }
 
     fn outline_routine(
@@ -228,7 +336,7 @@ namespace Native::Resource::Bridge {
             spec.sig,
             spec.locals,
             spec.reg_bound,
-            outline_code(spec, outs, Native::Table::of_list(params), c)(exit_labels_from(outs.len(), 0)),
+            outline_code(spec, outs, Native::Table::of_list(params), c)(exit_labels_from(outs.len(), 0), λ _ => None, 0),
         )
     }
 
@@ -578,8 +686,10 @@ namespace Native::Resource::Bridge {
             0,
             3,
             λ _ => None,
-            Origin::reg,
-            λ base => if Nat::eq_bool(base, 2) { [true] } else { [] },
+            λ _ r => Origin::reg(r),
+            λ id => if Nat::eq_bool(id, 0) { [true] } else { [] },
+            λ _ => None,
+            λ _ => None,
         )
     }
 

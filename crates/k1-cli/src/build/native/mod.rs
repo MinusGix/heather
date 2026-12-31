@@ -12,6 +12,7 @@ mod with_memory;
 mod types;
 mod questions;
 mod compile;
+mod resources;
 
 use super::{*, report::Report};
 use heather_k1::{Decl, Fuel};
@@ -43,9 +44,10 @@ const OBJECT: [&[&str]; 9] = [&["native", "guard"], &["native", "object", "forma
 /// What tells what the optimizer did, and which facts would have helped it.
 const REPORT: &[&str] = &["native", "optimize", "report"];
 
-/// Optional modules loaded only when `--contract`, `--note`, `--archive`, or `--extern` is requested,
+/// Optional modules loaded only when `--contract`, `--note`, `--archive`, `--extern`, or linear resources are present,
 /// keeping default builds byte-for-byte identical.
 const CONTRACT: &[&str] = &["native", "contract"];
 const NOTE: &[&str] = &["native", "elf", "note"];
 const ARCHIVE: [&[&str]; 2] = [&["native", "archive", "format"], &["native", "archive", "write"]];
 const COMPOSE: &[&str] = &["native", "object", "compose"];
+const RESOURCE: &[&str] = &["native", "resource", "asked"];

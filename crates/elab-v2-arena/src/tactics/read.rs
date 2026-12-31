@@ -801,6 +801,49 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         false
     }
 
+    /// Whether a `Unit`-typed statement `x` invokes a registered resource/linear boundary or
+    /// `extern C fn` (e.g. `unpin_buf(g)` or a linear consumer returning `Unit`) whose call
+    /// must remain in `Native::Code` in source order rather than being erased because `Unit`
+    /// occupies zero machine registers.
+    pub(super) fn has_unit_effect(&mut self, x: Local) -> bool {
+        let has_res = !self.t.el.module.resource_sigs.is_empty()
+            || self.t.el.module.families.values().any(|f| f.linear);
+        let has_ext = !self.t.el.module.registrations.extern_c.is_empty();
+        if !has_res && !has_ext { return false }
+        let mut stack = vec![x];
+        let mut seen = HashSet::default();
+        while let Some(cur) = stack.pop() {
+            if !seen.insert(cur) { continue }
+            if let N::Global(id, _) = self.t.el.a.get(cur) {
+                if self.t.el.module.registrations.extern_c.contains_key(&id) {
+                    return true;
+                }
+                if self.natives.contains_key(&id) {
+                    if self.t.el.module.resource_sigs.contains_key(&id) {
+                        return true;
+                    }
+                    let mut cur_ty = self.t.el.module.db.borrow().decl_type(id).ok();
+                    while let Some(t) = cur_ty {
+                        let pi_parts = {
+                            let db = self.t.el.module.db.borrow();
+                            db.view(t).filter(|n| n.tag == k1_arena::Tag::Pi).map(|n| {
+                                let mut ch = n.children();
+                                (ch.next().unwrap(), ch.next().unwrap())
+                            })
+                        };
+                        let Some((dom, body)) = pi_parts else { break };
+                        if self.t.el.module.has_linear_type(dom) {
+                            return true;
+                        }
+                        cur_ty = Some(body);
+                    }
+                }
+            }
+            let _ = self.t.el.a.get(cur).map(|y, _| { stack.push(y); Ok(y) });
+        }
+        false
+    }
+
     fn decl_uses_extern_c(&mut self, id: u32) -> bool {
         if let Some(&yes) = self.extern_c_decls.get(&id) { return yes }
         if self.t.el.module.registrations.extern_c.contains_key(&id) {
@@ -1019,7 +1062,8 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 // by the way it was written, for each use of it that comes later.
                 let key = if let View::Run(key, _) = &other { Some(*key) } else { None };
                 let (us, put) = self.put_all(ty)?;
-                if us.is_empty() {
+                let ty_w = self.t.whnf(ty)?;
+                if us.is_empty() && !matches!(self.t.el.a.get(ty_w), N::Unit(_)) {
                     let x = self.view_term(&other)?;
                     return self.refuse(x, "a value of this type is used where it has to be stored, and it has no form in registers")
                 }

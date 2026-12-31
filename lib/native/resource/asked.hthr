@@ -1,0 +1,141 @@
+// What `heather build` asks the kernel when checking linear resources and Option B
+// signatures on compiled `Native::Code` routines. Nothing rests on the bytes returned:
+// the generated `proof.hthr` proves `check_part(...) = RoutineResult::passed` directly
+// inside the kernel.
+import std::core;
+import std::data::bitvec::core;
+import std::data::bytes;
+import std::data::list::list;
+import std::num::nat;
+import std::num::nat::{ Nat::eq_bool };
+import native::answer;
+import native::value;
+import native::code;
+import native::machine::parts;
+import self::syntax;
+import self::check;
+import self::native_bridge;
+
+namespace Native::Resource::Bridge {
+    fn as_byte(n: ℕ) → u8 { BitVec::of_nat(n) }
+
+    fn u32_le(n: ℕ) → List<u8> { Bytes::write_le(4)(n) }
+
+    // ## Environment & ResourceSpec lookup helpers
+
+    fn plain_way(us: List<Native::Ty>) → WaySpec {
+        WaySpec::mk(us.map(λ _ => ReturnMode::plain))
+    }
+
+    fn plain_sig(f: Native::Routine) → Signature {
+        Signature::mk(f.params.map(λ _ => ParamMode::plain), f.ways.map(plain_way))
+    }
+
+    fn lookup_sig(overrides: List<ℕ × Signature>, id: ℕ) → Option<Signature> {
+        match overrides {
+            [] => None,
+            [p, .._] with (rest) => if Nat::eq_bool(p.fst, id) { Some(p.snd) } else { rest },
+        }
+    }
+
+    fn lookup_part_sig(parts: List<Native::Part>, id: ℕ) → Signature {
+        match parts {
+            [] => Signature::mk([], [WaySpec::mk([])]),
+            [p, .._] with (rest) => if Nat::eq_bool(p.f.name, id) { plain_sig(p.f) } else { rest },
+        }
+    }
+
+    // Builds the callee signature environment `G` from explicit resource `overrides`
+    // plus automatic `plain_sig` defaults for every other compiled routine in `parts`.
+    fn env_from_parts(overrides: List<ℕ × Signature>, parts: List<Native::Part>) → ℕ → Signature {
+        λ id => match lookup_sig(overrides, id) {
+            Some(sig) => sig,
+            None => lookup_part_sig(parts, id),
+        }
+    }
+
+    // Lookup table helpers for `ResourceSpec` function fields (`arg_origin`, `linear_join`, `op_at`, `branch_at`).
+    fn origin_of(entries: List<(ℕ × ℕ) × Origin>) → ℕ → ℕ → Origin {
+        match entries {
+            [] => λ _ r => Origin::reg(r),
+            [p, .._] with (rest) => λ id r =>
+                if Nat::eq_bool(p.fst.fst, id) && Nat::eq_bool(p.fst.snd, r) { p.snd } else { rest(id, r) },
+        }
+    }
+
+    fn join_of(entries: List<ℕ × List<Bool>>) → ℕ → List<Bool> {
+        match entries {
+            [] => λ _ => [],
+            [p, .._] with (rest) => λ id => if Nat::eq_bool(p.fst, id) { p.snd } else { rest(id) },
+        }
+    }
+
+    fn op_of(entries: List<ℕ × Op>) → ℕ → Option<Op> {
+        match entries {
+            [] => λ _ => None,
+            [p, .._] with (rest) => λ id => if Nat::eq_bool(p.fst, id) { Some(p.snd) } else { rest(id) },
+        }
+    }
+
+    fn branch_of(entries: List<ℕ × (Op × Op)>) → ℕ → Option<Op × Op> {
+        match entries {
+            [] => λ _ => None,
+            [p, .._] with (rest) => λ id => if Nat::eq_bool(p.fst, id) { Some(p.snd) } else { rest(id) },
+        }
+    }
+
+    // Direct entry point for checking a `Native::Part` (used both by `check_many_outcome`
+    // and by the kernel-checked `theorem resource_k` declarations in `proof.hthr`).
+    fn check_part(G: ℕ → Signature, spec: ResourceSpec, part: Native::Part) → RoutineResult {
+        check_native_routine(G, spec, part.f.ways, part.f.params, part.code)
+    }
+
+    // ## Diagnostic encoding for `heather build`
+
+    fn origin_bytes(o: Origin) → List<u8> {
+        match o {
+            reg(r) => [as_byte(0), ..u32_le(r)],
+            local(j) => [as_byte(1), ..u32_le(j)],
+            forwarded(p) => [as_byte(2), ..u32_le(p)],
+        }
+    }
+
+    fn why_bytes(w: Why) → List<u8> {
+        match w {
+            out_of_bounds(r) => [as_byte(1), ..u32_le(r)],
+            not_live(o) => [as_byte(2), ..origin_bytes(o)],
+            overwritten_live(r) => [as_byte(3), ..u32_le(r)],
+            leaked(r) => [as_byte(4), ..u32_le(r)],
+            branch_mismatch(r) => [as_byte(5), ..u32_le(r)],
+            loop_mismatch(r) => [as_byte(6), ..u32_le(r)],
+            still_depended(o, by) => [as_byte(7), ..origin_bytes(o) ++ u32_le(by)],
+            still_pinned(o, by) => [as_byte(8), ..origin_bytes(o) ++ u32_le(by)],
+            read_only(o) => [as_byte(9), ..origin_bytes(o)],
+            unsteady(o) => [as_byte(10), ..origin_bytes(o)],
+            pin_escapes(r, j) => [as_byte(11), ..u32_le(r) ++ u32_le(j)],
+            wrong_parent(child, expected) => [as_byte(12), ..u32_le(child) ++ origin_bytes(expected)],
+            wrong_kind(r) => [as_byte(13), ..u32_le(r)],
+            has_deps(r) => [as_byte(14), ..u32_le(r)],
+            duplicate_arg(o) => [as_byte(15), ..origin_bytes(o)],
+            signature_mismatch => [as_byte(16)],
+            missing_exit => [as_byte(17)],
+        }
+    }
+
+    fn check_many_from(G: ℕ → Signature, items: List<ResourceSpec × Native::Part>, idx: ℕ) → List<u8> {
+        match items generalizing (idx) {
+            [] => [as_byte(1)],
+            [item, .._] with (rest) => match check_part(G, item.fst, item.snd) {
+                passed => rest(Succ(idx)),
+                refused(w) => [as_byte(0), ..u32_le(idx) ++ why_bytes(w)],
+            },
+        }
+    }
+
+    // Evaluates `check_part` for each `(spec, part)` in order:
+    // - `[1]` if every routine passes, or
+    // - `[0, idx_le32, why_tag, ...payload]` for the first refused routine.
+    fn check_many_outcome(G: ℕ → Signature, items: List<ResourceSpec × Native::Part>) → ℕ {
+        Native::answer(check_many_from(G, items, 0))
+    }
+}

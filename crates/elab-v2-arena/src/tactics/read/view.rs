@@ -176,7 +176,14 @@ impl Reader<'_, '_, '_> {
         // What a pattern binds and nobody uses has no code.
         if later.value.is_none() && !self.is_used(later.body)? && self.runs(ty)? { return self.t.term(arg) }
         // A choice that is only matched on, right away, needs no tag.
-        if self.runs(ty)? && !(self.kept(ty)?.is_some() && self.matched_next(later)?) {
+        let runs = self.runs(ty)?;
+        let unit_effect = if !runs {
+            let ty_w = self.t.whnf(ty)?;
+            matches!(self.t.el.a.get(ty_w), N::Unit(_)) && self.has_unit_effect(arg.x)
+        } else {
+            false
+        };
+        if (runs || unit_effect) && !(self.kept(ty)?.is_some() && self.matched_next(later)?) {
             let before = if matches!(self.machine(ty)?, Some(Ty::Buffer(_))) { Some(self.before(line)) } else { None };
             match (self.value(&Exp { head: arg.clone(), args: vec![] }, ty, line), before) {
                 (Ok(held), _) => {
