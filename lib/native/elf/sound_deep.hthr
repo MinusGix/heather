@@ -4705,8 +4705,9 @@ namespace Elf::Raw {
                 if h2: phentsize <= n - st.fst {
                     have ok56: st.fst.to_nat() + 56 <= n.to_nat() :=
                         step_range_fits(st.fst, phentsize, n, 56, ge, h1, h2);
-                    let p_type := read_u32_le(file, n, st.fst, fits, by omega);
-                    let p_flags := read_u32_le(file, n, st.fst + 4, fits, by omega);
+                    let p_type := read_u32_le(file, n, st.fst, fits, phdr_type_fits(st.fst, n, ok56));
+                    let p_flags :=
+                        read_u32_le(file, n, st.fst + 4, fits, phdr_add_fits(st.fst, n, 4, 4, ok56, Refl()));
                     if p_type == 1 && (p_flags & 3) == 3 { (st.fst, 0) } else { (st.fst + phentsize, 1) }
                 } else {
                     (st.fst, 0)
@@ -4731,8 +4732,9 @@ namespace Elf::Raw {
                     if h2: phentsize <= n - st.fst {
                         have ok56: st.fst.to_nat() + 56 <= n.to_nat() :=
                             step_range_fits(st.fst, phentsize, n, 56, ge, h1, h2);
-                        let p_type := read_u32_le(file, n, st.fst, fits, by omega);
-                        let p_flags := read_u32_le(file, n, st.fst + 4, fits, by omega);
+                        let p_type := read_u32_le(file, n, st.fst, fits, phdr_type_fits(st.fst, n, ok56));
+                        let p_flags :=
+                            read_u32_le(file, n, st.fst + 4, fits, phdr_add_fits(st.fst, n, 4, 4, ok56, Refl()));
                         if p_type == 1 && (p_flags & 3) == 3 { (st.fst, 0) } else { (st.fst + phentsize, 1) }
                     } else {
                         (st.fst, 0)
@@ -4987,8 +4989,9 @@ namespace Elf::Raw {
                 if h2: phentsize <= n - st.fst {
                     have ok56: st.fst.to_nat() + 56 <= n.to_nat() :=
                         step_range_fits(st.fst, phentsize, n, 56, ge, h1, h2);
-                    let p_type := read_u32_le(file, n, st.fst, fits, by omega);
-                    let p_flags := read_u32_le(file, n, st.fst + 4, fits, by omega);
+                    let p_type := read_u32_le(file, n, st.fst, fits, phdr_type_fits(st.fst, n, ok56));
+                    let p_flags :=
+                        read_u32_le(file, n, st.fst + 4, fits, phdr_add_fits(st.fst, n, 4, 4, ok56, Refl()));
                     if p_type == 0x6474e551 && (p_flags & 1) == 0 {
                         (st.fst + phentsize, 1)
                     } else {
@@ -5018,8 +5021,9 @@ namespace Elf::Raw {
                     if h2: phentsize <= n - st.fst {
                         have ok56: st.fst.to_nat() + 56 <= n.to_nat() :=
                             step_range_fits(st.fst, phentsize, n, 56, ge, h1, h2);
-                        let p_type := read_u32_le(file, n, st.fst, fits, by omega);
-                        let p_flags := read_u32_le(file, n, st.fst + 4, fits, by omega);
+                        let p_type := read_u32_le(file, n, st.fst, fits, phdr_type_fits(st.fst, n, ok56));
+                        let p_flags :=
+                            read_u32_le(file, n, st.fst + 4, fits, phdr_add_fits(st.fst, n, 4, 4, ok56, Refl()));
                         if p_type == 0x6474e551 && (p_flags & 1) == 0 {
                             (st.fst + phentsize, 1)
                         } else {
@@ -5268,7 +5272,7 @@ namespace Elf::Raw {
                 if h2: phentsize <= n - st.fst {
                     have ok56: st.fst.to_nat() + 56 <= n.to_nat() :=
                         step_range_fits(st.fst, phentsize, n, 56, ge, h1, h2);
-                    let p_type := read_u32_le(file, n, st.fst, fits, by omega);
+                    let p_type := read_u32_le(file, n, st.fst, fits, phdr_type_fits(st.fst, n, ok56));
                     if p_type == 3 { (st.fst + phentsize, 1) } else { (st.fst + phentsize, 0) }
                 } else {
                     st
@@ -5291,7 +5295,7 @@ namespace Elf::Raw {
                     if h2: phentsize <= n - st.fst {
                         have ok56: st.fst.to_nat() + 56 <= n.to_nat() :=
                             step_range_fits(st.fst, phentsize, n, 56, ge, h1, h2);
-                        let p_type := read_u32_le(file, n, st.fst, fits, by omega);
+                        let p_type := read_u32_le(file, n, st.fst, fits, phdr_type_fits(st.fst, n, ok56));
                         if p_type == 3 { (st.fst + phentsize, 1) } else { (st.fst + phentsize, 0) }
                     } else {
                         st

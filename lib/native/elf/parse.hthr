@@ -3116,6 +3116,19 @@ namespace Elf::Raw {
 
     // ## Native-compilable `u64` security and posture queries
 
+    theorem phdr_type_fits(off, n: u64, ok: off.to_nat() + 56 <= n.to_nat()): off.to_nat() + 4 <= n.to_nat() {
+        by omega
+    }
+
+    theorem phdr_add_fits(
+        off, n: u64, c, w: ℕ,
+        ok: off.to_nat() + 56 <= n.to_nat(),
+        cw: Nat::le_bool(c + w, 56) = true,
+    ): (off + BitVec::of_nat(c, n := 64)).to_nat() + w <= n.to_nat() {
+        have hcw: c + w <= 56 := le_of_leb(cw);
+        by omega
+    }
+
     fn wx_clean_phdrs_u64(file: List<u8>, n, phoff, phentsize, phnum: u64, fits: n.to_nat() <= file.len()) → u64 {
         if phnum == 0 {
             1
@@ -3132,8 +3145,9 @@ namespace Elf::Raw {
                     if h2: phentsize <= n - st.fst {
                         have ok56: st.fst.to_nat() + 56 <= n.to_nat() :=
                             step_range_fits(st.fst, phentsize, n, 56, ge, h1, h2);
-                        let p_type := read_u32_le(file, n, st.fst, fits, by omega);
-                        let p_flags := read_u32_le(file, n, st.fst + 4, fits, by omega);
+                        let p_type := read_u32_le(file, n, st.fst, fits, phdr_type_fits(st.fst, n, ok56));
+                        let p_flags :=
+                            read_u32_le(file, n, st.fst + 4, fits, phdr_add_fits(st.fst, n, 4, 4, ok56, Refl()));
                         if p_type == 1 && (p_flags & 3) == 3 { (st.fst, 0) } else { (st.fst + phentsize, 1) }
                     } else {
                         (st.fst, 0)
@@ -3191,8 +3205,9 @@ namespace Elf::Raw {
                     if h2: phentsize <= n - st.fst {
                         have ok56: st.fst.to_nat() + 56 <= n.to_nat() :=
                             step_range_fits(st.fst, phentsize, n, 56, ge, h1, h2);
-                        let p_type := read_u32_le(file, n, st.fst, fits, by omega);
-                        let p_flags := read_u32_le(file, n, st.fst + 4, fits, by omega);
+                        let p_type := read_u32_le(file, n, st.fst, fits, phdr_type_fits(st.fst, n, ok56));
+                        let p_flags :=
+                            read_u32_le(file, n, st.fst + 4, fits, phdr_add_fits(st.fst, n, 4, 4, ok56, Refl()));
                         if p_type == 0x6474e551 && (p_flags & 1) == 0 {
                             (st.fst + phentsize, 1)
                         } else {
@@ -3254,7 +3269,7 @@ namespace Elf::Raw {
                     if h2: phentsize <= n - st.fst {
                         have ok56: st.fst.to_nat() + 56 <= n.to_nat() :=
                             step_range_fits(st.fst, phentsize, n, 56, ge, h1, h2);
-                        let p_type := read_u32_le(file, n, st.fst, fits, by omega);
+                        let p_type := read_u32_le(file, n, st.fst, fits, phdr_type_fits(st.fst, n, ok56));
                         if p_type == 3 { (st.fst + phentsize, 1) } else { (st.fst + phentsize, 0) }
                     } else {
                         st
@@ -3547,19 +3562,6 @@ namespace Elf::Raw {
         } else {
             0
         }
-    }
-
-    theorem phdr_type_fits(off, n: u64, ok: off.to_nat() + 56 <= n.to_nat()): off.to_nat() + 4 <= n.to_nat() {
-        by omega
-    }
-
-    theorem phdr_add_fits(
-        off, n: u64, c, w: ℕ,
-        ok: off.to_nat() + 56 <= n.to_nat(),
-        cw: Nat::le_bool(c + w, 56) = true,
-    ): (off + BitVec::of_nat(c, n := 64)).to_nat() + w <= n.to_nat() {
-        have hcw: c + w <= 56 := le_of_leb(cw);
-        by omega
     }
 
     // Returns `0` if no `SHT_NOTE` section exists, `1` if at least one `SHT_NOTE` section exists
