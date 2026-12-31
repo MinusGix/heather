@@ -317,6 +317,11 @@ def check_site(rule, site, variables, catalog):
         if not normal or site.marker != "!" or normal[:2] != (site.base, site.args):
             raise ValueError(f"unreviewed normal completion assertion for {site.name}")
         data["normal"] = normal[2]
+    if "normal" in data:
+        # A proof about the implementation (ordinary storage, for
+        # example) need not depend on any earlier step of the caller.
+        # Data-flow checks below record the local evidence when it does.
+        data["normal_from"] = []
     if site.base:
         data["receiver"] = argument(site.base, decl.receiver, variables, catalog)
     data["arguments"] = [argument(text, ty, variables, catalog) for text, ty in zip(site.args, decl.inputs)]
@@ -766,6 +771,7 @@ def check_typed(rule, catalog, local_types, after=None):
     # The step reader has checked the reaching definitions. Local types
     # need only include bindings used as arguments to abstract calls.
     variables = initial(rule, catalog) | local_types
+    origins = {}
     checked = {}
     for i, (path, raw) in enumerate(numbered(rule), 1):
         sites = []
@@ -773,10 +779,17 @@ def check_typed(rule, catalog, local_types, after=None):
             data = check_site(rule, site, variables, catalog)
             if any(arg["refine"] for arg in data["arguments"]):
                 raise ValueError(f"{rule.label}: unchecked argument of {site.name}")
+            if "normal" in data and site.name == "CreateDataPropertyOrThrow":
+                # Both descriptor readers bind the fresh object at the
+                # OrdinaryObjectCreate step. Follow its actual spelling.
+                if site.args[0] not in origins:
+                    raise ValueError(f"{rule.label}: missing fresh object for {site.name}")
+                data["normal_from"] = [origins[site.args[0]]]
             sites.append((site, data))
         checked[path] = guard(raw.strip().removeprefix("1. ")), sites
         if after and i in after:
             variables.update(after[i])
+            origins.update(dict.fromkeys(after[i], path))
     return checked
 
 

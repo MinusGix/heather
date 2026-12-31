@@ -2862,6 +2862,24 @@ class SourceMap(unittest.TestCase):
         visit = next(s for s in page.splitlines() if "[`Map.prototype.forEach`]" in s)
         self.assertTrue(visit.endswith("| 14 | 3 | 2 |"))
 
+    def test_all_normal_completion_sites_have_printable_evidence(self):
+        calls = [call for rule in self.index["rules"] for step in rule["steps"]
+                 for call in step.get("calls", []) if call["marker"] == "!"]
+        self.assertEqual(len(calls), self.index["stats"]["normal"])
+        for call in calls:
+            # The conversion-column closure is indexed under each
+            # target of the local variable.
+            for name in call.get("targets") or (call["name"],):
+                with self.subTest(name=name):
+                    self.assertIn("!  " + call["normal"], source_map.uses(self.index, name))
+        writes = [c["normal_from"] for c in calls if c["name"] == "CreateDataPropertyOrThrow"]
+        self.assertEqual(writes.count([(2,)]), 6)
+        self.assertEqual(writes.count([(3,)]), 1)
+        self.assertIn("KeyLog::create_entry on the fresh extensible dictionary by 3",
+                      source_map.uses(self.index, "CreateDataPropertyOrThrow"))
+        self.assertIn("PropertyStore::normal", source_map.uses(self.index, "OrdinaryDefineOwnProperty"))
+        self.assertIn("OrdinarySlots::normal_delete", source_map.uses(self.index, "OrdinaryDelete"))
+
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
             "rules": 304, "steps": 1823, "tests": 635, "assertions": 83, "calls": 701,
