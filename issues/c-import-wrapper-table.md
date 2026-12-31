@@ -5,8 +5,10 @@ labels: [native,k1]
 area: heather-in-heather
 milestone: [hih-foreign-code]
 created: 2026-12-30
-updated: 2026-12-30
+updated: 2026-12-31
 ---
+
+## 🔴 ALSO FAILING ON MASTER
 
 The corpus test `no_randomly_seeded_tables` fails on
 `ed0f35c885552dd9f7a4975a6ac0986183bea81e`. In addition to the
@@ -18,6 +20,10 @@ map since `994853506`. Use it for these addresses too.
 
 **Done when** the corpus test passes and the C import link tests
 still find their post-call guards.
+
+On clean `99090f71e715fc7d8db78a3b6ccf29738470d160`,
+`scripts/test -p heather-k1-corpus --test damage no_randomly_seeded_tables -- --exact`
+gave **1 failed test, 0 passed**. Only the map at line 84 remained.
 
 ## Verification
 

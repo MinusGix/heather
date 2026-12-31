@@ -88,5 +88,17 @@
     "date": "2026-12-30T23:04:58Z",
     "failed": 4,
     "summary": "Independent receiver in assembly. All four call paths gave RSP + 8 at residue 8 modulo 16 including both calls with stack arguments. See issues/sysv-caller-stack.md."
+  },
+  {
+    "commit": "99090f71e715fc7d8db78a3b6ccf29738470d160",
+    "date": "2026-12-30T23:45:35Z",
+    "failed": 1,
+    "summary": "scripts/test --lints with Rust 1.100.1. One clippy::collapsible_match in crates/k1-arena/src/calls.rs:70 (repeated in lib test)."
+  },
+  {
+    "commit": "99090f71e715fc7d8db78a3b6ccf29738470d160",
+    "date": "2026-12-31T00:37:50Z",
+    "failed": 1,
+    "summary": "scripts/test -p heather-k1-corpus --test damage no_randomly_seeded_tables -- --exact. 0 passed. Only the C import wrapper table at k1-cli/src/build/native/compile.rs:84 remains."
   }
 ]
