@@ -145,9 +145,21 @@ pub(super) fn visit_exprs(d: &Decl, mut f: impl FnMut(&Expr)) -> Result<()> {
     Ok(())
 }
 
-// decode_local only supports simple declarations. Import the already decoded
-// block domains into the same arena, then let it generate and check all slots.
 pub(super) fn add(db: &mut Arena, d: &Decl, fuel: u64) -> Result<Range<u32>> {
+    match prepare(db, d)? {
+        Block::Ind(block) => db.add_ind(&block, fuel),
+        Block::Coind(block) => db.add_coind(&block, fuel),
+    }.map_err(invalid)
+}
+
+pub(super) enum Block {
+    Ind(flat::IndBlock),
+    Coind(flat::CoIndDecl),
+}
+
+// Import the domains without publishing the block. The ordinary linker
+// publishes immediately. A client edit checks all blocks in one transaction.
+pub(super) fn prepare(db: &mut Arena, d: &Decl) -> Result<Block> {
     fn terms(db: &mut Arena, xs: &[Expr]) -> Result<Vec<ExprId>> {
         xs.iter().map(|e| db.import(e).map_err(invalid)).collect()
     }
@@ -171,12 +183,12 @@ pub(super) fn add(db: &mut Arena, d: &Decl, fuel: u64) -> Result<Range<u32>> {
                 members.push(flat::IndDecl { indices: terms(db, &m.indices)?, sort: m.sort.clone(), ctors });
             }
             let block = flat::IndBlock { eta: b.eta, univ_params: b.univ_params, params: terms(db, &b.params)?, members };
-            db.add_ind(&block, fuel).map_err(invalid)
+            Ok(Block::Ind(block))
         }
         Decl::CoInd(b) => {
             let block = flat::CoIndDecl { univ_params: b.univ_params, params: terms(db, &b.params)?,
                 indices: terms(db, &b.indices)?, sort: b.sort.clone(), fields: fields(db, &b.fields)? };
-            db.add_coind(&block, fuel).map_err(invalid)
+            Ok(Block::Coind(block))
         }
         _ => Err(invalid("expected nominal block")),
     }

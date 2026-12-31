@@ -1783,6 +1783,12 @@ impl Linked {
     }
 }
 
+enum Replay<'a> {
+    Project,
+    Imports,
+    Module(&'a str),
+}
+
 struct ReplayRow<'a> {
     module: &'a str,
     owner: &'a Segment,
@@ -1961,8 +1967,19 @@ impl Build {
     /// Join the checked modules, listed with dependencies first, into one
     /// declaration sequence for wire output or code generation.
     pub fn link<'a>(&self, order: impl IntoIterator<Item = &'a str>) -> Result<Linked> {
+        self.link_in(order.into_iter().collect(), Replay::Project)
+    }
+
+    /// Include every proof body in the client's transitive dependencies.
+    /// Leave out the old client and any unrelated modules in this build.
+    pub(super) fn link_imports(&self, client: &str) -> Result<Linked> {
+        let seg = self.modules.get(client).ok_or_else(|| invalid(("missing", client)))?;
+        self.link_in(seg.dependencies.iter().map(String::as_str).collect(), Replay::Imports)
+    }
+
+    fn link_in(&self, order: Vec<&str>, scope: Replay<'_>) -> Result<Linked> {
         let mut out = Linked::default();
-        self.replay_in(order.into_iter().collect(), None, |row| {
+        self.replay_in(order, scope, |row| {
             let start = out.symbols.len() as u32;
             out.decls.push(row.decl()?);
             out.symbols.extend(row.rows.iter().map(|sig| symbol(row.module, &sig.name)));
@@ -1994,10 +2011,10 @@ impl Build {
         } else {
             self.batches.iter().flatten().map(String::as_str).collect()
         };
-        self.replay_in(order, target, add)
+        self.replay_in(order, target.map_or(Replay::Project, Replay::Module), add)
     }
 
-    fn replay_in(&self, order: Vec<&str>, target: Option<&str>,
+    fn replay_in(&self, order: Vec<&str>, scope: Replay<'_>,
         mut add: impl FnMut(ReplayRow<'_>) -> Result<std::ops::Range<u32>>) -> Result<()>
     {
         let segment = |name: &str| self.modules.get(name).ok_or_else(|| invalid(("missing", name)));
@@ -2033,7 +2050,7 @@ impl Build {
             }
             let slots: Arc<[u32]> = slots.into();
             let identity = slots.iter().copied().eq(0..end);
-            let local = target.is_none_or(|t| t == name);
+            let local = !matches!(scope, Replay::Module(t) if t != name);
             let mut file = owner.file.lock().map_err(|_| invalid("file lock"))?;
             // A full pass needs every body. Amortize file seeks across a
             // segment while still checking each originally pinned BodyRef.
@@ -2075,7 +2092,7 @@ impl Build {
                 i += width;
             }
         }
-        if target.is_none() && seen.len() != self.modules.len() {
+        if matches!(scope, Replay::Project) && seen.len() != self.modules.len() {
             return Err(invalid("incomplete project"))
         }
         Ok(())

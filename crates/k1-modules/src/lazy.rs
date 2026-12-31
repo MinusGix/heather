@@ -9,6 +9,9 @@ use heather_elab_v2_arena::{Imports, registry::LAWS};
 use answers::Answer;
 use std::{cell::{OnceCell, RefCell}, sync::{Arc, Mutex, OnceLock, PoisonError}};
 
+mod edits;
+pub use edits::{CheckedEdit, EditSession};
+
 #[derive(Clone, Copy)]
 struct Row {
     part: usize,

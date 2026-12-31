@@ -84,3 +84,119 @@ fn kernel_axioms_match_segments_and_receipts() {
     assert_eq!(warm.declared["assumed"].kernel_axioms, 2);
     assert_eq!(warm.declared["assumed"].axioms, vec!["trusted", "extra"]);
 }
+
+// An in-memory client must produce the same standalone wire as a fresh
+// ordinary link. Test both import orders in the diamond. A generated
+// constructor and a coinductive projection are referenced by later rows.
+#[test]
+fn edits_match_independent_links() {
+    use heather_k1::wire;
+    let tmp = TempDir::new("edit-links");
+    let common = ("common", "fn seed -> Nat { 3 } theorem small: seed == 3 { Refl() }");
+    let left = ("left", "export import common; fn one -> Nat { seed }");
+    let right = ("right", "export import common; fn other -> Nat { seed }");
+    for (a, b) in [(left, right), (right, left)] {
+        let header = format!("import {}; import {};", a.0, b.0);
+        let source = format!("{header}
+            inductive Color {{ Blue, Green }}
+            struct Pair {{ color: Color, n: Nat }}
+            coinductive Layer {{ pair: Pair }}
+            fn get(l: Layer) -> Nat {{ l.pair.n }}
+            fn some -> Pair {{ Pair::mk(Blue, one) }}
+            theorem same: some.n == other {{ small }}");
+        let fresh = open(&tmp.0, &[common, a, b, ("job", &source)]).unwrap();
+        assert!(fresh.link(["common", a.0, b.0]).is_err());
+        let full = fresh.link(["common", a.0, b.0, "job"]).unwrap();
+        let wanted = wire::encode(&full.decls).unwrap();
+        let opened = open(&tmp.0, &[common, a, b, ("job", &header)]).unwrap();
+        opened.with_edits("job", wire::Limits::default(), |session| {
+            let n = session.imports();
+            for _ in 0..2 {
+                let edit = session.check(&source)?;
+                assert_eq!(edit.symbols(), &full.symbols[n..]);
+                let actual = edit.wire()?;
+                assert_eq!(actual, wanted);
+                wire::replay(&actual, wire::Limits::default()).unwrap();
+                assert_eq!(k1_arena::replay(&actual, wire::Limits::default()).unwrap(), (full.symbols.len(), 0));
+            }
+            Ok(())
+        }).unwrap();
+    }
+}
+
+#[test]
+fn edits_isolate_names_and_reject_changed_imports_or_axioms() {
+    use heather_k1::wire;
+    let tmp = TempDir::new("edit-isolated");
+    let opened = open(&tmp.0, &[
+        ("base", "fn value -> Nat { 1 }"),
+        ("job", "import base;"),
+        ("assume", "axiom answer: Nat;"),
+        ("other", "import assume;"),
+    ]).unwrap();
+    assert!(opened.with_edits("other", wire::Limits::default(), |_| Ok(())).is_err());
+    opened.with_edits("job", wire::Limits::default(), |session| {
+        let original = "import base; fn local -> Nat { value } theorem ok: local == 1 { Refl() }";
+        let previous = session.check(original)?.wire()?;
+        for bad in [
+            "import base; theorem later: local == 1 { Refl() }",
+            "import base; fn local -> Nat { 2 } theorem ok: local == 1 { Refl() }",
+            "import assume; fn q -> Nat { answer }",
+            "import base; axiom invented: Nat; fn q -> Nat { invented }",
+            "import base; theorem ok: value == 9 { Refl() }",
+            "import base; fn f -> Nat { 1 } test theorem nope: f == 9 { Refl() }",
+        ] {
+            assert!(session.check(bad).is_err(), "{bad}");
+            assert_eq!(session.check(original)?.wire()?, previous);
+        }
+        assert_ne!(session.check("import base; fn local -> Nat { 2 }")?.wire()?, previous);
+        Ok(())
+    }).unwrap();
+}
+
+#[test]
+fn edits_keep_interface_functions_local() {
+    use heather_k1::wire;
+    let tmp = TempDir::new("edit-interface");
+    let base = ("base", "interface fn value -> Nat { 1 } theorem spec: value == 1 { Refl() }");
+    let source = "import base;
+        interface fn x -> Nat { value }
+        theorem here: x == 1 { spec }
+        opaque fn f -> Nat { 2 }
+        theorem proof: f == 2 { f_eq }";
+    let opened = open(&tmp.0, &[base, ("job", "import base; fn old -> Nat { 7 }")]).unwrap();
+    let fresh = open(&tmp.0, &[base, ("job", source)]).unwrap();
+    let wanted = wire::encode(&fresh.link(["base", "job"]).unwrap().decls).unwrap();
+    opened.with_edits("job", wire::Limits::default(), |session| {
+        for bad in [
+            "import base; theorem no: value == 1 { Refl() }",
+            "import base; theorem no: old == 7 { Refl() }",
+            &source.replace("f_eq", "Refl()"),
+        ] {
+            assert!(session.check(bad).is_err(), "{bad}");
+        }
+        let actual = session.check(source)?.wire()?;
+        assert_eq!(actual, wanted);
+        wire::replay(&actual, wire::Limits::default()).unwrap();
+        Ok(())
+    }).unwrap();
+}
+
+#[test]
+fn edits_recheck_late_loaded_arithmetic() {
+    use heather_k1::wire;
+    let tmp = TempDir::new("edit-implicit");
+    let source = "import base; fn x -> Nat { make.bump() } theorem p: x == 2 { Refl() }";
+    let opened = open(&tmp.0, &[
+        ("base", "inductive Hidden { mk } fn make -> Hidden { Hidden::mk }
+            fn Hidden::bump(h: Hidden) -> Nat { match h { mk => 1 + 1 } }"),
+        ("job", "import base;"),
+    ]).unwrap();
+    opened.with_edits("job", wire::Limits::default(), |session| {
+        let proof = session.check(source)?.wire()?;
+        wire::replay(&proof, wire::Limits::default()).unwrap();
+        assert!(session.check(&source.replace("x == 2", "x == 1")).is_err());
+        assert_eq!(session.check(source)?.wire()?, proof);
+        Ok(())
+    }).unwrap();
+}

@@ -376,6 +376,45 @@ Use a fresh build for import changes, dependency edits or publication.
 Ordinary `build` and `build_file` calls include source discovery, parsing,
 signature validation and complete slot planning on each invocation.
 
+For a separate kernel check of every edit, use
+`opened.with_edits(name, limits, |session| ...)`. This loads **all** proof
+bodies in the transitive imports, checks their joint K1 wire in a fresh
+arena once and pins the result. Each `session.check(text)` elaborates a
+complete replacement for the client and checks its declarations against
+that prefix. The arena rewinds after success or failure. No earlier edit or
+old client declaration can be a premise. The imports and their visibility
+must stay fixed. Reopen after changing a dependency on disk. Imported and
+local axioms are rejected. The wire limits apply to the initial prefix and
+the same fuel allowance applies per declaration in each edit.
+
+`CheckedEdit::symbols` includes the generated slots. `CheckedEdit::wire`
+writes out the entire proof, including its imports, for standalone replay.
+As with `Build::link`, `interface fn` bodies unfold for local proofs in
+the flat wire. The source checker enforces visibility across modules.
+Tests run during elaboration and have no slots in that wire.
+
+The [proof_edit example](examples/proof_edit.rs) accepts a checked
+template and a sequence of files with the same imports. From the root,
+
+```sh
+cargo build --release -p heather-k1-modules --example proof_edit
+target/release/examples/proof_edit examples/c/tactic/objects.hthr \
+    --out target/edits examples/c/tactic/objects.hthr
+target/release/heather replay --arena --fuel 3000000000 target/edits/1.k1
+```
+
+Omit the buffer paths to feed one path per line on standard input. The
+template supplies module identity, so relative imports use its directory.
+Replies are tab-separated. `ready` gives import slots and setup time in
+microseconds. `checked` gives the one-based request number, new slots and
+microseconds for elaboration, linking the extension and checking it. The
+timer excludes file I/O and optional export. `rejected` gives the request
+number, writes the diagnostic on stderr and allows the next edit. Any
+rejection makes the final exit status nonzero. `--out` requires a new
+directory. The example refuses empty extensions.
+
+### Measuring the indexed loader
+
 Run the release benchmark from the workspace root.
 
 ```sh
