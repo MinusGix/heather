@@ -354,6 +354,7 @@ and produce a perfectly well-typed definition.
 | `ValidateAndApplyPropertyDescriptor`, `IsCompatiblePropertyDescriptor`, `OrdinaryDefineOwnProperty` | Check the current descriptor and extensibility, then refuse, succeed without a write or install one property |
 | `IsStrict`, `ScriptIsStrict` and three body queries | [When reprinting a string changes an assignment](javascript-arrays.md#when-does-reprinting-a-string-change-an-assignment) |
 | `LexicalDeclaration` early errors | [Prove when changing the keyword or joining two binding lists changes validity](javascript-functions.md#when-can-let-become-const) |
+| Grammar and source spelling | [Assemble tokens and a typed tree and check two spellings for a conflict](javascript-functions.md#how-does-a-tree-keep-its-spelling) |
 | Declaration conflicts | [Prove when two statement lists can share a scope and when the web exceptions apply](javascript-functions.md#which-declarations-conflict) |
 | Lexical and variable names and declarations | [Check eight scope queries, preserve order and account for extra module names](javascript-functions.md#what-does-a-scope-bind) |
 | `DeclarationPart` | [Recover the original declaration from its inner node and preserve both static queries](javascript-functions.md#what-information-survives-extracting-the-declaration) |
@@ -580,6 +581,13 @@ The [engine comparison](javascript-functions.md#comparing-parameter-checks-with-
 uses one grammar tree to produce the JavaScript and the input to
 both versions of the model. All seven engines rejected every one
 of the 230 examples singled out by the theorem.
+
+The [spelling constructors](javascript-functions.md#how-does-a-tree-keep-its-spelling)
+build the typed tree and its source tokens together. Use
+`--show 'IfStatement[0,0].Source'` to see input positions. The test
+expression is supplied as a fragment. The two statements are retained
+in source order. Both the grammar and projection are checked during
+generation.
 
 [Name conflicts](javascript-functions.md#which-declarations-conflict)
 combine the scope and binding folds on 21 production groups. The

@@ -51,6 +51,7 @@ import strict_model
 import asi_model
 import early_model
 import conflict_model
+import syntax_forms
 import asi_schema
 import enumeration_emit
 import enumeration_model
@@ -788,6 +789,10 @@ def generate(algorithms, corrections=CORRECTIONS):
         if rules:
             generated[model.OUTPUT] = (notice + f"import self::{model.RULES.stem};\n\n"
                                        + model.dispatch(rules) + "\n")
+    if all(f.model.OUTPUT in generated for f in syntax_families.FAMILIES
+           if f.key in ("bindings", "scopes", "constants")):
+        generated[syntax_forms.OUTPUT] = (notice + "import self::phrase;\n\n"
+                                          + syntax_forms.functions() + "\n")
     if any(a.lexical is not None for a in updated):
         tests = lexical_model.shared(updated)
         generated[lexical_model.OUTPUT] = (notice + "import self::lexical_inputs;\n\n"
@@ -880,6 +885,14 @@ def explain(name, algorithms, corrections, generated):
                 label = "#" + asi_schema.INSERT
         line = 1 + generated[path].count("\n", 0, generated[path].index(body))
         return f"{label}\n\n{path.name}:{line}\n{body}"
+    if name.endswith(".Source") and name in syntax_forms.lookup():
+        form = syntax_forms.lookup()[name]
+        body = form.emit()
+        path = syntax_forms.OUTPUT
+        line = 1 + generated[path].count("\n", 0, generated[path].index(body))
+        fields = ", ".join(f"{s} ({'retained' if i in form.keep else 'source only'})"
+                           for i, s in enumerate(form.children))
+        return f"{name}\n{form.alt.node} : {form.alt.rhs}\nChildren: {fields or 'none'}\n\n{path.name}:{line}\n{body}"
     if name in strict_schema.ALTERNATIVES:
         return "\n\n".join(explain(a.name, algorithms, corrections, generated) for a in algorithms
                            if strict_schema.METHOD.get(a.clause) == name)

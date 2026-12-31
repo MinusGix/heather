@@ -338,6 +338,61 @@ and that flattening the declarations recovers the lexical names if
 and only if the extra list is empty. The variable list always agrees.
 Neither result assumes distinct names or successful linking.
 
+## How does a tree keep its spelling?
+
+```js
+{ let x ; var \u0078 ; }
+```
+
+The spelling of the two names differs. Their decoded values agree.
+Both facts matter if an engine reads one string while the formal
+calculation uses a different projection.
+
+```sh
+scripts/ecma-import/translate.py --show 'FunctionDeclaration[0,0].Source'
+scripts/ecma-import/translate.py --show 'CaseBlock[1,1].Source'
+scripts/capped target/release/heather check examples/javascript/phrase_laws.hthr
+```
+
+[`Syntax::Phrase<A>`](../../examples/javascript/phrase.hthr) pairs
+source tokens with a value of type `A`. A generated constructor
+assembles both fields from the same inputs. The [binding](../../examples/javascript/README.md#binding-grammar)
+and [scope](../../examples/javascript/README.md#scope-queries) tables
+link to these functions in the **Spelling** column. Look up the
+keyword constructors under [constant declarations](../../examples/javascript/README.md#constant-declarations).
+
+| Example input | What contributes tokens | What survives the projection |
+|---|---|---|
+| Named function | Keyword, name, parameters, body and punctuation | Name and parameters |
+| `if` with `else` | Test and both branches in order, with keyword and punctuation | Both branches in order |
+| Empty formal parameters | No tokens | `NoFormals` |
+| Covered async arrow head | The successfully refined `AsyncArrowHead` | That same refined child |
+| Identifier | The original spelling accepted by the identifier parser | Its decoded value |
+
+The [generator](../../scripts/ecma-import/syntax_forms.py) uses the
+same expanded alternatives as the folds. Of the 114 scope alternatives,
+11 already have binding constructors. This gives 113 binding forms,
+103 further scope forms and two keywords. The printer puts one space
+between tokens. An empty expansion adds no space. It preserves raw
+identifier escapes and the contents of supplied tokens. It does not
+reconstruct discarded whitespace or comments.
+
+The [proofs](../../examples/javascript/phrase_laws.hthr) connect the
+tokens with the early errors. For any two certified identifier spellings
+`s` and `t`, `Syntax::source` gives the exact text of the block above
+with those spellings. `Syntax::conflict` proves that its variable
+overlap diagnostic is true exactly when unescaping `s` and `t` gives
+equal sequences of code points. Neither strict mode nor web support
+affects this diagnostic. Binding admissibility is a separate check.
+
+The printer leaves 22 categories open, including `Expression` and
+`ClassTail`. A caller supplies the tokens in a `Fragment` indexed by
+the expected category. A class tail cannot fill an initializer slot.
+The type does not prove that the supplied tokens parse in that category.
+The same limitation applies to a hand-built `Phrase`. The source laws
+refer to the generated constructors. They assume a successful cover
+refinement and make no general parser round-trip claim.
+
 ## Which declarations conflict?
 
 ```js

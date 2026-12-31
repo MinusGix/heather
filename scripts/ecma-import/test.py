@@ -87,6 +87,7 @@ import lexical_probes
 import lexical_model
 import conflict_schema
 import conflict_model
+import syntax_forms
 import lexical_schema
 import unicode_id
 import unicode_updates
@@ -525,7 +526,7 @@ class Import(unittest.TestCase):
                                         parameter_model.RULES, parameter_model.OUTPUT, bound_model.RULES, bound_model.OUTPUT,
                                         constant_model.RULES, constant_model.OUTPUT, lexical_model.OUTPUT,
                                         part_model.RULES, part_model.OUTPUT,
-                                        scope_model.RULES, scope_model.OUTPUT, conflict_model.OUTPUT,
+                                        scope_model.RULES, scope_model.OUTPUT, conflict_model.OUTPUT, syntax_forms.OUTPUT,
                                         identifier_model.RULES, identifier_model.OUTPUT, digit_model.OUTPUT,
                                         identifier_checks.OUTPUT, reserved_model.OUTPUT,
                                         strict_model.MODE, strict_model.RULES, strict_model.OUTPUT, asi_model.OUTPUT, early_model.OUTPUT,
@@ -2200,6 +2201,60 @@ class SourceMap(unittest.TestCase):
         self.assertIn("Declaration[1,0].DeclarationPart → no calls", summary)
         with self.assertRaisesRegex(ValueError, "unknown syntax operation"):
             data.plan("IsConstantDeclaration")
+
+    def test_spelling_links_to_grammar_and_evaluates_children_in_order(self):
+        forms = syntax_forms.lookup()
+        self.assertEqual(len(forms), 218)
+        self.assertEqual(len(syntax_forms.leaves()), 22)
+        seen = set()
+        code = self.generated[syntax_forms.OUTPUT].splitlines()
+        page = catalogue.render(self.index)
+        for key in ("bindings", "constants", "scopes"):
+            for row in self.index[key]["rows"]:
+                info = row["spelling"]
+                target = f"{row['node']}[{row['index']},{row['sub']}].Source"
+                self.assertEqual(info["target"], target)
+                seen.add(target)
+                form = forms[target]
+                self.assertEqual(form.alt.rhs, row["rhs"])
+                loc, = info["generated"]
+                self.assertEqual(loc["file"], syntax_forms.OUTPUT.name)
+                self.assertEqual(code[loc["start"]-1:loc["end"]-1], form.emit().splitlines())
+                self.assertIn(f"syntax_forms.hthr#L{loc['start']}-L{loc['end'] - 1}", page)
+                args = tuple((f"x{i}",) for i in range(len(form.children)))
+                self.assertEqual([x for x in form.render(args) if re.fullmatch("x[0-9]", x)], [x for x, in args])
+        self.assertEqual(seen, forms.keys())
+        case = syntax_forms.index()["DefaultBetween"]
+        self.assertEqual(case.render((("first",), ("default", ":"), ("second",))),
+                         ("{", "first", "default", ":", "second", "}"))
+        text = explain(case.key, self.rules, CORRECTIONS, self.generated)
+        self.assertIn("Scope::Tree::DefaultBetween(x0.tree, x1.tree, x2.tree)", text)
+        self.assertIn("x0.tokens ++ x1.tokens ++ x2.tokens", text)
+
+    def test_spelling_keeps_discarded_inputs_but_projects_a_cover(self):
+        forms = syntax_forms.index()
+        fn = forms["NamedFunction"]
+        self.assertEqual(fn.keep, (0, 1))
+        self.assertEqual(fn.children, ("BindingIdentifier", "FormalParameters", "FunctionBody"))
+        self.assertEqual(fn.render((("g",), (), ("return", "2", ";"))),
+                         ("function", "g", "(", ")", "{", "return", "2", ";", "}"))
+        text = explain(fn.key, self.rules, CORRECTIONS, self.generated)
+        self.assertIn("FunctionBody (source only)", text)
+        self.assertIn("x2.tokens", text)
+        self.assertNotIn("x2.tree", text)
+        self.assertEqual(forms["NoFormals"].render(()), ())
+        self.assertEqual(forms["RefinedCall"].children, ("AsyncArrowHead",))
+        self.assertEqual(forms["ArrowGroup"].children, ("ArrowFormalParameters",))
+        self.assertEqual(forms["RefinedCall"].render((("async", "(", "x", ")"),)), ("async", "(", "x", ")"))
+        for args in ((("x",), ()), (("x",), (), (), ()), ("x", (), ()), (("x",), (), ("",))):
+            with self.assertRaises(ValueError):
+                fn.render(args)
+        with self.assertRaisesRegex(ValueError, "retained"):
+            syntax_forms.read(fn.alt, fn.tag, ("FormalParameters", "BindingIdentifier"))
+        with self.assertRaisesRegex(ValueError, "cover"):
+            syntax_forms.read(replace(forms["RefinedCall"].alt, rhs="MemberExpression"), "RefinedCall", ())
+        with self.assertRaisesRegex(ValueError, "Identifier"):
+            syntax_forms.read(replace(forms["Id"].alt, rhs="`x` Identifier"), "Id", ("Identifier",))
 
     def test_syntax_families_share_the_selection(self):
         s = syntax_families
@@ -9881,6 +9936,14 @@ class Check(unittest.TestCase):
             run = compare(replace(a.lexical, **changes))
             self.assertNotEqual(run.returncode, 0, run.stdout)
             self.assertIn("Lexical::", run.stdout)
+
+    def test_spelling_laws_detect_independent_token_and_projection_changes(self):
+        path = syntax_forms.OUTPUT
+        self.reject_mutation(path, 'x1.tokens ++ ["else"] ++ x2.tokens',
+                             'x2.tokens ++ ["else"] ++ x1.tokens', "phrase_laws.hthr")
+        self.reject_mutation(path, "Scope::Tree::IfElse(x1.tree, x2.tree)",
+                             "Scope::Tree::IfElse(x2.tree, x1.tree)", "phrase_laws.hthr")
+        self.reject_mutation(path, '⟨Let, ["let"]⟩', '⟨Let, ["const"]⟩', "phrase_laws.hthr")
 
     def test_scope_error_laws_require_the_optional_cases(self):
         rules = conflict_model.OUTPUT

@@ -1,0 +1,1206 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::phrase;
+
+namespace Syntax {
+    inductive Leaf {
+        AssignmentExpression,
+        BreakStatement,
+        ClassTail,
+        ContinueStatement,
+        DebuggerStatement,
+        Elision,
+        EmptyStatement,
+        ExportFromClause,
+        Expression,
+        ExpressionBody,
+        ExpressionStatement,
+        FromClause,
+        Initializer,
+        LabelIdentifier,
+        LeftHandSideExpression,
+        ModuleExportName,
+        ModuleSpecifier,
+        NamedExports,
+        PropertyName,
+        ReturnStatement,
+        ThrowStatement,
+        WithClause,
+    }
+
+    struct Fragment(k: Leaf) {
+        tokens: List<String>,
+    }
+
+    fn make_id({ s: String }, x: IdentifierText::Name(s)) → Phrase<Names::BindingIdentifier> { identifier(x) }
+
+    fn make_yield_id → Phrase<Names::BindingIdentifier> { ⟨Names::YieldId, ["yield"]⟩ }
+
+    fn make_await_id → Phrase<Names::BindingIdentifier> { ⟨Names::AwaitId, ["await"]⟩ }
+
+    fn make_plain_binding(x0: Phrase<Names::BindingIdentifier>) → Phrase<Names::SingleNameBinding> {
+        ⟨Names::PlainBinding(x0.tree), x0.tokens⟩
+    }
+
+    fn make_default_binding(
+        x0: Phrase<Names::BindingIdentifier>,
+        x1: Fragment(Leaf::Initializer),
+    ) → Phrase<Names::SingleNameBinding> {
+        ⟨Names::DefaultBinding(x0.tree), x0.tokens ++ x1.tokens⟩
+    }
+
+    fn make_name_element(x0: Phrase<Names::SingleNameBinding>) → Phrase<Names::BindingElement> {
+        ⟨Names::NameElement(x0.tree), x0.tokens⟩
+    }
+
+    fn make_pattern_element(x0: Phrase<Names::BindingPattern>) → Phrase<Names::BindingElement> {
+        ⟨Names::PatternElement(x0.tree), x0.tokens⟩
+    }
+
+    fn make_default_element(
+        x0: Phrase<Names::BindingPattern>,
+        x1: Fragment(Leaf::Initializer),
+    ) → Phrase<Names::BindingElement> {
+        ⟨Names::DefaultElement(x0.tree), x0.tokens ++ x1.tokens⟩
+    }
+
+    fn make_object_pattern(x0: Phrase<Names::ObjectBindingPattern>) → Phrase<Names::BindingPattern> {
+        ⟨Names::ObjectPattern(x0.tree), x0.tokens⟩
+    }
+
+    fn make_array_pattern(x0: Phrase<Names::ArrayBindingPattern>) → Phrase<Names::BindingPattern> {
+        ⟨Names::ArrayPattern(x0.tree), x0.tokens⟩
+    }
+
+    fn make_empty_object → Phrase<Names::ObjectBindingPattern> { ⟨Names::EmptyObject, ["{"] ++ ["}"]⟩ }
+
+    fn make_object_rest(x0: Phrase<Names::BindingRestProperty>) → Phrase<Names::ObjectBindingPattern> {
+        ⟨Names::ObjectRest(x0.tree), ["{"] ++ x0.tokens ++ ["}"]⟩
+    }
+
+    fn make_properties(x0: Phrase<Names::BindingPropertyList>) → Phrase<Names::ObjectBindingPattern> {
+        ⟨Names::Properties(x0.tree), ["{"] ++ x0.tokens ++ ["}"]⟩
+    }
+
+    fn make_comma_properties(x0: Phrase<Names::BindingPropertyList>) → Phrase<Names::ObjectBindingPattern> {
+        ⟨Names::CommaProperties(x0.tree), ["{"] ++ x0.tokens ++ [","] ++ ["}"]⟩
+    }
+
+    fn make_properties_rest(
+        x0: Phrase<Names::BindingPropertyList>,
+        x1: Phrase<Names::BindingRestProperty>,
+    ) → Phrase<Names::ObjectBindingPattern> {
+        ⟨Names::PropertiesRest(x0.tree, x1.tree), ["{"] ++ x0.tokens ++ [","] ++ x1.tokens ++ ["}"]⟩
+    }
+
+    fn make_empty_array → Phrase<Names::ArrayBindingPattern> { ⟨Names::EmptyArray, ["["] ++ ["]"]⟩ }
+
+    fn make_array_rest(x0: Phrase<Names::BindingRestElement>) → Phrase<Names::ArrayBindingPattern> {
+        ⟨Names::ArrayRest(x0.tree), ["["] ++ x0.tokens ++ ["]"]⟩
+    }
+
+    fn make_holes(x0: Fragment(Leaf::Elision)) → Phrase<Names::ArrayBindingPattern> {
+        ⟨Names::Holes, ["["] ++ x0.tokens ++ ["]"]⟩
+    }
+
+    fn make_holes_rest(
+        x0: Fragment(Leaf::Elision),
+        x1: Phrase<Names::BindingRestElement>,
+    ) → Phrase<Names::ArrayBindingPattern> {
+        ⟨Names::HolesRest(x1.tree), ["["] ++ x0.tokens ++ x1.tokens ++ ["]"]⟩
+    }
+
+    fn make_elements(x0: Phrase<Names::BindingElementList>) → Phrase<Names::ArrayBindingPattern> {
+        ⟨Names::Elements(x0.tree), ["["] ++ x0.tokens ++ ["]"]⟩
+    }
+
+    fn make_comma_elements(x0: Phrase<Names::BindingElementList>) → Phrase<Names::ArrayBindingPattern> {
+        ⟨Names::CommaElements(x0.tree), ["["] ++ x0.tokens ++ [","] ++ ["]"]⟩
+    }
+
+    fn make_elements_rest(
+        x0: Phrase<Names::BindingElementList>,
+        x1: Phrase<Names::BindingRestElement>,
+    ) → Phrase<Names::ArrayBindingPattern> {
+        ⟨Names::ElementsRest(x0.tree, x1.tree), ["["] ++ x0.tokens ++ [","] ++ x1.tokens ++ ["]"]⟩
+    }
+
+    fn make_elements_holes(
+        x0: Phrase<Names::BindingElementList>,
+        x1: Fragment(Leaf::Elision),
+    ) → Phrase<Names::ArrayBindingPattern> {
+        ⟨Names::ElementsHoles(x0.tree), ["["] ++ x0.tokens ++ [","] ++ x1.tokens ++ ["]"]⟩
+    }
+
+    fn make_elements_holes_rest(
+        x0: Phrase<Names::BindingElementList>,
+        x1: Fragment(Leaf::Elision),
+        x2: Phrase<Names::BindingRestElement>,
+    ) → Phrase<Names::ArrayBindingPattern> {
+        ⟨Names::ElementsHolesRest(x0.tree, x2.tree), ["["] ++ x0.tokens ++ [","] ++ x1.tokens ++ x2.tokens ++ ["]"]⟩
+    }
+
+    fn make_rest_name(x0: Phrase<Names::BindingIdentifier>) → Phrase<Names::BindingRestElement> {
+        ⟨Names::RestName(x0.tree), ["..."] ++ x0.tokens⟩
+    }
+
+    fn make_rest_pattern(x0: Phrase<Names::BindingPattern>) → Phrase<Names::BindingRestElement> {
+        ⟨Names::RestPattern(x0.tree), ["..."] ++ x0.tokens⟩
+    }
+
+    fn make_rest_property(x0: Phrase<Names::BindingIdentifier>) → Phrase<Names::BindingRestProperty> {
+        ⟨Names::RestProperty(x0.tree), ["..."] ++ x0.tokens⟩
+    }
+
+    fn make_one_property(x0: Phrase<Names::BindingProperty>) → Phrase<Names::BindingPropertyList> {
+        ⟨Names::OneProperty(x0.tree), x0.tokens⟩
+    }
+
+    fn make_add_property(
+        x0: Phrase<Names::BindingPropertyList>,
+        x1: Phrase<Names::BindingProperty>,
+    ) → Phrase<Names::BindingPropertyList> {
+        ⟨Names::AddProperty(x0.tree, x1.tree), x0.tokens ++ [","] ++ x1.tokens⟩
+    }
+
+    fn make_shorthand(x0: Phrase<Names::SingleNameBinding>) → Phrase<Names::BindingProperty> {
+        ⟨Names::Shorthand(x0.tree), x0.tokens⟩
+    }
+
+    fn make_keyed(
+        x0: Fragment(Leaf::PropertyName),
+        x1: Phrase<Names::BindingElement>,
+    ) → Phrase<Names::BindingProperty> {
+        ⟨Names::Keyed(x1.tree), x0.tokens ++ [":"] ++ x1.tokens⟩
+    }
+
+    fn make_one_element(x0: Phrase<Names::BindingElisionElement>) → Phrase<Names::BindingElementList> {
+        ⟨Names::OneElement(x0.tree), x0.tokens⟩
+    }
+
+    fn make_add_element(
+        x0: Phrase<Names::BindingElementList>,
+        x1: Phrase<Names::BindingElisionElement>,
+    ) → Phrase<Names::BindingElementList> {
+        ⟨Names::AddElement(x0.tree, x1.tree), x0.tokens ++ [","] ++ x1.tokens⟩
+    }
+
+    fn make_at_index(x0: Phrase<Names::BindingElement>) → Phrase<Names::BindingElisionElement> {
+        ⟨Names::AtIndex(x0.tree), x0.tokens⟩
+    }
+
+    fn make_after_holes(
+        x0: Fragment(Leaf::Elision),
+        x1: Phrase<Names::BindingElement>,
+    ) → Phrase<Names::BindingElisionElement> {
+        ⟨Names::AfterHoles(x1.tree), x0.tokens ++ x1.tokens⟩
+    }
+
+    fn make_final_parameter(x0: Phrase<Names::BindingRestElement>) → Phrase<Names::FunctionRestParameter> {
+        ⟨Names::FinalParameter(x0.tree), x0.tokens⟩
+    }
+
+    fn make_formal(x0: Phrase<Names::BindingElement>) → Phrase<Names::FormalParameter> {
+        ⟨Names::Formal(x0.tree), x0.tokens⟩
+    }
+
+    fn make_one_formal(x0: Phrase<Names::FormalParameter>) → Phrase<Names::FormalParameterList> {
+        ⟨Names::OneFormal(x0.tree), x0.tokens⟩
+    }
+
+    fn make_add_formal(
+        x0: Phrase<Names::FormalParameterList>,
+        x1: Phrase<Names::FormalParameter>,
+    ) → Phrase<Names::FormalParameterList> {
+        ⟨Names::AddFormal(x0.tree, x1.tree), x0.tokens ++ [","] ++ x1.tokens⟩
+    }
+
+    fn make_no_formals → Phrase<Names::FormalParameters> { ⟨Names::NoFormals, []⟩ }
+
+    fn make_just_rest(x0: Phrase<Names::FunctionRestParameter>) → Phrase<Names::FormalParameters> {
+        ⟨Names::JustRest(x0.tree), x0.tokens⟩
+    }
+
+    fn make_formals(x0: Phrase<Names::FormalParameterList>) → Phrase<Names::FormalParameters> {
+        ⟨Names::Formals(x0.tree), x0.tokens⟩
+    }
+
+    fn make_comma_formals(x0: Phrase<Names::FormalParameterList>) → Phrase<Names::FormalParameters> {
+        ⟨Names::CommaFormals(x0.tree), x0.tokens ++ [","]⟩
+    }
+
+    fn make_formals_rest(
+        x0: Phrase<Names::FormalParameterList>,
+        x1: Phrase<Names::FunctionRestParameter>,
+    ) → Phrase<Names::FormalParameters> {
+        ⟨Names::FormalsRest(x0.tree, x1.tree), x0.tokens ++ [","] ++ x1.tokens⟩
+    }
+
+    fn make_unique(x0: Phrase<Names::FormalParameters>) → Phrase<Names::UniqueFormalParameters> {
+        ⟨Names::Unique(x0.tree), x0.tokens⟩
+    }
+
+    fn make_set_parameter(x0: Phrase<Names::FormalParameter>) → Phrase<Names::PropertySetParameterList> {
+        ⟨Names::SetParameter(x0.tree), x0.tokens⟩
+    }
+
+    fn make_parens(x0: Phrase<Names::UniqueFormalParameters>) → Phrase<Names::ArrowFormalParameters> {
+        ⟨Names::Parens(x0.tree), ["("] ++ x0.tokens ++ [")"]⟩
+    }
+
+    fn make_short_arrow(x0: Phrase<Names::BindingIdentifier>) → Phrase<Names::ArrowParameters> {
+        ⟨Names::ShortArrow(x0.tree), x0.tokens⟩
+    }
+
+    fn make_arrow_group(x0: Phrase<Names::ArrowFormalParameters>) → Phrase<Names::ArrowParameters> {
+        ⟨Names::ArrowGroup(x0.tree), x0.tokens⟩
+    }
+
+    fn make_async_id(x0: Phrase<Names::BindingIdentifier>) → Phrase<Names::AsyncArrowBindingIdentifier> {
+        ⟨Names::AsyncId(x0.tree), x0.tokens⟩
+    }
+
+    fn make_async_head(x0: Phrase<Names::ArrowFormalParameters>) → Phrase<Names::AsyncArrowHead> {
+        ⟨Names::AsyncHead(x0.tree), ["async"] ++ x0.tokens⟩
+    }
+
+    fn make_refined_call(x0: Phrase<Names::AsyncArrowHead>) → Phrase<Names::CoverCallExpressionAndAsyncArrowHead> {
+        ⟨Names::RefinedCall(x0.tree), x0.tokens⟩
+    }
+
+    fn make_for_name(x0: Phrase<Names::BindingIdentifier>) → Phrase<Names::ForBinding> {
+        ⟨Names::ForName(x0.tree), x0.tokens⟩
+    }
+
+    fn make_for_pattern(x0: Phrase<Names::BindingPattern>) → Phrase<Names::ForBinding> {
+        ⟨Names::ForPattern(x0.tree), x0.tokens⟩
+    }
+
+    fn make_for_decl(x0: Phrase<Names::LetOrConst>, x1: Phrase<Names::ForBinding>) → Phrase<Names::ForDeclaration> {
+        ⟨Names::ForDecl(x0.tree, x1.tree), x0.tokens ++ x1.tokens⟩
+    }
+
+    fn make_catch_name(x0: Phrase<Names::BindingIdentifier>) → Phrase<Names::CatchParameter> {
+        ⟨Names::CatchName(x0.tree), x0.tokens⟩
+    }
+
+    fn make_catch_pattern(x0: Phrase<Names::BindingPattern>) → Phrase<Names::CatchParameter> {
+        ⟨Names::CatchPattern(x0.tree), x0.tokens⟩
+    }
+
+    fn make_lex_name(x0: Phrase<Names::BindingIdentifier>) → Phrase<Names::LexicalBinding> {
+        ⟨Names::LexName(x0.tree), x0.tokens⟩
+    }
+
+    fn make_lex_init(
+        x0: Phrase<Names::BindingIdentifier>,
+        x1: Fragment(Leaf::Initializer),
+    ) → Phrase<Names::LexicalBinding> {
+        ⟨Names::LexInit(x0.tree), x0.tokens ++ x1.tokens⟩
+    }
+
+    fn make_lex_pattern(
+        x0: Phrase<Names::BindingPattern>,
+        x1: Fragment(Leaf::Initializer),
+    ) → Phrase<Names::LexicalBinding> {
+        ⟨Names::LexPattern(x0.tree), x0.tokens ++ x1.tokens⟩
+    }
+
+    fn make_one_binding(x0: Phrase<Names::LexicalBinding>) → Phrase<Names::BindingList> {
+        ⟨Names::OneBinding(x0.tree), x0.tokens⟩
+    }
+
+    fn make_add_binding(
+        x0: Phrase<Names::BindingList>,
+        x1: Phrase<Names::LexicalBinding>,
+    ) → Phrase<Names::BindingList> {
+        ⟨Names::AddBinding(x0.tree, x1.tree), x0.tokens ++ [","] ++ x1.tokens⟩
+    }
+
+    fn make_lex_decl(
+        x0: Phrase<Names::LetOrConst>,
+        x1: Phrase<Names::BindingList>,
+    ) → Phrase<Names::LexicalDeclaration> {
+        ⟨Names::LexDecl(x0.tree, x1.tree), x0.tokens ++ x1.tokens ++ [";"]⟩
+    }
+
+    fn make_var_name(x0: Phrase<Names::BindingIdentifier>) → Phrase<Names::VariableDeclaration> {
+        ⟨Names::VarName(x0.tree), x0.tokens⟩
+    }
+
+    fn make_var_init(
+        x0: Phrase<Names::BindingIdentifier>,
+        x1: Fragment(Leaf::Initializer),
+    ) → Phrase<Names::VariableDeclaration> {
+        ⟨Names::VarInit(x0.tree), x0.tokens ++ x1.tokens⟩
+    }
+
+    fn make_var_pattern(
+        x0: Phrase<Names::BindingPattern>,
+        x1: Fragment(Leaf::Initializer),
+    ) → Phrase<Names::VariableDeclaration> {
+        ⟨Names::VarPattern(x0.tree), x0.tokens ++ x1.tokens⟩
+    }
+
+    fn make_one_variable(x0: Phrase<Names::VariableDeclaration>) → Phrase<Names::VariableDeclarationList> {
+        ⟨Names::OneVariable(x0.tree), x0.tokens⟩
+    }
+
+    fn make_add_variable(
+        x0: Phrase<Names::VariableDeclarationList>,
+        x1: Phrase<Names::VariableDeclaration>,
+    ) → Phrase<Names::VariableDeclarationList> {
+        ⟨Names::AddVariable(x0.tree, x1.tree), x0.tokens ++ [","] ++ x1.tokens⟩
+    }
+
+    fn make_var_statement(x0: Phrase<Names::VariableDeclarationList>) → Phrase<Names::VariableStatement> {
+        ⟨Names::VarStatement(x0.tree), ["var"] ++ x0.tokens ++ [";"]⟩
+    }
+
+    fn make_named_function(
+        x0: Phrase<Names::BindingIdentifier>,
+        x1: Phrase<Names::FormalParameters>,
+        x2: Phrase<Scope::Tree(Scope::Kind::FunctionBody)>,
+    ) → Phrase<Names::FunctionDeclaration> {
+        ⟨Names::NamedFunction(x0.tree, x1.tree), ["function"] ++ x0.tokens ++ ["("] ++ x1.tokens ++ [")"] ++ ["{"] ++ x2.tokens ++ ["}"]⟩
+    }
+
+    fn make_unnamed_function(
+        x0: Phrase<Names::FormalParameters>,
+        x1: Phrase<Scope::Tree(Scope::Kind::FunctionBody)>,
+    ) → Phrase<Names::FunctionDeclaration> {
+        ⟨Names::UnnamedFunction(x0.tree), ["function"] ++ ["("] ++ x0.tokens ++ [")"] ++ ["{"] ++ x1.tokens ++ ["}"]⟩
+    }
+
+    fn make_named_generator(
+        x0: Phrase<Names::BindingIdentifier>,
+        x1: Phrase<Names::FormalParameters>,
+        x2: Phrase<Scope::Tree(Scope::Kind::GeneratorBody)>,
+    ) → Phrase<Names::GeneratorDeclaration> {
+        ⟨Names::NamedGenerator(x0.tree, x1.tree), ["function"] ++ ["*"] ++ x0.tokens ++ ["("] ++ x1.tokens ++ [")"] ++ ["{"] ++ x2.tokens ++ ["}"]⟩
+    }
+
+    fn make_unnamed_generator(
+        x0: Phrase<Names::FormalParameters>,
+        x1: Phrase<Scope::Tree(Scope::Kind::GeneratorBody)>,
+    ) → Phrase<Names::GeneratorDeclaration> {
+        ⟨Names::UnnamedGenerator(x0.tree), ["function"] ++ ["*"] ++ ["("] ++ x0.tokens ++ [")"] ++ ["{"] ++ x1.tokens ++ ["}"]⟩
+    }
+
+    fn make_named_async(
+        x0: Phrase<Names::BindingIdentifier>,
+        x1: Phrase<Names::FormalParameters>,
+        x2: Phrase<Scope::Tree(Scope::Kind::AsyncFunctionBody)>,
+    ) → Phrase<Names::AsyncFunctionDeclaration> {
+        ⟨Names::NamedAsync(x0.tree, x1.tree), ["async"] ++ ["function"] ++ x0.tokens ++ ["("] ++ x1.tokens ++ [")"] ++ ["{"] ++ x2.tokens ++ ["}"]⟩
+    }
+
+    fn make_unnamed_async(
+        x0: Phrase<Names::FormalParameters>,
+        x1: Phrase<Scope::Tree(Scope::Kind::AsyncFunctionBody)>,
+    ) → Phrase<Names::AsyncFunctionDeclaration> {
+        ⟨Names::UnnamedAsync(x0.tree), ["async"] ++ ["function"] ++ ["("] ++ x0.tokens ++ [")"] ++ ["{"] ++ x1.tokens ++ ["}"]⟩
+    }
+
+    fn make_named_async_gen(
+        x0: Phrase<Names::BindingIdentifier>,
+        x1: Phrase<Names::FormalParameters>,
+        x2: Phrase<Scope::Tree(Scope::Kind::AsyncGeneratorBody)>,
+    ) → Phrase<Names::AsyncGeneratorDeclaration> {
+        ⟨Names::NamedAsyncGen(x0.tree, x1.tree), ["async"] ++ ["function"] ++ ["*"] ++ x0.tokens ++ ["("] ++ x1.tokens ++ [")"] ++ ["{"] ++ x2.tokens ++ ["}"]⟩
+    }
+
+    fn make_unnamed_async_gen(
+        x0: Phrase<Names::FormalParameters>,
+        x1: Phrase<Scope::Tree(Scope::Kind::AsyncGeneratorBody)>,
+    ) → Phrase<Names::AsyncGeneratorDeclaration> {
+        ⟨Names::UnnamedAsyncGen(x0.tree), ["async"] ++ ["function"] ++ ["*"] ++ ["("] ++ x0.tokens ++ [")"] ++ ["{"] ++ x1.tokens ++ ["}"]⟩
+    }
+
+    fn make_named_class(
+        x0: Phrase<Names::BindingIdentifier>,
+        x1: Fragment(Leaf::ClassTail),
+    ) → Phrase<Names::ClassDeclaration> {
+        ⟨Names::NamedClass(x0.tree), ["class"] ++ x0.tokens ++ x1.tokens⟩
+    }
+
+    fn make_unnamed_class(x0: Fragment(Leaf::ClassTail)) → Phrase<Names::ClassDeclaration> {
+        ⟨Names::UnnamedClass, ["class"] ++ x0.tokens⟩
+    }
+
+    fn make_hoist_function(x0: Phrase<Names::FunctionDeclaration>) → Phrase<Names::HoistableDeclaration> {
+        ⟨Names::HoistFunction(x0.tree), x0.tokens⟩
+    }
+
+    fn make_hoist_generator(x0: Phrase<Names::GeneratorDeclaration>) → Phrase<Names::HoistableDeclaration> {
+        ⟨Names::HoistGenerator(x0.tree), x0.tokens⟩
+    }
+
+    fn make_hoist_async(x0: Phrase<Names::AsyncFunctionDeclaration>) → Phrase<Names::HoistableDeclaration> {
+        ⟨Names::HoistAsync(x0.tree), x0.tokens⟩
+    }
+
+    fn make_hoist_async_gen(x0: Phrase<Names::AsyncGeneratorDeclaration>) → Phrase<Names::HoistableDeclaration> {
+        ⟨Names::HoistAsyncGen(x0.tree), x0.tokens⟩
+    }
+
+    fn make_declare_hoistable(x0: Phrase<Names::HoistableDeclaration>) → Phrase<Names::Declaration> {
+        ⟨Names::DeclareHoistable(x0.tree), x0.tokens⟩
+    }
+
+    fn make_declare_class(x0: Phrase<Names::ClassDeclaration>) → Phrase<Names::Declaration> {
+        ⟨Names::DeclareClass(x0.tree), x0.tokens⟩
+    }
+
+    fn make_declare_lexical(x0: Phrase<Names::LexicalDeclaration>) → Phrase<Names::Declaration> {
+        ⟨Names::DeclareLexical(x0.tree), x0.tokens⟩
+    }
+
+    fn make_import_name(x0: Phrase<Names::BindingIdentifier>) → Phrase<Names::ImportedBinding> {
+        ⟨Names::ImportName(x0.tree), x0.tokens⟩
+    }
+
+    fn make_import_default(x0: Phrase<Names::ImportedBinding>) → Phrase<Names::ImportedDefaultBinding> {
+        ⟨Names::ImportDefault(x0.tree), x0.tokens⟩
+    }
+
+    fn make_namespace_alias(x0: Phrase<Names::ImportedBinding>) → Phrase<Names::NameSpaceImport> {
+        ⟨Names::NamespaceAlias(x0.tree), ["*"] ++ ["as"] ++ x0.tokens⟩
+    }
+
+    fn make_direct_import(x0: Phrase<Names::ImportedBinding>) → Phrase<Names::ImportSpecifier> {
+        ⟨Names::DirectImport(x0.tree), x0.tokens⟩
+    }
+
+    fn make_alias_import(
+        x0: Fragment(Leaf::ModuleExportName),
+        x1: Phrase<Names::ImportedBinding>,
+    ) → Phrase<Names::ImportSpecifier> {
+        ⟨Names::AliasImport(x1.tree), x0.tokens ++ ["as"] ++ x1.tokens⟩
+    }
+
+    fn make_one_import(x0: Phrase<Names::ImportSpecifier>) → Phrase<Names::ImportsList> {
+        ⟨Names::OneImport(x0.tree), x0.tokens⟩
+    }
+
+    fn make_add_import(
+        x0: Phrase<Names::ImportsList>,
+        x1: Phrase<Names::ImportSpecifier>,
+    ) → Phrase<Names::ImportsList> {
+        ⟨Names::AddImport(x0.tree, x1.tree), x0.tokens ++ [","] ++ x1.tokens⟩
+    }
+
+    fn make_empty_imports → Phrase<Names::NamedImports> { ⟨Names::EmptyImports, ["{"] ++ ["}"]⟩ }
+
+    fn make_some_imports(x0: Phrase<Names::ImportsList>) → Phrase<Names::NamedImports> {
+        ⟨Names::SomeImports(x0.tree), ["{"] ++ x0.tokens ++ ["}"]⟩
+    }
+
+    fn make_comma_imports(x0: Phrase<Names::ImportsList>) → Phrase<Names::NamedImports> {
+        ⟨Names::CommaImports(x0.tree), ["{"] ++ x0.tokens ++ [","] ++ ["}"]⟩
+    }
+
+    fn make_default_only(x0: Phrase<Names::ImportedDefaultBinding>) → Phrase<Names::ImportClause> {
+        ⟨Names::DefaultOnly(x0.tree), x0.tokens⟩
+    }
+
+    fn make_star_only(x0: Phrase<Names::NameSpaceImport>) → Phrase<Names::ImportClause> {
+        ⟨Names::StarOnly(x0.tree), x0.tokens⟩
+    }
+
+    fn make_named_only(x0: Phrase<Names::NamedImports>) → Phrase<Names::ImportClause> {
+        ⟨Names::NamedOnly(x0.tree), x0.tokens⟩
+    }
+
+    fn make_default_star(
+        x0: Phrase<Names::ImportedDefaultBinding>,
+        x1: Phrase<Names::NameSpaceImport>,
+    ) → Phrase<Names::ImportClause> {
+        ⟨Names::DefaultStar(x0.tree, x1.tree), x0.tokens ++ [","] ++ x1.tokens⟩
+    }
+
+    fn make_default_named(
+        x0: Phrase<Names::ImportedDefaultBinding>,
+        x1: Phrase<Names::NamedImports>,
+    ) → Phrase<Names::ImportClause> {
+        ⟨Names::DefaultNamed(x0.tree, x1.tree), x0.tokens ++ [","] ++ x1.tokens⟩
+    }
+
+    fn make_import_from(
+        x0: Phrase<Names::ImportClause>,
+        x1: Fragment(Leaf::FromClause),
+    ) → Phrase<Names::ImportDeclaration> {
+        ⟨Names::ImportFrom(x0.tree), ["import"] ++ x0.tokens ++ x1.tokens ++ [";"]⟩
+    }
+
+    fn make_import_with(
+        x0: Phrase<Names::ImportClause>,
+        x1: Fragment(Leaf::FromClause),
+        x2: Fragment(Leaf::WithClause),
+    ) → Phrase<Names::ImportDeclaration> {
+        ⟨Names::ImportWith(x0.tree), ["import"] ++ x0.tokens ++ x1.tokens ++ x2.tokens ++ [";"]⟩
+    }
+
+    fn make_side_effect(x0: Fragment(Leaf::ModuleSpecifier)) → Phrase<Names::ImportDeclaration> {
+        ⟨Names::SideEffect, ["import"] ++ x0.tokens ++ [";"]⟩
+    }
+
+    fn make_side_effect_with(
+        x0: Fragment(Leaf::ModuleSpecifier),
+        x1: Fragment(Leaf::WithClause),
+    ) → Phrase<Names::ImportDeclaration> {
+        ⟨Names::SideEffectWith, ["import"] ++ x0.tokens ++ x1.tokens ++ [";"]⟩
+    }
+
+    fn make_export_from(
+        x0: Fragment(Leaf::ExportFromClause),
+        x1: Fragment(Leaf::FromClause),
+    ) → Phrase<Names::ExportDeclaration> {
+        ⟨Names::ExportFrom, ["export"] ++ x0.tokens ++ x1.tokens ++ [";"]⟩
+    }
+
+    fn make_export_with(
+        x0: Fragment(Leaf::ExportFromClause),
+        x1: Fragment(Leaf::FromClause),
+        x2: Fragment(Leaf::WithClause),
+    ) → Phrase<Names::ExportDeclaration> {
+        ⟨Names::ExportWith, ["export"] ++ x0.tokens ++ x1.tokens ++ x2.tokens ++ [";"]⟩
+    }
+
+    fn make_export_named(x0: Fragment(Leaf::NamedExports)) → Phrase<Names::ExportDeclaration> {
+        ⟨Names::ExportNamed, ["export"] ++ x0.tokens ++ [";"]⟩
+    }
+
+    fn make_export_var(x0: Phrase<Names::VariableStatement>) → Phrase<Names::ExportDeclaration> {
+        ⟨Names::ExportVar(x0.tree), ["export"] ++ x0.tokens⟩
+    }
+
+    fn make_export_decl(x0: Phrase<Names::Declaration>) → Phrase<Names::ExportDeclaration> {
+        ⟨Names::ExportDecl(x0.tree), ["export"] ++ x0.tokens⟩
+    }
+
+    fn make_default_hoistable(x0: Phrase<Names::HoistableDeclaration>) → Phrase<Names::ExportDeclaration> {
+        ⟨Names::DefaultHoistable(x0.tree), ["export"] ++ ["default"] ++ x0.tokens⟩
+    }
+
+    fn make_default_class(x0: Phrase<Names::ClassDeclaration>) → Phrase<Names::ExportDeclaration> {
+        ⟨Names::DefaultClass(x0.tree), ["export"] ++ ["default"] ++ x0.tokens⟩
+    }
+
+    fn make_default_expression(x0: Fragment(Leaf::AssignmentExpression)) → Phrase<Names::ExportDeclaration> {
+        ⟨Names::DefaultExpression, ["export"] ++ ["default"] ++ x0.tokens ++ [";"]⟩
+    }
+
+    fn make_as_block(
+        x0: Phrase<Scope::Tree(Scope::Kind::BlockStatement)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::Statement)> {
+        ⟨Scope::Tree::AsBlock(x0.tree), x0.tokens⟩
+    }
+
+    fn make_as_variable(x0: Phrase<Names::VariableStatement>) → Phrase<Scope::Tree(Scope::Kind::Statement)> {
+        ⟨Scope::Tree::AsVariable(x0.tree), x0.tokens⟩
+    }
+
+    fn make_empty(x0: Fragment(Leaf::EmptyStatement)) → Phrase<Scope::Tree(Scope::Kind::Statement)> {
+        ⟨Scope::Tree::Empty, x0.tokens⟩
+    }
+
+    fn make_expression(x0: Fragment(Leaf::ExpressionStatement)) → Phrase<Scope::Tree(Scope::Kind::Statement)> {
+        ⟨Scope::Tree::Expression, x0.tokens⟩
+    }
+
+    fn make_as_if(x0: Phrase<Scope::Tree(Scope::Kind::IfStatement)>) → Phrase<Scope::Tree(Scope::Kind::Statement)> {
+        ⟨Scope::Tree::AsIf(x0.tree), x0.tokens⟩
+    }
+
+    fn make_as_breakable(
+        x0: Phrase<Scope::Tree(Scope::Kind::BreakableStatement)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::Statement)> {
+        ⟨Scope::Tree::AsBreakable(x0.tree), x0.tokens⟩
+    }
+
+    fn make_continue(x0: Fragment(Leaf::ContinueStatement)) → Phrase<Scope::Tree(Scope::Kind::Statement)> {
+        ⟨Scope::Tree::Continue, x0.tokens⟩
+    }
+
+    fn make_break(x0: Fragment(Leaf::BreakStatement)) → Phrase<Scope::Tree(Scope::Kind::Statement)> {
+        ⟨Scope::Tree::Break, x0.tokens⟩
+    }
+
+    fn make_return(x0: Fragment(Leaf::ReturnStatement)) → Phrase<Scope::Tree(Scope::Kind::Statement)> {
+        ⟨Scope::Tree::Return, x0.tokens⟩
+    }
+
+    fn make_as_with(x0: Phrase<Scope::Tree(Scope::Kind::WithStatement)>) → Phrase<Scope::Tree(Scope::Kind::Statement)> {
+        ⟨Scope::Tree::AsWith(x0.tree), x0.tokens⟩
+    }
+
+    fn make_as_label(
+        x0: Phrase<Scope::Tree(Scope::Kind::LabelledStatement)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::Statement)> {
+        ⟨Scope::Tree::AsLabel(x0.tree), x0.tokens⟩
+    }
+
+    fn make_throw(x0: Fragment(Leaf::ThrowStatement)) → Phrase<Scope::Tree(Scope::Kind::Statement)> {
+        ⟨Scope::Tree::Throw, x0.tokens⟩
+    }
+
+    fn make_as_try(x0: Phrase<Scope::Tree(Scope::Kind::TryStatement)>) → Phrase<Scope::Tree(Scope::Kind::Statement)> {
+        ⟨Scope::Tree::AsTry(x0.tree), x0.tokens⟩
+    }
+
+    fn make_debugger(x0: Fragment(Leaf::DebuggerStatement)) → Phrase<Scope::Tree(Scope::Kind::Statement)> {
+        ⟨Scope::Tree::Debugger, x0.tokens⟩
+    }
+
+    fn make_loop(
+        x0: Phrase<Scope::Tree(Scope::Kind::IterationStatement)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::BreakableStatement)> {
+        ⟨Scope::Tree::Loop(x0.tree), x0.tokens⟩
+    }
+
+    fn make_switch(
+        x0: Phrase<Scope::Tree(Scope::Kind::SwitchStatement)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::BreakableStatement)> {
+        ⟨Scope::Tree::Switch(x0.tree), x0.tokens⟩
+    }
+
+    fn make_braces(x0: Phrase<Scope::Tree(Scope::Kind::Block)>) → Phrase<Scope::Tree(Scope::Kind::BlockStatement)> {
+        ⟨Scope::Tree::Braces(x0.tree), x0.tokens⟩
+    }
+
+    fn make_empty_block → Phrase<Scope::Tree(Scope::Kind::Block)> { ⟨Scope::Tree::EmptyBlock, ["{"] ++ ["}"]⟩ }
+
+    fn make_nonempty_block(
+        x0: Phrase<Scope::Tree(Scope::Kind::StatementList)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::Block)> {
+        ⟨Scope::Tree::NonemptyBlock(x0.tree), ["{"] ++ x0.tokens ++ ["}"]⟩
+    }
+
+    fn make_one(
+        x0: Phrase<Scope::Tree(Scope::Kind::StatementListItem)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::StatementList)> {
+        ⟨Scope::Tree::One(x0.tree), x0.tokens⟩
+    }
+
+    fn make_add(
+        x0: Phrase<Scope::Tree(Scope::Kind::StatementList)>,
+        x1: Phrase<Scope::Tree(Scope::Kind::StatementListItem)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::StatementList)> {
+        ⟨Scope::Tree::Add(x0.tree, x1.tree), x0.tokens ++ x1.tokens⟩
+    }
+
+    fn make_stmt(
+        x0: Phrase<Scope::Tree(Scope::Kind::Statement)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::StatementListItem)> {
+        ⟨Scope::Tree::Stmt(x0.tree), x0.tokens⟩
+    }
+
+    fn make_decl(x0: Phrase<Names::Declaration>) → Phrase<Scope::Tree(Scope::Kind::StatementListItem)> {
+        ⟨Scope::Tree::Decl(x0.tree), x0.tokens⟩
+    }
+
+    fn make_if_else(
+        x0: Fragment(Leaf::Expression),
+        x1: Phrase<Scope::Tree(Scope::Kind::Statement)>,
+        x2: Phrase<Scope::Tree(Scope::Kind::Statement)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::IfStatement)> {
+        ⟨Scope::Tree::IfElse(x1.tree, x2.tree), ["if"] ++ ["("] ++ x0.tokens ++ [")"] ++ x1.tokens ++ ["else"] ++ x2.tokens⟩
+    }
+
+    fn make_if_then(
+        x0: Fragment(Leaf::Expression),
+        x1: Phrase<Scope::Tree(Scope::Kind::Statement)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::IfStatement)> {
+        ⟨Scope::Tree::IfThen(x1.tree), ["if"] ++ ["("] ++ x0.tokens ++ [")"] ++ x1.tokens⟩
+    }
+
+    fn make_do_loop(
+        x0: Phrase<Scope::Tree(Scope::Kind::DoWhileStatement)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::IterationStatement)> {
+        ⟨Scope::Tree::DoLoop(x0.tree), x0.tokens⟩
+    }
+
+    fn make_while_loop(
+        x0: Phrase<Scope::Tree(Scope::Kind::WhileStatement)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::IterationStatement)> {
+        ⟨Scope::Tree::WhileLoop(x0.tree), x0.tokens⟩
+    }
+
+    fn make_for_loop(
+        x0: Phrase<Scope::Tree(Scope::Kind::ForStatement)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::IterationStatement)> {
+        ⟨Scope::Tree::ForLoop(x0.tree), x0.tokens⟩
+    }
+
+    fn make_each_loop(
+        x0: Phrase<Scope::Tree(Scope::Kind::ForInOfStatement)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::IterationStatement)> {
+        ⟨Scope::Tree::EachLoop(x0.tree), x0.tokens⟩
+    }
+
+    fn make_do_while(
+        x0: Phrase<Scope::Tree(Scope::Kind::Statement)>,
+        x1: Fragment(Leaf::Expression),
+    ) → Phrase<Scope::Tree(Scope::Kind::DoWhileStatement)> {
+        ⟨Scope::Tree::DoWhile(x0.tree), ["do"] ++ x0.tokens ++ ["while"] ++ ["("] ++ x1.tokens ++ [")"] ++ [";"]⟩
+    }
+
+    fn make_while(
+        x0: Fragment(Leaf::Expression),
+        x1: Phrase<Scope::Tree(Scope::Kind::Statement)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::WhileStatement)> {
+        ⟨Scope::Tree::While(x1.tree), ["while"] ++ ["("] ++ x0.tokens ++ [")"] ++ x1.tokens⟩
+    }
+
+    fn make_for_empty(
+        x0: Phrase<Scope::Tree(Scope::Kind::Statement)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::ForStatement)> {
+        ⟨Scope::Tree::ForEmpty(x0.tree), ["for"] ++ ["("] ++ [";"] ++ [";"] ++ [")"] ++ x0.tokens⟩
+    }
+
+    fn make_for_update(
+        x0: Fragment(Leaf::Expression),
+        x1: Phrase<Scope::Tree(Scope::Kind::Statement)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::ForStatement)> {
+        ⟨Scope::Tree::ForUpdate(x1.tree), ["for"] ++ ["("] ++ [";"] ++ [";"] ++ x0.tokens ++ [")"] ++ x1.tokens⟩
+    }
+
+    fn make_for_test(
+        x0: Fragment(Leaf::Expression),
+        x1: Phrase<Scope::Tree(Scope::Kind::Statement)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::ForStatement)> {
+        ⟨Scope::Tree::ForTest(x1.tree), ["for"] ++ ["("] ++ [";"] ++ x0.tokens ++ [";"] ++ [")"] ++ x1.tokens⟩
+    }
+
+    fn make_for_test_update(
+        x0: Fragment(Leaf::Expression),
+        x1: Fragment(Leaf::Expression),
+        x2: Phrase<Scope::Tree(Scope::Kind::Statement)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::ForStatement)> {
+        ⟨Scope::Tree::ForTestUpdate(x2.tree), ["for"] ++ ["("] ++ [";"] ++ x0.tokens ++ [";"] ++ x1.tokens ++ [")"] ++ x2.tokens⟩
+    }
+
+    fn make_for_init(
+        x0: Fragment(Leaf::Expression),
+        x1: Phrase<Scope::Tree(Scope::Kind::Statement)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::ForStatement)> {
+        ⟨Scope::Tree::ForInit(x1.tree), ["for"] ++ ["("] ++ x0.tokens ++ [";"] ++ [";"] ++ [")"] ++ x1.tokens⟩
+    }
+
+    fn make_for_init_update(
+        x0: Fragment(Leaf::Expression),
+        x1: Fragment(Leaf::Expression),
+        x2: Phrase<Scope::Tree(Scope::Kind::Statement)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::ForStatement)> {
+        ⟨Scope::Tree::ForInitUpdate(x2.tree), ["for"] ++ ["("] ++ x0.tokens ++ [";"] ++ [";"] ++ x1.tokens ++ [")"] ++ x2.tokens⟩
+    }
+
+    fn make_for_init_test(
+        x0: Fragment(Leaf::Expression),
+        x1: Fragment(Leaf::Expression),
+        x2: Phrase<Scope::Tree(Scope::Kind::Statement)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::ForStatement)> {
+        ⟨Scope::Tree::ForInitTest(x2.tree), ["for"] ++ ["("] ++ x0.tokens ++ [";"] ++ x1.tokens ++ [";"] ++ [")"] ++ x2.tokens⟩
+    }
+
+    fn make_for_init_test_update(
+        x0: Fragment(Leaf::Expression),
+        x1: Fragment(Leaf::Expression),
+        x2: Fragment(Leaf::Expression),
+        x3: Phrase<Scope::Tree(Scope::Kind::Statement)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::ForStatement)> {
+        ⟨Scope::Tree::ForInitTestUpdate(x3.tree), ["for"] ++ ["("] ++ x0.tokens ++ [";"] ++ x1.tokens ++ [";"] ++ x2.tokens ++ [")"] ++ x3.tokens⟩
+    }
+
+    fn make_for_var(
+        x0: Phrase<Names::VariableDeclarationList>,
+        x1: Phrase<Scope::Tree(Scope::Kind::Statement)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::ForStatement)> {
+        ⟨Scope::Tree::ForVar(x0.tree, x1.tree), ["for"] ++ ["("] ++ ["var"] ++ x0.tokens ++ [";"] ++ [";"] ++ [")"] ++ x1.tokens⟩
+    }
+
+    fn make_for_var_update(
+        x0: Phrase<Names::VariableDeclarationList>,
+        x1: Fragment(Leaf::Expression),
+        x2: Phrase<Scope::Tree(Scope::Kind::Statement)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::ForStatement)> {
+        ⟨Scope::Tree::ForVarUpdate(x0.tree, x2.tree), ["for"] ++ ["("] ++ ["var"] ++ x0.tokens ++ [";"] ++ [";"] ++ x1.tokens ++ [")"] ++ x2.tokens⟩
+    }
+
+    fn make_for_var_test(
+        x0: Phrase<Names::VariableDeclarationList>,
+        x1: Fragment(Leaf::Expression),
+        x2: Phrase<Scope::Tree(Scope::Kind::Statement)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::ForStatement)> {
+        ⟨Scope::Tree::ForVarTest(x0.tree, x2.tree), ["for"] ++ ["("] ++ ["var"] ++ x0.tokens ++ [";"] ++ x1.tokens ++ [";"] ++ [")"] ++ x2.tokens⟩
+    }
+
+    fn make_for_var_test_update(
+        x0: Phrase<Names::VariableDeclarationList>,
+        x1: Fragment(Leaf::Expression),
+        x2: Fragment(Leaf::Expression),
+        x3: Phrase<Scope::Tree(Scope::Kind::Statement)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::ForStatement)> {
+        ⟨Scope::Tree::ForVarTestUpdate(x0.tree, x3.tree), ["for"] ++ ["("] ++ ["var"] ++ x0.tokens ++ [";"] ++ x1.tokens ++ [";"] ++ x2.tokens ++ [")"] ++ x3.tokens⟩
+    }
+
+    fn make_for_lex(
+        x0: Phrase<Names::LexicalDeclaration>,
+        x1: Phrase<Scope::Tree(Scope::Kind::Statement)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::ForStatement)> {
+        ⟨Scope::Tree::ForLex(x0.tree, x1.tree), ["for"] ++ ["("] ++ x0.tokens ++ [";"] ++ [")"] ++ x1.tokens⟩
+    }
+
+    fn make_for_lex_update(
+        x0: Phrase<Names::LexicalDeclaration>,
+        x1: Fragment(Leaf::Expression),
+        x2: Phrase<Scope::Tree(Scope::Kind::Statement)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::ForStatement)> {
+        ⟨Scope::Tree::ForLexUpdate(x0.tree, x2.tree), ["for"] ++ ["("] ++ x0.tokens ++ [";"] ++ x1.tokens ++ [")"] ++ x2.tokens⟩
+    }
+
+    fn make_for_lex_test(
+        x0: Phrase<Names::LexicalDeclaration>,
+        x1: Fragment(Leaf::Expression),
+        x2: Phrase<Scope::Tree(Scope::Kind::Statement)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::ForStatement)> {
+        ⟨Scope::Tree::ForLexTest(x0.tree, x2.tree), ["for"] ++ ["("] ++ x0.tokens ++ x1.tokens ++ [";"] ++ [")"] ++ x2.tokens⟩
+    }
+
+    fn make_for_lex_test_update(
+        x0: Phrase<Names::LexicalDeclaration>,
+        x1: Fragment(Leaf::Expression),
+        x2: Fragment(Leaf::Expression),
+        x3: Phrase<Scope::Tree(Scope::Kind::Statement)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::ForStatement)> {
+        ⟨Scope::Tree::ForLexTestUpdate(x0.tree, x3.tree), ["for"] ++ ["("] ++ x0.tokens ++ x1.tokens ++ [";"] ++ x2.tokens ++ [")"] ++ x3.tokens⟩
+    }
+
+    fn make_for_in(
+        x0: Fragment(Leaf::LeftHandSideExpression),
+        x1: Fragment(Leaf::Expression),
+        x2: Phrase<Scope::Tree(Scope::Kind::Statement)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::ForInOfStatement)> {
+        ⟨Scope::Tree::ForIn(x2.tree), ["for"] ++ ["("] ++ x0.tokens ++ ["in"] ++ x1.tokens ++ [")"] ++ x2.tokens⟩
+    }
+
+    fn make_var_in(
+        x0: Phrase<Names::ForBinding>,
+        x1: Fragment(Leaf::Expression),
+        x2: Phrase<Scope::Tree(Scope::Kind::Statement)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::ForInOfStatement)> {
+        ⟨Scope::Tree::VarIn(x0.tree, x2.tree), ["for"] ++ ["("] ++ ["var"] ++ x0.tokens ++ ["in"] ++ x1.tokens ++ [")"] ++ x2.tokens⟩
+    }
+
+    fn make_lex_in(
+        x0: Phrase<Names::ForDeclaration>,
+        x1: Fragment(Leaf::Expression),
+        x2: Phrase<Scope::Tree(Scope::Kind::Statement)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::ForInOfStatement)> {
+        ⟨Scope::Tree::LexIn(x0.tree, x2.tree), ["for"] ++ ["("] ++ x0.tokens ++ ["in"] ++ x1.tokens ++ [")"] ++ x2.tokens⟩
+    }
+
+    fn make_for_of(
+        x0: Fragment(Leaf::LeftHandSideExpression),
+        x1: Fragment(Leaf::AssignmentExpression),
+        x2: Phrase<Scope::Tree(Scope::Kind::Statement)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::ForInOfStatement)> {
+        ⟨Scope::Tree::ForOf(x2.tree), ["for"] ++ ["("] ++ x0.tokens ++ ["of"] ++ x1.tokens ++ [")"] ++ x2.tokens⟩
+    }
+
+    fn make_var_of(
+        x0: Phrase<Names::ForBinding>,
+        x1: Fragment(Leaf::AssignmentExpression),
+        x2: Phrase<Scope::Tree(Scope::Kind::Statement)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::ForInOfStatement)> {
+        ⟨Scope::Tree::VarOf(x0.tree, x2.tree), ["for"] ++ ["("] ++ ["var"] ++ x0.tokens ++ ["of"] ++ x1.tokens ++ [")"] ++ x2.tokens⟩
+    }
+
+    fn make_lex_of(
+        x0: Phrase<Names::ForDeclaration>,
+        x1: Fragment(Leaf::AssignmentExpression),
+        x2: Phrase<Scope::Tree(Scope::Kind::Statement)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::ForInOfStatement)> {
+        ⟨Scope::Tree::LexOf(x0.tree, x2.tree), ["for"] ++ ["("] ++ x0.tokens ++ ["of"] ++ x1.tokens ++ [")"] ++ x2.tokens⟩
+    }
+
+    fn make_await_of(
+        x0: Fragment(Leaf::LeftHandSideExpression),
+        x1: Fragment(Leaf::AssignmentExpression),
+        x2: Phrase<Scope::Tree(Scope::Kind::Statement)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::ForInOfStatement)> {
+        ⟨Scope::Tree::AwaitOf(x2.tree), ["for"] ++ ["await"] ++ ["("] ++ x0.tokens ++ ["of"] ++ x1.tokens ++ [")"] ++ x2.tokens⟩
+    }
+
+    fn make_await_var_of(
+        x0: Phrase<Names::ForBinding>,
+        x1: Fragment(Leaf::AssignmentExpression),
+        x2: Phrase<Scope::Tree(Scope::Kind::Statement)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::ForInOfStatement)> {
+        ⟨Scope::Tree::AwaitVarOf(x0.tree, x2.tree), ["for"] ++ ["await"] ++ ["("] ++ ["var"] ++ x0.tokens ++ ["of"] ++ x1.tokens ++ [")"] ++ x2.tokens⟩
+    }
+
+    fn make_await_lex_of(
+        x0: Phrase<Names::ForDeclaration>,
+        x1: Fragment(Leaf::AssignmentExpression),
+        x2: Phrase<Scope::Tree(Scope::Kind::Statement)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::ForInOfStatement)> {
+        ⟨Scope::Tree::AwaitLexOf(x0.tree, x2.tree), ["for"] ++ ["await"] ++ ["("] ++ x0.tokens ++ ["of"] ++ x1.tokens ++ [")"] ++ x2.tokens⟩
+    }
+
+    fn make_with(
+        x0: Fragment(Leaf::Expression),
+        x1: Phrase<Scope::Tree(Scope::Kind::Statement)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::WithStatement)> {
+        ⟨Scope::Tree::With(x1.tree), ["with"] ++ ["("] ++ x0.tokens ++ [")"] ++ x1.tokens⟩
+    }
+
+    fn make_on(
+        x0: Fragment(Leaf::Expression),
+        x1: Phrase<Scope::Tree(Scope::Kind::CaseBlock)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::SwitchStatement)> {
+        ⟨Scope::Tree::On(x1.tree), ["switch"] ++ ["("] ++ x0.tokens ++ [")"] ++ x1.tokens⟩
+    }
+
+    fn make_no_cases → Phrase<Scope::Tree(Scope::Kind::CaseBlock)> { ⟨Scope::Tree::NoCases, ["{"] ++ ["}"]⟩ }
+
+    fn make_cases(x0: Phrase<Scope::Tree(Scope::Kind::CaseClauses)>) → Phrase<Scope::Tree(Scope::Kind::CaseBlock)> {
+        ⟨Scope::Tree::Cases(x0.tree), ["{"] ++ x0.tokens ++ ["}"]⟩
+    }
+
+    fn make_only_default(
+        x0: Phrase<Scope::Tree(Scope::Kind::DefaultClause)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::CaseBlock)> {
+        ⟨Scope::Tree::OnlyDefault(x0.tree), ["{"] ++ x0.tokens ++ ["}"]⟩
+    }
+
+    fn make_default_first(
+        x0: Phrase<Scope::Tree(Scope::Kind::DefaultClause)>,
+        x1: Phrase<Scope::Tree(Scope::Kind::CaseClauses)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::CaseBlock)> {
+        ⟨Scope::Tree::DefaultFirst(x0.tree, x1.tree), ["{"] ++ x0.tokens ++ x1.tokens ++ ["}"]⟩
+    }
+
+    fn make_default_last(
+        x0: Phrase<Scope::Tree(Scope::Kind::CaseClauses)>,
+        x1: Phrase<Scope::Tree(Scope::Kind::DefaultClause)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::CaseBlock)> {
+        ⟨Scope::Tree::DefaultLast(x0.tree, x1.tree), ["{"] ++ x0.tokens ++ x1.tokens ++ ["}"]⟩
+    }
+
+    fn make_default_between(
+        x0: Phrase<Scope::Tree(Scope::Kind::CaseClauses)>,
+        x1: Phrase<Scope::Tree(Scope::Kind::DefaultClause)>,
+        x2: Phrase<Scope::Tree(Scope::Kind::CaseClauses)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::CaseBlock)> {
+        ⟨Scope::Tree::DefaultBetween(x0.tree, x1.tree, x2.tree), ["{"] ++ x0.tokens ++ x1.tokens ++ x2.tokens ++ ["}"]⟩
+    }
+
+    fn make_one_case(x0: Phrase<Scope::Tree(Scope::Kind::CaseClause)>) → Phrase<Scope::Tree(Scope::Kind::CaseClauses)> {
+        ⟨Scope::Tree::OneCase(x0.tree), x0.tokens⟩
+    }
+
+    fn make_add_case(
+        x0: Phrase<Scope::Tree(Scope::Kind::CaseClauses)>,
+        x1: Phrase<Scope::Tree(Scope::Kind::CaseClause)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::CaseClauses)> {
+        ⟨Scope::Tree::AddCase(x0.tree, x1.tree), x0.tokens ++ x1.tokens⟩
+    }
+
+    fn make_empty_case(x0: Fragment(Leaf::Expression)) → Phrase<Scope::Tree(Scope::Kind::CaseClause)> {
+        ⟨Scope::Tree::EmptyCase, ["case"] ++ x0.tokens ++ [":"]⟩
+    }
+
+    fn make_case(
+        x0: Fragment(Leaf::Expression),
+        x1: Phrase<Scope::Tree(Scope::Kind::StatementList)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::CaseClause)> {
+        ⟨Scope::Tree::Case(x1.tree), ["case"] ++ x0.tokens ++ [":"] ++ x1.tokens⟩
+    }
+
+    fn make_empty_default → Phrase<Scope::Tree(Scope::Kind::DefaultClause)> {
+        ⟨Scope::Tree::EmptyDefault, ["default"] ++ [":"]⟩
+    }
+
+    fn make_default(
+        x0: Phrase<Scope::Tree(Scope::Kind::StatementList)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::DefaultClause)> {
+        ⟨Scope::Tree::Default(x0.tree), ["default"] ++ [":"] ++ x0.tokens⟩
+    }
+
+    fn make_label_of(
+        x0: Fragment(Leaf::LabelIdentifier),
+        x1: Phrase<Scope::Tree(Scope::Kind::LabelledItem)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::LabelledStatement)> {
+        ⟨Scope::Tree::LabelOf(x1.tree), x0.tokens ++ [":"] ++ x1.tokens⟩
+    }
+
+    fn make_nested(x0: Phrase<Scope::Tree(Scope::Kind::Statement)>) → Phrase<Scope::Tree(Scope::Kind::LabelledItem)> {
+        ⟨Scope::Tree::Nested(x0.tree), x0.tokens⟩
+    }
+
+    fn make_label_function(x0: Phrase<Names::FunctionDeclaration>) → Phrase<Scope::Tree(Scope::Kind::LabelledItem)> {
+        ⟨Scope::Tree::LabelFunction(x0.tree), x0.tokens⟩
+    }
+
+    fn make_try_catch(
+        x0: Phrase<Scope::Tree(Scope::Kind::Block)>,
+        x1: Phrase<Scope::Tree(Scope::Kind::Catch)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::TryStatement)> {
+        ⟨Scope::Tree::TryCatch(x0.tree, x1.tree), ["try"] ++ x0.tokens ++ x1.tokens⟩
+    }
+
+    fn make_try_finally(
+        x0: Phrase<Scope::Tree(Scope::Kind::Block)>,
+        x1: Phrase<Scope::Tree(Scope::Kind::Finally)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::TryStatement)> {
+        ⟨Scope::Tree::TryFinally(x0.tree, x1.tree), ["try"] ++ x0.tokens ++ x1.tokens⟩
+    }
+
+    fn make_try_both(
+        x0: Phrase<Scope::Tree(Scope::Kind::Block)>,
+        x1: Phrase<Scope::Tree(Scope::Kind::Catch)>,
+        x2: Phrase<Scope::Tree(Scope::Kind::Finally)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::TryStatement)> {
+        ⟨Scope::Tree::TryBoth(x0.tree, x1.tree, x2.tree), ["try"] ++ x0.tokens ++ x1.tokens ++ x2.tokens⟩
+    }
+
+    fn make_catch_with(
+        x0: Phrase<Names::CatchParameter>,
+        x1: Phrase<Scope::Tree(Scope::Kind::Block)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::Catch)> {
+        ⟨Scope::Tree::CatchWith(x0.tree, x1.tree), ["catch"] ++ ["("] ++ x0.tokens ++ [")"] ++ x1.tokens⟩
+    }
+
+    fn make_catch_alone(x0: Phrase<Scope::Tree(Scope::Kind::Block)>) → Phrase<Scope::Tree(Scope::Kind::Catch)> {
+        ⟨Scope::Tree::CatchAlone(x0.tree), ["catch"] ++ x0.tokens⟩
+    }
+
+    fn make_always(x0: Phrase<Scope::Tree(Scope::Kind::Block)>) → Phrase<Scope::Tree(Scope::Kind::Finally)> {
+        ⟨Scope::Tree::Always(x0.tree), ["finally"] ++ x0.tokens⟩
+    }
+
+    fn make_function(
+        x0: Phrase<Scope::Tree(Scope::Kind::FunctionStatementList)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::FunctionBody)> {
+        ⟨Scope::Tree::Function(x0.tree), x0.tokens⟩
+    }
+
+    fn make_empty_body → Phrase<Scope::Tree(Scope::Kind::FunctionStatementList)> { ⟨Scope::Tree::EmptyBody, []⟩ }
+
+    fn make_body(
+        x0: Phrase<Scope::Tree(Scope::Kind::StatementList)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::FunctionStatementList)> {
+        ⟨Scope::Tree::Body(x0.tree), x0.tokens⟩
+    }
+
+    fn make_arrow_expression(x0: Fragment(Leaf::ExpressionBody)) → Phrase<Scope::Tree(Scope::Kind::ConciseBody)> {
+        ⟨Scope::Tree::ArrowExpression, x0.tokens⟩
+    }
+
+    fn make_arrow_block(
+        x0: Phrase<Scope::Tree(Scope::Kind::FunctionBody)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::ConciseBody)> {
+        ⟨Scope::Tree::ArrowBlock(x0.tree), ["{"] ++ x0.tokens ++ ["}"]⟩
+    }
+
+    fn make_generator(
+        x0: Phrase<Scope::Tree(Scope::Kind::FunctionBody)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::GeneratorBody)> {
+        ⟨Scope::Tree::Generator(x0.tree), x0.tokens⟩
+    }
+
+    fn make_async_generator(
+        x0: Phrase<Scope::Tree(Scope::Kind::FunctionBody)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::AsyncGeneratorBody)> {
+        ⟨Scope::Tree::AsyncGenerator(x0.tree), x0.tokens⟩
+    }
+
+    fn make_static_block(
+        x0: Phrase<Scope::Tree(Scope::Kind::ClassStaticBlockStatementList)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::ClassStaticBlockBody)> {
+        ⟨Scope::Tree::StaticBlock(x0.tree), x0.tokens⟩
+    }
+
+    fn make_empty_static → Phrase<Scope::Tree(Scope::Kind::ClassStaticBlockStatementList)> {
+        ⟨Scope::Tree::EmptyStatic, []⟩
+    }
+
+    fn make_static(
+        x0: Phrase<Scope::Tree(Scope::Kind::StatementList)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::ClassStaticBlockStatementList)> {
+        ⟨Scope::Tree::Static(x0.tree), x0.tokens⟩
+    }
+
+    fn make_async_function(
+        x0: Phrase<Scope::Tree(Scope::Kind::FunctionBody)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::AsyncFunctionBody)> {
+        ⟨Scope::Tree::AsyncFunction(x0.tree), x0.tokens⟩
+    }
+
+    fn make_async_expression(x0: Fragment(Leaf::ExpressionBody)) → Phrase<Scope::Tree(Scope::Kind::AsyncConciseBody)> {
+        ⟨Scope::Tree::AsyncExpression, x0.tokens⟩
+    }
+
+    fn make_async_block(
+        x0: Phrase<Scope::Tree(Scope::Kind::AsyncFunctionBody)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::AsyncConciseBody)> {
+        ⟨Scope::Tree::AsyncBlock(x0.tree), ["{"] ++ x0.tokens ++ ["}"]⟩
+    }
+
+    fn make_empty_script → Phrase<Scope::Tree(Scope::Kind::Script)> { ⟨Scope::Tree::EmptyScript, []⟩ }
+
+    fn make_script_of(x0: Phrase<Scope::Tree(Scope::Kind::ScriptBody)>) → Phrase<Scope::Tree(Scope::Kind::Script)> {
+        ⟨Scope::Tree::ScriptOf(x0.tree), x0.tokens⟩
+    }
+
+    fn make_script_list(
+        x0: Phrase<Scope::Tree(Scope::Kind::StatementList)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::ScriptBody)> {
+        ⟨Scope::Tree::ScriptList(x0.tree), x0.tokens⟩
+    }
+
+    fn make_empty_module → Phrase<Scope::Tree(Scope::Kind::Module)> { ⟨Scope::Tree::EmptyModule, []⟩ }
+
+    fn make_module_of(x0: Phrase<Scope::Tree(Scope::Kind::ModuleBody)>) → Phrase<Scope::Tree(Scope::Kind::Module)> {
+        ⟨Scope::Tree::ModuleOf(x0.tree), x0.tokens⟩
+    }
+
+    fn make_module_list(
+        x0: Phrase<Scope::Tree(Scope::Kind::ModuleItemList)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::ModuleBody)> {
+        ⟨Scope::Tree::ModuleList(x0.tree), x0.tokens⟩
+    }
+
+    fn make_one_module_item(
+        x0: Phrase<Scope::Tree(Scope::Kind::ModuleItem)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::ModuleItemList)> {
+        ⟨Scope::Tree::OneModuleItem(x0.tree), x0.tokens⟩
+    }
+
+    fn make_add_module_item(
+        x0: Phrase<Scope::Tree(Scope::Kind::ModuleItemList)>,
+        x1: Phrase<Scope::Tree(Scope::Kind::ModuleItem)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::ModuleItemList)> {
+        ⟨Scope::Tree::AddModuleItem(x0.tree, x1.tree), x0.tokens ++ x1.tokens⟩
+    }
+
+    fn make_import(x0: Phrase<Names::ImportDeclaration>) → Phrase<Scope::Tree(Scope::Kind::ModuleItem)> {
+        ⟨Scope::Tree::Import(x0.tree), x0.tokens⟩
+    }
+
+    fn make_export(x0: Phrase<Names::ExportDeclaration>) → Phrase<Scope::Tree(Scope::Kind::ModuleItem)> {
+        ⟨Scope::Tree::Export(x0.tree), x0.tokens⟩
+    }
+
+    fn make_local(
+        x0: Phrase<Scope::Tree(Scope::Kind::StatementListItem)>,
+    ) → Phrase<Scope::Tree(Scope::Kind::ModuleItem)> {
+        ⟨Scope::Tree::Local(x0.tree), x0.tokens⟩
+    }
+
+    fn make_let → Phrase<Names::LetOrConst> { ⟨Let, ["let"]⟩ }
+
+    fn make_const → Phrase<Names::LetOrConst> { ⟨Const, ["const"]⟩ }
+}

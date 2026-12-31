@@ -260,7 +260,9 @@ def grammar_rows(index, key, title, ops):
     yield ("For a [chain production](" + source_link(index, chain, chain) + "), an arrow marks "
            "[implicit delegation](" + source_link(index, default, default) + ") to the sole child.")
     yield "A linked line is an explicit definition. A dash marks an operation outside this selection."
-    yield "The final column gives the generated dispatch on the parsed node."
+    yield "Dispatch links to the generated function on parsed nodes."
+    if all("spelling" in row for row in parameters["rows"]):
+        yield "Spelling links to a constructor for the source tokens and projected tree."
     yield ""
     if key == "scopes":
         top = tuple(op for op in ops if op.startswith("TopLevel"))
@@ -276,8 +278,9 @@ def grammar_rows(index, key, title, ops):
 
 
 def grammar_table(index, parameters, ops):
-    yield "| Grammar alternative | " + " | ".join(ops) + " | Dispatch |"
-    yield "|" + "---|" * (len(ops) + 2)
+    source = all("spelling" in row for row in parameters["rows"])
+    yield "| Grammar alternative | " + " | ".join(ops) + " | Dispatch |" + (" Spelling |" if source else "")
+    yield "|" + "---|" * (len(ops) + 2 + int(source))
     rules = {rule["name"]: rule for rule in index["rules"]}
     nodes = {r["node"] for r in parameters["rows"] if r["methods"].keys() & set(ops)}
     for row in parameters["rows"]:
@@ -300,6 +303,8 @@ def grammar_table(index, parameters, ops):
                 n = rule["steps"][0]["upstream"]
                 cells.append(f"[L{n}]({source_link(index, n, rule['steps'][-1]['upstream'])})")
         cells.extend(definitions(row))
+        if source:
+            cells.extend(definitions(row["spelling"]))
         yield "| " + " | ".join(cells) + " |"
 
 

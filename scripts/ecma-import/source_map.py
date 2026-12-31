@@ -19,6 +19,7 @@ import asi_schema
 import asi_model
 import conflict_schema
 import conflict_model
+import syntax_forms
 import early_schema
 import early_model
 from check_calls import check_rule, check_site
@@ -148,7 +149,13 @@ def grammar_rows(family, updated, snapshot, upstream, generated):
     table = {"origins": upstream, "rows": []}
     for alt, sites in family.routes():
         name, position = alt.node, alt.index + 1
+        form = syntax_forms.at(family, alt)
+        source = {}
+        if form:
+            loc = coordinates(syntax_forms.OUTPUT, form.emit(), generated)
+            source = {"spelling": {**syntax_forms.fields(form), "generated": [loc]}}
         table["rows"].append({
+            **source,
             **({"lhs": alt.lhs} if hasattr(alt, "lhs") else {}),
             "node": name, "index": alt.index, "sub": alt.sub, "rhs": alt.rhs, "methods": sites,
             "line": here[name][position], "upstream": upstream[name][position],
@@ -304,6 +311,9 @@ def verify_upstream(index, source):
                     or row["index"] != alt.index or row["sub"] != alt.sub or row["rhs"] != alt.rhs
                     or row["methods"] != methods or row.get("lhs") != getattr(alt, "lhs", None)):
                 raise ValueError(f"wrong upstream {key} alternative: {alt}")
+            form = syntax_forms.at(family, alt)
+            if form and {k: v for k, v in row.get("spelling", {}).items() if k != "generated"} != syntax_forms.fields(form):
+                raise ValueError(f"wrong upstream {key} spelling: {alt}")
     if "lexical_errors" in index:
         checks, origins = lexical_schema.source(source)
         info = index["lexical_errors"]

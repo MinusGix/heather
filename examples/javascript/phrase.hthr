@@ -1,0 +1,32 @@
+// A concrete spelling paired with the projection used by a syntax
+// operation. Each grammar constructor below the probe boundary builds
+// both fields together. The open leaves represent supplied source.
+import self::scopes;
+import self::source_binding;
+
+namespace Syntax {
+    struct Phrase<A> {
+        tree: A,
+        tokens: List<String>,
+    }
+
+    fn suffix(ts: List<String>) → String {
+        match ts {
+            [] => "",
+            [t, .._] with (tail) => " " ++ (t ++ tail),
+        }
+    }
+
+    fn text(ts: List<String>) → String {
+        match ts {
+            [] => "",
+            [t, ..more] => t ++ suffix(more),
+        }
+    }
+
+    fn Phrase::source<A>(p: Phrase<A>) → String { text(p.tokens) }
+
+    fn identifier({ s: String }, name: IdentifierText::Name(s)) → Phrase<Names::BindingIdentifier> {
+        ⟨IdentifierText::binding(name), [s]⟩
+    }
+}

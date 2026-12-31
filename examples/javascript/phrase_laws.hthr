@@ -1,0 +1,86 @@
+// The tokens and the projections are constructed together. These
+// equations check order, discarded inputs and repeated occurrences.
+import self::syntax_forms;
+import self::conflict_bodies;
+
+namespace Syntax {
+    theorem branch(test: Fragment(Leaf::Expression), a, b: Phrase<Scope::Tree(Scope::Kind::Statement)>):
+        make_if_else(test, a, b).tokens = ["if", "(", ..test.tokens ++ [")", ..a.tokens ++ ["else", ..b.tokens]]]
+            ∧ Scope::fold(make_if_else(test, a, b).tree)
+        = Scope::fold(a.tree).variable().followed(Scope::fold(b.tree).variable())
+    {
+        ⟨Refl(), Scope::both_arms(a.tree, b.tree)⟩
+    }
+
+    theorem function(
+        id: Phrase<Names::BindingIdentifier>, ps: Phrase<Names::FormalParameters>,
+        b, c: Phrase<Scope::Tree(Scope::Kind::FunctionBody)>,
+    ):
+        make_named_function(id, ps, b).tree = make_named_function(id, ps, c).tree
+            ∧ make_named_function(id, ps, b).tokens
+        = ["function", ..id.tokens ++ ["(", ..ps.tokens ++ [")", "{", ..b.tokens ++ ["}"]]]]
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    fn pair(
+        { s, t: String },
+        x: IdentifierText::Name(s),
+        y: IdentifierText::Name(t),
+    ) → Phrase<Scope::Tree(Scope::Kind::StatementList)> {
+        let l := make_lex_decl(make_let, make_one_binding(make_lex_name(make_id(x))));
+        let v := make_var_statement(make_one_variable(make_var_name(make_id(y))));
+        make_add(make_one(make_decl(make_declare_lexical(l))), make_stmt(make_as_variable(v)))
+    }
+
+    theorem source({ s, t: String }, x: IdentifierText::Name(s), y: IdentifierText::Name(t)):
+        make_nonempty_block(pair(x, y)).source() = ("{ let " ++ (s ++ (" ; var " ++ (t ++ " ; }"))))
+    {
+        Refl()
+    }
+
+    theorem projects({ s, t: String }, x: IdentifierText::Name(s), y: IdentifierText::Name(t)):
+        Scope::fold(pair(x, y).tree).ordinary.lexical.names = [Identifiers::value(x.result, x.fits)]
+            ∧ Scope::fold(pair(x, y).tree).ordinary.variable.names = [Identifiers::value(y.result, y.fits)]
+    {
+        ⟨IdentifierText::binds(x), IdentifierText::binds(y)⟩
+    }
+
+    theorem singleton(x, y: JSString): ScopeCheck::overlap([x], [y]) ↔ x = y {
+        have one: ∀ b: Bool, (b || false: Bool) ↔ b := λ b => by ground;
+        one(Lexical::includes([y], x)).trans(Lexical::membership([y], x)).trans(
+            ⟨
+                λ m => match m {
+                    Inl(e) => e,
+                    Inr(no) => false_elim(no),
+                },
+                λ e => Inl(e),
+            ⟩
+        )
+    }
+
+    theorem aliases({ s, t: String }, x: IdentifierText::Name(s), y: IdentifierText::Name(t)):
+        Identifiers::value(x.result, x.fits) = Identifiers::value(y.result, y.fits)
+            ↔ IdentifierText::unescape(IdentifierText::input(s)) = IdentifierText::unescape(IdentifierText::input(t))
+    {
+        have sx := Identifiers::scalar(x.result, IdentifierText::accepted(x));
+        have sy := Identifiers::scalar(y.result, IdentifierText::accepted(y));
+        rw(IdentifierText::value(x), IdentifierText::value(y));
+        Identifiers::value_iff(x.result, y.result, x.fits, y.fits, sx, sy).trans(
+            ⟨λ h => cong_fn(Some, h), λ h => Option::some_inj(h)⟩
+        )
+    }
+
+    // In { let s; var t; }, compare the decoded names even when the
+    // original tokens have different lengths and different escape forms.
+    theorem conflict(
+        { s, t: String }, x: IdentifierText::Name(s), y: IdentifierText::Name(t), web: Bool, code: Strict::Code,
+    ):
+        ScopeCheck::block(web, code, pair(x, y).tree).variable
+            ↔ IdentifierText::unescape(IdentifierText::input(s)) = IdentifierText::unescape(IdentifierText::input(t))
+    {
+        have p := projects(x, y);
+        rw(ScopeCheck::block, p.left, p.right);
+        singleton(Identifiers::value(x.result, x.fits), Identifiers::value(y.result, y.fits)).trans(aliases(x, y))
+    }
+}
