@@ -1,0 +1,65 @@
+// A local or global function can live in its own executable
+// section. The section spelling and every offset are checked
+// against the same object as the function's name and bytes.
+export import self::tables;
+import std::core::option;
+import std::data::bytes;
+import std::data::list::list;
+import std::data::list::equal;
+import std::data::list::window;
+
+namespace C::Object::Reloc {
+    // COFF puts a slash and a decimal string-table offset in
+    // the section header when the name exceeds eight bytes.
+    fn decimal(digits: List<u8>, acc: ℕ) → Option<ℕ> {
+        match digits generalizing (acc) {
+            [] => Some(acc),
+            [b, .._] with (rest) => {
+                let n := b.to_nat();
+                <- Option::guard((48 <= n) && (n < 58));
+                rest(acc * 10 + (n - 48))
+            },
+        }
+    }
+
+    fn coff_name(d: Tables, file: List<u8>) → Option<List<u8>> {
+        let raw <- file.slice(d.label, 8);
+        let short <- Bytes::read_cstr(raw ++ [0]);
+        match short {
+            [] => None,
+            [first, ..after] => {
+                if first.to_nat() == 47 {
+                    let i <- decimal(after, 0);
+                    <- Option::guard((4 <= i) && (i < d.limit));
+                    let pool <- file.slice(d.names, d.limit);
+                    Bytes::read_cstr(pool.drop(i))
+                } else {
+                    Some(short)
+                }
+            },
+        }
+    }
+
+    // Separate the directory from its label. A file may have
+    // tens of thousands of bytes before either table.
+    fn directory(t: Target, file: List<u8>, i, length: ℕ) → Option<Tables> {
+        match t {
+            sysv => Tables::elf_section(file, i, length + 1),
+            windows => {
+                let pair <- Tables::coff_section(file, i);
+                Some(pair.fst)
+            },
+        }
+    }
+
+    fn title(t: Target, d: Tables, file: List<u8>, length: ℕ) → Option<List<u8>> {
+        <- Option::guard(0 < length);
+        match t {
+            sysv => {
+                let raw <- file.slice(d.label, length + 1);
+                Bytes::read_cstr(raw)
+            },
+            windows => coff_name(d, file),
+        }
+    }
+}

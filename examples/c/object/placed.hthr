@@ -4,6 +4,8 @@
 export import self::relocated;
 export import self::embedded;
 import std::core::option;
+import std::core::condition;
+import std::data::list::equal;
 import std::data::list::list;
 import std::data::list::window;
 import x86::Thread::Fetch;
@@ -11,30 +13,53 @@ import x86::Thread::Image;
 import x86::Thread::Pieces;
 
 namespace C::Object::Reloc {
-    fn rebuild(
+    fn install_at(
         t: Target,
         d: Tables,
-        file: List<Byte>,
+        file, label: List<Byte>,
         start, length: ℕ,
         text: u64,
         book: Addresses,
+        relaxed: List<ℕ>,
     ) → Option<List<Byte>> {
-        let before <- file.slice(d.text + start, length);
-        let rows <- fields(t, d, file, start, length);
-        relocate(text, book, rows, start, before)
+        let actual <- title(t, d, file, label.len());
+        if actual = label {
+            let before <- file.slice(d.text + start, length);
+            let rows <- fields(t, d, file, start, length, relaxed);
+            let fixed <- prepare(start, rows, relaxed, before);
+            relocate(text, book, rows, start, fixed)
+        } else {
+            None
+        }
+    }
+
+    fn rebuild(
+        t: Target,
+        file: List<Byte>,
+        i: ℕ,
+        label: List<Byte>,
+        start, length: ℕ,
+        text: u64,
+        book: Addresses,
+        relaxed: List<ℕ>,
+    ) → Option<List<Byte>> {
+        let d <- directory(t, file, i, label.len());
+        install_at(t, d, file, label, start, length, text, book, relaxed)
     }
 
     fn Installed(
         t: Target,
-        d: Tables,
         file: List<Byte>,
+        i: ℕ,
+        label: List<Byte>,
         start, length: ℕ,
         text: u64,
         book: Addresses,
+        relaxed: List<ℕ>,
         own: Rights,
         bias: Linear,
     ) → Sort {
-        ∃ bytes: List<Byte>, rebuild(t, d, file, start, length, text, book) = Some(bytes)
+        ∃ bytes: List<Byte>, rebuild(t, file, i, label, start, length, text, book, relaxed) = Some(bytes)
             ∧ own.Holds((bias + text) + bv(start, 64), bytes)
     }
 
@@ -42,14 +67,23 @@ namespace C::Object::Reloc {
         { t: Target }, { file, name: List<Byte> }, { r: Interval }, { book: Addresses },
         h: Rebuilt(t, file, name, r, book),
     ) {
-        theorem computation: rebuild(t, h.tables, file, r.index(), r.length, r.text, book) = Some(r.image) {
-            rw(rebuild, -h.location, h.contents, h.records);
-            h.linked
+        theorem computation: rebuild(t, file, r.section, r.label, r.index(), r.length, r.text, book, r.relaxed)
+            = Some(r.image)
+        {
+            have done: install_at(t, h.tables, file, r.label, r.index(), r.length, r.text, book, r.relaxed)
+                = Some(r.image) := {
+                    have self_eq: r.label = r.label := Refl();
+                    rw(install_at, h.named, Option::bind_ret_l, Condition::taken(self_eq), -h.location, h.contents,
+                        Option::bind_ret_l, h.records, Option::bind_ret_l, h.opcodes);
+                    h.linked
+                };
+            rw(rebuild, h.offsets);
+            done
         }
 
         theorem held(
             { own: Rights }, { bias: Linear },
-            loaded: Installed(t, h.tables, file, r.index(), r.length, r.text, book, own, bias),
+            loaded: Installed(t, file, r.section, r.label, r.index(), r.length, r.text, book, r.relaxed, own, bias),
         ): own.Holds(bias + r.pc, r.image) {
             have ⟨bytes, built, at⟩ := loaded;
             have same := Option::some_inj(h.computation.symm.trans(built));
@@ -60,7 +94,7 @@ namespace C::Object::Reloc {
         theorem present(
             { own: Rights }, { bias: Linear }, pc: ℕ,
             position: r.pc = bv(pc, 64),
-            loaded: Installed(t, h.tables, file, r.index(), r.length, r.text, book, own, bias),
+            loaded: Installed(t, file, r.section, r.label, r.index(), r.length, r.text, book, r.relaxed, own, bias),
             bound: (bias + r.pc).to_nat() + r.length < 2 ^ 47,
         ): Fragment::mk(pc, r.image).Present(own, bias) {
             have held := h.held(loaded);
@@ -72,10 +106,12 @@ namespace C::Object::Reloc {
 
     theorem Decoded::from_object(
         { t: Target }, { file, name: List<Byte> }, { r: Interval }, { book: Addresses }, { features: List<Feature> },
-        { code: Code }, h: Decoded(t, file, name, r, book, features, code), { own: Rights }, { bias: Linear },
+        { code: Code },
+        h: Decoded(t, file, name, r, book, features, code),
+        { own: Rights }, { bias: Linear },
         sound: Rights::Sound(own),
         cpu: CPU::Supports(features, own),
-        loaded: Installed(t, h.rebuilt.tables, file, r.index(), r.length, r.text, book, own, bias),
+        loaded: Installed(t, file, r.section, r.label, r.index(), r.length, r.text, book, r.relaxed, own, bias),
     ): Program(own, bias + r.pc, code) {
         h.program(sound, cpu, h.rebuilt.held(loaded))
     }

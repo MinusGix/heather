@@ -16,9 +16,9 @@ import object_tables
 from read import invoke, sha256
 
 
-def ordinary(data, name, target):
+def ordinary(data, name, target, directory=None):
     if target == "linux":
-        directory = object_tables.elf(data)
+        directory = directory or object_tables.elf(data)
         # nm also reports T/t in .text.unlikely, .text.exit, etc.
         # Do not apply .text's relocations to an offset in another section.
         _, _, _, _, table, count, pool, size, _, _ = directory
@@ -38,7 +38,7 @@ def ordinary(data, name, target):
     else:
         # Auxiliary rows contain data, not new symbol starts. Bound the
         # interval by every primary symbol in .text, not just functions.
-        directory = object_tables.coff(data)
+        directory = directory or object_tables.coff(data)
         rows = list(coff.symbols(data, *directory[4:6]))
         section = directory[0]
         matches = [(at, kind) for _, key, at, sec, ty, kind in rows
@@ -70,7 +70,7 @@ def patches(data, target, directory, at, size):
             raise Unsupported(f"text relocation at {pos:#x} can change the selected instructions")
 
 
-def site(path, data, name, skip, length, *, relocating=False):
+def site(path, data, name, skip, length, *, mapping=None):
     if not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9.]*", name):
         raise Unsupported("expected an ASCII function name")
     if skip < 0 or (length is not None and length <= 0):
@@ -95,11 +95,12 @@ def site(path, data, name, skip, length, *, relocating=False):
             raise Unsupported(f"packaged section {part.section} has {row[7]} relocation(s)")
         return dict(**place, binding="external", start=0, length=part.length, offset=part.offset,
                     bound=part.length, section=part.section, extent="NODUPLICATES contribution")
-    directory, start, limit, local = ordinary(data, name, target)
+    section = mapping.directory(name) if mapping is not None else None
+    directory, start, limit, local = ordinary(data, name, target, section)
     n = limit - skip if length is None else length
     if n <= 0 or skip + n > limit:
         raise Unsupported(f"requested interval does not fit the symbol bound of {limit} bytes")
-    if not relocating:
+    if mapping is None:
         patches(data, target, directory, start + skip, n)
     exact = target == "linux" and n == limit
     return dict(**place, binding="local" if local else "external", start=start, length=n, bound=limit,
@@ -178,7 +179,7 @@ def read(path, name, skip=0, length=None, image=None, features=(), *, mapping=No
         raise Unsupported("expected a processor feature name")
     path = path.resolve(strict=True)
     data = path.read_bytes()
-    info = site(path, data, name, skip, length, relocating=mapping is not None)
+    info = site(path, data, name, skip, length, mapping=mapping)
     at = info["start"] + skip
     body = data[info["offset"]:info["offset"] + info["length"]]
     if len(body) != info["length"]:

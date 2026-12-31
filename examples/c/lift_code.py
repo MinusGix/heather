@@ -20,7 +20,7 @@ import x86::Thread::Image;
 
 def imports(rows):
     encoder = "import x86::Thread::Encoded;\n" if any(r["features"] for r in rows) else ""
-    mapped = "import examples::c::object::relocated;\n" if any("relocation" in r for r in rows) else ""
+    mapped = "import examples::c::object::placed;\n" if any("relocation" in r for r in rows) else ""
     return IMPORTS + encoder + mapped
 
 
@@ -160,11 +160,12 @@ def unit(label, data, rows):
     require(all(r["target"] == target and r["object_sha256"] == sha256(data) for r in rows), "mixed objects")
     terms = [f"namespace C::Object::Lift::{label} {{", f'    fn abi → Target {{ Target::{rows[0]["abi"]} }}',
              bytes_term("object", data)]
-    if any(r["extent"] != "NODUPLICATES contribution" for r in rows):
-        terms.append(object_tables.directory(target, data))
     if any("relocation" in r for r in rows):
         require(all("relocation" in r for r in rows), "mixed link modes")
+        terms.extend(relocate_code.sections(rows))
         terms.append(relocate_code.values(rows))
+    elif any(r["extent"] != "NODUPLICATES contribution" for r in rows):
+        terms.append(object_tables.directory(target, data))
     for row in rows:
         terms.append(certificate(row, symbol(row)))
     terms.append("}")

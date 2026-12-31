@@ -1,19 +1,21 @@
 // The same backward call with an explicit ELF addend of -4
 // and an implicit COFF addend of zero. Preserve the last byte.
 import self::ordered;
+import self::relax;
+import self::section;
 import std::core::option;
 import std::data::list::list;
 
 namespace C::Object::Reloc::Tests {
-    fn elf → Field { Field::mk(1, 3, true, Some(0xfffffffffffffffc)) }
+    fn elf → Field { Field::mk(1, 3, Use::plt, Some(0xfffffffffffffffc)) }
 
-    fn coff → Field { Field::mk(1, 3, false, None) }
+    fn coff → Field { Field::mk(1, 3, Use::direct, None) }
 
     fn code → List<u8> { b"\xe8\x00\x00\x00\x00\xc3" }
 
     fn linked → List<u8> { b"\xe8\xfb\xff\xff\xff\xc3" }
 
-    fn table → List<Value> { [Value::mk(3, true, 0x1000), Value::mk(3, false, 0x2000)] }
+    fn table → List<Value> { [Value::mk(3, Use::plt, 0x1000), Value::mk(3, Use::direct, 0x2000)] }
 
     theorem elf_call: apply_fields(0x1000, lookup(table), [elf], 0, code) = Some(linked) { Refl() }
 
@@ -29,11 +31,21 @@ namespace C::Object::Reloc::Tests {
 
     theorem too_early: coff.word(0x80002000, λ _ _ => Some(0x2004), 0) = None { Refl() }
 
-    theorem no_stub: apply_fields(0x1000, lookup([Value::mk(3, false, 0x1000)]), [elf], 0, code) = None { Refl() }
+    theorem no_stub: apply_fields(0x1000, lookup([Value::mk(3, Use::direct, 0x1000)]), [elf], 0, code) = None { Refl() }
+
+    fn slot → Field { Field::mk(1, 3, Use::got, Some(0xfffffffffffffffc)) }
+
+    theorem slot_only: apply_fields(0x1000, lookup(table), [slot], 0, code) = None { Refl() }
+
+    theorem address_of_slot: apply_fields(0x1000, lookup([Value::mk(3, Use::got, 0x1000)]), [slot], 0, code)
+        = Some(linked)
+    {
+        Refl()
+    }
 
     theorem repeated: apply_fields(0x1000, lookup(table), [elf, elf], 0, code) = None { Refl() }
 
-    fn later → Field { Field::mk(7, 3, true, Some(0xfffffffffffffffc)) }
+    fn later → Field { Field::mk(7, 3, Use::plt, Some(0xfffffffffffffffc)) }
 
     theorem unsorted: relocate(0x1000, lookup(table), [later, elf], 0, code ++ code)
         = Some(linked ++ b"\xe8\xf5\xff\xff\xff\xc3")
@@ -50,4 +62,44 @@ namespace C::Object::Reloc::Tests {
     theorem right: whole(0, 4, 1) = false { Refl() }
 
     theorem adjacent: overlap(5, 6, 1) = false { Refl() }
+
+    fn load → List<u8> { b"\x48\x8b\x15\x00\x00\x00\x00" }
+
+    fn resolved → List<u8> { b"\x48\x8d\x15\x00\x00\x00\x00" }
+
+    fn rip → Field { Field::mk(11, 3, Use::direct, Some(0xfffffffffffffffc)) }
+
+    theorem address: prepare(8, [rip], [11], load) = Some(resolved) { Refl() }
+
+    theorem untouched: prepare(8, [rip], [], load) = Some(load) { Refl() }
+
+    theorem high: mov(b"\x4c\x8b\x3d") = true { Refl() }
+
+    theorem width: mov(b"\x40\x8b\x15") = false { Refl() }
+
+    theorem store: mov(b"\x48\x89\x15") = false { Refl() }
+
+    theorem base: mov(b"\x48\x8b\x14") = false { Refl() }
+
+    theorem disp: mov(b"\x48\x8b\x55") = false { Refl() }
+
+    theorem twice: prepare(8, [rip], [11, 11], load) = None { Refl() }
+
+    theorem crosses: prepare(8, [later, rip], [11], load) = None { Refl() }
+
+    theorem missing_word: prepare(8, [rip], [11], load.take(6)) = None { Refl() }
+
+    fn d → Tables { Tables::mk(1, 0, 0, 0, 0, 0, 8, 10, 0, 0) }
+
+    fn pool → List<u8> { b"\x0a\x00\x00\x00.text\x00" }
+
+    theorem inline_name: coff_name(d, b".text\x00\x00\x00") = Some(b".text") { Refl() }
+
+    theorem in_pool: coff_name(d, b"/4\x00\x00\x00\x00\x00\x00" ++ pool) = Some(b".text") { Refl() }
+
+    theorem in_size: coff_name(d, b"/1\x00\x00\x00\x00\x00\x00" ++ pool) = None { Refl() }
+
+    theorem past_pool: coff_name(d, b"/10\x00\x00\x00\x00\x00" ++ pool) = None { Refl() }
+
+    theorem not_decimal: coff_name(d, b"/0x4\x00\x00\x00\x00" ++ pool) = None { Refl() }
 }

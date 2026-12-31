@@ -2,6 +2,9 @@
 // Section placement and symbol resolution are inputs. The object
 // records, rewrites, all intervening bytes and decodes are checked.
 export import self::ordered;
+export import self::relax;
+import std::data::list::mem;
+export import self::section;
 export import self::lift;
 import std::core::option;
 import std::data::list::list;
@@ -11,6 +14,8 @@ import x86::Thread::Image;
 
 namespace C::Object::Reloc {
     struct Interval {
+        section: ℕ,
+        label: List<Byte>,
         binding: Binding,
         start: ℕ,
         skip: ℕ,
@@ -20,6 +25,8 @@ namespace C::Object::Reloc {
         text: u64,
         pc: u64,
         before: List<u8>,
+        relaxed: List<ℕ>,
+        fixed: List<u8>,
         image: List<u8>,
         rows: List<Field>,
     }
@@ -28,26 +35,37 @@ namespace C::Object::Reloc {
 
     struct Rebuilt(t: Target, file, name: List<u8>, r: Interval, book: Addresses) {
         tables: Tables,
-        offsets: Tables::read(t, file, tables.index) = Some(tables),
-        named: file.slice(tables.label, 6) = Some(b".text\x00"),
+        offsets: directory(t, file, r.section, r.label.len()) = Some(tables),
+        named: title(t, tables, file, r.label.len()) = Some(r.label),
         position: tables.interval(t, file, name, r.binding, r.start, r.index(), r.length, r.exact) = Some(true),
         location: r.at = tables.text + r.index(),
         address: r.pc = r.text + bv(r.index(), 64),
         contents: file.slice(r.at, r.length) = Some(r.before),
-        records: fields(t, tables, file, r.index(), r.length) = Some(r.rows),
-        linked: relocate(r.text, book, r.rows, r.index(), r.before) = Some(r.image),
+        records: fields(t, tables, file, r.index(), r.length, r.relaxed) = Some(r.rows),
+        opcodes: prepare(r.index(), r.rows, r.relaxed, r.before) = Some(r.fixed),
+        linked: relocate(r.text, book, r.rows, r.index(), r.fixed) = Some(r.image),
     }
 
     namespace Rebuilt(
         { t: Target }, { file, name: List<u8> }, { r: Interval }, { book: Addresses },
         checked: Rebuilt(t, file, name, r, book),
     ) {
-        theorem changes: Agreement(r.text, book, r.rows, r.index(), r.before, r.image) {
-            relocated(r.text, book, r.rows, r.index(), r.before, r.image, checked.linked)
+        theorem changes: Agreement(r.text, book, r.rows, r.index(), r.fixed, r.image) {
+            relocated(r.text, book, r.rows, r.index(), r.fixed, r.image, checked.linked)
         }
 
         theorem length: r.image.len() = r.length {
-            checked.changes.size.trans(List::slice_len(file, r.at, r.length, r.before, checked.contents))
+            have fix := prepared(r.index(), r.rows, r.relaxed, r.before, r.fixed, checked.opcodes);
+            checked.changes.size.trans(fix.left).trans(List::slice_len(file, r.at, r.length, r.before, checked.contents))
+        }
+
+        theorem same(
+            i: ℕ,
+            away: Unchanged(r.rows, r.index() + i),
+            keep: ∀ at ∈ r.relaxed, i ≠ at - r.index() - 2,
+        ): r.image.get(i) = r.before.get(i) {
+            have fix := prepared(r.index(), r.rows, r.relaxed, r.before, r.fixed, checked.opcodes);
+            checked.changes.same(i, away).trans(fix.right(i, keep))
         }
 
         theorem original: r.at + r.length <= file.len() ∧ r.before = file.drop(r.at).take(r.length) {

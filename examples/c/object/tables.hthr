@@ -29,13 +29,13 @@ namespace C::Object {
     }
 
     namespace Tables {
-        fn elf(file: List<u8>, i: ℕ) → Option<Tables> {
+        fn elf_section(file: List<u8>, i, label_size: ℕ) → Option<Tables> {
             let e <- Elf::Raw::parse_elf(file);
             <- Option::guard(e.is_relocatable() && (e.header.e_machine == Elf::Raw::EM_X86_64));
             let text <- e.shdrs.get(i);
             let labels <- e.shdrs.get(e.header.e_shstrndx);
             <- Option::guard((0 < e.header.e_shstrndx) && (labels.sh_type == Elf::Raw::SHT_STRTAB)
-                && (text.sh_name + 6 <= labels.sh_size));
+                && (text.sh_name + label_size <= labels.sh_size));
             <- Option::guard((0 < i) && (text.sh_type == Elf::Raw::SHT_PROGBITS)
                 && (text.sh_flags == 6) && (text.sh_addr == 0));
             let tab <- Symbol::single(e.shdrs.fold_filter(λ s => s.sh_type == Elf::Raw::SHT_SYMTAB));
@@ -58,7 +58,9 @@ namespace C::Object {
                 names.sh_offset, names.sh_size, info.fst, info.snd))
         }
 
-        fn coff(file: List<u8>, i: ℕ) → Option<Tables> {
+        fn elf(file: List<u8>, i: ℕ) → Option<Tables> { elf_section(file, i, 6) }
+
+        fn coff_section(file: List<u8>, i: ℕ) → Option<Tables × ℕ> {
             let first <- Bytes::read_row(Coff::header)(file);
             let (machine, count, _, offset, n, optional, _, _) := first.fst;
             <- Option::guard((machine == 0x8664) && (optional == 0) && (0 < i) && (i <= count));
@@ -69,12 +71,18 @@ namespace C::Object {
             <- Option::guard((4 <= len.fst) && (start + len.fst <= file.len()));
             let row <- sections.get(i - 1);
             let (label, _, addr, size, at, rel, _, relocations, _, flags, _) := row;
-            <- Option::guard((label == 0x747865742e) && (addr == 0)
+            <- Option::guard((addr == 0)
                     && ((flags / 32) % 2 == 1) && ((flags / 4096) % 2 == 0)
                 && ((flags / 0x1000000) % 2 == 0) && ((flags / 0x20000000) % 2 == 1));
             <- Option::guard((20 + count * 40 <= at) && (at + size <= offset));
             <- Option::guard((relocations == 0) || ((at + size <= rel) && (rel + 10 * relocations <= offset)));
-            Some(Tables::mk(i, 20 + (i - 1) * 40, at, size, offset, n, start, len.fst, rel, relocations))
+            Some((Tables::mk(i, 20 + (i - 1) * 40, at, size, offset, n, start, len.fst, rel, relocations), label))
+        }
+
+        fn coff(file: List<u8>, i: ℕ) → Option<Tables> {
+            let section <- coff_section(file, i);
+            <- Option::guard(section.snd == 0x747865742e);
+            Some(section.fst)
         }
 
         fn read(t: Target, file: List<u8>, i: ℕ) → Option<Tables> {

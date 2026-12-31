@@ -30,23 +30,35 @@ namespace C::Object::ErrName {
         placement: Placement(Fragment::mk(t.pc, r.image), provider, t, rows, h, f),
     }
 
+    fn Installed(
+        { b: Build },
+        l: Link,
+        t: Tables,
+        rows: List<Case>,
+        f: Print,
+        file: List<Byte>,
+        r: Reloc::Interval,
+        book: Reloc::Addresses,
+        provider: Fragment,
+        q: Input(b),
+        bias: Linear,
+    ) → Sort {
+        q.v.rip = (bias + r.text) + bv(r.start, 64)
+            ∧ q.v.rip.to_nat() + r.length < 2 ^ 47
+            ∧ Reloc::Installed(b.abi(), file, r.section, r.label, r.start, r.length, r.text, book, r.relaxed, q.own, bias)
+            ∧ Grid::Data(q.own, q.v, bias, t.system)
+            ∧ Grid::Data(q.own, q.v, bias, t.resolver)
+            ∧ l.Arguments(q, bias, provider, rows, f)
+    }
+
     namespace Relocated(
         { b: Build }, { l: Link }, { t: Tables }, { rows: List<Case> }, { h: Header }, { f: Print },
         { file: List<Byte> }, { r: Reloc::Interval }, { book: Reloc::Addresses }, { provider: Fragment },
         d: Relocated(b, l, t, rows, h, f, file, r, book, provider),
     ) {
-        fn State(q: Input(b), bias: Linear) → Sort {
-            q.v.rip = (bias + r.text) + bv(r.start, 64)
-                ∧ q.v.rip.to_nat() + r.length < 2 ^ 47
-                ∧ Reloc::Installed(b.abi(), d.object.tables, file, r.start, r.length, r.text, book, q.own, bias)
-                ∧ Grid::Data(q.own, q.v, bias, t.system)
-                ∧ Grid::Data(q.own, q.v, bias, t.resolver)
-                ∧ l.Arguments(q, bias, provider, rows, f)
-        }
-
         theorem requirements(
             { q: Input(b) }, { bias: Linear },
-            state: d.State(q, bias),
+            state: Installed(l, t, rows, f, file, r, book, provider, q, bias),
         ): l.Needs(q, t, rows, h, f, bias) {
             have ⟨rip, room, loaded, first, second, args⟩ := state;
             have index: r.index() = r.start := { rw(Reloc::Interval::index, d.start); by omega };
@@ -65,7 +77,7 @@ namespace C::Object::ErrName {
             at: Stands(n, cfg, all, run, calm, time, q.v),
             { bias: Linear },
             sound: Rights::Sound(q.own),
-            state: d.State(q, bias),
+            state: Installed(l, t, rows, f, file, r, book, provider, q, bias),
             serves: l.p.pick(q.a.err) = None → Service(q, f, bias, fmt),
         ): Arrives(n, cfg, all, run, calm, Eventually::Keeping(q.own, q.v.mem, l.Output(q, fmt)), time) {
             d.caller.on_machine(fmt, sub, at, sound, d.requirements(state), serves)

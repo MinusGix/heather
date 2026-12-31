@@ -7,7 +7,7 @@ complete input array. There are no per-section replacement byte strings.
 
 import struct
 
-from coff_ranges import HEADER, records
+from coff_ranges import HEADER, SECTION, records
 from read import Unsupported
 
 
@@ -18,31 +18,59 @@ def single(items):
     return found[0]
 
 
-def elf(data):
+def elf_headers(data):
     if not data.startswith(b"\x7fELF\x02\x01"):
         raise Unsupported("expected little-endian ELF64")
     start, stride, count, index = struct.unpack_from("<Q10xHHH", data, 40)
     rows = [struct.unpack_from("<IIQQQQIIQQ", data, start + stride * i) for i in range(count)]
     _, _, _, _, pos, size, *_ = rows[index]
     names = data[pos:pos + size]
-    i = single(i for i, r in enumerate(rows) if names[r[0]:].startswith(b".text\0"))
+    return rows, pos, names
+
+
+def elf_names(rows):
     table = single(r for r in rows if r[1] == 2)
     strings = rows[table[6]]
+    return table[4], table[5] // 24, strings[4], strings[5]
+
+
+def elf(data, section=None):
+    rows, pos, names = elf_headers(data)
+    if section is None:
+        i = single(i for i, r in enumerate(rows) if names[r[0]:].startswith(b".text\0"))
+    else:
+        i = section
+        if not (0 < i < len(rows) and rows[i][1:4] == (1, 6, 0)):
+            raise Unsupported(f"expected an ordinary executable ELF section at index {i}")
     patches = [r for r in rows if r[1] in (4, 9) and r[7] == i]
     rel, n = (0, 0)
     if patches:
         row = single(patches)
         rel, n = row[4], row[5] // 24
-    return (i, pos + rows[i][0], rows[i][4], rows[i][5], table[4], table[5] // 24, strings[4], strings[5], rel, n)
+    return (i, pos + rows[i][0], rows[i][4], rows[i][5], *elf_names(rows), rel, n)
 
 
-def coff(data):
-    sections, _, _ = records(data)
-    i, start, size, reloc, changes = sections[b".text"]
+def coff_names(data):
     _, _, _, symbols, count, _, _ = HEADER.unpack_from(data)
     pool = symbols + 18 * count
     length, = struct.unpack_from("<I", data, pool)
-    return (i, 20 + (i - 1) * 40, start, size, symbols, count, pool, length, reloc, changes)
+    return symbols, count, pool, length
+
+
+def coff(data, section=None):
+    if section is None:
+        sections, _, _ = records(data)
+        i, start, size, reloc, changes = sections[b".text"]
+    else:
+        i = section
+        _, count, _, _, _, optional, _ = HEADER.unpack_from(data)
+        if not (0 < i <= count and optional == 0):
+            raise Unsupported("expected an ordinary COFF section index")
+        off = HEADER.size + (i - 1) * SECTION.size
+        _, _, address, size, start, reloc, _, changes, _, flags = SECTION.unpack_from(data, off)
+        if address or flags & 0x01001000 or flags & 0x20000020 != 0x20000020:
+            raise Unsupported(f"expected ordinary executable COFF section at index {i}")
+    return (i, 20 + (i - 1) * 40, start, size, *coff_names(data), reloc, changes)
 
 
 def directory(target, data):

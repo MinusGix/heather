@@ -1,0 +1,64 @@
+// One x86-64 linker relaxation. Turn a RIP-relative MOV through
+// a GOT slot into a RIP-relative LEA of the resolved symbol. Only
+// the opcode byte changes here. The four address bytes follow the
+// ordinary direct PC-relative rule. Fields checks the ELF tag and -4.
+export import self::relocations;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::words;
+import std::data::list::window;
+import std::data::list::mem;
+import std::tactic::ground;
+
+namespace C::Object::Reloc {
+    fn mov(bytes: List<u8>) → Bool {
+        match bytes {
+            [prefix, op, m] => {
+                let modrm := m.to_nat();
+                ((prefix.to_nat() == 0x48) || (prefix.to_nat() == 0x4c))
+                    && (op.to_nat() == 0x8b) && (modrm < 64) && (modrm % 8 == 5)
+            },
+            _ => false,
+        }
+    }
+
+    fn allowed(start: ℕ, rows: List<Field>, at: ℕ, before: List<u8>) → Bool {
+        (start + 3 <= at) && (at + 4 <= start + before.len())
+                && rows.all(λ x => (x.at + 7 <= at) || (at <= x.at))
+            && mov(before.drop(at - start - 3).take(3))
+    }
+
+    fn prepare(start: ℕ, rows: List<Field>, relaxed: List<ℕ>, before: List<u8>) → Option<List<u8>> {
+        match relaxed generalizing (before) {
+            [] => Some(before),
+            [at, .._] with (rest) => {
+                <- Option::guard(allowed(start, rows, at, before));
+                rest(before.replace(at - start - 2, 0x8d))
+            },
+        }
+    }
+
+    theorem prepared(
+        start: ℕ, rows: List<Field>, relaxed: List<ℕ>, before, after: List<u8>,
+        run: prepare(start, rows, relaxed, before) = Some(after),
+    ): after.len() = before.len() ∧ ((i: ℕ) → (∀ at ∈ relaxed, i ≠ at - start - 2) → after.get(i) = before.get(i)) {
+        match relaxed generalizing (before, run) {
+            [] => {
+                have same := Option::some_inj(run);
+                rw(same);
+                ⟨Refl(), λ _ _ => Refl()⟩
+            },
+            [at, ..tail] with (ih) => {
+                rw(prepare) in run;
+                let pos := at - start - 2;
+                let next := before.replace(pos, 0x8d);
+                have ⟨_, step⟩ := Option::bind_guard_some(_, _, _, run);
+                have ⟨length, same⟩ := ih(next, step);
+                ⟨length.trans(length_replace), λ i h => {
+                    have eq := same(i, λ x m => h(x, Inr(m)));
+                    eq.trans(unchanged(before, pos, i, 0x8d, h(at, Inl(Refl()))))
+                }⟩
+            },
+        }
+    }
+}

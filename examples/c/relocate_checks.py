@@ -38,6 +38,9 @@ def controls(out, data, row):
     changed["linked"]["address"] ^= 1
     reject("address", test(changed), "matched")
 
+    changed = deepcopy(row)
+    changed["relocation"]["section"] += "!"
+    reject("section", test(changed), f'named{row["section"]}')
     patches = row["relocation"]
     fields = patches["fields"]
     index = fields[0]["at"] - row["start"] - row["skip"] if fields else 0
@@ -49,15 +52,25 @@ def controls(out, data, row):
     if fields:
         changed = deepcopy(row)
         changed["relocation"]["fields"].pop()
-        reject("missing", test(changed), "extracted", "theorem rebuilt:")
+        reject("missing", test(changed), "extracted", "theorem prepared:")
+        changed = deepcopy(row)
+        changed["relocation"]["fields"][0]["via"] = "direct" if fields[0]["via"] != "direct" else "plt"
+        reject("record-use", test(changed), "extracted", "theorem prepared:")
         for key in ("symbol", "addend" if fields[0]["addend"] is not None else "at"):
             changed = deepcopy(row)
             changed["relocation"]["fields"][0][key] ^= 1
-            reject("record-" + key, test(changed), "extracted", "theorem rebuilt:")
+            reject("record-" + key, test(changed), "extracted", "theorem prepared:")
 
         changed = deepcopy(row)
         changed["relocation"]["values"][0]["address"] ^= 1
         reject("destination", test(changed), "rebuilt", "theorem matched:")
+
+    if patches["relaxed"]:
+        changed = deepcopy(row)
+        changed["relocation"]["relaxed"] = []
+        reject("indirect", test(changed), "extracted", "theorem prepared:")
+        reject("opcode", positive.replace("= Some(fixed)", "= Some(before)", 1),
+               "prepared", "theorem rebuilt:")
 
     observed = bytes.fromhex(row["linked"]["bytes"])
     bad = bytearray(observed)

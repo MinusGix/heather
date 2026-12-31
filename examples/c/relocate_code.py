@@ -1,6 +1,6 @@
 """Reconstruct a linked instruction interval from the actual relocation table."""
 
-from check import bytes_term
+from check import bytes_term, literal
 from k1 import require
 
 
@@ -8,13 +8,35 @@ def truth(value):
     return str(value).lower()
 
 
+def sections(rows):
+    seen = {}
+    for row in rows:
+        info = row["relocation"]
+        i = row["section"]
+        pair = info["section"], info["table"]
+        require(i == pair[1][0], "different section index")
+        if i in seen:
+            require(seen[i] == pair, "inconsistent section")
+            continue
+        seen[i] = pair
+        label = literal(pair[0].encode())
+        values = ", ".join(map(str, pair[1]))
+        yield f"""    fn label{i} → List<Byte> {{ {label} }}
+
+    fn tables{i} → Object::Tables {{ Object::Tables::mk({values}) }}
+
+    theorem index{i}: Reloc::directory(abi, object, {i}, label{i}.len()) = Some(tables{i}) {{ Refl() }}
+
+    theorem named{i}: Reloc::title(abi, tables{i}, object, label{i}.len()) = Some(label{i}) {{ Refl() }}"""
+
+
 def values(rows):
     bindings = {}
     for row in rows:
         for v in row["relocation"]["values"]:
-            key = v["symbol"], v["plt"]
+            key = v["symbol"], v["via"]
             require(bindings.setdefault(key, v["address"]) == v["address"], "conflicting symbol addresses")
-    terms = [f"Reloc::Value::mk({symbol}, {truth(plt)}, {dest})" for (symbol, plt), dest in sorted(bindings.items())]
+    terms = [f"Reloc::Value::mk({symbol}, Reloc::Use::{via}, {dest})" for (symbol, via), dest in sorted(bindings.items())]
     return f"""    fn values → List<Reloc::Value> {{ [{", ".join(terms)}] }}
 
     fn addresses → Reloc::Addresses {{ Reloc::lookup(values) }}"""
@@ -23,37 +45,49 @@ def values(rows):
 def field(row):
     a = row["addend"]
     addend = "None" if a is None else f"Some({a})"
-    return f'Reloc::Field::mk({row["at"]}, {row["symbol"]}, {truth(row["plt"])}, {addend})'
+    return f'Reloc::Field::mk({row["at"]}, {row["symbol"]}, Reloc::Use::{row["via"]}, {addend})'
 
 
 def rebuild(row):
     changed, linked = row["relocation"], row["linked"]
+    i = row["section"]
     start, skip = row["start"], row["skip"]
     pos, n = row["offset"], row["length"]
     binding = "Binding::" + row["binding"]
     exact = truth(row["extent"] == "ELF symbol")
     entries = ", ".join(map(field, changed["fields"]))
-    return f"""{bytes_term("before", bytes.fromhex(changed["before"]))}
+    original = bytes.fromhex(changed["before"])
+    fixed = bytearray(original)
+    for at in changed["relaxed"]:
+        fixed[at - start - skip - 2] = 0x8D
+    opcodes = bytes_term("fixed", fixed) if fixed != original else "    fn fixed → List<Byte> { before }"
+    return f"""{bytes_term("before", original)}
+
+    fn relaxed → List<ℕ> {{ {changed["relaxed"]} }}
+
+{opcodes}
 
     fn records → List<Reloc::Field> {{ [{entries}] }}
 
     fn interval → Reloc::Interval {{
-        Reloc::Interval::mk({binding}, {start}, {skip}, {exact}, {pos}, {n}, {linked["text"]},
-            {linked["address"]}, before, bytes, records)
+        Reloc::Interval::mk({i}, label{i}, {binding}, {start}, {skip}, {exact}, {pos}, {n}, {linked["text"]},
+            {linked["address"]}, before, relaxed, fixed, bytes, records)
     }}
 
-    theorem position: tables.interval(abi, object, name, {binding}, {start}, {start + skip}, {n}, {exact})
+    theorem position: tables{i}.interval(abi, object, name, {binding}, {start}, {start + skip}, {n}, {exact})
         = Some(true) {{ Refl() }}
 
     theorem contents: object.slice({pos}, {n}) = Some(before) {{ Refl() }}
 
-    theorem extracted: Reloc::fields(abi, tables, object, {start + skip}, {n}) = Some(records) {{ Refl() }}
+    theorem extracted: Reloc::fields(abi, tables{i}, object, {start + skip}, {n}, relaxed) = Some(records) {{ Refl() }}
+
+    theorem prepared: Reloc::prepare({start + skip}, records, relaxed, before) = Some(fixed) {{ Refl() }}
 
     theorem rebuilt:
-        Reloc::relocate({linked["text"]}, addresses, records, {start + skip}, before) = Some(bytes) {{ Refl() }}
+        Reloc::relocate({linked["text"]}, addresses, records, {start + skip}, fixed) = Some(bytes) {{ Refl() }}
 
     theorem matched: Reloc::Rebuilt(abi, object, name, interval, addresses) {{
-        Reloc::Rebuilt::mk(tables, index, named, position, Refl(), Refl(), contents, extracted, rebuilt)
+        Reloc::Rebuilt::mk(tables{i}, index{i}, named{i}, position, Refl(), Refl(), contents, extracted, prepared, rebuilt)
     }}"""
 
 
@@ -66,4 +100,12 @@ PROGRAM = """    theorem checked: Reloc::Decoded(abi, object, name, interval, ad
         cpu: CPU::Supports(features, own), held: own.Holds(bias + interval.pc, bytes),
     ): Program(own, bias + interval.pc, lines) {
         checked.program(bias := bias, sound, cpu, held)
+    }
+
+    theorem installed(
+        own: Rights, bias: Linear, sound: Rights::Sound(own), cpu: CPU::Supports(features, own),
+        loaded: Reloc::Installed(abi, object, interval.section, interval.label, interval.index(), interval.length,
+            interval.text, addresses, interval.relaxed, own, bias),
+    ): Program(own, bias + interval.pc, lines) {
+        checked.from_object(sound, cpu, loaded)
     }"""

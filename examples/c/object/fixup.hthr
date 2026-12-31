@@ -21,7 +21,7 @@ namespace C::Object::Reloc {
         theorem addressed(
             text: u64, book: Addresses, old: ℕ, w: u32,
             ok: f.word(text, book, old) = Some(w),
-        ): ∃ dest: u64, book(f.symbol, f.plt) = Some(dest) ∧ f.Relative(text, dest, old, w) {
+        ): ∃ dest: u64, book(f.symbol, f.via) = Some(dest) ∧ f.Relative(text, dest, old, w) {
             rw(word) in ok;
             have ⟨dest, found, check⟩ := Option::bind_split(_, _, _, ok);
             let diff := f.displacement(text, dest, old);
@@ -48,7 +48,7 @@ namespace C::Object::Reloc {
                 before.slice(f.at - start, 4) = Some(block)
                     ∧ Bytes::read_le(4)(block) = Some(pair)
                     ∧ after.slice(f.at - start, 4) = Some(Bytes::write_le(4)(w.to_nat()))
-                    ∧ book(f.symbol, f.plt) = Some(dest)
+                    ∧ book(f.symbol, f.via) = Some(dest)
                     ∧ f.Relative(text, dest, pair.fst, w)
         }
     }
