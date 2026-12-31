@@ -1,0 +1,142 @@
+// Recover an enclosing object or follow a stored pointer, then form
+// the address of another field. The observation is the actual object
+// passed on to a callee. Neither rule reads bytes of the target field.
+export import self::subobject;
+import std::core::option;
+
+namespace C::Store::Subobject {
+    inductive Method {
+        subtract,
+        stored,
+    }
+
+    struct Path {
+        size: ℕ,
+        member: ℕ,
+        width: ℕ,
+        back: ℕ,
+        target: ℕ,
+        length: ℕ,
+    }
+
+    struct Fits(k: Path) {
+        child: k.member + k.width <= k.size,
+        link: k.back + 8 <= k.width,
+        field: k.target + k.length <= k.size,
+        present: 0 < k.length,
+    }
+
+    // The caller supplies the C type and alignment facts about its
+    // objects. The range of a valid address calculation comes separately.
+    struct Objects {
+        space: Space,
+        outer: Address → Sort,
+        inner: Address → Sort,
+    }
+
+    namespace Path(k: Path) {
+        fn source(m: Method, r: Range, h: Address, mem: Pointers::Heap, a: Address) → Sort {
+            match m {
+                subtract => r.back(h, k.member) = Some(a),
+                stored => Pointers::Holds(mem, offset(h, k.back), Some(a)),
+            }
+        }
+    }
+
+    struct Valid(k: Path, w: Objects, h, a: Address) {
+        fits: Fits(k),
+        member: w.inner(h),
+        from: Region(w.space, h, k.width, false),
+        parent: w.outer(a),
+        to: Region(w.space, a, k.size, false),
+    }
+
+    struct Pass(k: Path, w: Objects, m: Method, r: Range, h: Address, mem: Pointers::Heap, arg: Address) {
+        owner: Address,
+        valid: Valid(k, w, h, owner),
+        found: k.source(m, r, h, mem, owner),
+        argument: offset(owner, k.target) = arg,
+    }
+
+    namespace Pass(
+        { k: Path }, { w: Objects }, { m: Method }, { r: Range }, { h: Address },
+        { mem: Pointers::Heap }, { arg: Address }, p: Pass(k, w, m, r, h, mem, arg),
+    ) {
+        theorem inside: Region(w.space, arg, k.length, false) {
+            rw(p.argument.symm);
+            p.valid.to.part(k.target, k.length, p.valid.fits.field)
+        }
+
+        theorem slot: Region(w.space, offset(h, k.back), 8, false) {
+            p.valid.from.part(k.back, 8, p.valid.fits.link)
+        }
+    }
+
+    namespace Pass(
+        { k: Path }, { w: Objects }, { r: Range }, { h: Address },
+        { mem: Pointers::Heap }, { arg: Address }, p: Pass(k, w, Method::subtract, r, h, mem, arg),
+    ) {
+        theorem embedded: offset(p.owner, k.member) = h {
+            r.exact(h, k.member, p.owner).mp(p.found).member
+        }
+
+        theorem replace(other: Pointers::Heap):
+            Pass(k, w, Method::stored, r, h, other, arg) ↔ Pointers::Holds(other, offset(h, k.back), Some(p.owner))
+        {
+            have necessary: Pass(k, w, Method::stored, r, h, other, arg)
+                → Pointers::Holds(other, offset(h, k.back), Some(p.owner)) := λ q => {
+                    have eq := cancel(p.owner, q.owner, k.target, p.argument.trans(q.argument.symm));
+                    rw(eq);
+                    q.found
+                };
+            ⟨necessary, λ held => Pass::mk(p.owner, p.valid, held, p.argument)⟩
+        }
+
+        theorem different(
+            other: Pointers::Heap, b: Pointer,
+            held: Pointers::Holds(other, offset(h, k.back), b),
+            wrong: b ≠ Some(p.owner),
+        ): ¬Pass(k, w, Method::stored, r, h, other, arg) {
+            λ q => wrong(Pointers::unique(held, p.replace(other).mp(q)))
+        }
+    }
+
+    theorem Path::unique(
+        k: Path, m: Method, r: Range, h: Address, mem: Pointers::Heap, a, b: Address,
+        x: k.source(m, r, h, mem, a),
+        y: k.source(m, r, h, mem, b),
+    ): a = b {
+        match m generalizing (x, y) {
+            subtract => { have hx: r.back(h, k.member) = Some(a) := x; Option::some_inj(hx.symm.trans(y)) },
+            stored => Option::some_inj(Pointers::unique(x, y)),
+        }
+    }
+
+    theorem Pass::unique(
+        { k: Path }, { w: Objects }, { m: Method }, { r: Range }, { h: Address }, { mem: Pointers::Heap },
+        { a, b: Address },
+        p: Pass(k, w, m, r, h, mem, a),
+        q: Pass(k, w, m, r, h, mem, b),
+    ): a = b {
+        have same := k.unique(m, r, h, mem, p.owner, q.owner, p.found, q.found);
+        p.argument.symm.trans(cong_fn(λ x => offset(x, k.target), same)).trans(q.argument)
+    }
+
+    fn Equivalent(k: Path, w: Objects, r: Range, h: Address, mem: Pointers::Heap) → Sort {
+        (arg: Address) → (Pass(k, w, Method::subtract, r, h, mem, arg)
+            ↔ Pass(k, w, Method::stored, r, h, mem, arg))
+    }
+
+    // On a defined input the back-pointer condition is necessary and
+    // sufficient for equality of the full sets of arguments. No claim
+    // follows by treating two failed evaluations as a proof of safety.
+    theorem Pass::exact(
+        { k: Path }, { w: Objects }, { r: Range }, { h: Address }, { mem: Pointers::Heap }, { arg: Address },
+        p: Pass(k, w, Method::subtract, r, h, mem, arg),
+    ): Equivalent(k, w, r, h, mem) ↔ Pointers::Holds(mem, offset(h, k.back), Some(p.owner)) {
+        ⟨λ eq => p.replace(mem).mp(eq(arg).mp(p)), λ stored a => {
+            have q := p.replace(mem).mpr(stored);
+            ⟨λ old => { rw(old.unique(p)); q }, λ new => { rw(new.unique(q)); p }⟩
+        }⟩
+    }
+}
