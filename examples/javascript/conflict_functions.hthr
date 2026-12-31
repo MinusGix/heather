@@ -1,0 +1,216 @@
+// Repetitions inside each list and repetitions created at a join.
+import self::conflict_merge;
+import self::scope_accounts;
+
+namespace ScopeCheck {
+    theorem once(x: JSString, xs: List<JSString>): NoDup(xs) → ¬Twice(x, xs) {
+        match xs {
+            [] => λ _ h => h,
+            [_, .._] with (ih) => λ d h => match h {
+                Inl(p) => d.fst(mem_move(p.left, p.right)),
+                Inr(q) => ih(d.snd, q),
+            },
+        }
+    }
+
+    theorem occurs(x: JSString, xs: List<JSString>): Twice(x, xs) → Mem(x, xs) {
+        match xs {
+            [] => λ h => h,
+            [_, .._] with (ih) => λ h => match h {
+                Inl(p) => Inl(p.left),
+                Inr(q) => Inr(ih(q)),
+            },
+        }
+    }
+
+    theorem repeated_append(x: JSString, xs, ys: List<JSString>):
+        Twice(x, xs ++ ys) ↔ Twice(x, xs) ∨ Twice(x, ys) ∨ (Mem(x, xs) ∧ Mem(x, ys))
+    {
+        match xs {
+            [] => ⟨λ h => Inr(Inl(h)), λ h => match h {
+                Inl(no) => false_elim(no),
+                Inr(more) => match more {
+                    Inl(ok) => ok,
+                    Inr(no) => false_elim(no.left),
+                },
+            }⟩,
+            [a, ..t] with (ih) => ⟨
+                λ h => match h {
+                    Inl(p) => match mem_append(t, ys, x, p.right) {
+                        Inl(m) => Inl(Inl(⟨p.left, m⟩)),
+                        Inr(m) => Inr(Inr(⟨Inl(p.left), m⟩)),
+                    },
+                    Inr(q) => match ih.mp(q) {
+                        Inl(u) => Inl(Inr(u)),
+                        Inr(v) => match v {
+                            Inl(u) => Inr(Inl(u)),
+                            Inr(m) => Inr(Inr(⟨Inr(m.left), m.right⟩)),
+                        },
+                    },
+                },
+                λ h => match h {
+                    Inl(p) => match p {
+                        Inl(m) => Inl(⟨m.left, mem_append_l(m.right)⟩),
+                        Inr(q) => Inr(ih.mpr(Inl(q))),
+                    },
+                    Inr(q) => match q {
+                        Inl(u) => Inr(ih.mpr(Inr(Inl(u)))),
+                        Inr(m) => match m.left {
+                            Inl(eq) => Inl(⟨eq, mem_append_r(m.right)⟩),
+                            Inr(n) => Inr(ih.mpr(Inr(Inr(⟨n, m.right⟩)))),
+                        },
+                    },
+                },
+            ⟩,
+        }
+    }
+
+    fn Binders(e: Scope::Entries, x: JSString) → Sort {
+        ∀ d: Scope::Item, Mem(d, e.declarations) → Mem(x, d.bound()) → OrdinaryFunction(d)
+    }
+
+    theorem binders(a, b: Scope::Entries, x: JSString): Binders(a.followed(b), x) ↔ Binders(a, x) ∧ Binders(b, x) {
+        ⟨
+            λ h => ⟨λ d m => h(d, mem_append_l(m)), λ d m => h(d, mem_append_r(m))⟩,
+            λ h d m => match mem_append(a.declarations, b.declarations, d, m) {
+                Inl(l) => h.left(d, l),
+                Inr(r) => h.right(d, r),
+            },
+        ⟩
+    }
+
+    theorem accountable(e: Scope::Entries, exact: e.exact(), x: JSString):
+        (Mem(x, e.names) → Binders(e, x)) → Binders(e, x)
+    {
+        λ h d m n => {
+            have bound: Mem(x, e.declarations.flat_map(Scope::Item::bound)) := List::mem_flat_map.mpr(⟨d, m, n⟩);
+            h({ rw(-exact); bound }, d, m, n)
+        }
+    }
+
+    fn Shared(a, b: Scope::Entries) → Sort {
+        ∀ x: JSString, Mem(x, a.names) → Mem(x, b.names) → Binders(a, x) ∧ Binders(b, x)
+    }
+
+    theorem functions_join(a, b: Scope::Entries, ha: a.exact(), hb: b.exact()):
+        Functions(a.followed(b)) ↔ Functions(a) ∧ Functions(b) ∧ Shared(a, b)
+    {
+        ⟨
+            λ h => ⟨
+                λ x u => binders(a, b, x).mp(h(x, repeated_append(x, a.names, b.names).mpr(Inl(u)))).left,
+                λ x v => binders(a, b, x).mp(h(x, repeated_append(x, a.names, b.names).mpr(Inr(Inl(v))))).right,
+                λ x l r => binders(a, b, x).mp(h(x, repeated_append(x, a.names, b.names).mpr(Inr(Inr(⟨l, r⟩))))),
+            ⟩,
+            λ ⟨l, r, shared⟩ x twice => binders(a, b, x).mpr(match repeated_append(x, a.names, b.names).mp(twice) {
+                Inl(u) => ⟨l(x, u), accountable(b, hb, x, λ m => shared(x, occurs(x, a.names, u), m).right)⟩,
+                Inr(v) => match v {
+                    Inl(w) => ⟨accountable(a, ha, x, λ m => shared(x, m, occurs(x, b.names, w)).left), r(x, w)⟩,
+                    Inr(p) => shared(x, p.left, p.right),
+                },
+            }),
+        ⟩
+    }
+
+    fn Web(s: Scope::Both) → Sort {
+        Functions(s.lexical) ∧ Lexical::apart(s.lexical.names, s.variable.names)
+    }
+
+    theorem sloppy(
+        code: Strict::Code,
+        loose: Strict::is_strict(code) = false,
+        s: Scope::Both,
+    ): Compatible(true, code, s) ↔ Web(s) {
+        ⟨
+            λ h => match h.left {
+                Inl(d) => ⟨λ x t => false_elim(once(x, s.lexical.names, d, t)), h.right⟩,
+                Inr(f) => ⟨f.right.right, h.right⟩,
+            },
+            λ h => ⟨Inr(⟨Refl(), loose, h.left⟩), h.right⟩,
+        ⟩
+    }
+
+    fn WebCross(a, b: Scope::Both) → Sort {
+        Shared(a.lexical, b.lexical)
+            ∧ Lexical::apart(a.lexical.names, b.variable.names)
+            ∧ Lexical::apart(b.lexical.names, a.variable.names)
+    }
+
+    theorem web_merge(
+        a, b: Scope::Both,
+        ha: a.lexical.exact(), hb: b.lexical.exact(),
+    ): Web(a.followed(b)) ↔ Web(a) ∧ Web(b) ∧ WebCross(a, b) {
+        have f := functions_join(a.lexical, b.lexical, ha, hb);
+        have xy := append_apart(a.lexical.names, b.lexical.names, a.variable.names ++ b.variable.names);
+        have x := apart_append(a.lexical.names, a.variable.names, b.variable.names);
+        have y := apart_append(b.lexical.names, a.variable.names, b.variable.names);
+        ⟨
+            λ ⟨ok, dis⟩ => {
+                let ⟨l, r, shared⟩ := f.mp(ok);
+                have sep := xy.mp(dis);
+                have ax := x.mp(sep.left);
+                have bx := y.mp(sep.right);
+                ⟨⟨l, ax.left⟩, ⟨r, bx.right⟩, shared, ax.right, bx.left⟩
+            },
+            λ ⟨⟨l, ax⟩, ⟨r, by_⟩, shared, ay, bx⟩ =>
+                ⟨f.mpr(⟨l, r, shared⟩), xy.mpr(⟨x.mpr(⟨ax, ay⟩), y.mpr(⟨bx, by_⟩)⟩)⟩,
+        ⟩
+    }
+
+    theorem relaxed(
+        code: Strict::Code,
+        loose: Strict::is_strict(code) = false,
+        xs: Scope::Tree(Scope::Kind::StatementList),
+    ): block(true, code, xs).any() = false ↔ Web(Scope::fold(xs).ordinary) {
+        blocks(true, code, xs).trans(sloppy(code, loose, Scope::fold(xs).ordinary))
+    }
+
+    theorem web_join(
+        code: Strict::Code,
+        loose: Strict::is_strict(code) = false,
+        xs, ys: Scope::Tree(Scope::Kind::StatementList),
+    ):
+        block(true, code, Scope::concat(xs, ys)).any() = false
+            ↔ block(true, code, xs).any() = false
+                ∧ block(true, code, ys).any() = false
+                ∧ WebCross(Scope::fold(xs).ordinary, Scope::fold(ys).ordinary)
+    {
+        rw(relaxed(code, loose, Scope::concat(xs, ys)), relaxed(code, loose, xs), relaxed(code, loose, ys), Scope::order);
+        web_merge(Scope::fold(xs).ordinary, Scope::fold(ys).ordinary,
+            Scope::statements(xs).left.left, Scope::statements(ys).left.left)
+    }
+
+    theorem web_flip(a, b: Scope::Both): WebCross(a, b) → WebCross(b, a) {
+        λ ⟨shared, av, bv⟩ => ⟨λ x l r => ⟨shared(x, r, l).right, shared(x, r, l).left⟩, bv, av⟩
+    }
+
+    priv theorem choose(web, strict: Bool): (web = false ∨ strict) ∨ (web = true ∧ strict = false) {
+        match web {
+            false => Inl(Inl(Refl())),
+            true => match strict {
+                true => Inl(Inr(Refl())),
+                false => Inr(⟨Refl(), Refl()⟩),
+            },
+        }
+    }
+
+    theorem block_swap(web: Bool, code: Strict::Code, xs, ys: Scope::Tree(Scope::Kind::StatementList)):
+        block(web, code, Scope::concat(xs, ys)).any() = false ↔ block(web, code, Scope::concat(ys, xs)).any() = false
+    {
+        match choose(web, Strict::is_strict(code)) {
+            Inl(off) => {
+                rw(block_join(web, code, xs, ys, off), block_join(web, code, ys, xs, off));
+                ⟨
+                    λ ⟨x, y, c⟩ => ⟨y, x, flip(Scope::fold(xs).ordinary, Scope::fold(ys).ordinary, c)⟩,
+                        λ ⟨y, x, c⟩ => ⟨x, y, flip(Scope::fold(ys).ordinary, Scope::fold(xs).ordinary, c)⟩,
+                ⟩
+            },
+            Inr(exc) => {
+                rw(exc.left, web_join(code, exc.right, xs, ys), web_join(code, exc.right, ys, xs));
+                ⟨
+                    λ ⟨x, y, c⟩ => ⟨y, x, web_flip(Scope::fold(xs).ordinary, Scope::fold(ys).ordinary, c)⟩,
+                        λ ⟨y, x, c⟩ => ⟨x, y, web_flip(Scope::fold(ys).ordinary, Scope::fold(xs).ordinary, c)⟩,
+                ⟩
+            },
+        }
+    }
+}

@@ -179,8 +179,8 @@ Identifier leaves carry their decoded `StringValue`. The caller still
 supplies the grammar context, successful cover refinements, the body
 statements and enclosing code. A string chosen as an identifier value
 need not be lexically possible. Other early errors can reject the
-program, for example when a parameter name conflicts with a lexical
-declaration in the body.
+program. [The combined check](#can-a-body-hide-a-parameter-error) adds
+conflicts with lexical declarations in the body.
 
 ## What information survives extracting the declaration?
 
@@ -337,6 +337,134 @@ show that the length difference is exactly the number of extra entries,
 and that flattening the declarations recovers the lexical names if
 and only if the extra list is empty. The variable list always agrees.
 Neither result assumes distinct names or successful linking.
+
+## Which declarations conflict?
+
+```js
+{ var x; function x() {} }
+```
+
+The [scope queries](#what-does-a-scope-bind) put `x` in two different
+lists inside the block. This is a syntax error even on a web host.
+Remove the braces and the same statements pass the script checks.
+Both declarations now contribute to the variable list. Repeated variable
+names are allowed by these rules.
+
+[The index](../../examples/javascript/README.md#declaration-conflicts)
+links 31 list items at 21 production groups in 15 clauses. It gives the
+number of other conditions in each list. A single production group can
+include several alternatives. Each [generated function](../../examples/javascript/scope_errors.hthr)
+takes a tree of the required kind. For a group with several conditions,
+the result keeps a separate Boolean for each one.
+
+| Site | Conditions in this selection |
+|---|---|
+| Script, module, function body, class static block | Duplicate lexical names and overlap with variable names |
+| Nonempty block and `switch` | The same tests with a host exception for certain duplicate names |
+| `catch` with a parameter | Duplicate parameter names and overlap with lexical names or variable names |
+| Classic `for` with a lexical declaration | Overlap with variable names in the body |
+| `for-in`, `for-of` and `for-await-of` with a lexical declaration | Binding `let`, overlap with variable names in the body and duplicate bindings |
+| Function declaration or expression, method, setter, arrow | Overlap of parameter names with lexical names in the body |
+
+```sh
+scripts/ecma-import/translate.py --show ScopeEarlyErrors
+scripts/ecma-import/translate.py --uses LexicallyDeclaredNames
+scripts/ecma-import/translate.py --uses IsStrict
+scripts/capped target/release/heather check examples/javascript/conflict_examples.hthr
+```
+
+The [reader](../../scripts/ecma-import/conflict_schema.py) identifies
+a production before reading its list. It treats the two conditions
+nested in the optional block rule as part of the same test. In ES2025
+it checks the main rules **and** the three linked alternatives in
+Annex B. The ES2026 text places the exceptions inline. The edition
+proofs compare the generated functions on arbitrary projected arguments,
+including both choices of the host flags. The clauses also discuss
+other tests, such as `super` use, which remain outside this selection.
+
+### When can two valid lists share a scope?
+
+For a script, three of the four pairs of name lists must be disjoint.
+
+| First list | Second list | Shared names allowed |
+|---|---|---|
+| Lexical | Lexical | No |
+| Lexical | Variable | No |
+| Variable | Lexical | No |
+| Variable | Variable | Yes |
+
+[`joined`](../../examples/javascript/conflict_merge.hthr) proves that
+these three disjointness conditions and success on the two parts are
+necessary and sufficient. The two results for function bodies and
+class static blocks are identical to the script's on the same list.
+The block version uses the ordinary scope projection. Its first
+condition can change under the web extension.
+
+```js
+{ function x() {} function x() {} let y; }
+{ function x() {} function* x() {} }
+```
+
+The first block passes these checks on a web host in non-strict code.
+A declaration of `y` has no bearing on which declarations bind `x`.
+Changing `y` to `x` introduces a conflict. The second block fails
+because a generator is a different kind of declaration.
+[`functions`](../../examples/javascript/conflict_names.hthr) characterizes
+the exception by quantifying over every declaration that binds each
+repeated name. [`web_join`](../../examples/javascript/conflict_functions.hthr)
+uses the proof that declarations account for all names to establish
+the exact condition across a join. Each shared lexical name must be
+bound exclusively by ordinary function declarations on both sides.
+The restrictions on overlaps involving variable names stay the same.
+
+[`block_swap`](../../examples/javascript/conflict_functions.hthr) allows
+swapping the two parts under **any** host flag with the surrounding
+strictness fixed. It preserves the answer to these checks. Reordering
+can still change which directive applies or which function executes.
+
+The [catch exception](../../examples/javascript/conflict_bindings.hthr)
+is independent of strictness. Compare these in separate scripts.
+
+```js
+try {} catch (x)   { var x; }
+try {} catch ([x]) { var x; }
+```
+
+Both parameters have the same bound names. The web extension permits
+only the first redeclaration. A lexical declaration of `x` conflicts in
+both cases. [The examples](../../examples/javascript/conflict_examples.hthr)
+hold for any decoded name, without assuming that every string is an
+admissible identifier.
+
+### Can a body hide a parameter error?
+
+```js
+function f([x], x,) { var x; }
+function g([x], x,) { let x; }
+```
+
+In non-strict code the trailing comma hides a duplicate under the
+[published parameter tests](#the-scope-of-the-correction). The body of
+`g` independently rejects the same parameter list. Only `f` changes
+its result under the proposed correction.
+
+[`Parsed::Source::Function`](../../examples/javascript/conflict_head.hthr)
+uses one tree for the parameters and statements. A standalone string
+literal supplies its raw token to the directive check and an expression
+statement to the scope check. Both operations see the same order. An
+expression-bodied arrow has no statement-list checks.
+[`collision`](../../examples/javascript/conflict_parameters.hthr) covers
+all twelve head checks, including the different forms of async arrows.
+`difference` proves exactly when the proposed parameter correction
+adds an error after checking the body. In addition to the original
+parameter conditions, the body must pass its own two checks and its
+lexical names must be disjoint from the parameter names. `comma_change`
+specializes this to the effect of adding one trailing comma.
+
+These theorems start with projections of parsed nodes. They do not
+parse source, traverse every nested function, check all early errors
+or implement the runtime web declarations. In particular, a passing
+module can still have missing or duplicate exports.
 
 ## Can the bound names tell us which declarations are constant?
 

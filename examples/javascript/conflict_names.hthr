@@ -1,0 +1,107 @@
+// Names intersect exactly when there is a shared spelling. For the
+// optional duplicate rule we also need to know *which* names occur twice.
+import self::scope_errors;
+import self::lexical_lists;
+
+namespace ScopeCheck {
+    theorem either(a, b: Bool): (a || b) = false ↔ a = false ∧ b = false { by ground }
+
+    theorem both(a, b: Bool): (a && b) = false ↔ (a → b = false) { by ground }
+
+    theorem absent(xs: List<JSString>, x: JSString): Lexical::includes(xs, x) = false ↔ ¬Mem(x, xs) {
+        rw(-Lexical::membership);
+        by ground
+    }
+
+    theorem disjoint(xs, ys: List<JSString>): overlap(xs, ys) = false ↔ Lexical::apart(xs, ys) {
+        match xs {
+            [] => ⟨λ _ _ m => false_elim(m), λ _ => Refl()⟩,
+            [x, ..xs] with (ih) => {
+                rw(overlap, either, absent, ih);
+                ⟨
+                    λ h y m n => match m {
+                        Inl(e) => h.left(mem_move(e, n)),
+                        Inr(at_tail) => h.right(y, at_tail, n),
+                    },
+                    λ h => ⟨h(x, mem_head(x, xs)), λ y m => h(y, mem_cons(y, x, xs, m))⟩,
+                ⟩
+            },
+        }
+    }
+
+    fn Twice(x: JSString, xs: List<JSString>) → Sort {
+        match xs {
+            [] => False,
+            [y, ..ys] with (later) => (x = y ∧ Mem(x, ys)) ∨ later,
+        }
+    }
+
+    theorem repeat_free(xs, others: List<JSString>):
+        repeated(xs, others) = false ↔ ∀ x: JSString, Twice(x, xs) → ¬Mem(x, others)
+    {
+        match xs {
+            [] => ⟨λ _ _ m => false_elim(m), λ _ => Refl()⟩,
+            [y, ..ys] with (ih) => {
+                rw(repeated, either, both, Lexical::membership, absent, ih);
+                ⟨
+                    λ h x twice m => match twice {
+                        Inl(first) => h.left(mem_move(first.left, m), mem_move(first.left, first.right)),
+                        Inr(at_tail) => h.right(x, at_tail, m),
+                    },
+                    λ h => ⟨λ m n => h(y, Inl(⟨Refl(), n⟩), m), λ x later => h(x, Inr(later))⟩,
+                ⟩
+            },
+        }
+    }
+
+    fn OrdinaryFunction(d: Scope::Item) → Sort { ∃ f: Names::FunctionDeclaration, d = Inner(Function(f)) }
+
+    priv theorem classify(d: Scope::Item): OrdinaryFunction(d) ∨ other(d) = d.bound() {
+        match d {
+            Inner(Function(f)) => Inl(⟨f, Refl()⟩),
+            Inner(Generator(_)) => Inr(Refl()),
+            Inner(Async(_)) => Inr(Refl()),
+            Inner(AsyncGenerator(_)) => Inr(Refl()),
+            Inner(Class(_)) => Inr(Refl()),
+            Inner(Lexical(_)) => Inr(Refl()),
+            Whole(_) => Inr(Refl()),
+            Variable(_) => Inr(Refl()),
+            Iteration(_) => Inr(Refl()),
+            DefaultExport => Inr(Refl()),
+        }
+    }
+
+    priv theorem ordinary_empty(d: Scope::Item): OrdinaryFunction(d) → other(d) = [] {
+        λ ⟨_, eq⟩ => { rw(eq); Refl() }
+    }
+
+    // The exception depends on every declaration of each repeated
+    // name. It makes no demands on names appearing just once.
+    fn Functions(e: Scope::Entries) → Sort {
+        ∀ x: JSString, Twice(x, e.names)
+            → ∀ d: Scope::Item, Mem(d, e.declarations) → Mem(x, d.bound()) → OrdinaryFunction(d)
+    }
+
+    priv theorem negated(b: Bool): (! b: Bool) ↔ b = false { by ground }
+
+    theorem functions(e: Scope::Entries): only_functions(e) ↔ Functions(e) {
+        let ys := e.declarations.flat_map(other);
+        negated(repeated(e.names, ys)).trans(repeat_free(e.names, ys)).trans(⟨
+            λ h x twice d there bound => match classify(d) {
+                Inl(yes) => yes,
+                Inr(eq) => {
+                    have m: Mem(x, other(d)) := { rw(eq); bound };
+                    false_elim(h(x, twice, List::mem_flat_map.mpr(⟨d, there, m⟩)))
+                },
+            },
+            λ h x twice m => {
+                let ⟨d, there, inside⟩ := List::mem_flat_map.mp(m);
+                have eq: other(d) = [] := match classify(d) {
+                    Inl(yes) => ordinary_empty(d, yes),
+                    Inr(eq) => ordinary_empty(d, h(x, twice, d, there, { rw(-eq); inside })),
+                };
+                not_mem_nil(x, { rw(-eq); inside })
+            },
+        ⟩)
+    }
+}

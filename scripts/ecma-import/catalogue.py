@@ -169,6 +169,30 @@ def lexical_rows(index):
     yield ""
 
 
+def scope_rows(index):
+    data = index["scope_errors"]
+    yield "## Declaration conflicts"
+    yield ""
+    yield "Each source link identifies one condition. The last column counts conditions"
+    yield "in the same list outside this selection. Parameter checks above can overlap"
+    yield "these lists. Block, switch and catch each take a host option."
+    yield ""
+    yield "| Production | Selected conditions | Heather check | Other conditions |"
+    yield "|---|---|---|---:|"
+    labels = {"duplicate": "duplicate names", "forbidden": "forbidden binding",
+              "lexical": "lexical overlap", "variable": "var overlap"}
+    for site, row in data["origins"].items():
+        url = source_link(index, *row["lines"])
+        name = row["production"].split(" :")[0]
+        if name.endswith("Declaration"):
+            name = name.removesuffix("Declaration") + " declaration or expression"
+        if name in ("MethodDefinition", "AsyncArrowFunction"):
+            name += " (" + site.replace("_", " ") + ")"
+        checked = [f"[{labels[test]}]({source_link(index, lo, hi)})" for lo, hi, test in row["items"] if test]
+        code, = definitions({"generated": [data["definitions"][site]]})
+        yield f"| [{name}]({url}) | {', '.join(checked)} | {code} | {len(row['items']) - len(checked)} |"
+
+
 def early_rows(index):
     data = index["early_errors"]
     yield "## Parameter early errors"
@@ -363,6 +387,8 @@ def render(index):
         *restriction_rows(index),
         *digit_rows(index),
         *early_rows(index),
+        "",
+        *scope_rows(index),
         "",
         "## Finding a rule",
         "",

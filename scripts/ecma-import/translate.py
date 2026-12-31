@@ -50,6 +50,7 @@ import strict_schema
 import strict_model
 import asi_model
 import early_model
+import conflict_model
 import asi_schema
 import enumeration_emit
 import enumeration_model
@@ -807,6 +808,8 @@ def generate(algorithms, corrections=CORRECTIONS):
     modes = [a for a in updated if a.clause == strict_schema.IS_STRICT]
     if modes:
         mode, = modes
+        generated[conflict_model.OUTPUT] = (notice + "import self::conflict_inputs;\n\n"
+                                            + conflict_model.functions(mode.conflicts) + "\n")
         generated[early_model.OUTPUT] = (notice + "import self::early_inputs;\n\n"
                                          + early_model.decisions(mode.early) + "\n")
         generated[asi_model.OUTPUT] = (notice + "import self::semicolon_inputs;\n\n"
@@ -844,7 +847,7 @@ def snippets(algorithm, original):
 
 def explain(name, algorithms, corrections, generated):
     if name in ("IdentifierRestrictions", "IdentifierCharacters", "DigitValues", "ParameterEarlyErrors",
-                "AutomaticSemicolonInsertion", "LexicalEarlyErrors"):
+                "AutomaticSemicolonInsertion", "LexicalEarlyErrors", "ScopeEarlyErrors"):
         if name == "LexicalEarlyErrors":
             body = lexical_model.functions(lexical_model.shared(algorithms))
             path = lexical_model.OUTPUT
@@ -863,7 +866,11 @@ def explain(name, algorithms, corrections, generated):
             label = "Mathematical values of digits and hexadecimal escapes"
         else:
             strict, = (a for a in algorithms if a.clause == strict_schema.IS_STRICT)
-            if name == "ParameterEarlyErrors":
+            if name == "ScopeEarlyErrors":
+                body = conflict_model.functions(strict.conflicts)
+                path = conflict_model.OUTPUT
+                label = "Scope early errors on declared names and bindings"
+            elif name == "ParameterEarlyErrors":
                 body = early_model.decisions(strict.early)
                 path = early_model.OUTPUT
                 label = "Parameter uniqueness and local directives"

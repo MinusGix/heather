@@ -1,0 +1,163 @@
+// One projection for parameter, directive and declaration checks.
+// Keep the raw token on a literal expression statement with no other
+// expression syntax. All other statements terminate the prologue.
+import self::bound_comma;
+import self::conflict_bindings;
+
+namespace Parsed::Source {
+    inductive Line {
+        Literal(token: List<JSCodePoint>),
+        Other(item: Scope::Tree(Scope::Kind::StatementListItem)),
+    }
+
+    fn directive(l: Line) → Strict::Item {
+        match l {
+            Literal(token) => LiteralStatement(token),
+            Other(_) => OtherStatement,
+        }
+    }
+
+    fn item(l: Line) → Scope::Tree(Scope::Kind::StatementListItem) {
+        match l {
+            Literal(_) => Scope::Tree::Stmt(Scope::Tree::Expression),
+            Other(i) => i,
+        }
+    }
+
+    inductive Lines {
+        Start(l: Line),
+        Then(ls: Lines, l: Line),
+    }
+
+    fn directives(ls: Lines) → List<Strict::Item> {
+        match ls {
+            Start(l) => [directive(l)],
+            Then(_, l) with (xs) => xs ++ [directive(l)],
+        }
+    }
+
+    fn items(ls: Lines) → Scope::Tree(Scope::Kind::StatementList) {
+        match ls {
+            Start(l) => Scope::Tree::One(item(l)),
+            Then(_, l) with (xs) => Scope::Tree::Add(xs, item(l)),
+        }
+    }
+
+    fn strict_items(b: Option<Lines>) → List<Strict::Item> {
+        match b {
+            None => [],
+            Some(ls) => directives(ls),
+        }
+    }
+
+    fn statements(b: Option<Lines>) → Scope::Tree(Scope::Kind::FunctionStatementList) {
+        match b {
+            None => Scope::Tree::EmptyBody,
+            Some(ls) => Scope::Tree::Body(items(ls)),
+        }
+    }
+
+    inductive Concise {
+        Expression,
+        Braces(b: Option<Lines>),
+    }
+
+    fn concise(b: Concise) → Strict::Concise {
+        match b {
+            Expression => ExpressionBody,
+            Braces(ls) => BlockBody(strict_items(ls)),
+        }
+    }
+
+    fn block(b: Option<Lines>) → Scope::Tree(Scope::Kind::FunctionBody) {
+        Scope::Tree::Function(statements(b))
+    }
+
+    fn arrow(b: Concise) → Scope::Tree(Scope::Kind::ConciseBody) {
+        match b {
+            Expression => Scope::Tree::ArrowExpression,
+            Braces(ls) => Scope::Tree::ArrowBlock(block(ls)),
+        }
+    }
+
+    fn async_arrow(b: Concise) → Scope::Tree(Scope::Kind::AsyncConciseBody) {
+        match b {
+            Expression => Scope::Tree::AsyncExpression,
+            Braces(ls) => Scope::Tree::AsyncBlock(Scope::Tree::AsyncFunction(block(ls))),
+        }
+    }
+
+    inductive Function {
+        Regular(k: Early::Flavor, ps: Names::FormalParameters, body: Option<Lines>),
+        Method(k: Early::Flavor, ps: Names::UniqueFormalParameters, body: Option<Lines>),
+        Setter(ps: Names::PropertySetParameterList, body: Option<Lines>),
+        Arrow(ps: Names::ArrowParameters, body: Concise),
+        BareAsync(ps: Names::AsyncArrowBindingIdentifier, body: Concise),
+        Call(ps: Names::CoverCallExpressionAndAsyncArrowHead, body: Concise),
+    }
+
+    fn head(f: Function) → Parsed::Head {
+        match f {
+            Regular(k, ps, b) => FnHead(k, ps, strict_items(b)),
+            Method(k, ps, b) => MethodHead(k, ps, strict_items(b)),
+            Setter(ps, b) => SetterHead(ps, strict_items(b)),
+            Arrow(ps, b) => ArrowHead(ps, concise(b)),
+            BareAsync(ps, b) => BareAsyncHead(ps, concise(b)),
+            Call(ps, b) => CallHead(ps, concise(b)),
+        }
+    }
+
+    fn body(f: Function) → Concise {
+        match f {
+            Regular(_, _, b) => Braces(b),
+            Method(_, _, b) => Braces(b),
+            Setter(_, b) => Braces(b),
+            Arrow(_, b) => b,
+            BareAsync(_, b) => b,
+            Call(_, b) => b,
+        }
+    }
+
+    fn region(b: Concise) → Scope::Both {
+        match b {
+            Expression => Scope::fold(Scope::Tree::ArrowExpression),
+            Braces(ls) => Scope::fold(statements(ls)),
+        }
+    }
+
+    fn conflicts(b: Concise) → Bool {
+        match b {
+            Expression => false,
+            Braces(ls) => ScopeCheck::function_body(statements(ls)).any(),
+        }
+    }
+
+    fn clash(f: Function) → Bool {
+        match f {
+            Regular(Ordinary, ps, b) => ScopeCheck::function_ordinary(ps, block(b)),
+            Regular(Generator, ps, b) => ScopeCheck::function_generator(ps, Scope::Tree::Generator(block(b))),
+            Regular(Asynchronous, ps, b) => ScopeCheck::function_asynchronous(ps, Scope::Tree::AsyncFunction(block(b))),
+            Regular(AsyncGenerator, ps, b) =>
+                ScopeCheck::function_async_generator(ps, Scope::Tree::AsyncGenerator(block(b))),
+            Method(Ordinary, ps, b) => ScopeCheck::method_ordinary(ps, block(b)),
+            Method(Generator, ps, b) => ScopeCheck::method_generator(ps, Scope::Tree::Generator(block(b))),
+            Method(Asynchronous, ps, b) => ScopeCheck::method_asynchronous(ps, Scope::Tree::AsyncFunction(block(b))),
+            Method(AsyncGenerator, ps, b) =>
+                ScopeCheck::method_async_generator(ps, Scope::Tree::AsyncGenerator(block(b))),
+            Setter(ps, b) => ScopeCheck::setter(ps, block(b)),
+            Arrow(ps, b) => ScopeCheck::arrow(ps, arrow(b)),
+            BareAsync(ps, b) => ScopeCheck::async_bare(ps, async_arrow(b)),
+            Call(ps, b) => ScopeCheck::async_cover(ps, async_arrow(b)),
+        }
+    }
+
+    fn scope_error(f: Function) → Bool { conflicts(body(f)) || clash(f) }
+
+    fn published(f: Function, outer: Strict::Code) → Bool {
+        current(head(f), outer) || scope_error(f)
+    }
+
+    fn repaired(f: Function, outer: Strict::Code) → Bool {
+        amended(head(f), outer) || scope_error(f)
+    }
+}

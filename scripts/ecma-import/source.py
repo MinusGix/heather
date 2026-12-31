@@ -25,10 +25,11 @@ import scope_grammar
 import strict_schema
 import asi_schema
 import early_schema
+import conflict_schema
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "a697bb60fa0c97e4ee66f5073da95646e862dc7f8390b87bcc63b075abe2535a"
+SNAPSHOT_SHA256 = "73d1de20aed742770f21dce98c951ab942d24055842f3740791ccf3c0aaba33b"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -914,6 +915,7 @@ class Algorithm:
     characters: tuple[identifier_characters.Rule, ...] = ()
     restrictions: reserved_schema.Rules | None = None
     lexical: lexical_schema.Rules | None = None
+    conflicts: tuple[conflict_schema.Checks, ...] = ()
     semicolons: asi_schema.Rules | None = None
     early: tuple[tuple[early_schema.Site, tuple[early_schema.Rule, ...]], ...] = ()
 
@@ -1121,7 +1123,8 @@ def subtree(clause):
 
 
 def clauses(text, wanted=HEADERS | PRODUCTIONS | strict_schema.PROSE | asi_schema.PROSE
-            | early_schema.PROSE | lexical_schema.PROSE | {PRIVATE_TABLE: None, CLASS_TABLE: None}):
+            | early_schema.PROSE | lexical_schema.PROSE | conflict_schema.PROSE
+            | {PRIVATE_TABLE: None, CLASS_TABLE: None}):
     # A lookahead finds both parent and child without consuming the
     # child. Require the closing tag at the opening indentation.
     expected = dict.fromkeys(c for root in wanted for c in subtree(root))
@@ -1291,7 +1294,7 @@ def tally(bodies):
     return counts
 
 
-def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
+def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS, earlier=False):
     if headers.keys() & VIEW_METHODS.keys():
         builtin_arguments(snapshot)
     if FORMAT in headers:
@@ -1325,6 +1328,7 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
     if constant_grammar.CLAUSE in productions:
         lexical = lexical_schema.source(snapshot, extended=constant_grammar in extended)[0]
     early = early_schema.source(snapshot)[0] if strict_schema.IS_STRICT in headers else ()
+    conflicts = conflict_schema.source(snapshot, earlier=earlier)[0] if strict_schema.IS_STRICT in headers else ()
     semicolons = asi_schema.source(snapshot)[2] if strict_schema.IS_STRICT in headers else None
     strictness = None
     if strict_schema.IS_STRICT in headers or productions.keys() & strict_schema.METHOD.keys():
@@ -1415,6 +1419,7 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
                                          strictness=strictness if clause == strict_schema.IS_STRICT else None,
                                          semicolons=semicolons if clause == strict_schema.IS_STRICT else None,
                                          early=early if clause == strict_schema.IS_STRICT else (),
+                                         conflicts=conflicts if clause == strict_schema.IS_STRICT else (),
                                          restrictions=restrictions if production.startswith("Identifier : ") else None,
                                          lexical=lexical if clause == constant_grammar.CLAUSE
                                          and production == lexical_schema.LEXICAL else None,

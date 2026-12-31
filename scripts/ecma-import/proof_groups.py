@@ -10,7 +10,7 @@ from textwrap import dedent, indent
 
 
 FUNCTION = re.compile(
-    r"^( *)fn (\w+::)?candidate_(\w+)(<[\w, ]+>)?\(([^)]*)\) → [^\n{]+ \{\n(.*?)\n\1\}$",
+    r"^( *)fn (\w+::)?candidate_(\w+)(<[\w, ]+>)?\(((?:[^()]|\([^()]*\))*)\) → [^\n{]+ \{\n(.*?)\n\1\}$",
     re.M | re.S,
 )
 

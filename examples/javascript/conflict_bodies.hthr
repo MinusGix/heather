@@ -1,0 +1,67 @@
+// Scope conflicts, independently of other reasons a production may fail.
+import self::conflict_names;
+import self::scope_laws;
+
+namespace ScopeCheck {
+    fn Clean(s: Scope::Both) → Sort {
+        NoDup(s.lexical.names) ∧ Lexical::apart(s.lexical.names, s.variable.names)
+    }
+
+    fn Compatible(web: Bool, code: Strict::Code, s: Scope::Both) → Sort {
+        (NoDup(s.lexical.names) ∨ (web ∧ Strict::is_strict(code) = false ∧ Functions(s.lexical)))
+            ∧ Lexical::apart(s.lexical.names, s.variable.names)
+    }
+
+    theorem ordinary(s: Scope::Both):
+        (Early::duplicates(s.lexical.names) || overlap(s.lexical.names, s.variable.names)) = false ↔ Clean(s)
+    {
+        rw(either, disjoint, Clean, -Lexical::unique);
+        Iff::refl
+    }
+
+    priv theorem except(d, w, s, f: Bool): (d && ! (w && ! s && f)) = false ↔ d = false ∨ (w ∧ s = false ∧ f) {
+        by ground
+    }
+
+    theorem legacy(web: Bool, code: Strict::Code, s: Scope::Both):
+        (Early::duplicates(s.lexical.names) && ! (web && ! Strict::is_strict(code) && only_functions(s.lexical))
+            || overlap(s.lexical.names, s.variable.names)) = false ↔ Compatible(web, code, s)
+    {
+        rw(either, except, functions, disjoint, Compatible, -Lexical::unique);
+        Iff::refl
+    }
+
+    theorem scripts(body: Scope::Tree(Scope::Kind::ScriptBody)): script(body).any() = false ↔ Clean(Scope::fold(body)) {
+        ordinary(Scope::fold(body))
+    }
+
+    theorem modules(body: Scope::Tree(Scope::Kind::ModuleItemList)):
+        module_body(body).any() = false ↔ Clean(Scope::fold(body))
+    {
+        ordinary(Scope::fold(body))
+    }
+
+    theorem static_blocks(
+        body: Scope::Tree(Scope::Kind::ClassStaticBlockStatementList),
+    ): static_body(body).any() = false ↔ Clean(Scope::fold(body)) {
+        ordinary(Scope::fold(body))
+    }
+
+    theorem bodies(body: Scope::Tree(Scope::Kind::FunctionStatementList)):
+        function_body(body).any() = false ↔ Clean(Scope::fold(body))
+    {
+        ordinary(Scope::fold(body))
+    }
+
+    theorem blocks(web: Bool, code: Strict::Code, body: Scope::Tree(Scope::Kind::StatementList)):
+        block(web, code, body).any() = false ↔ Compatible(web, code, Scope::fold(body).ordinary)
+    {
+        legacy(web, code, Scope::fold(body).ordinary)
+    }
+
+    theorem switches(web: Bool, code: Strict::Code, body: Scope::Tree(Scope::Kind::CaseBlock)):
+        cases(web, code, body).any() = false ↔ Compatible(web, code, Scope::fold(body))
+    {
+        legacy(web, code, Scope::fold(body))
+    }
+}

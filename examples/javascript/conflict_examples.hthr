@@ -1,0 +1,135 @@
+// These examples hold for arbitrary decoded names. Identifier spelling
+// and unrelated early errors are separate obligations.
+import self::conflict_functions;
+import self::conflict_parameters;
+import self::scope_examples;
+
+namespace ScopeCheck::Example {
+    fn variable(x: JSString) → Scope::Tree(Scope::Kind::Statement) {
+        Scope::Tree::AsVariable(VarStatement(OneVariable(VarName(Id(x)))))
+    }
+
+    fn variable_block(x: JSString) → Scope::Tree(Scope::Kind::Block) {
+        Scope::Tree::NonemptyBlock(Scope::Tree::One(Scope::Tree::Stmt(variable(x))))
+    }
+
+    fn singleton(x: JSString) → Names::BindingPattern {
+        ArrayPattern(Elements(OneElement(AtIndex(NameElement(PlainBinding(Id(x)))))))
+    }
+
+    theorem hit(x: JSString): overlap([x], [x]) {
+        force_true(overlap([x], [x]), λ no => disjoint([x], [x]).mp(no)(x, mem_head(x, []), mem_head(x, [])))
+    }
+
+    // catch (x) { var x; } versus catch ([x]) { var x; }
+    // The parameter lists have exactly the same bound names.
+    theorem catches(x: JSString):
+        Names::catch_param(CatchName(Id(x))) = Names::catch_param(CatchPattern(singleton(x)))
+            ∧ handler(true, CatchName(Id(x)), variable_block(x)).variable = false
+            ∧ handler(false, CatchName(Id(x)), variable_block(x)).variable
+            ∧ handler(true, CatchPattern(singleton(x)), variable_block(x)).variable
+    {
+        have exc: ∀ b: Bool, (b && ! (true && true)) = false := λ b => by ground;
+        have ordinary: ∀ b: Bool, b → (b && ! (true && false)) = true := λ b h => by ground;
+        ⟨Refl(), exc(overlap([x], [x])), ordinary(overlap([x], [x]), hit(x)), ordinary(overlap([x], [x]), hit(x))⟩
+    }
+
+    // var x; function x() {} as a block and as a script.
+    theorem pair(x: JSString, ps: Names::FormalParameters, web: Bool, code: Strict::Code):
+        block(web, code, Scope::Example::pair(x, ps)).variable
+            ∧ script(Scope::Tree::ScriptList(Scope::Example::pair(x, ps))).any() = false
+    {
+        ⟨hit(x), Refl()⟩
+    }
+
+    fn function(x: JSString) → Scope::Tree(Scope::Kind::StatementListItem) {
+        Scope::Tree::Decl(DeclareHoistable(HoistFunction(NamedFunction(Id(x), NoFormals))))
+    }
+
+    fn twice(x: JSString) → Scope::Tree(Scope::Kind::StatementList) {
+        Scope::Tree::Add(Scope::Tree::One(function(x)), function(x))
+    }
+
+    // Two ordinary functions of the same name. Both switches matter.
+    theorem twins(x: JSString, web: Bool, code: Strict::Code):
+        block(web, code, twice(x)).duplicate = false ↔ web ∧ Strict::is_strict(code) = false
+    {
+        have dup := Early::repeated([x, x]).mpr(Inl(mem_head(x, [])));
+        have simplify: ∀ a: Bool, ∀ b: Bool, ∀ d: Bool, d → ((d && ! (a && ! b && true)) = false ↔ a ∧ b = false)
+            := λ a b d yes => by ground;
+        simplify(web, Strict::is_strict(code), Early::duplicates([x, x]), dup)
+    }
+
+    fn lexical(x: JSString) → Scope::Tree(Scope::Kind::StatementListItem) {
+        Scope::Tree::Decl(DeclareLexical(LexDecl(Let, OneBinding(LexName(Id(x))))))
+    }
+
+    priv theorem last(x: JSString, others: List<JSString>): repeated([x], others) = false {
+        repeat_free([x], others).mpr(λ y t => false_elim(once(y, [x], ⟨λ m => m, Triv⟩, t)))
+    }
+
+    priv theorem cons(x: JSString, xs, others: List<JSString>):
+        repeated([x, ..xs], others) =
+        ((Lexical::includes(others, x) && Lexical::includes(xs, x)) || repeated(xs, others))
+    {
+        Refl()
+    }
+
+    priv theorem repeat_pair(x, y: JSString): repeated([x, x, y], [y]) ↔ x = y {
+        have first := Lexical::membership([x, y], x).mpr(mem_head(x, [y]));
+        have step: ∀ a: Bool, ∀ b: Bool, b → (((a && b) || ((a && a) || false): Bool) ↔ a)
+            := λ a b h => by ground;
+        rw(cons(x, [x, y], [y]), cons(x, [y], [y]), last(y, [y]));
+        step(Lexical::includes([y], x), Lexical::includes([x, y], x), first).trans(
+            Lexical::membership([y], x)
+        ).trans(⟨
+            λ m => match m {
+                Inl(e) => e,
+                Inr(n) => false_elim(n),
+            },
+            λ e => Inl(e),
+        ⟩)
+    }
+
+    // { function x() {} function x() {} let y; }
+    // An unrelated lexical binding never disables the web exception.
+    theorem third(x, y: JSString):
+        block(true, GlobalCode([]), Scope::Tree::Add(twice(x), lexical(y))).duplicate ↔ x = y
+    {
+        have dup := Early::repeated([x, x, y]).mpr(Inl(mem_head(x, [y])));
+        have result: ∀ d: Bool, ∀ r: Bool, d → ((d && ! (true && ! false && ! r): Bool) ↔ r)
+            := λ d r yes => by ground;
+        result(Early::duplicates([x, x, y]), repeated([x, x, y], [y]), dup).trans(repeat_pair(x, y))
+    }
+
+    // function f([x], x,) { var x; } versus the same head with let x;
+    // The var declaration leaves the published comma discrepancy visible.
+    fn params(x: JSString) → Names::FormalParameterList {
+        AddFormal(OneFormal(Formal(PatternElement(singleton(x)))), Formal(NameElement(PlainBinding(Id(x)))))
+    }
+
+    fn one(i: Scope::Tree(Scope::Kind::StatementListItem)) → Option<Parsed::Source::Lines> {
+        Some(Start(Other(i)))
+    }
+
+    theorem comma(x: JSString):
+        Parsed::Source::published(Regular(Ordinary, CommaFormals(params(x)), one(Scope::Tree::Stmt(variable(x)))), GlobalCode([])) = false
+            ∧ Parsed::Source::published(Regular(Ordinary, Formals(params(x)), one(Scope::Tree::Stmt(variable(x)))), GlobalCode([]))
+    {
+        Parsed::Source::comma_change(Ordinary, params(x), one(Scope::Tree::Stmt(variable(x))), GlobalCode([])).mpr(
+            ⟨⟨Refl(), Refl(), Inl(mem_head(x, []))⟩, ⟨Triv, λ _ m => false_elim(m)⟩, λ _ _ m => m⟩
+        )
+    }
+
+    theorem masked(x: JSString):
+        Parsed::Source::published(Regular(Ordinary, CommaFormals(params(x)), one(lexical(x))), GlobalCode([]))
+            ∧ Parsed::Source::repaired(Regular(Ordinary, CommaFormals(params(x)), one(lexical(x))), GlobalCode([]))
+    {
+        let f := Parsed::Source::Function::Regular(Ordinary, CommaFormals(params(x)), one(lexical(x)));
+        have reject: Parsed::Source::scope_error(f) := force_true(Parsed::Source::scope_error(f), λ no =>
+            Parsed::Source::allowed(f).mp(no).right(x, mem_head(x, [x]), mem_head(x, [])));
+        have keep: ∀ a: Bool, ∀ b: Bool, b → (a || b: Bool) := λ a b h => by ground;
+        ⟨keep(Parsed::current(Parsed::Source::head(f), GlobalCode([])), Parsed::Source::scope_error(f), reject),
+            keep(Parsed::amended(Parsed::Source::head(f), GlobalCode([])), Parsed::Source::scope_error(f), reject)⟩
+    }
+}

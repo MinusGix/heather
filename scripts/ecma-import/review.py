@@ -52,6 +52,7 @@ import bound_draft
 import strict_model
 import asi_model
 import early_model
+import conflict_model
 import strict_schema
 import enumeration_emit
 import enumeration_model
@@ -379,7 +380,7 @@ import references;"""]
         # released algorithm. Every other source block is still required.
         productions = {**PRODUCTIONS, **{op: {**PRODUCTIONS[op], bound_draft.USING: None}
                                          for op in (clause, constant)}}
-    rules = read_algorithms(text, headers=headers, productions=productions)
+    rules = read_algorithms(text, headers=headers, productions=productions, earlier=digest == ES2025)
     view_plans = {r.clause: view_model.read(r, earlier=digest == ES2025).plan
                   for r in rules if r.clause in view_editions.HEADERS}
     view_editions.callers(view_plans)
@@ -434,7 +435,7 @@ import references;"""]
         rules.extend(read_algorithms(text, headers=radix_draft.HELPER, productions={}))
     rules = correct(rules, corrections)
     strict, = (r for r in rules if r.clause == strict_schema.IS_STRICT)
-    parts.append("import early_rules;\nimport semicolon_rules;\nimport digit_values;\nimport identifier_checks;\nimport identifier_restrictions;\nimport lexical_rules;")
+    parts.append("import early_rules;\nimport semicolon_rules;\nimport digit_values;\nimport identifier_checks;\nimport identifier_restrictions;\nimport lexical_rules;\nimport scope_errors;")
     if extended:
         parts.append(bound_draft.PROOF)
     parts.append(digit_model.comparison(rules))
@@ -442,6 +443,7 @@ import references;"""]
     parts.append(reserved_model.comparison(rules))
     parts.append(lexical_model.comparison(rules))
     parts.append(early_model.comparison(strict))
+    parts.append(conflict_model.comparison(strict))
     parts.append(asi_model.comparison(strict))
     parts.append(strict_model.comparison(strict))
     if not strict_model.OUTPUT.read_text(encoding="utf-8").endswith("\n" + strict_model.dispatch(rules) + "\n"):

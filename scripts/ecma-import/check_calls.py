@@ -235,7 +235,7 @@ def infer(expr, variables, catalog):
     if m := re.fullmatch(rf"𝔽\(ℝ\(({VAR})\)\)", expr):
         argument(m[1], "BigInt", variables, catalog)
         return "Number"
-    if re.fullmatch(VAR, expr) or expr == "NewTarget":
+    if re.fullmatch(VAR, expr) or expr in ("NewTarget", "this production"):
         if expr not in variables:
             raise ValueError(f"unbound name {expr}")
         return variables[expr]

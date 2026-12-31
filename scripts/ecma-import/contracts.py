@@ -17,11 +17,12 @@ import lexical_schema
 import strict_schema
 import asi_schema
 import early_schema
+import conflict_schema
 from call_sites import calls
 from source import DIRECTORY, RAW_WRITE, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses, table as source_table
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "b8d19f78d2ec52f5cec3243696d36915d18fe71500848cc12e2ca7fcc71caccf"
+PIN = "cb48e9da828e52163c727de36a8f2f1446fda6ccd804801818ee51f3a223a0bb"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -113,6 +114,7 @@ def capture(raw, algorithms):
               "strictness": strict_schema.source(text)[1],
               "semicolons": asi_schema.source(text)[1],
               "early_errors": early_schema.source(text)[1],
+              "scope_errors": conflict_schema.source(text)[1],
               "interfaces": result}
     return json.dumps(output, ensure_ascii=False, indent=2) + "\n"
 

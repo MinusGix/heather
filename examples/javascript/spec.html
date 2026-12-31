@@ -5698,6 +5698,23 @@
       </emu-note>
     </emu-clause>
 
+    <emu-clause id="sec-block-static-semantics-early-errors" oldids="sec-block-duplicates-allowed-static-semantics">
+      <h1>Static Semantics: Early Errors</h1>
+      <emu-grammar>Block : `{` StatementList `}`</emu-grammar>
+      <ul>
+        <li>
+          <p>It is a Syntax Error if the LexicallyDeclaredNames of |StatementList| contains any duplicate entries<span normative-optional>, unless the host is a web browser or otherwise supports <emu-xref href="#sec-block-level-function-declarations-web-legacy-compatibility-semantics" title></emu-xref>, and both of the following conditions are true:</span></p>
+          <ul normative-optional>
+            <li>IsStrict(this production) is *false*.</li>
+            <li>The duplicate entries are only bound by FunctionDeclarations.</li>
+          </ul>
+        </li>
+        <li>
+          It is a Syntax Error if any element of the LexicallyDeclaredNames of |StatementList| also occurs in the VarDeclaredNames of |StatementList|.
+        </li>
+      </ul>
+    </emu-clause>
+
       <emu-clause id="sec-let-and-const-declarations-static-semantics-early-errors">
         <h1>Static Semantics: Early Errors</h1>
         <emu-grammar>LexicalDeclaration : LetOrConst BindingList `;`</emu-grammar>
@@ -5716,6 +5733,118 @@
           </li>
         </ul>
       </emu-clause>
+
+      <emu-clause id="sec-for-statement-static-semantics-early-errors">
+        <h1>Static Semantics: Early Errors</h1>
+        <emu-grammar>
+          ForStatement :
+            `for` `(` Expression? `;` Expression? `;` Expression? `)` Statement
+            `for` `(` `var` VariableDeclarationList `;` Expression? `;` Expression? `)` Statement
+            `for` `(` LexicalDeclaration Expression? `;` Expression? `)` Statement
+        </emu-grammar>
+        <ul>
+          <li>
+            It is a Syntax Error if IsLabelledFunction(|Statement|) is *true*.
+          </li>
+        </ul>
+        <emu-note>
+          <p>It is only necessary to apply this rule if the extension specified in <emu-xref href="#sec-labelled-function-declarations"></emu-xref> is implemented.</p>
+        </emu-note>
+        <emu-grammar>ForStatement : `for` `(` LexicalDeclaration Expression? `;` Expression? `)` Statement</emu-grammar>
+        <ul>
+          <li>
+            It is a Syntax Error if any element of the BoundNames of |LexicalDeclaration| also occurs in the VarDeclaredNames of |Statement|.
+          </li>
+        </ul>
+      </emu-clause>
+
+      <emu-clause id="sec-for-in-and-for-of-statements-static-semantics-early-errors">
+        <h1>Static Semantics: Early Errors</h1>
+        <emu-grammar>
+          ForInOfStatement :
+            `for` `(` LeftHandSideExpression `in` Expression `)` Statement
+            `for` `(` `var` ForBinding `in` Expression `)` Statement
+            `for` `(` ForDeclaration `in` Expression `)` Statement
+            `for` `(` LeftHandSideExpression `of` AssignmentExpression `)` Statement
+            `for` `(` `var` ForBinding `of` AssignmentExpression `)` Statement
+            `for` `(` ForDeclaration `of` AssignmentExpression `)` Statement
+            `for` `await` `(` LeftHandSideExpression `of` AssignmentExpression `)` Statement
+            `for` `await` `(` `var` ForBinding `of` AssignmentExpression `)` Statement
+            `for` `await` `(` ForDeclaration `of` AssignmentExpression `)` Statement
+        </emu-grammar>
+        <ul>
+          <li>
+            It is a Syntax Error if IsLabelledFunction(|Statement|) is *true*.
+          </li>
+        </ul>
+        <emu-note>
+          <p>It is only necessary to apply this rule if the extension specified in <emu-xref href="#sec-labelled-function-declarations"></emu-xref> is implemented.</p>
+        </emu-note>
+        <emu-grammar>
+          ForInOfStatement :
+            `for` `(` LeftHandSideExpression `in` Expression `)` Statement
+            `for` `(` LeftHandSideExpression `of` AssignmentExpression `)` Statement
+            `for` `await` `(` LeftHandSideExpression `of` AssignmentExpression `)` Statement
+        </emu-grammar>
+        <ul>
+          <li>
+            If |LeftHandSideExpression| is either an |ObjectLiteral| or an |ArrayLiteral|, |LeftHandSideExpression| must cover an |AssignmentPattern|.
+          </li>
+          <li>
+            If |LeftHandSideExpression| is neither an |ObjectLiteral| nor an |ArrayLiteral|, it is a Syntax Error if the AssignmentTargetType of |LeftHandSideExpression| is ~invalid~.
+          </li>
+        </ul>
+        <emu-grammar>
+          ForInOfStatement :
+            `for` `(` ForDeclaration `in` Expression `)` Statement
+            `for` `(` ForDeclaration `of` AssignmentExpression `)` Statement
+            `for` `await` `(` ForDeclaration `of` AssignmentExpression `)` Statement
+        </emu-grammar>
+        <ul>
+          <li>
+            It is a Syntax Error if the BoundNames of |ForDeclaration| contains *"let"*.
+          </li>
+          <li>
+            It is a Syntax Error if any element of the BoundNames of |ForDeclaration| also occurs in the VarDeclaredNames of |Statement|.
+          </li>
+          <li>
+            It is a Syntax Error if the BoundNames of |ForDeclaration| contains any duplicate entries.
+          </li>
+        </ul>
+      </emu-clause>
+
+    <emu-clause id="sec-switch-statement-static-semantics-early-errors" oldids="sec-switch-duplicates-allowed-static-semantics">
+      <h1>Static Semantics: Early Errors</h1>
+      <emu-grammar>SwitchStatement : `switch` `(` Expression `)` CaseBlock</emu-grammar>
+      <ul>
+        <li>
+          <p>It is a Syntax Error if the LexicallyDeclaredNames of |CaseBlock| contains any duplicate entries<span normative-optional>, unless the host is a web browser or otherwise supports <emu-xref href="#sec-block-level-function-declarations-web-legacy-compatibility-semantics" title></emu-xref>, and both of the following conditions are true:</span></p>
+          <ul normative-optional>
+            <li>IsStrict(this production) is *false*.</li>
+            <li>The duplicate entries are only bound by FunctionDeclarations.</li>
+          </ul>
+        </li>
+        <li>
+          It is a Syntax Error if any element of the LexicallyDeclaredNames of |CaseBlock| also occurs in the VarDeclaredNames of |CaseBlock|.
+        </li>
+      </ul>
+    </emu-clause>
+
+    <emu-clause id="sec-try-statement-static-semantics-early-errors">
+      <h1>Static Semantics: Early Errors</h1>
+      <emu-grammar>Catch : `catch` `(` CatchParameter `)` Block</emu-grammar>
+      <ul>
+        <li>
+          It is a Syntax Error if the BoundNames of |CatchParameter| contains any duplicate elements.
+        </li>
+        <li>
+          It is a Syntax Error if any element of the BoundNames of |CatchParameter| also occurs in the LexicallyDeclaredNames of |Block|.
+        </li>
+        <li>
+          It is a Syntax Error if any element of the BoundNames of |CatchParameter| also occurs in the VarDeclaredNames of |Block|<span normative-optional>, unless |CatchParameter| is <emu-grammar>CatchParameter : BindingIdentifier</emu-grammar> and the host is a web browser or otherwise supports <emu-xref href="#sec-variablestatements-in-catch-blocks" title></emu-xref></span>.
+        </li>
+      </ul>
+    </emu-clause>
 
     <emu-clause id="sec-parameter-lists-static-semantics-early-errors">
       <h1>Static Semantics: Early Errors</h1>
@@ -6102,6 +6231,102 @@
       </ul>
     </emu-clause>
 
+    <emu-clause id="sec-class-definitions-static-semantics-early-errors">
+      <h1>Static Semantics: Early Errors</h1>
+      <emu-grammar>ClassTail : ClassHeritage? `{` ClassBody `}`</emu-grammar>
+      <ul>
+        <li>
+          <p>It is a Syntax Error if |ClassHeritage| is not present and the following algorithm returns *true*:</p>
+          <emu-alg>
+            1. Let _constructor_ be the ConstructorMethod of |ClassBody|.
+            1. If _constructor_ is ~empty~, return *false*.
+            1. Return HasDirectSuper of _constructor_.
+          </emu-alg>
+        </li>
+      </ul>
+      <emu-grammar>ClassBody : ClassElementList</emu-grammar>
+      <ul>
+        <li>
+          It is a Syntax Error if the PrototypePropertyNameList of |ClassElementList| contains more than one occurrence of *"constructor"*.
+        </li>
+        <li>
+          It is a Syntax Error if the PrivateBoundIdentifiers of |ClassElementList| contains any duplicate entries, unless the name is used once for a getter and once for a setter and in no other entries, and the getter and setter are either both static or both non-static.
+        </li>
+      </ul>
+      <emu-grammar>ClassElement : MethodDefinition</emu-grammar>
+      <ul>
+        <li>
+          It is a Syntax Error if the PropName of |MethodDefinition| is not *"constructor"* and HasDirectSuper of |MethodDefinition| is *true*.
+        </li>
+        <li>
+          It is a Syntax Error if the PropName of |MethodDefinition| is *"constructor"* and SpecialMethod of |MethodDefinition| is *true*.
+        </li>
+      </ul>
+      <emu-grammar>ClassElement : `static` MethodDefinition</emu-grammar>
+      <ul>
+        <li>
+          It is a Syntax Error if HasDirectSuper of |MethodDefinition| is *true*.
+        </li>
+        <li>
+          It is a Syntax Error if the PropName of |MethodDefinition| is *"prototype"*.
+        </li>
+      </ul>
+
+      <emu-grammar>ClassElement : FieldDefinition `;`</emu-grammar>
+      <ul>
+        <li>It is a Syntax Error if the PropName of |FieldDefinition| is *"constructor"*.</li>
+      </ul>
+
+      <emu-grammar>ClassElement : `static` FieldDefinition `;`</emu-grammar>
+      <ul>
+        <li>
+          It is a Syntax Error if the PropName of |FieldDefinition| is either *"prototype"* or *"constructor"*.
+        </li>
+      </ul>
+
+      <emu-grammar>
+        FieldDefinition :
+          ClassElementName Initializer?
+      </emu-grammar>
+      <ul>
+        <li>It is a Syntax Error if |Initializer| is present and ContainsArguments of |Initializer| is *true*.</li>
+        <li>It is a Syntax Error if |Initializer| is present and |Initializer| Contains |SuperCall| is *true*.</li>
+      </ul>
+
+      <emu-grammar>ClassElementName : PrivateIdentifier</emu-grammar>
+      <ul>
+        <li>It is a Syntax Error if the StringValue of |PrivateIdentifier| is *"#constructor"*.</li>
+      </ul>
+
+      <emu-grammar>ClassStaticBlockBody : ClassStaticBlockStatementList</emu-grammar>
+      <ul>
+        <li>
+          It is a Syntax Error if the LexicallyDeclaredNames of |ClassStaticBlockStatementList| contains any duplicate entries.
+        </li>
+        <li>
+          It is a Syntax Error if any element of the LexicallyDeclaredNames of |ClassStaticBlockStatementList| also occurs in the VarDeclaredNames of |ClassStaticBlockStatementList|.
+        </li>
+        <li>
+          It is a Syntax Error if ContainsDuplicateLabels of |ClassStaticBlockStatementList| with argument « » is *true*.
+        </li>
+        <li>
+          It is a Syntax Error if ContainsUndefinedBreakTarget of |ClassStaticBlockStatementList| with argument « » is *true*.
+        </li>
+        <li>
+          It is a Syntax Error if ContainsUndefinedContinueTarget of |ClassStaticBlockStatementList| with arguments « » and « » is *true*.
+        </li>
+        <li>
+          It is a Syntax Error if ContainsArguments of |ClassStaticBlockStatementList| is *true*.
+        </li>
+        <li>
+          It is a Syntax Error if |ClassStaticBlockStatementList| Contains |SuperCall| is *true*.
+        </li>
+        <li>
+          It is a Syntax Error if |ClassStaticBlockStatementList| Contains `await` is *true*.
+        </li>
+      </ul>
+    </emu-clause>
+
     <emu-clause id="sec-async-function-definitions-static-semantics-early-errors">
       <h1>Static Semantics: Early Errors</h1>
       <emu-grammar>
@@ -6168,6 +6393,40 @@
       </emu-alg>
     </emu-clause>
 
+    <emu-clause id="sec-scripts-static-semantics-early-errors">
+      <h1>Static Semantics: Early Errors</h1>
+      <emu-grammar>Script : ScriptBody</emu-grammar>
+      <ul>
+        <li>
+          It is a Syntax Error if the LexicallyDeclaredNames of |ScriptBody| contains any duplicate entries.
+        </li>
+        <li>
+          It is a Syntax Error if any element of the LexicallyDeclaredNames of |ScriptBody| also occurs in the VarDeclaredNames of |ScriptBody|.
+        </li>
+      </ul>
+      <emu-grammar>ScriptBody : StatementList</emu-grammar>
+      <ul>
+        <li>
+          It is a Syntax Error if |StatementList| Contains `super` unless the source text containing `super` is eval code that is being processed by a direct eval. Additional early error rules for `super` within direct eval are defined in <emu-xref href="#sec-performeval"></emu-xref>.
+        </li>
+        <li>
+          It is a Syntax Error if |StatementList| Contains |NewTarget| unless the source text containing |NewTarget| is eval code that is being processed by a direct eval. Additional early error rules for |NewTarget| in direct eval are defined in <emu-xref href="#sec-performeval"></emu-xref>.
+        </li>
+        <li>
+          It is a Syntax Error if ContainsDuplicateLabels of |StatementList| with argument « » is *true*.
+        </li>
+        <li>
+          It is a Syntax Error if ContainsUndefinedBreakTarget of |StatementList| with argument « » is *true*.
+        </li>
+        <li>
+          It is a Syntax Error if ContainsUndefinedContinueTarget of |StatementList| with arguments « » and « » is *true*.
+        </li>
+        <li>
+          It is a Syntax Error if AllPrivateIdentifiersValid of |StatementList| with argument « » is *false* unless the source text containing |ScriptBody| is eval code that is being processed by a direct eval.
+        </li>
+      </ul>
+    </emu-clause>
+
     <emu-clause id="sec-scriptisstrict" oldids="sec-static-semantics-isstrict" type="sdo">
       <h1>Static Semantics: ScriptIsStrict ( ): a Boolean</h1>
       <dl class="header">
@@ -6178,6 +6437,50 @@
         1. Return *false*.
       </emu-alg>
     </emu-clause>
+
+      <emu-clause id="sec-module-semantics-static-semantics-early-errors">
+        <h1>Static Semantics: Early Errors</h1>
+        <emu-grammar>ModuleBody : ModuleItemList</emu-grammar>
+        <ul>
+          <li>
+            It is a Syntax Error if the LexicallyDeclaredNames of |ModuleItemList| contains any duplicate entries.
+          </li>
+          <li>
+            It is a Syntax Error if any element of the LexicallyDeclaredNames of |ModuleItemList| also occurs in the VarDeclaredNames of |ModuleItemList|.
+          </li>
+          <li>
+            It is a Syntax Error if the ExportedNames of |ModuleItemList| contains any duplicate entries.
+          </li>
+          <li>
+            It is a Syntax Error if any element of the ExportedBindings of |ModuleItemList| does not also occur in either the VarDeclaredNames of |ModuleItemList|, or the LexicallyDeclaredNames of |ModuleItemList|.
+          </li>
+          <li>
+            It is a Syntax Error if |ModuleItemList| Contains `super`.
+          </li>
+          <li>
+            It is a Syntax Error if |ModuleItemList| Contains |NewTarget|.
+          </li>
+          <li>
+            It is a Syntax Error if ContainsDuplicateLabels of |ModuleItemList| with argument « » is *true*.
+          </li>
+          <li>
+            It is a Syntax Error if ContainsUndefinedBreakTarget of |ModuleItemList| with argument « » is *true*.
+          </li>
+          <li>
+            It is a Syntax Error if ContainsUndefinedContinueTarget of |ModuleItemList| with arguments « » and « » is *true*.
+          </li>
+          <li>
+            It is a Syntax Error if AllPrivateIdentifiersValid of |ModuleItemList| with argument « » is *false*.
+          </li>
+        </ul>
+        <emu-note>
+          <p>The duplicate ExportedNames rule implies that multiple `export default` |ExportDeclaration| items within a |ModuleBody| is a Syntax Error. Additional error conditions relating to conflicting or duplicate declarations are checked during module linking prior to evaluation of a |Module|. If any such errors are detected the |Module| is not evaluated.</p>
+        </emu-note>
+        <emu-grammar>ModuleExportName : StringLiteral</emu-grammar>
+        <ul>
+          <li>It is a Syntax Error if IsStringWellFormedUnicode(SV of |StringLiteral|) is *false*.</li>
+        </ul>
+      </emu-clause>
 
       <emu-clause id="sec-object.create" type="built-in function">
         <h1>Object.create ( _O_, _Properties_ )</h1>

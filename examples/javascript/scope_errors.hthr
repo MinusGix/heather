@@ -1,0 +1,157 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::conflict_inputs;
+
+namespace ScopeCheck {
+    fn block(web: Bool, code: Strict::Code, body: Scope::Tree(Scope::Kind::StatementList)) → Body {
+        let region := Scope::fold(body).ordinary;
+        ⟨
+            Early::duplicates(region.lexical.names) && ! (web && ! Strict::is_strict(code) && only_functions(region.lexical)),
+            overlap(region.lexical.names, region.variable.names),
+        ⟩
+    }
+
+    fn cases(web: Bool, code: Strict::Code, body: Scope::Tree(Scope::Kind::CaseBlock)) → Body {
+        let region := Scope::fold(body);
+        ⟨
+            Early::duplicates(region.lexical.names) && ! (web && ! Strict::is_strict(code) && only_functions(region.lexical)),
+            overlap(region.lexical.names, region.variable.names),
+        ⟩
+    }
+
+    fn handler(web: Bool, p: Names::CatchParameter, body: Scope::Tree(Scope::Kind::Block)) → Handler {
+        let names := Names::catch_param(p);
+        let region := Scope::fold(body);
+        ⟨
+            Early::duplicates(names),
+            overlap(names, region.names),
+            overlap(names, region.variable.names) && ! (web && identifier(p)),
+        ⟩
+    }
+
+    fn loop(p: Names::LexicalDeclaration, body: Scope::Tree(Scope::Kind::Statement)) → Bool {
+        let names := Names::lex_decl(p);
+        let region := Scope::fold(body);
+        overlap(names, region.variable().names)
+    }
+
+    fn each(p: Names::ForDeclaration, body: Scope::Tree(Scope::Kind::Statement)) → Iteration {
+        let names := Names::for_decl(p);
+        let region := Scope::fold(body);
+        ⟨
+            Lexical::includes(names, JSString::ascii("let")),
+            overlap(names, region.variable().names),
+            Early::duplicates(names),
+        ⟩
+    }
+
+    fn script(body: Scope::Tree(Scope::Kind::ScriptBody)) → Body {
+        let region := Scope::fold(body);
+        ⟨
+            Early::duplicates(region.lexical.names),
+            overlap(region.lexical.names, region.variable.names),
+        ⟩
+    }
+
+    fn static_body(body: Scope::Tree(Scope::Kind::ClassStaticBlockStatementList)) → Body {
+        let region := Scope::fold(body);
+        ⟨
+            Early::duplicates(region.lexical.names),
+            overlap(region.lexical.names, region.variable.names),
+        ⟩
+    }
+
+    fn module_body(body: Scope::Tree(Scope::Kind::ModuleItemList)) → Body {
+        let region := Scope::fold(body);
+        ⟨
+            Early::duplicates(region.lexical.names),
+            overlap(region.lexical.names, region.variable.names),
+        ⟩
+    }
+
+    fn function_body(body: Scope::Tree(Scope::Kind::FunctionStatementList)) → Body {
+        let region := Scope::fold(body);
+        ⟨
+            Early::duplicates(region.lexical.names),
+            overlap(region.lexical.names, region.variable.names),
+        ⟩
+    }
+
+    fn arrow(p: Names::ArrowParameters, body: Scope::Tree(Scope::Kind::ConciseBody)) → Bool {
+        let names := Names::arrow(p);
+        let region := Scope::fold(body);
+        overlap(names, region.lexical.names)
+    }
+
+    fn setter(p: Names::PropertySetParameterList, body: Scope::Tree(Scope::Kind::FunctionBody)) → Bool {
+        let names := Names::setter(p);
+        let region := Scope::fold(body);
+        overlap(names, region.lexical.names)
+    }
+
+    fn async_bare(p: Names::AsyncArrowBindingIdentifier, body: Scope::Tree(Scope::Kind::AsyncConciseBody)) → Bool {
+        let names := Names::async_id(p);
+        let region := Scope::fold(body);
+        overlap(names, region.lexical.names)
+    }
+
+    fn async_cover(
+        p: Names::CoverCallExpressionAndAsyncArrowHead,
+        body: Scope::Tree(Scope::Kind::AsyncConciseBody),
+    ) → Bool {
+        let names := Names::async_cover(p);
+        let region := Scope::fold(body);
+        overlap(names, region.lexical.names)
+    }
+
+    fn function_ordinary(p: Names::FormalParameters, body: Scope::Tree(Scope::Kind::FunctionBody)) → Bool {
+        let names := Names::formals(p);
+        let region := Scope::fold(body);
+        overlap(names, region.lexical.names)
+    }
+
+    fn method_ordinary(p: Names::UniqueFormalParameters, body: Scope::Tree(Scope::Kind::FunctionBody)) → Bool {
+        let names := Names::unique(p);
+        let region := Scope::fold(body);
+        overlap(names, region.lexical.names)
+    }
+
+    fn function_generator(p: Names::FormalParameters, body: Scope::Tree(Scope::Kind::GeneratorBody)) → Bool {
+        let names := Names::formals(p);
+        let region := Scope::fold(body);
+        overlap(names, region.lexical.names)
+    }
+
+    fn method_generator(p: Names::UniqueFormalParameters, body: Scope::Tree(Scope::Kind::GeneratorBody)) → Bool {
+        let names := Names::unique(p);
+        let region := Scope::fold(body);
+        overlap(names, region.lexical.names)
+    }
+
+    fn function_async_generator(p: Names::FormalParameters, body: Scope::Tree(Scope::Kind::AsyncGeneratorBody)) → Bool {
+        let names := Names::formals(p);
+        let region := Scope::fold(body);
+        overlap(names, region.lexical.names)
+    }
+
+    fn method_async_generator(
+        p: Names::UniqueFormalParameters,
+        body: Scope::Tree(Scope::Kind::AsyncGeneratorBody),
+    ) → Bool {
+        let names := Names::unique(p);
+        let region := Scope::fold(body);
+        overlap(names, region.lexical.names)
+    }
+
+    fn function_asynchronous(p: Names::FormalParameters, body: Scope::Tree(Scope::Kind::AsyncFunctionBody)) → Bool {
+        let names := Names::formals(p);
+        let region := Scope::fold(body);
+        overlap(names, region.lexical.names)
+    }
+
+    fn method_asynchronous(p: Names::UniqueFormalParameters, body: Scope::Tree(Scope::Kind::AsyncFunctionBody)) → Bool {
+        let names := Names::unique(p);
+        let region := Scope::fold(body);
+        overlap(names, region.lexical.names)
+    }
+}

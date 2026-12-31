@@ -1,0 +1,63 @@
+// A field for each selected condition on the production. For a single
+// overlap test the result is a Boolean. Keep independent web switches
+// at sites that permit a host extension.
+import self::scope_entries;
+import self::lexical_inputs;
+
+namespace ScopeCheck {
+    struct Body {
+        duplicate: Bool,
+        variable: Bool,
+    }
+
+    fn Body::any(e: Body) → Bool { e.duplicate || e.variable }
+
+    struct Handler {
+        duplicate: Bool,
+        lexical: Bool,
+        variable: Bool,
+    }
+
+    fn Handler::any(e: Handler) → Bool { e.duplicate || e.lexical || e.variable }
+
+    struct Iteration {
+        forbidden: Bool,
+        variable: Bool,
+        duplicate: Bool,
+    }
+
+    fn Iteration::any(e: Iteration) → Bool { e.forbidden || e.variable || e.duplicate }
+
+    fn overlap(xs, ys: List<JSString>) → Bool {
+        match xs {
+            [] => false,
+            [x, .._] with (rest) => Lexical::includes(ys, x) || rest,
+        }
+    }
+
+    fn identifier(p: Names::CatchParameter) → Bool {
+        match p {
+            CatchName(_) => true,
+            CatchPattern(_) => false,
+        }
+    }
+
+    // A generator, async function or class is not a FunctionDeclaration.
+    fn other(d: Scope::Item) → List<JSString> {
+        match d {
+            Inner(Function(_)) => [],
+            _ => d.bound(),
+        }
+    }
+
+    // An occurrence is repeated if it also appears to its right.
+    // A name bound by a non-function matters only if it is repeated.
+    fn repeated(xs, others: List<JSString>) → Bool {
+        match xs {
+            [] => false,
+            [x, ..rest] with (later) => (Lexical::includes(others, x) && Lexical::includes(rest, x)) || later,
+        }
+    }
+
+    fn only_functions(e: Scope::Entries) → Bool { ! repeated(e.names, e.declarations.flat_map(other)) }
+}

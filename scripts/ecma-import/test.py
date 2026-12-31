@@ -85,6 +85,8 @@ import reserved_model
 import lexical_cases
 import lexical_probes
 import lexical_model
+import conflict_schema
+import conflict_model
 import lexical_schema
 import unicode_id
 import unicode_updates
@@ -523,7 +525,7 @@ class Import(unittest.TestCase):
                                         parameter_model.RULES, parameter_model.OUTPUT, bound_model.RULES, bound_model.OUTPUT,
                                         constant_model.RULES, constant_model.OUTPUT, lexical_model.OUTPUT,
                                         part_model.RULES, part_model.OUTPUT,
-                                        scope_model.RULES, scope_model.OUTPUT,
+                                        scope_model.RULES, scope_model.OUTPUT, conflict_model.OUTPUT,
                                         identifier_model.RULES, identifier_model.OUTPUT, digit_model.OUTPUT,
                                         identifier_checks.OUTPUT, reserved_model.OUTPUT,
                                         strict_model.MODE, strict_model.RULES, strict_model.OUTPUT, asi_model.OUTPUT, early_model.OUTPUT,
@@ -606,7 +608,7 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (588, 2451))
+        self.assertEqual((full["blocks"], full["steps"]), (589, 2454))
         self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (576, 2395, 98))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
@@ -2216,6 +2218,145 @@ class SourceMap(unittest.TestCase):
                 self.assertIs(s.BY_METHOD[method], entry)
                 self.assertIs(s.BY_CLAUSE[clause], entry)
                 self.assertEqual(set(g.PRODUCTIONS[clause]), {r.production for r in self.rules if r.clause == clause})
+
+    def test_scope_errors_track_every_condition_and_definition(self):
+        groups, local = conflict_schema.source(SNAPSHOT)
+        owner, = (r for r in self.rules if r.conflicts)
+        self.assertEqual(groups, owner.conflicts)
+        self.assertEqual(len(groups), 21)
+        data = self.index["scope_errors"]
+        self.assertEqual(data["local"], local)
+        self.assertEqual(len({row["clause"] for row in local.values()}), 15)
+        self.assertEqual(data["origins"], json.loads(self.declarations)["scope_errors"])
+        self.assertEqual(sum(len(row["items"]) for row in local.values()), 100)
+        self.assertEqual(sum(len(g.tests) for g in groups), 31)
+        show = explain("ScopeEarlyErrors", self.rules, CORRECTIONS, self.generated)
+        self.assertIn("scope_errors.hthr:", show)
+        self.assertIn("only_functions(region.lexical)", show)
+        self.assertIn("fn async_cover(", show)
+        self.assertEqual(conflict_model.comparison(owner).count("theorem compare_"), len(groups))
+        page = catalogue.render(self.index)
+        code = self.generated[conflict_model.OUTPUT].splitlines()
+        for name, definition in conflict_model.definitions(groups).items():
+            pos = data["definitions"][name]
+            self.assertEqual(pos["file"], conflict_model.OUTPUT.name)
+            self.assertEqual(code[pos["start"]-1:pos["end"]-1], definition.splitlines())
+            row, origin = local[name], data["origins"][name]
+            self.assertIn(f"spec.html#L{origin['lines'][0]}-L{origin['lines'][1]}", page)
+            for (a, b, test), (lo, hi, key) in zip(row["items"], origin["items"], strict=True):
+                self.assertEqual((b - a, test), (hi - lo, key))
+                self.assertEqual(lo - a, origin["lines"][0] - row["lines"][0])
+                if test:
+                    self.assertIn(f"spec.html#L{lo}-L{hi}", page)
+
+    def test_scope_errors_check_each_call_and_its_receiver(self):
+        data = self.index["scope_errors"]
+        calls = data["calls"]
+        owner, = (r for r in self.rules if r.conflicts)
+        lines = SNAPSHOT.splitlines()
+        self.assertEqual(len(calls), 55)
+        offsets = {row["clause"]: 0 for row in data["local"].values()}
+        for op, count in {"IsStrict": 2, "LexicallyDeclaredNames": 25, "BoundNames": 19, "VarDeclaredNames": 9}.items():
+            self.assertEqual([c["name"] for c in calls].count(op), count)
+            self.assertEqual(source_map.uses(self.index, op).count("ScopeEarlyErrors."), count)
+            wrong = replace(self.interfaces[op], result="String")
+            with self.assertRaisesRegex(ValueError, "scope early error contract"):
+                source_map.scope_calls(owner, SNAPSHOT, data["local"], {**self.interfaces, op: wrong}, offsets)
+        for call in calls:
+            a, b = call["columns"]
+            self.assertEqual(lines[call["line"] - 1][a-1:b-1], call["text"])
+            if call["name"] == "IsStrict":
+                arg, = call["arguments"]
+                self.assertEqual(arg["text"], "this production")
+                self.assertEqual(arg["inferred"], {"block": "Block", "cases": "SwitchStatement"}[call["group"]])
+            else:
+                self.assertEqual(call["receiver"]["text"], "|" + call["receiver"]["inferred"] + "|")
+        refs = [dict(c, upstream=c["line"]) for c in calls]
+        index = {"rules": [], "scope_errors": dict(data, origins=data["local"], calls=refs)}
+        source_map.verify_upstream(json.loads(json.dumps(index)), SNAPSHOT)
+        with self.assertRaisesRegex(ValueError, "locations"):
+            source_map.verify_upstream(index, "\n" + SNAPSHOT)
+        for key, bad in (("name", "VarScopedDeclarations"), ("text", ""), ("upstream", 1), ("columns", [1, 2]),
+                         ("test", "variable"), ("receiver", {"text": "|CaseBlock|"})):
+            changed = json.loads(json.dumps(index))
+            changed["scope_errors"]["calls"][0][key] = bad
+            with self.assertRaisesRegex(ValueError, "scope early error call"):
+                source_map.verify_upstream(changed, SNAPSHOT)
+
+    def test_older_scope_exception_requires_an_exact_second_rule(self):
+        # ES2025 puts the exceptions in separate annexes. The older
+        # main check alone is insufficient evidence for a web rule.
+        import early_lists
+        g = conflict_schema
+        clause = g.BLOCK
+        section = clauses(SNAPSHOT)[clause]
+        current, = early_lists.groups(SNAPSHOT, clause, section, detailed=True)
+        test, = [i for i in current.items if "duplicate entries" in i.text]
+        rule = "It is a Syntax Error if the LexicallyDeclaredNames of |StatementList| contains any duplicate entries."
+        old = replace(current, items=(replace(test, text=rule), current.items[1]))
+        site = g.SITES[clause, old.production.text]
+        self.assertEqual(g.read(site, g.DUPLICATE, test, False), g.read(site, g.DUPLICATE, old.items[0], True))
+        annex = f"""<emu-annex id="sec-block-duplicates-allowed-static-semantics">
+          <h1>Changes to Block Static Semantics: Early Errors</h1>
+          <p>The rules for the following production in <emu-xref href="#{clause}"></emu-xref> are modified with the addition of the <ins>highlighted</ins> text:</p>
+          <emu-grammar>{old.production.text}</emu-grammar>
+          <ul>
+            <li>{rule[:-1]}<ins>, unless IsStrict(this production) is *false* and the duplicate entries are only bound by FunctionDeclarations</ins>.</li>
+            <li>{old.items[1].text}</li>
+          </ul>
+        </emu-annex>"""
+        self.assertEqual(g.annex(annex, clause, old), [1, 8])
+        for before, after in (("*false*", "*true*"), ("FunctionDeclarations", "HoistableDeclarations"),
+                              (clause, g.SWITCH), ("VarDeclaredNames", "BoundNames"), ("</ul>", "</ul><p>More</p>")):
+            with self.assertRaisesRegex(ValueError, "web alternative"):
+                g.annex(annex.replace(before, after), clause, old)
+        with self.assertRaisesRegex(ValueError, "expected one"):
+            g.annex(annex + annex, clause, old)
+
+    def test_scope_conditions_drive_the_generated_code(self):
+        g, m = conflict_schema, conflict_model
+        groups, _ = g.source(SNAPSHOT)
+        original = m.definitions(groups)
+        for clause, name, before, after, emitted in (
+            (g.BLOCK, "block", "production) is *false*", "production) is *true*", "web && Strict::is_strict"),
+            (g.EACH, "each", '*"let"*', '*"other"*', 'ascii("other")'),
+            (g.SCRIPT, "script", "contains any duplicate", "does not contain any duplicate", "! Early::duplicates"),
+            (g.TRY, "handler", "contains any duplicate", "does not contain any duplicate", "! Early::duplicates"),
+        ):
+            section = clauses(SNAPSHOT)[clause]
+            self.assertIn(before, section)
+            changed = SNAPSHOT.replace(section, section.replace(before, after, 1))
+            tests, _ = g.source(changed)
+            code = m.definitions(tests)
+            self.assertEqual([k for k in code if code[k] != original[k]], [name])
+            self.assertIn(emitted, code[name])
+
+    def test_scope_conditions_require_the_production_and_both_exceptions(self):
+        g = conflict_schema
+        for clause, before, after in (
+            (g.BLOCK, "FunctionDeclarations", "HoistableDeclarations"),
+            (g.BLOCK, "<ul normative-optional>", "<ul>"),
+            (g.SWITCH, g.WEB, g.CATCH),
+            (g.SWITCH, "this production", "|CaseBlock|"),
+            (g.TRY, g.CATCH, g.WEB),
+            (g.TRY, g.SIMPLE, g.SIMPLE.replace("BindingIdentifier", "BindingPattern")),
+            (g.TRY, "also occurs", "does not occur"),
+            (g.LOOP, "VarDeclaredNames of |Statement|", "LexicallyDeclaredNames of |Statement|"),
+            (g.EACH, "|ForDeclaration| contains", "|ForBinding| contains"),
+            (g.SCRIPT, "Script : ScriptBody", "ScriptBody : Script"),
+            (g.STATIC, "LexicallyDeclaredNames of |ClassStaticBlockStatementList|", "BoundNames of |ClassBody|"),
+            (g.MODULE, "VarDeclaredNames of |ModuleItemList|", "VarDeclaredNames of |ModuleBody|"),
+        ):
+            section = clauses(SNAPSHOT)[clause]
+            self.assertIn(before, section)
+            with self.subTest(clause=clause, text=before), self.assertRaises(ValueError):
+                g.source(SNAPSHOT.replace(section, section.replace(before, after, 1)))
+        section = clauses(SNAPSHOT)[g.TRY]
+        first, second, rest = section.split("<li>")[1:]
+        prefix = section.partition("<li>")[0]
+        for items in ([first, first, second, rest], [second, first, rest], [first, rest]):
+            with self.assertRaises(ValueError):
+                g.source(SNAPSHOT.replace(section, prefix + "".join("<li>" + t for t in items)))
 
     def test_scope_routes_and_domains(self):
         g = scope_grammar
@@ -9740,6 +9881,26 @@ class Check(unittest.TestCase):
             run = compare(replace(a.lexical, **changes))
             self.assertNotEqual(run.returncode, 0, run.stdout)
             self.assertIn("Lexical::", run.stdout)
+
+    def test_scope_error_laws_require_the_optional_cases(self):
+        rules = conflict_model.OUTPUT
+        self.reject_mutation(rules, "let region := Scope::fold(body).ordinary;",
+                             "let region := Scope::fold(body).top;", "conflict_bodies.hthr")
+        self.reject_mutation(rules, "web && identifier(p)", "web && ! identifier(p)", "conflict_bindings.hthr")
+        inputs = DIRECTORY / "conflict_inputs.hthr"
+        self.reject_mutation(inputs, "Inner(Function(_)) => []", "Inner(Generator(_)) => []", "conflict_names.hthr")
+
+    def test_scope_error_laws_require_the_right_list(self):
+        rules = conflict_model.OUTPUT
+        self.reject_mutation(rules, 'ascii("let")', 'ascii("var")', "conflict_bindings.hthr")
+        call = ("let names := Names::async_cover(p);\n"
+                "        let region := Scope::fold(body);\n"
+                "        overlap(names, region.lexical.names)")
+        self.reject_mutation(rules, call, call.replace("lexical", "variable"), "conflict_parameters.hthr")
+        inputs = DIRECTORY / "conflict_head.hthr"
+        self.reject_mutation(inputs, "Arrow(ps, b) => ScopeCheck::arrow(ps, arrow(b))",
+                             "Arrow(ps, _) => ScopeCheck::arrow(ps, Scope::Tree::ArrowExpression)",
+                             "conflict_parameters.hthr")
 
     def test_scope_accounts_detects_lost_or_reordered_names(self):
         self.reject_mutation(scope_model.OUTPUT, "var_names_if_statement_0_0(x, y)",

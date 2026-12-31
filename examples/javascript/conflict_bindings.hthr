@@ -1,0 +1,54 @@
+// Collisions with a separate name list. A catch parameter can be
+// redeclared with var only under the optional simple-identifier rule.
+import self::conflict_merge;
+
+namespace ScopeCheck {
+    fn Single(p: Names::CatchParameter) → Sort {
+        ∃ x: Names::BindingIdentifier, p = CatchName(x)
+    }
+
+    theorem single(p: Names::CatchParameter): identifier(p) ↔ Single(p) {
+        match p {
+            CatchName(x) => ⟨λ _ => ⟨x, Refl()⟩, λ _ => Refl()⟩,
+            CatchPattern(_) => ⟨λ h => by ground, λ ⟨_, h⟩ => by ground⟩,
+        }
+    }
+
+    priv theorem option(v, w, i: Bool): (v && ! (w && i)) = false ↔ v = false ∨ (w ∧ i) {
+        by ground
+    }
+
+    fn Allowed(web: Bool, p: Names::CatchParameter, b: Scope::BlockInfo) → Sort {
+        NoDup(Names::catch_param(p))
+            ∧ Lexical::apart(Names::catch_param(p), b.names)
+            ∧ (Lexical::apart(Names::catch_param(p), b.variable.names) ∨ (web ∧ Single(p)))
+    }
+
+    theorem catches(
+        web: Bool, p: Names::CatchParameter, body: Scope::Tree(Scope::Kind::Block),
+    ): handler(web, p, body).any() = false ↔ Allowed(web, p, Scope::fold(body)) {
+        rw(handler, Handler::any, either, either, option, single, disjoint(Names::catch_param(p), Scope::fold(body).names),
+            disjoint(Names::catch_param(p), Scope::fold(body).variable.names), Allowed, -Lexical::unique);
+        ⟨λ ⟨⟨a, b⟩, c⟩ => ⟨a, b, c⟩, λ ⟨a, b, c⟩ => ⟨⟨a, b⟩, c⟩⟩
+    }
+
+    theorem pattern(p: Names::BindingPattern, body: Scope::Tree(Scope::Kind::Block)):
+        handler(true, CatchPattern(p), body) = handler(false, CatchPattern(p), body)
+    {
+        Refl()
+    }
+
+    theorem classic(p: Names::LexicalDeclaration, body: Scope::Tree(Scope::Kind::Statement)):
+        loop(p, body) = false ↔ Lexical::apart(Names::lex_decl(p), Scope::fold(body).variable().names)
+    {
+        disjoint(Names::lex_decl(p), Scope::fold(body).variable().names)
+    }
+
+    theorem iteration(p: Names::ForDeclaration, body: Scope::Tree(Scope::Kind::Statement)):
+        each(p, body).any() = false ↔ Lexical::clean(Names::for_decl(p))
+            ∧ Lexical::apart(Names::for_decl(p), Scope::fold(body).variable().names)
+    {
+        rw(each, Iteration::any, either, either, absent, disjoint, Lexical::clean, -Lexical::unique);
+        ⟨λ ⟨⟨a, b⟩, c⟩ => ⟨⟨a, c⟩, b⟩, λ ⟨⟨a, c⟩, b⟩ => ⟨⟨a, b⟩, c⟩⟩
+    }
+}

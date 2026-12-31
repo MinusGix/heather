@@ -1,0 +1,129 @@
+// Merging two scopes. Two var declarations can share a name. A
+// lexical name on either side conflicts with either kind on the other.
+import self::conflict_bodies;
+
+namespace ScopeCheck {
+    theorem apart_append(xs, ys, zs: List<JSString>):
+        Lexical::apart(xs, ys ++ zs) ↔ Lexical::apart(xs, ys) ∧ Lexical::apart(xs, zs)
+    {
+        ⟨
+            λ h => ⟨λ x m n => h(x, m, mem_append_l(n)), λ x m n => h(x, m, mem_append_r(n))⟩,
+            λ h x m n => match mem_append(ys, zs, x, n) {
+                Inl(l) => h.left(x, m, l),
+                Inr(r) => h.right(x, m, r),
+            },
+        ⟩
+    }
+
+    theorem append_apart(xs, ys, zs: List<JSString>):
+        Lexical::apart(xs ++ ys, zs) ↔ Lexical::apart(xs, zs) ∧ Lexical::apart(ys, zs)
+    {
+        ⟨
+            λ h => ⟨λ x m => h(x, mem_append_l(m)), λ x m => h(x, mem_append_r(m))⟩,
+            λ h x m => match mem_append(xs, ys, x, m) {
+                Inl(l) => h.left(x, l),
+                Inr(r) => h.right(x, r),
+            },
+        ⟩
+    }
+
+    fn Cross(a, b: Scope::Both) → Sort {
+        Lexical::apart(a.lexical.names, b.lexical.names)
+            ∧ Lexical::apart(a.lexical.names, b.variable.names)
+            ∧ Lexical::apart(b.lexical.names, a.variable.names)
+    }
+
+    theorem paired(as_, bs, xs, ys: List<JSString>):
+        NoDup(as_ ++ bs) ∧ Lexical::apart(as_ ++ bs, xs ++ ys)
+            ↔ (NoDup(as_) ∧ Lexical::apart(as_, xs))
+                ∧ (NoDup(bs) ∧ Lexical::apart(bs, ys))
+                ∧ Lexical::apart(as_, bs)
+                ∧ Lexical::apart(as_, ys)
+                ∧ Lexical::apart(bs, xs)
+    {
+        rw(Lexical::distinct, append_apart, apart_append(as_, xs, ys), apart_append(bs, xs, ys));
+        ⟨
+            λ ⟨⟨a, b, ab⟩, ⟨ax, ay⟩, bx, by_⟩ => ⟨⟨a, ax⟩, ⟨b, by_⟩, ab, ay, bx⟩,
+                λ ⟨⟨a, ax⟩, ⟨b, by_⟩, ab, ay, bx⟩ => ⟨⟨a, b, ab⟩, ⟨ax, ay⟩, bx, by_⟩,
+        ⟩
+    }
+
+    theorem merge(a, b: Scope::Both): Clean(a.followed(b)) ↔ Clean(a) ∧ Clean(b) ∧ Cross(a, b) {
+        paired(a.lexical.names, b.lexical.names, a.variable.names, b.variable.names)
+    }
+
+    theorem flip(a, b: Scope::Both): Cross(a, b) → Cross(b, a) {
+        λ ⟨ab, av, bv⟩ => ⟨Lexical::separate(a.lexical.names, b.lexical.names).mp(ab), bv, av⟩
+    }
+
+    theorem swap(a, b: Scope::Both): Clean(a.followed(b)) ↔ Clean(b.followed(a)) {
+        rw(merge(a, b), merge(b, a));
+        ⟨λ ⟨x, y, c⟩ => ⟨y, x, flip(a, b, c)⟩, λ ⟨y, x, c⟩ => ⟨x, y, flip(b, a, c)⟩⟩
+    }
+
+    // At these three top-level sites even the individual diagnostic
+    // bits agree. This says nothing about other early errors at a site.
+    theorem three(xs: Scope::Tree(Scope::Kind::StatementList)):
+        script(Scope::Tree::ScriptList(xs)) = function_body(Scope::Tree::Body(xs))
+            ∧ script(Scope::Tree::ScriptList(xs)) = static_body(Scope::Tree::Static(xs))
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    theorem top(xs: Scope::Tree(Scope::Kind::StatementList)):
+        script(Scope::Tree::ScriptList(xs)).any() = false ↔ Clean(Scope::fold(xs).top)
+    {
+        scripts(Scope::Tree::ScriptList(xs))
+    }
+
+    theorem joined(xs, ys: Scope::Tree(Scope::Kind::StatementList)):
+        script(Scope::Tree::ScriptList(Scope::concat(xs, ys))).any() = false
+            ↔ script(Scope::Tree::ScriptList(xs)).any() = false
+                ∧ script(Scope::Tree::ScriptList(ys)).any() = false
+                ∧ Cross(Scope::fold(xs).top, Scope::fold(ys).top)
+    {
+        rw(top(Scope::concat(xs, ys)), top(xs), top(ys), Scope::order);
+        merge(Scope::fold(xs).top, Scope::fold(ys).top)
+    }
+
+    theorem reordered(xs, ys: Scope::Tree(Scope::Kind::StatementList)):
+        script(Scope::Tree::ScriptList(Scope::concat(xs, ys))).any() = false
+            ↔ script(Scope::Tree::ScriptList(Scope::concat(ys, xs))).any() = false
+    {
+        rw(top(Scope::concat(xs, ys)), top(Scope::concat(ys, xs)), Scope::order(xs, ys), Scope::order(ys, xs));
+        swap(Scope::fold(xs).top, Scope::fold(ys).top)
+    }
+
+    theorem required(
+        web: Bool, code: Strict::Code, s: Scope::Both,
+        off: web = false ∨ Strict::is_strict(code),
+    ): Compatible(web, code, s) ↔ Clean(s) {
+        rw(Compatible, Clean);
+        ⟨
+            λ h => match h.left {
+                Inl(d) => ⟨d, h.right⟩,
+                Inr(exc) => false_elim(match off {
+                    Inl(no) => by ground,
+                    Inr(yes) => by ground,
+                }),
+            },
+            λ h => ⟨Inl(h.left), h.right⟩,
+        ⟩
+    }
+
+    theorem block_join(
+        web: Bool, code: Strict::Code, xs, ys: Scope::Tree(Scope::Kind::StatementList),
+        off: web = false ∨ Strict::is_strict(code),
+    ):
+        block(web, code, Scope::concat(xs, ys)).any() = false
+            ↔ block(web, code, xs).any() = false
+                ∧ block(web, code, ys).any() = false
+                ∧ Cross(Scope::fold(xs).ordinary, Scope::fold(ys).ordinary)
+    {
+        rw(blocks(web, code, Scope::concat(xs, ys)), blocks(web, code, xs), blocks(web, code, ys),
+            required(web, code, Scope::fold(Scope::concat(xs, ys)).ordinary, off),
+            required(web, code, Scope::fold(xs).ordinary, off), required(web, code, Scope::fold(ys).ordinary, off),
+            Scope::order);
+        merge(Scope::fold(xs).ordinary, Scope::fold(ys).ordinary)
+    }
+}

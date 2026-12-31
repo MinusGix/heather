@@ -354,6 +354,7 @@ and produce a perfectly well-typed definition.
 | `ValidateAndApplyPropertyDescriptor`, `IsCompatiblePropertyDescriptor`, `OrdinaryDefineOwnProperty` | Check the current descriptor and extensibility, then refuse, succeed without a write or install one property |
 | `IsStrict`, `ScriptIsStrict` and three body queries | [When reprinting a string changes an assignment](javascript-arrays.md#when-does-reprinting-a-string-change-an-assignment) |
 | `LexicalDeclaration` early errors | [Prove when changing the keyword or joining two binding lists changes validity](javascript-functions.md#when-can-let-become-const) |
+| Declaration conflicts | [Prove when two statement lists can share a scope and when the web exceptions apply](javascript-functions.md#which-declarations-conflict) |
 | Lexical and variable names and declarations | [Check eight scope queries, preserve order and account for extra module names](javascript-functions.md#what-does-a-scope-bind) |
 | `DeclarationPart` | [Recover the original declaration from its inner node and preserve both static queries](javascript-functions.md#what-information-survives-extracting-the-declaration) |
 | `IsConstantDeclaration` | [Classify declarations and check exactly when an export has a result](javascript-functions.md#can-the-bound-names-tell-us-which-declarations-are-constant) |
@@ -579,6 +580,16 @@ The [engine comparison](javascript-functions.md#comparing-parameter-checks-with-
 uses one grammar tree to produce the JavaScript and the input to
 both versions of the model. All seven engines rejected every one
 of the 230 examples singled out by the theorem.
+
+[Name conflicts](javascript-functions.md#which-declarations-conflict)
+combine the scope and binding folds on 21 production groups. The
+[reader](../../scripts/ecma-import/conflict_schema.py) checks all three
+ES2025 web alternatives against the rules they modify. The 2026 and
+draft text includes the optional conditions in the main clauses.
+The [function projection](../../examples/javascript/conflict_head.hthr)
+reuses one statement list to check strictness and body declarations.
+It distinguishes a new rejection under the parameter repair from one
+already explained by a lexical name in the body.
 
 [Function properties](javascript-arrays.md#how-long-can-a-function-name-be)
 use the same ordinary write and creation log. The
@@ -1633,7 +1644,7 @@ same dependency. Changing the test for a non-configurable proxy key
 breaks the comparison at `classify`.
 
 Comparing the selected clauses caught several changes in [a later draft](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html).
-Of 336 shared clauses, 244 changed. Several variables were renamed,
+Of 344 shared clauses, 247 changed. Several variables were renamed,
 including the parameter of `ToBoolean`. In `CreateListFromArrayLike`,
 `~all~` became `~any~`. The heading determines the accepted spelling
 in the body. The comparison checks the default and the mode that
@@ -1732,7 +1743,7 @@ mode and the error class on the coercing path. That last change leaves
 the Date call unaffected and still fails the helper comparison.
 
 Going back to [ECMAScript 2025](https://github.com/tc39/ecma262/blob/84b38ad852ff426795fa29cebc06949027336c64/spec.html)
-changed 179 of the 336 clauses present in both editions. The two Map
+changed 183 of the 344 clauses present in both editions. The two Map
 insertion methods and `IsGrowableSharedArrayBuffer` have no earlier body. The review tool reports their
 absence only for this exact digest. The following changes deserve particular care.
 
@@ -2358,6 +2369,13 @@ add 139 explicit calls. The [grammar](../../scripts/ecma-import/scope_grammar.py
 also identifies 107 implicit delegations among the eight operations.
 These edges have no numbered step. Use `--uses LexicallyDeclaredNames`
 to see both kinds of caller.
+The [scope early errors](../../examples/javascript/README.md#declaration-conflicts)
+contain another 55 calls in 31 list items outside numbered steps.
+The importer checks 25 lexical and nine variable name queries, 19
+`BoundNames` calls and two `IsStrict(this production)` calls. Use
+`--show ScopeEarlyErrors` for the generated predicates. The source
+map records the type of the enclosing production and the exact columns
+of each call.
 The binding grammar adds 47 explicit calls to `BoundNames` and one to
 `StringValue`. The 49 implicit chain calls have no source step.
 `--uses IsConstantDeclaration` shows the call on `LetOrConst` and ten

@@ -1,0 +1,86 @@
+// All twelve parameter-to-body checks consult the bindings of the
+// same head and exactly the lexical names of its body.
+import self::conflict_head;
+
+namespace Parsed::Source {
+    theorem collision(f: Function): clash(f) = ScopeCheck::overlap(names(head(f)), region(body(f)).lexical.names) {
+        match f {
+            Regular(k, _, _) => match k {
+                _ => Refl(),
+            },
+            Method(k, _, _) => match k {
+                _ => Refl(),
+            },
+            Setter(_, _) => Refl(),
+            Arrow(_, b) => match b {
+                _ => Refl(),
+            },
+            BareAsync(_, b) => match b {
+                _ => Refl(),
+            },
+            Call(_, b) => match b {
+                _ => Refl(),
+            },
+        }
+    }
+
+    theorem body_checks(b: Concise): conflicts(b) = false ↔ ScopeCheck::Clean(region(b)) {
+        match b {
+            Expression => ⟨λ _ => ⟨Triv, λ _ m => false_elim(m)⟩, λ _ => Refl()⟩,
+            Braces(ls) => ScopeCheck::bodies(statements(ls)),
+        }
+    }
+
+    fn Compatible(f: Function) → Sort {
+        ScopeCheck::Clean(region(body(f))) ∧ Lexical::apart(names(head(f)), region(body(f)).lexical.names)
+    }
+
+    theorem allowed(f: Function): scope_error(f) = false ↔ Compatible(f) {
+        rw(scope_error, collision, ScopeCheck::either, body_checks, ScopeCheck::disjoint);
+        Iff::refl
+    }
+
+    priv theorem mask(a, b, other: Bool): (a || other) = false ∧ (b || other: Bool) ↔ (a = false ∧ b) ∧ other = false {
+        by ground
+    }
+
+    theorem difference(f: Function, outer: Strict::Code):
+        published(f, outer) = false ∧ repaired(f, outer)
+            ↔ (Early::affected(outline(head(f)))
+                ∧ Early::strict(outline(head(f)), outer) = false
+                ∧ profile(head(f)).simple = false
+                ∧ Dup(names(head(f)))) ∧ Compatible(f)
+    {
+        rw(published, repaired, mask, changes, allowed);
+        Iff::refl
+    }
+
+    // A comma preserves parameter names and cannot affect a body
+    // conflict. A change in the parameter rule can be masked by one.
+    theorem comma_scope(k: Early::Flavor, ps: Names::FormalParameterList, b: Option<Lines>):
+        scope_error(Regular(k, CommaFormals(ps), b)) = scope_error(Regular(k, Formals(ps), b))
+    {
+        rw(scope_error, collision(Regular(k, CommaFormals(ps), b)), collision(Regular(k, Formals(ps), b)));
+        Refl()
+    }
+
+    theorem comma_invariant(k: Early::Flavor, ps: Names::FormalParameterList, b: Option<Lines>, outer: Strict::Code):
+        repaired(Regular(k, Formals(ps), b), outer) = repaired(Regular(k, CommaFormals(ps), b), outer)
+    {
+        rw(repaired, comma_scope);
+        cong_fn(λ x => x || scope_error(Regular(k, Formals(ps), b)), Parsed::invariant(k, ps, strict_items(b), outer))
+    }
+
+    theorem comma_change(k: Early::Flavor, ps: Names::FormalParameterList, b: Option<Lines>, outer: Strict::Code):
+        published(Regular(k, CommaFormals(ps), b), outer) = false ∧ published(Regular(k, Formals(ps), b), outer)
+            ↔ (Strict::is_strict(FunctionCode(strict_items(b), outer)) = false
+                ∧ Parameters::series(series(ps)).simple = false
+                ∧ Dup(Names::series(ps)))
+                ∧ ScopeCheck::Clean(Scope::fold(statements(b)))
+                ∧ Lexical::apart(Names::series(ps), Scope::fold(statements(b)).lexical.names)
+    {
+        rw(published, comma_scope, mask, allowed);
+        have p := Parsed::comma(k, ps, strict_items(b), outer);
+        ⟨λ h => ⟨p.mp(h.left), h.right⟩, λ h => ⟨p.mpr(h.left), h.right⟩⟩
+    }
+}
