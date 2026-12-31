@@ -13,6 +13,7 @@ pub(super) struct VerifiedImport {
     pub deps: Box<[(u32, Hash)]>,
     pub head_keys: Option<heather_elab_v2_arena::CachedHeadKeys>,
     pub parent_keys: Option<heather_elab_v2_arena::CachedParentKeys>,
+    pub calling: OnceLock<heather_elab_v2_arena::CachedCalling>,
 }
 
 /// Lock-free location of a packed body slice (either inline in `seg-*.k1p` or
@@ -1574,7 +1575,13 @@ fn capture_own_verified(
                 && let Some(deps) = raw_deps.into_iter().map(map_dep).collect::<Option<Box<[_]>>>()
             {
                 let parent_keys = raw_parents.and_then(|p| p.remap(&mut |cid| map_slot(cid)));
-                verified[i] = Some(VerifiedImport { entry, deps, head_keys: None, parent_keys });
+                verified[i] = Some(VerifiedImport {
+                    entry,
+                    deps,
+                    head_keys: None,
+                    parent_keys,
+                    calling: OnceLock::new(),
+                });
             }
         } else if matches!(tag, 0..=2)
             && width == 1
@@ -1582,7 +1589,13 @@ fn capture_own_verified(
             && let Some(deps) = raw_deps.into_iter().map(map_dep).collect::<Option<Box<[_]>>>()
         {
             let head_keys = raw_heads.and_then(|h| h.remap(&mut |cid| map_slot(cid)));
-            verified[i] = Some(VerifiedImport { entry, deps, head_keys, parent_keys: None });
+            verified[i] = Some(VerifiedImport {
+                entry,
+                deps,
+                head_keys,
+                parent_keys: None,
+                calling: OnceLock::new(),
+            });
         }
         i += width;
     }

@@ -56,9 +56,9 @@ impl Arena {
         self.validate_checkpoint(&cp)?;
         let undo = self.undo.take().ok_or(Error::InvalidBlock)?;
         self.checkpoint = None;
+        self.remove_intern_since(cp.nodes);
         self.remove_probes(undo);
         self.nodes.truncate(cp.nodes);
-        self.hashes.truncate(cp.nodes);
         self.levels.truncate(cp.levels);
         for slot in &mut self.small_levels {
             if slot.is_some_and(|id| (id.0 as usize) >= cp.levels) {
@@ -111,7 +111,7 @@ impl Arena {
         &mut self,
         cp: Checkpoint,
         base_prefix: usize,
-        pre_batch_nodes: usize,
+        _pre_batch_nodes: usize,
         pre_batch_levels: usize,
         saved_undo: Option<Vec<Probe>>,
     ) {
@@ -134,18 +134,15 @@ impl Arena {
         self.prefix.truncate(base_prefix);
         self.checkpoint = None;
         self.undo = None;
-        if self.nodes.len() == pre_batch_nodes && self.levels.len() == pre_batch_levels {
+        self.remove_intern_since(cp.nodes);
+        if self.levels.len() == pre_batch_levels {
             if let Some(undo) = saved_undo {
                 self.remove_probes(undo);
             }
         } else {
-            if let Some(intern) = &mut self.intern {
-                intern.retain(|_, v| (v.0 as usize) < cp.nodes);
-            }
             self.level_ids.retain(|_, v| (v.0 as usize) < cp.levels);
         }
         self.nodes.truncate(cp.nodes);
-        self.hashes.truncate(cp.nodes);
         self.levels.truncate(cp.levels);
         for slot in &mut self.small_levels {
             if slot.is_some_and(|id| (id.0 as usize) >= cp.levels) {
@@ -230,9 +227,6 @@ impl Arena {
             match probe {
                 Probe::Level(key) => {
                     self.level_ids.remove(&key);
-                }
-                Probe::Expr(key) => {
-                    self.intern.as_mut().unwrap().remove(&key);
                 }
             }
         }

@@ -686,7 +686,7 @@ impl<'a> Index<'a> {
                 let heads = ver.head_keys.as_ref().and_then(|h| {
                     h.remap(&mut |s| map.get(s as usize).copied().filter(|&g| g != u32::MAX))
                 });
-                if m.import_verified_term(slot, name, form, learned, &ver.entry, dep_buf, heads.as_ref(), global)
+                if m.import_verified_term(slot, name, form, learned, &ver.entry, dep_buf, heads.as_ref(), Some(&ver.calling), global)
                     .map_err(invalid)?
                 {
                     if hashes_ok
@@ -801,15 +801,19 @@ impl<'a> Index<'a> {
                     TermsKind::Measured => (left == 3, Some(2)),
                 };
                 let equation = eq_offset.filter(|_| main && sig.reducible());
-                let form = if main {
-                    Form { equation, ..form.clone() }
+                let form: std::borrow::Cow<'_, Form> = if main {
+                    if equation == form.equation {
+                        std::borrow::Cow::Borrowed(form)
+                    } else {
+                        std::borrow::Cow::Owned(Form { equation, ..form.clone() })
+                    }
                 } else if left == 1 {
-                    Form { lends: None, notation: None, called: None, opaque: false, ..form.clone() }
+                    std::borrow::Cow::Owned(Form { lends: None, notation: None, called: None, opaque: false, ..form.clone() })
                 } else if matches!(kind, TermsKind::Opaque | TermsKind::ExternLen) && left == 3 {
-                    Form { private: true, ..Form::default() }
+                    std::borrow::Cow::Owned(Form { private: true, ..Form::default() })
                 } else {
                     // Only a loop has parameters there.
-                    Form { private: form.private, params: learned.map_or_else(Vec::new, |l| l.params.clone()), ..Form::default() }
+                    std::borrow::Cow::Owned(Form { private: form.private, params: learned.map_or_else(Vec::new, |l| l.params.clone()), ..Form::default() })
                 };
                 let anonymous = sig.name.starts_with('$').then(|| format!("$instance{}", slot_idx as u32));
                 self.import_one_term(m, seg, local, slot_idx, anonymous.as_ref().unwrap_or(&sig.name), &form, learned, live, map, &mut global, compared, dep_buf)
@@ -817,7 +821,11 @@ impl<'a> Index<'a> {
             Shape::Together(forms) => forms.iter().enumerate().try_for_each(|(j, form)| {
                 let local = r.local + j;
                 let sig = &seg.declarations()[local];
-                let form = if sig.reducible() { form.clone() } else { Form { equation: None, ..form.clone() } };
+                let form: std::borrow::Cow<'_, Form> = if sig.reducible() || form.equation.is_none() {
+                    std::borrow::Cow::Borrowed(form)
+                } else {
+                    std::borrow::Cow::Owned(Form { equation: None, ..form.clone() })
+                };
                 self.import_one_term(m, seg, local, i + j, &sig.name, &form, None, live, map, &mut global, compared, dep_buf)
             }),
         }

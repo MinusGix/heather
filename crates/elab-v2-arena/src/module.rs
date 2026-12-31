@@ -37,7 +37,7 @@ pub struct Module {
     pub(crate) equations: HashMap<u32, u32>,
     // Sorted (first constructor, family) ranges for named calls.
     pub(crate) constructors: Vec<(u32, u32)>,
-    pub(crate) modes: HashMap<u32, Vec<Parameter>>,
+    pub(crate) modes: HashMap<u32, std::sync::Arc<[Parameter]>>,
     pub(crate) count: usize,
     pub(crate) definitions: Vec<Option<k1_arena::ExprId>>,
     pub(crate) families: HashMap<u32, Family>,
@@ -342,11 +342,16 @@ impl Module {
     pub(crate) fn record_params(&mut self, ids: std::ops::Range<u32>, n: u16) {
         if n != 0 { self.arities.extend(ids.map(|i| (i, n))); }
     }
-    pub(crate) fn register(&mut self, name: &str, id: u32, modes: Vec<Parameter>) {
+    pub(crate) fn register(&mut self, name: &str, id: u32, modes: impl Into<std::sync::Arc<[Parameter]>>) {
+        let modes = modes.into();
         self.names.insert(name, id);
         if !modes.is_empty() {
             self.modes.insert(id, modes);
         }
+    }
+    #[inline]
+    pub(crate) fn modes_of(&self, id: u32) -> &[Parameter] {
+        self.modes.get(&id).map_or(&[], std::sync::Arc::as_ref)
     }
     pub fn extend(&mut self, ast: &s::Ast<'_>) -> std::result::Result<(), Error> {
         self.extend_with(ast, drop)

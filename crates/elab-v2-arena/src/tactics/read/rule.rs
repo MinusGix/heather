@@ -94,7 +94,7 @@ impl Elab<'_, '_> {
         let written = self.ast.decls.iter().find_map(|n| match &n.kind.item { s::Item::Theorem(h, ..) if h.name.span == span => Some(h), _ => None });
         let names: Vec<_> = match written {
             Some(h) => h.params.iter().map(|p| self.ast[p.kind.name.kind].to_owned()).collect(),
-            None => self.module.modes.get(&id).into_iter().flatten().map(|p| p.label().unwrap_or("_").to_owned()).collect(),
+            None => self.module.modes_of(id).iter().map(|p| p.label().unwrap_or("_").to_owned()).collect(),
         };
         let mut rules = vec![];
         self.rules_of(theorem, ty, &names, &mut rules, d)?;

@@ -19,6 +19,8 @@ pub enum Access {
     Shadowed,
 }
 
+pub(crate) type InlineName = [u8; 24];
+
 // Keep common global names inline to offset the cost of retaining Def
 // roots for conversion. The length byte distinguishes all byte strings.
 #[derive(Clone, Default)]
@@ -26,7 +28,7 @@ pub(super) struct Names {
     pub demand: Option<hydration::Demand>,
     // The module that is speaking, unless it is the last one in `origins`.
     current: Option<Box<str>>,
-    short: HashMap<[u8; 12], u32>,
+    short: HashMap<InlineName, u32>,
     long: HashMap<Box<str>, u32>,
     // Open names with several imported origins, sorted by slot.
     clashes: HashMap<Box<str>, Vec<u32>>,
@@ -38,18 +40,18 @@ pub(super) struct Names {
 }
 
 impl Names {
-    pub fn inline(name: &str) -> Option<[u8; 12]> {
-        let mut key = [0; 12];
+    pub fn inline(name: &str) -> Option<InlineName> {
+        let mut key = [0; 24];
         if name.len() >= key.len() {
             return None;
         }
         key[..name.len()].copy_from_slice(name.as_bytes());
-        key[11] = name.len() as u8;
+        key[23] = name.len() as u8;
         Some(key)
     }
 
-    pub fn spelling(key: &[u8; 12]) -> &str {
-        std::str::from_utf8(&key[..key[11] as usize]).unwrap()
+    pub fn spelling(key: &InlineName) -> &str {
+        std::str::from_utf8(&key[..key[23] as usize]).unwrap()
     }
 
     pub fn reserve(&mut self, n: usize) { self.short.reserve(n) }
@@ -80,7 +82,11 @@ impl Names {
     }
 
     fn hide(&mut self, name: &str, id: u32, access: Access) {
-        self.hidden.entry(name.into()).or_default().push((id, access));
+        if let Some(v) = self.hidden.get_mut(name) {
+            v.push((id, access));
+        } else {
+            self.hidden.insert(name.into(), vec![(id, access)]);
+        }
     }
 
     pub fn origin(&self, id: u32) -> Option<&str> {
@@ -126,22 +132,41 @@ impl Names {
 
     // Reopen one slot under the current module's precedence.
     fn admit(&mut self, name: &str, id: u32) {
-        if self.clashes.contains_key(name) {
+        if !self.clashes.is_empty() && self.clashes.contains_key(name) {
             if self.own(id) { self.insert(name, id); return }
             let ids = self.clashes.get_mut(name).unwrap();
             ids.push(id);
             ids.sort_unstable();
             return
         }
-        let Some(old) = self.peek(name) else { self.put(name, id); return };
+        if let Some(key) = Self::inline(name) {
+            use std::collections::hash_map::Entry;
+            let (old, own_old, own_id) = match self.short.entry(key) {
+                Entry::Vacant(v) => { v.insert(id); return }
+                Entry::Occupied(o) => {
+                    let old = *o.get();
+                    (old, self.own(old), self.own(id))
+                }
+            };
+            match (own_old, own_id) {
+                (true, false) => self.hide(name, id, Access::Shadowed),
+                (false, true) => { self.short.insert(key, id); self.hide(name, old, Access::Shadowed) }
+                _ => {
+                    self.short.remove(&key);
+                    self.clashes.insert(name.into(), vec![old.min(id), old.max(id)]);
+                }
+            }
+            return
+        }
+        let Some(old) = self.long.get(name).copied() else {
+            self.long.insert(name.into(), id);
+            return
+        };
         match (self.own(old), self.own(id)) {
             (true, false) => self.hide(name, id, Access::Shadowed),
-            (false, true) => { self.put(name, id); self.hide(name, old, Access::Shadowed) }
+            (false, true) => { self.long.insert(name.into(), id); self.hide(name, old, Access::Shadowed) }
             _ => {
-                match Self::inline(name) {
-                    Some(key) => self.short.remove(&key),
-                    None => self.long.remove(name),
-                };
+                self.long.remove(name);
                 self.clashes.insert(name.into(), vec![old.min(id), old.max(id)]);
             }
         }

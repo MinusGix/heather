@@ -511,7 +511,7 @@ impl Elab<'_, '_> {
         let explicit_head = matches!(self.ast[lemma_arg.kind.value].kind, X::Unary(s::Unary::Explicit, _));
         let (head, spine) = self.a.head_args(term);
         let modes = match head {
-            S::Global(id, _) => self.module.modes.get(&id).map_or(&[][..], Vec::as_slice),
+            S::Global(id, _) => self.module.modes_of(id),
             _ => &[][..],
         };
         let mut param_idx = spine.len();

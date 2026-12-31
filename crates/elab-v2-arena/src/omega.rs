@@ -519,7 +519,9 @@ impl Module {
 
     /// A slot was filled after later ones. Cached tactic views must drop it.
     pub(super) fn arrived_late(&mut self, slot: u32) {
-        self.late.push(slot);
+        if self.sealed_db.is_some() {
+            self.late.push(slot);
+        }
         if let Some(state) = &mut self.tactics {
             state.entries.get_mut().remove(&slot);
             state.assumptions.take();

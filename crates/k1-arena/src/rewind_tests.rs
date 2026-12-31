@@ -22,7 +22,6 @@ fn invalid(db: &mut Arena, i: u32) -> Decl {
 
 fn same(db: &Arena, clean: &Arena, root: ExprId) {
     assert_eq!(db.encode(root), clean.encode(root));
-    assert_eq!(db.hashes, clean.hashes);
     assert_eq!(db.level_ids, clean.level_ids);
     assert_eq!(db.intern, clean.intern);
     assert_eq!(db.prefix.len(), clean.prefix.len());
@@ -92,18 +91,23 @@ fn invalid_marks_preserve_state_and_active_log() {
 #[test]
 fn rewind_removes_displaced_probes() {
     let mut db = Arena::new(true);
-    let x = db.var(0).unwrap();
-    let mut other = Arena::default();
-    let y = other.var(1).unwrap();
-    let hash = other.structural_hash(y).unwrap();
-    db.intern.as_mut().unwrap().insert(hash, x);
+    let x = db.var(100).unwrap();
+    let hash_y = intern_hash(Var, [101, 0, 0, 0], &[]);
+    {
+        let t = db.intern.as_mut().unwrap();
+        let mask = t.slots.len() - 1;
+        let home = (hash_y as usize) & mask;
+        assert_eq!(t.slots[home], INTERN_EMPTY);
+        t.slots[home] = (hash_y & !0xFFFF_FFFF) | (x.0 as u64);
+        t.len += 1;
+    }
     let before = db.intern.clone();
     let cp = db.checkpoint();
-    let y = db.var(1).unwrap();
+    let y = db.var(101).unwrap();
     assert_ne!(x, y);
     db.rewind(cp).unwrap();
     assert_eq!(db.intern, before);
-    assert_eq!(db.var(1), Ok(y));
+    assert_eq!(db.var(101), Ok(y));
 }
 
 #[test]
@@ -125,7 +129,7 @@ fn repeated_failures_keep_ids_and_storage_tight() {
 
         // With a fixed prefix even backing buffers should stop growing.
         let capacities = |db: &Arena| {
-            (db.nodes.capacity(), db.hashes.capacity(), db.args.capacity(), db.levels.capacity())
+            (db.nodes.capacity(), db.args.capacity(), db.levels.capacity())
         };
         let warm = capacities(&db);
         for i in 0..1000 {

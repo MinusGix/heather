@@ -179,7 +179,7 @@ impl Arena {
         &mut self, module: &Module, proj: u32, (id, recursive): (u32, bool),
         stack: &mut Vec<E>, d: usize,
     ) -> Result<Option<E>> {
-        let params = module.modes.get(&id).map_or(0, Vec::len);
+        let params = module.modes_of(id).len();
         let arity = module.families[&id].indices;
         let Some(extra) = stack.len().checked_sub(params + arity + 1) else { return Ok(None) };
         let target = self.whnf(module, stack[extra], d + 1)?;

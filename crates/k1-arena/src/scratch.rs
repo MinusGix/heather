@@ -167,9 +167,9 @@ impl Arena {
         args: usize,
         undo: Vec<Probe>,
     ) {
+        self.remove_intern_since(start);
         self.remove_probes(undo);
         reset(&mut self.nodes, start);
-        reset(&mut self.hashes, start);
         reset(&mut self.levels, levels);
         for slot in &mut self.small_levels {
             if slot.is_some_and(|id| (id.0 as usize) >= levels) {
@@ -182,11 +182,7 @@ impl Arena {
             self.vm_open_code.retain(|&(e, _), _| (e.0 as usize) < start);
             self.vm_open_max = self.vm_open_code.keys().map(|&(e, _)| e.0 + 1).max().unwrap_or(0);
         }
-        if let Some(map) = &mut self.intern
-            && map.capacity() > map.len().saturating_mul(4).max(4096)
-        {
-            map.shrink_to_fit();
-        }
+        self.maybe_shrink_intern();
         if self.level_ids.capacity() > levels.saturating_mul(4).max(4096) {
             self.level_ids.shrink_to_fit();
         }

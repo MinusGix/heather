@@ -594,7 +594,7 @@ impl Elab<'_, '_> {
         if call && !args.is_empty() && types.is_empty() && !decorated && receiver.is_none() && let X::Path(p) = &self.ast[h].kind
             && brackets::RECEIVERS.load(std::sync::atomic::Ordering::Relaxed) { self.look_for_receiver(h, p, id, args, d) }
         self.proving = self.proves(id);
-        let modes = self.module.modes.get(&id).map_or(&[][..], Vec::as_slice);
+        let modes = self.module.modes_of(id);
         let defaults =
             if call && !self.module.defaults.is_empty() { self.module.defaults.get(&id) } else { None };
         if !named && defaults.is_none() && receiver.is_none() && types.is_empty() {
@@ -928,7 +928,7 @@ impl Elab<'_, '_> {
         d: usize,
     ) -> Result<(E, E)> {
         let Global(id, ls) = self.a.get(x) else { unreachable!() };
-        let modes = self.module.modes.get(&id).map_or(&[][..], Vec::as_slice);
+        let modes = self.module.modes_of(id);
         let named = args.iter().any(|a| a.kind.name.is_some());
         let mut supplied = Vec::new();
         if named {

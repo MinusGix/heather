@@ -510,7 +510,7 @@ impl<'a> Printer<'a> {
         let (mut found, mut at, mut way) = (None, t, vec![]);
         while let (Global(id, _), args) = self.a.head_args(at)
             && (self.m.symbol_of(id) == Some(cast::UP) || self.m.whole_number() == Some(id)) {
-            let modes = self.m.modes.get(&id).map_or(&[][..], Vec::as_slice);
+            let modes = self.m.modes_of(id);
             let slot = (0..args.len()).find(|&i| !modes.get(i).is_some_and(|p| matches!(p.mode, Mode::Implicit | Mode::Inst)))?;
             if slot + 1 != args.len() || number(self, args[slot]) { break }
             way.insert(0, id);

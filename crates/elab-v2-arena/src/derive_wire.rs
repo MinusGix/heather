@@ -251,7 +251,7 @@ impl Module {
             Ok::<_, Box<Error>>((el.library_call(HOME, "DecEq", &[(ty, sort)], true)?.0, sort, level))
         };
         let n = block.params.len();
-        let given = self.modes.get(&target).map_or(&[][..], Vec::as_slice);
+        let given = self.modes_of(target);
         let mut modes = vec![];
         for (i, dom) in block.params.iter().enumerate() {
             let k::Node::Sort(_) = &**dom else { return Err(self.refused(&Request { target: self.global_name(target), kind: "decidable_eq" }, target, n, builder::Error::Parameters)) };

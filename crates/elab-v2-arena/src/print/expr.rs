@@ -820,7 +820,7 @@ impl<'a> Printer<'a> {
         // How many of them nobody writes, at the end.
         let written = args.len() - if self.full { 0 } else { self.found_again(id, args) };
         let all = |known| (0..written).map(|i| (i, known)).collect();
-        let modes = self.m.modes.get(&id).map_or(&[][..], Vec::as_slice);
+        let modes = self.m.modes_of(id);
         let mode = |i: usize| modes.get(i).map_or(Mode::Explicit, |p| p.mode);
         let family = self.m.families.get(&id);
         if family.is_none() && modes.iter().all(|p| p.mode == Mode::Explicit) { return Shown::Some(all(true)) }

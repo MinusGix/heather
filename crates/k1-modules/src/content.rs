@@ -148,6 +148,7 @@ impl<'a> Contents<'a> {
                                 deps,
                                 head_keys: None,
                                 parent_keys,
+                                calling: std::sync::OnceLock::new(),
                             });
                         }
                     } else if width == 1
@@ -162,6 +163,7 @@ impl<'a> Contents<'a> {
                             deps,
                             head_keys,
                             parent_keys: None,
+                            calling: std::sync::OnceLock::new(),
                         });
                     }
                 }

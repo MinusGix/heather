@@ -330,7 +330,14 @@ impl Module {
     /// What importers of a declaration have to know besides its form.
     pub fn learned(&self, id: u32) -> std::result::Result<Learned, Error> {
         let params = if self.loops.contains(&id) { self.modes.get(&id) } else { None };
-        let mut learned = Learned { params: params.into_iter().flatten().map(|p| (p.mode, p.label().unwrap_or_default().to_owned())).collect(), defaults: vec![] };
+        let mut learned = Learned {
+            params: params
+                .map_or(&[][..], std::sync::Arc::as_ref)
+                .iter()
+                .map(|p| (p.mode, p.label().unwrap_or_default().to_owned()))
+                .collect(),
+            defaults: vec![],
+        };
         for (i, d) in self.defaults.get(&id).into_iter().flatten().enumerate() {
             let default = if let Some(value) = d.value {
                 LeftOut::Value(self.db.borrow().export(value).map_err(|e| *Error::kernel(e, "default"))?)
@@ -357,6 +364,11 @@ impl Module {
 }
 
 type HeadKey = Box<[instance::Head]>;
+
+/// Cached calling convention (parameter modes and labels) for an imported
+/// term declaration, shared across all importers via `Arc`.
+#[derive(Clone, Debug)]
+pub struct CachedCalling(std::sync::Arc<[Parameter]>);
 
 /// Cached instance head keys in segment-local slot space, remapped on import
 /// without creating a `solve::Arena` or running WHNF reduction again.
@@ -426,6 +438,7 @@ impl Module {
         form: &Form,
         learned: Option<&Learned>,
         cached_keys: Option<&CachedHeadKeys>,
+        cached_calling: Option<&std::sync::OnceLock<CachedCalling>>,
         global: &mut Slots<'_>,
     ) -> Result<()> {
         self.record_params(id..id + 1, arity);
@@ -433,7 +446,15 @@ impl Module {
         self.derivations.insert(id, Checked::Term(CheckedTerm { decl, univ_params: arity }));
         if let Decl::Def(_, body) = decl && !form.opaque { self.unfolds(id, body); }
         let (Decl::Axiom(ty) | Decl::Def(ty, _) | Decl::Theorem(ty, _)) = decl;
-        let modes = self.calling(form, ty);
+        let modes: std::sync::Arc<[Parameter]> = if let Some(cached) = cached_calling.and_then(|c| c.get()) {
+            std::sync::Arc::clone(&cached.0)
+        } else {
+            let computed: std::sync::Arc<[Parameter]> = self.calling(form, ty).into();
+            if let Some(cell) = cached_calling {
+                let _ = cell.set(CachedCalling(std::sync::Arc::clone(&computed)));
+            }
+            computed
+        };
         if form.instance {
             let (whnf_key, surface_key) = if let Some(cached) = cached_keys {
                 (cached.whnf.to_vec(), cached.surface.as_ref().map(|s| s.to_vec()))
@@ -555,7 +576,7 @@ impl Module {
             let kernel = trace::phase_of(trace::KERNEL, "imports");
             let id = m.db.get_mut().add_checked(cp, arity, decl, CERTIFICATE_GAS).map_err(|e| Error::kernel(e, "invalid import"))?;
             drop(kernel);
-            m.finish_import_term(id, arity, decl, name, form, learned, None, global)
+            m.finish_import_term(id, arity, decl, name, form, learned, None, None, global)
         }).map_err(|e| *e)
     }
 
@@ -572,6 +593,7 @@ impl Module {
         entry: &k1_arena::CheckedEntry,
         dep_slots: &[u32],
         cached_keys: Option<&CachedHeadKeys>,
+        cached_calling: Option<&std::sync::OnceLock<CachedCalling>>,
         global: &mut Slots<'_>,
     ) -> std::result::Result<bool, Error> {
         let mut applied = false;
@@ -585,7 +607,7 @@ impl Module {
             };
             drop(kernel);
             applied = true;
-            m.finish_import_term(id, arity, decl, name, form, learned, cached_keys, global)
+            m.finish_import_term(id, arity, decl, name, form, learned, cached_keys, cached_calling, global)
         }).map_err(|e| *e)?;
         Ok(applied)
     }
