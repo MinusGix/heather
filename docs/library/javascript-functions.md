@@ -1266,7 +1266,9 @@ different parts of an implementation.
    theorem in `target/ecma/identifier_survey.hthr` applies to every
    `JSCodePoint`. It proves the predicted reading, the number of distinct
    engine profiles, and the four difference flags for each profile.
-   Both Rust kernels accepted all 6,869 entries with no axioms.
+   Naming each pair of leaves keeps individual proofs within the
+   default replay limits. Both Rust kernels and Lean accepted all 7,764
+   entries with no axioms.
 
 The capture begins with a format identifier and groups of engines with
 identical answers. Each following line gives a start point and one hex

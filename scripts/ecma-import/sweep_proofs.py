@@ -84,7 +84,9 @@ def equations(spans, runs):
         left = node(part[:i], depth + 1)
         right = node(part[i:], depth + 1)
         body = f"join({part[i].lo:#x},\n{left},\n{right})"
-        if depth % 3:
+        # Evaluating each path unfolds part of the Unicode tree. Name
+        # the pairs separately to bound this work per kernel declaration.
+        if depth % 3 and len(part) > 2:
             return body
         name = f"group_{part[0].lo:x}_{depth}" if depth else "survey"
         lines.extend([f"    fn {name} → Cover({width}, {part[0].lo:#x}, {part[-1].hi:#x}) {{",
