@@ -1,0 +1,88 @@
+// Verify an interior interval of a file-local x86-64 function. ELF
+// supplies an exact size. For COFF we can only put a conservative
+// upper bound at the next symbol in this section or the section end.
+// Nothing here establishes reachability from the function entry.
+export import self::leaf;
+import native::elf::parse;
+import std::word;
+import std::core::option;
+import std::data::bytes;
+import std::data::list::equal;
+import std::data::list::list;
+import std::data::list::window;
+import std::data::list::mem;
+
+namespace C::Object {
+    namespace Local {
+        // Auxiliary records do not delimit other functions. Inspect
+        // every primary symbol in this section, including label symbols.
+        fn owners(
+            rows: List<Bytes::Row(Coff::symbol)>,
+            strings, name: List<u8>,
+            section, start, end, skip: ℕ,
+        ) → Option<List<ℕ>> {
+            match rows generalizing (skip) {
+                [] => if skip = 0 { Some([]) } else { None },
+                [row, .._] with (rest) => match skip {
+                    0 => {
+                        let (first, second, value, index, kind, storage, aux, _) := row;
+                        let tail <- rest(aux);
+                        if section = index {
+                            <- Option::guard((value <= start) || (end <= value));
+                            if storage = 3 && kind = 0x20 {
+                                let found <- Coff::symbol_name(first, second, strings);
+                                if found = name { Some([value, ..tail]) } else { Some(tail) }
+                            } else {
+                                Some(tail)
+                            }
+                        } else {
+                            Some(tail)
+                        }
+                    },
+                    k + 1 => rest(k),
+                },
+            }
+        }
+    }
+
+    namespace Tables(d: Tables) {
+        fn inside(t: Target, file, name: List<u8>, start, at, n: ℕ) → Option<Bool> {
+            <- Option::guard((0 < name.len()) && (0 < n) && (start <= at) && (at + n <= d.size));
+            let strings <- file.slice(d.names, d.limit);
+            match t {
+                sysv => {
+                    let table := Elf::Raw::Shdr::mk(0, Elf::Raw::SHT_SYMTAB, 0, 0, d.syms, d.count * 24, 0, 0, 8, 24);
+                    let symbols <- Elf::Raw::parse_symtab(file, table);
+                    let positions := Names::points(strings, name, 0);
+                    let s <- Symbol::single(symbols.fold_filter(λ x => positions.any(λ i => i == x.st_name)));
+                    Some((s.bind() == Elf::Raw::STB_LOCAL) && (s.sym_type() == Elf::Raw::STT_FUNC)
+                            && (s.st_shndx == d.index) && (s.st_value == start) && (at + n <= start + s.st_size)
+                        && (start + s.st_size <= d.size))
+                },
+                windows => {
+                    let rows <- Bytes::read_rows(Coff::symbol, d.count)(file.drop(d.syms));
+                    let candidates <- Local::owners(rows, strings, name, d.index, start, at + n, 0);
+                    let selected <- Symbol::single(candidates);
+                    Some(selected == start)
+                },
+            }
+        }
+    }
+
+    struct Inside(t: Target, file, name, body: List<u8>) {
+        tables: Tables,
+        start: ℕ,
+        at: ℕ,
+        offsets: Tables::read(t, file, tables.index) = Some(tables),
+        named: file.slice(tables.label, 6) = Some(b".text\x00"),
+        local: tables.inside(t, file, name, start, at, body.len()) = Some(true),
+        untouched: tables.clear(t, file, at, body.len()) = Some(true),
+        contents: file.slice(tables.text + at, body.len()) = Some(body),
+    }
+
+    theorem Inside::bytes(
+        { t: Target }, { file, name, body: List<u8> }, f: Inside(t, file, name, body),
+    ): body = file.drop(f.tables.text + f.at).take(body.len()) {
+        List::slice_some(file, f.tables.text + f.at, body.len(), body, f.contents).right
+    }
+}

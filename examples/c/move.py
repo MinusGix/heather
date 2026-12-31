@@ -7,13 +7,19 @@ from pathlib import Path
 
 from field_checks import refuses
 from k1 import ROOT, check, heather, require, verify_replay
+import move_code
 from move_clients import run_builds, select
 from read import sha256, source_text
 
 
-IMPORTS = """import examples::c::move::compare;
+IMPORTS = """import examples::c::move::file;
+import examples::c::move::witness;
 import std::core::option;
 import std::data::list::list;
+import std::data::list::window;
+import x86::Thread::Image;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
 """
 PLANS = {"loop": "loop", **{k: "move(Source::Shift::Length::" + k + ")" for k in ("gap", "count", "shorter")}}
 
@@ -57,8 +63,13 @@ def proposal(rows):
     ): Comparison(group, space, offset(base, a), g, n, mem) {
         compare(checked, e)
     }
-}
+
+    theorem example: ¬Same(compare(checked, Witness::entry).out, compare(checked, Witness::entry).count) {
+        Witness::erased(checked)
+    }
 """)
+        text.append(move_code.theorem(row))
+        text.append("}\n")
     return "\n\n".join(text)
 
 
@@ -71,6 +82,7 @@ def prove(out, rows):
     checked = check(path, wire=wire, seconds=900, arena_fuel=3_000_000_000)
     for i, row in enumerate(rows):
         row["theorem"] = f"C::Store::Shift::Build{i}::result"
+        row["window"]["theorem"] = f"C::Store::Shift::Build{i}::run"
     return {**checked, "proposal_sha256": sha256(proposed.encode()), "sha256": sha256(path.read_bytes()),
             "wire_sha256": sha256(wire.read_bytes())}
 
@@ -110,9 +122,12 @@ def run(cfg):
     save()
     rows = report["providers"]
     require(len({row["source_sha256"] for row in rows}) == 1, "compilers used different source files")
+    for row in rows:
+        row["window"] = move_code.locate(row)
     report["proof"] = prove(cfg.out, rows)
     if cfg.controls:
         report["refused"] = controls(cfg.out / "controls", rows[0])
+        report["refused"] += move_code.negative(cfg.out / "controls", rows, IMPORTS)
     require(sha256(proposal(rows).encode()) == report["proof"]["proposal_sha256"], "proposal changed")
     verify_replay(cfg.out, "shift", report["proof"])
     report["status"] = "checked"
@@ -128,7 +143,7 @@ def main():
     cli.add_argument("--out", type=Path, required=True, help="new directory")
     cli.add_argument("--windows", action="store_true", help="use Windows builds and run under Wine")
     cli.add_argument("--sysroot", type=Path, help="MinGW sysroot for Windows Clang")
-    cli.add_argument("--controls", action="store_true", help="also check that eight input changes are refused")
+    cli.add_argument("--controls", action="store_true", help="also require rejection of source and object changes")
     cfg = cli.parse_args()
     cfg.out = cfg.out.resolve()
     cfg.build = cfg.build.resolve()

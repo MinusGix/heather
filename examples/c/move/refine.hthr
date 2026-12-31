@@ -1,0 +1,118 @@
+// Relate a successful read of the four C fragments to actual
+// execution of the inner loop, at any placement satisfying its entry
+// conditions. This theorem starts at the first scalar load.
+export import self::repeat;
+import std::core::option;
+import std::tactic::ground;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Store::Shift {
+    theorem Comparison::ran(
+        { x: Fragments }, { space: Space }, { p: Address }, { g, n: ℕ }, { mem: Cells },
+        c: Comparison(x, space, p, g, n, mem),
+        h: Read(x),
+    ): backward(space, p, g, n, mem) = Ok(c.out) {
+        have plan := Option::some_inj(c.original.parsed.symm.trans(h.original));
+        have ran := c.original.result;
+        rw(plan, action, descending(space, p, g, n, n, 1, by omega)) in ran;
+        ran
+    }
+
+    theorem Comparison::cleared(
+        { x: Fragments }, { space: Space }, { p: Address }, { g, n: ℕ }, { mem: Cells },
+        c: Comparison(x, space, p, g, n, mem),
+        h: Read(x),
+    ): Zero(c.count, p, n) {
+        have plan := Option::some_inj(c.second.parsed.symm.trans(h.count));
+        have ran := c.second.result;
+        rw(plan, action, amount) in ran;
+        have same: c.count = rearrange(mem, p, g, n, n) := by ground(ran);
+        rw(same);
+        filled(mem, p, g, n, n)
+    }
+}
+
+namespace C::Object::Shift {
+    struct Input(own: Rights, b: Body, t: Target, v: View) {
+        space: Store::Space,
+        layout: Transfer::Layout(space),
+        base: Store::Address,
+        a: ℕ,
+        g: ℕ,
+        n: ℕ,
+        mem: Store::Cells,
+        entry: Store::Shift::Entry(space, base, a, g, n, mem),
+        before: layout.Represents(mem, v.mem),
+        reads: own.Reads(Range::mk(layout.at(Store::offset(base, a)), n)),
+        writes: own.Writes(Range::mk(layout.at(Store::offset(base, a)), g + n)),
+        k: ℕ,
+        count: b.bytes(Succ(k)) = n,
+        cursors: Cursors(b, t, layout.at(Store::offset(base, a)), g, n, v),
+    }
+
+    namespace Input({ own: Rights }, { b: Body }, { t: Target }, { v: View }, data: Input(own, b, t, v)) {
+        fn p → Store::Address { Store::offset(data.base, data.a) }
+
+        fn addr → Linear { data.layout.at(data.p()) }
+
+        theorem buffer: Buffer(own, data.addr(), data.g, data.n) {
+            have limit: 16 < 2 ^ 64 := by ground;
+            have total := data.entry.size;
+            Buffer::mk(data.reads, data.writes, by omega)
+        }
+    }
+
+    struct Refines(own: Rights, b: Body, t: Target, v: View, data: Input(own, b, t, v),
+        x: Store::Shift::Fragments, w: View) {
+        machine: Done(b, t, v.rip, data.addr(), data.g, data.n, v, w),
+        source: Store::Shift::Comparison(x, data.space, data.p(), data.g, data.n, data.mem),
+        represents: data.layout.Represents(source.out, w.mem),
+        gap: data.layout.Represents(source.gap, w.mem),
+        shorter: data.layout.Represents(source.shorter, w.mem),
+        count: data.layout.Represents(source.count, w.mem) ↔ Store::Shift::FrontZero(data.mem, data.p(), data.g, data.n),
+    }
+
+    theorem relate(
+        { own: Rights }, { b: Body }, { t: Target }, { v: View }, data: Input(own, b, t, v),
+        { x: Store::Shift::Fragments },
+        h: Store::Shift::Read(x),
+        w: View,
+        done: Done(b, t, v.rip, data.addr(), data.g, data.n, v, w),
+    ): Refines(own, b, t, v, data, x, w) {
+        let c := Store::Shift::compare(h, data.entry);
+        have rep: data.layout.Represents(c.out, w.mem) := {
+            rw(done.memory);
+            Map::all(data.layout, data.p(), data.g, data.n, data.mem, c.out, v.mem,
+                data.entry.room, data.entry.known, data.before, c.ran(h))
+        };
+        have same: (other: Store::Cells) → Store::Same(c.out, other) → data.layout.Represents(other, w.mem) :=
+            λ other eq a live y at => rep(a, live, y, eq(a).trans(at));
+        have count: data.layout.Represents(c.count, w.mem) → Store::Shift::FrontZero(data.mem, data.p(), data.g, data.n) :=
+            λ agrees i low => {
+                let p := data.p();
+                let j := data.g + i;
+                have live := Transfer::live_at(data.entry.room.input, j, low);
+                have ⟨y, known⟩ := data.entry.known(i, by omega);
+                have moved := rep(Store::offset(p, j), live, y, c.shifted.moved(i, by omega).trans(known));
+                have erased := agrees(Store::offset(p, j), live, 0, c.cleared(h, j, low));
+                have zero := moved.symm.trans(erased);
+                rw(zero) in known;
+                known
+            };
+        Refines::mk(done, c, rep, same(c.gap, c.preserves), same(c.shorter, c.always),
+            ⟨count, λ ok => same(c.count, c.when.mpr(ok))⟩)
+    }
+
+    theorem refines(
+        { own: Rights }, { b: Body }, { t: Target }, { v: View },
+        program: Program(own, v.rip, b.code(t)),
+        data: Input(own, b, t, v), { x: Store::Shift::Fragments },
+        h: Store::Shift::Read(x),
+    ): Eventually(own, Refines(own, b, t, v, data, x), v) {
+        Eventually::weaken(own := own, P := Done(b, t, v.rip, data.addr(), data.g, data.n, v),
+            Q := Refines(own, b, t, v, data, x), v := v,
+            works(b, t, program, data.buffer, data.k, data.count, v, Refl(), data.cursors),
+            relate(data, h))
+    }
+}

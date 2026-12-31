@@ -1,0 +1,45 @@
+// The decoder sees the interval identified in the original object.
+// Neither compiler correctness nor an instruction listing is assumed.
+export import self::refine;
+export import examples::c::object::inside;
+import std::data::list::list;
+import std::data::list::window;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Shift {
+    theorem decoded(b: Body, t: Target): Code::AllRight(b.code(t)) {
+        match b {
+            single => gcc_decoded(t),
+            pair => clang_decoded(t),
+        }
+    }
+
+    struct Certificate(b: Body, t: Target, file: List<Byte>, x: Store::Shift::Fragments) {
+        interval: Inside(t, file, b"inet_pton6", b.code(t).bytes()),
+        source: Store::Shift::Read(x),
+    }
+
+    namespace Certificate({ b: Body }, { t: Target }, { file: List<Byte> }, { x: Store::Shift::Fragments },
+        c: Certificate(b, t, file, x)) {
+        fn Loaded(own: Rights, pc: Linear) → Sort {
+            let at := c.interval.tables.text + c.interval.at;
+            own.Holds(pc, file.drop(at).take(b.code(t).bytes().len()))
+        }
+
+        theorem implements(
+            own: Rights, v: View,
+            sound: Rights::Sound(own),
+            loaded: c.Loaded(own, v.rip),
+            data: Input(own, b, t, v),
+        ): Eventually(own, Refines(own, b, t, v, data, x), v) {
+            have held: own.Holds(v.rip, b.code(t).bytes()) := { rw(c.interval.bytes); loaded };
+            have ready: own.Holds(v.rip, b.code(t).bytes() ++ []) := { rw(append_nil); held };
+            have pg := Program::mk(sound, Code::right_with(own.features, b.code(t), decoded(b, t)),
+                Code::placed_in(own, v.rip, b.code(t), [], ready));
+            refines(pg, data, c.source)
+        }
+    }
+}
