@@ -6,6 +6,7 @@ from check import bytes_term, literal
 from field_checks import refuses
 from k1 import check, require
 from lift_code import imports, unit
+import relocate_code
 
 
 def controls(out, data, row):
@@ -33,6 +34,15 @@ def controls(out, data, row):
         refuses(dst / (key + ".hthr"), proposal, theorem)
         failures.append(key)
 
+    if relocate_code.indexed(row):
+        i = row["section"]
+        table = row["relocation"]["table"]
+        before = relocate_code.directory(i, table, data)
+        for key, at, proof in [("aux", table[4] + 17, f"symbols{i}"), ("pool", table[6], f"pool{i}")]:
+            bad = bytearray(data)
+            bad[at] ^= 1
+            after = relocate_code.directory(i, table, bad)
+            reject(key, positive.replace(before, after, 1), proof)
     reject("symbol", positive.replace(f'b"{row["name"]}"', 'b""', 1), "position")
     changed = deepcopy(row)
     changed["linked"]["address"] ^= 1

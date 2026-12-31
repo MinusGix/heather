@@ -1,0 +1,26 @@
+// Parse a large COFF table once. A position proof still scans every
+// primary symbol, including the rows preceding and following this name.
+export import self::inside;
+import std::core::option;
+import std::data::bytes;
+import std::data::list::list;
+import std::data::list::window;
+
+namespace C::Object::Coff {
+    struct Directory(d: Tables, file: List<u8>) {
+        strings: List<u8>,
+        rows: List<Bytes::Row(symbol)>,
+        pool: file.slice(d.names, d.limit) = Some(strings),
+        entries: Bytes::read_rows(symbol, d.count)(file.drop(d.syms)) = Some(rows),
+    }
+
+    theorem Directory::position(
+        { d: Tables }, { file: List<u8> }, c: Directory(d, file), name: List<u8>, b: Binding, start, at, n: ℕ,
+        bounds: ((0 < name.len()) && (0 < n) && (start <= at) && (at + n <= d.size)) = true,
+        owners: b.owners(c.rows, c.strings, name, d.index, start, at + n, 0) = Some([start]),
+    ): d.interval(Target::windows, file, name, b, start, at, n, false) = Some(true) {
+        rw(Tables::interval, bounds, Option::guard_true, Option::bind_ret_l,
+            c.pool, Option::bind_ret_l, c.entries, Option::bind_ret_l, owners, Option::bind_ret_l);
+        by ground
+    }
+}

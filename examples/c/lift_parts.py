@@ -113,7 +113,7 @@ def combined(row, key, parts):
     fn dests → List<ℕ> {{ {join("dests")} }}
 
     theorem position: tables{i}.interval(abi, object, name, region.binding, region.start, region.start, plan.width(), {exact})
-        = Some(true) {{ Refl() }}
+        = Some(true) {{ {relocate_code.position(row)} }}
 
     theorem parts: Reloc::Parts(abi, object, region, addresses, features, plan, 0, bytes, lines, dests) {{
         {join("part", "Reloc::Parts::join")}
@@ -161,7 +161,7 @@ def modules(data, row, name, stem, count=330, limit=1450):
         return base + header + "\n" + prefix + body + "\n}\n"
 
     terms = [f'    fn abi → Target {{ Target::{row["abi"]} }}', bytes_term("object", data),
-             *relocate_code.sections([row]), relocate_code.values([row]), section(row, key)]
+             *relocate_code.sections([row], data), relocate_code.values([row]), section(row, key)]
     prev = stem + "_base"
     files = {prev: wrap("\n\n".join(terms))}
     slices = list(ranges(row, min(count, 230), min(limit, 1160)) if row["internal"] else ranges(row, count, limit))

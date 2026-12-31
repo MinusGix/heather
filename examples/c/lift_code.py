@@ -21,7 +21,9 @@ import x86::Thread::Image;
 def imports(rows):
     encoder = "import x86::Thread::Encoded;\n" if any(r["features"] for r in rows) else ""
     mapped = "import examples::c::object::placed;\n" if any("relocation" in r for r in rows) else ""
-    return IMPORTS + encoder + mapped
+    staged = ("import examples::c::object::coff_index;\nimport std::data::bytes;\n"
+              if any(map(relocate_code.indexed, rows)) else "")
+    return IMPORTS + encoder + mapped + staged
 
 
 def groups(rows):
@@ -162,7 +164,7 @@ def unit(label, data, rows):
              bytes_term("object", data)]
     if any("relocation" in r for r in rows):
         require(all("relocation" in r for r in rows), "mixed link modes")
-        terms.extend(relocate_code.sections(rows))
+        terms.extend(relocate_code.sections(rows, data))
         terms.append(relocate_code.values(rows))
     elif any(r["extent"] != "NODUPLICATES contribution" for r in rows):
         terms.append(object_tables.directory(target, data))

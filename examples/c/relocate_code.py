@@ -1,5 +1,7 @@
 """Reconstruct a linked instruction interval from the actual relocation table."""
 
+import struct
+
 from check import bytes_term, literal
 from k1 import require
 
@@ -8,7 +10,42 @@ def truth(value):
     return str(value).lower()
 
 
-def sections(rows):
+def indexed(row):
+    return (row["abi"] == "windows" and "relocation" in row
+            and row["relocation"]["table"][5] >= 160)
+
+
+def directory(i, table, data):
+    """Expose raw 18-byte rows, including auxiliary records, as intermediate claims."""
+    _, _, _, _, start, n, pool, size, _, _ = table
+    require(start + 18 * n <= len(data) and pool + size <= len(data), "truncated COFF directory")
+    raw = struct.iter_unpack("<IIIHHBB", data[start:start + 18 * n])
+    terms = ["(" + ", ".join(map(str, fields)) + ", ())" for fields in raw]
+    rows = ",\n            ".join(terms)
+    return f"""{bytes_term("strings" + str(i), data[pool:pool + size])}
+
+    fn rows{i} → List<Bytes::Row(Coff::symbol)> {{
+        [{rows}]
+    }}
+
+    theorem pool{i}: object.slice({pool}, {size}) = Some(strings{i}) {{ Refl() }}
+
+    theorem symbols{i}: Bytes::read_rows(Coff::symbol, {n})(object.drop({start})) = Some(rows{i}) {{ Refl() }}
+
+    fn inventory{i} → Coff::Directory(tables{i}, object) {{
+        Coff::Directory::mk(strings{i}, rows{i}, pool{i}, symbols{i})
+    }}"""
+
+
+def position(row):
+    if not indexed(row):
+        return "Refl()"
+    i, start, skip, length = (row[k] for k in ("section", "start", "skip", "length"))
+    return (f'inventory{i}.position(name, Binding::{row["binding"]}, {start}, {start + skip}, {length}, '
+            'Refl(), Refl())')
+
+
+def sections(rows, data):
     seen = {}
     for row in rows:
         info = row["relocation"]
@@ -28,6 +65,8 @@ def sections(rows):
     theorem index{i}: Reloc::directory(abi, object, {i}, label{i}.len()) = Some(tables{i}) {{ Refl() }}
 
     theorem named{i}: Reloc::title(abi, tables{i}, object, label{i}.len()) = Some(label{i}) {{ Refl() }}"""
+        if indexed(row):
+            yield directory(i, pair[1], data)
 
 
 def values(rows):
@@ -75,7 +114,7 @@ def rebuild(row):
     }}
 
     theorem position: tables{i}.interval(abi, object, name, {binding}, {start}, {start + skip}, {n}, {exact})
-        = Some(true) {{ Refl() }}
+        = Some(true) {{ {position(row)} }}
 
     theorem contents: object.slice({pos}, {n}) = Some(before) {{ Refl() }}
 
