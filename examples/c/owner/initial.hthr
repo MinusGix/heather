@@ -2,7 +2,7 @@
 // callback store. Account for the queue insertion between the two
 // pointer stores, including the indirect write through the old tail.
 export import self::delivery;
-export import self::writes;
+export import examples::c::transfer::writes;
 import std::data::bitvec::ring;
 import x86::Thread::Pieces;
 import x86::Thread::Ranges;
@@ -13,8 +13,8 @@ namespace C::Object::Work {
     struct Initializer {
         abi: Target,
         spills: View → List<Linear>,
-        before: Args → List<Put>,
-        finish: Args → Linear → List<Put>,
+        before: Args → List<Effect::Put>,
+        finish: Args → Linear → List<Effect::Put>,
         next: ℕ,
     }
 
@@ -41,19 +41,19 @@ namespace C::Object::Work {
         }
 
         fn mid(l: Source::Owner::Layout, v: View) → Bytewise {
-            apply(b.link(l, v), b.before(b.values(v)))
+            Effect::apply(b.link(l, v), b.before(b.values(v)))
         }
 
         fn tail(l: Source::Owner::Layout, v: View) → Linear {
             b.mid(l, v).word(64, 8, b.values(v).queue())
         }
 
-        fn rest(l: Source::Owner::Layout, v: View) → List<Put> {
+        fn rest(l: Source::Owner::Layout, v: View) → List<Effect::Put> {
             b.finish(b.values(v), b.tail(l, v))
         }
 
         fn insert(l: Source::Owner::Layout, v: View) → Bytewise {
-            apply(b.mid(l, v), b.rest(l, v))
+            Effect::apply(b.mid(l, v), b.rest(l, v))
         }
 
         fn done(l: Source::Owner::Layout, v: View) → Bytewise {
@@ -91,9 +91,9 @@ namespace C::Object::Work {
         spills: begin(v).Writes(own, b.spills(v)),
         started: b.abi = Target::sysv → Started(b, own, v),
         pointer: own.Writes(Range::mk(b.values(v).owner(l), 8)),
-        before: MayWrite(own, b.before(b.values(v))),
+        before: Effect::MayWrite(own, b.before(b.values(v))),
         queue: own.Reads(Range::mk(b.values(v).queue(), 8)),
-        rest: MayWrite(own, b.rest(l, v)),
+        rest: Effect::MayWrite(own, b.rest(l, v)),
         flags: b.abi = Target::windows → own.Reads(Range::mk(b.values(v).status(), 4)),
         callback: own.Writes(Range::mk(b.values(v).saved(l), 8)),
     }

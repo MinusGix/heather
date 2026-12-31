@@ -7,7 +7,7 @@ from pathlib import Path
 from field_checks import refuses
 from k1 import ROOT, check
 
-NEGATIVE = """import examples::c::tactic::frame;
+NEGATIVE = """import examples::c::tactic::effects;
 import x86::Thread::Ranges;
 import x86::Thread::Pieces;
 
@@ -33,17 +33,30 @@ namespace C::Tactic::Refuse {
     theorem corrupt(m: Bytewise, p: Linear, x: u64): m.write(8, p, x).Agree(m, Range::mk(p + bv(7, 64), 8)) {
         by c_frame
     }
+
+    theorem indirect(p, q: Linear):
+        Object::Effect::Away(Range::mk(p, 8), [Object::Effect::Put::mk(q, 8, p)])
+    {
+        by c_away
+    }
+
+    theorem batch(p: Linear):
+        Object::Effect::Away(Range::mk(p, 8), [Object::Effect::Put::mk(p + bv(6, 64), 8, p)])
+    {
+        by c_away
+    }
 }
 """
 
 
 def exercise(tmp):
     source = tmp / "tactics.hthr"
-    source.write_text("import examples::c::tactic::tests;\n")
+    source.write_text("import examples::c::tactic::tests;\nimport examples::c::tactic::batches;\n")
     check(source, wire=source.with_suffix(".k1"), seconds=600, arena_fuel=3_000_000_000)
     names = re.findall(r"theorem (\w+)\(", NEGATIVE)
     refuses(tmp / "tactic_failures.hthr", NEGATIVE, names, "cannot separate byte ranges",
-            "there is no instance", "need a full-width write", "a store may modify", marker="c_apart")
+            "there is no instance", "need a full-width write", "a store may modify",
+            "a write may overlap", marker="c_apart")
     print(f"Rejected {len(names)} false or unsupported memory proofs", flush=True)
 
 

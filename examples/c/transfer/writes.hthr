@@ -1,10 +1,12 @@
 // Finite, ordered write effects. Store widths belong to each value.
 // Only stores after the one that sets a field need to avoid it.
-export import self::stack;
+import x86::Thread::Act;
+import x86::Thread::Pieces;
+import x86::Thread::Tree;
 import std::data::list::list;
 import x86::Thread::Ranges;
 
-namespace C::Object::Work {
+namespace C::Object::Effect {
     struct Put {
         at: Linear,
         n: ℕ,

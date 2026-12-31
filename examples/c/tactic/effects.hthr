@@ -1,0 +1,71 @@
+// The same separation test for a block of ordered effects. The
+// decision costs one local check per write, without expanding the heap.
+export import self::frame;
+export import examples::c::transfer::writes;
+import std::core::bool;
+import std::data::list::list;
+import std::tactic::say;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+
+namespace C::Tactic {
+    class Clear(r: Range, xs: List<Object::Effect::Put>) {
+        safe: Bool,
+        proof: safe = true → Object::Effect::Away(r, xs),
+    }
+
+    inst fn empty({ r: Range }) → Clear(r, []) { Clear::mk(true, λ _ => ()) }
+
+    inst fn each(
+        { q, p: Linear },
+        { n, k: ℕ },
+        { x: BitVec(8 * k) },
+        { xs: List<Object::Effect::Put> },
+        inst d: Check(p, k, q, n),
+        inst rest: Clear(Range::mk(q, n), xs),
+    ) → Clear(Range::mk(q, n), [Object::Effect::Put::mk(p, k, x), ..xs]) {
+        Clear::mk(d.safe && rest.safe, λ ok => {
+            have ⟨first, later⟩ := Bool::and_true_split(ok);
+            ⟨d.proof(first), rest.proof(later)⟩
+        })
+    }
+
+    // Compose with arbitrary preceding stores. The result is pointwise
+    // preservation and therefore also preservation of all loads there.
+    inst fn group(
+        { m, old: Bytewise },
+        { at: Linear },
+        { n: ℕ },
+        { xs: List<Object::Effect::Put> },
+        inst d: Clear(Range::mk(at, n), xs),
+        inst f: Frame(m, old, at, n),
+    ) → Frame(m, Object::Effect::apply(old, xs), at, n) {
+        Frame::mk(d.safe && f.safe, λ ok a has => {
+            have ⟨away, earlier⟩ := Bool::and_true_split(ok);
+            Object::Effect::keeps(old, _, xs, d.proof(away), a, has).trans(f.proof(earlier, a, has))
+        })
+    }
+
+    inst fn through(
+        { m: Bytewise },
+        { at: Linear },
+        { n, w: ℕ },
+        { x: Bits(w) },
+        { xs: List<Object::Effect::Put> },
+        inst d: Clear(Range::mk(at, n), xs),
+        inst f: Last(m, at, n, w, x),
+    ) → Last(Object::Effect::apply(m, xs), at, n, w, x) {
+        Last::mk(d.safe && f.safe, λ ok => {
+            have ⟨away, earlier⟩ := Bool::and_true_split(ok);
+            have same := Object::Effect::keeps(m, Range::mk(at, n), xs, d.proof(away));
+            Bytewise::same_word(_, _, w, n, at, same).trans(f.proof(earlier))
+        })
+    }
+}
+
+theorem c_away(
+    { r: Range }, { xs: List<C::Object::Effect::Put> }, inst c: C::Tactic::Clear(r, xs),
+    ok: OrSay(c.safe = true, ("a write may overlap ", r)) := by compute,
+): C::Object::Effect::Away(r, xs) {
+    c.proof(ok)
+}

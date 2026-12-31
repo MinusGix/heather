@@ -1,0 +1,32 @@
+import self::effects;
+import std::data::list::list;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+
+namespace C::Object::Effect::Test {
+    fn insert(h, last: Linear) → List<Put> {
+        [Put::mk(h + bv(40, 64), 8, last),
+            Put::mk(last, 8, h + bv(32, 64)),
+            Put::mk(h + bv(80, 64), 8, bv(0, 64))]
+    }
+
+    theorem away(
+        h, last: Linear,
+        inst ok: Tactic::Apart(last, 8, h + bv(8, 64), 8),
+    ): Away(Range::mk(h + bv(8, 64), 8), insert(h, last)) {
+        by c_away
+    }
+
+    theorem keeps(
+        m: Bytewise, h, last: Linear,
+        inst ok: Tactic::Apart(last, 8, h + bv(8, 64), 8),
+    ): apply(m, insert(h, last)).Agree(m, Range::mk(h + bv(8, 64), 8)) {
+        by c_frame
+    }
+
+    theorem value(m: Bytewise, h, last, loop: Linear, inst ok: Tactic::Apart(last, 8, h + bv(8, 64), 8)):
+        apply(m.write(8, h + bv(8, 64), loop), insert(h, last)).word(64, 8, h + bv(8, 64)) = loop
+    {
+        by c_load
+    }
+}

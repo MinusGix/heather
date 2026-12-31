@@ -21,9 +21,9 @@ namespace C::Object::Work {
             space: Separate(b, l, v), embedded: b.values(v).handle = b.values(v).parent + bv(l.path.member, 64),
         ): b.tail(l, v) = v.mem.word(64, 8, b.values(v).queue()) {
             let q := b.values(v);
-            have ⟨apart, clear⟩ := g.child(q, embedded);
-            have pre := remembers(b.link(l, v), q.queue(), b.before(q), clear);
-            have first := Bytewise::write_elsewhere(b.stack(v).mem, 8, q.owner(l), q.parent, q.tail(), apart);
+            let slots := g.slots(q, embedded);
+            have pre := Effect::remembers(b.link(l, v), q.queue(), b.before(q), slots.queue);
+            have first := Bytewise::write_elsewhere(b.stack(v).mem, 8, q.owner(l), q.parent, q.tail(), slots.child);
             have earlier := begin(v).keeps(q.tail(), b.spills(v), space.stack);
             pre.trans(Bytewise::same_word(_, _, 64, 8, q.queue(), first)).trans(
                 Bytewise::same_word(_, _, 64, 8, q.queue(), earlier)
@@ -35,10 +35,11 @@ namespace C::Object::Work {
             space: Separate(b, l, v), embedded: b.values(v).handle = b.values(v).parent + bv(l.path.member, 64),
         ): b.done(l, v).word(64, 8, b.values(v).owner(l)) = b.values(v).parent {
             let q := b.values(v);
-            have final := Bytewise::write_elsewhere(b.insert(l, v), 8, q.saved(l), q.callback, q.link(l), g.save(q));
-            have before := remembers(b.link(l, v), q.owner(l), b.before(q), g.pre(q));
-            have post := remembers(b.mid(l, v), q.owner(l), b.rest(l, v),
-                g.post(q, b.tail(l, v), embedded, { rw(g.tail(space, embedded)); space.tail }));
+            let slots := g.slots(q, embedded);
+            have final := Bytewise::write_elsewhere(b.insert(l, v), 8, q.saved(l), q.callback, q.link(l), slots.save);
+            have before := Effect::remembers(b.link(l, v), q.owner(l), b.before(q), slots.pre);
+            have post := Effect::remembers(b.mid(l, v), q.owner(l), b.rest(l, v),
+                slots.post(b.tail(l, v), { rw(g.tail(space, embedded)); space.tail }));
             Bytewise::same_word(_, _, 64, 8, q.owner(l), final).trans(post).trans(before).trans(
                 Bytewise::word_kept(b.stack(v).mem, q.owner(l), q.parent)
             )
