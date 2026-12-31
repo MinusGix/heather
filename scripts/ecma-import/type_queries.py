@@ -1,4 +1,4 @@
-"""Read IsCallable and typeof, including the reference test before GetValue."""
+"""Read IsCallable, IsConstructor and typeof, including the reference test before GetValue."""
 import re
 
 from references import bit, one_return
@@ -10,13 +10,17 @@ TYPE_NAMES = {"undefined", "object", "string", "symbol", "boolean", "number", "b
 
 
 def callable_test(rule):
+    name, expected, query = {
+        "IsCallable": ("is_callable", "Call", "has_call"),
+        "IsConstructor": ("is_constructor", "Construct", "has_construct"),
+    }[rule.name]
     primitive, method, default = parse(rule.bind_parameters())
-    if primitive.text != "_argument_ is not an Object" or method.text != "_argument_ has a [[Call]] internal method":
+    if primitive.text != "_argument_ is not an Object" or method.text != f"_argument_ has a [[{expected}]] internal method":
         raise ValueError("expected the Object guard and internal method test")
     other = bit(one_return(primitive.branch))
     yes, no = bit(one_return(method.branch)), bit(one_return([default]))
-    call = "has_call(id)" if (yes, no) == ("true", "false") else f"if has_call(id) {{ {yes} }} else {{ {no} }}"
-    return f"""fn Value::is_callable(argument: Value, has_call: ℕ → Bool) → Bool {{
+    call = f"{query}(id)" if (yes, no) == ("true", "false") else f"if {query}(id) {{ {yes} }} else {{ {no} }}"
+    return f"""fn Value::{name}(argument: Value, {query}: ℕ → Bool) → Bool {{
     match argument {{
         Object(id) => {call},
         _ => {other},

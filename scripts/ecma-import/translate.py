@@ -95,7 +95,8 @@ import declarative
 import block_model
 import closure_model
 import closure_schema
-from source import CLOSURES
+import promotion_model
+from source import CLOSURES, PROMOTION, PROMOTE, IS_CTOR
 from source import DECLARATIVE, DECLARATIVE_HEADERS, BLOCK_CODE, BLOCK_INIT
 from conversions import conversion
 from extensibility import extensibility
@@ -561,7 +562,9 @@ def emit(algorithm):
             return type_of(algorithm, TAGS, WEB_HOST), None
         if algorithm.clause == DELETE:
             return delete(algorithm), None
-        if algorithm.name == "IsCallable":
+        if algorithm.clause == PROMOTE:
+            return promotion_model.emit(algorithm), None
+        if algorithm.name in ("IsCallable", "IsConstructor"):
             return callable_test(algorithm), None
         if algorithm.clause == ASSIGNMENT:
             return assignment(algorithm, VALUES).emit(), None
@@ -716,6 +719,8 @@ def destination(algorithm):
         return REFERENCES if algorithm.name in ("ToObject", "GetV") else CONVERSIONS
     if algorithm.clause in REFERENCE_HEADERS or algorithm.clause in (TYPEOF, DELETE):
         return REFERENCES
+    if algorithm.clause in (IS_CTOR, PROMOTE):
+        return PROMOTION
     if algorithm.clause in closure_schema.HEADERS:
         return CLOSURES
     if algorithm.clause == BLOCK_INIT:
@@ -736,6 +741,7 @@ def generate(algorithms, corrections=CORRECTIONS):
               (DECLARATIVE, "declarative_inputs"), (BLOCK_CODE, "block_inputs"),
               (BINDINGS, "algorithms"), (CONVERSIONS, "coercion"), (NUMBER_OPERATIONS, "number_data"),
               (SUPER_ACCESS, "super_scope"), (LOOSE_OPERATIONS, "loose_data"), (LOOSE_UNFOLD, "loose_spec"),
+              (PROMOTION, "promotion_inputs"),
               (CLOSURES, "closure_inputs"), (REALMS, "realm_data"), (CREATION, "creation_data"), (CONSTRUCTORS, "constructor_data"), (BIGINT_CONVERSIONS, "order"),
               (BIGINT_ARITHMETIC, "values"), (BIGINT_PARTIAL, "records"), (BIGINT_SHIFTS, "values"),
               (BIGINT_BITWISE, "bigint_bits_kernel"), (BIGINT_TEXT, "radix_data"),

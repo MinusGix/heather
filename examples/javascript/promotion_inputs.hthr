@@ -1,0 +1,45 @@
+// MakeConstructor inspects only the target's kind, construct method,
+// extensibility and own "prototype" property. Its two public writes
+// are interpreted on ordinary storage in promotion_store.hthr.
+import self::function_creation;
+
+namespace Promotion {
+    fn prototype → PropertyKey { StringKey(JSString::ascii("prototype")) }
+
+    fn constructor → PropertyKey { StringKey(JSString::ascii("constructor")) }
+
+    struct Target {
+        id: ℕ,
+        method: Closure::Method,
+        construct: Option<Closure::Construct>,
+        extensible: Bool,
+        existing: Option<OwnProperty>,
+    }
+
+    struct Allocation {
+        id: ℕ,
+        initial: NewOrdinary,
+        back: Closure::Property,
+    }
+
+    // The prototype identity is supplied or obtained from next.
+    // Only a new prototype has an allocation and a backlink to install.
+    struct Change {
+        target: ℕ,
+        construct: Closure::Construct,
+        kind: Closure::ConstructorKind,
+        created: Option<Allocation>,
+        forward: Closure::Property,
+    }
+
+    // The public property list of a newly created ECMAScript function is
+    // in definition order. To apply the update here the key must be new.
+    fn update(f: Closure::Product, change: Change) → Closure::Product {
+        let info := f.slots;
+        f with {
+            construct = Some(change.construct),
+            slots = info with { kind = Some(change.kind) },
+            own = f.own ++ [change.forward],
+        }
+    }
+}

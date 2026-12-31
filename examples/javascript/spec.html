@@ -1648,6 +1648,23 @@
       </emu-alg>
     </emu-clause>
 
+    <emu-clause id="sec-isconstructor" type="abstract operation">
+      <h1>
+        IsConstructor (
+          _argument_: an ECMAScript language value,
+        ): a Boolean
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It determines if _argument_ is a function object with a [[Construct]] internal method.</dd>
+      </dl>
+      <emu-alg>
+        1. If _argument_ is not an Object, return *false*.
+        1. If _argument_ has a [[Construct]] internal method, return *true*.
+        1. Return *false*.
+      </emu-alg>
+    </emu-clause>
+
     <emu-clause id="sec-isextensible-o" type="abstract operation">
       <h1>
         IsExtensible (
@@ -4396,6 +4413,35 @@
         1. Let _len_ be the ExpectedArgumentCount of _ParameterList_.
         1. Perform SetFunctionLength(_F_, _len_).
         1. Return _F_.
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-makeconstructor" type="abstract operation">
+      <h1>
+        MakeConstructor (
+          _F_: an ECMAScript function object or a built-in function object,
+          optional _writablePrototype_: a Boolean,
+          optional _prototype_: an Object,
+        ): ~unused~
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It converts _F_ into a constructor.</dd>
+      </dl>
+      <emu-alg>
+        1. If _F_ is an ECMAScript function object, then
+          1. Assert: IsConstructor(_F_) is *false*.
+          1. Assert: _F_ is an extensible object that does not have a *"prototype"* own property.
+          1. Set _F_.[[Construct]] to the definition specified in <emu-xref href="#sec-ecmascript-function-objects-construct-argumentslist-newtarget"></emu-xref>.
+        1. Else,
+          1. Set _F_.[[Construct]] to the definition specified in <emu-xref href="#sec-built-in-function-objects-construct-argumentslist-newtarget"></emu-xref>.
+        1. Set _F_.[[ConstructorKind]] to ~base~.
+        1. If _writablePrototype_ is not present, set _writablePrototype_ to *true*.
+        1. If _prototype_ is not present, then
+          1. Set _prototype_ to OrdinaryObjectCreate(%Object.prototype%).
+          1. Perform ! DefinePropertyOrThrow(_prototype_, *"constructor"*, PropertyDescriptor { [[Value]]: _F_, [[Writable]]: _writablePrototype_, [[Enumerable]]: *false*, [[Configurable]]: *true* }).
+        1. Perform ! DefinePropertyOrThrow(_F_, *"prototype"*, PropertyDescriptor { [[Value]]: _prototype_, [[Writable]]: _writablePrototype_, [[Enumerable]]: *false*, [[Configurable]]: *false* }).
+        1. Return ~unused~.
       </emu-alg>
     </emu-clause>
 

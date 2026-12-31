@@ -1,0 +1,127 @@
+// The descriptor writes are the real DefinePropertyOrThrow calls on
+// ordinary storage. Their success is proved below. A built-in with an
+// existing prototype may require a compatibility check even though
+// the algorithm's two leading assertions apply only to ECMAScript code.
+import self::promotion;
+
+namespace Promotion {
+    fn write<X>(ops: PropertyOps<KeyLog<X>>, id: ℕ, p: Closure::Property) → Eval<KeyLog<X>, Unit> {
+        ops.define_property_or_throw(id, p.key, p.cell.describe(), KeyLog::define)
+    }
+
+    fn perform<X>(ops: PropertyOps<KeyLog<X>>, c: Change) → Eval<KeyLog<X>, Unit> {
+        let last := write(ops, c.target, c.forward);
+        match c.created {
+            None => last,
+            Some(new) => write(ops, new.id, new.back).bind(λ _ => last),
+        }
+    }
+
+    fn Fits<X>(s: KeyLog<X>, id: ℕ, p: Closure::Property) → Sort {
+        p.cell.describe().validate(s.heap.extensible(id), s.heap.own(id, p.key)) ≠ Refuse
+    }
+
+    theorem accepts<X>(ops: PropertyOps<KeyLog<X>>, s: KeyLog<X>, id: ℕ, p: Closure::Property):
+        (∃ t: KeyLog<X>, write(ops, id, p).run(s) = (Ok(()), t)) ↔ Fits(s, id, p)
+    {
+        rw(write, PropertyOps::define_property_or_throw, Eval::bind, s.definition(id, p.key, p.cell.describe()), Fits);
+        match p.cell.describe().validate(s.heap.extensible(id), s.heap.own(id, p.key)) {
+            Refuse => ⟨
+                λ h => {
+                    let ⟨t, hit⟩ := h;
+                    have bad := cong_fn(λ (pair: Result<Unit, Value> × KeyLog<X>) => pair.fst, hit);
+                    by ground(PropertyOps::error)
+                },
+                λ no => false_elim(no(Refl())),
+            ⟩,
+            Unchanged => ⟨λ _ => by ground, λ _ => ⟨s, Refl()⟩⟩,
+            Install(x) => ⟨λ _ => by ground, λ _ => ⟨s.put(id, p.key, x), Refl()⟩⟩,
+        }
+    }
+
+    theorem fresh<X>(
+        ops: PropertyOps<KeyLog<X>>, s: KeyLog<X>, id: ℕ, p: Closure::Property,
+        ready: FunctionInfo::Ready(s, id, p.key),
+    ): write(ops, id, p).run(s) = (Ok(()), s.put(id, p.key, p.cell)) {
+        rw(write, PropertyOps::define_property_or_throw, Eval::bind,
+            s.fresh(id, p.key, p.cell.describe(), ready.left, ready.right));
+        match p.cell {
+            _ => Refl(),
+        }
+    }
+
+    // The following assumptions concern only the allocation, when one
+    // is needed. In particular the supplied-prototype path needs none.
+    fn Room<X>(s: KeyLog<X>, c: Change) → Sort {
+        match c.created {
+            None => Unit,
+            Some(a) => c.target ≠ a.id ∧ FunctionInfo::Ready(s, a.id, a.back.key),
+        }
+    }
+
+    theorem away<X>(
+        s: KeyLog<X>, id, next: ℕ, back: Closure::Property, key: PropertyKey,
+        diff: id ≠ next,
+    ): s.put(next, back.key, back.cell).heap.own(id, key) = s.heap.own(id, key) {
+        have other := Reflects::eq_false(_, same_reflects(id, next), diff);
+        have test: (id == next && key == back.key) = false := by rw(other);
+        s.heap.frame(next, back.key, back.cell, id, key, test)
+    }
+
+    theorem sequence<X>(
+        ops: PropertyOps<KeyLog<X>>, s: KeyLog<X>, a: Allocation, id: ℕ, forward: Closure::Property,
+        ready: FunctionInfo::Ready(s, a.id, a.back.key),
+    ):
+        write(ops, a.id, a.back).bind(λ _ => write(ops, id, forward)).run(s) =
+        write(ops, id, forward).run(s.put(a.id, a.back.key, a.back.cell))
+    {
+        rw(Eval::bind, fresh(ops, s, a.id, a.back, ready));
+        Refl()
+    }
+
+    theorem possible<X>(ops: PropertyOps<KeyLog<X>>, s: KeyLog<X>, c: Change, room: Room(s, c)):
+        (∃ t: KeyLog<X>, perform(ops, c).run(s) = (Ok(()), t)) ↔ Fits(s, c.target, c.forward)
+    {
+        rw(Room) in room;
+        rw(perform);
+        match c.created {
+            None => accepts(ops, s, c.target, c.forward),
+            Some(a) => {
+                let u := s.put(a.id, a.back.key, a.back.cell);
+                have frame := away(s, c.target, a.id, a.back, c.forward.key, room.left);
+                have ok := accepts(ops, u, c.target, c.forward);
+                rw(Fits, frame) in ok;
+                have eq := sequence(ops, s, a, c.target, c.forward, room.right);
+                rw(-eq) in ok;
+                ok
+            },
+        }
+    }
+
+    fn installed<X>(s: KeyLog<X>, c: Change) → KeyLog<X> {
+        let mid := match c.created {
+            None => s,
+            Some(a) => s.put(a.id, a.back.key, a.back.cell),
+        };
+        mid.put(c.target, c.forward.key, c.forward.cell)
+    }
+
+    theorem install<X>(
+        ops: PropertyOps<KeyLog<X>>, s: KeyLog<X>, c: Change,
+        room: Room(s, c),
+        free: FunctionInfo::Ready(s, c.target, c.forward.key),
+    ): perform(ops, c).run(s) = (Ok(()), installed(s, c)) {
+        rw(Room) in room;
+        rw(perform, installed);
+        match c.created {
+            None => fresh(ops, s, c.target, c.forward, free),
+            Some(a) => {
+                let u := s.put(a.id, a.back.key, a.back.cell);
+                have frame := away(s, c.target, a.id, a.back, c.forward.key, room.left);
+                sequence(ops, s, a, c.target, c.forward, room.right).trans(
+                    fresh(ops, u, c.target, c.forward, ⟨free.left, frame.trans(free.right)⟩)
+                )
+            },
+        }
+    }
+}

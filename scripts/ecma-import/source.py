@@ -30,7 +30,7 @@ import closure_schema
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "9536c11859f008aa353620b10348071b55f180a4bfec36976128fd71a297052d"
+SNAPSHOT_SHA256 = "95911980b2dc1e4bfadc6cd6a2178b98b41d00c63027800a59fd43bea5f05e2d"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -592,6 +592,9 @@ CONSTRUCTOR_HEADERS = {
     "sec-number-constructor-number-value": "Number ( _value_ )",
     "sec-boolean-constructor-boolean-value": "Boolean ( _value_ )",
 }
+PROMOTION = DIRECTORY / "promotion.hthr"
+IS_CTOR = "sec-isconstructor"
+PROMOTE = "sec-makeconstructor"
 CLOSURES = DIRECTORY / "function_creation.hthr"
 CREATION = DIRECTORY / "creation.hthr"
 REALMS = DIRECTORY / "realms.hthr"
@@ -779,6 +782,9 @@ HEADERS = {
     **REALM_HEADERS,
     **CREATION_HEADERS,
     **closure_schema.HEADERS,
+    IS_CTOR: "IsConstructor ( _argument_: an ECMAScript language value, ): a Boolean",
+    PROMOTE: ("MakeConstructor ( _F_: an ECMAScript function object or a built-in function object, "
+              "optional _writablePrototype_: a Boolean, optional _prototype_: an Object, ): ~unused~"),
     **CONSTRUCTOR_HEADERS,
     **BIGINT_HEADERS,
     **NUMBER_WIDTH_HEADERS,

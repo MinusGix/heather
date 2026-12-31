@@ -30,6 +30,8 @@ import declarative
 import block_model
 import closure_model
 import closure_schema
+import promotion_model
+from source import PROMOTE
 from source import BLOCK_INIT, DECLARATIVE_HEADERS, DECLARATIVE_METHODS
 import syntax_families
 import identifier_model
@@ -260,6 +262,11 @@ def infer(expr, variables, catalog):
         if any(argument(field, "Value", variables, catalog)["refine"] for field in m.groups()):
             raise ValueError("Map entry requires two values")
         return "MapEntry"
+    if link := promotion_model.LINK.fullmatch(expr):
+        for value, kind in ((link[1], "Object"), (link[2], "Boolean")):
+            if argument(value, kind, variables, catalog)["refine"]:
+                raise ValueError(f"unrefined prototype descriptor in {expr}")
+        return "Descriptor"
     if expr == "PropertyDescriptor { [[Writable]]: *false* }":
         return "Descriptor"
     if m := re.fullmatch(r"PropertyDescriptor \{ \[\[Value\]\]: (𝔽\(" + VAR + r"\)|" + VAR + r"), "
@@ -345,6 +352,14 @@ def check_site(rule, site, variables, catalog):
         if site.marker != "!" or not size.NUMBER.fullmatch(site.args[0]):
             raise ValueError("expected ! ToString on the argument index")
         data["normal"] = "list_read.hthr / ArrayLike::numeric_name on a Number"
+    elif rule.clause == PROMOTE and site.name == "DefinePropertyOrThrow":
+        if site.marker != "!":
+            raise ValueError("expected a normal definition on the new prototype or its constructor")
+        if site.args[0] == rule.parameters[2][0]:
+            data["normal"] = "promotion_store.hthr / Promotion::fresh on the new ordinary prototype"
+        else:
+            data["normal"] = ("promotion_laws.hthr / Promotion::normal for ECMAScript or "
+                              "Promotion::possible under ordinary descriptor compatibility for a built-in")
     elif rule.clause in FUNCTION_LABELS:
         if site.name != "DefinePropertyOrThrow" or site.marker != "!":
             raise ValueError("expected a normal definition on an extensible ordinary function")
@@ -889,6 +904,9 @@ def check_typed(rule, catalog, local_types, after=None, before=None):
                 if counter not in origins:
                     raise ValueError(f"{rule.label}: missing counter for the numeric key")
                 data["normal_from"] = [origins[counter]]
+            if rule.clause == PROMOTE and site.name == "DefinePropertyOrThrow":
+                if site.args[0] == rule.parameters[2][0]:
+                    data["normal_from"] = [origins[site.args[0]]]
             if rule.clause == BLOCK_INIT and site.kind == "method":
                 data["normal_from"] = [origins[arg] for arg in site.args if arg in origins]
             if rule.clause in DECLARATIVE_METHODS:
@@ -948,6 +966,16 @@ def check_rule(rule, catalog):
     """Visit both branches, including the effects of early return and throw."""
     if rule.clause in REFLECT_METHODS:
         reflect_model.read(rule)
+    if rule.clause == PROMOTE:
+        promotion_model.read(rule)
+        # Step 10 assigns a new OrdinaryObjectCreate result only on the
+        # absent-prototype path. It supplies the backlink's receiver.
+        checked = check_typed(rule, catalog, {}, {10: {rule.parameters[2][0]: "Object"}})
+        for _, sites in checked.values():
+            for site, data in sites:
+                if data["result"] != promotion_model.EXPECTED[site.name]:
+                    raise ValueError(f"wrong constructor result for {site.name}")
+        return checked
     if rule.clause == closure_schema.ACTIVE:
         closure_model.active(rule)
         return check_typed(rule, catalog, {})

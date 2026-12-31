@@ -702,6 +702,55 @@ The example assumes the binding mode supplied by named function
 instantiation. These proofs start at an environment and a right operand.
 They do not yet derive either from an executable function body.
 
+## When does a prototype point back to its constructor?
+
+```js
+function F() {}
+F.prototype.constructor === F  // true
+F.prototype = {}
+F.prototype.constructor === F  // false
+```
+
+The initial link comes from a property definition. Merely assigning
+a new object to `F.prototype` does not create a backlink on that object.
+[`MakeConstructor`](https://tc39.es/ecma262/2026/#sec-makeconstructor)
+also has a path that takes a supplied prototype at creation time.
+
+| Property written | When | Writable | Enumerable | Configurable |
+| --- | --- | --- | --- | --- |
+| `F.prototype` | Both paths | Argument, default true | No | No |
+| `prototype.constructor` | Only when creating the prototype | Same flag | No | Yes |
+
+```sh
+scripts/ecma-import/translate.py --show MakeConstructor
+scripts/ecma-import/translate.py --uses DefinePropertyOrThrow
+scripts/capped target/release/heather check examples/javascript/promotion_laws.hthr
+```
+
+The [translation](../../examples/javascript/promotion.hthr) chooses
+the appropriate `[[Construct]]` method for an ECMAScript or built-in
+function and sets `[[ConstructorKind]]` to `~base~`. `IsConstructor`
+tests for the internal method. It makes no property lookup.
+The result records the method, kind, optional allocation and property
+definitions. [`allocated`](../../examples/javascript/promotion_laws.hthr)
+checks the allocation against `OrdinaryObjectCreate` with the current
+realm's `%Object.prototype%`. [`perform`](../../examples/javascript/promotion_store.hthr)
+runs the definitions through `DefinePropertyOrThrow` on ordinary storage.
+
+For an ECMAScript function, `linked` proves both descriptors above
+after the writes, with any choice of writability. `supplied` proves
+that every property of any distinct object is preserved when the caller
+supplies the prototype. No assumption on its extensibility is needed.
+
+The first two assertions apply only to an ECMAScript function.
+For a built-in using ordinary property storage, `possible` proves an
+exact condition for normal completion. Given room for any new prototype,
+the final descriptor must be compatible with the function's current
+property and extensibility. `closed_builtin` exhibits why this matters
+in the abstract model. A non-extensible built-in with no own `prototype`
+fails that definition. The example makes no claim that a particular
+specification caller passes such a built-in.
+
 ## What does a new function capture?
 
 Three parts of a function's environment can come from different

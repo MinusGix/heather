@@ -1,0 +1,155 @@
+// Relate MakeConstructor's source assertions to the ordinary store and
+// prove the exact outcomes of the two optional arguments.
+import self::promotion_store;
+
+namespace Promotion {
+    fn flag(requested: Option<Bool>) → Bool {
+        match requested {
+            Some(w) => w,
+            None => true,
+        }
+    }
+
+    fn back(id: ℕ, w: Bool) → Closure::Property {
+        Closure::Property::mk(constructor, DataProperty(Object(id), w, false, true))
+    }
+
+    fn forward(id: ℕ, w: Bool) → Closure::Property {
+        Closure::Property::mk(prototype, DataProperty(Object(id), w, false, false))
+    }
+
+    fn attached(method: Closure::Method) → Closure::Construct {
+        match method {
+            ECMAScriptCall => ECMAScriptConstruct,
+            BuiltinCall => BuiltinConstruct,
+        }
+    }
+
+    theorem expected(t: Target, ordinary: t.method = ECMAScriptCall):
+        Premises(t) ↔ t.construct = None ∧ t.extensible = true ∧ t.existing = None
+    {
+        rw(Premises, ordinary);
+        match t.construct {
+            _ => by ground(Value::is_constructor, Option::is_some),
+        }
+    }
+
+    theorem builtin(t: Target, built: t.method = BuiltinCall): Premises(t) { rw(Premises, built); () }
+
+    theorem chosen(t: Target, w: Option<Bool>, p, next, base: ℕ, h: Premises(t)):
+        make(t, w, Some(p), next, base, h) =
+        Change::mk(t.id, attached(t.method), BaseConstructor, None, forward(p, flag(w)))
+    {
+        match w {
+            _ => Refl(),
+        }
+    }
+
+    theorem omitted(t: Target, w: Option<Bool>, next, base: ℕ, h: Premises(t)):
+        make(t, w, None, next, base, h) =
+        Change::mk(t.id, attached(t.method), BaseConstructor,
+            Some(Allocation::mk(next, CreationHeap::ready(Some(base), []), back(t.id, flag(w)))),
+            forward(next, flag(w)))
+    {
+        match w {
+            _ => Refl(),
+        }
+    }
+
+    theorem allocated<X>(t: Target, w: Option<Bool>, s: CreationHeap<X>, base: ℕ, h: Premises(t)):
+        ∃ a: Allocation, make(t, w, None, s.next, base, h).created = Some(a)
+            ∧ CreationHeap::ordinary_object_create(Some(base), None).run(s) = (Ok(a.id), s.insert(a.initial))
+    {
+        let a := Allocation::mk(s.next, CreationHeap::ready(Some(base), []), back(t.id, flag(w)));
+        rw(omitted(t, w, s.next, base, h));
+        ⟨a, Refl(), Refl()⟩
+    }
+
+    fn Agrees<X>(s: KeyLog<X>, t: Target) → Sort {
+        s.heap.extensible(t.id) = t.extensible ∧ s.heap.own(t.id, prototype) = t.existing
+    }
+
+    theorem normal<X>(
+        ops: PropertyOps<KeyLog<X>>, s: KeyLog<X>, t: Target, w: Option<Bool>, p: Option<ℕ>, next, base: ℕ,
+        h: Premises(t),
+        ordinary: t.method = ECMAScriptCall,
+        store: Agrees(s, t),
+        room: Room(s, make(t, w, p, next, base, h)),
+    ): perform(ops, make(t, w, p, next, base, h)).run(s) = (Ok(()), installed(s, make(t, w, p, next, base, h))) {
+        have ok := expected(t, ordinary).mp(h);
+        have ready: FunctionInfo::Ready(s, t.id, prototype) :=
+            ⟨store.left.trans(ok.right.left), store.right.trans(ok.right.right)⟩;
+        install(ops, s, make(t, w, p, next, base, h), room, ready)
+    }
+
+    // A supplied prototype receives no write. It need not even be
+    // extensible. Every key on any distinct object is preserved.
+    theorem supplied<X>(
+        ops: PropertyOps<KeyLog<X>>, s: KeyLog<X>, t: Target, w: Option<Bool>, p, next, base: ℕ, h: Premises(t),
+        ordinary: t.method = ECMAScriptCall,
+        store: Agrees(s, t),
+    ):
+        ∃ out: KeyLog<X>, perform(ops, make(t, w, Some(p), next, base, h)).run(s) = (Ok(()), out)
+            ∧ out.heap.own(t.id, prototype) = Some(DataProperty(Object(p), flag(w), false, false))
+            ∧ ∀ i: ℕ, i ≠ t.id → ∀ k: PropertyKey, out.heap.own(i, k) = s.heap.own(i, k)
+    {
+        let c := make(t, w, Some(p), next, base, h);
+        have run := normal(ops, s, t, w, Some(p), next, base, h, ordinary, store, ());
+        let cell := forward(p, flag(w));
+        apply Exists::mk(installed(s, c));
+        apply And::mk(run);
+        rw(chosen(t, w, p, next, base, h));
+        ⟨s.heap.installed(t.id, prototype, cell.cell), λ i diff k => away(s, i, t.id, cell, k, diff)⟩
+    }
+
+    // With no prototype argument both definitions use the same writable
+    // flag. Only the backlink is configurable.
+    theorem linked<X>(
+        ops: PropertyOps<KeyLog<X>>, s: KeyLog<X>, t: Target, w: Option<Bool>, next, base: ℕ, h: Premises(t),
+        ordinary: t.method = ECMAScriptCall,
+        store: Agrees(s, t),
+        diff: t.id ≠ next,
+        vacant: FunctionInfo::Ready(s, next, constructor),
+    ):
+        ∃ out: KeyLog<X>, perform(ops, make(t, w, None, next, base, h)).run(s) = (Ok(()), out)
+            ∧ out.heap.own(t.id, prototype) = Some(DataProperty(Object(next), flag(w), false, false))
+            ∧ out.heap.own(next, constructor) = Some(DataProperty(Object(t.id), flag(w), false, true))
+    {
+        let c := make(t, w, None, next, base, h);
+        have run := normal(ops, s, t, w, None, next, base, h, ordinary, store, ⟨diff, vacant⟩);
+        let first := back(t.id, flag(w));
+        let last := forward(next, flag(w));
+        let mid := s.put(next, constructor, first.cell);
+        have saved := s.heap.installed(next, constructor, first.cell);
+        have same := away(mid, next, t.id, last, constructor, λ eq => diff(eq.symm));
+        apply Exists::mk(installed(s, c));
+        apply And::mk(run);
+        rw(omitted(t, w, next, base, h));
+        ⟨mid.heap.installed(t.id, prototype, last.cell), same.trans(saved)⟩
+    }
+
+    theorem activated(t: Target, w: Option<Bool>, p: Option<ℕ>, next, base: ℕ, h: Premises(t), f: Closure::Product):
+        update(f, make(t, w, p, next, base, h)).slots.kind = Some(BaseConstructor)
+            ∧ update(f, make(t, w, p, next, base, h)).construct = Some(attached(t.method))
+            ∧ Value::Object(t.id).is_constructor(λ _ => update(f, make(t, w, p, next, base, h)).construct.is_some())
+    {
+        ⟨Refl(), Refl(), Refl()⟩
+    }
+
+    // The two explicit assertions alone do not imply normal completion
+    // for a built-in. This is a test of the abstract storage contract.
+    // Reachability of this state at a particular call site is separate.
+    theorem closed_builtin<X>(
+        ops: PropertyOps<KeyLog<X>>, s: KeyLog<X>, t: Target, built: t.method = BuiltinCall, p, next, base: ℕ,
+        closed: s.heap.extensible(t.id) = false,
+        missing: s.heap.own(t.id, prototype) = None,
+    ): ¬(∃ out: KeyLog<X>, perform(ops, make(t, None, Some(p), next, base, builtin(t, built))).run(s) = (Ok(()), out)) {
+        let c := make(t, None, Some(p), next, base, builtin(t, built));
+        λ done => {
+            have fit := possible(ops, s, c, ()).mp(done);
+            have bad: forward(p, true).cell.describe().validate(s.heap.extensible(t.id), s.heap.own(t.id, prototype)) = Refuse
+                := by rw(closed, missing);
+            fit(bad)
+        }
+    }
+}

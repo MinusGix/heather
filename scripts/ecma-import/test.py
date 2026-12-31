@@ -27,6 +27,9 @@ import predicate_model
 import predicate_tree
 import receiver_tree
 import declarative
+import promotion_model
+import promotion_tree
+from source import PROMOTION, IS_CTOR, PROMOTE
 import closure_model
 import closure_schema
 import closure_tree
@@ -527,7 +530,7 @@ class Web(unittest.TestCase):
 class Import(unittest.TestCase):
     def test_exact_regeneration(self):
         model = generate(read_algorithms(SNAPSHOT), CORRECTIONS)
-        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, BLOCK_CODE, CLOSURES, DECLARATIVE, COLLECTIONS, VISITS, CONVERSIONS,
+        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, BLOCK_CODE, CLOSURES, PROMOTION, DECLARATIVE, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
                                         CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, TYPED_ARRAY, RAW_BYTES, BUFFER, VIEW_WITNESS, VIEW_GETTERS, VIEW_IO, VIEW_BUILTINS,
@@ -546,7 +549,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 589)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 591)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -621,8 +624,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (603, 2544))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (590, 2485, 105))
+        self.assertEqual((full["blocks"], full["steps"]), (605, 2560))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (592, 2501, 107))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -1244,6 +1247,103 @@ class SourceMap(unittest.TestCase):
         cls.interfaces = contracts.catalog(cls.declarations, cls.rules)
         cls.generated = generate(cls.rules)
         cls.index = source_map.build(SNAPSHOT, cls.declarations, cls.rules, CORRECTIONS, cls.generated, snippets)
+
+    def test_constructor_kind_and_prototype_definitions(self):
+        from check_calls import argument
+        test, make = self.named["IsConstructor"], self.named["MakeConstructor"]
+        self.assertEqual((test.clause, make.clause), (IS_CTOR, PROMOTE))
+        self.assertEqual([destination(r) for r in (test, make)], [PROMOTION, PROMOTION])
+        verify({PROMOTION: self.generated[PROMOTION]})
+        self.assertEqual(self.interfaces[make.name].required, 1)
+        self.assertEqual(self.interfaces[make.name].inputs, ("Function", "Boolean", "Object"))
+        kind = emit(test)[0]
+        self.assertIn("has_construct(id)", kind)
+        self.assertNotIn("has_call(id)", kind)
+        query = tuple(s.replace("[[Construct]]", "[[Call]]") for s in test.steps)
+        with self.assertRaises(ValueError):
+            emit(replace(test, steps=query))
+        changed = replace(test, steps=tuple(s.replace("*true*", "*false*") for s in test.steps))
+        self.assertIn("if has_construct(id) { false }", emit(changed)[0])
+        plan = promotion_model.read(make)
+        self.assertEqual((plan.ordinary, plan.builtin, plan.kind),
+                         ("ECMAScriptConstruct", "BuiltinConstruct", "BaseConstructor"))
+        self.assertEqual((plan.prior, plan.default), ("false", "true"))
+        self.assertEqual((plan.back, plan.forward), (("false", "true"), ("false", "false")))
+        checked = check_rule(make, self.interfaces)
+        sites = [call for _, xs in checked.values() for _, call in xs]
+        self.assertEqual([d["name"] for d in sites],
+                         ["IsConstructor", "OrdinaryObjectCreate", "DefinePropertyOrThrow", "DefinePropertyOrThrow"])
+        self.assertEqual([d["arguments"][0]["text"] for d in sites[2:]], ["_prototype_", "_F_"])
+        self.assertEqual(sites[2]["normal_from"], [(5, 1)])
+        self.assertIn("Promotion::possible", sites[3]["normal"])
+        desc = sites[3]["arguments"][2]["text"]
+        for name, ty in (("_writablePrototype_", "String"), ("_prototype_", "Boolean")):
+            variables = {"_writablePrototype_": "Boolean", "_prototype_": "Object", name: ty}
+            with self.assertRaises(ValueError):
+                argument(desc, "Descriptor", variables, self.interfaces)
+
+    def test_constructor_step_order_and_choices(self):
+        rule = self.named["MakeConstructor"]
+
+        def edit(i, old, new):
+            steps = list(rule.steps)
+            self.assertIn(old, steps[i - 1])
+            steps[i - 1] = steps[i - 1].replace(old, new)
+            return replace(rule, steps=tuple(steps))
+
+        for i, old, bad in (
+            (1, "an ECMAScript", "a built-in"), (2, "IsConstructor", "IsCallable"),
+            (3, "does not have", "has"), (4, "[[Construct]]", "[[Call]]"),
+            (5, "Else", "Otherwise"), (6, "_F_", "_other_"), (7, "~base~", "~other~"),
+            (8, "is not present", "is *false*"), (9, "not present", "present"),
+            (10, "%Object.prototype%", "%Function.prototype%"),
+            (11, "*\"constructor\"*", "*\"prototype\"*"), (11, "_F_", "_prototype_"),
+            (11, "_writablePrototype_", "*true*"), (12, "!", "?"), (12, "_prototype_", "_F_"),
+            (12, "[[Configurable]]", "[[Enumerable]]"), (13, "~unused~", "_F_"),
+        ):
+            wrong = edit(i, old, bad)
+            with self.subTest(step=i, old=old):
+                with self.assertRaises(ValueError):
+                    emit(wrong)
+                with self.assertRaises(ValueError):
+                    check_rule(wrong, self.interfaces)
+        for i, old, new, expected in (
+            (2, "*false*", "*true*", "t.construct.is_some()) = true"),
+            (4, "sec-ecmascript", "sec-built-in", "ECMAScriptCall => BuiltinConstruct"),
+            (6, "sec-built-in", "sec-ecmascript", "BuiltinCall => ECMAScriptConstruct"),
+            (7, "~base~", "~derived~", "method, DerivedConstructor"),
+            (8, "*true*", "*false*", "None => false"),
+            (11, "*true*", "*false*", "Object(t.id), writable, false, false"),
+            (12, "*false*", "*true*", "Object(id), writable, true, true"),
+        ):
+            self.assertIn(expected, promotion_model.emit(edit(i, old, new)))
+        renamed = SNAPSHOT.replace("_F_", "_fun_").replace("_prototype_", "_p_").replace("_writablePrototype_", "_w_")
+        (same,) = read_algorithms(renamed, headers={PROMOTE: rule.header}, productions={})
+        check_rule(same, self.interfaces)
+        self.assertEqual(emit(same), emit(rule))
+
+    def test_constructor_tree_positions_and_flags(self):
+        r = self.named["MakeConstructor"]
+        pattern, assertion = promotion_tree.pattern(r)
+
+        def sample(choice):
+            second = {"builtin", "prior", "prototype_enumerable", "prototype_configurable", "constructor_enumerable"}
+            return choice.cases[int(choice.label in second)][0]
+
+        raw = json.dumps(pattern, default=sample)
+        proof = promotion_tree.witness(r, json.loads(raw), [assertion])
+        self.assertIn("Object(t.id), w, false, true", proof)
+        self.assertIn("Object(chosen), w, false, false", proof)
+        self.assertIn("BuiltinCall => BuiltinConstruct", proof)
+        with self.assertRaises(ValueError):
+            promotion_tree.witness(r, json.loads(raw), [])
+        for old, wrong in (('"check": false', '"check": true'), ('"s": "constructor"', '"s": "prototype"'),
+                           ('"props": ["prototype"]', '"props": []'),
+                           ('"name": "Writable"', '"name": "Enumerable"')):
+            self.assertIn(old, raw)
+            changed = json.loads(raw.replace(old, wrong, 1))
+            with self.assertRaises(ValueError):
+                promotion_tree.witness(r, changed, [assertion])
 
     def test_ordinary_function_slots_and_typed_calls(self):
         active = self.named["GetActiveScriptOrModule"]
@@ -5397,8 +5497,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 589, "steps": 2485, "tests": 758, "assertions": 105, "calls": 993,
-            "propagate": 416, "normal": 52, "refinements": 121, "from_assertions": 8, "suppressed": 4,
+            "rules": 591, "steps": 2501, "tests": 765, "assertions": 107, "calls": 997,
+            "propagate": 416, "normal": 54, "refinements": 121, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -10481,6 +10581,19 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_constructor_proofs_reject_changed_links_and_installation(self):
+        for old, wrong in (
+            ("ECMAScriptCall => ECMAScriptConstruct", "ECMAScriptCall => BuiltinConstruct"),
+            ("Some(existing) => (existing, None)", "Some(existing) => (next, None)"),
+            ("Object(t.id), writable, false, true", "Object(next), writable, false, true"),
+            ("Object(id), writable, false, false", "Object(id), writable, false, true"),
+            ("None => true", "None => false"),
+            ("t.construct.is_some()) = false", "t.construct.is_some()) = true"),
+            ("Object(id) => has_construct(id)", "Object(id) => true"),
+        ):
+            with self.subTest(change=old):
+                self.reject_mutation(PROMOTION, old, wrong, "promotion_laws.hthr")
 
     def test_creation_proofs_reject_wrong_mode_owner_or_length(self):
         for old, wrong, law in (

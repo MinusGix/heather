@@ -1,0 +1,50 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::promotion_inputs;
+
+// ECMA-262 #sec-isconstructor
+fn Value::is_constructor(argument: Value, has_construct: ℕ → Bool) → Bool {
+    match argument {
+        Object(id) => has_construct(id),
+        _ => false,
+    }
+}
+
+// ECMA-262 #sec-makeconstructor
+namespace Promotion {
+    fn Premises(t: Target) → Sort {
+        match t.method {
+            ECMAScriptCall => (Value::Object(t.id).is_constructor(λ _ => t.construct.is_some()) = false)
+                ∧ t.extensible = true
+                ∧ t.existing = None,
+            BuiltinCall => Unit,
+        }
+    }
+
+    fn make(
+        t: Target,
+        requested: Option<Bool>,
+        supplied: Option<ℕ>,
+        next, object_proto: ℕ,
+        valid: Premises(t),
+    ) → Change {
+        let method: Closure::Construct := match t.method {
+            ECMAScriptCall => ECMAScriptConstruct,
+            BuiltinCall => BuiltinConstruct,
+        };
+        let writable := match requested {
+            None => true,
+            Some(w) => w,
+        };
+        let (id, fresh) := match supplied {
+            None => {
+                let initial := CreationHeap::ready(Some(object_proto), []);
+                let back := Closure::Property::mk(constructor, DataProperty(Object(t.id), writable, false, true));
+                (next, Some(Allocation::mk(next, initial, back)))
+            },
+            Some(existing) => (existing, None),
+        };
+        let forward := Closure::Property::mk(prototype, DataProperty(Object(id), writable, false, false));
+        Change::mk(t.id, method, BaseConstructor, fresh, forward)
+    }
+}

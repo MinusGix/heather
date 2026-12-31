@@ -18,6 +18,8 @@ import receiver_tree
 import block_tree
 import closure_schema
 import closure_tree
+import promotion_tree
+from source import PROMOTE
 import declarative_tree
 from source import BLOCK_INIT, DECLARATIVE_HEADERS
 import number_width_tree
@@ -162,6 +164,7 @@ def compare(directory, roots, *, strict=False, replay=False):
     local_bindings = []
     block_proofs = []
     creations = []
+    promotions = []
     widths = []
     numbers = []
     radix = []
@@ -248,6 +251,11 @@ def compare(directory, roots, *, strict=False, replay=False):
                 if gap := check_header(algorithm, header, strict=strict):
                     print(f"{name}: {gap}")
                     gaps += 1
+                if algorithm.clause == PROMOTE:
+                    promotions.append(promotion_tree.witness(algorithm, parsed["body"], calls.prose))
+                    print(f"{name}: reviewed the prototype assertion and both property definitions")
+                    values += 1
+                    continue
                 if algorithm.clause in closure_schema.HEADERS:
                     make = closure_tree.active if algorithm.clause == closure_schema.ACTIVE else closure_tree.create
                     creations.append(make(algorithm, parsed["body"], calls.prose))
@@ -498,8 +506,8 @@ def compare(directory, roots, *, strict=False, replay=False):
     imports = "import contexts;\nimport super_access;\nimport property_access;\nimport loose;\nimport order;\n\n"
     imports += "import number_predicates;\nimport unbox;\nimport bigint_mod;\nimport bigint_arithmetic;\nimport bigint_partial;\nimport bigint_shifts;\nimport bigint_shift_floor;\nimport bigint_bitwise;\nimport number_width_laws;\nimport math_round_laws;\nimport math_float_laws;\nimport clamp_laws;\nimport radix_method;\nimport typed_array;\nimport raw_codec;\nimport array_buffer;\nimport allocation_laws;\nimport read_latest;\nimport two_observed;\nimport memory_determined;\nimport memory_restrict;\nimport view_getters;\nimport view_methods;\nimport typed_getters;\nimport typed_creation;\nimport typed_elements;\nimport typed_methods;\nimport typed_own;\nimport descriptor_kind;\nimport define_property;\nimport public_define;\nimport public_lookup;\nimport define_properties;\nimport all_descriptors;\nimport property_keys;\nimport array_operations;\nimport key_arrays;\nimport enumeration;\nimport function_properties;\nimport array_like;\nimport proxy_keys;\nimport reflect;\n\n"
     imports += "".join(f"import {f.model.OUTPUT.stem};\n" for f in syntax_families.FAMILIES)
-    imports += "import function_creation;\nimport block_instantiation;\nimport declarative;\nimport strict_assumption;\n\n"
-    path.write_text(imports + "\n\n".join(properties + evaluations + proofs + directives + predicates + receivers + widths + numbers + rounding + radix + arithmetic + elements + buffers + views + typed_views + local_bindings + block_proofs + creations) + "\n", encoding="utf-8")
+    imports += "import promotion;\nimport function_creation;\nimport block_instantiation;\nimport declarative;\nimport strict_assumption;\n\n"
+    path.write_text(imports + "\n\n".join(properties + evaluations + proofs + directives + predicates + receivers + widths + numbers + rounding + radix + arithmetic + elements + buffers + views + typed_views + local_bindings + block_proofs + creations + promotions) + "\n", encoding="utf-8")
     check_bundle(path, replay)
     print(f"{len(evaluations)} structured Evaluation bodies provably agree with the generated operators.")
     print(f"{len(properties)} property operations agree with independent projections.")

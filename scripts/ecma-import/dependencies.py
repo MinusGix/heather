@@ -260,7 +260,7 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
             return "a ClassFieldDefinition Record"
         if name == "ValidateNonRevokedProxy" and p["ty"] == "a Proxy Exotic Object":
             return "a Proxy exotic object"
-        if (name == "InitializeInstanceElements"
+        if (name in ("InitializeInstanceElements", "MakeConstructor")
                 and p["ty"] == "a Builtin Function Object or an E C M A Script Function Object"):
             return "an ECMAScript function object or a built-in function object"
         if name == "OrdinaryFunctionCreate" and p["ty"] == "a Private Environment Record or *null*":
@@ -541,6 +541,8 @@ def audit(algorithm, calls, arities):
                       "Number::toString": ("", 2), "BigInt::toString": ("", 2)})
     if algorithm.name == "ToPropertyKey":
         extra.update({"ToPrimitive": ("?", 2), "ToString": ("!", 1)})
+    if algorithm.name == "MakeConstructor":
+        extra.update({"IsConstructor": ("", 1), "OrdinaryObjectCreate": ("", 1), "DefinePropertyOrThrow": ("!", 3)})
     if algorithm.name == "OrdinaryFunctionCreate":
         syntax.add("ExpectedArgumentCount")
         extra.update({"OrdinaryObjectCreate": ("", 2), "IsStrict": ("", 1), "GetActiveScriptOrModule": ("", 0),
@@ -647,7 +649,7 @@ def audit(algorithm, calls, arities):
                 "Object.getOwnPropertyDescriptors": 1, "ArraySetLength": 8,
                 "Array.[[DefineOwnProperty]]": 3, "ArrayCreate": 1, "CreateArrayFromList": 3, "CreateListFromArrayLike": 1,
                 "SetFunctionLength": 1, "SetFunctionName": 1, "DeclarativeEnvironmentRecord.SetMutableBinding": 2,
-                "BlockDeclarationInstantiation": 7}
+                "BlockDeclarationInstantiation": 7, "MakeConstructor": 2}
     require(calls.assertions == expected.get(algorithm.name, 0),
             "unexpected ! assertion of normal completion")
 

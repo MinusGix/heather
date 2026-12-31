@@ -44,6 +44,8 @@ import function_model
 import declarative
 import block_model
 import closure_model
+import promotion_model
+from source import PROMOTE
 import closure_schema
 from source import BLOCK_INIT, NEW_DECLARATIVE
 import syntax_families
@@ -285,6 +287,7 @@ import bindings;
 import declarative;
 import block_instantiation;
 import function_creation;
+import promotion;
 import super_access;
 import conversions;
 import numbers;
@@ -526,6 +529,9 @@ import references;"""]
                 print(f"#{annex} replaces #{insertion} under the optional web rule")
                 print(resolved.steps[rule.steps.index(note) + 1])
             rule = resolved
+        if rule.clause == PROMOTE:
+            parts.append(promotion_model.compare(rule))
+            continue
         if rule.clause in closure_schema.HEADERS:
             parts.append(closure_model.compare(rule, earlier=digest == ES2025))
             if rule.layout and rule.layout.optional_home:
