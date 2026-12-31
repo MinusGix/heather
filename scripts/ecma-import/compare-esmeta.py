@@ -27,6 +27,8 @@ import descriptor_tree
 import define_tree
 import write_tree
 import display_tree
+import batch_tree
+from source import BATCH_ENTRY
 from source import WRITE_ENTRY, LOOKUP_ENTRY
 from source import DESCRIPTOR_RULES, DEFINE_RULES
 import typed_key_tree
@@ -110,7 +112,8 @@ def compare(directory, roots, *, strict=False):
     values = gaps = 0
     sites = Counter()
     table_calls = {}
-    proofs = []
+    evaluations = []
+    properties = []
     predicates = []
     receivers = []
     widths = []
@@ -157,20 +160,20 @@ def compare(directory, roots, *, strict=False):
             if algorithm.production:
                 if algorithm.clause == TYPEOF:
                     require(calls.prose == [TYPEOF_WEB], "unexpected unparsed typeof steps")
-                    proofs.append(typeof_witness(algorithm, parsed, grammar))
+                    evaluations.append(typeof_witness(algorithm, parsed, grammar))
                     print(f"{name}: reviewed prose for Host::Web")
                     continue
                 require(not calls.prose, "unparsed Evaluation steps")
                 if algorithm.name in ("==", "!="):
-                    proofs.append(loose_witness(algorithm, parsed, grammar))
+                    evaluations.append(loose_witness(algorithm, parsed, grammar))
                     continue
                 if algorithm.name in ORDER_OPERATORS:
-                    proofs.append(order_witness(algorithm, parsed, grammar))
+                    evaluations.append(order_witness(algorithm, parsed, grammar))
                     continue
                 reader = {ASSIGNMENT: assignment_witness, DELETE: delete_witness,
                           MEMBER: property_witness, RELATIONAL: property_witness,
                           SUPER: super_witness}.get(algorithm.clause, witness)
-                proofs.append(reader(algorithm, parsed, grammar))
+                evaluations.append(reader(algorithm, parsed, grammar))
             else:
                 header = signature(parsed["head"], algorithm.receiver, RECEIVERS.get(algorithm.clause))
                 if gap := check_header(algorithm, header, strict=strict):
@@ -203,23 +206,27 @@ def compare(directory, roots, *, strict=False):
                     values += 1
                     continue
                 if algorithm.clause in REFLECT_METHODS:
-                    proofs.append(reflect_tree.witness(algorithm, parsed["body"], calls.prose))
+                    properties.append(reflect_tree.witness(algorithm, parsed["body"], calls.prose))
+                    values += 1
+                    continue
+                if algorithm.clause in BATCH_ENTRY:
+                    properties.append(batch_tree.witness(algorithm, parsed["body"], calls.prose))
                     values += 1
                     continue
                 if algorithm.clause in LOOKUP_ENTRY:
-                    proofs.append(display_tree.witness(algorithm, parsed["body"], calls.prose))
+                    properties.append(display_tree.witness(algorithm, parsed["body"], calls.prose))
                     values += 1
                     continue
                 if algorithm.clause in WRITE_ENTRY:
-                    proofs.append(write_tree.witness(algorithm, parsed["body"], calls.prose))
+                    properties.append(write_tree.witness(algorithm, parsed["body"], calls.prose))
                     values += 1
                     continue
                 if algorithm.clause in DEFINE_RULES:
-                    proofs.append(define_tree.witness(algorithm, parsed["body"], calls.prose))
+                    properties.append(define_tree.witness(algorithm, parsed["body"], calls.prose))
                     values += 1
                     continue
                 if algorithm.clause in DESCRIPTOR_RULES:
-                    proofs.append(descriptor_tree.witness(algorithm, parsed["body"], calls.prose))
+                    properties.append(descriptor_tree.witness(algorithm, parsed["body"], calls.prose))
                     values += 1
                     continue
                 if algorithm.clause in INDEX_KEYS:
@@ -346,9 +353,12 @@ def compare(directory, roots, *, strict=False):
         except (KeyError, ValueError, TypeError) as err:
             raise ValueError(f"{name}: cannot read structured algorithm: {err}") from err
 
+    require(len(evaluations) == sum(bool(a.production) for a in algorithms)
+            and len(evaluations) + values == len(algorithms),
+            "expected one grammar witness per production and one step tree per operation")
     print(f"{len(algorithms)} source bodies matched. {values} operation step trees matched after normalization.")
     print(f"{values - gaps}/{values} normalized operation signatures matched. Reviewed discrepancies: {gaps}.")
-    print(f"{len(proofs)} Evaluation targets matched their grammar productions.")
+    print(f"{len(evaluations)} Evaluation targets matched their grammar productions.")
     print(f"{sites.total()} calls audited: " + ", ".join(f"{k} × {n}" for k, n in sorted(sites.items())))
     for name in roots:
         print(plan(name, operations, arities, table_calls))
@@ -357,11 +367,12 @@ def compare(directory, roots, *, strict=False):
     path = TARGET / "ecma/esmeta.hthr"
     path.parent.mkdir(parents=True, exist_ok=True)
     imports = "import contexts;\nimport super_access;\nimport property_access;\nimport loose;\nimport order;\n\n"
-    imports += "import number_predicates;\nimport unbox;\nimport bigint_mod;\nimport bigint_arithmetic;\nimport bigint_partial;\nimport bigint_shifts;\nimport bigint_shift_floor;\nimport bigint_bitwise;\nimport number_width_laws;\nimport math_round_laws;\nimport math_float_laws;\nimport clamp_laws;\nimport radix_method;\nimport typed_array;\nimport raw_codec;\nimport array_buffer;\nimport allocation_laws;\nimport read_latest;\nimport two_observed;\nimport memory_determined;\nimport memory_restrict;\nimport view_getters;\nimport view_methods;\nimport typed_getters;\nimport typed_creation;\nimport typed_elements;\nimport typed_methods;\nimport typed_own;\nimport descriptor_kind;\nimport define_property;\nimport public_define;\nimport public_lookup;\nimport reflect;\n\n"
-    path.write_text(imports + "\n\n".join(proofs + predicates + receivers + widths + numbers + rounding + radix + arithmetic + elements + buffers + views + typed_views) + "\n", encoding="utf-8")
+    imports += "import number_predicates;\nimport unbox;\nimport bigint_mod;\nimport bigint_arithmetic;\nimport bigint_partial;\nimport bigint_shifts;\nimport bigint_shift_floor;\nimport bigint_bitwise;\nimport number_width_laws;\nimport math_round_laws;\nimport math_float_laws;\nimport clamp_laws;\nimport radix_method;\nimport typed_array;\nimport raw_codec;\nimport array_buffer;\nimport allocation_laws;\nimport read_latest;\nimport two_observed;\nimport memory_determined;\nimport memory_restrict;\nimport view_getters;\nimport view_methods;\nimport typed_getters;\nimport typed_creation;\nimport typed_elements;\nimport typed_methods;\nimport typed_own;\nimport descriptor_kind;\nimport define_property;\nimport public_define;\nimport public_lookup;\nimport define_properties;\nimport reflect;\n\n"
+    path.write_text(imports + "\n\n".join(properties + evaluations + predicates + receivers + widths + numbers + rounding + radix + arithmetic + elements + buffers + views + typed_views) + "\n", encoding="utf-8")
     subprocess.run(["scripts/capped", TARGET / "release/heather", "check", "--root", DIRECTORY,
                     "--cache", TARGET / "k1-cache", path], cwd=ROOT, check=True)
-    print(f"{len(proofs)} structured Evaluation bodies provably agree with the generated operators.")
+    print(f"{len(evaluations)} structured Evaluation bodies provably agree with the generated operators.")
+    print(f"{len(properties)} property operations agree with independent projections.")
     print(f"{len(arithmetic)} BigInt and digit methods agree with independent expression trees.")
     print(f"{len(radix)} BigInt formatting rules checked, including one unparsed representation step.")
     print(f"{len(typed_views)} buffer and TypedArray operations agree with the tree projections.")

@@ -348,6 +348,94 @@ shells each passed 646 runs over [310 Object files](https://github.com/tc39/test
 and [13 Reflect files](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7/test/built-ins/Reflect/getOwnPropertyDescriptor)
 at the pinned Test262 revision.
 
+## Which writes survive?
+
+An exception during `Object.defineProperties` can leave the target
+partly updated. Even two TypeErrors at the same key can leave
+different keys behind.
+
+```js
+function trial(badDescriptor) {
+    const target = {}
+    Object.defineProperty(target, "b", {value: 0})
+    const descriptors = {
+        a: {value: 1},
+        get b() {
+            target.seen = true
+            return badDescriptor ? null : {value: 1}
+        },
+        c: {value: 1}
+    }
+    try {
+        Object.defineProperties(target, descriptors)
+    } catch (e) {
+        if (!(e instanceof TypeError)) throw e
+    }
+    return Reflect.ownKeys(target)
+}
+
+trial(true)  // ["b", "seen"]
+trial(false) // ["b", "seen", "a"]
+```
+
+Both runs begin with a non-writable, non-configurable `b`. Its
+descriptor comes from a getter on the *other* object. The getter
+writes `seen` in both runs. Returning `null` causes
+`ToPropertyDescriptor` to throw before any collected record can
+be applied. Returning an object lets the read pass finish. Now
+`a` gets defined before the attempt to change `b` fails. The
+method never writes `c`.
+
+The [translated helper](../../examples/javascript/define_properties.hthr)
+takes a single snapshot of the source keys. For each key, it checks
+that the property still exists and is enumerable before reading
+its value. A getter can add a property too late for this list or
+remove one just in time to skip it. The internal methods for key
+enumeration and lookup are parameters. For instance, a proxy could
+throw during either operation.
+
+* [`Eval::gather_order`](../../examples/javascript/batch_order.hthr)
+  proves the recursive list builder agrees with appending each record
+  to the end of a private list. The proof includes the state on error.
+* [`Calls::read_failure`](../../examples/javascript/batch_apply.hthr)
+  returns the exception and the exact state left by the failed read.
+  It quantifies over the target's definition method.
+* [`Calls::partial_definition`](../../examples/javascript/batch_partial.hthr)
+  starts error allocation in the state left by the first refusal.
+  A thrown exception instead propagates unchanged.
+* [`Display::new_object`](../../examples/javascript/batch_create.hthr)
+  checks the fresh, extensible, empty record and its prototype for
+  `Object.create`. The parent may be null. Only `undefined` for the
+  second argument skips the descriptor pass.
+
+### What if we apply the same list twice?
+
+[`Batch::public_result`](../../examples/javascript/batch_run.hthr)
+relates the public call on an ordinary target to a traversal returning
+the first rejected key, if any, and the heap before allocating an
+error. Start from the state *after* the reads. If the key snapshot
+has no duplicates, [`OwnMethods::separate`](../../examples/javascript/batch_keys.hthr)
+proves that the resulting updates also have distinct keys. This
+holds with arbitrary effects during collection.
+
+Each definition can affect only the property at its key. So
+[`Batch::predict`](../../examples/javascript/batch_frame.hthr)
+can test every update against the same starting heap and take
+the first rejection. [`Batch::twice`](../../examples/javascript/batch_again.hthr)
+proves that replaying the collected list preserves every own
+property, the extensibility map, the prototype information and
+the remaining state. Both runs succeed or both stop at the same
+key. This covers partial success. It says nothing yet about
+running getters again or rebuilding the list from a changed object.
+
+The `define-properties` group in [the shell runner](../../scripts/ecma-import/shell_tests.py)
+covers [632 definition files](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7/test/built-ins/Object/defineProperties)
+and [320 creation files](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7/test/built-ins/Object/create).
+SpiderMonkey 128 and Node 24 and 26 passed all 1,904 runs each.
+QuickJS 2025-04-26 passed 1,902. Two require resizable buffers,
+which this version lacks. These runs exercise the engines. Heather
+checks the laws above separately.
+
 ## Reviewing another edition
 
 Run the following from the repository root.

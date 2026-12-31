@@ -1,0 +1,68 @@
+// Partial correctness of a computation that can call user code. On a
+// throw there is no successful result to constrain. The separate step
+// lemmas retain the precise exceptional state.
+import self::eval_step;
+
+namespace Eval {
+    theorem split_ok<S, A, B>(
+        a: Eval<S, A>, b: A → Eval<S, B>, s, t: S, y: B,
+        done: a.bind(b).run(s) = (Ok(y), t),
+    ): ∃ x: A, ∃ u: S, a.run(s) = (Ok(x), u) ∧ b(x).run(u) = (Ok(y), t) {
+        match h: a.run(s) {
+            (Ok(x), u) => { rw(bind, h) in done; ⟨x, u, h, done⟩ },
+            (Err(_), _) => { rw(bind, h) in done; by ground },
+        }
+    }
+
+    theorem ok_unique<S, A>(
+        a: Eval<S, A>, s, t, u: S, x, y: A,
+        left: a.run(s) = (Ok(x), t),
+        right: a.run(s) = (Ok(y), u),
+    ): x = y ∧ t = u {
+        have same := left.symm.trans(right);
+        by ground
+    }
+}
+
+namespace Eval {
+    fn OnSuccess<S, A>(e: Eval<S, A>, P: A → Sort) → Sort {
+        ∀ s: S, ∀ x: A, ∀ t: S, e.run(s) = (Ok(x), t) → P(x)
+    }
+
+    theorem on_pure<S, A>(v: A, P: A → Sort, fact: P(v)): OnSuccess<S, A>(pure(v), P) {
+        λ s x t result => {
+            have same := ok_unique(pure(v), s, s, t, v, x, Refl(), result).left;
+            rw(-same);
+            fact
+        }
+    }
+
+    theorem on_bind<S, A, B>(
+        e: Eval<S, A>, f: A → Eval<S, B>, P: A → Sort, Q: B → Sort,
+        first: e.OnSuccess(P),
+        next: ∀ a: A, P(a) → f(a).OnSuccess(Q),
+    ): e.bind(f).OnSuccess(Q) {
+        λ s y t result => {
+            have ⟨a, u, ok, later⟩ := split_ok(e, f, s, t, y, result);
+            next(a, first(s, a, u, ok), u, y, t, later)
+        }
+    }
+
+    theorem on_then<S, A, B>(
+        e: Eval<S, A>, f: A → Eval<S, B>, P: B → Sort,
+        next: ∀ a: A, f(a).OnSuccess(P),
+    ): e.bind(f).OnSuccess(P) {
+        λ s y t result => {
+            have ⟨a, u, _, later⟩ := split_ok(e, f, s, t, y, result);
+            next(a, u, y, t, later)
+        }
+    }
+
+    theorem on_map<S, A, B>(
+        e: Eval<S, A>, f: A → B, P: A → Sort, Q: B → Sort,
+        first: e.OnSuccess(P),
+        next: ∀ a: A, P(a) → Q(f(a)),
+    ): e.map(f).OnSuccess(Q) {
+        on_bind(e, λ a => pure(f(a)), P, Q, first, λ a h => on_pure(f(a), Q, next(a, h)))
+    }
+}

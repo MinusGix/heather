@@ -1,0 +1,80 @@
+// A failed first pass can have arbitrary getter effects. It performs
+// no definition on behalf of ObjectDefineProperties. A successful pass
+// freezes the list of internal descriptors used by every later write.
+import self::batch_read;
+
+namespace Calls {
+    fn apply_update<S>(vm: Calls<S>, id: ℕ, method: DefineMethod<S, Bool>, u: PropertyUpdate) → Eval<S, Unit> {
+        vm.ops.define_property_or_throw(id, u.key, u.desc, method)
+    }
+
+    fn apply_all<S>(
+        vm: Calls<S>,
+        id: ℕ,
+        method: DefineMethod<S, Bool>,
+        pending: List<PropertyUpdate>,
+    ) → Eval<S, Value> {
+        Eval::for_each(pending, vm.apply_update(id, method)).map(λ _ => Object(id))
+    }
+
+    theorem properties_reject<S>(
+        vm: Calls<S>, host: Host, target: Primitive, input: Value, own: OwnMethods<S>, method: DefineMethod<S, Bool>,
+    ): vm.object_define_properties(host, target.value(), input, own, method) = vm.ops.error(TypeError) {
+        match target {
+            Plain(x) => match x {
+                _ => Refl(),
+            },
+            SymbolId(_) => Refl(),
+        }
+    }
+
+    theorem two_passes<S>(
+        vm: Calls<S>, host: Host, id: ℕ, input: Value, own: OwnMethods<S>, method: DefineMethod<S, Bool>,
+    ): vm.object_define_properties(host, Object(id), input, own, method) =
+        own.prepare(vm, host, input).bind(vm.apply_all(id, method))
+    {
+        Refl()
+    }
+
+    theorem prepare_error<S>(
+        vm: Calls<S>, host: Host, id: ℕ, input: Value, own: OwnMethods<S>, method: DefineMethod<S, Bool>, s, t: S,
+        ex: Value,
+        failed: own.prepare(vm, host, input).run(s) = (Err(ex), t),
+    ): vm.object_define_properties(host, Object(id), input, own, method).run(s) = (Err(ex), t) {
+        rw(two_passes);
+        Eval::bind_err(e = own.prepare(vm, host, input), s = s, failed, vm.apply_all(id, method))
+    }
+
+    theorem prepared<S>(
+        vm: Calls<S>, host: Host, id: ℕ, input: Value, own: OwnMethods<S>, method: DefineMethod<S, Bool>, s, t: S,
+        pending: List<PropertyUpdate>,
+        done: own.prepare(vm, host, input).run(s) = (Ok(pending), t),
+    ): vm.object_define_properties(host, Object(id), input, own, method).run(s) =
+        vm.apply_all(id, method, pending).run(t)
+    {
+        rw(two_passes);
+        Eval::bind_ok(e = own.prepare(vm, host, input), s = s, done, vm.apply_all(id, method))
+    }
+
+    theorem read_failure<S>(
+        vm: Calls<S>, host: Host, id, props: ℕ, input: Value, own: OwnMethods<S>, method: DefineMethod<S, Bool>,
+        s, boxed, seen, before, final: S, left, right: List<PropertyKey>, k: PropertyKey, prefix: List<PropertyUpdate>,
+        ex: Value,
+        started: vm.ops.to_object(input).run(s) = (Ok(props), boxed),
+        snapshot: own.keys(props).run(boxed) = (Ok(left ++ [k, ..right]), seen),
+        earlier: Eval::gather(left, own.read_update(vm, host, props)).run(seen) = (Ok(prefix), before),
+        threw: own.read_update(vm, host, props, k).run(before) = (Err(ex), final),
+    ): vm.object_define_properties(host, Object(id), input, own, method).run(s) = (Err(ex), final) {
+        have failed := Eval::gather_stop(left, right, own.read_update(vm, host, props), prefix, k,
+            seen, before, final, ex, earlier, threw);
+        have first := own.snapshot(vm, host, input, props, left ++ [k, ..right], s, boxed, seen, started, snapshot);
+        vm.prepare_error(host, id, input, own, method, s, final, ex, first.trans(failed))
+    }
+
+    theorem written<S>(
+        vm: Calls<S>, id: ℕ, method: DefineMethod<S, Bool>, pending: List<PropertyUpdate>, s, t: S,
+        done: Eval::for_each(pending, vm.apply_update(id, method)).run(s) = (Ok(()), t),
+    ): vm.apply_all(id, method, pending).run(s) = (Ok(Object(id)), t) {
+        Eval::bind_ok(done, λ _ => Eval::pure(Object(id)))
+    }
+}

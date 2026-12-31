@@ -1,0 +1,76 @@
+// Run just the second pass on ordinary objects. Keep a failed key
+// separate from allocating its TypeError. The state is the heap just
+// after the last attempted write, including all successful earlier ones.
+import self::batch_partial;
+import self::define_twice;
+import std::data::list::keyed;
+
+namespace Batch {
+    fn check<X>(h: ObjectHeap<X>, id: ℕ, p: PropertyUpdate) → Bool × Option<OwnProperty> {
+        p.desc.cell(h.extensible(id), h.own(id, p.key))
+    }
+
+    fn advance<X>(h: ObjectHeap<X>, id: ℕ, p: PropertyUpdate) → ObjectHeap<X> {
+        ObjectHeap::define_own(id, p.key, p.desc).run(h).snd
+    }
+
+    fn run<X>(id: ℕ, updates: List<PropertyUpdate>) → ObjectHeap<X> → (Option<PropertyKey> × ObjectHeap<X>) {
+        match updates {
+            [] => λ h => (None, h),
+            [p, .._] with (rest) => λ h => {
+                let next := advance(h, id, p);
+                if check(h, id, p).fst { rest(next) } else { (Some(p.key), next) }
+            },
+        }
+    }
+
+    fn finish<X>(
+        vm: Calls<ObjectHeap<X>>,
+        id: ℕ,
+        answer: Option<PropertyKey> × ObjectHeap<X>,
+    ) → Result<Value, Value> × ObjectHeap<X> {
+        match answer.fst {
+            None => (Ok(Object(id)), answer.snd),
+            Some(_) => vm.ops.error(TypeError).run(answer.snd),
+        }
+    }
+
+    theorem step<X>(h: ObjectHeap<X>, id: ℕ, p: PropertyUpdate):
+        ObjectHeap::define_own(id, p.key, p.desc).run(h) = (Ok(check(h, id, p).fst), advance(h, id, p))
+    {
+        let r := ObjectHeap::define_own(id, p.key, p.desc).run(h);
+        have ok := h.result_at(id, p.key, p.desc).left;
+        cong_fn(λ (b: Result<Bool, Value>) => (b, r.snd), ok)
+    }
+
+    theorem ordinary<X>(vm: Calls<ObjectHeap<X>>, id: ℕ, updates: List<PropertyUpdate>):
+        ∀ h: ObjectHeap<X>, vm.apply_all(id, ObjectHeap::define_own, updates).run(h) = finish(vm, id, run(id, updates, h))
+    {
+        match updates {
+            [] => λ h => Refl(),
+            [p, ..tail] with (ih) => λ h => {
+                let next := advance(h, id, p);
+                have defined := step(h, id, p);
+                rw(run);
+                match b: check(h, id, p).fst {
+                    false => {
+                        vm.write_false(id, ObjectHeap::define_own, p, tail, h, next, defined)
+                    },
+                    true => {
+                        vm.write_one(id, ObjectHeap::define_own, p, tail, h, next, defined).trans(ih(next))
+                    },
+                }
+            },
+        }
+    }
+
+    theorem public_result<X>(
+        vm: Calls<ObjectHeap<X>>, host: Host, id: ℕ, input: Value, own: OwnMethods<ObjectHeap<X>>, h, t: ObjectHeap<X>,
+        updates: List<PropertyUpdate>,
+        ready: own.prepare(vm, host, input).run(h) = (Ok(updates), t),
+    ): vm.object_define_properties(host, Object(id), input, own, ObjectHeap::define_own).run(h) =
+        finish(vm, id, run(id, updates, t))
+    {
+        vm.prepared(host, id, input, own, ObjectHeap::define_own, h, t, updates, ready).trans(ordinary(vm, id, updates, t))
+    }
+}

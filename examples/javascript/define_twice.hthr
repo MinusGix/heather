@@ -55,24 +55,34 @@ namespace ObjectHeap {
         }
     }
 
+    theorem same_of_cell<X>(
+        h: ObjectHeap<X>, id: ℕ, key: PropertyKey, d: PropertyDescriptor,
+        same: d.cell(h.extensible(id), h.own(id, key)).snd = h.own(id, key),
+    ): define_own(id, key, d).run(h).snd.same_state(h) {
+        let end := define_own(id, key, d).run(h).snd;
+        have ⟨still, path, extra, rest⟩ := h.other_state(id, key, d);
+        have here := h.result_at(id, key, d).right.trans(same);
+        ⟨still, path, extra, everywhere(end, h, id, key, here, rest)⟩
+    }
+
     theorem define_twice<X>(h: ObjectHeap<X>, id: ℕ, key: PropertyKey, d: PropertyDescriptor): {
         let once := define_own(id, key, d).run(h);
         let twice := define_own(id, key, d).run(once.snd);
         twice.fst = once.fst ∧ twice.snd.same_state(once.snd)
     } {
         let after := define_own(id, key, d).run(h).snd;
-        let end := define_own(id, key, d).run(after).snd;
         have ⟨reported, installed⟩ := h.result_at(id, key, d);
-        have ⟨again, now⟩ := after.result_at(id, key, d);
+        have again := after.result_at(id, key, d).left;
         have ext := h.other_state(id, key, d).left;
         have stable: d.cell(after.extensible(id), after.own(id, key)) = d.cell(h.extensible(id), h.own(id, key)) := {
             rw(ext, installed);
             d.repeat(h.extensible(id), h.own(id, key))
         };
         rw(stable) in again;
-        rw(stable) in now;
-        have ⟨still, path, extra, rest⟩ := after.other_state(id, key, d);
-        have keys := everywhere(end, after, id, key, now.trans(installed.symm), rest);
-        ⟨again.trans(reported.symm), still, path, extra, keys⟩
+        have same: d.cell(after.extensible(id), after.own(id, key)).snd = after.own(id, key) := {
+            rw(stable);
+            installed.symm
+        };
+        ⟨again.trans(reported.symm), after.same_of_cell(id, key, d, same)⟩
     }
 }

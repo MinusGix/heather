@@ -1,27 +1,7 @@
 // Invert success, retaining every intermediate state. This lets later
 // proofs reason about a descriptor whose getters may execute arbitrary code.
 import self::descriptor_trace;
-
-namespace Eval {
-    theorem split_ok<S, A, B>(
-        a: Eval<S, A>, b: A → Eval<S, B>, s, t: S, y: B,
-        done: a.bind(b).run(s) = (Ok(y), t),
-    ): ∃ x: A, ∃ u: S, a.run(s) = (Ok(x), u) ∧ b(x).run(u) = (Ok(y), t) {
-        match h: a.run(s) {
-            (Ok(x), u) => { rw(bind, h) in done; ⟨x, u, h, done⟩ },
-            (Err(_), _) => { rw(bind, h) in done; by ground },
-        }
-    }
-
-    theorem ok_unique<S, A>(
-        a: Eval<S, A>, s, t, u: S, x, y: A,
-        left: a.run(s) = (Ok(x), t),
-        right: a.run(s) = (Ok(y), u),
-    ): x = y ∧ t = u {
-        have same := left.symm.trans(right);
-        by ground
-    }
-}
+import self::eval_success;
 
 namespace Calls {
     theorem fields_of_result<S>(

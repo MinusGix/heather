@@ -146,6 +146,10 @@ IN = "test/language/expressions/in"
 NONEXTENSIBLE = "test/language/statements/class"
 ELEMENTS = NONEXTENSIBLE + "/elements"
 OBJECT_EXT = "test/built-ins/Object/isExtensible"
+BATCH = {
+    "test/built-ins/Object/defineProperties": "a5e57a3a87c8900f2fd637c6de626905337bb80b11aa56e61d7d19ba25e4728a",
+    "test/built-ins/Object/create": "37d1fcf2a70748e8714d51a012d09a6314b7b8b2565210ae2d509ed202ac0d91",
+}
 PUBLIC_LOOKUP = {
     "test/built-ins/Reflect/getOwnPropertyDescriptor": "83d6588d9d8ee23c87b27e4241a214d21fe057711510e3857de38679fad4a624",
     "test/built-ins/Object/getOwnPropertyDescriptor": "f3581573af39bdf4c3ae6a7c6a138b142610efd0ed61967c129f39aae8b4628f",
@@ -285,6 +289,9 @@ HELPERS = {
     **{p: ("propertyHelper.js", "isConstructor.js") for p in REFLECT_METHODS},
     "test/built-ins/Reflect/getOwnPropertyDescriptor": ("propertyHelper.js", "compareArray.js", "isConstructor.js"),
     "test/built-ins/Object/getOwnPropertyDescriptor": ("propertyHelper.js", "isConstructor.js"),
+    "test/built-ins/Object/defineProperties":
+        ("propertyHelper.js", "isConstructor.js", "compareArray.js", "resizableArrayBufferUtils.js"),
+    "test/built-ins/Object/create": ("propertyHelper.js", "isConstructor.js"),
     "test/built-ins/Reflect/defineProperty": ("propertyHelper.js", "isConstructor.js"),
     "test/built-ins/Object/defineProperty":
         ("propertyHelper.js", "isConstructor.js", "compareArray.js", "resizableArrayBufferUtils.js"),
@@ -298,6 +305,7 @@ HELPERS = {
 PINS = {
     **REFLECT_METHODS,
     **PUBLIC_DEFINE,
+    **BATCH,
     **PUBLIC_LOOKUP,
     **TYPED_GETTERS,
     **TYPED_CONSTRUCTORS,
@@ -394,7 +402,7 @@ LABELS = {LT: "<", GT: ">", LE: "<=", GE: ">=",
           DELETE: "delete", WITH: "with", SUPER: "super property", IN: "in", ELEMENTS: "class elements",
           NONEXTENSIBLE: "Stage 3 nonextensible-applies-to-private"}
 LABELS.update({folder: folder.removeprefix("test/built-ins/").replace("/", ".") for folder in PINS
-               if folder in VIEWS or folder in REFLECT_METHODS or folder in PUBLIC_DEFINE or folder in PUBLIC_LOOKUP
+               if folder in VIEWS or folder in REFLECT_METHODS or folder in PUBLIC_DEFINE or folder in PUBLIC_LOOKUP or folder in BATCH
                or folder.startswith(("test/built-ins/Map/", "test/built-ins/Set/", "test/built-ins/Number/",
                                      "test/built-ins/String/", "test/built-ins/StringIteratorPrototype/",
                                      "test/built-ins/BigInt/", "test/built-ins/Boolean/", "test/built-ins/Symbol/"))})
@@ -404,7 +412,7 @@ LABELS.update({folder: "BigInt " + folder.rsplit("/", 1)[1] for folder in BIGINT
 LABELS[SYMBOL_PRIMITIVE] = "Symbol.prototype[Symbol.toPrimitive]"
 GROUPS = {"reflect": tuple(REFLECT_METHODS), "typed-own": tuple(TYPED_OWN),
           "typed-define": tuple(TYPED_DEFINE), "public-define": tuple(PUBLIC_DEFINE),
-          "public-lookup": tuple(PUBLIC_LOOKUP),
+          "public-lookup": tuple(PUBLIC_LOOKUP), "define-properties": tuple(BATCH),
           "typed-index": tuple(TYPED_INDEX), "typed-create": tuple(TYPED_CONSTRUCTORS), "typed-views": tuple(TYPED_GETTERS),
           "views": VIEW_GETTERS, "view-access": tuple(VIEW_METHODS),
           "collections": (MAP_GET, MAP_HAS, MAP_SET, MAP_DELETE, MAP_CLEAR, MAP_SIZE,
@@ -638,9 +646,9 @@ def run_group(engine, folder, scripts, tests):
     unsupported = {}
     count = 0
     with TemporaryDirectory(dir=TARGET) as directory:
-        fresh = folder in PUBLIC_DEFINE or folder in PUBLIC_LOOKUP
+        fresh = folder in PUBLIC_DEFINE or folder in PUBLIC_LOOKUP or folder in BATCH
         node = script_mode(engine, directory, fresh=fresh)
-        uses_buffers = folder in VIEWS or folder == "test/built-ins/Object/defineProperty"
+        uses_buffers = folder in VIEWS or folder in ("test/built-ins/Object/defineProperty", "test/built-ins/Object/defineProperties")
         features = view_capabilities(engine, directory) if uses_buffers else {}
         for name, source in tests.items():
             extra = includes(source, scripts, folder)

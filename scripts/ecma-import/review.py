@@ -34,6 +34,9 @@ import write_emit
 from source import WRITE_ENTRY, LOOKUP_ENTRY
 import display_model
 import display_emit
+from source import BATCH_ENTRY
+import batch_emit
+import batch_model
 import typed_key
 import typed_key_emit
 import reflect_model
@@ -263,6 +266,7 @@ import descriptor_kind;
 import define_property;
 import public_define;
 import public_lookup;
+import define_properties;
 import reflect;
 import bigint_text;
 import bigint_arithmetic;
@@ -441,6 +445,9 @@ import references;"""]
             continue
         if rule.clause in REFLECT_METHODS:
             parts.append(reflect_emit.compare(rule, reflect_model.read(rule)))
+            continue
+        if rule.clause in BATCH_ENTRY:
+            parts.append(batch_emit.compare(rule, batch_model.read(rule).plan))
             continue
         if rule.clause in LOOKUP_ENTRY:
             parts.append(display_emit.compare(rule, display_model.read(rule).plan))

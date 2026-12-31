@@ -1,0 +1,90 @@
+// At the start of the second pass, every descriptor for a different
+// key can be checked independently. Writes leave extensibility and the
+// current property at all other keys untouched.
+import self::batch_run;
+
+namespace Batch {
+    fn Apart(updates: List<PropertyUpdate>, k: PropertyKey) → Sort {
+        ∀ p ∈ updates, p.key ≠ k
+    }
+
+    fn Separate(updates: List<PropertyUpdate>) → Sort {
+        UniqueKeys(updates, λ p => p.key)
+    }
+
+    theorem another<X>(h: ObjectHeap<X>, id: ℕ, p: PropertyUpdate, k: PropertyKey, other: p.key ≠ k):
+        advance(h, id, p).extensible(id) = h.extensible(id) ∧ advance(h, id, p).own(id, k) = h.own(id, k)
+    {
+        have diff := Reflects::eq_false(_, PropertyKey.eq_reflects(k, p.key), λ eq => other(eq.symm));
+        have keep := h.other_state(id, p.key, p.desc);
+        ⟨cong_fn(λ (f: ℕ → Bool) => f(id), keep.left), keep.right.right.right(id, k, by ground(diff))⟩
+    }
+
+    theorem untouched<X>(id: ℕ, updates: List<PropertyUpdate>, k: PropertyKey):
+        ∀ h: ObjectHeap<X>, Apart(updates, k)
+            → run(id, updates, h).snd.extensible(id) = h.extensible(id)
+                ∧ run(id, updates, h).snd.own(id, k) = h.own(id, k)
+    {
+        match updates {
+            [] => λ _ _ => ⟨Refl(), Refl()⟩,
+            [p, ..tail] with (ih) => λ h other => {
+                have first := another(h, id, p, k, other(p, mem_head(p, tail)));
+                rw(run);
+                match check(h, id, p).fst {
+                    false => first,
+                    true => {
+                        have last := ih(advance(h, id, p), λ x hx => other(x, mem_cons(x, p, tail, hx)));
+                        ⟨last.left.trans(first.left), last.right.trans(first.right)⟩
+                    },
+                }
+            },
+        }
+    }
+
+    theorem preserved<X>(
+        id: ℕ, h: ObjectHeap<X>, p: PropertyUpdate, updates: List<PropertyUpdate>,
+        other: Apart(updates, p.key),
+    ): check(run(id, updates, h).snd, id, p) = check(h, id, p) {
+        have kept := untouched(id, updates, p.key, h, other);
+        rw(check, kept.left, kept.right);
+        Refl()
+    }
+
+    // Every test below refers to h, the heap before the first write.
+    fn first_denial<X>(id: ℕ, h: ObjectHeap<X>, updates: List<PropertyUpdate>) → Option<PropertyKey> {
+        match updates {
+            [] => None,
+            [p, .._] with (rest) => if check(h, id, p).fst { rest } else { Some(p.key) },
+        }
+    }
+
+    theorem still_first<X>(id: ℕ, h: ObjectHeap<X>, p: PropertyUpdate, tail: List<PropertyUpdate>):
+        Apart(tail, p.key) → first_denial(id, advance(h, id, p), tail) = first_denial(id, h, tail)
+    {
+        match tail {
+            [] => λ _ => Refl(),
+            [x, ..xs] with (ih) => λ other => {
+                have keep := another(h, id, p, x.key, λ eq => other(x, mem_head(x, xs), eq.symm));
+                have same: check(advance(h, id, p), id, x) = check(h, id, x) := by rw(check, keep.left, keep.right);
+                have rest := ih(λ y hy => other(y, mem_cons(y, x, xs, hy)));
+                rw(first_denial, same, rest);
+                Refl()
+            },
+        }
+    }
+
+    theorem predict<X>(id: ℕ, updates: List<PropertyUpdate>):
+        ∀ h: ObjectHeap<X>, Separate(updates) → run(id, updates, h).fst = first_denial(id, h, updates)
+    {
+        match updates {
+            [] => λ _ _ => Refl(),
+            [p, ..tail] with (ih) => λ h unique => {
+                rw(run, first_denial);
+                match check(h, id, p).fst {
+                    false => Refl(),
+                    true => ih(advance(h, id, p), unique.right).trans(still_first(id, h, p, tail, unique.left)),
+                }
+            },
+        }
+    }
+}

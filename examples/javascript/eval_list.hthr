@@ -1,0 +1,50 @@
+// Finite forward iteration shared by field initialization and descriptor operations.
+import self::evaluation;
+
+// Forward iteration with ? on each step. A throw retains the state
+// already reached and suppresses every later effect.
+fn Eval::for_each<S, A>(items: List<A>, step: A → Eval<S, Unit>) → Eval<S, Unit> {
+    match items {
+        [] => Eval::pure(()),
+        [head, .._] with (rest) => {
+            <- step(head);
+            rest
+        },
+    }
+}
+
+namespace Eval {
+    theorem for_each_append<S, A>(xs, ys: List<A>, step: A → Eval<S, Unit>):
+        ∀ s: S, for_each(xs ++ ys, step).run(s) = for_each(xs, step).bind(λ _ => for_each(ys, step)).run(s)
+    {
+        match xs {
+            [] => λ _ => Refl(),
+            [a, ..tail] with (ih) => λ s => {
+                let rest := λ (_: Unit) => for_each(tail, step);
+                let last := λ (_: Unit) => for_each(ys, step);
+                have split := sequence(step(a), rest, last, s);
+                have prefix := then_eq(
+                    step(a), λ _ => for_each(tail ++ ys, step), λ _ => for_each(tail, step).bind(last), s,
+                    λ _ t => ih(t),
+                );
+                prefix.trans(split)
+            },
+        }
+    }
+}
+
+// A forward loop with at most one append per step. This is the only
+// reader of the result list until the loop is over. Its contents can
+// therefore be built by cons, without exposing an accumulator to step.
+fn Eval::gather<S, A, B>(items: List<A>, step: A → Eval<S, Option<B>>) → Eval<S, List<B>> {
+    match items {
+        [] => Eval::pure([]),
+        [head, .._] with (rest) => {
+            let x <- step(head);
+            match x {
+                None => rest,
+                Some(v) => rest.map(λ tail => [v, ..tail]),
+            }
+        },
+    }
+}

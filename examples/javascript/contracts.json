@@ -160,6 +160,9 @@
     "sec-conditional-operator-runtime-semantics-evaluation": 20675,
     "sec-assignment-operators-runtime-semantics-evaluation": 20743,
     "sec-comma-operator-runtime-semantics-evaluation": 21290,
+    "sec-object.create": 30585,
+    "sec-object.defineproperties": 30598,
+    "sec-objectdefineproperties": 30607,
     "sec-object.defineproperty": 30633,
     "sec-object.getownpropertydescriptor": 30686,
     "sec-object.is": 30785,
@@ -419,6 +422,12 @@
       "kind": "method",
       "line": 3113,
       "header": "(_propertyKey_) → Boolean"
+    },
+    "[[OwnPropertyKeys]]": {
+      "clause": "table-essential-internal-methods",
+      "kind": "method",
+      "line": 3124,
+      "header": "( ) → List of property keys"
     },
     "[[Call]]": {
       "clause": "table-additional-essential-internal-methods-of-function-objects",

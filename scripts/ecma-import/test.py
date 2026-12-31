@@ -53,6 +53,7 @@ import typed_key_tree
 import descriptor_editions
 import descriptor_tree
 import display_tree
+from source import BATCH, BATCH_ENTRY, COLLECT_DESCRIPTORS, DEFINE_PROPERTIES, OBJECT_CREATE
 from source import LOOKUP_ENTRY, FROM_DESCRIPTOR, LOOKUP_OBJECT, LOOKUP_REFLECT, PUBLIC_LOOKUP
 import define_tree
 import write_tree
@@ -446,11 +447,11 @@ class Import(unittest.TestCase):
                                         CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, TYPED_ARRAY, RAW_BYTES, BUFFER, VIEW_WITNESS, VIEW_GETTERS, VIEW_IO, VIEW_BUILTINS,
                                         TYPED_WITNESS, TYPED_GETTERS, TYPED_CREATION, TYPED_ELEMENTS,
                                         CANONICAL_SOURCE, TYPED_METHODS, REFLECT, OWN_LOOKUP, TYPED_OWN,
-                                        DESCRIPTOR_SOURCE, DEFINE_SOURCE, PUBLIC_DEFINE, PUBLIC_LOOKUP, BIGINT_TEXT, UNBOX})
+                                        DESCRIPTOR_SOURCE, DEFINE_SOURCE, PUBLIC_DEFINE, PUBLIC_LOOKUP, BATCH, BIGINT_TEXT, UNBOX})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 298)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 301)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -502,8 +503,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (311, 1843))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (299, 1787, 83))
+        self.assertEqual((full["blocks"], full["steps"]), (314, 1862))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (302, 1806, 83))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -1186,6 +1187,58 @@ class SourceMap(unittest.TestCase):
             with self.subTest(key=k, before=before):
                 self.assertNotIn(needle, emit(rule)[0])
                 self.assertIn(needle, emit(changed)[0])
+
+    def test_define_properties_finishes_the_key_pass_before_writing(self):
+        rules = {r.clause: r for r in self.rules if r.clause in BATCH_ENTRY}
+        self.assertEqual(set(rules), BATCH_ENTRY.keys())
+        for k, old, new in (
+            (OBJECT_CREATE, " and _O_ is not *null*", ""),
+            (OBJECT_CREATE, "OrdinaryObjectCreate(_O_)", "OrdinaryObjectCreate(_Properties_)"),
+            (OBJECT_CREATE, "is not *undefined*", "is *undefined*"),
+            (OBJECT_CREATE, "Return ? ObjectDefineProperties", "Return ! ObjectDefineProperties"),
+            (OBJECT_CREATE, "Return _obj_", "Return _O_"),
+            (DEFINE_PROPERTIES, "If _O_", "If _Properties_"),
+            (DEFINE_PROPERTIES, "(_O_, _Properties_)", "(_Properties_, _O_)"),
+            (COLLECT_DESCRIPTORS, "ToObject(_Properties_)", "ToObject(_O_)"),
+            (COLLECT_DESCRIPTORS, "effects=\"user-code\"", "effects=\"other\""),
+            (COLLECT_DESCRIPTORS, "_props_.[[OwnPropertyKeys]]", "_O_.[[OwnPropertyKeys]]"),
+            (COLLECT_DESCRIPTORS, "[[OwnPropertyKeys]]()", "[[OwnPropertyKeys]](_O_)"),
+            (COLLECT_DESCRIPTORS, "_nextKey_ of _keys_", "_props_ of _keys_"),
+            (COLLECT_DESCRIPTORS, "_nextKey_ of _keys_", "_nextKey_ of _descriptors_"),
+            (COLLECT_DESCRIPTORS, "[[GetOwnProperty]](_nextKey_)", "[[GetOwnProperty]](_O_)"),
+            (COLLECT_DESCRIPTORS, "is not *undefined* and", "is *undefined* or"),
+            (COLLECT_DESCRIPTORS, "_propDesc_.[[Enumerable]]", "_propDesc_.[[Configurable]]"),
+            (COLLECT_DESCRIPTORS, "? Get(_props_,", "? Get(_O_,"),
+            (COLLECT_DESCRIPTORS, "? ToPropertyDescriptor", "! ToPropertyDescriptor"),
+            (COLLECT_DESCRIPTORS, "[[Key]]: _nextKey_", "[[Key]]: _props_"),
+            (COLLECT_DESCRIPTORS, "[[Descriptor]]: _desc_", "[[Descriptor]]: _propDesc_"),
+            (COLLECT_DESCRIPTORS, "to _descriptors_", "to _keys_"),
+            (COLLECT_DESCRIPTORS, "of _descriptors_", "of _keys_"),
+            (COLLECT_DESCRIPTORS, "DefinePropertyOrThrow(_O_", "DefinePropertyOrThrow(_props_"),
+            (COLLECT_DESCRIPTORS, "_property_.[[Descriptor]]", "_property_.[[Key]]"),
+            (COLLECT_DESCRIPTORS, "Return _O_", "Return _props_"),
+        ):
+            r = rules[k]
+            edit = replace(r, steps=tuple(step.replace(old, new) for step in r.steps))
+            with self.subTest(clause=k, old=old):
+                self.assertNotEqual(r.steps, edit.steps)
+                with self.assertRaises(ValueError):
+                    emit(edit)
+                with self.assertRaises(ValueError):
+                    check_rule(edit, self.interfaces)
+        rule = rules[COLLECT_DESCRIPTORS]
+        renamed = replace(rule, steps=tuple(s.replace("_nextKey_", "_next_") for s in rule.steps))
+        updated = replace(rule, steps=("1. Set _Properties_ to ? ToObject(_Properties_).",
+                                       *(s.replace("_props_", "_Properties_") for s in rule.steps[1:])))
+        for same in (renamed, updated):
+            check_rule(same, self.interfaces)
+            self.assertEqual(emit(same), emit(rule))
+        inverted = replace(rule, steps=tuple(s.replace("*true*", "*false*") for s in rule.steps))
+        self.assertIn("p.enumerable() == false", emit(inverted)[0])
+        for steps in (rule.steps[:3] + rule.steps[9:11] + rule.steps[3:9] + rule.steps[11:],
+                      rule.steps[:6] + rule.steps[7:8] + rule.steps[6:7] + rule.steps[8:]):
+            with self.assertRaises(ValueError):
+                emit(replace(rule, steps=steps))
 
     def test_descriptor_creation_and_lookup_preserve_order_and_effects(self):
         rules = {r.clause: r for r in self.rules if r.clause in LOOKUP_ENTRY}
@@ -2725,8 +2778,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 298, "steps": 1787, "tests": 630, "assertions": 83, "calls": 685,
-            "propagate": 377, "normal": 24, "refinements": 117, "from_assertions": 8, "suppressed": 4,
+            "rules": 301, "steps": 1806, "tests": 634, "assertions": 83, "calls": 694,
+            "propagate": 385, "normal": 24, "refinements": 117, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -2793,7 +2846,11 @@ class SourceMap(unittest.TestCase):
 
     def test_interfaces_and_pins(self):
         data = json.loads(self.declarations)
-        self.assertEqual(len(data["interfaces"]), 30)
+        self.assertEqual(len(data["interfaces"]), 31)
+        keys = self.interfaces["[[OwnPropertyKeys]]"]
+        self.assertEqual((keys.receiver, keys.inputs, keys.result, keys.completion), ("Object", (), "List<Key>", True))
+        batch = self.interfaces["ObjectDefineProperties"]
+        self.assertEqual((batch.inputs, batch.result, batch.completion), (("Object", "Value"), "Object", True))
         for name in ("IsAccessorDescriptor", "IsDataDescriptor", "IsGenericDescriptor"):
             self.assertNotIn(name, data["interfaces"])
             self.assertEqual(self.interfaces[name].inputs, ("Descriptor",))
@@ -6621,6 +6678,18 @@ class Check(unittest.TestCase):
         self.reject_mutation(VIEW_GETTERS, "Object(view.buffer)", "Object(view.offset)", "view_dispatch.hthr")
         self.reject_mutation(DIRECTORY / "view_state.hthr", "events = pair.snd", "events = state.events",
                              "view_changes.hthr")
+
+    def test_batch_requires_snapshot_order_and_both_passes(self):
+        for old, new in (("own.lookup(props, key)", "own.lookup(props + 1, key)"),
+                         ("get_object(props, key)", "get_object(props + 1, key)"),
+                         ("p.enumerable() == true", "p.enumerable() == false"),
+                         ("own.keys(props)", "own.keys(props + 1)")):
+            self.reject_mutation(BATCH, old, new, "batch_read.hthr")
+        self.reject_mutation(BATCH, "define_property_or_throw(obj, p.key", "define_property_or_throw(obj + 1, p.key",
+                             "batch_apply.hthr")
+        self.reject_mutation(BATCH, "create(proto, None)", "create(None, None)", "batch_create.hthr")
+        self.reject_mutation(BATCH.with_name("eval_list.hthr"), "rest.map(λ tail => [v, ..tail])",
+                             "rest.map(λ tail => tail ++ [v])", "batch_order.hthr")
 
     def test_returned_descriptors_require_the_right_keys_order_and_creation(self):
         self.reject_mutation(PUBLIC_LOOKUP, "let obj <- vm.ops.to_object(target)", "let obj <- vm.ops.to_object(input)",

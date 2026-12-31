@@ -1,0 +1,76 @@
+// Completion of a first pass supplies the very same immutable list to
+// all internal methods, even if one of them changes the source. A false
+// result allocates on the state left by that method. No rollback occurs.
+import self::batch_apply;
+
+namespace Calls {
+    theorem write_prefix<S>(
+        vm: Calls<S>, id: ℕ, method: DefineMethod<S, Bool>, left, right: List<PropertyUpdate>, s, t: S,
+        done: Eval::for_each(left, vm.apply_update(id, method)).run(s) = (Ok(()), t),
+    ): vm.apply_all(id, method, left ++ right).run(s) = vm.apply_all(id, method, right).run(t) {
+        let step := vm.apply_update(id, method);
+        have first := Eval::for_each_append(left, right, step, s);
+        have rest := Eval::bind_ok(e = Eval::for_each(left, step), s = s, done, λ _ => Eval::for_each(right, step));
+        have eq := first.trans(rest);
+        rw(apply_all, Eval::map, Eval::bind, eq);
+        Refl()
+    }
+
+    theorem write_one<S>(
+        vm: Calls<S>, id: ℕ, method: DefineMethod<S, Bool>, x: PropertyUpdate, tail: List<PropertyUpdate>, s, t: S,
+        done: method(id, x.key, x.desc).run(s) = (Ok(true), t),
+    ): vm.apply_all(id, method, [x, ..tail]).run(s) = vm.apply_all(id, method, tail).run(t) {
+        have success: Eval::for_each([x], vm.apply_update(id, method)).run(s) = (Ok(()), t) := {
+            have yes: vm.apply_update(id, method, x).run(s) = (Ok(()), t) := {
+                rw(apply_update, PropertyOps::define_property_or_throw, Eval::bind, done);
+                Refl()
+            };
+            rw(Eval::for_each, Eval::bind, yes);
+            Refl()
+        };
+        vm.write_prefix(id, method, [x], tail, s, t, success)
+    }
+
+    theorem write_failure<S>(
+        vm: Calls<S>, id: ℕ, method: DefineMethod<S, Bool>, x: PropertyUpdate, tail: List<PropertyUpdate>, s, t: S,
+        ex: Value,
+        failed: vm.apply_update(id, method, x).run(s) = (Err(ex), t),
+    ): vm.apply_all(id, method, [x, ..tail]).run(s) = (Err(ex), t) {
+        let write := vm.apply_update(id, method);
+        have stop: Eval::for_each([x, ..tail], write).run(s) = (Err(ex), t) :=
+            Eval::bind_err(e = write(x), s = s, failed, λ _ => Eval::for_each(tail, write));
+        Eval::bind_err(e = Eval::for_each([x, ..tail], write), s = s, stop, λ _ => Eval::pure(Object(id)))
+    }
+
+    theorem write_throw<S>(
+        vm: Calls<S>, id: ℕ, method: DefineMethod<S, Bool>, x: PropertyUpdate, tail: List<PropertyUpdate>, s, t: S,
+        ex: Value,
+        failed: method(id, x.key, x.desc).run(s) = (Err(ex), t),
+    ): vm.apply_all(id, method, [x, ..tail]).run(s) = (Err(ex), t) {
+        apply vm.write_failure(id, method, x, tail, s, t, ex);
+        rw(apply_update, PropertyOps::define_property_or_throw, Eval::bind, failed);
+        Refl()
+    }
+
+    theorem write_false<S>(
+        vm: Calls<S>, id: ℕ, method: DefineMethod<S, Bool>, x: PropertyUpdate, tail: List<PropertyUpdate>, s, t: S,
+        denied: method(id, x.key, x.desc).run(s) = (Ok(false), t),
+    ): vm.apply_all(id, method, [x, ..tail]).run(s) = vm.ops.error(TypeError).run(t) {
+        let err := vm.ops.allocate(TypeError, t);
+        apply vm.write_failure(id, method, x, tail, s, err.snd, Object(err.fst));
+        rw(apply_update, PropertyOps::define_property_or_throw, Eval::bind, denied);
+        Refl()
+    }
+
+    theorem partial_definition<S>(
+        vm: Calls<S>, host: Host, id: ℕ, input: Value, own: OwnMethods<S>, method: DefineMethod<S, Bool>, s, t, u, v: S,
+        prefix, tail: List<PropertyUpdate>, x: PropertyUpdate,
+        ready: own.prepare(vm, host, input).run(s) = (Ok(prefix ++ [x, ..tail]), t),
+        done: Eval::for_each(prefix, vm.apply_update(id, method)).run(t) = (Ok(()), u),
+        denied: method(id, x.key, x.desc).run(u) = (Ok(false), v),
+    ): vm.object_define_properties(host, Object(id), input, own, method).run(s) = vm.ops.error(TypeError).run(v) {
+        vm.prepared(host, id, input, own, method, s, t, prefix ++ [x, ..tail], ready)
+            .trans(vm.write_prefix(id, method, prefix, [x, ..tail], t, u, done))
+            .trans(vm.write_false(id, method, x, tail, u, v, denied))
+    }
+}

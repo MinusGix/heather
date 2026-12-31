@@ -5,24 +5,6 @@ import self::private_assignment;
 import self::call_laws;
 
 namespace Eval {
-    theorem for_each_append<S, A>(xs, ys: List<A>, step: A → Eval<S, Unit>):
-        ∀ s: S, for_each(xs ++ ys, step).run(s) = for_each(xs, step).bind(λ _ => for_each(ys, step)).run(s)
-    {
-        match xs {
-            [] => λ _ => Refl(),
-            [a, ..tail] with (ih) => λ s => {
-                let rest := λ (_: Unit) => for_each(tail, step);
-                let last := λ (_: Unit) => for_each(ys, step);
-                have split := sequence(step(a), rest, last, s);
-                have prefix := then_eq(
-                    step(a), λ _ => for_each(tail ++ ys, step), λ _ => for_each(tail, step).bind(last), s,
-                    λ _ t => ih(t),
-                );
-                prefix.trans(split)
-            },
-        }
-    }
-
     theorem stop_second<S, A>(
         step: A → Eval<S, Unit>, first, second: A, rest: List<A>, s, t, u: S, ex: Value,
         done: step(first).run(s) = (Ok(()), t),

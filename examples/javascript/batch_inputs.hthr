@@ -1,0 +1,15 @@
+// One snapshot of the own keys followed by individual, effectful
+// descriptor lookups. A getter can change what the next lookup sees.
+import self::eval_list;
+import self::public_define;
+import self::public_lookup;
+
+struct OwnMethods<S> {
+    keys: ℕ → Eval<S, List<PropertyKey>>,
+    lookup: OwnLookup<S>,
+}
+
+struct PropertyUpdate {
+    key: PropertyKey,
+    desc: PropertyDescriptor,
+}

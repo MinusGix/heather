@@ -404,3 +404,51 @@
           1. Return FromPropertyDescriptor(_desc_).
         </emu-alg>
       </emu-clause>
+
+      <emu-clause id="sec-object.defineproperties" type="built-in function">
+        <h1>Object.defineProperties ( _O_, _Properties_ )</h1>
+        <p>This function adds own properties and/or updates the attributes of existing own properties of an object.</p>
+        <p>It performs the following steps when called:</p>
+        <emu-alg>
+          1. If _O_ is not an Object, throw a *TypeError* exception.
+          1. Return ? ObjectDefineProperties(_O_, _Properties_).
+        </emu-alg>
+
+        <emu-clause id="sec-objectdefineproperties" type="abstract operation">
+          <h1>
+            ObjectDefineProperties (
+              _O_: an Object,
+              _Properties_: an ECMAScript language value,
+            ): either a normal completion containing an Object or a throw completion
+          </h1>
+          <dl class="header">
+          </dl>
+          <emu-alg>
+            1. Let _props_ be ? ToObject(_Properties_).
+            1. Let _keys_ be ? <emu-meta effects="user-code">_props_.[[OwnPropertyKeys]]()</emu-meta>.
+            1. Let _descriptors_ be a new empty List.
+            1. For each element _nextKey_ of _keys_, do
+              1. Let _propDesc_ be ? <emu-meta effects="user-code">_props_.[[GetOwnProperty]](_nextKey_)</emu-meta>.
+              1. If _propDesc_ is not *undefined* and _propDesc_.[[Enumerable]] is *true*, then
+                1. Let _descObj_ be ? Get(_props_, _nextKey_).
+                1. Let _desc_ be ? ToPropertyDescriptor(_descObj_).
+                1. Append the Record { [[Key]]: _nextKey_, [[Descriptor]]: _desc_ } to _descriptors_.
+            1. For each element _property_ of _descriptors_, do
+              1. Perform ? DefinePropertyOrThrow(_O_, _property_.[[Key]], _property_.[[Descriptor]]).
+            1. Return _O_.
+          </emu-alg>
+        </emu-clause>
+      </emu-clause>
+
+      <emu-clause id="sec-object.create" type="built-in function">
+        <h1>Object.create ( _O_, _Properties_ )</h1>
+        <p>This function creates a new object with a specified prototype.</p>
+        <p>It performs the following steps when called:</p>
+        <emu-alg>
+          1. If _O_ is not an Object and _O_ is not *null*, throw a *TypeError* exception.
+          1. Let _obj_ be OrdinaryObjectCreate(_O_).
+          1. If _Properties_ is not *undefined*, then
+            1. Return ? ObjectDefineProperties(_obj_, _Properties_).
+          1. Return _obj_.
+        </emu-alg>
+      </emu-clause>

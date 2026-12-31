@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from references import COMPUTED, NAMED
 from source import REFLECT_GET, REFLECT_SET, REFLECT_METHODS
 from source import FROM_DESCRIPTOR, LOOKUP_REFLECT, LOOKUP_OBJECT
+from source import COLLECT_DESCRIPTORS, DEFINE_PROPERTIES, OBJECT_CREATE
 from source import DEFINE_ORDINARY, DEFINE_RULES, DEFINE_REFLECT, DEFINE_OBJECT, DEFINE_THROW, TO_DESCRIPTOR
 from source import CANONICAL, INDEX_GET, INDEX_HAS, INDEX_SET, INDEX_DELETE, INDEX_DEFINE, INDEX_OWN
 from source import TYPED_ACCESSORS, TYPED_GET, TYPED_INIT, TYPED_SET, TYPED_VALIDATE
@@ -346,6 +347,15 @@ def audit(algorithm, calls, arities):
         require(calls.other["InvokeMethodExpression"] == 1, "expected one internal dispatch")
     if algorithm.clause == CANONICAL:
         extra.update({"ToNumber": ("!", 1), "ToString": ("!", 1)})
+    if algorithm.clause == COLLECT_DESCRIPTORS:
+        extra.update({"ToObject": ("?", 1), "Get": ("?", 2), "ToPropertyDescriptor": ("?", 1),
+                      "DefinePropertyOrThrow": ("?", 3)})
+        syntax.add("InvokeMethodExpression")
+        require(calls.other["InvokeMethodExpression"] == 2, "expected key and descriptor lookups")
+    if algorithm.clause in (DEFINE_PROPERTIES, OBJECT_CREATE):
+        extra["ObjectDefineProperties"] = ("?", 2)
+        if algorithm.clause == OBJECT_CREATE:
+            extra["OrdinaryObjectCreate"] = ("", 1)
     if algorithm.clause == FROM_DESCRIPTOR:
         extra.update({"OrdinaryObjectCreate": ("", 1), "CreateDataPropertyOrThrow": ("!", 3)})
     if algorithm.clause in (LOOKUP_REFLECT, LOOKUP_OBJECT):

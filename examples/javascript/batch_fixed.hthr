@@ -1,0 +1,61 @@
+// A fixed batch can have a denied key. In that case only the attempted
+// prefix, up to and including that key, must be stable at the final heap.
+import self::batch_frame;
+
+namespace Batch {
+    fn Fixed<X>(id: ℕ, updates: List<PropertyUpdate>) → ObjectHeap<X> → Option<PropertyKey> → Sort {
+        match updates {
+            [] => λ _ bad => bad = None,
+            [p, .._] with (rest) => λ h bad =>
+                check(h, id, p).snd = h.own(id, p.key)
+                    ∧ if check(h, id, p).fst { rest(h, bad) } else { bad = Some(p.key) },
+        }
+    }
+
+    theorem first_fixed<X>(h: ObjectHeap<X>, id: ℕ, p: PropertyUpdate):
+        check(advance(h, id, p), id, p) = check(h, id, p)
+    {
+        have ext := h.other_state(id, p.key, p.desc).left;
+        have here := h.result_at(id, p.key, p.desc).right;
+        rw(check, advance, ext, here);
+        p.desc.repeat(h.extensible(id), h.own(id, p.key))
+    }
+
+    theorem head_stays<X>(
+        h: ObjectHeap<X>, id: ℕ, p: PropertyUpdate, tail: List<PropertyUpdate>,
+        apart: Apart(tail, p.key),
+    ): let last := run(id, tail, advance(h, id, p)).snd;
+        check(last, id, p) = check(h, id, p) ∧ last.own(id, p.key) = check(h, id, p).snd
+    {
+        let next := advance(h, id, p);
+        have cell := untouched(id, tail, p.key, next, apart).right;
+        ⟨preserved(id, next, p, tail, apart).trans(first_fixed(h, id, p)),
+            cell.trans(h.result_at(id, p.key, p.desc).right)⟩
+    }
+
+    theorem fixed<X>(id: ℕ, updates: List<PropertyUpdate>):
+        ∀ h: ObjectHeap<X>, Separate(updates)
+            → Fixed(id, updates, run(id, updates, h).snd, run(id, updates, h).fst)
+    {
+        match updates {
+            [] => λ _ _ => Refl(),
+            [p, ..tail] with (ih) => λ h unique => {
+                let next := advance(h, id, p);
+                rw(run, Fixed);
+                match b: check(h, id, p).fst {
+                    false => {
+                        have same := first_fixed(h, id, p);
+                        have here: next.own(id, p.key) = check(h, id, p).snd := h.result_at(id, p.key, p.desc).right;
+                        rw(same, b);
+                        ⟨here.symm, Refl()⟩
+                    },
+                    true => {
+                        have ⟨same, here⟩ := head_stays(h, id, p, tail, unique.left);
+                        rw(same, b);
+                        ⟨here.symm, ih(next, unique.right)⟩
+                    },
+                }
+            },
+        }
+    }
+}

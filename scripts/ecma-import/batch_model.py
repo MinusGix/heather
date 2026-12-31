@@ -1,0 +1,86 @@
+"""Read the two loops in ObjectDefineProperties and both callers.
+
+A step can append once to a private list. No user-observable operation
+may read that list before the second loop. Track local binders by position
+including the draft's reassignment of the parameter after ToObject.
+"""
+from dataclasses import dataclass
+import re
+
+from source import COLLECT_DESCRIPTORS, DEFINE_PROPERTIES, OBJECT_CREATE, PARAMETER
+from structured import require
+from write_model import BIT, ERROR, WriteReader
+
+
+@dataclass(frozen=True)
+class Selection:
+    enumerable: str
+
+
+@dataclass(frozen=True)
+class Caller:
+    failure: str
+
+
+class Reader(WriteReader):
+    def each(self, source, ty):
+        name, = self.match(rf"For each element ({PARAMETER.pattern}) of {source}, do")
+        require(name not in self.bound, f"shadowed loop variable {name}")
+        self.bound.add(name)
+        self.after[self.index] = {name: ty}
+        return name
+
+    def own_keys(self, source):
+        keys = self.method(source, "[[OwnPropertyKeys]]", (), 0, bind=True)
+        self.after[self.index] = {keys: "List<Key>"}
+        return keys
+
+    def current(self, source, key):
+        desc = self.method(source, "[[GetOwnProperty]]", (key,), 1, bind=True)
+        self.after[self.index] = {desc: "Descriptor|Undefined"}
+        return desc
+
+    def properties(self, target, source):
+        if self.ahead().startswith("1. Set "):
+            self.expect(f"Set {source} to ? ToObject({source}).")
+            props = source
+            self.after[self.index] = {source: "Object"}
+        else:
+            props = self.typed(f"? ToObject({source})", "Object")
+        keys = self.own_keys(props)
+        pending = self.typed("a new empty List", "List<PropertyUpdate>")
+        key = self.each(keys, "Key")
+        current = self.current(props, key)
+        guard = f"If {current} is not *undefined* and {current}.[[Enumerable]] is "
+        enumerable, = self.match(re.escape(guard) + BIT + ", then", 1)
+        obj = self.typed(f"? Get({props}, {key})", "Value", 2)
+        desc = self.typed(f"? ToPropertyDescriptor({obj})", "Descriptor", 2)
+        self.expect(f"Append the Record {{ [[Key]]: {key}, [[Descriptor]]: {desc} }} to {pending}.", 2)
+        pair = self.each(pending, "PropertyUpdate")
+        self.expect(f"Perform ? DefinePropertyOrThrow({target}, {pair}.[[Key]], {pair}.[[Descriptor]]).", 1)
+        self.expect(f"Return {target}.")
+        return Selection(enumerable)
+
+    def define(self, target, source):
+        reject = self.guard(target)
+        self.expect(f"Return ? ObjectDefineProperties({target}, {source}).")
+        return Caller(reject)
+
+    def create(self, proto, source):
+        guard = f"If {proto} is not an Object and {proto} is not *null*, "
+        reject, = self.match(re.escape(guard) + ERROR)
+        self.after[self.index] = {proto: "Object|Null"}
+        obj = self.typed(f"OrdinaryObjectCreate({proto})", "Object")
+        self.expect(f"If {source} is not *undefined*, then")
+        self.expect(f"Return ? ObjectDefineProperties({obj}, {source}).", 1)
+        self.expect(f"Return {obj}.")
+        return Caller(reject)
+
+
+def read(rule):
+    r = Reader(rule)
+    handlers = {COLLECT_DESCRIPTORS: r.properties, DEFINE_PROPERTIES: r.define, OBJECT_CREATE: r.create}
+    require(rule.clause in handlers, "unknown batch operation")
+    r.plan = handlers[rule.clause](r.names["_O_"], r.names["_Properties_"])
+    r.finish()
+    return r

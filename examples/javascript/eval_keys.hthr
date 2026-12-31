@@ -1,0 +1,63 @@
+// NoDup is required of the key snapshot, not of any descriptor returned
+// by a getter. Collecting can remove keys but cannot invent or repeat one.
+import self::eval_gather;
+import std::data::list::keyed;
+
+namespace Eval {
+    fn AtKey<A, K>(key: A → K, k: K, a: A) → Sort { key(a) = k }
+
+    theorem key_subset<A, K>(key: A → K, keys: List<K>):
+        ∀ xs: List<A>, Subsequence(AtKey(key), keys, xs) → ∀ x ∈ xs, key(x) ∈ keys
+    {
+        match keys {
+            [] => λ xs empty x member => {
+                have none: xs = [] := empty;
+                rw(none) in member;
+                member
+            },
+            [k, ..ks] with (ih) => λ xs sub x member => {
+                rw(Subsequence) in sub;
+                match sub {
+                    Inl(skip) => Inr(ih(xs, skip, x, member)),
+                    Inr(⟨a, rest, same, on_key, tail⟩) => {
+                        rw(same) in member;
+                        rw(Mem) in member;
+                        match member {
+                            Inl(eq) => Inl(cong_fn(key, eq).trans(on_key)),
+                            Inr(more) => Inr(ih(rest, tail, x, more)),
+                        }
+                    },
+                }
+            },
+        }
+    }
+
+    theorem unique_subset<A, K>(key: A → K, keys: List<K>):
+        NoDup(keys) → ∀ xs: List<A>, Subsequence(AtKey(key), keys, xs) → UniqueKeys(xs, key)
+    {
+        match keys {
+            [] => λ _ xs empty => {
+                have none: xs = [] := empty;
+                rw(none);
+                UniqueKeys::nil
+            },
+            [k, ..ks] with (ih) => λ unique xs sub => {
+                rw(Subsequence) in sub;
+                match sub {
+                    Inl(skip) => ih(unique.snd, xs, skip),
+                    Inr(⟨a, rest, same, on_key, tail⟩) => {
+                        rw(same);
+                        apply UniqueKeys::cons_iff.mpr;
+                        have apart: ∀ x ∈ rest, key(x) ≠ key(a) := λ x member eq => {
+                            have seen := key_subset(key, ks, rest, tail, x, member);
+                            have hit: key(x) = k := eq.trans(on_key);
+                            rw(hit) in seen;
+                            unique.fst(seen)
+                        };
+                        ⟨apart, ih(unique.snd, rest, tail)⟩
+                    },
+                }
+            },
+        }
+    }
+}

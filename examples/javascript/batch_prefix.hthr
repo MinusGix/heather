@@ -1,0 +1,66 @@
+// Decompose a collecting loop at any cut. An early throw suppresses
+// the unread suffix. A later throw still returns the exact later state.
+import self::batch_order;
+
+namespace Eval {
+    theorem accumulating_append<S, A, B>(left, right: List<A>, read: A → Eval<S, Option<B>>):
+        ∀ out: List<B>, ∀ s: S, accumulating(left ++ right, read, out).run(s) =
+        accumulating(left, read, out).bind(accumulating(right, read)).run(s)
+    {
+        match left {
+            [] => λ _ _ => Refl(),
+            [a, ..tail] with (ih) => λ out s => {
+                rw(List::append, accumulating, bind);
+                match h: read(a).run(s) {
+                    (Err(_), _) => Refl(),
+                    (Ok(None), t) => ih(out, t),
+                    (Ok(Some(v)), t) => ih(out ++ [v], t),
+                }
+            },
+        }
+    }
+
+    theorem gather_next<S, A, B>(
+        left, right: List<A>, read: A → Eval<S, Option<B>>, prefix: List<B>, s, t: S,
+        done: gather(left, read).run(s) = (Ok(prefix), t),
+    ): gather(left ++ right, read).run(s) = accumulating(right, read, prefix).run(t) {
+        have ready := gather_order(left, read, s).trans(done);
+        rw(-gather_order, accumulating_append);
+        bind_ok(ready, accumulating(right, read))
+    }
+
+    theorem gather_append<S, A, B>(
+        left, right: List<A>, read: A → Eval<S, Option<B>>, prefix, suffix: List<B>, s, t, u: S,
+        done: gather(left, read).run(s) = (Ok(prefix), t),
+        later: gather(right, read).run(t) = (Ok(suffix), u),
+    ): gather(left ++ right, read).run(s) = (Ok(prefix ++ suffix), u) {
+        rw(gather_next(left, right, read, prefix, s, t, done), accumulation, map, bind, later);
+        Refl()
+    }
+
+    theorem gather_stop<S, A, B>(
+        left, right: List<A>, read: A → Eval<S, Option<B>>, prefix: List<B>, a: A, s, t, u: S, ex: Value,
+        done: gather(left, read).run(s) = (Ok(prefix), t),
+        thrown: read(a).run(t) = (Err(ex), u),
+    ): gather(left ++ [a, ..right], read).run(s) = (Err(ex), u) {
+        rw(gather_next(left, [a, ..right], read, prefix, s, t, done), accumulating, bind, thrown);
+        Refl()
+    }
+
+    fn selected<B>(x: Option<B>) → List<B> {
+        match x {
+            None => [],
+            Some(v) => [v],
+        }
+    }
+
+    theorem gather_one<S, A, B>(
+        a: A, read: A → Eval<S, Option<B>>, s, t: S, x: Option<B>,
+        observed: read(a).run(s) = (Ok(x), t),
+    ): gather([a], read).run(s) = (Ok(selected(x)), t) {
+        rw(gather, bind, observed);
+        match x {
+            _ => Refl(),
+        }
+    }
+}

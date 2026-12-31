@@ -13,7 +13,7 @@ import element_table
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "dec25748cd2ee5b375539fe4d0844b11950e3c4649edea61e4e537ca2807765e"
+SNAPSHOT_SHA256 = "889dd855e3752e023085817c676d207d1b6d3717b7bf3a00570decb79dcfc15c"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -162,7 +162,17 @@ LOOKUP_ENTRY = {
     LOOKUP_REFLECT: "Reflect.getOwnPropertyDescriptor ( _target_, _propertyKey_ )",
     LOOKUP_OBJECT: "Object.getOwnPropertyDescriptor ( _O_, _P_ )",
 }
-PROPERTY_RULES = DESCRIPTORS | WRITE_ENTRY | LOOKUP_ENTRY
+BATCH = DIRECTORY / "define_properties.hthr"
+COLLECT_DESCRIPTORS = "sec-objectdefineproperties"
+DEFINE_PROPERTIES = "sec-object.defineproperties"
+OBJECT_CREATE = "sec-object.create"
+BATCH_ENTRY = {
+    COLLECT_DESCRIPTORS: ("ObjectDefineProperties ( _O_: an Object, _Properties_: an ECMAScript language value, ): "
+                          "either a normal completion containing an Object or a throw completion"),
+    DEFINE_PROPERTIES: "Object.defineProperties ( _O_, _Properties_ )",
+    OBJECT_CREATE: "Object.create ( _O_, _Properties_ )",
+}
+PROPERTY_RULES = DESCRIPTORS | WRITE_ENTRY | LOOKUP_ENTRY | BATCH_ENTRY
 ORDINARY_OWN = "sec-ordinarygetownproperty"
 OWN_LOOKUP = DIRECTORY / "own_lookup.hthr"
 TYPED_OWN = DIRECTORY / "typed_own.hthr"
@@ -559,6 +569,7 @@ ORDER_HEADERS = {
 STRING_GRAMMAR = "sec-tonumber-applied-to-the-string-type"
 INTEGER_MV = "sec-runtime-semantics-mv-for-stringintegerliteral"
 CHILDREN = {
+    DEFINE_PROPERTIES: (COLLECT_DESCRIPTORS,),
     BIGINT: (NUMBER_BIGINT,),
     **{f"sec-{kind.lower()}.prototype.valueof": (f"sec-this{kind.lower()}value",) for kind in PRIMITIVES},
     "sec-toprimitive": ("sec-ordinarytoprimitive",),

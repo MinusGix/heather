@@ -36,6 +36,9 @@ import write_emit
 from source import PUBLIC_DEFINE, WRITE_ENTRY, PUBLIC_LOOKUP, LOOKUP_ENTRY
 import display_model
 import display_emit
+from source import BATCH, BATCH_ENTRY
+import batch_emit
+import batch_model
 import typed_key
 import typed_key_emit
 import reflect_model
@@ -439,6 +442,8 @@ def emit(algorithm):
             return radix_model.operation(algorithm), None
         if algorithm.clause in REFLECT_METHODS:
             return reflect_emit.definition(algorithm.clause, reflect_model.read(algorithm)), None
+        if algorithm.clause in BATCH_ENTRY:
+            return batch_emit.definition(algorithm.clause, batch_model.read(algorithm).plan), None
         if algorithm.clause in LOOKUP_ENTRY:
             return display_emit.definition(algorithm.clause, display_model.read(algorithm).plan), None
         if algorithm.clause in WRITE_ENTRY:
@@ -540,6 +545,8 @@ def destination(algorithm):
         return BIGINT_TEXT
     if algorithm.clause in REFLECT_METHODS:
         return REFLECT
+    if algorithm.clause in BATCH_ENTRY:
+        return BATCH
     if algorithm.clause in LOOKUP_ENTRY:
         return PUBLIC_LOOKUP
     if algorithm.clause in WRITE_ENTRY:
@@ -651,7 +658,8 @@ def generate(algorithms, corrections=CORRECTIONS):
               (TYPED_WITNESS, "typed_view"), (TYPED_GETTERS, "view_objects"), (TYPED_CREATION, "typed_creator"),
               (TYPED_ELEMENTS, "typed_storage"), (CANONICAL_SOURCE, "numbers"), (TYPED_METHODS, "typed_target"),
               (DESCRIPTOR_SOURCE, "partial_descriptor"), (DEFINE_SOURCE, "define_data"), (PUBLIC_DEFINE, "define_inputs"),
-              (PUBLIC_LOOKUP, "display_inputs"), (REFLECT, "conversions"), (OWN_LOOKUP, "ordinary_slots"), (TYPED_OWN, "typed_slots"),
+              (PUBLIC_LOOKUP, "display_inputs"), (BATCH, "batch_inputs"),
+              (REFLECT, "conversions"), (OWN_LOOKUP, "ordinary_slots"), (TYPED_OWN, "typed_slots"),
               (VIEW_IO, "view_store"), (VIEW_BUILTINS, "view_access"),
               (MATH_ROUND, "rounding_data"),
               (NUMBER_WIDTH, "number_bits"), (BIGINT_WIDTH, "bigint_bits"),

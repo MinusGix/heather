@@ -1,0 +1,63 @@
+// Repeating a frozen list of property updates is idempotent on an
+// ordinary object with distinct keys. The comparison is before any
+// allocation to report failure. Re-reading input can produce other
+// descriptors, and an exotic define method can have arbitrary effects.
+import self::batch_fixed;
+
+namespace ObjectHeap {
+    theorem state_refl<X>(h: ObjectHeap<X>): h.same_state(h) {
+        ⟨Refl(), Refl(), Refl(), λ _ _ => Refl()⟩
+    }
+
+    theorem state_trans<X>(a, b, c: ObjectHeap<X>, first: a.same_state(b), second: b.same_state(c)): a.same_state(c) {
+        have ⟨e, p, x, own⟩ := first;
+        have ⟨f, q, y, next⟩ := second;
+        ⟨e.trans(f), p.trans(q), x.trans(y), λ i k => own(i, k).trans(next(i, k))⟩
+    }
+}
+
+namespace Batch {
+    theorem same_check<X>(
+        h, t: ObjectHeap<X>, id: ℕ, p: PropertyUpdate,
+        same: h.same_state(t),
+    ): check(h, id, p) = check(t, id, p) {
+        rw(check, same.left, same.right.right.right(id, p.key));
+        Refl()
+    }
+
+    theorem replay<X>(id: ℕ, updates: List<PropertyUpdate>, t: ObjectHeap<X>, bad: Option<PropertyKey>):
+        Fixed(id, updates, t, bad) → ∀ h: ObjectHeap<X>, h.same_state(t)
+            → (run(id, updates, h).fst = bad ∧ run(id, updates, h).snd.same_state(t))
+    {
+        match updates {
+            [] => λ done _ same => { rw(Fixed) in done; ⟨done.symm, same⟩ },
+            [p, ..tail] with (ih) => λ done h same => {
+                have first := same_check(h, t, id, p, same);
+                have cell: check(h, id, p).snd = h.own(id, p.key) := {
+                    rw(first, same.right.right.right(id, p.key));
+                    done.left
+                };
+                have next := h.same_of_cell(id, p.key, p.desc, cell);
+                have still := ObjectHeap::state_trans(advance(h, id, p), h, t, next, same);
+                rw(run, first);
+                rw(Fixed) in done;
+                match check(t, id, p).fst {
+                    false => {
+                        have blocked: bad = Some(p.key) := done.right;
+                        ⟨blocked.symm, still⟩
+                    },
+                    true => ih(done.right, advance(h, id, p), still),
+                }
+            },
+        }
+    }
+
+    theorem twice<X>(h: ObjectHeap<X>, id: ℕ, updates: List<PropertyUpdate>, unique: Separate(updates)):
+        let once := run(id, updates, h);
+        let again := run(id, updates, once.snd);
+        again.fst = once.fst ∧ again.snd.same_state(once.snd)
+    {
+        let once := run(id, updates, h);
+        replay(id, updates, once.snd, once.fst, fixed(id, updates, h, unique), once.snd, once.snd.state_refl)
+    }
+}

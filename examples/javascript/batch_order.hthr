@@ -1,0 +1,57 @@
+// The imperative version appends each result to a growing list. Prove
+// agreement with gather for every callback, including exceptional exits.
+// Neither the returned list nor the final state is quotiented by order.
+import self::batch_inputs;
+
+namespace Eval {
+    fn accumulating<S, A, B>(items: List<A>, step: A → Eval<S, Option<B>>) → List<B> → Eval<S, List<B>> {
+        match items {
+            [] => λ out => pure(out),
+            [a, .._] with (rest) => λ out => {
+                let x <- step(a);
+                match x {
+                    None => rest(out),
+                    Some(v) => rest(out ++ [v]),
+                }
+            },
+        }
+    }
+
+    priv theorem extend<S, B>(tail: Eval<S, List<B>>, out: List<B>, v: B, s: S):
+        tail.map(λ xs => (out ++ [v]) ++ xs).run(s) =
+        tail.map(λ xs => [v, ..xs]).map(λ xs => out ++ xs).run(s)
+    {
+        rw(map_map, map, bind);
+        match tail.run(s).fst {
+            Err(_) => Refl(),
+            Ok(xs) => cong_fn(λ (l: List<B>) => (Ok(l), tail.run(s).snd), append_assoc(out, [v], xs)),
+        }
+    }
+
+    theorem accumulation<S, A, B>(items: List<A>, step: A → Eval<S, Option<B>>):
+        ∀ out: List<B>, ∀ s: S, accumulating(items, step, out).run(s) =
+        gather(items, step).map(λ xs => out ++ xs).run(s)
+    {
+        match items {
+            [] => λ out s => cong_fn(λ (l: List<B>) => (Ok(l), s), append_nil(out).symm),
+            [a, ..tail] with (ih) => λ out s => {
+                rw(accumulating, gather, map, bind);
+                match h: step(a).run(s) {
+                    (Err(_), _) => Refl(),
+                    (Ok(None), t) => ih(out, t),
+                    (Ok(Some(v)), t) => ih(out ++ [v], t).trans(extend(gather(tail, step), out, v, t)),
+                }
+            },
+        }
+    }
+
+    theorem gather_order<S, A, B>(items: List<A>, step: A → Eval<S, Option<B>>, s: S):
+        accumulating(items, step, []).run(s) = gather(items, step).run(s)
+    {
+        rw(accumulation, map, bind);
+        match h: gather(items, step).run(s) {
+            (Ok(_), _) => Refl(),
+            (Err(_), _) => Refl(),
+        }
+    }
+}

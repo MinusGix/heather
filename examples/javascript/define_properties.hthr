@@ -1,0 +1,82 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::batch_inputs;
+
+// ECMA-262 #sec-objectdefineproperties
+fn OwnMethods::read_update<S>(
+    own: OwnMethods<S>,
+    vm: Calls<S>,
+    host: Host,
+    props: ℕ,
+    key: PropertyKey,
+) → Eval<S, Option<PropertyUpdate>> {
+    let desc <- own.lookup(props, key);
+    match desc {
+        None => Eval::pure(None),
+        Some(p) => if p.enumerable() == true {
+            let v <- vm.ops.get_object(props, key);
+            let d <- vm.to_property_descriptor(host, v);
+            Eval::pure(Some(PropertyUpdate::mk(key, d)))
+        } else {
+            Eval::pure(None)
+        },
+    }
+}
+
+fn OwnMethods::prepare<S>(own: OwnMethods<S>, vm: Calls<S>, host: Host, input: Value) → Eval<S, List<PropertyUpdate>> {
+    let props <- vm.ops.to_object(input);
+    let keys <- own.keys(props);
+    Eval::gather(keys, own.read_update(vm, host, props))
+}
+
+fn Calls::define_properties<S>(
+    vm: Calls<S>,
+    host: Host,
+    obj: ℕ,
+    input: Value,
+    own: OwnMethods<S>,
+    method: DefineMethod<S, Bool>,
+) → Eval<S, Value> {
+    let pending <- own.prepare(vm, host, input);
+    <- Eval::for_each(pending, λ p => vm.ops.define_property_or_throw(obj, p.key, p.desc, method));
+    Eval::pure(Object(obj))
+}
+
+// ECMA-262 #sec-object.defineproperties
+fn Calls::object_define_properties<S>(
+    vm: Calls<S>,
+    host: Host,
+    target: Value,
+    input: Value,
+    own: OwnMethods<S>,
+    method: DefineMethod<S, Bool>,
+) → Eval<S, Value> {
+    match target {
+        Object(obj) => vm.define_properties(host, obj, input, own, method),
+        _ => vm.ops.error(TypeError),
+    }
+}
+
+// ECMA-262 #sec-object.create
+fn Calls::object_create<S>(
+    vm: Calls<S>,
+    host: Host,
+    target: Value,
+    input: Value,
+    own: OwnMethods<S>,
+    method: DefineMethod<S, Bool>,
+    create: Option<ℕ> → Option<List<SlotName>> → Eval<S, ℕ>,
+) → Eval<S, Value> {
+    let make: Option<ℕ> → Eval<S, Value> := λ proto => {
+        let obj <- create(proto, None);
+        match input {
+            Undefined => Eval::pure(Object(obj)),
+            _ => vm.define_properties(host, obj, input, own, method),
+        }
+    };
+    match target {
+        Object(id) => make(Some(id)),
+        Null => make(None),
+        _ => vm.ops.error(TypeError),
+    }
+}

@@ -8,7 +8,8 @@ import descriptor_model
 import descriptor_schema
 import write_model
 import display_model
-from source import LOOKUP_ENTRY
+import batch_model
+from source import LOOKUP_ENTRY, BATCH_ENTRY, CHILDREN
 from source import (DEFINE_RULES, PROPERTY_RULES, DESCRIPTOR_CLASS, DESC_COMPLETE, DIRECTORY, VALIDATE_DESC, WRITE_ENTRY,
                     clauses, pinned_snapshot, read_algorithms, table)
 from structured import require
@@ -16,9 +17,9 @@ from tc39_proposal import pins, read_pin, regenerate
 
 
 PINS = pins("descriptor",
-            "b8e9bb71d91da7b9fa1ecf04cda03474c17decd570e62f12a4cb755f819badb5",
-            "98cc9c0679debf5ea9bb919cdcc84e01030972599c424eb28cd508906b5baae9",
-            "1a3357b011fe51acdc9f683d8db42908342072e172c90c5e5a4c63e0a7461100")
+            "a33acebe842d89d2698ffc7f755e41ca6445b146a54b07c5e037af5876c8056f",
+            "b02a90fdf01d34b252b29ee2ea8fb2069bf846f4c337462d497dcd05530e9f72",
+            "1c61f01141aacedf913ecc06887c0492e1b4e92f9205c55a62d6a9d1e6716930")
 VERSIONS = DIRECTORY / "descriptor_versions.hthr"
 
 
@@ -26,7 +27,7 @@ def excerpt(text, revision):
     notice = f"<!-- Excerpts from tc39/ecma262@{revision}, spec.html. © Ecma International. See LICENSE-ECMA. -->"
     parts = clauses(text, PROPERTY_RULES)
     return "\n\n".join([notice, descriptor_schema.classification(text), table(text, descriptor_schema.TABLE),
-                         *(parts[k] for k in PROPERTY_RULES)]) + "\n"
+                         *(parts[k] for k in PROPERTY_RULES if not any(k in cs for cs in CHILDREN.values()))]) + "\n"
 
 
 def snapshot(path, raw=None):
@@ -39,6 +40,7 @@ def plans(text, earlier=False):
     result = {r.clause: (define_model.read(r, earlier).plan if r.clause in DEFINE_RULES
                          else write_model.read(r).plan if r.clause in WRITE_ENTRY
                          else display_model.read(r).plan if r.clause in LOOKUP_ENTRY
+                         else batch_model.read(r).plan if r.clause in BATCH_ENTRY
                          else descriptor_model.read(r, earlier)) for r in rules}
     require(result[VALIDATE_DESC].defaults == result[DESC_COMPLETE].defaults,
             "the default record and attribute table disagree")

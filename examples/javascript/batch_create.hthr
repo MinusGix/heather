@@ -1,0 +1,108 @@
+// Object.create rejects an invalid prototype before allocation. A null
+// prototype is valid. Only undefined Properties skips ObjectDefineProperties.
+import self::batch_apply;
+import self::display_site;
+
+namespace Calls {
+    fn parent_value(proto: Option<ℕ>) → Value {
+        match proto {
+            None => Null,
+            Some(i) => Object(i),
+        }
+    }
+
+    fn initialize<S>(
+        vm: Calls<S>,
+        host: Host,
+        input: Value,
+        own: OwnMethods<S>,
+        method: DefineMethod<S, Bool>,
+        id: ℕ,
+    ) → Eval<S, Value> {
+        match input {
+            Undefined => Eval::pure(Object(id)),
+            _ => vm.object_define_properties(host, Object(id), input, own, method),
+        }
+    }
+
+    theorem invalid_parent<S>(
+        vm: Calls<S>, host: Host, p: Primitive, input: Value, own: OwnMethods<S>, method: DefineMethod<S, Bool>,
+        create: Option<ℕ> → Option<List<SlotName>> → Eval<S, ℕ>,
+        invalid: p.value() ≠ Null,
+    ): vm.object_create(host, p.value(), input, own, method, create) = vm.ops.error(TypeError) {
+        match p {
+            Plain(PNull) => by ground(Primitive::value),
+            Plain(_) => Refl(),
+            SymbolId(_) => Refl(),
+        }
+    }
+
+    theorem begins<S>(
+        vm: Calls<S>, host: Host, parent: Option<ℕ>, input: Value, own: OwnMethods<S>, method: DefineMethod<S, Bool>,
+        create: Option<ℕ> → Option<List<SlotName>> → Eval<S, ℕ>,
+    ): vm.object_create(host, parent_value(parent), input, own, method, create) =
+        create(parent, None).bind(vm.initialize(host, input, own, method))
+    {
+        match parent {
+            _ => Refl(),
+        }
+    }
+
+    theorem supplied<S>(
+        vm: Calls<S>, host: Host, input: Value, own: OwnMethods<S>, method: DefineMethod<S, Bool>, id: ℕ,
+        present: input ≠ Undefined,
+    ): vm.initialize(host, input, own, method, id) = vm.object_define_properties(host, Object(id), input, own, method) {
+        match input {
+            Undefined => by ground,
+            _ => Refl(),
+        }
+    }
+}
+
+namespace Display {
+    fn new_state<X>(h: Heap<X>, parent: Option<ℕ>) → Heap<X> {
+        h with { extra = h.extra.insert(CreationHeap::ready(parent, [])) }
+    }
+
+    theorem create<X>(
+        h: Heap<X>, parent: Option<ℕ>, vm: Calls<Heap<X>>, host: Host, input: Value, own: OwnMethods<Heap<X>>,
+        method: DefineMethod<Heap<X>, Bool>,
+    ): vm.object_create(host, Calls::parent_value(parent), input, own, method, allocate).run(h) =
+        vm.initialize(host, input, own, method, h.extra.next).run(new_state(h, parent))
+    {
+        have made: allocate(parent, None).run(h) = (Ok(h.extra.next), new_state(h, parent)) := {
+            rw(allocate, CreationHeap::omitted, CreationHeap::create);
+            Refl()
+        };
+        rw(Calls::begins);
+        Eval::bind_ok(e = allocate(parent, None), s = h, made, vm.initialize(host, input, own, method))
+    }
+
+    theorem no_properties<X>(
+        h: Heap<X>, parent: Option<ℕ>, vm: Calls<Heap<X>>, host: Host, own: OwnMethods<Heap<X>>,
+        method: DefineMethod<Heap<X>, Bool>,
+    ): vm.object_create(host, Calls::parent_value(parent), Undefined, own, method, allocate).run(h) =
+        (Ok(Object(h.extra.next)), new_state(h, parent))
+    {
+        create(h, parent, vm, host, Undefined, own, method)
+    }
+
+    theorem new_object<X>(
+        h: Heap<X>, parent: Option<ℕ>, fresh: h.extra.Fresh(), free: h.prototypes.Available(h.extra.next),
+        other: parent ≠ Some(h.extra.next), k: PropertyKey,
+    ): let id := h.extra.next;
+        let reserved := Published::fresh(parent, []).mount(h, id, free, other);
+        let s := new_state(reserved, parent);
+        h.extra.created(id) = None
+            ∧ s.extra.Fresh()
+            ∧ s.extra.next = Succ(id)
+            ∧ s.extra.created(id) = Some(CreationHeap::ready(parent, []))
+            ∧ s.own(id, k) = None
+            ∧ s.extensible(id) = true
+            ∧ s.prototypes.parents(id) = h.prototypes.ancestry(parent)
+    {
+        let obj := CreationHeap::ready(parent, []);
+        ⟨fresh(h.extra.next, by omega), h.extra.advance(obj, fresh), Refl(), h.extra.current(obj),
+            Published::fresh(parent, []).mounted(h, h.extra.next, free, other, k)⟩
+    }
+}

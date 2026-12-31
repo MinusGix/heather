@@ -1,0 +1,82 @@
+// The key list is snapped once. Each descriptor is queried at the
+// time its key is visited. Get (which may itself have effects) follows
+// only an enumerable own property. The descriptor can still be invalid.
+import self::define_properties;
+import self::batch_prefix;
+
+namespace OwnMethods {
+    theorem lookup_error<S>(
+        own: OwnMethods<S>, vm: Calls<S>, host: Host, props: ℕ, k: PropertyKey, s, t: S, ex: Value,
+        failed: own.lookup(props, k).run(s) = (Err(ex), t),
+    ): own.read_update(vm, host, props, k).run(s) = (Err(ex), t) {
+        rw(read_update, Eval::bind, failed);
+        Refl()
+    }
+
+    theorem vanished<S>(
+        own: OwnMethods<S>, vm: Calls<S>, host: Host, props: ℕ, k: PropertyKey, s, t: S,
+        gone: own.lookup(props, k).run(s) = (Ok(None), t),
+    ): own.read_update(vm, host, props, k).run(s) = (Ok(None), t) {
+        rw(read_update, Eval::bind, gone);
+        Refl()
+    }
+
+    theorem hidden<S>(
+        own: OwnMethods<S>, vm: Calls<S>, host: Host, props: ℕ, k: PropertyKey, p: OwnProperty, s, t: S,
+        found: own.lookup(props, k).run(s) = (Ok(Some(p)), t),
+        no: p.enumerable() = false,
+    ): own.read_update(vm, host, props, k).run(s) = (Ok(None), t) {
+        rw(read_update, Eval::bind, found, no);
+        Refl()
+    }
+
+    fn record<S>(vm: Calls<S>, host: Host, k: PropertyKey, v: Value) → Eval<S, Option<PropertyUpdate>> {
+        vm.to_property_descriptor(host, v).map(λ d => Some(PropertyUpdate::mk(k, d)))
+    }
+
+    theorem visible<S>(
+        own: OwnMethods<S>, vm: Calls<S>, host: Host, props: ℕ, k: PropertyKey, p: OwnProperty, s, t: S,
+        found: own.lookup(props, k).run(s) = (Ok(Some(p)), t),
+        yes: p.enumerable() = true,
+    ): own.read_update(vm, host, props, k).run(s) = vm.ops.get_object(props, k).bind(record(vm, host, k)).run(t) {
+        rw(read_update, Eval::bind, found, yes);
+        Refl()
+    }
+
+    theorem fetched<S>(
+        own: OwnMethods<S>, vm: Calls<S>, host: Host, props: ℕ, k: PropertyKey, p: OwnProperty, s, t, u: S, v: Value,
+        found: own.lookup(props, k).run(s) = (Ok(Some(p)), t),
+        yes: p.enumerable() = true,
+        got: vm.ops.get_object(props, k).run(t) = (Ok(v), u),
+    ): own.read_update(vm, host, props, k).run(s) = record(vm, host, k, v).run(u) {
+        own.visible(vm, host, props, k, p, s, t, found, yes).trans(Eval::bind_ok(got, record(vm, host, k)))
+    }
+
+    theorem box_error<S>(
+        own: OwnMethods<S>, vm: Calls<S>, host: Host, input: Value, s, t: S, ex: Value,
+        fail: vm.ops.to_object(input).run(s) = (Err(ex), t),
+    ): own.prepare(vm, host, input).run(s) = (Err(ex), t) {
+        rw(prepare, Eval::bind, fail);
+        Refl()
+    }
+
+    theorem keys_error<S>(
+        own: OwnMethods<S>, vm: Calls<S>, host: Host, input: Value, props: ℕ, s, t, u: S, ex: Value,
+        boxed: vm.ops.to_object(input).run(s) = (Ok(props), t),
+        fail: own.keys(props).run(t) = (Err(ex), u),
+    ): own.prepare(vm, host, input).run(s) = (Err(ex), u) {
+        have first := Eval::bind_ok(boxed, λ j =>
+            own.keys(j).bind(λ names => Eval::gather(names, own.read_update(vm, host, j))));
+        first.trans(Eval::bind_err(fail, λ names => Eval::gather(names, own.read_update(vm, host, props))))
+    }
+
+    theorem snapshot<S>(
+        own: OwnMethods<S>, vm: Calls<S>, host: Host, input: Value, props: ℕ, ks: List<PropertyKey>, s, t, u: S,
+        boxed: vm.ops.to_object(input).run(s) = (Ok(props), t),
+        listed: own.keys(props).run(t) = (Ok(ks), u),
+    ): own.prepare(vm, host, input).run(s) = Eval::gather(ks, own.read_update(vm, host, props)).run(u) {
+        have first := Eval::bind_ok(boxed, λ j =>
+            own.keys(j).bind(λ names => Eval::gather(names, own.read_update(vm, host, j))));
+        first.trans(Eval::bind_ok(listed, λ names => Eval::gather(names, own.read_update(vm, host, props))))
+    }
+}

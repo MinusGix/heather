@@ -2,6 +2,7 @@
 // Private methods and accessors share one list. The other list retains
 // the source order of public and private fields.
 import self::private_locations;
+import self::eval_list;
 
 struct PrivateDeclaration {
     key: PrivateName,
@@ -27,16 +28,4 @@ struct ClassRuntime<X> {
     vm: Calls<PrivateHeap<X>>,
     host: PrivateHost,
     objects: Ordinary<PrivateHeap<X>>,
-}
-
-// Forward iteration with ? on each step. A throw retains the state
-// already reached and suppresses every later effect.
-fn Eval::for_each<S, A>(items: List<A>, step: A → Eval<S, Unit>) → Eval<S, Unit> {
-    match items {
-        [] => Eval::pure(()),
-        [head, .._] with (rest) => {
-            <- step(head);
-            rest
-        },
-    }
 }

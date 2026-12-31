@@ -1,0 +1,63 @@
+// Derive the condition of Batch.twice from the list returned by
+// [[OwnPropertyKeys]]. Nothing is assumed about what a getter returns
+// or how it changes any later descriptor.
+import self::batch_again;
+import self::eval_keys;
+
+namespace OwnMethods {
+    fn name(p: PropertyUpdate) → PropertyKey { p.key }
+
+    theorem records_key<S>(vm: Calls<S>, host: Host, k: PropertyKey, v: Value):
+        record(vm, host, k, v).OnSuccess(Eval::Pick(Eval::AtKey(name), k))
+    {
+        let post := Eval::Pick(Eval::AtKey(name), k);
+        let f: PropertyDescriptor → Eval<S, Option<PropertyUpdate>> :=
+            λ d => Eval::pure(Some(PropertyUpdate::mk(k, d)));
+        Eval::on_then(vm.to_property_descriptor(host, v), f, post, λ d =>
+            Eval::on_pure(Some(PropertyUpdate::mk(k, d)), post, Refl()))
+    }
+
+    theorem selected_key<S>(own: OwnMethods<S>, vm: Calls<S>, host: Host, props: ℕ, k: PropertyKey):
+        own.read_update(vm, host, props, k).OnSuccess(Eval::Pick(Eval::AtKey(name), k))
+    {
+        let post := Eval::Pick(Eval::AtKey(name), k);
+        let fetch := vm.ops.get_object(props, k).bind(record(vm, host, k));
+        let select: Option<OwnProperty> → Eval<S, Option<PropertyUpdate>> := λ x => match x {
+            None => Eval::pure(None),
+            Some(p) => if p.enumerable() == true { fetch } else { Eval::pure(None) },
+        };
+        apply Eval::on_then(own.lookup(props, k), select, post);
+        λ x => match x {
+            None => Eval::on_pure(None, post, ()),
+            Some(p) => {
+                have read := Eval::on_then(vm.ops.get_object(props, k), record(vm, host, k), post,
+                    records_key(vm, host, k));
+                have both: ∀ b: Bool, Eval::OnSuccess(if b == true { fetch } else { Eval::pure(None) }, post) :=
+                    λ b => match b {
+                        true => read,
+                        false => Eval::on_pure(None, post, ()),
+                    };
+                both(p.enumerable())
+            },
+        }
+    }
+
+    theorem collected<S>(own: OwnMethods<S>, vm: Calls<S>, host: Host, props: ℕ, keys: List<PropertyKey>):
+        Eval::gather(keys, own.read_update(vm, host, props)).OnSuccess(Eval::Subsequence(Eval::AtKey(name), keys))
+    {
+        Eval::gathered(keys, own.read_update(vm, host, props), Eval::AtKey(name), own.selected_key(vm, host, props))
+    }
+
+    theorem separate<S>(
+        own: OwnMethods<S>, vm: Calls<S>, host: Host, input: Value, props: ℕ, keys: List<PropertyKey>, s, t, u, v: S,
+        updates: List<PropertyUpdate>,
+        boxed: vm.ops.to_object(input).run(s) = (Ok(props), t),
+        listed: own.keys(props).run(t) = (Ok(keys), u),
+        unique: NoDup(keys),
+        done: own.prepare(vm, host, input).run(s) = (Ok(updates), v),
+    ): Batch::Separate(updates) {
+        have read := own.snapshot(vm, host, input, props, keys, s, t, u, boxed, listed).symm.trans(done);
+        have order := own.collected(vm, host, props, keys, u, updates, v, read);
+        Eval::unique_subset(name, keys, unique, updates, order)
+    }
+}

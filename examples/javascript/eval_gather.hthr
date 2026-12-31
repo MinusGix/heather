@@ -1,0 +1,43 @@
+// An effectful loop may skip an input. Every output of a successful
+// run is related to one input, in order, without using any position twice.
+import self::eval_success;
+import self::eval_list;
+
+namespace Eval {
+    fn Pick<A, B>(R: A → B → Sort, a: A, y: Option<B>) → Sort {
+        match y {
+            None => Unit,
+            Some(b) => R(a, b),
+        }
+    }
+
+    fn Subsequence<A, B>(R: A → B → Sort, inputs: List<A>) → List<B> → Sort {
+        match inputs {
+            [] => λ ys => ys = [],
+            [a, .._] with (rest) => λ ys => rest(ys)
+                ∨ (∃ b: B, ∃ tail: List<B>, ys = [b, ..tail] ∧ R(a, b) ∧ rest(tail)),
+        }
+    }
+
+    theorem gathered<S, A, B>(
+        inputs: List<A>, read: A → Eval<S, Option<B>>, R: A → B → Sort,
+        each: ∀ a: A, read(a).OnSuccess(Pick(R, a)),
+    ): gather(inputs, read).OnSuccess(Subsequence(R, inputs)) {
+        match inputs {
+            [] => on_pure([], Subsequence(R, []), Refl()),
+            [a, ..xs] with (ih) => {
+                let tail := gather(xs, read);
+                let finish: Option<B> → Eval<S, List<B>> := λ v => match v {
+                    None => tail,
+                    Some(b) => tail.map(λ ys => [b, ..ys]),
+                };
+                apply on_bind(read(a), finish, Pick(R, a), Subsequence(R, [a, ..xs]), each(a));
+                λ v picked => match v {
+                    None => λ s ys t done => Inl(ih(s, ys, t, done)),
+                    Some(b) => on_map(tail, λ ys => [b, ..ys], Subsequence(R, xs), Subsequence(R, [a, ..xs]), ih,
+                        λ ys ok => Inr(⟨b, ys, Refl(), picked, ok⟩)),
+                }
+            },
+        }
+    }
+}
