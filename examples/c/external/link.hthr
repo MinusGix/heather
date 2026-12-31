@@ -19,7 +19,7 @@ namespace C::External::Bytes {
     }
 
     fn Edge::lands(e: Edge) → Sort {
-        bv(e.start, 64) + bv(5, 64) + bv(e.d, 64) = bv(e.dest, 64)
+        bv(e.start, 64) + bv(9, 64) + bv(e.d, 64) = bv(e.dest, 64)
     }
 
     theorem shifted(
@@ -27,9 +27,9 @@ namespace C::External::Bytes {
         lands: e.lands(),
         bias: Linear, v: View,
         entry: v.rip = bias + bv(e.start, 64),
-    ): target(v, e.d) = bias + bv(e.dest, 64) {
-        have to: bv(e.start, 64) + bv(5, 64) + bv(e.d, 64) = bv(e.dest, 64) := lands;
-        rw(target, resume, entry, BitVec::add_assoc(bias), BitVec::add_assoc(bias), to);
+    ): inner(v, e.d) = bias + bv(e.dest, 64) {
+        have to: bv(e.start, 64) + bv(9, 64) + bv(e.d, 64) = bv(e.dest, 64) := lands;
+        rw(inner, next, entry, BitVec::add_assoc(bias), BitVec::add_assoc(bias), to);
         Refl()
     }
 
@@ -85,9 +85,9 @@ namespace C::External::Bytes {
             rw(-proof.linked);
             loaded.caller
         });
-        have callee := cc.program(own, sound, cpu, target(v, l.call.d), { rw(dest, -proof.same); loaded.leaf });
+        have callee := cc.program(own, sound, cpu, inner(v, l.call.d), { rw(dest, -proof.same); loaded.leaf });
         have done := run(v, l.call.d, caller, call, room, cc.low(callee),
-            λ sub => cc.run(callee, enter(v, l.call.d), sub, Refl()));
+            λ y sub start => cc.run(callee, y, sub, start));
         Eventually::weaken(done, λ w h => CheckedReturn::mk(h, agrees(v.gpr.rdi, w.gpr.rax, h.answer)))
     }
 }

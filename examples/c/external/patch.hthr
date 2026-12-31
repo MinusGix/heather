@@ -47,7 +47,7 @@ namespace C::External::Bytes::Patch {
     fn wrapper(file: List<u8>, l: Path) → Option<List<u8>> {
         let p <- Object::Resolve::part(file, b"checked_bound");
         let fix <- Object::Symbol::single(p.patches);
-        <- Option::guard(fix.r_offset == 1);
+        <- Option::guard(fix.r_offset == 5);
         Object::Resolve::patch(file, p.elf, p.code, fix, b"compressBound_z", l.inner.start - l.outer.start)
     }
 

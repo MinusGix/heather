@@ -14,7 +14,7 @@ namespace C::External::Bytes {
         up: v.flags.df = false,
         can: own.Reads(k.read(v.gpr.rsp)),
         room: space(own, v.gpr.rsp),
-        inner: space(own, down(v.gpr.rsp)),
+        inner: space(own, down(down(v.gpr.rsp))),
         back: (v.rip + bv(10, 64)).to_nat() < 2 ^ 47,
         exit: (v.rip + bv(23, 64)).to_nat() < 2 ^ 47,
     }

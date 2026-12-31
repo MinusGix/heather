@@ -11,10 +11,8 @@ import x86::Thread::Steps::{ Eventually };
 import x86::Thread::View::{ View };
 
 namespace C::External::Bytes {
-    fn down(sp: Linear) → Linear { sp + bv(8, 64).neg() }
-
     fn extra(nested: Bool, m: Bytewise, sp, pc: Linear) → Bytewise {
-        if nested { m.write(8, down(sp), pc + bv(5, 64)) } else { m }
+        if nested { m.write(8, down(down(sp)), pc + bv(9, 64)) } else { m }
     }
 
     fn effect(nested: Bool, m: Bytewise, sp, back, pc: Linear) → Bytewise {
@@ -77,7 +75,7 @@ namespace C::External::Bytes {
         body: ServiceAt(own, pc, nested),
         low: back.to_nat() < 2 ^ 47, up: v.flags.df = false,
         first: space(own, v.gpr.rsp),
-        second: space(own, down(v.gpr.rsp)),
+        second: space(own, down(down(v.gpr.rsp))),
     ): Eventually(own, Resumes(nested, v, back, pc), v) {
         have lands: target(v, d) = pc := { rw(target, from); to };
         have in_range: target(v, d).to_nat() < 2 ^ 47 := { rw(lands); body.low };

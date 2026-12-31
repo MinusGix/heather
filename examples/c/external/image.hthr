@@ -111,6 +111,6 @@ namespace C::External::Bytes::Example {
     theorem ready({ l: Path }, here: Places(l), seed: View, n: u64): Ready(l.k, own(l), entry(l, seed, n)) {
         ⟨Refl(), readable(l, l.k),
             writes(l, 0x700000000ff8, le_of_leb(Refl()), le_of_leb(Refl())),
-            writes(l, 0x700000000ff0, le_of_leb(Refl()), le_of_leb(Refl())), here.back, here.exit⟩
+            writes(l, 0x700000000fe8, le_of_leb(Refl()), le_of_leb(Refl())), here.back, here.exit⟩
     }
 }

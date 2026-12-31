@@ -1,8 +1,9 @@
-// Run the complete six-byte wrapper through either leaf. Only the
-// nested return word at [RSP-8, RSP) changes in memory.
+// The padding for the call lives between the two return words.
+// Only the nested word [RSP-16, RSP-8) changes in memory.
 export import self::generated;
 export import examples::c::relay::program;
 import examples::c::caller::stack;
+import x86::Syntax::General;
 import x86::Thread::Asm;
 import x86::Thread::Calls;
 import x86::Thread::Pieces;
@@ -10,44 +11,86 @@ import x86::Thread::Steps::{ Eventually };
 import x86::Thread::View::{ View };
 import x86::Thread::Follow;
 import x86::Thread::Fetch;
+import x86::Thread::Shows;
+import std::tactic::bv_decide;
 
 namespace C::External::Bytes {
-    fn wrapper(d: ℕ) → Code { [Relay::call(d), asm([0xc3], Asm::ret)] }
+    fn wrapper(d: ℕ) → Code {
+        [
+            asm([0x48, 0x83, 0xec, 8], Relay::adjust_stack(AluOp::sub, 8)),
+            Relay::call(d),
+            asm([0x48, 0x83, 0xc4, 8], Relay::adjust_stack(AluOp::add, 8)),
+            asm([0xc3], Asm::ret),
+        ]
+    }
 
+    // These are relative to CALL itself, also used for the two
+    // instructions in main.
     fn resume(v: View) → Linear { v.rip + bv(5, 64) }
 
     fn target(v: View, d: ℕ) → Linear { resume(v) + bv(d, 64) }
 
     fn enter(v: View, d: ℕ) → View { v.called(resume(v), target(v, d)) }
 
-    fn slot(v: View) → Range { Range::mk(v.down(), 8) }
+    // The inner call starts four bytes into the wrapper.
+    fn next(v: View) → Linear { v.rip + bv(9, 64) }
+
+    fn inner(v: View, d: ℕ) → Linear { next(v) + bv(d, 64) }
+
+    fn down(sp: Linear) → Linear { sp + bv(8, 64).neg() }
+
+    fn slot(v: View) → Range { Range::mk(down(v.down()), 8) }
+
+    struct Prepared(v, x: View) {
+        site: x.rip = v.rip + bv(4, 64),
+        rsp: x.gpr.rsp = v.down(),
+        saved: x.saved() = v.saved(),
+        arg: x.gpr.rdi = v.gpr.rdi,
+        kept: x.kept = v.kept,
+        up: x.flags.df = v.flags.df,
+        mem: x.mem = v.mem,
+    }
 
     struct Finished(v, w: View) {
         back: HasReturned(v, w),
         answer: w.gpr.rax = Bound::outcome(v.gpr.rdi),
-        memory: w.mem = v.mem.write(8, v.down(), resume(v)),
+        memory: w.mem = v.mem.write(8, down(v.down()), next(v)),
     }
 
     theorem finish(
         { own: Rights }, v: View, d: ℕ,
         p: Program(own, v.rip, wrapper(d)),
         outer: Called(own, v),
+        x: View,
+        h: Prepared(v, x),
         w: View,
-        done: Result(enter(v, d), w),
+        done: Result(x.called(next(v), inner(v, d)), w),
     ): Eventually(own, Finished(v), w) {
-        have back := v.resumes(resume(v), target(v, d), w, done.back);
-        have same := v.called_keeps(resume(v), target(v, d), v.top(), Object::Caller::Stack::next(v.gpr.rsp));
-        have to: w.returnTo() = v.returnTo() := {
-            rw(View::returnTo, back.rsp, done.memory);
-            Bytewise::same_word(enter(v, d).mem, v.mem, 64, 8, v.gpr.rsp, same)
+        have back := x.resumes(next(v), inner(v, d), w, done.back);
+        have restored: w.gpr.rsp + bv(8, 64) = v.gpr.rsp := { rw(back.rsp, h.rsp); Bits::down_up(v.gpr.rsp) };
+        have mem: w.mem = v.mem.write(8, down(v.down()), next(v)) := {
+            rw(done.memory, View::called, View::pushed, View::down, h.rsp, h.mem);
+            Refl()
         };
-        have sees: own.Reads(w.top()) := { rw(View::top, back.rsp); outer.readable };
-        have lands: w.returnTo().to_nat() < 2 ^ 47 := { rw(to); outer.lands };
+        have same := Bytewise::write_elsewhere(v.mem, 8, down(v.down()), next(v), v.top(),
+            Object::Caller::Stack::two(v.gpr.rsp));
+        have to: w.mem.word(64, 8, w.gpr.rsp + bv(8, 64)) = v.returnTo() := {
+            rw(restored, mem);
+            Bytewise::same_word(_, _, 64, 8, v.gpr.rsp, same)
+        };
+        have sees: own.Reads(Range::mk(w.gpr.rsp + bv(8, 64), 8)) := { rw(restored); outer.readable };
+        have lands: w.mem.word(64, 8, w.gpr.rsp + bv(8, 64)).to_nat() < 2 ^ 47 := { rw(to); outer.lands };
+        have answer: w.gpr.rax = Bound::outcome(v.gpr.rdi) := {
+            rw(done.answer);
+            rw(-h.arg);
+            Refl()
+        };
         Program::run(own := own, base := v.rip, lines := wrapper(d), p, [], Finished(v),
-            5, w, back.rip, λ us =>
-            (Rights::reading(w.gpr.rsp, 8, sees), (lands, Finished::mk(
-                HasReturned::mk(to, cong_fn(λ sp => sp + bv(8, 64), back.rsp), back.saved, back.kept, back.up),
-                done.answer, done.memory,
+            9, w, back.rip, λ us =>
+            (Rights::reading(w.gpr.rsp + bv(8, 64), 8, sees), (lands, Finished::mk(
+                HasReturned::mk(to, cong_fn(λ sp => sp + bv(8, 64), restored),
+                    back.saved.trans(h.saved), back.kept.trans(h.kept), back.up),
+                answer, mem,
             ))))
     }
 
@@ -56,14 +99,28 @@ namespace C::External::Bytes {
         p: Program(own, v.rip, wrapper(d)),
         outer: Called(own, v),
         space: own.Writes(slot(v)),
-        low: target(v, d).to_nat() < 2 ^ 47,
-        leaf: Called(own, enter(v, d)) → Eventually(own, Result(enter(v, d)), enter(v, d)),
+        low: inner(v, d).to_nat() < 2 ^ 47,
+        leaf: (y: View) → Called(own, y) → y.rip = inner(v, d) → Eventually(own, Result(y), y),
     ): Eventually(own, Finished(v), v) {
-        have here: AsmLine::HereWith(own, v, Relay::call(d)) := AsmLine::HereWith::mk(p.right.fst, p.placed.fst);
-        have link := v.calls(resume(v), target(v, d), space, Program::lands(p, 5, ()), outer.up);
-        have step := Eventually::then(own := own, P := Result(enter(v, d)), Q := Finished(v), v := enter(v, d),
-            leaf(link), finish(v, d, p, outer));
-        AsmLine::step_with(own := own, p.sound, Q := Finished(v), v, Relay::call(d), here, λ u =>
-            ((Rights::writing(v.down(), 8, space), (low, ())), step))
+        have sub := Program::run(own := own, base := v.rip, lines := wrapper(d), p, [4], Prepared(v),
+            0, v, Linear::plus_zero(v.rip).symm,
+            λ us => Prepared::mk(Refl(), by bv_decide, Refl(), Refl(), Refl(), Refl(), Refl()));
+        Eventually::then(own := own, P := Prepared(v), Q := Finished(v), v := v, sub, λ x h => {
+            have right := Code::right_from(own.features, wrapper(d), 4, p.right);
+            have placed := Code::placed_from(own, v.rip, wrapper(d), 4, p.placed);
+            have here: AsmLine::HereWith(own, x, Relay::call(d)) :=
+                AsmLine::HereWith::mk(right.fst, { rw(h.site); placed.fst });
+            have back: x.rip + bv(5, 64) = next(v) := { rw(h.site, Linear::plus_plus); Refl() };
+            have room: own.Writes(Range::mk(x.down(), 8)) := { rw(View::down, h.rsp); space };
+            have go: (x.rip + bv(5, 64) + bv(d, 64)).to_nat() < 2 ^ 47 := { rw(back); low };
+            have link := x.calls(next(v), inner(v, d), room, Program::lands(p, 9, ()), h.up.trans(outer.up));
+            let y := x.called(next(v), inner(v, d));
+            have step := Eventually::then(own := own, P := Result(y), Q := Finished(v), v := y,
+                leaf(y, link, Refl()), finish(v, d, p, outer, x, h));
+            have called: Eventually(own, Finished(v), x.called(x.rip + bv(5, 64), x.rip + bv(5, 64) + bv(d, 64))) :=
+                { rw(back); step };
+            AsmLine::step_with(own := own, p.sound, Q := Finished(v), x, Relay::call(d), here, λ u =>
+                ((Rights::writing(x.down(), 8, room), (go, ())), called))
+        })
     }
 }

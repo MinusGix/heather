@@ -6,16 +6,16 @@ import std::data::bitvec::resize;
 
 namespace C::Alignment {
     inductive Forward {
-        heather,
-        gcc,
-        clang,
+        bare,
+        subtract,
+        push,
     }
 
     fn Forward::prefix(k: Forward) → Prefix {
         match k {
-            heather => Prefix::bare,
-            gcc => Prefix::subtract,
-            clang => Prefix::push,
+            bare => Prefix::bare,
+            subtract => Prefix::subtract,
+            push => Prefix::push,
         }
     }
 
@@ -34,7 +34,7 @@ namespace C::Alignment {
             bv(0, 4)
         } else {
             match k {
-                heather => bv(8, 4),
+                bare => bv(8, 4),
                 _ => bv(0, 4),
             }
         }
@@ -56,17 +56,17 @@ namespace C::Alignment {
         sysv: sp.resize(4) = bv(8, 4),
     ): address(k, false, sp).resize(4) = expected(k, false) {
         match k {
-            heather => {
-                have h: address(Forward::heather, false, sp).resize(4) = sp.resize(4) := by bv_decide;
+            bare => {
+                have h: address(Forward::bare, false, sp).resize(4) = sp.resize(4) := by bv_decide;
                 h.trans(sysv)
             },
-            gcc => {
-                have h: address(Forward::gcc, false, sp).resize(4) = sp.resize(4) - bv(8, 4) := by bv_decide;
+            subtract => {
+                have h: address(Forward::subtract, false, sp).resize(4) = sp.resize(4) - bv(8, 4) := by bv_decide;
                 rw(h, sysv);
                 Refl()
             },
-            clang => {
-                have h: address(Forward::clang, false, sp).resize(4) = sp.resize(4) - bv(8, 4) := by bv_decide;
+            push => {
+                have h: address(Forward::push, false, sp).resize(4) = sp.resize(4) - bv(8, 4) := by bv_decide;
                 rw(h, sysv);
                 Refl()
             },

@@ -8,9 +8,10 @@ import x86::Thread::Steps::{ Eventually };
 import x86::Thread::View::{ View };
 
 namespace C::External {
+    // The wrapper reserves one word before calling its provider.
     fn Export(own: Rights, home, pc: Linear, id: ℕ) → Sort(1) {
         (n: u64) → Elf::SomeStack(λ below =>
-            Native::Handles(own, Direct::layout, below, home, pc, scalar(id),
+            Native::Handles(own, Direct::frame(1), below, home, pc, scalar(id),
                 (n, ()), Inl((checked_bound(n), ()))))
     }
 
@@ -20,7 +21,7 @@ namespace C::External {
         below: ℕ,
         callee: ZObject::Interface::size.Agrees(Expanded::compressBound_z, v.gpr.rdi, Bound::outcome(v.gpr.rdi)),
         call: (f: Native::Frame(own)) →
-            Direct::Ready(own, f, id, below, home, pc, Direct::words, (v.gpr.rdi, ()), v)
+            Direct::Ready(own, f, id, 1, below, home, pc, Direct::words, (v.gpr.rdi, ()), v)
                 → Eventually(own, Direct::Observed(v, Native::frame_range(f)), v),
     }
 
@@ -33,7 +34,7 @@ namespace C::External {
         have source := ZObject::Interface::size.source(Expanded::compressBound_z, n, Parsed::compressBound_z);
         let theorem_ := public(n);
         Replaced::mk(theorem_.words, source, λ f ready => {
-            have done := Direct::one_result(own, f, id, theorem_.words, home, pc, Direct::words,
+            have done := Direct::one_result(own, f, id, 1, theorem_.words, home, pc, Direct::words,
                 (n, ()), checked_bound(n), v, theorem_.enough, ready);
             Eventually::weaken(done, λ w h => {
                 have both := Source::wide(n);

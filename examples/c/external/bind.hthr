@@ -21,7 +21,7 @@ namespace C::External {
         runs: Computes(p, id, value),
         body: Body(own, address(name), value),
     ): Elf::ExternBound(own, address, p, extra, import_word(name, id)) {
-        Elf::ExternBound::mk(low, λ vs _ => {
+        Elf::ExternBoundOn::mk(low, λ vs _ => {
             have pair: vs = (vs.fst, ()) := Refl();
             rw(pair);
             ⟨Inl((value(vs.fst), ())), (runs(vs.fst),

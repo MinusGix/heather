@@ -51,8 +51,9 @@ def inspect(path, stage):
     d = 0
     if replacement:
         relay = bytes.fromhex(sites["outer"]["bytes"])
-        require(relay[5:] == b"\xc3" and target(relay[:5], outer) == inner, "unexpected wrapper")
-        d = inner - (outer + 5)
+        require(relay[:4].hex() == "4883ec08" and relay[9:].hex() == "4883c408c3" and
+                target(relay[4:9], outer + 4) == inner, "unexpected wrapper")
+        d = inner - (outer + 9)
     return {**image.identity(), **sites, "stage": stage, "wrapper": chosen, "skip": start - main["offset"],
             "alias": table.get("__wrap_compressBound", {}).get("offset"),
             "a": outer - (start + 10), "b": inner - (start + 23), "d": d}

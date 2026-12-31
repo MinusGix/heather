@@ -38,7 +38,7 @@ def inspect(path, realign):
         data[name] = {"address": start, "offset": at, "bytes": code.hex()}
     require(table["__wrap_compressBound_z"]["offset"] == data["measured"]["address"], "missing measured alias")
     # Resolve the call in each prefix from the actual linked bytes.
-    for name, kinds, dest in (("checked_bound", ["bare"], "measured"),
+    for name, kinds, dest in (("checked_bound", ["bare", "subtract"], "measured"),
                               ("via_c", ["subtract", "push"], "measured"),
                               ("measured", ["realign" if realign else "local"], "observed")):
         item = data[name]
@@ -108,7 +108,8 @@ def build(root, folder, label, cc, evidence, data):
                 "zlib leaf changed from the original build")
         require(all(digest(p) == before for p, before in stable.items()), "input changed between links")
         counts = list(map(int, invoke([exe], data).split()))
-        require(counts == [n, n, 0, n, 0, n if realign else 0, 0 if realign else n],
+        aligned = realign or measured["checked_bound"]["kind"] == "subtract"
+        require(counts == [n, n, 0, n, 0, n if aligned else 0, 0 if aligned else n],
                 f"unexpected counts for {label} {name}: {counts}")
         require(digest(exe) == measured["sha256"], "observed a different executable")
         trials.append({**measured, "realign": realign, "counts": counts, "object_sha256": digest(obj),
@@ -126,13 +127,13 @@ def site(item):
 def sample(key, paths, name):
     """Prove a specific dword value at the actual store, for all initial inputs."""
     start = paths[name]
-    form = {"bare": "heather", "subtract": "gcc", "push": "clang"}[start["kind"]]
+    form = start["kind"]
     observed = paths["observed"]
     payload = bytes.fromhex(observed["bytes"])[:9]
     disp = int.from_bytes(payload[5:9], "little", signed=True)
     cell = observed["address"] + 9 + disp
     key = key + ("_outer" if name == "checked_bound" else "_via_c")
-    answer = 8 if form == "heather" and not paths["realign"] else 0
+    answer = 8 if form == "bare" and not paths["realign"] else 0
     accepted = str(answer == 0).lower()
     word = "Word::mk(le_of_leb(Refl()), le_of_leb(Refl()))"
     within = "Fits::mk(" + word + ", " + word + ")"
@@ -201,7 +202,10 @@ def controls(out, builds):
     text = text[:text.index("    fn gcc_ordinary_via_c")] + "}\n"
     goal = "gcc_ordinary_outer_code"
     result = "gcc_ordinary_outer_result(seed: View)"
-    require(text.count("_Alignas(16)") == 1 and text.count("request, 8, false") == 2, "unexpected proof text")
+    bare = row["checked_bound"]["kind"] == "bare"
+    correct = "request, 8, false" if bare else "request, 0, true"
+    reversed_claim = "request, 8, true" if bare else "request, 0, false"
+    require(text.count("_Alignas(16)") == 1 and text.count(correct) == 2, "unexpected proof text")
     # A different declared alignment changes this single C obligation.
     # No claim that the same file was compiled from this alternative C.
     declared = text.replace("_Alignas(16)", "_Alignas(8)")
@@ -212,13 +216,13 @@ def controls(out, builds):
     check(example, wire=example.with_suffix(".k1"), seconds=1200, arena_fuel=3_000_000_000)
     call = row["checked_bound"]
     d = call["displacement"] + 1
-    changed = {**call, "displacement": d, "prefix": "e8" + d.to_bytes(4, "little", signed=True).hex()}
+    changed = {**call, "displacement": d, "prefix": call["prefix"][:-8] + d.to_bytes(4, "little", signed=True).hex()}
     at = row["observed"]["seen"]
     for name, claim, edit in (
         ("source", "parsed", declared),
         ("destination", goal, text.replace(site(call), site(changed))),
         ("store", goal, text.replace(f", {at:#x})", f", {at + 4:#x})")),
-        ("claim", result, text.replace("request, 8, false", "request, 8, true")),
+        ("claim", result, text.replace(correct, reversed_claim)),
     ):
         require(edit != text, f"missing change for {name}")
         refuses(out / (name + ".hthr"), edit, claim)
@@ -231,6 +235,7 @@ def main():
     cli.add_argument("--out", type=Path, required=True, help="a new output directory")
     cli.add_argument("--extra-gcc", action="append", default=[], metavar="CC")
     cli.add_argument("--controls", action="store_true", help="test changed source, targets and verdict")
+    cli.add_argument("--require-aligned", action="store_true", help="also fail on an observed alignment violation")
     args = cli.parse_args()
     require(Path.cwd() == ROOT, "run from the repository root")
     root, folder = args.migration.resolve(), args.out.resolve()
@@ -257,6 +262,9 @@ def main():
     report.write_text(json.dumps(log, indent=2) + "\n")
     if args.controls:
         controls(folder / "controls", builds)
+    bad = sum(trial["counts"][-1] for build in builds.values() for trial in build["trials"])
+    print(bad, "misaligned arrays on the Heather route")
+    require(not args.require_aligned or not bad, "Heather caller did not maintain stack alignment")
     print("Checked both forwarding paths through the observation store in", 2 * len(builds), "executables.")
 
 

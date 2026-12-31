@@ -24,13 +24,13 @@ namespace C::External::Bytes {
             Range::apart(_, _, le_of_leb(lo), le_of_leb(hi))
         }
 
-        theorem further: Range::mk(down(down(sp)), 8).Apart(k.read(sp)) {
-            have lo: ble(8, Bits::toNat(k.data(sp) - down(down(sp)))) := match k {
+        theorem further: Range::mk(down(down(down(sp))), 8).Apart(k.read(sp)) {
+            have lo: ble(8, Bits::toNat(k.data(sp) - down(down(down(sp))))) := match k {
                 gcc => by bv_decide,
                 gcc_bx => by bv_decide,
                 clang => by bv_decide,
             };
-            have hi: ble(8, Bits::toNat(down(down(sp)) - k.data(sp))) := match k {
+            have hi: ble(8, Bits::toNat(down(down(down(sp))) - k.data(sp))) := match k {
                 gcc => by bv_decide,
                 gcc_bx => by bv_decide,
                 clang => by bv_decide,
@@ -47,7 +47,7 @@ namespace C::External::Bytes {
             match nested {
                 false => first,
                 true => {
-                    have same := Bytewise::write_elsewhere(saved, 8, down(down(sp)), pc + bv(5, 64),
+                    have same := Bytewise::write_elsewhere(saved, 8, down(down(down(sp))), pc + bv(9, 64),
                         k.read(sp), k.further(sp));
                     Bytewise::same_word(extra(true, saved, down(sp), pc), saved, 64, 8, k.data(sp), same).trans(first)
                 },

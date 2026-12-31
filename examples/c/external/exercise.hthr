@@ -62,14 +62,14 @@ namespace C::External::Bytes::Example {
         after: Run(replaced, seed, n),
     }
 
-    // The nested entry does not have the usual SysV stack alignment.
-    // The proof above is valid for these particular instruction bodies.
+    // The call and the alignment word preserve the entry residue at
+    // every nested call to either implementation of the leaf.
     theorem low_bits(rsp: Linear): down(rsp).resize(4) = rsp.resize(4) - bv(8, 4) { by bv_decide }
 
     theorem outer_entry: down(sp).resize(4) = bv(8, 4) { Refl() }
 
-    theorem inner_entry(rsp: Linear, sysv: rsp.resize(4) = bv(8, 4)): down(rsp).resize(4) = bv(0, 4) {
-        rw(low_bits(rsp), sysv);
+    theorem inner_entry(rsp: Linear, sysv: rsp.resize(4) = bv(8, 4)): down(down(rsp)).resize(4) = bv(8, 4) {
+        rw(low_bits(down(rsp)), low_bits(rsp), sysv);
         Refl()
     }
 }
