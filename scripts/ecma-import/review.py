@@ -22,6 +22,9 @@ import index_format
 import element_model
 import buffer_model
 import view_editions
+import typed_create
+import typed_create_emit
+from source import TYPED_CONSTRUCTION, TYPED_VALIDATE
 import typed_emit
 import typed_views
 from source import TYPED_BYTES, TYPED_SIZE, TYPED_VIEWS
@@ -234,6 +237,7 @@ import array_buffer;
 import view_versions;
 import view_setters;
 import typed_dispatch;
+import typed_creation;
 import bigint_text;
 import bigint_arithmetic;
 import bigint_partial;
@@ -291,6 +295,8 @@ import references;"""]
     view_plans = {r.clause: view_model.read(r, earlier=digest == ES2025).plan
                   for r in rules if r.clause in view_editions.HEADERS}
     view_editions.callers(view_plans)
+    split = any(r.clause == TYPED_VALIDATE and "ValidateTypedArrayBounds(" in "\n".join(r.steps) for r in rules)
+    bounds = typed_create.draft_bounds(text) if split else None
     if corrections is None:
         corrections = pending(rules)
     if digest == ES2025:
@@ -404,6 +410,9 @@ import references;"""]
             rule = resolved
         if rule.clause == DATE and helper:
             parts.append(draft.comparison(helper, rule))
+            continue
+        if rule.clause in TYPED_CONSTRUCTION:
+            parts.append(typed_create_emit.compare(rule, typed_create.read(rule, bounds).plan))
             continue
         if rule.clause in TYPED_VIEWS:
             plan = typed_views.read(rule, earlier=digest == ES2025).plan

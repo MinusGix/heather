@@ -1,0 +1,47 @@
+// Compare a fixed view with a tracking view at the same offset.
+// Only the witness's shape and its observation of the buffer matter.
+import self::typed_layout;
+
+namespace TypedArrayName {
+    fn watch(name: TypedArrayName, start, limit, n: ℕ, count: Option<ℕ>) → TypedWitness {
+        let bytes: List<u8> := List::replicate(n, 0);
+        TypedWitness::mk(name.shape(0, start, count), LocalBuffer(bytes, Some(limit)), Some(n))
+    }
+
+    theorem follows(name: TypedArrayName, a, m, n: ℕ): name.watch(a, m, n, None).Tracks(n) {
+        ⟨Refl(), Refl(), Refl(), Refl()⟩
+    }
+
+    theorem fits(
+        name: TypedArrayName, a, m, n, k: ℕ,
+        long: a + k * name.element_size() <= n,
+    ): name.watch(a, m, n, Some(k)).out_of_bounds() = Some(false) {
+        let w := name.watch(a, m, n, Some(k));
+        w.boundary(n, Refl(), Refl()).mpr(long)
+    }
+
+    theorem misses(
+        name: TypedArrayName, a, m, n, k: ℕ,
+        short: n < a + k * name.element_size(),
+    ): name.watch(a, m, n, Some(k)).out_of_bounds() = Some(true) {
+        let w := name.watch(a, m, n, Some(k));
+        w.same_bounds.trans(w.span().short(n, Refl(), Refl(), short))
+    }
+
+    theorem interval(name: TypedArrayName, a, m, n, k: ℕ):
+        name.watch(a, m, n, None).get_length() = Some(k)
+            ↔ n < a + k * name.element_size() + name.element_size()
+                ∧ (k = 0 ∨ a + k * name.element_size() <= n)
+    {
+        name.watch(a, m, n, None).range(n, k, name.follows(a, m, n))
+    }
+
+    theorem starts(name: TypedArrayName, a, m, n: ℕ, past: a <= n):
+        name.watch(a, m, n, None).get_byte_offset() = Some(a)
+    {
+        have no: Nat::le_bool(Succ(n), a) = false := by omega;
+        have step: name.watch(a, m, n, None).get_byte_offset() = Some(if n < a { 0 } else { a }) :=
+            name.watch(a, m, n, None).offset(n, name.follows(a, m, n));
+        by rw(step, no)
+    }
+}

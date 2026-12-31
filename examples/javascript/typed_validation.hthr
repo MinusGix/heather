@@ -1,0 +1,47 @@
+// Validation reads the buffer once. A failing bounds check keeps that
+// read in the log before the TypeError is allocated.
+import self::typed_built;
+import self::view_local;
+
+namespace ViewObjects {
+    theorem validate_ok<S>(
+        m: ViewObjects<S>, x: Value, order: ReadOrder, s: ViewHeap<S>, v: TypedView, w: TypedWitness,
+        after: CandidateExecution,
+        brand: m.lookup(x) = Some(v),
+        taken: v.witness(s.buffers(v.buffer), order, m.agent, s.events, m.pick) = Some((w, after)),
+        inside: w.out_of_bounds() = Some(false),
+    ): m.validate(x, order).run(s) = (Ok(Some(w)), s with { events = after }) {
+        rw(validate, m.licensed(x, v, brand), validate_bounds, Eval::bind, observe, taken, inside);
+        Refl()
+    }
+
+    theorem validate_error<S>(
+        m: ViewObjects<S>, x: Value, order: ReadOrder, s: ViewHeap<S>, v: TypedView, w: TypedWitness,
+        after: CandidateExecution,
+        brand: m.lookup(x) = Some(v),
+        taken: v.witness(s.buffers(v.buffer), order, m.agent, s.events, m.pick) = Some((w, after)),
+        outside: w.out_of_bounds() = Some(true),
+    ): m.validate(x, order).run(s) = m.vm.ops.error(TypeError).run(s with { events = after }) {
+        rw(validate, m.licensed(x, v, brand), validate_bounds, Eval::bind, observe, taken, outside);
+        Refl()
+    }
+
+    theorem validate_brand<S>(
+        m: ViewObjects<S>, x: Value, order: ReadOrder,
+        missing: m.lookup(x) = None,
+    ): m.validate(x, order) = m.vm.ops.error(TypeError) {
+        by rw(validate, dispatch, missing)
+    }
+}
+
+namespace TypedView {
+    theorem sampled<S>(
+        v: TypedView, s: ViewHeap<S>, data: List<u8>, limit: Option<ℕ>, order: ReadOrder, agent: BufferAgent,
+        pick: ReadSource,
+        backing: s.buffers(v.buffer) = LocalBuffer(data, limit),
+    ): v.witness(s.buffers(v.buffer), order, agent, s.events, pick)
+        = Some((TypedWitness::mk(v, LocalBuffer(data, limit), Some(data.len())), s.events))
+    {
+        by rw(backing)
+    }
+}

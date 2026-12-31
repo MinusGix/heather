@@ -1,0 +1,100 @@
+// Reduce the two fixture callbacks once. The program still runs the
+// translated alignment, detachment, layout and validation operations.
+import self::typed_fixture;
+
+namespace CreationProbe {
+    priv theorem converted(
+        vm: Calls<AccessProbe::Heap>, policy: NumericText::Policy, id: ℕ, h: Hook, s: AccessProbe::Heap,
+        found: vm.get_method(Object(id), SymbolKey(0)) = Eval::pure(Some(8)),
+        call: vm.call(Object(8), Object(id), Some([Hint::argument(Some(NumberHint))])).run(s)
+            = (reply(h).answer, AccessProbe::step(s, id, h.edit)),
+    ): vm.to_index(0, policy, Object(id)).run(s) = (h.answer, AccessProbe::step(s, id, h.edit)) {
+        let t := AccessProbe::step(s, id, h.edit);
+        match outcome: h.answer {
+            Err(ex) => { rw(reply, outcome) in call; AccessProbe::abrupt_index(vm, policy, id, s, t, ex, found, call) },
+            Ok(i) => { rw(reply, outcome) in call; AccessProbe::hook_index(vm, policy, id, i, s, t, found, call) },
+        }
+    }
+
+    fn counted(m: Machine, name: TypedArrayName, i: ℕ, s: AccessProbe::Heap, g: Option<Hook>) → Completion {
+        let fixed := s.buffers(0).is_fixed();
+        match g {
+            None => m.finish_typed(name, 0, i, fixed, None).run(s),
+            Some(h) => {
+                let t := AccessProbe::step(s, 5, h.edit);
+                match h.answer {
+                    Err(ex) => (Err(ex), t),
+                    Ok(k) => m.finish_typed(name, 0, i, fixed, Some(k.value)).run(t),
+                }
+            },
+        }
+    }
+
+    priv theorem second(
+        base: AccessProbe::Machine, name: TypedArrayName, i: ℕ, s: AccessProbe::Heap, f: Hook, g: Option<Hook>,
+        aligned: i % name.element_size() = 0,
+    ):
+        machine(base, f, g).at_offset(0, base.policy, name, 0, i, argument(g)).run(s)
+        = counted(machine(base, f, g), name, i, s, g)
+    {
+        match g {
+            None => machine(base, f, None).default_length(0, base.policy, name, 0, i, s, aligned),
+            Some(h) => {
+                let m := machine(base, f, Some(h));
+                let t := AccessProbe::step(s, 5, h.edit);
+                let fixed := s.buffers(0).is_fixed();
+                have hook := m.length_hook(0, base.policy, name, 0, i, 5, s, aligned);
+                have got := converted(m.vm, base.policy, 5, h, s, AccessProbe::value_method(base, reply(f), reply(h)),
+                    AccessProbe::assigned(base, reply(f), reply(h), s));
+                rw(hook, counted);
+                match outcome: h.answer {
+                    Err(ex) => m.count_abrupt(0, base.policy, name, 0, i, fixed, Object(5), ex, s, t, got),
+                    Ok(k) => m.converted_count(0, base.policy, name, 0, i, fixed, Object(5), s, t, k, got),
+                }
+            },
+        }
+    }
+
+    fn reduced(
+        base: AccessProbe::Machine,
+        name: TypedArrayName,
+        b: ArrayBuffer,
+        f: Hook,
+        g: Option<Hook>,
+    ) → Completion {
+        let m := machine(base, f, g);
+        let s := AccessProbe::step(initial(b), 4, f.edit);
+        match f.answer {
+            Err(ex) => (Err(ex), s),
+            Ok(i) => {
+                if i.value % name.element_size() ≠ 0 {
+                    m.vm.ops.error(RangeError).run(s)
+                } else {
+                    counted(m, name, i.value, s, g)
+                }
+            },
+        }
+    }
+
+    theorem normalize(
+        base: AccessProbe::Machine, name: TypedArrayName, b: ArrayBuffer, f: Hook, g: Option<Hook>,
+    ): construct(base, name, b, f, g) = reduced(base, name, b, f, g) {
+        let m := machine(base, f, g);
+        let s := initial(b);
+        let t := AccessProbe::step(s, 4, f.edit);
+        have got := converted(m.vm, base.policy, 4, f, s, AccessProbe::index_method(base, reply(f), last(g)),
+            AccessProbe::argument(base, reply(f), last(g), s));
+        rw(construct, reduced);
+        match outcome: f.answer {
+            Err(ex) => m.offset_abrupt(0, base.policy, name, 0, Object(4), argument(g), ex, s, t, got),
+            Ok(i) => {
+                have first := m.converted_offset(0, base.policy, name, 0, Object(4), argument(g), s, t, i, got);
+                rw(first);
+                match test: Nat::eq_bool(i.value % name.element_size(), 0) {
+                    false => by rw(m.misaligned(0, base.policy, name, 0, i.value, argument(g), test)),
+                    true => second(base, name, i.value, t, f, g, same_sound(test)),
+                }
+            },
+        }
+    }
+}

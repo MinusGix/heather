@@ -1,0 +1,42 @@
+// A canonical resize probe uses zero-filled bytes. Its observations
+// hold for every attached nonfixed buffer with the same cached size,
+// including witnesses obtained from growable shared memory.
+import self::typed_windows;
+import self::typed_validation;
+
+namespace TypedArrayName {
+    fn snapshot(name: TypedArrayName, id, a, n: ℕ, k: Option<ℕ>, b: ArrayBuffer) → TypedWitness {
+        TypedWitness::mk(name.shape(id, a, k), b, Some(n))
+    }
+
+    theorem same_size(
+        name: TypedArrayName, id, a, n, hi: ℕ, k: Option<ℕ>, b: ArrayBuffer,
+        live: b.is_detached() = false, variable: b.is_fixed() = false,
+    ):
+        name.snapshot(id, a, n, k, b).get_length() = name.watch(a, hi, n, k).get_length()
+            ∧ name.snapshot(id, a, n, k, b).get_byte_offset() = name.watch(a, hi, n, k).get_byte_offset()
+            ∧ name.snapshot(id, a, n, k, b).get_byte_length() = name.watch(a, hi, n, k).get_byte_length()
+    {
+        let w := name.snapshot(id, a, n, k, b);
+        let t := name.watch(a, hi, n, k);
+        have attached: w.buffer.is_detached() = false := live;
+        have grows: w.buffer.is_fixed() = false := variable;
+        have same: w.out_of_bounds() = t.out_of_bounds() := by rw(TypedWitness::out_of_bounds, attached);
+        have count: w.length() = t.length() := by rw(TypedWitness::length, same, grows);
+        have read: w.get_length() = t.get_length() := by rw(TypedWitness::get_length, same, count);
+        have offset: w.get_byte_offset() = t.get_byte_offset() := by rw(TypedWitness::get_byte_offset, same);
+        have actual := w.whole_elements(name.consistent(id, a, k));
+        have test := t.whole_elements(name.consistent(0, a, k));
+        ⟨read, offset, by rw(actual, test, read)⟩
+    }
+
+    theorem compare(
+        name: TypedArrayName, id, a, k, hi, n: ℕ, b: ArrayBuffer,
+        live: b.is_detached() = false, variable: b.is_fixed() = false,
+    ): name.snapshot(id, a, n, Some(k), b).Agrees(name.snapshot(id, a, n, None, b)) ↔ name.SameAt(a, k, hi, n) {
+        have left := name.same_size(id, a, n, hi, Some(k), b, live, variable);
+        have right := name.same_size(id, a, n, hi, None, b, live, variable);
+        rw(TypedWitness::Agrees, left.left, left.right.left, left.right.right, right.left, right.right.left, right.right.right);
+        ⟨λ s => s, λ s => s⟩
+    }
+}

@@ -272,6 +272,148 @@ SpiderMonkey passed all 200 strict and non-strict runs each. QuickJS
 passed 144 and lacked features for 56. These are engine tests. They
 do not execute the Heather definitions.
 
+## Can a fixed view look like a tracking view forever?
+
+Yes. Try this on a host with resizable buffers.
+
+```js
+const b = new ArrayBuffer(8, { maxByteLength: 15 })
+const fixed = new Float64Array(b, 0, 1)
+const tracking = new Float64Array(b)
+
+function observe(v) {
+  const sizes = [v.length, v.byteLength, v.byteOffset]
+  try { v.values() }
+  catch (e) { return [...sizes, e.name] }
+  return [...sizes, "valid"]
+}
+
+b.resize(0)
+observe(fixed)    // [0, 0, 0, "TypeError"]
+observe(tracking) // [0, 0, 0, "valid"]
+b.resize(15)
+observe(fixed)    // [1, 8, 0, "valid"]
+observe(tracking) // [1, 8, 0, "valid"]
+```
+
+The three sizes agree at **every** attainable buffer length. Below
+eight bytes the fixed view is out of bounds. The tracking view is
+still in bounds but lacks a whole element. From eight to fifteen
+bytes both expose exactly one element. A sixteenth byte would
+distinguish them. Calling `values` already distinguishes them at zero
+without reading any elements.
+
+### Two sizes suffice
+
+Fix a TypedArray kind of width `d` bytes and a common byte offset
+`a`. Give the fixed view `k` elements and omit the count on the other
+view. Write `end = a + k*d`. Compare the getter results as JavaScript
+Numbers on an attached, variable-length buffer with cached byte count
+`n`. Consider every `n` in `[lo, hi]` with `lo <= hi`, `end <= hi`
+and `hi < 2^53`. The two observations use the same cached size.
+
+[`TypedArrayName::two_sizes`](../../examples/javascript/typed_probes.hthr)
+reduces the whole interval to two checks.
+
+1. Try `hi`. Can the tracking view expose an extra whole element?
+2. If `lo < end`, try `end - 1`. Can the tracking view still show a
+   nonzero length or byte offset while the fixed view reports zeros?
+
+[`equivalence`](../../examples/javascript/typed_probes.hthr) proves
+that all three getters agree throughout the interval exactly when
+
+```text
+hi < end + d    and    (end <= lo  or  k = 0  or  (a = 0 and k = 1))
+```
+
+The last case explains the example. For a growable shared buffer
+where the fixed view already fits at `lo`, only the upper bound matters.
+For a resizable buffer take `lo = 0`. Both
+[specializations](../../examples/javascript/typed_windows.hthr) follow
+from the same theorem. [`Views::recover`](../../examples/javascript/typed_readings.hthr)
+justifies recovering an exact count from a Number. The
+[comparison](../../examples/javascript/typed_comparison.hthr) is
+independent of buffer contents. Concurrent reads that see different
+sizes need separate witnesses.
+
+Now include the verdict of the bounds check used by `ValidateTypedArray`.
+[`same_bounds_at`](../../examples/javascript/typed_verdict.hthr)
+shows that the verdicts differ precisely on `a <= n < end`.
+[`with_validation`](../../examples/javascript/typed_verdict.hthr)
+therefore drops the one-element exception. The new condition is
+`hi < end + d` and either `end <= lo` or `k = 0`.
+[`ViewObjects::distinguishes`](../../examples/javascript/typed_distinction.hthr)
+proves the actual `TypeError` and successful witness for the two views
+at zero. The engine test uses `values()` to observe validation. Iterator
+creation and subsequent calls to `next()` are outside this proof.
+
+### Where the slots come from
+
+The [reader](../../scripts/ecma-import/typed_create.py) checks all
+25 steps of [`InitializeTypedArrayFromArrayBuffer`](../../examples/javascript/spec.html#sec-initializetypedarrayfromarraybuffer).
+The [generated code](../../examples/javascript/typed_creation.hthr)
+accepts a known TypedArray kind and an existing buffer. The target is
+fresh. It returns the new slots to install on success, preserving the
+state and the algorithm's lack of a JavaScript result. Prototype
+selection, subclass construction and choosing an overload happen
+before this entry point. A missing model witness remains distinct
+from a thrown value.
+
+The order matters. Convert the offset, check alignment, then remember
+whether the buffer has fixed length. Convert a supplied length before
+checking detachment and taking a sequentially consistent length
+reading. A misaligned offset can suppress the second callback.
+An aligned offset can detach the buffer and still let that callback
+throw first. The [conversion laws](../../examples/javascript/typed_construct.hthr)
+track the post-call state on both paths.
+
+For a fixed buffer and an omitted count the source tests whether
+`bufferByteLength - offset` is negative. Natural subtraction would
+truncate a negative difference to zero. The reader compares the
+operands first. The [ESMeta projection](../../scripts/ecma-import/typed_create_tree.py)
+recovers the same guard from the two expression trees and checks
+which variable held the difference.
+
+[`ViewObjects::constructed`](../../examples/javascript/typed_built.hthr)
+establishes the kind, backing buffer, alignment and coherent length
+slots for every successful call. [`after_creation`](../../examples/javascript/typed_built.hthr)
+then proves the 2025 and 2026 byte-length getters agree in **any**
+later state, including after detachment. The proof covers the event
+log as well as the returned value. The draft splits validation into
+two procedures. The [edition comparison](../../scripts/ecma-import/view_editions.py)
+checks the forwarding call and the body of `ValidateTypedArrayBounds`.
+
+### Reproduce the constructor checks
+
+```sh
+scripts/ecma-import/compare-typedcreate.py --engine node --replay
+python3 scripts/ecma-import/shell_tests.py /path/to/test262 --engine node --group typed-create
+```
+
+The [522 cases](../../scripts/ecma-import/typed_create_probes.py)
+supply a buffer, conversion hooks and an optional later edit.
+[Heather](../../examples/javascript/typed_fixture.hthr) calls the
+translated constructor before installing a view or inspecting it.
+The hooks model resize and detachment by supplying the changes to
+the buffer. [Proof certificates](../../examples/javascript/typed_certificate.hthr)
+may suggest intermediate slots, a heap and a witness. The proof must
+establish each one and match the engine's result, callback trace and
+buffer size at completion. Both Rust kernels replayed all 522 equations
+with zero axioms.
+
+| Engine | Matched | Missing feature |
+|---|---:|---:|
+| Node 24.22.3 and 26.15.1, each | 522 | 0 |
+| Chromium 156 and Firefox 153.5.1, each | 522 | 0 |
+| SpiderMonkey 128.14 | 477 | 45 |
+| QuickJS 2025-04-26 | 154 | 368 |
+
+The [Test262 group](../../scripts/ecma-import/shell_tests.py) covers
+106 files in the ordinary and BigInt `buffer-arg` directories at
+[3bdf15a6](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7/test/built-ins/TypedArrayConstructors).
+Both Node versions and SpiderMonkey passed 212 runs each. QuickJS
+passed 188 and skipped 24. These runs test the engines directly.
+
 ## Writing through a second view
 
 A setter can finish successfully even when its index callback has just

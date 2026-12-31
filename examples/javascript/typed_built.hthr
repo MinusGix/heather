@@ -1,0 +1,112 @@
+// Success is enough. No assumptions about the behavior of either
+// ToIndex callback or the source of a shared-buffer length are needed.
+import self::typed_layout;
+import self::typed_effects;
+
+namespace TypedArrayName {
+    fn Initialized(name: TypedArrayName, buffer: ℕ, answer: Result<Option<TypedView>, Value>) → Sort {
+        match answer {
+            Ok(Some(v)) => v.Built(name, buffer),
+            _ => Unit,
+        }
+    }
+}
+
+namespace ViewObjects {
+    priv theorem finished<S>(
+        m: ViewObjects<S>, name: TypedArrayName, id, offset: ℕ, fixed: Bool, requested: Option<ℕ>, s: ViewHeap<S>,
+        aligned: offset % name.element_size() = 0,
+    ): name.Initialized(id, m.finish_typed(name, id, offset, fixed, requested).run(s).fst) {
+        rw(finish_typed);
+        match detached: s.buffers(id).is_detached() {
+            true => (),
+            false => match read: s.buffers(id).byte_length(SequentialRead, m.agent, s.events, m.pick) {
+                None => (),
+                Some(pair) => {
+                    have fits := name.within(id, offset, pair.fst, fixed, requested, aligned);
+                    match built: name.layout(id, offset, pair.fst, fixed, requested) {
+                        Err(_) => (),
+                        Ok(view) => fits.left,
+                    }
+                },
+            },
+        }
+    }
+
+    priv theorem counted<S>(
+        m: ViewObjects<S>, symbol: ℕ, policy: NumericText::Policy, name: TypedArrayName, id, offset: ℕ, fixed: Bool,
+        length: Value, s: ViewHeap<S>,
+        aligned: offset % name.element_size() = 0,
+    ): name.Initialized(id, m.with_count(symbol, policy, name, id, offset, fixed, length).run(s).fst) {
+        rw(with_count, Eval::bind);
+        match result: m.vm.to_index(symbol, policy, length).run(s) {
+            (Err(_), _) => (),
+            (Ok(count), after) => m.finished(name, id, offset, fixed, Some(count.value), after, aligned),
+        }
+    }
+
+    priv theorem converted<S>(
+        m: ViewObjects<S>, symbol: ℕ, policy: NumericText::Policy, name: TypedArrayName, id, offset: ℕ, length: Value,
+        s: ViewHeap<S>,
+    ): name.Initialized(id, m.at_offset(symbol, policy, name, id, offset, length).run(s).fst) {
+        rw(at_offset);
+        match test: Nat::eq_bool(offset % name.element_size(), 0) {
+            false => (),
+            true => {
+                have aligned: offset % name.element_size() = 0 := same_sound(test);
+                let fixed := s.buffers(id).is_fixed();
+                rw(Eval::bind, ViewObjects::fixed);
+                match length {
+                    Undefined => m.finished(name, id, offset, fixed, None, s, aligned),
+                    _ => m.counted(symbol, policy, name, id, offset, fixed, length, s, aligned),
+                }
+            },
+        }
+    }
+
+    theorem initialized<S>(
+        m: ViewObjects<S>, symbol: ℕ, policy: NumericText::Policy, name: TypedArrayName, id: ℕ, start, length: Value,
+        s: ViewHeap<S>,
+    ): name.Initialized(id, m.initialize(symbol, policy, name, id, start, length).run(s).fst) {
+        rw(initialize, Eval::bind);
+        match result: m.vm.to_index(symbol, policy, start).run(s) {
+            (Err(_), _) => (),
+            (Ok(offset), after) => m.converted(symbol, policy, name, id, offset.value, length, after),
+        }
+    }
+
+    theorem constructed<S>(
+        m: ViewObjects<S>, symbol: ℕ, policy: NumericText::Policy, name: TypedArrayName, id: ℕ, start, length: Value,
+        s, t: ViewHeap<S>, v: TypedView,
+        ok: m.initialize(symbol, policy, name, id, start, length).run(s) = (Ok(Some(v)), t),
+    ): v.Built(name, id) {
+        have valid := m.initialized(symbol, policy, name, id, start, length, s);
+        rw(ok) in valid;
+        valid
+    }
+
+    theorem installed<S>(m: ViewObjects<S>, object: ℕ, v: TypedView):
+        m.install(object, v).lookup(Object(object)) = Some(v)
+    {
+        by rw(lookup, install, same_self(object))
+    }
+
+    // A later resize, detachment, or change of the shared memory trace
+    // may affect the answer. It cannot expose the change between editions.
+    theorem after_creation<S>(
+        m: ViewObjects<S>, symbol: ℕ, policy: NumericText::Policy, name: TypedArrayName, id, object: ℕ,
+        start, length: Value, s, t, later: ViewHeap<S>, v: TypedView,
+        ok: m.initialize(symbol, policy, name, id, start, length).run(s) = (Ok(Some(v)), t),
+    ):
+        m.install(object, v).early_byte_length(Object(object)).run(later)
+        = m.install(object, v).byte_length(Object(object)).run(later)
+    {
+        have built := m.constructed(symbol, policy, name, id, start, length, s, t, v, ok);
+        apply ViewObjects::editions;
+        λ found h => {
+            rw(installed) in h;
+            rw(Option::some_inj(h).symm);
+            built.left
+        }
+    }
+}

@@ -1,0 +1,82 @@
+// Add the validation verdict to the three getters. It rules out
+// exactly the exceptional indistinguishable one-element shape.
+import self::typed_windows;
+
+namespace TypedArrayName {
+    fn SameBounds(name: TypedArrayName, a, k, hi, n: ℕ) → Sort {
+        name.watch(a, hi, n, Some(k)).out_of_bounds() = name.watch(a, hi, n, None).out_of_bounds()
+    }
+
+    theorem same_bounds_at(name: TypedArrayName, a, k, hi, n: ℕ):
+        name.SameBounds(a, k, hi, n) ↔ n < a ∨ a + k * name.element_size() <= n
+    {
+        let w := name.watch(a, hi, n, Some(k));
+        let t := name.watch(a, hi, n, None);
+        have tracking: t.out_of_bounds() = Some(n < a) := t.auto_bounds(n, name.follows(a, hi, n));
+        if short: n < a {
+            have yes: Nat::le_bool(Succ(n), a) = true := by omega;
+            have bad := name.misses(a, hi, n, k, by omega);
+            rw(yes) in tracking;
+            ⟨λ _ => Inl(short), λ _ => bad.trans(tracking.symm)⟩
+        } else {
+            have no: Nat::le_bool(Succ(n), a) = false := by omega;
+            rw(no) in tracking;
+            ⟨
+                λ same => {
+                    have ok: w.out_of_bounds() = Some(false) := Eq::trans(same, tracking);
+                    Inr(w.boundary(n, Refl(), Refl()).mp(ok))
+                },
+                λ reach => match reach {
+                    Inl(before) => false_elim(excludes_le(n, a, before, by omega)),
+                    Inr(fits) => name.fits(a, hi, n, k, fits).trans(tracking.symm),
+                },
+            ⟩
+        }
+    }
+
+    theorem with_validation(
+        name: TypedArrayName, a, k, lo, hi: ℕ,
+        nonempty: lo <= hi,
+        possible: a + k * name.element_size() <= hi,
+        exact: hi < 2 ^ 53,
+    ):
+        name.Throughout(a, k, lo, hi) ∧ (∀ n: ℕ, lo <= n → n <= hi → name.SameBounds(a, k, hi, n))
+            ↔ hi < a + k * name.element_size() + name.element_size() ∧ (a + k * name.element_size() <= lo ∨ k = 0)
+    {
+        let d := name.element_size();
+        have rule := name.equivalence(a, k, lo, hi, nonempty, possible, exact);
+        ⟨
+            λ all => {
+                have limit := rule.mp(all.left).left;
+                if short: lo < a + k * d {
+                    if zero: k == 0 {
+                        ⟨limit, Inr(zero)⟩
+                    } else {
+                        have pos := mul_pos(k, d, by omega, name.positive);
+                        let n := a + k * d - 1;
+                        have agree := all.right(n, by omega, by omega);
+                        match name.same_bounds_at(a, k, hi, n).mp(agree) {
+                            Inl(before) => false_elim(excludes_le(n, a, before, by omega)),
+                            Inr(fits) => ⟨limit, Inl(by omega)⟩,
+                        }
+                    }
+                } else {
+                    ⟨limit, Inl(by omega)⟩
+                }
+            },
+            λ both => {
+                have reads := rule.mpr(⟨both.left, match both.right {
+                    Inl(fits) => Inl(fits),
+                    Inr(zero) => Inr(Inl(zero)),
+                }⟩);
+                ⟨reads, λ n lower _ => {
+                    apply name.same_bounds_at(a, k, hi, n).mpr;
+                    match both.right {
+                        Inl(fits) => Inr(le_trans(fits, lower)),
+                        Inr(zero) => { rw(zero, mul_left_zero); if short: n < a { Inl(short) } else { Inr(by omega) } },
+                    }
+                }⟩
+            },
+        ⟩
+    }
+}

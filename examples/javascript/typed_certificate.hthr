@@ -1,0 +1,89 @@
+// A certificate supplies a candidate intermediate view, its state and
+// its witness. Check all three before using any proposed numbers.
+import self::typed_reduction;
+
+namespace CreationProbe {
+    fn readings(k, bytes, start: ℕ, valid: Bool) → Readings {
+        let outcome: Result<Bool, Value> := if valid { Ok(true) } else { Err(Object(9)) };
+        let error: Option<Allocation> := if valid { None } else { Some(TypeError) };
+        Readings::mk(Ok(Some(Object(0))), Ok(Some(Views::size(k))), Ok(Some(Views::size(bytes))),
+            Ok(Some(Views::size(start))), outcome, error)
+    }
+
+    priv theorem measured(
+        base: AccessProbe::Machine, f: Hook, g: Option<Hook>, v: TypedView, s: AccessProbe::Heap, w: TypedWitness,
+        after: CandidateExecution, k, bytes, start: ℕ, valid: Bool,
+        identity: v.buffer = 0, clean: s.other.exception = None,
+        taken: v.witness(s.buffers(v.buffer), SequentialRead, machine(base, f, g).agent, s.events,
+            machine(base, f, g).pick) = Some((w, after)),
+        length: w.get_length() = Some(k),
+        extent: w.get_byte_length() = Some(bytes),
+        offset: w.get_byte_offset() = Some(start),
+        bounds: w.out_of_bounds() = Some(! valid),
+    ): inspect(machine(base, f, g).install(1, v), s) = readings(k, bytes, start, valid) {
+        let p := machine(base, f, g);
+        let m := p.install(1, v);
+        have brand := p.installed(1, v);
+        have sizes := m.seen(Object(1), v, s, w, after, brand, taken);
+        have buffer := m.identity(Object(1), s, v, brand);
+        rw(length, extent, offset) in sizes;
+        rw(identity) in buffer;
+        rw(inspect, buffer, sizes.left, sizes.right.left, sizes.right.right);
+        match valid {
+            true => {
+                have ok := m.validate_ok(Object(1), SequentialRead, s, v, w, after, brand, taken, bounds);
+                by rw(ok, clean)
+            },
+            false => {
+                have bad := m.validate_error(Object(1), SequentialRead, s, v, w, after, brand, taken, bounds);
+                by rw(bad)
+            },
+        }
+    }
+
+    // This also covers an unaligned offset. Either rejection produces
+    // the same exception, with no change to the length read history.
+    theorem too_far(
+        base: AccessProbe::Machine, name: TypedArrayName, b: ArrayBuffer, f: Hook, i: JSSize, n: ℕ,
+        s: AccessProbe::Heap, answer: Answer,
+        index: f.answer = Ok(i),
+        step: AccessProbe::step(initial(b), 4, f.edit) = s,
+        live: s.buffers(0).is_detached() = false,
+        read: s.buffers(0).byte_length(SequentialRead, machine(base, f, None).agent, s.events,
+            machine(base, f, None).pick) = Some((n, s.events)),
+        short: n < i.value,
+        failed: finish(machine(base, f, None), None,
+            machine(base, f, None).vm.ops.error(RangeError).run(s)) = answer,
+    ): run(base, name, b, f, None, None) = answer {
+        let m := machine(base, f, None);
+        have bad := m.at_short_buffer(name, 0, i.value, n, s.buffers(0).is_fixed(), s, live, read, short);
+        rw(run, normalize, reduced, step, index);
+        match Nat::eq_bool(i.value % name.element_size(), 0) {
+            false => failed,
+            true => { rw(counted, bad); failed },
+        }
+    }
+
+    theorem recorded(
+        base: AccessProbe::Machine, name: TypedArrayName, b: ArrayBuffer, f: Hook, g: Option<Hook>,
+        later: Option<ArrayBuffer>, v: TypedView, s: AccessProbe::Heap, w: TypedWitness, k, bytes, start: ℕ,
+        valid: Bool, tape: AccessProbe::Tape, capacity: Option<ℕ>,
+        built: reduced(base, name, b, f, g) = (Ok(Some(v)), s),
+        identity: v.buffer = 0,
+        clean: edit(s, later).other.exception = None,
+        taken: v.witness(edit(s, later).buffers(v.buffer), SequentialRead, machine(base, f, g).agent,
+            edit(s, later).events, machine(base, f, g).pick) = Some((w, edit(s, later).events)),
+        length: w.get_length() = Some(k),
+        extent: w.get_byte_length() = Some(bytes),
+        offset: w.get_byte_offset() = Some(start),
+        bounds: w.out_of_bounds() = Some(! valid),
+        calls: s.other = tape,
+        remaining: size(s) = capacity,
+    ): run(base, name, b, f, g, later) = Answer::mk(Ok(Some(readings(k, bytes, start, valid))), tape, capacity) {
+        let t := edit(s, later);
+        have ok := measured(base, f, g, v, t, w, t.events, k, bytes, start, valid,
+            identity, clean, taken, length, extent, offset, bounds);
+        rw(run, normalize, built, finish, ok, calls, remaining);
+        Refl()
+    }
+}

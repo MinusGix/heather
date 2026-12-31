@@ -1,0 +1,35 @@
+// All three getters may agree after every resize. A method that uses
+// ValidateTypedArray can still see that the fixed view went out of bounds.
+import self::typed_comparison;
+import self::typed_verdict;
+
+namespace ViewObjects {
+    theorem distinguishes<S>(
+        m: ViewObjects<S>, name: TypedArrayName, id, object, hi: ℕ, s: ViewHeap<S>, order: ReadOrder,
+        empty: s.buffers(id) = LocalBuffer([], Some(hi)),
+    ):
+        m.install(object, name.shape(id, 0, Some(1))).validate(Object(object), order).run(s)
+        = m.vm.ops.error(TypeError).run(s)
+            ∧ m.install(object, name.shape(id, 0, None)).validate(Object(object), order).run(s)
+        = (Ok(Some(name.snapshot(id, 0, 0, None, LocalBuffer([], Some(hi))))), s)
+    {
+        let b := LocalBuffer([], Some(hi));
+        let fixed := name.shape(id, 0, Some(1));
+        let auto := name.shape(id, 0, None);
+        let fw := name.snapshot(id, 0, 0, Some(1), b);
+        let tw := name.snapshot(id, 0, 0, None, b);
+        have small: 0 < 0 + 1 * name.element_size() := { rw(mul_left_one); name.positive };
+        have outside: fw.out_of_bounds() = Some(true) := {
+            have yes: Nat::le_bool(1, 0 + 1 * name.element_size()) = true := by omega;
+            have eq: fw.out_of_bounds() = Some(Nat::le_bool(1, 0 + 1 * name.element_size())) := Refl();
+            by rw(eq, yes)
+        };
+        have left := m.install(object, fixed).validate_error(Object(object), order, s, fixed, fw, s.events,
+            m.installed(object, fixed), fixed.sampled(s, [], Some(hi), order, m.agent, m.pick, empty), outside);
+        have right := m.install(object, auto).validate_ok(Object(object), order, s, auto, tw, s.events,
+            m.installed(object, auto), auto.sampled(s, [], Some(hi), order, m.agent, m.pick, empty), Refl());
+        rw(s.keep_events) in left;
+        rw(s.keep_events) in right;
+        ⟨left, right⟩
+    }
+}

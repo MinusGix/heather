@@ -1,0 +1,130 @@
+// Two buffer sizes suffice, even if there are 2^53 possible sizes.
+// The high probe catches an extra element. The low probe catches the
+// fixed view falling out of bounds before the tracking view looks empty.
+import self::typed_readings;
+
+namespace TypedArrayName {
+    fn Throughout(name: TypedArrayName, a, k, lo, hi: ℕ) → Sort {
+        ∀ n: ℕ, lo <= n → n <= hi → name.SameAt(a, k, hi, n)
+    }
+
+    fn Probes(name: TypedArrayName, a, k, lo, hi: ℕ) → Sort {
+        let end := a + k * name.element_size();
+        name.SameAt(a, k, hi, hi)
+            ∧ (lo < end → name.SameAt(a, k, hi, end - 1))
+    }
+
+    fn Criterion(name: TypedArrayName, a, k, lo, hi: ℕ) → Sort {
+        let end := a + k * name.element_size();
+        hi < end + name.element_size()
+            ∧ (end <= lo ∨ k = 0 ∨ (a = 0 ∧ k = 1))
+    }
+
+    theorem sample(
+        name: TypedArrayName, a, k, lo, hi: ℕ,
+        nonempty: lo <= hi,
+        possible: a + k * name.element_size() <= hi,
+        all: name.Throughout(a, k, lo, hi),
+    ): name.Probes(a, k, lo, hi) {
+        ⟨all(hi, nonempty, by omega), λ reaches => all(a + k * name.element_size() - 1, by omega, by omega)⟩
+    }
+
+    priv theorem tiny(
+        a, k, d: ℕ,
+        pos: 0 < d,
+        live: 0 < a + k * d,
+        last: a + k * d - 1 < a + d ∧ (a + k * d - 1 < a ∨ a = 0),
+    ): k = 0 ∨ a = 0 ∧ k = 1 {
+        if zero: k == 0 {
+            Inl(zero)
+        } else {
+            have nonzero: 0 < k := by omega;
+            have bytes := mul_pos(k, d, nonzero, pos);
+            have limit := last.left;
+            have at_start: a = 0 := match last.right {
+                Inl(before) => by omega,
+                Inr(start) => start,
+            };
+            have one: k = 1 := {
+                if more: 1 < k {
+                    have larger := strict_product(1, k, d, more, pos);
+                    rw(mul_left_one) in larger;
+                    by omega
+                } else {
+                    by omega
+                }
+            };
+            Inr(⟨at_start, one⟩)
+        }
+    }
+
+    priv theorem exact_count(
+        name: TypedArrayName, a, k, hi: ℕ,
+        possible: a + k * name.element_size() <= hi,
+        exact: hi < 2 ^ 53,
+    ): k < 2 ^ 53 {
+        have bound := mul_le_mono_l(k, 1, name.element_size(), name.positive);
+        rw(mul_comm(k, 1), mul_left_one) in bound;
+        by omega
+    }
+
+    theorem classify(
+        name: TypedArrayName, a, k, lo, hi: ℕ,
+        possible: a + k * name.element_size() <= hi,
+        exact: hi < 2 ^ 53,
+        both: name.Probes(a, k, lo, hi),
+    ): name.Criterion(a, k, lo, hi) {
+        let d := name.element_size();
+        have small := name.exact_count(a, k, hi, possible, exact);
+        have top := name.above(a, k, hi, hi, small, possible).mp(both.left);
+        if fewer: lo < a + k * d {
+            have last := name.below(a, k, hi, a + k * d - 1, by omega).mp(both.right(fewer));
+            ⟨top, Inr(tiny(a, k, d, name.positive, by omega, last))⟩
+        } else {
+            ⟨top, Inl(by omega)⟩
+        }
+    }
+
+    theorem cover(
+        name: TypedArrayName, a, k, lo, hi: ℕ,
+        possible: a + k * name.element_size() <= hi,
+        exact: hi < 2 ^ 53,
+        rule: name.Criterion(a, k, lo, hi),
+    ): name.Throughout(a, k, lo, hi) {
+        have small := name.exact_count(a, k, hi, possible, exact);
+        have top := rule.left;
+        λ n lower upper => {
+            if short: n < a + k * name.element_size() {
+                name.below(a, k, hi, n, short).mpr(match rule.right {
+                    Inl(reachable) =>
+                        false_elim(excludes_le(n, a + k * name.element_size(), short, le_trans(reachable, lower))),
+                    Inr(Inl(empty)) => { rw(empty, mul_left_zero) in short; ⟨by omega, Inl(by omega)⟩ },
+                    Inr(Inr(pair)) => { rw(pair.right, mul_left_one) in short; ⟨short, Inr(pair.left)⟩ },
+                })
+            } else {
+                name.above(a, k, hi, n, small, by omega).mpr(by omega)
+            }
+        }
+    }
+
+    theorem two_sizes(
+        name: TypedArrayName, a, k, lo, hi: ℕ,
+        nonempty: lo <= hi,
+        possible: a + k * name.element_size() <= hi,
+        exact: hi < 2 ^ 53,
+    ): name.Throughout(a, k, lo, hi) ↔ name.Probes(a, k, lo, hi) {
+        ⟨name.sample(a, k, lo, hi, nonempty, possible),
+            λ probes => name.cover(a, k, lo, hi, possible, exact,
+                name.classify(a, k, lo, hi, possible, exact, probes))⟩
+    }
+
+    theorem equivalence(
+        name: TypedArrayName, a, k, lo, hi: ℕ,
+        nonempty: lo <= hi,
+        possible: a + k * name.element_size() <= hi,
+        exact: hi < 2 ^ 53,
+    ): name.Throughout(a, k, lo, hi) ↔ name.Criterion(a, k, lo, hi) {
+        ⟨λ all => name.classify(a, k, lo, hi, possible, exact, name.sample(a, k, lo, hi, nonempty, possible, all)),
+            name.cover(a, k, lo, hi, possible, exact)⟩
+    }
+}

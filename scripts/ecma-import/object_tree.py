@@ -51,8 +51,8 @@ def expression(node):
         return f"floor(({expression(division['left'])}) / {expression(division['right'])})"
     if kind == "BinaryExpression":
         op, = data["op"]
-        require(data["op"][op] == {} and op in ("Add", "Sub", "Mul"), "unknown arithmetic operator")
-        token = {"Add": "+", "Sub": "-", "Mul": "×"}[op]
+        require(data["op"][op] == {} and op in ("Add", "Sub", "Mul", "Mod", "Div"), "unknown arithmetic operator")
+        token = {"Add": "+", "Sub": "-", "Mul": "×", "Mod": "modulo", "Div": "/"}[op]
         return f"{expression(data['left'])} {token} {expression(data['right'])}"
     if kind == "ConversionExpression" and data["op"] == {"ToNumber": {}}:
         require(data["form"] == {"SyntaxLiteral": {}}, "expected a Number conversion")
@@ -166,7 +166,7 @@ def condition(node):
     if kind == "BinaryCondition":
         op, = data["op"]
         require(data["op"][op] == {}, "unexpected binary operator")
-        token = {"Eq": "=", "LessThan": "&lt;", "GreaterThan": ">", "LessThanEqual": "≤"}[op]
+        token = {"Eq": "=", "NEq": "≠", "LessThan": "&lt;", "GreaterThan": ">", "LessThanEqual": "≤"}[op]
         return f"{expression(data['left'])} {token} {expression(data['right'])}"
     if kind == "ContainsCondition":
         if "Expr" in data["target"]:

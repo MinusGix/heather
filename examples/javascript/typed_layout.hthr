@@ -1,0 +1,155 @@
+// A successful buffer-backed construction determines both length slots.
+// For a fixed buffer, the aligned offset leaves a whole number of elements.
+import self::typed_creation;
+import self::typed_tracking;
+
+namespace TypedArrayName {
+    fn shape(name: TypedArrayName, buffer, offset: ℕ, length: Option<ℕ>) → TypedView {
+        TypedView::mk(buffer, name, offset, length, length.map(λ k => k * name.element_size()))
+    }
+
+    theorem consistent(
+        name: TypedArrayName, buffer, offset: ℕ, length: Option<ℕ>,
+    ): name.shape(buffer, offset, length).Coherent() {
+        Refl()
+    }
+
+    theorem explicit(name: TypedArrayName, buffer, offset, n, k: ℕ, fixed: Bool):
+        name.layout(buffer, offset, n, fixed, Some(k)) =
+        if n < offset + k * name.element_size() { Err(RangeError) } else { Ok(name.shape(buffer, offset, Some(k))) }
+    {
+        let d := name.element_size();
+        have eq := div_mod_unique(d, k, 0, plus_zero_right(k * d), name.positive).left;
+        by rw(layout, eq)
+    }
+
+    theorem omitted(name: TypedArrayName, buffer, offset, n: ℕ):
+        name.layout(buffer, offset, n, false, None) =
+        if n < offset { Err(RangeError) } else { Ok(name.shape(buffer, offset, None)) }
+    {
+        Refl()
+    }
+
+    // If the offset has already passed the end, no division by
+    // the element size is needed to determine the omitted-length error.
+    theorem past_end(
+        name: TypedArrayName, buffer, offset, n: ℕ, fixed: Bool,
+        short: n < offset,
+    ): name.layout(buffer, offset, n, fixed, None) = Err(RangeError) {
+        have yes: Nat::le_bool(Succ(n), offset) = true := by omega;
+        match fixed {
+            false => by rw(layout, yes),
+            true => {
+                rw(layout, yes);
+                match Nat::eq_bool(n % name.element_size(), 0) {
+                    false => Refl(),
+                    true => Refl(),
+                }
+            },
+        }
+    }
+
+    priv theorem aligned_tail(
+        n, a, d: ℕ,
+        pos: 0 < d,
+        first: a % d = 0,
+        last: n % d = 0,
+        fits: a <= n,
+    ): (n - a) % d = 0 {
+        have same := add_mod_mod(n - a, a, d, pos);
+        rw(first, plus_zero_right, sub_add_cancel(a, n, fits), last) in same;
+        same
+    }
+
+    theorem remainder(
+        name: TypedArrayName, buffer, offset, n: ℕ,
+        start: offset % name.element_size() = 0,
+        stop: n % name.element_size() = 0,
+        fits: offset <= n,
+    ):
+        name.layout(buffer, offset, n, true, None) = Ok(name.shape(buffer, offset, Some((n - offset) / name.element_size())))
+    {
+        have ok := aligned_tail(n, offset, name.element_size(), name.positive, start, stop, fits);
+        have back := div_mul_of_dvd(n - offset, name.element_size(), ok);
+        have no: Nat::le_bool(Succ(n), offset) = false := by omega;
+        rw(layout, stop, no, shape);
+        rw(Option::map, back);
+        Refl()
+    }
+}
+
+namespace TypedView {
+    fn Built(v: TypedView, name: TypedArrayName, buffer: ℕ) → Sort {
+        v.Coherent() ∧ v.name = name ∧ v.buffer = buffer ∧ v.offset % name.element_size() = 0
+    }
+}
+
+namespace TypedArrayName {
+    fn Fits(name: TypedArrayName, buffer, a, n: ℕ, r: Result<TypedView, Allocation>) → Sort {
+        match r {
+            Err(error) => error = RangeError,
+            Ok(view) => view.Built(name, buffer) ∧ view.offset = a ∧ view.span().required() <= n,
+        }
+    }
+
+    priv theorem placed(
+        name: TypedArrayName, buffer, a, n: ℕ, count: Option<ℕ>,
+        start: a % name.element_size() = 0,
+        limit: name.shape(buffer, a, count).span().required() <= n,
+    ): name.Fits(buffer, a, n, Ok(name.shape(buffer, a, count))) {
+        ⟨⟨name.consistent(buffer, a, count), Refl(), Refl(), start⟩, Refl(), limit⟩
+    }
+
+    theorem within(
+        name: TypedArrayName, buffer, a, n: ℕ, fixed: Bool, requested: Option<ℕ>,
+        start: a % name.element_size() = 0,
+    ): name.Fits(buffer, a, n, name.layout(buffer, a, n, fixed, requested)) {
+        match requested {
+            Some(k) => {
+                rw(explicit);
+                if small: n < a + k * name.element_size() {
+                    Refl()
+                } else {
+                    have limit: a + k * name.element_size() <= n := by omega;
+                    name.placed(buffer, a, n, Some(k), start, limit)
+                }
+            },
+            None => match fixed {
+                false => {
+                    rw(omitted);
+                    if small: n < a {
+                        Refl()
+                    } else {
+                        have limit: a <= n := by omega;
+                        name.placed(buffer, a, n, None, start, limit)
+                    }
+                },
+                true => {
+                    match zero: Nat::eq_bool(n % name.element_size(), 0) {
+                        false => { rw(layout, zero); Refl() },
+                        true => {
+                            have stop: n % name.element_size() = 0 := same_sound(zero);
+                            if small: n < a {
+                                have less: Nat::le_bool(Succ(n), a) = true := by omega;
+                                rw(layout, zero, less);
+                                Refl()
+                            } else {
+                                have limit: a <= n := by omega;
+                                have fits := name.remainder(buffer, a, n, start, stop, limit);
+                                have aligned :=
+                                    aligned_tail(n, a, name.element_size(), name.positive, start, stop, limit);
+                                have back := div_mul_of_dvd(n - a, name.element_size(), aligned);
+                                have end: a + ((n - a) / name.element_size()) * name.element_size() <= n := {
+                                    rw(back);
+                                    by omega
+                                };
+                                rw(fits);
+                                name.placed(buffer, a, n, Some((n - a) / name.element_size()), start, end)
+                            }
+                        },
+                    }
+                },
+            },
+        }
+    }
+}

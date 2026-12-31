@@ -1,0 +1,16 @@
+// The input array is fresh. Only its name is needed to choose a width.
+// On success, return the new internal slots to the caller. The completion
+// itself carries no JavaScript value.
+import self::typed_getters;
+
+namespace ViewObjects {
+    fn install<S>(m: ViewObjects<S>, id: ℕ, view: TypedView) → ViewObjects<S> {
+        m with { table = λ j => if j == id { ViewSlot(WithElements(view)) } else { m.table(j) } }
+    }
+
+    // IsFixedLengthArrayBuffer precedes the second ToIndex. The
+    // detachment check and the length read follow it.
+    fn fixed<S>(m: ViewObjects<S>, id: ℕ) → Eval<ViewHeap<S>, Bool> {
+        Eval::mk(λ s => (Ok(s.buffers(id).is_fixed()), s))
+    }
+}

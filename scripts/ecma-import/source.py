@@ -12,7 +12,7 @@ import element_table
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "a780dc86bec9001031214bbb85f091523a8bf0cf22286385ca45f0d08e8ec990"
+SNAPSHOT_SHA256 = "6493f6d7e84a23a55330d693cc224566db1ec22b80e70ac576fccd23e917fae5"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -321,6 +321,20 @@ TYPED_VIEWS = TYPED_RECORDS | TYPED_ACCESSORS | {
     IS_VIEW: "ArrayBuffer.isView ( _arg_ )",
 }
 
+TYPED_CREATION = DIRECTORY / "typed_creation.hthr"
+TYPED_INIT = "sec-initializetypedarrayfromarraybuffer"
+TYPED_VALIDATE = "sec-validatetypedarray"
+TYPED_BOUNDS = "sec-validatetypedarraybounds"
+VALIDATED = ("_order_: ~seq-cst~ or ~unordered~, " + OP_RESULT
+             + "a TypedArray With Buffer Witness Record or a throw completion")
+TYPED_CONSTRUCTION = {
+    TYPED_INIT: ("InitializeTypedArrayFromArrayBuffer ( _O_: a TypedArray, "
+                 "_buffer_: an ArrayBuffer or a SharedArrayBuffer, "
+                 "_byteOffset_: an ECMAScript language value, _length_: an ECMAScript language value, " + UNUSED),
+    TYPED_VALIDATE: "ValidateTypedArray ( _O_: an ECMAScript language value, " + VALIDATED,
+}
+TYPED_HELPER = {TYPED_BOUNDS: "ValidateTypedArrayBounds ( _ta_: a TypedArray, " + VALIDATED}
+
 BUFFER_TABLE = {k: BUFFER_HEADERS[k] for k in (SHARED_READ, BUFFER_GET, BUFFER_SET)}
 ELEMENT_TABLE_USERS = ELEMENT_HEADERS | RAW_HEADERS | BUFFER_TABLE | VIEW_VALUES | VIEW_METHODS
 
@@ -549,6 +563,7 @@ HEADERS = {
     **BUFFER_HEADERS,
     **VIEW_HEADERS,
     **TYPED_VIEWS,
+    **TYPED_CONSTRUCTION,
     **FORMAT_HEADERS,
     **WIDTH_HEADERS,
     **ARITHMETIC_HEADERS,

@@ -1,0 +1,128 @@
+// The count and the offset are Numbers at the JavaScript boundary.
+// An exact integer below 2^53 cannot collide with any other integer.
+import self::typed_resize;
+import self::total_integer;
+
+namespace Views {
+    priv fn numeric(v: Value) → Option<JSNumber> {
+        match v {
+            Number(x) => Some(x),
+            _ => None,
+        }
+    }
+
+    theorem recover(k, n: ℕ, small: k < 2 ^ 53, same: size(k) = size(n)): n = k {
+        have one := SafeInteger::classification(OfNat(k)).mpr(Inl(small));
+        have eq: SafeInteger::from_integer(OfNat(k)) = SafeInteger::from_integer(OfNat(n)) :=
+            Option::some_inj(cong_fn(numeric, same));
+        have first := SafeInteger::total(OfNat(k));
+        rw(eq) in first;
+        Int::of_nat_inj(n, k, one.right(_, first, OfNat(n), SafeInteger::total(OfNat(n))))
+    }
+
+    theorem read(k: ℕ, value: Option<ℕ>, small: k < 2 ^ 53, same: Some(size(k)) = value.map(size)): value = Some(k) {
+        match value {
+            None => by ground,
+            Some(n) => {
+                have back := recover(k, n, small, Option::some_inj(same));
+                by rw(back)
+            },
+        }
+    }
+}
+
+namespace TypedWitness {
+    fn Agrees(w, t: TypedWitness) → Sort {
+        w.get_length().map(Views::size) = t.get_length().map(Views::size)
+            ∧ w.get_byte_offset().map(Views::size) = t.get_byte_offset().map(Views::size)
+            ∧ w.get_byte_length().map(Views::size) = t.get_byte_length().map(Views::size)
+    }
+}
+
+namespace TypedArrayName {
+    fn SameAt(name: TypedArrayName, a, k, m, n: ℕ) → Sort {
+        name.watch(a, m, n, Some(k)).Agrees(name.watch(a, m, n, None))
+    }
+
+    priv theorem enough(
+        name: TypedArrayName, a, k, m, n: ℕ,
+        length: name.watch(a, m, n, Some(k)).get_length() = name.watch(a, m, n, None).get_length(),
+        offset: name.watch(a, m, n, Some(k)).get_byte_offset() = name.watch(a, m, n, None).get_byte_offset(),
+    ): name.SameAt(a, k, m, n) {
+        let fixed := name.watch(a, m, n, Some(k));
+        let auto := name.watch(a, m, n, None);
+        have left: fixed.get_byte_length() = fixed.get_length().map(λ i => i * name.element_size()) :=
+            fixed.whole_elements(name.consistent(0, a, Some(k)));
+        have right: auto.get_byte_length() = auto.get_length().map(λ i => i * name.element_size()) :=
+            auto.whole_elements(name.consistent(0, a, None));
+        rw(length) in left;
+        ⟨by rw(length), by rw(offset), by rw(left, right)⟩
+    }
+
+    theorem above(
+        name: TypedArrayName, a, k, m, n: ℕ,
+        small: k < 2 ^ 53,
+        fits: a + k * name.element_size() <= n,
+    ): name.SameAt(a, k, m, n) ↔ n < a + k * name.element_size() + name.element_size() {
+        let fixed := name.watch(a, m, n, Some(k));
+        let auto := name.watch(a, m, n, None);
+        have ok := name.fits(a, m, n, k, fits);
+        have length: fixed.get_length() = Some(k) := by rw(TypedWitness::get_length, ok, fixed.fixed(k, ok, Refl()));
+        have offset: fixed.get_byte_offset() = Some(a) := by rw(TypedWitness::get_byte_offset, ok);
+        have range := name.interval(a, m, n, k);
+        ⟨
+            λ same => {
+                have count := same.left;
+                rw(length) in count;
+                range.mp(Views::read(k, auto.get_length(), small, count)).left
+            },
+            λ limit => name.enough(a, k, m, n, length.trans(range.mpr(⟨limit, Inr(fits)⟩).symm),
+                offset.trans(name.starts(a, m, n, by omega).symm)),
+        ⟩
+    }
+
+    priv theorem start_zero(name: TypedArrayName, a, m, n: ℕ):
+        name.watch(a, m, n, None).get_byte_offset() = Some(0) ↔ n < a ∨ a = 0
+    {
+        if before: n < a {
+            have yes: Nat::le_bool(Succ(n), a) = true := by omega;
+            have step: name.watch(a, m, n, None).get_byte_offset() = Some(if n < a { 0 } else { a }) :=
+                name.watch(a, m, n, None).offset(n, name.follows(a, m, n));
+            ⟨λ _ => Inl(before), λ _ => by rw(step, yes)⟩
+        } else {
+            have read := name.starts(a, m, n, by omega);
+            rw(read);
+            ⟨λ h => Inr(Option::some_inj(h)), λ h => match h {
+                Inl(p) => false_elim(before(p)),
+                Inr(zero) => by rw(zero),
+            }⟩
+        }
+    }
+
+    theorem below(
+        name: TypedArrayName, a, k, m, n: ℕ,
+        short: n < a + k * name.element_size(),
+    ): name.SameAt(a, k, m, n) ↔ n < a + name.element_size() ∧ (n < a ∨ a = 0) {
+        let fixed := name.watch(a, m, n, Some(k));
+        let auto := name.watch(a, m, n, None);
+        have no := name.misses(a, m, n, k, short);
+        have length: fixed.get_length() = Some(0) := by rw(TypedWitness::get_length, no);
+        have offset: fixed.get_byte_offset() = Some(0) := by rw(TypedWitness::get_byte_offset, no);
+        have range := name.interval(a, m, n, 0);
+        rw(mul_left_zero, plus_zero_right) in range;
+        have start := name.start_zero(a, m, n);
+        have small: 0 < 2 ^ 53 := by decide;
+        ⟨
+            λ same => {
+                have count := same.left;
+                have first := same.right.left;
+                rw(length) in count;
+                rw(offset) in first;
+                ⟨range.mp(Views::read(0, auto.get_length(), small, count)).left,
+                    start.mp(Views::read(0, auto.get_byte_offset(), small, first))⟩
+            },
+            λ both => name.enough(a, k, m, n, length.trans(range.mpr(⟨both.left, Inl(Refl())⟩).symm),
+                offset.trans(start.mpr(both.right).symm)),
+        ⟩
+    }
+}

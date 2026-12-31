@@ -1,0 +1,122 @@
+// Supply the program's inputs, never a view or an expected length.
+// Each object has a real @@toPrimitive method. A missing final argument
+// is the primitive undefined and triggers no callback.
+import self::typed_construct;
+import self::typed_distinction;
+import self::view_callbacks;
+
+namespace CreationProbe {
+    struct Hook {
+        edit: AccessProbe::Edit,
+        answer: Result<JSSize, Value>,
+    }
+
+    fn reply(hook: Hook) → AccessProbe::Reply {
+        AccessProbe::Reply::mk(hook.edit, match hook.answer {
+            Err(ex) => Err(ex),
+            Ok(i) => Ok(Number(i.number())),
+        })
+    }
+
+    fn last(hook: Option<Hook>) → AccessProbe::Reply {
+        match hook {
+            None => AccessProbe::Reply::mk(Keep, Ok(Undefined)),
+            Some(g) => reply(g),
+        }
+    }
+
+    fn argument(hook: Option<Hook>) → Value {
+        match hook {
+            None => Undefined,
+            Some(_) => Object(5),
+        }
+    }
+
+    fn Machine → Sort { ViewObjects<AccessProbe::Tape> }
+
+    fn machine(base: AccessProbe::Machine, f: Hook, g: Option<Hook>) → Machine {
+        let p := AccessProbe::machine(base, reply(f), last(g));
+        ViewObjects::mk(p.views.vm, λ i => if i == 0 { BufferSlot } else { NoBufferSlot }, p.views.agent, p.views.pick)
+    }
+
+    fn initial(b: ArrayBuffer) → AccessProbe::Heap {
+        ViewHeap::mk(λ _ => b, CandidateExecution::initial, AccessProbe::Tape::mk([], None))
+    }
+
+    fn Completion → Sort { Result<Option<TypedView>, Value> × AccessProbe::Heap }
+
+    fn construct(
+        base: AccessProbe::Machine,
+        name: TypedArrayName,
+        b: ArrayBuffer,
+        f: Hook,
+        g: Option<Hook>,
+    ) → Completion {
+        let m := machine(base, f, g);
+        m.initialize(0, base.policy, name, 0, Object(4), argument(g)).run(initial(b))
+    }
+
+    struct Readings {
+        buffer: Result<Option<Value>, Value>,
+        length: Result<Option<Value>, Value>,
+        bytes: Result<Option<Value>, Value>,
+        offset: Result<Option<Value>, Value>,
+        valid: Result<Bool, Value>,
+        exception: Option<Allocation>,
+    }
+
+    fn inspect(m: Machine, s: AccessProbe::Heap) → Readings {
+        let x := Object(1);
+        let (checked, t) := m.validate(x, SequentialRead).run(s);
+        let valid: Result<Bool, Value> := match checked {
+            Err(ex) => Err(ex),
+            Ok(w) => Ok(w.is_some()),
+        };
+        Readings::mk(m.buffer(x).run(s).fst, m.length(x).run(s).fst, m.byte_length(x).run(s).fst,
+            m.byte_offset(x).run(s).fst, valid, t.other.exception)
+    }
+
+    struct Answer {
+        result: Result<Option<Readings>, Value>,
+        tape: AccessProbe::Tape,
+        size: Option<ℕ>,
+    }
+
+    fn edit(s: AccessProbe::Heap, later: Option<ArrayBuffer>) → AccessProbe::Heap {
+        match later {
+            None => s,
+            Some(buffer) => s.replace(0, buffer),
+        }
+    }
+
+    fn size(s: AccessProbe::Heap) → Option<ℕ> {
+        let b := s.buffers(0);
+        if b.is_detached() { None } else { Some(b.capacity()) }
+    }
+
+    // Only a successful call can install the returned slots. The last
+    // edit is supplied by the host, after construction and before reading.
+    fn finish(m: Machine, later: Option<ArrayBuffer>, c: Completion) → Answer {
+        let s := c.snd;
+        let result: Result<Option<Readings>, Value> := match c.fst {
+            Err(ex) => Err(ex),
+            Ok(None) => Ok(None),
+            Ok(Some(v)) => {
+                let next := edit(s, later);
+                Ok(Some(inspect(m.install(1, v), next)))
+            },
+        };
+        Answer::mk(result, s.other, size(s))
+    }
+
+    fn run(
+        base: AccessProbe::Machine,
+        name: TypedArrayName,
+        b: ArrayBuffer,
+        f: Hook,
+        g: Option<Hook>,
+        later: Option<ArrayBuffer>,
+    ) → Answer {
+        finish(machine(base, f, g), later, construct(base, name, b, f, g))
+    }
+}

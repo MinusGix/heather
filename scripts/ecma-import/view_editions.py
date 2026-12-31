@@ -9,14 +9,15 @@ from source import (DIRECTORY, VIEW_HEADERS, VIEW_METHODS, VIEW_OFFSET, VIEW_OUT
                     builtin_arguments, clauses, pinned_snapshot, read_algorithms, table)
 from structured import require
 from tc39_proposal import pins, read_pin, regenerate
-from source import TYPED_BYTES, TYPED_OUT, TYPED_SIZE, TYPED_VIEWS
+import typed_create
+from source import TYPED_CONSTRUCTION, TYPED_HELPER, TYPED_BYTES, TYPED_OUT, TYPED_SIZE, TYPED_VIEWS
 import typed_views
 import typed_emit
 import view_emit
 import view_model
 
 HEADERS = VIEW_HEADERS
-SELECTED = HEADERS | TYPED_VIEWS
+SELECTED = HEADERS | TYPED_VIEWS | TYPED_CONSTRUCTION
 TYPED_OUTPUT = DIRECTORY / "typed_versions.hthr"
 SETTERS = tuple(k for k, header in VIEW_METHODS.items() if "_value_" in header)
 CALLERS = DIRECTORY / "view_setters.hthr"
@@ -33,9 +34,10 @@ ANNEX = (
 
 
 def excerpt(text, revision):
-    parts = clauses(text, SELECTED)
+    selected_keys = SELECTED | TYPED_HELPER if revision == draft.REVISION else SELECTED
+    parts = clauses(text, selected_keys)
     notice = f"<!-- Excerpts from tc39/ecma262@{revision}, spec.html. © Ecma International. See LICENSE-ECMA. -->"
-    selected = [notice, *(parts[k] for k in SELECTED)]
+    selected = [notice, *(parts[k] for k in selected_keys)]
     selected.extend((table(text, element_table.TABLE), builtin_arguments(text)))
     if revision == draft.REVISION:
         require(text.splitlines().count(ANNEX) == 1, "review the annex on DataView getters")
@@ -44,9 +46,9 @@ def excerpt(text, revision):
 
 
 PINS = pins("view",
-            "e17b6fc0281ae2f4505e6887e7864a3e178bcfcd71f98f273ed93e340f0e1915",
-            "80997b20ce0225417ef0b6f18df328ac7a118dd07a9111e21055bd23492a8544",
-            "85cfe695e2960a50c9c2e333dc53d664cf88dcb02b30c78f40e2436cf0d53427")
+            "f12a896dc7cd53dbc087d3d4928950e48ce4acb20738a3ce0a4275ecec16f027",
+            "cee0e96940baa7e4b78a1f560ff78d2c9c834addcff1e68cf0a26514d2745963",
+            "556d6bab6a3ade9abefa8e110e7ca5c362d3f76a3a7ca9acecf825f2c806496e")
 
 
 def snapshot(path, raw=None):
@@ -96,7 +98,16 @@ import self::view_methods;"""]
     return "\n\n".join(out) + "\n"
 
 
+def construction(text, *, split=False):
+    helper = typed_create.draft_bounds(text) if split else None
+    rules = read_algorithms(text, headers=TYPED_CONSTRUCTION, productions={})
+    return {r.clause: typed_create.read(r, helper).plan for r in rules}
+
+
 def typed_versions(first, middle, last):
+    require(construction(first) == construction(middle) == construction(pinned_snapshot()) ==
+            construction(last, split=True), "review TypedArray initialization and validation")
+
     def parse(text, earlier=False):
         rules = read_algorithms(text, headers=TYPED_VIEWS, productions={})
         return {r.clause: typed_views.read(r, earlier).plan for r in rules}

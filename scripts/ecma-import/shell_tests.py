@@ -54,7 +54,11 @@ TYPED_GETTERS = {
     "test/built-ins/TypedArray/prototype/byteOffset/BigInt": "5e189e0fe69d04251b0c090012c76993269bd2f6c1cac3733f90f92e4410ec65",
     "test/built-ins/TypedArray/prototype/buffer/BigInt": "06cabceae92ab20150e542998f4f410a159821f0020aead8df7a0e428f60a780",
 }
-VIEWS = (*VIEW_GETTERS, *VIEW_METHODS, *TYPED_GETTERS)
+TYPED_CONSTRUCTORS = {
+    "test/built-ins/TypedArrayConstructors/ctors/buffer-arg": "08ef33b77385f86a61db6430d6424a221837de184f9436818a6fece959c79860",
+    "test/built-ins/TypedArrayConstructors/ctors-bigint/buffer-arg": "c7389198adc2c134bb1abf813fb2f7130ac8040a176a6ae12126078173cf3f3e",
+}
+VIEWS = (*VIEW_GETTERS, *VIEW_METHODS, *TYPED_GETTERS, *TYPED_CONSTRUCTORS)
 STRING_IS_WELL_FORMED = "test/built-ins/String/prototype/isWellFormed"
 STRING_TO_WELL_FORMED = "test/built-ins/String/prototype/toWellFormed"
 NUMBER_FINITE = "test/built-ins/Number/isFinite"
@@ -178,6 +182,8 @@ SELECT = {
 DONE = "doneprintHandle.js"
 TYPED_HELPERS = ("detachArrayBuffer.js", "propertyHelper.js", "testTypedArray.js")
 HELPERS = {
+    "test/built-ins/TypedArrayConstructors/ctors/buffer-arg": ("detachArrayBuffer.js", "resizableArrayBufferUtils.js", "testTypedArray.js"),
+    "test/built-ins/TypedArrayConstructors/ctors-bigint/buffer-arg": ("detachArrayBuffer.js", "testTypedArray.js"),
     **{p: ("detachArrayBuffer.js", "testTypedArray.js") for p in TYPED_GETTERS if p.endswith("/BigInt")},
     **{"test/built-ins/TypedArray/prototype/" + k: tuple(sorted((*TYPED_HELPERS, "compareArray.js", "resizableArrayBufferUtils.js")))
        for k in ("length", "byteOffset", "byteLength")},
@@ -243,6 +249,7 @@ HELPERS = {
 }
 PINS = {
     **TYPED_GETTERS,
+    **TYPED_CONSTRUCTORS,
     **VIEW_METHODS,
     VIEW_GETTERS[0]: "7e36346bbfd609296c545168ce6c2688683263a275c6fe0a08b6c55397fdcce2",
     VIEW_GETTERS[1]: "bd926eb1728c5e64d26469dd22c7afd384e013d2256c855a70183c7b83dd61ad",
@@ -340,7 +347,8 @@ LABELS.update({folder: "Math." + folder.rsplit("/", 1)[1] for folder in MATH_ROU
 LABELS.update({NUMBER_CALL: "Number", BOOLEAN_CALL: "Boolean", BIGINT_CALL: "BigInt"})
 LABELS.update({folder: "BigInt " + folder.rsplit("/", 1)[1] for folder in BIGINT_OPERATORS})
 LABELS[SYMBOL_PRIMITIVE] = "Symbol.prototype[Symbol.toPrimitive]"
-GROUPS = {"typed-views": tuple(TYPED_GETTERS), "views": VIEW_GETTERS, "view-access": tuple(VIEW_METHODS),
+GROUPS = {"typed-create": tuple(TYPED_CONSTRUCTORS), "typed-views": tuple(TYPED_GETTERS),
+          "views": VIEW_GETTERS, "view-access": tuple(VIEW_METHODS),
           "collections": (MAP_GET, MAP_HAS, MAP_SET, MAP_DELETE, MAP_CLEAR, MAP_SIZE,
                           SET_HAS, SET_ADD, SET_DELETE, SET_CLEAR, SET_SIZE),
           "forEach": (MAP_FOREACH, SET_FOREACH),

@@ -1,0 +1,56 @@
+// A growable SharedArrayBuffer can only move upward from its current
+// size. A resizable ArrayBuffer can also shrink all the way to zero.
+import self::typed_probes;
+
+namespace TypedArrayName {
+    theorem growing(
+        name: TypedArrayName, a, k, lo, hi: ℕ,
+        fits: a + k * name.element_size() <= lo,
+        possible: lo <= hi,
+        exact: hi < 2 ^ 53,
+    ): name.Throughout(a, k, lo, hi) ↔ hi < a + k * name.element_size() + name.element_size() {
+        have rule := name.equivalence(a, k, lo, hi, possible, le_trans(fits, possible), exact);
+        ⟨λ same => rule.mp(same).left, λ limit => rule.mpr(⟨limit, Inl(fits)⟩)⟩
+    }
+
+    theorem resizable(
+        name: TypedArrayName, a, k, hi: ℕ,
+        fits: a + k * name.element_size() <= hi,
+        exact: hi < 2 ^ 53,
+    ): name.Throughout(a, k, 0, hi) ↔ hi < a + k * name.element_size() + name.element_size()
+        ∧ (k = 0 ∨ a = 0 ∧ k = 1)
+    {
+        have rule := name.equivalence(a, k, 0, hi, by omega, fits, exact);
+        ⟨
+            λ same => {
+                have tests := rule.mp(same);
+                match tests.right {
+                    Inl(empty) => {
+                        have zero: k = 0 := {
+                            if positive: 0 < k {
+                                have nonzero := mul_pos(k, name.element_size(), positive, name.positive);
+                                by omega
+                            } else {
+                                by omega
+                            }
+                        };
+                        ⟨tests.left, Inl(zero)⟩
+                    },
+                    Inr(shape) => ⟨tests.left, shape⟩,
+                }
+            },
+            λ both => rule.mpr(⟨both.left, Inr(both.right)⟩),
+        ⟩
+    }
+
+    theorem one_element(
+        name: TypedArrayName, hi: ℕ,
+        fits: name.element_size() <= hi,
+        exact: hi < 2 ^ 53,
+    ): name.Throughout(0, 1, 0, hi) ↔ hi < name.element_size() + name.element_size() {
+        have room: 0 + 1 * name.element_size() <= hi := { rw(mul_left_one); by omega };
+        have rule := name.resizable(0, 1, hi, room, exact);
+        rw(mul_left_one) in rule;
+        ⟨λ all => rule.mp(all).left, λ bound => rule.mpr(⟨bound, Inr(⟨Refl(), Refl()⟩)⟩)⟩
+    }
+}

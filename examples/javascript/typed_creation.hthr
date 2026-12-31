@@ -1,0 +1,135 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::typed_creator;
+
+// ECMA-262 #sec-initializetypedarrayfromarraybuffer
+fn TypedArrayName::layout(
+    name: TypedArrayName,
+    buffer, offset, n: ℕ,
+    fixed: Bool,
+    requested: Option<ℕ>,
+) → Result<TypedView, Allocation> {
+    let width := name.element_size();
+    match requested {
+        None => {
+            if fixed {
+                if n % width ≠ 0 {
+                    Err(RangeError)
+                } else if n < offset {
+                    Err(RangeError)
+                } else {
+                    let bytes := n - offset;
+                    Ok(TypedView::mk(buffer, name, offset, Some(bytes / width), Some(bytes)))
+                }
+            } else if n < offset {
+                Err(RangeError)
+            } else {
+                Ok(TypedView::mk(buffer, name, offset, None, None))
+            }
+        },
+        Some(k) => {
+            let bytes := k * width;
+            if n < offset + bytes {
+                Err(RangeError)
+            } else {
+                Ok(TypedView::mk(buffer, name, offset, Some(bytes / width), Some(bytes)))
+            }
+        },
+    }
+}
+
+fn ViewObjects::finish_typed<S>(
+    m: ViewObjects<S>,
+    name: TypedArrayName,
+    buffer, offset: ℕ,
+    fixed: Bool,
+    requested: Option<ℕ>,
+) → Eval<ViewHeap<S>, Option<TypedView>> {
+    apply Eval::mk;
+    λ state => {
+        let b := state.buffers(buffer);
+        if b.is_detached() {
+            m.vm.ops.error(TypeError).run(state)
+        } else {
+            match b.byte_length(SequentialRead, m.agent, state.events, m.pick) {
+                None => (Ok(None), state),
+                Some(pair) => {
+                    let after := state with { events = pair.snd };
+                    match name.layout(buffer, offset, pair.fst, fixed, requested) {
+                        Err(kind) => m.vm.ops.error(kind).run(after),
+                        Ok(view) => (Ok(Some(view)), after),
+                    }
+                },
+            }
+        }
+    }
+}
+
+fn ViewObjects::with_count<S>(
+    m: ViewObjects<S>,
+    symbol: ℕ,
+    policy: NumericText::Policy,
+    name: TypedArrayName,
+    buffer, offset: ℕ,
+    fixed: Bool,
+    length: Value,
+) → Eval<ViewHeap<S>, Option<TypedView>> {
+    let count <- m.vm.to_index(symbol, policy, length);
+    m.finish_typed(name, buffer, offset, fixed, Some(count.value))
+}
+
+fn ViewObjects::at_offset<S>(
+    m: ViewObjects<S>,
+    symbol: ℕ,
+    policy: NumericText::Policy,
+    name: TypedArrayName,
+    buffer, offset: ℕ,
+    length: Value,
+) → Eval<ViewHeap<S>, Option<TypedView>> {
+    if offset % name.element_size() ≠ 0 {
+        m.vm.ops.error(RangeError)
+    } else {
+        let fixed <- m.fixed(buffer);
+        match length {
+            Undefined => m.finish_typed(name, buffer, offset, fixed, None),
+            _ => m.with_count(symbol, policy, name, buffer, offset, fixed, length),
+        }
+    }
+}
+
+fn ViewObjects::initialize<S>(
+    m: ViewObjects<S>,
+    symbol: ℕ,
+    policy: NumericText::Policy,
+    name: TypedArrayName,
+    buffer: ℕ,
+    start, length: Value,
+) → Eval<ViewHeap<S>, Option<TypedView>> {
+    let offset <- m.vm.to_index(symbol, policy, start);
+    m.at_offset(symbol, policy, name, buffer, offset.value, length)
+}
+
+// ECMA-262 #sec-validatetypedarray
+fn ViewObjects::validate_bounds<S>(
+    m: ViewObjects<S>,
+    view: TypedView,
+    order: ReadOrder,
+) → Eval<ViewHeap<S>, Option<TypedWitness>> {
+    let record <- m.observe(view, order, λ w => Some(w));
+    match record {
+        None => Eval::pure(None),
+        Some(w) => match w.out_of_bounds() {
+            None => Eval::pure(None),
+            Some(true) => m.vm.ops.error(TypeError),
+            Some(false) => Eval::pure(Some(w)),
+        },
+    }
+}
+
+fn ViewObjects::validate<S>(
+    m: ViewObjects<S>,
+    receiver: Value,
+    order: ReadOrder,
+) → Eval<ViewHeap<S>, Option<TypedWitness>> {
+    m.on_typed(receiver, λ v => m.validate_bounds(v, order))
+}

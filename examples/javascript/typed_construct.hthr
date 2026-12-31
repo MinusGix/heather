@@ -1,0 +1,99 @@
+// Reason about state transitions at the two calls to ToIndex.
+// Partial effects on a throwing path remain visible to the caller.
+import self::typed_built;
+import self::view_order;
+import self::view_local;
+
+namespace ViewObjects {
+    theorem offset_abrupt<S>(
+        m: ViewObjects<S>, symbol: ℕ, policy: NumericText::Policy, name: TypedArrayName, id: ℕ,
+        start, length, ex: Value, s, t: ViewHeap<S>,
+        thrown: m.vm.to_index(symbol, policy, start).run(s) = (Err(ex), t),
+    ): m.initialize(symbol, policy, name, id, start, length).run(s) = (Err(ex), t) {
+        Eval::starts_err(m.initialize(symbol, policy, name, id, start, length),
+            m.vm.to_index(symbol, policy, start), λ j => m.at_offset(symbol, policy, name, id, j.value, length),
+            s, t, ex, Refl(), thrown)
+    }
+
+    theorem converted_offset<S>(
+        m: ViewObjects<S>, symbol: ℕ, policy: NumericText::Policy, name: TypedArrayName, id: ℕ, start, length: Value,
+        s, t: ViewHeap<S>, i: JSSize,
+        done: m.vm.to_index(symbol, policy, start).run(s) = (Ok(i), t),
+    ): m.initialize(symbol, policy, name, id, start, length).run(s)
+        = m.at_offset(symbol, policy, name, id, i.value, length).run(t)
+    {
+        Eval::starts_ok(m.initialize(symbol, policy, name, id, start, length),
+            m.vm.to_index(symbol, policy, start), λ j => m.at_offset(symbol, policy, name, id, j.value, length),
+            s, t, i, Refl(), done)
+    }
+
+    // Even if the first hook detached the buffer, misalignment is the
+    // first error. No read of the length argument is needed.
+    theorem misaligned<S>(
+        m: ViewObjects<S>, symbol: ℕ, policy: NumericText::Policy, name: TypedArrayName, id, offset: ℕ, length: Value,
+        bad: Nat::eq_bool(offset % name.element_size(), 0) = false,
+    ): m.at_offset(symbol, policy, name, id, offset, length) = m.vm.ops.error(RangeError) {
+        by rw(at_offset, bad)
+    }
+
+    theorem default_length<S>(
+        m: ViewObjects<S>, symbol: ℕ, policy: NumericText::Policy, name: TypedArrayName, id, offset: ℕ, s: ViewHeap<S>,
+        aligned: offset % name.element_size() = 0,
+    ): m.at_offset(symbol, policy, name, id, offset, Undefined).run(s)
+        = m.finish_typed(name, id, offset, s.buffers(id).is_fixed(), None).run(s)
+    {
+        Eval::starts_ok(m.at_offset(symbol, policy, name, id, offset, Undefined), m.fixed(id),
+            λ b => m.finish_typed(name, id, offset, b, None), s, s, s.buffers(id).is_fixed(),
+            by rw(at_offset, aligned), Refl())
+    }
+
+    theorem length_hook<S>(
+        m: ViewObjects<S>, symbol: ℕ, policy: NumericText::Policy, name: TypedArrayName, id, offset, hook: ℕ,
+        s: ViewHeap<S>,
+        aligned: offset % name.element_size() = 0,
+    ): m.at_offset(symbol, policy, name, id, offset, Object(hook)).run(s)
+        = m.with_count(symbol, policy, name, id, offset, s.buffers(id).is_fixed(), Object(hook)).run(s)
+    {
+        Eval::starts_ok(m.at_offset(symbol, policy, name, id, offset, Object(hook)), m.fixed(id),
+            λ b => m.with_count(symbol, policy, name, id, offset, b, Object(hook)), s, s, s.buffers(id).is_fixed(),
+            by rw(at_offset, aligned), Refl())
+    }
+
+    theorem count_abrupt<S>(
+        m: ViewObjects<S>, symbol: ℕ, policy: NumericText::Policy, name: TypedArrayName, id, offset: ℕ, fixed: Bool,
+        length, ex: Value, s, t: ViewHeap<S>,
+        thrown: m.vm.to_index(symbol, policy, length).run(s) = (Err(ex), t),
+    ): m.with_count(symbol, policy, name, id, offset, fixed, length).run(s) = (Err(ex), t) {
+        Eval::starts_err(m.with_count(symbol, policy, name, id, offset, fixed, length),
+            m.vm.to_index(symbol, policy, length), λ k => m.finish_typed(name, id, offset, fixed, Some(k.value)),
+            s, t, ex, Refl(), thrown)
+    }
+
+    theorem converted_count<S>(
+        m: ViewObjects<S>, symbol: ℕ, policy: NumericText::Policy, name: TypedArrayName, id, offset: ℕ, fixed: Bool,
+        length: Value, s, t: ViewHeap<S>, count: JSSize,
+        done: m.vm.to_index(symbol, policy, length).run(s) = (Ok(count), t),
+    ): m.with_count(symbol, policy, name, id, offset, fixed, length).run(s)
+        = m.finish_typed(name, id, offset, fixed, Some(count.value)).run(t)
+    {
+        Eval::starts_ok(m.with_count(symbol, policy, name, id, offset, fixed, length),
+            m.vm.to_index(symbol, policy, length), λ k => m.finish_typed(name, id, offset, fixed, Some(k.value)),
+            s, t, count, Refl(), done)
+    }
+
+    theorem at_short_buffer<S>(
+        m: ViewObjects<S>, name: TypedArrayName, id, offset, n: ℕ, fixed: Bool, s: ViewHeap<S>,
+        live: s.buffers(id).is_detached() = false,
+        read: s.buffers(id).byte_length(SequentialRead, m.agent, s.events, m.pick) = Some((n, s.events)),
+        short: n < offset,
+    ): m.finish_typed(name, id, offset, fixed, None).run(s) = m.vm.ops.error(RangeError).run(s) {
+        by rw(finish_typed, live, read, name.past_end(id, offset, n, fixed, short), s.keep_events)
+    }
+
+    theorem after_detach<S>(
+        m: ViewObjects<S>, name: TypedArrayName, id, offset: ℕ, fixed: Bool, count: Option<ℕ>, t: ViewHeap<S>,
+        detached: t.buffers(id).is_detached() = true,
+    ): m.finish_typed(name, id, offset, fixed, count).run(t) = m.vm.ops.error(TypeError).run(t) {
+        by rw(finish_typed, detached)
+    }
+}

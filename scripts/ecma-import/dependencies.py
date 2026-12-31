@@ -7,7 +7,7 @@ from collections import Counter, deque
 from dataclasses import dataclass, field
 
 from references import COMPUTED, NAMED
-from source import TYPED_ACCESSORS
+from source import TYPED_ACCESSORS, TYPED_INIT, TYPED_VALIDATE
 from source import (ASSIGNMENT, BINDING_HEADERS, COLLECTION_BUILTINS, VIEW_ACCESSORS, VIEW_METHODS, VIEW_VALUES, VIEW_WRITE, DATE, DELETE, MAKE_SUPER, MEMBER, OBJECT_HEADERS, ORDER_OPERATORS, RELATIONAL,
                     INDEX_BUILTINS, INTEGER_RANGE, NUMBER_WIDTH_HEADERS, ROUNDING_HEADERS, POINT_HEADERS, STRING_BUILTINS, TO_INTEGER, SUPER, THIS_HEADERS, UTF16_HEADERS,
                     ARRAY_AT, ARRAY_LENGTH, SIZE_NUMBER, DIGIT_HEADERS, TO_INDEX, TO_LENGTH, UNBOX_BUILTINS)
@@ -168,7 +168,8 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
         if name in ("MakeDataViewWithBufferWitnessRecord", "IsViewOutOfBounds", "GetViewByteLength"):
             if p["ty"] in ("a Data View", "a Data View With Buffer Witness Record"):
                 return p["ty"].replace("Data View", "DataView")
-        if name in ("TypedArrayElementType", "TypedArrayElementSize", "MakeTypedArrayWithBufferWitnessRecord",
+        if name in ("InitializeTypedArrayFromArrayBuffer", "TypedArrayElementType", "TypedArrayElementSize",
+                    "MakeTypedArrayWithBufferWitnessRecord",
                     "IsTypedArrayOutOfBounds", "TypedArrayLength", "TypedArrayByteLength"):
             if p["ty"] in ("a Typed Array", "a Typed Array With Buffer Witness Record"):
                 return p["ty"].replace("Typed Array", "TypedArray")
@@ -176,7 +177,7 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
             return "a TypedArray or a DataView"
         if name in ("IsDetachedBuffer", "IsFixedLengthArrayBuffer", "IsSharedArrayBuffer",
                     "IsGrowableSharedArrayBuffer", "ArrayBufferByteLength", "GetValueFromBuffer",
-                    "SetValueInBuffer") and p["ty"] == "a Shared Array Buffer or an Array Buffer":
+                    "SetValueInBuffer", "InitializeTypedArrayFromArrayBuffer") and p["ty"] == "a Shared Array Buffer or an Array Buffer":
             if name in ("ArrayBufferByteLength", "GetValueFromBuffer", "SetValueInBuffer"):
                 return "an ArrayBuffer or SharedArrayBuffer"
             return "an ArrayBuffer or a SharedArrayBuffer"
@@ -216,6 +217,9 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
     result = op["retTy"]
     if name == "MakeDataViewWithBufferWitnessRecord" and result == "a Data View With Buffer Witness Record":
         result = "a DataView With Buffer Witness Record"
+    if (name == "ValidateTypedArray" and result == "either a normal completion containing "
+            "a Typed Array With Buffer Witness Record or a throw completion"):
+        result = result.replace("Typed Array", "TypedArray")
     if name == "MakeTypedArrayWithBufferWitnessRecord" and result == "a Typed Array With Buffer Witness Record":
         result = "a TypedArray With Buffer Witness Record"
     if name in ("SetDataSize", "SetDataIndex"):
@@ -323,6 +327,10 @@ def audit(algorithm, calls, arities):
             extra["SetViewValue"] = ("?", 5)
         else:
             extra["GetViewValue"] = ("?", 4)
+    if algorithm.clause == TYPED_INIT:
+        extra["ToIndex"] = ("?", 1)
+    if algorithm.clause == TYPED_VALIDATE:
+        extra["RequireInternalSlot"] = ("?", 2)
     if algorithm.clause in VIEW_VALUES:
         extra.update({"RequireInternalSlot": ("?", 2), "ToIndex": ("?", 1)})
         if algorithm.clause == VIEW_WRITE:
