@@ -768,7 +768,11 @@ length locate(const octet *start, length end, octet key) {
     # The early return has a different graph. Both returns must agree
     # with the value returned by the original loop.
     early = HERE / "early.c"
-    changed = prove(tmp, early, "find_byte", "find_byte")
+    # contracts() also proves a function named find_byte. Keep its
+    # unedited loop available to compare_imports().
+    variant = tmp / "early_return"
+    variant.mkdir()
+    changed = prove(variant, early, "find_byte", "find_byte")
     require(changed["contract"]["rule"].endswith("/early.hthr"), changed["contract"])
     missed = tmp / "missed.c"
     missed.write_bytes(early.read_bytes().replace(b"return i;", b"return n;", 1))
