@@ -9,6 +9,7 @@ from k1 import HERE, check, heather, require
 import lift_code
 from read import sha256
 from strings_input import ranges, revise, source
+import strings_links
 
 
 BASE = """import examples::c::strings::agreement;
@@ -41,12 +42,14 @@ def confirm(report):
     for platform, run in report["runs"].items():
         providers = {r["driver"]: r for r in run["providers"]}
         require(set(providers) == {"gcc", "clang"} and len(run["providers"]) == 2, "missing or extra provider")
+        routes = {name: [] for name in providers}
         needed = {(a, b, v) for a in providers for b in providers for v in ("forward", "scan")}
         for item in run["clients"]:
             k = (item["caller"], item["provider"], item["version"])
             require(k in needed, "duplicate or unexpected client")
             needed.remove(k)
             row = providers[k[1]]
+            routes[k[1]].extend(strings_links.selected(item, row))
             observed = item["observed"]
             require(digest(HERE / "strings/client.c") == item["source_sha256"] and
                     digest(Path(observed["image"])) == observed["sha256"], "changed client")
@@ -62,6 +65,9 @@ def confirm(report):
             require(row["function"]["target"] == platform, "unexpected target")
             for key in ("source", "inventory", "archive"):
                 require(digest(Path(row[key])) == row[key + "_sha256"], "changed " + key)
+            row["routes"] = routes[row["driver"]]
+            for j, site in enumerate(row["routes"]):
+                site["theorem"] = f"C::Object::Lift::{strings_links.name(len(rows), row)}::Route{j}::linked"
             rows.append(row)
     require(len({r["source_sha256"] for r in rows}) == 1, "builds used different source files")
     require(len({r["inputs_sha256"] for r in report["runs"].values()}) == 1, "different test cases")
@@ -70,7 +76,7 @@ def confirm(report):
 
 def proposal(rows):
     functions = [row["function"] for row in rows]
-    text = [BASE.rstrip().replace("import std::core::option;\n", "") + "\n" + lift_code.imports(functions)]
+    text = ["import examples::c::strings::machine;\nimport std::core::result;\n" + lift_code.imports(functions)]
     for i, row in enumerate(rows):
         text.append(f"namespace C::Source::Strings::Build{i} {{")
         text.append(source(*fragments(row)))
@@ -81,6 +87,8 @@ def proposal(rows):
     }}
 }}""")
         text.append(lift_code.unit(f"Strings{i}", object_data(row), [row["function"]]))
+        text.append(strings_links.member(i, row))
+        text.extend(strings_links.route(i, row, j, site) for j, site in enumerate(row["routes"]))
     text.append("namespace C::Source::Strings {")
     for a, b in combinations(range(len(rows)), 2):
         args = f"Build{a}::input, Build{b}::input, Build{a}::err, Build{b}::err"
@@ -103,6 +111,7 @@ def prove(out, rows):
     for i, row in enumerate(rows):
         row["returns"] = f"C::Source::Strings::Build{i}::returns"
         row["program"] = f"C::Object::Lift::Strings{i}::{lift_code.symbol(row['function'])}::program"
+        row["member"] = f"C::Object::Lift::{strings_links.name(i, row)}::member"
     pairs = [f"C::Source::Strings::pair_{a}_{b}" for a, b in combinations(range(len(rows)), 2)]
     return {**checked, "pairs": pairs, "proposal_sha256": sha256(proposed.encode()), "sha256": digest(path),
             "wire_sha256": digest(wire)}

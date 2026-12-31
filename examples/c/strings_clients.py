@@ -2,7 +2,6 @@
 
 import json
 from pathlib import Path
-import re
 
 from due_select import compile_expanded
 from flag_clients import digest
@@ -12,6 +11,7 @@ import lift_input
 from linked_image import Image
 from move_clients import text
 from read import invoke, sha256
+from scalar_link import call_sites
 from strings_cases import vectors
 from strings_input import NAME, ranges, revise
 
@@ -70,13 +70,7 @@ def sites(exe, windows):
     target = "windows" if windows else "linux"
     image = Image(exe, target)
     address = image.address(NAME)
-    listing = invoke(["objdump", "-dw", "--disassemble=main", exe])
-    calls = []
-    for m in re.finditer(rb"^\s*([0-9a-f]+):\s+e8(?:\s+[0-9a-f]{2}){4}\s+callq?\s", listing, re.M):
-        pc = int(m[1], 16)
-        offset, raw = image.block(pc, 5, b"CODE")
-        if raw[0] == 0xe8 and pc + 5 + int.from_bytes(raw[1:], "little", signed=True) == address:
-            calls.append(dict(pc=pc, offset=offset, bytes=raw.hex()))
+    calls = call_sites(image, "main").get(address)
     require(calls, f"missing direct call in {exe}")
     return dict(**image.identity(), address=address, calls=calls)
 
