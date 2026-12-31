@@ -132,10 +132,10 @@ the original requirement, on exactly the inputs that contain a match.
 
 For the two correct searches we [generated a path proof from the
 disassembly](#can-the-checker-handle-other-compiler-versions) for
-**96 of 112** function builds. Changing GCC versions changed where
-the loop keeps the index, the bound and the byte to find. The same
-C requirement covered all 96. The other 16 use stack locals the
-generator cannot handle.
+**all 112** function builds. Changing GCC versions changed where
+the loop keeps the index, the bound and the byte to find. Even
+when the C results agree, [replacing the machine code](#can-the-caller-keep-its-stack-budget)
+can require more space from the caller.
 
 Three different questions warrant different tools.
 
@@ -2329,14 +2329,15 @@ failed that comparison.
 
 | Platform | Drivers | `-O0` | `-Og` | `-O1` | `-O2` | `-O3` | `-Os` | `-Oz` |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Linux x86-64 | GCC 14.2, 15.3 and 16.2, Clang 19.1 and 22.1 | 0/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 |
-| Windows x64 | MinGW GCC 14.2 and freestanding Clang 19.1 and 22.1 with MSVC target | 0/6 | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 |
+| Linux x86-64 | GCC 14.2, 15.3 and 16.2, Clang 19.1 and 22.1 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 |
+| Windows x64 | MinGW GCC 14.2 and freestanding Clang 19.1 and 22.1 with MSVC target | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 |
 
-The [path generator](../../examples/c/search_paths.py) handles
-**96 of 112** function builds. These are two functions, many
-times over. All 16 unoptimized cases have **no verdict**. Twelve
-start with `push %rbp` and four with `sub $0x28,%rsp`. The new
-rule has no account of stack locals. It stops there.
+These are two functions many times over. The
+[register proofs](../../examples/c/search_paths.py) cover 96 of the
+112 builds. In the other 16, twelve start with `push %rbp` and
+four with `sub $0x28,%rsp`. A [second generator](../../examples/c/spill_paths.py)
+proposes stack locations for these cases. It has to recover the inputs
+at the comparison and the saved registers on return.
 
 #### From disassembly to a path proof
 
@@ -2368,29 +2369,80 @@ rule has no account of stack locals. It stops there.
    retains the loading, permissions and undisturbed execution
    premises.
 
-The 96 successful checks needed **25** distinct path proofs. Identical
-code under the same ABI can reuse those proofs. Each use must still
-pass the independent source, symbol, relocation and byte checks.
-On the newer library a single file exceeded the 8 GiB memory limit.
-Splitting the same 48 accepted objects across four files let us
-check the full set without raising the limit. The replays contained
-25,486, 25,446, 25,486 and 25,190 entries respectively, with shared
-imports counted in each file. All four finished with zero axioms,
-unfinished entries or dependent entries. Every selected source and
-instruction sequence matched the earlier run. Of all 56 objects,
-42 were identical and 14 differed only in the COFF timestamp.
+The [stack proof](../../examples/c/spill/certificate.hthr) changes
+the memory conclusion. The caller lends a writable region below RSP
+and, on Windows, may lend part of the home space above the return
+address. The [slot check](../../examples/c/spill/area.hthr) places
+each access inside the grant and keeps the return word outside it.
+Outside that grant all bytes must agree on return. The input prefix
+needed to reach the first match or the bound must be readable and
+protected against those writes.
+
+The 112 checks needed **35** distinct path proofs, 25 using registers
+and 10 using the stack. Identical code under the same ABI can reuse
+those proofs. Each use must still pass the independent source, symbol,
+relocation and byte checks. A single file with the register cases
+exceeded the 8 GiB memory limit. We split the work into four files
+per method. The register replays contained 25,486, 25,446, 25,486
+and 25,190 entries. The stack replays contained 25,205, 25,233,
+25,233 and 25,205 entries. Each count includes shared imports.
+All eight finished with zero axioms, unfinished entries or dependent
+entries.
 
 A control changed `38 14 07` to `38 0c 07` in both the object
 and the quoted code. Leaving DL in the proposed disassembly failed
 the decoding proof. Changing the disassembly to CL made decoding
 pass. The iteration proof then failed because nothing established
 that CL held the requested byte. Neither control involved a real
-compiler error.
+compiler error. Three more controls changed an offset in the stack
+comparison, changed the slot loaded for the result and moved *every*
+access to the index onto the return address. The generator read the
+changed bytes and proposed the changed offsets. All three failed
+the proof.
 
-This generator handles a scalar loop with a single comparison
-against memory, a unit stride and no stack locals or internal
-calls. A different C algorithm or vectorized implementation can
-meet the very same requirement and need a different proof.
+Both methods handle a scalar loop with a single byte comparison,
+a unit stride and no internal calls. A different C algorithm or
+vectorized implementation can meet the very same requirement and
+need a different proof.
+
+### Can the caller keep its stack budget?
+
+Take the [original loop](../../bench/programs/find_byte/find_byte.c)
+built by GCC 14 and the [early return](../../examples/c/early.c)
+built by Clang 22. Both return the first matching index, or the
+length on a miss. Can an existing caller switch just the provider?
+We kept the first source, symbol name, ABI and stack grant, and
+asked Heather for the [same judgment](../../examples/c/validation/exchange.hthr)
+about the second object's bytes. Then we tried the converse.
+
+The two numbers in each grant are bytes below incoming RSP and bytes
+starting at RSP + 8. The second number excludes the return address.
+
+| Target | Original GCC | Early return Clang | Original grant | New grant | Which substitution fits? |
+| --- | --- | --- | --- | --- | --- |
+| Linux | `-O0` | `-O0` | 44, 0 | 48, 0 | GCC in place of Clang |
+| Linux | `-O0` | `-O3` | 44, 0 | 0, 0 | Clang in place of GCC |
+| Linux | `-O3` | `-O3` | 0, 0 | 0, 0 | Both |
+| Windows | `-O0` | `-O0` | 24, 32 | 40, 0 | Neither |
+| Windows | `-O0` | `-O3` | 24, 32 | 0, 0 | Clang in place of GCC |
+| Windows | `-O3` | `-O3` | 0, 0 | 0, 0 | Both |
+
+The unoptimized Windows case shows why summing stack bytes would
+be misleading. MinGW's 56 bytes include 32 on the other side of
+the return word. Neither grant contains the other. With 40 below
+and 32 above, Heather proves both versions satisfy the original
+definition. These are sufficient allowances. A failed containment
+test alone does not demonstrate a fault on any real call.
+
+[Run this comparison](../../examples/c/README.md#replace-a-search-without-changing-its-caller)
+and inspect `use_second` in the generated proof. The caller still
+has to place the selected code at the entry, supply a valid return
+and lend the stated memory. Under the [machine assumptions](../../examples/c/validation/exchange.hthr)
+the code returns, preserves the vector registers and memory outside
+the grant, and agrees with the original parsed source. RAX holds the
+result, RSP reflects the return, and RCX, RDX and R9 may change.
+For the same query, `same_value` compares answers even across ABIs.
+Substitution itself requires a matching calling convention.
 
 ### Checking the actual text in Heather
 

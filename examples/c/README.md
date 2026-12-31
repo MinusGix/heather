@@ -486,12 +486,49 @@ It assumes the checked bytes at the entry address and the stated
 execution, memory and call conditions.
 
 The rule covers scalar loops with one byte comparison against
-memory, unit increments, register locals and no calls. In particular
-it refuses the stack frames we saw with `-O0`. The optional
+memory, unit increments and no calls. For the unoptimized builds
+[the stack reader](spill_paths.py) proposes where the compiler
+saved the arguments, index and sometimes the old frame pointer.
+The [stack proof](spill/certificate.hthr) checks the actual
+addresses and widths. It keeps the return word out of the writable
+area and preserves memory outside it. See
+[the machine theorem](spill/machine.hthr) for the hypotheses.
+The optional
 `--known-layout` mode uses [a smaller collection](edits/select.hthr)
 of hand-proved instruction sequences. Both methods still check
 the source and the symbol. A refusal by one says nothing about
 the other's ability to prove the same pair.
+
+### Replace a search without changing its caller
+
+Try a GCC loop with stack locals and a Clang early return with
+register locals. Use a fresh directory for the two imports.
+
+```sh
+mkdir -p target/c-examples
+before=bench/programs/find_byte/find_byte.c
+after=examples/c/early.c
+python3 examples/c/read.py "$before" find_byte --load target/c-examples/before
+python3 examples/c/read.py "$after" find_byte --load target/c-examples/after
+gcc -std=c17 -O0 -c "$before" -o target/c-examples/before.o
+clang -std=c17 -O3 -c "$after" -o target/c-examples/after.o
+python3 examples/c/exchange.py target/c-examples/before target/c-examples/before.o \
+    target/c-examples/after target/c-examples/after.o --out target/c-examples/pair
+```
+
+Open `pair/exchange.hthr`. If `use_second` proves
+[`Meets`](validation/exchange.hthr), the second provider satisfies
+the first definition under the caller's old allowance. `use_first`
+checks the reverse direction. A failed size comparison proves only
+that the proposed allowance is too small for this certificate.
+Try the common allowance in `old_build` and `new_build`. Both
+prove the first definition, even when the two sources differ.
+
+The allowances in `receipt.json` are bytes below the incoming
+stack pointer and bytes after the return address. They are
+conservative. The caller must lend those bytes and install the
+selected code. A successful comparison alone does not say which
+address the linked caller reaches.
 
 ### Check returns and memory access
 
@@ -625,9 +662,10 @@ seven options from `-O0` to `-Oz` separately. It needs toolchains
 that accept those options. The default driver names can be set with
 `GCC`, `CLANG` and `MINGW_CC`.
 
-Read `results.json`. The `proof` for each build names `builds.hthr`
-or a numbered file of the same form. Each contains at most fourteen
-objects so that the full comparison fits the checker’s memory limit.
+Read `results.json`. A function's `proof` names `builds.hthr`,
+`spills.hthr` or a numbered file of the same form. The files
+contain up to fourteen register-only objects or two objects with
+stack locals so that the comparison fits the checker’s memory limit.
 A `refusal` records where the generator stopped on that function.
 A `theorem` is only a proposal until every file replays and the
 report changes to `checked`. Find the function's namespace and open its `accepted`
@@ -638,6 +676,8 @@ shared by multiple compilers or builds.
 `--controls` changes one byte in a Linux GCC 14 `-Os` object.
 The original disassembly must fail. Correcting the disassembly
 must expose the wrong register in the proof of an iteration.
+Three `-O0` controls move the comparison operand, the final load
+or all uses of the index. The last puts the index on the return word.
 See [the results and limits](../../docs/surveys/c-source-survey.md#can-the-checker-handle-other-compiler-versions).
 
 ## Load a procedure and its caller
