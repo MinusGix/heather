@@ -58,22 +58,23 @@ def calling_pairs(units, changes):
                 yield a, b
 
 
-def annotate(units, requested):
+def annotate(units, requested, group):
     partial = {}
     for name, *numbers in requested:
-        require(name not in partial, f"repeated --partial for {name}")
+        require(name not in partial, f"repeated partial definition for {name} in {group}")
         args = [int(n, 0) for n in numbers]
         require(all(-(2 ** 31) <= n < 2 ** 32 for n in args), "use 32-bit argument words")
         partial[name] = [n % 2 ** 32 for n in args]
-    for unit in units:
+    selected = [unit for unit in units if unit.get("group", "original") == group]
+    for unit in selected:
         names = {f["id"] for f in unit["functions"]}
         print(unit["entry"], unit["abi"], unit["mode"], ", ".join(sorted(names)), flush=True)
         for f in unit["functions"]:
-            if unit.get("group") != "revision" and f["id"] in partial:
+            if f["id"] in partial:
                 f["witnesses"] = partial[f["id"]]
     for name in partial:
-        require(any(f["id"] == name and "witnesses" in f for u in units for f in u["functions"]),
-                f"no matching partial definition for {name}")
+        require(any(f["id"] == name and "witnesses" in f for u in selected for f in u["functions"]),
+                f"no matching partial definition for {name} in {group}")
 
 
 def run(opt):
@@ -93,7 +94,8 @@ def run(opt):
         if opt.replace:
             compile_source(opt, record, opt.replace, opt.replacement_wrap, "revision")
     units = record["units"]
-    annotate(units, opt.partial)
+    annotate(units, opt.partial, "original")
+    annotate(units, opt.replacement_partial, "revision")
     changes = bool(opt.replace)
     pairs = list(calling_pairs(units, changes))
     path = opt.out / "receipt.json"
@@ -151,6 +153,9 @@ def main():
     cli.add_argument("--replacement-wrap", action="store_true", help="compile the revision with -fwrapv")
     cli.add_argument("--partial", nargs=5, action="append", default=[], metavar=("NAME", "X", "Y", "I", "J"),
                      help="the original is defined at (X,Y) and undefined at (I,J), use zero for unused arguments")
+    cli.add_argument("--replacement-partial", nargs=5, action="append", default=[],
+                     metavar=("NAME", "X", "Y", "I", "J"),
+                     help="like --partial for the revision, still require every previously defined result")
     opt = cli.parse_args()
     if bool(opt.inventory) == bool(opt.source):
         cli.error("choose one source file or one or more --inventory paths")
@@ -171,6 +176,8 @@ def main():
         cli.error("--caller requires a name and --image")
     if opt.replacement_wrap and not opt.replace:
         cli.error("--replacement-wrap requires --replace")
+    if opt.replacement_partial and not opt.replace:
+        cli.error("--replacement-partial requires --replace")
     opt.std = opt.std or "c17"
     opt.opt = opt.opt or "O2"
     try:
