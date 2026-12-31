@@ -26,6 +26,7 @@ The proof follows this instruction for every index. A separate proof connects th
 answer to an existing implementation that examines blocks of 64 bytes.
 
 For actual library builds, see [zlib](#compare-a-real-library),
+[proving a return expression directly from C and machine code](#compare-32-bit-expressions),
 [replacing the wrapper first](#replace-the-wrapper-first),
 [two inlined SQLite calls](#check-two-inlined-calls-in-sqlite),
 [the libuv inventory](#repeat-the-libuv-experiment),
@@ -565,6 +566,80 @@ the first obstacle for each refusal and the exact memory requirements
 for each success. The comparison does not check the value returned
 in RAX. Both `frames.json` and the CSV are indexes. Use the proof
 files to check the individual claims.
+
+### Compare 32-bit expressions
+
+To check a function on your own, try an ordinary C file with a named
+external definition. This example compares two implementations of a
+signed minimum. It needs GCC and Clang, GNU binutils and the release CLI.
+
+```sh
+python3 examples/c/scalar.py examples/c/scalar/edge.c --select lesser --out target/c-min
+```
+
+The [driver](scalar.py) saves both expansions, compiles them, and
+proves what the source says and what the identified object code does.
+It also checks that either object implements the other source contract.
+Open `proof.hthr` for the theorems and `receipt.json` for the compiler
+commands, hashes, proof names, replay and skipped symbols. `--list` stops
+before proof checking. `--std gnu11`, `-D`, `-I` and `--opt O3` select a
+different compilation. `--wrap` selects wrapping signed arithmetic and
+passes `-fwrapv`. Use a fresh output directory for each command.
+
+Start the definition on its own line in the main source. The reader
+accepts a single return statement with `int` or `unsigned int` types,
+including plain typedefs, and zero to two parameters. Write `(void)`
+for no parameters. The [operators](scalar/word.hthr) include comparisons,
+bitwise operators, addition, subtraction, `&&`, `||` and `?:`. The machine
+code must be a supported straight-line x64 sequence using registers.
+The [examples](scalar/examples.hthr) exercise overflow, typing, parsing
+and short-circuiting.
+
+For a specific substitution, `--replace FILE` asks whether every
+originally defined result is preserved by the second build. The
+following uses the same file twice, changing the flags. By default the
+checker requires every input to be defined. To allow a partial function
+give its name, one pair of arguments where it is defined and one where
+it is undefined. Use zero for an unused argument. Both witnesses are
+checked. The result on **all** defined arguments is still required.
+
+```sh
+src=examples/c/scalar/edge.c
+python3 examples/c/scalar.py "$src" --windows --replace "$src" --replacement-wrap \
+  --partial has_successor 0 0 2147483647 0 --out target/c-boundaries
+python3 examples/c/scalar_clients.py target/c-boundaries --sysroot "$SYSROOT" --out target/c-calls
+python3 examples/c/scalar_checks.py target/c-boundaries --calls target/c-calls --out target/c-controls
+```
+
+For Linux alone, omit `--windows` and `--sysroot "$SYSROOT"`. The
+Windows runs need a MinGW sysroot, Clang with Windows support and
+Wine. The [analysis](../../docs/surveys/c-scalar.md) explains why the
+reverse substitution fails at `INT_MAX`.
+
+For an existing libuv build, [create the Linux inventories](#repeat-the-libuv-experiment)
+and keep the build directory and sources in place. This version
+checks five definitions without requiring a list of names.
+
+```sh
+python3 examples/c/scalar.py --inventory target/uv-linux/gcc/extended/inventory.json \
+  --inventory target/uv-linux/clang/extended/inventory.json --out target/uv-ints
+python3 examples/c/scalar_clients.py target/uv-ints --libuv "$LIBUV" --out target/uv-int-calls
+```
+
+For your own linked program, use the entry identifier from the first
+command and a caller symbol with direct calls to the selected functions.
+
+```sh
+python3 examples/c/scalar_link.py target/c-min --image Build0_0 /path/to/executable \
+  --caller main --out target/c-min-call
+```
+
+The caller and measured text must be available in an unstripped ELF
+or PE file. The theorem checks the near call through the matching
+return, starting with the actual argument registers. It assumes
+the supplied memory and code permissions. It relies on the measured
+section and symbol locations. Use these tools with trusted local files
+only. The client harness builds and executes the selected programs.
 
 ### Compare flag tests
 

@@ -1,0 +1,99 @@
+// A measured near call and the bytes at its linked target. Allow
+// a common load bias, including for a position independent executable.
+// A negative rel32 is represented by its sign extension to 64 bits.
+export import self::refine;
+export import examples::c::relay::program;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::window;
+import x86::Thread::Calls;
+import x86::Thread::Fetch;
+import x86::Thread::Follow;
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Scalar {
+    struct Site {
+        pc: ℕ,
+        dest: ℕ,
+        rel: ℕ,
+        instruction: List<Byte>,
+        bytes: List<Byte>,
+    }
+
+    struct Linked(abi: Target, file: List<Byte>, s: Input, d: Source::Scalar::Definition,
+        features: List<Feature>, code: Code, q: Site) {
+        callee: Certificate(abi, file, s, d, features, code),
+        decoded: AsmLine::Right(Relay::call(q.rel)),
+        branch: bv(q.pc + (5 + q.rel), 64) = bv(q.dest, 64),
+        site: q.instruction = Relay::call(q.rel).bytes,
+        body: q.bytes = code.bytes(),
+    }
+
+    fn back(v: View) → Linear { v.rip + bv(5, 64) }
+
+    fn to(v: View, q: Site) → Linear { back(v) + bv(q.rel, 64) }
+
+    struct Ready(own: Rights, bias: Linear, v: View, q: Site) {
+        at: v.rip = bias + bv(q.pc, 64),
+        instruction: own.Holds(v.rip, q.instruction),
+        body: own.Holds(bias + bv(q.dest, 64), q.bytes),
+        stack: own.Writes(Range::mk(v.down(), 8)),
+        low: (bias + bv(q.dest, 64)).to_nat() < 2 ^ 47,
+        lands: back(v).to_nat() < 2 ^ 47,
+        up: v.flags.df = false,
+    }
+
+    struct Back(abi: Target, s: Input, v, w: View) {
+        control: Resumed(v, back(v), w),
+        memory: w.mem = v.mem.write(8, v.down(), back(v)),
+        vectors: w.vec = v.vec,
+        extra: Frame::additional(abi, v, w),
+        result: (x: u32) → s.evaluate(first(abi, v), second(abi, v)) = Some(x)
+            → Act::low(Size::b32, w.gpr.rax) = x,
+    }
+
+    theorem resume(
+        abi: Target, { v, w: View }, { q: Site }, { s: Input },
+        ans: Answer(abi, v.called(back(v), to(v, q)), s, w),
+    ): Back(abi, s, v, w) {
+        have returned := v.resumes(back(v), to(v, q), w, ans.frame.back);
+        match abi {
+            sysv => Back::mk(returned, ans.frame.memory, ans.frame.vectors, ans.frame.extra, ans.correct),
+            windows => Back::mk(returned, ans.frame.memory, ans.frame.vectors, ans.frame.extra, ans.correct),
+        }
+    }
+
+    namespace Linked({ abi: Target }, { file: List<Byte> }, { s: Input }, { d: Source::Scalar::Definition },
+        { features: List<Feature> }, { code: Code }, { q: Site },
+        link: Linked(abi, file, s, d, features, code, q)) {
+        theorem call(
+            own: Rights, bias: Linear, v: View,
+            sound: Rights::Sound(own), cpu: CPU::Supports(features, own),
+            ready: Ready(own, bias, v, q),
+        ): Eventually(own, Back(abi, s, v), v) {
+            let enter := v.called(back(v), to(v, q));
+            have dest: to(v, q) = bias + bv(q.dest, 64) := {
+                rw(to, back, ready.at, Linear::plus_plus, Linear::plus_plus, link.branch);
+                Refl()
+            };
+            have here: AsmLine::Here(own, v, Relay::call(q.rel)) :=
+                AsmLine::Here::mk(link.decoded, { rw(-link.site); ready.instruction });
+            have code_here: own.Holds(to(v, q), code.bytes()) := { rw(dest, -link.body); ready.body };
+            have loaded: link.callee.Loaded(own, enter) := {
+                rw(Certificate::Loaded, -link.callee.position.bytes.right);
+                code_here
+            };
+            have room := View::calls(own := own, v, back(v), to(v, q), ready.stack, ready.lands, ready.up);
+            have run := link.callee.implements(own, enter, sound, cpu, loaded, room);
+            have finish := Eventually::weaken(own := own, P := Answer(abi, enter, s),
+                Q := Back(abi, s, v), v := enter, run, λ w result => resume(abi, v := v, w := w, q := q, s := s, result));
+            have low: to(v, q).to_nat() < 2 ^ 47 := { rw(dest); ready.low };
+            have push := Rights::writing(own := own, v.down(), 8, ready.stack);
+            AsmLine::step(own := own, sound, Q := Back(abi, s, v), v, Relay::call(q.rel), here, λ _ =>
+                ((push, (low, ())), finish))
+        }
+    }
+}

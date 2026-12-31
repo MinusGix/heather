@@ -36,6 +36,12 @@ in six builds. It can bound writes by the field lent to a setter
 without a proof written for that function. It leaves the return
 value open.
 
+[The scalar checker](../docs/surveys/c-scalar.md) reads an expression,
+checks the chosen integer semantics and follows a linked call back
+to its caller. A compiler can evaluate a machine negation that would
+overflow if evaluated in C. A source refinement has to preserve every
+defined result. Its converse can fail on one input.
+
 [Returning to the expanded C](../docs/surveys/c-libuv-flags.md) gave
 a proof of the value for five libuv queries in four builds. For
 `uv_udp_using_recvmmsg` we reproduced a platform difference with

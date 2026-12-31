@@ -1,0 +1,100 @@
+// The checked declarations in this reader are int and unsigned int,
+// optionally named by typedefs in the same preprocessed input.
+export import self::word;
+import std::core::option;
+import std::data::list::mem;
+import std::data::list::list;
+
+namespace C::Source::Scalar {
+    struct Binding {
+        id: Text,
+        unsigned: Bool,
+    }
+
+    fn alias(scope: List<Binding>, s: Text) → Option<Bool> {
+        match scope {
+            [] => None,
+            [h, .._] with (rest) => if s == h.id { Some(h.unsigned) } else { rest },
+        }
+    }
+
+    fn kind(scope: List<Binding>) → Parser<Text, Bool> {
+        let prefix := symbol(b"signed").or(symbol(b"unsigned"));
+        let qualified: Parser<Text, Bool> := prefix.before(symbol(b"int").optional()).map(λ k => k == b"unsigned");
+        let plain: Parser<Text, Bool> := symbol(b"int").then(prefix.optional()).map(λ s => match s {
+            Some(word) => word == b"unsigned",
+            None => false,
+        });
+        qualified.or(plain).or(Parser::recognize(alias(scope), "a checked int typedef"))
+    }
+
+    fn fresh(scope: List<Binding>) → Parser<Text, Text> {
+        Parser::one_of(λ s => Source::identifier(s) && ! Source::reserved.any(λ x => x == s)
+            && alias(scope, s).is_none(), "a fresh identifier")
+    }
+
+    fn binding(scope: List<Binding>) → Parser<Text, Binding> {
+        let ty <- kind(scope);
+        let id <- fresh(scope);
+        Parser::pure(Binding::mk(id, ty))
+    }
+
+    fn declarations(parts: List<Text>) → Option<List<Binding>> {
+        parts.foldl(
+            λ prior part => {
+                let scope <- prior;
+                let b <- Source::whole_text(symbol(b"typedef").then(binding(scope)).before(symbol(b";")), part);
+                Some([b, ..scope])
+            },
+            Some([]),
+        )
+    }
+
+    fn parameters(scope: List<Binding>) → Parser<Text, List<Binding>> {
+        let args: Parser<Text, List<Binding>> := {
+            let a <- binding(scope);
+            let other: Parser<Text, Binding> := {
+                let ty <- symbol(b",").then(kind(scope));
+                let id <- fresh([a, ..scope]);
+                Parser::pure(Binding::mk(id, ty))
+            };
+            let b <- other.optional();
+            Parser::pure(match b {
+                None => [a],
+                Some(y) => [a, y],
+            })
+        };
+        Source::grouped(symbol(b"void").map(λ _ => []).or(args))
+    }
+
+    fn resolve(params: List<Binding>, id: Text) → Option<Expr> {
+        match params {
+            [a] => if id == a.id { Some(Expr::first(a.unsigned)) } else { None },
+            [a, b] => if id == a.id {
+                Some(Expr::first(a.unsigned))
+            } else if id == b.id {
+                Some(Expr::second(b.unsigned))
+            } else {
+                None
+            },
+            _ => None,
+        }
+    }
+
+    fn number(s: Text) → Option<Expr> {
+        let suffix := match s.last() {
+            Some(c) => c == b'u' || c == b'U',
+            None => false,
+        };
+        let digits := if suffix { s.take(s.len() - 1) } else { s };
+        match Source::integer(digits) {
+            Some(Source::Raw::number(width, signed, n)) =>
+                if width == 32 || (suffix && n < 2 ^ 32) {
+                    Some(Expr::number(suffix || ! signed, BitVec::of_nat(n)))
+                } else {
+                    None
+                },
+            _ => None,
+        }
+    }
+}

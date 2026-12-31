@@ -1,0 +1,118 @@
+// Read an actual definition and locate its matching text symbol.
+// A verified program returns and preserves the frame on every input.
+// Only defined inputs constrain the returned integer.
+export import self::read;
+export import examples::c::frame::machine;
+import std::core::option;
+import std::data::list::window;
+import std::data::list::list;
+import x86::Thread::Image;
+import x86::Thread::Fetch;
+import x86::Thread::Shows;
+import x86::Thread::Act;
+import x86::Thread::Calls;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Syntax::General;
+
+namespace C::Object::Scalar {
+    fn first(t: Target, v: View) → u32 { Act::low(Size::b32, t.first(v)) }
+
+    fn second(t: Target, v: View) → u32 {
+        Act::low(Size::b32, match t {
+            sysv => v.gpr.rsi,
+            windows => v.gpr.rdx,
+        })
+    }
+
+    struct Input {
+        mode: Source::Scalar::Overflow,
+        declarations: List<Source::Text>,
+        body: Source::Text,
+    }
+
+    namespace Input(s: Input) {
+        fn parse → Option<Source::Scalar::Definition> {
+            Source::Scalar::read(s.declarations, s.body)
+        }
+
+        fn evaluate(a, b: u32) → Option<u32> {
+            let d <- s.parse();
+            let v := d.evaluate(s.mode, a, b);
+            if v.defined { Some(v.bits) } else { None }
+        }
+    }
+
+    struct Returned(t: Target, v: View, value: Source::Scalar::Value, w: View) {
+        frame: Frame::Returned(t, v, w),
+        result: value.defined = true → Act::low(Size::b32, w.gpr.rax) = value.bits,
+    }
+
+    struct Certificate(t: Target, file: List<Byte>, s: Input, d: Source::Scalar::Definition,
+        features: List<Feature>, code: Code) {
+        parsed: s.parse() = Some(d),
+        position: Leaf(t, file, d.id, code.bytes()),
+        decoded: Code::RightWith(features, code),
+        run: (own: Rights) → (v: View) → Program(own, v.rip, code)
+            → Called(own, v)
+            → Eventually(own, Returned(t, v, d.evaluate(s.mode, first(t, v), second(t, v))), v),
+    }
+
+    struct Total(s: Input, d: Source::Scalar::Definition) {
+        read: s.parse() = Some(d),
+        safe: (a: u32) → (b: u32) → d.evaluate(s.mode, a, b).defined = true,
+    }
+
+    struct Answer(t: Target, v: View, s: Input, w: View) {
+        frame: Frame::Returned(t, v, w),
+        correct: (x: u32) → s.evaluate(first(t, v), second(t, v)) = Some(x)
+            → Act::low(Size::b32, w.gpr.rax) = x,
+    }
+
+    namespace Certificate({ t: Target }, { file: List<Byte> }, { s: Input },
+        { d: Source::Scalar::Definition }, { features: List<Feature> }, { code: Code },
+        c: Certificate(t, file, s, d, features, code)) {
+        fn Loaded(own: Rights, v: View) → Sort {
+            let at := c.position.tables.text + c.position.start;
+            own.Holds(v.rip, file.drop(at).take(code.bytes().len()))
+        }
+
+        theorem program(
+            { own: Rights }, { v: View },
+            sound: Rights::Sound(own), cpu: CPU::Supports(features, own),
+            held: c.Loaded(own, v),
+        ): Program(own, v.rip, code) {
+            have bytes: own.Holds(v.rip, code.bytes() ++ []) := { rw(append_nil, c.position.bytes.right); held };
+            have right := CPU::also_right(features, own, cpu, code, c.decoded);
+            Program::mk(sound, right, Code::placed_in(own, v.rip, code, [], bytes))
+        }
+
+        theorem answer(
+            { v, w: View },
+            r: Returned(t, v, d.evaluate(s.mode, first(t, v), second(t, v)), w),
+        ): Answer(t, v, s, w) {
+            let y := d.evaluate(s.mode, first(t, v), second(t, v));
+            apply Answer::mk;
+            ?frame := r.frame;
+            ?correct := λ x value => {
+                rw(Input::evaluate, c.parsed) in value;
+                have got: (if y.defined { Some(y.bits) } else { None }) = Some(x) := value;
+                match h: y.defined {
+                    true => r.result(h).trans(Option::some_inj(got)),
+                    false => Option::none_ne_some(got),
+                }
+            };
+        }
+
+        theorem implements(
+            own: Rights, v: View,
+            sound: Rights::Sound(own), cpu: CPU::Supports(features, own),
+            held: c.Loaded(own, v),
+            call: Called(own, v),
+        ): Eventually(own, Answer(t, v, s), v) {
+            have ran := c.run(own, v, c.program(sound, cpu, held), call);
+            Eventually::weaken(own := own, P := Returned(t, v, d.evaluate(s.mode, first(t, v), second(t, v))),
+                Q := Answer(t, v, s), v := v, ran, λ _ r => c.answer(r))
+        }
+    }
+}

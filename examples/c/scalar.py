@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""Check scalar functions in a C file or an audit against the x86-64 objects.
+
+By default prove that the selected C expression is defined for all arguments.
+For a partial function, request that narrower claim explicitly and give one
+defined and one undefined input. The checker verifies the witnesses too.
+"""
+
+import argparse
+import itertools
+import json
+from pathlib import Path
+import subprocess
+
+from check import targets
+from compile_commands import DIALECTS
+from k1 import ROOT, require
+from scalar_proof import prove
+from scalar_select import collect, direct
+
+
+def compile_source(opt, record, path, wrap, group):
+    for label, _, cc, args in targets(opt.windows):
+        flags = [*args, "-std=" + opt.std, "-" + opt.opt, *(["-fwrapv"] if wrap else [])]
+        for entry in opt.include:
+            flags.extend(["-I", str(entry.resolve())])
+        flags.extend("-D" + macro for macro in opt.define)
+        units = record["units"]
+        builds = record["compilations"]
+        unit = direct(path.resolve(), opt.out, len(builds), cc, flags, opt.select, record["skipped"])
+        builds.append(dict(compiler=label, source=str(path.resolve()), flags=flags,
+                           entry=unit["entry"] if unit else None))
+        if unit:
+            unit.update(compiler=label, group=group)
+            units.append(unit)
+
+
+def calling_pairs(units, changes):
+    """Same symbol and ABI. Leave speed, layout and required CPU features independent."""
+    groups = {}
+    for unit in units:
+        for f in unit["functions"]:
+            key = unit["abi"], f["id"], None if changes else unit["source"]
+            groups.setdefault(key, []).append((unit.get("group", "original"), f))
+    for group in groups.values():
+        for (left, a), (right, b) in itertools.permutations(group, 2):
+            if not changes or (left, right) == ("original", "revision"):
+                yield a, b
+
+
+def annotate(units, requested):
+    partial = {}
+    for name, *numbers in requested:
+        require(name not in partial, f"repeated --partial for {name}")
+        args = [int(n, 0) for n in numbers]
+        require(all(-(2 ** 31) <= n < 2 ** 32 for n in args), "use 32-bit argument words")
+        partial[name] = [n % 2 ** 32 for n in args]
+    for unit in units:
+        names = {f["id"] for f in unit["functions"]}
+        print(unit["entry"], unit["abi"], unit["mode"], ", ".join(sorted(names)), flush=True)
+        for f in unit["functions"]:
+            if unit.get("group") != "revision" and f["id"] in partial:
+                f["witnesses"] = partial[f["id"]]
+    for name in partial:
+        require(any(f["id"] == name and "witnesses" in f for u in units for f in u["functions"]),
+                f"no matching partial definition for {name}")
+
+
+def run(opt):
+    require(Path.cwd() == ROOT, "run in the Heather checkout")
+    opt.out = opt.out.resolve()
+    opt.out.mkdir(parents=True)
+    if opt.inventory:
+        record = collect(opt.inventory, opt.out, opt.select)
+    else:
+        record = dict(units=[], skipped=[], compilations=[])
+        compile_source(opt, record, opt.source, opt.wrap, "original")
+        if opt.replace:
+            compile_source(opt, record, opt.replace, opt.replacement_wrap, "revision")
+    units = record["units"]
+    annotate(units, opt.partial)
+    changes = bool(opt.replace)
+    pairs = list(calling_pairs(units, changes))
+    path = opt.out / "receipt.json"
+
+    def save():
+        path.write_text(json.dumps(record, indent=2) + "\n")
+
+    save()
+    print(len(record["skipped"]), "unselected symbols, see", path)
+    if opt.list:
+        return
+    require(units and all(b["entry"] for b in record.get("compilations", [])),
+            "a compilation has no scalar definition to prove, see the skipped symbols in the receipt")
+    if changes:
+        require(pairs and all(any(a is f for a, _ in pairs) for u in units if u["group"] == "original"
+                              for f in u["functions"]), "missing replacement with the same ABI and symbol")
+    proof = prove(opt.out, units, pairs)
+    record["proof"] = proof
+    record["replacements"] = [
+        dict(before=a["theorem"], after=b["theorem"], theorem=f"C::Object::Scalar::Change{i}::supplies")
+        for i, (a, b) in enumerate(pairs)]
+    save()
+    rows = [f for u in units for f in u["functions"]]
+    n = sum("witnesses" in f for f in rows)
+    print(len(rows) - n, "total and", n, "partial scalar checks,", len(pairs), "replacement directions")
+
+
+def checked(out, record):
+    """Validate the receipt against the original local files before consuming it."""
+    from k1 import verify_replay
+    from object_tables import coff, elf
+    from read import sha256
+    from scalar_select import overflow
+
+    entries = verify_replay(out, "proof", record["proof"])
+    for b in record.get("builds", ()):
+        require(sha256(Path(b["path"]).read_bytes()) == b["sha256"], "changed inventory")
+    for u in record["units"]:
+        source = Path(u["source"]).read_bytes()
+        data = Path(u["expansion"]).read_bytes()
+        obj = Path(u["object"]).read_bytes()
+        require(sha256(source) == u["source_sha256"] and sha256(data) == u["input_sha256"]
+                and sha256(obj) == u["object_sha256"], "changed scalar source, expansion or object")
+        abi = "sysv" if u["profile"] == "linux" else "windows"
+        require(abi == u["abi"] and overflow(u["build"]["arguments"]) == u["mode"],
+                "changed scalar ABI or overflow policy")
+        start = (elf if abi == "sysv" else coff)(obj)[2]
+        for i, f in enumerate(u["functions"]):
+            require(f["theorem"] == f"Unit{u['entry']}::Entry{i}::accepted", "different scalar theorem")
+            for key, (a, b) in f["spans"].items():
+                require(0 <= a < b <= len(data) and sha256(data[a:b]) == f["sha256"][key],
+                        "different scalar source interval")
+            at = start + f["machine"]["start"]
+            code = bytes.fromhex("".join(f["machine"]["lines"]))
+            require(at >= start and code and obj[at:at + len(code)] == code, "different scalar instructions")
+    return entries
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("source", type=Path, nargs="?", help="trusted C file")
+    cli.add_argument("--inventory", type=Path, action="append", help="trusted audit inventory, repeat for comparisons")
+    cli.add_argument("--select", help="select a single global definition by name")
+    cli.add_argument("--out", required=True, type=Path, help="new directory for inputs, proof and receipt")
+    cli.add_argument("--list", action="store_true", help="inspect candidates without proving them")
+    cli.add_argument("--std", choices=DIALECTS, help="C standard for compiling a file, default c17")
+    cli.add_argument("--opt", choices=("O1", "O2", "O3", "Os"), help="optimization level, default O2")
+    cli.add_argument("--windows", action="store_true", help="also build with MinGW GCC and Clang's MSVC target")
+    cli.add_argument("-I", dest="include", type=Path, action="append", default=[])
+    cli.add_argument("-D", dest="define", action="append", default=[])
+    cli.add_argument("--wrap", action="store_true", help="compile the first file with -fwrapv and use wrap semantics")
+    cli.add_argument("--replace", type=Path, help="compile a revision and check that it supplies the original contract")
+    cli.add_argument("--replacement-wrap", action="store_true", help="compile the revision with -fwrapv")
+    cli.add_argument("--partial", nargs=5, action="append", default=[], metavar=("NAME", "X", "Y", "I", "J"),
+                     help="the original is defined at (X,Y) and undefined at (I,J), use zero for unused arguments")
+    opt = cli.parse_args()
+    if bool(opt.inventory) == bool(opt.source):
+        cli.error("choose one source file or one or more --inventory paths")
+    if opt.inventory and any([opt.windows, opt.std, opt.opt, opt.wrap, opt.replace, opt.include, opt.define]):
+        cli.error("inventories use their original build settings")
+    if opt.replacement_wrap and not opt.replace:
+        cli.error("--replacement-wrap requires --replace")
+    opt.std = opt.std or "c17"
+    opt.opt = opt.opt or "O2"
+    try:
+        run(opt)
+    except (OSError, TypeError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as exc:
+        cli.error(str(exc))
+
+
+if __name__ == "__main__":
+    main()

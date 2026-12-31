@@ -1,0 +1,99 @@
+// Build the expression during parsing. Operator precedence, name
+// resolution and the two arms of a conditional stay inside the checker.
+export import self::types;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Scalar {
+    fn primary(params: List<Binding>, p: Parser<Text, Expr>) → Parser<Text, Expr> {
+        let variable := Parser::recognize(resolve(params), "a parameter");
+        let literal := Parser::recognize(number, "an int or unsigned int literal");
+        let prefix := symbol(b"+").map(λ _ => Unary::plus)
+            .or(symbol(b"-").map(λ _ => Unary::negate))
+            .or(symbol(b"~").map(λ _ => Unary::invert))
+            .or(symbol(b"!").map(λ _ => Unary::logical));
+        let ops <- prefix.many();
+        let atom <- grouped(p).or(variable).or(literal);
+        Parser::pure(ops.rev().foldl(λ x op => Expr::one(op, x), atom))
+    }
+
+    fn lookup(ops: List<Text × Binary>, key: Text) → Option<Binary> {
+        match ops {
+            [] => None,
+            [h, .._] with (rest) => if key == h.fst { Some(h.snd) } else { rest },
+        }
+    }
+
+    fn chain(p: Parser<Text, Expr>, ops: List<Text × Binary>) → Parser<Text, Expr> {
+        let pair: Parser<Text, Binary × Expr> := {
+            let op <- Parser::recognize(lookup(ops), "an operator");
+            let y <- p;
+            Parser::pure((op, y))
+        };
+        let head <- p;
+        let tail <- pair.many();
+        Parser::pure(tail.foldl(λ x arg => Expr::two(arg.fst, x, arg.snd), head))
+    }
+
+    fn expression(params: List<Binding>) → Parser<Text, Expr> {
+        Parser::recursive(λ p => {
+            let sum := chain(primary(params, p), [(b"+", Binary::add), (b"-", Binary::sub)]);
+            let rel := chain(sum, [(b"<", Binary::less), (b">", Binary::greater),
+                (b"<=", Binary::at_most), (b">=", Binary::at_least)]);
+            let equal := chain(rel, [(b"==", Binary::equal), (b"!=", Binary::different)]);
+            let band := chain(equal, [(b"&", Binary::band)]);
+            let xor := chain(band, [(b"^", Binary::xor)]);
+            let bor := chain(xor, [(b"|", Binary::bor)]);
+            let both := chain(bor, [(b"&&", Binary::both)]);
+            let either := chain(both, [(b"||", Binary::either)]);
+            let test <- either;
+            let cases: Parser<Text, Expr> := {
+                let x <- symbol(b"?").then(p);
+                let y <- symbol(b":").then(p);
+                Parser::pure(Expr::branch(test, x, y))
+            };
+            cases.or(Parser::pure(test))
+        })
+    }
+
+    struct Definition {
+        id: Text,
+        unsigned: Bool,
+        params: List<Binding>,
+        body: Expr,
+    }
+
+    fn function(scope: List<Binding>) → Parser<Text, Definition> {
+        let result <- binding(scope);
+        let args <- parameters(scope);
+        let _ <- symbol(b"{").then(symbol(b"return"));
+        let e <- expression(args);
+        let _ <- symbol(b";").then(symbol(b"}"));
+        Parser::pure(Definition::mk(result.id, result.unsigned, args, e))
+    }
+
+    // The shared scanner predates unary minus. Reject decrement as a
+    // whole token even in a position that permits two separate minuses.
+    fn no_decrement(s: Text) → Bool {
+        match s {
+            [] => true,
+            [c, ..tail] with (rest) => rest && ! (c == b'-' && match tail {
+                [d, .._] => d == b'-',
+                [] => false,
+            }),
+        }
+    }
+
+    fn read(decls: List<Text>, body: Text) → Option<Definition> {
+        let types <- declarations(decls);
+        <- Option::guard(no_decrement(body));
+        whole_text(function(types), body)
+    }
+
+    namespace Definition(d: Definition) {
+        fn evaluate(mode: Overflow, a, b: u32) → Value {
+            let v := eval(d.body, mode, a, b);
+            Value::mk(d.unsigned, v.bits, v.defined)
+        }
+    }
+}

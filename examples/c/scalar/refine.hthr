@@ -1,0 +1,74 @@
+// Inclusion of defined results. A revised implementation can define
+// additional inputs. It must agree everywhere the old one was defined.
+export import self::machine;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Scalar {
+    // Two concrete calls rule out both vacuous coverage and a claim
+    // that the original program has a defined value for every input.
+    struct Partial(s: Input, d: Source::Scalar::Definition, x, y, i, j: u32) {
+        read: s.parse() = Some(d),
+        defined: d.evaluate(s.mode, x, y).defined = true,
+        undefined: d.evaluate(s.mode, i, j).defined = false,
+    }
+
+    fn signature(d: Source::Scalar::Definition) → Bool × List<Bool> {
+        (d.unsigned, d.params.map(λ p => p.unsigned))
+    }
+
+    struct Preserves(old, new: Source::Scalar::Value) {
+        safe: old.defined = true → new.defined = true,
+        same: old.defined = true → new.bits = old.bits,
+    }
+
+    struct Refines(s: Input, d: Source::Scalar::Definition, t: Input, e: Source::Scalar::Definition) {
+        before: s.parse() = Some(d),
+        after: t.parse() = Some(e),
+        symbol: d.id = e.id,
+        types: signature(d) = signature(e),
+        step: (a: u32) → (b: u32) → Preserves(d.evaluate(s.mode, a, b), e.evaluate(t.mode, a, b)),
+    }
+
+    namespace Refines({ s: Input }, { d: Source::Scalar::Definition }, { t: Input },
+        { e: Source::Scalar::Definition }, r: Refines(s, d, t, e)) {
+        theorem total(old: Total(s, d)): Total(t, e) {
+            Total::mk(r.after, λ x y => r.step(x, y).safe(old.safe(x, y)))
+        }
+
+        // The old caller still requests its original definition.
+        // It needs the new object's code and CPU features at run time.
+        theorem replace(
+            { abi: Target }, { file: List<Byte> }, { features: List<Feature> }, { code: Code },
+            new: Certificate(abi, file, t, e, features, code),
+        ): Certificate(abi, file, s, d, features, code) {
+            apply Certificate::mk;
+            ?parsed := r.before;
+            ?position := { rw(r.symbol); new.position };
+            ?decoded := new.decoded;
+            ?run := λ own v pg g => {
+                let x := first(abi, v);
+                let y := second(abi, v);
+                have result := r.step(x, y);
+                Eventually::weaken(own := own, P := Returned(abi, v, e.evaluate(t.mode, x, y)),
+                    Q := Returned(abi, v, d.evaluate(s.mode, x, y)), v := v, new.run(own, v, pg, g),
+                    λ _ ran => Returned::mk(ran.frame, λ ok => ran.result(result.safe(ok)).trans(result.same(ok))))
+            };
+        }
+    }
+
+    theorem same_value(
+        { abi, other: Target }, { v, w, p, q: View }, { s: Input }, { x: u32 },
+        left: Answer(abi, v, s, w),
+        right: Answer(other, p, s, q),
+        a: first(abi, v) = first(other, p),
+        b: second(abi, v) = second(other, p),
+        defined: s.evaluate(first(abi, v), second(abi, v)) = Some(x),
+    ): Act::low(Size::b32, w.gpr.rax) = Act::low(Size::b32, q.gpr.rax) {
+        have value := left.correct(x, defined);
+        rw(a, b) in defined;
+        value.trans(right.correct(x, defined).symm)
+    }
+}

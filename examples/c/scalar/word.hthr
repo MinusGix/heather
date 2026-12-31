@@ -1,0 +1,116 @@
+// A pure integer expression. Every operand has 32 bits and the rank
+// of int. The target converts unsigned to signed by preserving bits.
+// For mixed operands the common type is unsigned. An invalid result
+// carries a bit pattern only so that unselected branches have a type.
+export import examples::c::source::expressions;
+import std::core::bool;
+import std::data::bitvec::core;
+
+namespace C::Source::Scalar {
+    inductive Overflow {
+        strict,
+        wrap,
+    }
+
+    fn Overflow::allows(mode: Overflow) → Bool {
+        match mode {
+            strict => false,
+            wrap => true,
+        }
+    }
+
+    struct Value {
+        unsigned: Bool,
+        bits: u32,
+        defined: Bool,
+    }
+
+    fn Value::truth(v: Value) → Bool { ! v.bits.eq_bit(0) }
+
+    fn test(b, ok: Bool) → Value { Value::mk(false, if b { 1 } else { 0 }, ok) }
+
+    inductive Unary {
+        plus,
+        negate,
+        invert,
+        logical,
+    }
+
+    inductive Binary {
+        add,
+        sub,
+        less,
+        greater,
+        at_most,
+        at_least,
+        equal,
+        different,
+        band,
+        bor,
+        xor,
+        both,
+        either,
+    }
+
+    fn unary(op: Unary, x: Value, mode: Overflow) → Value {
+        match op {
+            plus => x,
+            negate => Value::mk(x.unsigned, (0: u32) - x.bits,
+                x.defined && (mode.allows() || x.unsigned || ! x.bits.eq_bit(0x80000000))),
+            invert => Value::mk(x.unsigned, x.bits ⊕ 0xffffffff, x.defined),
+            logical => test(! x.truth(), x.defined),
+        }
+    }
+
+    fn lt(u: Bool, a, b: u32) → Bool {
+        if u { a.unsigned_lt_bit(b) } else { a.signed_lt_bit(b) }
+    }
+
+    fn binary(op: Binary, x, y: Value, mode: Overflow) → Value {
+        let u := x.unsigned || y.unsigned;
+        let a := x.bits;
+        let b := y.bits;
+        let ok := x.defined && y.defined;
+        let modular := u || mode.allows();
+        match op {
+            add => Value::mk(u, a + b, ok && (modular || ! a.signed_overflow_add(b))),
+            sub => Value::mk(u, a - b, ok && (modular || ! a.signed_overflow_sub(b))),
+            less => test(lt(u, a, b), ok),
+            greater => test(lt(u, b, a), ok),
+            at_most => test(! lt(u, b, a), ok),
+            at_least => test(! lt(u, a, b), ok),
+            equal => test(a.eq_bit(b), ok),
+            different => test(! a.eq_bit(b), ok),
+            band => Value::mk(u, a & b, ok),
+            bor => Value::mk(u, a | b, ok),
+            xor => Value::mk(u, a ⊕ b, ok),
+            both => test(x.truth() && y.truth(), x.defined && (! x.truth() || y.defined)),
+            either => test(x.truth() || y.truth(), x.defined && (x.truth() || y.defined)),
+        }
+    }
+
+    fn choose(c, x, y: Value) → Value {
+        Value::mk(x.unsigned || y.unsigned, if c.truth() { x.bits } else { y.bits },
+            c.defined && (if c.truth() { x.defined } else { y.defined }))
+    }
+
+    inductive Expr {
+        number(u: Bool, n: u32),
+        first(u: Bool),
+        second(u: Bool),
+        one(op: Unary, x: Expr),
+        two(op: Binary, x, y: Expr),
+        branch(c, x, y: Expr),
+    }
+
+    fn eval(e: Expr, mode: Overflow, a, b: u32) → Value {
+        match e {
+            number(u, n) => Value::mk(u, n, true),
+            first(u) => Value::mk(u, a, true),
+            second(u) => Value::mk(u, b, true),
+            one(op, _) with (x) => unary(op, x, mode),
+            two(op, _, _) with (x, y) => binary(op, x, y, mode),
+            branch(_, _, _) with (c, x, y) => choose(c, x, y),
+        }
+    }
+}

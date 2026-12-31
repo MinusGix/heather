@@ -10,6 +10,7 @@ is runnable. The [proposal](../../work/design-c.md) leaves the priority of
 | Use an existing semantics | [CompCert and Rocq](#what-to-reuse), [Cerberus and CN](#an-executable-comparison-for-the-difficult-cases) and [other systems](#other-targets-worth-borrowing-from) |
 | Import or replace a function | [The short example](../../examples/c/README.md#load-a-function), [carry a proof through a source edit](#a-different-loop-and-a-real-counterexample), [how many bytes are required](#when-do-the-searches-have-a-result), [the build](#getting-from-a-checkout-to-a-theorem) and [the replacement rule](#what-a-replacement-theorem-should-mean) |
 | Check many functions without a source proof for each | [Automatic checks of returns and memory access](c-frames.md), [every candidate](c-frames.csv) |
+| Check where a compiler may ignore signed overflow | [A source expression, two overflow policies and a linked call](c-scalar.md) |
 | Compare the emitted code | [zlib](c-zlib-functions.md), [the linked client](c-zlib-migration.md), [a store and getter from different compilers](c-libuv-updates.md), [function identity in Windows DLLs](c-windows-identity.md), [libuv on Windows](#can-a-correct-getter-give-a-different-answer), [SQLite](c-sqlite-frames.md) and [libuv through glibc](c-libuv-errno.md) |
 | Decide what to implement | [Wishlist and tests](#where-heather-needs-work), [trusted inputs](#what-was-checked-and-what-is-still-trusted) and [replay costs](#replay-measurements) |
 
@@ -72,6 +73,14 @@ reads eight bytes and Clang reads four for [the same signed
 return](#when-the-machine-reads-half-the-member). Both meet the
 contract. We also [proved agreement between linked clients](#one-caller-two-compilers)
 mixing the two compilers on each target.
+
+[The integer expression checker](c-scalar.md) adds five functions
+per Linux build. In `uv_translate_sys_error` the machine unconditionally
+negates a value that could be `INT_MIN`. The C expression avoids that
+negation. The proof checks that the result is still right for every
+input, then follows 26 linked calls through their returns. Another
+example demonstrates why one substitution between ordinary C and
+`-fwrapv` builds is valid in only one direction.
 
 We also [put the compilers on opposite sides of a store](c-libuv-updates.md).
 GCC sets a timer's repeat interval, Clang reads it back, or vice versa.

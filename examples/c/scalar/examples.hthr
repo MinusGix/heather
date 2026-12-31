@@ -1,0 +1,79 @@
+// These are complete queries against the reader, including its typing
+// and the domain of the selected subexpressions.
+import self::contract;
+import std::core::option;
+
+namespace C::Object::Scalar::Checks {
+    fn strict(src: Source::Text) → Input { Input::mk(Source::Scalar::Overflow::strict, [], src) }
+
+    fn compare → Source::Text { b"int f(int x) { return x + 1 > x; }" }
+
+    theorem boundary: strict(compare).evaluate(2147483647, 0) = None { Refl() }
+
+    theorem before: strict(compare).evaluate(2147483646, 0) = Some(1) { Refl() }
+
+    theorem wraps: Input::mk(Source::Scalar::Overflow::wrap, [], compare).evaluate(2147483647, 0) = Some(0) {
+        Refl()
+    }
+
+    theorem negation: strict(b"int f(int x){return -x;}").evaluate(0x80000000, 0) = None { Refl() }
+
+    theorem sub: strict(b"int f(int x,int y){return x-y;}").evaluate(0x80000000, 1) = None { Refl() }
+
+    theorem either: strict(b"int f(int x){return x <= 0 || -x < 0;}").evaluate(0x80000000, 0) = Some(1) {
+        Refl()
+    }
+
+    theorem both: strict(b"int f(int x){return x > 0 && -x < 0;}").evaluate(0x80000000, 0) = Some(0) {
+        Refl()
+    }
+
+    theorem selected: strict(b"int f(int x){return x < 0 ? -x : 0;}").evaluate(0x80000000, 0) = None {
+        Refl()
+    }
+
+    theorem unselected: strict(b"int f(int x){return x <= 0 ? x : -x;}").evaluate(0x80000000, 0) = Some(0x80000000) {
+        Refl()
+    }
+
+    theorem mixed: strict(b"int f(void){return (-1 < 1u);}").evaluate(0, 0) = Some(0) { Refl() }
+
+    theorem branch_type: strict(b"int f(int x){return (x ? -1 : 0u) > 0;}").evaluate(1, 0) = Some(1) {
+        Refl()
+    }
+
+    theorem promoted: strict(b"int f(void){return 2147483647 + 1U;}").evaluate(0, 0) = Some(0x80000000) {
+        Refl()
+    }
+
+    theorem high: strict(b"int f(void){return 4294967295u + 1u;}").evaluate(0, 0) = Some(0) { Refl() }
+
+    theorem priorities: strict(b"int f(void){return 4 | 2 ^ 3 & 1 + 1;}").evaluate(0, 0) = Some(4) {
+        Refl()
+    }
+
+    theorem aliases:
+        Input::mk(Source::Scalar::Overflow::strict, [b"typedef unsigned Word;", b"typedef Word Count;"],
+            b"Count f(Word x){return x - 1;}").evaluate(0, 0) = Some(0xffffffff)
+    {
+        Refl()
+    }
+
+    theorem duplicate: strict(b"int f(int x, int x){return x;}").parse() = None { Refl() }
+
+    theorem unknown: strict(b"int f(int x){return y;}").parse() = None { Refl() }
+
+    theorem wider: strict(b"int f(void){return 2147483648;}").parse() = None { Refl() }
+
+    theorem narrow: strict(b"int f(short x){return x;}").parse() = None { Refl() }
+
+    theorem decrement: strict(b"int f(int x){return --x;}").parse() = None { Refl() }
+
+    theorem increment: strict(b"int f(int x){return x++;}").parse() = None { Refl() }
+
+    theorem twice: strict(b"int f(int x){return - -x;}").evaluate(42, 0) = Some(42) { Refl() }
+
+    theorem effect: strict(b"int f(int x){return x?x:g();}").parse() = None { Refl() }
+
+    theorem remains: strict(b"int f(int x){return x;} int g;").parse() = None { Refl() }
+}
