@@ -1,0 +1,53 @@
+// The statement tree expected by the proof. A source must parse to
+// this tree. The error word comes from the build, including its sign.
+export import self::read;
+import std::core::option;
+import std::core::result;
+
+namespace C::Source::Strings {
+    fn below → Condition { Store::Guard::test(Test::less(64, index, limit)) }
+
+    fn hit → Condition { Store::Guard::equal(8, write(index, load(index)), 0) }
+
+    fn failed(err: u64) → Code { ret(Expr::literal(64, err)) }
+
+    fn wide → Condition { Store::Guard::test(Test::greater(64, index, Expr::literal(64, 0x7fffffffffffffff))) }
+
+    fn found(err: u64) → Code { Store::Stmt::choose(wide, failed(err), ret(index)) }
+
+    fn iteration(err: u64) → Code {
+        let test := Store::Stmt::choose(hit, found(err), Store::Stmt::skip);
+        Store::Stmt::seq(test, change(Op::add))
+    }
+
+    fn scan(err: u64) → Code { Store::Stmt::loop(below, iteration(err)) }
+
+    fn check_zero → Code {
+        let zero := Expr::literal<scope>(64, 0);
+        Store::Stmt::choose(Store::Guard::test(Test::equal(64, index, zero)), ret(zero), Store::Stmt::skip)
+    }
+
+    fn clear → Code {
+        Store::Stmt::seq(change(Op::sub), Store::Stmt::eval(8, write(index, Expr::literal(8, 0))))
+    }
+
+    fn program(err: u64) → Code {
+        let start := Store::Stmt::seq(set(Expr::literal(64, 0)), scan(err));
+        Store::Stmt::seq(Store::Stmt::seq(Store::Stmt::seq(start, check_zero), clear), failed(err))
+    }
+
+    fn args(dst, src: Store::Pointer, n: u64) → Store::Arguments(scope) {
+        (Store::Reference::mk(dst, Refl()), Store::Reference::mk(src, Refl()), n, ())
+    }
+
+    fn Input::Returns(
+        x: Input,
+        space: Store::Space,
+        dst, src: Store::Pointer,
+        n: u64,
+        mem: Store::Cells,
+        out: Store::Stmt::Outcome(64),
+    ) → Sort {
+        ∃ code: Code, x.read() = Some(code) ∧ code.Ends(space, args(dst, src, n), mem, out)
+    }
+}

@@ -1,0 +1,42 @@
+// Extend the independent reader with decrement and the null character.
+// Recognize a character constant before skipping spaces between tokens.
+export import self::token;
+import std::core::option;
+import std::core::result;
+
+namespace C::Source::ByteText {
+    fn nul → Text { b"'\\0'" }
+
+    fn one → Parser<u8, Text> {
+        let quote: Parser<u8, u8> := Parser::exact(39, "single quote");
+        let zero := quote.then(Parser::exact(92, "escape")).then(Parser::exact(48, "zero")).then(quote);
+        let minus: Parser<u8, u8> := Parser::exact(45, "minus");
+        let decrement := minus.then(minus).map(λ _ => b"--");
+        zero.map(λ _ => nul).or(decrement.attempt()).or(token)
+    }
+
+    fn stream → Parser<u8, List<Text>> {
+        let gap := line_marker.attempt().or(Parser::one_of(BitVec::is_space, "space")).many().quiet();
+        gap.then(one.before(gap).many())
+    }
+
+    fn read<A>(p: Parser<Text, A>, input: Text) → Option<A> {
+        match stream.whole(input) {
+            Err(_) => None,
+            Ok(words) => match p.whole(words) {
+                Err(_) => None,
+                Ok(value) => Some(value),
+            },
+        }
+    }
+
+    theorem joined: stream.whole(b"d[--i]='\\0';") = Ok([b"d", b"[", b"--", b"i", b"]", b"=", nul, b";"]) {
+        Refl()
+    }
+
+    theorem separate: stream.whole(b" - -i ") = Ok([b"-", b"-", b"i"]) {
+        Refl()
+    }
+
+    theorem spaced: read(symbol(nul), b"' \\0'") = None { Refl() }
+}

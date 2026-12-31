@@ -1,0 +1,48 @@
+// A different function in the same fragment. The preprocessed bytes
+// determine the control structure and the operands of every store.
+import self::program;
+import std::core::option;
+
+namespace C::Source::Strings::Tests {
+    fn sizes → List<Text> { [b"typedef unsigned long size_t;"] }
+
+    fn signed_result → List<Text> { [b"typedef long int word;", b"typedef word ssize_t;"] }
+
+    fn header → Header { Header::mk(sizes, signed_result, b"typedef enum { FULL = (-(6)),") }
+
+    fn parse(text: Text) → Option<Code> {
+        let prefix := b"ssize_t run(char* out, const char* in, size_t cap) {size_t k;";
+        Input::mk(DataModel::lp64, header, b"run", prefix ++ text ++ b"}").read()
+    }
+
+    theorem different_loop:
+        parse(b"k=0; while(k<cap) { out[k] = in[k]; k++; } return (ssize_t)k;") =
+        Some(Store::Stmt::seq(
+            Store::Stmt::seq(
+                set(Expr::literal(64, 0)),
+                Store::Stmt::loop(below, Store::Stmt::seq(Store::Stmt::eval(8, write(index, load(index))), change(Op::add))),
+            ),
+            ret(index),
+        ))
+    {
+        Refl()
+    }
+
+    theorem direct_return: parse(b"return FULL;") = Some(failed(0 - 6)) { Refl() }
+
+    theorem signed: Header::mk(sizes, [b"typedef unsigned long ssize_t;"], header.error).read(DataModel::lp64) = None {
+        Refl()
+    }
+
+    theorem other_abi: header.read(DataModel::llp64) = None { Refl() }
+
+    theorem read_only: parse(b"in[k] = out[k]; return 0;") = None { Refl() }
+
+    theorem shadow: parse(b"size_t in; return 0;") = None { Refl() }
+
+    theorem unsequenced: parse(b"out[--k] = in[k]; return 0;") = None { Refl() }
+
+    theorem space: parse(b"out[- -k] = '\\0'; return 0;") = None { Refl() }
+
+    theorem prefix: parse(b"return 0; extra") = None { Refl() }
+}

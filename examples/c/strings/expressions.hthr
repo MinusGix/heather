@@ -1,0 +1,103 @@
+// A byte-string fragment with a destination, a read-only source, a
+// capacity and a local size_t. A plain char is copied as its 8 bits.
+// The only character comparison is equality to zero, unchanged by
+// the promotion of either a signed or an unsigned char.
+export import self::header;
+export import examples::c::store::returning;
+import std::core::option;
+
+namespace C::Source::Strings {
+    fn scope → Scope { Scope::mk([Param::array(8), Param::array(8), Param::word(64)], [64]) }
+
+    fn Index → Sort { Expr(scope, 64) }
+
+    fn ByteExpr → Sort { Expr(scope, 8) }
+
+    fn Condition → Sort { Store::Guard(scope) }
+
+    fn Code → Sort { Store::Stmt(scope, 64) }
+
+    fn index → Index { Expr::local(64, HList::In::of_get(0)) }
+
+    fn limit → Index { Expr::param(64, HList::In::of_get(2)) }
+
+    fn set(x: Index) → Code { Store::Stmt::eval(64, Store::Effect::set(64, HList::In::of_get(0), x)) }
+
+    fn change(op: Op) → Code { set(Expr::binary(64, op, index, Expr::literal(64, 1))) }
+
+    fn load(i: Index) → ByteExpr { Expr::load(8, 64, HList::In::of_get(1), i) }
+
+    fn write(i: Index, x: ByteExpr) → Store::Effect(scope, 8) {
+        Store::Effect::write(64, HList::In::of_get(0), i, x)
+    }
+
+    fn ret(x: Index) → Code { Store::Stmt::ret(Store::Effect::pure(64, x)) }
+
+    struct Names {
+        model: DataModel,
+        err: Constant,
+        dst: Text,
+        src: Text,
+        capacity: Text,
+        local: Text,
+    }
+
+    namespace Names(b: Names) {
+        fn operand → Parser<Text, Index> {
+            let literal := Parser::recognize(
+                λ s => match small(s) {
+                    Some(n) => Some(n),
+                    None => bound(b.model, s),
+                },
+                "a nonnegative bound",
+            );
+            symbol(b.local).map(λ _ => index).or(symbol(b.capacity).map(λ _ => limit)).or(literal.map(Expr::literal(64)))
+        }
+
+        fn subscript → Parser<Text, Index> {
+            symbol(b"[").then(b.operand()).before(symbol(b"]"))
+        }
+
+        fn char_value → Parser<Text, ByteExpr> {
+            symbol(b.src).then(b.subscript()).map(load).or(symbol(ByteText::nul).map(λ _ => Expr::literal(8, 0)))
+        }
+
+        fn store → Parser<Text, Store::Effect(scope, 8)> {
+            let i <- symbol(b.dst).then(b.subscript()).before(symbol(b"="));
+            b.char_value().map(write(i))
+        }
+
+        fn comparison → Parser<Text, Condition> {
+            let x <- b.operand();
+            let op <- symbol(b"<").or(symbol(b">")).or(symbol(b"==")).or(symbol(b"!="));
+            let y <- b.operand();
+            let test :=
+                if op == b"<" { Test::less(64, x, y) } else if op == b">" { Test::greater(64, x, y) } else if op == b"==" { Test::equal(64, x, y) } else { Test::neg(Test::equal(64, x, y)) };
+            Parser::pure(Store::Guard::test(test))
+        }
+
+        fn guard → Parser<Text, Condition> {
+            let right := grouped(b.store()).or(b.char_value().map(Store::Effect::pure(8)));
+            let zero := symbol(ByteText::nul).then(symbol(b"==")).then(right).map(λ e => Store::Guard::equal(8, e, 0));
+            zero.or(b.comparison())
+        }
+
+        fn answer → Parser<Text, Code> {
+            let err := symbol(b.err.id).map(λ _ => ret(Expr::literal(64, b.err.value)));
+            let count := grouped(symbol(b"ssize_t")).then(symbol(b.local)).map(λ _ => ret(index));
+            let numeric := Parser::recognize(small, "an int constant").map(λ n => ret(Expr::literal(64, n)));
+            err.or(count).or(numeric)
+        }
+
+        fn returning → Parser<Text, Code> {
+            let _ <- symbol(b"return");
+            let conditional: Parser<Text, Code> := {
+                let t <- b.guard().before(symbol(b"?"));
+                let yes <- b.answer().before(symbol(b":"));
+                let no <- b.answer();
+                Parser::pure(Store::Stmt::choose(t, yes, no))
+            };
+            conditional.attempt().or(b.answer()).before(symbol(b";"))
+        }
+    }
+}

@@ -1,0 +1,86 @@
+// Statements in the byte-string fragment. Decrement in a subscript
+// is accepted here only with a constant right side. Sequencing it
+// before the store cannot change another operand.
+export import self::expressions;
+import examples::c::source::bindings;
+import std::core::option;
+
+namespace C::Source::Strings {
+    fn items(p: Parser<Text, Code>) → Parser<Text, Code> {
+        let first <- p;
+        let rest <- p.many();
+        Parser::pure(rest.foldl(Store::Stmt::seq, first))
+    }
+
+    namespace Names(b: Names) {
+        fn update → Parser<Text, Code> {
+            let add := symbol(b"++").map(λ _ => change(Op::add));
+            let sub := symbol(b"--").map(λ _ => change(Op::sub));
+            let assign := symbol(b"=").then(b.operand()).map(set);
+            symbol(b.local).then(add.or(sub).or(assign))
+        }
+
+        fn store_stmt → Parser<Text, Code> {
+            let prefix := match_words([b.dst, b"[", b"--", b.local, b"]", b"=", ByteText::nul]);
+            let clear := Store::Stmt::eval(8, write(index, Expr::literal(8, 0)));
+            prefix.attempt().map(λ _ => Store::Stmt::seq(change(Op::sub), clear))
+                .or(b.store().map(Store::Stmt::eval(8)))
+        }
+
+        fn branch(p: Parser<Text, Code>) → Parser<Text, Code> {
+            let t <- symbol(b"if").then(grouped(b.guard()));
+            let yes <- p;
+            let no <- symbol(b"else").then(p).optional();
+            Parser::pure(Store::Stmt::choose(t, yes, no.unwrap_or(Store::Stmt::skip)))
+        }
+
+        fn loop(p: Parser<Text, Code>) → Parser<Text, Code> {
+            let init <- symbol(b"for").then(symbol(b"(")).then(b.update()).before(symbol(b";"));
+            let t <- b.guard().before(symbol(b";"));
+            let step <- b.update().before(symbol(b")"));
+            let action <- p;
+            let body := Store::Stmt::loop(t, Store::Stmt::seq(action, step));
+            Parser::pure(Store::Stmt::seq(init, body))
+        }
+
+        fn while_loop(p: Parser<Text, Code>) → Parser<Text, Code> {
+            let t <- symbol(b"while").then(grouped(b.guard()));
+            p.map(Store::Stmt::loop(t))
+        }
+
+        fn statements → Parser<Text, Code> {
+            items(Parser::recursive(λ sub => {
+                let block := symbol(b"{").then(items(sub)).before(symbol(b"}"));
+                let simple := b.store_stmt().or(b.update()).before(symbol(b";"));
+                block.or(b.returning()).or(b.branch(sub)).or(b.while_loop(sub)).or(b.loop(sub)).or(simple)
+            }))
+        }
+    }
+
+    fn definition(m: DataModel, err: Constant, id: Text) → Parser<Text, Code> {
+        let fresh := name(standard);
+        let _ <- symbol(b"ssize_t");
+        let f <- fresh;
+        let d <- match_words([b"(", b"char", b"*"]).then(fresh);
+        let s <- match_words([b",", b"const", b"char", b"*"]).then(fresh);
+        let n <- match_words([b",", b"size_t"]).then(fresh);
+        let i <- match_words([b")", b"{", b"size_t"]).then(fresh).before(symbol(b";"));
+        if f == id && distinct([f, d, s, n, i, err.id, b"ssize_t"]) {
+            Names::mk(m, err, d, s, n, i).statements().before(symbol(b"}"))
+        } else {
+            Parser::fail("expected function name and distinct parameters, local and constants")
+        }
+    }
+
+    struct Input {
+        model: DataModel,
+        header: Header,
+        name: Text,
+        source: Text,
+    }
+
+    fn Input::read(x: Input) → Option<Code> {
+        let err <- x.header.read(x.model);
+        ByteText::read(definition(x.model, err, x.name), x.source)
+    }
+}

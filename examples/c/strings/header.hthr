@@ -1,0 +1,102 @@
+// These routines use unsigned size_t and signed ssize_t. Check the
+// declarations, including the alias used by glibc, and the actual
+// negative int enumerator. The C preprocessing step selects the ranges.
+export import examples::c::source::byte_tokens;
+export import examples::c::source::typedef;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::equal;
+
+namespace C::Source::Strings {
+    struct Header {
+        sizes: List<Text>,
+        results: List<Text>,
+        error: Text,
+    }
+
+    struct Constant {
+        id: Text,
+        value: u64,
+    }
+
+    fn match_words(xs: List<Text>) → Parser<Text, Unit> {
+        match xs {
+            [] => Parser::pure(()),
+            [x, .._] with (rest) => symbol(x).then(rest),
+        }
+    }
+
+    fn size(m: DataModel, s: Text) → Bool {
+        match Typedef::resolve(m, [s]) {
+            Some([(id, k)]) => id == b"size_t" && match k {
+                uchar => false,
+                ushort => false,
+                uint => false,
+                ulong => m.long_bytes() == 8,
+                ullong => m.long_bytes() == 4,
+            },
+            _ => false,
+        }
+    }
+
+    fn result(m: DataModel, parts: List<Text>) → Bool {
+        match m {
+            lp64 => match parts {
+                [a, b] => {
+                    let first := match_words([b"typedef", b"long", b"int"]).then(name(standard)).before(symbol(b";"));
+                    match whole_text(first, a) {
+                        None => false,
+                        Some(id) =>
+                            id != b"ssize_t" && whole_text(match_words([b"typedef", id, b"ssize_t", b";"]), b).is_some(),
+                    }
+                },
+                _ => false,
+            },
+            llp64 => match parts {
+                [a] => {
+                    let ty := match_words([b"typedef", b"long", b"long", b"ssize_t", b";"]);
+                    whole_text(symbol(b"__extension__").optional().then(ty), a).is_some()
+                },
+                _ => false,
+            },
+        }
+    }
+
+    fn small(s: Text) → Option<u64> {
+        match integer(s) {
+            Some(Raw::number(32, true, n)) => Some(BitVec::of_nat(n)),
+            _ => None,
+        }
+    }
+
+    fn error → Parser<Text, Constant> {
+        let id <- match_words([b"typedef", b"enum", b"{"]).then(name(standard)).before(symbol(b"="));
+        let n := Parser::recognize(small, "an int constant");
+        let x <- grouped(symbol(b"-").then(grouped(n).or(n))).before(symbol(b","));
+        if x == 0 || id == b"ssize_t" {
+            Parser::fail("a negative int enumerator")
+        } else {
+            Parser::pure(Constant::mk(id, 0 - x))
+        }
+    }
+
+    fn Header::read(h: Header, m: DataModel) → Option<Constant> {
+        <- Option::guard(0 < h.sizes.len() && h.sizes.all(size(m)) && result(m, h.results));
+        whole_text(error, h.error)
+    }
+
+    // After the usual conversions a nonnegative, signed 64-bit bound
+    // compared to size_t has the same value in the unsigned type.
+    fn bound(m: DataModel, s: Text) → Option<u64> {
+        let suffix := match m {
+            lp64 => b"L",
+            llp64 => b"ll",
+        };
+        let k := s.len() - suffix.len();
+        <- Option::guard(s.drop(k) == suffix);
+        match integer(s.take(k)) {
+            Some(Raw::number(_, true, n)) => Some(BitVec::of_nat(n)),
+            _ => None,
+        }
+    }
+}
