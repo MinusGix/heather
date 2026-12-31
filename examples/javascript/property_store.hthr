@@ -1,0 +1,55 @@
+// A target with ordinary, effect-free descriptor and extensibility reads.
+// Its write is performed only after validation. Compatibility uses no writer.
+import self::own_lookup_laws;
+import self::define_property;
+
+struct PropertyStore<S> {
+    slots: OrdinarySlots<S>,
+    extensible: ℕ → S → Bool,
+    put: ℕ → PropertyKey → OwnProperty → S → S,
+}
+
+theorem Definition::reports<S>(
+    result: Definition, put: Option<PropertyKey → OwnProperty → S → S>, key: PropertyKey, s: S,
+): result.apply_at(put, key, s).fst = result.accepted() {
+    match result {
+        Install(_) => match put {
+            _ => Refl(),
+        },
+        _ => Refl(),
+    }
+}
+
+theorem PropertyDescriptor::acceptance(d: PropertyDescriptor, ext: Bool, current: Option<OwnProperty>):
+    d.compatible(ext, current) = d.validate(ext, current).accepted()
+{
+    Definition::reports(d.validate(ext, current), None, StringKey(JSString::ascii("")), ())
+}
+
+namespace PropertyStore {
+    fn ops<S>(store: PropertyStore<S>) → DefineOps<S> {
+        DefineOps::mk(λ id key => Eval::mk(λ s => (Ok(store.slots.get_own(id, key, s)), s)),
+            λ id => Eval::mk(λ s => (Ok(store.extensible(id, s)), s)),
+            store.put)
+    }
+
+    fn define<S>(store: PropertyStore<S>, id: ℕ, key: PropertyKey, d: PropertyDescriptor, s: S) → (Bool × S) {
+        let action := d.validate(store.extensible(id, s), store.slots.lookup(id, key, s));
+        action.apply_at(Some(store.put(id)), key, s)
+    }
+
+    theorem normal<S>(store: PropertyStore<S>, id: ℕ, key: PropertyKey, d: PropertyDescriptor, s: S):
+        store.ops().define_own(id, key, d).run(s) =
+        (Ok(store.define(id, key, d, s).fst), store.define(id, key, d, s).snd)
+    {
+        rw(DefineOps::define_own, ops, Eval::bind, OrdinarySlots::exact, define);
+        Refl()
+    }
+
+    theorem compatible<S>(store: PropertyStore<S>, id: ℕ, key: PropertyKey, d: PropertyDescriptor, s: S):
+        store.define(id, key, d, s).fst = d.compatible(store.extensible(id, s), store.slots.lookup(id, key, s))
+    {
+        rw(define, Definition::reports, PropertyDescriptor::acceptance);
+        Refl()
+    }
+}

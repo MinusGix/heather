@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 import re
 
+from descriptor_schema import FIELDS, vocabulary
 from source import ORDINARY_OWN, INDEX_OWN, INDEX_DELETE, CANONICAL, INDEX_GET, INDEX_HAS, INDEX_SET
 from structured import require
 from view_model import ViewReader
@@ -47,7 +48,6 @@ class Deletion(Branch):
     other: str
 
 
-FIELDS = ("Value", "Writable", "Get", "Set", "Enumerable", "Configurable")
 ATTRIBUTE_KINDS = {field: group for group in (("Value",), ("Writable", "Enumerable", "Configurable"), ("Get", "Set"))
                    for field in group}
 
@@ -69,11 +69,7 @@ class KeyReader(ViewReader):
         desc = self.bind("a newly created Property Descriptor with no fields")
         cell = self.bind(f"{obj}'s own property whose key is {key}")
 
-        # The draft lengthens Get and Set on both sides of each copy.
-        # Treat a mixture of the two field vocabularies as an error.
-        names = {k: k for k in FIELDS}
-        if any("[[Getter]]" in line for line in self.lines):
-            names.update(Get="Getter", Set="Setter")
+        names = vocabulary(self.lines)
 
         def copy(target, depth):
             left = f"Set {desc}.[[{names[target]}]] to the value of {cell}'s [["

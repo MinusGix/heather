@@ -1,0 +1,64 @@
+// A partial descriptor remembers whether each field was explicitly
+// supplied. Completion can fill gaps but cannot overwrite a field.
+import self::descriptor_kind;
+
+namespace PropertyDescriptor {
+    theorem partition(d: PropertyDescriptor):
+        (d.is_data(), (d.is_accessor(), d.is_generic())) =
+        match d.fields {
+            GenericFields => (false, (false, true)),
+            ValueField(_, _) => (true, (false, false)),
+            WritableField(_) => (true, (false, false)),
+            _ => (false, (true, false)),
+        }
+    {
+        match d {
+            PropertyDescriptor::mk(f, _, _) => match f {
+                _ => Refl(),
+            },
+        }
+    }
+
+    fn keeps<A>(given, full: Option<A>) → Sort { given = None ∨ given = full }
+
+    theorem fills<A>(given: Option<A>, other: A): keeps(given, Some(given.unwrap_or(other))) {
+        match given {
+            None => Inl(Refl()),
+            Some(_) => Inr(Refl()),
+        }
+    }
+
+    fn extends(full, d: PropertyDescriptor) → Sort {
+        keeps(d.value(), full.value())
+            ∧ keeps(d.writable(), full.writable())
+            ∧ keeps(d.getter(), full.getter())
+            ∧ keeps(d.setter(), full.setter())
+            ∧ keeps(d.enumerable, full.enumerable)
+            ∧ keeps(d.configurable, full.configurable)
+    }
+
+    theorem preserves(d: PropertyDescriptor): d.complete().describe().extends(d) {
+        match d {
+            PropertyDescriptor::mk(f, e, c) => {
+                have flags := And::mk(fills(e, false), fills(c, false));
+                match f {
+                    GenericFields => ⟨Inl(Refl()), Inl(Refl()), Inl(Refl()), Inl(Refl()), flags⟩,
+                    ValueField(_, w) => ⟨Inr(Refl()), fills(w, false), Inl(Refl()), Inl(Refl()), flags⟩,
+                    WritableField(_) => ⟨Inl(Refl()), Inr(Refl()), Inl(Refl()), Inl(Refl()), flags⟩,
+                    GetterField(_, p) => ⟨Inl(Refl()), Inl(Refl()), Inr(Refl()), fills(p, None), flags⟩,
+                    SetterField(_) => ⟨Inl(Refl()), Inl(Refl()), Inl(Refl()), Inr(Refl()), flags⟩,
+                }
+            },
+        }
+    }
+}
+
+theorem OwnProperty::round_trip(p: OwnProperty): p.describe().complete() = p {
+    match p {
+        _ => Refl(),
+    }
+}
+
+theorem PropertyDescriptor::idempotent(d: PropertyDescriptor): d.complete().describe().complete() = d.complete() {
+    d.complete().round_trip
+}

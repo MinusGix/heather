@@ -49,6 +49,11 @@ import typed_copy_probes
 import typed_create_tree
 import typed_index_tree
 import typed_key_tree
+import descriptor_editions
+import descriptor_tree
+import define_tree
+from source import (DESC_ACCESS, DESC_DATA, DESC_GENERIC, DESC_COMPLETE, DESCRIPTORS, DESCRIPTOR_SOURCE,
+                    COMPATIBLE_DESC, VALIDATE_DESC, DEFINE_ORDINARY, DEFINE_SOURCE)
 import reflect_tree
 from source import ORDINARY_OWN, OWN_LOOKUP, INDEX_OWN, INDEX_DELETE, TYPED_OWN, REFLECT_DELETE
 from source import REFLECT, REFLECT_SET, REFLECT_HAS, REFLECT_GET, REFLECT_METHODS
@@ -434,11 +439,11 @@ class Import(unittest.TestCase):
                                         CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, TYPED_ARRAY, RAW_BYTES, BUFFER, VIEW_WITNESS, VIEW_GETTERS, VIEW_IO, VIEW_BUILTINS,
                                         TYPED_WITNESS, TYPED_GETTERS, TYPED_CREATION, TYPED_ELEMENTS,
                                         CANONICAL_SOURCE, TYPED_METHODS, REFLECT, OWN_LOOKUP, TYPED_OWN,
-                                        BIGINT_TEXT, UNBOX})
+                                        DESCRIPTOR_SOURCE, DEFINE_SOURCE, BIGINT_TEXT, UNBOX})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 283)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 290)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -490,8 +495,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (296, 1708))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (284, 1652, 80))
+        self.assertEqual((full["blocks"], full["steps"]), (303, 1765))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (291, 1709, 82))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -1113,6 +1118,67 @@ class SourceMap(unittest.TestCase):
         cls.interfaces = contracts.catalog(cls.declarations, cls.rules)
         cls.generated = generate(cls.rules)
         cls.index = source_map.build(SNAPSHOT, cls.declarations, cls.rules, CORRECTIONS, cls.generated, snippets)
+
+    def test_descriptors_check_default_sources_target_and_current(self):
+        verify({p: self.generated[p] for p in (DESCRIPTOR_SOURCE, DEFINE_SOURCE)})
+        rules = {r.clause: r for r in self.rules if r.clause in DESCRIPTORS}
+        self.assertEqual(set(rules), DESCRIPTORS.keys())
+        for k, before, after in (
+            (DESC_ACCESS, "[[Set]]", "[[Get]]"),
+            (DESC_ACCESS, "[[Get]]", "[[Getter]]"),
+            (DESC_DATA, "[[Value]]", "[[Enumerable]]"),
+            (DESC_GENERIC, "IsAccessorDescriptor", "IsDataDescriptor"),
+            (DESC_COMPLETE, "_like_.[[Get]]", "_like_.[[Set]]"),
+            (DESC_COMPLETE, "_like_.[[Writable]]", "_Desc_.[[Writable]]"),
+            (DESC_COMPLETE, " or IsDataDescriptor", " and IsDataDescriptor"),
+            (DESC_COMPLETE, "does not have", "has"),
+            (DESC_COMPLETE, "~unused~", "*undefined*"),
+            (COMPATIBLE_DESC, '*""*', '*"x"*'),
+            (COMPATIBLE_DESC, "_Desc_, _Current_", "_Current_, _Desc_"),
+            (DEFINE_ORDINARY, 'effects="user-code"', 'effects="none"'),
+            (DEFINE_ORDINARY, "? IsExtensible", "! IsExtensible"),
+            (DEFINE_ORDINARY, "_O_.[[GetOwnProperty]]", "_current_.[[GetOwnProperty]]"),
+            (DEFINE_ORDINARY, "_extensible_, _Desc_", "_current_, _Desc_"),
+            (VALIDATE_DESC, "is a property key", "is a String"),
+            (VALIDATE_DESC, "is a fully populated", "is a generic"),
+            (VALIDATE_DESC, "If _O_ is *undefined*", "If _P_ is *undefined*"),
+            (VALIDATE_DESC, "If _O_ is not *undefined*", "If _O_ is *undefined*"),
+            (VALIDATE_DESC, "is not IsAccessorDescriptor(_current_)", "is IsAccessorDescriptor(_current_)"),
+            (VALIDATE_DESC, "_current_.[[Get]]", "_current_.[[Set]]"),
+            (VALIDATE_DESC, "SameValue(_Desc_.[[Value]]", "SameValueZero(_Desc_.[[Value]]"),
+            (VALIDATE_DESC, "is *false* and", "is *true* and"),
+            (VALIDATE_DESC, "property named _P_", "property named _F_"),
+            (VALIDATE_DESC, "else let _configurable_", "else let _enumerable_"),
+            (VALIDATE_DESC, "_configurable_ and _enumerable_", "_enumerable_ and _configurable_"),
+            (VALIDATE_DESC, "the attribute named _F_", "the attribute named _P_"),
+            (VALIDATE_DESC, "of _Desc_'s _F_ field", "of _current_'s _F_ field"),
+            (VALIDATE_DESC, "#table-object-property-attributes", "#other"),
+        ):
+            rule = rules[k]
+            changed = replace(rule, steps=tuple(s.replace(before, after) for s in rule.steps))
+            with self.subTest(key=k, before=before):
+                self.assertNotEqual(rule.steps, changed.steps)
+                with self.assertRaises(ValueError):
+                    emit(changed)
+                with self.assertRaises(ValueError):
+                    check_rule(changed, self.interfaces)
+
+    def test_descriptor_predicates_guards_and_defaults_drive_code(self):
+        rules = {r.clause: r for r in self.rules if r.clause in DESCRIPTORS}
+        for k, before, after, needle in (
+            (DESC_ACCESS, "[[Set]] field, return *true*", "[[Set]] field, return *false*", "setter().is_some() { false }"),
+            (DESC_COMPLETE, "[[Writable]]: *false*", "[[Writable]]: *true*", "writable().unwrap_or(true)"),
+            (DESC_COMPLETE, "or IsDataDescriptor(_Desc_) is *true*", "or IsDataDescriptor(_Desc_) is *false*",
+             "|| ! d.is_data()"),
+            (VALIDATE_DESC, "any fields, return *true*", "any fields, return *false*", "configurable.is_some() {\n        Some(false)"),
+            (VALIDATE_DESC, "_Desc_.[[Writable]] is *true*", "_Desc_.[[Writable]] is *false*", "writable().is_some() && ! d.writable().unwrap_or(false)"),
+            (VALIDATE_DESC, "_Desc_.[[Configurable]] is *true*", "_Desc_.[[Configurable]] is *false*", "configurable.is_some() && ! d.configurable.unwrap_or(false)"),
+        ):
+            rule = rules[k]
+            changed = replace(rule, steps=tuple(s.replace(before, after) for s in rule.steps))
+            with self.subTest(key=k, before=before):
+                self.assertNotIn(needle, emit(rule)[0])
+                self.assertIn(needle, emit(changed)[0])
 
     def test_own_descriptors_check_both_sides_of_each_copy(self):
         verify({path: self.generated[path] for path in (OWN_LOOKUP, TYPED_OWN)})
@@ -2518,8 +2584,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 283, "steps": 1652, "tests": 562, "assertions": 80, "calls": 622,
-            "propagate": 350, "normal": 17, "refinements": 117, "from_assertions": 8, "suppressed": 4,
+            "rules": 290, "steps": 1709, "tests": 599, "assertions": 82, "calls": 642,
+            "propagate": 352, "normal": 17, "refinements": 117, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -2586,7 +2652,10 @@ class SourceMap(unittest.TestCase):
 
     def test_interfaces_and_pins(self):
         data = json.loads(self.declarations)
-        self.assertEqual(len(data["interfaces"]), 32)
+        self.assertEqual(len(data["interfaces"]), 30)
+        for name in ("IsAccessorDescriptor", "IsDataDescriptor", "IsGenericDescriptor"):
+            self.assertNotIn(name, data["interfaces"])
+            self.assertEqual(self.interfaces[name].inputs, ("Descriptor",))
         self.assertNotIn("BigInt::toString", data["interfaces"])
         self.assertIn("Number::toString", data["interfaces"])
         method = self.interfaces["[[Set]]"]
@@ -3730,6 +3799,61 @@ class SharedAllocationTests(unittest.TestCase):
             shared_allocation.review(text, catalog=self.catalog)
         _, plan = self.read(LENGTH.compare(self.release).replace("~seq-cst~", "~unordered~"), True)
         self.assertIn("OrderUnordered, true, block, 0, 8", shared_allocation.emit_allocation(plan))
+
+
+class DescriptorTests(unittest.TestCase):
+    def test_earlier_classifiers_and_attribute_schema(self):
+        descriptor_editions.verify()
+        first, release, draft = [descriptor_editions.snapshot(p) for p in descriptor_editions.PINS]
+        for index, before, after in (
+            (0, "is *undefined*, return *false*", "is *undefined*, return *true*"),
+            (0, "For each field of", "For the first field of"),
+            (1, "may not be both", "may be both"),
+            (1, "it must be a function object", "it may be any object"),
+            (1, "data property or accessor property", "data property"),
+            (1, "Default Value", "Initial Value"),
+            (1, "*false*", "*true*"),
+            (1, "_like_.[[Configurable]]", "_like_.[[Enumerable]]"),
+            (2, "a function object or *undefined*", "an Object or *undefined*"),
+            (2, "[[Getter]]", "[[Get]]"),
+            (2, "it is a generic Property Descriptor", "it is an accessor Property Descriptor"),
+        ):
+            versions = [first, release, draft]
+            with self.subTest(index=index, before=before):
+                self.assertIn(before, versions[index])
+                versions[index] = versions[index].replace(before, after, 1)
+                with self.assertRaises(ValueError):
+                    descriptor_editions.checked(versions)
+
+    def test_has_field_is_neither_a_slot_nor_a_truth_test(self):
+        var = {"Variable": {"name": "D", "nt": None}}
+        field = {"FieldLiteral": {"name": "Get"}}
+        test = {"ref": var, "negation": False, "field": [field], "form": {"Field": {}}, "tyOpt": None}
+        self.assertEqual(descriptor_tree.present({"HasFieldCondition": test}, "D"), "Get")
+        for bad in ({"form": {"InternalSlot": {}}}, {"negation": True}, {"tyOpt": "Boolean"},
+                    {"ref": {"Variable": {"name": "E", "nt": None}}}, {"field": [field, field]}):
+            with self.subTest(change=bad), self.assertRaises(ValueError):
+                descriptor_tree.present({"HasFieldCondition": test | bad}, "D")
+
+    def test_compatibility_has_no_writer_and_uses_an_empty_key(self):
+        def ref(label):
+            return {"ReferenceExpression": {"ref": {"Variable": {"name": label, "nt": None}}}}
+
+        def call(args):
+            expr = {"InvokeAbstractOperationExpression": {
+                "name": "ValidateAndApplyPropertyDescriptor", "args": args, "tag": {"None": {}}}}
+            return [{"ReturnStep": {"expr": expr}}]
+
+        params = ["flag", "input", "old"]
+        values = list(map(ref, params))
+        none = {"UndefinedLiteral": {}}
+        key = {"StringLiteral": {"s": "", "form": {"SyntaxLiteral": {}}}}
+        valid = define_tree.compatible(params, call([none, key, *values]))
+        self.assertIn("apply_at(None", valid[-1][-1])
+        for args in ([ref("obj"), key, *values], [none, none, *values],
+                     [none, key, *reversed(values)], [none, key, *values[:-1]]):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                define_tree.compatible(params, call(args))
 
 
 class TypedViewTests(unittest.TestCase):
@@ -6183,9 +6307,21 @@ class Check(unittest.TestCase):
         self.reject_mutation(DIRECTORY / "view_state.hthr", "events = pair.snd", "events = state.events",
                              "view_changes.hthr")
 
+    def test_definition_laws_detect_wrong_writes_and_missing_fields(self):
+        self.reject_mutation(DESCRIPTOR_SOURCE, "d.setter().is_some()", "d.getter().is_some()",
+                             "descriptor_laws.hthr")
+        self.reject_mutation(DESCRIPTOR_SOURCE, "d.writable().unwrap_or(false)", "d.writable().unwrap_or(true)",
+                             "descriptor_laws.hthr")
+        self.reject_mutation(DEFINE_SOURCE, "Some(ok) => if ok { Unchanged }", "Some(ok) => if ok { Install(old) }",
+                             "define_specialization.hthr")
+        self.reject_mutation(DEFINE_SOURCE, "d.value().map(λ v => v.same_value(x))",
+                             "d.value().map(λ v => v.is_strictly_equal(x))", "descriptor_allowed.hthr")
+        self.reject_mutation(DEFINE_SOURCE, "Some(ops.put(id))", "Some(ops.put(id + 1))",
+                             "property_store.hthr")
+
     def test_descriptor_proofs_require_the_flags_and_both_deletion_results(self):
         self.reject_mutation(OWN_LOOKUP, "=> Some(AccessorProperty(g, p, e, c))",
-                             "=> Some(AccessorProperty(p, g, e, c))", "typed_own_laws.hthr")
+                             "=> Some(AccessorProperty(p, g, e, c))", "own_lookup_laws.hthr")
         self.reject_mutation(TYPED_OWN, "DataProperty(v, true, true, true)",
                              "DataProperty(v, true, true, false)", "typed_own_laws.hthr")
         self.reject_mutation(TYPED_OWN, "if b { false } else { true }",

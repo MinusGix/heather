@@ -1,0 +1,90 @@
+// A successful installation supplies all fields of the request, including
+// explicitly undefined methods. A change of kind resets the other pair.
+import self::define_property;
+import self::descriptor_laws;
+
+namespace PropertyDescriptor {
+    theorem defaults(d: PropertyDescriptor): d.create() = d.complete() {
+        match d {
+            PropertyDescriptor::mk(f, _, _) => match f {
+                _ => Refl(),
+            },
+        }
+    }
+
+    theorem includes_edit(d: PropertyDescriptor, old: OwnProperty): d.amend(old).describe().extends(d) {
+        match d {
+            PropertyDescriptor::mk(f, e, c) => match old {
+                DataProperty(x, w, en, conf) => {
+                    have flags := And::mk(fills(e, en), fills(c, conf));
+                    match f {
+                        GenericFields => ⟨Inl(Refl()), Inl(Refl()), Inl(Refl()), Inl(Refl()), flags⟩,
+                        ValueField(_, write) => ⟨Inr(Refl()), fills(write, w), Inl(Refl()), Inl(Refl()), flags⟩,
+                        WritableField(_) => ⟨Inl(Refl()), Inr(Refl()), Inl(Refl()), Inl(Refl()), flags⟩,
+                        GetterField(_, p) => ⟨Inl(Refl()), Inl(Refl()), Inr(Refl()), fills(p, None), flags⟩,
+                        SetterField(_) => ⟨Inl(Refl()), Inl(Refl()), Inl(Refl()), Inr(Refl()), flags⟩,
+                    }
+                },
+                AccessorProperty(g, p, en, conf) => {
+                    have flags := And::mk(fills(e, en), fills(c, conf));
+                    match f {
+                        GenericFields => ⟨Inl(Refl()), Inl(Refl()), Inl(Refl()), Inl(Refl()), flags⟩,
+                        ValueField(_, write) => ⟨Inr(Refl()), fills(write, false), Inl(Refl()), Inl(Refl()), flags⟩,
+                        WritableField(_) => ⟨Inl(Refl()), Inr(Refl()), Inl(Refl()), Inl(Refl()), flags⟩,
+                        GetterField(_, put) => ⟨Inl(Refl()), Inl(Refl()), Inr(Refl()), fills(put, p), flags⟩,
+                        SetterField(_) => ⟨Inl(Refl()), Inl(Refl()), Inl(Refl()), Inr(Refl()), flags⟩,
+                    }
+                },
+            },
+        }
+    }
+
+    theorem unwrap<A>(given: Option<A>, old: A, h: keeps(given, Some(old))): given.unwrap_or(old) = old {
+        match h {
+            Inl(missing) => by rw(missing),
+            Inr(same) => by rw(same),
+        }
+    }
+
+    theorem omitted<A>(given: Option<A>, h: keeps(given, None)): given = None {
+        match h {
+            Inl(missing) => missing,
+            Inr(missing) => missing,
+        }
+    }
+
+    theorem data_only(
+        d: PropertyDescriptor, x: Value, w, e, c: Bool,
+        fits: DataProperty(x, w, e, c).describe().extends(d),
+    ): d.is_accessor() = false {
+        have ⟨_, _, get, put, _, _⟩ := fits;
+        rw(is_accessor, omitted(d.getter(), get), omitted(d.setter(), put));
+        Refl()
+    }
+
+    theorem accessor_only(
+        d: PropertyDescriptor, g, p: Option<ℕ>, e, c: Bool,
+        fits: AccessorProperty(g, p, e, c).describe().extends(d),
+    ): d.is_data() = false {
+        have ⟨v, w, _, _, _, _⟩ := fits;
+        rw(is_data, omitted(d.value(), v), omitted(d.writable(), w));
+        Refl()
+    }
+
+    theorem unchanged(d: PropertyDescriptor, old: OwnProperty, fits: old.describe().extends(d)): d.amend(old) = old {
+        match old generalizing (fits) {
+            DataProperty(x, w, e, c) => {
+                have ⟨val, write, _, _, en, conf⟩ := fits;
+                rw(amend, data_only(d, x, w, e, c, fits), unwrap(d.value(), x, val), unwrap(d.writable(), w, write),
+                    unwrap(d.enumerable, e, en), unwrap(d.configurable, c, conf));
+                Refl()
+            },
+            AccessorProperty(g, p, e, c) => {
+                have ⟨_, _, get, put, en, conf⟩ := fits;
+                rw(amend, accessor_only(d, g, p, e, c, fits), unwrap(d.getter(), g, get), unwrap(d.setter(), p, put),
+                    unwrap(d.enumerable, e, en), unwrap(d.configurable, c, conf));
+                Refl()
+            },
+        }
+    }
+}

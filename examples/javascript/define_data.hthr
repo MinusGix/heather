@@ -1,0 +1,40 @@
+// A validating operation produces at most one write at the supplied
+// key. The absent target of IsCompatiblePropertyDescriptor has no writer.
+import self::descriptor_kind;
+import self::algorithms;
+
+struct DefineOps<S> {
+    own: ℕ → PropertyKey → Eval<S, Option<OwnProperty>>,
+    extensible: ℕ → Eval<S, Bool>,
+    put: ℕ → PropertyKey → OwnProperty → S → S,
+}
+
+fn Definition::accepted(out: Definition) → Bool {
+    match out {
+        Refuse => false,
+        _ => true,
+    }
+}
+
+fn Definition::apply_at<S>(
+    out: Definition,
+    target: Option<PropertyKey → OwnProperty → S → S>,
+    key: PropertyKey,
+    s: S,
+) → (Bool × S) {
+    match out {
+        Refuse => (false, s),
+        Unchanged => (true, s),
+        Install(p) => match target {
+            None => (true, s),
+            Some(put) => (true, put(key, p, s)),
+        },
+    }
+}
+
+fn PropertyDescriptor::method_value(id: Option<ℕ>) → Value {
+    match id {
+        None => Undefined,
+        Some(i) => Object(i),
+    }
+}

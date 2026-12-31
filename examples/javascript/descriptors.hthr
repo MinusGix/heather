@@ -30,6 +30,14 @@ fn OwnProperty::configurable(desc: OwnProperty) → Bool {
     }
 }
 
+// The outcome of validating a descriptor at one addressed cell.
+// Only Install authorizes a write, even when the return value is true.
+inductive Definition {
+    Refuse,
+    Unchanged,
+    Install(property: OwnProperty),
+}
+
 // The two shapes sent to [[DefineOwnProperty]] by OrdinarySet. A full
 // descriptor and a value-only edit have different attribute semantics.
 inductive DataChange {

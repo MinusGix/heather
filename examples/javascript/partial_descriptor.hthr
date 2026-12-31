@@ -1,0 +1,67 @@
+// An ECMAScript Property Descriptor can omit any attribute. Each valid
+// field set has one representation. Accessor ids denote callable objects.
+// The outer Option on a method says whether the field is present. The
+// inner None stands for an explicitly supplied ECMAScript undefined.
+import self::descriptors;
+
+inductive PropertyFields {
+    GenericFields,
+    ValueField(value: Value, writable: Option<Bool>),
+    WritableField(writable: Bool),
+    GetterField(getter: Option<ℕ>, setter: Option<Option<ℕ>>),
+    SetterField(setter: Option<ℕ>),
+}
+
+struct PropertyDescriptor {
+    fields: PropertyFields,
+    enumerable: Option<Bool>,
+    configurable: Option<Bool>,
+}
+
+namespace PropertyDescriptor {
+    fn value(d: PropertyDescriptor) → Option<Value> {
+        match d.fields {
+            ValueField(v, _) => Some(v),
+            _ => None,
+        }
+    }
+
+    fn writable(d: PropertyDescriptor) → Option<Bool> {
+        match d.fields {
+            ValueField(_, w) => w,
+            WritableField(w) => Some(w),
+            _ => None,
+        }
+    }
+
+    fn getter(d: PropertyDescriptor) → Option<Option<ℕ>> {
+        match d.fields {
+            GetterField(g, _) => Some(g),
+            _ => None,
+        }
+    }
+
+    fn setter(d: PropertyDescriptor) → Option<Option<ℕ>> {
+        match d.fields {
+            GetterField(_, p) => p,
+            SetterField(p) => Some(p),
+            _ => None,
+        }
+    }
+
+    fn empty → PropertyDescriptor { PropertyDescriptor::mk(GenericFields, None, None) }
+}
+
+fn OwnProperty::enumerable(p: OwnProperty) → Bool {
+    match p {
+        DataProperty(_, _, e, _) => e,
+        AccessorProperty(_, _, e, _) => e,
+    }
+}
+
+fn OwnProperty::describe(p: OwnProperty) → PropertyDescriptor {
+    match p {
+        DataProperty(v, w, e, c) => PropertyDescriptor::mk(ValueField(v, Some(w)), Some(e), Some(c)),
+        AccessorProperty(g, p, e, c) => PropertyDescriptor::mk(GetterField(g, Some(p)), Some(e), Some(c)),
+    }
+}

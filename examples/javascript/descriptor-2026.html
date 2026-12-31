@@ -1,0 +1,270 @@
+<!-- Excerpts from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html. © Ecma International. See LICENSE-ECMA. -->
+
+      <p>Property Descriptor values may be further classified as data Property Descriptors and accessor Property Descriptors based upon the existence or use of certain fields. A data Property Descriptor is one that includes any fields named either [[Value]] or [[Writable]]. An accessor Property Descriptor is one that includes any fields named either [[Get]] or [[Set]]. Any Property Descriptor may have fields named [[Enumerable]] and [[Configurable]]. A Property Descriptor value may not be both a data Property Descriptor and an accessor Property Descriptor; however, it may be neither (in which case it is a generic Property Descriptor). A <dfn>fully populated Property Descriptor</dfn> is one that is either an accessor Property Descriptor or a data Property Descriptor and that has all of the corresponding fields defined in <emu-xref href="#table-object-property-attributes"></emu-xref>.</p>
+
+        <emu-table id="table-object-property-attributes" caption="Attributes of an Object property" oldids="table-2,table-3,table-4,table-data-property-attributes,table-accessor-property-attributes,table-default-attribute-values">
+          <table>
+            <thead>
+              <tr>
+                <th>Attribute Name</th>
+                <th>Types of property for which it is present</th>
+                <th>Value Domain</th>
+                <th>Default Value</th>
+                <th>Description</th>
+              </tr>
+            </thead>
+            <tr>
+              <td>
+                [[Value]]
+              </td>
+              <td>
+                data property
+              </td>
+              <td>
+                an ECMAScript language value
+              </td>
+              <td>
+                *undefined*
+              </td>
+              <td>
+                The value retrieved by a get access of the property.
+              </td>
+            </tr>
+            <tr>
+              <td>
+                [[Writable]]
+              </td>
+              <td>
+                data property
+              </td>
+              <td>
+                a Boolean
+              </td>
+              <td>
+                *false*
+              </td>
+              <td>
+                If *false*, attempts by ECMAScript code to change the property's [[Value]] attribute using [[Set]] will not succeed.
+              </td>
+            </tr>
+            <tr>
+              <td>
+                [[Get]]
+              </td>
+              <td>
+                accessor property
+              </td>
+              <td>
+                an Object or *undefined*
+              </td>
+              <td>
+                *undefined*
+              </td>
+              <td>
+                If the value is an Object it must be a function object. The function's [[Call]] internal method (<emu-xref href="#table-additional-essential-internal-methods-of-function-objects"></emu-xref>) is called with an empty arguments list to retrieve the property value each time a get access of the property is performed.
+              </td>
+            </tr>
+            <tr>
+              <td>
+                [[Set]]
+              </td>
+              <td>
+                accessor property
+              </td>
+              <td>
+                an Object or *undefined*
+              </td>
+              <td>
+                *undefined*
+              </td>
+              <td>
+                If the value is an Object it must be a function object. The function's [[Call]] internal method (<emu-xref href="#table-additional-essential-internal-methods-of-function-objects"></emu-xref>) is called with an arguments list containing the assigned value as its sole argument each time a set access of the property is performed. The effect of a property's [[Set]] internal method may, but is not required to, have an effect on the value returned by subsequent calls to the property's [[Get]] internal method.
+              </td>
+            </tr>
+            <tr>
+              <td>
+                [[Enumerable]]
+              </td>
+              <td>
+                data property or accessor property
+              </td>
+              <td>
+                a Boolean
+              </td>
+              <td>
+                *false*
+              </td>
+              <td>
+                If *true*, the property will be enumerated by a for-in enumeration (see <emu-xref href="#sec-for-in-and-for-of-statements"></emu-xref>). Otherwise, the property is said to be non-enumerable.
+              </td>
+            </tr>
+            <tr>
+              <td>
+                [[Configurable]]
+              </td>
+              <td>
+                data property or accessor property
+              </td>
+              <td>
+                a Boolean
+              </td>
+              <td>
+                *false*
+              </td>
+              <td>
+                If *false*, attempts to delete the property, change it from a data property to an accessor property or from an accessor property to a data property, or make any changes to its attributes (other than replacing an existing [[Value]] or setting [[Writable]] to *false*) will fail.
+              </td>
+            </tr>
+          </table>
+        </emu-table>
+
+      <emu-clause id="sec-isaccessordescriptor" type="abstract operation">
+        <h1>
+          IsAccessorDescriptor (
+            _Desc_: a Property Descriptor,
+          ): a Boolean
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. If _Desc_ has a [[Get]] field, return *true*.
+          1. If _Desc_ has a [[Set]] field, return *true*.
+          1. Return *false*.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-isdatadescriptor" type="abstract operation">
+        <h1>
+          IsDataDescriptor (
+            _Desc_: a Property Descriptor,
+          ): a Boolean
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. If _Desc_ has a [[Value]] field, return *true*.
+          1. If _Desc_ has a [[Writable]] field, return *true*.
+          1. Return *false*.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-isgenericdescriptor" type="abstract operation">
+        <h1>
+          IsGenericDescriptor (
+            _Desc_: a Property Descriptor,
+          ): a Boolean
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. If IsAccessorDescriptor(_Desc_) is *true*, return *false*.
+          1. If IsDataDescriptor(_Desc_) is *true*, return *false*.
+          1. Return *true*.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-completepropertydescriptor" type="abstract operation">
+        <h1>
+          CompletePropertyDescriptor (
+            _Desc_: a Property Descriptor,
+          ): ~unused~
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. Let _like_ be the Record { [[Value]]: *undefined*, [[Writable]]: *false*, [[Get]]: *undefined*, [[Set]]: *undefined*, [[Enumerable]]: *false*, [[Configurable]]: *false* }.
+          1. If IsGenericDescriptor(_Desc_) is *true* or IsDataDescriptor(_Desc_) is *true*, then
+            1. If _Desc_ does not have a [[Value]] field, set _Desc_.[[Value]] to _like_.[[Value]].
+            1. If _Desc_ does not have a [[Writable]] field, set _Desc_.[[Writable]] to _like_.[[Writable]].
+          1. Else,
+            1. If _Desc_ does not have a [[Get]] field, set _Desc_.[[Get]] to _like_.[[Get]].
+            1. If _Desc_ does not have a [[Set]] field, set _Desc_.[[Set]] to _like_.[[Set]].
+          1. If _Desc_ does not have an [[Enumerable]] field, set _Desc_.[[Enumerable]] to _like_.[[Enumerable]].
+          1. If _Desc_ does not have a [[Configurable]] field, set _Desc_.[[Configurable]] to _like_.[[Configurable]].
+          1. Return ~unused~.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-validateandapplypropertydescriptor" type="abstract operation">
+        <h1>
+          ValidateAndApplyPropertyDescriptor (
+            _O_: an Object or *undefined*,
+            _P_: a property key,
+            _extensible_: a Boolean,
+            _Desc_: a Property Descriptor,
+            _current_: a Property Descriptor or *undefined*,
+          ): a Boolean
+        </h1>
+        <dl class="header">
+          <dt>description</dt>
+          <dd>It returns *true* if and only if _Desc_ can be applied as the property of an object with specified _extensibility_ and current property _current_ while upholding <emu-xref href="#sec-invariants-of-the-essential-internal-methods">invariants</emu-xref>. When such application is possible and _O_ is not *undefined*, it is performed for the property named _P_ (which is created if necessary).</dd>
+        </dl>
+        <emu-alg>
+          1. Assert: _P_ is a property key.
+          1. If _current_ is *undefined*, then
+            1. If _extensible_ is *false*, return *false*.
+            1. If _O_ is *undefined*, return *true*.
+            1. If IsAccessorDescriptor(_Desc_) is *true*, then
+              1. Create an own accessor property named _P_ of object _O_ whose [[Get]], [[Set]], [[Enumerable]], and [[Configurable]] attributes are set to the value of the corresponding field in _Desc_ if _Desc_ has that field, or to the attribute's <emu-xref href="#table-object-property-attributes">default value</emu-xref> otherwise.
+            1. Else,
+              1. Create an own data property named _P_ of object _O_ whose [[Value]], [[Writable]], [[Enumerable]], and [[Configurable]] attributes are set to the value of the corresponding field in _Desc_ if _Desc_ has that field, or to the attribute's <emu-xref href="#table-object-property-attributes">default value</emu-xref> otherwise.
+            1. Return *true*.
+          1. Assert: _current_ is a fully populated Property Descriptor.
+          1. If _Desc_ does not have any fields, return *true*.
+          1. If _current_.[[Configurable]] is *false*, then
+            1. If _Desc_ has a [[Configurable]] field and _Desc_.[[Configurable]] is *true*, return *false*.
+            1. If _Desc_ has an [[Enumerable]] field and _Desc_.[[Enumerable]] is not _current_.[[Enumerable]], return *false*.
+            1. If IsGenericDescriptor(_Desc_) is *false* and IsAccessorDescriptor(_Desc_) is not IsAccessorDescriptor(_current_), return *false*.
+            1. If IsAccessorDescriptor(_current_) is *true*, then
+              1. If _Desc_ has a [[Get]] field and SameValue(_Desc_.[[Get]], _current_.[[Get]]) is *false*, return *false*.
+              1. If _Desc_ has a [[Set]] field and SameValue(_Desc_.[[Set]], _current_.[[Set]]) is *false*, return *false*.
+            1. Else if _current_.[[Writable]] is *false*, then
+              1. If _Desc_ has a [[Writable]] field and _Desc_.[[Writable]] is *true*, return *false*.
+              1. NOTE: SameValue returns *true* for *NaN* values which may be distinguishable by other means. Returning here ensures that any existing property of _O_ remains unmodified.
+              1. If _Desc_ has a [[Value]] field, return SameValue(_Desc_.[[Value]], _current_.[[Value]]).
+          1. If _O_ is not *undefined*, then
+            1. If IsDataDescriptor(_current_) is *true* and IsAccessorDescriptor(_Desc_) is *true*, then
+              1. If _Desc_ has a [[Configurable]] field, let _configurable_ be _Desc_.[[Configurable]]; else let _configurable_ be _current_.[[Configurable]].
+              1. If _Desc_ has an [[Enumerable]] field, let _enumerable_ be _Desc_.[[Enumerable]]; else let _enumerable_ be _current_.[[Enumerable]].
+              1. Replace the property named _P_ of object _O_ with an accessor property whose [[Configurable]] and [[Enumerable]] attributes are set to _configurable_ and _enumerable_, respectively, and whose [[Get]] and [[Set]] attributes are set to the value of the corresponding field in _Desc_ if _Desc_ has that field, or to the attribute's <emu-xref href="#table-object-property-attributes">default value</emu-xref> otherwise.
+            1. Else if IsAccessorDescriptor(_current_) is *true* and IsDataDescriptor(_Desc_) is *true*, then
+              1. If _Desc_ has a [[Configurable]] field, let _configurable_ be _Desc_.[[Configurable]]; else let _configurable_ be _current_.[[Configurable]].
+              1. If _Desc_ has an [[Enumerable]] field, let _enumerable_ be _Desc_.[[Enumerable]]; else let _enumerable_ be _current_.[[Enumerable]].
+              1. Replace the property named _P_ of object _O_ with a data property whose [[Configurable]] and [[Enumerable]] attributes are set to _configurable_ and _enumerable_, respectively, and whose [[Value]] and [[Writable]] attributes are set to the value of the corresponding field in _Desc_ if _Desc_ has that field, or to the attribute's <emu-xref href="#table-object-property-attributes">default value</emu-xref> otherwise.
+            1. Else,
+              1. For each field name _F_ of _Desc_, set the attribute named _F_ of the property named _P_ of object _O_ to the value of _Desc_'s _F_ field.
+          1. Return *true*.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-iscompatiblepropertydescriptor" type="abstract operation">
+        <h1>
+          IsCompatiblePropertyDescriptor (
+            _Extensible_: a Boolean,
+            _Desc_: a Property Descriptor,
+            _Current_: a Property Descriptor or *undefined*,
+          ): a Boolean
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. Return ValidateAndApplyPropertyDescriptor(*undefined*, *""*, _Extensible_, _Desc_, _Current_).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-ordinarydefineownproperty" type="abstract operation">
+        <h1>
+          OrdinaryDefineOwnProperty (
+            _O_: an Object,
+            _P_: a property key,
+            _Desc_: a Property Descriptor,
+          ): either a normal completion containing a Boolean or a throw completion
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. Let _current_ be ? <emu-meta effects="user-code">_O_.[[GetOwnProperty]](_P_)</emu-meta>.
+          1. Let _extensible_ be ? IsExtensible(_O_).
+          1. Return ValidateAndApplyPropertyDescriptor(_O_, _P_, _extensible_, _Desc_, _current_).
+        </emu-alg>
+      </emu-clause>

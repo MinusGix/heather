@@ -1,0 +1,100 @@
+// OrdinarySet sends precisely these two edits. Its smaller store operation
+// agrees with general validation, down to whether it performs a write.
+import self::define_property;
+import self::object_cells;
+
+namespace DataChange {
+    fn describe(change: DataChange) → PropertyDescriptor {
+        match change {
+            NewData(v, w, e, c) => DataProperty(v, w, e, c).describe(),
+            ValueOnly(v) => PropertyDescriptor::mk(ValueField(v, None), None, None),
+        }
+    }
+
+    priv theorem equal_value(b: Bool): (if ! b { Refuse } else { Unchanged }) = (if b { Unchanged } else { Refuse }) {
+        match b {
+            _ => Refl(),
+        }
+    }
+
+    priv theorem value_only(v, old: Value, w, e, c, ext: Bool):
+        ValueOnly(v).apply_to(ext, Some(DataProperty(old, w, e, c))) =
+        ValueOnly(v).describe().validate(ext, Some(DataProperty(old, w, e, c)))
+    {
+        match c {
+            true => Refl(),
+            false => match e {
+                _ => match w {
+                    true => Refl(),
+                    false => equal_value(v.same_value(old)),
+                },
+            },
+        }
+    }
+
+    priv theorem full_data(v, old: Value, w, en, conf, write, e, c, ext: Bool):
+        NewData(v, w, en, conf).apply_to(ext, Some(DataProperty(old, write, e, c))) =
+        NewData(v, w, en, conf).describe().validate(ext, Some(DataProperty(old, write, e, c)))
+    {
+        match c {
+            true => Refl(),
+            false => match conf {
+                true => Refl(),
+                false => match en {
+                    true => match e {
+                        false => Refl(),
+                        true => match write {
+                            true => Refl(),
+                            false => match w {
+                                true => Refl(),
+                                false => equal_value(v.same_value(old)),
+                            },
+                        },
+                    },
+                    false => match e {
+                        true => Refl(),
+                        false => match write {
+                            true => Refl(),
+                            false => match w {
+                                true => Refl(),
+                                false => equal_value(v.same_value(old)),
+                            },
+                        },
+                    },
+                },
+            },
+        }
+    }
+
+    theorem specialization(change: DataChange, ext: Bool, current: Option<OwnProperty>):
+        change.apply_to(ext, current) = change.describe().validate(ext, current)
+    {
+        match current {
+            None => match ext {
+                _ => match change {
+                    _ => Refl(),
+                },
+            },
+            Some(AccessorProperty(g, p, e, c)) => match c {
+                true => match change {
+                    _ => Refl(),
+                },
+                false => match change {
+                    ValueOnly(_) => Refl(),
+                    NewData(_, _, en, conf) => match conf {
+                        true => Refl(),
+                        false => match en {
+                            _ => match e {
+                                _ => Refl(),
+                            },
+                        },
+                    },
+                },
+            },
+            Some(DataProperty(old, w, e, c)) => match change {
+                ValueOnly(v) => value_only(v, old, w, e, c, ext),
+                NewData(v, write, en, conf) => full_data(v, old, write, en, conf, w, e, c, ext),
+            },
+        }
+    }
+}

@@ -28,10 +28,14 @@ import typed_views
 import typed_create
 import typed_create_emit
 import typed_index
+import descriptor_model
+import define_emit
+import define_model
 import typed_key
 import typed_key_emit
 import reflect_model
 import reflect_emit
+from source import DESCRIPTOR_RULES, DESCRIPTOR_SOURCE, DEFINE_RULES, DEFINE_SOURCE
 from source import REFLECT, REFLECT_METHODS, ORDINARY_OWN, OWN_LOOKUP, TYPED_OWN, INDEX_OWN, INDEX_DELETE
 import typed_index_emit
 from source import CANONICAL, CANONICAL_SOURCE, INDEX_KEYS, TYPED_ELEMENTS, TYPED_ELEMENT_OPS, TYPED_METHODS
@@ -430,6 +434,10 @@ def emit(algorithm):
             return radix_model.operation(algorithm), None
         if algorithm.clause in REFLECT_METHODS:
             return reflect_emit.definition(algorithm.clause, reflect_model.read(algorithm)), None
+        if algorithm.clause in DEFINE_RULES:
+            return define_emit.definition(algorithm.clause, define_model.read(algorithm).plan), None
+        if algorithm.clause in DESCRIPTOR_RULES:
+            return descriptor_model.definition(algorithm.clause, descriptor_model.read(algorithm)), None
         if algorithm.clause in INDEX_KEYS:
             return typed_key_emit.definition(algorithm.clause, typed_key.read(algorithm).plan), None
         if algorithm.clause in TYPED_ELEMENT_OPS:
@@ -523,6 +531,10 @@ def destination(algorithm):
         return BIGINT_TEXT
     if algorithm.clause in REFLECT_METHODS:
         return REFLECT
+    if algorithm.clause in DEFINE_RULES:
+        return DEFINE_SOURCE
+    if algorithm.clause in DESCRIPTOR_RULES:
+        return DESCRIPTOR_SOURCE
     if algorithm.clause == ORDINARY_OWN:
         return OWN_LOOKUP
     if algorithm.clause in (INDEX_OWN, INDEX_DELETE):
@@ -625,6 +637,7 @@ def generate(algorithms, corrections=CORRECTIONS):
               (VIEW_WITNESS, "view_data"), (VIEW_GETTERS, "view_state"),
               (TYPED_WITNESS, "typed_view"), (TYPED_GETTERS, "view_objects"), (TYPED_CREATION, "typed_creator"),
               (TYPED_ELEMENTS, "typed_storage"), (CANONICAL_SOURCE, "numbers"), (TYPED_METHODS, "typed_target"),
+              (DESCRIPTOR_SOURCE, "partial_descriptor"), (DEFINE_SOURCE, "define_data"),
               (REFLECT, "conversions"), (OWN_LOOKUP, "ordinary_slots"), (TYPED_OWN, "typed_slots"),
               (VIEW_IO, "view_store"), (VIEW_BUILTINS, "view_access"),
               (MATH_ROUND, "rounding_data"),

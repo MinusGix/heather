@@ -1,0 +1,117 @@
+// When a cell already supplies every requested field, even a locked
+// descriptor can be defined again. SameValue is reflexive, including NaN.
+import self::descriptor_stability;
+import self::equality;
+
+namespace PropertyDescriptor {
+    priv theorem same(v: Value): v.same_value(v) = true {
+        have equal: v.same_value(v) = (v == v) := v.object_is_eq(v);
+        equal.trans(Reflects::eq_true(_, Value.eq_reflects(v, v), Refl()))
+    }
+
+    priv theorem still_false(b: Option<Bool>, h: keeps(b, Some(false))): (b.is_some() && b.unwrap_or(false)) = false {
+        match h {
+            Inl(absent) => { rw(absent); Refl() },
+            Inr(off) => { rw(off); Refl() },
+        }
+    }
+
+    priv theorem same_flag(b: Option<Bool>, e: Bool, h: keeps(b, Some(e))):
+        (b.is_some() && ! (b.unwrap_or(false) == e)) = false
+    {
+        match h {
+            Inl(absent) => by rw(absent),
+            Inr(agrees) => {
+                rw(agrees);
+                match e {
+                    _ => Refl(),
+                }
+            },
+        }
+    }
+
+    priv theorem same_method(m: Option<Option<ℕ>>, id: Option<ℕ>, h: keeps(m, Some(id))):
+        (m.is_some() && ! method_value(m.unwrap_or(None)).same_value(method_value(id))) = false
+    {
+        match h {
+            Inl(absent) => by rw(absent),
+            Inr(agrees) => {
+                rw(agrees);
+                have same_id := same(method_value(id));
+                by ground(same_id)
+            },
+        }
+    }
+
+    priv theorem same_data(v: Option<Value>, x: Value, h: keeps(v, Some(x))):
+        v.map(λ val => val.same_value(x)).unwrap_or(true) = true
+    {
+        match h {
+            Inl(absent) => by rw(absent),
+            Inr(agrees) => { rw(agrees); same(x) },
+        }
+    }
+
+    priv theorem same_kind(d: PropertyDescriptor, old: OwnProperty, fits: old.describe().extends(d)):
+        (! d.is_generic() && ! (d.is_accessor() == old.describe().is_accessor())) = false
+    {
+        match old generalizing (fits) {
+            DataProperty(x, w, e, c) => {
+                rw(data_only(d, x, w, e, c, fits));
+                match d.is_generic() {
+                    _ => Refl(),
+                }
+            },
+            AccessorProperty(g, p, e, c) => {
+                rw(is_generic, accessor_only(d, g, p, e, c, fits));
+                match d.is_accessor() {
+                    _ => Refl(),
+                }
+            },
+        }
+    }
+
+    priv theorem fixed_data(
+        d: PropertyDescriptor, x: Value, w, e: Bool,
+        fits: DataProperty(x, w, e, false).describe().extends(d),
+    ): d.early_return(DataProperty(x, w, e, false)).unwrap_or(true) = true {
+        have ⟨val, write, _, _, en, conf⟩ := fits;
+        rw(early_return, still_false(d.configurable, conf), same_kind(d, DataProperty(x, w, e, false), fits),
+            same_flag(d.enumerable, e, en));
+        match (d.is_generic() && ! d.enumerable.is_some() && ! d.configurable.is_some()) {
+            true => Refl(),
+            false => match w generalizing (write) {
+                true => Refl(),
+                false => { rw(still_false(d.writable(), write)); same_data(d.value(), x, val) },
+            },
+        }
+    }
+
+    priv theorem fixed_accessor(
+        d: PropertyDescriptor, g, p: Option<ℕ>, e: Bool,
+        fits: AccessorProperty(g, p, e, false).describe().extends(d),
+    ): d.early_return(AccessorProperty(g, p, e, false)).unwrap_or(true) = true {
+        have ⟨_, _, get, put, en, conf⟩ := fits;
+        rw(early_return, still_false(d.configurable, conf), same_kind(d, AccessorProperty(g, p, e, false), fits),
+            same_flag(d.enumerable, e, en), same_method(d.getter(), g, get), same_method(d.setter(), p, put));
+        match (d.is_generic() && ! d.enumerable.is_some() && ! d.configurable.is_some()) {
+            _ => Refl(),
+        }
+    }
+
+    theorem allowed(
+        d: PropertyDescriptor, old: OwnProperty,
+        fits: old.describe().extends(d),
+    ): d.early_return(old).unwrap_or(true) = true {
+        match old generalizing (fits) {
+            DataProperty(x, w, e, false) => fixed_data(d, x, w, e, fits),
+            AccessorProperty(g, p, e, false) => fixed_accessor(d, g, p, e, fits),
+            _ => {
+                rw(early_return);
+                match (d.is_generic() && ! d.enumerable.is_some() && ! d.configurable.is_some()) {
+                    _ => Refl(),
+                }
+            },
+        }
+    }
+}

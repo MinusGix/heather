@@ -20,7 +20,7 @@ both directions of the general claim. For necessity, give the two operators
 a right operand that throws. If just one reads it, one result is a value
 and the other is a throw.
 
-The [generated index](../../examples/javascript/README.md) links all 283 algorithms to
+The [generated index](../../examples/javascript/README.md) links all 290 algorithms to
 source lines in the pinned standard and to the definitions and proofs
 they generate. The experiment uses the
 [2026 edition of ECMA-262](https://github.com/tc39/ecma262/tree/0248456c758431e4bb8e5d26333ff1865123c9cd).
@@ -183,7 +183,7 @@ and a Private Name, but `[[Get]]` requires a property key.
 | 3.4 | Both paths now supply a key. The receiver comes from the separate, nested call to `GetThisValue`. |
 
 The [interface reader](../../scripts/ecma-import/contracts.py) uses the
-selected headers and 32 additional declarations extracted from the same
+selected headers and 30 additional declarations extracted from the same
 revision. These include the tables of internal methods and abstract
 Environment Record methods. An interface says what callers can rely on.
 It does **not** count as a translated body. Use `--source` with the
@@ -200,9 +200,9 @@ which definition implements a method. Each implementation's parameters
 and result must match the common table signature.
 
 The [call checker](../../scripts/ecma-import/check_calls.py) visits
-the 1,652 numbered steps and indexes 482 conditions and 80 assertions.
+the 1,709 numbered steps and indexes 517 conditions and 82 assertions.
 It checks the kind of call, receiver, arity including optional arguments,
-input types and completion markers at 622 sites. Of these calls 350
+input types and completion markers at 642 sites. Of these calls 352
 propagate an abrupt completion with `?`. The seventeen `!` sites each require an
 individual explanation of normal completion.
 
@@ -315,6 +315,8 @@ and produce a perfectly well-typed definition.
 | `StringToNumber`, `StringToBigInt` and `ToNumber` | Check [the numeric string grammars](javascript-numbers.md), preserve signed zero and use the Number hint for objects |
 | `CodePointAt`, `StringToCodePoints`, `CodePointsToString`, both UTF-16 conversions, `IsStringWellFormedUnicode`, `RequireObjectCoercible`, `String.prototype.isWellFormed` and `toWellFormed` | [Scan, encode and repair strings](javascript-strings.md) and compare with Infra and Web IDL |
 | `Date.prototype[Symbol.toPrimitive]` | Check the receiver and hint before selecting the ordinary method order |
+| `IsDataDescriptor`, `IsAccessorDescriptor`, `IsGenericDescriptor`, `CompletePropertyDescriptor` | Classify partial records and fill omitted attributes |
+| `ValidateAndApplyPropertyDescriptor`, `IsCompatiblePropertyDescriptor`, `OrdinaryDefineOwnProperty` | Check the current descriptor and extensibility, then refuse, succeed without a write or install one property |
 | `OrdinaryDelete` and Evaluation of `delete` | Check configurability, remove one own property and turn a strict refusal into a throw |
 | `IsCallable` and Evaluation of `typeof` | Test for a `[[Call]]` internal method, distinguish an unresolvable reference and apply the optional web rule |
 | `IsLooselyEqual`, `==`, `!=` | [Loose equality](javascript-loose.md), with user code, web compatibility and exact mixed numeric comparisons |
@@ -439,9 +441,17 @@ cycles without an arbitrary cutoff. Each new operation takes its path
 from the current heap. A getter can change the path before the next
 operation.
 
-`ObjectHeap::define` implements [ValidateAndApplyPropertyDescriptor](https://tc39.es/ecma262/2026/#sec-validateandapplypropertydescriptor)
-by hand for a present target and the two data edits. It respects
-non-configurable attributes. The optional `extra` state belongs to
+[Property definition](javascript-descriptors.md) takes an arbitrary
+partial descriptor. The generated validator consults the current
+attributes and the default column in the property table. Its two
+callers interpret the resulting command with or without a writer.
+[`ObjectHeap::assignment`](../../examples/javascript/define_cells.hthr)
+proves that `ObjectHeap::define` agrees with this translation on both
+edits issued by `OrdinarySet`. [`ObjectHeap::define_twice`](../../examples/javascript/define_twice.hthr)
+shows why repeating any one descriptor preserves the Boolean result
+and every lookup in the heap.
+
+The optional `extra` state belongs to
 the caller. An accessor can update both the store and that state, and
 it can throw. This instance assumes ordinary objects throughout the
 path. It does not implement proxies or exotic array definitions.
@@ -1391,7 +1401,7 @@ adds an alternative set of rules from a Stage 3 proposal. Run
 `scripts/ecma-import/nonextensible.py --edits` to see the deletions
 and insertions next to their generated definitions. Its separate
 namespace lets a theorem quantify over both versions at once. The
-283-rule count covers the released algorithms only.
+290-rule count covers the released algorithms only.
 
 ### Reviewing another edition
 
@@ -1412,7 +1422,7 @@ prompt to investigate. Equivalent algorithms can use different control
 flow.
 
 This caught several changes in [a later draft](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html).
-Of 263 shared clauses, 195 changed. Several variables were renamed,
+Of 270 shared clauses, 202 changed. Several variables were renamed,
 including the parameter of `ToBoolean`. `SameValueNonNumber` split its
 Boolean test into two cases. The reader verifies that exactly the two
 equal pairs return true before translating this table to Boolean equality.
@@ -1420,7 +1430,7 @@ The reader accepts `[[Getter]]` and `[[Setter]]` as the new spellings of
 the accessor fields. For private elements these names must agree with
 the field table of that edition. The draft already uses both corrected
 steps of loose equality and folds the finiteness check into the mixed
-numeric guard. Of the 280 surviving rules, 277 agreed directly, including the additional
+numeric guard. Of the 287 surviving rules, 284 agreed directly, including the additional
 definitions for loop iteration, hint strings and the pure part of
 `ToString`. Changing `null` to `+0` in the test above breaks the
 agreement proof for `??`.
@@ -1484,7 +1494,7 @@ mode and the error class on the coercing path. That last change leaves
 the Date call unaffected and still fails the helper comparison.
 
 Going back to [ECMAScript 2025](https://github.com/tc39/ecma262/blob/84b38ad852ff426795fa29cebc06949027336c64/spec.html)
-changed 150 of the 263 clauses present in both editions. The two Map
+changed 155 of the 270 clauses present in both editions. The two Map
 insertion methods and `IsGrowableSharedArrayBuffer` have no earlier body. The review tool reports their
 absence only for this exact digest. The following changes deserve particular care.
 
@@ -1557,7 +1567,11 @@ absence only for this exact digest. The following changes deserve particular car
   domain if the two length slots are consistent. The public getters
   agree under the slot condition alone.
 
-The review reports 275 direct comparisons after corrections and five
+- The three [descriptor classifiers](javascript-descriptors.md#reviewing-another-edition)
+  in ES2025 also accept an absent descriptor. Each returns false for
+  that case. On present records all three agree with the release.
+
+The review reports 279 direct comparisons after corrections and eight
 qualified ones.
 
 The result compares **translations**. It cannot validate the translator
@@ -1609,24 +1623,24 @@ by merged [#3806](https://github.com/tc39/ecma262/pull/3806).
 
 The full-file inventory counts 2,218 `emu-alg` blocks after omitting
 blocks marked `example`, and 14,170 numbered lines. The selection covers
-284 blocks and 1,652 lines. The extra block is inside the String row
+291 blocks and 1,709 lines. The extra block is inside the String row
 of `ToBigInt`. Block, line, production and operation counts
 differ. A single line can contain an entire conditional return. These
 counts describe the input syntax and say nothing about conformance.
 
 | Leading word after a step annotation | Selected | Full file | What still needs work |
 |---|---:|---:|---|
-| Let | 524 | 4,836 | Type inference for records, closures and more result kinds |
-| If | 469 | 2,935 | Generalize the refinements and branch joins |
-| Return | 340 | 2,599 | Completion Records, including empty values |
+| Let | 527 | 4,836 | Type inference for records, closures and more result kinds |
+| If | 502 | 2,935 | Generalize the refinements and branch joins |
+| Return | 348 | 2,599 | Completion Records, including empty values |
 | Set | 73 | 947 | Generalize local updates and Reference Record edits to internal slots |
 | Append | 10 | 146 | Model list identity across aliased references |
 | Remove | 1 | 32 | Extend own-property removal to list and record operations |
 | Store | 1 | 3 | Generalize the checked byte-window update |
 | Perform | 57 | 822 | Operations that can call back into user code |
-| Assert | 80 | 595 | Derive preconditions and show the undischarged ones at their call sites |
-| Else | 40 | 533 | Generalize the branch join from named evaluation |
-| For and Repeat | 28 | 390 | Generalize [the callback loop](javascript-iteration.md) to more loop shapes |
+| Assert | 82 | 595 | Derive preconditions and show the undischarged ones at their call sites |
+| Else | 45 | 533 | Generalize the branch join from named evaluation |
+| For and Repeat | 29 | 390 | Generalize [the callback loop](javascript-iteration.md) to more loop shapes |
 
 **How much can an existing specification parser do?**
 [TC39's workflow for this edition](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/.github/workflows/esmeta-installer/action.yml)
@@ -1637,8 +1651,8 @@ rules and counts internal steps. Those totals use different units from the
 source inventory.
 
 The [comparison](../../scripts/ecma-import/compare-esmeta.py) matched
-the primary source body for each of our 283 rules. ESMeta 0.7.3
-covers 615 calls with structured nodes. It omits the table referenced
+the primary source body for each of our 290 rules. ESMeta 0.7.3
+covers 635 calls with structured nodes. It omits the table referenced
 by `ToBigInt`, so the call to `StringToBigInt` comes from ecmarkup alone.
 The [bitwise reader](../../scripts/ecma-import/bitwise_tree.py)
 requires exact prose for the loop guard and three single-bit calls
@@ -1660,6 +1674,13 @@ The [rounding reader](../../scripts/ecma-import/rounding_tree.py) checks
 both zero signs and the open and closed endpoints. It names the six
 instructions left in prose and checks the rounding directions against
 [a second computation](javascript-rounding.md#two-paths-from-the-source).
+
+The [descriptor classifiers and completion](../../scripts/ecma-import/descriptor_tree.py)
+have structured field tests, defaults and assignments. In
+[validation](../../scripts/ecma-import/define_tree.py), six steps need
+exact prose checks. They are the empty-record test, two kinds of
+creation, two replacements and the field loop. The structured guards
+include the `SameValue` return for a frozen data property.
 
 For `OrdinaryGetOwnProperty`, ESMeta leaves the existence test and
 the selection of the property in prose. The [descriptor reader](../../scripts/ecma-import/typed_key_tree.py)
@@ -1748,8 +1769,8 @@ translates the rounding claims separately. A change in quantifier can
 change a theorem even when the algorithm has no edits. See the
 [edition comparison](javascript-safe-integers.md#checking-the-notes-as-claims).
 
-All 252 operation step trees matched. Of the 252 normalized signatures,
-236 matched. ESMeta 0.7.3 reports an integer result for `ToIntegerOrInfinity`,
+All 259 operation step trees matched. Of the 259 normalized signatures,
+243 matched. ESMeta 0.7.3 reports an integer result for `ToIntegerOrInfinity`,
 omitting the two infinities. Both branches are present in its tree.
 It gives a Number for the non-negative integral Number in `ToLength`
 and a math value for the non-negative integer in `ToIndex`,
@@ -1855,7 +1876,7 @@ scripts/ecma-import/compare-esmeta.py "$ESMETA_HOME/logs/extract" --plan IsLoose
 
 ### Finding missing operations
 
-The [call audit](../../scripts/ecma-import/dependencies.py) found 622 call
+The [call audit](../../scripts/ecma-import/dependencies.py) found 642 call
 sites in the selected algorithms, including the conversion table. Each `forEach` rule adds a brand check,
 a callability check and a callback invocation. The earlier selection included 21 calls to
 modeled value algorithms.
@@ -1919,7 +1940,9 @@ before checking the index on the resulting heap.
 [Canonical keys, membership, reads and writes](../../scripts/ecma-import/typed_key.py)
 add thirteen calls. Own descriptor lookup and deletion on that path
 add six, including the assertion of normal completion on ordinary
-deletion. The reader checks the TypedArray receiver separately
+deletion. Classification, completion and ordinary property definition
+add twenty sites, including both ways into `ValidateAndApplyPropertyDescriptor`.
+The reader checks the TypedArray receiver separately
 from the method arguments. In `Set`, the target and the receiver can be
 different objects, even if both view the same bytes.
 The [Reflect reader](../../scripts/ecma-import/reflect_model.py) checks

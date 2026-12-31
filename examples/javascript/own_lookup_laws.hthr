@@ -1,0 +1,16 @@
+// Every stored attribute is returned unchanged. Accessors are never called.
+import self::own_lookup;
+
+namespace OrdinarySlots {
+    theorem exact<S>(
+        slots: OrdinarySlots<S>, id: ℕ, key: PropertyKey, s: S,
+    ): slots.get_own(id, key, s) = slots.lookup(id, key, s) {
+        rw(get_own);
+        match slots.lookup(id, key, s) {
+            None => Refl(),
+            Some(d) => match d {
+                _ => Refl(),
+            },
+        }
+    }
+}

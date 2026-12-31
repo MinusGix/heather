@@ -1,0 +1,29 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::partial_descriptor;
+
+// ECMA-262 #sec-isaccessordescriptor
+fn PropertyDescriptor::is_accessor(d: PropertyDescriptor) → Bool {
+    if d.getter().is_some() { true } else if d.setter().is_some() { true } else { false }
+}
+
+// ECMA-262 #sec-isdatadescriptor
+fn PropertyDescriptor::is_data(d: PropertyDescriptor) → Bool {
+    if d.value().is_some() { true } else if d.writable().is_some() { true } else { false }
+}
+
+// ECMA-262 #sec-isgenericdescriptor
+fn PropertyDescriptor::is_generic(d: PropertyDescriptor) → Bool {
+    if d.is_accessor() { false } else if d.is_data() { false } else { true }
+}
+
+// ECMA-262 #sec-completepropertydescriptor
+fn PropertyDescriptor::complete(d: PropertyDescriptor) → OwnProperty {
+    let e := d.enumerable.unwrap_or(false);
+    let c := d.configurable.unwrap_or(false);
+    if d.is_generic() || d.is_data() {
+        DataProperty(d.value().unwrap_or(Undefined), d.writable().unwrap_or(false), e, c)
+    } else {
+        AccessorProperty(d.getter().unwrap_or(None), d.setter().unwrap_or(None), e, c)
+    }
+}

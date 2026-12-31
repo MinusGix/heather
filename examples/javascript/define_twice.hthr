@@ -1,0 +1,78 @@
+// The result at a single ordinary property determines the observation
+// of the whole heap. Compare lookup functions pointwise.
+import self::define_cells;
+import self::descriptor_repeat;
+
+namespace ObjectHeap {
+    theorem result_at<X>(h: ObjectHeap<X>, id: ℕ, key: PropertyKey, d: PropertyDescriptor):
+        define_own(id, key, d).run(h).fst = Ok(d.cell(h.extensible(id), h.own(id, key)).fst)
+            ∧ define_own(id, key, d).run(h).snd.own(id, key) = d.cell(h.extensible(id), h.own(id, key)).snd
+    {
+        rw(apply_definition(h, id, key, d), PropertyDescriptor::cell);
+        match d.validate(h.extensible(id), h.own(id, key)) {
+            Install(p) => ⟨Refl(), h.installed(id, key, p)⟩,
+            _ => ⟨Refl(), Refl()⟩,
+        }
+    }
+
+    theorem other_state<X>(h: ObjectHeap<X>, id: ℕ, key: PropertyKey, d: PropertyDescriptor):
+        define_own(id, key, d).run(h).snd.extensible = h.extensible
+            ∧ define_own(id, key, d).run(h).snd.prototypes = h.prototypes
+            ∧ define_own(id, key, d).run(h).snd.extra = h.extra
+            ∧ ∀ i: ℕ, ∀ k: PropertyKey, (i == id && k == key) = false
+                → define_own(id, key, d).run(h).snd.own(i, k) = h.own(i, k)
+    {
+        rw(apply_definition(h, id, key, d));
+        match d.validate(h.extensible(id), h.own(id, key)) {
+            Install(p) => ⟨Refl(), Refl(), Refl(), λ i k other => h.frame(id, key, p, i, k, other)⟩,
+            _ => ⟨Refl(), Refl(), Refl(), λ _ _ _ => Refl()⟩,
+        }
+    }
+
+    fn same_state<X>(h, t: ObjectHeap<X>) → Sort {
+        h.extensible = t.extensible
+            ∧ h.prototypes = t.prototypes
+            ∧ h.extra = t.extra
+            ∧ ∀ i: ℕ, ∀ k: PropertyKey, h.own(i, k) = t.own(i, k)
+    }
+
+    priv theorem everywhere<X>(
+        h, t: ObjectHeap<X>, id: ℕ, key: PropertyKey,
+        here: h.own(id, key) = t.own(id, key),
+        away: ∀ i: ℕ, ∀ k: PropertyKey, (i == id && k == key) = false → h.own(i, k) = t.own(i, k),
+    ): ∀ i: ℕ, ∀ k: PropertyKey, h.own(i, k) = t.own(i, k) {
+        λ i k => if obj: i = id {
+            if same: k = key {
+                rw(obj, same);
+                here
+            } else {
+                have diff := Reflects::eq_false(_, PropertyKey.eq_reflects(k, key), same);
+                away(i, k, by ground(diff))
+            }
+        } else {
+            have diff := Reflects::eq_false(_, same_reflects(i, id), obj);
+            away(i, k, by ground(diff))
+        }
+    }
+
+    theorem define_twice<X>(h: ObjectHeap<X>, id: ℕ, key: PropertyKey, d: PropertyDescriptor): {
+        let once := define_own(id, key, d).run(h);
+        let twice := define_own(id, key, d).run(once.snd);
+        twice.fst = once.fst ∧ twice.snd.same_state(once.snd)
+    } {
+        let after := define_own(id, key, d).run(h).snd;
+        let end := define_own(id, key, d).run(after).snd;
+        have ⟨reported, installed⟩ := h.result_at(id, key, d);
+        have ⟨again, now⟩ := after.result_at(id, key, d);
+        have ext := h.other_state(id, key, d).left;
+        have stable: d.cell(after.extensible(id), after.own(id, key)) = d.cell(h.extensible(id), h.own(id, key)) := {
+            rw(ext, installed);
+            d.repeat(h.extensible(id), h.own(id, key))
+        };
+        rw(stable) in again;
+        rw(stable) in now;
+        have ⟨still, path, extra, rest⟩ := after.other_state(id, key, d);
+        have keys := everywhere(end, after, id, key, now.trans(installed.symm), rest);
+        ⟨again.trans(reported.symm), still, path, extra, keys⟩
+    }
+}

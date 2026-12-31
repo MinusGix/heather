@@ -1,0 +1,99 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::define_data;
+
+// ECMA-262 #sec-validateandapplypropertydescriptor
+// The steps below are pure until apply_at receives a destination.
+// The attribute table supplies the defaults for creation and for
+// replacement when the kind changes.
+fn PropertyDescriptor::create(d: PropertyDescriptor) → OwnProperty {
+    let e := d.enumerable.unwrap_or(false);
+    let c := d.configurable.unwrap_or(false);
+    if d.is_accessor() {
+        AccessorProperty(d.getter().unwrap_or(None), d.setter().unwrap_or(None), e, c)
+    } else {
+        DataProperty(d.value().unwrap_or(Undefined), d.writable().unwrap_or(false), e, c)
+    }
+}
+
+// Steps 11–22. Some is an immediate return with no property write.
+fn PropertyDescriptor::early_return(d: PropertyDescriptor, old: OwnProperty) → Option<Bool> {
+    if d.is_generic() && ! d.enumerable.is_some() && ! d.configurable.is_some() {
+        Some(true)
+    } else if old.configurable() {
+        None
+    } else if d.configurable.is_some() && d.configurable.unwrap_or(false) {
+        Some(false)
+    } else if d.enumerable.is_some() && ! (d.enumerable.unwrap_or(false) == old.enumerable()) {
+        Some(false)
+    } else if ! d.is_generic() && ! (d.is_accessor() == old.describe().is_accessor()) {
+        Some(false)
+    } else {
+        match old {
+            AccessorProperty(g, p, _, _) => {
+                let get := PropertyDescriptor::method_value(d.getter().unwrap_or(None));
+                let put := PropertyDescriptor::method_value(d.setter().unwrap_or(None));
+                if d.getter().is_some() && ! get.same_value(PropertyDescriptor::method_value(g)) {
+                    Some(false)
+                } else if d.setter().is_some() && ! put.same_value(PropertyDescriptor::method_value(p)) {
+                    Some(false)
+                } else {
+                    None
+                }
+            },
+            DataProperty(x, w, _, _) => {
+                if w {
+                    None
+                } else if d.writable().is_some() && d.writable().unwrap_or(false) {
+                    Some(false)
+                } else {
+                    d.value().map(λ v => v.same_value(x))
+                }
+            },
+        }
+    }
+}
+
+// Step 23. A generic edit keeps the existing kind and every omitted field.
+fn PropertyDescriptor::amend(d: PropertyDescriptor, old: OwnProperty) → OwnProperty {
+    let e := d.enumerable.unwrap_or(old.enumerable());
+    let c := d.configurable.unwrap_or(old.configurable());
+    match old {
+        DataProperty(x, w, _, _) => if d.is_accessor() {
+            AccessorProperty(d.getter().unwrap_or(None), d.setter().unwrap_or(None), e, c)
+        } else {
+            DataProperty(d.value().unwrap_or(x), d.writable().unwrap_or(w), e, c)
+        },
+        AccessorProperty(g, p, _, _) => if d.is_data() {
+            DataProperty(d.value().unwrap_or(Undefined), d.writable().unwrap_or(false), e, c)
+        } else {
+            AccessorProperty(d.getter().unwrap_or(g), d.setter().unwrap_or(p), e, c)
+        },
+    }
+}
+
+fn PropertyDescriptor::validate(d: PropertyDescriptor, extensible: Bool, current: Option<OwnProperty>) → Definition {
+    match current {
+        None => if extensible { Install(d.create()) } else { Refuse },
+        Some(old) => match d.early_return(old) {
+            None => Install(d.amend(old)),
+            Some(ok) => if ok { Unchanged } else { Refuse },
+        },
+    }
+}
+
+// ECMA-262 #sec-iscompatiblepropertydescriptor
+fn PropertyDescriptor::compatible(d: PropertyDescriptor, extensible: Bool, current: Option<OwnProperty>) → Bool {
+    d.validate(extensible, current).apply_at(None, StringKey(JSString::ascii("")), ()).fst
+}
+
+// ECMA-262 #sec-ordinarydefineownproperty
+fn DefineOps::define_own<S>(ops: DefineOps<S>, id: ℕ, key: PropertyKey, d: PropertyDescriptor) → Eval<S, Bool> {
+    let current <- ops.own(id, key);
+    let extensible <- ops.extensible(id);
+    apply Eval::mk;
+    λ s => {
+        let (ok, next) := d.validate(extensible, current).apply_at(Some(ops.put(id)), key, s);
+        (Ok(ok), next)
+    }
+}

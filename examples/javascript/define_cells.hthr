@@ -1,0 +1,50 @@
+// Use the same physical cells for general definition and OrdinarySet.
+// A refused definition leaves the whole heap unchanged.
+import self::property_store;
+import self::define_specialization;
+
+namespace ObjectHeap {
+    fn property_store<X> → PropertyStore<ObjectHeap<X>> {
+        let cells: OrdinarySlots<ObjectHeap<X>> :=
+            OrdinarySlots::mk(λ id k h => h.own(id, k), λ id k h => h.remove(id, k));
+        PropertyStore::mk(cells, λ id h => h.extensible(id), λ id k p h => h.install(id, k, p))
+    }
+
+    fn define_own<X>(id: ℕ, key: PropertyKey, d: PropertyDescriptor) → Eval<ObjectHeap<X>, Bool> {
+        property_store.ops().define_own(id, key, d)
+    }
+
+    theorem apply_definition<X>(h: ObjectHeap<X>, id: ℕ, key: PropertyKey, d: PropertyDescriptor):
+        define_own(id, key, d).run(h) =
+        match d.validate(h.extensible(id), h.own(id, key)) {
+            Refuse => (Ok(false), h),
+            Unchanged => (Ok(true), h),
+            Install(p) => (Ok(true), h.install(id, key, p)),
+        }
+    {
+        rw(define_own, PropertyStore::normal(property_store, id, key, d, h), PropertyStore::define, property_store);
+        match d.validate(h.extensible(id), h.own(id, key)) {
+            _ => Refl(),
+        }
+    }
+
+    theorem assignment<X>(h: ObjectHeap<X>, id: ℕ, key: PropertyKey, change: DataChange):
+        define(id, key, change).run(h) = define_own(id, key, change.describe()).run(h)
+    {
+        rw(define, DataChange::specialization, apply_definition);
+        Refl()
+    }
+
+    theorem incompatible<X>(
+        h: ObjectHeap<X>, id: ℕ, key: PropertyKey, d: PropertyDescriptor,
+        no: d.compatible(h.extensible(id), h.own(id, key)) = false,
+    ): define_own(id, key, d).run(h) = (Ok(false), h) {
+        rw(PropertyDescriptor::acceptance) in no;
+        have refused: ∀ out: Definition, out.accepted() = false → out = Refuse := λ out => match out {
+            Refuse => λ _ => Refl(),
+            _ => λ impossible => by ground,
+        };
+        rw(apply_definition(h, id, key, d), refused(_, no));
+        Refl()
+    }
+}

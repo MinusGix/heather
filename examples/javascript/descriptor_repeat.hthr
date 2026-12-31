@@ -1,0 +1,75 @@
+// At one ordinary property, repeating the same definition has the
+// same Boolean result and the same complete descriptor. The second
+// request may take a different path through validation.
+import self::descriptor_allowed;
+
+namespace PropertyDescriptor {
+    fn cell(d: PropertyDescriptor, ext: Bool, current: Option<OwnProperty>) → (Bool × Option<OwnProperty>) {
+        match d.validate(ext, current) {
+            Refuse => (false, current),
+            Unchanged => (true, current),
+            Install(p) => (true, Some(p)),
+        }
+    }
+
+    theorem existing(d: PropertyDescriptor, ext: Bool, old: OwnProperty):
+        d.cell(ext, Some(old)) =
+        match d.early_return(old) {
+            None => (true, Some(d.amend(old))),
+            Some(ok) => (ok, Some(old)),
+        }
+    {
+        have how: d.validate(ext, Some(old)) = match d.early_return(old) {
+            None => Install(d.amend(old)),
+            Some(ok) => if ok { Unchanged } else { Refuse },
+        } := Refl();
+        rw(cell, how);
+        match d.early_return(old) {
+            None => Refl(),
+            Some(ok) => match ok {
+                _ => Refl(),
+            },
+        }
+    }
+
+    theorem satisfied(
+        d: PropertyDescriptor, ext: Bool, old: OwnProperty,
+        fits: old.describe().extends(d),
+    ): d.cell(ext, Some(old)) = (true, Some(old)) {
+        have ok := d.allowed(old, fits);
+        rw(existing, unchanged(d, old, fits));
+        match d.early_return(old) generalizing (ok) {
+            None => Refl(),
+            Some(b) => cong_fn(λ v => (v, Some(old)), (ok: b = true)),
+        }
+    }
+
+    priv theorem either(d: PropertyDescriptor, ext: Bool, p: OwnProperty):
+        d.cell(ext, Some(p)).snd = Some(p) ∨ d.cell(ext, Some(p)) = (true, Some(d.amend(p)))
+    {
+        rw(existing);
+        match d.early_return(p) {
+            None => Inr(Refl()),
+            Some(_) => Inl(Refl()),
+        }
+    }
+
+    theorem repeat(
+        d: PropertyDescriptor, ext: Bool, current: Option<OwnProperty>,
+    ): d.cell(ext, d.cell(ext, current).snd) = d.cell(ext, current) {
+        match current {
+            None => match ext {
+                false => Refl(),
+                true => {
+                    have created: d.cell(true, None) = (true, Some(d.complete())) := { rw(-defaults); Refl() };
+                    rw(created);
+                    d.satisfied(true, d.complete(), d.preserves)
+                },
+            },
+            Some(p) => match d.either(ext, p) {
+                Inl(no_change) => by rw(no_change),
+                Inr(installed) => { rw(installed); d.satisfied(ext, d.amend(p), d.includes_edit(p)) },
+            },
+        }
+    }
+}

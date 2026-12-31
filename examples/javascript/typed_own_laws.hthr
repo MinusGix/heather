@@ -1,20 +1,9 @@
 // Looking up a stored descriptor copies every attribute without calling
 // the getter. OrdinaryDelete is therefore normal on this part of the heap.
 import self::typed_own;
+import self::own_lookup_laws;
 
 namespace OrdinarySlots {
-    theorem exact<S>(
-        slots: OrdinarySlots<S>, id: ℕ, key: PropertyKey, s: S,
-    ): slots.get_own(id, key, s) = slots.lookup(id, key, s) {
-        rw(get_own);
-        match slots.lookup(id, key, s) {
-            None => Refl(),
-            Some(d) => match d {
-                _ => Refl(),
-            },
-        }
-    }
-
     theorem normal_delete<S>(slots: OrdinarySlots<S>, vm: Ordinary<S>, id: ℕ, key: PropertyKey, s: S):
         slots.methods(vm).delete(id, key, slots.remove).run(s) =
         match slots.lookup(id, key, s) {

@@ -19,8 +19,11 @@ import view_model
 import typed_views
 import typed_create
 import typed_index
+import descriptor_model
+import define_model
 import typed_key
 import reflect_model
+from source import DESCRIPTOR_RULES, DEFINE_RULES
 from source import REFLECT_METHODS
 from source import CANONICAL, INDEX_METHODS, ORDINARY_OWN, TYPED_CONSTRUCTION, TYPED_ELEMENT_OPS, IS_VIEW, TYPED_ACCESSORS, TYPED_VIEWS
 import element_table
@@ -732,13 +735,12 @@ def check_view(rule, catalog):
     return checked
 
 
-def check_buffer(rule, catalog):
-    # The step reader checks the two reaching definitions of the read
-    # bytes and the default for the omitted byte order. Its local types
-    # include the block refinement only where that block is passed on.
-    variables = initial(rule, catalog) | buffer_model.read(rule).types
+def check_typed(rule, catalog, local_types, after=None):
+    # The step reader has checked the reaching definitions. Local types
+    # need only include bindings used as arguments to abstract calls.
+    variables = initial(rule, catalog) | local_types
     checked = {}
-    for path, raw in numbered(rule):
+    for i, (path, raw) in enumerate(numbered(rule), 1):
         sites = []
         for site in calls(raw):
             data = check_site(rule, site, variables, catalog)
@@ -746,6 +748,8 @@ def check_buffer(rule, catalog):
                 raise ValueError(f"{rule.label}: unchecked argument of {site.name}")
             sites.append((site, data))
         checked[path] = guard(raw.strip().removeprefix("1. ")), sites
+        if after and i in after:
+            variables.update(after[i])
     return checked
 
 
@@ -794,6 +798,12 @@ def check_rule(rule, catalog):
     """Visit both branches, including the effects of early return and throw."""
     if rule.clause in REFLECT_METHODS:
         reflect_model.read(rule)
+    if rule.clause in DEFINE_RULES:
+        reader = define_model.read(rule)
+        return check_typed(rule, catalog, reader.types, reader.after)
+    if rule.clause in DESCRIPTOR_RULES:
+        descriptor_model.read(rule)
+        return check_typed(rule, catalog, {})
     if rule.clause == CANONICAL:
         # Also run ordinary flow analysis to record the parameter type
         # and the reaching definition for both normal completions.
@@ -802,7 +812,7 @@ def check_rule(rule, catalog):
             or rule.clause in TYPED_ELEMENT_OPS or rule.clause in INDEX_METHODS or rule.clause == ORDINARY_OWN):
         return check_view(rule, catalog)
     if rule.clause in BUFFER_HEADERS:
-        return check_buffer(rule, catalog)
+        return check_typed(rule, catalog, buffer_model.read(rule).types)
     if rule.clause in RAW_HEADERS:
         return check_bytes(rule, catalog)
     # Only the exact throwing guard justifies the Radix refinement.

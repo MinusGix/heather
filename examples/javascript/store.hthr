@@ -49,12 +49,6 @@ namespace ObjectHeap {
 // ValidateAndApplyPropertyDescriptor for the two edits issued by the
 // generated rules, with a present target. A non-writable non-configurable
 // SameValue definition succeeds without changing the stored representation.
-inductive Definition {
-    Refuse,
-    Unchanged,
-    Install(property: OwnProperty),
-}
-
 namespace DataChange {
     fn apply_to(change: DataChange, extensible: Bool, current: Option<OwnProperty>) → Definition {
         match current {

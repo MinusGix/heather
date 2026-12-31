@@ -1,0 +1,28 @@
+// Omission, an explicit undefined getter, and completing an empty
+// descriptor are three different edits of the same ordinary property.
+import self::descriptor_repeat;
+
+namespace PropertyDescriptor {
+    fn clear_getter → PropertyDescriptor { PropertyDescriptor::mk(GetterField(None, None), None, None) }
+
+    theorem omissions(g: ℕ, p: Option<ℕ>, e, c, ext: Bool): {
+        let old := Some(AccessorProperty(Some(g), p, e, c));
+        empty.cell(ext, old) = (true, old)
+            ∧ clear_getter.cell(ext, old) = (c, if c { Some(AccessorProperty(None, p, e, c)) } else { old })
+            ∧ empty.complete().describe().cell(ext, old) =
+            (c, if c { Some(DataProperty(Undefined, false, false, false)) } else { old })
+    } {
+        match c {
+            true => ⟨Refl(), Refl(), Refl()⟩,
+            false => match e {
+                _ => ⟨Refl(), Refl(), Refl()⟩,
+            },
+        }
+    }
+
+    theorem read_back(p: OwnProperty, ext: Bool): p.describe().cell(ext, Some(p)) = (true, Some(p)) {
+        have fits := p.describe().preserves;
+        rw(OwnProperty::round_trip) in fits;
+        satisfied(p.describe(), ext, p, fits)
+    }
+}

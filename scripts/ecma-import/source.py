@@ -8,11 +8,12 @@ from pathlib import Path
 import re
 from textwrap import dedent
 
+import descriptor_schema
 import element_table
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "726ef3493297dec51e6225ddf31652249c78befde2dd6ca214c0985332ff776d"
+SNAPSHOT_SHA256 = "ee54049b55db46e6148894a69d1cf00cc8b9f0f2d416e630ce27ac0f3e3bd8c8"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -112,6 +113,33 @@ REFLECT_METHODS = {
 CANONICAL = "sec-canonicalnumericindexstring"
 CANONICAL_SOURCE = DIRECTORY / "canonical.hthr"
 TYPED_METHODS = DIRECTORY / "typed_methods.hthr"
+DESC_ACCESS = "sec-isaccessordescriptor"
+DESC_DATA = "sec-isdatadescriptor"
+DESC_GENERIC = "sec-isgenericdescriptor"
+DESC_COMPLETE = "sec-completepropertydescriptor"
+DESCRIPTOR_CLASS = {
+    DESC_ACCESS: "IsAccessorDescriptor",
+    DESC_DATA: "IsDataDescriptor",
+    DESC_GENERIC: "IsGenericDescriptor",
+}
+DESCRIPTOR_RULES = {
+    **{k: f"{name} ( _Desc_: a Property Descriptor, ): a Boolean" for k, name in DESCRIPTOR_CLASS.items()},
+    DESC_COMPLETE: "CompletePropertyDescriptor ( _Desc_: a Property Descriptor, ): ~unused~",
+}
+DESCRIPTOR_SOURCE = DIRECTORY / "descriptor_kind.hthr"
+VALIDATE_DESC = "sec-validateandapplypropertydescriptor"
+COMPATIBLE_DESC = "sec-iscompatiblepropertydescriptor"
+DEFINE_ORDINARY = "sec-ordinarydefineownproperty"
+DEFINE_RULES = {
+    VALIDATE_DESC: ("ValidateAndApplyPropertyDescriptor ( _O_: an Object or *undefined*, "
+                    "_P_: a property key, _extensible_: a Boolean, _Desc_: a Property Descriptor, "
+                    "_current_: a Property Descriptor or *undefined*, ): a Boolean"),
+    COMPATIBLE_DESC: ("IsCompatiblePropertyDescriptor ( _Extensible_: a Boolean, _Desc_: a Property Descriptor, "
+                      "_Current_: a Property Descriptor or *undefined*, ): a Boolean"),
+    DEFINE_ORDINARY: f"OrdinaryDefineOwnProperty ( {PROPERTY}_Desc_: a Property Descriptor, {MAY_THROW}",
+}
+DEFINE_SOURCE = DIRECTORY / "define_property.hthr"
+DESCRIPTORS = DESCRIPTOR_RULES | DEFINE_RULES
 ORDINARY_OWN = "sec-ordinarygetownproperty"
 OWN_LOOKUP = DIRECTORY / "own_lookup.hthr"
 TYPED_OWN = DIRECTORY / "typed_own.hthr"
@@ -612,6 +640,7 @@ HEADERS = {
     **TYPED_CONSTRUCTION,
     **TYPED_ELEMENT_OPS,
     **INDEX_KEYS,
+    **DESCRIPTORS,
     **REFLECT_METHODS,
     **FORMAT_HEADERS,
     **WIDTH_HEADERS,
@@ -752,6 +781,7 @@ class Algorithm:
     accessor_field: str = ""
     conversion: ConversionTable | None = None
     elements: tuple[element_table.Row, ...] = ()
+    attributes: descriptor_schema.Attributes | None = None
 
     def line(self, index):
         if self.conversion and index >= self.conversion.steps_before:
@@ -1084,6 +1114,7 @@ def extract(full_source: bytes):
     excerpt = [v for k, v in parts.items() if k not in nested]
     excerpt.append(table(text, FUNCTION_TABLE))
     excerpt.append(table(text, element_table.TABLE))
+    excerpt.extend((descriptor_schema.classification(text), table(text, descriptor_schema.TABLE)))
     excerpt.append(rounding_definitions(text))
     excerpt.append(format_types(text))
     excerpt.append(truncation(text))
@@ -1128,6 +1159,10 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
         truncation(snapshot)
     wanted = headers | productions
     parts = clauses(snapshot, {c: None for root in wanted for c in subtree(root)})
+    attributes = None
+    if headers.keys() & DESCRIPTORS.keys():
+        attributes = descriptor_schema.read(descriptor_schema.classification(snapshot),
+                                            table(snapshot, descriptor_schema.TABLE))
     elements = element_table.read(table(snapshot, element_table.TABLE)) if headers.keys() & ELEMENT_TABLE_USERS.keys() else ()
     fields = private_fields(snapshot) if headers.keys() & PRIVATE_HEADERS.keys() else {}
     if headers.keys() & CLASS_HEADERS.keys():
@@ -1187,7 +1222,8 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
             steps = tuple(dedent(body).strip("\n").splitlines())
             seen[production] = Algorithm(clause, production, steps + nested, 1 + snapshot.count("\n", 0, first),
                                          production or actual, params, receiver, conversion=conversion,
-                                         elements=elements if clause in ELEMENT_TABLE_USERS else ())
+                                         elements=elements if clause in ELEMENT_TABLE_USERS else (),
+                                         attributes=attributes if clause in DESCRIPTORS else None)
             production = ""
         if production or seen.keys() != expected.keys():
             raise ValueError(f"{clause}: missing algorithm for {production or expected.keys() - seen.keys()}")
