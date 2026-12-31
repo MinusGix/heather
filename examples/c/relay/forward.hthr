@@ -1,0 +1,99 @@
+// Returning through a forwarding tail jump. The mapped source argument,
+// the exact entry and return views, and the provider's source outcome
+// all stay visible. Only assume a provider contract to go past its entry.
+export import self::transfer;
+export import examples::c::object::returning;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Path;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Forward {
+    fn value(w: View) → u32 { w.gpr.rax.resize(32) }
+
+    // The source promotion and the provider prototype are independent
+    // of any particular high bits left in the return register.
+    inductive Kind {
+        discard,
+        status,
+    }
+
+    fn Kind::reply(k: Kind, w: View) → Option<u32> {
+        match k {
+            discard => None,
+            status => Some(value(w)),
+        }
+    }
+
+    struct Contract<A, S>(q: Source::Relay::Context<A, S>) {
+        locate: A → Linear,
+        accept: View → Sort,
+        records: S → View → Sort,
+    }
+
+    struct Reports<A, S>(q: Source::Relay::Context<A, S>, c: Contract(q), d: Source::Relay::Definition, kind: Kind, z: View) {
+        state: S,
+        service: q.Call(d.call, kind.reply(z), state),
+        seen: c.records(state, z),
+    }
+
+    fn Requires<A, S>({ q: Source::Relay::Context<A, S> }, c: Contract(q), t: Target, v: View) → Sort {
+        t.pointer(v) = c.locate(q.arg) ∧ c.accept(v)
+    }
+
+    struct Normal<A, S>(q: Source::Relay::Context<A, S>, c: Contract(q), src: Source::Text, d: Source::Relay::Definition,
+        v, w: View) {
+        state: S,
+        run: Source::Relay::Run(q, src, d, state, Source::Relay::Exit::normal),
+        seen: c.records(state, w),
+        back: HasReturned(v, w),
+    }
+
+    theorem points(t: Target, v: View, pc: Linear): t.pointer(v.at(pc)) = t.pointer(v) {
+        match t {
+            sysv => Refl(),
+            windows => Refl(),
+        }
+    }
+
+    theorem Tail::run<A, S>(
+        { r: Reloc::Route }, { k: Mode }, { src: Source::Text }, { d: Source::Relay::Definition },
+        h: Tail(r, k, src, d),
+        { own: Rights }, { bias: Linear }, { v: View },
+        sound: Rights::Sound(own),
+        installed: r.body.Loaded(own, bias),
+        here: v.rip = r.pc(bias),
+        ready: Ready(k, own, v.mem, r.target(bias)),
+        call: Called(own, v),
+        { q: Source::Relay::Context<A, S> }, c: Contract(q), kind: Kind,
+        arg: r.body.abi.pointer(v) = c.locate(q.arg),
+        accept: c.accept(v.at(k.dest(v.mem, r.target(bias)))),
+        provider: Returning::Implements(own, k.dest(v.mem, r.target(bias)), λ u => Requires(c, r.body.abi, u),
+            λ _ z => Reports(q, c, d, kind, z)),
+    ): Eventually(own, λ (w: View) => Normal(q, c, src, d, v, w), v) {
+        let pc := k.dest(v.mem, r.target(bias));
+        let done := λ (w: View) => Normal(q, c, src, d, v, w);
+        let post := λ (_: View) (z: View) => Reports(q, c, d, kind, z);
+        Eventually::then(own := own, P := Reach(v, pc), Q := done, v := v, h.jump(own := own, bias := bias, v := v, sound, installed, here, ready), λ u arrived => {
+            have at: u = v.at(pc) := arrived;
+            rw(at);
+            let z := v.at(pc);
+            have input: Requires(c, r.body.abi, z) := ⟨points(r.body.abi, v, pc).trans(arg), accept⟩;
+            have called: Called(own, z) := Called::mk(call.readable, call.lands, call.up);
+            Eventually::weaken(own := own, P := Returning::Reply(post, z), Q := done, v := z,
+                provider(z, Refl(), called, input), λ w reply => {
+                    let f := reply.outcome;
+                    let b := reply.back;
+                    have next: Source::Relay::Follows(d.failure, kind.reply(w), Source::Relay::Exit::normal) := {
+                        rw(h.plain);
+                        Refl()
+                    };
+                    Normal::mk(f.state, Source::Relay::Run::mk(h.parsed, kind.reply(w), f.service, next), f.seen,
+                        HasReturned::mk(b.rip, b.rsp, b.saved, b.kept, b.up))
+                })
+        })
+    }
+}

@@ -1,0 +1,86 @@
+// A whole linked symbol and its first instruction. Bind the original
+// displacement field, the imported name, the linked bytes and the
+// address reached for any common load bias.
+export import self::jump;
+export import self::eval;
+export import examples::c::object::route;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::window;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Forward {
+    namespace Mode(k: Mode) {
+        fn abi → Target {
+            match k {
+                near => Target::sysv,
+                slot => Target::windows,
+            }
+        }
+
+        fn name(f: Source::Text) → Source::Text {
+            match k {
+                near => f,
+                slot => b"__imp_" ++ f,
+            }
+        }
+
+        fn original → List<Byte> {
+            match k {
+                near => [0xe9, 0, 0, 0, 0],
+                slot => [0x48, 0xff, 0x25, 0, 0, 0, 0],
+            }
+        }
+    }
+
+    fn Starts(k: Mode, d: ℕ, code: Code) → Sort {
+        match code {
+            [] => False,
+            [l, .._] => l.instr = k.op(d) ∧ l.size() = k.size(),
+        }
+    }
+
+    theorem first(k: Mode, d: ℕ, code: Code, h: Starts(k, d, code)): First(k, d, code) {
+        match code {
+            [] => false_elim(h),
+            [l, ..more] => First::mk(l, more, Refl(), h.left, h.right),
+        }
+    }
+
+    struct Tail(r: Reloc::Route, k: Mode, src: Source::Text, d: Source::Relay::Definition) {
+        parsed: Source::Relay::read(src) = Some(d),
+        plain: d.failure = None,
+        whole: Reloc::Whole(r.body, d.id, r.part),
+        abi: r.body.abi = k.abi(),
+        basic: r.body.features = [],
+        before: r.body.r.before.slice(0, k.size()) = Some(k.original()),
+        binding: Reloc::Reference(r.body, k.name(d.call), Reloc::call_use(k.abi()), k.size() - 4, r.dest, r.sym, r.index),
+        disp: ℕ,
+        starts: Starts(k, disp, r.part.code),
+        location: bv(r.part.fragment.pc + (k.size() + disp), 64) = bv(r.dest, 64),
+    }
+
+    theorem Tail::jump(
+        { r: Reloc::Route }, { k: Mode }, { src: Source::Text }, { d: Source::Relay::Definition },
+        h: Tail(r, k, src, d),
+        { own: Rights }, { bias: Linear }, { v: View },
+        sound: Rights::Sound(own),
+        installed: r.body.Loaded(own, bias),
+        here: v.rip = r.pc(bias),
+        ready: Ready(k, own, v.mem, r.target(bias)),
+    ): Eventually(own, Reach(v, k.dest(v.mem, r.target(bias))), v) {
+        have pg: Program(own, v.rip, r.part.code) := {
+            rw(here);
+            h.whole.basic(own := own, bias := bias, h.basic, sound, installed)
+        };
+        have address: v.rip + bv(k.size(), 64) + bv(h.disp, 64) = r.target(bias) :=
+            r.part.fragment.relative(bias, v.rip, k.size(), h.disp, r.dest, here, h.location);
+        have go := first(k, h.disp, r.part.code, h.starts).step(own := own, v := v, pg, { rw(address); ready });
+        rw(address) in go;
+        go
+    }
+}
