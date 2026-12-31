@@ -1,0 +1,87 @@
+// Induct over the actual C stores. At the end of each iteration the
+// machine is ready for another load or owes the final zero store.
+export import self::correspond;
+import std::core::result;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Strings {
+    theorem Tested::again(
+        { f: Form }, { t: Target }, { q: Input(t) }, { len: ℕ }, { i: u64 }, { x: u8 }, { mem: Store::Cells },
+        { v: View },
+        h: Tested(f, t, q, len, i, x, mem, v),
+        p: Program(q.own, q.v.rip, f.code(t)),
+        nz: x ≠ 0,
+    ): Eventually(q.own, Waiting(f, t, q, len, i + 1, mem), v) {
+        have at: v.rip = q.v.rip + bv(f.more(t), 64) := match h.at {
+            Inl(hit) => false_elim(nz(hit.left)),
+            Inr(go) => go.right,
+        };
+        have size: Transfer::job(t, v).n = q.c.n := { rw(h.state.stable.args); q.count };
+        have next := advance(f, t, p, v, at);
+        Eventually::weaken(own := q.own, P := Advanced(f, t, q.v.rip, v),
+            Q := Waiting(f, t, q, len, i + 1, mem), v := v, next,
+            λ w step => match step {
+                Inl(last) => {
+                    have ⟨eq, finish⟩ := last;
+                    have ready := h.state.stays(finish.same, finish.memory);
+                    have address := finish.address;
+                    have cancel: i + 1 - 1 = i := by omega;
+                    rw(size, h.index) in eq;
+                    rw(h.state.stable.args, h.index) in address;
+                    Waiting::mk(ready, Inl(⟨eq.symm, finish.at, { rw(cancel); address }⟩))
+                },
+                Inr(go) => {
+                    have ⟨ne, cont⟩ := go;
+                    have ready := h.state.stays(cont.same, cont.memory);
+                    have index := cont.index;
+                    rw(size, h.index) in ne;
+                    rw(h.index) in index;
+                    Waiting::mk(ready, Inr(⟨λ eq => ne(eq.symm), cont.at, index⟩))
+                },
+            })
+    }
+
+    namespace Input({ t: Target }, q: Input(t)) {
+        theorem first(
+            f: Form,
+            p: Program(q.own, q.v.rip, f.code(t)),
+            len: ℕ,
+            nonempty: q.c.n ≠ 0,
+        ): Eventually(q.own, Waiting(f, t, q, len, 0, q.c.before), q.v) {
+            have begin := start(f, t, p, q.v, q.called, Refl());
+            Eventually::weaken(own := q.own, P := Started(f, t, q.v.rip, q.v),
+                Q := Waiting(f, t, q, len, 0, q.c.before), v := q.v, begin, λ w step => match step {
+                    Inl(done) => false_elim(nonempty(q.count.symm.trans(done.left))),
+                    Inr(go) => {
+                        have ready := go.right;
+                        Waiting::mk(q.initial(len).stays(ready.same, ready.memory),
+                            Inr(⟨λ eq => nonempty(eq.symm), ready.at, ready.index⟩))
+                    },
+                })
+        }
+
+        theorem prefix(
+            f: Form,
+            p: Program(q.own, q.v.rip, f.code(t)),
+            { len: ℕ },
+            b: Budget(t, q, len), nonempty: q.c.n ≠ 0,
+            { k: u64 }, { mem: Store::Cells },
+            path: Store::StringCopy::Prefix(q.c, k, mem),
+            fits: k.to_nat() <= len,
+        ): Eventually(q.own, Waiting(f, t, q, len, k, mem), q.v) {
+            match path generalizing (fits) {
+                Store::StringCopy::Prefix::start => q.first(f, p, len, nonempty),
+                Store::StringCopy::Prefix::more(pos, prev_mem, next_mem, octet, _, below_n, got_byte, put_byte, not_zero) with (ih) => {
+                    have room: pos.to_nat() < len := by omega;
+                    let wait := Waiting(f, t, q, len, pos, prev_mem);
+                    let test := Tested(f, t, q, len, pos, octet, next_mem);
+                    let cont := Waiting(f, t, q, len, pos + 1, next_mem);
+                    have done := Eventually::then(own := q.own, P := wait, Q := test, v := q.v,
+                        ih(le_of_lt(room)), λ w ready => ready.step(p, b, octet, next_mem, room, below_n, got_byte, put_byte));
+                    Eventually::then(own := q.own, P := test, Q := cont, v := q.v, done, λ w at => at.again(p, not_zero))
+                },
+            }
+        }
+    }
+}

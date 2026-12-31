@@ -1,0 +1,75 @@
+// Match the source prefix with the processor's next load, or with
+// the clearing store when the prefix has just filled the destination.
+export import self::state;
+import std::core::result;
+import std::tactic::ground;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Strings {
+    struct Waiting(f: Form, t: Target, q: Input(t), len: ℕ, i: u64, mem: Store::Cells, v: View) {
+        state: State(t, q, len, mem, v),
+        at: (i = q.c.n ∧ v.rip = q.v.rip + bv(f.last(t), 64) ∧ f.clear_at(t, v) = q.dest() + (i - 1))
+            ∨ (i ≠ q.c.n ∧ v.rip = q.v.rip + bv(f.head(), 64) ∧ f.index(t, v) = i),
+    }
+
+    struct Tested(f: Form, t: Target, q: Input(t), len: ℕ, i: u64, x: u8, mem: Store::Cells, v: View) {
+        state: State(t, q, len, mem, v),
+        index: f.index(t, v) = i,
+        at: (x = 0 ∧ v.rip = q.v.rip + bv(f.hit(t), 64)) ∨ (x ≠ 0 ∧ v.rip = q.v.rip + bv(f.more(t), 64)),
+    }
+
+    namespace State(
+        { t: Target }, { q: Input(t) }, { len: ℕ }, { mem: Store::Cells }, { v: View }, h: State(t, q, len, mem, v),
+    ) {
+        theorem write(
+            i: u64, x: u8, out: Store::Cells,
+            inside: i.to_nat() < len,
+            wrote: q.c.Write(i, mem, x) = Ok(out),
+        ): q.layout.Represents(out, v.mem.write(1, q.dest() + i, x)) ∧ q.Frame(len, v.mem.write(1, q.dest() + i, x)) {
+            have rep := q.layout.write(q.c.dst, 0, i, x, q.dest(), q.dst, mem, out, v.mem, h.represents, wrote);
+            have frame: q.Frame(len, v.mem.write(1, q.dest() + i, x)) := λ a outside => {
+                have other: a ≠ q.dest() + i := λ eq => outside({ rw(eq); q.inside(len, i, inside) });
+                Bytewise::write_there(v.mem, q.dest() + i, x, a, other).trans(h.frame(a, outside))
+            };
+            ⟨rep, frame⟩
+        }
+    }
+
+    namespace Waiting(
+        { f: Form }, { t: Target }, { q: Input(t) }, { len: ℕ }, { i: u64 }, { mem: Store::Cells }, { v: View },
+        h: Waiting(f, t, q, len, i, mem, v),
+    ) {
+        theorem step(
+            p: Program(q.own, q.v.rip, f.code(t)), b: Budget(t, q, len),
+            x: u8, out: Store::Cells,
+            inside: i.to_nat() < len, low: i < q.c.n, read: q.c.Read(i, mem) = Ok(x),
+            wrote: q.c.Write(i, mem, x) = Ok(out),
+        ): Eventually(q.own, Tested(f, t, q, len, i, x, out), v) {
+            have head: v.rip = q.v.rip + bv(f.head(), 64) ∧ f.index(t, v) = i := match h.at {
+                Inl(full) => { rw(full.left) in low; false_elim(lt_irrefl(_, low)) },
+                Inr(go) => go.right,
+            };
+            have args := h.state.stable.args;
+            have reads := b.read(i, inside);
+            have writes := b.write(i, inside);
+            have run :=
+                transfer(f, t, p, v, head.left, { rw(args, head.right); reads }, { rw(args, head.right); writes });
+            have byte := q.layout.read(q.c.src, 1, i, x, q.source(), q.src, mem, v.mem, h.state.represents, read);
+            have src: v.mem(Transfer::job(t, v).from + f.index(t, v)) = x := { rw(args, head.right); byte };
+            have dst: Transfer::job(t, v).to + f.index(t, v) = q.dest() + i := { rw(args, head.right); Refl() };
+            have saved := h.state.write(i, x, out, inside, wrote);
+            Eventually::weaken(own := q.own, P := Pass(f, t, q.v.rip, v), Q := Tested(f, t, q, len, i, x, out),
+                v := v, run, λ w pass => {
+                    have m := pass.memory;
+                    have branch := pass.branch;
+                    rw(src, dst) in m;
+                    rw(src) in branch;
+                    have state: State(t, q, len, out, w) := State::mk(
+                        h.state.stable.trans(pass.same), { rw(m); saved.left }, { rw(m); saved.right },
+                    );
+                    Tested::mk(state, pass.index.trans(head.right), branch)
+                })
+        }
+    }
+}

@@ -1,0 +1,120 @@
+// The address map and the stack belong to this invocation. The
+// footprint below is the number of bytes actually visited. A null
+// pointer at zero length and a huge bound on a short string are allowed.
+export import self::access;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Strings {
+    struct Input(t: Target) {
+        own: Rights,
+        v: View,
+        c: Store::StringCopy::Call,
+        layout: Transfer::Layout(c.space),
+        called: Called(own, v),
+        dst: layout.address(c.dst, Transfer::job(t, v).to),
+        src: layout.address(c.src, Transfer::job(t, v).from),
+        count: Transfer::job(t, v).n = c.n,
+        init: layout.Represents(c.before, v.mem),
+    }
+
+    namespace Input({ t: Target }, q: Input(t)) {
+        fn dest → Linear { Transfer::job(t, q.v).to }
+
+        fn source → Linear { Transfer::job(t, q.v).from }
+
+        fn written(len: ℕ) → Range { Range::mk(q.dest(), len) }
+
+        fn Frame(len: ℕ, m: Bytewise) → Sort {
+            (a: Linear) → ¬q.written(len).Has(a) → m(a) = q.v.mem(a)
+        }
+    }
+
+    struct Budget(t: Target, q: Input(t), len: ℕ) {
+        reads: q.own.Reads(Range::mk(q.source(), len)),
+        writes: q.own.Writes(q.written(len)),
+        apart: q.v.top().Apart(q.written(len)),
+    }
+
+    struct State(t: Target, q: Input(t), len: ℕ, mem: Store::Cells, w: View) {
+        stable: Same(t, q.v, w),
+        represents: q.layout.Represents(mem, w.mem),
+        frame: q.Frame(len, w.mem),
+    }
+
+    struct Output(t: Target, q: Input(t), len: ℕ, value: u64, after: Store::Cells, w: View) {
+        returned: HasReturned(q.v, w),
+        regs: Preserved(q.v, w),
+        value_in_rax: w.gpr.rax = value,
+        represents: q.layout.Represents(after, w.mem),
+        frame: q.Frame(len, w.mem),
+    }
+
+    theorem Preserved::trans({ u, v, w: View }, a: Preserved(u, v), b: Preserved(v, w)): Preserved(u, w) {
+        ⟨b.saved.trans(a.saved), b.kept.trans(a.kept), b.rsi.trans(a.rsi), b.rdi.trans(a.rdi),
+            b.vectors.trans(a.vectors), b.df.trans(a.df)⟩
+    }
+
+    theorem Same::trans({ t: Target }, { u, v, w: View }, a: Same(t, u, v), b: Same(t, v, w)): Same(t, u, w) {
+        ⟨a.regs.trans(b.regs), b.sp.trans(a.sp), b.args.trans(a.args)⟩
+    }
+
+    theorem Input::initial({ t: Target }, q: Input(t), len: ℕ): State(t, q, len, q.c.before, q.v) {
+        ⟨⟨⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, Refl(), Refl()⟩, q.init, λ _ _ => Refl()⟩
+    }
+
+    namespace Budget({ t: Target }, { q: Input(t) }, { len: ℕ }, b: Budget(t, q, len)) {
+        theorem read(i: u64, inside: i.to_nat() < len): q.own.Reads(Range::mk(q.source() + i, 1)) {
+            have one := Range::byte(q.source(), len, i.to_nat(), inside);
+            rw(word(i)) in one;
+            λ a at => b.reads(a, one(a, at))
+        }
+
+        theorem write(i: u64, inside: i.to_nat() < len): q.own.Writes(Range::mk(q.dest() + i, 1)) {
+            have one := Range::byte(q.dest(), len, i.to_nat(), inside);
+            rw(word(i)) in one;
+            λ a at => b.writes(a, one(a, at))
+        }
+    }
+
+    theorem Input::inside(
+        { t: Target }, q: Input(t), len: ℕ, i: u64,
+        low: i.to_nat() < len,
+    ): q.written(len).Has(q.dest() + i) {
+        have here := Range::at(q.dest(), len, i.to_nat(), low);
+        rw(word(i)) in here;
+        here
+    }
+
+    namespace State(
+        { t: Target }, { q: Input(t) }, { len: ℕ }, { mem: Store::Cells }, { v: View }, h: State(t, q, len, mem, v),
+    ) {
+        theorem top: v.top() = q.v.top() { rw(View::top, h.stable.sp) }
+
+        theorem back(b: Budget(t, q, len)): v.returnTo() = q.v.returnTo() {
+            rw(View::returnTo, h.stable.sp);
+            Bytewise::same_word(v.mem, q.v.mem, 64, 8, q.v.gpr.rsp, λ a at => h.frame(a, b.apart(a, at)))
+        }
+
+        theorem callable(b: Budget(t, q, len)): Called(q.own, v) {
+            Called::mk({ rw(h.top); q.called.readable }, { rw(h.back(b)); q.called.lands },
+                h.stable.regs.df.trans(q.called.up))
+        }
+
+        theorem stays({ w: View }, same: Same(t, v, w), memory: w.mem = v.mem): State(t, q, len, mem, w) {
+            ⟨h.stable.trans(same), { rw(memory); h.represents }, { rw(memory); h.frame }⟩
+        }
+
+        theorem finish(
+            b: Budget(t, q, len),
+            { w: View }, { value: u64 }, { m: Bytewise }, { after: Store::Cells },
+            out: Exit(v, value, m, w),
+            represents: q.layout.Represents(after, m),
+            frame: q.Frame(len, m),
+        ): Output(t, q, len, value, after, w) {
+            have regs := h.stable.regs.trans(out.regs);
+            have returned := HasReturned::mk(out.returned.rip.trans(h.back(b)),
+                { rw(out.returned.rsp, h.stable.sp) }, regs.saved, regs.kept, out.returned.up);
+            ⟨returned, regs, out.result, { rw(out.memory); represents }, { rw(out.memory); frame }⟩
+        }
+    }
+}

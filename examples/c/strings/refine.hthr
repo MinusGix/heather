@@ -1,0 +1,64 @@
+// The source trace drives the x86 proof. Termination of the source
+// comes from the C rules. Only a successful source call constrains
+// the compiled result, and only its actual footprint needs rights.
+export import self::finish;
+import std::core::option;
+import std::core::result;
+import std::tactic::ground;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Strings::Input({ t: Target }, q: Input(t)) {
+    theorem run(
+        f: Form,
+        p: Program(q.own, q.v.rip, f.code(t)),
+        { why: Store::StringCopy::Stop }, { after: Store::Cells },
+        path: Store::StringCopy::Trace(q.c, why, after),
+        b: Budget(t, q, why.extent(q.c.n)),
+    ): Eventually(q.own, Output(t, q, why.extent(q.c.n), why.value(error(t)), after), q.v) {
+        match path generalizing (b) {
+            empty(zero) => q.empty(f, p, b, zero),
+            found(i, prev_mem, out, prefix, below_n, got_byte, put_byte) =>
+                q.found(f, p, i, b, prev_mem, out, prefix, below_n, got_byte, put_byte),
+            truncated(prev_mem, out, prefix, positive, zero) => {
+                let n := q.c.n.to_nat();
+                let wait := Waiting(f, t, q, n, q.c.n, prev_mem);
+                let done := Output(t, q, n, error(t), out);
+                have full := q.prefix(f, p, b, positive, prefix, le_refl(n));
+                Eventually::then(own := q.own, P := wait, Q := done, v := q.v, full,
+                    λ v ready => ready.result(p, b, positive, out, zero))
+            },
+        }
+    }
+
+    fn Permitted → Sort {
+        (why: Store::StringCopy::Stop) → (mem: Store::Cells) →
+            Store::StringCopy::Trace(q.c, why, mem) → Budget(t, q, why.extent(q.c.n))
+    }
+
+    fn Agrees(x: Source::Strings::Input, value: u64, out: Store::Cells, w: View) → Sort {
+        ∃ why: Store::StringCopy::Stop, Store::StringCopy::Trace(q.c, why, out)
+            ∧ value = why.value(error(t))
+            ∧ Output(t, q, why.extent(q.c.n), value, out, w)
+            ∧ q.c.From(x, Ok((w.gpr.rax, out)))
+    }
+
+    theorem refines(
+        f: Form,
+        p: Program(q.own, q.v.rip, f.code(t)),
+        x: Source::Strings::Input,
+        parsed: x.read() = Some(Source::Strings::program(error(t))),
+        value: u64, out: Store::Cells,
+        source: q.c.From(x, Ok((value, out))),
+        rights: q.Permitted(),
+    ): Eventually(q.own, q.Agrees(x, value, out), q.v) {
+        have ⟨why, after, trace, equal⟩ := q.c.returns(x, error(t), parsed, value, out).mp(source);
+        have same: value = why.value(error(t)) ∧ out = after := by ground(equal);
+        rw(-same.right) in trace;
+        have ran := q.run(f, p, trace, rights(why, out, trace));
+        rw(-same.left) in ran;
+        Eventually::weaken(own := q.own, P := Output(t, q, why.extent(q.c.n), value, out),
+            Q := q.Agrees(x, value, out), v := q.v, ran,
+            λ w done => ⟨why, trace, same.left, done, { rw(done.value_in_rax); source }⟩)
+    }
+}

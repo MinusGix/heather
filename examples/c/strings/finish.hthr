@@ -1,0 +1,90 @@
+// Relate the three ways of returning to the original caller, including
+// the bytes outside the written range and the value on the stack.
+export import self::prefix;
+import std::core::result;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Strings {
+    theorem Tested::result(
+        { f: Form }, { t: Target }, { q: Input(t) }, { len: ℕ }, { i: u64 }, { mem: Store::Cells }, { v: View },
+        h: Tested(f, t, q, len, i, 0, mem, v),
+        p: Program(q.own, q.v.rip, f.code(t)),
+        b: Budget(t, q, len),
+    ): Eventually(q.own, Output(t, q, len, Store::StringCopy::Stop::at_zero(i).value(error(t)), mem), v) {
+        have at: v.rip = q.v.rip + bv(f.hit(t), 64) := match h.at {
+            Inl(hit) => hit.right,
+            Inr(go) => false_elim(go.left(Refl())),
+        };
+        have ret := answer(f, t, p, v, at, h.state.callable(b));
+        let out := Output(t, q, len, Store::StringCopy::Stop::at_zero(i).value(error(t)), mem);
+        Eventually::weaken(own := q.own, P := Exit(v, counted(f, t, v), v.mem), Q := out, v := v, ret,
+            λ w done => { rw(counted, h.index) in done; h.state.finish(b, done, h.state.represents, h.state.frame) })
+    }
+
+    theorem Waiting::result(
+        { f: Form }, { t: Target }, { q: Input(t) }, { mem: Store::Cells }, { v: View },
+        h: Waiting(f, t, q, q.c.n.to_nat(), q.c.n, mem, v),
+        p: Program(q.own, q.v.rip, f.code(t)),
+        b: Budget(t, q, q.c.n.to_nat()),
+        nonempty: q.c.n ≠ 0,
+        out: Store::Cells,
+        zero: q.c.Write(q.c.n - 1, mem, 0) = Ok(out),
+    ): Eventually(q.own, Output(t, q, q.c.n.to_nat(), error(t), out), v) {
+        have last: v.rip = q.v.rip + bv(f.last(t), 64) ∧ f.clear_at(t, v) = q.dest() + (q.c.n - 1) :=
+            match h.at {
+                Inl(full) => full.right,
+                Inr(more) => false_elim(more.left(Refl())),
+            };
+        let n := q.c.n.to_nat();
+        have low: (q.c.n - 1).to_nat() < n := by omega;
+        have safe: ¬v.top().Has(f.clear_at(t, v)) := {
+            rw(last.right, h.state.top);
+            λ top => b.apart(_, top, q.inside(n, q.c.n - 1, low))
+        };
+        have write := b.write(q.c.n - 1, low);
+        have after := h.state.write(q.c.n - 1, 0, out, low, zero);
+        have ret := truncate(f, t, p, v, last.left, h.state.callable(b), { rw(last.right); write }, safe);
+        Eventually::weaken(own := q.own, P := Exit(v, error(t), v.mem.write(1, f.clear_at(t, v), bv(0, 8))),
+            Q := Output(t, q, n, error(t), out), v := v, ret,
+            λ w done => { rw(last.right) in done; h.state.finish(b, done, after.left, after.right) })
+    }
+
+    namespace Input({ t: Target }, q: Input(t)) {
+        theorem empty(
+            f: Form,
+            p: Program(q.own, q.v.rip, f.code(t)), b: Budget(t, q, 0), zero: q.c.n = 0,
+        ): Eventually(q.own, Output(t, q, 0, 0, q.c.before), q.v) {
+            have begin := start(f, t, p, q.v, q.called, Refl());
+            have initial := q.initial(0);
+            Eventually::weaken(own := q.own, P := Started(f, t, q.v.rip, q.v), Q := Output(t, q, 0, 0, q.c.before),
+                v := q.v, begin, λ w step => match step {
+                    Inl(done) => initial.finish(b, done.right, initial.represents, initial.frame),
+                    Inr(go) => false_elim(go.left(q.count.trans(zero))),
+                })
+        }
+
+        theorem found(
+            f: Form,
+            p: Program(q.own, q.v.rip, f.code(t)),
+            i: u64,
+            b: Budget(t, q, i.to_nat() + 1),
+            mem, out: Store::Cells,
+            path: Store::StringCopy::Prefix(q.c, i, mem),
+            low: i < q.c.n,
+            read: q.c.Read(i, mem) = Ok(0),
+            wrote: q.c.Write(i, mem, 0) = Ok(out),
+        ):
+            Eventually(q.own, Output(t, q, i.to_nat() + 1, Store::StringCopy::Stop::at_zero(i).value(error(t)), out), q.v)
+        {
+            let len := i.to_nat() + 1;
+            let wait := Waiting(f, t, q, len, i, mem);
+            let test := Tested(f, t, q, len, i, 0, out);
+            let done := Output(t, q, len, Store::StringCopy::Stop::at_zero(i).value(error(t)), out);
+            have run := q.prefix(f, p, b, by omega, path, by omega);
+            have hit := Eventually::then(own := q.own, P := wait, Q := test, v := q.v, run,
+                λ v ready => ready.step(p, b, 0, out, by omega, low, read, wrote));
+            Eventually::then(own := q.own, P := test, Q := done, v := q.v, hit, λ w at => at.result(p, b))
+        }
+    }
+}
