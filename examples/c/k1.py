@@ -36,3 +36,19 @@ def check(path, root=".", wire=None, seconds=120, arena_fuel=100_000_000):
         print("  arena replay", replay["entries"], "entries", flush=True)
         report["arena"] = {key: replay[key] for key in ("entries", "axioms", "unfinished", "dependent")}
     return report
+
+
+def verify_replay(folder, name, record):
+    """Check both the proposed proof and the wire identified by the receipt."""
+    from read import sha256
+
+    path = folder / (name + ".hthr")
+    source = record.get("certificate_sha256", record.get("sha256"))
+    arena = record["arena"]
+    require(record["declarations"] > 0 and arena["entries"] > 0
+            and not any([record["axioms"], arena["axioms"], arena["unfinished"], arena["dependent"]]),
+            f"incomplete replay for {path}")
+    require(sha256(path.read_bytes()) == source, f"proof changed for {path}")
+    require(sha256(path.with_suffix(".k1").read_bytes()) == record["wire_sha256"],
+            f"replayed file changed for {path}")
+    return arena["entries"]

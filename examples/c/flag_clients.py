@@ -57,7 +57,7 @@ def archive(folder, windows, options, clang):
                    "proof_sha256": proof["sha256"], "functions": {n: rows[n] for n in CALLS}}
 
 
-def direct(exe, windows, info):
+def direct(exe, windows, info, counts=CALLS):
     """A binutils cross-check of the calls and the loaded bytes, outside the kernel."""
     image = Image(exe, "windows" if windows else "linux")
     listing = invoke(["objdump", "-dw", "--disassemble=main", exe])
@@ -69,7 +69,7 @@ def direct(exe, windows, info):
         dest = pc + 5 + int.from_bytes(raw[1:], "little", signed=True)
         calls.setdefault(dest, []).append(pc)
     sites = {}
-    for name, count in CALLS.items():
+    for name, count in counts.items():
         addr = image.address(name)
         expected = bytes.fromhex("".join(info["functions"][name]["machine"]["instructions"]))
         offset, code = image.block(addr, len(expected), b"CODE")
