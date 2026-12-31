@@ -910,7 +910,7 @@ def audit(args):
         mod = job["name"]
         area = mod.split("::")[0] if "::" in mod else (mod or "(root)")
         for name, target, count_, self_ns, _tot_ns in job.get("phases", []):
-            key = f"{name}:{target}" if target and name in ("kernel", "tactic") else name
+            key = f"{name}:{target}" if target and name in ("kernel", "tactic", "elab") else name
             s = self_ns / 1e9
             phase_self[key] += s
             phase_count[key] += count_

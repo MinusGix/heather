@@ -181,7 +181,10 @@ theorem word_stop(
     off: ¬(j <= 512 - size),
 ): 512 < j.to_nat() + size.to_nat() {
     // workaround: [[omega-word-stop-fuel]]. Ask for the word order under the sum bound.
-    lt_of_not_le(512, j.to_nat() + size.to_nat(), λ room => off(by omega))
+    match lt_or_ge(512, j.to_nat() + size.to_nat()) {
+        Inl(h) => h,
+        Inr(le) => false_elim(off(by omega)),
+    }
 }
 
 namespace Pages({ count: u64 }) {

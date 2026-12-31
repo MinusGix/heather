@@ -507,6 +507,7 @@ impl Elab<'_, '_> {
     /// last state and by `leave.2` from what the function returns. `all` are
     /// the variables that the loop changes.
     pub(super) fn library_loop(&mut self, stmt: s::StmtId, head: Head, body: Index, all: &[usize], leave: Option<[E; 3]>, d: usize) -> Result<E> {
+        let _phase = trace::phase_of("elab", "loops");
         let early = self.ends_early(body);
         if early == Some(true) && leave.is_none() { return Err(self.cannot_leave("return")) }
         let (outer, lets, known, starts) = (self.ctx.len(), self.lets.len(), self.facts.len(), self.starts.len());
@@ -931,6 +932,7 @@ impl Elab<'_, '_> {
     /// `for x in &mut from`. It goes over the list of all that comes from this
     /// place, and leaves there what is left then.
     pub(super) fn source_loop(&mut self, stmt: s::StmtId, from: Index, capture: SymId, body: Index, slots: &mut [usize], d: usize) -> Result<()> {
+        let _phase = trace::phase_of("elab", "loops");
         if self.ends_early(body).is_some() {
             let (inner, head) = self.until(from, capture, body, slots, d)?;
             let state = self.pack_named(&inner)?.1;

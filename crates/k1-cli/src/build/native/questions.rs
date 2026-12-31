@@ -515,7 +515,7 @@ impl Questions {
     ) -> Result<Result<T, Vec<String>>, String> {
         let extra = &self.files[self.base_count..];
         // A choice extends the same base, once per attempt (including the first probe).
-        let opening = trace::phase("open a routine choice");
+        let opening = trace::phase("open choosing round");
         let extended = match workspace.extend_checked(base, extra) {
             Ok(Ok(extended)) => extended,
             Ok(Err(found)) => {

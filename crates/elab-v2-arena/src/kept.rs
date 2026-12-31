@@ -120,6 +120,7 @@ impl Module {
         let unproved = |e: &Error| ["counterexample to ", "omega: unproved"].iter().any(|t| e.message.contains(t));
         if self.kept.borrow().on || original.resource || !unproved(&original) || !has_loop(ast, root)
             || self.library(LOOP, KEPT).is_none() { return Err(original) }
+        let _phase = trace::phase_of("elab", "retry_kept");
         let mut result = Err(original);
         // The editor shows the last try, and nothing of what was only guessed.
         let (noted, span) = (self.info.get_mut().clone(), ast[root].span);

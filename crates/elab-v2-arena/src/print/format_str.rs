@@ -146,18 +146,25 @@ impl<'a> Printer<'a> {
             return (ATOM, format!("({}: {})", self.term(value, 0, true), self.term(ty, 0, false)))
         }
         // A statement whose value nothing uses.
-        if let (Lam(_, body), &[value]) = (self.a.get(head), args) && !self.mentions(body, 0) {
-            let value = self.term(value, 0, false);
+        if let (Lam(ty, body), &[value]) = (self.a.get(head), args) && !self.mentions(body, 0) {
+            let typed = matches!(self.a.head_of(ty), Global(id, _) if self.m.names_type(id));
+            let ann = if typed { format!(": {}", self.term(ty, 0, false)) } else { String::new() };
+            let value = self.term(value, 0, typed);
             self.unnamed(None);
             let body = self.term(body, 0, known);
             self.scope.pop();
-            return (0, format!("{{ let _ = {value}; {body} }}"));
+            return (0, format!("{{ let _{ann} = {value}; {body} }}"));
         }
         // Several of them, as `closed_block` writes them.
         if let (Some((mut lets, value)), 2) = (self.a.block(t), args.len()) {
             let mut out = String::from("{ ");
-            while let Some((_, x, rest)) = self.a.a_let(lets) {
-                out += &format!("let _ = {}; ", self.term(x, 0, false));
+            while let Some((f, x, rest)) = self.a.a_let(lets) {
+                let Lam(ty, _) = self.a.get(f) else { unreachable!() };
+                if matches!(self.a.head_of(ty), Global(id, _) if self.m.names_type(id)) {
+                    out += &format!("let _: {} = {}; ", self.term(ty, 0, false), self.term(x, 0, true));
+                } else {
+                    out += &format!("let _ = {}; ", self.term(x, 0, false));
+                }
                 lets = rest;
             }
             return (0, out + &self.term(value, 0, known) + " }")

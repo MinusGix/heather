@@ -883,12 +883,14 @@ impl<'a> Printer<'a> {
     /// Whether this is a call of something without a name, as the lemmas of
     /// `omega` and lifted `#proof/` theorems are.
     pub(crate) fn is_nameless(&mut self, mut t: E) -> bool {
-        while let Lam(_, body) | MkSquash(_, body) = self.a.get(t) { t = body; }
-        match self.a.head_of(t) {
-            Global(id, _) => self.m.lifted_name(id).is_some()
-                || (self.name(id).is_none() && self.m.arith_op(id).is_none() && self.m.projection(id).is_none()),
-            Meta(_) => true,
-            _ => false,
+        loop {
+            match self.a.get(t) {
+                App(f, _) | Lam(_, f) | MkSquash(_, f) => t = f,
+                Global(id, _) => return self.m.lifted_name(id).is_some()
+                    || (self.name(id).is_none() && self.m.arith_op(id).is_none() && self.m.projection(id).is_none()),
+                Meta(_) => return true,
+                _ => return false,
+            }
         }
     }
 
@@ -899,6 +901,28 @@ impl<'a> Printer<'a> {
             Global(id, _) => self.m.built_by(id).is_none() && self.m.modes.get(&id).is_none_or(|modes| modes.iter().all(|p| p.mode == Mode::Explicit)),
             _ => false,
         }
+    }
+
+    /// Whether `id` (or the definition it transparently unfolds to) has a rigid
+    /// constructor/type head rather than eliminating or matching on an argument.
+    fn rigid_head(&self, mut id: u32) -> bool {
+        let db = self.m.arena();
+        for _ in 0..8 {
+            if self.m.recursors.contains_key(&id) || self.m.projection(id).is_some() { return false }
+            let Some(&Some(mut body)) = self.m.definitions.get(id as usize) else { return true };
+            loop {
+                let Some(node) = db.view(body) else { return false };
+                match node.tag {
+                    k1_arena::Tag::Lam => { let Some(b) = node.children().nth(1) else { return false }; body = b }
+                    k1_arena::Tag::App => { let Some(f) = node.children().next() else { return false }; body = f }
+                    k1_arena::Tag::Const => { id = node.operands[0]; break }
+                    k1_arena::Tag::Pi | k1_arena::Tag::Sigma | k1_arena::Tag::Id
+                    | k1_arena::Tag::SEq | k1_arena::Tag::Squash | k1_arena::Tag::Succ => return true,
+                    _ => return false,
+                }
+            }
+        }
+        false
     }
 
     /// Whether comparing something with this type always finds the variable.
@@ -917,7 +941,8 @@ impl<'a> Printer<'a> {
                             vars.sort_unstable();
                             if vars.iter().all(Option::is_some) && vars.windows(2).all(|w| w[0] != w[1]) { return true }
                         }
-                        Global(..) | Var(_) => todo.extend(args.into_iter().map(|x| (x, i, under))),
+                        Global(id, _) if !self.m.names_type(id) || self.rigid_head(id) => todo.extend(args.into_iter().map(|x| (x, i, under))),
+                        Var(_) => todo.extend(args.into_iter().map(|x| (x, i, under))),
                         _ => {}
                     }
                 }

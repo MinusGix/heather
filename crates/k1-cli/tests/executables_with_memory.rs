@@ -124,7 +124,7 @@ fn a_program_with_a_vector_gets_memory_by_itself() {
         .flat_map(|job| job["phases"].as_array().unwrap())
         .filter(|p| p[0] == phase).map(|p| p[2].as_u64().unwrap()).sum::<u64>();
     assert_eq!(count("open the library"), 1);
-    let tries = count("open a routine choice");
+    let tries = count("open choosing round");
     assert!((1..=2).contains(&tries), "{tries}");
     let proof = at.read("proof.hthr");
     // It does what the source says, or the growing heap ran out of room on an allocation it requested.

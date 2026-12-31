@@ -494,6 +494,7 @@ impl Module {
             }
             _ => vec![item],
         };
+        let _phase = trace::phase_of("elab", "inductive");
         let mut headers = vec![];
         let mut targets = HashMap::default();
         let mut seen = heather_k1::hash::HashSet::default();

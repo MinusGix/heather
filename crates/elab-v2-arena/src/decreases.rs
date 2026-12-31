@@ -563,6 +563,7 @@ impl Module {
         accept: &mut impl FnMut(Checked),
         scratch: &mut Scratch,
     ) -> Result<()> {
+        let _phase = crate::trace::phase_of("elab", "decreases");
         ensure(!ast[root].kind.instance, "instance decreases is not supported")?;
         let theorem = matches!(ast[root].kind.item, s::Item::Theorem(..));
         let name = self.measured_name(ast, h, theorem)?;

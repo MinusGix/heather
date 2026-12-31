@@ -118,6 +118,8 @@ impl Phases {
                     (trace::KERNEL, "imports") => p.kernel_imports += ph.own,
                     (trace::KERNEL, _) => p.kernel_decls += ph.own,
                     ("elaborate", _) => p.elaborate += ph.own,
+                    ("elab", "lift") => p.export += ph.own,
+                    ("elab", _) => p.elaborate += ph.own,
                     ("tactic", _) => p.tactic += ph.own,
                     ("copy for tactics", _) => p.copy_tactics += ph.own,
                     ("export", _) => p.export += ph.own,
@@ -732,6 +734,328 @@ pub const SCALE_CASES: &[ScaleCase] = &[
             )
         },
     },
+    // --- Expanded narrow-part tactics ---
+    ScaleCase {
+        name: "tactics/omega div+mod",
+        bucket: "omega",
+        unit: "term",
+        imports: &["std::word"],
+        sizes: &[4, 8, 16, 32],
+        expected_max_slope: 1.5,
+        budget_us_per_unit: 500.0,
+        budget_bytes_per_unit: None,
+        source: |n| {
+            let xs = join(n, ", ", |i| format!("x{i}"));
+            let hyps = join(n, ", ", |i| format!("h{i}: x{i} < {}", (i + 2) * 8));
+            let sum = join(n, " + ", |i| format!("x{i} / 2 + x{i} % 2"));
+            let bound: usize = (0..n).map(|i| (i + 2) * 8).sum();
+            format!("theorem t({xs}: ℕ, {hyps}): {sum} <= {bound} {{ by omega }}\n")
+        },
+    },
+    ScaleCase {
+        name: "tactics/omega case splits",
+        bucket: "omega",
+        unit: "hyp",
+        imports: &["std::core"],
+        sizes: &[4, 8, 16, 32, 60],
+        expected_max_slope: 1.5,
+        budget_us_per_unit: 300.0,
+        budget_bytes_per_unit: None,
+        source: |n| {
+            let xs = join(n, ", ", |i| format!("x{i}"));
+            let hyps = join(n, ", ", |i| format!("h{i}: x{i} == 0 ∨ x{i} == 2"));
+            format!("theorem t({xs}: Nat, {hyps}): x0 != 1 {{ by omega }}\n")
+        },
+    },
+    ScaleCase {
+        name: "tactics/linarith chain",
+        bucket: "tactics",
+        unit: "bound",
+        imports: &["std::algebra::ordered_ring"],
+        sizes: &[4, 8, 16, 32],
+        expected_max_slope: 2.0,
+        budget_us_per_unit: 1000.0,
+        budget_bytes_per_unit: None,
+        source: |n| {
+            let xs = join(n + 1, ", ", |i| format!("x{i}"));
+            let hyps = join(n, ", ", |i| format!("h{i}: x{i} <= x{}", i + 1));
+            let args = join(n, ", ", |i| format!("h{i}"));
+            format!(
+                "theorem t<K: OrderedRing>({{ {xs}: K }}, {hyps}): x0 <= x{n} {{ by linarith({args}) }}\n"
+            )
+        },
+    },
+    ScaleCase {
+        name: "tactics/ring polynomials",
+        bucket: "tactics",
+        unit: "var",
+        imports: &["std::tactic::arith::ring"],
+        sizes: &[4, 8, 16, 32],
+        expected_max_slope: 2.0,
+        budget_us_per_unit: 1000.0,
+        budget_bytes_per_unit: None,
+        source: |n| {
+            let xs = join(n, ", ", |i| format!("x{i}"));
+            let fwd = join(n, " + ", |i| format!("x{i}"));
+            let rev = join(n, " + ", |i| format!("x{}", n - 1 - i));
+            format!("theorem t<K: CommRing>({xs}: K): {fwd} ≈ {rev} {{ by ring }}\n")
+        },
+    },
+    ScaleCase {
+        name: "tactics/simp rules",
+        bucket: "tactics",
+        unit: "rule",
+        imports: &[],
+        sizes: &[4, 8, 16, 32, 64],
+        expected_max_slope: 1.5,
+        budget_us_per_unit: 300.0,
+        budget_bytes_per_unit: None,
+        source: |n| {
+            let hyps = join(n, ", ", |i| format!("h{i}: a({i}) == a({n})"));
+            let names = join(n, ", ", |i| format!("h{i}"));
+            format!("axiom a(n: Nat): Nat;\ntheorem t({hyps}): a(0) == a({n}) {{ by simp({names}) }}\n")
+        },
+    },
+    ScaleCase {
+        name: "tactics/grind congruence",
+        bucket: "tactics",
+        unit: "eq",
+        imports: &[],
+        sizes: &[4, 8, 12, 16, 24],
+        expected_max_slope: 1.5,
+        budget_us_per_unit: 300.0,
+        budget_bytes_per_unit: None,
+        source: |n| {
+            let vars = join(n + 1, ", ", |i| format!("a{i}"));
+            let hyps = join(n, ", ", |i| format!("h{i}: a{i} == a{}", i + 1));
+            format!("axiom f(n: Nat): Nat;\ntheorem t({vars}: Nat, {hyps}): f(a0) == f(a{n}) {{ by grind }}\n")
+        },
+    },
+    ScaleCase {
+        name: "tactics/rw flat chain",
+        bucket: "tactics",
+        unit: "step",
+        imports: &[],
+        sizes: &[4, 8, 16, 32, 64],
+        expected_max_slope: 1.5,
+        budget_us_per_unit: 300.0,
+        budget_bytes_per_unit: None,
+        source: |n| {
+            let hyps = join(n, ", ", |i| format!("h{i}: a({i}) == a({})", i + 1));
+            let names = join(n, ", ", |i| format!("h{i}"));
+            format!("axiom a(n: Nat): Nat;\ntheorem t({hyps}): a(0) == a({n}) {{ by rw({names}) }}\n")
+        },
+    },
+    ScaleCase {
+        name: "tactics/decide closed",
+        bucket: "tactics",
+        unit: "term",
+        imports: &["std::word"],
+        sizes: &[4, 8, 16, 32, 64],
+        expected_max_slope: 1.5,
+        budget_us_per_unit: 300.0,
+        budget_bytes_per_unit: None,
+        source: |n| {
+            let mut sum = 0u64;
+            for i in 0..n {
+                sum = sum.wrapping_add(((i as u64).wrapping_mul(37) ^ 0x5a) & 0xff);
+            }
+            let expr = join(n, " + ", |i| format!("((({i}: u64) * 37 ⊕ 0x5a) & 0xff)"));
+            format!("theorem t: ({expr}) = ({sum}: u64) {{ by decide }}\n")
+        },
+    },
+    ScaleCase {
+        name: "tactics/bv_decide bitwise",
+        bucket: "tactics",
+        unit: "bit",
+        imports: &["std::tactic::bv_decide"],
+        sizes: &[4, 8, 16, 32, 64],
+        expected_max_slope: 1.8,
+        budget_us_per_unit: 1000.0,
+        budget_bytes_per_unit: Some(2048.0),
+        source: |n| {
+            format!(
+                "theorem t(x, y: BitVec({n})): BitVec::bxor(BitVec::bxor(x, y), y) == x {{ by bv_decide }}\n"
+            )
+        },
+    },
+    // --- Expanded narrow-part elaborator ---
+    ScaleCase {
+        name: "elab/match exhaustiveness",
+        bucket: "elab",
+        unit: "ctor",
+        imports: &[],
+        sizes: &[8, 16, 32, 64, 128],
+        expected_max_slope: 1.5,
+        budget_us_per_unit: 200.0,
+        budget_bytes_per_unit: None,
+        source: |n| {
+            let ctors = join(n, ", ", |i| format!("K{i}(v: Nat)"));
+            let arms = join(n, ", ", |i| format!("K{i}(v) => Succ(v)"));
+            format!("inductive Tag {{ {ctors} }}\nfn tag_val(t: Tag) → Nat {{ match t {{ {arms} }} }}\n")
+        },
+    },
+    ScaleCase {
+        name: "elab/while loop state",
+        bucket: "elab",
+        unit: "var",
+        imports: &["std::word", "std::core::loop"],
+        sizes: &[2, 4, 8, 16],
+        expected_max_slope: 1.8,
+        budget_us_per_unit: 2000.0,
+        budget_bytes_per_unit: None,
+        source: |n| {
+            let mut s = String::from("fn run(lim: u64) → u64 {\n    let mut i: u64 := 0;\n");
+            for k in 0..n {
+                writeln!(s, "    let mut s{k}: u64 := {k};").unwrap();
+            }
+            writeln!(s, "    while i < lim decreases lim.to_nat() - i.to_nat() {{").unwrap();
+            for k in 0..n {
+                writeln!(s, "        s{k} := s{k} + i;").unwrap();
+            }
+            writeln!(s, "        i := i + 1;\n    }}").unwrap();
+            let ret = join(n, " + ", |k| format!("s{k}"));
+            writeln!(s, "    {ret}\n}}").unwrap();
+            s
+        },
+    },
+    ScaleCase {
+        name: "elab/have chain",
+        bucket: "elab",
+        unit: "have",
+        imports: &[],
+        sizes: &[8, 16, 32, 64, 128],
+        expected_max_slope: 1.35,
+        budget_us_per_unit: 200.0,
+        budget_bytes_per_unit: None,
+        source: |n| {
+            let mut body = String::new();
+            for i in 0..n {
+                writeln!(body, "    have h{i}: x == x := Refl();").unwrap();
+            }
+            format!("theorem t(x: Nat): x == x {{\n{body}    h{}\n}}\n", n - 1)
+        },
+    },
+    ScaleCase {
+        name: "elab/decreases wf recursion",
+        bucket: "elab",
+        unit: "arm",
+        imports: &["std::word"],
+        sizes: &[2, 4, 8, 16],
+        expected_max_slope: 1.8,
+        budget_us_per_unit: 2000.0,
+        budget_bytes_per_unit: None,
+        source: |n| {
+            let mut s = String::from("fn step_down(k: ℕ) → ℕ decreases k {\n    if k == 0 {\n        0\n");
+            for i in 1..n {
+                writeln!(s, "    }} else if k == {i} {{\n        {i} + step_down(k - 1)").unwrap();
+            }
+            writeln!(s, "    }} else {{\n        1 + step_down(k - 1)\n    }}\n}}").unwrap();
+            s
+        },
+    },
+    ScaleCase {
+        name: "elab/operator dispatch",
+        bucket: "elab",
+        unit: "op",
+        imports: &["std::word"],
+        sizes: &[8, 16, 32, 64, 128],
+        expected_max_slope: 1.35,
+        budget_us_per_unit: 200.0,
+        budget_bytes_per_unit: None,
+        source: |n| {
+            let expr = join(n, " + ", |i| format!("(x * {} ⊕ {})", (i % 7) + 1, i));
+            format!("fn poly(x: u64) → u64 {{ {expr} }}\n")
+        },
+    },
+    ScaleCase {
+        name: "elab/struct with update",
+        bucket: "elab",
+        unit: "field",
+        imports: &[],
+        sizes: &[4, 8, 16, 32, 64],
+        expected_max_slope: 1.5,
+        budget_us_per_unit: 200.0,
+        budget_bytes_per_unit: None,
+        source: |n| {
+            let fields = join(n, ", ", |i| format!("f{i}: Nat"));
+            let init = join(n, ", ", |i| format!("f{i}: x"));
+            format!(
+                "struct Rec {{ {fields} }}\n\
+                 fn mk(x: Nat) → Rec {{ Rec {{ {init} }} }}\n\
+                 fn bump(r: Rec, y: Nat) → Rec {{ r with {{ f0 = y }} }}\n\
+                 theorem t(x, y: Nat): (bump(mk(x), y)).f0 == y {{ Refl() }}\n"
+            )
+        },
+    },
+    // --- Expanded narrow-part kernel evaluation ---
+    ScaleCase {
+        name: "kernel/nat div+mod",
+        bucket: "kernel",
+        unit: "op",
+        imports: &["std::num::nat"],
+        sizes: &[8, 16, 32, 64, 128],
+        expected_max_slope: 1.35,
+        budget_us_per_unit: 200.0,
+        budget_bytes_per_unit: None,
+        source: |n| {
+            let mut expected = 0u64;
+            for i in 0..n as u64 {
+                let v = 1_000_000_000 + i * 7919;
+                let d = (i % 13) + 3;
+                expected += (v / d) + (v % d);
+            }
+            let expr = join(n, " + ", |i| {
+                let v = 1_000_000_000u64 + (i as u64) * 7919;
+                let d = (i as u64 % 13) + 3;
+                format!("({v} / {d} + {v} % {d})")
+            });
+            format!("theorem t: {expr} = {expected} {{ Refl() }}\n")
+        },
+    },
+    ScaleCase {
+        name: "kernel/bitvec arith+bitwise",
+        bucket: "kernel",
+        unit: "op",
+        imports: &["std::word"],
+        sizes: &[8, 16, 32, 64, 128],
+        expected_max_slope: 1.35,
+        budget_us_per_unit: 200.0,
+        budget_bytes_per_unit: None,
+        source: |n| {
+            let mut acc = 0x1234_5678_9abc_def0u64;
+            let mut body = String::from("    let x0: u64 := 0x123456789abcdef0;\n");
+            for i in 1..=n {
+                let k = (i as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+                let sh = (i % 17) + 1;
+                acc = (acc.wrapping_add(k) ^ (acc >> sh)).wrapping_mul(5);
+                writeln!(
+                    body,
+                    "    let x{i}: u64 := ((x{0} + {k}) ⊕ (x{0} >> {sh})) * 5;",
+                    i - 1
+                )
+                .unwrap();
+            }
+            format!("fn hash_chain → u64 {{\n{body}    x{n}\n}}\ntheorem t: hash_chain = {acc} {{ Refl() }}\n")
+        },
+    },
+    ScaleCase {
+        name: "kernel/inductive list rec",
+        bucket: "kernel",
+        unit: "elem",
+        imports: &["std::data::list::list"],
+        sizes: &[16, 32, 64, 128, 256],
+        expected_max_slope: 1.5,
+        budget_us_per_unit: 100.0,
+        budget_bytes_per_unit: None,
+        source: |n| {
+            let elems = join(n, ", ", |i| (i % 17).to_string());
+            format!(
+                "fn build → List<Nat> {{ [{elems}] }}\n\
+                 theorem t: rev_fast(build).len() = {n} {{ Refl() }}\n"
+            )
+        },
+    },
 ];
 
 pub fn default_cache_dir() -> PathBuf {
@@ -1138,6 +1462,39 @@ pub const SCALE_PROJECTS: &[ScaleProject] = &[
                 i - 1
             ),
             _ => format!("import m{};\n{}", i - 1, plain_body(i, Some(i - 1))),
+        },
+    },
+    ScaleProject {
+        name: "proj/fan-out-unchanged",
+        expected_max_slope: 1.35,
+        sizes: &[8, 16, 32, 64, 128],
+        file: |i, _| match i {
+            0 => plain_body(0, None),
+            _ => format!("import m0;\n{}", plain_body(i, Some(0))),
+        },
+    },
+    ScaleProject {
+        name: "proj/wide-decls",
+        expected_max_slope: 1.35,
+        sizes: &[4, 8, 16, 32],
+        file: |i, n| {
+            let mut s = String::new();
+            if i + 1 == n {
+                for j in 0..i {
+                    writeln!(s, "import m{j};").unwrap();
+                }
+            }
+            for k in 0..20 {
+                if k == 0 {
+                    writeln!(s, "fn m{i}_f0(x: Nat) → Nat {{ Succ(x) }}").unwrap();
+                } else {
+                    writeln!(s, "fn m{i}_f{k}(x: Nat) → Nat {{ m{i}_f{}(Succ(x)) }}", k - 1).unwrap();
+                }
+            }
+            if i + 1 == n {
+                writeln!(s, "theorem wide_ok(x: Nat): m0_f19(x) == m0_f19(x) {{ Refl() }}").unwrap();
+            }
+            s
         },
     },
 ];

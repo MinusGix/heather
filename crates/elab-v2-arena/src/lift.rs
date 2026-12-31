@@ -167,6 +167,7 @@ impl Lifter {
         outer_uses: usize,
         packed: bool,
     ) -> Result<(K, Vec<(String, Decl)>)> {
+        let _phase = trace::phase_of("elab", "lift");
         self.begin(loop_name, true, true);
         self.loop_entries.clear();
         let mut db = module.db.borrow_mut();
@@ -185,6 +186,7 @@ impl Lifter {
         eq_proof: K,
     ) -> Result<(K, K)> {
         if self.cache.is_empty() { return Ok((eq_ty, eq_proof)) }
+        let _phase = trace::phase_of("elab", "lift");
         let mut db = module.db.borrow_mut();
         self.begin("", false, true);
         let eq_ty = self.walk(module, &mut db, eq_ty)?;
@@ -203,6 +205,7 @@ impl Lifter {
         mut body: K,
         param_count: usize,
     ) -> Result<(K, Vec<(String, Decl)>)> {
+        let _phase = trace::phase_of("elab", "lift");
         let mut db = module.db.borrow_mut();
         self.loop_entries.clear();
         if self.had_non_irr_loop_lift && !self.cache.is_empty() {

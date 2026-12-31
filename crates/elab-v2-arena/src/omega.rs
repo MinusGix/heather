@@ -229,6 +229,9 @@ impl KernelEnv for Module {
     fn def_eq(&self, univ_params: u16, a: &k::Expr, b: &k::Expr, fuel: u64) -> k::Result<bool> {
         self.active_db().borrow_mut().agree(univ_params, &[], a, b, &mut k::Fuel::new(fuel))
     }
+    fn def_eq_in(&self, univ_params: u16, ctx: &[k::Expr], a: &k::Expr, b: &k::Expr, fuel: u64) -> k::Result<bool> {
+        self.active_db().borrow_mut().agree(univ_params, ctx, a, b, &mut k::Fuel::new(fuel))
+    }
 }
 
 impl Module {

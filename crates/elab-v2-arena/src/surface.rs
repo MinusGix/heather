@@ -1056,9 +1056,13 @@ impl Elab<'_, '_> {
         self.build(ctor, ls, &params, args, goal, d).map(Some)
     }
 
-    // `Type::name(..)` where a `Type` is expected.
+    // `Type::name(..)` or `Namespace::name(..)` where a `Type` is expected.
     fn owned_expected(&mut self, path: &[s::Name], args: &[s::Node<s::Arg>], goal: E, d: usize) -> Result<Option<E>> {
-        let Some(ctor) = self.owned_constructor(path) else { return Ok(None) };
+        let ctor = self.owned_constructor(path).or_else(|| {
+            let full: Vec<_> = path.iter().map(|n| self.ast[n.kind]).collect();
+            self.module.lookup(&full.join("::")).filter(|&id| self.module.built_by(id).is_some())
+        });
+        let Some(ctor) = ctor else { return Ok(None) };
         let owner = self.module.built_by(ctor);
         let mut goal = goal;
         if !matches!(self.a.head_of(goal), Global(id, _) if Some(id) == owner) { goal = self.a.built(self.module, goal, d)?; }
