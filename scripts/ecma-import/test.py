@@ -107,6 +107,9 @@ import parameter_probes
 import parameter_cases
 import identifier_cases
 import identifier_probes
+import sweep_probes
+import sweep_proofs
+import sweep_observations
 import clone_probes
 import shrink_probes
 from source import TO_DESCRIPTOR, DEFINE_OBJECT, DEFINE_REFLECT, DEFINE_THROW, WRITE_ENTRY, PUBLIC_DEFINE
@@ -5610,6 +5613,104 @@ class SharedAllocationTests(unittest.TestCase):
             shared_allocation.review(text, catalog=self.catalog)
         _, plan = self.read(LENGTH.compare(self.release).replace("~seq-cst~", "~unordered~"), True)
         self.assertIn("OrderUnordered, true, block, 0, 8", shared_allocation.emit_allocation(plan))
+
+
+class SweepTests(unittest.TestCase):
+    def test_block_boundaries_and_full_captures(self):
+        o = sweep_observations
+        block = o.Block(17, 21)
+        self.assertEqual(o.decode(block, [[17, 3], [18, 10]]), bytearray([3, 10, 10, 10]))
+        for bad in ([], [[17]], [[18, 0]], [[17, 16]], [[17, False]], [[17, 0], [21, 10]],
+                    [[17, 0], [18, 0]], [[17, 3], [17, 5]], [[17, -1]], [[17.0, 0]]):
+            with self.assertRaises(ValueError, msg=str(bad)):
+                o.decode(block, bad)
+        with self.assertRaises(ValueError):
+            o.expand({"missing": [[[17, 3]]]})
+        a = bytes(o.TOP)
+        b = a[:-1] + bytes([15])
+        samples = {"a": a, "b": b, "c": a}
+        capture = o.encode(samples)
+        self.assertEqual(o.read(capture), samples)
+        self.assertEqual(len(o.profiles(samples)), 2)
+        for old, new in ((o.FORMAT, "unknown"), ("000000 00", "000001 00"), ("10FFFF 0F", "10FFFF FF0"),
+                         ("10FFFF 0F", "10FFFF 00"), ("110000 -", ""), ('"b"', '"a"')):
+            self.assertIn(old, capture)
+            with self.assertRaises(ValueError, msg=old):
+                o.read(capture.replace(old, new))
+
+    def test_recorded_identifier_results_are_complete(self):
+        import hashlib
+        p = sweep_probes
+        data = Path(__file__).with_name("identifier-observations.txt").read_bytes()
+        self.assertEqual(hashlib.sha256(data).hexdigest(), "7df80d47de592b418ee3a0af7a11e3281bb2e6cece22756206f4254312778966")
+        samples = sweep_observations.read(data.decode())
+        self.assertEqual(len(samples), 7)
+        profiles = sweep_observations.profiles(samples)
+        self.assertEqual(list(map(len, profiles.values())), [1, 5, 1])
+        spans = unicode_id.runs(unicode_id.pinned())
+        runs = list(sweep_proofs.partition(spans, profiles))
+        p.audit(spans, runs, profiles)
+        self.assertEqual(len(runs), 1915)
+        for i, n in enumerate((4699, 0, 9758)):
+            bad = list(p.differences(runs, i))
+            self.assertEqual(sum(r.hi - r.lo for r in bad), n)
+        self.assertEqual([column[0x200d] for column in profiles], [10, 10, 2])
+
+    def test_timeout_subdivision_rejoins_a_run(self):
+        from unittest.mock import patch
+        o = sweep_observations
+
+        def query(engine, prefix, blocks, decode):
+            piece, = blocks
+            if piece.hi - piece.lo > 512:
+                raise subprocess.TimeoutExpired("test", 1)
+            return [decode([[piece.lo, 3]])]
+
+        with patch.object(shell_probes, "observe", query):
+            self.assertEqual(o.shell("test", "sweep", [o.Block(0, 1024)], tuple), [([0, 3],)])
+
+    def test_profile_changes_inside_a_gap_and_at_both_limits(self):
+        p, g = sweep_probes, sweep_proofs
+        spans = unicode_id.runs(unicode_id.pinned())
+        expected = p.model(spans)
+        self.assertEqual([expected[n] for n in (0, 36, 95, 0x200c, 0xd800, 0x10ffff)], [0, 3, 11, 10, 0, 0])
+        self.assertEqual([sum(bool(x & (1 << i)) for x in expected) for i in range(4)],
+                         [145918, 149241, 145916, 149240])
+        column = bytearray(expected)
+        for n in (0, 0x200c, 0x200d, 0xd800, 0xd801, 0x10ffff):
+            column[n] ^= 8
+        groups = sweep_observations.profiles({"a": expected, "b": bytes(column)})
+        rows = list(g.partition(spans, groups))
+        p.audit(spans, rows, groups)
+        self.assertEqual(list(p.differences(rows, 0)), [])
+        self.assertEqual([(r.lo, r.hi, r.changes[0]) for r in p.differences(rows, 1)],
+                         [(0, 1, 8), (0x200c, 0x200e, 8), (0xd800, 0xd802, 8), (0x10ffff, 0x110000, 8)])
+        for bad in (rows[1:], rows[:-1], [rows[0], *rows]):
+            with self.assertRaises(ValueError):
+                p.audit(spans, bad, groups)
+        with self.assertRaises(ValueError):
+            p.audit(spans, rows, tuple(groups)[::-1])
+
+    def test_survey_cannot_change_a_boundary_special_case_or_answer(self):
+        p, g = sweep_probes, sweep_proofs
+        spans = unicode_id.runs(unicode_id.pinned())
+        input_column = p.model(spans)
+        runs = list(g.partition(spans, [input_column]))
+        original = g.equations(spans, runs)
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            path = Path(tmp) / "survey.hthr"
+            path.write_text(original)
+            result = probe_results.check(path)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            for old, new in (("join(0x24,", "join(0x23,"),
+                             ("true, false, answer_1", "false, false, answer_1"),
+                             ("⟨bits_3, [bits_3], [bits_0]", "⟨bits_3, [bits_3], [bits_3]"),
+                             ("⟨0xd800, 0xe000, false, false⟩", "⟨0xd800, 0xe000, false, true⟩")):
+                self.assertIn(old, original)
+                path.write_text(original.replace(old, new, 1))
+                result = probe_results.check(path)
+                self.assertNotEqual(result.returncode, 0, old)
+                self.assertIn("survey.hthr:", result.stdout)
 
 
 class IdentifierTests(unittest.TestCase):

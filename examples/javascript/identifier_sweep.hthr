@@ -1,0 +1,67 @@
+// Each parser check uses one braced escape. A literal dollar sign
+// puts that escape in the IdentifierPart position. Neither context
+// has a ReservedWord restriction on the resulting property name.
+import self::escape_printer;
+import self::identifier_source;
+import self::identifier_intervals;
+
+namespace IdentifierSweep {
+    fn dollar → JSCodePoint { Identifiers::code(36) }
+
+    fn tokens(c: JSCodePoint, initial: Bool) → List<IdentifierText::Piece> {
+        let brace := IdentifierText::Piece::Braces(DigitValue::six(c));
+        if initial { [brace] } else { [Bare(dollar), brace] }
+    }
+
+    fn raw(c: JSCodePoint, initial: Bool) → List<JSCodePoint> { IdentifierText::spell(tokens(c, initial)) }
+
+    theorem scanned(c: JSCodePoint, initial: Bool): IdentifierText::pieces(raw(c, initial)) = Some(tokens(c, initial)) {
+        have clean: tokens(c, initial).all(IdentifierText::clean) := {
+            have ok := DigitValue::spelling(5, c.value);
+            match initial {
+                _ => { rw(tokens, List::all, IdentifierText::clean, DigitValue::six, ok); Refl() },
+            }
+        };
+        IdentifierText::printed(tokens(c, initial), clean)
+    }
+
+    fn decoded(c: JSCodePoint) → Identifiers::IdentifierStart { InitialEscape(Braced(c)) }
+
+    theorem escaped(c: JSCodePoint): IdentifierText::decode(Braces(DigitValue::six(c))) = Some(decoded(c)) {
+        rw(IdentifierText::decode, DigitValue::read_six);
+        Refl()
+    }
+
+    theorem single(c: JSCodePoint): IdentifierText::sequence(tokens(c, true)) = Some([decoded(c)]) {
+        rw(IdentifierText::sequence, tokens, List::traverse_option_cons, escaped);
+        Refl()
+    }
+
+    theorem second(c: JSCodePoint): IdentifierText::sequence(tokens(c, false)) = Some([Initial(dollar), decoded(c)]) {
+        rw(IdentifierText::sequence, tokens, List::traverse_option_cons, List::traverse_option_cons, escaped);
+        Refl()
+    }
+
+    fn parses(c: JSCodePoint, initial: Bool) → Bool {
+        IdentifierText::parse(raw(c, initial)).is_some()
+    }
+
+    priv theorem result(x: Identifiers::IdentifierStart, xs: List<Identifiers::IdentifierStart>):
+        IdentifierText::validate([x, ..xs]).is_some() = Identifiers::matches([x, ..xs].map(Identifiers::start))
+    {
+        rw(IdentifierText::validate, Identifiers::checked, IdentifierText::tree_points);
+        if h: Identifiers::matches([x, ..xs].map(Identifiers::start)) { Refl() } else { Refl() }
+    }
+
+    theorem start(c: JSCodePoint): parses(c, true) = Identifiers::start_char(c) {
+        rw(parses, IdentifierText::parse, scanned, Option::bind, single);
+        have id: ∀ b: Bool, (b && true) = b := by ground;
+        result(decoded(c), []).trans(id(Identifiers::start_char(c)))
+    }
+
+    theorem part(c: JSCodePoint): parses(c, false) = Identifiers::part_char(c) {
+        rw(parses, IdentifierText::parse, scanned, Option::bind, second);
+        have id: ∀ b: Bool, (b && true) = b := by ground;
+        result(Identifiers::IdentifierStart::Initial(dollar), [decoded(c)]).trans(id(Identifiers::part_char(c)))
+    }
+}

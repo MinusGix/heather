@@ -492,6 +492,79 @@ error. Both reject `var ev\u{61}l;` at module top level. Both Rust
 kernels accepted 8,201 entries for the first comparison and 6,658
 for the second. A proved difference gives the command a nonzero exit.
 
+## Can every code point appear in a name?
+
+The [recorded results](../../scripts/ecma-import/identifier-observations.txt)
+cover all 1,114,112 code points in seven engines. This command checks the
+saved data offline and reports the first difference for each distinct
+column. The two older engines make it exit with status 1 after proof replay.
+Pass `--diff` to see every differing range.
+
+```sh
+scripts/ecma-import/compare-identifier-sweep.py \
+  --read scripts/ecma-import/identifier-observations.txt --replay --point U+200D
+```
+
+To make a new capture, pass one or more
+`--engine` options or the [browser options](javascript-web.md#comparing-real-browsers).
+A live sweep compiles 2,228,224 function bodies per engine. It can take
+several minutes.
+
+```sh
+scripts/ecma-import/compare-identifier-sweep.py --engine node --write target/ecma/node.txt --replay
+```
+
+For each code point the [fixture](../../scripts/ecma-import/sweep-cases.js)
+compiles a property access with one six-digit braced escape, then another
+with `$` before the escape. For example, `o.\u{00200d}` is invalid and
+`o.$\u{00200d}` is valid. The fixture never runs either body. It also
+tests the corresponding character against the engine's `ID_Start` and
+`ID_Continue` regular expressions. A lone surrogate is a test input.
+The escape decodes to that code point before the character tests reject it.
+
+The table counts differences from ECMA-262 with the Unicode 17.0 data.
+One code point can contribute to several columns.
+
+| Engine | Initial | Subsequent | ID_Start | ID_Continue | Distinct points |
+|---|---:|---:|---:|---:|---:|
+| Node 24 and 26, QuickJS 2026-06-04, Chromium 156 and Firefox 153, each | 0 | 0 | 0 | 0 | 0 |
+| QuickJS 2025-04-26 | 4,647 | 4,699 | 4,647 | 4,699 | 4,699 |
+| SpiderMonkey 128.14.0 | 9,571 | 9,756 | 9,571 | 9,758 | 9,758 |
+
+SpiderMonkey accounts for the two different counts in the last row.
+It accepts U+200C and U+200D in the second position while its
+`ID_Continue` expression rejects both. The two measurements exercise
+different parts of an implementation.
+
+### What does the certificate establish?
+
+1. [`DigitValue::recover`](../../examples/javascript/escape_printer.hthr)
+   proves that padded hexadecimal digits read back as their original
+   value if the leading digit fits. Six digits suffice for every code point.
+2. [`IdentifierSweep::start` and `part`](../../examples/javascript/identifier_sweep.hthr)
+   take those digits through the source scanner, escape decoder and
+   early errors. For an arbitrary code point the two answers are exactly
+   the generated character tests.
+3. The [proof generator](../../scripts/ecma-import/sweep_proofs.py)
+   splits at Unicode boundaries, `$`, `_` and changes in observations.
+   Each of 1,915 ranges has a proof for every point it contains.
+   [`Cover`](../../examples/javascript/identifier_coverage.hthr) joins
+   adjacent proofs at a shared boundary. The resulting `observations`
+   theorem in `target/ecma/identifier_survey.hthr` applies to every
+   `JSCodePoint`. It proves the predicted reading, the number of distinct
+   engine profiles, and the four difference flags for each profile.
+   Both Rust kernels accepted all 6,869 entries with no axioms.
+
+The capture begins with a format identifier and groups of engines with
+identical answers. Each following line gives a start point and one hex
+digit per group. The four bits from low to high mean initial, subsequent,
+`ID_Start` and `ID_Continue`. Each line applies up to the next start,
+with `110000` marking the end. The [reader](../../scripts/ecma-import/sweep_observations.py)
+checks a lossless round trip. A separate [audit](../../scripts/ecma-import/sweep_probes.py)
+expands the ranges against both the capture and the flat Unicode data.
+The engines, fixture and transcription of observations remain experimental
+inputs. A checked difference alone cannot identify a bug in an engine.
+
 ## Comparing parameter checks with engines
 
 ```sh

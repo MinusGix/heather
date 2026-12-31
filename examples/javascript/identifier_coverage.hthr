@@ -1,0 +1,128 @@
+// A report holds all distinct observed answers at a point in the sweep.
+// Its differences specify which parser and property tests differ from
+// the source model. The width is fixed across the whole code space.
+import self::identifier_sweep;
+
+namespace IdentifierSweep {
+    struct Reading {
+        initial: Bool,
+        subsequent: Bool,
+        id_start: Bool,
+        id_continue: Bool,
+    }
+
+    generate decidable_eq(Reading);
+
+    fn model(c: JSCodePoint) → Reading {
+        ⟨parses(c, true), parses(c, false), UnicodeID::member(UnicodeID::data, true, c.value),
+            UnicodeID::member(UnicodeID::data, false, c.value)⟩
+    }
+
+    fn change(x, y: Reading) → Reading {
+        ⟨! (x.initial == y.initial), ! (x.subsequent == y.subsequent),
+            ! (x.id_start == y.id_start), ! (x.id_continue == y.id_continue)⟩
+    }
+
+    struct Row(width: ℕ) {
+        expected: Reading,
+        observed: List<Reading>,
+        changes: List<Reading>,
+        size: observed.len() = width,
+        correct: observed.map(change(expected)) = changes,
+    }
+
+    struct Cover(width, lo, hi: ℕ) {
+        row: ℕ → Row(width),
+        valid: ∀ c: JSCodePoint, lo <= c.value → c.value < hi → model(c) = row(c.value).expected,
+    }
+
+    fn join({ w, lo, hi: ℕ }, mid: ℕ, l: Cover(w, lo, mid), r: Cover(w, mid, hi)) → Cover(w, lo, hi) {
+        ⟨λ n => if n < mid { l.row(n) } else { r.row(n) }, λ c low high => {
+            if left: c.value < mid {
+                l.valid(c, low, left)
+            } else {
+                r.valid(c, by omega, high)
+            }
+        }⟩
+    }
+
+    theorem exact({ w: ℕ }, t: Cover(w, 0, 0x110000), c: JSCodePoint):
+        model(c) = t.row(c.value).expected
+            ∧ t.row(c.value).observed.len() = w
+            ∧ t.row(c.value).observed.map(change(model(c))) = t.row(c.value).changes
+    {
+        have same := t.valid(c, by omega, c.valid);
+        ⟨same, t.row(c.value).size, { rw(same); t.row(c.value).correct }⟩
+    }
+
+    priv fn expected(dollar, underscore: Bool, x: UnicodeID::Interval) → Reading {
+        ⟨dollar || underscore || x.initial, dollar || x.subsequent, x.initial, x.subsequent⟩
+    }
+
+    fn fixed(a, b, n: ℕ, yes: Bool) → Bool {
+        if yes { a == n && b == n + 1 } else { b <= n || n < a }
+    }
+
+    priv theorem unique(
+        a, b, n: ℕ, yes: Bool, value: ℕ,
+        low: a <= value,
+        high: value < b,
+        ok: fixed(a, b, n, yes),
+    ): value.eq_bool(n) = yes {
+        rw(fixed) in ok;
+        if h: yes {
+            have same: a = n ∧ b = n + 1 := by ground;
+            have eq: value = n := by omega;
+            by ground
+        } else {
+            have separate: b <= n ∨ n < a := by ground;
+            have apart: value ≠ n := by omega;
+            by ground
+        }
+    }
+
+    fn section(
+        { w, lo, hi: ℕ },
+        path: List<Bool>,
+        x: UnicodeID::Interval,
+        d, u: Bool,
+        answer: Row(w),
+        pos: UnicodeID::interval(UnicodeID::data, path) = x,
+        a: x.lo <= lo,
+        b: hi <= x.hi,
+        dollars: fixed(lo, hi, 36, d),
+        underscores: fixed(lo, hi, 95, u),
+        agree: expected(d, u, x) = answer.expected,
+    ) → Cover(w, lo, hi) {
+        ⟨λ _ => answer, λ c low high => {
+            have value := UnicodeID::both(UnicodeID::data, path, x, c.value, pos, by omega, by omega);
+            have one := unique(lo, hi, 36, d, c.value, low, high, dollars);
+            have two := unique(lo, hi, 95, u, c.value, low, high, underscores);
+            rw(model, start, part, Identifiers::start_char, Identifiers::part_char, value.left, value.right, one, two);
+            agree
+        }⟩
+    }
+
+    fn whole(
+        { w: ℕ },
+        path: List<Bool>,
+        x: UnicodeID::Interval,
+        answer: Row(w),
+        pos: UnicodeID::interval(UnicodeID::data, path) = x,
+        dollars: fixed(x.lo, x.hi, 36, false),
+        underscores: fixed(x.lo, x.hi, 95, false),
+        agree: expected(false, false, x) = answer.expected,
+    ) → Cover(w, x.lo, x.hi) {
+        section(path, x, false, false, answer, pos, le_refl(x.lo), le_refl(x.hi), dollars, underscores, agree)
+    }
+
+    fn any(x: Reading) → Bool { x.initial || x.subsequent || x.id_start || x.id_continue }
+
+    theorem difference(x, y: Reading): any(change(x, y)) ↔ x ≠ y {
+        match x {
+            Reading::mk(_, _, _, _) => match y {
+                Reading::mk(_, _, _, _) => by ground(any, change),
+            },
+        }
+    }
+}

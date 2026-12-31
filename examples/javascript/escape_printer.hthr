@@ -1,0 +1,121 @@
+// Render the low hex digit through the same lower-case ASCII table
+// that the specification uses for BigInt::toString.
+import self::identifier_decode;
+import self::bigint_text;
+import std::data::list::range;
+
+namespace DigitValue {
+    priv fn covered(d: ℕ) → Bool { recognize(JSRadix::code(d)).is_some() }
+
+    theorem hexadecimal(d: ℕ, valid: d < 16): recognize(JSRadix::code(d)).is_some() {
+        have table: (16: ℕ).range().all(covered) := by decide;
+        List::all_iff.mp(table)(d, List::mem_range(16, d).mpr(valid))
+    }
+
+    fn low(n: ℕ) → Glyph {
+        recognize(JSRadix::code(n % 16)).here(hexadecimal(n % 16, mod_lt(n, 16, by decide)))
+    }
+
+    theorem low_symbol(n: ℕ): symbol(low(n)) = JSRadix::code(n % 16) {
+        let d := n % 16;
+        have small: d < 16 := mod_lt(n, 16, by decide);
+        have eq := Option::here_is(recognize(JSRadix::code(d)), hexadecimal(d, small));
+        have bound: JSRadix::code(d) < 0x110000 := { rw(JSRadix::code); if h: d < 10 { by omega } else { by omega } };
+        let c: JSCodePoint := Restricted::mk(JSRadix::code(d), bound);
+        have point := parsed(c, low(n), eq);
+        cong_fn(λ (v: JSCodePoint) => v.value, point)
+    }
+
+    priv theorem ascii_hex(d: ℕ, ok: d < 16): ascii(JSRadix::code(d)) = Some(d) {
+        rw(JSRadix::code);
+        if h: d < 10 { rw(ascii); by ground } else { rw(ascii); by ground }
+    }
+
+    theorem low_value(n: ℕ): digit(low(n)) = n % 16 {
+        have eq := interpretation(low(n));
+        rw(low_symbol, ascii_hex(n % 16, mod_lt(n, 16, by decide))) in eq;
+        Option::some_inj(eq.symm)
+    }
+
+    // k counts the places to the right of the first. Leading zeroes
+    // are significant for the spelling, but do not affect its value.
+    fn padded(k: ℕ) → ℕ → Digits {
+        match k {
+            0 => λ n => One(low(n)),
+            j + 1 with (prefix) => λ n => Next(prefix(n / 16), low(n)),
+        }
+    }
+
+    fn leading(k: ℕ) → ℕ → ℕ {
+        match k {
+            0 => λ n => n,
+            j + 1 with (prefix) => λ n => prefix(n / 16),
+        }
+    }
+
+    theorem spelling(k: ℕ): ∀ n: ℕ, plain(padded(k, n)) {
+        match k {
+            0 => λ _ => Refl(),
+            j + 1 with (ih) => λ n => ih(n / 16),
+        }
+    }
+
+    theorem recover(k: ℕ): ∀ n: ℕ, leading(k, n) < 16 → value(Hex, padded(k, n)) = n {
+        match k {
+            0 => λ n ok => low_value(n).trans(mod_of_lt(n, 16, ok)),
+            j + 1 with (ih) => λ n ok => { rw(padded, value, ih(n / 16, ok), low_value); div_mul_add_mod(n, 16) },
+        }
+    }
+
+    fn six(c: JSCodePoint) → Digits { padded(5, c.value) }
+
+    priv theorem below(n, t, b: ℕ, eq: t = 16 * b, smaller: n < t): n / 16 < b {
+        rw(eq) in smaller;
+        div_lt_of_lt_mul(n, 16, b, smaller)
+    }
+
+    priv theorem shorten(
+        k, t, b: ℕ,
+        eq: t = 16 * b,
+        next: ∀ n: ℕ, n < b → leading(k, n) < 16,
+    ): ∀ n: ℕ, n < t → leading(Succ(k), n) < 16 {
+        λ n bound => next(n / 16, below(n, t, b, eq, bound))
+    }
+
+    priv theorem limit: ∀ n: ℕ, n < 0x110000 → leading(5, n) < 16 {
+        have high: ∀ n: ℕ, n < 17 → leading(1, n) < 16 := λ n h =>
+            below(n, 256, 16, by omega, lt_trans(h, (by omega: 17 < 256)));
+        have a := shorten(1, 0x110, 17, by omega, high);
+        have b := shorten(2, 0x1100, 0x110, by omega, a);
+        have d := shorten(3, 0x11000, 0x1100, by omega, b);
+        shorten(4, 0x110000, 0x11000, by omega, d)
+    }
+
+    theorem six_value(c: JSCodePoint): value(Hex, six(c)) = c.value {
+        recover(5, c.value, limit(c.value, c.valid))
+    }
+
+    theorem read_hex(
+        c: JSCodePoint, ds: Digits,
+        ok: plain(ds),
+        eq: value(Hex, ds) = c.value,
+    ): checked_brace(ds) = Some(Identifiers::UnicodeEscapeSequence::Braced(c)) {
+        have bound: value(Hex, ds) < 0x110000 := { rw(eq); c.valid };
+        have inside: (Restricted::mk(value(Hex, ds), bound): JSCodePoint) = c :=
+            project_inj(_, _, _, eq);
+        rw(agrees, parse);
+        if h: plain(ds) {
+            if small: value(Hex, ds) < 0x110000 {
+                cong_fn(λ u => Some(Identifiers::UnicodeEscapeSequence::Braced(u)), inside)
+            } else {
+                false_elim(small(bound))
+            }
+        } else {
+            by ground
+        }
+    }
+
+    theorem read_six(c: JSCodePoint): checked_brace(six(c)) = Some(Identifiers::UnicodeEscapeSequence::Braced(c)) {
+        read_hex(c, six(c), spelling(5, c.value), six_value(c))
+    }
+}

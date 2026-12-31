@@ -35,7 +35,8 @@ output(JSON.stringify({batch}.map({prefix}Case)));
 def browser(engine, path, prefix, inputs, decode):
     # Each observation creates a fresh iframe. Bound the work per timeout
     # even when a new fixture exercises thousands of inputs.
-    size = 512
+    # The exhaustive identifier comparison compiles two functions per code point.
+    size = (2 if engine == "firefox" else 12) if prefix == "sweep" else 512
     version, answers = browser_batch(engine, path, prefix, inputs[:size], decode)
     for start in range(size, len(inputs), size):
         current, rows = browser_batch(engine, path, prefix, inputs[start:start + size], decode)
