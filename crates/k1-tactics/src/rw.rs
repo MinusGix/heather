@@ -167,11 +167,12 @@ impl Simp<'_> {
     /// states and has checked, which `p` may only prove by computing.
     fn stated(&self, proof: &Expr, fuel: &mut Fuel) -> Result<Expr> {
         let (head, args) = proof.spine();
-        let (Lam(ty, h), Some((_, args))) = (&**head, args.split_first()) else { return self.infer(proof) };
-        if !matches!(**h, Var(0)) { return self.infer(proof) }
+        let (Lam(ty, h), Some((_, args))) = (&**head, args.split_first()) else { return self.infer_known(proof) };
+        if !matches!(**h, Var(0)) { return self.infer_known(proof) }
         let mut ty = ty.clone();
         for arg in args {
-            let Pi(_, rest) = &*self.whnf(&ty)? else { return Err(Error::Expected("Pi")) };
+            let ty_head = if matches!(*ty, Pi(..)) { ty } else { self.whnf(&ty)? };
+            let Pi(_, rest) = &*ty_head else { return Err(Error::Expected("Pi")) };
             ty = fuel.sub(rest, arg)?;
         }
         Ok(ty)
@@ -217,10 +218,15 @@ impl Simp<'_> {
         let mut ctx = self.ctx.to_vec();
         for (step, s) in steps.iter().enumerate() {
             fuel.tick()?;
-            let mut law = self.whnf(&self.stated(&s.proof, &mut fuel)?)?;
+            let stated = self.stated(&s.proof, &mut fuel)?;
+            let mut law = if matches!(*stated, Id(..) | Pi(..)) { stated } else { self.whnf(&stated)? };
             while let Pi(a, b) = &*law {
                 ctx.push(a.clone());
-                law = Simp::in_context(self.env, self.universes, &ctx).whnf(b)?;
+                law = if matches!(**b, Id(..) | Pi(..)) {
+                    b.clone()
+                } else {
+                    Simp::in_context(self.env, self.universes, &ctx).whnf(b)?
+                };
             }
             let Id(carrier, x, y) = &*law else {
                 return Err(ProofError::NotEquality(step));
@@ -258,7 +264,7 @@ impl Simp<'_> {
                 });
             };
             let value = if let Hit::Path(hit) = hit {
-                let dom = self.infer(&hit.lhs)?;
+                let dom = self.infer_known(&hit.lhs)?;
                 let motive = Lam(dom.clone(), context.clone()).expr();
                 // Transport goes against the requested rewrite direction.
                 let path = if s.reverse {

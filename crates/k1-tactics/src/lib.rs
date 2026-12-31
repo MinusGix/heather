@@ -149,6 +149,200 @@ fn bind(ctx: &[Expr], ctor: fn(Expr, Expr) -> k1::Node, body: Expr) -> Expr {
         .fold(body, |b, t| ctor(t.clone(), b).expr())
 }
 
+/// Compacted view of a local telescope keeping only the bindings transitively
+/// referenced by a set of terms, with DAG-memoized de Bruijn index remapping.
+pub(crate) struct CompactCtx {
+    pub(crate) ctx: Vec<Expr>,
+    old_len: usize,
+    old_levels: Vec<usize>,
+    new_levels: Vec<Option<usize>>,
+}
+
+impl CompactCtx {
+    pub(crate) fn for_terms(ctx: &[Expr], terms: &[&Expr]) -> Option<Self> {
+        let n = ctx.len();
+        if n == 0 {
+            return None;
+        }
+        let mut live = vec![false; n];
+        for t in terms {
+            if !mark_free(t, n, &mut live) {
+                return None;
+            }
+        }
+        for lvl in (0..n).rev() {
+            if live[lvl] && !mark_free(&ctx[lvl], lvl, &mut live) {
+                return None;
+            }
+        }
+        if live.iter().all(|&b| b) {
+            return None;
+        }
+        let mut old_levels = Vec::new();
+        let mut new_levels = vec![None; n];
+        for (lvl, &keep) in live.iter().enumerate() {
+            if keep {
+                new_levels[lvl] = Some(old_levels.len());
+                old_levels.push(lvl);
+            }
+        }
+        let mut compact = Vec::with_capacity(old_levels.len());
+        for (new_lvl, &old_lvl) in old_levels.iter().enumerate() {
+            compact.push(remap_expr(&ctx[old_lvl], old_lvl, new_lvl, &new_levels));
+        }
+        Some(Self {
+            ctx: compact,
+            old_len: n,
+            old_levels,
+            new_levels,
+        })
+    }
+
+    pub(crate) fn remap(&self, e: &Expr) -> Expr {
+        remap_expr(e, self.old_len, self.ctx.len(), &self.new_levels)
+    }
+
+    pub(crate) fn unmap(&self, e: &Expr) -> Expr {
+        unmap_expr(e, self.ctx.len(), self.old_len, &self.old_levels)
+    }
+}
+
+/// Mark every context level free in `root` (with `base_len` enclosing bindings).
+/// Returns `false` if any free variable index is out of range (`>= base_len`).
+fn mark_free(root: &Expr, base_len: usize, live: &mut [bool]) -> bool {
+    let mut stack = vec![(root, 0usize)];
+    let mut seen: k1::hash::HashSet<(*const k1::Node, usize)> = Default::default();
+    while let Some((e, depth)) = stack.pop() {
+        if e.loose_bvars() <= depth as u64 {
+            continue;
+        }
+        let key = (std::ptr::from_ref(&**e), depth);
+        if !seen.insert(key) {
+            continue;
+        }
+        match &**e {
+            Var(i) => {
+                if let Some(idx) = (*i as usize).checked_sub(depth) {
+                    let Some(lvl) = base_len.checked_sub(1 + idx) else {
+                        return false;
+                    };
+                    live[lvl] = true;
+                }
+            }
+            Const(..) | Sort(_) | Unit(_) | Triv(_) | Empty(_) | SEmpty(_) | Nat | Zero
+            | NatLit(_) | NatBig(_) => {}
+            Fst(a) | Snd(a) | Squash(a) | UnsquashEmpty(a) | Succ(a) => {
+                stack.push((a, depth));
+            }
+            Pi(a, b) | Lam(a, b) | Sigma(a, b) => {
+                stack.push((a, depth));
+                stack.push((b, depth + 1));
+            }
+            App(a, b)
+            | Refl(a, b)
+            | SRefl(a, b)
+            | MkSquash(a, b)
+            | ElimEmpty(a, b)
+            | ElimSEmpty(a, b) => {
+                stack.push((a, depth));
+                stack.push((b, depth));
+            }
+            Pair(a, b, c) | Id(a, b, c) | SEq(a, b, c) | J(a, b, c) | ElimSquash(a, b, c) => {
+                stack.push((a, depth));
+                stack.push((b, depth));
+                stack.push((c, depth));
+            }
+            ElimNat(a, b, c, d) => {
+                stack.push((a, depth));
+                stack.push((b, depth));
+                stack.push((c, depth));
+                stack.push((d, depth));
+            }
+        }
+    }
+    true
+}
+
+fn remap_expr(e: &Expr, old_base: usize, new_base: usize, new_levels: &[Option<usize>]) -> Expr {
+    fn go(
+        e: &Expr,
+        depth: usize,
+        old_base: usize,
+        new_base: usize,
+        new_levels: &[Option<usize>],
+        memo: &mut HashMap<(*const k1::Node, usize), Expr>,
+    ) -> Expr {
+        if e.loose_bvars() <= depth as u64 {
+            return e.clone();
+        }
+        let key = (std::ptr::from_ref(&**e), depth);
+        if let Some(hit) = memo.get(&key) {
+            return hit.clone();
+        }
+        let out = if let Var(i) = **e {
+            if let Some(idx) = (i as usize).checked_sub(depth) {
+                let old_lvl = old_base - 1 - idx;
+                let new_lvl = new_levels[old_lvl].expect("live context level");
+                let new_idx = new_base - 1 - new_lvl;
+                Var((new_idx + depth) as u32).expr()
+            } else {
+                e.clone()
+            }
+        } else {
+            e.map(
+                &mut (),
+                |_, child, by| Ok(go(child, depth + by as usize, old_base, new_base, new_levels, memo)),
+                |_, l| Ok(l.clone()),
+            )
+            .expect("infallible remap")
+            .expr()
+        };
+        memo.insert(key, out.clone());
+        out
+    }
+    go(e, 0, old_base, new_base, new_levels, &mut HashMap::default())
+}
+
+fn unmap_expr(e: &Expr, new_base: usize, old_base: usize, old_levels: &[usize]) -> Expr {
+    fn go(
+        e: &Expr,
+        depth: usize,
+        new_base: usize,
+        old_base: usize,
+        old_levels: &[usize],
+        memo: &mut HashMap<(*const k1::Node, usize), Expr>,
+    ) -> Expr {
+        if e.loose_bvars() <= depth as u64 {
+            return e.clone();
+        }
+        let key = (std::ptr::from_ref(&**e), depth);
+        if let Some(hit) = memo.get(&key) {
+            return hit.clone();
+        }
+        let out = if let Var(i) = **e {
+            if let Some(idx) = (i as usize).checked_sub(depth) {
+                let new_lvl = new_base - 1 - idx;
+                let old_lvl = old_levels[new_lvl];
+                let old_idx = old_base - 1 - old_lvl;
+                Var((old_idx + depth) as u32).expr()
+            } else {
+                e.clone()
+            }
+        } else {
+            e.map(
+                &mut (),
+                |_, child, by| Ok(go(child, depth + by as usize, new_base, old_base, old_levels, memo)),
+                |_, l| Ok(l.clone()),
+            )
+            .expect("infallible unmap")
+            .expr()
+        };
+        memo.insert(key, out.clone());
+        out
+    }
+    go(e, 0, new_base, old_base, old_levels, &mut HashMap::default())
+}
+
 pub struct Simp<'a> {
     env: &'a dyn KernelEnv,
     universes: u16,
@@ -201,13 +395,12 @@ impl<'a> Simp<'a> {
     /// Infer a rule from a core proof. An applied theorem or local equality
     /// with no remaining parameters matches its exact left endpoint.
     pub fn insert_proof(&mut self, proof: Expr) -> Result<()> {
-        let inferred = self.infer(&proof)?;
+        let inferred = self.infer_known(&proof)?;
         // A local IH may still have the induction motive applied to a child.
         let inferred = if matches!(*inferred, Id(..) | Pi(..)) {
             inferred
         } else {
-            self.env
-                .whnf_in(self.universes, self.ctx, &inferred, FUEL)?
+            self.whnf(&inferred)?
         };
         let mut ty = &inferred;
         let mut params = vec![];
@@ -249,7 +442,65 @@ impl<'a> Simp<'a> {
         self.attempts
     }
 
+    /// Fast unchecked type lookup for terms already known to be well-typed in `self.ctx`.
+    /// Avoids wrapping the full context in `Lam`s and re-checking every domain in the kernel.
+    fn infer_fast(&self, e: &Expr) -> Option<Expr> {
+        match &**e {
+            Var(i) => {
+                let idx = *i as usize;
+                let lvl = self.ctx.len().checked_sub(1 + idx)?;
+                lift(&self.ctx[lvl], idx + 1).ok()
+            }
+            Zero | NatLit(_) | NatBig(_) | Succ(_) => Some(Nat.expr()),
+            Const(id, ls) => {
+                let entry = self.env.decl(*id).ok()?;
+                if ls.is_empty() {
+                    Some(entry.ty.clone())
+                } else {
+                    Fuel::new(FUEL).levels(&entry.ty, ls).ok()
+                }
+            }
+            App(f, a) => {
+                let ft = self.infer_fast(f)?;
+                let Pi(_, cod) = &*ft else { return None };
+                if cod.loose_bvars() == 0 {
+                    Some(cod.clone())
+                } else {
+                    Fuel::new(FUEL).sub(cod, a).ok()
+                }
+            }
+            Refl(ty, x) => Some(Id(ty.clone(), x.clone(), x.clone()).expr()),
+            SRefl(ty, x) => Some(SEq(ty.clone(), x.clone(), x.clone()).expr()),
+            Pair(sig, _, _) => Some(sig.clone()),
+            Triv(l) => Some(Unit(l.clone()).expr()),
+            _ => None,
+        }
+    }
+
+    /// Type of an already-well-typed subterm, using the O(1) structural fast path
+    /// before falling back to kernel inference.
+    pub(crate) fn infer_known(&self, e: &Expr) -> Result<Expr> {
+        if let Some(ty) = self.infer_fast(e) {
+            return Ok(ty);
+        }
+        self.infer(e)
+    }
+
     fn infer(&self, e: &Expr) -> Result<Expr> {
+        if let Some(compact) = CompactCtx::for_terms(self.ctx, &[e]) {
+            let ce = compact.remap(e);
+            let inferred = self
+                .env
+                .infer(self.universes, &bind(&compact.ctx, Lam, ce), FUEL)?;
+            let mut ty = &inferred;
+            for _ in &compact.ctx {
+                let Pi(_, rest) = &**ty else {
+                    return Err(Error::Expected("Pi"));
+                };
+                ty = rest;
+            }
+            return Ok(compact.unmap(ty));
+        }
         let inferred = self
             .env
             .infer(self.universes, &bind(self.ctx, Lam, e.clone()), FUEL)?;
@@ -267,6 +518,19 @@ impl<'a> Simp<'a> {
     /// equal terms, so two copies of one stuck loop can take all its steps.
     /// That says nothing about the proof, and the kernel checks it anyway.
     fn check(&self, ty: Expr, proof: Expr) -> Result<()> {
+        if let Some(compact) = CompactCtx::for_terms(self.ctx, &[&ty, &proof]) {
+            let ty = compact.remap(&ty);
+            let proof = compact.remap(&proof);
+            return settled(self.env.check_decl(
+                &Decl::Def {
+                    univ_params: self.universes,
+                    ty: bind(&compact.ctx, Pi, ty),
+                    body: bind(&compact.ctx, Lam, proof),
+                    reducible: false,
+                },
+                CHECK,
+            ));
+        }
         settled(self.env.check_decl(
             &Decl::Def {
                 univ_params: self.universes,
@@ -312,7 +576,7 @@ impl<'a> Simp<'a> {
         let (x, y, path, context, next) = match &**e {
             App(f, a) => {
                 if let Some((g, p)) = self.step(f, work, exact)? {
-                    let apply = Lam(self.infer(f)?, Var(0).expr().app(lift(a, 1)?)).expr();
+                    let apply = Lam(self.infer_known(f)?, Var(0).expr().app(lift(a, 1)?)).expr();
                     (f, g.clone(), p, apply, g.app(a.clone()))
                 } else if let Some((b, p)) = self.step(a, work, exact)? {
                     (a, b.clone(), p, f.clone(), f.app(b))
@@ -334,7 +598,7 @@ impl<'a> Simp<'a> {
             }
             _ => return Ok(None),
         };
-        let proof = cong(self.infer(x)?, self.infer(e)?, context, x.clone(), y, path)?;
+        let proof = cong(self.infer_known(x)?, self.infer_known(e)?, context, x.clone(), y, path)?;
         Ok(Some((next, proof)))
     }
 

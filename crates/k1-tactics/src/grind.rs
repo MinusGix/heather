@@ -4,7 +4,7 @@ impl Simp<'_> {
     // Instantiate conclusion variables first, then discharge remaining
     // premise binders from the local context, in telescope order.
     fn apply_fact(&self, goal: &Expr, proof: &Expr) -> Result<Expr> {
-        let mut ty = self.infer(proof)?;
+        let mut ty = self.infer_known(proof)?;
         let mut result = &ty;
         let mut n = 0;
         while let Pi(_, body) = &**result {

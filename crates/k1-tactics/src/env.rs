@@ -36,6 +36,10 @@ pub trait KernelEnv {
     fn whnf(&self, univ_params: u16, e: &Expr, fuel: u64) -> Result<Expr>;
     fn whnf_in(&self, univ_params: u16, ctx: &[Expr], e: &Expr, fuel: u64) -> Result<Expr>;
     fn def_eq(&self, univ_params: u16, a: &Expr, b: &Expr, fuel: u64) -> Result<bool>;
+    fn def_eq_in(&self, univ_params: u16, ctx: &[Expr], a: &Expr, b: &Expr, fuel: u64) -> Result<bool> {
+        let close = |e: &Expr| ctx.iter().rev().fold(e.clone(), |b, t| k1::Node::Lam(t.clone(), b).expr());
+        self.def_eq(univ_params, &close(a), &close(b), fuel)
+    }
 }
 
 impl KernelEnv for Draft {
