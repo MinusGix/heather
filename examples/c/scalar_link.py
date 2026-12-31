@@ -14,11 +14,9 @@ from read import invoke, sha256
 from scalar import checked
 
 
-def observe(unit, exe, caller="main"):
-    """Extract measured addresses and bytes. The proof checks decoding and the relative branch."""
+def call_sites(image, caller):
+    """Index direct near calls by their resolved linked destinations."""
     require(re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]*", caller), "expected a plain caller name")
-    target = "linux" if unit["abi"] == "sysv" else "windows"
-    image = Image(exe, target)
     image.address(caller)
     listing = invoke(["objdump", "-dw", "--disassemble=" + caller, image.path])
     calls = {}
@@ -28,6 +26,14 @@ def observe(unit, exe, caller="main"):
         require(data[0] == 0xe8, "expected near call")
         dest = pc + 5 + int.from_bytes(data[1:], "little", signed=True)
         calls.setdefault(dest, []).append(dict(pc=pc, instruction=data.hex(), file_offset=offset))
+    return calls
+
+
+def observe(unit, exe, caller="main"):
+    """Extract measured addresses and bytes. The proof checks decoding and the relative branch."""
+    target = "linux" if unit["abi"] == "sysv" else "windows"
+    image = Image(exe, target)
+    calls = call_sites(image, caller)
     sites = []
     for f in unit["functions"]:
         dest = image.address(f["id"])
