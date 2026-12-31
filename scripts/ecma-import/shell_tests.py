@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Run pinned Test262 scripts on a script shell.
 
 A fresh process per file and mode isolates globals. The hash covers the
@@ -214,6 +215,10 @@ BIGINT_OPERATORS = {
         ("unary-minus", "966395b4b4a02425910736c8aa2f1d5285601d2d481408cca3c905c68b711dcc"),
     )
 }
+LOCALS = {
+    "test/language/eval-code/direct": "dce44c1e68e99122289761d6036eea4ec7d11a65c4445c4950324840375138c4",
+    "test/language/expressions": "8ca2132e70c8f77e5f2a4bc2c99d13dc339e367c8f49654e5ea62291470d5279",
+}
 SCOPE = {
     "test/language/statements/block": "7007bad5a5c146773c51752ae63dfd4a485f3bf5d21be2215a9423be04cc8dec",
     "test/language/statements/switch/syntax/redeclaration": "41fbeedf2bab998f8290a33a4aa33b3bcaf3b418fd38eab4e6767258e0898621",
@@ -275,6 +280,11 @@ PARAMETER_CASES = (
 # Keep related initializers, private operations, proxy and ordering tests.
 LOOP_BINDINGS = ("head-const-bound-names-*.js", "head-let-bound-names-*.js", "head-var-bound-names-*.js")
 SELECT = {
+    "test/language/eval-code/direct": (
+        "lex-env-*.js", "var-env-*-init-local-*.js", "var-env-lower-lex-*.js",
+        "var-env-*-non-strict.js", "var-env-*-strict-*.js", "block-decl-*.js",
+    ),
+    "test/language/expressions": ("function/named-*-reassign-fn-name-*.js", "function/scope-name-*.js"),
     "test/language/statements/block": ("scope-*.js",),
     "test/language/statements/try": ("early-catch-*.js", "catch-parameter-boundnames-*.js"),
     **{"test/language/statements/" + loop: LOOP_BINDINGS for loop in ("for", "for-in", "for-of")},
@@ -402,6 +412,7 @@ PINS = {
     **IDENTIFIERS,
     **LEXICAL,
     **SCOPE,
+    **LOCALS,
     **PARAMETERS,
     **SYNTAX,
     **REFLECT_METHODS,
@@ -518,7 +529,9 @@ LABELS.update({folder: "BigInt " + folder.rsplit("/", 1)[1] for folder in BIGINT
 LABELS[SYMBOL_PRIMITIVE] = "Symbol.prototype[Symbol.toPrimitive]"
 LABELS.update({folder: folder.removeprefix("test/language/") for folder in SYNTAX | PARAMETERS | IDENTIFIERS | LEXICAL})
 LABELS.update({p: p.removeprefix("test/").replace("language/", "") for p in SCOPE})
-GROUPS = {"scope": tuple(SCOPE), "identifiers": tuple(IDENTIFIERS), "lexical": tuple(LEXICAL),
+LABELS["test/language/eval-code/direct"] = "direct eval bindings"
+LABELS["test/language/expressions"] = "function expression names"
+GROUPS = {"locals": tuple(LOCALS), "scope": tuple(SCOPE), "identifiers": tuple(IDENTIFIERS), "lexical": tuple(LEXICAL),
           "directives": tuple(SYNTAX), "reflect": tuple(REFLECT_METHODS), "typed-own": tuple(TYPED_OWN),
           "typed-define": tuple(TYPED_DEFINE), "public-define": tuple(PUBLIC_DEFINE),
           "enumeration": tuple(ENUMERATION), "parameters": tuple(PARAMETERS),
@@ -661,31 +674,37 @@ def raw_negative(source):
     return True
 
 
-def global_reference_error(source):
-    # The four global temporal dead zone tests must remain Scripts.
-    if "negative:\n  phase: runtime\n  type: ReferenceError" not in source:
-        return False
+def global_exception(source):
+    # A new eval environment could mask collisions with the global lexical
+    # record. Require each of these tests to remain an actual Script.
     statement = source.partition("---*/")[2].strip()
-    if statement not in ("x; let x;", "x; const x = 1;", "let x = x + 1;", "const x = x + 1;"):
-        raise ValueError("unreviewed global ReferenceError test")
-    return True
+    if "negative:\n  phase: runtime\n  type: ReferenceError" in source:
+        if statement not in ("x; let x;", "x; const x = 1;", "let x = x + 1;", "const x = x + 1;"):
+            raise ValueError("unreviewed global ReferenceError test")
+        return "ReferenceError"
+    if "negative:\n  phase: runtime\n  type: SyntaxError" in source:
+        lines = [s for s in statement.splitlines() if s and not s.startswith("//")]
+        if lines != ["let x;", "eval('var x;');"]:
+            raise ValueError("unreviewed global SyntaxError test")
+        return "SyntaxError"
+    return None
 
 
-def reference_result(status, stdout, stderr):
+def exception_result(status, stdout, stderr, expected):
     # A parse error cannot reach the marker. Require the uncaught
     # exception's class in the diagnostic, including a shell's location.
     errors = re.findall(r"^(?:.*:\d+:\d+ )?([a-zA-Z]*Error):", stderr, re.M)
-    if status > 0 and stdout.strip() == "running" and errors == ["ReferenceError"]:
+    if status > 0 and stdout.strip() == "running" and errors == [expected]:
         return "ok"
     detail = (stderr or stdout)[-400:].strip()
-    return f"expected a runtime ReferenceError, exit {status}: {detail}"
+    return f"expected a runtime {expected}, exit {status}: {detail}"
 
 
 def test_source(source, strict, *, node=False, harness="", done=None, fresh=False):
     """Run positive tests as Scripts. Eval would make a global var deletable.
 
-    The global lexical tests use a separate process to catch a runtime
-    ReferenceError. Other negatives use indirect eval to catch the exception.
+    Global lexical errors need a runtime marker and an uncaught diagnostic.
+    Other negatives use indirect eval to catch the exception.
     Parse negatives have a sentinel which fails if execution starts.
     The line terminator tests instead require a runtime Test262Error.
     """
@@ -698,8 +717,8 @@ def test_source(source, strict, *, node=False, harness="", done=None, fresh=Fals
         harness = ""
     parse = "negative:\n  phase: parse\n  type: SyntaxError" in source
     runtime = "negative:\n  phase: runtime\n  type: Test262Error" in source
-    reference = global_reference_error(source)
-    negative = parse or runtime or reference
+    global_error = global_exception(source)
+    negative = parse or runtime or global_error is not None
     if (source.count("negative:") != int(negative) or (parse and not raw and "$DONOTEVALUATE();" not in source)
             or (runtime and "throw new Test262Error();" not in source)):
         raise ValueError("unrecognized negative test")
@@ -713,12 +732,12 @@ def test_source(source, strict, *, node=False, harness="", done=None, fresh=Fals
         if node:
             harness += "globalThis.print = text => console.log(text);\n"
         program = directive + harness + done + source
-    elif reference:
+    elif global_error:
         started = ';(typeof print === "function" ? print : console.log)("running");\n'
         program = directive + harness + started + source
     elif not negative:
         program = directive + harness + source + '\n;(typeof print === "function" ? print : console.log)("ok");\n'
-    if not negative or reference:
+    if not negative or global_error:
         if node and fresh:
             # Some descriptor tests install inherited fields on Object.prototype
             # or make Array.prototype[0] non-writable. Sharing those objects
@@ -929,8 +948,8 @@ def run_group(engine, folder, scripts, tests):
                 if r.returncode < 0:
                     raise ValueError(f"{engine} received signal {-r.returncode} in {name}")
                 result = r.stdout.strip()
-                if global_reference_error(source):
-                    result = reference_result(r.returncode, r.stdout, r.stderr)
+                if error := global_exception(source):
+                    result = exception_result(r.returncode, r.stdout, r.stderr, error)
                 elif r.returncode:
                     result = f"exit {r.returncode}: " + (r.stderr or r.stdout)[-600:].strip()
                 count += 1

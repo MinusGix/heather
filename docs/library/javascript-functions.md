@@ -702,6 +702,94 @@ The example assumes the binding mode supplied by named function
 instantiation. These proofs start at an environment and a right operand.
 They do not yet derive either from an executable function body.
 
+## Where does the write go if the variable disappears?
+
+The [example in SetMutableBinding](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L10423-L10442)
+deletes a variable during assignment. Add an outer binding with the same
+name. Now we can tell which binding received the value. Run this as a
+non-strict Script so direct eval can introduce a deletable variable.
+Strict code cannot say `delete x`, so `write` calls a sloppy helper.
+
+```js
+function test(strict) {
+  let x = 0;
+  function inner() {
+    eval("var x = 1");
+    function drop() { delete x; }
+    function write() { "use strict"; return x = (drop(), 2); }
+    let result;
+    try {
+      result = strict ? write() : x = (delete x, 2);
+    } catch (e) {
+      result = e.name;
+    }
+    return [result, x, delete x];
+  }
+  return [...inner(), x];
+}
+```
+
+The four observations are the expression result, a fresh read, the
+outcome of another deletion, and the outer value. The table shows the
+reduced program on five shells. Each cell in the last two columns is
+one call with a fresh outer binding.
+
+| Implementation | `test(false)` | `test(true)` |
+|---|---|---|
+| Predicted by the binding rules | `[2, 2, true, 0]` | `["ReferenceError", 0, false, 0]` |
+| Node 24, Node 26, QuickJS 2026-06-04 | `[2, 2, false, 2]` | `[2, 2, false, 2]` |
+| SpiderMonkey 128 | `[2, 2, true, 0]` | `[2, 2, true, 0]` |
+| QuickJS 2025-04-26 | `[2, 2, true, 0]` | `["ReferenceError", 0, false, 0]` |
+
+The initial lookup fixes a record before evaluating the right operand.
+`LocalRecord::recreation` proves that the sloppy write makes a new,
+deletable binding there. Every part of the state untouched by saves to
+that record retains exactly the effects of the right operand. The strict
+write throws at the missing binding. `LocalRecord::logical` extends the
+argument to initialized local bindings under `&&=`, `||=` and `??=`. When
+they take the right operand the whole run equals simple assignment.
+
+[`LocalProbe::two_writes`](../../examples/javascript/local_observations.hthr)
+adds a second assignment inside the right operand. A fresh lookup after
+deletion reaches the outer name and changes it. The pending assignment
+leaves that change intact in both modes, for every initial inner value.
+The model starts with the two records. It does not parse the example or
+implement the creation of the eval scope.
+
+```sh
+scripts/ecma-import/compare-locals.py --engine node --replay
+scripts/ecma-import/shell_tests.py target/ecma/test262 --engine node --group locals
+```
+
+The [fixture](../../scripts/ecma-import/local-cases.js) uses distinct
+symbols for writes. It counts right operand calls and checks the two
+reads even after an exception. The [predictor](../../scripts/ecma-import/local_probes.py)
+supplies intermediate maps. Heather checks the run, both reads and
+cleanup with arbitrary unrelated hooks. A false intermediate deletion
+breaks the proof even with the correct final answer. The first command
+exits nonzero on differences. Repeat `--engine` or add `--chromium` and
+`--firefox` with executable paths to compare several engines together.
+
+| Engine build | Agreed out of 443 | Differences |
+|---|---:|---|
+| Node 24 and 26, Chromium 156, each | 403 | 40 outer writes after deletion |
+| SpiderMonkey 128 and Firefox 153, each | 423 | 20 strict writes recreate the inner binding |
+| QuickJS 2025-04-26 | 361 | 64 writes to `const`, 16 before initialization, 2 to the function name |
+| QuickJS 2026-06-04 | 399 | 40 outer writes, 2 before initialization, 2 to the function name |
+
+In the older QuickJS build, the `const` cases report `TypeError` without
+calling the right operand. That can hide even a `RangeError` thrown by
+the operand. In the newer build two simple writes before initialization
+still give `TypeError` where the rule throws `ReferenceError`. Both
+builds let a strict nested function assign to the enclosing function
+expression's name without throwing.
+
+The combined run proves 443 predictions and 144 distinct inequalities.
+The two Rust kernels accepted all 5,234 entries without axioms. Each of
+the five shells passed the separate 52 Test262 runs in 40 files. The
+global collision test requires a runtime `SyntaxError` from direct eval.
+A marker proves that the surrounding Script started before that error.
+
 ## Can the bound names tell us which declarations are constant?
 
 Consider these two declarations in separate modules.

@@ -2606,6 +2606,9 @@ reference operations and conversion proofs cover the order of effects.
 Finish Number formatting, including signed zeros and the shortest
 round-trip decimal. Propagate the [BigInt String bound](javascript-radix.md)
 through the general conversion interface.
+[Logical assignment to a local](javascript-functions.md#where-does-the-write-go-if-the-variable-disappears)
+now covers deletion and a second write by the right operand. Derive the
+initial record chain from function and direct eval instantiation.
 Bind private names during class evaluation. Extend the declarative
 and object methods to Global and Module Environment Records. Check
 the creation and initialization of bindings during block and function

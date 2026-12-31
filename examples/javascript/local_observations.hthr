@@ -1,0 +1,281 @@
+// Two declarative records. The inner name may be an eval variable
+// that the right operand deletes. Read the same spelling again after
+// evaluation to make the distinction from a retained reference visible.
+import self::declarative_scope;
+
+namespace LocalProbe {
+    inductive Scene {
+        LetName,
+        ConstName,
+        SelfName,
+        BeforeLet,
+        BeforeConst,
+        EvalName,
+    }
+
+    inductive Operation {
+        Load,
+        TypeOf,
+        Delete,
+        Set,
+        Logical(op: ShortCircuit),
+    }
+
+    inductive Change {
+        Keep,
+        Drop,
+        DropAndWrite,
+    }
+
+    struct State {
+        local: DeclarativeEnvironment,
+        outer: DeclarativeEnvironment,
+        calls: ℕ,
+        deleted: Option<Bool>,
+        errors: List<Allocation>,
+    }
+
+    // Every equation is universal over unrelated object operations and
+    // out-of-domain calls. They cannot contribute to an accepted reading.
+    struct Hooks {
+        objects: PropertyOps<State>,
+        outside: OutsideBindingDomain<State>,
+        remove: Deletion<State>,
+        global: State → ℕ,
+    }
+
+    struct Observation {
+        result: Result<Value, Value>,
+        visible: Result<Value, Value>,
+        parent: Result<Value, Value>,
+        calls: ℕ,
+        deleted: Option<Bool>,
+        cleanup: Option<Result<Bool, Value>>,
+        errors: List<Allocation>,
+    }
+
+    generate decidable_eq(Observation);
+
+    fn name → JSString { JSString::units([CodeUnit::literal(120)]) }
+
+    theorem spelling: name = JSString::ascii("x") { Refl() }
+
+    fn inner → LocalRecord<State> {
+        LocalRecord::mk(λ s => s.local, λ v s => s with { local = v },
+            λ _ _ => Refl(), λ s => Refl(), λ _ _ _ => Refl())
+    }
+
+    fn parent → LocalRecord<State> {
+        LocalRecord::mk(λ s => s.outer, λ v s => s with { outer = v },
+            λ _ _ => Refl(), λ s => Refl(), λ _ _ _ => Refl())
+    }
+
+    // Symbol 0 is in the outer record, 1 is the normal RHS result,
+    // 2 is assigned after deletion. Object 0 is the function itself.
+    fn entry(scene: Scene, old: Value) → DeclarativeEnvironment {
+        let empty := DeclarativeEnvironment::new(Some(0));
+        match scene {
+            LetName => empty.declare(name, Mutable(false), old, Refl()),
+            ConstName => empty.declare(name, Immutable(true), old, Refl()),
+            SelfName => empty.declare(name, Immutable(false), Object(0), Refl()),
+            BeforeLet => empty.reserve(name, Mutable(false), Refl()),
+            BeforeConst => empty.reserve(name, Immutable(true), Refl()),
+            EvalName => empty.declare(name, Mutable(true), old, Refl()),
+        }
+    }
+
+    fn initial(scene: Scene, old: Value) → State {
+        let outer := DeclarativeEnvironment::new(None).declare(name, Mutable(false), Symbol(0), Refl());
+        State::mk(entry(scene, old), outer, 0, None, [])
+    }
+
+    fn allocate(kind: Allocation, s: State) → ℕ × State {
+        (s.errors.len() + 1, s with { errors = s.errors ++ [kind] })
+    }
+
+    fn ops(h: Hooks) → PropertyOps<State> { h.objects with { allocate = allocate } }
+
+    fn env(h: Hooks, p: LocalRecord<State>) → EnvironmentMethods<State> {
+        p.methods(ops(h), h.outside)
+    }
+
+    fn target(h: Hooks, strict: Bool) → LeftHand<State, Target<State, PropertyName<State>>> {
+        Target::identifier([env(h, inner), env(h, parent)], name, strict, h.global)
+    }
+
+    // A delete in the RHS or cleanup is evaluated in a separate sloppy
+    // function. The outer record always has a non-deletable binding.
+    fn erase(h: Hooks) → Eval<State, Bool> {
+        ops(h).delete(h.remove, DeleteTarget::identifier([env(h, inner), env(h, parent)], name))
+    }
+
+    fn drop_name(h: Hooks) → Eval<State, Unit> {
+        let done <- erase(h);
+        Eval::modify(λ s => s with { deleted = Some(done) })
+    }
+
+    fn effect(h: Hooks, action: Change) → Eval<State, Unit> {
+        match action {
+            Keep => Eval::pure(()),
+            Drop => drop_name(h),
+            DropAndWrite => {
+                <- drop_name(h);
+                <- ops(h).simple_assign(Single(target(h, false), false), Expression(Operand::literal(Symbol(2))));
+                Eval::pure(())
+            },
+        }
+    }
+
+    fn right(h: Hooks, action: Change, fails: Bool) → Eval<State, Value> {
+        <- Eval::modify(λ s => s with { calls = s.calls + 1 });
+        <- effect(h, action);
+        if fails { ops(h).error(RangeError) } else { Eval::pure(Symbol(1)) }
+    }
+
+    fn run(h: Hooks, op: Operation, strict: Bool, change: Change, fails: Bool) → Eval<State, Value> {
+        let left := target(h, strict);
+        let rhs := Expression(right(h, change, fails).as_operand());
+        match op {
+            Load => inner.lookup(ops(h), h.outside, [env(h, parent)], name, strict, h.global),
+            TypeOf => ops(h).type_of(Standard, λ i => i == 0, left.evaluate),
+            Delete => erase(h).map(Boolean),
+            Set => ops(h).simple_assign(Single(left, false), rhs),
+            Logical(which) => ops(h).assign(which, Standard, left, rhs),
+        }
+    }
+
+    fn report(h: Hooks, scene: Scene, result, visible, external: Result<Value, Value>, s: State) → Observation {
+        match scene {
+            EvalName => {
+                let (cleanup, end) := erase(h).run(s);
+                Observation::mk(result, visible, external, end.calls, end.deleted, Some(cleanup), end.errors)
+            },
+            _ => Observation::mk(result, visible, external, s.calls, s.deleted, None, s.errors),
+        }
+    }
+
+    fn observe(
+        h: Hooks,
+        scene: Scene,
+        old: Value,
+        op: Operation,
+        strict: Bool,
+        change: Change,
+        fails: Bool,
+    ) → Observation {
+        let (result, t) := run(h, op, strict, change, fails).run(initial(scene, old));
+        let (visible, u) := inner.lookup(ops(h), h.outside, [env(h, parent)], name, false, h.global).run(t);
+        let (external, s) := parent.lookup(ops(h), h.outside, [], name, false, h.global).run(u);
+        report(h, scene, result, visible, external, s)
+    }
+
+    // Every step must be justified by a run equation. Recording intermediate
+    // states keeps replay from re-evaluating the expression after each read.
+    theorem recorded(
+        h: Hooks, scene: Scene, old: Value, op: Operation, strict: Bool, change: Change, fails: Bool,
+        result, visible, external: Result<Value, Value>, t, u: State, out: Observation,
+        done: run(h, op, strict, change, fails).run(initial(scene, old)) = (result, t),
+        again: inner.lookup(ops(h), h.outside, [env(h, parent)], name, false, h.global).run(t) = (visible, u),
+        last: parent.lookup(ops(h), h.outside, [], name, false, h.global).run(u) = (external, u),
+        finish: report(h, scene, result, visible, external, u) = out,
+    ): observe(h, scene, old, op, strict, change, fails) = out {
+        rw(observe, done, again, last, finish);
+        Refl()
+    }
+
+    theorem drop_and_write(
+        h: Hooks, s, t, u: State,
+        dropped: drop_name(h).run(s) = (Ok(()), t),
+        written: ops(h).simple_assign(Single(target(h, false), false), Expression(Operand::literal(Symbol(2)))).run(t)
+            = (Ok(Symbol(2)), u),
+    ): effect(h, DropAndWrite).run(s) = (Ok(()), u) {
+        let write := ops(h).simple_assign(Single(target(h, false), false), Expression(Operand::literal(Symbol(2))));
+        let finish := λ (_: Value) => Eval::pure<State>(());
+        @Eval::bind_ok(State, Unit, Unit, drop_name(h), s, t, (), dropped, λ _ => write.bind(finish))
+            .trans(@Eval::bind_ok(State, Value, Unit, write, t, u, Symbol(2), written, finish))
+    }
+
+    theorem after_change(
+        h: Hooks, change: Change, fails: Bool, s, t: State,
+        changed: effect(h, change).run(s with { calls = s.calls + 1 }) = (Ok(()), t),
+    ): right(h, change, fails).run(s) =
+        if fails { ops(h).error(RangeError).run(t) } else { (Ok(Symbol(1)), t) }
+    {
+        rw(right, Eval::bind, Eval::modify, changed);
+        match fails {
+            _ => Refl(),
+        }
+    }
+
+    fn commit(h: Hooks, strict: Bool, v: Value, t: State) → Result<Value, Value> × State {
+        match t.local.set_mutable_binding(name, v, strict) {
+            Err(e) => ops(h).error(e).run(t),
+            Ok(next) => (Ok(v), t with { local = next }),
+        }
+    }
+
+    theorem after_right(
+        h: Hooks, strict: Bool, change: Change, fails: Bool, s, t: State, a: Result<Value, Value>,
+        hit: s.local.has_binding(name) = true,
+        evaluated: right(h, change, fails).run(s) = (a, t),
+    ): run(h, Set, strict, change, fails).run(s) = match a {
+        Ok(v) => commit(h, strict, v, t),
+        Err(e) => (Err(e), t),
+    } {
+        let rhs := Expression(right(h, change, fails).as_operand());
+        have step: rhs.for_target(Some(name)).run(s) = (a, t) :=
+            right(h, change, fails).read_as_operand(s).trans(evaluated);
+        rw(run, target);
+        match a {
+            Ok(v) =>
+                inner.assignment(ops(h), h.outside, [env(h, parent)], name, strict, h.global, rhs, s, t, v, hit, step),
+            Err(e) =>
+                inner.abrupt_rhs(ops(h), h.outside, [env(h, parent)], name, strict, h.global, rhs, s, t, e, hit, step),
+        }
+    }
+
+    theorem take_right(
+        h: Hooks, op: ShortCircuit, strict: Bool, change: Change, fails: Bool, s: State, mode: BindingMode, old: Value,
+        hit: s.local.entries(name) = Some(LocalBinding::mk(mode, Some(old))),
+        take: op.keeps(Standard, old) = false,
+    ): run(h, Logical(op), strict, change, fails).run(s) = run(h, Set, strict, change, fails).run(s) {
+        let rhs := Expression(right(h, change, fails).as_operand());
+        rw(run, target, inner.logical(ops(h), h.outside, [env(h, parent)], name, strict, h.global, rhs, s, mode, old, op, Standard, hit), take);
+        Refl()
+    }
+
+    // A stricter variant of the example in SetMutableBinding. Use a
+    // sloppy closure to delete x and assign Symbol(2) through the fresh
+    // lookup. The enclosing assignment still targets the inner record.
+    theorem two_writes(h: Hooks, old: Value, strict: Bool):
+        observe(h, EvalName, old, Set, strict, DropAndWrite, false) =
+        if strict {
+            Observation::mk(Err(Object(1)), Ok(Symbol(2)), Ok(Symbol(2)), 1, Some(true), Some(Ok(false)), [ReferenceError])
+        } else {
+            Observation::mk(Ok(Symbol(1)), Ok(Symbol(1)), Ok(Symbol(2)), 1, Some(true), Some(Ok(true)), [])
+        }
+    {
+        let s := initial(EvalName, old);
+        let d := State::mk(s.local.replace_entry(name, None), s.outer, 1, Some(true), []);
+        let w := d with {
+            outer = d.outer.replace_entry(name, Some(LocalBinding::mk(Mutable(false), Some(Symbol(2))))),
+        };
+        have changed := drop_and_write(h, s with { calls = 1 }, d, w, Refl(), Refl());
+        have rhs := after_change(h, DropAndWrite, false, s, w, changed);
+        have step := after_right(h, strict, DropAndWrite, false, s, w, Ok(Symbol(1)), Refl(), rhs);
+        match strict {
+            true => {
+                let t := w with { errors = [ReferenceError] };
+                recorded(h, EvalName, old, Set, true, DropAndWrite, false,
+                    Err(Object(1)), Ok(Symbol(2)), Ok(Symbol(2)), t, t, _, step.trans(Refl()), Refl(),
+                    parent.local_value(ops(h), h.outside, [], name, false, h.global, t, Mutable(false), Symbol(2), Refl()), Refl())
+            },
+            false => {
+                let t := w with { local = w.local.declare(name, Mutable(true), Symbol(1), Refl()) };
+                recorded(h, EvalName, old, Set, false, DropAndWrite, false,
+                    Ok(Symbol(1)), Ok(Symbol(1)), Ok(Symbol(2)), t, t, _, step.trans(Refl()), Refl(),
+                    parent.local_value(ops(h), h.outside, [], name, false, h.global, t, Mutable(false), Symbol(2), Refl()), Refl())
+            },
+        }
+    }
+}

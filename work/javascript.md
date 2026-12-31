@@ -212,6 +212,8 @@ The four [indexed reads](../scripts/ecma-import/compare-access.py) have 586 chec
 
 [The binding operations](../docs/library/javascript-functions.md#when-can-a-successful-assignment-leave-the-old-value) include ten concrete methods and record creation. `LocalRecord::temporal_dead_zone` proves that even an uninitialized name shadows an outer one. `assignment` tracks the store reached by the right operand, including deletion. The two Rust kernels and Lean accepted 4,542 globals. The draft comparison checks the extra empty disposal stack.
 
+[Deleting a variable during assignment](../docs/library/javascript-functions.md#where-does-the-write-go-if-the-variable-disappears) exposes three behaviors among seven engine builds. `LocalRecord::recreation` proves the second deletion succeeds after a sloppy write and preserves the right operand's effects on unrelated state. `LocalProbe::two_writes` separates a fresh lookup on the right from the saved reference on the left. Both Rust kernels accepted 443 predictions and 144 distinct inequalities. Five shells each passed 52 Test262 runs.
+
 [The conflict comparison](../docs/library/javascript-functions.md#can-declaration-order-change-the-verdict) checks exact source and parsing goals for 1,140 function bodies and 258 modules. `ScopeCheck::module_swap` proves order independence for the two module checks. `ScopeProbe::shared` relates a catch pattern to eleven function forms. Both QuickJS versions accepted 40 module conflicts in only one order.
 
 [Source spelling](../docs/library/javascript-functions.md#how-does-a-tree-keep-its-spelling) adds 218 grammar constructors that assemble source tokens and projections together. `Syntax::conflict` connects decoded equality with a block's overlap diagnostic for two certified identifier spellings. The printer has 22 explicit categories of grammar fragments supplied by callers. Both Rust kernels and Lean accepted all 6,723 entries through `phrase_laws.hthr`.
@@ -298,6 +300,7 @@ The caller supplies decimal formatting outside the index specialization, functio
 The memory model covers finite histories of one agent with an empty host order. Extend the validity proof to read-modify-write operations and several agents. Keep the separate membership tests visible until the block condition in the specification is clear.
 
 ## Resume
+Run `scripts/ecma-import/compare-locals.py --engine node --replay` and expect a nonzero exit on proved differences. Repeat with `--test262 target/ecma/test262` for the direct eval and named function cases.
 Try `scripts/ecma-import/translate.py --show DeclarativeEnvironmentRecord.SetMutableBinding` and `--uses InitializeBinding`. Check `examples/javascript/declarative_scope.hthr`.
 Run `scripts/ecma-import/compare-conflicts.py --engine node --replay`. Repeat with `--modules`. Use `--group scope` in `shell_tests.py` for the independent Test262 run.
 Run `scripts/ecma-import/translate.py --show 'CaseBlock[1,1].Source'` and check `examples/javascript/phrase_laws.hthr`.

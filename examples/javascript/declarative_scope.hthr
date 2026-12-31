@@ -2,7 +2,7 @@
 // The spec has two partial actions. Keep the extensions arbitrary and
 // prove that no resolved read, delete or assignment depends on them.
 import self::declarative_laws;
-import self::binding_laws;
+import self::delete_laws;
 
 struct OutsideBindingDomain<S> {
     read: JSString → Bool → Eval<S, Value>,
@@ -259,5 +259,73 @@ namespace LocalRecord {
         rw(p.assignment(ops, outside, outer, name, strict, global, right, s, t, v, hit, evaluated),
             p.load(t).fixed(name, true, strict, old, v, fixed));
         Refl()
+    }
+
+    // A declarative read of an initialized name leaves the store unchanged.
+    // If a logical assignment selects its RHS, the rest of its behaviour
+    // is precisely simple assignment, including deletion on the RHS.
+    theorem logical<S>(
+        p: LocalRecord<S>, ops: PropertyOps<S>, outside: OutsideBindingDomain<S>, outer: List<EnvironmentMethods<S>>,
+        name: JSString, strict: Bool, global: S → ℕ, right: RightHand<S>, s: S, mode: BindingMode, old: Value,
+        op: ShortCircuit, host: Host,
+        hit: p.load(s).entries(name) = Some(LocalBinding::mk(mode, Some(old))),
+    ): ops.assign(op, host, Target::identifier([p.methods(ops, outside), ..outer], name, strict, global), right).run(s)
+        = if op.keeps(host, old) {
+            (Ok(old), s)
+        } else {
+            ops.simple_assign(Single(Target::identifier([p.methods(ops, outside), ..outer], name, strict, global), false), right).run(s)
+        }
+    {
+        let env := p.methods(ops, outside);
+        have bound: p.load(s).has_binding(name) = true := by rw(DeclarativeEnvironment::has_binding, hit);
+        have selected := p.selected(ops, outside, outer, name, strict, global, s, bound);
+        have read: p.get(ops, outside, name, strict).run(s) = (Ok(old), s) := {
+            rw(get, p.load(s).read(name, mode, strict, old, hit));
+            Refl()
+        };
+        rw(ops.bound_logical(op, host, [env, ..outer], name, strict, global, env, old, right, s, s, s, selected, read),
+            ops.bound([env, ..outer], name, strict, global, env, right, s, s, selected));
+        Refl()
+    }
+
+    // A read, followed by another delete, can distinguish a recreated
+    // binding from a write through to an outer record. A projection that
+    // ignores updates to this record keeps exactly the effects of the RHS.
+    theorem recreation<S, A>(
+        p: LocalRecord<S>, ops: PropertyOps<S>, outside: OutsideBindingDomain<S>, outer: List<EnvironmentMethods<S>>,
+        name: JSString, global: S → ℕ, right: RightHand<S>, s, t, u: S, v: Value, remove: Deletion<S>, project: S → A,
+        unaffected: ∀ e: DeclarativeEnvironment, ∀ a: S, project(p.save(e, a)) = project(a),
+        hit: p.load(s).has_binding(name) = true,
+        evaluated: right.for_target(Some(name)).run(s) = (Ok(v), t),
+        gone: p.load(t).entries(name) = None,
+        assigned: ops.simple_assign(Single(Target::identifier([p.methods(ops, outside), ..outer], name, false, global), false), right).run(s)
+            = (Ok(v), u),
+    ): project(u) = project(t)
+        ∧ p.lookup(ops, outside, outer, name, false, global).run(u) = (Ok(v), u)
+        ∧ ops.delete(remove, DeleteTarget::identifier([p.methods(ops, outside), ..outer], name)).run(u)
+        = (Ok(true), p.save(p.load(u).replace_entry(name, None), u))
+    {
+        rw(p.deleted_binding(ops, outside, outer, name, false, global, right, s, t, v, hit, evaluated, gone)) in assigned;
+        let e := p.load(t).declare(name, Mutable(true), v, gone);
+        have current: u = p.save(e, t) :=
+            cong_fn(λ (pair: Result<Value, Value> × S) => pair.snd, assigned.symm);
+        have cell: p.load(u).entries(name) = Some(LocalBinding::mk(Mutable(true), Some(v))) := {
+            rw(current, p.saved(e, t));
+            p.load(t).declared(name, Mutable(true), v, gone)
+        };
+        let env := p.methods(ops, outside);
+        have found: env.has_binding(name).run(u) = (Ok(true), u) := {
+            have bound: p.load(u).has_binding(name) = true := by rw(DeclarativeEnvironment::has_binding, cell);
+            rw(methods, bound);
+            Refl()
+        };
+        have owner: DeleteTarget::identifier([env, ..outer], name).run(u) = (Ok(ScopedName(env, name)), u) := {
+            rw(DeleteTarget::identifier, Eval::bind, found);
+            Refl()
+        };
+        apply And::mk(cong_fn(project, current).trans(unaffected(e, t)));
+        apply And::mk(p.local_value(ops, outside, outer, name, false, global, u, _, v, cell));
+        rw(PropertyOps::delete, Eval::bind, owner);
+        p.delete_value(outside, name, u, _, cell)
     }
 }

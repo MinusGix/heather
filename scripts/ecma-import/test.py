@@ -200,6 +200,7 @@ import order_probes
 import private_probes
 import probe_results
 import round_probes
+import local_probes
 import scope_probes
 import source_map
 import stage_probes
@@ -6909,12 +6910,12 @@ class LexicalTests(unittest.TestCase):
             p.test_source(header + "missing;", False)
         message = "ReferenceError: cannot access before initialization"
         for prefix in ("", "path/run.js:12:7 "):
-            self.assertEqual(p.reference_result(1, "running\n", prefix + message), "ok")
+            self.assertEqual(p.exception_result(1, "running\n", prefix + message, "ReferenceError"), "ok")
         for status, output, diagnostic in ((0, "running", message), (-9, "running", message),
                                            (2, "", message), (1, "running\nok", message),
                                            (3, "running", "TypeError: ReferenceError: no"),
                                            (3, "running", "SyntaxError: unexpected\n" + message)):
-            self.assertNotEqual(p.reference_result(status, output, diagnostic), "ok")
+            self.assertNotEqual(p.exception_result(status, output, diagnostic, "ReferenceError"), "ok")
 
     def test_lexical_certificates_check_order_spelling_validity_and_context(self):
         p = lexical_probes
@@ -9880,6 +9881,93 @@ class ProposalTests(unittest.TestCase):
         lookup = "      1. Let _entry_ be PrivateElementFind(_O_, _P_)."
         with self.assertRaises(ValueError):
             nonextensible.generate(text.replace(query + "\n" + lookup, lookup + "\n" + query))
+
+
+class LocalBindingTests(unittest.TestCase):
+    def test_local_coverage_and_decoder(self):
+        p = local_probes
+        cases = list(p.cases())
+        self.assertEqual(len(cases), 443)
+        self.assertEqual(len(set(cases)), len(cases))
+        self.assertEqual(len({c.term() for c in cases}), len(cases))
+        self.assertEqual(len({tuple(c.input()) for c in cases}), len(cases))
+        for c in cases:
+            self.assertFalse(c.op == "delete" and c.strict)
+            self.assertTrue(c.change == "Keep" or c.scene == "EvalName")
+            self.assertTrue(p.prediction(c).startswith("Observation::mk("))
+        sample = [["throw", "TypeError"], ["throw", "ReferenceError"], ["ok", "outer"], 1, True, ["ok", False]]
+        self.assertEqual(p.observation(sample),
+                         "Observation::mk(Err(Object(1)), Err(Object(2)), Ok(Symbol(0)), 1, Some(true), "
+                         "Some(Ok(false)), [TypeError, ReferenceError])")
+        for i, bad in [(0, ["ok", 0]), (0, ["return", True]), (0, ["throw", "Error"]),
+                       (1, ["ok", ["typeof", "nil"]]), (2, ["outer"]), (3, True), (3, -1),
+                       (4, 1), (5, ["ok", "void"]), (5, 0)]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                p.observation(sample[:i] + [bad] + sample[i + 1:])
+        for row in (None, {}, sample[:-1], sample + [None]):
+            with self.assertRaises(ValueError):
+                p.observation(row)
+
+    def test_global_eval_collision_requires_a_runtime_error(self):
+        p = shell_tests
+        self.assertEqual(len(p.GROUPS["locals"]), 2)
+        self.assertTrue(set(p.GROUPS["locals"]) <= p.PINS.keys() & p.LABELS.keys())
+        header = "/*---\nnegative:\n  phase: runtime\n  type: SyntaxError\n---*/\n"
+        statement = "let x;\n// global scope\neval('var x;');"
+        s = p.test_source(header + statement, False)
+        self.assertTrue(s.endswith(statement))
+        self.assertLess(s.index('("running")'), s.index(header))
+        self.assertEqual(s.count("eval("), 1)
+        for invalid in ("eval('var x;');", statement + "\nthrow 1;", "let x; var x;"):
+            with self.assertRaisesRegex(ValueError, "unreviewed"):
+                p.test_source(header + invalid, False)
+        error = p.global_exception(header + statement)
+        self.assertEqual(error, "SyntaxError")
+        self.assertEqual(p.exception_result(1, "running", "SyntaxError: redeclaration", error), "ok")
+        self.assertNotEqual(p.exception_result(1, "", "SyntaxError: redeclaration", error), "ok")
+        self.assertNotEqual(p.exception_result(1, "running", "ReferenceError: x", error), "ok")
+
+    def test_retained_target_and_exception_precedence(self):
+        p = local_probes
+        normal = p.Case("EvalName", True, "&&=", False, "DropAndWrite", False)
+        strict = replace(normal, strict=True)
+        tdz = p.Case("BeforeConst", "void", "=", False, "Keep", True)
+        read = replace(tdz, op="||=")
+        silent = p.Case("SelfName", "void", "=", False, "Keep", False)
+        const = p.Case("ConstName", False, "=", False, "Keep", False)
+        ok, changed, parent = ["ok", "new"], ["ok", "changed"], ["ok", "outer"]
+        absent, readonly = ["throw", "ReferenceError"], ["throw", "TypeError"]
+        for c, expected in [
+            (normal, [ok, ok, changed, 1, True, ["ok", True]]),
+            (strict, [absent, changed, changed, 1, True, ["ok", False]]),
+            (tdz, [["throw", "RangeError"], absent, parent, 1, None, None]),
+            (read, [absent, absent, parent, 0, None, None]),
+            (silent, [ok, ["ok", "self"], parent, 1, None, None]),
+            (const, [readonly, ["ok", False], parent, 1, None, None]),
+        ]:
+            self.assertEqual(p.proposal(c), expected)
+        cases = [normal, strict, tdz, read, silent, const, replace(const, fails=True), replace(normal, fails=True),
+                 replace(silent, strict=True), replace(normal, old=False), replace(tdz, op="typeof", fails=False),
+                 replace(normal, op="delete", change="Keep"), replace(normal, op="=", change="Drop")]
+        positives = [(c, p.prediction(c)) for c in cases]
+        negatives = [(normal, p.observation([ok, ok, ok, 1, True, ["ok", False]])),
+                     (strict, p.prediction(normal)), (tdz, p.prediction(read)),
+                     (const, p.observation([readonly, ["ok", False], parent, 0, None, None]))]
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            file = Path(tmp) / "locals.hthr"
+            probe_results.equations(p.LOCAL, file, positives, negatives)
+            result = probe_results.check(file)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            # The final answer did not change. Falsify the intermediate
+            # deletion, which the remaining proof must also certify.
+            proof = file.read_text(encoding="utf-8")
+            step = "drop_and_write(h, s with {calls = 1}, d, w, Refl(), Refl())"
+            self.assertIn(step, proof)
+            disturbed = step.replace(", d,", ", d with {deleted = Some(false)},")
+            file.write_text(proof.replace(step, disturbed, 1), encoding="utf-8")
+            result = probe_results.check(file)
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("`Refl()` proves an equality only", result.stdout)
 
 
 class ScopeTests(unittest.TestCase):
