@@ -4,14 +4,7 @@ import json
 
 import element_table
 import element_model
-import parameter_grammar
-import parameter_model
-import bound_grammar
-import bound_model
-import constant_grammar
-import constant_model
-import identifier_grammar
-import identifier_model
+import syntax_families
 import digit_schema
 import digit_model
 import identifier_characters
@@ -96,20 +89,15 @@ def insertion_rules(info):
     return {**asdict(info), "terms": list(info.terms), "offending": list(info.offending)}
 
 
-SDOS = (("parameters", "parameter_grammar", parameter_grammar, parameter_model),
-        ("bindings", "bound_grammar", bound_grammar, bound_model),
-        ("constants", "constant_grammar", constant_grammar, constant_model),
-        ("identifiers", "identifier_grammar", identifier_grammar, identifier_model))
-
-
-def grammar_rows(schema, model, updated, snapshot, upstream, generated):
+def grammar_rows(family, updated, snapshot, upstream, generated):
+    schema, model = family.grammar, family.model
     functions = model.functions([a for a in updated if a.clause in schema.METHOD])
     _, here = schema.source(snapshot)
     table = {"origins": upstream, "rows": []}
-    for alt, sites in model.routes():
+    for alt, sites in family.routes():
         name, position = alt.node, alt.index + 1
         table["rows"].append({
-            **({"lhs": alt.lhs} if schema is identifier_grammar else {}),
+            **({"lhs": alt.lhs} if hasattr(alt, "lhs") else {}),
             "node": name, "index": alt.index, "sub": alt.sub, "rhs": alt.rhs, "methods": sites,
             "line": here[name][position], "upstream": upstream[name][position],
             "generated": [coordinates(model.OUTPUT, functions[name], generated)],
@@ -188,8 +176,8 @@ def build(snapshot, declarations, algorithms, corrections, generated, snippets):
         dict(asdict(row), line=start + first - 1, upstream=origin + first - 1, count=last - first + 1)
         for row, (first, last) in zip(rows, element_table.spans(body), strict=True)
     ]}
-    grammars = {key: grammar_rows(schema, model, updated, snapshot, interface_index[table], generated)
-                for key, table, schema, model in SDOS}
+    grammars = {f.key: grammar_rows(f, updated, snapshot, interface_index[f.table], generated)
+                for f in syntax_families.FAMILIES}
     decision, lines = lexical_schema.source(snapshot)
     if decision != lexical_model.shared(updated):
         raise ValueError("changed lexical early errors")
@@ -243,14 +231,15 @@ def build(snapshot, declarations, algorithms, corrections, generated, snippets):
 def verify_upstream(index, source):
     """Check source links against the complete unedited release, not the excerpt."""
     lines = source.splitlines()
-    for key, _, schema, model in SDOS:
+    for family in syntax_families.FAMILIES:
+        key, schema = family.key, family.grammar
         if key not in index:
             continue
         grammar = index[key]
         _, upstream = schema.source(source)
         if grammar["origins"] != upstream:
             raise ValueError("wrong upstream grammar locations")
-        for row, (alt, methods) in zip(grammar["rows"], model.routes(), strict=True):
+        for row, (alt, methods) in zip(grammar["rows"], family.routes(), strict=True):
             if (row["upstream"] != upstream[alt.node][1 + alt.index] or row["node"] != alt.node
                     or row["index"] != alt.index or row["sub"] != alt.sub or row["rhs"] != alt.rhs
                     or row["methods"] != methods or row.get("lhs") != getattr(alt, "lhs", None)):
@@ -359,7 +348,8 @@ def uses(index, name):
                 if "no_user_code" in call:
                     evidence = ", ".join(map(address, call["primitive_from"]))
                     result.append(f"    no user code  {call['no_user_code']} by {evidence}")
-    for key, _, _, _ in SDOS:
+    for family in syntax_families.FAMILIES:
+        key = family.key
         for row in index.get(key, {}).get("rows", ()):
             site = row["methods"].get(name)
             if site and "delegate" in site:

@@ -2,25 +2,16 @@
 import constant_grammar as g
 from constant_model import read
 from parameter_tree import literal, nonterminal
+import syntax_trees
 from structured import block, require, unwrap
 
 
 def collect(found, name, head, obj):
-    if "SyntaxDirectedOperationHead" not in head:
-        return
-    data = unwrap(head, "SyntaxDirectedOperationHead")
-    if data["methodName"] != g.OP:
-        return
-    target = unwrap(data["target"], "Target")
-    node, i, sub = target["lhsName"], target["idx"], target["subIdx"]
-    require(data["isStatic"] is True and data["withParams"] == [] and data["retTy"] == "a Boolean",
-            f"expected the static Boolean {g.OP} operation with no arguments")
-    require(type(i) is type(sub) is int and name == f"{node}[{i},{sub}].{g.OP}", "wrong declaration target")
-    require(name in g.EXPLICIT and name not in found, f"unexpected {g.OP} target {name}")
-    found[name] = obj
+    syntax_trees.collect(g, found, name, head, obj)
 
 
-def witness(rule, alt, parsed):
+def witness(rule, alt, parsed, prose=()):
+    require(not prose, f"{rule.name}: expected structured steps")
     expected, _ = read(rule)
     step, = block(parsed["body"])
     expr = unwrap(step, "ReturnStep")["expr"]

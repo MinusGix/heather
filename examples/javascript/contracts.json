@@ -101,6 +101,7 @@
     "sec-definefield": 6799,
     "sec-initializeinstanceelements": 6824,
     "sec-static-semantics-boundnames": 7361,
+    "sec-static-semantics-declarationpart": 7612,
     "sec-static-semantics-isconstantdeclaration": 7642,
     "sec-object-environment-records-hasbinding-n": 10576,
     "sec-object-environment-records-setmutablebinding-n-v-s": 10654,
@@ -698,37 +699,20 @@
       29291
     ]
   },
-  "lexical_errors": {
-    "forbidden": {
-      "production": [
-        21517,
-        21517
-      ],
-      "test": [
-        21520,
-        21520
-      ]
-    },
-    "duplicate": {
-      "production": [
-        21517,
-        21517
-      ],
-      "test": [
-        21523,
-        21523
-      ]
-    },
-    "initializer": {
-      "production": [
-        21526,
-        21526
-      ],
-      "test": [
-        21529,
-        21529
-      ]
-    }
+  "part_grammar": {
+    "Declaration": [
+      21326,
+      21327,
+      21328,
+      21329
+    ],
+    "HoistableDeclaration": [
+      21331,
+      21332,
+      21333,
+      21334,
+      21335
+    ]
   },
   "identifier_grammar": {
     "PrivateIdentifier": [
@@ -809,6 +793,38 @@
       26294,
       26295
     ]
+  },
+  "lexical_errors": {
+    "forbidden": {
+      "production": [
+        21517,
+        21517
+      ],
+      "test": [
+        21520,
+        21520
+      ]
+    },
+    "duplicate": {
+      "production": [
+        21517,
+        21517
+      ],
+      "test": [
+        21523,
+        21523
+      ]
+    },
+    "initializer": {
+      "production": [
+        21526,
+        21526
+      ],
+      "test": [
+        21529,
+        21529
+      ]
+    }
   },
   "digits": {
     "grammar": {
@@ -1715,6 +1731,12 @@
       "kind": "syntax",
       "line": 7362,
       "header": "BoundNames ( ): a List of Strings"
+    },
+    "DeclarationPart": {
+      "clause": "sec-static-semantics-declarationpart",
+      "kind": "syntax",
+      "line": 7613,
+      "header": "DeclarationPart ( ): a Parse Node"
     },
     "IsConstantDeclaration": {
       "clause": "sec-static-semantics-isconstantdeclaration",

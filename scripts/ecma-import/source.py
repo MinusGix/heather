@@ -11,6 +11,7 @@ from textwrap import dedent
 import descriptor_schema
 import key_schema
 import element_table
+import syntax_families
 import parameter_grammar
 import bound_grammar
 import constant_grammar
@@ -26,7 +27,7 @@ import early_schema
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "c664e988d6071502b6f1202aee0807a49ac8f02a908e12e43a54be7047d91260"
+SNAPSHOT_SHA256 = "83d629d5a3fe63d595601951e11446dd39bd8618c059f23df18d7d2cc6851da8"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -827,14 +828,11 @@ PRODUCTIONS = {
         "AssignmentExpression : LeftHandSideExpression `||=` AssignmentExpression": "or_assign",
         "AssignmentExpression : LeftHandSideExpression `??=` AssignmentExpression": "coalesce_assign",
     },
-    **parameter_grammar.PRODUCTIONS,
-    **bound_grammar.PRODUCTIONS,
-    **constant_grammar.PRODUCTIONS,
-    **identifier_grammar.PRODUCTIONS,
+    **{clause: family.grammar.PRODUCTIONS[clause] for clause, family in syntax_families.BY_CLAUSE.items()},
     **strict_schema.PRODUCTIONS,
 }
-STATIC_SDO = (parameter_grammar.HEADERS | strict_schema.HEADERS | bound_grammar.HEADERS
-              | constant_grammar.HEADERS | identifier_grammar.HEADERS)
+STATIC_SDO = {clause: family.grammar.HEADERS[clause] for clause, family in syntax_families.BY_CLAUSE.items()}
+STATIC_SDO.update(strict_schema.HEADERS)
 
 
 @dataclass(frozen=True)
@@ -1262,7 +1260,8 @@ def extract(full_source: bytes):
     excerpt.append(asi_schema.source(text)[0])
     # Some of the grammar lives in the blocks already selected for
     # IsSimpleParameterList and the body SDOs. Keep one copy only.
-    for grammar in (bound_grammar, constant_grammar, identifier_grammar, digit_schema, identifier_characters, reserved_schema):
+    groups = [f.grammar for f in syntax_families.FAMILIES if f.grammar is not parameter_grammar]
+    for grammar in (*groups, digit_schema, identifier_characters, reserved_schema):
         selected = "\n\n".join(excerpt)
         excerpt.extend(block for block in grammar.source(text)[0] if block not in selected)
     return notice + "\n" + "\n\n".join(excerpt) + "\n"
@@ -1311,20 +1310,16 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
         restrictions = reserved_schema.source(snapshot)[2]
         characters = identifier_characters.source(snapshot)[2]
         digits = digit_schema.source(snapshot)[2]
-    if bound_grammar.CLAUSE in productions:
-        if bound_draft.USING in productions[bound_grammar.CLAUSE]:
-            bound_draft.check(snapshot)
-        else:
-            bound_grammar.source(snapshot)
+    extended = {g for g in (bound_grammar, constant_grammar) if bound_draft.USING in productions.get(g.CLAUSE, {})}
+    if extended:
+        bound_draft.check(snapshot)
+    for family in syntax_families.FAMILIES:
+        grammar = family.grammar
+        if grammar is not parameter_grammar and grammar not in extended and productions.keys() & grammar.METHOD.keys():
+            grammar.source(snapshot)
     lexical = None
     if constant_grammar.CLAUSE in productions:
-        extended = bound_draft.USING in productions[constant_grammar.CLAUSE]
-        if extended:
-            if bound_draft.USING not in productions.get(bound_grammar.CLAUSE, {}):
-                bound_draft.check(snapshot)
-        else:
-            constant_grammar.source(snapshot)
-        lexical = lexical_schema.source(snapshot, extended=extended)[0]
+        lexical = lexical_schema.source(snapshot, extended=constant_grammar in extended)[0]
     early = early_schema.source(snapshot)[0] if strict_schema.IS_STRICT in headers else ()
     semicolons = asi_schema.source(snapshot)[2] if strict_schema.IS_STRICT in headers else None
     strictness = None

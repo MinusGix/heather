@@ -41,14 +41,9 @@ import key_order_emit
 import key_order_model
 import function_emit
 import function_model
-import parameter_grammar
-import parameter_model
+import syntax_families
 import bound_grammar
-import bound_model
 import constant_grammar
-import constant_model
-import identifier_grammar
-import identifier_model
 import digit_model
 import identifier_checks
 import reserved_model
@@ -271,6 +266,7 @@ def pending(rules):
 def agreement(candidate, corrections=None, *, show_links=False, restrictions=None, changes=None, full=False):
     """One obligation per definition, restricted to common inputs. Calls in both bodies refer to the released operations."""
     digest = hashlib.sha256(candidate).hexdigest()
+    imports = "\n".join(f"import {f.model.OUTPUT.stem};" for f in syntax_families.FAMILIES)
     parts = [f"""// Candidate spec.html SHA-256 {digest} against tc39/ecma262@{REVISION}.
 // Derived from ECMA-262. © Ecma International. See examples/javascript/LICENSE-ECMA.
 import algorithms;
@@ -310,10 +306,7 @@ import array_operations;
 import key_arrays;
 import enumeration;
 import function_initial;
-import parameter_lists;
-import bound_names;
-import constant_declarations;
-import identifiers;
+{imports}
 import directives;
 import array_like;
 import proxy_keys;
@@ -455,18 +448,11 @@ import references;"""]
         raise ValueError("changed strictness body dispatch")
     # The lemmas compare branches on arbitrary child results. They
     # compose only if both folds pass the same results in the same order.
-    names = identifier_model.dispatch([r for r in rules if r.clause in identifier_grammar.METHOD])
-    if not identifier_model.OUTPUT.read_text(encoding="utf-8").endswith("\n" + names + "\n"):
-        raise ValueError("different identifier dispatch or child arguments")
-    constants = constant_model.dispatch([r for r in rules if r.clause == constant_grammar.CLAUSE])
-    if not constant_model.OUTPUT.read_text(encoding="utf-8").endswith("\n" + constants + "\n"):
-        raise ValueError("different IsConstantDeclaration dispatch or child arguments")
-    bindings = bound_model.dispatch([r for r in rules if r.clause == bound_grammar.CLAUSE])
-    if not bound_model.OUTPUT.read_text(encoding="utf-8").endswith("\n" + bindings + "\n"):
-        raise ValueError("different BoundNames dispatch or child arguments")
-    wiring = parameter_model.dispatch([r for r in rules if r.clause in parameter_grammar.METHOD])
-    if not parameter_model.OUTPUT.read_text(encoding="utf-8").endswith("\n" + wiring + "\n"):
-        raise ValueError("different parameter dispatch or child arguments")
+    for family in syntax_families.FAMILIES:
+        schema, model = family.grammar, family.model
+        dispatch = model.dispatch([r for r in rules if r.clause in schema.METHOD])
+        if not model.OUTPUT.read_text(encoding="utf-8").endswith("\n" + dispatch + "\n"):
+            raise ValueError(f"different {'/'.join(schema.OPS)} dispatch or child arguments")
     if snap:
         snap_helper = rules.pop()
     if fixed:

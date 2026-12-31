@@ -67,6 +67,11 @@ import bound_model
 import constant_grammar
 import constant_model
 import constant_tree
+import part_grammar
+import part_model
+import part_tree
+import syntax_families
+import syntax_trees
 import bound_tree
 import identifier_grammar
 import identifier_characters
@@ -513,6 +518,7 @@ class Import(unittest.TestCase):
                                         ARRAY_OPERATIONS, KEY_ARRAYS, ARRAY_LIKE, PROXY_OWN, ENUMERATION, FUNCTION_PROPERTIES,
                                         parameter_model.RULES, parameter_model.OUTPUT, bound_model.RULES, bound_model.OUTPUT,
                                         constant_model.RULES, constant_model.OUTPUT, lexical_model.OUTPUT,
+                                        part_model.RULES, part_model.OUTPUT,
                                         identifier_model.RULES, identifier_model.OUTPUT, digit_model.OUTPUT,
                                         identifier_checks.OUTPUT, reserved_model.OUTPUT,
                                         strict_model.MODE, strict_model.RULES, strict_model.OUTPUT, asi_model.OUTPUT, early_model.OUTPUT,
@@ -520,7 +526,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 422)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 428)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -561,6 +567,9 @@ class Import(unittest.TestCase):
                 elif output == identifier_model.RULES:
                     self.assertIn("fn Identifiers::", view)
                     self.assertNotIn("traversal.hthr:", view)
+                elif output == part_model.RULES:
+                    self.assertIn("fn Part::", view)
+                    self.assertNotIn("traversal.hthr:", view)
                 elif output == constant_model.RULES:
                     self.assertIn("fn Constant::", view)
                     self.assertNotIn("traversal.hthr:", view)
@@ -589,8 +598,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (435, 2193))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (423, 2137, 98))
+        self.assertEqual((full["blocks"], full["steps"]), (441, 2199))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (429, 2143, 98))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -2140,6 +2149,124 @@ class SourceMap(unittest.TestCase):
                       extended.replace(extra, extra + extra)):
             with self.assertRaises(ValueError):
                 g.source(wrong, extended=True)
+
+    def test_syntax_routes_require_complete_and_unambiguous_dispatch(self):
+        f = syntax_families.BY_METHOD["DeclarationPart"]
+        g, data = f.grammar, f.routes()
+        self.assertEqual(syntax_families.validate(g, reversed(data)), data[::-1])
+        base, = [row for row in data if "delegate" in row[1][g.OP]]
+        first, *others = data
+        delegate = base[1][g.OP]
+        explicit = first[1][g.OP]
+        for bad in (data[:-1], data + [base],
+                    [(a, {} if a == base[0] else sites) for a, sites in data],
+                    [(a, {g.OP: dict(delegate, delegate="ClassDeclaration")} if a == base[0] else sites)
+                     for a, sites in data],
+                    [(first[0], {g.OP: dict(explicit, rule=delegate["target"])}), *others],
+                    [(replace(first[0], rhs="GeneratorDeclaration"), first[1]), *others],
+                    [(first[0], {"Unknown": explicit}), *others]):
+            with self.assertRaises(ValueError):
+                syntax_families.validate(g, bad)
+
+    def test_syntax_plan_distinguishes_a_projection_from_a_delegation(self):
+        family = syntax_families.BY_METHOD["DeclarationPart"]
+        data = syntax_trees.Evidence(family)
+        with self.assertRaisesRegex(ValueError, "missing witness"):
+            data.plan("DeclarationPart")
+        for rule in (r for r in self.rules if r.clause == part_grammar.CLAUSE):
+            alt, = part_grammar.GROUPS[rule.production]
+            child, = alt.children
+            target = {"Target": {"lhsName": alt.node, "idx": alt.index, "subIdx": 0}}
+            head = {"target": target, "methodName": part_grammar.OP, "isStatic": True,
+                    "withParams": [], "retTy": "a Parse Node"}
+            nt = {"name": child, "ordinal": None, "flags": [], "hasArticle": False}
+            obj = {"head": {"SyntaxDirectedOperationHead": head},
+                   "body": {"ReturnStep": {"expr": {"NonterminalLiteral": nt}}}}
+            data.add(alt.target, obj)
+            data.compare(rule, lambda *_: [], False)
+        summary = data.plan("DeclarationPart")
+        self.assertIn("6 explicit, 1 implicit, 0 uncovered", summary)
+        self.assertIn("Declaration[0,0].DeclarationPart → implicit DeclarationPart of |HoistableDeclaration|", summary)
+        self.assertIn("Declaration[1,0].DeclarationPart → no calls", summary)
+        with self.assertRaisesRegex(ValueError, "unknown syntax operation"):
+            data.plan("IsConstantDeclaration")
+
+    def test_syntax_families_share_the_selection(self):
+        s = syntax_families
+        entries = s.FAMILIES
+        first = entries[0]
+        for bad in (first, replace(first, key="other"), replace(entries[-1], key=first.key)):
+            with self.assertRaisesRegex(ValueError, "syntax family"):
+                s.index((*entries, bad))
+        for entry in entries:
+            g = entry.grammar
+            self.assertEqual(json.loads(self.declarations)[entry.table], self.index[entry.key]["origins"])
+            self.assertIn(entry.model.RULES, self.generated)
+            self.assertIn(entry.model.OUTPUT, self.generated)
+            self.assertIn(f"import self::{entry.inputs};", self.generated[entry.model.RULES])
+            for clause, method in g.METHOD.items():
+                self.assertIs(s.BY_METHOD[method], entry)
+                self.assertIs(s.BY_CLAUSE[clause], entry)
+                self.assertEqual(set(g.PRODUCTIONS[clause]), {r.production for r in self.rules if r.clause == clause})
+
+    def test_declaration_parts_consume_the_exact_immediate_child(self):
+        g = part_grammar
+        rules = [a for a in self.rules if a.clause == g.CLAUSE]
+        rows = self.index["parts"]["rows"]
+        self.assertEqual((len(rules), len(rows), len(g.EXPLICIT)), (6, 7, 6))
+        self.assertEqual({part_model.read(a)[0].child for a in rules}, set(part_model.CASES))
+        sites = [row["methods"][g.OP] for row in rows]
+        self.assertEqual({s["rule"] for s in sites if "rule" in s}, {r.name for r in rules})
+        self.assertEqual([s for s in sites if "delegate" in s], [
+            {"target": "Declaration[0,0].DeclarationPart", "delegate": "HoistableDeclaration"}])
+        self.assertIn("implicit DeclarationPart of |HoistableDeclaration|", source_map.uses(self.index, g.OP))
+        show = lambda name: explain(name, self.rules, CORRECTIONS, self.generated)
+        self.assertEqual(show(g.OP).count("part_rules.hthr:"), 6)
+        self.assertIn("DeclareHoistable(x) => hoistable(x)", show("Declaration[0,0].DeclarationPart"))
+        for malformed in (rules[:-1], rules + rules[:1]):
+            with self.assertRaises(ValueError):
+                part_model.dispatch(malformed)
+        rule = self.named["Declaration[1,0].DeclarationPart"]
+        for steps in (("1. Return |LexicalDeclaration|.",), ("1. Return |Declaration|.",),
+                      ("1. Return the |ClassDeclaration|.",), rule.steps * 2):
+            with self.assertRaises(ValueError):
+                part_model.read(replace(rule, steps=steps))
+        for rhs in g.SHAPES["Declaration"]:
+            self.assertIn(rhs, SNAPSHOT)
+            with self.assertRaises(ValueError):
+                g.source(SNAPSHOT.replace(rhs, "Statement"))
+
+    def test_declaration_part_tree_requires_exact_witness_coverage(self):
+        g = part_grammar
+        rule = self.named["Declaration[1,0].DeclarationPart"]
+        family = syntax_families.BY_METHOD[g.OP]
+        evidence = syntax_trees.Evidence(family)
+        alt, = g.GROUPS[rule.production]
+        head = {"target": {"Target": {"lhsName": alt.node, "idx": 1, "subIdx": 0}},
+                "methodName": g.OP, "isStatic": True, "withParams": [], "retTy": "a Parse Node"}
+        nt = {"name": "ClassDeclaration", "ordinal": None, "flags": [], "hasArticle": False}
+
+        def tree(h, n):
+            return {"head": {"SyntaxDirectedOperationHead": h},
+                    "body": {"ReturnStep": {"expr": {"NonterminalLiteral": n}}}}
+
+        evidence.add(rule.name, tree(head, nt))
+        for wrong in (head, dict(head, retTy="a String"), dict(head, isStatic=False), dict(head, withParams=["n"])):
+            with self.assertRaises(ValueError):
+                evidence.add(rule.name, tree(wrong, nt))
+        for data in (dict(nt, name="LexicalDeclaration"), dict(nt, flags=["x"]), dict(nt, ordinal=2)):
+            with self.assertRaises(ValueError):
+                part_tree.witness(rule, alt, tree(head, data))
+        with self.assertRaises(ValueError):
+            evidence.finish(False)
+        with self.assertRaises(ValueError):
+            evidence.compare(rule, lambda *_: ["unknown"], False)
+        evidence = syntax_trees.Evidence(family)
+        evidence.add(rule.name, tree(head, nt))
+        evidence.compare(rule, lambda *_: [], False)
+        self.assertIn("Part::declaration_1_0(x) = Class(x)", evidence.proofs[rule.name])
+        with self.assertRaises(ValueError):
+            evidence.compare(rule, lambda *_: [], False)
 
     def test_constant_declaration_domain_and_chains(self):
         g = constant_grammar
@@ -4488,7 +4615,7 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 422, "steps": 2137, "tests": 704, "assertions": 98, "calls": 835,
+            "rules": 428, "steps": 2143, "tests": 704, "assertions": 98, "calls": 835,
             "propagate": 416, "normal": 43, "refinements": 121, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
@@ -4556,7 +4683,10 @@ class SourceMap(unittest.TestCase):
 
     def test_interfaces_and_pins(self):
         data = json.loads(self.declarations)
-        self.assertEqual(len(data["interfaces"]), 41)
+        self.assertEqual(len(data["interfaces"]), 42)
+        part = self.interfaces[part_grammar.OP]
+        self.assertEqual((part.kind, part.receiver, part.inputs, part.result, part.completion),
+                         ("syntax", "Node", (), "Node", False))
         constant = self.interfaces[constant_grammar.OP]
         self.assertEqual((constant.kind, constant.receiver, constant.inputs, constant.result, constant.completion),
                          ("syntax", "Node", (), "Boolean", False))
@@ -9420,6 +9550,15 @@ class Check(unittest.TestCase):
             run = compare(replace(a.lexical, **changes))
             self.assertNotEqual(run.returncode, 0, run.stdout)
             self.assertIn("Lexical::", run.stdout)
+
+    def test_declaration_part_round_trip_detects_lost_information(self):
+        self.reject_mutation(part_model.OUTPUT, "DeclareLexical(x) => declaration_2_0(x)",
+                             "DeclareLexical(LexDecl(_, y)) => declaration_2_0(LexDecl(Let, y))",
+                             "part_laws.hthr")
+        self.reject_mutation(part_model.OUTPUT, "HoistFunction(x) => hoistable_0_0(x)",
+                             "HoistFunction(NamedFunction(_, y)) => hoistable_0_0(UnnamedFunction(y)),\n"
+                             "            HoistFunction(x) => hoistable_0_0(x)",
+                             "part_laws.hthr")
 
     def test_constant_classification_needs_the_keyword_and_exact_export_domain(self):
         self.reject_mutation(constant_model.RULES, "keyword_1_0 → Bool { true }",

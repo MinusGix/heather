@@ -1,0 +1,75 @@
+// Forgetting the two wrapper productions loses no binding information.
+// The inverse is for the selected grammar projection, not the source text.
+import self::declaration_parts;
+import self::constant_declarations;
+
+namespace Part {
+    fn wrap(p: Node) → Names::Declaration {
+        match p {
+            Function(x) => DeclareHoistable(HoistFunction(x)),
+            Generator(x) => DeclareHoistable(HoistGenerator(x)),
+            Async(x) => DeclareHoistable(HoistAsync(x)),
+            AsyncGenerator(x) => DeclareHoistable(HoistAsyncGen(x)),
+            Class(x) => DeclareClass(x),
+            Lexical(x) => DeclareLexical(x),
+        }
+    }
+
+    theorem extract(p: Node): declaration(wrap(p)) = p {
+        match p {
+            _ => Refl(),
+        }
+    }
+
+    theorem restore(d: Names::Declaration): wrap(declaration(d)) = d {
+        match d {
+            DeclareHoistable(h) => match h {
+                _ => Refl(),
+            },
+            _ => Refl(),
+        }
+    }
+
+    theorem same(d, e: Names::Declaration): declaration(d) = declaration(e) ↔ d = e {
+        ⟨λ h => { rw(-restore(d), -restore(e), h); Refl() }, λ h => { rw(h); Refl() }⟩
+    }
+
+    fn bindings(p: Node) → List<JSString> {
+        match p {
+            Function(x) => Names::function_decl(x),
+            Generator(x) => Names::generator(x),
+            Async(x) => Names::async_decl(x),
+            AsyncGenerator(x) => Names::async_generator(x),
+            Class(x) => Names::class_decl(x),
+            Lexical(x) => Names::lex_decl(x),
+        }
+    }
+
+    fn constant(p: Node) → Bool {
+        match p {
+            Function(x) => Constant::function_decl(x),
+            Generator(x) => Constant::generator(x),
+            Async(x) => Constant::async_decl(x),
+            AsyncGenerator(x) => Constant::async_generator(x),
+            Class(x) => Constant::class_decl(x),
+            Lexical(x) => Constant::lex_decl(x),
+        }
+    }
+
+    theorem hoisted(h: Names::HoistableDeclaration):
+        bindings(hoistable(h)) = Names::hoistable(h) ∧ constant(hoistable(h)) = Constant::hoistable(h)
+    {
+        match h {
+            _ => ⟨Refl(), Refl()⟩,
+        }
+    }
+
+    theorem preserves(d: Names::Declaration):
+        bindings(declaration(d)) = Names::declaration(d) ∧ constant(declaration(d)) = Constant::declaration(d)
+    {
+        match d {
+            DeclareHoistable(h) => hoisted(h),
+            _ => ⟨Refl(), Refl()⟩,
+        }
+    }
+}

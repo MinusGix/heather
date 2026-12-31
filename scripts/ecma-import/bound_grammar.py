@@ -137,6 +137,7 @@ class Alternative:
     index: int
     sub: int
     rhs: str
+    method: str = OP
 
     @property
     def children(self):
@@ -144,10 +145,10 @@ class Alternative:
 
     @property
     def target(self):
-        return f"{self.node}[{self.index},{self.sub}].{OP}"
+        return f"{self.node}[{self.index},{self.sub}].{self.method}"
 
 
-def variants(node, shapes=None):
+def variants(node, shapes=None, method=OP):
     """The last optional symbol varies fastest in the ESMeta sub-index.
     Only the optional rest changes the *SDO production*. The other
     optional parts select different targets within a single algorithm.
@@ -173,7 +174,7 @@ def variants(node, shapes=None):
                         case.append(name)
                 else:
                     case.append(word)
-            yield " ".join(case), Alternative(node, i, j, " ".join(actual))
+            yield " ".join(case), Alternative(node, i, j, " ".join(actual), method)
 
 
 def groups():

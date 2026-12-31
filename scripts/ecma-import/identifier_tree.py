@@ -5,23 +5,12 @@ import re
 import identifier_grammar as g
 from identifier_model import Branch, LEAVES, RESULT, apply, read
 from parameter_tree import nonterminal
+import syntax_trees
 from structured import block, reference, require, unwrap, variable
 
 
 def collect(found, name, head, obj):
-    if "SyntaxDirectedOperationHead" not in head:
-        return
-    data = unwrap(head, "SyntaxDirectedOperationHead")
-    op = data["methodName"]
-    if op not in g.OPS:
-        return
-    target = unwrap(data["target"], "Target")
-    node, i, sub = target["lhsName"], target["idx"], target["subIdx"]
-    require(data["isStatic"] is True and data["withParams"] == [] and data["retTy"] == g.RESULT[op],
-            f"expected nullary static {op} returning {g.RESULT[op]}")
-    require(type(i) is type(sub) is int and name == f"{node}[{i},{sub}].{op}", "incorrect identifier target")
-    require(name in g.EXPLICIT and name not in found, f"unexpected identifier target {name}")
-    found[name] = obj
+    syntax_trees.collect(g, found, name, head, obj)
 
 
 def structured_part(rule, prose):

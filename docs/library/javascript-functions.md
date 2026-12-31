@@ -182,6 +182,42 @@ need not be lexically possible. Other early errors can reject the
 program, for example when a parameter name conflicts with a lexical
 declaration in the body.
 
+## What information survives extracting the declaration?
+
+```js
+async function* entries(a, b) {}
+```
+
+The enclosing `Declaration` contains a `HoistableDeclaration`.
+Its child is an `AsyncGeneratorDeclaration`. The first step in
+`DeclarationPart` follows a chain production. Only the second step
+has an explicit rule. The [production table](../../examples/javascript/README.md#declaration-parts)
+shows both edges, including the one without a numbered step.
+
+```sh
+scripts/ecma-import/translate.py --show 'Declaration[0,0].DeclarationPart'
+scripts/ecma-import/translate.py --show 'HoistableDeclaration[3,0].DeclarationPart'
+scripts/ecma-import/translate.py --uses DeclarationPart
+scripts/capped target/release/heather check examples/javascript/part_laws.hthr
+```
+
+The [result type](../../examples/javascript/part_inputs.hthr) keeps
+the four function kinds, classes and lexical declarations separate.
+The [generated operation](../../examples/javascript/declaration_parts.hthr)
+returns the child with its full binding tree. It keeps the parameter
+structure even though those parameters contribute nothing to the
+names bound in the surrounding scope.
+
+[`Part::extract` and `Part::restore`](../../examples/javascript/part_laws.hthr)
+are inverse laws on these trees. `wrap` reconstructs exactly the
+outer productions. `Part::same` therefore distinguishes any two
+different declarations in the projection. `Part::preserves` proves
+that computing `BoundNames` and `IsConstantDeclaration` directly on
+the extracted child agrees with computing both on the original tree.
+Dropping a function name or always rebuilding a `let` breaks the
+inverse law. Erased details such as the function body are outside
+this claim.
+
 ## Can the bound names tell us which declarations are constant?
 
 Consider these two declarations in separate modules.

@@ -41,11 +41,7 @@ import key_order_emit
 import key_order_model
 import function_emit
 import function_model
-import parameter_grammar
-import parameter_model
-import bound_model
-import constant_model
-import identifier_model
+import syntax_families
 import digit_model
 import identifier_checks
 import reserved_model
@@ -481,9 +477,8 @@ def emit(algorithm):
             return list_emit.definition(list_model.read(algorithm).plan), None
         if algorithm.clause == PROXY_KEYS:
             return proxy_emit.definition(proxy_model.read(algorithm)), None
-        for _, _, schema, model in source_map.SDOS:
-            if algorithm.clause in schema.METHOD:
-                return model.read(algorithm)[0].emit(), None
+        if family := syntax_families.BY_CLAUSE.get(algorithm.clause):
+            return family.model.read(algorithm)[0].emit(), None
         if algorithm.clause in FUNCTION_LABELS:
             return function_emit.definition(algorithm.clause, function_model.read(algorithm).plan), None
         if algorithm.clause in ENUMERABLE_OPS:
@@ -603,9 +598,8 @@ def destination(algorithm):
         return ARRAY_LIKE
     if algorithm.clause == PROXY_KEYS:
         return PROXY_OWN
-    for _, _, schema, model in source_map.SDOS:
-        if algorithm.clause in schema.METHOD:
-            return model.RULES
+    if family := syntax_families.BY_CLAUSE.get(algorithm.clause):
+        return family.model.RULES
     if algorithm.clause in FUNCTION_LABELS:
         return FUNCTION_PROPERTIES
     if algorithm.clause in ENUMERABLE_OPS:
@@ -731,9 +725,8 @@ def generate(algorithms, corrections=CORRECTIONS):
               (DESCRIPTOR_SOURCE, "partial_descriptor"), (DEFINE_SOURCE, "define_data"), (PUBLIC_DEFINE, "define_inputs"),
               (PUBLIC_LOOKUP, "display_inputs"), (BATCH, "batch_inputs"), (ALL_DESCRIPTORS, "batch_inputs"),
               (KEY_ORDER, "key_order_inputs"), (ARRAY_OPERATIONS, "array_inputs"),
-              (FUNCTION_PROPERTIES, "function_inputs"), (parameter_model.RULES, "parameter_inputs"),
-              (bound_model.RULES, "bound_inputs"), (constant_model.RULES, "bound_names"),
-              (identifier_model.RULES, "encoding"),
+              (FUNCTION_PROPERTIES, "function_inputs"),
+              *((f.model.RULES, f.inputs) for f in syntax_families.FAMILIES),
               (strict_model.RULES, "strict_code"),
               (KEY_ARRAYS, "array_factory"), (ENUMERATION, "enum_inputs"),
               (ARRAY_LIKE, "list_inputs"), (PROXY_OWN, "proxy_inputs"),
@@ -788,11 +781,12 @@ def generate(algorithms, corrections=CORRECTIONS):
     if forms:
         parts.append(syntax(forms))
     generated = {path: "\n\n".join(blocks) + "\n" for path, blocks in files.items()}
-    for _, _, schema, model in source_map.SDOS:
-        family = [a for a in updated if a.clause in schema.METHOD]
-        if family:
+    for family in syntax_families.FAMILIES:
+        model = family.model
+        rules = [a for a in updated if a.clause in family.grammar.METHOD]
+        if rules:
             generated[model.OUTPUT] = (notice + f"import self::{model.RULES.stem};\n\n"
-                                       + model.dispatch(family) + "\n")
+                                       + model.dispatch(rules) + "\n")
     if any(a.lexical is not None for a in updated):
         tests = lexical_model.shared(updated)
         generated[lexical_model.OUTPUT] = (notice + "import self::lexical_inputs;\n\n"
@@ -893,15 +887,15 @@ def explain(name, algorithms, corrections, generated):
         name = site["rule"]
         break
     method = name.rsplit(".", 1)[-1]
-    schema, model = next(((s, m) for _, _, s, m in source_map.SDOS if method in s.OPS),
-                         (parameter_grammar, parameter_model))
-    if name in schema.OPS:
+    family = syntax_families.BY_METHOD.get(method)
+    if family and name == method:
         return "\n\n".join(explain(a.name, algorithms, corrections, generated) for a in algorithms
-                           if schema.METHOD.get(a.clause) == name)
+                           if family.grammar.METHOD.get(a.clause) == name)
     matches = [a for a in algorithms if a.name == name]
-    if not matches:
-        for alt, sites in model.routes():
-            if model is constant_model and name == alt.target and not sites:
+    if family and not matches:
+        schema, model = family.grammar, family.model
+        for alt, sites in family.routes():
+            if name == syntax_families.target(alt, method) and method not in sites:
                 return (f"{name}\n{alt.node} : {alt.rhs}\n"
                         "No explicit definition or applicable chain in the selected grammar.")
             for site in sites.values():

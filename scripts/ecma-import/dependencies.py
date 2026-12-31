@@ -6,10 +6,7 @@ unparsed prose and assertions of normal completion visible at their callers.
 from collections import Counter, deque
 from dataclasses import dataclass, field
 
-import parameter_grammar
-import bound_grammar
-import constant_grammar
-import identifier_grammar
+import syntax_families
 import strict_schema
 from references import COMPUTED, NAMED
 from source import REFLECT_GET, REFLECT_SET, REFLECT_METHODS
@@ -339,14 +336,9 @@ def audit(algorithm, calls, arities):
     syntax = set()
     if algorithm.clause in strict_schema.METHOD:
         syntax.add(strict_schema.BODY)
-    elif algorithm.clause in identifier_grammar.METHOD:
-        syntax.update((*identifier_grammar.OPS, "SV"))
-    elif algorithm.clause == constant_grammar.CLAUSE:
-        syntax.add(constant_grammar.OP)
-    elif algorithm.clause == bound_grammar.CLAUSE:
-        syntax.update({bound_grammar.OP, "StringValue"})
-    elif algorithm.clause in parameter_grammar.METHOD:
-        syntax.update(parameter_grammar.OPS)
+    elif family := syntax_families.BY_CLAUSE.get(algorithm.clause):
+        syntax.update(family.grammar.OPS)
+        syntax.update(family.other_calls)
     elif algorithm.production:
         extra["GetValue"] = ("?", 1)
         syntax.add("?Evaluation")

@@ -117,7 +117,8 @@ def tree(op, alt, body):
     return Branch(op, alt, tuple(inputs), value)
 
 
-def witness(rule, alt, parsed):
+def witness(rule, alt, parsed, prose=()):
+    require(not prose, f"{rule.name}: expected structured steps")
     expected, _ = read(rule)
     branch = tree(expected.op, alt, parsed["body"])
     require(branch.deps == expected.deps and branch.expression == expected.expression,

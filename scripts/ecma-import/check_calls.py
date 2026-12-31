@@ -26,13 +26,7 @@ import display_model
 import entries_model
 import enumeration_model
 import function_model
-import parameter_grammar
-import parameter_model
-import bound_grammar
-import bound_model
-import constant_grammar
-import constant_model
-import identifier_grammar
+import syntax_families
 import identifier_model
 import strict_schema
 import strict_model
@@ -66,8 +60,8 @@ from source import (ARRAY_AT, BIGINT, BITWISE_LOOP, WIDTH_HEADERS, NUMBER_WIDTH_
 # when reasoning about the successful edge of either test.
 OBJECTS = {"PlainObject", "Array", "DataView", "TypedArray", "ArrayBuffer", "PlainFunction", "NonCallableProxy", "CallableProxy"}
 LANGUAGE = {"Undefined", "Null", "Boolean", "String", "Symbol", "Number", "BigInt"} | OBJECTS
-NODES = set(parameter_model.NODES) | set(strict_schema.SHAPES) | set(bound_grammar.SHAPES) | set(constant_grammar.SHAPES)
-NODES |= set(identifier_grammar.SHAPES) | {node_type(n) for n in identifier_model.LEAVES} | {
+NODES = set(strict_schema.SHAPES) | {n for f in syntax_families.FAMILIES for n in f.grammar.SHAPES}
+NODES |= {node_type(n) for n in identifier_model.LEAVES} | {
     "AssignmentExpression", "Initializer", "Expression", "BitwiseORExpression",
     "CoalesceExpressionHead", "EqualityExpression", "LeftHandSideExpression", "LogicalANDExpression",
     "LogicalORExpression", "RelationalExpression", "ShortCircuitExpression", "UnaryExpression",
@@ -940,14 +934,8 @@ def check_rule(rule, catalog):
     if strict_model.selected(rule):
         strict_model.definition(rule)
         return check_typed(rule, catalog, {})
-    if rule.clause in identifier_grammar.METHOD:
-        return check_typed(rule, catalog, {}, identifier_model.read(rule)[1])
-    if rule.clause == constant_grammar.CLAUSE:
-        return check_typed(rule, catalog, {}, constant_model.read(rule)[1])
-    if rule.clause == bound_grammar.CLAUSE:
-        return check_typed(rule, catalog, {}, bound_model.read(rule)[1])
-    if rule.clause in parameter_grammar.METHOD:
-        return check_typed(rule, catalog, {}, parameter_model.read(rule)[1])
+    if family := syntax_families.BY_CLAUSE.get(rule.clause):
+        return check_typed(rule, catalog, {}, family.model.read(rule)[1])
     if rule.clause in FUNCTION_LABELS:
         return check_typed(rule, catalog, {}, function_model.read(rule).after)
     if rule.clause in ENUMERABLE_OPS:

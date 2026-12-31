@@ -1,0 +1,22 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::part_rules;
+
+namespace Part {
+    fn hoistable(tree: Names::HoistableDeclaration) → Node {
+        match tree {
+            HoistFunction(x) => hoistable_0_0(x),
+            HoistGenerator(x) => hoistable_1_0(x),
+            HoistAsync(x) => hoistable_2_0(x),
+            HoistAsyncGen(x) => hoistable_3_0(x),
+        }
+    }
+
+    fn declaration(tree: Names::Declaration) → Node {
+        match tree {
+            DeclareHoistable(x) => hoistable(x),
+            DeclareClass(x) => declaration_1_0(x),
+            DeclareLexical(x) => declaration_2_0(x),
+        }
+    }
+}

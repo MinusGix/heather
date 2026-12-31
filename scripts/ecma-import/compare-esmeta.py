@@ -32,12 +32,8 @@ import display_tree
 import array_tree
 import enumeration_tree
 import function_tree
-import parameter_grammar
-import parameter_tree
-import bound_grammar
-import bound_tree
-import constant_grammar
-import constant_tree
+import syntax_families
+from syntax_trees import Evidence
 import identifier_grammar
 import identifier_tree
 import digit_schema
@@ -98,12 +94,8 @@ def compare(directory, roots, *, strict=False, replay=False):
         raise ValueError(f"expected ESMeta logs for tc39/ecma262@{REVISION}")
     algorithms = read_algorithms(pinned_snapshot())
     verify(generate(algorithms, CORRECTIONS))
-    # Evaluation uses unique raw bodies. Static parameter SDOs often
-    # return the same constant, so also index them by grammar target.
-    parameter_targets = {}
-    binding_targets = {}
-    constant_targets = {}
-    identifier_targets = {}
+    # Static bodies can have identical source text on distinct targets.
+    syntax = {f.key: Evidence(f) for f in syntax_families.FAMILIES}
     body_targets = {}
     by_steps = defaultdict(list)
     operations = {}
@@ -119,10 +111,8 @@ def compare(directory, roots, *, strict=False, replay=False):
     formatting = None
     for file in sorted((directory / "algos-json").glob("*.json")):
         obj = json.loads(file.read_text(encoding="utf-8"))["Algorithm"]
-        parameter_tree.collect(parameter_targets, file.stem, obj["head"], obj)
-        bound_tree.collect(binding_targets, file.stem, obj["head"], obj)
-        constant_tree.collect(constant_targets, file.stem, obj["head"], obj)
-        identifier_tree.collect(identifier_targets, file.stem, obj["head"], obj)
+        for family in syntax.values():
+            family.add(file.stem, obj)
         strict_tree.collect(body_targets, file.stem, obj["head"], obj)
         if roots:
             for entry in entry_names(obj["head"]):
@@ -149,28 +139,15 @@ def compare(directory, roots, *, strict=False, replay=False):
     print("Number::toString: decimal index prefix matched including two prose steps (choice and padding)")
     arities = {a.name: len(a.parameters) for a in algorithms if not a.production}
     grammar = (directory / "grammar").read_text(encoding="utf-8")
-    parameter_grammar.validate(grammar)
-    identifier_grammar.validate(grammar)
+    for family in syntax.values():
+        family.validate(grammar)
     digit_schema.validate(grammar)
     reserved_schema.validate(grammar, reserved_model.shared(algorithms))
-    require(identifier_targets.keys() == identifier_grammar.EXPLICIT.keys(), "missing identifier target in ESMeta")
-    identifiers = []
-    identifier_blocks = identifier_prose = 0
-    bound_grammar.validate(grammar)
-    require(constant_targets.keys() == constant_grammar.EXPLICIT.keys(), "missing IsConstantDeclaration target")
-    constants = []
-    constant_blocks = 0
-    require(binding_targets.keys() == bound_grammar.EXPLICIT.keys(), "missing BoundNames target in ESMeta")
-    bindings = []
-    binding_blocks = binding_prose = 0
     strict_schema.validate(grammar)
     asi_schema.validate(grammar)
     require(body_targets.keys() == strict_schema.TARGETS, "missing directive target in ESMeta")
     directives = []
     directive_blocks = 0
-    require(parameter_targets.keys() == parameter_grammar.EXPLICIT.keys(), "missing parameter target in ESMeta")
-    parameters = []
-    parameter_blocks = 0
     values = gaps = 0
     sites = Counter()
     invocations = defaultdict(list)
@@ -203,39 +180,8 @@ def compare(directory, roots, *, strict=False, replay=False):
         return calls.prose
 
     for algorithm in algorithms:
-        if op := identifier_grammar.METHOD.get(algorithm.clause):
-            identifier_blocks += 1
-            for alt in identifier_grammar.GROUPS[op][algorithm.production]:
-                target = alt.target(op)
-                parsed = identifier_targets[target]
-                prose = static(algorithm, target, parsed)
-                identifier_prose += len(prose)
-                require(not (strict and prose), f"{target}: unparsed identifier step")
-                identifiers.append(identifier_tree.witness(algorithm, alt, parsed, prose))
-            continue
-        if algorithm.clause == constant_grammar.CLAUSE:
-            constant_blocks += 1
-            for alt in constant_grammar.GROUPS[algorithm.production]:
-                parsed = constant_targets[alt.target]
-                require(not static(algorithm, alt.target, parsed), f"{alt.target}: unparsed declaration steps")
-                constants.append(constant_tree.witness(algorithm, alt, parsed))
-            continue
-        if algorithm.clause == bound_grammar.CLAUSE:
-            binding_blocks += 1
-            for alt in bound_grammar.GROUPS[algorithm.production]:
-                parsed = binding_targets[alt.target]
-                prose = static(algorithm, alt.target, parsed)
-                binding_prose += len(prose)
-                require(not (strict and prose), f"{alt.target}: unparsed BoundNames guard")
-                bindings.append(bound_tree.witness(algorithm, alt, parsed, prose))
-            continue
-        if op := parameter_grammar.METHOD.get(algorithm.clause):
-            parameter_blocks += 1
-            for alt in parameter_grammar.GROUPS[op][algorithm.production]:
-                parsed = parameter_targets[op, alt]
-                name = alt.target(op)
-                require(not static(algorithm, name, parsed), f"{name}: unparsed parameter steps")
-                parameters.append(parameter_tree.witness(algorithm, alt, parsed))
+        if group := syntax_families.BY_CLAUSE.get(algorithm.clause):
+            syntax[group.key].compare(algorithm, static, strict)
             continue
         if op := strict_schema.METHOD.get(algorithm.clause):
             directive_blocks += 1
@@ -504,41 +450,34 @@ def compare(directory, roots, *, strict=False, replay=False):
         except (KeyError, ValueError, TypeError) as err:
             raise ValueError(f"{name}: cannot read structured algorithm: {err}") from err
 
-    syntax_blocks = len(evaluations) + parameter_blocks + directive_blocks + binding_blocks + identifier_blocks + constant_blocks
-    require(len(constants) == len(constant_targets), "expected one witness per IsConstantDeclaration target")
-    require(len(identifiers) == len(identifier_targets), "expected one witness per identifier target")
-    require(len(bindings) == len(binding_targets), "expected one witness per BoundNames target")
+    syntax_blocks = len(evaluations) + directive_blocks + sum(f.blocks for f in syntax.values())
     require(syntax_blocks == sum(bool(a.production) for a in algorithms)
-            and len(parameters) == len(parameter_targets) and len(directives) == len(body_targets)
+            and len(directives) == len(body_targets)
             and syntax_blocks + values == len(algorithms),
             "expected one grammar witness per production and one step tree per operation")
     print(f"{len(algorithms)} source bodies matched. {values} operation step trees matched after normalization.")
     print(f"{values - gaps}/{values} normalized operation signatures matched. Reviewed discrepancies: {gaps}.")
     print(f"{len(evaluations)} Evaluation targets matched their grammar productions.")
-    broad = sum(op == parameter_grammar.COUNT for op, _ in parameter_targets)
-    require(not (strict and broad), "ESMeta gives the broader math type for ExpectedArgumentCount")
-    print(f"{len(parameters)} parameter targets matched {parameter_blocks} blocks. "
-          f"ESMeta gives the broader math type for {broad} counts.")
-    print(f"{len(identifiers)} identifier targets matched {identifier_blocks} blocks. "
-          f"{identifier_prose} steps checked from prose, including two MV calls and one recursive call.")
-    print(f"{len(constants)} IsConstantDeclaration targets matched {constant_blocks} blocks.")
-    print(f"{len(bindings)} BoundNames targets matched {binding_blocks} blocks. "
-          f"{binding_prose} export default guards checked from prose.")
+    proofs = [proof for family in syntax.values() for proof in family.finish(strict)]
     print(f"{len(directives)} directive targets in {directive_blocks} blocks. "
           "Four structured arrow cases, one prose test and two ScriptIsStrict targets assuming strict code. "
           "See Strict::disagrees for the exact difference.")
     print(coverage(algorithms, invocations, sites.total()))
     print(f"{sites.total()} calls audited: " + ", ".join(f"{k} × {n}" for k, n in sorted(sites.items())))
     for name in roots:
-        print(plan(name, operations, arities, table_calls, entries=entries))
+        if group := syntax_families.BY_METHOD.get(name):
+            print(syntax[group.key].plan(name))
+        else:
+            print(plan(name, operations, arities, table_calls, entries=entries))
 
     # Independently check the trees translated from JSON, on arbitrary operands.
     path = TARGET / "ecma/esmeta.hthr"
     path.parent.mkdir(parents=True, exist_ok=True)
     imports = "import contexts;\nimport super_access;\nimport property_access;\nimport loose;\nimport order;\n\n"
     imports += "import number_predicates;\nimport unbox;\nimport bigint_mod;\nimport bigint_arithmetic;\nimport bigint_partial;\nimport bigint_shifts;\nimport bigint_shift_floor;\nimport bigint_bitwise;\nimport number_width_laws;\nimport math_round_laws;\nimport math_float_laws;\nimport clamp_laws;\nimport radix_method;\nimport typed_array;\nimport raw_codec;\nimport array_buffer;\nimport allocation_laws;\nimport read_latest;\nimport two_observed;\nimport memory_determined;\nimport memory_restrict;\nimport view_getters;\nimport view_methods;\nimport typed_getters;\nimport typed_creation;\nimport typed_elements;\nimport typed_methods;\nimport typed_own;\nimport descriptor_kind;\nimport define_property;\nimport public_define;\nimport public_lookup;\nimport define_properties;\nimport all_descriptors;\nimport property_keys;\nimport array_operations;\nimport key_arrays;\nimport enumeration;\nimport function_properties;\nimport array_like;\nimport proxy_keys;\nimport reflect;\n\n"
-    imports += "import parameter_lists;\nimport bound_names;\nimport constant_declarations;\nimport identifiers;\nimport strict_assumption;\n\n"
-    path.write_text(imports + "\n\n".join(properties + evaluations + parameters + bindings + constants + identifiers + directives + predicates + receivers + widths + numbers + rounding + radix + arithmetic + elements + buffers + views + typed_views) + "\n", encoding="utf-8")
+    imports += "".join(f"import {f.model.OUTPUT.stem};\n" for f in syntax_families.FAMILIES)
+    imports += "import strict_assumption;\n\n"
+    path.write_text(imports + "\n\n".join(properties + evaluations + proofs + directives + predicates + receivers + widths + numbers + rounding + radix + arithmetic + elements + buffers + views + typed_views) + "\n", encoding="utf-8")
     check_bundle(path, replay)
     print(f"{len(evaluations)} structured Evaluation bodies provably agree with the generated operators.")
     print(f"{len(properties)} property operations agree with independent projections.")
@@ -560,7 +499,7 @@ if __name__ == "__main__":
     parser.add_argument("directory", type=Path, help="ESMeta logs/extract directory")
     parser.add_argument("--strict-signatures", action="store_true", help="reject reviewed result type discrepancies")
     parser.add_argument("--plan", metavar="NAME", action="append", default=[],
-                        help="trace an operation, built-in or method, e.g. Object.getOwnPropertyDescriptors")
+                        help="trace a named operation or list direct dependencies of a selected syntax operation")
     parser.add_argument("--replay", action="store_true", help="also replay the proofs in both Rust kernels")
     try:
         args = parser.parse_args()

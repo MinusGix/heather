@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 import re
 
+from bound_grammar import Alternative
 import bound_model as names
 import constant_grammar as g
 from parameter_model import indent, require
@@ -17,7 +18,7 @@ def function(node):
 
 @dataclass(frozen=True)
 class Branch:
-    alt: g.Alternative
+    alt: Alternative
     child: str | None
     value: str
 

@@ -280,12 +280,18 @@ def element_rows(index):
         yield f"| [{literal(data['name'])}]({link}) | {literal(data['tag'])} | {data['size']} | {fn} |"
 
 
-def render(index):
-    import parameter_grammar
-    import bound_grammar
-    import constant_grammar
-    import identifier_grammar
+def syntax_rows(index):
+    from syntax_families import FAMILIES
 
+    for family in FAMILIES:
+        yield from grammar_rows(index, family.key, family.title, family.grammar.OPS)
+        if family.key == "parameters":
+            yield ""
+        if family.key == "constants":
+            yield from lexical_rows(index)
+
+
+def render(index):
     stats = index["stats"]
     groups = defaultdict(list)
     changes = []
@@ -332,12 +338,7 @@ def render(index):
         "|---|---|---:|---|",
         *element_rows(index),
         "",
-        *grammar_rows(index, "parameters", "Parameter grammar", parameter_grammar.OPS),
-        "",
-        *grammar_rows(index, "bindings", "Binding grammar", bound_grammar.OPS),
-        *grammar_rows(index, "constants", "Constant declarations", constant_grammar.OPS),
-        *lexical_rows(index),
-        *grammar_rows(index, "identifiers", "Identifier grammar", identifier_grammar.OPS),
+        *syntax_rows(index),
         "",
         *strictness_rows(index),
         "",

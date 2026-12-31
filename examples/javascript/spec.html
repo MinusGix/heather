@@ -2627,6 +2627,36 @@
       </emu-alg>
     </emu-clause>
 
+    <emu-clause id="sec-static-semantics-declarationpart" type="sdo">
+      <h1>Static Semantics: DeclarationPart ( ): a Parse Node</h1>
+      <dl class="header">
+      </dl>
+      <emu-grammar>HoistableDeclaration : FunctionDeclaration</emu-grammar>
+      <emu-alg>
+        1. Return |FunctionDeclaration|.
+      </emu-alg>
+      <emu-grammar>HoistableDeclaration : GeneratorDeclaration</emu-grammar>
+      <emu-alg>
+        1. Return |GeneratorDeclaration|.
+      </emu-alg>
+      <emu-grammar>HoistableDeclaration : AsyncFunctionDeclaration</emu-grammar>
+      <emu-alg>
+        1. Return |AsyncFunctionDeclaration|.
+      </emu-alg>
+      <emu-grammar>HoistableDeclaration : AsyncGeneratorDeclaration</emu-grammar>
+      <emu-alg>
+        1. Return |AsyncGeneratorDeclaration|.
+      </emu-alg>
+      <emu-grammar>Declaration : ClassDeclaration</emu-grammar>
+      <emu-alg>
+        1. Return |ClassDeclaration|.
+      </emu-alg>
+      <emu-grammar>Declaration : LexicalDeclaration</emu-grammar>
+      <emu-alg>
+        1. Return |LexicalDeclaration|.
+      </emu-alg>
+    </emu-clause>
+
     <emu-clause id="sec-static-semantics-isconstantdeclaration" oldids="sec-let-and-const-declarations-static-semantics-isconstantdeclaration,sec-function-definitions-static-semantics-isconstantdeclaration,sec-generator-function-definitions-static-semantics-isconstantdeclaration,sec-async-generator-function-definitions-static-semantics-isconstantdeclaration,sec-class-definitions-static-semantics-isconstantdeclaration,sec-async-function-definitions-static-semantics-IsConstantDeclaration,sec-exports-static-semantics-isconstantdeclaration" type="sdo">
       <h1>Static Semantics: IsConstantDeclaration ( ): a Boolean</h1>
       <dl class="header">

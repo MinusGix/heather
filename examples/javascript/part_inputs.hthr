@@ -1,0 +1,14 @@
+// Only these six kinds of parse node can be the result of
+// DeclarationPart. Keep the complete binding projection of each one.
+import self::bound_names;
+
+namespace Part {
+    inductive Node {
+        Function(x: Names::FunctionDeclaration),
+        Generator(x: Names::GeneratorDeclaration),
+        Async(x: Names::AsyncFunctionDeclaration),
+        AsyncGenerator(x: Names::AsyncGeneratorDeclaration),
+        Class(x: Names::ClassDeclaration),
+        Lexical(x: Names::LexicalDeclaration),
+    }
+}

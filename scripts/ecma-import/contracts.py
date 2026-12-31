@@ -9,10 +9,7 @@ import json
 import re
 
 import element_table
-import parameter_grammar
-import bound_grammar
-import constant_grammar
-import identifier_grammar
+import syntax_families
 import digit_schema
 import identifier_characters
 import reserved_schema
@@ -24,7 +21,7 @@ from call_sites import calls
 from source import DIRECTORY, RAW_WRITE, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses, table as source_table
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "f24e96f3dac7c7ad54fb9207cef102a91187948326396109e35288c54909108e"
+PIN = "f6fcd00ff532444bd900e636770e2e0cb2e6f5d7ff000c228edbca8468ed920f"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -47,7 +44,11 @@ def needed(algorithms):
     named = {site.interface for rule in algorithms for line in rule.steps for site in calls(line)
              if site.kind != "closure"}
     targets = {r.operation for rule in algorithms if rule.clause == RAW_WRITE for r in rule.elements if r.operation}
-    return (named | targets) - local
+    # A chain production can invoke an SDO without an explicit source
+    # step. Preserve its actual signature even if every call is implicit.
+    syntax = {f.grammar.METHOD[r.clause] for r in algorithms
+              if (f := syntax_families.BY_CLAUSE.get(r.clause))}
+    return (named | targets | syntax) - local
 
 
 def capture(raw, algorithms):
@@ -104,11 +105,8 @@ def capture(raw, algorithms):
     elements = source_table(text, element_table.TABLE)
     output = {"revision": REVISION, "notice": "© 2026 Ecma International. See LICENSE-ECMA.",
               "origins": origins, "tables": {element_table.TABLE: 1 + text.count("\n", 0, text.index(elements))},
-              "parameter_grammar": parameter_grammar.source(text)[1],
-              "bound_grammar": bound_grammar.source(text)[1],
-              "constant_grammar": constant_grammar.source(text)[1],
+              **{f.table: f.grammar.source(text)[1] for f in syntax_families.FAMILIES},
               "lexical_errors": lexical_schema.source(text)[1],
-              "identifier_grammar": identifier_grammar.source(text)[1],
               "digits": digit_schema.source(text)[1],
               "identifier_characters": identifier_characters.source(text)[1],
               "identifier_restrictions": reserved_schema.source(text)[1],

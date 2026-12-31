@@ -3,22 +3,12 @@ import bound_grammar as g
 from bound_model import Branch, apply, read
 from parameter_grammar import REFINED
 from parameter_tree import nonterminal
+import syntax_trees
 from structured import block, reference, require, unwrap, variable
 
 
 def collect(found, name, head, obj):
-    if "SyntaxDirectedOperationHead" not in head:
-        return
-    data = unwrap(head, "SyntaxDirectedOperationHead")
-    if data["methodName"] != g.OP:
-        return
-    target = unwrap(data["target"], "Target")
-    node, i, sub = target["lhsName"], target["idx"], target["subIdx"]
-    require(data["isStatic"] is True and data["withParams"] == [] and data["retTy"] == "a List of Strings",
-            "expected the nullary, static BoundNames operation")
-    require(type(i) is type(sub) is int and name == f"{node}[{i},{sub}].BoundNames", "incorrect binding target")
-    require(name in g.EXPLICIT and name not in found, f"unexpected BoundNames target {name}")
-    found[name] = obj
+    syntax_trees.collect(g, found, name, head, obj)
 
 
 def tree(alt, body):

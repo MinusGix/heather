@@ -1,0 +1,27 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::part_inputs;
+
+// ECMA-262 #sec-static-semantics-declarationpart
+// HoistableDeclaration : FunctionDeclaration
+fn Part::hoistable_0_0(x: Names::FunctionDeclaration) → Part::Node { Function(x) }
+
+// ECMA-262 #sec-static-semantics-declarationpart
+// HoistableDeclaration : GeneratorDeclaration
+fn Part::hoistable_1_0(x: Names::GeneratorDeclaration) → Part::Node { Generator(x) }
+
+// ECMA-262 #sec-static-semantics-declarationpart
+// HoistableDeclaration : AsyncFunctionDeclaration
+fn Part::hoistable_2_0(x: Names::AsyncFunctionDeclaration) → Part::Node { Async(x) }
+
+// ECMA-262 #sec-static-semantics-declarationpart
+// HoistableDeclaration : AsyncGeneratorDeclaration
+fn Part::hoistable_3_0(x: Names::AsyncGeneratorDeclaration) → Part::Node { AsyncGenerator(x) }
+
+// ECMA-262 #sec-static-semantics-declarationpart
+// Declaration : ClassDeclaration
+fn Part::declaration_1_0(x: Names::ClassDeclaration) → Part::Node { Class(x) }
+
+// ECMA-262 #sec-static-semantics-declarationpart
+// Declaration : LexicalDeclaration
+fn Part::declaration_2_0(x: Names::LexicalDeclaration) → Part::Node { Lexical(x) }

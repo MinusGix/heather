@@ -1,6 +1,4 @@
 """Match IsConstantDeclaration to the declaration syntax shared with BoundNames."""
-from dataclasses import dataclass
-
 import bound_grammar as bindings
 import syntax_grammar
 
@@ -22,16 +20,14 @@ def source(text):
     return syntax_grammar.source(text, SHAPES, bindings.definition)
 
 
-@dataclass(frozen=True)
-class Alternative(bindings.Alternative):
-    @property
-    def target(self):
-        return f"{self.node}[{self.index},{self.sub}].{OP}"
+def validate(grammar):
+    # The complete BoundNames grammar includes the two keyword alternatives.
+    bindings.validate(grammar)
 
 
 def variants(node):
-    for _, a in bindings.variants(node, SHAPES[node]):
-        yield Alternative(node, a.index, a.sub, a.rhs)
+    for _, alt in bindings.variants(node, SHAPES[node], OP):
+        yield alt
 
 
 def group(alts):

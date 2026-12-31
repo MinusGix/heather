@@ -20,7 +20,7 @@ both directions of the general claim. For necessity, give the two operators
 a right operand that throws. If just one reads it, one result is a value
 and the other is a throw.
 
-The [generated index](../../examples/javascript/README.md) links all 422 algorithms to
+The [generated index](../../examples/javascript/README.md) links all 428 algorithms to
 source lines in the pinned standard and to the definitions and proofs
 they generate. The experiment uses the
 [2026 edition of ECMA-262](https://github.com/tc39/ecma262/tree/0248456c758431e4bb8e5d26333ff1865123c9cd).
@@ -183,7 +183,7 @@ and a Private Name, but `[[Get]]` requires a property key.
 | 3.4 | Both paths now supply a key. The receiver comes from the separate, nested call to `GetThisValue`. |
 
 The [interface reader](../../scripts/ecma-import/contracts.py) uses the
-selected headers and 41 additional declarations extracted from the same
+selected headers and 42 additional declarations extracted from the same
 revision. These include the tables of internal methods and abstract
 Environment Record methods. An interface says what callers can rely on.
 It does **not** count as a translated body. Use `--source` with the
@@ -207,7 +207,7 @@ invalidates both uses. The guard in the array definition method
 supplies the same fact independently.
 
 The [call checker](../../scripts/ecma-import/check_calls.py) visits
-the 2,137 numbered steps and indexes 606 conditions and 98 assertions.
+the 2,143 numbered steps and indexes 606 conditions and 98 assertions.
 It checks the kind of call, receiver, arity including optional arguments,
 input types and completion markers at 835 sites. Of these calls 416
 propagate an abrupt completion with `?`. The 43 `!` sites each require an
@@ -354,6 +354,7 @@ and produce a perfectly well-typed definition.
 | `ValidateAndApplyPropertyDescriptor`, `IsCompatiblePropertyDescriptor`, `OrdinaryDefineOwnProperty` | Check the current descriptor and extensibility, then refuse, succeed without a write or install one property |
 | `IsStrict`, `ScriptIsStrict` and three body queries | [When reprinting a string changes an assignment](javascript-arrays.md#when-does-reprinting-a-string-change-an-assignment) |
 | `LexicalDeclaration` early errors | [Prove when changing the keyword or joining two binding lists changes validity](javascript-functions.md#when-can-let-become-const) |
+| `DeclarationPart` | [Recover the original declaration from its inner node and preserve both static queries](javascript-functions.md#what-information-survives-extracting-the-declaration) |
 | `IsConstantDeclaration` | [Classify declarations and check exactly when an export has a result](javascript-functions.md#can-the-bound-names-tell-us-which-declarations-are-constant) |
 | `BoundNames` | [Recover names in order and prove a trailing comma law](javascript-functions.md#what-does-a-pattern-bind) |
 | `MV` of digits, `HexEscapeSequence` and `Hex4Digits` | [Check braced escapes and prove agreement with the four-digit form](javascript-functions.md#which-hex-escapes-are-equivalent) |
@@ -1600,7 +1601,7 @@ adds an alternative set of rules from a Stage 3 proposal. Run
 `scripts/ecma-import/nonextensible.py --edits` to see the deletions
 and insertions next to their generated definitions. Its separate
 namespace lets a theorem quantify over both versions at once. The
-422-rule count covers the released algorithms only.
+428-rule count covers the released algorithms only.
 
 ### Reviewing another edition
 
@@ -1631,7 +1632,7 @@ same dependency. Changing the test for a non-configurable proxy key
 breaks the comparison at `classify`.
 
 Comparing the selected clauses caught several changes in [a later draft](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html).
-Of 327 shared clauses, 240 changed. Several variables were renamed,
+Of 328 shared clauses, 240 changed. Several variables were renamed,
 including the parameter of `ToBoolean`. In `CreateListFromArrayLike`,
 `~all~` became `~any~`. The heading determines the accepted spelling
 in the body. The comparison checks the default and the mode that
@@ -1642,7 +1643,7 @@ The reader accepts `[[Getter]]` and `[[Setter]]` as the new spellings of
 the accessor fields. For private elements these names must agree with
 the field table of that edition. The draft already uses both corrected
 steps of loose equality and folds the finiteness check into the mixed
-numeric guard. Of the 419 surviving rules, 415 agreed directly, including the additional
+numeric guard. Of the 425 surviving rules, 421 agreed directly, including the additional
 definitions for loop iteration, hint strings and the pure part of
 `ToString`. Changing `null` to `+0` in the test above breaks the
 agreement proof for `??`.
@@ -1724,7 +1725,7 @@ mode and the error class on the coercing path. That last change leaves
 the Date call unaffected and still fails the helper comparison.
 
 Going back to [ECMAScript 2025](https://github.com/tc39/ecma262/blob/84b38ad852ff426795fa29cebc06949027336c64/spec.html)
-changed 179 of the 327 clauses present in both editions. The two Map
+changed 179 of the 328 clauses present in both editions. The two Map
 insertion methods and `IsGrowableSharedArrayBuffer` have no earlier body. The review tool reports their
 absence only for this exact digest. The following changes deserve particular care.
 
@@ -1801,7 +1802,7 @@ absence only for this exact digest. The following changes deserve particular car
   in ES2025 also accept an absent descriptor. Each returns false for
   that case. On present records all three agree with the release.
 
-The review reports 411 direct comparisons after corrections and eight
+The review reports 417 direct comparisons after corrections and eight
 qualified ones.
 
 The result compares **translations**. It cannot validate the translator
@@ -1853,7 +1854,7 @@ by merged [#3806](https://github.com/tc39/ecma262/pull/3806).
 
 The full-file inventory counts 2,218 `emu-alg` blocks after omitting
 blocks marked `example`, and 14,170 numbered lines. The selection covers
-423 blocks and 2,137 lines. The extra block is inside the String row
+429 blocks and 2,143 lines. The extra block is inside the String row
 of `ToBigInt`. Block, line, production and operation counts
 differ. A single line can contain an entire conditional return. These
 counts describe the input syntax and say nothing about conformance.
@@ -1862,7 +1863,7 @@ counts describe the input syntax and say nothing about conformance.
 |---|---:|---:|---|
 | Let | 647 | 4,836 | Type inference for records, closures and more result kinds |
 | If | 585 | 2,935 | Generalize the refinements and branch joins |
-| Return | 488 | 2,599 | Completion Records, including empty values |
+| Return | 494 | 2,599 | Completion Records, including empty values |
 | Set | 92 | 947 | Generalize local updates and Reference Record edits to internal slots |
 | Append | 21 | 146 | Model list identity across aliased references |
 | Remove | 3 | 32 | Extend own-property removal to list and record operations |
@@ -1881,7 +1882,7 @@ rules and counts internal steps. Those totals use different units from the
 source inventory.
 
 The [comparison](../../scripts/ecma-import/compare-esmeta.py) matched
-the primary source body for each of our 422 rules. ESMeta 0.7.3
+the primary source body for each of our 428 rules. ESMeta 0.7.3
 covers 825 source calls with structured nodes. Twelve calls occur in
 multiple alternatives, giving 837 comparisons across all targets.
 The [call reader](../../scripts/ecma-import/call_sites.py) computes these counts
@@ -2100,6 +2101,10 @@ child of `LexicalDeclaration`. It checks the optional `WithClause`
 index before comparing results. The index also records ten implicit
 delegations and leaves two export alternatives without a rule.
 
+The [node reader](../../scripts/ecma-import/part_tree.py) checks the six
+explicit `DeclarationPart` projections. The remaining production
+delegates to `HoistableDeclaration`. Its call has no numbered step.
+
 The [identifier reader](../../scripts/ecma-import/identifier_tree.py)
 checks 17 explicit targets of `IdentifierCodePoint`, `IdentifierCodePoints`
 and `StringValue`. ESMeta leaves two matched characters, two mathematical
@@ -2190,6 +2195,44 @@ release in `$ESMETA_HOME/ecma262`. After building Heather, run
 ```sh
 "$ESMETA_HOME/bin/esmeta" extract -extract:log
 scripts/ecma-import/compare-esmeta.py "$ESMETA_HOME/logs/extract" --plan IsLooselyEqual --plan GetValue --replay
+```
+
+### Adding a family of syntax operations
+
+The [registry](../../scripts/ecma-import/syntax_families.py) selects a
+grammar, an index key and the Heather module needed by the generated
+rules. A single entry supplies the selection to extraction, interface
+capture, call checking, dispatch generation, source links, the catalogue,
+edition review and ESMeta comparison. Use `DeclarationPart` as a small
+example.
+
+1. [State the domain](../../scripts/ecma-import/part_grammar.py).
+   Read the complete defining productions. Map every explicit block
+   to its concrete alternatives, preserving the optional child indices.
+2. [Read the steps](../../scripts/ecma-import/part_model.py). Check the
+   receiver, which immediate child is returned and whether the rule
+   supplies a definition or inherits one. Emit a typed function per
+   source rule and the dispatch on the actual tree. The shared checker
+   rejects missing alternatives, overlapping explicit targets and
+   delegations with the wrong child.
+3. [Read the independent tree](../../scripts/ecma-import/part_tree.py).
+   Check the ESMeta result type, grammar index and returned nonterminal.
+   The [comparison](../../scripts/ecma-import/syntax_trees.py) requires
+   a separate witness for every explicit target. For an operation with
+   prose gaps, the reader has to account for those gaps explicitly.
+4. Regenerate and prove laws over the public dispatch. A change can
+   leave all the individual branches well typed while wiring them to
+   the wrong children. The inverse laws for [declaration parts](javascript-functions.md#what-information-survives-extracting-the-declaration)
+   detect such changes.
+
+With ESMeta extraction logs, `--plan` also accepts a selected static
+operation. It lists direct calls by alternative, including implicit
+delegations. An uncovered alternative is reported separately from a
+body with no calls. The three outcomes are visible together for
+`IsConstantDeclaration`.
+
+```sh
+scripts/ecma-import/compare-esmeta.py "$EXTRACT" --plan DeclarationPart --plan IsConstantDeclaration
 ```
 
 ### Finding missing operations
